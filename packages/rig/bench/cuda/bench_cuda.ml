@@ -85,6 +85,48 @@ let launches ?(kernel = "empty") t n =
   in
   prepare ~args:(Array.make n one) t (Array.make n launch)
 
+(* The layers of a round of [layers-2x20], and the launches of each of its two
+   submissions. *)
+let layer_count = 15
+let layer_launches = 20
+
+(* A round as a model's layer loop submits it: two submissions of 20 launches
+   alternating [empty] and [double_index], the first starting with [empty] and
+   the second with [double_index], each submitted 15 times a round, then a wait.
+   A launch's first 8 bytes of parameters point at a buffer: the even launches'
+   at one each submit of the round takes anew, as a layer's activations, and the
+   odd ones' at one buffer, as its weights. Each submission plays through its
+   own graph, whose even nodes each submit rewrites. *)
+let layering () =
+  let module Sub = Rig.Submission in
+  let t = dev () in
+  let bin = S.fixture ~dir:fixtures "kernels.ptx" in
+  let image = get (Rig.Image.load t.d bin) in
+  let fn k = Option.get (Rig.Image.resolve image k) in
+  let one =
+    Sub.
+      {
+        groups = (1, 1, 1);
+        threads = (1, 1, 1);
+        shared = 0;
+        params = Bytes.make 16 '\000';
+      }
+  in
+  let submission first =
+    let launch j =
+      let kernel = if (first + j) land 1 = 0 then "empty" else "double_index" in
+      Sub.launch ~refs:[| Sub.write (j land 1) ~at:0 |] (fn kernel) ~params:16
+    in
+    ( Sub.make t.d (Array.init layer_launches launch),
+      Array.make layer_launches one )
+  in
+  let buffer () = Rig.Buffer.create t.d 256 in
+  let weights = buffer () in
+  let buffers =
+    Array.init (2 * layer_count) (fun _ -> [| buffer (); weights |])
+  in
+  (t, [| submission 0; submission 1 |], buffers)
+
 let release_rows =
   let empty () =
     let t = dev () in
@@ -110,11 +152,12 @@ let release_rows =
     ]
 
 (* [n] launches as parts of one submission. A submit of one launches plain; a
-   longer one plays through chains of at most 32 nodes, so 31, 32 and 33 show
-   the cut, 33 as 17 and 16, and 64 two full chains. [4096-parts] shows what
-   the driver's ordering costs per part of a large submission. [interleaved-8]
-   alternates two submissions of 8 launches of different functions, [empty]
-   and [double_index], which every update of the chain of 8 changes. *)
+   longer one plays through the graph of its functions, which its second play
+   made, and rewrites no node, so 31, 32, 33 and 64 time a graph's launch by its
+   length. [4096-parts] shows what the driver's ordering costs per part of a
+   large submission. [interleaved-8] alternates two submissions of 8 launches of
+   different functions, [empty] and [double_index], each played through its own
+   graph. *)
 let launch_rows =
   let launching n () =
     let t = dev () in
@@ -136,6 +179,12 @@ let launch_rows =
             wait t);
         row "interleaved-8" interleaving (fun (t, even, odd) ->
             run t (if t.v land 1 = 0 then even else odd));
+        row "layers-2x20" layering (fun (t, layers, buffers) ->
+            for k = 0 to (2 * layer_count) - 1 do
+              let s, args = layers.(k land 1) in
+              t.last <- Rig.submit s ~buffers:buffers.(k) ~args
+            done;
+            wait t);
       ])
 
 let copy_rows =
@@ -190,11 +239,10 @@ let image_rows =
           | Error why -> failwith why);
     ]
 
-(* An open of the GPU's device through rig and its close: the device's
-   streams, its events and its first measure of the GPU's clock against the
-   host's. [first-32] adds an image's load and the device's first submit of
-   32 launches, which makes the chain of 32: a device keeps its chains, so
-   only a device of its own submits a length first in every call. *)
+(* An open of the GPU's device through rig and its close: the device's streams,
+   its events and its first measure of the GPU's clock against the host's.
+   [first-32] adds an image's load and the device's first submit of 32 launches,
+   which launches them plain, as a run's first play does. *)
 let open_rows =
   Thumper.group "open"
     [

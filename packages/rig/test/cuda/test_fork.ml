@@ -30,13 +30,13 @@ let[@inline never] stored d n =
   in
   (s, Array.init n values)
 
-(* The parent plays an image's 33 launches through its chains of 17 and 16
-   nodes, then forks. The child, whose device is lost, drops the image and the
-   submission, collects them and closes the device: an unload or a stop there
-   would call CUDA through the parent's driver files, which may crash or hang
-   the child or break the parent's chains. The parent's chains then play the
-   launches again. *)
-let inherited_chains () =
+(* The parent plays an image's 33 launches twice, the second time through the
+   graph that play made, then forks. The child, whose device is lost, drops the
+   image and the submission, collects them and closes the device: an unload or a
+   stop there would call CUDA through the parent's driver files, which may crash
+   or hang the child or break the parent's graph. The parent's graph then plays
+   the launches again. *)
+let inherited_graphs () =
   if Sys.win32 then skip ~reason:"Windows has no fork" ();
   S.with_ @@ fun { d; g } ->
   let n = 33 in
@@ -44,19 +44,22 @@ let inherited_chains () =
   let out = B.create ~memory:Pinned d (4 * n) in
   let play msg =
     H.write (H.at out) (String.make (4 * n) '\000');
-    let pieces, plain = C.replays g in
+    let played, plain = C.replays g in
     let sub, args = Option.get !s in
     Rig.Point.wait (Rig.submit sub ~buffers:[| out |] ~args);
-    let pieces', plain' = C.replays g in
-    equal (pair int int)
-      ~msg:(msg ^ ", pieces and plain launches")
-      (2, 0)
-      (pieces' - pieces, plain' - plain);
+    let played', plain' = C.replays g in
     equal (list int) ~msg:(msg ^ ", words")
       (List.init n (fun j -> j + 1))
-      (List.init n (fun j -> H.get32 (H.at out + (4 * j))))
+      (List.init n (fun j -> H.get32 (H.at out + (4 * j))));
+    (played' - played, plain' - plain)
   in
-  play "before the fork";
+  let graphed msg =
+    equal (pair int int)
+      ~msg:(msg ^ ", runs played and plain launches")
+      (1, 0) (play msg)
+  in
+  ignore (play "the first play" : int * int);
+  graphed "before the fork";
   Rig_support.needs_fork ();
   match Unix.fork () with
   | 0 ->
@@ -72,7 +75,7 @@ let inherited_chains () =
       | _, WEXITED n -> equal int ~msg:"the child's exit" 0 n
       | _, (WSIGNALED n | WSTOPPED n) ->
           failf "the child stopped on signal %d" n);
-      play "after the child's exit"
+      graphed "after the child's exit"
 
 (* rig's array of words, which an open registered with CUDA, stays the
    child's: a device the child opens takes a slot of it, and its work's
@@ -101,7 +104,7 @@ let () =
   exit
     (run "rig_cuda.fork"
        [
-         test "a child calls no CUDA for the chains it inherited"
-           inherited_chains;
+         test "a child calls no CUDA for the graph it inherited"
+           inherited_graphs;
          test "a child's devices use rig's array of words" words_in_child;
        ])

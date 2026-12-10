@@ -744,9 +744,9 @@ let largest_shared_memory () =
         (words out 256))
     [ last ((48 * 1024) + 4); last (64 * 1024); last largest; (largest, 0) ]
 
-(* A cached submission of [count] launches, their values written anew each
-   time, allocates nothing: one launch runs plain, and two play through a
-   chain. *)
+(* A cached submission of [count] launches, their values written anew each time,
+   allocates nothing: one launch runs plain, and two play through the graph
+   their second submit made, each later submit rewriting a node. *)
 let no_allocation count () =
   S.with_ @@ fun { d; g } ->
   let ((_, args) as l) =
@@ -765,7 +765,7 @@ let no_allocation count () =
   in
   Rig.Point.wait (once 0);
   let last = ref (once 1) in
-  let pieces, plain = C.replays g in
+  let runs, plain = C.replays g in
   let bytes =
     Rig_support.allocated_bytes (fun () ->
         for i = 2 to 100 do
@@ -775,9 +775,9 @@ let no_allocation count () =
   Rig.Point.wait !last;
   equal int ~msg:(strf "bytes of 99 submits of %d launches" count) 0 bytes;
   let played = if count = 1 then (0, 99) else (99, 0) in
-  equal (pair int int) ~msg:"pieces and plain launches" played
+  equal (pair int int) ~msg:"runs played and plain launches" played
     (let p, l = C.replays g in
-     (p - pieces, l - plain))
+     (p - runs, l - plain))
 
 let launches =
   group "launches"
@@ -1204,17 +1204,26 @@ let timeline =
 
 let kernels_image = Rig_gpu_support.loader (fun () -> S.fixture "kernels.ptx")
 
-(* [f ()], and the pieces and plain launches of [g]'s submits meanwhile. *)
+(* [f ()], and the runs played through a graph and the plain launches of [g]'s
+   submits meanwhile. *)
 let replaying g f =
-  let pieces, plain = C.replays g in
+  let played, plain = C.replays g in
   let r = f () in
-  let pieces', plain' = C.replays g in
-  (r, (pieces' - pieces, plain' - plain))
+  let played', plain' = C.replays g in
+  (r, (played' - played, plain' - plain))
 
-(* The pieces and plain launches of a run of [n] launches, as rig_cuda.mli's
-   Replay section cuts it, summed over [runs]. *)
-let cut runs =
-  let count n = if n = 1 then (0, 1) else ((n + 31) / 32, 0) in
+(* [f ()], and the graphs [g]'s submits made meanwhile. *)
+let making g f =
+  let made = C.made g in
+  let r = f () in
+  (r, C.made g - made)
+
+(* The runs played through a graph and the plain launches of runs of [runs]
+   launches whose keys each played before, as rig_cuda.mli's Replay section
+   plays them: a run of one launches plain, and a longer one plays through its
+   key's graph. *)
+let played runs =
+  let count n = if n = 1 then (0, 1) else (1, 0) in
   List.fold_left
     (fun (p, l) n ->
       let p', l' = count n in
@@ -1268,28 +1277,52 @@ let store_id d j v =
       Bytes.set_int64_le b 0 (Int64.of_int (4 * j));
       Bytes.set_int64_le b 8 (Int64.of_int v))
 
-(* A chain's node runs the bounds a plain launch runs, updated from the
-   placeholder's launch of one thread with no parameters or shared memory:
-   each case plays a piece of a length no earlier case played, so that
-   every update starts from the placeholder. A grid of 2{^31} - 1 groups
-   along x is left out, as it takes 2 s. *)
-let placeholder_bounds () =
+(* A launch of [l]'s function and parameters over one group of one thread, or of
+   32 threads and 128 bytes of shared memory where [l] takes shared memory, a
+   word for each thread as [rotate] takes. *)
+let small l =
+  if l.shared > 0 then
+    { l with groups = (1, 1, 1); threads = (32, 1, 1); shared = 128 }
+  else { l with groups = (1, 1, 1); threads = (1, 1, 1) }
+
+(* A graph's node runs the bounds a plain launch runs, made from them or
+   rewritten to them from a launch over one group of few threads: each case
+   plays its run twice, the second time through the graph that play makes, then
+   the run over [small] bounds and the run again, which rewrite each node that
+   differs. The words are the last play's. A grid of 2{^31} - 1 groups along x
+   is left out, as it takes 2 s. *)
+let graph_bounds () =
   S.with_ @@ fun ({ d; g } as t) ->
   let fn = func (launch_image d) in
   let pinned n = B.create ~memory:Pinned d n in
-  let played msg ls buffers =
-    let run = run_of d ls in
-    let (), counts =
-      replaying g (fun () -> Rig.Point.wait (submitted run buffers))
+  let plays msg ls buffers =
+    let run = run_of d ls and smaller = run_of d (List.map small ls) in
+    let play run = Rig.Point.wait (submitted run buffers) in
+    let ((), made), counts =
+      replaying g (fun () ->
+          making g (fun () ->
+              play run;
+              play run))
     in
-    equal (pair int int) ~msg:(msg ^ ": pieces and plain launches") (1, 0)
-      counts
+    equal int ~msg:(msg ^ ": graphs made") 1 made;
+    equal (pair int int)
+      ~msg:(msg ^ ": runs played and plain launches")
+      (1, List.length ls)
+      counts;
+    let (), counts =
+      replaying g (fun () ->
+          play smaller;
+          play run)
+    in
+    equal (pair int int)
+      ~msg:(msg ^ ": runs played and plain launches, rewritten")
+      (2, 0) counts
   in
   (* [mark] takes no parameters. *)
   let marks = Array.init 2 (fun _ -> pinned 4) in
   let mark = launch (fn "mark") ~params:0 ~slot:(-1) in
   let count slot = launch (fn "marks") ~params:8 ~slot in
-  played "no parameters" [ count 0; mark; mark; mark; count 1 ] marks;
+  plays "no parameters" [ count 0; mark; mark; mark; count 1 ] marks;
   equal int ~msg:"marks" 3 (H.get32 (H.at marks.(1)));
   (* Each launch [j] stores its words [10j + 1] and on into its own buffer. *)
   let wide msg ~name ~params ats ls =
@@ -1302,7 +1335,7 @@ let placeholder_bounds () =
               Bytes.set_int32_le b at (Int32.of_int ((10 * j) + k + 1)))
             ats)
     in
-    played msg (List.mapi each ls) outs;
+    plays msg (List.mapi each ls) outs;
     Array.iteri
       (fun j out ->
         equal (array int)
@@ -1327,7 +1360,7 @@ let placeholder_bounds () =
     launch (fn "rotate") ~params:16 ~slot:j ~threads:(256, 1, 1) ~shared
       ~store:(fun b -> Bytes.set_int32_le b 8 (Int32.of_int (5 + j)))
   in
-  played "dynamic shared memory" (List.mapi rotate shared) outs;
+  plays "dynamic shared memory" (List.mapi rotate shared) outs;
   Array.iteri
     (fun j out ->
       equal (array int)
@@ -1354,7 +1387,7 @@ let placeholder_bounds () =
         Bytes.set_int64_le b 8 (Int64.of_int j);
         Bytes.set_int32_le b 16 (Int32.of_int (j + 1)))
   in
-  played "the largest grids" (List.mapi ids shapes) [| big |];
+  plays "the largest grids" (List.mapi ids shapes) [| big |];
   let s = Sub.make ~fixed:[ (big, Read) ] d [||] in
   let at k = Nativeint.of_int (Sub.address s big + (4 * k)) in
   let word k = String.get_int32_le (S.read_gpu (at k) 4) 0 in
@@ -1365,35 +1398,41 @@ let placeholder_bounds () =
         (word k))
     [ 0; 1; n / 2; n - 1 ]
 
-(* An update CUDA refuses runs its piece plain. No image of a function whose
-   launches CUDA runs and whose updates it refuses, such as one that
-   launches kernels from the GPU, loads without CUDA's linker, so the
-   refusal comes from a bound: [rotate]'s largest shared memory, lowered
-   behind rig's back below the 1 KiB a run of two takes, which CUDA then
-   refuses at the first update and at the plain launch that follows it. The
-   lost submit's value still drains, on the GPU: the close waits for it, or a
-   GPU that another process shares may not have run the write yet, and the
-   next open finds work running. *)
-let refused_update () =
+(* A node CUDA refuses runs its run plain, at the make after [plays] = 1 play of
+   the run or at the rewrite after [plays] = 2. No image of a function whose
+   launches CUDA runs and whose nodes it refuses, such as one that launches
+   kernels from the GPU, loads without CUDA's linker, so the refusal comes from
+   a bound: [rotate]'s largest shared memory, lowered behind rig's back below
+   the 1 KiB its launches take, which CUDA then refuses at the node and at the
+   plain launch that follows it. The lost submit's value still drains, on the
+   GPU: the close waits for it, or a GPU that another process shares may not
+   have run the write yet, and the next open finds work running. *)
+let refused_node plays () =
   S.with_ @@ fun ({ d; g } as t) ->
   let fn = func (launch_image d) "rotate" in
-  let rotate =
+  let rotate k =
     launch fn ~params:16 ~threads:(256, 1, 1) ~shared:1024 ~store:(fun b ->
-        Bytes.set_int32_le b 8 5l)
+        Bytes.set_int32_le b 8 (Int32.of_int k))
   in
   let out = B.create ~memory:Pinned d (4 * 256) in
-  let run = run_of d [ rotate; rotate ] in
-  let (), counts =
-    replaying g (fun () -> Rig.Point.wait (submitted run [| out |]))
+  let run k = run_of d [ rotate k; rotate k ] in
+  let (), made =
+    making g (fun () ->
+        for k = 1 to plays do
+          Rig.Point.wait (submitted (run k) [| out |])
+        done)
   in
-  equal (pair int int) ~msg:"pieces and plain launches before" (1, 0) counts;
+  equal int ~msg:"graphs made before" (plays - 1) made;
   S.limit_shared (Rig.Image.entry fn) 512;
-  let why, counts =
-    replaying g (fun () -> lost (fun () -> submitted run [| out |]))
+  let (why, made), counts =
+    replaying g (fun () ->
+        making g (fun () ->
+            lost (fun () -> submitted (run (plays + 1)) [| out |])))
   in
   drained t (Rig.submitted d);
   starts_with ~prefix:"launching a kernel: CUDA_ERROR_INVALID_VALUE" why;
-  equal (pair int int) ~msg:"pieces and plain launches after" (0, 1) counts
+  equal int ~msg:"graphs made after" 0 made;
+  equal (pair int int) ~msg:"runs played and plain launches after" (0, 1) counts
 
 (* The order law. A copy that follows nothing runs on COPY:0, then come [a]
    steps of a counter, then, if [across], [twice] of the copy's last words,
@@ -1402,15 +1441,16 @@ let refused_update () =
    buffer and step a counter the driver allocated, out of rig's sight: they
    follow nothing, run on COMPUTE:0 in their order, and play as rig_cuda.mli
    cuts them, [a] then [1 + b] launches with [twice] and [a + b] without.
-   [named] steps name a buffer, which may share memory with the copy, so
-   each follows it; the first launch's wait covers the others, which play
-   with it as one run. The copy is large, so that a [twice] that did not
-   wait reads words of the case before. *)
+   [named] steps name a buffer, which may share memory with the copy, so each
+   follows it; the first launch's wait covers the others, which play with it as
+   one run. Each case plays twice, so that its second play finds each run's key
+   played before, and plays it through its graph. The copy is large, so that a
+   [twice] that did not wait reads words of the play before. *)
 let copied = 1 lsl 20
 let tail = 256
 let twice_c = 7
 let order_buffers = ref None
-let order_cases = ref 0
+let order_plays = ref 0
 
 let order_law (named, a, across, b) =
   S.with_shared @@ fun ({ d; g } as t) ->
@@ -1429,13 +1469,6 @@ let order_law (named, a, across, b) =
         buffers
   in
   let counter = require_some (C.alloc g Pinned 8) in
-  incr order_cases;
-  let first = 1000 * !order_cases in
-  for j = 0 to tail - 1 do
-    H.set32 (H.at src + (4 * (copied - tail + j))) (first + j)
-  done;
-  H.set64 (host counter) 0;
-  H.set64 (H.at stepped) 0;
   let step i =
     if not named then S.launch t "step" (address counter) i
     else
@@ -1468,19 +1501,31 @@ let order_law (named, a, across, b) =
   cover "a launch after COPY:0 an earlier launch's wait covers"
     (named && across && a > 0);
   cover "a run of more than 32 launches" (List.exists (fun n -> n > 32) runs);
-  cover "a run of 33 launches" (List.mem 33 runs);
   cover "a run of one launch" (List.mem 1 runs);
-  let (), counts =
-    replaying g (fun () -> Rig.Point.wait (S.submit_work t works))
+  let play msg =
+    incr order_plays;
+    let first = 1000 * !order_plays in
+    for j = 0 to tail - 1 do
+      H.set32 (H.at src + (4 * (copied - tail + j))) (first + j)
+    done;
+    H.set64 (host counter) 0;
+    H.set64 (H.at stepped) 0;
+    let (), counts =
+      replaying g (fun () -> Rig.Point.wait (S.submit_work t works))
+    in
+    let steps = H.get64 (if named then H.at stepped else host counter) in
+    equal int ~msg:(msg ^ ": steps") (a + b) steps;
+    if across then
+      equal (array int) ~msg:(msg ^ ": twice's words")
+        (Array.init tail (fun j -> (2 * (first + j)) + twice_c))
+        (words out tail);
+    counts
   in
-  let steps = H.get64 (if named then H.at stepped else host counter) in
+  ignore (play "the first play" : int * int);
+  let counts = play "the second play" in
   C.free g counter;
-  equal int ~msg:"steps" (a + b) steps;
-  if across then
-    equal (array int) ~msg:"twice's words"
-      (Array.init tail (fun j -> (2 * (first + j)) + twice_c))
-      (words out tail);
-  equal (pair int int) ~msg:"pieces and plain launches" (cut runs) counts
+  equal (pair int int) ~msg:"runs played and plain launches" (played runs)
+    counts
 
 let run_length =
   Gen.frequency
@@ -1495,137 +1540,156 @@ let order_case =
       Format.fprintf ppf "(%b, %d, %b, %d)" named a across b)
     (Gen.quad Gen.bool run_length Gen.bool run_length)
 
-(* An image unloads while a chain's nodes hold its function: the memory of
-   its 256 MiB global returns, and the chain then plays another image's
-   launches. *)
-let unload_chained () =
+(* Collects what nothing reaches, and the images it held. *)
+let collect d =
+  for _ = 1 to 4 do
+    Gc.full_major ();
+    ignore (B.create d 0)
+  done
+
+(* An image unloads while a graph holds its function: the memory of its 256 MiB
+   global returns. Its keys go with it: an image loaded after an unload plays
+   its run's first play plain and makes its graph at the second. A key left
+   behind would show only where the new image's functions lie where the first
+   image's lay, as the C library's allocator tends to place them. *)
+let unload_graphed () =
   S.with_ @@ fun { d; g } ->
   let before = S.free_memory () in
   let[@inline never] play () =
     let image = require_ok (Rig.Image.load d (S.fixture "global.ptx")) in
     let touch = launch (func image "touch") ~params:16 ~slot:(-1) in
     let run = run_of d [ touch; touch ] in
-    let (), counts =
-      replaying g (fun () -> Rig.Point.wait (submitted run [||]))
+    let ((), made), counts =
+      replaying g (fun () ->
+          making g (fun () ->
+              for _ = 1 to 2 do
+                Rig.Point.wait (submitted run [||])
+              done))
     in
-    equal (pair int int) ~msg:"touch's pieces and plain launches" (1, 0) counts;
+    equal int ~msg:"touch's graphs made" 1 made;
+    equal (pair int int) ~msg:"touch's runs played and plain launches" (1, 2)
+      counts;
     at_most int ~msg:"loaded" ~than:(before - (global / 2)) (S.free_memory ())
   in
   play ();
-  for _ = 1 to 4 do
-    Gc.full_major ();
-    ignore (B.create d 0)
-  done;
+  collect d;
   at_least int ~msg:"unloaded" ~than:(before - (global / 2)) (S.free_memory ());
   let out = B.create ~memory:Pinned d 8 in
-  let run = run_of d [ store_id d 0 1; store_id d 1 2 ] in
-  let (), counts =
-    replaying g (fun () -> Rig.Point.wait (submitted run [| out |]))
+  let[@inline never] ids first =
+    let image = require_ok (Rig.Image.load d (S.fixture "launch.ptx")) in
+    let id j =
+      launch (func image "ids") ~params:24 ~store:(fun b ->
+          Bytes.set_int64_le b 0 (Int64.of_int (4 * j));
+          Bytes.set_int64_le b 8 (Int64.of_int (first + j)))
+    in
+    let run = run_of d [ id 0; id 1 ] in
+    let play () =
+      snd (replaying g (fun () -> Rig.Point.wait (submitted run [| out |])))
+    in
+    let plays, made =
+      making g (fun () ->
+          let first = play () in
+          [ first; play () ])
+    in
+    equal (array int) ~msg:"ids' words" [| first; first + 1 |] (words out 2);
+    (plays, made)
   in
-  equal (pair int int) ~msg:"ids' pieces and plain launches" (1, 0) counts;
-  equal (array int) ~msg:"ids' words" [| 1; 2 |] (words out 2)
-
-(* Spins until [flag] is set, naming [what] if the test's timeout ends the
-   wait. *)
-let await flag what =
-  Rig_support.naming ("waiting for the " ^ what) @@ fun () ->
-  while not (Atomic.get flag) do
-    Domain.cpu_relax ()
-  done
-
-(* Two submits that need one new length make its chain once. [a]'s grow
-   waits until [b]'s has handed the chain, and [b]'s grow returns only once
-   [a]'s submit has: [a]'s grow makes nothing, its room installs the chain
-   [b]'s grow made, and its piece plays through it before [b]'s room finds
-   the chain installed. Each submit plays one piece of its own launches. *)
-let one_growth () =
-  let grows = Atomic.make 0 in
-  let a_grows = Atomic.make false and handed = Atomic.make false in
-  let a_returned = Atomic.make false in
-  let module Driver = struct
-    include C
-
-    let grow g =
-      match Atomic.fetch_and_add grows 1 with
-      | 0 ->
-          Atomic.set a_grows true;
-          await handed "chain handed by b's grow";
-          C.grow g
-      | 1 ->
-          let grown = C.grow g in
-          Atomic.set handed true;
-          await a_returned "return of a's submit";
-          grown
-      | _ -> C.grow g
-  end in
-  let ({ S.d; g } as t) = S.open_as (module Driver) in
-  Fun.protect ~finally:(fun () -> S.close t) @@ fun () ->
-  let n = 5 in
-  ignore (launch_image d);
-  let base = C.replays g and made = C.made g in
-  let since (p, l) = (p - fst base, l - snd base) in
-  let play first out =
-    let run = run_of d (List.init n (fun j -> store_id d j (first + j))) in
-    let p = submitted run [| out |] in
-    Rig.Point.wait p
-  in
-  let out_a = B.create ~memory:Pinned d (4 * n) in
-  let out_b = B.create ~memory:Pinned d (4 * n) in
-  let a =
-    Domain.spawn (fun () ->
-        Fun.protect ~finally:(fun () -> Atomic.set a_returned true)
-        @@ fun () ->
-        play 1 out_a;
-        since (C.replays g))
-  in
-  await a_grows "grow of a's submit";
-  play 101 out_b;
-  let after_a = Domain.join a in
-  equal int ~msg:"grows" 2 (Atomic.get grows);
-  equal int ~msg:"chains made" 1 (C.made g - made);
-  equal (pair int int) ~msg:"pieces and plain launches as a's submit returned"
-    (1, 0) after_a;
-  equal (pair int int) ~msg:"pieces and plain launches of both" (2, 0)
-    (since (C.replays g));
-  equal (array int) ~msg:"a's words" (Array.init n (fun j -> 1 + j))
-    (words out_a n);
-  equal (array int) ~msg:"b's words" (Array.init n (fun j -> 101 + j))
-    (words out_b n)
+  let plays = pair (list (pair int int)) int in
+  let msg = "runs played and plain launches of two plays, graphs made" in
+  equal plays ~msg ([ (0, 2); (1, 0) ], 1) (ids 1);
+  collect d;
+  equal plays ~msg:(msg ^ ", after the unload") ([ (0, 2); (1, 0) ], 1) (ids 11)
 
 (* A run of [n] launches of [ids] that store [first + j] into word [j] of their
    buffer. *)
 let stores d ~first n =
   run_of d (List.init n (fun j -> store_id d j (first + j)))
 
-(* After a submission that made chains, free_cache gives them back: the same
-   submission then makes them again and plays each launch's own values through
-   them. Its 37 launches play as pieces of 19 and 18, two lengths. *)
-let chains_freed () =
+(* One submission submitted over grids of each size makes one graph, whose nodes
+   each later submit rewrites, as eager code submits a cached submission at each
+   call's shape: each launch [j] of submit [i] stores [a + k] into word [k] of
+   its own 128 words, over [(i + j) mod 4 + 1] groups of 32 threads. *)
+let many_grids () =
+  S.with_ @@ fun { d; g } ->
+  let launches = 3 and plays = 10 in
+  let s, _ =
+    launching ~count:launches d ~groups:(1, 1, 1) ~threads:(32, 1, 1) ~shared:0
+  in
+  let out = B.create ~memory:Pinned d (4 * 128 * launches) in
+  let a i j = (1000 * i) + (100 * j) in
+  let groups i j = ((i + j) mod 4) + 1 in
+  let values i j =
+    let params = Bytes.make 24 '\000' in
+    Bytes.set_int64_le params 0 (Int64.of_int (4 * 128 * j));
+    Bytes.set_int64_le params 8 (Int64.of_int (a i j));
+    Bytes.set_int32_le params 16 1l;
+    {
+      Sub.groups = (groups i j, 1, 1);
+      threads = (32, 1, 1);
+      shared = 0;
+      params;
+    }
+  in
+  let play i =
+    Rig.Point.wait (submitted (s, Array.init launches (values i)) [| out |]);
+    for j = 0 to launches - 1 do
+      let n = 32 * groups i j in
+      equal (array int)
+        ~msg:(strf "submit %d, launch %d's words" i j)
+        (Array.init n (fun k -> a i j + k))
+        (Array.init n (fun k -> H.get32 (H.at out + (4 * ((128 * j) + k)))))
+    done
+  in
+  let ((), made), counts =
+    replaying g (fun () ->
+        making g (fun () ->
+            for i = 0 to plays - 1 do
+              play i
+            done))
+  in
+  equal int ~msg:"graphs made" 1 made;
+  equal (pair int int) ~msg:"runs played and plain launches"
+    (plays - 1, launches)
+    counts
+
+(* free_cache destroys a device's graphs and forgets its keys: a submission's
+   next play is its first again, plain, and the one after makes its graph again.
+   Each play stores its launches' own values. *)
+let graphs_freed () =
   S.with_ @@ fun { d; g } ->
   let n = 37 in
   let out = B.create ~memory:Pinned d (4 * n) in
   let play first =
-    let run = stores d ~first n in
-    let made = C.made g in
-    let (), counts =
-      replaying g (fun () -> Rig.Point.wait (submitted run [| out |]))
+    let ((), made), counts =
+      replaying g (fun () ->
+          making g (fun () ->
+              Rig.Point.wait (submitted (stores d ~first n) [| out |])))
     in
-    equal (pair int int) ~msg:"pieces and plain launches" (2, 0) counts;
     equal (array int) ~msg:"the launches' words"
       (Array.init n (fun j -> first + j))
       (words out n);
-    C.made g - made
+    (made, counts)
   in
-  equal int ~msg:"the chains it made" 2 (play 1);
+  let counts = pair int (pair int int) in
+  let msg what = what ^ ": graphs made, runs played and plain launches" in
+  equal counts ~msg:(msg "the first play") (0, (0, n)) (play 1);
+  equal counts ~msg:(msg "the second play") (1, (1, 0)) (play 101);
   Rig.free_cache d;
-  equal int ~msg:"the chains it made after free_cache" 2 (play 101)
+  equal counts
+    ~msg:(msg "the first play after free_cache")
+    (0, (0, n))
+    (play 201);
+  equal counts
+    ~msg:(msg "the second play after free_cache")
+    (1, (1, 0))
+    (play 301)
 
-(* A free_cache while a chain's launches wait on COMPUTE:0 behind a kernel that
-   spins gives the chain back all the same: a submission between the free_cache
-   and the kernel's end makes the chain again, and each launch, queued or later,
-   runs its own values once the kernel ends. The image loads before the kernel,
+(* A free_cache while a graph's launches wait on COMPUTE:0 behind a kernel that
+   spins destroys the graph all the same, and its queued launches run their own
+   values once the kernel ends: a run of the graph's functions then plays plain,
+   and its next play makes the graph again. The image loads before the kernel,
    since a load waits for the context's queued work. *)
-let chains_freed_queued () =
+let graphs_freed_queued () =
   S.with_ @@ fun ({ d; g } as t) ->
   if S.attribute watchdog <> 0 then
     skip ~reason:"a display watchdog ends long kernels" ();
@@ -1635,69 +1699,44 @@ let chains_freed_queued () =
     run_of d (List.init n (fun j -> store_id d (first + j) (first + j + 1)))
   in
   let first = run 0 and second = run n in
+  for _ = 1 to 2 do
+    Rig.Point.wait (submitted first [| out |])
+  done;
+  H.write (H.at out) (String.make (4 * 2 * n) '\000');
   let flag = require_some (C.alloc g Pinned 8) in
-  let made, counts =
+  let queued, after =
     Fun.protect ~finally:(fun () -> H.set64 (host flag) 1) @@ fun () ->
     let spun = spin t flag in
-    replaying g @@ fun () ->
-    ignore (submitted first [| out |] : Rig.Point.t);
-    let made = C.made g in
+    let (), queued =
+      replaying g (fun () -> ignore (submitted first [| out |] : Rig.Point.t))
+    in
     Rig.free_cache d;
     equal bool ~msg:"the kernel, still spinning" false (Rig.Point.reached spun);
-    let later = submitted second [| out |] in
-    H.set64 (host flag) 1;
-    Rig.Point.wait later;
-    C.made g - made
+    let after =
+      replaying g @@ fun () ->
+      making g @@ fun () ->
+      ignore (submitted second [| out |] : Rig.Point.t);
+      let later = submitted second [| out |] in
+      H.set64 (host flag) 1;
+      Rig.Point.wait later
+    in
+    (queued, after)
   in
   C.free g flag;
-  equal int ~msg:"the chains made after free_cache" 1 made;
-  equal (pair int int) ~msg:"pieces and plain launches" (2, 0) counts;
+  equal (pair int int) ~msg:"the queued run's played and plain launches" (1, 0)
+    queued;
+  let ((), made), counts = after in
+  equal int ~msg:"the graphs made after free_cache" 1 made;
+  equal (pair int int) ~msg:"runs played and plain launches after free_cache"
+    (1, n) counts;
   equal (array int) ~msg:"each launch's own words"
     (Array.init (2 * n) (fun j -> j + 1))
     (words out (2 * n))
 
-(* A free_cache of another domain while a submit grows its chain gives back
-   nothing: the submit's room installs the chain its grow made, with no second
-   grow, and its piece plays through it. A free_cache after the submit gives the
-   chain back: the next submission makes it again. *)
-let chains_kept_growing () =
-  let device = ref None and grows = Atomic.make 0 in
-  let module Driver = struct
-    include C
-
-    let grow g =
-      let grown = C.grow g in
-      if Atomic.fetch_and_add grows 1 = 0 then begin
-        let d = Option.get !device in
-        Domain.join (Domain.spawn (fun () -> Rig.free_cache d))
-      end;
-      grown
-  end in
-  let ({ S.d; g } as t) = S.open_as (module Driver) in
-  Fun.protect ~finally:(fun () -> S.close t) @@ fun () ->
-  device := Some d;
-  let n = 5 in
-  let out = B.create ~memory:Pinned d (4 * n) in
-  let made = C.made g in
-  let (), counts =
-    replaying g (fun () ->
-        Rig.Point.wait (submitted (stores d ~first:1 n) [| out |]))
-  in
-  equal int ~msg:"grows" 1 (Atomic.get grows);
-  equal int ~msg:"chains made" 1 (C.made g - made);
-  equal (pair int int) ~msg:"pieces and plain launches" (1, 0) counts;
-  equal (array int) ~msg:"the launches' words"
-    (Array.init n (fun j -> 1 + j))
-    (words out n);
-  Rig.free_cache d;
-  let made = C.made g in
-  Rig.Point.wait (submitted (stores d ~first:101 n) [| out |]);
-  equal int ~msg:"chains made after the submit's free_cache" 1 (C.made g - made)
-
-(* The test's executable, run with [jitless] where CUDA compiles no PTX,
-   prints what loading fixtures/kernels.ptx on GPU 0 answers, then the
-   counter of two [step]s of fixtures/kernels.cubin in one submit, and the
-   device's pieces and plain launches. *)
+(* The test's executable, run with [jitless] where CUDA compiles no PTX, prints
+   what loading fixtures/kernels.ptx on GPU 0 answers, then the counter of two
+   submits of two [step]s each of fixtures/kernels.cubin, and the device's runs
+   played through a graph and plain launches. *)
 let jitless = "--jitless"
 
 let print_jitless () =
@@ -1717,13 +1756,14 @@ let print_jitless () =
           (fun b -> Bytes.set_int64_le b 8 (Int64.of_int i))
       in
       Rig.Point.wait (S.submit_work t [ step 0; step 1 ]);
-      let pieces, plain = C.replays g in
-      Printf.printf "%d %d %d\n%!" (H.get64 (H.at counter)) pieces plain
+      Rig.Point.wait (S.submit_work t [ step 2; step 3 ]);
+      let played, plain = C.replays g in
+      Printf.printf "%d %d %d\n%!" (H.get64 (H.at counter)) played plain
 
 (* A GPU whose driver compiles no PTX, as under CUDA_DISABLE_PTX_JIT=1 in a
-   process of its own, has no placeholder: a cubin loads all the same, and
-   its run of two launches plays plain. *)
-let without_placeholder () =
+   process of its own, loads a cubin, whose run of two launches plays plain,
+   then through the graph its second play makes. *)
+let jitless_graphs () =
   let arch = S.with_ (fun { g; _ } -> (C.facts g).arch) in
   if arch <> "sm_89" then
     skip ~reason:"fixtures/kernels.cubin is compiled for sm_89" ();
@@ -1733,30 +1773,30 @@ let without_placeholder () =
   | [ ptx; ran; "" ] ->
       contains ~msg:"kernels.ptx's load"
         ~sub:"loading the image: CUDA_ERROR_JIT_COMPILATION_DISABLED" ptx;
-      equal string ~msg:"the counter, pieces and plain launches" "2 0 2" ran
+      equal string ~msg:"the counter, runs played and plain launches" "4 1 2"
+        ran
   | _ -> failf "the child printed %S" out
 
 let replay =
   group "replay"
     [
-      test "a chain's node runs the bounds of a launch from the placeholder"
-        placeholder_bounds;
-      test "an update CUDA refuses runs its piece plain" refused_update;
+      test "a graph's node runs the bounds of a launch, made and rewritten"
+        graph_bounds;
+      test "a node CUDA refuses to make runs its run plain" (refused_node 1);
+      test "a node CUDA refuses to rewrite runs its run plain" (refused_node 2);
       prop ~count:200
-        "runs play in order, cut at 32 and at a launch's first wait for COPY:0"
+        "runs play in order, through a graph from a key's second play, cut at \
+         a launch's first wait for COPY:0"
         order_case order_law;
-      test "an image unloads while a chain holds its function" unload_chained;
-      test "two submits that need one new length make its chain once"
-        one_growth;
-      test "free_cache gives back the chains a submission made" chains_freed;
+      test "an image unloads while a graph holds its function" unload_graphed;
+      test "one submission over many grids makes one graph" many_grids;
+      test "free_cache gives back the graphs a submission made" graphs_freed;
       test
-        "free_cache gives back a chain whose launches are queued, which run \
+        "free_cache gives back a graph whose launches are queued, which run \
          their own values"
-        chains_freed_queued;
-      test "free_cache leaves a submit the chain it is growing"
-        chains_kept_growing;
-      test "a GPU whose driver compiles no PTX loads a cubin and plays plain"
-        without_placeholder;
+        graphs_freed_queued;
+      test "a GPU whose driver compiles no PTX plays a cubin through a graph"
+        jitless_graphs;
     ]
 
 (* The shared device: the stateful tests' programs use one device, opened by the
@@ -1975,64 +2015,165 @@ let registry_commands ~cover =
       Registry.free Registry.free_sys;
   ]
 
-(* Chains with launches queued *)
+(* Graphs with launches queued *)
 
-module Chains = struct
-  type kind = Step | Set
+module Graphs = struct
+  (* A part of a submit. [Step w] steps counter [w] through kernels.ptx's
+     [step], which stores the next value only if the counter holds the launch's
+     own. [Ids] runs launch.ptx's [ids] over [groups] of [threads], which stores
+     [a + b k] into word [at + k] of out [o] for each thread [k]. [Copy o]
+     copies the source's words into out [o], a part that is no launch, so it
+     cuts the run. A launch that ran another launch's parameters, bounds or
+     buffer, or out of order, leaves a counter or an out off the model's. *)
+  type part =
+    | Step of int
+    | Ids of {
+        o : int;
+        at : int;
+        a : int;
+        b : int;
+        groups : int;
+        threads : int;
+      }
+    | Copy of int
 
-  (* A launch advances one of two counters: [Step] through kernels.ptx's
-     [step], which stores the next value only if the counter holds the
-     launch's own, [Set] through launch.ptx's [ids], which stores the
-     launch's next value. A launch that ran another launch's parameters, or
-     before the launches it follows, leaves its counter off the model's. *)
-  type launch = kind * int
+  (* The functions of a submit's launches: one of a few sequences, so that keys
+     recur, the last longer than 32. *)
+  type fn = S | I
 
-  let launches : launch list Gen.t =
-    let name = function Step -> "step" | Set -> "set" in
-    let pp ppf ls =
-      Format.fprintf ppf "[%s]"
-        (String.concat " "
-           (List.map (fun (k, w) -> strf "%s%d" (name k) w) ls))
+  let templates =
+    [|
+      [ S; I; I; S; I ]; List.init 34 (fun i -> if i mod 2 = 0 then I else S);
+    |]
+
+  (* The words of an out, and the most words an [Ids] stores. *)
+  let out_words = 64
+  let ids_words = 32
+
+  (* A submit: its template, the out of its copy, if any, and the parts of each
+     of its rounds, which share their functions, so a submit plays a shape one
+     to three times. *)
+  type submit = { template : int; copy : int option; rounds : part list list }
+
+  let pp_part ppf = function
+    | Step w -> Format.fprintf ppf "step%d" w
+    | Ids { o; at; a; b; groups; threads } ->
+        Format.fprintf ppf "ids%d@%d:%d+%dk/%dx%d" o at a b groups threads
+    | Copy o -> Format.fprintf ppf "copy%d" o
+
+  let pp ppf s =
+    let round ppf ps =
+      Format.fprintf ppf "[%a]"
+        (Format.pp_print_list ~pp_sep:Format.pp_print_space pp_part)
+        ps
     in
-    let length =
-      Gen.frequency
-        [
-          (2, Gen.of_list ~pp:Format.pp_print_int [ 1; 2; 31; 32; 33 ]);
-          (1, Gen.int_range 1 40);
-        ]
+    Format.pp_print_list ~pp_sep:Format.pp_print_space round ppf s.rounds
+
+  let part_of =
+    let open Gen in
+    function
+    | S -> map (fun w -> Step w) (int_range 0 1)
+    | I ->
+        let+ o = int_range 0 1
+        and+ at = int_range 0 (out_words - ids_words)
+        and+ a = int_range 0 1000
+        and+ b = int_range 0 3
+        and+ groups = int_range 1 4
+        and+ threads = int_range 1 (ids_words / 4) in
+        Ids { o; at; a; b; groups; threads }
+
+  (* A submit's rounds take a template's functions, and one submit in four puts
+     a copy amid them. *)
+  let submits : submit Gen.t =
+    let open Gen in
+    let parts fns =
+      List.fold_right
+        (fun f rest ->
+          let+ p = part_of f and+ ps = rest in
+          p :: ps)
+        fns (constant [])
     in
-    let launch =
-      Gen.pair
-        (Gen.of_list ~pp:(fun ppf k -> Format.pp_print_string ppf (name k))
-           [ Step; Set ])
-        (Gen.int_range 0 1)
+    let amid copy ps =
+      match copy with
+      | None -> ps
+      | Some o ->
+          let at = List.length ps / 2 in
+          List.filteri (fun i _ -> i < at) ps
+          @ (Copy o :: List.filteri (fun i _ -> i >= at) ps)
     in
-    Gen.with_pp pp (Gen.list ~size:length launch)
+    with_pp pp
+      (let* template = int_range 0 (Array.length templates - 1) in
+       let+ rounds = list ~size:(int_range 1 3) (parts templates.(template))
+       and+ copy =
+         frequency [ (3, constant None); (1, map Option.some (int_range 0 1)) ]
+       in
+       { template; copy; rounds = List.map (amid copy) rounds })
 
-  (* The reference: each counter's value once the work submitted ends. *)
-  let make () = [| 0; 0 |]
+  (* The source's word [k]. *)
+  let source k = 5000 + k
 
-  let rec changes = function
-    | (k, _) :: ((k', _) :: _ as rest) -> k <> k' || changes rest
-    | [] | [ _ ] -> false
+  (* The reference: each counter's and each out's words once the work submitted
+     ends; and the plays of each shape, a template and whether a copy cuts it,
+     since the last free_cache, and the shapes played before it. A shape's first
+     run, before any copy, is one key: copies and outs cut only the runs after a
+     copy. The system's device starts with no key. *)
+  type model = {
+    counters : int array;
+    outs : int array array;
+    plays : (int * bool, int) Hashtbl.t;
+    before : (int * bool, unit) Hashtbl.t;
+  }
 
-  let submit ?(cover = fun label cond -> cover label cond) m ls =
-    let n = List.length ls in
-    cover "a run of one launch" (n = 1);
-    cover "a run of more than 32 launches" (n > 32);
-    cover "a run whose function changes" (changes ls);
-    List.iter (fun (_, w) -> m.(w) <- m.(w) + 1) ls
+  let make () =
+    {
+      counters = [| 0; 0 |];
+      outs = Array.init 2 (fun _ -> Array.make out_words 0);
+      plays = Hashtbl.create 8;
+      before = Hashtbl.create 8;
+    }
 
-  let read m = (m.(0), m.(1))
+  let run_part m = function
+    | Step w -> m.counters.(w) <- m.counters.(w) + 1
+    | Ids { o; at; a; b; groups; threads } ->
+        for k = 0 to (groups * threads) - 1 do
+          m.outs.(o).(at + k) <- a + (b * k)
+        done
+    | Copy o -> m.outs.(o) <- Array.init out_words source
 
-  (* The system: submits never wait, so a submit updates chains whose earlier
-     launches are still queued, and a free_cache gives back chains whose
-     launches may still be queued. A lock orders each value's calls, and two
-     values' calls run concurrently; a free_cache takes no lock, so on two
-     domains it runs beside a submit. *)
+  (* A shape's first play launches its first run plain, its second makes that
+     run's graph, and later plays rewrite it. *)
+  let submit ?(cover = fun label cond -> cover label cond) m s =
+    let shape = (s.template, s.copy <> None) in
+    cover "a run of more than 32 launches" (s.template = 1 && s.copy = None);
+    cover "a run cut by a copy" (s.copy <> None);
+    List.iter
+      (fun parts ->
+        let plays = Option.value ~default:0 (Hashtbl.find_opt m.plays shape) in
+        cover "a shape's first play" (plays = 0);
+        cover "a shape's second play" (plays = 1);
+        cover "a shape's later play" (plays >= 2);
+        cover "a shape's first play after a free_cache"
+          (plays = 0 && Hashtbl.mem m.before shape);
+        Hashtbl.replace m.plays shape (plays + 1);
+        List.iter (run_part m) parts)
+      s.rounds
+
+  let free_cache m =
+    Hashtbl.iter (fun shape _ -> Hashtbl.replace m.before shape ()) m.plays;
+    Hashtbl.reset m.plays
+
+  let read m = Array.concat (m.counters :: Array.to_list m.outs)
+
+  (* The system: submits never wait, so a submit rewrites graphs whose earlier
+     launches are still queued, and a free_cache destroys graphs whose launches
+     may still be queued. A lock orders each value's calls, and two values'
+     calls run concurrently; a free_cache takes no lock, so on two domains it
+     runs beside a submit. *)
   type sys = {
     t : S.t;
     counters : B.t array;
+    outs : B.t array;
+    src : B.t;
     values : int array;
     lock : Mutex.t;
     mutable last : Rig.Point.t option;
@@ -2040,61 +2181,83 @@ module Chains = struct
 
   let start () =
     let t = shared () in
+    Rig.free_cache t.d;
+    let pinned n = B.create ~memory:Pinned t.d n in
     let counter _ =
-      let b = B.create ~memory:Pinned t.d 8 in
+      let b = pinned 8 in
       H.set64 (H.at b) 0;
+      b
+    in
+    let filled f =
+      let b = pinned (4 * out_words) in
+      for k = 0 to out_words - 1 do
+        H.set32 (H.at b + (4 * k)) (f k)
+      done;
       b
     in
     {
       t;
       counters = Array.init 2 counter;
+      outs = Array.init 2 (fun _ -> filled (fun _ -> 0));
+      src = filled source;
       values = [| 0; 0 |];
       lock = Mutex.create ();
       last = None;
     }
 
-  let work s (kind, w) =
-    let v = s.values.(w) in
-    s.values.(w) <- v + 1;
-    let uses = [| (s.counters.(w), Rig.Read_write, 0) |] in
-    match kind with
-    | Step ->
-        Rig_gpu_support.launching (kernels_image s.t.d) "step" ~params:16 uses
+  let work s = function
+    | Step w ->
+        let v = s.values.(w) in
+        s.values.(w) <- v + 1;
+        Rig_gpu_support.launching (kernels_image s.t.d) "step" ~params:16
+          [| (s.counters.(w), Rig.Read_write, 0) |]
           (fun b -> Bytes.set_int64_le b 8 (Int64.of_int v))
-    | Set ->
-        Rig_gpu_support.launching (launch_image s.t.d) "ids" ~params:24 uses
-          (fun b -> Bytes.set_int64_le b 8 (Int64.of_int (v + 1)))
+    | Ids { o; at; a; b; groups; threads } ->
+        Rig_gpu_support.launching (launch_image s.t.d) "ids" ~params:24 ~groups
+          ~threads
+          [| (s.outs.(o), Rig.Read_write, 0) |]
+          (fun p ->
+            Bytes.set_int64_le p 0 (Int64.of_int (4 * at));
+            Bytes.set_int64_le p 8 (Int64.of_int a);
+            Bytes.set_int32_le p 16 (Int32.of_int b))
+    | Copy o ->
+        Rig_gpu_support.work
+          Sub.(copy ~src:(Buffer s.src) ~dst:(Buffer s.outs.(o)))
 
-  let submit_sys s ls =
+  let submit_sys s sub =
     Mutex.protect s.lock (fun () ->
-        s.last <- Some (S.submit_work s.t (List.map (work s) ls)))
+        List.iter
+          (fun parts ->
+            s.last <- Some (S.submit_work s.t (List.map (work s) parts)))
+          sub.rounds)
 
-  let free_cache s = Rig.free_cache s.t.d
+  let free_cache_sys s = Rig.free_cache s.t.d
   let wait s = Option.iter Rig.Point.wait s.last
 
   let read_sys s =
     Mutex.protect s.lock (fun () ->
         wait s;
-        let value w = H.get64 (H.at s.counters.(w)) in
-        (value 0, value 1))
+        let counter w = H.get64 (H.at s.counters.(w)) in
+        let out o = words s.outs.(o) out_words in
+        Array.concat [ [| counter 0; counter 1 |]; out 0; out 1 ])
 
   let release s = Mutex.protect s.lock (fun () -> wait s)
 end
 
-let chains = abstract "c" ~release:Chains.release
+let graphs = abstract "c" ~release:Graphs.release
 
-(* On two domains a submit's covers count once per order, so the model
-   labels nothing there. *)
-let chains_commands ~cover =
+(* On two domains a submit's covers count once per order, so the model labels
+   nothing there. *)
+let graphs_commands ~cover =
   [
-    command "start" (Gen.unit @-> makes chains) Chains.make Chains.start;
+    command "start" (Gen.unit @-> makes graphs) Graphs.make Graphs.start;
     command "submit"
-      (chains ^-> Chains.launches @-> returns unit)
-      (Chains.submit ~cover) Chains.submit_sys;
-    command "free_cache" (chains ^-> returns unit) ignore Chains.free_cache;
-    command "read"
-      (chains ^-> returns (pair int int))
-      Chains.read Chains.read_sys;
+      (graphs ^-> Graphs.submits @-> returns unit)
+      (Graphs.submit ~cover) Graphs.submit_sys;
+    command "free_cache"
+      (graphs ^-> returns unit)
+      Graphs.free_cache Graphs.free_cache_sys;
+    command "read" (graphs ^-> returns (array int)) Graphs.read Graphs.read_sys;
   ]
 
 let stateful =
@@ -2105,14 +2268,14 @@ let stateful =
       stateful ~count:20 ~domains:2
         "map_host from two domains shares a host range both ways"
         (registry_commands ~cover:(fun _ _ -> ()));
-      stateful ~count:30 ~steps:20
-        "chains play each launch's own values with launches queued, across \
-         free_caches"
-        (chains_commands ~cover);
+      stateful ~count:100 ~steps:30
+        "runs play each launch's own values through graphs with launches \
+         queued, across free_caches"
+        (graphs_commands ~cover);
       stateful ~count:5 ~domains:2
-        "chains from two domains play each launch's own values, across \
-         free_caches"
-        (chains_commands ~cover:(fun _ _ -> ()));
+        "runs from two domains play each launch's own values through graphs, \
+         across free_caches"
+        (graphs_commands ~cover:(fun _ _ -> ()));
     ]
 
 (* Reads beside later work *)

@@ -439,43 +439,67 @@ struct stamp {
 
 /* Replay
 
-   A submission's runs of launches play through chains: graphs of n kernel
-   nodes, each after the one before, one of each length n from 2 to CHAIN
-   for a device. A chain is made from the placeholder kernel, which does
-   nothing, at the first submit that needs its length: rig_cuda_room
-   answers RIG_GROW, and caml_rig_cuda_grow makes it outside the turn. A
-   device that holds no placeholder plays every piece plain.
-
-   A run is a sequence of consecutive launches, cut before a launch that
-   starts after a part of COPY:0 that COMPUTE:0 has not yet waited for
-   ([across]). A run of one launches plain. A longer one is cut into the
-   fewest pieces of at most CHAIN launches, of lengths that differ by at
-   most one ([piece]); each piece updates every node of the chain of its
-   length to its launches, then launches the chain, one call for its
-   kernels:
+   A run is a sequence of consecutive launches, cut before a part that is no
+   launch, before a launch whose function runs plain, and before a launch
+   that starts after a part of COPY:0 that COMPUTE:0 has not yet waited for
+   ([across]). A run of one launches plain. A longer one plays through the
+   graph of its key, the sequence of its launches' functions: a CUDA graph of
+   one kernel node a launch, each after the one before, launched with one
+   call for its kernels:
 
      parts    L1 ... L40   C   L41 L42 L43     (L a launch, C a copy)
-     pieces   [20]  [20]   C   [    3    ]
+     runs     [   40    ]  C   [    3    ]
 
-   [held] is the module of each node's function, NULL where unknown: an
-   unload points the nodes of its module, and the unknown ones, back at the
-   placeholder before CUDA unloads the module. A chain keeps its graph,
-   whose nodes its updates name, until it is destroyed: by a trim
-   (rig_cuda_trim), after which the next submit that needs its length makes
-   it again, or by the stop. */
+   The device keeps a table of the keys its runs played. A key's first play
+   enters it, seen, and launches the run plain. Its second play makes its
+   graph from the run's own launches ([make]), and each later play rewrites
+   the nodes whose launch bytes differ from the run's ([rewrite]): grid,
+   block, shared bytes and parameter bytes. On the GPU a node that follows
+   a rewritten node launches as slowly as a graph's first node, for the
+   graph's life, whatever the rewrite changed (measured on an RTX 5000 Ada
+   under the 620 driver: 0.28 us a node). So a graph is made from launches
+   that ran, and a key names its functions, so that a run whose functions
+   recur keeps the nodes of the launches that did not change unrewritten.
 
-#define CHAIN 32
+   A make CUDA refuses for lack of memory leaves every key not yet made
+   plain until the next trim ([no_room]); one refused for another reason
+   while the context stands leaves its key plain until then, or, refused at
+   a node, its function plain for good, as a rewrite CUDA refuses does. An
+   unload drops the keys that name a function of its module, before the
+   module's functions are freed, so that no key outlives its functions. A
+   trim and the stop drop every key. CUDA frees a graph whose launches are
+   queued once they end: "If the executable graph is in-flight, it will not
+   be terminated, but rather freed asynchronously on completion" (CUDA
+   Driver API, Graph Management, cuGraphExecDestroy).
 
-struct chain {
-  CUgraph graph;
-  CUgraphExec exec;
-  CUgraphNode nodes[CHAIN];
-  CUmodule held[CHAIN];
+   Measured there, a graph holds about 8.3 KiB of GPU memory a node and 85
+   KiB besides, and its host memory 8 KiB a node of 20 parameter bytes to 24
+   KiB of 4 KiB; a make takes about 4.4 us a node. */
+
+/* A node of a made key: CUDA's node, the launch bytes it holds but its
+   parameters (grid, block, shared bytes), and where its parameters lie in
+   its key's [params]. */
+struct node {
+  CUgraphNode node;
+  unsigned int dims[7];
+  size_t at;
 };
 
-/* The chain of a length CUDA refused to make, for a reason other than
-   memory or a failed context: the pieces of that length launch plain. */
-static struct chain unmade;
+enum { SEEN, MADE, REFUSED };
+
+/* A key of the device's table: the next of its bucket, its hash, its
+   functions, and its state; once made, its graph, its nodes and their
+   parameters. */
+struct key {
+  struct key *next;
+  uint64_t hash;
+  int n, state;
+  CUgraph graph;
+  CUgraphExec exec;
+  struct node *nodes;
+  uint8_t *params;
+  const struct function *fns[];
+};
 
 /* A copy out's event, recorded behind its parts, whose address is its
    ticket; the next free one while it is free. */
@@ -534,17 +558,17 @@ struct device {
   int out_failed;
   char out_failure[256];
   pthread_mutex_t out_mutex;
-  /* Replay: the chains by length, which room installs from [handed], where
-     grow leaves what it made; the placeholder kernel and its module; and
-     the pieces played through a chain, the launches sent plain and the
-     chains made. [mutex] guards [chains], [handed] and the placeholder,
-     holds a chain's nodes for the updates of a submit or an unload, and is
-     held through a grow's makes and a trim's destroys. */
+  /* Replay: the table of keys, [buckets] lists of them, a power of two, by
+     their hash, [nkeys] in all; whether CUDA lacked memory for a make since
+     the last trim; and the runs played through a graph, the launches sent
+     plain and the graphs made. [mutex] guards the table and [no_room], and
+     is held through a submit's makes and rewrites, an unload's drops and a
+     trim's. */
   pthread_mutex_t mutex;
-  struct chain *chains[CHAIN + 1], *handed[CHAIN + 1];
-  CUfunction placeholder;
-  CUmodule placeholder_module;
-  _Atomic uint64_t pieces, plain, made;
+  struct key **keys;
+  size_t buckets, nkeys;
+  int no_room;
+  _Atomic uint64_t played, plain, made;
 };
 
 /* A device's edge, kept for the process: its word, the last value its
@@ -1062,9 +1086,9 @@ value caml_rig_cuda_load_module(value v_self, value v_image) {
 /* What a launch of a function reads: the function and its module, the
    most threads a group of it has, and the most dynamic shared memory a
    group of it takes, which load_module set; the bytes of its parameters;
-   and whether it launches plain, never through a chain: one that needs
-   clusters, which CUDA checks only at a launch, or whose update CUDA
-   refused ([play]). The submits write [plain] under the turn. */
+   and whether it launches plain, never through a graph: one that needs
+   clusters, which CUDA checks only at a launch, or whose node CUDA refused
+   ([unplay]). The submits write [plain] under the turn. */
 struct function {
   CUfunction f;
   CUmodule module;
@@ -1161,6 +1185,14 @@ value caml_rig_cuda_unload(value v_context, value v_module) {
 static CUresult query(CUstream q) {
   CUresult s = p_cuStreamQuery(q);
   return s == CUDA_ERROR_NOT_READY ? CUDA_SUCCESS : s;
+}
+
+/* The error a stream of the device met, which ended the context's work and
+   which CUDA answers to every call on its streams, or [0]; [0] once
+   stopped, its streams gone. */
+static CUresult streams_failed(struct device *d) {
+  CUresult s = query(d->streams[0]);
+  return s != CUDA_SUCCESS ? s : query(d->streams[1]);
 }
 
 /* Submissions */
@@ -1365,14 +1397,15 @@ static CUresult work(struct submission *s, CUstream stream,
   }
 }
 
-/* Runs and pieces (Replay) */
+/* Runs (Replay) */
 
-/* The steps of a chain's play a failure names. */
-static const char updating[] = "updating a chain of kernels",
-                  replaying[] = "launching a chain of kernels";
+/* The steps of a run's play a failure names. */
+static const char making[] = "making a graph of kernels",
+                  updating[] = "updating a graph of kernels",
+                  replaying[] = "launching a graph of kernels";
 
-/* Whether the part [p] is a launch that may play through a chain. */
-static int chained(const struct rig_part *p) {
+/* Whether the part [p] is a launch that may play through a graph. */
+static int graphed(const struct rig_part *p) {
   return p->kind == RIG_LAUNCH &&
          !((const struct function *)p->launch.launch)->plain;
 }
@@ -1388,91 +1421,285 @@ static int across(const struct rig_part *p, int i, int seen) {
   return 0;
 }
 
-/* The end of the run of [p]'s [n] parts that starts at the chained launch
+/* The end of the run of [p]'s [n] parts that starts at the graphed launch
    [i], once COMPUTE:0 waited for COPY:0's parts before [seen]: the first
-   part after it that is no chained launch or that starts after a part of
+   part after it that is no graphed launch or that starts after a part of
    COPY:0 at or past [seen]. */
 static int run_end(const struct rig_part *p, int n, int i, int seen) {
   int j = i + 1;
-  while (j < n && chained(&p[j]) && !across(p, j, seen)) j++;
+  while (j < n && graphed(&p[j]) && !across(p, j, seen)) j++;
   return j;
 }
 
-/* The length of the first piece of a run of [left] launches. A run of
-   L > CHAIN launches takes m = ceil(L / CHAIN) pieces of floor(L / m) or
-   ceil(L / m) launches; the first takes ceil(L / m), which leaves m - 1
-   pieces' worth that the same rule splits the same way: 33 is 17 + 16, 65
-   is 22 + 22 + 21. */
-static int piece(int left) {
-  int pieces = (left + CHAIN - 1) / CHAIN;
-  return (left + pieces - 1) / pieces;
+/* The hash of the key of the [n] launches [p]: FNV-1a over the addresses
+   of their functions. */
+static uint64_t hash_of(const struct rig_part *p, int n) {
+  uint64_t h = UINT64_C(14695981039346656037);
+  for (int i = 0; i < n; i++)
+    h = (h ^ (uint64_t)(uintptr_t)p[i].launch.launch) *
+        UINT64_C(1099511628211);
+  return h;
 }
 
-/* Points node [i] of [c] at [k], recording its module [m]. */
-static CUresult set_node(struct chain *c, int i, const kernel_node *k,
-                         CUmodule m) {
-  node_params n;
-  memset(&n, 0, sizeof n);
-  n.type = CU_GRAPH_NODE_TYPE_KERNEL;
-  n.u.kernel = *k;
-  CUresult e = p_cuGraphExecNodeSetParams(c->exec, c->nodes[i], &n);
-  c->held[i] = e == CUDA_SUCCESS ? m : NULL;
-  return e;
+/* [d]'s key of the [n] launches [p], whose hash is [h], or NULL. */
+static struct key *find_key(const struct device *d,
+                            const struct rig_part *p, int n, uint64_t h) {
+  if (d->buckets == 0) return NULL;
+  for (struct key *k = d->keys[h & (d->buckets - 1)]; k != NULL;
+       k = k->next) {
+    int i = 0;
+    if (k->hash != h || k->n != n) continue;
+    while (i < n && k->fns[i] == p[i].launch.launch) i++;
+    if (i == n) return k;
+  }
+  return NULL;
 }
 
-/* Plays the [k] launches [p] through [c], the chain of their length: it
-   updates every node under the mutex, then launches [c] on COMPUTE:0 with
-   the mutex released, since cuGraphLaunch blocks while the stream is full.
-   An update CUDA refuses (CUDA_ERROR_INVALID_VALUE or
-   CUDA_ERROR_NOT_SUPPORTED) marks its function plain, sets [*refused] and
-   leaves [c] unlaunched; the caller then launches the piece plain, where
-   another error of the function meets it again. Any other error is the
-   context's. */
-static CUresult play(struct submission *s, struct chain *c,
-                     const struct rig_part *p, int k, int *refused) {
-  struct device *d = s->d;
-  CUresult e = CUDA_SUCCESS;
-  *refused = 0;
-  pthread_mutex_lock(&d->mutex);
-  for (int i = 0; i < k && e == CUDA_SUCCESS; i++) {
-    const struct function *fn = p[i].launch.launch;
-    struct extra x;
-    kernel_node node = node_of(s, &p[i], &x);
-    e = set_node(c, i, &node, fn->module);
-    if (e == CUDA_ERROR_INVALID_VALUE || e == CUDA_ERROR_NOT_SUPPORTED) {
-      ((struct function *)fn)->plain = 1;
-      *refused = 1;
+/* The buckets of a table's first key. */
+#define BUCKETS 64
+
+/* Doubles [d]'s buckets once it holds as many keys, or makes its first;
+   leaves them where the host has no memory for more. */
+static void widen(struct device *d) {
+  size_t m = d->buckets == 0 ? BUCKETS : 2 * d->buckets;
+  if (d->nkeys < d->buckets) return;
+  struct key **keys = calloc(m, sizeof *keys);
+  if (keys == NULL) return;
+  for (size_t b = 0; b < d->buckets; b++)
+    while (d->keys[b] != NULL) {
+      struct key *k = d->keys[b];
+      d->keys[b] = k->next;
+      k->next = keys[k->hash & (m - 1)];
+      keys[k->hash & (m - 1)] = k;
+    }
+  free(d->keys);
+  d->keys = keys;
+  d->buckets = m;
+}
+
+/* Enters the key of the [n] launches [p], whose hash is [h], into [d]'s
+   table, seen; nothing where the host has no memory for it, so that the
+   run's next play finds it unseen. */
+static void enter_key(struct device *d, const struct rig_part *p, int n,
+                      uint64_t h) {
+  widen(d);
+  if (d->buckets == 0) return;
+  struct key *k = calloc(1, sizeof *k + (size_t)n * sizeof k->fns[0]);
+  if (k == NULL) return;
+  k->hash = h;
+  k->n = n;
+  k->state = SEEN;
+  for (int i = 0; i < n; i++) k->fns[i] = p[i].launch.launch;
+  k->next = d->keys[h & (d->buckets - 1)];
+  d->keys[h & (d->buckets - 1)] = k;
+  d->nkeys++;
+}
+
+/* Destroys [k]'s graph, if made, and frees [k]. CUDA's answers are
+   dropped. */
+static void free_key(struct key *k) {
+  if (k->exec != NULL) p_cuGraphExecDestroy(k->exec);
+  if (k->graph != NULL) p_cuGraphDestroy(k->graph);
+  free(k->nodes);
+  free(k->params);
+  free(k);
+}
+
+/* Whether [k] names the function [f] or a function of the module [m];
+   every key does where both are NULL. */
+static int names(const struct key *k, CUmodule m, const struct function *f) {
+  if (m == NULL && f == NULL) return 1;
+  for (int i = 0; i < k->n; i++)
+    if (k->fns[i] == f || (m != NULL && k->fns[i]->module == m)) return 1;
+  return 0;
+}
+
+/* Drops [d]'s keys that name [f] or a function of [m], every key where
+   both are NULL ([names]), and frees the buckets of a table left empty. */
+static void drop_keys(struct device *d, CUmodule m, const struct function *f) {
+  for (size_t b = 0; b < d->buckets; b++) {
+    struct key **at = &d->keys[b];
+    while (*at != NULL) {
+      struct key *k = *at;
+      if (!names(k, m, f)) {
+        at = &k->next;
+        continue;
+      }
+      *at = k->next;
+      free_key(k);
+      d->nkeys--;
     }
   }
-  pthread_mutex_unlock(&d->mutex);
-  if (*refused) return CUDA_SUCCESS;
-  if (e != CUDA_SUCCESS) return in_step(s, updating, e);
-  e = in_step(s, replaying, p_cuGraphLaunch(c->exec, d->streams[0]));
-  if (e == CUDA_SUCCESS) count(&d->pieces);
-  return e;
+  if (d->nkeys > 0) return;
+  free(d->keys);
+  d->keys = NULL;
+  d->buckets = 0;
 }
 
-/* Enqueues on COMPUTE:0, once [order] placed the first, the run of
-   chained launches of [p] from [i] to [end]: each piece through the
-   chain of its length, or plain for a run of one or a length with no chain
-   made. After a refused update the rest of the run launches plain. */
+/* The bytes of the kernel node [k] but its parameters: its grid, its block
+   and its shared bytes, into [dims]. */
+static void dims_of(const kernel_node *k, unsigned int dims[7]) {
+  for (int a = 0; a < 3; a++) {
+    dims[a] = k->grid[a];
+    dims[3 + a] = k->block[a];
+  }
+  dims[6] = k->shared;
+}
+
+/* Makes the graph of the seen key [k] from the run's launches [p], one
+   node each after the one before, and records the bytes each node holds:
+   CUDA's status, with [k] as it was on a failure, and [*at] the node CUDA
+   refused to add, or -1. The host's lack of memory answers as CUDA's. */
+static CUresult make(struct submission *s, struct key *k,
+                     const struct rig_part *p, int *at) {
+  size_t bytes = 0, offset = 0;
+  for (int i = 0; i < k->n; i++) bytes += k->fns[i]->params;
+  struct node *nodes = calloc((size_t)k->n, sizeof *nodes);
+  uint8_t *params = malloc(bytes > 0 ? bytes : 1);
+  CUgraph graph = NULL;
+  CUgraphExec exec = NULL;
+  CUresult e = nodes == NULL || params == NULL ? CUDA_ERROR_OUT_OF_MEMORY
+                                               : p_cuGraphCreate(&graph, 0);
+  *at = -1;
+  for (int i = 0; i < k->n && e == CUDA_SUCCESS; i++) {
+    struct extra x;
+    node_params np;
+    memset(&np, 0, sizeof np);
+    np.type = CU_GRAPH_NODE_TYPE_KERNEL;
+    np.u.kernel = node_of(s, &p[i], &x);
+    e = p_cuGraphAddNode(&nodes[i].node, graph,
+                         i > 0 ? &nodes[i - 1].node : NULL, i > 0, &np);
+    if (e != CUDA_SUCCESS) *at = i;
+    dims_of(&np.u.kernel, nodes[i].dims);
+    nodes[i].at = offset;
+    if (x.size > 0) memcpy(params + offset, x.keys[1], x.size);
+    offset += x.size;
+  }
+  if (e == CUDA_SUCCESS) e = p_cuGraphInstantiateWithFlags(&exec, graph, 0);
+  if (e != CUDA_SUCCESS) {
+    if (graph != NULL) p_cuGraphDestroy(graph);
+    free(nodes);
+    free(params);
+    return e;
+  }
+  k->graph = graph;
+  k->exec = exec;
+  k->nodes = nodes;
+  k->params = params;
+  k->state = MADE;
+  return CUDA_SUCCESS;
+}
+
+/* Rewrites each node of the made key [k] whose bytes differ from its
+   launch's in [p] (cuGraphExecNodeSetParams), and records the new bytes:
+   CUDA's status, with [*at] the node it refused. A rewrite reaches the
+   graph's launches after it and none queued before, so it never waits for
+   the device's work. */
+static CUresult rewrite(struct submission *s, struct key *k,
+                        const struct rig_part *p, int *at) {
+  for (int i = 0; i < k->n; i++) {
+    struct node *o = &k->nodes[i];
+    struct extra x;
+    unsigned int dims[7];
+    kernel_node node = node_of(s, &p[i], &x);
+    dims_of(&node, dims);
+    if (memcmp(dims, o->dims, sizeof dims) == 0 &&
+        (x.size == 0 || memcmp(k->params + o->at, x.keys[1], x.size) == 0))
+      continue;
+    node_params np;
+    memset(&np, 0, sizeof np);
+    np.type = CU_GRAPH_NODE_TYPE_KERNEL;
+    np.u.kernel = node;
+    CUresult e = p_cuGraphExecNodeSetParams(k->exec, o->node, &np);
+    if (e != CUDA_SUCCESS) {
+      *at = i;
+      return e;
+    }
+    memcpy(o->dims, dims, sizeof dims);
+    if (x.size > 0) memcpy(k->params + o->at, x.keys[1], x.size);
+  }
+  return CUDA_SUCCESS;
+}
+
+/* Makes [f] run plain from now on and drops [d]'s keys that name it, which
+   no run plays again. */
+static void unplay(struct device *d, const struct function *f) {
+  ((struct function *)f)->plain = 1;
+  drop_keys(d, NULL, f);
+}
+
+/* The graph through which the run of the [n] launches [p] plays, made or
+   rewritten to hold them, into [*exec], or NULL where the run launches
+   plain: its key's first play, a key CUDA refused to make, or a function
+   whose node CUDA refused. CUDA's status, whose error fails the submit:
+   another error than a refusal, of a context that failed. Called under the
+   mutex. */
+static CUresult graph_of(struct submission *s, const struct rig_part *p,
+                         int n, CUgraphExec *exec) {
+  struct device *d = s->d;
+  uint64_t h = hash_of(p, n);
+  struct key *k = find_key(d, p, n, h);
+  int at = -1;
+  CUresult e;
+  *exec = NULL;
+  if (k == NULL) {
+    enter_key(d, p, n, h);
+    return CUDA_SUCCESS;
+  }
+  if (k->state == REFUSED || (k->state == SEEN && d->no_room))
+    return CUDA_SUCCESS;
+  if (k->state == MADE) {
+    e = rewrite(s, k, p, &at);
+    if (e == CUDA_ERROR_INVALID_VALUE || e == CUDA_ERROR_NOT_SUPPORTED) {
+      unplay(d, k->fns[at]);
+      return CUDA_SUCCESS;
+    }
+    if (e != CUDA_SUCCESS) return in_step(s, updating, e);
+  } else {
+    e = make(s, k, p, &at);
+    if (e == CUDA_ERROR_OUT_OF_MEMORY) {
+      d->no_room = 1;
+      return CUDA_SUCCESS;
+    }
+    if (e != CUDA_SUCCESS && streams_failed(d) != CUDA_SUCCESS)
+      return in_step(s, making, e);
+    if (e != CUDA_SUCCESS && at >= 0) {
+      unplay(d, k->fns[at]);
+      return CUDA_SUCCESS;
+    }
+    if (e != CUDA_SUCCESS) {
+      k->state = REFUSED;
+      return CUDA_SUCCESS;
+    }
+    count(&d->made);
+  }
+  *exec = k->exec;
+  return CUDA_SUCCESS;
+}
+
+/* Enqueues on COMPUTE:0, once [order] placed the first, the run of graphed
+   launches of [p] from [i] to [end]: through the graph of its key
+   ([graph_of]), or plain. The graph's launch runs with the mutex released,
+   since cuGraphLaunch blocks while the stream is full. Its nodes stay as
+   the run left them meanwhile: submits run one at a time, under the
+   device's turn, and no unload drops the key, since rig unloads a module
+   only once no work that runs it can run. */
 static CUresult play_run(struct submission *s, const struct rig_part *p,
                          int i, int end) {
   struct device *d = s->d;
+  CUgraphExec exec = NULL;
   CUresult e = CUDA_SUCCESS;
-  int refused = 0;
-  while (i < end && e == CUDA_SUCCESS) {
-    int k = refused ? end - i : piece(end - i);
-    struct chain *c = refused || k == 1 ? NULL : d->chains[k];
-    int played = 0;
-    if (c != NULL && c != &unmade) {
-      e = play(s, c, &p[i], k, &refused);
-      played = e == CUDA_SUCCESS && !refused;
-    }
-    for (int j = i; !played && j < i + k && e == CUDA_SUCCESS; j++)
-      e = in_step(s, launching, launch(s, d->streams[0], &p[j]));
-    i += k;
+  if (end - i > 1) {
+    pthread_mutex_lock(&d->mutex);
+    e = graph_of(s, &p[i], end - i, &exec);
+    pthread_mutex_unlock(&d->mutex);
   }
+  if (e == CUDA_SUCCESS && exec != NULL) {
+    e = in_step(s, replaying, p_cuGraphLaunch(exec, d->streams[0]));
+    if (e == CUDA_SUCCESS) count(&d->played);
+  }
+  for (int j = i; exec == NULL && j < end && e == CUDA_SUCCESS; j++)
+    e = in_step(s, launching, launch(s, d->streams[0], &p[j]));
   s->unrecorded[0] = 1;
   return e;
 }
@@ -1497,7 +1724,7 @@ static CUresult order(struct submission *s, const struct rig_part *p, int i) {
    after one copy on COPY:0, only the first launch that names it waits.
    The order costs one event per stream and no look ahead. A run of
    launches is cut before a launch that waits, so that the wait precedes
-   the piece that holds it and no earlier launch waits for COPY:0. */
+   the run that holds it and no earlier launch waits for COPY:0. */
 static CUresult run(struct submission *s, uint64_t v, const struct rig_part *p,
                     int n) {
   struct device *d = s->d;
@@ -1512,7 +1739,7 @@ static CUresult run(struct submission *s, uint64_t v, const struct rig_part *p,
     int q = p[i].queue;
     e = order(s, p, i);
     if (e != CUDA_SUCCESS) break;
-    if (chained(&p[i])) {
+    if (graphed(&p[i])) {
       int end = run_end(p, n, i, s->seen[0]);
       e = play_run(s, p, i, end);
       i = end;
@@ -1669,48 +1896,6 @@ static int runs(const struct device *d, const struct rig_part *p,
   return threads <= fn->threads && b->shared <= fn->shared;
 }
 
-/* The lengths of the pieces of [p]'s [n] parts with no chain in [d], as
-   bit n for length n, as rig_cuda_submit cuts them. */
-static uint64_t unchained(const struct device *d, const struct rig_part *p,
-                          int n) {
-  uint64_t missing = 0;
-  int seen[2] = {0, 0};
-  for (int i = 0; i < n;) {
-    int q = p[i].queue;
-    if (across(p, i, seen[q])) seen[q] = i;
-    if (!chained(&p[i])) {
-      i++;
-      continue;
-    }
-    int end = run_end(p, n, i, seen[0]);
-    while (i < end) {
-      int k = piece(end - i);
-      if (k > 1 && d->chains[k] == NULL) missing |= UINT64_C(1) << k;
-      i += k;
-    }
-  }
-  return missing;
-}
-
-/* Moves the chains grow handed into [d]'s, under the mutex: whether [d]
-   holds the placeholder that grow makes chains from. */
-static int install(struct device *d) {
-  pthread_mutex_lock(&d->mutex);
-  int placed = d->placeholder != NULL;
-  for (int k = 2; k <= CHAIN; k++) {
-    if (d->chains[k] != NULL || d->handed[k] == NULL) continue;
-    d->chains[k] = d->handed[k];
-    d->handed[k] = NULL;
-  }
-  pthread_mutex_unlock(&d->mutex);
-  return placed;
-}
-
-/* The lengths of chains the last room of the calling thread that answered
-   RIG_GROW found missing, which caml_rig_cuda_grow makes: rig calls grow
-   on that thread before the thread's next room. */
-static _Thread_local uint64_t asked;
-
 int rig_cuda_room(void *self, int nwaits, const struct rig_part *p, int n,
                   void *scratch, const uint8_t *args) {
   (void)nwaits;
@@ -1729,10 +1914,7 @@ int rig_cuda_room(void *self, int nwaits, const struct rig_part *p, int n,
       return RIG_NEVER;
     }
   }
-  /* A device without the placeholder plays its pieces plain. */
-  if (unchained(d, p, n) == 0 || !install(d)) return RIG_FITS;
-  asked = unchained(d, p, n);
-  return asked == 0 ? RIG_FITS : RIG_GROW;
+  return RIG_FITS;
 }
 
 int rig_cuda_submit(void *self, uint64_t v, const struct rig_wait *waits,
@@ -1984,14 +2166,6 @@ value caml_rig_cuda_word_at(value v_self) {
   return Val_long((intnat)Device_val(v_self)->word_at);
 }
 
-/* The error a stream of the device met, which ended the context's work and
-   which CUDA answers to every call on its streams, or [0]; [0] once
-   stopped, its streams gone. */
-static CUresult streams_failed(struct device *d) {
-  CUresult s = query(d->streams[0]);
-  return s != CUDA_SUCCESS ? s : query(d->streams[1]);
-}
-
 value caml_rig_cuda_failed(value v_self) {
   struct device *d = Device_val(v_self);
   CUresult s;
@@ -2000,210 +2174,50 @@ value caml_rig_cuda_failed(value v_self) {
   return Val_int(s);
 }
 
-/* Chains (Replay) */
+/* Graphs (Replay) */
 
-/* The placeholder's node: the kernel that does nothing, over one thread of
-   one group, with no parameters. */
-static kernel_node placeholder_node(const struct device *d) {
-  kernel_node k = {d->placeholder, {1, 1, 1}, {1, 1, 1}, 0,
-                   NULL,           NULL,      NULL,      NULL};
-  return k;
-}
-
-/* Makes [c], a chain of [n] nodes of the placeholder [k] of the module [m],
-   each after the one before, and instantiates it, or makes nothing and
-   answers CUDA's error. */
-static CUresult make_chain(struct chain *c, int n, const kernel_node *k,
-                           CUmodule m) {
-  CUresult s = p_cuGraphCreate(&c->graph, 0);
-  for (int i = 0; i < n && s == CUDA_SUCCESS; i++) {
-    node_params p;
-    memset(&p, 0, sizeof p);
-    p.type = CU_GRAPH_NODE_TYPE_KERNEL;
-    p.u.kernel = *k;
-    s = p_cuGraphAddNode(&c->nodes[i], c->graph,
-                         i > 0 ? &c->nodes[i - 1] : NULL, i > 0, &p);
-    c->held[i] = m;
-  }
-  if (s == CUDA_SUCCESS)
-    s = p_cuGraphInstantiateWithFlags(&c->exec, c->graph, 0);
-  if (s != CUDA_SUCCESS && c->graph != NULL) p_cuGraphDestroy(c->graph);
-  return s;
-}
-
-/* Destroys [*c], made or handed, and empties its place, unless it is
-   [unmade], which holds no memory and stays, so that its length's pieces
-   stay plain for the device's life. CUDA's answers are dropped. CUDA frees
-   a chain whose launches are queued or run once they end: "If the
-   executable graph is in-flight, it will not be terminated, but rather
-   freed asynchronously on completion" (CUDA Driver API, Graph Management,
-   cuGraphExecDestroy). */
-static void drop(struct chain **c) {
-  if (*c == NULL || *c == &unmade) return;
-  p_cuGraphExecDestroy((*c)->exec);
-  p_cuGraphDestroy((*c)->graph);
-  free(*c);
-  *c = NULL;
-}
-
-/* Destroys [d]'s chains, made and handed ([drop]), in its context, made
-   current, under the mutex. */
-static void unchain(struct device *d) {
-  pthread_mutex_lock(&d->mutex);
-  for (int k = 2; k <= CHAIN; k++) {
-    drop(&d->chains[k]);
-    drop(&d->handed[k]);
-  }
-  pthread_mutex_unlock(&d->mutex);
-}
-
-/* Whether [d] holds a chain, made or handed, but [unmade], under the
-   mutex. */
-static int holds_chain(struct device *d) {
-  int any = 0;
-  pthread_mutex_lock(&d->mutex);
-  for (int k = 2; k <= CHAIN && !any; k++)
-    any = (d->chains[k] != NULL && d->chains[k] != &unmade) ||
-          (d->handed[k] != NULL && d->handed[k] != &unmade);
-  pthread_mutex_unlock(&d->mutex);
-  return any;
-}
-
-/* Gives back [self]'s chains ([unchain]), in its context, made current.
-   It gives nothing back, and calls no CUDA, if the device holds no chain
-   ([holds_chain]), and nothing if the context cannot be made current: the
-   chains then stay until the next trim or the stop. rig calls it under the
-   turn, so no submit plays a chain meanwhile, and never while a submit is
-   between a room that answered RIG_GROW and its end, so no grow runs, no
-   chain appears between [holds_chain] and [unchain], and no submit's room
-   is owed a chain handed. [holds_chain] gives the mutex back before the
-   context is made current, which every path takes first. */
+/* Gives back [self]'s graphs and drops its keys ([drop_keys]), in its
+   context, made current, and lets it make graphs again. It calls no CUDA
+   if the device holds no key, and destroys nothing if the context cannot
+   be made current: the keys then stay until the next trim or the stop. rig
+   calls it under the turn, so no submit plays a graph meanwhile. The mutex
+   is given back before the context is made current, which every path
+   takes first. */
 void rig_cuda_trim(void *self) {
   struct device *d = ((struct edge *)self)->d;
-  if (!holds_chain(d)) return;
-  if (push(d->context) != CUDA_SUCCESS) return;
-  unchain(d);
+  pthread_mutex_lock(&d->mutex);
+  int any = d->nkeys > 0;
+  d->no_room = 0;
+  pthread_mutex_unlock(&d->mutex);
+  if (!any || push(d->context) != CUDA_SUCCESS) return;
+  pthread_mutex_lock(&d->mutex);
+  drop_keys(d, NULL, NULL);
+  pthread_mutex_unlock(&d->mutex);
   pop(CUDA_SUCCESS);
 }
 
-/* Whether [d] holds or was handed the chain of length [n], under the
-   mutex. */
-static int has_chain(const struct device *d, int n) {
-  return d->chains[n] != NULL || d->handed[n] != NULL;
-}
-
-/* Makes [d]'s chain of length [n] from the placeholder's node [k] and
-   hands it to the next room, under the mutex: CUDA's status, as [grow]
-   answers. A chain CUDA refuses to make while the context stands is handed
-   as [unmade]. */
-static CUresult hand(struct device *d, int n, const kernel_node *k) {
-  struct chain *c = calloc(1, sizeof *c);
-  if (c == NULL) return CUDA_ERROR_OUT_OF_MEMORY;
-  CUresult s = make_chain(c, n, k, d->placeholder_module);
-  if (s != CUDA_SUCCESS) {
-    free(c);
-    if (s == CUDA_ERROR_OUT_OF_MEMORY) return s;
-    CUresult failed = streams_failed(d);
-    if (failed != CUDA_SUCCESS) return failed;
-    c = &unmade;
-  }
-  if (c != &unmade)
-    atomic_fetch_add_explicit(&d->made, 1, memory_order_relaxed);
-  d->handed[n] = c;
-  return CUDA_SUCCESS;
-}
-
-/* Makes the chain of each length of [want], as bit n for length n, that
-   [d] neither holds nor was handed, in [d]'s context, made current. It
-   holds the mutex throughout, so that no two grows make one length; a play,
-   an install, an unload or a placeholder's gift that meets it waits for
-   its makes. A make that succeeds happens once a length until a trim
-   destroys the chain, and one that hands [unmade] once a length in the
-   device's life; one refused for lack of memory hands nothing, so each
-   later grow of its length, at every round and submit while memory stays
-   short, makes it again under the mutex. Answers
-   CUDA_ERROR_OUT_OF_MEMORY if the GPU or the host had no memory for one,
-   the context's error if it failed, or CUDA_SUCCESS; what it made before
-   stays handed.
-
-   On an RTX 5000 Ada under the 615 driver, a make took 6 us for 2 nodes to
-   115 us for 32. The 31 chains held 6.7 MiB of the GPU's memory and 4.5
-   MiB of the host's as made, and a node's first update to 4,096 bytes of
-   parameters added 8 to 12 KB of host memory. An update cost the host 95
-   to 107 ns a node at up to 256 bytes, 330 ns at 4,096, and 270 to 478 ns
-   with a change of function, and added 0.14 to 0.41 us a node to the
-   chain's time on the GPU. */
-static CUresult grow(struct device *d, uint64_t want) {
-  CUresult s = CUDA_SUCCESS;
-  pthread_mutex_lock(&d->mutex);
-  kernel_node k = placeholder_node(d);
-  for (int n = 2; n <= CHAIN && s == CUDA_SUCCESS; n++)
-    if ((want & (UINT64_C(1) << n)) && !has_chain(d, n)) s = hand(d, n, &k);
-  pthread_mutex_unlock(&d->mutex);
-  return s;
-}
-
-/* Makes the chains the last room of the calling thread found missing
-   ([asked]): CUDA's status, as [grow] answers. Releases the runtime: CUDA
-   instantiates the graphs. */
-value caml_rig_cuda_grow(value v_self) {
-  struct device *d = Device_val(v_self);
-  uint64_t want = asked;
-  CUresult s;
-  RELEASED(IN_CONTEXT(s, d->context, grow(d, want)));
-  return Val_int(s);
-}
-
-/* Points every node of [d]'s chains whose function may be of [m], that of
-   [m] or an unknown one, back at the placeholder, in [d]'s context, made
-   current, under the mutex. */
-static CUresult repoint(struct device *d, CUmodule m) {
-  kernel_node k = placeholder_node(d);
-  CUresult s = CUDA_SUCCESS;
-  pthread_mutex_lock(&d->mutex);
-  for (int n = 2; n <= CHAIN && s == CUDA_SUCCESS; n++) {
-    struct chain *c = d->chains[n];
-    if (c == NULL || c == &unmade) continue;
-    for (int i = 0; i < n && s == CUDA_SUCCESS; i++)
-      if (c->held[i] == m || c->held[i] == NULL)
-        s = set_node(c, i, &k, d->placeholder_module);
-  }
-  pthread_mutex_unlock(&d->mutex);
-  return s;
-}
-
-/* Points every node of [v_self]'s chains that may hold a function of the
-   module [v_module] back at the placeholder ([repoint]): CUDA's status, or
-   [0] once stopped, its chains gone. rig unloads a module only once no
-   work that runs it can run, so no update of a submit is pending between
-   its node's update and its chain's launch. Releases the runtime. */
-value caml_rig_cuda_repoint(value v_self, value v_module) {
+/* Drops [v_self]'s keys that name a function of the module [v_module]
+   ([drop_keys]), before the module's functions are freed, destroying their
+   graphs in its context, made current where it can be: CUDA's answers are
+   dropped, and the keys go either way. Nothing once stopped, its keys
+   gone. rig unloads a module only once no work that runs it can run, so no
+   submit plays one of those graphs meanwhile. Releases the runtime: the
+   mutex may be held through a submit's makes. */
+value caml_rig_cuda_drop(value v_self, value v_module) {
   struct device *d = Device_val(v_self);
   CUmodule m = (CUmodule)Long_val(v_module);
-  CUresult s;
-  if (d == NULL) return Val_int(0);
-  RELEASED(IN_CONTEXT(s, d->context, repoint(d, m)));
-  return Val_int(s);
-}
-
-/* Gives [v_self]'s device the placeholder kernel [v_function] of the module
-   [v_module], which the process keeps. Releases the runtime: the mutex may
-   be held through another thread's grow. */
-value caml_rig_cuda_placeholder(value v_self, value v_module,
-                                value v_function) {
-  struct device *d = Device_val(v_self);
-  CUmodule m = (CUmodule)Long_val(v_module);
-  CUfunction f = (CUfunction)Long_val(v_function);
+  if (d == NULL) return Val_unit;
   caml_enter_blocking_section_no_pending();
+  int pushed = push(d->context) == CUDA_SUCCESS;
   pthread_mutex_lock(&d->mutex);
-  d->placeholder_module = m;
-  d->placeholder = f;
+  drop_keys(d, m, NULL);
   pthread_mutex_unlock(&d->mutex);
+  if (pushed) pop(CUDA_SUCCESS);
   caml_leave_blocking_section();
   return Val_unit;
 }
 
-/* The chains [v_self]'s grows made since it opened; [0] once stopped. */
+/* The graphs [v_self]'s submits made since it opened; [0] once stopped. */
 value caml_rig_cuda_made(value v_self) {
   struct device *d = Device_val(v_self);
   if (d == NULL) return Val_long(0);
@@ -2218,19 +2232,19 @@ value caml_rig_cuda_backdate_measure(value v_self) {
   return Val_unit;
 }
 
-/* The pieces [v_self]'s submits played through a chain and the launches
+/* The runs [v_self]'s submits played through a graph and the launches
    they sent plain, since it opened; [(0, 0)] once stopped. */
 value caml_rig_cuda_replays(value v_self) {
   CAMLparam1(v_self);
   CAMLlocal1(r);
   struct device *d = Device_val(v_self);
-  uint64_t pieces = 0, plain = 0;
+  uint64_t played = 0, plain = 0;
   if (d != NULL) {
-    pieces = atomic_load_explicit(&d->pieces, memory_order_relaxed);
+    played = atomic_load_explicit(&d->played, memory_order_relaxed);
     plain = atomic_load_explicit(&d->plain, memory_order_relaxed);
   }
   r = caml_alloc_tuple(2);
-  Store_field(r, 0, Val_long(pieces));
+  Store_field(r, 0, Val_long(played));
   Store_field(r, 1, Val_long(plain));
   CAMLreturn(r);
 }
@@ -2254,15 +2268,17 @@ static int reached(const struct edge *e) {
    and each stream records an event behind its work, the word stream's
    behind its writes, which the edge takes, so a later
    [caml_rig_cuda_ended] finds the work's end or its fault once the
-   streams are gone, and no write of the word outlives it. The chains, the
+   streams are gone, and no write of the word outlives it. Its graphs, the
    streams and the other events are destroyed: CUDA frees them once their
    work ends. If CUDA records no event, [d] stays in the edge, unstopped,
-   but for its chains. */
+   but for its graphs and keys. */
 static int stop_in(struct edge *e, struct device *d) {
   int stopped = reached(e), running = 0;
   CUstream streams[3] = {d->streams[0], d->streams[1], d->words};
   CUevent *done[3] = {&d->done[0], &d->done[1], &d->end};
-  unchain(d);
+  pthread_mutex_lock(&d->mutex);
+  drop_keys(d, NULL, NULL);
+  pthread_mutex_unlock(&d->mutex);
   for (int q = 0; q < 3 && !stopped; q++) {
     CUresult s = p_cuStreamQuery(streams[q]);
     if (s == CUDA_ERROR_NOT_READY) running = 1;

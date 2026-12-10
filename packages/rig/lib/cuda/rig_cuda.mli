@@ -19,17 +19,16 @@
     loads it as a CUDA module and places every function's code on the GPU. Each
     {!Rig.submit} enqueues its parts on the streams and returns without waiting
     for them, a launch with [cuLaunchKernel] or, in a run of launches, through a
-    chain of graph nodes ({!section-replay}), and a copy with [cuMemcpyAsync].
-    CUDA events order a value's work after the previous value's work, on both
-    streams. Each submit of parts or waits enqueues, on a third stream that
-    runs nothing else, a write of its value into the word
-    ([cuStreamWriteValue64]), which runs once the value's work and the work
-    before it have completed, whatever work follows it; a commit, or a submit
-    64 values past the last write, writes a value with no work
-    ({!section-work}). Work that waits for another device's point
-    waits on the GPU, as a stream wait on that device's word, where the facts
-    allow it ({!section-facts}). A copy out of the GPU into staging memory runs
-    on a fourth stream, beside the queues ({!section-work}).
+    CUDA graph ({!section-replay}), and a copy with [cuMemcpyAsync]. CUDA events
+    order a value's work after the previous value's work, on both streams. Each
+    submit of parts or waits enqueues, on a third stream that runs nothing else,
+    a write of its value into the word ([cuStreamWriteValue64]), which runs once
+    the value's work and the work before it have completed, whatever work
+    follows it; a commit, or a submit 64 values past the last write, writes a
+    value with no work ({!section-work}). Work that waits for another device's
+    point waits on the GPU, as a stream wait on that device's word, where the
+    facts allow it ({!section-facts}). A copy out of the GPU into staging memory
+    runs on a fourth stream, beside the queues ({!section-work}).
 
     Given a device [g] that [Rig.open_ (Rig_cuda.gpu 0)] opened, a buffer [x]
     on it that holds [n] floats, where [n] is a multiple of 256, and a cubin
@@ -148,10 +147,10 @@ val gpu : int -> t Rig_edge.opener
 
     rig calls these functions. On CUDA, {!alloc}, {!free}, {!locate},
     {!map_host}, {!peer}, {!map_peer} and {!val-dma} behave as in
-    {!section-memory};
-    {!val-image}, {!entry} and {!unload} as in {!section-code}; {!grow} as in
-    {!section-replay}; {!sleep} and {!stop} as in {!section-failure}; and the
-    C functions as in {!section-work}. *)
+    {!section-memory}; {!val-image}, {!entry} and {!unload} as in
+    {!section-code}; {!sleep} and {!stop} as in {!section-failure}; and the C
+    functions as in {!section-work}. rig never calls {!grow}, since
+    [rig_cuda_room] never answers [RIG_GROW]. *)
 
 include Rig_edge.Driver with type t := t
 
@@ -230,7 +229,7 @@ val capability : t -> Rig_cuda_abi.t
     The device's [struct rig_driver] holds [rig_cuda_room], [rig_cuda_submit],
     [rig_cuda_commit], [rig_cuda_settle], [rig_cuda_trim], [rig_cuda_copy_out]
     and [rig_cuda_copy_out_wait], which [rig_cuda.h] declares. [rig_cuda_trim]
-    gives back the device's chains ({!section-replay}). A part on queue [0] runs
+    destroys the device's graphs ({!section-replay}). A part on queue [0] runs
     on ["COMPUTE:0"], one on queue [1] on ["COPY:0"].
 
     A [rig_cuda_submit] of parts or waits commits its value and returns
@@ -278,19 +277,18 @@ val capability : t -> Rig_cuda_abi.t
     [w] if [x - w], as a signed 64-bit integer, is not negative.
 
     [rig_cuda_room] never returns [RIG_LATER], since a stream takes any amount
-    of work. It returns [RIG_GROW] for parts with a piece whose chain the device
-    has not made ({!section-replay}). [rig_cuda_submit] instead blocks while a
-    stream is full, until the device's earlier work frees it. A timed submit
-    that measures blocks for its round trips, tens of microseconds, and one
-    timed 1,024 values after an unconverted value waits for that value. For a
-    value rig times, [rig_cuda_submit] records a timing event on each stream a
-    value's work enters, after the value's waits, and one after its work on the
-    stream it ends on, into one of 1,024 stamps, whose events it makes at the
-    stamp's first use. It waits for the value 1,024 values before it, whose
-    events it reuses, if that value was timed. [rig_cuda_settle], or a later
-    timed [rig_cuda_submit], converts the earliest start and the end to the
-    host's clock, in value order, as {!Rig_edge.section-calls} requires of
-    [settle]. A failed conversion loses the device.
+    of work, nor [RIG_GROW]. [rig_cuda_submit] instead blocks while a stream is
+    full, until the device's earlier work frees it. A timed submit that measures
+    blocks for its round trips, tens of microseconds, and one timed 1,024 values
+    after an unconverted value waits for that value. For a value rig times,
+    [rig_cuda_submit] records a timing event on each stream a value's work
+    enters, after the value's waits, and one after its work on the stream it
+    ends on, into one of 1,024 stamps, whose events it makes at the stamp's
+    first use. It waits for the value 1,024 values before it, whose events it
+    reuses, if that value was timed. [rig_cuda_settle], or a later timed
+    [rig_cuda_submit], converts the earliest start and the end to the host's
+    clock, in value order, as {!Rig_edge.section-calls} requires of [settle]. A
+    failed conversion loses the device.
 
     The device measures its clock against the host's when it opens, and
     again in a timed [rig_cuda_submit] that finds the last measure 8 s old.
@@ -308,7 +306,7 @@ val capability : t -> Rig_cuda_abi.t
     {2:launches Launches}
 
     A launch runs its function over the groups, threads and dynamic shared
-    memory of its block, plain with [cuLaunchKernel] or as a node of a chain
+    memory of its block, plain with [cuLaunchKernel] or as a node of a graph
     ({!section-replay}), and passes its parameters as one buffer
     ([CU_LAUNCH_PARAM_BUFFER_POINTER]). A launch's
     bytes past those its function reads ({!Rig.Image.params}) are not
@@ -326,92 +324,73 @@ val capability : t -> Rig_cuda_abi.t
 
 (** {1:replay Replay}
 
-    A submission's runs of consecutive launches play through {e chains}:
-    CUDA graphs of [n] kernel nodes, each after the one before, of which the
-    device holds at most one of each length [n] from 2 to 32. A run ends
-    before a part that is no launch or whose function runs plain, and before
-    a launch that starts after a part of ["COPY:0"] that ["COMPUTE:0"] has
-    not yet waited for, so that only that launch and those after it wait for
-    ["COPY:0"]. That wait covers all the work ["COPY:0"] was given before
-    the launch, so launches that each start after one copy there play as one
-    run. A run of one launch runs plain, with [cuLaunchKernel]. A longer run
-    is cut into the fewest pieces of at most 32 launches, whose lengths
-    differ by at most one: 33 launches play as 17 then 16. A piece updates
-    every node of the chain of its length to its launches
-    ([cuGraphExecNodeSetParams]: function, groups, threads, dynamic shared
-    memory and parameters), then launches the chain ([cuGraphLaunch]). An
-    update reaches the chain's launches after it and none queued before, so
-    it never waits for the device's work, and the chain's launch blocks
-    while ["COMPUTE:0"] is full, as [cuLaunchKernel] does. A piece of [k]
-    launches thus costs the submitting thread [k] updates and one launch
-    call where plain launches cost [k] launch calls. An update costs the
-    host less than a launch call, more for a larger parameter block and more
-    again when the node's function changes. The updates also add GPU time to
-    the chain's launch, more for a larger parameter block.
+    A submission's runs of consecutive launches play through CUDA graphs. A run
+    ends before a part that is no launch or whose function runs plain, and
+    before a launch that starts after a part of ["COPY:0"] that ["COMPUTE:0"]
+    has not yet waited for, so that only that launch and those after it wait for
+    ["COPY:0"]. That wait covers all the work ["COPY:0"] was given before the
+    launch, so launches that each start after one copy there play as one run. A
+    run of one launch runs plain, with [cuLaunchKernel]. A longer run's {e key}
+    is the sequence of its launches' functions, and the device keeps a table of
+    the keys its runs have played:
+    - A key's first play enters it in the table, and its run launches plain.
+    - Its second play makes its graph from the run's own launches, one kernel
+      node a launch, each after the one before, and launches it
+      ([cuGraphLaunch]), one call for the run's kernels.
+    - Each later play compares each launch's grid, block, dynamic shared memory
+      and parameter bytes with those its node holds, rewrites the nodes that
+      differ ([cuGraphExecNodeSetParams]) and launches the graph. The comparison
+      is exact, so the graph runs the run's own launches.
 
-    The device makes a chain at the first submit that needs its length, as
-    growth ({!Rig_edge.Driver.val-grow}): [rig_cuda_room] answers [RIG_GROW],
-    and {!grow} makes the chain, outside the device's turn, from a placeholder
-    kernel that does nothing. A make waits for none of the device's work, as the
-    615 driver does (CUDA's reference states no synchronization for it). The
-    GPU's first {!val-image} in the process loads that kernel, PTX in a module
-    of its own that the process keeps. Where CUDA refuses it, for lack of memory
-    or because the driver compiles no PTX, as under [CUDA_DISABLE_PTX_JIT=1],
-    the image loads all the same and the next image tries again: until one
-    succeeds, the device makes no chain and plays every piece plain. A make that
-    CUDA refuses for lack of memory answers [Short] of 2 MiB, the chunk CUDA
-    takes graph memory in, so rig reclaims memory and asks again, then raises
-    {!Rig.Out_of_memory} at the submit; each later grow that needs the length
-    makes it again. One that CUDA refuses for another reason, while the context
-    stands, leaves that length's pieces plain for the device's life.
+    A rewrite reaches the graph's launches after it and none queued before, so
+    it never waits for the device's work, and a graph's launch blocks while
+    ["COMPUTE:0"] is full, as [cuLaunchKernel] does. On the GPU a node that
+    follows a rewritten node starts as slowly as a graph's first node, for the
+    graph's life, whatever the rewrite changed. That is why a graph is made from
+    launches that ran, and why a key names the functions: a run whose functions
+    recur rewrites only the launches whose groups, threads, shared memory or
+    parameters changed, such as the addresses of buffers made anew.
 
-    Two submits that need one length make it once, since a grow keeps the
-    device's chains to itself until its makes end. A submit whose room finds a
-    length missing, or that plays a piece, while another thread's grow runs thus
-    waits for that grow's makes, holding the device's turn, so every other
-    submitter of the device waits too; {!val-image} and {!unload} wait as well.
-    Each length is made once until a {!Rig.free_cache} of the device gives its
-    chain back, unless CUDA refused its make for lack of memory.
+    A make runs inside the submit, once a key, under the device's turn: every
+    other submitter of the device waits for it, and {!unload} does too. Measured
+    on an RTX 5000 Ada under the 620 driver, a make costs the submitting thread
+    about 4.4 µs a node, and a graph holds about 8.3 KiB of GPU memory a node
+    and 85 KiB besides, and of the host's 8 KiB a node of 20 parameter bytes to
+    24 KiB a node of 4 KiB. Neither the device's budget nor the host's counts
+    this memory, but [capacity]'s free falls by its GPU part. The table holds
+    one key for each sequence of functions the device's runs played, and a graph
+    for each played twice. A key names only functions of images the device has
+    loaded, so the table grows with the distinct sequences of loaded code a
+    program runs, until an {!unload} or a {!Rig.free_cache}.
 
-    A chain holds memory of the GPU and of the host for itself and for each of
-    its nodes, 527 nodes for the 31 lengths. A node's host memory grows on its
-    first update to a larger parameter block than it held, to hold that block,
-    and does not shrink while its chain lives. Neither the device's budget nor
-    the host's counts this memory, but [capacity]'s free falls by its GPU part,
-    which [cuMemGetInfo] counts as any allocation of the process.
-    {!Rig.free_cache} and {!stop} destroy the chains. Their host memory, and
-    their nodes', returns to CUDA, and the process's resident memory need not
-    fall. The 615 driver keeps their GPU memory for the process's later graphs,
-    even after [cuDeviceGraphMemTrim], so [capacity]'s free does not rise, and
-    the chains made again, or those of a later device of the GPU, reuse it
-    (CUDA's reference states what it keeps only for memory that graph memory
-    nodes reserve).
+    {!unload} destroys the graphs that hold a function of its image and forgets
+    the keys that name one. A {!Rig.free_cache} of the device, through
+    [rig_cuda_trim], and {!stop} destroy every graph and forget every key, so
+    that a key's next play is its first again. CUDA frees a graph whose launches
+    are queued once they complete ([cuGraphExecDestroy]), so they run as they
+    were submitted, and neither waits for them. [rig_cuda_trim] ignores CUDA's
+    errors, as {!stop} does, and destroys nothing where it cannot make the
+    device's context current: the graphs then stay until the next
+    {!Rig.free_cache} or the stop. The host memory of a destroyed graph returns
+    to CUDA, and the process's resident memory need not fall. On the 620 driver
+    its GPU memory serves the process's later allocations, yet [capacity]'s free
+    does not rise, even after [cuDeviceGraphMemTrim] (CUDA's reference states
+    what it keeps only for memory that graph memory nodes reserve).
 
-    A {!Rig.free_cache} of the device, unless a submit grows its chains, gives
-    back its chains, those a grow made that no submit's room took among them,
-    through [rig_cuda_trim]. CUDA frees a chain whose launches are queued once
-    they complete ([cuGraphExecDestroy]), so they run as they were submitted and
-    [rig_cuda_trim] does not wait for them. The next submit that needs a length
-    makes its chain again, as the first did. A length whose make CUDA refused
-    for another reason than memory holds nothing and stays plain.
-    [rig_cuda_trim] ignores CUDA's errors, as {!stop} does, and gives nothing
-    back where it cannot make the device's context current: the chains then stay
-    until the next {!Rig.free_cache} or the stop.
-
-    A function that needs clusters, whose launch must set a cluster size
-    ([CU_FUNC_ATTRIBUTE_CLUSTER_SIZE_MUST_BE_SET]) or which has one of its
-    own ([CU_FUNC_ATTRIBUTE_REQUIRED_CLUSTER_WIDTH]), runs plain from its
-    {!entry}, since CUDA checks clusters only at a launch. A function whose
-    update CUDA refuses ([CUDA_ERROR_INVALID_VALUE] or
-    [CUDA_ERROR_NOT_SUPPORTED]) runs plain from then on: its piece and the
-    rest of its run launch plain, and the refusal loses nothing, though a
-    plain launch that CUDA refuses too fails the submit as any launch does.
-    Any other error of an update or of a chain's launch fails the submit
-    ({!section-failure}).
-
-    {!unload} points every node that may hold a function of the image back at
-    the placeholder before CUDA unloads the module, so that no chain names
-    an unloaded function. *)
+    A make that CUDA refuses for lack of memory, of the GPU's or the host's,
+    leaves every key not yet made playing plain until the next
+    {!Rig.free_cache}. One refused for another reason while the context stands
+    leaves its key playing plain until then, unless CUDA refused to add a node:
+    that node's function then runs plain from then on, as one does whose node
+    CUDA refuses to rewrite ([CUDA_ERROR_INVALID_VALUE] or
+    [CUDA_ERROR_NOT_SUPPORTED]), and the device forgets the keys that name it.
+    Either way the run launches plain, and the refusal loses nothing, though a
+    plain launch that CUDA refuses too fails the submit as any launch does. A
+    function that needs clusters, whose launch must set a cluster size
+    ([CU_FUNC_ATTRIBUTE_CLUSTER_SIZE_MUST_BE_SET]) or which has one of its own
+    ([CU_FUNC_ATTRIBUTE_REQUIRED_CLUSTER_WIDTH]), runs plain from its {!entry},
+    since CUDA checks clusters only at a launch. Any other error of a make, a
+    rewrite or a graph's launch fails the submit ({!section-failure}). *)
 
 (** {1:memory Memory}
 
@@ -509,14 +488,11 @@ val capability : t -> Rig_cuda_abi.t
     {!val-image}[ g bin] is [Ok (Loaded m)] with [m] the CUDA module of [bin]:
     a cubin, a fatbin, or PTX text, which CUDA compiles for the GPU. It places
     every function's code before it returns, whatever [CUDA_MODULE_LOADING]
-    asks, so neither {!entry} nor a launch loads code later. Each function
-    may take as much dynamic shared memory as a block of the GPU can have,
-    less its static shared memory. Until one has loaded it, each image also
-    loads the placeholder kernel of the device's chains, whose refusal
-    leaves the image's load as it is ({!section-replay}). The result is
-    [Error] with CUDA's error if CUDA refuses [bin], for instance a cubin for
-    another GPU or PTX that the driver does not compile, or lacks the memory
-    for its code.
+    asks, so neither {!entry} nor a launch loads code later. Each function may
+    take as much dynamic shared memory as a block of the GPU can have, less its
+    static shared memory. The result is [Error] with CUDA's error if CUDA
+    refuses [bin], for instance a cubin for another GPU or PTX that the driver
+    does not compile, or lacks the memory for its code.
 
     {!entry}[ m f] is the entry of kernel [f] of [m]. Its [code] is the
     kernel's [CUfunction], which compiled code passes to [cuLaunchKernel].
@@ -531,8 +507,9 @@ val capability : t -> Rig_cuda_abi.t
     a kernel of more parameter bytes than CUDA launches on the GPU: 32,764
     on compute capability 7.0 or later, and 4,096 below.
 
-    {!unload} points the device's chain nodes that may hold the image's
-    functions back at the placeholder, then unloads the module. *)
+    {!unload} destroys the device's graphs that hold a function of the image and
+    forgets the keys that name one ({!section-replay}), then unloads the module.
+*)
 
 (** {1:failure Failure and stopping}
 
@@ -545,16 +522,15 @@ val capability : t -> Rig_cuda_abi.t
     that CUDA answers with the fault's error ({!Rig.section-loss}).
 
     Before a fault, {!alloc}, {!map_host}, {!val-image} and {!entry} return
-    CUDA's refusals as their result, [None], [Never] or [No_room], [Error]
-    or [Absent], and
-    {!unload} raises {!exception-Fault} if CUDA refuses to unload the module.
-    After a fault, the calls of {!alloc}, {!map_host}, {!val-image},
-    {!entry}, {!unload}, {!grow} and {!sleep} that call CUDA raise
-    {!exception-Fault} with its error, and the others answer as before the
-    fault, such as an {!entry} for a function already found or a {!sleep} once
-    the word has moved. [rig_cuda_submit] and [rig_cuda_commit] then return
-    [RIG_FAILED] once they call CUDA ({!section-work} says when). {!free} and
-    {!stop} ignore CUDA's errors and raise nothing.
+    CUDA's refusals as their result, [None], [Never] or [No_room], [Error] or
+    [Absent], and {!unload} raises {!exception-Fault} if CUDA refuses to unload
+    the module. After a fault, the calls of {!alloc}, {!map_host}, {!val-image},
+    {!entry}, {!unload} and {!sleep} that call CUDA raise {!exception-Fault}
+    with its error, and the others answer as before the fault, such as an
+    {!entry} for a function already found or a {!sleep} once the word has moved.
+    [rig_cuda_submit] and [rig_cuda_commit] then return [RIG_FAILED] once they
+    call CUDA ({!section-work} says when). {!free} and {!stop} ignore CUDA's
+    errors and raise nothing.
 
     A [rig_cuda_submit] that fails returns [RIG_FAILED] with what it was doing
     and the error of the first CUDA call that failed, including one a fill made,
@@ -581,7 +557,7 @@ val capability : t -> Rig_cuda_abi.t
     it writes the last value. Otherwise the word reaches it once the work ends,
     unless the work waits on a word of another device that never reaches its
     value, and it keeps an event behind the work on each of the three streams.
-    Either way it destroys [g]'s chains, streams and other events, which CUDA
+    Either way it destroys [g]'s graphs, streams and other events, which CUDA
     frees once their work ends. The GPU can be opened again once that work ends,
     by completing or by a fault. CUDA signals no fault, so after one the GPU's
     next open raises the word to the last value, and until then the device does
@@ -604,10 +580,11 @@ val capability : t -> Rig_cuda_abi.t
       Operations ([cuStreamWaitValue64], [cuStreamWriteValue64],
       [cuStreamBatchMemOp], [CUstreamWaitValue_flags]), Memory Management
       ([cuMemHostAlloc], [cuMemHostRegister]), Unified Addressing, Peer Context
-      Memory Access, Module Management, Graph Management ([cuGraphAddNode],
-      [cuGraphInstantiateWithFlags], [cuGraphExecNodeSetParams],
-      [cuGraphLaunch], [cuGraphExecDestroy], [cuDeviceGraphMemTrim]), Execution
-      Control ([CU_FUNC_ATTRIBUTE_CLUSTER_SIZE_MUST_BE_SET]), Error Handling
+      Memory Access, Module Management, Graph Management ([cuGraphCreate],
+      [cuGraphAddNode], [cuGraphInstantiateWithFlags],
+      [cuGraphExecNodeSetParams], [cuGraphLaunch], [cuGraphExecDestroy],
+      [cuGraphDestroy], [cuDeviceGraphMemTrim]), Execution Control
+      ([CU_FUNC_ATTRIBUTE_CLUSTER_SIZE_MUST_BE_SET]), Error Handling
       ([CUDA_ERROR_ILLEGAL_ADDRESS]), Version Management ([cuDriverGetVersion]).
     - {{:https://docs.nvidia.com/cuda/cuda-programming-guide/04-special-topics/cuda-graphs.html#graph-memory-nodes}
        CUDA Programming Guide}: Graph Memory Nodes (Physical Memory Footprint),
@@ -621,12 +598,12 @@ val capability : t -> Rig_cuda_abi.t
 (**/**)
 
 val replays : t -> int * int
-(** [replays g] is [(pieces, plain)]: the pieces [g]'s submits played through
-    a chain and the launches they ran plain, since [g] opened; [(0, 0)] once
-    [g] is stopped. *)
+(** [replays g] is [(played, plain)]: the runs [g]'s submits played through a
+    graph and the launches they ran plain, since [g] opened; [(0, 0)] once [g]
+    is stopped. *)
 
 val made : t -> int
-(** [made g] is the number of chains [g]'s grows made since [g] opened; [0]
+(** [made g] is the number of graphs [g]'s submits made since [g] opened; [0]
     once [g] is stopped. *)
 
 val backdate_measure : t -> unit

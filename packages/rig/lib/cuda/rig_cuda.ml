@@ -5,13 +5,13 @@
 
 (* Any domain may call any function, as the interface states. The loader, the
    table of GPUs and the page-lock registry are the process's, each behind a
-   mutex of its own; a device's C state is written by the C functions, which
-   rig serialises under the device's turn, by [grow], [unload] and [image],
-   which reach its chains under its C mutex, and by [stop], which runs with no
-   other call in flight and frees it. A word of the device's own goes back
-   when rig frees it, after the stop. Memory and modules are the GPU's primary
-   context's, which the process keeps: their calls take the context, so they
-   also serve after the device's C state is gone.
+   mutex of its own; a device's C state is written by the C functions, which rig
+   serialises under the device's turn, by [unload], which reaches its graphs
+   under its C mutex, and by [stop], which runs with no other call in flight and
+   frees it. A word of the device's own goes back when rig frees it, after the
+   stop. Memory and modules are the GPU's primary context's, which the process
+   keeps: their calls take the context, so they also serve after the device's C
+   state is gone.
 
    Every lock is a [Mutex.t] that [protect] holds, counted among the locks its
    thread holds (rig_hold in rig_edge.h). No section takes a second lock, so
@@ -144,17 +144,14 @@ external failed : int -> int = "caml_rig_cuda_failed"
 let refused step self x = match failed self with 0 -> x | e -> fault step e
 
 (* A GPU's holder: [unheld]; [taken], while a device of it is open or being
-   opened; or the C edge, negated, of a device stopped while its work still
-   ran. [first] keeps its primary context. [placeholder] is the module and
-   function of its chains' placeholder kernel, once loaded, which the process
-   keeps. *)
+   opened; or the C edge, negated, of a device stopped while its work still ran.
+   [first] keeps its primary context. *)
 type gpus = {
   devices : int array;
   buses : string list;
   held : int Atomic.t array;
   first : int option array;
   reached : int list Atomic.t array;
-  placeholders : (int * int) option Atomic.t array;
 }
 
 let unheld = 0
@@ -210,17 +207,9 @@ let discover () =
       match Array.to_list (Array.map bus_address devices) with
       | exception Fault why -> Error why
       | buses ->
-      let each x = Array.map (fun _ -> Atomic.make x) devices in
-      let first = Array.map (fun _ -> None) devices in
-      Ok
-        {
-          devices;
-          buses;
-          held = each unheld;
-          first;
-          reached = each [];
-          placeholders = each None;
-        })
+          let each x = Array.map (fun _ -> Atomic.make x) devices in
+          let first = Array.map (fun _ -> None) devices in
+          Ok { devices; buses; held = each unheld; first; reached = each [] })
 
 (* Loads the library and finds its GPUs at the first call that needs them, until
    they are found: a failed load is tried again by the next call, so a driver
@@ -298,7 +287,6 @@ type t = {
   gpu : int; (* its GPU's number *)
   device : int; (* its CUdevice *)
   reached : int list Atomic.t; (* its GPU's [reached] *)
-  placeholder : (int * int) option Atomic.t; (* its GPU's [placeholder] *)
   facts : region Rig_edge.facts;
   held : int Atomic.t;
   cap : Rig_cuda_abi.t;
@@ -563,7 +551,6 @@ let open_ ~word i =
                     gpu = i;
                     device = d;
                     reached;
-                    placeholder = g.placeholders.(i);
                     facts;
                     held;
                     cap;
@@ -887,57 +874,7 @@ external entry_params : int -> int = "caml_rig_cuda_params" [@@noalloc]
 external entry_threads : int -> int = "caml_rig_cuda_threads" [@@noalloc]
 external forget : int -> unit = "caml_rig_cuda_forget" [@@noalloc]
 
-external give_placeholder : int -> int -> int -> unit
-  = "caml_rig_cuda_placeholder"
-
-(* The kernel a chain's nodes are made from and return to, which does nothing:
-   PTX that CUDA compiles for every GPU a device opens. *)
-let placeholder_name = "rig_chain_placeholder"
-
-let placeholder_ptx =
-  String.concat "\n"
-    [
-      ".version 7.0";
-      ".target sm_50";
-      ".address_size 64";
-      strf ".visible .entry %s() { ret; }" placeholder_name;
-      "";
-    ]
-
-(* Loads the placeholder of [g]'s GPU, unless the process holds it, and gives
-   it to [g]'s chains: [Ok ()], or [Error status] with CUDA's refusal. A
-   module's load waits for the context's queued work, so the GPU's images
-   load it, where a load already waits: a growth runs inside a submit,
-   whose earlier work may wait on a word that only the caller's later work
-   raises. Two loads that race keep one placeholder, and the other module
-   goes. *)
-let rec placeholder g =
-  match Atomic.get g.placeholder with
-  | Some (m, f) ->
-      give_placeholder g.self m f;
-      Ok ()
-  | None -> (
-      match load_module g.self placeholder_ptx with
-      | m when m < 0 -> Error (-m)
-      | m -> (
-          match make_entry g.context m placeholder_name with
-          | p when p < 0 ->
-              ignore (unload_module g.context m : int);
-              Error (-p)
-          | p ->
-              let f = entry_code p in
-              forget p;
-              if not (Atomic.compare_and_set g.placeholder None (Some (m, f)))
-              then ignore (unload_module g.context m : int);
-              placeholder g))
-
-(* A placeholder CUDA refuses while the context stands, for lack of memory or
-   of the driver's PTX compiler, leaves [g] without chains, and the next image
-   tries again: chains only speed runs up, and a cubin needs no compiler. *)
 let image g bin =
-  (match placeholder g with
-  | Ok () -> ()
-  | Error _ -> refused "loading the chains' placeholder kernel" g.self ());
   match load_module g.self bin with
   | m when m >= 0 ->
       let i =
@@ -983,19 +920,16 @@ let entry (m : image) f =
             Entry e
         | _ -> refused (strf "finding kernel %S" f) m.owner Rig_edge.Absent)
 
-external repoint : int -> int -> int = "caml_rig_cuda_repoint"
+external drop : int -> int -> unit = "caml_rig_cuda_drop"
 
-(* The nodes of [g]'s chains that may hold [m]'s functions return to the
-   placeholder before the module goes, so that no chain names an unloaded
-   function. A module CUDA could not repoint stays loaded. *)
+(* [g]'s graphs of [m]'s functions, and its keys that name them, go before the
+   module's functions are freed, so that no key outlives them. *)
 let unload g (m : image) =
-  let repointed = repoint g.self m.m in
-  let unloaded = if repointed = 0 then unload_module g.context m.m else 0 in
+  drop g.self m.m;
+  let unloaded = unload_module g.context m.m in
   List.iter
     (fun (_, (e : Rig_edge.entry)) -> forget (Nativeint.to_int e.launch))
     m.entries;
-  if repointed <> 0 then
-    fault "returning a chain's nodes to the placeholder" repointed;
   if unloaded <> 0 then fault "unloading the image" unloaded
 
 (* Timeline *)
@@ -1037,24 +971,16 @@ let stop g ~fault:_ =
 
 (* Replay *)
 
-external grow_chains : int -> int = "caml_rig_cuda_grow"
 external replays_c : int -> int * int = "caml_rig_cuda_replays"
 external made_c : int -> int = "caml_rig_cuda_made" [@@noalloc]
 
 external backdate_measure_c : int -> unit = "caml_rig_cuda_backdate_measure"
 [@@noalloc]
 
-(* CUDA takes a graph's device memory in chunks of 2 MiB (measured on an RTX
-   5000 Ada), the most one chain's growth asks of the device. *)
-let chunk = 2 * 1024 * 1024
+(* [room] never answers RIG_GROW, so rig asks no growth. *)
+let grow _ = Rig_edge.Grown
 
-let grow g =
-  match grow_chains g.self with
-  | 0 -> Rig_edge.Grown
-  | s when s = cuda_error_out_of_memory -> Short chunk
-  | s -> fault "making a chain of kernels" s
-
-(* Its trim frees in C the chains its growths made. *)
+(* Its trim destroys in C the graphs its submits made. *)
 let retire _ = ()
 let replays g = replays_c g.self
 let made g = made_c g.self
