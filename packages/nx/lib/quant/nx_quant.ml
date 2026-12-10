@@ -1022,8 +1022,8 @@ let place p w = Nx.Ptree.place_fixed walk p w
    A weight as a float value of nx: a value of a representation
    ({!Nx.Prim.represent}) that keeps the weight and no element. The
    representation answers the operations nx's functions send for a product over
-   the inputs' axis, a lookup of rows and the exchange of the last two axes,
-   each from the weight's parts, and refuses every other. *)
+   the inputs' axis, a lookup of rows, the exchange of the last two axes and a
+   join of matrices, each from the weights' parts, and refuses every other. *)
 
 type ('v, 's, 'd) Nx.Prim.payload +=
   | Matrix : 'd t -> (float, 'b, 'd) Nx.Prim.payload
@@ -1229,6 +1229,69 @@ let exchanges r p =
   && Iarray.length p = r
   && List.for_all (fun i -> Iarray.get p i = at i) (List.init r Fun.id)
 
+(* Whether [w] and [w'] are of one format. *)
+let same_format (type d) (w : d t) (w' : d t) =
+  match (w, w') with
+  | Mxfp4 _, Mxfp4 _
+  | Mxfp4_blocks _, Mxfp4_blocks _
+  | Q8_0 _, Q8_0 _
+  | Q4_K _, Q4_K _
+  | Q6_K _, Q6_K _
+  | Iq4_nl _, Iq4_nl _ ->
+      true
+  | _ -> false
+
+(* [join ~axis w ws] is [w] then [ws], all of [w]'s format, joined along [axis]:
+   each part joined along it. Each part holds whole blocks along the inputs, its
+   last axis counting them, so parts joined along the last axis hold each row's
+   blocks in order. *)
+let join ~axis w ws =
+  let cat part = Nx.concatenate ~axis (List.map part (w :: ws)) in
+  let blocks = function
+    | Mxfp4_blocks { blocks }
+    | Q8_0 { blocks }
+    | Q4_K { blocks }
+    | Q6_K { blocks }
+    | Iq4_nl { blocks } ->
+        blocks
+    | Mxfp4 _ -> assert false
+  in
+  match w with
+  | Mxfp4 _ ->
+      let codes = function Mxfp4 { codes; _ } -> codes | _ -> assert false in
+      let scales = function
+        | Mxfp4 { scales; _ } -> scales
+        | _ -> assert false
+      in
+      Mxfp4 { codes = cat codes; scales = cat scales }
+  | Mxfp4_blocks _ -> Mxfp4_blocks { blocks = cat blocks }
+  | Q8_0 _ -> Q8_0 { blocks = cat blocks }
+  | Q4_K _ -> Q4_K { blocks = cat blocks }
+  | Q6_K _ -> Q6_K { blocks = cat blocks }
+  | Iq4_nl _ -> Iq4_nl { blocks = cat blocks }
+
+(* The axis along which the regions of [pieces] tile [shape] in order, each
+   whole along every other axis, if there is one. *)
+let tiled shape pieces =
+  let r = Iarray.length shape in
+  let tiles a =
+    let rec go at = function
+      | [] -> at = Iarray.get shape a
+      | ((region : Nx_array.Move.range iarray), _) :: rest ->
+          let fits i =
+            let { Nx_array.Move.start; count; step } = Iarray.get region i in
+            step = 1
+            &&
+            if i = a then start = at
+            else start = 0 && count = Iarray.get shape i
+          in
+          List.for_all fits (List.init r Fun.id)
+          && go (at + (Iarray.get region a).count) rest
+    in
+    go 0 pieces
+  in
+  List.find_opt tiles (List.init r Fun.id)
+
 (* Whether [w'] holds [w]'s parts themselves. *)
 let unchanged (type d) (w : d t) (w' : d t) =
   match (w, w') with
@@ -1254,8 +1317,9 @@ let rec representations =
        (fun format ->
          let refusal =
            strf
-             "a packed matrix (%s) is read by products over its inputs and \
-              Nx.take along another axis; decode it with Nx_quant.dequant"
+             "a packed matrix (%s) is read by products over its inputs, \
+              Nx.take along another axis and Nx.concatenate with matrices of \
+              its format; decode it with Nx_quant.dequant"
              format
          in
          let name = "Nx_quant.matrix"
@@ -1350,6 +1414,52 @@ and alive : type d. by:string -> d t -> unit =
   | Iq4_nl { blocks } ->
       admit ~by blocks
 
+(* nx's assembly of [pieces] into [shape], at [dt]: [None] unless the pieces
+   tile one axis and each is a matrix, which then join. A matrix whose last two
+   axes are exchanged, or of another format than the first, raises. *)
+and joined : type v s d.
+    by:string ->
+    (v, s) Nx.dtype ->
+    int iarray ->
+    (Nx_array.Move.range iarray * (v, s, d) Nx.t) list ->
+    (v, s, d) Nx.t option =
+ fun ~by dt shape pieces ->
+  let name = function
+    | Mxfp4 _ -> "MXFP4 with its scales apart"
+    | w -> format_names.(format w)
+  in
+  let exchanged w =
+    invalid_arg
+      (strf
+         "%s: a packed matrix (%s) joins before its last two axes are \
+          exchanged; join the matrices, then exchange the result"
+         by (name w))
+  in
+  match (tiled shape pieces, pieces) with
+  | None, _ | _, [] -> None
+  | Some axis, (_, x) :: rest -> (
+      match read x with
+      | Elements -> None
+      | Packed { w; exchanged = true } -> exchanged w
+      | Packed { w; exchanged = false } -> (
+          let weight (_, x) =
+            match read x with
+            | Packed { w = w'; exchanged = false } when same_format w w' -> w'
+            | Packed { w = w'; exchanged = false } ->
+                invalid_arg
+                  (strf
+                     "%s: packed matrices join within one format, got %s and \
+                      %s; decode them with Nx_quant.dequant"
+                     by (name w) (name w'))
+            | Packed { w = w'; exchanged = true } -> exchanged w'
+            | Elements -> raise_notrace Exit
+          in
+          match List.map weight rest with
+          | exception Exit -> None
+          | ws ->
+              List.iter (alive ~by) (w :: ws);
+              Some (matrix dt (join ~axis w ws))))
+
 and answer : type r. by:string -> r Nx.Prim.t -> r option =
  fun ~by op ->
   match op with
@@ -1414,6 +1524,7 @@ and answer : type r. by:string -> r Nx.Prim.t -> r option =
             in
             Some (stamp (Nx.Prim.form moved) ~exchanged:true w)
       | Packed _ | Elements -> None)
+  | Assemble { dtype; shape; pieces; fill = _ } -> joined ~by dtype shape pieces
   | _ -> None
 
 (* Forced here, on the domain that initialises the module: an answer runs on any

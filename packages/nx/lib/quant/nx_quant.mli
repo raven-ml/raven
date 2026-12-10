@@ -393,7 +393,7 @@ val matrix : (float, 'b) Nx.dtype -> 'd t -> (float, 'b, 'd) Nx.t
     no element. Its values are [w]'s, float32 values ({!dequant}), and [dt] is
     the dtype a read rounds them to, once. {!Nx.shape}, {!Nx.dtype} and
     {!Nx.placement} answer, the last with the placement of [w]'s first part,
-    whose axes are [m]'s. Three operations read [m]:
+    whose axes are [m]'s. Four operations read [m]:
     - A contraction whose one summed pair holds [m]'s last axis, its inputs,
       with [m] its first operand or its second, as {!Nx.contract}, {!Nx.matmul}
       and {!Nx.matmul_segments} make it. It is the contraction {!apply} and
@@ -424,6 +424,12 @@ val matrix : (float, 'b) Nx.dtype -> 'd t -> (float, 'b, 'd) Nx.t
       {!Nx.matmul_segments} puts the product of [dequant dt w]; over positions
       cut across devices, that can differ from where {!apply_experts} puts its
       result.
+    - {!Nx.concatenate} of matrices of one format along any axis. Each part of a
+      weight holds whole blocks along the inputs, so the join is [matrix dt w'],
+      [w'] the weight whose parts are the matrices' parts joined along that
+      axis, and [dequant dt w'] is the join of the matrices' [dequant dt], bit
+      for bit. A matrix of another format beside the first, an exchanged matrix
+      and an array raise. A model joins matrices before exchanging them.
 
     A read's operations are computed at the call from [w]'s parts, where they
     lie, and an interpretation around the call, as [Rune.jit]'s or
@@ -431,15 +437,16 @@ val matrix : (float, 'b) Nx.dtype -> 'd t -> (float, 'b, 'd) Nx.t
 
     Every other operation raises [Invalid_argument] under its function's name,
     as
-    ["Nx.exp: a packed matrix (Q8_0) is read by products over its inputs and
-     Nx.take along another axis; decode it with Nx_quant.dequant"], and so do a
-    read of its elements and a wait on it. A product reads [m] as the call gives
-    it: one that first moves [m] another way, as {!Nx.matmul} drops a leading
-    axis of one element of a stack that its other operand extends, raises, where
-    {!apply} broadcasts. Positions are known constant along an axis by their
-    layout, a view that repeats one element along it, as {!Nx.take} makes them.
-    The same positions copied raise, and so do positions cut across devices
-    under an interpretation.
+    ["Nx.exp: a packed matrix (Q8_0) is read by products over its inputs,
+     Nx.take along another axis and Nx.concatenate with matrices of its format;
+     decode it with Nx_quant.dequant"], and so do a read of its elements and a
+    wait on it. A product reads [m] as the call gives it: one that first moves
+    [m] another way, as {!Nx.matmul} drops a leading axis of one element of a
+    stack that its other operand extends, raises, where {!apply} broadcasts.
+    Positions are known constant along an axis by their layout, a view that
+    repeats one element along it, as {!Nx.take} makes them. The same positions
+    copied raise, and so do positions cut across devices under an
+    interpretation.
 
     A structure ({!Nx.Ptree}) walks [m] as {!walk} walks [w], after the case
     ["Nx_quant.matrix " ^ Nx.Dtype.name dt] at [m]'s path. So a saved or

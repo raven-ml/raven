@@ -232,8 +232,9 @@ New:
   double-word numbers, pairs of floats that carry 106 significand bits at
   float64. `Nx_quant.matrix` gives a packed weight as a float matrix that
   `Kaun.Linear.apply`, `Kaun.Embedding.apply`, `Nx.matmul`, `Nx.contract`,
-  `Nx.take` and `Nx.matmul_segments` read from its bytes, so a model holds it
-  in a plain layer; `Nx_quant.find` gives the weight back.
+  `Nx.take` and `Nx.matmul_segments` read from its bytes, and that
+  `Nx.concatenate` joins with matrices of its format, so a model holds it in a
+  plain layer; `Nx_quant.find` gives the weight back.
 - A compiled `Nx_quant.apply` of a Q4_K weight to bfloat16 or float16 rows that
   share a matrix sums int8 codes about each sub-block's centre on tensor cores,
   within three times `Nx.contract`'s bound instead of the decoded bits. Eager

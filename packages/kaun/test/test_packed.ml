@@ -40,6 +40,15 @@ let stored_name = function
   | Q6_K -> "Q6_K"
   | Iq4_nl -> "IQ4_NL"
 
+(* The refusal of a matrix of [format] by an operation that reads it another
+   way. *)
+let packed_refusal format =
+  Printf.sprintf
+    "a packed matrix (%s) is read by products over its inputs, Nx.take along \
+     another axis and Nx.concatenate with matrices of its format; decode it \
+     with Nx_quant.dequant"
+    (stored_name format)
+
 (* A block's values, its bytes, and the offsets of its float16 scales. *)
 let layout = function
   | Mxfp4 -> (32, 17, [])
@@ -390,12 +399,7 @@ let test_lora format =
   equal ~msg:"b's gradient is not zero" bool true (moves g.Lora.b);
   (* A merged matrix is an array of the model's dtype, which the bytes are
      not. *)
-  let refusal =
-    Printf.sprintf
-      ": a packed matrix (%s) is read by products over its inputs and Nx.take \
-       along another axis; decode it with Nx_quant.dequant"
-      (stored_name format)
-  in
+  let refusal = ": " ^ packed_refusal format in
   raises_match ~msg:"Lora.merged"
     (function
       | Invalid_argument m -> String.ends_with ~suffix:refusal m | _ -> false)
@@ -432,14 +436,7 @@ let test_exchange format =
   let refused = function
     | Invalid_argument m ->
         String.starts_with ~prefix:"Nx.Ptree." m
-        && String.ends_with
-             ~suffix:
-               (Printf.sprintf
-                  ": w: a packed matrix (%s) is read by products over its \
-                   inputs and Nx.take along another axis; decode it with \
-                   Nx_quant.dequant"
-                  (stored_name format))
-             m
+        && String.ends_with ~suffix:(": w: " ^ packed_refusal format) m
     | _ -> false
   in
   raises_match ~msg:"Vega.adam_init" refused (fun () ->

@@ -387,6 +387,27 @@ let mxfp4 = Gen.constant ~pp:pp_format Mxfp4
 (* An extent from [0] to [hi], [0] seldom. *)
 let extent hi = Gen.frequency [ (1, Gen.constant 0); (5, Gen.int_range 1 hi) ]
 
+(* A weight of [f] of shape [[| lead…; n; k |]], [k] of [count] blocks, its
+   parts contiguous. *)
+let contiguous f lead n count =
+  let open Gen in
+  let m = List.fold_left ( * ) 1 lead * n in
+  let shape last = Array.of_list (lead @ [ n; last ]) in
+  match f with
+  | Mxfp4 | Mxfp4_blocks ->
+      let+ codes = array ~size:(constant (m * count * 32)) (int_range 0 15)
+      and+ scales = array ~size:(constant (m * count)) e8m0 in
+      if f = Mxfp4 then
+        Nx_quant.mxfp4
+          ~scales:(u8 (shape count) scales)
+          (u8 (shape (count * 16)) (checkpoint_bytes codes))
+      else
+        Nx_quant.mxfp4_blocks
+          (u8 (shape (count * 17)) (gguf_blocks codes scales))
+  | f ->
+      let+ b = gguf_bytes f (m * count) in
+      weight_of f (shape (count * block_bytes f)) b
+
 (* A weight of shape [[| lead…; n; k |]] under a view. *)
 let weight ?(lead = Gen.list ~size:(Gen.int_range 0 2) (extent 3))
     ?(n = extent 4) ?(count = None) ?(format = format) () =
@@ -399,24 +420,7 @@ let weight ?(lead = Gen.list ~size:(Gen.int_range 0 2) (extent 3))
        | None -> extent (if block_values f = 32 then 4 else 2)
      in
      let* lead, n, count = triple lead n blocks in
-     let m = List.fold_left ( * ) 1 lead * n in
-     let shape last = Array.of_list (lead @ [ n; last ]) in
-     let+ w =
-       match f with
-       | Mxfp4 | Mxfp4_blocks ->
-           let+ codes = array ~size:(constant (m * count * 32)) (int_range 0 15)
-           and+ scales = array ~size:(constant (m * count)) e8m0 in
-           if f = Mxfp4 then
-             Nx_quant.mxfp4
-               ~scales:(u8 (shape count) scales)
-               (u8 (shape (count * 16)) (checkpoint_bytes codes))
-           else
-             Nx_quant.mxfp4_blocks
-               (u8 (shape (count * 17)) (gguf_blocks codes scales))
-       | f ->
-           let+ b = gguf_bytes f (m * count) in
-           weight_of f (shape (count * block_bytes f)) b
-     and+ v = of_list views in
+     let+ w = contiguous f lead n count and+ v = of_list views in
      if v.fits (Nx_quant.shape w) (block_values f) then
        (v.view, Nx.Ptree.map description (fun _ t -> v.apply t) w)
      else ("contiguous", w))
@@ -4236,6 +4240,69 @@ let matrix_cut_experts_law
   | Split { axis; _ } -> at (module Mem_two) (Mem_two.split ~axis)
   | Mesh_n -> at (module Mem) (Nx.Placement.mesh mesh [ (1, [ "b" ]) ])
 
+(* Weights of one format, one to three, whose shapes differ along one axis
+   alone, the axis of their join, under one view where it fits them all, and a
+   dtype to read them at. *)
+let joins =
+  let open Gen in
+  let pp ppf (axis, ws, F d) =
+    Format.fprintf ppf "@[<v>joined along axis %d at %a" axis D.pp d.dtype;
+    List.iter (fun w -> Format.fprintf ppf "@,%a" pp_weight w) ws;
+    Format.fprintf ppf "@]"
+  in
+  with_pp pp
+    (let* f = format in
+     let* lead = list ~size:(int_range 0 2) (extent 3) in
+     let r = List.length lead + 2 in
+     let blocks = if block_values f = 32 then 4 else 2 in
+     let* axis, n, count =
+       triple (int_range 0 (r - 1)) (extent 4) (extent blocks)
+     in
+     let piece =
+       let* e =
+         extent (if axis = r - 1 then blocks else if axis = r - 2 then 4 else 3)
+       in
+       let lead = List.mapi (fun i l -> if i = axis then e else l) lead in
+       let n = if axis = r - 2 then e else n in
+       contiguous f lead n (if axis = r - 1 then e else count)
+     in
+     let+ ws = list ~size:(int_range 1 3) piece
+     and+ v = of_list views
+     and+ d = fdt in
+     let fits w = v.fits (Nx_quant.shape w) (block_values f) in
+     let v = if List.for_all fits ws then v else List.hd views in
+     let view w = (v.view, Nx.Ptree.map description (fun _ t -> v.apply t) w) in
+     (* Swapped, the leading axes differ along the other. *)
+     let swapped = v.view = "its leading axes swapped" && axis < 2 in
+     ((if swapped then 1 - axis else axis), List.map view ws, d))
+
+(* The join of matrices is the matrix of their joined parts: its values are the
+   join of theirs, bit for bit. *)
+let join_law (axis, ws, F d) =
+  let ws = List.map snd ws in
+  let s = Nx_quant.shape (List.hd ws) in
+  let r = Array.length s in
+  List.iter
+    (fun f ->
+      cover ("a " ^ format_name f ^ " weight") (format_of (List.hd ws) = f))
+    formats;
+  cover "along a leading axis" (axis < r - 2);
+  cover "along the rows" (axis = r - 2);
+  cover "along the inputs" (axis = r - 1);
+  cover "one weight" (List.length ws = 1);
+  cover "a weight of no extent along the axis"
+    (List.exists (fun w -> (Nx_quant.shape w).(axis) = 0) ws);
+  let dt = d.dtype in
+  let joined = Nx.concatenate ~axis (List.map (Nx_quant.matrix dt) ws) in
+  let w = require_some ~msg:"a matrix" (Nx_quant.find joined) in
+  let value y = (Nx.shape y, bits y) in
+  let expected = Nx.concatenate ~axis (List.map (Nx_quant.dequant dt) ws) in
+  equal ~msg:"its shape" (array int) (Nx.shape expected) (Nx.shape joined);
+  equal ~msg:"its values"
+    (pair (array int) (array int64))
+    (value expected)
+    (value (Nx_quant.dequant dt w))
+
 (* The refusal of a matrix of [format], under the function [by]. *)
 let packed_refusal by format =
   let name =
@@ -4248,8 +4315,9 @@ let packed_refusal by format =
   in
   Invalid_argument
     (Printf.sprintf
-       "%s: a packed matrix (%s) is read by products over its inputs and \
-        Nx.take along another axis; decode it with Nx_quant.dequant"
+       "%s: a packed matrix (%s) is read by products over its inputs, Nx.take \
+        along another axis and Nx.concatenate with matrices of its format; \
+        decode it with Nx_quant.dequant"
        by name)
 
 type ('v, 's, 'd) Nx.Prim.payload += Stand : ('v, 's, 'd) Nx.Prim.payload
@@ -4319,6 +4387,42 @@ let matrix_group =
       prop ~count:200
         "Nx.place places each part, and each read is its weight's there" placed
         matrix_placement_law;
+      prop ~count:300
+        "Nx.concatenate of matrices of one format along any axis joins their \
+         parts, bit for bit"
+        joins join_law;
+      test
+        "Nx.concatenate refuses a matrix beside an array, of another format or \
+         exchanged" (fun () ->
+          let m format =
+            Nx_quant.matrix Nx.float32 (random_weight ~format [| 256; 256 |])
+          in
+          let q8 = m Q8_0 in
+          let by = "Nx.concatenate" in
+          let join ms () = Nx.concatenate ~axis:0 ms in
+          raises ~msg:"an array, then a matrix" (packed_refusal by Q8_0)
+            (join [ Nx.ones Nx.float32 [| 2; 256 |]; q8 ]);
+          let mixed a b =
+            Invalid_argument
+              (Printf.sprintf
+                 "%s: packed matrices join within one format, got %s and %s; \
+                  decode them with Nx_quant.dequant"
+                 by a b)
+          in
+          raises ~msg:"another format" (mixed "Q8_0" "Q4_K")
+            (join [ q8; q8; m Q4_K ]);
+          raises ~msg:"MXFP4 in another layout"
+            (mixed "MXFP4 with its scales apart" "MXFP4")
+            (join [ m Mxfp4; m Mxfp4_blocks ]);
+          let exchanged =
+            Invalid_argument
+              (by
+             ^ ": a packed matrix (Q8_0) joins before its last two axes are \
+                exchanged; join the matrices, then exchange the result")
+          in
+          let t = Nx.matrix_transpose q8 in
+          raises ~msg:"exchanged" exchanged (join [ t; t ]);
+          raises ~msg:"beside an exchanged one" exchanged (join [ q8; t ]));
       prop ~count:200
         "over cut experts, positions and inputs, Nx.matmul_segments by its \
          exchange is apply_experts there, from its init"
