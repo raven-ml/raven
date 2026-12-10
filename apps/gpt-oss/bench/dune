@@ -35,3 +35,12 @@
   (progn
    (run %{exe:bench_gpt_oss.exe} --warm)
    (run %{exe:bench_gpt_oss.exe}))))
+
+; raven's side of the serving comparison with vLLM. It holds gpt-oss-20b's
+; weights, which no test or bench run can, so no alias runs it: its header says
+; how to.
+
+(executable
+ (name serve_bench)
+ (modules serve_bench)
+ (libraries gpt_oss kaun.engine kaun.hf nx rig rig.gpus unix))

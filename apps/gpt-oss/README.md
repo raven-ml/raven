@@ -99,3 +99,9 @@ alias passes with no row.
 same rows with llama.cpp, vLLM and transformers, each pinned, and print them
 alike: [PERFORMANCE.md](PERFORMANCE.md) compares them.
 `bench/gpt_oss.thumper` and `bench/gpt_oss_first.thumper` hold the baselines.
+
+`bench/serve_bench.ml` serves hundreds of requests at once through the loop
+`bin/serve.ml` runs, `Serving.serve`, and reports tokens a second, the time between tokens
+and to the first token, and checks a few requests against their decode
+alone. It needs the weights and a GPU, so no alias runs it; its header says
+how.
