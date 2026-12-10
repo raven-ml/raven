@@ -1176,6 +1176,7 @@ let rec pp_shaped cells ppf (pid, s) =
             (if o.clipped then " clipped" else ""))
         c.occs;
       List.iter (fun (_, g, _) -> Format.fprintf ppf "@,%a" pp_guide g) c.guides;
+      List.iter (Format.fprintf ppf "@,frame %a" pp_id) c.frames;
       (match Option.map (fun c -> c.panels) (find_path pid cells) with
       | Some [ p ] when Nx.Ptree.Path.equal p.pnid pid -> ()
       | Some ps ->

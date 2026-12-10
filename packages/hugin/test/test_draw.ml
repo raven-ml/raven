@@ -1652,45 +1652,143 @@ let rects =
 
 let framed_dots = dot ~x:(num (f64 [| 1.; 4. |])) ~y:(num (f64 [| 2.; 3. |])) ()
 
+(* [path_segments p] is the straight segments of the path [p]. *)
+let path_segments p =
+  let _, segs =
+    Path.fold
+      ~move:(fun (_, segs) x y -> (Some (x, y), segs))
+      ~line:(fun (c, segs) x y ->
+        match c with
+        | Some a -> (Some (x, y), (a, (x, y)) :: segs)
+        | None -> (Some (x, y), segs))
+      ~cubic:(fun (_, segs) _ _ _ _ x y -> (Some (x, y), segs))
+      ~close:Fun.id (None, []) p
+  in
+  List.rev segs
+
+(* [strokes_on_page d] is each stroke [d] paints, with its pen, colour and the
+   segments of its path, in drawing order. *)
+let strokes_on_page d =
+  collect
+    (function
+      | Picture.Stroke s -> Some (s.stroke, s.color, path_segments s.path)
+      | _ -> None)
+    d
+
+(* [on_side box side seg] is [true] iff [seg] runs along the whole of [side] of
+   [box], within a millionth of a point. *)
+let on_side box side ((ax, ay), (bx, by)) =
+  let near a b = Float.abs (a -. b) <= 1e-6 in
+  let x0 = Box2.minx box and x1 = Box2.maxx box in
+  let y0 = Box2.miny box and y1 = Box2.maxy box in
+  let across a b u0 u1 = near (Float.min a b) u0 && near (Float.max a b) u1 in
+  match side with
+  | `Left -> near ax x0 && near bx x0 && across ay by y0 y1
+  | `Right -> near ax x1 && near bx x1 && across ay by y0 y1
+  | `Bottom -> near ay y0 && near by y0 && across ax bx x0 x1
+  | `Top -> near ay y1 && near by y1 && across ax bx x0 x1
+
+let box_sides = [ `Left; `Right; `Bottom; `Top ]
+
+(* [lines_along d box side] is the width and colour of each line that [d] draws
+   along the whole of [side] of [box]. *)
+let lines_along d box side =
+  List.concat_map
+    (fun (pen, colour, segs) ->
+      List.filter_map
+        (fun seg ->
+          if on_side box side seg then Some (Stroke.width pen, colour) else None)
+        segs)
+    (strokes_on_page d)
+
+(* [side_lines ~theme size f] is, for each panel of [f] and each of its sides,
+   the width and colour of each line drawn along the whole side. *)
+let side_lines ?theme size f =
+  let l = layout ?theme size (resolve f) in
+  let d = draw ~density:1. l in
+  List.concat_map
+    (fun (p : Layout.panel) -> List.map (lines_along d p.box) box_sides)
+    (Layout.panels l)
+
+let width_colour = pair float_exact color
+
+(* Axis lines are [0.08] em wide, in the ink at [0.6] of its opacity. *)
+let axis_line theme =
+  let ink = Theme.ink theme in
+  (0.08 *. Theme.size theme, Color.with_alpha (0.6 *. Color.alpha ink) ink)
+
+let framed f = layer [ f; frame () ]
+
 let frames =
+  let size = Size.panels 100. 80. in
   group "frame"
     [
-      cases "a frame draws what a rect stroked in the ink draws" ~id:fst
-        [ ("default", Theme.default); ("dark", Theme.dark) ]
-        (fun (_, theme) ->
-          equal drawing
-            (drawn ~theme
-               (layer
-                  [ framed_dots; rect ~stroke:(const (Theme.ink theme)) () ]))
-            (drawn ~theme (layer [ framed_dots; frame () ])));
-      test "a frame reaches half its outline beyond the data area" (fun () ->
-          let size = Size.panels 100. 80. in
-          let f = layer [ framed_dots; frame () ] in
-          let box = (panel ~size f).box in
-          let half = 0.08 *. Theme.size Theme.default /. 2. in
-          match tags second_id (drawn ~size f) with
-          | [ (_, p) ] ->
-              equal (list near)
-                [
-                  Box2.minx box -. half;
-                  Box2.miny box -. half;
-                  Box2.maxx box +. half;
-                  Box2.maxy box +. half;
-                ]
-                (corners (Option.get (Picture.bounds p)))
-          | l -> failf "%d frames" (List.length l));
-      test "a frame takes its stroke and opacity" (fun () ->
-          let d =
-            drawn
+      cases
+        "each side of a framed panel draws one line, in the axis line's tone"
+        ~id:(fun (name, _, _) -> name)
+        [
+          ("dots", 1, framed framed_dots);
+          ("the frame written first", 1, layer [ frame (); framed_dots ]);
+          ("two frames", 1, layer [ framed_dots; frame (); frame () ]);
+          ( "x on the top",
+            1,
+            framed (layer [ framed_dots; axis ~side:`Top "x" ]) );
+          ( "y on the right",
+            1,
+            framed (layer [ framed_dots; axis ~side:`Right "y" ]) );
+          ( "axes hidden",
+            1,
+            framed
               (layer
-                 [
-                   framed_dots;
-                   frame ~stroke:(const Color.red) ~opacity:(const 0.5) ();
-                 ])
+                 [ framed_dots; axis ~show:false "x"; axis ~show:false "y" ]) );
+          ( "facets",
+            2,
+            framed
+              (dot
+                 ~x:(num (f64 [| 1.; 4.; 2. |]))
+                 ~y:(num (f64 [| 2.; 3.; 1. |]))
+                 ~fx:(strings [| "p"; "q"; "q" |])
+                 ()) );
+          ( "a grid of framed cells",
+            2,
+            grid [ [ framed framed_dots; framed (other ()) ] ] );
+          ( "a frame over a grid",
+            2,
+            framed (grid [ [ framed_dots ]; [ other () ] ]) );
+          ("an image", 1, framed (image (Nx.ones Nx.float32 [| 4; 4 |])));
+          ("under clip", 1, clip (framed framed_dots));
+          ( "a clipped grid of framed cells",
+            2,
+            clip (grid [ [ framed framed_dots; framed (other ()) ] ]) );
+        ]
+        (fun (_, panels, f) ->
+          let lines = side_lines size f in
+          equal ~msg:"sides" int (4 * panels) (List.length lines);
+          List.iter
+            (equal (list width_colour) [ axis_line Theme.default ])
+            lines);
+      test "a frame takes the theme's ink" (fun () ->
+          List.iter
+            (equal (list width_colour) [ axis_line Theme.dark ])
+            (side_lines ~theme:Theme.dark size (framed framed_dots)));
+      test "a frame paints with the axes, over the marks" (fun () ->
+          let f = layer [ frame (); rect ~fill:(const Color.red) () ] in
+          let box = (panel ~size f).box in
+          let along seg =
+            List.exists (fun side -> on_side box side seg) box_sides
           in
-          equal (list color)
-            [ Color.with_alpha 0.5 Color.red ]
-            (stroke_colors second_id d));
+          let painted =
+            collect
+              (function
+                | Picture.Fill { color; _ } when Color.equal color Color.red ->
+                    Some "mark"
+                | Picture.Stroke s when List.exists along (path_segments s.path)
+                  ->
+                    Some "line"
+                | _ -> None)
+              (drawn ~size f)
+          in
+          equal (list string) [ "mark"; "line"; "line"; "line"; "line" ] painted);
     ]
 
 (* rule *)
@@ -5397,6 +5495,13 @@ let clips_group =
             |> title "Corners"
           in
           equal pic (cut_marks f [ mark_id ]) (picture (drawn (clip f))));
+      test "a clip reaches no frame" (fun () ->
+          let cell () = framed framed_dots in
+          let size = Size.panels 80. 60. in
+          same_picture ~size (cell ()) (clip (cell ()));
+          let cells () = grid [ [ cell (); cell () ] ] in
+          same_picture ~size (cells ()) (clip (cells ()));
+          equal int 0 (clips (drawn ~size (clip (cells ())))));
       test "a mark whose bounds pass the range of floats is clipped" (fun () ->
           let far =
             Mark.v ~name:"far"

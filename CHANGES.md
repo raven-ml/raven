@@ -576,6 +576,10 @@ The changes most ported code meets:
 
 New:
 
+- `frame ()` is a guide: it draws the axis line of each side of a panel that
+  shows no axis, in the axes' tone and over the marks, and `clip` leaves it
+  whole. It takes no `~stroke`, `~opacity`, `~fx` or `~fy`; a box in another
+  colour is `rect ~stroke:(const c) ()`.
 - `clip f` cuts the ink of the marks of `f` at each panel's box and leaves
   guides whole, so `layer [ dots; clip labels; frame () ]` keeps labels near an
   edge out of the axes and the next panel. Figures without `clip` are unchanged.

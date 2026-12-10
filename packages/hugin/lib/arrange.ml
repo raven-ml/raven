@@ -53,6 +53,7 @@ type occ = {
 type content = {
   occs : occ list;
   guides : (id * guide * key) list; (* With the scope of the scale it names. *)
+  frames : id list;
   coords : (id * Coord.t) list;
   held : (id * shares) list;
       (* The nodes that lie in the content, each with the scopes a channel there
@@ -81,7 +82,7 @@ and cell = {
 }
 
 let single content = { titles = []; body = Single content }
-let no_content = { occs = []; guides = []; coords = []; held = [] }
+let no_content = { occs = []; guides = []; frames = []; coords = []; held = [] }
 
 let rec map_contents f s =
   match s.body with
@@ -157,14 +158,14 @@ let rec force st = function
   | Share (p, f) -> Share (p, force st f)
   | Span s -> Span { s with f = force st s.f }
   | Name (s, f) -> Name (s, force st f)
-  | (Mark _ | Layer _ | Grid _ | Guide _) as f -> f
+  | (Mark _ | Layer _ | Grid _ | Guide _ | Frame) as f -> f
 
 (* [names f] is the names the wrappers at the head of the forced [f] give. *)
 let rec names = function
   | Name (s, f) -> s :: names f
   | Title { f; _ } | Coord_sys (_, f) | Clip f | Share (_, f) | Span { f; _ } ->
       names f
-  | Mark _ | Layer _ | Grid _ | Bind _ | Guide _ -> []
+  | Mark _ | Layer _ | Grid _ | Bind _ | Guide _ | Frame -> []
 
 (* [children st parent fs] is [fs] forced, each with its id. *)
 let children st parent fs =
@@ -192,7 +193,7 @@ let rec span_of = function
   | Span s -> (s.rows, s.cols)
   | Title { f; _ } | Coord_sys (_, f) | Clip f | Share (_, f) | Name (_, f) ->
       span_of f
-  | Mark _ | Layer _ | Grid _ | Bind _ | Guide _ -> (1, 1)
+  | Mark _ | Layer _ | Grid _ | Bind _ | Guide _ | Frame -> (1, 1)
 
 let rec core = function
   | Title { f; _ }
@@ -202,7 +203,7 @@ let rec core = function
   | Span { f; _ }
   | Name (_, f) ->
       core f
-  | (Mark _ | Layer _ | Grid _ | Bind _ | Guide _) as f -> f
+  | (Mark _ | Layer _ | Grid _ | Bind _ | Guide _ | Frame) as f -> f
 
 (* [scale_name b] is the name of the scale the channel of [b] reads, if any. *)
 let scale_name (B b) =
@@ -291,6 +292,7 @@ let concat cs =
       {
         occs = c.occs @ acc.occs;
         guides = c.guides @ acc.guides;
+        frames = c.frames @ acc.frames;
         coords = c.coords @ acc.coords;
         held = c.held @ acc.held;
       })
@@ -426,6 +428,9 @@ let rec walk st (env : env) ~in_cell id f =
       record ();
       let guides = [ (id, g, key_of env g.scale) ] in
       single { no_content with guides; held = here }
+  | Frame ->
+      record ();
+      single { no_content with frames = [ id ]; held = here }
   | Title t ->
       let s = walk st env ~in_cell id t.f in
       { s with titles = (t.align, t.text) :: s.titles }

@@ -659,18 +659,6 @@ val rect :
     Raises [Invalid_argument] if [x2] is given without [x] or [y2] without [y],
     or if [stack] is given and not exactly one of [x] and [y] is a length. *)
 
-val frame :
-  ?stroke:('s, Color.t) channel ->
-  ?opacity:('o, float) channel ->
-  ?fx:(string, string) channel ->
-  ?fy:(string, string) channel ->
-  unit ->
-  t
-(** [frame ()] outlines the box of each panel with [stroke], the ink by default,
-    at the theme's outline width: under theme [th] it draws what
-    [rect ~stroke:(const (Theme.ink th)) ()] draws. Like every mark it lies
-    under the axes: [layer [ f; frame () ]] boxes the panels of [f]. *)
-
 val rule :
   ?x:('x, float) channel ->
   ?x2:('x, float) channel ->
@@ -1238,12 +1226,11 @@ val clip : t -> t
     [layer (List.map clip fs)] draws, a clipped {!grid} cuts each cell's marks
     at their own panels, and {!layer} does not lift it, so [layer [ clip a; b ]]
     cuts the ink of [a] alone. [clip (clip f)] draws what [clip f] draws. It
-    reaches no guide: axes, headers, legends and titles are drawn whole, and a
-    legend's swatches are in no panel. {!frame} is a mark, so [clip] cuts its
-    stroke at the box: [layer [ clip f; frame () ]] keeps the frame whole. A
-    mark whose picture's bounds ({!Picture.val-bounds}) lie in a panel's box
-    draws the same picture there under [clip], so a figure whose ink lies in its
-    panels draws as it does without [clip]. *)
+    reaches no guide: axes, frames, headers, legends and titles are drawn whole,
+    and a legend's swatches are in no panel. A mark whose picture's bounds
+    ({!Picture.val-bounds}) lie in a panel's box draws the same picture there
+    under [clip], so a figure whose ink lies in its panels draws as it does
+    without [clip]. *)
 
 val name : string -> t -> t
 (** [name s f] is [f] with the id segment [Field s] in place of its index
@@ -1293,6 +1280,15 @@ val axis' :
 (** [axis' ~side ~grid ~show ~title name] is {!axis} with the rich text [title]:
     [axis ~title:s name] is [axis' ~title:(Text.v s) name], and
     [axis' ~title:Text.(concat [ v "x"; sup (v "2") ]) "x"] titles x with x². *)
+
+val frame : unit -> t
+(** [frame ()] is the frame of each panel of the figures it is layered with: the
+    axis line of each side of the panel that shows no axis, a side whose axis is
+    hidden included, drawn as an axis draws its line, with the axes over the
+    marks. So each side of a framed panel draws one line. It draws nothing
+    itself and has no rows and no legend entry, and {!clip} does not reach it.
+    [layer [ f; frame () ]] boxes the panels of [f]; a box in another colour is
+    [rect ~stroke:(const c) ()]. *)
 
 type corner = [ `Top_left | `Top_right | `Bottom_left | `Bottom_right ]
 (** The type for the corners of a panel or of a scope's figure. *)
@@ -2109,7 +2105,7 @@ end
 
     A drawing is a laid-out figure drawn at a density: its marks reduced, read
     and drawn, painted over the theme's paper with every mark, panel, axis,
-    header and legend tagged with its id, and each legend swatch with its
+    frame, header and legend tagged with its id, and each legend swatch with its
     legend's id and entry ({!Mark.v}). Figure titles are untagged. *)
 module Drawing : sig
   type t

@@ -437,6 +437,27 @@ let panel asks scales (c : content) p =
     List.filter_map axis
       [ `Axis Role.X; `Axis Role.Y; `Header Role.X; `Header Role.Y ]
   in
+  (* A frame draws the axis line of each side that shows no axis, so that each
+     side draws one line. *)
+  let frames =
+    match c.frames with
+    | [] -> []
+    | id :: _ ->
+        let shown side =
+          List.exists
+            (fun (g : Guide.spec) ->
+              equal_side g.side side
+              &&
+              match g.kind with
+              | Axis { guide = { show = true; _ }; part = Ticks _; _ } -> true
+              | Axis _ | Legend _ | Title _ | Frame -> false)
+            guides
+        in
+        List.filter_map
+          (fun side ->
+            if shown side then None else Some { Guide.id; side; kind = Frame })
+          [ `Bottom; `Left; `Top; `Right ]
+  in
   let on axis =
     Option.fold ~none:[]
       ~some:(fun i -> asks_on asks i axis)
@@ -461,7 +482,7 @@ let panel asks scales (c : content) p =
     List.fold_left of_occ 0. c.occs
   in
   let rooms = (on Role.X, on Role.Y) and least = (least Role.X, least Role.Y) in
-  Panel { id = p.pnid; coord; ratio; rooms; least; guides }
+  Panel { id = p.pnid; coord; ratio; rooms; least; guides = guides @ frames }
 
 (* [content r scales pid c] is the panel of the cell [pid], or the grid of its
    facet panels: one column per category of its fx scale and one row per
@@ -530,7 +551,7 @@ let shows (g : Guide.spec) =
       Some (scale, g.side, None)
   | Axis { guide = { show = true; _ }; scale; part = Header { cat; _ } } ->
       Some (scale, g.side, Some cat)
-  | Axis _ | Legend _ | Title _ -> None
+  | Axis _ | Legend _ | Title _ | Frame -> None
 
 (* [labelled node] is [node] with each axis of a panel unlabelled, and each
    header dropped, where the next cell on its side holds a panel showing it. *)
@@ -567,7 +588,7 @@ let rec labelled = function
                 kind = Axis { a with part = Ticks { labelled = false } };
               }
         | Axis { part = Header _; _ } when beside c g -> None
-        | Axis _ | Legend _ | Title _ -> Some g
+        | Axis _ | Legend _ | Title _ | Frame -> Some g
       in
       let cell c =
         match c.node with
@@ -624,7 +645,7 @@ let rec beside_legends node =
         (fun (g : Guide.spec) ->
           match g.kind with
           | Legend _ -> equal_side g.side side
-          | Axis _ | Title _ -> false)
+          | Axis _ | Title _ | Frame -> false)
         guides
     in
     let move (g : Guide.spec) =
@@ -632,7 +653,7 @@ let rec beside_legends node =
       | Axis { part = Scale_title { side = (`Left | `Right) as side; _ }; _ }
         when legend_on side ->
           { g with side }
-      | Axis _ | Legend _ | Title _ -> g
+      | Axis _ | Legend _ | Title _ | Frame -> g
     in
     List.map move guides
   in
@@ -663,7 +684,7 @@ let build (r : Resolved.t) asks scales =
         when i = scale && equal_side g.side side ->
           let part = Guide.Header { h with title = Some titles } in
           { g with kind = Axis { a with part } }
-      | Axis _ | Legend _ | Title _ -> g
+      | Axis _ | Legend _ | Title _ | Frame -> g
     in
     if header && not (horizontal side) then retitle titled_header tree
     else
@@ -1380,7 +1401,7 @@ let axis_rooms asks (g : Guide.spec) length =
   | Axis { scale; part = Ticks _; _ } ->
       let axis : Role.axis = if horizontal g.side then X else Y in
       room (asks_on asks scale axis) length
-  | Axis _ | Legend _ | Title _ -> (0., 0.)
+  | Axis _ | Legend _ | Title _ | Frame -> (0., 0.)
 
 (* [axis_side asks g d] is the least length of the side of [g] whose domain
    maps onto [d] points. *)
@@ -1389,7 +1410,7 @@ let axis_side asks (g : Guide.spec) d =
   | Axis { scale; part = Ticks _; _ } ->
       let axis : Role.axis = if horizontal g.side then X else Y in
       side_of (asks_on asks scale axis) d
-  | Axis _ | Legend _ | Title _ -> d
+  | Axis _ | Legend _ | Title _ | Frame -> d
 
 (* [axis_image asks hull g length] is the length of the image of the domain
    that the axis [g] shows along its side of [hull], [length] long, none within
@@ -1402,7 +1423,7 @@ let axis_image asks hull (g : Guide.spec) length =
       let far = if horizontal g.side then Box2.maxx hull else Box2.maxy hull in
       let slack = 4. *. Float.epsilon *. Float.abs far in
       image ~slack (asks_on asks scale axis) length
-  | Axis _ | Legend _ | Title _ -> length
+  | Axis _ | Legend _ | Title _ | Frame -> length
 
 (* Laying out guides *)
 
@@ -1419,7 +1440,7 @@ let span shown hull (g : Guide.spec) length =
         match g'.spec.kind with
         | Axis { scale = i; part = Ticks { labelled = true } | Header _; _ } ->
             i = scale
-        | Axis _ | Legend _ | Title _ -> false
+        | Axis _ | Legend _ | Title _ | Frame -> false
       in
       let along = equal_side g.side side in
       let extent ((g' : Guide.t), o) =
@@ -1447,7 +1468,7 @@ let span shown hull (g : Guide.spec) length =
             else Box2.minx hull
           in
           (lo -. start, hi -. start))
-  | Axis _ | Legend _ | Title _ -> (0., length)
+  | Axis _ | Legend _ | Title _ | Frame -> (0., length)
 
 (* [map f node geo] is [node] with the guides [gs] of each of its nodes
    replaced by [f hull gs], [hull] the node's data hull in [geo]. *)

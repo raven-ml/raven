@@ -64,6 +64,7 @@ type recipe =
   | R_custom of float option (* The aspect of the coordinate system implied. *)
   | R_axis of string * bool * string option
   | R_legend of string * bool * string option
+  | R_frame
   | R_bind of string * int
   | R_layer of recipe list
   | R_grid of float list option * recipe list list
@@ -104,6 +105,7 @@ let rec build = function
         draw_nothing
   | R_axis (s, grid, title) -> axis ~grid ?title s
   | R_legend (s, show, title) -> legend ~show ?title s
+  | R_frame -> frame ()
   | R_bind (s, i) -> bind (View.number s ~init:0.) bound.(i)
   | R_layer rs -> layer (List.map build rs)
   | R_grid (widths, rows) -> grid ?widths (List.map (List.map build) rows)
@@ -137,6 +139,7 @@ let rec pp_recipe ppf = function
   | R_axis (s, g, t) -> Format.fprintf ppf "axis %S %b %a" s g pp_title t
   | R_legend (s, show, t) ->
       Format.fprintf ppf "legend %S %b %a" s show pp_title t
+  | R_frame -> Format.fprintf ppf "frame"
   | R_bind (s, i) -> Format.fprintf ppf "bind %S %d" s i
   | R_layer rs -> Format.fprintf ppf "@[layer %a@]" (pp_list pp_recipe) rs
   | R_grid (ws, rows) ->
@@ -178,6 +181,7 @@ let rec gen_recipe depth =
         map
           (fun (s, (show, t)) -> R_legend (s, show, t))
           (pair word (pair bool (option word)));
+        constant R_frame;
         map (fun (s, i) -> R_bind (s, i)) (pair word (int_range 0 1));
       ]
   in
@@ -229,6 +233,8 @@ let rec variants r =
     | R_axis (s, g, t) -> [ R_axis (s, not g, t); R_axis (s, g, other_title t) ]
     | R_legend (s, show, t) ->
         [ R_legend (s, not show, t); R_legend (s, show, other_title t) ]
+    (* A frame has no argument: its near miss is a guide that draws none. *)
+    | R_frame -> [ R_layer []; R_axis ("x", false, None) ]
     | R_bind (s, i) -> [ R_bind (s, 1 - i) ]
     | R_layer rs -> [ R_layer (R_bar 0 :: rs) ]
     | R_grid (ws, rows) ->
@@ -269,7 +275,7 @@ let rec variants r =
     | R_coord (a, x) -> List.map (fun x -> R_coord (a, x)) (variants x)
     | R_clip x -> List.map (fun x -> R_clip x) (variants x)
     | R_dot _ | R_line _ | R_bar _ | R_mapped _ | R_level _ | R_custom _
-    | R_axis _ | R_legend _ | R_bind _ ->
+    | R_axis _ | R_legend _ | R_frame | R_bind _ ->
         []
   in
   here @ below
@@ -308,6 +314,7 @@ let near_misses =
       R_axis ("x", false, Some "a");
       R_legend ("a", true, None);
       R_legend ("a", true, Some "a");
+      R_frame;
       R_bind ("a", 0);
       R_layer [ R_bar 0 ];
       R_grid (None, [ [ R_bar 0; R_bar 1 ] ]);
@@ -417,7 +424,6 @@ let builtins =
     ( "area with a curve",
       fun () -> area ~curve:Curve.natural ~y2:(num v) ~y:(num v) () );
     ("rect", fun () -> rect ~x:(dim 0) ~y:(num v) ());
-    ("frame", fun () -> frame ~stroke:(const Color.red) ());
     ("rule at a level", fun () -> rule ~y:(floats [| 0. |]) ());
     ("abline", fun () -> abline ~slope:(const 1.) ~intercept:(num v) ());
     ( "text with offsets",

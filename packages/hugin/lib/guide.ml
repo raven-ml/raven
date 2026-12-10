@@ -111,11 +111,12 @@ type kind =
   | Axis of { guide : guide; scale : int; part : axis_part }
   | Legend of { guide : guide; scale : int }
   | Title of { align : Text.Layout.halign; text : Text.t }
+  | Frame
 
 type tier = Proper | Headers | Scale_titles | Legends | Figure_titles
 
 let tier = function
-  | Axis { part = Ticks _; _ } -> Proper
+  | Axis { part = Ticks _; _ } | Frame -> Proper
   | Axis { part = Header _; _ } -> Headers
   | Axis { part = Scale_title _; _ } -> Scale_titles
   | Legend _ -> Legends
@@ -126,7 +127,7 @@ type spec = { id : id; side : side; kind : kind }
 let inside g =
   match g.kind with
   | Legend { guide = { side = Some (`Inside c); _ }; _ } -> Some c
-  | Legend _ | Axis _ | Title _ -> None
+  | Legend _ | Axis _ | Title _ | Frame -> None
 
 type t = {
   spec : spec;
@@ -647,6 +648,10 @@ let lay cx g ~length ~rooms ~side ~across ~wrap ~span =
       let titles = Option.to_list guide.title in
       legend cx g ~length ~wrap ~ncol:guide.ncol ~titles scale
         cx.ticks.(scale)
+  | Frame ->
+      (* The line an axis draws on the side, and nothing else. *)
+      laid g length ~wrap ~least:0. ~counted:[]
+        [ Rules [ (pt g.side 0. 0., pt g.side length 0.) ] ]
 
 let protrusion g =
   match g.bounds with
@@ -719,14 +724,14 @@ let choose cx gs =
   let measure g length t =
     match g.kind with
     | Legend { scale; _ } when not (bar cx.scales.(scale)) -> 1. /. legend_span
-    | Axis _ | Legend _ | Title _ ->
+    | Axis _ | Legend _ | Title _ | Frame ->
         let l = set cx label_em (Text.v t) in
         ((if horizontal g.side then width l else height l) +. clear) /. length
   in
   let spacing g =
     match g.kind with
     | Legend { scale; _ } when not (bar cx.scales.(scale)) -> 0.
-    | Axis _ | Legend _ | Title _ ->
+    | Axis _ | Legend _ | Title _ | Frame ->
         em cx (if horizontal g.side then x_spacing_em else y_spacing_em)
   in
   Array.mapi
@@ -735,7 +740,7 @@ let choose cx gs =
         match g.kind with
         | Axis { scale; part = Ticks _ | Header _; _ } | Legend { scale; _ } ->
             scale = i
-        | Axis { part = Scale_title _; _ } | Title _ -> false
+        | Axis { part = Scale_title _; _ } | Title _ | Frame -> false
       in
       let mine = List.filter shows gs in
       let every =
@@ -745,7 +750,7 @@ let choose cx gs =
             | Axis { part = Header _; _ } -> true
             | Axis { part = Ticks _; _ } -> named s
             | Legend _ -> categorical s
-            | Axis _ | Title _ -> false)
+            | Axis _ | Title _ | Frame -> false)
           mine
       in
       let guides =
@@ -832,6 +837,7 @@ let pp ppf g =
     | Axis { part = Scale_title _; _ } -> "scale title"
     | Legend _ -> "legend"
     | Title _ -> "title"
+    | Frame -> "frame"
   in
   Format.fprintf ppf "@[<v 2>%s %a %a" kind pp_id g.spec.id pp_side g.spec.side;
   List.iter (Format.fprintf ppf "@,%a" pp_element) g.elements;

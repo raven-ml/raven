@@ -109,6 +109,7 @@ type t =
   | Name of string * t
   | Bind : 'a View.key * ('a -> t) -> t
   | Guide of guide
+  | Frame
 
 val equal : t -> t -> bool
 val equal_side : side -> side -> bool
@@ -143,3 +144,5 @@ val legend :
 
 val legend' :
   ?side:[< place ] -> ?ncol:int -> ?show:bool -> ?title:Text.t -> string -> t
+
+val frame : unit -> t

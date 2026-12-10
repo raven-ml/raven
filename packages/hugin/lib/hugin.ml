@@ -19,7 +19,6 @@ let dot = Marks.dot
 let line = Marks.line
 let area = Marks.area
 let rect = Marks.rect
-let frame = Marks.frame
 let rule = Marks.rule
 let abline = Marks.abline
 let text = Marks.text
@@ -49,6 +48,7 @@ let name = Figure.name
 let bind = Figure.bind
 let axis = Figure.axis
 let axis' = Figure.axis'
+let frame = Figure.frame
 let legend = Figure.legend
 let legend' = Figure.legend'
 
@@ -124,7 +124,7 @@ let summary l warnings =
     match g.spec.kind with
     | Title { text; _ } when Nx.Ptree.Path.equal g.spec.id Nx.Ptree.Path.root ->
         Some (String.concat " " (Text.lines text))
-    | Title _ | Axis _ | Legend _ -> None
+    | Title _ | Axis _ | Legend _ | Frame -> None
   in
   let title =
     List.filter_map root_title (Layout.guides l)

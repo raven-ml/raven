@@ -280,6 +280,11 @@ hides a guide, `~side` moves it, and `~title` titles it in place of its
 channels' titles. `axis'` takes the title as a `Text.t`, for styles,
 colours, sub- and superscripts.
 
+`frame ()` draws the axis line of each side of a panel that shows no axis,
+in the axis line's tone and over the marks, so `layer [ f; frame () ]`
+boxes the panels of `f` with one line a side. A box in another colour is a
+mark: `rect ~stroke:(const c) ()`.
+
 A legend can also lie inside its panels, in a corner with
 `` ~side:(`Inside `Top_right) ``, in the middle of an edge with
 `` `Inside `Top ``, or in the centre with `` `Inside `Center ``, and `~ncol`

@@ -71,6 +71,7 @@ type t =
   | Name of string * t
   | Bind : 'a View.key * ('a -> t) -> t
   | Guide of guide
+  | Frame
 
 (* Two bindings of one role may read scales of two kinds. *)
 let equal_imply : type d e. d Scale.t option -> e Scale.t option -> bool =
@@ -215,8 +216,9 @@ let rec equal f g =
       | Some Type.Equal -> fn == fn'
       | None -> false)
   | Guide g, Guide g' -> equal_guide g g'
+  | Frame, Frame -> true
   | ( ( Mark _ | Layer _ | Grid _ | Span _ | Share _ | Title _ | Coord_sys _
-      | Clip _ | Name _ | Bind _ | Guide _ ),
+      | Clip _ | Name _ | Bind _ | Guide _ | Frame ),
       _ ) ->
       false
 
@@ -558,3 +560,5 @@ let legend' ?side ?ncol ?(show = true) ?title scale =
 
 let legend ?side ?ncol ?show ?title scale =
   legend' ?side ?ncol ?show ?title:(Option.map Text.v title) scale
+
+let frame () = Frame

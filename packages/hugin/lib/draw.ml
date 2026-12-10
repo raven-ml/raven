@@ -816,7 +816,9 @@ let paint cx notes (g : Guide.t) =
           (Picture.group (List.map swatch (readers cx scale)))
   in
   let p = Picture.group (List.map element g.elements) in
-  match g.spec.kind with Title _ -> p | Axis _ | Legend _ -> tag_node id p
+  match g.spec.kind with
+  | Title _ -> p
+  | Axis _ | Legend _ | Frame -> tag_node id p
 
 (* [lines cx g] is the grid lines of the guide [g], drawn under the marks. *)
 let lines cx (g : Guide.t) =

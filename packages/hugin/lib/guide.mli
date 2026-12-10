@@ -90,6 +90,7 @@ type kind =
           in the resolved figure's scales. *)
   | Legend of { guide : Figure.guide; scale : int }
   | Title of { align : Text.Layout.halign; text : Text.t }
+  | Frame  (** The axis line of a side of a panel that shows no axis. *)
 
 val unmapped : Text.Layout.t -> string option
 (** [unmapped l] is the characters of [l] that no face has, written for a

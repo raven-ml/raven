@@ -49,6 +49,7 @@ type content = {
   occs : occ list;
   guides : (Common.id * Figure.guide * key) list;
       (** With the scope of the scale it names. *)
+  frames : Common.id list;  (** The frames, which frame each panel. *)
   coords : (Common.id * Coord.t) list;
   held : (Common.id * shares) list;
       (** The nodes that lie in the content, each with the scopes a channel

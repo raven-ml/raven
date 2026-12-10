@@ -319,11 +319,10 @@ val abline_figure : Hugin.t =
 ![Figure of dot and abline marks](02-marks.figures/e7bf1fbb09139f9f68dd3c22bd85f512.svg)
 
 With channels of several values, as `~slope:(num slopes)`, it draws one line
-per row. `frame ()` outlines each panel's data area, under the axes:
-`layer [ f; frame () ]` boxes the panels of `f`.
+per row.
 
 A panel leaves each mark's ink whole by default, so a text near its edge is
-drawn over the frame and into the next panel. `clip f` cuts the ink of the
+drawn across the frame and into the next panel. `clip f` cuts the ink of the
 marks of `f` at each panel's box and leaves the guides whole:
 `layer [ dots; clip labels; frame () ]` cuts the labels at the frame and keeps
 the dots and the frame whole.
