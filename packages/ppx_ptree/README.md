@@ -95,13 +95,16 @@ arguments: one argument at the constructor's path, several at indices `0`,
 | a tuple | each component with `Walk.index` |
 | `(args) M.t`, `(args) M.name`, `M.t` | `M.walk`, `M.walk_name`, `M.walk` |
 | `(args) name` of the declaration group or defined before it | `walk_name` |
-| `(p, 'd) M.t` where `p` mentions a parameter but is not `'a` | `Walk.under M.walk w`, `w` the walk of `p` |
+| `(p, s) M.t` where `p` mentions a parameter but is not `'a` | `Walk.under M.walk w`, `w` the walk of `p` |
 | `int`, `bool` under `[@ptree.int]` | `Walk.int` |
 
 The nested rule walks an optimizer state over a model,
 `(('a, 'd) Mlp.t, 'd) Vega.Adam_state.t`, as
-`under Vega.Adam_state.walk Mlp.walk`, and a frozen layer,
-`('d Nx.float32_t, 'd) Kaun.Linear.t`, as `under Kaun.Linear.walk tensor`.
+`under Vega.Adam_state.walk Mlp.walk`, a frozen layer,
+`('d Nx.float32_t, 'd) Kaun.Linear.t`, as `under Kaun.Linear.walk tensor`,
+and a pool of float32 state,
+``('d Nx.float32_t, [ `Sequence ]) Kaun.Cache_index.pool``, as
+`under Kaun.Cache_index.walk_pool tensor`.
 
 The deriver names each walk by convention and constrains it to the part's
 type, so OCaml reports a mismatch at the part: `Unbound value M.walk` for a

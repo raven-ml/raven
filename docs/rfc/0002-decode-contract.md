@@ -8,8 +8,21 @@
   keys without copying them` on main; revision 3 in `Add Cache_index.select,
   a read of chosen columns` and `Add Cache_index.every, blocks of positions
   under their own table`; revision 4 in `Address nothing with -1 instead of a
-  scratch row`
-- Revision: 4 (2026-09-25). Amends revision 3 in place: a pool of `slots`
+  scratch row`; revision 5 in `Declare a model's state through a room`,
+  `Hold a cache's store in the cache` and `Address a call's tokens by store`
+- Revision: 5 (2026-12-10). Amends Laws 1, 2, 4, 5, 6, 8 and 10 in place,
+  and supersedes three passages, each marked where it stands. A model
+  declares what its layers keep through a room, as pools of a store:
+  `Positions`, an entry per position or block of positions, read within a
+  reach, or `Sequence`, one entry per sequence. A store is a constant of its
+  program, reported by its pool's walk. An index is the call's positions
+  and, per store, the slots `Cache_index.make` computes once from a table
+  the engine keeps on the device and the slots the call writes; a window, a
+  table of blocks, a selection and a draft are a store's `reach` and
+  `every`, `Attention.Cache.attend ~only` and `make ?sees`. The Guide and
+  Reference keep revision 4's index functions; `cache_index.mli` states the
+  current ones.
+- Revision 4 (2026-09-25) amended revision 3 in place: a pool of `slots`
   slots has `slots` rows, and what addresses nothing is `-1` throughout, since
   `Nx.scatter` drops a store and `Nx.take` reads zero at an index outside a
   tensor, eagerly and compiled; the scratch row, its law and
@@ -160,6 +173,9 @@ model still passes one index to every layer and each layer derives what it
 reads. An unfinished block is not state: what its entry is made of is stored
 per position like any key, and the token that closes the block reads it
 through a selection, computes the entry and stores it under `every m`.
+(Superseded in revision 5: an unfinished block's parts are a `Sequence`
+state, which the token that closes the block reads; it then writes the
+block's entry.)
 
 ### What an engine does per tick
 
@@ -316,7 +332,9 @@ A cache index holds nothing resolved: a value cached during a trace would
 outlive it. Its functions are recomputed per leaf and the compiler's
 hash-consing shares the work, as long as the slot numbers stay a lazy
 expression; forcing them with `Nx.contiguous` costs a buffer per leaf per layer,
-measured at 8% of a decode step.
+measured at 8% of a decode step. (Superseded in revision 5: `Cache_index.make`
+computes each store's slots once, from the tensors it is given, and the index
+holds them as tensors of the call.)
 
 ### Total attention
 
@@ -464,56 +482,64 @@ library is under Rationale.
 Each names who owes it: K for kaun's layers, M for a model author, E for an
 engine or any caller of `Cache_index.make`.
 
-1. **Column is position (E).** `table.(r).(j)` holds position `j` of sequence
-   `r`, and a table of blocks of `m` positions holds block `j`, positions
-   `j * m` to `j * m + m - 1`, at column `j`; a column stands at its position,
-   or at its block's last. Within a row a slot appears once. A slot shared by
-   two sequences is shared at the same column after the same tokens, because a
-   stored key is rotated at its position and computed from every token before
-   it. Every column a token sees names a slot that this call or an earlier one
-   stored; a column left `-1` inside that range reads as a zero key and takes
-   the weight of a zero score. Prevents keys read at the wrong position or
-   from another prefix, and attention diluted by holes. A column is freed and
-   becomes `-1` once it is below every reach still to be fed. A layer's reach
-   through a table is the furthest back any of its reads looks: its window,
-   its selections, and a closing token's read of its block's positions.
-2. **Positions, tables (every stride's), keys and sampling parameters are
-   inputs of the step (M).** A captured one compiles a program for one
-   position or one temperature.
+1. **Column is position, or the sequence (E).** A store's table holds at
+   `table.(r).(j)` the slot of position `j` of sequence `r`, or for a store
+   in blocks of `m` positions the slot of block `j`, positions `j * m` to
+   `j * m + m - 1`; a column stands at its position, or at its block's last.
+   The `Sequence` store's table has one column, the slot holding the
+   sequence's state after its last token. Within a row a slot appears once.
+   A slot shared by two sequences is shared at the same column after the same
+   tokens, because a stored key is rotated at its position and computed from
+   every token before it. Every column a token sees names a slot that this
+   call or an earlier one wrote; a column left `-1` inside that range takes
+   no weight. Prevents keys read at
+   the wrong position or from another prefix, and attention diluted by holes.
+   A column is freed and becomes `-1` once it is below every reach still to
+   be fed. A layer's reach through a table is the furthest back any of its
+   reads looks: its store's reach and chosen positions, and a closing
+   token's read of its block's positions. Keeping `reach - 1` columns below a
+   point where another sequence may join is the engine's.
+2. **Positions, slots, tables, keys and sampling parameters are inputs of the
+   step; a store is a constant of it (M).** A captured input compiles a
+   program for one position or one temperature. A store's fields are
+   reported by its pool's walk, so each store compiles its own program.
 3. **Attention is total (K).** A query that sees no key yields zero and a zero
    gradient. Prevents `nan` from padded lanes and empty windows, in decoding
    and in training.
-4. **`-1` and any slot outside the pool address nothing, eagerly and compiled
-   (K).** A store there is dropped and a read of it is zero. Prevents the two
-   modes disagreeing on a bad index, and results that depend on what an
-   allocator left in memory.
-5. **A column that is unallocated, that stands past every position of its
-   lane, or below every window of its lane contributes exactly zero to that
-   lane, whatever its slot holds (K).** Under a selection this holds per
-   chosen column, and a column the token did not choose is not read. Prevents
+4. **A position, slot, cell or row of `-1`, or one outside its tensor,
+   addresses nothing, eagerly and compiled (K).** A write there is dropped
+   and a read of it is zero. Prevents the two modes disagreeing on a bad
+   index, and results that depend on what an allocator left in memory.
+5. **A column that is unallocated, at or past its lane's length, or below its
+   store's reach for every token of its lane contributes exactly zero to that
+   lane, whatever its slot holds (K).** Under `Attention.Cache.attend ~only`
+   this holds per chosen
+   position, and a position the token did not choose is not read. Prevents
    one request's overflow becoming another's `nan`.
 6. **Every cache leaf is one pool: a tensor of `slots` rows whose axis 0 is
    the slot axis, leaves in a fixed order
    (M).** No two leaves hold one tensor: a
    donated tensor seeds one leaf. Prevents an engine needing model code to
    move state, lost storage reuse, and a compiled program keyed by another
-   traversal. A leaf belongs to one table, the positions' or the blocks' of
-   one `m`, and its slot axis counts that table's slots. A model says which.
-7. **Shapes are static, values vary (M, E).** Prevents a retrace per
-   admission.
+   traversal. A leaf belongs to one store's table, and its slot axis counts
+   that store's slots. Its pool's store says which. A leaf kept per sequence
+   is a pool of the `Sequence` store.
+7. **Shapes are static, values vary (M, E).** A store's fields count as
+   shapes. Prevents a retrace per admission.
 8. **`cached` is invariant under chunking (K, M).** Given Law 1, tokens fed
    whole, in chunks, one by one, or as one-token lanes of one sequence give
    the same outputs and the same written slots up to reassociation, and a call
-   over `Cache_index.whole` agrees with one over `Cache_index.rows`: at
+   over `Cache_index.whole` agrees with one over `Cache_index.lanes`: at
    float32 to `1e-4 * max 1 |logit|`; at bf16 relative logit error under
    `5e-2` against the float32 reference. The constants are provisional until
    calibrated. Kaun owes it for its layers. A model author owes that
    everything outside kaun's layers acts on each token alone and takes
-   positions from `Cache_index.positions`. A layer that keeps a ring
-   (`Cache_index.recent`) is invariant for tokens fed whole, in chunks or one
-   by one in one lane. A ring follows its lane, so one-token lanes of one
-   sequence each read a ring of their own, and the law does not hold across
-   them. A layer whose tokens choose columns
+   positions from `Cache_index.positions`. A layer that keeps a tail in a
+   `Sequence` pool (`Cache_index.recent`) is invariant for tokens fed whole,
+   in chunks or one by one in one lane. One-token lanes of one sequence do
+   not hold for a model with `Sequence` state: two lanes with tokens may not
+   name one row beside the `Sequence` store, which `Cache_index.make`
+   refuses. A layer whose tokens choose positions
    from scores is invariant where the choice is the same. A near-tie at the
    cut may be chosen differently after reassociation, and the outputs then
    differ by more than reassociation. `Nx.top_k` breaks exact ties by the
@@ -522,13 +548,18 @@ engine or any caller of `Cache_index.make`.
 9. **Conventions that import depends on are the layer's (K).** RoPE's pairing
    and the query-to-kv-head grouping are pinned by a gradient check and a
    reference-logit test at `groups > 1`.
-10. **Write targets are distinct (E).** Within a call no two tokens sit at one
-    position of one sequence, and no token sits at a slot that another
-    sequence's table names: a shared slot is one an earlier call wrote. Two
-    tokens aimed at one slot leave it holding, element by element, an
-    unspecified one of their stores, and the eager and compiled runs may
-    differ there; every other slot is exact. Prevents a fork rewriting its
-    sibling's past and results that depend on store order.
+10. **Write targets are distinct (E).** Within a call no two tokens or lanes
+    write one slot, and none writes a slot that another row's cell names: a
+    shared slot is one an earlier call wrote. A lane's `Sequence` state is
+    written at the slot the call names, which may differ from the one its
+    cell named before; a fork's two rows name one `Sequence` slot until
+    either writes, which then goes to a fresh slot. Two lanes with tokens
+    name one row only beside stores of positions alone. Two writes aimed at
+    one slot leave it holding, element by element, an unspecified one of
+    them, and the eager and compiled runs may differ there; every other slot
+    is exact. Prevents a fork rewriting its sibling's past, a fork's child
+    reading its parent's later state, and results that depend on write
+    order.
 
 ## Drawbacks
 
@@ -679,7 +710,10 @@ None blocks the contract.
   on one donated state and reports reuse for every leaf. Single-program reuse
   and pass-through are pinned today.
 - For the engine RFC: how a model publishes which table each leaf belongs to,
-  and each table's reach, which frees columns under Law 1.
+  and each table's reach, which frees columns under Law 1. (Superseded in
+  revision 5: a model declares its state through a room, and
+  `Cache_index.leaves` gives a runner each leaf's store and bytes from a
+  state of no slots.)
 
 ## Future possibilities
 

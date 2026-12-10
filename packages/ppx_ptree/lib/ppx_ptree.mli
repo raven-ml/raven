@@ -112,8 +112,11 @@
       parameter without being the payload parameter is a structure nested at
       [M]'s positions: [Nx.Ptree.Walk.under M.walk w], [w] the walk of [p].
       [(('a, 'd) Mlp.t, 'd) Vega.Adam_state.t] is
-      [under Vega.Adam_state.walk Mlp.walk], and a frozen layer
-      [('d Nx.float32_t, 'd) Kaun.Linear.t] is [under Kaun.Linear.walk tensor];
+      [under Vega.Adam_state.walk Mlp.walk], a frozen layer
+      [('d Nx.float32_t, 'd) Kaun.Linear.t] is [under Kaun.Linear.walk tensor],
+      and a pool of float32 state
+      [('d Nx.float32_t, [ `Sequence ]) Kaun.Cache_index.pool] is
+      [under Kaun.Cache_index.walk_pool tensor];
     - [int] and [bool] under [[@ptree.int]]: [Nx.Ptree.Walk.int], a bool as [0]
       or [1].
 
