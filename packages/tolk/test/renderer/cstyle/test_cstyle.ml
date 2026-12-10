@@ -1506,15 +1506,20 @@ let per_target =
 
 let target_name (name, _, _, dt, _, _) = name ^ ", " ^ Dtype.name dt
 
-(* [data0[0] = c ? x : z], or [c ? z : x], stored at [stored]: [x] the value
-   [data1[0]], loaded at [loaded] and converted to [selected], [c] a comparison
+(* [data0[i] = c ? x : z], or [c ? z : x], stored at [stored]: [x] the value
+   [data1[i]], loaded at [loaded] and converted to [selected], [c] a comparison
    of it at [compared] with the zero [z]. rune compares a float16 in float32 and
-   selects between the halves. *)
-let converted_select (loaded, compared, selected, stored) z ~zero_first
-    ~value_first =
-  let zero = Ops.int ~dtype:Int32 0 in
-  let at slot dt = Ops.index (Shape.param ~shape:[ Int 1 ] slot dt) [ zero ] in
-  let x = Ops.load (at 1 loaded) [] in
+   selects between the halves. [reader] reads [c] again: [data2[i] = c ? x :
+   1.0], or [c] itself stored as [data2[i]]. Over [lanes] elements computed as
+   one vector, else over one. *)
+type reader = Alone | Select | Flag
+
+let converted_select (loaded, compared, selected, stored) z ~reader ~lanes
+    ~zero_first ~value_first =
+  let n = if lanes then 4 else 1 in
+  let r = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+  let at slot dt = Ops.index (Shape.param ~shape:[ Int n ] slot dt) [ r ] in
+  let x = Ops.index (Shape.param ~shape:[ Int n ] 1 loaded) [ r ] in
   let at_type dt u =
     if Dtype.equal dt (Ops.dtype u) then u else Ops.cast u dt
   in
@@ -1522,16 +1527,31 @@ let converted_select (loaded, compared, selected, stored) z ~zero_first
   let c = if zero_first then Ops.lt cz cx else Ops.lt cx cz in
   let sx = at_type selected x and sz = Ops.float ~dtype:selected z in
   let s = if value_first then Ops.where c sx sz else Ops.where c sz sx in
+  let second =
+    match reader with
+    | Alone -> []
+    | Select ->
+        let one = Ops.where c sx (Ops.float ~dtype:selected 1.) in
+        [ Ops.store (at 2 stored) (at_type stored one) ]
+    | Flag -> [ Ops.store (at 2 Bool) c ]
+  in
+  let opts_to_apply =
+    if lanes then
+      [ Opt.Split { axis = 0; amount = n; target = Upcast; top = false } ]
+    else []
+  in
+  let stores = Ops.store (at 0 stored) (at_type stored s) :: second in
   let kernel =
     Ops.sink
-      ~kernel:(Ops.kernel_info ~name:"converted_select" ())
-      [ Ops.store (at 0 stored) (at_type stored s) ]
+      ~kernel:(Ops.kernel_info ~name:"converted_select" ~opts_to_apply ())
+      [ Ops.end_ (Ops.group stores) [ r ] ]
   in
   Linearizer.linearize
-    (Codegen.full_rewrite_to_sink ~optimize:false kernel (Lazy.force host))
+    (Codegen.full_rewrite_to_sink ~optimize:lanes kernel (Lazy.force host))
 
-(* Each conversion, as the types loaded, compared, selected and stored, each
-   zero, operand order and arm order. *)
+(* Each conversion, as the types loaded, compared, selected and stored, with the
+   comparison read once, by a second select or by a store, scalar or of lanes,
+   each zero, operand order and arm order. *)
 let converted_cases =
   let product xs ys =
     List.concat_map (fun x -> List.map (fun y -> (x, y)) ys) xs
@@ -1547,20 +1567,106 @@ let converted_cases =
         (Float32, Float32, Float64, Float64);
         (Float64, Float64, Float32, Float32);
         (Float32, Float32, Float32, Float64);
+        (Float16, Float32, Float32, Float16);
+        (Float16, Float32, Float32, Float32);
+        (Float32, Float64, Float64, Float32);
+        (Float32, Float64, Float64, Float64);
       ]
-    (product [ 0.; -0. ] (product bools bools))
+    (product [ Alone; Select; Flag ]
+       (product bools (product [ 0.; -0. ] (product bools bools))))
 
 let converted_name
-    ((loaded, compared, selected, stored), (z, (zero_first, value_first))) =
+    ( (loaded, compared, selected, stored),
+      (reader, (lanes, (z, (zero_first, value_first)))) ) =
   let cmp = if zero_first then "z < x" else "x < z" in
   let arms = if value_first then "x : z" else "z : x" in
   Printf.sprintf
-    "%s, compared at %s, selected at %s, stored at %s, z = %h, %s ? %s"
+    "%s, compared at %s, selected at %s, stored at %s, z = %h, %s ? %s%s%s"
     (Dtype.name loaded) (Dtype.name compared) (Dtype.name selected)
     (Dtype.name stored) z cmp arms
+    (match reader with
+    | Alone -> ""
+    | Select -> ", c read by a second select"
+    | Flag -> ", c stored")
+    (if lanes then ", of 4 lanes" else "")
 
-let converted (types, (z, (zero_first, value_first))) =
-  converted_select types z ~zero_first ~value_first
+let converted (types, (reader, (lanes, (z, (zero_first, value_first))))) =
+  converted_select types z ~reader ~lanes ~zero_first ~value_first
+
+(* How the compared value reaches the comparison: [-(-v)] of the converted [v],
+   which LLVM folds to [v], or lane 1 of a vector of 4 converted at once,
+   [data1[0..3]]. *)
+type operand = Negated | Lane
+
+(* [data0[0] = c ? v : z], or [c ? z : v], at [wide]: [v] the [operand] of
+   [data1]'s [narrow] values widened, [c] its comparison with the zero [z],
+   which [reader] reads again as {!converted_select}'s does. A lane is
+   linearized as built, without the rewrites that would take it apart. *)
+let operand_select (narrow, wide) operand z ~reader ~zero_first ~value_first =
+  let at slot n dt =
+    Ops.index (Shape.param ~shape:[ Int n ] slot dt) [ Ops.int ~dtype:Int32 0 ]
+  in
+  let lane i =
+    Ops.load
+      (Ops.index
+         (Shape.param ~shape:[ Int 4 ] 1 narrow)
+         [ Ops.int ~dtype:Int32 i ])
+      []
+  in
+  let v =
+    match operand with
+    | Negated -> Ops.neg (Ops.neg (Ops.cast (lane 0) wide))
+    | Lane ->
+        let lanes = Ops.cast (Ops.v ~src:(List.init 4 lane) Op.Stack) wide in
+        Ops.index lanes [ Ops.int ~dtype:Int32 1 ]
+  in
+  let z = Ops.float ~dtype:wide z in
+  let c = if zero_first then Ops.lt z v else Ops.lt v z in
+  let s = if value_first then Ops.where c v z else Ops.where c z v in
+  let second =
+    match reader with
+    | Alone -> []
+    | Select ->
+        [ Ops.store (at 2 1 wide) (Ops.where c v (Ops.float ~dtype:wide 1.)) ]
+    | Flag -> [ Ops.store (at 2 1 Bool) c ]
+  in
+  let kernel =
+    Ops.sink
+      ~kernel:(Ops.kernel_info ~name:"operand_select" ())
+      (Ops.store (at 0 1 wide) s :: second)
+  in
+  match operand with
+  | Lane -> Linearizer.linearize kernel
+  | Negated ->
+      Linearizer.linearize
+        (Codegen.full_rewrite_to_sink ~optimize:false kernel (Lazy.force host))
+
+(* Each widening, operand, second reader, zero, operand order and arm order. *)
+let operand_cases =
+  let product xs ys =
+    List.concat_map (fun x -> List.map (fun y -> (x, y)) ys) xs
+  in
+  let bools = [ true; false ] in
+  product
+    Dtype.[ (Float16, Float32); (Float16, Float64); (Float32, Float64) ]
+    (product [ Negated; Lane ]
+       (product [ Select; Flag ] (product [ 0.; -0. ] (product bools bools))))
+
+let operand_name
+    ((narrow, wide), (operand, (reader, (z, (zero_first, value_first))))) =
+  let v = match operand with Negated -> "-(-v)" | Lane -> "v[1]" in
+  let cmp = if zero_first then "z < " ^ v else v ^ " < z" in
+  let arms = if value_first then v ^ " : z" else "z : " ^ v in
+  Printf.sprintf "%s widened to %s, z = %h, %s ? %s%s" (Dtype.name narrow)
+    (Dtype.name wide) z cmp arms
+    (match reader with
+    | Alone -> ""
+    | Select -> ", c read by a second select"
+    | Flag -> ", c stored")
+
+let operand_kernel (types, (operand, (reader, (z, (zero_first, value_first)))))
+    =
+  operand_select types operand z ~reader ~zero_first ~value_first
 
 (* The unsigned integer type of [dt]'s width, which holds its bits. *)
 let bits_of dt =
@@ -1640,6 +1746,9 @@ let selects =
         Dtype.[ Float16; Float32; Float64 ];
       ignore (Run.program r (const_select Float64 1.5));
       List.iter (fun c -> ignore (Run.program r (converted c))) converted_cases;
+      List.iter
+        (fun c -> ignore (Run.program r (operand_kernel c)))
+        operand_cases;
       List.iter (fun c -> ignore (clamp_program r c)) clamp_cases)
 
 (* A comparison with a NaN, signalling or quiet, is false, so the select is [c]
@@ -2245,14 +2354,33 @@ let clang_group =
             "a select of a value and a zero, compared and selected at two \
              types, picks as the select does, on the host"
             ~id:converted_name converted_cases
-            (fun ((_, (z, (zero_first, value_first))) as c) ->
+            (fun ((_, (_, (lanes, (z, (zero_first, value_first))))) as c) ->
               let k = program selects (converted c) in
+              let n = if lanes then 4 else 1 in
               List.iter
                 (fun x ->
                   let c = if zero_first then z < x else x < z in
                   let want = if c = value_first then x else z in
+                  let out = Run.on_host k [ (1, floats (Array.make n x)) ] in
+                  equal ~msg:(Printf.sprintf "at %h" x) (list float_exact)
+                    (List.init n (fun _ -> want))
+                    (List.map
+                       (function `Float f -> f | _ -> failf "a float")
+                       (Array.to_list (List.assoc 0 out))))
+                [ -0.; 0.; Float.nan; -1.; 1. ]);
+          cases
+            "a select of a converted value reached through a lane or a double \
+             negation and a zero picks as the select does, on the host"
+            ~id:operand_name operand_cases
+            (fun ((_, (_, (_, (z, (zero_first, value_first))))) as c) ->
+              let k = program selects (operand_kernel c) in
+              List.iter
+                (fun x ->
+                  let c = if zero_first then z < x else x < z in
+                  let want = if c = value_first then x else z in
+                  let out = Run.on_host k [ (1, floats (Array.make 4 x)) ] in
                   equal ~msg:(Printf.sprintf "at %h" x) float_exact want
-                    (one_float (Run.on_host k [ (1, floats [| x |]) ])))
+                    (one_float out))
                 [ -0.; 0.; Float.nan; -1.; 1. ]);
         ];
       group "long kernels"

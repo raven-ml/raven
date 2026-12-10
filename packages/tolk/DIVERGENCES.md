@@ -2171,80 +2171,132 @@ constant. No consumer depended on it; `Spec.program` accepts it, as
 A store through a gather of a sharded value stored each shard's rows.
 Withdrawn: multi-device is out of scope, see README.
 
-## D88. A float constant a host comparison reads reaches C as a value the backend cannot see
+## D88. A float constant a comparison reads reaches the compiler as a value it cannot see
 
-- **tinygrad:** `renderer/cstyle.py` (`ClangRenderer`, whose
-  `string_rewrite` writes a float zero as a literal, `0.0f`).
-- **tolk:** `Cstyle.float_constant`, `Cstyle.opaque`,
-  `Cstyle.opaque_constants`, `Cstyle.pm_converted_selects` and
-  `Cstyle.clang` (which adds them for each host target with its types).
+- **tinygrad:** `renderer/cstyle.py` (`ClangRenderer`, `CUDARenderer` and
+  `HIPRenderer`, whose `string_rewrite` writes a float zero as a literal,
+  `0.0f`).
+- **tolk:** `Cstyle.float_constant`, `Cstyle.opaque`, `Cstyle.converts`,
+  `Cstyle.converted_floats`, `Cstyle.llvm_floats`,
+  `Cstyle.opaque_constants`, `Cstyle.cuda_opaque`, `Cstyle.clang` (which
+  adds the rule for each host target with its types), `Cstyle.cuda_lang`,
+  `Cstyle.cuda_kernel` and `Cstyle.hip_lang`.
 - **Differs:** a float constant that a comparison reads renders in the
   comparison as an empty `asm` statement over a register holding it,
   `({float z = 0.0f; __asm__("" : "+w"(z)); z;})`, in a float for a narrow
   type and cast back to it: on arm64 any constant at float16, bfloat16,
   float32 and float64, on riscv64 a zero at float16, float32 and float64,
-  and on x86_64 a zero at float16. On x86_64 a scalar selection between a
-  zero and a conversion of its compared value selects at that value's type
-  and converts after, and one between a zero and the float16 or float32 its
-  compared value widens compares that float16 or float32. The register class is the target's for
-  a float: `w` on arm64, `x` on x86_64, `f` on riscv64. A vector of
-  constants that a comparison reads is built from its lanes, each hidden so
-  where a scalar would be: `w` holds no vector of 32 bytes. Every other use
-  of the constant, and every other constant, keeps the literal. These two
-  forms are every float constant that reaches the renderer: `Ops.const`
-  makes a cast of a literal, `Uop_weak.pm_cast_const` casts every literal
-  still bare before linearizing, and `Spec.program` rejects a bare literal
-  outside a cast.
+  and on x86_64 a zero at float16. On x86_64, on HIP and on CUDA, a zero is
+  hidden so wherever the comparison's other operand, of float16, bfloat16,
+  float32 or float64 and not a constant, is converted from another of those
+  types or to one, itself or through a negation, a lane of a vector or the
+  lanes a vector is built from, scalars and vectors alike. CUDA, whose NVRTC has no
+  statement expressions, calls `tg_opaque`, an inline function over the
+  `asm`, which a kernel defines where one of its comparisons needs it. The
+  register class is the target's for a float: `w` on arm64, `x` on x86_64,
+  `f` on riscv64, `v` on HIP, `f` and `d` on CUDA. A vector of constants
+  that a comparison reads is built from its lanes, each hidden so where a
+  scalar would be: `w` holds no vector of 32 bytes. Every other use of the
+  constant, and every other constant, keeps the literal. These two forms are
+  every float constant that reaches the renderer: `Ops.const` makes a cast
+  of a literal, `Uop_weak.pm_cast_const` casts every literal still bare
+  before linearizing, and `Spec.program` rejects a bare literal outside a
+  cast.
 - **Reason:** (b): backends lower a select of a value and a zero, by a
   comparison of the two, to a minimum or maximum that may keep the value's
   zero (`fminnm`/`fmaxnm` on AArch64, `fmin`/`fmax` on RISC-V, `fminf`/`fmaxf`
   at x86 float16); at float32 and float64 the x86 backend's `minss` and
-  `maxss` pick as the select does. InstCombine rebuilds a select whose arm
-  converts its compared value to pick the zero at a tie. Selects of the
-  compared value itself, and of vectors, keep their order. AArch64's
-  `fminnm` and `fmaxnm` also return a quiet NaN for a signalling one, where
-  the select returns the constant, a comparison with a NaN being false;
-  x86's `minss` and RISC-V's `fmin` return what the select does. Under
-  `Rune.jit` on arm64 under Apple clang 17, a clamp to [-80, 80] by two
-  such selects gave a NaN, then -80, at a signalling NaN, where eager gives
-  80. Apple clang 17 lowers a select of a vector and a vector of constants
-  so to `fminnm.4s`: a kernel whose upcast lanes compare against `80 + l`,
-  as the host heuristics upcast a small one, gave a quiet NaN at a
-  signalling one where the select gives the lane's constant. The backend
-  forms the minimum only against an operand it knows to be a constant: Apple
-  clang 17 keeps the comparison and select of `x < y ? x : y` for a
-  parameter `y`, `(float)i` and `(float)i + 80.0f`. A rule keyed on the
-  select, one whose arm is its comparison's operand, was not taken: it would
-  hide less, but would have to follow which arms, predicates and casts
-  LLVM's matcher reads, which change between Clang releases. Under `Rune.jit`,
-  `Nx.where (Nx.less x z) x z` gave `-0.` on arm64 where eager gives `0.`,
-  and on x86_64 `Nx.where (Nx.less z x) z x` gave `0.` at a float16 `-0.`.
-  Converting after the selection, or comparing before the widening, keeps
-  every value. Hidden in every comparison at x86_64 float32, the zero cost a
-  maximum before a 64 × 64 matmul 1.10 times its time (D166); hidden
-  everywhere, it kept a routed MXFP4 product's select from becoming a mask,
-  1.17 times the time without the select against 1.05 with the literal.
-- **Open:** the GPU renderers keep the literal, and NVRTC 13.4 lowers `(v <
-  0.0f) ? v : 0.0f` to `min.f32` for sm_89: under `Rune.jit` on the RTX 5000,
-  the selection gives `-0.` at `-0.`. NVRTC has no statement expressions, so
-  CUDA needs a helper function around the `asm`; Metal has no inline `asm`.
-  HIP and Metal are untested, as is a GPU's selection of a float16 against
-  a zero, which InstCombine may make pick `+0.` at `-0.`.
+  `maxss` pick as the select does. AArch64's `fminnm` and `fmaxnm` also
+  return a quiet NaN for a signalling one, where the select returns the
+  constant, a comparison with a NaN being false; x86's `minss` and RISC-V's
+  `fmin` return what the select does. Under `Rune.jit` on arm64 under Apple
+  clang 17, a clamp to [-80, 80] by two such selects gave a NaN, then -80,
+  at a signalling NaN, where eager gives 80. Apple clang 17 lowers a select
+  of a vector and a vector of constants so to `fminnm.4s`: a kernel whose
+  upcast lanes compare against `80 + l`, as the host heuristics upcast a
+  small one, gave a quiet NaN at a signalling one where the select gives the
+  lane's constant. The backend forms the minimum only against an operand it
+  knows to be a constant: Apple clang 17 keeps the comparison and select of
+  `x < y ? x : y` for a parameter `y`, `(float)i` and `(float)i + 80.0f`.
+  Under `Rune.jit`, `Nx.where (Nx.less x z) x z` gave `-0.` on arm64 where
+  eager gives `0.`, and on x86_64 `Nx.where (Nx.less z x) z x` gave `0.` at
+  a float16 `-0.`.
+
+  LLVM's InstCombine, on every target, reads a select whose arm converts its
+  compared value, or whose compared value converts its arm, as a minimum or
+  maximum (`matchSelectPattern`'s casts outside a select pattern): it moves
+  the conversion outside the select and rebuilds the comparison to pick the
+  zero at a tie, `ogt` as `oge`, which holds only without signed zeros, and
+  a kernel declares none (its functions carry only `"no-trapping-math"`).
+  In clang 19 at `-O2`, `(0.0f < (float)h) ? 0.0f : (float)h` of a half `h`,
+  whose comparison a second select or a store also reads, becomes `(h >= 0)
+  ? 0 : h`, widened, `+0.` at `-0.`; where nothing else reads the
+  comparison, InstCombine narrows it first and finds no such select. Under
+  `Rune.jit` on x86_64, `Nx.where p z x'` of a float16 `x` widened to
+  float32, `p` its comparison `z < x'` with `z = 0.`, gave `0.` at `-0.`
+  wherever `p` had a second reader (a select, an output, a product),
+  narrowed back or not, at lengths 1, 2, 32, 37 and 65536; so did float32
+  through float64 and bfloat16 through float64, and in kernels of 4 lanes
+  whose comparison is stored, selections whose arm converts the compared
+  value to or from float64. On sm_89, NVVM 13.4 does the same to a float32
+  through float64 (`setp.ge` and `selp` of the zero, where the hidden zero
+  keeps `setp.lt.f64`), and under `Rune.jit` on the RTX 5000, without the
+  rule, a batch of bfloat16 through float32 and float16 through float64
+  selections gave `0.` at `-0.` at 32 elements. clang 19 for gfx1201 makes the
+  same `fcmp oge` of a half and of a float from `(0.0f < (float)h)` and
+  `(0.0 < (double)f)` read twice, and keeps the hidden zero's `fcmp olt`.
+  A rule keyed on the select was not taken: one that selected at the narrow
+  type where an arm converted the compared value missed vectors, selections
+  left wide, and conversions LLVM finds through a second reader, and would
+  have to follow which arms, predicates and casts LLVM's matcher reads,
+  which change between releases. Keyed on the comparison, the rule hides
+  the zero of every comparison of a converted float, so the select is never
+  LLVM's minimum: under clang 19 on x86_64, 2,592 scalar forms of these
+  selects (three widenings, six predicates, three constants, four arms, six
+  readers, narrowed or not) and 2,400 vector ones (1 and 4 lanes, three
+  widenings, five second readers) gave none wrong with the zero hidden. A
+  literal zero compared with a lane of a converted vector, `v[1]` of `f4 v
+  = __builtin_convertvector(h4, f4)`, gave `+0.` at `-0.` in plain C, as
+  did one compared with `-(-v)`, which tolk keeps as two negations and
+  LLVM folds to `v`: the rule looks through both.
+
+  The cost: on x86_64 a hidden zero keeps a select from becoming `maxps`.
+  Hidden in every comparison at float32, it cost a maximum before a 64 × 64
+  matmul 1.10 times its time (D166); hidden everywhere, it kept a routed
+  MXFP4 product's select from becoming a mask, 1.17 times the time without
+  the select against 1.05 with the literal. A float16 relu of 4096
+  elements, computed at float32, has no `maxps` with the literal or without
+  it (clang 19 works on the halves' bits); hidden, its compiled loop holds
+  527 instructions against 494 (ten `vcmpltps`).
+- **Open:** the GPU renderers keep the literal where no conversion reads the
+  compared value, and NVRTC 13.4 lowers `(v < 0.0f) ? v : 0.0f` of a float32
+  to `min.f32` for sm_89, which gives `-0.` at `-0.` where the select gives
+  `0.`. Metal has no inline `asm` and keeps the literal everywhere. Its
+  compiler is LLVM's, which tolk runs with `-fno-fast-math`, so a half
+  compared and selected through float likely gives `+0.` at `-0.` there too;
+  its selections are untested. The HIP rule is unrun on gfx1201.
 - **Pinned by:** the Cstyle suite (`test/renderer/cstyle`): `clang ›
   selections by a comparison › a float constant a comparison reads is opaque to a
   backend that lowers it to an extreme, and a literal elsewhere › *`, `› a
   select of a value and a constant picks the constant at a signalling NaN,
   on the host`, `› a select of a value and a constant by their comparison
-  picks the constant at every NaN, lowered whole, on the host › *`, `› a select of a value and a zero picks the zero at -0., on
-  the host › *` and `› a
-  select of a value and a zero, compared and selected at two types, picks as
-  the select does, on the host › *`; rune's `rune jit` suite: `classes › a
-  selection of a minimum against its constant is exact`, a selection on
-  `minimum c x < c` at `c = 0.` over inputs holding `-0.`, in float16,
-  float32 and float64, and `classes › a
-  selection of a value and a zero is exact › *`; rune's `Lower_real` suite:
-  `clamped operands › exp of an operand clamped to [-80, 80] gives eager's
-  bits`.
+  picks the constant at every NaN, lowered whole, on the host › *`, `› a
+  select of a value and a zero picks the zero at -0., on the host › *` and
+  `› a select of a value and a zero, compared and selected at two types,
+  picks as the select does, on the host › *`, whose rows marked `c read by
+  a second select` and `c stored` give the comparison a second reader, and
+  `of 4 lanes` compute 4 lanes, `› a select of a converted value reached
+  through a lane or a double negation and a zero picks as the select does,
+  on the host › *`; `render › writes each recorded kernel as its
+  golden states › hip_*inf_nan_bf16.golden`; rune's `rune jit` suite:
+  `Numerics › a selection of a minimum against its constant is exact`, a
+  selection on `minimum c x < c` at `c = 0.` over inputs holding `-0.`, in
+  float16, float32 and float64, `Numerics › a selection of a value and a
+  zero is exact › *` and `Numerics › a selection of a widened float and a
+  zero gives eager's bits`; rune's `Rune.jit on a GPU` suite: `16-bit casts
+  › a selection of a widened float and a zero gives eager's bits`; rune's
+  `Lower_real` suite: `clamped operands › exp of an operand clamped to
+  [-80, 80] gives eager's bits`.
 
 ## D89. A contraction of little reuse streams its operand of least reuse
 

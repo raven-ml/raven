@@ -485,9 +485,9 @@ let elu_edges alpha =
     [| -0.; -.alpha; Float.nan |]
     (Nx.to_array (Fn.elu ~alpha x))
 
-(* [elu (-0.)] is [-0.] at float16, eagerly and compiled. Compiled on one
-   element it gives [+0.]: rune rounds [where (x > 0) 0 x] of a float16 [-0.]
-   cast to float32 to [+0.] at some lengths, one among them. *)
+(* [elu (-0.)] is [-0.] at float16, eagerly and compiled on one element, where
+   [where (x > 0) 0 x] of a float16 [-0.] cast to float32 reads its comparison
+   twice. *)
 let float16_negative_zero = Nx.create Nx.float16 [| 1 |] [| -0. |]
 
 let elu_float16_eager () =
@@ -909,10 +909,7 @@ let () =
                cases "is -0. at -0., -alpha at negative infinity and NaN at NaN"
                  ~id:string_of_float [ 1.; 2. ] elu_edges;
                test "is -0. at -0. at float16" elu_float16_eager;
-               xfail
-                 ~reason:
-                   "rune rounds a float16 where of -0. to +0. at some lengths"
-                 (test "is -0. at -0. at float16, compiled" elu_float16_compiled);
+               test "is -0. at -0. at float16, compiled" elu_float16_compiled;
                cases "has derivative alpha at 0 and is NaN only at NaN"
                  ~id:string_of_float [ 1.; 2. ] elu_derivative_edges;
                cases "raises on an alpha that is not finite and positive"

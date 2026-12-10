@@ -9987,6 +9987,11 @@ let () =
              Windtrap.cases "a selection of a value and a zero is exact"
                ~id:(fun (c, _) -> Format.asprintf "%a" pp_zero_selection c)
                zero_selections test_zero_selection;
+             prop ~count:16
+               ~examples:(Batch.chunks 8 Widened_zeros.examples)
+               "a selection of a widened float and a zero gives eager's bits"
+               (Batch.drawn 8 Widened_zeros.gen)
+               (Widened_zeros.laws (module Nx.Host));
              test "a selection of a minimum against its constant is exact"
                test_nested_minimum;
              test "roundeven is exact" test_roundeven;

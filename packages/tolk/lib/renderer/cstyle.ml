@@ -101,6 +101,7 @@ and ctx = {
   r : string Tbl.t;
   narrowed : unit Tbl.t; (* the inlined operations cast to their type *)
   masks : int Tbl.t; (* the lane width of each mask, in bytes *)
+  converted : Dtype.t list Tbl.t; (* the float types each float converts to *)
 }
 
 let ( .%{} ) ctx u =
@@ -1066,11 +1067,44 @@ let special_name u =
   | String s -> s
   | _ -> invalid_arg "a SPECIAL without its name"
 
+(* [u] and the values LLVM may fold a conversion of [u] into one of: through a
+   negation, a lane of a vector, or the lanes a vector is built from. *)
+let rec seen_through u =
+  u
+  ::
+  (match (op u, src u) with
+  | Op.Neg, [ x ] -> seen_through x
+  | Op.Index, x :: _ when addrspace x = Some Dtype.Alu -> seen_through x
+  | Op.Stack, lanes -> List.concat_map seen_through lanes
+  | _ -> [])
+
+(* The float types each float that a conversion to a float reads converts to,
+   [seen_through] it. *)
+let converted_floats uops =
+  let converted = Tbl.create 16 in
+  let add u =
+    let mark v =
+      let dts = Option.value (Tbl.find_opt converted v) ~default:[] in
+      Tbl.replace converted v (dtype u :: dts)
+    in
+    List.iter mark (seen_through (nth u 0))
+  in
+  List.iter
+    (fun u ->
+      if
+        is Op.Cast u
+        && Dtype.is_float (dtype u)
+        && Dtype.is_float (dtype (nth u 0))
+      then add u)
+    uops;
+  converted
+
 let render_uops l uops =
   let r = Tbl.create 256 and child_count = Tbl.create 256 in
   let user = Tbl.create 256 in
   let masks = mask_widths uops in
-  let ctx = { lang = l; r; narrowed = Tbl.create 16; masks } in
+  let converted = converted_floats uops in
+  let ctx = { lang = l; r; narrowed = Tbl.create 16; masks; converted } in
   let children u = Option.value (Tbl.find_opt child_count u) ~default:0 in
   List.iter
     (fun u ->
@@ -1976,7 +2010,21 @@ let clang_lang =
    cast, so hiding those two forms hides every constant a comparison reads. A
    rule keyed on the select, one whose arm is its comparison's operand, would
    hide less, but would have to follow which arms, predicates and casts LLVM's
-   matcher reads, which change between Clang releases. *)
+   matcher reads, which change between Clang releases.
+
+   LLVM's InstCombine, on every target, also reads as a minimum or maximum a
+   select whose arm converts its compared value, or whose compared value
+   converts its arm, as rune's are: it compares a half in float32 and selects
+   between the halves, or selects in float32 and narrows. It moves the
+   conversion outside the select and rebuilds the comparison to pick the zero at
+   a tie, [ogt] as [oge], which holds only without signed zeros, and a kernel
+   declares none: in clang 19, [(0.0f < (float)h) ? 0.0f : (float)h] becomes [(h
+   >= 0) ? 0 : h], widened, +0.0 at h = -0.0. Where nothing else reads the
+   comparison, InstCombine narrows it first and finds nothing to move; where a
+   second select, a store or a product reads it, it does not, scalars and
+   vectors alike. NVVM and AMDGPU's Clang do the same. So given [~converted:fs],
+   a zero is hidden from every comparison whose other operand converts between
+   types of [fs], whatever selects read it. *)
 type hidden = Zeros | Constants
 
 let float_constant hidden dts u =
@@ -2007,15 +2055,56 @@ let opaque ctx ~reg u =
   if wide || Dtype.equal (dtype u) Dtype.Float32 then v
   else strf "(%s)" (render_cast ctx u v)
 
-let opaque_constants ~reg hidden dts =
+(* Whether [v], of a type of [fs] and not a constant, is converted from or to
+   another type of [fs], [seen_through] it, [converted] being
+   {!converted_floats}. *)
+let converts fs converted v =
+  let constant u =
+    (is Op.Cast u && is Op.Const (nth u 0)) || constant_lanes u
+  in
+  let converted_at u =
+    let to_fs = Option.value (Tbl.find_opt converted u) ~default:[] in
+    (is Op.Cast u && (not (constant u)) && Dtype.mem (dtype (nth u 0)) fs)
+    || List.exists (fun dt -> Dtype.mem dt fs) to_fs
+  in
+  Dtype.mem (dtype v) fs
+  && (not (constant v))
+  && List.exists converted_at (seen_through v)
+
+(* Whether the comparison [x] reads a float that converts between types of [fs],
+   and so has its zeros hidden by [opaque_constants ~converted:fs]. *)
+let converted_operand fs converted x =
+  Op.Set.mem (op x) Op.Set.comparison
+  && List.exists (converts fs converted) (src x)
+
+(* Whether the comparison [x] reads a zero that [opaque_constants ~converted:fs]
+   hides. *)
+let converted_zero fs converted x =
+  let zero u = float_constant Zeros fs u in
+  converted_operand fs converted x
+  && List.exists
+       (fun u -> zero u || (constant_lanes u && List.exists zero (src u)))
+       (src x)
+
+(* The floats whose conversions LLVM may read through: x86 and CUDA convert a
+   bfloat16, and CUDA a half, to float32 by its bits or an inline [cvt], and
+   then to float64 by [fpext]. *)
+let llvm_floats = Dtype.[ Float16; Bfloat16; Float32; Float64 ]
+
+(* [hide] renders a constant as a value the backend cannot see through. *)
+let opaque_constants ~hide ?(converted = []) hidden dts =
   Pattern_matcher.fold (fun () ->
       [
         rule_ctx
           (Upat.v ~op:Op.Set.comparison ~name:"x" ())
           (fun ctx m ->
             let x = m "x" in
-            let hidden = float_constant hidden dts in
-            let lane u = if hidden u then opaque ctx ~reg u else ctx.%{u} in
+            let zero = converted_operand converted ctx.converted x in
+            let hidden u =
+              float_constant hidden dts u
+              || (zero && float_constant Zeros converted u)
+            in
+            let lane u = if hidden u then hide ctx u else ctx.%{u} in
             let vector u = constant_lanes u && List.exists hidden (src u) in
             let operand u =
               if not (vector u) then lane u
@@ -2032,72 +2121,6 @@ let opaque_constants ~reg hidden dts =
               Option.map
                 (fun f -> f (List.map operand (src x)) (dtype x))
                 (List.assoc_opt (op x) ctx.lang.code_for_op));
-      ])
-
-(* LLVM's InstCombine, on every target, reads a select whose arm converts its
-   compared value as a minimum or maximum, and rebuilds it to pick the zero at a
-   tie. In clang 19, [(0.0f < x) ? 0.0 : (double)x] becomes [(x >= 0.0f) ? 0.0f
-   : x], widened: +0.0 at x = -0.0. rune compares a half in float32 and selects
-   between the halves, so its selections of a half meet it. Selects of the
-   compared value itself, and of vectors, keep their order. So a scalar select
-   between a zero and a conversion of its compared value [v] selects at [v]'s
-   type and converts after; one between a zero and the half or float32 [h] that
-   [v] widens compares [h], where x86 hides a half's zero ([opaque_constants]).
-   Both keep every value: converting either arm is exact, and so is comparing
-   before a widening. *)
-let pm_converted_selects =
-  let rec uncast u =
-    if is Op.Cast u && Dtype.is_float (dtype (nth u 0)) then uncast (nth u 0)
-    else u
-  in
-  let zero u =
-    let k = uncast u in
-    is Op.Const k && match value k with `Float v -> v = 0. | _ -> false
-  in
-  let zero_at dt z =
-    match value (uncast z) with
-    | `Float v -> Ops.float ~dtype:dt v
-    | _ -> invalid_arg "Cstyle: a zero that is not a float"
-  in
-  let widens u =
-    is Op.Cast u
-    && Dtype.mem (dtype (nth u 0)) Dtype.[ Float16; Float32 ]
-    && Dtype.itemsize (dtype (nth u 0)) < Dtype.itemsize (dtype u)
-  in
-  (* [w], selecting [t] or [f] by [c], a comparison of [v] and the zero [z]. *)
-  let select w c v z t f =
-    let h = if widens v then Some (nth v 0) else None in
-    let is_h u = match h with Some h -> u == h | None -> false in
-    let of_v u =
-      u != v && is Op.Cast u && (nth u 0 == v || is_h (nth u 0))
-    in
-    let at_v u =
-      if of_v u then Some v
-      else if zero u then Some (zero_at (dtype v) u)
-      else None
-    in
-    match (h, at_v t, at_v f) with
-    | Some h, _, _
-      when (is_h t || is_h f) && (is_h t || zero t) && (is_h f || zero f) ->
-        let narrowed u = if u == v then h else zero_at (dtype h) z in
-        let c = replace c ~src:(List.map narrowed (src c)) in
-        Some (replace w ~src:[ c; t; f ])
-    | _, Some t', Some f' when of_v t || of_v f ->
-        Some (cast (where c t' f') (dtype w))
-    | _ -> None
-  in
-  Pattern_matcher.v (fun () ->
-      [
-        rule (Upat.op ~name:"w" Op.Where) (fun m ->
-            let w = m "w" in
-            match src w with
-            | [ c; t; f ]
-              when max_numel w = 1 && Op.Set.mem (op c) Op.Set.comparison -> (
-                match List.partition zero (src c) with
-                | [ z ], [ v ] when Dtype.is_float (dtype v) ->
-                    select w c v z t f
-                | _ -> None)
-            | _ -> None);
       ])
 
 (* Clang holds a [__fp16] as a storage format: C computes a selection between
@@ -2370,7 +2393,7 @@ let clang_cut ~piece ~long (target : Helpers.Target.t) =
         string_rewrite =
           Pattern_matcher.concat
             [
-              opaque_constants ~reg:"w" Constants
+              opaque_constants ~hide:(opaque ~reg:"w") Constants
                 Dtype.[ Float16; Float32; Float64 ];
               pm_bf16_ushort_const;
               clang_lang.string_rewrite;
@@ -2385,7 +2408,8 @@ let clang_cut ~piece ~long (target : Helpers.Target.t) =
         string_rewrite =
           Pattern_matcher.concat
             [
-              opaque_constants ~reg:"x" Zeros [ Dtype.Float16 ];
+              opaque_constants ~hide:(opaque ~reg:"x") ~converted:llvm_floats
+                Zeros [ Dtype.Float16 ];
               pm_bf16_ushort_const;
               clang_lang.string_rewrite;
             ];
@@ -2395,7 +2419,7 @@ let clang_cut ~piece ~long (target : Helpers.Target.t) =
         clang_lang with
         string_rewrite =
           Pattern_matcher.append
-            (opaque_constants ~reg:"f" Zeros
+            (opaque_constants ~hide:(opaque ~reg:"f") Zeros
                Dtype.[ Float16; Float32; Float64 ])
             clang_lang.string_rewrite;
       }
@@ -2442,11 +2466,7 @@ let clang_cut ~piece ~long (target : Helpers.Target.t) =
   in
   Renderer.v ~name:"ClangRenderer" ?registers:(Cpu_arch.registers cpu)
     ~vector_lanes:clang_lanes ~has_local:false ~local_threads_max:1
-    ~simd_threads:1 ~global_max:[ 1; 0; 0 ]
-    ~extra_matcher:
-      (if x86 then
-         Pattern_matcher.concat [ pm_converted_selects; clang_extra_matcher ]
-       else clang_extra_matcher)
+    ~simd_threads:1 ~global_max:[ 1; 0; 0 ] ~extra_matcher:clang_extra_matcher
     ~packed_args:true ~code_for_op:lang.code_for_op ~native ~fma:once
     ~render:
       (if target.device = "CPU" then render_host ~piece ~long lang
@@ -2666,6 +2686,21 @@ let cuda_fp8_rewrite =
           | _ -> Some (cuda_e5m2 ctx "float" (strf "(float)(%s)" ctx.%{s})));
     ])
 
+(* NVRTC has no statement expressions: CUDA hides a constant behind a call of
+   [tg_opaque], which {!cuda_kernel} defines where a comparison needs it. *)
+let cuda_opaque ctx u =
+  let wide = Dtype.mem (dtype u) Dtype.[ Float32; Float64 ] in
+  if wide then strf "tg_opaque(%s)" ctx.%{u}
+  else strf "(%s)" (render_cast ctx u (strf "tg_opaque((float)(%s))" ctx.%{u}))
+
+let cuda_opaque_defines =
+  [
+    "__device__ __forceinline__ float tg_opaque(float z) { asm(\"\" : \
+     \"+f\"(z)); return z; }";
+    "__device__ __forceinline__ double tg_opaque(double z) { asm(\"\" : \
+     \"+d\"(z)); return z; }";
+  ]
+
 let cuda_lang =
   let half dt = Dtype.equal dt Dtype.Float16 || Dtype.equal dt Dtype.Bfloat16 in
   let h name =
@@ -2711,7 +2746,13 @@ let cuda_lang =
       :: cstyle.type_map;
     bitcast = strf "tg_bitcast<%s>((%s)(%s))";
     byte_words = true;
-    string_rewrite = Pattern_matcher.append cuda_fp8_rewrite base_rewrite;
+    string_rewrite =
+      Pattern_matcher.concat
+        [
+          opaque_constants ~hide:cuda_opaque ~converted:llvm_floats Zeros [];
+          cuda_fp8_rewrite;
+          base_rewrite;
+        ];
   }
 
 (* Asynchronous copies
@@ -2925,6 +2966,10 @@ let cuda_kernel ?(copies = []) ?(prefix = []) l ~name
       "template <class T, class F> __device__ __forceinline__ T tg_bitcast(F \
        v) { union U { F f; T t; }; U u; u.f = v; return u.t; }";
     ]
+    @ (let converted = converted_floats uops in
+       if List.exists (converted_zero llvm_floats converted) uops then
+         cuda_opaque_defines
+       else [])
     @ (if uses is_fp8 then [ "#include <cuda_fp8.h>" ] else [])
     @ (if uses (Dtype.equal Dtype.Float16) then [ "#include <cuda_fp16.h>" ]
        else [])
@@ -3156,6 +3201,11 @@ let hip_lang arch =
     else Pattern_matcher.append fp8_rewrite rewrite
   in
   let rewrite = Pattern_matcher.append nontemporal_rewrite rewrite in
+  let rewrite =
+    Pattern_matcher.append
+      (opaque_constants ~hide:(opaque ~reg:"v") ~converted:llvm_floats Zeros [])
+      rewrite
+  in
   {
     cstyle with
     (* https://clang.llvm.org/docs/AttributeReference.html#amdgpu-flat-work-group-size *)
