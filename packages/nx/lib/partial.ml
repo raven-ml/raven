@@ -1035,6 +1035,7 @@ let attention_parts (type v s w q a d) eng ~by (route : unit Route.t) rule
     | Paged { k; v; table } -> ((3, Prim.shape table, lead), Prim.dim k 2, Prim.dim v 3)
   in
   let operand, fshape, faxis = factor in
+  let tk = fshape.(faxis) * page in
   let os = Array.append (Array.sub qs 0 (r - 1)) [| dv |] in
   let ls = Array.sub qs 0 (r - 1) in
   let tiles = tiles ~by route ~operand fshape [| faxis |] in
@@ -1068,14 +1069,19 @@ let attention_parts (type v s w q a d) eng ~by (route : unit Route.t) rule
           Paged { k = read 1 k; v = read 2 v; table = read 3 table }
     in
     let ix = match kv with Dense _ -> 3 | Paged _ -> 4 in
+    (* A length clamps to [[0, tk]] before it counts from [first], so one near
+       [min_int] does not wrap past it. *)
     let lengths =
       Option.map
         (fun l ->
           let l = read ix l in
+          let i64 n = E.const D.Int64 (Int64.of_int n) in
+          let clamped =
+            E.(maximum (i64 0) (minimum (input 0 D.Int64) (i64 tk)))
+          in
           Prim.expect D.Int64
             (List.hd
-               (map eng ~by h [ Value.Any l ]
-                  [ E.any E.(input 0 D.Int64 - const D.Int64 (Int64.of_int first)) ])))
+               (map eng ~by h [ Value.Any l ] [ E.any E.(clamped - i64 first) ])))
         lengths
     in
     let ix = ix + Option.fold ~none:0 ~some:(fun _ -> 1) lengths in

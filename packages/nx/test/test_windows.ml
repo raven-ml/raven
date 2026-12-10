@@ -1143,6 +1143,60 @@ let law_attention_keys c =
       end)
     lse
 
+(* Over keys cut across devices, a length is clamped to [[0, tk]] (nx.mli,
+   Attention): a call has the bits of the call at the same placement with its
+   lengths clamped. Each extreme and its neighbours, for one lead index beside
+   one of length 50, over dense keys and over a table cut by its pages, on 2 and
+   4 devices. *)
+let lengths_extremes =
+  [
+    Int64.min_int;
+    Int64.(succ min_int);
+    -1L;
+    0L;
+    1L;
+    119L;
+    120L;
+    121L;
+    Int64.max_int;
+  ]
+
+let cut_lengths l =
+  let dt = Nx.float32 and tk = 120 and page = 15 in
+  let clamped = Int64.(max 0L (min l (of_int tk))) in
+  let attend ~paged ~on ~keys len =
+    let lengths = Nx.place on (Nx.create Nx.int64 [| 2 |] [| len; 50L |]) in
+    let q = Nx.place on (draw dt 1. [| 2; 4; 5; 8 |]) in
+    let kv =
+      if paged then
+        let table =
+          Nx.create Nx.int64 [| 2; 8 |]
+            (Array.init 16 (fun i -> Int64.of_int (i * 3 mod 7)))
+        in
+        let pool seed d = Nx.place on (draw dt seed [| 7; 2; page; d |]) in
+        Nx.Paged { k = pool 2. 8; v = pool 3. 4; table = Nx.place keys table }
+      else
+        Nx.Dense
+          {
+            k = Nx.place keys (draw dt 2. [| 2; 2; tk; 8 |]);
+            v = Nx.place keys (draw dt 3. [| 2; 2; tk; 4 |]);
+          }
+    in
+    Nx.attention ~lengths ~acc:dt ~kv q
+  in
+  List.iter
+    (fun paged ->
+      let axis = if paged then 1 else 2 in
+      let check on keys =
+        let o, lse = attend ~paged ~on ~keys l in
+        let o', lse' = attend ~paged ~on ~keys clamped in
+        same 0 (Nx.P o) (Nx.P o');
+        same 1 (Nx.P lse) (Nx.P lse')
+      in
+      check Set2.on (Set2.split ~axis);
+      check Set4.on (Set4.split ~axis))
+    [ false; true ]
+
 (* A pool cut along its slots or its key dimension, neither its pages nor its
    key heads, raises. *)
 let pool_cut axis =
@@ -1210,6 +1264,8 @@ let () =
                "over cut keys within its bounds, its bits the placement's alone"
                (Gen.with_pp pp_split split_case)
                law_attention_keys;
+             cases "over cut keys, the bits of its lengths clamped"
+               ~id:Int64.to_string lengths_extremes cut_lengths;
              cases "a pool cut along another axis raises" ~id:string_of_int
                [ 2; 3 ] pool_cut;
              test "an interpretation receives one Attention" test_received;
