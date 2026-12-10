@@ -1,3 +1,16 @@
-(executable
- (name main)
- (libraries gpt_oss kaun kaun.hf nx rig rig.gpus rune unix))
+; main is the chat; serve, a server over standard input and output.
+
+(executables
+ (names main serve)
+ (libraries
+  gpt_oss
+  kaun
+  kaun.engine
+  kaun.hf
+  jsont
+  jsont.bytesrw
+  nx
+  rig
+  rig.gpus
+  rune
+  unix))

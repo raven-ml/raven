@@ -14,6 +14,8 @@ NV), against llama.cpp's 169; it prefills 512 tokens at 12,160 a second.
 
 ```bash
 dune exec apps/gpt-oss/bin/main.exe -- --prompt "What is the capital of France?"
+echo '{"id": "a", "prompt": "What is the capital of France?"}' |
+  dune exec apps/gpt-oss/bin/serve.exe -- --rows 4
 dune exec apps/gpt-oss/bin/main.exe -- --repo openai/gpt-oss-20b --devices CUDA \
   --prompt "What is the capital of France?" --show-analysis
 ```
@@ -27,7 +29,9 @@ weights: it runs every path and says nothing. gpt-oss-20b is 13.8 GB.
 | `lib/moe.mli` | the experts: routing, the clamped SwiGLU, the routed products |
 | `lib/layer_loop.mli` | the model compiled one block program at a time |
 | `lib/harmony.mli` | the chat format: rendering a conversation, parsing the reply |
+| `lib/serving.mli` | many requests decoded together through `Kaun_engine` |
 | `bin/main.ml` | the chat |
+| `bin/serve.ml` | a server of JSON lines over standard input and output |
 
 ## Without Python
 
