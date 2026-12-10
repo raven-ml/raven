@@ -578,9 +578,9 @@ let breaking_law (paragraphs, w) =
   ignore
     (List.fold_left
        (fun prev (_, at, _) ->
-         greater float_exact ~than:prev (P2.y at);
+         less float_exact ~than:prev (P2.y at);
          P2.y at)
-       neg_infinity rs)
+       infinity rs)
 
 (* The default ignorables among [pieces]. *)
 let hidden = [ 0x200D; 0xAD; 0xFE0F ]
@@ -631,7 +631,7 @@ let lines =
           let l = lay (Text.v "") in
           equal (list string) [] (texts l);
           equal box_w
-            (Box2.of_pts (P2.v 0. (-10. *. ascent)) (P2.v 0. (10. *. descent)))
+            (Box2.of_pts (P2.v 0. (-10. *. descent)) (P2.v 0. (10. *. ascent)))
             (box l));
       test "spaces alone make empty lines" (fun () ->
           equal layout_w (lay (Text.v "")) (lay (Text.v "   "));
@@ -676,7 +676,7 @@ let lines =
       test "lines from breaks and newlines follow one another" (fun () ->
           let l = lay ~width:0. (Text.v "a b\nc") in
           equal (list string) [ "a"; "b"; "c" ] (texts l);
-          equal (list close) [ -2. *. pitch; -.pitch; 0. ] (ys l));
+          equal (list close) [ 2. *. pitch; pitch; 0. ] (ys l));
       prop "lines break where the width says" breaking_cases breaking_law;
       prop ~count:200 "runs carry the characters of the text"
         (Gen.pair (gen_tree ()) widths)
@@ -741,40 +741,40 @@ let several_runs =
 
 (* Line metrics *)
 
-(* The cap height of the first line of [t], from where [`Cap] puts its first
-   glyph against where [`Baseline] does on one line. *)
+(* The cap height of the first line of [t], from where [`Baseline] puts its
+   first glyph against where [`Cap] does on one line. *)
 let cap_of ?(fonts = inter) t =
   let y valign = (List.hd (glyphs (lay ~valign ~fonts t))).y in
-  y `Cap -. y `Baseline
+  y `Baseline -. y `Cap
 
 let line_metrics =
   [
     test "a line reserves the plain face's ascent and descent" (fun () ->
         equal box_w
           (Box2.of_pts
-             (P2.v 0. (-10. *. ascent))
-             (P2.v (width "x") (10. *. descent)))
+             (P2.v 0. (-10. *. descent))
+             (P2.v (width "x") (10. *. ascent)))
           (box (lay (Text.v "x"))));
     test "a taller face makes its line taller" (fun () ->
         let tall = face ~ascent:1500 ~descent:500 [ 0x4E2D ] in
         let b = box (lay ~fonts:[ regular; tall ] (Text.v "x\u{4E2D}")) in
-        equal close (-15.) (Box2.miny b);
-        equal close 5. (Box2.maxy b));
+        equal close (-5.) (Box2.miny b);
+        equal close 15. (Box2.maxy b));
     test "a superscript makes its line taller" (fun () ->
         let b = box (lay Text.(concat [ v "x"; sup (v "2") ])) in
-        equal close (-.((7. *. ascent) +. 4.)) (Box2.miny b);
-        equal close (10. *. descent) (Box2.maxy b));
+        equal close ((7. *. ascent) +. 4.) (Box2.maxy b);
+        equal close (-10. *. descent) (Box2.miny b));
     test "a subscript makes its line deeper" (fun () ->
         let b = box (lay Text.(concat [ v "x"; sub (v "2") ])) in
-        equal close (-10. *. ascent) (Box2.miny b);
-        equal close ((7. *. descent) +. 2.) (Box2.maxy b));
+        equal close (10. *. ascent) (Box2.maxy b);
+        equal close (-.((7. *. descent) +. 2.)) (Box2.miny b));
     test "the plain face keeps the pitch of small text" (fun () ->
-        equal (list close) [ -.pitch; 0. ]
+        equal (list close) [ pitch; 0. ]
           (ys (lay (Text.scale 0.5 (Text.v "x\nx")))));
     test "baselines are apart by descent, line gap and ascent" (fun () ->
         let p = face [ 0x61 ] in
-        equal (list close) [ -11.; 0. ] (ys (lay ~fonts:[ p ] (Text.v "a\na")));
-        equal (list close) [ 8.; 19. ]
+        equal (list close) [ 11.; 0. ] (ys (lay ~fonts:[ p ] (Text.v "a\na")));
+        equal (list close) [ -8.; -19. ]
           (ys (lay ~valign:`Top ~fonts:[ p ] (Text.v "a\na"))));
     test "the cap height is the plain face's at the baseline's size" (fun () ->
         equal close (10. *. cap) (cap_of (Text.v "x"));
@@ -827,25 +827,25 @@ let placing =
        test "a superscript is set at 0.7 of the size, 0.4 of it up" (fun () ->
            equal
              (list (pair close close))
-             [ (10., 0.); (7., -4.) ]
+             [ (10., 0.); (7., 4.) ]
              (sized Text.(concat [ v "x"; sup (v "2") ])));
        test "a subscript is set at 0.7 of the size, 0.2 of it down" (fun () ->
            equal
              (list (pair close close))
-             [ (10., 0.); (7., 2.) ]
+             [ (10., 0.); (7., -2.) ]
              (sized Text.(concat [ v "x"; sub (v "2") ])));
        cases "scales and scripts compose inside out"
          ~id:(fun (name, _, _) -> name)
          [
            ( "scale 2 of a superscript",
              Text.(scale 2. (concat [ v "x"; sup (v "2") ])),
-             [ (20., 0.); (14., -8.) ] );
+             [ (20., 0.); (14., 8.) ] );
            ( "a superscript of a subscript",
              Text.(sup (sub (v "i"))),
-             [ (4.9, -2.6) ] );
+             [ (4.9, 2.6) ] );
            ( "a subscript of a superscript",
              Text.(sub (sup (v "i"))),
-             [ (4.9, -0.8) ] );
+             [ (4.9, 0.8) ] );
            ("scale 0.5", Text.(scale 0.5 (v "x")), [ (5., 0.) ]);
          ]
          (fun (_, t, expected) ->
@@ -939,8 +939,8 @@ let valign_law t =
   in
   let top = shift `Top and cap = shift `Cap and middle = shift `Middle in
   let bottom = shift `Bottom in
-  equal close (-.Box2.miny (box base)) top;
-  equal close (-.Box2.maxy (box base)) bottom;
+  equal close (-.Box2.maxy (box base)) top;
+  equal close (-.Box2.miny (box base)) bottom;
   equal close (cap /. 2.) middle
 
 let halign_law t =
@@ -959,34 +959,35 @@ let alignment =
       cases "vertical alignments put their line at y = 0"
         ~id:(fun (v, _) -> valign_name v ^ " on one line")
         [
-          (`Top, 10. *. ascent);
-          (`Cap, 10. *. cap);
-          (`Middle, 5. *. cap);
+          (`Top, -10. *. ascent);
+          (`Cap, -10. *. cap);
+          (`Middle, -5. *. cap);
           (`Baseline, 0.);
-          (`Bottom, -10. *. descent);
+          (`Bottom, 10. *. descent);
         ]
         (fun (valign, y) ->
           equal (list close) [ y ] (ys (lay ~valign (Text.v "x"))));
       cases "vertical alignments of two lines"
         ~id:(fun (v, _) -> valign_name v ^ " on two lines")
         [
-          (`Top, [ 10. *. ascent; (10. *. ascent) +. pitch ]);
-          (`Cap, [ 10. *. cap; (10. *. cap) +. pitch ]);
+          (`Top, [ -10. *. ascent; (-10. *. ascent) -. pitch ]);
+          (`Cap, [ -10. *. cap; (-10. *. cap) -. pitch ]);
           ( `Middle,
-            [ ((10. *. cap) -. pitch) /. 2.; ((10. *. cap) +. pitch) /. 2. ] );
-          (`Baseline, [ -.pitch; 0. ]);
-          (`Bottom, [ -.pitch -. (10. *. descent); -10. *. descent ]);
+            [ (pitch -. (10. *. cap)) /. 2.; -.((10. *. cap) +. pitch) /. 2. ]
+          );
+          (`Baseline, [ pitch; 0. ]);
+          (`Bottom, [ pitch +. (10. *. descent); 10. *. descent ]);
         ]
         (fun (valign, y) ->
           equal (list close) y (ys (lay ~valign (Text.v "x\nx"))));
       test "bottom takes the last line's descent" (fun () ->
           let l = lay ~valign:`Bottom Text.(concat [ v "x\nx"; sub (v "2") ]) in
-          equal close (-.((7. *. descent) +. 2.)) (List.nth (ys l) 1));
+          equal close ((7. *. descent) +. 2.) (List.nth (ys l) 1));
       test "cap takes the first line's cap height" (fun () ->
           let l =
             lay ~valign:`Cap Text.(concat [ scale 2. (v "X"); v "\nx" ])
           in
-          equal close (20. *. cap) (List.hd (ys l)));
+          equal close (-20. *. cap) (List.hd (ys l)));
       test "horizontal alignments place each line" (fun () ->
           let ends halign =
             List.map
@@ -1113,8 +1114,8 @@ let boxes =
           let wxx = width "xx" in
           equal box_w
             (Box2.of_pts
-               (P2.v (-.wxx /. 2.) (-.pitch -. (10. *. ascent)))
-               (P2.v (wxx /. 2.) (10. *. descent)))
+               (P2.v (-.wxx /. 2.) (-10. *. descent))
+               (P2.v (wxx /. 2.) (pitch +. (10. *. ascent))))
             (box (lay ~halign:`Center (Text.v "xx\nx"))));
     ]
 
@@ -1143,7 +1144,7 @@ let ink =
       prop "is the union of the ink of the runs" (gen_tree ()) ink_law;
       test "of a square glyph is the square at its origin" (fun () ->
           equal (option box_w)
-            (Some (Box2.of_pts (P2.v 0. (-1.)) (P2.v 1. 0.)))
+            (Some (Box2.of_pts (P2.v 0. 0.) (P2.v 1. 1.)))
             (Text.Layout.ink (lay ~fonts:[ face [ 0x61 ] ] (Text.v "a"))));
       cases "is None for a text without ink" ~id:(Printf.sprintf "%S")
         [ ""; " "; "  \n "; "\u{200B}"; " \u{00A0}" ] (fun s ->
@@ -1270,13 +1271,13 @@ let pp =
                   Text.(concat [ v "step size \u{03B7}"; sub (v "0") ])))
           @@ __POS_OF__
                {|
-            (layout [(-27.6943, -2.41211) (27.6943, 10.9639)]
-             ((-27.6943, 7.27539) -
+            (layout [(-27.6943, -10.9639) (27.6943, 2.41211)]
+             ((-27.6943, -7.27539) -
               (run (font "Inter" 400 normal) 10 "step size η" 241@0,0#0 247@5.27832,0#1
                171@8.45215,0#2 235@14.2822,0#3 560@20.4053,0#4 241@23.2178,0#5
                192@28.4961,0#6 273@30.918,0#7 171@36.2939,0#8 560@42.124,0#9
                300@44.9365,0#10))
-             ((23.1553, 9.27539) - (run (font "Inter" 400 normal) 7 "0" 720@0,0#0)))
+             ((23.1553, -9.27539) - (run (font "Inter" 400 normal) 7 "0" 720@0,0#0)))
             |});
       test "formats each run's face and colour" (fun () ->
           expect
@@ -1292,7 +1293,7 @@ let pp =
                       ])))
           @@ __POS_OF__
                {|
-            (layout [(0, -9.6875) (76.8848, 2.41211)]
+            (layout [(0, -2.41211) (76.8848, 9.6875)]
              ((0, 0) -
               (run (font "Inter" 400 normal) 10 "loss " 209@0,0#0 222@2.42188,0#1
                241@8.41797,0#2 241@13.6963,0#3 560@18.9746,0#4))

@@ -119,11 +119,11 @@ val cut : ?m:Affine.t -> Box2.t -> t -> t
 
 val rect : Box2.t -> t
 (** [rect b] is the closed subpath around [b] from its corner [(minx b, miny b)]
-    along the x axis first, clockwise on screen. *)
+    along the x axis first, counter-clockwise. *)
 
 val circle : P2.t -> float -> t
 (** [circle c r] is the closed circle of centre [c] and radius [r], starting at
-    angle [0.] and turning clockwise on screen, as {!arc} draws a full turn.
+    angle [0.] and turning counter-clockwise, as {!arc} draws a full turn.
     Ellipses are the {!transform}s of circles.
 
     Raises [Invalid_argument] if [r] is negative or not finite. *)

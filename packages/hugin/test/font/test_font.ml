@@ -72,14 +72,13 @@ let tiny ?tables ?cmap ?upem glyphs =
   decoded (tiny_file ?tables ?cmap ?upem glyphs)
 
 let units f g g' = Float.to_int (Float.round (Font.kerning f g g' *. 1000.))
-let pt x y = P2.v (Float.of_int x /. 1000.) (Float.of_int (-y) /. 1000.)
+let pt x y = P2.v (Float.of_int x /. 1000.) (Float.of_int y /. 1000.)
 
-(* Glyph 1 of the tiny fonts, a square of 100 units, in font units and in em
-   with y down. *)
+(* Glyph 1 of the tiny fonts, a square of 100 units, in font units and in em. *)
 let square_units =
   Path.polygon [| 0.; 100.; 100.; 0. |] [| 0.; 0.; 100.; 100. |]
 
-let to_em = Affine.scale (1. /. 1000.) (-1. /. 1000.)
+let to_em = Affine.scale (1. /. 1000.) (1. /. 1000.)
 let square_path = Path.transform to_em square_units
 
 (* CFF and CFF2 fixtures, written with their outlines by gen/gen.py. *)
@@ -572,11 +571,11 @@ let of_string =
 (* CFF and CFF2 outlines *)
 
 (* [expected_outlines file upem] is each glyph's outline that the generator
-   recorded from fontTools, in em with y down. Coordinates are written as
-   multiples of 2⁻¹⁶. A moveto followed by no segment draws nothing. *)
+   recorded from fontTools, in em. Coordinates are written as multiples of 2⁻¹⁶.
+   A moveto followed by no segment draws nothing. *)
 let expected_outlines file upem =
   let v s = Float.of_string s /. 65536. in
-  let pt x y = P2.v (v x /. upem) ((0. -. v y) /. upem) in
+  let pt x y = P2.v (v x /. upem) (v y /. upem) in
   let glyphs = ref [] and path = ref Path.empty and start = ref None in
   let draw () =
     Option.iter (fun p -> path := Path.move_to p !path) !start;
@@ -641,7 +640,7 @@ let cff2_bytes ?regions ?subrs glyphs =
     ~glyphs:(List.length glyphs + 1)
     (cff2_table ?regions ?subrs ("" :: glyphs))
 
-let ptf x y = P2.v (x /. 1000.) ((0. -. y) /. 1000.)
+let ptf x y = P2.v (x /. 1000.) (y /. 1000.)
 
 (* [shape pts] is the closed polygon through [pts], in font units. *)
 let shape ?(path = Path.empty) pts =
@@ -1686,13 +1685,13 @@ let metrics =
           test "is the head table's box, as fontTools reads it" (fun () ->
               equal ~msg:"regular" box_t
                 (Box2.of_pts
-                   (P2.v (em (-1513)) (em (-2269)))
-                   (P2.v (em 5290) (em 660)))
+                   (P2.v (em (-1513)) (em (-660)))
+                   (P2.v (em 5290) (em 2269)))
                 (Font.bounds (regular ()));
               equal ~msg:"bold" box_t
                 (Box2.of_pts
-                   (P2.v (em (-1613)) (em (-2279)))
-                   (P2.v (em 5290) (em 685)))
+                   (P2.v (em (-1613)) (em (-685)))
+                   (P2.v (em 5290) (em 2279)))
                 (Font.bounds (bold ())));
         ];
     ]
@@ -2243,9 +2242,9 @@ let outline =
                (Font.outline (regular ()) (glyph Font.regular 0x48)))
           @@ __POS_OF__
                {|
-            M 0.0878906 0 L 0.0878906 -0.727539 L 0.180664 -0.727539 L 0.180664 -0.413086
-            L 0.5625 -0.413086 L 0.5625 -0.727539 L 0.655273 -0.727539 L 0.655273 0
-            L 0.5625 0 L 0.5625 -0.331055 L 0.180664 -0.331055 L 0.180664 0 Z
+            M 0.0878906 0 L 0.0878906 0.727539 L 0.180664 0.727539 L 0.180664 0.413086
+            L 0.5625 0.413086 L 0.5625 0.727539 L 0.655273 0.727539 L 0.655273 0
+            L 0.5625 0 L 0.5625 0.331055 L 0.180664 0.331055 L 0.180664 0 Z
             |});
       cases "is empty for a glyph without ink," ~id:fst
         [ (".notdef", 0); ("space", glyph Font.regular 0x20) ]
@@ -2270,11 +2269,7 @@ let ink =
         inks
         (fun (_, c, (x0, y0, x1, y1)) ->
           let f = regular () in
-          let box =
-            Box2.of_pts
-              (P2.v (em x0) (0. -. em y1))
-              (P2.v (em x1) (0. -. em y0))
-          in
+          let box = Box2.of_pts (P2.v (em x0) (em y0)) (P2.v (em x1) (em y1)) in
           equal (option box_t) (Some box) (Font.ink f (glyph f c)));
       cases "is the bounds of what the outline draws, for"
         ~id:(fun (n, _, _) -> n)

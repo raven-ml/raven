@@ -236,7 +236,7 @@ let tm_lines s =
 let turned_run_pdf (a, (text, size)) =
   let run, p = turned_run a (text, size) in
   let allowed = 4 + digits (extent run) in
-  let exact = [ Float.cos a; Float.sin a; Float.sin a; -.Float.cos a ] in
+  let exact = [ Float.cos a; Float.sin a; -.Float.sin a; Float.cos a ] in
   let lines = tm_lines (content (pdf ~w:1000. ~h:1000. p)) in
   greater ~msg:"text matrices" int ~than:0 (List.length lines);
   List.iter
@@ -386,11 +386,11 @@ let document =
       test "has a media box of the renderable's size" (fun () ->
           contains ~sub:"/MediaBox [0 0 360.5 240]"
             (dicts (pdf ~w:360.5 ~h:240. Picture.empty)));
-      test "draws in the page's y-down coordinates" (fun () ->
+      test "draws in the page's coordinates, its origin at the lower left"
+        (fun () ->
           expect (content (pdf ~h:240. (Picture.fill red square)))
           @@ __POS_OF__
                {|
-            1 0 0 -1 0 240 cm
             q
             1 0 0 rg
             10 20 m
@@ -401,6 +401,22 @@ let document =
             f
             Q
           |});
+      test "shows the page's top left corner where SVG and the raster do"
+        (fun () ->
+          (* A square at the top left corner of a page 20 by 10 points. PDF's y
+             points up from the lower left, SVG's down from the top left, and
+             the raster's row 0 is the top. *)
+          let r =
+            Renderable.v 20. 10.
+              (Picture.fill red (Path.rect (Box2.v 0. 8. 2. 2.)))
+          in
+          contains ~sub:"0 8 m\n2 8 l\n2 10 l\n0 10 l\n"
+            (content (Hugin_vg_pdf.render r));
+          contains ~sub:{|d="M0 2L2 2L2 0L0 0Z"|} (Hugin_vg_svg.render r);
+          let img = Hugin_vg_raster.render ~density:1. r in
+          let alpha i j = Nx.item [ i; j; 3 ] img in
+          equal (list int) [ 255; 255; 0; 0 ]
+            [ alpha 0 0; alpha 1 1; alpha 2 0; alpha 9 0 ]);
     ]
 
 (* Fills and strokes *)
@@ -469,7 +485,7 @@ let glyph_runs =
       test "a run is shown in its font at its size from its origin" (fun () ->
           let c = content (pdf (typeset_at 50. "AV" 10.)) in
           equal numbers [ [ 10. ] ] (operands "Tf" c);
-          equal numbers [ [ 1.; 0.; 0.; -1.; 5.; 50. ] ] (operands "Tm" c));
+          equal numbers [ [ 1.; 0.; 0.; 1.; 5.; 50. ] ] (operands "Tm" c));
       test "a run off one baseline places each line of glyphs on its own"
         (fun () ->
           let r =
@@ -478,7 +494,7 @@ let glyph_runs =
               ~xs:[| 0.; 6. |] ()
           in
           equal numbers
-            [ [ 1.; 0.; 0.; -1.; 5.; 50. ]; [ 1.; 0.; 0.; -1.; 11.; 52.5 ] ]
+            [ [ 1.; 0.; 0.; 1.; 5.; 50. ]; [ 1.; 0.; 0.; 1.; 11.; 52.5 ] ]
             (operands "Tm" (content (pdf (Picture.glyphs red (P2.v 5. 50.) r)))));
       test "a TrueType font is a CIDFontType2 font of its subset in Identity-H"
         (fun () ->
@@ -610,8 +626,8 @@ let images =
       test "an image is painted over its box" (fun () ->
           let doc = pdf (Picture.image (Box2.v 10. 20. 30. 40.) (pixels ())) in
           equal numbers
-            [ [ 30.; 0.; 0.; -40.; 10.; 60. ] ]
-            (List.tl (operands "cm" (content doc))));
+            [ [ 30.; 0.; 0.; 40.; 10.; 20. ] ]
+            (operands "cm" (content doc)));
       test "an image's samples are its pixels, shown without interpolation"
         (fun () ->
           let px = pixels () in
@@ -689,7 +705,7 @@ let transforms =
                  (Picture.transform (Affine.translate 5. 7.)
                     (Picture.fill red square)))
           in
-          equal int 1 (count s " cm\n");
+          equal int 0 (count s " cm\n");
           equal points_w
             [ (15., 27.); (45., 27.); (45., 67.); (15., 67.) ]
             (points s));
@@ -798,7 +814,7 @@ let stamps =
               [ 1.; 0.; 0.; 1.; 20.; 6. ];
               [ 1.; 0.; 0.; 1.; 30.; 7. ];
             ]
-            (List.tl (operands "cm" (content doc))));
+            (operands "cm" (content doc)));
       test "equal stamps share their form" (fun () ->
           let st = Picture.stamp [| 10. |] [| 5. |] marker in
           let doc =
@@ -874,7 +890,7 @@ let stamps =
           in
           equal numbers
             [ [ 2.; 0.; 0.; 2.; 10.; 5. ]; [ 4.; 0.; 0.; 4.; 20.; 5. ] ]
-            (List.tl (operands "cm" c)));
+            (operands "cm" c));
       test "a scaling stamp sets its picture's pen before each instance"
         (fun () ->
           let ring = Picture.stroke (Stroke.v ~dash:[ 2.; 1. ] 1.) red disc in
@@ -944,7 +960,7 @@ let stamps =
           (* The inner form is drawn at the outer instance's scale. *)
           equal numbers
             [ [ 2.; 0.; 0.; 2.; 10.; 5. ] ]
-            (List.tl (operands "cm" (content doc))));
+            (operands "cm" (content doc)));
       test "a scaling stamp of a stroke within an opacity is written in full"
         (fun () ->
           let ring =
@@ -1133,7 +1149,7 @@ let placed scale x y pts =
     pdf (Picture.stamp ~scales:[| scale |] [| x |] [| y |] (Picture.fill red q))
   in
   match operands "cm" (content doc) with
-  | [ _; [ sx; 0.; 0.; sy; tx; ty ] ] ->
+  | [ [ sx; 0.; 0.; sy; tx; ty ] ] ->
       let got = points (stream_of doc "/Subtype /Form") in
       equal int (List.length pts) (List.length got);
       List.iter2
@@ -1324,8 +1340,8 @@ let accuracy =
              page meets two, from -2000 to 2000. *)
           contains ~sub:"/Width 2 /Height 1" (dicts doc);
           equal numbers
-            [ [ 4000.; 0.; 0.; -10.; -2000.; 10. ] ]
-            (List.tl (operands "cm" (content doc))));
+            [ [ 4000.; 0.; 0.; 10.; -2000.; 0. ] ]
+            (operands "cm" (content doc)));
       test "an image is cropped to the rows that meet the margin" (fun () ->
           let px = Nx.zeros Nx.uint8 [| 1000; 1; 3 |] in
           let doc = pdf (Picture.image (Box2.v 0. (-1e6) 10. 2e6) px) in
@@ -1333,8 +1349,8 @@ let accuracy =
              2000. *)
           contains ~sub:"/Width 1 /Height 2" (dicts doc);
           equal numbers
-            [ [ 10.; 0.; 0.; -4000.; 0.; 2000. ] ]
-            (List.tl (operands "cm" (content doc))));
+            [ [ 10.; 0.; 0.; 4000.; 0.; -2000. ] ]
+            (operands "cm" (content doc)));
       test "a cropped image keeps the pixels it shows" (fun () ->
           let px =
             Nx.init Nx.uint8 [| 3; 1000; 1 |] (fun i ->
@@ -1388,9 +1404,7 @@ let accuracy =
                  (Path.polyline [| 0.; 10. |] [| 0.; 10. |]))
           in
           let s = content (pdf p) in
-          equal numbers
-            [ [ 0.25; 0.; 0.; 1.; 0.; 0. ] ]
-            (List.tl (operands "cm" s));
+          equal numbers [ [ 0.25; 0.; 0.; 1.; 0.; 0. ] ] (operands "cm" s);
           equal numbers [ [ 4. ] ] (operands "w" s);
           (* Under the matrix, the end (10, 40) on the page is (40, 40). *)
           equal points_w [ (0., 0.); (40., 40.) ] (points s));
@@ -1402,7 +1416,7 @@ let accuracy =
                  (Path.polyline [| 0.; 10. |] [| 0.; 0. |]))
           in
           let s = content (pdf p) in
-          equal int 1 (count s " cm\n");
+          equal int 0 (count s " cm\n");
           equal numbers [ [ 2. ] ] (operands "w" s));
       prop "a turned run's text matrix takes the decimals its extent needs"
         ~examples:[ (0.3, ("Hugin draws AV", 40.)) ]
@@ -1414,7 +1428,7 @@ let accuracy =
               (Picture.glyphs red (P2.v 0. 0.) (Vg_corpus.typeset "a" 10.))
           in
           let s = content (pdf p) in
-          equal numbers [ [ 0.; 1.; 1.; 0.; 50.; 50. ] ] (operands "Tm" s);
+          equal numbers [ [ 0.; 1.; -1.; 0.; 50.; 50. ] ] (operands "Tm" s);
           equal numbers [ [ 20. ] ] (operands "Tf" s));
       test "an image under a turn is written under its matrix" (fun () ->
           let px = Nx.zeros Nx.uint8 [| 1; 1; 3 |] in
@@ -1424,8 +1438,8 @@ let accuracy =
               (Picture.image (Box2.v 10. 0. 20. 10.) px)
           in
           equal numbers
-            [ [ 0.; 20.; 10.; 0.; -10.; 10. ] ]
-            (List.tl (operands "cm" (content (pdf p)))));
+            [ [ 0.; 20.; -10.; 0.; 0.; 10. ] ]
+            (operands "cm" (content (pdf p))));
       test "an image turned by 45 degrees is painted" (fun () ->
           let px = Nx.zeros Nx.uint8 [| 1; 1; 3 |] in
           let p =
@@ -1440,9 +1454,9 @@ let accuracy =
             pdf (Picture.image (Box2.v 10.0004 20.0004 30.0037 40.0042) px)
           in
           (* The corners that the image's matrix maps its unit square to,
-             against those of its box, y down. *)
+             against those of its box. *)
           let corners = function
-            | [ _; [ a; b; c; d; e; f ] ] ->
+            | [ [ a; b; c; d; e; f ] ] ->
                 List.map
                   (fun (u, v) ->
                     (e +. (a *. u) +. (c *. v), f +. (b *. u) +. (d *. v)))
@@ -1452,10 +1466,10 @@ let accuracy =
           equal
             (list (pair (float 0.001) (float 0.001)))
             [
-              (10.0004, 60.0046);
-              (40.0041, 60.0046);
               (10.0004, 20.0004);
               (40.0041, 20.0004);
+              (10.0004, 60.0046);
+              (40.0041, 60.0046);
             ]
             (corners (operands "cm" (content doc))));
       prop

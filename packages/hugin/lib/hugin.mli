@@ -43,19 +43,17 @@
       the theme's base size ({!Theme.size}). Pixels appear only through a
       {e density}, in device pixels per point, which {!draw} reduces data for
       and raster output is drawn at.
-    - {b Planes.} Pictures, boxes and projected points are in the y-down plane
-      of {{!Hugin_gg.section-conventions}[hugin.gg]}, in points. Positions
-      within a panel are {e normalised}: [0.] at its left or bottom edge and
-      [1.] at its right or top edge, whatever its coordinate system, which maps
-      them into the panel's box ({!Coord}).
+    - {b Planes.} Pictures, boxes and projected points are in the plane of
+      {{!Hugin_gg.section-conventions}[hugin.gg]}, in points, with the page's
+      origin at its lower left corner. Positions within a panel are
+      {e normalised}: [0.] at its left or bottom edge and [1.] at its right or
+      top edge, whatever its coordinate system, which maps them into the panel's
+      box ({!Coord}).
     - {b Angles.} An angle of a figure is in radians and turns counter-clockwise
       on the page, from rightward towards upward, so [Float.pi /. 2.] turns a
       text that reads rightward into one that reads upward. It turns what is
       drawn about the point it is placed at, and it is an angle of the page,
-      whatever the panel's scales and coordinate system. Pictures are in the
-      y-down plane, where {!Affine.rotate} turns clockwise, so a draw function
-      turns a picture by the angle [a] with
-      [Picture.transform (Affine.rotate (-.a))].
+      whatever the panel's scales and coordinate system.
     - {b Argument order.} Functions that build on a figure take it last, so
       [f |> title s |> coord c] chains.
     - {b Titles.} Titles are strings. Where styles, colours and sub- or
@@ -1785,7 +1783,9 @@ module Mark : sig
       shape without them, stroke its boundary as open subpaths, which keep their
       pieces within the domain. Where the projection is not affine, segments are
       subdivided so that the path follows it. Under {!Coord.cartesian} the cut
-      path is mapped by one affine map ({!Path.transform}). *)
+      path is mapped by one affine map ({!Path.transform}), which scales both
+      axes by positive factors, so a path keeps the sense of its arcs and the
+      orientation of its closed subpaths. *)
 
   val series : rows -> rows list
   (** [series rows] is [rows] split into {e series}: two rows are in one series

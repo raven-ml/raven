@@ -12,8 +12,7 @@
     them, and the text keeps PDF and SVG output searchable and selectable.
 
     Positions and sizes are in the units of the picture that draws the run, in
-    the y-down plane of the
-    {{!Hugin_gg.section-conventions}geometry conventions}. *)
+    the plane of the {{!Hugin_gg.section-conventions}geometry conventions}. *)
 
 open Hugin_gg
 

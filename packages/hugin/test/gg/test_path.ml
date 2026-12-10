@@ -550,9 +550,10 @@ let winding polys (px, py) =
     polys;
   !w
 
-(* [area polys] is the absolute value of the signed area of [polys] by the
-   shoelace formula. *)
-let area polys =
+(* [signed_area polys] is the signed area of [polys] by the shoelace formula,
+   positive where they turn counter-clockwise; [area polys] its absolute
+   value. *)
+let signed_area polys =
   let a = ref 0. in
   List.iter
     (fun pts ->
@@ -564,7 +565,9 @@ let area polys =
       in
       loop pts)
     polys;
-  Float.abs (!a /. 2.)
+  !a /. 2.
+
+let area polys = Float.abs (signed_area polys)
 
 let fine p = flat ~tolerance:1e-6 Affine.id p
 let gen_coord r = Gen.float_range (-.r) r
@@ -1061,10 +1064,13 @@ let polyline_copies () =
   ys.(1) <- 10.;
   equal segs_exact [ M (0., 0.); L (1., 1.); L (2., 0.) ] (segs p)
 
+(* Sizes from a thousandth to a thousand. *)
+let gen_size = Gen.map (fun e -> 10. ** e) (Gen.float_range (-3.) 3.)
+
 let shapes =
   group "shapes"
     [
-      test "rect starts at the min corner and goes clockwise on screen"
+      test "rect starts at the min corner and turns counter-clockwise"
         (fun () ->
           equal segs_exact
             [ M (1., 2.); L (4., 2.); L (4., 6.); L (1., 6.); Z ]
@@ -1076,11 +1082,17 @@ let shapes =
                (Path.arc c 2. ~start:0. ~sweep:(2. *. Float.pi) Path.empty))
             (Path.circle c 2.));
       (* cos and sin of pi/2 round within an ulp. *)
-      test "circle turns clockwise on screen" (fun () ->
+      test "circle turns counter-clockwise" (fun () ->
           match segs (Path.circle (pt 0. 0.) 1.) with
           | M (1., 0.) :: C (_, _, _, _, x, y) :: _ ->
               equal (pair (float 1e-15) (float 1e-15)) (0., 1.) (x, y)
           | s -> failf "circle is %a" (Format.pp_print_list pp_seg) s);
+      prop "rect and circle are positively oriented"
+        (Gen.triple gen_size gen_size gen_size) (fun (w, h, r) ->
+          greater float_exact ~msg:"rect" ~than:0.
+            (signed_area (polygons (fine (Path.rect (Box2.v (-3.) 5. w h)))));
+          greater float_exact ~msg:"circle" ~than:0.
+            (signed_area (polygons (fine (Path.circle (pt (-3.) 5.) r)))));
       cases "circle raises on a radius of" ~id:(Printf.sprintf "%g")
         [ -1.; Float.nan; infinity ] (fun r ->
           raises_match (Exn.invalid_arg ~sub:"Path.circle") (fun () ->

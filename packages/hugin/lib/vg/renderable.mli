@@ -6,11 +6,11 @@
 (** Renderables.
 
     A renderable is a picture on a page: the rectangle of the plane from
-    [(0, 0)] to [(w, h)], in points, 1/72 inch. It gives the picture a physical
-    size, the same in every output: a page 360 points wide is five inches wide
-    as PDF and as SVG, and [360 *. d] pixels wide drawn at a density of [d]
-    pixels per point, which PNG output records so that the file prints five
-    inches wide.
+    [(0, 0)], its lower left corner, to [(w, h)], in points, 1/72 inch. It gives
+    the picture a physical size, the same in every output: a page 360 points
+    wide is five inches wide as PDF and as SVG, and [360 *. d] pixels wide drawn
+    at a density of [d] pixels per point, which PNG output records so that the
+    file prints five inches wide.
 
     What the picture paints outside the page is not shown, and the page is
     transparent where the picture paints nothing: a picture brings its own

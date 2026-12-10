@@ -50,6 +50,15 @@ let text_box p =
     (P2.y p.at +. Box2.miny b)
     (Box2.w b) (Box2.h b)
 
+(* [down_box p] is the box of [p] where guides are laid out, from the top of the
+   page with y down: a text's layout has y up. *)
+let down_box p =
+  let b = Text.Layout.box p.set in
+  Box2.v
+    (P2.x p.at +. Box2.minx b)
+    (P2.y p.at -. Box2.maxy b)
+    (Box2.w b) (Box2.h b)
+
 type element =
   | Text of placed
   | Label of placed
@@ -81,7 +90,7 @@ let shift dx dy e =
 (* [boxes e] is the boxes of the ink of [e] that count in its guide's bounds:
    grid lines lie in the data area. *)
 let boxes = function
-  | Text p | Label p -> [ text_box p ]
+  | Text p | Label p -> [ down_box p ]
   | Rules l -> List.map (fun (p, q) -> Box2.of_pts p q) l
   | Grid_lines _ -> []
   | Bar { box; _ } | Swatch { box; _ } -> [ box ]
@@ -654,6 +663,29 @@ let move p g =
   let dx = P2.x p and dy = P2.y p in
   let bounds = Option.map (shift_box dx dy) g.bounds in
   { g with bounds; elements = List.map (shift dx dy) g.elements }
+
+let flip_box h b =
+  Box2.of_pts
+    (P2.v (Box2.minx b) (h -. Box2.maxy b))
+    (P2.v (Box2.maxx b) (h -. Box2.miny b))
+
+let flip h g =
+  let pt p = P2.v (P2.x p) (h -. P2.y p) in
+  let box = flip_box h in
+  let seg (p, q) = (pt p, pt q) in
+  let element = function
+    | Text p -> Text { p with at = pt p.at }
+    | Label p -> Label { p with at = pt p.at }
+    | Rules l -> Rules (List.map seg l)
+    | Grid_lines l -> Grid_lines (List.map seg l)
+    | Bar b -> Bar { b with box = box b.box }
+    | Swatch s -> Swatch { s with box = box s.box }
+  in
+  {
+    g with
+    bounds = Option.map box g.bounds;
+    elements = List.map element g.elements;
+  }
 
 (* Choosing ticks *)
 

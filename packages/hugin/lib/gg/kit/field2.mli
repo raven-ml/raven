@@ -8,8 +8,8 @@
     A field is a real function of the plane known by its samples on a
     rectangular grid, whose rows and columns may be unevenly spaced. The sample
     of row [i] and column [j] lies at [(xs.(j), ys.(i))]: rows follow y and
-    columns x, so with the default coordinates a field lies in the plane like an
-    image on screen, row [0] at the top.
+    columns x, so with the default coordinates row [0] is the lowest, and a
+    field lies in the plane like an image of its rows turned upside down.
 
     {!isoline} gives the curves where a field crosses a level, as a path, and
     {!isoband} the polygon where it lies between two levels. Both are marching
@@ -102,12 +102,12 @@ val isoline : float -> t -> Path.t
     boundary of the domain is an open subpath of the result, and one that does
     not is a closed subpath.
 
-    Curves run with [R l] on their right on screen, so closed curves around
-    higher values are positively oriented. An open curve has at least two points
-    and a closed one at least three. Consecutive points are distinct, and so are
-    the last and first points of a closed curve. Curves neither cross nor
-    overlap, and touch only at points of the grid, as where samples equal [l].
-    The isoline at an infinite level is {!Hugin_gg.Path.empty}.
+    Curves run with [R l] on their left, so closed curves around higher values
+    are positively oriented. An open curve has at least two points and a closed
+    one at least three. Consecutive points are distinct, and so are the last and
+    first points of a closed curve. Curves neither cross nor overlap, and touch
+    only at points of the grid, as where samples equal [l]. The isoline at an
+    infinite level is {!Hugin_gg.Path.empty}.
 
     Raises [Invalid_argument] if [l] is NaN. *)
 

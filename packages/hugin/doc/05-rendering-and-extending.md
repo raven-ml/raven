@@ -33,7 +33,7 @@ module Data :
 val fig : Hugin.t =
 ```
 
-![Figure of line marks](05-rendering-and-extending.figures/8dd163612729011c6a5c45de76cfc35f.svg)
+![Figure of line marks](05-rendering-and-extending.figures/7efd6e85b4b99a55708ee048945facc2.svg)
 
 ## Three stages
 
@@ -153,7 +153,7 @@ val smoothing : float Hugin.View.key = <abstr>
 val live : Hugin.t =
 ```
 
-![Figure of line marks](05-rendering-and-extending.figures/17de2ddd7f7a7b940b9fc2815f1a951d.svg)
+![Figure of line marks](05-rendering-and-extending.figures/bdac74bbb49875dc676278fc4a833c7c.svg)
 
 Every continuous scale has a zoom key without declaring one. Its value sets
 the scale's domain in place of the fitted one:
@@ -177,8 +177,8 @@ A mark is a list of channel bindings and a function that draws one panel's
 rows as a picture. `Mark.v` makes one, and the built-in marks are made the
 same way. This mark draws a needle at each point, in the direction of an
 angle that reads no scale. Its angle turns counter-clockwise on the page, as
-the built-in marks' do, and the page is y-down, so the needle's end lies at y
-minus the sine:
+the built-in marks' do, so the needle's end lies at x plus the cosine and y
+plus the sine:
 
 ```ocaml {.run}
 let angle = Role.value ~name:"angle"
@@ -194,7 +194,7 @@ let needles ~x ~y ~angle:a () =
         Picture.stroke (Stroke.v 1.) ink
           (Path.polyline
              [| xs.(i); xs.(i) +. (10. *. cos th.(i)) |]
-             [| ys.(i); ys.(i) -. (10. *. sin th.(i)) |])
+             [| ys.(i); ys.(i) +. (10. *. sin th.(i)) |])
       in
       Picture.group (List.init (Mark.length rows) needle))
 
@@ -214,13 +214,13 @@ val needles :
 val needles_figure : Hugin.t =
 ```
 
-![Figure of needles marks](05-rendering-and-extending.figures/e62116f4da2ea9a100957dc7ab8733d5.svg)
+![Figure of needles marks](05-rendering-and-extending.figures/52b462aa31e6b9c32969fdc51a9ce373.svg)
 
 `Mark.points` gives each row's point on the page, in points, with the y
-axis pointing down, which is why the needle's tip subtracts the sine. A
-dropped row, or one outside the domain, is at NaN, and a path through NaN
-leaves a gap, so the mark needs no check of its own. The needles are a figure
-like any other: they layer, facet and fit their x and y scales.
+axis pointing up. A dropped row, or one outside the domain, is at NaN, and a
+path through NaN leaves a gap, so the mark needs no check of its own. The
+needles are a figure like any other: they layer, facet and fit their x and y
+scales.
 
 
 ```ocaml {.run}
@@ -228,4 +228,4 @@ like any other: they layer, facet and fit their x and y scales.
 let () = List.iter Sys.remove [ "smoothed.png"; "zoomed.png" ]
 ```
 
-<!-- quill 83196aea1cac61e7beb871f8db33f8f7 -->
+<!-- quill e20b51a1d512cedc11234ecdae76a58a -->

@@ -128,7 +128,7 @@ module Data :
 val curves_figure : Hugin.t =
 ```
 
-![Figure of line marks](01-getting-started.figures/15168b8577ab604e36f4851c7a2c1453.svg)
+![Figure of line marks](01-getting-started.figures/12cd8306c3a372d66b9b8c8b7d0ecd92.svg)
 
 `steps` has shape `[200]` and `curves` shape `[5; 200]`, so the mark has
 shape `[5; 200]`. A line draws one curve per index of its leading axes, in
@@ -151,7 +151,7 @@ let positive_half =
 val positive_half : Hugin.t =
 ```
 
-![Figure of line marks](01-getting-started.figures/93498006dc4c7a141f935cecdd68590b.svg)
+![Figure of line marks](01-getting-started.figures/fce62ca0dcfc5d644d68dc427f810de2.svg)
 
 ## Saving
 
@@ -244,4 +244,4 @@ let () =
     [ "sine.png"; "sine-titled.svg"; "column.pdf"; "panel.png"; "codes.png" ]
 ```
 
-<!-- quill 9e2ce7873a39ebe430f0b65a6dde4c81 -->
+<!-- quill 2feb5ec8d242bc496bf433c2f13bb2bf -->

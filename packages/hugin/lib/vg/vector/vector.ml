@@ -507,8 +507,8 @@ let window r m box w h =
   let pixel =
     Affine.(
       m
-      * translate (Box2.minx box) (Box2.miny box)
-      * scale (Box2.w box /. float w) (Box2.h box /. float h))
+      * translate (Box2.minx box) (Box2.maxy box)
+      * scale (Box2.w box /. float w) (-.(Box2.h box /. float h)))
   in
   match Affine.invert pixel with
   | None -> None
@@ -542,6 +542,7 @@ type paint = Own | Inherit | Fixed of Color.t
 
 type ctx = {
   m : Affine.t;
+  down : Affine.t;
   cut : Box2.t;
   mag : float;
   d : int;
@@ -553,11 +554,17 @@ type ctx = {
   pen_set : bool;
 }
 
-let page r =
+let page ~y r =
   let w = Renderable.w r and h = Renderable.h r in
   let margin = Float.max w h in
+  let down =
+    match y with
+    | `Up -> Affine.id
+    | `Down -> { Affine.id with yy = -1.; y0 = h }
+  in
   {
-    m = Affine.id;
+    m = down;
+    down;
     cut =
       Box2.v (-.margin) (-.margin) (w +. (2. *. margin)) (h +. (2. *. margin));
     mag = 1.;
@@ -723,8 +730,9 @@ let image t b ctx box pixels =
   | None -> ()
   | Some ((c0, r0, c1, r1) as window) ->
       let cw = Box2.w box /. float w and ch = Box2.h box /. float h in
+      (* Rows count from the top of the box. *)
       let x = Box2.minx box +. (float c0 *. cw)
-      and y = Box2.miny box +. (float r0 *. ch) in
+      and y = Box2.maxy box -. (float r1 *. ch) in
       let w = float (c1 - c0) *. cw and h = float (r1 - r0) *. ch in
       t.image b ctx { pixels; window; x; y; w; h }
 
@@ -847,6 +855,7 @@ and stamp t ctx b ~rows p xs ys scales fills strokes =
       let dctx =
         {
           m = lin;
+          down = Affine.linear ctx.down;
           cut = Instances.everywhere;
           mag;
           d = finer 1 (decimals mag);

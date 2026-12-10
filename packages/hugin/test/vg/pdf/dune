@@ -7,6 +7,7 @@
   hugin.font
   hugin.vg
   hugin.vg.pdf
+  hugin.vg.raster
   hugin.vg.svg
   vg_corpus
   nx

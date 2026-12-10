@@ -98,10 +98,10 @@ let color c t =
     t
 
 let sup t =
-  restyle (fun st -> { st with k = 0.7 *. st.k; d = (0.7 *. st.d) -. 0.4 }) t
+  restyle (fun st -> { st with k = 0.7 *. st.k; d = (0.7 *. st.d) +. 0.4 }) t
 
 let sub t =
-  restyle (fun st -> { st with k = 0.7 *. st.k; d = (0.7 *. st.d) +. 0.2 }) t
+  restyle (fun st -> { st with k = 0.7 *. st.k; d = (0.7 *. st.d) -. 0.2 }) t
 
 let equal t t' =
   List.equal
@@ -230,7 +230,7 @@ module Layout = struct
   (* Setting characters
 
      A glyph item is a character set in a face, with its size [s] and its
-     baseline [e] below the line's. *)
+     baseline [e] above the line's. *)
 
   type item = {
     u : Uchar.t;
@@ -414,8 +414,8 @@ module Layout = struct
         for i = first to last - 1 do
           let { face; s; e; _ } = items.(i) in
           let f = faces.(face) in
-          ascent.(l) <- Float.max ascent.(l) ((Font.ascent f *. s) -. e);
-          descent.(l) <- Float.max descent.(l) ((Font.descent f *. s) +. e);
+          ascent.(l) <- Float.max ascent.(l) ((Font.ascent f *. s) +. e);
+          descent.(l) <- Float.max descent.(l) ((Font.descent f *. s) -. e);
           if l = 0 && e = 0. then cap_size := Float.max !cap_size s
         done)
       lines;
@@ -428,15 +428,16 @@ module Layout = struct
         +. (Font.line_gap p *. size)
         +. ascent.(l)
     done;
-    (* Here and below, [0. -. x] keeps a zero offset at [0.] rather than [-0.],
-       which [pp] would print. *)
+    (* [baselines] are depths under the first baseline, in reading order; [dy]
+       is the first baseline's y. Here and below, [0. -. x] keeps a zero offset
+       at [0.] rather than [-0.], which [pp] would print. *)
     let dy =
       match valign with
-      | `Top -> ascent.(0)
-      | `Cap -> cap
-      | `Middle -> 0.5 *. (cap -. baselines.(n - 1))
-      | `Baseline -> 0. -. baselines.(n - 1)
-      | `Bottom -> 0. -. (baselines.(n - 1) +. descent.(n - 1))
+      | `Top -> 0. -. ascent.(0)
+      | `Cap -> 0. -. cap
+      | `Middle -> 0.5 *. (baselines.(n - 1) -. cap)
+      | `Baseline -> baselines.(n - 1)
+      | `Bottom -> baselines.(n - 1) +. descent.(n - 1)
     in
     let runs = Dynarray.create () and ink = ref None in
     let minx = ref infinity and miny = ref infinity in
@@ -449,13 +450,13 @@ module Layout = struct
           | `Center -> 0. -. (w /. 2.)
           | `Right -> 0. -. w
         in
-        let y = baselines.(l) +. dy in
-        let top = y -. ascent.(l) and bottom = y +. descent.(l) in
+        let y = dy -. baselines.(l) in
+        let top = y +. ascent.(l) and bottom = y -. descent.(l) in
         List.iter (finite "a line's box") [ x; x +. w; top; bottom ];
         minx := Float.min !minx x;
         maxx := Float.max !maxx (x +. w);
-        miny := Float.min !miny top;
-        maxy := Float.max !maxy bottom;
+        miny := Float.min !miny bottom;
+        maxy := Float.max !maxy top;
         let same it it' =
           it'.face = it.face && Float.equal it'.s it.s && Float.equal it'.e it.e
           && (it'.color == it.color

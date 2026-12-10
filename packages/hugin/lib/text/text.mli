@@ -34,7 +34,7 @@ val concat : t list -> t
 (** {1:styles Styles}
 
     A character of size factor [k] and shift [d] in a text set at size [s] is
-    set at size [k *. s] with its baseline [d *. s] below the line's, above it
+    set at size [k *. s] with its baseline [d *. s] above the line's, below it
     if [d] is negative.
 
     Each combinator restyles every character of its argument and keeps what an
@@ -57,11 +57,11 @@ val color : Color.t -> t -> t
 
 val sup : t -> t
 (** [sup t] is [t] as a superscript: every size factor [k] and shift [d] become
-    [0.7 *. k] and [0.7 *. d -. 0.4]. *)
+    [0.7 *. k] and [0.7 *. d +. 0.4]. *)
 
 val sub : t -> t
 (** [sub t] is [t] as a subscript: every size factor [k] and shift [d] become
-    [0.7 *. k] and [0.7 *. d +. 0.2]. *)
+    [0.7 *. k] and [0.7 *. d -. 0.2]. *)
 
 (** {1:comparing Comparing and formatting} *)
 
@@ -133,7 +133,7 @@ module Layout : sig
       {1:placing Placing glyphs}
 
       A character of size factor [k] and shift [d] in a layout of size [size] is
-      set at size [s = k *. size] with its baseline [e = d *. size] below the
+      set at size [s = k *. size] with its baseline [e = d *. size] above the
       line's. A line's first glyph has its origin at the line's start, and each
       next one is advanced by the previous glyph's
       {!Hugin_font.Font.advance} times its size, plus, between glyphs of
@@ -142,8 +142,8 @@ module Layout : sig
       one face, size, shift and colour form one run, whose origin is its first
       glyph's.
 
-      A glyph of face [f] reaches [Font.ascent f *. s -. e] above the line's
-      baseline and [Font.descent f *. s +. e] below it. A line's {e ascent} and
+      A glyph of face [f] reaches [Font.ascent f *. s +. e] above the line's
+      baseline and [Font.descent f *. s -. e] below it. A line's {e ascent} and
       {e descent} are the greatest of these over its glyphs and of
       [Font.ascent p *. size] and [Font.descent p *. size]. Its {e cap height}
       is [Font.cap_height p *. s] for the greatest size [s] of its glyphs with
@@ -156,10 +156,10 @@ module Layout : sig
       The horizontal alignment starts each line at [x = 0.] for [`Left], centres
       it on [x = 0.] for [`Center] and ends it at [x = 0.] for [`Right]. The
       vertical alignment puts at [y = 0.] the first line's top (its baseline
-      less its ascent) for [`Top], the first line's cap height above its
+      plus its ascent) for [`Top], the first line's cap height above its
       baseline for [`Cap], the last line's baseline for [`Baseline], the point
       midway between those of [`Cap] and [`Baseline] for [`Middle], and the last
-      line's bottom (its baseline plus its descent) for [`Bottom]. *)
+      line's bottom (its baseline less its descent) for [`Bottom]. *)
 
   type text := t
 

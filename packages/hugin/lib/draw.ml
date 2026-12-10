@@ -67,6 +67,7 @@ type cx = {
 }
 
 let em cx k = k *. Theme.size cx.ctx.theme
+let page_h cx = snd (Layout.size cx.layout)
 let ink cx = Theme.ink cx.ctx.theme
 
 (* [faded cx a] is the ink at [a] times its opacity. *)
@@ -97,8 +98,12 @@ let device_pixels cx box =
 let aligned cx box =
   let d = cx.density in
   let lo v = Float.floor (v *. d) /. d and hi v = Float.ceil (v *. d) /. d in
-  let x0 = lo (Box2.minx box) and y0 = lo (Box2.miny box) in
-  Box2.v x0 y0 (hi (Box2.maxx box) -. x0) (hi (Box2.maxy box) -. y0)
+  let x0 = lo (Box2.minx box) in
+  (* Device rows are counted from the top of the page. *)
+  let h = page_h cx in
+  let r0 = Float.floor ((h -. Box2.maxy box) *. d)
+  and r1 = Float.ceil ((h -. Box2.miny box) *. d) in
+  Box2.v x0 (h -. (r1 /. d)) (hi (Box2.maxx box) -. x0) ((r1 -. r0) /. d)
 
 (* [rasterised cx p] is [p] as one image painted by the raster renderer at the
    density, over the device pixels its bounds reach. *)
@@ -227,7 +232,10 @@ let cells cx m (panel : Layout.panel) reads ~rows ~full ~few sel =
               let k = cell.((i * nx) + j) in
               if k < 0 then Color.transparent else cs k
             in
-            match Pixels.plan ~density:cx.density box ~rows:ny ~cols:nx with
+            match
+              Pixels.plan ~density:cx.density ~h:(page_h cx) box ~rows:ny
+                ~cols:nx
+            with
             | None ->
                 let cs = colours cx (rows paint full sel) in
                 let px = image ny nx (at_cell (fun k -> cs.(k))) in
@@ -583,7 +591,8 @@ let draw_occ cx occ part targets =
     in
     let drawn rd sel =
       let r = rows None rd sel in
-      tagged occ.mid r.index (Pixels.gathered ~density:cx.density (m.draw r))
+      tagged occ.mid r.index
+        (Pixels.gathered ~density:cx.density ~h:(page_h cx) (m.draw r))
     in
     let selected f =
       Option.map f (reading occ.mid (fun () -> selection m mask))
@@ -688,7 +697,7 @@ let stepped box ~vertical colour levels =
   let step k =
     let a = levels.(k) in
     let rest =
-      if vertical then Box2.v x y w ((1. -. a) *. h)
+      if vertical then Box2.v x (y +. (a *. h)) w ((1. -. a) *. h)
       else Box2.v (x +. (a *. w)) y ((1. -. a) *. w) h
     in
     Picture.fill (colour ((a +. levels.(k + 1)) /. 2.)) (Path.rect rest)

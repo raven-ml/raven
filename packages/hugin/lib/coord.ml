@@ -33,19 +33,19 @@ type projection = Box of Box2.t
 let project (Cartesian _) box = Box box
 
 let point (Box b) x y =
-  P2.v (Box2.minx b +. (x *. Box2.w b)) (Box2.maxy b -. (y *. Box2.h b))
+  P2.v (Box2.minx b +. (x *. Box2.w b)) (Box2.miny b +. (y *. Box2.h b))
 
 let invert (Box b) pt =
   let w = Box2.w b and h = Box2.h b in
   if w = 0. || h = 0. then None
-  else Some ((P2.x pt -. Box2.minx b) /. w, (Box2.maxy b -. P2.y pt) /. h)
+  else Some ((P2.x pt -. Box2.minx b) /. w, (P2.y pt -. Box2.miny b) /. h)
 
 let affine (Box b) =
   {
     Affine.xx = Box2.w b;
     yx = 0.;
     xy = 0.;
-    yy = -.Box2.h b;
+    yy = Box2.h b;
     x0 = Box2.minx b;
-    y0 = Box2.maxy b;
+    y0 = Box2.miny b;
   }

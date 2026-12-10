@@ -576,6 +576,10 @@ The changes most ported code meets:
 
 New:
 
+- The picture plane of `hugin.gg` and every library above it has y up, and
+  positive angles turn counter-clockwise. A custom mark that negates a y
+  (`ys.(i) -. d`, `-. sin a`, `Affine.rotate (-. a)`) draws mirrored until
+  the sign is dropped. Figures draw the same pixels.
 - `edges` gives a position by the `n + 1` edges of `n` cells, and `rect`
   paints such cells of one alpha with no line of the paper between
   neighbours. A histogram is `rect ~x:(edges (num h.edges)) ~y:(num h.count)

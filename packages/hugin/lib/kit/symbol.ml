@@ -44,7 +44,7 @@ let sqrt3 = Float.sqrt 3.
 (* The length of the outline of the circle of area 1. *)
 let ink = 2. *. Float.sqrt Float.pi
 
-(* A closed outline enclosing area 1, clockwise on screen, and the factor that
+(* A closed outline enclosing area 1, positively oriented, and the factor that
    scales it to an outline of length [ink]. *)
 type closed = { xs : float array; ys : float array; stroke : float }
 
@@ -71,17 +71,17 @@ let diamond_outline =
    base. *)
 let triangle_outline =
   let h = Float.sqrt (1. /. (3. *. sqrt3)) in
-  closed [| (0., -2. *. h); (sqrt3 *. h, h); (-.sqrt3 *. h, h) |]
+  closed [| (0., 2. *. h); (-.sqrt3 *. h, -.h); (sqrt3 *. h, -.h) |]
 
 (* The triangle turned by quarter turns, its coordinates swapped and negated so
-   that the turns are exact. A turn keeps an outline clockwise. *)
+   that the turns are exact. A turn keeps an outline's orientation. *)
 let turned f =
   let o = triangle_outline in
   closed (Array.init 3 (fun i -> f o.xs.(i) o.ys.(i)))
 
 let triangle_down_outline = turned (fun x y -> (-.x, -.y))
-let triangle_left_outline = turned (fun x y -> (y, -.x))
-let triangle_right_outline = turned (fun x y -> (-.y, x))
+let triangle_left_outline = turned (fun x y -> (-.y, x))
+let triangle_right_outline = turned (fun x y -> (y, -.x))
 
 (* Five squares of side [2 r]. *)
 let cross_outline =
@@ -112,7 +112,8 @@ let star_outline =
     (Array.init 10 (fun i ->
          let a = float i *. Float.pi /. 5. in
          let r = if i mod 2 = 0 then r else k *. r in
-         (r *. Float.sin a, -.r *. Float.cos a)))
+         (* [0. -.] keeps the top point's x at [0.], not [-0.]. *)
+         (0. -. (r *. Float.sin a), r *. Float.cos a)))
 
 (* A triangle of side [r] with an [r × r] square on each side, one arm down: [3
    r² + √3 r² / 4] enclosed. *)
@@ -121,7 +122,9 @@ let wye_outline =
   let r = 1. /. Float.sqrt (3. *. ((k /. 2.) +. 1.)) in
   let arm =
     [|
-      (r /. 2., r *. k); (r /. 2., (r *. k) +. r); (-.r /. 2., (r *. k) +. r);
+      (-.r /. 2., -.r *. k);
+      (-.r /. 2., -.((r *. k) +. r));
+      (r /. 2., -.((r *. k) +. r));
     |]
   in
   let c = -0.5 and s = sqrt3 /. 2. in

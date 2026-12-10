@@ -174,6 +174,12 @@ let map m (x, y) =
   let p = P2.transform m (P2.v x y) in
   (P2.x p, P2.y p)
 
+(* [doc_map ~h ()] is the map from the points of a page [h] high, 100 by
+   default, to the document's: [(x, y)] is written at [(x, h -. y)]. It is its
+   own inverse. *)
+let doc_map ?(h = 100.) () = { Affine.id with yy = -1.; y0 = h }
+let doc ?h p = map (doc_map ?h ()) p
+
 (* [reach m w (dx, dy)] is how far a pen of width [w] under the linear part of
    [m] reaches along the unit direction [(dx, dy)]: [w /. 2.] times the length
    of the transpose of [m] applied to it. *)
@@ -239,8 +245,9 @@ let turned_run a (text, size) =
 (* The coefficients of a turned run's matrix take no more decimals than the
    page's three, one per digit of the run's extent and one for the sum of the
    errors. Under the matrix as written, every glyph origin and every corner of
-   the run's ink lies within 0.0009 point of the picture's, leaving a tenth of
-   the accuracy to the outlines. *)
+   the run's ink lies within 0.0009 point of where the document puts the
+   picture's, leaving a tenth of the accuracy to the outlines. The text's own
+   frame has y pointing down, the run's turned over. *)
 let turned_run_svg (a, (text, size)) =
   let run, p = turned_run a (text, size) in
   let e = element "text" (svg ~w:1000. ~h:1000. p) in
@@ -255,7 +262,8 @@ let turned_run_svg (a, (text, size)) =
   List.iter
     (fun c -> at_most ~msg:c int ~than:(4 + digits (extent run)) (decimals c))
     coefficients;
-  let exact = Affine.(translate 500. 500. * rotate a) and written = matrix e in
+  let exact = Affine.(doc_map ~h:1000. () * translate 500. 500. * rotate a)
+  and written = matrix e in
   let nth name k =
     let vs = String.split_on_char ' ' (attr name e) in
     float_of_string (List.nth vs (Int.min k (List.length vs - 1)))
@@ -268,7 +276,7 @@ let turned_run_svg (a, (text, size)) =
     | None -> []
     | Some b ->
         List.map
-          (fun c -> (c, c))
+          (fun ((x, y) as c) -> (c, (x, -.y)))
           [
             (Box2.minx b, Box2.miny b);
             (Box2.maxx b, Box2.miny b);
@@ -286,7 +294,7 @@ let turned_run_svg (a, (text, size)) =
   equal
     (list (point_within 0.0001))
     (List.map (fun (q, _) -> map exact q) corners)
-    (List.map (fun (q, _) -> map coefficients_only q) corners)
+    (List.map (fun (_, q) -> map coefficients_only q) corners)
 
 (* Unmapped coordinates written with three decimals: rounded by at most 0.0005,
    and their difference from the picture's, below 200 in magnitude, computed
@@ -442,8 +450,8 @@ let scaled_uses () =
   equal
     (list (pair (list point) (pair (float 0.001) (list (float 1e-6)))))
     [
-      ([ (10., 5.); (12., 5.) ], (1., [ 2.; 1. ]));
-      ([ (20., 5.); (24., 5.) ], (1., [ 2.; 1. ]));
+      ([ doc (10., 5.); doc (12., 5.) ], (1., [ 2.; 1. ]));
+      ([ doc (20., 5.); doc (24., 5.) ], (1., [ 2.; 1. ]));
     ]
     (List.map on_page (elements "use" s))
 
@@ -452,14 +460,14 @@ let nested_scales () =
     Picture.stamp ~scales:[| 2. |] [| 0. |] [| 0. |] (Picture.fill red disc)
   in
   let s = svg (Picture.stamp ~scales:[| 3. |] [| 10. |] [| 5. |] inner) in
-  (* The disc of radius 2, scaled by 2 times 3, has radius 12, at (10, 5). The
-     ends of its cubics lie on it. *)
+  (* The disc of radius 2, scaled by 2 times 3, has radius 12, at (10, 5),
+     written at (10, 95). The ends of its cubics lie on it. *)
   let m = placement (element "use" s) in
   let ends = List.filteri (fun i _ -> i mod 3 = 0) (points (attr "d" s)) in
   List.iter
     (fun p ->
       let x, y = map m p in
-      equal (float 0.001) 12. (Float.hypot (x -. 10.) (y -. 5.)))
+      equal (float 0.001) 12. (Float.hypot (x -. 10.) (y -. 95.)))
     ends
 
 let mapping =
@@ -473,13 +481,19 @@ let mapping =
             <svg xmlns="http://www.w3.org/2000/svg" width="360.5pt" height="240pt" viewBox="0 0 360.5 240">
             </svg>
           |});
+       test "the page's point (x, y) is written at (x, h - y)" (fun () ->
+           (* A square at the upper left corner of a page 10 by 20 points. *)
+           equal string "M0 10L10 10L10 0L0 0Z"
+             (attr "d"
+                (svg ~w:10. ~h:20.
+                   (Picture.fill red (Path.rect (Box2.v 0. 10. 10. 10.))))));
        test "a fill is a path" (fun () ->
            expect (svg (Picture.fill red square))
            @@ __POS_OF__
                 {|
             <?xml version="1.0" encoding="UTF-8"?>
             <svg xmlns="http://www.w3.org/2000/svg" width="100pt" height="100pt" viewBox="0 0 100 100">
-            <path d="M10 20L40 20L40 60L10 60Z" fill="#ff0000"/>
+            <path d="M10 80L40 80L40 40L10 40Z" fill="#ff0000"/>
             </svg>
           |});
        test "a colour is written #rrggbb" (fun () ->
@@ -539,16 +553,16 @@ let mapping =
            let round =
              Picture.stroke (Stroke.v ~cap:`Round 2.) red zero_length
            in
-           equal string "M5 5L5 5" (attr "d" (svg round)));
+           equal string "M5 95L5 95" (attr "d" (svg round)));
        test "a subpath that repeats its start, then moves, is stroked"
          (fun () ->
            let q = Path.polyline [| 5.; 5.; 6. |] [| 5.; 5.; 6. |] in
            let s = svg (Picture.stroke (Stroke.v ~cap:`Square 2.) red q) in
-           equal string "M5 5L5 5L6 6" (attr "d" s));
+           equal string "M5 95L5 95L6 94" (attr "d" s));
        test "a subpath of a start alone is a dot with round caps" (fun () ->
            let lone = Path.empty |> Path.move_to (P2.v 5. 6.) in
            let s = svg (Picture.stroke (Stroke.v 2.) red lone) in
-           equal string "M5 6L5 6" (attr "d" s));
+           equal string "M5 94L5 94" (attr "d" s));
        test "a run is a text element holding its text" (fun () ->
            in_order ~subs:[ "<text "; ">AV</text>" ] (svg (typeset_ab ())));
        test "a run places each character at its glyph by x and y lists"
@@ -567,7 +581,7 @@ let mapping =
                ~xs:[| 0.; 6. |] ()
            in
            let s = element "text" (svg (Picture.glyphs red (P2.v 5. 50.) r)) in
-           equal (pair string string) ("5 11", "50 52.5")
+           equal (pair string string) ("5 11", "50 47.5")
              (attr "x" s, attr "y" s));
        test "a run is at its size" (fun () ->
            let r = Vg_corpus.typeset "AV" 12.5 in
@@ -663,7 +677,7 @@ let mapping =
              element "image" (svg (Picture.image (Box2.v 10. 20. 30. 40.) px))
            in
            equal (list string)
-             [ "10"; "20"; "30"; "40"; "none" ]
+             [ "10"; "40"; "30"; "40"; "none" ]
              [
                attr "x" s;
                attr "y" s;
@@ -709,7 +723,7 @@ let mapping =
              svg (Picture.stamp [| 10.; 20.; 30. |] [| 5.; 6.; 7. |] marker)
            in
            equal (list point)
-             [ (10., 5.); (20., 6.); (30., 7.) ]
+             (List.map doc [ (10., 5.); (20., 6.); (30., 7.) ])
              (List.map (fun u -> map (placement u) (0., 0.)) (elements "use" s)));
        cases "an instance holding a stroke that paints nothing is used" ~id:fst
          [ ("an underflow to zero", 1e-200); ("an overflow", 1e200) ]
@@ -844,7 +858,7 @@ let written ?(w = 100.) m pts =
   let inv = Option.get (Affine.invert m) in
   let q = polyline (List.map (map inv) pts) in
   let s = svg ~w (Picture.transform m (Picture.fill red q)) in
-  equal (list point) pts (points (attr "d" s))
+  equal (list point) (List.map doc pts) (points (attr "d" s))
 
 let gen_page_points =
   Gen.list ~size:(Gen.int_range 3 6)
@@ -878,7 +892,9 @@ let placed (scale, (x, y), pts) =
   in
   let m = placement (element "use" s) in
   equal (list point)
-    (List.map (fun (px, py) -> (x +. (scale *. px), y +. (scale *. py))) pts)
+    (List.map
+       (fun (px, py) -> doc (x +. (scale *. px), y +. (scale *. py)))
+       pts)
     (List.map (map m) (points (attr "d" s)))
 
 (* [bezier p0 p1 p2 p3 t] is the point at [t] of the cubic of control points
@@ -992,7 +1008,7 @@ let crossing (_, (p0, p1, p2, p3)) =
   let d =
     attr "d" (svg (Picture.stroke (Stroke.v 0.1) red (cubic p0 p1 p2 p3)))
   in
-  let got = boundary d in
+  let got = List.map doc (boundary d) in
   List.iter
     (fun v ->
       at_most ~msg:"piece to curve" float_exact ~than:diagonal
@@ -1044,11 +1060,12 @@ let stretched_pen (lin, pts) =
   in
   let m = matrix e and w = float_of_string (attr "stroke-width" e) in
   equal ~msg:"points" (list point)
-    (List.map (map lin) pts)
+    (List.map (fun p -> doc (map lin p)) pts)
     (List.map (map m) (points (attr "d" e)));
+  (* The document turns the page's y axis over. *)
   equal ~msg:"reach of the pen"
     (list (float 0.001))
-    (List.map (reach lin 1.) directions)
+    (List.map (fun (dx, dy) -> reach lin 1. (dx, -.dy)) directions)
     (List.map (reach m w) directions)
 
 (* [alpha_written a] is the fill opacity written for an alpha of [a]. *)
@@ -1126,8 +1143,11 @@ let accuracy =
           in
           match points (attr "d" s) with
           | [ (x0, y0); (x1, y1) ] ->
-              equal (pair (float 0.001) (float 0.001)) (10., 20.) (x0, y0);
-              equal (float 1e-6) 0.5 ((y1 -. y0) /. (x1 -. x0))
+              equal
+                (pair (float 0.001) (float 0.001))
+                (doc ~h:200. (10., 20.))
+                (x0, y0);
+              equal (float 1e-6) (-0.5) ((y1 -. y0) /. (x1 -. x0))
           | pts -> failf "%d points" (List.length pts));
       prop "dashes keep within the accuracy over a thousand lengths"
         (Gen.pair (Gen.float_range 0.3 3.)
@@ -1164,11 +1184,11 @@ let accuracy =
           ( "on the right",
             ( [| 50.; 1e5; 1e5; 50. |],
               [| 50.; 50.; 60.; 60. |],
-              "M50 50L202 50L202 60L50 60Z" ) );
-          ( "below",
+              "M50 50L202 50L202 40L50 40Z" ) );
+          ( "above",
             ( [| 50.; 50.; 60.; 60. |],
               [| 50.; 1e5; 1e5; 50. |],
-              "M50 50L50 202L60 202L60 50Z" ) );
+              "M50 50L50 -102L60 -102L60 50Z" ) );
           ("of no area", ([| 50.; 1e5 |], [| 50.; 50. |], "M50 50L202 50Z"));
         ]
         (fun (_, (xs, ys, d)) ->
@@ -1186,7 +1206,7 @@ let accuracy =
               (Gen.float_range (-90.) 190.)))
         (fun pts ->
           let s = svg (Picture.stroke (Stroke.v 1.) red (polyline pts)) in
-          equal (list decimals) pts (points (attr "d" s)));
+          equal (list decimals) (List.map doc pts) (points (attr "d" s)));
       cases "a stroked curve crossing the margin keeps its part within" ~id:fst
         [
           ("bending once", ((-300., 50.), (10., -60.), (90., 170.), (400., 40.)));
@@ -1220,7 +1240,7 @@ let accuracy =
             (fun (q0, q1, q2, q3) ->
               if not (q0 = q1 && q2 = q3) then
                 for i = 0 to 64 do
-                  let v = bezier q0 q1 q2 q3 (Float.of_int i /. 64.) in
+                  let v = doc (bezier q0 q1 q2 q3 (Float.of_int i /. 64.)) in
                   at_most float_exact ~than:diagonal
                     (to_curve (bezier p0 p1 p2 p3) v)
                 done)
@@ -1250,7 +1270,9 @@ let accuracy =
           let q =
             cubic p0 p1 p2 p3 |> Path.line_to (P2.v 50. 90.) |> Path.close
           in
-          let boundary = boundary (attr "d" (svg (Picture.fill red q))) in
+          let boundary =
+            List.map doc (boundary (attr "d" (svg (Picture.fill red q))))
+          in
           for i = 0 to 2000 do
             let ((x, _) as c) = bezier p0 p1 p2 p3 (Float.of_int i /. 2000.) in
             if x < 200. then
@@ -1262,7 +1284,7 @@ let accuracy =
           in
           equal
             (list (pair float_exact float_exact))
-            [ (10., 0.); (10., 50.); (200., 0.); (200., 50.) ]
+            [ (10., 50.); (10., 100.); (200., 50.); (200., 100.) ]
             (List.sort compare (points (attr "d" (svg (Picture.fill red q))))));
       test "a curve within the margin is kept when its subpath is clipped"
         (fun () ->
@@ -1273,7 +1295,7 @@ let accuracy =
             |> Path.line_to (P2.v 50. 60.)
             |> Path.close
           in
-          equal string "M50 50C60 40 70 40 80 50L200 50L200 60L50 60Z"
+          equal string "M50 50C60 60 70 60 80 50L200 50L200 40L50 40Z"
             (attr "d" (svg (Picture.fill red q))));
       test "a closed subpath whose curve's points cross the margin is closed"
         (fun () ->
@@ -1282,7 +1304,7 @@ let accuracy =
             cubic (50., 150.) (50., 210.) (150., 210.) (150., 150.)
             |> Path.close
           in
-          equal string "M50 150C50 210 150 210 150 150Z"
+          equal string "M50 -50C50 -110 150 -110 150 -50Z"
             (attr "d" (svg (Picture.stroke (Stroke.v 1.) red q))));
       test "a slanted edge clipped at the margin crosses it where it should"
         (fun () ->
@@ -1290,11 +1312,11 @@ let accuracy =
             Path.polygon [| 50.; 150.; 50. |] [| 50.; 100050.; 100050. |]
           in
           (* The edge from (50, 50) to (150, 100050) crosses y = 200 at x =
-             50.15. *)
+             50.15, written at y = -100. *)
           let d = attr "d" (svg (Picture.fill red q)) in
           equal
             (list (pair float_exact float_exact))
-            [ (50., 50.); (50., 200.); (50.15, 200.) ]
+            [ (50., -100.); (50., 50.); (50.15, -100.) ]
             (List.sort compare (points d)));
       test "a dashed curve keeps its length in the phase of later pieces"
         (fun () ->
@@ -1364,7 +1386,7 @@ let accuracy =
           let s =
             svg (Picture.stroke (Stroke.v ~cap:`Butt ~join:`Miter 1.) red q)
           in
-          equal string "M50 202L50 50L60 50L60 202Z" (attr "d" s));
+          equal string "M50 -102L50 50L60 50L60 -102Z" (attr "d" s));
       test "an open subpath back at its start keeps its pieces apart" (fun () ->
           let q =
             Path.polyline
@@ -1374,7 +1396,7 @@ let accuracy =
           let s =
             svg (Picture.stroke (Stroke.v ~cap:`Butt ~join:`Miter 1.) red q)
           in
-          equal string "M50 50L202 50M202 60L50 60L50 50" (attr "d" s));
+          equal string "M50 50L202 50M202 40L50 40L50 50" (attr "d" s));
       test "an area's curve crossing the margin is cut at it" (fun () ->
           let big = Path.circle (P2.v 50. 1e6) (1e6 -. 50.) in
           List.iter
@@ -1388,7 +1410,8 @@ let accuracy =
       test "the area within the margin is kept when a path is clipped"
         (fun () ->
           (* A triangle mostly beyond the margin: the cut keeps the page's part,
-             here the half of the page below the diagonal. *)
+             here the half of the page above the diagonal. The document's path
+             is mapped back to the page. *)
           let q = Path.polygon [| -1e7; 1e7; -1e7 |] [| -1e7; 1e7; 1e7 |] in
           let raster p =
             Nx.to_array
@@ -1396,7 +1419,10 @@ let accuracy =
           in
           let d = attr "d" (svg (Picture.fill red q)) in
           let a = raster (Picture.fill red q)
-          and b = raster (Picture.fill red (path_of_data d)) in
+          and b =
+            raster
+              (Picture.fill red (Path.transform (doc_map ()) (path_of_data d)))
+          in
           at_most ~msg:"largest difference in levels" int ~than:1
             (Array.fold_left Int.max 0
                (Array.mapi (fun i v -> abs (v - b.(i))) a)));
@@ -1430,10 +1456,10 @@ let accuracy =
             element "image" (svg (Picture.image (Box2.v 0. (-1e6) 10. 2e6) px))
           in
           (* Each row is 2000 points high: the margin meets two, from -2000 to
-             2000. *)
+             2000, written from -1900 to 2100. *)
           equal
             (triple (array int) string string)
-            ([| 2; 1; 3 |], "-2000", "4000")
+            ([| 2; 1; 3 |], "-1900", "4000")
             (Nx.shape (png_of s), attr "y" s, attr "height" s));
       cases "an image beyond the margin on one side is cropped there" ~id:fst
         [
@@ -1505,12 +1531,13 @@ let accuracy =
           let m = matrix e and size = float_of_string (attr "font-size" e) in
           let x = float_of_string (attr "x" e)
           and y = float_of_string (attr "y" e) in
-          (* The origin, and the em square's sides along x and y. *)
+          (* The origin, and the em square's sides along x and along the text's
+             y, which points down the document. *)
           equal (list point)
             [
               (50., 50.);
-              (10. *. lin.xx, 10. *. lin.yx);
-              (10. *. lin.xy, 10. *. lin.yy);
+              (10. *. lin.xx, -10. *. lin.yx);
+              (-10. *. lin.xy, 10. *. lin.yy);
             ]
             [
               map m (x, y);
@@ -1532,8 +1559,11 @@ let accuracy =
           let corners x y w h =
             [ (x, y); (x +. w, y); (x +. w, y +. h); (x, y +. h) ]
           in
+          (* The image's first row lies along the box's top. *)
           equal (list point)
-            (List.map (map lin) (corners 10. 0. 20. 10.))
+            (List.map
+               (fun p -> doc (map lin p))
+               [ (10., 10.); (30., 10.); (30., 0.); (10., 0.) ])
             (List.map (map (matrix e)) (corners x y w h)));
       test "an image scaled along the axes is written on the page" (fun () ->
           let px = Nx.zeros Nx.uint8 [| 1; 1; 3 |] in
@@ -1543,7 +1573,7 @@ let accuracy =
                  (Picture.transform (Affine.scale 2. 3.)
                     (Picture.image (Box2.v 10. 0. 20. 10.) px)))
           in
-          equal (list string) [ "20"; "0"; "40"; "30" ]
+          equal (list string) [ "20"; "70"; "40"; "30" ]
             (List.map
                (fun n -> attr_or "0" n e)
                [ "x"; "y"; "width"; "height" ]);
@@ -1710,14 +1740,21 @@ let tags =
             ("7 9", [])
             (attr "data-rows" s, attrs "data-row" s));
       test "cells give their box and grid" (fun () ->
-          equal string "0.5 1 4 3 4 3" (attr "data-cells" (svg (cells ()))));
+          (* The box's top left corner in the document's coordinates. *)
+          equal string "0.5 96 4 3 4 3" (attr "data-cells" (svg (cells ()))));
       test "cells without transforms above write no data-matrix" (fun () ->
           not_contains ~sub:"data-matrix" (svg (cells ())));
       test "cells under a transform write its matrix" (fun () ->
           let s =
             svg (Picture.transform (Affine.translate 10. 0.1) (cells ()))
           in
-          equal string "1 0 0 1 10 0.1" (attr "data-matrix" s));
+          (* A translation up the page is one up the document, composed with the
+             page's map within the rounding of [100 -. 0.1]. *)
+          equal
+            (list (float 1e-12))
+            [ 1.; 0.; 0.; 1.; 10.; -0.1 ]
+            (List.map float_of_string
+               (String.split_on_char ' ' (attr "data-matrix" s))));
       test "cells in a stamp's picture written once map to the instance"
         (fun () ->
           let s =
@@ -1742,7 +1779,7 @@ let determinism =
           let s =
             svg
               (Picture.fill red
-                 (Path.polygon [| -0.; 10.; -0.0001 |] [| -0.; 0.; 10. |]))
+                 (Path.polygon [| -0.; 10.; -0.0001 |] [| 100.; 100.0001; 90. |]))
           in
           equal string "M0 0L10 0L0 10Z" (attr "d" s));
       test "a clip's id is alike across documents for equal content" (fun () ->
@@ -1952,7 +1989,7 @@ let schemes =
                  <?xml version="1.0" encoding="UTF-8"?>
                  <svg xmlns="http://www.w3.org/2000/svg" width="100pt" height="100pt" viewBox="0 0 100 100">
                  <style>@media screen and (prefers-color-scheme:dark){.hdf-0000ff{fill:#0000ff}}</style>
-                 <path d="M10 20L40 20L40 60L10 60Z" fill="#ff0000" class="hdf-0000ff"/>
+                 <path d="M10 80L40 80L40 40L10 40Z" fill="#ff0000" class="hdf-0000ff"/>
                  </svg>
                |});
       test "a dark scheme of the same colours adds nothing" (fun () ->

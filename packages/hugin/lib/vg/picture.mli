@@ -14,9 +14,8 @@
     {!Hugin_vg.Renderable.v} puts a picture on a page of a physical size,
     and renderers draw renderables.
 
-    Pictures follow the
-    {{!Hugin_gg.section-conventions}geometry conventions}: the plane is
-    y-down, and functions take the picture they build on last, so
+    Pictures follow the {{!Hugin_gg.section-conventions}geometry conventions}:
+    the plane has y up, and functions take the picture they build on last, so
     [Picture.group [ a; b ] |> Picture.opacity 0.5] chains. The unit of the
     plane is the point, 1/72 inch.
 
@@ -232,10 +231,11 @@ val image : Box2.t -> Nx.host Nx.uint8_t -> t
     [[|h; w; c|]]: [h] rows of [w] pixels, from the top row and its left pixel,
     of [c] channels each, with [c] being [1] for grey, [3] for RGB or [4] for
     RGBA with straight alpha, and each value being an encoded component times
-    [255]. The box is divided into [h] rows of [w] equal cells, and every point
-    of the cell of row [i] and column [j] is painted with pixel [(i, j)], with
-    no interpolation between pixels. A cell holds its top and left edges, and
-    the cells of the last row and column their bottom and right edges too.
+    [255]. The box is divided into [h] rows of [w] equal cells, the first row
+    along [maxy b], and every point of the cell of row [i] and column [j] is
+    painted with pixel [(i, j)], with no interpolation between pixels. A cell
+    holds its top and left edges, and the cells of the last row and column their
+    bottom and right edges too.
 
     The tensor is kept as given, on the host, and read when the picture is
     rendered. It is {!empty} if [px] has no pixel or [b] has width or height

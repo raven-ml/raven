@@ -174,7 +174,8 @@ let dist_to_segment (px, py) ((x0, y0), (x1, y1)) =
 
 (* A pixel with ink holds a painted point, within [reach] of the path. Its
    centre lies within [sqrt 2 /. 2.] of that point, and the renderer flattens
-   round pieces within a tenth of a pixel (hugin_vg_raster.mli, Accuracy). *)
+   round pieces within a tenth of a pixel (hugin_vg_raster.mli, Accuracy). Row
+   [0] shows the top of the page. *)
 let reach_bounds_ink (s, (a, b, c)) =
   let path =
     Path.polyline [| fst a; fst b; fst c |] [| snd a; snd b; snd c |]
@@ -189,7 +190,7 @@ let reach_bounds_ink (s, (a, b, c)) =
   for y = 0 to 63 do
     for x = 0 to 63 do
       if px.((((y * 64) + x) * 4) + 3) > 0 then
-        let q = (Float.of_int x +. 0.5, Float.of_int y +. 0.5) in
+        let q = (Float.of_int x +. 0.5, 64. -. (Float.of_int y +. 0.5)) in
         at_most
           ~msg:(Printf.sprintf "pixel (%d, %d) has ink" x y)
           float_exact ~than:bound

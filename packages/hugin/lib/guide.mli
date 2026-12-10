@@ -6,11 +6,12 @@
 (** Guides: axes, facet headers, legends and titles, each laid out along one
     side of a node of the layout, in the frame of that side.
 
-    The frame of a side has the page's orientation and its origin at the side's
-    start: the top-left corner of the node's data hull for [`Left] and [`Top],
-    the top-right for [`Right], and the bottom-left for [`Bottom]. A guide's
-    depth is how far it reaches beyond its side; its reach past an end of the
-    side is a protrusion on the adjacent side. *)
+    The frame of a side has y down, as the layout works from the page's top
+    ({!flip} puts a guide on the page, whose y is up), and its origin at the
+    side's start: the top-left corner of the node's data hull for [`Left] and
+    [`Top], the top-right for [`Right], and the bottom-left for [`Bottom]. A
+    guide's depth is how far it reaches beyond its side; its reach past an end
+    of the side is a protrusion on the adjacent side. *)
 
 module P2 := Hugin_gg.P2
 module Box2 := Hugin_gg.Box2
@@ -48,7 +49,8 @@ type placed = { text : Text.t; set : Text.Layout.t; at : P2.t; data : bool }
     whatever glyphs they lack, from figure text, which must have every glyph. *)
 
 val text_box : placed -> Box2.t
-(** [text_box p] is the box of [p]. *)
+(** [text_box p] is the box of [p] where [p.at] is a point of a plane with y up.
+    Its width and height are the same in any frame. *)
 
 type element =
   | Text of placed  (** A title or header, in ink. *)
@@ -150,6 +152,14 @@ val protrusion : t -> sides
 
 val move : P2.t -> t -> t
 (** [move p g] is [g] with its frame's origin at [p]. *)
+
+val flip_box : float -> Box2.t -> Box2.t
+(** [flip_box h b] is the box [b] of a page of height [h] with y down, on that
+    page with y up. *)
+
+val flip : float -> t -> t
+(** [flip h g] is [g], laid out from the top of a page of height [h] with y
+    down, on that page with y up. *)
 
 val equal : t -> t -> bool
 val pp : Format.formatter -> t -> unit

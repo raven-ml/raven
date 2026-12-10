@@ -126,7 +126,7 @@ let edge_length ((x0, y0), (x1, y1)) = Float.hypot (x1 -. x0) (y1 -. y0)
 let length sps =
   List.fold_left (fun l e -> l +. edge_length e) 0. (all_edges sps)
 
-(* Shoelace sums with y pointing down: an outline clockwise on screen has a
+(* Shoelace sums: a positively oriented outline, counter-clockwise, has a
    positive area. *)
 let cross_ ((x0, y0), (x1, y1)) = (x0 *. y1) -. (x1 *. y0)
 
@@ -161,8 +161,8 @@ let outline s =
   | [ sp ] -> sp
   | sps -> failf "%d subpaths" (List.length sps)
 
-(* The interior angles of a clockwise outline in degrees, the [i]th at its [i]th
-   vertex. *)
+(* The interior angles of a positively oriented outline in degrees, the [i]th at
+   its [i]th vertex. *)
 let angles sp =
   let v = Array.of_list sp.pts in
   let n = Array.length v in
@@ -201,8 +201,8 @@ let parallel_to_an_axis =
   satisfies ~claim:"an edge parallel to an axis" edge
     (fun ((x0, y0), (x1, y1)) -> x0 = x1 || y0 = y1)
 
-(* The vertices sorted from the top of the screen down. *)
-let top_down sp = List.sort (fun (_, y) (_, y') -> Float.compare y y') sp.pts
+(* The vertices sorted from the top down, the greatest y first. *)
+let top_down sp = List.sort (fun (_, y) (_, y') -> Float.compare y' y) sp.pts
 
 let rotate t (x, y) =
   ( (x *. Float.cos t) -. (y *. Float.sin t),
@@ -384,12 +384,12 @@ let triangle_up () =
   match top_down sp with
   | [ (x, y); (x0, y0); (x1, y1) ] ->
       equal ~msg:"base" near y0 y1;
-      less ~msg:"apex" float_exact ~than:y0 y;
+      greater ~msg:"apex" float_exact ~than:y0 y;
       equal ~msg:"apex over the base's middle" near ((x0 +. x1) /. 2.) x
   | pts -> failf "%d vertices" (List.length pts)
 
-(* [turned s t a] checks that [s] is [Symbol.triangle] turned by [t] radians on
-   screen, y pointing down, vertex by vertex, at every size and paint. *)
+(* [turned s t a] checks that [s] is [Symbol.triangle] turned by [t] radians,
+   vertex by vertex, at every size and paint. *)
 let turned s t a =
   List.iter
     (fun paint ->
@@ -432,13 +432,19 @@ let wye_squares () =
     (from 240. (angles sp));
   equal_edges sp
 
-(* The arm below ends in the side of greatest y, which is horizontal. *)
+(* The arm below ends in the side of least y, which is horizontal: its two
+   lowest vertices are an edge apart, where two arms above would put theirs
+   further. *)
 let wye_down () =
   let sp = outline Symbol.wye in
+  let near = float (rounding *. radius sp.pts) in
   match List.rev (top_down sp) with
-  | (_, y) :: (_, y') :: (_, y'') :: _ ->
-      equal ~msg:"lowest side" (float (rounding *. radius sp.pts)) y y';
-      less ~msg:"next vertex" float_exact ~than:y' y''
+  | (x, y) :: (x', y') :: (_, y'') :: _ ->
+      equal ~msg:"lowest side" near y y';
+      equal ~msg:"an edge apart" near
+        (edge_length (List.hd (edges sp)))
+        (Float.abs (x -. x'));
+      greater ~msg:"next vertex" float_exact ~than:y' y''
   | _ -> fail "fewer than three vertices"
 
 let strokes s = subpaths (Symbol.path `Stroke 1. s)
@@ -495,10 +501,10 @@ let symbols =
         (turned Symbol.triangle_down Float.pi);
       prop "triangle_left is triangle turned by a quarter turn to the left"
         ~examples:size_examples gen_size
-        (turned Symbol.triangle_left (-.Float.pi /. 2.));
+        (turned Symbol.triangle_left (Float.pi /. 2.));
       prop "triangle_right is triangle turned by a quarter turn to the right"
         ~examples:size_examples gen_size
-        (turned Symbol.triangle_right (Float.pi /. 2.));
+        (turned Symbol.triangle_right (-.Float.pi /. 2.));
       test "cross is five equal squares" cross_squares;
       test "star is regular, its inner corners on the lines joining its points"
         star_regular;
@@ -538,7 +544,7 @@ let sets =
 
 (* Path *)
 
-let clockwise s =
+let positive s =
   List.iter
     (fun paint ->
       List.iter
@@ -581,7 +587,7 @@ let raises_on a =
 let path_ =
   group "path"
     [
-      cases "closed outlines turn clockwise on screen" ~id:name closed clockwise;
+      cases "closed outlines are positively oriented" ~id:name closed positive;
       cases "open symbols are one segment per stroke" ~id:name open_
         one_segment_strokes;
       cases "size 0. puts every point at the origin" ~id:name all at_origin;

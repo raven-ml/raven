@@ -12,7 +12,8 @@
     {1:mapping Pictures as SVG}
 
     - The document is [w] by [h] points ([pt] units) with a [viewBox] of one
-      user unit per point, for a renderable of [w] by [h].
+      user unit per point, for a renderable of [w] by [h]. The page's point
+      [(x, y)] is written at [(x, h -. y)] in the document's user units.
     - Fills and strokes are [path] elements, with the fill rule, the stroke
       style and the colour as attributes. A colour is written as [#rrggbb] and
       its alpha, if below [1.], as [fill-opacity] or [stroke-opacity]. A subpath
@@ -132,12 +133,13 @@
       written carries [data-row], [a.(i)] in decimal;
     - for [Rows a] on any other picture, if [a] is not empty, [data-rows], the
       elements of [a] in decimal separated by spaces;
-    - for [Cells { box; width; height }], [data-cells], the corner, width and
-      height of [box] and the grid's [width] and [height], separated by spaces,
-      and, if transforms lie above the tag, [data-matrix], the composition of
-      those transforms as [xx yx xy yy x0 y0], which maps the coordinates of
-      [box] to the group's: the page's, or, in a stamp's picture written once,
-      those of the instance, which its [use] element places on the page.
+    - for [Cells { box; width; height }], [data-cells], the top left corner,
+      width and height of [box] in the document's coordinates and the grid's
+      [width] and [height], separated by spaces, and, if transforms lie above
+      the tag, [data-matrix], as [xx yx xy yy x0 y0], the map, to within
+      rounding, from those coordinates to the group's: the document's, or, in a
+      stamp's picture written once, those of the instance, which its [use]
+      element places on the page.
 
     {1:determinism Determinism}
 

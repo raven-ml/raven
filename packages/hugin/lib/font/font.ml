@@ -668,11 +668,10 @@ let kerning f g g' =
    or the midpoint of the first two points when a contour has none; between two
    off-curve points lies an implied on-curve midpoint. *)
 let contours upem (m : Affine.t) ends on xs ys path =
-  (* [0. -. y] keeps the baseline at [0.] rather than [-0.]. *)
   let pt x y =
     let x' = (m.xx *. x) +. (m.xy *. y) +. m.x0 in
     let y' = (m.yx *. x) +. (m.yy *. y) +. m.y0 in
-    P2.v (x' /. upem) ((0. -. y') /. upem)
+    P2.v (x' /. upem) (y' /. upem)
   in
   let path = ref path and start = ref 0 in
   Array.iter
@@ -724,8 +723,7 @@ let contours upem (m : Affine.t) ends on xs ys path =
    are. A contour starts at its first segment, so that a [moveto] that draws
    nothing leaves no subpath. *)
 let cff_outline ?spent cff upem g =
-  (* [0. -. y] keeps the baseline at [0.] rather than [-0.]. *)
-  let pt x y = P2.v (x /. upem) ((0. -. y) /. upem) in
+  let pt x y = P2.v (x /. upem) (y /. upem) in
   let path = ref Path.empty and start = ref None in
   let draw () =
     Option.iter (fun p -> path := Path.move_to p !path) !start;
@@ -989,8 +987,8 @@ let decode s =
         | None -> 0.);
       bounds =
         Box2.of_pts
-          (P2.v (em head 36) (0. -. em head 42))
-          (P2.v (em head 40) (0. -. em head 38));
+          (P2.v (em head 36) (em head 38))
+          (P2.v (em head 40) (em head 42));
       family;
       postscript_name = Option.value (name 6) ~default:"";
       weight =
@@ -1009,7 +1007,7 @@ let decode s =
   let ink_top u =
     match glyph f (Uchar.of_char u) with
     | 0 -> None
-    | g -> Option.map (fun b -> 0. -. Box2.miny b) (ink f g)
+    | g -> Option.map Box2.maxy (ink f g)
   in
   let height pos u default =
     match os2_height pos with

@@ -11,10 +11,12 @@
 
     {1:conventions Conventions}
 
-    - {b The plane.} The x axis points right and the y axis points down, as on a
-      page or a screen. Units are the caller's; Hugin uses points, 1/72 inch.
-      Angles are in radians, and a positive angle turns from the positive x axis
-      towards the positive y axis, clockwise on screen.
+    - {b The plane.} The x axis points right and the y axis points up. Units are
+      the caller's; Hugin uses points, 1/72 inch. Angles are in radians, and a
+      positive angle turns from the positive x axis towards the positive y axis,
+      counter-clockwise.
+    - {b Rows and lines.} What has an order of its own runs from the top, the
+      side of greatest y: an image's rows, a text's lines and a tag's cells.
     - {b Argument order.} Functions that build or transform a value take it
       last, so they chain with [|>]:
       [Path.empty |> Path.move_to p |> Path.line_to q]. {!Path.append} follows

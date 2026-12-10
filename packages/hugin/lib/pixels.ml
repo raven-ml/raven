@@ -33,7 +33,7 @@ let sampled ~density lo hi n =
   in
   (p0, p1, Array.init ((p1 - p0) * samples) at)
 
-let plan ~density box ~rows ~cols =
+let plan ~density ~h box ~rows ~cols =
   let shown l = Float.max 1. (l *. density) in
   let ratio =
     Float.max
@@ -43,9 +43,13 @@ let plan ~density box ~rows ~cols =
   if ratio <= float samples then None
   else
     let x0, x1, cs = sampled ~density (Box2.minx box) (Box2.maxx box) cols in
-    let y0, y1, rs = sampled ~density (Box2.miny box) (Box2.maxy box) rows in
+    (* Device rows and an image's rows are counted from the top of the page,
+       whose height is [h]. *)
+    let y0, y1, rs =
+      sampled ~density (h -. Box2.maxy box) (h -. Box2.miny box) rows
+    in
     let px p = float p /. density in
-    let window = Box2.v (px x0) (px y0) (px (x1 - x0)) (px (y1 - y0)) in
+    let window = Box2.v (px x0) (h -. px y1) (px (x1 - x0)) (px (y1 - y0)) in
     Some { window; rows = rs; cols = cs }
 
 (* [rgba px] is the [[|h; w; c|]] image [px], [c] being 1, 3 or 4, as RGBA. *)
@@ -75,31 +79,32 @@ let gather p px =
 (* Images under a transform or a stamp are not on the page's device pixels, and
    are left as they are. A picture holding no image to gather is returned as it
    is, without a copy. *)
-let rec gathered ~density (p : Picture.t) =
+let rec gathered ~density ~h (p : Picture.t) =
   match p with
   | Image { box; pixels } -> (
       let shape = Nx.shape pixels in
-      match plan ~density box ~rows:shape.(0) ~cols:shape.(1) with
+      match plan ~density ~h box ~rows:shape.(0) ~cols:shape.(1) with
       | None -> p
       | Some plan -> Picture.image plan.window (gather plan pixels))
   | Group ps ->
-      let ps' = gathered_list ~density ps in
+      let ps' = gathered_list ~density ~h ps in
       if ps' == ps then p else Picture.group ps'
   | Clip { rule; path; picture } ->
-      let q = gathered ~density picture in
+      let q = gathered ~density ~h picture in
       if q == picture then p else Picture.clip ~rule path q
   | Opacity { opacity; picture } ->
-      let q = gathered ~density picture in
+      let q = gathered ~density ~h picture in
       if q == picture then p else Picture.opacity opacity q
   | Tag { tag; picture } ->
-      let q = gathered ~density picture in
+      let q = gathered ~density ~h picture in
       if q == picture then p else Picture.tag tag q
   | Empty | Fill _ | Stroke _ | Glyphs _ | Transform _ | Stamp _ -> p
 
 (* [gathered_list ~density ps] is [ps] gathered, [ps] itself if no element
    changes. *)
-and gathered_list ~density = function
+and gathered_list ~density ~h = function
   | [] as ps -> ps
   | q :: rest as ps ->
-      let q' = gathered ~density q and rest' = gathered_list ~density rest in
+      let q' = gathered ~density ~h q
+      and rest' = gathered_list ~density ~h rest in
       if q' == q && rest' == rest then ps else q' :: rest'

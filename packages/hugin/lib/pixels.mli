@@ -19,16 +19,19 @@ type plan = {
     [(rows.(i), cols.(j))], painted over [window], draws at the density what the
     source image painted over the box draws. *)
 
-val plan : density:float -> Box2.t -> rows:int -> cols:int -> plan option
-(** [plan ~density box ~rows ~cols] is the gather of an image of [rows] by
-    [cols] cells over [box], if it has more than 4 cells per device pixel along
-    an axis, and [None] otherwise. *)
+val plan :
+  density:float -> h:float -> Box2.t -> rows:int -> cols:int -> plan option
+(** [plan ~density ~h box ~rows ~cols] is the gather of an image of [rows] by
+    [cols] cells over [box], on a page of height [h] whose device rows count
+    from its top, if it has more than 4 cells per device pixel along an axis,
+    and [None] otherwise. *)
 
 val gather : plan -> Nx.host Nx.uint8_t -> Nx.host Nx.uint8_t
 (** [gather p px] is the gathered image of the [[|h; w; c|]] image [px], on its
     device, as RGBA: the samples outside the source box are transparent. *)
 
-val gathered : density:float -> Picture.t -> Picture.t
-(** [gathered ~density p] is [p] with each image outside a transform or a stamp
-    that has more than 4 cells per device pixel along an axis replaced by its
-    gather ({!plan}). It draws at the density what [p] draws. *)
+val gathered : density:float -> h:float -> Picture.t -> Picture.t
+(** [gathered ~density ~h p] is [p], on a page of height [h], with each image
+    outside a transform or a stamp that has more than 4 cells per device pixel
+    along an axis replaced by its gather ({!plan}). It draws at the density what
+    [p] draws. *)

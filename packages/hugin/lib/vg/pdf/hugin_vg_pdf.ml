@@ -334,8 +334,7 @@ let glyphs doc b (ctx : Vector.ctx) color at run =
     while !i < n do
       if not shown.(!i) then incr i
       else begin
-        (* A line of glyphs on one baseline, placed by one matrix, its text
-           space y-up so that glyphs stand upright in the frame. *)
+        (* A line of glyphs on one baseline, placed by one matrix. *)
         let first = !i in
         let x0 = Run.x run first and y = Run.y run first in
         let o = origin first in
@@ -343,7 +342,7 @@ let glyphs doc b (ctx : Vector.ctx) color at run =
           (fun v ->
             add_num b dc v;
             Buffer.add_char b ' ')
-          [ t.xx; t.yx; -.t.xy; -.t.yy ];
+          [ t.xx; t.yx; t.xy; t.yy ];
         add_num b ctx.d (P2.x o);
         Buffer.add_char b ' ';
         add_num b ctx.d (P2.y o);
@@ -430,7 +429,7 @@ let image doc b (ctx : Vector.ctx) (im : Vector.image) =
   let bw = im.w and bh = im.h in
   (* The unit square, its first row at the top, onto the box: corners within a
      tenth of the accuracy. *)
-  let m = Affine.(ctx.m * translate x (y +. bh) * scale bw (-.bh)) in
+  let m = Affine.(ctx.m * translate x y * scale bw bh) in
   let d = ctx.d + 1 in
   let xx = rounded d m.xx and yx = rounded d m.yx in
   let xy = rounded d m.xy and yy = rounded d m.yy in
@@ -643,9 +642,9 @@ let add_font doc u =
           /FontFile%s %d 0 R >>"
          base flags
          (em (Box2.minx bounds))
-         (em (-.Box2.maxy bounds))
+         (em (Box2.miny bounds))
          (em (Box2.maxx bounds))
-         (em (-.Box2.miny bounds))
+         (em (Box2.maxy bounds))
          (num (Font.italic_angle f *. 180. /. Float.pi))
          (em (Font.ascent f))
          (em (-.Font.descent f))
@@ -741,9 +740,7 @@ let render r =
     Buffer.contents b
   in
   let body = Buffer.create 4096 in
-  (* The page's y-down coordinates. *)
-  Printf.bprintf body "1 0 0 -1 0 %s cm\n" (size h);
-  Vector.walk (target doc) (Vector.page r) body (Renderable.picture r);
+  Vector.walk (target doc) (Vector.page ~y:`Up r) body (Renderable.picture r);
   List.iter (add_font doc) (List.rev doc.fonts);
   let resources = Buffer.create 256 in
   let category name entries =

@@ -203,8 +203,7 @@ let with_guides f =
   |> share [ ("color", `Independent) ]
   |> name "main"
 
-(* Extending Hugin: Fehu's cart. The page is y-down, so the pole's tip lies
-   above its foot at a smaller y. *)
+(* Extending Hugin: Fehu's cart. The pole's tip lies above its foot. *)
 
 let cart ~(x : Nx.host Nx.float32_t) ~(angle : Nx.host Nx.float32_t) =
   let theta = Role.value ~name:"angle" in
@@ -220,7 +219,7 @@ let cart ~(x : Nx.host Nx.float32_t) ~(angle : Nx.host Nx.float32_t) =
         Picture.stroke (Stroke.v 2.) Color.black
           (Path.polyline
              [| xs.(k); xs.(k) +. (30. *. sin a.(k)) |]
-             [| ys.(k); ys.(k) -. (30. *. cos a.(k)) |])
+             [| ys.(k); ys.(k) +. (30. *. cos a.(k)) |])
       in
       Picture.group (List.init (Mark.length rows) pole))
 

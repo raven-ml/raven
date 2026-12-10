@@ -45,7 +45,7 @@ let log_figure =
 val log_figure : Hugin.t =
 ```
 
-![Figure of line marks](03-scales-colour-and-guides.figures/9f728a20375c5e861f8a8c8167d798e2.svg)
+![Figure of line marks](03-scales-colour-and-guides.figures/0414a326cc57b1c0094a573e9c76641e.svg)
 
 The marks of a panel read one x and one y scale, and the scale's domain is
 fitted to the values of every channel that reads it. A `layer` of a line and
@@ -96,7 +96,7 @@ let domain_figure =
 val domain_figure : Hugin.t =
 ```
 
-![Figure of line marks](03-scales-colour-and-guides.figures/19f548f7be2dffe0ff65a0d10cf9b054.svg)
+![Figure of line marks](03-scales-colour-and-guides.figures/14f26dc8702492cc1d9a77ce70984e1d.svg)
 
 Ticks are chosen to be round numbers whose labels do not overlap. `~ticks`
 replaces that choice, and `~notation` the way labels are written:
@@ -115,7 +115,7 @@ let ticks_figure =
 val ticks_figure : Hugin.t =
 ```
 
-![Figure of line marks](03-scales-colour-and-guides.figures/907f03d57a68b3357f766e17ad621d24.svg)
+![Figure of line marks](03-scales-colour-and-guides.figures/fd4bdf81aa1b5d071ff2937eb306f107.svg)
 
 The labels of the x axis read 10⁻⁴, 10⁻³ and 10⁻², and those of the y axis
 are percentages. A tick label names a value; a label that is not the value,
@@ -140,7 +140,7 @@ let time_figure =
 val time_figure : Hugin.t =
 ```
 
-![Figure of line marks](03-scales-colour-and-guides.figures/db39f3f293ab7da41f59e8e9731ba8ba.svg)
+![Figure of line marks](03-scales-colour-and-guides.figures/f8160004765b0a5f2c0ebad322e45219.svg)
 
 Marks imply properties too: a bar implies `~zero:true` on its length's scale
 and padding on its band scale. A property set on a channel overrides what a
@@ -173,7 +173,7 @@ let shared_scale =
 val shared_scale : Hugin.t =
 ```
 
-![Figure of line and dot marks](03-scales-colour-and-guides.figures/5d9c91a7dcd44d8992407d2610cfb790.svg)
+![Figure of line and dot marks](03-scales-colour-and-guides.figures/08fd3dc0556202658156aa9f4cf85965.svg)
 
 The second panel reads `"lr"` on its x axis as well, so its axis and the
 colour bar show the same domain.
@@ -218,7 +218,7 @@ let diverging =
 val diverging : Hugin.t =
 ```
 
-![Figure of rect marks](03-scales-colour-and-guides.figures/a53c0fcdb9b9227841ca3c76092b7e72.svg)
+![Figure of rect marks](03-scales-colour-and-guides.figures/f52ea218b10357c8bd2a61006a095c7a.svg)
 
 Without a scheme, a continuous scale takes the theme's scheme, viridis by
 default, and a band scale the theme's palette. The default theme's palette
@@ -244,7 +244,7 @@ let contrast_figure =
 val contrast_figure : Hugin.t =
 ```
 
-![Figure of rect and text marks](03-scales-colour-and-guides.figures/f0227263f3c7d722a75c993799ed3b32.svg)
+![Figure of rect and text marks](03-scales-colour-and-guides.figures/472012df6e3678f7170d4501da43ba11.svg)
 
 ## Axes and legends
 
@@ -273,7 +273,7 @@ let guides =
 val guides : Hugin.t =
 ```
 
-![Figure of dot marks](03-scales-colour-and-guides.figures/f826577334c2285e6e9f560a930f478a.svg)
+![Figure of dot marks](03-scales-colour-and-guides.figures/f1ab10452defead859274c2c91626c28.svg)
 
 `~grid:true` draws lines across the panel at the axis's ticks, `~show:false`
 hides a guide, `~side` moves it, and `~title` titles it in place of its
@@ -301,6 +301,6 @@ let inside_legend =
 val inside_legend : Hugin.t =
 ```
 
-![Figure of line marks](03-scales-colour-and-guides.figures/8074ba59d7aabed31b6cea31350c87bf.svg)
+![Figure of line marks](03-scales-colour-and-guides.figures/85bb6a5f14b0f2effc1578335acb0942.svg)
 
-<!-- quill 3dc0895021792b045a80817e622ba786 -->
+<!-- quill 5beeeaeec1ab704d7cccfc8b2ee00370 -->

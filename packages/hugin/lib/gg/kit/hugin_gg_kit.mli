@@ -13,19 +13,18 @@
 
     {1:conventions Conventions}
 
-    - {b The plane} is that of
-      {{!Hugin_gg.section-conventions}[hugin.gg]}: the x axis points
-      right and the y axis down. Coordinates are in the caller's units.
+    - {b The plane} is that of {{!Hugin_gg.section-conventions}[hugin.gg]}: the
+      x axis points right and the y axis up. Coordinates are in the caller's
+      units.
     - {b Orientation.} A closed curve is {e positively oriented} if it turns
       like positive angles, from the positive x axis towards the positive y
-      axis: clockwise on screen, counterclockwise in a frame whose y axis points
-      up. Walking along a positively oriented curve that does not cross itself,
-      the region it encloses is on the right on screen. The {e winding number}
-      of a closed curve around a point off it is the number of times the curve
-      turns around the point, counted positively in that direction. The
-      {e signed area} of closed curves is the integral of their winding number
-      over the plane: for one curve that does not cross itself, the area it
-      encloses, positive or negative with its orientation.
+      axis: counter-clockwise. Walking along a positively oriented curve that
+      does not cross itself, the region it encloses is on the left. The
+      {e winding number} of a closed curve around a point off it is the number
+      of times the curve turns around the point, counted positively in that
+      direction. The {e signed area} of closed curves is the integral of their
+      winding number over the plane: for one curve that does not cross itself,
+      the area it encloses, positive or negative with its orientation.
     - {b Surfaces.} The surface of a polygon is the set of points around which
       its rings wind a non-zero number of times: the nonzero fill rule of the
       renderers. Outer boundaries are positively oriented and holes negatively,

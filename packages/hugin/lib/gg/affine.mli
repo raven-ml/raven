@@ -6,11 +6,10 @@
 (** Affine maps of the plane.
 
     An affine map is six numbers and nothing constrains them, so the type is a
-    plain record whose fields renderers write out as they are (SVG's
-    [matrix(xx yx xy yy x0 y0)], PDF's [cm]). Compose maps with {!( * )}, which
-    applies its right operand first: [translate x y * rotate a] rotates about
-    the origin, then moves the result to [(x, y)]. Points, boxes and paths are
-    mapped by [P2.transform], [Box2.transform] and [Path.transform]. *)
+    plain record. Compose maps with {!( * )}, which applies its right operand
+    first: [translate x y * rotate a] rotates about the origin, then moves the
+    result to [(x, y)]. Points, boxes and paths are mapped by [P2.transform],
+    [Box2.transform] and [Path.transform]. *)
 
 (** {1:types Types} *)
 

@@ -555,8 +555,8 @@ let titles_part ts =
   let top id =
     List.fold_left
       (fun m t ->
-        if t.id = id && not (is_label t) then Float.min m (P2.y t.at) else m)
-      infinity ts
+        if t.id = id && not (is_label t) then Float.max m (P2.y t.at) else m)
+      neg_infinity ts
   in
   List.exists
     (fun t ->
@@ -1010,15 +1010,15 @@ let guides_group =
           let hull = List.fold_left Box2.union (List.hd (boxes l)) (boxes l) in
           let b = set_box (text l "time") in
           equal close (P2.x (Box2.mid hull)) (P2.x (Box2.mid b));
-          greater float_exact ~than:(Box2.maxy hull) (Box2.miny b));
+          less float_exact ~than:(Box2.miny hull) (Box2.maxy b));
       test "a y title stands half an em above its tick labels" (fun () ->
           let l = lay (Size.panels 80. 60.) (loss_y ()) in
           let top =
             List.fold_left
-              (fun m t -> Float.min m (Box2.miny (set_box t)))
-              infinity (labels l "axis.y")
+              (fun m t -> Float.max m (Box2.maxy (set_box t)))
+              neg_infinity (labels l "axis.y")
           in
-          equal close title_gap (top -. Box2.maxy (set_box (text l "loss"))));
+          equal close title_gap (Box2.miny (set_box (text l "loss")) -. top));
       cases "a y title is left-aligned with its tick labels on the" ~id:fst
         [ ("left", `Left); ("right", `Right) ]
         (fun (_, side) ->
@@ -1047,10 +1047,10 @@ let guides_group =
         [ ("left", `Left); ("right", `Right) ]
         (fun (_, side) ->
           let l = lay (Size.panels 80. 60.) (beside_legend ~side ()) in
-          greater float_exact
+          less float_exact
             ~msg:"the y title's top, below the legend title's bottom"
-            ~than:(Box2.maxy (set_box (text l "optimiser")))
-            (Box2.miny (set_box (text l "loss"))));
+            ~than:(Box2.miny (set_box (text l "optimiser")))
+            (Box2.maxy (set_box (text l "loss"))));
       test "no text is turned: headers beside a row read upright" (fun () ->
           let f =
             dot ~x:(num ramp) ~y:(num ramp)
@@ -1068,7 +1068,7 @@ let guides_group =
           let l = lay (Size.panels 40. 30.) f in
           let column = panel_box l "panel.b" and b = set_box (text l "b") in
           equal close (P2.x (Box2.mid column)) (P2.x (Box2.mid b));
-          less float_exact ~than:(Box2.miny column) (Box2.maxy b));
+          greater float_exact ~than:(Box2.maxy column) (Box2.miny b));
       test "the title of headers above them stands half an em above them"
         (fun () ->
           let fx = strings ~title:"model" [| "a"; "b"; "a"; "b" |] in
@@ -1076,8 +1076,8 @@ let guides_group =
             lay (Size.panels 50. 40.) (dot ~x:(num ramp) ~y:(num ramp) ~fx ())
           in
           equal close title_gap
-            (Box2.miny (set_box (text l "a"))
-            -. Box2.maxy (set_box (text l "model"))));
+            (Box2.miny (set_box (text l "model"))
+            -. Box2.maxy (set_box (text l "a"))));
       cases
         "a header on the left or right reads its scale's title before its \
          category:"
@@ -1254,7 +1254,8 @@ let facets_group =
             | [ "panel"; r; "c" ] -> Some r
             | _ -> None
           in
-          equal (list string) [ "q"; "p" ] (order l in_column_c Box2.miny));
+          equal (list string) [ "q"; "p" ]
+            (order l in_column_c (fun b -> -.Box2.maxy b)));
       test "headers name each column and each row once" (fun () ->
           equal
             (slist string String.compare)
@@ -1271,7 +1272,7 @@ let facets_group =
           let corner c = (Box2.minx (at c), Box2.miny (at c)) in
           let x0 = Box2.minx (at "a") and x1 = Box2.minx (at "b") in
           let y0 = Box2.miny (at "a") and y1 = Box2.miny (at "d") in
-          greater float_exact ~than:y0 y1;
+          less float_exact ~than:y0 y1;
           equal
             (list (pair close close))
             [ (x0, y0); (x1, y0); (Box2.minx (at "c"), y0); (x0, y1); (x1, y1) ]
@@ -1405,10 +1406,10 @@ let coord_group =
           let (p : Layout.panel) = projected () in
           let at x y = Coord.point p.projection x y in
           equal (pair close close)
-            (Box2.minx p.box, Box2.maxy p.box)
+            (Box2.minx p.box, Box2.miny p.box)
             (P2.x (at 0. 0.), P2.y (at 0. 0.));
           equal (pair close close)
-            (Box2.maxx p.box, Box2.miny p.box)
+            (Box2.maxx p.box, Box2.maxy p.box)
             (P2.x (at 1. 1.), P2.y (at 1. 1.)));
       test "a panel of no height has no inverse" (fun () ->
           let f = title "t" bare in
@@ -1475,8 +1476,8 @@ let spines c =
         if c.aspect then
           equal near ~msg:"middle" (P2.y (Box2.mid row)) (P2.y (Box2.mid b))
         else begin
-          equal edge ~msg:"top" (Box2.miny row) (Box2.miny b);
-          equal edge ~msg:"bottom" (Box2.maxy row) (Box2.maxy b)
+          equal edge ~msg:"bottom" (Box2.miny row) (Box2.miny b);
+          equal edge ~msg:"top" (Box2.maxy row) (Box2.maxy b)
         end
       done;
       if c.aspect then
@@ -1501,8 +1502,8 @@ let grid_group =
           in
           match boxes l with
           | [ a; b; c ] ->
-              equal close (Box2.miny c) (Box2.miny a);
-              equal close (Box2.maxy c) (Box2.maxy b)
+              equal close (Box2.maxy c) (Box2.maxy a);
+              equal close (Box2.miny c) (Box2.miny b)
           | bs -> failf "%d panels" (List.length bs));
       test "an empty grid lays out no panel" (fun () ->
           equal int 0
@@ -1532,8 +1533,8 @@ let span_group =
           in
           match boxes l with
           | [ a; b; c ] ->
-              equal close (Box2.miny b) (Box2.miny a);
-              equal close (Box2.maxy c) (Box2.maxy a)
+              equal close (Box2.maxy b) (Box2.maxy a);
+              equal close (Box2.miny c) (Box2.miny a)
           | bs -> failf "%d panels" (List.length bs));
     ]
 
@@ -1557,8 +1558,8 @@ let title_group =
       test "a figure title stands half an em above what it titles" (fun () ->
           let l = lay (Size.panels 50. 40.) (title "T" bare) in
           equal close title_gap
-            (Box2.miny (List.hd (boxes l))
-            -. Box2.maxy (set_box ~bold:true (text l "T"))));
+            (Box2.miny (set_box ~bold:true (text l "T"))
+            -. Box2.maxy (List.hd (boxes l))));
       test "a figure title is set bold at 1.2 em" (fun () ->
           let l = lay (Size.panels 50. 40.) (title "Tg" (plain ramp)) in
           let set = setting ~bold:true ~size:(1.2 *. em) "Tg" in
@@ -1569,9 +1570,9 @@ let title_group =
             lay (Size.panels 50. 40.)
               (title "outer" (title "inner" (plain ramp)))
           in
-          at_most float_exact
-            ~than:(Box2.miny (set_box ~bold:true (text l "inner")))
-            (Box2.maxy (set_box ~bold:true (text l "outer"))));
+          at_least float_exact
+            ~than:(Box2.maxy (set_box ~bold:true (text l "inner")))
+            (Box2.miny (set_box ~bold:true (text l "outer"))));
     ]
 
 (* Guides as figures *)
@@ -1622,6 +1623,10 @@ let down p =
   | `Top_left | `Top | `Top_right -> `Start
   | `Left | `Center | `Right -> `Middle
   | `Bottom_left | `Bottom | `Bottom_right -> `End
+
+(* [up p] is where the place [p] lies along y, from the bottom. *)
+let up p =
+  match down p with `Start -> `End | `Middle -> `Middle | `End -> `Start
 
 (* [nearest n e] is the row or column of [n] nearest the end [e], the earlier of
    two as near. *)
@@ -1680,7 +1685,7 @@ let inside_pad (_, p) =
           ((lo legend +. hi legend) /. 2.)
   in
   along "x" (across p) (Box2.minx, Box2.maxx);
-  along "y" (down p) (Box2.miny, Box2.maxy)
+  along "y" (up p) (Box2.miny, Box2.maxy)
 
 let inside_places =
   List.map (fun place -> (2, 2, place)) places @ [ (1, 3, ("top", `Top)) ]
@@ -1767,7 +1772,7 @@ let legend_group =
       test "legend rows are 0.4 em apart" (fun () ->
           let bs = fill_swatches 4 in
           let rec gaps = function
-            | a :: (b :: _ as rest) -> (Box2.miny b -. Box2.maxy a) :: gaps rest
+            | a :: (b :: _ as rest) -> (Box2.miny a -. Box2.maxy b) :: gaps rest
             | _ -> []
           in
           equal (list close) (List.init 3 (fun _ -> 0.4 *. em)) (gaps bs));
@@ -2425,9 +2430,9 @@ let layout_group =
               ()
           in
           let l = lay (Size.panels 60. 40.) f in
-          at_most float_exact
-            ~than:(Box2.miny (set_box (text l "head")))
-            (Box2.maxy
+          at_least float_exact
+            ~than:(Box2.maxy (set_box (text l "head")))
+            (Box2.miny
                (set_box (text l "a y title long enough to reach the middle"))));
       prop "thinning keeps labels apart and drops only those that meet one"
         ~examples:[ [| 0.; 0.1; 0.2; 0.3; 5.; 10.; 10. |] ]

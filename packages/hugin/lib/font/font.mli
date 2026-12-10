@@ -20,9 +20,9 @@
 
     Metrics and outlines are in {e em}, the font's design size: text set at size
     [s] scales them by [s]. Vertical metrics are distances from the baseline,
-    positive away from it. Outlines and boxes are in the y-down plane of the
+    positive away from it. Outlines and boxes are in the plane of the
     {{!Hugin_gg.section-conventions}geometry conventions} with the glyph's
-    origin at [(0, 0)] on the baseline, so ink above the baseline has negative
+    origin at [(0, 0)] on the baseline, so ink above the baseline has positive
     y. *)
 
 open Hugin_gg
@@ -225,9 +225,8 @@ val x_height : t -> float
 
 val italic_angle : t -> float
 (** [italic_angle f] is the angle of [f]'s upright strokes from the vertical, in
-    radians, negative when they lean right (the sign of OpenType and PDF,
-    opposite to the plane's convention for angles), from the [post] table. It is
-    [0.] for an upright face or without a [post] table. *)
+    radians, negative when they lean right, from the [post] table. It is [0.]
+    for an upright face or without a [post] table. *)
 
 val bounds : t -> Box2.t
 (** [bounds f] is the box enclosing every glyph of [f] as recorded in its [head]

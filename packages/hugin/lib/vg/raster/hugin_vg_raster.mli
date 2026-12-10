@@ -116,10 +116,12 @@ val render : density:float -> Hugin_vg.Renderable.t -> Nx.host Nx.uint8_t
 (** [render ~density r] is [r] drawn as a [[|h; w; 4|]] tensor of RGBA pixels
     with straight alpha, on the host, where [w] and [h] are the width and height
     of the page of [r] multiplied by [density] and rounded to the nearest
-    integer. Pixel [(i, j)] shows the square of the page with top left corner
-    [(float j /. density, float i /. density)] and side [1. /. density]. Each
-    component is the level nearest its composited value. Pixels the picture
-    paints nothing on, and those whose alpha rounds to [0], are [(0, 0, 0, 0)].
+    integer. Pixel [(i, j)] shows the square of side [1. /. density] whose top
+    left corner is the page's point
+    [(float j /. density, Renderable.h r -. float i /. density)]: row [0] is the
+    top of the page. Each component is the level nearest its composited value.
+    Pixels the picture paints nothing on, and those whose alpha rounds to [0],
+    are [(0, 0, 0, 0)].
 
     Raises [Invalid_argument] if [density] is not finite and positive, or if [w]
     or [h] is less than [1] or greater than [2{^31} - 1], and what reading the

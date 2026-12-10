@@ -9,8 +9,8 @@
     a {!target}.
 
     A {e frame} is the coordinate system a renderer writes numbers in: the page
-    (y-down, in points), or the definition of a stamp, which its instances
-    place. *)
+    as the format has it (in points, its y axis up or down, see {!page}), or the
+    definition of a stamp, which its instances place. *)
 
 open Hugin_gg
 open Hugin_font
@@ -126,6 +126,10 @@ type paint = Own | Inherit | Fixed of Color.t
 
 type ctx = {
   m : Affine.t;  (** From the picture's coordinates to the frame's. *)
+  down : Affine.t;
+      (** From the frame with y up to the frame as written: the identity, or the
+          map that turns the y axis over for a format whose y points down. It is
+          its own inverse. *)
   cut : Box2.t;  (** The frame's cut. *)
   mag : float;  (** How much the page magnifies the frame's numbers. *)
   d : int;  (** Decimals of the frame's numbers. *)
@@ -139,9 +143,11 @@ type ctx = {
 (** The type for where the walk is: its frame and what enclosing instances set.
 *)
 
-val page : Renderable.t -> ctx
-(** [page r] is the context of the page of [r], cut at a margin of the page's
-    larger side around it. *)
+val page : y:[ `Up | `Down ] -> Renderable.t -> ctx
+(** [page ~y r] is the context of the page of [r] in a format whose y axis
+    points [y], cut at a margin of the page's larger side around it. Where it
+    points [`Down], the page's point [(x, y)] is written at [(x, h -. y)], [h]
+    the page's height. *)
 
 val run_decimals : ctx -> float -> Run.t -> int
 (** [run_decimals ctx s run] is the decimals of the coefficients of the matrix

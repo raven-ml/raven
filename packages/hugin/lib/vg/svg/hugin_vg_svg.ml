@@ -457,6 +457,10 @@ let unshaped =
   "font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' \
    0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0"
 
+(* A <text> and an <image> stand upright where y points down: their own frame is
+   the plane's with the y axis turned over. *)
+let down = Affine.scale 1. (-1.)
+
 let glyphs doc b (ctx : Vector.ctx) color at run =
   let dark = fills (next doc) in
   let m = Affine.(ctx.m * translate (P2.x at) (P2.y at)) in
@@ -468,9 +472,8 @@ let glyphs doc b (ctx : Vector.ctx) color at run =
         let s = Affine.stretch lin in
         (* Glyph positions in the frame the text is written in, the frame's own
            if it only scales evenly, else one turned with the run. *)
-        let frame =
-          if Vector.is_even lin then None else Some (Vector.unit lin)
-        in
+        let up = Affine.(lin * down) in
+        let frame = if Vector.is_even up then None else Some (Vector.unit up) in
         let px i =
           match frame with
           | None -> P2.x (P2.transform m (P2.v (Run.x run i) (Run.y run i)))
@@ -479,7 +482,7 @@ let glyphs doc b (ctx : Vector.ctx) color at run =
         let py i =
           match frame with
           | None -> P2.y (P2.transform m (P2.v (Run.x run i) (Run.y run i)))
-          | Some _ -> s *. Run.y run i
+          | Some _ -> s *. -.Run.y run i
         in
         (* Positions under a matrix add their errors to its origin's. *)
         let d = if frame = None then ctx.d else Vector.finer 1 ctx.d in
@@ -557,11 +560,13 @@ and write_image b (ctx : Vector.ctx) (im : Vector.image) ~classes =
     else Nx.slice [ R (r0, r1); R (c0, c1); A ] im.pixels
   in
   let x = im.x and y = im.y and bw = im.w and bh = im.h in
-  let lin = Affine.linear ctx.m in
+  (* An <image> has its first row at its origin and the next ones at greater y:
+     the box's top left corner, with the y axis turned over. *)
+  let lin = Affine.(linear ctx.m * down) in
   Buffer.add_string b "<image";
   if Vector.is_axial lin then begin
-    let p = P2.transform ctx.m (P2.v x y)
-    and q = P2.transform ctx.m (P2.v (x +. bw) (y +. bh)) in
+    let p = P2.transform ctx.m (P2.v x (y +. bh))
+    and q = P2.transform ctx.m (P2.v (x +. bw) y) in
     (* The corners rounded, so that each edge is within the accuracy. *)
     let round = Vector.rounded ctx.d in
     add_attr_num b "x" ctx.d (P2.x p);
@@ -571,7 +576,7 @@ and write_image b (ctx : Vector.ctx) (im : Vector.image) ~classes =
   end
   else begin
     let s = Affine.stretch lin in
-    let o = P2.transform ctx.m (P2.v x y) in
+    let o = P2.transform ctx.m (P2.v x (y +. bh)) in
     add_matrix b ~dc:Vector.frame_decimals (Vector.unit lin) (P2.x o) (P2.y o)
       ctx.d;
     (* Lengths under a matrix add their errors to its origin's. *)
@@ -672,18 +677,16 @@ let tag b (ctx : Vector.ctx) ({ id; rows } : Picture.tag) k =
   (match rows with
   | Rows a -> add_rows b a
   | Cells { box; width; height } ->
+      (* The cells in the document's coordinates, counted from the box's top
+         left corner there, and the map the transforms above give them. *)
+      let top = P2.transform ctx.down (P2.v (Box2.minx box) (Box2.maxy box)) in
+      let m = Affine.(ctx.m * ctx.down) in
       add_exacts b "data-cells"
         [
-          Box2.minx box;
-          Box2.miny box;
-          Box2.w box;
-          Box2.h box;
-          float width;
-          float height;
+          P2.x top; P2.y top; Box2.w box; Box2.h box; float width; float height;
         ];
-      if not (Affine.equal ctx.m Affine.id) then
-        add_exacts b "data-matrix"
-          [ ctx.m.xx; ctx.m.yx; ctx.m.xy; ctx.m.yy; ctx.m.x0; ctx.m.y0 ]);
+      if not (Affine.equal m Affine.id) then
+        add_exacts b "data-matrix" [ m.xx; m.yx; m.xy; m.yy; m.x0; m.y0 ]);
   Buffer.add_string b ">\n";
   k b;
   Buffer.add_string b "</g>\n"
@@ -787,7 +790,8 @@ let render ?dark r =
             "Hugin_vg_svg.render: dark differs from the renderable in more \
              than colours";
         let q = Queue.create () in
-        Vector.walk (recorder q) (Vector.page d) () (Renderable.picture d);
+        Vector.walk (recorder q) (Vector.page ~y:`Down d) ()
+          (Renderable.picture d);
         q)
       dark
   in
@@ -803,7 +807,7 @@ let render ?dark r =
     }
   in
   let body = Buffer.create 4096 in
-  Vector.walk (target doc) (Vector.page r) body (Renderable.picture r);
+  Vector.walk (target doc) (Vector.page ~y:`Down r) body (Renderable.picture r);
   (* The two walks met the same leaves. *)
   assert (Option.fold ~none:true ~some:Queue.is_empty dark);
   let out = Buffer.create (Buffer.length body + Buffer.length doc.defs + 256) in

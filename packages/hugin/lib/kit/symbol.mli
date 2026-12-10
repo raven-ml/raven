@@ -20,8 +20,7 @@
     Every symbol is symmetric under a rotation about the origin, so the
     centroids of the region it encloses and of its outline both lie at the
     origin: a triangle sits on its data point rather than above it. The plane is
-    the one of {{!Hugin_gg.section-conventions}[hugin.gg]}, y pointing
-    down, so a symbol that points up points towards negative y.
+    the one of {{!Hugin_gg.section-conventions}[hugin.gg]}.
 
     Some symbols are designed to be filled ({!filled}), the others to be stroked
     ({!stroked}).
@@ -104,11 +103,11 @@ type paint = [ `Fill | `Stroke ]
 val path : paint -> float -> t -> Path.t
 (** [path paint a s] is the outline of [s] at size [a] painted with [paint], its
     centre at the origin. It is [path paint 1. s] scaled by [√a], up to
-    rounding. Closed outlines are closed subpaths that turn clockwise on screen,
-    as {!Hugin_gg.Path.rect} and {!Hugin_gg.Path.circle} do, and the circle is
-    the one {!Hugin_gg.Path.circle} draws, whose area and length are those of a
-    true circle up to the error of its arcs. {!plus}, {!times} and {!asterisk}
-    are open subpaths of one segment per stroke, so filled they paint nothing.
+    rounding. Closed outlines are positively oriented, as {!Hugin_gg.Path.rect}
+    and {!Hugin_gg.Path.circle} are, and the circle is the one
+    {!Hugin_gg.Path.circle} draws, whose area and length are those of a true
+    circle up to the error of its arcs. {!plus}, {!times} and {!asterisk} are
+    open subpaths of one segment per stroke, so filled they paint nothing.
     [path paint 0. s] has every point at the origin.
 
     Raises [Invalid_argument] if [a] is negative or not finite. *)

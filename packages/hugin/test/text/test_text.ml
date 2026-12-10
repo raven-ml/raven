@@ -262,7 +262,7 @@ let formatting =
           expect (show t)
           @@ __POS_OF__
                {|
-            (text ("x" size 2) ("2" size 1.4 shift -0.8) ("i" bold size 0.98 shift -0.16)
+            (text ("x" size 2) ("2" size 1.4 shift 0.8) ("i" bold size 0.98 shift 0.16)
              (" ok" italic size 2 #ff0000))
             |});
       test "formats a plain text as its string" (fun () ->

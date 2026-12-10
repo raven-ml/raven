@@ -184,6 +184,15 @@ let triangle_area ((xs, ys), closed, rule) =
 let fills =
   group "fills"
     [
+      cases "row 0 shows the top of the page" ~id:Float.to_string [ 1.; 2. ]
+        (fun density ->
+          (* A square at the upper left corner of a page 10 by 20 points. *)
+          let img =
+            render ~density 10. 20. (Picture.fill red (rect 0. 10. 10. 10.))
+          and side = int_of_float (10. *. density) in
+          equal (list color)
+            [ (255, 0, 0, 255); (255, 0, 0, 255); (0, 0, 0, 0) ]
+            [ rgba img 0 0; rgba img (side - 1) 0; rgba img side 0 ]);
       prop "a filled rectangle covers its area" gen_rect rect_area;
       prop "a filled triangle covers its area"
         (Gen.triple
@@ -986,6 +995,17 @@ let image ?(box = Box2.v 0. 0. 1. 1.) shape values =
 let images =
   group "images"
     [
+      test "an image's first row lies along the top of its box" (fun () ->
+          (* A red row over a blue one, on the upper half of a page 8 points
+             high. *)
+          let img =
+            render 4. 8.
+              (image ~box:(Box2.v 0. 4. 4. 4.) [| 2; 1; 3 |]
+                 [| 255; 0; 0; 0; 0; 255 |])
+          in
+          equal (list color)
+            [ (255, 0, 0, 255); (0, 0, 255, 255); (0, 0, 0, 0) ]
+            [ rgba img 0 0; rgba img 3 0; rgba img 4 0 ]);
       test "an image of no width paints nothing" (fun () ->
           let flat =
             image ~box:(Box2.v 10.5 0. 0. 20.) [| 1; 1; 3 |] [| 255; 0; 0 |]
@@ -1051,17 +1071,17 @@ let images =
           (* The box ends at the centre of pixel (1, 1). *)
           let img =
             render 3. 3.
-              (image ~box:(Box2.v 0. 0. 1.5 1.5) [| 1; 1; 1 |] [| 255 |])
+              (image ~box:(Box2.v 0. 1.5 1.5 1.5) [| 1; 1; 1 |] [| 255 |])
           in
           equal (pair color color)
             ((255, 255, 255, 255), (0, 0, 0, 0))
             (rgba img 1 1, rgba img 2 2));
       test "an image paints only the pixels whose centres it covers" (fun () ->
-          (* Centres at 0.5 and 1.5 lie within 0.25 to 2.25, those at 2.5 do
-             not. *)
+          (* Centres 0.5 and 1.5 from the top left corner lie within 0.25 to
+             2.25 of it, those 2.5 from it do not. *)
           let img =
             render 10. 10.
-              (image ~box:(Box2.v 0.25 0.25 2. 2.) [| 1; 1; 3 |]
+              (image ~box:(Box2.v 0.25 7.75 2. 2.) [| 1; 1; 3 |]
                  [| 255; 255; 255 |])
           in
           equal (list int) [ 255; 255; 0; 0; 0 ]
@@ -1114,13 +1134,14 @@ let images =
              [x], to within the rounding of their position. Each sample takes
              the later column, so the pixel averages columns 1, 2 and 3, 80; the
              earlier ones would give 40. Moved by 8 pixels the lines round
-             apart, and land alike. *)
+             apart, and land alike. The image lies along the page's bottom
+             row. *)
           let moved =
             render 36. 36. (Picture.transform (Affine.translate 8. 8.) p)
           in
           equal (pair color color)
             ((80, 80, 80, 255), (80, 80, 80, 255))
-            (rgba (render 20. 20. p) 0 x, rgba moved 8 (x + 8)));
+            (rgba (render 20. 20. p) 19 x, rgba moved 27 (x + 8)));
       cases "a centre just off a line between pixels falls on its own side"
         ~id:fst
         [
@@ -1157,9 +1178,9 @@ let images =
                  r)));
       test "a turned image wider than the floats paints its band" (fun () ->
           (* The band of y in [0, 1], 10 pixels wide, through (50, 50) at 45
-             degrees. Pixel (58, 55) has its centre at (0.99, 0.21) in the
-             image, under the middle of its 3 columns, in row 0; the corners of
-             the page are off the band. *)
+             degrees. Pixel (37, 51) has its centre at (0.99, 0.78) in the
+             image, under the middle of its 3 columns, in row 0, the upper; the
+             upper left and lower right corners of the page are off the band. *)
           let box = Box2.of_pts (P2.v (-1e308) 0.) (P2.v 1e308 1.) in
           let img =
             render 100. 100.
@@ -1168,8 +1189,8 @@ let images =
                    translate 50. 50. * rotate (Float.pi /. 4.) * scale 10. 10.)
                  (Picture.image box Vg_corpus.tensor))
           in
-          equal color (40, 60, 80, 100) (rgba img 58 55);
-          equal (pair int int) (0, 0) (alpha img 0 99, alpha img 99 0));
+          equal color (40, 60, 80, 100) (rgba img 37 51);
+          equal (pair int int) (0, 0) (alpha img 0 0, alpha img 99 99));
       test "a view of a tensor is read as its elements" (fun () ->
           let px =
             Nx.init Nx.uint8 [| 3; 2; 3 |] (fun i ->
@@ -2027,8 +2048,8 @@ let ink_outside p =
         let e = 0.125 +. 1e-9 in
         Float.of_int j <= Box2.maxx b +. e
         && Box2.minx b -. e <= Float.of_int (j + 1)
-        && Float.of_int i <= Box2.maxy b +. e
-        && Box2.miny b -. e <= Float.of_int (i + 1)
+        && Float.of_int (n - i - 1) <= Box2.maxy b +. e
+        && Box2.miny b -. e <= Float.of_int (n - i)
   in
   let outside = ref [] in
   for i = n - 1 downto 0 do
@@ -2096,9 +2117,10 @@ let render_group =
         ]
         (fun (_, (w, h, density), shape) ->
           equal (array int) shape (Nx.shape (render ~density w h Picture.empty)));
-      test "pixel (i, j) shows the square at (j / d, i / d)" (fun () ->
+      test "pixel (i, j) shows the square whose top left is (j / d, h - i / d)"
+        (fun () ->
           let img =
-            render ~density:2. 3. 2. (Picture.fill red (rect 1.5 0.5 0.5 0.5))
+            render ~density:2. 3. 2. (Picture.fill red (rect 1.5 1. 0.5 0.5))
           in
           equal color (255, 0, 0, 255) (rgba img 1 3);
           equal float_exact 1. (coverage img));
@@ -2244,15 +2266,15 @@ let render_group =
             (render 20. 10. (Picture.stroke dashed red (segment 5. 5. 15. 5.))));
       test "a segment back across the page keeps the phase of its path"
         (fun () ->
-          (* From (40.5, 5) out and back along y = 7, a butt line 1 wide with
-             dashes of 2 every 4: along y = 7 a point x is 41.5 + 80 - x into
+          (* From (40.5, 5) out and back along y = 3, a butt line 1 wide with
+             dashes of 2 every 4: along y = 3 a point x is 41.5 + 80 - x into
              the pattern, so the dashes cover x in [39.5, 41.5] and every 4 to
              the left; row 6 holds half the line's width. *)
           let p =
             Picture.stroke
               (Stroke.v ~cap:`Butt ~dash:[ 2.; 2. ] 1.)
               red
-              (Path.polyline [| 40.5; 80.; 80.; -20. |] [| 5.; 5.; 7.; 7. |])
+              (Path.polyline [| 40.5; 80.; 80.; -20. |] [| 5.; 5.; 3.; 3. |])
           in
           let img = render 40. 10. p in
           List.iteri

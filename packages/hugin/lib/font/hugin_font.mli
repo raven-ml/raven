@@ -10,9 +10,8 @@
     text layout, which pictures draw and renderers embed. Neither lays out text;
     that is the text library's work.
 
-    Lengths follow the
-    {{!Hugin_gg.section-conventions}geometry conventions}: a y-down plane,
-    angles in radians. *)
+    Lengths follow the {{!Hugin_gg.section-conventions}geometry conventions}: a
+    plane with y up, angles in radians. *)
 
 module Font = Font
 module Run = Run

@@ -30,7 +30,7 @@ let typeset ?(font = Font.regular) text size =
   done;
   Run.v ~font ~size ~text ~glyphs ~xs ()
 
-let ring = Path.append (rect 30. 30. 20. 20.) (rect 20. 20. 40. 40.)
+let ring = Path.append (rect 30. 50. 20. 20.) (rect 20. 40. 40. 40.)
 
 let shapes =
   page 160. 100.
@@ -39,36 +39,36 @@ let shapes =
       Picture.fill ~rule:`Even_odd (Color.v 0.8 0.3 0.2)
         (Path.transform (Affine.translate 50. 0.) ring);
       Picture.clip
-        (Path.circle (P2.v 130. 40.) 18.)
-        (Picture.fill (Color.v 0.3 0.7 0.3) (rect 100. 20. 60. 20.));
+        (Path.circle (P2.v 130. 60.) 18.)
+        (Picture.fill (Color.v 0.3 0.7 0.3) (rect 100. 60. 60. 20.));
       Picture.transform
-        Affine.(translate 40. 80. * rotate (Float.pi /. 7.))
+        Affine.(translate 40. 20. * rotate (-.Float.pi /. 7.))
         (Picture.fill
            (Color.v ~alpha:0.6 0.5 0.2 0.7)
            (rect (-15.) (-8.) 30. 16.));
       Picture.opacity 0.5
         (Picture.group
            [
-             Picture.fill Color.red (Path.circle (P2.v 100. 80.) 12.);
-             Picture.fill Color.blue (Path.circle (P2.v 112. 80.) 12.);
+             Picture.fill Color.red (Path.circle (P2.v 100. 20.) 12.);
+             Picture.fill Color.blue (Path.circle (P2.v 112. 20.) 12.);
            ]);
       Picture.clip ~rule:`Even_odd
         (Path.append
-           (Path.circle (P2.v 145. 82.) 5.)
-           (Path.circle (P2.v 145. 82.) 12.))
-        (Picture.fill Color.black (rect 130. 65. 30. 35.));
+           (Path.circle (P2.v 145. 18.) 5.)
+           (Path.circle (P2.v 145. 18.) 12.))
+        (Picture.fill Color.black (rect 130. 0. 30. 35.));
     ]
 
 let strokes =
-  let zig = Path.polyline [| 10.; 25.; 40.; 55. |] [| 30.; 10.; 30.; 10. |] in
+  let zig = Path.polyline [| 10.; 25.; 40.; 55. |] [| 70.; 90.; 70.; 90. |] in
   let wave =
     Path.empty
-    |> Path.move_to (P2.v 10. 60.)
-    |> Path.cubic_to (P2.v 40. 20.) (P2.v 60. 100.) (P2.v 90. 60.)
-    |> Path.quad_to (P2.v 110. 40.) (P2.v 130. 60.)
+    |> Path.move_to (P2.v 10. 40.)
+    |> Path.cubic_to (P2.v 40. 80.) (P2.v 60. 0.) (P2.v 90. 40.)
+    |> Path.quad_to (P2.v 110. 60.) (P2.v 130. 40.)
   in
   let dot =
-    Path.empty |> Path.move_to (P2.v 150. 20.) |> Path.line_to (P2.v 150. 20.)
+    Path.empty |> Path.move_to (P2.v 150. 80.) |> Path.line_to (P2.v 150. 80.)
   in
   page 160. 100.
     [
@@ -80,14 +80,14 @@ let strokes =
       Picture.stroke
         (Stroke.v ~cap:`Square ~join:`Bevel 4.)
         (Color.v 0.2 0.2 0.8)
-        (Path.transform (Affine.translate 0. 70.) zig);
+        (Path.transform (Affine.translate 0. (-70.)) zig);
       Picture.stroke
         (Stroke.v ~dash:[ 6.; 3.; 1.; 3. ] ~dash_offset:2. 2.)
         (Color.v 0.1 0.5 0.3) wave;
       Picture.stroke
         (Stroke.v ~cap:`Square ~dash:[ 0.; 5. ] 2.)
         Color.black
-        (Path.polyline [| 100.; 150. |] [| 90.; 70. |]);
+        (Path.polyline [| 100.; 150. |] [| 10.; 30. |]);
       Picture.stroke (Stroke.v 6.) (Color.v ~alpha:0.5 0.6 0.1 0.6) dot;
       Picture.stroke
         (Stroke.v ~join:`Miter 1.5)
@@ -95,13 +95,13 @@ let strokes =
         (Path.circle (P2.v 140. 50.) 10.);
       Picture.transform (Affine.scale 1. 0.5)
         (Picture.stroke (Stroke.v 3.) (Color.v 0.6 0.3 0.6)
-           (Path.circle (P2.v 120. 170.) 8.));
+           (Path.circle (P2.v 120. 30.) 8.));
     ]
 
 let marks =
   let n = 24 in
   let xs = Array.init n (fun i -> 10. +. (6.25 *. float i)) in
-  let ys = Array.init n (fun i -> 25. +. (12. *. sin (float i /. 2.))) in
+  let ys = Array.init n (fun i -> 75. -. (12. *. sin (float i /. 2.))) in
   let fills =
     Array.init n (fun i -> Color.of_oklch 0.65 0.15 (0.26 *. float i))
   in
@@ -131,18 +131,18 @@ let marks =
         (tag (Rows (Array.init n Fun.id)))
         (Picture.stamp ~fills xs ys marker);
       Picture.stamp ~scales:[| 3.; 5.; 8. |] [| 20.; 45.; 80. |]
-        [| 75.; 75.; 75. |] bubble;
+        [| 25.; 25.; 25. |] bubble;
       Picture.stamp
         ~strokes:[| Color.red; Color.blue |]
-        [| 120.; 140. |] [| 75.; 75. |]
+        [| 120.; 140. |] [| 25.; 25. |]
         (Picture.opacity 0.7 marker);
-      Picture.glyphs Color.black (P2.v 10. 55.)
+      Picture.glyphs Color.black (P2.v 10. 45.)
         (typeset "Hugin draws AV, Wa: 0.25" 11.);
-      Picture.glyphs (Color.v 0.6 0.1 0.1) (P2.v 100. 95.)
+      Picture.glyphs (Color.v 0.6 0.1 0.1) (P2.v 100. 5.)
         (typeset ~font:Font.bold "Bold" 9.);
       Picture.tag
-        (tag (Cells { box = Box2.v 120. 5. 32. 24.; width = 4; height = 3 }))
-        (Picture.image (Box2.v 120. 5. 32. 24.) image);
+        (tag (Cells { box = Box2.v 120. 71. 32. 24.; width = 4; height = 3 }))
+        (Picture.image (Box2.v 120. 71. 32. 24.) image);
     ]
 
 let pages = [ ("shapes", shapes); ("strokes", strokes); ("marks", marks) ]

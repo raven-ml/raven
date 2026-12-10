@@ -11,8 +11,7 @@
     The library depends on fonts, not on pictures: a caller draws a layout's
     runs in whatever it draws with.
 
-    Lengths follow the
-    {{!Hugin_gg.section-conventions}geometry conventions}: the plane is
-    y-down. *)
+    Lengths follow the {{!Hugin_gg.section-conventions}geometry conventions}:
+    the plane has y up. *)
 
 module Text = Text

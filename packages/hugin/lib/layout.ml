@@ -1364,13 +1364,19 @@ let attempt ?prev theme size (r : Resolved.t) =
   let by_tier (g : Guide.t) (g' : Guide.t) =
     Int.compare (rank (Guide.tier g.spec.kind)) (rank (Guide.tier g'.spec.kind))
   in
+  (* The layout places boxes from the top of the page, in reading order; the
+     page has y up. *)
+  let ph = snd page in
   let guides =
     List.stable_sort by_tier
-      (List.map (fun (g, o) -> Guide.move o g) (placed em laid geo))
+      (List.map
+         (fun (g, o) -> Guide.flip ph (Guide.move o g))
+         (placed em laid geo))
   in
   let panel acc n box =
     match n with
     | Panel { id; coord; _ } ->
+        let box = Guide.flip_box ph box in
         ({ id; box; projection = Coord.project coord box }, coord) :: acc
     | Grid _ -> acc
   in

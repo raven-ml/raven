@@ -208,8 +208,9 @@ let samples (clip : Surface.clip) m ~far box pixels =
               let dy = float py +. ((float j +. 0.5) /. float k) in
               let ux = (inv.xx *. dx) +. (inv.xy *. dy) +. inv.x0 in
               let uy = (inv.yx *. dx) +. (inv.yy *. dy) +. inv.y0 in
-              let u = ux -. hx0 and v = uy -. hy0 in
-              if u >= -.du0 && u <= hw +. du1 && v >= -.dv0 && v <= hh +. dv1
+              (* Rows count from the top of the box, its largest y. *)
+              let u = ux -. hx0 and v = hy1 -. uy in
+              if u >= -.du0 && u <= hw +. du1 && v >= -.dv1 && v <= hh +. dv0
               then begin
                 let col = cell ((u +. du) /. hw) cols
                 and row = cell ((v +. dv) /. hh) rows in
@@ -781,9 +782,11 @@ let render ~density r =
     err "render: a page of %s by %s pixels" (Float_print.g w) (Float_print.g h);
   let s = Surface.create (int_of_float w) (int_of_float h) in
   let ctx = { cover = Cover.create (); outlines = [] } in
+  (* Row 0 shows the top of the page, its largest y. *)
+  let top = Renderable.h r *. density in
   draw ctx s (Surface.whole s)
-    (Affine.scale density density)
-    ~far:0. plain (Renderable.picture r);
+    Affine.(translate 0. top * scale density (-.density))
+    ~far:top plain (Renderable.picture r);
   Surface.to_straight s
 
 let png ~density r =

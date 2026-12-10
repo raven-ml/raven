@@ -190,7 +190,7 @@ let make name ?reduce ?coord ?shape ?swatch l draw =
 (* Dots *)
 
 (* [turn a p] is [p] turned by the angle [a] of the page about the origin. *)
-let turn a p = if a = 0. then p else Path.transform (Affine.rotate (-.a)) p
+let turn a p = if a = 0. then p else Path.transform (Affine.rotate a) p
 
 (* [runs same n] is the runs of consecutive indices below [n] that [same]
    relates to the first of their run, as [(start, stop)] pairs, [stop]
@@ -312,7 +312,7 @@ let draw_dot rows =
             && size i >= 0.)
         then Picture.empty
         else
-          let m = Affine.(translate xs.(i) ys.(i) * rotate (-.a)) in
+          let m = Affine.(translate xs.(i) ys.(i) * rotate a) in
           tag
             [| index.(i) |]
             (Picture.transform m
@@ -941,11 +941,9 @@ let draw_texts rows texts =
     let x = xs.(i) and y = ys.(i) and a = angles.(i) in
     let dx = dxs.(i) and dy = dys.(i) in
     if not (finite x && finite a && finite dx && finite dy) then Picture.empty
-    else if a = 0. then set i (P2.v (x +. dx) (y -. dy))
+    else if a = 0. then set i (P2.v (x +. dx) (y +. dy))
     else
-      Picture.transform
-        Affine.(translate x y * rotate (-.a))
-        (set i (P2.v dx (-.dy)))
+      Picture.transform Affine.(translate x y * rotate a) (set i (P2.v dx dy))
   in
   Picture.group (List.init (Mark.length rows) label)
 

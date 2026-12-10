@@ -19,8 +19,8 @@ type t
 (** {1:constructors Constructors} *)
 
 val v : float -> float -> float -> float -> t
-(** [v x y w h] is the box with corner [(x, y)], width [w] and height [h]: it
-    spans \[[x];[x +. w]\] by \[[y];[y +. h]\].
+(** [v x y w h] is the box with lower left corner [(x, y)], width [w] and height
+    [h]: it spans \[[x];[x +. w]\] by \[[y];[y +. h]\].
 
     Raises [Invalid_argument] if [w] or [h] is negative, or if [x], [y],
     [x +. w] or [y +. h] is not finite. *)
@@ -37,13 +37,13 @@ val minx : t -> float
 (** [minx b] is the smallest x of [b]. *)
 
 val miny : t -> float
-(** [miny b] is the smallest y of [b], its top edge on screen. *)
+(** [miny b] is the smallest y of [b], its bottom edge. *)
 
 val maxx : t -> float
 (** [maxx b] is the largest x of [b]. *)
 
 val maxy : t -> float
-(** [maxy b] is the largest y of [b], its bottom edge on screen. *)
+(** [maxy b] is the largest y of [b], its top edge. *)
 
 val w : t -> float
 (** [w b] is [maxx b -. minx b], possibly [infinity]. *)

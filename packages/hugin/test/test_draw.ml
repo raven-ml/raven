@@ -44,9 +44,10 @@ let page ?theme f =
   Raster.render ~density:1. (Drawing.renderable (drawn ?theme f))
 
 (* [levels_at img p] is the RGBA levels of the pixel of [img], rendered at
-   density 1, that holds the point [p] of the page. *)
+   density 1, that holds the point [p] of the page: row [0] is its top. *)
 let levels_at img p =
-  let i = Float.to_int (P2.y p) and j = Float.to_int (P2.x p) in
+  let h = Float.of_int (Nx.shape img).(0) in
+  let i = Float.to_int (h -. P2.y p) and j = Float.to_int (P2.x p) in
   Array.init 4 (fun c -> Nx.item [ i; j; c ] img)
 
 (* [probe ~reduce bindings read] is a mark whose draw function records [read
@@ -285,7 +286,7 @@ let mark_leaves d = List.concat_map leaves (outermost mark_id d)
 (* [turned_about p a l] is [l] turned by the angle [a] of the page about [p]. *)
 let turned_about p a l =
   let x = P2.x p and y = P2.y p in
-  let m = Affine.(translate x y * rotate (-.a) * translate (-.x) (-.y)) in
+  let m = Affine.(translate x y * rotate a * translate (-.x) (-.y)) in
   let rec map = function
     | u :: v :: rest ->
         let q = P2.transform m (P2.v u v) in
@@ -1993,7 +1994,7 @@ let turned_labels (rows, (halign, valign), constant) =
   let turn r ((m : Affine.t), g) =
     let p = point r in
     let x = P2.x p and y = P2.y p in
-    (Affine.(translate x y * rotate (-.angle r) * translate (-.x) (-.y) * m), g)
+    (Affine.(translate x y * rotate (angle r) * translate (-.x) (-.y) * m), g)
   in
   let expected = List.mapi turn (mark_runs (drawn upright)) in
   equal ~msg:"a run per row" int (List.length rows) (List.length expected);
@@ -2023,7 +2024,7 @@ let texts_marks =
             (mark_runs (drawn (layer [ set ])))
             (mark_runs
                (drawn
-                  (labels ~halign ~valign ~dx:(const 3.) ~dy:(const (-2.))
+                  (labels ~halign ~valign ~dx:(const 3.) ~dy:(const 2.)
                      [ (0.5, 0.5, "Hi") ]))));
       prop "a row's text is its text at angle 0 turned about its point"
         ~examples:
@@ -2065,9 +2066,9 @@ let texts_marks =
                 (Box2.minx b +. 0.5);
               across (Box2.miny b) (Box2.maxy b) (P2.y p)
           | `Above ->
-              less ~msg:"bottom" float_exact
-                ~than:(P2.y p -. 4. +. 0.5)
-                (Box2.maxy b);
+              greater ~msg:"bottom" float_exact
+                ~than:(P2.y p +. 4. -. 0.5)
+                (Box2.miny b);
               across (Box2.minx b) (Box2.maxx b) (P2.x p)
           | `Left ->
               less ~msg:"right edge" float_exact
@@ -2075,9 +2076,9 @@ let texts_marks =
                 (Box2.maxx b);
               across (Box2.miny b) (Box2.maxy b) (P2.y p)
           | `Below ->
-              greater ~msg:"top" float_exact
-                ~than:(P2.y p +. 4. -. 0.5)
-                (Box2.miny b);
+              less ~msg:"top" float_exact
+                ~than:(P2.y p -. 4. +. 0.5)
+                (Box2.maxy b);
               across (Box2.minx b) (Box2.maxx b) (P2.x p));
       test "a text of several lines turns as one block" (fun () ->
           let f a = labels ?angle:a ~dx:(const 3.) [ (0.5, 0.5, "1\n23") ] in
@@ -2085,8 +2086,7 @@ let texts_marks =
           let a = 0.7 in
           let x = P2.x p and y = P2.y p in
           let turn (m, g) =
-            ( Affine.(translate x y * rotate (-.a) * translate (-.x) (-.y) * m),
-              g )
+            (Affine.(translate x y * rotate a * translate (-.x) (-.y) * m), g)
           in
           let upright = mark_runs (drawn (f None)) in
           equal ~msg:"two lines" int 2 (List.length upright);
@@ -2154,7 +2154,7 @@ let texts_marks =
           let b = text_box (label ())
           and b' = text_box (label ~dx:(const 3.) ~dy:(const 2.) ()) in
           equal (pair near near)
-            (Box2.minx b +. 3., Box2.miny b -. 2.)
+            (Box2.minx b +. 3., Box2.miny b +. 2.)
             (Box2.minx b', Box2.miny b'));
       test "a text is painted in the ink by default" (fun () ->
           equal (list color)
@@ -2331,7 +2331,10 @@ let paper ~density ~size f alpha =
   let projection = (panel ~size f).projection in
   let a = Coord.point projection 0. 0. and b = Coord.point projection 1. 1. in
   let x0 = Float.min (P2.x a) (P2.x b) and x1 = Float.max (P2.x a) (P2.x b) in
-  let y0 = Float.min (P2.y a) (P2.y b) and y1 = Float.max (P2.y a) (P2.y b) in
+  (* Rows count from the page's top, at y = h. *)
+  let h = Float.of_int (Nx.shape img).(0) /. density in
+  let y0 = h -. Float.max (P2.y a) (P2.y b)
+  and y1 = h -. Float.min (P2.y a) (P2.y b) in
   let w = (Nx.shape img).(1) and px = Nx.to_array img in
   let first v = Float.to_int (Float.ceil (v *. density))
   and last v = Float.to_int (Float.floor (v *. density)) - 1 in
@@ -3091,7 +3094,8 @@ let guides =
               equal
                 (list (pair near near))
                 (List.init n (fun k ->
-                     (Box2.miny bar, (1. -. levels.(k)) *. Box2.h bar)))
+                     ( Box2.miny bar +. (levels.(k) *. Box2.h bar),
+                       (1. -. levels.(k)) *. Box2.h bar )))
                 (List.map (fun b -> (Box2.miny b, Box2.h b)) boxes)
           | [] -> fail "no steps");
     ]
@@ -3261,11 +3265,12 @@ let columns_law (n, k, side) =
   cover "several rows" (n > k);
   let boxes, _ = swatch_boxes ~ncol:k side n in
   let per = Int.min n k in
-  let xs = Array.map Box2.minx boxes and ys = Array.map Box2.miny boxes in
+  let down b = -.Box2.maxy b in
+  let xs = Array.map Box2.minx boxes and ys = Array.map down boxes in
   equal
     (array (pair int int))
     (Array.init n (fun e -> (e / per, e mod per)))
-    (Array.map (fun b -> (rank ys (Box2.miny b), rank xs (Box2.minx b))) boxes)
+    (Array.map (fun b -> (rank ys (down b), rank xs (Box2.minx b))) boxes)
 
 let legends_figures =
   let place p = Box2.minx (fst (swatch_boxes (`Inside p) 3)).(0) in
@@ -3949,9 +3954,50 @@ let page_box =
              (fun x y -> Float.abs (x -. y) <= 1e-9)
              (corners a) (corners b)))
 
+(* [signed_area p] is the shoelace sum of the closed subpaths of [p], its curves
+   flattened: positive for a path that turns counter-clockwise, from the
+   positive x axis towards the positive y axis. *)
+let signed_area p =
+  let cross (px, py) (x, y) = ((px *. y) -. (x *. py)) /. 2. in
+  let a, _, _ =
+    Path.flatten ~tolerance:1e-3 Affine.id
+      ~move:(fun (a, _, _) x y -> (a, (x, y), (x, y)))
+      ~line:(fun (a, s, p) x y -> (a +. cross p (x, y), s, (x, y)))
+      ~close:(fun (a, s, p) -> (a +. cross p s, s, s))
+      (0., (0., 0.), (0., 0.))
+      p
+  in
+  a
+
+(* Law: under a cartesian projection a path keeps its sense. Here a wedge about
+   the panel's middle, swept counter-clockwise, in panels of several sizes. *)
+let gen_wedge =
+  Gen.triple (Gen.float_range 0. 6.3) (Gen.float_range 0.1 3.)
+    (Gen.pair (Gen.float_range 20. 300.) (Gen.float_range 20. 300.))
+
+let wedge c r start sweep =
+  Path.empty |> Path.move_to c |> Path.arc c r ~start ~sweep |> Path.close
+
+let keeps_sense (start, sweep, (w, h)) =
+  let path = wedge (P2.v 0.5 0.5) 0.4 start sweep in
+  let projected =
+    rows_of ~size:(Size.panels w h) [] (fun r ->
+        signed_area (Mark.project r path))
+  in
+  greater ~msg:"in normalised positions" float_exact ~than:0. (signed_area path);
+  greater ~msg:"projected" float_exact ~than:0. projected
+
 let projects =
   group "Mark.project"
     [
+      test "normalised y grows up the page" (fun () ->
+          let bottom, top =
+            rows_of [] (fun r ->
+                let at = Coord.point (Mark.projection r) in
+                (at 0.5 0., at 0.5 1.))
+          in
+          less float_exact ~than:(P2.y top) (P2.y bottom));
+      prop "a path keeps its sense" gen_wedge keeps_sense;
       test "a box wholly beyond the domain is dropped" (fun () ->
           let got =
             rows_of [] (fun r ->
@@ -4734,14 +4780,17 @@ let rasters =
           let d = drawn ~density ~size f in
           match (images d, !pictures) with
           | [ (b, px) ], [ p ] ->
+              (* Device rows count from the page's top. *)
               let bounds = Option.get (Picture.bounds p) in
               let snap g v = g (v *. density) /. density in
+              let h = Renderable.h (Drawing.renderable d) in
               let x0 = snap Float.floor (Box2.minx bounds)
-              and y0 = snap Float.floor (Box2.miny bounds) in
+              and y0 = h -. snap Float.ceil (h -. Box2.miny bounds)
+              and y1 = h -. snap Float.floor (h -. Box2.maxy bounds) in
               let window =
                 Box2.v x0 y0
                   (snap Float.ceil (Box2.maxx bounds) -. x0)
-                  (snap Float.ceil (Box2.maxy bounds) -. y0)
+                  (y1 -. y0)
               in
               equal (Testable.make ~pp:Box2.pp ~equal:Box2.equal) window b;
               let painted =
