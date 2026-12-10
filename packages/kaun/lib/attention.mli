@@ -123,9 +123,12 @@ val apply :
 
     Autoregressive decoding runs the same causal self-attention on a few new
     tokens at a time: the keys and values of earlier positions never change, so
-    they are computed once and cached. A {!Cache.t} is a pool of {e slots}, each
-    holding one token's key and value, with no batch axis; a {!Cache_index.t}
-    says where the call's tokens sit in it.
+    they are computed once and cached. A {!Cache.t} is two pools of one
+    [Positions] store ({!Cache_index.section-declaring}), keys and values, each
+    slot holding one token's key or value, with no batch axis; a
+    {!Cache_index.t} says where the call's tokens sit in them. The store says
+    which keys a token sees: those within its [reach], and its [context] bounds
+    the columns a lane may read.
 
     Everything is functional: {!cached} returns the written cache and never
     mutates its argument. Thread the cache through the decode loop like any
@@ -159,58 +162,63 @@ val apply :
 
 (** Key-value caches. *)
 module Cache : sig
-  type ('a, _) t = { keys : 'a; values : 'a }
-  (** The type for key-value caches over payload ['a]. At tensor payloads,
-      [keys] and [values] each have shape [[| slots; kv_heads; head_dim |]]:
-      slot [s] holds the key and value of whatever token a cache index stored
-      there (see {!Cache_index}). *)
+  type ('a, _) t = {
+    store : [ `Positions ] Cache_index.store;
+    keys : 'a;
+    values : 'a;
+  }
+  (** The type for key-value caches over payload ['a]: at tensors, two pools of
+      one store, [[| slots; kv_heads; head_dim |]]. Slot [s] holds the key and
+      value of whatever token a cache index stored there. *)
 
   val make :
-    slots:int ->
+    ?cut:'r ->
     kv_heads:int ->
     head_dim:int ->
+    ('r, 'd) Cache_index.room ->
     (float, 'b) Nx.dtype ->
-    'd Nx.Placement.t ->
+    [ `Positions ] Cache_index.store ->
     ((float, 'b, 'd) Nx.t, 'd) t
-  (** [make ~slots ~kv_heads ~head_dim dtype at] is a cache of [slots] slots
-      holding zeros, made at [at] (a cache is made from no value, and its pools
-      are the largest arrays a decoder keeps, so they are made where they will
-      lie). Use the parameters' dtype. [slots] may be [0]: the state a
-      {!Cache_index.whole} call is given.
+  (** [make ~cut ~kv_heads ~head_dim room dt store] is a cache of zeros of [dt]
+      made by {!Cache_index.pool}, cut by role [cut] along its heads, axis 1. In
+      a room of no slots it is the state a {!Cache_index.whole} call is given.
 
-      Raises [Invalid_argument] if [slots] is negative or another dimension is
-      not positive. *)
+      Raises what {!Cache_index.pool} raises, and [Invalid_argument] if
+      [kv_heads] or [head_dim] is not positive. *)
 
   val walk : ('a, 'b, 'd, 'e) Nx.Ptree.Walk.cursor -> ('a, 'd) t -> ('b, 'e) t
-  (** [walk c cache] walks [cache.keys] then [cache.values], at the paths
-      ["keys"] and ["values"]: the cache's {!Nx.Ptree.S} instance. A decoder's
-      caches, one per block in block order, are
+  (** [walk c cache] reports as {!Cache_index.walk_pool} does, then walks [keys]
+      and [values] at ["keys"] and ["values"]: the cache's {!Nx.Ptree.S}
+      instance. A decoder's caches, one per block in block order, are
       [Nx.Ptree.list (Nx.Ptree.instantiate (module Attention.Cache))], whose
-      leaf paths are ["0.keys"], ["0.values"], ["1.keys"], ... *)
+      leaf paths are ["0.keys"], ["0.values"], ["1.keys"], ... A store is part
+      of the structure, so a compiled step takes one program per store. *)
 
-  val extend :
-    'd Cache_index.t ->
+  val attend :
+    ?scale:float ->
+    ?sinks:(float, 'b, 'd) Nx.t ->
+    ?only:'d Nx.int64_t ->
     ((float, 'b, 'd) Nx.t, 'd) t ->
+    'd Cache_index.t ->
     (float, 'b, 'd) Nx.t ->
     (float, 'b, 'd) Nx.t ->
-    (float, 'b, 'd) Nx.kv * ((float, 'b, 'd) Nx.t, 'd) t
-  (** [extend index cache k v] is [(kv, cache')]: [cache] with the call's
-      keys [k] and values [v] stored, both of shape
-      [[| batch; kv_heads; seq; head_dim |]], and the [context] keys and
-      values the call's tokens attend over. Where {!Cache_index.pages} gives a
-      table [p], [kv] is [Paged] of [cache']'s pools, each viewed as
-      [[| slots; kv_heads; 1; head_dim |]], read through [p] ({!Nx.kv}): a
-      column whose entry addresses nothing is hidden from every token.
-      Otherwise [kv] is [Dense] of {!Cache_index.extend} on each pool, which
-      holds tokens before heads, with the two axes exchanged on the way in and
-      out; on a whole index without a selection that is [k] and [v], and
-      [cache'] is [cache] on any whole index. Under a selection of [w]
-      columns per token, the tokens are the rows, one per query as {!attend}
-      takes them: [[| batch * seq; kv_heads; w; head_dim |]], row
-      [b * seq + i] holding the columns token [i] of lane [b] chose.
+    (float, 'b, 'd) Nx.t ->
+    (float, 'b, 'd) Nx.t * ((float, 'b, 'd) Nx.t, 'd) t
+  (** [attend cache index q k v] is [(y, cache')]: [k] and [v],
+      [[| batch; kv_heads; seq; head_dim |]], written, then the attention of
+      [q], [[| batch; heads; seq; head_dim |]], over the keys each token sees:
+      its sequence's, at or before its position, within the store's reach, and
+      under a {!Cache_index.draft} those [sees] names. [y] has [q]'s shape; a
+      token that sees no key gives zeros. [scale] and [sinks] are
+      {!val-attend}'s. Each lane's read ends at its length. With [only],
+      [[| batch; seq; n |]], token [i] of lane [b] reads only the positions
+      [only.(b).(i)] it sees, [-1] for none, a position named twice read twice.
+      Differentiable through Rune.
 
-      Raises [Invalid_argument] if [k] or [v] does not have that shape for
-      [index] and [cache], or a pool does not have three axes. *)
+      Raises [Invalid_argument] if a shape differs, [kv_heads] does not divide
+      [heads], the store's fields are not positive, the lane's width passes the
+      store's context, the index lacks the store or has a {!Cache_index.window},
+      or [only] is given in a tree or on a packed index. *)
 end
 
 val cached :
@@ -227,43 +235,43 @@ val cached :
     [cache] with their keys and values written. The result has [x]'s shape.
 
     A token sees the positions of its sequence at or before its own, those of
-    this call included, and under the index's {!Cache_index.window} only the
-    last of them; under a {!Cache_index.draft}, the sequence before the call and
-    the draft tokens it sees: a prompt fed whole, in chunks, or token by token
-    gives the same outputs up to floating-point reassociation. A hole
+    this call included, within the reach of the cache's store; under a
+    {!Cache_index.draft}, the sequence before the call and the draft tokens it
+    sees: a prompt fed whole, in chunks, or token by token gives the same
+    outputs up to floating-point reassociation. A hole
     ({!Cache_index.section-laws}) takes no weight, and neither does a draft
-    token that stores nothing. With [rope], queries and keys are rotated
-    at the index's positions before the keys are stored. A padded token's
-    output is the output projection of zero. [sum] is as {!apply} takes it.
+    token that stores nothing. With [rope], queries and keys are rotated at the
+    index's positions before the keys are stored. A padded token's output is the
+    output projection of zero. [sum] is as {!apply} takes it.
 
-    The layer extends its cache with {!Cache.extend} and attends once over what
-    that returns, under {!Cache_index.visible}. On a whole index the tokens
-    attend over themselves and [cache] is returned as it is, at the cost of
-    {!apply}: a model's whole-sequence forward pass is this function over
+    The layer writes and attends through {!Cache.attend}. On a whole index the
+    tokens attend over themselves and [cache] is returned as it is, at the cost
+    of {!apply}: a model's whole-sequence forward pass is this function over
     {!Cache_index.whole}. Over a table without a selection each leaf costs one
     scatter of the call's tokens, and the attention reads the pools through a
     table of [context] slots per lane ({!Cache_index.pages}), in place unless
     the pools are cut along their slots, and outside a draft reads no key past
     each lane's {!Cache_index.lengths}; under a selection, one gather of each
     token's chosen columns, and each token attends over its own. Both trace once
-    under [Rune.jit] whatever the index holds. Consumed by a compiled step that
-    lends it the pools' memory, the step's cost does not depend on the size of
-    the cache. Steps of their own tokens, caches and indices, stacked along a
-    new axis 0, map under [Rune.vmap]. Differentiable through Rune.
+    under [Rune.jit] per store whatever the index holds. Consumed by a compiled
+    step that lends it the pools' memory, the step's cost does not depend on the
+    size of the cache. Steps of their own tokens, caches and indices, stacked
+    along a new axis 0, map under [Rune.vmap]. Differentiable through Rune.
 
     Raises [Invalid_argument] if [x]'s dtype is a float8 or float4 format, [x]
     does not have shape [[| batch; seq; embed_dim |]] with the index's batch and
     seq, [head_dim] is not positive or does not divide the projection widths,
     the key and value projections differ in width, [kv_heads] does not divide
-    [heads], or the cache does not have shape [[| _; kv_heads; head_dim |]]. *)
+    [heads], the cache does not have shape [[| _; kv_heads; head_dim |]], or as
+    {!Cache.attend} does: so if the index lacks the cache's store or has a
+    {!Cache_index.window}, or a lane's width passes the store's context. *)
 
 (** {1:pieces The pieces of a layer}
 
     {!apply} and {!cached} are compositions of three functions with
-    {!Rope.apply}, {!Cache.extend}, {!Cache_index.visible} and
-    {!Cache_index.lengths}. A model whose attention differs (sinks, another
-    score scale, a normalisation of queries and keys, its own cache record)
-    composes them itself. This is {!cached}:
+    {!Rope.apply} and {!Cache.attend}. A model whose attention differs (sinks,
+    another score scale, a normalisation of queries and keys, its own cache
+    record) composes them itself. This is {!cached}:
 
     {[
     let cached ~head_dim ~rope p cache index x =
@@ -271,10 +279,8 @@ val cached :
       let q = Rope.apply rope ~pos (Attention.split ~head_dim p.q x) in
       let k = Rope.apply rope ~pos (Attention.split ~head_dim p.k x) in
       let v = Attention.split ~head_dim p.v x in
-      let kv, cache = Attention.Cache.extend index cache k v in
-      let mask = Cache_index.visible index in
-      let lengths = Cache_index.lengths index in
-      (Attention.merge p.out (Attention.attend ~mask ?lengths q kv), cache)
+      let y, cache = Attention.Cache.attend cache index q k v in
+      (Attention.merge p.out y, cache)
     ]}
 
     Between the pieces a tensor has shape [[| batch; heads; seq; head_dim |]],

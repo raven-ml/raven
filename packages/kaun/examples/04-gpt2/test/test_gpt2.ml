@@ -72,22 +72,25 @@ let test_params () =
        p q);
   is_true ~msg:"map with the identity rebuilds the value" !same
 
-let test_cache () =
-  let caches =
-    Nx.Ptree.list (Nx.Ptree.instantiate (module Kaun.Attention.Cache))
-  in
-  equal ~msg:"visits" (list string)
+(* Each block's cache reports its store, which holds every position below
+   [n_positions], then walks its keys and values. *)
+let test_state () =
+  let state = Nx.Ptree.instantiate (module Gpt2.State) in
+  let cache i =
+    let at s = Printf.sprintf "%d%s" i s in
     [
-      "the root: length 2";
-      leaf "0.keys";
-      leaf "0.values";
-      leaf "1.keys";
-      leaf "1.values";
+      at ": case \"Cache_index.Positions\"";
+      at ".reach: None";
+      at ".every: int 1";
+      at ".context: int 8";
+      leaf (at ".keys");
+      leaf (at ".values");
     ]
-    (visits caches
-       (Gpt2.cache
-          ~placement:(fun _ ~axis:_ -> Nx.Host.on)
-          cfg ~slots:3 Nx.float32))
+  in
+  let room = Kaun.Cache_index.room Nx.Host.on (Counts (fun _ -> 3)) in
+  equal ~msg:"visits" (list string)
+    ("the root: length 2" :: (cache 0 @ cache 1))
+    (visits state (Gpt2.state cfg Nx.float32 room))
 
 (* The head is the final layer norm, then the linear layer whose weight is the
    model's token table, on parameters drawn at random. *)
@@ -123,7 +126,7 @@ let () =
          group "structures"
            [
              test "the parameters' walk" test_params;
-             test "the decoding state's structure" test_cache;
+             test "the decoding state's structure" test_state;
            ];
          group "forward" [ test_head ];
        ])

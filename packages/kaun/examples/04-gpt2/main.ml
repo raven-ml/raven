@@ -100,9 +100,7 @@ let generate (type b d) ~jit cfg (params : ((float, b, d) Nx.t, d) Gpt2.params)
     if not jit then fun token index caches ->
       step token (Kaun.Cache_index.place at index) caches
     else
-      let caches =
-        Nx.Ptree.list (Nx.Ptree.instantiate (module Kaun.Attention.Cache))
-      in
+      let caches = Nx.Ptree.instantiate (module Gpt2.State) in
       let compiled =
         Rune.jit
           Nx.Ptree.(
@@ -145,7 +143,7 @@ let generate (type b d) ~jit cfg (params : ((float, b, d) Nx.t, d) Gpt2.params)
             (Nx.create Nx.int64 [| 1; seq |]
                (Array.append (Array.make pad 0L) prompt)))
          (index (Array.init seq (fun i -> max (-1) (i - pad))))
-         (Gpt2.cache ~placement:(fun _ ~axis:_ -> at) cfg ~slots:len dt))
+         (Gpt2.state cfg dt (Kaun.Cache_index.room at (Counts (fun _ -> len)))))
   in
   tokens.(n0) <- Nx.item [ 0; 0 ] (fst !state);
   let prefill = Unix.gettimeofday () -. t0 in
@@ -206,7 +204,10 @@ let check ~jit cfg params dt ids =
                 (Nx.slice [ A; R (at, at + len) ] tokens)
             in
             (at + len, h :: hs, caches))
-        (0, [], Gpt2.cache ~placement:(fun _ ~axis:_ -> here) cfg ~slots:n dt)
+        ( 0,
+          [],
+          Gpt2.state cfg dt (Kaun.Cache_index.room here (Counts (fun _ -> n)))
+        )
         [ 1; 7; n ]
     in
     let chunked =

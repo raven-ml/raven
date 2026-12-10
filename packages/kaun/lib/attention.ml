@@ -472,17 +472,46 @@ let apply ~head_dim ?mask ?lengths ?rope ?sum p x =
 
 (* Key-value cache *)
 
-module Cache = struct
-  type ('a, _) t = { keys : 'a; values : 'a }
+let attention_of = attend
 
-  let make ~slots ~kv_heads ~head_dim dtype at =
-    if slots < 0 || kv_heads <= 0 || head_dim <= 0 then
+module Cache = struct
+  type ('a, _) t = {
+    store : [ `Positions ] Cache_index.store;
+    keys : 'a;
+    values : 'a;
+  }
+
+  let make ?cut ~kv_heads ~head_dim room dtype store =
+    if kv_heads <= 0 || head_dim <= 0 then
       Printf.ksprintf invalid_arg
-        "Attention.Cache.make: slots must not be negative and kv_heads and \
-         head_dim must be positive, got slots=%d kv_heads=%d head_dim=%d"
-        slots kv_heads head_dim;
-    let pool () = Nx.zeros_at at dtype [| slots; kv_heads; head_dim |] in
-    { keys = pool (); values = pool () }
+        "Attention.Cache.make: kv_heads and head_dim must be positive, got \
+         kv_heads=%d head_dim=%d"
+        kv_heads head_dim;
+    let cut = Option.map (fun role -> (role, 1)) cut in
+    let pool () =
+      (Cache_index.pool ?cut room dtype store [| kv_heads; head_dim |]).entries
+    in
+    { store; keys = pool (); values = pool () }
+
+  let walk c { store; keys; values } =
+    let open Nx.Ptree.Walk in
+    let store = Cache_index.walk_store c store in
+    let keys = field c "keys" leaf keys in
+    let values = field c "values" leaf values in
+    { store; keys; values }
+
+  (* The cache's pools as [kv_heads] heads of [head_dim] features, or an error
+     naming [fn]. *)
+  let geometry ~fn cache =
+    match (Nx.shape cache.keys, Nx.shape cache.values) with
+    | [| n; h; d |], [| n'; h'; d' |] when n = n' && h = h' && d = d' && h > 0
+      ->
+        (h, d)
+    | _ ->
+        Printf.ksprintf invalid_arg
+          "Attention.%s: the cache's keys and values must have one shape \
+           [slots; kv_heads; head_dim]"
+          fn
 
   (* Pools hold tokens first, [batch; seq; kv_heads; head_dim]; heads come first
      everywhere else. A pool is paged as pages of one slot, a view. *)
@@ -492,14 +521,11 @@ module Cache = struct
         let store pool t = Cache_index.store index (Nx.swapaxes 1 2 t) pool in
         let keys = store cache.keys k and values = store cache.values v in
         let paged pool =
-          match Nx.shape pool with
-          | [| slots; h; d |] -> Nx.reshape [| slots; h; 1; d |] pool
-          | _ ->
-              invalid_arg
-                "Attention.Cache.extend: a pool must have shape [slots; \
-                 kv_heads; head_dim]"
+          let slots = Nx.dim 0 pool and h = Nx.dim 1 pool in
+          Nx.reshape [| slots; h; 1; Nx.dim 2 pool |] pool
         in
-        (Nx.Paged { k = paged keys; v = paged values; table }, { keys; values })
+        ( Nx.Paged { k = paged keys; v = paged values; table },
+          { cache with keys; values } )
     | None ->
         (* Under a selection [seen] is [batch; seq; k; ...], each token's own
            columns: the tokens become the rows, one per query. *)
@@ -514,13 +540,41 @@ module Cache = struct
         in
         let k, keys = through cache.keys k in
         let v, values = through cache.values v in
-        (Nx.Dense { k; v }, { keys; values })
+        (Nx.Dense { k; v }, { cache with keys; values })
 
-  let walk c { keys; values } =
-    let open Nx.Ptree.Walk in
-    let keys = field c "keys" leaf keys in
-    let values = field c "values" leaf values in
-    { keys; values }
+  (* {!attend} under the name [fn]: the index as the cache's store reads it, the
+     call's keys written, then the attention over what each token sees, bounded
+     by each lane's length. *)
+  let attend_as ~fn ?scale ?sinks ?only cache index q k v =
+    let index =
+      Cache_index.for_store ~fn:("Attention." ^ fn) ?only cache.store index
+    in
+    let kv_heads, head_dim = geometry ~fn cache in
+    let batch = Cache_index.batch index and seq = Cache_index.seq index in
+    let heads =
+      match Nx.shape q with
+      | [| b; h; s; d |] when b = batch && s = seq && d = head_dim -> h
+      | _ ->
+          Printf.ksprintf invalid_arg
+            "Attention.%s: q must have shape [%d; heads; %d; %d]" fn batch seq
+            head_dim
+    in
+    let kv = [| batch; kv_heads; seq; head_dim |] in
+    if Nx.shape k <> kv || Nx.shape v <> kv then
+      Printf.ksprintf invalid_arg
+        "Attention.%s: k and v must have shape [%d; %d; %d; %d]" fn batch
+        kv_heads seq head_dim;
+    if heads mod kv_heads <> 0 then
+      Printf.ksprintf invalid_arg
+        "Attention.%s: %d key-value heads do not divide %d query heads" fn
+        kv_heads heads;
+    let kv, cache = extend index cache k v in
+    let mask = Cache_index.visible index in
+    let lengths = Cache_index.lengths index in
+    (attention_of ~mask ?lengths ?scale ?sinks q kv, cache)
+
+  let attend ?scale ?sinks ?only cache index q k v =
+    attend_as ~fn:"Cache.attend" ?scale ?sinks ?only cache index q k v
 end
 
 (* Cached attention *)
@@ -552,7 +606,5 @@ let cached ~head_dim ?rope ?sum p cache index x =
         let pos = Cache_index.positions index in
         (Rope.apply t ~pos q, Rope.apply t ~pos k)
   in
-  let kv, cache = Cache.extend index cache k v in
-  let mask = Cache_index.visible index in
-  let lengths = Cache_index.lengths index in
-  (merge ?sum p.out (attend ~mask ?lengths q kv), cache)
+  let y, cache = Cache.attend_as ~fn:"cached" cache index q k v in
+  (merge ?sum p.out y, cache)

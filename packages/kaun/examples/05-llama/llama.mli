@@ -70,12 +70,13 @@ val make : key:'d Nx.Rng.key -> 'e config -> 'd t
 
 (** {1:placement Placement}
 
-    {!of_hf} and {!cache} make the arrays a model starts from, the file's
+    {!of_hf} and {!state} make the arrays a model starts from, the file's
     entries and empty pools, and place each leaf they build with
     [placement role ~axis]: [role] is the cut a tensor-parallel placement makes
     in the leaf and [axis] the axis of the leaf that cut runs along, [0] for
     [Whole]. One device ignores both: [fun _ ~axis:_ -> p], and the host is
-    [fun _ ~axis:_ -> Nx.Host.on]. A compiled step over several devices
+    [fun _ ~axis:_ -> Nx.Host.on]. {!state} takes [placement] through its room's
+    [cut] ({!Kaun.Cache_index.room}). A compiled step over several devices
     compiles as over one ({!Rune.section-compiled}). *)
 
 (** The type for the cuts of a tensor-parallel placement. *)
@@ -123,22 +124,26 @@ val hidden :
   (float, 'b, 'd) Nx.t
 (** [hidden cfg p ids] is the residual stream after the last block for the
     [[| batch; seq |]] id tensor [ids], of shape [[| batch; seq; dim |]]. Every
-    token attends to the tokens before it. *)
+    token attends to the tokens before it.
 
-val cache :
-  placement:(role -> axis:int -> 'd Nx.Placement.t) ->
+    Raises [Invalid_argument] if [seq] passes the rotation's context and the
+    model has a block. *)
+
+module State :
+  Nx.Ptree.S with type ('a, 'd) t = ('a, 'd) Kaun.Attention.Cache.t list
+(** The decoding state's structure: one key-value cache per block, in block
+    order. [Nx.Ptree.instantiate (module State)] is what a compiled step's
+    signature names. *)
+
+val state :
   'e config ->
-  slots:int ->
   (float, 'b) Nx.dtype ->
-  ((float, 'b, 'd) Nx.t, 'd) Kaun.Attention.Cache.t list
-(** [cache ~placement cfg ~slots dtype] is an empty decoding state: one
-    key-value cache per block, in block order, each of [slots] slots, at the
-    parameters' dtype. Its structure is
-    [Nx.Ptree.list (Nx.Ptree.instantiate (module Kaun.Attention.Cache))].
-
-    Each pool is made at [placement Kv_heads ~axis:1], so
-    a compiled step finds the caches where the model is from its first call, on
-    a set that computes under [Rune.jit] alone too. *)
+  (role, 'd) Kaun.Cache_index.room ->
+  ((float, 'b, 'd) Nx.t, 'd) State.t
+(** [state cfg dt room] is an empty decoding state made through [room]: one
+    key-value cache per block of zeros of [dt], the parameters' dtype, cut by
+    [Kv_heads] along its heads. Each holds every position below the rotation's
+    context ({!Kaun.Rope.context}), so an index wider than that raises. *)
 
 val cached :
   'd config ->

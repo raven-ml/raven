@@ -121,9 +121,12 @@ let logits m h =
     { Linear.w = m.wte.Embedding.table; b = None }
     (Layer_norm.apply ~eps m.ln_f h)
 
-let cache ~slots at =
+(* Caches of [slots] slots at [at], whose store holds [context] positions. *)
+let cache ~context ~slots at =
+  let room = Cache_index.room at (Counts (fun _ -> slots)) in
+  let store = Cache_index.Positions { reach = None; every = 1; context } in
   List.init layers (fun _ ->
-      Attention.Cache.make ~slots ~kv_heads:heads ~head_dim Nx.float32 at)
+      Attention.Cache.make ~kv_heads:heads ~head_dim room Nx.float32 store)
 
 (* [lowered name f] is [f ()], refused when a compiled call in it ran
    evaluated: a compiled row that rune declines to lower would time
@@ -159,7 +162,7 @@ let decoder on ~slots ~width ~at =
       (step
          (Nx.place on (Nx.zeros Nx.int64 [| 1; 8 |]))
          (Cache_index.place on (Cache_index.rows ~context:slots [| 8 |]))
-         (cache ~slots on))
+         (cache ~context:(max width slots) ~slots on))
   in
   let index =
     Cache_index.place on
@@ -577,15 +580,15 @@ let experts_layer =
 
 (* Compiled attention of a prefill on the GPU under a cache index's mask: [n]
    tokens at [hq] query heads over 8 key heads, bfloat16 in a float32
-   accumulator, 64 dimensions. A tile the mask hides is skipped and one it
-   shows runs without voting: the ranges of the positions along the rows of a
-   tile and of the columns along its keys class the causal mask, as for
-   [Nx.causal]. A regression that stops classing a mask, by reading a column
-   as data or a position as an unknown, makes the hidden half vote. Under
-   [window], a size the index carries as a tensor, every pair of a tile that
-   runs also compares its key with the query's position less the window: at
-   [max_int], the full layers of a model whose layers mix windows, that is
-   what such a layer pays over a windowless one. *)
+   accumulator, 64 dimensions. A tile the mask hides is skipped and one it shows
+   runs without voting: the ranges of the positions along the rows of a tile and
+   of the columns along its keys class the causal mask, as for [Nx.causal]. A
+   regression that stops classing a mask, by reading a column as data or a
+   position as an unknown, makes the hidden half vote. Under [window], a size
+   the index carries as a tensor, every pair of a tile that runs also compares
+   its key with the query's position less the window: at [max_int], a window
+   that hides nothing, that is what the comparison costs over a windowless
+   mask. *)
 let prefill ?window ~hq ~n () =
   let setup () =
     let module D = (val Nx.devices [ Lazy.force gpu ]) in

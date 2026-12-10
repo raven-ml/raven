@@ -62,12 +62,13 @@ val make : key:'d Nx.Rng.key -> config -> 'd t
 
 (** {1:placement Placement}
 
-    {!of_hf} and {!cache} make the arrays a model starts from, the file's
+    {!of_hf} and {!state} make the arrays a model starts from, the file's
     entries and empty pools, and place each leaf they build with
     [placement role ~axis]: [role] is the cut a tensor-parallel placement makes
     in the leaf and [axis] the axis of the leaf that cut runs along, [0] for
     [Whole]. One device ignores both: [fun _ ~axis:_ -> p], and the host is
-    [fun _ ~axis:_ -> Nx.Host.on]. A compiled step over several devices
+    [fun _ ~axis:_ -> Nx.Host.on]. {!state} takes [placement] through its room's
+    [cut] ({!Kaun.Cache_index.room}). A compiled step over several devices
     compiles as over one ({!Rune.section-compiled}). *)
 
 (** The type for the cuts of a tensor-parallel placement. *)
@@ -89,22 +90,21 @@ type role =
     caches, {!hidden} is [cached] over {!Kaun.Cache_index.whole}, which reads
     and keeps nothing, and {!logits} is the head applied to either. *)
 
-val cache :
-  placement:(role -> axis:int -> 'd Nx.Placement.t) ->
-  config ->
-  slots:int ->
-  (float, 'b) Nx.dtype ->
-  ((float, 'b, 'd) Nx.t, 'd) Kaun.Attention.Cache.t list
-(** [cache ~placement cfg ~slots dtype] is an empty decoding state: one
-    key-value cache per block, in block order, each of [slots] slots. Its
-    structure is
-    [Nx.Ptree.list (Nx.Ptree.instantiate (module Kaun.Attention.Cache))].
-    [Kaun.Cache_index.rows ~context lens] needs [Array.length lens * context] of
-    them. [dtype] is the parameters' dtype.
+module State :
+  Nx.Ptree.S with type ('a, 'd) t = ('a, 'd) Kaun.Attention.Cache.t list
+(** The decoding state's structure: one key-value cache per block, in block
+    order. [Nx.Ptree.instantiate (module State)] is what a compiled step's
+    signature names. *)
 
-    Each pool is made at [placement Kv_heads ~axis:1], so
-    a compiled step finds the caches where the model is from its first call, on
-    a set that computes under [Rune.jit] alone too. *)
+val state :
+  config ->
+  (float, 'b) Nx.dtype ->
+  (role, 'd) Kaun.Cache_index.room ->
+  ((float, 'b, 'd) Nx.t, 'd) State.t
+(** [state cfg dt room] is an empty decoding state made through [room]: one
+    key-value cache per block of zeros of [dt], the parameters' dtype, cut by
+    [Kv_heads] along its heads. Each holds every position below
+    [cfg.n_positions], so an index wider than that raises at the first block. *)
 
 val cached :
   config ->
@@ -130,8 +130,8 @@ val cached :
     counter into a root key), and under {!Rune.jit} pass it as an input leaf of
     the step. Inference (the default) applies no dropout.
 
-    Raises [Invalid_argument] if the index's context exceeds [cfg.n_positions],
-    or on the geometry errors of {!Kaun.Attention.cached}. *)
+    Raises [Invalid_argument] as {!Kaun.Attention.cached} does, so if the
+    index's width passes [cfg.n_positions]. *)
 
 val hidden :
   config ->
@@ -143,8 +143,8 @@ val hidden :
     the [[| batch; seq |]] id tensor [ids], of shape [[| batch; seq; n_embd |]],
     at the parameters' dtype. Every token attends to the tokens before it.
 
-    Raises [Invalid_argument] if [ids] has more than [cfg.n_positions]
-    positions. *)
+    Raises [Invalid_argument] if [ids] has more than [cfg.n_positions] positions
+    and the model has a block. *)
 
 val logits :
   config ->

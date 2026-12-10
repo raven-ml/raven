@@ -299,6 +299,9 @@ let convert st =
 
 let host _ ~axis:_ = Nx.Host.on
 
+(* A room of [n] slots a store, on the host. *)
+let room n = Kaun.Cache_index.room ~cut:host Nx.Host.on (Counts (fun _ -> n))
+
 (* Each leaf's name and values. *)
 let leaves p =
   let a =
@@ -560,13 +563,13 @@ let law_block_fold (c : folded) =
   in
   if c.whole then
     let ids = ids seq in
-    let nothing = Llama.cache ~placement:host cfg ~slots:0 dt in
+    let nothing = Llama.state cfg dt (room 0) in
     let index = Kaun.Cache_index.whole ~batch ~seq () in
     let x, _ = same nothing index ids in
     equal ~msg:"hidden" value (value_of (Llama.hidden cfg p ids)) (value_of x)
   else
     let context = seq + 1 in
-    let empty = Llama.cache ~placement:host cfg ~slots:(batch * context) dt in
+    let empty = Llama.state cfg dt (room (batch * context)) in
     let index = Kaun.Cache_index.rows ~context c.lens in
     let _, caches = same empty index (ids seq) in
     ignore (same caches (Kaun.Cache_index.advance index) (ids 1))
@@ -621,7 +624,7 @@ let test_reference =
       let _, cfg, b, expected = reference case dt in
       let x = Nx_io.Archive.float dt "x" expected in
       let batch = Nx.dim 0 x and seq = Nx.dim 1 x in
-      let nothing = Llama.cache ~placement:host cfg ~slots:0 dt in
+      let nothing = Llama.state cfg dt (room 0) in
       let index = Kaun.Cache_index.whole ~batch ~seq () in
       let y, _ = Llama.block cfg b (List.hd nothing) index x in
       equal reference_value
@@ -638,10 +641,7 @@ let test_reference_cached =
       let _, cfg, b, expected = reference case Nx.float64 in
       let x = Nx_io.Archive.float Nx.float64 "x" expected in
       let batch = Nx.dim 0 x and seq = Nx.dim 1 x in
-      let cache =
-        Kaun.Attention.Cache.make ~slots:(batch * seq) ~kv_heads:cfg.n_kv_heads
-          ~head_dim:cfg.head_dim Nx.float64 Nx.Host.on
-      in
+      let cache = List.hd (Llama.state cfg Nx.float64 (room (batch * seq))) in
       let index =
         Kaun.Cache_index.rows ~context:seq (Array.make batch (seq - 1))
       in
@@ -833,7 +833,7 @@ let decode cfg p =
     (caches, Kaun.Cache_index.advance index, out :: outs)
   in
   let ids shape xs = Nx.create Nx.int64 shape xs in
-  let empty = Llama.cache ~placement:host cfg ~slots:(2 * context) f64 in
+  let empty = Llama.state cfg f64 (room (2 * context)) in
   let _, _, outs =
     List.fold_left step
       (empty, Kaun.Cache_index.rows ~context [| 4; 2 |], [])

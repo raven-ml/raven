@@ -292,14 +292,13 @@ val window : int -> 'd t -> 'd t
     index] masks, reads and attends to the bits [index] does.
 
     An index is built without a window. The size is a scalar tensor of the
-    index, made beside its positions ({!Nx.beside}), so a model whose layers
-    differ in their window alone passes [window w index] to the sliding ones
-    and [window max_int index] to the others, over the same pools' slots, and
-    compiles one program for both. A window made inside a traced function is a
-    constant of that trace. Steps windowed apart and then stacked along a new
-    axis 0 map under [Rune.vmap], each under its own window; a window set on
-    an index already stacked is a scalar with no axis to map, and [Rune.vmap]
-    refuses that index as an argument.
+    index, made beside its positions ({!Nx.beside}). A window made inside a
+    traced function is a constant of that trace. {!Attention.Cache.attend} takes
+    the window from its cache's store and refuses an index that has one. Steps
+    windowed apart and then stacked along a new axis 0 map under [Rune.vmap],
+    each under its own window; a window set on an index already stacked is a
+    scalar with no axis to map, and [Rune.vmap] refuses that index as an
+    argument.
 
     Raises [Invalid_argument] if [w] is not positive. *)
 
@@ -674,3 +673,27 @@ val place : 'e Nx.Placement.t -> 'd t -> 'e t
     host, and a model on other devices reads it where it computes. Its tensors'
     leading axes differ (tokens, rows, slots), so no cut of [at] applies to all
     of them. *)
+
+(**/**)
+
+val walk_store : ('a, 'b, 'd, 'e) Nx.Ptree.Walk.cursor -> 'k store -> 'k store
+(** [walk_store c s] reports [s] at [c]'s path as {!walk_pool} does, for a
+    record whose arrays below that path all hold entries of [s], as
+    {!Attention.Cache.walk} walks one. {!leaves} gives each array the store last
+    reported on its path. *)
+
+val for_store :
+  fn:string -> ?only:'d Nx.int64_t -> [ `Positions ] store -> 'd t -> 'd t
+(** [for_store ~fn ~only store index] is [index] as a layer over a pool of
+    [store] reads it, for {!Attention.Cache.attend}: in blocks of the store's
+    [every] positions, under a {!window} of its [reach] if it has one, and with
+    [only] the selection of the columns holding the positions [only] names,
+    [[| batch; seq; n |]], [-1] for none.
+
+    Raises [Invalid_argument], naming [fn], if the store's fields are not
+    positive, the index has a {!window}, lacks a table of the store's blocks or
+    reads other blocks, its width passes the store's [ceil (context / every)]
+    columns, or [only] does not have that shape or is given on a {!draft} or
+    {!packed} index. *)
+
+(**/**)

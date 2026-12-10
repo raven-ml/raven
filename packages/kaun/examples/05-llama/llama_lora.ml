@@ -50,13 +50,10 @@ let start a = (a, Vega.adamw_init (adapters ()) a)
 let logits cfg (p : _ Llama.params) ids =
   let batch = Nx.dim 0 ids and seq = Nx.dim 1 ids in
   let at = Nx.placement ids in
-  let whole = Nx.Placement.(closed (uncut at)) in
-  let nothing =
-    Llama.cache
-      ~placement:(fun _ ~axis:_ -> whole)
-      cfg ~slots:0
-      (Nx.dtype p.norm.Kaun.Rms_norm.gamma)
+  let room =
+    Kaun.Cache_index.room Nx.Placement.(closed (uncut at)) (Counts (fun _ -> 0))
   in
+  let nothing = Llama.state cfg (Nx.dtype p.norm.Kaun.Rms_norm.gamma) room in
   let index =
     Kaun.Cache_index.place at (Kaun.Cache_index.whole ~batch ~seq ())
   in

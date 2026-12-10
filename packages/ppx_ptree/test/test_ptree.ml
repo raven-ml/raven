@@ -581,7 +581,13 @@ let blocks =
      Block.w;
      b;
      layers;
-     cache = { keys; values };
+     cache =
+       {
+         store =
+           Kaun.Cache_index.Positions { reach = None; every = 1; context = 8 };
+         keys;
+         values;
+       };
      ends = (e0, e1);
      stack;
      frozen;
@@ -930,7 +936,13 @@ let block_example () : (f32, host) Block.t =
     w = f32 [| 1. |];
     b = Some (f32 [| 2. |]);
     layers = [ { w = f32 [| 3. |]; b = None } ];
-    cache = { keys = f32 [| 4. |]; values = f32 [| 5. |] };
+    cache =
+      {
+        store =
+          Kaun.Cache_index.Positions { reach = None; every = 1; context = 8 };
+        keys = f32 [| 4. |];
+        values = f32 [| 5. |];
+      };
     ends = (f32 [| 6. |], f32 [| 7. |]);
     stack = [| f32 [| 8. |] |];
     frozen = { w = f32 [| 9. |]; b = Some (f32 [| 10. |]) };

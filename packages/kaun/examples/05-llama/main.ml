@@ -95,7 +95,7 @@ let generate (type b d) ~jit
       step token (Cache_index.place whole index) key sampling caches
     else
       let sampling = Nx.Ptree.v walk_sampling
-      and caches = Nx.Ptree.list (Nx.Ptree.instantiate (module Attention.Cache))
+      and caches = Nx.Ptree.instantiate (module Llama.State)
       and key = Nx.Rng.ptree in
       let compiled =
         Rune.jit
@@ -112,9 +112,18 @@ let generate (type b d) ~jit
   in
   let n0 = Array.length prompt in
   let context = n0 + max_tokens in
+  let most = Rope.context cfg.Llama.rope in
+  if context > most then
+    invalid_arg
+      (Printf.sprintf
+         "generate: %d tokens of prompt and output exceed the rotation's \
+          context %d"
+         context most);
   (* The table names slot [j] at column [j] up to the decode's length, and no
      slot past it. Prefill pads the prompt on the left with tokens at position
-     [-1], which store nothing and which no token sees. *)
+     [-1], which store nothing and which no token sees. A width stops at the
+     rotation's context, the caches' columns. *)
+  let bucket n = min (bucket n) (Rope.context cfg.Llama.rope) in
   let width = bucket context in
   let table =
     Nx.create Nx.int64 [| 1; width |]
@@ -146,7 +155,8 @@ let generate (type b d) ~jit
          (index (Array.init seq (fun i -> max (-1) (i - pad))))
          (Nx.Rng.place whole (Nx.Rng.key seed))
          sampling
-         (Llama.cache ~placement cfg ~slots:context dt))
+         (Llama.state cfg dt
+            (Cache_index.room ~cut:placement whole (Counts (fun _ -> context)))))
   in
   let out = Array.make max_tokens 0L in
   (* The first step at each width compiles under [--devices]: the rate counts

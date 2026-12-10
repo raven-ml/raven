@@ -1003,6 +1003,9 @@ The changes most ported code meets:
 
 New:
 
+- `Attention.Cache.t` holds its `Positions` store, made through a room.
+  `Cache.attend` replaces `Cache.extend`; it and `cached` window by the store's
+  `reach`, and refuse an index with a window or past the store's `context`.
 - A model declares its state through a `Cache_index.room` as pools of a
   `Positions` or `Sequence` store; `Cache_index.lanes` indexes a room's lanes,
   `read` and `write` keep per-sequence state, `leaves` gives stores and bytes.

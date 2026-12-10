@@ -6,8 +6,6 @@
 open Kaun
 module Hf = Kaun_hf
 
-let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
-
 (* Configuration *)
 
 type config = {
@@ -124,20 +122,26 @@ let block cfg ?dropout b cache index x =
 let embed p ids pos =
   Nx.add (Embedding.apply p.wte ids) (Embedding.apply p.wpe pos)
 
+(* The decoding state: a key-value cache per block, whose store holds every
+   position below [n_positions]. *)
+
+module State = struct
+  type ('a, 'd) t = ('a, 'd) Attention.Cache.t list
+
+  let walk c l = Nx.Ptree.Walk.list Attention.Cache.walk c l
+end
+
+let state cfg dt room =
+  let store =
+    Cache_index.Positions { reach = None; every = 1; context = cfg.n_positions }
+  in
+  List.init cfg.n_layer (fun _ ->
+      Attention.Cache.make ~cut:Kv_heads ~kv_heads:cfg.n_head
+        ~head_dim:(head_dim cfg) room dt store)
+
 (* One fold over the blocks, which threads the caches along the index. *)
 
-(* The pools, made where the kv-heads role places them. *)
-let cache ~placement cfg ~slots dtype =
-  let at = placement Kv_heads ~axis:1 in
-  List.init cfg.n_layer (fun _ ->
-      Attention.Cache.make ~slots ~kv_heads:cfg.n_head
-           ~head_dim:(head_dim cfg) dtype at)
-
 let cached cfg ?dropout p caches index ids =
-  if Cache_index.context index > cfg.n_positions then
-    invalid_argf "Gpt2.cached: %d positions exceed n_positions %d"
-      (Cache_index.context index)
-      cfg.n_positions;
   (* Per-consumer subkeys: index 0 feeds the embedding dropout, index i + 1
      block i (which folds again per site). *)
   let sub i =
@@ -153,18 +157,15 @@ let cached cfg ?dropout p caches index ids =
   in
   (x, List.rev rev_caches)
 
-(* The whole index reads no cache, so its empty pools lie whole beside the ids,
-   and its positions where the ids are. *)
+(* The whole index reads no cache, so its pools of no slot lie whole beside the
+   ids, and its positions where the ids are. *)
 let hidden cfg ?dropout p ids =
   let batch = Nx.dim 0 ids and seq = Nx.dim 1 ids in
   let at = Nx.placement ids in
-  let whole = Nx.Placement.(closed (uncut at)) in
-  let nothing =
-    cache
-      ~placement:(fun _ ~axis:_ -> whole)
-      cfg ~slots:0
-      (Nx.dtype p.ln_f.Layer_norm.gamma)
+  let room =
+    Cache_index.room Nx.Placement.(closed (uncut at)) (Counts (fun _ -> 0))
   in
+  let nothing = state cfg (Nx.dtype p.ln_f.Layer_norm.gamma) room in
   let index = Cache_index.place at (Cache_index.whole ~batch ~seq ()) in
   fst (cached cfg ?dropout p nothing index ids)
 

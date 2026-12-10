@@ -25,8 +25,20 @@ let layer = fixture (fun () -> make_layer 1)
 let attention = Nx.Ptree.instantiate (module Attention)
 let cache_tree = Nx.Ptree.instantiate (module Attention.Cache)
 
-let cache slots =
-  Attention.Cache.make ~slots ~kv_heads:2 ~head_dim Nx.float64 Nx.Host.on
+(* A store of positions as wide as the rotation, and every key within [reach]
+   positions of a token, all with [None]. *)
+let positions ?reach () =
+  Cache_index.Positions { reach; every = 1; context = 64 }
+
+let room slots = Cache_index.room Nx.Host.on (Counts (fun _ -> slots))
+
+let cache ?reach slots =
+  Attention.Cache.make ~kv_heads:2 ~head_dim (room slots) Nx.float64
+    (positions ?reach ())
+
+(* A cache of the pools [keys] and [values]. *)
+let pools ?reach keys values =
+  { Attention.Cache.store = positions ?reach (); keys; values }
 
 let call p c index x = Attention.cached ~head_dim ~rope:(rope ()) p c index x
 
@@ -45,6 +57,8 @@ let matrix rows =
 let index_at ~pos ~table =
   Cache_index.make ~pos:(matrix pos) ~table:(matrix table) ()
 
+(* [index] under [window], for the reads of Cache_index a cache of that reach
+   makes. *)
 let windowed window index =
   Option.fold ~none:index ~some:(fun w -> Cache_index.window w index) window
 
@@ -73,10 +87,10 @@ let close ?msg expected actual =
 let padded_output p =
   flat (Linear.apply p.Attention.out (Nx.zeros Nx.float64 [| 1; embed |]))
 
-(* A whole pass of [x], one lane, under [window]. *)
+(* A whole pass of [x], one lane, within [window] positions. *)
 let whole_pass ?window p x =
   let index = Cache_index.whole ~batch:1 ~seq:(Nx.dim 1 x) () in
-  fst (call p (cache 0) (windowed window index) x)
+  fst (call p (cache ?reach:window 0) index x)
 
 (* The pieces of [cached] as the .mli composes them, with sinks and a score
    scale. *)
@@ -86,10 +100,8 @@ let composed ?scale ?sinks p c index x =
   let q = Rope.apply rope ~pos (Attention.split ~head_dim p.Attention.q x) in
   let k = Rope.apply rope ~pos (Attention.split ~head_dim p.k x) in
   let v = Attention.split ~head_dim p.v x in
-  let kv, c = Attention.Cache.extend index c k v in
-  let mask = Cache_index.visible index in
-  let lengths = Cache_index.lengths index in
-  (Attention.merge p.out (Attention.attend ~mask ?lengths ?scale ?sinks q kv), c)
+  let y, c = Attention.Cache.attend ?scale ?sinks c index q k v in
+  (Attention.merge p.out y, c)
 
 (* A decode step as a compiled call takes it: the tokens, the index and the
    cache. *)
@@ -182,7 +194,6 @@ type model = {
 }
 
 type decoder = {
-  window : int option;
   table : table;
   lens : int array;
   mutable pools : (Nx.host Nx.float64_t, Nx.host) Attention.Cache.t;
@@ -203,10 +214,9 @@ let start_model (layout, window) : model =
 
 let start_system (layout, window) : decoder =
   {
-    window;
     table = table layout;
     lens = Array.make sequences 0;
-    pools = cache pool;
+    pools = cache ?reach:window pool;
   }
 
 (* Sequence [s] takes [ids] in the model: its slots, tokens and whole feed. *)
@@ -244,11 +254,9 @@ let feed_model (m : model) chunks =
   Array.concat
     (List.init sequences (fun s -> expected m s ~pad:(width - n.(s)) n.(s)))
 
-(* One call over [d]'s pools under [d]'s window. *)
+(* One call over [d]'s pools, whose store holds [d]'s window. *)
 let decode (d : decoder) index ids =
-  let y, pools =
-    call (layer ()) d.pools (windowed d.window index) (embed_ids ids)
-  in
+  let y, pools = call (layer ()) d.pools index (embed_ids ids) in
   d.pools <- pools;
   flat y
 
@@ -431,31 +439,29 @@ let draft_slot i = 19 - i
    before it reads them. *)
 let after_prefix ~window layer x p =
   let c =
-    if p = 0 then cache 20
+    if p = 0 then cache ?reach:window 20
     else
       let index =
         index_at ~pos:[| Array.init p Fun.id |] ~table:[| draft_table |]
       in
       snd
-        (call layer (cache 20) (windowed window index)
-           (Nx.slice [ A; R (0, p) ] x))
+        (call layer (cache ?reach:window 20) index (Nx.slice [ A; R (0, p) ] x))
   in
   let nan = Nx.full Nx.float64 [| 1; 2; head_dim |] Float.nan in
   let poison t s = Nx.set [ Nx.R (s, s + 1) ] nan t in
   let unwritten = Array.sub draft_table p (12 - p) in
   {
-    Attention.Cache.keys = Array.fold_left poison c.keys unwritten;
+    c with
+    keys = Array.fold_left poison c.keys unwritten;
     values = Array.fold_left poison c.values unwritten;
   }
 
 (* The outputs of [tokens] fed one by one from position [p] through [table]. *)
-let sequential ~window layer c table ~p tokens =
+let sequential layer c table ~p tokens =
   let ys, _ =
     List.fold_left
       (fun (ys, (c, at)) x ->
-        let index =
-          windowed window (index_at ~pos:[| [| at |] |] ~table:[| table |])
-        in
+        let index = index_at ~pos:[| [| at |] |] ~table:[| table |] in
         let y, c = call layer c index x in
         (y :: ys, (c, at + 1)))
       ([], (c, p))
@@ -487,13 +493,12 @@ let law_draft (p, (parents, kept), window, key) =
   let c = after_prefix ~window layer x p in
   let depth = depths parents and paths = ancestors parents in
   let index =
-    windowed window
-      (Cache_index.draft
-         ~slots:(int64s [| 1; n |] (Array.init n draft_slot))
-         ~sees:(tree_sees parents)
-         (index_at
-            ~pos:[| Array.map (fun d -> p + d) depth |]
-            ~table:[| draft_table |]))
+    Cache_index.draft
+      ~slots:(int64s [| 1; n |] (Array.init n draft_slot))
+      ~sees:(tree_sees parents)
+      (index_at
+         ~pos:[| Array.map (fun d -> p + d) depth |]
+         ~table:[| draft_table |])
   in
   let y, c' =
     call layer c index (Nx.concatenate ~axis:1 (Array.to_list tokens))
@@ -509,21 +514,18 @@ let law_draft (p, (parents, kept), window, key) =
               alone
               (Nx.slice [ A; R (j, j + 1) ] y))
           path
-          (sequential ~window layer c draft_table ~p (along path)))
+          (sequential layer c draft_table ~p (along path)))
     paths;
   (* Keeping a path names its slots at the columns of its positions. *)
   let table = Array.copy draft_table in
   List.iteri (fun d j -> table.(p + d) <- draft_slot j) paths.(kept);
   let next = p + depth.(kept) + 1 in
   let y_next, _ =
-    call layer c'
-      (windowed window (index_at ~pos:[| [| next |] |] ~table:[| table |]))
-      bonus
+    call layer c' (index_at ~pos:[| [| next |] |] ~table:[| table |]) bonus
   in
   let expected =
     List.nth
-      (sequential ~window layer c draft_table ~p
-         (along paths.(kept) @ [ bonus ]))
+      (sequential layer c draft_table ~p (along paths.(kept) @ [ bonus ]))
       (depth.(kept) + 1)
   in
   close ~msg:"after keeping a path, the next token follows it" expected y_next
@@ -562,7 +564,7 @@ let law_packing (lanes, window, key) =
   let layer = layer () in
   let x = draw [| 2; 9; embed |] in
   let y, _ =
-    call layer (cache 0) (windowed window (Cache_index.packed ~seq:9 lens)) x
+    call layer (cache ?reach:window 0) (Cache_index.packed ~seq:9 lens) x
   in
   Array.iteri
     (fun b lens ->
@@ -666,13 +668,16 @@ let test_one_tensor_per_leaf () =
 (* Cache.make *)
 
 let test_make_zeros () =
-  let c = cache 3 in
+  let c = cache ~reach:3 3 in
   let zeros = Array.make 12 0. in
   let pool = pair (array int) (array float_exact) in
   equal ~msg:"keys" pool ([| 3; 2; 2 |], zeros) (Nx.shape c.keys, flat c.keys);
   equal ~msg:"values" pool
     ([| 3; 2; 2 |], zeros)
-    (Nx.shape c.values, flat c.values)
+    (Nx.shape c.values, flat c.values);
+  satisfies ~msg:"the store" ~claim:"the store given" pass
+    (fun (c : _ Attention.Cache.t) -> c.store = positions ~reach:3 ())
+    c
 
 let two_devices =
   fixture (fun () ->
@@ -680,25 +685,53 @@ let two_devices =
         (List.init 2 (fun i ->
              Result.get_ok (Rig.software (Printf.sprintf "kaun-cache-%d" i)))))
 
+(* The role a cache declares places it cut along its heads, axis 1; without one
+   it lies where the room does. *)
 let test_make_at () =
   let module Two = (val two_devices ()) in
-  let at = Two.split ~axis:1 in
-  let c = Attention.Cache.make ~slots:4 ~kv_heads:2 ~head_dim Nx.float64 at in
+  let room =
+    Cache_index.room
+      ~cut:(fun `Heads ~axis -> Two.split ~axis)
+      Two.on
+      (Counts (fun _ -> 4))
+  in
+  let make ?cut () =
+    Attention.Cache.make ?cut ~kv_heads:2 ~head_dim room Nx.float64
+      (positions ())
+  in
   let placement =
     Testable.make ~pp:Nx.Placement.pp ~equal:(fun a b -> Nx.Placement.equal a b)
   in
-  equal ~msg:"keys" placement at (Nx.placement c.keys);
-  equal ~msg:"values" placement at (Nx.placement c.values)
+  let cut = make ~cut:`Heads () and whole = make () in
+  equal ~msg:"keys" placement (Two.split ~axis:1) (Nx.placement cut.keys);
+  equal ~msg:"values" placement (Two.split ~axis:1) (Nx.placement cut.values);
+  equal ~msg:"without a cut" placement Two.on (Nx.placement whole.keys)
 
 let test_make_no_slot () =
   equal (array int) [| 0; 2; 2 |] (Nx.shape (cache 0).keys)
 
 let make_refusals =
-  [ ("slots -1", -1, 2, 2); ("kv_heads 0", 4, 0, 2); ("head_dim 0", 4, 2, 0) ]
+  let store ?(reach = None) ?(every = 1) ?(context = 4) () =
+    Cache_index.Positions { reach; every; context }
+  in
+  [
+    ("a count of -1", -1, 2, 2, store ());
+    ("kv_heads 0", 4, 0, 2, store ());
+    ("head_dim 0", 4, 2, 0, store ());
+    ("a reach of 0", 4, 2, 2, store ~reach:(Some 0) ());
+    ("blocks of 0 positions", 4, 2, 2, store ~every:0 ());
+    ("a context of 0", 4, 2, 2, store ~context:0 ());
+  ]
 
-let test_make_raises (_, slots, kv_heads, head_dim) =
-  raises_match (Exn.invalid_arg ~sub:"Attention.Cache.make") (fun () ->
-      Attention.Cache.make ~slots ~kv_heads ~head_dim Nx.float64 Nx.Host.on)
+(* The dimensions are Cache.make's to check, the room and the store the pools'
+   ({!Cache_index.pool}). *)
+let test_make_raises (_, slots, kv_heads, head_dim, store) =
+  let sub =
+    if kv_heads <= 0 || head_dim <= 0 then "Attention.Cache.make"
+    else "Cache_index.pool"
+  in
+  raises_match (Exn.invalid_arg ~sub) (fun () ->
+      Attention.Cache.make ~kv_heads ~head_dim (room slots) Nx.float64 store)
 
 (* Cache.walk *)
 
@@ -715,107 +748,323 @@ let test_walk_paths () =
     [ "0.keys"; "0.values"; "1.keys"; "1.values" ]
     (paths (Nx.Ptree.list cache_tree) [ cache 2; cache 2 ])
 
-(* Cache.extend *)
+(* The walk reports the store as a pool's walk does: Cache_index.leaves gives
+   each pool of a decoder's caches its cache's store, and an entry's bytes,
+   [kv_heads * head_dim] float64s. *)
+let test_walk_reports_store () =
+  let stores = [ positions ~reach:3 (); positions () ] in
+  let caches =
+    List.map
+      (fun store ->
+        Attention.Cache.make ~kv_heads:2 ~head_dim (room 0) Nx.float64 store)
+      stores
+  in
+  let leaf =
+    Testable.make
+      ~pp:(fun ppf (l : Cache_index.leaf) ->
+        match l.store with
+        | Cache_index.Any (Positions { reach; _ }) ->
+            Format.fprintf ppf "reach %s, %d bytes"
+              (Option.fold ~none:"None" ~some:string_of_int reach)
+              l.bytes
+        | Any Sequence -> Format.fprintf ppf "Sequence, %d bytes" l.bytes)
+      ~equal:( = )
+  in
+  let expected =
+    List.concat_map
+      (fun s ->
+        let l = { Cache_index.store = Any s; bytes = 2 * head_dim * 8 } in
+        [ l; l ])
+      stores
+  in
+  equal (list leaf) expected
+    (Cache_index.leaves (Nx.Ptree.list cache_tree) caches)
 
-(* Keys and values of two lanes of three tokens, and a cache of 8 slots with
-   drawn pools. *)
-let extend_inputs () =
+(* Cache.attend *)
+
+(* Queries, keys and values of two lanes of three tokens, and a cache of 8 slots
+   with drawn pools. *)
+let attend_inputs ?reach () =
   Nx.Rng.with_key (Nx.Rng.key 45) @@ fun () ->
+  let q = draw [| 2; 4; 3; head_dim |] in
   let kv () = draw [| 2; 2; 3; head_dim |] in
   let pool () = draw [| 8; 2; head_dim |] in
-  (kv (), kv (), { Attention.Cache.keys = pool (); values = pool () })
+  let k = kv () in
+  (q, k, kv (), pools ?reach (pool ()) (pool ()))
 
 let bits t = Array.map Int64.bits_of_float (flat t)
 let rows () = Cache_index.rows ~context:4 [| 3; 2 |]
 
-let test_extend_whole () =
-  let k, v, c = extend_inputs () in
-  let kv, c' =
-    Attention.Cache.extend (Cache_index.whole ~batch:2 ~seq:3 ()) c k v
+(* Attention of [q] over what Cache_index.extend reads of [index] under its
+   mask, the keys each token sees. *)
+let over_mask ?scale ?sinks index q k v (c : _ Attention.Cache.t) =
+  let seen t pool =
+    let seen, pool = Cache_index.extend index (Nx.swapaxes 1 2 t) pool in
+    (Nx.swapaxes 1 2 seen, pool)
   in
-  (match kv with
-  | Nx.Dense d ->
-      equal ~msg:"k" (array int64) (bits k) (bits d.k);
-      equal ~msg:"v" (array int64) (bits v) (bits d.v)
-  | Nx.Paged _ -> fail "a whole index gives Paged keys");
+  let k, keys = seen k c.keys and v, values = seen v c.values in
+  let m = Cache_index.mask index in
+  let m = Nx.reshape [| Nx.dim 0 m; 1; Nx.dim 1 m; Nx.dim 2 m |] m in
+  ( Attention.attend ~mask:(fun _ -> m) ?scale ?sinks q (Nx.Dense { k; v }),
+    keys,
+    values )
+
+let test_attend_whole () =
+  let q, k, v, c = attend_inputs () in
+  let y, c' =
+    Attention.Cache.attend c (Cache_index.whole ~batch:2 ~seq:3 ()) q k v
+  in
+  close ~msg:"causal attention over the call's tokens"
+    (Attention.attend ~mask:Nx.causal q (Nx.Dense { k; v }))
+    y;
   satisfies ~msg:"the cache" ~claim:"the given pools" pass
     (fun (c' : _ Attention.Cache.t) ->
       c'.keys == c.keys && c'.values == c.values)
     c'
 
-let test_extend_paged () =
-  let k, v, c = extend_inputs () in
+(* Over a table, under each reach, with a scale and sinks. *)
+let test_attend_table reach =
+  let q, k, v, c = attend_inputs ?reach () in
+  let sinks = Nx.create Nx.float64 [| 4 |] [| -1.5; 0.25; 2.0; 0.75 |] in
   let index = rows () in
-  let kv, c' = Attention.Cache.extend index c k v in
-  let store pool t = Cache_index.store index (Nx.swapaxes 1 2 t) pool in
-  equal ~msg:"keys stored" (array int64) (bits (store c.keys k)) (bits c'.keys);
-  equal ~msg:"values stored" (array int64)
-    (bits (store c.values v))
-    (bits c'.values);
-  let view = pair (array int) (array int64) in
-  match kv with
-  | Nx.Paged p ->
-      equal ~msg:"the table is the pages" (array int64)
-        (Nx.to_array (Option.get (Cache_index.pages index)))
-        (Nx.to_array p.table);
-      equal ~msg:"k views the keys" view
-        ([| 8; 2; 1; head_dim |], bits c'.keys)
-        (Nx.shape p.k, bits p.k);
-      equal ~msg:"v views the values" view
-        ([| 8; 2; 1; head_dim |], bits c'.values)
-        (Nx.shape p.v, bits p.v)
-  | Nx.Dense _ -> fail "an index with pages gives Dense keys"
-
-let test_extend_dense () =
-  let k, v, c = extend_inputs () in
-  let columns = int64s [| 2; 3; 2 |] [| 0; 1; 1; 2; 2; 0; 0; 0; 1; 1; 1; 0 |] in
-  let index = Cache_index.select columns (rows ()) in
-  let kv, c' = Attention.Cache.extend index c k v in
-  (* Seen is [2; 3; 2; kv_heads; head_dim]: row [3b + i] is token [i] of lane
-     [b], its heads before its chosen columns. *)
-  let through pool t =
-    let seen, pool = Cache_index.extend index (Nx.swapaxes 1 2 t) pool in
-    (Nx.swapaxes 1 2 (Nx.reshape [| 6; 2; 2; head_dim |] seen), pool)
+  let y, c' = Attention.Cache.attend ~scale:0.9 ~sinks c index q k v in
+  let expected, keys, values =
+    over_mask ~scale:0.9 ~sinks (windowed reach index) q k v c
   in
-  let k_seen, keys = through c.keys k and v_seen, values = through c.values v in
-  equal ~msg:"keys stored" (array int64) (bits keys) (bits c'.keys);
-  equal ~msg:"values stored" (array int64) (bits values) (bits c'.values);
-  let view = pair (array int) (array int64) in
-  match kv with
-  | Nx.Dense d ->
-      equal ~msg:"k" view
-        ([| 6; 2; 2; head_dim |], bits k_seen)
-        (Nx.shape d.k, bits d.k);
-      equal ~msg:"v" view
-        ([| 6; 2; 2; head_dim |], bits v_seen)
-        (Nx.shape d.v, bits d.v)
-  | Nx.Paged _ -> fail "a selection gives Paged keys"
+  equal ~msg:"keys written" (array int64) (bits keys) (bits c'.keys);
+  equal ~msg:"values written" (array int64) (bits values) (bits c'.values);
+  close ~msg:"the attention over the keys each token sees" expected y
 
-let extend_refusals =
-  let first_two t = Nx.slice [ A; A; R (0, 2) ] t in
-  let two_axes t = Nx.reshape [| 8; 2 * head_dim |] t in
+let reach_cases = [ None; Some 1; Some 2 ]
+
+(* Through a store in blocks of 2 positions, a call attends as Cache_index reads
+   the index in blocks: a token sees a block once it closes. *)
+let test_attend_blocks (name, index) reach =
+  let q, k, v, c = attend_inputs () in
+  let c = { c with store = Positions { reach; every = 2; context = 64 } } in
+  let y, c' = Attention.Cache.attend c index q k v in
+  let expected, keys, values =
+    over_mask (windowed reach (Cache_index.every 2 index)) q k v c
+  in
+  equal ~msg:(name ^ ": keys written") (array int64) (bits keys) (bits c'.keys);
+  equal
+    ~msg:(name ^ ": values written")
+    (array int64) (bits values) (bits c'.values);
+  close
+    ~msg:(name ^ ": the attention over the blocks each token sees")
+    expected y
+
+let block_cases =
+  List.concat_map
+    (fun index -> List.map (fun reach -> (index, reach)) reach_cases)
+    [
+      ("a table", Cache_index.rows ~every:[ 2 ] ~context:4 [| 3; 2 |]);
+      ("a whole index", Cache_index.whole ~batch:2 ~seq:3 ());
+    ]
+
+(* With [only] a token attends over the positions it names that it sees, a
+   position as often as it names it: as a lane of one query over the keys at
+   those positions, those it does not see hidden. Over a table, positions are
+   columns; over a whole index whose lanes are padded on the left, position [p]
+   of a lane is its token [p + pad]. *)
+let law_only (whole, empty, reach, only, key) =
+  let n = Nx.dim 2 only in
+  let named = Array.map Int64.to_int (Nx.to_array only) in
+  let width = if whole then 3 else 6 in
+  cover "a whole index" whole;
+  cover "a lane of padding alone" empty;
+  cover "a reach" (reach <> None);
+  cover "a position below -1" (Array.exists (fun q -> q < -1) named);
+  cover "a position past the width" (Array.exists (fun q -> q >= width) named);
+  cover "a position named twice"
+    (List.exists
+       (fun t ->
+         let token =
+           List.filter
+             (fun q -> q >= 0)
+             (Array.to_list (Array.sub named (t * n) n))
+         in
+         List.length (List.sort_uniq compare token) < List.length token)
+       (List.init 6 Fun.id));
+  cover "a position after the token's" (Array.exists (fun q -> q >= 2) named);
+  Nx.Rng.with_key (Nx.Rng.key key) @@ fun () ->
+  let q = draw [| 2; 4; 3; head_dim |] in
+  let k = draw [| 2; 2; 3; head_dim |] and v = draw [| 2; 2; 3; head_dim |] in
+  (* Lane 0 holds 2 tokens after one of padding, or padding alone; lane 1
+     three. *)
+  let lens = [| (if empty then 0 else 2); 3 |] in
+  let index, c, pos =
+    if whole then
+      ( Cache_index.whole ~lens ~batch:2 ~seq:3 (),
+        cache ?reach 0,
+        [|
+          (if empty then [| -1; -1; -1 |] else [| -1; 0; 1 |]); [| 0; 1; 2 |];
+        |] )
+    else
+      let pos =
+        [|
+          (if empty then [| -1; -1; -1 |] else [| -1; 3; 4 |]); [| 1; 2; 3 |];
+        |]
+      in
+      ( index_at ~pos
+          ~table:[| [| 0; 1; 2; 3; 4; 5 |]; [| 6; 7; 8; 9; 10; 11 |] |],
+        pools ?reach (draw [| 12; 2; head_dim |]) (draw [| 12; 2; head_dim |]),
+        pos )
+  in
+  let y, c' = Attention.Cache.attend ~only c index q k v in
+  (* The keys by position: the pools written, or over a whole index the call's
+     own, position [p] at token [p + pad]. *)
+  (* A position the token does not see reads any key: the mask hides it. *)
+  let key_at b p pool t =
+    if whole then
+      let token = min 2 (p + (3 - lens.(b))) in
+      Nx.slice [ I b; A; R (token, token + 1) ] t
+    else
+      let slot = (b * 6) + min p 5 in
+      Nx.swapaxes 0 1 (Nx.slice [ R (slot, slot + 1) ] pool)
+  in
+  let token b i =
+    let p = pos.(b).(i) in
+    let chosen = Array.sub named (((b * 3) + i) * n) n in
+    let sees qp =
+      qp >= 0 && p >= 0 && qp <= p
+      && match reach with Some w -> p - qp < w | None -> true
+    in
+    let rows pool t =
+      Nx.concatenate ~axis:1
+        (Array.to_list
+           (Array.map (fun qp -> key_at b (max qp 0) pool t) chosen))
+    in
+    let ks = Nx.reshape [| 1; 2; n; head_dim |] (rows c'.keys k) in
+    let vs = Nx.reshape [| 1; 2; n; head_dim |] (rows c'.values v) in
+    let m = Nx.create Nx.bool [| 1; 1; 1; n |] (Array.map sees chosen) in
+    Attention.attend
+      ~mask:(fun _ -> m)
+      (Nx.slice [ R (b, b + 1); A; R (i, i + 1) ] q)
+      (Nx.Dense { k = ks; v = vs })
+  in
+  let expected =
+    Nx.concatenate ~axis:0
+      (List.init 2 (fun b -> Nx.concatenate ~axis:2 (List.init 3 (token b))))
+  in
+  close expected y
+
+let only_gen =
+  Gen.with_pp
+    (fun ppf (whole, empty, reach, only, key) ->
+      Format.fprintf ppf "%s%s, %a, only %s, key %d"
+        (if whole then "whole" else "a table")
+        (if empty then ", lane 0 of padding" else "")
+        pp_window reach
+        (ints (List.map Int64.to_int (Array.to_list (Nx.to_array only))))
+        key)
+    Gen.(
+      let* whole = bool in
+      let* empty = frequency [ (3, constant false); (1, constant true) ] in
+      let* reach = window_gen in
+      let* n = frequency [ (1, constant 1); (3, int_range 2 4) ] in
+      let width = if whole then 3 else 6 in
+      let* named = list ~size:(constant (6 * n)) (int_range (-2) (width + 1)) in
+      let+ key = key_gen in
+      (whole, empty, reach, int64s [| 2; 3; n |] (Array.of_list named), key))
+
+let attend_refusals =
+  let only shape = Nx.zeros Nx.int64 shape in
+  let tree () =
+    Cache_index.draft
+      ~slots:(int64s [| 2; 3 |] [| 4; 5; 6; 7; 0; 1 |])
+      ~sees:(Nx.ones Nx.bool [| 2; 3; 3 |])
+      (index_at
+         ~pos:[| [| 0; 1; 2 |]; [| 0; 1; 2 |] |]
+         ~table:[| [| 0; 1 |]; [| 2; 3 |] |])
+  in
+  let blocks =
+    Cache_index.Positions { reach = None; every = 2; context = 64 }
+  in
   [
+    ( "q of another shape",
+      fun q k v c ->
+        Attention.Cache.attend c (rows ()) (Nx.slice [ A; A; R (0, 2) ] q) k v
+    );
     ( "k of another shape",
-      fun k v c -> Attention.Cache.extend (rows ()) c (first_two k) v );
+      fun q k v c ->
+        Attention.Cache.attend c (rows ()) q (Nx.slice [ A; A; R (0, 2) ] k) v
+    );
     ( "v of another shape",
-      fun k v c -> Attention.Cache.extend (rows ()) c k (first_two v) );
+      fun q k v c ->
+        Attention.Cache.attend c (rows ()) q k (Nx.slice [ A; A; R (0, 2) ] v)
+    );
+    ( "3 query heads for 2 key-value heads",
+      fun q k v c ->
+        Attention.Cache.attend c (rows ()) (Nx.slice [ A; R (0, 3) ] q) k v );
     ( "pools of two axes",
-      fun k v (c : _ Attention.Cache.t) ->
-        Attention.Cache.extend (rows ())
-          { Attention.Cache.keys = two_axes c.keys; values = two_axes c.values }
-          k v );
+      fun q k v (c : _ Attention.Cache.t) ->
+        let two_axes t = Nx.reshape [| 8; 2 * head_dim |] t in
+        Attention.Cache.attend
+          { c with keys = two_axes c.keys; values = two_axes c.values }
+          (rows ()) q k v );
+    ( "a table wider than the store's context",
+      fun q k v c ->
+        Attention.Cache.attend
+          { c with store = Positions { reach = None; every = 1; context = 3 } }
+          (rows ()) q k v );
+    ( "a whole index longer than the store's context",
+      fun q k v c ->
+        Attention.Cache.attend
+          { c with store = Positions { reach = None; every = 1; context = 2 } }
+          (Cache_index.whole ~batch:2 ~seq:3 ())
+          q k v );
+    ( "an index with a window",
+      fun q k v c ->
+        Attention.Cache.attend c (Cache_index.window 2 (rows ())) q k v );
+    ( "a store's reach of 0",
+      fun q k v c ->
+        Attention.Cache.attend
+          {
+            c with
+            store = Positions { reach = Some 0; every = 1; context = 8 };
+          }
+          (rows ()) q k v );
+    ( "a store in blocks of 0 positions",
+      fun q k v c ->
+        Attention.Cache.attend
+          { c with store = Positions { reach = None; every = 0; context = 8 } }
+          (Cache_index.whole ~batch:2 ~seq:3 ())
+          q k v );
+    ( "a store's context of 0",
+      fun q k v c ->
+        Attention.Cache.attend
+          { c with store = Positions { reach = None; every = 1; context = 0 } }
+          (rows ()) q k v );
+    ( "a table that lacks the store's blocks",
+      fun q k v c ->
+        Attention.Cache.attend { c with store = blocks } (rows ()) q k v );
+    ( "only of another shape",
+      fun q k v c ->
+        Attention.Cache.attend ~only:(only [| 2; 3 |]) c (rows ()) q k v );
+    ( "only in a tree",
+      fun q k v c ->
+        Attention.Cache.attend ~only:(only [| 2; 3; 1 |]) c (tree ()) q k v );
+    ( "only on a packed index",
+      fun q k v c ->
+        Attention.Cache.attend
+          ~only:(only [| 2; 3; 1 |])
+          c
+          (Cache_index.packed ~seq:3 [| [| 1; 2 |]; [| 3 |] |])
+          q k v );
   ]
 
-let test_extend_raises (_, extend) =
-  let k, v, c = extend_inputs () in
-  raises_match Exn.invalid_arg (fun () -> extend k v c)
+let test_attend_raises (_, f) =
+  let q, k, v, c = attend_inputs () in
+  raises_match (Exn.invalid_arg ~sub:"Attention.Cache.attend") (fun () ->
+      f q k v c)
 
 (* cached *)
 
 let test_cached_functional () =
   Nx.Rng.with_key (Nx.Rng.key 46) @@ fun () ->
   let pool () = draw [| 4; 2; head_dim |] in
-  let c = { Attention.Cache.keys = pool (); values = pool () } in
+  let c = pools (pool ()) (pool ()) in
   let keys = flat c.keys and values = flat c.values in
   ignore
     (call (layer ()) c
@@ -867,7 +1116,7 @@ let test_cached_hole () =
   let p = layer () in
   let x = draw [| 1; 2; embed |] in
   let pool () = draw [| 6; 2; head_dim |] in
-  let c = { Attention.Cache.keys = pool (); values = pool () } in
+  let c = pools (pool ()) (pool ()) in
   let table = [| 4; -1; 99; 5; 1 |] in
   let index = index_at ~pos:[| [| 0; 3 |] |] ~table:[| table |] in
   let pos = Cache_index.positions index in
@@ -942,15 +1191,12 @@ type paged = {
   key : int;
 }
 
-let paged_index ~table ~pos ~window ~draft ~sees =
+(* The index of [s], without a window: a cache's store holds it. *)
+let paged_index ~table ~pos ~draft ~sees =
   let index = index_at ~pos ~table in
-  let index =
-    match (draft, sees) with
-    | Some slots, Some sees ->
-        Cache_index.draft ~slots:(matrix slots) ~sees index
-    | _ -> index
-  in
-  windowed window index
+  match (draft, sees) with
+  | Some slots, Some sees -> Cache_index.draft ~slots:(matrix slots) ~sees index
+  | _ -> index
 
 let paged_width = 6
 and paged_slots = 24
@@ -1027,7 +1273,7 @@ let paged_of ~has_window ~drafted =
       ([| p0; p1 |], Some [| s0; s1 |], Some sees)
   in
   let table = [| t0; t1 |] in
-  let index = paged_index ~table ~pos ~window ~draft ~sees in
+  let index = paged_index ~table ~pos ~draft ~sees in
   { index; table; pos; window; draft; sees; key }
 
 let paged_gen =
@@ -1076,6 +1322,12 @@ let paged_step =
     (let step = step_of (layer ()) in
      (step, Rune.jit Nx.Ptree.(step_tree @-> returns step_tree) step))
 
+(* Pools of [paged_slots] drawn slots, within [s]'s window. *)
+let paged_pools (s : paged) =
+  let pool () = draw [| paged_slots; 2; head_dim |] in
+  let keys = pool () in
+  pools ?reach:s.window keys (pool ())
+
 (* A slot that no entry of the pages names is never read: NaN there changes no
    output, eager or compiled, and the compiled step gives eager's outputs. *)
 let law_paged_reads (s : paged) =
@@ -1091,8 +1343,7 @@ let law_paged_reads (s : paged) =
   Nx.Rng.with_key (Nx.Rng.key s.key) @@ fun () ->
   let step, compiled = Lazy.force paged_step in
   let read = Array.concat (Array.to_list (expected_pages s)) in
-  let pool () = draw [| paged_slots; 2; head_dim |] in
-  let c = { Attention.Cache.keys = pool (); values = pool () } in
+  let c = paged_pools s in
   let unread = Nx.full Nx.float64 [| 1; 2; head_dim |] Float.nan in
   let poison t =
     List.fold_left
@@ -1102,9 +1353,7 @@ let law_paged_reads (s : paged) =
       t
       (List.init paged_slots Fun.id)
   in
-  let poisoned =
-    { Attention.Cache.keys = poison c.keys; values = poison c.values }
-  in
+  let poisoned = { c with keys = poison c.keys; values = poison c.values } in
   let x = draw [| 2; 3; embed |] in
   let run f c = (f { x; index = s.index; c }).x in
   let eager = run step c in
@@ -1124,33 +1373,19 @@ let law_paths_agree (s : paged) =
   in
   let table = unallocated s.table and draft = Option.map unallocated s.draft in
   let s = { s with table; draft } in
-  let index =
-    paged_index ~table ~pos:s.pos ~window:s.window ~draft ~sees:s.sees
-  in
+  let index = paged_index ~table ~pos:s.pos ~draft ~sees:s.sees in
   cover "a draft" (draft <> None);
   cover "a hole a token may see" (sees_a_hole s);
   Nx.Rng.with_key (Nx.Rng.key s.key) @@ fun () ->
   let p = layer () in
-  let pool () = draw [| paged_slots; 2; head_dim |] in
-  let c = { Attention.Cache.keys = pool (); values = pool () } in
+  let c = paged_pools s in
   let x = draw [| 2; 3; embed |] in
   let pos = Cache_index.positions index in
   let q = Rope.apply (rope ()) ~pos (Attention.split ~head_dim p.q x) in
   let k = Rope.apply (rope ()) ~pos (Attention.split ~head_dim p.k x) in
   let v = Attention.split ~head_dim p.v x in
-  let read t pool =
-    Nx.swapaxes 1 2 (fst (Cache_index.extend index (Nx.swapaxes 1 2 t) pool))
-  in
-  let m = Cache_index.mask index in
-  let m = Nx.reshape [| Nx.dim 0 m; 1; Nx.dim 1 m; Nx.dim 2 m |] m in
-  let dense =
-    Attention.merge p.out
-      (Attention.attend
-         ~mask:(fun _ -> m)
-         q
-         (Nx.Dense { k = read k c.keys; v = read v c.values }))
-  in
-  close dense (fst (call p c index x))
+  let y, _, _ = over_mask (windowed s.window index) q k v c in
+  close (Attention.merge p.out y) (fst (call p c index x))
 
 (* Under a selection a token attends over the columns it chose that it sees, a
    column as often as it chose it: as a lane of one query over its row of
@@ -1170,23 +1405,20 @@ let law_selected ((s : paged), whole, columns) =
   cover "a column chosen twice" twice;
   cover "a whole index" whole;
   cover "a hole a token may see" ((not whole) && sees_a_hole s);
-  let index =
-    if whole then windowed s.window (Cache_index.whole ~batch:2 ~seq:3 ())
-    else s.index
-  in
+  let index = if whole then Cache_index.whole ~batch:2 ~seq:3 () else s.index in
   let index = Cache_index.select columns index in
   Nx.Rng.with_key (Nx.Rng.key s.key) @@ fun () ->
   let p = layer () in
-  let pool () = draw [| paged_slots; 2; head_dim |] in
-  let c = { Attention.Cache.keys = pool (); values = pool () } in
+  let c = paged_pools s in
   let x = draw [| 2; 3; embed |] in
   let pos = Cache_index.positions index in
   let q = Rope.apply (rope ()) ~pos (Attention.split ~head_dim p.q x) in
   let k_new = Rope.apply (rope ()) ~pos (Attention.split ~head_dim p.k x) in
   let v = Attention.split ~head_dim p.v x in
-  let seen t pool = fst (Cache_index.extend index (Nx.swapaxes 1 2 t) pool) in
+  let read = windowed s.window index in
+  let seen t pool = fst (Cache_index.extend read (Nx.swapaxes 1 2 t) pool) in
   let keys = seen k_new c.keys and values = seen v c.values in
-  let mask = Cache_index.mask index in
+  let mask = Cache_index.mask read in
   let token b i =
     let row t =
       Nx.reshape [| 1; 2; k; head_dim |]
@@ -1212,9 +1444,7 @@ let law_all_columns (s : paged) =
     Array.map (Array.map (fun t -> if t >= paged_slots then -1 else t))
   in
   let table = unallocated s.table in
-  let index =
-    paged_index ~table ~pos:s.pos ~window:s.window ~draft:None ~sees:None
-  in
+  let index = paged_index ~table ~pos:s.pos ~draft:None ~sees:None in
   cover "a window" (s.window <> None);
   cover "a hole a token may see" (sees_a_hole { s with table });
   let every =
@@ -1223,8 +1453,7 @@ let law_all_columns (s : paged) =
   in
   Nx.Rng.with_key (Nx.Rng.key s.key) @@ fun () ->
   let p = layer () in
-  let pool () = draw [| paged_slots; 2; head_dim |] in
-  let c = { Attention.Cache.keys = pool (); values = pool () } in
+  let c = paged_pools s in
   let x = draw [| 2; 3; embed |] in
   let plain, c1 = call p c index x in
   let selected, c2 = call p c (Cache_index.select every index) x in
@@ -1248,8 +1477,9 @@ let pp_selected ppf ((s : paged), whole, columns) =
     (ints (List.map Int64.to_int (Array.to_list (Nx.to_array columns))))
 
 (* Steps of one form under Rune.vmap. The steps agree on everything an index's
-   walk reports, so that they stack, and draw each tensor apart: tokens, pools,
-   positions, tables, window sizes, draft slots and selections. *)
+   walk and a cache's report, so that they stack, the store's reach included,
+   and draw each tensor apart: tokens, pools, positions, tables, draft slots and
+   selections. *)
 type form = Table | Draft | Selection | Lanes | Room | Whole | Packed
 
 let form_name = function
@@ -1263,42 +1493,38 @@ let form_name = function
 
 type mapped = {
   form : form;
-  has_window : bool;
+  window : int option;
   resolved : bool;
-  steps : (string * Nx.host Cache_index.t * int option * int) list;
+  steps : (string * Nx.host Cache_index.t * int) list;
 }
 
 let pp_mapped ppf m =
-  Format.fprintf ppf "%s%s%s: %s" (form_name m.form)
-    (if m.has_window then ", windowed" else "")
+  Format.fprintf ppf "%s, %a%s: %s" (form_name m.form) pp_window m.window
     (if m.resolved then ", resolved" else "")
-    (String.concat " / " (List.map (fun (d, _, _, _) -> d) m.steps))
+    (String.concat " / " (List.map (fun (d, _, _) -> d) m.steps))
 
-let table_step ~has_window ~drafted =
+let table_step ~drafted =
   Gen.map
-    (fun (s : paged) ->
-      (Format.asprintf "%a" pp_paged s, s.index, s.window, s.key))
-    (paged_of ~has_window ~drafted)
+    (fun (s : paged) -> (Format.asprintf "%a" pp_paged s, s.index, s.key))
+    (paged_of ~has_window:false ~drafted)
 
 (* Two columns chosen by each token of a table. *)
-let selected_step ~has_window =
+let selected_step =
   Gen.(
-    let+ d, index, window, key = table_step ~has_window ~drafted:false
+    let+ d, index, key = table_step ~drafted:false
     and+ columns = list ~size:(constant 12) (int_range 0 (paged_width - 1)) in
     ( Printf.sprintf "%s columns %s" d (ints columns),
       Cache_index.select (int64s [| 2; 3; 2 |] (Array.of_list columns)) index,
-      window,
       key ))
 
 (* Three lanes of one token over two sequences' tables, a lane of row [-1]
    padding; lane [l] of sequence [r] is at position [p0.(r) + l]. *)
-let lanes_step ~has_window =
+let lanes_step =
   Gen.(
     let+ t0 = lane_table 0
     and+ t1 = lane_table 1
     and+ rows = list ~size:(constant 3) (int_range (-1) 1)
     and+ p0 = list ~size:(constant 2) (int_range 0 3)
-    and+ window = window_of has_window
     and+ key = key_gen in
     let rows = Array.of_list rows and p0 = Array.of_list p0 in
     let pos =
@@ -1309,29 +1535,25 @@ let lanes_step ~has_window =
         ~row:(int64s [| 3 |] rows)
         ~pos:(matrix pos) ~table:(matrix [| t0; t1 |]) ()
     in
-    ( Format.asprintf "rows %s pos %s %a key %d"
+    ( Format.asprintf "rows %s pos %s key %d"
         (ints (Array.to_list rows))
         (ints (Array.to_list (Array.map (fun p -> p.(0)) pos)))
-        pp_window window key,
-      windowed window index,
-      window,
+        key,
+      index,
       key ))
 
 (* The two lanes of a room of [paged_width] positions, three tokens each: lane
    [b] holds the run of [n] positions from [start] after its padding. *)
 let room_length = paged_width
 
-let room_step ~has_window =
+let room_step =
   Gen.(
     let run =
       let* n = int_range 0 3 in
       let+ start = int_range 0 (room_length - n) in
       (start, n)
     in
-    let+ r0 = run
-    and+ r1 = run
-    and+ window = window_of has_window
-    and+ key = key_gen in
+    let+ r0 = run and+ r1 = run and+ key = key_gen in
     let runs = [| r0; r1 |] in
     let pos b i =
       let start, n = runs.(b) in
@@ -1344,65 +1566,57 @@ let room_step ~has_window =
       Cache_index.lanes room
         (matrix (Array.init 2 (fun b -> Array.init 3 (pos b))))
     in
-    ( Format.asprintf "runs %d+%d %d+%d %a key %d" (fst r0) (snd r0) (fst r1)
-        (snd r1) pp_window window key,
-      windowed window index,
-      window,
+    ( Printf.sprintf "runs %d+%d %d+%d key %d" (fst r0) (snd r0) (fst r1)
+        (snd r1) key,
+      index,
       key ))
 
 (* Two lanes of three tokens, of [lens] each. *)
-let whole_step ~has_window =
+let whole_step =
   Gen.(
-    let+ lens = pair (int_range 0 3) (int_range 0 3)
-    and+ window = window_of has_window
-    and+ key = key_gen in
+    let+ lens = pair (int_range 0 3) (int_range 0 3) and+ key = key_gen in
     let lens = [| fst lens; snd lens |] in
-    ( Format.asprintf "lens %s %a key %d"
-        (ints (Array.to_list lens))
-        pp_window window key,
-      windowed window (Cache_index.whole ~lens ~batch:2 ~seq:3 ()),
-      window,
+    ( Printf.sprintf "lens %s key %d" (ints (Array.to_list lens)) key,
+      Cache_index.whole ~lens ~batch:2 ~seq:3 (),
       key ))
 
 (* Two lanes of three tokens, each holding up to two sequences. *)
-let packed_step ~has_window =
+let packed_step =
   Gen.(
     let lane =
       let* first = int_range 0 3 in
       let+ second = int_range 0 (3 - first) in
       [| first; second |]
     in
-    let+ l0 = lane and+ l1 = lane and+ window = window_of has_window
-    and+ key = key_gen in
-    ( Format.asprintf "lens %s | %s %a key %d"
+    let+ l0 = lane and+ l1 = lane and+ key = key_gen in
+    ( Printf.sprintf "lens %s | %s key %d"
         (ints (Array.to_list l0))
         (ints (Array.to_list l1))
-        pp_window window key,
-      windowed window (Cache_index.packed ~seq:3 [| l0; l1 |]),
-      window,
+        key,
+      Cache_index.packed ~seq:3 [| l0; l1 |],
       key ))
 
 let mapped_gen =
   let open Gen in
   let* form = of_list [ Table; Draft; Selection; Lanes; Room; Whole; Packed ] in
-  let* has_window = bool in
+  let* window = window_gen in
   let* resolved = bool in
   let* n = int_range 1 3 in
   let step =
     match form with
-    | Table -> table_step ~has_window ~drafted:false
-    | Draft -> table_step ~has_window ~drafted:true
-    | Selection -> selected_step ~has_window
-    | Lanes -> lanes_step ~has_window
-    | Room -> room_step ~has_window
-    | Whole -> whole_step ~has_window
-    | Packed -> packed_step ~has_window
+    | Table -> table_step ~drafted:false
+    | Draft -> table_step ~drafted:true
+    | Selection -> selected_step
+    | Lanes -> lanes_step
+    | Room -> room_step
+    | Whole -> whole_step
+    | Packed -> packed_step
   in
-  let resolve (d, index, window, key) =
-    (d, (if resolved then Cache_index.resolve index else index), window, key)
+  let resolve (d, index, key) =
+    (d, (if resolved then Cache_index.resolve index else index), key)
   in
   let+ steps = list ~size:(constant n) (map resolve step) in
-  { form; has_window; resolved; steps }
+  { form; window; resolved; steps }
 
 (* [Rune.vmap] over steps of their own tokens, caches and indices, stacked along
    a new leading axis, is each step: its outputs and written pools. *)
@@ -1411,10 +1625,7 @@ let law_vmap (m : mapped) =
   List.iter
     (fun f -> cover (form_name f) (m.form = f))
     [ Table; Draft; Selection; Lanes; Room; Whole; Packed ];
-  cover "a window" m.has_window;
-  let windows = List.map (fun (_, _, w, _) -> w) m.steps in
-  cover "steps under different windows"
-    (List.length (List.sort_uniq compare windows) > 1);
+  cover "a window" (m.window <> None);
   cover "a resolved index that addresses a pool"
     (m.resolved && m.form <> Whole && m.form <> Packed);
   cover "one step" (n = 1);
@@ -1431,10 +1642,11 @@ let law_vmap (m : mapped) =
   in
   let steps =
     List.map
-      (fun (_, index, _, key) ->
+      (fun (_, index, key) ->
         Nx.Rng.with_key (Nx.Rng.key key) @@ fun () ->
         let pool () = draw [| slots; 2; head_dim |] in
-        let c = { Attention.Cache.keys = pool (); values = pool () } in
+        let keys = pool () in
+        let c = pools ?reach:m.window keys (pool ()) in
         { x = draw tokens; index; c })
       m.steps
   in
@@ -1472,10 +1684,10 @@ let test_cached_pieces () =
     equal ~msg:(msg ^ ", values") (array float_exact) (flat c.values)
       (flat c'.values)
   in
-  let index = Cache_index.window 2 (rows ()) in
+  let index = rows () in
   exact ~msg:"through a cache"
-    (call p (cache 8) index x)
-    (composed p (cache 8) index x);
+    (call p (cache ~reach:2 8) index x)
+    (composed p (cache ~reach:2 8) index x);
   let whole = Cache_index.whole ~batch:2 ~seq:3 () in
   exact ~msg:"over a whole index"
     (call p (cache 0) whole x)
@@ -1493,34 +1705,33 @@ let test_cached_sinks_chunking () =
       List.fold_left
         (fun (at, ys, c) n ->
           let index =
-            Cache_index.window 3
-              (index_at ~pos:[| Array.init n (fun i -> at + i) |] ~table)
+            index_at ~pos:[| Array.init n (fun i -> at + i) |] ~table
           in
           let y, c =
             composed ~scale:0.9 ~sinks p c index
               (Nx.slice [ A; R (at, at + n) ] x)
           in
           (at + n, y :: ys, c))
-        (0, [], cache 8)
+        (0, [], cache ~reach:3 8)
         chunks
     in
     Nx.concatenate ~axis:1 (List.rev ys)
   in
   let whole =
     fst
-      (composed ~scale:0.9 ~sinks p (cache 0)
-         (Cache_index.window 3 (Cache_index.whole ~batch:1 ~seq:7 ()))
+      (composed ~scale:0.9 ~sinks p (cache ~reach:3 0)
+         (Cache_index.whole ~batch:1 ~seq:7 ())
          x)
   in
   close ~msg:"token by token" whole (feed [ 1; 1; 1; 1; 1; 1; 1 ]);
   close ~msg:"uneven chunks" whole (feed [ 3; 1; 2; 1 ])
 
 (* A decode loop through one compiled step, its cache donated: token [i] at
-   position [i], its slot taken from [order] as it comes, under a window of
-   [windows.(i)]. Each step changes the position, the table and the window's
-   size. *)
+   position [i], its slot taken from [order] as it comes, the cache's store
+   within [reaches.(i)] positions. Each step changes the position and the table;
+   a store is a constant of its program, so each reach traces once. *)
 let order = [| 3; 0; 4; 2; 1 |]
-and windows = [| 1; 3; max_int; 2; 4 |]
+and reaches = [| Some 1; Some 3; None; Some 1; Some 3 |]
 
 let test_cached_one_program () =
   Compiled.here ();
@@ -1540,20 +1751,19 @@ let test_cached_one_program () =
      pools are copied to storage first, and every step takes one layout. *)
   let c = ref (Nx.Ptree.map cache_tree (fun _ t -> Nx.copy t) (cache 5)) in
   Array.iteri
-    (fun i w ->
+    (fun i reach ->
       let table = Array.mapi (fun j s -> if j <= i then s else -1) order in
-      let index =
-        Cache_index.window w (index_at ~pos:[| [| i |] |] ~table:[| table |])
-      in
+      let index = index_at ~pos:[| [| i |] |] ~table:[| table |] in
       let token t = Nx.slice [ A; R (i, i + 1) ] t in
-      let s = step { x = token x; index; c = Nx.Ptree.donate cache_tree !c } in
+      let c' = { !c with store = positions ?reach () } in
+      let s = step { x = token x; index; c = Nx.Ptree.donate cache_tree c' } in
       c := s.c;
       close
-        ~msg:(Printf.sprintf "token %d, window %d" i w)
-        (token (whole_pass ~window:w p x))
+        ~msg:(Format.asprintf "token %d, %a" i pp_window reach)
+        (token (whole_pass ?window:reach p x))
         s.x)
-    windows;
-  equal ~msg:"traces" int 1 !traces
+    reaches;
+  equal ~msg:"traces, one a store" int 3 !traces
 
 (* Buffers compare as the byte of memory they start at. A call that wrote a
    value in its own storage returns it over the memory it was given. *)
@@ -1669,11 +1879,9 @@ let test_cached_gradients (_, window, table, n) =
   Nx.Rng.with_key (Nx.Rng.key 25) @@ fun () ->
   let x = draw [| 1; n; embed |] in
   let loss p =
-    let index pos =
-      windowed window (index_at ~pos:[| pos |] ~table:[| table |])
-    in
+    let index pos = index_at ~pos:[| pos |] ~table:[| table |] in
     let y1, c =
-      call p (cache 4)
+      call p (cache ?reach:window 4)
         (index (Array.init (n - 1) Fun.id))
         (Nx.slice [ A; R (0, n - 1) ] x)
     in
@@ -1736,12 +1944,12 @@ let test_cached_padded_gradients (_, grad) =
 
 let cached_refusals =
   let x () = Nx.zeros Nx.float64 [| 1; 2; embed |] in
-  let attend ?(head_dim = head_dim) ?(kv_heads = 2) p x =
+  let attend ?(head_dim = head_dim) ?(kv_heads = 2) ?(store = positions ())
+      ?(index = Cache_index.rows ~context:4 [| 2 |]) p x =
     let c =
-      Attention.Cache.make ~slots:4 ~kv_heads ~head_dim:2 Nx.float64 Nx.Host.on
+      Attention.Cache.make ~kv_heads ~head_dim:2 (room 4) Nx.float64 store
     in
-    ignore
-      (Attention.cached ~head_dim p c (Cache_index.rows ~context:4 [| 2 |]) x)
+    ignore (Attention.cached ~head_dim p c index x)
   in
   let float8 = Nx.float8_e4m3fn in
   [
@@ -1751,8 +1959,8 @@ let cached_refusals =
           (Attention.cached ~head_dim
              (Attention.make ~key:(Nx.Rng.key 3) ~kv_dim:4 ~embed_dim:embed
                 float8)
-             (Attention.Cache.make ~slots:4 ~kv_heads:2 ~head_dim float8
-                Nx.Host.on)
+             (Attention.Cache.make ~kv_heads:2 ~head_dim (room 4) float8
+                (positions ()))
              (Cache_index.rows ~context:4 [| 2 |])
              (Nx.zeros float8 [| 1; 2; embed |])) );
     ( "x of another shape",
@@ -1774,6 +1982,22 @@ let cached_refusals =
           (x ()) );
     ( "a cache of 1 key-value head for 2",
       fun () -> attend ~kv_heads:1 (layer ()) (x ()) );
+    ( "a table wider than the store's context",
+      fun () ->
+        attend
+          ~store:(Positions { reach = None; every = 1; context = 3 })
+          (layer ()) (x ()) );
+    ( "a whole index longer than the store's context",
+      fun () ->
+        attend
+          ~store:(Positions { reach = None; every = 1; context = 1 })
+          ~index:(Cache_index.whole ~batch:1 ~seq:2 ())
+          (layer ()) (x ()) );
+    ( "an index that lacks the store's blocks",
+      fun () ->
+        attend
+          ~store:(Positions { reach = None; every = 2; context = 4 })
+          (layer ()) (x ()) );
   ]
 
 let test_cached_raises (_, f) =
@@ -1797,25 +2021,41 @@ let () =
            ];
          group "Cache.make"
            [
-             test "is zeros of [slots; kv_heads; head_dim]" test_make_zeros;
-             test "is made at its placement" test_make_at;
-             test "takes 0 slots" test_make_no_slot;
-             cases "raises on negative slots or a dimension below 1"
-               ~id:(fun (id, _, _, _) -> id)
+             test "is zeros of [slots; kv_heads; head_dim] and its store"
+               test_make_zeros;
+             test "is cut along its heads by its role" test_make_at;
+             test "takes a room of no slot" test_make_no_slot;
+             cases
+               "raises on a negative count, a dimension or a store field below \
+                1"
+               ~id:(fun (id, _, _, _, _) -> id)
                make_refusals test_make_raises;
            ];
          group "Cache.walk"
-           [ test "walks keys then values, by index in a list" test_walk_paths ];
-         group "Cache.extend"
            [
-             test "on a whole index is k, v and the cache as given"
-               test_extend_whole;
-             test "with pages is the stored pools read through them"
-               test_extend_paged;
-             test "under a selection is Cache_index.extend, a row per token"
-               test_extend_dense;
-             cases "raises on k, v or pools of another shape" ~id:fst
-               extend_refusals test_extend_raises;
+             test "walks keys then values, by index in a list" test_walk_paths;
+             test "reports its store to Cache_index.leaves"
+               test_walk_reports_store;
+           ];
+         group "Cache.attend"
+           [
+             test "on a whole index attends causally and keeps the cache"
+               test_attend_whole;
+             cases
+               "over a table writes the call's keys and attends over those \
+                each token sees within the store's reach"
+               ~id:(fun r -> Format.asprintf "%a" pp_window r)
+               reach_cases test_attend_table;
+             cases
+               "through a store in blocks attends over the closed blocks each \
+                token sees"
+               ~id:(fun ((name, _), r) ->
+                 Format.asprintf "%s, %a" name pp_window r)
+               block_cases
+               (fun (index, reach) -> test_attend_blocks index reach);
+             prop ~count:100 "with only reads the positions each token names"
+               only_gen law_only;
+             cases "raises" ~id:fst attend_refusals test_attend_raises;
            ];
          group "cached"
            [
@@ -1853,7 +2093,7 @@ let () =
              test "is the composition of its pieces" test_cached_pieces;
              test "composed with sinks is invariant under chunking"
                test_cached_sinks_chunking;
-             test "traces once for every position, table and window size"
+             test "traces once a store for every position and table"
                test_cached_one_program;
              test "writes a donated cache in its own storage"
                test_cached_donated_in_place;

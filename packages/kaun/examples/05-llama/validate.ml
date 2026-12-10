@@ -204,7 +204,7 @@ let validate (type b d) ~jit ~tol ~exact fx cfg
                 (Nx.slice [ A; R (at, at + len) ] ids)
             in
             (at + len, h :: hs, caches))
-        (0, [], Llama.cache ~placement:(fun _ ~axis:_ -> here) cfg ~slots:n dt)
+        (0, [], Llama.state cfg dt (Cache_index.room here (Counts (fun _ -> n))))
         [ 1; 7; n ]
     in
     to32 (Llama.logits cfg p (Nx.concatenate ~axis:1 (List.rev hs)))
@@ -219,11 +219,10 @@ let validate (type b d) ~jit ~tol ~exact fx cfg
   let context = n in
   let index = Cache_index.place on (Cache_index.rows ~context [| n; m |]) in
   let batch ids =
-    let caches =
-      Llama.cache
-        ~placement:(fun _ ~axis:_ -> Nx.placement ids)
-        cfg ~slots:(2 * context) dt
+    let room =
+      Cache_index.room (Nx.placement ids) (Counts (fun _ -> 2 * context))
     in
+    let caches = Llama.state cfg dt room in
     let h, _ = Llama.cached cfg p caches index ids in
     to32 (Llama.logits cfg p (Nx.slice [ A; I (n - 1) ] h))
   in

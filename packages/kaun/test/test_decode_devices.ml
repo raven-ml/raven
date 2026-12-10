@@ -100,10 +100,15 @@ let parallel (type d) (module Four : Nx.Devices with type d = d) m =
     norm = norm m.norm;
   }
 
+(* The pools hold positions up to the rotation's context, [slots] of them at
+   [at]. *)
+let store = Cache_index.Positions { reach = None; every = 1; context = 64 }
+let room at ~slots = Cache_index.room at (Counts (fun _ -> slots))
+
 let cache dtype ~slots at =
   List.init layers (fun _ ->
-      Attention.Cache.make ~slots ~kv_heads:(kv_dim / head_dim) ~head_dim dtype
-        at)
+      Attention.Cache.make ~kv_heads:(kv_dim / head_dim) ~head_dim
+        (room at ~slots) dtype store)
 
 (* A projection cut along its inputs asks for its sum, the devices' terms
    ({!Nx.Placement.partial}): the residual add keeps it, and one [close] after
@@ -458,7 +463,8 @@ let test_pools_cut_along_slots () =
   let run ~jit at at_pools =
     let p = Nx.Ptree.place (module Attention) at p in
     let c =
-      Attention.Cache.make ~slots:8 ~kv_heads:4 ~head_dim Nx.float32 at_pools
+      Attention.Cache.make ~kv_heads:4 ~head_dim (room at_pools ~slots:8)
+        Nx.float32 store
     in
     let index =
       Cache_index.place at

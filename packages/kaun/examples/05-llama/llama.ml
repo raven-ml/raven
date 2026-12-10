@@ -121,12 +121,23 @@ let block cfg b cache index x =
   in
   (close (Nx.add x mlp), cache)
 
-(* The pools, made where the kv-heads role places them. *)
-let cache ~placement cfg ~slots dtype =
-  let at = placement Kv_heads ~axis:1 in
+(* The decoding state: a key-value cache per block, whose store holds every
+   position the rotation reaches. *)
+
+module State = struct
+  type ('a, 'd) t = ('a, 'd) Attention.Cache.t list
+
+  let walk c l = Nx.Ptree.Walk.list Attention.Cache.walk c l
+end
+
+let state cfg dt room =
+  let store =
+    Cache_index.Positions
+      { reach = None; every = 1; context = Rope.context cfg.rope }
+  in
   List.init cfg.n_layers (fun _ ->
-      Attention.Cache.make ~slots ~kv_heads:cfg.n_kv_heads
-           ~head_dim:cfg.head_dim dtype at)
+      Attention.Cache.make ~cut:Kv_heads ~kv_heads:cfg.n_kv_heads
+        ~head_dim:cfg.head_dim room dt store)
 
 let cached cfg p caches index ids =
   let x, rev =
@@ -139,18 +150,15 @@ let cached cfg p caches index ids =
   in
   (x, List.rev rev)
 
-(* The whole index reads no cache, so its empty pools lie whole beside the ids,
-   and its positions where the ids are. *)
+(* The whole index reads no cache, so its pools of no slot lie whole beside the
+   ids, and its positions where the ids are. *)
 let hidden cfg p ids =
   let batch = Nx.dim 0 ids and seq = Nx.dim 1 ids in
   let at = Nx.placement ids in
-  let whole = Nx.Placement.(closed (uncut at)) in
-  let nothing =
-    cache
-      ~placement:(fun _ ~axis:_ -> whole)
-      cfg ~slots:0
-      (Nx.dtype p.norm.Rms_norm.gamma)
+  let room =
+    Cache_index.room Nx.Placement.(closed (uncut at)) (Counts (fun _ -> 0))
   in
+  let nothing = state cfg (Nx.dtype p.norm.Rms_norm.gamma) room in
   let index = Cache_index.place at (Cache_index.whole ~batch ~seq ()) in
   fst (cached cfg p nothing index ids)
 

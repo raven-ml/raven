@@ -113,15 +113,22 @@ let entry_bytes (type v s d) (x : (v, s, d) Nx.t) =
     0 (Nx.Repr.layouts x)
 
 (* The store of each array of a walk, in walk order: a pool's walk reports its
-   store's case and fields at the pool's path, then its entries at the field
-   [entries] below it. *)
+   store's case and fields at the pool's path, then walks its arrays below that
+   path, [entries] for {!pool}, [keys] and [values] for a key-value cache. An
+   array takes the store of the last pool reported on its path. *)
 let stores steps =
   let open Nx.Ptree in
-  let entries p = Path.add (Path.Field "entries") p in
+  let rec prefix a b =
+    match (a, b) with
+    | [], _ -> true
+    | s :: a, s' :: b -> s = s' && prefix a b
+    | _ :: _, [] -> false
+  in
+  let under p q = prefix (Path.segments p) (Path.segments q) in
   let rec go pools acc = function
     | [] -> List.rev acc
     | Report (p, Case tag) :: rest when String.equal tag sequence_tag ->
-        go ((entries p, Any Sequence) :: pools) acc rest
+        go ((p, Any Sequence) :: pools) acc rest
     | Report (p, Case tag) :: Report (_, Present some) :: rest
       when String.equal tag positions_tag -> (
         let reach, rest =
@@ -132,13 +139,11 @@ let stores steps =
         match rest with
         | Report (_, Int every) :: Report (_, Int context) :: rest ->
             let store = Any (Positions { reach; every; context }) in
-            go ((entries p, store) :: pools) acc rest
+            go ((p, store) :: pools) acc rest
         | rest -> go pools acc rest)
     | Leaf q :: rest ->
         let store =
-          List.find_map
-            (fun (p, s) -> if Path.equal p q then Some s else None)
-            pools
+          List.find_map (fun (p, s) -> if under p q then Some s else None) pools
         in
         go pools ((q, store) :: acc) rest
     | Report _ :: rest -> go pools acc rest
@@ -1032,6 +1037,81 @@ let write index p u =
       Nx.greater_equal_s (Nx.max ~axes:[ 1 ] ~keepdims:true (pos index)) 0L
     in
     { p with entries = Nx.where (per_entry fed x) u x }
+
+(* A layer's store *)
+
+(* [index] read in blocks of [m] positions, as a store in blocks reads it. *)
+let in_blocks ~fn m index =
+  if m = index.every then index
+  else begin
+    if index.every <> 1 then
+      invalid "%s: the index reads blocks of %d positions, the store %d" fn
+        index.every m;
+    (match index.tokens with
+    | Tabled { blocks; _ } when not (List.mem_assoc m blocks) ->
+        invalid
+          "%s: the index lacks the store, a table of blocks of %d positions" fn
+          m
+    | Packed _ -> invalid "%s: a packed index reads no blocks" fn
+    | Tabled _ | Whole _ | Laned _ -> ());
+    if Option.is_some index.draft then invalid "%s: a draft reads no blocks" fn;
+    if Option.is_some index.columns then
+      invalid "%s: an index that selects columns reads no blocks" fn;
+    { index with every = m; resolved = None }
+  end
+
+(* The columns of [only], the positions each token reads, [-1] for none. On a
+   whole index at stride 1 a column is a token of the lane, which is padded on
+   the left: position [p] is token [p + pad]. *)
+let only_columns index only =
+  let none = Nx.full_like only (-1L) in
+  let real = Nx.greater_equal_s only 0L in
+  let every = Int64.of_int index.every in
+  match index.tokens with
+  | Whole pos when index.every = 1 ->
+      let seq = Nx.dim 1 pos in
+      let last = Nx.slice [ A; R (seq - 1, seq) ] pos in
+      let pad = Nx.rsub_s (Int64.of_int (seq - 1)) last in
+      let pad = Nx.reshape [| Nx.dim 0 pos; 1; 1 |] pad in
+      Nx.where real (Nx.add only pad) none
+  | _ when index.every = 1 -> Nx.where real only none
+  | _ -> Nx.where real (Nx.div_s only every) none
+
+let for_store ~fn ?only (Positions { reach; every; context } : _ store) index =
+  (match reach with
+  | Some w when w <= 0 -> invalid "%s: the store's reach must be positive" fn
+  | _ -> ());
+  if every <= 0 || context <= 0 then
+    invalid "%s: the store's every and context must be positive, got %d and %d"
+      fn every context;
+  if Option.is_some index.window then
+    invalid "%s: the index has a window; the cache's store gives the reach" fn;
+  let index = in_blocks ~fn every index in
+  let width =
+    match (index.tokens, width index) with
+    | (Whole pos | Packed pos), _ -> columns ~every (Nx.dim 1 pos)
+    | _, w -> Option.value w ~default:0
+  in
+  let most = columns ~every context in
+  if width > most then
+    invalid "%s: the index is %d columns wide, past the store's %d" fn width
+      most;
+  let index = match reach with Some w -> window w index | None -> index in
+  match only with
+  | None -> index
+  | Some only ->
+      if Option.is_some index.draft then
+        invalid "%s: only is given in a tree" fn;
+      (match index.tokens with
+      | Packed _ -> invalid "%s: only is given on a packed index" fn
+      | Whole _ | Tabled _ | Laned _ -> ());
+      (match Nx.shape only with
+      | [| b; s; k |] when b = batch index && s = seq index && k > 0 -> ()
+      | _ ->
+          invalid "%s: only must have shape [%d; %d; n], n > 0" fn (batch index)
+            (seq index));
+      let columns = only_columns index only in
+      { index with columns = Some columns; resolved = None }
 
 (* Structure *)
 
