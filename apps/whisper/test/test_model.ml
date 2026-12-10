@@ -231,7 +231,10 @@ let whole m features =
   let audio = M.audio m features in
   let index = Kaun.Cache_index.whole ~batch:lanes ~seq:length () in
   M.logits m
-    (fst (M.decode m audio (M.cache m ~slots:0 Nx.Host.on) index tokens))
+    (fst
+       (M.decode m audio
+          (M.state m (Kaun.Cache_index.room Nx.Host.on (Counts (fun _ -> 0))))
+          index tokens))
 
 (* A decoding call: the logits of [decode]'s stream. *)
 let decode_logits m audio caches index ids =
@@ -243,7 +246,10 @@ let decode_logits m audio caches index ids =
 let stepwise ?(decode = decode_logits) m features =
   let audio = M.audio m features in
   let context = m.M.dims.n_text_ctx in
-  let caches = M.cache m ~slots:(lanes * context) Nx.Host.on in
+  let caches =
+    M.state m
+      (Kaun.Cache_index.room Nx.Host.on (Counts (fun _ -> lanes * context)))
+  in
   let first = Kaun.Cache_index.rows ~context (Array.make lanes prefix) in
   let ids a b = Nx.slice [ A; R (a, b) ] tokens in
   let logits, caches = decode m audio caches first (ids 0 prefix) in
@@ -283,7 +289,7 @@ let decoder_jit =
   test "Rune.jit of decode over the cache is as accurate as upstream" (fun () ->
       let open Nx.Ptree in
       let audio = list (instantiate (module M.Audio)) in
-      let caches = list (instantiate (module Kaun.Attention.Cache)) in
+      let caches = instantiate (module M.State) in
       let index = v Kaun.Cache_index.walk in
       let decode =
         Rune.jit
@@ -303,7 +309,10 @@ let decoder_jit =
 let shared_decode m audio ids =
   let batch = Nx.dim 0 ids and seq = Nx.dim 1 ids in
   let index = Kaun.Cache_index.whole ~batch ~seq () in
-  fst (M.decode m audio (M.cache m ~slots:0 Nx.Host.on) index ids)
+  fst
+    (M.decode m audio
+       (M.state m (Kaun.Cache_index.room Nx.Host.on (Counts (fun _ -> 0))))
+       index ids)
 
 let shared =
   let jitted =
@@ -347,7 +356,8 @@ let shared_refuses =
       let index = Kaun.Cache_index.whole ~batch:((2 * lanes) + 1) ~seq:1 () in
       raises_match Exn.invalid_arg (fun () ->
           M.decode model audio
-            (M.cache model ~slots:0 Nx.Host.on)
+            (M.state model
+               (Kaun.Cache_index.room Nx.Host.on (Counts (fun _ -> 0))))
             index
             (Nx.zeros Nx.int64 [| (2 * lanes) + 1; 1 |])))
 
@@ -390,8 +400,11 @@ let decoder_refuses =
       let audio = M.audio model features in
       let context = model.dims.n_text_ctx + 1 in
       let index = Kaun.Cache_index.rows ~context (Array.make lanes 1) in
-      let caches = M.cache model ~slots:(lanes * context) Nx.Host.on in
-      raises_match Exn.invalid_arg (fun () ->
+      let caches =
+        M.state model
+          (Kaun.Cache_index.room Nx.Host.on (Counts (fun _ -> lanes * context)))
+      in
+      raises_match (Exn.invalid_arg ~sub:"past the store's") (fun () ->
           M.decode model audio caches index (Nx.slice [ A; R (0, 1) ] tokens)))
 
 let () =

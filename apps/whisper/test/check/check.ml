@@ -331,7 +331,10 @@ let check_model weights assets oracle features greedy name ids =
       let ids = Nx.create Nx.int64 [| 1; n |] (Array.map Int64.of_int tokens) in
       let logits m enc =
         let index = Kaun.Cache_index.rows ~context:d.n_text_ctx [| n |] in
-        let caches = Whisper.Model.cache m ~slots:d.n_text_ctx Nx.Host.on in
+        let caches =
+          Whisper.Model.state m
+            (Kaun.Cache_index.room Nx.Host.on (Counts (fun _ -> d.n_text_ctx)))
+        in
         Whisper.Model.logits m
           (fst
              (Whisper.Model.decode m
@@ -399,7 +402,10 @@ let by_id path =
 let step_row m (start : Whisper.Decoding.start) features tokens i =
   let context = m.Whisper.Model.dims.n_text_ctx in
   let audio = Whisper.Model.audio m features in
-  let caches = Whisper.Model.cache m ~slots:context Nx.Host.on in
+  let caches =
+    Whisper.Model.state m
+      (Kaun.Cache_index.room Nx.Host.on (Counts (fun _ -> context)))
+  in
   let index = Kaun.Cache_index.rows ~context [| Array.length start.tokens |] in
   let ids a =
     Nx.create Nx.int64 [| 1; Array.length a |] (Array.map Int64.of_int a)

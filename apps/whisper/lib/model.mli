@@ -135,7 +135,8 @@ val encode :
     start sequence at once over [Kaun.Cache_index.rows ~context:n_text_ctx],
     then one token a call over {!Kaun.Cache_index.advance} of the index before.
     A token's position, read from the index, selects its learned position
-    embedding. *)
+    embedding. The decoding state ({!state}) holds every position below
+    [n_text_ctx], so an index wider than that raises. *)
 
 type 'a audio = { keys : 'a; values : 'a }
 (** The type for the audio features as one decoder block's cross-attention reads
@@ -145,9 +146,8 @@ type 'a audio = { keys : 'a; values : 'a }
 module Audio : Nx.Ptree.S with type ('a, 'd) t = 'a audio
 (** The structure of {!type-audio}, at the paths [keys] and [values]. A
     decoder's audio is [Nx.Ptree.list (Nx.Ptree.instantiate (module Audio))],
-    and its decoding state
-    [Nx.Ptree.list (Nx.Ptree.instantiate (module Kaun.Attention.Cache))]: with
-    {!Params} and {!Kaun.Cache_index.walk}, what a signature of {!decode} for
+    and its decoding state [Nx.Ptree.instantiate (module State)]: with {!Params}
+    and {!Kaun.Cache_index.walk}, what a signature of {!decode} for
     {!Rune.val-jit} takes. *)
 
 val audio :
@@ -160,17 +160,21 @@ val audio :
 
     Raises [Invalid_argument] if [features] does not have that shape. *)
 
-val cache :
-  ((float, 'b, 'd) Nx.t, 'd) t ->
-  slots:int ->
-  'd Nx.Placement.t ->
-  ((float, 'b, 'd) Nx.t, 'd) Kaun.Attention.Cache.t list
-(** [cache m ~slots at] is an empty decoding state at [at], at [m]'s dtype: one
-    key-value cache of [slots] slots per decoder block, in block order.
-    [Kaun.Cache_index.rows ~context lens] needs [Array.length lens * context] of
-    them, and {!Kaun.Cache_index.whole} none.
+module State :
+  Nx.Ptree.S with type ('a, 'd) t = ('a, 'd) Kaun.Attention.Cache.t list
+(** The decoding state's structure: one key-value cache per decoder block, in
+    block order. *)
 
-    Raises [Invalid_argument] if [slots] is negative. *)
+val state :
+  ((float, 'b, 'd) Nx.t, 'd) t ->
+  ('r, 'd) Kaun.Cache_index.room ->
+  ((float, 'b, 'd) Nx.t, 'd) State.t
+(** [state m room] is an empty decoding state made through [room], at [m]'s
+    dtype: one key-value cache per decoder block, whose store holds every
+    position below [n_text_ctx]. A room of no slots is the state a
+    {!Kaun.Cache_index.whole} call is given.
+
+    Raises [Invalid_argument] if the room's count is negative. *)
 
 val decode :
   ((float, 'b, 'd) Nx.t, 'd) t ->
@@ -196,8 +200,9 @@ val decode :
     differently.
 
     Raises [Invalid_argument] if [audio] or [caches] does not have one entry per
-    decoder block, the index's context exceeds [n_text_ctx], [audio]'s lanes do
-    not divide the index's, or as {!Kaun.Attention.cached} does. *)
+    decoder block, [audio]'s lanes do not divide the index's, or as
+    {!Kaun.Attention.cached} does, so if the index is wider than [n_text_ctx].
+*)
 
 val logits :
   ((float, 'b, 'd) Nx.t, 'd) t -> (float, 'b, 'd) Nx.t -> 'd Nx.float32_t

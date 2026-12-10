@@ -198,12 +198,24 @@ let audio m features =
       })
     m.decoder.blocks
 
-let cache m ~slots at =
+module State = struct
+  type ('a, 'd) t = ('a, 'd) Attention.Cache.t list
+
+  let walk c l = Nx.Ptree.Walk.list Attention.Cache.walk c l
+end
+
+(* The text's keys and values per block, every position below the text
+   context. *)
+let state m room =
   let d = m.dims in
-  let dtype = Nx.dtype m.decoder.ln.gamma in
+  let store =
+    Cache_index.Positions { reach = None; every = 1; context = d.n_text_ctx }
+  in
   List.init d.n_text_layer (fun _ ->
-      Attention.Cache.make ~slots ~kv_heads:d.n_text_head
-        ~head_dim:(text_head_dim d) dtype at)
+      Attention.Cache.make ~kv_heads:d.n_text_head ~head_dim:(text_head_dim d)
+        room
+        (Nx.dtype m.decoder.ln.gamma)
+        store)
 
 let decode m audio caches index ids =
   let d = m.dims and p = m.decoder in
@@ -211,10 +223,6 @@ let decode m audio caches index ids =
   if List.length audio <> blocks || List.length caches <> blocks then
     invalid_argf "Whisper.Model.decode: %d audio and %d caches for %d blocks"
       (List.length audio) (List.length caches) blocks;
-  if Cache_index.context index > d.n_text_ctx then
-    invalid_argf "Whisper.Model.decode: context %d exceeds n_text_ctx %d"
-      (Cache_index.context index)
-      d.n_text_ctx;
   let batch = Cache_index.batch index in
   List.iter
     (fun a ->

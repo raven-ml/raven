@@ -732,7 +732,8 @@ let sample_law =
         let h, _ =
           Whisper.Model.decode model
             (Whisper.Model.audio model f)
-            (Whisper.Model.cache model ~slots:0 Nx.Host.on)
+            (Whisper.Model.state model
+               (Kaun.Cache_index.room Nx.Host.on (Counts (fun _ -> 0))))
             index ids
         in
         let logits = Whisper.Model.logits model (Nx.slice [ A; I (k - 1) ] h) in

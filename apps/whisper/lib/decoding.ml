@@ -389,7 +389,7 @@ module State = struct
     let finished = field c "finished" tensor s.finished in
     let scores = field c "scores" tensor s.scores in
     let count = field c "count" tensor s.count in
-    let caches = field c "caches" (list Kaun.Attention.Cache.walk) s.caches in
+    let caches = field c "caches" Model.State.walk s.caches in
     { step; sampled; sums; live; table; finished; scores; count; caches }
 end
 
@@ -467,7 +467,8 @@ let decode m t o search (starts : _ starts) features =
   in
   (* The prefill: each audio's initial tokens once, through its group's first
      lane. *)
-  let caches = Model.cache m ~slots:(n * per) at in
+  let room = Kaun.Cache_index.room at (Counts (fun _ -> n * per)) in
+  let caches = Model.state m room in
   let h, caches =
     let valid = Nx.greater_equal_s starts.tokens 0L in
     let wcols = Nx.reshape [| 1; w |] (Nx.arange_at at Nx.int64 0 w 1) in
@@ -766,7 +767,7 @@ let languages m t features =
   let audio = Model.audio m features in
   let n = Nx.dim 0 features in
   let at = Nx.beside features in
-  let caches = Model.cache m ~slots:n at in
+  let caches = Model.state m (Kaun.Cache_index.room at (Counts (fun _ -> n))) in
   let index =
     Kaun.Cache_index.place at
       (Kaun.Cache_index.rows ~context:1 (Array.make n 1))
