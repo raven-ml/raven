@@ -478,8 +478,9 @@ let tensor_cores ~core_threads k =
 (* The threads of [k]'s SIMD group ({!Renderer.t.simd_threads}). *)
 let lanes k = (K.ren k).simd_threads
 
-(* The rows of a workgroup's SIMD groups without reuse, or of a thread's
-   registers with it, where each row reuses the other operand's loads. *)
+(* The SIMD groups of a workgroup without reuse, split between its rows and a
+   row's reduce ({!row_groups}), or the rows of a thread's registers with it,
+   where each row reuses the other operand's loads. *)
 let rows = 4
 
 (* The outputs of a thread in the columns layout. *)
@@ -711,12 +712,101 @@ let rows_candidates k w x =
   in
   own @ others
 
-(* How the streamed layout will take [k]'s axes, its guards held:
-   [`Rows (u, a, g, threads)], [g] the range of 4 rows and [threads] the
-   lanes along the contracted range [u] of its main access [a], or
-   [`Columns (g, k', across, wanted)] on [k'], a copy of [k] whose reuse is
-   already upcast, [across] the threads across [g] and [wanted] the threads of
-   the kernel; [None] when no layout's guards hold. *)
+(* The reduce range of the next stride of the access [a] in [k]: the lanes
+   continue onto it when they take [a]'s range of unit stride whole, and the
+   loads in flight come from it. *)
+let next_range k a =
+  let i = idx a in
+  List.filter_map
+    (fun r ->
+      match stride r i with
+      | Some s when Bigint.(gt s one) -> Some (s, r)
+      | _ -> None)
+    (contracted k)
+  |> List.stable_sort (fun (s, _) (t, _) -> Bigint.compare s t)
+  |> List.map snd
+  |> function
+  | n :: _ -> Some n
+  | [] -> None
+
+(* The lanes of the rows layout on [k]: [u] splits into [threads] local threads,
+   and when they take it whole and are fewer than a SIMD group's, the next range
+   [next] into as many more as make one. What they leave of the reduce, if
+   anything, or else the next range. *)
+let split_lanes k u threads next =
+  let whole =
+    Option.equal Bigint.equal
+      (known_size (shape_at k (axis_of k u)))
+      (Some (Bigint.of_int threads))
+  in
+  ignore (try_split k (axis_of k u) threads Opt.Local);
+  (match next with
+  | Some n when whole && threads < lanes k ->
+      let more = pow2_dividing n (lanes k / threads) in
+      if more > 1 then ignore (try_split k (axis_of k n) more Opt.Local)
+  | _ -> ());
+  if whole then Option.bind next (rest_of k) else rest_of k u
+
+(* The loads of its row a thread of [k]'s rows layout keeps in flight, its rows
+   not held, once its threads are laid out. A memory serves its bandwidth when
+   it holds its bandwidth times its latency in flight (Little's law), which the
+   renderer's [stream_threads] threads keep with [in_flight] loads each. A
+   kernel of [t] fewer threads keeps more a thread toward that sum, [ceil
+   (in_flight * stream_threads / t)], at most Postrange's bound on an unroll
+   ([unroll_max]), which binds below 8192 threads on sm_89: a thread that keeps
+   fewer waits on a load's latency more often. A size not known keeps
+   [in_flight]. On an RTX 5000 Ada, gpt-oss-20b's router at a decode step, 32
+   rows of 2880 bfloat16 values in 1024 threads, took 4.9 us a layer unrolled by
+   6 and 3.3 by 30. *)
+let row_in_flight k =
+  match prod_at k (K.axes_of k [ Global; Local; Warp ]) with
+  | Int t ->
+      let all = in_flight * (K.ren k).stream_threads in
+      max in_flight (min K.unroll_max ((all + t - 1) / t))
+  | Sym _ -> in_flight
+
+(* The SIMD groups of a workgroup along a row's reduce in the rows layout, its
+   rows not held, once its lanes are laid out on [k] and leave [left] of the
+   reduce: the most of [rows] and [rows / 2] that divide [left] and leave each
+   at least [in_flight] of it, where [left] exceeds its unroll at one SIMD group
+   a row, so that the lanes would loop; else 1. The other SIMD groups take rows.
+
+   A thread's trips over its row run in turn, each waiting out a load's latency,
+   which more loads in flight a thread do not hide: more threads must hold them.
+   Where one unrolled trip holds the row, a split doubles the threads and halves
+   each one's loads, so the loads in flight stay and the combine of the groups'
+   sums is added. On an RTX 5000 Ada, one row by a Q8_0 matrix of 260 rows of
+   8192, its 256 blocks a row left by the lanes, took 11.8 us at one SIMD group
+   a row and takes 6.3-6.5 at 4; one of 2048 rows of 512, its 16 blocks unrolled
+   by 8 at one group, 3.68 and 3.58 at 2. One of 260 rows of 512, which one trip
+   of 16 holds, took 1.57 us and 1.63 split, bfloat16 1.41 and 1.60. *)
+let row_groups k left =
+  let most n r =
+    let rec go w =
+      if w <= 1 then 1
+      else if
+        divisible_at k r w && Bigint.(geq (div n (of_int w)) (of_int in_flight))
+      then w
+      else go (w / 2)
+    in
+    go rows
+  in
+  match left with
+  | None -> 1
+  | Some r -> (
+      match known_size (shape_at k (axis_of k r)) with
+      | Some n when Bigint.(gt n (of_int (divisor_at_most r (row_in_flight k))))
+        ->
+          most n r
+      | _ -> 1)
+
+(* How the streamed layout will take [k]'s axes, its guards held: [`Rows (u, a,
+   g, threads, along)], [threads] the lanes along the contracted range [u] of
+   its main access [a], [along] the SIMD groups along a row's reduce and [g] the
+   range of [rows / along] rows, or [`Columns (g, k', across, wanted)] on [k'],
+   a copy of [k] whose reuse is already upcast, [across] the threads across [g]
+   and [wanted] the threads of the kernel; [None] when no layout's guards
+   hold. *)
 let streamed_layout k (w, x, reuse) =
   let held = Bigint.(gt reuse one) in
   match layout k w with
@@ -725,10 +815,16 @@ let streamed_layout k (w, x, reuse) =
       let threads = pow2_dividing u (lanes k) in
       if threads <= 1 then None
       else
+        let along =
+          if held then 1
+          else
+            let c = K.copy k in
+            row_groups c (split_lanes c u threads (next_range c a))
+        in
         Option.map
-          (fun g -> `Rows (u, a, g, threads))
+          (fun g -> `Rows (u, a, g, threads, along))
           (List.find_opt
-             (fun g -> divisible_at k g rows)
+             (fun g -> divisible_at k g (rows / along))
              (rows_candidates k w x))
   | Some (`Columns g) ->
       let c = K.copy k in
@@ -800,62 +896,25 @@ let unroll_together k x u =
         (units a))
     (accesses x)
 
-(* The loads of its row a thread of [k]'s rows layout keeps in flight, its
-   rows not held, once its threads are laid out. A memory serves its
-   bandwidth when it holds its bandwidth times its latency in flight
-   (Little's law), which the renderer's [stream_threads] threads keep with
-   [in_flight] loads each. A kernel of [t] fewer threads keeps more a thread
-   toward that sum, [ceil (in_flight * stream_threads / t)], at most
-   Postrange's bound on an unroll ([unroll_max]), which binds below 8192
-   threads on sm_89: a thread that keeps fewer waits on a load's latency
-   more often. A size not known keeps [in_flight]. On an RTX 5000 Ada,
-   gpt-oss-20b's router at a decode step, 32 rows of 2880 bfloat16 values in
-   1024 threads, took 4.9 us a layer unrolled by 6 and 3.3 by 30. *)
-let row_in_flight k =
-  match prod_at k (K.axes_of k [ Global; Local; Warp ]) with
-  | Int t ->
-      let all = in_flight * (K.ren k).stream_threads in
-      max in_flight (min K.unroll_max ((all + t - 1) / t))
-  | Sym _ -> in_flight
-
 (* The splits of the rows layout, on a copy of [k]. A split that Postrange
    refuses, as a local split past the shared memory, is skipped: the kernel
    only runs on the threads it has. *)
-let rows_layout k (w, x, reuse) (u, a, g, threads) =
+let rows_layout k (w, x, reuse) (u, a, g, threads, along) =
   let k = K.copy k in
-  let i = idx a in
   let held = Bigint.(gt reuse one) in
-  let whole =
-    Option.equal Bigint.equal
-      (known_size (shape_at k (axis_of k u)))
-      (Some (Bigint.of_int threads))
-  in
-  (* [w]'s reduce range of the next stride: the lanes continue onto it when
-     they take [u] whole, and the loads in flight come from it. *)
-  let next =
-    List.filter_map
-      (fun r ->
-        match stride r i with
-        | Some s when Bigint.(gt s one) -> Some (s, r)
-        | _ -> None)
-      (contracted k)
-    |> List.stable_sort (fun (s, _) (t, _) -> Bigint.compare s t)
-    |> List.map snd
-    |> function
-    | n :: _ -> Some n
-    | [] -> None
-  in
+  let next = next_range k a in
   if held then upcast_reuse k w reuse;
-  ignore (try_split k (axis_of k u) threads Opt.Local);
-  (match next with
-  | Some n when whole && threads < lanes k ->
-      let more = pow2_dividing n (lanes k / threads) in
-      if more > 1 then ignore (try_split k (axis_of k n) more Opt.Local)
-  | _ -> ());
-  ignore (try_split k (axis_of k g) rows (if held then Opt.Upcast else Opt.Local));
-  (* what the lanes leave of the reduce, if anything, or the next range *)
-  let left = if whole then Option.bind next (rest_of k) else rest_of k u in
+  let left = split_lanes k u threads next in
+  let rows = rows / along in
+  if rows > 1 then
+    ignore
+      (try_split k (axis_of k g) rows (if held then Opt.Upcast else Opt.Local));
   (match left with
+  | Some r when along > 1 -> ignore (try_split k (axis_of k r) along Opt.Local)
+  | _ -> ());
+  (* what the lanes and SIMD groups leave of the reduce, if anything, or the
+     next range *)
+  (match Option.bind left (rest_of k) with
   | Some r ->
       let n =
         divisor_at_most r (if held then in_flight_held else row_in_flight k)

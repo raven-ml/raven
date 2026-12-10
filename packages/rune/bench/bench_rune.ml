@@ -2353,6 +2353,51 @@ let finite gs =
     (Nx.all (Nx.isfinite (List.hd gs)))
     (List.tl gs)
 
+(* The bytes that a decode row's copies of its matrix span: 4 of the RTX 5000
+   Ada's 64 MiB L2, so that each call, reading the next copy, reads its matrix
+   from memory, as a decode step reads each layer's matrices once. *)
+let l2_span = 4 * 64 * 1024 * 1024
+
+(* A decode row's matrix: Q8_0 blocks, or bfloat16 values. *)
+type decode_matrix = Q8_0 | Bf16
+
+(* One float32 row of [k] values by a matrix of [n] rows through
+   [Nx_quant.apply], compiled, each call reading the next of the copies that
+   span [l2_span]. *)
+let decode_call matrix n k =
+  {
+    at =
+      (fun at ->
+        let x =
+          Nx.place at (Nx.Rng.normal ~key:(Nx.Rng.key 100) f32 [| 1; k |])
+        in
+        let copies w bytes =
+          Array.init ((l2_span + bytes - 1) / bytes) (fun _ -> Nx.place at w)
+        in
+        let next = ref 0 in
+        let rotate ws f () =
+          let w = ws.(!next mod Array.length ws) in
+          incr next;
+          ignore (synced (f w x))
+        in
+        match matrix with
+        | Q8_0 ->
+            let row = k / 32 * 34 in
+            let ws = copies (Nx.full Nx.uint8 [| n; row |] 0x11) (n * row) in
+            rotate ws
+              (Rune.jit (pair_fn ()) (fun w x ->
+                   Nx_quant.apply (Nx_quant.q8_0 w) x))
+        | Bf16 ->
+            let w =
+              Nx.cast Nx.bfloat16
+                (Nx.Rng.normal ~key:(Nx.Rng.key 101) f32 [| n; k |])
+            in
+            rotate
+              (copies w (n * k * 2))
+              (Rune.jit (pair_fn ()) (fun w x ->
+                   Nx_quant.apply (Nx_quant.float w) x)));
+  }
+
 (* A GPU row times its calls only: a GPU buffer's release allocates when the
    collector finalises it, so a call's count depends on the collection's
    phase. *)
@@ -3238,6 +3283,16 @@ let gpu_rows g =
               in
               fun () -> ignore (synced (f x)));
         };
+      (* Decode products of one row, their matrices read from memory: a
+         workgroup's 4 SIMD groups split between rows and a row's reduce. Q8_0
+         by 260 rows of 8192 and 512 of 2048 take 4 groups a row, 2048 of 512
+         take 2, and bfloat16 by 64 rows of 2048 takes 4; bfloat16 by 260 rows
+         of 512, which one unrolled trip of a SIMD group holds, keeps one. *)
+      on_gpu g "q8_0-decode-1x8192-to-260" (decode_call Q8_0 260 8192);
+      on_gpu g "q8_0-decode-1x2048-to-512" (decode_call Q8_0 512 2048);
+      on_gpu g "q8_0-decode-1x512-to-2048" (decode_call Q8_0 2048 512);
+      on_gpu g "bfloat16-decode-1x2048-to-64" (decode_call Bf16 64 2048);
+      on_gpu g "bfloat16-decode-1x512-to-260" (decode_call Bf16 260 512);
       (* A model's logits and their loss: a contraction of [2048 x 1024 x
          8192] products, returned, and the mean of its rows' log-sum-exp,
          which reads it stored. Stored once, into the result, the logits cost

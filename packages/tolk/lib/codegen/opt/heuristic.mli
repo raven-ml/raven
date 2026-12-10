@@ -67,35 +67,42 @@
     an axis the reduce contracts span the most bytes. No layout applies, and
     the kernel falls to the next rule, when it has no such access.
 
-    When that axis [u] is contracted, the kernel takes the rows layout, when
-    [u] splits into more than one thread and a global axis that the streamed
-    operand reads other than as a quotient divides by 4. A split that
-    {!Postrange.Scheduler.apply_opt} refuses is skipped.
-    {ul
-     {- With reuse, the axes it comes from are upcast, each by its share of
-        the largest divisor of the reuse up to 16; a reuse of [f] outputs
-        along one axis the operand does not read takes [ceil (f / 16)] passes
-        instead, of as many outputs each, the axis padded where they do not
-        divide it.}
-     {- [u] splits into the largest power of two of local threads, up to a
-        SIMD group's ({!Renderer.t.simd_threads}), that divides it, and when
-        they take [u] whole and are fewer, the contracted axis of the next
-        stride in the main access into as many more as make a SIMD group's
-        or divide it.}
-     {- The first global axis that the streamed operand reads, the other does
-        not and 4 divides, or else one both read, splits by 4: into local
-        threads without reuse, into upcast lanes with it.}
-     {- What the threads leave of [u], or else the axis of the next stride,
-        is unrolled by its largest divisor up to 8, or 4 with reuse. Without
-        reuse, a kernel of [t] threads, fewer than
-        {!Renderer.t.stream_threads} [S], takes up to [ceil (8 S / t)], at
-        most {!Postrange.Scheduler.unroll_max}: more loads in flight a
-        thread, toward the [8 S] that many threads keep.}
-     {- Each contracted axis that no split has taken, other than [u], and
-        along which the other operand is read at unit stride, is unrolled
-        whole where its values there fit one load of 16 bytes and a SIMD
-        group's lanes, stepping the other operand by its stride along [u],
-        load across more than a 128-byte line.}}
+    When that axis [u] is contracted, the kernel takes the rows layout, when [u]
+    splits into more than one thread and a global axis that the streamed operand
+    reads other than as a quotient divides by the rows of a workgroup below,
+    [4 / w]. A split that {!Postrange.Scheduler.apply_opt} refuses is skipped.
+    - With reuse, the axes it comes from are upcast, each by its share of the
+      largest divisor of the reuse up to 16; a reuse of [f] outputs along one
+      axis the operand does not read takes [ceil (f / 16)] passes instead, of as
+      many outputs each, the axis padded where they do not divide it.
+    - [u] splits into the largest power of two of local threads, up to a SIMD
+      group's ({!Renderer.t.simd_threads}), that divides it, and when they take
+      [u] whole and are fewer, the contracted axis of the next stride in the
+      main access into as many more as make a SIMD group's or divide it. These
+      are the lanes.
+    - Without reuse, a workgroup's 4 SIMD groups split into [w] along a row's
+      reduce and [4 / w] rows. What the lanes leave of [u], or else of the axis
+      of the next stride, is [n] loads of a lane a row, which a SIMD group
+      unrolls as below. Where [n] exceeds that unroll at one SIMD group a row,
+      so that the lanes would loop, [w] is the most of 4 and 2 that divides [n]
+      and leaves each SIMD group at least 8 of its loads, and that many local
+      threads split it; otherwise [w] is 1. A thread's trips run in turn, each
+      waiting out a load's latency, so a long row takes more SIMD groups, and a
+      row one trip holds keeps one. With reuse [w] is 1.
+    - The first global axis that the streamed operand reads, the other does not
+      and [4 / w] divides, or else one both read, splits by [4 / w] into local
+      threads without reuse, and by 4 into upcast lanes with it.
+    - What the lanes and SIMD groups leave of [u], or else of the axis of the
+      next stride, is unrolled by its largest divisor up to 8, or 4 with reuse.
+      Without reuse, a kernel of [t] threads, fewer than
+      {!Renderer.t.stream_threads} [S], takes up to [ceil (8 S / t)], at most
+      {!Postrange.Scheduler.unroll_max}: more loads in flight a thread, toward
+      the [8 S] that many threads keep.
+    - Each contracted axis that no split has taken, other than [u], and along
+      which the other operand is read at unit stride, is unrolled whole where
+      its values there fit one load of 16 bytes and a SIMD group's lanes,
+      stepping the other operand by its stride along [u], load across more than
+      a 128-byte line.
 
     When that axis is a global axis, the kernel takes the columns layout: after
     the upcast of the reuse, the axis splits into as many local threads as a

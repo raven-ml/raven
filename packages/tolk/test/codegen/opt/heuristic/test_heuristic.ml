@@ -964,16 +964,16 @@ let simd_cases =
     ("METAL:METAL:Apple9", 32);
   ]
 
-(* A decode step's product of one row by 512 columns over 4096 terms,
-   streamed along its matrix's rows, splits its reduce into a SIMD group's
-   threads. *)
+(* A decode step's product of one row by 8192 columns over 256 terms, streamed
+   along its matrix's rows, splits its reduce into a SIMD group's threads, which
+   loop over none of it: one SIMD group takes a row. *)
 let rows_take_simd =
   cases "a product streamed by its rows reduces over a SIMD group's threads"
     ~id:fst simd_cases (fun (t, simd) ->
       let ren =
         Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t))
       in
-      let s = K.v (dense 1 512 4096) ren in
+      let s = K.v (dense 1 8192 256) ren in
       K.convert_loop_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
       shows "streamed" streams o;
@@ -983,17 +983,20 @@ let rows_take_simd =
            1
            (ranges_at o ~reduce:true [ Local ])))
 
-(* A decode step's product of few rows, streamed along its matrix's rows,
-   keeps more loads in flight a thread where it runs fewer threads than the
-   renderer's [stream_threads] [S]: [t] threads unroll what their lanes
+(* A decode step's product of few rows, streamed along its matrix's rows, keeps
+   more loads in flight a thread where it runs fewer threads than the renderer's
+   [stream_threads] [S]: [t] threads unroll what their lanes and SIMD groups
    leave of the reduce by its largest divisor up to [ceil (8 S / t)], at most
-   32. gpt-oss's router, 32 rows of 2880, runs 1024 threads on CUDA, 8
-   workgroups of 4 rows, and its lanes leave 90 values, of which it unrolls
-   30 (6 at 8 a thread); on gfx942, whose waves are 64 threads, 2048 threads
-   and 45 values, 15. 512 rows of 4096 run 16384 threads on CUDA and unroll
-   16 of the 128, and on Apple9, whose [S] is 16384, 8. 1000 rows of 2880 run
-   32000 threads and unroll 9 of 90, ceil (8 S / t); 2880 rows run 92160 and
-   unroll 6, as many threads do. *)
+   32. gpt-oss's router, 32 rows of 2880, leaves 90 values to the lanes on CUDA,
+   which 30 of 1024 threads would not hold in one trip: two SIMD groups take
+   each row, 2048 threads, and each unrolls 15 of its 45 values. On gfx942,
+   whose waves are 64 threads, its lanes leave 45, which no 2 divides: 2048
+   threads unroll 15. 512 rows of 4096 leave 128, split over 4 SIMD groups:
+   65536 threads unroll 8 of 32, on CUDA and on Apple9, whose [S] is 16384. 1000
+   and 2880 rows of 2880 split their 90 over 2 and unroll 5 of 45, its largest
+   divisor up to 8, as many threads do. 260 rows of 512 run 8320 threads, whose
+   unroll of 32 takes the 16 values the lanes leave in one trip: one SIMD group
+   takes a row and unrolls 16. *)
 let rows_in_flight =
   let cases_of t = List.map (fun (shape, unroll) -> ((t, shape), unroll)) in
   cases
@@ -1002,11 +1005,14 @@ let rows_in_flight =
     ~id:(fun ((t, (n, k)), _) -> Printf.sprintf "%s, %d rows of %d" t n k)
     (cases_of "CUDA:CUDA:sm_89"
        [
-         ((32, 2880), 30); ((512, 4096), 16); ((1000, 2880), 9);
-         ((2880, 2880), 6);
+         ((32, 2880), 15);
+         ((512, 4096), 8);
+         ((1000, 2880), 5);
+         ((2880, 2880), 5);
+         ((260, 512), 16);
        ]
     @ cases_of "AMD:HIP:gfx942" [ ((32, 2880), 15) ]
-    @ cases_of "METAL:METAL:Apple9" [ ((32, 2880), 30); ((512, 4096), 8) ])
+    @ cases_of "METAL:METAL:Apple9" [ ((32, 2880), 15); ((512, 4096), 8) ])
     (fun ((t, (cols, depth)), unroll) ->
       let ren =
         Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t))
@@ -1020,6 +1026,198 @@ let rows_in_flight =
            (fun n r -> n * Bigint.to_int (size r))
            1
            (ranges_at o ~reduce:true [ Upcast ])))
+
+(* [out[i] = sum over b, j of x[32 b + j] d[i, b] q[i, b, j]] over [rows] rows
+   and [depth] terms: one row by a Q8_0 matrix, as rune compiles it. Each block
+   of a row's 32 values stores its float16 scale [d], in two bytes, then its 32
+   signed bytes [q]. *)
+let q8_0 rows depth =
+  let blocks = depth / 32 in
+  let row_bytes = blocks * 34 in
+  let open Ops.O in
+  let param slot size dt = Shape.param ~shape:[ Ops.Int size ] slot dt in
+  let out = param 0 rows Dtype.Bfloat16
+  and x = param 1 depth Dtype.Bfloat16
+  and q = param 2 Stdlib.(rows * row_bytes) Dtype.Uint8 in
+  let i = Ops.range ~axis_type:Weak (Ops.Int rows) [ 2 ]
+  and b = Ops.range ~axis_type:Weak (Ops.Int blocks) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Ops.Int 32) [ 1 ] in
+  let block = (i * int row_bytes) + (b * int 34) in
+  let byte at = Ops.cast (Ops.index q [ at ]) Dtype.Uint16 in
+  let scale =
+    Ops.bitcast
+      (byte block + Ops.shl (byte (block + int 1)) (Ops.int ~dtype:Uint16 8))
+      Float16
+  in
+  let code =
+    Ops.bitcast
+      (Ops.index q [ (b * int 34) + j + (i * int row_bytes) + int 2 ])
+      Int8
+  in
+  let ld v = Ops.cast v Dtype.Float32 in
+  let sum =
+    Ops.reduce
+      (ld (Ops.index x [ (b * int 32) + j ]) * (ld code * ld scale))
+      Add [ b; j ]
+  in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store (Ops.index out [ i ]) (Ops.cast sum Bfloat16)) [ i ] ]
+
+(* A matrix's format: dense values of a type, or Q8_0's blocks. *)
+type format = Dense of Dtype.t | Q8_0
+
+(* One row by a matrix of [s_rows] rows of [s_depth] values of [s_format] on
+   [s_ren]. *)
+type split_case = {
+  s_ren : Renderer.t;
+  s_format : format;
+  s_rows : int;
+  s_depth : int;
+}
+
+let pp_split_case ppf c =
+  Format.fprintf ppf "%d by %d, %s, on %s:%s" c.s_rows c.s_depth
+    (match c.s_format with
+    | Dense dt -> Format.asprintf "%a" Dtype.pp dt
+    | Q8_0 -> "Q8_0")
+    c.s_ren.target.device c.s_ren.target.arch
+
+let split_kernel c =
+  let s =
+    K.v
+      (match c.s_format with
+      | Dense dt -> dense ~matrix:dt 1 c.s_rows c.s_depth
+      | Q8_0 -> q8_0 c.s_rows c.s_depth)
+      c.s_ren
+  in
+  K.convert_loop_to_global s;
+  Heuristic.hand_coded_optimizations s
+
+(* The threads of [o]'s workgroup along its outputs, its rows, and along its
+   reduce. *)
+let workgroup_threads o =
+  let threads ~reduce =
+    List.fold_left
+      (fun n r -> n * Bigint.to_int (size r))
+      1
+      (ranges_at o ~reduce [ Local ])
+  in
+  (threads ~reduce:false, threads ~reduce:true)
+
+(* The rows layout's SIMD groups along a row of [c] (heuristic.mli): its lanes,
+   the largest power of two up to a SIMD group's threads [L] that divides [k],
+   leave [k / L] of each row, which [n L] threads at one SIMD group a row unroll
+   by its largest divisor up to [ceil (8 S / (n L))], between 8 and 32. Where
+   what they leave exceeds that unroll, the lanes would loop, and the SIMD
+   groups along a row are the most of 4 and 2 that divide it and keep 8 of it
+   each; otherwise 1. [(lanes, left, loops, along)]. *)
+let split_of c =
+  let rec lanes l = if c.s_depth mod l = 0 then l else lanes (l / 2) in
+  let l = lanes c.s_ren.simd_threads in
+  let left = c.s_depth / l and t = c.s_rows * l in
+  let cap =
+    max 8 (min K.unroll_max (((8 * c.s_ren.stream_threads) + t - 1) / t))
+  in
+  let loops = left > largest_divisor (Bigint.of_int left) cap in
+  let fits w = left mod w = 0 && left / w >= 8 in
+  let along =
+    if not loops then 1 else if fits 4 then 4 else if fits 2 then 2 else 1
+  in
+  (l, left, loops, along)
+
+(* A product of one row by a matrix streamed along its rows splits a workgroup's
+   4 SIMD groups into [w] along a row's reduce and [4 / w] rows, [w] the most of
+   4 and 2 that divides what the lanes leave of a row and keeps 8 of it each,
+   where that exceeds its unroll at one SIMD group a row, else 1; its matrix's
+   rows divide by [4 / w], or the layout does not apply, and its workgroup is
+   not one of [4 / w] rows of [w] SIMD groups. Drawn over the GPU targets,
+   CDNA's waves of 64 threads and Apple9 among them, dense and Q8_0 matrices,
+   rows that 4, 2 or nothing divides, and reduces of one trip, of a loop and of
+   45 values. *)
+let rows_split =
+  let gen =
+    let open Gen in
+    let* s_ren = of_list block_targets in
+    let* s_format =
+      of_list [ Dense Dtype.Float32; Dense Dtype.Bfloat16; Q8_0 ]
+    in
+    let* s_rows =
+      frequency
+        [
+          (3, of_list [ 64; 260; 1024; 4096 ]);
+          (1, of_list [ 2048; 16384 ]);
+          (1, of_list [ 257; 259 ]);
+          (1, of_list [ 258; 130 ]);
+        ]
+    in
+    let+ s_depth =
+      frequency
+        [
+          (2, of_list [ 256; 512 ]);
+          (2, constant 1440);
+          (3, of_list [ 2048; 2880; 8192 ]);
+        ]
+    in
+    { s_ren; s_format; s_rows; s_depth }
+  in
+  prop "a workgroup's SIMD groups split between rows and a row's reduce"
+    ~count:400 (Gen.with_pp pp_split_case gen) (fun c ->
+      let lanes, _, loops, along = split_of c in
+      let o = split_kernel c in
+      let fits = c.s_rows mod (4 / along) = 0 in
+      cover "four SIMD groups along a row" (fits && along = 4);
+      cover "two along a row" (fits && along = 2);
+      cover "one along a row, the lanes looping" (fits && loops && along = 1);
+      cover "one along a row, one trip" (fits && not loops);
+      cover "rows that 4 does not divide, split" (fits && c.s_rows mod 4 <> 0);
+      cover "rows the split leaves undivided" (not fits);
+      cover "Q8_0, split" (fits && c.s_format = Q8_0 && along > 1);
+      cover "64 lanes, split" (fits && lanes = 64 && along > 1);
+      cover "Apple9, split" (fits && c.s_ren.target.arch = "Apple9" && along > 1);
+      let layout o = workgroup_threads o = (4 / along, along * lanes) in
+      if not fits then lacks "the rows layout" layout o
+      else begin
+        shows "streamed" streams o;
+        let rows, reduce = workgroup_threads o in
+        equal ~msg:"lanes and SIMD groups along a row" int (along * lanes)
+          reduce;
+        equal ~msg:"rows a workgroup" int (4 / along) rows
+      end)
+
+(* Rows layouts of qwen4's and gpt-oss's decode steps on CUDA: one row by Q8_0
+   matrices of 260 rows of 8192, whose lanes leave 256 blocks a row and 4 SIMD
+   groups take each row; of 8192 rows of 256, 8 blocks that one trip holds; of
+   2048 rows of 512, 16 blocks in two trips of 8, split over 2; of 260 rows of
+   512, whose 8320 threads unroll its 16 blocks in one trip. A bfloat16 matrix
+   of 32 rows of 2880, gpt-oss's router, leaves 90 values, over 2. On gfx942 the
+   lanes of 260 rows of 8192 leave 128 blocks, over 4, and of 32 rows of 2880,
+   45 values, which no 2 divides. [(along, rows)]. *)
+let rows_split_cases =
+  let target t =
+    Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t))
+  in
+  let case t s_format s_rows s_depth groups =
+    ({ s_ren = target t; s_format; s_rows; s_depth }, groups)
+  in
+  let cuda = "CUDA:CUDA:sm_89" and cdna = "AMD:HIP:gfx942" in
+  cases "a product streamed by its rows splits its SIMD groups as recorded"
+    ~id:(fun (c, _) -> Format.asprintf "%a" pp_split_case c)
+    [
+      case cuda Q8_0 260 8192 (4, 1);
+      case cuda Q8_0 8192 256 (1, 4);
+      case cuda Q8_0 2048 512 (2, 2);
+      case cuda Q8_0 260 512 (1, 4);
+      case cuda (Dense Dtype.Bfloat16) 32 2880 (2, 2);
+      case cdna Q8_0 260 8192 (4, 1);
+      case cdna (Dense Dtype.Bfloat16) 32 2880 (1, 4);
+    ]
+    (fun (c, (along, rows)) ->
+      let o = split_kernel c in
+      shows "streamed" streams o;
+      let lanes = c.s_ren.simd_threads in
+      let rows', reduce = workgroup_threads o in
+      equal ~msg:"lanes and SIMD groups along a row" int (along * lanes) reduce;
+      equal ~msg:"rows a workgroup" int rows rows')
 
 (* A product streamed by its matrix's columns splits its reduce into the
    threads the columns layout wants (heuristic.mli), halved until the
@@ -5215,6 +5413,8 @@ let () =
              coalesces;
              unrolls_in_flight;
              rows_in_flight;
+             rows_split;
+             rows_split_cases;
              loads_together;
              columns_split;
              columns_pad;

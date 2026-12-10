@@ -2388,11 +2388,16 @@ Withdrawn: multi-device is out of scope, see README.
     the largest divisor of `R` up to 16 (D92's runs, as a term of `R`); `u`
     splits into up to 32 local threads, and when they take `u` whole and are
     fewer, the contracted range of the next stride into as many more as make
-    32; 4 rows, of a global axis `W` reads and the other operand does not
-    (D96's part), else one both read, go to 4 SIMD groups at `R = 1` and to
-    each thread's registers at `R > 1`; what the threads leave of `u`, or
-    else the range of the next stride, is unrolled by its largest divisor up
-    to 8, or 4 with rows held. A kernel of rows not held that runs `t`
+    32; at `R = 1` the workgroup's 4 SIMD groups split into `w` along a
+    row's reduce and `4 / w` rows, of a global axis `W` reads and the other
+    operand does not (D96's part), else one both read, that `4 / w` divides:
+    where what the lanes leave of `u`, or else of the range of the next
+    stride, exceeds its unroll at one SIMD group a row, so that the lanes
+    would loop, `w` is the most of 4 and 2 that divides it and leaves each
+    SIMD group at least 8 of it, else 1. At `R > 1` 4 rows go to each
+    thread's registers and `w` is 1. What the lanes and SIMD groups leave is
+    unrolled by its largest divisor up to 8, or 4 with rows held. A kernel
+    of rows not held that runs `t`
     threads, fewer than `stream_threads` `S`, unrolls up to `ceil (8 S /
     t)`, at most `Postrange.Scheduler.unroll_max` (32, tinygrad's bound on
     an unroll): it keeps more loads in flight a thread toward the `8 S`
@@ -2489,16 +2494,50 @@ Withdrawn: multi-device is out of scope, see README.
   4096 6.78 and 5.89, 384 by 384 even. Float32 gains less: bfloat16's
   unrolled loads, which the C source lists apart from the sum that reads
   them, ptxas issues before the first multiply-add, 60 at 70 registers for
-  the router, where float32's interleave, about 12 in flight. Untimed: the
-  decoded operands (Q8_0 and MXFP4 products of few outputs, routed
-  experts), float16, AMD and Metal.
+  the router, where float32's interleave, about 12 in flight. The SIMD
+  groups along a row: a thread's trips over its row run in turn, each
+  waiting out a load's latency, so a product of few rows waits on latency
+  for lack of SIMD groups. llama.cpp b13098's mmvq is the datapoint: on Ada
+  4 warps take a row of one column (`mmvq.cu:494-510`), and
+  `should_use_small_k` turns a row that the block covers in one loop
+  iteration back into 4 rows a block (`mmvq.cu:1265-1269`). One row alone
+  on CUDA, its matrix past the L2: Q8_0 260 by 8192 (qwen4's residual
+  `down_inject`) 11.8 us and 6.3-6.5 at 4 groups, 2048 by 4096 20.7 and
+  18.8, 512 by 2048 4.29 and 3.66, 12288 by 2048 52.5 and 51.9, the head,
+  248320 by 2048, 1023 and 1018, 2048 by 512 3.68 and 3.58 at 2 groups;
+  bfloat16 32 by 2880, gpt-oss's router, 2.37 and 1.63, 512 by 2880 7.42
+  and 6.85; qwen4's decode step at depth 512 10.25 and 10.00 ms of device
+  time, two alternations, 9.84 and 9.61. A row one unrolled trip holds
+  keeps one group: split, Q8_0 260 by 512 took 1.57 us and 1.63, bfloat16
+  1.41 and 1.60, 64 by 512 1.18 and 1.25, float32 1.22 and 1.28. The worst
+  residue measured is float32 260 by 2048, two trips of a thread, 5.31 and
+  5.44. gpt-oss-20b's decode rows, its weights loaded, 7.99 and 7.97 ms,
+  `decode-q8_0` 5.98 and 5.93. Held rows keep one group a row: rows in
+  registers with groups along took up to 2.9x (12288 by 2048 at 8 rows, 61
+  and 175 us), yet held few rows are slow (260 by 8192 at 2 rows takes 25.8
+  us, one row a thread with 4 groups along 8.0), an open cost. A layout
+  whose next range is a K-quant block's two halves leaves 2 and keeps one
+  group a row. Split along its outermost range instead, lone Q4_K 260 by
+  8192 took 15.78 us and 5.54, 260 by 2048 3.84 and 2.24, 1024 by 8192
+  16.90 and 12.06, Q6_K 260 by 8192 19.1 and 12.8, but qwen4's routed
+  experts, gathered and fused, 0.890 ms a step and 1.100 (gate and up),
+  0.467 and 0.528 (down), the step 9.608 and 9.900: lone K-quant products
+  of few rows run 2-3x slower than split, an open cost. AMD and Metal take
+  the groups unmeasured: each thread of the workgroup sums its 4 groups'
+  partials, 128 steps, 256 on a wave of 64, where it summed 32, or 64.
+  Untimed:
+  MXFP4 products of few outputs and routed experts, float16, AMD and
+  Metal.
 - **Pinned by:** the Heuristic suite: `hand_coded_optimizations ›
   optimises each recorded case as its golden states`, cases `matvec_*`,
   `vecmat_*`,
   `gpt_oss_*`, `experts_down_*`, `routed_blocks_*`, `routed_own_*`,
   `routed_shared_*`, `routed_at_bound_*` and `routed_past_bound_*`,
   `shared_keys_*`, `rows_m{4,12,32}_*`, `q8_0_blocks_*`, `gguf_mxfp4_*`,
-  `mxfp4_m12_*`, `rows_short_*` and `routed_by_argmax_*`; `streaming › the
+  `mxfp4_m12_*`, `rows_short_*` and `routed_by_argmax_*`; the Codegen
+  suite's `linearizer_fail_1_*`; `streaming › a workgroup's SIMD groups
+  split between rows and a row's reduce`, `› a product streamed by its rows
+  splits its SIMD groups as recorded`, `› the
   streamed operand's reuse outside a thread is its reuse over its tile`, `› a
   SIMD group's load of an operand streamed along the reduce reads whole
   sectors`, `› the unroll is the largest divisor of its loop up to 8, 4 with
@@ -2520,7 +2559,8 @@ Withdrawn: multi-device is out of scope, see README.
   cases `double_sum_group`, `double_sum_group_twice` and
   `double_sum_unrolled_group`; on fudge, tolk's bench `stream/*`
   (`stream/mxfp4-12` with its decode
-  stored as float32, D163) and `gpt_oss/*` rows and kaun's `Quant/cuda/*` rows.
+  stored as float32, D163) and `gpt_oss/*` rows, kaun's `Quant/cuda/*` rows
+  and rune's `Cuda/q8_0-decode-*` and `Cuda/bfloat16-decode-*` rows.
 
 ## D90. A linked schedule resolves its launches at link
 

@@ -5,11 +5,12 @@
 # host: fudge · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
 # pending: wall_time of decode/512, prefill/512 and their -q8_0 rows, recorded on a busy machine, to record on a quiet one
+# forced: blessed decode/512 decode-q8_0/512 under load 1.0 on 2 cores
 
 decode-q8_0/512	alloc_words	exact	83465
-decode-q8_0/512	wall_time	batch=1	n=20	5.952e-03	5.933e-03 5.934e-03 5.935e-03 5.948e-03 5.949e-03 5.951e-03 5.951e-03 5.952e-03 5.952e-03 5.952e-03 5.952e-03 5.953e-03 5.954e-03 5.954e-03 5.956e-03 5.956e-03 5.957e-03 5.959e-03 5.964e-03 6.155e-03
+decode-q8_0/512	wall_time	batch=1	n=20	5.923e-03	5.905e-03 5.910e-03 5.914e-03 5.915e-03 5.920e-03 5.920e-03 5.920e-03 5.921e-03 5.921e-03 5.922e-03 5.923e-03 5.924e-03 5.924e-03 5.924e-03 5.924e-03 5.927e-03 5.931e-03 5.933e-03 5.933e-03 6.150e-03
 decode/512	alloc_words	exact	81161
-decode/512	wall_time	batch=1	n=20	7.985e-03	7.974e-03 7.977e-03 7.978e-03 7.978e-03 7.979e-03 7.979e-03 7.980e-03 7.981e-03 7.981e-03 7.985e-03 7.985e-03 7.985e-03 7.986e-03 7.987e-03 7.988e-03 7.991e-03 7.991e-03 7.992e-03 7.995e-03 8.189e-03
+decode/512	wall_time	batch=1	n=20	7.971e-03	7.959e-03 7.960e-03 7.961e-03 7.961e-03 7.962e-03 7.964e-03 7.965e-03 7.969e-03 7.969e-03 7.971e-03 7.972e-03 7.972e-03 7.973e-03 7.973e-03 7.973e-03 7.974e-03 7.974e-03 7.977e-03 7.980e-03 8.165e-03
 prefill-q8_0/512	alloc_words	exact	83377
 prefill-q8_0/512	wall_time	batch=1	n=20	4.349e-02	4.313e-02 4.323e-02 4.326e-02 4.327e-02 4.329e-02 4.343e-02 4.345e-02 4.347e-02 4.348e-02 4.349e-02 4.349e-02 4.349e-02 4.349e-02 4.349e-02 4.350e-02 4.350e-02 4.350e-02 4.350e-02 4.351e-02 4.353e-02
 prefill/512	alloc_words	exact	81073

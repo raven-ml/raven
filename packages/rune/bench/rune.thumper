@@ -83,6 +83,8 @@
 # pending: wall_time of WarmStart/donated-ties-2000-leaves, to record on a quiet machine
 # pending: wall_time of Jit/callback-over-64-donated, to record on a quiet machine
 # pending: wall_time of Jit/matmul-plus-remainder-float32-64x4096-by-512, to record on a quiet machine
+# forced: blessed Cuda/q8_0-decode-1x8192-to-260 Cuda/q8_0-decode-1x2048-to-512 Cuda/q8_0-decode-1x512-to-2048 Cuda/bfloat16-decode-1x2048-to-64 Cuda/bfloat16-decode-1x512-to-260 under load 1.6 on 2 cores
+# pending: wall_time of Cuda/q8_0-decode-1x8192-to-260, Cuda/q8_0-decode-1x2048-to-512, Cuda/q8_0-decode-1x512-to-2048, Cuda/bfloat16-decode-1x2048-to-64 and Cuda/bfloat16-decode-1x512-to-260, to record on a quiet machine
 
 Attention/jit-f32-8x512x64-causal	alloc_words	exact	869
 Attention/jit-f32-decode-8x4096x64	alloc_words	exact	869
@@ -108,6 +110,8 @@ Cuda/attention/jit-grad-bf16-8x2048x110-full	wall_time	batch=8	n=20	1.058e-03	1.
 Cuda/attention/jit-grad-bf16-8x2048x256-full	wall_time	batch=2	n=20	3.840e-03	3.636e-03 3.657e-03 3.706e-03 3.709e-03 3.729e-03 3.790e-03 3.817e-03 3.818e-03 3.819e-03 3.835e-03 3.845e-03 3.854e-03 3.854e-03 3.867e-03 3.874e-03 3.922e-03 3.933e-03 3.935e-03 3.937e-03 4.127e-03
 Cuda/attention/jit-grad-f32-8x2048x160-full	wall_time	batch=1	n=20	5.211e-03	4.899e-03 4.906e-03 4.909e-03 4.968e-03 5.139e-03 5.185e-03 5.191e-03 5.192e-03 5.195e-03 5.198e-03 5.224e-03 5.230e-03 5.232e-03 5.235e-03 5.237e-03 5.238e-03 5.243e-03 5.255e-03 5.256e-03 5.290e-03
 Cuda/attention/jit-grad-f32-8x4096x160-full	wall_time	batch=1	n=20	2.028e-02	1.948e-02 1.951e-02 2.006e-02 2.007e-02 2.009e-02 2.012e-02 2.015e-02 2.015e-02 2.021e-02 2.027e-02 2.028e-02 2.030e-02 2.034e-02 2.040e-02 2.043e-02 2.043e-02 2.044e-02 2.045e-02 2.073e-02 2.073e-02
+Cuda/bfloat16-decode-1x2048-to-64	wall_time	batch=1024	n=20	7.940e-06	7.829e-06 7.885e-06 7.897e-06 7.922e-06 7.928e-06 7.932e-06 7.934e-06 7.934e-06 7.934e-06 7.935e-06 7.944e-06 7.948e-06 7.950e-06 7.950e-06 7.960e-06 7.964e-06 7.972e-06 7.998e-06 8.003e-06 8.069e-06
+Cuda/bfloat16-decode-1x512-to-260	wall_time	batch=1024	n=20	7.580e-06	7.479e-06 7.552e-06 7.559e-06 7.565e-06 7.566e-06 7.568e-06 7.572e-06 7.576e-06 7.577e-06 7.579e-06 7.580e-06 7.584e-06 7.586e-06 7.589e-06 7.600e-06 7.616e-06 7.636e-06 7.636e-06 7.646e-06 7.753e-06
 Cuda/binomial-float32-64K	wall_time	batch=8	n=20	7.141e-04	6.984e-04 6.991e-04 6.995e-04 7.000e-04 7.012e-04 7.017e-04 7.023e-04 7.083e-04 7.094e-04 7.140e-04 7.142e-04 7.149e-04 7.150e-04 7.159e-04 7.164e-04 7.165e-04 7.170e-04 7.172e-04 7.315e-04 7.453e-04
 Cuda/cat-16-columns-of-exp-64x64	wall_time	batch=1024	n=20	7.171e-06	7.095e-06 7.097e-06 7.135e-06 7.153e-06 7.155e-06 7.158e-06 7.159e-06 7.162e-06 7.164e-06 7.167e-06 7.174e-06 7.176e-06 7.178e-06 7.181e-06 7.181e-06 7.186e-06 7.187e-06 7.211e-06 7.231e-06 7.313e-06
 Cuda/cat-unequal-64-sines	wall_time	batch=256	n=20	2.786e-05	2.776e-05 2.778e-05 2.780e-05 2.781e-05 2.782e-05 2.783e-05 2.783e-05 2.784e-05 2.785e-05 2.786e-05 2.787e-05 2.787e-05 2.788e-05 2.788e-05 2.788e-05 2.789e-05 2.792e-05 2.793e-05 2.793e-05 2.822e-05
@@ -120,6 +124,9 @@ Cuda/matmul-float32-merged-heads-16384x4x110x440	wall_time	batch=16	n=20	3.081e-
 Cuda/matmul-float32-transposed-1500x1280x5120	wall_time	batch=8	n=20	7.171e-04	7.038e-04 7.041e-04 7.044e-04 7.046e-04 7.047e-04 7.049e-04 7.052e-04 7.078e-04 7.154e-04 7.159e-04 7.184e-04 7.194e-04 7.200e-04 7.259e-04 7.306e-04 7.307e-04 7.310e-04 7.312e-04 7.314e-04 7.990e-04
 Cuda/matmul-float32-transposed-16384x440x1320	wall_time	batch=8	n=20	8.760e-04	8.553e-04 8.560e-04 8.573e-04 8.586e-04 8.610e-04 8.617e-04 8.619e-04 8.665e-04 8.673e-04 8.757e-04 8.763e-04 8.781e-04 8.790e-04 8.799e-04 8.815e-04 8.877e-04 9.053e-04 9.106e-04 9.773e-04 9.795e-04
 Cuda/matmul-float32-transposed-pairs-16384x440x440	wall_time	batch=16	n=20	3.974e-04	3.771e-04 3.829e-04 3.830e-04 3.836e-04 3.915e-04 3.947e-04 3.962e-04 3.966e-04 3.972e-04 3.973e-04 3.975e-04 3.979e-04 3.983e-04 3.995e-04 3.996e-04 3.999e-04 4.000e-04 4.015e-04 4.586e-04 5.185e-04
+Cuda/q8_0-decode-1x2048-to-512	wall_time	batch=512	n=20	9.566e-06	9.524e-06 9.526e-06 9.540e-06 9.544e-06 9.544e-06 9.547e-06 9.547e-06 9.548e-06 9.564e-06 9.564e-06 9.567e-06 9.628e-06 9.683e-06 9.688e-06 9.697e-06 9.706e-06 9.708e-06 9.714e-06 9.719e-06 9.719e-06
+Cuda/q8_0-decode-1x512-to-2048	wall_time	batch=512	n=20	9.463e-06	9.428e-06 9.430e-06 9.433e-06 9.434e-06 9.437e-06 9.439e-06 9.446e-06 9.447e-06 9.456e-06 9.459e-06 9.467e-06 9.513e-06 9.593e-06 9.602e-06 9.602e-06 9.608e-06 9.613e-06 9.614e-06 9.620e-06 9.628e-06
+Cuda/q8_0-decode-1x8192-to-260	wall_time	batch=256	n=20	1.253e-05	1.219e-05 1.221e-05 1.221e-05 1.223e-05 1.225e-05 1.237e-05 1.249e-05 1.250e-05 1.251e-05 1.253e-05 1.253e-05 1.253e-05 1.254e-05 1.254e-05 1.255e-05 1.255e-05 1.256e-05 1.256e-05 1.256e-05 1.258e-05
 Cuda/stack-64-sines-of-64	wall_time	batch=128	n=20	3.948e-05	3.937e-05 3.937e-05 3.939e-05 3.941e-05 3.941e-05 3.943e-05 3.943e-05 3.944e-05 3.946e-05 3.948e-05 3.948e-05 3.951e-05 3.952e-05 3.952e-05 3.952e-05 3.955e-05 3.955e-05 3.959e-05 3.959e-05 4.019e-05
 Cuda/stack-8-sines-of-1024	wall_time	batch=1024	n=20	9.164e-06	9.124e-06 9.127e-06 9.130e-06 9.135e-06 9.144e-06 9.146e-06 9.152e-06 9.158e-06 9.159e-06 9.160e-06 9.168e-06 9.176e-06 9.180e-06 9.184e-06 9.188e-06 9.194e-06 9.196e-06 9.202e-06 9.204e-06 9.245e-06
 CudaWords/remat-chains-2x4-grad-hit	alloc_words	exact	990
