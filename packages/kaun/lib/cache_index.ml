@@ -19,7 +19,7 @@ type _ store =
 type any_store = Any : _ store -> any_store
 type ('a, 'k) pool = { store : 'k store; entries : 'a }
 
-(* The tags a pool's walk reports, which {!leaves} reads back. *)
+(* The tags a pool's walk reports, which {!stores} reads back. *)
 let positions_tag = "Cache_index.Positions"
 let sequence_tag = "Cache_index.Sequence"
 
@@ -101,8 +101,6 @@ let pool (type k) ?cut room dt (store : k store) entry =
   in
   { store; entries = Nx.zeros_at at dt shape }
 
-type leaf = { store : any_store; bytes : int }
-
 (* The bytes of one entry of [x] on the device holding most of it: its window
    there, past the slot axis. *)
 let entry_bytes (type v s d) (x : (v, s, d) Nx.t) =
@@ -121,7 +119,7 @@ let entry_bytes (type v s d) (x : (v, s, d) Nx.t) =
    store's case and fields at the pool's path, then walks its arrays below that
    path, [entries] for {!pool}, [keys] and [values] for a key-value cache. An
    array takes the store of the last pool reported on its path. *)
-let stores steps =
+let reported steps =
   let open Nx.Ptree in
   let rec prefix a b =
     match (a, b) with
@@ -155,20 +153,28 @@ let stores steps =
   in
   go [] [] steps
 
-let leaves s x =
-  let stores =
+let stores s x =
+  let of_array =
     List.map
       (fun (path, store) ->
         match store with
         | Some store -> store
         | None ->
-            invalid "Cache_index.leaves: the array at %s is in no pool"
+            invalid "Cache_index.stores: the array at %s is in no pool"
               (if Nx.Ptree.Path.(equal path root) then "the root"
                else Nx.Ptree.Path.to_string path))
-      (stores (Nx.Ptree.visits s x))
+      (reported (Nx.Ptree.visits s x))
   in
-  let bytes = Nx.Ptree.fold s (fun _ x acc -> entry_bytes x :: acc) x [] in
-  List.map2 (fun store bytes -> { store; bytes }) stores (List.rev bytes)
+  let bytes =
+    List.rev (Nx.Ptree.fold s (fun _ x acc -> entry_bytes x :: acc) x [])
+  in
+  (* Each array adds its bytes to its store's, a store first met appended. *)
+  let add acc (store, n) =
+    if List.mem_assoc store acc then
+      List.map (fun (s, m) -> if s = store then (s, m + n) else (s, m)) acc
+    else acc @ [ (store, n) ]
+  in
+  List.fold_left add [] (List.combine of_array bytes)
 
 (* Indices *)
 

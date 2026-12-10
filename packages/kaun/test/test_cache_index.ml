@@ -194,7 +194,7 @@ let test_pool_reports (_, store, expected) =
       equal (list string) (printed expected)
         (printed (Nx.Ptree.visits (Nx.Ptree.v fixed) p))
 
-(* leaves *)
+(* stores *)
 
 (* A state of every kind of pool, of four dtypes: a float16 Positions pool, up
    to two bool Positions pools, a float64 and an int4 Sequence pool. *)
@@ -248,10 +248,14 @@ let described_gen =
   in
   let entry = array ~size:(int_range 0 2) (int_range 0 5) in
   with_pp pp_described
-    (let+ slots = frequency [ (1, constant 0); (2, int_range 1 3) ]
-     and+ kv_store = store
+    (let* kv_store = store in
+     (* A group's store is as often the key-value pool's as another. *)
+     let group =
+       pair (frequency [ (1, constant kv_store); (1, store) ]) entry
+     in
+     let+ slots = frequency [ (1, constant 0); (2, int_range 1 3) ]
      and+ kv_entry = entry
-     and+ group_entries = list ~size:(int_range 0 2) (pair store entry)
+     and+ group_entries = list ~size:(int_range 0 2) group
      and+ s_entry = entry
      and+ tail_entry = entry in
      { slots; kv_store; kv_entry; group_entries; s_entry; tail_entry })
@@ -265,9 +269,10 @@ let any_store =
           pp_store ppf (reach, every, context))
     ~equal:( = )
 
-(* [leaves] lists the walk's arrays in walk order, each with its pool's store
-   and the bytes of one entry, [ceil (elements * bits / 8)], on the host. *)
-let law_leaves d =
+(* [stores] gives each store once, in the walk order of its first array, with
+   the sum over its arrays of one entry's bytes, [ceil (elements * bits / 8)] on
+   the host. *)
+let law_stores d =
   let elements e = Array.fold_left ( * ) 1 e in
   let bytes bits e = ((elements e * bits) + 7) / 8 in
   cover "a state of no slots" (d.slots = 0);
@@ -275,6 +280,10 @@ let law_leaves d =
   cover "two groups" (List.length d.group_entries = 2);
   cover "an int4 entry of an odd count" (elements d.tail_entry mod 2 = 1);
   cover "an empty entry" (elements d.kv_entry = 0);
+  cover "a Positions store of two arrays"
+    (List.exists (fun (s, _) -> s = d.kv_store) d.group_entries);
+  cover "two Positions stores"
+    (List.exists (fun (s, _) -> s <> d.kv_store) d.group_entries);
   let room = Cache_index.room Nx.Host.on (Counts (fun _ -> d.slots)) in
   let x =
     {
@@ -287,26 +296,25 @@ let law_leaves d =
       tail = Cache_index.pool room Nx.int4 Cache_index.Sequence d.tail_entry;
     }
   in
-  let expected =
+  let arrays =
     [ (Cache_index.Any (positions_of d.kv_store), bytes 16 d.kv_entry) ]
     @ List.map
         (fun (s, e) -> (Cache_index.Any (positions_of s), bytes 8 e))
         d.group_entries
     @ [ (sequence, bytes 64 d.s_entry); (sequence, bytes 4 d.tail_entry) ]
   in
-  let s = Nx.Ptree.v walk_state in
-  let leaves = Cache_index.leaves s x in
-  let arrays =
-    List.filter
-      (function Nx.Ptree.Leaf _ -> true | Report _ -> false)
-      (Nx.Ptree.visits s x)
+  let firsts =
+    List.fold_left
+      (fun acc (s, _) -> if List.mem s acc then acc else acc @ [ s ])
+      [] arrays
   in
-  equal ~msg:"one leaf per array the walk visits" int (List.length arrays)
-    (List.length leaves);
+  let sum s =
+    List.fold_left (fun n (s', b) -> if s' = s then n + b else n) 0 arrays
+  in
   equal
     (list (pair any_store int))
-    expected
-    (List.map (fun (l : Cache_index.leaf) -> (l.store, l.bytes)) leaves)
+    (List.map (fun s -> (s, sum s)) firsts)
+    (Cache_index.stores (Nx.Ptree.v walk_state) x)
 
 let two =
   lazy
@@ -322,7 +330,7 @@ let placement () =
    holding most of it the larger of its windows: [n / 2 + n mod 2] of [n]
    ({!Nx.Placement.split}); a pool that declares no cut, or one in a room
    without [cut], is whole on each device. *)
-let test_leaves_cut () =
+let test_stores_cut () =
   let module Two = (val Lazy.force two : Nx.Devices) in
   let none = Cache_index.Counts (fun _ -> 0) in
   let room =
@@ -355,22 +363,26 @@ let test_leaves_cut () =
       equal ~msg (placement ()) at (Nx.placement p.entries))
     pools;
   let s = Nx.Ptree.(v (fun c l -> Walk.list fixed c l)) in
-  let pools_only = List.map (fun (_, p, _, _) -> p) pools in
-  equal ~msg:"bytes" (list int)
-    (List.map (fun (_, _, _, b) -> b) pools)
-    (List.map
-       (fun (l : Cache_index.leaf) -> l.bytes)
-       (Cache_index.leaves s pools_only))
+  List.iter
+    (fun (msg, p, _, b) ->
+      equal ~msg (list int) [ b ] (List.map snd (Cache_index.stores s [ p ])))
+    pools
 
-let test_leaves_outside () =
+(* A list of no pools, and a record whose only arrays are none. *)
+let test_stores_none () =
+  let pools = Nx.Ptree.(v (fun c l -> Walk.list fixed c l)) in
+  equal (list (pair any_store int)) [] (Cache_index.stores pools []);
+  equal (list (pair any_store int)) [] (Cache_index.stores Nx.Ptree.unit ())
+
+let test_stores_outside () =
   let room = Cache_index.room Nx.Host.on (Counts (fun _ -> 1)) in
   let p = Cache_index.pool room Nx.float32 Cache_index.Sequence [| 2 |] in
   let s = Nx.Ptree.(pair (v fixed) tensor) in
-  raises (Invalid_argument "Cache_index.leaves: the array at 1 is in no pool")
-    (fun () -> Cache_index.leaves s (p, Nx.zeros Nx.float32 [| 2 |]));
+  raises (Invalid_argument "Cache_index.stores: the array at 1 is in no pool")
+    (fun () -> Cache_index.stores s (p, Nx.zeros Nx.float32 [| 2 |]));
   raises
-    (Invalid_argument "Cache_index.leaves: the array at the root is in no pool")
-    (fun () -> Cache_index.leaves Nx.Ptree.tensor (Nx.zeros Nx.float32 [| 2 |]))
+    (Invalid_argument "Cache_index.stores: the array at the root is in no pool")
+    (fun () -> Cache_index.stores Nx.Ptree.tensor (Nx.zeros Nx.float32 [| 2 |]))
 
 (* lanes *)
 
@@ -2428,13 +2440,16 @@ let () =
              cases ~id:id3 "reports one case naming the store, then entries"
                pool_reports test_pool_reports;
            ];
-         group "leaves"
+         group "stores"
            [
-             prop "are the walk's arrays, each its pool's store and entry bytes"
-               described_gen law_leaves;
+             prop
+               "are each store in walk order, with its arrays' entry bytes \
+                summed"
+               described_gen law_stores;
              test "a cut entry takes its largest window on a device"
-               test_leaves_cut;
-             test "raises naming an array in no pool" test_leaves_outside;
+               test_stores_cut;
+             test "are none for a state of no pools" test_stores_none;
+             test "raises naming an array in no pool" test_stores_outside;
            ];
          group "lanes"
            [

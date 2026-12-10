@@ -832,9 +832,9 @@ let test_walk_paths () =
     [ "0.keys"; "0.values"; "1.keys"; "1.values" ]
     (paths (Nx.Ptree.list cache_tree) [ cache 2; cache 2 ])
 
-(* The walk reports the store as a pool's walk does: Cache_index.leaves gives
-   each pool of a decoder's caches its cache's store, and an entry's bytes,
-   [kv_heads * head_dim] float64s. *)
+(* The walk reports the store as a pool's walk does: Cache_index.stores gives
+   each cache of a decoder its store, and the bytes of a slot, an entry of
+   [kv_heads * head_dim] float64s in the keys and one in the values. *)
 let test_walk_reports_store () =
   let stores = [ positions ~reach:3 (); positions () ] in
   let caches =
@@ -843,26 +843,20 @@ let test_walk_reports_store () =
         Attention.Cache.make ~kv_heads:2 ~head_dim (room 0) Nx.float64 store)
       stores
   in
-  let leaf =
+  let store =
     Testable.make
-      ~pp:(fun ppf (l : Cache_index.leaf) ->
-        match l.store with
+      ~pp:(fun ppf (s, bytes) ->
+        match s with
         | Cache_index.Any (Positions { reach; _ }) ->
             Format.fprintf ppf "reach %s, %d bytes"
               (Option.fold ~none:"None" ~some:string_of_int reach)
-              l.bytes
-        | Any Sequence -> Format.fprintf ppf "Sequence, %d bytes" l.bytes)
+              bytes
+        | Any Sequence -> Format.fprintf ppf "Sequence, %d bytes" bytes)
       ~equal:( = )
   in
-  let expected =
-    List.concat_map
-      (fun s ->
-        let l = { Cache_index.store = Any s; bytes = 2 * head_dim * 8 } in
-        [ l; l ])
-      stores
-  in
-  equal (list leaf) expected
-    (Cache_index.leaves (Nx.Ptree.list cache_tree) caches)
+  equal (list store)
+    (List.map (fun s -> (Cache_index.Any s, 2 * 2 * head_dim * 8)) stores)
+    (Cache_index.stores (Nx.Ptree.list cache_tree) caches)
 
 (* Cache.attend *)
 
@@ -2179,7 +2173,7 @@ let () =
          group "Cache.walk"
            [
              test "walks keys then values, by index in a list" test_walk_paths;
-             test "reports its store to Cache_index.leaves"
+             test "reports its store to Cache_index.stores"
                test_walk_reports_store;
            ];
          group "Cache.attend"

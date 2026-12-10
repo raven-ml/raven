@@ -21,7 +21,7 @@
     call whose tokens are branches of guesses.
 
     A runner makes a {!room}, the model's state through it, and learns the
-    stores and bytes it holds from {!leaves}. Each call it makes an index
+    stores and bytes it holds from {!stores}. Each call it makes an index
     ({!lanes}, {!make}, {!whole}, {!packed}), calls the model, and keeps the
     state returned and {!make}'s tables. One sequence, token by token:
 
@@ -123,15 +123,14 @@ val pool :
     [cut]'s axis is [0] or not an axis of the pool, or the room's count for
     [store] is negative. *)
 
-type leaf = { store : any_store; bytes : int }
-(** The type for one array of a state: its pool's store, and the bytes one entry
-    takes on the device holding most of it. *)
-
-val leaves : ('s, 'd) Nx.Ptree.t -> 's -> leaf list
-(** [leaves s x] is each array of [x] in walk order, its store read from what
-    [s]'s walk reports ({!Nx.Ptree.visits}), its bytes from its dtype and each
-    device's window of it. It reads no element: a runner learns a model's stores
-    and bytes from a state of no slots made in its room.
+val stores : ('s, 'd) Nx.Ptree.t -> 's -> (any_store * int) list
+(** [stores s x] is each store of [x]'s pools, in the walk order of its first
+    array, with the bytes one slot of it takes: the sum, over its arrays, of one
+    entry's bytes on the device holding most of that array. An array's store is
+    read from what [s]'s walk reports ({!Nx.Ptree.visits}), its bytes from its
+    dtype and each device's window of it. It reads no element: a runner learns a
+    model's stores and bytes from a state of no slots made in its room, and
+    gives each store its slots.
 
     Raises [Invalid_argument] naming the path of an array no pool's walk
     reaches. *)
@@ -285,7 +284,7 @@ val write :
 val walk_store : ('a, 'b, 'd, 'e) Nx.Ptree.Walk.cursor -> 'k store -> 'k store
 (** [walk_store c s] reports [s] at [c]'s path as {!walk_pool} does, for a
     record whose arrays below that path all hold entries of [s], as
-    {!Attention.Cache.walk} walks one. {!leaves} gives each array the store last
+    {!Attention.Cache.walk} walks one. {!stores} gives each array the store last
     reported on its path. *)
 
 type 'd view

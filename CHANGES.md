@@ -1039,7 +1039,8 @@ New:
   store's `reach`, and refuse an index past the store's `context`.
 - A model declares its state through a `Cache_index.room` as pools of a
   `Positions` or `Sequence` store; `extend`, `recent`, `read` and `write` read
-  and write them by store, and `leaves` gives a runner the stores and bytes.
+  and write them by store, and `stores` gives a runner each store and the
+  bytes a slot of it takes, summed over its arrays.
 - `Attention.cached` reads no key past each lane's length, the columns
   standing at or before its last position. On an RTX 5000 Ada a GPT-2 decode
   step at position 128 over a table of 1,048,576 columns took 2.29 ms and

@@ -110,26 +110,18 @@ let make (type b d) ~(cut : Gpt_oss.role -> axis:int -> d Nx.Placement.t)
   let room = Cache_index.room ~cut at in
   let caches_s = Nx.Ptree.instantiate (module Gpt_oss.State) in
   (* The stores and the bytes of a slot, from a state of no slots. *)
-  let leaves =
-    Cache_index.leaves caches_s
+  let held =
+    Cache_index.stores caches_s
       (Gpt_oss.state cfg dt (room (Counts (fun _ -> 0))))
   in
-  let stores =
-    List.sort_uniq compare
-      (List.map (fun (l : Cache_index.leaf) -> l.store) leaves)
-  in
-  let declared s =
-    let bytes =
-      List.fold_left
-        (fun n (l : Cache_index.leaf) -> if l.store = s then n + l.bytes else n)
-        0 leaves
-    in
+  let declared (s, bytes) =
     match s with
     | Cache_index.Any (Positions { reach; every; context }) ->
         Engine.Positions { reach; every; context; bytes }
     | Any Sequence -> Engine.Sequence { bytes }
   in
-  let slots = Engine.sizes ~memory ~rows ~shapes (List.map declared stores) in
+  let stores = List.map fst held in
+  let slots = Engine.sizes ~memory ~rows ~shapes (List.map declared held) in
   let e = Engine.make ~rows ~width slots in
   let count s =
     snd (List.nth slots (Option.get (List.find_index (( = ) s) stores)))
