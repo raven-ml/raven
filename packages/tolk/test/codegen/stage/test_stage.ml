@@ -3120,11 +3120,14 @@ let code_load u =
   && Dtype.mem (Ops.dtype u) Dtype.[ Uint8; Int8 ]
   && Ops.addrspace (Ops.nth u 0) = Some Dtype.Global
 
-(* The times the instructions of [prg] decode each code: at each load of a code,
-   the product of the trips of the loops around it whose ranges its address does
-   not read. *)
-let decodes prg =
+(* The times the instructions of [prg] decode each code, of the buffer in slot
+   [slot] where given: at each load of a code, the product of the trips of the
+   loops around it whose ranges its address does not read. *)
+let decodes ?slot:s prg =
   let instrs = instrs prg in
+  let code_load u =
+    code_load u && (s = None || slot (Ops.buf_uop (Ops.nth u 0)) = s)
+  in
   (* A loop the launch splits into blocks runs all its iterations. *)
   let split =
     match Ops.arg (Ops.nth prg 0) with
@@ -3308,6 +3311,182 @@ let decoded_law =
          Format.fprintf ppf "%d rows by [%d; %d], seed %d" p.dm p.dn p.dk seed)
        gen)
     decoded_bits
+
+(* Several decoded operands
+
+   [c = Σ_t Σ_r a_t.(i, r) * float32 codes_t.(j, r)] in float32 over [p.dm] rows
+   and [p.dn] columns: a sum of products for each depth of [depths], each
+   product's right operand decoded from byte codes, [a_t] in slot [2 t + 1] and
+   [codes_t] in slot [2 t + 2]. A quantised product summed as its codes and a
+   remainder over its blocks of 32 takes the depths [[k; k / 32]]. *)
+let decoded_sums ?opts_to_apply p depths =
+  let open Ops.O in
+  let i = Ops.range ~axis_type:Weak (Int p.dm) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int p.dn) [ 1 ] in
+  let term t k =
+    let a =
+      Shape.param
+        ~shape:[ Ops.Int Stdlib.(p.dm * k) ]
+        Stdlib.((2 * t) + 1)
+        Float32
+    and codes =
+      Shape.param
+        ~shape:[ Ops.Int Stdlib.(p.dn * k) ]
+        Stdlib.((2 * t) + 2)
+        Dtype.Uint8
+    in
+    let r = Ops.range ~axis_type:Weak (Int k) [ Stdlib.(t + 2) ] in
+    Ops.reduce
+      (Ops.index a [ (i * int k) + r ]
+      * Ops.cast (Ops.index codes [ (j * int k) + r ]) Float32)
+      Add [ r ]
+  in
+  let sum =
+    match List.mapi term depths with
+    | first :: rest -> List.fold_left ( + ) first rest
+    | [] -> invalid_arg "decoded_sums: no depth"
+  in
+  let c = Shape.param ~shape:[ Ops.Int Stdlib.(p.dm * p.dn) ] 0 Float32 in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ?opts_to_apply ())
+    [ Ops.end_ (Ops.store (Ops.index c [ (i * int p.dn) + j ]) sum) [ i; j ] ]
+
+(* [decoded_sums p depths] lowered on [r] with the optimisations the hand-coded
+   rules choose for it staged, staged or not. *)
+let sums_program ~staged p depths r =
+  let opts =
+    Setting.context
+      Setting.[ B (stage, true) ]
+      (fun () ->
+        let s = Postrange.Scheduler.v (decoded_sums p depths) r in
+        Postrange.Scheduler.convert_loop_to_global s;
+        Postrange.Scheduler.applied_opts (Heuristic.hand_coded_optimizations s))
+  in
+  Setting.context
+    Setting.[ B (stage, staged) ]
+    (fun () -> Codegen.linearize (decoded_sums ~opts_to_apply:opts p depths) r)
+
+(* Floats of 8 significant bits times powers of two and codes of any byte for
+   each term of [depths]: the sums round. *)
+let sums_inputs seed p depths =
+  let st = Random.State.make [| seed |] in
+  let float () =
+    `Float
+      (Float.ldexp
+         (Float.of_int (Random.State.int st 256 - 128))
+         (Random.State.int st 9 - 8))
+  in
+  List.concat
+    (List.mapi
+       (fun t k ->
+         [
+           ((2 * t) + 1, Array.init (p.dm * k) (fun _ -> float ()));
+           ( (2 * t) + 2,
+             Array.init (p.dn * k) (fun _ ->
+                 `Int (Bigint.of_int (Random.State.int st 256))) );
+         ])
+       depths)
+
+(* The codes and the remainder of [p]: depths [p.dk] and [p.dk / 32], each
+   operand decoded as many times staged and unstaged, staged on the host
+   computing the bits unstaged. *)
+let remainder_bits (p, seed) =
+  let r = Lazy.force host and depths = [ p.dk; p.dk / 32 ] in
+  let on = sums_program ~staged:true p depths r
+  and off = sums_program ~staged:false p depths r in
+  let times slot = (decodes ~slot on, decodes ~slot off) in
+  let codes = times 2 and rest = times 4 in
+  let staged (on, off) = on < off in
+  cover "both staged" (staged codes && staged rest);
+  cover "the codes past the panel, the remainder staged"
+    ((not (staged codes)) && snd codes > 1 && staged rest);
+  cover "one row tile" (snd codes = 1);
+  let run prg =
+    List.assoc 0
+      (Run.on_host (Codegen.compile prg r) (sums_inputs seed p depths))
+  in
+  equal (array Dtypes.value) (run off) (run on)
+
+let remainder_law =
+  let gen =
+    let open Gen in
+    let+ dm = of_list [ 1; 3; 8; 10; 16; 24; 64 ]
+    and+ dk = of_list [ 64; 256; 1024 ]
+    and+ dn = of_list [ 4; 8; 12; 32 ]
+    and+ seed = int_range 0 1_000_000 in
+    ({ dm; dk; dn }, seed)
+  in
+  prop ~count:8
+    ~examples:
+      [
+        ({ dm = 64; dk = 256; dn = 8 }, 1);
+        (* Past the panel: 8 columns of 8192 codes, a remainder of 256. *)
+        ({ dm = 64; dk = 8192; dn = 8 }, 2);
+        ({ dm = 1; dk = 64; dn = 4 }, 3);
+      ]
+    "on the host a product of codes and a remainder, each staged where its \
+     panel fits, computes the bits unstaged"
+    (Gen.with_pp
+       (fun ppf (p, seed) ->
+         Format.fprintf ppf "%d rows by [%d; %d] and its remainder, seed %d"
+           p.dm p.dn p.dk seed)
+       gen)
+    remainder_bits
+
+(* Each decoded operand whose panel fits is decoded once for all the row tiles,
+   where the rows take several: 64 and 128 rows by codes whose panels hold at
+   most 64 KiB, beside a remainder over their blocks of 32. *)
+let decoded_each_once =
+  let shapes =
+    [
+      { dm = 64; dk = 1024; dn = 8 };
+      { dm = 64; dk = 256; dn = 64 };
+      { dm = 128; dk = 4096; dn = 4 };
+    ]
+  in
+  let rows =
+    List.concat_map
+      (fun file -> List.map (fun p -> (p, file)) shapes)
+      [ (16, 32); (32, 16) ]
+  in
+  cases "on the host each decoded operand of several row tiles is decoded once"
+    ~id:(fun (p, (c, b)) ->
+      Printf.sprintf "%d rows by %d of %d and its remainder on %dx%d" p.dm p.dk
+        p.dn c b)
+    rows
+    (fun (p, file) ->
+      let prg =
+        sums_program ~staged:true p [ p.dk; p.dk / 32 ] (host_file file)
+      in
+      equal ~msg:"codes" int 1 (decodes ~slot:2 prg);
+      equal ~msg:"remainder" int 1 (decodes ~slot:4 prg))
+
+(* A kernel's panels lie on the stack together, at most 96 KiB, the largest
+   first and, of panels alike, the first decoded operand's: products of 64 rows
+   by 8 columns of codes, whose panels take 4 bytes for each code of the 4
+   columns a trip reads. Of three products of 4096 codes, 64 KiB each, the first
+   stages and the others are decoded in each row tile; a product of 2048 codes,
+   32 KiB, stages beside one of 4096. *)
+let panels_bounded =
+  let p = { dm = 64; dk = 4096; dn = 8 } in
+  cases "on the host a kernel's panels take at most 96 KiB together" ~id:fst
+    [
+      ( "three of 64 KiB stage the first",
+        ([ 4096; 4096; 4096 ], [ 2 ], [ 4; 6 ]) );
+      ("64 KiB beside 32 KiB stage both", ([ 2048; 4096 ], [ 2; 4 ], []));
+    ]
+    (fun (_, (depths, staged, apart)) ->
+      let prg = sums_program ~staged:true p depths (host_file (16, 32)) in
+      List.iter
+        (fun slot ->
+          equal ~msg:(Printf.sprintf "slot %d" slot) int 1 (decodes ~slot prg))
+        staged;
+      List.iter
+        (fun slot ->
+          greater
+            ~msg:(Printf.sprintf "slot %d" slot)
+            int ~than:1 (decodes ~slot prg))
+        apart)
 
 (* The value of the address [u] at the first trip of every loop, a block's loop
    of a split launch included: a range, or a load of a block's bounds, is
@@ -3589,6 +3768,9 @@ let () =
              decoded_law;
              decoded_once;
              decoded_stage_off;
+             remainder_law;
+             decoded_each_once;
+             panels_bounded;
              decoded_loads;
              decoded_values;
            ];

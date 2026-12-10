@@ -275,13 +275,17 @@ val decoded : Ops.t -> bool
 
 val decodes : Renderer.t -> Ops.t -> Ops.t
 (** [decodes ren sink] is the kernel [sink], whose optimisations are applied,
-    with its decoded operand's panel staged where [ren] targets the host
-    (["CPU"]). It stages where exactly one operand [o] of [sink]'s sums of
-    products is {!decoded}, every output loop (a weak range no sum closes) has
-    a constant bound, one of them of at least two trips does not read [o], and
-    [o]'s other ranges are its sum's ranges or upcast lanes of constant
-    extents, of which [o]'s values take at most 64 KiB: the panel lies on the
-    stack of the thread that runs the kernel.
+    with its decoded operands' panels staged where [ren] targets the host
+    (["CPU"]). It stages an operand [o] of [sink]'s sums of products that is
+    {!decoded} where every output loop (a weak range no sum closes) has a
+    constant bound, one of them of at least two trips does not read [o], and
+    [o]'s other ranges are its sum's ranges or upcast lanes of constant extents,
+    of which [o]'s values take at most 64 KiB, and the panels staged take at
+    most 96 KiB together: the panels lie on the stack of the thread that runs
+    the kernel, which musl starts with 128 KiB. The largest panel that fits
+    stages first, then the largest of the rest that fits beside it, until none
+    does; of panels of one size, the first in [sink]'s order of sums, each sum's
+    operands in its product's order.
 
     Staged, [o]'s values over those ranges are stored, before the output loops
     that do not read [o] run, into a buffer of registers' address space

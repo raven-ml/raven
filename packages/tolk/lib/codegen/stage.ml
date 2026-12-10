@@ -1749,13 +1749,18 @@ let product_tile (ren : Renderer.t) ~itemsize ~k ~short =
 
 (* Decoded panels on the host *)
 
-(* The panel lies on the stack of the thread that runs the kernel: a rig pool's
+(* The panels lie on the stack of the thread that runs the kernel: a rig pool's
    worker has 8 MiB, the calling thread its own, which a thread a program starts
-   takes at the C library's default, 512 KiB on macOS. An eighth of that leaves
-   the rest to the caller. A kernel's frame is its panel and at most about 1
-   KiB more (768 bytes measured), which rig's stack tail on Windows must
-   exceed (STACK_TAIL in rig_host_code.c): a host kernel probes no stack. *)
-let panel_bytes = 64 * 1024
+   takes at the C library's default. The smallest default of a supported system
+   is musl's, 128 KiB. A panel takes at most half of it, and a kernel's panels
+   together three quarters, 96 KiB, leaving 32 KiB to the frames that call the
+   kernel: Q4_K's product stages a panel of 32 KiB beside its remainder's. A
+   kernel's frame is its panels and at most about 1 KiB more (768 bytes
+   measured), which rig's stack tail on Windows must exceed (STACK_TAIL in
+   rig_edge_code.c): a host kernel probes no stack. *)
+let default_stack = 128 * 1024
+let panel_bytes = default_stack / 2
+let panels_bytes = default_stack * 3 / 4
 
 let by_axis rs =
   List.sort (fun a b -> List.compare Int.compare (axis_id a) (axis_id b)) rs
@@ -1833,7 +1838,9 @@ let panel all sink ~loops ~lanes o inner =
   let sink = substitute ~calls:Skip ~pass:Once sink [ (o, read) ] in
   substitute ~calls:Skip ~pass:Once sink renamed
 
-let decodes (ren : Renderer.t) sink =
+(* [sink] with the largest panel of a decoded operand that fits beside the
+   [taken] bytes of those staged before it staged, and so on until none fits. *)
+let rec stage_panels taken sink =
   let all = toposort ~calls:Skip sink in
   let summed =
     List.concat_map
@@ -1855,17 +1862,26 @@ let decodes (ren : Renderer.t) sink =
   let inner o =
     List.filter (fun r -> not (List.memq r loops)) (Nodes.to_list (ranges o))
   in
+  let bytes o =
+    List.fold_left (fun n r -> n * extent r) 1 (inner o)
+    * Dtype.itemsize (dtype o)
+  in
   let stages (o, closed) =
     let inner = inner o in
-    let size = List.fold_left (fun n r -> n * extent r) 1 inner in
     List.exists (fun r -> (not (Nodes.mem r (ranges o))) && extent r > 1) loops
     && inner <> []
     && List.for_all (fun r -> known r && (lanes r || List.memq r closed)) inner
-    && size * Dtype.itemsize (dtype o) <= panel_bytes
+    && bytes o <= panel_bytes
+    && taken + bytes o <= panels_bytes
   in
-  match decoded_operands all with
-  | [ ((o, _) as d) ]
-    when Setting.value Setting.stage
-         && ren.target.device = "CPU" && List.for_all known loops && stages d ->
-      panel all sink ~loops ~lanes o (inner o)
+  let larger a (b, _) = if bytes b > bytes a then b else a in
+  match List.filter stages (decoded_operands all) with
+  | (o, _) :: ds when List.for_all known loops ->
+      let o = List.fold_left larger o ds in
+      stage_panels (taken + bytes o) (panel all sink ~loops ~lanes o (inner o))
   | _ -> sink
+
+let decodes (ren : Renderer.t) sink =
+  if Setting.value Setting.stage && ren.target.device = "CPU" then
+    stage_panels 0 sink
+  else sink
