@@ -4778,12 +4778,11 @@ let masked n =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store (Ops.index out [ at ]) v) [ i; j ] ]
 
-(* [out[i, j] = sum_k wide n (a[i, k]) b[k, j]] over 1024 by 1024 by 1024
-   float32 values: a contraction the upcast loop takes by 4 by 4 and the
-   contraction rule, blocked or short, then unrolls by 4, its lanes not
-   counted. *)
-let product n =
-  let side = 1024 in
+(* [out[i, j] = store j (sum_k wide n (a[i, k]) b[k, j])] over [side] by [side]
+   by [side] float32 values, [side] 1024 and [store] the identity by default: a
+   contraction the upcast loop takes by 4 by 4 and the contraction rule, blocked
+   or short, then unrolls by 4, its lanes not counted. *)
+let product ?(side = 1024) ?(store = fun _ s -> s) n =
   let param slot =
     Shape.param ~shape:[ Ops.Int (side * side) ] slot Dtype.Float32
   in
@@ -4796,9 +4795,19 @@ let product n =
     wide n (Ops.index a [ (i * int side) + k ])
     * Ops.index b [ (k * int side) + j ]
   in
-  let s = Ops.reduce term Op.Add [ k ] in
+  let s = store j (Ops.reduce term Op.Add [ k ]) in
   Ops.sink ~kernel:(Ops.kernel_info ())
     [ Ops.end_ (Ops.store (Ops.index out [ (i * int side) + j ]) s) [ i; j ] ]
+
+(* [product ?side 0] stored as [where (j < 512) (wide m y) y], [y] its sum [s],
+   or [s + 1] where [biased]: a contraction stored through a map on part of its
+   outputs, as a projection's parts are through silu and a sigmoid. *)
+let mapped_product ?side ?(biased = false) m =
+  let store j s =
+    let y = if biased then Ops.O.(s + float 1.) else s in
+    Ops.where Ops.O.(j < int 512) (wide m y) y
+  in
+  product ?side ~store 0
 
 (* Each rule that makes lanes takes them only while the kernel's values fit the
    renderer's thread registers, about [n + 1] values of [wide n] in each lane:
@@ -4810,8 +4819,9 @@ let product n =
    none. [summed 30] takes it, and not the unroll of its 8 terms whole, 32
    lanes, which [summed 2] takes. The masked upcast takes [masked 20]'s [j]
    whole, and nothing takes [masked 70]'s. [product 16], short of sm_89's units,
-   takes the contraction rule's unroll by 4 at 313, uncounted. Metal states
-   none, and takes every split. *)
+   takes the contraction rule's unroll by 4 at 313, uncounted, and [product 62],
+   whose operand's 63 values run in every lane of the upcast, takes one upcast.
+   Metal states none, and takes every split. *)
 let lanes_within_registers =
   let cuda = "CUDA:CUDA:sm_89" and metal = "METAL:METAL:Apple9" in
   cases "a split makes lanes only while they fit the thread registers"
@@ -4837,12 +4847,55 @@ let lanes_within_registers =
       ("summed 70", cuda, (fun () -> summed 70), []);
       ("summed 70", metal, (fun () -> summed 70), [ (0, 4); (2, 0) ]);
       ("product 16", cuda, (fun () -> product 16), [ (1, 4); (0, 4); (4, 4) ]);
+      ("product 62", cuda, (fun () -> product 62), [ (1, 4) ]);
       ("masked 20", cuda, (fun () -> masked 20), [ (1, 0) ]);
       ("masked 70", cuda, (fun () -> masked 70), []);
       ("masked 70", metal, (fun () -> masked 70), [ (1, 0) ]);
     ]
     (fun (_, t, k, expected) ->
       equal (list (pair int int)) expected (upcasts_on t (k ())))
+
+(* A GPU's contraction counts what it stores in one lane, as the compiler runs a
+   lane's map at a time, and its results in their lanes until the last value
+   that reads them: stored through a map, it takes the upcasts it takes raw,
+   short at 1024 and blocked at 2048, where counted in every lane
+   [mapped_product 15] would take one upcast by 4 and [mapped_product 62] none.
+   On sm_89, short, [mapped_product 15] compiles to 72 registers as the raw
+   product does and [mapped_product 220], 221 values live a lane, to 255;
+   blocked, [mapped_product ~side:2048 180] to 255, none spilling. *)
+let mapped_within_registers =
+  let cuda = "CUDA:CUDA:sm_89" and metal = "METAL:METAL:Apple9" in
+  cases "a contraction stored through a map takes the upcasts it takes raw"
+    ~id:(fun (name, t, _, _) -> Printf.sprintf "%s on %s" name t)
+    [
+      ("wide 15", cuda, mapped_product 15, product 0);
+      ("wide 62", cuda, mapped_product 62, product 0);
+      ("wide 220", cuda, mapped_product 220, product 0);
+      ("wide 120", metal, mapped_product 120, product 0);
+      ( "wide 180 of 2048",
+        cuda,
+        mapped_product ~side:2048 180,
+        product ~side:2048 0 );
+    ]
+    (fun (_, t, mapped, raw) ->
+      equal (list (pair int int)) (upcasts_on t raw) (upcasts_on t mapped))
+
+(* Blocked, a contraction holds 64 results a thread through what it stores:
+   [mapped_product ~side:2048 200], 201 values live a lane beside them, spilled
+   1728 bytes on sm_89, and so does a sum biased before its map, whose results
+   stay live through the bias. Both keep the short layout's upcasts by 4 by 4
+   and unroll by 4. *)
+let mapped_short =
+  let cuda = "CUDA:CUDA:sm_89" in
+  cases
+    "a blocked contraction whose stored map passes the registers stays short"
+    ~id:fst
+    [
+      ("wide 200 of 2048", mapped_product ~side:2048 200);
+      ("biased wide 200 of 2048", mapped_product ~side:2048 ~biased:true 200);
+    ]
+    (fun (_, k) ->
+      equal (list (pair int int)) [ (1, 4); (0, 4); (4, 4) ] (upcasts_on cuda k))
 
 (* A contraction in registers whose operands are both laid out along its
    reduce, as [x @ matrix_transpose w] reads a matrix stored [outputs;
@@ -5706,6 +5759,8 @@ let () =
          group "the general rules"
            [
              lanes_within_registers;
+             mapped_within_registers;
+             mapped_short;
              starved;
              widths;
              fastest_threads_coalesce;

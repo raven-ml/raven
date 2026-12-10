@@ -3731,6 +3731,15 @@ let () =
            (Nx_rows_support.tests ~count:10
               { compile = Compiled.jit }
               (fun () -> snd (on_gpu ())));
+         group "parts stored mapped"
+           [
+             prop ~count:1 ~examples:Epilogues.examples
+               "a product read in parts through maps compiles to eager's bits"
+               Epilogues.gen (fun c -> Epilogues.law (snd (on_gpu ())) c);
+             test
+               "parts that divide integers outside their rows give eager's \
+                values" (fun () -> Epilogues.divided (snd (on_gpu ())));
+           ];
          group "declines"
            [
              test

@@ -2470,6 +2470,39 @@ let products_of_one_input rows =
         fun () -> ignore (synced2 (f x big small)));
   }
 
+(* A projection of [rows] rows of 2048 float32 inputs to 260 outputs, read as
+   two parts through maps: its first 256 through silu, then a product to 2048
+   outputs, its last 4 through a scaled sigmoid. Where [guarded], the silu
+   keeps its limits past [1e4] in magnitude by two selections, as kaun's. *)
+let packed_projection_two_maps ?(guarded = false) rows =
+  {
+    at =
+      (fun at ->
+        let draw i s = Nx.place at (Nx.Rng.uniform ~key:(Nx.Rng.key i) f32 s) in
+        let x = draw 72 [| rows; 2048 |]
+        and down = draw 73 [| 260; 2048 |]
+        and up = draw 74 [| 2048; 256 |] in
+        let silu v =
+          if guarded then
+            let far = Nx.greater_s (Nx.abs v) 1e4 in
+            let c = Nx.where far (Nx.scalar_like v (-1e4)) v in
+            Nx.where (Nx.greater_s v 1e4) v (Nx.mul c (Nx.sigmoid c))
+          else Nx.mul v (Nx.sigmoid v)
+        in
+        let f =
+          Rune.jit
+            Nx.Ptree.(
+              tensor @-> tensor @-> tensor @-> returns (pair tensor tensor))
+            (fun x down up ->
+              let d = Nx.matmul x (Nx.matrix_transpose down) in
+              let low = Nx.slice [ A; R (0, 256) ] d
+              and logits = Nx.slice [ A; R (256, 260) ] d in
+              ( Nx.matmul (silu (Nx.div_s low 4.)) (Nx.matrix_transpose up),
+                Nx.mul_s (Nx.sigmoid (Nx.div_s logits 4.)) 2. ))
+        in
+        fun () -> ignore (synced2 (f x down up)));
+  }
+
 (* A sum along [axis] of uniform float32 values of [shape]. *)
 let sum_at shape axis =
   {
@@ -2973,6 +3006,14 @@ let gpu_rows g =
          two matrix products. *)
       on_gpu g "products-of-one-vector" (products_of_one_input 1);
       on_gpu g "products-of-one-input-512" (products_of_one_input 512);
+      (* The packed projection's maps run in its kernel, once an element,
+         where the 256 through silu would be stored on their own. *)
+      on_gpu g "packed-projection-two-maps" (packed_projection_two_maps 1);
+      (* Its 512 rows, as a prompt's, through a guarded silu, take the
+         contraction's tile by 4 by 4 with the maps in the kernel that stores
+         them, where counted in every lane the maps would refuse it. *)
+      on_gpu g "packed-projection-two-maps-512"
+        (packed_projection_two_maps ~guarded:true 512);
       (* Sums of 2048 rows of 8192 and of 2048 columns of 16384 float32: few
          outputs, each summed by a workgroup's threads together, which read
          consecutive addresses where they take consecutive elements of a row,

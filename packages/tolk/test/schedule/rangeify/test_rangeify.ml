@@ -884,6 +884,287 @@ let shared =
         (fun () -> equal int 3 (kernels_of (crossed_pairs ())));
     ]
 
+(* Parts stored mapped
+
+   [summed ()] is the sums of the rows of a [1024; 3] input. Its parts are runs
+   of rows, each read raw or through a map, a map's value stored or read by a
+   product, which reads each of its elements at each of the product's four
+   outputs: a map that runs a transcendental, read so, is stored on its own
+   (D77), unless the value is stored mapped. Outputs take slots 0, 4, 8 and
+   12. *)
+
+let summed () =
+  Shape.reshape
+    (Shape.rop (input ~shape:[ 1024; 3 ] 1) Add [ 1 ])
+    (ints [ 1024 ])
+
+let rows d lo hi = Shape.shrink d [ Some (Ops.Int lo, Ops.Int hi) ]
+let halve x = Ops.O.(x * float 0.5)
+let exp_half x = Ops.exp2 (halve x)
+let shift x = Ops.O.(x + float 1.)
+
+(* The product of the [4; 512] input of slot 2 by [v], of four elements. *)
+let product_by v =
+  let spread =
+    Shape.expand (Shape.reshape v (ints [ 1; 512 ])) (ints [ 4; 512 ])
+  in
+  Shape.reshape
+    (Shape.rop Ops.O.(input ~shape:[ 4; 512 ] 2 * spread) Add [ 1 ])
+    (ints [ 4 ])
+
+let outputs vs = Ops.sink (List.mapi (fun i v -> output (4 * i) v) vs)
+
+(* Two parts, each through a map, the first read by a product. *)
+let two_maps () =
+  let d = summed () in
+  [ product_by (exp_half (rows d 0 512)); shift (rows d 512 1024) ]
+
+(* The bodies of [graph]'s kernels. *)
+let bodies graph = List.map (fun c -> Ops.nth c 0) (calls graph)
+
+(* The sizes of the storage [body] is given, smallest first: a kernel's
+   parameters are its own, numbered apart from the graph's. *)
+let sizes body =
+  List.sort compare
+    (List.map (fun (n, _) -> Shape.max_numel n) (storage_params body))
+
+(* The operations of [ops] that [body] runs. *)
+let held ops body =
+  List.sort_uniq compare
+    (List.filter
+       (fun o -> List.mem o ops)
+       (List.map Ops.op (Ops.toposort ~calls:Enter body)))
+
+let ops_t = Testable.(list (make ~pp:Op.pp ~equal:( = )))
+
+(* The kernel of [graph] that sums the input of slot 1, the one storage of 3072
+   elements. *)
+let summing graph =
+  match List.filter (fun b -> List.mem 3072 (sizes b)) (bodies graph) with
+  | [ b ] -> b
+  | bs -> failf "%d kernels read the summed input" (List.length bs)
+
+(* The exponentials of the kernel that sums, in [sink]'s graph. *)
+let sum_exps sink = held [ Exp2 ] (summing (schedule sink))
+
+(* [100 // d], of int32 sums, through its first 512 rows, and the negation of
+   the rest. *)
+let divided () =
+  let p = Shape.param ~device:cpu ~shape:[ Int 3072 ] 1 Int32 in
+  let d =
+    Shape.reshape
+      (Shape.rop (Shape.reshape p (ints [ 1024; 3 ])) Add [ 1 ])
+      (ints [ 1024 ])
+  in
+  let hundred =
+    Shape.const_like ~dtype:Int32 (rows d 0 512) (`Int (Bigint.of_int 100))
+  in
+  let store slot v =
+    let o = Shape.param ~device:cpu ~shape:[ Int 512 ] slot Int32 in
+    Ops.after o [ Ops.store o v ]
+  in
+  Ops.sink
+    [
+      store 0 Ops.O.(hundred // rows d 0 512);
+      store 4 (Ops.neg (rows d 512 1024));
+    ]
+
+(* [0.5] at the first 256 of 512 elements, [2.] at the rest: a constant of a
+   part's shape that is no scalar broadcast. *)
+let halves () =
+  let c v =
+    Shape.const_like
+      (Shape.shrink (summed ()) [ Some (Ops.Int 0, Ops.Int 256) ])
+      (`Float v)
+  in
+  Ops.O.(
+    Shape.pad (c 0.5) [ Some (Ops.Int 0, Ops.Int 256) ]
+    + Shape.pad (c 2.) [ Some (Ops.Int 256, Ops.Int 0) ])
+
+(* Generated parts: runs of [summed ()]'s rows from cuts at multiples of 128,
+   each through a map, its value stored or read by a product. *)
+
+type map = Raw | Halve | Exp_half | Shift
+type reader = Stored | Product
+
+let pp_map ppf m =
+  Format.pp_print_string ppf
+    (match m with
+    | Raw -> "raw"
+    | Halve -> "x * 0.5"
+    | Exp_half -> "2^(x * 0.5)"
+    | Shift -> "x + 1")
+
+let apply = function
+  | Raw -> Fun.id
+  | Halve -> halve
+  | Exp_half -> exp_half
+  | Shift -> shift
+
+let pp_part ppf (lo, hi, m, r) =
+  Format.fprintf ppf "%d-%d %a%s" lo hi pp_map m
+    (match r with Stored -> "" | Product -> " into a product")
+
+let gen_parts =
+  Gen.(
+    (let* cuts = list ~size:(int_range 0 6) (int_range 0 8) in
+     let rec runs = function
+       | a :: b :: rest -> (a, b) :: runs rest
+       | _ -> []
+     in
+     let bounds = runs (List.sort compare cuts) in
+     let+ ms =
+       list
+         ~size:(constant (List.length bounds))
+         (pair
+            (of_list [ Raw; Halve; Exp_half; Shift ])
+            (of_list [ Stored; Product ]))
+     in
+     List.map2 (fun (lo, hi) (m, r) -> (128 * lo, 128 * hi, m, r)) bounds ms)
+    |> with_pp (Format.pp_print_list ~pp_sep:Format.pp_print_space pp_part))
+
+(* Part [i]'s value: a product reads it by the [4; n] input of slot [20 + i]. *)
+let read_part d i (lo, hi, m, r) =
+  let v = apply m (rows d lo hi) in
+  match r with
+  | Stored -> v
+  | Product ->
+      let n = hi - lo in
+      let spread =
+        Shape.expand (Shape.reshape v (ints [ 1; n ])) (ints [ 4; n ])
+      in
+      let w = input ~shape:[ 4; n ] (20 + i) in
+      Shape.reshape (Shape.rop Ops.O.(w * spread) Add [ 1 ]) (ints [ 4 ])
+
+let parts_write parts =
+  let d = summed () in
+  let mapped = List.exists (fun (lo, hi, m, _) -> lo < hi && m <> Raw) parts in
+  cover "a mapped part beside another" (mapped && List.length parts > 1);
+  cover "an empty part" (List.exists (fun (lo, hi, _, _) -> lo = hi) parts);
+  cover "a map read by a product"
+    (List.exists (fun (_, _, m, r) -> m <> Raw && r = Product) parts);
+  cover "a part read raw" (List.exists (fun (_, _, m, _) -> m = Raw) parts);
+  match parts with
+  | [] -> ()
+  | _ -> writes (outputs (List.mapi (read_part d) parts))
+
+let mapped_parts =
+  group "get_kernel_graph › parts stored mapped"
+    [
+      test "two parts through maps store the value mapped, in one kernel"
+        (fun () ->
+          let graph = schedule (outputs (two_maps ())) in
+          equal int 3 (kernels graph);
+          equal (list int) [ 1024 ] (new_storage graph);
+          equal ops_t ~msg:"the sum's exponentials" [ Exp2 ]
+            (held [ Exp2 ] (summing graph)));
+      prop
+        "the graph writes what its tensor graph writes, for parts through maps"
+        gen_parts parts_write;
+      test "a part also read raw stays raw" (fun () ->
+          let d = summed () in
+          let sink =
+            outputs
+              [
+                product_by (exp_half (rows d 0 512));
+                shift (rows d 512 1024);
+                rows d 0 512;
+              ]
+          in
+          equal ops_t ~msg:"the sum's exponentials" [] (sum_exps sink);
+          writes sink);
+      test "parts that overlap stay raw" (fun () ->
+          let d = summed () in
+          let sink =
+            outputs
+              [ product_by (exp_half (rows d 0 512)); shift (rows d 256 768) ]
+          in
+          equal ops_t ~msg:"the sum's exponentials" [] (sum_exps sink);
+          writes sink);
+      test "a value also stored whole stays raw" (fun () ->
+          let d = summed () in
+          let sink =
+            outputs
+              [
+                product_by (exp_half (rows d 0 512)); shift (rows d 512 1024); d;
+              ]
+          in
+          equal ops_t ~msg:"the sum's exponentials" [] (sum_exps sink);
+          writes sink);
+      test "a map's product with another input stays in its reader" (fun () ->
+          let d = summed () in
+          let other = input ~shape:[ 512 ] 3 in
+          let sink =
+            outputs
+              [
+                product_by Ops.O.(exp_half (rows d 0 512) * other);
+                shift (rows d 512 1024);
+              ]
+          in
+          let sum = summing (schedule sink) in
+          equal ops_t ~msg:"the sum's exponentials" [ Exp2 ] (held [ Exp2 ] sum);
+          equal (list int) ~msg:"the sizes of the sum's storage" [ 1024; 3072 ]
+            (sizes sum);
+          writes sink);
+      test "a map that divides integers is stored mapped" (fun () ->
+          let sink = divided () in
+          equal ops_t ~msg:"the sum's divisions" [ Div ]
+            (held [ Div; Truncdiv ] (summing (schedule sink)));
+          writes sink);
+      test "a map by a constant of its part's shape is stored mapped" (fun () ->
+          let d = summed () in
+          let sink =
+            outputs
+              [
+                product_by (Ops.exp2 Ops.O.(rows d 0 512 * halves ()));
+                shift (rows d 512 1024);
+              ]
+          in
+          equal ops_t ~msg:"the sum's exponentials" [ Exp2 ] (sum_exps sink);
+          writes sink);
+      test "a map by a stack of arrays stays in its reader" (fun () ->
+          let d = summed () in
+          let halves =
+            Shape.stack [ input ~shape:[ 256 ] 3; input ~shape:[ 256 ] 5 ]
+          in
+          let sink =
+            outputs
+              [
+                product_by
+                  (Ops.exp2
+                     Ops.O.(rows d 0 512 * Shape.reshape halves (ints [ 512 ])));
+                shift (rows d 512 1024);
+              ]
+          in
+          equal ops_t ~msg:"the sum's exponentials" [] (sum_exps sink);
+          writes sink);
+      test "a map by a constant it broadcasts stays in its reader" (fun () ->
+          let d = summed () in
+          let one = Shape.reshape (Ops.float 0.5) (ints [ 1 ]) in
+          let sink =
+            outputs
+              [
+                product_by (Ops.exp2 Ops.O.(rows d 0 512 * one));
+                shift (rows d 512 1024);
+              ]
+          in
+          equal ops_t ~msg:"the sum's exponentials" [] (sum_exps sink);
+          writes sink);
+      test "a map to another type stays in its reader" (fun () ->
+          let d = summed () in
+          let small = Ops.O.(exp_half (rows d 0 512) < float 1.) in
+          let sink =
+            outputs
+              [
+                Ops.where small (input ~shape:[ 512 ] 3)
+                  (input ~shape:[ 512 ] 5);
+                shift (rows d 512 1024);
+              ]
+          in
+          equal ops_t ~msg:"the sum's exponentials" [] (sum_exps sink);
+          writes sink);
+    ]
+
 (* Indexing's checks of stores, which get_kernel_graph runs through
    Indexing.run_rangeify. [n] exponentials of the product two outputs share, the
    second of which overwrites what the first reads, so that they run apart. *)
@@ -3062,6 +3343,7 @@ let () =
          kernels_group;
          products_apart;
          shared;
+         mapped_parts;
          siblings;
          needless;
          storages;

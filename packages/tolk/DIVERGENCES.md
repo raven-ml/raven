@@ -10682,47 +10682,63 @@ D466.
   same at `79af1ca`).
 - **tolk:** `Renderer.t.thread_registers` and `Heuristic.live_registers`,
   which `Heuristic_host.fits` and `Heuristic_host.within_thread` ask of the
-  count `Heuristic_host.thread` makes once a decision.
+  count `Heuristic_host.thread` makes once a decision, weighed as
+  `Heuristic_host.count` says.
 - **Differs:** on CUDA and NV, which state a thread's 255 registers, the
-  masked upcasts, the upcast loop, the unroll of a reduce and the upcast by
-  4 take a split only while the kernel's values, each counted in the lanes
-  it runs in and in as many more as the split makes where it runs inside
-  the split axis, hold at most 255 32-bit registers at once in the order
-  the linearizer lists them. The layouts that fix their own lanes keep
-  their rules, unbounded: the contraction rule, blocked or short, which the
-  count overcharges (blocked, its 8 by 8 outputs a thread count 341 to 343
-  and compile to 128 registers without spilling; short, a product by a
-  polynomial of degree 17 of one operand, `wide 16` in the heuristic suite,
-  upcast by 4 by 4 and unrolled by 4, counts 313 and compiles to 80); staged
-  products, which hold at most 64 outputs a thread; tensor cores, whose
-  fragments the hardware fixes; and streams, whose layout fixes a thread's
-  rows. Metal, AMD and the host state no budget and split as tinygrad
-  does; the host keeps its own vector budget. The count is not an
-  allocation: a compiler reschedules a long scalar chain into fewer
-  registers (a map of 3905 operations counts 258 where ptxas allocates
-  28), and a transcendental, one operation until it is decomposed, counts
-  fewer than it takes.
+  masked upcasts, the upcast loop, the unroll of a reduce and the upcast
+  by 4 take a split only while the kernel's values, each counted in the
+  lanes it runs in and in as many more as the split makes where it runs
+  inside the split axis, hold at most 255 32-bit registers at once in the
+  order the linearizer lists them. In a GPU's contraction the upcast loop
+  counts each value other than a load that no reduce reads, what the
+  contraction computes from its results to store, in one lane, and its
+  results in their lanes until the last such value reads them. The layouts
+  that fix their own lanes keep their rules: the contraction rule, blocked
+  or short, which the count overcharges (blocked, its 8 by 8 outputs a
+  thread count 341 to 343 and compile to 128 registers without spilling;
+  short, a product by a polynomial of degree 17 of one operand, `wide 16`
+  in the heuristic suite, upcast by 4 by 4 and unrolled by 4, counts 313
+  and compiles to 80), blocks only where what it stores, so counted with
+  its results in their doubled lanes, fits; staged products, which hold at
+  most 64 outputs a thread; tensor cores, whose fragments the hardware
+  fixes; and streams, whose layout fixes a thread's rows. Metal, AMD and
+  the host state no budget and split as tinygrad does; the host keeps its
+  own vector budget. The count is not an allocation: a compiler
+  reschedules a long scalar chain into fewer registers (a map of 3905
+  operations counts 258 where ptxas allocates 28), and a transcendental,
+  one operation until it is decomposed, counts fewer than it takes.
 - **Reason:** (d): past 255 registers ptxas spills to local memory, and a
   spilling kernel compiles and runs many times slower. Against the count,
   255 is a threshold measured on elementwise and reduce kernels: on sm_89
   every spill-free one counted at most 261 and every spilling one 416 or
   more. It holds no further. The count overcharges contractions 2.5 to 4
-  times, which is why the contraction rule is exempt, and index arithmetic,
-  which it counts in every lane where the compiler folds it to literals:
-  tinygrad's 49 lanes of `pad_7x7` count 265 and compile to 42 registers
-  without spilling, and are declined. Counting costs a
-  linearization only where a budget is stated: on a map of 40040 nodes the
-  heuristic takes 21 ms on CUDA against 34 before, as the declined lanes
-  leave its later rules less to do, and 31 ms on Metal and 11 on the host
-  as before, while `Nx.Rng.binomial`'s first call on CUDA spends 3.7 s in
-  NVRTC against 32.
+  times, which is why the contraction rule is exempt, and index
+  arithmetic, which it counts in every lane where the compiler folds it to
+  literals: tinygrad's 49 lanes of `pad_7x7` count 265 and compile to 42
+  registers without spilling, and are declined. Counted in every lane, a
+  contraction stored through a map is overcharged by the map, which ptxas
+  runs a lane at a time: qwen4's 260-output projections, stored through
+  silu and a sigmoid, count 301 and 274 at 16 lanes and compile to 104 and
+  80 registers. Counted a lane at a time, a product of 1024 by 1024 by
+  1024 stored as `where (j < 512) (wide m s) s`, `m + 1` values live a
+  lane, takes 4 by 4 up to `wide 220`, 255 registers, and blocked at 2048
+  up to `wide 180`, 255, none spilling; blocked, `wide 200`, beside 64
+  results, spilled 1728 bytes, and stays short. Operands stay counted in
+  their lanes: blocked, a product whose operand runs `wide 62` spilled 32
+  bytes. Counting costs a linearization only where a budget is stated: on
+  a map of 40040 nodes the heuristic takes 21 ms on CUDA against 34
+  before, as the declined lanes leave its later rules less to do, and 31
+  ms on Metal and 11 on the host as before, while `Nx.Rng.binomial`'s
+  first call on CUDA spends 3.7 s in NVRTC against 32.
 - **Open:** Metal loses gradually where an upcast grows a thread's
   registers, 1.15 to 3.9 times at 977 to 3905 operations (M1 Max), with
   no register budget its specification states. AMD's 8-bit VGPR field
   bounds 256 on RDNA3, RDNA4 and CDNA, but the count is unmeasured against
   its compiler.
-- **Pinned by:** the heuristic suite's `live_registers` and `a split makes
-  lanes only while they fit the thread registers`, its table's
+- **Pinned by:** the heuristic suite's `live_registers`, `a split makes
+  lanes only while they fit the thread registers`, `a contraction stored
+  through a map takes the upcasts it takes raw` and `a blocked contraction
+  whose stored map passes the registers stays short`, its table's
   `thread_registers` and the cases `pad_7x7_cuda` and
   `scores_masked_1536_cuda` (`.tolk`, D503); rune's bench rows
   `Cuda/binomial-float32-64K`, `cuda/binomial-f32`,
@@ -10913,3 +10929,47 @@ D466.
   test's `as_tinygrad`, and of `conversions.golden`, through its
   `to_infinity`; the Bigint suite's
   `to_float n is an infinity of n's sign iff abs n >= 2^1024 - 2^970`.
+
+## D510. A value read in parts through maps is stored mapped
+
+- **tinygrad:** `schedule/indexing.py` (`run_rangeify`, which stores a
+  value its consumers read at different indices as it is) and
+  `schedule/rangeify.py` (`remove_bufferize`, which inlines each part's
+  map into the part's reader).
+- **tolk:** `Rangeify.store_mapped`, the first step of
+  `Rangeify.get_kernel_graph`, through `mapped_parts`, `part`, `widened`
+  and `mapped_value`.
+- **Differs:** a value `d` that runs a reduction, every reader of which is
+  a box of it of integer bounds, the boxes pairwise disjoint, at least one
+  read through a map of it alone, is stored as `where in_1 (f_1 d) (where
+  in_2 (f_2 d) d)`, and each box's readers read their box of that. A map
+  is the elementwise nodes of its box's shape that read the box and
+  constants alone, each a scalar or of the box's shape, read elsewhere
+  through one node, of `d`'s type. Each map is computed at every element
+  of `d`, where every elementwise operation gives a value: a committed
+  integer's quotient by 0 is defined, and the renderers guard it. A box
+  read raw and through a map, or through a map that fails these, is
+  read raw; any other reader of `d` (an output, an `After`, a gradient's
+  read of `d` itself, a box of symbolic bounds) leaves `d` as it is. Each
+  map then runs once an element of `d`, in `d`'s kernel. tinygrad stores
+  `d` raw and runs each map in its reader; tolk stored a map apart where
+  its reader is a reduction that would compute a transcendental again at
+  each output (D77), a kernel of its own. A map's value inside its box is
+  the one its reader computed; outside it the `where` drops it.
+- **Reason:** (d). Qwen4's residual block reads its down projection's 260
+  outputs as 256 through silu, into the up projection, and 4 through a
+  scaled sigmoid: on fudge's RTX 5000 Ada
+  `Cuda/packed-projection-two-maps` runs 3 kernels in 14.4 µs a call
+  against 4 in 15.05 µs, under a load of 0.6-1.9 on two cores. In
+  qwen4-35B-A3B's decode step at depth 512, with D404's launches, 1,422
+  kernels against 1,532, in 8.716-8.719 ms of device time against
+  8.843-8.847 in CUDA graphs and 8.823-8.832 against 8.961-8.971 with each
+  launch plain. Its prefill of 512 tokens takes 2.46 s as before: the two
+  260-output projections of a layer, mapped, take the optimisations their
+  raw forms take (D503), 145 µs against 141 and 655 against 652 a call
+  with their maps' work, and their maps' kernels go.
+- **Pinned by:** the Rangeify suite's `get_kernel_graph › parts stored
+  mapped › *`; rune's `rune jit › Parts stored mapped › *` and `Rune.jit on
+  a GPU › parts stored mapped › *`; the rows
+  `Cuda/packed-projection-two-maps` and
+  `Cuda/packed-projection-two-maps-512`.

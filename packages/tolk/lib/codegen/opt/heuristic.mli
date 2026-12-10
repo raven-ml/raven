@@ -194,11 +194,16 @@
     masked upcasts, the upcast loop, the unroll and the upcast by 4 take a split
     only where the kernel's {!live_registers}, each value that runs inside the
     split axis counted in as many more lanes as the split makes, stay at most
-    that: a map of 20000 operations takes no lanes on CUDA. The layouts that fix
-    their own lanes are not counted: the contraction rule, blocked or short,
-    whose operands the count overstates; a staged product, which holds at most
-    64 outputs a thread; a core, whose fragments the hardware fixes; and a
-    stream, whose layout fixes a thread's rows.
+    that: a map of 20000 operations takes no lanes on CUDA. In a GPU's
+    contraction the upcast loop counts each value other than a load that no
+    reduce reads in one lane, as the compiler runs what the contraction stores
+    through a lane at a time, and its results in their lanes until the last such
+    value reads them. The layouts that fix their own lanes are not counted: the
+    contraction rule, blocked or short, whose operands the count overstates,
+    which blocks only where what it stores, so counted with its results in their
+    doubled lanes, fits; a staged product, which holds at most 64 outputs a
+    thread; a core, whose fragments the hardware fixes; and a stream, whose
+    layout fixes a thread's rows.
 
     - {b Grouping}: when the upcastable axes hold at most 2048 elements, or,
       in a kernel that is not a contraction and each of whose reduces sums

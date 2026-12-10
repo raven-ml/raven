@@ -44,24 +44,43 @@ val thread : Postrange.Scheduler.t -> thread option
 (** [thread k] is the count of [k]'s values as they stand, [None], which
     linearizes nothing, where [k]'s renderer states no thread registers. *)
 
+(** How {!within_thread} weighs a kernel's values. *)
+type count =
+  | All  (** Each value in its lanes. *)
+  | Serial
+      (** In a kernel that reduces, a value other than a load that no reduce
+          reads, directly or through other values, in one lane, each reduce's
+          results held in their lanes until the last such value that reads them;
+          the others in their lanes. *)
+  | Stores
+      (** What the kernel stores alone, as [Serial] weighs it: its reduces'
+          results and the values no reduce reads; the others weigh nothing. *)
+
 val within_thread :
-  thread option -> (int * int) list -> Postrange.Scheduler.t -> bool
-(** [within_thread t splits k] is whether [k]'s {!live_registers}, counted by
-    [t], stay within its renderer's thread registers once each [(axis, n)] of
-    [splits] splits [n] lanes off [axis] ([0] for the axis whole), each value
-    that runs inside the axis counted in [n] times its lanes. [t] is
-    {!val-thread}[ k]. It is [true] where [t] is [None]. *)
+  ?count:count ->
+  thread option ->
+  (int * int) list ->
+  Postrange.Scheduler.t ->
+  bool
+(** [within_thread ?count t splits k] is whether [k]'s {!live_registers},
+    counted by [t] and weighed as [count] says ([All] by default), stay within
+    its renderer's thread registers once each [(axis, n)] of [splits] splits [n]
+    lanes off [axis] ([0] for the axis whole), a value weighed in its lanes that
+    runs inside the axis weighing [n] times as many. [t] is {!val-thread}[ k].
+    It is [true] where [t] is [None]. *)
 
 val fits :
   thread option ->
+  ?count:count ->
   ?upcast:int * int ->
   ?unroll:int * int ->
   Postrange.Scheduler.t ->
   bool
-(** [fits t ?upcast ?unroll k] is whether [k] stays within the host's budget and
-    within its thread's registers ({!within_thread}) once [upcast] splits [n]
-    lanes off an axis, given as [(axis, n)], and [unroll] unrolls an axis by [n]
-    lanes, [0] for whole. The host's budget holds off the host. *)
+(** [fits t ?count ?upcast ?unroll k] is whether [k] stays within the host's
+    budget and within its thread's registers ({!within_thread}, weighed as
+    [count] says) once [upcast] splits [n] lanes off an axis, given as
+    [(axis, n)], and [unroll] unrolls an axis by [n] lanes, [0] for whole. The
+    host's budget holds off the host. *)
 
 val live_registers : Ops.t -> int
 (** [live_registers sink] is {!Heuristic.live_registers}. *)

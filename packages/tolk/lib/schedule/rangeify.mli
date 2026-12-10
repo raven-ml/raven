@@ -21,6 +21,17 @@ val get_kernel_graph :
     no core and running them in turn. In turn:
 
     {ol
+     {- a value that runs a reduction and is read only in disjoint boxes of
+        integer bounds, at least one box read through a map of it alone, is
+        stored mapped: each such box holds its map's value, which its readers
+        read there, so that the map runs once an element, in the value's kernel.
+        A map is the elementwise operations of the box's shape that read the box
+        and constants, each a scalar or of the box's shape, read elsewhere
+        through one value of the stored value's type: it is computed at every
+        element of the value, where every elementwise operation gives a value,
+        and kept inside its box only. A box read otherwise, or both raw and
+        through a map, is read raw;
+     }
      {- ranges index the graph ({!Indexing.run_rangeify}, given [cores]), which
         decides which stores end as one kernel;
      }
@@ -164,5 +175,5 @@ val get_kernel_graph :
 
 val transcendental_work : unit -> int
 (** [transcendental_work ()] is the work, in elementwise operations, of tolk's
-    float32 exponential, the bound of {!get_kernel_graph}'s step 2 for a stage
+    float32 exponential, the bound of {!get_kernel_graph}'s step 3 for a stage
     kept for being read where it is broadcast. For the suites. *)

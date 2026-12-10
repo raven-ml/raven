@@ -9707,6 +9707,16 @@ let () =
                owner_rows test_owner;
              test "a raise keeps its backtrace" test_backtrace;
            ];
+         group "Parts stored mapped"
+           [
+             prop ~examples:Epilogues.examples
+               "a product read in parts through maps compiles to eager's bits"
+               Epilogues.gen
+               (Epilogues.law (module Nx.Host));
+             test
+               "parts that divide integers outside their rows give eager's \
+                values" (fun () -> Epilogues.divided (module Nx.Host));
+           ];
          group "Keys"
            [
              stateful ~count:10 ~steps:8

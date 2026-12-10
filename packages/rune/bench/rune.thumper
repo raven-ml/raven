@@ -87,6 +87,8 @@
 # pending: wall_time of Cuda/q8_0-decode-1x8192-to-260, Cuda/q8_0-decode-1x2048-to-512, Cuda/q8_0-decode-1x512-to-2048, Cuda/bfloat16-decode-1x2048-to-64, Cuda/bfloat16-decode-1x512-to-260 and Cuda/q8_0-shared-down-1x512-to-2048, to record on a quiet machine
 # forced: blessed Cuda/products-of-one-vector Cuda/products-of-one-input-512 under load 1.1 on 2 cores
 # pending: wall_time of Cuda/products-of-one-vector and Cuda/products-of-one-input-512, to record on a quiet machine
+# forced: blessed Cuda/packed-projection-two-maps under load 2.1 on 2 cores
+# pending: wall_time of Cuda/packed-projection-two-maps, to record on a quiet machine
 
 Attention/jit-f32-8x512x64-causal	alloc_words	exact	869
 Attention/jit-f32-decode-8x4096x64	alloc_words	exact	869
@@ -126,6 +128,8 @@ Cuda/matmul-float32-merged-heads-16384x4x110x440	wall_time	batch=16	n=20	3.081e-
 Cuda/matmul-float32-transposed-1500x1280x5120	wall_time	batch=8	n=20	7.171e-04	7.038e-04 7.041e-04 7.044e-04 7.046e-04 7.047e-04 7.049e-04 7.052e-04 7.078e-04 7.154e-04 7.159e-04 7.184e-04 7.194e-04 7.200e-04 7.259e-04 7.306e-04 7.307e-04 7.310e-04 7.312e-04 7.314e-04 7.990e-04
 Cuda/matmul-float32-transposed-16384x440x1320	wall_time	batch=8	n=20	8.760e-04	8.553e-04 8.560e-04 8.573e-04 8.586e-04 8.610e-04 8.617e-04 8.619e-04 8.665e-04 8.673e-04 8.757e-04 8.763e-04 8.781e-04 8.790e-04 8.799e-04 8.815e-04 8.877e-04 9.053e-04 9.106e-04 9.773e-04 9.795e-04
 Cuda/matmul-float32-transposed-pairs-16384x440x440	wall_time	batch=16	n=20	3.974e-04	3.771e-04 3.829e-04 3.830e-04 3.836e-04 3.915e-04 3.947e-04 3.962e-04 3.966e-04 3.972e-04 3.973e-04 3.975e-04 3.979e-04 3.983e-04 3.995e-04 3.996e-04 3.999e-04 4.000e-04 4.015e-04 4.586e-04 5.185e-04
+Cuda/packed-projection-two-maps	wall_time	batch=256	n=20	1.492e-05	1.429e-05 1.480e-05 1.486e-05 1.487e-05 1.487e-05 1.488e-05 1.489e-05 1.490e-05 1.490e-05 1.492e-05 1.492e-05 1.492e-05 1.493e-05 1.493e-05 1.493e-05 1.494e-05 1.495e-05 1.496e-05 1.496e-05 1.504e-05
+Cuda/packed-projection-two-maps-512	wall_time	batch=64	n=20	7.653e-05	7.508e-05 7.571e-05 7.580e-05 7.610e-05 7.647e-05 7.647e-05 7.648e-05 7.649e-05 7.649e-05 7.651e-05 7.655e-05 7.664e-05 7.665e-05 7.670e-05 7.675e-05 7.768e-05 7.792e-05 7.910e-05 7.910e-05 7.912e-05
 Cuda/products-of-one-input-512	wall_time	batch=64	n=20	7.496e-05	7.415e-05 7.429e-05 7.459e-05 7.481e-05 7.483e-05 7.484e-05 7.485e-05 7.488e-05 7.494e-05 7.494e-05 7.497e-05 7.502e-05 7.507e-05 7.511e-05 7.515e-05 7.726e-05 7.737e-05 7.769e-05 7.806e-05 9.386e-05
 Cuda/products-of-one-vector	wall_time	batch=512	n=20	1.139e-05	1.109e-05 1.123e-05 1.137e-05 1.138e-05 1.138e-05 1.138e-05 1.138e-05 1.139e-05 1.139e-05 1.139e-05 1.140e-05 1.140e-05 1.142e-05 1.142e-05 1.143e-05 1.143e-05 1.146e-05 1.155e-05 1.159e-05 1.182e-05
 Cuda/q8_0-decode-1x2048-to-512	wall_time	batch=512	n=20	9.566e-06	9.524e-06 9.526e-06 9.540e-06 9.544e-06 9.544e-06 9.547e-06 9.547e-06 9.548e-06 9.564e-06 9.564e-06 9.567e-06 9.628e-06 9.683e-06 9.688e-06 9.697e-06 9.706e-06 9.708e-06 9.714e-06 9.719e-06 9.719e-06

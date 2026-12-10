@@ -35,7 +35,8 @@
   row_sets
   donations
   compiled
-  movements)
+  movements
+  epilogues)
  (libraries
   nx
   nx_array

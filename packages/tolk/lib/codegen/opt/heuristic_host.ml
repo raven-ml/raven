@@ -366,7 +366,13 @@ let within_file ?upcast ?unroll k =
    count is no register count: it overstates where the compiler shortens what is
    live, as a map of 3905 operations counts 258 where ptxas allocates 28, and
    understates a transcendental, one operation before it is decomposed. The
-   bound is a threshold measured against ptxas's spills (D503). *)
+   bound is a threshold measured against ptxas's spills (D503).
+
+   Counted serially ([Serial]), a value no reduce reads takes its registers in
+   one lane: the compiler runs what a contraction stores through, a map of each
+   output, one lane at a time. Qwen4's 260-output projections, stored through
+   silu and a sigmoid, count 301 and 274 at 16 lanes where ptxas allocates 104
+   and 80. *)
 
 (* The 32-bit registers a value of [dt] takes in a lane: a boolean one, as a
    comparison's result held for a selection does, and a weak type, whose width
@@ -390,9 +396,19 @@ let value_lanes u =
     (ranges u) 1
 
 (* A kernel's nodes in the order the linearizer lists them, where [last.(i)] is
-   the position of the last node that reads node [i] and [holds.(i)] whether
-   node [i] is a value that holds registers. *)
-type values = { order : t array; last : int array; holds : bool array }
+   the position of the last node that reads node [i], [holds.(i)] whether node
+   [i] is a value that holds registers, [stored.(i)] whether, in a kernel that
+   reduces, node [i] is a value other than a load that no reduce reads, directly
+   or through other values: what the kernel computes from its reduces' results
+   to store; and [tail.(i)] the position of the last such value that reads node
+   [i], directly or through other values, or [-1]. *)
+type values = {
+  order : t array;
+  last : int array;
+  holds : bool array;
+  stored : bool array;
+  tail : int array;
+}
 
 let values sink =
   let order = Array.of_list (Linearizer.linearize sink) in
@@ -421,18 +437,38 @@ let values sink =
         | o -> Op.Set.mem o Op.Set.elementwise || read.(i))
       order
   in
-  { order; last; holds }
+  (* Readers follow what they read, so a sweep from the end sees each node's
+     readers first. *)
+  let reduces = Array.exists (fun u -> op u = Op.Reduce) order in
+  let reduced = Array.make n false
+  and stored = Array.make n false
+  and tail = Array.make n (-1) in
+  for i = n - 1 downto 0 do
+    let u = order.(i) in
+    let reduce = op u = Op.Reduce in
+    stored.(i) <- reduces && (not reduce) && op u <> Op.Load && not reduced.(i);
+    if stored.(i) then tail.(i) <- max tail.(i) i;
+    List.iter
+      (fun s ->
+        match Tbl.find_opt position s with
+        | Some j ->
+            if reduce || reduced.(i) then reduced.(j) <- true;
+            tail.(j) <- max tail.(j) tail.(i)
+        | None -> ())
+      (src_without_body u)
+  done;
+  { order; last; holds; stored; tail }
 
 (* The most registers [v] holds at once, a value taking [weight] of its node
-   from its node to its last reader: a sweep of what each position takes less
-   what it frees. *)
-let peak v weight =
+   from its node to its last reader, or the position [until] gives it: a sweep
+   of what each position takes less what it frees. *)
+let peak ?(until = fun v i -> v.last.(i)) v weight =
   let n = Array.length v.order in
   let change = Array.make (n + 1) 0 in
   Array.iteri
     (fun i u ->
       if v.holds.(i) then begin
-        let w = weight u and free = v.last.(i) + 1 in
+        let w = weight i u and free = until v i + 1 in
         change.(i) <- change.(i) + w;
         change.(free) <- change.(free) - w
       end)
@@ -445,7 +481,7 @@ let peak v weight =
   !most
 
 let live_registers sink =
-  peak (values sink) (fun u -> words (dtype u) * value_lanes u)
+  peak (values sink) (fun _ u -> words (dtype u) * value_lanes u)
 
 type thread = { budget : int; values : values }
 
@@ -454,7 +490,9 @@ let thread k =
     (fun budget -> { budget; values = values (K.ast k) })
     (K.ren k).thread_registers
 
-let within_thread t splits k =
+type count = All | Serial | Stores
+
+let within_thread ?(count = All) t splits k =
   match t with
   | None -> true
   | Some { budget; values } ->
@@ -463,18 +501,32 @@ let within_thread t splits k =
         (List.nth (K.rngs k) axis, n)
       in
       let splits = List.map grown splits in
-      let weight u =
+      let lanes u =
         let inside = ranges u in
         List.fold_left
           (fun w (r, n) -> if Nodes.mem r inside then w * n else w)
           (words (dtype u) * value_lanes u)
           splits
       in
-      peak values weight <= budget
+      let weight i u =
+        match count with
+        | (Serial | Stores) when values.stored.(i) -> words (dtype u)
+        | Stores when op u <> Op.Reduce -> 0
+        | All | Serial | Stores -> lanes u
+      in
+      (* Counted a lane at a time, what is stored still holds each reduce's
+         results in their lanes until its last value that reads them. *)
+      let until v i =
+        match count with
+        | (Serial | Stores) when op v.order.(i) = Op.Reduce ->
+            max v.last.(i) v.tail.(i)
+        | All | Serial | Stores -> v.last.(i)
+      in
+      peak ~until values weight <= budget
 
-let fits t ?upcast ?unroll k =
+let fits t ?count ?upcast ?unroll k =
   within_file ?upcast ?unroll k
-  && within_thread t (List.filter_map Fun.id [ upcast; unroll ]) k
+  && within_thread ?count t (List.filter_map Fun.id [ upcast; unroll ]) k
 
 (* Whether [k] sums products. *)
 let sums_products k =

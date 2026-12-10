@@ -1210,10 +1210,12 @@ let padded_to_four ~waste k axis = pads_to ~waste k axis 4
 let live_registers = live_registers
 
 (* potentially do more upcasts of non reduce axes based on a heuristic; on the
-   host, after the contiguous axis, while the accumulators fit. The upcasts
-   of its loop, latest first, each as the range it split, the upcast range it
-   made and its amount: what a split leaves of a range keeps its axis id, and
-   one that takes the whole range leaves none. *)
+   host, after the contiguous axis, while the accumulators fit. A GPU's
+   contraction counts what it stores in one lane ([Serial], {!within_thread}),
+   as {!block} lays out its lanes and the compiler runs a map of each output.
+   The upcasts of its loop, latest first, each as the range it split, the upcast
+   range it made and its amount: what a split leaves of a range keeps its axis
+   id, and one that takes the whole range leaves none. *)
 let upcast_more ~waste ~four_first k =
   if budgeted k then upcast_contiguous k;
   let rec loop upcasted =
@@ -1221,6 +1223,7 @@ let upcast_more ~waste ~four_first k =
     if budgeted k || (enough_work k && holds Sint.(K.upcast_size k < Int 32))
     then begin
       let held = thread k in
+      let count = if (K.ren k).has_local && narrow k then Serial else All in
       (* On a GPU, in a kernel that reduces, the loads worth sharing among
          an upcast's lanes are those a reduce repeats: a load whose index
          reads no reduce range, as a bias after a product, is read once an
@@ -1260,7 +1263,7 @@ let upcast_more ~waste ~four_first k =
           List.mem axis upcasted_axis
           || (not (pad || divisible (shape_at k axis) upcast_amount))
           || (not (List.exists reuses sharers))
-          || not (fits held ~upcast:(axis, upcast_amount) k)
+          || not (fits held ~count ~upcast:(axis, upcast_amount) k)
         then None
         else
           let stride c =
@@ -1505,7 +1508,12 @@ let split_reduce k r =
    count overstates a contraction's: on sm_89 a blocked product of 8 by 8
    outputs a thread counts 341 and takes 128 registers without spilling, and a
    product by a polynomial of degree 17 of one operand, upcast by 4 by 4 and
-   unrolled by 4, counts 313 and takes 80. *)
+   unrolled by 4, counts 313 and takes 80. What it stores is counted, its
+   reduces' results in their doubled lanes and each value no reduce reads in one
+   lane ([Stores], {!within_thread}), and where that passes a thread's registers
+   it stays short: a product of 2048 by 2048 by 2048 stored as [where (j < 512)
+   (wide 200 s) s], 201 values live a lane beside 64 results, spilled 1728 bytes
+   blocked. *)
 let block ~waste k upcasted =
   let doubles axis = divisible (shape_at k axis) 2 in
   let outputs () = List.map (List.nth (K.rngs k)) (K.upcastable_dims k) in
@@ -1586,7 +1594,12 @@ let block ~waste k upcasted =
   in
   match doubling with
   | Some (ra, rb, da, db) ->
-      let blocked = filled () in
+      (* Its doubled lanes keep their results live through what it stores. *)
+      let stores_fit () =
+        let doubled = [ (axis_of k (fst da), 2); (axis_of k (fst db), 2) ] in
+        within_thread ~count:Stores (thread k) doubled k
+      in
+      let blocked = filled () && stores_fit () in
       if blocked then
         List.iter
           (fun (r, padded) ->
