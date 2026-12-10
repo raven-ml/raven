@@ -17,7 +17,24 @@
     numbers is; {!place} moves it where a model computes. It has no parameters
     and never enters a parameter tree. Every published schedule is a choice of
     those frequencies, so a new one is a constructor and {!apply} never changes.
-*)
+
+    A schedule rotates a head of exactly its width, which its constructor calls
+    [head_dim]. A model that rotates only the first [r] features of each head
+    and passes the rest unchanged makes its schedule for [r] features and joins
+    the rest:
+
+    {[
+    let rotate rope ~pos x =
+      let r = 2 * Array.length (Rope.frequencies rope) in
+      let d = Nx.dim 3 x in
+      Nx.concatenate ~axis:3
+        [
+          Rope.apply rope ~pos (Nx.slice [ A; A; A; R (0, r) ] x);
+          Nx.slice [ A; A; A; R (r, d) ] x;
+        ]
+    ]}
+
+    Pair [i] then turns features [i] and [i + r / 2]. *)
 
 type 'd t
 (** The type for rotary schedules on the set ['d]: the inverse frequencies of
@@ -80,9 +97,9 @@ val yarn :
     interpolated.
 
     The schedule is its frequencies only. YaRN also prescribes an attention
-    temperature: scores are scaled by
-    [(0.1 * ln factor + 1) ^ 2 / sqrt head_dim] in place of [1 / sqrt head_dim].
-    {!apply} keeps norms, so a model passes that number as [?scale] to
+    temperature: scores are scaled by [(0.1 * ln factor + 1) ^ 2 / sqrt d] in
+    place of [1 / sqrt d], where [d] is the attention head's width. {!apply}
+    keeps norms, so a model passes that number as [?scale] to
     {!Attention.scaled_dot_product_attention}. Implementations that instead
     scale the cosines and sines by [0.1 * ln factor + 1] compute the same
     attention. gpt-oss uses
