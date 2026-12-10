@@ -398,6 +398,36 @@ val index : ?scale:float Scale.t -> ?title:string -> int -> (float, 'r) channel
     The mark it is bound in raises [Invalid_argument] when it is made if its
     shape has no axis [k]. *)
 
+val edges : ?axis:int -> ('d, float) channel -> ('d, float) channel
+(** [edges ~axis c] is a position given by the edges of {e cells}: the [n + 1]
+    values of [c] bound [n] consecutive cells along the axis [axis] of the shape
+    of the mark it is bound in, the last by default, counting from the last if
+    negative. Bound to [x], it binds [x] to the first [n] values and [x2] to the
+    last [n], laid along [axis], so the row whose index along [axis] is [i]
+    covers the interval from value [i] to value [i + 1] ({!Mark.extent}). The
+    row's position is the middle of that interval once normalised, as a position
+    on a band scale is the centre of its band. A missing value drops the rows of
+    both cells it bounds. [c] keeps its scale and title, and its scale is fitted
+    to the edges of the cells not dropped. Likewise for [y] and [y2]. A
+    histogram's bins are cells:
+    [rect ~x:(edges (num h.edges)) ~y:(num h.count) ()] ({!Stats.bins}).
+
+    The mark's shape has at least the axes that [axis] names. A channel of
+    length [1] along [axis] grows to [n]. The mark warns, and {!rect} draws each
+    cell alone, if the edges are not monotone once normalised.
+
+    The mark raises [Invalid_argument] when it is made if [c] is a constant, an
+    {!index}, a {!dim} or categories, if it holds no value or has a rank other
+    than [1], if the axis [axis] of the mark's shape is not [n] long, if the
+    channel is bound to a role other than [x] and [y] or stacked ({!Mark.bind}),
+    or if [x2] is bound beside an [x] of edges or [y2] beside a [y] of edges. *)
+
+val edges_axis : ('d, 'r) channel -> int option
+(** [edges_axis c] is [Some k] if [c] is [edges ~axis:k c'], under its
+    {!map_range}s, [k] as given, and [None] otherwise. A mark chooses with it
+    what it binds, as with {!kind}: {!rect} takes an [x] of edges for the ends
+    of a cell. *)
+
 val const : 'r -> ('d, 'r) channel
 (** [const v] is [v] for every row, in the range of the role it is bound to
     ({!section-roles}): [~x:(const 0.5)] is the middle of the panel, and
@@ -422,8 +452,9 @@ val varies : int array -> ('d, 'r) channel -> int -> bool
 (** [varies shape c a] is [true] iff the values of [c] can differ along the axis
     [a] of a mark of shape [shape] ({!Mark.broadcast}), [a] counting from the
     last axis if negative: a tensor or an array whose dimension aligned with [a]
-    exceeds [1], or an {!index} or a {!dim} of the axis [a] if its length
-    exceeds [1]. It is [false] for a constant and if [shape] has no axis [a]. *)
+    exceeds [1], an {!index} or a {!dim} of the axis [a] if its length exceeds
+    [1], or {!edges} along [a] if its length exceeds [1]. It is [false] for a
+    constant and if [shape] has no axis [a]. *)
 
 (** {1:marks Marks}
 
@@ -560,6 +591,7 @@ val rect :
   t
 (** [rect ()] draws, for each row, the rectangle that its extents along x and y
     span ({!Mark.extent}). Its extent along x is:
+    - with [x] given by edges ({!edges}), its cell;
     - with [x] and [x2], the hull of the two, an end on a band scale standing
       for its band;
     - with [x] alone on a band scale, its band; if [y] reads a continuous scale,
@@ -586,7 +618,23 @@ val rect :
     A bar of [9] on a domain to [6] thus has no top, where a bar of [6] has one.
     A rectangle of positive area that meets the domain in no area draws nothing,
     so a bin from [3] to [4] on a domain to [3] strokes no line on the edge at
-    [3]. Rects are reduced by {!Mark.cells}.
+    [3].
+
+    Rows given by [x] and [x2] are filled each alone, so a line of what lies
+    under them may show between two that touch ({!Picture.section-touching}).
+    Cells given by edges are painted together, by {e lattice}: the cells whose
+    indices differ only along the axes of their edges. A lattice whose cells
+    share one alpha is painted opaque and faded as one group
+    ({!Picture.opacity}). Along one axis of edges, consecutive cells of one
+    paint are one fill, and the last cell of a run is filled under the part of
+    the next that lies within its own extent across. Along two, each cell is
+    filled over its next cells along both axes and the one diagonal to it, in
+    index order. No backdrop then shows between neighbours at least a device
+    pixel across. A pixel on an edge between cells of different paints may take
+    up to a quarter of a neighbour's colour, and a cell's free sides are harder.
+    The cells of a lattice whose alphas differ are filled each alone, with a
+    line of what lies under them. Outlines are stroked last, each on its cell.
+    Rects are reduced by {!Mark.cells}.
 
     Raises [Invalid_argument] if [x2] is given without [x] or [y2] without [y],
     or if [stack] is given and not exactly one of [x] and [y] is a length. *)
@@ -1684,10 +1732,11 @@ module Mark : sig
   val positions : rows -> float array * float array
   (** [positions rows] is [(us, vs)], row [i] being at the normalised position
       [(us.(i), vs.(i))]: its normalised [x] and [y], [0.5] for a position the
-      mark does not bind, the centre of its band on a band scale and the end of
-      its interval for a stacked position ({!bind}). A dropped
-      row is at [(nan, nan)], and a position outside the domain is kept. The
-      arrays are fresh. *)
+      mark does not bind, the centre of its band on a band scale, the end of its
+      interval for a stacked position ({!bind}) and the middle of its cell for a
+      position given by edges ({!Hugin.edges}). A dropped row is at
+      [(nan, nan)], and a position outside the domain is kept. The arrays are
+      fresh. *)
 
   val points : rows -> float array * float array
   (** [points rows] is [(xs, ys)], row [i] being at [(xs.(i), ys.(i))] in points
@@ -1712,6 +1761,15 @@ module Mark : sig
       Ends outside the domain are kept. A dropped row covers [(nan, nan)].
       [extent rows `Y] is likewise along y, with [y] and [y2]. The arrays are
       fresh. *)
+
+  val edges : rows -> [ `X | `Y ] -> int option
+  (** [edges rows `X] is [Some k] if the mark's [x] is given by edges
+      ({!Hugin.edges}) along its axis [k], counted from the first, and [None]
+      otherwise and in a swatch ({!v}). Rows whose {!index}es differ by one
+      along [k] and agree on every other axis are then neighbours along x, and
+      the [x2] of the first is the [x] of the second, the same float. The mark
+      binds [x2] itself, so {!get} gives each cell's near edge for [x] and its
+      far edge for [x2]. [edges rows `Y] is likewise along y. *)
 
   val projection : rows -> Coord.projection
   (** [projection rows] is the panel's projection, which puts the normalised
@@ -1825,8 +1883,9 @@ module Mark : sig
       the channels broadcast together ({!Hugin.section-data}).
 
       Raises [Invalid_argument] if [shape] has a negative dimension, if the
-      channels and [shape] do not broadcast, or if a {!Hugin.dim} or a
-      {!Hugin.index} does not fit their shape. *)
+      channels and [shape] do not broadcast, if a {!Hugin.dim} or a
+      {!Hugin.index} does not fit their shape, or if a position given by
+      {!Hugin.edges} breaks a rule it states. *)
 
   val v :
     name:string ->
@@ -1877,7 +1936,8 @@ module Mark : sig
         scale, [text] or a {!Role.value};
       - [shape] has a negative dimension;
       - the channels and [shape] do not broadcast, or a {!Hugin.dim} or a
-        {!Hugin.index} does not fit their shape ({!Hugin.section-data}). *)
+        {!Hugin.index} does not fit their shape ({!Hugin.section-data});
+      - a position given by {!Hugin.edges} breaks a rule it states. *)
 end
 
 (** {1:stages Stages} *)

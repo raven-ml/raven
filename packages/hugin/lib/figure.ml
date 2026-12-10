@@ -31,7 +31,9 @@ type mark = {
   reduce : reducer option;
   coord : Coord.t option;
   swatch : (rows -> Picture.t) option;
+  given : binding list;
   bindings : binding list;
+  edges : int option * int option;
   draw : rows -> Picture.t;
   shape : int array;
 }
@@ -102,7 +104,7 @@ let equal_mark (m : mark) (m' : mark) =
   && Array.equal Int.equal m.shape m'.shape
   && Option.equal ( == ) m.swatch m'.swatch
   && m.draw == m'.draw
-  && List.equal equal_binding m.bindings m'.bindings
+  && List.equal equal_binding m.given m'.given
 
 let equal_sharing (s : sharing) (s' : sharing) =
   match (s, s') with
@@ -313,7 +315,145 @@ let check_stacks fn bindings =
   ends Role.y Role.y2;
   if stacked Role.x && stacked Role.y then err fn "x and y are both stacked"
 
-let make_mark fn ~name ?reduce ?coord ?shape ?swatch bindings draw =
+(* Edges *)
+
+(* A position given by edges ([Channel.Edges]) is lowered when its mark is made.
+   [x] bound to [edges ~axis c], [c] holding [n + 1] values, becomes [x] bound
+   to the first [n] values and [x2] to the last [n], laid along the axis, so
+   that every stage after reads the two ends of each cell as it would read them
+   bound by hand. A value missing in [c] is missing in both cells it bounds, by
+   the masks both ends share. With the edges 0, 1 and 3 along the last axis of a
+   mark of shape [[|2; 2|]], [x] holds 0 and 1 and [x2] holds 1 and 3, each of
+   shape [[|1; 2|]], which broadcasts over the first axis. *)
+
+(* One position given by edges: its role's name, the axis it runs along, counted
+   from the first, and its number of cells. *)
+type cells = { name : string; at : int; n : int }
+
+(* [ends fn name e valid ~rank ~at] is the first and the last [n] of the [n + 1]
+   values of [e], each laid along the axis [at] of a shape of rank [rank], and
+   their mask, where both values a cell lies between are valid. *)
+let ends fn name (type a b) (e : (a, b, Nx.host) Nx.t) valid ~rank ~at =
+  if Array.length (Nx.shape e) <> 1 then
+    err fn "the edges of %s have the shape %a, of a rank other than 1" name
+      pp_shape (Nx.shape e);
+  let m = Nx.numel e in
+  if m = 0 then err fn "the edges of %s hold no value" name;
+  let n = m - 1 in
+  let lay t =
+    Nx.reshape (Array.init rank (fun k -> if k = at then n else 1)) t
+  in
+  let first t = Nx.slice [ Nx.R (0, n) ] t
+  and last t = Nx.slice [ Nx.R (1, m) ] t in
+  let valid =
+    Option.map
+      (fun v ->
+        let v = Nx.broadcast_to [| m |] v in
+        lay (Nx.logical_and (first v) (last v)))
+      valid
+  in
+  (lay (first e), lay (last e), valid, n)
+
+(* [cut fn name d ~rank ~at] is the data of the near and far ends of the cells
+   whose edges [d] holds, and their number. The far ends have no title, so the
+   scale takes the title once. *)
+let cut (type d) fn name (d : d data) ~rank ~at : d data * d data * int =
+  match d.lift with
+  | Num { x; valid } ->
+      let lo, hi, valid, n = ends fn name x valid ~rank ~at in
+      ( { d with lift = Num { x = lo; valid } },
+        { d with lift = Num { x = hi; valid }; title = None },
+        n )
+  | Floats a ->
+      let x = Nx.create Nx.float64 [| Array.length a |] a in
+      let lo, hi, valid, n = ends fn name x None ~rank ~at in
+      ( { d with lift = Num { x = lo; valid } },
+        { d with lift = Num { x = hi; valid }; title = None },
+        n )
+  | Time { counts; resolution; valid } ->
+      let lo, hi, valid, n = ends fn name counts valid ~rank ~at in
+      ( { d with lift = Time { counts = lo; resolution; valid } },
+        { d with lift = Time { counts = hi; resolution; valid }; title = None },
+        n )
+  | Index _ -> err fn "the edges of %s are an index" name
+  | Dim _ -> err fn "the edges of %s are a dim" name
+  | Cat _ | Strings _ -> err fn "the edges of %s are categories" name
+
+(* The rank a mark of [shape] and [given] has at least: that of its channels'
+   shapes, and enough for the axis of each position given by edges. *)
+let least_rank shape given =
+  List.fold_left
+    (fun r (B b) ->
+      match edges_axis b.ch with
+      | Some k -> Int.max r (if k < 0 then -k else k + 1)
+      | None -> (
+          match Option.bind (data b.ch) (fun d -> lift_shape d.lift) with
+          | Some s -> Int.max r (Array.length s)
+          | None -> r))
+    (Array.length shape) given
+
+let lower_binding fn ~rank given (B b as bd) =
+  match edges_inner b.ch with
+  | None -> ([ bd ], None)
+  | Some inner -> (
+      let name = b.role.name in
+      if Option.is_some (edges_axis inner) then
+        err fn "the edges of %s are given by edges" name;
+      let far : _ Role.t =
+        match name with
+        | "x" -> Role.x2
+        | "y" -> Role.y2
+        | _ -> err fn "edges are bound to %s, which is neither x nor y" name
+      in
+      if Option.is_some (find_binding far given) then
+        err fn "%s is bound beside a %s given by edges" far.name name;
+      if Option.is_some b.stack then
+        err fn "%s is given by edges and stacked" name;
+      let k = Option.get (edges_axis b.ch) in
+      let at = if k < 0 then rank + k else k in
+      match (Role.equal_range b.role.range Role.Floats, data inner) with
+      | None, _ -> err fn "edges are bound to %s, which is neither x nor y" name
+      | Some _, None -> err fn "the edges of %s are a constant" name
+      | Some Type.Equal, Some d ->
+          let near, far_data, n = cut fn name d ~rank ~at in
+          let x = B { b with ch = with_data b.ch near }
+          and x2 =
+            B
+              {
+                role = far;
+                ch = with_data b.ch far_data;
+                imply = None;
+                guide = None;
+                stack = None;
+              }
+          in
+          ([ x; x2 ], Some { name; at; n }))
+
+(* [lower fn ~shape given] is the bindings of [given] with each position given
+   by edges lowered, and those positions. *)
+let lower fn ?(shape = [||]) given =
+  let rank = least_rank shape given in
+  let lowered = List.map (lower_binding fn ~rank given) given in
+  (List.concat_map fst lowered, List.filter_map snd lowered)
+
+(* [check_cells fn shape cells] raises unless the axis of each position given by
+   edges is as long as its cells are many: a channel of length [1] along it
+   grows, and edges do not. *)
+let check_cells fn shape cells =
+  List.iter
+    (fun c ->
+      if shape.(c.at) <> c.n then
+        err fn "the edges of %s bound %d cells along axis %d, of length %d"
+          c.name c.n c.at shape.(c.at))
+    cells
+
+let broadcast_shape fn ?shape given =
+  let bindings, cells = lower fn ?shape given in
+  let s = mark_shape fn ?shape bindings in
+  check_cells fn s cells;
+  s
+
+let make_mark fn ~name ?reduce ?coord ?shape ?swatch given draw =
   let rec distinct = function
     | [] -> ()
     | b :: rest ->
@@ -322,12 +462,29 @@ let make_mark fn ~name ?reduce ?coord ?shape ?swatch bindings draw =
         then err fn "the role %s is bound twice" (role_name b);
         distinct rest
   in
-  distinct bindings;
+  distinct given;
+  let bindings, cells = lower fn ?shape given in
   check_ends fn bindings Role.x Role.x2;
   check_ends fn bindings Role.y Role.y2;
   check_stacks fn bindings;
   let shape = mark_shape fn ?shape bindings in
-  { kind = name; reduce; coord; swatch; bindings; draw; shape }
+  check_cells fn shape cells;
+  let along role =
+    List.find_map
+      (fun c -> if String.equal c.name role then Some c.at else None)
+      cells
+  in
+  {
+    kind = name;
+    reduce;
+    coord;
+    swatch;
+    given;
+    bindings;
+    edges = (along "x", along "y");
+    draw;
+    shape;
+  }
 
 (* Composing *)
 

@@ -509,40 +509,216 @@ let area ?x ?y2 ?fill ?opacity ?(curve = Curve.linear) ?stack ?fx ?fy ~y () =
 
 (* Rects *)
 
-let draw_rect rows =
+(* [outline rows strokes pen b i] strokes row [i]'s rectangle [b], cut at the
+   domain's edges, if [strokes] is given. *)
+let outline rows strokes pen b i =
+  match strokes with
+  | None -> Picture.empty
+  | Some cs ->
+      let edge =
+        match cut_outline b with
+        | None -> Mark.project rows (Path.rect b)
+        | Some p -> Mark.project rows p
+      in
+      Picture.stroke pen cs.(i) edge
+
+(* [drawn xe ye i] is row [i]'s rectangle if it draws one: it is not dropped and
+   meets the domain in some area or none at all. *)
+let drawn xe ye i =
+  if not (finite (fst xe).(i) && finite (fst ye).(i)) then None
+  else
+    let b = box xe ye i in
+    if no_area_within b then None else Some b
+
+(* [fill_boxes rows c bs] fills the rectangles [bs] with [c] as one fill. *)
+let fill_boxes rows c bs =
+  let p =
+    List.fold_left (fun p b -> Path.append (Path.rect b) p) Path.empty bs
+  in
+  Picture.fill c (Mark.project rows p)
+
+let draw_each rows fills strokes pen =
+  let xe = Mark.extent rows `X and ye = Mark.extent rows `Y in
+  let cell i =
+    match drawn xe ye i with
+    | None -> Picture.empty
+    | Some b ->
+        Picture.group
+          [
+            (match fills with
+            | Some cs -> Picture.fill cs.(i) (Mark.project rows (Path.rect b))
+            | None -> Picture.empty);
+            outline rows strokes pen b i;
+          ]
+  in
+  Picture.group (List.init (Mark.length rows) cell)
+
+(* Cells given by edges
+
+   The index states which cells are neighbours along the axes of their edges, so
+   [rect] paints them without the backdrop between neighbours, by the
+   constructions of [Picture]'s fills that touch. A lattice, the cells that
+   differ only along the axes of edges, of one alpha is painted opaque and faded
+   once. Along one axis of edges, a run of one paint is one fill, and the run's
+   last cell is filled under the next cell's part within its own extent across,
+   so the edge between two runs lies on paint that covers it. Cells A A B B are
+   two fills, the first over the first three cells and the second over the last
+   two, painted over it. Along two, each cell is filled over its next cells
+   along both axes and the one diagonal to it, in index order, each next cell
+   painted over it later. No coordinate is compared: rows tile because their
+   edges are one tensor. *)
+
+(* [monotone rows near far] is [false] iff two rows run in opposite directions
+   from [near] to [far] once normalised. *)
+let monotone rows near far =
+  match (Mark.get rows near, Mark.get rows far) with
+  | Some a, Some b ->
+      let up = ref false and down = ref false in
+      Array.iteri
+        (fun i u ->
+          let d = b.(i) -. u in
+          if d > 0. then up := true else if d < 0. then down := true)
+        a;
+      not (!up && !down)
+  | _ -> true
+
+(* [ordered (a, b) i] is the interval of row [i] in [(a, b)], increasing. *)
+let ordered (a, b) i = (Float.min a.(i) b.(i), Float.max a.(i) b.(i))
+let box_of (x0, x1) (y0, y1) = Box2.of_pts (P2.v x0 y0) (P2.v x1 y1)
+
+(* [lap xe ye i j along] is the part of row [j]'s rectangle within row [i]'s
+   extent across [along]. *)
+let lap xe ye i j along =
+  let across = match along with `X -> ye | `Y -> xe in
+  let lo_i, hi_i = ordered across i and lo_j, hi_j = ordered across j in
+  let lo = Float.max lo_i lo_j and hi = Float.min hi_i hi_j in
+  if hi <= lo then []
+  else
+    match along with
+    | `X -> [ box_of (ordered xe j) (lo, hi) ]
+    | `Y -> [ box_of (lo, hi) (ordered ye j) ]
+
+let draw_cells rows ex ey cs strokes pen =
   let n = Mark.length rows in
   let xe = Mark.extent rows `X and ye = Mark.extent rows `Y in
+  let shape = Mark.shape rows and index = Mark.index rows in
+  let rank = Array.length shape in
+  let stride = Array.make rank 1 in
+  for a = rank - 2 downto 0 do
+    stride.(a) <- stride.(a + 1) * shape.(a + 1)
+  done;
+  let coord f a = f / stride.(a) mod shape.(a) in
+  let boxes = Array.init n (drawn xe ye) in
+  let present i = Option.is_some boxes.(i) && Color.alpha cs.(i) > 0. in
+  let own i = Option.get boxes.(i) in
+  (* The rows by their datum, and the row one step past [i] along each axis of
+     [axes], if it is painted. *)
+  let at = Hashtbl.create n in
+  for i = 0 to n - 1 do
+    if present i then Hashtbl.replace at index.(i) i
+  done;
+  let next i axes =
+    let f = index.(i) in
+    if List.exists (fun a -> coord f a + 1 >= shape.(a)) axes then None
+    else Hashtbl.find_opt at (List.fold_left (fun f a -> f + stride.(a)) f axes)
+  in
+  let axes = List.filter_map Fun.id [ ex; ey ] in
+  let lattice i =
+    List.fold_left (fun f a -> f - (coord f a * stride.(a))) index.(i) axes
+  in
+  (* The lattices in the order of their first rows. *)
+  let lattices = Hashtbl.create 16 and order = ref [] in
+  for i = 0 to n - 1 do
+    if present i then begin
+      let k = lattice i in
+      match Hashtbl.find_opt lattices k with
+      | None ->
+          order := k :: !order;
+          Hashtbl.replace lattices k [ i ]
+      | Some l -> Hashtbl.replace lattices k (i :: l)
+    end
+  done;
+  let paint cells c =
+    match (ex, ey) with
+    | Some ax, Some ay when ax <> ay ->
+        List.map
+          (fun i ->
+            let reach = [ next i [ ax ]; next i [ ay ]; next i [ ax; ay ] ] in
+            fill_boxes rows (c i)
+              (own i :: List.filter_map (Option.map own) reach))
+          cells
+    | Some a, _ | None, Some a ->
+        let along = if Option.is_some ex then `X else `Y in
+        let joins j i = next j [ a ] = Some i && Color.equal (c i) (c j) in
+        let rec runs acc run = function
+          | [] -> List.rev (List.rev run :: acc)
+          | i :: rest -> (
+              match run with
+              | j :: _ when joins j i -> runs acc (i :: run) rest
+              | _ -> runs (List.rev run :: acc) [ i ] rest)
+        in
+        let fill_run = function
+          | [] -> Picture.empty
+          | first :: _ as run ->
+              let last = List.nth run (List.length run - 1) in
+              let under =
+                match next last [ a ] with
+                | Some j -> lap xe ye last j along
+                | None -> []
+              in
+              fill_boxes rows (c first) (List.map own run @ under)
+        in
+        List.map fill_run
+          (match cells with [] -> [] | i :: rest -> runs [] [ i ] rest)
+    | None, None -> []
+  in
+  let draw_lattice k =
+    let cells =
+      List.sort
+        (fun i j -> compare index.(i) index.(j))
+        (Hashtbl.find lattices k)
+    in
+    let alpha = Color.alpha cs.(List.hd cells) in
+    if List.for_all (fun i -> Float.equal (Color.alpha cs.(i)) alpha) cells then
+      let opaque i = Color.with_alpha 1. cs.(i) in
+      let p = Picture.group (paint cells opaque) in
+      if alpha < 1. then Picture.opacity alpha p else p
+    else
+      Picture.group (List.map (fun i -> fill_boxes rows cs.(i) [ own i ]) cells)
+  in
+  let outlines =
+    List.init n (fun i ->
+        match boxes.(i) with
+        | Some b -> outline rows strokes pen b i
+        | None -> Picture.empty)
+  in
+  Picture.group (List.rev_map draw_lattice !order @ outlines)
+
+let draw_rect rows =
   let fills = fills rows ~default:(Theme.accent (Mark.theme rows)) in
   let strokes = strokes rows in
   let pen = Stroke.v (em rows outline_em) in
-  let paint i b =
-    let region = Mark.project rows (Path.rect b) in
-    let edge =
-      match cut_outline b with None -> region | Some p -> Mark.project rows p
-    in
-    Picture.group
-      [
-        (match fills with
-        | Some cs -> Picture.fill cs.(i) region
-        | None -> Picture.empty);
-        (match strokes with
-        | Some cs -> Picture.stroke pen cs.(i) edge
-        | None -> Picture.empty);
-      ]
+  let ex = Mark.edges rows `X and ey = Mark.edges rows `Y in
+  let tiles =
+    (Option.is_some ex || Option.is_some ey)
+    && (Option.is_none ex || monotone rows Role.x Role.x2)
+    && (Option.is_none ey || monotone rows Role.y Role.y2)
   in
-  let cell i =
-    if not (finite (fst xe).(i) && finite (fst ye).(i)) then Picture.empty
-    else
-      let b = box xe ye i in
-      if no_area_within b then Picture.empty else paint i b
-  in
-  Picture.group (List.init n cell)
+  match fills with
+  | Some cs when tiles -> draw_cells rows ex ey cs strokes pen
+  | _ -> draw_each rows fills strokes pen
 
 let rect ?x ?x2 ?y ?y2 ?fill ?stroke ?opacity ?stack ?fx ?fy () =
   (* A band position across a continuous one is a bar. *)
   let bars other = if continuous other then Some bar_band else None in
-  (* A length is a position of quantities without its other end. *)
-  let is_length p p2 = quantitative p && Option.is_none p2 in
+  (* A length is a position of quantities without its other end. A position
+     given by edges binds its other end. *)
+  let given_by_edges = function
+    | Some ch -> Option.is_some (edges_axis ch)
+    | None -> false
+  in
+  let alone p p2 = Option.is_none p2 && not (given_by_edges p) in
+  let is_length p p2 = quantitative p && alone p p2 in
   let sx, sy =
     match (stack, is_length x x2, is_length y y2) with
     | None, _, _ -> (None, None)
@@ -553,9 +729,9 @@ let rect ?x ?x2 ?y ?y2 ?fill ?stroke ?opacity ?stack ?fx ?fy () =
   in
   make "rect" ~reduce:Mark.cells
     ([
-       position Role.x ?band:(bars y) ?stack:sx ~alone:(Option.is_none x2) x;
+       position Role.x ?band:(bars y) ?stack:sx ~alone:(alone x x2) x;
        opt Role.x2 x2;
-       position Role.y ?band:(bars x) ?stack:sy ~alone:(Option.is_none y2) y;
+       position Role.y ?band:(bars x) ?stack:sy ~alone:(alone y y2) y;
        opt Role.y2 y2;
        opt Role.fill fill;
        opt Role.stroke stroke;

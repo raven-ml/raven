@@ -41,6 +41,7 @@ let scale = Rows.scale
 let positions = Rows.positions
 let points = Rows.points
 let extent = Rows.extent
+let edges = Rows.edges
 let projection (r : rows) = r.Rows.projection
 let project = Rows.project
 let series = Rows.series
@@ -53,7 +54,7 @@ type nonrec reducer = reducer
 let m4 = M4
 let cells = Cells
 let raster = Raster
-let broadcast ?shape bindings = mark_shape "Mark.broadcast" ?shape bindings
+let broadcast ?shape bindings = broadcast_shape "Mark.broadcast" ?shape bindings
 
 let v ~name ?reduce ?coord ?shape ?swatch bindings draw =
   Mark (make_mark "Mark.v" ~name ?reduce ?coord ?shape ?swatch bindings draw)

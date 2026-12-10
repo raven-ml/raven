@@ -50,6 +50,9 @@ type t = {
       (** The fitted scales that the panel's channels on x and y read. *)
   cols : col list;
   dropped : bool array;
+  edges : int option * int option;
+      (** The axes, counted from the first, along which the positions on x and
+          on y are given by edges, as [Mark.edges] gives them. *)
   warn : string -> unit;
 }
 
@@ -64,6 +67,12 @@ val normalized : t -> ('d, 'r) Role.t -> float array option
 val range : t -> ('d, 'r) Role.t -> (float -> 'r) option
 val ticks : t -> ('d, 'r) Role.t -> float array option
 val scale : t -> [ `X | `Y ] -> 'd Scale.kind -> 'd Scale.t option
+val edges : t -> [ `X | `Y ] -> int option
+
+val tiles : t -> [ `X | `Y ] -> bool
+(** [tiles r axis] is [false] iff the position on [axis] is given by edges and
+    two of its cells run in opposite directions once normalised. *)
+
 val positions : t -> float array * float array
 val points : t -> float array * float array
 val extent : t -> [ `X | `Y ] -> float array * float array

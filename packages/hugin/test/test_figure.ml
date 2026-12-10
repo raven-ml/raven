@@ -11,7 +11,11 @@ let i32 shape = Nx.zeros Nx.int32 shape
 let i64 shape = Nx.zeros Nx.int64 shape
 let mask shape = Nx.full Nx.bool shape true
 let v = f32 [| 3 |]
+let e4 = f32 [| 4 |]
+let t4 = i64 [| 4 |]
+let m33 = f32 [| 3; 3 |]
 let m = f32 [| 2; 3 |]
+let m' = f32 [| 3; 2 |]
 let codes = i32 [| 3 |]
 let batch = f32 [| 4; 2; 3; 3 |]
 let on_x c = dot ~x:c ~y:(const 0.5) ()
@@ -382,6 +386,19 @@ let pairs =
     ( "a line and its linear curve",
       true,
       fun () -> (line ~y:(num v) (), line ~curve:Curve.linear ~y:(num v) ()) );
+    ( "edges along two axes",
+      false,
+      fun () ->
+        ( rect ~x:(edges ~axis:0 (num e4)) ~fill:(num m33) (),
+          rect ~x:(edges ~axis:1 (num e4)) ~fill:(num m33) () ) );
+    ( "edges and the two ends a user binds",
+      false,
+      fun () ->
+        ( rect ~x:(edges (num e4)) ~y:(num v) (),
+          rect
+            ~x:(num (Nx.slice [ R (0, 3) ] e4))
+            ~x2:(num (Nx.slice [ R (1, 4) ] e4))
+            ~y:(num v) () ) );
   ]
 
 let builtins =
@@ -402,6 +419,13 @@ let builtins =
     ("a grey image", fun () -> image m);
     ("a batch of RGB images", fun () -> image batch);
     ("contour", fun () -> contour ~fill:(num m) ());
+    ("a histogram", fun () -> rect ~x:(edges (num e4)) ~y:(num m) ());
+    ( "cells of time and of floats",
+      fun () ->
+        rect
+          ~x:(edges ~axis:0 (time Time.S t4))
+          ~y:(edges (floats [| 0.; 1.; 2.; 3. |]))
+          ~fill:(num m33) () );
   ]
 
 let equal_ =
@@ -558,6 +582,138 @@ let index_ =
           ( "the first axis counted from the last",
             made (fun () -> line ~x:(index (-2)) ~y:(num m) ()) );
         ];
+    ]
+
+let edges_ =
+  let e n = f32 [| n |] in
+  group "edges"
+    [
+      checks
+        "makes its mark raise iff its channel holds no n + 1 values for the n \
+         cells of its axis, or it is bound where no cell is"
+        [
+          ("a constant", refused (fun () -> rect ~x:(edges (const 0.5)) ()));
+          ( "an index",
+            refused (fun () -> line ~x:(edges (index 0)) ~y:(num v) ()) );
+          ("a dim", refused (fun () -> rect ~x:(edges (dim 0)) ~y:(num v) ()));
+          ("categories", refused (fun () -> rect ~x:(edges (cat codes)) ()));
+          ( "strings",
+            refused (fun () -> rect ~x:(edges (strings [| "a"; "b" |])) ()) );
+          ("no value", refused (fun () -> rect ~x:(edges (num (e 0))) ()));
+          ( "a rank of 2",
+            refused (fun () -> rect ~x:(edges (num (f32 [| 4; 1 |]))) ()) );
+          ( "one edge too many",
+            refused (fun () -> rect ~x:(edges (num (e 5))) ~y:(num v) ()) );
+          ( "one edge too few",
+            refused (fun () -> rect ~x:(edges (num (e 3))) ~y:(num v) ()) );
+          ( "one cell beside three",
+            refused (fun () -> rect ~x:(edges (num (e 2))) ~y:(num v) ()) );
+          ( "an axis of another length",
+            refused (fun () -> rect ~x:(edges ~axis:0 (num e4)) ~y:(num m) ())
+          );
+          ( "bound to opacity",
+            refused (fun () ->
+                rect ~x:(num v) ~y:(num v) ~opacity:(edges (num e4)) ()) );
+          ( "bound to x2",
+            refused (fun () ->
+                mark
+                  [
+                    Mark.bind Role.x (num v); Mark.bind Role.x2 (edges (num e4));
+                  ]) );
+          ( "x2 beside an x of edges",
+            refused (fun () -> rect ~x:(edges (num e4)) ~x2:(num v) ()) );
+          ( "y2 beside a y of edges",
+            refused (fun () -> rect ~y:(edges (num e4)) ~y2:(num v) ()) );
+          ( "stacked",
+            refused (fun () ->
+                mark [ Mark.bind ~stack:`Zero Role.x (edges (num e4)) ]) );
+          ( "edges on both positions, stacked",
+            refused ~sub:"stack" (fun () ->
+                rect
+                  ~x:(edges ~axis:0 (num e4))
+                  ~y:(edges ~axis:1 (num e4))
+                  ~fill:(num (f32 [| 3; 3 |]))
+                  ~stack:`Zero ()) );
+          ( "edges of edges",
+            refused (fun () -> rect ~x:(edges (edges (num e4))) ~y:(num v) ())
+          );
+          ( "four edges beside three",
+            made (fun () -> rect ~x:(edges (num e4)) ~y:(num v) ()) );
+          ( "four edges beside one",
+            made (fun () -> rect ~x:(edges (num e4)) ~y:(num (f32 [| 1 |])) ())
+          );
+          ("one edge alone", made (fun () -> rect ~x:(edges (num (e 1))) ()));
+          ( "along the first axis, counted from the last",
+            made (fun () -> rect ~x:(edges ~axis:(-2) (num e4)) ~y:(num m') ())
+          );
+          ( "instants",
+            made (fun () -> rect ~x:(edges (time Time.S (i64 [| 4 |]))) ()) );
+          ("floats", made (fun () -> rect ~x:(edges (floats [| 0.; 1. |])) ()));
+          ( "a mapped channel",
+            made (fun () -> rect ~x:(edges (map_range Fun.id (num e4))) ()) );
+          ( "a mask on the edges",
+            made (fun () -> rect ~x:(edges (num ~valid:(mask [| 4 |]) e4)) ())
+          );
+          ( "a stack of a length beside edges",
+            made (fun () ->
+                rect
+                  ~x:(edges (num e4))
+                  ~y:(num m) ~fill:(dim 0) ~stack:`Zero ()) );
+        ];
+      cases "makes n + 1 edges n rows along their axis"
+        ~id:(fun (name, _, _, _) -> name)
+        [
+          ("the last axis by default", None, [| 2; 1 |], [| 2; 6 |]);
+          ("the first axis", Some 0, [| 1; 2 |], [| 6; 2 |]);
+          ( "the last axis counted from the first",
+            Some 1,
+            [| 2; 1 |],
+            [| 2; 6 |] );
+          ( "an axis past the others' shape",
+            Some (-3),
+            [| 2; 1 |],
+            [| 6; 2; 1 |] );
+          ( "an axis past them, counted from the first",
+            Some 2,
+            [| 2; 1 |],
+            [| 1; 2; 6 |] );
+        ]
+        (fun (_, axis, other, expected) ->
+          equal (array int) expected
+            (Mark.broadcast
+               [
+                 Mark.bind Role.x (edges ?axis (num (f32 [| 7 |])));
+                 Mark.bind Role.fill (num (f32 other));
+               ]));
+      test "makes edges on two axes a grid of cells" (fun () ->
+          equal (array int) [| 3; 6 |]
+            (Mark.broadcast
+               [
+                 Mark.bind Role.x (edges ~axis:1 (num (f32 [| 7 |])));
+                 Mark.bind Role.y (edges ~axis:0 (num e4));
+               ]));
+      cases "edges_axis is the axis as given, or none" ~id:fst
+        [
+          ("edges by default", (Some (-1), edges_axis (edges (num v))));
+          ("edges along axis 0", (Some 0, edges_axis (edges ~axis:0 (num v))));
+          ( "mapped edges",
+            (Some 2, edges_axis (map_range Fun.id (edges ~axis:2 (num v)))) );
+          ("a tensor", (None, edges_axis (num v)));
+          ("a constant", (None, edges_axis (const 0.5)));
+          ("an index", (None, edges_axis (index 0)));
+        ]
+        (fun (_, (expected, got)) -> equal (option int) expected got);
+      cases "varies along its axis alone, where it has more than one cell"
+        ~id:(fun (n, _, _, _, _) -> n)
+        [
+          ("its axis", [| 2; 3 |], -1, -1, true);
+          ("another axis", [| 2; 3 |], -1, 0, false);
+          ("its axis, counted from the first", [| 2; 3 |], 0, -2, true);
+          ("one cell", [| 2; 1 |], -1, -1, false);
+          ("an axis the shape lacks", [| 3 |], 1, 1, false);
+        ]
+        (fun (_, shape, axis, a, expected) ->
+          equal bool expected (varies shape (edges ~axis (num e4)) a));
     ]
 
 let kind_ =
@@ -1455,6 +1611,7 @@ let () =
          floats_;
          dim_;
          index_;
+         edges_;
          kind_;
          marks;
          area_;

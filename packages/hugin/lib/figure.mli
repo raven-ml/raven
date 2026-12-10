@@ -30,7 +30,13 @@ type mark = {
   reduce : reducer option;
   coord : Coord.t option;
   swatch : (rows -> Picture.t) option;
+  given : binding list;  (** The bindings as given, which equality compares. *)
   bindings : binding list;
+      (** The bindings, each position given by edges lowered to the ends of its
+          cells. *)
+  edges : int option * int option;
+      (** The axes, counted from the first, of the positions on x and on y given
+          by edges. *)
   draw : rows -> Picture.t;
   shape : int array;  (** The shape the channels broadcast to. *)
 }
@@ -38,11 +44,11 @@ type mark = {
 val equal_mark : mark -> mark -> bool
 val find_binding : ('d, 'r) Role.t -> binding list -> binding option
 
-val mark_shape : string -> ?shape:int array -> binding list -> int array
-(** [mark_shape fn ~shape bindings] is the shape of a mark of [bindings]: that
-    of [shape] and the channels broadcast together. Raises [Invalid_argument],
-    naming [fn], if they do not, if [shape] has a negative dimension, or if a
-    [dim] or an [index] does not fit it. *)
+val broadcast_shape : string -> ?shape:int array -> binding list -> int array
+(** [broadcast_shape fn ~shape bindings] is the shape of a mark of [bindings]:
+    that of [shape] and the channels broadcast together, each position given by
+    edges as the ends of its cells. Raises [Invalid_argument], naming [fn], as
+    [Mark.broadcast] does. *)
 
 val make_mark :
   string ->
@@ -56,8 +62,8 @@ val make_mark :
   mark
 (** [make_mark fn ~name ~reduce ~coord ~shape ~swatch bindings draw] is the mark
     [name] of [bindings], whose shape is that of [shape] and the channels
-    broadcast together. Raises [Invalid_argument], naming [fn], as [Mark.v]
-    does. *)
+    broadcast together. It lowers each position given by edges to the ends of
+    its cells. Raises [Invalid_argument], naming [fn], as [Mark.v] does. *)
 
 (** {1:figures Figures} *)
 

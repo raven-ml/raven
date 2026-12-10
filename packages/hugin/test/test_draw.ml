@@ -2311,6 +2311,45 @@ let bump ~k ~cx ~cy =
 
 let seam_size = Size.figure 300. 240.
 
+(* [domain_px ~density ~size f] is the width and height, in device pixels at
+   [density], of the domain of the one panel of [f] laid out at [size]. *)
+let domain_px ~density ~size f =
+  let projection = (panel ~size f).projection in
+  let a = Coord.point projection 0. 0. and b = Coord.point projection 1. 1. in
+  ( Float.abs (P2.x b -. P2.x a) *. density,
+    Float.abs (P2.y b -. P2.y a) *. density )
+
+(* [paper ~density ~size f alpha] renders [f], laid out at [size], on
+   transparent paper at [density], and is the number of pixels that the domain
+   of its one panel covers whole, and the number of those whose alpha is more
+   than 2 levels from [alpha]: the pixels through which the paper shows. *)
+let paper ~density ~size f alpha =
+  let img =
+    Raster.render ~density
+      (Drawing.renderable (drawn ~theme:transparent ~density ~size f))
+  in
+  let projection = (panel ~size f).projection in
+  let a = Coord.point projection 0. 0. and b = Coord.point projection 1. 1. in
+  let x0 = Float.min (P2.x a) (P2.x b) and x1 = Float.max (P2.x a) (P2.x b) in
+  let y0 = Float.min (P2.y a) (P2.y b) and y1 = Float.max (P2.y a) (P2.y b) in
+  let w = (Nx.shape img).(1) and px = Nx.to_array img in
+  let first v = Float.to_int (Float.ceil (v *. density))
+  and last v = Float.to_int (Float.floor (v *. density)) - 1 in
+  let inner = ref 0 and off = ref 0 in
+  for i = first y0 to last y1 do
+    for j = first x0 to last x1 do
+      incr inner;
+      if abs (px.((((i * w) + j) * 4) + 3) - alpha) > 2 then incr off
+    done
+  done;
+  (!inner, !off)
+
+(* The alpha of a paint of one alpha, as a level. *)
+let paint_alpha = function
+  | Opaque -> 255
+  | Opacity a | One_alpha a -> byte a
+  | Mixed_alphas -> invalid_arg "paint_alpha: mixed alphas"
+
 (* [seams (paint, bands, density, (k, cx, cy))] draws a bump as a contour of
    [bands] steps on a page of 300 × 240 points, renders it on transparent paper
    at [density], and counts the pixels that the field's domain, the panel,
@@ -2325,37 +2364,16 @@ let seams (paint, bands, density, (k, cx, cy)) =
          ~fill:(num ~scale (bump ~k ~cx ~cy))
          ())
   in
-  let img =
-    Raster.render ~density
-      (Drawing.renderable (drawn ~theme:transparent ~density ~size:seam_size f))
-  in
-  let projection = (panel ~size:seam_size f).projection in
-  let a = Coord.point projection 0. 0. and b = Coord.point projection 1. 1. in
-  let x0 = Float.min (P2.x a) (P2.x b) and x1 = Float.max (P2.x a) (P2.x b) in
-  let y0 = Float.min (P2.y a) (P2.y b) and y1 = Float.max (P2.y a) (P2.y b) in
-  let alpha =
-    match paint with
-    | Opaque -> 255
-    | Opacity a | One_alpha a -> byte a
-    | Mixed_alphas -> assert false
-  in
-  let w = (Nx.shape img).(1) and px = Nx.to_array img in
-  let first v = Float.to_int (Float.ceil (v *. density))
-  and last v = Float.to_int (Float.floor (v *. density)) - 1 in
-  let inner = ref 0 and off = ref 0 in
-  for i = first y0 to last y1 do
-    for j = first x0 to last x1 do
-      incr inner;
-      if abs (px.((((i * w) + j) * 4) + 3) - alpha) > 2 then incr off
-    done
-  done;
-  let cell = (x1 -. x0) *. density /. Float.of_int (bump_n - 1) in
+  let alpha = paint_alpha paint in
+  let inner, off = paper ~density ~size:seam_size f alpha in
+  let w, _ = domain_px ~density ~size:seam_size f in
+  let cell = w /. Float.of_int (bump_n - 1) in
   cover "cells under a device pixel" (cell < 1.);
   cover "cells of several device pixels" (cell > 2.);
   cover "translucent steps" (alpha < 255);
   cover "opaque steps" (alpha = 255);
-  greater ~msg:"inner pixels" int ~than:0 !inner;
-  equal ~msg:"inner pixels showing paper" int 0 !off
+  greater ~msg:"inner pixels" int ~than:0 inner;
+  equal ~msg:"inner pixels showing paper" int 0 off
 
 let gen_seams =
   let paint =
@@ -2499,6 +2517,452 @@ let contours =
             (pair int (list id))
             (0, [ mark_id ])
             (List.length (fills mark_id d), warned d));
+    ]
+
+(* Cells given by edges *)
+
+(* A case of cells: the [n + 1] edges, the length [k] of the mark's other axis,
+   whether the edges run along its first axis rather than its last, whether x
+   reads a log scale, and whether y is stacked. *)
+type cells = {
+  values : float array;
+  k : int;
+  first : bool;
+  log : bool;
+  stack : bool;
+}
+
+let pp_cells ppf c =
+  Format.fprintf ppf "edges %a along the %s axis of %d%s%s"
+    Format.(
+      pp_print_array
+        ~pp_sep:(fun ppf () -> pp_print_string ppf "; ")
+        pp_print_float)
+    c.values
+    (if c.first then "first" else "last")
+    c.k
+    (if c.log then ", log" else "")
+    (if c.stack then ", stacked" else "")
+
+let gen_cells =
+  let open Gen in
+  let edge =
+    frequency
+      [
+        (8, float_range 0.5 100.);
+        (1, of_list ~pp:Format.pp_print_float [ nan; 0.; -1. ]);
+      ]
+  in
+  with_pp pp_cells
+    (let* n = int_range 1 6 in
+     let* values = array ~size:(constant (n + 1)) edge in
+     let* order = of_list [ `Up; `Down; `As_drawn ] in
+     let* k, first, log = triple (int_range 1 3) bool bool in
+     let+ stack = bool in
+     let values =
+       match order with
+       | `As_drawn -> values
+       | `Up -> Array.of_list (List.sort Float.compare (Array.to_list values))
+       | `Down ->
+           Array.of_list
+             (List.rev (List.sort Float.compare (Array.to_list values)))
+     in
+     { values; k; first; log; stack })
+
+(* [cells_bindings c ~edges] binds x to the edges of [c] if [edges], and
+   otherwise x and x2 to their first and last [n] laid along the axis, as a user
+   binds them by hand, beside a y of the mark's shape. *)
+let cells_bindings c ~edges:by_edges =
+  let n = Array.length c.values - 1 in
+  let scale = if c.log then Scale.log () else Scale.linear () in
+  let e = f64 c.values in
+  let shape = if c.first then [| n; c.k |] else [| c.k; n |] in
+  let ys =
+    Nx.init Nx.float64 shape (fun i -> Float.of_int (1 + i.(0) + i.(1)))
+  in
+  let y =
+    Mark.bind ?stack:(if c.stack then Some `Zero else None) Role.y (num ys)
+  in
+  if by_edges then
+    [
+      Mark.bind Role.x (edges ~axis:(if c.first then 0 else -1) (num ~scale e));
+      y;
+    ]
+  else
+    let lay t = if c.first then Nx.reshape [| n; 1 |] t else t in
+    [
+      Mark.bind Role.x (num ~scale (lay (Nx.slice [ R (0, n) ] e)));
+      Mark.bind Role.x2 (num ~scale (lay (Nx.slice [ R (1, n + 1) ] e)));
+      y;
+    ]
+
+let read_cells r =
+  ( Mark.edges r `X,
+    Mark.index r,
+    (Mark.get r Role.x, Mark.get r Role.x2),
+    (Mark.extent r `X, Mark.extent r `Y),
+    Mark.positions r,
+    Mark.scale r `X Scale.Quantitative )
+
+(* Law: a mark whose x is given by edges reads as the mark given the two ends by
+   hand, but for [Mark.edges] and its positions: its rows tile, row [i]'s x2
+   being the next row's x along the axis, and each is at the middle of its cell.
+   A missing edge drops both cells it bounds. *)
+let cells_law c =
+  let n = Array.length c.values - 1 in
+  let missing v = not (Float.is_finite v && ((not c.log) || v > 0.)) in
+  cover "a missing edge" (Array.exists missing c.values);
+  cover "a log scale" c.log;
+  cover "along the first axis" c.first;
+  cover "stacked" c.stack;
+  cover "one cell" (n = 1);
+  let edged, index, (x, x2), (xe, ye), (us, vs), sx =
+    rows_of (cells_bindings c ~edges:true) read_cells
+  in
+  let plain, index', (x', x2'), (xe', ye'), (_, vs'), sx' =
+    rows_of (cells_bindings c ~edges:false) read_cells
+  in
+  equal ~msg:"Mark.edges"
+    (pair (option int) (option int))
+    (Some (if c.first then 0 else 1), None)
+    (edged, plain);
+  equal ~msg:"index" (array int) index' index;
+  let x = Option.get x and x2 = Option.get x2 in
+  equal ~msg:"x" floats (Option.get x') x;
+  equal ~msg:"x2" floats (Option.get x2') x2;
+  equal ~msg:"extent along x" (pair floats floats) xe' xe;
+  equal ~msg:"extent along y" (pair floats floats) ye' ye;
+  equal ~msg:"y positions" floats vs' vs;
+  equal ~msg:"x scale" (option fscale) sx' sx;
+  let along = if c.first then c.k else 1 in
+  Array.iteri
+    (fun i f ->
+      let cell = if c.first then f / c.k else f mod n in
+      let msg = Printf.sprintf "row %d" i in
+      if cell + 1 < n then
+        equal
+          ~msg:(msg ^ ", its x2 and the next x")
+          float_exact x2.(i)
+          x.(Option.get (Array.find_index (Int.equal (f + along)) index));
+      let dropped = missing c.values.(cell) || missing c.values.(cell + 1) in
+      equal ~msg:(msg ^ ", dropped") bool dropped (Float.is_nan us.(i));
+      if not dropped then
+        equal ~msg:(msg ^ ", middle") near ((x.(i) +. x2.(i)) /. 2.) us.(i))
+    index
+
+(* [edges_of ws] is the edges of cells of widths [ws], from [0.]. *)
+let edges_of ws =
+  let e = Array.make (Array.length ws + 1) 0. in
+  Array.iteri (fun i w -> e.(i + 1) <- e.(i) +. w) ws;
+  e
+
+(* A case of cells drawn: their paint, the density, the widths of the cells
+   along x and, for a lattice of two axes, along y, and whether their colours
+   vary from cell to cell. *)
+let pp_drawn_cells ppf (paint, density, wx, wy, varied) =
+  Format.fprintf ppf "%a, density %g, %d%s cells%s" pp_paint paint density
+    (Array.length wx)
+    (match wy with
+    | Some w -> Printf.sprintf " × %d" (Array.length w)
+    | None -> "")
+    (if varied then ", colours varied" else "")
+
+(* [cells_figure (paint, _, wx, wy, varied)] is the cells of widths [wx] along x
+   and [wy] along y, or the panel's height, filling the domain, painted
+   [paint]. *)
+let cells_figure (paint, _, wx, wy, varied) =
+  let ex = edges_of wx in
+  let on e = Scale.linear ~nice:false ~domain:(0., e.(Array.length e - 1)) () in
+  let fill shape =
+    if varied then
+      let values = Nx.Rng.uniform ~key:(Nx.Rng.key 7) Nx.float64 shape in
+      num
+        ~scale:(Scale.linear ~domain:(0., 1.) ~scheme:(paint_scheme paint) ())
+        values
+    else
+      match paint with
+      | One_alpha a -> const (Color.with_alpha a Color.red)
+      | Opaque | Opacity _ | Mixed_alphas -> const Color.red
+  in
+  let opacity = paint_opacity paint in
+  match wy with
+  | None ->
+      layer
+        [
+          rect
+            ~x:(edges (num ~scale:(on ex) (f64 ex)))
+            ~fill:(fill [| Array.length wx |])
+            ?opacity ();
+          axis ~show:false "x";
+        ]
+  | Some wy ->
+      let ey = edges_of wy in
+      bare
+        (rect
+           ~x:(edges ~axis:1 (num ~scale:(on ex) (f64 ex)))
+           ~y:(edges ~axis:0 (num ~scale:(on ey) (f64 ey)))
+           ~fill:(fill [| Array.length wy; Array.length wx |])
+           ?opacity ())
+
+(* Law: no paper shows between cells given by edges that share one alpha: along
+   one axis, at any size if they share one paint, and between cells of different
+   paints each at least a device pixel across. *)
+let cells_seams ((paint, density, wx, wy, varied) as c) =
+  let f = cells_figure c in
+  let w, h = domain_px ~density ~size:seam_size f in
+  let least ws total =
+    Array.fold_left Float.min infinity ws
+    /. Array.fold_left ( +. ) 0. ws
+    *. total
+  in
+  let smallest =
+    Float.min (least wx w)
+      (match wy with Some wy -> least wy h | None -> infinity)
+  in
+  let one_paint = Option.is_none wy && not varied in
+  cover "one paint, cells under a device pixel" (one_paint && smallest < 1.);
+  cover "colours varied along one axis" (varied && Option.is_none wy);
+  cover "a lattice of two axes" (Option.is_some wy);
+  cover "translucent" (paint_alpha paint < 255);
+  if not one_paint then
+    at_least ~msg:"the least cell, in device pixels" float_exact ~than:1.
+      smallest;
+  let inner, off = paper ~density ~size:seam_size f (paint_alpha paint) in
+  greater ~msg:"inner pixels" int ~than:0 inner;
+  equal ~msg:"inner pixels showing paper" int 0 off
+
+let gen_drawn_cells =
+  let open Gen in
+  let paint =
+    frequency
+      [
+        (1, of_list ~pp:pp_paint [ Opaque ]);
+        (1, map (fun a -> Opacity a) (float_range 0.2 0.9));
+        (1, map (fun a -> One_alpha a) (float_range 0.2 0.9));
+      ]
+  in
+  let widths ~most lo =
+    let* n = int_range 1 most in
+    array ~size:(constant n) (float_range lo 3.)
+  in
+  with_pp pp_drawn_cells
+    (let* paint, shape = pair paint (int_range 0 2) in
+     match shape with
+     | 0 ->
+         let+ density = of_list [ 0.25; 1.; 2. ]
+         and+ wx = widths ~most:400 0.1 in
+         (paint, density, wx, None, false)
+     | 1 ->
+         let+ density = of_list [ 1.; 2. ] and+ wx = widths ~most:60 1. in
+         (paint, density, wx, None, true)
+     | _ ->
+         let+ density = of_list [ 1.; 2. ]
+         and+ wx = widths ~most:60 1.
+         and+ wy = widths ~most:60 1. in
+         (paint, density, wx, Some wy, true))
+
+(* The fills a rect paints, as the number of subpaths of each. *)
+let fill_subpaths f =
+  List.map (fun (_, _, p) -> subpaths p) (fills mark_id (drawn (layer [ f ])))
+
+let e4 = f64 [| 0.; 1.; 2.; 3. |]
+let three = f64 [| 1.; 2.; 3. |]
+
+let edges_cells =
+  group "edges"
+    [
+      prop "read as the two ends of their cells, which tile, at their middles"
+        ~examples:
+          [
+            {
+              values = [| 1.; 2.; nan; 4.; 5. |];
+              k = 2;
+              first = false;
+              log = false;
+              stack = false;
+            };
+            {
+              values = [| 0.; 1.; 10.; 100. |];
+              k = 1;
+              first = true;
+              log = true;
+              stack = true;
+            };
+          ]
+        gen_cells cells_law;
+      prop ~count:20 "show no paper between neighbours"
+        ~examples:
+          [
+            (Opacity 0.5, 0.25, Array.make 400 1., None, false);
+            ( One_alpha 0.5,
+              1.,
+              Array.init 40 (fun i -> 1. +. Float.of_int (i mod 3)),
+              None,
+              true );
+            (Opaque, 2., Array.make 30 1., Some (Array.make 30 1.), true);
+          ]
+        gen_drawn_cells cells_seams;
+      cases "a rect fills each run of cells of one paint once"
+        ~id:(fun (n, _, _) -> n)
+        [
+          ( "rows given by x and x2, each alone",
+            [ 1; 1; 1 ],
+            fun () ->
+              rect
+                ~x:(num (f64 [| 0.; 1.; 2. |]))
+                ~x2:(num (f64 [| 1.; 2.; 3. |]))
+                ~y:(num three) () );
+          ( "one paint, one fill",
+            [ 3 ],
+            fun () -> rect ~x:(edges (num e4)) ~y:(num three) () );
+          ( "a fill per histogram",
+            [ 3; 3 ],
+            fun () ->
+              rect
+                ~x:(edges (num e4))
+                ~y:(num (Nx.ones Nx.float64 [| 2; 3 |]))
+                ~fill:(dim 0) () );
+          ( "each run under the next run's first cell",
+            [ 2; 2; 1 ],
+            fun () -> rect ~x:(edges (num e4)) ~y:(num three) ~fill:(dim 0) ()
+          );
+          ( "a dropped cell, which no neighbour reaches into",
+            [ 1; 1 ],
+            fun () ->
+              rect
+                ~x:(edges (num e4))
+                ~y:(num (f64 [| 1.; nan; 3. |]))
+                ~fill:(dim 0) () );
+          ( "a transparent cell between runs",
+            [ 1; 3 ],
+            fun () ->
+              rect
+                ~x:(edges (num (f64 [| 0.; 1.; 2.; 3.; 4.; 5. |])))
+                ~y:(num (f64 [| 1.; 2.; 3.; 4.; 5. |]))
+                ~opacity:
+                  (num
+                     ~scale:(Scale.linear ~domain:(0., 1.) ())
+                     (f64 [| 1.; 0.; 1.; 1.; 1. |]))
+                () );
+          ( "y given by y and y2 running both ways",
+            [ 3 ],
+            fun () ->
+              rect
+                ~x:(edges (num e4))
+                ~y:(num (f64 [| 0.; 2.; 1. |]))
+                ~y2:(num (f64 [| 1.; 1.; 2. |]))
+                () );
+          ( "colours of different alphas, each alone",
+            [ 1; 1; 1 ],
+            fun () ->
+              rect
+                ~x:(edges (num e4))
+                ~y:(num three)
+                ~opacity:(num ~scale:(Scale.linear ~domain:(0., 4.) ()) three)
+                () );
+          ( "each panel of a facet along the cells apart",
+            [ 1; 1; 1 ],
+            fun () -> rect ~x:(edges (num e4)) ~y:(num three) ~fx:(dim 0) () );
+          ( "x and y along one axis, a run",
+            [ 3 ],
+            fun () -> rect ~x:(edges (num e4)) ~y:(edges (num e4)) () );
+          ( "a lattice of two axes, each cell over its next ones",
+            [ 4; 2; 2; 1 ],
+            fun () ->
+              rect
+                ~x:(edges ~axis:1 (num (f64 [| 0.; 1.; 2. |])))
+                ~y:(edges ~axis:0 (num (f64 [| 0.; 1.; 2. |])))
+                ~fill:(num (f64 [| 1.; 2.; 3.; 4. |] |> Nx.reshape [| 2; 2 |]))
+                () );
+        ]
+        (fun (_, expected, f) ->
+          equal (list int) expected (fill_subpaths (f ())));
+      test "a run reaches under its next cell only where both lie" (fun () ->
+          let f =
+            bare
+              (rect
+                 ~x:
+                   (edges
+                      (num
+                         ~scale:(Scale.linear ~domain:(0., 2.) ())
+                         (f64 [| 0.; 1.; 2. |])))
+                 ~y:(num ~scale:unit_scale (f64 [| 1.; 0.5 |]))
+                 ~fill:(dim 0) ())
+          in
+          let img = page ~theme:transparent f in
+          let alpha u v =
+            (levels_at img (Coord.point (panel f).projection u v)).(3)
+          in
+          equal (pair int int) (0, 255) (alpha 0.75 0.75, alpha 0.75 0.25));
+      test "outlines come after every fill" (fun () ->
+          let d =
+            drawn
+              (layer
+                 [
+                   rect
+                     ~x:(edges (num e4))
+                     ~y:(num three) ~fill:(dim 0) ~stroke:(const Color.black) ();
+                 ])
+          in
+          equal (list string)
+            [ "fill"; "fill"; "fill"; "stroke"; "stroke"; "stroke" ]
+            (under mark_id
+               (function
+                 | Picture.Fill _ -> Some "fill"
+                 | Stroke _ -> Some "stroke"
+                 | _ -> None)
+               d));
+      test "edges not monotone warn, and each cell is filled alone" (fun () ->
+          let f =
+            rect ~x:(edges (num (f64 [| 0.; 2.; 1.; 3. |]))) ~y:(num three) ()
+          in
+          let d = drawn (layer [ f ]) in
+          equal
+            (pair (list int) (list id))
+            ([ 1; 1; 1 ], [ mark_id ])
+            (List.map (fun (_, _, p) -> subpaths p) (fills mark_id d), warned d));
+      test "edges that decrease tile, without a warning" (fun () ->
+          let d =
+            drawn
+              (layer
+                 [
+                   rect
+                     ~x:(edges (num (f64 [| 3.; 2.; 1.; 0. |])))
+                     ~y:(num three) ();
+                 ])
+          in
+          equal
+            (pair (list int) (list id))
+            ([ 3 ], [])
+            (List.map (fun (_, _, p) -> subpaths p) (fills mark_id d), warned d));
+      test "instants tile" (fun () ->
+          let x, x2 =
+            rows_of
+              [
+                Mark.bind Role.x (edges (time Time.S (i64 [| 0L; 60L; 180L |])));
+              ]
+              (fun r -> (Mark.get r Role.x, Mark.get r Role.x2))
+          in
+          equal float_exact (Option.get x2).(0) (Option.get x).(1));
+      test "a swatch has no edges" (fun () ->
+          let seen = ref [] in
+          let m =
+            Mark.v ~name:"probe"
+              ~swatch:(fun r ->
+                seen := (Mark.edges r `X, Mark.edges r `Y) :: !seen;
+                Picture.empty)
+              [
+                Mark.bind Role.x (edges (num e4));
+                Mark.bind Role.y (num (Nx.ones Nx.float64 [| 2; 3 |]));
+                Mark.bind Role.fill (dim 0);
+              ]
+              (fun _ -> Picture.empty)
+          in
+          ignore (drawn m);
+          equal
+            (list (pair (option int) (option int)))
+            [ (None, None); (None, None) ]
+            !seen);
     ]
 
 (* Scales *)
@@ -4821,6 +5285,7 @@ let () =
            texts_marks;
            images_marks;
            contours;
+           edges_cells;
            scales;
            guides;
            facets;

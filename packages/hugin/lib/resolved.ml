@@ -50,7 +50,7 @@ type reading =
 
 let is_map : type d r. (d, r) Channel.t -> bool = function
   | Map _ -> true
-  | Const _ | Data _ -> false
+  | Const _ | Data _ | Edges _ -> false
 
 let readings_of pid occ =
   let env = { shares = occ.shares; pending = []; cell = pid } in

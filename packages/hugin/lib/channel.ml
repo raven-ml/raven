@@ -71,6 +71,7 @@ type ('d, 'r) t =
   | Const : 'r -> ('d, 'r) t
   | Data : 'd data -> ('d, 'r) t
   | Map : ('r -> 'r) * ('d, 'r) t -> ('d, 'r) t
+  | Edges : int * ('d, 'r) t -> ('d, 'r) t
 
 let kind : type d. d lift -> d kind = function
   | Num _ -> Quantities
@@ -118,23 +119,43 @@ let rec equal : type d e r. r Role.range -> (d, r) t -> (e, r) t -> bool =
           && Option.equal String.equal a.title b.title
       | None -> false)
   | Map (f, c), Map (f', c') -> f == f' && equal r c c'
+  | Edges (a, c), Edges (a', c') -> Int.equal a a' && equal r c c'
   | _ -> false
 
 let rec data : type d r. (d, r) t -> d data option = function
   | Const _ -> None
   | Data d -> Some d
-  | Map (_, c) -> data c
+  | Map (_, c) | Edges (_, c) -> data c
 
 let rec constant : type d r. (d, r) t -> r option = function
   | Const v -> Some v
   | Map (f, c) -> Option.map f (constant c)
-  | Data _ -> None
+  | Data _ | Edges _ -> None
 
 let rec mapping : type d r. (d, r) t -> r -> r = function
   | Map (f, c) ->
       let g = mapping c in
       fun v -> f (g v)
+  | Edges (_, c) -> mapping c
   | Const _ | Data _ -> Fun.id
+
+let rec edges_axis : type d r. (d, r) t -> int option = function
+  | Edges (a, _) -> Some a
+  | Map (_, c) -> edges_axis c
+  | Const _ | Data _ -> None
+
+let rec edges_inner : type d r. (d, r) t -> (d, r) t option = function
+  | Edges (_, c) -> Some c
+  | Map (_, c) -> edges_inner c
+  | Const _ | Data _ -> None
+
+let rec with_data : type d r. (d, r) t -> d data -> (d, r) t =
+ fun c d ->
+  match c with
+  | Data _ -> Data d
+  | Map (f, c) -> Map (f, with_data c d)
+  | Edges (_, c) -> with_data c d
+  | Const _ -> c
 
 let scale_kind : type d r. (d, r) t -> d Scale.kind option =
  fun c ->
@@ -220,6 +241,7 @@ let dim ?scale ?valid ?title ?labels axis =
 let index ?scale ?title axis = Data { lift = Index axis; spec = scale; title }
 let const v = Const v
 let map_range f c = Map (f, c)
+let edges ?(axis = -1) c = Edges (axis, c)
 
 let axis_of shape k =
   let n = Array.length shape in
@@ -237,9 +259,10 @@ let lift_shape : type d. d lift -> int array option = function
 
 let varies : type d r. int array -> (d, r) t -> int -> bool =
  fun shape c a ->
-  match (axis_of shape a, data c) with
-  | None, _ | _, None -> false
-  | Some a, Some d -> (
+  match (axis_of shape a, edges_axis c, data c) with
+  | None, _, _ | _, _, None -> false
+  | Some a, Some k, Some _ -> axis_of shape k = Some a && shape.(a) > 1
+  | Some a, None, Some d -> (
       let rank = Array.length shape in
       let along s =
         let off = rank - Array.length s in

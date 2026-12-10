@@ -40,6 +40,7 @@ type t = {
   axes : fitted option * fitted option;
   cols : col list;
   dropped : bool array;
+  edges : int option * int option;
   warn : string -> unit;
 }
 
@@ -130,12 +131,22 @@ let position r role : position option =
             }
       | None -> None)
 
+let edges r = function `X -> fst r.edges | `Y -> snd r.edges
+
 let positions r =
   let n = length r in
   let at role =
     match position r role with Some p -> p.us | None -> Array.make n 0.5
   in
-  let us = at Role.x and vs = at Role.y in
+  (* A position given by edges is the middle of its cell. *)
+  let mid axis near far =
+    match edges r axis with
+    | None -> at near
+    | Some _ ->
+        let a = at near and b = at far in
+        Array.init n (fun i -> (a.(i) +. b.(i)) /. 2.)
+  in
+  let us = mid `X Role.x Role.x2 and vs = mid `Y Role.y Role.y2 in
   let xs = Array.make n Float.nan and ys = Array.make n Float.nan in
   for i = 0 to n - 1 do
     if not r.dropped.(i) then begin
@@ -194,6 +205,23 @@ let extent r axis =
     end
   done;
   (lo, hi)
+
+(* The cells of a position given by edges tile iff their edges are monotone once
+   normalised: no two cells run in opposite directions. *)
+let tiles r axis =
+  let near, far =
+    match axis with `X -> (Role.x, Role.x2) | `Y -> (Role.y, Role.y2)
+  in
+  match (edges r axis, position r near, position r far) with
+  | Some _, Some p, Some p2 ->
+      let up = ref false and down = ref false in
+      Array.iteri
+        (fun i a ->
+          let d = p2.us.(i) -. a in
+          if d > 0. then up := true else if d < 0. then down := true)
+        p.us;
+      not (!up && !down)
+  | _ -> true
 
 let unit_square = Box2.v 0. 0. 1. 1.
 

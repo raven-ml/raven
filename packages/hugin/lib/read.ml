@@ -576,17 +576,26 @@ let rows ?only ctx rd ~id projection ~axes ~warn reads sel =
   let index =
     match sel with All -> Array.init n Fun.id | Rows r -> Array.copy r
   in
-  {
-    Rows.id;
-    shape = m.shape;
-    index;
-    theme = ctx.theme;
-    projection;
-    axes;
-    cols;
-    dropped;
-    warn;
-  }
+  let rows =
+    {
+      Rows.id;
+      shape = m.shape;
+      index;
+      theme = ctx.theme;
+      projection;
+      axes;
+      cols;
+      dropped;
+      edges = m.edges;
+      warn;
+    }
+  in
+  List.iter
+    (fun (axis, role) ->
+      if not (Rows.tiles rows axis) then
+        warn (Printf.sprintf "the edges of %s are not monotone" role))
+    [ (`X, "x"); (`Y, "y") ];
+  rows
 
 (* A colour role bound to data a legend does not show swatches in the ink at
    this fraction of its opacity. *)
@@ -635,5 +644,6 @@ let swatch ctx m ~id projection ~warn ~scale ~reads ~n ~k u =
     axes = (None, None);
     cols = List.filter_map Fun.id (List.mapi col m.bindings);
     dropped = [| false |];
+    edges = (None, None);
     warn;
   }

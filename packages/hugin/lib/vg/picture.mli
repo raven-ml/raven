@@ -122,7 +122,7 @@
     give no way to instruct.
 
     A picture leaves nothing of its backdrop between fills that touch when it
-    states them in one of three ways:
+    states them in one of four ways:
     - Areas of one paint are the subpaths of one {!fill}. The subpaths must be
       wound the same way and must not overlap. A renderer may leave unpainted a
       pixel on the edge that two subpaths wound opposite ways share, and may
@@ -131,13 +131,16 @@
       outermost first. Areas [s1] to [sn] laid side by side nest as the unions
       of [sk] to [sn], for each [k].
     - The equal cells of a grid are the pixels of one {!image}.
+    - A fill is painted over paint that covers, whole, every pixel of the edge
+      they share. The paint under it shows within a device pixel of the fill's
+      other sides.
 
-    Each holds at any size on the device. Nesting hardens an edge where regions
-    end together, as the outer edge of the outermost. Where [k] regions each
-    cover the fraction [f] of a pixel, the pixel keeps [(1 - f){^k}] of the
-    backdrop, and one fill would keep [1 - f]. The edge stays within one device
-    pixel of its place and loses its antialiasing as [k] grows, and [k] may vary
-    along it.
+    The first three hold at any size on the device. Nesting hardens an edge
+    where regions end together, as the outer edge of the outermost. Where [k]
+    regions each cover the fraction [f] of a pixel, the pixel keeps
+    [(1 - f){^k}] of the backdrop, and one fill would keep [1 - f]. The edge
+    stays within one device pixel of its place and loses its antialiasing as [k]
+    grows, and [k] may vary along it.
 
     Translucent regions painted over one another show each other. To nest
     regions of one alpha [a], paint them opaque under [opacity a]. *)

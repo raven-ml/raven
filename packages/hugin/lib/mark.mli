@@ -40,6 +40,7 @@ val scale : rows -> [ `X | `Y ] -> 'd Scale.kind -> 'd Scale.t option
 val positions : rows -> float array * float array
 val points : rows -> float array * float array
 val extent : rows -> [ `X | `Y ] -> float array * float array
+val edges : rows -> [ `X | `Y ] -> int option
 val projection : rows -> Coord.projection
 val project : rows -> Path.t -> Path.t
 val series : rows -> rows list
