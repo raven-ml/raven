@@ -243,7 +243,7 @@ let in_cache name () =
   let fx = load name in
   let repo = to_string (mem "repo" fx) in
   let revision = to_string (mem "revision" fx) in
-  let config = Kaun_hf.cache_path ~revision ~file:"config.json" repo in
+  let config = Kaun_hf.cache_path ~commit:revision ~file:"config.json" repo in
   if not (Sys.file_exists config) then
     skip ~reason:(repo ^ " is not in the cache at " ^ revision) ()
 

@@ -42,7 +42,8 @@ let warmup_seconds = 3.
 
 let weights_cached () =
   Sys.file_exists
-    (Kaun_hf.cache_path ~revision ~file:"model.safetensors.index.json" repo)
+    (Kaun_hf.cache_path ~commit:revision ~file:"model.safetensors.index.json"
+       repo)
 
 (* The devices tried, in order: the one GPT_OSS_DEVICE names as
    [Rig_gpus.open_] reads it ([cpu] for the host), else CUDA, NV and AMD.

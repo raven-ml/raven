@@ -1052,6 +1052,9 @@ The changes most ported code meets:
 
 New:
 
+- `Kaun_hf` caches a file once per commit, pinning a branch to its first
+  commit (`Kaun_hf.resolve_revision`, `cache_path ~commit`): a name and its
+  commit downloaded a file twice. An old `repo/name/` is read only offline.
 - `Kaun_hf.load_gguf` loads a GGUF file of a Hub repository, joining a file
   stored in parts. `Kaun_hf.gguf_weight` reads its arrays as weights: a float
   type as its array, Q8_0, Q4_K, Q6_K, IQ4_NL and MXFP4 as an

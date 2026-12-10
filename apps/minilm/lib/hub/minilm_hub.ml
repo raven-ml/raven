@@ -18,7 +18,8 @@ let files =
 
 let cached () =
   List.for_all
-    (fun file -> Sys.file_exists (Kaun_hf.cache_path ~revision ~file repo))
+    (fun file ->
+      Sys.file_exists (Kaun_hf.cache_path ~commit:revision ~file repo))
     files
 
 let json ?offline file =

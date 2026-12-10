@@ -16,7 +16,8 @@ NV), against llama.cpp's 169; it prefills 512 tokens at 12,160 a second.
 dune exec apps/gpt-oss/bin/main.exe -- --prompt "What is the capital of France?"
 echo '{"id": "a", "prompt": "What is the capital of France?"}' |
   dune exec apps/gpt-oss/bin/serve.exe -- --rows 4
-dune exec apps/gpt-oss/bin/main.exe -- --repo openai/gpt-oss-20b --devices CUDA \
+dune exec apps/gpt-oss/bin/main.exe -- --repo openai/gpt-oss-20b \
+  --revision 6cee5e81ee83917806bbde320786a8fb61efebee --devices CUDA \
   --prompt "What is the capital of France?" --show-analysis
 ```
 

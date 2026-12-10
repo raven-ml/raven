@@ -10,6 +10,6 @@ let rec mkdir_p d =
   end
 
 let plant ?(repo = Aion.Hub.repo) ?(revision = Aion.Hub.revision) dir file a =
-  let path = Kaun_hf.cache_path ~cache_dir:dir ~revision ~file repo in
+  let path = Kaun_hf.cache_path ~cache_dir:dir ~commit:revision ~file repo in
   mkdir_p (Filename.dirname path);
   Nx_io_unix.save path (Nx_io.Safetensors.encode a) |> Result.error_to_failure

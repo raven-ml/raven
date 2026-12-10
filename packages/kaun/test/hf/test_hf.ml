@@ -34,12 +34,28 @@ let listing dir =
 
 let path parts = List.fold_left Filename.concat (List.hd parts) (List.tl parts)
 
-(* Writes [file] of [repo_id] at its cache path, as if an earlier run had
-   downloaded it. *)
-let seed ~cache_dir ?revision ~repo_id ~file write_to =
-  let path = Hf.cache_path ~cache_dir ?revision ~file repo_id in
+(* The commit the curl stand-in resolves every name to, and another. *)
+let commit = "0123456789abcdef0123456789abcdef01234567"
+let other_commit = "89abcdef0123456789abcdef0123456789abcdef"
+
+(* The file of the ref of [repo_id]'s name written [name]. *)
+let ref_file ~cache_dir ~repo_id name =
+  let file = Hf.cache_path ~cache_dir ~commit ~file:"f" repo_id in
+  path [ Filename.dirname (Filename.dirname file); "refs"; name ]
+
+(* Writes the ref that makes the name written [name] stand for [commit]. *)
+let seed_ref ~cache_dir ~repo_id ?(name = "main") commit =
+  let file = ref_file ~cache_dir ~repo_id name in
+  mkdir_p (Filename.dirname file);
+  write file commit
+
+(* Writes [file] of [repo_id] at [commit]'s cache path, and the ref of ["main"]
+   to [commit], as if an earlier run had downloaded it by that name. *)
+let seed ~cache_dir ~repo_id ~file write_to =
+  let path = Hf.cache_path ~cache_dir ~commit ~file repo_id in
   mkdir_p (Filename.dirname path);
   write_to path;
+  seed_ref ~cache_dir ~repo_id commit;
   path
 
 let vec xs = Nx.create Nx.float32 [| Array.length xs |] xs
@@ -60,32 +76,46 @@ let entry name weights =
   Nx.to_array (Archive.tensor ~shape Nx.float32 name weights)
 
 (* A [curl] on [PATH] that writes its arguments to the file it returns, one per
-   line, and, given [-H @-], what it reads on its standard input to that file's
-   [given] beside it ({!given}); then writes the file a [file://] URL names,
-   before any query or fragment, fails as curl does on a 404 after a partial
-   write for a URL holding "missing", and writes "payload" for any other URL.
-   [HF_TOKEN] is unset, so no inherited token reaches the log. *)
-let curl_stand_in () =
+   line, appends its URL to that file's [urls] beside it ({!fetched}), and,
+   given [-H @-], writes what it reads on its standard input to that file's
+   [given] ({!given}); then answers a revision of the Hub's API with [commit],
+   or with no commit for a repository holding "nosha", writes the file a
+   [file://] URL names, before any query or fragment, fails as curl does on a
+   404 after a partial write for a URL holding "missing", and writes "payload"
+   for any other URL. [hook], shell lines, runs first, with the URL in [$url],
+   standing in for what happens meanwhile. [HF_TOKEN] is unset, so no inherited
+   token reaches the log. *)
+let curl_stand_in ?(hook = []) () =
   if Sys.win32 then skip ~reason:"the curl stand-in is a shell script" ();
   let bin = temp_dir ~prefix:"bin" () in
   let log = Filename.concat (temp_dir ~prefix:"curl" ()) "arguments" in
   let curl = Filename.concat bin "curl" in
   write curl
     (String.concat "\n"
-       [
-         "#!/bin/sh";
-         Printf.sprintf "printf '%%s\\n' \"$@\" > %s" (Filename.quote log);
-         Printf.sprintf "for a; do [ \"$a\" = @- ] && cat > %s; done"
-           (Filename.quote (log ^ ".given"));
-         "for url; do :; done";
-         "case \"$url\" in";
-         "  file://*) path=${url#file://}; path=${path%%\\?*}; exec cat \
-          \"${path%%#*}\" ;;";
-         "  *missing*) printf 'part'; exit 22 ;;";
-         "esac";
-         "printf 'payload'";
-         "";
-       ]);
+       ([
+          "#!/bin/sh";
+          Printf.sprintf "printf '%%s\\n' \"$@\" > %s" (Filename.quote log);
+          Printf.sprintf "for a; do [ \"$a\" = @- ] && cat > %s; done"
+            (Filename.quote (log ^ ".given"));
+          "for url; do :; done";
+          Printf.sprintf "printf '%%s\\n' \"$url\" >> %s"
+            (Filename.quote (log ^ ".urls"));
+        ]
+       @ hook
+       @ [
+           "case \"$url\" in";
+           "  */api/models/*nosha*) printf '{}'; exit 0 ;;";
+           Printf.sprintf
+             "  */api/models/*) printf '{\"id\": \"x\", \"sha\": \"%s\"}'; \
+              exit 0 ;;"
+             commit;
+           "  file://*) path=${url#file://}; path=${path%%\\?*}; exec cat \
+            \"${path%%#*}\" ;;";
+           "  *missing*) printf 'part'; exit 22 ;;";
+           "esac";
+           "printf 'payload'";
+           "";
+         ]));
   Unix.chmod curl 0o755;
   setenv "PATH" (Some (bin ^ ":" ^ Sys.getenv "PATH"));
   setenv "HF_TOKEN" None;
@@ -102,6 +132,13 @@ let given log =
   let path = log ^ ".given" in
   if Sys.file_exists path then Some (read path) else None
 
+(* The URLs curl was asked for, in order. *)
+let fetched log =
+  let path = log ^ ".urls" in
+  if Sys.file_exists path then
+    List.filter (( <> ) "") (String.split_on_char '\n' (read path))
+  else []
+
 let curl_never_ran log =
   equal ~msg:"curl's arguments" (option (list string)) None (ran log)
 
@@ -111,19 +148,16 @@ let existing paths = List.filter Sys.file_exists paths
 
 let cache_path_layout () =
   equal string
-    (path [ "/c"; "openai-community-gpt2"; "v1.2"; "config.json" ])
-    (Hf.cache_path ~cache_dir:"/c" ~revision:"v1.2" ~file:"config.json"
-       "openai-community/gpt2");
-  equal ~msg:"the default revision" string
-    (path [ "/c"; "gpt2"; "main"; "config.json" ])
-    (Hf.cache_path ~cache_dir:"/c" ~file:"config.json" "gpt2")
+    (path [ "/c"; "openai-community-gpt2"; commit; "config.json" ])
+    (Hf.cache_path ~cache_dir:"/c" ~commit ~file:"config.json"
+       "openai-community/gpt2")
 
 let touches_nothing () =
   let dir = temp_dir () in
   ignore
     (Hf.cache_path
        ~cache_dir:(Filename.concat dir "cache")
-       ~file:"config.json" "gpt2");
+       ~commit ~file:"config.json" "gpt2");
   equal ~msg:"files made" (list string) [] (listing dir)
 
 (* The variable raven's cache root comes from. *)
@@ -153,8 +187,8 @@ let cache_root root =
 let cache_path_default (_, root) =
   let root = cache_root root in
   equal string
-    (path [ root; "huggingface"; "gpt2"; "main"; "vocab.json" ])
-    (Hf.cache_path ~file:"vocab.json" "gpt2")
+    (path [ root; "huggingface"; "gpt2"; commit; "vocab.json" ])
+    (Hf.cache_path ~commit ~file:"vocab.json" "gpt2")
 
 let clears () =
   let cache_dir = temp_dir () in
@@ -162,12 +196,14 @@ let clears () =
     seed ~cache_dir ~repo_id ~file:"f" (fun p -> write p "x")
   in
   let a = seeded "acme/a" and b = seeded "acme/b" in
+  let main_ref repo_id = ref_file ~cache_dir ~repo_id "main" in
+  let all = [ a; main_ref "acme/a"; b; main_ref "acme/b" ] in
   Hf.clear_cache ~cache_dir ~repo_id:"acme/a" ();
-  equal ~msg:"files left after clearing acme/a" (list string) [ b ]
-    (existing [ a; b ]);
+  equal ~msg:"files left after clearing acme/a" (list string)
+    [ b; main_ref "acme/b" ]
+    (existing all);
   Hf.clear_cache ~cache_dir ();
-  equal ~msg:"files left after clearing all" (list string) []
-    (existing [ a; b ])
+  equal ~msg:"files left after clearing all" (list string) [] (existing all)
 
 (* Fetching files *)
 
@@ -216,9 +252,10 @@ let nul_requests =
       fun cache_dir ->
         Hf.download_file ~cache_dir ~file:"vocab.json" "acme/ti\000ny" );
     ( "a file name",
-      "acme/tiny/resolve/main/vo",
+      "acme/tiny/resolve/" ^ commit ^ "/vo",
       fun cache_dir ->
-        Hf.download_file ~cache_dir ~file:"vo\000cab.json" "acme/tiny" );
+        Hf.download_file ~cache_dir ~revision:commit ~file:"vo\000cab.json"
+          "acme/tiny" );
     ( "a URL",
       "https://example.com/a",
       fun cache_dir ->
@@ -246,20 +283,24 @@ let curl_not_executable () =
   let cache_dir = temp_dir () in
   let before = descriptors () in
   raises_match
-    (Exn.failure ~sub:"https://huggingface.co/acme/tiny/resolve/main/vocab.json")
-    (fun () -> Hf.download_file ~cache_dir ~file:"vocab.json" "acme/tiny");
+    (Exn.failure
+       ~sub:
+         ("https://huggingface.co/acme/tiny/resolve/" ^ commit ^ "/vocab.json"))
+    (fun () ->
+      Hf.download_file ~cache_dir ~revision:commit ~file:"vocab.json"
+        "acme/tiny");
   equal ~msg:"descriptors" (option int) before (descriptors ());
   equal ~msg:"files beside the cache path" (list string) []
     (listing
        (Filename.dirname
-          (Hf.cache_path ~cache_dir ~file:"vocab.json" "acme/tiny")))
+          (Hf.cache_path ~cache_dir ~commit ~file:"vocab.json" "acme/tiny")))
 
 let renamed_into_place () =
   ignore (curl_stand_in ());
   let cache_dir = temp_dir () in
   let local = Hf.download_file ~cache_dir ~file:"vocab.json" "acme/tiny" in
   equal ~msg:"path" string
-    (Hf.cache_path ~cache_dir ~file:"vocab.json" "acme/tiny")
+    (Hf.cache_path ~cache_dir ~commit ~file:"vocab.json" "acme/tiny")
     local;
   equal ~msg:"contents" string "payload" (read local);
   equal ~msg:"files beside it" (list string) [ "vocab.json" ]
@@ -275,7 +316,7 @@ let failure_leaves_nothing () =
   equal (list string) []
     (listing
        (Filename.dirname
-          (Hf.cache_path ~cache_dir ~file:"missing.json" "acme/tiny")))
+          (Hf.cache_path ~cache_dir ~commit ~file:"missing.json" "acme/tiny")))
 
 (* A umask without the owner's write bit makes a new file one only its creating
    descriptor can write: the download goes through that descriptor. *)
@@ -284,12 +325,15 @@ let under_umask () =
   if Unix.geteuid () = 0 then skip ~reason:"root writes any file" ();
   let cache_dir = temp_dir () in
   mkdir_p
-    (Filename.dirname (Hf.cache_path ~cache_dir ~file:"vocab.json" "acme/tiny"));
+    (Filename.dirname
+       (Hf.cache_path ~cache_dir ~commit ~file:"vocab.json" "acme/tiny"));
   let umask = Unix.umask 0o277 in
   let local =
     Fun.protect
       ~finally:(fun () -> ignore (Unix.umask umask))
-      (fun () -> Hf.download_file ~cache_dir ~file:"vocab.json" "acme/tiny")
+      (fun () ->
+        Hf.download_file ~cache_dir ~revision:commit ~file:"vocab.json"
+          "acme/tiny")
   in
   equal string "payload" (read local)
 
@@ -356,9 +400,58 @@ let refuses_token (_, (token, hf_token)) =
         "acme/tiny");
   curl_never_ran log
 
+(* Names and commits *)
+
+let api name = "https://huggingface.co/api/models/acme/tiny/revision/" ^ name
+
+let resolve rev file =
+  Printf.sprintf "https://huggingface.co/acme/tiny/resolve/%s/%s" rev file
+
+(* A file fetched under a name is its commit's file: asked for by the commit, it
+   is not fetched again. *)
+let name_then_commit () =
+  let log = curl_stand_in () in
+  let cache_dir = temp_dir () in
+  let by_name = Hf.download_file ~cache_dir ~file:"f.json" "acme/tiny" in
+  let by_commit =
+    Hf.download_file ~cache_dir ~revision:commit ~file:"f.json" "acme/tiny"
+  in
+  equal ~msg:"path" string by_name by_commit;
+  equal ~msg:"fetched" (list string)
+    [ api "main"; resolve commit "f.json" ]
+    (fetched log)
+
+(* A file fetched by its commit is found under a name that resolves to it. *)
+let commit_then_name () =
+  let log = curl_stand_in () in
+  let cache_dir = temp_dir () in
+  let by_commit =
+    Hf.download_file ~cache_dir ~revision:commit ~file:"f.json" "acme/tiny"
+  in
+  let by_name = Hf.download_file ~cache_dir ~file:"f.json" "acme/tiny" in
+  equal ~msg:"path" string by_commit by_name;
+  equal ~msg:"fetched" (list string)
+    [ resolve commit "f.json"; api "main" ]
+    (fetched log)
+
+(* Offline, a name resolved earlier finds the file its commit fetched. *)
+let offline_name () =
+  let log = curl_stand_in () in
+  let cache_dir = temp_dir () in
+  ignore (Hf.download_file ~cache_dir ~file:"a.json" "acme/tiny");
+  let by_commit =
+    Hf.download_file ~cache_dir ~revision:commit ~file:"b.json" "acme/tiny"
+  in
+  equal string by_commit
+    (Hf.download_file ~cache_dir ~offline:true ~file:"b.json" "acme/tiny");
+  equal ~msg:"fetched" (list string)
+    [ api "main"; resolve commit "a.json"; resolve commit "b.json" ]
+    (fetched log)
+
 (* The Hub serves a file of a repository at a revision at
    https://huggingface.co/<repo_id>/resolve/<revision>/<file> (the Hub's
-   documentation, "Download files from the Hub"). *)
+   documentation, "Download files from the Hub"); a name is asked for at the
+   commit the Hub names for it. *)
 let fetches_revision () =
   let log = curl_stand_in () in
   let cache_dir = temp_dir () in
@@ -366,10 +459,185 @@ let fetches_revision () =
     Hf.download_file ~cache_dir ~revision:"v1" ~file:"f.json" "acme/tiny"
   in
   equal ~msg:"path" string
-    (Hf.cache_path ~cache_dir ~revision:"v1" ~file:"f.json" "acme/tiny")
+    (Hf.cache_path ~cache_dir ~commit ~file:"f.json" "acme/tiny")
     local;
-  mem ~msg:"the URL" string "https://huggingface.co/acme/tiny/resolve/v1/f.json"
-    (Option.value (ran log) ~default:[])
+  equal ~msg:"fetched" (list string)
+    [ api "v1"; resolve commit "f.json" ]
+    (fetched log)
+
+(* A name's ref decides its commit: the Hub is not asked again, though the name
+   has moved since. *)
+let ref_pins () =
+  let log = curl_stand_in () in
+  let cache_dir = temp_dir () in
+  seed_ref ~cache_dir ~repo_id:"acme/tiny" other_commit;
+  equal ~msg:"commit" string other_commit
+    (Hf.resolve_revision ~cache_dir "acme/tiny");
+  equal ~msg:"path" string
+    (Hf.cache_path ~cache_dir ~commit:other_commit ~file:"f.json" "acme/tiny")
+    (Hf.download_file ~cache_dir ~file:"f.json" "acme/tiny");
+  equal ~msg:"fetched" (list string)
+    [ resolve other_commit "f.json" ]
+    (fetched log)
+
+(* Resolved once, a name is kept as its ref, which offline calls read. *)
+let resolves_once () =
+  let log = curl_stand_in () in
+  let cache_dir = temp_dir () in
+  equal ~msg:"online" string commit (Hf.resolve_revision ~cache_dir "acme/tiny");
+  equal ~msg:"again" string commit (Hf.resolve_revision ~cache_dir "acme/tiny");
+  equal ~msg:"offline" string commit
+    (Hf.resolve_revision ~cache_dir ~offline:true "acme/tiny");
+  equal ~msg:"the ref" string commit
+    (read (ref_file ~cache_dir ~repo_id:"acme/tiny" "main"));
+  equal ~msg:"fetched" (list string) [ api "main" ] (fetched log)
+
+let resolves_commit () =
+  let log = curl_stand_in () in
+  let cache_dir = temp_dir () in
+  equal string commit
+    (Hf.resolve_revision ~cache_dir ~offline:true ~revision:commit "acme/tiny");
+  curl_never_ran log;
+  equal ~msg:"files made" (list string) [] (listing cache_dir)
+
+(* [s] with each [%XX] read as the byte it writes in hexadecimal. *)
+let percent_decode s =
+  let b = Buffer.create (String.length s) in
+  let rec go i =
+    if i >= String.length s then Buffer.contents b
+    else if s.[i] = '%' && i + 2 < String.length s then begin
+      Buffer.add_char b
+        (Char.chr (int_of_string ("0x" ^ String.sub s (i + 1) 2)));
+      go (i + 3)
+    end
+    else begin
+      Buffer.add_char b s.[i];
+      go (i + 1)
+    end
+  in
+  go 0
+
+(* Names of any bytes, a slash, a dot and a percent sign often among them. *)
+let names =
+  let marked = Gen.one_of (List.map Gen.constant [ '/'; '.'; '%' ]) in
+  Gen.string_of ~size:(Gen.int_range 1 8)
+    (Gen.frequency [ (1, Gen.char); (1, marked) ])
+
+(* A name is one path segment of the API's URL and the one file of its ref,
+   either of which decodes to the name. *)
+let escapes_name name =
+  cover "a slash" (String.contains name '/');
+  cover "a leading dot" (name.[0] = '.');
+  let log = curl_stand_in () in
+  let cache_dir = temp_dir () in
+  equal ~msg:"online" string commit
+    (Hf.resolve_revision ~cache_dir ~revision:name "acme/tiny");
+  let prefix = api "" in
+  let segment =
+    match fetched log with
+    | [ url ] when String.starts_with ~prefix url ->
+        String.sub url (String.length prefix)
+          (String.length url - String.length prefix)
+    | urls -> failf "fetched %s" (String.concat " " urls)
+  in
+  equal ~msg:"the URL's segment, decoded" string name (percent_decode segment);
+  equal ~msg:"the refs" (list string) [ segment ]
+    (listing (Filename.dirname (ref_file ~cache_dir ~repo_id:"acme/tiny" "x")));
+  equal ~msg:"offline" string commit
+    (Hf.resolve_revision ~cache_dir ~offline:true ~revision:name "acme/tiny")
+
+(* Another process publishes the name's ref while this one asks the Hub: the
+   first ref wins, and the name's files come from its commit. *)
+let first_ref_wins () =
+  let cache_dir = temp_dir () in
+  let ref = ref_file ~cache_dir ~repo_id:"acme/tiny" "main" in
+  let log =
+    curl_stand_in
+      ~hook:
+        [
+          Printf.sprintf
+            "case \"$url\" in */api/models/*) mkdir -p %s; printf %s > %s ;; \
+             esac"
+            (Filename.quote (Filename.dirname ref))
+            other_commit (Filename.quote ref);
+        ]
+      ()
+  in
+  equal ~msg:"commit" string other_commit
+    (Hf.resolve_revision ~cache_dir "acme/tiny");
+  equal ~msg:"the ref" string other_commit (read ref);
+  equal ~msg:"path" string
+    (Hf.cache_path ~cache_dir ~commit:other_commit ~file:"f.json" "acme/tiny")
+    (Hf.download_file ~cache_dir ~file:"f.json" "acme/tiny");
+  equal ~msg:"fetched" (list string)
+    [ api "main"; resolve other_commit "f.json" ]
+    (fetched log);
+  equal ~msg:"the refs" (list string) [ "main" ]
+    (listing (Filename.dirname ref))
+
+let unresolved_offline () =
+  let log = curl_stand_in () in
+  raises_match
+    (fun e -> Exn.failure e)
+    (fun () ->
+      Hf.resolve_revision ~cache_dir:(temp_dir ()) ~offline:true "acme/tiny");
+  curl_never_ran log
+
+let no_commit () =
+  ignore (curl_stand_in ());
+  let cache_dir = temp_dir () in
+  let url = "https://huggingface.co/api/models/acme/nosha/revision/main" in
+  raises
+    (Failure (url ^ ": answered no commit"))
+    (fun () -> ignore (Hf.download_file ~cache_dir ~file:"f.json" "acme/nosha"));
+  equal ~msg:"files made" (list string) [] (listing cache_dir)
+
+let bad_ref () =
+  let log = curl_stand_in () in
+  let cache_dir = temp_dir () in
+  seed_ref ~cache_dir ~repo_id:"acme/tiny" "not a commit";
+  raises
+    (Failure
+       (ref_file ~cache_dir ~repo_id:"acme/tiny" "main" ^ ": holds no commit"))
+    (fun () -> ignore (Hf.resolve_revision ~cache_dir "acme/tiny"));
+  curl_never_ran log
+
+let empty_revision () =
+  let log = curl_stand_in () in
+  let cache_dir = temp_dir () in
+  raises_match
+    (fun e -> Exn.invalid_arg e)
+    (fun () -> Hf.download_file ~cache_dir ~revision:"" ~file:"f" "acme/tiny");
+  raises_match
+    (fun e -> Exn.invalid_arg e)
+    (fun () -> Hf.resolve_revision ~cache_dir ~revision:"" "acme/tiny");
+  curl_never_ran log
+
+(* Offline, a name with no ref reads the directory kept under it. Online the
+   name stands for its ref's commit, offline too from then on, and the directory
+   is left as it was. *)
+let kept_under_name () =
+  let log = curl_stand_in () in
+  let cache_dir = temp_dir () in
+  let kept = path [ cache_dir; "acme-tiny"; "main"; "f.json" ] in
+  mkdir_p (Filename.dirname kept);
+  write kept "{}";
+  equal ~msg:"offline, no ref" string kept
+    (Hf.download_file ~cache_dir ~offline:true ~file:"f.json" "acme/tiny");
+  raises (Failure "Not cached (offline): acme/tiny/g.json") (fun () ->
+      ignore
+        (Hf.download_file ~cache_dir ~offline:true ~file:"g.json" "acme/tiny"));
+  curl_never_ran log;
+  let at_commit = Hf.cache_path ~cache_dir ~commit ~file:"f.json" "acme/tiny" in
+  equal ~msg:"online" string at_commit
+    (Hf.download_file ~cache_dir ~file:"f.json" "acme/tiny");
+  equal ~msg:"offline, with a ref" string at_commit
+    (Hf.download_file ~cache_dir ~offline:true ~file:"f.json" "acme/tiny");
+  equal ~msg:"fetched" (list string)
+    [ api "main"; resolve commit "f.json" ]
+    (fetched log);
+  equal ~msg:"the name's directory" (list string) [ "f.json" ]
+    (listing (Filename.dirname kept))
 
 (* curl reads ~/.curlrc before its arguments unless [-q] comes first (man curl,
    [-q]); an option there, such as [--location-trusted], would act on the
@@ -653,8 +921,8 @@ let refuses_shard call (_, json, shard) =
   curl_never_ran log;
   equal ~msg:"the cache" (list string)
     [ "model.safetensors.index.json" ]
-    (listing (path [ cache_dir; "acme-sharded"; "main" ]));
-  equal ~msg:"beside the revision" (list string) [ "main" ]
+    (listing (path [ cache_dir; "acme-sharded"; commit ]));
+  equal ~msg:"beside the commit" (list string) [ commit; "refs" ]
     (listing (path [ cache_dir; "acme-sharded" ]))
 
 (* safetensors_files *)
@@ -689,27 +957,51 @@ let files_single_stays_local () =
 let files_nothing_cached () =
   let log = curl_stand_in () in
   equal (list string) [ "model.safetensors" ]
-    (Hf.safetensors_files ~cache_dir:(temp_dir ()) ~offline:true "acme/empty");
+    (Hf.safetensors_files ~cache_dir:(temp_dir ()) ~offline:true
+       ~revision:commit "acme/empty");
   curl_never_ran log
 
-(* The stand-in fails as curl does on a 404 for a URL that holds "missing". *)
+(* The SafeTensors readers, each reading [acme/tiny] offline at ["main"]. *)
+let offline_readers =
+  [
+    ( "safetensors_files",
+      fun cache_dir ->
+        ignore (Hf.safetensors_files ~cache_dir ~offline:true "acme/tiny") );
+    ( "load_safetensors",
+      fun cache_dir ->
+        ignore (Hf.load_safetensors ~cache_dir ~offline:true "acme/tiny") );
+  ]
+
+(* Offline, a name with no ref stands for no known commit, though a commit's
+   files are cached. *)
+let unresolved_reader (_, read) =
+  let log = curl_stand_in () in
+  let cache_dir = temp_dir () in
+  let file =
+    Hf.cache_path ~cache_dir ~commit ~file:"model.safetensors" "acme/tiny"
+  in
+  mkdir_p (Filename.dirname file);
+  safetensors [ ("w", [| 1. |]) ] file;
+  raises (Failure "Not cached (offline): the commit of acme/tiny at main")
+    (fun () -> read cache_dir);
+  curl_never_ran log
+
+(* The stand-in fails as curl does on a 404 for a URL that holds "missing", and
+   answers the API with the commit. *)
 let files_no_index () =
   let log = curl_stand_in () in
   let cache_dir = temp_dir () in
   equal (list string) [ "model.safetensors" ]
     (Hf.safetensors_files ~cache_dir "acme/missing");
-  let asked =
-    List.filter
-      (String.starts_with ~prefix:"https://")
-      (Option.value (ran log) ~default:[])
-  in
   equal ~msg:"what curl was asked for" (list string)
     [
-      "https://huggingface.co/acme/missing/resolve/main/model.safetensors.index.json";
+      "https://huggingface.co/api/models/acme/missing/revision/main";
+      "https://huggingface.co/acme/missing/resolve/" ^ commit
+      ^ "/model.safetensors.index.json";
     ]
-    asked;
+    (fetched log);
   equal ~msg:"files cached" (list string) []
-    (listing (path [ cache_dir; "acme-missing"; "main" ]))
+    (listing (path [ cache_dir; "acme-missing"; commit ]))
 
 let files_refusals =
   [
@@ -1083,26 +1375,60 @@ let part0_kvs =
       ("split.tensors.count", Int32 3);
     ]
 
-(* Seeds the parts of a file split in three, one array each, but those [absent],
-   and is the cache. *)
+(* The bytes of part [i] of a file split in three, its one array named "a", "b"
+   or "c". *)
+let part_bytes i =
+  let kvs =
+    if i = 1 then part0_kvs
+    else Nx_io.Gguf.[ ("split.no", Uint16 (i - 1)); ("split.count", Uint16 3) ]
+  in
+  Gguf_file.file kvs
+    [
+      vector
+        (List.nth [ "a"; "b"; "c" ] (i - 1))
+        [| Float.of_int (i - 1); 0.5 |];
+    ]
+
+(* Seeds the parts of a file split in three, but those [absent], and is the
+   cache. *)
 let seed_parts ?(absent = []) () =
   let cache_dir = temp_dir () in
-  let kvs = function
-    | 0 -> part0_kvs
-    | i -> Nx_io.Gguf.[ ("split.no", Uint16 i); ("split.count", Uint16 3) ]
-  in
-  List.iteri
-    (fun i name ->
-      if not (List.mem (i + 1) absent) then
+  List.iter
+    (fun i ->
+      if not (List.mem i absent) then
         ignore
-          (seed ~cache_dir ~repo_id:"acme/m"
-             ~file:(part_name (i + 1))
-             (fun p ->
-               write p
-                 (Gguf_file.file (kvs i)
-                    [ vector name [| Float.of_int i; 0.5 |] ]))))
-    [ "a"; "b"; "c" ];
+          (seed ~cache_dir ~repo_id:"acme/m" ~file:(part_name i) (fun p ->
+               write p (part_bytes i))))
+    [ 1; 2; 3 ];
   cache_dir
+
+(* A load resolves its revision once: a ref that moves while a part is fetched
+   moves none of the parts after it. *)
+let parts_one_commit () =
+  let cache_dir = seed_parts ~absent:[ 2 ] () in
+  let part2 = Filename.concat (temp_dir ()) "part2" in
+  write part2 (part_bytes 2);
+  let ref = ref_file ~cache_dir ~repo_id:"acme/m" "main" in
+  let log =
+    curl_stand_in
+      ~hook:
+        [
+          Printf.sprintf
+            "case \"$url\" in */%s) printf %s > %s; exec cat %s ;; esac"
+            (part_name 2) other_commit (Filename.quote ref)
+            (Filename.quote part2);
+        ]
+      ()
+  in
+  let g = Hf.load_gguf ~cache_dir ~file:(part_name 1) "acme/m" in
+  equal ~msg:"arrays" (list string) [ "a"; "b"; "c" ]
+    (Nx_io.Archive.names (Nx_io.Gguf.tensors g));
+  equal ~msg:"fetched" (list string)
+    [
+      Printf.sprintf "https://huggingface.co/acme/m/resolve/%s/%s" commit
+        (part_name 2);
+    ]
+    (fetched log)
 
 let joins_parts i =
   let log = curl_stand_in () in
@@ -1177,7 +1503,20 @@ let () =
                  ("1002 bytes", (Some ("s3cret" ^ String.make 996 'a'), None));
                ]
                refuses_token;
-             test "fetches the revision" fetches_revision;
+             test "fetches a name's file from the commit the Hub names"
+               fetches_revision;
+             test "fetches a name's file once, asked for by its commit"
+               name_then_commit;
+             test "finds a commit's file under a name resolved to it"
+               commit_then_name;
+             test "finds a commit's file offline under a name resolved to it"
+               offline_name;
+             test "fetches a name's file from its ref's commit" ref_pins;
+             test
+               "reads a directory kept under a name offline while the name has \
+                no ref"
+               kept_under_name;
+             test "raises Invalid_argument on an empty revision" empty_revision;
              test "runs curl reading no configuration file" reads_no_curlrc;
              test
                "raises Failure naming the URL when curl cannot be executed, \
@@ -1188,6 +1527,24 @@ let () =
                 no descriptor open"
                ~id:(fun (id, _, _) -> id)
                nul_requests refuses_nul;
+           ];
+         group "resolve_revision"
+           [
+             test "is a name's commit, asked for once and kept as its ref"
+               resolves_once;
+             test "is a commit itself, with no request and no file"
+               resolves_commit;
+             prop
+               "writes a name as one segment of the URL and the ref, which \
+                decode to it"
+               ~examples:[ "main"; "refs/pr/1"; ".."; "." ]
+               names escapes_name;
+             test "keeps the first ref published for a name" first_ref_wins;
+             test "raises Failure offline on a name with no ref"
+               unresolved_offline;
+             test "raises Failure naming the URL on an answer with no commit"
+               no_commit;
+             test "raises Failure naming a ref that holds no commit" bad_ref;
            ];
          group "download_url"
            [
@@ -1259,6 +1616,8 @@ let () =
                files_single_stays_local;
              test "is model.safetensors offline with nothing cached"
                files_nothing_cached;
+             cases "raises Failure offline on a name with no ref" ~id:fst
+               offline_readers unresolved_reader;
              test "counts an index that cannot be fetched as none"
                files_no_index;
              cases
@@ -1316,6 +1675,8 @@ let () =
              cases "joins a file's three parts, named by any of them"
                ~id:string_of_int [ 1; 2; 3 ] joins_parts;
              test "raises Failure naming a part not cached, offline" absent_part;
+             test "fetches every part at the commit the load resolved"
+               parts_one_commit;
              test "raises Failure naming a part cached under another name"
                misnamed_part;
            ];
@@ -1354,7 +1715,7 @@ let () =
            ];
          group "cache_path"
            [
-             test "is cache_dir/repo/revision/file, repo's slashes as dashes"
+             test "is cache_dir/repo/commit/file, repo's slashes as dashes"
                cache_path_layout;
              test "is computed and touches nothing" touches_nothing;
              cases

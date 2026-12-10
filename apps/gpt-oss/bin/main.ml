@@ -76,6 +76,7 @@ let printer harmony ~show_analysis =
 
 let () =
   let repo = ref "tiny-random/gpt-oss-mxfp4" and devices = ref "cpu" in
+  let revision = ref "main" in
   let eager = ref false in
   let prompt = ref "What is the capital of France?" and count = ref 256 in
   let show_analysis = ref false in
@@ -84,6 +85,10 @@ let () =
       ( "--repo",
         Arg.Set_string repo,
         "A gpt-oss repository (default tiny-random/gpt-oss-mxfp4)" );
+      ( "--revision",
+        Arg.Set_string revision,
+        "Its branch, tag or commit (default main), a name resolved to its \
+         commit on first use" );
       ( "--devices",
         Arg.Set_string devices,
         "Compile over these devices, expert-parallel over several, as \
@@ -99,12 +104,15 @@ let () =
         "Print the model's reasoning on standard error" );
     ]
     (fun a -> raise (Arg.Bad ("unexpected argument " ^ a)))
-    "main.exe [--repo REPO] [--devices LIST] [--eager] [--prompt TEXT] \
-     [--count N] [--show-analysis]";
-  let cfg = Gpt_oss.config_of_json (Kaun_hf.load_config !repo) in
-  let weights = Kaun_hf.load_safetensors !repo in
+    "main.exe [--repo REPO] [--revision REV] [--devices LIST] [--eager] \
+     [--prompt TEXT] [--count N] [--show-analysis]";
+  let cfg =
+    Gpt_oss.config_of_json (Kaun_hf.load_config ~revision:!revision !repo)
+  in
+  let weights = Kaun_hf.load_safetensors ~revision:!revision !repo in
   let harmony =
-    Harmony.of_file (Kaun_hf.download_file ~file:"tokenizer.json" !repo)
+    Harmony.of_file
+      (Kaun_hf.download_file ~revision:!revision ~file:"tokenizer.json" !repo)
   in
   let ids = Harmony.render harmony !prompt in
   let on_token = printer harmony ~show_analysis:!show_analysis in

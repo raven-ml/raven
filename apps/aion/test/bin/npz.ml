@@ -51,7 +51,7 @@ let codebooks cache key =
   let file = Hub.file (Scalar m) in
   let a =
     Nx_io_unix.load
-      (Kaun_hf.cache_path ~cache_dir:cache ~revision:Hub.revision ~file Hub.repo)
+      (Kaun_hf.cache_path ~cache_dir:cache ~commit:Hub.revision ~file Hub.repo)
       Nx_io.Safetensors.decode
     |> Result.error_to_failure
   in

@@ -8,6 +8,12 @@
 let err_offline repo_id file =
   Printf.sprintf "Not cached (offline): %s/%s" repo_id file
 
+let err_unresolved repo_id revision =
+  Printf.sprintf "Not cached (offline): the commit of %s at %s" repo_id revision
+
+let err_bad_ref path = Printf.sprintf "%s: holds no commit" path
+let err_no_commit url = Printf.sprintf "%s: answered no commit" url
+
 let err_no_safetensors repo_id =
   Printf.sprintf "No safetensors found for %s" repo_id
 
@@ -49,13 +55,42 @@ let default_cache_dir () = raven_cache "huggingface"
 let sanitize_repo_id repo_id =
   String.map (fun c -> if c = '/' then '-' else c) repo_id
 
-let cache_path ?cache_dir ?(revision = "main") ~file repo_id =
+let repo_dir ?cache_dir repo_id =
   let cache_dir =
     match cache_dir with Some d -> d | None -> default_cache_dir ()
   in
-  let repo_dir = sanitize_repo_id repo_id in
-  Filename.concat cache_dir
-    (Filename.concat repo_dir (Filename.concat revision file))
+  Filename.concat cache_dir (sanitize_repo_id repo_id)
+
+let cache_path ?cache_dir ~commit ~file repo_id =
+  Filename.concat (Filename.concat (repo_dir ?cache_dir repo_id) commit) file
+
+(* The directory of a repository's refs, each a name's commit. *)
+let refs = "refs"
+
+(* A full commit hash, as the Hub names a commit. *)
+let is_commit s =
+  String.length s = 40
+  && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) s
+
+(* [name] as one path segment, of a URL or a file: each byte other than a
+   letter, a digit, [-], [_], [~] or a [.] after the first written [%XX], so
+   ["refs/pr/1"] is ["refs%2Fpr%2F1"] and [".."] is ["%2E."]. *)
+let segment name =
+  let b = Buffer.create (String.length name) in
+  String.iteri
+    (fun i c ->
+      match c with
+      | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '_' | '~' ->
+          Buffer.add_char b c
+      | '.' when i > 0 -> Buffer.add_char b c
+      | c -> Printf.bprintf b "%%%02X" (Char.code c))
+    name;
+  Buffer.contents b
+
+let ref_path ?cache_dir ~revision repo_id =
+  Filename.concat
+    (Filename.concat (repo_dir ?cache_dir repo_id) refs)
+    (segment revision)
 
 (* Filesystem *)
 
@@ -71,9 +106,7 @@ let clear_cache ?cache_dir ?repo_id () =
     match cache_dir with Some d -> d | None -> default_cache_dir ()
   in
   let path =
-    match repo_id with
-    | Some id -> Filename.concat cache_dir (sanitize_repo_id id)
-    | None -> cache_dir
+    match repo_id with Some id -> repo_dir ~cache_dir id | None -> cache_dir
   in
   if Sys.file_exists path then (
     try rm_rf path
@@ -88,35 +121,161 @@ let clear_cache ?cache_dir ?repo_id () =
 let max_token_bytes =
   Kaun_download.max_header_bytes - String.length "Authorization: Bearer \n"
 
-let download_file ?token ?cache_dir ?(offline = false) ?(revision = "main")
-    ~file repo_id =
-  let local = cache_path ?cache_dir ~revision ~file repo_id in
-  if Sys.file_exists local then local
-  else if offline then failwith (err_offline repo_id file)
-  else begin
-    let token =
-      match token with Some _ as t -> t | None -> Sys.getenv_opt "HF_TOKEN"
-    in
-    let headers =
-      match token with
-      | Some t
-        when String.exists (fun c -> c = '\r' || c = '\n' || c = '\000') t ->
-          invalid_arg
-            "Kaun_hf.download_file: the token holds a CR, an LF or a NUL"
-      | Some t when String.length t > max_token_bytes ->
-          Printf.ksprintf invalid_arg
-            "Kaun_hf.download_file: the token is longer than %d bytes"
-            max_token_bytes
-      | Some t -> [ ("Authorization", "Bearer " ^ t) ]
-      | None -> []
-    in
+(* The headers that send [token], else [HF_TOKEN], refused for [by]. *)
+let auth_headers ~by token =
+  let token =
+    match token with Some _ as t -> t | None -> Sys.getenv_opt "HF_TOKEN"
+  in
+  match token with
+  | Some t when String.exists (fun c -> c = '\r' || c = '\n' || c = '\000') t ->
+      invalid_arg (by ^ ": the token holds a CR, an LF or a NUL")
+  | Some t when String.length t > max_token_bytes ->
+      Printf.ksprintf invalid_arg "%s: the token is longer than %d bytes" by
+        max_token_bytes
+  | Some t -> [ ("Authorization", "Bearer " ^ t) ]
+  | None -> []
+
+let check_revision ~by revision =
+  if revision = "" then invalid_arg (by ^ ": the revision is empty")
+
+let read_file path = In_channel.with_open_bin path In_channel.input_all
+
+let read_ref path =
+  let commit = String.trim (read_file path) in
+  if not (is_commit commit) then failwith (err_bad_ref path);
+  commit
+
+(* The commit in the Hub's answer at [url], of a revision of a model. *)
+let fetch_commit ~headers url =
+  let dir = Filename.temp_dir "kaun_hf" "" in
+  let answer = Filename.concat dir "revision.json" in
+  let remove () =
+    (try Sys.remove answer with Sys_error _ -> ());
+    try Sys.rmdir dir with Sys_error _ -> ()
+  in
+  Fun.protect ~finally:remove @@ fun () ->
+  Kaun_download.file ~headers ~url answer;
+  match Jsont_bytesrw.decode_string Jsont.json (read_file answer) with
+  | Ok (Jsont.Object (mems, _)) -> (
+      match Jsont.Json.find_mem "sha" mems with
+      | Some (_, Jsont.String (sha, _)) when is_commit sha -> sha
+      | _ -> failwith (err_no_commit url))
+  | Ok _ -> failwith (err_no_commit url)
+  | Error e -> failwith (url ^ ": " ^ e)
+
+(* Whether [link] failed because the filesystem makes no hard links: [EPERM] on
+   Linux (man 2 link), [EOPNOTSUPP] or [ENOSYS] elsewhere. On Windows,
+   CreateHardLink fails with ERROR_INVALID_FUNCTION on FAT, which OCaml reads as
+   [EINVAL], and ERROR_NOT_SUPPORTED, 50, which it leaves unmapped. *)
+let no_hard_links : Unix.error -> bool = function
+  | EPERM | EOPNOTSUPP | ENOSYS -> true
+  | EINVAL | EUNKNOWNERR -50 -> Sys.win32
+  | _ -> false
+
+(* Publishes [commit] as the ref at [path], unless a ref is there already, and
+   is the ref's commit: a name's first resolution wins over a later one, made by
+   another process after its branch moved. A link fails where its name is taken;
+   a rename would replace the ref. *)
+let publish_ref path commit =
+  let dir = Filename.dirname path in
+  Kaun_download.mkdir_p dir;
+  let tmp, oc =
+    Filename.open_temp_file ~mode:[ Open_binary ] ~perms:0o644 ~temp_dir:dir
+      (Filename.basename path ^ ".")
+      ".tmp"
+  in
+  let cleanup () =
+    close_out_noerr oc;
+    try Sys.remove tmp with Sys_error _ -> ()
+  in
+  Fun.protect ~finally:cleanup @@ fun () ->
+  output_string oc commit;
+  close_out oc;
+  let fail e = failwith (path ^ ": " ^ Unix.error_message e) in
+  match Unix.link tmp path with
+  | () -> commit
+  | exception Unix.Unix_error (Unix.EEXIST, _, _) -> read_ref path
+  | exception Unix.Unix_error (e, _, _) when no_hard_links e -> (
+      (* Without hard links the ref is renamed into place, which replaces one
+         published meanwhile: there the last resolution wins. *)
+      match Unix.rename tmp path with
+      | () -> commit
+      | exception Unix.Unix_error (e, _, _) -> fail e)
+  | exception Unix.Unix_error (e, _, _) -> fail e
+
+(* [revision]'s commit, refused for [by]. *)
+let resolve ~by ?token ?cache_dir ~offline ~revision repo_id =
+  check_revision ~by revision;
+  let path = ref_path ?cache_dir ~revision repo_id in
+  if is_commit revision then revision
+  else if Sys.file_exists path then read_ref path
+  else if offline then failwith (err_unresolved repo_id revision)
+  else
+    let headers = auth_headers ~by token in
     let url =
-      Printf.sprintf "https://huggingface.co/%s/resolve/%s/%s" repo_id revision
-        file
+      Printf.sprintf "https://huggingface.co/api/models/%s/revision/%s" repo_id
+        (segment revision)
     in
-    Kaun_download.file ~headers ~url local;
-    local
-  end
+    publish_ref path (fetch_commit ~headers url)
+
+let resolve_revision ?token ?cache_dir ?(offline = false) ?(revision = "main")
+    repo_id =
+  resolve ~by:"Kaun_hf.resolve_revision" ?token ?cache_dir ~offline ~revision
+    repo_id
+
+(* Where the files of a revision are: its commit's directory, or, offline, the
+   directory [cache_dir/repo/name] of a name with no ref. *)
+type source = Commit of string | Kept of string
+
+let source ~by ?token ?cache_dir ~offline ~revision repo_id =
+  check_revision ~by revision;
+  let kept = Filename.concat (repo_dir ?cache_dir repo_id) revision in
+  let unresolved () =
+    (not (is_commit revision))
+    && not (Sys.file_exists (ref_path ?cache_dir ~revision repo_id))
+  in
+  if
+    offline && revision <> refs && unresolved () && Sys.file_exists kept
+    && Sys.is_directory kept
+  then Kept kept
+  else Commit (resolve ~by ?token ?cache_dir ~offline ~revision repo_id)
+
+(* The files of a repository at a revision, resolved once so that they all come
+   from one commit: [local file] is where [file] is cached, [fetch file] its
+   path once fetched. *)
+type files = { local : string -> string; fetch : string -> string }
+
+let files ~by ?token ?cache_dir ?(offline = false) ?(revision = "main") repo_id
+    =
+  let source = source ~by ?token ?cache_dir ~offline ~revision repo_id in
+  let local file =
+    match source with
+    | Commit commit -> cache_path ?cache_dir ~commit ~file repo_id
+    | Kept dir -> Filename.concat dir file
+  in
+  let fetch file =
+    let path = local file in
+    if Sys.file_exists path then path
+    else
+      match source with
+      | Kept _ -> failwith (err_offline repo_id file)
+      | Commit _ when offline -> failwith (err_offline repo_id file)
+      | Commit commit ->
+          let headers = auth_headers ~by token in
+          let url =
+            Printf.sprintf "https://huggingface.co/%s/resolve/%s/%s" repo_id
+              commit file
+          in
+          Kaun_download.file ~headers ~url path;
+          path
+  in
+  { local; fetch }
+
+let download_file ?token ?cache_dir ?offline ?revision ~file repo_id =
+  (files ~by:"Kaun_hf.download_file" ?token ?cache_dir ?offline ?revision
+     repo_id)
+    .fetch
+    file
 
 (* Downloading by digest *)
 
@@ -177,13 +336,7 @@ let download_url ?cache_dir ?(offline = false) ~sha256 url =
 (* JSON *)
 
 let read_json_file path =
-  let ic = open_in_bin path in
-  let s =
-    Fun.protect
-      ~finally:(fun () -> close_in ic)
-      (fun () -> really_input_string ic (in_channel_length ic))
-  in
-  match Jsont_bytesrw.decode_string Jsont.json s with
+  match Jsont_bytesrw.decode_string Jsont.json (read_file path) with
   | Ok v -> v
   | Error e -> failwith e
 
@@ -322,22 +475,23 @@ let load_sharded ~download repo_id index_path =
   Nx_io.Archive.of_list (List.map entry weight_map)
 
 (* [file]'s path in the cache, fetched if need be, if the repository has it. *)
-let try_download ?token ?cache_dir ?offline ?revision repo_id file =
-  try Some (download_file ?token ?cache_dir ?offline ?revision ~file repo_id)
-  with Failure _ | Sys_error _ -> None
+let try_fetch files file =
+  try Some (files.fetch file) with Failure _ | Sys_error _ -> None
 
 (* The path of the repository's index, if it has one. *)
-let index_path ?token ?cache_dir ?offline ?revision repo_id =
-  let cached file =
-    Sys.file_exists (cache_path ?cache_dir ?revision ~file repo_id)
-  in
+let index_path files =
+  let cached file = Sys.file_exists (files.local file) in
   (* A cached single file means an earlier call found no index: asking the Hub
      for one again would put a request on every start. *)
   if cached single_file && not (cached index_file) then None
-  else try_download ?token ?cache_dir ?offline ?revision repo_id index_file
+  else try_fetch files index_file
 
 let safetensors_files ?token ?cache_dir ?offline ?revision repo_id =
-  match index_path ?token ?cache_dir ?offline ?revision repo_id with
+  let files =
+    files ~by:"Kaun_hf.safetensors_files" ?token ?cache_dir ?offline ?revision
+      repo_id
+  in
+  match index_path files with
   | None -> [ single_file ]
   | Some path -> List.sort_uniq String.compare (List.map snd (weight_map path))
 
@@ -356,15 +510,14 @@ let local_safetensors_files dir =
   List.map path names
 
 let load_safetensors ?token ?cache_dir ?offline ?revision repo_id =
-  let download file =
-    download_file ?token ?cache_dir ?offline ?revision ~file repo_id
+  let files =
+    files ~by:"Kaun_hf.load_safetensors" ?token ?cache_dir ?offline ?revision
+      repo_id
   in
-  match index_path ?token ?cache_dir ?offline ?revision repo_id with
-  | Some index_path -> load_sharded ~download repo_id index_path
+  match index_path files with
+  | Some index_path -> load_sharded ~download:files.fetch repo_id index_path
   | None -> (
-      match
-        try_download ?token ?cache_dir ?offline ?revision repo_id single_file
-      with
+      match try_fetch files single_file with
       | Some path ->
           Nx_io_unix.load path Nx_io.Safetensors.decode
           |> Result.error_to_failure
@@ -373,11 +526,12 @@ let load_safetensors ?token ?cache_dir ?offline ?revision repo_id =
 (* GGUF files *)
 
 let load_gguf ?token ?cache_dir ?offline ?revision ~file repo_id =
+  let files =
+    files ~by:"Kaun_hf.load_gguf" ?token ?cache_dir ?offline ?revision repo_id
+  in
   let load file =
-    let path =
-      download_file ?token ?cache_dir ?offline ?revision ~file repo_id
-    in
-    Nx_io_unix.load path Nx_io.Gguf.decode |> Result.error_to_failure
+    Nx_io_unix.load (files.fetch file) Nx_io.Gguf.decode
+    |> Result.error_to_failure
   in
   let g = load file in
   let names = Nx_io.Gguf.part_names file g |> Result.error_to_failure in

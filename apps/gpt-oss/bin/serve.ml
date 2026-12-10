@@ -225,6 +225,7 @@ let take harmony =
 
 let () =
   let repo = ref "tiny-random/gpt-oss-mxfp4" and devices = ref "cpu" in
+  let revision = ref "main" in
   let rows = ref 64 and width = ref 4096 and memory = ref 1. in
   let chunk = ref 512 and cells = ref 256 in
   Arg.parse
@@ -232,6 +233,10 @@ let () =
       ( "--repo",
         Arg.Set_string repo,
         "A gpt-oss repository (default tiny-random/gpt-oss-mxfp4)" );
+      ( "--revision",
+        Arg.Set_string revision,
+        "Its branch, tag or commit (default main), a name resolved to its \
+         commit on first use" );
       ( "--devices",
         Arg.Set_string devices,
         "Compile over these devices, expert-parallel over several, as \
@@ -251,12 +256,15 @@ let () =
         "Table cells a call sets in each store (default 256)" );
     ]
     (fun a -> raise (Arg.Bad ("unexpected argument " ^ a)))
-    "serve.exe [--repo REPO] [--devices LIST] [--rows N] [--width N] [--memory \
-     GIB] [--chunk N] [--cells N]";
-  let cfg = Gpt_oss.config_of_json (Kaun_hf.load_config !repo) in
-  let weights = Kaun_hf.load_safetensors !repo in
+    "serve.exe [--repo REPO] [--revision REV] [--devices LIST] [--rows N] \
+     [--width N] [--memory GIB] [--chunk N] [--cells N]";
+  let cfg =
+    Gpt_oss.config_of_json (Kaun_hf.load_config ~revision:!revision !repo)
+  in
+  let weights = Kaun_hf.load_safetensors ~revision:!revision !repo in
   let harmony =
-    Harmony.of_file (Kaun_hf.download_file ~file:"tokenizer.json" !repo)
+    Harmony.of_file
+      (Kaun_hf.download_file ~revision:!revision ~file:"tokenizer.json" !repo)
   in
   let (Gpt_oss.Dtype dt) = Gpt_oss.stored_dtype weights in
   let (module D) =

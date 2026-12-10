@@ -20,12 +20,17 @@
     ]}
 
     Downloading requires [curl] on the [PATH], 7.55 or later to send a token,
-    and curl runs without reading the user's curl configuration files. Fetched
-    files are cached under {!cache_path} and served from the cache on subsequent
-    calls, so only the first access of a given file touches the network. The
-    files of a checkpoint already on disk are found by
-    {!local_safetensors_files}. A GGUF file, whole or in parts, loads as an
-    {!Nx_io.Gguf.t}, whose arrays {!gguf_weight} reads as weights.
+    and curl runs without reading the user's curl configuration files. A file is
+    fetched at a commit and cached once per commit, under {!cache_path}. A
+    revision given by name, a branch or a tag, stands for the commit the Hub
+    named for it the first time it was asked ({!resolve_revision}), so a file
+    fetched by a name or by its commit is fetched once. A call that reads
+    several files resolves its revision once, so they all come from one commit.
+    Cached files are served from the cache on subsequent calls, so only the
+    first access of a given file touches the network. The files of a checkpoint
+    already on disk are found by {!local_safetensors_files}. A GGUF file, whole
+    or in parts, loads as an {!Nx_io.Gguf.t}, whose arrays {!gguf_weight} reads
+    as weights.
 
     {!Peft} reads and writes the low-rank adapters of a Hub model. *)
 
@@ -40,12 +45,21 @@ val download_file :
   string ->
   string
 (** [download_file ~file repo_id] is the local path to [file] from the Hub
-    repository [repo_id] (e.g. ["gpt2"] or ["openai-community/gpt2"]), that is
-    [cache_path ~file repo_id]. The file is downloaded on first access and
-    served from the cache afterwards. A download is written to a temporary file
-    beside the cache path and renamed once complete, so the cache path never
-    holds a partial file, even when the process dies midway, and two processes
-    that fetch the same file each write their own. Optional arguments:
+    repository [repo_id] (e.g. ["gpt2"] or ["openai-community/gpt2"]) at
+    [revision]: [cache_path ~commit ~file repo_id], where [commit] is
+    [resolve_revision ~revision repo_id]. The file is downloaded from that
+    commit on first access and served from the cache afterwards. Offline, a name
+    with no ref whose directory [cache_dir/repo/revision] exists is read from
+    that directory, its files at [cache_dir/repo/revision/file], their commit
+    unknown; online, a name always stands for its ref's commit, and the
+    directory's files are fetched again at that commit, after which the
+    directory can be deleted. To keep its files instead, move them to
+    [cache_dir/repo/commit] and write [commit] to the name's ref
+    ({!resolve_revision}), [commit] being the one they were fetched at. A
+    download is written to a temporary file beside the cache path and renamed
+    once complete, so the cache path never holds a partial file, even when the
+    process dies midway, and two processes that fetch the same file each write
+    their own. Optional arguments:
 
     - [token], a HuggingFace API token sent as a bearer token, for private
       repositories. Defaults to the value of [HF_TOKEN], if set. curl is given
@@ -58,12 +72,43 @@ val download_file :
     - [revision], the branch name, tag, or commit hash to fetch from. Defaults
       to ["main"].
 
-    Raises [Invalid_argument] if the token it would send holds a CR, an LF or a
-    NUL, which would end its header, or is longer than 1001 bytes, and [Failure]
-    if the download fails, if curl cannot be run, or if the cache path's
-    directory or file cannot be made or renamed, each naming the URL, as for a
-    [repo_id], [revision] or [file] holding a NUL, which no command line
-    carries, or if [offline] is [true] and the file is not cached. *)
+    Raises [Invalid_argument] if [revision] is empty, or if the token it would
+    send holds a CR, an LF or a NUL, which would end its header, or is longer
+    than 1001 bytes; [Failure] as {!resolve_revision} does, and if the download
+    fails, if curl cannot be run, or if the cache path's directory or file
+    cannot be made or renamed, each naming the URL, as for a [repo_id] or [file]
+    holding a NUL, which no command line carries, or if [offline] is [true] and
+    the file is not cached. *)
+
+val resolve_revision :
+  ?token:string ->
+  ?cache_dir:string ->
+  ?offline:bool ->
+  ?revision:string ->
+  string ->
+  string
+(** [resolve_revision ~revision repo_id] is the commit, 40 lowercase hexadecimal
+    digits, that [revision] of the Hub repository [repo_id] stands for in the
+    cache. A [revision] that is such a commit is itself. A name, a branch or a
+    tag, is resolved once, to the commit the Hub's API names for it (the [sha]
+    of its answer at [https://huggingface.co/api/models/repo_id/revision/name]),
+    which the cache keeps as the name's {e ref}: the file
+    [cache_dir/repo/refs/name] holding the commit, with [repo] as in
+    {!cache_path} and [name] written as one file name, each byte other than an
+    ASCII letter, a digit, [-], [_], [~] or a [.] after the first as [%XX] in
+    hexadecimal. A name stands for its ref's commit from then on, after its
+    branch moves too: the first resolution wins, and a process that resolves the
+    name while another publishes its ref takes that ref's commit. On a
+    filesystem without hard links the ref is replaced instead, and the last
+    resolution wins. To follow a branch forward, remove its ref: the next call
+    that is not offline resolves the name again. {!clear_cache} removes every
+    ref with the files. Optional arguments are those of {!download_file}; the
+    token is sent to the API.
+
+    Raises [Invalid_argument] as {!download_file}, and [Failure] if the request
+    fails or its answer holds no commit, naming its URL, if the ref holds no
+    commit, naming the ref, if the ref cannot be written, or if [offline] is
+    [true] and the name has no ref. *)
 
 val download_url :
   ?cache_dir:string -> ?offline:bool -> sha256:string -> string -> string
@@ -147,12 +192,13 @@ val load_safetensors :
     the cached files (see {!Nx_io_unix.load}). Optional arguments are those of
     {!download_file}.
 
-    Raises [Invalid_argument] as {!download_file}, and [Failure] if the
-    repository has neither an index nor a [model.safetensors] file, if the index
-    names a tensor twice or a tensor its shard lacks, or on download or parse
-    errors. Raises [Failure] naming the index, before any shard is fetched, if
-    it gives a shard a name that is not a plain file name: an empty one, [.],
-    [..], or one that holds [/], a backslash or a NUL. *)
+    Raises [Invalid_argument] as {!download_file}, and [Failure] as
+    {!resolve_revision} does, if the repository has neither an index nor a
+    [model.safetensors] file, if the index names a tensor twice or a tensor its
+    shard lacks, or on download or parse errors. Raises [Failure] naming the
+    index, before any shard is fetched, if it gives a shard a name that is not a
+    plain file name: an empty one, [.], [..], or one that holds [/], a backslash
+    or a NUL. *)
 
 val safetensors_files :
   ?token:string ->
@@ -171,10 +217,11 @@ val safetensors_files :
     repository with neither file is [["model.safetensors"]], whose download
     fails. Optional arguments are those of {!download_file}.
 
-    Raises [Invalid_argument] as {!download_file}, and [Failure] if the index is
-    not JSON, or its [weight_map] is not an object of names or is empty. Raises
-    [Failure] naming the index, as {!load_safetensors} does, if it gives a shard
-    a name that is not a plain file name. *)
+    Raises [Invalid_argument] as {!download_file}, and [Failure] as
+    {!resolve_revision} does, if the index is not JSON, or its [weight_map] is
+    not an object of names or is empty. Raises [Failure] naming the index, as
+    {!load_safetensors} does, if it gives a shard a name that is not a plain
+    file name. *)
 
 val local_safetensors_files : string -> string list
 (** [local_safetensors_files dir] is the paths of the files that hold the
@@ -207,15 +254,15 @@ val load_gguf :
 (** [load_gguf ~file repo_id] is the GGUF file [file] of [repo_id]. When [file]
     is a part of a file stored in parts, as ["m-00001-of-00003.gguf"], it is the
     file its parts make ({!Nx_io.Gguf.join}): each part that
-    {!Nx_io.Gguf.part_names} names for [file] is fetched as [file] is. [file]
-    may be any of the parts. Loading reads headers only; the arrays stay in the
-    cached files (see {!Nx_io_unix.load}). Optional arguments are those of
-    {!download_file}.
+    {!Nx_io.Gguf.part_names} names for [file] is fetched as [file] is, at the
+    same commit. [file] may be any of the parts. Loading reads headers only; the
+    arrays stay in the cached files (see {!Nx_io_unix.load}). Optional arguments
+    are those of {!download_file}.
 
-    Raises [Invalid_argument] as {!download_file}, and [Failure] on download
-    errors, if a file is not a GGUF file ({!Nx_io.Gguf.decode}), or if the
-    parts' names or the parts do not make one file ({!Nx_io.Gguf.part_names},
-    {!Nx_io.Gguf.join}), with their message. *)
+    Raises [Invalid_argument] as {!download_file}, and [Failure] as
+    {!resolve_revision} does, on download errors, if a file is not a GGUF file
+    ({!Nx_io.Gguf.decode}), or if the parts' names or the parts do not make one
+    file ({!Nx_io.Gguf.part_names}, {!Nx_io.Gguf.join}), with their message. *)
 
 val gguf_weight :
   ?shape:int array ->
@@ -261,21 +308,21 @@ module Peft = Peft
 (** {1:cache The cache} *)
 
 val cache_path :
-  ?cache_dir:string -> ?revision:string -> file:string -> string -> string
-(** [cache_path ~file repo_id] is the local path where {!download_file} caches
-    [file] from [repo_id]: [cache_dir/repo/revision/file], where [repo] is
-    [repo_id] with ["/"] replaced by ["-"]. [revision] defaults to ["main"].
-    [cache_dir] defaults to [$RAVEN_CACHE_ROOT/huggingface] when
-    [RAVEN_CACHE_ROOT] is set, and [$XDG_CACHE_HOME/raven/huggingface] otherwise
-    ([XDG_CACHE_HOME] itself defaulting to [$HOME/.cache]). The path is
-    computed, not touched: the file may not exist. *)
+  ?cache_dir:string -> commit:string -> file:string -> string -> string
+(** [cache_path ~commit ~file repo_id] is the local path where {!download_file}
+    caches [file] from [repo_id] at the commit [commit], as {!resolve_revision}
+    gives it: [cache_dir/repo/commit/file], where [repo] is [repo_id] with ["/"]
+    replaced by ["-"]. [cache_dir] defaults to [$RAVEN_CACHE_ROOT/huggingface]
+    when [RAVEN_CACHE_ROOT] is set, and [$XDG_CACHE_HOME/raven/huggingface]
+    otherwise ([XDG_CACHE_HOME] itself defaulting to [$HOME/.cache]). The path
+    is computed, not touched: the file may not exist. *)
 
 val clear_cache : ?cache_dir:string -> ?repo_id:string -> unit -> unit
-(** [clear_cache ()] removes every cached file under [cache_dir] (defaulting as
-    in {!cache_path}). When [repo_id] is given, only that repository's files are
-    removed. If a file cannot be removed, which happens on platforms that lock a
-    file while tensors loaded from it are alive, a major collection runs and the
-    removal is retried once.
+(** [clear_cache ()] removes every cached file and ref ({!resolve_revision})
+    under [cache_dir] (defaulting as in {!cache_path}). When [repo_id] is given,
+    only that repository's are removed. If a file cannot be removed, which
+    happens on platforms that lock a file while tensors loaded from it are
+    alive, a major collection runs and the removal is retried once.
 
     Raises [Sys_error] or [Unix.Unix_error] if a file still cannot be removed.
 *)

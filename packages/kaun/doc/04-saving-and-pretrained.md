@@ -242,7 +242,7 @@ Each leaf is read, cast if asked and placed before the next is touched, so the h
 
 ## Fetching from the Hub: kaun.hf
 
-The `kaun.hf` library fetches files from [HuggingFace Hub](https://huggingface.co) repositories into a local cache and loads a model's SafeTensors weights, single-file or sharded, as an `Nx_io.Archive.t`. Downloading shells out to `curl` (it must be on `PATH`). A download is written beside its cache path and renamed once complete, and cached files are served without touching the network.
+The `kaun.hf` library fetches files from [HuggingFace Hub](https://huggingface.co) repositories into a local cache and loads a model's SafeTensors weights, single-file or sharded, as an `Nx_io.Archive.t`. Downloading shells out to `curl` (it must be on `PATH`). A download is written beside its cache path and renamed once complete, and cached files are served without touching the network. A file is cached once per commit: a branch or tag name is resolved to its commit the first time it is used, and stands for that commit afterwards, offline included. The commit is kept in the cache's `repo/refs/name` file; delete it to follow the branch forward. A directory `repo/name/` that an earlier cache kept under a name is read only offline, before the name is resolved: online its files are fetched again at the name's commit, after which the directory can be deleted. To keep its files instead, move them to `repo/commit/` and write `commit` to `repo/refs/name`, `commit` being the one they were fetched at.
 
 ```ocaml
 let weights = Kaun_hf.load_safetensors "gpt2" in
