@@ -74,21 +74,27 @@ val lower_and_compile :
 (** [lower_and_compile ~search ~targets linear] is [linear] with the body of
     each call that is a kernel ({!Op.Sink} with {!Ops.type-kernel_info}),
     outside the bodies of the calls, replaced by its compiled program
-    ({!Codegen.to_program}), for the renderer
-    {!Device.renderer} picks for the target [targets d] of the device [d] of
-    the call's first storage argument ({!get_call_arg_uops}): a kernel's
-    parameters name no device.
+    ({!Codegen.to_program}), for the renderer {!Device.renderer} picks for the
+    target [targets d] of the device [d] of the call's first storage argument
+    ({!get_call_arg_uops}): a kernel's parameters name no device.
 
-    A launch ({!Shape.launch}) runs on a target only within what it can run,
-    so it is first split, in order, into launches that fit: a member that
-    fixes its threads or reduces, which may share values between a
-    workgroup's threads through workgroup memory and barriers, joins only
-    members of its own kernel, so that every thread reaches each barrier of
-    the member it runs, and runs alone where the target cannot declare
-    workgroup memory there ({!Renderer.t.launch_locals}); and a launch holds
-    at most {!Renderer.t.launch_members} members,
-    {!Renderer.t.launch_args} arguments and, with
-    {!Setting.max_kernel_buffers} at [n] above [0], [n] buffers.
+    A launch ({!Shape.launch}) runs on a target only within what it can run, so
+    it is first split, in order, into launches that fit: a member that fixes its
+    threads or reduces, which may share values between a workgroup's threads
+    through workgroup memory and barriers, joins only members whose workgroups
+    have as many threads ({!Codegen.workgroup}), which the launch selects by the
+    workgroup index alone, so that every thread of a workgroup reaches each
+    barrier of the member it runs; one that asks for a beam search on a target
+    with workgroups joins only members of its kernel, its threads known once
+    searched. Such a member runs alone where the target cannot declare workgroup
+    memory there ({!Renderer.t.launch_locals}); a launch holds at most
+    {!Renderer.t.launch_members} members, {!Renderer.t.launch_args} arguments,
+    at most [n] buffers where {!Setting.max_kernel_buffers} is [n] above [0],
+    and bodies declaring at most {!Renderer.t.shared_max} bytes of workgroup
+    memory together, members of one kernel one body. A member's threads and
+    memory are read from its lowered kernel ({!Codegen.workgroup}), which its
+    program then takes, only where a launch holds members of several kernels
+    that hold threads on a target with workgroups.
 
     The kernels of one program key ({!Codegen.program_key}) take one program,
     compiled once: a key whose program this process has made or the disk
@@ -148,6 +154,7 @@ val compile_linear :
 
 (**/**)
 
-val split_launch : Renderer.t -> Ops.t -> Ops.t list
-(** [split_launch ren e] is the launch [e] as launches that [ren] can run
-    ({!lower_and_compile}). *)
+val split_launch : ?lowered:Codegen.lowered -> Renderer.t -> Ops.t -> Ops.t list
+(** [split_launch ~lowered ren e] is the launch [e] as launches that [ren] can
+    run ({!lower_and_compile}), the kernels it lowers for their threads kept in
+    [lowered] ({!Codegen.workgroup}). *)

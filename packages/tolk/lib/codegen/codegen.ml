@@ -2218,7 +2218,11 @@ let blocked_sums ?(optimize = true) ?beam ast ren =
   in
   nest_chains ren sink
 
+let lowerings_made = Atomic.make 0
+let lowerings () = Atomic.get lowerings_made
+
 let full_rewrite_to_sink ?(optimize = true) ?beam ast ren =
+  Atomic.incr lowerings_made;
   let sink = blocked_sums ~optimize ?beam ast ren in
   let slots =
     let next =
@@ -2921,8 +2925,8 @@ let kernel_of ast =
    sizes, the first axis fastest, as a GPU numbers threads, so that its warps
    hold the threads they hold in its own launch. The loop's bound reads only
    the workgroup index where a member holds a barrier: such a member shares
-   its launch only with members of its kernel ({!Schedule}), whose threads
-   are as many as the launch's. The trip [r], passed as an argument, keeps
+   its launch only with members of as many threads ({!Realize}), as many as
+   the launch's. The trip [r], passed as an argument, keeps
    each call in its loop. On the host, the launch's split iterations are its
    members' laid end to end, and a block [[lo, hi)] runs, of each member it
    meets, the iterations it overlaps. A body is out of line: inlined, a
@@ -2940,13 +2944,110 @@ type member = {
   m_estimates : estimates;
 }
 
-(* The member of the kernel [b], lowered once for every call of it. *)
-let lower_member ?beam ctx b ~nargs =
-  let b =
-    graph_rewrite ~calls:Skip ~pass:Once ~ctx b (After_sources pm_lower_calls)
+(* [b] with its calls lowered under [ctx]. *)
+let calls_lowered ctx b =
+  graph_rewrite ~calls:Skip ~pass:Once ~ctx b (After_sources pm_lower_calls)
+
+(* The kernel [b], with its calls lowered [b'], optimised and lowered. *)
+let lowered_sink ?beam ren b b' =
+  full_rewrite_to_sink ~optimize:(not (kernel_of b).optimized) ?beam b' ren
+
+(* A kernel's key, read from [kernel], the kernel the program is made from: a
+   kernel's parameters name no device, so kernels on every device of a target
+   are one kernel and one program, which a link binds to its call's buffers.
+   They are kept with the kernel while it lives, since a kernel asks for its
+   program several times; [key] holds its last key and the [suffix] that key
+   ends with. *)
+type params = {
+  free : string;
+  key : (string * string) option Atomic.t;
+  kernel : Ops.t;
+}
+
+module Kernels = Ephemeron.K1.Make (struct
+  type t = Ops.t
+
+  let equal = Ops.equal
+  let hash = Ops.hash
+end)
+
+let kernels = Kernels.create 64
+let kernels_lock = Mutex.create ()
+
+let params_of ast =
+  (* The schedule's symbolic rules order the operands of a commutative index
+     operation by its ranges' numbers in the whole graph, before each kernel
+     renumbers its own. Ordered again by the kernel's numbers, kernels that
+     differ in that order alone are one kernel, keyed and made alike: the key
+     reads the kernel the program is made from, so one key is one source. *)
+  let ast =
+    graph_rewrite ~calls:Skip ~pass:Once ~ctx:() ast
+      (After_sources Shape.commutative)
   in
-  let optimize = not (kernel_of b).optimized in
-  let low = full_rewrite_to_sink ~optimize ?beam b ctx.ren in
+  { free = key ast; key = Atomic.make None; kernel = ast }
+
+let params ast =
+  match Mutex.protect kernels_lock (fun () -> Kernels.find_opt kernels ast) with
+  | Some p -> p
+  | None ->
+      let p = params_of ast in
+      Mutex.protect kernels_lock (fun () -> Kernels.replace kernels ast p);
+      p
+
+let program_kernel ast = (params ast).kernel
+
+(* Kernels lowered once
+
+   A launch's split reads the threads of its members from their lowered kernels
+   ({!workgroup}), and each member is lowered again after, as its launch's or
+   alone. Given a store of lowered kernels, the lowering [workgroup] makes is
+   kept there for the first lowering of that kernel given the store to take, so
+   a kernel is optimised and lowered once. Only a kernel that calls nothing and
+   asks for no search is kept: its lowering reads nothing but itself, the
+   renderer and the settings, which a take checks. A compile makes its own
+   store, so what nothing took goes with it. *)
+module Lowered = Hashtbl.Make (struct
+  type t = Ops.t
+
+  let equal = ( == )
+  let hash = Ops.hash
+end)
+
+type lowered = {
+  table : (Renderer.t * (string * string) list * t) Lowered.t;
+  lock : Mutex.t;
+}
+
+let lowered () = { table = Lowered.create 16; lock = Mutex.create () }
+
+let keep_lowered lowered ren b low =
+  match lowered with
+  | None -> ()
+  | Some k ->
+      let shaping = Setting.shaping () in
+      Mutex.protect k.lock (fun () ->
+          Lowered.replace k.table b (ren, shaping, low))
+
+let take_lowered lowered ren b =
+  match lowered with
+  | None -> None
+  | Some k ->
+      let shaping = Setting.shaping () in
+      Mutex.protect k.lock (fun () ->
+          match Lowered.find_opt k.table b with
+          | Some (r, s, low) when r == ren && s == shaping ->
+              Lowered.remove k.table b;
+              Some low
+          | Some _ | None -> None)
+
+(* The member of the kernel [b], lowered once for every call of it. *)
+let lower_member ?beam ?lowered ctx b ~nargs =
+  let b' = calls_lowered ctx b in
+  let kept = if b' == b then take_lowered lowered ctx.ren b else None in
+  let b = b' in
+  let low =
+    match kept with Some low -> low | None -> lowered_sink ?beam ctx.ren b b
+  in
   let nodes = toposort ~calls:Skip low in
   let params =
     List.filter_map
@@ -3060,20 +3161,22 @@ let add_count a b =
   | Int x, Sym _ | Sym _, Int x -> Int x
   | Sym _, Sym _ -> Int 0
 
-let launcher ?beam ren ast =
+let launcher ?beam ?lowered ren ast =
   let ctx = { ren; names = Hashtbl.create 8 } in
-  (* Members of one kernel are lowered once. *)
-  let lowered = Tbl.create 8 in
+  (* Members of one kernel are lowered once, each from the kernel its own
+     program is made from ({!program_kernel}). *)
+  let members = Tbl.create 8 in
   let ms =
     List.map
       (fun c ->
-        let b = body c and nargs = List.length (src_without_body c) in
+        let b = program_kernel (body c)
+        and nargs = List.length (src_without_body c) in
         let m =
-          match Tbl.find_opt lowered b with
+          match Tbl.find_opt members b with
           | Some (n, m) when n = nargs -> m
           | _ ->
-              let m = lower_member ?beam ctx b ~nargs in
-              Tbl.replace lowered b (nargs, m);
+              let m = lower_member ?beam ?lowered ctx b ~nargs in
+              Tbl.replace members b (nargs, m);
               m
         in
         (m, member_args m c))
@@ -3220,19 +3323,27 @@ let launcher ?beam ren ast =
       [ group (List.rev ends) ]
   end
 
-let linearized ?beam ?optimize ast (ren : Renderer.t) =
-  let ast = if Shape.is_launch ast then launcher ?beam ren ast else ast in
+let linearized ?beam ?optimize ?lowered ast (ren : Renderer.t) =
+  let ast =
+    if Shape.is_launch ast then launcher ?beam ?lowered ren ast else ast
+  in
+  let given = optimize in
   let optimize =
     match optimize with
     | Some o -> o
     | None -> not (kernel_of ast).optimized
   in
-  let ast =
-    graph_rewrite ~calls:Skip ~pass:Once
-      ~ctx:{ ren; names = Hashtbl.create 8 }
-      ast (After_sources pm_lower_calls)
+  let called = calls_lowered { ren; names = Hashtbl.create 8 } ast in
+  (* A kernel {!workgroup} lowered as this would lower it is taken. *)
+  let kept =
+    if Option.is_none given && called == ast then take_lowered lowered ren ast
+    else None
   in
-  let full_sink = full_rewrite_to_sink ~optimize ?beam ast ren in
+  let full_sink =
+    match kept with
+    | Some low -> low
+    | None -> full_rewrite_to_sink ~optimize ?beam called ren
+  in
   let info = program_info_of_sink ~target:ren.target full_sink in
   let full_sink =
     let lin = v Op.Linear ~src:(Linearizer.linearize full_sink) in
@@ -3248,6 +3359,7 @@ let linearized ?beam ?optimize ast (ren : Renderer.t) =
     (After_sources pm_linearize)
 
 let linearize ?optimize ast ren = linearized ?optimize ast ren
+let linearize_taking lowered ast ren = linearized ~lowered ast ren
 
 let compiled compile_source prg (ren : Renderer.t) =
   match src prg with
@@ -3258,48 +3370,6 @@ let compiled compile_source prg (ren : Renderer.t) =
   | _ -> invalid_arg "compile needs a program linearize made"
 
 let compile prg ren = compiled Renderer.Compiler.compile prg ren
-
-(* A kernel's key, read from [kernel], the kernel the program is made from: a
-   kernel's parameters name no device, so kernels on every device of a target
-   are one kernel and one program, which a link binds to its call's buffers.
-   They are kept with the kernel while it lives, since a kernel asks for its
-   program several times; [key] holds its last key and the [suffix] that key
-   ends with. *)
-type params = {
-  free : string;
-  key : (string * string) option Atomic.t;
-  kernel : Ops.t;
-}
-
-module Kernels = Ephemeron.K1.Make (struct
-  type t = Ops.t
-
-  let equal = Ops.equal
-  let hash = Ops.hash
-end)
-
-let kernels = Kernels.create 64
-let kernels_lock = Mutex.create ()
-
-let params_of ast =
-  (* The schedule's symbolic rules order the operands of a commutative index
-     operation by its ranges' numbers in the whole graph, before each kernel
-     renumbers its own. Ordered again by the kernel's numbers, kernels that
-     differ in that order alone are one kernel, keyed and made alike: the key
-     reads the kernel the program is made from, so one key is one source. *)
-  let ast =
-    graph_rewrite ~calls:Skip ~pass:Once ~ctx:() ast
-      (After_sources Shape.commutative)
-  in
-  { free = key ast; key = Atomic.make None; kernel = ast }
-
-let params ast =
-  match Mutex.protect kernels_lock (fun () -> Kernels.find_opt kernels ast) with
-  | Some p -> p
-  | None ->
-      let p = params_of ast in
-      Mutex.protect kernels_lock (fun () -> Kernels.replace kernels ast p);
-      p
 
 (* The key of a program, in memory and on disk: the kernel, the renderer and
    its target, the table
@@ -3370,10 +3440,11 @@ exception Unkept
 
 (* A program up to its source, made or read back from disk. [only_read]
    raises [Unkept] where it would render. *)
-let rendered_program ?beam ~only_read ~key ~width ast (ren : Renderer.t) =
+let rendered_program ?beam ?lowered ~only_read ~key ~width ast
+    (ren : Renderer.t) =
   let render () =
     if only_read then raise_notrace Unkept;
-    let prg = linearized ?beam ast ren in
+    let prg = linearized ?beam ?lowered ast ren in
     Option.get (do_render ren prg (nth prg 1))
   in
   if not (kept width ren) then render ()
@@ -3383,8 +3454,8 @@ let rendered_program ?beam ~only_read ~key ~width ast (ren : Renderer.t) =
    from DEBUG 4 and its instructions from 7. [only_read] makes the program
    from what the disk keeps alone, and raises [Unkept] for want of it, before
    it shows anything. *)
-let made_program ?beam ~only_read ~key ~width ast (ren : Renderer.t) =
-  let prg = rendered_program ?beam ~only_read ~key ~width ast ren in
+let made_program ?beam ?lowered ~only_read ~key ~width ast (ren : Renderer.t) =
+  let prg = rendered_program ?beam ?lowered ~only_read ~key ~width ast ren in
   let compile =
     if not only_read then Renderer.Compiler.compile_cached
     else
@@ -3401,12 +3472,14 @@ let made_program ?beam ~only_read ~key ~width ast (ren : Renderer.t) =
    waits for it rather than making it again. *)
 let to_program_cache = (Helpers.Memo.create () : Ops.t Helpers.Memo.t)
 
-let to_program ?beam ast ren =
+let program_of ?beam ?lowered ast ren =
   let width = searched_width ast in
   let p = params ast in
   let key = keyed p ren in
   Helpers.Memo.get to_program_cache key (fun () ->
-      made_program ?beam ~only_read:false ~key ~width p.kernel ren)
+      made_program ?beam ?lowered ~only_read:false ~key ~width p.kernel ren)
+
+let to_program ?beam ast ren = program_of ?beam ast ren
 
 let read ast ren =
   let width = searched_width ast in
@@ -3419,6 +3492,84 @@ let read ast ren =
   | m -> m
   | exception Unkept -> None
 
+(* The renderers align each array of workgroup memory to 16 bytes. *)
+let workgroup_align = 16
+
+(* The threads and workgroup bytes of the lowered kernel [low]. *)
+let threads_and_memory ren low =
+  let info = program_info_of_sink ~target:ren.Renderer.target low in
+  let threads =
+    List.fold_left
+      (fun n -> function
+        | Int k -> n * k
+        | Sym _ -> invalid_arg "a workgroup of symbolic threads")
+      1 info.local_size
+  in
+  let bytes u =
+    if List.mem (op u) Op.[ Buffer; Alloc ] && addrspace u = Some Dtype.Local
+    then
+      Helpers.round_up (max_numel u * Dtype.itemsize (dtype u)) workgroup_align
+    else 0
+  in
+  let memory =
+    List.fold_left (fun n u -> n + bytes u) 0 (toposort ~calls:Enter low)
+  in
+  (threads, memory)
+
+(* A workgroup's threads and bytes kept on disk, as a sink of the two. *)
+let int_of u =
+  match arg u with Const (`Int n) -> Bigint.to_int n | _ -> assert false
+
+let is_workgroup u =
+  op u = Op.Sink
+  && List.length (src u) = 2
+  && List.for_all
+       (fun x ->
+         op x = Op.Const
+         && match arg x with Const (`Int _) -> true | _ -> false)
+       (src u)
+
+(* [workgroup ast ren], or with [only_read] [Unkept] where the disk keeps
+   none. *)
+let workgroup_of ?lowered ~only_read ast ren =
+  let key = program_key ast ren in
+  let make () =
+    if only_read then raise_notrace Unkept;
+    let b = program_kernel ast in
+    let b' = calls_lowered { ren; names = Hashtbl.create 8 } b in
+    let low = lowered_sink ren b b' in
+    if b' == b && (kernel_of b).beam = 0 then keep_lowered lowered ren b low;
+    let threads, memory = threads_and_memory ren low in
+    sink [ int threads; int memory ]
+  in
+  let w, _ = Graph.cached ~table:"workgroup" ~key ~valid:is_workgroup make in
+  (int_of (nth w 0), int_of (nth w 1))
+
+let workgroup ?lowered ast ren = workgroup_of ?lowered ~only_read:false ast ren
+
+(* As {!to_programs}, what the disk keeps is read on the calling domain, which
+   spawns none for a schedule whose kernels are all kept. *)
+let workgroups ?lowered kernels =
+  let kept (ast, ren) =
+    match workgroup_of ~only_read:true ast ren with
+    | w -> Either.Left w
+    | exception Unkept -> Either.Right (ast, ren)
+  in
+  let read = List.map kept kernels in
+  let made =
+    Worker.map
+      (fun (ast, ren) -> workgroup ?lowered ast ren)
+      (List.filter_map Either.find_right read)
+  in
+  let rec fill read made =
+    match (read, made) with
+    | [], _ -> []
+    | Either.Left w :: read, made -> w :: fill read made
+    | Either.Right _ :: read, w :: made -> w :: fill read made
+    | Either.Right _ :: _, [] -> assert false
+  in
+  fill read made
+
 (* A kernel's program up to its source, to be compiled. *)
 type pending = { ren : Renderer.t; key : string; prg : Ops.t; source : string }
 
@@ -3426,7 +3577,7 @@ type pending = { ren : Renderer.t; key : string; prg : Ops.t; source : string }
    it is compiled, and [lib] is its binary once made. *)
 type text = { lock : Mutex.t; mutable lib : string option }
 
-let to_programs ?beam kernels =
+let to_programs ?beam ?lowered kernels =
   let seen = Hashtbl.create 64 in
   let fresh (ast, ren) =
     let key = program_key ast ren in
@@ -3434,10 +3585,14 @@ let to_programs ?beam kernels =
     Hashtbl.replace seen key ();
     fresh
   in
+  (* As {!to_program}, the program is made from the kernel its key reads. *)
   let render (ast, (ren : Renderer.t)) =
     let width = searched_width ast in
-    let key = keyed (params ast) ren in
-    let prg = rendered_program ?beam ~only_read:false ~key ~width ast ren in
+    let p = params ast in
+    let key = keyed p ren in
+    let prg =
+      rendered_program ?beam ?lowered ~only_read:false ~key ~width p.kernel ren
+    in
     let source = compiled_source ren prg (nth prg 2) in
     { ren; key; prg; source }
   in
@@ -3445,7 +3600,9 @@ let to_programs ?beam kernels =
   (* A beam search times its candidates, which concurrent compiles would
      disturb: kernels then make their programs one at a time, in order. *)
   if List.exists (fun (ast, _) -> searched_width ast > 0) kernels then
-    List.iter (fun (ast, ren) -> ignore (to_program ?beam ast ren)) kernels
+    List.iter
+      (fun (ast, ren) -> ignore (program_of ?beam ?lowered ast ren))
+      kernels
   else
   (* Each of up to [PARALLEL] workers takes kernels to render until none is
      left, then compiles its sources, each compiler's in one call, which

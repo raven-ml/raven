@@ -8487,9 +8487,25 @@ reason and its pins.
     a launch before it is compiled, into launches a target can run. A member
     that fixes its threads or reduces, which may share values between a
     workgroup's threads through workgroup memory and barriers, joins only
-    members of its kernel, so that every thread reaches each barrier of the
-    member it runs (D285); Metal declares workgroup memory only in a kernel
-    function, so there such a member runs alone (`Renderer.t.launch_locals`).
+    members whose workgroups have as many threads, read from each member's
+    lowered kernel (`Codegen.workgroup`, kept on disk, only for a launch of
+    several such kernels on a target with workgroups, and lowered on several
+    domains, the lowering then taken by the member's program,
+    `Codegen.lowered`): the launch then selects the member by the
+    workgroup index alone, uniform over the workgroup, so that every thread
+    reaches each barrier of the member it runs (CUDA Programming Guide,
+    §5.4.4.1 "Thread Block Synchronization Functions": a barrier is "permitted
+    in conditional code, but only if the condition evaluates uniformly across
+    the entire thread block"), whatever kernel or shape of threads the member
+    has. A member placed with fewer threads than its launch is refused when
+    lowered (D285). A member that asks for a beam search, on a target with
+    workgroups, joins only members of its kernel: its threads are known only
+    once it is searched. Where the target has no workgroups, as the host, all
+    such members join one class. Each body declares its own workgroup memory,
+    so a class splits where its bodies' memory, members of one kernel one
+    body, passes `Renderer.t.shared_max`. Metal declares workgroup memory only
+    in a kernel function, so there such a member runs alone
+    (`Renderer.t.launch_locals`).
     A launch holds at most `Renderer.t.launch_members` members (CUDA's 64,
     where a launch runs fastest and past which NVRTC's time a member rises
     steeply, and Metal's 40, past which its compiler's rises) and
@@ -8532,7 +8548,17 @@ reason and its pins.
   three alternated rounds), with the same tokens. Further: on fudge's RTX
   5000 Ada 16 pieces concatenated along axis 1 under `Rune.jit` run as one
   launch, a median 7.2 µs a call, against 29-33
-  with rune's mark removed, with the same bits. The member caps: on fudge,
+  with rune's mark removed, with the same bits. Reductions of different
+  kernels and as many threads: two products of one input of 2048 values, by
+  weights of 512 and of 64 rows, run as one launch, `Cuda/products-of-one-vector`
+  11.4 µs a call against 13.0-13.5 with each reducing kernel apart, and at 512
+  rows (`Cuda/products-of-one-input-512`) 75 µs against 105, under a load of
+  1.1-1.5 on two cores; qwen4-35B-A3B's decode step at depth 512 runs 1,532
+  kernels against 1,613, in 8.966 ms of device time against 9.062 with each
+  launch plain and 9.254 against 9.365 in CUDA graphs, and from no cache,
+  each kernel lowered once, its first step takes 2.31-2.42 s against
+  2.21-2.29, its 23 reads 0.22 s of it before any program is made. The member
+  caps: on fudge,
   256 alike pieces of 64 by 64 run fastest at CUDA's cap of 64, 25-26 µs a
   call, and NVRTC's time a member grows past it, 3.3 ms at 128 against 2.0;
   `launch/cuda/compile-256` and `launch/cuda/alike-64` pin it, their
@@ -8585,7 +8611,25 @@ reason and its pins.
   on the host, members of one kernel are one body`, `› on CUDA, members of one
   kernel are one body`, `› on the host, each member's body is out of line` and
   `› on CUDA, each member's body is out of line`; `lower_and_compile ›
-  launches › a launch splits past each limit of its target`; `GPUs › CUDA ›
+  launches › a launch splits past each limit of its target`, `› on the host,
+  the members that reduce share one launch`, `› for CUDA, members that fix
+  their threads run as one launch for each count of threads, each lowered`,
+  its AMD case, `› for Metal, members that fix their threads run alone`, `› on
+  the host, members that fix their threads run as one launch`, `› for CUDA,
+  members that fix their threads and ask for a search run as a launch for
+  each kernel`, `› members whose workgroup memory passes the target's run as
+  two launches, for *`, `› kernels read for their threads are lowered once
+  each, for *` and
+  `› a launch of members of other counts of threads, one of which holds a
+  barrier, is refused when lowered, for *`; `GPUs › CUDA › a member that
+  reduces shares a launch only with members of as many threads`, `› members
+  that fix as many threads in other shapes run as one launch, writing what
+  each writes`, `› members that fix other counts of threads run as launches
+  of each count, writing what each writes`, `› members whose workgroup
+  memory is the target's run as one launch, writing what each writes`,
+  `› members whose workgroup memory passes the target's run as two
+  launches, writing what each writes` and `› a launch's kernels compile
+  lowered once each, and each launch it splits into`; `GPUs › CUDA ›
   the stores of one state write what their kernels apart write`, `› sixteen
   products of one kernel run as one launch, writing what they write apart` and
   `› a state past the members a launch holds runs as two launches`; the
@@ -8601,7 +8645,8 @@ reason and its pins.
   at a time` and rune's `search.t`. Metal's cap: `test_launch`'s case
   of 512 one-element pieces on Metal and rune's Set of rows at 878 written
   positions (`Row_sets.examples`). The rows `launch/host/*`, `launch/cuda/*`,
-  `launch/lower-256`, rune's `Cuda/cat-16-columns-of-exp-64x64`, and norn's
+  `launch/lower-256`, rune's `Cuda/cat-16-columns-of-exp-64x64`,
+  `Cuda/products-of-one-vector` and `Cuda/products-of-one-input-512`, and norn's
   `nuts/schools/4` and `nuts/schools-density-cuda/4`. The estimates: the
   Codegen suite's `a launch's estimates are its members' summed`, on CUDA
   and the host. The top level's beside

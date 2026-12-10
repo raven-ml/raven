@@ -315,8 +315,10 @@ let reducing_write =
     bound = false;
   }
 
-(* A member that reduces shares a launch of [name]'s target only with members of
-   its kernel. *)
+(* A member that reduces shares a launch of [name]'s target only with members
+   whose workgroups have as many threads, so that each launch lowers without
+   refusal ({!Uniform.check}); on a target without workgroups, with every
+   member. *)
 let reducing_members name p =
   reject_unsupported name p.dtype;
   cover "reducing pieces of two kernels"
@@ -330,18 +332,25 @@ let reducing_members name p =
     List.exists (fun u -> Ops.op u = Reduce) (Ops.toposort ~calls:Skip body)
   in
   let kernels l =
-    List.sort_uniq Ops.compare
-      (List.map (fun m -> Ops.nth m 0) (Shape.launch_members l))
+    List.filter reducing
+      (List.sort_uniq Ops.compare
+         (List.map (fun m -> Ops.nth m 0) (Shape.launch_members l)))
   in
-  List.iter
-    (fun l ->
-      let ks = kernels l in
-      if List.exists reducing ks then
-        equal int
-          ~msg:(Format.asprintf "kernels of a launch of %a" pp_program p)
-          1 (List.length ks))
-    (List.filter is_launch
-       (List.concat_map (Realize.split_launch ren) (launches linear)))
+  let split = List.map (Realize.split_launch ren) (launches linear) in
+  let joined = List.filter is_launch (List.concat split) in
+  cover "reducing members of two kernels in one launch"
+    (List.exists (fun l -> List.length (kernels l) > 1) joined);
+  let msg = Format.asprintf "a launch of %a" pp_program p in
+  if not ren.has_local then
+    List.iter
+      (fun ls ->
+        let reduces e =
+          (if is_launch e then Shape.launch_members e else [ e ])
+          |> List.exists (fun m -> reducing (Ops.nth m 0))
+        in
+        at_most int ~msg ~than:1 (List.length (List.filter reduces ls)))
+      split
+  else List.iter (fun l -> ignore (Codegen.linearize (Ops.nth l 0) ren)) joined
 
 (* The bits a program of elementwise integer pieces leaves in its buffer: each
    piece's rows hold [3 x + 1] of its buffer [x], whose element [j] is [element
@@ -1306,39 +1315,333 @@ let limits =
       List.init 16 (fun _ -> 1) );
   ]
 
+(* Members that fix their threads
+
+   A kernel of [staged_groups] workgroups whose builder fixed their threads, on
+   local axes of sizes [shape]: thread [l] of workgroup [g], [l] numbered the
+   first axis fastest, stages [scale] times its element of [inp] in [words]
+   floats of workgroup memory and, past a barrier, stores its neighbour's, so
+   that [out[g t + l] = scale inp[g t + (l + 1) mod t]] for [t] threads. Other
+   shapes, memory or scales make other kernels. *)
+
+let staged_groups = 4
+let threads shape = List.fold_left ( * ) 1 shape
+
+let staged ?beam (shape, words, scale) =
+  let t = threads shape in
+  let int = Ops.int in
+  let buffer slot =
+    Shape.param ~shape:[ Int (staged_groups * t) ] slot Float32
+  in
+  let out = buffer 0 and inp = buffer 1 in
+  let local = Shape.placeholder ~slot:10 ~addrspace:Local [ words ] Float32 in
+  let g = Ops.range ~axis_type:Global (Int staged_groups) [ 0 ] in
+  let ls =
+    List.mapi (fun i s -> Ops.range ~axis_type:Local (Int s) [ i + 1 ]) shape
+  in
+  let l, _ =
+    List.fold_left2
+      (fun (l, below) r s -> (Ops.O.(l + (r * int below)), below * s))
+      (int 0, 1)
+      ls shape
+  in
+  let ld b i = Ops.load (Ops.index b [ i ]) [] in
+  let st b i v = Ops.store (Ops.index b [ i ]) v in
+  let row j = Ops.O.((g * int t) + j) in
+  let by = Ops.float (Float.of_int scale) in
+  let staged = st local l Ops.O.(ld inp (row l) * by) in
+  let back = ld (Ops.after local [ staged ]) Ops.O.((l + int 1) % int t) in
+  let name =
+    Printf.sprintf "staged_%s_%d_%d"
+      (String.concat "x" (List.map string_of_int shape))
+      words scale
+  in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~name ?beam ())
+    [ Ops.end_ (st out (row l) back) (g :: ls) ]
+
+(* What [staged (shape, _, scale)] stores, from [inp] of element [j] [j]. *)
+let staged_values (shape, _, scale) =
+  let t = threads shape in
+  List.init (staged_groups * t) (fun i ->
+      let g = i / t and l = i mod t in
+      Float.of_int (scale * ((g * t) + ((l + 1) mod t))))
+
+(* A launch of a call of each kernel of [ks] on [d], each asking for a search of
+   width [beam], and its calls' buffers. *)
+let staged_launch ?beam d ks =
+  let calls =
+    List.map
+      (fun ((shape, _, _) as k) ->
+        let n = staged_groups * threads shape in
+        let out = Ops.new_buffer d n Float32
+        and inp = Ops.new_buffer d n Float32 in
+        (Ops.call (staged ?beam k) [ out; inp ], (out, inp)))
+      ks
+  in
+  (Shape.launch (List.map fst calls), List.map snd calls)
+
+(* Renderers made without their toolchains: lowering and splitting need none. *)
+let renderer_of device renderer arch =
+  Cstyle.without_compiler
+    { Helpers.Target.device; renderer; arch; interface = ""; indices = "" }
+
+let cuda = renderer_of "CUDA" "CUDA" "sm_89"
+let amd = renderer_of "AMD" "HIP" "gfx1201"
+let metal = renderer_of "METAL" "METAL" "Apple7"
+let host = renderer_of "CPU" "CLANG" "x86_64,x86-64"
+
+(* The threads of the kernel of each member of each launch that the launch of
+   [ks] splits into for [ren]. *)
+let split_threads ?beam ren ks =
+  let e, _ = staged_launch ?beam "CPU" ks in
+  let count m =
+    let shape, _, _ =
+      List.find (fun k -> Ops.equal (staged ?beam k) (Ops.nth m 0)) ks
+    in
+    threads shape
+  in
+  List.map
+    (fun l ->
+      List.sort Int.compare
+        (List.map count (if is_launch l then Shape.launch_members l else [ l ])))
+    (Realize.split_launch ren e)
+
+let shapes =
+  [ [ 16 ]; [ 32 ]; [ 64 ]; [ 128 ]; [ 32; 4 ]; [ 4; 32 ]; [ 16; 8 ] ]
+
+(* Two to six kernels of the shapes [shapes], each its own. *)
+let gen_staged =
+  Gen.(
+    map
+      (fun picks ->
+        List.mapi (fun i s -> (List.nth shapes s, 128, i + 2)) picks)
+      (list ~size:(int_range 2 6) (int_range 0 (List.length shapes - 1))))
+
+(* On a target with workgroups, the members of a launch of kernels that fix
+   their threads run as one launch for each count of threads, each lowered
+   without refusal. *)
+let one_launch_per_count ren ks =
+  let counts = List.map (fun (s, _, _) -> threads s) ks in
+  cover "two kernels of as many threads"
+    (List.length (List.sort_uniq Int.compare counts) < List.length counts);
+  cover "kernels of other counts"
+    (List.length (List.sort_uniq Int.compare counts) > 1);
+  cover "as many threads in other shapes"
+    (List.exists
+       (fun (s, _, _) ->
+         List.exists (fun (s', _, _) -> s <> s' && threads s = threads s') ks)
+       ks);
+  let split = split_threads ren ks in
+  equal
+    (list (list int))
+    ~msg:"each launch's counts"
+    (List.map
+       (fun c -> List.filter (( = ) c) counts)
+       (List.sort_uniq Int.compare counts))
+    (List.sort compare split);
+  let e, _ = staged_launch "CPU" ks in
+  List.iter
+    (fun l -> if is_launch l then ignore (Codegen.linearize (Ops.nth l 0) ren))
+    (Realize.split_launch ren e)
+
+(* Two kernels of 128 threads, declaring [w] and [w'] floats of workgroup
+   memory. *)
+let pair_of_words w w' = [ ([ 128 ], w, 2); ([ 32; 4 ], w', 3) ]
+
+(* Half [ren]'s [shared_max], in floats. *)
+let half_words (ren : Renderer.t) = ren.shared_max / 8
+
+(* At [ren]'s [shared_max] the pair runs as one launch, past it as two: arrays
+   of [half - 3] and [half + 2] floats, [4] bytes short of it, take [16] bytes
+   past it once each is aligned to [16] bytes. *)
+let memory_bound ren () =
+  let half = half_words ren in
+  equal
+    (list (list int))
+    ~msg:"at shared_max"
+    [ [ 128; 128 ] ]
+    (split_threads ren (pair_of_words half half));
+  equal
+    (list (list int))
+    ~msg:"past shared_max once aligned" [ [ 128 ]; [ 128 ] ]
+    (split_threads ren (pair_of_words (half - 3) (half + 2)))
+
+(* The kernels lowered, with no disk cache, to split the launch of [ks] for
+   [ren], then to lower the kernel of each launch it splits into as
+   {!Codegen.to_program} does, both given one store where [store]. *)
+let lowerings_of ~store ren ks =
+  Setting.context
+    [ B (Setting.cachelevel, 0) ]
+    (fun () ->
+      let e, _ = staged_launch "CPU" ks in
+      let lowered = if store then Some (Codegen.lowered ()) else None in
+      let before = Codegen.lowerings () in
+      List.iter
+        (fun l ->
+          let k = Codegen.program_kernel (Ops.nth l 0) in
+          ignore
+            (match lowered with
+            | Some lowered -> Codegen.linearize_taking lowered k ren
+            | None -> Codegen.linearize k ren))
+        (Realize.split_launch ?lowered ren e);
+      Codegen.lowerings () - before)
+
+(* The kernels lowered, with no disk cache, to read the threads of the kernels
+   of the launch of [ks] for [ren] on two domains ({!Codegen.workgroups}), then
+   to lower each, given one store. *)
+let lowerings_read ren ks =
+  Setting.context
+    [ B (Setting.cachelevel, 0); B (Setting.parallel, 2) ]
+    (fun () ->
+      let e, _ = staged_launch "CPU" ks in
+      let kernels = List.map Ops.body (Shape.launch_members e) in
+      let lowered = Codegen.lowered () in
+      let before = Codegen.lowerings () in
+      ignore
+        (Codegen.workgroups ~lowered (List.map (fun b -> (b, ren)) kernels));
+      List.iter
+        (fun b ->
+          ignore
+            (Codegen.linearize_taking lowered (Codegen.program_kernel b) ren))
+        kernels;
+      Codegen.lowerings () - before)
+
+(* Members of two kernels read for their threads are lowered once each, joined
+   as one launch, also lowered, or alone, and so are kernels read on another
+   domain; without a store, each is lowered again. *)
+let lowered_once ren () =
+  let joined = [ ([ 128 ], 128, 2); ([ 32; 4 ], 128, 3) ]
+  and alone = [ ([ 128 ], 128, 2); ([ 64 ], 64, 3) ] in
+  equal int ~msg:"joined" 3 (lowerings_of ~store:true ren joined);
+  equal int ~msg:"alone" 2 (lowerings_of ~store:true ren alone);
+  equal int ~msg:"alone, no store" 4 (lowerings_of ~store:false ren alone);
+  equal int ~msg:"read on two domains" 2 (lowerings_read ren alone)
+
+(* On [kind]'s first GPU, with no disk cache, a schedule of the launch of
+   kernels made for this test alone compiles ({!Realize.compile_linear})
+   lowering each kernel once, and each launch it splits into. *)
+let programs_lowered_once kind () =
+  let d = device kind in
+  let ren = Run.renderer d in
+  let check ks =
+    Setting.context
+      [ B (Setting.cachelevel, 0) ]
+      (fun () ->
+        let e, _ = staged_launch kind ks in
+        let launches = List.filter is_launch (Realize.split_launch ren e) in
+        let before = Codegen.lowerings () in
+        ignore (compiled kind (linear [ e ]));
+        equal int ~msg:"kernels lowered"
+          (List.length ks + List.length launches)
+          (Codegen.lowerings () - before))
+  in
+  check [ ([ 128 ], 128, 11); ([ 32; 4 ], 128, 13) ];
+  check [ ([ 128 ], 128, 17); ([ 64 ], 64, 19) ]
+
+(* Members of other counts lowered as one launch: the member of fewer threads,
+   which the launch selects by the thread index too, holds a barrier its
+   workgroup's threads may not all reach. *)
+let refused ren () =
+  let e, _ = staged_launch "CPU" [ ([ 32 ], 32, 2); ([ 64 ], 64, 3) ] in
+  raises_match (Exn.invalid_arg ~sub:"barrier") (fun () ->
+      Codegen.linearize (Ops.nth e 0) ren)
+
+(* The launches the launch of [ks] on [name]'s GPU splits into write what
+   [staged_values] states, each input holding [j] at element [j]. *)
+let staged_writes name ks () =
+  let d = device name in
+  let e, bufs = staged_launch name ks in
+  let bound =
+    List.concat_map
+      (fun (out, inp) ->
+        let n = Shape.max_numel out in
+        [
+          (out, Run.buffer d Float32 (Array.make n (`Float (-1.))));
+          ( inp,
+            Run.buffer d Float32
+              (Array.init n (fun j -> `Float (Float.of_int j))) );
+        ])
+      bufs
+  in
+  let compiled =
+    Realize.compile_linear
+      ~targets:(fun _ -> Run.target d)
+      (linear (Realize.split_launch (Run.renderer d) e))
+  in
+  Engine.run (Engine.link ~devices:(fun _ -> d) ~bound compiled) [||];
+  List.iter2
+    (fun k (out, _) ->
+      equal (list float_exact) (staged_values k)
+        (List.map
+           (function `Float x -> x | _ -> nan)
+           (Array.to_list (Run.values Float32 (List.assq out bound)))))
+    ks bufs
+
 (* The launches on each GPU present: a GPU's tests skip without one. *)
 let on_a_gpu kind =
   group kind
     ([
-      test
-        "sixteen products of one kernel run as one launch, writing what they \
-         write apart"
-        (products kind);
-      test
-        "where a launch's members hold no workgroup memory, sixteen products \
-         run apart, writing what they write in a launch"
-        (products_apart kind);
-      test "a state past the members a launch holds runs as two launches"
-        (past_the_cap kind);
-      test "the pieces prop's examples sit at the members a launch holds"
-        (limit_listed kind);
-      prop ~count:30 ~examples:apart_examples
-        "the stores of one state write what their kernels apart write"
-        gen_program (writes_as_apart kind);
-      prop
-        "a member that reduces shares a launch only with members of its kernel"
-        ~examples:apart_examples gen_program (reducing_members kind);
-      (* Each case compiles programs of its own, whose pipelines a GPU builds
-         anew, so the host's prop draws twelve cases and a GPU's one, beside
-         fixed cases: past a hundred pieces, which reaches the cover on every
-         seed, at its launch's limit and one past it ([limit_listed] checks the
-         table), and 512, which a launch holds only where the GPU's compiler
-         builds that many members in time. *)
-      prop ~count:1
-        ~examples:((past_a_hundred :: at_the_limit kind) @ [ past_five_hundred ])
-        "the stores of one state write each piece's values" gen_many
-        (writes_pieces kind);
-    ]
+       test
+         "sixteen products of one kernel run as one launch, writing what they \
+          write apart"
+         (products kind);
+       test
+         "where a launch's members hold no workgroup memory, sixteen products \
+          run apart, writing what they write in a launch"
+         (products_apart kind);
+       test "a state past the members a launch holds runs as two launches"
+         (past_the_cap kind);
+       test "the pieces prop's examples sit at the members a launch holds"
+         (limit_listed kind);
+       prop ~count:30 ~examples:apart_examples
+         "the stores of one state write what their kernels apart write"
+         gen_program (writes_as_apart kind);
+       prop
+         "a member that reduces shares a launch only with members of as many \
+          threads"
+         ~examples:apart_examples gen_program (reducing_members kind);
+       test
+         "members that fix as many threads in other shapes run as one launch, \
+          writing what each writes"
+         (staged_writes kind
+            [ ([ 128 ], 128, 2); ([ 32; 4 ], 128, 3); ([ 4; 32 ], 128, 5) ]);
+       test
+         "a launch's kernels compile lowered once each, and each launch it \
+          splits into"
+         (programs_lowered_once kind);
+       test
+         "members that fix other counts of threads run as launches of each \
+          count, writing what each writes"
+         (staged_writes kind
+            [
+              ([ 32 ], 32, 2);
+              ([ 64 ], 64, 3);
+              ([ 16; 8 ], 128, 5);
+              ([ 128 ], 128, 7);
+            ]);
+       test
+         "members whose workgroup memory is the target's run as one launch, \
+          writing what each writes" (fun () ->
+           let half = half_words (Run.renderer (device kind)) in
+           staged_writes kind (pair_of_words half half) ());
+       test
+         "members whose workgroup memory passes the target's run as two \
+          launches, writing what each writes" (fun () ->
+           let half = half_words (Run.renderer (device kind)) in
+           staged_writes kind (pair_of_words (half - 3) (half + 2)) ());
+       (* Each case compiles programs of its own, whose pipelines a GPU builds
+          anew, so the host's prop draws twelve cases and a GPU's one, beside
+          fixed cases: past a hundred pieces, which reaches the cover on every
+          seed, at its launch's limit and one past it ([limit_listed] checks the
+          table), and 512, which a launch holds only where the GPU's compiler
+          builds that many members in time. *)
+       prop ~count:1
+         ~examples:
+           ((past_a_hundred :: at_the_limit kind) @ [ past_five_hundred ])
+         "the stores of one state write each piece's values" gen_many
+         (writes_pieces kind);
+     ]
     @ Calls.on_a_gpu kind)
 
 let () =
@@ -1506,10 +1809,60 @@ let () =
            ];
          group "lower_and_compile › launches"
            [
-             prop
-               "on the host, a member that reduces shares a launch only with \
-                members of its kernel"
+             prop "on the host, the members that reduce share one launch"
                ~examples:apart_examples gen_program (reducing_members "CPU");
+             prop
+               "for CUDA, members that fix their threads run as one launch for \
+                each count of threads, each lowered"
+               gen_staged
+               (one_launch_per_count cuda);
+             prop
+               "for AMD, members that fix their threads run as one launch for \
+                each count of threads, each lowered"
+               gen_staged (one_launch_per_count amd);
+             test "for Metal, members that fix their threads run alone"
+               (fun () ->
+                 equal
+                   (list (list int))
+                   [ [ 128 ]; [ 128 ]; [ 64 ] ]
+                   (split_threads metal
+                      [
+                        ([ 128 ], 128, 2); ([ 32; 4 ], 128, 3); ([ 64 ], 64, 5);
+                      ]));
+             test
+               "on the host, members that fix their threads run as one launch"
+               (fun () ->
+                 equal
+                   (list (list int))
+                   [ [ 64; 128; 128 ] ]
+                   (split_threads host
+                      [
+                        ([ 128 ], 128, 2); ([ 32; 4 ], 128, 3); ([ 64 ], 64, 5);
+                      ]));
+             test
+               "for CUDA, members that fix their threads and ask for a search \
+                run as a launch for each kernel" (fun () ->
+                 equal
+                   (list (list int))
+                   [ [ 128; 128 ]; [ 128 ] ]
+                   (split_threads ~beam:2 cuda
+                      [
+                        ([ 128 ], 128, 2); ([ 32; 4 ], 128, 3); ([ 128 ], 128, 2);
+                      ]));
+             cases ~id:fst
+               "members whose workgroup memory passes the target's run as two \
+                launches, for"
+               [ ("CUDA", cuda); ("AMD", amd) ]
+               (fun (_, ren) -> memory_bound ren ());
+             cases ~id:fst
+               "kernels read for their threads are lowered once each, for"
+               [ ("CUDA", cuda); ("AMD", amd) ]
+               (fun (_, ren) -> lowered_once ren ());
+             cases ~id:fst
+               "a launch of members of other counts of threads, one of which \
+                holds a barrier, is refused when lowered, for"
+               [ ("CUDA", cuda); ("AMD", amd) ]
+               (fun (_, ren) -> refused ren ());
              test
                "on the host, sixteen products of one kernel run as one launch, \
                 writing what they write apart"

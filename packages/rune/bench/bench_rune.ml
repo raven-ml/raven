@@ -2449,6 +2449,27 @@ let cumsum_at dt shape =
         fun () -> ignore (synced (f x)));
   }
 
+(* [rows] rows of 2048 float32 inputs times weights of 512 and of 64 rows,
+   stored [outputs; inputs] as a checkpoint stores a linear layer's. *)
+let products_of_one_input rows =
+  {
+    at =
+      (fun at ->
+        let draw i s = Nx.place at (Nx.Rng.uniform ~key:(Nx.Rng.key i) f32 s) in
+        let x = draw 69 [| rows; 2048 |]
+        and big = draw 70 [| 512; 2048 |]
+        and small = draw 71 [| 64; 2048 |] in
+        let f =
+          Rune.jit
+            Nx.Ptree.(
+              tensor @-> tensor @-> tensor @-> returns (pair tensor tensor))
+            (fun x big small ->
+              ( Nx.matmul x (Nx.matrix_transpose big),
+                Nx.matmul x (Nx.matrix_transpose small) ))
+        in
+        fun () -> ignore (synced2 (f x big small)));
+  }
+
 (* A sum along [axis] of uniform float32 values of [shape]. *)
 let sum_at shape axis =
   {
@@ -2946,6 +2967,12 @@ let gpu_rows g =
               in
               fun () -> ignore (synced (f m v)));
         };
+      (* Two projections of one input, of 512 and 64 outputs: at one row two
+         matrix-vector products whose workgroups take as many threads, which
+         run as one launch, small enough that the launch shows; at 512 rows
+         two matrix products. *)
+      on_gpu g "products-of-one-vector" (products_of_one_input 1);
+      on_gpu g "products-of-one-input-512" (products_of_one_input 512);
       (* Sums of 2048 rows of 8192 and of 2048 columns of 16384 float32: few
          outputs, each summed by a workgroup's threads together, which read
          consecutive addresses where they take consecutive elements of a row,

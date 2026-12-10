@@ -129,6 +129,13 @@ val pm_linearize_cleanups : (unit, Ops.t * Ops.t list) Ops.Pattern_matcher.t
 
 (** {1:programs Programs} *)
 
+type lowered
+(** The type for a store of lowered kernels, each taken once: a kernel that
+    {!workgroup} lowers is kept there for its next lowering. *)
+
+val lowered : unit -> lowered
+(** [lowered ()] is an empty store. *)
+
 val to_program :
   ?beam:(int -> Postrange.Scheduler.t -> Postrange.Scheduler.t) ->
   Ops.t ->
@@ -247,32 +254,32 @@ val to_program :
 
 val to_programs :
   ?beam:(int -> Postrange.Scheduler.t -> Postrange.Scheduler.t) ->
+  ?lowered:lowered ->
   (Ops.t * Renderer.t) list ->
   unit
-(** [to_programs ~beam kernels] makes the program of each kernel [(ast, ren)]
-    of [kernels] that {!read}, run on the calling domain, does not find, as
-    {!to_program}[ ~beam ast ren] does and keeps it, so that a later
-    {!to_program} returns it; kernels whose programs are all found spawn no
-    domain. Up to as many workers as the setting {!Setting.parallel} allows
-    run on {!Worker.map}; each takes kernels to lower and render until none is
-    left, then compiles its sources, each compiler's by one call of
-    {!Renderer.Compiler.compile_all}, so that a compiler that compiles several
-    sources in one run of its toolchain ({!Renderer.Compiler.batch}) starts it
-    once per worker. Kernels of several keys can make one compiled text, as
-    two that differ in their names alone: the text is compiled once, by the
-    first worker to reach its compile, and another worker that renders it
-    waits for that compile, and compiles it itself if that compile raised.
-    When a kernel, or a member of a launch, asks for a beam search, whose
-    timings concurrent compiles would disturb, each kernel is made in turn,
-    in order, by {!to_program}.
-    A kernel another domain is making at once may be made twice, and one
-    program is kept: a {!to_program} call holds the kernel's key from when it
-    begins making the program, and [to_programs] keeps a program only where
-    no other call holds or has kept its key once it has compiled it.
+(** [to_programs ~beam ~lowered kernels] makes the program of each kernel
+    [(ast, ren)] of [kernels] that {!read}, run on the calling domain, does not
+    find, as {!to_program}[ ~beam ast ren] does, the lowerings [lowered] keeps
+    taken ({!workgroup}), and keeps it, so that a later {!to_program} returns
+    it; kernels whose programs are all found spawn no domain. Up to as many
+    workers as the setting {!Setting.parallel} allows run on {!Worker.map}; each
+    takes kernels to lower and render until none is left, then compiles its
+    sources, each compiler's by one call of {!Renderer.Compiler.compile_all}, so
+    that a compiler that compiles several sources in one run of its toolchain
+    ({!Renderer.Compiler.batch}) starts it once per worker. Kernels of several
+    keys can make one compiled text, as two that differ in their names alone:
+    the text is compiled once, by the first worker to reach its compile, and
+    another worker that renders it waits for that compile, and compiles it
+    itself if that compile raised. When a kernel, or a member of a launch, asks
+    for a beam search, whose timings concurrent compiles would disturb, each
+    kernel is made in turn, in order, by {!to_program}. A kernel another domain
+    is making at once may be made twice, and one program is kept: a
+    {!to_program} call holds the kernel's key from when it begins making the
+    program, and [to_programs] keeps a program only where no other call holds or
+    has kept its key once it has compiled it.
 
-    Raises what {!to_program} raises. A call that raises may have kept some
-    of the programs, in memory or on disk, and a later call makes the
-    rest. *)
+    Raises what {!to_program} raises. A call that raises may have kept some of
+    the programs, in memory or on disk, and a later call makes the rest. *)
 
 val symbol : string
 (** [symbol] is the name of the kernel in every program's binary
@@ -303,6 +310,35 @@ val read : Ops.t -> Renderer.t -> Ops.t option
     is [None].
 
     Raises [Invalid_argument] as {!to_program} does before rendering. *)
+
+val program_kernel : Ops.t -> Ops.t
+(** [program_kernel ast] is the kernel {!to_program} makes [ast]'s program from:
+    [ast] with the operands of each commutative index operation ordered by its
+    own ranges. A launch's members are lowered from theirs. *)
+
+val workgroup : ?lowered:lowered -> Ops.t -> Renderer.t -> int * int
+(** [workgroup ~lowered ast ren] is [(threads, bytes)]: the threads of a
+    workgroup of the kernel [ast] lowered for [ren] ({!full_rewrite_to_sink}),
+    and the bytes of workgroup memory it declares, each array rounded up to the
+    16 bytes the renderers align it to. Both are kept on disk under [ast]'s
+    program key. Where the disk holds no entry, [program_kernel ast] is lowered,
+    and where it calls nothing and asks for no beam search its lowering is kept
+    in [lowered]: {!to_programs} given [lowered] takes it for the program of
+    [ast], or of a launch that holds [ast] as a member, for [ren] under the same
+    settings ({!Setting.shaping}), so that the kernel is optimised and lowered
+    once.
+
+    Raises [Invalid_argument] if [ast]'s lowering runs a beam search
+    ({!Ops.type-kernel_info}'s [beam], unless memory gates its loops), whose
+    threads are known only once searched, if a workgroup's threads are symbolic,
+    or as {!to_program} does before compiling. *)
+
+val workgroups :
+  ?lowered:lowered -> (Ops.t * Renderer.t) list -> (int * int) list
+(** [workgroups ~lowered kernels] is
+    [List.map (fun (ast, ren) -> workgroup ~lowered ast ren) kernels]: what the
+    disk keeps is read on the calling domain, and the rest is lowered on several
+    domains ({!Worker.map}). *)
 
 val pack_args : Ops.t -> Ops.t list -> Ops.t
 (** [pack_args sink params] is the lowered kernel [sink] reading its
@@ -356,6 +392,16 @@ val blocked_sums :
     {!full_rewrite_to_sink} lowers it, up to its reductions: each float sum of
     more than 256 terms a thread nested into blocks of at most 256 terms,
     whose sums an outer reduce adds in order. *)
+
+val linearize_taking : lowered -> Ops.t -> Renderer.t -> Ops.t
+(** [linearize_taking lowered ast ren] is {!linearize}[ ast ren], its lowered
+    sink the one [lowered] keeps for [ast], if any ({!workgroup}). For the
+    tests. *)
+
+val lowerings : unit -> int
+(** [lowerings ()] is the number of kernels {!full_rewrite_to_sink} has lowered
+    in this process, the bodies of calls inside kernels included. For the tests.
+*)
 
 val prepared : Ops.t -> Ops.t
 (** [prepared ast] is [ast] as {!full_rewrite_to_sink} hands it to

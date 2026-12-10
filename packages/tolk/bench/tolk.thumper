@@ -14,6 +14,8 @@
 # pending: wall_time of lorenz/r_128_16_3_4_4_3_3_400_400/heuristic, to record on a quiet machine
 # forced: blessed stream/decode-head stream/decode-keys stream/decode-kv stream/decode-router stream/dense-bf16-1 stream/dense-bf16-12 stream/dense-bf16-16 stream/dense-bf16-32 stream/dense-bf16-64 stream/key-projection stream/key-projection-64 stream/mxfp4-1 stream/mxfp4-12 stream/mxfp4-512 stream/mxfp4-64 stream/output-projection-64 stream/q8_0-1 stream/q8_0-12 stream/q8_0-512 stream/q8_0-core-64 stream/routed-512-bf16 stream/routed-512-f32 stream/routed-argmax-16-bf16 under load 1.2 on 2 cores
 # pending: wall_time of every stream/ row but stream/q8_0-64, to record on a quiet machine
+# forced: blessed launch/cuda/alike-64 launch/cuda/products-16 launch/cuda/compile-256 under load 1.5 on 2 cores
+# pending: wall_time of launch/cuda/alike-64, launch/cuda/products-16 and launch/cuda/compile-256, to record on a quiet machine
 
 adam_mlp/codegen-fresh	alloc_words	batch=1	n=20	1.206e+07	1.199e+07 1.200e+07 1.201e+07 1.201e+07 1.202e+07 1.202e+07 1.203e+07 1.204e+07 1.204e+07 1.205e+07 1.206e+07 1.206e+07 1.207e+07 1.209e+07 1.210e+07 1.210e+07 1.210e+07 1.211e+07 1.212e+07 1.213e+07
 adam_mlp/kernel_graph-fresh	alloc_words	batch=1	n=20	4.370e+05	4.344e+05 4.345e+05 4.353e+05 4.355e+05 4.355e+05 4.360e+05 4.362e+05 4.364e+05 4.366e+05 4.367e+05 4.373e+05 4.378e+05 4.383e+05 4.384e+05 4.385e+05 4.385e+05 4.386e+05 4.390e+05 4.395e+05 4.396e+05
@@ -109,6 +111,9 @@ gpt_oss_prefill/schedule	alloc_words	batch=128	n=20	2.039e+04	2.039e+04 2.039e+0
 gpt_oss_prefill/schedule	wall_time	batch=512	n=20	1.468e-05	1.441e-05 1.445e-05 1.445e-05 1.452e-05 1.456e-05 1.459e-05 1.465e-05 1.466e-05 1.468e-05 1.468e-05 1.469e-05 1.469e-05 1.469e-05 1.470e-05 1.476e-05 1.478e-05 1.486e-05 1.488e-05 1.491e-05 1.520e-05
 gpt_oss_prefill/warm	alloc_words	exact	1517347
 gpt_oss_prefill/warm	wall_time	batch=1	n=20	6.240e-03	5.600e-03 5.651e-03 6.007e-03 6.007e-03 6.018e-03 6.156e-03 6.211e-03 6.223e-03 6.235e-03 6.240e-03 6.241e-03 6.242e-03 6.259e-03 6.271e-03 6.271e-03 6.316e-03 6.326e-03 6.396e-03 6.658e-03 6.692e-03
+launch/cuda/alike-64	wall_time	batch=512	n=20	1.087e-05	1.086e-05 1.086e-05 1.086e-05 1.086e-05 1.086e-05 1.087e-05 1.087e-05 1.087e-05 1.087e-05 1.087e-05 1.087e-05 1.087e-05 1.088e-05 1.088e-05 1.088e-05 1.088e-05 1.088e-05 1.089e-05 1.089e-05 1.089e-05
+launch/cuda/compile-256	wall_time	batch=1	n=20	1.570e-01	1.557e-01 1.559e-01 1.559e-01 1.560e-01 1.563e-01 1.564e-01 1.565e-01 1.566e-01 1.568e-01 1.570e-01 1.571e-01 1.574e-01 1.574e-01 1.576e-01 1.577e-01 1.578e-01 1.579e-01 1.579e-01 1.579e-01 1.581e-01
+launch/cuda/products-16	wall_time	batch=1024	n=20	9.264e-06	9.254e-06 9.256e-06 9.256e-06 9.258e-06 9.261e-06 9.261e-06 9.261e-06 9.262e-06 9.262e-06 9.263e-06 9.265e-06 9.266e-06 9.267e-06 9.267e-06 9.267e-06 9.268e-06 9.270e-06 9.273e-06 9.274e-06 9.277e-06
 lorenz/r_128_16_3_4_4_3_3_400_400/heuristic	alloc_words	exact	39
 lorenz/r_128_16_3_4_4_3_3_400_400/heuristic	wall_time	batch=8	n=20	1.211e-03	1.204e-03 1.206e-03 1.208e-03 1.208e-03 1.209e-03 1.209e-03 1.209e-03 1.210e-03 1.211e-03 1.211e-03 1.211e-03 1.212e-03 1.213e-03 1.213e-03 1.214e-03 1.214e-03 1.215e-03 1.216e-03 1.217e-03 1.225e-03
 lorenz/r_128_16_3_4_4_3_3_400_400/searched	alloc_words	exact	39
