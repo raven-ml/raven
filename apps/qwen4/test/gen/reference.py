@@ -148,6 +148,14 @@ no entry.
                            implementations (sdpa, and its own choice of
                            experts kernel) against the eager ones
       exact                see "The exact recurrence"
+      generate             where the checkpoint lists the prompt: the
+                           GENERATED tokens greedy decoding chooses after it,
+                           as generate does, the prompt in one call and then
+                           each chosen token in a call of its own
+        ids [G]            the tokens, each the first largest of its logits
+        logits [G; vocab]  the logits each token is chosen from
+        margins [G]        the gap between their two largest values
+        exact_max_abs_diff   its logits against exact's on the same tokens
 
 The exact recurrence. For a prompt transformers computes the delta rule by
 chunks of 64, with the decay between two tokens of a chunk as the exponential
@@ -280,6 +288,8 @@ PUBLISHED_DT = (-10.5, 5.781)
 RULE_GAP = 1e-3
 # The most a padded lane's logits may differ from the lane alone.
 LANE = 1e-4
+# The tokens greedy decoding records after a prompt.
+GENERATED = 8
 
 # Each checkpoint's seed is the first, counting up from the prompts', at
 # which every selection clears MARGIN and exact selects as transformers does.
@@ -294,6 +304,7 @@ MODELS = {
         "prompts": ["long", "medium", "short"],
         "batch": ["long", "medium", "short"],
         "restart": ("long", "medium"),
+        "generate": ["medium"],
     },
     "qwen4-dense-bf16": {
         "seed": 20261210,
@@ -319,6 +330,7 @@ MODELS = {
         "prompts": ["long", "medium"],
         "batch": ["long", "medium"],
         "restart": ("long", "medium"),
+        "generate": ["medium"],
     },
     "qwen4-sparse-bf16": {
         # The first seed from qwen4-sparse's at which its rounded weights clear
@@ -346,6 +358,7 @@ MODELS = {
         # order of value heads is not its own transpose.
         "config": {"indexer_budget": 2048, "linear_num_key_heads": 4, "linear_num_value_heads": 8},
         "prompts": ["long"],
+        "generate": ["long"],
     },
 }
 
@@ -1031,6 +1044,38 @@ def record_prompt(fx, model, watch, prompt, ids, positions, default, exact_value
     return entry, types.SimpleNamespace(logits=logits, seen=seen, state=state)
 
 
+def record_generate(fx, model, watch, prompt, ids):
+    """The GENERATED tokens greedy decoding chooses after [prompt]: the prompt
+    in one call, then each token chosen in a call of its own through the
+    cache, as generate feeds them."""
+    n, tokens = len(ids), []
+    calls = lambda: [n] + [1] * len(tokens)
+    for _ in range(GENERATED):
+        run = watch.run(model, torch.tensor([ids + tokens]), calls())
+        tokens.append(int(run.logits[0, -1].argmax()))
+    x = torch.tensor([ids + tokens[:-1]])
+    run = watch.run(model, x, calls()[:-1])
+    logits = run.logits[0, n - 1 :]
+    assert logits.argmax(-1).tolist() == tokens, prompt
+    seen = {k: v[0] for k, v in run.seen.items()}
+    # The tokens chosen route and select as in one call and as exact does,
+    # each router clearing the margin.
+    assert same_choices(seen, {k: v[0] for k, v in watch.run(model, x, [x.shape[1]]).seen.items()}), prompt
+    exact = watch.run(model, x, calls()[:-1], exact=True)
+    assert same_choices(seen, {k: v[0] for k, v in exact.seen.items()}), (prompt, "exact")
+    for i in range(model.config.num_hidden_layers):
+        margins, _ = router_margins(seen[i, "router_logits"], model.config.num_experts_per_tok)
+        assert float(margins.min()) >= MARGIN, (prompt, "generate", i, float(margins.min()))
+    top = logits.topk(2, dim=-1).values
+    tag = lambda label: f"{prompt}/generate.{label}"
+    return {
+        "ids": tokens,
+        "logits": fx.floats(tag("logits"), logits),
+        "margins": fx.floats(tag("margins"), top[:, 0] - top[:, 1]),
+        "exact_max_abs_diff": max_abs(logits, exact.logits[0, n - 1 :]),
+    }
+
+
 def record_batch(fx, model, watch, names, alone):
     """The prompts [names] as the lanes of one call, padded on the left, then
     one more token a lane, against each prompt [alone]."""
@@ -1178,6 +1223,7 @@ AGAINST = {
         "prompts.*.layers.*.rule_state_gap",
         "prompts.*.exact.*",
         "prompts.*.decode.*.exact_max_abs_diff",
+        "prompts.*.generate.exact_max_abs_diff",
         "rule_gap",
     ],
 }
@@ -1217,6 +1263,8 @@ def record(out, name, spec):
         fixture["prompts"][prompt], alone[prompt] = record_prompt(
             fx, model, watch, prompt, ids, positions, default, exact_values=published
         )
+        if prompt in spec.get("generate", []):
+            fixture["prompts"][prompt]["generate"] = record_generate(fx, model, watch, prompt, ids)
     fixture["rule_gap"] = max(
         gap for p in fixture["prompts"].values() for layer in p["layers"] for gap in layer.get("rule_gap", [])
     )
@@ -1306,6 +1354,10 @@ def summary(fx, fixture):
         for split, d in p["decode"].items():
             states = ", ".join(f"{k} {v:.3g}" for k, v in d["state_max_abs_diff"].items())
             print(f"    {split}: logits {d['max_abs_diff']:.3g}, against exact {d['exact_max_abs_diff']:.3g}; {states}")
+        if "generate" in p:
+            g = p["generate"]
+            print(f"    generate: {g['ids']}, least margin {float(g['margins'].min()):.3g}, against exact "
+                  f"{g['exact_max_abs_diff']:.3g}")
     if "batch" in fixture:
         b = fixture["batch"]
         print(f"  batch {b['prompts']}, padding {b['pad']}: lanes against alone "
