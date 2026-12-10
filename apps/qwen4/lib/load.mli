@@ -37,8 +37,10 @@ val of_safetensors :
       dtype, never at [dt] or [placement]: placed so ({!Nx.place}), an entry of
       an archive on the host, as a mapped safetensors file's, is the file's
       memory, so the load copies none of the table, whose 160,003,086 rows of
-      128 values are 41 GB at bfloat16 in the published file. A shard stored at
-      another dtype than [shard_0]'s is cast, a copy.
+      128 values are 41 GB at bfloat16 in the published file. A step reads its
+      rows from the file's pages, and a row whose page is not in memory waits on
+      the file's storage. A shard stored at another dtype than [shard_0]'s is
+      cast, a copy.
 
     Raises [Failure] naming the entry if one is missing, has another shape than
     [cfg] says, or has a dtype other than a float's. Raises [Invalid_argument]
@@ -74,9 +76,13 @@ val of_gguf :
 
     The n-gram table is the one array [per_layer_token_embd.weight], held on the
     host as {!Ngram.make}'s one shard, never at [dt] or [placement]: a float
-    array at the dtype the file stores it at, a packed one read at float32. Its
-    constants are the metadata [qwen4exp.ple.layer_multipliers],
-    [qwen4exp.ple.head_vocab_sizes] and [qwen4exp.ple.head_offsets].
+    array at the dtype the file stores it at, a packed one read at float32. The
+    load copies it from the file into memory of its own ({!Nx.copy}), 11.5 GB
+    for the IQ4_NL table of 160,003,584 rows: a step's rows depend on the token
+    it was given, so none can be read before it, and a row read from a file's
+    pages waits on its storage. Its constants are the metadata
+    [qwen4exp.ple.layer_multipliers], [qwen4exp.ple.head_vocab_sizes] and
+    [qwen4exp.ple.head_offsets].
 
     Raises [Failure] naming the array if one is missing, has another shape than
     [cfg] says, or has a type {!Kaun_hf.gguf_weight} refuses; naming the first

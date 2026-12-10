@@ -28,11 +28,11 @@
 
     The table stays on the host, as its {e shards} hold it: consecutive runs of
     its rows, each a float array of any float dtype or a packed matrix
-    ([Nx_quant.matrix]), as mapped from a file. {!rows} reads each shard that
-    holds an id once, for its own ids alone, decoding only those rows, and joins
-    the rows read in their ids' order: its work grows with the ids and the
-    shards they fall in, never with the table's other shards, and it copies no
-    shard. A caller places the rows where the model computes.
+    ([Nx_quant.matrix]). {!rows} reads each shard that holds an id once, for its
+    own ids alone, decoding only those rows, and joins the rows read in their
+    ids' order: its work grows with the ids and the shards they fall in, never
+    with the table's other shards, and it copies no shard. A caller places the
+    rows where the model computes.
 
     {b Positions.} A token's position is the cache index's
     ({!Kaun.Cache_index.positions}). A token at position [0] starts its

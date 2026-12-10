@@ -399,10 +399,13 @@ let of_gguf ~placement (cfg : Config.t) dt g =
                 a
           | _ -> failwith ("GGUF: " ^ k ^ ": missing or not an array")
         in
+        (* Copied from the file: a step's rows hash the token just chosen, so
+           none can be read ahead, and a row read from the file's pages waits on
+           its storage. *)
         let make (type b) (dt : (float, b) Nx.dtype) =
           Ngram.make cfg ~multipliers:(ints "layer_multipliers")
             ~sizes:(ints "head_vocab_sizes") ~offsets:(ints "head_offsets")
-            [ Kaun_hf.gguf_weight dt name g ]
+            [ Nx.copy (Kaun_hf.gguf_weight dt name g) ]
         in
         match (Nx_io.Gguf.info name g).dtype with
         | F16 -> make Nx.float16
