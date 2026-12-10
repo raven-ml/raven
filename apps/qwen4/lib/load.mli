@@ -43,3 +43,45 @@ val of_safetensors :
     Raises [Failure] naming the entry if one is missing, has another shape than
     [cfg] says, or has a dtype other than a float's. Raises [Invalid_argument]
     as {!Ngram.make} does on the n-gram table and its constants. *)
+
+val of_gguf :
+  placement:'d Nx.Placement.t ->
+  Config.t ->
+  (float, 'b) Nx.dtype ->
+  Nx_io.Gguf.t ->
+  ((float, 'b, 'd) Nx.t, 'd) Qwen4.t
+(** [of_gguf ~placement cfg dt g] is the model the GGUF file [g] holds, laid out
+    as [cfg] says ({!Config.of_gguf}), its leaves at [dt] and placed at
+    [placement]. Each array is read with {!Kaun_hf.gguf_weight}: a float array
+    as a view of the file's bytes, cast where its dtype is not [dt], and an
+    array in a block format as a packed matrix ([Nx_quant.matrix]), which the
+    model reads where it lies, decoding nothing at the load.
+
+    The file holds the model's layouts, as llama.cpp's converter writes them:
+    Gated DeltaNet's value heads in the model's order; its projections to the
+    queries, keys and values and to [z], and to [b] and [a], each one array; a
+    gated residual's [down] and its injection one array; a norm that scales by
+    [1 + w] as [1 + w], and the decay as [-exp A_log]. Layer [i]'s arrays are
+    named [blk.i.*]: [hc_attn_*] and [hc_ffn_*] for its gated residuals;
+    [attn_qkv_gate], [ssm_beta_alpha], [ssm_conv1d], [ssm_a], [ssm_dt.bias],
+    [ssm_norm] and [ssm_out] for Gated DeltaNet; [attn_q], [attn_k], [attn_v],
+    [attn_output], their norms and [indexer.*] for attention; [ffn_*] for the
+    experts; and [ple_*] in layer [ple_layer]. [output_hc_*] is the last gated
+    residual, [token_embd] the embedding and [output] the head. The indexer's
+    [q_proj] and [k_proj] are joined, and so are the router's [ffn_gate_inp] and
+    the shared expert's gate [ffn_gate_inp_shexp], stored as [[| dim |]] or
+    [[| 1; dim |]].
+
+    The n-gram table is the one array [per_layer_token_embd.weight], held on the
+    host as {!Ngram.make}'s one shard, never at [dt] or [placement]: a float
+    array at the dtype the file stores it at, a packed one read at float32. Its
+    constants are the metadata [qwen4exp.ple.layer_multipliers],
+    [qwen4exp.ple.head_vocab_sizes] and [qwen4exp.ple.head_offsets].
+
+    Raises [Failure] naming the array if one is missing, has another shape than
+    [cfg] says, or has a type {!Kaun_hf.gguf_weight} refuses; naming the first
+    array the model does not read, and how many there are, if the file holds any
+    ({!Nx_io.Gguf.import}); and naming the key if a constant is missing or not
+    of integers. Raises [Invalid_argument] as {!Nx.concatenate} does where the
+    file packs an array the model joins, and as {!Ngram.make} does on the n-gram
+    table and its constants. *)

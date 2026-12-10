@@ -1,8 +1,10 @@
 ; main.t runs the command line on the small dense checkpoint, after the
-; prompt test/gen/reference.py records as "medium".
+; prompt test/gen/reference.py records as "medium", and on the decay
+; checkpoint's GGUF file after "long".
 
 (cram
  (package qwen4)
  (deps
   ../../bin/main.exe
-  (source_tree ../checkpoints/qwen4-dense)))
+  (source_tree ../checkpoints/qwen4-dense)
+  ../checkpoints/qwen4-decay/model-f32.gguf))

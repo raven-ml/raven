@@ -44,11 +44,11 @@
     ({!Kaun_engine.apply}, {!Kaun.Cache_index.make}) and the streams
     ({!Qwen4.streams}); one runs the n-gram layer, before layer [ple_layer]; one
     runs a layer ({!Qwen4.layer}) of each kind, with and without [select]; one
-    computes the logits. A layer's program reads its layer's weights where
-    {!Load.of_safetensors} placed them and the index, and is given its layer's
-    state and the streams donated ({!Nx.Ptree.donate}), so it writes the state
-    after the call into the memory of the one it is given. Each program compiles
-    once per call shape, at the first call of that shape.
+    computes the logits. A layer's program reads its layer's weights where the
+    loader ({!Load}) placed them and the index, and is given its layer's state
+    and the streams donated ({!Nx.Ptree.donate}), so it writes the state after
+    the call into the memory of the one it is given. Each program compiles once
+    per call shape, at the first call of that shape.
 
     A call's n-gram rows are one copy of [batch * seq * ple_dim] values of the
     model's dtype. A copy to a device of more than 32 MiB waits for the device's

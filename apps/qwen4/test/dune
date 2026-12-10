@@ -5,14 +5,23 @@
 
 (tests
  (package qwen4)
- (names test_config test_layers test_laws test_ngram test_layer_loop)
- (modules
-  fixture
+ (names
   test_config
+  test_gguf
   test_layers
   test_laws
   test_ngram
-  test_layer_loop)
+  test_layer_loop
+  test_packed)
+ (modules
+  fixture
+  test_config
+  test_gguf
+  test_layers
+  test_laws
+  test_ngram
+  test_layer_loop
+  test_packed)
  (deps
   (glob_files fixtures/*.safetensors)
   (source_tree checkpoints))

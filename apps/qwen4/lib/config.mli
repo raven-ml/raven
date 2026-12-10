@@ -7,8 +7,9 @@
 
     A configuration holds the sizes of the text model's parts and the kind of
     each layer, as the [text_config] object of a checkpoint's [config.json]
-    states them. Each field's doc names the member it is read from. A model's
-    functions take the configuration it was loaded with. *)
+    states them, or a GGUF file's metadata ({!of_gguf}). Each field's doc names
+    the member it is read from. A model's functions take the configuration it
+    was loaded with. *)
 
 (** The type for a layer's mixer. *)
 type kind =
@@ -83,4 +84,47 @@ val of_json : Jsont.json -> t
     [linear_num_key_heads] does not divide [linear_num_value_heads],
     [ngram_size] is under [2], [heads_per_ngram] is under [1], or the table's
     heads, [(ngram_size - 1) * heads_per_ngram], do not divide [ple_embed_dim].
+*)
+
+val of_gguf : Nx_io.Gguf.t -> t
+(** [of_gguf g] is the configuration the GGUF file [g] states, of architecture
+    [qwen4exp], as llama.cpp's converter writes it. A field is read from the key
+    [qwen4exp.k], [k] being:
+
+    - [vocab]: [vocab_size], or without it the rows of the array
+      [token_embd.weight].
+    - [dim]: [embedding_length]; [streams] and [rank]: [hyper_connection.count]
+      and [hyper_connection.low_rank].
+    - [kinds]: [attention.recurrent_layers], one boolean a layer, [true] for
+      Gated DeltaNet, as many as [block_count].
+    - [eps]: [attention.layer_norm_rms_epsilon], which the file stores at
+      float32.
+    - [k_heads], [v_heads], [k_dim] and [conv]: [ssm.group_count],
+      [ssm.time_step_rank], [ssm.state_size] and [ssm.conv_kernel]; [v_dim]:
+      [ssm.inner_size] over [v_heads].
+    - [heads], [kv_heads] and [head_dim]: [attention.head_count],
+      [attention.head_count_kv] and [attention.key_length].
+    - [theta] and [rotary]: [rope.freq_base] and [rope.dimension_count].
+    - [ix_heads], [ix_dim] and [budget]: [attention.indexer.head_count],
+      [attention.indexer.key_length] and [attention.indexer.top_k]; [group]: the
+      ratio [attention.compress_ratios] gives each attention layer.
+    - [experts], [routed], [hidden] and [shared_hidden]: [expert_count],
+      [expert_used_count], [expert_feed_forward_length] and
+      [expert_shared_feed_forward_length].
+    - [ple_layer]: the one id of [ple.layers], counted from [0]; [ple_conv],
+      [ngram], [ngram_heads] and [eos]: [ple.conv_kernel], [ple.ngram_size],
+      [ple.heads_per_ngram] and [ple.eos_token_id]; [ple_dim]:
+      [embedding_length_per_layer_input], the width of a row of the table, times
+      the table's heads, [(ngram - 1) * ngram_heads].
+
+    Raises [Failure] naming the key if one is missing or is not of its type, a
+    count or size outside [[0, max_int]] included, if [general.architecture] is
+    not [qwen4exp], if [attention.recurrent_layers] differs in length from
+    [block_count], [attention.compress_ratios] gives a Gated DeltaNet layer a
+    ratio other than [0] or the attention layers other than one positive ratio,
+    [ple.layers] holds other than one id, [attention.value_length] differs from
+    [attention.key_length], [ssm.group_count] is [0], [ssm.time_step_rank] does
+    not divide [ssm.inner_size], the file holds [nextn_predict_layers] other
+    than [0], whose layers this model does not compute, [rope.scaling.type] is
+    other than [none], and as {!of_json} does on the members these keys state.
 *)

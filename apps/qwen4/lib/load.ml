@@ -228,3 +228,213 @@ let of_safetensors ~placement (cfg : Config.t) dt weights =
            weights);
     ngram = ngram ple_at;
   }
+
+(* GGUF *)
+
+let of_gguf ~placement (cfg : Config.t) dt g =
+  Nx_io.Gguf.import
+    (fun g ->
+      let place x = Nx.place placement x in
+      let read dt ~shape name = Kaun_hf.gguf_weight ~shape dt name g in
+      let linear ~outputs ~inputs name =
+        {
+          Linear.w =
+            place (read dt ~shape:[| outputs; inputs |] (name ^ ".weight"));
+          b = None;
+        }
+      in
+      let fixed ~shape name = place (read Nx.float32 ~shape name) in
+      let wide = cfg.streams * cfg.dim in
+      let norm name =
+        place
+          (Nx.reshape [| cfg.streams; cfg.dim |]
+             (read Nx.float32 ~shape:[| wide |] (name ^ ".weight")))
+      in
+      (* A depthwise convolution's filters, [[| channels; taps |]] in the
+         file. *)
+      let conv ~channels ~taps name =
+        {
+          Conv.w =
+            place
+              (Nx.reshape [| channels; taps; 1 |]
+                 (read dt ~shape:[| channels; taps |] name));
+          b = None;
+        }
+      in
+      let residual ~inject at =
+        {
+          Residual.norm = norm (at ^ "_norm");
+          down =
+            (if inject then
+               linear ~outputs:(cfg.rank + cfg.streams) ~inputs:wide
+                 (at ^ "_down_inject")
+             else linear ~outputs:cfg.rank ~inputs:wide (at ^ "_down"));
+          up = linear ~outputs:wide ~inputs:cfg.rank (at ^ "_up");
+        }
+      in
+      let delta at =
+        let entry name = at ^ "." ^ name in
+        let vh = cfg.v_heads and values = cfg.v_heads * cfg.v_dim in
+        let channels = (2 * cfg.k_heads * cfg.k_dim) + values in
+        {
+          Delta_net.qkvz =
+            linear ~outputs:(channels + values) ~inputs:cfg.dim
+              (entry "attn_qkv_gate");
+          ba = linear ~outputs:(2 * vh) ~inputs:cfg.dim (entry "ssm_beta_alpha");
+          conv = conv ~channels ~taps:cfg.conv (entry "ssm_conv1d.weight");
+          decay = fixed ~shape:[| vh |] (entry "ssm_a");
+          dt_bias = fixed ~shape:[| vh |] (entry "ssm_dt.bias");
+          norm =
+            place (read dt ~shape:[| cfg.v_dim |] (entry "ssm_norm.weight"));
+          out = linear ~outputs:cfg.dim ~inputs:values (entry "ssm_out");
+        }
+      in
+      let sparse at =
+        let entry name = at ^ "." ^ name in
+        let hd = cfg.head_dim and d = cfg.ix_dim in
+        let head_norm n name = fixed ~shape:[| n |] (entry name ^ ".weight") in
+        let ix name ~outputs =
+          read dt ~shape:[| outputs; cfg.dim |] (entry name ^ ".weight")
+        in
+        {
+          Sparse_attention.attention =
+            {
+              Attention.q =
+                linear
+                  ~outputs:(cfg.heads * 2 * hd)
+                  ~inputs:cfg.dim (entry "attn_q");
+              k =
+                linear ~outputs:(cfg.kv_heads * hd) ~inputs:cfg.dim
+                  (entry "attn_k");
+              v =
+                linear ~outputs:(cfg.kv_heads * hd) ~inputs:cfg.dim
+                  (entry "attn_v");
+              out =
+                linear ~outputs:cfg.dim ~inputs:(cfg.heads * hd)
+                  (entry "attn_output");
+            };
+          q_norm = head_norm hd "attn_q_norm";
+          k_norm = head_norm hd "attn_k_norm";
+          ix =
+            {
+              Linear.w =
+                place
+                  (Nx.concatenate ~axis:0
+                     [
+                       ix "indexer.q_proj" ~outputs:(cfg.ix_heads * d);
+                       ix "indexer.k_proj" ~outputs:d;
+                     ]);
+              b = None;
+            };
+          ix_q_norm = head_norm d "indexer.q_norm";
+          ix_k_norm = head_norm d "indexer.k_norm";
+        }
+      in
+      let experts at =
+        let entry name = at ^ "." ^ name in
+        let e = cfg.experts and h = cfg.hidden and sh = cfg.shared_hidden in
+        let stack ~shape name =
+          place (read dt ~shape (entry name ^ ".weight"))
+        in
+        (* The shared expert's gate, stored as [[| dim |]] or [[| 1; dim |]]. *)
+        let shared_gate =
+          let name = entry "ffn_gate_inp_shexp.weight" in
+          match (Nx_io.Gguf.info name g).shape with
+          | [| d |] when d = cfg.dim ->
+              Nx.reshape [| 1; d |] (read dt ~shape:[| d |] name)
+          | _ -> read dt ~shape:[| 1; cfg.dim |] name
+        in
+        {
+          Experts.router =
+            {
+              Linear.w =
+                place
+                  (Nx.concatenate ~axis:0
+                     [
+                       read dt ~shape:[| e; cfg.dim |]
+                         (entry "ffn_gate_inp.weight");
+                       shared_gate;
+                     ]);
+              b = None;
+            };
+          gate = stack ~shape:[| e; h; cfg.dim |] "ffn_gate_exps";
+          up = stack ~shape:[| e; h; cfg.dim |] "ffn_up_exps";
+          down = stack ~shape:[| e; cfg.dim; h |] "ffn_down_exps";
+          shared_gate =
+            linear ~outputs:sh ~inputs:cfg.dim (entry "ffn_gate_shexp");
+          shared_up = linear ~outputs:sh ~inputs:cfg.dim (entry "ffn_up_shexp");
+          shared_down =
+            linear ~outputs:cfg.dim ~inputs:sh (entry "ffn_down_shexp");
+        }
+      in
+      let ple at =
+        let entry name = at ^ "." ^ name in
+        {
+          Ple.key = linear ~outputs:wide ~inputs:cfg.ple_dim (entry "ple_key");
+          value =
+            linear ~outputs:cfg.dim ~inputs:cfg.ple_dim (entry "ple_value");
+          norm_key = norm (entry "ple_norm_key");
+          norm_query = norm (entry "ple_norm_query");
+          norm_conv = norm (entry "ple_norm_conv");
+          conv =
+            conv ~channels:wide ~taps:cfg.ple_conv (entry "ple_conv1d.weight");
+        }
+      in
+      (* The n-gram table, one array at the dtype the file stores a float array
+         at, float32 for a packed one, on the host; its constants are
+         metadata. *)
+      let ngram =
+        let name = "per_layer_token_embd.weight" in
+        let ints k =
+          let k = "qwen4exp.ple." ^ k in
+          match List.assoc_opt k (Nx_io.Gguf.metadata g) with
+          | Some (Array a) ->
+              Array.map
+                (function
+                  | Nx_io.Gguf.Uint64 n | Int64 n -> n
+                  | Uint8 n | Int8 n | Uint16 n | Int16 n | Uint32 n | Int32 n
+                    ->
+                      Int64.of_int n
+                  | _ -> failwith ("GGUF: " ^ k ^ ": not an integer array"))
+                a
+          | _ -> failwith ("GGUF: " ^ k ^ ": missing or not an array")
+        in
+        let make (type b) (dt : (float, b) Nx.dtype) =
+          Ngram.make cfg ~multipliers:(ints "layer_multipliers")
+            ~sizes:(ints "head_vocab_sizes") ~offsets:(ints "head_offsets")
+            [ Kaun_hf.gguf_weight dt name g ]
+        in
+        match (Nx_io.Gguf.info name g).dtype with
+        | F16 -> make Nx.float16
+        | BF16 -> make Nx.bfloat16
+        | F64 -> make Nx.float64
+        | _ -> make Nx.float32
+      in
+      let blk i = Printf.sprintf "blk.%d" i in
+      let layer i kind =
+        let mixer : _ Qwen4.mixer =
+          match kind with
+          | Config.Delta -> Delta (delta (blk i))
+          | Sparse -> Sparse (sparse (blk i))
+        in
+        {
+          Qwen4.mix_in = residual ~inject:true (blk i ^ ".hc_attn");
+          mixer;
+          mix_ffn = residual ~inject:true (blk i ^ ".hc_ffn");
+          experts = experts (blk i);
+        }
+      in
+      {
+        Qwen4.embed =
+          {
+            Embedding.table =
+              place
+                (read dt ~shape:[| cfg.vocab; cfg.dim |] "token_embd.weight");
+          };
+        ple = ple (blk cfg.ple_layer);
+        layers = List.mapi layer (Array.to_list cfg.kinds);
+        mix_out = residual ~inject:false "output_hc";
+        head = linear ~outputs:cfg.vocab ~inputs:cfg.dim "output";
+        ngram;
+      })
+    g

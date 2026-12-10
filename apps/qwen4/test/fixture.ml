@@ -122,6 +122,33 @@ let within ~tol msg want got =
 (* Bit for bit. *)
 let same msg want got = equal ~msg (array float_exact) (flat want) (flat got)
 
+(* [next_logits ~tol ~want ~argmax positions got]: [got]'s rows at [positions],
+   [[| 1; seq; vocab |]], within [tol] of [want]'s, and at each token whose two
+   best logits are further apart than twice [tol], [argmax]'s next token. *)
+let next_logits ~tol ~want ~argmax positions got =
+  within ~tol "logits" want (rows positions got);
+  let vocab = Nx.dim 2 got and values = flat got in
+  let best t =
+    let row = Array.sub values (t * vocab) vocab in
+    let order = Array.init vocab Fun.id in
+    Array.stable_sort (fun a b -> Float.compare row.(b) row.(a)) order;
+    (order.(0), row.(order.(0)) -. row.(order.(1)))
+  in
+  let clear =
+    List.filter
+      (fun t -> snd (best t) > 2. *. tol)
+      (List.init (Nx.dim 1 got) Fun.id)
+  in
+  greater ~msg:"tokens whose next token is compared" int ~than:0
+    (List.length clear);
+  List.iter
+    (fun t ->
+      equal
+        ~msg:(Printf.sprintf "next token after token %d" t)
+        int argmax.(t)
+        (fst (best t)))
+    clear
+
 (* Gated DeltaNet's value heads, axis [axis] of [t], from the order transformers
    records them in to the model's. transformers' value head [i] reads key head
    [i / per], [per = v_heads / k_heads]; the model's value head [j] reads key

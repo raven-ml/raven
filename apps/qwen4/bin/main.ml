@@ -20,7 +20,7 @@ let json_of_file path =
   | Error e -> failwith (path ^ ": " ^ e)
 
 (* The configuration and weights of a checkpoint's directory, or of a Hub
-   repository. *)
+   repository's safetensors files. *)
 let checkpoint model =
   if Sys.file_exists model && Sys.is_directory model then
     let load file =
@@ -30,6 +30,20 @@ let checkpoint model =
       Nx_io.Archive.union
         (List.map load (Kaun_hf.local_safetensors_files model)) )
   else (Kaun_hf.load_config model, Kaun_hf.load_safetensors model)
+
+(* The GGUF file [file], local or of the Hub repository [repo], with its other
+   parts when it is one of several. *)
+let gguf ~repo file =
+  if repo <> "" then Kaun_hf.load_gguf ~file repo
+  else
+    let load path =
+      Result.error_to_failure (Nx_io_unix.load path Nx_io.Gguf.decode)
+    in
+    let g = load file in
+    let names = Result.error_to_failure (Nx_io.Gguf.part_names file g) in
+    Result.error_to_failure
+      (Nx_io.Gguf.join
+         (List.map (fun n -> if n = file then g else load n) names))
 
 type dtype = Dtype : (float, 'b) Nx.dtype -> dtype
 
@@ -80,15 +94,42 @@ let decode r shapes ~count ~on_token prompt =
   Printf.eprintf "prompt of %d tokens: %.2f s; %d tokens, %.1f a second\n"
     (Array.length prompt) (!first -. t0) n rate
 
+(* The bytes of [p]'s arrays, a packed matrix's parts counted. *)
+let size p =
+  Nx.Ptree.fold
+    (Nx.Ptree.instantiate (module Qwen4))
+    (fun _ t n -> n + Nx.nbytes t)
+    p 0
+
+(* Greedy decoding of [count] tokens after [prompt] with the model [p] at [at],
+   in calls of up to [piece] tokens. *)
+let generate ~at ~count ~piece cfg dt p prompt =
+  Printf.eprintf "weights on the devices: %.2f GB\n%!"
+    (float_of_int (size p) /. 1e9);
+  let n = Array.length prompt in
+  let shapes =
+    [
+      { Kaun_engine.batch = 1; seq = min n piece; cells = 1 };
+      { batch = 1; seq = 1; cells = 1 };
+    ]
+  in
+  let r = Layer_loop.make ~at ~rows:1 ~width:(n + count) ~batch:1 cfg p dt in
+  decode r shapes ~count prompt ~on_token:(fun t ->
+      print_endline (string_of_int t))
+
 let () =
-  let model = ref "" and devices = ref "cpu" in
+  let model = ref "" and file = ref "" and devices = ref "cpu" in
   let ids = ref "" and count = ref 32 and piece = ref default_piece in
   Arg.parse
     [
       ( "--model",
         Arg.Set_string model,
         "A checkpoint's directory or a Hub repository of Qwen4's safetensors \
-         weights" );
+         weights, or with --gguf the Hub repository of the GGUF file" );
+      ( "--gguf",
+        Arg.Set_string file,
+        "A GGUF file of Qwen4, or one of its parts, local or of the repository \
+         --model names; the model computes at float32" );
       ( "--devices",
         Arg.Set_string devices,
         "Compile over these devices, as Rig_gpus.open_all names them (default \
@@ -103,9 +144,10 @@ let () =
          takes without waiting)" );
     ]
     (fun a -> raise (Arg.Bad ("unexpected argument " ^ a)))
-    "main.exe --model MODEL --ids IDS [--devices LIST] [--count N] [--piece N]";
-  if !model = "" || !ids = "" then begin
-    prerr_endline "main.exe: --model and --ids are required";
+    "main.exe (--model MODEL | --gguf FILE [--model REPO]) --ids IDS \
+     [--devices LIST] [--count N] [--piece N]";
+  if (!model = "" && !file = "") || !ids = "" then begin
+    prerr_endline "main.exe: --model or --gguf, and --ids, are required";
     exit 2
   end;
   if !count < 1 || !piece < 1 then begin
@@ -113,22 +155,20 @@ let () =
     exit 2
   end;
   let prompt = ids_of_string !ids in
-  let config, weights = checkpoint !model in
-  let cfg = Config.of_json config in
-  let (Dtype dt) = stored_dtype weights in
   let (module D) =
     Nx.devices (Result.error_to_failure (Rig_gpus.open_all !devices))
   in
-  let p = Load.of_safetensors ~placement:D.on cfg dt weights in
-  let n = Array.length prompt in
-  let shapes =
-    [
-      { Kaun_engine.batch = 1; seq = min n !piece; cells = 1 };
-      { batch = 1; seq = 1; cells = 1 };
-    ]
+  let generate cfg dt p =
+    generate ~at:D.on ~count:!count ~piece:!piece cfg dt p prompt
   in
-  let r =
-    Layer_loop.make ~at:D.on ~rows:1 ~width:(n + !count) ~batch:1 cfg p dt
-  in
-  decode r shapes ~count:!count prompt ~on_token:(fun t ->
-      print_endline (string_of_int t))
+  if !file <> "" then begin
+    let g = gguf ~repo:!model !file in
+    let cfg = Config.of_gguf g in
+    let p = Load.of_gguf ~placement:D.on cfg Nx.float32 g in
+    generate cfg Nx.float32 p
+  end
+  else
+    let config, weights = checkpoint !model in
+    let cfg = Config.of_json config in
+    let (Dtype dt) = stored_dtype weights in
+    generate cfg dt (Load.of_safetensors ~placement:D.on cfg dt weights)

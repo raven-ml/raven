@@ -148,3 +148,140 @@ let of_json j =
     ngram_heads;
     eos;
   }
+
+let arch = "qwen4exp"
+
+let of_gguf g =
+  let fail fmt = Printf.ksprintf (fun s -> failwith ("GGUF: " ^ s)) fmt in
+  let metadata = Nx_io.Gguf.metadata g in
+  (match List.assoc_opt "general.architecture" metadata with
+  | Some (String a) when a = arch -> ()
+  | _ -> fail "general.architecture: %s expected" arch);
+  let key k = arch ^ "." ^ k in
+  let find k = List.assoc_opt (key k) metadata in
+  let get k =
+    match find k with Some v -> v | None -> fail "%s: missing" (key k)
+  in
+  (* A count or a size: an integer of any type in [[0, max_int]]. *)
+  let integer k : Nx_io.Gguf.value -> int = function
+    | (Uint8 n | Int8 n | Uint16 n | Int16 n | Uint32 n | Int32 n) when n >= 0
+      ->
+        n
+    | (Uint64 n | Int64 n)
+      when Int64.compare n 0L >= 0
+           && Int64.compare n (Int64.of_int max_int) <= 0 ->
+        Int64.to_int n
+    | _ -> fail "%s: not an integer in [0, max_int]" (key k)
+  in
+  let int k = integer k (get k) in
+  let array k =
+    match get k with Array a -> a | _ -> fail "%s: not an array" (key k)
+  in
+  let number k =
+    match get k with
+    | Float32 x | Float64 x -> x
+    | _ -> fail "%s: not a float" (key k)
+  in
+  let refuse k = fail "%s: unsupported value" (key k) in
+  (match find "nextn_predict_layers" with
+  | None -> ()
+  | Some n ->
+      if integer "nextn_predict_layers" n <> 0 then
+        refuse "nextn_predict_layers");
+  (match find "rope.scaling.type" with
+  | None | Some (String "none") -> ()
+  | Some _ -> refuse "rope.scaling.type");
+  let kinds =
+    Array.map
+      (function
+        | Nx_io.Gguf.Bool true -> Delta
+        | Bool false -> Sparse
+        | _ -> fail "%s: not a boolean" (key "attention.recurrent_layers"))
+      (array "attention.recurrent_layers")
+  in
+  if Array.length kinds <> int "block_count" then
+    fail "%s: %d layers for block_count %d"
+      (key "attention.recurrent_layers")
+      (Array.length kinds) (int "block_count");
+  (* Gated DeltaNet layers compress nothing; every attention layer by one
+     ratio. *)
+  let ratios =
+    Array.map
+      (integer "attention.compress_ratios")
+      (array "attention.compress_ratios")
+  in
+  if Array.length ratios <> Array.length kinds then
+    refuse "attention.compress_ratios";
+  let group =
+    Array.fold_left
+      (fun group (kind, r) ->
+        match (kind, group) with
+        | Delta, _ when r = 0 -> group
+        | Sparse, None when r > 0 -> Some r
+        | Sparse, Some g when r = g -> group
+        | _ -> refuse "attention.compress_ratios")
+      None
+      (Array.combine kinds ratios)
+  in
+  let group =
+    match group with Some g -> g | None -> refuse "attention.compress_ratios"
+  in
+  let ple_layer =
+    match array "ple.layers" with
+    | [| l |] -> integer "ple.layers" l
+    | _ -> refuse "ple.layers"
+  in
+  let head_dim = int "attention.key_length" in
+  if int "attention.value_length" <> head_dim then
+    refuse "attention.value_length";
+  let budget = int "attention.indexer.top_k" in
+  if budget mod group <> 0 then refuse "attention.indexer.top_k";
+  let ix_dim = int "attention.indexer.key_length" in
+  let rotary = int "rope.dimension_count" in
+  if rotary <= 0 || rotary mod 2 <> 0 || rotary > ix_dim then
+    refuse "rope.dimension_count";
+  let k_heads = int "ssm.group_count" and v_heads = int "ssm.time_step_rank" in
+  if k_heads = 0 then refuse "ssm.group_count";
+  if v_heads = 0 || v_heads mod k_heads <> 0 then refuse "ssm.time_step_rank";
+  if int "ssm.inner_size" mod v_heads <> 0 then refuse "ssm.inner_size";
+  let ngram = int "ple.ngram_size"
+  and ngram_heads = int "ple.heads_per_ngram" in
+  if ngram < 2 then refuse "ple.ngram_size";
+  if ngram_heads < 1 then refuse "ple.heads_per_ngram";
+  let vocab =
+    match find "vocab_size" with
+    | Some n -> integer "vocab_size" n
+    | None -> (Nx_io.Gguf.info "token_embd.weight" g).shape.(0)
+  in
+  {
+    vocab;
+    dim = int "embedding_length";
+    streams = int "hyper_connection.count";
+    rank = int "hyper_connection.low_rank";
+    kinds;
+    eps = number "attention.layer_norm_rms_epsilon";
+    k_heads;
+    v_heads;
+    k_dim = int "ssm.state_size";
+    v_dim = int "ssm.inner_size" / v_heads;
+    conv = int "ssm.conv_kernel";
+    heads = int "attention.head_count";
+    kv_heads = int "attention.head_count_kv";
+    head_dim;
+    theta = number "rope.freq_base";
+    rotary;
+    ix_heads = int "attention.indexer.head_count";
+    ix_dim;
+    group;
+    budget;
+    experts = int "expert_count";
+    routed = int "expert_used_count";
+    hidden = int "expert_feed_forward_length";
+    shared_hidden = int "expert_shared_feed_forward_length";
+    ple_layer;
+    ple_conv = int "ple.conv_kernel";
+    ple_dim = int "embedding_length_per_layer_input" * (ngram - 1) * ngram_heads;
+    ngram;
+    ngram_heads;
+    eos = int "ple.eos_token_id";
+  }
