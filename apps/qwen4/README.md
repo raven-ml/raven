@@ -7,20 +7,20 @@ layers of four and attention over indexer-selected tokens in the fourth,
 with a mixture of 256 experts, 8 a token, and a shared expert. The weights
 load from the HuggingFace checkpoint as stored.
 
-Status: the text model is in progress. This version computes Gated DeltaNet
-layers and the n-gram layer, eagerly or compiled, from a prompt in one call
-or in several, over lanes of different lengths. Attention layers, the logits
-and a command are to come.
+Status: the text model is in progress. This version computes every layer and
+the logits, eagerly or compiled, from a prompt in one call or in several,
+over lanes of different lengths. A command is to come.
 
 | File | |
 |---|---|
 | `lib/config.mli` | the hyperparameters, read from `config.json` |
 | `lib/residual.mli` | the gated residual around each block |
 | `lib/delta_net.mli` | Gated DeltaNet and its state |
+| `lib/sparse_attention.mli` | attention over the tokens an indexer selects, and its state |
 | `lib/experts.mli` | the routed and shared experts |
 | `lib/ngram.mli` | the rows of the n-gram table each token reads |
 | `lib/ple.mli` | the n-gram layer |
-| `lib/qwen4.mli` | the model's parameters and its layers |
+| `lib/qwen4.mli` | the model's parameters, its layers and its logits |
 | `lib/load.mli` | loading a checkpoint's safetensors |
 
 The tests compare the layers with values `test/gen/reference.py` recorded

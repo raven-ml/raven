@@ -13,7 +13,8 @@ val of_safetensors :
   ((float, 'b, 'd) Nx.t, 'd) Qwen4.t
 (** [of_safetensors ~placement cfg dt weights] is the model [weights] holds
     under [model.language_model.], laid out as [cfg] says, its leaves at [dt]
-    and placed at [placement].
+    and placed at [placement]. The output projection is [lm_head.weight], at the
+    file's top level.
 
     The file stores a model of the same function in other layouts, which this
     rearranges on [weights]'s set before placing:
@@ -26,10 +27,10 @@ val of_safetensors :
     - Its [in_proj_qkv] and [in_proj_z], and its [in_proj_b] and [in_proj_a],
       are joined; so are a gated residual's [input_mix_weight_down] and
       [block_inject_weight], and the router's [gate] and [shared_expert_gate].
-    - A norm of a gated residual or of the n-gram layer holds [w], which scales
-      by [1 + w]: the model holds [1 + w], computed and kept in float32. Gated
-      DeltaNet's decay is [-exp A_log], computed and kept in float32, with
-      [dt_bias].
+    - A norm of a gated residual, of the n-gram layer or of an attention or
+      indexer head holds [w], which scales by [1 + w]: the model holds [1 + w],
+      computed and kept in float32. Gated DeltaNet's decay is [-exp A_log],
+      computed and kept in float32, with [dt_bias].
     - An expert stack's [gate_up_proj] holds the gate, then up.
     - The n-gram table is stored in shards, [shard_0], [shard_1] and on. The
       model holds them as {!Ngram.make}'s shards, on the host at [shard_0]'s
@@ -40,7 +41,5 @@ val of_safetensors :
       another dtype than [shard_0]'s is cast, a copy.
 
     Raises [Failure] naming the entry if one is missing, has another shape than
-    [cfg] says, or has a dtype other than a float's; and for a layer of kind
-    {!Config.Sparse}, whose attention this version does not load. Raises
-    [Invalid_argument] as {!Ngram.make} does on the n-gram table and its
-    constants. *)
+    [cfg] says, or has a dtype other than a float's. Raises [Invalid_argument]
+    as {!Ngram.make} does on the n-gram table and its constants. *)

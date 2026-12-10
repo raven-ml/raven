@@ -4,10 +4,11 @@
   ---------------------------------------------------------------------------*)
 
 (* The laws of the parts of the model that keep a state, on the small
-   checkpoints: a Gated DeltaNet layer (layer 0), and the n-gram layer over the
-   rows of the n-gram ids, on the embedding's streams. Each is held against its
-   own computation of a prompt in one call from an empty state, within the
-   tolerance each fixture states (Fixture.tau).
+   checkpoints: a Gated DeltaNet layer (layer 0), the first attention layer,
+   whose indexer writes its group keys, and the n-gram layer over the rows of
+   the n-gram ids, on the embedding's streams. Each is held against its own
+   computation of a prompt in one call from an empty state, within the tolerance
+   each fixture states (Fixture.tau).
 
    The prompt in several calls gives the same outputs and state: in the calls
    the fixture's decode splits record (a prefix then steps, one token a call,
@@ -23,6 +24,28 @@ open Windtrap
 open Fixture
 
 type model = { cfg : Config.t; model : (Nx.host Nx.float32_t, Nx.host) Qwen4.t }
+
+(* More positions than any prompt holds. *)
+let positions = 256
+
+(* A state's array: a pool of an entry per lane, [[| lanes; … |]], or one in
+   blocks of [every] positions, [[| lanes * width; … |]]. *)
+type 'a held = Per_lane of 'a | Blocks of { every : int; entries : 'a }
+
+let per_lane (p : (_, [ `Sequence ]) Kaun.Cache_index.pool) = Per_lane p.entries
+
+let blocks store entries =
+  match (store : [ `Positions ] Kaun.Cache_index.store) with
+  | Positions { every; _ } -> Blocks { every; entries }
+
+(* Lane [b]'s part of [h], in a state of [lanes] lanes, [b] holding [len] tokens
+   from position 0: in blocks, those it closed. *)
+let live ~lanes ~len h b =
+  match h with
+  | Per_lane x -> Nx.slice [ R (b, b + 1) ] x
+  | Blocks { every; entries } ->
+      let width = Nx.dim 0 entries / lanes in
+      Nx.slice [ R (b * width, (b * width) + (len / every)) ] entries
 
 (* A part of the model and its state ['s]: a state of zeros made through a room,
    a call on tokens, the same call compiled, and the state's arrays by name: its
@@ -40,35 +63,57 @@ type 's part = {
     Nx.host Kaun.Cache_index.t ->
     Nx.host Nx.int64_t ->
     Nx.host Nx.float32_t * 's;
-  values : 's -> (string * Nx.host Nx.float32_t) list;
-  ids : 's -> (string * Nx.host Nx.int64_t) list;
+  values : 's -> (string * Nx.host Nx.float32_t held) list;
+  ids : 's -> (string * Nx.host Nx.int64_t held) list;
 }
 
 let streams t tokens = Qwen4.streams t.cfg t.model tokens
 
-let layer t =
-  let l = List.hd t.model.layers in
+(* Layer [i] on the embedding's streams. An attention layer chooses in a call
+   where a token sees more closed groups than its indexer keeps, and its stores
+   hold [context] positions. *)
+let layer ~context i t =
+  let l = List.nth t.model.layers i and rope = rope t.cfg in
+  let select index = Sparse_attention.selects t.cfg index in
   let compiled () =
-    let f =
+    let program select =
       Rune.jit
         Nx.Ptree.(
           let state = instantiate (module Qwen4.State.Layer) in
           instantiate (module Qwen4.Layer)
           @-> state @-> v Kaun.Cache_index.walk @-> tensor
           @-> returns (pair tensor state))
-        (Qwen4.layer t.cfg)
+        (Qwen4.layer t.cfg ~rope ~select)
     in
-    fun st index tokens -> f l st index (streams t tokens)
+    let chooses = program true and reads = program false in
+    fun st index tokens ->
+      let f = if select index then chooses else reads in
+      f l st index (streams t tokens)
+  in
+  let empty room : _ Qwen4.State.layer =
+    match l.mixer with
+    | Delta _ -> Delta (Delta_net.state t.cfg Nx.float32 room)
+    | Sparse _ -> Sparse (Sparse_attention.state t.cfg ~context Nx.float32 room)
+  in
+  let values : _ Qwen4.State.layer -> _ = function
+    | Delta st ->
+        [ ("state", per_lane st.s); ("convolution's inputs", per_lane st.tail) ]
+    | Sparse st ->
+        [
+          ("keys", blocks st.kv.store st.kv.keys);
+          ("values", blocks st.kv.store st.kv.values);
+          ("group keys", blocks st.groups.store st.groups.entries);
+          ("unfinished group's keys", per_lane st.tail);
+        ]
   in
   {
-    empty =
-      (fun room -> Qwen4.State.Delta (Delta_net.state t.cfg Nx.float32 room));
+    empty;
     call =
-      (fun st index tokens -> Qwen4.layer t.cfg l st index (streams t tokens));
+      (fun st index tokens ->
+        Qwen4.layer t.cfg ~rope ~select:(select index) l st index
+          (streams t tokens));
     compiled;
-    values =
-      (fun (Qwen4.State.Delta st) ->
-        [ ("state", st.s.entries); ("convolution's inputs", st.tail.entries) ]);
+    values;
     ids = (fun _ -> []);
   }
 
@@ -101,8 +146,8 @@ let ngram t =
       (fun room -> (Ngram.state t.cfg room, Ple.state t.cfg Nx.float32 room));
     call = with_rows (Ple.apply t.cfg t.model.ple);
     compiled;
-    values = (fun (_, st) -> [ ("convolution's inputs", st.entries) ]);
-    ids = (fun (last, _) -> [ ("last tokens", last.entries) ]);
+    values = (fun (_, st) -> [ ("convolution's inputs", per_lane st) ]);
+    ids = (fun (last, _) -> [ ("last tokens", per_lane last) ]);
   }
 
 (* The prompt [ids] in one call from an empty state. *)
@@ -112,28 +157,32 @@ let one_call part ids =
   part.call (part.empty room) (piece room 0 n) (ids_tensor [| ids |])
 
 (* [check name want got] over each of the states' values, and the ids compared
-   exactly; with [lane], [st']'s lane [lane] of each. *)
-let arrays ?lane part check st st' =
-  let cut x =
-    match lane with None -> x | Some i -> Nx.slice [ R (i, i + 1) ] x
-  in
+   exactly: [want]'s lane, of [lens.(lane)] tokens, against [got]'s lane [lane],
+   [got]'s lanes holding [lens] tokens. A pool in blocks is compared over the
+   blocks its lane closed: the rest is unread, and a restart leaves the earlier
+   sequence's blocks there. *)
+let arrays ?(lane = 0) ~lens part check want got =
   let int64s t = Nx.to_array (Nx.reshape [| -1 |] t) in
-  List.iter2
-    (fun (name, want) (_, got) -> check name want (cut got))
-    (part.values st) (part.values st');
+  let lanes = Array.length lens in
   let named name =
-    match lane with
-    | None -> name
-    | Some i -> Printf.sprintf "lane %d's %s" i name
+    if lanes = 1 then name else Printf.sprintf "lane %d's %s" lane name
   in
-  List.iter2
-    (fun (name, want) (_, got) ->
-      equal ~msg:(named name) (array int64) (int64s want) (int64s (cut got)))
-    (part.ids st) (part.ids st')
+  let pair f wants gots =
+    List.iter2
+      (fun (name, w) (_, g) ->
+        f (named name)
+          (live ~lanes:1 ~len:lens.(lane) w 0)
+          (live ~lanes ~len:lens.(lane) g lane))
+      wants gots
+  in
+  pair check (part.values want) (part.values got);
+  pair
+    (fun name w g -> equal ~msg:name (array int64) (int64s w) (int64s g))
+    (part.ids want) (part.ids got)
 
-let agree ~tol part (y, st) (y', st') =
+let agree ~tol ~lens part (y, st) (y', st') =
   within ~tol "outputs" y y';
-  arrays part (within ~tol) st st'
+  arrays ~lens part (within ~tol) st st'
 
 (* The fixture's prompts in the calls of its decode splits, then in drawn calls,
    one token often. *)
@@ -148,7 +197,9 @@ let splits ~tol part fx =
         (Array.exists (fun k -> k > 1) after_first);
       let part = Lazy.force part in
       let room = room ~lanes:1 (Array.length ids) in
-      agree ~tol part (one_call part ids)
+      agree ~tol
+        ~lens:[| Array.length ids |]
+        part (one_call part ids)
         (fed room part.call (part.empty room) ids calls))
 
 let batch ~tol part fx =
@@ -174,7 +225,7 @@ let batch ~tol part fx =
             (Printf.sprintf "lane %d's outputs" i)
             y'
             (Nx.slice [ R (i, i + 1); R (pad, width) ] y);
-          arrays ~lane:i part
+          arrays ~lane:i ~lens part
             (fun name want got ->
               within ~tol (Printf.sprintf "lane %d's %s" i name) want got)
             st' st)
@@ -197,7 +248,7 @@ let restart part fx =
       let y, st = part.call st (piece room 0 n) (ids_tensor [| second |]) in
       let y', st' = one_call part second in
       same "outputs" y' y;
-      arrays part same st' st)
+      arrays ~lens:[| n |] part same st' st)
 
 let compiled ~tol part fx =
   test "compiled is eager" (fun () ->
@@ -211,8 +262,8 @@ let compiled ~tol part fx =
       let index = piece room 0 (n - 1) and step = piece room (n - 1) 1 in
       let eager = part.call (part.empty room) index prompt in
       let jitted = f (part.empty room) index prompt in
-      agree ~tol part eager jitted;
-      agree ~tol part
+      agree ~tol ~lens:[| n - 1 |] part eager jitted;
+      agree ~tol ~lens:[| n |] part
         (part.call (snd eager) step last)
         (f (snd jitted) step last))
 
@@ -235,15 +286,36 @@ let checkpoint name =
        { cfg; model })
   in
   let part make = lazy (make (Lazy.force t)) in
+  (* The first attention layer, its stores holding more groups than its indexer
+     keeps and more positions than any prompt. *)
+  let attention t =
+    let kinds = Array.to_list t.cfg.Config.kinds in
+    let rec first i = function
+      | Config.Sparse :: _ -> i
+      | _ :: l -> first (i + 1) l
+      | [] -> invalid_arg "no attention layer"
+    in
+    let context = max (2 * t.cfg.budget) positions in
+    layer ~context (first 0 kinds) t
+  in
   group name
     [
       laws ~compile:(name = "qwen4-decay") "Gated DeltaNet layer" fx
-        (part layer);
+        (part (layer ~context:positions 0));
+      laws
+        ~compile:(name = "qwen4-sparse" || name = "qwen4-dense")
+        "attention layer" fx (part attention);
       laws ~compile:(name = "qwen4-dense") "n-gram layer" fx (part ngram);
     ]
 
 let () =
   run "Laws of the layers that keep a state"
     (List.map checkpoint
-       [ "qwen4-dense"; "qwen4-dense-bf16"; "qwen4-sparse"; "qwen4-decay" ])
+       [
+         "qwen4-dense";
+         "qwen4-dense-bf16";
+         "qwen4-sparse";
+         "qwen4-sparse-bf16";
+         "qwen4-decay";
+       ])
   |> exit

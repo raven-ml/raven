@@ -23,14 +23,20 @@ let normed (cfg : Config.t) p x =
   in
   (n, Linear.apply p.down (Nx.reshape [| b; s; cfg.streams * cfg.dim |] n))
 
+let share (cfg : Config.t) t = Nx.div_s t (float cfg.streams)
+
+(* The block's input from the normalised copies [n] and [down]'s outputs [d]. *)
+let gated (cfg : Config.t) p (n, d) =
+  let low = Nx.slice [ A; A; R (0, cfg.rank) ] d in
+  let gates = Nx.sigmoid (Linear.apply p.up (Fn.silu (share cfg low))) in
+  Nx.mean ~axes:[ 2 ] (Nx.mul (Nx.reshape (Nx.shape n) gates) n)
+
 let mix (cfg : Config.t) p x =
   let n, d = normed cfg p x in
-  let share t = Nx.div_s t (float cfg.streams) in
-  let low = Nx.slice [ A; A; R (0, cfg.rank) ] d
-  and logits = Nx.slice [ A; A; R (cfg.rank, cfg.rank + cfg.streams) ] d in
-  let gates = Nx.sigmoid (Linear.apply p.up (Fn.silu (share low))) in
-  let input = Nx.mean ~axes:[ 2 ] (Nx.mul (Nx.reshape (Nx.shape n) gates) n) in
-  (input, Nx.mul_s (Nx.sigmoid (share logits)) 2.)
+  let logits = Nx.slice [ A; A; R (cfg.rank, cfg.rank + cfg.streams) ] d in
+  (gated cfg p (n, d), Nx.mul_s (Nx.sigmoid (share cfg logits)) 2.)
+
+let input cfg p x = gated cfg p (normed cfg p x)
 
 let add x ~inject y =
   let injected =

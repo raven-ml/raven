@@ -38,6 +38,8 @@ let fields name ~layers ~budget ~routed ~hidden ~ple_dim () =
   eq "heads" 4 c.heads;
   eq "kv_heads" 2 c.kv_heads;
   eq "head_dim" 16 c.head_dim;
+  equal ~msg:"theta" float_exact 10000. c.theta;
+  eq "rotary" 4 c.rotary;
   eq "ix_heads" 4 c.ix_heads;
   eq "ix_dim" 8 c.ix_dim;
   eq "group" 4 c.group;
@@ -63,6 +65,11 @@ let edited edit =
   decode (Jsont.set_mem Jsont.json "text_config" text) j
 
 let set ?allow_absent name codec v = Jsont.set_mem ?allow_absent codec name v
+
+(* [rope_parameters] changed by [edit]. *)
+let rope edit =
+  Jsont.update_mem "rope_parameters"
+    (Jsont.map ~dec:(decode edit) ~enc:Fun.id Jsont.json)
 
 let refusals =
   [
@@ -94,6 +101,18 @@ let refusals =
     ( "rows the heads do not divide",
       "ple_embed_dim",
       set "ple_embed_dim" Jsont.int 33 );
+    ( "a budget of part of a group",
+      "indexer_budget",
+      set "indexer_budget" Jsont.int 2046 );
+    ( "another schedule",
+      "rope_parameters.rope_type",
+      rope (set "rope_type" Jsont.string "yarn") );
+    ( "an odd count of turned features",
+      "rope_parameters.partial_rotary_factor",
+      rope (set "partial_rotary_factor" Jsont.number 0.3125) );
+    ( "more turned features than an indexer head's",
+      "rope_parameters.partial_rotary_factor",
+      rope (set "partial_rotary_factor" Jsont.number 0.75) );
   ]
 
 let () =

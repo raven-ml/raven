@@ -60,17 +60,14 @@ let checkpoint name =
     Nx_io_unix.load (file "model.safetensors") Nx_io.Safetensors.decode
     |> Result.error_to_failure )
 
-(* The model of [name] at [dt] on the host, its layers before the first
-   attention layer, which this version does not load. *)
+(* The model of [name] at [dt] on the host. *)
 let model dt name =
   let cfg, weights = checkpoint name in
-  let kinds = cfg.Config.kinds in
-  let rec deltas i =
-    if i < Array.length kinds && kinds.(i) = Config.Delta then deltas (i + 1)
-    else i
-  in
-  let cfg = { cfg with kinds = Array.sub kinds 0 (deltas 0) } in
   (cfg, Load.of_safetensors ~placement:Nx.Host.on cfg dt weights)
+
+(* The rotary schedule of [cfg] over more positions than any test reads. *)
+let rope (cfg : Config.t) =
+  Kaun.Rope.make ~theta:cfg.theta ~head_dim:cfg.rotary ~context:4096 ()
 
 let prompts fx = members fx "prompts"
 
@@ -222,3 +219,66 @@ let fed room f st ids calls =
   in
   let _, ys, st = Array.fold_left step (0, [], st) calls in
   (Nx.concatenate ~axis:1 (List.rev ys), st)
+
+(* The model's state for a call: the n-gram ids', the n-gram layer's and each
+   layer's. *)
+type 'b state = {
+  ids : (Nx.host Nx.int64_t, [ `Sequence ]) Kaun.Cache_index.pool;
+  ple : ((float, 'b, Nx.host) Nx.t, [ `Sequence ]) Kaun.Cache_index.pool;
+  layers : ((float, 'b, Nx.host) Nx.t, Nx.host) Qwen4.State.layer list;
+}
+
+(* An empty state of [m] at [dt] made through [room], the attention layers'
+   stores holding positions below [context]. *)
+let empty (cfg : Config.t) dt room ~context (m : _ Qwen4.t) =
+  let layer (l : _ Qwen4.layer) : _ Qwen4.State.layer =
+    match l.mixer with
+    | Delta _ -> Delta (Delta_net.state cfg dt room)
+    | Sparse _ -> Sparse (Sparse_attention.state cfg ~context dt room)
+  in
+  {
+    ids = Ngram.state cfg room;
+    ple = Ple.state cfg dt room;
+    layers = List.map layer m.layers;
+  }
+
+type 'b pass = {
+  inputs : (float, 'b, Nx.host) Nx.t array;
+      (* The streams entering each layer, the n-gram layer's output added. *)
+  outputs : (float, 'b, Nx.host) Nx.t array;
+  ple : (float, 'b, Nx.host) Nx.t; (* The n-gram layer's output. *)
+  after : 'b state;
+}
+
+(* The model over the [tokens] [index] places, from [st]. An attention layer
+   chooses in a call where a token sees more closed groups than its indexer
+   keeps. *)
+let cached (cfg : Config.t) ~rope (m : _ Qwen4.t) st index tokens =
+  let dt = Nx.dtype m.embed.table in
+  let ids, after_ids = Ngram.ids m.ngram st.ids index tokens in
+  let rows = Ngram.rows m.ngram dt ids in
+  let select = Sparse_attention.selects cfg index in
+  let step (x, ins, outs, ple, sts) (i, l, s) =
+    let x, ple =
+      if i <> cfg.ple_layer then (x, ple)
+      else
+        let y, after = Ple.apply cfg m.ple st.ple index ~rows x in
+        (Nx.add x y, Some (y, after))
+    in
+    let y, s = Qwen4.layer cfg ~rope ~select l s index x in
+    (y, x :: ins, y :: outs, ple, s :: sts)
+  in
+  let layers = List.combine m.layers st.layers in
+  let _, ins, outs, ple, sts =
+    List.fold_left step
+      (Qwen4.streams cfg m tokens, [], [], None, [])
+      (List.mapi (fun i (l, s) -> (i, l, s)) layers)
+  in
+  let order l = Array.of_list (List.rev l) in
+  let y, ple_after = Option.get ple in
+  {
+    inputs = order ins;
+    outputs = order outs;
+    ple = y;
+    after = { ids = after_ids; ple = ple_after; layers = List.rev sts };
+  }

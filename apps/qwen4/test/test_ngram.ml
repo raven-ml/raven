@@ -639,7 +639,13 @@ let () =
   let base, _ = checkpoint "qwen4-dense" in
   run "N-gram ids"
     (List.map suite
-       [ "qwen4-dense"; "qwen4-dense-bf16"; "qwen4-sparse"; "qwen4-decay" ]
+       [
+         "qwen4-dense";
+         "qwen4-dense-bf16";
+         "qwen4-sparse";
+         "qwen4-sparse-bf16";
+         "qwen4-decay";
+       ]
     @ [
         rule base;
         rows base;

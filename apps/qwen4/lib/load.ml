@@ -36,17 +36,17 @@ let of_safetensors ~placement (cfg : Config.t) dt weights =
     let w = read Nx.float32 ~shape:[| wide |] name in
     place (Nx.reshape [| cfg.streams; cfg.dim |] (Nx.add_s w 1.))
   in
-  let residual at =
+  let residual ~inject at =
     let entry name ~shape = float ~shape (at ^ "." ^ name ^ ".weight") in
+    let low = entry "input_mix_weight_down" ~shape:[| cfg.rank; wide |] in
+    let injection () =
+      entry "block_inject_weight" ~shape:[| cfg.streams; wide |]
+    in
     {
       Residual.norm = norm (at ^ ".hc_norm.weight");
       down =
         linear
-          (Nx.concatenate ~axis:0
-             [
-               entry "input_mix_weight_down" ~shape:[| cfg.rank; wide |];
-               entry "block_inject_weight" ~shape:[| cfg.streams; wide |];
-             ]);
+          (if inject then Nx.concatenate ~axis:0 [ low; injection () ] else low);
       up = linear (entry "input_mix_weight_up" ~shape:[| wide; cfg.rank |]);
     }
   in
@@ -95,6 +95,35 @@ let of_safetensors ~placement (cfg : Config.t) dt weights =
         linear
           (tile cfg ~axis:1
              (float ~shape:[| cfg.dim; values |] (entry "out_proj.weight")));
+    }
+  in
+  let sparse at =
+    let entry name = at ^ ".self_attn." ^ name in
+    let hd = cfg.head_dim and d = cfg.ix_dim in
+    let proj ~outputs ~inputs name =
+      linear (float ~shape:[| outputs; inputs |] (entry name))
+    in
+    (* A norm of a head that holds [w], as the [1 + w] it scales by. *)
+    let head_norm n name =
+      place (Nx.add_s (read Nx.float32 ~shape:[| n |] (entry name)) 1.)
+    in
+    {
+      Sparse_attention.attention =
+        {
+          Attention.q =
+            proj ~outputs:(cfg.heads * 2 * hd) ~inputs:cfg.dim "q_proj.weight";
+          k = proj ~outputs:(cfg.kv_heads * hd) ~inputs:cfg.dim "k_proj.weight";
+          v = proj ~outputs:(cfg.kv_heads * hd) ~inputs:cfg.dim "v_proj.weight";
+          out = proj ~outputs:cfg.dim ~inputs:(cfg.heads * hd) "o_proj.weight";
+        };
+      q_norm = head_norm hd "q_norm.weight";
+      k_norm = head_norm hd "k_norm.weight";
+      ix =
+        proj
+          ~outputs:((cfg.ix_heads + 1) * d)
+          ~inputs:cfg.dim "indexer.index_qk_proj.weight";
+      ix_q_norm = head_norm d "indexer.q_layernorm.weight";
+      ix_k_norm = head_norm d "indexer.k_layernorm.weight";
     }
   in
   let experts at =
@@ -172,20 +201,17 @@ let of_safetensors ~placement (cfg : Config.t) dt weights =
   let ple_at = layer_at cfg.ple_layer in
   let layer i kind =
     let at = layer_at i in
-    match kind with
-    | Config.Sparse ->
-        failwith
-          (Printf.sprintf
-             "Load.of_safetensors: layer %d: attention layers are not loaded \
-              yet"
-             i)
-    | Delta ->
-        {
-          Qwen4.mix_in = residual (at ^ ".attn_hyper_connection");
-          mixer = Delta (delta at);
-          mix_ffn = residual (at ^ ".mlp_hyper_connection");
-          experts = experts at;
-        }
+    let mixer : _ Qwen4.mixer =
+      match kind with
+      | Config.Delta -> Delta (delta at)
+      | Sparse -> Sparse (sparse at)
+    in
+    {
+      Qwen4.mix_in = residual ~inject:true (at ^ ".attn_hyper_connection");
+      mixer;
+      mix_ffn = residual ~inject:true (at ^ ".mlp_hyper_connection");
+      experts = experts at;
+    }
   in
   {
     Qwen4.embed =
@@ -195,5 +221,10 @@ let of_safetensors ~placement (cfg : Config.t) dt weights =
       };
     ple = ple ple_at;
     layers = List.mapi layer (Array.to_list cfg.kinds);
+    mix_out = residual ~inject:false "hyper_connection_mixer";
+    head =
+      linear
+        (Nx_io.Archive.float ~shape:[| cfg.vocab; cfg.dim |] dt "lm_head.weight"
+           weights);
     ngram = ngram ple_at;
   }

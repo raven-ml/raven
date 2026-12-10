@@ -20,6 +20,8 @@ type t = {
   heads : int;
   kv_heads : int;
   head_dim : int;
+  theta : float;
+  rotary : int;
   ix_heads : int;
   ix_dim : int;
   group : int;
@@ -85,6 +87,27 @@ let of_json j =
     refuse "norm_topk_prob";
   if get "attention_bias" Jsont.bool then refuse "attention_bias";
   if int "indexer_kv_heads" <> 1 then refuse "indexer_kv_heads";
+  if int "indexer_budget" mod int "indexer_compress_ratio" <> 0 then
+    refuse "indexer_budget";
+  (* The schedule as transformers reads it, from rope_parameters. Text positions
+     are one on each of its three axes, so mrope_section, which deals its pairs
+     to the axes, does not move them. *)
+  let rope = Kaun_hf.rope_parameters text in
+  let schedule ?absent name codec =
+    match Jsont.Json.decode (Jsont.mem ?absent name codec) rope with
+    | Ok v -> v
+    | Error e -> fail "text_config.rope_parameters: %s" e
+  in
+  if schedule "rope_type" Jsont.string <> "default" then
+    refuse "rope_parameters.rope_type";
+  let theta = schedule "rope_theta" Jsont.number in
+  let rotary =
+    truncate
+      (float (int "head_dim")
+      *. schedule ~absent:1. "partial_rotary_factor" Jsont.number)
+  in
+  if rotary <= 0 || rotary mod 2 <> 0 || rotary > int "indexer_head_dim" then
+    refuse "rope_parameters.partial_rotary_factor";
   let k_heads = int "linear_num_key_heads" in
   let v_heads = int "linear_num_value_heads" in
   if v_heads mod k_heads <> 0 then refuse "linear_num_value_heads";
@@ -108,6 +131,8 @@ let of_json j =
     heads = int "num_attention_heads";
     kv_heads = int "num_key_value_heads";
     head_dim = int "head_dim";
+    theta;
+    rotary;
     ix_heads = int "indexer_n_heads";
     ix_dim = int "indexer_head_dim";
     group = int "indexer_compress_ratio";

@@ -34,6 +34,13 @@ type t = {
   heads : int;  (** Attention's query heads, [num_attention_heads]. *)
   kv_heads : int;  (** Its key and value heads, [num_key_value_heads]. *)
   head_dim : int;  (** Their width, [head_dim]. *)
+  theta : float;
+      (** The base of the rotary schedule's frequencies, [rope_theta] of
+          [rope_parameters]. *)
+  rotary : int;
+      (** The features at the start of a query or key head that the schedule
+          rotates, [head_dim] times [partial_rotary_factor] of
+          [rope_parameters], rounded down. An indexer head rotates as many. *)
   ix_heads : int;  (** The indexer's query heads, [indexer_n_heads]. *)
   ix_dim : int;  (** Their width and its key's, [indexer_head_dim]. *)
   group : int;
@@ -70,7 +77,10 @@ val of_json : Jsont.json -> t
     in length from [num_hidden_layers], [ple_layer_ids] holds other than one id,
     [hidden_act] is not [silu], [output_gate_type] is not [sigmoid],
     [norm_topk_prob] is [false], [attention_bias] is [true], [indexer_kv_heads]
-    is not [1], [linear_num_key_heads] does not divide [linear_num_value_heads],
+    is not [1], [indexer_compress_ratio] does not divide [indexer_budget], the
+    rotary schedule is of a [rope_type] other than [default] or rotates an odd
+    number of features, none, or more than an indexer head holds,
+    [linear_num_key_heads] does not divide [linear_num_value_heads],
     [ngram_size] is under [2], [heads_per_ngram] is under [1], or the table's
     heads, [(ngram_size - 1) * heads_per_ngram], do not divide [ple_embed_dim].
 *)

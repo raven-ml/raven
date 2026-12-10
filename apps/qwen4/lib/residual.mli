@@ -18,15 +18,17 @@
     gate times normalised copy. Logit [i], divided by [streams], gives copy [i]
     the {e injection weight} [2 sigmoid l]. {!add} adds the block's output,
     times its weight, to each copy. The copies are carried unnormalised from
-    block to block.
+    block to block. After the last block a gated residual without injection,
+    whose [down] gives the [rank] values alone, reads the copies into the
+    model's output ({!input}).
 
-    Both act on each token alone. *)
+    Each acts on each token alone. *)
 
 type ('a, 'd) t = {
   norm : 'd Nx.float32_t;  (** [[| streams; dim |]]: each copy's scale. *)
   down : ('a, 'd) Kaun.Linear.t;
       (** [streams * dim] to [rank + streams]: the gates' [rank] values, then
-          the injection logits. *)
+          the injection logits; or to [rank] alone without injection. *)
   up : ('a, 'd) Kaun.Linear.t;  (** [rank] to [streams * dim]. *)
 }
 [@@deriving ptree]
@@ -43,6 +45,14 @@ val mix :
     [[| batch; seq; dim |]], and each copy's injection weight,
     [[| batch; seq; streams |]]. The copies are normalised and scaled in
     float32, then rounded to [x]'s dtype. *)
+
+val input :
+  Config.t ->
+  ((float, 'b, 'd) Nx.t, 'd) t ->
+  (float, 'b, 'd) Nx.t ->
+  (float, 'b, 'd) Nx.t
+(** [input cfg p x] is {!mix}'s [input] alone, for [p] with or without
+    injection. *)
 
 val add :
   (float, 'b, 'd) Nx.t ->
