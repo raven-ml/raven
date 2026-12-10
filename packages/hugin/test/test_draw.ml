@@ -5183,6 +5183,245 @@ let rooms_group =
             (List.map corners !seen));
     ]
 
+(* Clip *)
+
+(* [inside box b] is [true] iff the box [b] lies in [box]. *)
+let inside box b =
+  Box2.minx b >= Box2.minx box
+  && Box2.miny b >= Box2.miny box
+  && Box2.maxx b <= Box2.maxx box
+  && Box2.maxy b <= Box2.maxy box
+
+(* [cut box p] is [p] painted only within [box]: [p] itself if its bounds lie in
+   [box]. *)
+let cut box p =
+  match Picture.bounds p with
+  | Some b when not (inside box b) -> Picture.clip (Path.rect box) p
+  | Some _ | None -> p
+
+(* [cut_marks ?size f ids] is the picture of [f] with the picture of each mark
+   of [ids] cut at the box of the panel it is drawn in, over its tag. *)
+let cut_marks ?(size = Size.panels 100. 100.) f ids =
+  let panels = Layout.panels (layout size (resolve f)) in
+  let box_of id =
+    List.find_map
+      (fun (p : Layout.panel) ->
+        if Nx.Ptree.Path.equal p.id id then Some p.box else None)
+      panels
+  in
+  let rec go box (p : Picture.t) =
+    match p with
+    | Tag { tag; picture } when Option.is_some (box_of tag.id) ->
+        Picture.tag tag (go (box_of tag.id) picture)
+    | Tag { tag; _ } when List.exists (Nx.Ptree.Path.equal tag.id) ids -> (
+        match box with Some b -> cut b p | None -> p)
+    | Tag { tag; picture } -> Picture.tag tag (go box picture)
+    | Group ps -> Picture.group (List.map (go box) ps)
+    | Clip { rule; path; picture } -> Picture.clip ~rule path (go box picture)
+    | Transform { m; picture } -> Picture.transform m (go box picture)
+    | Opacity { opacity; picture } -> Picture.opacity opacity (go box picture)
+    | Empty | Fill _ | Stroke _ | Glyphs _ | Image _ | Stamp _ -> p
+  in
+  go None (picture (drawn ~size f))
+
+let pic = Testable.make ~pp:Picture.pp ~equal:Picture.equal
+
+(* [same_picture ?size f g] states that [f] and [g] draw equal pictures. *)
+let same_picture ?size f g =
+  equal pic (picture (drawn ?size g)) (picture (drawn ?size f))
+
+type clip_kind = Dot | Line | Area | Bar | Rule | Abline | Label
+
+let clip_kinds = [ Dot; Line; Area; Bar; Rule; Abline; Label ]
+
+let clip_kind_name = function
+  | Dot -> "dot"
+  | Line -> "line"
+  | Area -> "area"
+  | Bar -> "rect"
+  | Rule -> "rule"
+  | Abline -> "abline"
+  | Label -> "text"
+
+(* A built-in mark of [kind] on scales of domain (0, 4), at [ps], some beyond
+   the domain, with a pen, a size or an offset of [k] points. *)
+let clip_mark (kind, ps, k) =
+  let us, vs = List.split (Array.to_list ps) in
+  let us = Array.of_list us and vs = Array.of_list vs in
+  let x = at4 "x" us and y = at4 "y" vs in
+  match kind with
+  | Dot -> dot ~x ~y ~size:(const (k *. k)) ()
+  | Line -> line ~x ~y ~width:(const (k /. 2.)) ()
+  | Area -> area ~x ~y ()
+  | Bar ->
+      rect ~x
+        ~x2:(at4 "x" (Array.map (fun u -> u +. 1.) us))
+        ~y ~stroke:(const Color.red) ()
+  | Rule -> rule ~x ~width:(const (k /. 2.)) ()
+  | Abline ->
+      abline
+        ~width:(const (k /. 2.))
+        ~slope:(const (vs.(0) -. 2.))
+        ~intercept:(const us.(0))
+        ()
+  | Label ->
+      Hugin.text ~x ~y
+        ~dx:(const (k -. 15.))
+        ~dy:(const (15. -. k))
+        ~text:(strings (Array.map (Printf.sprintf "%.3f") us))
+        ()
+
+let gen_clip =
+  let pp ppf ((kind, ps, k), (w, h)) =
+    Format.fprintf ppf "%s at %a, %g points, in %g x %g" (clip_kind_name kind)
+      Format.(
+        pp_print_list ~pp_sep:pp_print_space (fun ppf (u, v) ->
+            fprintf ppf "(%g, %g)" u v))
+      (Array.to_list ps) k w h
+  in
+  let at = Gen.float_range (-1.) 5. in
+  Gen.with_pp pp
+    (Gen.pair
+       (Gen.triple (Gen.of_list clip_kinds)
+          (Gen.array ~size:(Gen.int_range 1 5) (Gen.pair at at))
+          (Gen.float_range 0. 30.))
+       (Gen.pair (Gen.float_range 40. 200.) (Gen.float_range 40. 200.)))
+
+(* A mark that draws nothing, to fit both domains alike for every mark. *)
+let anchor = reaching 0. [| 0.; 4. |] [| 0.; 4. |]
+
+let cut_law (m, (w, h)) =
+  let size = Size.panels w h and mark = clip_mark m in
+  let whole = layer [ mark; anchor ] in
+  let expected = cut_marks ~size whole [ mark_id ] in
+  cover "a mark cut"
+    (not (Picture.equal expected (picture (drawn ~size whole))));
+  cover "a mark left whole"
+    (Picture.equal expected (picture (drawn ~size whole)));
+  equal pic expected (picture (drawn ~size (layer [ clip mark; anchor ])))
+
+let pp_layout l = Format.asprintf "%a" Layout.pp l
+
+let fit_law (m, (w, h)) =
+  let size = Size.panels w h and mark = clip_mark m in
+  let whole = layer [ mark; anchor ] and cut = layer [ clip mark; anchor ] in
+  let r = resolve whole and r' = resolve cut in
+  List.iter
+    (fun name ->
+      let s = Scale.linear ~name () in
+      equal ~msg:name fscale (Resolved.scale r s) (Resolved.scale r' s))
+    [ "x"; "y" ];
+  equal string (pp_layout (layout size r)) (pp_layout (layout size r'))
+
+(* Texts on the domain's corners, each half outside the box. *)
+let corner_labels ?fill ?fx () =
+  Hugin.text ?fill ?fx
+    ~x:(at4 "x" [| 0.; 4.; 0.; 4. |])
+    ~y:(at4 "y" [| 0.; 4.; 4.; 0. |])
+    ~text:(strings [| "south-west"; "north-east"; "north-west"; "south-east" |])
+    ()
+
+(* A mark of reach 0 that draws a disc of radius 5 points at each row's point,
+   reduced to an image past 20,000 rows. *)
+let discs n =
+  let disc = Path.circle (P2.v 0. 0.) 5. in
+  Mark.v ~name:"discs" ~reduce:Mark.raster
+    [
+      Mark.bind Role.x (at4 "x" (Array.make n 0.));
+      Mark.bind Role.y
+        (at4 "y"
+           (Array.init n (fun i -> 4. *. Float.of_int i /. Float.of_int n)));
+    ]
+    (fun r ->
+      let xs, ys = Mark.points r in
+      Picture.stamp xs ys (Picture.fill Color.red disc))
+
+let clips_group =
+  group "clip"
+    [
+      prop "a mark under clip paints what its picture cut at the box paints"
+        gen_clip cut_law;
+      prop "clip changes no scale and no layout" gen_clip fit_law;
+      test "a clip that cuts nothing leaves the picture as it was" (fun () ->
+          let dots =
+            dot ~size:(const 400.)
+              ~x:(at4 "x" [| 0.; 4.; 0.; 4.; 2. |])
+              ~y:(at4 "y" [| 0.; 4.; 4.; 0.; 2. |])
+              ()
+          in
+          same_picture (layer [ dots ]) (layer [ clip dots ]);
+          equal int 0 (clips (drawn (layer [ clip dots ]))));
+      test "clip distributes over a layer" (fun () ->
+          let a = corner_labels ()
+          and b = abline ~slope:(const 1.) ~intercept:(const 0.) () in
+          same_picture
+            (layer [ clip a; clip b; anchor ])
+            (clip (layer [ a; b; anchor ])));
+      test "a clip of a clip is the clip" (fun () ->
+          let f = layer [ corner_labels (); anchor ] in
+          same_picture (clip f) (clip (clip f)));
+      test "a layer does not lift a clip" (fun () ->
+          let a = corner_labels () and b = corner_labels () in
+          let f = layer [ a; b; anchor ] in
+          equal pic (cut_marks f [ mark_id ])
+            (picture (drawn (layer [ clip a; b; anchor ]))));
+      test "a clipped grid cuts each cell's marks at their own panel" (fun () ->
+          let cell () = layer [ corner_labels (); anchor ] in
+          let a = cell () and b = cell () in
+          let cells =
+            [ path [ Index 0; Index 0 ]; path [ Index 1; Index 0 ] ]
+          in
+          let size = Size.panels 80. 60. in
+          equal pic
+            (cut_marks ~size (grid [ [ a; b ] ]) cells)
+            (picture (drawn ~size (clip (grid [ [ a; b ] ]))));
+          same_picture ~size
+            (grid [ [ clip a; clip b ] ])
+            (clip (grid [ [ a; b ] ])));
+      test "facets cut each mark at each of its panels" (fun () ->
+          let f =
+            layer
+              [
+                corner_labels ~fx:(strings [| "p"; "p"; "q"; "q" |]) (); anchor;
+              ]
+          in
+          equal pic (cut_marks f [ mark_id ]) (picture (drawn (clip f))));
+      test "a clip reaches no guide" (fun () ->
+          let f =
+            layer
+              [
+                corner_labels ~fill:(strings [| "a"; "b"; "a"; "b" |]) ();
+                anchor;
+                axis ~grid:true "x";
+              ]
+            |> title "Corners"
+          in
+          equal pic (cut_marks f [ mark_id ]) (picture (drawn (clip f))));
+      test "a mark whose bounds pass the range of floats is clipped" (fun () ->
+          let far =
+            Mark.v ~name:"far"
+              [ Mark.bind Role.x (at4 "x" [| 0.; 4. |]) ]
+              (fun _ ->
+                Picture.transform (Affine.scale 2. 2.)
+                  (Picture.fill Color.red
+                     (Path.rect (Box2.v 0. 0. 1e308 1e308))))
+          in
+          equal int 1 (clips (drawn (layer [ clip far ]))));
+      test "a clip lies inside a raster, which covers at most the box"
+        (fun () ->
+          let f = layer [ discs 20_001 ]
+          and g = layer [ clip (discs 20_001) ] in
+          (* At density 1 an image covers whole device pixels, so it may pass
+             the box by less than a point. *)
+          let pixels = Box2.grow 1. (panel f).box in
+          let boxes d = List.map fst (images d) in
+          match (boxes (drawn f), boxes (drawn g), tags mark_id (drawn g)) with
+          | [ whole ], [ cut ], [ (_, Picture.Image _) ] ->
+              equal ~msg:"without clip" bool false (inside pixels whole);
+              equal ~msg:"under clip" bool true (inside pixels cut)
+          | _ -> failf "one image, tagged");
+    ]
+
 let marks_v =
   group "Mark.v"
     [
@@ -5712,6 +5951,7 @@ let () =
                  broadcast_law;
              ];
            rooms_group;
+           clips_group;
            marks_v;
            drawings;
            draws;

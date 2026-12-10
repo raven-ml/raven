@@ -609,8 +609,28 @@ let selection m mask =
               ids;
             Some (Read.Rows rows))
 
+(* [cut box p] is [p] painted only within [box], or [p] itself where it paints
+   nothing beyond [box], so that a clip that cuts nothing costs nothing. Bounds
+   beyond the range of floats pass the box. *)
+let cut box p =
+  let clipped () = Picture.clip (Path.rect box) p in
+  match Picture.bounds p with
+  | exception Invalid_argument _ -> clipped ()
+  | None -> p
+  | Some b ->
+      if
+        Box2.minx b >= Box2.minx box
+        && Box2.miny b >= Box2.miny box
+        && Box2.maxx b <= Box2.maxx box
+        && Box2.maxy b <= Box2.maxy box
+      then p
+      else clipped ()
+
 (* [draw_occ cx occ part targets] draws [occ], whose rows go among the panels of
-   its cell by [part], in each panel of [targets] it has rows in. *)
+   its cell by [part], in each panel of [targets] it has rows in. A clipped
+   [occ] is cut at each panel's box: over its tag, which stays on a stamp so
+   that its rows are given instance by instance, and inside a raster, which then
+   covers at most the box. *)
 let draw_occ cx occ part targets =
   let m = occ.mark in
   let full = Read.reader ~whole:true m and few = Read.reader ~whole:false m in
@@ -618,6 +638,7 @@ let draw_occ cx occ part targets =
     let warn msg = t.notes <- (occ.mid, msg) :: t.notes in
     let reads = Option.get (find_path occ.mid t.fp.reads) in
     let box = t.panel.box and proj = t.panel.projection in
+    let clipped p = if occ.clipped then cut box p else p in
     let rows only rd sel =
       reading occ.mid (fun () ->
           Read.rows ?only cx.ctx rd ~id:occ.mid proj ~axes:t.axes
@@ -625,8 +646,9 @@ let draw_occ cx occ part targets =
     in
     let drawn rd sel =
       let r = rows None rd sel in
-      tagged occ.mid r.index
-        (Pixels.gathered ~density:cx.density ~h:(page_h cx) (m.draw r))
+      clipped
+        (tagged occ.mid r.index
+           (Pixels.gathered ~density:cx.density ~h:(page_h cx) (m.draw r)))
     in
     let selected f =
       Option.map f (reading occ.mid (fun () -> selection m mask))
@@ -640,7 +662,7 @@ let draw_occ cx occ part targets =
     | Some Cells ->
         selected (fun sel ->
             match cells cx m t.panel reads ~rows ~full ~few sel with
-            | Some p -> p
+            | Some p -> clipped p
             | None -> drawn full sel)
     | Some Raster ->
         selected (fun sel ->
@@ -651,7 +673,7 @@ let draw_occ cx occ part targets =
             in
             if n > raster_rows || float n > device_pixels cx box then
               let r = rows None full sel in
-              tagged occ.mid r.index (rasterised cx (m.draw r))
+              tagged occ.mid r.index (rasterised cx (clipped (m.draw r)))
             else drawn full sel)
     | None -> selected (drawn full)
   in

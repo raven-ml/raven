@@ -33,9 +33,11 @@
     function from the fitted scales to what a page shows. {!layer} is the union
     of its children over their arrangements, {!grid} and {!span} arrange, and
     the wrappers {!title}, {!coord}, {!name} and {!share} each change one aspect
-    of the figure they wrap. A combinator's meaning is a function of its
-    arguments' meanings: there is no precedence between settings, no child is
-    dropped, and two settings that cannot both hold raise in {!resolve}.
+    of the figure they wrap. {!clip} changes how each mark of the figure it
+    wraps meets its panels, and stays on those marks under every combinator. A
+    combinator's meaning is a function of its arguments' meanings: there is no
+    precedence between settings, no child is dropped, and two settings that
+    cannot both hold raise in {!resolve}.
 
     {1:conventions Conventions}
 
@@ -135,8 +137,9 @@
     symbol or a text is drawn if its point lies in the domain and not otherwise.
     So a stated or zoomed domain shows no row beyond it. The ink of geometry
     within the domain, such as a dot's radius or a stroke's width, may enter the
-    room. A panel leaves ink whole, so the ink of a text and of a mark of reach
-    [0.] can lie over the panel's edges.
+    room. By default a panel leaves ink whole, so the ink of a text and of a
+    mark of reach [0.] can lie over the panel's edges. Under {!clip} it cuts ink
+    at its box, and nothing is painted beyond the box.
 
     {1:ids Ids}
 
@@ -1222,6 +1225,26 @@ val coord : Coord.t -> t -> t
     unequal systems, or if two of its marks imply unequal systems and no [coord]
     is above it. *)
 
+val clip : t -> t
+(** [clip f] is [f] with the ink of each of its marks cut at each panel's box
+    ({!section-panels}). In each panel a mark of [clip f] draws what it draws by
+    default, its geometry cut at the domain, and paints only within the box, its
+    edges included. So [layer [ dots; clip labels; frame () ]] cuts the texts of
+    [labels] where they pass the panel's edges, and leaves the dots and the
+    frame whole.
+
+    [clip] changes no scale, guide, layout or id. It distributes to the marks of
+    [f] through every combinator: [clip (layer fs)] draws what
+    [layer (List.map clip fs)] draws, a clipped {!grid} cuts each cell's marks
+    at their own panels, and {!layer} does not lift it, so [layer [ clip a; b ]]
+    cuts the ink of [a] alone. [clip (clip f)] draws what [clip f] draws. It
+    reaches no guide: axes, headers, legends and titles are drawn whole, and a
+    legend's swatches are in no panel. {!frame} is a mark, so [clip] cuts its
+    stroke at the box: [layer [ clip f; frame () ]] keeps the frame whole. A
+    mark whose picture's bounds ({!Picture.val-bounds}) lie in a panel's box
+    draws the same picture there under [clip], so a figure whose ink lies in its
+    panels draws as it does without [clip]. *)
+
 val name : string -> t -> t
 (** [name s f] is [f] with the id segment [Field s] in place of its index
     ({!section-ids}), so that the ids in [f] stay the same when the siblings
@@ -1693,8 +1716,10 @@ module Mark : sig
       joins {!positions} into paths and gives them to {!project}, which cuts
       them at the domain's edges, and places symbols and texts at {!points},
       which are [nan] outside it. Ink is cut only where it has no geometry to
-      cut, as {!image} cuts an image at the domain. Rows are valid only during
-      the call of the function given them. *)
+      cut, as {!image} cuts an image at the domain. Such a function draws
+      rightly under {!Hugin.clip} too, where {!draw} cuts its picture at the
+      panel's box. Rows are valid only during the call of the function given
+      them. *)
 
   type rows
   (** The type for the rows of a mark in one panel. *)
@@ -1904,12 +1929,12 @@ module Mark : sig
   val raster : reducer
   (** [raster] draws a panel's picture of the mark as one image painted by the
       raster renderer at the density, over the device pixels the picture reaches
-      ({!Picture.val-bounds}), when the mark has more than 20,000 rows in the
-      panel or more rows than the panel has device pixels, whatever the output.
-      Rows are painted in their order, so the image is what the picture paints,
-      each component rounded to a level. Composited onto a raster page, which
-      rounds again, it is within one level of the picture drawn there directly.
-  *)
+      ({!Picture.val-bounds}), that picture cut at the panel's box under
+      {!Hugin.clip}, when the mark has more than 20,000 rows in the panel or
+      more rows than the panel has device pixels, whatever the output. Rows are
+      painted in their order, so the image is what the picture paints, each
+      component rounded to a level. Composited onto a raster page, which rounds
+      again, it is within one level of the picture drawn there directly. *)
 
   (** {1:making Making marks} *)
 
@@ -1940,8 +1965,10 @@ module Mark : sig
       ({!section-rows}). {!draw} only selects each panel's rows, gathers the
       picture's large images ({!section-reducers}) and tags the picture with the
       mark's id and rows ({!Picture.val-tag}), instance by instance if it is a
-      stamp of one instance per row: it clips nothing, so ink drawn from a row
-      inside the domain shows whole. Other arguments are:
+      stamp of one instance per row. It clips the picture of a mark under
+      {!Hugin.clip} at the panel's box, over the tag, and nothing else, so ink
+      drawn from a row inside the domain shows whole by default. Other arguments
+      are:
       - [name], the kind of mark in messages and printed forms, such as ["dot"]
         or ["fehu.cart"].
       - [reduce], the reducer that may draw the mark's rows. Unset, rows are

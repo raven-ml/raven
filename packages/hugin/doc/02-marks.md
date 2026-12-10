@@ -322,6 +322,12 @@ With channels of several values, as `~slope:(num slopes)`, it draws one line
 per row. `frame ()` outlines each panel's data area, under the axes:
 `layer [ f; frame () ]` boxes the panels of `f`.
 
+A panel leaves each mark's ink whole by default, so a text near its edge is
+drawn over the frame and into the next panel. `clip f` cuts the ink of the
+marks of `f` at each panel's box and leaves the guides whole:
+`layer [ dots; clip labels; frame () ]` cuts the labels at the frame and keeps
+the dots and the frame whole.
+
 ## Text
 
 `text` places each row's text by its anchor, the point of the text that

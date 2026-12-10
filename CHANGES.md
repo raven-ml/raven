@@ -576,6 +576,9 @@ The changes most ported code meets:
 
 New:
 
+- `clip f` cuts the ink of the marks of `f` at each panel's box and leaves
+  guides whole, so `layer [ dots; clip labels; frame () ]` keeps labels near an
+  edge out of the axes and the next panel. Figures without `clip` are unchanged.
 - SVG and PDF output leave out the stamp instances and glyphs that miss the box
   of a `Picture.clip` above them.
 - A panel keeps a room at each end of its scales for the ink of marks drawn

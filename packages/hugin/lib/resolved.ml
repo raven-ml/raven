@@ -1171,7 +1171,9 @@ let rec pp_shaped cells ppf (pid, s) =
       | (_, k) :: _ -> Format.fprintf ppf "@,coord %a" Coord.pp k
       | [] -> ());
       List.iter
-        (fun o -> Format.fprintf ppf "@,%s %a" o.mark.kind pp_id o.mid)
+        (fun o ->
+          Format.fprintf ppf "@,%s %a%s" o.mark.kind pp_id o.mid
+            (if o.clipped then " clipped" else ""))
         c.occs;
       List.iter (fun (_, g, _) -> Format.fprintf ppf "@,%a" pp_guide g) c.guides;
       (match Option.map (fun c -> c.panels) (find_path pid cells) with

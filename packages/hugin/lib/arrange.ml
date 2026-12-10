@@ -47,6 +47,7 @@ type occ = {
   order : int;
   shares : shares;
   per_panel : string list;
+  clipped : bool;
 }
 
 type content = {
@@ -92,6 +93,12 @@ let rec map_contents f s =
       { s with body = Arr { a with cells } }
 
 let add_coord c = map_contents (fun ct -> { ct with coords = c :: ct.coords })
+
+(* [clipped s] is [s] with the ink of each of its marks cut at its panels'
+   boxes. A clip stays on its marks wherever a layer or a grid puts them. *)
+let clipped =
+  map_contents (fun c ->
+      { c with occs = List.map (fun o -> { o with clipped = true }) c.occs })
 
 (* [hold node s] places [node] in every content of [s]. *)
 let hold node = map_contents (fun c -> { c with held = node :: c.held })
@@ -146,6 +153,7 @@ let rec force st = function
       force st (fn (View.get k st.view))
   | Title t -> Title { t with f = force st t.f }
   | Coord_sys (c, f) -> Coord_sys (c, force st f)
+  | Clip f -> Clip (force st f)
   | Share (p, f) -> Share (p, force st f)
   | Span s -> Span { s with f = force st s.f }
   | Name (s, f) -> Name (s, force st f)
@@ -154,7 +162,8 @@ let rec force st = function
 (* [names f] is the names the wrappers at the head of the forced [f] give. *)
 let rec names = function
   | Name (s, f) -> s :: names f
-  | Title { f; _ } | Coord_sys (_, f) | Share (_, f) | Span { f; _ } -> names f
+  | Title { f; _ } | Coord_sys (_, f) | Clip f | Share (_, f) | Span { f; _ } ->
+      names f
   | Mark _ | Layer _ | Grid _ | Bind _ | Guide _ -> []
 
 (* [children st parent fs] is [fs] forced, each with its id. *)
@@ -181,12 +190,14 @@ let children st parent fs =
 
 let rec span_of = function
   | Span s -> (s.rows, s.cols)
-  | Title { f; _ } | Coord_sys (_, f) | Share (_, f) | Name (_, f) -> span_of f
+  | Title { f; _ } | Coord_sys (_, f) | Clip f | Share (_, f) | Name (_, f) ->
+      span_of f
   | Mark _ | Layer _ | Grid _ | Bind _ | Guide _ -> (1, 1)
 
 let rec core = function
   | Title { f; _ }
   | Coord_sys (_, f)
+  | Clip f
   | Share (_, f)
   | Span { f; _ }
   | Name (_, f) ->
@@ -407,6 +418,7 @@ let rec walk st (env : env) ~in_cell id f =
           order = st.marks;
           shares = env.shares;
           per_panel = env.pending;
+          clipped = false;
         }
       in
       single { no_content with occs = [ occ ]; held = here }
@@ -418,6 +430,7 @@ let rec walk st (env : env) ~in_cell id f =
       let s = walk st env ~in_cell id t.f in
       { s with titles = (t.align, t.text) :: s.titles }
   | Coord_sys (c, f) -> add_coord (id, c) (walk st env ~in_cell id f)
+  | Clip f -> clipped (walk st env ~in_cell id f)
   | Share (pairs, f) ->
       let s = walk st (share_env env id pairs) ~in_cell id f in
       check_share id pairs f s;

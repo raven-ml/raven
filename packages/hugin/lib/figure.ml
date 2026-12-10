@@ -67,6 +67,7 @@ type t =
   | Share of (string * sharing) list * t
   | Title of { align : Text.Layout.halign; text : Text.t; f : t }
   | Coord_sys of Coord.t * t
+  | Clip of t
   | Name of string * t
   | Bind : 'a View.key * ('a -> t) -> t
   | Guide of guide
@@ -207,6 +208,7 @@ let rec equal f g =
   | Title a, Title b ->
       equal_halign a.align b.align && Text.equal a.text b.text && equal a.f b.f
   | Coord_sys (c, f), Coord_sys (c', g) -> Coord.equal c c' && equal f g
+  | Clip f, Clip g -> equal f g
   | Name (s, f), Name (s', g) -> String.equal s s' && equal f g
   | Bind (k, fn), Bind (k', fn') -> (
       match View.equal_key k k' with
@@ -214,7 +216,7 @@ let rec equal f g =
       | None -> false)
   | Guide g, Guide g' -> equal_guide g g'
   | ( ( Mark _ | Layer _ | Grid _ | Span _ | Share _ | Title _ | Coord_sys _
-      | Name _ | Bind _ | Guide _ ),
+      | Clip _ | Name _ | Bind _ | Guide _ ),
       _ ) ->
       false
 
@@ -525,6 +527,7 @@ let share pairs f =
 let title' ?(align = `Left) text f = Title { align; text; f }
 let title ?align s f = title' ?align (Text.v s) f
 let coord c f = Coord_sys (c, f)
+let clip f = Clip f
 
 let name s f =
   match s with

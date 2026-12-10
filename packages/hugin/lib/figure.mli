@@ -105,6 +105,7 @@ type t =
   | Share of (string * sharing) list * t
   | Title of { align : Text.Layout.halign; text : Text.t; f : t }
   | Coord_sys of Coord.t * t
+  | Clip of t
   | Name of string * t
   | Bind : 'a View.key * ('a -> t) -> t
   | Guide of guide
@@ -127,6 +128,7 @@ val share : (string * sharing) list -> t -> t
 val title : ?align:Text.Layout.halign -> string -> t -> t
 val title' : ?align:Text.Layout.halign -> Text.t -> t -> t
 val coord : Coord.t -> t -> t
+val clip : t -> t
 val name : string -> t -> t
 val bind : 'a View.key -> ('a -> t) -> t
 

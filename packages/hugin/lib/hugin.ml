@@ -44,6 +44,7 @@ let share = Figure.share
 let title = Figure.title
 let title' = Figure.title'
 let coord = Figure.coord
+let clip = Figure.clip
 let name = Figure.name
 let bind = Figure.bind
 let axis = Figure.axis

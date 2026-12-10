@@ -41,6 +41,7 @@ type occ = {
   order : int;
   shares : shares;
   per_panel : string list;
+  clipped : bool;  (** Under a {!Figure.Clip}: its ink is cut at each box. *)
 }
 (** An occurrence: a mark in one cell. *)
 
