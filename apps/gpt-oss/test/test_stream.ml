@@ -109,8 +109,8 @@ let source fx =
       ( Gpt_oss.config_of_json config,
         Kaun_hf.load_safetensors ~offline:true ~revision repo )
 
-(* The prompt runner of [fx]'s checkpoint. Each block is cast to float32 for
-   its call alone and runs compiled, one program for both layer kinds, as in
+(* The prompt runner of [fx]'s checkpoint. Each block is cast to float32 for its
+   call alone and runs compiled, one program for each layer kind, as in
    {!Layer_loop}. *)
 let stream fx =
   let cfg, weights = source fx in
@@ -123,13 +123,14 @@ let stream fx =
     Rune.jit
       Nx.Ptree.(
         instantiate (module Gpt_oss.Block)
+        @-> instantiate (module Attention.Cache)
         @-> v Cache_index.walk @-> tensor @-> returns tensor)
-      (fun b index x ->
-        let cache =
-          Attention.Cache.make ~slots:0 ~kv_heads:cfg.n_kv_heads
-            ~head_dim:cfg.head_dim f32 (Nx.placement x)
-        in
-        fst (Gpt_oss.block cfg b cache index x))
+      (fun b cache index x -> fst (Gpt_oss.block cfg b cache index x))
+  in
+  (* Pools of no slot: the whole index reads no cache. *)
+  let caches =
+    Gpt_oss.state cfg f32
+      (Cache_index.room ~cut:host Nx.Host.on (Counts (fun _ -> 0)))
   in
   fun recorded () ->
     let ids = ints (mem "ids" recorded) in
@@ -152,19 +153,14 @@ let stream fx =
            (Nx.reshape [| tokens; dim |] (Embedding.apply p.tok ids_t)))
     in
     within "embedding" (summaries (mem "embedded" recorded) (flat !x));
-    let whole = Cache_index.whole ~batch:1 ~seq:tokens () in
-    let index = Gpt_oss.windows cfg whole in
+    let index = Cache_index.whole ~batch:1 ~seq:tokens () in
     List.iteri
-      (fun i (layer, (b, rb)) ->
+      (fun i (cache, (b, rb)) ->
         let block what = Printf.sprintf "block %d %s" i what in
         let b = Nx.Ptree.cast (module Gpt_oss.Block) f32 b in
         let x3 = Nx.reshape [| 1; tokens; dim |] !x in
-        let cache =
-          Attention.Cache.make ~slots:0 ~kv_heads:cfg.n_kv_heads
-            ~head_dim:cfg.head_dim f32 Nx.Host.on
-        in
         let attended, _ =
-          Gpt_oss.attention cfg b cache (index layer)
+          Gpt_oss.attention cfg b cache index
             (Rms_norm.apply ~eps:cfg.norm_eps b.attn_norm x3)
         in
         let middle = Nx.add x3 attended in
@@ -179,7 +175,7 @@ let stream fx =
         routing (block "router") ~k
           (ints (mem "experts" rb))
           (Array.map Int64.to_int (Nx.to_array (Nx.reshape [| -1 |] experts)));
-        let y = Nx.reshape [| tokens; dim |] (compiled b (index layer) x3) in
+        let y = Nx.reshape [| tokens; dim |] (compiled b cache index x3) in
         let e = summaries (mem "after_block" rb) (flat y) in
         let e =
           match find "after_block_last" rb with
@@ -189,7 +185,7 @@ let stream fx =
         within (block "after experts") e;
         x := y;
         Gc.full_major ())
-      (List.combine cfg.layers
+      (List.combine caches
          (List.combine p.blocks (to_list (mem "blocks" recorded))));
     let m =
       Nx.Ptree.cast (module Gpt_oss.Params) f32

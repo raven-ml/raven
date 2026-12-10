@@ -111,8 +111,11 @@ let () =
   let placement = Gpt_oss.expert_parallel D.v in
   let p = Gpt_oss.of_hf ~placement cfg dt weights in
   let cfg = Gpt_oss.place_config D.on cfg in
+  let size =
+    Cache_index.Lanes { batch = 1; length = Array.length ids + !count }
+  in
   let caches =
-    Gpt_oss.cache ~placement cfg ~slots:(Array.length ids + !count) dt
+    Gpt_oss.state cfg dt (Cache_index.room ~cut:placement D.on size)
   in
   decode
     (greedy ~jit:(not !eager) D.v cfg p)

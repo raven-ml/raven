@@ -98,12 +98,10 @@ let load ?(on_loaded = ignore) pack kind =
   let step =
     Layer_loop.greedy ~placement (Gpt_oss.place_config placement cfg) p
   in
-  let caches =
-    ref
-      (Gpt_oss.cache
-         ~placement:(fun _ ~axis:_ -> placement)
-         cfg ~slots:context Nx.bfloat16)
+  let room =
+    Cache_index.room placement (Lanes { batch = 1; length = context })
   in
+  let caches = ref (Gpt_oss.state cfg Nx.bfloat16 room) in
   let index, ids =
     match kind with
     | `Decode ->

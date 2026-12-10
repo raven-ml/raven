@@ -134,21 +134,13 @@ let merge p y =
   let seq = Nx.dim 2 y and d = Nx.dim 3 y in
   project p (Nx.reshape [| batch; seq; heads * d |] (Nx.swapaxes 1 2 y))
 
-let windows cfg index =
-  let sliding = Cache_index.resolve (Cache_index.window cfg.window index)
-  and full = Cache_index.resolve (Cache_index.window max_int index) in
-  function Sliding -> sliding | Full -> full
-
 let attention cfg b cache index x =
   let pos = Cache_index.positions index in
   let q, k, v = split cfg b.attn.qkv x in
   let q = Rope.apply cfg.rope ~pos q and k = Rope.apply cfg.rope ~pos k in
-  let kv, cache = Attention.Cache.extend index cache k v in
-  let y =
-    Attention.attend
-      ~mask:(Cache_index.visible index)
-      ?lengths:(Cache_index.lengths index)
-      ~scale:cfg.attention_scale ~sinks:b.sinks q kv
+  let y, cache =
+    Attention.Cache.attend ~scale:cfg.attention_scale ~sinks:b.sinks cache index
+      q k v
   in
   (merge b.attn.out y, cache)
 
@@ -170,42 +162,47 @@ let block cfg b cache index x =
   let experts = Moe.apply ~limit:cfg.swiglu_limit b.moe routing h in
   (close (Nx.add x experts), cache)
 
-(* The pools, made where the kv-heads role places them. *)
-let cache ~placement cfg ~slots dtype =
-  let at = placement Kv_heads ~axis:1 in
+(* The decoding state: a key-value cache per block, whose store holds every
+   position the rotation reaches, within the window on a sliding layer. *)
+
+module State = struct
+  type ('a, 'd) t = ('a, 'd) Attention.Cache.t list
+
+  let walk c l = Nx.Ptree.Walk.list Attention.Cache.walk c l
+end
+
+let state cfg dt room =
+  let context = Rope.context cfg.rope in
   List.map
-    (fun _ ->
-      Attention.Cache.make ~slots ~kv_heads:cfg.n_kv_heads
-           ~head_dim:cfg.head_dim dtype at)
+    (fun layer ->
+      let reach =
+        match layer with Sliding -> Some cfg.window | Full -> None
+      in
+      let store = Cache_index.Positions { reach; every = 1; context } in
+      Attention.Cache.make ~cut:Kv_heads ~kv_heads:cfg.n_kv_heads
+        ~head_dim:cfg.head_dim room dt store)
     cfg.layers
 
 let cached cfg p caches index ids =
-  let index = windows cfg index in
-  let rec go x rev layers blocks caches =
-    match (layers, blocks, caches) with
-    | [], [], [] -> (x, List.rev rev)
-    | layer :: layers, b :: blocks, c :: caches ->
-        let x, c = block cfg b c (index layer) x in
-        go x (c :: rev) layers blocks caches
-    | _ ->
-        invalid_arg
-          "Gpt_oss.cached: the configuration, the parameters and the caches \
-           differ in their number of blocks"
+  let x, rev =
+    List.fold_left2
+      (fun (x, cs) b c ->
+        let x, c = block cfg b c index x in
+        (x, c :: cs))
+      (Embedding.apply p.tok ids, [])
+      p.blocks caches
   in
-  go (Embedding.apply p.tok ids) [] cfg.layers p.blocks caches
+  (x, List.rev rev)
 
-(* The whole index reads no cache, so its empty pools lie whole beside the ids,
-   and its positions where the ids are. *)
+(* The whole index reads no cache, so its pools of no slot lie whole beside the
+   ids, and its positions where the ids are. *)
 let hidden cfg p ids =
   let batch = Nx.dim 0 ids and seq = Nx.dim 1 ids in
   let at = Nx.placement ids in
-  let whole = Nx.Placement.(closed (uncut at)) in
-  let nothing =
-    cache
-      ~placement:(fun _ ~axis:_ -> whole)
-      cfg ~slots:0
-      (Nx.dtype p.norm.Rms_norm.gamma)
+  let room =
+    Cache_index.room Nx.Placement.(closed (uncut at)) (Counts (fun _ -> 0))
   in
+  let nothing = state cfg (Nx.dtype p.norm.Rms_norm.gamma) room in
   let index = Cache_index.place at (Cache_index.whole ~batch ~seq ()) in
   fst (cached cfg p nothing index ids)
 

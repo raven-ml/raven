@@ -8,11 +8,12 @@
     A pre-norm decoder whose blocks pair grouped-query attention with a mixture
     of experts ({!Moe}). Attention has biases, one sink logit per query head and
     YaRN rotary positions; layers alternate between a sliding window and full
-    attention, the first one sliding, over one {!Kaun.Cache_index}. {!attention}
-    composes kaun's attention pieces with the sinks and YaRN's score scale.
-    Expert weights stay packed as the checkpoint stores them ({!Nx_quant.t}),
-    and {!Nx_quant.apply} multiplies by them. The attention projections and
-    an untied head are floats, or packed as Q8_0 where the caller asks
+    attention, the first one sliding, over one {!Kaun.Cache_index}: a sliding
+    layer differs in its cache's store alone ({!state}). {!attention} composes
+    kaun's attention pieces with the sinks and YaRN's score scale. Expert
+    weights stay packed as the checkpoint stores them ({!Nx_quant.t}), and
+    {!Nx_quant.apply} multiplies by them. The attention projections and an
+    untied head are floats, or packed as Q8_0 where the caller asks
     ({!packing}).
 
     The model is written on the decode contract: {!hidden}, {!cached} and
@@ -108,12 +109,14 @@ module Params : Nx.Ptree.S with type ('a, 'd) t = ('a, 'd) params
 
 (** {1:placement Placement}
 
-    {!of_hf} and {!cache} make the arrays a model starts from, the file's
+    {!of_hf} and {!state} make the arrays a model starts from, the file's
     entries and empty pools, and place each leaf they build with
     [placement role ~axis]: [role] is the cut a tensor-parallel or
     expert-parallel placement makes in the leaf and [axis] the axis of the leaf
     that cut runs along, [0] for [Whole]. One device ignores both:
-    [fun _ ~axis:_ -> p], and the host is [fun _ ~axis:_ -> Nx.Host.on]. *)
+    [fun _ ~axis:_ -> p], and the host is [fun _ ~axis:_ -> Nx.Host.on].
+    {!state} takes [placement] through its room's [cut]
+    ({!Kaun.Cache_index.room}). *)
 
 (** The type for the cuts of a tensor-parallel or expert-parallel placement. *)
 type role =
@@ -132,21 +135,10 @@ type role =
 val expert_parallel : 'd Nx.Devices.t -> role -> axis:int -> 'd Nx.Placement.t
 (** [expert_parallel s] splits the experts over [s] along their expert axis and
     keeps every other leaf, and the caches, a copy on each device: the
-    [placement] of {!of_hf} and {!cache} for expert parallelism. Over one device
-    every leaf is whole there. *)
+    [placement] of {!of_hf} and of {!state}'s room for expert parallelism. Over
+    one device every leaf is whole there. *)
 
 (** {1:attention Attention} *)
-
-val windows :
-  'd config -> 'e Kaun.Cache_index.t -> layer -> 'e Kaun.Cache_index.t
-(** [windows cfg index layer] is [index] under a layer of kind [layer]'s window
-    ({!Kaun.Cache_index.window}): the last [cfg.window] positions for a
-    {!Sliding} layer, and for a {!Full} one a window wider than every position,
-    which hides nothing. The two differ in their window's size alone, so one
-    compiled block serves both. Each is resolved
-    ({!Kaun.Cache_index.resolve}), so the blocks of a kind share one
-    computation of its addressing. Apply it to [cfg index] once per call: the partial
-    application holds both indices. *)
 
 val attention :
   'd config ->
@@ -156,11 +148,11 @@ val attention :
   (float, 'b, 'd) Nx.t ->
   (float, 'b, 'd) Nx.t * ((float, 'b, 'd) Nx.t, 'd) Kaun.Attention.Cache.t
 (** [attention cfg b cache index x] is causal self-attention of the normalised
-    tokens [x], of shape [[| batch; seq; dim |]], through [cache], and the
-    cache with their keys and values written: {!Kaun.Attention.cached}
-    composed from its pieces over {!project}, with [b.sinks] and
-    [cfg.attention_scale] given to {!Kaun.Attention.attend}. [index] carries
-    the layer's window ({!windows}). *)
+    tokens [x], of shape [[| batch; seq; dim |]], through [cache], and the cache
+    with their keys and values written: {!Kaun.Attention.cached} composed from
+    its pieces over {!project}, with [b.sinks] and [cfg.attention_scale] given
+    to {!Kaun.Attention.Cache.attend}, which reads the layer's window from
+    [cache]'s store ({!state}). *)
 
 (** {1:forward Forward passes}
 
@@ -176,10 +168,10 @@ val block :
   (float, 'b, 'd) Nx.t ->
   (float, 'b, 'd) Nx.t * ((float, 'b, 'd) Nx.t, 'd) Kaun.Attention.Cache.t
 (** [block cfg b cache index x] is one pre-norm block applied to the residual
-    stream [x], of shape [[| batch; seq; dim |]], through [cache], and the
-    cache with the tokens' keys and values written. [index] carries the
-    block's window ({!windows}). {!cached} folds it over the blocks; a driver
-    that runs each block as its own compiled program calls it directly. *)
+    stream [x], of shape [[| batch; seq; dim |]], through [cache], and the cache
+    with the tokens' keys and values written. [cache]'s store carries the
+    block's window ({!state}). {!cached} folds it over the blocks; a driver that
+    runs each block as its own compiled program calls it directly. *)
 
 val hidden :
   'd config ->
@@ -188,21 +180,27 @@ val hidden :
   (float, 'b, 'd) Nx.t
 (** [hidden cfg p ids] is the residual stream after the last block for the
     [[| batch; seq |]] id tensor [ids], of shape [[| batch; seq; dim |]]. Every
-    token attends to the tokens before it. *)
+    token attends to the tokens before it, within the window on a sliding layer.
 
-val cache :
-  placement:(role -> axis:int -> 'd Nx.Placement.t) ->
+    Raises [Invalid_argument] if [seq] passes the rotation's context and the
+    model has a block. *)
+
+module State :
+  Nx.Ptree.S with type ('a, 'd) t = ('a, 'd) Kaun.Attention.Cache.t list
+(** The decoding state's structure: one key-value cache per block, in block
+    order. [Nx.Ptree.instantiate (module State)] is what a compiled step's
+    signature names. *)
+
+val state :
   'e config ->
-  slots:int ->
   (float, 'b) Nx.dtype ->
-  ((float, 'b, 'd) Nx.t, 'd) Kaun.Attention.Cache.t list
-(** [cache ~placement cfg ~slots dtype] is an empty decoding state: one
-    key-value cache per block, in block order, each of [slots] slots, at the
-    parameters' dtype. Its structure is
-    [Nx.Ptree.list (Nx.Ptree.instantiate (module Kaun.Attention.Cache))].
-
-    Each pool is made at [placement Kv_heads ~axis:1], where a compiled step
-    finds it from its first call. *)
+  (role, 'd) Kaun.Cache_index.room ->
+  ((float, 'b, 'd) Nx.t, 'd) State.t
+(** [state cfg dt room] is an empty decoding state made through [room]: one
+    key-value cache per block of zeros of [dt], the parameters' dtype, cut by
+    [Kv_heads] along its heads. Each holds every position below the rotation's
+    context ({!Kaun.Rope.context}), so an index wider than that raises, and a
+    {!Sliding} block's store reaches the last [cfg.window] positions. *)
 
 val cached :
   'd config ->
@@ -212,9 +210,12 @@ val cached :
   'd Nx.int64_t ->
   (float, 'b, 'd) Nx.t * ((float, 'b, 'd) Nx.t, 'd) Kaun.Attention.Cache.t list
 (** [cached cfg p caches index ids] is the residual stream of the tokens [ids],
-    which sit where [index] says and attend through [caches], each layer under
-    its window ({!windows}), and the caches with their keys and values written.
-    See {!Kaun.Attention.cached}. *)
+    which sit where [index] says and attend through [caches], each layer within
+    its cache's reach, and the caches with their keys and values written. See
+    {!Kaun.Attention.cached}.
+
+    Raises [Invalid_argument] if [caches] does not have one entry per block, or
+    as {!Kaun.Attention.Cache.attend} does. *)
 
 val logits :
   'e config ->

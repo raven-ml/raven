@@ -16,32 +16,26 @@ let cached ~placement cfg (p : ((float, 'b, 'd) Nx.t, 'd) Gpt_oss.params) =
       (Gpt_oss.block cfg)
   in
   let block b c index x = f b (Nx.Ptree.donate cache c) index (Nx.donate x) in
-  (* The ids embedded and the index resolved for each layer kind, once a call:
-     the blocks read the index's addressing and compute none of it. *)
+  (* The ids embedded and the index resolved, once a call: a full layer's block
+     reads the index's addressing and computes none of it; a sliding one's
+     computes it within its reach. *)
   let embed =
     Rune.jit
-      Nx.Ptree.(index @-> tensor @-> returns (triple tensor index index))
-      (fun index ids ->
-        let at = Gpt_oss.windows cfg index in
-        (Embedding.apply p.tok ids, at Sliding, at Full))
+      Nx.Ptree.(index @-> tensor @-> returns (pair tensor index))
+      (fun index ids -> (Embedding.apply p.tok ids, Cache_index.resolve index))
   in
   fun caches index ids ->
-    let x, sliding, full =
+    let x, index =
       embed (Cache_index.place placement index) (Nx.place placement ids)
     in
-    let index = function Gpt_oss.Sliding -> sliding | Full -> full in
-    let rec go x rev layers blocks caches =
-      match (layers, blocks, caches) with
-      | [], [], [] -> (x, List.rev rev)
-      | layer :: layers, b :: blocks, cache :: caches ->
-          let x, cache = block b cache (index layer) x in
-          go x (cache :: rev) layers blocks caches
-      | _ ->
-          invalid_arg
-            "Layer_loop.cached: the configuration, the parameters and the \
-             caches differ in their number of blocks"
+    let x, rev =
+      List.fold_left2
+        (fun (x, rev) b cache ->
+          let x, cache = block b cache index x in
+          (x, cache :: rev))
+        (x, []) p.blocks caches
     in
-    go x [] cfg.Gpt_oss.layers p.blocks caches
+    (x, List.rev rev)
 
 let greedy ~placement cfg p =
   let head h =

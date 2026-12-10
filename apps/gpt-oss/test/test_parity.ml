@@ -28,6 +28,9 @@ let ids_tensor rows =
 
 let host _ ~axis:_ = Nx.Host.on
 
+(* A room of [n] slots a store on the host. *)
+let room n = Cache_index.room ~cut:host Nx.Host.on (Counts (fun _ -> n))
+
 (* The MoE block *)
 
 let block ~tol cfg (b : _ Gpt_oss.block) case () =
@@ -59,16 +62,10 @@ let attention (type b) ~tol ~exact fx cfg p (dt : (float, b) Nx.dtype) () =
     (fun i (layer, (b : _ Gpt_oss.block)) ->
       let recorded = mem (string_of_int i) (mem "attention" fx) in
       let attend layer x =
-        let cache =
-          Attention.Cache.make ~slots:0 ~kv_heads:cfg.Gpt_oss.n_kv_heads
-            ~head_dim:cfg.head_dim dt Nx.Host.on
-        in
+        let layers = [ layer ] in
+        let cache = List.hd (Gpt_oss.state { cfg with layers } dt (room 0)) in
         let index = Cache_index.whole ~batch:1 ~seq:n () in
-        flat
-          (fst
-             (Gpt_oss.attention cfg b cache
-                (Gpt_oss.windows cfg index layer)
-                (Nx.cast dt x)))
+        flat (fst (Gpt_oss.attention cfg b cache index (Nx.cast dt x)))
       in
       let x =
         Nx.create Nx.float32 [| 1; n; cfg.dim |] (floats (mem "input" recorded))
@@ -143,7 +140,7 @@ let ragged ~tol fx cfg p dt () =
   let n = Array.length tokens and m = Array.length short in
   let padded = Array.append (Array.make (n - m) 0) short in
   let index = Cache_index.rows ~context:n [| n; m |] in
-  let caches = Gpt_oss.cache ~placement:host cfg ~slots:(2 * n) dt in
+  let caches = Gpt_oss.state cfg dt (room (2 * n)) in
   let ids = ids_tensor [| tokens; padded |] in
   let h, _ = Gpt_oss.cached cfg p caches index ids in
   let both = flat (Gpt_oss.logits cfg p (Nx.slice [ A; I (n - 1) ] h)) in

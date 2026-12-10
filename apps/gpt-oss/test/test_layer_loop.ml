@@ -41,6 +41,9 @@ module Cpu1 = (val Nx.devices [ cpu1_device ])
 let cpu1 = Cpu1.on
 let placed_cfg = Gpt_oss.place_config cpu1 cfg
 
+(* A room of [n] slots a store on CPU:1. *)
+let room n = Cache_index.room cpu1 (Counts (fun _ -> n))
+
 (* With [q8_0], the attention projections and the head are packed as Q8_0,
    quantised on the host. *)
 let params ?(q8_0 = false) () =
@@ -128,11 +131,7 @@ let test_blocks claim () =
   let p = params () in
   let n0 = 5 and steps = 3 in
   let context = n0 + steps + 1 in
-  let caches =
-    Gpt_oss.cache
-      ~placement:(fun _ ~axis:_ -> cpu1)
-      cfg ~slots:context Nx.float32
-  in
+  let caches = Gpt_oss.state cfg Nx.float32 (room context) in
   List.iter
     (fun c ->
       equal ~msg:"the builder places each pool" placement cpu1
@@ -187,11 +186,7 @@ let test_q8_0 () =
   let p = params ~q8_0:true () in
   let n0 = 5 in
   let context = n0 + 1 in
-  let caches () =
-    Gpt_oss.cache
-      ~placement:(fun _ ~axis:_ -> cpu1)
-      cfg ~slots:context Nx.float32
-  in
+  let caches () = Gpt_oss.state cfg Nx.float32 (room context) in
   let compiled = Layer_loop.cached ~placement:cpu1 placed_cfg p in
   let eager c index ids =
     Gpt_oss.cached placed_cfg p c
@@ -217,16 +212,14 @@ let test_q8_0 () =
     (compiled (snd got) index token);
   equal ~msg:"no program is evaluated" int evaluated (Rune.evaluations ())
 
-(* The layer kinds differ in their window's size alone, so a loop over both
-   lowers what a loop over sliding layers alone does: one block program. *)
-let test_one_program () =
+(* A cache's store is part of the block program's structure: a loop over both
+   layer kinds lowers one block program more than a loop over either alone. *)
+let test_two_programs () =
   let lowered layers =
     let cfg = { cfg with Gpt_oss.layers } in
     let p = params () in
     let p = { p with blocks = List.filteri (fun i _ -> i < 2) p.blocks } in
-    let caches =
-      Gpt_oss.cache ~placement:(fun _ ~axis:_ -> cpu1) cfg ~slots:4 Nx.float32
-    in
+    let caches = Gpt_oss.state cfg Nx.float32 (room 4) in
     let cached =
       Layer_loop.cached ~placement:cpu1 (Gpt_oss.place_config cpu1 cfg) p
     in
@@ -237,8 +230,10 @@ let test_one_program () =
          (Nx.create Nx.int64 [| 1; 2 |] [| 1L; 2L |]));
     Rune.lowerings () - before
   in
-  equal ~msg:"sliding then full lowers as two sliding layers" int
-    (lowered [ Gpt_oss.Sliding; Gpt_oss.Sliding ])
+  let sliding = lowered [ Gpt_oss.Sliding; Gpt_oss.Sliding ] in
+  equal ~msg:"two full layers lower as two sliding ones" int sliding
+    (lowered [ Gpt_oss.Full; Gpt_oss.Full ]);
+  equal ~msg:"sliding then full lowers one block program more" int (sliding + 1)
     (lowered [ Gpt_oss.Sliding; Gpt_oss.Full ])
 
 (* The logits of every position of a 12-token prompt fed to [cached] in
@@ -252,10 +247,7 @@ let ids =
 let logits cfg p h = Nx.to_array (Nx.place Nx.Host.on (Gpt_oss.logits cfg p h))
 
 let chunked cfg p cached =
-  let caches =
-    Gpt_oss.cache ~placement:(fun _ ~axis:_ -> cpu1) cfg ~slots:prompt
-      Nx.float32
-  in
+  let caches = Gpt_oss.state cfg Nx.float32 (room prompt) in
   let table =
     Nx.reshape [| 1; prompt |] (Nx.arange_at cpu1 Nx.int64 0 prompt 1)
   in
@@ -289,7 +281,7 @@ let test_one_program_equals () =
   let cfg = { placed_cfg with Gpt_oss.layers = [ Gpt_oss.Sliding; Full ] } in
   let p = params () in
   let p = { p with blocks = List.filteri (fun i _ -> i < 2) p.blocks } in
-  let caches = Nx.Ptree.list (Nx.Ptree.instantiate (module Attention.Cache)) in
+  let caches = Nx.Ptree.instantiate (module Gpt_oss.State) in
   let whole =
     Rune.jit
       Nx.Ptree.(
@@ -316,7 +308,7 @@ let () =
                (test_blocks No_copy);
              test "Q8_0 projections compile to the eager model's logits"
                test_q8_0;
-             test "both layer kinds run one block program" test_one_program;
+             test "each layer kind runs its own block program" test_two_programs;
              test "cached in chunks gives the whole prompt's logits"
                test_chunked;
              test "the layer loop computes the one-program model"
