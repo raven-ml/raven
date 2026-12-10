@@ -75,3 +75,55 @@ let stride r i =
 
 (* [n]'s greatest common divisor with the positive [a]. *)
 let gcd_with a n = gcd a (Bigint.to_int (Bigint.rem n (Bigint.of_int a)))
+
+(* The ranges of the axes of [k] of a role in [types], reduced if [reduce]. *)
+let ranges_of ?reduce k types =
+  List.map (List.nth (K.rngs k)) (K.axes_of ?reduce k types)
+
+(* Contractions *)
+
+(* The accesses [u] computes from, outside the reductions it reads. *)
+let accesses u =
+  List.filter
+    (fun x -> op x = Op.Index)
+    (toposort ~calls:Skip ~gate:(fun x -> op x <> Op.Reduce) u)
+
+(* Whether [u] reads a reduction that runs in a range of [over]: a sum over
+   [over] would compute it again at each of its trips. A reduction that runs in
+   none is a value of the outputs alone, as a row's expert that a reduction over
+   the experts finds. *)
+let reduces_in over u =
+  List.exists
+    (fun x ->
+      op x = Op.Reduce && List.exists (fun c -> Nodes.mem c (ranges x)) over)
+    (Nodes.to_list (backward_slice_with_self ~calls:Skip u))
+
+(* Whether the reduce [r] adds products. *)
+let sums_product r =
+  (match arg r with Reduce { op = Op.Add; _ } -> true | _ -> false)
+  && op (nth r 0) = Op.Mul
+
+(* [k]'s contraction: its first reduction that sums a product of two
+   computations of accesses, neither reading a reduction that runs in a range
+   the sum closes, over at least one of [k]'s weak axes, and the ranges it
+   closes in the order of [k]'s axes. A reduction an operand reads, such as a
+   row's expert, comes before it. *)
+let contraction k =
+  List.find_map
+    (fun r ->
+      if not (sums_product r) then None
+      else
+        let m = nth r 0 in
+        let over =
+          List.filter
+            (fun u -> List.memq u (List.tl (src r)))
+            (ranges_of ~reduce:true k [ Weak ])
+        in
+        let operand o = accesses o <> [] && not (reduces_in over o) in
+        if over <> [] && operand (nth m 0) && operand (nth m 1) then
+          Some (m, over)
+        else None)
+    (K.reduceops k)
+
+let contracted k =
+  match contraction k with Some (_, over) -> over | None -> []

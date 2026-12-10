@@ -20,6 +20,21 @@ val budgeted : Postrange.Scheduler.t -> bool
 (** [budgeted k] is [true] iff [k] renders for the [CPU] device of a renderer
     that knows its vector registers. *)
 
+val unroll_whole : int
+(** [unroll_whole] is 32, the longest reduce axis the unroll takes whole. *)
+
+val together : Ops.t -> Ops.t -> bool
+(** [together a b] is [true] iff the reduces [a] and [b] hold their accumulators
+    at once: [a] is [b], they close a common range, one runs inside a range the
+    other closes, or one's value is a source of the other's body. *)
+
+val contraction_unroll : Postrange.Scheduler.t -> int option
+(** [contraction_unroll k] is, on a host that knows its registers, the last
+    unrollable axis of [k]'s contraction ({!Heuristic_common.contraction}) where
+    [k]'s last unrollable axis is a sum's that is not {!together} with the
+    contraction and sums fewer terms; [None] otherwise. The unroll then takes
+    it. *)
+
 type thread
 (** The count of a kernel's values against its renderer's thread registers
     ({!Renderer.t.thread_registers}): the values in the order the linearizer
@@ -101,5 +116,5 @@ val copy_entries : Dtype.t -> int
     that a copy of the value stored at [dt] costs. *)
 
 val held_registers : Postrange.Scheduler.t -> Renderer.registers -> int
-(** [held_registers k file] is the registers of [file] that [k]'s reduces'
-    accumulators take. *)
+(** [held_registers k file] is the registers of [file] that the accumulators [k]
+    holds at once take ({!Heuristic.held_registers}). *)

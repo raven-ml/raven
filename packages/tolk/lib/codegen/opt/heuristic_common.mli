@@ -59,3 +59,30 @@ val run : Ops.t -> Ops.t -> Bigint.t
 val stride : Ops.t -> Ops.t -> Bigint.t option
 (** [stride r i] is the stride of the range [r] in the index [i], when a term
     of [i] is [r] or [r * c]: [1] or [c]. *)
+
+val ranges_of : ?reduce:bool -> K.t -> Ops.Axis_type.t list -> Ops.t list
+(** [ranges_of ?reduce k types] is the ranges of the axes of [k] of a role in
+    [types], reduced if [reduce] ({!Postrange.Scheduler.axes_of}). *)
+
+(** {1:contractions Contractions} *)
+
+val accesses : Ops.t -> Ops.t list
+(** [accesses u] is the accesses [u] computes from, outside the reductions it
+    reads. *)
+
+val reduces_in : Ops.t list -> Ops.t -> bool
+(** [reduces_in over u] is [true] iff [u] reads a reduction that runs in a range
+    of [over]. *)
+
+val sums_product : Ops.t -> bool
+(** [sums_product r] is [true] iff the reduce [r] adds products. *)
+
+val contraction : K.t -> (Ops.t * Ops.t list) option
+(** [contraction k] is [k]'s first reduction that sums a product of two
+    computations of accesses, neither reading a reduction that runs in a range
+    the sum closes, over at least one of [k]'s weak axes: its product and the
+    ranges it closes in the order of [k]'s axes. *)
+
+val contracted : K.t -> Ops.t list
+(** [contracted k] is the ranges [k]'s {!contraction} closes, [[]] if it has
+    none. *)

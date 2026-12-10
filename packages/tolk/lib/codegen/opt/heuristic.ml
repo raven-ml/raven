@@ -29,10 +29,6 @@ let index_of x l =
   in
   go 0 l
 
-(* The ranges of the axes of [k] of a role in [types], reduced if [reduce]. *)
-let ranges_of ?reduce k types =
-  List.map (List.nth (K.rngs k)) (K.axes_of ?reduce k types)
-
 (* The rows of the range [m] that read one value of an operand of [k]'s
    product: the gcd of the runs of the operands that read [m] only as
    [m / d], as a block's rows read their owner's matrix at [owner[r / c]], or
@@ -117,54 +113,6 @@ let unroll_beside k tk own =
       List.iter
         (fun r -> if List.exists (fun a -> beside core a r) loads then unroll r)
         reduces
-
-(* Contractions *)
-
-(* The accesses [u] computes from, outside the reductions it reads. *)
-let accesses u =
-  List.filter
-    (fun x -> op x = Op.Index)
-    (toposort ~calls:Skip ~gate:(fun x -> op x <> Op.Reduce) u)
-
-(* Whether [u] reads a reduction that runs in a range of [over]: a sum over
-   [over] would compute it again at each of its trips. A reduction that runs
-   in none is a value of the outputs alone, as a row's expert that a
-   reduction over the experts finds. *)
-let reduces_in over u =
-  List.exists
-    (fun x ->
-      op x = Op.Reduce && List.exists (fun c -> Nodes.mem c (ranges x)) over)
-    (Nodes.to_list (backward_slice_with_self ~calls:Skip u))
-
-(* Whether the reduce [r] adds products. *)
-let sums_product r =
-  (match arg r with Reduce { op = Op.Add; _ } -> true | _ -> false)
-  && op (nth r 0) = Op.Mul
-
-(* [k]'s contraction: its first reduction that sums a product of two
-   computations of accesses, neither reading a reduction that runs in a
-   range the sum closes, over at least one of [k]'s weak axes, and the ranges
-   it closes in the order of [k]'s axes. A reduction an operand reads, such as
-   a row's expert, comes before it. *)
-let contraction k =
-  List.find_map
-    (fun r ->
-      if not (sums_product r) then None
-      else
-        let m = nth r 0 in
-        let over =
-          List.filter
-            (fun u -> List.memq u (List.tl (src r)))
-            (ranges_of ~reduce:true k [ Weak ])
-        in
-        let operand o = accesses o <> [] && not (reduces_in over o) in
-        if over <> [] && operand (nth m 0) && operand (nth m 1) then
-          Some (m, over)
-        else None)
-    (K.reduceops k)
-
-let contracted k =
-  match contraction k with Some (_, over) -> over | None -> []
 
 (* The accesses of [k]'s contraction's product. A load after the reduce, as a
    bias, shares no element of the product. *)
@@ -354,10 +302,6 @@ let staged_tile ~core_threads k tk rngs split =
             Some two_stages
           end
           else None)
-
-(* The longest reduce axis that [unroll] unrolls whole, which no group
-   pads. *)
-let unroll_whole = 32
 
 (* Partial forms
 
@@ -1332,31 +1276,39 @@ let upcast_more ~waste ~four_first k =
 let unroll k =
   let small n = holds Sint.(K.upcast_size k <= Int n) in
   let unrollable () = K.upcastable_dims ~reduce:true k in
+  let at_most n x = Bigint.(leq x (of_int n)) in
+  let fits held axis n = fits held ~unroll:(axis, n) k in
   if
     unrollable () <> []
     && (small 4 || K.axes_of ~reduce:true k [ Upcast ] = [])
     && unroll_room k
   then
-    let s = size_at k (last (unrollable ())) in
-    let at_most n x = Bigint.(leq x (of_int n)) in
-    let fits held axis n = fits held ~unroll:(axis, n) k in
-    let axis = last (unrollable ()) and held = thread k in
-    if at_most unroll_whole s then
-      begin if fits held axis 0 && try_split k axis 0 Opt.Upcast then
-        (* if it's small, upcast a second reduce dimension too *)
-        match unrollable () with
-        | [] -> ()
-        | dims ->
-            let next = last dims and held = thread k in
-            if at_most 3 s && at_most 3 (size_at k next) then
-              begin if fits held next 0 then
-                ignore (try_split k next 0 Opt.Upcast)
-              end
-            else if at_most 3 s && on_host k then
-              unroll_vector k ~fits:(fits held next) (Bigint.to_int s) next
-      end
-    else if divisible (shape_at k axis) 4 && fits held axis 4 then
-      ignore (try_split k axis 4 Opt.Upcast)
+    match contraction_unroll k with
+    | Some axis ->
+        let held = thread k in
+        if at_most unroll_whole (size_at k axis) && fits held axis 0 then
+          ignore (try_split k axis 0 Opt.Upcast)
+        else if divisible (shape_at k axis) 4 && fits held axis 4 then
+          ignore (try_split k axis 4 Opt.Upcast)
+    | None ->
+        let s = size_at k (last (unrollable ())) in
+        let axis = last (unrollable ()) and held = thread k in
+        if at_most unroll_whole s then
+          begin if fits held axis 0 && try_split k axis 0 Opt.Upcast then
+            (* if it's small, upcast a second reduce dimension too *)
+            match unrollable () with
+            | [] -> ()
+            | dims ->
+                let next = last dims and held = thread k in
+                if at_most 3 s && at_most 3 (size_at k next) then
+                  begin if fits held next 0 then
+                    ignore (try_split k next 0 Opt.Upcast)
+                  end
+                else if at_most 3 s && on_host k then
+                  unroll_vector k ~fits:(fits held next) (Bigint.to_int s) next
+          end
+        else if divisible (shape_at k axis) 4 && fits held axis 4 then
+          ignore (try_split k axis 4 Opt.Upcast)
 
 (* if nothing at all is upcasted and it's easy to, do an upcast *)
 let upcast_one k =

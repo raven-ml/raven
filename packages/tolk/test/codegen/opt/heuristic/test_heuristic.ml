@@ -1838,6 +1838,16 @@ let host file =
   Kernel_opts.renderer_of_row (fun column ->
       if column = "registers" then file_id file else row column)
 
+(* The host's renderer without its registers. *)
+let unbudgeted =
+  let row =
+    List.find
+      (fun cell -> cell "renderer" = "cpu")
+      (Golden.rows "renderers.golden")
+  in
+  Kernel_opts.renderer_of_row (fun column ->
+      if column = "registers" then "" else row column)
+
 (* The kernels of lorenz_simple's step that the tolk bench times, without the
    optimisations a search chose for them. *)
 let lorenz =
@@ -1969,6 +1979,96 @@ let held_cases =
         opts;
       equal int expected (Heuristic.held_registers s (registers avx2)))
 
+(* Where a kernel's second sum runs: in a loop of its own after the
+   contraction's ([Apart]), over the contraction's own range ([Shared]), inside
+   the contraction's loop ([Nested]), or before it, its value a factor of the
+   contraction's product ([Fed]). *)
+type second_sum = Apart | Shared | Nested | Fed
+
+(* [out[i, j] = Σ_r a[i, r] b[r, j] + inner (Σ_q c[., q] d[q, j])] over [rows]
+   [i], [cols] [j], [depth] [r] and [terms] [q], in float32 but the second sum,
+   of [second_type], float64 by default. [c] reads [i] where the second sum is
+   [Apart], [Shared] or [Fed], [r] where it is [Nested], inside the
+   contraction's product. [Fed] multiplies the contraction's product by the
+   second sum: [Σ_r a[i, r] b[r, j] inner (Σ_q c[i, q] d[q, j])]. *)
+let two_sums ?(second_type = Dtype.Float64) ~rows ~cols ~depth ~terms second =
+  let open Ops.O in
+  let param slot size dt = Shape.param ~shape:[ Ops.Int size ] slot dt in
+  let terms = if second = Shared then depth else terms in
+  let out = param 0 Stdlib.(rows * cols) Dtype.Float32
+  and a = param 1 Stdlib.(rows * depth) Dtype.Float32
+  and b = param 2 Stdlib.(depth * cols) Dtype.Float32
+  and c = param 3 Stdlib.(max rows depth * terms) second_type
+  and d = param 4 Stdlib.(terms * cols) second_type in
+  let i = Ops.range ~axis_type:Weak (Ops.Int rows) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Ops.Int cols) [ 1 ]
+  and r = Ops.range ~axis_type:Weak (Ops.Int depth) [ 2 ] in
+  let q =
+    if second = Shared then r
+    else Ops.range ~axis_type:Weak (Ops.Int terms) [ 3 ]
+  in
+  let inner =
+    let row = if second = Nested then r else i in
+    let sum =
+      Ops.reduce
+        (Ops.index c [ (row * int terms) + q ]
+        * Ops.index d [ (q * int cols) + j ])
+        Add [ q ]
+    in
+    if Dtype.equal second_type Dtype.Float32 then sum
+    else Ops.cast sum Dtype.Float32
+  in
+  let row = Ops.index a [ (i * int depth) + r ]
+  and column = Ops.index b [ (r * int cols) + j ] in
+  let sum =
+    match second with
+    | Nested -> Ops.reduce (row * (column + inner)) Add [ r ]
+    | Fed -> Ops.reduce (row * column * inner) Add [ r ]
+    | Apart | Shared -> Ops.reduce (row * column) Add [ r ] + inner
+  in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store (Ops.index out [ (i * int cols) + j ]) sum) [ i; j ] ]
+
+(* Registers held on AVX2's file by [two_sums]' float32 and float64 sums over 8
+   columns stored at consecutive addresses by 4 rows: 32 lanes each, 4 registers
+   of floats and 8 of doubles. Sums that run at once hold both, 12; sums in
+   loops one after the other hold the larger, 8, but where the second, of at
+   most 32 terms and the kernel's last reduce axis, the unroll takes whole: it
+   then runs as straight-line code beside the first's results, 12. Where the
+   contraction sums more terms, the unroll takes the contraction's and the
+   second loops. A sum whose value the other's product reads holds its results
+   through the other's loop, 12. *)
+let held_apart =
+  let up axis amount =
+    Opt.Split { axis; amount; target = Opt.Upcast; top = false }
+  in
+  let avx2 = (16, 32) in
+  cases "on AVX2 the accumulators of two sums" ~id:fst
+    [
+      ("in loops one after the other take the larger, 8", (Apart, 64, 64, 8));
+      ("of one loop take both, 12", (Shared, 64, 64, 12));
+      ("one inside the other's loop take both, 12", (Nested, 64, 64, 12));
+      ( "one of 16 terms the unroll takes whole after the other's loop of 4 \
+         take both, 12",
+        (Apart, 4, 16, 12) );
+      ( "one of 4 terms after a loop of 64 whose unroll the contraction takes \
+         take the larger, 8",
+        (Apart, 64, 4, 8) );
+      ( "one whose value the other's product reads take both, 12",
+        (Fed, 256, 64, 12) );
+    ]
+    (fun (_, (second, depth, terms, expected)) ->
+      let k = two_sums ~rows:16 ~cols:64 ~depth ~terms second in
+      let s = K.v k (host avx2) in
+      K.convert_loop_to_global s;
+      List.iter
+        (fun o ->
+          match K.apply_opt s o with
+          | Ok _ -> ()
+          | Error e -> failf "%a: %s" Opt.pp o e)
+        [ up 1 8; up 0 4 ];
+      equal int expected (Heuristic.held_registers s (registers avx2)))
+
 let budget_rows =
   List.concat_map
     (fun (name, k) -> List.map (fun file -> (name, k, file)) files)
@@ -1978,26 +2078,38 @@ let budget_rows =
    the kernel after: where a later split nests a stored term, as
    [(a * 4 + b) * 3 + c], the term is no consecutive run. *)
 let r_128 = "r_128_16_3_4_4_3_3_400_400"
-let budget_checked (name, _, file) = not (name = r_128 && file = (16, 32))
+let r_32_256 = "r_32_256_50_4_4_2_4_4"
 
 let budget =
   group "the register budget"
     [
       cases "a kernel's accumulators take at most half the registers"
         ~id:(fun (name, _, file) -> name ^ " " ^ file_id file)
-        (List.filter budget_checked budget_rows)
+        budget_rows
         (fun (name, k, file) ->
           let s = optimized (Lazy.force k) file in
           at_most ~msg:name int ~than:(fst file / 2)
             (Heuristic.held_registers s (registers file)));
       (* 4 reduces of 12 output lanes, read as 3 at consecutive addresses a
-         register. *)
-      test "r_128 on AVX2 reads 16 registers once its stored term is nested"
+         register, in two loops one after the other, 2 reduces each. *)
+      test "r_128 on AVX2 reads 8 registers once its stored term is nested"
         (fun () ->
           let k = Lazy.force (List.assoc r_128 host_kernels) in
-          equal int 16
+          equal int 8
             (Heuristic.held_registers (optimized k (16, 32))
                (registers (16, 32))));
+      (* A sum over a loop of 4 trips, then a sum of 4 terms the unroll takes
+         whole, added: 16 lanes stored at consecutive addresses by 2 rows, 32
+         lanes, 4 registers a sum. The sum unrolled whole runs as straight-line
+         code beside the loop's results, so both hold 8 registers at once and
+         the rows take 2. *)
+      test "r_32_256 on AVX2 holds its sum unrolled whole beside its loop's"
+        (fun () ->
+          let k = Lazy.force (List.assoc r_32_256 host_kernels) in
+          let s = optimized k (16, 32) in
+          equal int ~msg:"output lanes" 32 (output_lanes s);
+          equal int ~msg:"registers" 8
+            (Heuristic.held_registers s (registers (16, 32))));
       test "the kernels the budget is checked on have each of its shapes"
         (fun () ->
           let found =
@@ -2945,6 +3057,79 @@ let room_past_32 =
       equal ~msg:"output lanes" int 128 (output_lanes s);
       equal ~msg:"iteration lanes" int 512 (iteration_lanes s))
 
+(* The lanes [s]'s float32 sum and its float64 sum each unroll: the product of
+   the upcast ranges each closes. *)
+let sums_unrolled s =
+  let unrolled dt =
+    List.fold_left
+      (fun n red ->
+        if not (Dtype.equal (Ops.dtype red) dt) then n
+        else
+          List.fold_left
+            (fun n r -> if is_upcast r then n * Bigint.to_int (size r) else n)
+            n
+            (List.tl (Ops.src red)))
+      1 (K.reduceops s)
+  in
+  (unrolled Dtype.Float32, unrolled Dtype.Float64)
+
+(* On AVX2, [two_sums] of 16 rows by 64 columns. Where its second sum runs in a
+   loop of its own after the contraction's and sums fewer terms, the
+   contraction's last axis unrolls, whole where it fits, by 4 otherwise, and the
+   second sum's terms do not: the tile leaves room for 4 of its lanes. Inside
+   the contraction's loop, or summing more terms, the last reduce axis, the
+   second sum's, unrolls: whole where it is at most 32, by 4 otherwise. *)
+let contraction_unrolls =
+  cases "on the host a contraction beside a sum" ~id:fst
+    [
+      ( "of 4 terms in a loop of its own unrolls its 64 terms by 4",
+        (Apart, 64, 4, (4, 1)) );
+      ("of 4 terms inside its loop leaves its 64 terms", (Nested, 64, 4, (1, 4)));
+      ( "of 64 terms in a loop of its own leaves its 4 terms",
+        (Apart, 4, 64, (1, 4)) );
+    ]
+    (fun (_, (second, depth, terms, expected)) ->
+      let k = two_sums ~rows:16 ~cols:64 ~depth ~terms second in
+      equal (pair int int) expected (sums_unrolled (optimized k (16, 32))))
+
+(* The contraction's last axis unrolls whole where that fits: 8 columns by 4
+   rows, float32 sums of 8 and 4 terms, 32 lanes unrolled by 8, hold 4 registers
+   each at once. *)
+let contraction_whole =
+  test "on AVX2 a contraction of 8 terms beside a sum of 4 unrolls whole"
+    (fun () ->
+      let k =
+        two_sums ~second_type:Dtype.Float32 ~rows:16 ~cols:8 ~depth:8 ~terms:4
+          Apart
+      in
+      equal (pair int int) (8, 1) (sums_unrolled (optimized k (16, 32))))
+
+(* A host that knows no registers takes tinygrad's unroll: the last reduce axis,
+   the second sum's 4 terms, whole. *)
+let unbudgeted_unroll =
+  test "on a host that knows no registers a sum of 4 terms unrolls whole"
+    (fun () ->
+      let s =
+        K.v (two_sums ~rows:16 ~cols:64 ~depth:64 ~terms:4 Apart) unbudgeted
+      in
+      K.convert_loop_to_global s;
+      equal (pair int int) (1, 4)
+        (sums_unrolled (Heuristic.hand_coded_optimizations s)))
+
+(* On AVX2, 64 rows of a float32 product of 1024 terms by 512 columns plus a
+   remainder of [terms] float32 terms in a loop of its own. The contraction's
+   unroll leaves a remainder of 32 terms looping, as one of 33, so both sums'
+   accumulators are held one after the other: 4 rows by 16 columns. *)
+let remainder_tiles =
+  cases "on AVX2 a contraction beside a remainder of" ~id:fst
+    [ ("32 terms tiles 64 lanes", 32); ("33 terms tiles 64 lanes", 33) ]
+    (fun (_, terms) ->
+      let k =
+        two_sums ~second_type:Dtype.Float32 ~rows:64 ~cols:512 ~depth:1024
+          ~terms Apart
+      in
+      equal int 64 (output_lanes (optimized k (16, 32))))
+
 (* The tensor core's floor *)
 
 (* A renderer of CDNA's cores, whose workgroup is 64 threads. *)
@@ -3435,16 +3620,6 @@ let rows_pad o =
     (function Opt.Padto { axis = 0; amount } -> Some amount | _ -> None)
     (K.applied_opts o)
 
-(* The host's renderer without its registers. *)
-let unbudgeted =
-  let row =
-    List.find
-      (fun cell -> cell "renderer" = "cpu")
-      (Golden.rows "renderers.golden")
-  in
-  Kernel_opts.renderer_of_row (fun column ->
-      if column = "registers" then "" else row column)
-
 (* A tile's rows: half the registers, at most 16; 4 on a host that knows no
    registers; none off the host. *)
 let tile_rows_cases =
@@ -3495,7 +3670,7 @@ let tile_outputs_cases =
 let tile_outputs_bound =
   cases "a host kernel's outputs fit a tile of each of its reduces"
     ~id:(fun (name, _, file) -> name ^ " " ^ file_id file)
-    (List.filter budget_checked budget_rows)
+    budget_rows
     (fun (name, k, file) ->
       let s = optimized (Lazy.force k) file in
       List.iter
@@ -5102,6 +5277,10 @@ let () =
                  iterations_bounded;
                  room_for_unroll;
                  room_past_32;
+                 contraction_unrolls;
+                 contraction_whole;
+                 unbudgeted_unroll;
+                 remainder_tiles;
                  vectors_bounded;
                ];
            ];
@@ -5118,6 +5297,6 @@ let () =
          tile_rows_cases;
          tile_outputs_cases;
          copy_entries_cases;
-         group "held_registers" [ held_cases ];
+         group "held_registers" [ held_cases; held_apart ];
          live_registers;
        ])

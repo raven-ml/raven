@@ -11,6 +11,7 @@
 # pending: wall_time of adam_mlp/render, to record on a quiet machine
 # pending: wall_time of adam_mlp/schedule, to record on a quiet machine
 # pending: wall_time of writes/schedule-law-fresh, to record on a quiet machine
+# pending: wall_time of lorenz/r_128_16_3_4_4_3_3_400_400/heuristic, to record on a quiet machine
 
 adam_mlp/codegen-fresh	alloc_words	batch=1	n=20	1.206e+07	1.199e+07 1.200e+07 1.201e+07 1.201e+07 1.202e+07 1.202e+07 1.203e+07 1.204e+07 1.204e+07 1.205e+07 1.206e+07 1.206e+07 1.207e+07 1.209e+07 1.210e+07 1.210e+07 1.210e+07 1.211e+07 1.212e+07 1.213e+07
 adam_mlp/kernel_graph-fresh	alloc_words	batch=1	n=20	4.370e+05	4.344e+05 4.345e+05 4.353e+05 4.355e+05 4.355e+05 4.360e+05 4.362e+05 4.364e+05 4.366e+05 4.367e+05 4.373e+05 4.378e+05 4.383e+05 4.384e+05 4.385e+05 4.385e+05 4.386e+05 4.390e+05 4.395e+05 4.396e+05

@@ -1102,6 +1102,24 @@ let jit_rows () =
     warm "square-then-matmul-float32-2048x4096-by-2"
       (fun () -> Rune.jit (pair_fn ()) (fun x m -> Nx.matmul (Nx.mul x x) m))
       (fun f -> synced (f square_x square_m));
+    (* A product of 64 rows by a 4096 by 512 matrix plus one of 128 more columns
+       by a 128 by 512 matrix, as a quantised product adds its remainder over
+       blocks of 32: one kernel, whose second sum runs in a loop after the
+       product's. On the host its tile and unroll are the product's alone. *)
+    warm "matmul-plus-remainder-float32-64x4096-by-512"
+      (fun () ->
+        let x = between f32 73 (-1.) 1. [| 64; 4096 |]
+        and w = between f32 74 (-1.) 1. [| 4096; 512 |]
+        and s = between f32 75 (-1.) 1. [| 64; 128 |]
+        and v = between f32 76 (-1.) 1. [| 128; 512 |] in
+        let f =
+          Rune.jit
+            Nx.Ptree.(
+              tensor @-> tensor @-> tensor @-> tensor @-> returns tensor)
+            (fun x w s v -> Nx.add (Nx.matmul x w) (Nx.matmul s v))
+        in
+        fun () -> f x w s v)
+      (fun f -> synced (f ()));
     (* A dropout mask of 1024 by 1024 that two operations read, a product and a
        column sum: on the host it is stored at float32, the type both read. *)
     warm "dropout-mask-float32-1024x1024"

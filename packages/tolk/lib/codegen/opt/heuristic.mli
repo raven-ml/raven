@@ -243,10 +243,11 @@
       4 for a [bfloat16] product no core takes, halved while they do not
       divide it or leave each fewer than 16 trips; their partials are added
       through shared memory, as a group's are.
-    - The last unrollable axis of any other kernel is unrolled whole if of
-      size at most 32 (and a second one if both are at most 3), or else by
-      4, when at most 4 lanes are upcast or no reduce axis is, and fewer
-      than 64.
+    - The last unrollable axis of any other kernel is unrolled whole if of size
+      at most 32 (and a second one if both are at most 3), or else by 4, when at
+      most 4 lanes are upcast or no reduce axis is, and fewer than 64; on a host
+      that knows its registers, a contraction's axis can take its place
+      ({{!section-budget}the budget}).
     - If nothing is upcast, the last upcastable axis is upcast by 4 when 4
       divides it.
     - On a renderer with local indices, global and weak axes of a constant
@@ -291,17 +292,17 @@
 
     A kernel of the host with a reduce, for a renderer that knows its vector
     registers ({!Renderer.t.registers}), counts its lanes in registers
-    ({!held_registers}): its upcasts after the masked and shared ones, and
-    its unroll, take only what keeps its accumulators within half the
-    registers, each conversion within 64 lanes, those of the upcast axes
-    its value reads that hold distinct values ([n] lanes of an axis read as
-    a quotient by [d] hold [n / gcd n d], and a reduce's lanes are summed
-    before it), and an iteration within 512 lanes, the product of its upcast
-    axes, the unrolled ones among them; an output upcast counts too the lanes
-    an unroll of the last unrollable axis would take, the axis whole when it
-    holds at most 32, 4 otherwise. A file of no fewer registers, each no
-    narrower, takes no fewer output lanes. These upcasts apply however few
-    elements the upcastable axes hold.
+    ({!held_registers}): its upcasts after the masked and shared ones, and its
+    unroll, take only what keeps its accumulators within half the registers,
+    each conversion within 64 lanes, those of the upcast axes its value reads
+    that hold distinct values ([n] lanes of an axis read as a quotient by [d]
+    hold [n / gcd n d], and a reduce's lanes are summed before it), and an
+    iteration within 512 lanes, the product of its upcast axes, the unrolled
+    ones among them; an output upcast counts too the fewest lanes the unroll
+    would take: the last unrollable axis whole where it holds at most 32 and no
+    contraction takes the unroll in its place, 4 otherwise. A file of no fewer registers, each no narrower, takes no fewer
+    output lanes. These upcasts apply however few elements the upcastable axes
+    hold.
 
     The first upcasts the axis its stores write at unit stride, when every
     access that reads the axis reads it at unit stride, by the largest power
@@ -313,6 +314,15 @@
     fill fewer registers than the target has, and next to a wholly unrolled
     axis of at most 3, unrolls the next reduce axis by the largest power of
     two that keeps the unrolled lanes within a vector of the reduce's type.
+
+    On a host that knows its registers, where the last unrollable axis is a
+    sum's that does not run at once with the kernel's contraction
+    ({!held_registers}) and sums fewer terms than it, as a remainder's summed
+    after a product's main loop, the contraction's last unrollable axis takes
+    the unroll in its place, whole where that fits and it holds at most 32
+    values, else by 4 where 4 divides it and fits: the contraction's loop holds
+    the kernel's work, and its unroll makes its sum's dependency chains
+    independent.
 
     A kernel of the host without a reduce takes in place of the upcasts after
     its masked axes one upcast of its last output axis that 2 divides, by the
@@ -464,15 +474,24 @@ val copy_entries : Dtype.t -> int
     runs as a kernel of its own. *)
 
 val held_registers : Postrange.Scheduler.t -> Renderer.registers -> int
-(** [held_registers k file] is the registers of [file] that [k]'s reduces'
-    accumulators take: one accumulator for each output lane of each reduce. A
-    register of [file.bytes] holds as many lanes of a reduce's type as fit, at
-    4 bytes for a type narrower than 4, which C computes as an [int] or a
-    [float], and no more than [k]'s stores write at consecutive addresses as
-    their indices read now: a term a later split nested, as
-    [(a * 4 + b) * 3 + c], is no consecutive run, so the count can exceed
-    what the budget judged before that split. A kernel without a reduce holds
-    nothing. *)
+(** [held_registers k file] is the registers of [file] that the accumulators [k]
+    holds at once take: one accumulator for each output lane of each reduce,
+    counted for each reduce over it and the reduces it runs at once with, those
+    that close a range it closes or run inside a range it closes, inside whose
+    ranges it runs, whose value its body reads or that read its value in their
+    body, the most of those counts. A sum whose loop runs after another's, as a
+    remainder summed after a product's main loop, holds its accumulators only
+    once the other's are done. A sum with no loop, each of its ranges upcast or
+    the last unrollable axis, of at most 32, which the unroll takes whole where
+    no contraction takes it in its place, runs as straight-line code beside the
+    results of the sums it is combined with, and holds its accumulators at once
+    with every other reduce. A register of
+    [file.bytes] holds as many lanes of a reduce's type as fit, at 4 bytes for a
+    type narrower than 4, which C computes as an [int] or a [float], and no more
+    than [k]'s stores write at consecutive addresses as their indices read now:
+    a term a later split nested, as [(a * 4 + b) * 3 + c], is no consecutive
+    run, so the count can exceed what the budget judged before that split. A
+    kernel without a reduce holds nothing. *)
 
 val live_registers : Ops.t -> int
 (** [live_registers sink] is the most 32-bit registers that the values of [sink]

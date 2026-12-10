@@ -82,6 +82,7 @@
 # pending: wall_time of Maps/vmap-scan-capture-64-lanes, to record on a quiet machine
 # pending: wall_time of WarmStart/donated-ties-2000-leaves, to record on a quiet machine
 # pending: wall_time of Jit/callback-over-64-donated, to record on a quiet machine
+# pending: wall_time of Jit/matmul-plus-remainder-float32-64x4096-by-512, to record on a quiet machine
 
 Attention/jit-f32-8x512x64-causal	alloc_words	exact	869
 Attention/jit-f32-decode-8x4096x64	alloc_words	exact	869
@@ -208,6 +209,7 @@ Jit/linear-float32-3328x440-to-1792	wall_time	batch=1	n=20	4.405e-02	3.538e-02 3
 Jit/log-then-matmul-float64-1x4096-by-512	alloc_words	exact	752
 Jit/matmul-64	alloc_words	exact	752
 Jit/matmul-64	wall_time	batch=1024	n=20	6.393e-06	6.288e-06 6.303e-06 6.303e-06 6.314e-06 6.319e-06 6.326e-06 6.328e-06 6.341e-06 6.343e-06 6.388e-06 6.399e-06 6.402e-06 6.418e-06 6.428e-06 6.431e-06 6.432e-06 6.449e-06 6.511e-06 6.657e-06 6.875e-06
+Jit/matmul-plus-remainder-float32-64x4096-by-512	alloc_words	exact	974
 Jit/maximum-matmul-float32-64	alloc_words	exact	752
 Jit/maximum-matmul-float32-64	wall_time	batch=1024	n=20	6.352e-06	6.276e-06 6.303e-06 6.306e-06 6.308e-06 6.321e-06 6.322e-06 6.332e-06 6.336e-06 6.338e-06 6.340e-06 6.363e-06 6.375e-06 6.379e-06 6.381e-06 6.384e-06 6.388e-06 6.410e-06 6.410e-06 6.420e-06 6.431e-06
 Jit/normal-float32-1M	alloc_words	exact	662

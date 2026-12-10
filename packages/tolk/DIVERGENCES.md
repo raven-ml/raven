@@ -5473,23 +5473,35 @@ into D183, which holds its rule, its reason and its pins.
   fewer than 32 lanes; the unroll of the last reduce axis, whole when it is at
   most 32, by 4 otherwise, while the kernel has fewer than 64 lanes).
 - **tolk:** `Heuristic.held_registers` (`held`, `held_share`,
-  `computed_bytes`), `Heuristic_host.fits`, `Heuristic_host.stored_contiguous`,
-  `Heuristic_host.upcast_contiguous`, and `Heuristic.upcast_more`'s and
-  `Heuristic.unroll`'s use of them; `Renderer.registers`, which
-  `Cstyle.clang` takes from `Cpu_arch.registers`.
+  `computed_bytes`, `Heuristic_host.together`), `Heuristic_host.fits`,
+  `Heuristic_host.stored_contiguous`, `Heuristic_host.upcast_contiguous`, and
+  `Heuristic.upcast_more`'s and `Heuristic.unroll`'s use of them, with
+  `Heuristic_host.contraction_unroll` and `Heuristic_host.whole_unroll`;
+  `Renderer.registers`, which `Cstyle.clang` takes from
+  `Cpu_arch.registers`.
 - **Differs:** on the host (the `CPU` device of a renderer that knows its
   vector registers: 16 of 32 bytes on x86-64 with AVX, AVX-512 included, 16
   of 16 without, 32 of 16 on arm64), a reduce kernel's lanes are counted in
   registers, a register holding as many lanes of a reduce's type as fit, at
   4 bytes for a narrower type, and no more than its stores write at
   consecutive addresses (Clang packs a register only as wide as the stores it
-  reads, D187). Every reduce's accumulators, one for each output lane, summed
-  over the kernel with no notion of which loop is hottest, take at most half
-  the registers, judged before each split: a later split that nests a stored
-  term, `(a * 4 + b) * 3 + c`, reads as lanes apart afterwards, so
-  `held_registers` can then exceed the half (`r_128_16_3_4_4_3_3_400_400` on
-  AVX2, 16 of 16); reading through the nest admits more unrolls, and one rune
-  kernel ran 1.7 times slower. The upcasts after the masked and shared ones
+  reads, D187). The accumulators a kernel holds at once, one for each output
+  lane of a reduce, take at most half the registers: for each reduce, its own
+  and those of the reduces it runs at once with (that close a range it
+  closes, run inside a range it closes, inside whose ranges it runs, whose
+  value its body reads or that read its value in their body), the most of
+  those counts. A sum whose loop runs after another's, as a quantised
+  product's remainder summed after its codes' loop, holds its accumulators
+  once the other's are done; a sum with no loop, each of its ranges upcast or
+  the last unrollable axis, of at most 32, which the unroll takes whole where
+  no contraction takes it in its place, runs as straight-line code beside the
+  results of the sums it is combined with, and holds its registers at once
+  with every reduce. The budget is judged
+  before each split: a later split that nests a stored term,
+  `(a * 4 + b) * 3 + c`, reads as lanes apart afterwards, so
+  `held_registers` can then exceed the half; reading through the nest admits
+  more unrolls, and one rune kernel ran 1.7 times slower.
+  The upcasts after the masked and shared ones
   (D92) and the unroll take the budget in place of tinygrad's lane counts:
   - the first output upcast takes the axis the stores write at unit
     stride, when every access that reads it reads it at unit stride, to a
@@ -5503,7 +5515,13 @@ into D183, which holds its rule, its reason and its pins.
     the axis, then the least sum of their strides);
   - the unroll takes what fits, while the lanes upcast fill fewer registers
     than the target has, where tinygrad's take fewer than 64 lanes, 16
-    registers of 4.
+    registers of 4;
+  - where the last unrollable axis is a sum's that does not run at once with
+    the kernel's contraction and sums fewer terms than it, the unroll takes
+    the contraction's last unrollable axis, whole where it fits and holds at
+    most 32, by 4 otherwise, where tinygrad unrolls the last reduce axis; the
+    upcasts before it leave room for 4 of its lanes, and count the sum it
+    takes the unroll from as looping.
 
   Other devices, and a host renderer that knows no registers (riscv64's),
   upcast and unroll as tinygrad does, after D92's rows of a decoded operand,
@@ -5520,12 +5538,35 @@ into D183, which holds its rule, its reason and its pins.
   float32 matmul of 128³ (`host/matmul/heuristic`) takes 30.0-30.5 µs against
   69.8-71.9 on origin/main, under D91's 32 lanes; the fill takes lorenz's
   four-sum kernel (`lorenz/r_128_16_3_4_4_3_3_400_400/heuristic`) from
-  8.01-8.40 ms to 6.23-6.68. A model of which reduces share the hottest loop
-  changed 3 of 864 recorded kernels, none on a GPU; against it, lorenz's
-  `r_128_16_3_4_4_3_3_400_400` runs 1.27-1.37 times slower and its
-  `r_32_256_50_4_4_2_4_4` about 1.2 times faster.
+  8.01-8.40 ms to 6.23-6.68.
   D91's 32 lanes were this budget at a render that filled half of each float32
-  register.
+  register. Counted over the whole kernel, a quantised product and its
+  remainder over blocks of 32, summed in loops one after the other, took half
+  the tile its product holds alone, and the unroll took the remainder's axis,
+  which left the product's loop one dependency chain an accumulator:
+  Q4_K's centred form of 64 bfloat16 rows by a 4096 by 4096 matrix took
+  70.6 ms against 14.8 decoded, and takes 22.5 (512 rows: 562 to 177). On
+  fudge's cores 2 and 3, under the timing lock, three rounds, counting the
+  sums held at once takes lorenz's `r_128_16_3_4_4_3_3_400_400` from
+  5.18-5.30 ms to 2.93-3.07. Counted apart from its loop's sum, the 4-term
+  sum that `r_32_256_50_4_4_2_4_4` unrolls whole let its rows double: it
+  then loaded 32 vector registers at once and spilled, 4.40-4.45 ms against
+  2.97-3.06; counted with it, the kernel keeps its rows. The contraction's
+  unroll beside a sum of more terms took `r_32_3_2_4_3_400` from 8.6 µs to
+  22.4, so a sum of at least the contraction's terms keeps it. A sum whose
+  value another's body reads holds its lanes through that loop: counted apart,
+  16 by 64 outputs of `Σ_r a[i, r] b[r, j] (Σ_q c[i, q] d[q, j])` took 4 by 16
+  lanes and read 4 vector operands from the stack each trip of its loop;
+  counted at once, they take 1 by 32 and read none. A remainder the
+  contraction's unroll leaves looping counts as a loop whatever its terms:
+  counted as unrolled whole, 32 terms beside 64 rows of 1024 by 512 took 1 by
+  16 lanes, 0.91-0.94 ms, against 4 by 16 and 0.37 at 33 terms; both take 4
+  by 16, 0.366-0.378 ms. The upcasts leave room for 4 of the contraction's
+  lanes, the fewest its unroll takes: room for its block of 32 whole took
+  Q4_K's 64 rows from 22.5 ms to 31.7. Of the plans the heuristic makes in
+  one run of each suite, 2 of 6,706 in rune's `test_jit` change, 0 of 1,451
+  in `test_lower_reduce`, 0 of 112 in kaun's decode bench and 1 of 28 in
+  tolk's bench, `r_128_16_3_4_4_3_3_400_400`; none on a GPU.
 - **Pinned by:** the Heuristic suite: `the host's budget › on AVX2 a
   kernel's accumulators hold` (every case), `the host's budget › the register
   budget › a kernel's accumulators take at most half the registers` and
@@ -5539,8 +5580,16 @@ into D183, which holds its rule, its reason and its pins.
   and `avx2` (16 × 32) cases; the Cpu_arch suite's `registers › are the
   count and bytes the arch names:` (every case) and the Cstyle suite's `the
   vector registers of a CPU target › are its arch's, whatever Clang is run:`;
-  the tolk bench's `host/*/heuristic` and
-  `lorenz/*/heuristic` rows on fudge.
+  the Heuristic suite's `the host's budget › the register budget › r_128 on
+  AVX2 reads 8 registers once its stored term is nested` and `› r_32_256 on
+  AVX2 holds its sum unrolled whole beside its loop's`, `the host's lanes ›
+  on the host a contraction beside a sum` (every case), `› on AVX2 a
+  contraction of 8 terms beside a sum of 4 unrolls whole`, `› on a host that
+  knows no registers a sum of 4 terms unrolls whole`, `› on AVX2 a
+  contraction beside a remainder of` (every case) and
+  `held_registers › on AVX2 the accumulators of two sums` (every case); the
+  tolk bench's `host/*/heuristic` and `lorenz/*/heuristic` rows and rune's
+  `Jit/matmul-plus-remainder-float32-64x4096-by-512` on fudge.
 
 ## D187. The host's stores take a full vector register
 
@@ -6707,10 +6756,10 @@ against 2.77).
   distinct values, `n / gcd n d` of `n` lanes read as a quotient by `d`,
   and none of a reduce's closed axes, whose lanes it sums first. They also
   keep an iteration within 512 lanes, the product of the upcast axes, the
-  unrolled ones among them; an output upcast counts too the lanes an unroll
-  of the last unrollable axis would take, the axis whole when it holds at
-  most 32, 4 otherwise, as tinygrad's 32 output lanes leave room below its
-  64 for the unroll. Clang computes at most 64 lanes of a vector operation
+  unrolled ones among them; an output upcast counts too the fewest lanes the
+  unroll would take, the last unrollable axis whole when it holds at most 32
+  and no contraction takes the unroll in its place (D186), 4 otherwise, as
+  tinygrad's 32 output lanes leave room below its 64 for the unroll. Clang computes at most 64 lanes of a vector operation
   at once (D141's `Renderer.vector_lanes`): an operation of more lanes is
   vectors of 64 and a last of the rest, and the last 65 lanes are vectors of
   33 and 32, since a rest of one lane would be computed apart, which made

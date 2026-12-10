@@ -7834,7 +7834,7 @@ let vectors =
       test
         "a host sum whose last lane axis holds one lane multiplies vectors of \
          the axis before it" (fun () ->
-          (* ffn_clang's sum holds 16 lanes and a last axis of one: each
+          (* ffn_clang's sums hold runs of 16 lanes and a last axis of one: each
              multiply-add is a vector of the 16 *)
           let row = List.find (fun row -> row "name" = "ffn_clang") rows in
           let scalar u = Ops.op u = Op.Mulacc && Shape.shape_opt u = Some [] in

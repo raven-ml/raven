@@ -43,17 +43,81 @@ let computed_bytes dt = max 4 (Dtype.itemsize dt)
 
 (* Each accumulator held across a loop is a dependency chain: a fused
    multiply-add's latency of 4 cycles on each of 2 pipes leaves 8 chains in
-   flight, and the operands they read take the rest. So the kernel's
-   accumulators take at most one register in [held_share]: 8 of AVX2's 16, a
-   tile of 16 floats by 4 rows. Past it they spill a loop-carried value into
-   the chain it delays. Every reduce holds one accumulator for each output
+   flight, and the operands they read take the rest. So the accumulators a
+   kernel holds at once take at most one register in [held_share]: 8 of AVX2's
+   16, a tile of 16 floats by 4 rows. Past it they spill a loop-carried value
+   into the chain it delays. Every reduce holds one accumulator for each output
    lane, as many to a register as fit and as its stores write at consecutive
    addresses, since Clang packs registers as wide as the stores. *)
 let held_share = 2
 
+(* The longest reduce axis that the unroll takes whole, which no group pads. *)
+let unroll_whole = 32
+
+(* Whether the reduces [a] and [b] hold their accumulators at once: they close a
+   common range, as two sums of one loop, one runs inside a loop the other
+   closes, or one's value is a source of the other's body, which holds that
+   value's lanes through its loop. A sum whose loop runs after another's, as the
+   remainder of a product summed after its main loop, holds its accumulators
+   once the other's are done. *)
+let together a b =
+  let inside a b =
+    List.exists (fun r -> Nodes.mem r (ranges a)) (ended_ranges b)
+  in
+  let feeds a b = Nodes.mem a (backward_slice ~calls:Skip b) in
+  a == b
+  || List.exists (fun r -> List.memq r (ended_ranges b)) (ended_ranges a)
+  || inside a b || inside b a || feeds a b || feeds b a
+
+(* On a host that knows its registers, the last unrollable axis of [k]'s
+   contraction where the kernel's last unrollable axis is a sum's that does not
+   run at once with the contraction and sums fewer terms, as the remainder of a
+   product summed in a loop after its main loop: unrolled, the remainder would
+   leave the product's loop, which holds the kernel's work, one dependency chain
+   an accumulator. A sum of at least the contraction's terms keeps the unroll:
+   lorenz's r_32_3_2_4_3_400, a contraction of 3 terms beside a sum of 400, ran
+   2.6 times slower with its contraction unrolled. *)
+let contraction_unroll k =
+  let rngs = K.rngs k and dims = List.rev (K.upcastable_dims ~reduce:true k) in
+  let closing r =
+    List.find_opt (fun u -> List.memq r (ended_ranges u)) (K.reduceops k)
+  in
+  (* The terms [u] sums: the product of the extents of the ranges it closes. *)
+  let terms u =
+    List.fold_left
+      (fun n r ->
+        match List.find_index (fun x -> x == r) rngs with
+        | Some i -> Bigint.mul n (size_at k i)
+        | None -> n)
+      Bigint.one (ended_ranges u)
+  in
+  match (contracted k, dims) with
+  | [], _ | _, [] -> None
+  | _ when not (budgeted k) -> None
+  | over, last_axis :: _ -> (
+      match (closing (List.nth rngs last_axis), closing (List.hd over)) with
+      | Some sum, Some product
+        when (not (together sum product))
+             && Bigint.gt (terms product) (terms sum) ->
+          List.find_opt (fun axis -> List.memq (List.nth rngs axis) over) dims
+      | _ -> None)
+
+(* The axis the unroll of [k] takes whole if it unrolls it: the last unrollable
+   axis, of at most [unroll_whole], where the contraction does not take the
+   unroll ({!contraction_unroll}). A contraction's axis is unrolled whole only
+   where that fits, and by 4 otherwise. *)
+let whole_unroll k =
+  match (contraction_unroll k, List.rev (K.upcastable_dims ~reduce:true k)) with
+  | None, axis :: _ -> (
+      match known_size (shape_at k axis) with
+      | Some n when Bigint.(leq n (of_int unroll_whole)) -> Some axis
+      | _ -> None)
+  | _ -> None
+
 (* The registers the accumulators of [k]'s reduces take once [upcast], if any,
-   upcasts an axis by [n] lanes. *)
-let held ?upcast k (file : Renderer.registers) =
+   upcasts an axis by [n] lanes: the most that a reduce and the reduces it runs
+   at once with take. *)
+let held ?upcast ?unroll k (file : Renderer.registers) =
   let rngs = K.rngs k and shape = K.full_shape k in
   let lanes = match upcast with Some (_, n) -> n | None -> 1 in
   let axis_size r =
@@ -98,13 +162,36 @@ let held ?upcast k (file : Renderer.registers) =
       (fun c b -> if List.memq b stored then max c (run (idx b)) else c)
       1 (K.bufs k)
   in
-  let lanes_registers n dt =
-    let per = min (max 1 (file.bytes / computed_bytes dt)) packed in
-    (n + per - 1) / per
+  let taken u =
+    let per = min (max 1 (file.bytes / computed_bytes (dtype u))) packed in
+    (output + per - 1) / per
   in
+  let reduces = K.reduceops k in
+  (* A sum whose ranges the unroll takes whole, or will ({!whole_unroll}), has
+     no loop: it runs as straight-line code beside the results of the sums it
+     is combined with. *)
+  let whole r =
+    axis_type r = Upcast
+    ||
+    match unroll with
+    | Some (a, n) when List.nth rngs a == r -> n = 0 || axis_size r = Some n
+    | _ -> false
+  in
+  let last =
+    if unroll = None then Option.map (List.nth rngs) (whole_unroll k) else None
+  in
+  let ahead r = Option.fold ~none:false ~some:(( == ) r) last in
+  let straight u =
+    List.for_all (fun r -> whole r || ahead r) (ended_ranges u)
+  in
+  let at_once u v = together u v || straight u || straight v in
   List.fold_left
-    (fun total u -> total + lanes_registers output (dtype u))
-    0 (K.reduceops k)
+    (fun most u ->
+      List.fold_left
+        (fun n v -> if at_once u v then n + taken v else n)
+        0 reduces
+      |> max most)
+    0 reduces
 
 (* A conversion computes as one vector the lanes upcast of every axis its value
    reads, and on the host the number of them decides whether a product unrolls
@@ -232,15 +319,13 @@ let conversion_lanes ?upcast ?unroll k =
    outside its output loop. *)
 let iteration_lanes = 512
 
-(* The lanes an unroll of [k]'s last unrollable axis would take: the axis
-   whole when it holds at most 32, 4 otherwise. *)
+(* The fewest lanes the unroll of [k] would take: an axis it takes whole
+   ({!whole_unroll}) whole, 4 otherwise. *)
 let unroll_lanes k =
-  match List.rev (K.upcastable_dims ~reduce:true k) with
-  | [] -> 1
-  | axis :: _ -> (
-      match known_size (shape_at k axis) with
-      | Some n when Bigint.(leq n (of_int 32)) -> Bigint.to_int n
-      | _ -> 4)
+  match (whole_unroll k, K.upcastable_dims ~reduce:true k) with
+  | Some axis, _ -> Bigint.to_int (size_at k axis)
+  | None, [] -> 1
+  | None, _ -> 4
 
 (* The lanes an iteration of [k] computes once [upcast] and [unroll] are
    applied, those the unroll would take after an upcast among them, if its
@@ -264,7 +349,7 @@ let within_file ?upcast ?unroll k =
   match registers k with
   | None -> true
   | Some file -> (
-      held ?upcast k file <= file.count / held_share
+      held ?upcast ?unroll k file <= file.count / held_share
       && conversion_lanes ?upcast ?unroll k <= converted_lanes
       &&
       match lanes_after ?upcast ?unroll k with
