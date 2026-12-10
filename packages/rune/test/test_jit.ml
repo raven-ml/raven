@@ -9989,7 +9989,8 @@ let () =
                zero_selections test_zero_selection;
              prop ~count:16
                ~examples:(Batch.chunks 8 Widened_zeros.examples)
-               "a selection of a widened float and a zero gives eager's bits"
+               "a selection of a zero and a widened float or a product of them \
+                gives eager's bits"
                (Batch.drawn 8 Widened_zeros.gen)
                (Widened_zeros.laws (module Nx.Host));
              test "a selection of a minimum against its constant is exact"

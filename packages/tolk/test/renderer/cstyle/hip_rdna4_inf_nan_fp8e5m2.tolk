@@ -1,4 +1,4 @@
-# tolk D27 D342 D508 golden=1ca676f2dd709449e1c4e9bdf103bb21
+# tolk D27 D88 D342 D508 golden=1ca676f2dd709449e1c4e9bdf103bb21
 #define INFINITY (__builtin_inff())
 #define NAN (__builtin_nanf(""))
 typedef long unsigned int size_t;
@@ -22,13 +22,13 @@ extern "C" __attribute__((global)) void __attribute__((amdgpu_flat_work_group_si
   float cast2 = __builtin_amdgcn_cvt_f32_bf8((unsigned int)val0.z, 0);
   float cast3 = __builtin_amdgcn_cvt_f32_bf8((unsigned int)val0.w, 0);
   hip_bf8 alu1 = ((cast0<-1.0f)?__builtin_bit_cast(hip_bf8, (unsigned char)(0x7eu)):val0.x);
-  hip_bf8 alu2 = ((0.0f<cast0)?val0.x:f32_to_fp8(INFINITY, 1));
+  hip_bf8 alu2 = ((({float z = 0.0f; __asm__("" : "+v"(z)); z;})<cast0)?val0.x:f32_to_fp8(INFINITY, 1));
   hip_bf8 alu3 = ((cast1<-1.0f)?__builtin_bit_cast(hip_bf8, (unsigned char)(0x7eu)):val0.y);
-  hip_bf8 alu4 = ((0.0f<cast1)?val0.y:f32_to_fp8(INFINITY, 1));
+  hip_bf8 alu4 = ((({float z = 0.0f; __asm__("" : "+v"(z)); z;})<cast1)?val0.y:f32_to_fp8(INFINITY, 1));
   hip_bf8 alu5 = ((cast2<-1.0f)?__builtin_bit_cast(hip_bf8, (unsigned char)(0x7eu)):val0.z);
-  hip_bf8 alu6 = ((0.0f<cast2)?val0.z:f32_to_fp8(INFINITY, 1));
+  hip_bf8 alu6 = ((({float z = 0.0f; __asm__("" : "+v"(z)); z;})<cast2)?val0.z:f32_to_fp8(INFINITY, 1));
   hip_bf8 alu7 = ((cast3<-1.0f)?__builtin_bit_cast(hip_bf8, (unsigned char)(0x7eu)):val0.w);
-  hip_bf8 alu8 = ((0.0f<cast3)?val0.w:f32_to_fp8(INFINITY, 1));
+  hip_bf8 alu8 = ((({float z = 0.0f; __asm__("" : "+v"(z)); z;})<cast3)?val0.w:f32_to_fp8(INFINITY, 1));
   hip_bf8 alu9 = ((cast0<1.0f)?f32_to_fp8(-INFINITY, 1):val0.x);
   hip_bf8 alu10 = ((cast1<1.0f)?f32_to_fp8(-INFINITY, 1):val0.y);
   hip_bf8 alu11 = ((cast2<1.0f)?f32_to_fp8(-INFINITY, 1):val0.z);

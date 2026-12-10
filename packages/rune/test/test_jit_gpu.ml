@@ -3819,7 +3819,8 @@ let () =
              test "bfloat16 gives eager's bits" (casts16 Nx.bfloat16);
              prop ~count:16
                ~examples:(Batch.chunks 8 Widened_zeros.examples)
-               "a selection of a widened float and a zero gives eager's bits"
+               "a selection of a zero and a widened float or a product of them \
+                gives eager's bits"
                (Batch.drawn 8 Widened_zeros.gen)
                widened_zeros;
            ];

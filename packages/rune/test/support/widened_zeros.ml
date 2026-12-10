@@ -8,12 +8,14 @@ open Witness
 
 type cmp = Lt | Le | Eq | Ne
 type use = Alone | Flagged | Beside | Nested | Product
+type operand = Widened | Times | Square
 
 type t =
   | Case : {
       narrow : (float, 'a) Nx.dtype;
       wide : (float, 'b) Nx.dtype;
       z : float;
+      operand : operand;
       cmp : cmp;
       zero_first : bool;
       value_first : bool;
@@ -35,12 +37,19 @@ let use_name = function
   | Product -> "times where p x' 1"
 
 let cmp_name = function Lt -> "<" | Le -> "<=" | Eq -> "=" | Ne -> "<>"
+let operands = [ Widened; Times; Square ]
+
+let operand_name = function
+  | Widened -> "x'"
+  | Times -> "x' * y'"
+  | Square -> "y' * y'"
 
 (* Each widening, as a case's maker. *)
 type make = {
   name : string;
   make :
     z:float ->
+    operand:operand ->
     cmp:cmp ->
     zero_first:bool ->
     value_first:bool ->
@@ -52,12 +61,14 @@ type make = {
 }
 
 let widening name narrow wide =
-  let make ~z ~cmp ~zero_first ~value_first ~use ~narrowed ~n ~pattern =
+  let make ~z ~operand ~cmp ~zero_first ~value_first ~use ~narrowed ~n ~pattern
+      =
     Case
       {
         narrow;
         wide;
         z;
+        operand;
         cmp;
         zero_first;
         value_first;
@@ -82,12 +93,24 @@ let widening_name (Case { narrow; wide; _ }) =
   Format.asprintf "%a to %a" Nx.pp_dtype narrow Nx.pp_dtype wide
 
 let pp ppf
-    (Case { z; cmp; zero_first; value_first; use; narrowed; n; pattern; _ } as c)
-    =
-  let a, b = if zero_first then ("z", "x'") else ("x'", "z") in
-  Format.fprintf ppf "%s, z = %h, m = where (%s %s %s) %s, %s%s, %d of [%a]"
-    (widening_name c) z a (cmp_name cmp) b
-    (if value_first then "x' z" else "z x'")
+    (Case
+       {
+         z;
+         operand;
+         cmp;
+         zero_first;
+         value_first;
+         use;
+         narrowed;
+         n;
+         pattern;
+         _;
+       } as c) =
+  let a, b = if zero_first then ("z", "s") else ("s", "z") in
+  Format.fprintf ppf
+    "%s, z = %h, s = %s, m = where (%s %s %s) %s, %s%s, %d of [%a]"
+    (widening_name c) z (operand_name operand) a (cmp_name cmp) b
+    (if value_first then "s z" else "z s")
     (use_name use)
     (if narrowed then ", narrowed" else "")
     n
@@ -95,6 +118,9 @@ let pp ppf
        ~pp_sep:(fun ppf () -> Format.pp_print_string ppf "; ")
        (fun ppf x -> Format.fprintf ppf "%h" x))
     pattern
+
+(* The constants other than zeros a selection is drawn against. *)
+let constants = [ 1.; -1.; Float.infinity; Float.neg_infinity ]
 
 let gen =
   let open Gen in
@@ -107,7 +133,8 @@ let gen =
       ]
   in
   (let* w = of_list widenings
-   and+ z = of_list [ 0.; -0. ]
+   and+ z = frequency [ (4, of_list [ 0.; -0. ]); (1, of_list constants) ]
+   and+ operand = of_list operands
    and+ cmp = of_list [ Lt; Le; Eq; Ne ]
    and+ zero_first = bool
    and+ value_first = bool in
@@ -115,28 +142,68 @@ let gen =
    and+ narrowed = bool
    and+ n = of_list lengths
    and+ pattern = array ~size:(int_range 1 4) value in
-   w.make ~z ~cmp ~zero_first ~value_first ~use ~narrowed ~n ~pattern)
+   w.make ~z ~operand ~cmp ~zero_first ~value_first ~use ~narrowed ~n ~pattern)
   |> with_pp pp
 
+(* For each widening, [z < x' ? z : x'] at [z = 0.] with each use, and of a
+   product, [z < s ? s : z] at [z = -0.] and [s < z ? s : z] at [z = 0.] alone,
+   over [-0.] and [0.]; and of a product of float16s through float32 and of
+   float32s through float64, each order of the comparison and of the arms
+   against each of {!constants}, over NaN. *)
 let examples =
+  let at w ~z ~operand ~zero_first ~value_first ~use ~pattern =
+    List.map
+      (fun n ->
+        w.make ~z ~operand ~cmp:Lt ~zero_first ~value_first ~use ~narrowed:true
+          ~n ~pattern)
+      [ 1; 32 ]
+  in
+  let nans w =
+    List.concat_map
+      (fun z ->
+        List.concat_map
+          (fun (zero_first, value_first) ->
+            at w ~z ~operand:Times ~zero_first ~value_first ~use:Alone
+              ~pattern:[| Float.nan; -0. |])
+          [ (true, true); (true, false); (false, true); (false, false) ])
+      constants
+  in
   List.concat_map
     (fun w ->
-      List.concat_map
-        (fun use ->
-          List.map
-            (fun n ->
-              w.make ~z:0. ~cmp:Lt ~zero_first:true ~value_first:false ~use
-                ~narrowed:true ~n ~pattern:[| -0. |])
-            [ 1; 32 ])
-        uses)
+      if List.mem w.name [ "float16 to float32"; "float32 to float64" ] then
+        nans w
+      else [])
     widenings
+  @ List.concat_map
+      (fun w ->
+        List.concat_map
+          (fun use ->
+            at w ~z:0. ~operand:Widened ~zero_first:true ~value_first:false ~use
+              ~pattern:[| -0. |])
+          uses
+        @ List.concat_map
+            (fun operand ->
+              at w ~z:(-0.) ~operand ~zero_first:true ~value_first:true
+                ~use:Alone ~pattern:[| 0.; -0. |]
+              @ at w ~z:0. ~operand ~zero_first:false ~value_first:true
+                  ~use:Alone ~pattern:[| -0.; 0. |])
+            [ Times; Square ])
+      widenings
 
 let input (type a) (dt : (float, a) Nx.dtype) n pattern =
   let k = Array.length pattern in
   Nx.create dt [| n |] (Array.init n (fun i -> pattern.(i mod k)))
 
-(* A case's float results at [wide] and the flags it outputs. *)
-let outputs (type b) (Case c) (v : (float, b, 'd) Nx.t) =
+(* A case's float results at [wide] and the flags it outputs, [x'] the input
+   widened and [y'] it reversed. *)
+let outputs (type b) (Case c) (x' : (float, b, 'd) Nx.t) =
+  let y' = Nx.flip x' in
+  let v =
+    match c.operand with
+    | Widened -> x'
+    | Times -> Nx.mul x' y'
+    | Square -> Nx.mul y' y'
+  in
   let z = Nx.scalar_like v c.z and one = Nx.scalar_like v 1. in
   let compare =
     match c.cmp with
@@ -191,6 +258,14 @@ let check (Case c as case) compiled =
     (fun w ->
       cover ("-0. from " ^ w.name) (reached && widening_name case = w.name))
     widenings;
+  List.iter
+    (fun o ->
+      cover ("-0. compared as " ^ operand_name o) (reached && c.operand = o))
+    operands;
+  let nan = Array.exists Float.is_nan seen in
+  List.iter
+    (fun z -> cover (Printf.sprintf "NaN compared with %h" z) (nan && c.z = z))
+    constants;
   let floats, flags = compiled in
   let floats', flags' = eager case in
   List.iter2 (fun e y -> equal ~msg:"a float result" bits_t e y) floats' floats;

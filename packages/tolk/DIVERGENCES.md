@@ -2177,8 +2177,9 @@ Withdrawn: multi-device is out of scope, see README.
   `HIPRenderer`, whose `string_rewrite` writes a float zero as a literal,
   `0.0f`).
 - **tolk:** `Cstyle.float_constant`, `Cstyle.opaque`, `Cstyle.converts`,
-  `Cstyle.converted_floats`, `Cstyle.llvm_floats`,
-  `Cstyle.opaque_constants`, `Cstyle.cuda_opaque`, `Cstyle.clang` (which
+  `Cstyle.converted_floats`, `Cstyle.llvm_floats`, `Cstyle.hidden_constant`,
+  `Cstyle.opaque_constants`, `Cstyle.cuda_zeros`, `Cstyle.cuda_opaque`,
+  `Cstyle.clang` (which
   adds the rule for each host target with its types), `Cstyle.cuda_lang`,
   `Cstyle.cuda_kernel` and `Cstyle.hip_lang`.
 - **Differs:** a float constant that a comparison reads renders in the
@@ -2186,14 +2187,15 @@ Withdrawn: multi-device is out of scope, see README.
   `({float z = 0.0f; __asm__("" : "+w"(z)); z;})`, in a float for a narrow
   type and cast back to it: on arm64 any constant at float16, bfloat16,
   float32 and float64, on riscv64 a zero at float16, float32 and float64,
-  and on x86_64 a zero at float16. On x86_64, on HIP and on CUDA, a zero is
-  hidden so wherever the comparison's other operand, of float16, bfloat16,
-  float32 or float64 and not a constant, is converted from another of those
-  types or to one, itself or through a negation, a lane of a vector or the
-  lanes a vector is built from, scalars and vectors alike. CUDA, whose NVRTC has no
-  statement expressions, calls `tg_opaque`, an inline function over the
-  `asm`, which a kernel defines where one of its comparisons needs it. The
-  register class is the target's for a float: `w` on arm64, `x` on x86_64,
+  on x86_64 a zero at float16, on CUDA a zero at float32 and float64, and
+  on HIP a zero at float16, bfloat16, float32 and float64. On x86_64 and on
+  CUDA, a zero is also hidden wherever the comparison's other operand, of
+  float16, bfloat16, float32 or float64 and not a constant, is converted
+  from another of those types or to one, itself or through a negation, a
+  lane of a vector or the lanes a vector is built from, scalars and vectors
+  alike. CUDA, whose NVRTC has no statement expressions, calls `tg_opaque`,
+  an inline function over the `asm`, which a kernel defines where one of its
+  comparisons needs it. The register class is the target's for a float: `w` on arm64, `x` on x86_64,
   `f` on riscv64, `v` on HIP, `f` and `d` on CUDA. A vector of constants
   that a comparison reads is built from its lanes, each hidden so where a
   scalar would be: `w` holds no vector of 32 bytes. Every other use of the
@@ -2260,6 +2262,22 @@ Withdrawn: multi-device is out of scope, see README.
   did one compared with `-(-v)`, which tolk keeps as two negations and
   LLVM folds to `v`: the rule looks through both.
 
+  NVVM lowers a select of a float32 or float64 and a zero, by their
+  comparison, to PTX's `min` or `max`, which order `-0.` below `+0.`, with
+  no conversion in sight: NVRTC 13.4 makes `(v < 0.0f) ? v : 0.0f`
+  `min.f32` for sm_89, `-0.` at `v = -0.` where the select gives `+0.`, and
+  `(-0.0f < v) ? v : -0.0f` `max.f32`, `+0.` at `v = +0.`. tolk keeps the
+  select: Max lowers to it before rendering, and no rewrite of tolk's makes
+  one of it. Under `Rune.jit` on the RTX 5000, `Nx.where (Nx.less z x) x
+  z` with `z = -0.` gave `+0.` at `x = +0.`, as did such selections of
+  products of widened floats, compared as they are, at 1 and 32 elements.
+  So CUDA hides every float32 and float64 zero a comparison reads. Any
+  other constant is safe: `min` and `max` return the number beside a NaN,
+  which is the constant the select picks. Clang 19 for gfx1201 lowers the
+  same selects, of halves, bfloat16s, floats and doubles, to `v_min_num`
+  and `v_max_num`, which RDNA4 defines as IEEE 754-2019's minimumNumber
+  and maximumNumber, `-0.` below `+0.`: HIP hides every zero too.
+
   The cost: on x86_64 a hidden zero keeps a select from becoming `maxps`.
   Hidden in every comparison at float32, it cost a maximum before a 64 × 64
   matmul 1.10 times its time (D166); hidden everywhere, it kept a routed
@@ -2267,11 +2285,12 @@ Withdrawn: multi-device is out of scope, see README.
   the select against 1.05 with the literal. A float16 relu of 4096
   elements, computed at float32, has no `maxps` with the literal or without
   it (clang 19 works on the halves' bits); hidden, its compiled loop holds
-  527 instructions against 494 (ten `vcmpltps`).
-- **Open:** the GPU renderers keep the literal where no conversion reads the
-  compared value, and NVRTC 13.4 lowers `(v < 0.0f) ? v : 0.0f` of a float32
-  to `min.f32` for sm_89, which gives `-0.` at `-0.` where the select gives
-  `0.`. Metal has no inline `asm` and keeps the literal everywhere. Its
+  527 instructions against 494 (ten `vcmpltps`). On CUDA, the 84 kernels of kaun's decode
+  bench compile to 43,854 PTX instructions for sm_89 against 43,821, with
+  the same 1,196 `min` and `max`; kaun's relu over 2^20 float32s, which
+  compiled to `setp.le` and `selp` before, compiles to 40 instructions
+  against 24 and took 7.84 us a call either way on the RTX 5000.
+- **Open:** Metal has no inline `asm` and keeps the literal everywhere. Its
   compiler is LLVM's, which tolk runs with `-fno-fast-math`, so a half
   compared and selected through float likely gives `+0.` at `-0.` there too;
   its selections are untested. The HIP rule is unrun on gfx1201.
@@ -2287,14 +2306,18 @@ Withdrawn: multi-device is out of scope, see README.
   a second select` and `c stored` give the comparison a second reader, and
   `of 4 lanes` compute 4 lanes, `› a select of a converted value reached
   through a lane or a double negation and a zero picks as the select does,
-  on the host › *`; `render › writes each recorded kernel as its
-  golden states › hip_*inf_nan_bf16.golden`; rune's `rune jit` suite:
+  on the host › *`, and `render › writes each recorded kernel as its
+  golden states ›` the rows of `cuda_*` and `hip_*` whose `.tolk` names
+  D88; the Codegen suite's `recorded kernels › to_program writes each
+  recorded kernel's source as its golden states ›` rows of `*_cuda` and
+  `*_hip` whose `.tolk` names D88; rune's `rune jit` suite:
   `Numerics › a selection of a minimum against its constant is exact`, a
   selection on `minimum c x < c` at `c = 0.` over inputs holding `-0.`, in
   float16, float32 and float64, `Numerics › a selection of a value and a
-  zero is exact › *` and `Numerics › a selection of a widened float and a
-  zero gives eager's bits`; rune's `Rune.jit on a GPU` suite: `16-bit casts
-  › a selection of a widened float and a zero gives eager's bits`; rune's
+  zero is exact › *` and `Numerics › a selection of a zero and a widened
+  float or a product of them gives eager's bits`; rune's `Rune.jit on a
+  GPU` suite: `16-bit casts › a selection of a zero and a widened float or
+  a product of them gives eager's bits`; rune's
   `Lower_real` suite: `clamped operands › exp of an operand clamped to
   [-80, 80] gives eager's bits`.
 

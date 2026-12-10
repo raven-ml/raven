@@ -2077,13 +2077,19 @@ let converted_operand fs converted x =
   Op.Set.mem (op x) Op.Set.comparison
   && List.exists (converts fs converted) (src x)
 
-(* Whether the comparison [x] reads a zero that [opaque_constants ~converted:fs]
-   hides. *)
-let converted_zero fs converted x =
-  let zero u = float_constant Zeros fs u in
-  converted_operand fs converted x
+(* Whether [opaque_constants ~converted:fs hidden dts] hides the constant [u]
+   that the comparison [x] reads. *)
+let hidden_constant ~converted:fs hidden dts converted x u =
+  float_constant hidden dts u
+  || (converted_operand fs converted x && float_constant Zeros fs u)
+
+(* Whether [opaque_constants ~converted:fs hidden dts] hides a constant the
+   comparison [x] reads, alone or as a lane. *)
+let hides_constant ~converted:fs hidden dts converted x =
+  let hidden = hidden_constant ~converted:fs hidden dts converted x in
+  Op.Set.mem (op x) Op.Set.comparison
   && List.exists
-       (fun u -> zero u || (constant_lanes u && List.exists zero (src u)))
+       (fun u -> hidden u || (constant_lanes u && List.exists hidden (src u)))
        (src x)
 
 (* The floats whose conversions LLVM may read through: x86 and CUDA convert a
@@ -2099,10 +2105,8 @@ let opaque_constants ~hide ?(converted = []) hidden dts =
           (Upat.v ~op:Op.Set.comparison ~name:"x" ())
           (fun ctx m ->
             let x = m "x" in
-            let zero = converted_operand converted ctx.converted x in
-            let hidden u =
-              float_constant hidden dts u
-              || (zero && float_constant Zeros converted u)
+            let hidden =
+              hidden_constant ~converted hidden dts ctx.converted x
             in
             let lane u = if hidden u then hide ctx u else ctx.%{u} in
             let vector u = constant_lanes u && List.exists hidden (src u) in
@@ -2693,6 +2697,17 @@ let cuda_opaque ctx u =
   if wide then strf "tg_opaque(%s)" ctx.%{u}
   else strf "(%s)" (render_cast ctx u (strf "tg_opaque((float)(%s))" ctx.%{u}))
 
+(* NVVM lowers a select of a float32 or float64 and a zero, by their comparison,
+   to PTX's [min] or [max], which order [-0.] below [+0.]: NVRTC 13.4 makes [(v
+   < 0.0f) ? v : 0.0f] [min.f32], [-0.] at [v = -0.] where the select gives
+   [+0.], and [(-0.0f < v) ? v : -0.0f] [max.f32], [+0.] at [v = +0.]. So CUDA
+   hides every zero of those types a comparison reads, as arm64 does its
+   constants. Every other constant is safe: [min] and [max] return the number
+   beside a NaN, which is the constant the select picks. A half or a bfloat16 is
+   a struct of cuda_fp16.h or cuda_bf16.h, selected as its bits, which LLVM does
+   not read as a minimum. *)
+let cuda_zeros = Dtype.[ Float32; Float64 ]
+
 let cuda_opaque_defines =
   [
     "__device__ __forceinline__ float tg_opaque(float z) { asm(\"\" : \
@@ -2749,7 +2764,8 @@ let cuda_lang =
     string_rewrite =
       Pattern_matcher.concat
         [
-          opaque_constants ~hide:cuda_opaque ~converted:llvm_floats Zeros [];
+          opaque_constants ~hide:cuda_opaque ~converted:llvm_floats Zeros
+            cuda_zeros;
           cuda_fp8_rewrite;
           base_rewrite;
         ];
@@ -2967,9 +2983,10 @@ let cuda_kernel ?(copies = []) ?(prefix = []) l ~name
        v) { union U { F f; T t; }; U u; u.f = v; return u.t; }";
     ]
     @ (let converted = converted_floats uops in
-       if List.exists (converted_zero llvm_floats converted) uops then
-         cuda_opaque_defines
-       else [])
+       let hides =
+         hides_constant ~converted:llvm_floats Zeros cuda_zeros converted
+       in
+       if List.exists hides uops then cuda_opaque_defines else [])
     @ (if uses is_fp8 then [ "#include <cuda_fp8.h>" ] else [])
     @ (if uses (Dtype.equal Dtype.Float16) then [ "#include <cuda_fp16.h>" ]
        else [])
@@ -3201,9 +3218,13 @@ let hip_lang arch =
     else Pattern_matcher.append fp8_rewrite rewrite
   in
   let rewrite = Pattern_matcher.append nontemporal_rewrite rewrite in
+  (* Clang for gfx1201 lowers a select of a value and a zero, by their
+     comparison, to [v_min_num] or [v_max_num] at every float type, which RDNA4
+     defines as IEEE 754-2019's minimumNumber and maximumNumber, [-0.] below
+     [+0.]: HIP hides every zero a comparison reads ({!cuda_zeros}). *)
   let rewrite =
     Pattern_matcher.append
-      (opaque_constants ~hide:(opaque ~reg:"v") ~converted:llvm_floats Zeros [])
+      (opaque_constants ~hide:(opaque ~reg:"v") Zeros llvm_floats)
       rewrite
   in
   {
