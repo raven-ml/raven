@@ -21,9 +21,8 @@
     A mixer and the n-gram layer keep a {e state} for each sequence between
     calls, so the model takes a sequence's tokens in one call or in several, in
     order, under a cache index ({!Kaun.Cache_index}) that places each call's
-    tokens.
-
-    This version computes the layers and the logits. *)
+    tokens. {!cached} runs the model through its state; {!Layer_loop} runs it
+    compiled, a layer at a time. *)
 
 (** {1:params Parameters} *)
 
@@ -68,9 +67,35 @@ module State : sig
     | Sparse of ('a, 'd) Sparse_attention.state
   [@@deriving ptree]
 
+  type ('a, 'd) t = {
+    ple : ('a, [ `Sequence ]) Kaun.Cache_index.pool;
+        (** The n-gram layer's ({!Ple.state}). *)
+    layers : ('a, 'd) layer list;  (** Each layer's, in order. *)
+  }
+  [@@deriving ptree]
+  (** The type for the model's state over payload ['a]: what it keeps between
+      calls on its devices. The n-gram ids' state ({!Ngram.state}) is kept on
+      the host, beside it. *)
+
   module Layer : Nx.Ptree.S with type ('a, 'd) t = ('a, 'd) layer
   (** A layer's state's structure. *)
+
+  module Ple :
+    Nx.Ptree.S with type ('a, 'd) t = ('a, [ `Sequence ]) Kaun.Cache_index.pool
+  (** The n-gram layer's state's structure. *)
 end
+
+val state :
+  Config.t ->
+  context:int ->
+  (float, 'b) Nx.dtype ->
+  ('r, 'd) Kaun.Cache_index.room ->
+  ((float, 'b, 'd) Nx.t, 'd) State.t
+(** [state cfg ~context dt room] is a state of zeros of [dt] made through
+    [room], its layers' of the kinds [cfg] says, whose attention stores hold
+    positions below [context] ({!Sparse_attention.state}).
+
+    Raises what {!Kaun.Cache_index.pool} raises. *)
 
 (** {1:forward Forward} *)
 
@@ -99,6 +124,27 @@ val layer :
 
     Raises [Invalid_argument] if [p] and [st] are of different kinds, and as the
     layer's mixer does. *)
+
+val cached :
+  Config.t ->
+  rope:'d Kaun.Rope.t ->
+  select:bool ->
+  ((float, 'b, 'd) Nx.t, 'd) t ->
+  ((float, 'b, 'd) Nx.t, 'd) State.t ->
+  'd Kaun.Cache_index.t ->
+  rows:(float, 'b, 'd) Nx.t ->
+  'd Nx.int64_t ->
+  (float, 'b, 'd) Nx.t * ((float, 'b, 'd) Nx.t, 'd) State.t
+(** [cached cfg ~rope ~select p st index ~rows ids] is [(x, st')]: the streams
+    after the last layer of the tokens [ids], [[| batch; seq |]], which [index]
+    places, read through [st], and the state after them. [rows] are the tokens'
+    n-gram rows ({!Ngram.rows}), [[| batch; seq; ple_dim |]], which the n-gram
+    layer adds to the streams before layer [ple_layer]; each layer reads [rope]
+    and [select] as {!layer} does. A prompt in one call, a piece of one and a
+    step are each a call of [cached].
+
+    Raises [Invalid_argument] if [st] holds other layers than [p], and as
+    {!layer} and {!Ple.apply} do. *)
 
 val logits :
   Config.t ->

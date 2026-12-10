@@ -5,14 +5,21 @@
 
 (tests
  (package qwen4)
- (names test_config test_layers test_laws test_ngram)
- (modules fixture test_config test_layers test_laws test_ngram)
+ (names test_config test_layers test_laws test_ngram test_layer_loop)
+ (modules
+  fixture
+  test_config
+  test_layers
+  test_laws
+  test_ngram
+  test_layer_loop)
  (deps
   (glob_files fixtures/*.safetensors)
   (source_tree checkpoints))
  (libraries
   qwen4
   kaun
+  kaun.engine
   jsont
   jsont.bytesrw
   rune
@@ -20,4 +27,6 @@
   nx.io
   nx.io.unix
   nx.quant
+  rig
+  nx.array
   windtrap))

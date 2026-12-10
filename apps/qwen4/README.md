@@ -8,8 +8,16 @@ with a mixture of 256 experts, 8 a token, and a shared expert. The weights
 load from the HuggingFace checkpoint as stored.
 
 Status: the text model is in progress. This version computes every layer and
-the logits, eagerly or compiled, from a prompt in one call or in several,
-over lanes of different lengths. A command is to come.
+the logits, eagerly or compiled a layer at a time, from a prompt in one call
+or in several, over lanes of different lengths, and decodes greedily from a
+prompt of token ids:
+
+```
+dune exec apps/qwen4/bin/main.exe -- --model DIR --ids 124,5,50 --count 8
+```
+
+`--model` is a checkpoint's directory or a Hub repository of its safetensors;
+`--devices cuda` compiles for the GPU. Chat, sampling and GGUF are to come.
 
 | File | |
 |---|---|
@@ -22,6 +30,8 @@ over lanes of different lengths. A command is to come.
 | `lib/ple.mli` | the n-gram layer |
 | `lib/qwen4.mli` | the model's parameters, its layers and its logits |
 | `lib/load.mli` | loading a checkpoint's safetensors |
+| `lib/layer_loop.mli` | the model compiled a layer at a time over an engine's calls |
+| `bin/main.ml` | greedy decoding from the command line |
 
 The tests compare the layers with values `test/gen/reference.py` recorded
 from transformers on the small random checkpoints under

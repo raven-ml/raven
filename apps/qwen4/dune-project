@@ -18,4 +18,4 @@
  (name qwen4)
  (synopsis "Qwen4-35B-A3B on raven")
  (allow_empty)
- (depends kaun nx rune ppx_ptree))
+ (depends kaun nx rig rune ppx_ptree))

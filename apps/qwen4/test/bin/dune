@@ -1,0 +1,8 @@
+; main.t runs the command line on the small dense checkpoint, after the
+; prompt test/gen/reference.py records as "medium".
+
+(cram
+ (package qwen4)
+ (deps
+  ../../bin/main.exe
+  (source_tree ../checkpoints/qwen4-dense)))

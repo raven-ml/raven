@@ -1,4 +1,4 @@
-; The text model is a library, which the tests link.
+; The text model is a library, which the tests and the command link.
 
 (library
  (name qwen4)
@@ -12,7 +12,8 @@
   ngram
   ple
   qwen4
-  load)
- (libraries jsont kaun kaun.hf nx nx.io)
+  load
+  layer_loop)
+ (libraries jsont kaun kaun.engine kaun.hf nx nx.io rune)
  (preprocess
   (pps ppx_ptree)))

@@ -220,27 +220,16 @@ let fed room f st ids calls =
   let _, ys, st = Array.fold_left step (0, [], st) calls in
   (Nx.concatenate ~axis:1 (List.rev ys), st)
 
-(* The model's state for a call: the n-gram ids', the n-gram layer's and each
-   layer's. *)
+(* The state of a call: the n-gram ids' on the host and the model's. *)
 type 'b state = {
   ids : (Nx.host Nx.int64_t, [ `Sequence ]) Kaun.Cache_index.pool;
-  ple : ((float, 'b, Nx.host) Nx.t, [ `Sequence ]) Kaun.Cache_index.pool;
-  layers : ((float, 'b, Nx.host) Nx.t, Nx.host) Qwen4.State.layer list;
+  model : ((float, 'b, Nx.host) Nx.t, Nx.host) Qwen4.State.t;
 }
 
-(* An empty state of [m] at [dt] made through [room], the attention layers'
-   stores holding positions below [context]. *)
-let empty (cfg : Config.t) dt room ~context (m : _ Qwen4.t) =
-  let layer (l : _ Qwen4.layer) : _ Qwen4.State.layer =
-    match l.mixer with
-    | Delta _ -> Delta (Delta_net.state cfg dt room)
-    | Sparse _ -> Sparse (Sparse_attention.state cfg ~context dt room)
-  in
-  {
-    ids = Ngram.state cfg room;
-    ple = Ple.state cfg dt room;
-    layers = List.map layer m.layers;
-  }
+(* An empty state at [dt] made through [room], the attention layers' stores
+   holding positions below [context]. *)
+let empty (cfg : Config.t) dt room ~context =
+  { ids = Ngram.state cfg room; model = Qwen4.state cfg ~context dt room }
 
 type 'b pass = {
   inputs : (float, 'b, Nx.host) Nx.t array;
@@ -262,13 +251,13 @@ let cached (cfg : Config.t) ~rope (m : _ Qwen4.t) st index tokens =
     let x, ple =
       if i <> cfg.ple_layer then (x, ple)
       else
-        let y, after = Ple.apply cfg m.ple st.ple index ~rows x in
+        let y, after = Ple.apply cfg m.ple st.model.ple index ~rows x in
         (Nx.add x y, Some (y, after))
     in
     let y, s = Qwen4.layer cfg ~rope ~select l s index x in
     (y, x :: ins, y :: outs, ple, s :: sts)
   in
-  let layers = List.combine m.layers st.layers in
+  let layers = List.combine m.layers st.model.layers in
   let _, ins, outs, ple, sts =
     List.fold_left step
       (Qwen4.streams cfg m tokens, [], [], None, [])
@@ -280,5 +269,6 @@ let cached (cfg : Config.t) ~rope (m : _ Qwen4.t) st index tokens =
     inputs = order ins;
     outputs = order outs;
     ple = y;
-    after = { ids = after_ids; ple = ple_after; layers = List.rev sts };
+    after =
+      { ids = after_ids; model = { ple = ple_after; layers = List.rev sts } };
   }

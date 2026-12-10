@@ -164,7 +164,7 @@ let choices ~margin (cfg : Config.t) ~want scores reads =
    [n] positions: the streams entering and leaving each layer, the n-gram
    layer's output and the state after them. *)
 let forward (cfg : Config.t) dt (m : _ Qwen4.t) room ~n index tokens =
-  cached cfg ~rope:(rope cfg) m (empty cfg dt room ~context:n m) index tokens
+  cached cfg ~rope:(rope cfg) m (empty cfg dt room ~context:n) index tokens
 
 let prompt ~tau ~margin fx loaded p =
   let at = Printf.sprintf "prompts.%s.%s" p in
@@ -325,7 +325,7 @@ let prompt ~tau ~margin fx loaded p =
         in
         let logits, _ =
           fed room call
-            (empty cfg Nx.float32 room ~context:n m)
+            (empty cfg Nx.float32 room ~context:n)
             ids
             (ints fx (split ^ "calls"))
         in
@@ -418,7 +418,7 @@ let prompt ~tau ~margin fx loaded p =
           (rows positions pass.ple);
         within ~tol:against "convolution's inputs"
           (lane (Nx.transpose (recorded "ple_conv_state")))
-          pass.after.ple.entries);
+          pass.after.model.ple.entries);
     test "logits" (fun () ->
         let cfg, m, _, _, pass = Lazy.force passed in
         let last = pass.outputs.(Array.length pass.outputs - 1) in

@@ -1,0 +1,16 @@
+; main: greedy decoding after a prompt of token ids.
+
+(executable
+ (name main)
+ (libraries
+  qwen4
+  kaun.engine
+  kaun.hf
+  jsont
+  jsont.bytesrw
+  nx
+  nx.io
+  nx.io.unix
+  rig.gpus
+  rune
+  unix))

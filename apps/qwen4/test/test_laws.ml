@@ -128,15 +128,13 @@ let ngram t =
     (y, (last, st))
   in
   let compiled () =
-    let pool c p =
-      Nx.Ptree.Walk.under Kaun.Cache_index.walk_pool Nx.Ptree.Walk.tensor c p
-    in
+    let pool = Nx.Ptree.instantiate (module Qwen4.State.Ple) in
     let f =
       Rune.jit
         Nx.Ptree.(
           instantiate (module Ple)
-          @-> v pool @-> v Kaun.Cache_index.walk @-> tensor @-> tensor
-          @-> returns (pair tensor (v pool)))
+          @-> pool @-> v Kaun.Cache_index.walk @-> tensor @-> tensor
+          @-> returns (pair tensor pool))
         (fun p st index rows x -> Ple.apply t.cfg p st index ~rows x)
     in
     with_rows (fun st index ~rows x -> f t.model.ple st index rows x)
