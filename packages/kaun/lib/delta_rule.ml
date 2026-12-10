@@ -35,7 +35,13 @@ let block = 64
 
    A block reads S once, at the 2n rows W and a q - A W, and writes it once. In
    the patterns [i] and [j] are tokens, [d] is a key feature and [e] a value
-   feature. *)
+   feature.
+
+   The write adds the block's corrections in one sum. Each may be twice the
+   state's norm, and they cancel where tokens overwrite one key, so the sum
+   rounds at the corrections' size and leaves that rounding in the state for the
+   blocks after it, where the recurrence token by token rounds at the state's
+   size. So a call's error bound grows with its blocks. *)
 let gram = Nx.Pattern.v "... i d, ... j d -> ... i j | d"
 let mix = Nx.Pattern.v "... i j, ... j e -> ... i e | j"
 let read = Nx.Pattern.v "... i d, ... d e -> ... i e | d"

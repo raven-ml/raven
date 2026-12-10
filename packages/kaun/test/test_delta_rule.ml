@@ -14,12 +14,21 @@ let each_dtype f =
     [ Dtype Nx.float32; Dtype Nx.float64 ]
 
 let values x = Nx.to_array (Nx.cast Nx.float64 x)
+let roundoff dt = (Nx.Dtype.float_format dt).epsilon /. 2.
 
-(* The bound the .mli states for an output, as a share of its query's norm times
-   the largest norm its head's state has taken: [2^10 + 4 dk] roundings of [dt]
-   over keys of [dk] features. *)
-let bound dt dk =
-  (1024. +. (4. *. float_of_int dk)) *. (Nx.Dtype.float_format dt).epsilon /. 2.
+(* The bound the .mli states for an output of a call of [seq] tokens over keys
+   of [dk] features, as [(share, tiny)]: [share] of its query's norm times the
+   largest norm its head's state has taken, and [tiny] times [(1 + ‖q‖) (1 + m +
+   ν)] of [dt]'s least normal number. One token takes [2^10 + 8 dk] roundings of
+   [dt]; more take [2^13 (dk + 2^7)] for each block of 64. Each block, or the
+   one token, takes [dk + 1] of the least normal numbers. *)
+let bound dt ~dk seq =
+  let blocks = float_of_int ((seq + 63) / 64) in
+  let tiny = blocks *. float_of_int (dk + 1) in
+  if seq = 1 then ((1024. +. (8. *. float_of_int dk)) *. roundoff dt, tiny)
+  else (blocks *. 8192. *. float_of_int (dk + 128) *. roundoff dt, tiny)
+
+let add_bounds (a, b) (a', b') = (a +. a', b +. b')
 
 (* How a token's query lies: anywhere, across its key, along it, small, zero, or
    along a unit key that the token's write erases. *)
@@ -437,16 +446,30 @@ let recurrence c =
   done;
   (o, m)
 
-(* Each output [o] of a real token is within [calls] times the .mli's bound of
-   [exact]: that share of its query's norm times [m], or [dt]'s least normal
-   number. One assertion a head, at the row nearest its bound. *)
-let within ?(calls = 1) ~msg dt c (exact, m) o =
-  let least = (Nx.Dtype.float_format dt).min_normal in
-  let share = float_of_int calls *. bound dt c.dk in
+(* The largest magnitude of a value of [head]'s real tokens in [c]. *)
+let largest_value c head =
+  let lane = head / c.heads and largest = ref 0. in
+  for t = 0 to c.seq - 1 do
+    if real c lane t then
+      for e = 0 to c.dv - 1 do
+        largest :=
+          Float.max !largest (Float.abs c.v.((((head * c.seq) + t) * c.dv) + e))
+      done
+  done;
+  !largest
+
+(* Each output [o] of a real token is within the bound [(share, tiny)] of
+   [exact]: that share of its query's norm times [m], and that many times [(1 +
+   ‖q‖) (1 + m + ν)] of [dt]'s least normal number, [ν] taken over [whole]'s
+   tokens (default [c]'s). One assertion a head, at the row nearest its
+   bound. *)
+let within ?whole ~msg dt c (share, tiny) (exact, m) o =
+  let least = tiny *. (Nx.Dtype.float_format dt).min_normal in
   let kh = key_heads c in
   for head = 0 to (c.lanes * c.heads) - 1 do
     let lane = head / c.heads in
     let key = (lane * kh) + if c.shared then 0 else head mod c.heads in
+    let values = largest_value (Option.value whole ~default:c) head in
     let nearest = ref None in
     for t = 0 to c.seq - 1 do
       if real c lane t then begin
@@ -457,7 +480,8 @@ let within ?(calls = 1) ~msg dt c (exact, m) o =
           error := Float.max !error (if Float.is_nan d then infinity else d)
         done;
         let query = norm ~from:(((key * c.seq) + t) * c.dk) ~len:c.dk c.q in
-        let allowed = (share *. query *. m.(row)) +. least in
+        let underflow = (1. +. query) *. (1. +. m.(row) +. values) in
+        let allowed = (share *. query *. m.(row)) +. (least *. underflow) in
         match !nearest with
         | Some (_, error', allowed')
           when error' /. allowed' >= !error /. allowed ->
@@ -476,10 +500,9 @@ let within ?(calls = 1) ~msg dt c (exact, m) o =
   done
 
 (* [c]'s tokens applied a piece a call, each piece ending before a column of
-   [cuts]: each call's outputs are within the bound of the recurrence from the
+   [cuts]: each call's outputs are within its bound of the recurrence from the
    state the call was given, and the errors of the calls add, so that they are
-   within as many bounds as calls were made of the recurrence from [c]'s
-   state. *)
+   within the sum of the calls' bounds of the recurrence from [c]'s state. *)
 let follows ?(cuts = []) c =
   let c = poison c in
   each_dtype (fun name (Dtype dt) ->
@@ -489,25 +512,28 @@ let follows ?(cuts = []) c =
       let rows = c.lanes * c.heads in
       ignore
         (List.fold_left
-           (fun (calls, from, s) until ->
+           (fun (calls, from, s, sum) until ->
              let out, s' = apply ~from ~until x s in
              let out = values out in
              let part = { (piece c ~from ~until) with s = values s } in
+             let own = bound dt ~dk:c.dk part.seq in
+             let sum = add_bounds sum own in
              within
                ~msg:
                  (Printf.sprintf "%s, from the state call %d was given" name
                     calls)
-               dt part (recurrence part) out;
+               dt part own (recurrence part) out;
              if calls > 1 then
-               within ~calls
+               within ~whole:c
                  ~msg:
                    (Printf.sprintf "%s, call %d from the first state" name calls)
-                 dt part
+                 dt part sum
                  ( cut ~seq:c.seq ~rows ~per:c.dv ~from ~until o,
                    cut ~seq:c.seq ~rows ~per:1 ~from ~until m )
                  out;
-             (calls + 1, until, s'))
-           (1, 0, x.ts) (cuts @ [ c.seq ])))
+             (calls + 1, until, s', sum))
+           (1, 0, x.ts, (0., 0.))
+           (cuts @ [ c.seq ])))
 
 (* The least sum of a head's log-decays over 64 consecutive tokens. *)
 let block_decay c =
@@ -547,8 +573,8 @@ let covers c =
 
 let follows_recurrence =
   prop
-    "each output is within 2^10 + 4 dk roundings of its query's norm times the \
-     state's largest norm of the recurrence in float64, from 1 token to 150"
+    "each output is within the bound of its query's norm times the state's \
+     largest norm of the recurrence in float64, from 1 token to 150"
     (calls lengths) (fun c ->
       covers c;
       follows c)
@@ -623,7 +649,13 @@ let erasing_write =
                 if t = seq - 1 then erase else (0., 0., zeros, zeros, zeros)))))
 
 (* No decay, one key and a small share: nothing erases, so each token's rounding
-   stays in the state and the roundings lean one way. *)
+   stays in the state and the roundings lean one way. 4,096 tokens over a state
+   of [s] everywhere. *)
+let aligned ~s ~beta =
+  let key = [| 0.6; 0.; 0.8 |] in
+  one_head ~dk:3 ~dv:2 ~s:(Array.make 6 s)
+    (Array.make 4096 (0., beta, key, key, [| 2.; -2. |]))
+
 let aligned_errors =
   let tokens = 4096 in
   let whole = List.map (fun (s, beta) -> (s, beta, tokens)) in
@@ -633,24 +665,115 @@ let aligned_errors =
     (whole [ (0., 1e-8); (1e-3, 1e-8); (1., 1e-8); (1e3, 1e-8); (1., 1e-3) ]
     @ List.map (fun call -> (1., 1e-8, call)) [ 512; 65; 64; 63; 1 ])
     (fun (s, beta, call) ->
-      let key = [| 0.6; 0.; 0.8 |] in
       let cuts = List.init ((tokens - 1) / call) (fun i -> (i + 1) * call) in
-      follows ~cuts
-        (one_head ~dk:3 ~dv:2 ~s:(Array.make 6 s)
-           (Array.make tokens (0., beta, key, key, [| 2.; -2. |]))))
+      follows ~cuts (aligned ~s ~beta))
 
 (* The same over a key of 256 features, in one call: the blocks' sums run over
    the features too. *)
-let aligned_wide () =
-  let tokens = 4096 and wide = 256 in
-  let key =
-    normalised
-      (Array.init wide (fun d -> 1. +. sin (float_of_int ((3 * d) + 1))))
-  in
-  follows
-    (one_head ~dk:wide ~dv:2
+let aligned_wide =
+  lazy
+    (let wide = 256 in
+     let key =
+       normalised
+         (Array.init wide (fun d -> 1. +. sin (float_of_int ((3 * d) + 1))))
+     in
+     one_head ~dk:wide ~dv:2
        ~s:(Array.make (wide * 2) 1.)
-       (Array.make tokens (0., 1e-8, key, key, [| 2.; -2. |])))
+       (Array.make 4096 (0., 1e-8, key, key, [| 2.; -2. |])))
+
+(* Every token writes all of its value at one key, the values alternating in
+   sign, and reads along the key's normal, so that each output is what the state
+   holds across the key, which no write changes. A block's write sums 64
+   corrections of twice the state's norm that cancel, and part of their rounding
+   lies across the key, where later writes never erase it. Each block's values
+   are chosen, among drawn ones, for the rounding that adds most to the earlier
+   blocks', so that the call's error grows with its blocks. *)
+let overwriting =
+  lazy
+    (let blocks = 64 and drawn = 50 and size = 64 and dt = Nx.float32 in
+     (* A key of norm just under 1 once rounded, and its exact normal. *)
+     let key = values (Nx.create dt [| 2 |] [| 0.6; 0.8 |]) in
+     let key =
+       values (Nx.create dt [| 2 |] (Array.map (( *. ) 0.999999) key))
+     in
+     let normal = [| -.key.(1); key.(0) |] in
+     let tokens v = Array.map (fun v -> (0., 1., normal, key, [| v |])) v in
+     let block b d =
+       values
+         (Nx.create dt [| size |]
+            (Array.init size (fun t ->
+                 let phase = float_of_int (t + (size * (d + (drawn * b)))) in
+                 (if t mod 2 = 0 then 1. else -1.) *. (1. +. (0.3 *. sin phase)))))
+     in
+     let after v s =
+       snd (apply (tensors dt (one_head ~dk:2 ~dv:1 ~s:key (tokens v))) s)
+     in
+     let across s =
+       let s = values s in
+       (normal.(0) *. s.(0)) +. (normal.(1) *. s.(1))
+     in
+     let rec choose b s chosen =
+       if b = blocks then Array.concat (List.rev chosen)
+       else
+         let best =
+           List.fold_left
+             (fun ((most, _, _) as best) d ->
+               let v = block b d in
+               let s' = after v s in
+               let held = across s' in
+               if held > most then (held, v, s') else best)
+             (neg_infinity, [||], s) (List.init drawn Fun.id)
+         in
+         let _, v, s' = best in
+         choose (b + 1) s' (v :: chosen)
+     in
+     let v = choose 0 (Nx.create dt [| 1; 1; 2; 1 |] key) [] in
+     one_head ~dk:2 ~dv:1 ~s:key (tokens v))
+
+(* 64 tokens of 8 key features whose log-decays sum past 1e4, some decaying by
+   less than a rounding: each pair of tokens' decay comes from its own sum. *)
+let decaying =
+  let dk = 8 and dv = 4 in
+  let wave i = sin (1.7 *. float_of_int i) in
+  let direction from =
+    Array.map (( *. ) 0.999)
+      (normalised (Array.init dk (fun d -> wave (from + d))))
+  in
+  one_head ~dk ~dv
+    ~s:(Array.init (dk * dv) (fun i -> wave (i + 500)))
+    (Array.init 64 (fun t ->
+         ( -200. *. softplus (18. *. wave (t + 1000)),
+           0.5 +. (0.4 *. wave (t + 2000)),
+           direction ((t * dk) + 3000),
+           direction (t * dk),
+           Array.init dv (fun e -> 2. *. wave ((t * dv) + e + 4000)) )))
+
+(* The largest error of [c]'s outputs in one float32 call that [run] makes of
+   its arguments, in roundings times their query's norm and the largest norm
+   their head's state has taken. *)
+let roundings run c =
+  let dt = Nx.float32 in
+  let x = tensors dt c in
+  let c = stored c x in
+  let exact, m = recurrence c in
+  let o = values (run x) in
+  let kh = key_heads c and worst = ref 0. in
+  for head = 0 to (c.lanes * c.heads) - 1 do
+    let lane = head / c.heads in
+    let key = (lane * kh) + if c.shared then 0 else head mod c.heads in
+    for t = 0 to c.seq - 1 do
+      let row = (head * c.seq) + t in
+      let query = norm ~from:(((key * c.seq) + t) * c.dk) ~len:c.dk c.q in
+      let unit = roundoff dt *. query *. m.(row) in
+      if real c lane t && unit > 0. then
+        for e = row * c.dv to ((row + 1) * c.dv) - 1 do
+          worst := Float.max !worst (Float.abs (o.(e) -. exact.(e)) /. unit)
+        done
+    done
+  done;
+  !worst
+
+let overwrites_across () = follows (Lazy.force overwriting)
 
 (* One token over 128 and 256 key and value features, models' widths, where the
    cases above hold at most 3: an output sums products over the key features,
@@ -915,7 +1038,10 @@ let under_jit seq =
       let c = poison c in
       let x = tensors Nx.float32 c in
       let o, _ = compiled x.tpos x.tg x.tbeta x.tq x.tk x.tv x.ts in
-      within ~msg:"compiled" Nx.float32 c (recurrence (stored c x)) (values o))
+      within ~msg:"compiled" Nx.float32 c
+        (bound Nx.float32 ~dk:c.dk c.seq)
+        (recurrence (stored c x))
+        (values o))
 
 let head_alone_jit =
   prop
@@ -933,6 +1059,49 @@ let head_alone_jit =
         (run c)
         (run (beside c d)))
 
+(* The bounds the .mli states are worst cases, far above what these float32
+   calls make, eager and compiled. Their errors, rounded up to a power of two,
+   are kept as a baseline, so that a change that makes them less accurate
+   shows. *)
+let baselines () =
+  Compiled.here ();
+  let fixed =
+    [
+      ("4,096 aligned tokens of 3 features", aligned ~s:1. ~beta:1e-8);
+      ("4,096 aligned tokens of 256 features", Lazy.force aligned_wide);
+      ("4,096 overwrites across their key", Lazy.force overwriting);
+      ("64 tokens decaying past 1e4", decaying);
+    ]
+  in
+  let eager x = fst (apply x x.ts) in
+  let jit x = fst (compiled x.tpos x.tg x.tbeta x.tq x.tk x.tv x.ts) in
+  let line name how run c =
+    let r = roundings run c in
+    let at_most =
+      if r = 0. then "0"
+      else Printf.sprintf "2^%d" (int_of_float (Float.ceil (Float.log2 r)))
+    in
+    Printf.sprintf "%s, %s: at most %s" name how at_most
+  in
+  let lines =
+    List.concat_map
+      (fun (name, c) ->
+        [ line name "eager" eager c; line name "compiled" jit c ])
+      fixed
+  in
+  expect (String.concat "\n" lines)
+  @@ __POS_OF__
+       {|
+    4,096 aligned tokens of 3 features, eager: at most 2^5
+    4,096 aligned tokens of 3 features, compiled: at most 2^5
+    4,096 aligned tokens of 256 features, eager: at most 2^1
+    4,096 aligned tokens of 256 features, compiled: at most 2^3
+    4,096 overwrites across their key, eager: at most 2^13
+    4,096 overwrites across their key, compiled: at most 2^5
+    64 tokens decaying past 1e4, eager: at most 2^0
+    64 tokens decaying past 1e4, compiled: at most 2^-1
+    |}
+
 let mapped =
   Rune.vmap
     Nx.Ptree.(
@@ -948,7 +1117,10 @@ let under_vmap =
       let c = poison c in
       let x = tensors Nx.float32 c in
       let o, _ = mapped x.tpos x.tg x.tbeta x.tq x.tk x.tv x.ts in
-      within ~msg:"mapped" Nx.float32 c (recurrence (stored c x)) (values o))
+      within ~msg:"mapped" Nx.float32 c
+        (bound Nx.float32 ~dk:c.dk c.seq)
+        (recurrence (stored c x))
+        (values o))
 
 (* The arguments [Rune.grad] differentiates: [(g, beta, q)] and [(k, v, s)]. *)
 let arguments =
@@ -1117,12 +1289,31 @@ let fewer_axes () =
   in
   equal ~msg:"o's shape" (array int) [| 2; 2; seq; dv |] (Nx.shape o);
   equal ~msg:"s''s shape" (array int) [| 2; 2; dk; dv |] (Nx.shape s');
-  equal ~msg:"o"
-    (array (float_rel ~rel:(bound Nx.float32 dk) ~abs:0.))
-    (values o') (values o);
-  equal ~msg:"s'"
-    (array (float_rel ~rel:(bound Nx.float32 dk) ~abs:0.))
-    (values s'') (values s')
+  equal ~msg:"s'''s shape" (array int) [| 2; 2; dk; dv |] (Nx.shape s'');
+  (* Both calls as a case of 2 lanes of 2 heads sharing their keys. *)
+  let c =
+    {
+      lanes = 2;
+      heads = 2;
+      shared = true;
+      seq;
+      dk;
+      dv;
+      repeated = false;
+      scale = 1.;
+      queries = Array.make (2 * seq) Free;
+      pos = [| 4; 5; 6; 4; 5; 6 |];
+      g = values (whole g [| seq |]);
+      beta = values (whole beta [| seq |]);
+      q = values (Nx.broadcast_to [| 2; 1; seq; dk |] q);
+      k = values (Nx.broadcast_to [| 2; 1; seq; dk |] k);
+      v = values (whole v [| seq; dv |]);
+      s = values (whole s [| dk; dv |]);
+    }
+  in
+  let exact = recurrence c and own = bound Nx.float32 ~dk seq in
+  within ~msg:"o" Nx.float32 c own exact (values o);
+  within ~msg:"o of the whole shapes" Nx.float32 c own exact (values o')
 
 let refuses_narrow_states =
   cases "raises for a state narrower than float32" ~id:fst
@@ -1192,8 +1383,13 @@ let () =
              aligned_errors;
              test
                "4,096 tokens whose errors align over 256 key features are \
-                within the bound"
-               aligned_wide;
+                within the bound" (fun () -> follows (Lazy.force aligned_wide));
+             test
+               "4,096 tokens whose overwrites leave their rounding across the \
+                key are within the bound"
+               overwrites_across;
+             test "the errors of fixed calls, in roundings, as baselines"
+               baselines;
              wide_token;
              wide_erasing_write;
            ];

@@ -34,10 +34,11 @@
 
     {b Accuracy.} {!apply} computes the tokens of a call together, and its
     result is the recurrence's to rounding. Let [g] be at most [0], each key
-    have a norm of at most [1] and [beta] lie in \[[0];[1]\]. Then each output
-    of a call of at most 4,096 tokens is within [(2¹⁰ + 4 dk) ε ‖q‖ m + tiny] of
-    the recurrence computed exactly from the state given. The terms of the bound
-    are:
+    have a norm of at most [1] and [beta] lie in \[[0];[1]\]. Then, barring
+    overflow and to first order in [ε], each output of a call of one token is
+    within [(2¹⁰ + 8 dk) ε ‖q‖ m + η] of the recurrence computed exactly from
+    the state given, and each output of a call of [t ≥ 2] tokens within
+    [⌈t / 64⌉ (2¹³ (dk + 2⁷) ε ‖q‖ m + η)]. The terms of the bounds are:
 
     - [ε] is half the gap between [1] and the next value of the state's dtype,
       so [2¹⁰ ε] is [2⁻¹⁴] in float32 and [2⁻⁴³] in float64.
@@ -45,13 +46,20 @@
     - [m] is the largest Frobenius norm the head's state takes under that
       recurrence, from the state given or the sequence's last start through that
       token.
-    - [tiny] is the dtype's least positive normal number, for results that
-      underflow.
+    - [η] is [(dk + 1) (1 + ‖q‖) (1 + m + ν) tiny], what underflow adds, where
+      [ν] is the largest magnitude of the values [v] of the head's tokens in the
+      call, padding aside, and [tiny] the dtype's least positive normal number.
+      A device that flushes subnormal numbers to zero may break the bounds where
+      a value the call computes is below [tiny].
 
-    The bound is in terms of the state the tokens went through and may exceed an
-    output, since a write that erases what the state held at a key leaves the
-    rounding of what it held. The errors of successive calls add. {!apply} uses
-    [q] and [k] as given and normalises neither. *)
+    The bounds are worst cases, which need roundings that align. The second
+    grows with the blocks of 64 tokens a call computes together ({!apply}),
+    since each block leaves its rounding in the state for the blocks after it.
+    In float32 it bounds little. At 128 key features it reaches [‖q‖ m] at 512
+    tokens. The bounds are in terms of the state the tokens went through and may
+    exceed an output, since a write that erases what the state held at a key
+    leaves the rounding of what it held. The errors of successive calls add.
+    {!apply} uses [q] and [k] as given and normalises neither. *)
 
 val apply :
   pos:'d Nx.int64_t ->
