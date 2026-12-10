@@ -849,6 +849,103 @@ let gpt2_gpu () =
             widths );
       ]
 
+(* One token through 8 Gated DeltaNet layers on the GPU, compiled in one
+   program: each layer's state, 2 value heads for each of 16 key heads, 128 by
+   128 in float32, 2 MiB, read from a donated pool of 2 slots through an index
+   of [Cache_index.make], advanced by [Delta_rule.apply] and written back to the
+   other slot, Qwen4's shapes, each layer's output the next one's values. The
+   index is made once, by a call of its own, as a runner's step passes it to its
+   layers' programs. A layer that stores the new state, then copies it for the
+   pool's write, writes 2 MiB more; the layers hold that cost above a call's
+   own. *)
+let layers_in_a_call = 8
+
+let delta_rule at =
+  let per = 2 and heads = 16 and d = 128 in
+  (* Drawn on the host, in [0, 1). *)
+  let draw seed shape =
+    Nx.Rng.uniform ~key:(Nx.Rng.key seed) Nx.float32 shape
+  in
+  (* Keys and queries of norm 1, decays below 1 and shares below 1. *)
+  let unit seed =
+    let x = Nx.sub_s (draw seed [| 1; 1; heads; 1; d |]) 0.5 in
+    own at
+      (Nx.div x (Nx.sqrt (Nx.sum ~axes:[ -1 ] ~keepdims:true (Nx.square x))))
+  in
+  let q = unit 1 and k = unit 2 in
+  let v = own at (draw 3 [| 1; per; heads; 1; d |]) in
+  let g = own at (Nx.neg (draw 4 [| 1; per; heads; 1 |])) in
+  let beta = own at (draw 5 [| 1; per; heads; 1 |]) in
+  let pools =
+    List.init layers_in_a_call (fun i ->
+        {
+          Cache_index.store = Cache_index.Sequence;
+          entries = own at (draw (6 + i) [| 2; per; heads; d; d |]);
+        })
+  in
+  let index_s = Nx.Ptree.v Cache_index.walk in
+  let pools_s =
+    Nx.Ptree.list
+      (Nx.Ptree.v (fun c p ->
+           Nx.Ptree.Walk.under Cache_index.walk_pool Nx.Ptree.Walk.tensor c p))
+  in
+  (* Position 100 of one lane, which reads slot 0 and writes slot 1. *)
+  let index =
+    let ints v = Nx.place at (Nx.create Nx.int64 [| 1; 1 |] [| v |]) in
+    let make =
+      Rune.jit
+        Nx.Ptree.(tensor @-> tensor @-> tensor @-> returns index_s)
+        (fun pos table slots ->
+          fst
+            (Cache_index.make ~pos
+               [ (Cache_index.Any Cache_index.Sequence, table, slots) ]))
+    in
+    make (ints 100L) (ints 0L) (ints 1L)
+  in
+  let step =
+    Rune.jit
+      Nx.Ptree.(
+        index_s @-> tensor @-> tensor @-> tensor @-> tensor @-> tensor
+        @-> pools_s
+        @-> returns (pair tensor pools_s))
+      (fun index g beta q k v ps ->
+        let pos = Nx.reshape [| 1; 1; 1; 1 |] (Cache_index.positions index) in
+        let layer (v, written) p =
+          let o, s =
+            Delta_rule.apply ~pos ~g ~beta q k v (Cache_index.read index p)
+          in
+          (o, Cache_index.write index p s :: written)
+        in
+        let o, written = List.fold_left layer (v, []) ps in
+        (o, List.rev written))
+  in
+  let pools = ref pools in
+  let call () =
+    let o, ps = step index g beta q k v (Nx.Ptree.donate pools_s !pools) in
+    pools := ps;
+    Nx.sync o;
+    List.iter (fun (p : _ Cache_index.pool) -> Nx.sync p.entries) ps
+  in
+  lowered "delta rule" call;
+  call
+
+let delta_rules () =
+  match List.find_opt opens [ "cuda"; "amd" ] with
+  | None -> []
+  | Some vendor ->
+      [
+        ( vendor,
+          [
+            {
+              name = "one token, 8 layers of 32 heads 128, in pools";
+              setup =
+                (fun () ->
+                  let module D = (val Nx.devices [ Lazy.force gpu ]) in
+                  delta_rule D.on);
+            };
+          ] );
+      ]
+
 (* A GPU case times its calls only. A dropped GPU result returns to rig's cache
    once a major cycle finalises it, so whether a call's result takes cached
    memory or new memory from the driver, and the words that cost, follows the
@@ -868,7 +965,8 @@ let () =
         @ List.concat_map snd (gpt2_gpu ())
         @ parallel @ experts_layer
         @ List.concat_map snd (quant ())
-        @ List.concat_map snd (prefills ()))
+        @ List.concat_map snd (prefills ())
+        @ List.concat_map snd (delta_rules ()))
   | _ ->
       (* The eager routed product takes over half a second a call, so its trial
          outlasts the default deadline. *)
@@ -896,5 +994,10 @@ let () =
                (fun (name, cases) ->
                  Thumper.group ~metrics:gpu_metrics name (List.map bench cases))
                (prefills ()));
+          Thumper.group "DeltaRule"
+            (List.map
+               (fun (name, cases) ->
+                 Thumper.group ~metrics:gpu_metrics name (List.map bench cases))
+               (delta_rules ()));
         ]
       |> exit

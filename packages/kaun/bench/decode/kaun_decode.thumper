@@ -23,11 +23,13 @@
 # pending: wall_time of Quant/host/q4_k-product-of-4096-64-bfloat16-tokens, to record on a quiet machine
 # pending: wall_time of Quant/host/q4_k-product-of-4096-64-float32-tokens, to record on a quiet machine
 # pending: wall_time of Quant/cuda/q4_k-product-of-4096-64-float32-tokens, to record on a quiet machine
+# pending: wall_time of DeltaRule/cuda/one-token-8-layers-of-32-heads-128-in-pools, blessed at load 0.3 on fudge beside other sessions, to record on a quiet machine
 
 Attention/cuda/prefill-attention-64/8-heads-512-tokens	wall_time	batch=128	n=20	5.007e-05	4.952e-05 4.968e-05 4.977e-05 4.985e-05 4.986e-05 4.986e-05 4.988e-05 4.990e-05 4.998e-05 5.002e-05 5.012e-05 5.020e-05 5.025e-05 5.029e-05 5.033e-05 5.034e-05 5.037e-05 5.038e-05 5.040e-05 5.043e-05
 Attention/cuda/prefill-attention-8/8-heads-2048-tokens	wall_time	batch=64	n=20	9.372e-05	9.302e-05 9.319e-05 9.322e-05 9.329e-05 9.331e-05 9.338e-05 9.349e-05 9.352e-05 9.352e-05 9.353e-05 9.392e-05 9.394e-05 9.396e-05 9.407e-05 9.412e-05 9.431e-05 9.462e-05 9.480e-05 9.481e-05 9.493e-05
 Attention/cuda/prefill-attention-8/8-heads-4096-tokens	wall_time	batch=32	n=20	2.744e-04	2.701e-04 2.704e-04 2.713e-04 2.725e-04 2.735e-04 2.737e-04 2.740e-04 2.742e-04 2.743e-04 2.744e-04 2.745e-04 2.745e-04 2.747e-04 2.747e-04 2.749e-04 2.751e-04 2.752e-04 2.756e-04 2.761e-04 2.799e-04
 Attention/cuda/prefill-attention-8/8-heads-4096-tokens-widest-reach	wall_time	batch=32	n=20	2.793e-04	2.733e-04 2.746e-04 2.751e-04 2.755e-04 2.789e-04 2.791e-04 2.792e-04 2.792e-04 2.793e-04 2.793e-04 2.793e-04 2.794e-04 2.795e-04 2.796e-04 2.798e-04 2.798e-04 2.800e-04 2.808e-04 2.809e-04 2.856e-04
+DeltaRule/cuda/one-token-8-layers-of-32-heads-128-in-pools	wall_time	batch=64	n=20	8.919e-05	8.399e-05 8.416e-05 8.448e-05 8.687e-05 8.893e-05 8.899e-05 8.904e-05 8.914e-05 8.915e-05 8.917e-05 8.920e-05 8.921e-05 8.922e-05 8.924e-05 8.924e-05 8.925e-05 8.927e-05 8.927e-05 8.932e-05 8.995e-05
 Gpt2/cuda/decode-step-at-128-width-256	wall_time	batch=4	n=20	1.394e-03	1.389e-03 1.389e-03 1.390e-03 1.391e-03 1.391e-03 1.392e-03 1.392e-03 1.393e-03 1.393e-03 1.394e-03 1.394e-03 1.396e-03 1.408e-03 1.409e-03 1.411e-03 1.412e-03 1.420e-03 1.423e-03 1.423e-03 1.442e-03
 Gpt2/cuda/decode-step-at-128-width-65536	wall_time	batch=4	n=20	1.534e-03	1.528e-03 1.530e-03 1.530e-03 1.531e-03 1.531e-03 1.532e-03 1.533e-03 1.533e-03 1.533e-03 1.534e-03 1.534e-03 1.534e-03 1.535e-03 1.535e-03 1.535e-03 1.536e-03 1.544e-03 1.548e-03 1.549e-03 1.562e-03
 Gpt2/decode-step-at-128-width-1024	alloc_words	exact	9720

@@ -16,8 +16,10 @@ let each_dtype f =
 let values x = Nx.to_array (Nx.cast Nx.float64 x)
 
 (* The bound the .mli states for an output, as a share of its query's norm times
-   the largest norm its head's state has taken: [2^10] roundings of [dt]. *)
-let bound dt = 1024. *. (Nx.Dtype.float_format dt).epsilon /. 2.
+   the largest norm its head's state has taken: [2^10 + 4 dk] roundings of [dt]
+   over keys of [dk] features. *)
+let bound dt dk =
+  (1024. +. (4. *. float_of_int dk)) *. (Nx.Dtype.float_format dt).epsilon /. 2.
 
 (* How a token's query lies: anywhere, across its key, along it, small, zero, or
    along a unit key that the token's write erases. *)
@@ -440,7 +442,7 @@ let recurrence c =
    number. One assertion a head, at the row nearest its bound. *)
 let within ?(calls = 1) ~msg dt c (exact, m) o =
   let least = (Nx.Dtype.float_format dt).min_normal in
-  let share = float_of_int calls *. bound dt in
+  let share = float_of_int calls *. bound dt c.dk in
   let kh = key_heads c in
   for head = 0 to (c.lanes * c.heads) - 1 do
     let lane = head / c.heads in
@@ -545,7 +547,7 @@ let covers c =
 
 let follows_recurrence =
   prop
-    "each output is within 2^10 roundings of its query's norm times the \
+    "each output is within 2^10 + 4 dk roundings of its query's norm times the \
      state's largest norm of the recurrence in float64, from 1 token to 150"
     (calls lengths) (fun c ->
       covers c;
@@ -636,6 +638,60 @@ let aligned_errors =
       follows ~cuts
         (one_head ~dk:3 ~dv:2 ~s:(Array.make 6 s)
            (Array.make tokens (0., beta, key, key, [| 2.; -2. |]))))
+
+(* The same over a key of 256 features, in one call: the blocks' sums run over
+   the features too. *)
+let aligned_wide () =
+  let tokens = 4096 and wide = 256 in
+  let key =
+    normalised
+      (Array.init wide (fun d -> 1. +. sin (float_of_int ((3 * d) + 1))))
+  in
+  follows
+    (one_head ~dk:wide ~dv:2
+       ~s:(Array.make (wide * 2) 1.)
+       (Array.make tokens (0., 1e-8, key, key, [| 2.; -2. |])))
+
+(* One token over 128 and 256 key and value features, models' widths, where the
+   cases above hold at most 3: an output sums products over the key features,
+   and its roundings grow with their number. The token continues its sequence,
+   so that it reads the state. *)
+let widths = [ 128; 256 ]
+
+let wide_token =
+  let continues c =
+    { c with pos = Array.map (fun p -> if p = 0 then 1 else p) c.pos }
+  in
+  let dims =
+    let open Gen in
+    let+ w = of_list widths and+ shared = bool in
+    (1, 2, shared, w, w)
+  in
+  prop
+    "a token of 128 or 256 key and value features is within the bound of the \
+     recurrence"
+    Gen.(with_pp pp_case (map continues (calls ~dims [ 1 ])))
+    (fun c ->
+      List.iter
+        (fun w ->
+          cover (Printf.sprintf "%d features" w) (c.dk = w && real c 0 0))
+        widths;
+      cover "a query along its key" (queries ~at:(fun p -> p > 0) c Along);
+      cover "a state within 1e3" (c.scale = 1e3 && real c 0 0);
+      follows c)
+
+(* The write cancels most of the state along a key that meets every feature, and
+   the query reads along that key. *)
+let wide_erasing_write =
+  cases
+    "a write that erases what the state held at a key of every feature is \
+     within the bound" ~id:(Printf.sprintf "%d features") widths (fun wide ->
+      let key = Array.make wide (1. /. sqrt (float_of_int wide)) in
+      let s = Array.init (wide * wide) (fun i -> sin (float_of_int (i + 1))) in
+      let erase =
+        (-0.693147181, 1., Array.map (( *. ) 0.5) key, key, Array.make wide 0.)
+      in
+      follows (one_head ~dk:wide ~dv:wide ~s [| erase |]))
 
 (* Positions *)
 
@@ -1062,10 +1118,10 @@ let fewer_axes () =
   equal ~msg:"o's shape" (array int) [| 2; 2; seq; dv |] (Nx.shape o);
   equal ~msg:"s''s shape" (array int) [| 2; 2; dk; dv |] (Nx.shape s');
   equal ~msg:"o"
-    (array (float_rel ~rel:(bound Nx.float32) ~abs:0.))
+    (array (float_rel ~rel:(bound Nx.float32 dk) ~abs:0.))
     (values o') (values o);
   equal ~msg:"s'"
-    (array (float_rel ~rel:(bound Nx.float32) ~abs:0.))
+    (array (float_rel ~rel:(bound Nx.float32 dk) ~abs:0.))
     (values s'') (values s')
 
 let refuses_narrow_states =
@@ -1129,7 +1185,18 @@ let () =
     (run "kaun delta rule"
        [
          group "the recurrence"
-           [ follows_recurrence; splits; erasing_write; aligned_errors ];
+           [
+             follows_recurrence;
+             splits;
+             erasing_write;
+             aligned_errors;
+             test
+               "4,096 tokens whose errors align over 256 key features are \
+                within the bound"
+               aligned_wide;
+             wide_token;
+             wide_erasing_write;
+           ];
          group "positions"
            [
              padding_holds_anything;

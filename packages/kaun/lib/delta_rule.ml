@@ -42,16 +42,20 @@ let read = Nx.Pattern.v "... i d, ... d e -> ... i e | d"
 let write = Nx.Pattern.v "... j d, ... j e -> ... d e | j"
 let col x = Nx.unsqueeze ~axes:[ Nx.ndim x ] x
 
-(* One token, by the recurrence as it is stated. Padding keeps its state by
-   selection, whatever it computed. *)
+(* One token, by the recurrence, its output read from the state it starts from:
+   with S' = a S + k u^T, the output S'^T q is a S^T q + (q . k) u. Read from
+   S', the output would be a second reader of S', which indexes it otherwise
+   than the caller's write does, and a compiled call would store S' to serve
+   both. Padding keeps its state by selection, whatever it computed. *)
 let step dt ~pos ~g ~beta q k v s =
   let decay = col (Nx.exp g) in
   let from = Nx.where (col (Nx.equal_s pos 0L)) (Nx.scalar_like s 0.) s in
   let held = Nx.mul decay (Nx.contract dt read k from) in
   let u = Nx.mul (col beta) (Nx.sub v held) in
   let next = Nx.contract dt write ~init:(Nx.mul decay from) k u in
-  let s = Nx.where (col (Nx.greater_equal_s pos 0L)) next s in
-  (Nx.contract dt read q s, s)
+  let seen = Nx.mul decay (Nx.contract dt read q from) in
+  let o = Nx.add seen (Nx.mul (Nx.contract dt gram q k) u) in
+  (o, Nx.where (col (Nx.greater_equal_s pos 0L)) next s)
 
 (* Two tokens or more, in blocks of [block] once padding precedes them, or in
    one block when they are fewer. *)

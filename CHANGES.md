@@ -1062,6 +1062,9 @@ The changes most ported code meets:
 
 New:
 
+- `Delta_rule.apply` of one token computes its output from the state it reads
+  and writes the new state once less: Qwen4's decode step takes 0.2 ms less.
+  Its accuracy bound, `(2¹⁰ + 4 dk) ε ‖q‖ m`, now grows with the key features.
 - `Kaun_hf` caches a file once per commit, pinning a branch to its first
   commit (`Kaun_hf.resolve_revision`, `cache_path ~commit`): a name and its
   commit downloaded a file twice. An old `repo/name/` is read only offline.
