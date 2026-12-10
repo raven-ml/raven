@@ -2097,6 +2097,16 @@ val ndtr : (float, 's, 'd) t -> (float, 's, 'd) t
     down to the least subnormal, at [x] about [-38.5] at float64 and [-14.]
     at float32. It is [0.] at [-inf] and [1.] at [inf]. Within 16 ulps. *)
 
+(**/**)
+
+type float_function = { apply : 's 'd. (float, 's, 'd) t -> (float, 's, 'd) t }
+
+val ndtr_fresh : unit -> float_function
+(** [ndtr_fresh ()] is {!ndtr} with no program lowered yet at any dtype, so that
+    a test makes first calls at will. *)
+
+(**/**)
+
 val log_ndtr : (float, 's, 'd) t -> (float, 's, 'd) t
 (** [log_ndtr x] is [log (ndtr x)], finite where [ndtr x] underflows while
     [x²/2] is finite: down to [x] about [-1.9e154] at float64 and [-2.6e19]

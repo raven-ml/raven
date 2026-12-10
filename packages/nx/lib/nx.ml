@@ -2633,16 +2633,14 @@ let operand k x = E.input k (dtype x)
 (* [x] rounded once to [dt]: itself at [dt], as {!E.cast} gives it. *)
 let at dt x = E.cast dt x
 
-(* The map [out] over [xs] broadcast together, its one result of [dt]: its
+(* The map [prog] over [xs] broadcast together, its one result of [dt]: its
    operand [k] reads [xs]' element [k]. One pass over the operands. *)
-let elementwise (type v s) ~by (dt : (v, s) D.t) xs (out : (v, s) E.t) =
+let run_map (type v s) ~by (dt : (v, s) D.t) xs prog =
   let s =
     List.fold_left
       (fun s (Value.Any x) -> Prim.broadcast_shape ~by s (shape x))
       [||] xs
   in
-  let ins = Iarray.of_list (List.map (fun (Value.Any x) -> D.Any (dtype x)) xs) in
-  let prog = P.of_exprs ~ins [| E.any out |] in
   let layout = contiguous ~by s in
   let load (Value.Any x) = Value.Plain (Eval.broadcast ~by s x) in
   let loads = Iarray.of_list (List.map load xs) in
@@ -2651,6 +2649,13 @@ let elementwise (type v s) ~by (dt : (v, s) D.t) xs (out : (v, s) E.t) =
       (Value.Map { layout; prog; outs = Value.[ dt ]; loads; at = None })
   in
   y
+
+let operand_dtypes xs =
+  Iarray.of_list (List.map (fun (Value.Any x) -> D.Any (dtype x)) xs)
+
+(* The map [out] over [xs], as {!run_map}. *)
+let elementwise (type v s) ~by (dt : (v, s) D.t) xs (out : (v, s) E.t) =
+  run_map ~by dt xs (P.of_exprs ~ins:(operand_dtypes xs) [| E.any out |])
 
 (* [x <> 0] for [x] of [dt], [0 / 1] for booleans. *)
 let not_zero dt x = E.(x <> const dt (D.zero dt))
@@ -2804,31 +2809,65 @@ let isfinite x = predicate ~by:"Nx.isfinite" (fun dt x -> finite dt x) And true 
 
 (* Float functions *)
 
-(* The float function [f w ins] of [xs], of one dtype, computed in its
-   compute dtype [w] ({!Nx_kernel.float_carrier}) and rounded once to that
-   dtype. *)
-let float_map (type v s d) ~by (xs : (v, s, d) t list)
-    (f : 'w. (float, 'w) D.t -> (float, 'w) E.t array -> (float, 'w) E.t) :
-    (v, s, d) t =
+(* A float function of operands of one dtype, which their type fixes, computed
+   in its compute dtype [w] ({!Nx_kernel.float_carrier}) as [f w ins] and
+   rounded once to that dtype. [by] names it in messages. Its program depends on
+   the dtype alone, so [programs] keeps each one lowered, by dtype code: an
+   eager call that lowered it again would cost more than a small map computes,
+   about 8,000 words for {!ndtr}. Each function owns its slots. A slot is read
+   without a lock; two domains that find it empty both lower the program, equal
+   programs, and the last store wins. *)
+type float_fn = {
+  by : string;
+  f : 'w. (float, 'w) D.t -> (float, 'w) E.t array -> (float, 'w) E.t;
+  programs : P.t option Atomic.t array;
+}
+
+(* Empty program slots, one per dtype code. *)
+let slots () = Array.init (List.length D.all) (fun _ -> Atomic.make None)
+
+let float_map (type v s d) fn (xs : (v, s, d) t list) : (v, s, d) t =
   let dt = dtype (List.hd xs) in
   match D.kind dt with
   | D.Float ->
-      let (Nx_kernel.Any_float w) = Nx_kernel.float_carrier dt in
-      let ins = Array.of_list (List.mapi (fun k x -> at w (operand k x)) xs) in
-      elementwise ~by dt (List.map (fun x -> Value.Any x) xs) (at dt (f w ins))
+      let anys = List.map (fun x -> Value.Any x) xs in
+      let slot = fn.programs.(D.code dt) in
+      let prog =
+        match Atomic.get slot with
+        | Some p -> p
+        | None ->
+            let (Nx_kernel.Any_float w) = Nx_kernel.float_carrier dt in
+            let ins =
+              Array.of_list (List.mapi (fun k x -> at w (operand k x)) xs)
+            in
+            let p =
+              P.of_exprs ~ins:(operand_dtypes anys)
+                [| E.any (at dt (fn.f w ins)) |]
+            in
+            Atomic.set slot (Some p);
+            p
+      in
+      run_map ~by:fn.by dt anys prog
   | D.Complex | D.Signed | D.Unsigned | D.Boolean ->
-      invalid_argf "%s: %s is not a float dtype" by (D.name dt)
+      invalid_argf "%s: %s is not a float dtype" fn.by (D.name dt)
 
 (* Ties to even: a tie is twice the rounding of its half. [x - trunc x] is
    exact, and a tie has [|x| >= 1/2], so its half neither rounds nor
    underflows. NaN and the infinities are no tie, and {!round} keeps them. *)
+let roundeven_fn =
+  {
+    by = "Nx.roundeven";
+    f =
+      (fun w ins ->
+        let lit = E.const w and x = ins.(0) in
+        let tie = E.(abs (x - trunc x) = lit 0.5) in
+        E.(where tie (round (x * lit 0.5) * lit 2.) (round x)));
+    programs = slots ();
+  }
+
 let roundeven (type v s d) (x : (v, s, d) t) : (v, s, d) t =
   match D.kind (dtype x) with
-  | D.Float ->
-      float_map ~by:"Nx.roundeven" [ x ] (fun w ins ->
-          let lit = E.const w and x = ins.(0) in
-          let tie = E.(abs (x - trunc x) = lit 0.5) in
-          E.(where tie (round (x * lit 0.5) * lit 2.) (round x)))
+  | D.Float -> float_map roundeven_fn [ x ]
   | D.Complex | D.Signed | D.Unsigned | D.Boolean ->
       unary ~by:"Nx.roundeven" Round x
 
@@ -2837,21 +2876,35 @@ let square x =
   let by = "Nx.square" in
   binary ~by (Binary Mul) x x
 
+let rsqrt_fn =
+  {
+    by = "Nx.rsqrt";
+    f = (fun _ ins -> E.(recip (sqrt ins.(0))));
+    programs = slots ();
+  }
+
 let rsqrt (type v s d) (x : (v, s, d) t) : (v, s, d) t =
   let by = "Nx.rsqrt" in
   match D.kind (dtype x) with
   | D.Complex ->
       elementwise ~by (dtype x) [ Any x ] E.(recip (sqrt (operand 0 x)))
-  | _ -> float_map ~by [ x ] (fun _ ins -> E.(recip (sqrt ins.(0))))
+  | _ -> float_map rsqrt_fn [ x ]
 
 (* [a + w (b - a)] by one fused multiply-add: from [a] where [w < 1/2], else
    [b + (w - 1) (b - a)], so [w = 0] gives [a] and [w = 1] gives [b]. *)
-let lerp a b w =
-  float_map ~by:"Nx.lerp" [ a; b; w ] (fun f ins ->
-      let a = ins.(0) and b = ins.(1) and w = ins.(2) in
-      let half = E.const f 0.5 and one = E.const f 1. in
-      let d = E.(b - a) in
-      E.(where (w < half) (fma w d a) (fma (w - one) d b)))
+let lerp_fn =
+  {
+    by = "Nx.lerp";
+    f =
+      (fun f ins ->
+        let a = ins.(0) and b = ins.(1) and w = ins.(2) in
+        let half = E.const f 0.5 and one = E.const f 1. in
+        let d = E.(b - a) in
+        E.(where (w < half) (fma w d a) (fma (w - one) d b)));
+    programs = slots ();
+  }
+
+let lerp a b w = float_map lerp_fn [ a; b; w ]
 
 (* [sqrt (x^2 + y^2)] with nothing overflowing: at float32, the squares summed
    at float64, which holds them; at float64, [s sqrt ((x / s)^2 + (y / s)^2)]
@@ -2902,8 +2955,14 @@ let hypotenuse (type w) (w : (float, w) D.t) x y =
   in
   E.(where infinite (lit Float.infinity) (where zeros (lit 0.) h))
 
-let hypot x y =
-  float_map ~by:"Nx.hypot" [ x; y ] (fun w ins -> hypotenuse w ins.(0) ins.(1))
+let hypot_fn =
+  {
+    by = "Nx.hypot";
+    f = (fun w ins -> hypotenuse w ins.(0) ins.(1));
+    programs = slots ();
+  }
+
+let hypot x y = float_map hypot_fn [ x; y ]
 
 (* [log10 2] as a head, rounded to the compute dtype, and a tail, so that the
    product with [log2 x], one fma, adds about its own rounding to [log2]'s
@@ -2922,13 +2981,20 @@ let hypot x y =
 let log10_2 = 0x1.34413509f79ffp-2
 let log10_2_tail = -0x1.9dc1da994fd21p-59
 
-let log10 x =
-  float_map ~by:"Nx.log10" [ x ] (fun w ins ->
-      let h = D.of_float w log10_2 in
-      let lo = D.of_float w (log10_2 -. h +. log10_2_tail) in
-      let hi = E.const w h and lo = E.const w lo in
-      let y = E.log2 ins.(0) in
-      E.(where (finite w y) (fma y hi (y * lo)) (y * hi)))
+let log10_fn =
+  {
+    by = "Nx.log10";
+    f =
+      (fun w ins ->
+        let h = D.of_float w log10_2 in
+        let lo = D.of_float w (log10_2 -. h +. log10_2_tail) in
+        let hi = E.const w h and lo = E.const w lo in
+        let y = E.log2 ins.(0) in
+        E.(where (finite w y) (fma y hi (y * lo)) (y * hi)));
+    programs = slots ();
+  }
+
+let log10 x = float_map log10_fn [ x ]
 
 (* Taylor's coefficients of [sin (πx) / (πx)] in [x²], [(-1)ᵏ π²ᵏ / (2k + 1)!]
    for [k] from 1 to 11, each the float64 nearest the exact value. Where [|x|]
@@ -2965,161 +3031,307 @@ let sinc_small = 0.5
    parity. Each arm reads [x] where it is selected and a point of its domain
    elsewhere, [0] and [1], so that the quotient's [0 / 0] at [0] does not reach
    the gradient. *)
-let sinc x =
-  float_map ~by:"Nx.sinc" [ x ] (fun w ins ->
-      let lit = E.const w and x = ins.(0) in
-      let small = E.(abs x < lit sinc_small) in
-      let xs = E.(where small x (lit 0.)) in
-      let t = E.(xs * xs) in
-      let n = Array.length sinc_coefficients in
-      let p = ref (lit sinc_coefficients.(n - 1)) in
-      for k = n - 2 downto 0 do
-        p := E.fma t !p (lit sinc_coefficients.(k))
-      done;
-      let near = E.fma t !p (lit 1.) in
-      let xq = E.(where small (lit 1.) x) in
-      let k = E.round xq in
-      let half = E.(k * lit 0.5) in
-      let odd = E.(floor half <> half) in
-      let pi = lit Float.pi in
-      let q = E.(sin (pi * (xq - k)) / (pi * xq)) in
-      E.(where small near (where odd (-q) q)))
+let sinc_fn =
+  {
+    by = "Nx.sinc";
+    f =
+      (fun w ins ->
+        let lit = E.const w and x = ins.(0) in
+        let small = E.(abs x < lit sinc_small) in
+        let xs = E.(where small x (lit 0.)) in
+        let t = E.(xs * xs) in
+        let n = Array.length sinc_coefficients in
+        let p = ref (lit sinc_coefficients.(n - 1)) in
+        for k = n - 2 downto 0 do
+          p := E.fma t !p (lit sinc_coefficients.(k))
+        done;
+        let near = E.fma t !p (lit 1.) in
+        let xq = E.(where small (lit 1.) x) in
+        let k = E.round xq in
+        let half = E.(k * lit 0.5) in
+        let odd = E.(floor half <> half) in
+        let pi = lit Float.pi in
+        let q = E.(sin (pi * (xq - k)) / (pi * xq)) in
+        E.(where small near (where odd (-q) q)));
+    programs = slots ();
+  }
+
+let sinc x = float_map sinc_fn [ x ]
 
 (* Past [big] a square would overflow float32: [log (2 x)] is the function to
    the format's precision there. Below [tiny], [x] is. *)
 let big = 0x1p28
 let tiny = 0x1p-28
 
+let asinh_fn =
+  {
+    by = "Nx.asinh";
+    f =
+      (fun w ins ->
+        let lit = E.const w and x = ins.(0) in
+        let a = E.abs x in
+        let large = E.(lit big <= a) in
+        (* Each arm reads [a] where it is selected and a point of its domain
+           elsewhere, so that the other's singularity, [log 0] or [inf / inf],
+           does not reach the gradient. *)
+        let a_far = E.(where large a (lit big)) in
+        let a_near = E.(where large (lit 1.) a) in
+        let far = E.(log a_far + lit Special.ln2) in
+        let a2 = E.(a_near * a_near) in
+        let root = E.(sqrt (lit 1. + a2)) in
+        let near = E.(log1p (a_near + (a2 / (lit 1. + root)))) in
+        let r = E.(where large far near) in
+        let signed = E.(where (x < lit 0.) (-r) r) in
+        E.(where (a < lit tiny) x signed));
+    programs = slots ();
+  }
+
 let asinh (type v s d) (x : (v, s, d) t) : (v, s, d) t =
   match D.kind (dtype x) with
   | D.Complex -> unary ~by:"Nx.asinh" Asinh x
-  | _ ->
-      float_map ~by:"Nx.asinh" [ x ] (fun w ins ->
-          let lit = E.const w and x = ins.(0) in
-          let a = E.abs x in
-          let large = E.(lit big <= a) in
-          (* Each arm reads [a] where it is selected and a point of its
-             domain elsewhere, so that the other's singularity, [log 0] or
-             [inf / inf], does not reach the gradient. *)
-          let a_far = E.(where large a (lit big)) in
-          let a_near = E.(where large (lit 1.) a) in
-          let far = E.(log a_far + lit Special.ln2) in
-          let a2 = E.(a_near * a_near) in
-          let root = E.(sqrt (lit 1. + a2)) in
-          let near = E.(log1p (a_near + (a2 / (lit 1. + root)))) in
-          let r = E.(where large far near) in
-          let signed = E.(where (x < lit 0.) (-r) r) in
-          E.(where (a < lit tiny) x signed))
+  | _ -> float_map asinh_fn [ x ]
+
+let acosh_fn =
+  {
+    by = "Nx.acosh";
+    f =
+      (fun w ins ->
+        let lit = E.const w and x = ins.(0) in
+        (* Each arm reads [x] where it is selected and a point of its domain
+           elsewhere, as asinh's do; a NaN reaches [near]. *)
+        let x_far = E.(where (lit big <= x) x (lit big)) in
+        let x_mid = E.(where (lit 2. <= x && x < lit big) x (lit 2.)) in
+        let x_near = E.(where (x < lit 1. || lit 2. <= x) (lit 1.5) x) in
+        let far = E.(log x_far + lit Special.ln2) in
+        let root = E.(sqrt (fma x_mid x_mid (lit (-1.)))) in
+        let mid = E.(log (x_mid + x_mid - recip (x_mid + root))) in
+        let t = E.(x_near - lit 1.) in
+        let near = E.(log1p (t + sqrt (fma t t (t + t)))) in
+        let r = E.(where (lit 2. <= x) mid near) in
+        let r = E.(where (lit big <= x) far r) in
+        E.(where (x < lit 1.) (lit Float.nan) r));
+    programs = slots ();
+  }
 
 let acosh (type v s d) (x : (v, s, d) t) : (v, s, d) t =
   match D.kind (dtype x) with
   | D.Complex -> unary ~by:"Nx.acosh" Acosh x
-  | _ ->
-      float_map ~by:"Nx.acosh" [ x ] (fun w ins ->
-          let lit = E.const w and x = ins.(0) in
-          (* Each arm reads [x] where it is selected and a point of its
-             domain elsewhere, as asinh's do; a NaN reaches [near]. *)
-          let x_far = E.(where (lit big <= x) x (lit big)) in
-          let x_mid = E.(where (lit 2. <= x && x < lit big) x (lit 2.)) in
-          let x_near = E.(where (x < lit 1. || lit 2. <= x) (lit 1.5) x) in
-          let far = E.(log x_far + lit Special.ln2) in
-          let root = E.(sqrt (fma x_mid x_mid (lit (-1.)))) in
-          let mid = E.(log (x_mid + x_mid - recip (x_mid + root))) in
-          let t = E.(x_near - lit 1.) in
-          let near = E.(log1p (t + sqrt (fma t t (t + t)))) in
-          let r = E.(where (lit 2. <= x) mid near) in
-          let r = E.(where (lit big <= x) far r) in
-          E.(where (x < lit 1.) (lit Float.nan) r))
+  | _ -> float_map acosh_fn [ x ]
 
 (* [log1p (2a / (1 - a)) / 2] of [a = |x|], the sign put back: a small [a]
    splits the quotient to keep its digits. *)
+let atanh_fn =
+  {
+    by = "Nx.atanh";
+    f =
+      (fun w ins ->
+        let lit = E.const w and x = ins.(0) in
+        let a = E.abs x in
+        let below = E.(a < lit 0.5) in
+        (* [small] reads [0] where [large] is selected, so that its overflow far
+           past [1] does not reach the gradient. *)
+        let small =
+          let a = E.(where below a (lit 0.)) in
+          let t = E.(a + a) in
+          E.(t + (t * a / (lit 1. - a)))
+        in
+        let t = E.(a + a) in
+        let large = E.(t / (lit 1. - a)) in
+        let q = E.(where below small large) in
+        let r = E.(lit 0.5 * log1p q) in
+        let signed = E.(where (x < lit 0.) (-r) r) in
+        E.(where (a < lit tiny) x signed));
+    programs = slots ();
+  }
+
 let atanh (type v s d) (x : (v, s, d) t) : (v, s, d) t =
   match D.kind (dtype x) with
   | D.Complex -> unary ~by:"Nx.atanh" Atanh x
-  | _ ->
-      float_map ~by:"Nx.atanh" [ x ] (fun w ins ->
-          let lit = E.const w and x = ins.(0) in
-          let a = E.abs x in
-          let below = E.(a < lit 0.5) in
-          (* [small] reads [0] where [large] is selected, so that its
-             overflow far past [1] does not reach the gradient. *)
-          let small =
-            let a = E.(where below a (lit 0.)) in
-            let t = E.(a + a) in
-            E.(t + (t * a / (lit 1. - a)))
-          in
-          let t = E.(a + a) in
-          let large = E.(t / (lit 1. - a)) in
-          let q = E.(where below small large) in
-          let r = E.(lit 0.5 * log1p q) in
-          let signed = E.(where (x < lit 0.) (-r) r) in
-          E.(where (a < lit tiny) x signed))
+  | _ -> float_map atanh_fn [ x ]
 
-let erfc x = float_map ~by:"Nx.erfc" [ x ] (fun _ i -> Special.erfc i.(0))
-let erfinv p = float_map ~by:"Nx.erfinv" [ p ] (fun _ i -> Special.erfinv i.(0))
-let ndtr x = float_map ~by:"Nx.ndtr" [ x ] (fun _ i -> Special.ndtr i.(0))
+let erfc_fn =
+  { by = "Nx.erfc"; f = (fun _ i -> Special.erfc i.(0)); programs = slots () }
 
-let log_ndtr x =
-  float_map ~by:"Nx.log_ndtr" [ x ] (fun _ i -> Special.log_ndtr i.(0))
+let erfc x = float_map erfc_fn [ x ]
 
-let ndtri p = float_map ~by:"Nx.ndtri" [ p ] (fun _ i -> Special.ndtri i.(0))
-let lgamma x = float_map ~by:"Nx.lgamma" [ x ] (fun _ i -> Special.lgamma i.(0))
+let erfinv_fn =
+  {
+    by = "Nx.erfinv";
+    f = (fun _ i -> Special.erfinv i.(0));
+    programs = slots ();
+  }
 
-let digamma x =
-  float_map ~by:"Nx.digamma" [ x ] (fun _ i -> Special.digamma i.(0))
+let erfinv p = float_map erfinv_fn [ p ]
 
-let lbeta a b =
-  float_map ~by:"Nx.lbeta" [ a; b ] (fun _ i -> Special.lbeta i.(0) i.(1))
+let ndtr_fn =
+  { by = "Nx.ndtr"; f = (fun _ i -> Special.ndtr i.(0)); programs = slots () }
 
-let gammainc a x =
-  float_map ~by:"Nx.gammainc" [ a; x ] (fun _ i -> Special.gammainc i.(0) i.(1))
+let ndtr x = float_map ndtr_fn [ x ]
 
-let gammaincc a x =
-  float_map ~by:"Nx.gammaincc" [ a; x ] (fun _ i ->
-      Special.gammaincc i.(0) i.(1))
+type float_function = { apply : 's 'd. (float, 's, 'd) t -> (float, 's, 'd) t }
 
-let log_gammainc a x =
-  float_map ~by:"Nx.log_gammainc" [ a; x ] (fun _ i ->
-      Special.log_gammainc i.(0) i.(1))
+let ndtr_fresh () =
+  let fn = { ndtr_fn with programs = slots () } in
+  { apply = (fun x -> float_map fn [ x ]) }
 
-let log_gammaincc a x =
-  float_map ~by:"Nx.log_gammaincc" [ a; x ] (fun _ i ->
-      Special.log_gammaincc i.(0) i.(1))
+let log_ndtr_fn =
+  {
+    by = "Nx.log_ndtr";
+    f = (fun _ i -> Special.log_ndtr i.(0));
+    programs = slots ();
+  }
 
-let gammaincinv a p =
-  float_map ~by:"Nx.gammaincinv" [ a; p ] (fun _ i ->
-      Special.gammaincinv i.(0) i.(1))
+let log_ndtr x = float_map log_ndtr_fn [ x ]
 
-let gammainccinv a q =
-  float_map ~by:"Nx.gammainccinv" [ a; q ] (fun _ i ->
-      Special.gammainccinv i.(0) i.(1))
+let ndtri_fn =
+  { by = "Nx.ndtri"; f = (fun _ i -> Special.ndtri i.(0)); programs = slots () }
 
-let betainc a b x =
-  float_map ~by:"Nx.betainc" [ a; b; x ] (fun _ i ->
-      Special.betainc i.(0) i.(1) i.(2))
+let ndtri p = float_map ndtri_fn [ p ]
 
-let betaincc a b x =
-  float_map ~by:"Nx.betaincc" [ a; b; x ] (fun _ i ->
-      Special.betaincc i.(0) i.(1) i.(2))
+let lgamma_fn =
+  {
+    by = "Nx.lgamma";
+    f = (fun _ i -> Special.lgamma i.(0));
+    programs = slots ();
+  }
 
-let betaincinv a b p =
-  float_map ~by:"Nx.betaincinv" [ a; b; p ] (fun _ i ->
-      Special.betaincinv i.(0) i.(1) i.(2))
+let lgamma x = float_map lgamma_fn [ x ]
 
-let betainccinv a b q =
-  float_map ~by:"Nx.betainccinv" [ a; b; q ] (fun _ i ->
-      Special.betainccinv i.(0) i.(1) i.(2))
+let digamma_fn =
+  {
+    by = "Nx.digamma";
+    f = (fun _ i -> Special.digamma i.(0));
+    programs = slots ();
+  }
 
-let log_betainc a b x =
-  float_map ~by:"Nx.log_betainc" [ a; b; x ] (fun _ i ->
-      Special.log_betainc i.(0) i.(1) i.(2))
+let digamma x = float_map digamma_fn [ x ]
 
-let log_betaincc a b x =
-  float_map ~by:"Nx.log_betaincc" [ a; b; x ] (fun _ i ->
-      Special.log_betaincc i.(0) i.(1) i.(2))
+let lbeta_fn =
+  {
+    by = "Nx.lbeta";
+    f = (fun _ i -> Special.lbeta i.(0) i.(1));
+    programs = slots ();
+  }
 
-let i0e x = float_map ~by:"Nx.i0e" [ x ] (fun _ i -> Special.i0e i.(0))
-let i1e x = float_map ~by:"Nx.i1e" [ x ] (fun _ i -> Special.i1e i.(0))
+let lbeta a b = float_map lbeta_fn [ a; b ]
+
+let gammainc_fn =
+  {
+    by = "Nx.gammainc";
+    f = (fun _ i -> Special.gammainc i.(0) i.(1));
+    programs = slots ();
+  }
+
+let gammainc a x = float_map gammainc_fn [ a; x ]
+
+let gammaincc_fn =
+  {
+    by = "Nx.gammaincc";
+    f = (fun _ i -> Special.gammaincc i.(0) i.(1));
+    programs = slots ();
+  }
+
+let gammaincc a x = float_map gammaincc_fn [ a; x ]
+
+let log_gammainc_fn =
+  {
+    by = "Nx.log_gammainc";
+    f = (fun _ i -> Special.log_gammainc i.(0) i.(1));
+    programs = slots ();
+  }
+
+let log_gammainc a x = float_map log_gammainc_fn [ a; x ]
+
+let log_gammaincc_fn =
+  {
+    by = "Nx.log_gammaincc";
+    f = (fun _ i -> Special.log_gammaincc i.(0) i.(1));
+    programs = slots ();
+  }
+
+let log_gammaincc a x = float_map log_gammaincc_fn [ a; x ]
+
+let gammaincinv_fn =
+  {
+    by = "Nx.gammaincinv";
+    f = (fun _ i -> Special.gammaincinv i.(0) i.(1));
+    programs = slots ();
+  }
+
+let gammaincinv a p = float_map gammaincinv_fn [ a; p ]
+
+let gammainccinv_fn =
+  {
+    by = "Nx.gammainccinv";
+    f = (fun _ i -> Special.gammainccinv i.(0) i.(1));
+    programs = slots ();
+  }
+
+let gammainccinv a q = float_map gammainccinv_fn [ a; q ]
+
+let betainc_fn =
+  {
+    by = "Nx.betainc";
+    f = (fun _ i -> Special.betainc i.(0) i.(1) i.(2));
+    programs = slots ();
+  }
+
+let betainc a b x = float_map betainc_fn [ a; b; x ]
+
+let betaincc_fn =
+  {
+    by = "Nx.betaincc";
+    f = (fun _ i -> Special.betaincc i.(0) i.(1) i.(2));
+    programs = slots ();
+  }
+
+let betaincc a b x = float_map betaincc_fn [ a; b; x ]
+
+let betaincinv_fn =
+  {
+    by = "Nx.betaincinv";
+    f = (fun _ i -> Special.betaincinv i.(0) i.(1) i.(2));
+    programs = slots ();
+  }
+
+let betaincinv a b p = float_map betaincinv_fn [ a; b; p ]
+
+let betainccinv_fn =
+  {
+    by = "Nx.betainccinv";
+    f = (fun _ i -> Special.betainccinv i.(0) i.(1) i.(2));
+    programs = slots ();
+  }
+
+let betainccinv a b q = float_map betainccinv_fn [ a; b; q ]
+
+let log_betainc_fn =
+  {
+    by = "Nx.log_betainc";
+    f = (fun _ i -> Special.log_betainc i.(0) i.(1) i.(2));
+    programs = slots ();
+  }
+
+let log_betainc a b x = float_map log_betainc_fn [ a; b; x ]
+
+let log_betaincc_fn =
+  {
+    by = "Nx.log_betaincc";
+    f = (fun _ i -> Special.log_betaincc i.(0) i.(1) i.(2));
+    programs = slots ();
+  }
+
+let log_betaincc a b x = float_map log_betaincc_fn [ a; b; x ]
+
+let i0e_fn =
+  { by = "Nx.i0e"; f = (fun _ i -> Special.i0e i.(0)); programs = slots () }
+
+let i0e x = float_map i0e_fn [ x ]
+
+let i1e_fn =
+  { by = "Nx.i1e"; f = (fun _ i -> Special.i1e i.(0)); programs = slots () }
+
+let i1e x = float_map i1e_fn [ x ]
 
 (* Statistics *)
 
@@ -3509,23 +3721,37 @@ let ewma ?axis ~alpha x =
    above it [1 / (1 + t)] is [1.] once [1 + t] rounds to [1.], where the
    result may still round below it: at float64 [x = 37], [t] is about
    [2^-53.4], so [1 - q] is the float below [1.]. *)
-let sigmoid x =
-  float_map ~by:"Nx.sigmoid" [ x ] (fun w ins ->
-      let lit = E.const w and x = ins.(0) in
-      let t = E.(exp (-abs x)) in
-      let q = E.(t / (lit 1. + t)) in
-      E.(where (x < lit 0.) q (lit 1. - q)))
+let sigmoid_fn =
+  {
+    by = "Nx.sigmoid";
+    f =
+      (fun w ins ->
+        let lit = E.const w and x = ins.(0) in
+        let t = E.(exp (-abs x)) in
+        let q = E.(t / (lit 1. + t)) in
+        E.(where (x < lit 0.) q (lit 1. - q)));
+    programs = slots ();
+  }
+
+let sigmoid x = float_map sigmoid_fn [ x ]
 
 (* [softplus x] is [log1p (exp (-|x|)) + max x 0], so that [exp] never
    overflows. [-|x|] and [max x 0] are selections that take [x]'s side from
    [0.] in both, so their slopes at [0.], [-1] and [1], meet in the derivative
    [1/2]; [abs]'s slope of [1] there and [maximum]'s split tie would sum to
    [0]. *)
-let softplus x =
-  float_map ~by:"Nx.softplus" [ x ] (fun w ins ->
-      let x = ins.(0) and zero = E.const w 0. in
-      let below = E.(x < zero) in
-      E.(log1p (exp (where below x (-x))) + where below zero x))
+let softplus_fn =
+  {
+    by = "Nx.softplus";
+    f =
+      (fun w ins ->
+        let x = ins.(0) and zero = E.const w 0. in
+        let below = E.(x < zero) in
+        E.(log1p (exp (where below x (-x))) + where below zero x));
+    programs = slots ();
+  }
+
+let softplus x = float_map softplus_fn [ x ]
 
 (* The operands [xs] and, after them, the mask [c] where there is one. *)
 let masked c xs = match c with None -> xs | Some c -> xs @ [ Value.Any c ]

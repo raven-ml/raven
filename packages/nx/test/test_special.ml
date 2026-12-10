@@ -546,6 +546,32 @@ let erfinv =
           close_all tol x (erfinv p));
     ]
 
+(* A float function lowers its program at its first call at each dtype and keeps
+   it. Two domains that make that first call at once give the results one domain
+   gives, against {!Nx.ndtr} called alone. A fresh [ndtr] per run makes every
+   run's calls first calls. *)
+let fresh_ndtr = abstract "ndtr"
+
+let widths =
+  [| Dtype Nx.float64; Dtype Nx.float32; Dtype Nx.float16; Dtype Nx.bfloat16 |]
+
+let ndtr_points = [| -40.; -5.; -1.; -0.; 0.; 1.; 5.; inf; -.inf; nan |]
+
+let ndtr_at k (f : Nx.float_function) =
+  let (Dtype dt) = widths.(k) in
+  values (f.apply (Nx.create dt [| Array.length ndtr_points |] ndtr_points))
+
+let first_calls =
+  [
+    command "fresh" (Gen.unit @-> makes fresh_ndtr) Fun.id Nx.ndtr_fresh;
+    command "call"
+      (Gen.int_range 0 (Array.length widths - 1)
+      @-> fresh_ndtr
+      ^-> returns (array float_exact))
+      (fun k () -> ndtr_at k { apply = Nx.ndtr })
+      ndtr_at;
+  ]
+
 let ndtr =
   let f = one { u = Nx.ndtr } in
   group "ndtr"
@@ -569,6 +595,9 @@ let ndtr =
             (add (ndtr x) (ndtr (neg x))));
       prop "increases" (batch (-50.) 50.) (fun x ->
           increasing ~error:(in_ulps 16.) Nx.ndtr x (Nx.add_s x 1e-3));
+      stateful ~domains:2 ~count:20 ~steps:8
+        "first calls at several dtypes on two domains give one domain's results"
+        first_calls;
     ]
 
 let log_ndtr =

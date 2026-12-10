@@ -182,12 +182,13 @@ let stop_rivals (stop, ds) =
   Atomic.set stop true;
   List.iter Domain.join ds
 
-(* Calls on 16 elements, where a call's own cost outweighs its arithmetic,
-   as a sampler's steps over a small state make them: elementwise kinds,
-   a scalar form, a sum, a truth reduction through a program, a cumsum, a
-   concatenation, a read as a dataframe library reads, a leapfrog step
-   x + dt (v + dt/2 g) of three such calls and two scalar forms, and an add
-   while seven other domains add, as a program adding on eight domains. *)
+(* Calls on 16 elements, where a call's own cost outweighs its arithmetic, as a
+   sampler's steps over a small state make them: elementwise kinds, a float
+   function composed of many operations ({!Nx.ndtr}), a scalar form, a sum, a
+   truth reduction through a program, a cumsum, a concatenation, a read as a
+   dataframe library reads, a leapfrog step x + dt (v + dt/2 g) of three such
+   calls and two scalar forms, and an add while seven other domains add, as a
+   program adding on eight domains. *)
 let small_rows =
   let f32 () = filled D.Float32 [| 16 |] 1.5 in
   let f64 () = filled D.Float64 [| 16 |] 1.5 in
@@ -203,6 +204,7 @@ let small_rows =
         ~teardown:(fun (r, _) -> stop_rivals r)
         (fun (_, x) -> Nx.add x x);
       Thumper.bench_with_setup "exp-f32-16" ~setup:f32 Nx.exp;
+      Thumper.bench_with_setup "ndtr-f32-16" ~setup:f32 Nx.ndtr;
       Thumper.bench_with_setup "where-f32-16"
         ~setup:(fun () ->
           let x = f32 () in
