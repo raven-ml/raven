@@ -37,6 +37,7 @@
  (libraries
   llama
   kaun
+  kaun.engine
   kaun.hf
   jsont
   jsont.bytesrw

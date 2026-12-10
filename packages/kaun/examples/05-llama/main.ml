@@ -45,40 +45,60 @@ let walk_sampling c s =
   let p = field c "p" tensor s.p in
   { temperature; k; p }
 
+(* A call's inputs, as [Kaun_engine.call] makes them for the one store: its run
+   number and the table cells it sets, then where its tokens sit. *)
+type 'd input = {
+  number : 'd Nx.int64_t;
+  cells : 'd Nx.int64_t;
+  ids : 'd Nx.int64_t;
+  pos : 'd Nx.int64_t;
+  row : 'd Nx.int64_t;
+  writes : 'd Nx.int64_t;
+}
+
+let walk_input c x =
+  let open Nx.Ptree.Walk in
+  let number = field c "number" tensor x.number in
+  let cells = field c "cells" tensor x.cells in
+  let ids = field c "ids" tensor x.ids in
+  let pos = field c "pos" tensor x.pos in
+  let row = field c "row" tensor x.row in
+  { number; cells; ids; pos; row; writes = field c "writes" tensor x.writes }
+
 (* [bucket n] is the least power of two at or above [n]. *)
 let bucket n =
   let rec up w = if w >= n then w else up (2 * w) in
   up 1
 
-(* One step function serves the whole generation: it reads the tokens its index
-   places, the key and the sampling parameters, is given the caches, donated,
-   fills them, and returns the next token, the next key and the written caches.
-   The host makes the positions and the table of each call and places them, for
-   brevity, where a runner keeps its table on the device; the step makes the
-   index. Positions and the table enter as tensors, so a program [Rune.jit]
-   compiles serves every position of one shape. The caches, the key and the
-   sampling parameters are made where the parameters are, [placement] placing
-   each as [Llama.of_hf] did.
+(* One step function serves the whole generation: it reads a call's inputs, the
+   key and the sampling parameters, is given the books and the caches, donated,
+   and returns the next token, the next key, and the books and caches written.
+   [Kaun_engine] keeps the sequence's slots and builds each call: the slot each
+   token writes, and the edits of the table's cells, which the step applies to
+   the books on the device ([Kaun_engine.apply]) before it makes the index. The
+   inputs enter as tensors, so a program [Rune.jit] compiles serves every
+   position of one shape. The caches, the books, the key and the sampling
+   parameters are made where the parameters are, [placement] placing each as
+   [Llama.of_hf] did.
 
-   The shapes are bucketed, since [Rune.jit] compiles one program per shape: the
-   prefill pads the prompt on the left to a power of two, and a call reads the
-   table's first [w] columns, [w] the least power of two above its last
-   position. A decode of [n] tokens compiles about log2 [n] widths, and each
-   call reads at most twice the live context where a fixed width would read the
-   whole cache. A width compiles when the decode first reaches it, a stall of
-   about 1 s on the CPU from an empty disk cache and 0.2 s from a warm one. *)
+   Two shapes compile: the prefill's, the prompt padded on the left to a power
+   of two, and a decode step's. Every call reads the table at one width, the
+   decode's length: a call's attention stops at each lane's length. *)
 let generate (type b d) ~jit
     ~(placement : Llama.role -> axis:int -> d Nx.Placement.t) cfg
     (params : ((float, b, d) Nx.t, d) Llama.params) (dt : (float, b) Nx.dtype)
     ~temperature ~top_k ~top_p ~seed ~max_tokens prompt =
   let whole = placement Whole ~axis:0 in
   let greedy = temperature <= 0.0 in
-  (* Each token writes the slot of its position, [-1] for padding. *)
-  let step token pos table key sampling caches =
-    let seq = Nx.dim 1 token in
+  let step x key sampling (books, caches) =
+    let tables, last = Kaun_engine.apply books x.number [ x.cells ] in
+    let seq = Nx.dim 1 x.ids in
     let store = Cache_index.Any (List.hd caches).Attention.Cache.store in
-    let index, _ = Cache_index.make ~pos [ (store, table, pos) ] in
-    let h, caches = Llama.cached cfg params caches index token in
+    let index, tables =
+      Cache_index.make ~row:x.row ~pos:x.pos
+        [ (store, List.hd tables, x.writes) ]
+    in
+    let h, caches = Llama.cached cfg params caches index x.ids in
     (* The last position's logits, at float32 for the masks and the draw. *)
     let logits =
       Nx.cast Nx.float32
@@ -93,25 +113,23 @@ let generate (type b d) ~jit
              (Fn.keep_top_k ~k:sampling.k
                 (Nx.div logits (Nx.reshape [| 1; 1 |] sampling.temperature))))
     in
-    ((Nx.reshape [| 1; 1 |] next, keys.(0)), caches)
+    ((next, keys.(0)), ((tables, last), caches))
+  in
+  let state =
+    Nx.Ptree.(
+      pair (pair (list tensor) tensor) (instantiate (module Llama.State)))
   in
   let step =
-    if not jit then fun token (pos, table) key sampling caches ->
-      step token (Nx.place whole pos) (Nx.place whole table) key sampling caches
+    if not jit then step
     else
-      let sampling = Nx.Ptree.v walk_sampling
-      and caches = Nx.Ptree.instantiate (module Llama.State)
-      and key = Nx.Rng.ptree in
       let compiled =
         Rune.jit
           Nx.Ptree.(
-            tensor @-> tensor @-> tensor @-> key @-> sampling @-> caches
-            @-> returns (pair (pair tensor key) caches))
+            v walk_input @-> Nx.Rng.ptree @-> v walk_sampling @-> state
+            @-> returns (pair (pair tensor Nx.Rng.ptree) state))
           step
       in
-      fun token (pos, table) key s cs ->
-        compiled token (Nx.place whole pos) (Nx.place whole table) key s
-          (Nx.Ptree.donate caches cs)
+      fun x key s st -> compiled x key s (Nx.Ptree.donate state st)
   in
   let n0 = Array.length prompt in
   let context = n0 + max_tokens in
@@ -122,21 +140,24 @@ let generate (type b d) ~jit
          "generate: %d tokens of prompt and output exceed the rotation's \
           context %d"
          context most);
-  (* The table names slot [j] at column [j] up to the decode's length, and no
-     slot past it. Prefill pads the prompt on the left with tokens at position
-     [-1], which store nothing and which no token sees. A width stops at the
-     rotation's context, the caches' columns. *)
-  let bucket n = min (bucket n) (Rope.context cfg.Llama.rope) in
-  let width = bucket context in
-  let table =
-    Nx.create Nx.int64 [| 1; width |]
-      (Array.init width (fun j -> if j < context then Int64.of_int j else -1L))
+  let caches =
+    Llama.state cfg dt
+      (Cache_index.room ~cut:placement whole (Counts (fun _ -> context)))
   in
-  let index pos =
-    let seq = Array.length pos in
-    let w = bucket (pos.(seq - 1) + 1) in
-    ( Nx.create Nx.int64 [| 1; seq |] (Array.map Int64.of_int pos),
-      Nx.slice [ A; R (0, w) ] table )
+  (* The engine of one row and the caches' one store, a slot for each position
+     of the decode. A slot's bytes matter only to [Kaun_engine.sizes]. *)
+  let (Cache_index.Positions { reach; every; context = c }) =
+    (List.hd caches).Attention.Cache.store
+  in
+  let e =
+    Kaun_engine.make ~rows:1 ~width:context
+      [
+        (Kaun_engine.Positions { reach; every; context = c; bytes = 1 }, context);
+      ]
+  in
+  let s =
+    Result.get_ok
+      (Kaun_engine.admit e ~scope:"" (Array.map Int64.to_int prompt))
   in
   let sampling =
     {
@@ -145,37 +166,49 @@ let generate (type b d) ~jit
       p = Nx.scalar_at whole Nx.float32 top_p;
     }
   in
-  let seq = bucket n0 in
-  let pad = seq - n0 in
   let state =
     ref
-      (step
-         (Nx.place whole
-            (Nx.create Nx.int64 [| 1; seq |]
-               (Array.append (Array.make pad 0L) prompt)))
-         (index (Array.init seq (fun i -> max (-1) (i - pad))))
-         (Nx.Rng.place whole (Nx.Rng.key seed))
-         sampling
-         (Llama.state cfg dt
-            (Cache_index.room ~cut:placement whole (Counts (fun _ -> context)))))
+      (Nx.Rng.place whole (Nx.Rng.key seed), (Kaun_engine.books e whole, caches))
+  in
+  (* Feeds the sequence's due tokens in a call of [seq] tokens and appends the
+     token chosen after them. The slots hold the whole decode and nothing joins
+     or frees a slot, so a call carries no edit a fix would set. *)
+  let cells = 1 in
+  let feed seq =
+    match Kaun_engine.call e { Kaun_engine.batch = 1; seq; cells } [ s ] with
+    | Error _ -> failwith "generate: the slots hold every position"
+    | Ok c ->
+        if c.fixes <> [] then failwith "generate: a call of one row has no fix";
+        let dev t = Nx.place whole t in
+        let x =
+          {
+            number = Nx.scalar_at whole Nx.int64 (Int64.of_int c.number);
+            cells = dev (List.hd c.edits);
+            ids = dev c.ids;
+            pos = dev c.pos;
+            row = dev c.row;
+            writes = dev (List.hd c.writes);
+          }
+        in
+        let key, st = !state in
+        let (token, key), st = step x key sampling st in
+        state := (key, st);
+        (* Reading the token waits for the step. *)
+        let token = Nx.item [ 0 ] token in
+        Kaun_engine.push e s [| Int64.to_int token |];
+        token
   in
   let out = Array.make max_tokens 0L in
-  (* The first step at each width compiles under [--devices]: the rate counts
-     the steps that replay a program. *)
+  if max_tokens > 0 then out.(0) <- feed (bucket n0);
+  (* The first decode step compiles under [--devices]: the rate counts the steps
+     after it. *)
   let steps = ref 0 and stepping = ref 0. in
-  for n = 0 to max_tokens - 1 do
-    let (token, key), caches = !state in
-    out.(n) <- Nx.item [ 0; 0 ] token;
-    if n < max_tokens - 1 then begin
-      let pos = n0 + n in
-      let t0 = Unix.gettimeofday () in
-      state := step token (index [| pos |]) key sampling caches;
-      (* Reading the token waits for the step. *)
-      ignore (Nx.item [ 0; 0 ] (fst (fst !state)) : int64);
-      if n > 0 && bucket (pos + 1) = bucket pos then begin
-        incr steps;
-        stepping := !stepping +. (Unix.gettimeofday () -. t0)
-      end
+  for n = 1 to max_tokens - 1 do
+    let t0 = Unix.gettimeofday () in
+    out.(n) <- feed 1;
+    if n > 1 then begin
+      incr steps;
+      stepping := !stepping +. (Unix.gettimeofday () -. t0)
     end
   done;
   if !steps > 0 then
