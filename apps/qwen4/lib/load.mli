@@ -54,11 +54,15 @@ val of_gguf :
   ((float, 'b, 'd) Nx.t, 'd) Qwen4.t
 (** [of_gguf ~placement cfg dt g] is the model the GGUF file [g] holds, laid out
     as [cfg] says ({!Config.of_gguf}), its leaves at [dt] and placed at
-    [placement]. A float array is read with {!Nx_io.Archive.float}, as a view
-    of the file's bytes, cast where its dtype is not [dt], and an array in a
-    block format with {!Kaun_hf.gguf_weight}, as a packed matrix
-    ([Nx_quant.matrix]), which the model reads where it lies, decoding nothing
-    at the load.
+    [placement]. A matrix the model reads by products, a projection, a stack
+    of experts or the embedding, is read with {!Kaun_hf.gguf_weight}: a float
+    array at [dt] as a view of the file's bytes, and one at another dtype, or
+    in a block format, as a matrix held as stored ([Nx_quant.matrix]), which
+    the model reads where it lies, decoding nothing at the load. A [BF16]
+    projection read at float32 so streams two bytes a weight. An array the
+    model computes with elementwise or reshapes, a norm's scale, the decay, a
+    convolution's filters, and the router with the shared expert's gate, is
+    read with {!Nx_io.Archive.float}, cast where its dtype is not [dt].
 
     The file holds the model's layouts, as llama.cpp's converter writes them:
     Gated DeltaNet's value heads in the model's order; its projections to the
@@ -86,9 +90,10 @@ val of_gguf :
     [qwen4exp.ple.head_offsets].
 
     Raises [Failure] naming the array if one is missing, has another shape than
-    [cfg] says, or has a type {!Kaun_hf.gguf_weight} refuses; naming the first
-    array the model does not read, and how many there are, if the file holds any
-    ({!Nx_io.Gguf.import}); and naming the key if a constant is missing or not
-    of integers. Raises [Invalid_argument] as {!Nx.concatenate} does where the
-    file packs an array the model joins, and as {!Ngram.make} does on the n-gram
-    table and its constants. *)
+    [cfg] says, or has a type {!Kaun_hf.gguf_weight} or {!Nx_io.Archive.float}
+    refuses; naming the first array the model does not read, and how many there
+    are, if the file holds any ({!Nx_io.Gguf.import}); and naming the key if a
+    constant is missing or not of integers. Raises [Invalid_argument] as
+    {!Nx.concatenate} does where the file stores two arrays the model joins in
+    two formats, and as {!Ngram.make} does on the n-gram table and its
+    constants. *)

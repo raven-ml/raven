@@ -235,12 +235,12 @@ let of_gguf ~placement (cfg : Config.t) dt g =
   Nx_io.Gguf.import
     (fun g ->
       let place x = Nx.place placement x in
-      (* A float array is cast to [dt]. *)
-      let read dt ~shape name =
-        match (Nx_io.Gguf.info name g).dtype with
-        | F32 | F16 | BF16 | F64 ->
-            Nx_io.Archive.float ~shape dt name (Nx_io.Gguf.tensors g)
-        | _ -> Kaun_hf.gguf_weight ~shape dt name g
+      (* A matrix the model reads by products, held as the file stores it. *)
+      let read dt ~shape name = Kaun_hf.gguf_weight ~shape dt name g in
+      (* An array the model computes with elementwise, or reshapes, cast to
+         [dt]. *)
+      let cast dt ~shape name =
+        Nx_io.Archive.float ~shape dt name (Nx_io.Gguf.tensors g)
       in
       let linear ~outputs ~inputs name =
         {
@@ -249,12 +249,12 @@ let of_gguf ~placement (cfg : Config.t) dt g =
           b = None;
         }
       in
-      let fixed ~shape name = place (read Nx.float32 ~shape name) in
+      let fixed ~shape name = place (cast Nx.float32 ~shape name) in
       let wide = cfg.streams * cfg.dim in
       let norm name =
         place
           (Nx.reshape [| cfg.streams; cfg.dim |]
-             (read Nx.float32 ~shape:[| wide |] (name ^ ".weight")))
+             (cast Nx.float32 ~shape:[| wide |] (name ^ ".weight")))
       in
       (* A depthwise convolution's filters, [[| channels; taps |]] in the
          file. *)
@@ -263,7 +263,7 @@ let of_gguf ~placement (cfg : Config.t) dt g =
           Conv.w =
             place
               (Nx.reshape [| channels; taps; 1 |]
-                 (read dt ~shape:[| channels; taps |] name));
+                 (cast dt ~shape:[| channels; taps |] name));
           b = None;
         }
       in
@@ -291,7 +291,7 @@ let of_gguf ~placement (cfg : Config.t) dt g =
           decay = fixed ~shape:[| vh |] (entry "ssm_a");
           dt_bias = fixed ~shape:[| vh |] (entry "ssm_dt.bias");
           norm =
-            place (read dt ~shape:[| cfg.v_dim |] (entry "ssm_norm.weight"));
+            place (cast dt ~shape:[| cfg.v_dim |] (entry "ssm_norm.weight"));
           out = linear ~outputs:cfg.dim ~inputs:values (entry "ssm_out");
         }
       in
@@ -342,13 +342,15 @@ let of_gguf ~placement (cfg : Config.t) dt g =
         let stack ~shape name =
           place (read dt ~shape (entry name ^ ".weight"))
         in
-        (* The shared expert's gate, stored as [[| dim |]] or [[| 1; dim |]]. *)
+        (* The shared expert's gate, stored as [[| dim |]] or [[| 1; dim |]].
+           It joins the router, which is cast: a float vector has no matrix
+           held as stored. *)
         let shared_gate =
           let name = entry "ffn_gate_inp_shexp.weight" in
           match (Nx_io.Gguf.info name g).shape with
           | [| d |] when d = cfg.dim ->
-              Nx.reshape [| 1; d |] (read dt ~shape:[| d |] name)
-          | _ -> read dt ~shape:[| 1; cfg.dim |] name
+              Nx.reshape [| 1; d |] (cast dt ~shape:[| d |] name)
+          | _ -> cast dt ~shape:[| 1; cfg.dim |] name
         in
         {
           Experts.router =
@@ -357,7 +359,7 @@ let of_gguf ~placement (cfg : Config.t) dt g =
                 place
                   (Nx.concatenate ~axis:0
                      [
-                       read dt ~shape:[| e; cfg.dim |]
+                       cast dt ~shape:[| e; cfg.dim |]
                          (entry "ffn_gate_inp.weight");
                        shared_gate;
                      ]);

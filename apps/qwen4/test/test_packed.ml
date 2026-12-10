@@ -6,7 +6,8 @@
 (* The model of qwen4-sparse's GGUF file of Q8_0 arrays, which llama.cpp's
    converter wrote: Q8_0 where a row is a whole number of blocks of 32, float16
    elsewhere, float32 where the converter keeps it. Load.of_gguf holds each Q8_0
-   array packed, and the model reads it there.
+   array packed, and each float16 matrix at float16, and the model reads them
+   there.
 
    The fixture records transformers on the values the file holds, decoded
    (gen/reference.py checks them against the file bit for bit), at float32, on
@@ -32,29 +33,31 @@ let loaded =
      in
      (cfg, Load.of_gguf ~placement:Nx.Host.on cfg Nx.float32 g))
 
-(* Whether [w] is held packed, as [packed] says it should be. *)
-let held ~packed msg w =
-  match (Nx_quant.find w, packed) with
-  | Some _, true | None, false -> ()
-  | Some q, false ->
-      failf "%s: packed, %s, a float array expected" msg
-        (String.concat "x"
-           (Array.to_list (Array.map string_of_int (Nx_quant.shape q))))
-  | None, true -> failf "%s: %s, a packed matrix expected" msg (Nx.to_string w)
+(* How a leaf is held: a matrix in a block format, a matrix of floats at their
+   stored dtype, or an array. *)
+let holding w =
+  match Nx_quant.find w with
+  | Some (Float { values }) -> "floats at " ^ Nx.Dtype.name (Nx.dtype values)
+  | Some _ -> "packed"
+  | None -> "an array"
 
 let () =
   let fx = load "qwen4-sparse" in
   let at = Printf.sprintf "q8_0.prompts.medium.%s" in
   run "Packed"
     [
-      test "Q8_0 arrays are held packed" (fun () ->
+      test "Q8_0 arrays are held packed, float16 matrices as stored" (fun () ->
           let _, (m : _ Qwen4.t) = Lazy.force loaded in
           (match (List.hd m.layers).mixer with
-          | Delta d -> held ~packed:true "layer 0's ssm_out" d.out.w
+          | Delta d ->
+              equal ~msg:"layer 0's ssm_out" string "packed" (holding d.out.w)
           | Sparse _ -> failwith "layer 0 is Gated DeltaNet");
-          held ~packed:true "output_hc_down" m.mix_out.down.w;
+          equal ~msg:"output_hc_down" string "packed"
+            (holding m.mix_out.down.w);
           (* The head's rows of 16 values are float16 in the file. *)
-          held ~packed:false "the head" m.head.w);
+          equal ~msg:"the head" string "floats at float16" (holding m.head.w);
+          equal ~msg:"output_hc_norm" string "an array"
+            (holding m.mix_out.norm));
       test "logits" (fun () ->
           let cfg, (m : _ Qwen4.t) = Lazy.force loaded in
           let ids = ints fx "prompts.medium.ids" in
