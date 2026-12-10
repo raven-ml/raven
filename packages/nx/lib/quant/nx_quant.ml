@@ -1121,8 +1121,13 @@ and rewalk : type v s w r a b d e.
     (v, s, d) Nx.t ->
     (w, r, e) Nx.t =
  fun ~by c dt x ->
-  match (read x, Nx.Dtype.kind dt) with
-  | Packed { w; exchanged = false }, Float -> (
+  (* [x]'s payload as [x] holds it, so that a walk at each call reads it without
+     allocating. *)
+  let held =
+    match Nx.Prim.owner x with Some o -> Nx.Prim.payload o x | None -> None
+  in
+  match (held, Nx.Dtype.kind dt) with
+  | Some (Matrix w), Float -> (
       let w' = walk c w in
       (* [x] itself where the walk returned each part and keeps the dtype: a
          fold or a flatten rebuilds nothing. *)
@@ -1132,11 +1137,11 @@ and rewalk : type v s w r a b d e.
       with
       | Some Equal, Some Equal when unchanged w w' -> x
       | _ -> matrix dt w')
-  | Packed { exchanged = false; _ }, (Complex | Signed | Unsigned | Boolean) ->
+  | Some (Matrix _), (Complex | Signed | Unsigned | Boolean) ->
       invalid_arg
         (strf "%s: a packed matrix is read at a float dtype, got %s" by
            (Nx.Dtype.name dt))
-  | (Packed { exchanged = true; _ } | Elements), _ ->
+  | (Some _ | None), _ ->
       invalid_arg "Nx_quant.matrix: the value is not a packed matrix"
 
 (* The exchange's walk: every structure refuses it under [by] and its path. *)

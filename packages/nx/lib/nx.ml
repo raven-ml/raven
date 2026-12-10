@@ -8784,8 +8784,8 @@ module Ptree = struct
     (* A value of a representation that walks is its walk at [dt], at its own
        dtype too, so that a walk that refuses names [Nx.Ptree.cast] and its
        path. *)
-    let leaf v p a =
-      match rewalk v p dt a with
+    let leaf (c : _ Value.cursor) a =
+      match rewalk c.visitor c.path dt a with
       | Some y -> y
       | None -> cast_by ~by dt (Donate.lent a)
     in

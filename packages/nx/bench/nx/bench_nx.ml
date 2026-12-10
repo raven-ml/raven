@@ -1774,9 +1774,42 @@ let experts_four ~axis () =
       Array.map (Nx_quant.place (Four.split ~axis)) ws,
       turn )
 
+(* A layer's weight and bias as a structure walks them, its weight a float
+   matrix or a packed one (Nx_quant.matrix). *)
+module Layer = struct
+  type ('a, _) t = { w : 'a; b : 'a }
+
+  let walk c l =
+    let open Nx.Ptree.Walk in
+    let w = field c "w" leaf l.w in
+    let b = field c "b" leaf l.b in
+    { w; b }
+end
+
+let layer = Nx.Ptree.instantiate (module Layer)
+
+(* A layer of [64; 64] whose weight is [w ()]. *)
+let layer_of w () = { Layer.w = w (); b = filled D.Float32 [| 64 |] 1. }
+
 let quant_rows =
   Thumper.group "quant"
     [
+      (* A layer's leaves as a compiled call takes its arguments: Rune.jit
+         flattens them at each call. *)
+      Thumper.bench_with_setup "flatten-layer-f32"
+        ~setup:(layer_of (fun () -> filled D.Float32 [| 64; 64 |] 0.5))
+        (Nx.Ptree.flatten layer);
+      Thumper.bench_with_setup "flatten-layer-q8_0-matrix"
+        ~setup:
+          (layer_of (fun () ->
+               Nx_quant.matrix D.Float32 (q8_0_weights ~copies:1 64 64).(0)))
+        (Nx.Ptree.flatten layer);
+      Thumper.bench_with_setup "flatten-layer-mxfp4-matrix"
+        ~setup:
+          (layer_of (fun () ->
+               Nx_quant.matrix D.Float32
+                 (mxfp4_weights ~copies:1 [||] 64 64).(0)))
+        (Nx.Ptree.flatten layer);
       Thumper.bench_with_setup "mxfp4-gemv-4096"
         ~setup:(fun () ->
           let ws = mxfp4_weights ~copies:16 [||] 4096 4096 in

@@ -133,8 +133,9 @@ and ('d, 'e) visitor = {
 
 and ('a, 'b, 'd, 'e) cursor = {
   path : path;
-  leaf : ('d, 'e) visitor -> path -> 'a -> 'b;
-      (** It takes the visitor, so that a description is a leaf as it is. *)
+  leaf : ('a, 'b, 'd, 'e) cursor -> 'a -> 'b;
+      (** It takes the cursor at the position, so that a represented value there
+          walks with it. *)
   visitor : ('d, 'e) visitor;
 }
 

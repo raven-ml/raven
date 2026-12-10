@@ -60,11 +60,12 @@ let kept ~by = { by; tensor = same; report = unreported }
 (* Represented values
 
    A value of a representation that walks reports its owner's name and its dtype
-   as a case, then is its owner's walk with [v] at [p]: its parts as fixed
-   arrays under [p], the value rebuilt at [dt]. The walk reaches no position of
-   a parameter, so the cursor's leaf is never called. A value of a
-   representation without a walk is left to [v]. It allocates nothing for any
-   other value. *)
+   as a case, then is its owner's walk with a cursor's visitor at its path: its
+   parts as fixed arrays under the path, the value rebuilt at [dt]. The walk
+   reaches no position of a parameter, so the cursor's leaf is never called, and
+   a walk that reaches the value with a cursor gives it that one. A value of a
+   representation without a walk is left to the visitor. It allocates nothing
+   for any other value. *)
 
 (* The case of [r]'s values of the dtype named [d], made once: a walk of a
    represented value reports it each time it reaches one. *)
@@ -80,37 +81,63 @@ let case r name d =
   in
   find (Atomic.get r.cases)
 
+(* Whether a representation that walks owns [x]. *)
+let walks x =
+  match x with
+  | Value.Traced { owner = { state; _ }; _ } -> (
+      match Atomic.get state with
+      | Representation { walk = Some _; _ } -> true
+      | Representation { walk = None; _ } | Live | Returned -> false)
+  | Value.Array _ | Value.Shards _ | Value.Handle _ -> false
+
+(* [x], a value of [r], named [name], walked by [w] with [c] and rebuilt at
+   [dt]. *)
+let walked (c : _ Value.cursor) r name (w : Value.walker) dt x =
+  c.visitor.report c.path (case r name (D.name (Prim.dtype x)));
+  w.walk ~by:c.visitor.by c dt x
+
+let fixed v p = { Value.path = p; leaf = (fun _ a -> a); visitor = v }
+
 let rewalk v p dt x =
   match x with
   | Value.Traced { owner = { name; state; _ }; _ } -> (
       match Atomic.get state with
       | Representation ({ walk = Some w; _ } as r) ->
-          v.report p (case r name (D.name (Prim.dtype x)));
-          let c = { Value.path = p; leaf = (fun _ _ a -> a); visitor = v } in
-          Some (w.walk ~by:v.by c dt x)
+          Some (walked (fixed v p) r name w dt x)
       | Representation { walk = None; _ } | Live | Returned -> None)
   | Value.Array _ | Value.Shards _ | Value.Handle _ -> None
 
-(* An array at [p]: a represented value by its walk, any other by [v]. *)
-let array v p x =
-  match rewalk v p (Prim.dtype x) x with Some y -> y | None -> v.tensor p x
+(* An array at [c]'s path: a represented value by its walk with [c], any other
+   by [c]'s visitor. *)
+let array_at (c : _ Value.cursor) x =
+  match x with
+  | Value.Traced { owner = { name; state; _ }; _ } -> (
+      match Atomic.get state with
+      | Representation ({ walk = Some w; _ } as r) ->
+          walked c r name w (Prim.dtype x) x
+      | Representation { walk = None; _ } | Live | Returned ->
+          c.visitor.tensor c.path x)
+  | Value.Array _ | Value.Shards _ | Value.Handle _ -> c.visitor.tensor c.path x
+
+(* An array at [p], as a description walks it. *)
+let array v p x = if walks x then array_at (fixed v p) x else v.tensor p x
 
 (* Walks *)
 
 module Walk = struct
-  (* [leaf] takes the visitor, so that a description is a leaf as it is: [nest]
-     makes no function at each position it walks. *)
+  (* [leaf] takes the cursor, so that a represented value at a position walks
+     with the cursor that reached it: a walk makes no cursor of its own. *)
   type ('a, 'b, 'd, 'e) cursor = ('a, 'b, 'd, 'e) Value.cursor = {
     path : Path.t;
-    leaf : ('d, 'e) visitor -> Path.t -> 'a -> 'b;
+    leaf : ('a, 'b, 'd, 'e) cursor -> 'a -> 'b;
     visitor : ('d, 'e) visitor;
   }
 
   let at c seg = { c with path = Path.add seg c.path }
   let field c name walk x = walk (at c (Field name)) x
   let index c i walk x = walk (at c (Index i)) x
-  let leaf c x = c.leaf c.visitor c.path x
-  let tensor c x = array c.visitor c.path x
+  let leaf c x = c.leaf c x
+  let tensor c x = array_at c x
   let path c = c.path
 
   let int c n =
@@ -140,7 +167,7 @@ module Walk = struct
   (* [outer]'s positions are walked by [inner] at their paths with [c]'s
      visitor, as [nest] walks them. *)
   let under outer inner c x =
-    let leaf _ path y = inner { c with path } y in
+    let leaf (c' : _ cursor) y = inner { c with path = c'.path } y in
     outer { path = c.path; leaf; visitor = c.visitor } x
 
   let structure s c x = s c.visitor c.path x
@@ -154,24 +181,30 @@ end
 
 let walk (type a b d e) (module U : S) leaf visitor (x : (a, d) U.t) :
     (b, e) U.t =
-  U.walk { Walk.path = Path.root; leaf = (fun _ _ a -> leaf a); visitor } x
+  U.walk { Walk.path = Path.root; leaf = (fun _ a -> leaf a); visitor } x
 
 (* [walk] reaches no position, so the leaf is never called. *)
 let walk_fixed (walk : 'a 'b. ('a, 'b, 'd, 'e) Walk.cursor -> 's -> 't) visitor
     x =
-  walk { Walk.path = Path.root; leaf = (fun _ _ x -> x); visitor } x
+  walk { Walk.path = Path.root; leaf = (fun _ x -> x); visitor } x
 
 (* Structures *)
 
+(* Each position walked by [s] at its path, the function made once. *)
 let nest (type s d) (module U : S) (s : (s, d) t) : ((s, d) U.t, d) t =
- fun visitor path x -> U.walk { Walk.path; leaf = s; visitor } x
+  let leaf (c : _ Walk.cursor) x = s c.visitor c.path x in
+  fun visitor path x -> U.walk { Walk.path; leaf; visitor } x
 
 let tensor = array
 let unit _ _ () = ()
-let instantiate (module U : S) = nest (module U) tensor
+
+(* Each position an array: a represented one walks with the cursor at it. *)
+let instantiate (type v s d) (module U : S) : (((v, s, d) Value.t, d) U.t, d) t
+    =
+ fun visitor path x -> U.walk { Walk.path; leaf = array_at; visitor } x
 
 let v (walk : 'a 'b. ('a, 'b, 'd, 'd) Walk.cursor -> 's -> 's) visitor path x =
-  walk { Walk.path; leaf = (fun _ _ x -> x); visitor } x
+  walk { Walk.path; leaf = (fun _ x -> x); visitor } x
 
 (* Combinators are walks, so that each kind of part is walked in one place:
    [Walk]. Each part's walk is a function made with the description, so that a
@@ -431,7 +464,7 @@ module Payload = struct
     U.walk
       {
         Walk.path = Path.root;
-        leaf = (fun _ p a -> f p a);
+        leaf = (fun c a -> f c.Walk.path a);
         visitor = kept ~by:"Nx.Ptree.Payload.map";
       }
       x
@@ -439,8 +472,8 @@ module Payload = struct
   let fold (type a d acc) (module U : S) (f : Path.t -> a -> acc -> acc)
       (x : (a, d) U.t) (acc : acc) =
     let acc = ref acc in
-    let leaf _ p a =
-      acc := f p a !acc;
+    let leaf (c : _ Walk.cursor) a =
+      acc := f c.path a !acc;
       a
     in
     let visitor = kept ~by:"Nx.Ptree.Payload.fold" in
@@ -450,9 +483,9 @@ module Payload = struct
   (* A value's payloads and its visits without its fixed arrays. *)
   let record (type a d) ~by (module U : S) (x : (a, d) U.t) =
     let payloads = ref [] and vs = ref [] in
-    let leaf _ p a =
+    let leaf (c : _ Walk.cursor) a =
       payloads := a :: !payloads;
-      vs := Leaf p :: !vs;
+      vs := Leaf c.path :: !vs;
       a
     in
     let visitor =
@@ -467,12 +500,12 @@ module Payload = struct
     let ys, ky = record ~by (module U) y in
     differ ~by (snd (record ~by (module U) x)) ky;
     let ys = ref ys in
-    let leaf _ p a =
+    let leaf (c : _ Walk.cursor) a =
       match !ys with
       | [] -> twice ~by
       | b :: rest ->
           ys := rest;
-          f p a b
+          f c.path a b
     in
     let z = U.walk { Walk.path = Path.root; leaf; visitor = kept ~by } x in
     if not (List.is_empty !ys) then twice ~by;
