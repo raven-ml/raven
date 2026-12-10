@@ -132,11 +132,11 @@ val encode :
     cache ({!Kaun.Attention.cached}), and to the audio features through their
     keys and values, computed once per audio by {!val-audio}. A
     {!Kaun.Cache_index.t} says where the call's tokens sit: decoding feeds the
-    start sequence at once over [Kaun.Cache_index.rows ~context:n_text_ctx],
-    then one token a call over {!Kaun.Cache_index.advance} of the index before.
-    A token's position, read from the index, selects its learned position
-    embedding. The decoding state ({!state}) holds every position below
-    [n_text_ctx], so an index wider than that raises. *)
+    start sequence at once, then one token a call, each lane's positions through
+    its row of a table ({!Kaun.Cache_index.make}). A token's position, read from
+    the index, selects its learned position embedding. The decoding state
+    ({!state}) holds every position below [n_text_ctx], so an index wider than
+    that raises. *)
 
 type 'a audio = { keys : 'a; values : 'a }
 (** The type for the audio features as one decoder block's cross-attention reads

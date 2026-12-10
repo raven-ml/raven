@@ -330,11 +330,15 @@ let check_model weights assets oracle features greedy name ids =
         tokens;
       let ids = Nx.create Nx.int64 [| 1; n |] (Array.map Int64.of_int tokens) in
       let logits m enc =
-        let index = Kaun.Cache_index.rows ~context:d.n_text_ctx [| n |] in
-        let caches =
-          Whisper.Model.state m
-            (Kaun.Cache_index.room Nx.Host.on (Counts (fun _ -> d.n_text_ctx)))
+        let room =
+          Kaun.Cache_index.room Nx.Host.on
+            (Lanes { batch = 1; length = d.n_text_ctx })
         in
+        let index =
+          Kaun.Cache_index.lanes room
+            (Nx.init Nx.int64 [| 1; n |] (fun i -> Int64.of_int i.(1)))
+        in
+        let caches = Whisper.Model.state m room in
         Whisper.Model.logits m
           (fst
              (Whisper.Model.decode m
@@ -402,28 +406,33 @@ let by_id path =
 let step_row m (start : Whisper.Decoding.start) features tokens i =
   let context = m.Whisper.Model.dims.n_text_ctx in
   let audio = Whisper.Model.audio m features in
-  let caches =
-    Whisper.Model.state m
-      (Kaun.Cache_index.room Nx.Host.on (Counts (fun _ -> context)))
+  let room =
+    Kaun.Cache_index.room Nx.Host.on (Lanes { batch = 1; length = context })
   in
-  let index = Kaun.Cache_index.rows ~context [| Array.length start.tokens |] in
+  let caches = Whisper.Model.state m room in
+  let n = Array.length start.tokens in
+  let span a b =
+    Kaun.Cache_index.lanes room
+      (Nx.init Nx.int64 [| 1; b - a |] (fun i -> Int64.of_int (a + i.(1))))
+  in
   let ids a =
     Nx.create Nx.int64 [| 1; Array.length a |] (Array.map Int64.of_int a)
   in
   let h, caches =
-    Whisper.Model.decode m audio caches index (ids start.tokens)
+    Whisper.Model.decode m audio caches (span 0 n) (ids start.tokens)
   in
-  let rec go k index caches h =
+  let rec go k caches h =
     if k = i then
       Whisper.Model.logits m (Nx.slice [ I 0; I (Nx.dim 1 h - 1) ] h)
     else
-      let index = Kaun.Cache_index.advance index in
       let h, caches =
-        Whisper.Model.decode m audio caches index (ids [| tokens.(k) |])
+        Whisper.Model.decode m audio caches
+          (span (n + k) (n + k + 1))
+          (ids [| tokens.(k) |])
       in
-      go (k + 1) index caches h
+      go (k + 1) caches h
   in
-  go 0 index caches h
+  go 0 caches h
 
 (* A released model, its tokenizer and its language for English. *)
 let release weights assets name =

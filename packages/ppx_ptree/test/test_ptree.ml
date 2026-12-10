@@ -224,7 +224,15 @@ let state () : host State.t =
   {
     steps = i32 [| 3l |];
     key = Nx.Rng.key 1;
-    index = Kaun.Cache_index.window 4 (Kaun.Cache_index.rows ~context:8 [| 2 |]);
+    index =
+      fst
+        (Kaun.Cache_index.make
+           ~pos:(Nx.create Nx.int64 [| 1; 2 |] [| 0L; 1L |])
+           [
+             ( Any (Positions { reach = Some 4; every = 1; context = 8 }),
+               Nx.full Nx.int64 [| 1; 8 |] (-1L),
+               Nx.create Nx.int64 [| 1; 2 |] [| 0L; 1L |] );
+           ]);
     weight =
       Nx_quant.mxfp4
         ~scales:(Nx.zeros Nx.uint8 [| 1; 1 |])
@@ -455,7 +463,11 @@ let rooteds =
      state =
        {
          steps = i32 (Array.init steps Int32.of_int);
-         index = Kaun.Cache_index.rows ~context:8 [| 2 |];
+         index =
+           Kaun.Cache_index.lanes
+             (Kaun.Cache_index.room Nx.Host.on
+                (Lanes { batch = 1; length = 8 }))
+             (Nx.create Nx.int64 [| 1; 2 |] [| 0L; 1L |]);
        };
      shape = { depth };
    })
@@ -929,6 +941,35 @@ let test_skipped () =
   in
   agree (P.instantiate (module Skipped_hand)) (P.instantiate (module Skipped)) x
 
+(* A recurrent layer's state: pools of the [Sequence] store, one of them at a
+   fixed dtype, as a model declares them. *)
+module Recurrent_hand = struct
+  type ('a, 'd) t = {
+    tail : ('a, [ `Sequence ]) Kaun.Cache_index.pool;
+    s : ('d Nx.float32_t, [ `Sequence ]) Kaun.Cache_index.pool;
+  }
+
+  let walk c r =
+    let open P.Walk in
+    let tail = field c "tail" Kaun.Cache_index.walk_pool r.tail in
+    { tail; s = field c "s" (under Kaun.Cache_index.walk_pool tensor) r.s }
+end
+
+module Recurrent = struct
+  type ('a, 'd) t = ('a, 'd) Recurrent_hand.t = {
+    tail : ('a, [ `Sequence ]) Kaun.Cache_index.pool;
+    s : ('d Nx.float32_t, [ `Sequence ]) Kaun.Cache_index.pool;
+  }
+  [@@deriving ptree]
+end
+
+let test_pools () =
+  let pool entries = { Kaun.Cache_index.store = Sequence; entries } in
+  agree
+    (P.instantiate (module Recurrent_hand))
+    (P.instantiate (module Recurrent))
+    { tail = pool (f32 [| 1. |]); s = pool (f32 [| 2.; 3. |]) }
+
 (* What a description, place and cast make of each declaration. *)
 
 let block_example () : (f32, host) Block.t =
@@ -1026,6 +1067,7 @@ let () =
                test_aliases;
              test "a structure nested over another walks with Walk.under"
                test_train;
+             test "a pool at a fixed dtype walks with Walk.under" test_pools;
            ];
          group "attributes"
            [

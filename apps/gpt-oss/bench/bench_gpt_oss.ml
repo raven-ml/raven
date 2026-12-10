@@ -95,27 +95,27 @@ let load ?(on_loaded = ignore) pack kind =
       cfg Nx.bfloat16
       (Kaun_hf.load_safetensors ~offline:true ~revision repo)
   in
-  let step =
-    Layer_loop.greedy ~placement (Gpt_oss.place_config placement cfg) p
-  in
   let room =
     Cache_index.room placement (Lanes { batch = 1; length = context })
   in
+  let step =
+    Layer_loop.greedy ~placement room (Gpt_oss.place_config placement cfg) p
+  in
   let caches = ref (Gpt_oss.state cfg Nx.bfloat16 room) in
-  let index, ids =
+  let pos, ids =
     match kind with
     | `Decode ->
-        ( Cache_index.advance (Cache_index.rows ~context [| depth |]),
+        ( Nx.create Nx.int64 [| 1; 1 |] [| Int64.of_int depth |],
           ref (Nx.zeros Nx.int64 [| 1; 1 |]) )
     | `Prefill n ->
-        ( Cache_index.rows ~context [| n |],
+        ( Nx.init Nx.int64 [| 1; n |] (fun i -> Int64.of_int i.(1)),
           ref
             (Nx.init Nx.int64 [| 1; n |] (fun i ->
                  Int64.of_int (17 + i.(1)))) )
   in
   let loaded = ref false in
   fun () ->
-    let token, c = step !caches index !ids in
+    let token, c = step !caches pos !ids in
     caches := c;
     let token = Nx.item [ 0 ] token in
     (match kind with

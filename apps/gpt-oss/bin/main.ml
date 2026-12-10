@@ -8,42 +8,47 @@
 
 open Kaun
 
-(* The most likely next token after [ids], and the caches with their keys and
-   values written. *)
-let greedy ~jit s cfg p =
-  let placement = Nx.Placement.on s in
-  if jit then Layer_loop.greedy ~placement cfg p
-  else fun caches index ids ->
-    let index = Cache_index.place placement index in
-    let ids = Nx.place placement ids in
+(* The most likely next token after [ids] at the positions [pos], and the caches
+   with their keys and values written. With [jit] the whole model is one
+   program. *)
+let greedy ~jit at room cfg p =
+  let step caches pos ids =
+    let index = Cache_index.lanes room pos in
     let h, caches = Gpt_oss.cached cfg p caches index ids in
     let last = Nx.slice [ A; I (Nx.dim 1 h - 1) ] h in
     (Nx.argmax ~axis:1 (Gpt_oss.logits cfg p last), caches)
+  in
+  let caches = Nx.Ptree.instantiate (module Gpt_oss.State) in
+  let run =
+    if not jit then step
+    else
+      Rune.jit
+        Nx.Ptree.(caches @-> tensor @-> tensor @-> returns (pair tensor caches))
+        step
+  in
+  fun cs pos ids ->
+    run (Nx.Ptree.donate caches cs) (Nx.place at pos) (Nx.place at ids)
 
 (* Decodes [prompt] and up to [count] tokens after it, giving each to
    [on_token] until it says to stop. *)
 let decode step caches ~count ~on_token prompt =
   let n0 = Array.length prompt in
-  let next caches index ids =
-    let token, caches = step caches index ids in
+  let next caches p ids =
+    let n = Array.length ids in
+    let pos = Nx.init Nx.int64 [| 1; n |] (fun i -> Int64.of_int (p + i.(1))) in
+    let token, caches = step caches pos (Nx.create Nx.int64 [| 1; n |] ids) in
     (Nx.item [ 0 ] token, caches)
   in
   let t0 = Unix.gettimeofday () in
-  let index = Cache_index.rows ~context:(n0 + count) [| n0 |] in
-  let token, caches =
-    next caches index (Nx.create Nx.int64 [| 1; n0 |] prompt)
-  in
+  let token, caches = next caches 0 prompt in
   let t1 = Unix.gettimeofday () in
-  let rec go n token caches index =
+  let rec go n token caches =
     if on_token token || n = count then n
     else
-      let index = Cache_index.advance index in
-      let token, caches =
-        next caches index (Nx.create Nx.int64 [| 1; 1 |] [| token |])
-      in
-      go (n + 1) token caches index
+      let token, caches = next caches (n0 + n - 1) [| token |] in
+      go (n + 1) token caches
   in
-  let n = go 1 token caches index in
+  let n = go 1 token caches in
   let rate = float_of_int (n - 1) /. (Unix.gettimeofday () -. t1) in
   Printf.eprintf "\nprefill of %d tokens: %.2f s; %d tokens, %.1f a second\n"
     n0 (t1 -. t0) n rate
@@ -114,10 +119,9 @@ let () =
   let size =
     Cache_index.Lanes { batch = 1; length = Array.length ids + !count }
   in
-  let caches =
-    Gpt_oss.state cfg dt (Cache_index.room ~cut:placement D.on size)
-  in
+  let room = Cache_index.room ~cut:placement D.on size in
   decode
-    (greedy ~jit:(not !eager) D.v cfg p)
-    caches ~count:!count ~on_token
+    (greedy ~jit:(not !eager) D.on room cfg p)
+    (Gpt_oss.state cfg dt room)
+    ~count:!count ~on_token
     (Array.map Int64.of_int ids)

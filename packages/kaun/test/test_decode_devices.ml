@@ -148,40 +148,40 @@ let logits m h =
 let int64s at shape a =
   Nx.place at (Nx.create Nx.int64 shape (Array.map Int64.of_int a))
 
-(* The decode step: the last token's logits and its greedy id, the caches
-   donated and returned. *)
-let step ~rope m =
+(* The decode step of one lane in a room of [slots] positions: the last token's
+   logits and its greedy id, the caches donated and returned. *)
+let step ~rope ~slots m =
   let caches = caches () in
+  let lanes =
+    Cache_index.room Nx.Host.on (Lanes { batch = 1; length = slots })
+  in
   let step =
     Rune.jit
       Nx.Ptree.(
-        tensor @-> v Cache_index.walk @-> caches
+        tensor @-> tensor @-> caches
         @-> returns (pair (pair tensor tensor) caches))
-      (fun ids index kv ->
-        let h, kv = cached ~rope m kv index ids in
+      (fun ids pos kv ->
+        let h, kv = cached ~rope m kv (Cache_index.lanes lanes pos) ids in
         let scores = logits m (Nx.slice [ A; I (Nx.dim 1 ids - 1) ] h) in
         ((Nx.reshape [| 1; 1 |] (Nx.argmax ~axis:1 scores), scores), kv))
   in
-  fun ids index kv -> step ids index (Nx.Ptree.donate caches kv)
+  fun ids pos kv -> step ids pos (Nx.Ptree.donate caches kv)
 
 (* A prompt and four generated tokens at the set of [at]: the ids and the logits
    each came from. *)
 let generate ~slots ~at ~kv_at m =
-  let step = step ~rope:(Rope.place at (rope ())) m in
+  let step = step ~rope:(Rope.place at (rope ())) ~slots m in
   let start = [| 3; 14; 1 |] in
-  let context = Array.length start + 4 in
-  let index =
-    ref
-      (Cache_index.place at
-         (Cache_index.rows ~context [| Array.length start |]))
-  in
   let (id, scores), kv =
-    step (int64s at [| 1; 3 |] start) !index (cache Nx.float32 ~slots kv_at)
+    step
+      (int64s at [| 1; 3 |] start)
+      (int64s at [| 1; 3 |] [| 0; 1; 2 |])
+      (cache Nx.float32 ~slots kv_at)
   in
   let s = ref (id, kv) and out = ref [ (id, scores) ] in
-  for _ = 1 to 4 do
-    index := Cache_index.advance !index;
-    let (id, scores), kv = step (fst !s) !index (snd !s) in
+  for n = 1 to 4 do
+    let pos = int64s at [| 1; 1 |] [| Array.length start + n - 1 |] in
+    let (id, scores), kv = step (fst !s) pos (snd !s) in
     out := (id, scores) :: !out;
     s := (id, kv)
   done;
@@ -253,12 +253,11 @@ let test_bfloat16 () =
   let m = bfloat16 (model ()) in
   let slots = 8 in
   let first ~at ~kv_at m =
-    let step = step ~rope:(Rope.place at (rope ())) m in
-    let index = Cache_index.place at (Cache_index.rows ~context:7 [| 3 |]) in
+    let step = step ~rope:(Rope.place at (rope ())) ~slots m in
     let (_, scores), _ =
       step
         (int64s at [| 1; 3 |] [| 3; 14; 1 |])
-        index
+        (int64s at [| 1; 3 |] [| 0; 1; 2 |])
         (cache Nx.bfloat16 ~slots kv_at)
     in
     Nx.to_array (Nx.cast Nx.float64 (Nx.place Nx.Host.on scores))
@@ -466,14 +465,14 @@ let test_pools_cut_along_slots () =
       Attention.Cache.make ~kv_heads:4 ~head_dim (room at_pools ~slots:8)
         Nx.float32 store
     in
-    let index =
-      Cache_index.place at
-        (Cache_index.make
-           ~pos:(Nx.create Nx.int64 [| 1; 3 |] [| 0L; 1L; 2L |])
-           ~table:(Nx.create Nx.int64 [| 1; 4 |] [| 6L; 1L; 4L; -1L |])
-           ())
+    (* Each token writes the slot the table names at its position. *)
+    let pos = int64s at [| 1; 3 |] [| 0; 1; 2 |] in
+    let slots = int64s at [| 1; 3 |] [| 6; 1; 4 |] in
+    let table = int64s at [| 1; 4 |] [| 6; 1; 4; -1 |] in
+    let call p c pos table slots x =
+      let index, _ = Cache_index.make ~pos [ (Any store, table, slots) ] in
+      fst (Attention.cached ~head_dim p c index x)
     in
-    let call p c index x = fst (Attention.cached ~head_dim p c index x) in
     let call =
       if not jit then call
       else
@@ -481,10 +480,10 @@ let test_pools_cut_along_slots () =
           Nx.Ptree.(
             instantiate (module Attention)
             @-> instantiate (module Attention.Cache)
-            @-> v Cache_index.walk @-> tensor @-> returns tensor)
+            @-> tensor @-> tensor @-> tensor @-> tensor @-> returns tensor)
           call
     in
-    Nx.to_array (call p c index (Nx.place at x))
+    Nx.to_array (call p c pos table slots (Nx.place at x))
   in
   let one = run ~jit:false Nx.Host.on Nx.Host.on in
   equal ~msg:"one device's bits" (array float_exact) one

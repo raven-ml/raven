@@ -23,18 +23,20 @@ type ('a, 'k) pool = { store : 'k store; entries : 'a }
 let positions_tag = "Cache_index.Positions"
 let sequence_tag = "Cache_index.Sequence"
 
+(* A store's fields are reported, never changed, so the walk returns the store
+   it is given: a compiled step walks its pools at every call. *)
 let walk_store (type k) c (s : k store) : k store =
   let open Nx.Ptree.Walk in
   match s with
   | Positions { reach; every; context } ->
       case c positions_tag;
-      let reach = field c "reach" (option int) reach in
-      let every = field c "every" int every in
-      let context = field c "context" int context in
-      Positions { reach; every; context }
+      ignore (field c "reach" (option int) reach);
+      ignore (field c "every" int every);
+      ignore (field c "context" int context);
+      s
   | Sequence ->
       case c sequence_tag;
-      Sequence
+      s
 
 let walk_pool c p =
   let store = walk_store c p.store in
@@ -69,16 +71,19 @@ let room_slots (type k) size (s : k store) =
   | Lanes { batch; _ }, Sequence -> batch
   | Counts count, s -> count (Any s)
 
-let pool (type k) ?cut room dt (store : k store) entry =
-  (match store with
+let check_store (type k) ~fn (store : k store) =
+  match store with
   | Sequence -> ()
   | Positions { reach; every; context } ->
       let reach = Option.value reach ~default:1 in
       if reach <= 0 || every <= 0 || context <= 0 then
         invalid
-          "Cache_index.pool: a Positions store's fields must be positive, got \
-           reach %d, every %d and context %d"
-          reach every context);
+          "%s: a Positions store's fields must be positive, got reach %d, \
+           every %d and context %d"
+          fn reach every context
+
+let pool (type k) ?cut room dt (store : k store) entry =
+  check_store ~fn:"Cache_index.pool" store;
   let slots = room_slots room.size store in
   if slots < 0 then
     invalid "Cache_index.pool: the room's count for the store is negative, %d"
@@ -167,179 +172,80 @@ let leaves s x =
 
 (* Indices *)
 
-type 'd tokens =
+(* What {!make} computes for one store, once a call. *)
+type 'd held =
+  | Columns of {
+      writes : 'd Nx.int64_t;
+          (* [batch; seq]: the slot each token writes, [-1] for none. *)
+      pages : 'd Nx.int64_t;
+          (* [batch; width]: the slot each lane reads at each column, [-1] at
+             one it does not read; in a tree [batch; width + seq], the call's
+             tokens' slots last. *)
+      lengths : 'd Nx.int64_t option;
+          (* [batch]: the columns at or before each lane's last position; [None]
+             in a tree. *)
+    }
+  | State of { read : 'd Nx.int64_t; write : 'd Nx.int64_t }
+    (* [batch] each: the slot each lane's state is read at and written at, [-1]
+       for none. *)
+  | Refused (* A store in blocks or the [Sequence] store, in a tree. *)
+
+type 'd t =
   | Whole of 'd Nx.int64_t
   | Packed of 'd Nx.int64_t
-  | Tabled of {
-      row : 'd Nx.int64_t option;
-      pos : 'd Nx.int64_t;
-      table : 'd Nx.int64_t;
-      blocks : (int * 'd Nx.int64_t) list;
-    }
   | Laned of { batch : int; length : int; pos : 'd Nx.int64_t }
+  | Made of {
+      row : bool;
+      pos : 'd Nx.int64_t;
+      sees : 'd Nx.bool_t option;
+      held : (any_store * 'd held) list;
+    }
 
-(* A draft: the slot each of the call's tokens stores at, [batch; seq], and
-   which tokens of its lane each one sees, [batch; seq; seq]. *)
-type 'd draft = { slots : 'd Nx.int64_t; sees : 'd Nx.bool_t }
+let positions = function
+  | Whole pos | Packed pos | Laned { pos; _ } | Made { pos; _ } -> pos
 
-(* A resolved index's addressing: the slot each of the call's tokens stores at,
-   [batch; seq], its pages, [batch; context], without a selection, and its
-   lengths, [batch], where it has them. *)
-type 'd resolved = {
-  stores : 'd Nx.int64_t;
-  pages : 'd Nx.int64_t option;
-  lengths : 'd Nx.int64_t option;
-}
+let batch index = Nx.dim 0 (positions index)
+let seq index = Nx.dim 1 (positions index)
 
-(* [every] is how many positions a column holds: [1], or an [m] of the tokens'
-   [blocks]. [window] is a scalar beside the positions. [columns] is the
-   selection, the columns each token reads: [batch; seq; k]. [resolved] is
-   what {!resolve} computed, for this index's fields alone: every function
-   that makes an index from another drops it. *)
-type 'd t = {
-  tokens : 'd tokens;
-  every : int;
-  window : 'd Nx.int64_t option;
-  columns : 'd Nx.int64_t option;
-  draft : 'd draft option;
-  resolved : 'd resolved option;
-}
+(* The columns [0, n) as [1; n], whole on each device of [like]'s placement. *)
+let column ~like n =
+  Nx.reshape [| 1; n |] (Nx.arange_at (Nx.beside like) Nx.int64 0 n 1)
 
-let of_tokens tokens =
-  {
-    tokens;
-    every = 1;
-    window = None;
-    columns = None;
-    draft = None;
-    resolved = None;
-  }
+(* Padding as [-1], whatever negative number states it. *)
+let padded pos = Nx.maximum_s pos (-1L)
 
-(* Lanes are padded on the left, so the last column is every lane's last
-   token. *)
-let left_padded ~seq lens =
-  let batch = Array.length lens in
-  Nx.create Nx.int64 [| batch; seq |]
-    (Array.init (batch * seq) (fun t ->
-         let b = t / seq and i = t mod seq in
-         Int64.of_int (max (-1) (i - (seq - lens.(b))))))
+(* The positions [0, seq) of [batch] lanes, beside [like]. *)
+let counting ~like ~batch ~seq =
+  Nx.broadcast_to [| batch; seq |] (column ~like seq)
 
-let whole ?lens ~batch ~seq () =
-  if batch <= 0 || seq <= 0 then
-    invalid
-      "Cache_index.whole: batch and seq must be positive, got batch=%d seq=%d"
-      batch seq;
-  let lens = Option.value lens ~default:(Array.make batch seq) in
-  if Array.length lens <> batch then
-    invalid "Cache_index.whole: %d lengths for %d lanes" (Array.length lens)
-      batch;
-  Array.iter
-    (fun n ->
-      if n < 0 || n > seq then
-        invalid
-          "Cache_index.whole: a lane of %d tokens does not fit %d positions" n
-          seq)
-    lens;
-  of_tokens (Whole (left_padded ~seq lens))
+let empty_room at = { at; cut = None; size = Counts (fun _ -> 0) }
 
-let packed ~seq lens =
-  let batch = Array.length lens in
-  if batch = 0 then invalid_arg "Cache_index.packed: no lanes";
-  if seq <= 0 then
-    invalid "Cache_index.packed: seq must be positive, got %d" seq;
-  let pos = Array.make (batch * seq) (-1L) in
-  let lane b lens =
-    Array.iter
-      (fun n ->
-        if n < 0 then
-          invalid "Cache_index.packed: a sequence of %d tokens in lane %d" n b)
-      lens;
-    let total = Array.fold_left ( + ) 0 lens in
-    if total > seq then
-      invalid "Cache_index.packed: lane %d holds %d tokens, more than %d" b
-        total seq;
-    (* Padding on the left, then each sequence from position 0. *)
-    let at = ref ((b * seq) + seq - total) in
-    Array.iter
-      (fun n ->
-        for p = 0 to n - 1 do
-          pos.(!at + p) <- Int64.of_int p
-        done;
-        at := !at + n)
-      lens
-  in
-  Array.iteri lane lens;
-  of_tokens (Packed (Nx.create Nx.int64 [| batch; seq |] pos))
-
-let rec strides ~name = function
-  | [] -> ()
-  | m :: rest ->
-      if m < 2 then
-        invalid "Cache_index.%s: a block holds at least 2 positions, got %d"
-          name m;
-      if List.mem m rest then
-        invalid "Cache_index.%s: two tables for blocks of %d positions" name m;
-      strides ~name rest
-
-let rows ?(every = []) ~context lens =
-  let batch = Array.length lens in
-  if batch = 0 then invalid_arg "Cache_index.rows: no lanes";
-  if context <= 0 then
-    invalid "Cache_index.rows: context must be positive, got %d" context;
-  Array.iter
-    (fun n ->
-      if n < 0 || n > context then
-        invalid
-          "Cache_index.rows: a lane of %d tokens does not fit a context of %d" n
-          context)
-    lens;
-  strides ~name:"rows" every;
-  let seq = Array.fold_left max 1 lens in
-  let runs columns =
-    Nx.create Nx.int64 [| batch; columns |]
-      (Array.init (batch * columns) Int64.of_int)
-  in
-  let blocks = List.map (fun m -> (m, runs ((context + m - 1) / m))) every in
-  of_tokens
-    (Tabled
-       { row = None; pos = left_padded ~seq lens; table = runs context; blocks })
-
-let make ?row ?(every = []) ~pos ~table () =
-  (match (Nx.shape pos, Nx.shape table) with
-  | [| b; s |], [| r; c |] when b > 0 && s > 0 && r > 0 && c > 0 -> (
-      match row with
-      | None when r = b -> ()
-      | Some row when Nx.shape row = [| b |] -> ()
-      | None ->
-          invalid "Cache_index.make: a table of %d rows for %d lanes needs ~row"
-            r b
-      | Some _ -> invalid "Cache_index.make: row must have shape [%d]" b)
+let whole x =
+  match Nx.shape x with
+  | s when Array.length s >= 2 && s.(0) > 0 && s.(1) > 0 ->
+      let pos = counting ~like:x ~batch:s.(0) ~seq:s.(1) in
+      (Whole pos, empty_room (Nx.beside x))
   | _ ->
       invalid_arg
-        "Cache_index.make: pos must have shape [batch; seq] and table [rows; \
-         context], neither of them empty");
-  strides ~name:"make" (List.map fst every);
-  List.iter
-    (fun (m, blocks) ->
-      match Nx.shape blocks with
-      | [| r; c |] when r = Nx.dim 0 table && c > 0 -> ()
-      | _ ->
-          invalid
-            "Cache_index.make: the table of blocks of %d positions must have \
-             shape [%d; context], context positive"
-            m (Nx.dim 0 table))
-    every;
-  of_tokens (Tabled { row; pos; table; blocks = every })
+        "Cache_index.whole: x must have shape [batch; seq; ...], neither empty"
+
+let packed pos =
+  match Nx.shape pos with
+  | [| b; s |] when b > 0 && s > 0 ->
+      (Packed (padded pos), empty_room (Nx.beside pos))
+  | _ ->
+      invalid_arg
+        "Cache_index.packed: pos must have shape [batch; seq], neither empty"
 
 (* A room's lanes hold no position at or past its length. *)
-let check_length ~fn ~length pos =
+let check_length ~length pos =
   let ok = Nx.less_s pos (Int64.of_int length) in
   Nx.check Nx.Ptree.tensor ok pos (fun at p ->
       Invalid_argument
         (Printf.sprintf
-           "Cache_index.%s: token %d of lane %d is at position %Ld, at or past \
-            the room's length %d"
-           fn at.(1) at.(0) (Nx.item [] p) length))
+           "Cache_index.lanes: token %d of lane %d is at position %Ld, at or \
+            past the room's length %d"
+           at.(1) at.(0) (Nx.item [] p) length))
 
 let lanes room pos =
   match room.size with
@@ -350,302 +256,21 @@ let lanes room pos =
       | _ ->
           invalid "Cache_index.lanes: pos must have shape [%d; seq], seq > 0"
             batch);
-      check_length ~fn:"lanes" ~length pos;
-      of_tokens (Laned { batch; length; pos })
+      check_length ~length pos;
+      Laned { batch; length; pos = padded pos }
 
-let raw index =
-  match index.tokens with
-  | Whole pos | Packed pos | Tabled { pos; _ } | Laned { pos; _ } -> pos
+(* Addressing *)
 
-let window w index =
-  if w <= 0 then invalid "Cache_index.window: window must be positive, got %d" w;
-  let at = Nx.beside (raw index) in
-  let window = Some (Nx.scalar_at at Nx.int64 (Int64.of_int w)) in
-  { index with window; resolved = None }
-
-let batch index = Nx.dim 0 (raw index)
-let seq index = Nx.dim 1 (raw index)
-
-let select columns index =
-  (match Nx.shape columns with
-  | [| b; s; k |] when b = batch index && s = seq index && k > 0 -> ()
-  | _ ->
-      invalid "Cache_index.select: columns must have shape [%d; %d; k], k > 0"
-        (batch index) (seq index));
-  if Option.is_some index.draft then
-    invalid_arg "Cache_index.select: the index is a draft";
-  { index with columns = Some columns; resolved = None }
-
-let draft ~slots ~sees index =
-  (match index.tokens with
-  | Whole _ | Packed _ ->
-      invalid_arg "Cache_index.draft: a whole index keeps nothing"
-  | Laned _ -> invalid_arg "Cache_index.draft: a room's lanes name every slot"
-  | Tabled _ -> ());
-  if index.every <> 1 then
-    invalid "Cache_index.draft: the index reads blocks of %d positions"
-      index.every;
-  if Option.is_some index.columns then
-    invalid_arg "Cache_index.draft: the index selects columns";
-  let batch = batch index and seq = seq index in
-  if Nx.shape slots <> [| batch; seq |] then
-    invalid "Cache_index.draft: slots must have shape [%d; %d]" batch seq;
-  if Nx.shape sees <> [| batch; seq; seq |] then
-    invalid "Cache_index.draft: sees must have shape [%d; %d; %d]" batch seq seq;
-  { index with draft = Some { slots; sees }; resolved = None }
-
-let every m index =
-  if m <= 0 then invalid "Cache_index.every: m must be positive, got %d" m;
-  if m = index.every then index
-  else begin
-    if index.every <> 1 then
-      invalid
-        "Cache_index.every: the index already reads blocks of %d positions"
-        index.every;
-    if Option.is_some index.columns then
-      invalid_arg "Cache_index.every: the index selects columns";
-    if Option.is_some index.draft then
-      invalid_arg "Cache_index.every: the index is a draft";
-    (match index.tokens with
-    | Tabled { blocks; _ } when not (List.mem_assoc m blocks) ->
-        invalid
-          "Cache_index.every: the index has no table for blocks of %d positions"
-          m
-    | Packed _ ->
-        invalid_arg "Cache_index.every: a packed lane holds several sequences"
-    | _ -> ());
-    { index with every = m; resolved = None }
-  end
-
-(* The table the index reads: the positions', or its stride's. *)
-let table_of index ~table ~blocks =
-  if index.every = 1 then table else List.assoc index.every blocks
-
-(* The width of the table the index reads, [None] without one. *)
-let width index =
-  match index.tokens with
-  | Whole _ | Packed _ -> None
-  | Tabled { table; blocks; _ } ->
-      Some (Nx.dim 1 (table_of index ~table ~blocks))
-  | Laned { length; _ } -> Some (columns ~every:index.every length)
-
-(* Under a draft the call's tokens follow the table's columns. *)
-let context index =
-  match (index.tokens, width index) with
-  | (Whole pos | Packed pos), _ -> columns ~every:index.every (Nx.dim 1 pos)
-  | _, None -> 0
-  | _, Some width -> (
-      match index.draft with None -> width | Some _ -> width + seq index)
-
-(* The position each column stands at, its block's last: a block is stored by
-   its last token and seen from it on. At stride 1 a column is its position. *)
+(* The position each column stands at, its block's last: a block is written by
+   its last token and seen from it on. At [every = 1] a column is its
+   position. *)
 let stands ~every columns =
   if every = 1 then columns
   else
     Nx.add_s (Nx.mul_s columns (Int64.of_int every)) (Int64.of_int (every - 1))
 
-let inside ~below t =
-  Nx.logical_and (Nx.greater_equal_s t 0L) (Nx.less_s t (Int64.of_int below))
-
-(* Positions, with every token of a lane whose row is outside the table as
-   padding. *)
-let pos index =
-  match index.tokens with
-  | Whole pos | Packed pos | Tabled { row = None; pos; _ } | Laned { pos; _ } ->
-      pos
-  | Tabled { row = Some row; pos; table; _ } ->
-      let named = inside ~below:(Nx.dim 0 table) row in
-      Nx.where
-        (Nx.reshape [| Nx.dim 0 pos; 1 |] named)
-        pos (Nx.full_like pos (-1L))
-
-(* Padding as [-1], whatever negative number states it. *)
-let positions index = Nx.maximum_s (pos index) (-1L)
-
-let advance index =
-  match index.tokens with
-  | Whole _ | Packed _ ->
-      invalid_arg "Cache_index.advance: a whole index keeps nothing"
-  | Tabled _ | Laned _ ->
-      (* Any negative position is padding: a lane of it advances to 0. *)
-      let last =
-        Nx.maximum_s (Nx.max ~axes:[ 1 ] ~keepdims:true (pos index)) (-1L)
-      in
-      let pos = Nx.add_s last 1L in
-      let tokens =
-        match index.tokens with
-        | Tabled t -> Tabled { t with pos }
-        | Laned l ->
-            check_length ~fn:"advance" ~length:l.length pos;
-            Laned { l with pos }
-        | (Whole _ | Packed _) as t -> t
-      in
-      { index with tokens; columns = None; draft = None; resolved = None }
-
-(* The table of each lane. *)
-let per_lane ~row table =
-  match row with None -> table | Some row -> Nx.take ~axis:0 row table
-
-(* Masks *)
-
-(* Whether a query at [query] sees a key at [keys]: at or before it, and under
-   [window] among its last [window]. Elementwise. [query - window] wraps only
-   when [query] is below every key, which the causal test hides already, so a
-   window wider than every position hides nothing. *)
-let within ?window ~keys query =
-  let causal = Nx.less_equal keys query in
-  match window with
-  | None -> causal
-  | Some w -> Nx.logical_and causal (Nx.greater keys (Nx.sub query w))
-
-(* {!within} over an attention's pairs ({!visible}): the distance
-   [query - keys] is one expression of the pair, so a compiled attention
-   computes it per pair and stores nothing of the index beforehand, where
-   [query - window] would be stored. Positions and columns are small, so the
-   distance never wraps. *)
-let within_pair ?window ~keys query =
-  let causal = Nx.less_equal keys query in
-  match window with
-  | None -> causal
-  | Some w -> Nx.logical_and causal (Nx.less (Nx.sub query keys) w)
-
-(* [keys] broadcasts against [batch; seq; 1]: the position each key holds. *)
-let sees ?window ~keys pos =
-  within ?window ~keys (Nx.reshape [| Nx.dim 0 pos; Nx.dim 1 pos; 1 |] pos)
-
-(* The columns [0, context) as [1; context], whole on each device of [like]'s
-   placement. *)
-let column ~like ~context =
-  let at = Nx.beside like in
-  Nx.reshape [| 1; context |] (Nx.arange_at at Nx.int64 0 context 1)
-
-(* The least position of each lane's tokens, [batch; 1]: [Int64.max_int] for a
-   lane of padding. *)
-let least pos =
-  Nx.min ~axes:[ 1 ] ~keepdims:true
-    (Nx.where (Nx.greater_equal_s pos 0L) pos (Nx.full_like pos Int64.max_int))
-
-(* Where each token's run of consecutive positions begins in its lane, [batch;
-   seq]: token [i] at position [p] starts its run at [i - p]. Two tokens of a
-   lane are of one sequence when their runs start together. *)
-let start pos = Nx.sub (column ~like:pos ~context:(Nx.dim 1 pos)) pos
-
-(* Which of the call's tokens each token sees, [batch; seq; seq]: those of its
-   lane at or before its position, under the window, that [related] relates to
-   it. *)
-let among ?window ~related pos =
-  let keys = Nx.reshape [| Nx.dim 0 pos; 1; Nx.dim 1 pos |] pos in
-  Nx.logical_and related
-    (Nx.logical_and (Nx.greater_equal_s keys 0L) (sees ?window ~keys pos))
-
-(* [related] of {!among} for the tokens of one sequence. *)
-let runs pos =
-  let b = Nx.dim 0 pos and s = Nx.dim 1 pos in
-  let start = start pos in
-  Nx.equal (Nx.reshape [| b; s; 1 |] start) (Nx.reshape [| b; 1; s |] start)
-
-(* The position each chosen column stands at, [-1] outside the context. On a
-   whole index at stride 1 a column is a token of the lane, which stands at its
-   token's position. *)
-let chosen index columns =
-  let context = context index in
-  (* The clamp also materialises a broadcast [columns] before the reshape. *)
-  let at = Nx.clamp ~min:0L ~max:(Int64.of_int (context - 1)) columns in
-  let at =
-    match index.tokens with
-    | Tabled _ | Laned _ -> stands ~every:index.every at
-    | Whole _ when index.every > 1 -> stands ~every:index.every at
-    | Whole pos | Packed pos ->
-        let b = Nx.dim 0 at and s = Nx.dim 1 at and k = Nx.dim 2 at in
-        Nx.reshape [| b; s; k |]
-          (Nx.take_along_axis ~axis:1 (Nx.reshape [| b; s * k |] at) pos)
-  in
-  Nx.where (inside ~below:context columns) at (Nx.full_like at (-1L))
-
-(* Each lane's table at the index's stride, [batch; width], whose unallocated
-   columns are holes, seen by no token. [None] without a table. Lane [b] of a
-   room's lanes holds column [j] at slot [b * width + j]: a constant of the
-   program, no input. *)
-let lane_tables index =
-  match (index.tokens, width index) with
-  | Tabled { row; table; blocks; _ }, _ ->
-      Some (per_lane ~row (table_of index ~table ~blocks))
-  | Laned { batch; pos; _ }, Some w ->
-      let slots = Nx.arange_at (Nx.beside pos) Nx.int64 0 (batch * w) 1 in
-      Some (Nx.reshape [| batch; w |] slots)
-  | (Whole _ | Packed _ | Laned _), _ -> None
-
-(* Which of its chosen columns each token sees, [batch; seq; k]. *)
-let sees_chosen index columns =
-  let pos = pos index in
-  let keys = chosen index columns in
-  let seen =
-    Nx.logical_and
-      (Nx.greater_equal_s keys 0L)
-      (sees ?window:index.window ~keys pos)
-  in
-  match index.tokens with
-  | (Whole _ | Packed _) when index.every = 1 ->
-      (* A chosen token at [p] starts its run at [column - p]. *)
-      let b = Nx.dim 0 pos and s = Nx.dim 1 pos in
-      let token = Nx.clamp ~min:0L ~max:(Int64.of_int (s - 1)) columns in
-      Nx.logical_and seen
-        (Nx.equal (Nx.sub token keys) (Nx.reshape [| b; s; 1 |] (start pos)))
-  | Whole _ | Packed _ -> seen
-  | Tabled _ | Laned _ ->
-      (* A chosen hole is seen by no token. *)
-      let table = Option.get (lane_tables index) in
-      let b = Nx.dim 0 columns and s = Nx.dim 1 columns in
-      let k = Nx.dim 2 columns in
-      let last = Int64.of_int (Nx.dim 1 table - 1) in
-      let at =
-        Nx.reshape [| b; s * k |] (Nx.clamp ~min:0L ~max:last columns)
-      in
-      let named = Nx.greater_equal_s (Nx.take_along_axis ~axis:1 at table) 0L in
-      Nx.logical_and seen (Nx.reshape [| b; s; k |] named)
-
-(* [m], [batch; seq; width] over a lane's table columns, and the columns that
-   are not holes. *)
-let held index m =
-  match lane_tables index with
-  | None -> m
-  | Some t ->
-      let t = Nx.reshape [| Nx.dim 0 t; 1; Nx.dim 1 t |] t in
-      Nx.logical_and m (Nx.greater_equal_s t 0L)
-
-let mask index =
-  let pos = pos index and window = index.window in
-  match (index.columns, index.tokens, index.draft) with
-  | Some columns, _, _ -> sees_chosen index columns
-  | None, (Whole _ | Packed _), _ when index.every = 1 ->
-      among ?window ~related:(runs pos) pos
-  | None, _, Some { sees = related; slots } ->
-      (* The table holds what came before the call's least position. A draft
-         token that stores nothing is a hole. *)
-      let width = context index - seq index in
-      let keys =
-        Nx.reshape [| 1; 1; width |] (column ~like:pos ~context:width)
-      in
-      let before =
-        Nx.less keys (Nx.reshape [| Nx.dim 0 pos; 1; 1 |] (least pos))
-      in
-      let named t = Nx.reshape [| Nx.dim 0 t; 1; Nx.dim 1 t |] t in
-      let stored = named (Nx.greater_equal_s slots 0L) in
-      Nx.concatenate ~axis:2
-        [
-          Nx.logical_and before (sees ?window ~keys pos)
-          |> held index;
-          Nx.logical_and stored (among ?window ~related pos);
-        ]
-  | None, _, None ->
-      let context = context index in
-      let keys = stands ~every:index.every (column ~like:pos ~context) in
-      held index (sees ?window ~keys:(Nx.reshape [| 1; 1; context |] keys) pos)
-
-(* Pages *)
-
-(* The column that stands at each token's position, or [-1]: at stride [m] only
-   a block's last position has one. *)
+(* The column of each token that writes, or [-1]: at [every] above 1 only a
+   block's last position has one. *)
 let own ~every pos =
   if every = 1 then pos
   else
@@ -657,126 +282,527 @@ let own ~every pos =
     in
     Nx.where closes (Nx.div_s pos m) (Nx.full_like pos (-1L))
 
-(* The slot the table names at each token's column [at], [-1] where it has
-   none. *)
-let targets ~at table =
-  let slot = Nx.take_along_axis ~axis:1 at table in
-  Nx.where (inside ~below:(Nx.dim 1 table) at) slot (Nx.full_like slot (-1L))
+let inside ~below t =
+  Nx.logical_and (Nx.greater_equal_s t 0L) (Nx.less_s t (Int64.of_int below))
 
-(* [table], [batch; context], with [-1] at the columns no token of the lane
-   sees: those standing past [upto], [batch; 1], or below the window of the
-   lane's least position. *)
-let live ?window ~every ~upto ~pos table =
-  let context = Nx.dim 1 table in
-  let column = stands ~every (column ~like:table ~context) in
-  let seen =
-    let upto = Nx.less_equal column upto in
-    match window with
-    | None -> upto
-    | Some w -> Nx.logical_and upto (Nx.greater column (Nx.sub (least pos) w))
-  in
-  Nx.where seen table (Nx.full_like table (-1L))
+(* The least position of each lane's tokens, [batch; 1]: [Int64.max_int] for a
+   lane of padding. *)
+let least pos =
+  Nx.min ~axes:[ 1 ] ~keepdims:true
+    (Nx.where (Nx.greater_equal_s pos 0L) pos (Nx.full_like pos Int64.max_int))
 
-(* The slot each of the call's tokens stores at, [batch; seq]: under a draft
-   the draft's, else the one its table names at its own column. Padding
-   stores nothing. *)
-let target index ~table =
-  let pos = pos index in
-  match index.draft with
-  | Some { slots; _ } ->
-      Nx.where (Nx.greater_equal_s pos 0L) slots (Nx.full_like slots (-1L))
-  | None -> targets ~at:(own ~every:index.every pos) table
+(* Each lane's last position, [batch; 1], [-1] for a lane of padding. *)
+let last pos = Nx.max ~axes:[ 1 ] ~keepdims:true pos
 
-(* {!pages} of an index with a table and no selection, [table] each lane's. *)
-let tabled_pages index table =
-  let pos = pos index and window = index.window in
-  let every = index.every in
-  let last = Nx.max ~axes:[ 1 ] ~keepdims:true pos in
-  match index.draft with
-  | None -> live ?window ~every ~upto:last ~pos table
-  | Some _ ->
-      (* The table is read below the lane's least position, the call's tokens
-         following it at their slots. *)
-      let upto = Nx.minimum (Nx.sub_s (least pos) 1L) last in
-      let before = live ?window ~every ~upto ~pos table in
-      Nx.concatenate ~axis:1 [ before; target index ~table ]
-
-let pages index =
-  match (index.resolved, index.tokens, index.columns) with
-  | Some { pages; _ }, _, _ -> pages
-  | None, (Tabled _ | Laned _), None ->
-      Some (tabled_pages index (Option.get (lane_tables index)))
-  | None, (Whole _ | Packed _), _ | None, (Tabled _ | Laned _), Some _ -> None
-
-(* Each lane's count of the columns that stand at or before its greatest
-   position, [batch]. Column [j] stands at [j * m + m - 1], so the count is
-   [(last + 1) / m]. The clamp keeps a lane of padding at 0, a lane past the
-   last column at the width, and [last + 1] from wrapping at int64's greatest
+(* [table], [batch; width], with [-1] at the columns no token of the lane reads:
+   those standing past [upto], [batch; 1], or below [reach] of the lane's least
    position. *)
-let tabled_lengths index width =
-  let every = index.every in
-  let last = Nx.max ~axes:[ 1 ] (pos index) in
+let live ?reach ~every ~upto ~pos table =
+  let column = stands ~every (column ~like:table (Nx.dim 1 table)) in
+  let read = Nx.less_equal column upto in
+  let read =
+    match reach with
+    | None -> read
+    | Some w ->
+        Nx.logical_and read
+          (Nx.greater column (Nx.sub_s (least pos) (Int64.of_int w)))
+  in
+  Nx.where read table (Nx.full_like table (-1L))
+
+(* Each lane's count of the columns that stand at or before its last position,
+   [batch]. Column [j] stands at [j * m + m - 1], so the count is [(last + 1) /
+   m]. The clamp keeps a lane of padding at 0 and a lane past the last column at
+   the width. *)
+let counted ~every ~width pos =
+  let last = Nx.max ~axes:[ 1 ] pos in
   let last =
     Nx.clamp ~min:(-1L) ~max:(Int64.of_int ((width * every) - 1)) last
   in
   Nx.div_s (Nx.add_s last 1L) (Int64.of_int every)
 
-let lengths index =
-  match (index.resolved, index.tokens, index.columns, index.draft) with
-  | Some { lengths; _ }, _, _, _ -> lengths
-  | None, (Tabled _ | Laned _), None, None ->
-      Some (tabled_lengths index (Option.get (width index)))
-  | None, (Whole _ | Packed _), _, _
-  | None, (Tabled _ | Laned _), Some _, _
-  | None, (Tabled _ | Laned _), None, Some _ ->
-      None
+(* The slot each token writes, [batch; seq], [-1] for none: the one [lanes]
+   names at its column [at], in [batch; width]. *)
+let targets ~at lanes =
+  let slot = Nx.take_along_axis ~axis:1 (Nx.maximum_s at 0L) lanes in
+  Nx.where (inside ~below:(Nx.dim 1 lanes) at) slot (Nx.full_like slot (-1L))
 
-(* [mask] over an attention's pairs, [batch; heads; seq; context]. A program
-   reads the pair's key as its column, which a compiled attention bounds over
-   each tile of keys, and the tokens' positions, arrays of [batch; 1; seq; 1]
-   read at its lane and token; nothing of [batch; seq; context] is stored.
-   The broadcast to [context] columns checks the keys' width. *)
-let visible index =
-  let pos = pos index and window = index.window in
-  let rows t = Nx.reshape [| Nx.dim 0 t; 1; Nx.dim 1 t; 1 |] t in
-  let wide ~context m =
-    Nx.broadcast_to [| Nx.dim 0 pos; 1; Nx.dim 1 pos; context |] m
+(* {!make} *)
+
+let columns_of (Any s) =
+  match s with
+  | Positions { every; context; _ } -> columns ~every context
+  | Sequence -> 1
+
+let pp_store ppf (Any s) =
+  match s with
+  | Positions { reach; every; context } ->
+      Format.fprintf ppf "Positions { reach = %s; every = %d; context = %d }"
+        (match reach with
+        | None -> "None"
+        | Some w -> Printf.sprintf "Some %d" w)
+        every context
+  | Sequence -> Format.pp_print_string ppf "Sequence"
+
+let store_name s = Format.asprintf "%a" pp_store s
+
+(* Whether a store is written by one lane a row at most: in blocks, or the
+   [Sequence] store. *)
+let one_lane_a_row (Any s) =
+  match s with Positions { every; _ } -> every > 1 | Sequence -> true
+
+(* [table], [rows; width], with [cells.(i)] naming [slots.(i)], [cells] and
+   [slots] of one shape: a cell of [-1] names nothing. *)
+let name_cells table cells slots =
+  let cells =
+    Nx.where (Nx.greater_equal_s slots 0L) cells (Nx.full_like cells (-1L))
   in
-  match (index.columns, index.tokens, index.draft) with
-  | None, (Whole _ | Packed _), _ when index.every = 1 ->
+  let flat = Nx.reshape [| -1 |] in
+  Nx.reshape (Nx.shape table)
+    (Nx.scatter ~axis:0 (flat cells) (flat slots) (flat table))
+
+let check_made ~batch ~seq ?row ?sees stores =
+  let rows = ref None in
+  let seen = ref [] in
+  List.iter
+    (fun ((Any s as store), table, slots) ->
+      check_store ~fn:"Cache_index.make" s;
+      if List.mem store !seen then
+        invalid "Cache_index.make: the store %s appears twice"
+          (store_name store);
+      seen := store :: !seen;
+      let r, w =
+        match Nx.shape table with
+        | [| r; w |] when r > 0 && w > 0 -> (r, w)
+        | _ ->
+            invalid
+              "Cache_index.make: the table of %s must have shape [rows; \
+               width], neither empty"
+              (store_name store)
+      in
+      (match !rows with
+      | Some r' when r' <> r ->
+          invalid "Cache_index.make: tables of %d and %d rows" r' r
+      | _ -> rows := Some r);
+      if w > columns_of store then
+        invalid "Cache_index.make: a table of %d columns for %s, of %d" w
+          (store_name store) (columns_of store);
+      let lanes =
+        match store with Any Sequence -> 1 | Any (Positions _) -> seq
+      in
+      if Nx.shape slots <> [| batch; lanes |] then
+        invalid "Cache_index.make: the slots of %s must have shape [%d; %d]"
+          (store_name store) batch lanes)
+    stores;
+  (match (row, !rows) with
+  | Some row, _ when Nx.shape row <> [| batch |] ->
+      invalid "Cache_index.make: row must have shape [%d]" batch
+  | _ -> ());
+  (match sees with
+  | Some s when Nx.shape s <> [| batch; seq; seq |] ->
+      invalid "Cache_index.make: sees must have shape [%d; %d; %d]" batch seq
+        seq
+  | _ -> ());
+  !rows
+
+(* No token's column is at or past [width] columns of blocks of [every]. *)
+let check_columns pos ~every ~width =
+  let most = width * every in
+  Nx.check Nx.Ptree.tensor
+    (Nx.less_s pos (Int64.of_int most))
+    pos
+    (fun at p ->
+      Invalid_argument
+        (Printf.sprintf
+           "Cache_index.make: token %d of lane %d is at position %Ld, past a \
+            table of %d columns of %d positions"
+           at.(1) at.(0) (Nx.item [] p) width every))
+
+(* No two lanes with tokens name one row. *)
+let check_rows row ~fed =
+  let b = Nx.dim 0 row in
+  let col t = Nx.reshape [| b; 1 |] t and line t = Nx.reshape [| 1; b |] t in
+  let lanes = Nx.reshape [| b |] (column ~like:row b) in
+  let other = Nx.not_equal (col lanes) (line lanes) in
+  let clash =
+    Nx.logical_and other
+      (Nx.logical_and
+         (Nx.equal (col row) (line row))
+         (Nx.logical_and (col fed) (line fed)))
+  in
+  Nx.check Nx.Ptree.tensor (Nx.logical_not clash) (col row) (fun at r ->
+      Invalid_argument
+        (Printf.sprintf
+           "Cache_index.make: lanes %d and %d both name row %Ld beside a store \
+            in blocks or the Sequence store"
+           at.(0) at.(1) (Nx.item [] r)))
+
+(* The addresses of a [Positions] store of [every] positions a column. *)
+let held_columns ~reach ~every ~tree ~lane ~valid ~pos ~table ~slots =
+  let width = Nx.dim 1 table in
+  let lane_table t =
+    let rows = Nx.take ~axis:0 lane t in
+    Nx.where
+      (Nx.reshape [| Nx.dim 0 rows; 1 |] valid)
+      rows (Nx.full_like rows (-1L))
+  in
+  match tree with
+  | Some _ ->
+      (* The table is read below each lane's least position; the call's tokens
+         follow at their slots, written by every token with a position. *)
+      let writes =
+        Nx.where (Nx.greater_equal_s pos 0L) slots (Nx.full_like slots (-1L))
+      in
+      let upto = Nx.minimum (Nx.sub_s (least pos) 1L) (last pos) in
+      let before = live ?reach ~every ~upto ~pos (lane_table table) in
+      let pages = Nx.concatenate ~axis:1 [ before; writes ] in
+      (Columns { writes; pages; lengths = None }, table)
+  | None ->
+      let at = own ~every pos in
+      let writes =
+        Nx.where (inside ~below:width at) slots (Nx.full_like slots (-1L))
+      in
+      let b = Nx.dim 0 pos in
+      let cells =
+        Nx.add (Nx.mul_s (Nx.reshape [| b; 1 |] lane) (Int64.of_int width)) at
+      in
+      let table = name_cells table cells writes in
+      let pages = live ?reach ~every ~upto:(last pos) ~pos (lane_table table) in
+      let lengths = Some (counted ~every ~width pos) in
+      (Columns { writes; pages; lengths }, table)
+
+(* The addresses of the [Sequence] store: a lane reads its row's cell before the
+   call and writes its own slot, which the cell then names. *)
+let held_state ~lane ~valid ~fed ~table ~slots =
+  let rows = Nx.dim 0 table in
+  let cell = Nx.reshape [| rows |] table in
+  let none t = Nx.full_like t (-1L) in
+  let read = Nx.take ~axis:0 lane cell in
+  let read = Nx.where valid read (none read) in
+  let slots = Nx.reshape [| Nx.dim 0 slots |] slots in
+  let write = Nx.where fed slots (none slots) in
+  let cells = Nx.where fed lane (none lane) in
+  let table = name_cells table cells write in
+  (State { read; write }, table)
+
+let make ?row ?sees ~pos stores =
+  let batch, seq =
+    match Nx.shape pos with
+    | [| b; s |] when b > 0 && s > 0 -> (b, s)
+    | _ ->
+        invalid_arg
+          "Cache_index.make: pos must have shape [batch; seq], neither empty"
+  in
+  let rows = check_made ~batch ~seq ?row ?sees stores in
+  (* Each lane's row, and whether it names one: a lane whose row is outside the
+     tables is padding throughout. *)
+  let lane =
+    match row with
+    | Some r -> r
+    | None -> Nx.reshape [| batch |] (column ~like:pos batch)
+  in
+  let valid =
+    match rows with
+    | Some r -> inside ~below:r lane
+    | None -> Nx.greater_equal_s lane 0L
+  in
+  let pos =
+    padded
+      (Nx.where (Nx.reshape [| batch; 1 |] valid) pos (Nx.full_like pos (-1L)))
+  in
+  let fed = Nx.greater_equal_s (Nx.max ~axes:[ 1 ] pos) 0L in
+  let tree = sees in
+  let positions_widths =
+    List.filter_map
+      (fun (Any s, table, _) ->
+        match s with
+        | Positions { every; _ } -> Some (every, Nx.dim 1 table)
+        | Sequence -> None)
+      stores
+  in
+  List.iter
+    (fun (every, width) -> check_columns pos ~every ~width)
+    positions_widths;
+  if
+    Option.is_some row && Option.is_none tree
+    && List.exists (fun (s, _, _) -> one_lane_a_row s) stores
+  then check_rows lane ~fed;
+  let address (store, table, slots) =
+    match (store, tree) with
+    | Any (Positions { every; _ }), Some _ when every > 1 -> (Refused, table)
+    | Any Sequence, Some _ -> (Refused, table)
+    | Any (Positions { reach; every; _ }), _ ->
+        held_columns ~reach ~every ~tree ~lane ~valid ~pos ~table ~slots
+    | Any Sequence, None -> held_state ~lane ~valid ~fed ~table ~slots
+  in
+  let held, tables =
+    List.split
+      (List.map
+         (fun ((store, _, _) as s) ->
+           let h, table = address s in
+           ((store, h), table))
+         stores)
+  in
+  (Made { row = Option.is_some row; pos; sees; held }, tables)
+
+(* Views *)
+
+type 'd view = {
+  fn : string; (* The function named by a refusal. *)
+  index : 'd t;
+  pos : 'd Nx.int64_t;
+  every : int;
+  reach : int option;
+  width : int;
+      (* The columns a lane reads, the call's tokens included in a tree. *)
+  tree : 'd Nx.bool_t option;
+  writes : 'd Nx.int64_t option;
+  pages : 'd Nx.int64_t option;
+  lengths : 'd Nx.int64_t option;
+  only : 'd Nx.int64_t option;
+      (* The columns each token reads, [batch; seq; n], [-1] for none. *)
+  slots : int option; (* The slots of a room's pool of the store. *)
+}
+
+let view ~fn ?only ~slots (Positions { reach; every; context } as store) index =
+  check_store ~fn store;
+  let pos = positions index in
+  let most = columns ~every context in
+  let wider w =
+    if w > most then
+      invalid "%s: the index is %d columns wide, past the store's %d" fn w most
+  in
+  let plain =
+    {
+      fn;
+      index;
+      pos;
+      every;
+      reach;
+      width = 0;
+      tree = None;
+      writes = None;
+      pages = None;
+      lengths = None;
+      only = None;
+      slots = None;
+    }
+  in
+  let v =
+    match index with
+    | Whole _ ->
+        let width = columns ~every (seq index) in
+        wider width;
+        { plain with width }
+    | Packed _ ->
+        if every > 1 then invalid "%s: a packed index reads no blocks" fn;
+        wider (seq index);
+        { plain with width = seq index }
+    | Laned { batch; length; _ } ->
+        let width = columns ~every length in
+        wider width;
+        (* Lane [b] holds column [j] at slot [b * width + j]: a constant of the
+           program, no input. *)
+        let lanes =
+          Nx.reshape [| batch; width |]
+            (Nx.arange_at (Nx.beside pos) Nx.int64 0 (batch * width) 1)
+        in
+        {
+          plain with
+          width;
+          writes = Some (targets ~at:(own ~every pos) lanes);
+          pages = Some (live ?reach ~every ~upto:(last pos) ~pos lanes);
+          lengths = Some (counted ~every ~width pos);
+          slots = Some (batch * width);
+        }
+    | Made { held; sees; _ } -> (
+        match List.assoc_opt (Any store) held with
+        | None ->
+            invalid "%s: the index lacks the store %s" fn
+              (store_name (Any store))
+        | Some Refused -> invalid "%s: a tree reads no blocks" fn
+        | Some (State _) ->
+            invalid "%s: the index lacks the store %s" fn
+              (store_name (Any store))
+        | Some (Columns { writes; pages; lengths }) ->
+            (* A cell past the pool names no slot, as [-1] does: every read
+               through [pages], chosen or not, sees it as unallocated. *)
+            let none = Nx.full_like pages (-1L) in
+            let pages =
+              Nx.where (Nx.less_s pages (Int64.of_int slots)) pages none
+            in
+            {
+              plain with
+              width = Nx.dim 1 pages;
+              tree = sees;
+              writes = Some writes;
+              pages = Some pages;
+              lengths;
+            })
+  in
+  match only with
+  | None -> v
+  | Some only ->
+      if Option.is_some v.tree then invalid "%s: only is given in a tree" fn;
+      (match index with
+      | Packed _ -> invalid "%s: only is given on a packed index" fn
+      | Whole _ | Laned _ | Made _ -> ());
+      (match Nx.shape only with
+      | [| b; s; n |] when b = batch index && s = seq index && n > 0 -> ()
+      | _ ->
+          invalid "%s: only must have shape [%d; %d; n], n > 0" fn (batch index)
+            (seq index));
+      let none = Nx.full_like only (-1L) in
+      let column =
+        if every = 1 then only else Nx.div_s only (Int64.of_int every)
+      in
+      { v with only = Some (Nx.where (Nx.greater_equal_s only 0L) column none) }
+
+let pages v = match v.only with None -> v.pages | Some _ -> None
+let lengths v = match v.only with None -> v.lengths | Some _ -> None
+
+(* Masks *)
+
+(* Whether a query at [query] sees a key at [keys]: at or before it, and within
+   [reach] positions ending at it. Elementwise. *)
+let within ?reach ~keys query =
+  let causal = Nx.less_equal keys query in
+  match reach with
+  | None -> causal
+  | Some w ->
+      Nx.logical_and causal (Nx.greater keys (Nx.sub_s query (Int64.of_int w)))
+
+(* {!within} over an attention's pairs ({!visible}): the distance [query - keys]
+   is one expression of the pair, so a compiled attention computes it per pair
+   and stores nothing beforehand. Positions and columns are small, so the
+   distance never wraps. *)
+let within_pair ?reach ~keys query =
+  let causal = Nx.less_equal keys query in
+  match reach with
+  | None -> causal
+  | Some w ->
+      Nx.logical_and causal (Nx.less_s (Nx.sub query keys) (Int64.of_int w))
+
+(* [keys] broadcasts against [batch; seq; 1]: the position each key holds. *)
+let sees ?reach ~keys pos =
+  within ?reach ~keys (Nx.reshape [| Nx.dim 0 pos; Nx.dim 1 pos; 1 |] pos)
+
+(* Where each token's run of consecutive positions begins in its lane, [batch;
+   seq]: token [i] at position [p] starts its run at [i - p]. Two tokens of a
+   lane are of one sequence when their runs start together. *)
+let start pos = Nx.sub (column ~like:pos (Nx.dim 1 pos)) pos
+
+(* Which of the call's tokens each token sees, [batch; seq; seq]: those of its
+   lane at or before its position, within the reach, that [related] relates to
+   it. *)
+let among ?reach ~related pos =
+  let keys = Nx.reshape [| Nx.dim 0 pos; 1; Nx.dim 1 pos |] pos in
+  Nx.logical_and related
+    (Nx.logical_and (Nx.greater_equal_s keys 0L) (sees ?reach ~keys pos))
+
+(* [related] of {!among} for the tokens of one sequence. *)
+let runs pos =
+  let b = Nx.dim 0 pos and s = Nx.dim 1 pos in
+  let start = start pos in
+  Nx.equal (Nx.reshape [| b; s; 1 |] start) (Nx.reshape [| b; 1; s |] start)
+
+(* [m], [batch; seq; width], where a lane's column names a slot. *)
+let held v m =
+  match v.pages with
+  | None -> m
+  | Some p ->
+      let p = Nx.reshape [| Nx.dim 0 p; 1; Nx.dim 1 p |] p in
+      Nx.logical_and m (Nx.greater_equal_s p 0L)
+
+(* Which of its chosen columns each token sees, [batch; seq; n]. *)
+let sees_chosen v columns =
+  let at = Nx.clamp ~min:0L ~max:(Int64.of_int (v.width - 1)) columns in
+  let keys =
+    Nx.where
+      (inside ~below:v.width columns)
+      (stands ~every:v.every at) (Nx.full_like at (-1L))
+  in
+  let seen =
+    Nx.logical_and
+      (Nx.greater_equal_s keys 0L)
+      (sees ?reach:v.reach ~keys v.pos)
+  in
+  match v.pages with
+  | None -> seen
+  | Some pages ->
+      (* A chosen column that names no slot is seen by no token. *)
+      let b = Nx.dim 0 columns and s = Nx.dim 1 columns in
+      let n = Nx.dim 2 columns in
+      let flat = Nx.reshape [| b; s * n |] at in
+      let named =
+        Nx.greater_equal_s (Nx.take_along_axis ~axis:1 flat pages) 0L
+      in
+      Nx.logical_and seen (Nx.reshape [| b; s; n |] named)
+
+let mask v =
+  let pos = v.pos and reach = v.reach in
+  match (v.only, v.index, v.tree) with
+  | Some columns, _, _ -> sees_chosen v columns
+  | None, (Whole _ | Packed _), _ when v.every = 1 ->
+      among ?reach ~related:(runs pos) pos
+  | None, _, Some related ->
+      (* The table holds what came before each lane's least position. *)
+      let width = v.width - Nx.dim 1 pos in
+      let keys = Nx.reshape [| 1; 1; width |] (column ~like:pos width) in
+      let before =
+        Nx.less keys (Nx.reshape [| Nx.dim 0 pos; 1; 1 |] (least pos))
+      in
+      held v
+        (Nx.concatenate ~axis:2
+           [
+             Nx.logical_and before (sees ?reach ~keys pos);
+             among ?reach ~related pos;
+           ])
+  | None, _, None ->
+      let keys = stands ~every:v.every (column ~like:pos v.width) in
+      held v (sees ?reach ~keys:(Nx.reshape [| 1; 1; v.width |] keys) pos)
+
+(* [mask] over an attention's pairs, [batch; heads; seq; width]. A program reads
+   the pair's key as its column, which a compiled attention bounds over each
+   tile of keys, and the tokens' positions, arrays of [batch; 1; seq; 1] read at
+   its lane and token; nothing of [batch; seq; width] is stored. The broadcast
+   to [width] columns checks the keys' width. *)
+let visible v =
+  let pos = v.pos and reach = v.reach and width = v.width in
+  let rows t = Nx.reshape [| Nx.dim 0 t; 1; Nx.dim 1 t; 1 |] t in
+  let wide m = Nx.broadcast_to [| Nx.dim 0 pos; 1; Nx.dim 1 pos; width |] m in
+  match (v.only, v.index, v.tree) with
+  | None, (Whole _ | Packed _), _ when v.every = 1 ->
       (* A token's sequence is the run of tokens from where it starts, column
          [i - p] for token [i] at position [p], to itself: past itself for
          padding. Within a run, positions differ as columns do. *)
-      let start = rows (start pos) and context = seq index in
+      let start = rows (start pos) in
       fun (p : _ Nx.pair) ->
-        let seen = within_pair ?window ~keys:p.k p.q in
-        wide ~context (Nx.logical_and (Nx.less_equal start p.k) seen)
+        let seen = within_pair ?reach ~keys:p.k p.q in
+        wide (Nx.logical_and (Nx.less_equal start p.k) seen)
   | None, _, None ->
-      (* The table is not read: a hole, which {!mask} hides, shows here, and
-         a read through {!pages} hides it by its entry. *)
-      let query = rows pos and context = context index in
-      let every = index.every in
+      (* No cell is read: a column whose cell is [-1] shows here, and a read
+         through {!pages} hides it by that entry. *)
+      let query = rows pos and every = v.every in
       fun (p : _ Nx.pair) ->
-        wide ~context (within_pair ?window ~keys:(stands ~every p.k) query)
+        wide (within_pair ?reach ~keys:(stands ~every p.k) query)
   | _ ->
-      let m = mask index in
+      let m = mask v in
       let m = Nx.reshape [| Nx.dim 0 m; 1; Nx.dim 1 m; Nx.dim 2 m |] m in
       fun _ -> m
 
 (* Pools *)
 
-let tail pool =
+let tail ~fn pool =
   let shape = Nx.shape pool in
-  if Array.length shape = 0 then
-    invalid_arg "Cache_index.extend: a pool has a slot axis";
+  if Array.length shape = 0 then invalid "%s: a pool has a slot axis" fn;
   Array.sub shape 1 (Array.length shape - 1)
 
 let ones tail = Array.map (fun _ -> 1) tail
 
-(* [pool] with [values] at the slots [target], [batch; seq]. A store at [-1] is
+(* [pool] with [values] at the slots [target], [batch; seq]. A write at [-1] is
    dropped. *)
-let put ~target values pool =
-  let tail = tail pool in
+let put_at ~target values pool =
+  let tail = tail ~fn:"Cache_index" pool in
   let tokens = Nx.dim 0 target * Nx.dim 1 target in
   let indices =
     Nx.broadcast_to
@@ -785,23 +811,6 @@ let put ~target values pool =
   in
   let values = Nx.reshape (Array.append [| tokens |] tail) values in
   Nx.scatter ~axis:0 indices values pool
-
-(* The rows a selection reads, [batch; seq; k] then [tail], zero where a token
-   does not see its column. [fetch flat] is the rows at the columns [flat],
-   [batch; seq * k] and clamped to the context, as [batch; seq * k] then
-   [tail]. *)
-let read_chosen index columns ~tail fetch =
-  let b = Nx.dim 0 columns and s = Nx.dim 1 columns and k = Nx.dim 2 columns in
-  let last = Int64.of_int (context index - 1) in
-  (* The clamp also materialises a broadcast [columns] before the reshape. *)
-  let flat = Nx.reshape [| b; s * k |] (Nx.clamp ~min:0L ~max:last columns) in
-  let rows = fetch flat in
-  let live = Nx.reshape [| b; s * k |] (sees_chosen index columns) in
-  Nx.reshape
-    (Array.append [| b; s; k |] tail)
-    (Nx.where
-       (Nx.reshape (Array.append [| b; s * k |] (ones tail)) live)
-       rows (Nx.zeros_like rows))
 
 (* The rows of [values], [batch; seq] then [tail], at the tokens [token],
    [batch; n]. *)
@@ -813,84 +822,143 @@ let rows_at ~tail values token =
   in
   Nx.take_along_axis ~axis:1 indices values
 
-(* On a whole index, the token of each lane at the position the columns [flat],
-   [batch; n], stand at, outside the lane when the lane does not hold it. Lanes
-   are padded on the left, so position [p] is token [p + pad]. *)
-let closing ~every ~pos flat =
-  let seq = Nx.dim 1 pos in
-  let last = Nx.slice [ A; R (seq - 1, seq) ] pos in
-  Nx.add (stands ~every flat) (Nx.rsub_s (Int64.of_int (seq - 1)) last)
+let check_pool ~fn v values pool =
+  let tail = tail ~fn pool in
+  let b = Nx.dim 0 v.pos and s = Nx.dim 1 v.pos in
+  if Nx.shape values <> Array.append [| b; s |] tail then
+    invalid "%s: values must have shape [%d; %d] then the pool's entry" fn b s;
+  match v.slots with
+  | Some n when Nx.dim 0 pool <> n ->
+      invalid "%s: a pool of %d slots, the room's has %d" fn (Nx.dim 0 pool) n
+  | _ -> tail
 
-(* The rows of [pool] at the slots [table] names at the columns [flat], [batch;
-   n], as [batch; n] then [tail]: zero at an unallocated one. *)
-let from_pool table pool flat =
-  Nx.take ~axis:0 (Nx.take_along_axis ~axis:1 flat table) pool
+let put v values pool =
+  ignore (check_pool ~fn:v.fn v values pool);
+  match v.writes with None -> pool | Some target -> put_at ~target values pool
 
-(* A room's lanes address the room's slots alone. *)
-let check_slots ~fn index slots =
-  match (index.tokens, width index) with
-  | Laned { batch; _ }, Some w when slots <> batch * w ->
-      invalid "Cache_index.%s: a pool of %d slots, the room's has %d" fn slots
-        (batch * w)
-  | _ -> ()
+(* The rows of a selection, [batch; seq; n] then [tail], zero where a token does
+   not see its column. [fetch flat] is the rows at the columns [flat], [batch;
+   seq * n] and clamped to the width, as [batch; seq * n] then [tail]. *)
+let read_chosen v columns ~tail fetch =
+  let b = Nx.dim 0 columns and s = Nx.dim 1 columns and n = Nx.dim 2 columns in
+  let last = Int64.of_int (v.width - 1) in
+  let flat = Nx.reshape [| b; s * n |] (Nx.clamp ~min:0L ~max:last columns) in
+  let rows = fetch flat in
+  let live = Nx.reshape [| b; s * n |] (sees_chosen v columns) in
+  Nx.reshape
+    (Array.append [| b; s; n |] tail)
+    (Nx.where
+       (Nx.reshape (Array.append [| b; s * n |] (ones tail)) live)
+       rows (Nx.zeros_like rows))
 
-let check ~fn index values pool =
-  if Nx.shape values <> Array.append [| batch index; seq index |] (tail pool)
-  then
-    invalid "Cache_index.%s: values must have shape [%d; %d] then the pool's" fn
-      (batch index) (seq index);
-  check_slots ~fn index (Nx.dim 0 pool)
-
-(* The slot each of the call's tokens stores at, [None] on a whole or packed
-   index, which stores nothing. *)
-let slots index =
-  match (index.resolved, index.tokens) with
-  | Some { stores; _ }, _ -> Some stores
-  | None, (Whole _ | Packed _) -> None
-  | None, (Tabled _ | Laned _) ->
-      Some (target index ~table:(Option.get (lane_tables index)))
-
-let store index values pool =
-  check ~fn:"store" index values pool;
-  match slots index with
-  | None -> pool
-  | Some target -> put ~target values pool
-
-let extend index values pool =
-  check ~fn:"extend" index values pool;
-  let tail = tail pool and every = index.every in
-  match (index.tokens, index.columns) with
-  | (Whole _ | Packed _), None when every = 1 -> (values, pool)
-  | (Whole pos | Packed pos), None ->
-      let context = context index in
+let gather v values pool =
+  let tail = check_pool ~fn:v.fn v values pool in
+  let pool = put v values pool in
+  match (v.pages, v.only) with
+  | None, None when v.every = 1 -> (values, pool)
+  | None, None ->
+      (* On a whole index position [p] is token [p]: block [j] is read from the
+         token that closes it, outside the lane when none does. *)
       let flat =
-        Nx.broadcast_to [| batch index; context |] (column ~like:pos ~context)
+        Nx.broadcast_to
+          [| batch v.index; v.width |]
+          (column ~like:v.pos v.width)
       in
-      (rows_at ~tail values (closing ~every ~pos flat), pool)
-  | (Whole pos | Packed pos), Some columns ->
-      (* A column a token sees is one of its lane's tokens, or a block one of
-         them closes. *)
+      (rows_at ~tail values (stands ~every:v.every flat), pool)
+  | None, Some columns ->
+      let fetch flat = rows_at ~tail values (stands ~every:v.every flat) in
+      (read_chosen v columns ~tail fetch, pool)
+  | Some pages, None -> (Nx.take ~axis:0 pages pool, pool)
+  | Some pages, Some columns ->
       let fetch flat =
-        let token = if every = 1 then flat else closing ~every ~pos flat in
-        rows_at ~tail values token
+        Nx.take ~axis:0 (Nx.take_along_axis ~axis:1 flat pages) pool
       in
-      (read_chosen index columns ~tail fetch, pool)
-  | (Tabled _ | Laned _), None ->
-      let pool = store index values pool in
-      (Nx.take ~axis:0 (Option.get (pages index)) pool, pool)
-  | (Tabled _ | Laned _), Some columns ->
-      let pool = store index values pool in
-      let table = Option.get (lane_tables index) in
-      (read_chosen index columns ~tail (from_pool table pool), pool)
+      (read_chosen v columns ~tail fetch, pool)
 
-(* Rings *)
+let extend index (p : (_, [ `Positions ]) pool) values =
+  let slots = match Nx.shape p.entries with [||] -> 0 | s -> s.(0) in
+  let v = view ~fn:"Cache_index.extend" ~slots p.store index in
+  let seen, entries = gather v values p.entries in
+  (seen, mask v, { p with entries })
 
-(* [m], [batch; n], against rows of [batch; n] then [tail]. *)
-let across ~tail m = Nx.reshape (Array.append (Nx.shape m) (ones tail)) m
+(* Sequence state *)
 
-(* Every column after a token holds the next position, so a lane's tokens are
-   its last columns and one run of positions. A call of one token has no such
-   column. *)
+type 'd state_at =
+  | Nowhere (* A whole or packed index: zero read, nothing written. *)
+  | In_place (* A room's lanes: lane [b]'s state at slot [b]. *)
+  | At of { read : 'd Nx.int64_t; write : 'd Nx.int64_t }
+
+let state_at ~fn index (p : (_, [ `Sequence ]) pool) =
+  let fn = "Cache_index." ^ fn in
+  if Array.length (Nx.shape p.entries) = 0 then
+    invalid "%s: a pool has a slot axis" fn;
+  match index with
+  | Whole _ | Packed _ -> Nowhere
+  | Made { sees = Some _; _ } -> invalid "%s: the index is a tree" fn
+  | Laned { batch; _ } ->
+      let slots = Nx.dim 0 p.entries in
+      if slots <> batch then
+        invalid "%s: a pool of %d slots, the room's has %d" fn slots batch;
+      In_place
+  | Made { held; _ } -> (
+      match List.assoc_opt (Any Sequence) held with
+      | Some (State { read; write }) -> At { read; write }
+      | Some (Columns _ | Refused) | None ->
+          invalid "%s: the index lacks the Sequence store" fn)
+
+(* [m], [batch], against [x], [batch; entry...]. *)
+let per_entry m x =
+  let rank = Array.length (Nx.shape x) in
+  Nx.reshape (Array.init rank (fun a -> if a = 0 then Nx.dim 0 m else 1)) m
+
+(* A lane reads its state unless it starts its sequence, at position 0, or is
+   padding, whose least position is [Int64.max_int]. *)
+let carried pos =
+  let least = Nx.reshape [| Nx.dim 0 pos |] (least pos) in
+  Nx.logical_and (Nx.greater_s least 0L) (Nx.less_s least Int64.max_int)
+
+let read_at at index x =
+  let shape = Array.append [| batch index |] (tail ~fn:"Cache_index.read" x) in
+  match at with
+  | Nowhere ->
+      Nx.broadcast_to shape (Nx.zeros_at (Nx.beside x) (Nx.dtype x) [||])
+  | In_place ->
+      let c = carried (positions index) in
+      Nx.where (per_entry c x) x (Nx.zeros_like x)
+  | At { read; _ } ->
+      let y = Nx.take ~axis:0 read x in
+      let c = carried (positions index) in
+      Nx.where (per_entry c y) y (Nx.zeros_like y)
+
+let write_at at index x u =
+  match at with
+  | Nowhere -> x
+  | In_place ->
+      (* A lane with a token writes; a lane of padding keeps its slot. *)
+      let fed = Nx.greater_equal_s (Nx.max ~axes:[ 1 ] (positions index)) 0L in
+      Nx.where (per_entry fed x) u x
+  | At { write; _ } ->
+      let indices = Nx.broadcast_to (Nx.shape u) (per_entry write u) in
+      Nx.scatter ~axis:0 indices u x
+
+let read index p = read_at (state_at ~fn:"read" index p) index p.entries
+
+let write index p u =
+  let at = state_at ~fn:"write" index p in
+  let x = p.entries in
+  if
+    Nx.shape u
+    <> Array.append [| batch index |] (tail ~fn:"Cache_index.write" x)
+  then
+    invalid "Cache_index.write: u must have shape [%d] then the pool's entry"
+      (batch index);
+  match at with
+  | Nowhere -> p
+  | In_place | At _ -> { p with entries = write_at at index x u }
+
+(* Every token after another holds the next position or follows padding, so a
+   lane's tokens are its last columns and one run of positions. A call of one
+   token has no such pair. *)
 let check_run pos =
   let seq = Nx.dim 1 pos in
   let before = Nx.slice [ A; R (0, seq - 1) ] pos in
@@ -908,274 +976,92 @@ let check_run pos =
             a lane's tokens follow its padding at consecutive positions"
            at.(0) (Nx.item [] here) (Nx.item [] before)))
 
-let recent ~reach index values ring =
-  if Option.is_some index.draft then
-    invalid_arg "Cache_index.recent: the index is a draft";
-  let whole =
-    match index.tokens with
-    | Packed _ ->
-        invalid_arg "Cache_index.recent: a packed lane holds several sequences"
-    | Whole _ -> true
-    | Tabled _ | Laned _ -> false
-  in
-  let batch = batch index and seq = seq index in
-  let shape = Nx.shape ring in
-  if Array.length shape < 2 || shape.(0) <> batch then
-    invalid "Cache_index.recent: ring must have shape [%d; r] then a value's"
-      batch;
-  let r = shape.(1) and tail = Array.sub shape 2 (Array.length shape - 2) in
-  if reach < 1 || reach > r then
-    invalid
-      "Cache_index.recent: reach must be in [1, %d], the ring's slots, got %d" r
-      reach;
-  if Nx.shape values <> Array.append [| batch; seq |] tail then
-    invalid
-      "Cache_index.recent: values must have shape [%d; %d] then a ring slot's"
-      batch seq;
+let recent index tail values =
+  (match index with
+  | Packed _ ->
+      invalid_arg "Cache_index.recent: a packed lane holds several sequences"
+  | Whole _ | Laned _ | Made _ -> ());
+  let at = state_at ~fn:"recent" index tail in
+  let x = tail.entries in
+  let shape = Nx.shape x in
+  if Array.length shape < 2 then
+    invalid_arg
+      "Cache_index.recent: tail must have shape [slots; r] then a value's";
+  let r = shape.(1) and rest = Array.sub shape 2 (Array.length shape - 2) in
+  let b = batch index and s = seq index in
+  if Nx.shape values <> Array.append [| b; s |] rest then
+    invalid "Cache_index.recent: values must have shape [%d; %d] then a value's"
+      b s;
   let pos = positions index in
-  if seq > 1 && not whole then check_run pos;
-  let real = Nx.greater_equal_s pos 0L in
-  (* Column [c] of [seen] is the lane's token [c - reach]. The call's tokens are
-     read by gathers at it, which read zero and no token outside the call: a pad
-     of a value the program computes is stored before it is read. *)
-  let wide = [| batch; reach + seq |] in
-  let c = Nx.broadcast_to wide (column ~like:pos ~context:(reach + seq)) in
-  let token = Nx.sub_s c (Int64.of_int reach) in
-  let fed = rows_at ~tail values token in
-  let tokens = across ~tail (Nx.take_along_axis ~axis:1 token real) in
-  let zeros = Nx.zeros_like fed in
-  (* On a whole index every lane starts at 0, and nothing is kept. *)
-  if whole then (Nx.where tokens fed zeros, ring)
-  else begin
-    let slots = Int64.of_int r in
-    (* A lane's last token is its last column, at position [last]: [-1] for a
-       lane of padding, whose columns then all stand before 0. No reduction over
-       the lane's tokens finds it. *)
-    let last = Nx.slice [ A; R (seq - 1, seq) ] pos in
-    (* Column [c] stands at position [at]. A lane's history is the columns from
-       its first token's on, where [begun] holds, that hold no token. With seq
-       3, reach 2 and a lane of 2 tokens at positions 5 and 6, columns 0 to 4
-       stand at positions 2 to 6, [begun] holds from column 1, and the tokens
-       are columns 3 and 4: the history is columns 1 and 2. *)
-    let at = Nx.add last (Nx.sub_s c (Int64.of_int (reach + seq - 1))) in
-    let begun =
-      Nx.logical_or
-        (Nx.greater_equal_s c (Int64.of_int seq))
-        (Nx.take_along_axis ~axis:1 c real)
-    in
-    let held = Nx.logical_and begun (Nx.greater_equal_s at 0L) in
-    let kept = rows_at ~tail ring (Nx.mod_s (Nx.maximum_s at 0L) slots) in
-    let seen = Nx.where tokens fed (Nx.where (across ~tail held) kept zeros) in
-    (* Slot [s] holds the position [back] before the lane's last, which this
-       call stores when the lane's token [seq - 1 - back] is one: a token
-       outside the call reads as none. Operands stay non-negative, as [mod] has
-       its dividend's sign. *)
-    let back =
-      Nx.mod_s
-        (Nx.add_s
-           (Nx.sub
-              (Nx.mod_s (Nx.maximum_s last 0L) slots)
-              (column ~like:pos ~context:r))
-           slots)
-        slots
-    in
-    let token = Nx.rsub_s (Int64.of_int (seq - 1)) back in
-    let stored = across ~tail (Nx.take_along_axis ~axis:1 token real) in
-    (seen, Nx.where stored (rows_at ~tail values token) ring)
-  end
-
-(* Sequence state *)
-
-(* Whether [index] keeps a [Sequence] state, in a pool [p] of the room's slots,
-   as a room's lanes do, or reads zero and keeps nothing, as a whole index
-   does. *)
-let kept ~fn index p =
-  if Option.is_some index.draft then
-    invalid "Cache_index.%s: the index is a draft" fn;
-  if Array.length (Nx.shape p.entries) = 0 then
-    invalid "Cache_index.%s: a pool has a slot axis" fn;
-  match index.tokens with
-  | Whole _ | Packed _ -> false
-  | Tabled _ ->
-      invalid "Cache_index.%s: the index has no table for the Sequence store" fn
-  | Laned { batch; _ } ->
-      let slots = Nx.dim 0 p.entries in
-      if slots <> batch then
-        invalid "Cache_index.%s: a pool of %d slots, the room's has %d" fn slots
-          batch;
-      true
-
-(* [m], [batch; 1], against [x], [batch; entry...]. *)
-let per_entry m x =
-  let rank = Array.length (Nx.shape x) in
-  Nx.reshape (Array.init rank (fun a -> if a = 0 then Nx.dim 0 m else 1)) m
-
-let read index p =
-  let x = p.entries in
-  if not (kept ~fn:"read" index p) then
-    let shape = Array.append [| batch index |] (tail x) in
-    Nx.zeros_at (Nx.Placement.uncut ~axis:0 (Nx.placement x)) (Nx.dtype x) shape
-  else
-    (* A lane reads its state unless it starts its sequence, at position 0, or
-       is padding, whose least position is [Int64.max_int]. *)
-    let least = least (pos index) in
-    let carried =
-      Nx.logical_and (Nx.greater_s least 0L) (Nx.less_s least Int64.max_int)
-    in
-    Nx.where (per_entry carried x) x (Nx.zeros_like x)
-
-let write index p u =
-  let x = p.entries in
-  let keeps = kept ~fn:"write" index p in
-  if Nx.shape u <> Array.append [| batch index |] (tail x) then
-    invalid "Cache_index.write: u must have shape [%d] then the pool's entry"
-      (batch index);
-  if not keeps then p
-  else
-    (* A lane with a token writes; a lane of padding keeps its slot. *)
-    let fed =
-      Nx.greater_equal_s (Nx.max ~axes:[ 1 ] ~keepdims:true (pos index)) 0L
-    in
-    { p with entries = Nx.where (per_entry fed x) u x }
-
-(* A layer's store *)
-
-(* [index] read in blocks of [m] positions, as a store in blocks reads it. *)
-let in_blocks ~fn m index =
-  if m = index.every then index
-  else begin
-    if index.every <> 1 then
-      invalid "%s: the index reads blocks of %d positions, the store %d" fn
-        index.every m;
-    (match index.tokens with
-    | Tabled { blocks; _ } when not (List.mem_assoc m blocks) ->
-        invalid
-          "%s: the index lacks the store, a table of blocks of %d positions" fn
-          m
-    | Packed _ -> invalid "%s: a packed index reads no blocks" fn
-    | Tabled _ | Whole _ | Laned _ -> ());
-    if Option.is_some index.draft then invalid "%s: a draft reads no blocks" fn;
-    if Option.is_some index.columns then
-      invalid "%s: an index that selects columns reads no blocks" fn;
-    { index with every = m; resolved = None }
-  end
-
-(* The columns of [only], the positions each token reads, [-1] for none. On a
-   whole index at stride 1 a column is a token of the lane, which is padded on
-   the left: position [p] is token [p + pad]. *)
-let only_columns index only =
-  let none = Nx.full_like only (-1L) in
-  let real = Nx.greater_equal_s only 0L in
-  let every = Int64.of_int index.every in
-  match index.tokens with
-  | Whole pos when index.every = 1 ->
-      let seq = Nx.dim 1 pos in
-      let last = Nx.slice [ A; R (seq - 1, seq) ] pos in
-      let pad = Nx.rsub_s (Int64.of_int (seq - 1)) last in
-      let pad = Nx.reshape [| Nx.dim 0 pos; 1; 1 |] pad in
-      Nx.where real (Nx.add only pad) none
-  | _ when index.every = 1 -> Nx.where real only none
-  | _ -> Nx.where real (Nx.div_s only every) none
-
-let for_store ~fn ?only (Positions { reach; every; context } : _ store) index =
-  (match reach with
-  | Some w when w <= 0 -> invalid "%s: the store's reach must be positive" fn
-  | _ -> ());
-  if every <= 0 || context <= 0 then
-    invalid "%s: the store's every and context must be positive, got %d and %d"
-      fn every context;
-  if Option.is_some index.window then
-    invalid "%s: the index has a window; the cache's store gives the reach" fn;
-  let index = in_blocks ~fn every index in
-  let width =
-    match (index.tokens, width index) with
-    | (Whole pos | Packed pos), _ -> columns ~every (Nx.dim 1 pos)
-    | _, w -> Option.value w ~default:0
+  (match index with Whole _ -> () | _ -> if s > 1 then check_run pos);
+  (* [held] is each lane's history then its tokens, [batch; r + seq]: column [c]
+     of [seen] is column [c - pad] of it, [pad] the lane's padding, and zero
+     before. *)
+  let history = read_at at index x in
+  let held = Nx.concatenate ~axis:1 [ history; values ] in
+  let pad =
+    Nx.sum ~axes:[ 1 ] ~keepdims:true (Nx.cast Nx.int64 (Nx.less_s pos 0L))
   in
-  let most = columns ~every context in
-  if width > most then
-    invalid "%s: the index is %d columns wide, past the store's %d" fn width
-      most;
-  let index = match reach with Some w -> window w index | None -> index in
-  match only with
-  | None -> index
-  | Some only ->
-      if Option.is_some index.draft then
-        invalid "%s: only is given in a tree" fn;
-      (match index.tokens with
-      | Packed _ -> invalid "%s: only is given on a packed index" fn
-      | Whole _ | Tabled _ | Laned _ -> ());
-      (match Nx.shape only with
-      | [| b; s; k |] when b = batch index && s = seq index && k > 0 -> ()
-      | _ ->
-          invalid "%s: only must have shape [%d; %d; n], n > 0" fn (batch index)
-            (seq index));
-      let columns = only_columns index only in
-      { index with columns = Some columns; resolved = None }
+  let c = Nx.broadcast_to [| b; r + s |] (column ~like:pos (r + s)) in
+  let from = Nx.sub c pad in
+  let from = Nx.where (Nx.less_s from (Int64.of_int r)) from c in
+  let fed = rows_at ~tail:rest held from in
+  let seen =
+    Nx.where
+      (Nx.reshape
+         (Array.append [| b; r + s |] (ones rest))
+         (Nx.greater_equal c pad))
+      fed (Nx.zeros_like fed)
+  in
+  let last = Nx.slice [ A; R (s, r + s) ] seen in
+  (seen, { tail with entries = write_at at index x last })
 
 (* Structure *)
 
-let resolve index =
-  match (index.resolved, slots index) with
-  | Some _, _ | None, None -> index
-  | None, Some stores ->
-      let resolved = { stores; pages = pages index; lengths = lengths index } in
-      { index with resolved = Some resolved }
-
 module Walked = struct
-  let block c (m, blocks) =
+  let held c h =
     let open Nx.Ptree.Walk in
-    let m = int c m in
-    (m, tensor c blocks)
+    match h with
+    | Columns { writes; pages; lengths } ->
+        case c "columns";
+        let writes = field c "writes" tensor writes in
+        let pages = field c "pages" tensor pages in
+        let lengths = field c "lengths" (option tensor) lengths in
+        Columns { writes; pages; lengths }
+    | State { read; write } ->
+        case c "state";
+        let read = field c "read" tensor read in
+        let write = field c "write" tensor write in
+        State { read; write }
+    | Refused ->
+        case c "refused";
+        Refused
 
-  let tokens c tokens =
+  let entry c (Any s, h) =
+    let s = Nx.Ptree.Walk.field c "store" walk_store s in
+    (Any s, Nx.Ptree.Walk.field c "addresses" held h)
+
+  let walk c x =
     let open Nx.Ptree.Walk in
-    match tokens with
+    match x with
     | Whole pos ->
         case c "whole";
         Whole (field c "pos" tensor pos)
     | Packed pos ->
         case c "packed";
         Packed (field c "pos" tensor pos)
-    | Tabled { row; pos; table; blocks } ->
-        case c "tabled";
-        let row = field c "row" (option tensor) row in
-        let pos = field c "pos" tensor pos in
-        let table = field c "table" tensor table in
-        let blocks = field c "blocks" (list block) blocks in
-        Tabled { row; pos; table; blocks }
     | Laned { batch; length; pos } ->
         case c "lanes";
         let batch = field c "batch" int batch in
         let length = field c "length" int length in
+        Laned { batch; length; pos = field c "pos" tensor pos }
+    | Made { row; pos; sees; held } ->
+        case c "made";
+        let row = field c "row" int (Bool.to_int row) = 1 in
         let pos = field c "pos" tensor pos in
-        Laned { batch; length; pos }
-
-  let draft c { slots; sees } =
-    let open Nx.Ptree.Walk in
-    let slots = field c "slots" tensor slots in
-    let sees = field c "sees" tensor sees in
-    { slots; sees }
-
-  let resolved c { stores; pages; lengths } =
-    let open Nx.Ptree.Walk in
-    let stores = field c "stores" tensor stores in
-    let pages = field c "pages" (option tensor) pages in
-    let lengths = field c "lengths" (option tensor) lengths in
-    { stores; pages; lengths }
-
-  let walk c x =
-    let open Nx.Ptree.Walk in
-    let tokens = field c "tokens" tokens x.tokens in
-    let every = field c "every" int x.every in
-    let window = field c "window" (option tensor) x.window in
-    let columns = field c "columns" (option tensor) x.columns in
-    let draft = field c "draft" (option draft) x.draft in
-    let resolved = field c "resolved" (option resolved) x.resolved in
-    { tokens; every; window; columns; draft; resolved }
+        let sees = field c "sees" (option tensor) sees in
+        let held = field c "stores" (list entry) held in
+        Made { row; pos; sees; held }
 end
 
 let walk = Walked.walk
-
-let place at index =
-  Nx.Ptree.place_fixed walk Nx.Placement.(closed (uncut at)) index

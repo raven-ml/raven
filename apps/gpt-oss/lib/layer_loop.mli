@@ -14,19 +14,26 @@
     one layer's intermediates at a time, so a whole prompt goes through in one
     call, and each layer's weights stay the leaves the import placed. *)
 
-val cached :
+val greedy :
   placement:'d Nx.Placement.t ->
+  ('r, 'e) Kaun.Cache_index.room ->
   'd Gpt_oss.config ->
   ((float, 'b, 'd) Nx.t, 'd) Gpt_oss.params ->
   ((float, 'b, 'd) Nx.t, 'd) Kaun.Attention.Cache.t list ->
-  'e Kaun.Cache_index.t ->
-  'e Nx.int64_t ->
-  (float, 'b, 'd) Nx.t * ((float, 'b, 'd) Nx.t, 'd) Kaun.Attention.Cache.t list
-(** [cached ~placement cfg p] is {!Gpt_oss.cached}[ cfg p] run where [p] is
-    placed by an embedding program and a block program per store, each compiled
-    once per call shape. Apply it once and reuse the result: the partial
-    application holds the programs. A block program is {!Gpt_oss.block} compiled
-    on the signature
+  Nx.host Nx.int64_t ->
+  Nx.host Nx.int64_t ->
+  'd Nx.int64_t * ((float, 'b, 'd) Nx.t, 'd) Kaun.Attention.Cache.t list
+(** [greedy ~placement room cfg p caches pos ids] is the most likely next token
+    of each lane of [room], of shape [[| batch |]], after the tokens [ids] at
+    the positions [pos], both [[| batch; seq |]], and the caches with their keys
+    and values written: {!Gpt_oss.cached} over {!Kaun.Cache_index.lanes}, then a
+    compiled head over the last position. [caches] are made through [room]
+    ({!Gpt_oss.state}) and donated. Apply it to [room cfg p] once and reuse the
+    result: the partial application holds the programs.
+
+    A call places [pos] and [ids] at [placement], and an embedding program
+    embeds the ids and makes the index. A block program is {!Gpt_oss.block}
+    compiled on the signature
 
     {[
     Nx.Ptree.(
@@ -37,25 +44,11 @@ val cached :
     where [block] and [cache] instantiate {!Gpt_oss.Block} and
     {!Kaun.Attention.Cache}: it reads its layer's weights and the index, and is
     given its layer's cache and the residual stream, both donated
-    ({!Nx.Ptree.donate}). A call places the index and the ids at [placement],
-    and the embedding program embeds the ids and resolves the index once for all
-    the layers ({!Kaun.Cache_index.resolve}), so a full layer's block program
-    computes nothing of the index's addressing; a sliding one's computes it
-    within its reach. A call donates the caches it is given. The programs run on
-    the devices [p] is placed on ({!Gpt_oss.of_hf}[ ~placement]), whose leaves
-    they read where they are, split ones included; [placement] is a copy on each
-    of them. Over several devices each program compiles as over one
-    ({!Rune.section-compiled}). *)
+    ({!Nx.Ptree.donate}). Each program compiles once per call shape. The
+    programs run on the devices [p] is placed on
+    ({!Gpt_oss.of_hf}[ ~placement]), whose leaves they read where they are,
+    split ones included; [placement] is a copy on each of them. Over several
+    devices each program compiles as over one ({!Rune.section-compiled}).
 
-val greedy :
-  placement:'d Nx.Placement.t ->
-  'd Gpt_oss.config ->
-  ((float, 'b, 'd) Nx.t, 'd) Gpt_oss.params ->
-  ((float, 'b, 'd) Nx.t, 'd) Kaun.Attention.Cache.t list ->
-  'e Kaun.Cache_index.t ->
-  'e Nx.int64_t ->
-  'd Nx.int64_t * ((float, 'b, 'd) Nx.t, 'd) Kaun.Attention.Cache.t list
-(** [greedy ~placement cfg p caches index ids] is the most likely next token of
-    each sequence, of shape [[| batch |]], after the tokens [ids], and the
-    caches with their keys and values written: {!cached} and a compiled head
-    over the last position. Apply it to [cfg p] once and reuse the result. *)
+    Raises [Invalid_argument] as {!Kaun.Cache_index.lanes} and {!Gpt_oss.cached}
+    do. *)

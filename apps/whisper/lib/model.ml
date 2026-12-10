@@ -223,7 +223,7 @@ let decode m audio caches index ids =
   if List.length audio <> blocks || List.length caches <> blocks then
     invalid_argf "Whisper.Model.decode: %d audio and %d caches for %d blocks"
       (List.length audio) (List.length caches) blocks;
-  let batch = Cache_index.batch index in
+  let batch = Nx.dim 0 ids in
   List.iter
     (fun a ->
       let n = Nx.dim 0 a.keys in

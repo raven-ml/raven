@@ -229,12 +229,13 @@ let prefix = 3
 
 let whole m features =
   let audio = M.audio m features in
-  let index = Kaun.Cache_index.whole ~batch:lanes ~seq:length () in
-  M.logits m
-    (fst
-       (M.decode m audio
-          (M.state m (Kaun.Cache_index.room Nx.Host.on (Counts (fun _ -> 0))))
-          index tokens))
+  let index, room = Kaun.Cache_index.whole tokens in
+  M.logits m (fst (M.decode m audio (M.state m room) index tokens))
+
+(* The index of the room's lanes at positions [a] to [b - 1]. *)
+let span room a b =
+  Kaun.Cache_index.lanes room
+    (Nx.init Nx.int64 [| lanes; b - a |] (fun i -> Int64.of_int (a + i.(1))))
 
 (* A decoding call: the logits of [decode]'s stream. *)
 let decode_logits m audio caches index ids =
@@ -246,21 +247,23 @@ let decode_logits m audio caches index ids =
 let stepwise ?(decode = decode_logits) m features =
   let audio = M.audio m features in
   let context = m.M.dims.n_text_ctx in
-  let caches =
-    M.state m
-      (Kaun.Cache_index.room Nx.Host.on (Counts (fun _ -> lanes * context)))
+  let room =
+    Kaun.Cache_index.room Nx.Host.on (Lanes { batch = lanes; length = context })
   in
-  let first = Kaun.Cache_index.rows ~context (Array.make lanes prefix) in
+  let caches = M.state m room in
   let ids a b = Nx.slice [ A; R (a, b) ] tokens in
-  let logits, caches = decode m audio caches first (ids 0 prefix) in
-  let rec go acc index caches i =
+  let logits, caches =
+    decode m audio caches (span room 0 prefix) (ids 0 prefix)
+  in
+  let rec go acc caches i =
     if i = length then List.rev acc
     else
-      let index = Kaun.Cache_index.advance index in
-      let l, caches = decode m audio caches index (ids i (i + 1)) in
-      go (l :: acc) index caches (i + 1)
+      let l, caches =
+        decode m audio caches (span room i (i + 1)) (ids i (i + 1))
+      in
+      go (l :: acc) caches (i + 1)
   in
-  Nx.concatenate ~axis:1 (go [ logits ] first caches prefix)
+  Nx.concatenate ~axis:1 (go [ logits ] caches prefix)
 
 let logits32 = golden Nx.float32 "logits"
 let cached32 = golden Nx.float32 "logits.cached"
@@ -307,12 +310,8 @@ let decoder_jit =
    repeated one eagerly ({!Tolerance}), against the repeated one at float64. The
    lanes' tokens differ, so that each lane's queries do. *)
 let shared_decode m audio ids =
-  let batch = Nx.dim 0 ids and seq = Nx.dim 1 ids in
-  let index = Kaun.Cache_index.whole ~batch ~seq () in
-  fst
-    (M.decode m audio
-       (M.state m (Kaun.Cache_index.room Nx.Host.on (Counts (fun _ -> 0))))
-       index ids)
+  let index, room = Kaun.Cache_index.whole ids in
+  fst (M.decode m audio (M.state m room) index ids)
 
 let shared =
   let jitted =
@@ -353,13 +352,10 @@ let shared_refuses =
   test "decode refuses audio whose lanes do not divide the index's" (fun () ->
       let features = M.encode model mel in
       let audio = M.audio model features in
-      let index = Kaun.Cache_index.whole ~batch:((2 * lanes) + 1) ~seq:1 () in
+      let ids = Nx.zeros Nx.int64 [| (2 * lanes) + 1; 1 |] in
+      let index, room = Kaun.Cache_index.whole ids in
       raises_match Exn.invalid_arg (fun () ->
-          M.decode model audio
-            (M.state model
-               (Kaun.Cache_index.room Nx.Host.on (Counts (fun _ -> 0))))
-            index
-            (Nx.zeros Nx.int64 [| (2 * lanes) + 1; 1 |])))
+          M.decode model audio (M.state model room) index ids))
 
 let logits_refuses =
   test "logits refuses a stream of another width" (fun () ->
@@ -399,13 +395,14 @@ let decoder_refuses =
       let features = M.encode model mel in
       let audio = M.audio model features in
       let context = model.dims.n_text_ctx + 1 in
-      let index = Kaun.Cache_index.rows ~context (Array.make lanes 1) in
-      let caches =
-        M.state model
-          (Kaun.Cache_index.room Nx.Host.on (Counts (fun _ -> lanes * context)))
+      let room =
+        Kaun.Cache_index.room Nx.Host.on
+          (Lanes { batch = lanes; length = context })
       in
+      let caches = M.state model room in
       raises_match (Exn.invalid_arg ~sub:"past the store's") (fun () ->
-          M.decode model audio caches index (Nx.slice [ A; R (0, 1) ] tokens)))
+          M.decode model audio caches (span room 0 1)
+            (Nx.slice [ A; R (0, 1) ] tokens)))
 
 let () =
   exit

@@ -198,9 +198,12 @@ let validate (type b d) ~jit ~tol ~exact fx cfg
           if len = 0 then (at, hs, caches)
           else
             let pos = range at (at + len) in
+            let store =
+              Cache_index.Any (List.hd caches).Attention.Cache.store
+            in
+            let index, _ = Cache_index.make ~pos [ (store, slots, pos) ] in
             let h, caches =
-              Llama.cached cfg p caches
-                (Cache_index.make ~pos ~table:slots ())
+              Llama.cached cfg p caches index
                 (Nx.slice [ A; R (at, at + len) ] ids)
             in
             (at + len, h :: hs, caches))
@@ -217,13 +220,18 @@ let validate (type b d) ~jit ~tol ~exact fx cfg
   let m = Array.length short in
   let padded = Array.append (Array.make (n - m) 0) short in
   let context = n in
-  let index = Cache_index.place on (Cache_index.rows ~context [| n; m |]) in
+  let pos =
+    Nx.place on
+      (Nx.init Nx.int64 [| 2; n |] (fun i ->
+           Int64.of_int (max (-1) (i.(1) - (n - [| n; m |].(i.(0)))))))
+  in
   let batch ids =
     let room =
-      Cache_index.room (Nx.placement ids) (Counts (fun _ -> 2 * context))
+      Cache_index.room (Nx.placement ids)
+        (Lanes { batch = 2; length = context })
     in
     let caches = Llama.state cfg dt room in
-    let h, _ = Llama.cached cfg p caches index ids in
+    let h, _ = Llama.cached cfg p caches (Cache_index.lanes room pos) ids in
     to32 (Llama.logits cfg p (Nx.slice [ A; I (n - 1) ] h))
   in
   let both = compiled batch (Nx.place on (ids_tensor [| tokens; padded |])) in

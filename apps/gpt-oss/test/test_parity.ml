@@ -63,9 +63,10 @@ let attention (type b) ~tol ~exact fx cfg p (dt : (float, b) Nx.dtype) () =
       let recorded = mem (string_of_int i) (mem "attention" fx) in
       let attend layer x =
         let layers = [ layer ] in
-        let cache = List.hd (Gpt_oss.state { cfg with layers } dt (room 0)) in
-        let index = Cache_index.whole ~batch:1 ~seq:n () in
-        flat (fst (Gpt_oss.attention cfg b cache index (Nx.cast dt x)))
+        let x = Nx.cast dt x in
+        let index, room = Cache_index.whole x in
+        let cache = List.hd (Gpt_oss.state { cfg with layers } dt room) in
+        flat (fst (Gpt_oss.attention cfg b cache index x))
       in
       let x =
         Nx.create Nx.float32 [| 1; n; cfg.dim |] (floats (mem "input" recorded))
@@ -139,7 +140,12 @@ let ragged ~tol fx cfg p dt () =
   let tokens = ints (mem "ids" fx) and short = ints (mem "short_ids" fx) in
   let n = Array.length tokens and m = Array.length short in
   let padded = Array.append (Array.make (n - m) 0) short in
-  let index = Cache_index.rows ~context:n [| n; m |] in
+  let lanes = Cache_index.room Nx.Host.on (Lanes { batch = 2; length = n }) in
+  let index =
+    Cache_index.lanes lanes
+      (Nx.init Nx.int64 [| 2; n |] (fun i ->
+           Int64.of_int (max (-1) (i.(1) - (n - [| n; m |].(i.(0)))))))
+  in
   let caches = Gpt_oss.state cfg dt (room (2 * n)) in
   let ids = ids_tensor [| tokens; padded |] in
   let h, _ = Gpt_oss.cached cfg p caches index ids in

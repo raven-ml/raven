@@ -358,6 +358,10 @@ let walk_outcome c o =
    The prefill and the first choice run before the loop, so the loop's last step
    decodes nothing it does not choose from. *)
 
+(* The store of the decoder's caches, one for every block. *)
+let store caches =
+  Kaun.Cache_index.Any (List.hd caches).Kaun.Attention.Cache.store
+
 type ('a, 'd) state = {
   step : 'd Nx.int64_t; (* The steps taken: the next token's column. *)
   sampled : 'd Nx.int64_t;
@@ -480,7 +484,14 @@ let decode m t o search (starts : _ starts) features =
     let row =
       Nx.place at (Nx.init Nx.int64 [| n |] (fun i -> Int64.of_int (i.(0) * g)))
     in
-    let index = Kaun.Cache_index.make ~row ~pos ~table:own () in
+    (* Each token writes the slot its row's table holds at its position: the
+       table returned names them again, and is dropped. *)
+    let slots =
+      Nx.take_along_axis ~axis:1 (Nx.maximum_s pos 0L) (Nx.take ~axis:0 row own)
+    in
+    let index, _ =
+      Kaun.Cache_index.make ~row ~pos [ (store caches, own, slots) ]
+    in
     Model.decode m audio caches index (Nx.where valid starts.tokens (int 0))
   in
   let width = Nx.dim 2 h in
@@ -658,7 +669,10 @@ let decode m t o search (starts : _ starts) features =
     in
     let live = column st.live in
     let pos = Nx.where live (Nx.add lane_first last) (int (-1)) in
-    let index = Kaun.Cache_index.make ~pos ~table:st.table () in
+    let slots = Nx.take_along_axis ~axis:1 (Nx.maximum_s pos 0L) st.table in
+    let index, _ =
+      Kaun.Cache_index.make ~pos [ (store st.caches, st.table, slots) ]
+    in
     let h, caches =
       Model.decode m audio st.caches index (Nx.where live ids (int 0))
     in
@@ -767,10 +781,10 @@ let languages m t features =
   let audio = Model.audio m features in
   let n = Nx.dim 0 features in
   let at = Nx.beside features in
-  let caches = Model.state m (Kaun.Cache_index.room at (Counts (fun _ -> n))) in
+  let room = Kaun.Cache_index.room at (Lanes { batch = n; length = 1 }) in
+  let caches = Model.state m room in
   let index =
-    Kaun.Cache_index.place at
-      (Kaun.Cache_index.rows ~context:1 (Array.make n 1))
+    Kaun.Cache_index.lanes room (Nx.zeros_at at Nx.int64 [| n; 1 |])
   in
   let sot = Tokenizer.special t Start_of_transcript in
   let h, _ =

@@ -123,6 +123,13 @@ let placement =
 
 type claim = Placed | In_place | No_copy
 
+(* A room of one lane of [n] positions on CPU:1. *)
+let lane n = Cache_index.room cpu1 (Lanes { batch = 1; length = n })
+
+(* Positions [a] to [b - 1] of one lane, on the host. *)
+let span a b =
+  Nx.init Nx.int64 [| 1; b - a |] (fun i -> Int64.of_int (a + i.(1)))
+
 (* [test_blocks claim] runs the loop and checks [claim]: [Placed] that every
    program compiles and the weights, the pools and the output lie on CPU:1,
    [In_place] that every pool is written in its own storage, [No_copy] that a
@@ -130,31 +137,30 @@ type claim = Placed | In_place | No_copy
 let test_blocks claim () =
   let p = params () in
   let n0 = 5 and steps = 3 in
-  let context = n0 + steps + 1 in
-  let caches = Gpt_oss.state cfg Nx.float32 (room context) in
+  let room = lane (n0 + steps + 1) in
+  let caches = Gpt_oss.state cfg Nx.float32 room in
   List.iter
     (fun c ->
       equal ~msg:"the builder places each pool" placement cpu1
         (Nx.placement c.Attention.Cache.keys))
     caches;
-  let cached = Layer_loop.cached ~placement:cpu1 placed_cfg p in
-  let index = Cache_index.rows ~context [| n0 |] in
+  let greedy = Layer_loop.greedy ~placement:cpu1 room placed_cfg p in
   let ids = Nx.create Nx.int64 [| 1; n0 |] (Array.init n0 Int64.of_int) in
-  let x, caches = cached caches index ids in
-  let x = ref x and caches = ref caches and index = ref index in
+  let token, caches = greedy caches (span 0 n0) ids in
+  let token = ref token and caches = ref caches in
   for step = 1 to steps do
     let msg = Printf.sprintf "step %d" step in
-    let token = Nx.create Nx.int64 [| 1; 1 |] [| Int64.of_int step |] in
-    index := Cache_index.advance !index;
+    let ids = Nx.create Nx.int64 [| 1; 1 |] [| Int64.of_int step |] in
+    let pos = span (n0 + step - 1) (n0 + step) in
     let before = storage !caches in
     let evaluated = Rune.evaluations () in
-    let (x', caches'), uploaded =
-      received cpu1_device (fun () -> cached !caches !index token)
+    let (token', caches'), uploaded =
+      received cpu1_device (fun () -> greedy !caches pos ids)
     in
     (match claim with
     | Placed ->
-        (* Every block program compiles: an evaluated one would compute by
-           nx's operations. *)
+        (* Every program compiles: an evaluated one would compute by nx's
+           operations. *)
         equal ~msg:(msg ^ ": no program is evaluated") int evaluated
           (Rune.evaluations ())
     | In_place ->
@@ -163,12 +169,12 @@ let test_blocks claim () =
           (list at) before (storage caches')
     | No_copy ->
         (* The first single-token call compiles its programs. After it, the
-           index and the token, host values the layer loop places on CPU:1,
-           are placed over their own memory, which CPU:1 reaches (Nx.place),
-           and the weights and caches are there already. *)
+           positions and the token, host values the layer loop places on CPU:1,
+           are placed over their own memory, which CPU:1 reaches (Nx.place), and
+           the weights and caches are there already. *)
         if step > 1 then
           equal ~msg:(msg ^ ": nothing is copied onto CPU:1") int 0 uploaded);
-    x := x';
+    token := token';
     caches := caches'
   done;
   if claim = Placed then begin
@@ -176,40 +182,43 @@ let test_blocks claim () =
     equal ~msg:"the weights stay placed" placement cpu1 (Nx.placement gamma);
     equal ~msg:"the weights stay readable" float_exact 1.0
       (Nx.item [ 0 ] gamma);
-    equal ~msg:"the output is on CPU:1" placement cpu1 (Nx.placement !x)
+    equal ~msg:"the output is on CPU:1" placement cpu1 (Nx.placement !token)
   end
 
-(* The compiled loop over Q8_0 projections gives the eager model's logits
-   for a prompt and a step after it, within float32 sums' error, with every
-   program compiled. *)
+(* The model's most likely next token, and its caches, for [pos] and [ids] where
+   the model lies. *)
+let greedy cfg p room caches pos ids =
+  let index = Cache_index.lanes room pos in
+  let h, caches = Gpt_oss.cached cfg p caches index ids in
+  let last = Nx.slice [ A; I (Nx.dim 1 h - 1) ] h in
+  (Nx.argmax ~axis:1 (Gpt_oss.logits cfg p last), caches)
+
+(* [greedy] eagerly, for [pos] and [ids] on the host. *)
+let eager_greedy cfg p room caches pos ids =
+  greedy cfg p room caches (Nx.place cpu1 pos) (Nx.place cpu1 ids)
+
+(* A token's value on the host. *)
+let value t = Nx.to_array (Nx.place Nx.Host.on t)
+
+(* The compiled loop over Q8_0 projections gives the eager model's token for a
+   prompt and a step after it, with every program compiled. *)
 let test_q8_0 () =
   let p = params ~q8_0:true () in
   let n0 = 5 in
-  let context = n0 + 1 in
-  let caches () = Gpt_oss.state cfg Nx.float32 (room context) in
-  let compiled = Layer_loop.cached ~placement:cpu1 placed_cfg p in
-  let eager c index ids =
-    Gpt_oss.cached placed_cfg p c
-      (Cache_index.place cpu1 index)
-      (Nx.place cpu1 ids)
-  in
-  let agree msg (want, _) (got, _) =
-    let logits h = Nx.to_array (Gpt_oss.logits placed_cfg p h) in
-    equal ~msg
-      (array (float_rel ~rel:1e-4 ~abs:1e-5))
-      (logits want) (logits got)
-  in
+  let room = lane (n0 + 1) in
+  let caches () = Gpt_oss.state cfg Nx.float32 room in
+  let compiled = Layer_loop.greedy ~placement:cpu1 room placed_cfg p in
+  let eager = eager_greedy placed_cfg p room in
   let evaluated = Rune.evaluations () in
-  let index = Cache_index.rows ~context [| n0 |] in
   let ids = Nx.create Nx.int64 [| 1; n0 |] (Array.init n0 Int64.of_int) in
-  let want = eager (caches ()) index ids in
-  let got = compiled (caches ()) index ids in
-  agree "the prompt" want got;
-  let index = Cache_index.advance index in
-  let token = Nx.create Nx.int64 [| 1; 1 |] [| 3L |] in
-  agree "the step"
-    (eager (snd want) index token)
-    (compiled (snd got) index token);
+  let want = eager (caches ()) (span 0 n0) ids in
+  let got = compiled (caches ()) (span 0 n0) ids in
+  equal ~msg:"the prompt" (array int64) (value (fst want)) (value (fst got));
+  let ids = Nx.create Nx.int64 [| 1; 1 |] [| 3L |] in
+  let pos = span n0 (n0 + 1) in
+  equal ~msg:"the step" (array int64)
+    (value (fst (eager (snd want) pos ids)))
+    (value (fst (compiled (snd got) pos ids)));
   equal ~msg:"no program is evaluated" int evaluated (Rune.evaluations ())
 
 (* A cache's store is part of the block program's structure: a loop over both
@@ -219,15 +228,14 @@ let test_two_programs () =
     let cfg = { cfg with Gpt_oss.layers } in
     let p = params () in
     let p = { p with blocks = List.filteri (fun i _ -> i < 2) p.blocks } in
-    let caches = Gpt_oss.state cfg Nx.float32 (room 4) in
-    let cached =
-      Layer_loop.cached ~placement:cpu1 (Gpt_oss.place_config cpu1 cfg) p
+    let room = lane 4 in
+    let caches = Gpt_oss.state cfg Nx.float32 room in
+    let greedy =
+      Layer_loop.greedy ~placement:cpu1 room (Gpt_oss.place_config cpu1 cfg) p
     in
     let before = Rune.lowerings () in
     ignore
-      (cached caches
-         (Cache_index.rows ~context:4 [| 2 |])
-         (Nx.create Nx.int64 [| 1; 2 |] [| 1L; 2L |]));
+      (greedy caches (span 0 2) (Nx.create Nx.int64 [| 1; 2 |] [| 1L; 2L |]));
     Rune.lowerings () - before
   in
   let sliding = lowered [ Gpt_oss.Sliding; Gpt_oss.Sliding ] in
@@ -236,8 +244,9 @@ let test_two_programs () =
   equal ~msg:"sliding then full lowers one block program more" int (sliding + 1)
     (lowered [ Gpt_oss.Sliding; Gpt_oss.Full ])
 
-(* The logits of every position of a 12-token prompt fed to [cached] in
-   chunks of 1, 7 and 4 tokens, the last boundary inside a window. *)
+(* The logits of every position of a 12-token prompt fed to [cached] in chunks
+   of 1, 7 and 4 tokens, the last boundary inside a window: each token writes
+   the slot of its position. *)
 let prompt = 12
 
 let ids =
@@ -246,7 +255,7 @@ let ids =
 
 let logits cfg p h = Nx.to_array (Nx.place Nx.Host.on (Gpt_oss.logits cfg p h))
 
-let chunked cfg p cached =
+let chunked cfg p =
   let caches = Gpt_oss.state cfg Nx.float32 (room prompt) in
   let table =
     Nx.reshape [| 1; prompt |] (Nx.arange_at cpu1 Nx.int64 0 prompt 1)
@@ -257,9 +266,17 @@ let chunked cfg p cached =
         let pos =
           Nx.reshape [| 1; len |] (Nx.arange_at cpu1 Nx.int64 at (at + len) 1)
         in
+        let stores =
+          List.sort_uniq compare
+            (List.map
+               (fun (c : _ Attention.Cache.t) -> Cache_index.Any c.store)
+               caches)
+        in
+        let index, _ =
+          Cache_index.make ~pos (List.map (fun s -> (s, table, pos)) stores)
+        in
         let h, caches =
-          cached caches
-            (Cache_index.make ~pos ~table ())
+          Gpt_oss.cached cfg p caches index
             (Nx.place cpu1 (Nx.slice [ A; R (at, at + len) ] ids))
         in
         (at + len, h :: hs, caches))
@@ -273,26 +290,45 @@ let test_chunked () =
   equal ~msg:"every position"
     (array (float_rel ~rel:1e-4 ~abs:1e-5))
     (logits placed_cfg p (Gpt_oss.hidden placed_cfg p (Nx.place cpu1 ids)))
-    (chunked placed_cfg p (Gpt_oss.cached placed_cfg p))
+    (chunked placed_cfg p)
 
-(* The layer loop computes what the whole model compiled as one program
-   does. *)
+(* The layer loop chooses the tokens the whole model compiled as one program
+   does, for a prompt and the steps after it. *)
 let test_one_program_equals () =
   let cfg = { placed_cfg with Gpt_oss.layers = [ Gpt_oss.Sliding; Full ] } in
   let p = params () in
   let p = { p with blocks = List.filteri (fun i _ -> i < 2) p.blocks } in
+  let room = lane prompt in
   let caches = Nx.Ptree.instantiate (module Gpt_oss.State) in
   let whole =
-    Rune.jit
-      Nx.Ptree.(
-        caches @-> v Cache_index.walk @-> tensor
-        @-> returns (pair tensor caches))
-      (Gpt_oss.cached cfg p)
+    let f =
+      Rune.jit
+        Nx.Ptree.(caches @-> tensor @-> tensor @-> returns (pair tensor caches))
+        (greedy cfg p room)
+    in
+    fun cs pos ids -> f cs (Nx.place cpu1 pos) (Nx.place cpu1 ids)
   in
-  equal ~msg:"every position"
-    (array (float_rel ~rel:1e-5 ~abs:1e-6))
-    (chunked cfg p whole)
-    (chunked cfg p (Layer_loop.cached ~placement:cpu1 cfg p))
+  let loop = Layer_loop.greedy ~placement:cpu1 room cfg p in
+  let run f =
+    let t, caches =
+      f
+        (Gpt_oss.state cfg Nx.float32 room)
+        (span 0 5)
+        (Nx.slice [ A; R (0, 5) ] ids)
+    in
+    let rec go n t caches acc =
+      if n = prompt then List.rev acc
+      else
+        let t', caches =
+          f caches
+            (span (n - 1) n)
+            (Nx.reshape [| 1; 1 |] (Nx.place Nx.Host.on t))
+        in
+        go (n + 1) t' caches (value t :: acc)
+    in
+    go 6 t caches []
+  in
+  equal ~msg:"every token" (list (array int64)) (run whole) (run loop)
 
 let () =
   exit
@@ -311,7 +347,7 @@ let () =
              test "each layer kind runs its own block program" test_two_programs;
              test "cached in chunks gives the whole prompt's logits"
                test_chunked;
-             test "the layer loop computes the one-program model"
+             test "the layer loop chooses the one-program model's tokens"
                test_one_program_equals;
            ];
        ])

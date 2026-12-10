@@ -1009,22 +1009,25 @@ The changes most ported code meets:
 
 New:
 
+- A call's `Cache_index.t` is `lanes` over a room, `make` from a table and
+  written slots per store, or `whole` and `packed`, each with a room of no
+  slots; a model reads `positions` alone.
 - `Attention.Cache.t` holds its `Positions` store, made through a room.
-  `Cache.attend` replaces `Cache.extend`; it and `cached` window by the store's
-  `reach`, and refuse an index with a window or past the store's `context`.
+  `Cache.attend` replaces `Cache.extend`; it and `cached` attend within the
+  store's `reach`, and refuse an index past the store's `context`.
 - A model declares its state through a `Cache_index.room` as pools of a
-  `Positions` or `Sequence` store; `Cache_index.lanes` indexes a room's lanes,
-  `read` and `write` keep per-sequence state, `leaves` gives stores and bytes.
-- `Attention.cached` reads no key past each lane's `Cache_index.lengths`, the
-  columns standing at or before its last position. On an RTX 5000 Ada a GPT-2
-  decode step at position 128 over a table of 1,048,576 columns took 2.29 ms
-  and takes 1.55.
+  `Positions` or `Sequence` store; `extend`, `recent`, `read` and `write` read
+  and write them by store, and `leaves` gives a runner the stores and bytes.
+- `Attention.cached` reads no key past each lane's length, the columns
+  standing at or before its last position. On an RTX 5000 Ada a GPT-2 decode
+  step at position 128 over a table of 1,048,576 columns took 2.29 ms and
+  takes 1.55.
 - `Delta_rule.apply` applies the gated delta rule to any number of tokens, one
   decoded token or a whole prompt, from a state it returns updated. A token at
   position `0` starts from an empty state and a token at `-1` is padding.
   Each head's outputs and state keep their bits whatever the other heads hold.
 - `Cache_index.recent` gives each token of a call the few values before it in
-  its sequence, kept between calls in a ring of slots per lane, so a causal
+  its sequence, kept between calls in a `Sequence` pool, so a causal
   convolution decodes token by token as it runs over a whole sequence.
 - `Cache_index.positions` is each token's position and `-1` at padding, as
   `Cache_index.make` takes them. It gave padding `0`, the first token's
@@ -1033,8 +1036,8 @@ New:
   table has the outputs it had.
 - `Attention.cached` attends a call's tokens over a key-value cache, for
   decoding. Over `Cache_index.whole` it is a model's training forward pass. A
-  `Cache_index` lays tokens out in rows, pages, shared prefixes, beams, packed
-  sequences, sliding windows or trees of draft tokens. `kaun` has no recurrent
+  `Cache_index` lays tokens out in a room's lanes, tables of pages, shared
+  prefixes and beams, packed sequences or trees of draft tokens. `kaun` has no recurrent
   or cross-attention layer.
 - `Rope` builds rotary schedules, Llama 3's and YaRN's among them.
 - `Lora` trains low-rank adapters of a model's matrices and merges them in.

@@ -157,16 +157,9 @@ let cached cfg ?dropout p caches index ids =
   in
   (x, List.rev rev_caches)
 
-(* The whole index reads no cache, so its pools of no slot lie whole beside the
-   ids, and its positions where the ids are. *)
 let hidden cfg ?dropout p ids =
-  let batch = Nx.dim 0 ids and seq = Nx.dim 1 ids in
-  let at = Nx.placement ids in
-  let room =
-    Cache_index.room Nx.Placement.(closed (uncut at)) (Counts (fun _ -> 0))
-  in
+  let index, room = Cache_index.whole ids in
   let nothing = state cfg (Nx.dtype p.ln_f.Layer_norm.gamma) room in
-  let index = Cache_index.place at (Cache_index.whole ~batch ~seq ()) in
   fst (cached cfg ?dropout p nothing index ids)
 
 let logits cfg p h =

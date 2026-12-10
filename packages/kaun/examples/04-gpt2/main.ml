@@ -62,12 +62,13 @@ let bucket n =
   up 1
 
 (* Greedy decoding with a key-value cache. One step function serves the whole
-   generation: it reads the tokens its index places, fills the caches, and
-   returns the next token and the updated caches, and the host makes the index
-   of each call. Positions and slots enter as tensors, so under [--jit] a
-   compiled program serves every position of one shape, and the caches are
-   donated to it. The caches are made where the model lies, and the index, made
-   on the host, is placed there for each call.
+   generation: it makes the index of the tokens' positions and the table it is
+   given, fills the caches, and returns the next token and the updated caches.
+   Positions and the table enter as tensors, so under [--jit] a compiled program
+   serves every position of one shape, and the caches are donated to it. The
+   caches are made where the model lies, and the positions and table, made on
+   the host, are placed there for each call: an example's brevity, where a
+   runner keeps its table on the device.
 
    The shapes are bucketed, since [Rune.jit] compiles one program per shape: the
    prefill pads the prompt on the left to a power of two, and a call reads the
@@ -88,8 +89,13 @@ let generate (type b d) ~jit cfg (params : ((float, b, d) Nx.t, d) Gpt2.params)
   let len = n0 + max_tokens in
   let tokens = Array.make len 0L in
   Array.blit prompt 0 tokens 0 n0;
-  let step token index caches =
+  (* Each token writes the slot of its position, [-1] for padding. *)
+  let step token pos table caches =
     let seq = (Nx.shape token).(1) in
+    let store =
+      Kaun.Cache_index.Any (List.hd caches).Kaun.Attention.Cache.store
+    in
+    let index, _ = Kaun.Cache_index.make ~pos [ (store, table, pos) ] in
     let h, caches = Gpt2.cached cfg params caches index token in
     (* Only the last position's logits matter for decoding. *)
     let last = Nx.slice [ A; I (seq - 1) ] h in
@@ -97,20 +103,19 @@ let generate (type b d) ~jit cfg (params : ((float, b, d) Nx.t, d) Gpt2.params)
       caches )
   in
   let step =
-    if not jit then fun token index caches ->
-      step token (Kaun.Cache_index.place at index) caches
+    if not jit then fun token (pos, table) caches ->
+      step token (Nx.place at pos) (Nx.place at table) caches
     else
       let caches = Nx.Ptree.instantiate (module Gpt2.State) in
       let compiled =
         Rune.jit
           Nx.Ptree.(
-            tensor @-> v Kaun.Cache_index.walk @-> caches
+            tensor @-> tensor @-> tensor @-> caches
             @-> returns (pair tensor caches))
           step
       in
-      fun token index cs ->
-        compiled token
-          (Kaun.Cache_index.place at index)
+      fun token (pos, table) cs ->
+        compiled token (Nx.place at pos) (Nx.place at table)
           (Nx.Ptree.donate caches cs)
   in
   (* The table names slot [j] at column [j] up to the decode's length, and no
@@ -128,10 +133,8 @@ let generate (type b d) ~jit cfg (params : ((float, b, d) Nx.t, d) Gpt2.params)
   let index pos =
     let seq = Array.length pos in
     let w = bucket (pos.(seq - 1) + 1) in
-    Kaun.Cache_index.make
-      ~pos:(Nx.create Nx.int64 [| 1; seq |] (Array.map Int64.of_int pos))
-      ~table:(Nx.slice [ A; R (0, w) ] table)
-      ()
+    ( Nx.create Nx.int64 [| 1; seq |] (Array.map Int64.of_int pos),
+      Nx.slice [ A; R (0, w) ] table )
   in
   let t0 = Unix.gettimeofday () in
   let seq = bucket n0 in
@@ -198,9 +201,12 @@ let check ~jit cfg params dt ids =
           if len = 0 then (at, hs, caches)
           else
             let pos = range at (at + len) in
+            let store =
+              Kaun.Cache_index.Any (List.hd caches).Kaun.Attention.Cache.store
+            in
+            let index, _ = Kaun.Cache_index.make ~pos [ (store, slots, pos) ] in
             let h, caches =
-              Gpt2.cached cfg params caches
-                (Kaun.Cache_index.make ~pos ~table:slots ())
+              Gpt2.cached cfg params caches index
                 (Nx.slice [ A; R (at, at + len) ] tokens)
             in
             (at + len, h :: hs, caches))

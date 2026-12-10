@@ -153,7 +153,7 @@ let stream fx =
            (Nx.reshape [| tokens; dim |] (Embedding.apply p.tok ids_t)))
     in
     within "embedding" (summaries (mem "embedded" recorded) (flat !x));
-    let index = Cache_index.whole ~batch:1 ~seq:tokens () in
+    let index, _ = Cache_index.whole ids_t in
     List.iteri
       (fun i (cache, (b, rb)) ->
         let block what = Printf.sprintf "block %d %s" i what in

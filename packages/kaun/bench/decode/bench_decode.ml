@@ -141,39 +141,42 @@ let lowered name f =
 (* A decode loop on [on] warmed past its two compilations, over pools of [slots]
    slots. The returned thunk decodes one token at position [at], reading the
    table's first [width] columns, from the previous call's token and caches:
-   every measured step is in range, whatever the number of samples. *)
+   every measured step is in range, whatever the number of samples. A step makes
+   its index from the positions and the table, each token writing the slot of
+   its position. *)
 let decoder on ~slots ~width ~at =
   let params = model on in
   let caches = Nx.Ptree.list (Nx.Ptree.instantiate (module Attention.Cache)) in
   let compiled =
     Rune.jit
       Nx.Ptree.(
-        tensor @-> v Cache_index.walk @-> caches
-        @-> returns (pair tensor caches))
-      (fun token index caches ->
+        tensor @-> tensor @-> tensor @-> caches @-> returns (pair tensor caches))
+      (fun token pos table caches ->
         let seq = (Nx.shape token).(1) in
+        let store = Cache_index.Any (List.hd caches).Attention.Cache.store in
+        let index, _ = Cache_index.make ~pos [ (store, table, pos) ] in
         let h, caches = cached params caches index token in
         let last = Nx.slice [ A; I (seq - 1) ] h in
         (Nx.reshape [| 1; 1 |] (Nx.argmax ~axis:1 (logits params last)), caches))
   in
-  let step token index cs = compiled token index (Nx.Ptree.donate caches cs) in
+  let step token pos table cs =
+    compiled token pos table (Nx.Ptree.donate caches cs)
+  in
+  let columns n =
+    Nx.place on (Nx.reshape [| 1; n |] (Nx.arange Nx.int64 0 n 1))
+  in
   let state =
     ref
       (step
          (Nx.place on (Nx.zeros Nx.int64 [| 1; 8 |]))
-         (Cache_index.place on (Cache_index.rows ~context:slots [| 8 |]))
+         (columns 8) (columns slots)
          (cache ~context:(max width slots) ~slots on))
   in
-  let index =
-    Cache_index.place on
-      (Cache_index.make
-         ~pos:(Nx.create Nx.int64 [| 1; 1 |] [| Int64.of_int at |])
-         ~table:(Nx.reshape [| 1; width |] (Nx.arange Nx.int64 0 width 1))
-         ())
-  in
+  let pos = Nx.place on (Nx.create Nx.int64 [| 1; 1 |] [| Int64.of_int at |]) in
+  let table = columns width in
   let advance () =
     let token, caches = !state in
-    state := step token index caches;
+    state := step token pos table caches;
     ignore (Nx.item [ 0; 0 ] (fst !state) : int64)
   in
   lowered "decode" advance;
@@ -659,18 +662,17 @@ let experts_layer =
     };
   ]
 
-(* Compiled attention of a prefill on the GPU under a cache index's mask: [n]
-   tokens at [hq] query heads over 8 key heads, bfloat16 in a float32
-   accumulator, 64 dimensions. A tile the mask hides is skipped and one it shows
-   runs without voting: the ranges of the positions along the rows of a tile and
-   of the columns along its keys class the causal mask, as for [Nx.causal]. A
+(* Compiled attention of a prefill on the GPU over a whole index: [n] tokens at
+   [hq] query heads over 8 key heads, bfloat16 in a float32 accumulator, 64
+   dimensions. A tile the mask hides is skipped and one it shows runs without
+   voting: the ranges of the positions along the rows of a tile and of the
+   columns along its keys class the causal mask, as for [Nx.causal]. A
    regression that stops classing a mask, by reading a column as data or a
-   position as an unknown, makes the hidden half vote. Under [window], a size
-   the index carries as a tensor, every pair of a tile that runs also compares
-   its key with the query's position less the window: at [max_int], a window
-   that hides nothing, that is what the comparison costs over a windowless
-   mask. *)
-let prefill ?window ~hq ~n () =
+   position as an unknown, makes the hidden half vote. Under [reach], a store's,
+   every pair of a tile that runs also compares its key with the query's
+   position less the reach: at [max_int], a reach that hides nothing, that is
+   what the comparison costs over a mask without one. *)
+let prefill ?reach ~hq ~n () =
   let setup () =
     let module D = (val Nx.devices [ Lazy.force gpu ]) in
     let at = D.on in
@@ -682,27 +684,26 @@ let prefill ?window ~hq ~n () =
     let q = draw 1 [| 1; hq; n; 64 |]
     and k = draw 2 [| 1; 8; n; 64 |]
     and v = draw 3 [| 1; 8; n; 64 |] in
-    let index = Cache_index.rows ~context:n [| n |] in
-    let index =
-      Option.fold ~none:index ~some:(fun w -> Cache_index.window w index) window
-    in
-    let index = Cache_index.place at index in
+    let store = Cache_index.Positions { reach; every = 1; context = n } in
     let f =
       Rune.jit
-        Nx.Ptree.(
-          tensor @-> tensor @-> tensor @-> v Cache_index.walk @-> returns tensor)
-        (fun q k v index ->
-          let mask = Cache_index.visible index in
-          fst (Nx.attention ~mask ~acc:Nx.float32 ~kv:(Dense { k; v }) q))
+        Nx.Ptree.(tensor @-> tensor @-> tensor @-> returns tensor)
+        (fun q k v ->
+          (* [whole] reads [batch; seq] from its argument's first axes. *)
+          let index, room = Cache_index.whole (Nx.swapaxes 1 2 q) in
+          let cache =
+            Attention.Cache.make ~kv_heads:8 ~head_dim:64 room Nx.bfloat16 store
+          in
+          fst (Attention.Cache.attend cache index q k v))
     in
-    let call () = ignore (Nx.item [ 0; 0; 0; 0 ] (f q k v index) : float) in
+    let call () = ignore (Nx.item [ 0; 0; 0; 0 ] (f q k v) : float) in
     lowered "prefill attention" call;
     call
   in
   {
     name =
-      Printf.sprintf "visible attention, %d/8 heads, %d tokens%s" hq n
-        (if window = None then "" else ", widest window");
+      Printf.sprintf "prefill attention, %d/8 heads, %d tokens%s" hq n
+        (if reach = None then "" else ", widest reach");
     setup;
   }
 
@@ -715,7 +716,7 @@ let prefills () =
           [
             prefill ~hq:8 ~n:2048 ();
             prefill ~hq:8 ~n:4096 ();
-            prefill ~window:max_int ~hq:8 ~n:4096 ();
+            prefill ~reach:max_int ~hq:8 ~n:4096 ();
             prefill ~hq:64 ~n:512 ();
           ] );
       ]

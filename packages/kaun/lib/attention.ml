@@ -515,11 +515,11 @@ module Cache = struct
 
   (* Pools hold tokens first, [batch; seq; kv_heads; head_dim]; heads come first
      everywhere else. A pool is paged as pages of one slot, a view. *)
-  let extend index cache k v =
-    match Cache_index.pages index with
+  let extend view cache k v =
+    match Cache_index.pages view with
     | Some table ->
-        let store pool t = Cache_index.store index (Nx.swapaxes 1 2 t) pool in
-        let keys = store cache.keys k and values = store cache.values v in
+        let put pool t = Cache_index.put view (Nx.swapaxes 1 2 t) pool in
+        let keys = put cache.keys k and values = put cache.values v in
         let paged pool =
           let slots = Nx.dim 0 pool and h = Nx.dim 1 pool in
           Nx.reshape [| slots; h; 1; Nx.dim 2 pool |] pool
@@ -527,10 +527,10 @@ module Cache = struct
         ( Nx.Paged { k = paged keys; v = paged values; table },
           { cache with keys; values } )
     | None ->
-        (* Under a selection [seen] is [batch; seq; k; ...], each token's own
-           columns: the tokens become the rows, one per query. *)
+        (* With [only] [seen] is [batch; seq; n; ...], each token's own columns:
+           the tokens become the rows, one per query. *)
         let through pool t =
-          let seen, pool = Cache_index.extend index (Nx.swapaxes 1 2 t) pool in
+          let seen, pool = Cache_index.gather view (Nx.swapaxes 1 2 t) pool in
           let seen =
             match Nx.shape seen with
             | [| b; s; k; h; d |] -> Nx.reshape [| b * s; k; h; d |] seen
@@ -546,11 +546,13 @@ module Cache = struct
      call's keys written, then the attention over what each token sees, bounded
      by each lane's length. *)
   let attend_as ~fn ?scale ?sinks ?only cache index q k v =
-    let index =
-      Cache_index.for_store ~fn:("Attention." ^ fn) ?only cache.store index
-    in
     let kv_heads, head_dim = geometry ~fn cache in
-    let batch = Cache_index.batch index and seq = Cache_index.seq index in
+    let view =
+      Cache_index.view ~fn:("Attention." ^ fn) ?only
+        ~slots:(Nx.dim 0 cache.keys) cache.store index
+    in
+    let pos = Cache_index.positions index in
+    let batch = Nx.dim 0 pos and seq = Nx.dim 1 pos in
     let heads =
       match Nx.shape q with
       | [| b; h; s; d |] when b = batch && s = seq && d = head_dim -> h
@@ -568,9 +570,9 @@ module Cache = struct
       Printf.ksprintf invalid_arg
         "Attention.%s: %d key-value heads do not divide %d query heads" fn
         kv_heads heads;
-    let kv, cache = extend index cache k v in
-    let mask = Cache_index.visible index in
-    let lengths = Cache_index.lengths index in
+    let kv, cache = extend view cache k v in
+    let mask = Cache_index.visible view in
+    let lengths = Cache_index.lengths view in
     (attention_of ~mask ?lengths ?scale ?sinks q kv, cache)
 
   let attend ?scale ?sinks ?only cache index q k v =
@@ -580,7 +582,8 @@ end
 (* Cached attention *)
 
 let cached ~head_dim ?rope ?sum p cache index x =
-  let batch = Cache_index.batch index and seq = Cache_index.seq index in
+  let pos = Cache_index.positions index in
+  let batch = Nx.dim 0 pos and seq = Nx.dim 1 pos in
   let embed = (Nx.shape p.q.Linear.w).(1) in
   if Nx.shape x <> [| batch; seq; embed |] then
     Printf.ksprintf invalid_arg
@@ -602,9 +605,7 @@ let cached ~head_dim ?rope ?sum p cache index x =
   let q, k =
     match rope with
     | None -> (q, k)
-    | Some t ->
-        let pos = Cache_index.positions index in
-        (Rope.apply t ~pos q, Rope.apply t ~pos k)
+    | Some t -> (Rope.apply t ~pos q, Rope.apply t ~pos k)
   in
   let y, cache = Cache.attend_as ~fn:"cached" cache index q k v in
   (merge ?sum p.out y, cache)

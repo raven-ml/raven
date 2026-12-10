@@ -48,15 +48,8 @@ let start a = (a, Vega.adamw_init (adapters ()) a)
    the differentiation through it. The whole index reads no cache, as in
    [Llama.hidden]. *)
 let logits cfg (p : _ Llama.params) ids =
-  let batch = Nx.dim 0 ids and seq = Nx.dim 1 ids in
-  let at = Nx.placement ids in
-  let room =
-    Kaun.Cache_index.room Nx.Placement.(closed (uncut at)) (Counts (fun _ -> 0))
-  in
+  let index, room = Kaun.Cache_index.whole ids in
   let nothing = Llama.state cfg (Nx.dtype p.norm.Kaun.Rms_norm.gamma) room in
-  let index =
-    Kaun.Cache_index.place at (Kaun.Cache_index.whole ~batch ~seq ())
-  in
   let block x b cache =
     Rune.remat
       T.(tensor @-> returns tensor)

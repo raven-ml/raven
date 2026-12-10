@@ -302,6 +302,21 @@ let host _ ~axis:_ = Nx.Host.on
 (* A room of [n] slots a store, on the host. *)
 let room n = Kaun.Cache_index.room ~cut:host Nx.Host.on (Counts (fun _ -> n))
 
+(* The index of lanes of [context] positions, lane [b] holding [lens.(b)] tokens
+   at positions [from.(b)] on, padded on the left to the longest. *)
+let lanes ~context ?from lens =
+  let batch = Array.length lens in
+  let seq = Array.fold_left max 1 lens in
+  let from = Option.value from ~default:(Array.make batch 0) in
+  let pos =
+    Nx.init Nx.int64 [| batch; seq |] (fun i ->
+        let b = i.(0) and pad = seq - lens.(i.(0)) in
+        Int64.of_int (if i.(1) < pad then -1 else from.(b) + i.(1) - pad))
+  in
+  Kaun.Cache_index.lanes
+    (Kaun.Cache_index.room Nx.Host.on (Lanes { batch; length = context }))
+    pos
+
 (* Each leaf's name and values. *)
 let leaves p =
   let a =
@@ -563,16 +578,16 @@ let law_block_fold (c : folded) =
   in
   if c.whole then
     let ids = ids seq in
-    let nothing = Llama.state cfg dt (room 0) in
-    let index = Kaun.Cache_index.whole ~batch ~seq () in
+    let index, room = Kaun.Cache_index.whole ids in
+    let nothing = Llama.state cfg dt room in
     let x, _ = same nothing index ids in
     equal ~msg:"hidden" value (value_of (Llama.hidden cfg p ids)) (value_of x)
   else
     let context = seq + 1 in
     let empty = Llama.state cfg dt (room (batch * context)) in
-    let index = Kaun.Cache_index.rows ~context c.lens in
-    let _, caches = same empty index (ids seq) in
-    ignore (same caches (Kaun.Cache_index.advance index) (ids 1))
+    let _, caches = same empty (lanes ~context c.lens) (ids seq) in
+    let next = lanes ~context ~from:c.lens (Array.make batch 1) in
+    ignore (same caches next (ids 1))
 
 (* Against transformers
 
@@ -623,9 +638,8 @@ let test_reference =
     (fun (case, Llama.Dtype dt) ->
       let _, cfg, b, expected = reference case dt in
       let x = Nx_io.Archive.float dt "x" expected in
-      let batch = Nx.dim 0 x and seq = Nx.dim 1 x in
-      let nothing = Llama.state cfg dt (room 0) in
-      let index = Kaun.Cache_index.whole ~batch ~seq () in
+      let index, room = Kaun.Cache_index.whole x in
+      let nothing = Llama.state cfg dt room in
       let y, _ = Llama.block cfg b (List.hd nothing) index x in
       equal reference_value
         (value_of (Nx_io.Archive.float Nx.float64 "y" expected))
@@ -642,15 +656,16 @@ let test_reference_cached =
       let x = Nx_io.Archive.float Nx.float64 "x" expected in
       let batch = Nx.dim 0 x and seq = Nx.dim 1 x in
       let cache = List.hd (Llama.state cfg Nx.float64 (room (batch * seq))) in
-      let index =
-        Kaun.Cache_index.rows ~context:seq (Array.make batch (seq - 1))
-      in
       let first, cache =
-        Llama.block cfg b cache index (Nx.slice [ A; R (0, seq - 1) ] x)
+        Llama.block cfg b cache
+          (lanes ~context:seq (Array.make batch (seq - 1)))
+          (Nx.slice [ A; R (0, seq - 1) ] x)
       in
       let last, _ =
         Llama.block cfg b cache
-          (Kaun.Cache_index.advance index)
+          (lanes ~context:seq
+             ~from:(Array.make batch (seq - 1))
+             (Array.make batch 1))
           (Nx.slice [ A; R (seq - 1, seq) ] x)
       in
       equal reference_value
@@ -827,16 +842,19 @@ let test_adapted_grad () =
    logits and the caches it leaves. *)
 let decode cfg p =
   let context = 6 in
-  let step (caches, index, outs) ids =
+  let step (caches, from, outs) ids =
+    let n = Nx.dim 1 ids in
+    let lens = if n = 1 then [| 1; 1 |] else [| 4; 2 |] in
+    let index = lanes ~context ~from lens in
     let h, caches = Llama.cached cfg p caches index ids in
     let out = (value_of (Llama.logits cfg p h), snd (state_of (h, caches))) in
-    (caches, Kaun.Cache_index.advance index, out :: outs)
+    (caches, Array.map2 ( + ) from lens, out :: outs)
   in
   let ids shape xs = Nx.create Nx.int64 shape xs in
   let empty = Llama.state cfg f64 (room (2 * context)) in
   let _, _, outs =
     List.fold_left step
-      (empty, Kaun.Cache_index.rows ~context [| 4; 2 |], [])
+      (empty, [| 0; 0 |], [])
       [
         ids [| 2; 4 |] [| 3L; 1L; 4L; 1L; 0L; 0L; 5L; 9L |];
         ids [| 2; 1 |] [| 2L; 6L |];

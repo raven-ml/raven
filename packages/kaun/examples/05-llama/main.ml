@@ -53,10 +53,12 @@ let bucket n =
 (* One step function serves the whole generation: it reads the tokens its index
    places, the key and the sampling parameters, is given the caches, donated,
    fills them, and returns the next token, the next key and the written caches.
-   The host makes the index of each call and places it. Positions and slots
-   enter as tensors, so a program [Rune.jit] compiles serves every position of
-   one shape. The caches, the key and the sampling parameters are made where
-   the parameters are, [placement] placing each as [Llama.of_hf] did.
+   The host makes the positions and the table of each call and places them, for
+   brevity, where a runner keeps its table on the device; the step makes the
+   index. Positions and the table enter as tensors, so a program [Rune.jit]
+   compiles serves every position of one shape. The caches, the key and the
+   sampling parameters are made where the parameters are, [placement] placing
+   each as [Llama.of_hf] did.
 
    The shapes are bucketed, since [Rune.jit] compiles one program per shape: the
    prefill pads the prompt on the left to a power of two, and a call reads the
@@ -71,8 +73,11 @@ let generate (type b d) ~jit
     ~temperature ~top_k ~top_p ~seed ~max_tokens prompt =
   let whole = placement Whole ~axis:0 in
   let greedy = temperature <= 0.0 in
-  let step token index key sampling caches =
+  (* Each token writes the slot of its position, [-1] for padding. *)
+  let step token pos table key sampling caches =
     let seq = Nx.dim 1 token in
+    let store = Cache_index.Any (List.hd caches).Attention.Cache.store in
+    let index, _ = Cache_index.make ~pos [ (store, table, pos) ] in
     let h, caches = Llama.cached cfg params caches index token in
     (* The last position's logits, at float32 for the masks and the draw. *)
     let logits =
@@ -91,8 +96,8 @@ let generate (type b d) ~jit
     ((Nx.reshape [| 1; 1 |] next, keys.(0)), caches)
   in
   let step =
-    if not jit then fun token index key sampling caches ->
-      step token (Cache_index.place whole index) key sampling caches
+    if not jit then fun token (pos, table) key sampling caches ->
+      step token (Nx.place whole pos) (Nx.place whole table) key sampling caches
     else
       let sampling = Nx.Ptree.v walk_sampling
       and caches = Nx.Ptree.instantiate (module Llama.State)
@@ -100,14 +105,12 @@ let generate (type b d) ~jit
       let compiled =
         Rune.jit
           Nx.Ptree.(
-            tensor @-> v Cache_index.walk @-> key @-> sampling @-> caches
+            tensor @-> tensor @-> tensor @-> key @-> sampling @-> caches
             @-> returns (pair (pair tensor key) caches))
           step
       in
-      fun token index key s cs ->
-        compiled token
-          (Cache_index.place whole index)
-          key s
+      fun token (pos, table) key s cs ->
+        compiled token (Nx.place whole pos) (Nx.place whole table) key s
           (Nx.Ptree.donate caches cs)
   in
   let n0 = Array.length prompt in
@@ -132,10 +135,8 @@ let generate (type b d) ~jit
   let index pos =
     let seq = Array.length pos in
     let w = bucket (pos.(seq - 1) + 1) in
-    Cache_index.make
-      ~pos:(Nx.create Nx.int64 [| 1; seq |] (Array.map Int64.of_int pos))
-      ~table:(Nx.slice [ A; R (0, w) ] table)
-      ()
+    ( Nx.create Nx.int64 [| 1; seq |] (Array.map Int64.of_int pos),
+      Nx.slice [ A; R (0, w) ] table )
   in
   let sampling =
     {

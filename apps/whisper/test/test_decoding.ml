@@ -725,15 +725,14 @@ let sample_law =
       let out = D.decode model gpt2 o search (D.starts [| s |]) f in
       let p =
         let k = Array.length s.tokens in
-        let index = Kaun.Cache_index.whole ~batch:1 ~seq:k () in
         let ids =
           Nx.create Nx.int64 [| 1; k |] (Array.map Int64.of_int s.tokens)
         in
+        let index, room = Kaun.Cache_index.whole ids in
         let h, _ =
           Whisper.Model.decode model
             (Whisper.Model.audio model f)
-            (Whisper.Model.state model
-               (Kaun.Cache_index.room Nx.Host.on (Counts (fun _ -> 0))))
+            (Whisper.Model.state model room)
             index ids
         in
         let logits = Whisper.Model.logits model (Nx.slice [ A; I (k - 1) ] h) in

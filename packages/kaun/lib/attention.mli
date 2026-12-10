@@ -141,9 +141,9 @@ val apply :
     + {b Chunking is invariant.} A prompt fed whole, in chunks, token by token,
       or as one-token lanes of one sequence gives the same outputs and the same
       written slots, up to floating-point reassociation.
-    + {b A draft is its paths.} Over a {!Cache_index.draft} whose [sees] names
-      each token's ancestors, a token's output is the one it has when its path
-      from the cache is fed alone, token by token, up to floating-point
+    + {b A tree is its paths.} Over a tree ({!Cache_index.make}'s [sees]) that
+      names each token's ancestors, a token's output is the one it has when its
+      path from the cache is fed alone, token by token, up to floating-point
       reassociation; a path kept by naming its slots in the table continues as
       if it had been fed so.
     + {b Packing is invariant.} Over {!Cache_index.packed}, each sequence of a
@@ -151,7 +151,7 @@ val apply :
       floating-point reassociation.
     + {b The whole-sequence pass is the cached pass.} Over {!Cache_index.whole},
       {!cached} is causal attention of the tokens over themselves and returns
-      its cache as given, at the cost of {!apply}; over {!Cache_index.rows} and
+      its cache as given, at the cost of {!apply}; over {!Cache_index.lanes} and
       a fresh cache it gives the same outputs. Kaun owes that agreement for this
       layer. A model defines its training forward pass as {!cached} over
       {!Cache_index.whole}, so it has one implementation and none to keep equal.
@@ -208,17 +208,16 @@ module Cache : sig
       [[| batch; kv_heads; seq; head_dim |]], written, then the attention of
       [q], [[| batch; heads; seq; head_dim |]], over the keys each token sees:
       its sequence's, at or before its position, within the store's reach, and
-      under a {!Cache_index.draft} those [sees] names. [y] has [q]'s shape; a
-      token that sees no key gives zeros. [scale] and [sinks] are
-      {!val-attend}'s. Each lane's read ends at its length. With [only],
-      [[| batch; seq; n |]], token [i] of lane [b] reads only the positions
-      [only.(b).(i)] it sees, [-1] for none, a position named twice read twice.
-      Differentiable through Rune.
+      in a tree those [sees] names. [y] has [q]'s shape; a token that sees no
+      key gives zeros. [scale] and [sinks] are {!val-attend}'s. Each lane's read
+      ends at its length. With [only], [[| batch; seq; n |]], token [i] of lane
+      [b] reads only the positions [only.(b).(i)] it sees, [-1] for none, a
+      position named twice read twice. Differentiable through Rune.
 
       Raises [Invalid_argument] if a shape differs, [kv_heads] does not divide
       [heads], the store's fields are not positive, the lane's width passes the
-      store's context, the index lacks the store or has a {!Cache_index.window},
-      or [only] is given in a tree or on a packed index. *)
+      store's context, the index lacks the store, or [only] is given in a tree
+      or on a packed index. *)
 end
 
 val cached :
@@ -235,36 +234,35 @@ val cached :
     [cache] with their keys and values written. The result has [x]'s shape.
 
     A token sees the positions of its sequence at or before its own, those of
-    this call included, within the reach of the cache's store; under a
-    {!Cache_index.draft}, the sequence before the call and the draft tokens it
-    sees: a prompt fed whole, in chunks, or token by token gives the same
-    outputs up to floating-point reassociation. A hole
-    ({!Cache_index.section-laws}) takes no weight, and neither does a draft
-    token that stores nothing. With [rope], queries and keys are rotated at the
+    this call included, within the reach of the cache's store; in a tree, the
+    sequence before the call and the tokens it sees: a prompt fed whole, in
+    chunks, or token by token gives the same outputs up to floating-point
+    reassociation. A column whose cell is [-1] or a slot past the pool
+    ({!Cache_index.section-laws}) takes no weight, and neither does a tree's
+    token that writes nothing. With [rope], queries and keys are rotated at the
     index's positions before the keys are stored. A padded token's output is the
     output projection of zero. [sum] is as {!apply} takes it.
 
     The layer writes and attends through {!Cache.attend}. On a whole index the
     tokens attend over themselves and [cache] is returned as it is, at the cost
     of {!apply}: a model's whole-sequence forward pass is this function over
-    {!Cache_index.whole}. Over a table without a selection each leaf costs one
-    scatter of the call's tokens, and the attention reads the pools through a
-    table of [context] slots per lane ({!Cache_index.pages}), in place unless
-    the pools are cut along their slots, and outside a draft reads no key past
-    each lane's {!Cache_index.lengths}; under a selection, one gather of each
-    token's chosen columns, and each token attends over its own. Both trace once
-    under [Rune.jit] per store whatever the index holds. Consumed by a compiled
-    step that lends it the pools' memory, the step's cost does not depend on the
-    size of the cache. Steps of their own tokens, caches and indices, stacked
-    along a new axis 0, map under [Rune.vmap]. Differentiable through Rune.
+    {!Cache_index.whole}. Over {!Cache_index.lanes} or {!Cache_index.make} each
+    leaf costs one scatter of the call's tokens, and the attention reads the
+    pools through a table of the index's width per lane, in place unless the
+    pools are cut along their slots, and outside a tree reads no key past each
+    lane's length. It traces once under [Rune.jit] per store whatever the index
+    holds. Consumed by a compiled step that lends it the pools' memory, the
+    step's cost does not depend on the size of the cache. Steps of their own
+    tokens, caches and indices, stacked along a new axis 0, map under
+    [Rune.vmap]. Differentiable through Rune.
 
     Raises [Invalid_argument] if [x]'s dtype is a float8 or float4 format, [x]
     does not have shape [[| batch; seq; embed_dim |]] with the index's batch and
     seq, [head_dim] is not positive or does not divide the projection widths,
     the key and value projections differ in width, [kv_heads] does not divide
     [heads], the cache does not have shape [[| _; kv_heads; head_dim |]], or as
-    {!Cache.attend} does: so if the index lacks the cache's store or has a
-    {!Cache_index.window}, or a lane's width passes the store's context. *)
+    {!Cache.attend} does: so if the index lacks the cache's store, or a lane's
+    width passes the store's context. *)
 
 (** {1:pieces The pieces of a layer}
 
@@ -331,7 +329,7 @@ val attend :
       of them, and neither [mask], [lengths], [bias] nor a positive [dropout]
       may be given.
     - [batch * n]: row [b * n + i] serves query [i] of lane [b] alone, as a
-      token that reads its own columns ({!Cache_index.select}). Each query's
+      token that reads its own columns ({!Cache.attend}'s [only]). Each query's
       result is the one it has as a lane of one query over its row, with
       [mask], [bias], [dropout] and [lengths] read at its own pairs and
       lane. [mask] is applied once, before the attention, to arrays of the
@@ -345,14 +343,13 @@ val attend :
     With:
 
     - [mask], the mask of {!Nx.val-attention} over [[| batch; heads; n; m |]],
-      such as {!Nx.causal} or {!Cache_index.visible}. A boolean array [b] of
-      shape [[| n; m |]] is [fun _ -> b]; one of [[| batch; n; m |]], such
-      as {!Cache_index.mask}, takes a heads axis,
-      [fun _ -> Nx.reshape [| batch; 1; n; m |] b], since a mask's arrays
-      align on the right.
-    - [lengths], of shape [[| batch |]]: each lane's number of keys, as
-      {!apply} takes it. A query sees no key at or past its lane's length,
-      and no value there is read.
+      such as {!Nx.causal}. A boolean array [b] of shape [[| n; m |]] is
+      [fun _ -> b]; one of [[| batch; n; m |]], such as {!Cache_index.extend}'s
+      [sees], takes a heads axis, [fun _ -> Nx.reshape [| batch; 1; n; m |] b],
+      since a mask's arrays align on the right.
+    - [lengths], of shape [[| batch |]]: each lane's number of keys, as {!apply}
+      takes it. A query sees no key at or past its lane's length, and no value
+      there is read.
     - [scale], as for {!scaled_dot_product_attention}.
     - [bias], added to the scaled scores in the accumulator, whatever its
       dtype, broadcast to the weights' shape [[| batch; heads; n; m |]], such
