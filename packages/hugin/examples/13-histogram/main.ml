@@ -1,5 +1,5 @@
 (* Histograms: the weights of a layer at initialisation and after training, one
-   histogram per row over shared bins, drawn as rects from their edges. *)
+   histogram per row over shared bins, drawn as cells given by their edges. *)
 
 open Hugin
 
@@ -14,7 +14,8 @@ let weights n =
 
 let () =
   let h = Stats.histogram ~bins:40 (weights 2_500) in
-  rect ~x:(num ~title:"weight" h.x) ~x2:(num h.x2)
+  rect
+    ~x:(edges (num ~title:"weight" h.edges))
     ~y:(num ~title:"density" h.density)
     ~fill:(dim ~labels:[| "initialisation"; "trained" |] 0)
     ~opacity:(const 0.6) ()

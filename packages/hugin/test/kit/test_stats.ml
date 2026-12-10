@@ -9,6 +9,14 @@ open Hugin_kit
 let floats = array float_exact
 let ints = array int
 let host t = Nx.to_array t
+
+(* [bounds h] is the left and the right edge of each bin of [h]. *)
+let bounds (h : _ Stats.bins) =
+  let e = host h.edges in
+  let n = Array.length e - 1 in
+  (Array.sub e 0 n, Array.sub e 1 n)
+
+let bin_count (h : _ Stats.bins) = Nx.numel h.edges - 1
 let f64 shape a = Nx.create Nx.float64 shape a
 let placement () = Testable.make ~pp:Nx.Placement.pp ~equal:Nx.Placement.equal
 
@@ -200,8 +208,7 @@ let count_ref x x2 values =
 
 let fields (h : _ Stats.bins) (m : _ Stats.bins) =
   [
-    ("x", host h.x, host m.x);
-    ("x2", host h.x2, host m.x2);
+    ("edges", host h.edges, host m.edges);
     ("count", host h.count, host m.count);
     ("density", host h.density, host m.density);
   ]
@@ -213,8 +220,7 @@ let on_set c =
   List.iter
     (fun (msg, p) -> equal (placement ()) ~msg M.on p)
     [
-      ("x", Nx.placement m.x);
-      ("x2", Nx.placement m.x2);
+      ("edges", Nx.placement m.edges);
       ("count", Nx.placement m.count);
       ("density", Nx.placement m.density);
     ];
@@ -228,8 +234,7 @@ let on_two () =
   let (module M : Nx.Devices) = two () in
   let v = f64 [| 2; 5 |] [| 3.; -1.; 0.5; nan; 2.; 7.; 7.; 1.; -4.; 0. |] in
   let m = Stats.histogram ~bins:3 (Nx.place (M.split ~axis:0) v) in
-  equal (placement ()) ~msg:"x" M.on (Nx.placement m.x);
-  equal (placement ()) ~msg:"x2" M.on (Nx.placement m.x2);
+  equal (placement ()) ~msg:"edges" M.on (Nx.placement m.edges);
   List.iter
     (fun (msg, a, b) -> equal floats ~msg a b)
     (fields (Stats.histogram ~bins:3 v) m)
@@ -248,28 +253,32 @@ let results =
 let edge_shapes c =
   let h, _ = histogram c in
   let n = Option.value c.bins ~default:(sturges c.len) in
-  equal ints ~msg:"x" [| n |] (Nx.shape h.x);
-  equal ints ~msg:"x2" [| n |] (Nx.shape h.x2)
+  equal ints [| n + 1 |] (Nx.shape h.edges)
 
-let x2_follows c =
+let edges_increase c =
   let h, _ = histogram c in
-  let x = host h.x and x2 = host h.x2 in
-  let n = Array.length x in
-  equal floats (Array.sub x 1 (n - 1)) (Array.sub x2 0 (n - 1))
+  let e = host h.edges in
+  for j = 0 to Array.length e - 2 do
+    greater float_exact
+      ~msg:(Printf.sprintf "edge %d" (j + 1))
+      ~than:e.(j)
+      e.(j + 1)
+  done
 
 let value_shapes c =
   let h, _ = histogram c in
   cover "no group" (Array.mem 0 c.lead);
   cover "two axes before the last" (Array.length c.lead = 2);
-  let shape = Array.append c.lead [| Nx.numel h.x |] in
+  let shape = Array.append c.lead [| bin_count h |] in
   equal ints ~msg:"count" shape (Nx.shape h.count);
   equal ints ~msg:"density" shape (Nx.shape h.density)
 
 let bins =
   group "bins"
     [
-      prop ~count:law_cases "x and x2 have the shape [|n|]" gen_case edge_shapes;
-      prop ~count:law_cases "x2.{j} is x.{j+1}" gen_case x2_follows;
+      prop ~count:law_cases "edges have the shape [|n + 1|]" gen_case
+        edge_shapes;
+      prop ~count:law_cases "edges increase" gen_case edges_increase;
       prop ~count:law_cases
         "count and density have the data's shape, its last axis the bins"
         gen_case value_shapes;
@@ -279,7 +288,7 @@ let bins =
 
 let spans_finite c =
   let h, values = histogram c in
-  let x = host h.x and x2 = host h.x2 in
+  let x, x2 = bounds h in
   let n = Array.length x in
   let lo, hi = ends values in
   let kept = hi -. lo >= least_width n (lo, hi) in
@@ -309,14 +318,15 @@ let four_bins =
 
 let spans_four (_, values, span) =
   let h = Stats.histogram ~bins:4 (f64 [| Array.length values |] values) in
-  equal (pair float_exact float_exact) span ((host h.x).(0), (host h.x2).(3))
+  let x, x2 = bounds h in
+  equal (pair float_exact float_exact) span (x.(0), x2.(3))
 
 (* The code makes three rounded operations ([w - (hi - lo)], [lo - d], [hi + d])
    and the law one ([last - first]), each on values below [2 max (m, 1)], so
    each errs by at most [max (m, 1) epsilon]. *)
 let widens c =
   let h, values = histogram c in
-  let x = host h.x and x2 = host h.x2 in
+  let x, x2 = bounds h in
   let n = Array.length x in
   let lo, hi = ends values in
   let w = least_width n (lo, hi) in
@@ -344,7 +354,7 @@ let widens c =
    [min_float]. *)
 let equal_widths c =
   let h, _ = histogram c in
-  let x = host h.x and x2 = host h.x2 in
+  let x, x2 = bounds h in
   let n = Float.of_int (Array.length x) in
   let first = x.(0) and last = x2.(Array.length x - 1) in
   let width = (last /. n) -. (first /. n) in
@@ -377,7 +387,7 @@ let finite_densities density =
 
 let positive c =
   let h, values = histogram c in
-  let x = host h.x and x2 = host h.x2 in
+  let x, x2 = bounds h in
   positive_widths x x2;
   let density = groups c.lead (Array.length x) (host h.density) in
   Array.iteri
@@ -408,12 +418,13 @@ let few_spacings =
 
 let few_spacings_hold (_, histogram) =
   let (h : _ Stats.bins) = histogram () in
-  positive_widths (host h.x) (host h.x2);
+  let x, x2 = bounds h in
+  positive_widths x x2;
   finite_densities (host h.density)
 
 let counts c =
   let h, values = histogram c in
-  let x = host h.x and x2 = host h.x2 in
+  let x, x2 = bounds h in
   let n = Array.length x in
   List.iter (fun d -> cover (name d) (name c.dtype = name d)) dtypes;
   cover "an empty group" (c.len = 0 && not (Array.mem 0 c.lead));
@@ -460,7 +471,7 @@ let quotient =
 
 let density_is c =
   let h, values = histogram c in
-  let x = host h.x and x2 = host h.x2 in
+  let x, x2 = bounds h in
   let n = Array.length x in
   let count = groups c.lead n (host h.count)
   and density = groups c.lead n (host h.density) in
@@ -484,7 +495,7 @@ let density_is c =
    [epsilon]. So the sum is within [4 n epsilon] of one. *)
 let sum_to_one c =
   let h, values = histogram c in
-  let x = host h.x and x2 = host h.x2 in
+  let x, x2 = bounds h in
   let n = Array.length x in
   let widths = Array.init n (fun j -> x2.(j) -. x.(j)) in
   let wide = Array.exists (fun w -> w = infinity) widths in
@@ -506,7 +517,7 @@ let sum_to_one c =
 
 let no_finite_nan c =
   let h, values = histogram c in
-  let n = Nx.numel h.x in
+  let n = bin_count h in
   let density = groups c.lead n (host h.density) in
   Array.iteri
     (fun g group ->
@@ -569,7 +580,7 @@ let histograms =
         sturges_rows
         (fun (len, n) ->
           let h = Stats.histogram (Nx.zeros Nx.float64 [| 2; len |]) in
-          equal int n (Nx.numel h.x));
+          equal int n (bin_count h));
       cases "raises if bins < 1" ~id:string_of_int [ 0; -1; min_int ]
         (fun bins ->
           raises_match Exn.invalid_arg (fun () ->

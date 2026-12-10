@@ -8,8 +8,7 @@ let strf = Printf.sprintf
 (* Histograms *)
 
 type 'd bins = {
-  x : 'd Nx.float64_t;
-  x2 : 'd Nx.float64_t;
+  edges : 'd Nx.float64_t;
   count : 'd Nx.float64_t;
   density : 'd Nx.float64_t;
 }
@@ -82,13 +81,12 @@ let histogram (type a b d) ?bins (v : (a, b, d) Nx.t) =
   if n < 1 then invalid_arg (strf "Stats.histogram: %d bins" n);
   let v = Nx.cast Nx.float64 v in
   let e = edges n (span n v) in
-  let x = Nx.slice [ Nx.R (0, n) ] e and x2 = Nx.slice [ Nx.R (1, n + 1) ] e in
   let groups = Array.fold_left ( * ) 1 (Array.sub shape 0 (rank - 1)) in
   let out = Array.copy shape in
   out.(rank - 1) <- n;
   if groups = 0 then
     let zeros = Nx.broadcast_to out (Nx.scalar_like v 0.) in
-    { x; x2; count = zeros; density = zeros }
+    { edges = e; count = zeros; density = zeros }
   else
     (* One histogram in two dimensions: the group of a value, as a float
        coordinate binned by the edges 0, 1, ..., groups, and the value. *)
@@ -102,5 +100,12 @@ let histogram (type a b d) ?bins (v : (a, b, d) Nx.t) =
         (Nx.histogram [ (range v (groups + 1), group); (e, v) ])
     in
     let total = Nx.sum ~axes:[ 1 ] ~keepdims:true count in
-    let density = Nx.div (Nx.div count total) (Nx.sub x2 x) in
-    { x; x2; count = Nx.reshape out count; density = Nx.reshape out density }
+    let widths =
+      Nx.sub (Nx.slice [ Nx.R (1, n + 1) ] e) (Nx.slice [ Nx.R (0, n) ] e)
+    in
+    let density = Nx.div (Nx.div count total) widths in
+    {
+      edges = e;
+      count = Nx.reshape out count;
+      density = Nx.reshape out density;
+    }

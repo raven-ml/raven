@@ -194,21 +194,22 @@ val heatmap : Hugin.t =
 
 ![Figure of rect marks](02-marks.figures/43fa9dd9fa9c81cf04d65c4c5d95f9b2.svg)
 
-With `~x2`, a row spans from `x` to `x2`. `Stats.histogram` counts values
-into bins and gives each bin's edges, so a histogram is a `rect` from edge to
-edge:
+`Stats.histogram` counts values into bins and gives their `n + 1` edges.
+`edges` reads them as the bounds of `n` cells along the mark's last axis, so a
+histogram is a `rect` of cells, which it paints with no line between
+neighbours:
 
 ```ocaml {.run}
 let histogram_figure =
   let h = Stats.histogram ~bins:30 (Nx.Rng.normal ~key:(key 4) Nx.float64 [| 2_000 |]) in
-  rect ~x:(num h.x) ~x2:(num h.x2) ~y:(num ~title:"count" h.count) ()
+  rect ~x:(edges (num h.edges)) ~y:(num ~title:"count" h.count) ()
 ```
 
 ```output
 val histogram_figure : Hugin.t =
 ```
 
-![Figure of rect marks](02-marks.figures/9ce84b1301b464c831ae3d878ee40bcb.svg)
+![Figure of rect marks](02-marks.figures/72a76bc00f6b9c5a87bbe5856b2d3e96.svg)
 
 With `~stack`, the lengths that share an x are laid end to end in the order
 of their rows, positive ones up from zero and negative ones down, so a matrix
@@ -231,8 +232,8 @@ val stacked : Hugin.t =
 
 ![Figure of rect marks](02-marks.figures/24b0f22a2d446b9a0dc5500b513f46ec.svg)
 
-A rect without a y channel spans the whole height of its panel, which
-shades a range of x:
+With `~x2`, a row spans from `x` to `x2`. A rect without a y channel spans
+the whole height of its panel, which shades a range of x:
 
 ```ocaml {.run}
 let span_figure =
@@ -394,4 +395,4 @@ val contour_figure : Hugin.t =
 
 ![Figure of contour marks](02-marks.figures/b1559d2c6355dd71ee0125fc39a00b47.svg)
 
-<!-- quill 26213a2276a7d221d06f6ad1332950cc -->
+<!-- quill d628d1344a5318cc277325155ac7ace5 -->

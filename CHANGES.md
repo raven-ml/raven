@@ -576,7 +576,8 @@ New:
 
 - `edges` gives a position by the `n + 1` edges of `n` cells, and `rect`
   paints such cells of one alpha with no line of the paper between
-  neighbours.
+  neighbours. A histogram is `rect ~x:(edges (num h.edges)) ~y:(num h.count)
+  ()`, and `Stats.bins` is `{ edges; count; density }`.
 - `legend'` titles a legend with a rich text, as `axis'` and `title'` do.
 - `text ~angle` turns each text with its offset about its point, and
   `text ~halign ~valign` place it by the point of the text they name. `~dx`
