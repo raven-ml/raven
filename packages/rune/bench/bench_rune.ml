@@ -2544,6 +2544,41 @@ let rms_norm_call =
         fun () -> ignore (synced (f x scale)));
   }
 
+(* A row's reductions and what reads them, over [rows] rows of [n] normal
+   float32 values, the norms with a scale of [n]: each compiles to one kernel
+   that computes a row's reductions where it reads the row, on one thread for a
+   row of 8 and else a workgroup's. *)
+type row_program = Rms | Layer | Softmax
+
+let row_call program rows n =
+  {
+    at =
+      (fun at ->
+        let draw i s = Nx.place at (Nx.Rng.normal ~key:(Nx.Rng.key i) f32 s) in
+        let x = draw 91 [| rows; n |] and scale = draw 92 [| n |] in
+        let scaled f =
+          let f = Rune.jit Nx.Ptree.(tensor @-> tensor @-> returns tensor) f in
+          fun () -> f x scale
+        in
+        let call =
+          match program with
+          | Rms -> scaled (fun x scale -> Nx.rms_norm ~eps:1e-6 ~scale x)
+          | Layer ->
+              scaled (fun x scale ->
+                  let m = Nx.mean ~axes:[ 1 ] ~keepdims:true x in
+                  let v = Nx.var ~axes:[ 1 ] ~keepdims:true x in
+                  Nx.mul (Nx.div (Nx.sub x m) (Nx.sqrt (Nx.add_s v 1e-5))) scale)
+          | Softmax ->
+              let f =
+                Rune.jit
+                  Nx.Ptree.(tensor @-> returns tensor)
+                  (Nx.softmax ~axes:[ 1 ])
+              in
+              fun () -> f x
+        in
+        fun () -> ignore (synced (call ())));
+  }
+
 (* A prefill's keys: [rows] rows of 512 bfloat16 set into a donated pool of
    twice as many, each call taking the last one's result. *)
 let set_rows_at rows =
@@ -3452,6 +3487,17 @@ let gpu_rows g =
       on_gpu g "logsumexp-float32-4096x2880" (logsumexp_at [| 4096; 2880 |]);
       (* gpt-oss-20b's RMS norm at a prefill of 512 tokens. *)
       on_gpu g "rms-norm-bfloat16-512x2880" rms_norm_call;
+      (* Rows reduced in the kernel that reads them: a decode step's norm and
+         a prefill's, a softmax of a few logits and of many short rows, a
+         layer norm of gpt-oss's width, whose 2880 take 192 threads of one
+         lane, and 2048 rows of 2048, where a workgroup a row loses to the
+         kernels it replaces by about 5%. *)
+      on_gpu g "jit-rms-norm-1x2048" (row_call Rms 1 2048);
+      on_gpu g "jit-rms-norm-512x2048" (row_call Rms 512 2048);
+      on_gpu g "jit-rms-norm-2048x2048" (row_call Rms 2048 2048);
+      on_gpu g "jit-softmax-1x8" (row_call Softmax 1 8);
+      on_gpu g "jit-softmax-4096x128" (row_call Softmax 4096 128);
+      on_gpu g "jit-layer-norm-4x2880" (row_call Layer 4 2880);
       (* Attention's scores of 8 heads of 64 at 2048 positions in float32,
          [h i d, h j d -> h i j]: its kernel keeps the heads apart from the
          queries, along which the keys repeat. *)

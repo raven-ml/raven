@@ -6,11 +6,12 @@
 # ocaml: 5.5.2 · 64-bit · release
 # pending: wall_time of decode/512, prefill/512 and their -q8_0 rows, recorded on a busy machine, to record on a quiet one
 # forced: blessed decode/512 decode-q8_0/512 under load 1.0 on 2 cores
+# forced: blessed decode/512 under load 1.1 on 2 cores
 
 decode-q8_0/512	alloc_words	exact	83465
-decode-q8_0/512	wall_time	batch=1	n=20	5.923e-03	5.905e-03 5.910e-03 5.914e-03 5.915e-03 5.920e-03 5.920e-03 5.920e-03 5.921e-03 5.921e-03 5.922e-03 5.923e-03 5.924e-03 5.924e-03 5.924e-03 5.924e-03 5.927e-03 5.931e-03 5.933e-03 5.933e-03 6.150e-03
+decode-q8_0/512	wall_time	batch=1	n=20	5.713e-03	5.696e-03 5.697e-03 5.703e-03 5.704e-03 5.708e-03 5.712e-03 5.712e-03 5.713e-03 5.713e-03 5.713e-03 5.713e-03 5.714e-03 5.715e-03 5.717e-03 5.718e-03 5.719e-03 5.719e-03 5.721e-03 5.722e-03 6.005e-03
 decode/512	alloc_words	exact	81161
-decode/512	wall_time	batch=1	n=20	7.971e-03	7.959e-03 7.960e-03 7.961e-03 7.961e-03 7.962e-03 7.964e-03 7.965e-03 7.969e-03 7.969e-03 7.971e-03 7.972e-03 7.972e-03 7.973e-03 7.973e-03 7.973e-03 7.974e-03 7.974e-03 7.977e-03 7.980e-03 8.165e-03
+decode/512	wall_time	batch=1	n=20	7.754e-03	7.750e-03 7.751e-03 7.751e-03 7.751e-03 7.751e-03 7.752e-03 7.753e-03 7.753e-03 7.753e-03 7.754e-03 7.754e-03 7.755e-03 7.755e-03 7.755e-03 7.755e-03 7.755e-03 7.756e-03 7.758e-03 7.758e-03 8.019e-03
 prefill-q8_0/512	alloc_words	exact	83377
 prefill-q8_0/512	wall_time	batch=1	n=20	4.349e-02	4.313e-02 4.323e-02 4.326e-02 4.327e-02 4.329e-02 4.343e-02 4.345e-02 4.347e-02 4.348e-02 4.349e-02 4.349e-02 4.349e-02 4.349e-02 4.349e-02 4.350e-02 4.350e-02 4.350e-02 4.350e-02 4.351e-02 4.353e-02
 prefill/512	alloc_words	exact	81073

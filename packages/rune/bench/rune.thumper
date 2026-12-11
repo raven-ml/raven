@@ -89,6 +89,7 @@
 # pending: wall_time of Cuda/products-of-one-vector and Cuda/products-of-one-input-512, to record on a quiet machine
 # forced: blessed Cuda/packed-projection-two-maps under load 2.1 on 2 cores
 # pending: wall_time of Cuda/packed-projection-two-maps, to record on a quiet machine
+# pending: wall_time of Cuda/jit-rms-norm-1x2048, Cuda/jit-rms-norm-512x2048, Cuda/jit-rms-norm-2048x2048, Cuda/jit-softmax-1x8, Cuda/jit-softmax-4096x128 and Cuda/jit-layer-norm-4x2880, to record on a quiet machine
 
 Attention/jit-f32-8x512x64-causal	alloc_words	exact	869
 Attention/jit-f32-decode-8x4096x64	alloc_words	exact	869
@@ -119,6 +120,12 @@ Cuda/bfloat16-decode-1x512-to-260	wall_time	batch=1024	n=20	7.580e-06	7.479e-06 
 Cuda/binomial-float32-64K	wall_time	batch=8	n=20	7.141e-04	6.984e-04 6.991e-04 6.995e-04 7.000e-04 7.012e-04 7.017e-04 7.023e-04 7.083e-04 7.094e-04 7.140e-04 7.142e-04 7.149e-04 7.150e-04 7.159e-04 7.164e-04 7.165e-04 7.170e-04 7.172e-04 7.315e-04 7.453e-04
 Cuda/cat-16-columns-of-exp-64x64	wall_time	batch=1024	n=20	7.171e-06	7.095e-06 7.097e-06 7.135e-06 7.153e-06 7.155e-06 7.158e-06 7.159e-06 7.162e-06 7.164e-06 7.167e-06 7.174e-06 7.176e-06 7.178e-06 7.181e-06 7.181e-06 7.186e-06 7.187e-06 7.211e-06 7.231e-06 7.313e-06
 Cuda/cat-unequal-64-sines	wall_time	batch=256	n=20	2.786e-05	2.776e-05 2.778e-05 2.780e-05 2.781e-05 2.782e-05 2.783e-05 2.783e-05 2.784e-05 2.785e-05 2.786e-05 2.787e-05 2.787e-05 2.788e-05 2.788e-05 2.788e-05 2.789e-05 2.792e-05 2.793e-05 2.793e-05 2.822e-05
+Cuda/jit-layer-norm-4x2880	wall_time	batch=512	n=20	1.068e-05	1.060e-05 1.061e-05 1.062e-05 1.062e-05 1.063e-05 1.064e-05 1.065e-05 1.066e-05 1.067e-05 1.067e-05 1.069e-05 1.082e-05 1.082e-05 1.082e-05 1.083e-05 1.083e-05 1.083e-05 1.083e-05 1.085e-05 1.086e-05
+Cuda/jit-rms-norm-1x2048	wall_time	batch=1024	n=20	8.779e-06	8.667e-06 8.728e-06 8.730e-06 8.736e-06 8.754e-06 8.758e-06 8.759e-06 8.767e-06 8.769e-06 8.775e-06 8.782e-06 8.784e-06 8.789e-06 8.791e-06 8.800e-06 8.800e-06 8.843e-06 8.845e-06 8.874e-06 8.915e-06
+Cuda/jit-rms-norm-2048x2048	wall_time	batch=128	n=20	4.356e-05	4.319e-05 4.326e-05 4.329e-05 4.331e-05 4.333e-05 4.335e-05 4.340e-05 4.342e-05 4.349e-05 4.353e-05 4.359e-05 4.365e-05 4.396e-05 4.398e-05 4.403e-05 4.406e-05 4.407e-05 4.414e-05 4.420e-05 4.501e-05
+Cuda/jit-rms-norm-512x2048	wall_time	batch=128	n=20	1.186e-05	1.179e-05 1.182e-05 1.182e-05 1.182e-05 1.183e-05 1.184e-05 1.184e-05 1.184e-05 1.184e-05 1.185e-05 1.186e-05 1.202e-05 1.235e-05 1.258e-05 1.260e-05 1.260e-05 1.262e-05 1.263e-05 1.272e-05 1.278e-05
+Cuda/jit-softmax-1x8	wall_time	batch=1024	n=20	8.201e-06	8.076e-06 8.099e-06 8.105e-06 8.117e-06 8.121e-06 8.124e-06 8.132e-06 8.168e-06 8.176e-06 8.199e-06 8.202e-06 8.203e-06 8.221e-06 8.223e-06 8.226e-06 8.233e-06 8.233e-06 8.236e-06 8.315e-06 8.391e-06
+Cuda/jit-softmax-4096x128	wall_time	batch=256	n=20	1.093e-05	1.046e-05 1.050e-05 1.050e-05 1.051e-05 1.054e-05 1.054e-05 1.056e-05 1.074e-05 1.089e-05 1.093e-05 1.094e-05 1.094e-05 1.095e-05 1.095e-05 1.097e-05 1.097e-05 1.097e-05 1.099e-05 1.100e-05 1.101e-05
 Cuda/kv-append-4096	wall_time	batch=1024	n=20	8.666e-06	8.444e-06 8.487e-06 8.585e-06 8.592e-06 8.599e-06 8.602e-06 8.629e-06 8.634e-06 8.664e-06 8.665e-06 8.667e-06 8.677e-06 8.680e-06 8.684e-06 8.686e-06 8.705e-06 8.792e-06 8.833e-06 9.134e-06 1.011e-05
 Cuda/kv-append-4096-copied	wall_time	batch=128	n=20	5.583e-05	2.327e-05 2.335e-05 2.342e-05 2.351e-05 2.367e-05 2.475e-05 5.421e-05 5.436e-05 5.463e-05 5.582e-05 5.585e-05 5.588e-05 5.608e-05 5.655e-05 8.092e-05 8.400e-05 1.097e-04 1.849e-04 2.527e-04 3.107e-04
 Cuda/log-softmax-float32-51866	wall_time	batch=256	n=20	2.748e-05	2.605e-05 2.607e-05 2.608e-05 2.620e-05 2.621e-05 2.623e-05 2.624e-05 2.626e-05 2.632e-05 2.716e-05 2.779e-05 3.085e-05 3.145e-05 3.146e-05 3.187e-05 3.189e-05 3.200e-05 3.216e-05 3.256e-05 3.262e-05
@@ -363,6 +370,7 @@ WarmStart/transposed-matmul-64	wall_time	batch=32	n=20	2.586e-04	2.067e-04 2.071
 # machine: baccbeca132e3ae9
 # host: nonnormal · Intel(R) Core(TM) i9-9900K CPU @ 3.60GHz · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
+# pending: wall_time of Amd/jit-rms-norm-1x2048, Amd/jit-rms-norm-512x2048, Amd/jit-rms-norm-2048x2048, Amd/jit-softmax-1x8, Amd/jit-softmax-4096x128 and Amd/jit-layer-norm-4x2880, to record on this machine
 
 Amd/attention/jit-bf16-8x2048x64-causal	wall_time	batch=32	n=20	2.029e-04	1.895e-04 1.901e-04 1.914e-04 1.920e-04 1.953e-04 1.958e-04 1.977e-04 1.983e-04 2.010e-04 2.023e-04 2.034e-04 2.048e-04 2.135e-04 2.892e-04 2.927e-04 2.940e-04 2.961e-04 2.973e-04 3.019e-04 3.024e-04
 Amd/attention/jit-bf16-8x2048x64-full	wall_time	batch=16	n=20	2.746e-04	2.576e-04 2.585e-04 2.610e-04 2.613e-04 2.624e-04 2.646e-04 2.664e-04 2.680e-04 2.704e-04 2.724e-04 2.767e-04 2.794e-04 2.799e-04 2.824e-04 2.856e-04 3.010e-04 4.251e-04 4.291e-04 4.340e-04 4.429e-04

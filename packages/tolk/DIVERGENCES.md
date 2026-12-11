@@ -11130,4 +11130,5 @@ D466.
   (where a decoded expansion meets a row, and a row's sum read across the
   rows); the Postrange case
   `single_kernel_softmax_group` and the Codegen `two_grouped_stores_local`
-  goldens.
+  goldens; rune's bench rows `Cuda/jit-rms-norm-*`, `Cuda/jit-softmax-*`
+  and `Cuda/jit-layer-norm-4x2880` time it.
