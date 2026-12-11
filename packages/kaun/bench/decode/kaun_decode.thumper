@@ -24,6 +24,7 @@
 # pending: wall_time of Quant/host/q4_k-product-of-4096-64-float32-tokens, to record on a quiet machine
 # pending: wall_time of Quant/cuda/q4_k-product-of-4096-64-float32-tokens, to record on a quiet machine
 # pending: wall_time of DeltaRule/cuda/one-token-8-layers-of-32-heads-128-in-pools, blessed at load 0.3 on fudge beside other sessions, to record on a quiet machine
+# pending: wall_time of the Quant/cuda/q4_k-routed-product rows, Quant/cuda/q4_k-product-of-4096-48 and -64-float32-tokens, Quant/cuda/routed-product-512-tokens and Quant/host/q4_k-routed-product-512-float32-tokens-8-of-256-gate-and-up, blessed at load 3-5 on fudge beside other sessions, to record on a quiet machine
 
 Attention/cuda/prefill-attention-64/8-heads-512-tokens	wall_time	batch=128	n=20	5.007e-05	4.952e-05 4.968e-05 4.977e-05 4.985e-05 4.986e-05 4.986e-05 4.988e-05 4.990e-05 4.998e-05 5.002e-05 5.012e-05 5.020e-05 5.025e-05 5.029e-05 5.033e-05 5.034e-05 5.037e-05 5.038e-05 5.040e-05 5.043e-05
 Attention/cuda/prefill-attention-8/8-heads-2048-tokens	wall_time	batch=64	n=20	9.372e-05	9.302e-05 9.319e-05 9.322e-05 9.329e-05 9.331e-05 9.338e-05 9.349e-05 9.352e-05 9.352e-05 9.353e-05 9.392e-05 9.394e-05 9.396e-05 9.407e-05 9.412e-05 9.431e-05 9.462e-05 9.480e-05 9.481e-05 9.493e-05
@@ -54,6 +55,12 @@ Quant/cuda/mxfp4-product-of-16384-17-bfloat16-tokens	wall_time	batch=16	n=20	3.9
 Quant/cuda/mxfp4-product-of-16384-32-bfloat16-tokens	wall_time	batch=16	n=20	4.168e-04	4.123e-04 4.127e-04 4.135e-04 4.145e-04 4.146e-04 4.154e-04 4.159e-04 4.160e-04 4.165e-04 4.166e-04 4.171e-04 4.173e-04 4.181e-04 4.181e-04 4.183e-04 4.197e-04 4.201e-04 4.323e-04 4.339e-04 4.424e-04
 Quant/cuda/mxfp4-product-of-16384-64-bfloat16-tokens	wall_time	batch=4	n=20	1.505e-03	1.498e-03 1.501e-03 1.501e-03 1.502e-03 1.502e-03 1.502e-03 1.504e-03 1.504e-03 1.504e-03 1.505e-03 1.505e-03 1.506e-03 1.508e-03 1.515e-03 1.521e-03 1.610e-03 1.620e-03 1.653e-03 2.822e-03 2.993e-03
 Quant/cuda/mxfp4-product-of-16384-64-float32-tokens	wall_time	batch=1	n=20	1.252e-02	1.227e-02 1.233e-02 1.236e-02 1.238e-02 1.244e-02 1.244e-02 1.246e-02 1.249e-02 1.250e-02 1.251e-02 1.253e-02 1.255e-02 1.255e-02 1.256e-02 1.259e-02 1.260e-02 1.266e-02 1.275e-02 1.276e-02 1.321e-02
+Quant/cuda/q4_k-product-of-4096-48-float32-tokens	wall_time	batch=32	n=20	2.038e-04	2.004e-04 2.005e-04 2.006e-04 2.016e-04 2.018e-04 2.025e-04 2.026e-04 2.030e-04 2.035e-04 2.038e-04 2.039e-04 2.040e-04 2.041e-04 2.042e-04 2.042e-04 2.042e-04 2.042e-04 2.046e-04 2.050e-04 2.192e-04
+Quant/cuda/q4_k-product-of-4096-64-float32-tokens	wall_time	batch=32	n=20	2.723e-04	2.680e-04 2.685e-04 2.695e-04 2.697e-04 2.705e-04 2.706e-04 2.713e-04 2.721e-04 2.722e-04 2.723e-04 2.723e-04 2.724e-04 2.725e-04 2.725e-04 2.728e-04 2.749e-04 2.855e-04 2.885e-04 2.885e-04 2.886e-04
+Quant/cuda/q4_k-routed-product-512-float32-tokens-8-of-256-down	wall_time	batch=4	n=20	2.268e-03	2.216e-03 2.228e-03 2.230e-03 2.243e-03 2.249e-03 2.257e-03 2.257e-03 2.257e-03 2.264e-03 2.265e-03 2.271e-03 2.271e-03 2.271e-03 2.272e-03 2.287e-03 2.287e-03 2.287e-03 2.290e-03 2.299e-03 2.313e-03
+Quant/cuda/q4_k-routed-product-512-float32-tokens-8-of-256-gate-and-up	wall_time	batch=4	n=20	1.716e-03	1.691e-03 1.701e-03 1.707e-03 1.707e-03 1.710e-03 1.711e-03 1.711e-03 1.711e-03 1.711e-03 1.713e-03 1.719e-03 1.721e-03 1.721e-03 1.724e-03 1.725e-03 1.726e-03 1.731e-03 1.757e-03 1.765e-03 1.775e-03
+Quant/cuda/q4_k-routed-product-64-float32-tokens-8-of-256-gate-and-up	wall_time	batch=16	n=20	5.345e-04	5.259e-04 5.267e-04 5.286e-04 5.287e-04 5.332e-04 5.336e-04 5.339e-04 5.341e-04 5.343e-04 5.344e-04 5.345e-04 5.465e-04 5.468e-04 5.469e-04 5.475e-04 5.489e-04 5.494e-04 5.496e-04 5.520e-04 5.529e-04
+Quant/cuda/routed-product-512-tokens	wall_time	batch=1	n=20	6.033e-03	6.006e-03 6.012e-03 6.012e-03 6.013e-03 6.014e-03 6.014e-03 6.014e-03 6.016e-03 6.017e-03 6.019e-03 6.047e-03 6.050e-03 6.051e-03 6.054e-03 6.089e-03 6.092e-03 6.095e-03 6.101e-03 6.112e-03 6.183e-03
 Quant/host/mxfp4-blocks-product-1-token	alloc_words	exact	646
 Quant/host/mxfp4-product-1-token	alloc_words	exact	646
 Quant/host/mxfp4-product-of-1024-10-bfloat16-tokens	alloc_words	exact	646
@@ -63,6 +70,8 @@ Quant/host/mxfp4-product-of-1024-64-bfloat16-tokens	wall_time	batch=2	n=20	7.413
 Quant/host/q4_k-product-1-token	alloc_words	exact	646
 Quant/host/q4_k-product-of-4096-64-bfloat16-tokens	alloc_words	exact	646
 Quant/host/q4_k-product-of-4096-64-float32-tokens	alloc_words	exact	646
+Quant/host/q4_k-routed-product-512-float32-tokens-8-of-256-gate-and-up	alloc_words	exact	753
+Quant/host/q4_k-routed-product-512-float32-tokens-8-of-256-gate-and-up	wall_time	batch=1	n=20	5.972e-02	5.750e-02 5.892e-02 5.916e-02 5.937e-02 5.943e-02 5.944e-02 5.963e-02 5.968e-02 5.970e-02 5.971e-02 5.972e-02 5.974e-02 5.994e-02 6.005e-02 6.054e-02 6.077e-02 6.102e-02 6.147e-02 6.163e-02 6.262e-02
 Quant/host/q6_k-product-1-token	alloc_words	exact	646
 Quant/host/q8_0-product-1-token	alloc_words	exact	646
 Quant/host/routed-product-1-tokens	alloc_words	exact	753
