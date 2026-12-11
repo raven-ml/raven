@@ -283,8 +283,9 @@ val apply :
     A [Q4_K] weight summed at float32 is decoded over a view of its blocks, each
     element [q * (d * sc) - dmin * m] rounded once: the value {!dequant} gives,
     bit for bit, since both products and [(d * sc) * q] are exact at float32. A
-    compiled product forms each element as it sums it: it reads the quants where
-    they lie and stores no decoded weight.
+    compiled product reads the quants where they lie. Where few rows read each
+    element, it forms each as it sums it; where many do, it may store the
+    decoded weight once, at float32, 4 bytes an element, for the rows to read.
 
     Where rows of bfloat16 or float16 share a matrix, more than one row of [x]
     for a matrix of [w], and an interpretation stages the call, as a compiler
@@ -365,12 +366,14 @@ val apply_experts :
     positions, reaches no interpretation and computes at the call ({!Nx.Prim}).
     The [p] matrices the ids name are gathered and only their elements are
     formed. Where an interpretation receives that creation, as a compiler stages
-    it, the stack stays whole: each position forms its expert's elements as it
-    sums them, and no matrix is gathered or decoded; compiled, that is one
-    kernel. An interpretation that stages a function even where it computes at
-    the call receives the creation too, as rune's [switch], [remat] and a root's
-    [solve] do eagerly: there the stack stays whole. Either form gives a row the
-    same bits on nx.cpu, nx.cuda and nx.metal.
+    it, the stack stays whole and no matrix is gathered. Where few rows read
+    each expert's elements, each position forms them as it sums them, in one
+    kernel once compiled; where many do, a compiled call may store the decoded
+    stack once, at float32, 4 bytes an element, for the rows to read. An
+    interpretation that stages a function even where it computes at the call
+    receives the creation too, as rune's [switch], [remat] and a root's [solve]
+    do eagerly: there the stack stays whole. Either form gives a row the same
+    bits on nx.cpu, nx.cuda and nx.metal.
 
     Positions that share an expert's matrix are summed by its elements all the
     same, as {!apply} sums one row, not as {!apply}'s two sums: on no tensor
