@@ -1195,8 +1195,8 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   where a tensor core takes a block (`Tolk.Heuristic.core_rows`, its fewest
   rows `r`), `r` while 3 times the mean rows a group stays under `r`, then
   64, a scaled operand's as a stored one's; elsewhere 4 below 5 rows a
-  group, 8 below 16 and 64 from 16. A block reads its group's slice,
-  its rows at their slots, a slot of none reading `0`, and each row reads
+  group, then 8, and 16 from 32 off the host. A block reads its group's
+  slice, its rows at their slots, a slot of none reading `0`, and each row reads
   its slot's stored output. Where a core takes the blocks, a row operand
   that computes elementwise, and that no movement expands, is stored first
   in its own row order, which the core's tile gathers as it stages it, and
@@ -1239,7 +1239,10 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   a GPU › products › a routed product of exact sums gives eager's bits`,
   `› a routed product takes a tensor core and its blocks at their edges`,
   `› a routed pair of exact sums gives eager's bits, biased or not`, `› a
-  routed product of computed rows holds its bound`.
+  routed product of computed rows holds its bound`, `Rune.jit on a GPU ›
+  quantised products › a routed product of float32 rows over a Q4_K or MXFP4
+  stack gives the gathered products' bits on both sides of each size of
+  block's edge`; kaun's `Quant/cuda/q4_k-routed-product-*` rows.
 
 ### L8. Eigenvalues by two-sided Jacobi rotations
 

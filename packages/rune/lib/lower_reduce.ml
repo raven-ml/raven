@@ -1040,32 +1040,41 @@ let core_held = 3
    trips or none, which tolk counts as its trips: both forms sum in blocks
    ({!Rune}), 2880 terms on gpt-oss-20b.
 
-   Without a core, off the host, every block streams and padding rows cost
-   as much as real ones: blocks of 4 from one row a group, of 8 from 5 and
-   of 64 from 16, the fastest of 2, 4, 8 and 64 on gpt-oss-20b's MXFP4
-   experts layer
-   streamed, rows routed uniformly at random (4 rows a group: 1.99 ms in
-   blocks of 4, 1.51 of 8, 1.60 of 64), and on the host (1.5 rows a group:
-   83 ms in blocks of 4 against 106 per row; 12 rows: 273 of 8 against 306 of
-   4). A block holds at least a staged warp's rows ({!Tolk.Stage.warp_tile}),
-   the most a core takes in one warp: blocks of 80 read 10-13% slower than 64
-   at equal reads of their slices.
+   Without a core, off the host, every block streams and padding rows cost as
+   much as real ones: blocks of 4 from one row a group, of 8 from 5 and of 16
+   from 32. A streamed block shares no decoded tile among its rows: a thread
+   reads or decodes a weight once for the rows its own tile holds, so rows past
+   that tile add padding and save nothing. On gpt-oss-20b's MXFP4 experts layer
+   streamed, rows routed uniformly at random, 4 rows a group took 1.99 ms in
+   blocks of 4, 1.51 of 8, 1.60 of 64, and its gate and up product at 16 rows a
+   group 2.08 ms in blocks of 8, 2.23 of 16, 3.01 of 32 and 5.70 of 64. Over 256
+   Q4_K experts of 512 by 2048, top 8 (an RTX 5000 Ada, rows of float32), each
+   block forming its weights as it sums them, as tolk computes a decode few rows
+   read, 16 rows a group took 1.80 ms in blocks of 8 and of 16, 2.26 of 32 and
+   4.08 of 64; 64 rows 6.69, 6.21, 6.22 and 7.78, which is why blocks grow to 16
+   from 32 rows; 2048 tokens of which one expert takes nearly every one 5.91 ms
+   in blocks of 16, 6.57 of 32 and 8.51 of 64. With the decoded stack stored, 16
+   rows took 5.00 ms in blocks of 16 against 23.7 in blocks of 64. Blocks of 32
+   or 64 were never the fastest. On the host, 1.5 rows a group took 83 ms in
+   blocks of 4 against 106 per row, and 12 rows 273 of 8 against 306 of 4. A
+   core's block holds at least a staged warp's rows ({!Tolk.Stage.warp_tile}),
+   the most a core takes in one warp: blocks of 80 read 10-13% slower than 64 at
+   equal reads of their slices.
 
-   On the host, where each block reads a stored copy of its group's slice
-   or decodes it in the product's tile ({!rows}), blocks stay at 8 rows past
-   16 a group, where blocks of 64 leave each group's last block part empty:
-   the 512 tokens of gpt-oss-20b's gate and up projection routed uniformly
-   took 0.89 s in blocks of 8 against 1.77 s in blocks of 64 with a copy a
-   block (untimed), the blocks' grid 2272 slots against 4032. *)
+   On the host, where each block reads a stored copy of its group's slice or
+   decodes it in the product's tile ({!rows}), blocks stay at 8 rows past 5 a
+   group, where larger blocks leave each group's last block part empty: the 512
+   tokens of gpt-oss-20b's gate and up projection routed uniformly took 0.89 s
+   in blocks of 8 against 1.77 s in blocks of 64 with a copy a block (untimed),
+   the blocks' grid 2272 slots against 4032, and those of 2048 tokens over
+   Qwen4's 256 Q4_K experts 714 ms against 744 in blocks of 16. *)
 let block_rows ~core ~host ~n ~g =
   if n < g then 1
   else
     match Lazy.force core with
     | Some c -> if core_held * n < c * g then c else max c Tolk.Stage.warp_tile
     | None ->
-        if n < 5 * g then 4
-        else if n < 16 * g || Lazy.force host then 8
-        else 64
+        if n < 5 * g then 4 else if n < 32 * g || Lazy.force host then 8 else 16
 
 (* Whether a movement of [u], down to its base, expands it: a row read again
    at several positions, as one token's row by each of its experts. *)

@@ -17,24 +17,26 @@
    bfloat16 experts of exact sums gives eager's bits per row and in blocks of 48
    and 64 rows, as does a routed pair whose second product reads computed rows,
    with biases or without, and a routed product of computed rows holds its
-   bound, a narrow float's fma rounds once, a call's check raises at the next
-   wait, so the call returns while its work runs, a key split there has the
-   host's words, and a program over the GPU and a software device, devices of
-   two targets, compiles to eager's values with replicas equal bit for bit, a
-   running operation of a prefix is the prefix of its result, attention holds
-   its bound against a float64 reference and gives +0 for a sum of zeros, paged
-   keys and values give dense ones' bits, a sum of a contraction's result holds
-   its bound, a long sum and a weight gradient hold the blocked bound, a kind
-   compiled to nx's sequence, a function nx composes from kinds and a draw of
-   Nx.Rng give eager's bits on an NVIDIA GPU, as does a draw cast to float32
-   that two operations read, which returned is computed into its result, and exp
-   holds its bound in ulps of the correctly rounded result on one that flushes
-   subnormals, a range gather and its gradient compile to eager's bits, and an
-   argmax or argmin over a length 16 does not divide gives nx's position, a sum
-   and a product their exact values, and a first k of a sort gives eager's
-   values and positions bit for bit. A call in float64 on a GPU whose kernels
-   lack it, of a set without kernels, raises at the call. It skips without a
-   GPU, or without the compiler the GPU's kernels need. *)
+   bound, a routed product of float32 rows over a Q4_K or MXFP4 stack gives the
+   gathered products' bits in blocks of each size, a narrow float's fma rounds
+   once, a call's check raises at the next wait, so the call returns while its
+   work runs, a key split there has the host's words, and a program over the GPU
+   and a software device, devices of two targets, compiles to eager's values
+   with replicas equal bit for bit, a running operation of a prefix is the
+   prefix of its result, attention holds its bound against a float64 reference
+   and gives +0 for a sum of zeros, paged keys and values give dense ones' bits,
+   a sum of a contraction's result holds its bound, a long sum and a weight
+   gradient hold the blocked bound, a kind compiled to nx's sequence, a function
+   nx composes from kinds and a draw of Nx.Rng give eager's bits on an NVIDIA
+   GPU, as does a draw cast to float32 that two operations read, which returned
+   is computed into its result, and exp holds its bound in ulps of the correctly
+   rounded result on one that flushes subnormals, a range gather and its
+   gradient compile to eager's bits, and an argmax or argmin over a length 16
+   does not divide gives nx's position, a sum and a product their exact values,
+   and a first k of a sort gives eager's values and positions bit for bit. A
+   call in float64 on a GPU whose kernels lack it, of a set without kernels,
+   raises at the call. It skips without a GPU, or without the compiler the GPU's
+   kernels need. *)
 
 open Windtrap
 open Rune_support
@@ -2566,15 +2568,21 @@ let routed_core ?(outputs = routed_outputs) ren =
     ~dtype_in:Tolk.Dtype.Bfloat16
     ~dtype_out:Tolk.Dtype.Float32 ~outputs ~block:routed_inputs
 
-(* The rows of a block of a routed product's [n] rows over [g] groups on
-   [ren], as Rune.Lower_reduce.contract states them: [1] for each row reading
-   its own slice. *)
+(* The rows of a block of [n] streamed rows over [g] groups, as
+   Rune.Lower_reduce.contract states them off the host: [1] for each row reading
+   its own matrix. *)
+let stream_block ~n ~g =
+  if n < g then 1 else if n < 5 * g then 4 else if n < 32 * g then 8 else 16
+
+(* The rows of a block of a routed product's [n] rows over [g] groups on [ren],
+   as Rune.Lower_reduce.contract states them: [1] for each row reading its own
+   slice. *)
 let routed_block ?outputs ren ~n ~g =
   if n < g then 1
   else
     match routed_core ?outputs ren with
     | Some c -> if 3 * n < c * g then c else max c 64
-    | None -> if n < 5 * g then 4 else if n < 16 * g then 8 else 64
+    | None -> stream_block ~n ~g
 
 (* Whether a kernel took a tensor core. *)
 let on_core (k : Tolk.Realize.kernel) =
@@ -3186,8 +3194,166 @@ let q4_k_one_row () =
   Compiled.here ();
   routed "compiled, routed, on the host" (routed_jit (module Nx.Host))
 
-(* A Value scale on the first operand, batch axes and both of a Prim Contract
-   in the partial form, within the contraction's bound of eager's. *)
+(* Streamed routed products
+
+   [Nx_quant.apply_experts] of [rows] float32 rows, one expert each, over a
+   stack of [stream_experts] Q4_K or MXFP4 matrices of [stream_outputs] by
+   [stream_k]; with [top] of 2 each input is read by two rows, as a model's
+   tokens are, its ids two columns. No tensor core takes float32 rows, so the
+   rows stream in blocks of 4 below 5 rows an expert, 8 below 32 and 16 from 32,
+   or each reads its own matrix below one row an expert
+   (Rune.Lower_reduce.contract). The routing spreads the rows over every expert,
+   gives one expert every row, or leaves half the experts empty.
+
+   Every sum is exact in float32: [x]'s elements are multiples of 1/2 up to 4 in
+   magnitude; a Q4_K weight, its [d] and [dmin] [2^-4], is [q d sc - dmin m], a
+   multiple of [2^-4] below 64, and an MXFP4 weight a multiple of 1/4 up to 12;
+   a sum of 256 products is a multiple of [2^-5] below [2^16], so in any
+   association. Compiled on the GPU, the product so gives the bits of each row's
+   product by its expert's decoded matrix, gathered, however its rows are routed
+   into blocks. *)
+type routing = Spread | Hot | Half
+
+type stream = {
+  format : Quants.format;
+  rows : int;
+  top : int;
+  routing : routing;
+  seed : int;
+}
+
+let routing_name = function
+  | Spread -> "spread"
+  | Hot -> "one expert takes every row"
+  | Half -> "half the experts empty"
+
+let pp_stream ppf c =
+  Format.fprintf ppf "%s, %d rows, %d an input, %s, seed %d"
+    (Quants.name c.format) c.rows c.top (routing_name c.routing) c.seed
+
+let stream_experts = 8
+let stream_outputs = 32
+let stream_k = 256
+
+(* The stack of [c]: Q4_K blocks whose [d] and [dmin] are [2^-4], their scales
+   and quants drawn, or MXFP4 codes drawn with scales of [2^-1] to [2]. *)
+let stream_stack st c =
+  let draws n f = Array.init n (fun _ -> f ()) in
+  let g = stream_experts and n = stream_outputs and k = stream_k in
+  match c.format with
+  | Quants.Q4_K ->
+      let size = Quants.block_bytes Q4_K in
+      let half_d = [| 0x00; 0x2c |] in
+      let bytes =
+        draws (g * n * (k / 256) * size) (fun () -> Random.State.int st 256)
+      in
+      Array.iteri
+        (fun i _ ->
+          let o = i mod size in
+          if o < 4 then bytes.(i) <- half_d.(o mod 2))
+        bytes;
+      Nx_quant.q4_k (Nx.create Nx.uint8 [| g; n; k / 256 * size |] bytes)
+  | Quants.Mxfp4 ->
+      let codes =
+        Nx.create Nx.uint8
+          [| g; n; k / 2 |]
+          (draws (g * n * k / 2) (fun () -> Random.State.int st 256))
+      in
+      let scales =
+        Nx.create Nx.uint8
+          [| g; n; k / 32 |]
+          (draws (g * n * k / 32) (fun () -> 126 + Random.State.int st 3))
+      in
+      Nx_quant.mxfp4 ~scales codes
+  | f -> invalid_arg ("stream_stack: " ^ Quants.name f)
+
+let stream_law c =
+  let _, (module S) = on_gpu () in
+  let st = Random.State.make [| c.seed |] in
+  let g = stream_experts in
+  let w = stream_stack st c in
+  let inputs = c.rows / c.top in
+  let x =
+    Nx.create Nx.float32 [| inputs; 1; stream_k |]
+      (Array.init (inputs * stream_k) (fun _ ->
+           Float.of_int (Random.State.int st 17 - 8) /. 2.))
+  in
+  let expert _ =
+    match c.routing with
+    | Spread -> Random.State.int st g
+    | Hot -> 0
+    | Half -> Random.State.int st (g / 2)
+  in
+  let ids =
+    Nx.create Nx.int64 [| inputs; c.top |]
+      (Array.init c.rows (fun r -> Int64.of_int (expert r)))
+  in
+  let block = stream_block ~n:c.rows ~g in
+  List.iter
+    (fun b -> cover (Printf.sprintf "blocks of %d" b) (block = b))
+    [ 1; 4; 8; 16 ];
+  List.iter
+    (fun f -> cover (Quants.name f) (c.format = f))
+    [ Quants.Q4_K; Quants.Mxfp4 ];
+  cover "one expert takes every row, in blocks" (c.routing = Hot && block > 1);
+  cover "an input read by two rows, in blocks" (c.top = 2 && block > 1);
+  cover "an empty expert, in blocks" (c.routing <> Spread && block > 1);
+  (* Each row's product by its expert's matrix, decoded and gathered. *)
+  let gathered =
+    let flat = Nx.reshape [| c.rows |] ids in
+    let m = Nx_quant.dequant Nx.float32 (Nx_quant.take ~axis:0 flat w) in
+    let rows =
+      Nx.reshape [| c.rows; 1; stream_k |] (Nx.repeat ~axis:1 c.top x)
+    in
+    Nx.reshape
+      [| inputs; c.top; stream_outputs |]
+      (Nx.matmul rows (Nx.swapaxes 1 2 m))
+  in
+  let y =
+    host
+      (Rune.jit
+         Nx.Ptree.(tensor @-> tensor @-> returns tensor)
+         (fun ids x -> Nx_quant.apply_experts ~ids (Nx_quant.place S.on w) x)
+         (Nx.place S.on ids) (Nx.place S.on x))
+  in
+  equal bits_t (bits gathered) (bits y)
+
+(* The examples reach each block's size from both sides of its edge, each format
+   at each size of block, each routing in blocks, inputs two rows read, and no
+   row. *)
+let stream_examples =
+  List.mapi
+    (fun seed (format, rows, top, routing) ->
+      { format; rows; top; routing; seed })
+    Quants.
+      [
+        (Q4_K, 0, 1, Spread);
+        (Q4_K, 7, 1, Spread);
+        (Q4_K, 8, 2, Hot);
+        (Q4_K, 39, 1, Spread);
+        (Q4_K, 40, 2, Half);
+        (Q4_K, 255, 1, Spread);
+        (Q4_K, 256, 1, Hot);
+        (Mxfp4, 7, 1, Spread);
+        (Mxfp4, 39, 1, Hot);
+        (Mxfp4, 40, 1, Spread);
+        (Mxfp4, 255, 1, Half);
+        (Mxfp4, 256, 2, Spread);
+        (Mxfp4, 300, 2, Hot);
+      ]
+
+let stream_gen =
+  let open Gen in
+  (let* rows = of_list [ 0; 7; 8; 39; 40; 255; 256; 300 ] in
+   let+ format = of_list Quants.[ Q4_K; Mxfp4 ]
+   and+ top = if rows mod 2 = 0 then of_list [ 1; 2 ] else constant 1
+   and+ routing = of_list [ Spread; Hot; Half ]
+   and+ seed = int_range 0 1_000_000 in
+   { format; rows; top; routing; seed })
+  |> with_pp pp_stream
+
+(* A Value scale on the first operand, batch axes and both of a Prim Contract in
+   the partial form, within the contraction's bound of eager's. *)
 let partial_side_a () =
   let _, (module S) = on_gpu () in
   let n = 64 and m = 64 and blocks = 8 and c = 32 in
@@ -4294,6 +4460,11 @@ let () =
                  "a Q4_K weight by one row and a Q4_K stack by fewer rows than \
                   experts are one kernel each and hold the bound"
                  q4_k_one_row;
+               prop ~count:2 ~examples:stream_examples
+                 "a routed product of float32 rows over a Q4_K or MXFP4 stack \
+                  gives the gathered products' bits on both sides of each size \
+                  of block's edge"
+                 stream_gen stream_law;
                test
                  "a Q4_K weight by 64 bfloat16 rows sums on a tensor core and \
                   holds three times the bound"

@@ -420,6 +420,11 @@ The changes most ported code meets:
 
 New:
 
+- On a GPU, a compiled `Nx.matmul_segments` or `Nx_quant.apply_experts` whose
+  rows no tensor core takes routes them in blocks of 8 rows from 5 rows an
+  expert and of 16 from 32, where it took blocks of 64 from 16: blocks of 64
+  were mostly padding: Qwen4-35B-A3B prefills 512 tokens in 0.93 s on an RTX
+  5000 Ada, from 2.3 s. Measured on CUDA only.
 - `let g = Rune.jit s f` must be bound once, and `g` traces `f` once per key,
   which holds the dtypes, shapes and placements of its arguments among other
   things. `RUNE_JIT_DEBUG=1` prints why a call traced again. Inside a traced

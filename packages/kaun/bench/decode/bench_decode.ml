@@ -516,6 +516,31 @@ let q4_k_experts ~n ~k ~rows at =
     incr turn;
     Nx.sync (f ids x)
 
+(* Q4_K products of a prompt's [tokens] float32 rows through 8 of 256 experts
+   each, compiled, as Qwen4's prefill calls them: at 512 tokens each expert
+   takes 16 rows. No tensor core takes float32 rows, so on a GPU they stream in
+   blocks of rows of one expert. *)
+let q4_k_prompt ~tokens ~n ~k at =
+  let experts = 256 and routed = 8 in
+  let w = Nx_quant.place at (Nx_quant.q4_k (q4_k_blocks [| experts; n |] ~k)) in
+  (* A token's experts are distinct, and at 512 tokens each expert takes 16
+     rows: 37 is odd, so [37 t] runs over every residue twice. *)
+  let ids =
+    own at
+      (Nx.init Nx.int64 [| tokens; routed |] (fun i ->
+           Int64.of_int (((i.(0) * 37) + (i.(1) * 32)) mod experts)))
+  in
+  let x =
+    own at (Nx.Rng.normal ~key:(Nx.Rng.key 10) Nx.float32 [| tokens; 1; k |])
+  in
+  let f =
+    Rune.jit
+      Nx.Ptree.(tensor @-> tensor @-> returns tensor)
+      (fun ids x -> Nx_quant.apply_experts ~ids w x)
+  in
+  ignore (lowered "q4_k prompt" (fun () -> f ids x));
+  fun () -> Nx.sync (f ids x)
+
 let q4_k_row ~n at =
   let matrices = 64 in
   let blocks = q4_k_blocks [| matrices; n |] ~k:n in
@@ -558,6 +583,12 @@ let q4_k_tokens_on devices ~tokens activations =
        (match activations with Bfloat16 -> "bfloat16" | Float32 -> "float32"))
     { at = (fun at -> q4_k_tokens ~tokens ~activations at) }
 
+let q4_k_prompt_on devices ~tokens ~n ~k name =
+  on devices
+    (Printf.sprintf "q4_k routed product, %d float32 tokens, 8 of 256, %s"
+       tokens name)
+    { at = (fun at -> q4_k_prompt ~tokens ~n ~k at) }
+
 (* The routed products of each count of [tokens], the dense ones, then MXFP4's
    of [n] by [n] at each count of tokens and activations of [many]. *)
 let products ~tokens ~n ~many devices =
@@ -593,6 +624,7 @@ let host =
         { at = (fun at -> routed_bfloat16 at) };
       q4_k_tokens_on devices ~tokens:64 Bfloat16;
       q4_k_tokens_on devices ~tokens:64 Float32;
+      q4_k_prompt_on devices ~tokens:512 ~n:512 ~k:2048 "gate and up";
     ]
 
 let get_ok = function Ok d -> d | Error e -> failwith e
@@ -649,6 +681,8 @@ let q4_k devices =
     on devices "q4_k rows, 4096 of 256, down"
       { at = (fun at -> q4_k_rows ~n:2048 ~k:512 at) };
     q4_k_tokens_on devices ~tokens:64 Float32;
+    q4_k_prompt_on devices ~tokens:512 ~n:512 ~k:2048 "gate and up";
+    q4_k_prompt_on devices ~tokens:512 ~n:2048 ~k:512 "down";
   ]
 
 let quant () =

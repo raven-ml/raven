@@ -2548,9 +2548,8 @@ let blocked_rows_examples =
            [| F 0; C 0 |] [| C 0; F 0 |]);
     ]
 
-(* Rows of 24 a group or more, which the lowering routes into blocks of 64,
-   of 8 on the host: groups past 64 rows, empty groups and rows in no
-   group. *)
+(* Rows of 24 a group or more, which the lowering routes into blocks of 8 on the
+   host: groups past 64 rows, empty groups and rows in no group. *)
 let blocked_rows =
   contractions ~crowd:true ~drop:true ~count:20 ~examples:blocked_rows_examples
     "rows in blocks give eager's integers and hold their bound" (fun c ->

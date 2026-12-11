@@ -208,18 +208,16 @@ val contract :
 
     [c] follows the fewest rows [r] a tensor core takes of a block of stored
     slices, {!Tolk.Heuristic.core_rows} on [renderer] of the dtype both operands
-    enter a core in, accumulated in [acc], [b]'s one free extent past 1 as
-    the outputs and [b]'s last contracted extent, past 0, as the block, both
-    factors asked as stored ([~decoded:(false, false)]) whether or not [b] is
-    scaled. That
-    dtype is bfloat16 for
-    unscaled bfloat16 rows against [float4_e2m1fn] codes of an [Exponent]
-    scale into [float32], or an unscaled pair's shared dtype; for other
-    operands no core takes a block. Where a core takes one, [c] is 4 while
-    [n <= 2 g] and an operand is scaled, else [r] while [3 n < r g], else the
-    greater of [r] and 64. Where none does, [c] is 4 below 5 rows a group on
-    average; from 5, on the host, the rows of a tile of its product
-    ({!Tolk.Heuristic.tile_rows}), and elsewhere 8 below 16 and 64 from 16.
+    enter a core in, accumulated in [acc], [b]'s one free extent past 1 as the
+    outputs and [b]'s last contracted extent, past 0, as the block, both factors
+    asked as stored ([~decoded:(false, false)]) whether or not [b] is scaled.
+    That dtype is bfloat16 for unscaled bfloat16 rows against [float4_e2m1fn]
+    codes of an [Exponent] scale into [float32], or an unscaled pair's shared
+    dtype; for other operands no core takes a block. Where a core takes one, [c]
+    is 4 while [n <= 2 g] and an operand is scaled, else [r] while [3 n < r g],
+    else the greater of [r] and 64. Where none does, [c] is 4 below 5 rows a
+    group on average; from 5, 8 on the host, and elsewhere 8 below 32 and 16
+    from 32.
 
     A row's sum runs over the contracted extent in the kernel's order
     whatever its slot, and the form is chosen from the shapes, the dtypes,

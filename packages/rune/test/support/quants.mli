@@ -17,6 +17,9 @@ val name : format -> string
 val block_values : format -> int
 (** [block_values f] is the values of a block of [f] along [k]. *)
 
+val block_bytes : format -> int
+(** [block_bytes f] is the bytes of a block of [f], its scales included. *)
+
 val weight : format -> rows:int -> blocks:int -> Nx.host Nx_quant.t
 (** [weight f ~rows ~blocks] is a weight of [rows] rows of [blocks] blocks of
     [f], on the host, its bytes a fixed pattern, its float16 fields of either
