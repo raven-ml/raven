@@ -309,6 +309,7 @@ let reduceop_split_threshold =
 
 let reduceop_split_size = int ~reach:Output "REDUCEOP_SPLIT_SIZE" 22
 let mv = bool ~reach:Output "MV" true
+let rows = bool ~reach:Output "ROWS" true
 let dmc = bool ~reach:Output "DMC" false
 let expand_ssa = bool ~reach:Output "EXPAND_SSA" false
 let beam_padto = bool ~reach:Output "BEAM_PADTO" false

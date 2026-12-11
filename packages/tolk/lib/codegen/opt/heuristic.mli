@@ -19,10 +19,12 @@
     A kernel holding a range of size 0, which does no work along it, takes no
     optimisation. Otherwise the first of these that applies decides:
 
-    - {{!section-streaming}streaming}, when the reuse of the streamed operand
-      is at most 32, the contraction sums at least 8 values an output for
-      each thread of a SIMD group ({!Renderer.t.simd_threads}), 256 on CUDA,
-      or a number not known, and does at most the renderer's
+    - the {{!section-rows}row layout}, for a kernel marked a row kernel
+      ({!Ops.kernel_info}'s [row]), the layout {!row} finds for it;
+    - {{!section-streaming}streaming}, when the reuse of the streamed operand is
+      at most 32, the contraction sums at least 8 values an output for each
+      thread of a SIMD group ({!Renderer.t.simd_threads}), 256 on CUDA, or a
+      number not known, and does at most the renderer's
       {!Renderer.t.per_byte_first} multiply-adds per byte of the buffers the
       streamed operand reads, or a number not known: the product of its
       output and contracted axes' sizes against the bytes of each buffer once,
@@ -50,6 +52,25 @@
     it first, and only a tensor core is tried. On the host, a renderer that knows its vector registers
     ({!Renderer.t.registers}) bounds the general rules with
     {{!section-budget}the budget}.
+
+    {1:rows Rows}
+
+    A row kernel reduces rows and reads the reductions along them, as a norm
+    sums a row's squares and scales the row by the sum, or a softmax takes a
+    row's maximum, the sum of its exponentials and their quotients ({!row}). Its
+    layout gives each row one workgroup of [t] threads. Each reduction's range
+    and the output's range along the row are split, in turn:
+    + by the layout's vector width, the lanes of an upcast;
+    + the first reduction's by [t] into a local axis, which the other
+      reductions' and the output's join (a group,
+      {!Postrange.Scheduler.apply_opt});
+    + the [n / (w t)] values left a thread, unrolled, the reductions' first.
+
+    Each thread then holds [n / t] values of the row, the reductions combine the
+    threads' partials through shared memory, and the row is reduced once. A
+    layout of one thread leaves the workgroup's threads to the rows, as the
+    general rules lay them out. The layout fixes its own lanes and is bounded as
+    {!row} says, not by {!live_registers}.
 
     {1:streaming Streaming}
 
@@ -349,9 +370,14 @@
 
 val hand_coded_optimizations : Postrange.Scheduler.t -> Postrange.Scheduler.t
 (** [hand_coded_optimizations k] is a copy of [k] with the optimisations these
-    rules pick; [k] itself is left as it is. It raises nothing, and each
-    optimisation it records applies ({!Postrange.Scheduler.apply_opt}), so the
-    copy keeps each effect of [k] ({!Postrange.apply_opts}). *)
+    rules pick; [k] itself is left as it is. Each optimisation it records
+    applies ({!Postrange.Scheduler.apply_opt}), so the copy keeps each effect of
+    [k] ({!Postrange.apply_opts}).
+
+    Raises [Invalid_argument] naming [k]'s axes if [k] is marked a row kernel
+    ({!Ops.kernel_info}'s [row]) and {!kernel_row} finds no layout for it, or
+    {!Postrange.Scheduler.apply_opt} refuses a split of its layout: a schedule
+    marks a kernel only where {!kernel_row} found a layout for it. *)
 
 (** The type for what a device's renderer tells a schedule of its kernels. *)
 type cores = {
@@ -366,10 +392,80 @@ type cores = {
       (** Whether the device runs a kernel's points at once, as workgroups of
           threads ({!Renderer.t}'s [has_local]), rather than in turn, as a
           host's loops. *)
+  local_threads : int;
+      (** The most threads of a workgroup ({!Renderer.t.local_threads_max}). *)
+  simd_threads : int;
+      (** The threads of a SIMD group ({!Renderer.t.simd_threads}). *)
+  shared_bytes : int;
+      (** The bytes of a workgroup's shared memory ({!Renderer.t.shared_max}).
+      *)
+  thread_registers : int option;
+      (** A thread's 32-bit registers, if stated
+          ({!Renderer.t.thread_registers}). *)
 }
 
 val cores : Renderer.t -> cores
 (** [cores ren] is what [ren] tells a schedule of its kernels. *)
+
+type row = {
+  n : int;  (** The row's extent. *)
+  threads : int;  (** [t], the threads of a row's workgroup. *)
+  lanes : int;  (** The vector width, [4] or [1]. *)
+  output : Ops.t option;  (** The output's range along the row, if any. *)
+  reduced : Ops.t list;
+      (** The ranges the reductions close, in the order of the reductions. *)
+}
+(** The type for a row kernel's layout ({{!section-rows}rows}). *)
+
+val row : cores -> Ops.t list -> Ops.t -> row option
+(** [row c at v] is the layout of the row kernel that stores [v] at the
+    positions [at], on a device that tells [c], if it is one and a layout fits.
+    [v]'s reductions are those it computes, not those of the storage it reads
+    ({!Op.Stage}, {!Op.After}). It is one where:
+    - [c.at_once] holds, and [v] has reductions, each closing one range of one
+      constant extent [n], the same for each;
+    - no node of [v] or [at] that the kernel computes fixes its threads
+      ({!Postrange.fixes_threads});
+    - of the ranges [at] runs in, at most one, the output, runs along the row:
+      one of extent [n] that no reduction runs in, or a flat range of rows and
+      their elements, of a multiple of [n], that the reductions read only as its
+      quotient by [n], the row;
+    - no reduction runs in a range a reduction closes, and none is computed
+      again: each range around a reduction that it does not run in, or reads
+      only as a quotient by a constant past [1], is the output's or one a
+      reduction closes;
+    - it has an output or a reduction reads another's value, as a softmax's sum
+      reads its maximum: a kernel of independent reductions stored at the rows
+      alone computes each row once as it is;
+    - the row runs along memory: in [at] and in the positions of each read of
+      storage outside shared memory and registers, the output's range and the
+      ranges the reductions close appear only in the last position, each alone
+      as a term of it (a flat output as its remainder by [n]) and not in its
+      validity, and no node divides them or takes them modulo a constant other
+      than a flat output's [n]. In a read whose last position has no other term
+      that is a range or a flat output's row, times [1] or [-1], the term may
+      instead be computed from values read from storage, reaching ranges only
+      through them, as a router's top values read through the indices its sort
+      decodes: a gather, whose elements lie where the data puts them, whatever
+      their stride. It is refused where a term of the position reads data at a
+      range other than the row's that the last position of [at] or of a read
+      takes as a term, times [1] or [-1], along which another layout reads
+      memory.
+
+    A layout of [t] threads fits where [t] divides [n], each thread holds at
+    most {!Postrange.Scheduler.upcast_max} values of the row, and, where the
+    device states them, [n / t] values of each reduction take at most
+    [c.thread_registers] 32-bit registers. [t] is [1], or a multiple of
+    [c.simd_threads] at most [c.local_threads] and {!Chains.chain} whose
+    partials, [t] of each reduction, fit in [c.shared_bytes]; the fewest threads
+    that fit are taken. Its lanes are [4] where [t > 1] and [4 t] divides [n],
+    else [1]: 2048 takes 128 threads of 4 lanes, 2880 takes 192 of 1, and 8192
+    takes none. *)
+
+val kernel_row : cores -> Ops.t -> row option
+(** [kernel_row c k] is {!row} of the kernel [k]'s one store, at an index of
+    storage, on a device that tells [c]: [None] if [k] has another number of
+    stores. *)
 
 val core_fits :
   Renderer.t ->

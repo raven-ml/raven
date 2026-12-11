@@ -256,6 +256,7 @@ and kernel_info = {
   optimized : bool;
   kernel : bool;
   split : split option;
+  row : bool;
 }
 
 and program_info = {
@@ -337,6 +338,7 @@ let equal_kernel_info (k0 : kernel_info) (k1 : kernel_info) =
   && Bool.equal k0.optimized k1.optimized
   && Bool.equal k0.kernel k1.kernel
   && Option.equal equal_split k0.split k1.split
+  && Bool.equal k0.row k1.row
 
 let equal_program_info (p0 : program_info) (p1 : program_info) =
   List.equal equal_sint p0.global_size p1.global_size
@@ -961,7 +963,7 @@ and repr_estimates (e : estimates) =
 and repr_kernel_info (k : kernel_info) =
   strf
     "KernelInfo(name=%s, applied_opts=%s, opts_to_apply=%s, estimates=%s, \
-     beam=%d, optimized=%s, kernel=%s, split=%s)"
+     beam=%d, optimized=%s, kernel=%s, split=%s%s)"
     (repr_string k.name)
     (repr_tuple (List.map repr_opt k.applied_opts))
     (repr_option (fun l -> repr_tuple (List.map repr_opt l)) k.opts_to_apply)
@@ -972,6 +974,7 @@ and repr_kernel_info (k : kernel_info) =
          repr_tuple
            [ repr_sint s.iterations; string_of_int s.lo; string_of_int s.hi ])
        k.split)
+    (if k.row then ", row=True" else "")
 
 and repr_program_info (p : program_info) =
   let ints l = repr_tuple (List.map string_of_int l) in
@@ -1845,6 +1848,7 @@ let add_arg node_key b = function
         optimized;
         kernel;
         split;
+        row;
       } ->
       Buffer.add_char b 'K';
       add_str b name;
@@ -1862,7 +1866,8 @@ let add_arg node_key b = function
           add_sint node_key b iterations;
           add_int b lo;
           add_int b hi)
-        b split
+        b split;
+      add_bool b row
   | Program
       { global_size; local_size; params; globals; outs; ins; target } ->
       Buffer.add_char b 'G';
@@ -4998,7 +5003,7 @@ let unbound_outputs c =
 (* Programs *)
 
 let kernel_info ?(name = "test") ?(applied_opts = []) ?opts_to_apply ?estimates
-    ?(beam = 0) ?(optimized = false) ?(kernel = true) ?split () =
+    ?(beam = 0) ?(optimized = false) ?(kernel = true) ?split ?(row = false) () =
   {
     name;
     applied_opts;
@@ -5008,6 +5013,7 @@ let kernel_info ?(name = "test") ?(applied_opts = []) ?opts_to_apply ?estimates
     optimized;
     kernel;
     split;
+    row;
   }
 
 let function_name (k : kernel_info) = Helpers.to_function_name k.name

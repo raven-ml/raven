@@ -120,7 +120,7 @@ arange_local_upcast	2	[8, 16]	[AxisType.LOCAL, AxisType.UPCAST]	[]	[0]	[]	16	0	0
 top_split_upcast	3	[4, 16, 64]	[AxisType.WEAK, AxisType.UPCAST, AxisType.WEAK]	[2]	[0]	[2]	16	0	1	2	   4   16   64	1:4:WEAK 2:16:UPCAST
 sibling_sums_group	4	[16, 4, 8, 40]	[AxisType.LOCAL, AxisType.WEAK, AxisType.WEAK, AxisType.WEAK]	[0, 1, 2, 3]	[]	[0, 1, 2, 3]	1	1	3	4	  16    4    8   40	0:4:WEAK 3:16:LOCAL
 ten_shared_sums_group	11	[256, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]	[AxisType.LOCAL, AxisType.WEAK, AxisType.WEAK, AxisType.WEAK, AxisType.WEAK, AxisType.WEAK, AxisType.WEAK, AxisType.WEAK, AxisType.WEAK, AxisType.WEAK, AxisType.WEAK]	[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]	[]	[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]	1	1	10	11	 256    4    4    4    4    4    4    4    4    4    4	0:4:WEAK 10:256:LOCAL
-single_kernel_softmax_group	6	[32, 32, 4, 8, 8, 8]	[AxisType.GLOBAL, AxisType.GLOBAL, AxisType.LOCAL, AxisType.WEAK, AxisType.WEAK, AxisType.WEAK]	[2, 3, 4, 5]	[0, 1]	[2, 3, 4, 5]	1	1	3	5	  32   32    4    8    8    8	0:8:WEAK 5:4:LOCAL
+single_kernel_softmax_group	6	[32, 8, 4, 8, 8, 8]	[AxisType.GLOBAL, AxisType.GLOBAL, AxisType.LOCAL, AxisType.WEAK, AxisType.WEAK, AxisType.WEAK]	[2, 3, 4, 5]	[0, 1]	[2, 3, 4, 5]	1	1	3	5	  32    8    4    8    8    8	0:8:WEAK 5:4:LOCAL
 split_last_axis	3	[32, 16, 2]	[AxisType.WEAK, AxisType.WEAK, AxisType.UPCAST]	[1, 2]	[0]	[1]	2	0	1	2	  32   16    2	0:16:WEAK 2:2:UPCAST
 unroll_32	3	[64, 2, 32]	[AxisType.WEAK, AxisType.WEAK, AxisType.UPCAST]	[1, 2]	[0]	[1]	32	0	1	2	  64    2   32	0:2:WEAK 2:32:UPCAST
 upcast_16	3	[4, 16, 64]	[AxisType.WEAK, AxisType.UPCAST, AxisType.WEAK]	[2]	[0]	[2]	16	0	1	2	   4   16   64	1:4:WEAK 2:16:UPCAST

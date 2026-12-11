@@ -2876,7 +2876,11 @@ A matrix-vector workgroup's rows were the matrix's own; merged into D89.
   reductions' buffers, each counted in the threads and lanes of the warp,
   local and upcast axes it reads, an unrolled axis included: lanes of an
   axis it does not read compute one value, and the lanes of an unrolled
-  axis it closes are combined before the buffer.
+  axis it closes are combined before the buffer. The first output axis of
+  the split axis's size that no reduction reads, a row's output along the
+  row it reduces, joins last: its points read the reductions each thread
+  combined, where a workgroup of each point would reduce the row again.
+  The row layout (D511) is built on this group.
 - **Reason:** (d): the kernel of D100's `finite`, whose 16 threads each ran
   the other 147 reductions whole. On fudge's RTX 5000 Ada, rune's
   `Cuda/finite-of-148-float16` takes 165-174 us against 1.45 ms with the
@@ -10762,7 +10766,10 @@ D466.
   counts each value other than a load that no reduce reads, what the
   contraction computes from its results to store, in one lane, and its
   results in their lanes until the last such value reads them. The layouts
-  that fix their own lanes keep their rules: the contraction rule, blocked
+  that fix their own lanes keep their rules: the row layout (D511), whose
+  thread holds at most 16 values of the row and is taken only where those
+  values of each reduction fill at most the stated registers; the
+  contraction rule, blocked
   or short, which the count overcharges (blocked, its 8 by 8 outputs a
   thread count 341 to 343 and compile to 128 registers without spilling;
   short, a product by a polynomial of degree 17 of one operand, `wide 16`
@@ -11042,3 +11049,85 @@ D466.
   a GPU › parts stored mapped › *`; the rows
   `Cuda/packed-projection-two-maps` and
   `Cuda/packed-projection-two-maps-512`.
+
+## D511. A row's reductions are computed in the kernel that reads them
+
+- **tinygrad:** `schedule/rangeify.py` (`remove_bufferize`, which keeps
+  every buffer whose value holds a reduce reaching a `PARAM`, `BUFFERIZE`
+  or `AFTER`, so a reduction of storage is always stored),
+  `codegen/opt/heuristic.py` (`hand_coded_optimizations`, no row rule),
+  `codegen/opt/postrange.py` (`apply_opts`, no kernel the search skips)
+  and `codegen/simplify.py` (`pm_split_ranges`, which splits a range only
+  on a remainder). `test/runtime/test_softmax_fusion.py` skips
+  `test_fuse_norm`, `test_fuse_argmax`, `test_fuse_softmax`,
+  `test_fuse_softmax_dtype` and `test_auto_softmax`, "needs RANGEIFY>1",
+  at the pin and at `79af1ca`; its single-kernel softmax target computes
+  the row again at each output, under NOOPT.
+- **tolk:** `Heuristic.row`, the one layout function, `Rangeify`'s
+  `inline_rows` and `readers`, called in `Rangeify.get_kernel_graph`
+  after the stages' cleanups, which then run again, the mark
+  `Ops.kernel_info.row`,
+  `Heuristic.lay_row`, first among `Heuristic.hand_coded_optimizations`'
+  rules, `Postrange.apply_opts`, `Simplify.pm_split_row_ranges` and the
+  setting `ROWS` (`Setting.rows`).
+- **Differs:** a stage on a device whose kernels run their points at once,
+  that holds a reduction and is used only by reads, is computed where it
+  is read when each kernel reading it, with it computed in place, is a row
+  kernel whose layout fits (`Heuristic.row`): its reductions each close
+  one range of one extent `n`, at most one other range of the kernel of
+  extent `n` (or a flat range of rows and their elements, read by the
+  reductions as `r / n`) is its output along the row, no reduction is
+  computed again at a range around it it does not read, it has an output
+  or a reduction reads another's value, and the row is the last index of
+  its store and of every load, alone as a term of it, or, in a load whose
+  last position has no other term that is a range or a flat output's row
+  (`r / n`), times 1 or -1, that term is computed from values read from
+  storage, reaching ranges only through them, and no term of the position
+  reads data at a range other than the row's that the last position of the
+  store or of a load takes as a term, times 1 or -1: a gather (as a router's top values
+  read through the indices its sort decodes). A layout of `t`
+  threads holds at most 16 elements a thread: `n <= 16` takes one thread
+  a row, else `t` is the fewest multiple of 32 up to 256 dividing `n`
+  whose partials fit in shared memory, with lanes of 4 where `4 t`
+  divides `n`. Each round inlines the stages that read no stage inlined in
+  the same round, so a softmax's maximum joins its sum, then both the
+  division. Each kernel reading an inlined stage is marked a row kernel,
+  through its kernel's `kernel_info`: the kernel that computes a reduction
+  closing a range an inlined stage's reduction closed, wherever later steps
+  place it, and whose kernel the same function still fits
+  (`Heuristic.kernel_row`), so that a kernel storing another piece of the
+  same storage is not marked. A kernel a later step changed so that the
+  layout no longer fits is left unmarked, to the general rules; no program
+  known reaches that case, and the check keeps the heuristic's raise to
+  kernels the function fitted. A kernel holding a node made for its
+  builder's threads (`Postrange.fixes_threads`) is no row kernel. The
+  heuristic lays out a marked kernel as the same function says, before any
+  other rule: the row's ranges split by the lanes, the first reduction's
+  by `t` into a group that the others and the output join (D101), the rest
+  unrolled; a marked kernel that the function refuses, or whose split
+  `apply_opt` refuses, raises naming the kernel, and an unmarked kernel
+  never takes the layout. A marked kernel is laid out so under BEAM too,
+  unsearched: the row it computes where it is read is worth that only in
+  its layout. In a marked kernel, a reduction over `n` that reads a range
+  it does not close as its quotient by `n` splits the range
+  (`pm_split_row_ranges`), so the kernel the heuristic sees has the output
+  range the schedule saw. Without optimisations, or with `ROWS=0`, no
+  stage is inlined.
+- **Reason:** (d): on fudge's RTX 5000 Ada, Qwen4-35B-A3B's decode step
+  at depth 512 runs 1,229 kernels for 1,422 and keeps the GPU busy 8.49 to
+  8.64 ms for 8.70 to 8.86 (nsys, two alternated runs of each); its prefill
+  of 512 and gpt-oss-20b's decode and prefill at 512 are within their
+  noise. The fused kernels do the unfused kernels' work twice at most
+  besides the combine of `t` partials, where tinygrad's target is
+  quadratic in the row.
+- **Pinned by:** rune's `Lower_reduce › rows › *` (fused programs one
+  kernel, refusals the kernels of `ROWS=0`, and the cost law) and
+  `Rune.jit on a GPU › rows › *`; `Tolk.Simplify › pm_split_ranges ›
+  with pm_split_row_ranges, a sum over 8 reading a range it does not close
+  as its quotient by 8 *`; `Tolk.Heuristic › rows › *` (the layout's
+  threads and lanes, its refusals, a marked kernel laid out and one that
+  does not fit raising); `Tolk.Rangeify › get_kernel_graph › rows › *`
+  (where a decoded expansion meets a row, and a row's sum read across the
+  rows); the Postrange case
+  `single_kernel_softmax_group` and the Codegen `two_grouped_stores_local`
+  goldens.

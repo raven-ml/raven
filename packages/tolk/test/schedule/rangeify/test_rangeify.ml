@@ -3458,6 +3458,167 @@ let expansions =
             (new_storage (reducing ~cores:at_once ~width:16 read)));
     ]
 
+(* Rows of an expansion
+
+   [normed f] scales each row of 16 of [f] of an outer product of two vectors of
+   16, a matrix of 16 by 16, by the row's sum. On a device whose points run at
+   once the sum is computed where the row is read ({!Heuristic.row}), and an
+   expansion inside both is computed twice an element, by the sum and by the
+   scaling, within the 64 times that keep it inlined. *)
+let normed f =
+  let a = Shape.expand (input ~shape:[ 16; 1 ] 1) (ints [ 16; 16 ])
+  and b = Shape.expand (input ~shape:[ 1; 16 ] 2) (ints [ 16; 16 ]) in
+  let w = f Ops.O.(a * b) in
+  let sum =
+    Shape.expand
+      (Shape.reshape (Shape.rop w Add [ 1 ]) (ints [ 16; 1 ]))
+      (ints [ 16; 16 ])
+  in
+  stores Ops.O.(w * sum)
+
+let unrowed f = Setting.(context [ B (rows, false) ]) f
+
+(* Of each kernel of [graph], whether it is marked a row kernel and whether it
+   computes a reduction. *)
+let marks graph =
+  List.sort compare
+    (List.map
+       (fun c ->
+         let row =
+           match Ops.arg (Ops.nth c 0) with Kernel i -> i.row | _ -> false
+         in
+         let reduces =
+           List.exists
+             (fun u -> Ops.op u = Reduce)
+             (Ops.toposort ~calls:Skip (Ops.nth c 0))
+         in
+         (row, reduces))
+       (calls graph))
+
+(* [lse x] is [log2 Σ_k 2^(x_k - max x) + max x] of a row [x] of 16, of shape
+   [[1; 1]]: two reductions of one row, the sum reading the maximum. *)
+let lse x =
+  let row v = Shape.reshape v (ints [ 1; 1 ]) in
+  let m = row (Shape.rop x Max [ 1 ]) in
+  let e = Ops.exp2 Ops.O.(x - Shape.expand m (ints [ 1; 16 ])) in
+  Ops.O.(Ops.log2 (row (Shape.rop e Add [ 1 ])) + m)
+
+let row_stages =
+  group "get_kernel_graph › rows"
+    [
+      test "a row of an expansion and its sum store nothing between them"
+        (fun () -> equal (list int) [] (made ~cores:at_once (normed decode)));
+      test "without rows, the sum is stored and the expansion still inlined"
+        (fun () ->
+          equal (list int) [ 16 ]
+            (unrowed (fun () -> made ~cores:at_once (normed decode))));
+      test
+        "a value that runs an exponential, read once an element by the row's \
+         sum and once by its scaling, stores nothing" (fun () ->
+          equal (list int) [] (made ~cores:at_once (normed Ops.exp2)));
+      test "writes what its tensor graph writes" (fun () ->
+          writes ~cores:at_once (normed decode));
+      (* An output of 16 rows of 16 whose first 4 rows are [normed decode]'s and
+         whose next 4 are exponentials of another input, two kernels storing
+         disjoint pieces of one storage: the row's kernel alone is marked. *)
+      test "of the pieces of one output, only the row's kernel is a row kernel"
+        (fun () ->
+          let a = Shape.expand (input ~shape:[ 16; 1 ] 1) (ints [ 16; 16 ])
+          and b = Shape.expand (input ~shape:[ 1; 16 ] 2) (ints [ 16; 16 ]) in
+          let w = decode Ops.O.(a * b) in
+          let sum =
+            Shape.expand
+              (Shape.reshape (Shape.rop w Add [ 1 ]) (ints [ 16; 1 ]))
+              (ints [ 16; 16 ])
+          in
+          let top v = Shape.shrink v [ Some (Ops.Int 0, Ops.Int 4); None ] in
+          let o = Shape.param ~device:cpu ~shape:[ Int 256 ] 0 Float32 in
+          let view = Shape.reshape o (ints [ 16; 16 ]) in
+          let piece lo v =
+            Ops.store
+              (Shape.shrink view [ Some (Ops.Int lo, Ops.Int (lo + 4)); None ])
+              v
+          in
+          let sink =
+            Ops.sink
+              [
+                Ops.after_disjoint o
+                  [
+                    piece 0 (top Ops.O.(w * sum));
+                    piece 4 (top (Ops.exp2 (input ~shape:[ 16; 16 ] 3)));
+                  ];
+              ]
+          in
+          let row u =
+            match Ops.arg (Ops.nth u 0) with Kernel i -> i.row | _ -> false
+          in
+          equal (list bool) [ false; true ]
+            (List.sort compare
+               (List.map row (calls (schedule ~cores:at_once sink)))));
+      (* Two pieces of one element of one output: a row's log-sum-exp, a row
+         kernel of no output range, and an exponential of one element. *)
+      test
+        "of two one-element pieces of one output, only the row's kernel is a \
+         row kernel" (fun () ->
+          let o = Shape.param ~device:cpu ~shape:[ Int 2 ] 0 Float32 in
+          let view = Shape.reshape o (ints [ 2; 1 ]) in
+          let piece lo v =
+            Ops.store
+              (Shape.shrink view [ Some (Ops.Int lo, Ops.Int (lo + 1)); None ])
+              v
+          in
+          let sink =
+            Ops.sink
+              [
+                Ops.after_disjoint o
+                  [
+                    piece 0 (lse (input ~shape:[ 1; 16 ] 1));
+                    piece 1 (Ops.exp2 (input ~shape:[ 1; 1 ] 2));
+                  ];
+              ]
+          in
+          equal
+            (list (pair bool bool))
+            [ (false, false); (true, true) ]
+            (marks (schedule ~cores:at_once sink)));
+      (* A softmax of 4 rows of 16 written over its own input: a value read at
+         other elements than the store writes, which is stored first. *)
+      test "a row written over its input marks the kernel that reduces it"
+        (fun () ->
+          let x = Shape.param ~device:cpu ~shape:[ Int 64 ] 0 Float32 in
+          let view = Shape.reshape x (ints [ 4; 16 ]) in
+          let e =
+            Ops.exp2
+              Ops.O.(
+                view
+                - Shape.expand
+                    (Shape.reshape (Shape.rop view Max [ 1 ]) (ints [ 4; 1 ]))
+                    (ints [ 4; 16 ]))
+          in
+          let soft =
+            Ops.O.(
+              e
+              / Shape.expand
+                  (Shape.reshape (Shape.rop e Add [ 1 ]) (ints [ 4; 1 ]))
+                  (ints [ 4; 16 ]))
+          in
+          let sink = Ops.sink [ Ops.after x [ Ops.store view soft ] ] in
+          List.iter
+            (fun (row, reduces) ->
+              equal ~msg:"a marked kernel reduces" bool true
+                ((not row) || reduces))
+            (marks (schedule ~cores:at_once sink));
+          equal ~msg:"row kernels" int 1
+            (List.length
+               (List.filter fst (marks (schedule ~cores:at_once sink)))));
+      (* [a[i, j] / Σ_k a[j, k]]: row [j]'s sum read at column [j], across the
+         rows, which runs along no row of the kernel. *)
+      test "a row's sum read across the rows stays stored" (fun () ->
+          let w = input ~shape:[ 16; 16 ] 1 in
+          let sum = Shape.expand (Shape.rop w Add [ 1 ]) (ints [ 16; 16 ]) in
+          equal (list int) [ 16 ] (made ~cores:at_once (stores Ops.O.(w * sum))));
+    ]
+
 let () =
   exit
     (run "Tolk.Rangeify"
@@ -3478,6 +3639,7 @@ let () =
          copies;
          recomputation;
          expansions;
+         row_stages;
          work_bound;
          digits;
          selections;

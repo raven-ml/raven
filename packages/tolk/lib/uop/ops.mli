@@ -217,6 +217,10 @@ type kernel_info = {
       (** Whether the runtime launches it; [false] for a body another kernel
           calls, as a compiled program. *)
   split : split option;  (** The loop its launch splits, if any. *)
+  row : bool;
+      (** Whether it reduces rows in the kernel that reads them, which the
+          optimiser then lays out as a row kernel ({!Heuristic.row}) or refuses.
+      *)
 }
 (** The type for the arguments of a kernel's {!Op.Sink}. *)
 
@@ -229,11 +233,12 @@ val kernel_info :
   ?optimized:bool ->
   ?kernel:bool ->
   ?split:split ->
+  ?row:bool ->
   unit ->
   kernel_info
 (** [kernel_info ()] is the argument with these fields. [name] defaults to
     ["test"], the lists to [[]] and [None], [beam] to [0], [optimized] to
-    [false], [kernel] to [true] and [split] to [None]. *)
+    [false], [kernel] to [true], [split] to [None] and [row] to [false]. *)
 
 val function_name : kernel_info -> string
 (** [function_name k] is [k.name] as an identifier

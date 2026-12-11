@@ -1633,7 +1633,13 @@ let is_kernel x =
        && op (nth x 0) = Op.Call
        && List.exists loop_range (List.tl (src x)))
 
-let split_store x =
+(* [x] as a kernel of its own, a row kernel ({!Ops.kernel_info}) where it
+   computes a reduction of a stage computed where it is read, one closing a
+   range whose identity is in [rows], and, as the optimiser will see it, its
+   layout fits on its device's [cores] ({!Heuristic.kernel_row}). A kernel a
+   later step changed so that the layout no longer fits is left unmarked, to the
+   optimiser's other rules. *)
+let split_store (rows, cores) x =
   if not (is_kernel x) then None
   else
     let lctx =
@@ -1676,15 +1682,31 @@ let split_store x =
           | None -> a)
         bufs
     in
-    Some (call (sink ~kernel:(kernel_info ()) [ ret ]) args)
+    (* Its own nodes: those of the kernels it reads lie past an After. *)
+    let own = toposort ~calls:Skip ~gate:(fun u -> op u <> Op.After) x in
+    let inlined u =
+      op u = Op.Reduce
+      && List.exists
+           (fun r -> op r = Op.Range && Hashtbl.mem rows (axis_id r))
+           (List.tl (src u))
+    in
+    (* The kernel as the optimiser sees it, whose parameters name no device: the
+       device is its store's. *)
+    let fits () =
+      match Option.bind (device x) (fun d -> List.assoc_opt d cores) with
+      | Some c -> Option.is_some (Heuristic.kernel_row c ret)
+      | None -> false
+    in
+    let row = List.exists inlined own && fits () in
+    Some (call (sink ~kernel:(kernel_info ~row ()) [ ret ]) args)
 
 let split_kernels =
-  Pattern_matcher.v
-    (fun () -> [
-      rule
-        (Upat.v ~op:(ops Op.[ Store; End ]) ~name:"x" ())
-        (fun m -> split_store (m "x"));
-    ])
+  Pattern_matcher.v (fun () ->
+      [
+        rule_ctx
+          (Upat.v ~op:(ops Op.[ Store; End ]) ~name:"x" ())
+          (fun ctx m -> split_store ctx (m "x"));
+      ])
 
 (* Cleanups for speed and runnability. *)
 let pm_cleanups =
@@ -2102,6 +2124,169 @@ let store_mapped sink =
     List.iter rebuilt nodes;
     at sink
 
+(* Rows
+
+   A stage that reduces rows, as a norm's sum of squares or a softmax's maximum,
+   is computed where it is read when each kernel reading it, with it computed in
+   place, is a row kernel whose layout fits ({!Heuristic.row}): the kernel's
+   threads then share the row's reductions, computed once a row, where the stage
+   would take a launch and a round trip through memory. Each round inlines the
+   stages that read no stage inlined in the same round, so that a softmax's
+   maximum first joins the stage of its sum, then both join the division. The
+   ranges an inlined stage's reductions close are recorded in [rows]: the kernel
+   that computes such a reduction, whichever pass placed it there, is a row
+   kernel where its layout still fits ({!split_store}). Without optimisations
+   ({!Setting.noopt}) a row kernel would reduce its row again at each output, so
+   no stage is inlined. *)
+
+(* The kernels reading [x], each once, as the stage or store of their value:
+   [None] where [x] reaches one other than as its value, as through an index or
+   a range's bound. *)
+let readers parents =
+  let memo = Tbl.create 256 in
+  let rec go x =
+    match Tbl.find_opt memo x with
+    | Some r -> r
+    | None ->
+        Tbl.replace memo x None;
+        let union a b = a @ List.filter (fun c -> not (List.memq c a)) b in
+        let one p =
+          match op p with
+          | Op.Stage when nth p 0 == x -> Some [ p ]
+          | Op.Store when nth p 1 == x -> Some [ p ]
+          | Op.Reduce when nth p 0 == x -> go p
+          | Op.Stage | Op.Store | Op.Reduce | Op.Index | Op.Range | Op.Call
+          | Op.Sink | Op.After | Op.End ->
+              None
+          | _ -> go p
+        in
+        let r =
+          List.fold_left
+            (fun acc p ->
+              match (acc, one p) with
+              | Some a, Some b -> Some (union a b)
+              | _ -> None)
+            (Some []) (parents x)
+        in
+        Tbl.replace memo x r;
+        r
+  in
+  go
+
+let rec inline_rows ~cores ~rows tsink =
+  let nodes = toposort ~calls:Skip tsink in
+  let parents = Tbl.create 256 in
+  List.iter
+    (fun u ->
+      List.iter
+        (fun s ->
+          Tbl.replace parents s
+            (u :: Option.value (Tbl.find_opt parents s) ~default:[]))
+        (src_without_body u))
+    nodes;
+  let parents x = Option.value (Tbl.find_opt parents x) ~default:[] in
+  let readers = readers parents in
+  let local v x = x == v || not (List.mem (op x) Op.[ Stage; After ]) in
+  let reduces v =
+    List.exists
+      (fun x -> op x = Op.Reduce)
+      (toposort ~calls:Skip ~gate:(local v) v)
+  in
+  let device st =
+    Option.bind (opts st).device (fun d -> List.assoc_opt d cores)
+  in
+  (* The reads inlined this round, each with its value. *)
+  let inlined_reads = Tbl.create 16 in
+  let taken = ref [] in
+  let with_reads v =
+    let memo = Tbl.create 64 in
+    let rec go x =
+      match Tbl.find_opt inlined_reads x with
+      | Some y -> y
+      | None when not (local v x) -> x
+      | None -> (
+          match Tbl.find_opt memo x with
+          | Some y -> y
+          | None ->
+              let y = replace x ~src:(List.map go (src x)) in
+              Tbl.replace memo x y;
+              y)
+    in
+    go v
+  in
+  let row c kernel =
+    match op kernel with
+    | Op.Stage ->
+        Heuristic.row c (List.tl (src kernel)) (with_reads (nth kernel 0))
+    | _ ->
+        Heuristic.row c
+          (List.tl (src (nth kernel 0)))
+          (with_reads (nth kernel 1))
+  in
+  let try_stage st =
+    let reads = parents st in
+    let read p = op p = Op.Index && nth p 0 == st in
+    let reads_taken =
+      List.exists
+        (fun x -> op x = Op.Index && List.memq (nth x 0) !taken)
+        (toposort ~calls:Skip ~gate:(local (nth st 0)) (nth st 0))
+    in
+    match device st with
+    | Some (c : Heuristic.cores)
+      when c.at_once
+           && (not (kept_whole st))
+           && reads <> [] && List.for_all read reads && (not reads_taken)
+           && reduces (nth st 0) -> (
+        let kernels =
+          List.fold_left
+            (fun acc u ->
+              match (acc, readers u) with
+              | Some a, Some b ->
+                  Some (a @ List.filter (fun k -> not (List.memq k a)) b)
+              | _ -> None)
+            (Some []) reads
+        in
+        match kernels with
+        | None | Some [] -> ()
+        | Some kernels ->
+            List.iter
+              (fun u -> Tbl.replace inlined_reads u (inlined (nth st 0) st u))
+              reads;
+            if List.for_all (fun k -> Option.is_some (row c k)) kernels then begin
+              taken := st :: !taken;
+              List.iter
+                (fun u ->
+                  if op u = Op.Reduce then
+                    List.iter
+                      (fun r ->
+                        if op r = Op.Range then
+                          Hashtbl.replace rows (axis_id r) ())
+                      (List.tl (src u)))
+                (toposort ~calls:Skip ~gate:(local (nth st 0)) (nth st 0))
+            end
+            else List.iter (Tbl.remove inlined_reads) reads)
+    | _ -> ()
+  in
+  List.iter (fun x -> if op x = Op.Stage then try_stage x) nodes;
+  if !taken = [] then tsink
+  else
+    let pm =
+      Pattern_matcher.v (fun () ->
+          [
+            rule
+              (Upat.f
+                 (Upat.f (var "src") Op.Stage ~allow_any_len:true ~name:"buf")
+                 Op.Index ~allow_any_len:true ~name:"idx")
+              (fun m ->
+                if List.memq (m "buf") !taken then
+                  Some (inlined (m "src") (m "buf") (m "idx"))
+                else None);
+          ])
+    in
+    inline_rows ~cores ~rows
+      (graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() tsink
+         (Before_sources pm))
+
 let get_kernel_graph ~cores tsink =
   let threads =
     List.filter_map
@@ -2117,10 +2302,20 @@ let get_kernel_graph ~cores tsink =
     graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() tsink
       (After_sources pm_no_indexing_calls)
   in
-  let tsink =
+  (* The identities of the ranges the reductions of stages computed where they
+     are read close: a kernel computing one is a row kernel. *)
+  let rows = Hashtbl.create 4 in
+  let cleanups tsink =
     graph_rewrite ~calls:Skip ~pass:Fixed_point
       ~ctx:(stage_reads ~threads tsink) tsink
       (After_sources pm_cleanups)
+  in
+  let tsink = cleanups tsink in
+  let tsink =
+    if setting Setting.noopt || not (setting Setting.rows) then tsink
+    else
+      let inlined = inline_rows ~cores ~rows tsink in
+      if inlined == tsink then tsink else cleanups inlined
   in
   let ranges =
     List.filter (fun x -> op x = Op.Range) (toposort ~calls:Skip tsink)
@@ -2152,7 +2347,7 @@ let get_kernel_graph ~cores tsink =
       (After_sources pm_no_indexing_calls)
   in
   let tsink =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() tsink
+    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:(rows, cores) tsink
       (Before_sources split_kernels)
   in
   let tsink =

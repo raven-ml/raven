@@ -120,6 +120,20 @@ val get_kernel_graph :
         - an index of storage whose every write is invalid is invalid;
         - a store of a value into itself does nothing;
      }
+     {- unless {!Setting.noopt} is set or {!Setting.rows} is off, a stage on a
+        device whose kernels run their points at once, that no pass must keep
+        whole or as an argument ({!Ops.type-keep}), whose value runs a reduction
+        and which only kernels read, each as their value, is computed in each
+        kernel that reads it where each such kernel, with the stage's value in
+        place, is a row kernel whose layout fits ({!Heuristic.row}). Each kernel
+        that computes such a stage's reduction, wherever later steps place it,
+        and whose layout still fits ({!Heuristic.kernel_row}), is marked a row
+        kernel ({!Ops.kernel_info}'s [row]), which the optimiser lays out along
+        its row; one a later step changed so that the layout no longer fits is
+        left unmarked, to the optimiser's other rules. The step repeats while a
+        stage is inlined, a stage reading one inlined in the same round waiting
+        for the next, and the rules above are applied again after it;
+     }
      {- a value of no range that [k] kernels compute, each kernel being a
         stage or a store or end whose ranges are all closed, is staged once,
         in one element, and read by each, when [(k - 1) n > 360], [n] the

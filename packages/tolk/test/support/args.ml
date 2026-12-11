@@ -235,9 +235,10 @@ let kernel =
             triple (few [ "test"; "r_4" ]) opts (option opts)
           in
           let* estimates, beam = pair estimates (few [ 0; 2 ]) in
-          let+ optimized, kernel, split = triple bool bool split in
+          let* optimized, kernel, split = triple bool bool split in
+          let+ row = bool in
           Ops.kernel_info ~name ~applied_opts ?opts_to_apply ?estimates ~beam
-            ~optimized ~kernel ?split ());
+            ~optimized ~kernel ?split ~row ());
       fields =
         [
           f "name" (few [ "test"; "r_4" ]) (fun k name -> { k with name });
@@ -251,6 +252,7 @@ let kernel =
           f "kernel" Gen.bool (fun k kernel -> { k with kernel });
           f "split" ~eq:(Option.equal eq_split) split (fun k split ->
               { k with split });
+          f "row" Gen.bool (fun k row -> { k with row });
         ];
       node = (fun k -> Ops.sink ~kernel:k [ x ]);
     }

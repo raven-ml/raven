@@ -222,16 +222,52 @@ let split k v =
   O.((part 0 (nth k 0 // v) * v) + part 1 v)
 
 let pm_split_ranges =
-  Pattern_matcher.v
-    (fun () -> [
-      rule_ctx
-        Upat.O.(Upat.op Op.Range ~name:"r" % Upat.cvar "c")
-        (fun ctx m ->
-          mark_range_mod ctx (m "r") (m "c");
-          None);
-      rule_ctx (Upat.op Op.Sink ~name:"x") (fun ctx m ->
-          do_substitute ctx (m "x") split);
-    ])
+  Pattern_matcher.v (fun () ->
+      [
+        rule_ctx
+          Upat.O.(Upat.op Op.Range ~name:"r" % Upat.cvar "c")
+          (fun ctx m ->
+            mark_range_mod ctx (m "r") (m "c");
+            None);
+        rule_ctx (Upat.op Op.Sink ~name:"x") (fun ctx m ->
+            do_substitute ctx (m "x") split);
+      ])
+
+(* A reduction over [n] reading a range it does not close as its quotient by
+   [n], as a row's reductions read a flat range of rows and their elements, [r /
+   n], splits the range, so that the reduction runs in the quotient's range
+   alone and the remainder's points share it. *)
+let pm_split_row_ranges =
+  Pattern_matcher.v (fun () ->
+      [
+        rule_ctx (Upat.op Op.Reduce ~name:"red") (fun ctx m ->
+            let red = m "red" in
+            let closed =
+              List.filter (fun r -> op r = Op.Range) (List.tl (src red))
+            in
+            let row c =
+              List.exists
+                (fun r ->
+                  is_literal (nth r 0)
+                  &&
+                  match (value (nth r 0), value c) with
+                  | `Int a, `Int b -> Bigint.equal a b
+                  | _ -> false)
+                closed
+            in
+            List.iter
+              (fun x ->
+                match src x with
+                | [ r; c ]
+                  when op x = Op.Div
+                       && op r = Op.Range
+                       && is_literal c && row c
+                       && not (List.memq r closed) ->
+                    mark_range_mod ctx r c
+                | _ -> ())
+              (toposort ~calls:Skip (nth red 0));
+            None);
+      ])
 
 (* Effects *)
 

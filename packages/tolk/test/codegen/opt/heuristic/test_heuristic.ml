@@ -5700,6 +5700,173 @@ let longest_padded =
         (rest 2);
       equal ~msg:"grouped" int 1 (K.group_for_reduces o))
 
+(* Rows *)
+
+let sm_89 =
+  Cstyle.without_compiler
+    (Result.get_ok (Helpers.Target.of_string "CUDA:CUDA:sm_89"))
+
+(* [out[i, j] = x[i, j] * Σ_k x[i, k]²] over [m] rows of [n] float32, its row
+   strided ([x[k, i]]) where [column], and its sink marked a row kernel where
+   [marked]: a norm's sum of squares and its scaling of the row. *)
+let norm ?(column = false) ?(marked = false) m n =
+  let i = Ops.range ~axis_type:Weak (Int m) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int n) [ 1 ]
+  and k = Ops.range ~axis_type:Weak (Int n) [ 2 ] in
+  let x = Shape.param ~shape:[ Int (m * n) ] 1 Float32
+  and out = Shape.param ~shape:[ Int (m * n) ] 0 Float32 in
+  let at a b = Ops.load (Ops.index x [ Ops.O.((a * Ops.int n) + b) ]) [] in
+  let squares =
+    let e = if column then at k i else at i k in
+    Ops.reduce Ops.O.(e * e) Op.Add [ k ]
+  in
+  let out_at = Ops.index out [ Ops.O.((i * Ops.int n) + j) ] in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~row:marked ())
+    [ Ops.end_ (Ops.store out_at Ops.O.(at i j * squares)) [ i; j ] ]
+
+(* [out[i] = Σ_k x[i, k] + max_l x[i, l]]: two reductions of a row, neither
+   reading the other, stored at the rows alone. *)
+let sum_and_max m n =
+  let i = Ops.range ~axis_type:Weak (Int m) [ 0 ]
+  and k = Ops.range ~axis_type:Weak (Int n) [ 1 ]
+  and l = Ops.range ~axis_type:Weak (Int n) [ 2 ] in
+  let x = Shape.param ~shape:[ Int (m * n) ] 1 Float32
+  and out = Shape.param ~shape:[ Int m ] 0 Float32 in
+  let at r = Ops.load (Ops.index x [ Ops.O.((i * Ops.int n) + r) ]) [] in
+  let v =
+    Ops.O.(Ops.reduce (at k) Op.Add [ k ] + Ops.reduce (at l) Op.Max [ l ])
+  in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store (Ops.index out [ i ]) v) [ i ] ]
+
+(* [out[i] = Σ_j key[j] * x[i, j] * Σ_k x[i, k]²], [key[j] = Σ_m y[m, j]] over
+   [m] of 512: a product reading a row's norm, whose factor is a reduction of
+   another extent. *)
+let keyed_norm m n =
+  let i = Ops.range ~axis_type:Weak (Int m) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int n) [ 1 ]
+  and k = Ops.range ~axis_type:Weak (Int n) [ 2 ]
+  and l = Ops.range ~axis_type:Weak (Int 512) [ 3 ] in
+  let x = Shape.param ~shape:[ Int (m * n) ] 1 Float32
+  and y = Shape.param ~shape:[ Int (512 * n) ] 2 Float32
+  and out = Shape.param ~shape:[ Int m ] 0 Float32 in
+  let at a b = Ops.load (Ops.index x [ Ops.O.((a * Ops.int n) + b) ]) [] in
+  let squares = Ops.reduce Ops.O.(at i k * at i k) Op.Add [ k ] in
+  let key =
+    Ops.reduce
+      (Ops.load (Ops.index y [ Ops.O.((l * Ops.int n) + j) ]) [])
+      Op.Add [ l ]
+  in
+  let v = Ops.reduce Ops.O.(key * at i j * squares) Op.Add [ j ] in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store (Ops.index out [ i ]) v) [ i ] ]
+
+(* The row layout {!Heuristic.row} finds for [sink]'s one store, as its threads
+   and lanes. *)
+let layout sink =
+  let st =
+    List.find (fun u -> Ops.op u = Store) (Ops.toposort ~calls:Skip sink)
+  in
+  let at = List.tl (Ops.src (Ops.nth st 0)) in
+  Option.map
+    (fun (r : Heuristic.row) -> (r.threads, r.lanes))
+    (Heuristic.row (Heuristic.cores sm_89) at (Ops.nth st 1))
+
+(* [norm] reading a stage of a value of workgroup memory: the stage's value is
+   computed by another kernel, whose storage is not the row's. *)
+let staged_local m n =
+  let i = Ops.range ~axis_type:Weak (Int m) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int n) [ 1 ]
+  and k = Ops.range ~axis_type:Weak (Int n) [ 2 ]
+  and s = Ops.range ~axis_type:Weak (Int (m * n)) [ 3 ] in
+  let tile = Shape.param ~addrspace:Local ~shape:[ Int (m * n) ] 1 Float32
+  and out = Shape.param ~shape:[ Int (m * n) ] 0 Float32 in
+  let staged =
+    Ops.bufferize
+      ~opts:{ device = None; addrspace = Global; keep = Removable }
+      (Ops.load (Ops.index tile [ s ]) [])
+      [ s ]
+  in
+  let at a b = Ops.index staged [ Ops.O.((a * Ops.int n) + b) ] in
+  let squares = Ops.reduce Ops.O.(at i k * at i k) Op.Add [ k ] in
+  let out_at = Ops.index out [ Ops.O.((i * Ops.int n) + j) ] in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store out_at Ops.O.(at i j * squares)) [ i; j ] ]
+
+let rows =
+  group "rows"
+    [
+      cases ~id:string_of_int
+        "a row of n takes the fewest threads that hold at most 16 values each, \
+         with lanes of 4 where 4 t divides n"
+        [ 8; 2048; 2880; 8192 ] (fun n ->
+          let want =
+            match n with
+            | 8 -> Some (1, 1)
+            | 2048 -> Some (128, 4)
+            | 2880 -> Some (192, 1)
+            | _ -> None
+          in
+          equal (option (pair int int)) want (layout (norm 4 n)));
+      test
+        "a product reading a row's norm, whose factor reduces another extent, \
+         is no row kernel" (fun () ->
+          equal (option (pair int int)) None (layout (keyed_norm 4 2048)));
+      test "a row read from a stage of workgroup memory takes the row layout"
+        (fun () ->
+          equal
+            (option (pair int int))
+            (Some (128, 4))
+            (layout (staged_local 4 2048)));
+      test "a row read along a column is no row kernel" (fun () ->
+          equal (option (pair int int)) None (layout (norm ~column:true 4 2048)));
+      test
+        "reductions of a row stored at the rows alone, neither reading the \
+         other, are no row kernel" (fun () ->
+          equal (option (pair int int)) None (layout (sum_and_max 4 2048)));
+      test "a marked row kernel takes its row layout" (fun () ->
+          let k = K.v (norm ~marked:true 4 2048) sm_89 in
+          K.convert_loop_to_global k;
+          let k = Heuristic.hand_coded_optimizations k in
+          let size a =
+            match List.nth (K.full_shape k) a with Ops.Int n -> n | _ -> -1
+          in
+          equal (list int) [ 128 ]
+            (List.map size (K.axes_of ~reduce:true k [ Local ])));
+      test "apply_opts lays out a marked row kernel unsearched under a search"
+        (fun () ->
+          let k = K.v (norm ~marked:true 4 2048) sm_89 in
+          K.convert_loop_to_global k;
+          let want = K.applied_opts (Heuristic.hand_coded_optimizations k) in
+          let ast =
+            Postrange.apply_opts
+              ~beam:(fun _ -> failwith "the kernel was searched")
+              ~hand_coded:Heuristic.hand_coded_optimizations
+              (norm ~marked:true 4 2048) sm_89
+          in
+          let got =
+            match Ops.arg ast with
+            | Kernel i -> i.applied_opts
+            | _ -> fail "no kernel information"
+          in
+          equal (list (Testable.make ~pp:Opt.pp ~equal:Opt.equal)) want got);
+      test
+        "hand_coded_optimizations raises on a marked row kernel whose row no \
+         layout fits" (fun () ->
+          let k = K.v (norm ~marked:true 4 8192) sm_89 in
+          K.convert_loop_to_global k;
+          match Heuristic.hand_coded_optimizations k with
+          | _ -> fail "the kernel was laid out"
+          | exception Invalid_argument msg ->
+              let why = "whose layout does not fit" in
+              let n = String.length why in
+              equal string why
+                (String.sub msg
+                   (max 0 (String.length msg - n))
+                   (min n (String.length msg))));
+    ]
+
 let () =
   exit
     (Windtrap.run "Tolk.Heuristic"
@@ -5714,6 +5881,7 @@ let () =
              range_types;
              typed_kernels;
            ];
+         rows;
          group "streaming"
            [
              no_shared;

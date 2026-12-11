@@ -301,6 +301,11 @@ val mv : bool t
     ({!Heuristic.hand_coded_optimizations}), from [MV]. Defaults to [true].
     Reaches {!Output}. *)
 
+val rows : bool t
+(** [rows] lets a schedule compute a row's reductions in the kernel that reads
+    them, a row kernel ({!Heuristic.row}), from [ROWS]. Defaults to [true].
+    Reaches {!Output}. *)
+
 val dmc : bool t
 (** [dmc] keeps code generation from merging loads, and stores, of consecutive
     elements into vector accesses ({!Coalesce.memory_coalescing}), from [DMC].

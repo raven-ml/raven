@@ -3941,6 +3941,71 @@ let narrow_fma (Fma dt, seed) =
   let got = Nx.to_array (Nx.cast Nx.float64 y) in
   equal (list string) [] (Kernels_cases.Narrow_fma.misses f a b c got)
 
+(* Rows assembled with other pieces
+
+   A row computed where it is read, stored as a piece of storage that other
+   kernels store pieces of: a softmax of 4 rows of 2048 above the exponentials
+   of 4 more, and a cache of 8 rows of 2048 with a row's RMS norm appended. They
+   compile, and give eager's values within 1e-6 of the largest. *)
+type assembly = Softmax_exp | Appended
+
+let assemble piece a b =
+  match piece with
+  | Softmax_exp -> Nx.concatenate ~axis:0 [ Nx.softmax ~axes:[ 1 ] a; Nx.exp b ]
+  | Appended -> Nx.concatenate ~axis:0 [ a; Nx.rms_norm ~eps:1e-6 b ]
+
+let assembled =
+  let d = 2048 in
+  let draw i s = Nx.Rng.normal ~key:(Nx.Rng.key i) Nx.float32 s in
+  Windtrap.cases "a row stored as a piece among others gives eager's values"
+    ~id:(fun (name, _, _, _) -> name)
+    [
+      ("softmax above exponentials", Softmax_exp, [| 4; d |], [| 4; d |]);
+      ("norm appended to a cache", Appended, [| 8; d |], [| 1; d |]);
+    ]
+    (fun (_, piece, sa, sb) ->
+      let _, (module S : Nx.Devices) = on_gpu () in
+      let a = draw 1 sa and b = draw 2 sb in
+      let eager = Nx.to_array (assemble piece a b) in
+      let jit =
+        Rune.jit
+          Nx.Ptree.(tensor @-> tensor @-> returns tensor)
+          (assemble piece) (Nx.place S.on a) (Nx.place S.on b)
+      in
+      let scale =
+        Array.fold_left (fun m x -> Float.max m (Float.abs x)) 0. eager
+      in
+      equal
+        (Testable.array (Testable.float (1e-6 *. scale)))
+        eager
+        (Nx.to_array (Nx.place Nx.Host.on jit)))
+
+(* A softmax of the top [k] of [n] values widened from bfloat16, as a router
+   weighs its experts: the row reads the widened values through the stored
+   indices, on one thread at 8 and on 32 at 128. It gives eager's weights within
+   1e-6 and eager's indices. *)
+let weigh_top (k, n) =
+  let _, (module S : Nx.Devices) = on_gpu () in
+  let x = Nx.Rng.normal ~key:(Nx.Rng.key 3) Nx.bfloat16 [| 2; n |] in
+  let route x =
+    let top, ids = Nx.top_k ~k (Nx.cast Nx.float32 x) in
+    (Nx.softmax ~axes:[ 1 ] top, ids)
+  in
+  let weights, ids = route x in
+  let jit_weights, jit_ids =
+    Rune.jit
+      Nx.Ptree.(tensor @-> returns (pair tensor tensor))
+      route (Nx.place S.on x)
+  in
+  equal
+    (Testable.array (Testable.float 1e-6))
+    (Nx.to_array weights)
+    (Nx.to_array (Nx.place Nx.Host.on jit_weights));
+  equal
+    (Testable.array Testable.int64)
+    (Nx.to_array ids)
+    (Nx.to_array (Nx.place Nx.Host.on jit_ids))
+
 let () =
   exit
     (run "Rune.jit on a GPU"
@@ -4097,6 +4162,23 @@ let () =
              prop ~examples:Softmaxes.examples
                "softmax and log_softmax within rune.mli's bounds" Softmaxes.gen
                softmax_law;
+           ];
+         group "rows"
+           [
+             prop ~count:4 ~examples:Rows.examples
+               "a row's reductions and what reads them compile to eager's \
+                values" (Gen.with_pp Rows.pp Rows.gen) (fun c ->
+                 let d, s = on_gpu () in
+                 let (Rows.F dt) = c.Rows.dtype in
+                 assume (has_float64 d || not (Nx.Dtype.equal dt Nx.float64));
+                 Rows.law s c);
+             assembled;
+             Windtrap.cases
+               ~id:(fun (k, n) -> Printf.sprintf "top %d of %d" k n)
+               "a softmax of the top values widened gives eager's weights and \
+                indices"
+               [ (8, 256); (128, 4096) ]
+               weigh_top;
            ];
          group "multiply-adds"
            [

@@ -3314,6 +3314,241 @@ let q4_k_products =
         (experts [| 2L; 0L; 4L; 2L; 1L; 3L; 2L; 0L; 1L |]);
     ]
 
+(* Rows on sm_89
+
+   A row's reductions are computed in the kernel that reads them, by one
+   workgroup a row (Tolk.Heuristic.row), where a layout fits the row and the row
+   runs along memory; elsewhere the schedule keeps the kernels it makes without
+   the rule (Tolk.Setting.rows). The fused kernels do the unfused kernels' work,
+   twice at most, beside the combine of each workgroup's partials: each of its
+   [t] threads reads the [t] partials of each shared buffer, a step of at most 4
+   operations, the reduction's compare and select and its loop's increment and
+   test. A row reduced again at each of its outputs would do [n] times its
+   work. *)
+
+module Rows = Rune_support.Rows
+
+let unfused f = Tolk.Setting.(context [ B (rows, false) ]) f
+
+(* The program's values are stored as float64, a cast its last kernel
+   computes. *)
+let row_program (c : Rows.t) () =
+  let (Rows.F dt) = c.dtype in
+  Nx.cast Nx.float64 (Rows.apply c dt (Nx.cast dt (Rows.input c)))
+
+let row_kernels c = List.length (Lowered.sources ~target:sm_89 (row_program c))
+
+(* The sizes of the shared buffers a CUDA source declares. *)
+let shared_sizes source =
+  let key = "__shared__" in
+  let n = String.length source and k = String.length key in
+  let rec scan i acc =
+    if i + k > n then acc
+    else if String.sub source i k <> key then scan (i + 1) acc
+    else
+      let l = String.index_from source i '[' in
+      let r = String.index_from source l ']' in
+      scan r (int_of_string (String.sub source (l + 1) (r - l - 1)) :: acc)
+  in
+  scan 0 []
+
+let combine_step = 4
+
+let fused_class (c : Rows.t) =
+  Rows.reduces c.program && Rows.fits c.n && not c.first
+
+let row_case ?(rows = 4) ?(first = false) program n =
+  {
+    Rows.program;
+    dtype = F Nx.float32;
+    rows;
+    n;
+    first;
+    specials = false;
+    seed = 1;
+  }
+
+let rows_on_sm_89 =
+  let fused =
+    List.concat_map
+      (fun p -> List.map (fun n -> row_case p n) [ 1; 8; 32; 2048; 2880; 4096 ])
+      Rows.[ Rms; Layer; Softmax; Log_softmax; L2; Argmax; Sum_dot; Gathered ]
+    @ Rows.[ row_case ~rows:512 Rms 2048; row_case ~rows:4096 Softmax 128 ]
+  in
+  let refused =
+    List.concat_map
+      (fun p ->
+        List.map (fun n -> row_case p n) [ 24; 100; 4128; 8192 ]
+        @ [ row_case ~first:true p 2048; row_case ~first:true p 128 ])
+      Rows.[ Rms; Layer; Softmax; Argmax; Sum_dot; Gathered ]
+    @ Rows.[ row_case Col_divide 2048; row_case ~rows:128 Col_divide 128 ]
+  in
+  let id c = Format.asprintf "%a" Rows.pp c in
+  (* The work law for [program] of [rows] rows. *)
+  let work_of ~rows program =
+    Rune_support.Compiled.here ();
+    let on = Lowered.sources ~target:sm_89 program in
+    let ops, _ = Lowered.work ~target:sm_89 program in
+    let off, _ = unfused (fun () -> Lowered.work ~target:sm_89 program) in
+    let combine =
+      List.fold_left
+        (fun s (_, _, src) ->
+          List.fold_left
+            (fun s t -> s + (combine_step * rows * t * t))
+            s (shared_sizes src))
+        0 on
+    in
+    at_most int ~msg:"operations" ~than:((2 * off) + combine) ops
+  in
+  let work (c : Rows.t) = work_of ~rows:c.rows (row_program c) in
+  let law (c : Rows.t) =
+    cover "fused" (fused_class c);
+    cover "along the first axis" c.first;
+    cover "past the fit" (not (Rows.fits c.n));
+    work c
+  in
+  group "rows"
+    [
+      Windtrap.cases ~id
+        "a row's reductions are computed in the kernel that reads them" fused
+        (fun c ->
+          Rune_support.Compiled.here ();
+          equal int ~msg:"kernels" 1 (row_kernels c));
+      Windtrap.cases ~id
+        "a row that does not fit or does not run along memory keeps its kernels"
+        refused (fun c ->
+          Rune_support.Compiled.here ();
+          equal int ~msg:"kernels"
+            (unfused (fun () -> row_kernels c))
+            (row_kernels c));
+      (* An RMS norm reads its rows and its scale and writes its output: past 2
+         buffers a kernel, a value reading them is staged first. Whatever the
+         kernels then hold, they compile and keep the work law. *)
+      Windtrap.cases ~id
+        "past the buffers a kernel may take, the kernels do the unfused \
+         kernels' work twice at most"
+        Rows.[ row_case Rms 2048; row_case Layer 2048; row_case Softmax 2048 ]
+        (fun c ->
+          Tolk.Setting.(context [ B (max_kernel_buffers, 2) ]) (fun () ->
+              work c));
+      (* A router's experts and weights for 1 or 4 tokens, the top [k] of [n]
+         logits widened from bfloat16 and their softmax: the indices are stored,
+         and the row reads the widened values through them, a gather, on one
+         thread at 8, with no shared buffer, and on 32 at 128, with one of 32
+         partials for its maximum and one for its sum. It keeps the work law. *)
+      Windtrap.cases
+        ~id:(fun (tokens, k, n, _) ->
+          Printf.sprintf "%d tokens, top %d of %d" tokens k n)
+        "a softmax of the top values widened, read through their stored \
+         indices, adds one kernel at most to the indices' on sm_89"
+        [
+          (1, 8, 256, []);
+          (4, 8, 256, []);
+          (1, 128, 4096, [ 32; 32 ]);
+          (4, 128, 4096, [ 32; 32 ]);
+        ]
+        (fun (tokens, k, n, partials) ->
+          let x =
+            Nx.Rng.normal ~key:(Nx.Rng.key 3) Nx.bfloat16 [| tokens; n |]
+          in
+          let top () = Nx.top_k ~k (Nx.cast Nx.float32 x) in
+          let routed () =
+            let values, ids = top () in
+            Nx.add (Nx.softmax ~axes:[ 1 ] values) (Nx.cast Nx.float32 ids)
+          in
+          let kernels f = List.length (Lowered.sources ~target:sm_89 f) in
+          at_most int ~msg:"kernels"
+            ~than:(kernels (fun () -> snd (top ())) + 1)
+            (kernels routed);
+          let shared f =
+            List.sort Int.compare
+              (List.concat_map
+                 (fun (_, _, src) -> shared_sizes src)
+                 (Lowered.sources ~target:sm_89 f))
+          in
+          equal (list int) ~msg:"shared buffers"
+            (List.sort Int.compare (shared (fun () -> snd (top ())) @ partials))
+            (shared routed);
+          work_of ~rows:tokens routed);
+      (* Rows of 128 gathered along the first axis of 256 rows: consecutive
+         elements of a row lie a row of storage apart, reduced with the output
+         along the first axis, stored transposed, reversed along the columns,
+         from every second column, or at offsets of rows and columns the program
+         passes: a layout along the columns reads memory in order, the reversed
+         ones descending, every second element of a line. *)
+      Windtrap.cases
+        ~id:(fun (name, _) -> name)
+        "a row gathered along the first axis keeps its kernels"
+        (let x = Nx.Rng.normal ~key:(Nx.Rng.key 4) Nx.float32 [| 256; 128 |] in
+         let ids =
+           Nx.create Nx.int64 [| 128 |]
+             (Array.init 128 (fun i -> Int64.of_int (2 * i)))
+         in
+         let rows () = Nx.take ~axis:0 ids x in
+         let passed () =
+           let offsets n f =
+             Nx.create Nx.int64 n (Array.init 128 (fun i -> Int64.of_int (f i)))
+           in
+           let at =
+             Nx.add
+               (offsets [| 128; 1 |] (fun i -> 256 * i))
+               (offsets [| 1; 128 |] Fun.id)
+           in
+           Nx.take at (Nx.reshape [| 32768 |] x)
+         in
+         [
+           ("log-sum-exp", fun () -> Nx.logsumexp ~axes:[ 0 ] (rows ()));
+           ( "softmax stored transposed",
+             fun () -> Nx.transpose (Nx.softmax ~axes:[ 0 ] (rows ())) );
+           ( "softmax of columns reversed, stored transposed",
+             fun () ->
+               Nx.transpose
+                 (Nx.softmax ~axes:[ 0 ] (Nx.flip ~axes:[ 1 ] (rows ()))) );
+           ( "log-sum-exp of every second column",
+             fun () ->
+               let wide =
+                 Nx.Rng.normal ~key:(Nx.Rng.key 5) Nx.float32 [| 256; 256 |]
+               in
+               Nx.logsumexp ~axes:[ 0 ]
+                 (Nx.take ~axis:0 ids (Nx.slice [ A; Rs (0, 256, 2) ] wide)) );
+           ( "log-sum-exp at passed offsets",
+             fun () -> Nx.logsumexp ~axes:[ 0 ] (passed ()) );
+           ( "softmax at passed offsets, stored transposed",
+             fun () -> Nx.transpose (Nx.softmax ~axes:[ 0 ] (passed ())) );
+         ])
+        (fun (_, f) ->
+          Rune_support.Compiled.here ();
+          let kernels () = List.length (Lowered.sources ~target:sm_89 f) in
+          equal int ~msg:"kernels" (unfused kernels) (kernels ()));
+      (* [x * rsqrt (mean x² + eps)] with [eps] an input: past 2 buffers a
+         kernel, the sum of the mean and [eps] reads two, so the mean is staged
+         on its own, a reduction of no output along the row, which keeps the
+         general rules. *)
+      test
+        "a norm whose epsilon is an input compiles on sm_89 past the buffers a \
+         kernel may take, its kernels within the work law" (fun () ->
+          Rune_support.Compiled.here ();
+          let c = row_case Rms 2048 in
+          let program () =
+            let x = Rows.input c in
+            let eps = Nx.create Nx.float32 [| 1 |] [| 1e-6 |] in
+            let mean = Nx.mean ~axes:[ 1 ] ~keepdims:true (Nx.square x) in
+            Nx.cast Nx.float64 (Nx.mul x (Nx.rsqrt (Nx.add mean eps)))
+          in
+          Tolk.Setting.(context [ B (max_kernel_buffers, 2) ]) (fun () ->
+              let ops, _ = Lowered.work ~target:sm_89 program in
+              let off, _ =
+                unfused (fun () -> Lowered.work ~target:sm_89 program)
+              in
+              let combine = combine_step * c.rows * 128 * 128 in
+              at_most int ~msg:"operations" ~than:((2 * off) + combine) ops));
+      prop ~count:30 ~examples:(fused @ refused)
+        "the kernels do the unfused kernels' work twice at most, beside the \
+         combine of the partials"
+        (Gen.with_pp Rows.pp Rows.gen)
+        law;
+    ]
+
 let () =
   exit
     (run "Lower_reduce"
@@ -3346,4 +3581,5 @@ let () =
          q4_k_products;
          work_bounds;
          cases;
+         rows_on_sm_89;
        ])

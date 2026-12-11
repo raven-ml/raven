@@ -2087,6 +2087,416 @@ let four_first ~waste ~core_threads k =
     let product = product_four_first ~waste ~core_threads k in
     fun _ -> product
 
+let taken_cores (ren : Renderer.t) =
+  (* A selected core the target lacks is none, as {!Opt.Tc} refuses it. *)
+  let cores =
+    match setting Setting.tc_select with
+    | -1 -> ren.tensor_cores
+    | n when n >= 0 -> Option.to_list (List.nth_opt ren.tensor_cores n)
+    | _ -> []
+  in
+  (* [TC=2] lays out a core's shape without its instruction. *)
+  if setting Setting.use_tc = 1 then List.filter (Renderer.takes_core ren) cores
+  else []
+
+type cores = {
+  tensor : Tc.t list;
+  at_once : bool;
+  local_threads : int;
+  simd_threads : int;
+  shared_bytes : int;
+  thread_registers : int option;
+}
+
+let cores (ren : Renderer.t) =
+  {
+    tensor = taken_cores ren;
+    at_once = ren.has_local;
+    local_threads = ren.local_threads_max;
+    simd_threads = ren.simd_threads;
+    shared_bytes = ren.shared_max;
+    thread_registers = ren.thread_registers;
+  }
+
+(* Rows
+
+   A row kernel reduces a row and reads the reductions along it: a norm's sum of
+   squares and its scaling of the row, a softmax's maximum, its sum and its
+   division. Each reduction closes one range of the row's extent [n], and the
+   kernel's output, if it runs along the row, runs on a range of its own, as a
+   norm's [out[i, j] = x[i, j] * w[j] / sqrt (Σ_k x[i, k]²)] runs [k] and [j]
+   along row [i], one workgroup a row whose [t] threads share both.
+
+   Split by one workgroup's threads, each holding [n / t] of the row, the
+   reductions are computed once a row. Unsplit, each output along the row would
+   compute them again. *)
+
+type row = {
+  n : int;
+  threads : int;
+  lanes : int;
+  output : Ops.t option;
+  reduced : Ops.t list;
+}
+
+let extent r =
+  if op r <> Op.Range || not (is_literal (nth r 0)) then None
+  else
+    match value (nth r 0) with
+    | `Int n when Bigint.fits_int n -> Some (Bigint.to_int n)
+    | _ -> None
+
+(* Whether the positions [at] of storage read each of [rows] in their last
+   position alone, in one term [t] of it for which [term r t] holds, or
+   [gathered terms t] of the position's [terms]; [reads r x] is whether [x]
+   reads [r] along the row. *)
+let along ?(gathered = fun _ _ -> false) ~reads ~term rows at =
+  match List.rev at with
+  | [] -> true
+  | last :: before ->
+      let terms = split_uop (get_idx last) Op.Add in
+      let alone r =
+        match List.filter (reads r) terms with
+        | [ t ] ->
+            (term r t || gathered terms t) && not (reads r (get_valid last))
+        | _ -> false
+      in
+      List.for_all
+        (fun r ->
+          (not (List.exists (reads r) before))
+          && ((not (reads r last)) || alone r))
+        rows
+
+(* The threads a row of [n] takes: one thread a row of at most [upcast_max],
+   else the fewest multiple of a SIMD group's threads, at most a workgroup's and
+   as many as a float sum adds partials ({!Chains.chain}), that holds at most
+   [upcast_max] of the row a thread, in registers and shared memory. *)
+let row_threads (c : cores) n reds =
+  let sum f =
+    List.fold_left (fun s u -> s + f (Dtype.itemsize (dtype u))) 0 reds
+  in
+  let bytes = sum Fun.id and words = sum (fun b -> (b + 3) / 4) in
+  let fits t =
+    n mod t = 0
+    && n / t <= K.upcast_max
+    && (t = 1 || (t <= c.local_threads && t * bytes <= c.shared_bytes))
+    &&
+    match c.thread_registers with
+    | None -> true
+    | Some b -> n / t * words <= b
+  in
+  let simd = max 1 c.simd_threads in
+  let most = min c.local_threads Chains.chain / simd in
+  List.find_opt fits (1 :: List.init most (fun i -> (i + 1) * simd))
+
+let row (c : cores) at v =
+  let inside x = x == v || not (List.mem (op x) Op.[ Stage; After ]) in
+  let nodes = toposort ~calls:Skip ~gate:inside v in
+  let reds = List.filter (fun x -> op x = Op.Reduce) nodes in
+  let closed u = List.filter (fun x -> op x = Op.Range) (List.tl (src u)) in
+  let one u = match closed u with [ r ] -> extent r | _ -> None in
+  let n =
+    match List.map one reds with
+    | Some n :: rest when List.for_all (( = ) (Some n)) rest -> Some n
+    | _ -> None
+  in
+  match n with
+  | None -> None
+  | Some _ when not c.at_once -> None
+  (* Storage, a barrier or code made for the threads a builder chose would not
+     hold for the row's. *)
+  | Some _
+    when List.exists Postrange.fixes_threads nodes
+         || List.exists
+              (fun a ->
+                List.exists Postrange.fixes_threads
+                  (toposort ~calls:Skip ~gate:inside a))
+              at ->
+      None
+  | Some n -> (
+      let reduced =
+        List.fold_left
+          (fun acc u ->
+            acc @ List.filter (fun r -> not (List.memq r acc)) (closed u))
+          [] reds
+      in
+      let read_by_reduction r =
+        List.exists (fun u -> Nodes.mem r (ranges u)) reds
+      in
+      let outs =
+        List.fold_left
+          (fun acc x ->
+            Nodes.fold
+              (fun r acc -> if List.memq r acc then acc else acc @ [ r ])
+              (ranges x) acc)
+          [] at
+      in
+      (* Whether each node of [x] that reads [r] takes its quotient by a
+         constant [ok] accepts. *)
+      let quotient ok x r =
+        List.for_all
+          (fun y ->
+            (not (List.memq r (src y)))
+            || op y = Op.Div
+               && nth y 0 == r
+               && is_literal (nth y 1)
+               &&
+               match value (nth y 1) with
+               | `Int d -> Bigint.fits_int d && ok (Bigint.to_int d)
+               | _ -> false)
+          (toposort ~calls:Skip ~gate:inside x)
+      in
+      (* A flat range of rows and their elements, which the reductions read only
+         as its row, [r / n]: the output runs along its remainder. *)
+      let flat r =
+        match extent r with
+        | Some e when e > n && e mod n = 0 ->
+            read_by_reduction r
+            && List.for_all
+                 (fun u ->
+                   (not (Nodes.mem r (ranges u))) || quotient (( = ) n) u r)
+                 reds
+        | _ -> false
+      in
+      let along_row r =
+        (extent r = Some n && not (read_by_reduction r)) || flat r
+      in
+      match List.filter along_row outs with
+      | _ :: _ :: _ -> None
+      | outputs -> (
+          let flats = List.filter flat outputs in
+          let reads r x =
+            Nodes.mem r (ranges x)
+            && not (List.memq r flats && quotient (( = ) n) x r)
+          in
+          let term r t =
+            t == r
+            || List.memq r flats
+               && op t = Op.Mod
+               && nth t 0 == r
+               && is_literal (nth t 1)
+               &&
+               match value (nth t 1) with
+               | `Int d -> Bigint.equal d (Bigint.of_int n)
+               | _ -> false
+          in
+          let rows = outputs @ reduced in
+          (* A row's range divided or taken modulo a constant, other than a flat
+             range's row and element, would be split into two ranges
+             ({!Simplify.pm_split_ranges}), so the kernel laid out would have no
+             range of the row's extent. *)
+          let divided =
+            List.exists
+              (fun y ->
+                (op y = Op.Mod || op y = Op.Div)
+                && List.memq (nth y 0) rows
+                && not
+                     (List.memq (nth y 0) flats
+                     && is_literal (nth y 1)
+                     &&
+                     match value (nth y 1) with
+                     | `Int d -> Bigint.equal d (Bigint.of_int n)
+                     | _ -> false))
+              nodes
+          in
+          (* The ranges each node runs in: a reduction's own run inside each
+             range around a node that reads it. A reduction is computed again at
+             each point of a range around it it does not read, unless the range
+             is the row's, whose threads share it. *)
+          let around = Tbl.create 64 in
+          let get x = Option.value (Tbl.find_opt around x) ~default:[] in
+          let add x rs =
+            let have = get x in
+            Tbl.replace around x
+              (have @ List.filter (fun r -> not (List.memq r have)) rs)
+          in
+          add v outs;
+          List.iter
+            (fun p ->
+              match op p with
+              | Op.Reduce -> add (nth p 0) (closed p @ get p)
+              | _ -> List.iter (fun s -> add s (get p)) (src p))
+            (List.rev nodes);
+          (* A reduction reading a range only as its quotient by a constant is
+             the same at each point of a quotient. *)
+          let again u =
+            let own = ranges u in
+            List.exists
+              (fun r ->
+                (not (List.memq r rows))
+                && ((not (Nodes.mem r own)) || quotient (fun d -> d > 1) u r))
+              (get u)
+          in
+          let storage x =
+            op x = Op.Index
+            &&
+            match addrspace (nth x 0) with
+            | Some (Dtype.Local | Dtype.Reg) -> false
+            | _ -> true
+          in
+          (* A read's term of the last position computed from values read from
+             storage, reaching ranges only through them, as the values of a
+             router's top read through the indices its sort decodes, gathers:
+             the row's elements lie where the data puts them, whatever their
+             stride. The row's layout loses only where another would read along
+             memory, along an axis: a range other than the row's, or a flat
+             range's row [r / n], that the last position of the store or of a
+             read takes as a term, times [1] or [-1]. A gathered position
+             holding another term that is an axis, as [x[ids[r] * 128 + c]], or
+             a term whose data depends on such a range, as [x[pos[r] + j[c]]] on
+             the store's [c], or a gathered term computing from a range itself,
+             is refused. A flat range's row is no such dependence: the data of
+             each row's gather depends on its row. *)
+          let signed_one u =
+            is_literal u
+            &&
+            match value u with
+            | `Int d -> Bigint.(equal (abs d) one)
+            | _ -> false
+          in
+          let rec axis_of u =
+            match op u with
+            | Op.Range -> Some u
+            | Op.Div
+              when List.memq (nth u 0) flats && quotient (( = ) n) u (nth u 0)
+              ->
+                Some u
+            | Op.Mul when signed_one (nth u 1) -> axis_of (nth u 0)
+            | Op.Mul when signed_one (nth u 0) -> axis_of (nth u 1)
+            | _ -> None
+          in
+          let last_terms at =
+            match List.rev at with
+            | [] -> []
+            | last :: _ -> split_uop (get_idx last) Op.Add
+          in
+          let axes =
+            List.filter_map
+              (fun u ->
+                match axis_of u with
+                | Some a when not (List.memq a rows) -> Some a
+                | _ -> None)
+              (last_terms at
+              @ List.concat_map
+                  (fun x ->
+                    if storage x then last_terms (List.tl (src x)) else [])
+                  nodes)
+          in
+          (* The nodes of [u] outside reads of storage, and those of the reads,
+             up to a stage: what [u] computes, and what its data depends on. *)
+          let computed u =
+            toposort ~calls:Skip ~gate:(fun u -> not (storage u)) u
+          in
+          let read u =
+            List.concat_map
+              (fun w ->
+                List.filter storage (if storage w then [ w ] else src w))
+              (u :: computed u)
+            |> List.concat_map (fun x -> toposort ~calls:Skip ~gate:inside x)
+          in
+          let gathered terms t =
+            (not (List.exists (fun u -> op u = Op.Range) (computed t)))
+            && List.for_all
+                 (fun u ->
+                   (u == t || axis_of u = None)
+                   &&
+                   let deps = read u in
+                   not
+                     (List.exists
+                        (fun a -> op a = Op.Range && List.memq a deps)
+                        axes))
+                 terms
+          in
+          let laid_out =
+            along ~reads ~term rows at
+            && List.for_all
+                 (fun x ->
+                   (not (storage x))
+                   || along ~gathered ~reads ~term rows (List.tl (src x)))
+                 nodes
+          in
+          (* Whether a reduction reads another's value, as a softmax's sum reads
+             its maximum. *)
+          let reduces = Tbl.create 64 in
+          List.iter
+            (fun x ->
+              if
+                List.exists
+                  (fun s -> op s = Op.Reduce || Tbl.mem reduces s)
+                  (src x)
+              then Tbl.replace reduces x ())
+            nodes;
+          let dependent =
+            List.exists
+              (fun u -> op (nth u 0) = Op.Reduce || Tbl.mem reduces (nth u 0))
+              reds
+          in
+          (* A kernel of one reduction, or of several none of which reads
+             another, stored at the rows alone, computes each row once as it is:
+             it is no row kernel. *)
+          if
+            (outputs = [] && not dependent)
+            || List.exists read_by_reduction reduced
+            || List.exists again reds || divided || not laid_out
+          then None
+          else
+            match row_threads c n reds with
+            | None -> None
+            | Some t ->
+                let lanes = if t > 1 && n mod (4 * t) = 0 then 4 else 1 in
+                Some
+                  {
+                    n;
+                    threads = t;
+                    lanes;
+                    output = List.nth_opt outputs 0;
+                    reduced;
+                  }))
+
+(* [k] laid out as its row [r] says: the row's ranges split by [r.lanes] into
+   vectors, then by [r.threads] into one group's threads, which the output along
+   the row and the other reductions' ranges join
+   ({!Postrange.Scheduler.apply_opt}), then what each thread holds unrolled, the
+   reductions' before the output's. *)
+let lay_row k (r : row) =
+  let k = K.copy k in
+  let refused why =
+    invalid_arg
+      (Printf.sprintf "the row layout of %s is refused: %s" (K.colored_shape k)
+         why)
+  in
+  let split x amount target =
+    match
+      K.apply_opt k
+        (Opt.Split { axis = axis_of k x; amount; target; top = false })
+    with
+    | Ok _ -> ()
+    | Error why -> refused why
+  in
+  let output = Option.to_list r.output in
+  if r.lanes > 1 then
+    List.iter (fun x -> split x r.lanes Upcast) (output @ r.reduced);
+  let each = r.n / r.lanes / r.threads in
+  if r.threads > 1 then begin
+    split (List.hd r.reduced) r.threads Local;
+    (* A range the threads take whole leaves no range behind. *)
+    let shared x =
+      match rest_of k x with Some u -> extent u = Some each | None -> each = 1
+    in
+    if not (List.for_all shared (output @ r.reduced)) then
+      refused "a range of the row did not join the group"
+  end;
+  if each > 1 then List.iter (fun x -> split x 0 Upcast) (r.reduced @ output);
+  (* A row of one thread leaves the workgroup's threads to the rows. *)
+  if r.threads = 1 then locals k;
+  k
+
+let kernel_row c ast =
+  match List.filter (fun u -> op u = Op.Store) (toposort ~calls:Skip ast) with
+  | [ st ] when op (nth st 0) = Op.Index ->
+      row c (List.tl (src (nth st 0))) (nth st 1)
+  | _ -> None
+
 (* The rules for a kernel that is not streamed and takes no tensor core. *)
 let general ~core_threads k =
   (* make a copy so it does not mutate the input *)
@@ -2161,8 +2571,16 @@ let hand_coded_with ~core_threads k =
   let no_trip u =
     op u = Op.Range && Dtype.Value.(compare (vmax u) (of_int 0)) < 0
   in
+  let marked = match arg (K.ast k) with Kernel i -> i.row | _ -> false in
   if List.exists no_trip (Nodes.to_list (backward_slice ~calls:Skip (K.ast k)))
   then K.copy k
+  else if marked then
+    match kernel_row (cores (K.ren k)) (K.ast k) with
+    | Some r -> lay_row k r
+    | None ->
+        invalid_arg
+          (Printf.sprintf "%s is a row kernel whose layout does not fit"
+             (K.colored_shape k))
   else
     let s = streams k in
     (* A layout's guards upcast a copy in the columns layout, so they run only
@@ -2224,23 +2642,6 @@ let hand_coded_with ~core_threads k =
 
 let hand_coded_optimizations k =
   hand_coded_with ~core_threads:(K.ren k).core_threads k
-
-let taken_cores (ren : Renderer.t) =
-  (* A selected core the target lacks is none, as {!Opt.Tc} refuses it. *)
-  let cores =
-    match setting Setting.tc_select with
-    | -1 -> ren.tensor_cores
-    | n when n >= 0 -> Option.to_list (List.nth_opt ren.tensor_cores n)
-    | _ -> []
-  in
-  (* [TC=2] lays out a core's shape without its instruction. *)
-  if setting Setting.use_tc = 1 then List.filter (Renderer.takes_core ren) cores
-  else []
-
-type cores = { tensor : Tc.t list; at_once : bool }
-
-let cores (ren : Renderer.t) =
-  { tensor = taken_cores ren; at_once = ren.has_local }
 
 (* The cores of [ren] that {!Opt.Tc} takes for a contraction of [dtype_in]
    operands accumulated in [dtype_out], whatever its extents. *)

@@ -30,6 +30,16 @@ let split u =
        (Pm.append Simplify.pm_split_ranges
           (Pm.with_ctx Simplify.pm_flatten_range)))
 
+let split_rows u =
+  Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:(Ops.Tbl.create 8) u
+    (After_sources
+       (Pm.concat
+          [
+            Simplify.pm_split_row_ranges;
+            Simplify.pm_split_ranges;
+            Pm.with_ctx Simplify.pm_flatten_range;
+          ]))
+
 let simplify u =
   Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:(Ops.Tbl.create 8) u
     (After_sources
@@ -503,6 +513,21 @@ let splitting =
             kernel [ Ops.end_ (store_at r Ops.O.(r % Ops.int 2)) [ r ] ]
           in
           equal (list int) [ 2; 4 ] (sizes (split u)));
+      cases
+        "with pm_split_row_ranges, a sum over 8 reading a range it does not \
+         close as its quotient by 8 splits the range there; by another \
+         divisor, or without it, the range stays"
+        ~id:(fun (d, rows) -> Printf.sprintf "/%d rows=%b" d rows)
+        [ (8, true); (4, true); (8, false) ]
+        (fun (d, rows) ->
+          (* [out[r] = Σ_k x[(r / d) * d + k]] over [r] of 32, [k] of 8. *)
+          let r = range 32 0 and k = range 8 1 in
+          let x = buf ~slot:1 Float32 in
+          let row = Ops.O.(r // Ops.int d * Ops.int d) in
+          let red = sum (Ops.load (Ops.index x [ Ops.O.(row + k) ]) []) [ k ] in
+          let u = kernel [ Ops.end_ (store_at r red) [ r ] ] in
+          let want = if d = 8 && rows then [ 4; 8; 8 ] else [ 8; 32 ] in
+          equal (list int) want (sizes (if rows then split_rows u else split u)));
       cases "a remainder by a constant that is not an integer leaves the range"
         ~id:(Format.asprintf "%a" Ops.pp)
         [ Ops.bool true; Ops.float 2. ]

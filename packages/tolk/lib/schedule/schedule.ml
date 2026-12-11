@@ -1075,10 +1075,11 @@ type numbering = {
    ([in_order]), where it is scheduled and the parameters it is given ([scope]),
    which its order reads ({!storage_order}) and the function does not show,
    every setting and variable that shapes what compilation makes
-   ([Setting.shaping]), the types of each device's tensor cores and whether its
-   kernels run their points at once ([cores]), which decide the products that
-   share no kernel and the values computed where they are read, and the digest
-   of this library's sources, of which a schedule is a function. *)
+   ([Setting.shaping]), the types of each device's tensor cores, whether its
+   kernels run their points at once and the threads, shared memory and registers
+   of its workgroups ([cores]), which decide the products that share no kernel
+   and the values computed where they are read, and the digest of this library's
+   sources, of which a schedule is a function. *)
 let schedule_key ~scope ~cores fn_key =
   let core (tc : Tc.t) =
     Dtype.name tc.dtype_in ^ ">" ^ Dtype.name tc.dtype_out
@@ -1096,9 +1097,16 @@ let schedule_key ~scope ~cores fn_key =
     @ List.map (fun (k, v) -> k ^ "=" ^ v) (Setting.shaping ())
     @ List.map
         (fun (d, (c : Heuristic.cores)) ->
+          let registers =
+            Option.fold ~none:"-" ~some:string_of_int c.thread_registers
+          in
           String.concat " "
             ((d :: List.map core c.tensor)
-            @ if c.at_once then [ "at-once" ] else []))
+            @ (if c.at_once then [ "at-once" ] else [])
+            @ [
+                Printf.sprintf "threads=%d/%d shared=%d registers=%s"
+                  c.local_threads c.simd_threads c.shared_bytes registers;
+              ]))
         cores)
 
 (* [fn]'s numbering by its own order ({!numbering}): [fn] with its placeholders

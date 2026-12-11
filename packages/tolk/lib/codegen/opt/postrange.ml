@@ -550,7 +550,11 @@ module Scheduler = struct
      reductions close, while the buffers fit in shared memory along with
      [grouped]'s. A reduction that reads another reads the other's final value,
      which every thread combines from the shared buffer before its own partial:
-     the final reductions run in turn, one loop each. *)
+     the final reductions run in turn, one loop each. The first output axis of
+     [rng]'s size that no reduction reads, as a norm's output along the row it
+     sums, takes the threads last: its points then read the reductions every
+     thread combined, once a workgroup, where a workgroup for each point would
+     reduce the row again. *)
   let siblings k rng amt grouped =
     let top = outermost k in
     let red = reduce_ranges k in
@@ -572,8 +576,19 @@ module Scheduler = struct
           else (axes, grouped)
       | _ -> (axes, grouped)
     in
+    let along r =
+      List.mem (axis_type r) Axis_type.[ Global; Weak ]
+      && (not (List.memq r red))
+      && is_literal (nth r 0)
+      && Bigint.equal (size r) (size rng)
+      && (not (List.memq r (threadless k)))
+      && (not (List.memq r (unread_by_opaque k)))
+      && List.for_all (fun u -> not (mem_ranges r u)) (reduceops k)
+    in
     if not (List.for_all (fun u -> List.memq u top) (closers k rng)) then []
-    else List.rev (fst (List.fold_left take ([], grouped) top))
+    else
+      List.rev (fst (List.fold_left take ([], grouped) top))
+      @ Option.to_list (List.find_opt along (rngs k))
 
   (* Printing *)
 
@@ -1241,23 +1256,22 @@ let bound_by_memory ast =
     (fun u -> op u = Op.Range && bound_loads u)
     (toposort ~calls:Enter ast)
 
-(* Whether the builder of [ast], or of a body it calls, fixed its threads:
-   workgroup memory sized for one workgroup, registers for one thread, a
-   barrier every thread must reach, a matrix multiply-accumulate on a warp's
-   lanes, or code in the target's language. A split of an axis into threads or
-   lanes would leave each of them as the builder made it, for threads it did
-   not make. *)
-let threads_fixed ast =
-  List.exists
-    (fun u ->
-      match (op u, arg u) with
-      | (Op.Param | Op.Buffer | Op.Alloc), Param p ->
-          List.mem p.addrspace Dtype.[ Local; Reg ]
-      | (Op.Barrier | Op.Wmma), _ -> true
-      | Op.Call, _ -> (
-          match arg (body u) with Custom_function f -> f.fmt | _ -> false)
-      | _ -> false)
-    (toposort ~calls:Enter ast)
+(* Whether [u] was made for its builder's threads: workgroup memory sized for
+   one workgroup, registers for one thread, a barrier every thread must reach, a
+   matrix multiply-accumulate on a warp's lanes, or code in the target's
+   language. A split of an axis into threads or lanes would leave each of them
+   as the builder made it, for threads it did not make. *)
+let fixes_threads u =
+  match (op u, arg u) with
+  | (Op.Param | Op.Buffer | Op.Alloc), Param p ->
+      List.mem p.addrspace Dtype.[ Local; Reg ]
+  | (Op.Barrier | Op.Wmma), _ -> true
+  | Op.Call, _ -> (
+      match arg (body u) with Custom_function f -> f.fmt | _ -> false)
+  | _ -> false
+
+(* Whether the builder of [ast], or of a body it calls, fixed its threads. *)
+let threads_fixed ast = List.exists fixes_threads (toposort ~calls:Enter ast)
 
 (* Weak ranges
 
@@ -1390,6 +1404,9 @@ let apply_opts ?beam ~hand_coded ast ren =
           in
           List.iter apply opts;
           k
+      (* A row kernel takes its row layout, which no search would find: rangeify
+         computed its rows where they are read for that layout. *)
+      | Some { row = true; applied_opts = []; _ }, _ -> hand_coded k
       | _, Some search
         when not (bound_by_memory ast || Lazy.force fixed) ->
           search k

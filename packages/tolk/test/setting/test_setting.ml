@@ -844,6 +844,7 @@ let outputs =
       B (no_memory_planner, true);
       B (reduceop_split_size, 10);
       B (reduceop_split_threshold, 4);
+      B (rows, false);
       B (split_reduceop, false);
       B (stage, false);
       B (use_tc, 2);
@@ -901,6 +902,7 @@ let variables =
       ("REDUCEOP_SPLIT_THRESHOLD", key reduceop_split_threshold);
       ("REDUCEOP_SPLIT_SIZE", key reduceop_split_size);
       ("MV", key mv);
+      ("ROWS", key rows);
       ("DMC", key dmc);
       ("EXPAND_SSA", key expand_ssa);
       ("BEAM_PADTO", key beam_padto);

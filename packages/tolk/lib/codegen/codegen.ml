@@ -2147,10 +2147,15 @@ let apply_opts ?beam sink ren =
 let simplified sink =
   (* collapse loads reduce (indexing by a tensor) *)
   let sink = rewrite Simplify.pm_load_collapse sink in
+  let rows =
+    match arg sink with
+    | Kernel { row = true; _ } -> Simplify.pm_split_row_ranges
+    | _ -> Pattern_matcher.v (fun () -> [])
+  in
   let sink =
     graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:(Tbl.create 8) sink
       (After_sources
-         (Simplify.pm_split_ranges ++ lift Simplify.pm_flatten_range))
+         (rows ++ Simplify.pm_split_ranges ++ lift Simplify.pm_flatten_range))
   in
   (* symbolic (NOTE: this is a requirement for pm_simplify_ranges to be
      correct) *)

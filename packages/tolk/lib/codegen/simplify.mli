@@ -48,9 +48,18 @@ val pm_split_ranges : (Ops.t Ops.Tbl.t, Ops.t) Ops.Pattern_matcher.t
 (** [pm_split_ranges] splits a range of constant size [n] whose remainder by a
     constant [c] dividing [n] is taken, and that is neither a warp nor a device
     axis, into an outer range of size [n / c] and an inner one of size [c], with
-    a context that starts empty. The split is applied, and the result
-    simplified, when the kernel's {!Op.Sink} is reached; only a sink carrying
-    kernel information is rewritten. *)
+    a context that starts empty. The first such [c] found splits the range. The
+    split is applied, and the result simplified, when the kernel's {!Op.Sink} is
+    reached; only a sink carrying kernel information is rewritten. *)
+
+val pm_split_row_ranges : (Ops.t Ops.Tbl.t, Ops.t) Ops.Pattern_matcher.t
+(** [pm_split_row_ranges] marks for {!pm_split_ranges}, which it runs before in
+    the same rewrite, a range that a reduction does not close but reads as its
+    quotient by a constant [c] equal to the size of a range the reduction
+    closes, when [c] divides the range's size. The reduction then runs in the
+    outer range alone and the inner range's points share it, as a row kernel's
+    reductions read a flat range of rows and their elements
+    ({!Ops.kernel_info}'s [row]). *)
 
 (** {1:effects Effects} *)
 

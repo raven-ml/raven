@@ -222,6 +222,7 @@ let kernel_infos =
               optimized = false;
               kernel = true;
               split = None;
+              row = false;
             }
             (Ops.kernel_info ()));
     ]
@@ -1199,7 +1200,7 @@ let keys =
                  599e85b510a09e4770127f849799cf1990ac380aa47e1829cf118dfe11b6b099
                  ea3532c23bcdd1689917ab0028975ef26657e497324035bc4f4bb01ff0205b31
                  a200be1facbc06e2fa9a3b70ef1d161c2be00e21a4f76f4495f0b4b8f3141c50
-                 65509f20339d8474bcaa80e45538e80c171089f8f7b197a23638f5492e4681aa
+                 3680dd1b3a615c5757863647c9cf106f52a813ed6e49edb3a8449987435c3c1d
                |});
     ]
 

@@ -211,13 +211,17 @@ module Scheduler : sig
       the sibling's first weak reduce axis that the amount divides and that only
       such reductions close, while the group's buffers fit in shared memory. The
       group's threads then share each sibling, which each thread would otherwise
-      run whole. A reduction that reads another reads the other's final value:
-      the reductions that combine the threads' partials run one after another,
-      each after those it reads. The shared memory a group's buffers take is
-      checked whenever a kernel holding a group splits an axis: a buffer holds a
-      value for each thread and lane of the warp, local and upcast axes its
-      reduction reads, but not of an unrolled axis its reduction closes, whose
-      lanes it combines first.
+      run whole. The group then splits, last, the first global or weak output
+      axis of the split axis's size, of a known size, that no reduction reads
+      and that can take threads ({!threadless}), as a norm's output along the
+      row it reduces: its points read what each thread of the group combined. A
+      reduction that reads another reads the other's final value: the reductions
+      that combine the threads' partials run one after another, each after those
+      it reads. The shared memory a group's buffers take is checked whenever a
+      kernel holding a group splits an axis: a buffer holds a value for each
+      thread and lane of the warp, local and upcast axes its reduction reads,
+      but not of an unrolled axis its reduction closes, whose lanes it combines
+      first.
 
       It is [Error] with the reason if [opt] does not apply, leaving [k] as it
       was unless a tensor core's reduction is found ambiguous after its axes are
@@ -263,6 +267,12 @@ val split_targets : Opt.target -> Ops.Axis_type.t list
     [target]: global, local and weak axes to {!Opt.Upcast}, global and weak
     axes to {!Opt.Local}, and global axes to {!Opt.Global}. *)
 
+val fixes_threads : Ops.t -> bool
+(** [fixes_threads u] is [true] iff the node [u] is made for the threads and
+    lanes its builder chose: workgroup or register storage ({!Dtype.Local},
+    {!Dtype.Reg}), a barrier, a matrix multiply-accumulate, or a call of code in
+    the target's language. *)
+
 val threads_fixed : Ops.t -> bool
 (** [threads_fixed ast] is [true] iff the builder of the kernel [ast], or of a
     body it calls, fixed its threads: it holds workgroup or register storage
@@ -290,15 +300,18 @@ val apply_opts :
     unless the setting {!Setting.noopt} is set, [ast] already had optimisations
     applied, or it buffers values ({!Op.Stage}), applies [hand_coded]. A kernel
     one of whose loops, or of the loops of a body it calls, has a bound that
-    reads memory ({!Ops.bound_loads}) is not searched: its time depends on
-    what memory holds, which a search's samples do not, so it takes
-    [hand_coded] as without [beam]. A kernel whose builder fixed its threads is
-    neither searched nor given [hand_coded]: it, or a body it calls, holds
-    workgroup or register storage ({!Dtype.Local}, {!Dtype.Reg}), a barrier, a
-    matrix multiply-accumulate or custom code, made for the threads and lanes
-    its builder chose, which splitting its axes would change; the
-    optimisations it asks for still apply. A kernel [ast] already optimised
-    ([optimized]) is returned as it is.
+    reads memory ({!Ops.bound_loads}) is not searched: its time depends on what
+    memory holds, which a search's samples do not, so it takes [hand_coded] as
+    without [beam]. A kernel whose builder fixed its threads is neither searched
+    nor given [hand_coded]: it, or a body it calls, holds workgroup or register
+    storage ({!Dtype.Local}, {!Dtype.Reg}), a barrier, a matrix
+    multiply-accumulate or custom code, made for the threads and lanes its
+    builder chose, which splitting its axes would change; the optimisations it
+    asks for still apply. A kernel marked a row kernel ({!Ops.kernel_info}'s
+    [row]) that asks for none takes [hand_coded] in every case, [beam] given or
+    not: its rows are computed where they are read for that layout, which a
+    search would not keep. A kernel [ast] already optimised ([optimized]) is
+    returned as it is.
 
     Each role an axis takes keeps every effect, a store, a call or code in the
     target's language, running once for each step of the ranges it depends on

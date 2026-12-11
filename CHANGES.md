@@ -420,6 +420,10 @@ The changes most ported code meets:
 
 New:
 
+- On a GPU, a compiled norm or softmax computes its row's sums and maxima in
+  the kernel that reads the row, one workgroup's threads sharing it, when the
+  row fits a workgroup and runs along memory: Qwen4-35B-A3B's decode step runs
+  1,229 kernels for 1,422. `ROWS=0` (`Tolk.Setting.rows`) keeps them apart.
 - On a GPU, a compiled `Nx_quant.apply_experts` or `Nx_quant.apply` of float32
   rows over a Q4_K weight forms a decoded element as it sums it while its rows
   read each element at most 64 times in all, fewer for a heavier decode, where

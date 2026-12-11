@@ -589,7 +589,7 @@ let estimates : Ops.estimates codec =
 
 let kernel_info : Ops.kernel_info codec =
   let make name applied_opts opts_to_apply estimates beam optimized kernel split
-      : Ops.kernel_info =
+      row : Ops.kernel_info =
     let split =
       Option.map
         (fun (iterations, lo, hi) : Ops.split -> { iterations; lo; hi })
@@ -604,6 +604,7 @@ let kernel_info : Ops.kernel_info codec =
       optimized;
       kernel;
       split;
+      row;
     }
   in
   let get (f : Ops.kernel_info -> _) = f in
@@ -624,6 +625,7 @@ let kernel_info : Ops.kernel_info codec =
             Option.map
               (fun (s : Ops.split) -> (s.iterations, s.lo, s.hi))
               k.split))
+  |> field "row" ~default:false bool (get (fun k -> k.row))
   |> finish
 
 let target : Helpers.Target.t codec =
