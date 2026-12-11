@@ -450,33 +450,50 @@ module Scheduler = struct
 
   let union us vs = us @ List.filter (fun v -> not (List.memq v us)) vs
 
-  (* The bytes of shared memory the buffers of [grouped] take after a split by
-     [amt], with the axis [r] grown to [n] threads where [pad] is [(r, n)]. The
-     sizes may exceed an int, so the product is a node. *)
-  let smem ?pad k amt grouped =
+  (* The bytes of shared memory the buffers of [grouped] take once the axes
+     [split] are split by [amt] into threads or lanes, unrolled lanes if
+     [unrolled], with the axis [r] grown to [n] threads where [pad] is [(r, n)].
+     A reduction's buffer holds a value for each thread and lane of the warp,
+     local and upcast axes it reads, but not of an unrolled axis it closes,
+     whose lanes it combines before the buffer: a row's sum beside an output
+     axis of 16 lanes takes one value a thread, and a maximum inside a sum whose
+     axis is unrolled by 4 takes 4. The sizes may exceed an int, so the product
+     is a node. *)
+  let smem ?pad ?(split = []) ?(unrolled = false) k amt grouped =
     let shape = full_shape k and rngs = rngs k in
     let width a =
       match pad with
       | Some (r, n) when List.nth rngs a == r -> z n
       | _ -> sint_to_uop (List.nth shape a)
     in
-    let lanes =
-      List.fold_left
-        (fun p a -> mul p (width a))
-        (z amt)
-        (axes_of ~reduce:false k [ Upcast ] @ axes_of k [ Warp; Local ])
+    let held = axes_of k [ Upcast; Warp; Local ] in
+    let closes u r = List.memq r (List.tl (src u)) in
+    let holds ~unrolled u r =
+      (mem_ranges r u || closes u r) && not (unrolled && closes u r)
     in
-    let bytes =
-      List.fold_left (fun n u -> n + Dtype.itemsize (dtype u)) 0 grouped
+    let buffer u =
+      let split =
+        if List.exists (holds ~unrolled u) split then z amt else z Bigint.one
+      in
+      let lanes =
+        List.fold_left
+          (fun p a ->
+            let r = List.nth rngs a in
+            if holds ~unrolled:(axis_type r = Axis_type.Upcast) u r then
+              mul p (width a)
+            else p)
+          split held
+      in
+      mul lanes (int (Dtype.itemsize (dtype u)))
     in
-    mul lanes (int bytes)
+    List.fold_left (fun n u -> add n (buffer u)) (int 0) grouped
 
-  let smem_fits k amt grouped =
-    to_bool O.(smem k amt grouped <= int k.ren.shared_max)
+  let smem_fits k split amt grouped =
+    to_bool O.(smem ~split k amt grouped <= int k.ren.shared_max)
 
   (* prevents METAL compiler hangs *)
-  let check_smem ?pad k amt grouped =
-    let bytes = smem ?pad k amt grouped in
+  let check_smem ?pad ?split ?unrolled k amt grouped =
+    let bytes = smem ?pad ?split ?unrolled k amt grouped in
     check
       (to_bool O.(bytes <= int k.ren.shared_max))
       (strf "exceeds maximum shared memory size: needs %s, max %d"
@@ -525,14 +542,15 @@ module Scheduler = struct
       (reduceops k)
 
   (* [siblings k rng amt grouped] is the axes that a group of [rng] by [amt]
-     splits besides [rng], so that its threads share the kernel's independent
-     outermost reductions, as a check of many values combines many: without them
-     each thread runs the others whole. [rng]'s reductions must be outermost.
-     Each other outermost reduction gives its first reduce axis that [amt]
-     divides and that only outermost reductions close, while those reductions
-     read no grouped one nor are read by one, and the buffers fit in shared
-     memory along with [grouped]'s. A reduction that reads another stays out:
-     the two final reductions of the shared buffers would run one loop. *)
+     splits besides [rng], so that its threads share the kernel's other
+     outermost reductions, as a check of many values combines many, or a
+     softmax's sum reads its maximum: without them each thread runs the others
+     whole. [rng]'s reductions must be outermost. Each other outermost reduction
+     gives its first reduce axis that [amt] divides and that only outermost
+     reductions close, while the buffers fit in shared memory along with
+     [grouped]'s. A reduction that reads another reads the other's final value,
+     which every thread combines from the shared buffer before its own partial:
+     the final reductions run in turn, one loop each. *)
   let siblings k rng amt grouped =
     let top = outermost k in
     let red = reduce_ranges k in
@@ -546,20 +564,11 @@ module Scheduler = struct
           && List.for_all (fun c -> List.memq c top) (closers k r))
         (rngs k)
     in
-    let independent grouped u =
-      not
-        (List.exists
-           (fun g -> reaches ~calls:Skip u g || reaches ~calls:Skip g u)
-           grouped)
-    in
     let take (axes, grouped) u =
       match axis_of u with
       | Some r when not (List.memq u grouped || List.memq r axes) ->
-          let joining = closers k r in
-          let joined = union grouped joining in
-          if
-            List.for_all (independent grouped) joining && smem_fits k amt joined
-          then (r :: axes, joined)
+          let joined = union grouped (closers k r) in
+          if smem_fits k (rng :: r :: axes) amt joined then (r :: axes, joined)
           else (axes, grouped)
       | _ -> (axes, grouped)
     in
@@ -765,7 +774,10 @@ module Scheduler = struct
           let grouped =
             if groups then union grouped (closers k rng) else grouped
           in
-          if groups || group_for_reduces k > 0 then check_smem k amt grouped;
+          if groups || group_for_reduces k > 0 then begin
+            let unrolled = target = Upcast && is_reduce in
+            check_smem ~split:[ rng ] ~unrolled k amt grouped
+          end;
           if groups then begin
             let red = reduce_ranges k in
             (* An enclosing reduce runs its iterations in turn, each storing

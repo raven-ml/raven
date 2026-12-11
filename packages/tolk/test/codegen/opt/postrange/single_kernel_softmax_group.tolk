@@ -24,23 +24,25 @@
 22 Ops.CONST dtypes.weakfloat [] 1.4426950408889634
 23 Ops.MUL dtypes.f32 [21, 22]
 24 Ops.EXP2 dtypes.f32 [23]
-25 Ops.RANGE dtypes.weakint [2] (AxisType.WEAK, 2)
-26 Ops.ADD dtypes.weakint [4, 25]
-27 Ops.INDEX dtypes.f32 [8, 26]
-28 Ops.RANGE dtypes.weakint [10] (AxisType.WEAK, 1)
-29 Ops.MUL dtypes.weakint [28, 12]
-30 Ops.ADD dtypes.weakint [29, 14]
-31 Ops.ADD dtypes.weakint [4, 30]
-32 Ops.INDEX dtypes.f32 [8, 31]
-33 Ops.REDUCE dtypes.f32 [32, 28, 14] (Ops.MAX, 0)
-34 Ops.MUL dtypes.f32 [33, 19]
-35 Ops.ADD dtypes.f32 [27, 34]
-36 Ops.MUL dtypes.f32 [35, 22]
-37 Ops.EXP2 dtypes.f32 [36]
-38 Ops.REDUCE dtypes.f32 [37, 25] (Ops.ADD, 0)
-39 Ops.RECIP dtypes.f32 [38]
-40 Ops.MUL dtypes.f32 [24, 39]
-41 Ops.STORE dtypes.void [7, 40]
-42 Ops.END dtypes.void [41, 3, 5]
-43 Ops.SINK dtypes.void [42] KernelInfo(name="r_32_32_4_8_8_32", applied_opts=(Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.LOCAL)),), optimized=True)
+25 Ops.RANGE dtypes.weakint [10] (AxisType.WEAK, 2)
+26 Ops.MUL dtypes.weakint [25, 12]
+27 Ops.ADD dtypes.weakint [26, 14]
+28 Ops.ADD dtypes.weakint [4, 27]
+29 Ops.INDEX dtypes.f32 [8, 28]
+30 Ops.RANGE dtypes.weakint [10] (AxisType.WEAK, 1)
+31 Ops.MUL dtypes.weakint [30, 12]
+32 Ops.ADD dtypes.weakint [31, 14]
+33 Ops.ADD dtypes.weakint [4, 32]
+34 Ops.INDEX dtypes.f32 [8, 33]
+35 Ops.REDUCE dtypes.f32 [34, 30, 14] (Ops.MAX, 0)
+36 Ops.MUL dtypes.f32 [35, 19]
+37 Ops.ADD dtypes.f32 [29, 36]
+38 Ops.MUL dtypes.f32 [37, 22]
+39 Ops.EXP2 dtypes.f32 [38]
+40 Ops.REDUCE dtypes.f32 [39, 25, 14] (Ops.ADD, 0)
+41 Ops.RECIP dtypes.f32 [40]
+42 Ops.MUL dtypes.f32 [24, 41]
+43 Ops.STORE dtypes.void [7, 42]
+44 Ops.END dtypes.void [43, 3, 5]
+45 Ops.SINK dtypes.void [44] KernelInfo(name="r_32_32_4_8_8_8", applied_opts=(Opt(op=OptOps.SPLIT, axis=2, arg=(4, AxisType.LOCAL)),), optimized=True)
 

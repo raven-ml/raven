@@ -206,12 +206,18 @@ module Scheduler : sig
 
       A group, a local split of a reduce axis whose reductions no reduce axis
       encloses, also splits by its amount, into the same new axis, an axis of
-      each sibling: each other reduction no reduce axis encloses that reads no
-      grouped reduction and that no grouped reduction reads. The axis is the
-      sibling's first weak reduce axis that the amount divides and that only
+      each sibling: each other reduction no reduce axis encloses, whether or not
+      it reads a grouped reduction or a grouped reduction reads it. The axis is
+      the sibling's first weak reduce axis that the amount divides and that only
       such reductions close, while the group's buffers fit in shared memory. The
       group's threads then share each sibling, which each thread would otherwise
-      run whole.
+      run whole. A reduction that reads another reads the other's final value:
+      the reductions that combine the threads' partials run one after another,
+      each after those it reads. The shared memory a group's buffers take is
+      checked whenever a kernel holding a group splits an axis: a buffer holds a
+      value for each thread and lane of the warp, local and upcast axes its
+      reduction reads, but not of an unrolled axis its reduction closes, whose
+      lanes it combines first.
 
       It is [Error] with the reason if [opt] does not apply, leaving [k] as it
       was unless a tensor core's reduction is found ambiguous after its axes are

@@ -2856,31 +2856,48 @@ A matrix-vector workgroup's rows were the matrix's own; merged into D89.
   `nonzero` and `masked_select` goldens. On rune: missing (the old rune's
   `lower_linalg` goldens `qr_q` and `qr_r` went with its rewrite).
 
-## D101. A group shares its threads with the kernel's independent reductions
+## D101. A group shares its threads with the kernel's other reductions
 
 - **tinygrad:** `codegen/opt/postrange.py` (`apply_opt`: a local
   split of a reduce axis splits that axis alone, and sizes the shared
-  memory by the first reduction's type).
+  memory as the split's amount times the first reduction's type, times
+  every lane of every upcast axis that is not reduced and every thread of
+  the warp and local axes, whether or not the reduction reads them).
 - **tolk:** `Postrange.Scheduler.siblings`, `Postrange.Scheduler.smem` and
   its use in `Postrange.Scheduler.apply`.
 - **Differs:** a local split of an axis of reductions that no reduce axis
   encloses also splits, by the same threads, one axis of each other such
   reduction: its first weak axis that the reduction closes and the amount
-  divides, when only such reductions close it, when it neither reads a
-  grouped reduction nor is read by one, and while every grouped reduction's
-  buffer fits in shared memory. The shared memory checked is the sum of the
-  grouped reductions' buffers. A reduction that reads another stays out,
-  since the final reductions of shared buffers that one thread range closes
-  run as one loop.
+  divides, when only such reductions close it, and while every grouped
+  reduction's buffer fits in shared memory. A reduction that reads a grouped
+  one, or is read by one, joins: each final reduction of a shared buffer is
+  a loop of its own, after the final reductions it reads
+  (`merge_reduce_ends`). The shared memory checked is the sum of the grouped
+  reductions' buffers, each counted in the threads and lanes of the warp,
+  local and upcast axes it reads, an unrolled axis included: lanes of an
+  axis it does not read compute one value, and the lanes of an unrolled
+  axis it closes are combined before the buffer.
 - **Reason:** (d): the kernel of D100's `finite`, whose 16 threads each ran
   the other 147 reductions whole. On fudge's RTX 5000 Ada, rune's
   `Cuda/finite-of-148-float16` takes 165-174 us against 1.45 ms with the
-  group on the first reduction alone.
+  group on the first reduction alone. A softmax's sum left out of its
+  maximum's group runs whole in each thread, and a row's four maxima beside
+  16 lanes of an output axis none reads were counted 65536 bytes for 4096.
+  A row's reductions computed in the kernel that reads the row need both;
+  their speed is measured where that layout is.
 - **Pinned by:** the Postrange suite's cases `sibling_sums_group` (a
   reduction the amount does not divide stays out), `ten_sums_group` (eight
   of ten buffers fit) and `single_kernel_softmax_group` (the sum that reads
-  a maximum stays out); the Codegen suite's `two_grouped_stores_local`
-  goldens and its claim that a barrier follows each local store.
+  a maximum joins), and its `workgroups › a group of an int32 sum splits the
+  float sum beside it into its threads, one reading the other or not, …`,
+  `› a group shares its threads with four maxima of a row beside 16 lanes
+  of the output axis, which none reads` and `› apply_opt refuses a group
+  whose buffers, in the lanes and threads its maximum reads, pass the
+  shared memory` and `› apply_opt refuses an unroll of a sum's axis whose
+  lanes a grouped maximum inside the sum reads, past the shared memory`;
+  the Codegen suite's `two_grouped_stores_local` goldens,
+  its claim that a barrier follows each local store, and its `groups on
+  CUDA › a sum that reads a maximum shares the maximum's group, exactly`.
 
 ## D102. Withdrawn
 

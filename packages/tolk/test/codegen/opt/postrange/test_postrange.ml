@@ -1104,6 +1104,46 @@ let sums ?(meeting = Apart) ?(m = 0) n =
 
 let int_and_float_sums n = sums n
 
+(* [out[i, j] = x[i, j] + max_k x[i, k] + ...] over [m] rows of [n] float32,
+   with [maxima] maxima along the row, each over a range of its own: they read
+   the rows [i] and not the output axis [j]. *)
+let row_maxima ~maxima m n =
+  let i = Ops.range ~axis_type:Weak (Int m) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int n) [ 1 ] in
+  let x = Shape.param ~shape:[ Int (m * n) ] 1 Float32
+  and out = Shape.param ~shape:[ Int (m * n) ] 0 Float32 in
+  let at r = Ops.index x [ Ops.O.((i * Ops.int n) + r) ] in
+  let maximum a =
+    let k = Ops.range ~axis_type:Weak (Int n) [ 2 + a ] in
+    Ops.reduce (Ops.load (at k) []) Op.Max [ k ]
+  in
+  let v =
+    List.fold_left
+      (fun acc a -> Ops.O.(acc + maximum a))
+      (Ops.load (at j) [])
+      (List.init maxima Fun.id)
+  in
+  let out_at = Ops.index out [ Ops.O.((i * Ops.int n) + j) ] in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store out_at v) [ i; j ] ]
+
+(* [out[i, j] = sum_r max_k x[i, j, r, k]] over [m] rows, [n] outputs, [s] terms
+   and [l] values of float32: the maximum reads the sum's axis [r]. *)
+let maxima_in_sum m n s l =
+  let i = Ops.range ~axis_type:Weak (Int m) [ 0 ]
+  and j = Ops.range ~axis_type:Weak (Int n) [ 1 ]
+  and r = Ops.range ~axis_type:Weak (Int s) [ 2 ]
+  and k = Ops.range ~axis_type:Weak (Int l) [ 3 ] in
+  let x = Shape.param ~shape:[ Int (m * n * s * l) ] 1 Float32
+  and out = Shape.param ~shape:[ Int (m * n) ] 0 Float32 in
+  let at =
+    Ops.O.((((((i * Ops.int n) + j) * Ops.int s) + r) * Ops.int l) + k)
+  in
+  let maximum = Ops.reduce (Ops.load (Ops.index x [ at ]) []) Op.Max [ k ] in
+  let out_at = Ops.index out [ Ops.O.((i * Ops.int n) + j) ] in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.store out_at (Ops.reduce maximum Op.Add [ r ])) [ i; j ] ]
+
 (* [out[l, i, j] = sum_k a[l, i, k] * b[l, k, j]] of float16 [a] and [b] summed
    in float32, [l] a local axis of [threads] that both read, and [i], [j] and
    [k] of 32: a core takes [i], [j] and [k], and its threads join [l]'s. *)
@@ -1263,18 +1303,77 @@ let workgroups =
             (option (pair int string))
             (Some (1, reason))
             (Option.map cut (stepped k [ grouped 8; pad 8 24 ])));
+      test
+        "a group shares its threads with four maxima of a row beside 16 lanes \
+         of the output axis, which none reads" (fun () ->
+          (* Four buffers of 256 float32 values, 4096 bytes; counted in each of
+             the output axis's lanes, 65536. *)
+          let k = K.v (row_maxima ~maxima:4 4 4096) (target_renderer sm_89) in
+          K.convert_loop_to_global k;
+          ignore (apply k (split 1 16 Upcast));
+          ignore (apply k (grouped 256 k));
+          let local u =
+            List.exists (fun r -> Ops.axis_type r = Local) (List.tl (Ops.src u))
+          in
+          equal int 4 (List.length (List.filter local (K.reduceops k))));
+      test
+        "apply_opt refuses a group whose buffers, in the lanes and threads its \
+         maximum reads, pass the shared memory" (fun () ->
+          (* 256 threads of a maximum that reads 16 lanes and 4 threads of the
+             rows: 256 by 64 float32 values. *)
+          let k = K.v (row_maxima ~maxima:1 64 4096) (target_renderer sm_89) in
+          K.convert_loop_to_global k;
+          let reason = "exceeds maximum shared memory size: needs 65536" in
+          let cut (i, msg) =
+            ( i,
+              String.sub msg 0 (min (String.length reason) (String.length msg))
+            )
+          in
+          equal
+            (option (pair int string))
+            (Some (2, reason))
+            (Option.map cut
+               (stepped k
+                  [ (fun _ -> split 0 16 Upcast); across 4; grouped 256 ])));
+      test
+        "apply_opt refuses an unroll of a sum's axis whose lanes a grouped \
+         maximum inside the sum reads, past the shared memory" (fun () ->
+          (* 256 threads of a maximum that reads 16 lanes of the output axis:
+             16384 bytes, and 65536 once the sum's 4 are unrolled. *)
+          let k = K.v (maxima_in_sum 4 16 4 256) (target_renderer sm_89) in
+          K.convert_loop_to_global k;
+          let reason = "exceeds maximum shared memory size: needs 65536" in
+          let cut (i, msg) =
+            ( i,
+              String.sub msg 0 (min (String.length reason) (String.length msg))
+            )
+          in
+          let reduced n k =
+            let sized a = List.nth (K.full_shape k) a = Ops.Int n in
+            List.find sized (K.axes_of ~reduce:true k [ Weak ])
+          in
+          equal
+            (option (pair int string))
+            (Some (2, reason))
+            (Option.map cut
+               (stepped k
+                  [
+                    (fun _ -> split 1 16 Upcast);
+                    (fun k -> split (reduced 256 k) 256 Local);
+                    (fun k -> split (reduced 4 k) 4 Upcast);
+                  ])));
       cases
         "a group of an int32 sum splits the float sum beside it into its \
-         threads, unless one reads the other, the amount does not divide it or \
-         its buffer does not fit"
+         threads, one reading the other or not, unless the amount does not \
+         divide it or its buffer does not fit"
         ~id:fst
         (let on_sm_89 ast split = (ast, target_renderer sm_89, 256, split) in
          [
            ("apart", on_sm_89 (sums 1024) true);
            ( "the float sum reads the int32 sum",
-             on_sm_89 (sums ~meeting:Reads_int 1024) false );
+             on_sm_89 (sums ~meeting:Reads_int 1024) true );
            ( "the int32 sum reads the float sum",
-             on_sm_89 (sums ~meeting:Read_by_int 1024) false );
+             on_sm_89 (sums ~meeting:Read_by_int 1024) true );
            ("the float sum of 1000 values", on_sm_89 (sums ~m:1000 1024) false);
            (* A group of 16 takes 64 bytes for the int32 sum's buffer, all of
               the renderer's 64, and 128 with the float sum's. *)

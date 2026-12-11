@@ -3218,6 +3218,58 @@ let bfloat16_vectors_on_cuda =
         ~id:(Printf.sprintf "%d lanes") [ 2; 4 ] sum_on_cuda;
     ]
 
+(* [s[i] = Σ_l (x[i, l] - max_k x[i, k])] over [rows] rows of [n] float32: the
+   sum reads the maximum. A group of 32 threads of the maximum's axis splits the
+   sum's by the same threads. *)
+let shifted_sums rows n =
+  let s = Shape.param ~shape:[ Ops.Int rows ] 0 Float32
+  and x = Shape.param ~shape:[ Ops.Int (rows * n) ] 1 Float32 in
+  let i = Ops.range ~axis_type:Weak (Int rows) [ 0 ]
+  and k = Ops.range ~axis_type:Weak (Int n) [ 1 ]
+  and l = Ops.range ~axis_type:Weak (Int n) [ 2 ] in
+  let open Ops.O in
+  let at r = Ops.load (Ops.index x [ (i * int n) + r ]) [] in
+  let m = Ops.reduce (at k) Max [ k ] in
+  let opts_to_apply =
+    [ Opt.Split { axis = 1; amount = 32; target = Local; top = false } ]
+  in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~opts_to_apply ())
+    [
+      Ops.end_
+        (Ops.store (Ops.index s [ i ]) (Ops.reduce (at l - m) Add [ l ]))
+        [ i ];
+    ]
+
+let grouped_dependent_on_cuda () =
+  let d, r = on_cuda () in
+  let rows = 4 and n = 256 in
+  let x = small_integers 3 (rows * n) in
+  let row i = Array.sub x (i * n) n in
+  (* Sums of at most 256 integers of magnitude at most 4 are exact. *)
+  let exact =
+    Array.init rows (fun i ->
+        let m = Array.fold_left max min_int (row i) in
+        `Float (Float.of_int (Array.fold_left (fun s v -> s + v - m) 0 (row i))))
+  in
+  let prg = compiled_for r (shifted_sums rows n) in
+  let locals =
+    List.filter
+      (fun u -> is Buffer u && in_space Local u)
+      (Ops.src (Ops.nth prg 1))
+  in
+  equal ~msg:"a shared buffer for each reduction" int 2 (List.length locals);
+  equal (array Dtypes.value) exact
+    (List.assoc 0
+       (Run.on d prg [ (1, Array.map (fun v -> `Float (Float.of_int v)) x) ]))
+
+let grouped_on_cuda =
+  group "groups on CUDA"
+    [
+      test "a sum that reads a maximum shares the maximum's group, exactly"
+        grouped_dependent_on_cuda;
+    ]
+
 (* CUDA's renderer of the older GPU [arch], and the first GPU, which runs its
    kernels: NVRTC compiles their source to PTX of [arch], which the driver
    compiles for the GPU. *)
@@ -12880,6 +12932,7 @@ let () =
            tensor_cores_by_hand;
            accumulators;
            bfloat16_vectors_on_cuda;
+           grouped_on_cuda;
            emulated_vectors_on_cuda;
            byte_assemblies_on_cuda;
            words_on_cuda;
