@@ -349,16 +349,16 @@ let stored_readers tsink =
         found && all
 
 (* The copies the reads of the stages of a graph make of their values once
-   inlined ({!read_copies}): [by_axis] those of the stages over each range
-   axis. Reads at several distinct indices copy the value at each. The axes of
-   a stage's ranges are its own and name it while the cleanups rebuild it on
-   its rewritten value. [reduce_axes] holds the axes of the ranges a reduction
-   closes, with the reduction, [selections] the ranges each reduction's sum
-   is computed at when it selects one trip, and [collapsed] whether it does,
-   each once asked. [stored] tells, by an axis of their ranges, whether the
-   readers of the stages are stored as they are ({!stored_readers}).
-   [across] holds the axes of the ranges of the stages that a reduction reads
-   again at outputs their reads do not count ({!stage_reads}). [threads]
+   inlined ({!read_copies}): [by_axis] those of the stages over each range axis.
+   Reads at several distinct indices copy the value at each. The axes of a
+   stage's ranges are its own and name it while the cleanups rebuild it on its
+   rewritten value. [reduce_axes] holds the axes of the ranges a reduction
+   closes, with the reduction, [selections] the ranges each reduction's sum is
+   computed at when it selects one trip, and [collapsed] whether it does, each
+   once asked. [stored] tells, by an axis of their ranges, whether the readers
+   of the stages are stored as they are ({!stored_readers}). [across] holds, by
+   the axes of the ranges of the stages that a reduction reads again at outputs
+   their reads do not count, the most such outputs ({!mark_across}). [threads]
    holds the devices whose kernels run their points at once. *)
 type reads = {
   by_axis : (Axis_type.t * int list, axis_copies) Hashtbl.t;
@@ -366,7 +366,7 @@ type reads = {
   selections : (Axis_type.t * int list, Ops.t list) Hashtbl.t;
   collapsed : (Axis_type.t * int list, bool) Hashtbl.t;
   stored : Axis_type.t * int list -> bool;
-  across : (Axis_type.t * int list, unit) Hashtbl.t;
+  across : (Axis_type.t * int list, float) Hashtbl.t;
   threads : Ops.device list;
 }
 
@@ -447,18 +447,39 @@ let data_reads root =
 (* The ranges of the stage [b]. *)
 let stage_ranges b = List.filter (fun r -> op r = Op.Range) (List.tl (src b))
 
-(* Whether the read [u] of a stage, in the value of the reduction [red] and
-   on its data path, is read again at outputs its index does not count: it
-   runs along a range [red] closes, whose sum does not select one trip, and
-   [red]'s outputs run along a range [u] does not. A product's tiles along
-   its output columns read its rows so: each tile computes them again. *)
+(* The most outputs at which a reduction reads the stage [b] again
+   ({!mark_across}), if one does: the least over the axes of its ranges, as
+   stages over one range share that axis. *)
+let across reads b =
+  let rs = stage_ranges b in
+  if rs = [] then None
+  else
+    List.fold_left
+      (fun n r ->
+        match (n, Hashtbl.find_opt reads.across (axis r)) with
+        | Some n, Some o -> Some (Float.min n o)
+        | _ -> None)
+      (Some Float.infinity) rs
+
+(* The outputs of the reduction [red] at which it reads again the read [u] of a
+   stage, in its value and on its data path, if it does: [u] runs along a range
+   [red] closes, whose sum does not select one trip, and [red]'s outputs run
+   along ranges [u] does not, the extent of those. A product's tiles along its
+   output columns read its rows so: each tile computes them again. *)
 let reread_across reads red u =
   let read = read_ranges (List.tl (src u)) in
   let closed = List.tl (src red) in
-  List.exists (fun r -> List.memq r closed && not (collapsed reads r)) read
-  && Nodes.fold
-       (fun o found -> found || (op o = Op.Range && not (List.memq o read)))
-       (ranges red) false
+  let outputs =
+    Nodes.fold
+      (fun o os ->
+        if op o = Op.Range && not (List.memq o read) then o :: os else os)
+      (ranges red) []
+  in
+  if
+    outputs <> []
+    && List.exists (fun r -> List.memq r closed && not (collapsed reads r)) read
+  then Some (extent outputs)
+  else None
 
 (* Whether the value [v] runs a reduction that reads storage: such a stage
    stays stored ({!remove_bufferize}), so the reads in its value run at its
@@ -505,33 +526,39 @@ let read_by_every_output reads buf idx =
   let read = read_ranges (List.tl (src idx)) in
   read <> [] && List.for_all (reduced reads) read
 
-(* The axes of the stages a reduction reads again at outputs their reads do
-   not count ({!reread_across}), into [across]. Once such a stage is inlined,
-   a read in its value is read again with it, as the stage it reads is
-   inlined in turn: so is each stage read on the data path of the value of a
-   marked stage that may be inlined, through an index that runs over at
-   least as many points as the stage holds, as a read of every element does.
-   A stage stays stored, so its reads run once, when it is kept whole,
-   reduces storage, or reads more than one buffer, counted on the graph
-   before the cleanups, and every output of a reduction reads it at each of
-   its reads ({!remove_bufferize}): inlining a stage it reads brings that
-   stage's buffers, at least one where a mark matters. A read of fewer
-   points, as of a row of a running count, reads only those again. *)
+(* The axes of the stages a reduction reads again at outputs their reads do not
+   count ({!reread_across}), into [across] with the most such outputs. Once such
+   a stage is inlined, a read in its value is read again with it, at its
+   outputs, as the stage it reads is inlined in turn: so is each stage read on
+   the data path of the value of a marked stage that may be inlined, through an
+   index that runs over at least as many points as the stage holds, as a read of
+   every element does. A stage stays stored, so its reads run once, when it is
+   kept whole, reduces storage, or reads more than one buffer, counted on the
+   graph before the cleanups, and every output of a reduction reads it at each
+   of its reads ({!remove_bufferize}): inlining a stage it reads brings that
+   stage's buffers, at least one where a mark matters. A read of fewer points,
+   as of a row of a running count, reads only those again. *)
 let mark_across reads nodes =
-  let mark b =
-    List.iter
-      (fun r -> Hashtbl.replace reads.across (axis r) ())
-      (stage_ranges b)
-  in
-  let marked b =
-    let rs = stage_ranges b in
-    rs <> [] && List.for_all (fun r -> Hashtbl.mem reads.across (axis r)) rs
+  (* Whether marking [b] at [outputs] raised a count. *)
+  let mark b outputs =
+    List.fold_left
+      (fun grew r ->
+        let k = axis r in
+        match Hashtbl.find_opt reads.across k with
+        | Some o when o >= outputs -> grew
+        | _ ->
+            Hashtbl.replace reads.across k outputs;
+            true)
+      false (stage_ranges b)
   in
   List.iter
     (fun red ->
       if op red = Op.Reduce then
         List.iter
-          (fun u -> if reread_across reads red u then mark (nth u 0))
+          (fun u ->
+            Option.iter
+              (fun outputs -> ignore (mark (nth u 0) outputs))
+              (reread_across reads red u))
           (data_reads (nth red 0)))
     nodes;
   let every = Tbl.create 16 in
@@ -554,20 +581,20 @@ let mark_across reads nodes =
   let whole u b =
     extent (read_ranges (List.tl (src u))) >= extent (stage_ranges b)
   in
+  (* A count only grows, to one of finitely many, so the spread ends. *)
   let rec spread () =
     let grew = ref false in
     List.iter
       (fun c ->
-        if marked c then
-          List.iter
-            (fun u ->
-              let b = nth u 0 in
-              if b != c && stage_ranges b <> [] && (not (marked b)) && whole u b
-              then begin
-                mark b;
-                grew := true
-              end)
-            (data_reads (nth c 0)))
+        Option.iter
+          (fun outputs ->
+            List.iter
+              (fun u ->
+                let b = nth u 0 in
+                if b != c && stage_ranges b <> [] && whole u b && mark b outputs
+                then grew := true)
+              (data_reads (nth c 0)))
+          (across reads c))
       stages;
     if !grew then spread ()
   in
@@ -698,6 +725,19 @@ let read_selected reads buf idx =
    ({!remove_bufferize}'s [reread]). *)
 let inline_budget = 360.
 
+(* The most times a device whose points run at once may compute each element of
+   an expansion inlined ({!remove_bufferize}), and the work of an element up to
+   which it may compute it that often: about where storing it, once at 4 bytes
+   an element, and reading it again is as fast as decoding it at each read. A
+   Q4_K weight's decode does 46 operations an element. Inlined, a decoded Q4_K
+   matrix of 4096 by 4096 read by 32 to 64 float32 rows on an RTX 5000 Ada took
+   15-56% less time than stored, by 96 rows 15% more, and by 128 to 512 1.5 to
+   2.6 times as long; with the matrix past the GPU's L2, 64 rows took less time
+   inlined and 128 more. A heavier element is computed proportionally fewer
+   times. *)
+let expansion_copies = 64.
+let expansion_work = 46.
+
 (* The nodes of [computed] that inlining [buf] copies: those inside its ranges,
    which the substitution of the read's indices rebuilds. *)
 let copied_nodes buf computed =
@@ -751,9 +791,7 @@ let transcendental_work () =
 
 (* Whether a reduction reads the stage [buf] again at outputs its reads do
    not count ({!mark_across}). *)
-let read_across reads buf =
-  let rs = stage_ranges buf in
-  rs <> [] && List.for_all (fun r -> Hashtbl.mem reads.across (axis r)) rs
+let read_across reads buf = Option.is_some (across reads buf)
 
 (* The bytes the loads among [computed] read from storage: of each buffer, the
    most points one of its loads runs over, at most its size, at its type. A
@@ -825,20 +863,22 @@ let remove_bufferize ~reads src buf idx =
        a sum that selects one trip, whose copies the budget below counts at
        the selected index. Its producers are already stored or inlined, so the
        walk sees what inlining would compute. *)
+    let at_once =
+      match (opts buf).device with
+      | Some d -> List.mem d reads.threads
+      | None -> false
+    in
+    let runs_transcendental =
+      List.exists (fun x -> Op.Set.mem (op x) transcendental) computed
+    in
     let recomputes =
       (opts buf).keep = Broadcast
-      && (List.exists (fun x -> Op.Set.mem (op x) transcendental) computed
+      && (runs_transcendental
          || work (copied_nodes buf computed) >= transcendental_work ()
             && not (read_selected reads buf idx))
-      &&
-      let at_once =
-        match (opts buf).device with
-        | Some d -> List.mem d reads.threads
-        | None -> false
-      in
-      (not at_once)
-      || (not (least_copies (fun a -> a.cover) reads buf <= 1.))
-      || read_across reads buf
+      && ((not at_once)
+         || (not (least_copies (fun a -> a.cover) reads buf <= 1.))
+         || read_across reads buf)
     in
     (* Read by every output of a reduction, as a matrix-vector product reads its
        vector, the value would be computed again for each output and each of its
@@ -879,20 +919,69 @@ let remove_bufferize ~reads src buf idx =
          *. float_of_int (work (copied_nodes buf computed))
          > inline_budget
     in
-    let copies () =
-      (* The copied nodes are among the computed ones, so most values are
-         under the budget before their copies are counted. *)
+    (* The copied nodes are among the computed ones, so most values are under
+       the budget before their copies are counted. *)
+    let exceeds =
       let n = float_of_int (List.length computed) in
       let copied = lazy (float_of_int (copied buf computed)) in
-      let exceeds c =
+      fun c ->
         n *. (c -. 1.) > inline_budget
         && Lazy.force copied *. (c -. 1.) > inline_budget
-      in
+    in
+    let copies () =
       (* [exceeds] grows with the copies: where the bounds agree, no pending
          test is asked. *)
       match stage_bounds reads buf with
       | Some (lo, hi) when exceeds lo = exceeds hi -> exceeds lo
       | _ -> exceeds (stage_copies reads buf)
+    in
+    (* An expansion, a value that reads storage, runs no reduction and holds
+       more bytes than it reads, as a decode of packed weights does, costs its
+       work once and its held bytes twice stored, written and read again, and
+       inlined its work at each time its reads compute an element, reading fewer
+       bytes. On a device whose points run at once it is inlined where its reads
+       compute each element at most [expansion_copies] times in all, and at most
+       [expansion_copies] times [expansion_work] operations: the copies its
+       reads make ({!stage_copies}), each at the outputs a reduction reads it
+       again at ({!across}) and, gathered, at its reads' cover, times the work
+       of an element. The work test, the reads again at outputs and the times a
+       read computes each element, which store a value otherwise, are these
+       bounds' to weigh. One that runs a transcendental operation stays stored
+       as before, and the budget still bounds its copies at distinct indices,
+       the code its inlining adds: a read counts once there, whatever its
+       trips. *)
+    let expansion () =
+      at_once && (not view) && reduces = [] && (not runs_transcendental)
+      &&
+      let read = read_bytes computed in
+      read > 0.
+      && held_bytes buf src > read
+      &&
+      let across = Option.value (across reads buf) ~default:1. in
+      (* A gather outside a reduction counts one copy a read and computes each
+         element its cover's times; inside one the cover is infinite and the
+         trips count. *)
+      let gathered =
+        let c = least_copies (fun a -> a.cover) reads buf in
+        if Float.is_finite c then Float.max c 1. else 1.
+      in
+      let w = float_of_int (work (copied_nodes buf computed)) in
+      let within c =
+        let n = c *. across *. gathered in
+        n <= expansion_copies && n *. w <= expansion_copies *. expansion_work
+      in
+      (* [within] falls as the copies grow: where the bounds agree, no pending
+         test is asked. *)
+      match stage_bounds reads buf with
+      | Some (lo, hi) when within lo = within hi -> within lo
+      | _ -> within (stage_copies reads buf)
+    in
+    let indices () =
+      exceeds
+        (copies_of
+           (least_copies
+              (fun a -> float_of_int (List.length a.shares))
+              reads buf))
     in
     (* A value that reads more than three buffers stays stored, unless every
        reader is stored as it is and its reads compute each of its elements at
@@ -912,10 +1001,14 @@ let remove_bufferize ~reads src buf idx =
                 (fun r -> op r <> Op.Range || reads.stored (axis r))
                 (List.tl (Ops.src buf)))
     in
-    if
-      limited || recomputes || read_by_every_output || reread
-      || ((not view) && copies ())
-    then None
+    let stored =
+      limited
+      ||
+      if expansion () then indices ()
+      else
+        recomputes || read_by_every_output || reread || ((not view) && copies ())
+    in
+    if stored then None
     else
       (* A call returns no value here: a reduction reaches one only through the
          [After] it orders, so the operations kept outside call bodies answer as

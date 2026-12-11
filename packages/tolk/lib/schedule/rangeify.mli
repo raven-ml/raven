@@ -104,6 +104,19 @@ val get_kernel_graph :
           outputs its index does not run in stays stored, unless it holds more
           bytes than it reads or its elements times the work of one element are
           within 360;
+        - on a device whose kernels run their points at once, a stage that reads
+          storage, runs no reduction and no transcendental operation and holds
+          more bytes than it reads, as a decoded weight does, is inlined despite
+          the three rules above while its reads compute each of its elements at
+          most 64 times in all, and at most 64 times 46 operations, a Q4_K
+          weight's decode, in all: the copies its reads make, counted on the
+          graph this step starts from, times the most outputs at which a
+          reduction, or a stage it is read whole in, reads it again where its
+          index does not run, and, read outside any reduction, times the
+          positions its reads take for each of its elements. A read in a stage
+          that is itself inlined counts once there, so a stage inlined into
+          another may be computed more times. Its copies beyond the first then
+          count each read once, whatever its trips, against the 360 nodes;
         - an index of storage whose every write is invalid is invalid;
         - a store of a value into itself does nothing;
      }

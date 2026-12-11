@@ -1944,7 +1944,9 @@ the width, and devectorizes no expanded scalar into a stack; with it
   their stages `Broadcast`); `Ops.keep`, in place of `removable`;
   `Rangeify.remove_bufferize`, which keeps such a stage, with `Rangeify.work`,
   `Rangeify.transcendental_work`, `Rangeify.read_selected` and
-  `Rangeify.least_copies` (the reads' cover, D163); `Heuristic.cores`'s
+  `Rangeify.least_copies` (the reads' cover, D163), and its `expansion`, with
+  `Rangeify.expansion_copies`, `Rangeify.expansion_work` and
+  `Rangeify.across`; `Heuristic.cores`'s
   `at_once`, whether a device's renderer launches workgroups of threads
   (`Renderer.t`'s `has_local`), which each device's cores carry into the
   schedule and its key.
@@ -1966,6 +1968,22 @@ the width, and devectorizes no expanded scalar into a stack; with it
   The stage it is inlined into is weighed with its work, or, read at several
   indices, bounded by D163's budget. On the host, whose loops run the points
   in turn, the value stays stored wherever it is broadcast.
+  On a device whose points run at once, an expansion, a value that reads
+  storage, runs no reduction and no transcendental operation and holds more
+  bytes than it reads, as a decode of packed weights, is inlined without the
+  work test or the cover while its reads compute each element at most 64
+  times (`Rangeify.expansion_copies`), and at most 64 times 46 operations
+  (`Rangeify.expansion_work`, a Q4_K decode's), counted as its copies (D163)
+  times the most outputs at which a reduction reads it again (D106's mark), 1
+  where none does, times the cover of a gather outside any reduction; past
+  that the rules above decide. The work bound keeps an
+  exponential that rune spells in elementwise operations, which no
+  transcendental operation marks, from being computed 64 times at a heavier
+  cost than the decode's the bound was measured at. A read inside a stage
+  itself inlined counts once there, as D163's do, so a chain of expansions
+  may compute its first more times than the bound. This narrows the departure: tinygrad
+  inlines such a value at any count, and tolk now does too within the bound,
+  on a GPU, and keeps it stored past it.
   The cost check sees
   the value with its producers already stored or inlined, so a value that
   reads a stored exponential computes none, and is inlined. A marked store still
@@ -2012,7 +2030,20 @@ the width, and devectorizes no expanded scalar into a stack; with it
   prefill rows are unchanged. On the host the same rule ran rune's
   `Jit/fft-4096` 2.5 times as slow (64 against 158 us, untimed), its twiddled
   butterflies computed again at every point of the loops, so the host keeps
-  this rule as it was.
+  this rule as it was. Expansions, (d): Qwen4-35B-A3B's prefill
+  (`apps/qwen4`) stored the decoded stack of its routed Q4_K experts, 1 GB at
+  float32 from 151 MB of blocks, before each product; on fudge's RTX 5000 Ada
+  kaun's `Quant/cuda/q4_k-routed-product-512-float32-tokens-8-of-256-gate-and-up`
+  takes 1.75 ms against 4.98, and Qwen4's prefill of 512 tokens 601-607 ms
+  against 929-932 (under load 2.4-5.4; wall times pending a quiet machine).
+  The bound is the crossover a decoded Q4_K matrix of 4096 by 4096 measured
+  there against float32 rows: inlined, 32 rows took 0.143 ms against 0.324
+  stored, 64 rows 0.305 against 0.357, 96 rows 0.448 against 0.388 and 512
+  rows 2.28 against 0.87; a routed product read
+  each element 23 times at 512 tokens (1.80 ms inlined against 5.00 stored,
+  both in blocks of 8 rows) and 271 times at 8192, where its down projection
+  took 34.4 ms inlined against 30.0. On the host the rule ran Qwen4's routed product at 512 tokens
+  in 354 ms against 237 ms, so the host keeps its stored copy.
 - **Pinned by:** the Rangeify suite's `swiglu_down`, `attention`,
   `exp_dead_axis` (a kept exponential of a row expanded to a matrix is stored
   as the row), `exp_cheap_consumer` (a value that reads a kept exponential is
@@ -2038,7 +2069,14 @@ the width, and devectorizes no expanded scalar into a stack; with it
   their table holds › where points run at once, a gathered exponential read
   at more positions than it holds stays stored` and `› values a reduction
   reads again › where points run at once, an exponential a matrix broadcasts
-  to a product stays stored`.
+  to a product stays stored`; its `get_kernel_graph › expansions where points
+  run at once` cases (a matrix 64 rows compute, inlined, and 65, stored; on
+  the host, stored; one that runs an exponential, stored; one of more than
+  twice 46 operations, inlined at 16 rows and stored at 32); rune's `Rune.jit on
+  a GPU › a reduction another reads › a routed product over a Q4_K stack
+  stores no decoded stack`; kaun's
+  `Quant/cuda/q4_k-routed-product-{64,512}-float32-tokens-8-of-256-*` and
+  `Quant/cuda/q4_k-product-of-4096-48-float32-tokens`.
 
 ## D79. A chain of one operation keeps its right operand's grouping
 
@@ -2974,7 +3012,12 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
   price and computing it again adds no more to each output than an
   inlining may. A value read only through the reduce ranges of its consumer
   stays stored without these gates, as a matrix-vector product reads its
-  vector. A value stored for consumers that read it at different indices,
+  vector. On a device whose points run at once, an expansion (D77) is
+  inlined despite both rules while its reads compute each element at most 64
+  times and 64 times 46 operations in all, the outputs at which a reduction
+  reads it again counted: the mark
+  holds the most such outputs, and passes them to the stages it spreads to.
+  A value stored for consumers that read it at different indices,
   as the query, key and value projections read one normalised activation,
   is marked broadcast when they broadcast it, as D77 marks a value that a
   broadcast ends. So is a gather's source that its gathers read at more
@@ -2987,6 +3030,7 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
   without the rule for a value every output reads. A stage every output
   reads is not read again through: the attention sinks' weights, which the
   map that weighs attention's output reads, are computed in that map (D77).
+  An expansion on a GPU: D77's reason.
 - **Pinned by:** the Rangeify suite's `normed_vecmat` (a normalised vector
   read by a product), `normed_vecmats` (by two products, stored once),
   `normed_matmul` (a normalised matrix, stored), `rope_decode`,
@@ -2997,8 +3041,9 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
   gathers that read more than their table holds`, `get_kernel_graph ›
   values a reduction reads again` and `get_kernel_graph › broadcast
   exponentials › a value of two storages a stored matrix reads where it
-  broadcasts it is computed there`, and rune's `rune norms › compiled, one
-  pass over x before its map`.
+  broadcasts it is computed there`, its `get_kernel_graph › expansions where
+  points run at once` (D77), and rune's `rune norms › compiled, one pass over
+  x before its map`.
 
 ## D107. Withdrawn
 
@@ -4403,7 +4448,10 @@ A divisor past its operand's width was read in its operand's type
     positions are `2^k` copies of the first), and tinygrad has the same
     exponential behaviour and computes a value read in a window again at every
     trip. Since every read counts at least once, the code inlining adds is at
-    most the work, 360 nodes.
+    most the work, 360 nodes. On a device whose points run at once, an
+    expansion (D77) whose reads compute each element at most 64 times counts
+    each read once, whatever its trips: that bound weighs its work, and the
+    budget the code its copies at distinct indices add.
   - **What is weighed.** A view of storage, a read whose index computes only
     positions, is inlined at any count, as tinygrad inlines it: stored, it would
     copy storage its readers load in place. Positions are weak integers and
@@ -4524,7 +4572,8 @@ A divisor past its operand's width was read in its operand's type
   first call takes 22.7-25.9 CPU-s against 31.8-36.9 s, with the same bits; a
   chain of scalars each read by a kernel of its own, as rune's chain of outputs
   reads it, was quadratic in its length and is linear. The row's wall-clock
-  baseline is pending the scheduled re-record.
+  baseline is pending the scheduled re-record. An expansion's reads counted
+  once: D77's reason.
 - **Pinned by:** the Rangeify suite's kernel goldens and their `.tolk`s: across
   kernels, `scalar_read_by_two` (computed in each), `long_scalar_read_by_two`
   (stored) and `scalar_chain` (one stored); `read_at_offsets` (stored),
@@ -4563,7 +4612,10 @@ A divisor past its operand's width was read in its operand's type
   decides as one of them split` and `› a digit a selection runs in stays
   counted`; `selections › a read a sum selects decides as one at the selected
   index`; `Indexing.run_rangeify › gives a removable stage a range no other
-  stage has`; rune's `Lower_reduce › work › a Rows contraction's work is one
+  stage has`; `expansions where points run at once › an expansion read at
+  indices past the budget stays stored`, `› … within the budget is inlined`,
+  `› an expansion reduced in windows past the budget is inlined` and `› on
+  the host, … stays stored`; rune's `Lower_reduce › work › a Rows contraction's work is one
   slice's over 256 contracted` and `› a scaled float4 Rows contraction's work is
   one slice's over 256`; rune's `rune jit › classes › an associative scan over a
   tuple gives eager's bits` and `› a value stored or computed again in its

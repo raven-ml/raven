@@ -1796,11 +1796,11 @@ let chain k x =
 
 (* The kernel graph of a graph that stores, at each [i] of [16], the sum of
    [reads i]. *)
-let sum_reads reads =
+let sum_reads ?(cores = Cores.host) reads =
   let o = Shape.param ~device:cpu ~shape:[ Int 16 ] 0 Float32 in
   let i = loop 16 9 in
   let store = Ops.store (Ops.index o [ i ]) (sum_of (reads i)) in
-  Rangeify.get_kernel_graph ~cores:Cores.host
+  Rangeify.get_kernel_graph ~cores
     (Ops.sink [ Ops.after o [ Ops.end_ store [ i ] ] ])
 
 (* [staged v] is [v] of [source] at [s], staged over [s] of [size] (default
@@ -1907,11 +1907,11 @@ let copies =
 
 (* The kernel graph of a graph that stores, at each [i] of [16], the sum over
    [k] of [width] of [read i k]. *)
-let reducing ~width read =
+let reducing ?(cores = Cores.host) ~width read =
   let o = Shape.param ~device:cpu ~shape:[ Int 16 ] 0 Float32 in
   let i = loop 16 9 and k = Ops.range ~axis_type:Weak (Int width) [ 10 ] in
   let store = Ops.store (Ops.index o [ i ]) (Ops.reduce (read i k) Add [ k ]) in
-  Rangeify.get_kernel_graph ~cores:Cores.host
+  Rangeify.get_kernel_graph ~cores
     (Ops.sink [ Ops.after o [ Ops.end_ store [ i ] ] ])
 
 (* [windows v] reads [v] at [i + k] for [k] of [16], as a running sum's windows
@@ -3334,6 +3334,130 @@ let writes_law =
         (fun (_, cores, sink) -> writes ~cores (sink ()));
     ]
 
+(* Expansions
+
+   A value that reads storage, runs no reduction and holds more bytes than it
+   reads, as a decode of packed weights does, is computed where it is read on a
+   device whose kernels run their points at once, while its reads compute each
+   of its elements at most 64 times in all, and at most 64 times 46 operations
+   in all. [decoded ~rows f] is a product of [rows] rows of 16 by a matrix of 16
+   by 16 computed elementwise from two vectors of 16: [f] of their outer
+   product. Each element of the matrix enters the products of all [rows] rows.
+   [decode] does an exponential's work, which otherwise keeps a broadcast value
+   stored, and at most 46 operations, as a Q4_K weight's decode; [heavy] more
+   than twice 46. *)
+
+let decoded ~rows f =
+  let a = Shape.expand (input ~shape:[ 16; 1 ] 1) (ints [ 16; 16 ])
+  and b = Shape.expand (input ~shape:[ 1; 16 ] 2) (ints [ 16; 16 ]) in
+  let w = Shape.reshape (f Ops.O.(a * b)) (ints [ 1; 16; 16 ]) in
+  let x = Shape.reshape (input ~shape:[ rows; 16 ] 3) (ints [ rows; 1; 16 ]) in
+  let terms =
+    Ops.O.(
+      Shape.expand x (ints [ rows; 16; 16 ])
+      * Shape.expand w (ints [ rows; 16; 16 ]))
+  in
+  stores (Shape.rop terms Add [ 2 ])
+
+let decode x = chain ((Rangeify.transcendental_work () / 2) + 1) x
+let heavy x = chain 50 x
+
+(* [bytes_staged v] is [v] of a byte of storage at [s], as float32, staged over
+   [s] of [32]: it holds four times the bytes it reads. *)
+let bytes_staged v =
+  let s = Ops.range ~axis_type:Loop (Int 32) [ 0 ] in
+  let b = Shape.param ~device:cpu ~shape:[ Int 256 ] 5 Dtype.Uint8 in
+  Ops.bufferize ~opts:removable (v (Ops.cast (Ops.index b [ s ]) Float32)) [ s ]
+
+(* [table f] is [f] of the outer product of two vectors of 4, a table of 16 that
+   reads 8. *)
+let table f =
+  let a = Shape.expand (input ~shape:[ 4; 1 ] 1) (ints [ 4; 4 ])
+  and b = Shape.expand (input ~shape:[ 1; 4 ] 2) (ints [ 4; 4 ]) in
+  Shape.reshape (f Ops.O.(a * b)) (ints [ 16 ])
+
+(* [bytes_windows ~cores] reduces [bytes_staged] of a value past the budget for
+   8 copies in windows of 16, which compute each element 8 times. *)
+let bytes_windows ?cores () =
+  let v = bytes_staged (chain_of (past 8)) in
+  reducing ?cores ~width:16 (fun i k -> Ops.index v [ Ops.O.(i + k) ])
+
+(* [spread n] is a value of [n] copied nodes over [2 s] of [source] at [s],
+   staged over [s] of [32] and [t] of [2]: it holds twice the elements it
+   reads. *)
+let spread n =
+  let s = loop 32 0 and t = loop 2 1 in
+  let x = Ops.index (source ()) [ s ] in
+  Ops.bufferize ~opts:removable
+    (chain_of (n - 2) Ops.O.(x * Ops.cast t Float32))
+    [ s; t ]
+
+(* [eight v i] reads [v] at [i] to [i + 7], at [t] of [0]. *)
+let eight v i =
+  List.init 8 (fun k -> Ops.index v [ Ops.O.(i + int k); Ops.O.int 0 ])
+
+let expansions =
+  group "get_kernel_graph › expansions where points run at once"
+    [
+      test "a matrix each element of which 64 rows compute is inlined"
+        (fun () ->
+          equal (list int) [] (made ~cores:at_once (decoded ~rows:64 decode)));
+      test "a matrix each element of which 65 rows compute stays stored"
+        (fun () ->
+          equal (list int) [ 256 ]
+            (made ~cores:at_once (decoded ~rows:65 decode)));
+      test "on the host, a matrix 64 rows compute stays stored" (fun () ->
+          equal (list int) [ 256 ] (made (decoded ~rows:64 decode)));
+      test
+        "a matrix of more than an exponential's work 16 rows compute is inlined"
+        (fun () ->
+          equal (list int) [] (made ~cores:at_once (decoded ~rows:16 heavy)));
+      test
+        "a matrix of more than twice 46 operations 32 rows compute stays stored"
+        (fun () ->
+          equal (list int) [ 256 ]
+            (made ~cores:at_once (decoded ~rows:32 heavy)));
+      test "a matrix that runs an exponential stays stored" (fun () ->
+          equal (list int) [ 256 ]
+            (made ~cores:at_once (decoded ~rows:4 Ops.exp2)));
+      (* Eight reads compute each element eight times, within the bound, and
+         copy the value at eight indices, past the budget. *)
+      test "an expansion read at indices past the budget stays stored"
+        (fun () ->
+          equal (list int) [ 64 ]
+            (new_storage (sum_reads ~cores:at_once (eight (spread (past 8))))));
+      test "an expansion read at indices within the budget is inlined"
+        (fun () ->
+          equal (list int) []
+            (new_storage (sum_reads ~cores:at_once (eight (spread (within 8))))));
+      (* Gathered at 64 and 65 times the positions the table holds. *)
+      test "a table gathered at 64 positions an element is inlined" (fun () ->
+          equal (list int) []
+            (made ~cores:at_once (taken ~reads:1024 (table decode))));
+      test "a table gathered at 65 positions an element stays stored" (fun () ->
+          equal (list int) [ 16 ]
+            (made ~cores:at_once (taken ~reads:1040 (table decode))));
+      (* The windows' trips count once for the expansion's one read. *)
+      test "an expansion reduced in windows past the budget is inlined"
+        (fun () ->
+          equal (list int) [] (new_storage (bytes_windows ~cores:at_once ())));
+      test
+        "on the host, an expansion reduced in windows past the budget stays \
+         stored" (fun () ->
+          equal (list int) [ 32 ] (new_storage (bytes_windows ())));
+      test "a value of no storage reduced in windows past the budget is stored"
+        (fun () ->
+          let s = Ops.range ~axis_type:Loop (Int 32) [ 0 ] in
+          let v =
+            Ops.bufferize ~opts:removable
+              (chain_of (past 8) (Ops.cast s Float32))
+              [ s ]
+          in
+          let read i k = Ops.index v [ Ops.O.(i + k) ] in
+          equal (list int) [ 32 ]
+            (new_storage (reducing ~cores:at_once ~width:16 read)));
+    ]
+
 let () =
   exit
     (run "Tolk.Rangeify"
@@ -3353,6 +3477,7 @@ let () =
          reread;
          copies;
          recomputation;
+         expansions;
          work_bound;
          digits;
          selections;

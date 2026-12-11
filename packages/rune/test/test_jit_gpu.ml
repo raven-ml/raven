@@ -3318,6 +3318,58 @@ let stream_law c =
   in
   equal bits_t (bits gathered) (bits y)
 
+(* A routed product's decoded stack
+
+   [Nx_quant.apply_experts] of 512 float32 rows over a Q4_K stack of 64 experts
+   of 256 by 1024, its blocks an argument of the compiled call, 8 rows an
+   expert. Decoded at float32 the stack takes 64 MiB, its blocks 9 MiB: each
+   element enters the products of its expert's blocks of rows alone, so the call
+   forms each as it sums it and stores no decoded stack. After an uncounted call
+   of 8 rows, a program of its own, and a fixed number of collections, the call
+   of 512 rows takes less than half the stack's decoded bytes, counted once its
+   result is waited for, while its intermediates are still held. *)
+let routed_stack_memory () =
+  let gpu, (module S : Nx.Devices) = on_gpu () in
+  let g = 64 and n = 256 and k = 1024 and rows = 512 in
+  let st = Random.State.make [| 5 |] in
+  let blocks =
+    Nx.create Nx.uint8
+      [| g; n; k / 256 * Quants.block_bytes Q4_K |]
+      (Array.init
+         (g * n * (k / 256) * Quants.block_bytes Q4_K)
+         (fun _ -> Random.State.int st 256))
+  in
+  let ids =
+    Nx.create Nx.int64 [| rows |]
+      (Array.init rows (fun r -> Int64.of_int (r * 37 mod g)))
+  in
+  let x = Nx.Rng.normal ~key:(Nx.Rng.key 4) Nx.float32 [| rows; k |] in
+  let f =
+    Rune.jit
+      Nx.Ptree.(tensor @-> tensor @-> tensor @-> returns tensor)
+      (fun blocks ids x -> Nx_quant.apply_experts ~ids (Nx_quant.q4_k blocks) x)
+  in
+  let blocks = Nx.place S.on blocks
+  and ids = Nx.place S.on ids
+  and x = Nx.place S.on x in
+  let first t = Nx.slice [ Nx.R (0, 8) ] t in
+  Nx.sync (f blocks (first ids) (first x));
+  let settled () =
+    for _ = 1 to 4 do
+      Gc.full_major ();
+      ignore (Rig.Buffer.create gpu 0);
+      Rig.free_cache gpu
+    done;
+    Rig.allocated gpu
+  in
+  let before = settled () in
+  let y = f blocks ids x in
+  Nx.sync y;
+  let held = Rig.allocated gpu - before in
+  ignore (Sys.opaque_identity (y, blocks, ids, x));
+  let decoded = g * n * k * 4 in
+  less ~msg:"the bytes the call holds" int ~than:(decoded / 2) held
+
 (* The examples reach each block's size from both sides of its edge, each format
    at each size of block, each routing in blocks, inputs two rows read, and no
    row. *)
@@ -4336,6 +4388,8 @@ let () =
            [
              test "holds its bound" sum_of_contraction;
              test "over a broadcast stores no broadcast" sum_of_broadcast;
+             test "a routed product over a Q4_K stack stores no decoded stack"
+               routed_stack_memory;
              Windtrap.cases "returned too gives each value as compiled apart"
                ~id:(fun (r, _) -> r)
                reductions

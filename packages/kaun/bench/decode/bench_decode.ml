@@ -517,9 +517,9 @@ let q4_k_experts ~n ~k ~rows at =
     Nx.sync (f ids x)
 
 (* Q4_K products of a prompt's [tokens] float32 rows through 8 of 256 experts
-   each, compiled, as Qwen4's prefill calls them: at 512 tokens each expert
-   takes 16 rows. No tensor core takes float32 rows, so on a GPU they stream in
-   blocks of rows of one expert. *)
+   each, compiled, as Qwen4's prefill calls them: at 64 tokens an expert takes 2
+   rows on average, at 512 tokens 16. No tensor core takes float32 rows, so on a
+   GPU they stream in blocks of rows of one expert. *)
 let q4_k_prompt ~tokens ~n ~k at =
   let experts = 256 and routed = 8 in
   let w = Nx_quant.place at (Nx_quant.q4_k (q4_k_blocks [| experts; n |] ~k)) in
@@ -680,7 +680,9 @@ let q4_k devices =
       { at = (fun at -> q4_k_rows ~n:512 ~k:2048 at) };
     on devices "q4_k rows, 4096 of 256, down"
       { at = (fun at -> q4_k_rows ~n:2048 ~k:512 at) };
+    q4_k_tokens_on devices ~tokens:48 Float32;
     q4_k_tokens_on devices ~tokens:64 Float32;
+    q4_k_prompt_on devices ~tokens:64 ~n:512 ~k:2048 "gate and up";
     q4_k_prompt_on devices ~tokens:512 ~n:512 ~k:2048 "gate and up";
     q4_k_prompt_on devices ~tokens:512 ~n:2048 ~k:512 "down";
   ]

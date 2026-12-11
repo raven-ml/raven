@@ -420,6 +420,11 @@ The changes most ported code meets:
 
 New:
 
+- On a GPU, a compiled `Nx_quant.apply_experts` or `Nx_quant.apply` of float32
+  rows over a Q4_K weight forms a decoded element as it sums it while its rows
+  read each element at most 64 times in all, fewer for a heavier decode, where
+  it first stored the whole decoded weight at 4 bytes an element: Qwen4-35B-A3B
+  prefills 512 tokens in 0.60 s on an RTX 5000 Ada, from 0.93 s.
 - On a GPU, a compiled `Nx.matmul_segments` or `Nx_quant.apply_experts` whose
   rows no tensor core takes routes them in blocks of 8 rows from 5 rows an
   expert and of 16 from 32, where it took blocks of 64 from 16: blocks of 64
