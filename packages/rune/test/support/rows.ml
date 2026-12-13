@@ -160,6 +160,14 @@ let tolerance (F dt) =
   else if Nx.Dtype.equal dt Nx.bfloat16 then 1e-2
   else 1e-6
 
+(* rune.mli's bound of a running sum, for each of the two sides, over a softmax,
+   whose terms are positive: their sum is the largest magnitude. Sums of floats
+   narrower than float32 accumulate in float32. *)
+let running c =
+  let (F dt) = c.dtype in
+  let u = if Nx.Dtype.equal dt Nx.float64 then 0x1p-53 else 0x1p-24 in
+  match c.program with Cumsum -> 2. *. float_of_int c.n *. u | _ -> 0.
+
 let law (module S : Nx.Devices) c =
   let (F dt) = c.dtype in
   let x = Nx.cast dt (input c) in
@@ -171,7 +179,10 @@ let law (module S : Nx.Devices) c =
   let want = values eager and got = values compiled in
   let finite = Array.to_list want |> List.filter Float.is_finite in
   let scale = List.fold_left (fun m v -> Float.max m (Float.abs v)) 0. finite in
-  let tol = if c.program = Argmax then 0. else tolerance c.dtype *. scale in
+  let tol =
+    if c.program = Argmax then 0.
+    else (tolerance c.dtype +. running c) *. scale
+  in
   let misses =
     List.filter_map
       (fun i ->

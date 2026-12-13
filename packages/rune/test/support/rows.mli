@@ -82,4 +82,6 @@ val law : (module Nx.Devices) -> t -> unit
     within a tolerance of the largest finite magnitude among eager's values:
     [1e-6] in float32, [1e-12] in float64, [2e-3] in float16 and [1e-2] in
     bfloat16, whose unit in the last place reaches [7.8e-3]. Each rounds once at
-    most where eager rounds, in an order of its own. *)
+    most where eager rounds, in an order of its own. {!Cumsum}'s tolerance adds
+    twice rune.mli's bound of [Nx.cumsum], [γ(n - 1) Σ|x|], since eager keeps
+    one running sum over the row and a kernel may not. *)
