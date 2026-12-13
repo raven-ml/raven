@@ -1423,9 +1423,9 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   rounded once to the operands' dtype for their products, no atomics; on
   CUDA a tile of rows of whole 16-byte words is copied into workgroup
   memory under the products of the tile before it;
-  where a thread's registers do not hold both sums, past 128 dimensions on
-  CUDA, [k̄] and [v̄] run in a launch each, and a sum they still do not hold,
-  past 208, in such blocks, a block a workgroup.
+  past a budget of a thread's registers, at 128 dimensions on CUDA, [k̄] and
+  [v̄] run in a launch each, and a sum that alone passes it, past 208, in
+  such blocks, a block a workgroup.
 - **nx:** `nx_kernel.mli` (attention: the pair program, visibility,
   [o] and [lse]), `nx.mli` (`attention`: the bound, the weights rounded
   once to [v]'s dtype for float16 and bfloat16, and a skipped hidden key's

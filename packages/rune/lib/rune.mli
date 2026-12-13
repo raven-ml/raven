@@ -2062,7 +2062,7 @@ val jit :
     values at the keys either call hides within a row's length are finite. Its
     derivatives recompute each pair's weight from [lse] and sum their products
     by contractions and maps of the whole pair loop, each within its row above.
-    On a GPU, for keys and values whose sums a thread's registers hold (below),
+    On a GPU, for keys and values of at most a width each unit sets (below),
     [o] in the query's dtype, no float capture and no page table, reverse mode
     sums them in kernels of its own instead, on the forward's unit. On a tensor
     core (float16 and bfloat16 keys and values, a float32 accumulator) each

@@ -2086,9 +2086,9 @@ let forward_tiles r vt ~q ~k ~dv =
    operands are copied a chunk at a time beside the tiles, each tile's, and
    [p] and [r̄] go through workgroup memory, in the accumulator. The keys' kernel
    computes [Sᵀ = K Qᵀ] and [dPᵀ = V ōᵀ], so that its accumulators chain
-   along the rows it sums over. [k̄] and [v̄] share a launch where a lane's
-   registers hold both sums and take one each elsewhere, and a sum too wide
-   for them is cut into blocks of columns, a block a workgroup, as the
+   along the rows it sums over. [k̄] and [v̄] share a launch where a count of
+   a lane's registers is within a budget and take one each past it, and a sum
+   past it alone is cut into blocks of columns, a block a workgroup, as the
    forward's values are ({!dplan}): no split changes a bit. Each sum runs in a
    fixed order, so the bits are the shapes' and the target's. Tiles skip as
    the forward's. *)
@@ -2716,14 +2716,15 @@ let derivative_dims = 160
    the accumulators, ptxas keeps 48 to 158 registers. *)
 let lane_accumulators = 176
 
-(* The registers of a thread that a core's kernels leave to all but a lane's
-   accumulators and operands ({!dplan}): on sm_89 [q̄] holds 224 of 255 at 208
-   dimensions in one block, where a gradient in two takes 1.08 times as long,
-   causal 1.2, and 240 at 224, which spill: in two it takes 0.78 of the time
-   there. The count is [q̄]'s. [k̄] with [v̄] in one launch holds 208 at 128
-   dimensions and spills 136 bytes a lane, 32 at 112, stored and reloaded each
-   tile, and [v̄] alone 80 at 256: the one launch still takes 1.02 of two's
-   time at 128, causal 0.84. *)
+(* The registers of a thread that a core's budget leaves out of {!dplan}'s
+   count of a lane's accumulators and operands, 224 of sm_89's 255. The budget
+   is a fit to time, not the count from which a kernel spills: within it ptxas
+   spills, stored and reloaded each tile, 184 bytes a lane of [q̄]'s kernel and
+   176 of [k̄]'s at 208 dimensions in one block, 32, 120 and 136 of [k̄] with
+   [v̄]'s at 112, 120 and 128, and 80 of [v̄]'s at 256. On sm_89 a gradient whose
+   [q̄] and [k̄] take two blocks for one takes 1.08 times as long at 208, causal
+   1.2, and 0.78 at 224; one whose [k̄] and [v̄] take two launches for one takes
+   1.11 times as long at 112, causal 1.18, and 0.98 at 128, causal 1.18. *)
 let lane_spare = 31
 
 (* The most blocks of columns a core's sum is cut into. Each past the first
@@ -2794,9 +2795,11 @@ let derivative_tile tc ~wide =
    [renderer]'s target, if it takes them: {!plan}'s unit, dense keys, [o] of
    the query's dtype, no load whose cotangent is asked for, values of no column
    included (an lse-only call, whose [v̄] has no element), and launches that
-   fit: what one declares in workgroup memory fits there, and a lane's
-   accumulators, of its sums and of a tile's products, and on a core its
-   operands fit its registers.
+   fit: what one declares in workgroup memory fits there, and a count of a
+   lane's registers, its accumulators of its sums and of a tile's products and
+   on a core its operands, is within a budget, {!lane_accumulators} or on a
+   core the thread's registers less {!lane_spare}. The count leaves out what
+   the compiler holds beside them, so a launch that fits may spill.
 
    [k̄] and [v̄] take one launch where that fits, which computes [S] once for
    both and reads the operands from device memory once, and one each
@@ -2911,9 +2914,9 @@ let dplan (r : Renderer.t) a ~marked =
         + (if core then 0 else sums * rows * row c.mul acc t * isz acc)
         + ((threads + (rows / m)) * 4)
       in
-      (* A lane's 32-bit registers in a launch: its accumulators of [cols]
-         columns of its sums and of two products of a tile of [t], the scores
-         and [dP] or the weights, and on a core its operands of [ops]. *)
+      (* The count of a lane's 32-bit registers in a launch: its accumulators of
+         [cols] columns of its sums and of two products of a tile of [t], the
+         scores and [dP] or the weights, and on a core its operands of [ops]. *)
       let elems (f : Tc.fragment) = 1 lsl List.length f.elements in
       let registers t ~ops ~cols =
         let held = List.fold_left (fun s (n, w) -> s + (n * w)) 0 ops in

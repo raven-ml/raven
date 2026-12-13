@@ -67,10 +67,10 @@
     group's rows, each pair's weight recomputed from [lse] and no sum split
     across workgroups. The kernels compute seven products a tile of pairs: [S],
     [dP] and [q̄] for [q̄], and [S], [dP], [k̄] and [v̄] for the keys' kernel. Where
-    a thread's registers or the workgroup memory do not hold the keys' kernel,
-    on CUDA past 128 dimensions, [k̄] and [v̄] take a launch each, which computes
-    [S] again. On a tensor core a sum whose columns the registers still do not
-    hold, on CUDA [q̄]'s and [k̄]'s past 208 dimensions, is cut into two to four
+    the keys' kernel passes the workgroup memory or a budget of a thread's
+    registers, on CUDA past 128 dimensions, [k̄] and [v̄] take a launch each,
+    which computes [S] again. On a tensor core a sum that alone passes that
+    budget, on CUDA [q̄]'s and [k̄]'s past 208 dimensions, is cut into two to four
     blocks of columns, a block a workgroup, each of which computes [S] and [dP]
     again. No split changes a bit. A call over values of no column, whose output
     is its [lse], takes no [v̄] kernel and no [dP]. Its [lse], [q̄] and [k̄] are
@@ -128,12 +128,12 @@ val linear :
     {!Attention.linear}'s results, computed on [device] by kernels [renderer]
     renders, where it has them: transposed, dense keys, [o] of the query's
     dtype, no load [spec.tangents] marks, keys of a dimension or more, rows and
-    keys, on a unit {!lower}'s kernels take whose registers and workgroup memory
-    hold them: a tensor core that chains its accumulator, in at most four blocks
-    of columns, or an FFMA micro-tile, to 160 dimensions, in tiles of 8 keys or
-    rows or more, and not over long heads past 64 dimensions whose weights fit
-    the default's bound. Elsewhere it is [None], and the derivative computes as
-    its default. *)
+    keys, on a unit {!lower}'s kernels take, within its workgroup memory and
+    their budget of registers: a tensor core that chains its accumulator, in at
+    most four blocks of columns, or an FFMA micro-tile, to 160 dimensions, in
+    tiles of 8 keys or rows or more, and not over long heads past 64 dimensions
+    whose weights fit the default's bound. Elsewhere it is [None], and the
+    derivative computes as its default. *)
 
 (**/**)
 
