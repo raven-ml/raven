@@ -64,9 +64,11 @@ type returned = Directly | Reshaped | Copied
 
 let mask_returned (module S : Nx.Devices) rig how =
   Compiled.set S.v;
-  (* 64 KiB of draw, a whole number of every device's granules ([Rig.granules])
-     at these sizes: a smaller one could go and leave the footprint as it is. *)
-  let n = 256 in
+  (* A draw of a whole number of the device's least granules: a smaller one
+     could go and leave the footprint as it is. *)
+  let granule = snd (List.hd (Rig.granules rig)) in
+  let rec side n = if n * n mod granule = 0 then n else side (2 * n) in
+  let n = side 64 in
   let x = Nx.create Nx.float32 [| n; n |] (Array.init (n * n) Float.of_int) in
   let read (k, x) =
     let p = Nx.full_like x 0.9 in
