@@ -280,6 +280,22 @@ let chain_block_examples ?draw () =
         [ 255; 256; 257; 513; 2049 ])
     D.[ Any Float32; Any Float64 ]
 
+(* Chain order's units in both their orders: more blocks of rows than 14
+   threads and fewer, few columns and many, over two blocks of k, the operands
+   read in place and packed. *)
+let chain_unit_examples ?draw () =
+  let acc = D.Any D.Float32 in
+  List.concat_map
+    (fun v ->
+      List.map
+        (fun (m, n) ->
+          lazy
+            (make ?draw ~acc ~out:acc
+               ([||], [| m |], [| n |], [| 300 |])
+               (acc, v) (acc, v) None (m + n)))
+        [ (1500, 40); (1500, 150); (200, 500) ])
+    [ Elements.plain 2; swap 2 ]
+
 (* A contraction on the job's threads has the bits of the same contraction on
    one thread. *)
 let law_threads b c =
@@ -2784,7 +2800,9 @@ let cpu (b : Support.backend) =
             depth_one_draws
             (run (law_depth_one_dst b));
           prop ~count:16
-            ~examples:(deep_examples () @ chain_block_examples ())
+            ~examples:
+              (deep_examples () @ chain_block_examples ()
+              @ chain_unit_examples ())
             "a contraction on the job's threads has one thread's bits"
             (deferred pp_case deep_cases)
             (forced (law_threads b));

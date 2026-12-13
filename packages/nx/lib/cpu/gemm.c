@@ -42,16 +42,15 @@
    Chain order follows BLIS's loops (Goto and van de Geijn, "Anatomy of
    High-Performance Matrix Multiplication", 2008): per NC columns of b and
    KC of the contraction, one job packs a's rows into blocks of at most MC
-   rows, then a job computes each block against ranges of b's slivers, MR ×
+   rows, then a job computes each block against each of b's slivers, MR ×
    NR at a time, packing each sliver into the panel where it first needs
    it:
 
      for each group of batch elements, NC panel, KC block:
        job 1: a[m × kc] -> blocks of at most MC rows, kc steps each
-       job 2: per (element, range of slivers, block):
-                for each sliver of b, each MR rows of the block:
-                  b[kc × NR] -> the panel's sliver, once
-                  R tile += a · b
+       job 2: per (element, block, sliver of b), in either order (unit_of):
+                b[kc × NR] -> the panel's sliver, once
+                for each MR rows of the block: R tile += a · b
 
    The kernel reads both operands through their strides, and runs the
    block's MR-row tiles itself. An operand is read in place where its
@@ -109,6 +108,14 @@
    against 11.8 packed, a 256³ one 36.6 against 49.3; a 1024³ one the
    same either way. */
 #define IN_PLACE_BYTES (2 * 1024 * 1024)
+
+/* The same where b has at most FEW_SLIVERS slivers, whose tiles read a too
+   few times to pay for a pack of it. On mochi, a Core Ultra 5 235, a 2048 ×
+   64 × 2048 float32 product takes 407 µs on 14 threads with a, 16 MiB, in
+   place against 516 packed. An a of 64 MiB comes from memory again for
+   each sliver: a 4096 × 32 × 4096 one took 1.2 times as long in place. */
+#define FEW_SLIVERS 8
+#define FEW_SLIVERS_BYTES (32 * 1024 * 1024)
 
 /* The bytes of a job's packed b: a group of batch elements shares one job
    while their panels fit, so that small batched products start few
@@ -367,6 +374,7 @@ typedef struct {
   int64_t slivers;
   int64_t mblocks, rows;      /* blocks of a, each of at most [rows] */
   int64_t ranges, per_range;  /* ranges of slivers a compute unit takes */
+  int by_rows;                /* the compute units' order (unit_of) */
   nx_cpu_pack move_a, move_b; /* each job's pack, or NULL */
   uint8_t *b, *a;
   atomic_int *state;          /* per sliver of b: FREE, PACKING, PACKED */
@@ -374,32 +382,39 @@ typedef struct {
 
 enum { FREE, PACKING, PACKED };
 
-/* Splits the panel's slivers into ranges where its elements' blocks of a
-   are fewer units than [want]: ranges of one block share its packing.
-   Every range holds a sliver. */
+/* Splits the panel's slivers into ranges wide enough that they and the
+   blocks of a make about [want] compute units. A unit then is a chunk of
+   the job, which ends where a block of a does: where R's rows end inside a
+   cache line, two threads write a line of each row along a range's edge,
+   and chunks of single slivers had an edge at every one. On mochi, a Core
+   Ultra 5 235, a 700 x 257 x 33 float64 product, 4 ranges against 33, took
+   24 us against 28. */
 static void split(panel *c, int64_t want) {
-  int64_t units = c->ne * c->mblocks;
-  c->ranges = units < want ? min64(c->slivers, ceil_div(want, units)) : 1;
-  c->per_range = ceil_div(c->slivers, c->ranges);
+  int64_t ranges = min64(c->slivers, ceil_div(want, c->ne * c->mblocks));
+  c->per_range = ceil_div(c->slivers, ranges);
   c->ranges = ceil_div(c->slivers, c->per_range);
 }
 
-/* Compute unit [u]'s work: element [e], slivers [v0, v1), the block of
-   rows from [i0]. Threads claim units in turn. Where b is packed, units
-   are (element, range, block) in C order, so that units that run together
-   share their slivers and pack them between them (compute). Where b is
-   read in place, they are (element, block, range), so that they share a's
-   block and read b's columns apart: on the M1 Max a 256³ float32 product
-   took 1.02 to 1.18 times as long in the other order. */
-static void unit_of(const panel *c, int64_t u, int64_t *e, int64_t *i0,
+/* Compute unit [u]'s work: element [e], the block [ib] of its rows, its
+   slivers [v0, v1). Units that run together share a block of a (by_rows),
+   in order (element, block, range), or else a range of b, (element, range,
+   block). Block ib's ranges of a packed b start ib / mblocks into it and
+   wrap: threads that start together on blocks of their own then pack
+   slivers of their own, where from range 0 each would pack them all: on
+   mochi a 2688 x 3072 x 1024 float64 product, 28 blocks on 14 threads,
+   then took 1.05 times as long. */
+static void unit_of(const panel *c, int64_t u, int64_t *e, int64_t *ib,
                     int64_t *v0, int64_t *v1) {
-  int64_t ib = u % c->mblocks, range = u / c->mblocks % c->ranges;
-  if (c->b == NULL) {
-    range = u % c->ranges;
-    ib = u / c->ranges % c->mblocks;
-  }
+  int64_t range;
   *e = c->e0 + u / c->mblocks / c->ranges;
-  *i0 = ib * c->rows;
+  if (c->by_rows) {
+    *ib = u / c->ranges % c->mblocks;
+    int64_t turn = c->b ? *ib * c->ranges / c->mblocks : 0;
+    range = (u + turn) % c->ranges;
+  } else {
+    *ib = u % c->mblocks;
+    range = u / c->mblocks % c->ranges;
+  }
   *v0 = range * c->per_range;
   *v1 = min64(c->slivers, *v0 + c->per_range);
 }
@@ -565,25 +580,22 @@ static void pack_blocks(int64_t lo, int64_t hi, int worker, void *ctx) {
   }
 }
 
-/* Sliver [v] of element [e]'s panel, b's columns [j, j + n), into [b]:
-   packed by the first unit that needs it. Where another unit is packing
-   it, returns 0 without waiting, or, given [own], packs a copy of its own
-   there, the same bytes. */
-static int panel_sliver(const panel *c, int64_t e, int64_t v, int64_t j,
-                        int64_t n, uint8_t *own, src *b) {
+/* Sliver [v] of element [e]'s panel, b's columns [j, j + n), packed by the
+   first unit that needs it. A unit that needs it meanwhile packs a copy of
+   its own into [own], the same bytes, and waits for nothing. */
+static src panel_sliver(const panel *c, int64_t e, int64_t v, int64_t j,
+                        int64_t n, uint8_t *own) {
   int nr = c->p->g->kernel.nr;
   atomic_int *state = &c->state[(e - c->e0) * c->slivers + v];
   uint8_t *d = sliver(c, e, v);
-  *b = (src){d, 0, nr};
-  if (atomic_load_explicit(state, memory_order_acquire) == PACKED) return 1;
-  int seen = FREE;
-  int mine = atomic_compare_exchange_strong(state, &seen, PACKING);
-  if (!mine && own == NULL) return 0;
-  if (!mine) d = own;
-  pack_b(c->p, c->move_b, e, j, n, nr, c->pc, c->kc, d);
-  if (mine) atomic_store_explicit(state, PACKED, memory_order_release);
-  *b = (src){d, 0, nr};
-  return 1;
+  if (atomic_load_explicit(state, memory_order_acquire) != PACKED) {
+    int seen = FREE;
+    int mine = atomic_compare_exchange_strong(state, &seen, PACKING);
+    if (!mine) d = own;
+    pack_b(c->p, c->move_b, e, j, n, nr, c->pc, c->kc, d);
+    if (mine) atomic_store_explicit(state, PACKED, memory_order_release);
+  }
+  return (src){d, 0, nr};
 }
 
 /* tile's path where R's columns are apart: MR rows at a time through a
@@ -718,58 +730,36 @@ static void tile(const problem *p, nx_cpu_micro k, int64_t pc, int64_t kc,
     finish(p, e, i, j, m, n);
 }
 
-/* A unit's work: each of its slivers of b against its block of a, the
-   block's rows a kernel's call. b is the panel's (panel_sliver), or read
-   in place (b_sliver), or packed into the worker's scratch.
-
-   A sliver another unit is packing waits for the unit's end. Units that
-   start together need the same slivers; were each to wait or copy, they
-   would stay in step, one packing each sliver as the others wait or pack
-   it too, and b's packing would run on one thread at a time: on the M1
-   Max a 4096³ float32 product took 1.16 times as long as packing b in a
-   job of its own. Deferring puts them out of step, each packing slivers
-   the others then find packed. */
+/* A unit is a block of a's rows of one element against a range of b's
+   slivers (unit_of), each the panel's (panel_sliver), or read in place or
+   packed into the worker's scratch (b_sliver). */
 static void compute(int64_t lo, int64_t hi, int worker, void *ctx) {
   (void)worker;
   const panel *c = ctx;
   problem *p = c->p;
-  const nx_cpu_gemm *g = p->g;
-  nx_cpu_micro k = g->kernel;
-  int64_t list = ceil_div(c->per_range * sizeof(int64_t), ALIGN) * ALIGN;
-  uint8_t *s = scratch(p, list + k.nr * c->kc * p->w);
-  if (s == NULL) return;
-  int64_t *later = (int64_t *)s;
-  uint8_t *bp = s + list;
+  nx_cpu_micro k = p->g->kernel;
+  uint8_t *bp = scratch(p, k.nr * c->kc * p->w);
+  if (bp == NULL) return;
   for (int64_t u = lo; u < hi; u++) {
-    int64_t e, i0, v0, v1;
-    unit_of(c, u, &e, &i0, &v0, &v1);
-    int64_t mc, lda;
-    src a;
-    if (c->a) {
-      const uint8_t *d = block(c, e, i0 / c->rows, &mc, &lda);
-      a = packed_a(p, d, lda, c->kc);
-    } else {
-      mc = min64(c->rows, p->ext[ROW] - i0);
-      a = a_at(p, e, i0, c->pc);
-    }
-    int64_t j0 = c->jc + v0 * k.nr;
+    int64_t e, ib, v0, v1, lda;
+    unit_of(c, u, &e, &ib, &v0, &v1);
+    int64_t i = ib * c->rows, m = min64(c->rows, p->ext[ROW] - i);
     int64_t j1 = min64(c->jc + c->nc, c->jc + v1 * k.nr);
-    if (c->pc == 0) start(p, e, i0, i0 + mc, j0, j1);
+    if (c->pc == 0) start(p, e, i, i + m, c->jc + v0 * k.nr, j1);
     if (c->kc == 0) continue;
-    int64_t nv = v1 - v0, deferred = 0;
-    for (int64_t t = 0; t < nv + deferred; t++) {
-      int64_t v = t < nv ? v0 + t : later[t - nv];
-      int64_t j = c->jc + v * k.nr, n = min64(k.nr, c->jc + c->nc - j);
-      src b;
-      if (c->b == NULL) b = b_sliver(p, NULL, e, j, n, c->pc, c->kc, bp);
-      else if (!panel_sliver(c, e, v, j, n, t < nv ? NULL : bp, &b)) {
-        later[deferred++] = v;
-        continue;
-      }
-      tile(p, k, c->pc, c->kc, a, b, e, i0, j, mc, n);
+    src a = a_at(p, e, i, c->pc);
+    if (c->a) {
+      const uint8_t *d = block(c, e, ib, &m, &lda);
+      a = packed_a(p, d, lda, c->kc);
+    }
+    for (int64_t v = v0; v < v1; v++) {
+      int64_t j = c->jc + v * k.nr, n = min64(k.nr, j1 - j);
+      src b = c->b ? panel_sliver(c, e, v, j, n, bp)
+                   : b_sliver(p, NULL, e, j, n, c->pc, c->kc, bp);
+      tile(p, k, c->pc, c->kc, a, b, e, i, j, m, n);
     }
   }
-  nx_cpu_give(s);
+  nx_cpu_give(bp);
 }
 
 /* Products of few rows (streams). One job packs a whole, each KC block as
@@ -997,13 +987,13 @@ static void few_rows(problem *p) {
   if (!p->a_in) nx_cpu_give(r.a);
 }
 
-/* The rows of a block of a, the job's units being [want] blocks and
-   ranges of b's [slivers] together: equal blocks of at most MC rows, a
-   multiple of MR, so that a job's units take equal times (100 rows are
-   blocks of 54 and 46, not 96 and 4). A product that keeps a (keeps_a),
-   as BLIS's small products read it, takes as many blocks as make a unit's
-   tiles of rows about as many as its slivers (bli_thread_partition_2x2):
-   ranges of b's few slivers would each write a piece of every row of R.
+/* The rows of a block of a, the job being [want] chunks of blocks and runs
+   of b's [slivers]: equal blocks of at most MC rows, a multiple of MR, so
+   that a job's units take equal times (100 rows are blocks of 54 and 46,
+   not 96 and 4). A product that keeps a (keeps_a), as BLIS's small products
+   read it, takes as many blocks as make a chunk's tiles of rows about as
+   many as its slivers (bli_thread_partition_2x2): runs of b's few slivers
+   would each write a piece of every row of R.
    On the i9-9900K's 16 threads a 1024 × 16 × 16 float64 product takes 3.0
    µs in blocks of 24 rows against 20 in blocks of 96; a 256³ float32 one
    45 µs in such blocks against 37 in MC's. */
@@ -1018,6 +1008,15 @@ static int64_t block_rows(const problem *p, int64_t want, int64_t slivers) {
   return padded(p->g->kernel, ceil_div(m, blocks));
 }
 
+/* The compute job goes by rows where b is in place, or where the blocks are
+   more than the threads. A thread then keeps its blocks of a in its L2 and
+   writes whole rows of R, where by columns it reads all of a and shares
+   lines of R along every row: on mochi a 2048³ float64 product took 1.2
+   times as long by columns, a 2000 × 500 × 12 bfloat16 one 1.9 times. With
+   fewer blocks threads share them either way, and by columns a thread reads
+   the slivers it packed: by rows a 300 × 256 × 33 bfloat16 product took 1.3
+   times as long. Where b is in place, by columns a 256³ float32 one took
+   1.02 to 1.18 times as long on the M1 Max. */
 static void chain(problem *p) {
   const nx_cpu_gemm *g = p->g;
   int64_t batch = p->ext[BATCH], m = p->ext[ROW], n = p->ext[COL];
@@ -1031,6 +1030,7 @@ static void chain(problem *p) {
   int64_t rows =
       block_rows(p, units(packed, cost, thread_bytes(g)), slivers);
   int64_t mblocks = ceil_div(m, rows);
+  int threads = nx_cpu_threads_at(packed, cost, thread_bytes(g));
   int64_t a_bytes = p->a_in ? 0 : mblocks * rows * kc_most * w;
   int64_t per = b_bytes + a_bytes;
   int64_t group = per > 0 ? PANELS / per : batch;
@@ -1057,14 +1057,14 @@ static void chain(problem *p) {
                  .slivers = ceil_div(width, nr),
                  .mblocks = mblocks,
                  .rows = rows,
+                 .by_rows = p->b_in || ne * mblocks > threads,
                  .b = p->b_in ? NULL : b,
                  .a = p->a_in ? NULL : a,
                  .state = state};
-      /* Enough units for the threads the compute job takes. */
       packed = ne * (c.slivers * nr + m) * kc_most * w;
       cost = nx_gemm_cost(speed, ne, m, c.nc, kc_most, w);
-      split(&c, units(packed, cost, thread_bytes(g)));
-      int64_t total = ne * c.ranges * mblocks, pc = 0;
+      split(&c, nx_cpu_chunks_at(packed, cost, thread_bytes(g), UNITS));
+      int64_t total = ne * mblocks * c.ranges, pc = 0;
       do {
         c.pc = pc;
         c.kc = min64(g->kc, k - pc);
@@ -1572,10 +1572,10 @@ static int outer(problem *p) {
 /* Whether chain order reads operand [o] of [p] in place: in acc, adjacent
    along the axis the kernel streams (b along its columns, a along k where
    the kernel reads it an element at a time), and within its bound: a,
-   IN_PLACE_BYTES an element; b, half a core's L2, or, where the product
-   keeps a (keeps_a), the span of a sliver's kc rows, a row of b apart,
-   within half its L1. b's sliver is read again for each tile of a's
-   rows, and past the bound its rows fall out between tiles. On the
+   IN_PLACE_BYTES an element, or FEW_SLIVERS_BYTES; b, half a core's L2,
+   or, where the product keeps a (keeps_a), the span of a sliver's kc rows,
+   a row of b apart, within half its L1. b's sliver is read again for each
+   tile of a's rows, and past the bound its rows fall out between tiles. On the
    i9-9900K (256 KiB) a 256³ float32 product takes 406 µs on one core with
    b in place against 244 packed, a 512³ one 683 against 322 µs on 16
    threads; a 128³ one, within the bound, 33.2 against 33.9 µs on one
@@ -1590,7 +1590,10 @@ static int in_place(const problem *p, int o) {
            kc * p->op[B].st[CON] * p->w <= nx_cpu_l1 / 2;
   }
   int64_t n = o == A ? p->ext[ROW] : p->ext[COL];
-  int64_t most = o == A ? IN_PLACE_BYTES : nx_cpu_l2 / 2;
+  int few = p->ext[COL] <= FEW_SLIVERS * p->g->kernel.nr;
+  int64_t most = o == B ? nx_cpu_l2 / 2
+                 : few  ? FEW_SLIVERS_BYTES
+                        : IN_PLACE_BYTES;
   if (p->ext[CON] > most / p->w / n) return 0;
   if (o == B) return adjacent(p, B, COL);
   return p->g->kernel.a == NX_CPU_A_ELEMENTS && adjacent(p, A, CON);

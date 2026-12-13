@@ -604,10 +604,18 @@ int nx_cpu_threads(int64_t bytes, double cost);
 
 /* nx_cpu_job and nx_cpu_threads with one thread per [thread_bytes] of
    cost: the bytes a core moves in the time a job of that work takes to
-   start, where it starts slower than a job's NX_CPU_THREAD_BYTES. */
+   start, where it starts slower than a job's NX_CPU_THREAD_BYTES. A long
+   job takes more chunks than nx_cpu_job's (job.c): it is for work that runs
+   at its core's speed, as a product does. */
 void nx_cpu_job_at(int64_t total, int64_t bytes, double cost,
                    double thread_bytes, rig_pool_body body, void *ctx);
 int nx_cpu_threads_at(int64_t bytes, double cost, double thread_bytes);
+
+/* The chunks of a job of such work: [least] a thread, or more where it is
+   long (job.c), and 1 on one thread. nx_cpu_job_at cuts its units into
+   these, NX_CPU_CHUNKS the least. */
+int64_t nx_cpu_chunks_at(int64_t bytes, double cost, double thread_bytes,
+                         int least);
 
 /* Boxes (copy.c) */
 

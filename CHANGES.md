@@ -187,6 +187,9 @@ New:
 - At fixed shapes a row of a batch keeps its bits whatever the other rows
   hold, through every operation, eagerly and under `Rune.jit` (nx.mli's Rows
   alone).
+- On the host, a large matrix product gives slower cores less work, and one
+  with few columns reads its left operand where it lies: on a Core Ultra 5
+  235, 1024 x 1024 float32 matrices multiply in 1.56 ms, where they took 1.70.
 - `Nx.matmul_segments` takes `?init`, a row for each position, and rounds
   `init + Σ x w` once: `~init:(Nx.take ~axis:0 ids b)` joins each matrix's
   bias, where adding it to the result rounds twice.

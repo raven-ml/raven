@@ -77,21 +77,41 @@ int nx_cpu_threads_at(int64_t bytes, double cost, double thread_bytes) {
   return threads < 1 ? 1 : (int)threads;
 }
 
+/* Runs [body] over [0, total) in [chunks] chunks on at most [threads]. */
+static void run(int64_t total, int threads, int64_t chunks,
+                rig_pool_body body, void *ctx) {
+  if (total <= 0) return;
+  if (threads > total) threads = (int)total;
+  if (threads <= 1) body(0, total, 0, ctx);
+  else rig_pool_run(threads, total, chunks, body, ctx);
+}
+
 void nx_cpu_job(int64_t total, int64_t bytes, double cost, rig_pool_body body,
                 void *ctx) {
-  nx_cpu_job_at(total, bytes, cost, NX_CPU_THREAD_BYTES, body, ctx);
+  int threads = nx_cpu_threads(bytes, cost);
+  run(total, threads, (int64_t)threads * NX_CPU_CHUNKS, body, ctx);
+}
+
+/* A long job takes a chunk per CHUNK_STARTS threads' bytes of cost, so that
+   its end waits for a short one. On mochi, a Core Ultra 5 235, whose
+   efficiency cores run a product at 0.6 of its performance cores' speed,
+   the threads of a 1024^3 float32 product idled 12% of the time on 4
+   chunks a thread and 3% on many. */
+#define CHUNK_STARTS 4
+
+int64_t nx_cpu_chunks_at(int64_t bytes, double cost, double thread_bytes,
+                         int least) {
+  int threads = nx_cpu_threads_at(bytes, cost, thread_bytes);
+  int64_t chunks = (int64_t)(cost / thread_bytes / CHUNK_STARTS);
+  int64_t floor = (int64_t)threads * least;
+  return threads <= 1 ? 1 : chunks < floor ? floor : chunks;
 }
 
 void nx_cpu_job_at(int64_t total, int64_t bytes, double cost,
                    double thread_bytes, rig_pool_body body, void *ctx) {
-  if (total <= 0) return;
-  int64_t threads = nx_cpu_threads_at(bytes, cost, thread_bytes);
-  if (threads > total) threads = total;
-  if (threads <= 1) {
-    body(0, total, 0, ctx);
-    return;
-  }
-  rig_pool_run((int)threads, total, threads * NX_CPU_CHUNKS, body, ctx);
+  int threads = nx_cpu_threads_at(bytes, cost, thread_bytes);
+  run(total, threads,
+      nx_cpu_chunks_at(bytes, cost, thread_bytes, NX_CPU_CHUNKS), body, ctx);
 }
 
 /* Scratch
