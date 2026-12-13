@@ -116,7 +116,7 @@ let rewritten w =
 let waiting ~transport () =
   incr opened;
   let d, p = P.open_ ~waits_on:[ `Host ] (strf "bench:%d" !opened) in
-  let hs = Array.init waiters (fun _ -> B.create Rig.host 8) in
+  let hs = Array.init waiters (fun _ -> B.create Rig.host B.paged_from) in
   let producer h =
     let o = dev ~transport () in
     let fixed = [ (Option.get (B.borrow o.d h), Rig.Read_write) ] in
