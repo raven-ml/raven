@@ -876,22 +876,23 @@ let late =
       if i < 1 lsl 19 then Int64.of_int (i * 7 mod 900) else cycled.(i mod 1009))
 
 (* How a call runs: on the job's threads, on the calling thread alone, or on the
-   job's threads sorting a float Add's updates by target. *)
-type mode = Pool | One | Sorting
+   job's threads as if no target fit the host's cache, which sorts an axis's
+   updates in one block. *)
+type mode = Pool | One | Uncached
 
 let mode_name = function
   | Pool -> "the job's threads"
   | One -> "one thread"
-  | Sorting -> "threads that sort"
+  | Uncached -> "threads without a cache"
 
 let in_mode mode f =
   match mode with
   | Pool -> f ()
   | One -> Nx_cpu.one_thread f
-  | Sorting -> Nx_cpu.with_cache 0 f
+  | Uncached -> Nx_cpu.with_cache 0 f
 
 let pp_mode ppf m = Format.pp_print_string ppf (mode_name m)
-let mode_gen = Gen.of_list ~pp:pp_mode [ Pool; One; Sorting ]
+let mode_gen = Gen.of_list ~pp:pp_mode [ Pool; One; Uncached ]
 
 (* Where a scatter of many updates comes from: an example, named for the regime
    it reaches, or a draw. *)
@@ -908,15 +909,29 @@ let on ?(mode = Pool) name case =
   lazy { source = Example name; mode; case = Lazy.force case }
 
 (* Updates of [mixed] numbers into an axis of a thousand, each regime's least
-   count past its bound in index.c: several sorted blocks past FEWEST_BLOCK
-   (2^19) for a narrow float's Add, targets first reached past it, and a Set,
-   whose order sorts; targets each thread folds into its own once the updates
-   make two shares (past OWN_SHARE, 2^16), for Max; a float Add sorted by target
-   where the cache holds no target, and on one thread; one slice summed in row
-   order; an embedding gradient's rows. *)
+   count past its bound in index.c: several sorted blocks (of 2^19 updates) for
+   a narrow float's Add, targets first reached past the first, and a Set; one
+   block, as where the cache holds no target; targets each thread folds into its
+   own once the updates make two shares (past OWN_SHARE, 2^16), for Max; an Add
+   on one thread; targets too few to sort by; narrow targets no update reaches,
+   which keep a signalling NaN's bits, sorted and few; an embedding gradient's
+   rows. *)
 let regime_examples =
   let ex ?tv ?uv ?broadcast ?(ts = [| 1000 |]) d combine m ps =
     lazy (mixed_example (D.Any d) combine ~ts ~axis:0 ~m ?broadcast ?tv ?uv ps)
+  in
+  (* Targets from [k] on are signalling NaNs. *)
+  let nans_from k d (c : scatter_case) =
+    let rs = Random.State.make [| 4 |] and xs = elements c.into in
+    let element i = if i < k then xs.(i) else signalling d rs in
+    { c with into = operand d (shape_of c.into) (plain 1) element }
+  in
+  let unreached ts k =
+    let d = D.Any D.Float8_e5m2 in
+    let ps = Array.init k (fun i -> Int64.of_int (i * 7 mod k)) in
+    lazy
+      (nans_from k d
+         (mixed_example d Nx_kernel.Add ~ts:[| ts |] ~axis:0 ~m:70_000 ps))
   in
   let reversed = { (plain 1) with reversed = Some 0 } in
   let stepped = { (plain 1) with stepped = true; reversed = Some 0 } in
@@ -936,23 +951,29 @@ let regime_examples =
       (ex D.Float32 Nx_kernel.Set 600_000 cycled);
     on "a float32 Max into each thread's own targets"
       (ex D.Float32 Nx_kernel.Max 70_000 cycled);
-    on ~mode:Sorting "a float32 Add sorted by target"
-      (ex D.Float32 Nx_kernel.Add 100_000 cycled);
-    on ~mode:Sorting "a float16 Add whose cache holds no target"
+    on ~mode:Uncached "a float32 Add sorted in one block"
+      (ex D.Float32 Nx_kernel.Add 600_000 cycled);
+    on ~mode:Uncached "a float16 Add sorted in one block"
       (ex D.Float16 Nx_kernel.Add 70_000 cycled);
     on ~mode:One "a float32 Add on one thread"
       (ex D.Float32 Nx_kernel.Add 70_000 cycled);
-    on "a float64 slice summed in row order"
+    on "a float64 Add sorted by target"
       (ex D.Float64 Nx_kernel.Add 70_000 cycled);
-    on "a complex128 slice summed in row order"
+    on "a complex128 Add sorted by target"
       (ex D.Complex128 Nx_kernel.Add 70_000 cycled);
-    on "a float8_e5m2 slice summed in row order"
-      (ex D.Float8_e5m2 Nx_kernel.Add 70_000 cycled);
+    on "a float32 Add into few targets"
+      (ex ~ts:[| 8 |] D.Float32 Nx_kernel.Add 70_000 cycled);
+    on "a float8_e5m2 Add into NaNs no update reaches" (unreached 1000 900);
+    on "a float8_e5m2 Add into few targets, NaNs no update reaches among them"
+      (unreached 8 6);
     on "an embedding gradient's float32 rows"
       (ex ~ts:[| 1000; 5 |] ~broadcast:[ 1 ]
          ~tv:{ (plain 2) with perm = [| 1; 0 |] }
          ~uv:{ (plain 2) with stepped = true; reversed = Some 0 }
          D.Float32 Nx_kernel.Add 70_000 cycled);
+    on "an embedding gradient's rows, each past a cache line, into few"
+      (ex ~ts:[| 10; 17 |] ~broadcast:[ 1 ] D.Float32 Nx_kernel.Add 70_000
+         (Array.init 12 (fun i -> Int64.of_int ((i * 7 mod 12) - 1))));
     on "a bfloat16 Add of rows"
       (lazy
         (tipping_example D.Bfloat16 ~lo:(ldexp 1. (-8))
@@ -1143,7 +1164,7 @@ let law_many (b : Support.backend) m =
   let c = m.case in
   let d = dtype_of c.into in
   let r = reference c in
-  List.iter (fun k -> cover (mode_name k) (m.mode = k)) [ Pool; One; Sorting ];
+  List.iter (fun k -> cover (mode_name k) (m.mode = k)) [ Pool; One; Uncached ];
   cover "hundreds of thousands of updates into one axis"
     ((shape_of c.updates).(c.saxis) > 500_000);
   cover "a NaN reaches a target"
@@ -1170,6 +1191,7 @@ let narrow_shapes =
   [
     ("more updates than targets", ([| 1000 |], 0, 70_000, []));
     ("more targets than updates", ([| 200_000 |], 0, 70_000, []));
+    ("far more targets than updates", ([| 200_000 |], 0, 5_000, []));
     ("positions of each slice", ([| 3; 7 |], 1, 70_000, []));
     ("rows cut into pieces", ([| 40; 600 |], 0, 600, [ 1 ]));
   ]
@@ -1259,9 +1281,9 @@ let sub_byte_scatters =
 
 let sub_byte_scatters = Gen.with_pp pp_scatter sub_byte_scatters
 
-(* Scatters of many updates, on the job's threads or sorting: narrow floats'
-   Adds, embedding gradients' rows, sub-byte elements sharing bytes, and long
-   axes of few slices. *)
+(* Scatters of many updates, on the job's threads, with or without a cache:
+   narrow floats' Adds, embedding gradients' rows, sub-byte elements sharing
+   bytes, and long axes of few slices. *)
 let threaded_scatters =
   Gen.with_pp pp_many
     (let open Gen in
@@ -1274,13 +1296,13 @@ let threaded_scatters =
            (1, long_scatters);
          ]
      in
-     let+ mode = of_list ~pp:pp_mode [ Pool; Sorting ] in
+     let+ mode = of_list ~pp:pp_mode [ Pool; Uncached ] in
      { source = Drawn; mode; case })
 
 let threaded_examples =
   narrow_examples
   @ List.map
-      (fun e -> lazy { (Lazy.force e) with mode = Sorting })
+      (fun e -> lazy { (Lazy.force e) with mode = Uncached })
       narrow_examples
   @ List.map
       (fun e ->
@@ -1291,8 +1313,8 @@ let threaded_examples =
   @ sub_byte_examples @ owned_examples @ float_extremes
   @ [ on "a complex128 Set of wide broadcast rows" wide_rows ]
 
-(* A scatter of many updates has one thread's bits, on the job's threads or
-   sorting, any NaN for a NaN. *)
+(* A scatter of many updates has one thread's bits, on the job's threads with
+   or without a cache, any NaN for a NaN. *)
 let law_threads (b : Support.backend) m =
   let c = m.case in
   let d = dtype_of c.into in
@@ -1306,7 +1328,7 @@ let law_threads (b : Support.backend) m =
   cover "through views" (c.sviews <> []);
   cover "more targets than updates"
     ((shape_of c.into).(c.saxis) > (shape_of c.updates).(c.saxis));
-  cover (mode_name Sorting) (m.mode = Sorting);
+  cover (mode_name Uncached) (m.mode = Uncached);
   match
     ( in_mode m.mode (fun () -> scatter_on b c),
       Nx_cpu.one_thread (fun () -> scatter_on b c) )
@@ -1647,10 +1669,10 @@ let local_examples =
       [
         (Any Float32, one_slice, 65_536, 65_536, (Pool, One));
         (Any Float16, one_slice, 60_000, 10_000, (One, Pool));
-        (Any Complex64, own_slices, 40_000, 40_000, (Sorting, One));
-        (Any Float64, more_targets, 60_000, 8_000, (Pool, Sorting));
+        (Any Complex64, own_slices, 40_000, 40_000, (Uncached, One));
+        (Any Float64, more_targets, 60_000, 8_000, (Pool, Uncached));
         (Any Bfloat16, row_slices, 30_000, 40_000, (Pool, One));
-        (Any Float8_e4m3fn, row_pieces, 300, 300, (Sorting, Pool));
+        (Any Float8_e4m3fn, row_pieces, 300, 300, (Uncached, Pool));
         (Any Float32, few, 5, 3, (One, Pool));
       ]
 
@@ -1743,12 +1765,12 @@ let slab_examples =
           row_slices,
           66_000,
           { across = 1; start = 0; count = 4 },
-          (Pool, Sorting) );
+          (Pool, Uncached) );
         ( Any Float4_e2m1fn,
           row_pieces,
           600,
           { across = 1; start = 100; count = 250 },
-          (Sorting, Pool) );
+          (Uncached, Pool) );
       ]
 
 (* A float Add over a slab of an axis other than its own, into, the positions

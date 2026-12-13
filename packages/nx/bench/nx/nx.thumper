@@ -1317,11 +1317,11 @@ index/embedding-grad-f32-uniform	wall_time	batch=1	n=20	5.051e-03	5.015e-03 5.01
 index/embedding-grad-f32-zipf	alloc_words	exact	313
 index/embedding-grad-f32-zipf	wall_time	batch=2	n=20	3.266e-03	3.226e-03 3.227e-03 3.232e-03 3.238e-03 3.241e-03 3.242e-03 3.244e-03 3.249e-03 3.254e-03 3.264e-03 3.267e-03 3.267e-03 3.270e-03 3.292e-03 3.296e-03 3.323e-03 3.344e-03 3.345e-03 3.353e-03 3.683e-03
 index/scatter-add-64K-into-1K	alloc_words	exact	99
-index/scatter-add-64K-into-1K	wall_time	batch=256	n=20	2.645e-05	2.596e-05 2.601e-05 2.603e-05 2.606e-05 2.607e-05 2.608e-05 2.611e-05 2.616e-05 2.617e-05 2.623e-05 2.666e-05 2.670e-05 2.673e-05 2.673e-05 2.676e-05 2.677e-05 2.686e-05 2.693e-05 2.696e-05 2.698e-05
+index/scatter-add-64K-into-1K	wall_time	batch=64	n=20	2.913e-05	2.809e-05 2.851e-05 2.886e-05 2.891e-05 2.895e-05 2.902e-05 2.904e-05 2.909e-05 2.910e-05 2.913e-05 2.914e-05 2.915e-05 2.915e-05 2.920e-05 2.963e-05 3.323e-05 3.337e-05 3.868e-05 4.316e-05 5.325e-05
 index/segment-max-f64-1M-into-100	alloc_words	exact	258
 index/segment-max-f64-1M-into-100	wall_time	batch=32	n=20	1.811e-04	1.774e-04 1.784e-04 1.799e-04 1.803e-04 1.805e-04 1.808e-04 1.809e-04 1.809e-04 1.810e-04 1.810e-04 1.811e-04 1.813e-04 1.813e-04 1.814e-04 1.815e-04 1.816e-04 1.824e-04 1.828e-04 1.829e-04 1.831e-04
 index/segment-sum-f64-1M-into-100	alloc_words	exact	258
-index/segment-sum-f64-1M-into-100	wall_time	batch=16	n=20	4.381e-04	4.367e-04 4.368e-04 4.369e-04 4.371e-04 4.373e-04 4.374e-04 4.376e-04 4.378e-04 4.378e-04 4.381e-04 4.381e-04 4.385e-04 4.386e-04 4.386e-04 4.392e-04 4.394e-04 4.397e-04 4.408e-04 4.430e-04 4.436e-04
+index/segment-sum-f64-1M-into-100	wall_time	batch=16	n=20	3.577e-04	3.550e-04 3.556e-04 3.567e-04 3.568e-04 3.568e-04 3.570e-04 3.571e-04 3.574e-04 3.575e-04 3.576e-04 3.578e-04 3.582e-04 3.582e-04 3.584e-04 3.633e-04 3.663e-04 3.672e-04 3.701e-04 3.785e-04 4.279e-04
 index/segment-sum-i64-1M-into-100	alloc_words	exact	258
 index/segment-sum-i64-1M-into-100	wall_time	batch=64	n=20	1.028e-04	9.801e-05 9.811e-05 9.814e-05 9.835e-05 9.854e-05 9.869e-05 9.876e-05 9.888e-05 9.939e-05 1.014e-04 1.042e-04 1.082e-04 1.107e-04 1.108e-04 1.112e-04 1.113e-04 1.114e-04 1.119e-04 1.120e-04 1.294e-04
 index/set-held-3-axes-4K-of-32K	alloc_words	exact	1409

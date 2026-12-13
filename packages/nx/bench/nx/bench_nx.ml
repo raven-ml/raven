@@ -984,8 +984,8 @@ let segments_1m () =
   (ids, Nx.copy ids)
 
 (* The same segments over 1M float64 rows drawn once from a fixed key: a
-   group-by's float sum, each group summed in row order on one thread, and
-   its maximum, which threads fold into segments of their own. *)
+   group-by's float sum, whose rows threads sort by segment, and its maximum,
+   which threads fold into segments of their own. *)
 let segments_f64_1m () =
   let ids, _ = segments_1m () in
   (ids, on_host (Nx.Rng.uniform ~key:(Nx.Rng.key 15) D.Float64 [| 1 lsl 20 |]))

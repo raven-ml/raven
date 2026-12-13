@@ -31,19 +31,16 @@
    each run's updates are sorted into bins of their targets (Sorted
    scatters below), or each thread also takes a part of the targets along
    the axis and walks every update of its run, applying those that land in
-   its part: the order per target stays C order. A float's Add of such
-   runs, each one slice, sums each on one thread where its targets fit the
-   cache (Sums in row order below). A combine whose result is the same in
-   any order, an integer's or a real float's Max and Min, folds each
+   its part: the order per target stays C order. Over a few targets neither
+   pays, and one thread walks each run. A combine whose result is the same
+   in any order, an integer's or a real float's Max and Min, folds each
    thread's share of the updates into targets of its own instead, where
    they are few (Owned targets below).
 
    Add adds left to right from the target's element, x + u1 + ... + un,
    with no +0 before it, so that a -0 target and -0 updates sum to -0, as
    IEEE 754 sums them. A narrow float sums in float32 and rounds once
-   (Narrow sums below), in the scratch nx_cpu.mli states: a few words per
-   update along the axis and a bin's sums on each thread, or every target's
-   sums where they carry from one sorted block to the next. Max and Min are
+   (Narrow sums below), in the scratch nx_cpu.mli states. Max and Min are
    nx_kinds.h's, so a NaN target or update makes the target a NaN. On
    narrow floats and complex numbers they select an operand by the order of
    prog.mli's Domains section, so that the result is an operand's bits. */
@@ -65,43 +62,41 @@
    row, and a unit walks the whole axis of updates per run. */
 #define UNIT_ROW 1024
 
-/* Updates along the axis from which threads split the targets into parts,
-   each reading every update, or sort the updates into bins. One count
-   serves every target size: float32 adds at random positions on fudge (Core
-   Ultra 5 235, six P-cores, gcc 14, median of six interleaved rounds, load
-   1.6-3.5), sorted against parts, in us:
-
-     updates     into 1K targets     into 1M targets
-     64K          42.6 /   44.4       59.6 /   51.5
-     128K         81.4 /   88.9       96.9 /   88.7
-     192K          121 /    132        136 /    127
-     256K          154 /    176        174 /    168
-     512K          300 /    365        339 /    327
-     1M            637 /    726        689 /    656
-     2M           1280 /   1515       1525 /   2100
-     4M           2745 /   4620       3080 /   5000
-
-   The sort wins into 1K targets at every count and into 1M from 2M
-   updates; from 64K to 1M updates into 1M targets the parts run 3-13%
-   faster. A second bound on the targets would win that back by a rule
-   that follows each machine's caches. */
+/* Updates along the axis from which threads sort the updates into bins, or
+   split the targets into parts, each reading every update. On mochi (Core
+   Ultra 5 235) 64K float64 Adds took one thread 0.027 ms into 1K targets
+   and 0.16 ms into 1M; sorted, 0.037 and 0.057. */
 #define PART_UPDATES (64 * 1024)
 
-/* Updates a sorted scatter sorts at once: about as many as the axis has
-   targets, so that a target meets more than a few of them while its bin
-   is in the cache, within these bounds. */
-#define FEWEST_BLOCK (512 * 1024)
-#define MOST_BLOCK (4 * 1024 * 1024)
+/* Bytes of a sorted block's positions, and of its entries at most: what a
+   thread's kept scratch holds (nx_cpu_take), so that a block stays in the
+   cache and no call pays for fresh pages. Targets of over PAST_CACHE times
+   the host's largest cache take one block of the whole axis: every block
+   would read and write most of their lines again. On mochi (Core Ultra 5
+   235) a Set of 16M float64 into 16M took 27.5 ms so and 37.5 by blocks,
+   into 8M 24.6 and 22.8. */
+#define BLOCK_BYTES (4 * 1024 * 1024)
+#define PAST_CACHE 4
 
-/* At least two bins per thread, so that threads finish together; at most
-   MOST_BINS. */
+/* Steps of a sorted chunk at most: its entries, written to as many runs as
+   there are bins, stay in a core's L2. No power of two, at which bins that
+   fill evenly start their runs whole pages apart, all in one set of the L1:
+   16M float64 Adds at evenly spread positions took 14.1 ms on mochi (Core
+   Ultra 5 235) in chunks of 16384 and 7.2 in these. */
+#define CHUNK_STEPS 12000
+
+/* At least two bins per thread, so that threads finish together, but none
+   halved from BIN_LINE bytes of targets or fewer, so that threads write few
+   lines together; at most MOST_BINS. Targets that make under FEWEST_BINS
+   bins, of a line or a wider row each, don't sort. On mochi (Core Ultra 5
+   235) 1M float64 Adds took one thread 0.44 ms, and sorted 0.65 into
+   targets of 4 lines, 0.45 of 8 and 0.33 of 16, for ten times the processor
+   time; 70000 float32 rows of 64 took one thread 0.48, and sorted 0.74 into
+   4 rows, 0.48 into 8 and 0.26 into 16. */
 #define BINS_PER_THREAD 2
+#define BIN_LINE 64
+#define FEWEST_BINS 8
 #define MOST_BINS 1024
-
-/* Updates a chunk gathers per bin before it writes them out: writing each
-   to its bin's run straight away ran several times slower, the bins' runs
-   being more than the cache keeps open. */
-#define GATHER 16
 
 typedef struct {
   uint64_t lo, hi;
@@ -918,18 +913,18 @@ struct scatter {
   int narrow;
   uint8_t *sums;
   int64_t each;
-  /* Whether each unit sums its targets in row order on its thread (Sums in
-     row order). */
-  int in_order;
+  /* Whether the targets would make under FEWEST_BINS bins, and each unit's
+     thread applies its updates in row order. */
+  int few;
   /* A sorted scatter (Sorted scatters): the run's [n] slices, at [pd],
      [pi], [pu] and [pt] in the destination, the positions, the updates and
      into; the block's first step [b0], its [steps] and [chunks], of at most
      [block] steps; the [bins] of 2^[shift] targets. Chunk k's updates of
      bin q end at seg[k·bins + q] in [pos] and [vals], whose entries are
      the updates, of [w] bytes, or their rows' steps (entry_bytes), and
-     start at the end of bin q - 1, or at the chunk's first. Each chunk
-     gathers [gather_bytes] at [gather]. */
-  int64_t pd, pi, pu, pt, n, b0, steps, chunks, bins, block, w, gather_bytes;
+     start at the end of bin q - 1, or at the chunk's first. A narrow
+     float's Add keeps its targets' sums in [wide]. */
+  int64_t pd, pi, pu, pt, n, b0, steps, chunks, bins, block, w;
   /* A row's sorted positions and steps (narrow_rows): [order] holds them,
      their sort's scratch and where each target's run starts. Where the
      targets are parted (narrow_run), unit u's sort takes [order]'s words
@@ -939,7 +934,8 @@ struct scatter {
   const int64_t *rr, *runs;
   int shift;
   int64_t *pos, *seg;
-  uint8_t *vals, *gather;
+  uint8_t *vals;
+  float *wide;
 };
 
 /* Sums by Prog.Add, part by part for complex numbers. */
@@ -1195,17 +1191,10 @@ static int64_t run_at(const scatter *c, int64_t v, int64_t *p) {
      whose updates' rows, read out of order, are short.
    - A unit of one slice, few such units, as a 1-d scatter's or a take
      along axis 0's gradient over fewer columns than threads, whose
-     positions differ along its rows: the sorted scatter's bins
-     (narrow_bins) keep their targets' sums in float32, a flag beside each
-     that an update reached, then encode the reached targets once. Where
-     the axis has fewer targets than updates, the sums carry from block to
-     block in every bin's scratch, of the order of the targets; otherwise
-     the axis is one block, so that each sum spans its target's updates.
-     On fudge 16M float16 updates into 1M targets took 25 ms as one block,
-     14 ms in blocks of 1M, whose sorted entries stay in the cache; a
-     bfloat16 [1M, 3] take along axis 0's gradient 5.6 ms, against 21 ms
-     with 5 parts of each column's targets sorting their positions, a unit
-     each (narrow_run).
+     positions differ along its rows, over at most WIDE_TARGETS targets an
+     update: the sorted scatter (Sorted scatters), its targets a float32
+     each from the first block's bins, which load them, to the last's,
+     which store them.
    - Otherwise a unit (narrow_run), of a part of the targets where units
      are fewer than the threads, sorts the positions its run applies by
      target, stably, and sums one target after another, as a row's pieces
@@ -1221,13 +1210,18 @@ static int64_t run_at(const scatter *c, int64_t v, int64_t *p) {
      updates with a position each took 3.8 s on one thread, each run of 64
      slices sorting them a slice at a time. */
 
-/* The bytes of a bin's flags, padded to a line. */
-static int64_t flag_bytes(int shift) { return (((int64_t)1 << shift) + 63) & -64; }
+/* Targets per update up to which a narrow float's few slices widen every
+   target to float32 rather than sort their positions (narrow_run): on mochi
+   (Core Ultra 5 235) the two took as long for float16 at 10 to 16. */
+#define WIDE_TARGETS 8
 
 /* Slices of a piece of a row's run (narrow_rows): a run's updates on
    2 KiB of float32 sums at a time, enough pieces for the threads to share
    the runs evenly where a few targets take most updates. */
 #define RUN_PIECE 512
+
+/* Targets of a narrow float's unit under FEWEST_BINS bins, at most. */
+#define FEW_WIDE (FEWEST_BINS * BIN_LINE / 4)
 
 /* Positions below which a unit's sort is by insertion. */
 #define FEW_STEPS 64
@@ -1380,94 +1374,39 @@ static void narrow_run(const scatter *c, int worker, int64_t u, int64_t pd,
   sum_sorted(c, pd, pu, n, moved ? p2 : p, moved ? r2 : r, k, sum, row, next);
 }
 
-/* Sums in row order
-
-   A float's, a narrow float's or a complex number's Add whose units are
-   single slices, fewer than the threads, as a 1-d scatter's or a group-by's
-   sum, sums each unit's updates on one thread in row order, into the
-   destination itself, where the targets the units reach at once fit the
-   host's largest cache: [t] elements of the dtype a unit, or a narrow
-   float's [t] float32 sums and a flag each that an update reached it,
-   whose reached targets it encodes once at the end. The bits are the
-   sorted scatter's, whose bins apply each target's updates in the same
-   order. Sorting the updates into bins on every thread costs more than it
-   saves where the targets stay in the cache. Per update, by callgrind on
-   fudge (its LL the 24 MiB L3, 2026-11-04), sorted and in row order:
-
-     rows into groups              instructions   last-level misses
-     float64, 1M into 100 to 100K  49-50 / 13-14  0.22-0.29 / 0-0.03
-     float64, 10M into 100 to 100K    50 / 13        0.26 / 0.25
-     float64, 10M into 1M (8 MB)      49 / 14        0.67 / 0.28
-     float64, 10M into 3M (24 MB)     50 / 16        0.95 / 0.64
-     float64, 10M into 10M (80 MB)    51 / 22        1.34 / 1.39
-     bfloat16, 1M into 100            80 / 15        0.10 / 0.005
-     complex128, 1M into 100          57 / 18        0.50 / 0.08
-
-   The sort's own count, copy and second read of each update cost the
-   instructions more. Past the cache the misses tie, but in row order they
-   are reads at random on one thread, where the sort's stream on every
-   thread, so the cache bounds row order. Wall times, which a loaded
-   machine can't judge, are re-checked at the quiet re-record. Rows of
-   several slices, an embedding gradient's, still sort: their entries are
-   rows' steps, a sort's cost shared by a row's slices. */
-
 /* Whether each unit is one slice: a row of one slice, or a narrow
    float's slice whose positions differ along its row (slices). */
 static int one_slice(const scatter *c) {
   return c->len == 1 || c->run_len == 1;
 }
 
-/* The bytes a narrow float's flags of [t] targets take, padded to a
-   line. */
-static int64_t flags_of(int64_t t) { return (t + 63) & -64; }
-
-/* Whether the scatter [c], of [units] units, sums each in row order on
-   its thread. */
-static int in_order(const scatter *c, int64_t units) {
-  if (c->combine != NX_COMBINE_ADD || !one_slice(c)) return 0;
-  int64_t w = 4;
-  switch (c->dt) {
-    case NX_FLOAT16: case NX_BFLOAT16: case NX_FLOAT8_E4M3FN:
-    case NX_FLOAT8_E5M2: case NX_FLOAT32: break;
-    case NX_FLOAT64: case NX_COMPLEX64: w = 8; break;
-    case NX_COMPLEX128: w = 16; break;
-    default: return 0;
+/* Adds the [m] narrow updates at [pu] of [u], [ua] apart, to the float32
+   sums [wide] of their targets, whose positions are at [x], [ia] apart:
+   those in [lo, lo + span). */
+static void add_wide(int dt, float *wide, const int64_t *x, int64_t ia,
+                     const nx_array *u, int64_t pu, int64_t ua, int64_t m,
+                     uint64_t lo, uint64_t span) {
+  float row[UNIT_ROW];
+  const nx_array a[4] = {{.base = (uint8_t *)wide}, {0},
+                         {.base = (uint8_t *)x}, {.base = (uint8_t *)row}};
+  scatter s = {.a = a, .da = 1, .ia = ia, .ua = 1};
+  for (int64_t t = 0; t < m; t += UNIT_ROW) {
+    s.m = m - t < UNIT_ROW ? m - t : UNIT_ROW;
+    load_row(dt, u, pu + t * ua, ua, s.m, row);
+    add_f32_run(&s, 0, t * ia, 0, 1, lo, span);
   }
-  return units * (int64_t)c->dim * w <= nx_cpu_llc;
 }
 
-/* Updates a narrow float's unit in row order decodes at once. */
-#define DECODED 256
-
-/* Sums a narrow float's unit, the slice at [pd], [pi] and [pu], in row
-   order in its worker's sums, whose flags start and end clear. The updates
-   decode DECODED at a time, as a row converts. */
-static void narrow_in_order(const scatter *c, int worker, int64_t pd,
-                            int64_t pi, int64_t pu) {
-  const nx_array *d = &c->a[0], *u = &c->a[3];
-  const int64_t *x = (const int64_t *)c->a[2].base;
-  int64_t t = (int64_t)c->dim, da = c->da, ia = c->ia;
-  uint8_t *reached = c->sums + worker * c->each;
-  float *sums = (float *)(reached + flags_of(t));
-  float row[DECODED];
-  for (int64_t k = 0; k < c->m; k += DECODED) {
-    int64_t n = c->m - k < DECODED ? c->m - k : DECODED;
-    load_row(c->dt, u, pu + k * c->ua, c->ua, n, row);
-    const int64_t *at = x + pi + k * ia;
-    for (int64_t j = 0; j < n; j++) {
-      uint64_t p = (uint64_t)at[j * ia];
-      if (p >= c->dim) continue;
-      if (!reached[p]) {
-        sums[p] = nx_bits_to_float(c->dt, code_at(d, pd + (int64_t)p * da));
-        reached[p] = 1;
-      }
-      sums[p] = nx_add_f32(sums[p], row[j]);
-    }
-  }
-  for (int64_t p = 0; p < t; p++) {
-    if (!reached[p]) continue;
-    code_put(d, pd + p * da, narrow_of_float(c->dt, sums[p]));
-    reached[p] = 0;
+/* Rounds the [n] sums at [wide] into the destination from [pd], whose
+   elements no update reached round to themselves. A NaN element's sum is a
+   NaN, which keeps the element's bits. */
+static void store_wide(const scatter *c, int64_t pd, int64_t n,
+                       const float *wide) {
+  const nx_array *d = &c->a[0];
+  for (int64_t t = 0; t < n; t++) {
+    int64_t at = pd + t * c->da;
+    float was = nx_bits_to_float(c->dt, code_at(d, at));
+    if (was == was) code_put(d, at, narrow_of_float(c->dt, wide[t]));
   }
 }
 
@@ -1483,9 +1422,13 @@ static void scatter_units(int64_t lo, int64_t hi, int worker, void *ctx) {
     int64_t part = u % c->parts, p[4];
     uint64_t first = part_first(c, part), next = part_first(c, part + 1);
     int64_t n = run_at(c, u / c->parts, p);
-    if (c->narrow && c->in_order)
-      narrow_in_order(c, worker, p[0], p[1], p[2]);
-    else if (c->narrow)
+    if (c->narrow && c->few) {
+      float wide[FEW_WIDE];
+      load_row(c->dt, &c->a[0], p[0], c->da, (int64_t)c->dim, wide);
+      add_wide(c->dt, wide, (const int64_t *)c->a[2].base + p[1], c->ia,
+               &c->a[3], p[2], c->ua, c->m, 0, c->dim);
+      store_wide(c, p[0], (int64_t)c->dim, wide);
+    } else if (c->narrow)
       narrow_run(c, worker, u, p[0], p[1], p[2], n, first, next - first);
     else c->run(c, p[0], p[1], p[2], n, first, next - first);
   }
@@ -1565,18 +1508,21 @@ static int part_order(scatter *c, int64_t units, int64_t bytes, double cost,
    Where the runs are fewer than the threads and the axis long, as a 1-d
    scatter's is or an embedding gradient's, whose positions step 0 along
    its run, a run's updates are sorted by their targets' bins of 2^shift
-   positions along the axis, a block at a time. A job cuts the block into
-   chunks; each chunk's thread counts its updates by bin, then copies
-   their positions into its bins' runs in their order, with the updates
-   where a row of slices is one slice and their rows' steps where it has
-   several, its last run perhaps of one slice, dropping positions outside
-   the axis. A second job takes the bins: each
-   copies its targets from into, in the first block, then applies its
-   chunks' runs in chunk order with the scatter's own run, so that a
-   target's updates apply in C order, into targets that fit half a core's
-   L2. Threads that split the targets instead each read every update: 1-d
-   scatters of 16 Mi updates ran 1.2 to 1.7 times slower so on an x86-64
-   of six cores, and the embedding gradient's row 1.3 times. */
+   positions along the axis, a block at a time. A job takes the block's
+   chunks: each counts its updates by bin, then writes their positions into
+   its bins' runs in their order, with the updates where a row of slices is
+   one slice and their rows' steps where it has several, its last run
+   perhaps of one slice, dropping positions outside the axis. A second job
+   takes the bins: each copies its targets from into, in the first block,
+   then applies its chunks' runs in chunk order with the scatter's own run,
+   so that a target's updates apply in C order, into targets that fit half a
+   core's L2.
+
+   One thread that applied the updates in row order would read the positions
+   and the updates side by side: on mochi (Core Ultra 5 235) 16M float64
+   Adds into 1M targets took 22 to 44 ms so, by how far apart in physical
+   memory the two arrays lay, as where their lines share DRAM banks, and 7.2
+   ms sorted on its 14 threads. */
 
 /* The bytes of a sorted entry: the update where a unit is one slice, else
    its row's step. */
@@ -1589,31 +1535,18 @@ static int64_t chunk_first(const scatter *c, int64_t k) {
   return c->steps * k / c->chunks;
 }
 
-/* Lays out a chunk's updates from [t0] to [t1] by bin, from the bins'
-   firsts at [seg], with each a value [V] of the type [T], the update or
-   its row's step: each bin's gather in [gp] and [gv], GATHER at a time. */
+/* Writes a chunk's updates from [t0] to [t1] by bin, from the bins' cursors
+   [at], with each a value [V] of the type [T], the update or its row's
+   step. */
 #define PLACE(T, V)                                                          \
-  {                                                                          \
-    T *gv = (T *)(gp + bins * GATHER);                                       \
-    for (int64_t t = t0; t < t1; t++) {                                      \
-      uint64_t p = (uint64_t)x[t * ia];                                      \
-      if (p >= dim) continue;                                                \
-      int64_t q = (int64_t)(p >> shift), g = fill[q];                        \
-      if (seg[q] + g == end[q]) continue;                                    \
-      fill[q] = g + 1;                                                       \
-      gp[q * GATHER + g] = (int64_t)p;                                       \
-      gv[q * GATHER + g] = V;                                                \
-      if (g + 1 < GATHER) continue;                                          \
-      memcpy(pos + seg[q], gp + q * GATHER, sizeof(int64_t) * GATHER);       \
-      memcpy((T *)vals + seg[q], gv + q * GATHER, sizeof(T) * GATHER);       \
-      seg[q] += GATHER;                                                      \
-      fill[q] = 0;                                                           \
-    }                                                                        \
-    for (int64_t q = 0; q < bins; q++) {                                     \
-      memcpy(pos + seg[q], gp + q * GATHER, sizeof(int64_t) * fill[q]);      \
-      memcpy((T *)vals + seg[q], gv + q * GATHER, sizeof(T) * fill[q]);      \
-      seg[q] += fill[q];                                                     \
-    }                                                                        \
+  for (int64_t t = t0; t < t1; t++) {                                        \
+    uint64_t p = (uint64_t)x[t * ia];                                        \
+    if (p >= dim) continue;                                                  \
+    int64_t q = (int64_t)(p >> shift), j = at[q];                            \
+    if (j == end[q]) continue;                                               \
+    at[q] = j + 1;                                                           \
+    pos[j] = (int64_t)p;                                                     \
+    ((T *)vals)[j] = V;                                                      \
   }
 
 static void sort_chunks(int64_t lo, int64_t hi, int worker, void *ctx) {
@@ -1626,25 +1559,20 @@ static void sort_chunks(int64_t lo, int64_t hi, int worker, void *ctx) {
   uint8_t *vals = c->vals;
   const int64_t *x = (const int64_t *)c->a[2].base + c->pi + c->b0 * ia;
   const uint8_t *u = c->a[3].base + (c->pu + c->b0 * ua) * c->w;
-  /* Counts of bin q at seg[q + 1], made the bins' firsts, then their
-     cursors, and end[q] its counted end. They stay on this thread's
-     stack: chunks' counters sharing a cache line made the sort several
-     times slower. */
-  int64_t seg[MOST_BINS + 1], fill[MOST_BINS], end[MOST_BINS];
-  int64_t e = entry_bytes(c);
+  int64_t at[MOST_BINS], e = entry_bytes(c);
   for (int64_t k = lo; k < hi; k++) {
-    int64_t t0 = chunk_first(c, k), t1 = chunk_first(c, k + 1);
-    int64_t *gp = (int64_t *)(c->gather + k * c->gather_bytes);
-    memset(seg, 0, (size_t)(bins + 1) * sizeof *seg);
-    memset(fill, 0, (size_t)bins * sizeof *fill);
+    int64_t t0 = chunk_first(c, k), t1 = chunk_first(c, k + 1), n = t0;
+    int64_t *end = c->seg + k * bins;
+    memset(at, 0, (size_t)bins * sizeof *at);
     for (int64_t t = t0; t < t1; t++) {
       uint64_t p = (uint64_t)x[t * ia];
-      if (p < dim) seg[(p >> shift) + 1]++;
+      if (p < dim) at[p >> shift]++;
     }
-    seg[0] = t0;
+    /* The bins' counts made their firsts. */
     for (int64_t q = 0; q < bins; q++) {
-      seg[q + 1] += seg[q];
-      end[q] = seg[q + 1];
+      int64_t count = at[q];
+      at[q] = n;
+      end[q] = n += count;
     }
 #define AT(T) ((const T *)u)[t * ua]
     if (!one_slice(c)) PLACE(int64_t, b0 + t)
@@ -1661,13 +1589,11 @@ static void sort_chunks(int64_t lo, int64_t hi, int worker, void *ctx) {
        positions than counted or fewer. A full bin drops the rest and a
        short one ends in entries no run applies, so such a call's result
        is wrong rather than memory written outside the bins. */
-    for (int64_t q = 0; q < bins; q++) {
-      int64_t gap = end[q] - seg[q];
-      if (gap == 0) continue;
-      for (int64_t j = seg[q]; j < end[q]; j++) pos[j] = -1;
-      memset(vals + seg[q] * e, 0, (size_t)(gap * e));
-    }
-    memcpy(c->seg + k * bins, end, (size_t)bins * sizeof *end);
+    for (int64_t q = 0; q < bins; q++)
+      for (int64_t j = at[q]; j < end[q]; j++) {
+        pos[j] = -1;
+        memset(vals + j * e, 0, (size_t)e);
+      }
   }
 }
 
@@ -1693,7 +1619,7 @@ static void copy_bin(const scatter *c, uint64_t first) {
 }
 
 /* Applies each bin's runs with the scatter's run, over the sorted
-   positions and updates. */
+   positions and updates; a narrow float's to its sums. */
 static void apply_bins(int64_t lo, int64_t hi, int worker, void *ctx) {
   (void)worker;
   const scatter *c = ctx;
@@ -1707,16 +1633,28 @@ static void apply_bins(int64_t lo, int64_t hi, int worker, void *ctx) {
   scatter s = *c;
   s.a = a;
   s.ia = s.ua = 1;
+  nx_array vals = {.base = c->vals, .bits = d->bits};
   uint64_t span = (uint64_t)1 << c->shift;
   for (int64_t q = lo; q < hi; q++) {
     uint64_t first = (uint64_t)q << c->shift;
-    if (c->b0 == 0) copy_bin(c, first);
+    int64_t at = (int64_t)first;
+    int64_t targets = (int64_t)(c->dim - first < span ? c->dim - first : span);
+    if (c->b0 == 0) {
+      copy_bin(c, first);
+      if (c->narrow)
+        load_row(c->dt, d, c->pd + at * c->da, c->da, targets, c->wide + at);
+    }
     for (int64_t k = 0; k < c->chunks; k++) {
       const int64_t *seg = c->seg + k * c->bins;
       int64_t from = q == 0 ? chunk_first(c, k) : seg[q - 1];
       s.m = seg[q] - from;
       if (s.m == 0) continue;
       a[2].base = (uint8_t *)(c->pos + from);
+      if (c->narrow) {
+        add_wide(c->dt, c->wide, c->pos + from, 1, &vals, from, 1, s.m, first,
+                 span);
+        continue;
+      }
       if (one_slice(c)) {
         a[3].base = c->vals + from * c->w;
         s.run(&s, c->pd, 0, 0, 1, first, span);
@@ -1736,86 +1674,35 @@ static void apply_bins(int64_t lo, int64_t hi, int worker, void *ctx) {
         s.run(&s, c->pd, j, c->pu + t[j] * c->ua, c->n, first, span);
       }
     }
+    if (c->narrow && c->b0 + c->steps == c->m)
+      store_wide(c, c->pd + at * c->da, targets, c->wide + at);
   }
 }
 
-/* Sums a narrow float's bins (Narrow sums), whose rows are of one slice:
-   a bin's targets' float32 sums after a flag for each target, padded to a
-   line, in its worker's scratch, or in the bin's own where the sums carry
-   from block to block. The last block encodes each reached target once,
-   walking the bin's targets where they are fewer than its entries or
-   carried, else its entries. */
-static void narrow_bins(int64_t lo, int64_t hi, int worker, void *ctx) {
-  const scatter *c = ctx;
-  const nx_array *d = &c->a[0];
-  int carry = c->block < c->m, last = c->b0 + c->steps == c->m;
-  int64_t span = (int64_t)1 << c->shift;
-  for (int64_t q = lo; q < hi; q++) {
-    uint8_t *reached = c->sums + (carry ? q : worker) * c->each;
-    float *sums = (float *)(reached + flag_bytes(c->shift));
-    uint64_t first = (uint64_t)q << c->shift;
-    int64_t targets = (int64_t)(c->dim - first) < span
-                          ? (int64_t)(c->dim - first) : span;
-    int64_t entries = 0;
-    if (c->b0 == 0) copy_bin(c, first);
-    for (int pass = 0; pass < 1 + last; pass++) {
-      if (pass == 1 && (carry || entries > targets)) {
-        for (int64_t t = 0; t < targets; t++) {
-          if (!reached[t]) continue;
-          int64_t at = c->pd + ((int64_t)first + t) * c->da;
-          code_put(d, at, narrow_of_float(c->dt, sums[t]));
-          reached[t] = 0;
-        }
-        break;
-      }
-      for (int64_t k = 0; k < c->chunks; k++) {
-        const int64_t *seg = c->seg + k * c->bins;
-        int64_t from = q == 0 ? chunk_first(c, k) : seg[q - 1];
-        entries += seg[q] - from;
-        for (int64_t j = from; j < seg[q]; j++) {
-          int64_t t = c->pos[j] - (int64_t)first;
-          /* An entry outside the bin, left by a racing write of the
-             positions (sort_chunks). */
-          if ((uint64_t)t >= (uint64_t)span) continue;
-          int64_t at = c->pd + c->pos[j] * c->da;
-          if (pass == 1) {
-            if (reached[t]) code_put(d, at, narrow_of_float(c->dt, sums[t]));
-            reached[t] = 0;
-            continue;
-          }
-          uint32_t u = c->w == 1 ? c->vals[j] : ((const uint16_t *)c->vals)[j];
-          if (!reached[t]) {
-            sums[t] = nx_bits_to_float(c->dt, code_at(d, at));
-            reached[t] = 1;
-          }
-          sums[t] = nx_add_f32(sums[t], nx_bits_to_float(c->dt, u));
-        }
-      }
-    }
-  }
-}
-
-/* The bytes a sorted block of [steps] steps of rows of [n] slices takes to
-   apply. */
-static int64_t apply_bytes(const scatter *c, int64_t steps, int64_t n) {
-  return steps * (8 + entry_bytes(c) + 3 * n * c->w);
-}
-
-/* The shift of the bins: as many targets as fit half a core's L2, the
-   share the contraction's blocks take, fewer while the threads would have
-   under BINS_PER_THREAD bins each, more past MOST_BINS bins. */
+/* The shift of the bins: as many targets of [w] bytes as fit half a core's
+   L2, the share the contraction's blocks take, fewer while the threads would
+   have under BINS_PER_THREAD bins each, down to a line of them or one
+   target, and more past MOST_BINS bins. */
 static int bin_shift(uint64_t dim, int64_t w, int threads) {
   int64_t most = nx_cpu_l2 / 2;
   int s = 0;
   while (s < 62 && ((int64_t)2 << s) * w <= most) s++;
-  while (s > 0 && ((dim - 1) >> s) + 1 < (uint64_t)threads * BINS_PER_THREAD)
+  while (s > 0 && ((int64_t)1 << s) * w > BIN_LINE &&
+         ((dim - 1) >> s) + 1 < (uint64_t)threads * BINS_PER_THREAD)
     s--;
   while (s < 62 && ((dim - 1) >> s) + 1 > MOST_BINS) s++;
   return s;
 }
 
-/* Scatters run [v] by sorted blocks. A block's updates' cost is shared
-   between its sort and its application as their bytes are. */
+/* The chunks of a block of [steps] steps, at least one a thread. */
+static int64_t chunks_of(int64_t steps, int threads) {
+  int64_t n = (steps + CHUNK_STEPS - 1) / CHUNK_STEPS;
+  return n > threads ? n : threads;
+}
+
+/* Scatters run [v] by sorted blocks on [threads] threads. A block's
+   updates' cost is shared between its sort and its application as their
+   bytes are. */
 static void sorted(scatter *c, int64_t v, int threads) {
   int64_t p[4];
   c->n = run_at(c, v, p);
@@ -1825,14 +1712,13 @@ static void sorted(scatter *c, int64_t v, int threads) {
   c->pt = p[3];
   for (c->b0 = 0; c->b0 < c->m; c->b0 += c->block) {
     c->steps = c->m - c->b0 < c->block ? c->m - c->b0 : c->block;
-    c->chunks = c->steps < threads ? c->steps : threads;
+    c->chunks = chunks_of(c->steps, threads);
     int64_t e = entry_bytes(c);
     int64_t sorting = c->steps * 2 * (8 + e);
-    int64_t applying = apply_bytes(c, c->steps, c->n);
+    int64_t applying = c->steps * (8 + e + 3 * c->n * c->w);
     double per = updates_cost(c->steps * c->n) / (double)(sorting + applying);
     nx_cpu_job(c->chunks, sorting, per * (double)sorting, sort_chunks, c);
-    nx_cpu_job(c->bins, applying, per * (double)applying,
-               c->narrow ? narrow_bins : apply_bins, c);
+    nx_cpu_job(c->bins, applying, per * (double)applying, apply_bins, c);
   }
 }
 
@@ -2073,96 +1959,71 @@ value nx_cpu_scatter(value vcombine, value vaxis, value vd, value vinto,
   double cost = updates_cost(updates);
   int threads = nx_cpu_threads(bytes, cost);
   /* Fewer units than threads, over many updates, or any for a narrow
-     float's sums. Units of one slice, as a 1-d scatter's or a narrow
-     float's whose positions differ along its rows, and rows of slices
-     whose positions step 0 along them, as an embedding gradient's, sort
-     their updates; a dtype of under a byte shares its bytes across bins,
-     so doesn't; a narrow float's rows of several slices sort them by
-     target once a row (narrow_rows). Where the result is the same in any
-     order of the updates and the targets are few, each thread folds its
-     shares into targets of its own (Owned targets). A float's Add of
-     single slices whose targets fit the cache sums each on one thread
-     instead of sorting (Sums in row order). Otherwise each thread takes a
+     float's sums. Where the result is the same in any order of the updates
+     and the targets are few, each thread folds its shares into targets of
+     its own (Owned targets). Units of one slice, as a 1-d scatter's or a
+     narrow float's whose positions differ along its rows, and rows of
+     slices whose positions step 0 along them, as an embedding gradient's,
+     sort their updates, unless the targets are so few that one thread
+     applies a unit's as fast; a dtype of under a byte shares its bytes
+     across bins, so doesn't; a narrow float's rows of several slices sort
+     them by target once a row (narrow_rows). Otherwise each thread takes a
      part of the targets and walks every update of its run. */
   c.parts = 1;
-  int few = units < threads && (c.m >= PART_UPDATES || c.narrow);
-  int rows = few && c.narrow && c.len > 1 && c.si == 0;
-  int own = few && !rows && owns(&c, total, updates, threads);
-  c.in_order = few && !rows && !own && in_order(&c, units);
-  int sort = few && !rows && !own && !c.in_order &&
-             (one_slice(&c) || c.si == 0) && a[0].bits >= 8;
-  if (few && !sort && !rows && !own && !c.in_order)
+  int long_runs = units < threads && (c.m >= PART_UPDATES || c.narrow);
+  int rows = long_runs && c.narrow && c.len > 1 && c.si == 0;
+  int own = long_runs && !rows && owns(&c, total, updates, threads);
+  int64_t width = c.len < UNIT_ROW ? c.len : UNIT_ROW;
+  int64_t tw = c.narrow ? 4 : width * a[0].bits / 8;
+  int sort = long_runs && !rows && !own && (one_slice(&c) || c.si == 0) &&
+             a[0].bits >= 8 &&
+             (!c.narrow || (int64_t)c.dim <= WIDE_TARGETS * c.m);
+  int64_t least = tw < BIN_LINE ? tw : BIN_LINE;
+  c.few = sort && (int64_t)c.dim * least < FEWEST_BINS * BIN_LINE;
+  if (c.few) sort = 0;
+  else if (long_runs && !sort && !rows && !own)
     c.parts = (threads + units - 1) / units;
   /* Into's steps may part the loop's axes further; a row of one slice, or
      of positions stepping 0, stays one. */
   if (sort) units = slices(&c, us, r, axis, a[1].dim + r);
   if ((uint64_t)c.parts > c.dim) c.parts = (int64_t)c.dim;
   if (!sort) copy_into(a, total);
-  /* A worker's scratch for a narrow float's sums: its targets' flags and
-     float32 sums in row order; else three rows of floats, then two words
-     for each of its unit's positions and two for their sort; a row's sort
-     keeps those words once, and a word more for each run, and parted
-     targets' units each for their part's positions. */
+  /* A worker's scratch for a narrow float's sums: three rows of floats,
+     then two words for each of its unit's positions and two for their
+     sort; a row's sort keeps those words once, and a word more for each
+     run, and parted targets' units each for their part's positions. */
   int64_t jobs = units * c.parts;
-  int workers = jobs < threads ? (int)jobs : threads;
+  int workers = jobs < threads && !rows ? (int)jobs : threads;
   int parted = c.narrow && c.parts > 1;
-  if (c.narrow && c.in_order)
-    c.each = flags_of((int64_t)c.dim) + 4 * (int64_t)c.dim;
-  else if (c.narrow && !sort)
-    c.each = (rows || parted ? 0 : 32 * c.m) + 12 * UNIT_ROW;
+  c.each = (rows || parted ? 0 : 32 * c.m) + 12 * UNIT_ROW;
   /* Parted targets' count of their positions takes a share of the
      updates' cost, as its bytes are of the positions' and the updates'. */
   int64_t counted = parted ? units * c.m * 8 : 0;
   double per = cost / (double)(bytes + counted);
-  int laid = !parted ||
-             part_order(&c, units, counted, per * (double)counted, threads);
+  int ok = !parted ||
+           part_order(&c, units, counted, per * (double)counted, threads);
   if (rows) {
-    workers = threads;
     c.order = malloc((size_t)(5 * c.m + 1) * sizeof(int64_t));
+    ok = c.order != NULL;
   }
   if (sort) {
     c.w = a[0].bits / 8;
-    int64_t width = c.len < UNIT_ROW ? c.len : UNIT_ROW;
-    c.shift = bin_shift(c.dim, c.narrow ? 4 : width * c.w, threads);
+    int64_t e = entry_bytes(&c);
+    c.shift = bin_shift(c.dim, tw, threads);
     c.bins = (int64_t)((c.dim - 1) >> c.shift) + 1;
-    /* A narrow float's sums carry from block to block in every bin's
-       scratch (narrow_bins), of the order of the targets; over as many
-       targets as updates or more, one block takes the axis. */
-    c.block = c.narrow && (int64_t)c.dim >= c.m ? c.m
-              : (int64_t)c.dim < FEWEST_BLOCK  ? FEWEST_BLOCK
-              : (int64_t)c.dim > MOST_BLOCK    ? MOST_BLOCK
-                                               : (int64_t)c.dim;
-    /* A bin's scratch for a narrow float's sums, on the threads of its
-       block's job, or each bin's own. */
-    if (c.narrow) {
-      int64_t apply = apply_bytes(&c, c.m, 1);
-      c.each = flag_bytes(c.shift) + ((int64_t)4 << c.shift);
-      workers = c.block < c.m ? (int)c.bins
-                              : nx_cpu_threads(apply, updates_cost(c.m));
-    }
-    int64_t most = c.m < c.block ? c.m : c.block, e = entry_bytes(&c);
-    c.gather_bytes = c.bins * GATHER * (8 + e);
-    c.pos = malloc((size_t)most * sizeof(int64_t));
-    c.vals = malloc((size_t)(most * e));
-    c.seg = malloc((size_t)(threads * c.bins) * sizeof(int64_t));
-    c.gather = malloc((size_t)(threads * c.gather_bytes));
+    c.block = (int64_t)c.dim * tw > PAST_CACHE * nx_cpu_llc
+                  ? c.m : BLOCK_BYTES / (e > 8 ? e : 8);
+    int64_t most = c.m < c.block ? c.m : c.block;
+    c.pos = nx_cpu_take(most * 8);
+    c.vals = nx_cpu_take(most * e);
+    c.seg = nx_cpu_take(chunks_of(most, threads) * c.bins * 8);
+    if (c.narrow) c.wide = nx_cpu_take((int64_t)c.dim * 4);
+    ok = c.pos && c.vals && c.seg && (!c.narrow || c.wide);
+  } else if (c.narrow && !c.few) {
+    c.sums = malloc((size_t)(workers * c.each));
+    ok = ok && c.sums != NULL;
   }
-  if (c.narrow) c.sums = calloc((size_t)workers, (size_t)c.each);
-  if ((c.narrow && c.sums == NULL) || (rows && c.order == NULL) || !laid ||
-      (sort && (c.pos == NULL || c.vals == NULL || c.seg == NULL ||
-                c.gather == NULL))) {
-    free(c.sums);
-    free(c.order);
-    free(c.at);
-    free(c.pos);
-    free(c.vals);
-    free(c.seg);
-    free(c.gather);
-    nx_cpu_reacquire(released);
-    nx_done(4, a);
-    caml_raise_out_of_memory();
-  }
-  int ok = 1;
+  if (!ok) goto done;
   if (rows)
     for (int64_t v = 0; v < units; v += c.pieces) narrow_rows(&c, v, bytes);
   else if (sort)
@@ -2171,13 +2032,14 @@ value nx_cpu_scatter(value vcombine, value vaxis, value vd, value vinto,
     ok = owned(&c, units, total, threads, bytes, cost);
   else
     nx_cpu_job(jobs, bytes, per * (double)bytes, scatter_units, &c);
+done:
   free(c.sums);
   free(c.order);
   free(c.at);
-  free(c.pos);
-  free(c.vals);
-  free(c.seg);
-  free(c.gather);
+  nx_cpu_give(c.pos);
+  nx_cpu_give(c.vals);
+  nx_cpu_give(c.seg);
+  nx_cpu_give(c.wide);
   nx_cpu_reacquire(released);
   nx_done(4, a);
   if (!ok) caml_raise_out_of_memory();
