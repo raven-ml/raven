@@ -64,7 +64,10 @@ type returned = Directly | Reshaped | Copied
 
 let mask_returned (module S : Nx.Devices) rig how =
   Compiled.set S.v;
-  let x = Nx.create Nx.float32 [| 64; 64 |] (Array.init 4096 Float.of_int) in
+  (* 64 KiB of draw, a whole number of every device's granules ([Rig.granules])
+     at these sizes: a smaller one could go and leave the footprint as it is. *)
+  let n = 256 in
+  let x = Nx.create Nx.float32 [| n; n |] (Array.init (n * n) Float.of_int) in
   let read (k, x) =
     let p = Nx.full_like x 0.9 in
     let m = Nx.cast Nx.float32 (Nx.Rng.bernoulli ~key:k p) in
@@ -73,7 +76,7 @@ let mask_returned (module S : Nx.Devices) rig how =
   let returned m =
     match how with
     | Directly -> m
-    | Reshaped -> Nx.reshape [| 4096 |] m
+    | Reshaped -> Nx.reshape [| n * n |] m
     | Copied -> Nx.copy m
   in
   let args = (Nx.Rng.place S.on (Nx.Rng.key 5), Nx.place S.on x) in
@@ -100,7 +103,7 @@ let mask_returned (module S : Nx.Devices) rig how =
      its readers read: those bytes go, the result's comes. The draw's bytes may
      share an allocation with other storage, which stays, so only the bytes
      go. *)
-  let stored = 4096 and result = Rig.allocation rig 16384 in
+  let stored = n * n and result = Rig.allocation rig (4 * n * n) in
   Windtrap.at_most ~msg:"the footprint returning the draw" Windtrap.int
     ~than:(on_rig alone - stored + result)
     (on_rig both)
