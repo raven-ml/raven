@@ -7,7 +7,7 @@
    int32, on mma.sync. Each of the plan's ranges of k sums its k in steps
    of 16 (32 for int8) in increasing k, one mma.sync a step, a float
    range in blocks of NX_CONTRACT_BLOCK from its start, each from +0, the
-   blocks' sums added in order (combine.cuh's fold). The unit adds a step's
+   blocks' sums added in order. The unit adds a step's
    products in groups of 8 (16 for int8, whose sums are exact), each group
    with the accumulator, aligned to the largest exponent among them in a
    window of 25 bits, and truncates the group's sum to float32: a group of
@@ -335,18 +335,17 @@ __device__ void mma_contract(const contract_params &p) {
     }
   };
 
-  /* Each range's accumulators start from +0. A float range of more than
-     one block folds each block's sums into its slot of the partials. */
-  Acc acc[MI][NI][4] = {};
+  /* A block's accumulators and the range's running sum of the blocks before
+     it, both in registers, which bounds a float warp's outputs: the running
+     sum in memory moves more bytes than the operands. Exact sums take one
+     block, and no running sum. */
+  Acc acc[MI][NI][4], sum[MI][NI][4];
   constexpr int N = MI * NI * 4;
-  Acc(&flat)[N] = *reinterpret_cast<Acc(*)[N]>(acc);
+  Acc(&block)[N] = *reinterpret_cast<Acc(*)[N]>(acc);
+  Acc(&flat)[N] = *reinterpret_cast<Acc(*)[N]>(sum);
   static_assert(NX_CONTRACT_BLOCK % BK == 0, "a block is whole k-tiles");
-  constexpr int PER = NX_CONTRACT_BLOCK / BK;
   constexpr bool FLOAT = is_float<Acc>;
-  /* The block's slot: tile (blockIdx.z, blockIdx.x), range blockIdx.y. */
-  auto own = [&] {
-    return ((int64_t)blockIdx.z * gridDim.x + blockIdx.x) * gridDim.y + blockIdx.y;
-  };
+  const int per = FLOAT ? NX_CONTRACT_BLOCK / BK : KT;
   uint32_t fa[2][MI][4], fb[2][NI][2];
 
 #pragma unroll
@@ -361,40 +360,47 @@ __device__ void mma_contract(const contract_params &p) {
   /* Software pipeline: k-step ks multiplies the fragments loaded during
      ks - 1 while ldmatrix fetches ks + 1; the barrier for the next stage
      sits before the last k-step, so the next tile's first fragments load
-     under its mma. The tile STAGES - 1 ahead refills the slot tile kt - 1
+     under its mma. Blocks are a loop of their own around the k-tiles': a
+     test inside it becomes predicated additions that every k-tile waits
+     for. The tile STAGES - 1 ahead refills the slot tile kt - 1
      freed: a's copies at the first k-step, b's at the last, which commits
      them as one group, so that the copies spread over the k-tile. */
-  for (int kt = 0; kt < KT; kt++) {
-    const int slot = kt % STAGES;
+  int kt = 0;
+  do {
+    const bool first = !FLOAT || kt == 0;
 #pragma unroll
-    for (int ks = 0; ks < KS; ks++) {
-      const bool wrap = ks == KS - 1;
-      if (wrap) {
-        /* Tile kt + 1's group, which has STAGES - 3 committed after it:
-           tile kt + STAGES - 1's commits after this wait. */
-        cp_wait<STAGES - 3>();
-        __syncthreads();
+    for (int f = 0; f < N; f++) block[f] = Acc(0);
+    for (const int end = min(kt + per, KT); kt < end; kt++) {
+      const int slot = kt % STAGES;
+#pragma unroll
+      for (int ks = 0; ks < KS; ks++) {
+        const bool wrap = ks == KS - 1;
+        if (wrap) {
+          /* Tile kt + 1's group, which has STAGES - 3 committed after it:
+             tile kt + STAGES - 1's commits after this wait. */
+          cp_wait<STAGES - 3>();
+          __syncthreads();
+        }
+        if (!wrap || kt + 1 < KT)
+          frag(fa[(ks + 1) & 1], fb[(ks + 1) & 1],
+               wrap ? (kt + 1) % STAGES : slot, (ks + 1) % KS);
+        const int next = kt + STAGES - 1;
+        if (ks == 0 && next < KT) a.load(sa + next % STAGES * A::BYTES, kt0 + next, k, tid);
+        if (ks == KS - 1) {
+          if (next < KT) b.load(sb + next % STAGES * B::BYTES, kt0 + next, k, tid);
+          cp_commit();
+        }
+#pragma unroll
+        for (int i = 0; i < MI; i++)
+#pragma unroll
+          for (int j = 0; j < NI; j++)
+            mma<KIND>(acc[i][j], fa[ks & 1][i], fb[ks & 1][j]);
       }
-      if (!wrap || kt + 1 < KT)
-        frag(fa[(ks + 1) & 1], fb[(ks + 1) & 1],
-             wrap ? (kt + 1) % STAGES : slot, (ks + 1) % KS);
-      const int next = kt + STAGES - 1;
-      if (ks == 0 && next < KT) a.load(sa + next % STAGES * A::BYTES, kt0 + next, k, tid);
-      if (ks == KS - 1) {
-        if (next < KT) b.load(sb + next % STAGES * B::BYTES, kt0 + next, k, tid);
-        cp_commit();
-      }
-#pragma unroll
-      for (int i = 0; i < MI; i++)
-#pragma unroll
-        for (int j = 0; j < NI; j++)
-          mma<KIND>(acc[i][j], fa[ks & 1][i], fb[ks & 1][j]);
     }
-    if (FLOAT && (kt + 1) % PER == 0 && kt + 1 < KT)
-      fold<Acc, N, THREADS>(flat, p.partials, own(), kt + 1 == PER);
-  }
+#pragma unroll
+    for (int f = 0; f < N; f++) flat[f] = first ? block[f] : flat[f] + block[f];
+  } while (kt < KT);
   cp_wait<0>();
-  if (FLOAT && KT > PER) close<Acc, N, THREADS>(flat, p.partials, own());
 
   if (splits > 1) {
     const int64_t tile = (int64_t)blockIdx.z * gridDim.x + blockIdx.x;
@@ -404,7 +410,7 @@ __device__ void mma_contract(const contract_params &p) {
   }
 
   mma_epilogue<Acc, BM, BN, WM, WN, THREADS, STAGES * (BM + BN) * BKB>(
-      p, smem, acc, z, m0, n0, wm0, wn0);
+      p, smem, sum, z, m0, n0, wm0, wn0);
 }
 
 /* The mma kernel of [KIND]; for KIND_any, each kind's by a's dtype, each

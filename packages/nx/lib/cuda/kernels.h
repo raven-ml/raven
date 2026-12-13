@@ -86,24 +86,20 @@
   X(contract_gemv_f64, GEMV, f64)                                           \
   X(contract_gemv_u32, GEMV, u32)                                           \
   X(contract_gemv_u64, GEMV, u64)                                           \
-  /* bf16 4096 to 8192, 4096x14336x4096, 512x201088x2880 */                 \
-  X(contract_bf16_kk_t128x256, MMA, bf16, k, k, t128x256)                   \
-  /* the 4096 rows in layouts kf, fk and ff */                              \
-  X(contract_bf16_kn_t128x256, MMA, bf16, k, n, t128x256)                   \
-  X(contract_bf16_mk_t128x256, MMA, bf16, m, k, t128x256)                   \
-  X(contract_bf16_mn_t128x256, MMA, bf16, m, n, t128x256)                   \
-  /* bf16 1024, 2048, 512x5120x2880, 512x2880x4096, 64x512x512x512 */       \
+  /* bf16 1024 to 8192, 512x5120x2880, 512x2880x4096, 64x512x512x512 */     \
   X(contract_bf16_kk_t128x128, MMA, bf16, k, k, t128x128)                   \
+  /* the 4096 rows in layouts kf, fk and ff */                              \
+  X(contract_bf16_kn_t128x128, MMA, bf16, k, n, t128x128)                   \
+  X(contract_bf16_mk_t128x128, MMA, bf16, m, k, t128x128)                   \
+  X(contract_bf16_mn_t128x128, MMA, bf16, m, n, t128x128)                   \
   /* bf16 512 */                                                            \
   X(contract_bf16_kk_t64x64, MMA, bf16, k, k, t64x64)                       \
-  /* f16 4096, 8192 */                                                      \
-  X(contract_f16_kk_t128x256, MMA, f16, k, k, t128x256)                     \
-  /* the 4096 rows in layouts kf, fk and ff */                              \
-  X(contract_f16_kn_t128x256, MMA, f16, k, n, t128x256)                     \
-  X(contract_f16_mk_t128x256, MMA, f16, m, k, t128x256)                     \
-  X(contract_f16_mn_t128x256, MMA, f16, m, n, t128x256)                     \
-  /* f16 1024, 2048 */                                                      \
+  /* f16 1024 to 8192 */                                                    \
   X(contract_f16_kk_t128x128, MMA, f16, k, k, t128x128)                     \
+  /* the 4096 rows in layouts kf, fk and ff */                              \
+  X(contract_f16_kn_t128x128, MMA, f16, k, n, t128x128)                     \
+  X(contract_f16_mk_t128x128, MMA, f16, m, k, t128x128)                     \
+  X(contract_f16_mn_t128x128, MMA, f16, m, n, t128x128)                     \
   /* f16 512 */                                                             \
   X(contract_f16_kk_t64x64, MMA, f16, k, k, t64x64)                         \
   /* bf16 and f16 256, and decode: bf16 1x5120x2880 and 1x201088x2880,      \
@@ -298,7 +294,7 @@ enum {
    tiles' ranges' sums go to [partials] and [tickets] holds a zero word a
    tile. The mma kernels cut k into [s1] ranges, blocks (tile, range,
    batch element). [partials] holds a tile's sums for each block, in
-   block order, where a call splits or a float range passes
+   block order, where a call splits or an FMA kernel's float range passes
    NX_CONTRACT_BLOCK terms. NX_CONTRACT_ bits in [flags].
 
    Rows segments: a's rows grouped by their ids (ROWS); [desc] a row tile
@@ -361,8 +357,9 @@ enum {
 
 /* The most terms a float range's running sum takes from one chain: a
    longer range sums in blocks of this many from its start, each from +0,
-   added in order into a running sum in the block's slot of [partials]
-   (combine.cuh's fold). */
+   added in order into a running sum, which an FMA kernel holds in the
+   block's slot of [partials] (combine.cuh's fold) and an mma one in
+   registers. */
 #define NX_CONTRACT_BLOCK 256
 
 /* gemv's rows at most, its threads, and the k of a's rows a block holds

@@ -1708,12 +1708,10 @@ let mma b c (kind : K.kind) =
     nb * ceil_div nm sh.bm * ceil_div nn sh.bn
   in
   let most = List.fold_left (fun t w -> Int.max t (tiles w)) 0 ws in
-  (* A tile's sums for each range, where the call splits or a float range
-     passes a block (combine.cuh's fold). *)
-  let blocked = kind <> K.S8 && c.k > K.contract_block in
+  (* A split call's partials, a tile's sums for each range, and its
+     tickets. *)
   let partials =
-    if splits > 1 || blocked then take b (most * splits * sh.bm * sh.bn * 4)
-    else 0
+    if splits > 1 then take b (most * splits * sh.bm * sh.bn * 4) else 0
   in
   if splits > 1 then b.ticket_bytes <- Int.max b.ticket_bytes (4 * most);
   let threads = sh.bm / sh.wm * (sh.bn / sh.wn) * 32 in
@@ -1736,9 +1734,10 @@ let mma b c (kind : K.kind) =
       set32 w P.main (nb * tm * tn);
       set32 w P.s1 splits;
       set32 w P.s2 1;
-      if splits > 1 || blocked then
+      if splits > 1 then begin
         address refs w P.partials ws_slot partials ~write:true;
-      if splits > 1 then address refs w P.tickets tickets_slot 0 ~write:true;
+        address refs w P.tickets tickets_slot 0 ~write:true
+      end;
       launch b ~kernel ~gx:(tm * tn) ~gy:splits ~gz:nb ~threads
         ~shared:(sh.stages * (sh.bm + sh.bn) * sh.bkb)
         w refs)

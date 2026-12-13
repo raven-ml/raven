@@ -2042,9 +2042,8 @@ let quadruples =
 (* A call whose scratch is past the GPU's memory. a's rows, 2^21 of them,
    lie along two axes, one of stride 0, which do not form one run of
    strides, so the call packs them: 2^21 rows of 2^14 bfloat16, 64 GiB of
-   scratch, more than the GPU holds. Its sums of 2^14 terms, past a block,
-   also hold a tile's sums a block of the matrix units: 2^21 rows of the
-   tile's 64 columns of float32, 512 MiB more. *)
+   scratch, more than the GPU holds. Its sums, one range each on the matrix
+   units, hold none. *)
 let past_memory g () =
   let n = 16 and k = 1 lsl 14 in
   let bf16 = D.code D.Bfloat16 in
@@ -2071,7 +2070,7 @@ let past_memory g () =
 let scratch_out_of_memory () =
   raises_match
     (function
-      | Rig.Out_of_memory (_, bytes) -> bytes = (1 lsl 36) + (1 lsl 29)
+      | Rig.Out_of_memory (_, bytes) -> bytes = 1 lsl 36
       | _ -> false)
     (past_memory (S.gpu ()))
 

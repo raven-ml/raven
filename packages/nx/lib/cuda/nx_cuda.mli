@@ -297,10 +297,10 @@
     or [init]'s axes of one kind of stride 0 once, and contracted ones of
     stride 0 past 128 elements as 128 copies. A complex call's [b] is
     copied as each element's 2 x 2 real matrix [[re, -im], [im, re]], twice
-    its bytes. A sum cut into ranges of k, or whose ranges pass 256 terms,
-    holds a tile of outputs' sums for each range of each tile: for a float
-    sum past 256 terms in one range, about [dst]'s elements in the
-    accumulator's dtype. *)
+    its bytes. A sum cut into ranges of k, or of fused multiply-adds whose
+    ranges pass 256 terms, holds a tile of outputs' sums for each range of
+    each tile: for a float sum of fused multiply-adds past 256 terms in one
+    range, about [dst]'s elements in the accumulator's dtype. *)
 
 (** {1:matrices Matrices}
 
