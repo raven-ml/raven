@@ -2086,8 +2086,12 @@ let forward_tiles r vt ~q ~k ~dv =
    operands are copied a chunk at a time beside the tiles, each tile's, and
    [p] and [r̄] go through workgroup memory, in the accumulator. The keys' kernel
    computes [Sᵀ = K Qᵀ] and [dPᵀ = V ōᵀ], so that its accumulators chain
-   along the rows it sums over. Each sum runs in a fixed order, so the bits
-   are the shapes' and the target's. Tiles skip as the forward's. *)
+   along the rows it sums over. [k̄] and [v̄] share a launch where a lane's
+   registers hold both sums and take one each elsewhere, and a sum too wide
+   for them is cut into blocks of columns, a block a workgroup, as the
+   forward's values are ({!dplan}): no split changes a bit. Each sum runs in a
+   fixed order, so the bits are the shapes' and the target's. Tiles skip as
+   the forward's. *)
 
 (* A derivative kernel's operands: {!args}'s, [o] being the kernel's first
    output and [lse] the call's, then the cotangent [ō] and the rows' [δ]. *)
@@ -2186,6 +2190,9 @@ let delta_kernel a xs =
       Ops.sink ~kernel [ Ops.end_ store [ gr; l ] ]
   | _ -> invalid_arg "Lower_attention: the δ kernel's arguments"
 
+(* Which of [dkdv]'s outputs a launch computes. *)
+type part = Both | Keys | Values
+
 type dcore = {
   dtc : Tc.t;
   dmul : mul;  (* How a step of [dtc] multiplies. *)
@@ -2194,9 +2201,6 @@ type dcore = {
   kwarps : int;  (* [dkdv]'s warps, of [M] keys each. *)
   krows : int;  (* [dkdv]'s rows a tile. *)
   stages : int;  (* The tiles of either in workgroup memory ({!tiles_of}). *)
-  wide : bool;
-      (* Keys or values past 64 dimensions: [dkdv]'s two sums each run in a
-         launch of its own, so that each has its own registers. *)
   kw : int;  (* The keys' and queries' dimensions, in whole steps of [K]. *)
   vw : int;  (* The values' and [ō]'s dimensions, in whole steps of [K]. *)
   kc : int * int;
@@ -2204,7 +2208,20 @@ type dcore = {
          in its lanes; on FFMA, whose row operand is a chunk's dimensions of
          four rows a lane, chunks it copies into workgroup memory. *)
   vc : int * int;  (* [vw]'s chunks. *)
+  qcols : int * int;  (* [q̄]'s blocks of columns ({!block}). *)
+  kv : (part * (int * int)) list;
+      (* [dkdv]'s launches and their outputs' blocks of columns. *)
 }
+
+(* [block id (n, w)] is the ranges of a launch over [n] blocks of [w] columns
+   of its output, a block a workgroup as the forward's, and the first column of
+   the workgroup's: none and [0] for one block. Each block's workgroup computes
+   the tile's scores and cotangents for itself. *)
+let block id (n, w) =
+  if n = 1 then ([], int 0)
+  else
+    let g = range Global (Int n) id in
+    ([ g ], Ops.O.(g * int w))
 
 (* [tiles_of ~stages ~jr ~inside ~tid ~threads ~n ~at ~shown ~stride operands]
    stages the tile of step [jr] of the tiles' loop for each operand [(src, buf,
@@ -2296,7 +2313,6 @@ let values a ~ntiles ~ec acc f =
    dimensions at a time; the tile's keys and values are staged in
    workgroup memory. Arguments: [q̄], then {!dargs}'s. *)
 let core_dq c a tr xs =
-  let kw = c.kw in
   let kt = fst c.kc * snd c.kc and vt_ = fst c.vc * snd c.vc in
   let os, d = dargs a ~outs:1 xs in
   let x = d.x in
@@ -2304,7 +2320,7 @@ let core_dq c a tr xs =
   let f = facts tc in
   let n_ = f.n_ and m_ = f.m_ and k_ = f.k_ in
   let acc = Arith.dtype a.acc and vt = Ops.dtype x.q in
-  let ntiles = bk / n_ and vsteps = bk / k_ and dtiles = kw / n_ in
+  let ntiles = bk / n_ and vsteps = bk / k_ and dtiles = snd c.qcols / n_ in
   let bq = c.qwarps * m_ in
   let gr = grouped a in
   let tiles_q = ceil_div gr bq in
@@ -2314,6 +2330,7 @@ let core_dq c a tr xs =
   let gh = range Global (Int heads) 0 in
   let gtr = range Global (Int tiles_q) 1 in
   let gt = int Stdlib.(tiles_q - 1) - gtr in
+  let gc, first_col = block 2 c.qcols in
   let warp = range Local (Int c.qwarps) 3 in
   let lane = range Warp (Int f.lanes) 4 in
   let u = { f; tc; mul = c.dmul; lane } in
@@ -2326,7 +2343,7 @@ let core_dq c a tr xs =
   let jr = range Loop (Sym tiles) 5 in
   (* The tile of step [s]: past the start's tile where the call has starts. *)
   let tile_at s = match sp.start with None -> s | Some _ -> from + s in
-  let at = [ gh; gtr; warp; lane ] in
+  let at = [ gh; gtr ] @ gc @ [ warp; lane ] in
   (* A row operand of the chunk from column [first], at a step's first
      coordinate [k0]. *)
   let operands buf width first =
@@ -2356,7 +2373,9 @@ let core_dq c a tr xs =
   let elem i =
     let e = Stdlib.(i mod f.ec) and t = Stdlib.(i / f.ec) in
     let r = row_of (coord tc.frag_c Mb lane e) in
-    let col = column u ~tiles:dtiles t (coord tc.frag_c Nb lane e) in
+    let col =
+      first_col + column u ~tiles:dtiles t (coord tc.frag_c Nb lane e)
+    in
     (r.live &&: (col < int a.dk), (r.index * int a.dk) + col)
   in
   let size = Stdlib.(dtiles * f.ec) in
@@ -2451,7 +2470,7 @@ let core_dq c a tr xs =
     accumulate u g ~id:15 ~inside ~tiles:dtiles ~steps:vsteps
       ~scale:(fun _ v -> v)
       (ra (Ops.group chained))
-      (fun ~row ~col -> k_tile ~row ~dim:col)
+      (fun ~row ~col -> k_tile ~row ~dim:(first_col + col))
   in
   let loop =
     Ops.end_
@@ -2470,17 +2489,13 @@ let core_dq c a tr xs =
   let kernel = Ops.kernel_info ~name:"attention_dq" ~opts_to_apply:[] () in
   Ops.sink ~kernel [ Ops.end_ stores at ]
 
-(* Which of [dkdv]'s outputs a launch computes. *)
-type part = Both | Keys | Values
-
 (* By keys: [k̄] and [v̄] of the keys a workgroup holds, over each tile of
    their group's rows. A warp holds [M] keys, their [K] and [V] operands in
    registers a chunk of dimensions at a time; the tile's query rows and
    their [ō] are staged in workgroup memory. Arguments: [k̄] and [v̄], or the
-   one the launch computes, then {!dargs}'s. *)
-let core_dkdv ~(part : part) c a tr xs =
+   one the launch computes, in blocks [cols] of columns, then {!dargs}'s. *)
+let core_dkdv c a tr (part, cols) xs =
   let want_k = part <> Values and want_v = part <> Keys in
-  let kw = c.kw and vw = c.vw in
   let kt = fst c.kc * snd c.kc and vt_ = fst c.vc * snd c.vc in
   let os, d = dargs a ~outs:(if part = Both then 2 else 1) xs in
   let os = if part = Both then os else [| os.(0); os.(0) |] in
@@ -2490,7 +2505,8 @@ let core_dkdv ~(part : part) c a tr xs =
   let n_ = f.n_ and m_ = f.m_ and k_ = f.k_ in
   let acc = Arith.dtype a.acc and vt = Ops.dtype x.q in
   let ntiles = br / n_ and rsteps = br / k_ in
-  let dtiles = kw / n_ and ctiles = vw / n_ in
+  let columns w = if part = Both then w else snd cols in
+  let dtiles = columns c.kw / n_ and ctiles = columns c.vw / n_ in
   let bkk = c.kwarps * m_ in
   let gr = grouped a in
   let tiles_k = ceil_div a.tk bkk in
@@ -2500,6 +2516,7 @@ let core_dkdv ~(part : part) c a tr xs =
   let open Ops.O in
   let gh = range Global (Int heads) 0 in
   let gt = range Global (Int tiles_k) 1 in
+  let gc, first_col = block 2 cols in
   let warp = range Local (Int c.kwarps) 3 in
   let lane = range Warp (Int f.lanes) 4 in
   let u = { f; tc; mul = c.dmul; lane } in
@@ -2515,7 +2532,7 @@ let core_dkdv ~(part : part) c a tr xs =
     | Some s -> k0 < sp.len &&: (s < k0 + int bkk)
   in
   let jr = range Loop (Sym (Ops.where reached (int tiles_r) (int 0))) 5 in
-  let at = [ gh; gt; warp; lane ] in
+  let at = [ gh; gt ] @ gc @ [ warp; lane ] in
   let key_of_m r = base + r in
   (* A key operand of the chunk from column [first], at a step's first
      coordinate [k0]. *)
@@ -2540,7 +2557,7 @@ let core_dkdv ~(part : part) c a tr xs =
   let elem ~tiles width i =
     let e = Stdlib.(i mod f.ec) and t = Stdlib.(i / f.ec) in
     let ky = key_of_m (coord tc.frag_c Mb lane e) in
-    let col = column u ~tiles t (coord tc.frag_c Nb lane e) in
+    let col = first_col + column u ~tiles t (coord tc.frag_c Nb lane e) in
     ( ky < int a.tk &&: (col < int width),
       (((gh * int a.tk) + ky) * int width) + col )
   in
@@ -2645,7 +2662,7 @@ let core_dkdv ~(part : part) c a tr xs =
       accumulate u s ~id ~inside ~tiles ~steps:rsteps
         ~scale:(fun _ v -> v)
         (oa (Ops.group staged))
-        (fun ~row ~col -> read ~row ~dim:col)
+        (fun ~row ~col -> read ~row ~dim:(first_col + col))
     in
     Ops.group
       ((if want_v then
@@ -2688,12 +2705,8 @@ let core_dkdv ~(part : part) c a tr xs =
         at;
     ]
 
-(* The keys or rows a tile of the derivative's kernels holds on [tc]: 32, or
-   16 past 64 dimensions, and at least a whole step of the core's [N] and [K],
-   of which the kernels loop [tile / k] and [tile / n] times. Less would run
-   no product and leave every cotangent zero: CDNA 4's K is 32. *)
-(* The most dimensions of keys or values the derivative's kernels take
-   ({!dplan}), each operand's dimensions one block. *)
+(* The most dimensions of keys or values the derivative's FFMA kernels take:
+   past them the default takes 0.3 to 0.7 of their time. *)
 let derivative_dims = 160
 
 (* The most 32-bit registers of accumulators a lane of the derivative's FFMA
@@ -2703,10 +2716,28 @@ let derivative_dims = 160
    the accumulators, ptxas keeps 48 to 158 registers. *)
 let lane_accumulators = 176
 
+(* The registers of a thread that a core's kernels leave to all but a lane's
+   accumulators and operands ({!dplan}): on sm_89 [q̄] holds 224 of 255 at 208
+   dimensions in one block, where a gradient in two takes 1.08 times as long,
+   causal 1.2, and 240 at 224, which spill: in two it takes 0.78 of the time
+   there. The count is [q̄]'s. [k̄] with [v̄] in one launch holds 208 at 128
+   dimensions and spills 136 bytes a lane, 32 at 112, stored and reloaded each
+   tile, and [v̄] alone 80 at 256: the one launch still takes 1.02 of two's
+   time at 128, causal 0.84. *)
+let lane_spare = 31
+
+(* The most blocks of columns a core's sum is cut into. Each past the first
+   computes [S] and [dP] again. At 320 dimensions [q̄] and [k̄] take 4 and a
+   gradient over 8 heads of 2048 rows 0.85 of the default's time, causal 0.56;
+   at 384 they would take 6, and 1.35 of it. *)
+let core_blocks = 4
+
+let wide a = a.dk > 64 || a.dv > 64
+
 (* Where the default's stored weights cost less than the FFMA kernels'
-   recomputation. Past 64 dimensions the kernels take three launches and
-   compute eight products a pair, [S] three times and [dP] twice, where the
-   default computes five, as tolk's contractions over the weights and their
+   recomputation. Past 64 dimensions the kernels compute [S] and [dP] for each
+   launch, seven products a pair or eight where [k̄] and [v̄] are apart, where
+   the default computes five, as tolk's contractions over the weights and their
    cotangents it stores, [heads · rows · keys] elements of the accumulator
    each. Those contractions sum over a head's keys ([q̄]) or rows ([k̄] and
    [v̄]), and from {!default_keys} of them they run at their full rate, at
@@ -2736,54 +2767,94 @@ let default_keys = 256
    kernels hold 0.17. The bound is the largest weights measured. *)
 let default_weights = 1 lsl 31
 
-(* A long tile waits for fewer copies and holds more accumulators of scores in
-   registers. So tiles are short where they would spill, past 64 dimensions, and
-   where the copies run under another tile's products ({!dplan}). *)
+(* Whether the default computes [a]'s derivative in less time than the FFMA
+   kernels. *)
+let defaults a ~acc =
+  let weights = numel a.lead * a.hq * a.tq * a.tk * Dtype.itemsize acc in
+  a.dk > derivative_dims
+  || a.dv > derivative_dims
+  || wide a
+     && a.dk mod 4 = 0
+     && a.dv mod 4 = 0
+     && min a.tk (grouped a) >= default_keys
+     && weights <= default_weights
+
+(* The most keys or rows a tile of the derivative's kernels holds: 32, or 16
+   where [wide], and at least a whole step of the core's [N] and [K], of which
+   the kernels loop [tile / k] and [tile / n] times. Less would run no product
+   and leave every cotangent zero: CDNA 4's K is 32. A long tile waits for fewer
+   copies and holds more accumulators of scores in registers. So tiles are short
+   where they would spill, past 64 dimensions, and where the copies run under
+   another tile's products ({!dplan}). *)
 let derivative_tile tc ~wide =
   let n, _, k = Tc.dims tc in
   max (if wide then 16 else 32) (max n k)
 
 (* [dplan renderer a] is the derivative's kernels' shape for [a] on
    [renderer]'s target, if it takes them: {!plan}'s unit, dense keys, [o] of
-   the query's dtype, no load whose cotangent is asked for, and keys and
-   values of 1 to {!derivative_dims} dimensions, values of none included (an
-   lse-only call, whose [v̄] has no element). Past 64, [k̄] and [v̄] take a
-   launch each, so that each holds one sum's accumulators and [v̄]'s none of
-   [V]'s operands, on either unit. On a tensor core, to 64 a warp holds its
-   operands, its accumulators and those of a tile of 32 keys or rows in
-   registers, up to 250 of them on sm_89 with no spill, and two workgroups of
-   4 warps share a compute unit; past 64, or with two tiles in workgroup
-   memory, its tiles hold 16. There are two where every copy is asynchronous:
-   on a target that has such copies, of 16 bytes each, for rows of a whole
-   number of them. At 160 dimensions they take 22 of sm_89's 48 KiB. On
-   mochi's RTX 5000 Ada, the kernels of a gradient over 8 heads of 2048
-   bfloat16 rows took 356 us with two tiles of 16 and 410 with one of 32 at 64
-   dimensions, causal 316 and 328; at 128, 777 and with one of 16 915, causal
-   619 and 698. At 110, whose rows end in 12 bytes that a thread copies and
-   waits for, two took 899 and one 824; on FFMA at 64, whose threads copy their
-   own operands too, 3.02 and 2.74 ms. On FFMA the operands are in workgroup
-   memory and the tiles hold 32, 16 or 8, the rule below. On fudge's RTX 5000
-   Ada, in bfloat16 on the tensor core with one tile in workgroup memory, 8
-   heads of 2048 rows of 128 dimensions took 5.5 ms in one launch and tiles of
-   32, which spilled, 1.3 ms so split, and 2.8 ms in the derivative's default.
-   Tiles of 64 at 64 dimensions spilled and
-   took up to 2.1 times as long, 8 warps 1.1 to 1.25 times.
+   the query's dtype, no load whose cotangent is asked for, values of no column
+   included (an lse-only call, whose [v̄] has no element), and launches that
+   fit: what one declares in workgroup memory fits there, and a lane's
+   accumulators, of its sums and of a tile's products, and on a core its
+   operands fit its registers.
 
-   To 160 the kernels hold each operand's dimensions as one block. Past 160
-   the default computes it. On fudge's RTX 5000 Ada, in bfloat16 with the
-   forward's kernels first, the kernels at one block against the default
-   took 1.14 against 5.53 ms at 129 dimensions and 1.21 against 1.73-1.94
-   ms at 160, over 64 batches of 4 heads of 256 rows; 1.66-1.77 against
-   3.22-3.30 ms at 160 over 8 heads of 2048 rows, causal 1.12-1.19 against
-   2.98-3.08; 12.9-13.0 against 13.7 ms at 160 over 4096 batches of 4 heads
-   of 64 rows; and 0.87-1.62 against 1.76-1.84 ms under tessera's slots of
-   64 rows with the key bias. Their footprint is 1.4 to 17 times smaller: the default
-   stores the weights. Blocks of 128 at 160, which compute [S] and [dP] for
-   each block, took 2.38-2.46 and 3.96-4.05 ms at 256 and 2048 rows. At 256
-   dimensions neither one block nor blocks of 128 is as fast as the default
-   unmasked: 3.2-3.3 and 3.5-3.9 against 2.2-2.3 ms at 256 rows, 6.1-6.6 and
-   6.0-6.3 against 4.1 at 2048, and kernels that held every dimension in
-   registers spilled there.
+   [k̄] and [v̄] take one launch where that fits, which computes [S] once for
+   both and reads the operands from device memory once, and one each
+   elsewhere, where [v̄]'s holds none of [V]'s operands: on sm_89's core one to
+   128 dimensions. A core's sum whose columns do not fit is cut into the fewest
+   blocks that do, to {!core_blocks}: [q̄] and [k̄] to 208 dimensions in one, to
+   272 in two, to 320 in three and four, and [v̄] to 272 in one. Past that the
+   default computes it. Reading the operands again for each tile, a chunk of
+   dimensions at a time as the forward does, in place of blocks took 1.3 to 1.8
+   times as long at 256. Warps that shared their rows and added partial scores
+   through workgroup memory, which compute [S] and [dP] once, took as long as
+   blocks: their shorter steps no longer cover a tile's copies.
+
+   On mochi's RTX 5000 Ada, the kernels of a bfloat16 gradient, its forward's
+   included, took in us, first with [k̄] and [v̄] apart to 128 dimensions and
+   the default past 160, then as here:
+
+                             80    112   128   208    256    320
+     8 heads of 2048 rows    489   678   778   4460   4189   5073
+                             441   612   792   1581   2183   4297
+     causal                  448   555   623   4238   3956   4699
+                             400   471   526    954   1423   2618
+     1024 batches of 4       1795  2557  2935  4927   5270
+       heads of 64 rows      1567  2248  2598  4782   5821
+
+   Those of 1024 batches pass the L2 cache, and their time is the operands'
+   way from device memory, which each launch makes: the default, which makes it
+   fewer times, takes 0.84 to 1.03 of the kernels' time at 64 and 40 rows past
+   176 dimensions, and 0.92 at 40 rows of 160. The kernels keep those calls,
+   whose weights the default stores.
+
+   On a tensor core a warp holds its operands, its accumulators and those of a
+   tile in registers, and two workgroups of 4 warps share a compute unit. With
+   two tiles in workgroup memory its tiles hold 16 keys or rows. There are two
+   where every copy is asynchronous: on a target that has such copies, of 16
+   bytes each, for rows of a whole number of them, and where they fit, at 320
+   dimensions in 42 of sm_89's 48 KiB. On mochi, the kernels of a gradient over
+   8 heads of 2048 bfloat16 rows took 356 us with two tiles of 16 and 410 with
+   one of 32 at 64 dimensions, causal 316 and 328; at 128, 777 and with one of
+   16 915, causal 619 and 698. At 110, whose rows end in 12 bytes that a thread
+   copies and waits for, two took 899 and one 824; on FFMA at 64, whose threads
+   copy their own operands too, 3.02 and 2.74 ms. Tiles of 64 at 64 dimensions
+   spilled and took up to 2.1 times as long, 8 warps 1.1 to 1.25 times, 2 warps
+   1.4 times at 128.
+
+   FFMA copies two row operands a chunk at a time beside the two tiles it
+   stages whole, so its chunks hold half the forward's bytes, and at most the
+   forward's once a step converts them to the accumulator. A 16-bit query's
+   chunks in float64 at 64 dimensions (d128) and at 48 (d144) spilled 12 to 40
+   bytes at 255 registers, causal, in tiles of 16 and of 8; at 32 dimensions
+   nothing spills at any width. To 64 dimensions it takes one launch in tiles as
+   short as 8 rather than two (float64 at 48, 906 and 990 us), and past 64 two
+   in tiles of 16 rather than one of 8 (float32 at 150, 8.1 and 9.3 ms).
+   On sm_89, ptxas 13.4 spills nothing inside a chunk's or a step's loop at any
+   width. Four kernels of a 16-bit query in float64 (dq at d16 causal in tiles
+   of 32, d56 causal in 16; f16's dkdv at d72 causal in 16) hold 168 registers
+   whatever -maxrregcount, and store 4 bytes before the tiles' loop and reload
+   them once a tile.
 
    Elsewhere the default's contractions compute it. A page's keys sum over
    every lead index that reads the page, and a float load's cotangent has any
@@ -2794,8 +2865,7 @@ let derivative_tile tc ~wide =
    and 0.79 ms with the capture constant.
    float32 and float64, and a 16-bit query no chaining core takes, run on
    {!plan}'s FFMA micro-tile, not on CUDA's float32 core, which rounds its
-   inputs to tf32's ten mantissa bits, outside float32's bound. Their
-   timing is pending: the bound of 160 is the tensor core's. A SIMT
+   inputs to tf32's ten mantissa bits, outside float32's bound. A SIMT
    backward was not built: per pair it takes
    two products and three sums where the forward's SIMT kernel, 1.6 ms at 8
    heads of 2048 rows of 64 on the RTX 5000 Ada, takes two products and one
@@ -2810,111 +2880,125 @@ let dplan (r : Renderer.t) a ~marked =
     when Option.is_none a.paged
          && (not (Array.exists Fun.id marked))
          && Dtype.equal (Arith.dtype a.out) vt
-         && a.dk > 0 && a.dk <= derivative_dims && a.dv <= derivative_dims -> (
-      let n, m, k = Tc.dims c.tc in
-      let step = max n k in
-      let wide = a.dk > 64 || a.dv > 64 in
-      let stages =
-        let copied d = d * Dtype.itemsize vt mod 16 = 0 in
-        match c.mul with
-        | Wmma _ when r.async_copy && copied a.dk && copied a.dv -> 2
-        | _ -> 1
-      in
-      let tile = derivative_tile c.tc ~wide:(wide || stages = 2) in
+         && a.dk > 0
+         && (c.mul <> Fma || not (defaults a ~acc)) ->
+      let n, m, k = Tc.dims c.tc and isz = Dtype.itemsize in
+      let core = match c.mul with Wmma _ -> true | Fma -> false in
+      let step = max n k and stride = row c.mul vt in
       let kw = ceil_div a.dk step * step and vw = ceil_div a.dv step * step in
-      let warps rows n = max 1 (min (rows / m) (ceil_div n m)) in
-      let dcore ~warps ~tile kc vc =
-        {
-          dtc = c.tc;
-          dmul = c.mul;
-          qwarps = warps (grouped a);
-          qkeys = tile;
-          kwarps = warps a.tk;
-          krows = tile;
-          stages;
-          wide;
-          kw;
-          vw;
-          kc;
-          vc;
-        }
+      let rows = if core then 4 * m else ffma_rows / m * m in
+      let threads = rows / m * Tc.threads c.tc in
+      let kc, vc =
+        if core then ((1, kw), (1, vw))
+        else
+          let most = min (chunk_bytes / 2 / isz vt) (chunk_bytes / isz acc) in
+          (split ~step:k ~most kw, split ~step:k ~most vw)
       in
-      match c.mul with
-      | Wmma _ -> Some (dcore ~warps:(warps (4 * m)) ~tile (1, kw) (1, vw))
-      | Fma ->
-          (* FFMA copies two row operands a chunk at a time beside the two tiles
-             it stages whole, so its chunks hold half the forward's bytes, and
-             at most the forward's once a step converts them to the accumulator.
-             A 16-bit query's chunks in float64 at 64 dimensions (d128) and at
-             48 (d144) spilled 12 to 40 bytes at 255 registers, causal, in tiles
-             of 16 and of 8; at 32 dimensions nothing spills at any width. Its
-             tiles are the first of 32, 16 and 8 keys or rows, to [tile], at
-             which what each launch declares in workgroup memory fits there (the
-             two tiles, the two chunks, the chained weights and cotangents of a
-             tile, and the vote's [int] a thread and a warp) and a lane's
-             accumulators, of its sums and of a tile's scores and their
-             cotangents, hold at most {!lane_accumulators} registers. *)
-          let isz = Dtype.itemsize and stride = row c.mul vt in
-          let chunks w =
-            split ~step:k w
-              ~most:(min (chunk_bytes / 2 / isz vt) (chunk_bytes / isz acc))
-          in
-          let kc = chunks kw and vc = chunks vw in
-          let warps = warps ffma_rows in
-          let rows = ffma_rows / m * m in
-          let threads = ffma_rows / m * Tc.threads c.tc in
-          let bytes t ~chunks:nc ~chained =
-            (t * (stride (fst kc * snd kc) + stride (fst vc * snd vc)) * isz vt)
-            + (rows * nc * isz vt)
-            + (chained * rows * row c.mul acc t * isz acc)
-            + ((threads + (ffma_rows / m)) * 4)
-          in
-          let both = stride (snd kc) + stride (snd vc) in
-          (* A launch's lane's accumulators, in 32-bit registers: [sums]
-             columns of its sums and [products] tiles of products. *)
-          let ec = 1 lsl List.length c.tc.frag_c.elements in
-          let regs t ~sums ~products =
-            ec * ((sums / n) + (products * t / n)) * isz acc / 4
-          in
-          let launches t =
-            (* q̄'s, then k̄'s and v̄'s, together or apart. *)
-            (bytes t ~chunks:both ~chained:1, regs t ~sums:kw ~products:2)
-            ::
-            (if wide then
-               [
-                 (bytes t ~chunks:both ~chained:1, regs t ~sums:kw ~products:2);
-                 ( bytes t ~chunks:(stride (snd kc)) ~chained:1,
-                   regs t ~sums:vw ~products:1 );
-               ]
-             else
-               [
-                 ( bytes t ~chunks:both ~chained:2,
-                   regs t ~sums:(kw + vw) ~products:2 );
-               ])
-          in
-          let fits t =
-            t mod n = 0 && t mod k = 0
-            && List.for_all
-                 (fun (b, g) -> b <= r.shared_max && g <= lane_accumulators)
-                 (launches t)
-          in
-          (* On sm_89, ptxas 13.4 spills nothing inside a chunk's or a
-             step's loop at any width. Four kernels of a 16-bit query in
-             float64 (dq at d16 causal in tiles of 32, d56 causal in 16;
-             f16's dkdv at d72 causal in 16) hold 168 registers whatever
-             -maxrregcount, and store 4 bytes before the tiles' loop and
-             reload them once a tile. *)
-          let weights = numel a.lead * a.hq * a.tq * a.tk * isz acc in
-          if
-            wide
-            && a.dk mod 4 = 0 && a.dv mod 4 = 0
-            && min a.tk (grouped a) >= default_keys
-            && weights <= default_weights
-          then None
-          else
-            Option.map
-              (fun tile -> dcore ~warps ~tile kc vc)
-              (List.find_opt (fun t -> t <= tile && fits t) [ 32; 16; 8 ]))
+      (* What a launch that multiplies the rows of [ops] by tiles of [t] keys or
+         rows, [stages] of them staged, and chains [sums] products declares in
+         workgroup memory: the tiles, on FFMA the chunks of [ops] and the
+         chained weights and cotangents, and the vote's [int] a thread and a
+         warp. *)
+      let bytes (stages, t) ~ops ~sums =
+        let chunks =
+          if core then 0
+          else List.fold_left (fun s (_, w) -> s + stride w) 0 ops
+        in
+        (stages * t
+        * (stride (fst kc * snd kc) + stride (fst vc * snd vc))
+        * isz vt)
+        + (rows * chunks * isz vt)
+        + (if core then 0 else sums * rows * row c.mul acc t * isz acc)
+        + ((threads + (rows / m)) * 4)
+      in
+      (* A lane's 32-bit registers in a launch: its accumulators of [cols]
+         columns of its sums and of two products of a tile of [t], the scores
+         and [dP] or the weights, and on a core its operands of [ops]. *)
+      let elems (f : Tc.fragment) = 1 lsl List.length f.elements in
+      let registers t ~ops ~cols =
+        let held = List.fold_left (fun s (n, w) -> s + (n * w)) 0 ops in
+        ((elems c.tc.frag_c * ((cols + (2 * t)) / n) * isz acc)
+        + if core then elems c.tc.frag_a * (held / k) * isz vt else 0)
+        / 4
+      in
+      (* The registers a lane has for them. On a core of a target whose count
+         tolk does not state, Metal's and AMD's, what [q̄] holds at
+         {!derivative_dims} in one block, 88 of Apple's 128: unmeasured. *)
+      let room t =
+        match (c.mul, r.thread_registers) with
+        | Fma, _ -> lane_accumulators
+        | Wmma _, Some n -> n - lane_spare
+        | Wmma _, None ->
+            registers t ~ops:[ (2, derivative_dims) ] ~cols:derivative_dims
+      in
+      (* The fewest blocks of [width] columns at which a launch fits. *)
+      let blocks ((_, t) as tiles) ~ops ~sums width =
+        if bytes tiles ~ops ~sums > r.shared_max then None
+        else
+          List.find_map
+            (fun b ->
+              let w = ceil_div (ceil_div width b) step * step in
+              if registers t ~ops ~cols:w <= room t then Some (b, w) else None)
+            (List.init (if core then core_blocks else 1) succ)
+      in
+      let both = [ kc; vc ] in
+      let together tiles =
+        match blocks tiles ~ops:both ~sums:2 (kw + vw) with
+        | Some (1, _) as one when a.dv > 0 ->
+            Option.map (fun cols -> [ (Both, cols) ]) one
+        | _ -> None
+      and apart tiles =
+        match
+          ( blocks tiles ~ops:both ~sums:1 kw,
+            blocks tiles ~ops:[ kc ] ~sums:1 vw )
+        with
+        | Some ks, Some _ when a.dv = 0 -> Some [ (Keys, ks) ]
+        | Some ks, Some vs -> Some [ (Keys, ks); (Values, vs) ]
+        | _ -> None
+      in
+      let shape launches ((stages, t) as tiles) =
+        match (blocks tiles ~ops:both ~sums:1 kw, launches tiles) with
+        | Some qcols, Some kv ->
+            let warps n = max 1 (min (rows / m) (ceil_div n m)) in
+            Some
+              {
+                dtc = c.tc;
+                dmul = c.mul;
+                qwarps = warps (grouped a);
+                qkeys = t;
+                kwarps = warps a.tk;
+                krows = t;
+                stages;
+                kw;
+                vw;
+                kc;
+                vc;
+                qcols;
+                kv;
+              }
+        | _ -> None
+      in
+      let wide = wide a and tile = derivative_tile c.tc in
+      let tiles =
+        let copied d = d * isz vt mod 16 = 0 in
+        match c.mul with
+        | Wmma _ when r.async_copy && copied a.dk && copied a.dv ->
+            [ (2, tile ~wide:true); (1, tile ~wide) ]
+        | Wmma _ -> [ (1, tile ~wide) ]
+        | Fma ->
+            List.filter_map
+              (fun t ->
+                if t <= tile ~wide && t mod n = 0 && t mod k = 0 then
+                  Some (1, t)
+                else None)
+              [ 32; 16; 8 ]
+      in
+      List.find_map
+        (fun tiles ->
+          match shape together tiles with
+          | None when wide || a.dv = 0 -> shape apart tiles
+          | one -> one)
+        tiles
   | _ -> None
 
 (* Operands *)
@@ -3234,35 +3318,26 @@ let linear ~device ~(renderer : Renderer.t) (spec : Attention.spec) ~transposed
             (buf vt (rows * dk) :: call)
             (core_dq c a tr)
         in
-        let bk, bv =
-          if dv = 0 then
-            (* An lse-only call: [v̄] has no element, and no launch. *)
-            let k =
-              Shape.custom_kernel
-                (buf vt (nkeys * dk) :: call)
-                (core_dkdv ~part:Keys c a tr)
-            in
-            (List.hd k, Shape.empty ~device (Arith.dims vt sv) (Arith.dtype vt))
-          else if c.wide then
-            let k =
-              Shape.custom_kernel
-                (buf vt (nkeys * dk) :: call)
-                (core_dkdv ~part:Keys c a tr)
-            and v =
-              Shape.custom_kernel
-                (buf vt (nkeys * dv) :: call)
-                (core_dkdv ~part:Values c a tr)
-            in
-            (List.hd k, List.hd v)
-          else
-            let kv =
-              Shape.custom_kernel
-                ([ buf vt (nkeys * dk); buf vt (nkeys * dv) ] @ call)
-                (core_dkdv ~part:Both c a tr)
-            in
-            (List.nth kv 0, List.nth kv 1)
+        let kv =
+          List.concat_map
+            (fun ((part, _) as launch) ->
+              let k = buf vt (nkeys * dk) and v = buf vt (nkeys * dv) in
+              let outs =
+                match part with
+                | Both -> [ k; v ]
+                | Keys -> [ k ]
+                | Values -> [ v ]
+              in
+              Shape.custom_kernel (outs @ call) (core_dkdv c a tr launch)
+              |> List.filteri (fun i _ -> i < List.length outs))
+            c.kv
         in
-        let bv = if dv = 0 then bv else shaped vt sv bv in
+        let bk = List.hd kv in
+        (* Values of no column, an lse-only call's: [v̄] has no element. *)
+        let bv =
+          if dv = 0 then Shape.empty ~device (Arith.dims vt sv) (Arith.dtype vt)
+          else shaped vt sv (List.nth kv 1)
+        in
         let all = [ shaped vt sq (List.hd dq); shaped vt sk bk; bv ] in
         Some (Array.of_list (List.filteri (fun j _ -> spec.tracked.(j)) all))
 

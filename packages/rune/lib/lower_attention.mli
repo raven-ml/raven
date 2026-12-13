@@ -65,33 +65,37 @@
     {!linear} computes the derivative's transpose as three kernels: [δ] by rows,
     then [q̄] by query rows over their keys and [k̄] and [v̄] by keys over their
     group's rows, each pair's weight recomputed from [lse] and no sum split
-    across workgroups. Past 64 dimensions of keys or values, [k̄] and [v̄] take a
-    kernel each, four kernels in all, which compute eight products a tile of
-    pairs: [S], [dP] and [q̄] for [q̄], [S], [dP] and [k̄] for [k̄], and [S] and [v̄]
-    for [v̄]. A call over values of no column, whose output is its [lse], takes
-    no [v̄] kernel and no [dP]. Its [lse], [q̄] and [k̄] are the bits of the same
-    call over values with [ō = 0] where both calls' tiles hold as many keys, in
-    as many runs, and their derivatives' tiles as many keys and rows. A tile's
-    keys share workgroup memory with their values' block, so values of more
-    columns may take fewer keys a tile, and then the bits may differ; both calls
-    hold the bound rune's Numerics section states. Each product runs on
-    {!lower}'s unit. On a tensor core the weights and the scores' cotangents
-    round once to the operands' dtype. On an FFMA micro-tile they stay in the
-    accumulator and each sum adds its terms in [K]'s order; the query rows' or
-    keys' operands are copied into workgroup memory at most 128 bytes of a row
-    at a time, and the pairs go in tiles of 32, 16 or 8 keys or rows, 16 first
-    past 64 dimensions, the first whose workgroup memory and accumulators fit.
-    Each sum adds in a fixed order of the shapes and the target. To 160
-    dimensions each operand's dimensions are one block; past 160 of keys or
-    values the derivative's default computes it, as products over the stored
-    weights. On an idle RTX 5000 Ada the tensor core's kernels take 0.19 to 0.94
-    of the default's time at 129 and 160 dimensions, and their footprint is 1.4
-    to 17 times smaller, but at 256 one block or blocks of 128 take 1.5 to 1.6
-    times the default's time unmasked. Past 64 dimensions on an FFMA micro-tile,
-    where the kernels compute eight products a pair against the default's five,
-    a call of whole vectors of 4 dimensions, of at least 256 keys and at least
-    256 query rows over the heads that share a key head, takes the default while
-    the weights it stores, rows by keys over every lead index and head in the
+    across workgroups. The kernels compute seven products a tile of pairs: [S],
+    [dP] and [q̄] for [q̄], and [S], [dP], [k̄] and [v̄] for the keys' kernel. Where
+    a thread's registers or the workgroup memory do not hold the keys' kernel,
+    on CUDA past 128 dimensions, [k̄] and [v̄] take a launch each, which computes
+    [S] again. On a tensor core a sum whose columns the registers still do not
+    hold, on CUDA [q̄]'s and [k̄]'s past 208 dimensions, is cut into two to four
+    blocks of columns, a block a workgroup, each of which computes [S] and [dP]
+    again. No split changes a bit. A call over values of no column, whose output
+    is its [lse], takes no [v̄] kernel and no [dP]. Its [lse], [q̄] and [k̄] are
+    the bits of the same call over values with [ō = 0] where both calls' tiles
+    hold as many keys, in as many runs, and their derivatives' tiles as many
+    keys and rows. A tile's keys share workgroup memory with their values'
+    block, so values of more columns may take fewer keys a tile, and then the
+    bits may differ; both calls hold the bound rune's Numerics section states.
+    Each product runs on {!lower}'s unit. On a tensor core the weights and the
+    scores' cotangents round once to the operands' dtype. On an FFMA micro-tile
+    they stay in the accumulator and each sum adds its terms in [K]'s order; the
+    query rows' or keys' operands are copied into workgroup memory at most 128
+    bytes of a row at a time, and the pairs go in tiles of 32, 16 or 8 keys or
+    rows, 16 first past 64 dimensions, the first whose workgroup memory and
+    accumulators fit. Each sum adds in a fixed order of the shapes and the
+    target. Where four blocks do not fit, on CUDA past 320 dimensions of keys
+    and values, and on an FFMA micro-tile past 160 of either, the derivative's
+    default computes it, as products over the stored weights. On an idle RTX
+    5000 Ada the tensor core's kernels take, over 8 heads of 2048 rows, 0.52 of
+    the default's time at 256 dimensions and 0.85 at 320, and over 1024 batches
+    of 4 heads of 40 rows up to 1.2 of it, where the operands' way from device
+    memory is the time. Past 64 dimensions on an FFMA micro-tile, a call of
+    whole vectors of 4 dimensions, of at least 256 keys and at least 256 query
+    rows over the heads that share a key head, takes the default while the
+    weights it stores, rows by keys over every lead index and head in the
     accumulator, hold at most 2 GiB. *)
 
 open Tolk
@@ -123,12 +127,13 @@ val linear :
 (** [linear ~device ~renderer spec ~transposed data args] is the nodes of
     {!Attention.linear}'s results, computed on [device] by kernels [renderer]
     renders, where it has them: transposed, dense keys, [o] of the query's
-    dtype, no load [spec.tangents] marks, keys of 1 to 160 dimensions and
-    values of 0 to 160, rows and keys, on a unit {!lower}'s kernels take, a
-    tensor core that chains its accumulator or an FFMA micro-tile, the
-    latter where a tile of 8 keys or rows or more fits and not over long
-    heads past 64 dimensions whose weights fit the default's bound.
-    Elsewhere it is [None], and the derivative computes as its default. *)
+    dtype, no load [spec.tangents] marks, keys of a dimension or more, rows and
+    keys, on a unit {!lower}'s kernels take whose registers and workgroup memory
+    hold them: a tensor core that chains its accumulator, in at most four blocks
+    of columns, or an FFMA micro-tile, to 160 dimensions, in tiles of 8 keys or
+    rows or more, and not over long heads past 64 dimensions whose weights fit
+    the default's bound. Elsewhere it is [None], and the derivative computes as
+    its default. *)
 
 (**/**)
 

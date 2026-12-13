@@ -723,7 +723,7 @@ let ffma_id (t, ds, causal, d) =
   Printf.sprintf "%s %s d%d%s" (target_id t) (dtypes_id ds) d
     (if causal then " causal" else "")
 
-(* The derivative's rows on a tensor core: bfloat16 at d36 to d160, plain
+(* The derivative's rows on a tensor core: bfloat16 at d36 to d256, plain
    and causal, on each GPU target whose core takes them; CUDA's must. On
    FFMA, which each target must take: float32, float64 and bfloat16 in
    float64 on CUDA and on HIP gfx942, whose waves have 64 lanes, each pair
@@ -742,7 +742,10 @@ let both f ds = List.concat_map (fun d -> [ f false d; f true d ]) ds
 
 let derivative_cases =
   List.concat_map
-    (fun t -> both (fun causal d -> (t, D (Nx.bfloat16, Nx.float32), causal, d)) [ 36; 64; 110; 160 ])
+    (fun t ->
+      both
+        (fun causal d -> (t, D (Nx.bfloat16, Nx.float32), causal, d))
+        [ 36; 64; 110; 160; 256 ])
     (List.filter (fun (t : Tolk.Helpers.Target.t) -> t.arch <> "sm_75") gpu_targets)
 
 let ffma_derivative_cases =

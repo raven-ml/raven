@@ -1413,8 +1413,9 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   runs where a workgroup's vote finds a visible pair. Few workgroups, or on the host
   few rows, split each row's keys into runs, folded in order by a second
   kernel; a host thread adds a vector of its row's columns at a time.
-  Reverse mode on such a core, for keys and values of at most 128
-  dimensions with no float capture or page table, runs three kernels in
+  Reverse mode on such a core, for keys and values whose sums take at
+  most four blocks of columns, to 320 dimensions on CUDA, with no float
+  capture or page table, runs three kernels in
   place of tinygrad's differentiated composition, which stores the
   scores and the weights: [δ = ō·o - l̄se] by rows, [q̄] by query rows
   over their keys and [k̄] and [v̄] by keys over their group's rows, each
@@ -1422,9 +1423,9 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   rounded once to the operands' dtype for their products, no atomics; on
   CUDA a tile of rows of whole 16-byte words is copied into workgroup
   memory under the products of the tile before it;
-  past 64 dimensions [k̄] and [v̄] run in a launch each, so that each sum
-  keeps its accumulators in registers, four kernels and eight products a
-  tile.
+  where a thread's registers do not hold both sums, past 128 dimensions on
+  CUDA, [k̄] and [v̄] run in a launch each, and a sum they still do not hold,
+  past 208, in such blocks, a block a workgroup.
 - **nx:** `nx_kernel.mli` (attention: the pair program, visibility,
   [o] and [lse]), `nx.mli` (`attention`: the bound, the weights rounded
   once to [v]'s dtype for float16 and bfloat16, and a skipped hidden key's
@@ -1469,5 +1470,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   float64 reference`, `› its gradient mapped by vmap holds rune's bound
   against a float64 reference`, `› heads of 36 to 1024 dimensions hold
   nx's bound against the composition`, `› their gradient holds rune's
-  bound against the composition's` and `› a kernel's instructions do not
+  bound against the composition's`, `› the gradient of heads summed in
+  blocks of columns holds rune's bound against the composition's` and `› a
+  kernel's instructions do not
   grow with its head`; the rows above.

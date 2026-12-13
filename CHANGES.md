@@ -423,6 +423,11 @@ New:
 - Compiled attention over float16 or bfloat16 on an NVIDIA GPU runs faster with
   the same bits, over 8 heads of 2048 rows of 64 dimensions on an RTX 5000 Ada
   in 93 us, from 108, and its gradient in 0.37 ms, from 0.55.
+- The compiled gradient of attention past 64 dimensions runs in fewer launches,
+  and past 160, to 320, without storing the weights, over float16 or bfloat16
+  on an NVIDIA GPU: 8 heads of 2048 rows of 256 dimensions on an RTX 5000 Ada
+  in 2.3 ms, from 4.3, and of 110 in 0.76, from 0.87. Past 160 dimensions its
+  bits change, within `Rune`'s bound.
 - On a GPU, a compiled norm or softmax computes its row's sums and maxima in
   the kernel that reads the row, one workgroup's threads sharing it, when the
   row fits a workgroup and runs along memory: Qwen4-35B-A3B's decode step runs

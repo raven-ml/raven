@@ -481,10 +481,23 @@ let attention_dtypes =
   Nx.Dtype.[ Any Nx.float16; Any Nx.bfloat16; Any Nx.float32; Any Nx.float64 ]
 
 (* Heads of every size, on the FFMA micro-tile in float32 and float64 and on
-   the target's tensor core in bfloat16, forward and gradient: to 160
-   dimensions the gradient's kernels are attention's own on each unit. *)
+   the target's tensor core in bfloat16, forward and gradient: the gradient's
+   kernels are attention's own to 160 dimensions on FFMA and to 320 on CUDA's
+   core. *)
 let heads =
   Attentions.heads Nx.Dtype.[ Any Nx.float32; Any Nx.float64; Any Nx.bfloat16 ]
+
+(* Keys or values whose gradient CUDA's core sums in blocks of columns: two to
+   four of them, a last one whose columns pass the head's, either side alone,
+   and the keys' over values of no column. *)
+let blocked =
+  let c = List.hd (Attentions.heads [ Nx.Dtype.Any Nx.bfloat16 ]) in
+  List.concat_map
+    (fun dtype ->
+      List.map
+        (fun (dk, dv) -> { c with Attentions.dtype; dk; dv })
+        [ (250, 250); (304, 304); (320, 320); (320, 36); (36, 400); (320, 0) ])
+    Nx.Dtype.[ Any Nx.bfloat16; Any Nx.float16 ]
 
 (* float32 keys of one chunk of dimensions, unmasked, over 128 batches of 2
    heads of 128 rows, which run each row's tiles in one workgroup, and
@@ -4356,6 +4369,13 @@ let () =
                  if c.Attentions.dtype = Nx.Dtype.Any Nx.float64 then
                    assume (has_float64 d);
                  Attentions.grad_law ~composed:true s ~vmap:false c);
+             Windtrap.cases
+               "the gradient of heads summed in blocks of columns holds \
+                rune's bound against the composition's"
+               ~id:head_id blocked
+               (fun c ->
+                 Attentions.grad_law ~composed:true (snd (on_gpu ()))
+                   ~vmap:false c);
              (* float32 and bfloat16 accumulated in float64, on the FFMA
                 kernels: their operands are not in the accumulator's
                 dtype. *)
@@ -4391,11 +4411,17 @@ let () =
                    ~grad:(dt = Nx.Dtype.Any Nx.bfloat16)
                    dt);
              Windtrap.cases
-               "a gradient of 129 to 160 dimensions compiles only kernels of \
+               "a gradient of 129 to 320 dimensions compiles only kernels of \
                 attention's own"
-               ~id:string_of_int [ 129; 160 ]
+               ~id:string_of_int [ 129; 160; 256; 320 ]
                (fun dims ->
-                 Attentions.uncopied ~dims (snd (on_gpu ())) ~grad:true
+                 let d, s = on_gpu () in
+                 (* 320 take the registers of a target that states their
+                    count. *)
+                 assume
+                   (dims <= 256
+                   || Option.is_some (Tolk_engine.renderer d).thread_registers);
+                 Attentions.uncopied ~dims s ~grad:true
                    (Nx.Dtype.Any Nx.bfloat16));
              (* The full call's bits where it takes the lse-only call's
                 tiles, and rune's bound elsewhere. Its values share
@@ -4420,10 +4446,10 @@ let () =
                    Testable.(list string)
                    []
                    (List.filter (fun n -> not (own n)) ks));
-             (* At 64 dimensions of keys over 128 columns, the full call's keys
-                and values take a launch each and tiles of 16, the lse-only call
-                one launch and tiles of 32: its gradient's bits may differ, and
-                both hold rune's bound. *)
+             (* At 64 dimensions of keys over 128 columns, where the target
+                copies one tile at a time, the full call's tiles hold 16 and the
+                lse-only call's 32: its gradient's bits may differ, and both
+                hold rune's bound. *)
              Windtrap.cases
                "an lse-only call where the full call's tiles differ holds \
                 rune's bound"
