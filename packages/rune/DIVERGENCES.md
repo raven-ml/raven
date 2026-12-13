@@ -1419,7 +1419,9 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   scores and the weights: [δ = ō·o - l̄se] by rows, [q̄] by query rows
   over their keys and [k̄] and [v̄] by keys over their group's rows, each
   weight recomputed from [lse], the weights and the scores' cotangents
-  rounded once to the operands' dtype for their products, no atomics;
+  rounded once to the operands' dtype for their products, no atomics; on
+  CUDA a tile of rows of whole 16-byte words is copied into workgroup
+  memory under the products of the tile before it;
   past 64 dimensions [k̄] and [v̄] run in a launch each, so that each sum
   keeps its accumulators in registers, four kernels and eight products a
   tile.
@@ -1453,8 +1455,10 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   `Cuda/attention/jit-grad-bf16-8x2048x64-*`, six rounds against the
   differentiated composition: 2.31-2.56 ms to 548-567 us full and
   2.27-2.34 ms to 415-417 us causal; 128 dimensions, about 2.8 ms to
-  about 1.3 ms, three to five runs on a loaded machine (a quiet
-  measurement is pending); kaun's
+  about 1.3 ms, three to five runs on a loaded machine. On mochi's RTX
+  5000 Ada, two columns of a staged row to a load and each tile's copy
+  under the one before took its kernels from 537 to 356 us full and 404 to
+  316 causal, and at 128 dimensions 1176 to 777 and 807 to 619; kaun's
   `Attention/causal-8x256x64-grad-compiled` on the host 2.31-2.53 to
   2.06-2.31 ms, 699 words a call in both.
 - **Pinned by:** `rune attention › jit within nx's bound of a float64

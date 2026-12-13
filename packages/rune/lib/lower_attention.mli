@@ -150,7 +150,8 @@ val forward_tiles :
 val derivative_tile : Tc.t -> wide:bool -> int
 (** [derivative_tile tc ~wide] is the keys or rows a tile of {!linear}'s
     kernels holds on [tc], a whole number of steps of its [N] and [K]; [wide]
-    for keys or values past 64 dimensions. *)
+    for keys or values past 64 dimensions, or where the kernels copy a tile
+    into workgroup memory while they compute on the one before. *)
 
 val lower_transposed :
   device:Ops.device ->
