@@ -57,3 +57,46 @@ warm/linalg/eigh-8x8	wall_time	batch=1	n=3	5.918e-02	5.868e-02 5.918e-02 6.176e-
 warm/model/schools-start	wall_time	batch=1	n=3	6.219e-02	6.138e-02 6.219e-02 6.264e-02
 warm/scan/checks-48	wall_time	batch=1	n=3	8.277e-02	8.209e-02 8.277e-02 8.292e-02
 wide/sum-1e6	wall_time	batch=1	n=3	7.285e-01	7.277e-01 7.285e-01 7.349e-01
+
+# machine: d5a7e0f0caad05ce
+# host: mochi · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
+# ocaml: 5.5.2 · 64-bit · release
+
+attention/prefill-4x6-keys	wall_time	batch=1	n=3	2.721e-01	2.692e-01 2.721e-01 2.760e-01
+complex/pow-c128	wall_time	batch=1	n=3	1.607e-01	1.578e-01 1.607e-01 1.615e-01
+cuda/binomial-f32	wall_time	batch=1	n=3	4.188e+00	4.171e+00 4.188e+00 4.195e+00
+cuda/sin-nested-8	wall_time	batch=1	n=3	3.852e-01	3.836e-01 3.852e-01 3.864e-01
+devices/dirichlet-f16-2	wall_time	batch=1	n=3	1.276e+00	1.275e+00 1.276e+00 1.276e+00
+devices/dp-step-16	wall_time	batch=1	n=3	7.111e-01	7.100e-01 7.111e-01 7.179e-01
+devices/partials-16	wall_time	batch=1	n=3	3.427e+00	3.420e+00 3.427e+00 3.434e+00
+lanes/held-fp8-36	wall_time	batch=1	n=3	3.553e-01	3.530e-01 3.553e-01 3.555e-01
+linalg/eigh-8x8	wall_time	batch=1	n=3	4.899e-01	4.894e-01 4.899e-01 4.937e-01
+linalg/eigh-f64-32x32	wall_time	batch=1	n=3	6.220e-01	6.218e-01 6.220e-01 6.233e-01
+linalg/solve-32	wall_time	batch=1	n=3	3.913e-01	3.897e-01 3.913e-01 3.956e-01
+long/pendulum-200	wall_time	batch=1	n=3	6.474e+00	6.466e+00 6.474e+00 6.485e+00
+model/schools-start	wall_time	batch=1	n=3	7.447e-01	7.439e-01 7.447e-01 7.491e-01
+parallel/checks-48	wall_time	batch=1	n=3	3.779e-01	3.704e-01 3.779e-01 3.800e-01
+products/segments-grad	wall_time	batch=1	n=3	4.820e-01	4.819e-01 4.820e-01 4.820e-01
+products/vecmat-bf16	wall_time	batch=1	n=3	1.263e-01	1.256e-01 1.263e-01 1.271e-01
+rng/binomial-f32	wall_time	batch=1	n=3	1.514e+00	1.509e+00 1.514e+00 1.519e+00
+rng/normal-f32	wall_time	batch=1	n=3	2.016e-01	1.996e-01 2.016e-01 2.033e-01
+rng/normal-f64	wall_time	batch=1	n=3	4.493e-01	4.478e-01 4.493e-01 4.518e-01
+scan/checks-48	wall_time	batch=1	n=3	6.680e-01	6.646e-01 6.680e-01 6.688e-01
+scan/tridiagonal-100	wall_time	batch=1	n=3	8.029e-01	8.009e-01 8.029e-01 8.121e-01
+shaped-4k	wall_time	batch=1	n=3	3.896e-01	3.877e-01 3.896e-01 3.897e-01
+shaped-4k-3-lanes	wall_time	batch=1	n=3	3.006e-01	3.005e-01 3.006e-01 3.035e-01
+special/betainc-chain-f32	wall_time	batch=1	n=3	1.520e+00	1.516e+00 1.520e+00 1.549e+00
+special/betainccinv-grad-f32	wall_time	batch=1	n=3	1.940e+00	1.939e+00 1.940e+00 1.949e+00
+special/betaincinv-constant	wall_time	batch=1	n=3	1.200e-01	1.193e-01 1.200e-01 1.208e-01
+special/betaincinv-grad-f64	wall_time	batch=1	n=3	3.285e+00	3.282e+00 3.285e+00 3.286e+00
+special/gammainccinv-f16	wall_time	batch=1	n=3	7.176e-01	7.167e-01 7.176e-01 7.179e-01
+special/gammaincinv-grad-f64	wall_time	batch=1	n=3	9.183e-01	9.118e-01 9.183e-01 9.387e-01
+special/lgamma-constant	wall_time	batch=1	n=3	6.985e-02	6.692e-02 6.985e-02 7.145e-02
+trig/sin	wall_time	batch=1	n=3	1.098e-01	1.077e-01 1.098e-01 1.137e-01
+trig/sin-nested-8	wall_time	batch=1	n=3	3.346e-01	3.340e-01 3.346e-01 3.375e-01
+warm/capture/grad-16-layers	wall_time	batch=1	n=3	4.989e-02	4.759e-02 4.989e-02 5.130e-02
+warm/cuda/sin-nested-8	wall_time	batch=1	n=3	1.636e-01	1.563e-01 1.636e-01 1.658e-01
+warm/linalg/eigh-8x8	wall_time	batch=1	n=3	4.324e-02	4.158e-02 4.324e-02 4.514e-02
+warm/model/schools-start	wall_time	batch=1	n=3	4.533e-02	4.390e-02 4.533e-02 4.595e-02
+warm/scan/checks-48	wall_time	batch=1	n=3	4.950e-02	4.906e-02 4.950e-02 5.032e-02
+wide/sum-1e6	wall_time	batch=1	n=3	5.413e-01	5.365e-01 5.413e-01 5.413e-01

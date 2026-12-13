@@ -191,3 +191,208 @@ zeros/decode-lz4b	alloc_words	exact	5
 zeros/decode-lz4b	wall_time	batch=32	n=20	2.982e-04	2.980e-04 2.980e-04 2.980e-04 2.981e-04 2.981e-04 2.981e-04 2.982e-04 2.982e-04 2.982e-04 2.982e-04 2.982e-04 2.982e-04 2.983e-04 2.983e-04 2.984e-04 2.985e-04 2.985e-04 2.986e-04 2.990e-04 3.029e-04
 zeros/decode-lz4b-exact-destination	alloc_words	exact	5
 zeros/decode-lz4b-exact-destination	wall_time	batch=16	n=20	3.165e-04	3.132e-04 3.136e-04 3.147e-04 3.151e-04 3.156e-04 3.160e-04 3.161e-04 3.162e-04 3.162e-04 3.162e-04 3.168e-04 3.168e-04 3.174e-04 3.175e-04 3.177e-04 3.178e-04 3.179e-04 3.181e-04 3.184e-04 3.185e-04
+
+# machine: d5a7e0f0caad05ce
+# host: mochi · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
+# ocaml: 5.5.2 · 64-bit · release
+
+checksums/adler32-of-4-KiB	alloc_words	exact	3
+checksums/adler32-of-4-KiB	wall_time	batch=65536	n=20	3.724e-08	3.719e-08 3.720e-08 3.720e-08 3.720e-08 3.721e-08 3.721e-08 3.722e-08 3.722e-08 3.723e-08 3.724e-08 3.724e-08 3.726e-08 3.728e-08 3.728e-08 3.728e-08 3.729e-08 3.731e-08 3.732e-08 3.733e-08 3.742e-08
+checksums/adler32-of-64-KiB	alloc_words	exact	3
+checksums/adler32-of-64-KiB	wall_time	batch=4096	n=20	5.423e-07	5.419e-07 5.419e-07 5.420e-07 5.420e-07 5.422e-07 5.422e-07 5.422e-07 5.422e-07 5.423e-07 5.423e-07 5.423e-07 5.423e-07 5.424e-07 5.425e-07 5.426e-07 5.426e-07 5.427e-07 5.427e-07 5.428e-07 5.429e-07
+checksums/adler32-of-8-MiB	alloc_words	exact	3
+checksums/adler32-of-8-MiB	wall_time	batch=32	n=20	1.749e-04	1.746e-04 1.747e-04 1.748e-04 1.748e-04 1.748e-04 1.749e-04 1.749e-04 1.749e-04 1.749e-04 1.749e-04 1.750e-04 1.751e-04 1.751e-04 1.751e-04 1.752e-04 1.752e-04 1.752e-04 1.753e-04 1.754e-04 1.754e-04
+checksums/crc32-of-4-KiB	alloc_words	exact	0
+checksums/crc32-of-4-KiB	wall_time	batch=65536	n=20	3.292e-08	3.259e-08 3.261e-08 3.262e-08 3.263e-08 3.265e-08 3.271e-08 3.287e-08 3.288e-08 3.290e-08 3.291e-08 3.292e-08 3.292e-08 3.293e-08 3.294e-08 3.295e-08 3.298e-08 3.298e-08 3.298e-08 3.300e-08 3.300e-08
+checksums/crc32-of-64-KiB	alloc_words	exact	0
+checksums/crc32-of-64-KiB	wall_time	batch=4096	n=20	4.965e-07	4.954e-07 4.957e-07 4.958e-07 4.958e-07 4.958e-07 4.960e-07 4.961e-07 4.963e-07 4.963e-07 4.964e-07 4.965e-07 4.967e-07 4.969e-07 4.970e-07 4.976e-07 4.978e-07 4.980e-07 4.988e-07 4.988e-07 5.020e-07
+checksums/crc32-of-8-MiB	alloc_words	exact	0
+checksums/crc32-of-8-MiB	wall_time	batch=32	n=20	1.694e-04	1.690e-04 1.691e-04 1.692e-04 1.692e-04 1.692e-04 1.692e-04 1.692e-04 1.692e-04 1.693e-04 1.694e-04 1.694e-04 1.694e-04 1.694e-04 1.694e-04 1.696e-04 1.696e-04 1.697e-04 1.697e-04 1.698e-04 1.741e-04
+checksums/xxh64-of-4-KiB	alloc_words	exact	3
+checksums/xxh64-of-4-KiB	wall_time	batch=32768	n=20	1.774e-07	1.772e-07 1.773e-07 1.774e-07 1.774e-07 1.774e-07 1.774e-07 1.774e-07 1.774e-07 1.774e-07 1.774e-07 1.774e-07 1.775e-07 1.775e-07 1.775e-07 1.775e-07 1.775e-07 1.776e-07 1.779e-07 1.779e-07 1.787e-07
+checksums/xxh64-of-64-KiB	alloc_words	exact	3
+checksums/xxh64-of-64-KiB	wall_time	batch=2048	n=20	2.759e-06	2.759e-06 2.759e-06 2.759e-06 2.759e-06 2.759e-06 2.759e-06 2.759e-06 2.759e-06 2.759e-06 2.759e-06 2.759e-06 2.759e-06 2.759e-06 2.759e-06 2.759e-06 2.759e-06 2.760e-06 2.760e-06 2.760e-06 2.762e-06
+checksums/xxh64-of-8-MiB	alloc_words	exact	3
+checksums/xxh64-of-8-MiB	wall_time	batch=16	n=20	3.528e-04	3.513e-04 3.520e-04 3.523e-04 3.523e-04 3.523e-04 3.524e-04 3.525e-04 3.527e-04 3.527e-04 3.528e-04 3.528e-04 3.529e-04 3.529e-04 3.530e-04 3.530e-04 3.531e-04 3.531e-04 3.534e-04 3.544e-04 3.595e-04
+columns/decode-deflate6	alloc_words	exact	5
+columns/decode-deflate6	wall_time	batch=1	n=20	6.385e-03	6.333e-03 6.333e-03 6.334e-03 6.336e-03 6.342e-03 6.342e-03 6.345e-03 6.347e-03 6.382e-03 6.385e-03 6.385e-03 6.385e-03 6.386e-03 6.386e-03 6.386e-03 6.387e-03 6.389e-03 6.389e-03 6.391e-03 6.437e-03
+columns/decode-gz9	alloc_words	exact	5
+columns/decode-gz9	wall_time	batch=1	n=20	5.711e-03	5.679e-03 5.689e-03 5.702e-03 5.703e-03 5.703e-03 5.703e-03 5.704e-03 5.707e-03 5.708e-03 5.711e-03 5.712e-03 5.717e-03 5.721e-03 5.722e-03 5.722e-03 5.732e-03 5.746e-03 5.777e-03 5.780e-03 5.833e-03
+columns/decode-lz4b	alloc_words	exact	5
+columns/decode-lz4b	wall_time	batch=2	n=20	2.801e-03	2.798e-03 2.799e-03 2.799e-03 2.799e-03 2.800e-03 2.800e-03 2.801e-03 2.801e-03 2.801e-03 2.801e-03 2.801e-03 2.801e-03 2.801e-03 2.802e-03 2.802e-03 2.802e-03 2.802e-03 2.803e-03 2.803e-03 2.810e-03
+columns/decode-lz4f	alloc_words	exact	5
+columns/decode-lz4f	wall_time	batch=2	n=20	3.511e-03	3.509e-03 3.509e-03 3.509e-03 3.509e-03 3.509e-03 3.510e-03 3.510e-03 3.511e-03 3.511e-03 3.511e-03 3.512e-03 3.513e-03 3.513e-03 3.514e-03 3.514e-03 3.515e-03 3.516e-03 3.521e-03 3.542e-03 3.567e-03
+columns/decode-lzw	alloc_words	exact	5
+columns/decode-lzw	wall_time	batch=1	n=20	7.289e-03	7.261e-03 7.266e-03 7.269e-03 7.270e-03 7.271e-03 7.280e-03 7.281e-03 7.282e-03 7.283e-03 7.289e-03 7.289e-03 7.292e-03 7.299e-03 7.299e-03 7.327e-03 7.335e-03 7.344e-03 7.351e-03 7.355e-03 7.359e-03
+columns/decode-snappy	alloc_words	exact	5
+columns/decode-snappy	wall_time	batch=2	n=20	2.870e-03	2.869e-03 2.869e-03 2.869e-03 2.869e-03 2.869e-03 2.869e-03 2.869e-03 2.870e-03 2.870e-03 2.870e-03 2.870e-03 2.870e-03 2.871e-03 2.871e-03 2.871e-03 2.872e-03 2.872e-03 2.874e-03 2.875e-03 2.876e-03
+columns/decode-zlib6	alloc_words	exact	5
+columns/decode-zlib6	wall_time	batch=1	n=20	6.431e-03	6.408e-03 6.408e-03 6.417e-03 6.420e-03 6.422e-03 6.423e-03 6.425e-03 6.426e-03 6.428e-03 6.429e-03 6.433e-03 6.433e-03 6.433e-03 6.433e-03 6.434e-03 6.438e-03 6.438e-03 6.440e-03 6.441e-03 6.443e-03
+columns/decode-zlib6-in-1-MiB-steps	alloc_words	exact	935
+columns/decode-zlib6-in-1-MiB-steps	wall_time	batch=1	n=20	6.509e-03	6.453e-03 6.460e-03 6.461e-03 6.465e-03 6.474e-03 6.481e-03 6.484e-03 6.500e-03 6.503e-03 6.503e-03 6.516e-03 6.516e-03 6.525e-03 6.527e-03 6.529e-03 6.530e-03 6.538e-03 6.545e-03 6.545e-03 6.576e-03
+columns/decode-zlib6-in-64-KiB-steps	alloc_words	exact	1383
+columns/decode-zlib6-in-64-KiB-steps	wall_time	batch=1	n=20	6.469e-03	6.457e-03 6.460e-03 6.461e-03 6.463e-03 6.464e-03 6.465e-03 6.465e-03 6.466e-03 6.467e-03 6.468e-03 6.469e-03 6.471e-03 6.477e-03 6.483e-03 6.508e-03 6.512e-03 6.513e-03 6.516e-03 6.577e-03 6.578e-03
+columns/decode-zst-of-100-byte-blocks-in-1-MiB-steps	alloc_words	exact	1831
+columns/decode-zst-of-100-byte-blocks-in-1-MiB-steps	wall_time	batch=4	n=20	1.456e-03	1.428e-03 1.432e-03 1.434e-03 1.441e-03 1.444e-03 1.445e-03 1.447e-03 1.448e-03 1.453e-03 1.455e-03 1.458e-03 1.459e-03 1.460e-03 1.460e-03 1.462e-03 1.469e-03 1.472e-03 1.474e-03 1.475e-03 1.475e-03
+columns/decode-zst1	alloc_words	exact	5
+columns/decode-zst1	wall_time	batch=1	n=20	5.598e-03	5.564e-03 5.571e-03 5.571e-03 5.572e-03 5.573e-03 5.580e-03 5.587e-03 5.588e-03 5.590e-03 5.593e-03 5.603e-03 5.613e-03 5.616e-03 5.616e-03 5.618e-03 5.630e-03 5.671e-03 5.687e-03 5.707e-03 5.776e-03
+columns/decode-zst12	alloc_words	exact	5
+columns/decode-zst12	wall_time	batch=2	n=20	4.509e-03	4.479e-03 4.488e-03 4.489e-03 4.489e-03 4.496e-03 4.500e-03 4.501e-03 4.501e-03 4.504e-03 4.509e-03 4.510e-03 4.510e-03 4.514e-03 4.561e-03 4.573e-03 4.588e-03 4.622e-03 4.677e-03 4.716e-03 4.800e-03
+columns/decode-zst3	alloc_words	exact	5
+columns/decode-zst3	wall_time	batch=1	n=20	5.864e-03	5.814e-03 5.817e-03 5.830e-03 5.831e-03 5.831e-03 5.833e-03 5.834e-03 5.836e-03 5.848e-03 5.859e-03 5.869e-03 5.880e-03 5.891e-03 5.892e-03 6.023e-03 6.040e-03 6.052e-03 6.177e-03 6.248e-03 6.288e-03
+columns/decode-zst3-in-1-MiB-steps	alloc_words	exact	991
+columns/decode-zst3-in-1-MiB-steps	wall_time	batch=1	n=20	5.976e-03	5.808e-03 5.847e-03 5.848e-03 5.874e-03 5.886e-03 5.891e-03 5.906e-03 5.927e-03 5.947e-03 5.951e-03 6.001e-03 6.007e-03 6.027e-03 6.028e-03 6.029e-03 6.037e-03 6.060e-03 6.123e-03 6.141e-03 6.159e-03
+columns/decode-zst3-in-64-KiB-steps	alloc_words	exact	1523
+columns/decode-zst3-in-64-KiB-steps	wall_time	batch=1	n=20	5.987e-03	5.920e-03 5.933e-03 5.955e-03 5.956e-03 5.959e-03 5.963e-03 5.975e-03 5.978e-03 5.978e-03 5.982e-03 5.993e-03 6.001e-03 6.016e-03 6.048e-03 6.078e-03 6.101e-03 6.173e-03 6.175e-03 6.229e-03 6.475e-03
+columns/decode-zst3-of-64-KiB-exact-destination	alloc_words	exact	5
+columns/decode-zst3-of-64-KiB-exact-destination	wall_time	batch=128	n=20	4.650e-05	4.603e-05 4.605e-05 4.609e-05 4.609e-05 4.609e-05 4.612e-05 4.625e-05 4.625e-05 4.629e-05 4.632e-05 4.668e-05 4.673e-05 4.695e-05 4.697e-05 4.729e-05 4.744e-05 4.774e-05 4.781e-05 4.795e-05 4.800e-05
+columns/encode-deflate-1	alloc_words	exact	2
+columns/encode-deflate-1	wall_time	batch=1	n=20	2.048e-02	2.035e-02 2.041e-02 2.041e-02 2.041e-02 2.043e-02 2.045e-02 2.045e-02 2.046e-02 2.048e-02 2.048e-02 2.048e-02 2.048e-02 2.049e-02 2.050e-02 2.052e-02 2.053e-02 2.054e-02 2.057e-02 2.057e-02 2.065e-02
+columns/encode-deflate-6	alloc_words	exact	2
+columns/encode-deflate-6	wall_time	batch=1	n=20	5.557e-02	5.539e-02 5.545e-02 5.546e-02 5.550e-02 5.552e-02 5.553e-02 5.553e-02 5.554e-02 5.555e-02 5.557e-02 5.557e-02 5.558e-02 5.562e-02 5.563e-02 5.564e-02 5.564e-02 5.568e-02 5.568e-02 5.578e-02 5.581e-02
+columns/encode-deflate-6-of-256-B	alloc_words	exact	2
+columns/encode-deflate-6-of-256-B	wall_time	batch=2048	n=20	3.265e-06	3.237e-06 3.238e-06 3.239e-06 3.239e-06 3.249e-06 3.259e-06 3.259e-06 3.260e-06 3.262e-06 3.264e-06 3.267e-06 3.270e-06 3.271e-06 3.271e-06 3.272e-06 3.274e-06 3.276e-06 3.288e-06 3.288e-06 3.292e-06
+columns/encode-deflate-6-of-256-B-with-one-encoder	alloc_words	exact	14
+columns/encode-deflate-6-of-256-B-with-one-encoder	wall_time	batch=2048	n=20	2.648e-06	2.621e-06 2.625e-06 2.629e-06 2.631e-06 2.632e-06 2.634e-06 2.636e-06 2.637e-06 2.643e-06 2.648e-06 2.648e-06 2.650e-06 2.650e-06 2.651e-06 2.657e-06 2.658e-06 2.659e-06 2.667e-06 2.702e-06 2.703e-06
+columns/encode-deflate-9-of-2-MiB	alloc_words	exact	2
+columns/encode-deflate-9-of-2-MiB	wall_time	batch=1	n=20	8.688e-02	8.685e-02 8.685e-02 8.686e-02 8.687e-02 8.687e-02 8.688e-02 8.688e-02 8.688e-02 8.688e-02 8.688e-02 8.689e-02 8.689e-02 8.689e-02 8.690e-02 8.690e-02 8.690e-02 8.690e-02 8.696e-02 8.704e-02 8.708e-02
+columns/encode-lz4	alloc_words	exact	2
+columns/encode-lz4	wall_time	batch=1	n=20	1.026e-02	1.025e-02 1.025e-02 1.025e-02 1.025e-02 1.025e-02 1.025e-02 1.025e-02 1.025e-02 1.026e-02 1.026e-02 1.026e-02 1.026e-02 1.026e-02 1.026e-02 1.026e-02 1.026e-02 1.027e-02 1.027e-02 1.029e-02 1.029e-02
+columns/encode-snappy	alloc_words	exact	2
+columns/encode-snappy	wall_time	batch=1	n=20	7.525e-03	7.518e-03 7.520e-03 7.520e-03 7.521e-03 7.522e-03 7.522e-03 7.523e-03 7.523e-03 7.523e-03 7.525e-03 7.525e-03 7.525e-03 7.525e-03 7.526e-03 7.526e-03 7.527e-03 7.527e-03 7.528e-03 7.536e-03 7.543e-03
+columns/encode-zstd-1	alloc_words	exact	2
+columns/encode-zstd-1	wall_time	batch=1	n=20	1.304e-02	1.298e-02 1.299e-02 1.300e-02 1.300e-02 1.300e-02 1.300e-02 1.301e-02 1.301e-02 1.302e-02 1.304e-02 1.304e-02 1.305e-02 1.305e-02 1.307e-02 1.307e-02 1.310e-02 1.313e-02 1.315e-02 1.316e-02 1.331e-02
+columns/encode-zstd-1-of-256-KiB	alloc_words	exact	2
+columns/encode-zstd-1-of-256-KiB	wall_time	batch=16	n=20	4.025e-04	4.010e-04 4.013e-04 4.013e-04 4.018e-04 4.018e-04 4.019e-04 4.022e-04 4.024e-04 4.025e-04 4.025e-04 4.026e-04 4.029e-04 4.030e-04 4.030e-04 4.032e-04 4.035e-04 4.037e-04 4.038e-04 4.051e-04 4.058e-04
+columns/encode-zstd-12-of-1-MiB	alloc_words	exact	2
+columns/encode-zstd-12-of-1-MiB	wall_time	batch=1	n=20	1.826e-02	1.813e-02 1.817e-02 1.818e-02 1.820e-02 1.820e-02 1.821e-02 1.821e-02 1.822e-02 1.822e-02 1.825e-02 1.826e-02 1.830e-02 1.833e-02 1.834e-02 1.836e-02 1.839e-02 1.839e-02 1.839e-02 1.851e-02 1.861e-02
+columns/encode-zstd-12-of-2-MiB	alloc_words	exact	2
+columns/encode-zstd-12-of-2-MiB	wall_time	batch=1	n=20	3.790e-02	3.775e-02 3.775e-02 3.779e-02 3.779e-02 3.780e-02 3.780e-02 3.781e-02 3.784e-02 3.788e-02 3.789e-02 3.791e-02 3.792e-02 3.793e-02 3.800e-02 3.800e-02 3.801e-02 3.803e-02 3.809e-02 3.837e-02 3.863e-02
+columns/encode-zstd-3	alloc_words	exact	2
+columns/encode-zstd-3	wall_time	batch=1	n=20	2.048e-02	2.038e-02 2.038e-02 2.039e-02 2.043e-02 2.044e-02 2.044e-02 2.045e-02 2.045e-02 2.046e-02 2.047e-02 2.048e-02 2.049e-02 2.050e-02 2.051e-02 2.055e-02 2.057e-02 2.060e-02 2.062e-02 2.066e-02 2.068e-02
+columns/encode-zstd-3-in-1-MiB-steps	alloc_words	exact	1375
+columns/encode-zstd-3-in-1-MiB-steps	wall_time	batch=1	n=20	2.142e-02	2.041e-02 2.055e-02 2.063e-02 2.128e-02 2.132e-02 2.135e-02 2.139e-02 2.139e-02 2.140e-02 2.140e-02 2.144e-02 2.154e-02 2.160e-02 2.166e-02 2.169e-02 2.174e-02 2.185e-02 2.200e-02 2.218e-02 2.322e-02
+fresh-encoders/encode-zstd-12-of-64-KiB-with-a-fresh-encoder	alloc_words	exact	41
+fresh-encoders/encode-zstd-12-of-64-KiB-with-a-fresh-encoder	wall_time	batch=4	n=20	1.563e-03	1.549e-03 1.551e-03 1.554e-03 1.555e-03 1.557e-03 1.559e-03 1.559e-03 1.561e-03 1.561e-03 1.563e-03 1.563e-03 1.563e-03 1.563e-03 1.564e-03 1.565e-03 1.567e-03 1.568e-03 1.570e-03 1.581e-03 1.629e-03
+fresh-encoders/encode-zstd-3-of-64-KiB-with-a-fresh-encoder	alloc_words	exact	41
+fresh-encoders/encode-zstd-3-of-64-KiB-with-a-fresh-encoder	wall_time	batch=16	n=20	2.858e-04	2.417e-04 2.486e-04 2.518e-04 2.591e-04 2.628e-04 2.636e-04 2.639e-04 2.681e-04 2.711e-04 2.714e-04 3.003e-04 3.070e-04 3.901e-04 4.144e-04 4.231e-04 4.321e-04 4.322e-04 4.334e-04 4.338e-04 4.354e-04
+random/decode-deflate6	alloc_words	exact	5
+random/decode-deflate6	wall_time	batch=16	n=20	3.670e-04	3.668e-04 3.669e-04 3.669e-04 3.670e-04 3.670e-04 3.670e-04 3.670e-04 3.670e-04 3.670e-04 3.670e-04 3.671e-04 3.671e-04 3.671e-04 3.671e-04 3.672e-04 3.672e-04 3.672e-04 3.672e-04 3.672e-04 3.675e-04
+random/decode-gz9	alloc_words	exact	5
+random/decode-gz9	wall_time	batch=16	n=20	4.193e-04	4.191e-04 4.191e-04 4.191e-04 4.192e-04 4.192e-04 4.192e-04 4.192e-04 4.192e-04 4.192e-04 4.192e-04 4.193e-04 4.193e-04 4.193e-04 4.193e-04 4.194e-04 4.194e-04 4.195e-04 4.195e-04 4.196e-04 4.196e-04
+random/decode-lz4b	alloc_words	exact	5
+random/decode-lz4b	wall_time	batch=32	n=20	3.833e-04	3.832e-04 3.832e-04 3.832e-04 3.832e-04 3.832e-04 3.832e-04 3.832e-04 3.832e-04 3.833e-04 3.833e-04 3.833e-04 3.833e-04 3.833e-04 3.833e-04 3.833e-04 3.833e-04 3.833e-04 3.834e-04 3.835e-04 3.836e-04
+random/decode-lz4f	alloc_words	exact	5
+random/decode-lz4f	wall_time	batch=4	n=20	1.248e-03	1.248e-03 1.248e-03 1.248e-03 1.248e-03 1.248e-03 1.248e-03 1.248e-03 1.248e-03 1.248e-03 1.248e-03 1.248e-03 1.249e-03 1.249e-03 1.249e-03 1.249e-03 1.249e-03 1.249e-03 1.249e-03 1.250e-03 1.253e-03
+random/decode-lzw	alloc_words	exact	5
+random/decode-lzw	wall_time	batch=1	n=20	1.176e-02	1.175e-02 1.175e-02 1.176e-02 1.176e-02 1.176e-02 1.176e-02 1.176e-02 1.176e-02 1.176e-02 1.176e-02 1.176e-02 1.176e-02 1.176e-02 1.176e-02 1.176e-02 1.176e-02 1.176e-02 1.177e-02 1.177e-02 1.185e-02
+random/decode-snappy	alloc_words	exact	5
+random/decode-snappy	wall_time	batch=32	n=20	3.669e-04	3.669e-04 3.669e-04 3.669e-04 3.669e-04 3.669e-04 3.669e-04 3.669e-04 3.669e-04 3.669e-04 3.669e-04 3.669e-04 3.669e-04 3.670e-04 3.671e-04 3.672e-04 3.672e-04 3.672e-04 3.672e-04 3.674e-04 3.703e-04
+random/decode-zlib6	alloc_words	exact	5
+random/decode-zlib6	wall_time	batch=16	n=20	4.292e-04	4.287e-04 4.287e-04 4.288e-04 4.288e-04 4.288e-04 4.288e-04 4.288e-04 4.290e-04 4.291e-04 4.292e-04 4.292e-04 4.292e-04 4.293e-04 4.293e-04 4.294e-04 4.294e-04 4.294e-04 4.295e-04 4.297e-04 4.299e-04
+random/decode-zlib6-in-1-MiB-steps	alloc_words	exact	935
+random/decode-zlib6-in-1-MiB-steps	wall_time	batch=16	n=20	2.889e-04	2.871e-04 2.874e-04 2.875e-04 2.882e-04 2.882e-04 2.885e-04 2.885e-04 2.888e-04 2.888e-04 2.889e-04 2.890e-04 2.892e-04 2.893e-04 2.893e-04 2.895e-04 2.895e-04 2.896e-04 2.897e-04 2.897e-04 2.900e-04
+random/decode-zlib6-in-64-KiB-steps	alloc_words	exact	3651
+random/decode-zlib6-in-64-KiB-steps	wall_time	batch=32	n=20	2.500e-04	2.488e-04 2.489e-04 2.490e-04 2.491e-04 2.492e-04 2.495e-04 2.495e-04 2.496e-04 2.496e-04 2.499e-04 2.501e-04 2.502e-04 2.505e-04 2.505e-04 2.505e-04 2.505e-04 2.508e-04 2.508e-04 2.515e-04 2.515e-04
+random/decode-zst-of-100-byte-blocks-in-1-MiB-steps	alloc_words	exact	1831
+random/decode-zst-of-100-byte-blocks-in-1-MiB-steps	wall_time	batch=4	n=20	1.455e-03	1.439e-03 1.440e-03 1.443e-03 1.449e-03 1.450e-03 1.453e-03 1.453e-03 1.454e-03 1.454e-03 1.454e-03 1.455e-03 1.455e-03 1.458e-03 1.459e-03 1.462e-03 1.467e-03 1.469e-03 1.469e-03 1.469e-03 1.469e-03
+random/decode-zst1	alloc_words	exact	5
+random/decode-zst1	wall_time	batch=8	n=20	7.105e-04	7.101e-04 7.101e-04 7.102e-04 7.103e-04 7.103e-04 7.103e-04 7.103e-04 7.103e-04 7.103e-04 7.104e-04 7.105e-04 7.105e-04 7.105e-04 7.106e-04 7.108e-04 7.108e-04 7.109e-04 7.110e-04 7.113e-04 7.121e-04
+random/decode-zst12	alloc_words	exact	5
+random/decode-zst12	wall_time	batch=8	n=20	7.106e-04	7.101e-04 7.103e-04 7.103e-04 7.103e-04 7.104e-04 7.104e-04 7.104e-04 7.105e-04 7.105e-04 7.105e-04 7.106e-04 7.106e-04 7.106e-04 7.107e-04 7.107e-04 7.107e-04 7.109e-04 7.109e-04 7.122e-04 7.131e-04
+random/decode-zst3	alloc_words	exact	5
+random/decode-zst3	wall_time	batch=8	n=20	7.114e-04	7.107e-04 7.110e-04 7.111e-04 7.111e-04 7.111e-04 7.112e-04 7.112e-04 7.112e-04 7.114e-04 7.114e-04 7.114e-04 7.114e-04 7.115e-04 7.115e-04 7.115e-04 7.115e-04 7.119e-04 7.126e-04 7.128e-04 7.135e-04
+random/decode-zst3-in-1-MiB-steps	alloc_words	exact	935
+random/decode-zst3-in-1-MiB-steps	wall_time	batch=8	n=20	7.392e-04	7.357e-04 7.359e-04 7.362e-04 7.367e-04 7.370e-04 7.372e-04 7.374e-04 7.378e-04 7.381e-04 7.390e-04 7.395e-04 7.404e-04 7.404e-04 7.414e-04 7.420e-04 7.427e-04 7.428e-04 7.438e-04 7.471e-04 7.608e-04
+random/decode-zst3-in-64-KiB-steps	alloc_words	exact	3735
+random/decode-zst3-in-64-KiB-steps	wall_time	batch=8	n=20	7.473e-04	7.350e-04 7.407e-04 7.438e-04 7.438e-04 7.442e-04 7.445e-04 7.457e-04 7.467e-04 7.472e-04 7.473e-04 7.473e-04 7.475e-04 7.480e-04 7.493e-04 7.498e-04 7.502e-04 7.503e-04 7.508e-04 7.527e-04 7.587e-04
+random/decode-zst3-of-64-KiB-exact-destination	alloc_words	exact	5
+random/decode-zst3-of-64-KiB-exact-destination	wall_time	batch=2048	n=20	3.713e-06	3.712e-06 3.712e-06 3.712e-06 3.712e-06 3.713e-06 3.713e-06 3.713e-06 3.713e-06 3.713e-06 3.713e-06 3.713e-06 3.714e-06 3.714e-06 3.715e-06 3.716e-06 3.717e-06 3.717e-06 3.717e-06 3.729e-06 3.784e-06
+random/encode-deflate-1	alloc_words	exact	2
+random/encode-deflate-1	wall_time	batch=1	n=20	4.350e-02	4.322e-02 4.327e-02 4.331e-02 4.334e-02 4.341e-02 4.345e-02 4.345e-02 4.346e-02 4.347e-02 4.347e-02 4.352e-02 4.354e-02 4.356e-02 4.358e-02 4.358e-02 4.362e-02 4.362e-02 4.363e-02 4.366e-02 4.389e-02
+random/encode-deflate-6	alloc_words	exact	2
+random/encode-deflate-6	wall_time	batch=1	n=20	5.826e-02	5.807e-02 5.807e-02 5.808e-02 5.809e-02 5.811e-02 5.811e-02 5.815e-02 5.822e-02 5.824e-02 5.826e-02 5.826e-02 5.828e-02 5.828e-02 5.831e-02 5.832e-02 5.840e-02 5.840e-02 5.841e-02 5.842e-02 5.851e-02
+random/encode-deflate-6-of-256-B	alloc_words	exact	2
+random/encode-deflate-6-of-256-B	wall_time	batch=2048	n=20	3.251e-06	3.225e-06 3.234e-06 3.240e-06 3.241e-06 3.248e-06 3.248e-06 3.249e-06 3.249e-06 3.250e-06 3.251e-06 3.251e-06 3.254e-06 3.255e-06 3.256e-06 3.259e-06 3.262e-06 3.263e-06 3.265e-06 3.271e-06 3.299e-06
+random/encode-deflate-6-of-256-B-with-one-encoder	alloc_words	exact	14
+random/encode-deflate-6-of-256-B-with-one-encoder	wall_time	batch=2048	n=20	2.657e-06	2.639e-06 2.642e-06 2.643e-06 2.644e-06 2.647e-06 2.648e-06 2.648e-06 2.649e-06 2.652e-06 2.657e-06 2.658e-06 2.659e-06 2.659e-06 2.660e-06 2.661e-06 2.662e-06 2.664e-06 2.664e-06 2.697e-06 2.710e-06
+random/encode-deflate-9-of-2-MiB	alloc_words	exact	2
+random/encode-deflate-9-of-2-MiB	wall_time	batch=1	n=20	1.452e-02	1.446e-02 1.447e-02 1.448e-02 1.449e-02 1.449e-02 1.449e-02 1.449e-02 1.450e-02 1.450e-02 1.451e-02 1.452e-02 1.452e-02 1.452e-02 1.452e-02 1.452e-02 1.452e-02 1.453e-02 1.453e-02 1.455e-02 1.455e-02
+random/encode-lz4	alloc_words	exact	2
+random/encode-lz4	wall_time	batch=16	n=20	4.712e-04	4.708e-04 4.708e-04 4.709e-04 4.709e-04 4.710e-04 4.710e-04 4.711e-04 4.711e-04 4.712e-04 4.712e-04 4.712e-04 4.713e-04 4.713e-04 4.714e-04 4.714e-04 4.715e-04 4.715e-04 4.716e-04 4.716e-04 4.722e-04
+random/encode-snappy	alloc_words	exact	2
+random/encode-snappy	wall_time	batch=16	n=20	4.227e-04	4.225e-04 4.226e-04 4.226e-04 4.226e-04 4.226e-04 4.226e-04 4.226e-04 4.226e-04 4.226e-04 4.227e-04 4.227e-04 4.228e-04 4.228e-04 4.229e-04 4.230e-04 4.230e-04 4.231e-04 4.231e-04 4.236e-04 4.237e-04
+random/encode-zstd-1	alloc_words	exact	2
+random/encode-zstd-1	wall_time	batch=4	n=20	1.173e-03	1.163e-03 1.164e-03 1.165e-03 1.165e-03 1.168e-03 1.170e-03 1.171e-03 1.172e-03 1.172e-03 1.173e-03 1.173e-03 1.174e-03 1.174e-03 1.178e-03 1.178e-03 1.179e-03 1.180e-03 1.181e-03 1.184e-03 1.185e-03
+random/encode-zstd-1-of-256-KiB	alloc_words	exact	2
+random/encode-zstd-1-of-256-KiB	wall_time	batch=256	n=20	2.888e-05	2.876e-05 2.878e-05 2.880e-05 2.881e-05 2.883e-05 2.884e-05 2.885e-05 2.886e-05 2.886e-05 2.887e-05 2.888e-05 2.888e-05 2.889e-05 2.894e-05 2.895e-05 2.905e-05 2.906e-05 2.912e-05 2.920e-05 2.924e-05
+random/encode-zstd-12-of-1-MiB	alloc_words	exact	2
+random/encode-zstd-12-of-1-MiB	wall_time	batch=16	n=20	4.436e-04	4.414e-04 4.422e-04 4.424e-04 4.425e-04 4.429e-04 4.430e-04 4.430e-04 4.434e-04 4.435e-04 4.435e-04 4.438e-04 4.438e-04 4.440e-04 4.451e-04 4.452e-04 4.454e-04 4.458e-04 4.475e-04 4.506e-04 4.526e-04
+random/encode-zstd-12-of-2-MiB	alloc_words	exact	2
+random/encode-zstd-12-of-2-MiB	wall_time	batch=8	n=20	9.769e-04	9.697e-04 9.700e-04 9.721e-04 9.728e-04 9.730e-04 9.736e-04 9.740e-04 9.741e-04 9.756e-04 9.767e-04 9.771e-04 9.773e-04 9.775e-04 9.788e-04 9.789e-04 9.808e-04 9.834e-04 9.838e-04 9.846e-04 9.908e-04
+random/encode-zstd-3	alloc_words	exact	2
+random/encode-zstd-3	wall_time	batch=4	n=20	1.476e-03	1.466e-03 1.466e-03 1.467e-03 1.467e-03 1.468e-03 1.469e-03 1.469e-03 1.470e-03 1.471e-03 1.476e-03 1.476e-03 1.477e-03 1.479e-03 1.479e-03 1.480e-03 1.483e-03 1.484e-03 1.487e-03 1.490e-03 1.490e-03
+random/encode-zstd-3-in-1-MiB-steps	alloc_words	exact	1375
+random/encode-zstd-3-in-1-MiB-steps	wall_time	batch=2	n=20	2.073e-03	1.970e-03 2.006e-03 2.009e-03 2.029e-03 2.035e-03 2.037e-03 2.041e-03 2.058e-03 2.065e-03 2.072e-03 2.074e-03 2.078e-03 2.086e-03 2.108e-03 2.131e-03 2.184e-03 2.208e-03 2.217e-03 2.876e-03 3.562e-03
+text/decode-deflate6	alloc_words	exact	5
+text/decode-deflate6	wall_time	batch=2	n=20	3.787e-03	3.780e-03 3.783e-03 3.784e-03 3.784e-03 3.785e-03 3.785e-03 3.785e-03 3.786e-03 3.786e-03 3.786e-03 3.788e-03 3.789e-03 3.790e-03 3.790e-03 3.791e-03 3.791e-03 3.792e-03 3.794e-03 3.799e-03 3.811e-03
+text/decode-gz9	alloc_words	exact	5
+text/decode-gz9	wall_time	batch=2	n=20	4.941e-03	4.928e-03 4.930e-03 4.930e-03 4.930e-03 4.935e-03 4.935e-03 4.937e-03 4.938e-03 4.938e-03 4.939e-03 4.943e-03 4.945e-03 4.946e-03 4.948e-03 4.952e-03 4.952e-03 4.955e-03 4.960e-03 4.979e-03 4.998e-03
+text/decode-lz4b	alloc_words	exact	5
+text/decode-lz4b	wall_time	batch=4	n=20	2.211e-03	2.203e-03 2.206e-03 2.206e-03 2.206e-03 2.207e-03 2.208e-03 2.209e-03 2.211e-03 2.211e-03 2.211e-03 2.211e-03 2.211e-03 2.212e-03 2.212e-03 2.213e-03 2.213e-03 2.214e-03 2.214e-03 2.214e-03 2.215e-03
+text/decode-lz4f	alloc_words	exact	5
+text/decode-lz4f	wall_time	batch=2	n=20	2.918e-03	2.908e-03 2.909e-03 2.913e-03 2.913e-03 2.916e-03 2.917e-03 2.917e-03 2.917e-03 2.918e-03 2.918e-03 2.918e-03 2.918e-03 2.918e-03 2.918e-03 2.919e-03 2.919e-03 2.919e-03 2.919e-03 2.919e-03 2.992e-03
+text/decode-lzw	alloc_words	exact	5
+text/decode-lzw	wall_time	batch=2	n=20	4.456e-03	4.445e-03 4.448e-03 4.449e-03 4.449e-03 4.450e-03 4.452e-03 4.453e-03 4.454e-03 4.454e-03 4.455e-03 4.457e-03 4.458e-03 4.463e-03 4.463e-03 4.464e-03 4.467e-03 4.467e-03 4.473e-03 4.490e-03 4.494e-03
+text/decode-snappy	alloc_words	exact	5
+text/decode-snappy	wall_time	batch=2	n=20	3.640e-03	3.638e-03 3.639e-03 3.639e-03 3.639e-03 3.639e-03 3.639e-03 3.639e-03 3.639e-03 3.639e-03 3.640e-03 3.640e-03 3.640e-03 3.640e-03 3.640e-03 3.640e-03 3.641e-03 3.643e-03 3.649e-03 3.657e-03 3.694e-03
+text/decode-zlib6	alloc_words	exact	5
+text/decode-zlib6	wall_time	batch=2	n=20	3.868e-03	3.859e-03 3.861e-03 3.862e-03 3.862e-03 3.863e-03 3.865e-03 3.866e-03 3.867e-03 3.868e-03 3.868e-03 3.869e-03 3.870e-03 3.870e-03 3.872e-03 3.873e-03 3.874e-03 3.876e-03 3.877e-03 3.878e-03 3.891e-03
+text/decode-zlib6-in-1-MiB-steps	alloc_words	exact	935
+text/decode-zlib6-in-1-MiB-steps	wall_time	batch=2	n=20	4.078e-03	4.065e-03 4.069e-03 4.070e-03 4.071e-03 4.071e-03 4.072e-03 4.073e-03 4.073e-03 4.077e-03 4.077e-03 4.079e-03 4.084e-03 4.086e-03 4.089e-03 4.096e-03 4.099e-03 4.101e-03 4.101e-03 4.110e-03 4.150e-03
+text/decode-zlib6-in-64-KiB-steps	alloc_words	exact	1131
+text/decode-zlib6-in-64-KiB-steps	wall_time	batch=2	n=20	4.107e-03	4.088e-03 4.090e-03 4.092e-03 4.096e-03 4.097e-03 4.099e-03 4.101e-03 4.104e-03 4.106e-03 4.106e-03 4.108e-03 4.110e-03 4.111e-03 4.118e-03 4.121e-03 4.127e-03 4.128e-03 4.129e-03 4.136e-03 4.139e-03
+text/decode-zst-of-100-byte-blocks-in-1-MiB-steps	alloc_words	exact	1831
+text/decode-zst-of-100-byte-blocks-in-1-MiB-steps	wall_time	batch=4	n=20	1.452e-03	1.432e-03 1.442e-03 1.444e-03 1.444e-03 1.446e-03 1.446e-03 1.447e-03 1.448e-03 1.448e-03 1.449e-03 1.455e-03 1.455e-03 1.457e-03 1.462e-03 1.468e-03 1.470e-03 1.471e-03 1.474e-03 1.474e-03 1.475e-03
+text/decode-zst1	alloc_words	exact	5
+text/decode-zst1	wall_time	batch=2	n=20	4.230e-03	4.193e-03 4.194e-03 4.195e-03 4.195e-03 4.197e-03 4.198e-03 4.203e-03 4.211e-03 4.222e-03 4.229e-03 4.232e-03 4.259e-03 4.263e-03 4.383e-03 4.409e-03 4.426e-03 4.545e-03 4.561e-03 4.599e-03 4.601e-03
+text/decode-zst12	alloc_words	exact	5
+text/decode-zst12	wall_time	batch=2	n=20	3.672e-03	3.662e-03 3.663e-03 3.665e-03 3.665e-03 3.666e-03 3.666e-03 3.668e-03 3.669e-03 3.669e-03 3.672e-03 3.672e-03 3.673e-03 3.678e-03 3.683e-03 3.692e-03 3.742e-03 3.805e-03 3.835e-03 4.001e-03 4.050e-03
+text/decode-zst3	alloc_words	exact	5
+text/decode-zst3	wall_time	batch=2	n=20	4.273e-03	4.255e-03 4.256e-03 4.257e-03 4.258e-03 4.258e-03 4.260e-03 4.263e-03 4.266e-03 4.270e-03 4.273e-03 4.273e-03 4.274e-03 4.277e-03 4.281e-03 4.291e-03 4.318e-03 4.377e-03 4.395e-03 4.575e-03 4.666e-03
+text/decode-zst3-in-1-MiB-steps	alloc_words	exact	935
+text/decode-zst3-in-1-MiB-steps	wall_time	batch=1	n=20	4.726e-03	4.651e-03 4.651e-03 4.652e-03 4.656e-03 4.659e-03 4.671e-03 4.678e-03 4.679e-03 4.687e-03 4.725e-03 4.727e-03 4.762e-03 4.774e-03 4.777e-03 4.784e-03 4.792e-03 4.798e-03 4.894e-03 4.992e-03 5.064e-03
+text/decode-zst3-in-64-KiB-steps	alloc_words	exact	1243
+text/decode-zst3-in-64-KiB-steps	wall_time	batch=1	n=20	4.778e-03	4.660e-03 4.665e-03 4.675e-03 4.686e-03 4.697e-03 4.704e-03 4.726e-03 4.769e-03 4.773e-03 4.778e-03 4.778e-03 4.779e-03 4.819e-03 4.823e-03 4.906e-03 4.944e-03 4.968e-03 5.028e-03 5.059e-03 5.149e-03
+text/decode-zst3-of-64-KiB-exact-destination	alloc_words	exact	5
+text/decode-zst3-of-64-KiB-exact-destination	wall_time	batch=128	n=20	4.144e-05	4.134e-05 4.137e-05 4.138e-05 4.139e-05 4.139e-05 4.139e-05 4.141e-05 4.141e-05 4.142e-05 4.143e-05 4.145e-05 4.149e-05 4.152e-05 4.156e-05 4.156e-05 4.169e-05 4.248e-05 4.251e-05 4.298e-05 4.299e-05
+text/encode-deflate-1	alloc_words	exact	2
+text/encode-deflate-1	wall_time	batch=1	n=20	1.932e-02	1.929e-02 1.929e-02 1.931e-02 1.931e-02 1.931e-02 1.931e-02 1.931e-02 1.932e-02 1.932e-02 1.932e-02 1.932e-02 1.932e-02 1.932e-02 1.933e-02 1.934e-02 1.934e-02 1.935e-02 1.935e-02 1.939e-02 1.942e-02
+text/encode-deflate-6	alloc_words	exact	2
+text/encode-deflate-6	wall_time	batch=1	n=20	8.782e-02	8.750e-02 8.771e-02 8.777e-02 8.778e-02 8.780e-02 8.780e-02 8.780e-02 8.781e-02 8.781e-02 8.782e-02 8.782e-02 8.785e-02 8.785e-02 8.785e-02 8.786e-02 8.789e-02 8.792e-02 8.793e-02 8.795e-02 8.809e-02
+text/encode-deflate-6-of-256-B	alloc_words	exact	2
+text/encode-deflate-6-of-256-B	wall_time	batch=2048	n=20	2.654e-06	2.617e-06 2.629e-06 2.631e-06 2.634e-06 2.640e-06 2.641e-06 2.642e-06 2.643e-06 2.648e-06 2.651e-06 2.657e-06 2.658e-06 2.660e-06 2.663e-06 2.665e-06 2.667e-06 2.668e-06 2.673e-06 2.676e-06 2.687e-06
+text/encode-deflate-6-of-256-B-with-one-encoder	alloc_words	exact	14
+text/encode-deflate-6-of-256-B-with-one-encoder	wall_time	batch=4096	n=20	2.108e-06	2.082e-06 2.087e-06 2.095e-06 2.096e-06 2.096e-06 2.097e-06 2.101e-06 2.103e-06 2.107e-06 2.107e-06 2.109e-06 2.110e-06 2.114e-06 2.117e-06 2.119e-06 2.120e-06 2.123e-06 2.126e-06 2.140e-06 2.148e-06
+text/encode-deflate-9-of-2-MiB	alloc_words	exact	2
+text/encode-deflate-9-of-2-MiB	wall_time	batch=1	n=20	5.811e-02	5.807e-02 5.808e-02 5.809e-02 5.809e-02 5.809e-02 5.809e-02 5.810e-02 5.810e-02 5.810e-02 5.810e-02 5.811e-02 5.811e-02 5.811e-02 5.812e-02 5.812e-02 5.812e-02 5.813e-02 5.814e-02 5.814e-02 5.820e-02
+text/encode-lz4	alloc_words	exact	2
+text/encode-lz4	wall_time	batch=1	n=20	1.411e-02	1.409e-02 1.410e-02 1.410e-02 1.410e-02 1.410e-02 1.410e-02 1.410e-02 1.411e-02 1.411e-02 1.411e-02 1.411e-02 1.412e-02 1.412e-02 1.412e-02 1.412e-02 1.412e-02 1.412e-02 1.412e-02 1.412e-02 1.415e-02
+text/encode-snappy	alloc_words	exact	2
+text/encode-snappy	wall_time	batch=1	n=20	1.248e-02	1.247e-02 1.247e-02 1.247e-02 1.247e-02 1.248e-02 1.248e-02 1.248e-02 1.248e-02 1.248e-02 1.248e-02 1.248e-02 1.248e-02 1.248e-02 1.248e-02 1.249e-02 1.249e-02 1.249e-02 1.249e-02 1.250e-02 1.250e-02
+text/encode-zstd-1	alloc_words	exact	2
+text/encode-zstd-1	wall_time	batch=1	n=20	2.044e-02	2.032e-02 2.034e-02 2.036e-02 2.038e-02 2.040e-02 2.041e-02 2.042e-02 2.042e-02 2.042e-02 2.043e-02 2.044e-02 2.045e-02 2.046e-02 2.047e-02 2.049e-02 2.049e-02 2.052e-02 2.053e-02 2.054e-02 2.059e-02
+text/encode-zstd-1-of-256-KiB	alloc_words	exact	2
+text/encode-zstd-1-of-256-KiB	wall_time	batch=8	n=20	6.358e-04	6.307e-04 6.323e-04 6.324e-04 6.336e-04 6.342e-04 6.344e-04 6.345e-04 6.354e-04 6.355e-04 6.355e-04 6.362e-04 6.364e-04 6.365e-04 6.369e-04 6.404e-04 6.404e-04 6.425e-04 6.450e-04 6.456e-04 6.562e-04
+text/encode-zstd-12-of-1-MiB	alloc_words	exact	2
+text/encode-zstd-12-of-1-MiB	wall_time	batch=1	n=20	2.833e-02	2.818e-02 2.820e-02 2.824e-02 2.824e-02 2.825e-02 2.826e-02 2.827e-02 2.827e-02 2.829e-02 2.833e-02 2.833e-02 2.835e-02 2.837e-02 2.840e-02 2.841e-02 2.841e-02 2.843e-02 2.844e-02 2.848e-02 2.848e-02
+text/encode-zstd-12-of-2-MiB	alloc_words	exact	2
+text/encode-zstd-12-of-2-MiB	wall_time	batch=1	n=20	5.996e-02	5.972e-02 5.975e-02 5.981e-02 5.987e-02 5.988e-02 5.988e-02 5.990e-02 5.990e-02 5.992e-02 5.995e-02 5.996e-02 6.003e-02 6.003e-02 6.004e-02 6.004e-02 6.005e-02 6.009e-02 6.010e-02 6.017e-02 6.017e-02
+text/encode-zstd-3	alloc_words	exact	2
+text/encode-zstd-3	wall_time	batch=1	n=20	2.128e-02	2.105e-02 2.118e-02 2.120e-02 2.120e-02 2.122e-02 2.124e-02 2.124e-02 2.124e-02 2.124e-02 2.127e-02 2.128e-02 2.128e-02 2.129e-02 2.129e-02 2.129e-02 2.130e-02 2.134e-02 2.135e-02 2.137e-02 2.137e-02
+text/encode-zstd-3-in-1-MiB-steps	alloc_words	exact	1375
+text/encode-zstd-3-in-1-MiB-steps	wall_time	batch=1	n=20	2.234e-02	2.065e-02 2.098e-02 2.102e-02 2.202e-02 2.202e-02 2.203e-02 2.207e-02 2.208e-02 2.213e-02 2.231e-02 2.237e-02 2.240e-02 2.242e-02 2.249e-02 2.256e-02 2.260e-02 2.273e-02 2.277e-02 2.282e-02 2.406e-02
+zeros/decode-lz4b	alloc_words	exact	5
+zeros/decode-lz4b	wall_time	batch=32	n=20	3.033e-04	3.032e-04 3.032e-04 3.032e-04 3.032e-04 3.032e-04 3.032e-04 3.033e-04 3.033e-04 3.033e-04 3.033e-04 3.033e-04 3.033e-04 3.034e-04 3.034e-04 3.034e-04 3.034e-04 3.035e-04 3.036e-04 3.037e-04 3.040e-04
+zeros/decode-lz4b-exact-destination	alloc_words	exact	5
+zeros/decode-lz4b-exact-destination	wall_time	batch=32	n=20	3.076e-04	3.074e-04 3.075e-04 3.075e-04 3.075e-04 3.075e-04 3.076e-04 3.076e-04 3.076e-04 3.076e-04 3.076e-04 3.076e-04 3.077e-04 3.077e-04 3.077e-04 3.077e-04 3.078e-04 3.078e-04 3.079e-04 3.083e-04 3.128e-04
