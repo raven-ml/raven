@@ -67,7 +67,11 @@ val estimate_uop : Ops.t -> Ops.estimates
 (** {1:compiling Compiling} *)
 
 val lower_and_compile :
-  ?search:(int -> Postrange.Scheduler.t -> Postrange.Scheduler.t) ->
+  ?search:
+    (samples:Search.samples ->
+    int ->
+    Postrange.Scheduler.t ->
+    Postrange.Scheduler.t) ->
   targets:(string -> Helpers.Target.t) ->
   Ops.t ->
   Ops.t
@@ -105,6 +109,20 @@ val lower_and_compile :
     which a concurrent compilation would disturb, so they are then compiled
     in order. [search] is {!Codegen.to_program}'s [beam].
 
+    A kernel, or a launch's member, is searched on values one of its calls
+    passes ({!Search.beam_search}): those of the first call of its program key,
+    in order, that some run makes, the samples of every kernel of the key. A
+    call passes expressions of the ranges around it and of variables, taken at
+    one run: each range at the middle of the trips that every run making any
+    trip makes, the range of an {!Op.End} of [n] trips at [(n - 1) / 2] and a
+    back edge's at [0], since its flag is tested before each trip; each bound
+    variable at its value; and each other one at the middle of its bounds, a
+    value a run may bind. A call inside a range of no trips there passes
+    nothing. A key none of whose calls passes values is compiled with its
+    kernels, and a launch's members, asking for no search, under the key of such
+    kernels ({!Codegen.program_key}): the program kept for it is not the
+    searched one, which a compile whose calls run makes.
+
     Raises as {!Codegen.to_program} does, [Invalid_argument] if a kernel's
     first storage argument names no device or {!Device.renderer} finds no
     renderer for a target, {!Device.Uncomputable} if a kernel holds a value of
@@ -132,7 +150,11 @@ val kernels : (unit -> 'a) -> 'a * kernel list
     the kernels found while it runs. For the suites. *)
 
 val compile_linear :
-  ?search:(int -> Postrange.Scheduler.t -> Postrange.Scheduler.t) ->
+  ?search:
+    (samples:Search.samples ->
+    int ->
+    Postrange.Scheduler.t ->
+    Postrange.Scheduler.t) ->
   targets:(string -> Helpers.Target.t) ->
   Ops.t ->
   Ops.t

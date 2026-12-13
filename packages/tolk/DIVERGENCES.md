@@ -148,7 +148,9 @@ a source (`uop/upat.py` `_get_clause`).
     candidate with its action, without `include_0` and its positions in the
     action table. `Codegen.full_rewrite_to_sink` and `Codegen.to_program` take
     the beam search as their `beam` argument, a function of the width the
-    kernel asks for, and raise when a kernel asks for one and none is given;
+    kernel asks for and of the values a call passes its scalars, its
+    `samples` argument, and raise when a kernel asks for one and either is
+    not given;
   - the engine has one order (schedule, realize, jit), and each late binding
     is a function argument, never a global reference:
     `Realize.compile_linear` takes the target of each device from its caller;
@@ -3751,12 +3753,25 @@ driver signals its own (D146).
   type at the ABI (D28): a launch inside a loop of rig's program reads it from
   a scalar of its parameters, the sum of the loops' trip words times constant
   factors (D90). The kernel's program depends on neither the range nor its
-  trips, so that loops of any range and length compile one. Beam search samples positional scalars by slot and named variables
-  by name; its `link` callback takes a complete call, with the scalar samples
-  in their slots and the launch sizes evaluated from the same samples, and
-  `Tolk_engine.link_call` links it; the candidate's compiled body keeps its
-  parameters, where tinygrad's `args_from_ast` reads every scalar's `expr` and
-  constructs only buffer arguments.
+  trips, so that loops of any range and length compile one. A beam search
+  times its candidates on values a call of the kernel passes, where tinygrad's
+  takes each variable's middle value: a trip's parameter is bounded only by
+  its type, whose middle would index before its buffer.
+  `Realize.lower_and_compile` takes them for each program key from the
+  first of its calls in the linear that a run makes, the arguments evaluated
+  at the middle trip of an `End`'s ranges, the first trip of a back edge's, a
+  bound variable's value and another variable's middle; a call inside a loop
+  of no trips passes none. A key none of whose calls runs is compiled with
+  its kernels asking for no search, under their own key, so that a later
+  compile whose calls run still searches. `Codegen.to_program` passes them
+  to the search as `Search.beam_search`'s `samples`, positional scalars by
+  slot and named variables by name, kept out of the search's cache key, and
+  raises when a kernel asks for a search and is given none; its `link`
+  callback takes a complete call, with the samples in their slots and the
+  launch sizes evaluated from them, and `Tolk_engine.link_call` links it; the
+  candidate's compiled body keeps its parameters, where tinygrad's
+  `args_from_ast` reads every scalar's `expr` and constructs only buffer
+  arguments.
 - **Reason:** (b). rune's `Loop.repeat` and staged scans give each step its
   trip's index, which a kernel or a buffer of indices would otherwise compute.
 - **Pinned by:** the `Schedule` suite: `create_linear_with_vars › loops of
@@ -3769,13 +3784,20 @@ driver signals its own (D146).
   call reads its trip as a scalar argument on each trip`, `› a back edge's
   call reads its trip on each trip, at most its trips`, `› a loop of one trip
   passes its call the trip as a scalar argument`, `› loops of any range and
-  trips around one call compile one program`, and the same two on each GPU;
-  `Tolk.Search › beam_search links › binds a positional size in its call and
-  launch`;
-  `Tolk.Search on the host › a search runs candidates with named and
-  positional scalars`. On rune: missing (the old rune's `Rune.jit › keys › a
-  scan searched with beam 2 draws as eager does` went with its rewrite;
-  `rune jit › jit › a function searched at a width` searches no loop).
+  trips around one call compile one program`, `› a search is given the value
+  a loop's call passes at a trip that runs`, `› a search is given the values
+  a call passes`, `› a kernel whose loop ran no trip is searched once it
+  runs`, `› a loop searched on a row copies its rows`, and the same on each
+  GPU, with `› one kernel looped on the host and the GPU is searched for
+  each`; the `Tolk.Codegen` suite: `beam search › the search is given the
+  samples` and `› raises Invalid_argument when a kernel asks for a beam and
+  is given no samples`; `Tolk.Search ›
+  beam_search links › binds a positional size in its call and launch`, `›
+  times each scalar on its sample, the positional by slot, n by name` and
+  `› raises Invalid_argument for a scalar without a sample`; `Tolk.Search on
+  the host › a search runs candidates on the named and positional scalars
+  given`. On rune: `rune scan › a scan searched with beam 2 draws as it does
+  unsearched`, forward and reverse, and the same in `Rune.jit on a GPU`.
 
 ## D141. The host computes upcast lanes as vectors
 

@@ -288,11 +288,10 @@ let binary prg =
   | Bytes lib -> lib
   | _ -> invalid_arg "a program without its binary"
 
-let midpoint v =
-  match (vmin v, vmax v) with
-  | `Int lo, `Int hi -> Bigint.(to_int (fdiv (lo + hi) (of_int 2)))
-  | _ ->
-      invalid_arg (Format.asprintf "the variable %a has no integer bounds" pp v)
+type samples = Codegen.samples = {
+  args : (int * int) list;
+  vars : (string * int) list;
+}
 
 (* Lowering may change a parameter's dtype. Its binding is still identified by
    its name, or by its slot within this kernel. *)
@@ -300,10 +299,24 @@ let scalar_key v =
   let p = match arg v with Param p -> p | _ -> assert false in
   match p.name with Some name -> `Name name | None -> `Slot p.slot
 
-let beam_search ~part ~link ~time ?allow_test_size amt s =
+(* The sample of the scalar [v] of a kernel. *)
+let sample samples v =
+  let found =
+    match scalar_key v with
+    | `Name name -> List.assoc_opt name samples.vars
+    | `Slot slot -> List.assoc_opt slot samples.args
+  in
+  match found with
+  | Some x -> x
+  | None -> invalid_arg (Format.asprintf "the scalar %a has no sample" pp v)
+
+let beam_search ~part ~link ~time ~samples ?allow_test_size amt s =
   if amt < 1 then
     invalid_arg
       (Printf.sprintf "a beam search needs a positive width, not %d" amt);
+  let values =
+    List.map (fun v -> (scalar_key v, sample samples v)) (variables (K.ast s))
+  in
   let allow_test_size =
     match allow_test_size with
     | Some allow -> allow
@@ -346,9 +359,6 @@ let beam_search ~part ~link ~time ?allow_test_size amt s =
       List.iteri apply (decode_opts opts);
       ret
   | None ->
-      let values =
-        List.map (fun v -> (scalar_key v, midpoint v)) (variables (K.ast s))
-      in
       let value v = List.assoc (scalar_key v) values in
       let vars =
         List.filter_map

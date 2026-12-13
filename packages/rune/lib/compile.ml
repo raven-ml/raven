@@ -3493,12 +3493,13 @@ let named rigs name =
   | Some r -> r
   | None -> invalid_arg ("Rune.jit: no device named " ^ name)
 
-(* A kernel searched at width [width], each candidate timed on the first device
-   of [rigs] that its renderer's target is, on the slots of the first one
-   timed, compiled on [parallel] domains, or as many as the [PARALLEL] setting
-   gives. Devices of one target run one program alike, so any of them times
-   it, and the search keeps what it measured under that device's part. *)
-let search rigs ~parallel width k =
+(* A kernel searched at width [width] on the values [samples] a call passes,
+   each candidate timed on the first device of [rigs] that its renderer's target
+   is, on the slots of the first one timed, compiled on [parallel] domains, or
+   as many as the [PARALLEL] setting gives. Devices of one target run one
+   program alike, so any of them times it, and the search keeps what it measured
+   under that device's part. *)
+let search rigs ~parallel ~samples width k =
   report "searched a kernel at width %d" width;
   let target = (Tolk.Postrange.Scheduler.ren k).target in
   let compiles r =
@@ -3537,7 +3538,7 @@ let search rigs ~parallel width k =
     Engine.time ~vars ?scrub s slots
   in
   let search () =
-    Tolk.Search.beam_search ~part:(Engine.part rig) ~link ~time width k
+    Tolk.Search.beam_search ~part:(Engine.part rig) ~link ~time ~samples width k
   in
   match parallel with
   | None -> search ()

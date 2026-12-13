@@ -37,7 +37,8 @@
   compiled
   movements
   epilogues
-  rows)
+  rows
+  searched_scans)
  (libraries
   nx
   nx_array

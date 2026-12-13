@@ -223,10 +223,32 @@ let golden_time ~failing ~vars prg =
 (* The part of a device that the made-up timings stand for. *)
 let part = "made-up"
 
-let search ?settings ?(part = part) ?allow_test_size ~timing:(link, time) amt k
-    =
+(* Values a call of the kernel [ast] may pass its scalars: each at the middle of
+   its bounds. *)
+let middles ast : Search.samples =
+  let middle v =
+    match (Ops.vmin v, Ops.vmax v) with
+    | `Int lo, `Int hi -> Bigint.(to_int (fdiv (lo + hi) (of_int 2)))
+    | _ -> failwith "a scalar of no integer bounds"
+  in
+  List.fold_left
+    (fun (s : Search.samples) v ->
+      match Ops.arg v with
+      | Ops.Param { name = Some n; _ } ->
+          { s with vars = (n, middle v) :: s.vars }
+      | Ops.Param p -> { s with args = (p.slot, middle v) :: s.args }
+      | _ -> s)
+    { args = []; vars = [] } (Shape.variables ast)
+
+let search ?settings ?(part = part) ?allow_test_size ?samples
+    ~timing:(link, time) amt k =
+  let samples = match samples with Some s -> s | None -> middles (K.ast k) in
   quietly ?settings (fun () ->
-      Search.beam_search ~part ~link ~time ?allow_test_size amt k)
+      Search.beam_search ~part ~link ~time ~samples ?allow_test_size amt k)
+
+(* The search a compile runs, timed by [link] and [time] on [part]. *)
+let beam ~part ~link ~time ~samples width k =
+  Search.beam_search ~part ~link ~time ~samples width k
 
 let least = List.fold_left Float.min infinity
 
@@ -679,35 +701,51 @@ let scalars (lo, hi) =
        [ Ops.end_ (Ops.store (Ops.index output [ r ]) value) [ r ] ])
     (renderer "clang")
 
-(* The calls a search of [k] links, and the variables it times them with. *)
-let calls_and_vars k =
+(* The calls a search of [k] on [samples] links, and the variables it times them
+   with. *)
+let calls_and_vars ?samples k =
   let calls = ref [] and vars = ref [] in
   let link call = calls := call :: !calls in
   let time ~vars:v () =
     vars := v :: !vars;
     0.
   in
-  ignore (search ~timing:(link, time) 1 k);
+  ignore (search ?samples ~timing:(link, time) 1 k);
   (List.rev !calls, List.rev !vars)
 
 let argument call slot = List.nth (Ops.src_without_body call) slot
 
 let samples =
-  cases "samples each scalar at its bounds' middle, rounded down"
-    ~id:(fun ((lo, hi), _) -> Printf.sprintf "[%d, %d]" lo hi)
-    [ ((1, 16), 8); ((-7, -2), -5); ((-7, -1), -4) ]
-    (fun (bounds, middle) ->
-      let calls, vars = calls_and_vars (scalars bounds) in
+  cases "times each scalar on its sample, the positional by slot, n by name"
+    ~id:(fun ((lo, hi), (s, n)) ->
+      Printf.sprintf "[%d, %d], s = %d, n = %d" lo hi s n)
+    [ ((1, 16), (3, 16)); ((-7, -2), (-2, -7)); ((-7, -1), (-1, -4)) ]
+    (fun (bounds, (s, n)) ->
+      let samples = { Search.args = [ (2, s) ]; vars = [ ("n", n) ] } in
+      let calls, vars = calls_and_vars ~samples (scalars bounds) in
       greater int ~msg:"linked" ~than:0 (List.length calls);
       List.iter
         (fun call ->
           equal ~msg:"the positional scalar" Dtypes.const
-            (`Int (Bigint.of_int middle))
+            (`Int (Bigint.of_int s))
             (Ops.value (argument call 2)))
         calls;
       List.iter
-        (equal ~msg:"the variables" (list (pair string int)) [ ("n", middle) ])
+        (equal ~msg:"the variables" (list (pair string int)) [ ("n", n) ])
         vars)
+
+let unsampled =
+  cases "raises Invalid_argument for a scalar without a sample"
+    ~id:(fun (name, _) -> name)
+    [
+      ("the positional", { Search.args = []; vars = [ ("n", 1) ] });
+      ("n", { Search.args = [ (2, 1) ]; vars = [] });
+      ( "the positional, in another slot",
+        { args = [ (1, 1) ]; vars = [ ("n", 1) ] } );
+    ]
+    (fun (_, samples) ->
+      raises_match (Exn.invalid_arg ~sub:"has no sample") (fun () ->
+          calls_and_vars ~samples (scalars (1, 16))))
 
 let unused_slot =
   test "passes a byte in a slot no parameter takes, before the last" (fun () ->
@@ -816,7 +854,13 @@ let named_test =
 let links_group =
   group "beam_search links"
     ([
-       named_test; storage_placed; samples; unused_slot; positional; links_once;
+       named_test;
+       storage_placed;
+       samples;
+       unsampled;
+       unused_slot;
+       positional;
+       links_once;
      ]
     @ raising)
 
@@ -913,8 +957,8 @@ let times_what_runs =
       in
       let chosen =
         quietly (fun () ->
-            Codegen.to_program
-              ~beam:(Search.beam_search ~part ~link ~time)
+            Codegen.to_program ~beam:(beam ~part ~link ~time)
+              ~samples:(middles ast)
               (with_info (fun i -> { i with beam = 1 }) ast)
               ren)
       in
@@ -977,9 +1021,9 @@ let member_alone =
       let (link, time), linked = instant () in
       ignore
         (quietly (fun () ->
-             Codegen.to_program
-               ~beam:(Search.beam_search ~part ~link ~time)
-               (launch_members ()) (renderer "cuda")));
+             Codegen.to_program ~beam:(beam ~part ~link ~time)
+               ~samples:{ args = []; vars = [] } (launch_members ())
+               (renderer "cuda")));
       let linked = linked () in
       greater int ~msg:"linked" ~than:0 (List.length linked);
       (* The launch holds three buffers, its member two. *)
@@ -1088,9 +1132,8 @@ let binaries_kept =
         quietly
           ~settings:[ B (Setting.cachelevel, 1) ]
           (fun () ->
-            Codegen.to_program
-              ~beam:(Search.beam_search ~part ~link ~time)
-              k ren)
+            Codegen.to_program ~beam:(beam ~part ~link ~time)
+              ~samples:{ args = []; vars = [] } k ren)
       in
       (* The compiler returns the text it compiles, which is the key. *)
       let kept p =

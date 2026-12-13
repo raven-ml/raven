@@ -18,8 +18,9 @@
     the optimisations it finds are then applied by name
     ({!Ops.type-kernel_info}'s [opts_to_apply]). No kernel is searched unless
     its argument asks for a width ({!Ops.type-kernel_info}'s [beam]) and its
-    compiler is given the search:
-    [Codegen.to_program ~beam:(beam_search ~part ~link ~time)].
+    compiler is given the search and the values a call passes its scalars:
+    [Codegen.to_program ~beam ~samples], [beam] being
+    [fun ~samples w k -> beam_search ~part ~link ~time ~samples w k].
 
     Nothing here runs a program. The search links and times candidates with the
     functions it is given, which run them on a device. *)
@@ -65,27 +66,42 @@ val get_kernel_actions :
 
 (** {1:search Searching} *)
 
+type samples = Codegen.samples = {
+  args : (int * int) list;
+      (** The value of each nameless scalar parameter, by its slot. *)
+  vars : (string * int) list;  (** The value of each variable, by its name. *)
+}
+(** The type for the values a search times a kernel's scalar parameters on. *)
+
 val beam_search :
   part:string ->
   link:(Ops.t -> 'linked) ->
   time:(vars:(string * int) list -> 'linked -> float) ->
+  samples:samples ->
   ?allow_test_size:bool ->
   int ->
   Postrange.Scheduler.t ->
   Postrange.Scheduler.t
-(** [beam_search ~part ~link ~time ~allow_test_size amt k] is [k], or a copy
-    of it, with the optimisations that a beam search of width [amt] finds
+(** [beam_search ~part ~link ~time ~samples ~allow_test_size amt k] is [k], or a
+    copy of it, with the optimisations that a beam search of width [amt] finds
     fastest. [k]'s kernel is the sink that {!Postrange.apply_opts} optimises.
 
     [link call] is the call [call] ({!Op.Call}) of a compiled program of [k]'s
     kernel made ready to run on a device of [k]'s renderer's target. Its
     arguments hold storage parameters in their slots, each naming the target's
-    device ({!Helpers.Target.t}), which [link] places on a device of the
-    target, and constant values for positional scalar parameters; an unused
-    slot before the last argument holds a byte. Each
-    scalar of [k]'s kernel ({!Shape.val-variables}) is sampled at the middle of
-    its bounds, [(vmin + vmax) / 2] rounded down. Launch sizes are evaluated
-    with these samples, and the kernel keeps its parameters.
+    device ({!Helpers.Target.t}), which [link] places on a device of the target,
+    and constant values for positional scalar parameters; an unused slot before
+    the last argument holds a byte.
+
+    Each scalar of [k]'s kernel ({!Shape.val-variables}) takes its sample in
+    [samples]: a nameless one the value [samples.args] holds for its slot, a
+    variable the value [samples.vars] holds for its name. A positional parameter
+    is passed its sample, and launch sizes and estimated operations are
+    evaluated with the samples; the kernel keeps its parameters. A kernel is
+    correct on the values its calls may pass, so the samples must be values one
+    of its calls passes. The candidates run on storage whose contents are
+    unspecified: every access of the kernel must stay in bounds whatever its
+    storage holds.
 
     [time ~vars p] is the time in seconds of one run of the program [p] links,
     from cold caches where the device can, with each variable bound to its value
@@ -164,26 +180,27 @@ val beam_search :
 
     While the setting {!Setting.cachelevel} is positive, each search keeps the
     optimisations it finds in the {!Helpers.Diskcache} table ["beam_search"],
-    keyed by what the search is a function of but the times it measures: [k]'s
-    kernel ({!Ops.key}), [amt], [allow_test_size], the name and target of [k]'s
-    renderer and the table of its compiler's binaries
-    ({!Renderer.Compiler.cachekey}), [part], the settings that shape compilation
-    ({!Setting.shaping}), among them those that pick the candidates
-    ({!Setting.use_tc} and {!Setting.beam_padto}) and how it measures and stops
-    ({!Setting.beam_uops_max}, {!Setting.beam_upcast_max},
+    keyed by what the search is a function of but what it measures on, the
+    samples, and the times it measures: [k]'s kernel ({!Ops.key}), [amt],
+    [allow_test_size], the name and target of [k]'s renderer and the table of
+    its compiler's binaries ({!Renderer.Compiler.cachekey}), [part], the
+    settings that shape compilation ({!Setting.shaping}), among them those that
+    pick the candidates ({!Setting.use_tc} and {!Setting.beam_padto}) and how it
+    measures and stops ({!Setting.beam_uops_max}, {!Setting.beam_upcast_max},
     {!Setting.beam_local_max}, {!Setting.beam_min_progress} and
-    {!Setting.beam_estimate}), and the sources of this library. Unless
-    {!Setting.ignore_beam_cache} holds, a search whose key is kept compiles,
-    links and times nothing, and applies the optimisations kept beyond as many
-    as [k] has to a copy of [k]. A kept result is what an earlier search
-    measured fastest on a device of [part]: another search may measure
-    otherwise. A key whose entry is damaged on disk, or cannot be read, is
-    searched again, as one never kept.
+    {!Setting.beam_estimate}), and the sources of this library. A program serves
+    every value its calls pass, so what a search finds on one call's samples
+    serves the others. Unless {!Setting.ignore_beam_cache} holds, a search whose
+    key is kept compiles, links and times nothing, and applies the optimisations
+    kept beyond as many as [k] has to a copy of [k]. A kept result is what an
+    earlier search measured fastest on a device of [part]: another search may
+    measure otherwise. A key whose entry is damaged on disk, or cannot be read,
+    is searched again, as one never kept.
 
     When the setting {!Setting.debug} is [2] or more, the progress of the search
     is printed on standard output, from [4] each compilation's [Failure] too,
     and {!Setting.beam_debug} prints more.
 
-    Raises [Invalid_argument] if [amt] is not positive or as
-    {!get_kernel_actions} does, and [Failure] if the kept optimisations are
-    malformed. *)
+    Raises [Invalid_argument] if [amt] is not positive, if a scalar of [k]'s
+    kernel has no sample, or as {!get_kernel_actions} does, and [Failure] if the
+    kept optimisations are malformed. *)

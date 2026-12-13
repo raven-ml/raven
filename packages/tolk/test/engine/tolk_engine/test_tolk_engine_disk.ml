@@ -156,7 +156,7 @@ let run_case case =
   let c = case () in
   let linear, vars =
     Engine.compile
-      ~search:(fun _ k -> k)
+      ~search:(fun ~samples:_ _ k -> k)
       ~devices ~held_bufs:(List.map fst c.held) ~inputs:(List.map fst c.inputs)
       c.sink
   in

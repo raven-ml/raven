@@ -3362,6 +3362,13 @@ let () =
                 with with_key (fold_in k i)"
                scoped_form_cases law_scoped_compiled;
            ];
+         Windtrap.cases
+           "a scan searched with beam 2 draws as it does unsearched"
+           ~id:(function `Forward -> "forward" | `Reverse -> "reverse")
+           [ `Forward; `Reverse ]
+           (fun dir ->
+             Compiled.here ();
+             Searched_scans.draws dir (module Nx.Host));
          group "scan"
            [
              prop "a scan is its fold" cases law;

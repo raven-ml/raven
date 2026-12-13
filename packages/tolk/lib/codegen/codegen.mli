@@ -27,53 +27,60 @@
 
 (** {1:lowering Lowering} *)
 
+type samples = {
+  args : (int * int) list;
+      (** The value of each nameless scalar parameter, by its slot. *)
+  vars : (string * int) list;  (** The value of each variable, by its name. *)
+}
+(** The type for the values of a kernel's scalar parameters that a beam search
+    times its candidates on ({!Search.beam_search}): values one of its calls
+    passes. *)
+
 val full_rewrite_to_sink :
   ?optimize:bool ->
-  ?beam:(int -> Postrange.Scheduler.t -> Postrange.Scheduler.t) ->
+  ?beam:
+    (samples:samples -> int -> Postrange.Scheduler.t -> Postrange.Scheduler.t) ->
+  ?samples:samples ->
   Ops.t ->
   Renderer.t ->
   Ops.t
-(** [full_rewrite_to_sink ~optimize ~beam ast ren] is the kernel [ast] lowered
-    for [ren], ready to be linearized. Each of its effects runs as often as
-    in [ast], however its indices fold or its ranges shrink before the
-    vector axes are expanded ({!Simplify.pin_effects}); an effect that
-    reads an upcast or unrolled range only through its own ordering runs
-    once per lane group.
+(** [full_rewrite_to_sink ~optimize ~beam ~samples ast ren] is the kernel [ast]
+    lowered for [ren], ready to be linearized. Each of its effects runs as often
+    as in [ast], however its indices fold or its ranges shrink before the vector
+    axes are expanded ({!Simplify.pin_effects}); an effect that reads an upcast
+    or unrolled range only through its own ordering runs once per lane group.
 
     If [optimize] (default [true]), its loops are first simplified and optimised
-    ({!Postrange.apply_opts}), unless its kernel information is [optimized],
-    its optimisations applied already: with the optimisations its argument
-    lists, or else, if its argument asks for a beam search of width [w]
-    greater than [0] and its time does not depend on what memory holds, with
-    [beam w], or else with
-    {!Heuristic.hand_coded_optimizations} unless the setting {!Setting.noopt}
-    holds. A kernel whose builder fixed its threads takes neither, and one
-    that buffers values does not take the heuristic ({!Postrange.apply_opts}).
-    A kernel's time depends on what memory holds where a loop's bound reads
-    memory ({!Postrange.apply_opts}), or where lowering could run a sum's loop
-    only where a clause read from memory holds, as in
-    [where (fl[i / 64] <> 0, Σ, Invalid)]: lowering bounds the loop of a sum
-    that a selection or a gated store reads by the clauses of its condition
-    that are the same for a workgroup's threads, which the optimisations
-    decide, so every clause is counted.
-    Its tensor cores' operands are then staged through shared memory
-    ({!Stage.operands}), and on the host its decoded operand through a panel
-    ({!Stage.decodes}), and on the host its largest output loop runs in
-    blocks ({!Ops.kernel_info.split}). A float sum then adds its terms, in
-    each thread, into running sums of at most 256 terms, which it adds in
-    order. The last running sum of a range whose trips the blocks do not
+    ({!Postrange.apply_opts}), unless its kernel information is [optimized], its
+    optimisations applied already: with the optimisations its argument lists, or
+    else, if its argument asks for a beam search of width [w] greater than [0]
+    and its time does not depend on what memory holds, with [beam ~samples w],
+    or else with {!Heuristic.hand_coded_optimizations} unless the setting
+    {!Setting.noopt} holds. A kernel whose builder fixed its threads takes
+    neither, and one that buffers values does not take the heuristic
+    ({!Postrange.apply_opts}). A kernel's time depends on what memory holds
+    where a loop's bound reads memory ({!Postrange.apply_opts}), or where
+    lowering could run a sum's loop only where a clause read from memory holds,
+    as in [where (fl[i / 64] <> 0, Σ, Invalid)]: lowering bounds the loop of a
+    sum that a selection or a gated store reads by the clauses of its condition
+    that are the same for a workgroup's threads, which the optimisations decide,
+    so every clause is counted. Its tensor cores' operands are then staged
+    through shared memory ({!Stage.operands}), and on the host its decoded
+    operand through a panel ({!Stage.decodes}), and on the host its largest
+    output loop runs in blocks ({!Ops.kernel_info.split}). A float sum then adds
+    its terms, in each thread, into running sums of at most 256 terms, which it
+    adds in order. The last running sum of a range whose trips the blocks do not
     divide is padded with trips that add [+0]. A range whose trips no literal,
-    nor a selection between literals, states keeps one running sum, and so
-    does a GPU thread whose accumulators take more than 320 bytes, which a
-    second running sum would spill. The settings {!Setting.disable_fast_idiv}
-    and {!Setting.transcendental} choose how divisions by constants and
+    nor a selection between literals, states keeps one running sum, and so does
+    a GPU thread whose accumulators take more than 320 bytes, which a second
+    running sum would spill. The settings {!Setting.disable_fast_idiv} and
+    {!Setting.transcendental} choose how divisions by constants and
     transcendental functions are decomposed ({!Decomp_op.late_patterns},
     {!Transcendental.val-patterns}). When the setting {!Setting.spec} is [1] or
     more, [ast] is checked against {!Spec.tensor} and the result against
     {!Spec.program}; when {!Setting.dbgtv} is not empty, a result that fails is
     first printed on standard output ({!Render.render_uir}). When
-    {!Setting.debug} is [5] or more, [ast] is printed so before it is
-    lowered.
+    {!Setting.debug} is [5] or more, [ast] is printed so before it is lowered.
 
     An {!Op.Mulacc} of a float narrower than a float32 rounds once, subnormals
     aside on a target that flushes them: where [ren]'s does not
@@ -104,10 +111,10 @@ val full_rewrite_to_sink :
     workgroup's threads is refused.
 
     Raises [Invalid_argument] if [optimize] holds and [ast]'s argument is not a
-    {!Ops.type-kernel_info}, if its beam search is asked for without [beam], if
-    an optimisation its argument lists does not apply, with the reason, if a
-    check fails, or if a pass does, as {!Postrange.apply_opts} does for a
-    store that breaks a weak range's promise. *)
+    {!Ops.type-kernel_info}, if its beam search is asked for without [beam] or
+    [samples], if an optimisation its argument lists does not apply, with the
+    reason, if a check fails, or if a pass does, as {!Postrange.apply_opts} does
+    for a store that breaks a weak range's promise. *)
 
 (** {1:linearizing Linearizing} *)
 
@@ -137,11 +144,13 @@ val lowered : unit -> lowered
 (** [lowered ()] is an empty store. *)
 
 val to_program :
-  ?beam:(int -> Postrange.Scheduler.t -> Postrange.Scheduler.t) ->
+  ?beam:
+    (samples:samples -> int -> Postrange.Scheduler.t -> Postrange.Scheduler.t) ->
+  ?samples:samples ->
   Ops.t ->
   Renderer.t ->
   Ops.t
-(** [to_program ~beam ast ren] is the program of [ast] for [ren]: an
+(** [to_program ~beam ~samples ast ren] is the program of [ast] for [ren]: an
     {!Op.Program} whose argument is its {!Ops.program_info} for [ren]'s target,
     and whose sources are:
     + the lowered sink ({!full_rewrite_to_sink}, optimised unless [ast]'s
@@ -193,20 +202,20 @@ val to_program :
     A launch ({!Shape.is_launch}) runs its members at once. Each member is
     lowered as a kernel of its own, with its optimisations (a member that asks
     for a beam search is searched with [beam] as a kernel is, its candidates
-    timed alone, outside the launch), its check
-    ({!Uniform.check}) and its launch dimensions, and its instructions become
-    a body the launch calls, members of one kernel one body, each passed its
-    hardware indices, its named variables and, on the host, its split loop's
-    bounds. On a target with workgroups, the launch's workgroups are its
-    members' laid end to end, and its threads the most any member has: a
-    member runs inside a loop of one trip or none whose bound reads the
-    workgroup index, and the thread index where the member has fewer
-    threads, and is passed its workgroup and thread indices decomposed by its
-    own sizes, the first axis fastest, as the target numbers threads. On the
-    host, the launch's split loop runs its members' split iterations laid end
-    to end ({!Ops.kernel_info.split}), a block running, of each member, the
-    iterations it overlaps. Each member is a call of its own, its body out of
-    line on every target, the call being compiled on its own
+    timed alone, outside the launch, on the values of [samples], the launch's,
+    that its first call in the launch passes), its check ({!Uniform.check}) and
+    its launch dimensions, and its instructions become a body the launch calls,
+    members of one kernel one body, each passed its hardware indices, its named
+    variables and, on the host, its split loop's bounds. On a target with
+    workgroups, the launch's workgroups are its members' laid end to end, and
+    its threads the most any member has: a member runs inside a loop of one trip
+    or none whose bound reads the workgroup index, and the thread index where
+    the member has fewer threads, and is passed its workgroup and thread indices
+    decomposed by its own sizes, the first axis fastest, as the target numbers
+    threads. On the host, the launch's split loop runs its members' split
+    iterations laid end to end ({!Ops.kernel_info.split}), a block running, of
+    each member, the iterations it overlaps. Each member is a call of its own,
+    its body out of line on every target, the call being compiled on its own
     ({!Ops.type-call_info}), so that a compiler compiles the body once. The
     launch's estimates are the sum of its members'.
 
@@ -253,30 +262,33 @@ val to_program :
     {!Renderer.Compiler.Compile_error} if the compiler rejects the source. *)
 
 val to_programs :
-  ?beam:(int -> Postrange.Scheduler.t -> Postrange.Scheduler.t) ->
+  ?beam:
+    (samples:samples -> int -> Postrange.Scheduler.t -> Postrange.Scheduler.t) ->
+  ?samples:(string * samples) list ->
   ?lowered:lowered ->
   (Ops.t * Renderer.t) list ->
   unit
-(** [to_programs ~beam ~lowered kernels] makes the program of each kernel
-    [(ast, ren)] of [kernels] that {!read}, run on the calling domain, does not
-    find, as {!to_program}[ ~beam ast ren] does, the lowerings [lowered] keeps
-    taken ({!workgroup}), and keeps it, so that a later {!to_program} returns
-    it; kernels whose programs are all found spawn no domain. Up to as many
-    workers as the setting {!Setting.parallel} allows run on {!Worker.map}; each
-    takes kernels to lower and render until none is left, then compiles its
-    sources, each compiler's by one call of {!Renderer.Compiler.compile_all}, so
-    that a compiler that compiles several sources in one run of its toolchain
-    ({!Renderer.Compiler.batch}) starts it once per worker. Kernels of several
-    keys can make one compiled text, as two that differ in their names alone:
-    the text is compiled once, by the first worker to reach its compile, and
-    another worker that renders it waits for that compile, and compiles it
-    itself if that compile raised. When a kernel, or a member of a launch, asks
-    for a beam search, whose timings concurrent compiles would disturb, each
-    kernel is made in turn, in order, by {!to_program}. A kernel another domain
-    is making at once may be made twice, and one program is kept: a
-    {!to_program} call holds the kernel's key from when it begins making the
-    program, and [to_programs] keeps a program only where no other call holds or
-    has kept its key once it has compiled it.
+(** [to_programs ~beam ~samples ~lowered kernels] makes the program of each
+    kernel [(ast, ren)] of [kernels] that {!read}, run on the calling domain,
+    does not find, as {!to_program}[ ~beam ~samples:s ast ren] does, [s] being
+    the samples [samples] (default [[]]) holds for its key ({!program_key}), if
+    any, the lowerings [lowered] keeps taken ({!workgroup}), and keeps it, so
+    that a later {!to_program} returns it; kernels whose programs are all found
+    spawn no domain. Up to as many workers as the setting {!Setting.parallel}
+    allows run on {!Worker.map}; each takes kernels to lower and render until
+    none is left, then compiles its sources, each compiler's by one call of
+    {!Renderer.Compiler.compile_all}, so that a compiler that compiles several
+    sources in one run of its toolchain ({!Renderer.Compiler.batch}) starts it
+    once per worker. Kernels of several keys can make one compiled text, as two
+    that differ in their names alone: the text is compiled once, by the first
+    worker to reach its compile, and another worker that renders it waits for
+    that compile, and compiles it itself if that compile raised. When a kernel,
+    or a member of a launch, asks for a beam search, whose timings concurrent
+    compiles would disturb, each kernel is made in turn, in order, by
+    {!to_program}. A kernel another domain is making at once may be made twice,
+    and one program is kept: a {!to_program} call holds the kernel's key from
+    when it begins making the program, and [to_programs] keeps a program only
+    where no other call holds or has kept its key once it has compiled it.
 
     Raises what {!to_program} raises. A call that raises may have kept some of
     the programs, in memory or on disk, and a later call makes the rest. *)
@@ -293,6 +305,11 @@ val program_key : Ops.t -> Renderer.t -> string
     made from either, with one source. The key names [ren] by its name, target
     and compiler, and no device: renderers that agree in those make one
     program ({!Renderer}). *)
+
+val searched_width : Ops.t -> int
+(** [searched_width ast] is the widest beam search the kernel's sink [ast] asks
+    for ({!Ops.kernel_info.beam}): its own, or for a launch its members', each
+    searched as a kernel of its own. [0] asks for none. *)
 
 val programs : unit -> int
 (** [programs ()] is the number of programs {!to_program} and {!read} have
@@ -384,11 +401,13 @@ val compile : Ops.t -> Renderer.t -> Ops.t
 
 val blocked_sums :
   ?optimize:bool ->
-  ?beam:(int -> Postrange.Scheduler.t -> Postrange.Scheduler.t) ->
+  ?beam:
+    (samples:samples -> int -> Postrange.Scheduler.t -> Postrange.Scheduler.t) ->
+  ?samples:samples ->
   Ops.t ->
   Renderer.t ->
   Ops.t
-(** [blocked_sums ~optimize ~beam ast ren] is [ast] lowered as
+(** [blocked_sums ~optimize ~beam ~samples ast ren] is [ast] lowered as
     {!full_rewrite_to_sink} lowers it, up to its reductions: each float sum of
     more than 256 terms a thread nested into blocks of at most 256 terms,
     whose sums an outer reduce adds in order. *)

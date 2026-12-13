@@ -26,7 +26,11 @@ val shaping : ?beam:int -> unit -> (string * string) list
 
 val jit_lower :
   ?beam:int ->
-  ?search:(int -> Postrange.Scheduler.t -> Postrange.Scheduler.t) ->
+  ?search:
+    (samples:Search.samples ->
+    int ->
+    Postrange.Scheduler.t ->
+    Postrange.Scheduler.t) ->
   targets:(string -> Helpers.Target.t) ->
   held_bufs:Ops.t list ->
   inputs:Ops.t list ->

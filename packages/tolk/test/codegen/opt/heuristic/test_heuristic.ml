@@ -2119,11 +2119,13 @@ let handed k ren =
     | _ -> k
   in
   let handed = ref None in
-  let search _ s =
+  let search ~samples:_ _ s =
     handed := Some (K.copy s);
     s
   in
-  ignore (Codegen.full_rewrite_to_sink ~beam:search k ren);
+  ignore
+    (Codegen.full_rewrite_to_sink ~beam:search ~samples:{ args = []; vars = [] }
+       k ren);
   Option.get !handed
 
 let recorded_order =

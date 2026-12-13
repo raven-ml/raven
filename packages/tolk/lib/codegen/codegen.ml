@@ -2123,22 +2123,25 @@ let gated_by_memory sink =
       is Op.Range r && (not (Nodes.mem r before)) && bound_loads r)
     (toposort ~calls:Skip lifted)
 
-let apply_opts ?beam sink ren =
+type samples = { args : (int * int) list; vars : (string * int) list }
+
+let apply_opts ?beam ?samples sink ren =
   let k = kernel_info sink in
-  let search s =
-    match beam with
-    | Some beam -> beam k.beam s
-    | None ->
-        invalid_arg
-          (Printf.sprintf
-             "kernel %s asks for a beam search of width %d, and no search is \
-              given"
-             k.name k.beam)
+  let missing what _ =
+    invalid_arg
+      (Printf.sprintf
+         "kernel %s asks for a beam search of width %d, and no %s is given"
+         k.name k.beam what)
   in
   (* A search times its candidates on storage of unspecified contents: a loop
      whose trips memory holds would be timed on other trips than it runs. *)
   let beam =
-    if k.beam >= 1 && not (gated_by_memory sink) then Some search else None
+    if k.beam < 1 || gated_by_memory sink then None
+    else
+      match (beam, samples) with
+      | None, _ -> Some (missing "search")
+      | Some _, None -> Some (missing "sample")
+      | Some beam, Some samples -> Some (beam ~samples k.beam)
   in
   Postrange.apply_opts ?beam ~hand_coded:Heuristic.hand_coded_optimizations sink
     ren
@@ -2183,7 +2186,7 @@ let preprocessed ast =
 let prepared ast = simplified (preprocessed ast)
 
 (* [ast] lowered up to its reductions, each float sum in blocks. *)
-let blocked_sums ?(optimize = true) ?beam ast ren =
+let blocked_sums ?(optimize = true) ?beam ?samples ast ren =
   let sink = preprocessed ast in
   (* A kernel whose optimisations are applied, as a search's candidate, is
      lowered from here as the kernel they were chosen for: its program is the
@@ -2196,7 +2199,7 @@ let blocked_sums ?(optimize = true) ?beam ast ren =
         | Kernel { optimized = true; _ } -> sink
         | _ ->
             (* do postrange optimization, BEAM or hand_coded_optimizations *)
-            apply_opts ?beam (simplified sink) ren
+            apply_opts ?beam ?samples (simplified sink) ren
       in
       Stage.decodes ren (Stage.operands ren sink)
   in
@@ -2226,9 +2229,9 @@ let blocked_sums ?(optimize = true) ?beam ast ren =
 let lowerings_made = Atomic.make 0
 let lowerings () = Atomic.get lowerings_made
 
-let full_rewrite_to_sink ?(optimize = true) ?beam ast ren =
+let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   Atomic.incr lowerings_made;
-  let sink = blocked_sums ~optimize ?beam ast ren in
+  let sink = blocked_sums ~optimize ?beam ?samples ast ren in
   let slots =
     let next =
       List.fold_left
@@ -2954,8 +2957,10 @@ let calls_lowered ctx b =
   graph_rewrite ~calls:Skip ~pass:Once ~ctx b (After_sources pm_lower_calls)
 
 (* The kernel [b], with its calls lowered [b'], optimised and lowered. *)
-let lowered_sink ?beam ren b b' =
-  full_rewrite_to_sink ~optimize:(not (kernel_of b).optimized) ?beam b' ren
+let lowered_sink ?beam ?samples ren b b' =
+  full_rewrite_to_sink
+    ~optimize:(not (kernel_of b).optimized)
+    ?beam ?samples b' ren
 
 (* A kernel's key, read from [kernel], the kernel the program is made from: a
    kernel's parameters name no device, so kernels on every device of a target
@@ -3046,12 +3051,14 @@ let take_lowered lowered ren b =
           | Some _ | None -> None)
 
 (* The member of the kernel [b], lowered once for every call of it. *)
-let lower_member ?beam ?lowered ctx b ~nargs =
+let lower_member ?beam ?samples ?lowered ctx b ~nargs =
   let b' = calls_lowered ctx b in
   let kept = if b' == b then take_lowered lowered ctx.ren b else None in
   let b = b' in
   let low =
-    match kept with Some low -> low | None -> lowered_sink ?beam ctx.ren b b
+    match kept with
+    | Some low -> low
+    | None -> lowered_sink ?beam ?samples ctx.ren b b
   in
   let nodes = toposort ~calls:Skip low in
   let params =
@@ -3166,10 +3173,24 @@ let add_count a b =
   | Int x, Sym _ | Sym _, Int x -> Int x
   | Sym _, Sym _ -> Int 0
 
-let launcher ?beam ?lowered ren ast =
+(* The samples of the launch's [samples] that its member's call [c] passes, by
+   the member's slots: each of its scalar arguments is a parameter of the
+   launch, and its variables are the launch's. *)
+let member_samples samples c =
+  let passed i a =
+    match arg a with
+    | Param { addrspace = Dtype.Alu; slot; _ } ->
+        Option.map (fun x -> (i, x)) (List.assoc_opt slot samples.args)
+    | _ -> None
+  in
+  let args = List.filter_mapi passed (src_without_body c) in
+  { samples with args }
+
+let launcher ?beam ?samples ?lowered ren ast =
   let ctx = { ren; names = Hashtbl.create 8 } in
   (* Members of one kernel are lowered once, each from the kernel its own
-     program is made from ({!program_kernel}). *)
+     program is made from ({!program_kernel}), searched on the samples of its
+     first call. *)
   let members = Tbl.create 8 in
   let ms =
     List.map
@@ -3180,7 +3201,8 @@ let launcher ?beam ?lowered ren ast =
           match Tbl.find_opt members b with
           | Some (n, m) when n = nargs -> m
           | _ ->
-              let m = lower_member ?beam ?lowered ctx b ~nargs in
+              let samples = Option.map (fun s -> member_samples s c) samples in
+              let m = lower_member ?beam ?samples ?lowered ctx b ~nargs in
               Tbl.replace members b (nargs, m);
               m
         in
@@ -3328,9 +3350,10 @@ let launcher ?beam ?lowered ren ast =
       [ group (List.rev ends) ]
   end
 
-let linearized ?beam ?optimize ?lowered ast (ren : Renderer.t) =
+let linearized ?beam ?samples ?optimize ?lowered ast (ren : Renderer.t) =
   let ast =
-    if Shape.is_launch ast then launcher ?beam ?lowered ren ast else ast
+    if Shape.is_launch ast then launcher ?beam ?samples ?lowered ren ast
+    else ast
   in
   let given = optimize in
   let optimize =
@@ -3347,7 +3370,7 @@ let linearized ?beam ?optimize ?lowered ast (ren : Renderer.t) =
   let full_sink =
     match kept with
     | Some low -> low
-    | None -> full_rewrite_to_sink ~optimize ?beam called ren
+    | None -> full_rewrite_to_sink ~optimize ?beam ?samples called ren
   in
   let info = program_info_of_sink ~target:ren.target full_sink in
   let full_sink =
@@ -3445,11 +3468,11 @@ exception Unkept
 
 (* A program up to its source, made or read back from disk. [only_read]
    raises [Unkept] where it would render. *)
-let rendered_program ?beam ?lowered ~only_read ~key ~width ast
+let rendered_program ?beam ?samples ?lowered ~only_read ~key ~width ast
     (ren : Renderer.t) =
   let render () =
     if only_read then raise_notrace Unkept;
-    let prg = linearized ?beam ?lowered ast ren in
+    let prg = linearized ?beam ?samples ?lowered ast ren in
     Option.get (do_render ren prg (nth prg 1))
   in
   if not (kept width ren) then render ()
@@ -3459,8 +3482,11 @@ let rendered_program ?beam ?lowered ~only_read ~key ~width ast
    from DEBUG 4 and its instructions from 7. [only_read] makes the program
    from what the disk keeps alone, and raises [Unkept] for want of it, before
    it shows anything. *)
-let made_program ?beam ?lowered ~only_read ~key ~width ast (ren : Renderer.t) =
-  let prg = rendered_program ?beam ?lowered ~only_read ~key ~width ast ren in
+let made_program ?beam ?samples ?lowered ~only_read ~key ~width ast
+    (ren : Renderer.t) =
+  let prg =
+    rendered_program ?beam ?samples ?lowered ~only_read ~key ~width ast ren
+  in
   let compile =
     if not only_read then Renderer.Compiler.compile_cached
     else
@@ -3477,14 +3503,15 @@ let made_program ?beam ?lowered ~only_read ~key ~width ast (ren : Renderer.t) =
    waits for it rather than making it again. *)
 let to_program_cache = (Helpers.Memo.create () : Ops.t Helpers.Memo.t)
 
-let program_of ?beam ?lowered ast ren =
+let program_of ?beam ?samples ?lowered ast ren =
   let width = searched_width ast in
   let p = params ast in
   let key = keyed p ren in
   Helpers.Memo.get to_program_cache key (fun () ->
-      made_program ?beam ?lowered ~only_read:false ~key ~width p.kernel ren)
+      made_program ?beam ?samples ?lowered ~only_read:false ~key ~width p.kernel
+        ren)
 
-let to_program ?beam ast ren = program_of ?beam ast ren
+let to_program ?beam ?samples ast ren = program_of ?beam ?samples ast ren
 
 let read ast ren =
   let width = searched_width ast in
@@ -3582,7 +3609,7 @@ type pending = { ren : Renderer.t; key : string; prg : Ops.t; source : string }
    it is compiled, and [lib] is its binary once made. *)
 type text = { lock : Mutex.t; mutable lib : string option }
 
-let to_programs ?beam ?lowered kernels =
+let to_programs ?beam ?(samples = []) ?lowered kernels =
   let seen = Hashtbl.create 64 in
   let fresh (ast, ren) =
     let key = program_key ast ren in
@@ -3606,7 +3633,9 @@ let to_programs ?beam ?lowered kernels =
      disturb: kernels then make their programs one at a time, in order. *)
   if List.exists (fun (ast, _) -> searched_width ast > 0) kernels then
     List.iter
-      (fun (ast, ren) -> ignore (program_of ?beam ?lowered ast ren))
+      (fun (ast, ren) ->
+        let samples = List.assoc_opt (program_key ast ren) samples in
+        ignore (program_of ?beam ?samples ?lowered ast ren))
       kernels
   else
   (* Each of up to [PARALLEL] workers takes kernels to render until none is

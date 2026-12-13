@@ -372,6 +372,121 @@ let split_launches ?lowered targets linear =
   in
   replace linear ~src:(entries linear)
 
+(* Samples
+
+   A beam search times a kernel's candidates on values one of its calls passes
+   ({!Search.beam_search}). A call passes expressions of the ranges around it
+   and of variables, which take the values of one run: each range the middle of
+   the trips that every run making any trip makes, an end's range of [n] trips
+   its trip [(n - 1) / 2] and a back edge's its first, since its flag is tested
+   before each trip; each bound variable its value, and each other one the
+   middle of its bounds, a value a run may bind. A range of no trips runs no
+   call there, which then passes nothing. *)
+
+(* [u], an expression of the ranges [env] holds the trips of and of variables,
+   evaluated. *)
+let evaluated env u =
+  let value x =
+    match (op x, arg x) with
+    | Op.Range, _ -> Option.map (int ~dtype:(dtype x)) (List.assq_opt x env)
+    | Op.Param, Param { bound = Some b; _ } when is_variable x ->
+        Some (const ~dtype:(dtype x) (b :> Dtype.const))
+    | Op.Param, _ when is_variable x -> (
+        match (vmin x, vmax x) with
+        | `Int lo, `Int hi ->
+            let middle = Bigint.(to_int (fdiv (lo + hi) (of_int 2))) in
+            Some (int ~dtype:(dtype x) middle)
+        | _ -> None)
+    | _ -> None
+  in
+  let subs =
+    List.filter_map
+      (fun x -> Option.map (fun c -> (x, c)) (value x))
+      (toposort ~calls:Skip u)
+  in
+  sym_infer (Sym (substitute ~calls:Skip ~pass:Once u subs)) []
+
+(* Each call of [linear] that some run makes, in order, with the trips of the
+   ranges around it. *)
+let running linear =
+  let rec entry env acc e =
+    match op e with
+    | Op.Linear -> List.fold_left (entry env) acc (src e)
+    | Op.End ->
+        let rec ranges env = function
+          | [] -> entry env acc (nth e 0)
+          | r :: rest ->
+              let n = evaluated env (nth r 0) in
+              if n <= 0 then acc else ranges ((r, (n - 1) / 2) :: env) rest
+        in
+        ranges env (List.tl (src e))
+    | Op.Backedge ->
+        let r = nth e 1 in
+        if op r <> Op.Range then entry env acc (nth e 0)
+        else if evaluated env (nth r 0) <= 0 then acc
+        else entry ((r, 0) :: env) acc (nth e 0)
+    | _ ->
+        let c = without_after e in
+        if op c = Op.Call then (c, env) :: acc else acc
+  in
+  List.rev (entry [] [] linear)
+
+(* The values the call [c] passes its kernel's scalars, a launch's members'
+   variables included, where the ranges around it are at the trips [env]
+   holds. *)
+let call_samples env c : Search.samples =
+  let b = body c in
+  let named v = Option.is_some (param_arg_of v).name in
+  let members =
+    if not (Shape.is_launch b) then []
+    else
+      List.concat_map (fun m -> List.filter named (variables (body m))) (src b)
+  in
+  let sample v =
+    let x = evaluated env (call_value c v) in
+    match param_arg_of v with
+    | { name = Some n; _ } -> Either.Right (n, x)
+    | { slot; _ } -> Either.Left (slot, x)
+  in
+  let args, vars = List.partition_map sample (variables b @ members) in
+  { args; vars }
+
+(* The samples of each program key of [calls] that asks for a search, those of
+   its first call in [linear] that some run makes. *)
+let samples linear calls =
+  let compiled = Tbl.create 64 in
+  List.iter (fun (c, a) -> Tbl.replace compiled c a) calls;
+  List.fold_left
+    (fun acc (c, env) ->
+      match Tbl.find_opt compiled c with
+      | Some (ast, ren) when Codegen.searched_width ast > 0 ->
+          let key = Codegen.program_key ast ren in
+          if List.mem_assoc key acc then acc
+          else (key, call_samples env c) :: acc
+      | Some _ | None -> acc)
+    [] (running linear)
+
+(* The kernel [b] asking for no beam search, as each member of the launch [b]
+   does: the inverse of [with_beam]. *)
+let unsearched b =
+  let plain b =
+    match arg b with
+    | Kernel k when k.beam > 0 -> replace b ~arg:(Kernel { k with beam = 0 })
+    | _ -> b
+  in
+  let member m = replace m ~src:(plain (nth m 0) :: List.tl (src m)) in
+  let b = plain b in
+  if Shape.is_launch b then replace b ~src:(List.map member (src b)) else b
+
+(* The kernel [ast] for [ren], asking for no search where it asks for one and no
+   call of its key that a run makes passes values [samples] holds: its program
+   is then kept apart from the searched one, which a compile whose calls run
+   makes. *)
+let unsampled samples (ast, ren) =
+  if Codegen.searched_width ast = 0 then (ast, ren)
+  else if List.mem_assoc (Codegen.program_key ast ren) samples then (ast, ren)
+  else (unsearched ast, ren)
+
 let lower_and_compile ?search ~targets linear =
   (* The kernels the splits lower for their threads, kept for their programs. *)
   let lowered = Codegen.lowered () in
@@ -388,14 +503,22 @@ let lower_and_compile ?search ~targets linear =
      calling domain: a read took 0.4 to 0.5 ms on fudge, less than a domain's
      start and the collections it then joins, so a schedule whose programs are
      all made or kept spawns no domain. *)
-  Codegen.to_programs ?beam:search ~lowered (List.map snd calls);
-  let compile (ast, ren) = Codegen.to_program ?beam:search ast ren in
+  let samples, calls =
+    match search with
+    | None -> ([], calls)
+    | Some _ ->
+        let s = samples linear calls in
+        (s, List.map (fun (c, a) -> (c, unsampled s a)) calls)
+  in
+  Codegen.to_programs ?beam:search ~samples ~lowered (List.map snd calls);
   (* Each kernel now finds its program kept. *)
   substitute ~calls:Skip ~pass:Fixed_point linear
     (List.map
-       (fun (c, ((ast, ren) as a)) ->
-         let prg = compile a in
-         note prg (Codegen.program_key ast ren) ast ren;
+       (fun (c, (ast, ren)) ->
+         let key = Codegen.program_key ast ren in
+         let samples = List.assoc_opt key samples in
+         let prg = Codegen.to_program ?beam:search ?samples ast ren in
+         note prg key ast ren;
          (c, replace c ~src:(prg :: List.tl (src c))))
        calls)
 

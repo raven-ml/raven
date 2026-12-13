@@ -884,10 +884,13 @@ let add_kernel = lazy (kernel_of "add_clang")
 let asking ?opts_to_apply ~beam k =
   Ops.replace k ~arg:(Kernel { (kernel_info k) with beam; opts_to_apply })
 
+(* The samples of a kernel without scalars. *)
+let no_scalars = { Codegen.args = []; vars = [] }
+
 (* A beam search that records the widths it is asked for and upcasts. *)
 let recording () =
   let asked = ref [] in
-  let beam w s =
+  let beam ~samples:_ w s =
     asked := w :: !asked;
     ignore (Result.get_ok (Postrange.Scheduler.apply_opt s upcast4));
     s
@@ -897,7 +900,7 @@ let recording () =
 let searches_with_its_width () =
   let asked, beam = recording () in
   let searched =
-    Codegen.full_rewrite_to_sink ~beam
+    Codegen.full_rewrite_to_sink ~beam ~samples:no_scalars
       (asking ~beam:3 (Lazy.force add_kernel))
       clang
   in
@@ -930,21 +933,21 @@ let beam_search =
       test "a beam of width 1 is a search" (fun () ->
           let asked, beam = recording () in
           ignore
-            (Codegen.full_rewrite_to_sink ~beam
+            (Codegen.full_rewrite_to_sink ~beam ~samples:no_scalars
                (asking ~beam:1 (Lazy.force add_kernel))
                clang);
           equal (list int) [ 1 ] !asked);
       test "a kernel that asks for no beam never searches" (fun () ->
           let asked, beam = recording () in
           ignore
-            (Codegen.full_rewrite_to_sink ~beam
+            (Codegen.full_rewrite_to_sink ~beam ~samples:no_scalars
                (asking ~beam:0 (Lazy.force add_kernel))
                clang);
           equal (list int) [] !asked);
       test "the optimisations a kernel lists come before its beam" (fun () ->
           let asked, beam = recording () in
           ignore
-            (Codegen.full_rewrite_to_sink ~beam
+            (Codegen.full_rewrite_to_sink ~beam ~samples:no_scalars
                (asking ~opts_to_apply:[] ~beam:3 (Lazy.force add_kernel))
                clang);
           equal (list int) [] !asked);
@@ -952,9 +955,34 @@ let beam_search =
           let asked, beam = recording () in
           ignore
             (Codegen.full_rewrite_to_sink ~optimize:false ~beam
+               ~samples:no_scalars
                (asking ~beam:3 (Lazy.force add_kernel))
                clang);
           equal (list int) [] !asked);
+      test "the search is given the samples" (fun () ->
+          let given = ref [] in
+          let samples = { Codegen.args = [ (3, -1) ]; vars = [ ("n", 7) ] } in
+          let beam ~(samples : Codegen.samples) _ s =
+            given := (samples.args, samples.vars) :: !given;
+            s
+          in
+          ignore
+            (Codegen.full_rewrite_to_sink ~beam ~samples
+               (asking ~beam:2 (Lazy.force add_kernel))
+               clang);
+          equal
+            (list (pair (list (pair int int)) (list (pair string int))))
+            [ (samples.args, samples.vars) ]
+            !given);
+      test
+        "raises Invalid_argument when a kernel asks for a beam and is given no \
+         samples" (fun () ->
+          let asked, beam = recording () in
+          raises_match (Exn.invalid_arg ~sub:"no sample is given") (fun () ->
+              Codegen.full_rewrite_to_sink ~beam
+                (asking ~beam:3 (Lazy.force add_kernel))
+                clang);
+          equal (list int) ~msg:"the widths asked for" [] !asked);
     ]
 
 (* Programs are kept *)
@@ -1285,7 +1313,11 @@ let beams_in_order () =
   let ks = List.map (fun w -> asking ~beam:w (fresh_kernel ())) [ 1; 2; 3 ] in
   Setting.context
     [ B (Setting.parallel, 4) ]
-    (fun () -> Codegen.to_programs ~beam (List.map (fun k -> (k, clang)) ks));
+    (fun () ->
+      Codegen.to_programs ~beam
+        ~samples:
+          (List.map (fun k -> (Codegen.program_key k clang, no_scalars)) ks)
+        (List.map (fun k -> (k, clang)) ks));
   equal (list int) [ 1; 2; 3 ] (List.rev !asked)
 
 (* Every setting a program depends on keeps a program made under another value
@@ -1863,7 +1895,9 @@ let parts =
       fun () ->
         let _, beam = recording () in
         let k = asking ~beam:1 (Lazy.force add_kernel) in
-        print_string (Graph.to_string (Codegen.to_program ~beam k kept)) );
+        print_string
+          (Graph.to_string
+             (Codegen.to_program ~beam ~samples:no_scalars k kept)) );
     ("name a device", plant);
   ]
 

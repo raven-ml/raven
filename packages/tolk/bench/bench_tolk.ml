@@ -488,11 +488,13 @@ let handed cuda_renderer kernel text =
     | _ -> k
   in
   let handed = ref None in
-  let search _ s =
+  let search ~samples:_ _ s =
     handed := Some (Postrange.Scheduler.copy s);
     s
   in
-  ignore (Codegen.full_rewrite_to_sink ~beam:search k cuda_renderer);
+  ignore
+    (Codegen.full_rewrite_to_sink ~beam:search ~samples:{ args = []; vars = [] }
+       k cuda_renderer);
   match !handed with
   | Some s -> s
   | None -> failwith ("bench: no search is handed " ^ kernel)

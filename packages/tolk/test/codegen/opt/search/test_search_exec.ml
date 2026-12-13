@@ -24,6 +24,13 @@ let timing () =
   in
   (link, time)
 
+(* The search a compile runs, timed by [link] and [time]. *)
+let beam ~link ~time ~samples width k =
+  Search.beam_search ~part:(Lazy.force part) ~link ~time ~samples width k
+
+(* The samples of a kernel without scalars. *)
+let no_scalars = { Search.args = []; vars = [] }
+
 let with_info f k =
   match Ops.arg k with
   | Kernel info -> Ops.replace k ~arg:(Kernel (f info))
@@ -48,8 +55,8 @@ let searched name =
     Setting.context
       [ B (Setting.ignore_beam_cache, true) ]
       (fun () ->
-        Codegen.to_program
-          ~beam:(Search.beam_search ~part:(Lazy.force part) ~link ~time)
+        Codegen.to_program ~beam:(beam ~link ~time)
+          ~samples:{ args = []; vars = Kernel_opts.variables k }
           (with_info (fun i -> { i with beam = 2 }) k)
           (Lazy.force host))
   in
@@ -57,7 +64,7 @@ let searched name =
   equal values (run k unoptimised) (run k prg)
 
 let scalar_arguments =
-  cases "a search runs candidates with named and positional scalars"
+  cases "a search runs candidates on the named and positional scalars given"
     ~id:string_of_int [ 1; 4 ] (fun slot ->
       let z n = `Int (Bigint.of_int n) in
       let named = Ops.variable ~dtype:Int32 "n" (z 3) (z 9) in
@@ -87,8 +94,8 @@ let scalar_arguments =
         Setting.context
           [ B (Setting.ignore_beam_cache, true) ]
           (fun () ->
-            Codegen.to_program
-              ~beam:(Search.beam_search ~part:(Lazy.force part) ~link ~time)
+            Codegen.to_program ~beam:(beam ~link ~time)
+              ~samples:{ args = [ (slot, -7) ]; vars = [ ("n", 9) ] }
               ast (Lazy.force host))
       in
       greater int ~than:0 !measured;
@@ -175,8 +182,7 @@ let timed_programs kernel =
     Setting.context
       [ B (Setting.ignore_beam_cache, true) ]
       (fun () ->
-        Codegen.to_program
-          ~beam:(Search.beam_search ~part:(Lazy.force part) ~link ~time)
+        Codegen.to_program ~beam:(beam ~link ~time) ~samples:no_scalars
           (kernel ~beam:2 ()) (Lazy.force host))
   in
   (!measured, opt_names searched)
@@ -222,8 +228,7 @@ let memory_bound =
         Setting.context
           [ B (Setting.ignore_beam_cache, true) ]
           (fun () ->
-            Codegen.to_program
-              ~beam:(Search.beam_search ~part:(Lazy.force part) ~link ~time)
+            Codegen.to_program ~beam:(beam ~link ~time) ~samples:no_scalars
               (loaded_trips ~beam:2 ~read ())
               (Lazy.force host))
       in

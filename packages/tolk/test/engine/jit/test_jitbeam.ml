@@ -32,7 +32,7 @@ let buffer () = Ops.new_buffer "CPU" 4 Float32
    read [x] and write [outs], searches with, with BEAM at [width]. *)
 let searched_in ?beam width x (entries, outs) =
   let widths = ref [] in
-  let search w s =
+  let search ~samples:_ w s =
     widths := w :: !widths;
     s
   in

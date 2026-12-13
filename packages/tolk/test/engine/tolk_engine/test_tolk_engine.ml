@@ -2140,6 +2140,264 @@ let reads_a_bound_flag () =
     (Run.values Int32 ys_buffer);
   equal values [| `Bool false |] (Run.values Bool flag)
 
+(* Beam searches of loops
+
+   A search times a kernel's candidates on values one of its calls passes. *)
+
+(* A setting no compile reads, which shapes compilation: a process keeps the
+   program of each key, so a kernel compiled again under one value takes the
+   program it was given and searches nothing. *)
+let apart = Setting.int ~reach:Output "TOLK_TEST_ENGINE_SEARCH" 0
+
+(* [linear] compiled for the targets of [devices] with each kernel asking for a
+   search of width 1, by [search], under the value [value] of [apart], by
+   default one no other compile takes. *)
+let compile_searched ?(devices = devices) ?(value = Ops.unique_num ()) ~search
+    linear =
+  Setting.context
+    [
+      B (Setting.beam, 1); B (Setting.ignore_beam_cache, true); B (apart, value);
+    ]
+    (fun () ->
+      Realize.compile_linear ~search
+        ~targets:(fun n -> Run.target (devices n))
+        linear)
+
+(* The target device and samples of each search a compile of [linear] makes, in
+   order, each search keeping its kernel. *)
+let searches ?devices ?value linear =
+  let given = ref [] in
+  let search ~(samples : Search.samples) _ k =
+    let target = (Postrange.Scheduler.ren k).target.device in
+    given := (target, samples.args, samples.vars) :: !given;
+    k
+  in
+  ignore (compile_searched ?devices ?value ~search linear);
+  List.rev !given
+
+(* The target devices and samples of searches. *)
+let given = list (triple string (list (pair int int)) (list (pair string int)))
+
+let searched_trips =
+  Gen.(
+    with_pp
+      (fun ppf (k, n, back_edge) ->
+        Format.fprintf ppf "%s, %d trips, %s"
+          (let name, _, _ = List.nth (trip_arguments n) k in
+           name)
+          n
+          (if back_edge then "a back edge" else "an end"))
+      (triple (int_range 0 2) (int_range 0 9) bool))
+
+(* The kernel [name] that stores [x] into the one element of its storage. *)
+let stores_kernel name x =
+  let y = Shape.placeholder ~slot:0 [ 1 ] Int32 in
+  Ops.sink ~kernel:(Ops.kernel_info ~name ())
+    [ Ops.store (Ops.index y [ Ops.int 0 ]) x ]
+
+(* The kernel that stores its scalar, an [Int32] bounded by its type alone, as a
+   loop's trip is. *)
+let stores_trip =
+  stores_kernel "stores_trip" (Shape.param ~addrspace:Alu 1 Int32)
+
+(* A call on [d] of [kernel], by default [stores_trip], passed [x] past its
+   storage, the parameter of slot [y] (default [0]). *)
+let stores ?(kernel = stores_trip) ?(y = 0) d x =
+  let y = Shape.param ~shape:[ Ops.Int 1 ] ~device:d y Int32 in
+  Ops.call kernel [ y; x ]
+
+(* A loop of [n] trips on the host, an end or a back edge, around a call of its
+   trip's argument: the search is given the argument at the middle trip of an
+   end, [(n - 1) / 2], and at the first trip of a back edge, whose flag is
+   tested before each trip, and no search runs where there is no trip. *)
+let samples_a_trip (k, n, back_edge) =
+  cover "no trip" (n = 0);
+  cover "an even count" (n > 0 && n mod 2 = 0);
+  cover "an odd count" (n mod 2 = 1);
+  cover "a back edge" back_edge;
+  let _, arg, at = List.nth (trip_arguments n) k in
+  let r = Ops.range ~axis_type:Loop (Int n) [ 100 ] in
+  let call = stores "CPU" (arg r) in
+  let loop =
+    if not back_edge then Ops.end_ call [ r ]
+    else
+      let flag = Shape.param ~shape:[ Ops.Int 1 ] ~device:"CPU" 1 Bool in
+      Ops.backedge call ~loop:r ~cond:flag
+  in
+  let linear = Ops.v Op.Linear ~src:[ loop ] in
+  let trip = if back_edge then 0 else (n - 1) / 2 in
+  let expected = if n = 0 then [] else [ ("CPU", [ (1, at trip) ], []) ] in
+  equal given expected (searches linear)
+
+let samples_trips =
+  prop ~count:30
+    ~examples:
+      (List.concat_map
+         (fun n -> [ (2, n, false); (2, n, true) ])
+         [ 0; 1; 2; 9 ])
+    "a search is given the value a loop's call passes at a trip that runs"
+    searched_trips samples_a_trip
+
+(* An end of [n] trips of the range of axis [axis] around [f] of the range. *)
+let end_of n axis f =
+  let r = Ops.range ~axis_type:Loop (Int n) [ axis ] in
+  Ops.end_ (f r) [ r ]
+
+(* The variable [k] of [\[0, 8\]], and the kernel that stores it. *)
+let var_k =
+  Ops.variable ~dtype:Int32 "k" (Dtype.Value.of_int 0) (Dtype.Value.of_int 8)
+
+let stores_k = stores_kernel "stores_k" var_k
+let k_bound v = Shape.bind var_k (`Int (Bigint.of_int v))
+
+(* Calls on the host and the samples their searches are given, in order: a
+   launch's member is given its own call's values, by its own slots; a variable
+   a call binds is given at its value, and one no call binds at the middle of
+   its bounds; a loop's count that reads an outer trip is taken at that trip;
+   and a key is given the values of its first call that runs. *)
+let call_samples =
+  let y slot = Shape.param ~shape:[ Ops.Int 1 ] ~device:"CPU" slot Int32 in
+  let odd = stores_kernel "stores_odd" (Shape.param ~addrspace:Alu 1 Int32) in
+  [
+    ( "a launch's members, each at its own call's slots",
+      (fun () ->
+        [
+          end_of 5 100 (fun r ->
+              Shape.launch
+                [
+                  stores "CPU" r;
+                  stores ~kernel:odd ~y:1 "CPU" Ops.O.((r * int 2) + int 1);
+                ]);
+        ]),
+      [ ("CPU", [ (1, 2) ], []); ("CPU", [ (1, 5) ], []) ] );
+    ( "a bound variable passed in a nameless slot, at its value",
+      (fun () -> [ stores "CPU" (k_bound 3) ]),
+      [ ("CPU", [ (1, 3) ], []) ] );
+    ( "a variable its call binds, at its value",
+      (fun () -> [ Ops.call stores_k [ y 0; k_bound 3 ] ]),
+      [ ("CPU", [], [ ("k", 3) ]) ] );
+    ( "a variable no call binds, at the middle of its bounds",
+      (fun () -> [ Ops.call stores_k [ y 0 ] ]),
+      [ ("CPU", [], [ ("k", 4) ]) ] );
+    ( "an inner loop of r + 1 trips in an outer loop of 5",
+      (fun () ->
+        [
+          end_of 5 100 (fun r ->
+              let s =
+                Ops.range ~axis_type:Loop (Sym Ops.O.(r + int 1)) [ 101 ]
+              in
+              Ops.end_ (stores "CPU" Ops.O.((r * int 10) + s)) [ s ]);
+        ]),
+      [ ("CPU", [ (1, 21) ], []) ] );
+    ( "a key whose first call runs no trip, at its second's",
+      (fun () -> [ end_of 0 100 (stores "CPU"); end_of 5 101 (stores "CPU") ]),
+      [ ("CPU", [ (1, 2) ], []) ] );
+  ]
+
+let samples_calls =
+  cases "a search is given the values a call passes"
+    ~id:(fun (n, _, _) -> n)
+    call_samples
+    (fun (_, calls, expected) ->
+      equal given expected (searches (Ops.v Op.Linear ~src:(calls ()))))
+
+(* A kernel compiled where its loop runs no trip is not searched, and compiled
+   again, under the same settings, where its loop runs, is: the first compile
+   keeps no program under the key the second searches for. *)
+let searched_after_no_trip () =
+  let value = Ops.unique_num () in
+  let loop n = Ops.v Op.Linear ~src:[ end_of n 100 (stores "CPU") ] in
+  equal given ~msg:"no trip" [] (searches ~value (loop 0));
+  equal given ~msg:"five trips"
+    [ ("CPU", [ (1, 2) ], []) ]
+    (searches ~value (loop 5))
+
+(* A loop on [d] around a call that copies row [r] of four floats from [xs], of
+   [rows] rows, into [ys], and stores into the flag [f] whether [r + 1] is below
+   [rows]: an end of [rows] trips, or a back edge of up to 2^20 trips, which its
+   flag stops once every row is copied. Compiled with each kernel searched on
+   [d], by a search that first checks it was given a row. *)
+let copies_rows ?(devices = devices) loop d =
+  let rows = 6 and width = 4 in
+  let at slot n dt = Shape.param ~shape:[ Ops.Int n ] ~device:d slot dt in
+  let index = Shape.param ~addrspace:Alu 2 Int32 in
+  let i = Ops.range ~axis_type:Weak ~dtype:Int32 (Int width) [ 0 ] in
+  let element = Ops.O.((index * int width) + i) in
+  let ys = Shape.placeholder ~slot:0 [ rows * width ] Float32
+  and xs = Shape.placeholder ~slot:1 [ rows * width ] Float32
+  and f = Shape.placeholder ~slot:3 [ 1 ] Bool in
+  let kernel =
+    Ops.sink
+      ~kernel:(Ops.kernel_info ~name:"copies_row" ())
+      [
+        Ops.end_
+          (Ops.store (Ops.index ys [ element ]) (Ops.index xs [ element ]))
+          [ i ];
+        Ops.store (Ops.index f [ Ops.int 0 ]) Ops.O.(index + int 1 < int rows);
+      ]
+  in
+  let trips = match loop with `End -> rows | `Backedge -> 1 lsl 20 in
+  let r = Ops.range ~axis_type:Loop (Int trips) [ 100 ] in
+  let flag = at 2 1 Bool in
+  let call =
+    Ops.call kernel
+      [ at 0 (rows * width) Float32; at 1 (rows * width) Float32; r; flag ]
+  in
+  let e =
+    match loop with
+    | `End -> Ops.end_ call [ r ]
+    | `Backedge -> Ops.backedge call ~loop:r ~cond:flag
+  in
+  let on = devices d in
+  let slots = ref None and timed = ref 0 in
+  let link call = Engine.link_call ~devices:(fun _ -> on) call in
+  let time ~vars s =
+    if Option.is_none !slots then slots := Some (Engine.slots s);
+    incr timed;
+    Engine.time ~vars s (Option.get !slots)
+  in
+  let search ~(samples : Search.samples) width k =
+    List.iter
+      (fun (_, row) ->
+        at_least int ~msg:"the sampled row" ~than:0 row;
+        less int ~msg:"the sampled row" ~than:rows row)
+      samples.args;
+    Search.beam_search ~part:(Engine.part on) ~link ~time ~samples width k
+  in
+  let compiled =
+    compile_searched ~devices ~search (Ops.v Op.Linear ~src:[ e ])
+  in
+  let s = Engine.link ~devices compiled in
+  let xs = floats (Array.init (rows * width) Float.of_int) in
+  let ys_buffer =
+    Run.buffer on Float32 (Array.make (rows * width) (`Float (-1.)))
+  and xs_buffer = Run.buffer on Float32 xs
+  and f_buffer = Run.buffer on Bool [| `Bool true |] in
+  Engine.run s [| Some ys_buffer; Some xs_buffer; Some f_buffer |];
+  greater int ~msg:"candidates timed" ~than:0 !timed;
+  equal values xs (Run.values Float32 ys_buffer)
+
+let searches_rows ?devices d =
+  cases "a loop searched on a row copies its rows" ~id:fst
+    [
+      ("an end", `End);
+      ("a back edge whose flag stops at the last row", `Backedge);
+    ]
+    (fun (_, loop) -> copies_rows ?devices loop d)
+
+(* One kernel called in a loop of 5 trips on the host and of 9 on the GPU [gpu]
+   is searched once for each target, on its own call's trip. *)
+let searches_per_target ~devices gpu () =
+  let loop d n axis =
+    let r = Ops.range ~axis_type:Loop (Int n) [ axis ] in
+    Ops.end_ (stores d r) [ r ]
+  in
+  let linear = Ops.v Op.Linear ~src:[ loop "CPU" 5 100; loop gpu 9 101 ] in
+  let target d = (Run.target (devices d)).device in
+  equal given
+    [ (target "CPU", [ (1, 2) ], []); (target gpu, [ (1, 4) ], []) ]
+    (searches ~devices linear)
+
 let reads_trips_on ?devices d =
   cases "a loop's call reads its trip as a scalar argument on each trip"
     ~id:(fun (name, _, _) -> name)
@@ -3177,6 +3435,11 @@ let schedules =
         (fun () -> reads_its_trip "CPU" 1 (List.nth (trip_arguments 1) 1));
       test "loops of any range and trips around one call compile one program"
         one_program_for_any_loop;
+      samples_trips;
+      samples_calls;
+      test "a kernel whose loop ran no trip is searched once it runs"
+        searched_after_no_trip;
+      searches_rows "CPU";
       test "a loop's flag that views wider storage is refused"
         refuses_a_view_as_flag;
       test "a back edge whose flag is bound storage reads that storage"
@@ -4788,6 +5051,9 @@ let on_a_gpu kind =
       test "a call's grid moves with its loop's trips"
         (moves_a_grid ~devices "CPU:1");
       reads_trips_under_a_back_edge ~devices "CPU:1";
+      searches_rows ~devices "CPU:1";
+      test "one kernel looped on the host and the GPU is searched for each"
+        (searches_per_target ~devices "CPU:1");
       test "a scan's merged calls carry in place as its calls apart do"
         (carries_merged ~devices "CPU:1");
       test "a scan's calls that read one name at two values carry each its own"

@@ -4078,6 +4078,11 @@ let () =
            blocked_sums;
          test "a loop's carry takes a donated argument's memory" (fun () ->
              Donations.carry (snd (on_gpu ())));
+         Windtrap.cases
+           "a scan searched with beam 2 draws as it does unsearched"
+           ~id:(function `Forward -> "forward" | `Reverse -> "reverse")
+           [ `Forward; `Reverse ]
+           (fun dir -> Searched_scans.draws dir (snd (on_gpu ())));
          Donations.programs ~count:5
            "two programs called in turn on one donated cache keep it in place"
            (fun () -> snd (on_gpu ()));

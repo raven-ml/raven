@@ -325,7 +325,11 @@ val blocks : extent:int -> ops:int -> bytes:int -> int * int
 
 val compile :
   ?beam:int ->
-  ?search:(int -> Postrange.Scheduler.t -> Postrange.Scheduler.t) ->
+  ?search:
+    (samples:Search.samples ->
+    int ->
+    Postrange.Scheduler.t ->
+    Postrange.Scheduler.t) ->
   devices:(string -> Rig.t) ->
   held_bufs:Ops.t list ->
   inputs:Ops.t list ->

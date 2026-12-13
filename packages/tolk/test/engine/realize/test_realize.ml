@@ -563,7 +563,7 @@ let compiling =
 let recording_search () =
   let widths = ref [] and live = Atomic.make 0 and peak = Atomic.make 0 in
   let lock = Mutex.create () in
-  let search width s =
+  let search ~samples:_ width s =
     let now = 1 + Atomic.fetch_and_add live 1 in
     if now > Atomic.get peak then Atomic.set peak now;
     Mutex.protect lock (fun () -> widths := width :: !widths);
