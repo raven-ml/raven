@@ -771,4 +771,5 @@ let attention (p : Nx_kernel.Prog.t) ~scale ~o ~lse ?lengths ?starts q kv loads
       | Ok _ | Error _ -> A.Shape_mismatch)
 
 let numbering_words = Sort.set_run_words
+let attention_bits = Attention.set_bits_most
 let bound_iterations = Spectral.bound_iterations

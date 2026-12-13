@@ -1838,13 +1838,14 @@ let attention_row (D.Any d as dt) mask ((b, hq, hk, tq, tk, dh) as s) =
 (* A prefill (tq = tk = 2048, 32 heads, d 128), a mid shape (tq = tk = 512,
    16 heads, d 64, a batch of 4) and a decode step (one row a head against
    8192 keys, 32 query heads in groups of 4, a batch of 8). *)
+let prefill = (1, 32, 32, 2048, 2048, 128)
+let mid = (4, 16, 16, 512, 512, 64)
+let decode = (8, 32, 8, 1, 8192, 128)
+
 let attentions =
   let open D in
   let f16 = Any Float16 and bf16 = Any Bfloat16 in
   let f32 = Any Float32 and f64 = Any Float64 in
-  let prefill = (1, 32, 32, 2048, 2048, 128) in
-  let mid = (4, 16, 16, 512, 512, 64) in
-  let decode = (8, 32, 8, 1, 8192, 128) in
   [
     attention_row f16 "causal" prefill;
     attention_row f16 "full" prefill;
@@ -1877,9 +1878,20 @@ let probe_contracts =
   @ [ kf f64 1 4096 4096; kf f64 8 4096 4096; kf ~batch:256 f64 64 64 64 ]
   @ [ kf c64 1024 1024 1024 ]
 
-(* The bench's suite: floors, contractions, reductions, scans and loops. *)
-let all = floors @ contracts @ reductions @ loops
+(* The bench's suite: floors, contractions, reductions, scans and loops, and an
+   attention on the matrix units under a mask, one of a row a head, and one on
+   fused multiply-adds. *)
+let all =
+  floors @ contracts @ reductions @ loops
+  @ D.
+      [
+        attention_row (Any Float16) "causal" mid;
+        attention_row (Any Float16) "full" decode;
+        attention_row (Any Float32) "full" mid;
+      ]
 
 (* What compare and gate also time: every family against PyTorch. *)
 let compared =
-  all @ probe_contracts @ sorts @ moves @ transforms @ matrices @ attentions
+  let attention r = List.exists (fun x -> x.name = r.name) all in
+  all @ probe_contracts @ sorts @ moves @ transforms @ matrices
+  @ List.filter (fun r -> not (attention r)) attentions

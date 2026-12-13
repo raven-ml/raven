@@ -62,8 +62,9 @@ type instance =
   | Unique
   | Fft of string
   | Fft_real of string
-  | Attention
-  | Attention_merge
+  | Attention of string
+  | Attention_bits
+  | Attention_merge of string
 
 let kernels =
   [|
@@ -224,8 +225,13 @@ let kernels =
     ("fft_f64", Fft "f64");
     ("fft_real_f32", Fft_real "f32");
     ("fft_real_f64", Fft_real "f64");
-    ("attention", Attention);
-    ("attention_merge", Attention_merge);
+    ("attention_f32", Attention "f32");
+    ("attention_f32_r16", Attention "f32_r16");
+    ("attention_f64", Attention "f64");
+    ("attention_mma", Attention "mma");
+    ("attention_bits", Attention_bits);
+    ("attention_merge_f32", Attention_merge "float");
+    ("attention_merge_f64", Attention_merge "double");
   |]
 
 (* Tiles *)
@@ -1135,73 +1141,64 @@ let att_mma_dk = 128
 let att_box = 256
 let att_most_v = 4
 let att_class_run = 64
+let att_bit_rows = 32
 let att_ct_f32 = 0
 let att_ct_f64 = 1
 let att_ct_i64 = 6
 let att_ct_u32 = 5
-let att_kernel = 0
-let att_nlead = 1
-let att_lead = 2
-let att_b = 3
-let att_hq = 4
-let att_hk = 5
-let att_tq = 6
-let att_tk = 7
-let att_dk = 8
-let att_dv = 9
-let att_dt = 10
-let att_scale = 11
-let att_page = 12
-let att_pages = 13
-let att_n = 14
-let att_q = 15
-let att_k = 16
-let att_values = 17
-let att_table = 18
-let att_lengths = 19
-let att_starts = 20
-let att_rows = 21
-let att_o = 22
-let att_lse = 23
-let att_work = 24
-let att_hg = 25
-let att_tr = 26
-let att_chunks = 27
-let att_tiles = 28
-let att_units = 29
-let att_parts = 30
-let att_pblocks = 31
-let att_v = 32
-let att_shared = 33
-let att_flags = 34
-let att_mask_at = 35
-let att_mask_n = 36
-let att_mask_given = 37
-let att_mask_out = 38
-let att_score_at = 39
-let att_score_n = 40
-let att_score_given = 41
-let att_score_out = 42
-let att_keep_at = 43
-let att_keep_n = 44
-let att_keep_given = 45
-let att_keep_out = 46
-let att_ranges_at = 47
-let att_ranges_n = 48
-let att_ranges_given = 49
-let att_ranges_lo = 50
-let att_ranges_hi = 51
-let att_loads = 52
-let att_header = 53
-let att_f32 = 0
-let att_f32_r16 = 1
-let att_f64 = 2
-let att_mma = 3
-let att_mask = 1
-let att_score = 2
-let att_ranges = 4
-let att_scores = 8
-let att_keep = 16
+let att_nlead = 0
+let att_lead = 1
+let att_b = 2
+let att_hq = 3
+let att_hk = 4
+let att_tq = 5
+let att_tk = 6
+let att_dk = 7
+let att_dv = 8
+let att_dt = 9
+let att_scale = 10
+let att_page = 11
+let att_pages = 12
+let att_n = 13
+let att_q = 14
+let att_k = 15
+let att_values = 16
+let att_table = 17
+let att_lengths = 18
+let att_starts = 19
+let att_rows = 20
+let att_o = 21
+let att_lse = 22
+let att_bits = 23
+let att_keep = 24
+let att_work = 25
+let att_hg = 26
+let att_tr = 27
+let att_chunks = 28
+let att_tiles = 29
+let att_head = 30
+let att_row = 31
+let att_units = 32
+let att_runs = 33
+let att_parts = 34
+let att_pblocks = 35
+let att_v = 36
+let att_shared = 37
+let att_flags = 38
+let att_tape_at = 39
+let att_tape_n = 40
+let att_tape_given = 41
+let att_tape_out = 42
+let att_ranges_at = 43
+let att_ranges_n = 44
+let att_ranges_given = 45
+let att_ranges_lo = 46
+let att_ranges_hi = 47
+let att_loads = 48
+let att_header = 49
+let att_score = 1
+let att_ranges = 2
+let att_scores = 4
 let att_give_score = 0
 let att_give_coord = 1
 let att_give_load = 2

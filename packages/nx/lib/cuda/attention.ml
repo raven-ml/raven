@@ -9,8 +9,7 @@ module L = Nx_array.Layout
 module P = Nx_kernel.Prog
 module K = Kernels
 
-let attention_kernel = Launch.kernel "attention"
-let merge_kernel = Launch.kernel "attention_merge"
+let bits_kernel = Launch.kernel "attention_bits"
 let ceil_div a b = (a + b - 1) / b
 let shape_of a = Iarray.to_array (L.shape (A.layout a))
 
@@ -22,43 +21,73 @@ let shared_most = 99 * 1024
    call's association follows its extents alone. *)
 let parts_aim = 256
 
+(* The most bytes of the workspace the words of outputs 0 and 2's bits take
+   before a call goes in bands. *)
+let max_bits = 64 * 1024 * 1024
+let bits_most = Atomic.make max_bits
+let set_bits_most n = Atomic.set bits_most (Int.max 0 (Int.min max_bits n))
+
 (* Paths *)
 
-(* A path's rows of a tile and columns of o a group. *)
-let rows_of path =
-  if path = K.att_f32_r16 then 16 else if path = K.att_f64 then 64 else 128
+(* A path: its kernel and its merge's, its rows of a tile, its columns of [o] a
+   group, its group's shared bytes past the tape's planes (attention.cu's
+   layouts: Simt, and the mma kernel's regions) and those of its staging region,
+   which fused multiply-adds lay over the planes: no tape runs while they
+   stage. *)
+type path = {
+  kernel : int;
+  merge : int;
+  rows : int;
+  columns : int;
+  bytes : int;
+  stage : int;
+}
 
-let columns_of path = if path = K.att_f64 then 64 else K.att_columns
+(* The shared bytes of the units' blocks seen. *)
+let seen = 8 * (K.att_threads / 32)
 
-(* A path's shared bytes past the tapes' planes (attention.cu's layouts: Simt,
-   and the mma kernel's MMA_OFF_X on, the classes last), with [keeps] each row's
-   kept keys of a block (NX_ATT_KEEP), and the bytes of its staging region,
-   which an FFMA path lays over the planes: no tape runs while it stages. *)
-let kernel_bytes path ~keeps =
-  let keys = K.att_keys and cls = K.att_class_run in
-  if path = K.att_mma then
-    let qs = K.att_mma_dk + 8 and vs = K.att_columns + 8 in
-    let kv = (2 * keys * qs) + (2 * keys * vs) in
-    let off_b = Int.max (2 * 128 * qs) kv in
-    let kept = if keeps then 2 * 8 * 128 else 0 in
-    (off_b + kv + (2 * 8 * 128) + (2 * 2 * 8 * keys) + kept + cls, 0)
-  else
-    let rt = rows_of path and dvc = columns_of path in
-    let a = if path = K.att_f64 then 8 else 4 in
-    let pad = if a = 4 then 4 else 2 in
-    let qs = rt + pad and ks = keys + pad and ps = rt + pad in
-    let g = K.att_threads / rt in
-    let stage = Int.max ((32 * qs) + (32 * ks)) (32 * dvc) in
-    let n_a = stage + (keys * ps) + (4 * rt) + (g * rt) + (8 * rt) in
-    let kept = if keeps then 8 * rt else 0 in
-    ((a * n_a) + (8 * rt) + (16 * keys) + (8 * rt) + kept + cls, a * stage)
+let fused name ~merge ~a ~rows ~columns =
+  let keys = K.att_keys and pad = if a = 4 then 4 else 2 in
+  let stage =
+    Int.max ((32 * (rows + pad)) + (32 * (keys + pad))) (32 * columns)
+  in
+  let floats =
+    stage + (keys * (rows + pad)) + (4 * rows) + K.att_threads + (8 * rows)
+  in
+  (* Each row's visible keys, first element and kept keys, and each key's first
+     elements in k and v. *)
+  let words = (3 * rows) + (2 * keys) in
+  {
+    kernel = Launch.kernel name;
+    merge = Launch.kernel merge;
+    rows;
+    columns;
+    bytes = (a * floats) + (8 * words) + seen;
+    stage = a * stage;
+  }
+
+let f32 rows name =
+  fused name ~merge:"attention_merge_f32" ~a:4 ~rows ~columns:K.att_columns
+
+let path_f32 = f32 128 "attention_f32"
+let path_f32_r16 = f32 16 "attention_f32_r16"
+
+let path_f64 =
+  fused "attention_f64" ~merge:"attention_merge_f64" ~a:8 ~rows:64 ~columns:64
+
+let path_mma =
+  {
+    path_f32 with
+    kernel = Launch.kernel "attention_mma";
+    bytes = (2 * (128 + (2 * K.att_keys)) * (K.att_mma_dk + 8)) + seen;
+    stage = 0;
+  }
 
 (* A path's byte where its own shared memory starts past [planes] bytes of
-   the tapes' planes, and its shared bytes in all. *)
-let layout path ~keeps ~planes =
-  let bytes, stage = kernel_bytes path ~keeps in
-  let start = Int.max 0 (planes - stage + 15) land lnot 15 in
-  (start, start + bytes)
+   the tape's planes, and its shared bytes in all. *)
+let layout path ~planes =
+  let start = Int.max 0 (planes - path.stage + 15) land lnot 15 in
+  (start, start + path.bytes)
 
 let is_narrow = function
   | D.Any (D.Float16 | D.Bfloat16) -> true
@@ -108,17 +137,13 @@ let is_false = function
 
 (* A tape: its words, its constants then its body, run as one; its given
    planes, each entry's kind, index and first plane; its outputs' first
-   planes; and the planes it takes. The tapes' planes share their bytes, so
-   the call takes the most one tape takes. *)
+   planes, in its roots' order; and the planes it takes. *)
 type tape = {
   words : Bytes.t;
   given : (int * int * int) list;
-  outs : int array;
+  outs : int list;
   planes : int;
 }
-
-let no_tape =
-  { words = Bytes.empty; given = []; outs = [| 0; 0; 0 |]; planes = 0 }
 
 (* The tape of [p]'s outputs [roots], each leaf [x] of dtype [dt] given in
    planes of [entry x dt]'s dtype, as its kind and index. Raises
@@ -135,14 +160,15 @@ let lower_tape (p : P.t) roots ~entry =
         (kind, i, q))
       (leaves p roots)
   in
-  let outs = [| 0; 0; 0 |] in
+  let outs = Hashtbl.create 2 in
   let first, n =
     Loop.lower_given t p ~roots ~given:(Hashtbl.find_opt planes)
-      ~out:(fun k q -> outs.(k) <- q)
+      ~out:(Hashtbl.replace outs)
   in
   let words =
     Bytes.cat (Loop.prologue t) (Bytes.sub (Loop.body t) (8 * first) (8 * n))
   in
+  let outs = List.map (Hashtbl.find outs) roots in
   { words; given; outs; planes = Loop.planes_taken t }
 
 (* Whether attention.cu's tape runs each instruction of [words]: a kind
@@ -174,69 +200,28 @@ let in_line words =
   in
   go 0
 
-type tapes = {
-  flags : int;
-  mask : tape;
-  score : tape;
-  keep : tape;
-  ranges : tape;
-}
-
-let no_tapes =
-  {
-    flags = 0;
-    mask = no_tape;
-    score = no_tape;
-    keep = no_tape;
-    ranges = no_tape;
-  }
-
-(* Whether [tp] runs output 2. *)
-let keeps tp = tp.flags land K.att_keep <> 0
-
-(* The bytes of [tp]'s planes, the pairs' tapes of [e] elements and the
-   ranges' of a block an element. *)
-let plane_bytes tp e =
-  4
-  * Int.max
-      (e * Int.max tp.mask.planes (Int.max tp.score.planes tp.keep.planes))
-      (K.att_class_run * tp.ranges.planes)
-
-(* The tapes of [p] over a loop of [rank] axes and a score in [acc]: output 0 on
-   pairs where it is not true everywhere, output 1 where it is not the score,
-   output 2 where it is not true everywhere, and, where [ranges], output 0's
-   ranges over a block's box where they decide some block. Raises
-   [Loop.Too_wide] as {!lower_tape}. *)
-let tapes (p : P.t) ~rank ~acc ~ranges:want =
-  let out0 = Iarray.get p.nodes (Iarray.get p.outs 0) in
-  let out1 = Iarray.get p.nodes (Iarray.get p.outs 1) in
-  let out2 = Iarray.get p.nodes (Iarray.get p.outs 2) in
-  let ranges =
-    if is_true out0 || not want then None
-    else
-      match P.ranges ~axes:rank ~outs:[| 0 |] p with
-      | exception Invalid_argument _ -> None
-      | r ->
-          let lo = Iarray.get r.nodes (Iarray.get r.outs 0) in
-          let hi = Iarray.get r.nodes (Iarray.get r.outs 1) in
-          if is_true lo then Some `Shown
-          else if is_false lo && is_true hi then None
-          else Some (`Ranges r)
-  in
-  let mask = (not (is_true out0)) && ranges <> Some `Shown in
-  let score = out1 <> P.In 0 in
-  let keep = not (is_true out2) in
-  let pair x dt =
+(* The tape of [p]'s output [out] on a pair, the score in [acc]. [None] where
+   it holds an instruction attention.cu does not run, or names too many
+   planes. *)
+let pair_tape (p : P.t) ~acc out =
+  let entry x dt =
     match x with
     | P.In 0 -> (K.att_give_score, 0, acc)
     | P.In k -> (K.att_give_load, k - 1, dt)
     | P.Coord a -> (K.att_give_coord, a, dt)
     | _ -> assert false
   in
-  (* Operands 2i and 2i + 1 of output 0's ranges bound p's operand i, the
-     score's never read; then each coordinate's from 2n. *)
+  match lower_tape p [ out ] ~entry with
+  | exception Loop.Too_wide -> None
+  | t -> if in_line t.words then Some t else None
+
+(* The tape of the least and the greatest of [p]'s output [out] over a block's
+   box, where they decide some block. *)
+let ranges_tape (p : P.t) ~rank out =
+  (* Operands 2i and 2i + 1 bound p's operand i, the score's never read; then
+     each coordinate's from 2n. *)
   let n = Iarray.length p.ins in
-  let bound x dt =
+  let entry x dt =
     match x with
     | P.In j when j < 2 * n ->
         ( (if j mod 2 = 0 then K.att_give_load_lo else K.att_give_load_hi),
@@ -246,24 +231,17 @@ let tapes (p : P.t) ~rank ~acc ~ranges:want =
         ( (if j mod 2 = 0 then K.att_give_coord_lo else K.att_give_coord_hi),
           (j - (2 * n)) / 2,
           dt )
-    | _ -> invalid_arg "Attention: a coordinate in output 0's ranges"
+    | _ -> invalid_arg "Attention: a coordinate in an output's ranges"
   in
-  let rg =
-    match ranges with
-    | Some (`Ranges r) when mask -> Some (lower_tape r [ 0; 1 ] ~entry:bound)
-    | _ -> None
-  in
-  {
-    flags =
-      ((if mask then K.att_mask else 0)
-      lor (if score then K.att_score else 0)
-      lor (if keep then K.att_keep else 0)
-      lor if Option.is_some rg then K.att_ranges else 0);
-    mask = (if mask then lower_tape p [ 0 ] ~entry:pair else no_tape);
-    score = (if score then lower_tape p [ 1 ] ~entry:pair else no_tape);
-    keep = (if keep then lower_tape p [ 2 ] ~entry:pair else no_tape);
-    ranges = Option.value rg ~default:no_tape;
-  }
+  match P.ranges ~axes:rank ~outs:[| out |] p with
+  | exception Invalid_argument _ -> None
+  | r -> (
+      let at k = Iarray.get r.nodes (Iarray.get r.outs k) in
+      if is_false (at 0) && is_true (at 1) then None
+      else
+        match lower_tape r [ 0; 1 ] ~entry with
+        | exception Loop.Too_wide -> None
+        | t -> if in_line t.words then Some t else None)
 
 (* Words *)
 
@@ -280,16 +258,20 @@ let push_int ws x =
   set ws ws.n x;
   ws.n <- ws.n + 1
 
-(* An array's descriptor, of dtype [dt] laid out by [l]: its slot and
-   dtype's code, its first element and the strides at [axes] of its
-   own. *)
-let descriptor ws ~slot (D.Any dt) l axes =
+(* An array's descriptor, of dtype [dt]: its slot and dtype's code, its first
+   element and its strides. *)
+let describe ws ~slot (D.Any dt) ~offset strides =
   let at = ws.n in
-  let st = Iarray.to_array (L.strides l) in
   push_int ws (slot lor (D.code dt lsl 16));
-  push_int ws (L.offset l);
-  Array.iter (fun a -> push_int ws st.(a)) axes;
+  push_int ws offset;
+  Array.iter (push_int ws) strides;
   at
+
+(* That of an array laid out by [l], over the strides at [axes] of its own. *)
+let descriptor ws ~slot dt l axes =
+  let st = L.strides l in
+  describe ws ~slot dt ~offset:(L.offset l)
+    (Array.map (fun a -> Iarray.get st a) axes)
 
 let range a b = Array.init (b - a) (fun i -> a + i)
 
@@ -333,265 +315,80 @@ type geometry = {
   rows : load option;
   o : load;
   lse : load;
-  paths : int list;
+  paths : path list;
 }
 
-(* A call's launches by [g] on [path] with [ve] elements a thread of a
-   tape, of the tapes [tp] over [loads], whose keys go in parts, their
-   states in the workspace; with [scores], those of the pass that stores
-   the scores there instead, its keys in one part. Raises [Too_many] where
-   its words do not fit a launch. *)
-let launches g ~path ~ve ~(tp : tapes) ~loads ~scores =
-  let planes = plane_bytes tp (ve * K.att_threads) in
-  let dv = if Option.is_some scores then 0 else g.dv in
-  let gq = g.hq / g.hk in
-  (* A path's heads of a group and rows of a head a unit, its chunks of
-     the group's heads, its tiles of the rows and its chunks of o's
-     columns. *)
-  let shape path =
-    let rt = rows_of path in
-    let hg = Int.min gq (Int.max 1 (rt / Int.min g.tq rt)) in
-    let tr = Int.min g.tq (rt / hg) in
-    let chunks = ceil_div gq hg and tiles = ceil_div g.tq tr in
-    let ncols = Int.max 1 (ceil_div dv (columns_of path)) in
-    (hg, tr, chunks, tiles, ncols)
-  in
-  let hg, tr, chunks, tiles, ncols = shape path in
-  let units = g.nb * g.hk * chunks * tiles in
-  let nblk = ceil_div g.tk K.att_keys in
-  (* The parts follow the groups of the call's first path, whichever path
-     runs: a tile of 16 rows, taken where a program leaves a tile of 128
-     too little shared memory, keeps the call's association. *)
-  let groups =
-    let _, _, chunks, tiles, ncols = shape (List.hd g.paths) in
-    g.nb * g.hk * chunks * tiles * ncols
-  in
-  let parts, pblocks =
-    if Option.is_some scores || groups >= parts_aim || nblk < 8 then (1, nblk)
-    else
-      let want =
-        Int.min (ceil_div parts_aim groups) (Int.min (nblk / 4) 65535)
-      in
-      if want < 2 then (1, nblk)
-      else
-        let pb = ceil_div nblk want in
-        (ceil_div nblk pb, pb)
-  in
-  let accb = if g.acc = D.Any D.Float64 then 8 else 4 in
-  let rows = g.nb * g.hq * g.tq in
-  (* Slots: the arrays read, then o, lse and the workspace or the
-     scores. *)
-  let reads =
-    [ g.q; g.k; g.v ] @ Option.to_list g.table @ Option.to_list g.lengths
-    @ Option.to_list g.starts @ Option.to_list g.rows @ Array.to_list loads
-  in
-  let nreads = List.length reads in
-  let work =
-    if Option.is_some scores then scores
-    else if parts > 1 then Some (lazy Launch.workspace)
-    else None
-  in
-  let work_bytes =
-    if Option.is_none scores && parts > 1 then parts * rows * (g.dv + 2) * accb
-    else 0
-  in
-  let writes = [ Lazy.force g.o.buffer; Lazy.force g.lse.buffer ] in
-  let nslots = nreads + 2 + Option.fold ~none:0 ~some:(fun _ -> 1) work in
-  let ws = { b = Bytes.make (8 * K.att_words) '\000'; n = 0 } in
-  for _ = 0 to K.att_header + nslots - 1 do
-    push_int ws 0
+(* The loop's shape. *)
+let loop_shape g = Array.concat [ g.lead; [| g.hq; g.tq; g.tk |] ]
+
+(* The keys' blocks. *)
+let blocks g = ceil_div g.tk K.att_keys
+
+(* The contiguous strides of [shape], [0] along an axis of one element. *)
+let strides shape =
+  let st = Array.make (Array.length shape) 0 and m = ref 1 in
+  for a = Array.length shape - 1 downto 0 do
+    if shape.(a) > 1 then st.(a) <- !m;
+    m := !m * shape.(a)
   done;
-  let set i x = set ws i x in
-  set K.att_kernel path;
-  set K.att_nlead g.nl;
-  set K.att_lead ws.n;
-  Array.iter (push_int ws) g.lead;
-  set K.att_b g.nb;
-  set K.att_hq g.hq;
-  set K.att_hk g.hk;
-  set K.att_tq g.tq;
-  set K.att_tk g.tk;
-  set K.att_dk g.dk;
-  set K.att_dv dv;
-  set K.att_dt g.dts;
-  let s =
-    if g.acc = D.Any D.Float64 then g.scale
-    else Int32.float_of_bits (Int32.bits_of_float g.scale)
+  st
+
+(* Outputs
+
+   Each output of the pair program is a program of its own to the launch that
+   computes it: output 1 to the attention kernel, outputs 0 and 2 each to one
+   of attention_bits. *)
+
+(* A program of one output, over the score and [loads]. *)
+type output = { p : P.t; loads : load array }
+
+(* Output [k] of [p] over [loads], over the operands it reads. *)
+let output (p : P.t) (loads : load array) k =
+  let live = reached p [ k ] in
+  let used = Array.make (Iarray.length p.ins) false in
+  used.(0) <- true;
+  Iarray.iteri
+    (fun i nd ->
+      match nd with P.In k when live.(i) -> used.(k) <- true | _ -> ())
+    p.nodes;
+  let kept =
+    List.filter (fun k -> used.(k)) (List.init (Array.length used) Fun.id)
   in
-  Bytes.set_int64_le ws.b (8 * K.att_scale) (Int64.bits_of_float s);
-  set K.att_page g.page;
-  set K.att_pages g.pages;
-  set K.att_n g.n;
-  let four = range g.nl (g.nl + 3) and lead_axes = range 0 g.nl in
-  let desc ~slot (x : load) axes = descriptor ws ~slot x.dt x.layout axes in
-  set K.att_q (desc ~slot:0 g.q (range 0 g.rank));
-  let kv_axes = if g.page > 0 then range 0 4 else range 0 (g.nl + 3) in
-  set K.att_k (desc ~slot:1 g.k kv_axes);
-  set K.att_values (desc ~slot:2 g.v kv_axes);
-  let next = ref 3 in
-  let given word x axes =
-    Option.iter
-      (fun x ->
-        set word (desc ~slot:!next x axes);
-        incr next)
-      x
-  in
-  (* A table read by rows is [[n; max_pages]]. *)
-  let table_axes = if Option.is_some g.rows then 2 else g.nl + 1 in
-  given K.att_table g.table (range 0 table_axes);
-  given K.att_lengths g.lengths lead_axes;
-  given K.att_starts g.starts lead_axes;
-  given K.att_rows g.rows lead_axes;
-  let load_slot = !next in
-  set K.att_o (desc ~slot:nreads g.o (range 0 g.rank));
-  set K.att_lse (desc ~slot:(nreads + 1) g.lse (range 0 (g.rank - 1)));
-  set K.att_work (nreads + 2);
-  set K.att_hg hg;
-  set K.att_tr tr;
-  set K.att_chunks chunks;
-  set K.att_tiles tiles;
-  set K.att_units units;
-  set K.att_parts parts;
-  set K.att_pblocks pblocks;
-  set K.att_v ve;
-  set K.att_shared (fst (layout path ~keeps:(keeps tp) ~planes));
-  set K.att_flags
-    (tp.flags lor if Option.is_some scores then K.att_scores else 0);
-  (* The loads' table, then their descriptors. *)
-  let table_at = ws.n in
-  set K.att_loads table_at;
-  Array.iter (fun _ -> push_int ws 0) loads;
-  Array.iteri
-    (fun j x ->
-      set (table_at + j)
-        (desc ~slot:(load_slot + j) x (Array.append lead_axes four)))
-    loads;
-  let table g =
-    let at = ws.n in
-    push_int ws (List.length g);
-    List.iter
-      (fun (kind, i, q) -> push_int ws (kind lor (i lsl 8) lor (q lsl 32)))
-      g;
-    at
-  in
-  let place (x : tape) ~at ~n ~given =
-    set given (table x.given);
-    set at ws.n;
-    let n' = Bytes.length x.words / 8 in
-    set n n';
-    if ws.n + n' > K.att_words then raise Too_many;
-    Bytes.blit x.words 0 ws.b (8 * ws.n) (8 * n');
-    ws.n <- ws.n + n'
-  in
-  place tp.mask ~at:K.att_mask_at ~n:K.att_mask_n ~given:K.att_mask_given;
-  place tp.score ~at:K.att_score_at ~n:K.att_score_n ~given:K.att_score_given;
-  place tp.keep ~at:K.att_keep_at ~n:K.att_keep_n ~given:K.att_keep_given;
-  place tp.ranges ~at:K.att_ranges_at ~n:K.att_ranges_n
-    ~given:K.att_ranges_given;
-  set K.att_mask_out tp.mask.outs.(0);
-  set K.att_score_out tp.score.outs.(1);
-  set K.att_keep_out tp.keep.outs.(2);
-  set K.att_ranges_lo tp.ranges.outs.(0);
-  set K.att_ranges_hi tp.ranges.outs.(1);
-  let params = ws.b in
-  (* The buffers once the words fit. *)
-  let reads = List.map (fun (x : load) -> Lazy.force x.buffer) reads in
-  let writes = writes @ Option.to_list (Option.map Lazy.force work) in
-  let refs =
-    Launch.slot_refs ~header:K.att_header ~reads:(List.length reads)
-      ~writes:(List.length writes)
-  in
-  let launch kernel ~gx ~gy ~gz ~shared =
-    {
-      Launch.kernel;
-      size = 8 * K.att_words;
-      base = 0;
-      refs;
-      args =
-        {
-          Rig.Submission.groups = (gx, gy, gz);
-          threads = (K.att_threads, 1, 1);
-          shared;
-          params;
-        };
-    }
-  in
-  let main =
-    launch attention_kernel ~gx:(Int.min units 0x7fffffff)
-      ~gy:(Int.min ncols 65535) ~gz:parts
-      ~shared:(snd (layout path ~keeps:(keeps tp) ~planes))
-  in
-  let launches =
-    if parts = 1 then [| main |]
-    else
-      let merged = Int.min (ceil_div (rows * (g.dv + 1)) K.att_threads) 65535 in
-      [| main; launch merge_kernel ~gx:merged ~gy:1 ~gz:1 ~shared:0 |]
+  let index = Array.make (Array.length used) (-1) in
+  List.iteri (fun j k -> index.(k) <- j) kept;
+  let nodes =
+    Iarray.map
+      (function
+        | P.In k when index.(k) >= 0 -> P.In index.(k)
+        | P.In k ->
+            let (D.Any d) = Iarray.get p.ins k in
+            P.Const (D.Any d, String.make (D.bytes d 1) '\000')
+        | nd -> nd)
+      p.nodes
   in
   {
-    Launch.launches;
-    buffers = Array.of_list (reads @ writes);
-    workspace = work_bytes;
-    tickets = 0;
-    kept = true;
-    frees = [];
+    p =
+      P.v
+        ~ins:(Iarray.of_list (List.map (Iarray.get p.ins) kept))
+        nodes
+        ~outs:(Iarray.of_list [ Iarray.get p.outs k ]);
+    loads =
+      Array.of_list (List.map (fun k -> loads.(k - 1)) (List.tl kept));
   }
 
-(* The call of [p] over [loads] on the first of [g]'s paths whose tapes'
-   planes fit beside it, with output 0's ranges, else without them. [None]
-   where a tape holds an instruction the kernel does not run, or does not
-   fit a launch's planes or parameters. *)
-let fit g (p : P.t) loads =
-  let attempt ~ranges =
-    match tapes p ~rank:g.rank ~acc:g.acc ~ranges with
-    | exception Loop.Too_wide -> None
-    | tp
-      when not
-             (List.for_all
-                (fun t -> in_line t.words)
-                [ tp.mask; tp.score; tp.keep; tp.ranges ]) ->
-        None
-    | tp -> (
-        let fits path v =
-          snd
-            (layout path ~keeps:(keeps tp)
-               ~planes:(plane_bytes tp (v * K.att_threads)))
-          <= shared_most
-        in
-        let chosen =
-          List.find_map
-            (fun path ->
-              Option.map
-                (fun v -> (path, v))
-                (List.find_opt (fits path) [ K.att_most_v; 2; 1 ]))
-            g.paths
-        in
-        match chosen with
-        | None -> None
-        | Some (path, ve) -> (
-            match launches g ~path ~ve ~tp ~loads ~scores:None with
-            | exception Too_many -> None
-            | c -> Some c))
-  in
-  match attempt ~ranges:true with
-  | Some c -> Some c
-  | None -> attempt ~ranges:false
+(* The output that is load [x]. *)
+let loaded g x =
+  {
+    p =
+      P.v
+        ~ins:(Iarray.of_list [ g.acc; x.dt ])
+        (Iarray.of_list [ P.In 1 ])
+        ~outs:(Iarray.of_list [ 0 ]);
+    loads = [| x |];
+  }
 
-(* Programs past the kernel
-
-   A program whose tapes do not fit the kernel's planes or parameters computes
-   in part through map, into temporaries the kernel reads as loads, the first
-   plan that fits of: output 0, output 2 or both into temporaries; each node of
-   output 1 that reads no score but that a node reading it reads, with them;
-   output 1 itself from the scores a first pass stores, with outputs 0 and 2 in
-   the kernel or temporaries. A temporary spans the axes its node's leaves vary
-   along, a load's of more than one element and a stride and a coordinate's, and
-   is broadcast along the others. *)
-
-(* A temporary: its node of the call's program, its dtype and whether it
-   varies along each axis. *)
-type temp = { node : int; tdt : D.any; along : bool array }
-
-(* The axes along which each node of [p] over [loads] varies. *)
+(* The axes along which each node of [p] over [loads] varies: a load's of more
+   than one element and a stride, and a coordinate's. *)
 let varying (p : P.t) (loads : load array) rank =
   let n = Iarray.length p.nodes in
   let along = Array.make_matrix n rank false in
@@ -609,10 +406,463 @@ let varying (p : P.t) (loads : load array) rank =
       | Op1 _ | Op2 _ | Op3 _ ->
           List.iter
             (fun o ->
-              Array.iteri (fun a x -> if x then along.(i).(a) <- true) along.(o))
+              Array.iteri
+                (fun a x -> if x then along.(i).(a) <- true)
+                along.(o))
             (operands_of nd))
     p.nodes;
   along
+
+(* Launches
+
+   A step is launches over the same slots and those slots' buffers. *)
+
+type step = Launch.t list * Rig.Buffer.t list
+
+(* Parameters of [slots] slots over a loop of lead extents [lead], [hq] heads,
+   [tq] rows and [g]'s keys. *)
+let parameters g ~slots ~lead ~hq ~tq =
+  let ws = { b = Bytes.make (8 * K.att_words) '\000'; n = 0 } in
+  for _ = 1 to K.att_header + slots do
+    push_int ws 0
+  done;
+  set ws K.att_nlead g.nl;
+  set ws K.att_lead ws.n;
+  Array.iter (push_int ws) lead;
+  set ws K.att_b (Array.fold_left ( * ) 1 lead);
+  set ws K.att_hq hq;
+  set ws K.att_tq tq;
+  set ws K.att_tk g.tk;
+  ws
+
+(* The loads' table and their descriptors, from slot [slot]. *)
+let set_loads (ws : words) g ~slot (loads : load array) =
+  let at = ws.n in
+  set ws K.att_loads at;
+  Array.iter (fun _ -> push_int ws 0) loads;
+  Array.iteri
+    (fun j (x : load) ->
+      set ws (at + j)
+        (descriptor ws ~slot:(slot + j) x.dt x.layout (range 0 g.rank)))
+    loads
+
+(* [t]'s planes' table and words, their places in the header words [given],
+   [at] and [n]. *)
+let set_tape (ws : words) (t : tape) ~at ~n ~given =
+  set ws given ws.n;
+  push_int ws (List.length t.given);
+  List.iter
+    (fun (kind, i, q) -> push_int ws (kind lor (i lsl 8) lor (q lsl 32)))
+    t.given;
+  let n' = Bytes.length t.words / 8 in
+  if ws.n + n' > K.att_words then raise Too_many;
+  set ws at ws.n;
+  set ws n n';
+  Bytes.blit t.words 0 ws.b (8 * ws.n) (8 * n');
+  ws.n <- ws.n + n'
+
+let set_pair_tape ws (t : tape) ~v =
+  set_tape ws t ~at:K.att_tape_at ~n:K.att_tape_n ~given:K.att_tape_given;
+  set ws K.att_tape_out (List.hd t.outs);
+  set ws K.att_v v
+
+let launch kernel ws ~refs ~groups ~shared =
+  {
+    Launch.kernel;
+    size = 8 * K.att_words;
+    base = 0;
+    refs;
+    args =
+      {
+        Rig.Submission.groups;
+        threads = (K.att_threads, 1, 1);
+        shared;
+        params = ws.b;
+      };
+  }
+
+(* The bytes of a tape's planes over [e] elements. *)
+let plane_bytes (t : tape) e = 4 * t.planes * e
+
+(* The most elements a thread, at most [K.att_most_v], for which [bytes] of
+   a group's shared memory fit it. *)
+let elements bytes =
+  List.find_opt (fun v -> bytes v <= shared_most) [ K.att_most_v; 2; 1 ]
+
+(* A band of a call: some key heads, the first counted over the lead indices,
+   by some rows of each of their heads. *)
+type band = { head : int; heads : int; row : int; rows : int }
+
+(* A band's words of an output's bits: the extents of the lead axes, the heads
+   and the rows that have words of their own in the call, and the band's heads
+   among them, over the lead indices, and rows. *)
+type span = {
+  own : int array;
+  over : int;
+  first : int;
+  row : int;
+  rows : int;
+}
+
+(* The words in [band] of an output that varies along [along]. The other axes
+   share them, but in a band of some of the call's heads each head has its own
+   where the heads or the lead indices do not all share them. *)
+let span_of g along (band : band) =
+  let own =
+    Array.mapi
+      (fun a n -> if along.(a) then n else 1)
+      (Array.sub (loop_shape g) 0 (g.nl + 2))
+  in
+  let over = Array.fold_left ( * ) 1 (Array.sub own 0 (g.nl + 1)) in
+  let row, rows =
+    if along.(g.nl + 1) then (band.row, band.rows) else (0, 1)
+  in
+  if over = 1 || band.heads = g.nb * g.hk then
+    { own; over; first = 0; row; rows }
+  else
+    let gq = g.hq / g.hk in
+    let own = Array.concat [ g.lead; [| g.hq; own.(g.nl + 1) |] ] in
+    { own; over = band.heads * gq; first = band.head * gq; row; rows }
+
+let span_bytes g x = 8 * x.over * x.rows * blocks g
+
+(* The greatest of 1 to [n] that is [ok], as every lower one then is: 1 where
+   none is. *)
+let greatest n ok =
+  let rec go lo hi =
+    if hi - lo < 2 then lo
+    else
+      let m = lo + ((hi - lo) / 2) in
+      if ok m then go m hi else go lo m
+  in
+  if ok n then n else go 1 n
+
+(* [g]'s bands, in order: the whole call where the words of the outputs that
+   vary along [alongs] fit [bits_most], or else as many rows of every head as
+   fit, or as many key heads where not even a tile of [tr] rows of every head
+   does. A tile of one key head is a band whatever its words take. *)
+let bands g ~tr alongs =
+  let all = g.nb * g.hk and most = Atomic.get bits_most in
+  let tiles = ceil_div g.tq tr in
+  let fits heads tiles =
+    let band = { head = 0; heads; row = 0; rows = Int.min g.tq (tiles * tr) } in
+    let add n along = n + span_bytes g (span_of g along band) in
+    List.fold_left add 0 alongs <= most
+  in
+  let heads = greatest all (fun n -> fits n 1) in
+  let rows = tr * greatest tiles (fits heads) in
+  let cut n step = List.init (ceil_div n step) (fun i -> i * step) in
+  List.concat_map
+    (fun head ->
+      List.map
+        (fun row ->
+          {
+            head;
+            heads = Int.min heads (all - head);
+            row;
+            rows = Int.min rows (g.tq - row);
+          })
+        (cut g.tq rows))
+    (cut all heads)
+
+(* An output's bits of a band in the workspace: the step that writes them, and
+   the first word and the strides, over the lead axes, the heads and the rows,
+   that place them by the heads and rows of the call. *)
+type bits = { step : step; offset : int; strides : int array }
+
+(* The bits of [x], which varies along [along], in [band] from byte [from] of
+   the workspace. Its ranges class the blocks where they fit the launch too.
+   [None] where [x]'s tape does not run in the kernel or does not fit a
+   launch. *)
+let bits_of g x along band ~from =
+  let w = span_of g along band and n = blocks g in
+  let hq = w.own.(g.nl) in
+  let tiles = ceil_div w.rows K.att_bit_rows in
+  let runs = ceil_div n K.att_class_run in
+  let units = w.over * tiles * runs in
+  let strides =
+    let held = Array.copy w.own in
+    held.(g.nl + 1) <- w.rows;
+    Array.map (( * ) n) (strides held)
+  in
+  (* A band of one row still lies at its row of the call. *)
+  if w.own.(g.nl + 1) > 1 then strides.(g.nl + 1) <- n;
+  let offset = (from / 8) - (n * ((w.first * w.rows) + w.row)) in
+  let nloads = Array.length x.loads in
+  let attempt t ranges =
+    let planes v =
+      Int.max
+        (plane_bytes t (v * K.att_threads))
+        (Option.fold ~none:0
+           ~some:(fun r -> plane_bytes r K.att_class_run)
+           ranges)
+    in
+    match elements (fun v -> planes v + K.att_class_run) with
+    | None -> None
+    | Some v -> (
+        match
+          let ws =
+            parameters g ~slots:(nloads + 1) ~lead:(Array.sub w.own 0 g.nl) ~hq
+              ~tq:(w.row + w.rows)
+          in
+          set ws K.att_head w.first;
+          set ws K.att_row w.row;
+          set ws K.att_units units;
+          set ws K.att_runs runs;
+          set ws K.att_tiles tiles;
+          set ws K.att_shared (planes v);
+          set ws K.att_bits
+            (describe ws ~slot:nloads (D.Any D.Int64) ~offset strides);
+          set_loads ws g ~slot:0 x.loads;
+          set_pair_tape ws t ~v;
+          Option.iter
+            (fun r ->
+              set ws K.att_flags K.att_ranges;
+              set_tape ws r ~at:K.att_ranges_at ~n:K.att_ranges_n
+                ~given:K.att_ranges_given;
+              set ws K.att_ranges_lo (List.nth r.outs 0);
+              set ws K.att_ranges_hi (List.nth r.outs 1))
+            ranges;
+          ws
+        with
+        | exception Too_many -> None
+        | ws ->
+            let refs =
+              Launch.slot_refs ~header:K.att_header ~reads:nloads ~writes:1
+            in
+            let l =
+              launch bits_kernel ws ~refs
+                ~groups:(Int.min units 0x7fffffff, 1, 1)
+                ~shared:(planes v + K.att_class_run)
+            in
+            let reads =
+              List.map (fun x -> Lazy.force x.buffer) (Array.to_list x.loads)
+            in
+            let step = ([ l ], reads @ [ Launch.workspace ]) in
+            Some { step; offset; strides })
+  in
+  match pair_tape x.p ~acc:g.acc 0 with
+  | None -> None
+  | Some t -> (
+      match ranges_tape x.p ~rank:g.rank 0 with
+      | None -> attempt t None
+      | r -> (
+          match attempt t r with None -> attempt t None | b -> b))
+
+(* [path]'s cut of a call's queries: the heads of a group and rows of a head a
+   unit, its chunks of the group's heads, its tiles of the rows and its chunks
+   of o's columns. *)
+let cut g path =
+  let gq = g.hq / g.hk and rt = (path : path).rows in
+  let hg = Int.min gq (Int.max 1 (rt / Int.min g.tq rt)) in
+  let tr = Int.min g.tq (rt / hg) in
+  let ncols = Int.max 1 (ceil_div g.dv path.columns) in
+  (hg, tr, ceil_div gq hg, ceil_div g.tq tr, ncols)
+
+(* The keys' parts and a part's blocks. They follow the groups of the call's
+   first path, whichever path runs: a tile of 16 rows, taken where a program
+   leaves a tile of 128 too little shared memory, keeps the call's
+   association. *)
+let parts g =
+  let _, _, chunks, tiles, ncols = cut g (List.hd g.paths) in
+  let groups = g.nb * g.hk * chunks * tiles * ncols and n = blocks g in
+  let want =
+    if groups >= parts_aim || n < 8 then 1
+    else Int.min (ceil_div parts_aim groups) (Int.min (n / 4) 65535)
+  in
+  let pb = if want < 2 then n else ceil_div n want in
+  ((if want < 2 then 1 else ceil_div n pb), pb)
+
+(* The bytes of the parts' states, a multiple of 8. *)
+let state_bytes g =
+  let n, _ = parts g in
+  let a = if g.acc = D.Any D.Float64 then 8 else 4 in
+  if n = 1 then 0
+  else ((n * g.nb * g.hq * g.tq * (g.dv + 2) * a) + 7) land lnot 7
+
+(* What a launch of the attention kernel computes: o and lse, over the pairs of
+   outputs 0 and 2's bits where not every pair's, with output 1 where it is not
+   the score; or the score of each pair of present keys, into a load's
+   buffer. *)
+type pass =
+  | Results of { mask : bits option; keep : bits option; score : output option }
+  | Scores of load
+
+(* The step of [pass] over [band] on the first of [g]'s paths whose tape's
+   planes fit beside it. Every band leaves its rows' states at their places in
+   the call, so the parts merge after the last one. [None] where output 1's tape
+   does not run in the kernel or does not fit a launch. *)
+let main g (band : band) pass =
+  let mask, keep, score, scores =
+    match pass with
+    | Results r -> (r.mask, r.keep, r.score, None)
+    | Scores x -> (None, None, None, Some x)
+  in
+  let g = if Option.is_some scores then { g with dv = 0 } else g in
+  let nparts, pblocks =
+    if Option.is_some scores then (1, blocks g) else parts g
+  in
+  let loads = match score with None -> [||] | Some x -> x.loads in
+  let attempt tape =
+    let planes v =
+      match tape with None -> 0 | Some t -> plane_bytes t (v * K.att_threads)
+    in
+    let fits path =
+      let shared v = snd (layout path ~planes:(planes v)) in
+      Option.map (fun v -> (path, v)) (elements shared)
+    in
+    match List.find_map fits g.paths with
+    | None -> None
+    | Some (path, v) -> (
+        let hg, tr, chunks, _, ncols = cut g path in
+        let tiles = ceil_div band.rows tr in
+        let units = band.heads * chunks * tiles in
+        let start, shared = layout path ~planes:(planes v) in
+        (* Slots: the arrays read, then o, lse and the workspace or the
+           scores. *)
+        let reads =
+          [ g.q; g.k; g.v ] @ Option.to_list g.table
+          @ Option.to_list g.lengths @ Option.to_list g.starts
+          @ Option.to_list g.rows @ Array.to_list loads
+        in
+        let nreads = List.length reads in
+        match
+          let ws =
+            parameters g ~slots:(nreads + 3) ~lead:g.lead ~hq:g.hq ~tq:g.tq
+          in
+          let set i x = set ws i x in
+          set K.att_hk g.hk;
+          set K.att_dk g.dk;
+          set K.att_dv g.dv;
+          set K.att_dt g.dts;
+          let s =
+            if g.acc = D.Any D.Float64 then g.scale
+            else Int32.float_of_bits (Int32.bits_of_float g.scale)
+          in
+          Bytes.set_int64_le ws.b (8 * K.att_scale) (Int64.bits_of_float s);
+          set K.att_page g.page;
+          set K.att_pages g.pages;
+          set K.att_n g.n;
+          let desc ~slot (x : load) axes =
+            descriptor ws ~slot x.dt x.layout axes
+          in
+          let lead_axes = range 0 g.nl in
+          set K.att_q (desc ~slot:0 g.q (range 0 g.rank));
+          let kv_axes = if g.page > 0 then range 0 4 else range 0 g.rank in
+          set K.att_k (desc ~slot:1 g.k kv_axes);
+          set K.att_values (desc ~slot:2 g.v kv_axes);
+          let next = ref 3 in
+          let given word x axes =
+            Option.iter
+              (fun x ->
+                set word (desc ~slot:!next x axes);
+                incr next)
+              x
+          in
+          (* A table read by rows is [[n; max_pages]]. *)
+          let table_axes = if Option.is_some g.rows then 2 else g.nl + 1 in
+          given K.att_table g.table (range 0 table_axes);
+          given K.att_lengths g.lengths lead_axes;
+          given K.att_starts g.starts lead_axes;
+          given K.att_rows g.rows lead_axes;
+          set_loads ws g ~slot:!next loads;
+          set K.att_o (desc ~slot:nreads g.o (range 0 g.rank));
+          set K.att_lse (desc ~slot:(nreads + 1) g.lse (range 0 (g.rank - 1)));
+          set K.att_work (nreads + 2);
+          let bits word b =
+            Option.iter
+              (fun b ->
+                set word
+                  (describe ws ~slot:(nreads + 2) (D.Any D.Int64)
+                     ~offset:b.offset b.strides))
+              b
+          in
+          bits K.att_bits mask;
+          bits K.att_keep keep;
+          set K.att_hg hg;
+          set K.att_tr tr;
+          set K.att_chunks chunks;
+          set K.att_tiles tiles;
+          set K.att_head band.head;
+          set K.att_row band.row;
+          set K.att_units units;
+          set K.att_parts nparts;
+          set K.att_pblocks pblocks;
+          set K.att_shared start;
+          set K.att_flags
+            (if Option.is_some scores then K.att_scores
+             else if Option.is_some tape then K.att_score
+             else 0);
+          Option.iter (set_pair_tape ws ~v) tape;
+          ws
+        with
+        | exception Too_many -> None
+        | ws ->
+            let work =
+              match scores with
+              | Some x -> Lazy.force x.buffer
+              | None -> Launch.workspace
+            in
+            let buffers =
+              List.map (fun (x : load) -> Lazy.force x.buffer) reads
+              @ [ Lazy.force g.o.buffer; Lazy.force g.lse.buffer; work ]
+            in
+            let refs =
+              Launch.slot_refs ~header:K.att_header ~reads:nreads ~writes:3
+            in
+            let l =
+              launch path.kernel ws ~refs ~shared
+                ~groups:(Int.min units 0x7fffffff, Int.min ncols 65535, nparts)
+            in
+            let last =
+              band.head + band.heads = g.nb * g.hk
+              && band.row + band.rows = g.tq
+            in
+            let elements = g.nb * g.hq * g.tq * (g.dv + 1) in
+            let merge =
+              launch path.merge ws ~refs ~shared:0
+                ~groups:
+                  (Int.min (ceil_div elements K.att_threads) 65535, 1, 1)
+            in
+            let launches = if nparts > 1 && last then [ l; merge ] else [ l ] in
+            Some (launches, buffers))
+  in
+  match score with
+  | None -> attempt None
+  | Some x -> (
+      match pair_tape x.p ~acc:g.acc 0 with
+      | None -> None
+      | t -> attempt t)
+
+(* The call of [steps] in order, the device's workspace of [workspace]
+   bytes. The device keeps its submission where [kept]. *)
+let call_of ?(kept = true) (steps : step list) ~workspace ~frees =
+  let _, launches =
+    List.fold_left_map
+      (fun base (ls, bs) ->
+        (base + List.length bs, List.map (fun l -> { l with Launch.base }) ls))
+      0 steps
+  in
+  {
+    Launch.launches = Array.of_list (List.concat launches);
+    buffers = Array.of_list (List.concat_map snd steps);
+    workspace;
+    tickets = 0;
+    kept;
+    frees;
+  }
+
+(* Programs past the kernels
+
+   An output whose tape does not fit its launch computes in part through map,
+   into temporaries the launch reads as loads. Output 0 or 2 is one temporary.
+   Output 1 is each node that reads no score but that a node reading it reads,
+   in temporaries, or itself from the scores a first pass stores. A temporary spans
+   the axes its node varies along and is broadcast along the others. *)
+
+(* A temporary: its node of the call's program, its load over the loop and its
+   shape, one element along the axes it does not vary along. *)
+type temp = { node : int; load : load; shape : int array }
 
 (* Whether each node of [p] reads the score, through its operands. *)
 let scored (p : P.t) =
@@ -649,10 +899,10 @@ let frontier (p : P.t) =
     p.nodes;
   List.filter (fun i -> marked.(i)) (List.init (Iarray.length p.nodes) Fun.id)
 
-(* [p] with output 1 read through operand [subs i] in place of each node [i] it
-   maps, its other nodes reading the score copied past [p]'s, and with outputs 0
-   and 2 the operands [out0] and [out2] where given, over operands [ins]. *)
-let rewrite (p : P.t) ~ins ~subs ~out0 ~out2 =
+(* Output 1 of [p] over [loads], read from the temporaries [ts] in place of
+   their nodes, its other nodes reading the score copied past [p]'s. *)
+let over_temps (p : P.t) loads ts =
+  let nins = Iarray.length p.ins in
   let nodes = ref (List.rev (Iarray.to_list p.nodes)) in
   let n = ref (Iarray.length p.nodes) in
   let add x =
@@ -661,80 +911,32 @@ let rewrite (p : P.t) ~ins ~subs ~out0 ~out2 =
     !n - 1
   in
   let s = scored p and live = reached p [ 1 ] in
-  let copy = Array.init (Iarray.length p.nodes) Fun.id in
+  let c = Array.init (Iarray.length p.nodes) Fun.id in
   Iarray.iteri
     (fun i nd ->
       if live.(i) then
-        match subs i with
-        | Some j -> copy.(i) <- add (P.In j)
-        | None when s.(i) && computed nd ->
-            let c = copy in
-            copy.(i) <-
-              add
-                (match nd with
-                | P.Op1 (k, dt, a) -> P.Op1 (k, dt, c.(a))
-                | Op2 (k, a, b) -> Op2 (k, c.(a), c.(b))
-                | Op3 (k, a, b, d) -> Op3 (k, c.(a), c.(b), c.(d))
-                | x -> x)
+        match List.find_index (fun t -> t.node = i) ts with
+        | Some j -> c.(i) <- add (P.In (nins + j))
+        | None when s.(i) ->
+            c.(i) <-
+              (match nd with
+              | P.Op1 (k, dt, a) -> add (P.Op1 (k, dt, c.(a)))
+              | Op2 (k, a, b) -> add (P.Op2 (k, c.(a), c.(b)))
+              | Op3 (k, a, b, d) -> add (P.Op3 (k, c.(a), c.(b), c.(d)))
+              | In _ | Coord _ | Const _ -> i)
         | None -> ())
     p.nodes;
-  let o1 = copy.(Iarray.get p.outs 1) in
-  let o0 =
-    match out0 with Some j -> add (P.In j) | None -> Iarray.get p.outs 0
+  let temps = List.map (fun t -> t.load) ts in
+  let ins =
+    Iarray.append p.ins
+      (Iarray.of_list (List.map (fun (x : load) -> x.dt) temps))
   in
-  let o2 =
-    match out2 with Some j -> add (P.In j) | None -> Iarray.get p.outs 2
-  in
-  P.v ~ins
-    (Iarray.of_list (List.rev !nodes))
-    ~outs:(Iarray.of_list [ o0; o1; o2 ])
-
-(* [p] over its operands that its outputs read, the score kept, and those
-   operands' loads. *)
-let compact (p : P.t) (loads : load array) =
-  let live = reached p [ 0; 1; 2 ] in
-  let used = Array.make (Iarray.length p.ins) false in
-  used.(0) <- true;
-  Iarray.iteri
-    (fun i nd ->
-      match nd with P.In k when live.(i) -> used.(k) <- true | _ -> ())
-    p.nodes;
-  let index = Array.make (Array.length used) (-1) and m = ref 0 in
-  Array.iteri
-    (fun k u ->
-      if u then (
-        index.(k) <- !m;
-        incr m))
-    used;
-  let kept =
-    List.filter (fun k -> used.(k)) (List.init (Array.length used) Fun.id)
-  in
-  let nodes =
-    Iarray.map
-      (function
-        | P.In k when index.(k) >= 0 -> P.In index.(k)
-        | P.In k ->
-            let (D.Any d) = Iarray.get p.ins k in
-            P.Const (D.Any d, String.make (D.bytes d 1) '\000')
-        | nd -> nd)
-      p.nodes
-  in
-  ( P.v
-      ~ins:(Iarray.of_list (List.map (Iarray.get p.ins) kept))
-      nodes ~outs:p.outs,
-    Array.of_list
-      (List.filter_map
-         (fun k -> if k = 0 then None else Some loads.(k - 1))
-         kept) )
-
-(* The contiguous strides of [shape], [0] along an axis of one element. *)
-let strides shape =
-  let st = Array.make (Array.length shape) 0 and m = ref 1 in
-  for a = Array.length shape - 1 downto 0 do
-    if shape.(a) > 1 then st.(a) <- !m;
-    m := !m * shape.(a)
-  done;
-  st
+  output
+    (P.v ~ins
+       (Iarray.of_list (List.rev !nodes))
+       ~outs:(Iarray.of_list [ c.(Iarray.get p.outs 1) ]))
+    (Array.append loads (Array.of_list temps))
+    0
 
 (* [x] read over [shape], its offset and strides kept: where a
    temporary's node does not vary along an axis, the index 0 there stands
@@ -747,27 +949,23 @@ let over shape (x : load) =
           (Iarray.of_array shape))
        (Lazy.force x.buffer))
 
-(* The loop's shape. *)
-let loop_shape g = Array.concat [ g.lead; [| g.hq; g.tq; g.tk |] ]
-
-(* The temporary of [t]: its load over the loop and its shape, one element
-   along the axes it does not vary along. *)
-let temp_load g dev t =
-  let full = loop_shape g in
-  let shape = Array.mapi (fun a x -> if t.along.(a) then x else 1) full in
-  let (D.Any d) = t.tdt in
+(* The temporary of node [i] of [p] over [loads]. *)
+let temp g dev (p : P.t) loads i =
+  let along = (varying p loads g.rank).(i) and full = loop_shape g in
+  let shape = Array.mapi (fun a x -> if along.(a) then x else 1) full in
+  let (D.Any d) = P.dtype p i in
   let n = Array.fold_left ( * ) 1 shape in
   let buffer = lazy (Rig.Buffer.create dev (D.bytes d n)) in
   let layout =
     L.v ~strides:(Iarray.of_array (strides shape)) (Iarray.of_array full)
   in
-  ({ dt = t.tdt; layout; buffer }, shape)
+  { node = i; load = { dt = D.Any d; layout; buffer }; shape }
 
 let ( let* ) = Result.bind
 
-(* The calls of a map of [p]'s nodes [ts] into their temporaries [xs],
-   one map for each shape. *)
-let map_temps (p : P.t) ~user ts xs =
+(* The calls of a map of [p]'s nodes into their temporaries [ts], one map for
+   each shape. *)
+let map_temps (p : P.t) ~user ts =
   (* p's nodes over the user's loads alone: operand 0, the score, is read
      by none of them. *)
   let ins = Iarray.sub p.ins ~pos:1 ~len:(Iarray.length p.ins - 1) in
@@ -781,26 +979,22 @@ let map_temps (p : P.t) ~user ts xs =
         | nd -> nd)
       p.nodes
   in
-  let shapes = List.sort_uniq compare (List.map (fun (_, s) -> s) xs) in
+  let shapes = List.sort_uniq compare (List.map (fun t -> t.shape) ts) in
   List.fold_left
     (fun acc shape ->
       let* steps = acc in
-      let pairs =
-        List.filter (fun (_, (_, s)) -> s = shape) (List.combine ts xs)
-      in
-      let outs =
-        Iarray.of_list (List.map (fun ((t : temp), _) -> t.node) pairs)
-      in
+      let ts = List.filter (fun t -> t.shape = shape) ts in
+      let outs = Iarray.of_list (List.map (fun t -> t.node) ts) in
       let dsts =
         Iarray.of_list
           (List.map
-             (fun (_, ((x : load), _)) ->
-               let (D.Any d) = x.dt in
+             (fun { load; _ } ->
+               let (D.Any d) = load.dt in
                A.Any
                  (A.v d
                     (L.contiguous (Iarray.of_array shape))
-                    (Lazy.force x.buffer)))
-             pairs)
+                    (Lazy.force load.buffer)))
+             ts)
       in
       let loads =
         Iarray.init (Array.length user) (fun i ->
@@ -844,14 +1038,13 @@ let attention (type v s w r c) (p : P.t) ~scale ~(o : (w, r) A.t)
     let f64 = acc = D.Any D.Float64 in
     let gq = hq / hk in
     (* The path by the dtypes and the extents; on fused multiply-adds, a
-       tile of 16 rows where a tile of 128 leaves its tapes' planes too
+       tile of 16 rows where a tile of 128 leaves its tape's planes too
        little room, which changes no bit. *)
     let paths =
-      if f64 then [ K.att_f64 ]
-      else if is_narrow dt && dk <= K.att_mma_dk && gq * tq > 16 then
-        [ K.att_mma ]
-      else if gq * tq <= 16 then [ K.att_f32_r16 ]
-      else [ K.att_f32; K.att_f32_r16 ]
+      if f64 then [ path_f64 ]
+      else if is_narrow dt && dk <= K.att_mma_dk then [ path_mma ]
+      else if gq * tq <= 16 then [ path_f32_r16 ]
+      else [ path_f32; path_f32_r16 ]
     in
     let g =
       {
@@ -885,120 +1078,114 @@ let attention (type v s w r c) (p : P.t) ~scale ~(o : (w, r) A.t)
     in
     let user = Array.of_list (List.map load_of (Iarray.to_list loads)) in
     let dev = A.device q in
-    let nins = Iarray.length p.ins in
-    let out0 = Iarray.get p.nodes (Iarray.get p.outs 0) in
-    let out1 = Iarray.get p.nodes (Iarray.get p.outs 1) in
-    let out2 = Iarray.get p.nodes (Iarray.get p.outs 2) in
-    (* Without keys no pair runs the program. *)
-    let p, user =
-      if tk = 0 then
-        ( P.v ~ins:(Iarray.of_list [ acc ])
-            (Iarray.of_list [ P.In 0; P.Const (D.Any D.Bool, "\001") ])
-            ~outs:(Iarray.of_list [ 1; 0; 1 ]),
-          [||] )
-      else (p, user)
+    let node k = Iarray.get p.nodes (Iarray.get p.outs k) in
+    (* Outputs 0 and 2 have bits where they are not true everywhere; without
+       keys no pair runs the program. *)
+    let along k =
+      if tk = 0 || is_true (node k) then None
+      else Some (varying p user rank).(Iarray.get p.outs k)
     in
-    let along = varying p user rank in
-    let temp i = { node = i; tdt = P.dtype p i; along = along.(i) } in
-    (* Outputs 0 and 2 in the kernel or temporaries; output 1 in the kernel, its
-       nodes reading no score in temporaries, or from the scores. *)
-    let front = if tk = 0 then [] else frontier p in
-    let in_temp out =
-      if tk = 0 || is_true out || not (computed out) then [ `Kernel ]
-      else [ `Kernel; `Temp ]
+    let shown = along 0 and kept = along 2 in
+    let bands =
+      let _, tr, _, _, _ = cut g (List.hd paths) in
+      bands g ~tr (List.filter_map Fun.id [ shown; kept ])
     in
-    let masks =
-      List.concat_map
-        (fun m -> List.map (fun k -> (m, k)) (in_temp out2))
-        (in_temp out0)
+    (* The byte past output [k]'s bits of any band from byte [from]: the first
+       band is the largest. *)
+    let stop from =
+      let first = List.hd bands in
+      Option.fold ~none:from ~some:(fun along ->
+          from + span_bytes g (span_of g along first))
     in
-    let rescores =
-      if tk = 0 || out1 = P.In 0 then [ `Kernel ]
-      else if front = [] then [ `Kernel; `Scores ]
-      else [ `Kernel; `Frontier; `Scores ]
+    (* Output [k]'s bits in each band, with its temporaries. *)
+    let bits k along ~from =
+      match along with
+      | None -> (List.map (fun _ -> None) bands, [])
+      | Some along ->
+          let each x = List.map (fun b -> bits_of g x along b ~from) bands in
+          let own = each (output p user k) in
+          if List.for_all Option.is_some own then (own, [])
+          else
+            let t = temp g dev p user (Iarray.get p.outs k) in
+            let bs = each (loaded g t.load) in
+            (* The tape of one load has no instruction and few planes. *)
+            assert (List.for_all Option.is_some bs);
+            (bs, [ t ])
     in
-    let order =
-      List.concat_map (fun s -> List.map (fun m -> (m, s)) masks) rescores
-    in
-    let accb = if f64 then 8 else 4 in
-    let plan ((mask, keep), score) =
-      let ts = if score = `Frontier then List.map temp front else [] in
-      let o0 = Iarray.get p.outs 0 and o2 = Iarray.get p.outs 2 in
-      let with_temp ts (where, o) =
-        if where = `Temp && not (List.exists (fun (t : temp) -> t.node = o) ts)
-        then ts @ [ temp o ]
-        else ts
-      in
-      let ts = List.fold_left with_temp ts [ (mask, o0); (keep, o2) ] in
-      let xs = List.map (temp_load g dev) ts in
-      let scores =
-        if score <> `Scores then None
-        else
-          let n = nb * hq * tq * tk in
-          let buffer = lazy (Rig.Buffer.create dev (accb * n)) in
-          let layout = L.contiguous (Iarray.of_array (loop_shape g)) in
-          Some { dt = acc; layout; buffer }
-      in
-      let extra = List.map fst xs @ Option.to_list scores in
-      let index = Hashtbl.create 8 in
-      List.iteri
-        (fun j (t : temp) -> Hashtbl.replace index t.node (nins + j))
-        ts;
-      let subs i =
-        if score = `Scores && i = Iarray.get p.outs 1 then
-          Some (nins + List.length ts)
-        else Hashtbl.find_opt index i
-      in
-      let out0 = if mask = `Temp then Hashtbl.find_opt index o0 else None in
-      let out2 = if keep = `Temp then Hashtbl.find_opt index o2 else None in
-      let ins =
-        Iarray.append p.ins
-          (Iarray.of_list (List.map (fun (x : load) -> x.dt) extra))
-      in
-      let p' = if extra = [] then p else rewrite p ~ins ~subs ~out0 ~out2 in
-      let p', kl = compact p' (Array.append user (Array.of_list extra)) in
-      match fit g p' kl with None -> None | Some c -> Some (ts, xs, scores, c)
-    in
-    match List.find_map plan order with
-    | None ->
-        (* The last plan reads two loads through tapes of no node. *)
-        assert false
-    | Some (ts, xs, scores, c) ->
-        let* first =
-          match scores with
-          | None -> Ok []
-          | Some s ->
-              (* The scores, then output 1 over them in their place. *)
-              let path = List.hd paths in
-              let pass =
-                launches g ~path ~ve:1 ~tp:no_tapes ~loads:[||]
-                  ~scores:(Some s.buffer)
-              in
-              let (D.Any d) = acc in
-              let sa = A.v d s.layout (Lazy.force s.buffer) in
-              let ld =
-                Iarray.init
-                  (Iarray.length loads + 1)
-                  (fun i ->
-                    if i = 0 then Nx_kernel.Plain sa
-                    else
-                      let (A.Any y) = Iarray.get loads (i - 1) in
-                      Nx_kernel.Plain y)
-              in
-              let p1 =
-                P.v ~ins:p.ins p.nodes
-                  ~outs:(Iarray.of_list [ Iarray.get p.outs 1 ])
-              in
-              let* cs = Loop.map p1 ~dsts:[| A.Any sa |] ld in
-              Ok (pass :: cs)
+    let states = state_bytes g in
+    let masked = stop states shown in
+    let workspace = stop masked kept in
+    let masks, mask_temps = bits 0 shown ~from:states in
+    let keeps, keep_temps = bits 2 kept ~from:masked in
+    (* The steps of every band, output 1 in the kernel, or its nodes reading no
+       score in temporaries, or from the scores. *)
+    let results score =
+      let step band (mask, keep) =
+        let bits =
+          List.filter_map (Option.map (fun b -> b.step)) [ mask; keep ]
         in
-        let* maps = if ts = [] then Ok [] else map_temps p ~user ts xs in
-        (* The temporaries and the scores the plan made. *)
-        let made =
-          List.filter_map
-            (fun (x : load) ->
-              if Lazy.is_val x.buffer then Some (Lazy.force x.buffer) else None)
-            (List.map fst xs @ Option.to_list scores)
-        in
-        let c = if made = [] then c else { c with frees = made } in
-        Ok (first @ maps @ [ c ])
+        Option.map
+          (fun s -> bits @ [ s ])
+          (main g band (Results { mask; keep; score }))
+      in
+      let steps = List.map2 step bands (List.combine masks keeps) in
+      if List.for_all Option.is_some steps then
+        Some (List.concat_map Option.get steps)
+      else None
+    in
+    let whole () =
+      if tk = 0 || node 1 = P.In 0 then results None
+      else results (Some (output p user 1))
+    in
+    let steps, score_temps, scores =
+      match whole () with
+      | Some s -> (s, [], None)
+      | None -> (
+          let ts = List.map (temp g dev p user) (frontier p) in
+          match
+            if ts = [] then None else results (Some (over_temps p user ts))
+          with
+          | Some s -> (s, ts, None)
+          | None -> (
+              let n = nb * hq * tq * tk in
+              let buffer =
+                lazy (Rig.Buffer.create dev (D.bytes (A.dtype lse) n))
+              in
+              let layout = L.contiguous (Iarray.of_array (loop_shape g)) in
+              let x = { dt = acc; layout; buffer } in
+              match results (Some (loaded g x)) with
+              | Some s -> (s, [], Some x)
+              | None ->
+                  (* As above. *)
+                  assert false))
+    in
+    let temps = mask_temps @ keep_temps @ score_temps in
+    let* first =
+      match scores with
+      | None -> Ok []
+      | Some x ->
+          (* The scores, then output 1 over them in their place. *)
+          let whole = { head = 0; heads = nb * hk; row = 0; rows = tq } in
+          let pass = Option.get (main g whole (Scores x)) in
+          let sa = A.v (A.dtype lse) x.layout (Lazy.force x.buffer) in
+          let ld =
+            Iarray.append
+              (Iarray.of_list [ Nx_kernel.Plain sa ])
+              (Iarray.map (fun (A.Any y) -> Nx_kernel.Plain y) loads)
+          in
+          let p1 =
+            P.v ~ins:p.ins p.nodes
+              ~outs:(Iarray.of_list [ Iarray.get p.outs 1 ])
+          in
+          let* cs = Loop.map p1 ~dsts:[| A.Any sa |] ld in
+          Ok (call_of [ pass ] ~workspace:0 ~frees:[] :: cs)
+    in
+    let* maps = map_temps p ~user temps in
+    let frees =
+      List.map (fun t -> Lazy.force t.load.buffer) temps
+      @ Option.to_list
+          (Option.map (fun (x : load) -> Lazy.force x.buffer) scores)
+    in
+    (* The launches grow with the bands. *)
+    let kept = List.compare_length_with bands 1 = 0 in
+    Ok (first @ maps @ [ call_of steps ~kept ~workspace ~frees ])

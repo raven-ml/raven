@@ -312,9 +312,9 @@ let pp_case ppf c =
 let keys c = Option.value c.len ~default:c.tk
 let dtypes = Gen.of_list ~pp:pp_dtypes [ F32; F64; F16; Bf16; F32_in_f64 ]
 
-(* One row, or more than 16: nx.cuda takes a key head's 16 rows or fewer by
-   fused multiply-adds, and more on the matrix units for float16 and
-   bfloat16. *)
+(* One row, or more than 16: nx.cuda takes a key head's 16 rows or fewer of
+   float32 by a kernel of their own, and float16 and bfloat16 rows of at most 128
+   elements on the matrix units. *)
 let rows = Gen.of_list [ 1; 17 ]
 
 (* The dtype of the queries, keys and values. *)
@@ -758,6 +758,7 @@ type call = {
       (* q's and k's elements bounded so that each score lies within ±8 *)
   poisoned : bool;
       (* loads hold NaN, or an integer's ends, at keys past the length *)
+  finite : bool; (* v's elements are numbers, not 1 in 50 a NaN or infinity *)
   keep : keep;
   seed : int;
 }
@@ -796,8 +797,8 @@ let keep_name = function
 let pp_call ppf c =
   Format.fprintf ppf
     "@[%a, lead %d and %d axes, hk %d, g %d, tq %d, tk %d, dk %d, dv %d, page \
-     %d,@ lengths %s, starts %s, rows %s, mask %s, score %s, laid %s,%s%s keep \
-     %s, seed %d@]"
+     %d,@ lengths %s, starts %s, rows %s, mask %s, score %s, laid %s,%s%s%s \
+     keep %s, seed %d@]"
     pp_dtypes c.cd c.nb c.axes c.hk c.g c.tq c.ck c.cdk c.cdv c.page
     (match c.lens with
     | None -> "none"
@@ -814,6 +815,7 @@ let pp_call ppf c =
     (mask_name c.mask) (rescore_name c.rescore) (lay_name c.lay)
     (if c.bounded then " bounded," else "")
     (if c.poisoned then " poisoned," else "")
+    (if c.finite then " finite," else "")
     (keep_name c.keep) c.seed
 
 (* Starts for [nb] lead indices of [ck] keys, half the time: each within [[-2,
@@ -853,8 +855,8 @@ let some_rows ~nb =
 let rows_of ~nb = Gen.frequency [ (2, Gen.constant None); (1, some_rows ~nb) ]
 
 (* Calls whose keys stay below 8 blocks, so that nx.cuda cuts no keys into
-   parts, and, with [fused], whose float16 and bfloat16 key heads hold 16 rows
-   or fewer, which nx.cuda takes by fused multiply-adds. A quarter of them have
+   parts, and, with [fused], whose float16 and bfloat16 rows hold more than 128
+   elements, which nx.cuda takes by fused multiply-adds. A quarter of them have
    32 axes. *)
 let calls ~fused =
   let open Gen in
@@ -865,11 +867,14 @@ let calls ~fused =
      let* hk = int_range 1 2 in
      let* g = int_range 1 3 in
      let narrow = cd = F16 || cd = Bf16 in
-     let* tq = int_range 1 (if fused && narrow then 16 / g else 40) in
+     let* tq = int_range 1 40 in
      let* page = frequency [ (2, constant 0); (1, of_list [ 1; 7; 16 ]) ] in
      let* tk = int_range 1 200 in
      let ck = if page = 0 then tk else (tk + page - 1) / page * page in
-     let* cdk = frequency [ (3, int_range 1 40); (1, int_range 41 140) ] in
+     let* cdk =
+       if fused && narrow then int_range 129 140
+       else frequency [ (3, int_range 1 40); (1, int_range 41 140) ]
+     in
      let* cdv = frequency [ (3, int_range 1 40); (1, int_range 120 140) ] in
      let* lens =
        frequency
@@ -914,6 +919,7 @@ let calls ~fused =
        lay = Own;
        bounded = false;
        poisoned = false;
+       finite = false;
        starts;
        rows;
        keep;
@@ -1090,13 +1096,15 @@ let call_on ?(form = Drawn) (b : Support.backend) c =
       let x = Random.State.float st (2. *. m) -. m in
       if c.bounded && Float.abs x < 0x1p-20 then 0. else x
     in
-    let value () =
-      match Random.State.int st 100 with
-      | 0 -> Float.nan
-      | 1 -> Float.infinity
-      | _ -> draw 2.
-    in
     let finite () = draw 2. in
+    let value () =
+      if c.finite then finite ()
+      else
+        match Random.State.int st 100 with
+        | 0 -> Float.nan
+        | 1 -> Float.infinity
+        | _ -> draw 2.
+    in
     (* Bounded, [|q·k| ≤ dk m²], and the scale [0.375] keeps each score within
        [±8]. *)
     let qk =
@@ -1501,9 +1509,8 @@ let range_laws (d : Support.declared) =
     ]
 
 (* nx_cuda.mli: a call whose keys go in one part, of float32 or float64 queries,
-   or of float16 and bfloat16 ones whose key heads hold 16 rows or fewer, takes
-   nx.cpu's arithmetic: its results are nx.cpu's bits but for a NaN's sign and
-   payload. *)
+   or of float16 and bfloat16 ones of more than 128 elements a row, takes nx.cpu's
+   arithmetic: its results are nx.cpu's bits but for a NaN's sign and payload. *)
 (* Whether a row of [c] reads 8 keys or more: its values, drawn at full
    precision, then sum to other bits in another order but by chance. *)
 let shows_order c =
@@ -1537,16 +1544,30 @@ let law_nv first nv c =
   cover "a row whose values' sum shows its order" (shows_order c);
   Elements.agree first nv (fun b -> run_call b c)
 
-(* Calls of float16 or bfloat16 whose key heads hold more than 16 rows, which
-   nx.cuda takes on the matrix units. *)
+(* Calls of float16 or bfloat16 of at most 128 elements a row, which nx.cuda
+   takes on the matrix units. Half are the calls it has a shorter program for:
+   dense keys, rows of a multiple of 16 elements, scores as they are and every
+   visible pair kept. A quarter of those hold values that are not finite, which
+   it computes again. *)
 let units =
   Gen.map
     (fun c ->
-      {
-        c with
-        cd = (if c.seed mod 2 = 0 then F16 else Bf16);
-        tq = Int.max c.tq 17;
-      })
+      let cd = if c.seed mod 2 = 0 then F16 else Bf16 in
+      let cdk = Int.min c.cdk 128 in
+      if c.seed land 2 = 0 then { c with cd; cdk }
+      else
+        let whole n = (n + 15) / 16 * 16 in
+        {
+          c with
+          cd;
+          cdk = whole cdk;
+          cdv = whole c.cdv;
+          page = 0;
+          rows = None;
+          rescore = No_score;
+          keep = Keep_all;
+          finite = c.seed land 12 <> 0;
+        })
     (calls ~fused:false)
 
 (* On the matrix units each element keeps nx.cpu's class, a NaN, an infinity or
@@ -1621,8 +1642,15 @@ let units_case (cuda : Support.backend) (msg, c, (o, lse)) =
   equal ~msg:(msg ^ ": lse") (array float_exact) lse got_lse
 
 let law_units (cuda : Support.backend) c =
+  let whole =
+    c.page = 0 && c.rescore = No_score && c.keep = Keep_all
+    && c.cdk mod 16 = 0
+    && c.cdv mod 16 = 0
+  in
   cover "masked" (c.mask <> No_mask);
   cover "rescored" (c.rescore <> No_score);
+  cover "whole rows of numbers" (whole && c.finite);
+  cover "whole rows, some not of numbers" (whole && not c.finite);
   near_cpu cuda c
 
 (* Calls whose program a launch does not hold whole: output 0 holding 48 int64
@@ -1650,6 +1678,7 @@ let past_cases =
       lay = Own;
       bounded = false;
       poisoned = false;
+      finite = false;
       starts = None;
       rows = None;
       keep = Keep_all;
@@ -1741,6 +1770,7 @@ let cut_cases =
       lay = Own;
       bounded = false;
       poisoned = false;
+      finite = false;
       starts = None;
       rows = None;
       keep = Keep_all;
@@ -1805,6 +1835,7 @@ let hidden_cases =
       lay = Own;
       bounded = true;
       poisoned = true;
+      finite = false;
       starts = None;
       rows = None;
       keep = Keep_all;
@@ -1970,6 +2001,79 @@ let test_held_loop (b : Support.backend) () =
         (fun (A.Any x) -> Rig.Buffer.wait (A.buffer x) Read_write)
         (call outs h.hn))
 
+(* Attention in bands
+
+   nx_cuda.mli: a call whose outputs 0 and 2 take more than 64 MiB of bits goes
+   in bands of rows, or of key heads, that change no bit. *)
+
+(* [f ()] with a call in bands past [n] bytes of bits, then the library's own
+   limit, its most. *)
+let in_bands n f =
+  Fun.protect
+    ~finally:(fun () -> Nx_cuda.attention_bits max_int)
+    (fun () ->
+      Nx_cuda.attention_bits n;
+      f ())
+
+(* Calls of up to 300 rows, more than two of any path's tiles, over up to 1000
+   keys, past the 512 from which nx.cuda cuts a call of few rows' keys into
+   parts. *)
+let banded =
+  let open Gen in
+  with_pp pp_call
+  @@ let* fused = bool in
+     let* c = calls ~fused in
+     let* tq = frequency [ (3, int_range 1 300); (1, of_list [ 129; 257 ]) ] in
+     let+ n = of_list [ 1; 5 ] in
+     let lens = Option.map (Array.map (( * ) n)) c.lens in
+     { c with tq; ck = n * c.ck; lens }
+
+(* A call has the same bits in the smallest bands, a tile of one key head each,
+   and in bands past half a head's words, as whole. *)
+let law_bands (cuda : Support.backend) c =
+  let seen = c.mask <> No_mask || c.keep <> Keep_all in
+  cover "several tiles of rows" (seen && c.tq > 128);
+  cover "a last band of one row"
+    (seen && c.g = 1 && c.tq > 1 && c.tq mod 128 = 1);
+  cover "several key heads" (seen && c.nb * c.hk > 1);
+  cover "a mask and a keep" (c.mask <> No_mask && c.keep <> Keep_all);
+  cover "paged" (seen && c.page > 0);
+  cover "keys in parts" (seen && c.ck > 448);
+  let whole = run_call cuda c in
+  List.iter
+    (fun n ->
+      same_floats
+        ~msg:(Format.sprintf "bands past %d bytes against one: " n)
+        whole
+        (in_bands n (fun () -> run_call cuda c)))
+    [ 0; 4 * c.tq * ((c.ck + 63) / 64) ]
+
+(* nx_cuda.mli: a band's bits take at most 64 MiB, which a device keeps for
+   later calls (nx_cuda.ml), so a causal call whose bits take 128 MiB holds no
+   memory of its own. Its 256 tiles of rows leave its keys in one part. *)
+let test_band_bytes (b : Support.backend) () =
+  let (module K : Nx_kernel.S) = b.kernels in
+  let n = 1 lsl 15 in
+  let zeros shape =
+    let x = A.create b.device D.Float32 shape in
+    Rig.Buffer.fill (A.buffer x) '\000';
+    x
+  in
+  let q = zeros [| 1; n; 1 |] and kv = zeros [| 1; n; 1 |] in
+  let o = zeros [| 1; n; 1 |] and lse = zeros [| 1; n |] in
+  let causal =
+    P.v ~ins:(Iarray.of_list [ f32 ])
+      (Iarray.of_list
+         [ P.In 0; Coord 1; Coord 2; Op2 (Compare Less_equal, 2, 1); truth ])
+      ~outs:(Iarray.of_list [ 3; 0; 4 ])
+  in
+  Kernels_cases.loop_held b ~bound:0 (fun () ->
+      equal ~msg:"answer" Kernels_cases.answer A.Done
+        (K.attention causal ~scale:1. ~o ~lse q
+           (Nx_kernel.Dense { k = kv; v = kv })
+           [||]);
+      Rig.Buffer.wait (A.buffer o) Read_write)
+
 (* [f] on [d]'s backend, opened in the test. *)
 let on_opened (d : Support.declared) f x = f (Support.opened d) x
 
@@ -1988,6 +2092,9 @@ let gpu_laws (d : Support.declared) =
         "matrix units sum as nx_cuda.mli states" units_cases (on units_case);
       cases ~id:fst "programs past a launch compute" past_cases (on past_case);
       cases ~id:fst "blocks the diagonal cuts" cut_cases (on cut_case);
+      prop "a call in bands keeps its bits" banded (on law_bands);
+      test "a long causal call holds no bits past the 64 MiB kept"
+        (on (fun b () -> test_band_bytes b ()));
     ]
 
 (* nx.metal
@@ -2094,6 +2201,7 @@ let metal_calls ~long =
        lay;
        bounded = true;
        poisoned = true;
+       finite = false;
        starts = None;
        rows = None;
        keep = Keep_all;
@@ -2129,6 +2237,7 @@ let block_ends =
       lay = Own;
       bounded = true;
       poisoned = true;
+      finite = false;
       starts = None;
       rows = None;
       keep = Keep_all;
@@ -2660,6 +2769,7 @@ let nv_laws (first : Support.declared) (nv : Support.declared) =
           law_nv (Support.opened first) (Support.opened nv) c);
       prop "a mask through more values held keeps the bits" helds
         (on_opened nv law_held);
+      prop "a call in bands keeps its bits" banded (on_opened nv law_bands);
     ]
 
 let () =

@@ -56,8 +56,8 @@
      f64.
    - CLEAR, SORT, UNIQUE (sort.cu): none.
    - FFT, FFT_REAL (fft.cu): the precision, f32 or f64.
-   - ATTENTION, ATTENTION_MERGE (attention.cu): none; the path is a
-     parameter (NX_ATT_KERNEL).
+   - ATTENTION (attention.cu): the path; ATTENTION_BITS: none;
+     ATTENTION_MERGE: the accumulator.
    Instances are a budget: the plan packs an operand into a layout and
    dtype an instance reads. */
 #define NX_CUDA_KERNELS(X)                                                    \
@@ -245,10 +245,16 @@
   X(fft_f64, FFT, f64)                                                      \
   X(fft_real_f32, FFT_REAL, f32)                                            \
   X(fft_real_f64, FFT_REAL, f64)                                            \
-  /* attention, one entry for every path, which share their code for        \
-     units, visibility and tapes; and the merge of split keys' parts */     \
-  X(attention, ATTENTION)                                                   \
-  X(attention_merge, ATTENTION_MERGE)
+  /* attention: fused multiply-adds on tiles of 128 rows into float32, of   \
+     16 rows (a key head's rows are few) and of 64 rows into float64, and   \
+     the matrix units; a mask's bits; and the merge of split keys' parts */ \
+  X(attention_f32, ATTENTION, f32)                                          \
+  X(attention_f32_r16, ATTENTION, f32_r16)                                  \
+  X(attention_f64, ATTENTION, f64)                                          \
+  X(attention_mma, ATTENTION, mma)                                          \
+  X(attention_bits, ATTENTION_BITS)                                         \
+  X(attention_merge_f32, ATTENTION_MERGE, float)                            \
+  X(attention_merge_f64, ATTENTION_MERGE, double)
 
 #define NX_CUDA_ENUM(name, ...) NX_CUDA_##name,
 enum nx_cuda_kernel { NX_CUDA_KERNELS(NX_CUDA_ENUM) NX_CUDA_KERNEL_COUNT };
@@ -1235,22 +1241,30 @@ typedef struct {
 
    A call reads one struct of NX_ATT_WORDS 64-bit words: a header of
    NX_ATT_HEADER words, the address of each buffer of the submit from word
-   NX_ATT_HEADER, then the lead extents, the arrays' descriptors, the pair
-   program's tapes (loop.cu's instructions) and the tables of the planes the
-   kernel fills for each tape. An array's descriptor is its slot | its
-   dtype's code << 16, its first element, then its strides: q's, o's and a
-   load's along the lead axes, the heads, the rows and the last axis
-   (dimensions, columns or keys); lse's along the lead axes, the heads and
-   the rows; dense keys' and values' along the lead axes, the key heads, the
-   keys and the dimensions; pools' along the pages, the key heads, a page's
-   keys and the dimensions; the table's along the lead axes and its pages,
-   or, read by rows, along its rows and its pages; the lengths', the starts'
-   and the rows' along the lead axes. A group has NX_ATT_THREADS threads and
-   reads keys in blocks of NX_ATT_KEYS; a tape of pairs runs NX_ATT_THREADS
-   times NX_ATT_V elements, at most NX_ATT_MOST_V, and the ranges' tape
-   NX_ATT_CLASS_RUN, a block an element, their planes first in shared memory. A
-   box of a load holding more than NX_ATT_BOX elements stands at its dtype's
-   ends. */
+   NX_ATT_HEADER, then the lead extents, the arrays' descriptors, the
+   launch's tapes of the pair program (loop.cu's instructions) and the tables
+   of the planes the kernel fills for each tape. A launch of attention_bits
+   writes an output's bits over a loop of the extents the output varies
+   along, 1 for the others; a bit past the last key is 0 or 1. A launch
+   computes a band of the call, some key heads by some rows of each; the
+   bits' descriptor places the band's words by the row's place in the call.
+
+   An array's descriptor is its slot | its dtype's code << 16, its first
+   element, then its strides: q's, o's and a load's along the lead axes, the
+   heads, the rows and the last axis (dimensions, columns or keys); lse's along
+   the lead axes, the heads and the rows; dense keys' and values' along the
+   lead axes, the key heads, the keys and the dimensions; pools' along the
+   pages, the key heads, a page's keys and the dimensions; the table's along
+   the lead axes and its pages, or, read by rows, along its rows and its pages;
+   the lengths', the starts' and the rows' along the lead axes; the bits'
+   words' along the lead axes, the heads and the rows, a row's words
+   contiguous.
+
+   A group has NX_ATT_THREADS threads and reads keys in blocks of NX_ATT_KEYS;
+   a tape of pairs runs NX_ATT_THREADS times NX_ATT_V elements, at most
+   NX_ATT_MOST_V, and the ranges' tape NX_ATT_CLASS_RUN, a block an element,
+   their planes first in shared memory. A box of a load holding more than
+   NX_ATT_BOX elements stands at its dtype's ends. */
 #define NX_ATT_WORDS 512
 #define NX_ATT_THREADS 256
 #define NX_ATT_KEYS 64
@@ -1259,6 +1273,7 @@ typedef struct {
 #define NX_ATT_BOX 256
 #define NX_ATT_MOST_V 4
 #define NX_ATT_CLASS_RUN 64
+#define NX_ATT_BIT_ROWS 32
 
 /* The kinds attention's tapes run, each X(S, T, A, U, n) as loop.cu names
    a kind: S its compute type and T its C type, A its arity, 1, 2 or C for
@@ -1301,13 +1316,12 @@ typedef struct {
 
 /* The header's words. */
 enum {
-  NX_ATT_KERNEL,  /* the path: NX_ATT_F32 to NX_ATT_MMA */
   NX_ATT_NLEAD,   /* the lead axes */
   NX_ATT_LEAD,    /* the word of the first lead extent */
   NX_ATT_B,       /* the lead indices */
   NX_ATT_HQ,      /* query heads */
   NX_ATT_HK,      /* key heads */
-  NX_ATT_TQ,      /* rows */
+  NX_ATT_TQ,      /* rows, for attention_bits those up to the band's last */
   NX_ATT_TK,      /* keys */
   NX_ATT_DK,      /* q's and k's dimensions */
   NX_ATT_DV,      /* v's and o's */
@@ -1325,32 +1339,34 @@ enum {
   NX_ATT_ROWS,
   NX_ATT_O,
   NX_ATT_LSE,
+  NX_ATT_BITS,    /* output 0's words of bits, or those attention_bits
+                     writes */
+  NX_ATT_KEEP,    /* output 2's */
   NX_ATT_WORK,    /* the workspace's slot: the parts' states, or the scores */
   NX_ATT_HG,      /* a unit's heads of a group at most */
   NX_ATT_TR,      /* a unit's rows of a head at most */
   NX_ATT_CHUNKS,  /* a group's chunks of heads */
-  NX_ATT_TILES,   /* a head's tiles of rows */
-  NX_ATT_UNITS,   /* the units: lead indices x key heads x chunks x tiles */
+  NX_ATT_TILES,   /* a head's tiles of the band's rows */
+  NX_ATT_HEAD,    /* the band's first key head, or attention_bits' first head,
+                     counted over the lead indices */
+  NX_ATT_ROW,     /* the band's first row */
+  NX_ATT_UNITS,   /* the band's units: key heads x chunks x tiles, or
+                     attention_bits' heads x tiles x runs */
+  NX_ATT_RUNS,    /* attention_bits' runs of NX_ATT_CLASS_RUN blocks a row */
   NX_ATT_PARTS,   /* the keys' parts, 1 for none */
   NX_ATT_PBLOCKS, /* a part's blocks */
   NX_ATT_V,       /* a thread's elements of a tape's run */
   NX_ATT_SHARED,  /* the byte of the kernel's shared memory past the tapes'
                      planes; an FFMA path's staging overlaps them */
-  NX_ATT_FLAGS,   /* NX_ATT_MASK to NX_ATT_KEEP bits */
-  NX_ATT_MASK_AT, /* output 0 on pairs: its tape's first word, its
-                     constants first */
-  NX_ATT_MASK_N,  /* its words */
-  NX_ATT_MASK_GIVEN, /* the word of its table of given planes */
-  NX_ATT_MASK_OUT,   /* the plane of its result */
-  NX_ATT_SCORE_AT,   /* output 1 on a pair's score */
-  NX_ATT_SCORE_N,
-  NX_ATT_SCORE_GIVEN,
-  NX_ATT_SCORE_OUT,
-  NX_ATT_KEEP_AT,    /* output 2 on pairs */
-  NX_ATT_KEEP_N,
-  NX_ATT_KEEP_GIVEN,
-  NX_ATT_KEEP_OUT,
-  NX_ATT_RANGES_AT,  /* output 0's least and greatest over a block's box */
+  NX_ATT_FLAGS,   /* NX_ATT_SCORE to NX_ATT_SCORES bits */
+  NX_ATT_TAPE_AT, /* the output's tape on pairs, output 1's or the one whose
+                     bits the launch writes: its first word, its constants
+                     first */
+  NX_ATT_TAPE_N,  /* its words */
+  NX_ATT_TAPE_GIVEN, /* the word of its table of given planes */
+  NX_ATT_TAPE_OUT,   /* the plane of its result */
+  NX_ATT_RANGES_AT,  /* the bits' output's least and greatest over a block's
+                        box */
   NX_ATT_RANGES_N,
   NX_ATT_RANGES_GIVEN,
   NX_ATT_RANGES_LO,  /* the planes of the least and the greatest */
@@ -1359,24 +1375,11 @@ enum {
   NX_ATT_HEADER
 };
 
-/* Paths: fused multiply-adds on tiles of 128 rows into float32, of 16
-   rows (a key head's rows are few) and of 64 rows into float64, and the
-   matrix units. */
-enum { NX_ATT_F32, NX_ATT_F32_R16, NX_ATT_F64, NX_ATT_MMA };
-
-/* NX_ATT_FLAGS' bits: output 0 is not true everywhere and runs on a
-   block's pairs; output 1 is not the score and runs on it; output 0's
-   ranges class the blocks; the launch stores each pair's score, in the
-   array at the workspace's slot ([lead...; hq; tq; tk], C-contiguous),
-   and nothing else, its keys in one part; output 2 is not true everywhere
-   and runs on a block's pairs, and a pair it drops weighs nothing in o. */
-enum {
-  NX_ATT_MASK = 1,
-  NX_ATT_SCORE = 2,
-  NX_ATT_RANGES = 4,
-  NX_ATT_SCORES = 8,
-  NX_ATT_KEEP = 16
-};
+/* NX_ATT_FLAGS' bits: output 1 is not the score and runs on it; the output's
+   ranges class the blocks of its bits; the launch stores each pair's score,
+   in the array at the workspace's slot ([lead...; hq; tq; tk], C-contiguous),
+   and nothing else, its keys in one part. */
+enum { NX_ATT_SCORE = 1, NX_ATT_RANGES = 2, NX_ATT_SCORES = 4 };
 
 /* A table of given planes is its count, then an entry a word: the plane's
    kind, an index << 8 (a loop axis or a load) and the first plane << 32.

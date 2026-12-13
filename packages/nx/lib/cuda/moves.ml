@@ -116,7 +116,8 @@ let layout = function
           (Array.of_list (List.map (fun at -> (at, 3)) ws)) )
   | Pack | Rows | Ks | Gemm _ | Gemv _ | Mma _ | Loop | Linalg _ | Linalg_any _
   | Spectral _ | Spectral_any _ | Spectral_real _ | Clear | Sort | Unique
-  | Fft _ | Fft_real _ | Attention | Attention_merge ->
+  | Fft _ | Fft_real _ | Attention _ | Attention_bits
+  | Attention_merge _ ->
       invalid_arg "Moves: not a move's kernel"
 
 let layout_of k = layout (snd K.kernels.(k))

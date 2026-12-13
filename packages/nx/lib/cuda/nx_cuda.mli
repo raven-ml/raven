@@ -25,15 +25,16 @@
     exceptions, whose words grow with their extents, are a contraction
     computed window by window ({!section-windows}), a matrix routine on
     large matrices ({!section-matrices_memory}), some moves
-    ({!section-moves_memory}), a numbering ({!section-sorts_memory}) and
-    the transforms ({!section-transforms_memory}). Beside its arrays, a
-    kernel takes {e workspace}, the memory on [d] its section states. It
-    keeps at most 192 MiB of it for later calls on [d], and a call that
-    needs more takes buffers of its own, which return to [d] once its work
-    is done. Kept memory that a later call replaces, by a larger buffer or
-    another transform's plan, returns once collected
-    ({!Rig.section-reclaim}), since another domain's call may still use
-    it. A kernel raises {!Rig.Out_of_memory} where [d] lacks that memory.
+    ({!section-moves_memory}), a numbering ({!section-sorts_memory}),
+    the transforms ({!section-transforms_memory}) and an attention in bands
+    ({!section-attention_memory}). Beside its arrays, a kernel takes
+    {e workspace}, the memory on [d] its section states. It keeps at most 192
+    MiB of it for later calls on [d], and a call that needs more takes buffers
+    of its own, which return to [d] once its work is done. Kept memory that a
+    later call replaces, by a larger buffer or another transform's plan, returns
+    once collected ({!Rig.section-reclaim}), since another domain's call may
+    still use it. A kernel raises {!Rig.Out_of_memory} where [d] lacks that
+    memory.
 
     Where a kernel computes a kind of {!Nx_kernel.Prog}, it computes it
     through the C function of its name in [nx_kinds.h], with that
@@ -492,10 +493,9 @@
     lead index whose row lies outside a table read by rows, which sees no key.
     In a block's sums such a key's value counts as [+0].
 
-    A call takes one of two {e paths}, by its dtypes and extents. The matrix
-    units take [float16] or [bfloat16] queries into [float32] with [dk ≤ 128]
-    and more than 16 rows a key head, [tq G]. Fused multiply-adds take every
-    other call. *)
+    A call takes one of two {e paths}, by its dtypes and [dk]. The matrix units
+    take [float16] or [bfloat16] queries into [float32] with [dk ≤ 128]. Fused
+    multiply-adds take every other call. *)
 
 (** {2:attention_blocks A block}
 
@@ -563,10 +563,10 @@
 
 (** {2:attention_program The pair program}
 
-    The pair program's outputs have the bits [map] gives them. A call reads
-    no key or value of a block whose pairs output 0 hides from each row of
-    a query tile, where {!Nx_kernel.Prog.val-ranges} shows it from the loads'
-    least and greatest elements over the block. *)
+    The pair program's outputs have the bits [map] gives them. Outputs 0 and
+    2, which read no score, are computed before the call's other launches, as a
+    bit a pair ({!section-attention_memory}). A query tile reads no key or value
+    of a block whose pairs output 0 hides from each of its rows. *)
 
 (** {3:attention_nodes Nodes}
 
@@ -585,13 +585,12 @@
 
 (** {3:attention_maps Split programs}
 
-    A program with a node of another kind, or too large for that memory, is
-    split. [map] first computes some of its nodes into temporaries on [d], which
-    the call then reads as loads: the first of these that leaves a program the
-    kernel holds. They are output 0, output 2 or both; the nodes of output 1
-    that do not read the score but feed one that does, with them; and output 1
-    itself, from the scores that a first launch of the call's path stores, with
-    outputs 0 and 2 as they are or as temporaries. A temporary holds its node's
+    An output with a node of another kind, or too large for that memory, is
+    split: [map] first computes some of its nodes into temporaries on [d],
+    which the call then reads as loads. Outputs 0 and 2 are each a temporary.
+    For output 1 they are its nodes that do not read the score but feed one that
+    does, or, where that still leaves too much, output 1 itself, from the scores
+    that a first launch of the call's path stores. A temporary holds its node's
     values exactly, so the results are those of the whole program. *)
 
 (** {2:attention_bounds Bounds}
@@ -610,14 +609,20 @@
 
 (** {2:attention_memory Memory}
 
-    A call whose keys go in [P > 1] parts takes [P r (dv + 2)] accumulator
-    elements on [d], [r] the rows of [q]. A split program
-    ({!section-attention_maps}) takes a temporary for each node [map]
-    computes, an element of the node's dtype at each index of the loop's
-    axes along which the node's leaves vary, a load's of more than one
-    element and a stride and a coordinate's, and what [map] takes to
-    compute them; and output 1 from the scores takes an accumulator element
-    for each pair, [r tk]. *)
+    A node of the pair program {e varies} along the loop's axes of its leaves:
+    a load's of more than one element and a stride, and a coordinate's. A call
+    whose keys go in [P > 1] parts takes [P r (dv + 2)] accumulator elements on
+    [d], [r] the rows of [q]. Outputs 0 and 2 each take 8 bytes a block of keys,
+    at each index of the lead axes, heads and rows the output varies along, and
+    nothing where they are constantly true. Where the two take more than 64 MiB,
+    the call goes in {e bands}: some rows of every head each, or some key heads
+    where 128 rows of every head take more. It then takes one band's bytes, at
+    most 64 MiB, or those of 128 rows of one key head's heads where they are
+    more. Bands change no bit. A split program
+    ({!section-attention_maps}) takes a temporary for each node [map] computes,
+    an element of the node's dtype at each index of the axes it varies along,
+    and what [map] takes to compute them; and output 1 from the scores takes an
+    accumulator element for each pair, [r tk]. *)
 
 include Nx_kernel.S
 
@@ -632,6 +637,12 @@ val numbering_words : int -> unit
 (** [numbering_words n] makes a numbering's submission sort at most [n]
     columns of its keys, at least one and at most 8, so that a test
     reaches several submissions with few columns. *)
+
+val attention_bits : int -> unit
+(** [attention_bits n] makes an attention go in bands where its bits take more
+    than [n] bytes ({!section-attention_memory}), at least 0 and at most
+    64 MiB, the initial limit, so that a test reaches several bands with few
+    rows. It applies to calls planned after it returns. *)
 
 val bound_iterations :
   sweeps:int -> steps:int -> qr:int -> rotations:int -> unit

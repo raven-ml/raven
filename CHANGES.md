@@ -176,6 +176,11 @@ The changes most ported code meets:
 
 New:
 
+- `Nx.attention` over float16 or bfloat16 of at most 128 dimensions runs 2 to 5
+  times faster on an NVIDIA GPU, outside `Rune.jit`: on an RTX 5000 Ada, 32
+  heads of 2048 causal rows take 0.46 ms, from 1.63, and one row a head over
+  8192 keys in a batch of 8 takes 0.54 ms, from 1.14. A mask is computed once
+  a call, into a bit a pair that the heads and the batch share.
 - `Nx.copy` of a value whose representation has a walk, as an
   `Nx_quant.matrix`, copies each part, as `Nx.place` places each. It raised the
   representation's refusal.
