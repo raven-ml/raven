@@ -1948,7 +1948,9 @@ let products_gen =
    a sum of 52 by 4 either way; a sum of 13 is not unrolled. Blocked, 40
    columns of 256 rows leave 5 runs of 8 outputs, which the threads take
    padded; 40 rows of 512 columns leave 5 runs of rows, and a workgroup of
-   16 threads. *)
+   16 threads. Each is an example, so that no draw leaves one out. *)
+let blocked_products = [ (64, 52, 128); (128, 13, 64) ]
+
 let padded_products = [ (256, 13, 40); (40, 13, 512) ]
 
 let float32_products_gen =
@@ -4226,7 +4228,7 @@ let () =
                ~examples:
                  (List.map
                     (fun s -> (Narrow (Nx.float32, 0x1p-24, 0x1p-149), s, 7))
-                    padded_products)
+                    (blocked_products @ padded_products))
                "a float32 matmul is within its bound of the exact product"
                float32_products_gen float32_law;
              test "sixteen terms under float32's unit hold the bound"
