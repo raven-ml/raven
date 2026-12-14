@@ -627,8 +627,9 @@ static void F(trailing_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
 static int F(cholesky)(T *a, int64_t n, int64_t ld, arena *s) {
   int ok = F(potf2)(a, n < CHOL_NB ? n : CHOL_NB, ld, s);
   for (int64_t k = 0; ok > 0 && k + CHOL_NB < n; k += CHOL_NB) {
-    chol_update u = chol_update_at(n, k, (int64_t)sizeof(T));
-    int64_t h = u.h;
+    int64_t h = n - k - CHOL_NB, tiles = (h + CHOL_NB - 1) / CHOL_NB;
+    int64_t units = tiles * (tiles + 1) / 2;
+    int64_t bytes = (h * h / 2 + 2 * h * CHOL_NB) * (int64_t)sizeof(T);
     T *akk = a + k * ld + k, *l = akk + CHOL_NB * ld;
     T *neg = room(s->copy, h * CHOL_NB * (int64_t)sizeof(T));
     if (neg == NULL ||
@@ -636,10 +637,9 @@ static int F(cholesky)(T *a, int64_t n, int64_t ld, arena *s) {
       return -1;
     F(trailing) t = {.n = neg, .l = l, .c = l + CHOL_NB, .ld = ld, .h = h,
                      .kb = CHOL_NB, .workers = s->workers};
-    job_shape j = u.job;
-    double cost = threaded(s, j.units, j.bytes, j.flops, CPLX);
-    if (cost == 0) F(tiles)(&t, 0, j.units, s);
-    else nx_cpu_job(j.units, j.bytes, cost, F(trailing_unit), &t);
+    double cost = threaded(s, units, bytes, (double)h * h * CHOL_NB, CPLX);
+    if (cost == 0) F(tiles)(&t, 0, units, s);
+    else nx_cpu_job(units, bytes, cost, F(trailing_unit), &t);
     if (t.failed) return -1;
     ok = t.next;
   }
@@ -960,13 +960,16 @@ static int F(lu)(T *a, int64_t m, int64_t n, int64_t ld, int64_t *pivots,
   T *l = w, *p = w + m * LU_PITCH;
   if (!F(lu_panel)(a, m, ld, 0, kk < bw ? kk : bw, l, pivots, s)) return 0;
   for (int64_t k = 0; k < kk; k += bw) {
-    lu_step_shape b = lu_step_at(m, n, k, (int64_t)sizeof(T));
-    int64_t units = b.job.units, bytes = b.job.bytes;
-    double cost = threaded(s, units, bytes, b.job.flops, CPLX);
-    F(lu_step) t = {.a = a, .m = m, .n = n, .ld = ld, .k = k, .kb = b.kb,
-                    .next = b.next, .nb = b.nb, .l = l, .p = p,
+    int64_t kb = kk - k < bw ? kk - k : bw, next = k + kb;
+    int64_t nb = kk - next < bw ? kk - next : bw;
+    int64_t units = 1 + (n - kb - nb + LU_TILE - 1) / LU_TILE;
+    int64_t bytes = ((m - k) * (n - k) + 2 * kb * k) * (int64_t)sizeof(T);
+    double cost = threaded(s, units, bytes,
+                           2.0 * (m - next) * (n - next) * kb, CPLX);
+    F(lu_step) t = {.a = a, .m = m, .n = n, .ld = ld, .k = k, .kb = kb,
+                    .next = next, .nb = nb, .l = l, .p = p,
                     .pivots = pivots, .workers = s->workers};
-    if (!F(lu_update)(&t, b.next, b.next + b.nb, s)) return 0;
+    if (!F(lu_update)(&t, next, next + nb, s)) return 0;
     if (cost == 0) {
       if (!F(lu_units)(&t, 0, units, s)) return 0;
     } else {

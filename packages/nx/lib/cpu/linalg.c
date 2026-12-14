@@ -16,12 +16,12 @@
    A call computes a routine on each matrix of its operands' batch. Each
    matrix is copied once from its operand, whatever its layout, into its
    result, C-contiguous, or into scratch, and computed there in place
-   (linalg_body.h, one instance per dtype). A unit of the job is a run of
-   matrices: one matrix each where there are as many as the job's threads,
-   else all of them, one after the other, their products and their
-   triangular solves' units of columns on the job's threads. Which thread
-   computes a matrix or a unit changes no bit: a matrix's arithmetic is a
-   function of its shape alone.
+   (linalg_body.h, one instance per dtype). A unit of the job is one matrix
+   where there are more of them than threads one matrix keeps busy
+   (BATCH_COLUMNS), else all of them, one after the other, their products
+   and their triangular solves' units of columns on the job's threads.
+   Which thread computes a matrix or a unit changes no bit: a matrix's
+   arithmetic is a function of its shape alone.
 
      operand ──stage──► result or scratch ──routine──► result
                                     │
@@ -529,60 +529,9 @@ static double threaded(const arena *s, int64_t units, int64_t bytes,
   return nx_cpu_threads(bytes, cost) > 1 ? cost : 0;
 }
 
-/* Steps
-
-   A factorisation's step whose units its call's threads share: its units,
-   the bytes it touches and its real flops, as threaded prices them. The
-   loops of linalg_body.h take their steps' shapes from here, and run asks
-   a matrix's first step whether a batch shares the threads a matrix a
-   unit or step by step. */
-typedef struct {
-  int64_t units, bytes;
-  double flops;
-} job_shape;
-
-/* Cholesky's update of the trailing triangle past the block at [k] of a
-   factor of order [n], of elements of [w] bytes: its order [h], in tiles
-   of CHOL_NB, a unit each of the lower triangle; none past the last
-   block. */
-typedef struct {
-  int64_t h;
-  job_shape job;
-} chol_update;
-
-static chol_update chol_update_at(int64_t n, int64_t k, int64_t w) {
-  int64_t h = n - k - CHOL_NB > 0 ? n - k - CHOL_NB : 0;
-  int64_t tiles = (h + CHOL_NB - 1) / CHOL_NB;
-  return (chol_update){h,
-                       {tiles * (tiles + 1) / 2,
-                        (h * h / 2 + 2 * h * CHOL_NB) * w,
-                        (double)h * h * CHOL_NB}};
-}
-
 /* The width of an m × n LU's blocks. */
 static int64_t lu_width(int64_t m, int64_t n) {
-  int64_t kk = m < n ? m : n;
-  return kk >= LU_BLOCKS * LU_NB ? LU_NB : LU_NB / 2;
-}
-
-/* LU's step at the block at [k] of an m × n matrix of elements of [w]
-   bytes: the block's [kb] columns up to [next], the next block's [nb], and
-   its job, the next block a unit and LU_TILE of the other columns, those
-   past it then those left of the block, each other one. */
-typedef struct {
-  int64_t kb, next, nb;
-  job_shape job;
-} lu_step_shape;
-
-static lu_step_shape lu_step_at(int64_t m, int64_t n, int64_t k,
-                                int64_t w) {
-  int64_t kk = m < n ? m : n, bw = lu_width(m, n);
-  int64_t kb = kk - k < bw ? kk - k : bw, next = k + kb;
-  int64_t nb = kk - next < bw ? kk - next : bw;
-  return (lu_step_shape){kb, next, nb,
-                         {1 + (n - kb - nb + LU_TILE - 1) / LU_TILE,
-                          ((m - k) * (n - k) + 2 * kb * k) * w,
-                          2.0 * (m - next) * (n - next) * kb}};
+  return (m < n ? m : n) >= LU_BLOCKS * LU_NB ? LU_NB : LU_NB / 2;
 }
 
 /* Runs [body] over the [units] of a copy of [bytes]: on the call's
@@ -802,26 +751,14 @@ static double flops(const call *c) {
   }
 }
 
-/* Whether [c]'s batch runs as one unit of all, whose steps take the
-   threads, rather than a matrix a unit, the call costing [cost] over
-   [bytes] at [factor]. A Cholesky factor's or an LU's steps take threads
-   one by one, so its batch is one unit where a matrix's first step takes
-   more threads than there are matrices, at most the step's units: a
-   batch of complex128 factors that one block each holds ran slower as
-   one unit, its steps too small to split. Any other routine's batch is
-   one unit where the call asks for more threads than it has matrices. */
-static int whole_batch(const call *c, int64_t bytes, double cost,
-                       double factor, int cplx) {
-  if (c->routine != CHOLESKY && c->routine != LU)
-    return c->matrices < nx_cpu_threads(bytes, cost);
-  job_shape st = c->routine == CHOLESKY
-                     ? chol_update_at(c->n, 0, c->w).job
-                     : lu_step_at(c->m, c->n, 0, c->w).job;
-  double step =
-      work_cost(factor, (double)st.bytes, (cplx ? 4 : 1) * st.flops);
-  int64_t t = nx_cpu_threads(st.bytes, step);
-  return c->matrices < (t < st.units ? t : st.units);
-}
+/* A batch runs a matrix a unit where it has as many matrices as the job has
+   threads, or more than one and one more for each BATCH_COLUMNS columns of
+   a matrix: one matrix's steps, which share its columns out, keep about
+   that many threads busy, whatever the routine. On 10 threads of a Core
+   Ultra 5 235, over 81 batches of 2 to 7 matrices that did not choose
+   it, the rule took 1.05 times the better way's time in geometric mean,
+   and a unit of all of them 1.54. */
+#define BATCH_COLUMNS 256
 
 /* The elements of scratch a matrix of [c] takes besides its products':
    a solve's triangle; LU's two panels; QR's factored matrix, its τ and
@@ -1001,7 +938,8 @@ static value run(call c, const value *arrays) {
                           (cplx ? 4 : 1) * (double)c.matrices * flops(&c)) +
                 (double)c.matrices * matrix;
   int released = nx_cpu_release(cost, n, a);
-  int whole = whole_batch(&c, bytes, cost, factor, cplx);
+  int64_t busy = 1 + (solve ? c.r : c.n) / BATCH_COLUMNS;
+  int whole = c.matrices <= busy && c.matrices < nx_cpu_threads(bytes, cost);
   c.per = whole ? c.matrices : 1;
   int cores = rig_pool_cores();
   c.packs = calloc((size_t)cores, sizeof(arena));
