@@ -687,12 +687,12 @@ let ffma_cases =
       D (Nx.float32, Nx.float64); D (Nx.bfloat16, Nx.float64);
     ]
 
-(* The derivative's kernels of attention's own, [q̄]'s and [k̄]'s and [v̄]'s,
-   of a call of the pair [ds] of 2 batches of 2 heads of 128 rows and keys
+(* The derivative's kernels of attention's own, [δ]'s, [q̄]'s and [k̄]'s and
+   [v̄]'s, of a call of the pair [ds] of 2 batches of 2 heads of 128 rows and keys
    and values of [d] dimensions, unmasked or [causal], lowered for [target]
    as a compiled gradient takes them ({!Lowered.derivative_kernels}); [[]]
    where its derivative takes its default. *)
-let derivative target (D (dt, acc)) ~causal d =
+let derivative_all target (D (dt, acc)) ~causal d =
   let shape = [| 2; 2; 128; d |] in
   let f () =
     let z () = Nx.full dt shape 0.5 in
@@ -702,14 +702,15 @@ let derivative target (D (dt, acc)) ~causal d =
   in
   match Lowered.derivative_kernels ~target f with
   | [ Some ks ] ->
-      List.filter_map
-        (fun (n, ast) ->
-          if String.starts_with ~prefix:"attention_d" n && n <> "attention_delta"
-          then Some (n, ast)
-          else None)
-        ks
+      List.filter (fun (n, _) -> String.starts_with ~prefix:"attention_d" n) ks
   | [ None ] -> []
   | l -> failf "%d calls of attention" (List.length l)
+
+(* [q̄]'s and [k̄]'s and [v̄]'s alone. *)
+let derivative target ds ~causal d =
+  List.filter
+    (fun (n, _) -> n <> "attention_delta")
+    (derivative_all target ds ~causal d)
 
 let derivative =
   let once =
@@ -796,6 +797,48 @@ let on_derivative ~must law (t, ds, causal, d) =
         (List.exists (String.starts_with ~prefix:"attention_dkdv"))
         names;
       List.iter (fun (_, ast) -> law t ast) ks
+
+(* [δ]'s kernel reads [o] and [ō], its parameters 1 and 2, 4 elements a load
+   where a row of [d] holds a multiple of 4, 2 where its [d] is even, and one
+   where it is odd: a row's start is known to be as aligned as that. *)
+let delta_loads (t, ds, d) =
+  let ast = List.assoc "attention_delta" (derivative_all t ds ~causal:false d) in
+  let rec root u =
+    match O.arg u with
+    | Param { slot; _ } -> Some slot
+    | _ -> if O.src u = [] then None else root (O.nth u 0)
+  in
+  let loads slot =
+    List.filter_map
+      (fun u ->
+        if O.op u = Tolk.Op.Load && root u = Some slot then
+          Some (Tolk.Shape.max_numel u)
+        else None)
+      (linearized t ast)
+  in
+  let width = if d mod 4 = 0 then 4 else if d mod 2 = 0 then 2 else 1 in
+  let steps = if d < 8 then 0 else 8 and rest = d mod 8 in
+  List.iter
+    (fun slot ->
+      equal
+        ~msg:(Printf.sprintf "elements a load of parameter %d" slot)
+        Testable.(list int)
+        (List.init ((steps + rest) / width) (fun _ -> width))
+        (loads slot))
+    [ 1; 2 ]
+
+let delta_cases =
+  List.concat_map
+    (fun (t : Tolk.Helpers.Target.t) ->
+      List.concat_map
+        (fun ds ->
+          if supported t ds then List.map (fun d -> (t, ds, d)) [ 3; 12; 64; 65; 66 ]
+          else [])
+        [
+          D (Nx.bfloat16, Nx.float32); D (Nx.float16, Nx.float32);
+          D (Nx.float32, Nx.float32);
+        ])
+    (List.filter (fun (t : Tolk.Helpers.Target.t) -> t.arch <> "sm_75") gpu_targets)
 
 (* Whether float32's derivative of a query of [q]'s shape over keys and values
    of [kv]'s takes attention's own kernels on CUDA sm_89, plain. *)
@@ -966,6 +1009,12 @@ let () =
                ~id:ffma_id ffma_cases
                (fun (t, ds, causal, d) ->
                  reads_written t (forward ~batches ~causal t ds d));
+           ];
+         group "the derivative's δ"
+           [
+             cases "reads as many elements a load as its rows' starts allow"
+               ~id:(fun (t, ds, d) -> ffma_id (t, ds, false, d))
+               delta_cases delta_loads;
            ];
          group "the derivative's kernels on a tensor core"
            [

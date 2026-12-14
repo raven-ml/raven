@@ -4475,6 +4475,16 @@ let () =
                    { c with Attentions.dk = 64; dv = 0 });
              test "results returned twice are apart" (fun () ->
                  Attentions.apart (snd (on_gpu ())) (Nx.Dtype.Any Nx.bfloat16));
+             Windtrap.cases
+               "a gradient whose operands start off 16 bytes holds the bits of \
+                one whose do"
+               ~id:(fun (Nx.Dtype.Any dt, dims) ->
+                 Printf.sprintf "%s, %d columns" (Nx.Dtype.name dt) dims)
+               (List.concat_map
+                  (fun dt -> [ (dt, 8); (dt, 33) ])
+                  Nx.Dtype.[ Any Nx.bfloat16; Any Nx.float32 ])
+               (fun (dt, dims) ->
+                 Attentions.unaligned ~dims (snd (on_gpu ())) dt);
              test "results are written into a donated argument they do not read"
                (fun () ->
                  Attentions.donated (snd (on_gpu ()))

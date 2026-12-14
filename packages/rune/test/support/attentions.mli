@@ -268,6 +268,13 @@ val stacked : ?axis:int -> (module Nx.Devices) -> Nx.Dtype.any -> unit
     compiles only kernels of attention's own, each writing its row of the
     stack. *)
 
+val unaligned : dims:int -> (module Nx.Devices) -> Nx.Dtype.any -> unit
+(** [unaligned ~dims s dtype] checks on [s] that the gradient of attention over
+    [dims] columns holds the same bits where an operand of its kernels starts
+    off a multiple of 16 bytes as where none does: where its cotangent is a view
+    one element into an array, and where its output is a row of a scan's
+    stack. *)
+
 val donated_twice : (module Nx.Devices) -> Nx.Dtype.any -> unit
 (** [donated_twice s dt] checks that a compiled call returning one attention
     over [dt] on [s]'s devices twice, each result taking the memory of a

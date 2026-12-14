@@ -2161,8 +2161,14 @@ let weight acc ~seen ~x2 ~lse =
        (Ops.sub x2 (Ops.mul lse (fl acc ln2e)))
        ninf)
 
+(* The columns [δ]'s kernel reads a step. *)
+let delta_cols = 8
+
 (* The kernel of [δ]: one thread a row, [ō·o] summed in column order, minus
-   [l̄se]. Arguments: [δ], [o], [ō], [l̄se]. *)
+   [l̄se]. Arguments: [δ], [o], [ō], [l̄se]. A step's columns are read under the
+   row's gate alone, so that tolk joins the loads of neighbours wherever it
+   knows them aligned, from where the operand's storage starts and how long
+   its rows are. The columns past the last whole step follow the loop. *)
 let delta_kernel a xs =
   match xs with
   | [ delta; o; bo; blse ] ->
@@ -2179,14 +2185,26 @@ let delta_kernel a xs =
       let dot =
         if Stdlib.(a.dv = 0) then fl acc 0.
         else
-          let c = range Loop (Int a.dv) 2 in
-          let r_c = Ops.after r [ init; c ] in
-          let at = (i * int a.dv) + c in
-          let term =
+          let term c =
+            let at = (i * int a.dv) + c in
             Ops.cast (ld_gated bo at live) acc * Ops.cast (ld_gated o at live) acc
           in
-          let sum = Ops.end_ (st r_c (int 0) (ld r_c (int 0) + term)) [ c ] in
-          ld (Ops.after r [ sum ]) (int 0)
+          (* [sum] and the terms of [n] columns from [first], in their order. *)
+          let add sum first n =
+            List.fold_left ( + ) sum
+              (List.init n (fun e -> term (first + int e)))
+          in
+          let steps = Stdlib.(a.dv / delta_cols) in
+          let whole =
+            if Stdlib.(steps = 0) then ld (Ops.after r [ init ]) (int 0)
+            else
+              let s = range Loop (Int steps) 2 in
+              let r_s = Ops.after r [ init; s ] in
+              let sum = add (ld r_s (int 0)) (s * int delta_cols) delta_cols in
+              let summed = Ops.end_ (st r_s (int 0) sum) [ s ] in
+              ld (Ops.after r [ summed ]) (int 0)
+          in
+          add whole (int Stdlib.(steps * delta_cols)) Stdlib.(a.dv mod delta_cols)
       in
       let v = dot - Ops.cast (ld_gated blse i live) acc in
       let store = Ops.store (Ops.index delta [ Ops.where live i Ops.invalid ]) v in

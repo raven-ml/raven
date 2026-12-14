@@ -1656,6 +1656,60 @@ let stacked ?(axis = 0) (module S : Nx.Devices) dtype =
   equal ~msg:"the bits" (Testable.array Testable.float_exact) expected
     (host (Option.get !r))
 
+(* The gradient of a call whose operands start at no multiple of 16 bytes holds
+   the bits of one whose do: [δ]'s kernel reads several elements of [o] and [ō]
+   at once, and a GPU faults on such a read off its alignment. [ō] is a view one
+   element into a larger array; then [o] is a row of a scan's stack, rows of
+   [5 × dims] elements, against the same calls apart. *)
+let unaligned ~dims (module S : Nx.Devices) dtype =
+  let (F dt) = float_dtype dtype in
+  let c = base dtype in
+  let shape = [| 1; 1; 5; dims |] in
+  let n = 5 * dims in
+  let place salt s = Nx.place S.on (Nx.cast dt (draw c salt s)) in
+  let q = place 1 shape and k = place 2 shape and v = place 3 shape in
+  let bits = Testable.(array float_exact) in
+  let host x = Nx.to_array (Nx.cast Nx.float64 (Nx.place Nx.Host.on x)) in
+  let qkv = Nx.Ptree.(triple tensor tensor tensor) in
+  let attend (q, k, v) =
+    fst (Nx.attention ~acc:Nx.float32 ~kv:(Dense { k; v }) q)
+  in
+  let same msg (a, b, c) (a', b', c') =
+    equal ~msg:(msg ^ ", the query's") bits (host a) (host a');
+    equal ~msg:(msg ^ ", the keys'") bits (host b) (host b');
+    equal ~msg:(msg ^ ", the values'") bits (host c) (host c')
+  in
+  let backward =
+    Rune.jit
+      Nx.Ptree.(qkv @-> tensor @-> returns qkv)
+      (fun x g -> snd (Rune.vjp qkv Nx.Ptree.tensor attend x) g)
+  in
+  let g = place 4 [| n + 1 |] in
+  let view = Nx.reshape shape (Nx.slice [ Nx.R (1, n + 1) ] g) in
+  let aligned = Nx.place S.on (Nx.copy (Nx.place Nx.Host.on view)) in
+  same "a view" (backward (q, k, v) aligned) (backward (q, k, v) view);
+  let layers = 3 in
+  let w = Nx.place S.on (Nx.ones dt [| layers |]) in
+  let grad loss =
+    Rune.jit
+      Nx.Ptree.(qkv @-> returns qkv)
+      (fun x -> Rune.grad qkv (fun x -> Nx.sum (Nx.cast Nx.float32 (loss x))) x)
+  in
+  let scanned (q, k, v) =
+    fst
+      (Rune.scan Nx.Ptree.tensor Nx.Ptree.tensor Nx.Ptree.unit
+         (fun q w -> (Nx.mul (attend (q, k, v)) w, ()))
+         ~init:q w)
+  in
+  let apart (q, k, v) =
+    let rec go i q =
+      if i = layers then q
+      else go (i + 1) (Nx.mul (attend (q, k, v)) (Nx.get [ i ] w))
+    in
+    go 0 q
+  in
+  same "a scan" (grad apart (q, k, v)) (grad scanned (q, k, v))
+
 (* One attention returned twice, each result taking the memory of a donated
    argument it does not read: the kernel writes the first there, the second
    is a copy of it in the other's memory, and both give the undonated call's

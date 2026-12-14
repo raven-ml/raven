@@ -2206,7 +2206,10 @@ let rows_call =
   }
 
 (* Attention's gradient compiled: the query's, keys' and values' of
-   [Σ w∘o] over {!attention_call}'s call, [w] drawn as the operands are. *)
+   [Σ w∘o] over {!attention_call}'s call, [w] drawn as the operands are. Its
+   cotangent [ō] is [w] itself, which the program copies before attention's
+   kernels read it: a launch of the loss's, where a network's would compute
+   [ō]. *)
 let attention_grad_call (type s) ?(d = 64) (dt : (float, s) Nx.dtype) ~hq ~hk ~tq ~tk mask =
   {
     at =
