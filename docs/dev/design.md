@@ -655,6 +655,52 @@ Datapoints (implementations without a written design) are not listed.
   as a rate indicator holds "in most cases", and the stagnation passage is
   §1.2.1.
 
+### Reinforcement learning
+
+- **dm_env** (DeepMind,
+  <https://github.com/google-deepmind/dm_env/blob/master/docs/index.md>).
+  Authoritative on the boundary of an episode as two facts: "The
+  `discount` does *not* determine when a sequence ends." Scope: its step
+  after the last one ignores the action and resets; a restart inside the
+  ending step keeps the principle and makes a mistake raise at the call.
+- **Time Limits in Reinforcement Learning** (Pardo et al., ICML 2018,
+  <https://arxiv.org/abs/1712.00378>, §2). Authoritative on what a time
+  limit is: remaining time that is part of the task belongs in the agent's
+  input; a limit that only facilitates learning is cut by "bootstrapping
+  from the value of the state at the end of each partial episode".
+- **Podracer architectures** (Hessel et al., 2021,
+  <https://arxiv.org/abs/2104.06272>). Authoritative on environments as
+  pure functions: "The state must be handled explicitly for the environment
+  stepping to be a pure function." Scope: Sebulba is the second regime, for
+  simulators that cannot be.
+- **Jumanji** (Bonnet et al., 2023, <https://arxiv.org/abs/2306.09884>,
+  App. E.2) and **Craftax** (Matthews et al., 2024,
+  <https://arxiv.org/abs/2402.16801>, App. C). Authoritative on the cost of
+  a restart under vmap: "both branches must always be evaluated". Scope:
+  their remedies, a loop over ended lanes and optimistic resets, cost host
+  reads under rune's jit or make a lane's data depend on the batch.
+- **Parallel Random Numbers: As Easy as 1, 2, 3** (Salmon et al., SC11,
+  <https://www.thesalmons.org/john/random123/papers/random123sc11.pdf>,
+  §2). Authoritative on addressing draws: streams "from state associated
+  with application variables" are reproducible "even with different levels
+  of physical parallelism". Scope: about generator design; a sequential
+  chain is reproducible too, but loses random access.
+- **IMPALA** (Espeholt et al., ICML 2018,
+  <https://arxiv.org/abs/1802.01561>, §4.1-4.2) and **Retrace(λ)** (Munos
+  et al., NeurIPS 2016, <https://arxiv.org/abs/1606.02647>, §2 eq. 3).
+  Authoritative on off-policy return targets as one family indexed by a
+  per-step trace coefficient. Scope: V-trace's policy gradient uses the
+  next target, not the current one; Retrace's trace at t is c_{t+1}.
+- **Prioritized Experience Replay** (Schaul et al., ICLR 2016,
+  <https://arxiv.org/abs/1511.05952>, §3.4, Alg. 1, App. B.2.1).
+  Authoritative on proportional prioritisation, insertion at the maximum
+  priority, and importance weights normalised by "1/max_i w_i", the maximum
+  over the memory as Algorithm 1 indexes it. Scope: Dopamine's batch
+  maximum and fixed β are deviations.
+- **rliable** (Agarwal et al., NeurIPS 2021,
+  <https://arxiv.org/abs/2108.13264>). Authoritative on statistics over
+  runs (IQM, stratified bootstrap intervals), as a library of their own.
+
 ### Designing for simplicity
 
 These are authoritative on structure: how few concepts a system takes.
