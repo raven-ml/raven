@@ -151,11 +151,11 @@ let shape m s =
 
 (* Coverings *)
 
-external covers_code : int iarray -> range iarray array -> int
+external covers_code : int -> int iarray -> range iarray array -> int
   = "nx_array_covers"
 
-let covers s regions =
-  match covers_code s regions with
+let covers ?(fill = -1) s regions =
+  match covers_code fill s regions with
   | -1 -> invalid_arg "Move.covers: a region does not fit the shape"
   | -2 -> raise Out_of_memory
   | e -> e = 1

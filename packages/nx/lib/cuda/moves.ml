@@ -438,12 +438,7 @@ let may_meet r r' =
   let lo, hi, s = span r and lo', hi', s' = span r' in
   lo <= hi' && lo' <= hi && (s <> s' || (r.start - r'.start) mod s = 0)
 
-let regions_meet a b =
-  let ok = ref true in
-  Iarray.iteri
-    (fun i r -> if not (may_meet r (Iarray.get b i)) then ok := false)
-    a;
-  !ok
+let regions_meet a b = Iarray.for_all2 may_meet a b
 
 let assemble ~fill ~dst pieces =
   let pl = plan ~apart:true () in
@@ -464,7 +459,10 @@ let assemble ~fill ~dst pieces =
   let total =
     Array.fold_left (fun t (_, x) -> t + numel (shape_of x)) 0 pieces
   in
-  let covered = A.Move.covers (Iarray.of_array ys) (Array.map fst pieces) in
+  let covered =
+    A.Move.covers ~fill:(n * unit * count / 8) (Iarray.of_array ys)
+      (Array.map fst pieces)
+  in
   (* The parameters of [npieces] pieces from [first]. *)
   let table mode first npieces =
     let p = params "assemble" in

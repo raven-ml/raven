@@ -31,7 +31,8 @@ let case (r : Rows.row) =
 
 (* The host's share of a call: 64 calls of the smallest contraction issued
    behind a hold, then their work once released. A call that finds nx.cuda's
-   caches warm allocates its launch, which dies with it. *)
+   caches warm allocates its launch, which dies with it. An assembly of many
+   pieces, whose planning grows with them, is issued once. *)
 let host =
   let bf16 = D.Any D.Bfloat16 and f32 = D.Any D.Float32 in
   let setup () =
@@ -42,6 +43,12 @@ let host =
   [
     Thumper.bench_with_setup ~setup "issue/contract-64" (fun (g, run) ->
         S.issue g ~count:64 run);
+    Thumper.bench_with_setup
+      ~setup:(fun () ->
+        let g = S.gpu () in
+        (g, Rows.assemble_grid g))
+      "issue/assemble-grid-64x64-of-4x16-f32"
+      (fun (g, run) -> S.issue g ~count:1 run);
   ]
 
 (* Gate *)

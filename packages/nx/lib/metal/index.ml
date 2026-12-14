@@ -808,7 +808,10 @@ let assemble ~gpu ~ops ~fill:v ~dst pieces =
     in
     let pieces = List.filter (fun (_, x) -> numel (shape_of x) > 0) pieces in
     let regions = Array.of_list (List.map fst pieces) in
-    let covered = covered || M.covers (Iarray.of_array ys) regions in
+    let covered =
+      covered
+      || M.covers ~fill:(n * bits_of dst / 8) (Iarray.of_array ys) regions
+    in
     let d = site b ops (A.Any dst) in
     (* The fill skips the largest box of a piece, which the piece's move writes
        whole after it. *)

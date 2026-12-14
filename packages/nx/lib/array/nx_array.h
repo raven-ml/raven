@@ -299,16 +299,27 @@ NX_ARRAY_EXTERN int nx_coalesce_dims(int n, int rank, int64_t *extent,
 
 #define NX_TILE_AXES 4
 
-/* The scratch bytes nx_covers takes for [n] regions. */
-NX_ARRAY_EXTERN size_t nx_covers_bytes(int n);
+/* Whether the range [x], a Move.range's start, count and step, keeps
+   elements of an axis of extent [d], as Move.Slice takes it. */
+static inline int nx_range_fits(const int64_t *x, int64_t d) {
+  int64_t start = x[0], count = x[1], step = x[2], last;
+  if (step == 0 || count < 0) return 0;
+  if (count == 0) return 1;
+  if (__builtin_mul_overflow(count - 1, step, &last) ||
+      __builtin_add_overflow(start, last, &last))
+    return 0;
+  return start >= 0 && start < d && last >= 0 && last < d;
+}
 
 /* Whether the [n] regions [ranges], region j's range along axis i at
    ranges[3·(j·rank + i)], cover the shape [shape] of [rank] axes: 1 if
-   they do, 0 if not, -1 if a region does not fit [shape]. [scratch] holds
-   nx_covers_bytes(n) bytes, 8-aligned. Reads C data alone, so it may run
-   with the domain lock released. */
+   they are found to, else 0. The answer is 0 without the comparison where
+   that would take a core more than [worth] ns, what the caller saves by a
+   1, or where host memory runs out. The regions must fit [shape]
+   (nx_range_fits), and its elements an int64_t. Reads C data alone, so it
+   may run with the domain lock released. */
 NX_ARRAY_EXTERN int nx_covers(int n, int rank, const int64_t *shape,
-                              const int64_t *ranges, void *scratch);
+                              const int64_t *ranges, double worth);
 
 /* Sub-byte elements
 

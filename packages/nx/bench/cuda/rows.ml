@@ -1294,6 +1294,13 @@ let assemble_run ~fill shape pieces g =
     (fun (module Kn : K.S) (dst, pieces) ->
       Kn.assemble ~fill ~dst (Iarray.of_array pieces))
 
+(* 64 by 64 pieces of [4; 16], as a join of groups' results places them. *)
+let assemble_grid =
+  let from i n = { Nx_array.Move.start = i * n; count = n; step = 1 } in
+  assemble_run ~fill:0. [| 256; 1024 |]
+    (List.init 4096 (fun i ->
+         ([ from (i / 64) 4; from (i mod 64) 16 ], [| 4; 16 |])))
+
 (* The adjoint of 3x3 windows at padding 1 over [32; 64; 64; 64], channels
    before rows: their 9 taps summed into each element. *)
 let fold_col2im g =

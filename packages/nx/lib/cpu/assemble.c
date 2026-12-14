@@ -117,13 +117,9 @@ static void fill_box(const nx_array *dst, const uint8_t *fill, int r,
    Ultra 5 235). */
 #define LOOK_COST 256
 
-/* What nx_covers takes, in the same bytes (Core Ultra 5 235, 2026-12-13):
-   its sort, 490 to 530 a key and doubling of the keys, for the 8194 and
-   16388 keys of 4096 pieces of one and two cut axes; a pair of pieces' test
-   along an axis, 79 for two intervals' bounds (fudge, 2026-10-14), before
-   ranges_meet's residue. */
-#define CORNER_COST 512
-#define PAIR_COST 128
+/* The bytes a core copies in a ns, at which a fill's price is the time
+   nx_covers may take (Core Ultra 5 235). */
+#define COPY_BYTES_PER_NS 75.
 
 /* The mean bytes of a piece from which pieces that leave nothing to fill
    run one after another, each a copy's own job. A transposed piece's tiles
@@ -281,33 +277,15 @@ static void assemble_job(assembly *s, int64_t total, double cost) {
   nx_cpu_job(s->r > 0 ? before * s->parts : 1, 2 * bytes, cost, slab_units, s);
 }
 
-/* What nx_covers takes at most for [np] pieces of rank [r]: the corners of
-   every piece along up to NX_TILE_AXES axes, and each pair's comparison
-   where a region is [stepped] or more axes may be cut. */
-static double covers_cost(int np, int r, int stepped) {
-  double m = np;
-  int p = r < NX_TILE_AXES ? r : NX_TILE_AXES;
-  uint64_t keys = (uint64_t)(np + 1) << p;
-  double pairs = stepped || r > NX_TILE_AXES ? m * (m - 1) / 2 * r : 0;
-  return CORNER_COST * (double)keys * (64 - __builtin_clzll(keys)) +
-         PAIR_COST * pairs;
-}
-
 /* Whether the pieces are known to leave no index of the result out: asked
    only where the answer, from one core, takes less time than the fill it
-   may save takes the job's threads, and 0 where its scratch cannot be had,
-   since a fill too many changes no element. */
-static int covered_for_less(const assembly *s, int64_t total, int stepped,
-                            double cost) {
-  int64_t bytes = total * s->a[0].bits / 8;
-  if (covers_cost(s->np, s->r, stepped) * nx_cpu_threads(2 * bytes, cost) >=
-      (double)bytes)
-    return 0;
-  void *scratch = malloc(nx_covers_bytes(s->np));
-  int covered = scratch != NULL && nx_covers(s->np, s->r, s->shape, s->ranges,
-                                             scratch) == 1;
-  free(scratch);
-  return covered;
+   may save takes the job's threads, since a fill too many changes no
+   element. */
+static int covered_for_less(const assembly *s, int64_t total, double cost) {
+  double bytes = (double)(total * s->a[0].bits / 8);
+  double threads = nx_cpu_threads(2 * bytes, cost);
+  return nx_covers(s->np, s->r, s->shape, s->ranges,
+                   bytes / threads / COPY_BYTES_PER_NS);
 }
 
 /* The table of an assembly of more than NX_MAX_OPERANDS operands, their
@@ -331,29 +309,15 @@ static void drop_table(value v) {
   nx_free_released(b);
 }
 
-/* Whether the range [x], a Move.range's start, count and step, keeps
-   elements of an axis of extent [d], as Move.Slice takes it. */
-static int keeps(const int64_t *x, int64_t d) {
-  int64_t start = x[0], count = x[1], step = x[2], last;
-  if (step == 0 || count < 0) return 0;
-  if (count == 0) return 1;
-  if (__builtin_mul_overflow(count - 1, step, &last) ||
-      __builtin_add_overflow(start, last, &last))
-    return 0;
-  return start >= 0 && start < d && last >= 0 && last < d;
-}
-
 /* The operands of an assembly as the door reads them, the destination
    then each piece, from the roots [vd] and [vpieces]: each piece is read
    once, its region into [ranges] and checked there, as another domain may
-   write [vpieces]. [elements] counts the pieces', for the price, and
-   [stepped] tells whether a region steps over an index. */
+   write [vpieces]. [elements] counts the pieces', for the price. */
 typedef struct {
   const value *vd, *vpieces;
   int r, dt;
   const int64_t *shape;
   int64_t *ranges, elements;
-  int stepped;
 } reading;
 
 static int operand(void *ctx, int k, nx_operand *in) {
@@ -371,8 +335,7 @@ static int operand(void *ctx, int k, nx_operand *in) {
   for (int i = 0; i < r; i++) {
     int64_t *x = c->ranges + 3 * (j * r + i);
     for (int f = 0; f < 3; f++) x[f] = Long_val(Field(Field(region, i), f));
-    if (!keeps(x, c->shape[i]) || ps[i] != x[1]) return NX_SHAPE;
-    c->stepped |= x[1] > 1 && x[2] != 1 && x[2] != -1;
+    if (!nx_range_fits(x, c->shape[i]) || ps[i] != x[1]) return NX_SHAPE;
     n *= x[1];
   }
   c->elements += n;
@@ -408,7 +371,7 @@ value nx_cpu_assemble(value vfill, value vd, value vpieces) {
   size_t nfill = caml_string_length(vfill);
   memcpy(fill, String_val(vfill), nfill < sizeof fill ? nfill : sizeof fill);
   int dt = nx_array_dtype(vd);
-  reading c = {&vd, &vpieces, r, dt, shape, ranges, 0, 0};
+  reading c = {&vd, &vpieces, r, dt, shape, ranges, 0};
   int e = nx_read_each(n, operand, &c, a);
   if (e) {
     drop_table(table);
@@ -433,7 +396,7 @@ value nx_cpu_assemble(value vfill, value vd, value vpieces) {
                 .ranges = ranges, .per = nx_cpu_width(dt)};
   if (!e && total > 0) {
     s.first = in_place;
-    if (in_place || covered_for_less(&s, total, c.stepped, cost))
+    if (in_place || covered_for_less(&s, total, cost))
       s.fill = NULL;
     assemble_job(&s, total, cost);
   }

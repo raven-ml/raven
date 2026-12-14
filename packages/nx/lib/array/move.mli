@@ -73,16 +73,19 @@ val shape : t -> int iarray -> int iarray
 
 (**/**)
 
-val covers : int iarray -> range iarray array -> bool
+val covers : ?fill:int -> int iarray -> range iarray array -> bool
 (** [covers s regions] is [true] if one region of [regions], each a {!Slice}
     of [s], holds every index of [s], or if the regions with an index are
     disjoint and hold as many indices as [s]. Where it is [true], every
     index of [s] lies in a region. Disjointness is decided exactly where
     each range is an interval, of step [±1] or of one element; two ranges of
-    different step sizes past [1] whose spans overlap count as meeting.
-    Kernel libraries skip an assembly's fill where it is [true]. It takes
-    O(n·2{^ p}·log n) for [n] regions of intervals that cut [p] axes, up to
-    nx_array.h's [NX_TILE_AXES], else O(n²·r) for rank [r].
+    different step sizes past [1] whose spans overlap count as meeting. It
+    takes O(n·2{^ p}·log n) for [n] regions of intervals that cut [p] axes, up
+    to nx_array.h's [NX_TILE_AXES], else O(n²·r) for rank [r].
+
+    Kernel libraries skip an assembly's fill where it is [true]. With [fill],
+    the bytes that a GPU would fill, it is also [false] where telling would
+    take the host longer than the fill takes the GPU.
 
     Raises [Invalid_argument] unless each region fits [s] as {!shape}
     requires of [Slice], and [Out_of_memory] if host memory runs out. *)

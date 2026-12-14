@@ -480,6 +480,22 @@ let test_covers_misfit () =
       ignore
         (M.covers [| 2 |] [| [| { M.start = 1; count = 2; step = 1 } |] |]))
 
+(* Telling 4096 blocks tile a shape takes more than a GPU's fill of 1 MiB,
+   and less than its fill of 16 GiB. *)
+let test_covers_fill () =
+  let block i : M.range iarray =
+    [|
+      { M.start = 4 * (i / 64); count = 4; step = 1 };
+      { M.start = 16 * (i mod 64); count = 16; step = 1 };
+    |]
+  in
+  let covers ?fill () =
+    M.covers ?fill [| 256; 1024 |] (Array.init 4096 block)
+  in
+  is_true ~msg:"without a fill" (covers ());
+  is_true ~msg:"against 16 GiB" (covers ~fill:(1 lsl 34) ());
+  is_false ~msg:"against 1 MiB" (covers ~fill:(1 lsl 20) ())
+
 let tests =
   [
     group "shape"
@@ -508,6 +524,8 @@ let tests =
              mixed)
           law_covers_sound;
         test "a region past the shape raises" test_covers_misfit;
+        test "is false where telling takes longer than the fill"
+          test_covers_fill;
       ];
   ]
 

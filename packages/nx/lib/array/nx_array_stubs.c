@@ -762,29 +762,23 @@ value nx_array_coalesce(value ls, value out) {
 
 /* Coverings (nx_array.h) */
 
-#define TILE_CORNERS (1 << NX_TILE_AXES)
-
 /* Points past which corners are no int64_t of their own. An axis cut by a
    box with an element has d >= 2 elements, so d + 1 <= 1.5·d, and the
    points of NX_TILE_AXES cut axes of a shape of up to NX_MAX_NUMEL
    elements number below 1.5^4 · 2^53 < 2^61. */
 #define TILE_POINTS ((int64_t)1 << 61)
 
-size_t nx_covers_bytes(int n) {
-  return ((size_t)n + 1) * TILE_CORNERS * sizeof(int64_t) +
-         (size_t)n * sizeof(int);
-}
+/* What the check takes in ns (Core Ultra 5 235, 2026-12-14): its sort, 6.8
+   to 6.9 a key and doubling of the keys, for 2050 to 65552 of them; a pair
+   of regions' test along an axis, about 1. */
+#define CORNER_NS 7.
+#define PAIR_NS 2.
 
-/* Whether the range [x], a start, count and step, fits an axis of extent
-   [d], as Move.Slice takes it. */
-static int range_fits(const int64_t *x, int64_t d) {
-  int64_t start = x[0], count = x[1], step = x[2], last;
-  if (step == 0 || count < 0) return 0;
-  if (count == 0) return 1;
-  if (__builtin_mul_overflow(count - 1, step, &last) ||
-      __builtin_add_overflow(start, last, &last))
-    return 0;
-  return start >= 0 && start < d && last >= 0 && last < d;
+/* What sorting the corners of [n] boxes and their shape's along [p] axes
+   takes. */
+static double corners_ns(int n, int p) {
+  uint64_t keys = ((uint64_t)n + 1) << p;
+  return CORNER_NS * (double)keys * (64 - __builtin_clzll(keys));
 }
 
 /* The least element of the range [x], of an element or more, and one
@@ -840,44 +834,59 @@ static void corners_of(int p, const int *cut, const int64_t *radix,
   }
 }
 
-int nx_covers(int n, int rank, const int64_t *shape, const int64_t *ranges,
-              void *scratch) {
-  int64_t *keys = scratch;
-  int *some = (int *)(keys + ((size_t)n + 1) * TILE_CORNERS);
-  int64_t total = 1, sum = 0;
-  int m = 0, stepped = 0, over = 0, whole_one = 0;
+/* Whether the region [x] of [rank] ranges has an index. */
+static int has_index(const int64_t *x, int rank) {
   for (int i = 0; i < rank; i++)
-    if (shape[i] < 0 || __builtin_mul_overflow(total, shape[i], &total))
-      return -1;
+    if (x[3 * i + 1] == 0) return 0;
+  return 1;
+}
+
+/* Whether no two regions with an index share one, by ranges_meet. */
+static int disjoint(int n, int rank, const int64_t *ranges) {
+  for (int a = 0; a < n; a++) {
+    const int64_t *x = ranges + (size_t)3 * a * rank;
+    if (!has_index(x, rank)) continue;
+    for (int b = 0; b < a; b++) {
+      const int64_t *y = ranges + (size_t)3 * b * rank;
+      int apart = !has_index(y, rank);
+      for (int i = 0; i < rank && !apart; i++)
+        apart = !ranges_meet(x + 3 * i, y + 3 * i);
+      if (!apart) return 0;
+    }
+  }
+  return 1;
+}
+
+int nx_covers(int n, int rank, const int64_t *shape, const int64_t *ranges,
+              double worth) {
+  /* The least a sort takes: some axis is cut. */
+  if (corners_ns(n, 1) > worth) return 0;
+  int64_t total = 1, sum = 0;
+  int m = 0, over = 0, stepped = 0, cuts[NX_MAX_RANK] = {0};
+  for (int i = 0; i < rank; i++) total *= shape[i];
+  if (total == 0) return 1;
   for (int j = 0; j < n; j++) {
     const int64_t *x = ranges + (size_t)3 * j * rank;
     int64_t count = 1;
-    int whole = 1, steps = 0;
-    for (int i = 0; i < rank; i++) {
-      if (!range_fits(x + 3 * i, shape[i])) return -1;
-      count *= x[3 * i + 1];
-      whole &= x[3 * i + 1] == shape[i];
-      steps |= x[3 * i + 1] > 1 && magnitude(x[3 * i + 2]) != 1;
-    }
-    whole_one |= whole;
+    for (int i = 0; i < rank; i++) count *= x[3 * i + 1];
+    if (count == total) return 1;
     if (count == 0) continue;
-    some[m++] = j;
-    stepped |= steps;
-    /* Past the shape's indices, two regions meet. */
-    over |= __builtin_add_overflow(sum, count, &sum) || sum > total;
+    m++;
+    /* Past the shape's indices, two regions meet, though a later one may
+       be whole. */
+    if (count > total - sum) over = 1;
+    else sum += count;
+    for (int i = 0; i < rank; i++) {
+      stepped |= x[3 * i + 1] > 1 && magnitude(x[3 * i + 2]) != 1;
+      cuts[i] |= x[3 * i + 1] != shape[i];
+    }
   }
-  if (whole_one) return 1;
   if (over || sum != total) return 0;
-  /* The axes the regions with an index cut, with their radices. */
+  /* The axes the regions cut, with their radices. */
   int cut[NX_TILE_AXES], p = 0, corners = !stepped;
   int64_t radix[NX_TILE_AXES], points = 1;
   for (int i = 0; i < rank && corners; i++) {
-    int cuts = 0;
-    for (int k = 0; k < m && !cuts; k++) {
-      const int64_t *x = ranges + (size_t)3 * (some[k] * rank + i);
-      cuts = range_lo(x) != 0 || range_hi(x) != shape[i];
-    }
-    if (!cuts) continue;
+    if (!cuts[i]) continue;
     int64_t next;
     if (p == NX_TILE_AXES ||
         __builtin_mul_overflow(points, shape[i] + 1, &next) ||
@@ -889,63 +898,76 @@ int nx_covers(int n, int rank, const int64_t *shape, const int64_t *ranges,
     cut[p++] = i;
     points = next;
   }
-  /* No axis cut: one region, or none of a shape of no index. */
-  if (corners && p == 0) return 1;
-  if (!corners) {
-    for (int a = 0; a < m; a++)
-      for (int b = 0; b < a; b++) {
-        const int64_t *x = ranges + (size_t)3 * some[a] * rank;
-        const int64_t *y = ranges + (size_t)3 * some[b] * rank;
-        int apart = 0;
-        for (int i = 0; i < rank && !apart; i++)
-          apart = !ranges_meet(x + 3 * i, y + 3 * i);
-        if (!apart) return 0;
-      }
-    return 1;
-  }
+  if (!corners)
+    return PAIR_NS * rank * m * (m - 1) / 2 <= worth &&
+           disjoint(n, rank, ranges);
+  if (corners_ns(m, p) > worth) return 0;
   int c = 1 << p;
-  for (int k = 0; k < m; k++)
-    corners_of(p, cut, radix, ranges + (size_t)3 * some[k] * rank, shape, 0,
-               keys + (size_t)k * c);
-  corners_of(p, cut, radix, NULL, shape, 1, keys + (size_t)m * c);
   size_t nk = ((size_t)m + 1) * c;
+  int64_t *keys = malloc(nk * sizeof *keys), *at = keys;
+  if (keys == NULL) return 0;
+  for (int j = 0; j < n; j++) {
+    const int64_t *x = ranges + (size_t)3 * j * rank;
+    if (!has_index(x, rank)) continue;
+    corners_of(p, cut, radix, x, shape, 0, at);
+    at += c;
+  }
+  corners_of(p, cut, radix, NULL, shape, 1, at);
   sort(keys, nk, sizeof *keys, by_key);
   /* A point's keys: its positive corners, then its negative ones. */
-  for (size_t a = 0; a < nk;) {
+  int even = 1;
+  for (size_t a = 0; a < nk && even;) {
     size_t b = a, neg = a;
     for (; b < nk && keys[b] >> 1 == keys[a] >> 1; b++)
       if (!(keys[b] & 1)) neg = b + 1;
-    if (2 * neg != a + b) return 0;
+    even = 2 * neg == a + b;
     a = b;
   }
-  return 1;
+  free(keys);
+  return even;
 }
 
+/* What a GPU takes to fill bytes, in ns: a launch, planned and submitted,
+   and 500 GB/s, about its memory's rate. */
+#define FILL_LAUNCH_NS 8000.
+#define FILL_BYTES_PER_NS 500.
+
 /* Move.covers: whether the regions [vregions], each an iarray of
-   Move.ranges, cover the shape [vshape]: 1, 0, or -1 if a region does not
-   fit it or has another rank. The check runs with the domain lock
-   released past NX_MAX_OPERANDS regions; -2 if host memory runs out. */
-value nx_array_covers(value vshape, value vregions) {
+   Move.ranges, cover the shape [vshape], asked only where the answer may
+   save its time in a GPU's fill of [vfill] bytes, or always where [vfill]
+   is negative: 1, 0, or -1 if a region does not fit the shape or has
+   another rank. The check runs with the domain lock released past
+   NX_MAX_OPERANDS regions; -2 if host memory runs out. */
+value nx_array_covers(value vfill, value vshape, value vregions) {
   int r = (int)Wosize_val(vshape), n = (int)Wosize_val(vregions);
-  int64_t shape[NX_MAX_RANK];
+  int64_t shape[NX_MAX_RANK], total = 1;
   if (r > NX_MAX_RANK) return Val_int(-1);
-  for (int i = 0; i < r; i++) shape[i] = Long_val(Field(vshape, i));
-  size_t sr = ((size_t)3 * r * n + 1) * sizeof(int64_t);
-  int64_t *ranges = malloc(sr + nx_covers_bytes(n));
+  for (int i = 0; i < r; i++) {
+    shape[i] = Long_val(Field(vshape, i));
+    if (shape[i] < 0 || __builtin_mul_overflow(total, shape[i], &total))
+      return Val_int(-1);
+  }
+  int64_t *ranges = malloc(((size_t)3 * r * n + 1) * sizeof *ranges);
   if (ranges == NULL) return Val_int(-2);
   for (int j = 0; j < n; j++) {
     value region = Field(vregions, j);
-    if ((int)Wosize_val(region) != r) {
+    int fits = (int)Wosize_val(region) == r;
+    for (int i = 0; i < r && fits; i++) {
+      int64_t *x = ranges + (size_t)3 * (j * r + i);
+      for (int f = 0; f < 3; f++) x[f] = Long_val(Field(Field(region, i), f));
+      fits = nx_range_fits(x, shape[i]);
+    }
+    if (!fits) {
       free(ranges);
       return Val_int(-1);
     }
-    for (int i = 0; i < r; i++)
-      for (int f = 0; f < 3; f++)
-        ranges[3 * (j * r + i) + f] = Long_val(Field(Field(region, i), f));
   }
+  double fill = (double)Long_val(vfill);
+  double worth =
+      fill < 0 ? INFINITY : FILL_LAUNCH_NS + fill / FILL_BYTES_PER_NS;
   int many = n > NX_MAX_OPERANDS;
   if (many) caml_enter_blocking_section_no_pending();
-  int e = nx_covers(n, r, shape, ranges, (uint8_t *)ranges + sr);
+  int e = nx_covers(n, r, shape, ranges, worth);
   if (many) caml_leave_blocking_section();
   free(ranges);
   return Val_int(e);
