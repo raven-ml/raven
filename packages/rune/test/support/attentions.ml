@@ -1397,6 +1397,25 @@ let heads dtypes =
   let dims = List.map (fun d -> (d, d)) head_dims @ [ (256, 36); (64, 1024) ] in
   List.concat_map (fun dt -> List.mapi (case dt) dims) dtypes
 
+(* The name, sink and renderer of each of the kernels [ks], and of each member
+   of a launch in its place: tolk runs the derivative's kernels that fit one
+   launch as one. *)
+let members ks =
+  let member r m =
+    let sink = Tolk.Ops.body m in
+    match Tolk.Ops.arg sink with
+    | Kernel k -> (k.name, sink, r)
+    | _ -> assert false
+  in
+  List.concat_map
+    (fun (k : Tolk.Realize.kernel) ->
+      if Tolk.Shape.is_launch k.ast then
+        List.map (member k.renderer) (Tolk.Ops.src k.ast)
+      else [ (k.name, k.ast, k.renderer) ])
+    ks
+
+let names ks = List.map (fun (n, _, _) -> n) (members ks)
+
 (* The loads, stores and matrix products of each kernel of attention's own, by
    name, that [f ()] compiles, as its instructions list them. The instructions
    of index arithmetic are left out: how many a product of indices takes depends
@@ -1406,13 +1425,13 @@ let kernel_sizes f =
   let counted u = List.mem (Tolk.Ops.op u) Tolk.Op.[ Load; Store; Wmma ] in
   List.sort compare
     (List.filter_map
-       (fun (k : Tolk.Realize.kernel) ->
-         if not (String.starts_with ~prefix:"attention" k.name) then None
+       (fun (name, sink, renderer) ->
+         if not (String.starts_with ~prefix:"attention" name) then None
          else
-           let p = Tolk.Codegen.linearize k.ast k.renderer in
+           let p = Tolk.Codegen.linearize sink renderer in
            let instructions = Tolk.Ops.src (Tolk.Ops.nth p 1) in
-           Some (k.name, List.length (List.filter counted instructions)))
-       ks)
+           Some (name, List.length (List.filter counted instructions)))
+       (members ks))
 
 let sizes s dtype =
   let at (dk, dv) =
@@ -1450,10 +1469,7 @@ let uncopied ?(dims = 64) (module S : Nx.Devices) ~grad dtype =
   let attend (q, k, v) =
     fst (Nx.attention ~acc:Nx.float32 ~kv:(Dense { k; v }) q)
   in
-  let names f =
-    let (), ks = Tolk.Realize.kernels f in
-    List.map (fun (k : Tolk.Realize.kernel) -> k.name) ks
-  in
+  let names f = names (snd (Tolk.Realize.kernels f)) in
   let own msg ks =
     equal ~msg
       Testable.(list string)
@@ -1531,7 +1547,7 @@ let lse_only (module S : Nx.Devices) ~bits:same ~rows ~dims dtype =
           equal ~msg:"the keys' cotangent" bits (host bk) (host bk0)
         end)
   in
-  List.map (fun (k : Tolk.Realize.kernel) -> k.name) ks
+  names ks
 
 (* {!lse_only}'s call of [rows] batches holds rune's bound: its [lse] and its
    gradient from an [l̄se] cotangent alone, which the gradient law takes at seed
@@ -1636,7 +1652,7 @@ let stacked ?(axis = 0) (module S : Nx.Devices) dtype =
       []
       (List.filter
          (fun n -> not (String.starts_with ~prefix:"attention" n))
-         (List.map (fun (k : Tolk.Realize.kernel) -> k.name) ks));
+         (names ks));
   equal ~msg:"the bits" (Testable.array Testable.float_exact) expected
     (host (Option.get !r))
 
@@ -1724,7 +1740,7 @@ let donated (module S : Nx.Devices) dtype =
     []
     (List.filter
        (fun n -> not (String.starts_with ~prefix:"attention" n))
-       (List.map (fun (k : Tolk.Realize.kernel) -> k.name) ks));
+       (names ks));
   let r = Option.get !r in
   Option.iter
     (fun before ->

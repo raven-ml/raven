@@ -245,8 +245,8 @@ val create_linear_with_vars :
       the entries' own storage ({!Memory.bytes}) of more than one element live
       at any step. A run of [k] calls each joining the launch of the one
       before checks about [k²/2] steps. A member is a call of a kernel whose
-      ranges have constant sizes and whose storage lies on one device that is
-      no disk.
+      ranges, but its serial loops ({!Axis_type.Loop}), have constant sizes and
+      whose storage lies on one device that is no disk.
       Limits of the target ({!Realize.lower_and_compile}) split a launch
       after;
     + unless [capturing] (default [false]), the schedule's buffers are placed in

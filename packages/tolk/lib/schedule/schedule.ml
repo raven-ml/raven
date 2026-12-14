@@ -2021,21 +2021,24 @@ let accesses e =
     List.filter_map Fun.id (List.mapi access (src_without_body e))
 
 (* A body's facts for {!launch_device}, which every call of it shares. *)
-type facts = { constant_ranges : bool; one_element : bool }
+type facts = { constant_sizes : bool; one_element : bool }
 
+(* A serial loop runs within a thread, and on the host within a block, whatever
+   its count: any other range may become a launch dimension, or on the host the
+   loop its blocks split. *)
 let body_facts u =
   let ranges = List.filter (fun x -> op x = Op.Range) (toposort ~calls:Skip u) in
   {
-    constant_ranges =
-      List.for_all (fun r -> op (nth r 0) = Op.Const) ranges;
+    constant_sizes =
+      List.for_all (fun r -> loop_range r || op (nth r 0) = Op.Const) ranges;
     one_element = ranges = [];
   }
 
 (* The device of a call that can be a member of a launch, [taken] its
-   storage: a call of a kernel, not compiled on its own, whose ranges have
-   constant sizes, whose storage all lies on one device that is no disk. A
-   launch lays its members' work end to end, which it must know when it is
-   compiled. *)
+   storage: a call of a kernel, not compiled on its own, whose ranges but its
+   serial loops have constant sizes, whose storage all lies on one device that
+   is no disk. A launch lays its members' workgroups, or blocks, end to end, so
+   it must know their counts when it is compiled. *)
 let launch_device facts e taken =
   let of_kernel =
     op e = Op.Call && op (body e) = Op.Sink
@@ -2054,7 +2057,7 @@ let launch_device facts e taken =
     in
     match List.sort_uniq String.compare (List.filter_map device taken) with
     | [ d ]
-      when f.constant_ranges
+      when f.constant_sizes
            && List.for_all (fun b -> device b <> None) taken
            && not (is_disk_device d) ->
         Some (d, f)

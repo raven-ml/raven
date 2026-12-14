@@ -8573,8 +8573,11 @@ reason and its pins.
     (`create_linear_with_vars ~held`); without it the call's arguments are
     held, which for `Tolk_engine.compile` would leave rune's loop rows and
     carries out of what a trip holds.
-  - A member is a call of a kernel whose ranges have constant sizes and whose
-    storage lies on one device that is no disk. The arguments of a launch are
+  - A member is a call of a kernel whose ranges, but its serial loops, have
+    constant sizes and whose storage lies on one device that is no disk. A
+    launch lays its members' workgroups, or on the host their blocks, end to
+    end, so it must know how many each has; a serial loop (`Axis_type.Loop`)
+    runs within a thread and becomes neither. The arguments of a launch are
     its members', each once, storage first; a variable a member's call binds
     in its slot is read from that slot, as a launch binds each name once, so
     members may bind one name to several values.
@@ -8691,7 +8694,11 @@ reason and its pins.
   1,998,996 bytes stacked against 1,853,204 apart. Small storage of
   several elements still runs apart; on the host a launch costs nothing at
   run time, so the rest matters for jera on a GPU only, which no row
-  measures.
+  measures. Serial loops of symbolic counts: the derivative of rune's
+  attention, whose kernels walk a row's tiles in one. A CUDA launch takes the
+  registers of its widest member and the calls', known once it is compiled,
+  so no limit of the split reads them: at 136 and 144 dimensions of bfloat16
+  and float16 it holds 2 to 4 stack instructions more than its members.
 - **Pinned by:** `Tolk.Launch_law` (`test/schedule/schedule`,
   `test_launch_law.ml`): `create_linear_with_vars › launches › a schedule's
   launches write what its graph states, in either order of their members` and
@@ -8701,8 +8708,10 @@ reason and its pins.
   launches › on the host, the stores of one state write what their kernels
   apart write`, `› on the host, the stores of one write of kernels that reduce
   nothing run as one launch`, `› on the host, a launch's members write what
-  they write apart across the blocks the engine splits it into` and `› a launch
-  holds no more values at once than the schedule`; `to_program › launches ›
+  they write apart across the blocks the engine splits it into`, `› on the
+  host, calls whose serial loops have symbolic counts run as one launch,
+  writing what each writes` and `› a launch holds no more values at once than
+  the schedule`; `to_program › launches ›
   on the host, members of one kernel are one body`, `› on CUDA, members of one
   kernel are one body`, `› on the host, each member's body is out of line` and
   `› on CUDA, each member's body is out of line`; `lower_and_compile ›
@@ -8724,9 +8733,11 @@ reason and its pins.
   memory is the target's run as one launch, writing what each writes`,
   `› members whose workgroup memory passes the target's run as two
   launches, writing what each writes` and `› a launch's kernels compile
-  lowered once each, and each launch it splits into`; `GPUs › CUDA ›
-  the stores of one state write what their kernels apart write`, `› sixteen
-  products of one kernel run as one launch, writing what they write apart` and
+  lowered once each, and each launch it splits into`; `GPUs › * › calls whose
+  serial loops have symbolic counts run as one launch, writing what each
+  writes`; `GPUs › CUDA › the stores of one state write what their kernels
+  apart write`, `› sixteen products of one kernel run as one launch, writing
+  what they write apart` and
   `› a state past the members a launch holds runs as two launches`; the
   `Tolk.Schedule` suite's
   `create_linear_with_vars › launches`; `Tolk_engine › a scan's merged calls

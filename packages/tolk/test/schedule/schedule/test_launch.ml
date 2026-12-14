@@ -1578,6 +1578,63 @@ let staged_writes name ks () =
            (Array.to_list (Run.values Float32 (List.assq out bound)))))
     ks bufs
 
+(* [out[i] = by (inp[0] + ... + inp[i])] over four elements, each element's sum
+   a serial loop of [i + 1] trips. *)
+let prefixes by =
+  let int = Ops.int in
+  let buffer slot = Shape.param ~shape:[ Int 4 ] slot Float32 in
+  let out = buffer 0 and inp = buffer 1 in
+  let ld b i = Ops.load (Ops.index b [ i ]) [] in
+  let st b i v = Ops.store (Ops.index b [ i ]) v in
+  let i = Ops.range ~axis_type:Weak (Int 4) [ 0 ] in
+  let j = Ops.range ~axis_type:Loop (Sym Ops.O.(i + int 1)) [ 1 ] in
+  let sum = Shape.placeholder ~slot:10 ~addrspace:Reg [ 1 ] Float32 in
+  let zero = st (Ops.after sum [ i ]) (int 0) (Ops.float 0.) in
+  let at = Ops.after sum [ zero; j ] in
+  let added = Ops.end_ (st at (int 0) Ops.O.(ld at (int 0) + ld inp j)) [ j ] in
+  let last = Ops.O.(ld (Ops.after sum [ added ]) (int 0) * Ops.float by) in
+  Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ (st out i last) [ i ] ]
+
+(* Calls of two such kernels run as one launch on [name], writing both sums. *)
+let serial_counts name () =
+  let d = device name in
+  let scales = [ 2.; 3. ] in
+  let calls =
+    List.map
+      (fun by ->
+        let out = Ops.new_buffer name 4 Float32
+        and inp = Ops.new_buffer name 4 Float32 in
+        (Ops.call (prefixes by) [ out; inp ], (by, out, inp)))
+      scales
+  in
+  let bufs = List.map snd calls in
+  let held = List.concat_map (fun (_, o, i) -> [ o; i ]) bufs in
+  let launched = Schedule.launches ~held (linear (List.map fst calls)) in
+  equal (list int) ~msg:"members" [ 2 ] (members launched);
+  let bound =
+    List.concat_map
+      (fun (_, o, i) ->
+        [
+          (o, Run.buffer d Float32 (Array.make 4 (`Float (-1.))));
+          ( i,
+            Run.buffer d Float32
+              (Array.init 4 (fun j -> `Float (Float.of_int (j + 1)))) );
+        ])
+      bufs
+  in
+  let compiled =
+    Realize.compile_linear ~targets:(fun _ -> Run.target d) launched
+  in
+  Engine.run (Engine.link ~devices:(fun _ -> d) ~bound compiled) [||];
+  List.iter
+    (fun (by, o, _) ->
+      equal (list float_exact)
+        (List.map (( *. ) by) [ 1.; 3.; 6.; 10. ])
+        (List.map
+           (function `Float x -> x | _ -> nan)
+           (Array.to_list (Run.values Float32 (List.assq o bound)))))
+    bufs
+
 (* The launches on each GPU present: a GPU's tests skip without one. *)
 let on_a_gpu kind =
   group kind
@@ -1606,6 +1663,9 @@ let on_a_gpu kind =
           writing what each writes"
          (staged_writes kind
             [ ([ 128 ], 128, 2); ([ 32; 4 ], 128, 3); ([ 4; 32 ], 128, 5) ]);
+       test
+         "calls whose serial loops have symbolic counts run as one launch, \
+          writing what each writes" (serial_counts kind);
        test
          "a launch's kernels compile lowered once each, and each launch it \
           splits into"
@@ -1805,6 +1865,10 @@ let () =
              test "storage one loop alone takes counts at no step"
                loop_storage_counts_at_no_step;
              test "a call of a symbolic range joins no launch" symbolic_ranges;
+             test
+               "on the host, calls whose serial loops have symbolic counts run \
+                as one launch, writing what each writes"
+               (serial_counts "CPU");
              test "a call on a disk joins no launch" on_a_disk;
            ];
          group "lower_and_compile › launches"
