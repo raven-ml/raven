@@ -486,6 +486,19 @@ let apply_rows =
       (* A narrow float's fma rounds its exact value once, through float32. *)
       narrow_fma "fma-f16-1M" D.Float16 m;
       narrow_fma "fma-bf16-1M" D.Bfloat16 m;
+      (* An operand of one element a row, which decodes once. *)
+      apply "add-bf16-1024x1024-column" (fun () ->
+          let bf = D.Any D.Bfloat16 and s = [| 1024; 1024 |] in
+          let column = filled D.Bfloat16 [| 1024; 1 |] in
+          one [| bf; bf |]
+            (Op2 (Binary Add, 0, 1))
+            (A.create Rig.host D.Bfloat16 (Iarray.of_array s))
+            [|
+              A.Any (filled D.Bfloat16 s);
+              A.Any
+                (Option.get
+                   (A.move (M.Broadcast (Iarray.of_array s)) column));
+            |]);
     ]
   (* A unary kind that moves bits, then the transcendental kinds. *)
   @ [ unary "neg" Neg f32 m ]

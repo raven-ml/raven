@@ -150,11 +150,14 @@ BY_COUNT void staged(const nx_cpu_block *b, op *j, int n) {
         s1[k] = b->s1[k] * (a[k].bits / 8);
         continue;
       }
+      /* An input that repeats one element along its rows stages that one. */
+      s0[k] = k == 0 || b->s0[k] != 0;
+      p.n0 = s0[k] ? b->n0 : 1;
       in[k] = slot[k];
-      s0[k] = 1;
-      s1[k] = b->n0 * nx_cpu_width(j->as[k]);
+      s1[k] = p.n0 * nx_cpu_width(j->as[k]);
       if (k > 0) stage(j, &p, k, slot[k], s1[k]);
     }
+    p.n0 = b->n0;
     each_row(j, n, b->n0, b->n1, in, s0, s1);
     if (!direct(j, b, 0)) nx_cpu_unstage(&a[0], &p, 0, slot[0], s1[0], j->as[0]);
   }
