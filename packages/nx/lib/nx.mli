@@ -4292,6 +4292,24 @@ val searchsorted_along_axis :
     differ in rank or their shapes off [axis] do not broadcast, or if [s] is
     complex. *)
 
+val inverse_cdf : (float, 's, 'd) t -> (float, 's, 'd) t -> 'd int64_t
+(** [inverse_cdf w u] is, for each point [p] of [u], the index [i] whose
+    interval [\[c{_i-1}, c{_i})] holds [t = p · c{_n-1}] rounded to [w]'s
+    dtype, where [n] is [w]'s length, [c] is
+    [cummax (where (greater_s w 0.) (cumsum w) (zeros_like w))] and
+    [c{_-1} = 0]. The result has [u]'s shape. A zero weight's interval is
+    empty, so it is never chosen. A point whose [t] is [c{_n-1}], as
+    [p = 1.]'s is, takes the last positive weight. Each [c{_i}] is within
+    [γ(n − 1) Σw] of the exact prefix sum, where [γ(k) = k ε / (1 − k ε)]
+    and [ε] is [w]'s unit roundoff. It costs a prefix sum and a running
+    maximum over [w], and a binary search per point.
+
+    Raises [Invalid_argument] if [w] or [u] is not 1-d, or if [w] is
+    empty. Fails a {!check} with [Invalid_argument] naming the element if a
+    weight is negative or NaN, or if a point is NaN or outside [\[0, 1\]];
+    and fails one if no weight is positive, or if a weight is infinite or
+    [Σw] overflows. *)
+
 (** {2:counted Lengths that are data}
 
     A length that is data is read once, on the host, as the function's one read:

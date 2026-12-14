@@ -1009,6 +1009,159 @@ let test_unique_many () =
     (Nx.to_array g.counts);
   equal ~msg:"count" int64 (Int64.of_int (Array.length first)) (Nx.item [] g.count)
 
+(* inverse_cdf, against integer arithmetic: integer weights summing to a
+   power of two and dyadic points make every prefix sum and every p · Σw exact
+   in both dtypes. *)
+
+type icdf_case = { float32 : bool; w : int array; u : float array }
+
+let pp_icdf_case ppf c =
+  let elts pp ppf a =
+    Format.pp_print_seq ~pp_sep:(fun ppf () -> Format.fprintf ppf "; ") pp ppf
+      (Array.to_seq a)
+  in
+  Format.fprintf ppf "%s w = [|%a|], u = [|%a|]"
+    (if c.float32 then "float32" else "float64")
+    (elts Format.pp_print_int) c.w (elts Format.pp_print_float) c.u
+
+let prefix_sums w =
+  let c = Array.copy w in
+  for i = 1 to Array.length c - 1 do
+    c.(i) <- c.(i - 1) + c.(i)
+  done;
+  c
+
+let total c = c.(Array.length c - 1)
+
+(* 1 to 8 weights in 0..8, and a pad at a drawn position that makes Σw a
+   power of two 2^m. Points are k / 2^j with j <= m, half of them a prefix
+   sum over 2^m: an interval's boundary. *)
+let icdf_case =
+  Gen.with_pp pp_icdf_case
+  @@
+  let open Gen in
+  let* rest = array ~size:(int_range 1 8) (int_range 0 8) in
+  let s = Array.fold_left ( + ) 0 rest in
+  let rec least m = if 1 lsl m > s then m else least (m + 1) in
+  let* m = int_range (least 0) (least 0 + 2) in
+  let* at = int_range 0 (Array.length rest) in
+  let w =
+    Array.concat
+      [
+        Array.sub rest 0 at;
+        [| (1 lsl m) - s |];
+        Array.sub rest at (Array.length rest - at);
+      ]
+  in
+  let c = prefix_sums w in
+  let dyadic =
+    let* j = int_range 0 m in
+    let+ k = int_range 0 (1 lsl j) in
+    Float.of_int k /. Float.of_int (1 lsl j)
+  in
+  let boundary =
+    let+ i = int_range 0 (Array.length c - 1) in
+    Float.of_int c.(i) /. Float.of_int (total c)
+  in
+  let+ u =
+    array ~size:(int_range 0 6) (frequency [ (1, dyadic); (1, boundary) ])
+  and+ float32 = bool in
+  { float32; w; u }
+
+(* The least i with c_i > p · Σw, or else the last positive weight's. *)
+let oracle w p =
+  let c = prefix_sums w in
+  let target = int_of_float (p *. Float.of_int (total c)) in
+  let rec find i =
+    if i = Array.length c then None
+    else if c.(i) > target then Some i
+    else find (i + 1)
+  in
+  let last = ref 0 in
+  Array.iteri (fun i x -> if x > 0 then last := i) w;
+  Option.value (find 0) ~default:!last
+
+let inverse_cdf_in dtype w u =
+  let v a = Nx.create dtype [| Array.length a |] a in
+  Nx.inverse_cdf (v (Array.map Float.of_int w)) (v u)
+
+let chooses_the_interval { float32; w; u } =
+  let c = prefix_sums w and n = Array.length w in
+  let target p = int_of_float (p *. Float.of_int (total c)) in
+  let expected = Array.map (oracle w) u in
+  cover "a point on an interval's boundary"
+    (Array.exists
+       (fun p ->
+         let t = target p in
+         t > 0 && t < total c && Array.exists (( = ) t) (Array.sub c 0 (n - 1)))
+       u);
+  cover "p = 0" (Array.mem 0. u);
+  cover "p = 1" (Array.mem 1. u);
+  cover "a zero weight before the chosen interval"
+    (Array.exists (fun i -> Array.exists (( = ) 0) (Array.sub w 0 i)) expected);
+  cover "zero weights after the last positive one" (w.(n - 1) = 0);
+  cover "float32" float32;
+  cover "no point" (u = [||]);
+  let got =
+    if float32 then inverse_cdf_in Nx.float32 w u
+    else inverse_cdf_in Nx.float64 w u
+  in
+  equal (array int) [| Array.length u |] (Nx.shape got);
+  equal (array int64) (Array.map Int64.of_int expected) (Nx.to_array got)
+
+let icdf_refusals =
+  let f64 a = Nx.create Nx.float64 [| Array.length a |] a in
+  let f32 a = Nx.create Nx.float32 [| Array.length a |] a in
+  let call w u () = ignore (Nx.inverse_cdf w u) in
+  [
+    ("a negative weight", call (f64 [| 1.; -1. |]) (f64 [| 0.5 |]));
+    ("a NaN weight", call (f64 [| 1.; Float.nan |]) (f64 [| 0.5 |]));
+    ("no positive weight", call (f64 [| 0.; 0. |]) (f64 [| 0.5 |]));
+    ("an empty w", call (f64 [||]) (f64 [| 0.5 |]));
+    ("w of rank 2", call (Nx.ones Nx.float64 [| 2; 2 |]) (f64 [| 0.5 |]));
+    ("u of rank 2", call (f64 [| 1. |]) (Nx.full Nx.float64 [| 1; 1 |] 0.5));
+    ("an infinite weight", call (f64 [| 1.; Float.infinity |]) (f64 [| 0.5 |]));
+    ( "a float64 sum that overflows",
+      call (f64 [| Float.max_float; Float.max_float |]) (f64 [| 0.5 |]) );
+    ( "a float32 sum that overflows",
+      call (f32 [| 3e38; 3e38 |]) (f32 [| 0.5 |]) );
+    ("point 1.5", call (f64 [| 1. |]) (f64 [| 1.5 |]));
+    ("point -0.5", call (f64 [| 1. |]) (f64 [| -0.5 |]));
+    ("a NaN point", call (f64 [| 1. |]) (f64 [| Float.nan |]));
+  ]
+
+(* Inexact weights, a third of them 0, at least one positive: rounding makes
+   the prefix sums of later zeros differ from their neighbours', which only the
+   mask and the running maximum keep off the chosen intervals. *)
+let inexact_case =
+  let open Gen in
+  let weight = frequency [ (1, constant 0.); (2, float_range 1e-3 1.) ] in
+  let+ w = array ~size:(int_range 1 2000) weight
+  and+ u = array ~size:(int_range 1 64) (float_range 0. 1.)
+  and+ float32 = bool in
+  let w = if Array.exists (fun x -> x > 0.) w then w else Array.append w [| 1. |] in
+  (float32, w, u)
+
+let chooses_positive_weights_in_order (float32, w, u) =
+  cover "float32" float32;
+  cover "a zero weight" (Array.mem 0. w);
+  let u = Array.copy u in
+  Array.sort Float.compare u;
+  let got =
+    let v dt a = Nx.create dt [| Array.length a |] a in
+    if float32 then Nx.to_array (Nx.inverse_cdf (v Nx.float32 w) (v Nx.float32 u))
+    else Nx.to_array (Nx.inverse_cdf (v Nx.float64 w) (v Nx.float64 u))
+  in
+  Array.iteri
+    (fun j i ->
+      let i = Int64.to_int i in
+      is_true ~msg:(Printf.sprintf "point %d chose weight %d, of 0" j i)
+        (w.(i) > 0.);
+      if j > 0 then
+        is_true ~msg:(Printf.sprintf "point %d chose an index below point %d's" j (j - 1))
+          (Int64.compare got.(j - 1) got.(j) <= 0))
+    got
+
 (* Lengths that are data *)
 
 type ('v, 's, 'd) Nx.Prim.payload += Mark : ('v, 's, 'd) Nx.Prim.payload
@@ -1802,6 +1955,22 @@ let () =
              prop ~count:400 "each lane is searchsorted of that lane alone"
                along_case law_along;
              test "the doc's lanes and refusals" test_along_cases;
+           ];
+         group "inverse_cdf"
+           [
+             prop ~count:500
+               "is the index whose interval holds p · Σw, the last positive \
+                weight's at or past the end"
+               icdf_case chooses_the_interval;
+             prop ~count:200
+               "chooses a positive weight, in the points' order, over inexact \
+                weights"
+               inexact_case chooses_positive_weights_in_order;
+             cases ~id:fst
+               "refuses w or u not 1-d, an empty w, and weights or points \
+                outside its domain"
+               icdf_refusals
+               (fun (_, call) -> invalid ~by:"Nx.inverse_cdf" call);
            ];
          group "lengths that are data"
            [

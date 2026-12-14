@@ -8975,6 +8975,42 @@ let check s ok data fail =
   let fail i e = fail i (Ptree.rebuild s ~like:skeleton (read e)) in
   Eval.eval ~by (Value.Check { ok; data = d; fail })
 
+(* The interval of [p · c_{n-1}] among the running maximum [c] of the
+   positive weights' prefix sums. A zero weight's prefix sum is masked to 0,
+   so its interval is empty; the clamp to the last positive weight catches a
+   point whose image rounds to [c_{n-1}] or past it. *)
+let inverse_cdf w u =
+  let by = "Nx.inverse_cdf" in
+  if ndim w <> 1 then invalid_argf "%s: w %a is not 1-d" by pp_value w;
+  if ndim u <> 1 then invalid_argf "%s: u %a is not 1-d" by pp_value u;
+  let n = dim 0 w in
+  if n = 0 then invalid_argf "%s: w is empty" by;
+  Eval.composite ~by [ Arg ("w", w); Arg ("u", u) ] @@ fun () ->
+  check Ptree.tensor (greater_equal_s w 0.) w (fun i x ->
+      Invalid_argument
+        (Format.asprintf "%s: weight %a is %a, not a non-negative number" by
+           pp_shape i pp_float (item [] x)));
+  let positive = greater_s w 0. in
+  check Ptree.unit (any positive) () (fun _ () ->
+      Invalid_argument (by ^ ": no weight is positive"));
+  check Ptree.tensor
+    (logical_and (greater_equal_s u 0.) (less_equal_s u 1.))
+    u
+    (fun i x ->
+      Invalid_argument
+        (Format.asprintf "%s: point %a is %a, not in [0, 1]" by pp_shape i
+           pp_float (item [] x)));
+  let c = cummax (where positive (cumsum w) (zeros_like w)) in
+  let total = get [ n - 1 ] c in
+  check Ptree.unit (isfinite total) () (fun _ () ->
+      Invalid_argument
+        (by ^ ": a weight is infinite, or the weights' sum overflows"));
+  let i = searchsorted ~side:`Right c (mul u total) in
+  let last =
+    add_s (neg (argmax (flip ~axes:[ 0 ] positive))) (Int64.of_int (n - 1))
+  in
+  minimum i last
+
 (* The scan by [Pairwise.circuit], whose states are the structure's arrays: each
    combination rebuilds two runs as structures for [f] and flattens its
    result. *)
