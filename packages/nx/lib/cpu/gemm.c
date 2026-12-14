@@ -63,17 +63,18 @@
    columns, so that it reads no column past b's.
 
    A product of few rows (streams) packs a whole and then streams b: each
-   unit packs a sliver of b and adds it in along all of k, so that b is
-   read once, in one job. One of fewer columns than rows is computed as its
-   transpose where that streams, unless a is read in place, or the
-   transpose would write R's tiles apart (writes_apart), as BLIS fixes a
-   product's orientation by C's storage. Where a is read in place, it is
-   read where it lies, as BLIS's small products read it (bli_gemmsup), in
-   chain order's blocks of rows, which give the threads units where b's
-   few slivers would not. Where a table names other kernels, a product runs on
-   those that take less time for its rows, or on one thread where it runs
-   alone (fastest): on the M1, the cores' vector units take products of
-   few rows, and small ones, from its matrix unit.
+   unit packs a sliver of b and adds it in along all of k, so that b is read
+   once, in one job. One of fewer columns than rows is computed as its
+   transpose where that streams, unless a is read in place, or is not too
+   large for the caches and the transpose would write R's tiles apart
+   (writes_apart), as BLIS fixes a product's orientation by C's storage.
+   Where a is read in place, it is read where it lies, as BLIS's small
+   products read it (bli_gemmsup), in chain order's blocks of rows, which
+   give the threads units where b's few slivers would not. Where a table
+   names other kernels, a product runs on those that take less time for its
+   rows, or on one thread where it runs alone (fastest): on the M1, the
+   cores' vector units take products of few rows, and small ones, from its
+   matrix unit.
 
    R, the sum in acc, is dst itself where dst is of acc's dtype, and
    otherwise scratch in acc that a cast walk rounds into dst once every
@@ -1826,9 +1827,12 @@ int nx_gemm_contract_with(const nx_cpu_gemm *g, int acc, int order,
     if (narrow && !p.keeps_a) {
       int apart = writes_apart(&p);
       nx_gemm_transpose(&p);
-      /* An a too large for the caches is streamed whatever R's layout:
-         turned back, all of it would be packed. On mochi, on 12 cores, a
-         4096 × 8 × 4096 float32 product takes 744 µs so against 1472. */
+      /* An a too large for the caches: streamed, it is read from memory
+         once, and R's tiles pass through a buffer once a KC block; turned
+         back, a is read, written to its pack and read again. On mochi, on
+         10 threads, a 4096 × 8 × 4096 float32 product takes 906 µs so
+         against 1754, and a 230 × 128 × 45217 one, its 15 slivers uneven on
+         the threads, 6.0 ms against 5.1. */
       int large = adjacent(&p, B, CON) &&
                   p.ext[COL] * p.ext[CON] * p.w > FEW_SLIVERS_BYTES;
       if (!streams(&p) || (!large && writes_apart(&p) > apart))
