@@ -836,7 +836,7 @@ let streamed_layout k (w, x, reuse) =
         Option.map
           (fun g -> `Rows (u, a, g, threads, along))
           (List.find_opt
-             (fun g -> divisible_at k g (rows / along))
+             (fun g -> divides_padded k (axis_of k g) (rows / along))
              (rows_candidates k w x))
   | Some (`Columns g) ->
       let c = K.copy k in
@@ -912,7 +912,7 @@ let rows_layout k (w, x, reuse) (u, a, g, threads, along) =
   if held then upcast_reuse k w reuse;
   let left = split_lanes k u threads next in
   let rows = rows / along in
-  if rows > 1 then
+  if rows > 1 && pad k (axis_of k g) rows then
     ignore
       (try_split k (axis_of k g) rows (if held then Opt.Upcast else Opt.Local));
   (match left with

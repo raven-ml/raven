@@ -1170,11 +1170,12 @@ let split_of c =
    4 SIMD groups into [w] along a row's reduce and [4 / w] rows, [w] the most of
    4 and 2 that divides what the lanes leave of a row and keeps 8 of it each,
    where that exceeds its unroll at one SIMD group a row, else 1; its matrix's
-   rows divide by [4 / w], or the layout does not apply, and its workgroup is
-   not one of [4 / w] rows of [w] SIMD groups. Drawn over the GPU targets,
-   CDNA's waves of 64 threads and Apple9 among them, dense and Q8_0 matrices,
-   rows that 4, 2 or nothing divides, and reduces of one trip, of a loop and of
-   45 values. *)
+   rows divide by [4 / w] or pad to it within 6/5, or the layout does not
+   apply, and its workgroup is not one of [4 / w] rows of [w] SIMD groups.
+   Drawn over the GPU targets, CDNA's waves of 64 threads and Apple9 among
+   them, dense and Q8_0 matrices, rows that 4, 2 or nothing divides, 9 of them,
+   too few to pad to 12, and reduces of one trip, of a loop and of 45
+   values. *)
 let rows_split =
   let gen =
     let open Gen in
@@ -1187,8 +1188,8 @@ let rows_split =
         [
           (3, of_list [ 64; 260; 1024; 4096 ]);
           (1, of_list [ 2048; 16384 ]);
-          (1, of_list [ 257; 259 ]);
-          (1, of_list [ 258; 130 ]);
+          (1, of_list [ 257; 259; 258; 130 ]);
+          (1, constant 9);
         ]
     in
     let+ s_depth =
@@ -1205,13 +1206,16 @@ let rows_split =
     ~count:400 (Gen.with_pp pp_split_case gen) (fun c ->
       let lanes, _, loops, along = split_of c in
       let o = split_kernel c in
-      let fits = c.s_rows mod (4 / along) = 0 in
+      let w = 4 / along in
+      let padded = (c.s_rows + w - 1) / w * w in
+      let fits = padded * 5 <= c.s_rows * 6 in
       cover "four SIMD groups along a row" (fits && along = 4);
       cover "two along a row" (fits && along = 2);
       cover "one along a row, the lanes looping" (fits && loops && along = 1);
       cover "one along a row, one trip" (fits && not loops);
       cover "rows that 4 does not divide, split" (fits && c.s_rows mod 4 <> 0);
-      cover "rows the split leaves undivided" (not fits);
+      cover "rows padded" (fits && padded > c.s_rows);
+      cover "rows too few to pad" (not fits);
       cover "Q8_0, split" (fits && c.s_format = Q8_0 && along > 1);
       cover "64 lanes, split" (fits && lanes = 64 && along > 1);
       cover "Apple9, split" (fits && c.s_ren.target.arch = "Apple9" && along > 1);
@@ -3032,8 +3036,7 @@ let blocks =
       (* One AION-1 object's 858 rows, 48 rows and 580 rows over 2048 fall
          short of core_threads; the staged tile takes them, 4 by 4 a thread
          in 128 threads. 8 columns pad past four times the work in the tile,
-         which refuses them: they keep 4 by 3, and their rows pad to 32
-         threads. *)
+         which refuses them: their rows, padded to 860, stream. *)
       cases "on sm_89 a float32 product short of core_threads takes the \
              staged tile where the tile takes it"
         ~id:(fun ((m, n, k), _) -> Printf.sprintf "%d by %d over %d" m n k)
@@ -3041,7 +3044,7 @@ let blocks =
           ((858, 768, 768), (16, 128));
           ((48, 1024, 1024), (16, 128));
           ((580, 768, 2048), (16, 128));
-          ((858, 8, 768), (12, 64));
+          ((858, 8, 768), (32, 32));
         ]
         (fun (shape, (outputs, threads)) ->
           let o = product_on (Lazy.force sm_89) shape in

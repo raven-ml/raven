@@ -2437,12 +2437,16 @@ Withdrawn: multi-device is out of scope, see README.
     fewer, the contracted range of the next stride into as many more as make
     32; at `R = 1` the workgroup's 4 SIMD groups split into `w` along a
     row's reduce and `4 / w` rows, of a global axis `W` reads and the other
-    operand does not (D96's part), else one both read, that `4 / w` divides:
-    where what the lanes leave of `u`, or else of the range of the next
-    stride, exceeds its unroll at one SIMD group a row, so that the lanes
-    would loop, `w` is the most of 4 and 2 that divides it and leaves each
-    SIMD group at least 8 of it, else 1. At `R > 1` 4 rows go to each
-    thread's registers and `w` is 1. What the lanes and SIMD groups leave is
+    operand does not (D96's part), else one both read, that `4 / w` divides or
+    that pads to it within 6/5 of its size: where what the lanes leave of
+    `u`, or else of the range of the next stride, exceeds its unroll at one
+    SIMD group a row, so that the lanes would loop, `w` is the most of 4 and
+    2 that divides it and leaves each SIMD group at least 8 of it, else 1. At
+    `R > 1` 4 rows go to each thread's registers, padded likewise, and `w` is
+    1. On an RTX 5000 Ada 858 rows by 8 columns over 768 so take 10 us for
+    89, and products of at most 2048 outputs, which would group, lose: 14 to
+    254 rows by 8 over 768 take 7-8 for 4-6, as the rows that 4 divides
+    already do. What the lanes and SIMD groups leave is
     unrolled by its largest divisor up to 8, or 4 with rows held. A kernel
     of rows not held that runs `t`
     threads, fewer than `stream_threads` `S`, unrolls up to `ceil (8 S /
@@ -10685,7 +10689,8 @@ D466.
   `Heuristic.vector_axis`.
 - **Differs:** an axis takes the first candidate that divides it or that it
   pads to (PADTO) within `core_waste` (6/5) of its size, its masked tail
-  idling threads. A blocked contraction pads by its own plan alone (D212). In
+  idling threads. A blocked contraction pads by its own plan alone (D212), and
+  a streamed one by its layout's, rows and columns (D89). In
   a map the innermost axis takes its threads before the axes tinygrad ranks
   first, which share what is left of the 128: its threads are `lidx0`'s
   (D486), consecutive in a SIMD group. Its upcast loop takes an axis that both
