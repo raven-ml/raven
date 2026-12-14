@@ -193,6 +193,10 @@ New:
 - On the CPU, a product of a large float32 or float64 matrix with one of a few
   columns reads the large one where it lies: 4096 by 8 by 4096 float32 takes
   0.74 ms, from 1.47, on 12 cores of a Core Ultra 5 235, with the same bits.
+- On the CPU, an LU factorization on several threads shares its work between
+  fast and slow cores: order 1024 takes 3.5 ms at float64, from 4.2, and 4
+  matrices of order 128 take 53 us, from 251, on 10 threads of a Core Ultra 5
+  235, with the same bits.
 - On the CPU, an operation that broadcasts a column of a narrow float or a 4-bit
   integer along the rows of a matrix takes about half the time or less.
 - On the CPU, `Nx.fma` over bfloat16 takes less than half the time, with the

@@ -884,11 +884,11 @@ static void F(laswp)(T *a, int64_t ld, int64_t c0, int64_t c1,
 
 /* A step of LU: block [k, k + kb) factored and the next block's columns
    [next, next + nb) updated by it, the next block factored and the
-   columns past it updated, by [units] units: the first the next block,
-   the others [tile] columns each of the rest. */
+   columns past it updated, by units: the first the next block, the
+   others LU_TILE columns each of the rest. */
 typedef struct {
   T *a;
-  int64_t m, n, ld, k, kb, next, nb, tile, units;
+  int64_t m, n, ld, k, kb, next, nb;
   int64_t *pivots, *perm;
   int failed;
   arena *workers;
@@ -908,25 +908,27 @@ static int F(lu_update)(const F(lu_step) *t, int64_t c0, int64_t c1,
                  s);
 }
 
-static int F(lu_unit_on)(const F(lu_step) *t, int64_t u, arena *s) {
-  int64_t next = t->next, nb = t->nb;
-  if (u > 0) {
-    int64_t c0 = next + nb + (u - 1) * t->tile;
-    int64_t c1 = c0 + t->tile < t->n ? c0 + t->tile : t->n;
-    return F(lu_update)(t, c0, c1, s);
+/* Units [lo, hi): their columns of the rest take one update. */
+static int F(lu_units)(const F(lu_step) *t, int64_t lo, int64_t hi,
+                       arena *s) {
+  int64_t next = t->next, nb = t->nb, rest = next + nb;
+  if (lo == 0) {
+    if (nb > 0 && !F(panel)(t->a, t->m, next, rest, t->ld, next, nb,
+                            t->pivots, t->perm, s))
+      return 0;
+    lo = 1;
   }
-  return nb == 0 || F(panel)(t->a, t->m, next, next + nb, t->ld, next, nb,
-                             t->pivots, t->perm, s);
+  int64_t c0 = rest + (lo - 1) * LU_TILE, c1 = rest + (hi - 1) * LU_TILE;
+  return F(lu_update)(t, c0, c1 < t->n ? c1 : t->n, s);
 }
 
-/* A unit runs on its worker's arena alone, as a solve's do. */
-static void F(lu_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
+/* A chunk runs on its worker's arena alone, as a solve's units do. */
+static void F(lu_chunk)(int64_t lo, int64_t hi, int worker, void *ctx) {
   F(lu_step) *t = ctx;
   arena *s = &t->workers[worker], *all = s->workers;
   s->workers = NULL;
-  for (int64_t u = lo; u < hi; u++)
-    if (!F(lu_unit_on)(t, u, s))
-      __atomic_store_n(&t->failed, 1, __ATOMIC_RELAXED);
+  if (!F(lu_units)(t, lo, hi, s))
+    __atomic_store_n(&t->failed, 1, __ATOMIC_RELAXED);
   s->workers = all;
 }
 
@@ -939,22 +941,17 @@ static int F(lu)(T *a, int64_t m, int64_t n, int64_t ld, int64_t *pivots,
   if (!F(panel)(a, m, 0, nb0, ld, 0, nb0, pivots, perm, s)) return 0;
   for (int64_t k = 0; k < kk; k += bw) {
     lu_step_shape b = lu_step_at(m, n, k, (int64_t)sizeof(T));
-    int64_t kb = b.kb, next = b.next, nb = b.nb, rest = b.rest;
-    int64_t bytes = b.job.bytes;
-    double cost = threaded(s, b.job.units, bytes, b.job.flops, CPLX);
-    int64_t threads = cost > 0 ? nx_cpu_threads(bytes, cost) : 1;
-    int64_t tile = rest / (threads > 1 ? threads - 1 : 1);
-    tile = tile < bw ? bw : tile;
-    F(lu_step) t = {.a = a, .m = m, .n = n, .ld = ld, .k = k, .kb = kb,
-                    .next = next, .nb = nb, .tile = tile,
-                    .units = 1 + (rest + tile - 1) / tile, .pivots = pivots,
+    int64_t units = b.job.units, bytes = b.job.bytes;
+    double cost = threaded(s, units, bytes, b.job.flops, CPLX);
+    F(lu_step) t = {.a = a, .m = m, .n = n, .ld = ld, .k = k, .kb = b.kb,
+                    .next = b.next, .nb = b.nb, .pivots = pivots,
                     .perm = perm, .workers = s->workers};
-    if (!F(lu_update)(&t, next, next + nb, s)) return 0;
+    if (!F(lu_update)(&t, b.next, b.next + b.nb, s)) return 0;
     if (cost == 0) {
-      for (int64_t u = 0; u < t.units; u++)
-        if (!F(lu_unit_on)(&t, u, s)) return 0;
+      if (!F(lu_units)(&t, 0, units, s)) return 0;
     } else {
-      nx_cpu_job(t.units, bytes, cost, F(lu_unit), &t);
+      nx_cpu_job_at(units, bytes, cost, NX_CPU_THREAD_BYTES, F(lu_chunk),
+                    &t);
       if (t.failed) return 0;
     }
   }

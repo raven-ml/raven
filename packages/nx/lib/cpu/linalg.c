@@ -65,14 +65,18 @@
 
 /* The columns of LU's blocks: LU_NB where a matrix holds LU_BLOCKS of
    them, else half as many, so that a smaller matrix keeps blocks enough
-   for the lookahead to overlap; a tile of a step's update is at least a
-   block wide. On the i9-9900K's 16 threads, ABBA over 8 rounds, against
-   64 columns and tiles of at least 32: 32 columns took 0.77 of the time
-   of lu-f64-256 and 0.79 of lu-c128-256; at order 1024, tiles of at
-   least 64 took 0.90 (f64) and 0.84 (f32), where 32 columns took
-   1.03-1.17, 48 1.04-1.12, and 96 or 128 1.10-1.26. */
+   for the lookahead to overlap. On the i9-9900K's 16 threads, ABBA over 8
+   rounds: 32 columns took 0.77 of the time of 64 on lu-f64-256 and 0.79 on
+   lu-c128-256, 1.03-1.17 of it at order 1024, 48 1.04-1.12, and 96 or 128
+   1.10-1.26.
+   The columns past the next block are shared by LU_TILE, few enough that a
+   step's job ends together on cores of two speeds: on 10 threads of mochi,
+   a Core Ultra 5 235, order 1024 took 1.22 times as long in tiles of 64
+   (f64), 1.10 in 48, 0.99 in 24 and 1.01 in 16, 2048 pivoting 1.09, 1.03,
+   1.05 and 1.16. */
 #define LU_NB 64
 #define LU_BLOCKS 16
+#define LU_TILE 32
 
 /* The bytes of a vector of SSE2 and NEON: an LU leaf's scan for its pivot
    compares that many at once. */
@@ -560,8 +564,8 @@ static int64_t lu_width(int64_t m, int64_t n) {
 
 /* LU's step at the block at [k] of an m × n matrix of elements of [w]
    bytes: the block's [kb] columns up to [next], the next block's [nb],
-   the [rest] past them, and its job, the next block a unit and the rest's
-   columns at most one each. */
+   the [rest] past them, and its job, the next block a unit and LU_TILE of
+   the rest's columns each other one. */
 typedef struct {
   int64_t kb, next, nb, rest;
   job_shape job;
@@ -573,7 +577,8 @@ static lu_step_shape lu_step_at(int64_t m, int64_t n, int64_t k,
   int64_t kb = kk - k < bw ? kk - k : bw, next = k + kb;
   int64_t nb = kk - next < bw ? kk - next : bw, rest = n - next - nb;
   return (lu_step_shape){kb, next, nb, rest,
-                         {1 + rest, (m - k) * (n - k) * w,
+                         {1 + (rest + LU_TILE - 1) / LU_TILE,
+                          (m - k) * (n - k) * w,
                           2.0 * (m - next) * (n - next) * kb}};
 }
 
