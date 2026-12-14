@@ -4334,7 +4334,7 @@ let () =
                (attention_grad ~vmap:true);
              (* float32 on the FFMA micro-tile; the narrow floats on the
                 target's tensor core where it has one that chains, else on
-                the SIMT kernel. *)
+                the micro-tile too. *)
              Windtrap.cases "a sum of zeros is +0 at rows of one run of keys"
                ~id:(fun (Nx.Dtype.Any dt) -> Nx.Dtype.name dt)
                Nx.Dtype.[ Any Nx.float32; Any Nx.bfloat16; Any Nx.float16 ]

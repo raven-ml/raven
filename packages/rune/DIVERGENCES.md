@@ -1388,7 +1388,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 - **Reference:** `mixin/rand.py:298-330` (`scaled_dot_product_attention`:
   the scores' product in float32, cast to the query's dtype, `softmax`,
   then the product with the values, each a kernel and the scores stored).
-- **Raven:** `lower_attention.ml` (`lower`, `simt`, `simt_width`, `core`,
+- **Raven:** `lower_attention.ml` (`lower`, `host`, `host_width`, `core`,
   `plan`, `classes`, `skipping`, `run_tiles`, `combine`, `host_combine`,
   `dplan`, `delta_kernel`, `core_dq`, `core_dkdv`, `linear`).
 - **Differs:** one kernel folds each query row over its keys in tiles of
@@ -1446,7 +1446,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   to 276-277 us, in a window of 128 keys 10.93-10.96 ms to 60-61 us;
   float32 2048 full 2.81-2.84 to 1.62-1.63 ms; a decode step of 8 heads
   over 4096 keys 52-55 to 15 us in bfloat16 and 52.3-53.5 to 54.8-55.0
-  us in float32, a SIMT row a thread folding 128 runs of 32 keys whose
+  us in float32, a row a thread folding 128 runs of 32 keys whose
   combine is a second launch of about 4 us; gpt-oss's decode, 64 heads over 8, 315-319 to 15-16 us, and
   kaun's `GptOss/prefill-512` 163.4-163.6 to 144.8-145.8 ms. On
   the host, `Attention/jit-f32-8x512x64-causal` 3.8-5.8 to 2.5-4.5 ms,

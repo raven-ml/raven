@@ -104,7 +104,7 @@ let guard ?(outer = Fun.id) id c body =
   Ops.end_ (body inside) [ g ]
 
 (* The rows a thread holds: one, or on the host [n] rows of a workgroup in
-   the lanes of a vector ({!simt}), the row of lane [lane], a range of [n]
+   the lanes of a vector ({!host}), the row of lane [lane], a range of [n]
    lanes ({!Ops.Axis_type.Upcast}), at element [i · n + lane] of registers
    of [i] elements a row. *)
 type lanes = { n : int; lane : Ops.t }
@@ -134,8 +134,8 @@ let id_votes = 250
 
 (* Arguments
 
-   A kernel takes, in slot order: [o], [lse], for the SIMT kernel [sum] (its
-   rows' accumulators, at the slots {!simt} gives them), then [q], [k], [v], the
+   A kernel takes, in slot order: [o], [lse], for the host's [sum] (its rows'
+   accumulators, at the slots {!host} gives them), then [q], [k], [v], the
    page table and its rows, the lengths, the starts and the captures where
    given. *)
 
@@ -598,23 +598,15 @@ let o_of acc ~l v =
    every head. So a batch row's tiles are a slower range than its heads, rows'
    from the last and keys' from the first. The batch rows are the slowest: with
    every batch row's heads side by side, a head's tiles find its keys gone from
-   the L2 cache once the batch's pass it, and read them from memory again. On
-   the host a core takes a block of the rows, and runs a head's together, whose
-   keys stay in its cache. *)
+   the L2 cache once the batch's pass it, and read them from memory again. *)
 
-(* [groups ~local a tiles] is a workgroup's batch row, tile of its head's
-   [tiles], and key head, and its ranges. *)
-let groups ~local a tiles =
+(* [groups a tiles] is a workgroup's batch row, tile of its head's [tiles], and
+   key head, and its ranges. *)
+let groups a tiles =
   let open Ops.O in
-  let lead = numel a.lead in
-  if local then
-    let g = range Global (Int Stdlib.(lead * tiles)) 0 in
-    let kh = range Global (Int a.hk) 1 in
-    (g // int tiles, g % int tiles, kh, [ g; kh ])
-  else
-    let h = range Weak (Int Stdlib.(lead * a.hk)) 0 in
-    let g = range Weak (Int tiles) 1 in
-    (h // int a.hk, g, h % int a.hk, [ h; g ])
+  let g = range Global (Int Stdlib.(numel a.lead * tiles)) 0 in
+  let kh = range Global (Int a.hk) 1 in
+  (g // int tiles, g % int tiles, kh, [ g; kh ])
 
 (* Key splits
 
@@ -647,91 +639,67 @@ let run_tiles ~tk ~bk ~splits ~gs sp =
       let last = Ops.minimum tiles (share + int per) in
       (first, Ops.maximum (int 0) (last - first))
 
-(* The SIMT kernel
+(* The host's kernel
 
-   A workgroup holds [simt_rows] rows of a group of heads, one a thread, or
-   a SIMD group's threads' worth for fewer rows ([rows_of]), and takes tiles
-   of [simt_keys] keys, whose scores stay in registers. On the host a
-   workgroup is one thread: where a group's rows fill a vector, its rows are
-   the vector's lanes, so that each value of a row is a vector of the
-   workgroup's rows and each element of a tile's keys and values is read
-   once for them all, in tiles of [host_keys]; otherwise it holds one row,
-   whose accumulator's columns are adjacent and added a vector at a time
-   ({!simt_shape}). *)
+   A thread takes tiles of keys, whose scores stay in registers. Where a
+   group's rows fill a vector, its rows are the vector's lanes, so that each
+   value of a row is a vector of the thread's rows and each element of a tile's
+   keys and values is read once for them all, in tiles of [lane_keys];
+   otherwise it holds one row, whose accumulator's columns are adjacent and
+   added a vector at a time, in tiles of [row_keys] ({!host_shape}). *)
 
-let simt_rows = 64
-
-(* The rows a SIMT workgroup holds for [a] on [r]: [simt_rows], or one SIMD
-   group's threads ({!Tolk.Renderer.t.simd_threads}) for fewer rows, a decode
-   step's one query a head, whose other threads would hold no row. *)
-let rows_of (r : Renderer.t) a =
-  if grouped a <= r.simd_threads then r.simd_threads else simt_rows
-
-let simt_keys = 32
+let row_keys = 32
 
 (* The keys of a tile of rows in lanes: its scores are 16 vectors of rows,
    of which AVX2's 16 registers spill 3 a dimension where 32 keys spilled
    19, and a tile finer by half skips more of the pairs a packed row's mask
    hides. On fudge, TESSERA's packed rows of 256 keys at 110 dimensions took
    2.03 ms so and 2.63 ms in tiles of 32. *)
-let host_keys = 16
+let lane_keys = 16
 
-(* On a GPU the values' columns a SIMT thread adds at a time, 4, as are the
-   dimensions of a score, so that a thread's loads of a row are 4 elements
-   wide; on the host the accumulator's elements one of its vector registers
-   holds: a SIMT thread's rows in lanes, or the columns a thread of one row
-   and the host's combine kernel add at a time. Each sum keeps its order at
-   any width. On fudge's RTX 5000 Ada, 4 heads of 4096 batches of 64 rows of 64
-   float32 dimensions took 3.05 ms so, and 5.27 ms a dimension and a column
-   at a time, where more rows in flight missed the L1 cache on their
-   loads. *)
-let simt_width (r : Renderer.t) a =
-  if r.has_local then 4
-  else
-    match r.registers with
-    | Some { bytes; _ } -> max 1 (bytes / Dtype.itemsize (Arith.dtype a.acc))
-    | None -> 1
+(* The accumulator's elements a vector register of the host holds: a thread's
+   rows in lanes, or the columns a thread of one row and the combine kernel add
+   at a time. Each sum keeps its order at any width. *)
+let host_width (r : Renderer.t) a =
+  match r.registers with
+  | Some { bytes; _ } -> max 1 (bytes / Dtype.itemsize (Arith.dtype a.acc))
+  | None -> 1
 
-(* [simt_shape ~local r a] is [(bq, bk, width)] of {!simt} on [r]: a
-   workgroup's rows, its tiles' keys and the values' columns a thread adds
-   at a time. On a GPU [rows_of] rows, a thread each, tiles of [simt_keys]
-   and [simt_width] columns. On the host, where a group's rows fill a vector
-   of the accumulator, [simt_width] rows in its lanes, tiles of [host_keys]
-   and a column at a time; otherwise, as a decode step's few rows, one row a
-   thread, tiles of [simt_keys] and [simt_width] columns: in lanes most
+(* [host_shape r a] is [(bq, bk, width)] of {!host} on [r]: a thread's rows,
+   its tiles' keys and the values' columns it adds at a time. Where a group's
+   rows fill a vector of the accumulator, [host_width] rows in its lanes, tiles
+   of [lane_keys] and a column at a time; otherwise, as a decode step's few
+   rows, one row, tiles of [row_keys] and [host_width] columns: in lanes most
    lanes would hold no row, and a step of 12 heads of one query row and
    1000 keys of 64 dimensions took 3.1 times as long on fudge. A tile holds
    no more keys than the call has: its keys are unrolled, so each key past
    them would cost the kernel its code and, as a hidden pair, its work. *)
-let simt_shape ~local (r : Renderer.t) a =
-  let w = simt_width r a in
+let host_shape r a =
+  let w = host_width r a in
   let bq, bk, width =
-    if local then (rows_of r a, simt_keys, w)
-    else if w > 1 && grouped a >= w then (w, host_keys, 1)
-    else (1, simt_keys, w)
+    if w > 1 && grouped a >= w then (w, lane_keys, 1) else (1, row_keys, w)
   in
   (bq, min bk a.tk, width)
 
-let simt ~local ~bq ~bk ~width ~splits a xs =
+let host ~bq ~bk ~width ~splits a xs =
   let x = args ~scratch:true a xs in
   let sum = Option.get x.sum in
   let acc = Arith.dtype a.acc in
   let gr = grouped a in
-  (* On the host a workgroup of several rows holds them in a vector's lanes. *)
-  let in_lanes = (not local) && bq > 1 in
+  (* Several rows are a vector's lanes. *)
+  let in_lanes = bq > 1 in
   let tiles_q = (gr + bq - 1) / bq in
-  let rows = numel a.lead * a.hq * a.tq in
   let open Ops.O in
-  (* The host's outer loops are its threads' ([Weak]). *)
-  let outer = if local then Ops.Axis_type.Global else Weak in
-  let b, gtr, kh, group = groups ~local a tiles_q in
+  (* A core takes a block of the rows, and runs a head's together, whose keys
+     stay in its cache. *)
+  let h = range Weak (Int Stdlib.(numel a.lead * a.hk)) 0 in
+  let gtr = range Weak (Int tiles_q) 1 in
+  let b = h // int a.hk and kh = h % int a.hk in
   let gt = int Stdlib.(tiles_q - 1) - gtr in
-  let l =
-    if local then range Local (Int bq) 2
-    else if in_lanes then range Upcast (Int bq) 2
-    else int 0
+  let l = if in_lanes then range Upcast (Int bq) 2 else int 0 in
+  let gs =
+    if Stdlib.(splits > 1) then Some (range Weak (Int splits) 9) else None
   in
-  let gs = if Stdlib.(splits > 1) then Some (range outer (Int splits) 9) else None in
   let r = (gt * int bq) + l in
   (* In lanes, a lane past the last row computes the last row, whose tiles
      its workgroup takes anyway, and stores nothing: so every read of a tile
@@ -751,24 +719,19 @@ let simt ~local ~bq ~bk ~width ~splits a xs =
   let first, tiles = run_tiles ~tk:a.tk ~bk ~splits ~gs sp in
   let jr = range Loop (Sym tiles) 3 in
   let j = first + jr in
-  let at =
-    group @ (if local || in_lanes then [ l ] else []) @ Option.to_list gs
-  in
+  let at = [ h; gtr ] @ (if in_lanes then [ l ] else []) @ Option.to_list gs in
   (* A row's place among the rows of every run. *)
   let part = (row.index * int splits) + Option.value gs ~default:(int 0) in
-  let rows = Stdlib.(rows * splits) in
   let m, m_init = reg ~lanes slot_m 1 acc (fl acc Float.neg_infinity) ~at in
   let ls, l_init = reg ~lanes slot_l 1 acc (fl acc 0.) ~at in
   let m_j = Ops.after m [ m_init; jr ] and l_j = Ops.after ls [ l_init; jr ] in
-  (* A row's accumulators: on a GPU value [c] of row [r] at [c · rows + r],
-     so that a workgroup's threads touch adjacent elements; in lanes the
-     thread's own, value [c] of lane [l] of its workgroup [w] (of heads, rows
-     and runs) at [(w · dv + c) · bq + l], so that a column of its rows is a
-     vector, which a lane past the last row writes too; on the host one row a
-     thread, its values adjacent, so that a run of columns is a vector. *)
+  (* A row's accumulators: in lanes the thread's own, value [c] of lane [l] of
+     its rows [w] (of heads, tiles and runs) at [(w · dv + c) · bq + l], so that
+     a column of its rows is a vector, which a lane past the last row writes
+     too; of one row, its values adjacent, so that a run of columns is a
+     vector. *)
   let slot c =
-    if local then (c * int rows) + part
-    else if in_lanes then
+    if in_lanes then
       let g = Option.value gs ~default:(int 0) in
       let head = (b * int a.hk) + kh in
       let w = (((head * int tiles_q) + gtr) * int splits) + g in
@@ -798,8 +761,7 @@ let simt ~local ~bq ~bk ~width ~splits a xs =
           key_at a x ~inside ~b ~kh ~within:(live &&: holds sp (key i)) (key i))
     in
     let qs = inside x.q and ks = inside x.k and vs = inside x.v in
-    (* Scores: Σ_d q_d k_d in the accumulator, each product widened, on a GPU
-       [width] dimensions at a time. *)
+    (* Scores: Σ_d q_d k_d in the accumulator, each product widened. *)
     let s =
       Shape.placeholder ~slot:slot_s ~addrspace:Reg
         [ Stdlib.(bk * lanes.n) ]
@@ -812,31 +774,19 @@ let simt ~local ~bq ~bk ~width ~splits a xs =
     let s =
       if a.dk = 0 then Ops.after s [ s_init ]
       else
-        let sw = if local then width else 1 in
-        let dg = range Loop (Int (ceil_div a.dk sw)) 4 in
-        let s_d = Ops.after s [ s_init; dg ] in
-        (* The step's dimensions, each product added in turn. *)
-        let ds = List.init sw (fun e -> (dg * int sw) + int e) in
-        let qds =
-          List.map
-            (fun d ->
-              let ok = live &&: (d < int a.dk) in
-              Ops.cast (ld_gated qs ((row.index * int a.dk) + d) ok) acc)
-            ds
-        in
+        let d = range Loop (Int a.dk) 4 in
+        let s_d = Ops.after s [ s_init; d ] in
+        let qd = Ops.cast (ld_gated qs ((row.index * int a.dk) + d) live) acc in
         let s_end =
           Ops.end_
             (Ops.group
                (List.init bk (fun i ->
                     let ok, at = keys.(i) in
-                    let kd d =
-                      let ok = ok &&: (d < int a.dk) in
+                    let kd =
                       Ops.cast (ld_gated ks ((at * int a.dk) + d) ok) acc
                     in
-                    let add s d qd = s + (qd * kd d) in
-                    let s0 = ld s_d (el lanes i) in
-                    st s_d (el lanes i) (List.fold_left2 add s0 ds qds))))
-            [ dg ]
+                    st s_d (el lanes i) (ld s_d (el lanes i) + (qd * kd)))))
+            [ d ]
         in
         Ops.after s [ s_end ]
     in
@@ -898,7 +848,7 @@ let simt ~local ~bq ~bk ~width ~splits a xs =
   let loop =
     Ops.end_
       (skipping ~lanes a x ~at:(jr :: at) ~b ~kh ~span:sp ~rows:row_span ~keys
-         ~over:(if local || in_lanes then [ (l, bq) ] else [])
+         ~over:(if in_lanes then [ (l, bq) ] else [])
          ~ids:(6, 7, 8)
          (Array.init bk (fun i -> (row, key i)))
          body)
@@ -1534,7 +1484,7 @@ let core c a xs =
   let slot_of = f.slot_of and slots = f.slots and first_of = f.first_of in
   let sharers = 1 lsl count Nb tc.frag_c.lanes in
   let open Ops.O in
-  let b, gtr, kh, group = groups ~local:true a tiles_q in
+  let b, gtr, kh, group = groups a tiles_q in
   let gt = int Stdlib.(tiles_q - 1) - gtr in
   let splits = c.splits in
   let gs = if Stdlib.(splits > 1) then Some (range Global (Int splits) 6) else None in
@@ -1854,10 +1804,19 @@ let splits_for ~stream ~workgroups ~threads ~tiles =
   in
   max 1 (min (go 1) tiles)
 
+(* The threads of a workgroup of {!combine} or {!delta_kernel}. *)
+let group_threads = 64
+
+(* The combine kernels' arguments. *)
+let runs_args = function
+  | [ o; lse; sums; parts ] -> (o, lse, sums, parts)
+  | _ -> invalid_arg "Lower_attention: the combine kernel's arguments"
+
 (* The host's combine kernel: {!combine}'s sums, one thread a row, which
    computes the runs' weights once and adds each run's values to its
-   columns, [width] columns at a time ({!simt_width}). *)
-let host_combine ~splits ~width a o lse sums parts =
+   columns, [width] columns at a time ({!host_width}). *)
+let host_combine ~splits ~width a xs =
+  let o, lse, sums, parts = runs_args xs in
   let acc = Arith.dtype a.acc and out = Arith.dtype a.out in
   let rows = numel a.lead * a.hq * a.tq in
   let open Ops.O in
@@ -1897,51 +1856,46 @@ let host_combine ~splits ~width a o lse sums parts =
    and, at the row's first column, [lse = (M + log₂ L) ln 2]. Arguments:
    [o], [lse], [sums], [parts]. *)
 
-let combine ~local ~width ~splits a xs =
-  match xs with
-  | [ o; lse; sums; parts ] when not local ->
-      host_combine ~splits ~width a o lse sums parts
-  | [ o; lse; sums; parts ] ->
-      let acc = Arith.dtype a.acc and out = Arith.dtype a.out in
-      let rows = numel a.lead * a.hq * a.tq in
-      let cols = max 1 a.dv in
-      let bq = if local then simt_rows else 1 in
-      let outer = if local then Ops.Axis_type.Global else Weak in
-      let open Ops.O in
-      let gr = range outer (Int (ceil_div Stdlib.(rows * cols) bq)) 0 in
-      let l = if local then range Local (Int bq) 1 else int 0 in
-      let i = (gr * int bq) + l in
-      let row = i // int cols and c = i % int cols in
-      let live = row < int rows in
-      let part s = (row * int splits) + int s in
-      let ms = List.init splits (fun s -> ld_gated parts (int 2 * part s) live) in
-      let m = List.fold_left Ops.maximum (fl acc Float.neg_infinity) ms in
-      let mu = Ops.where (Ops.eq m (fl acc Float.neg_infinity)) (fl acc 0.) m in
-      let ws = List.map (fun ms -> Ops.exp2 (ms - mu)) ms in
-      let lsum =
-        List.fold_left ( + ) (fl acc 0.)
-          (List.mapi (fun s w -> w * ld_gated parts ((int 2 * part s) + int 1) live) ws)
-      in
-      let first = live &&: Ops.eq c (int 0) in
-      let v =
-        List.fold_left ( + ) (fl acc 0.)
-          (List.mapi
-             (fun s w ->
-               w * ld_gated sums ((part s * int a.dv) + c) (live &&: (c < int a.dv)))
-             ws)
-      in
-      let stores =
-        [
-          Ops.store (Ops.index lse [ Ops.where first row Ops.invalid ]) (lse_of acc ~m ~l:lsum);
-          Ops.store
-            (Ops.index o [ Ops.where (live &&: (c < int a.dv)) ((row * int a.dv) + c) Ops.invalid ])
-            (Ops.cast (o_of acc ~l:lsum v) out);
-        ]
-      in
-      let ranges = if local then [ gr; l ] else [ gr ] in
-      let kernel = Ops.kernel_info ~name:"attention_combine" ~opts_to_apply:[] () in
-      Ops.sink ~kernel [ Ops.end_ (Ops.group stores) ranges ]
-  | _ -> invalid_arg "Lower_attention: the combine kernel's arguments"
+let combine ~splits a xs =
+  let o, lse, sums, parts = runs_args xs in
+  let acc = Arith.dtype a.acc and out = Arith.dtype a.out in
+  let rows = numel a.lead * a.hq * a.tq in
+  let cols = max 1 a.dv in
+  let bq = group_threads in
+  let open Ops.O in
+  let gr = range Global (Int (ceil_div Stdlib.(rows * cols) bq)) 0 in
+  let l = range Local (Int bq) 1 in
+  let i = (gr * int bq) + l in
+  let row = i // int cols and c = i % int cols in
+  let live = row < int rows in
+  let part s = (row * int splits) + int s in
+  let ms = List.init splits (fun s -> ld_gated parts (int 2 * part s) live) in
+  let m = List.fold_left Ops.maximum (fl acc Float.neg_infinity) ms in
+  let mu = Ops.where (Ops.eq m (fl acc Float.neg_infinity)) (fl acc 0.) m in
+  let ws = List.map (fun ms -> Ops.exp2 (ms - mu)) ms in
+  let lsum =
+    List.fold_left ( + ) (fl acc 0.)
+      (List.mapi
+         (fun s w -> w * ld_gated parts ((int 2 * part s) + int 1) live)
+         ws)
+  in
+  let first = live &&: Ops.eq c (int 0) and ok = live &&: (c < int a.dv) in
+  let v =
+    List.fold_left ( + ) (fl acc 0.)
+      (List.mapi (fun s w -> w * ld_gated sums ((part s * int a.dv) + c) ok) ws)
+  in
+  let stores =
+    [
+      Ops.store
+        (Ops.index lse [ Ops.where first row Ops.invalid ])
+        (lse_of acc ~m ~l:lsum);
+      Ops.store
+        (Ops.index o [ Ops.where ok ((row * int a.dv) + c) Ops.invalid ])
+        (Ops.cast (o_of acc ~l:lsum v) out);
+    ]
+  in
+  let kernel = Ops.kernel_info ~name:"attention_combine" ~opts_to_apply:[] () in
+  Ops.sink ~kernel [ Ops.end_ (Ops.group stores) [ gr; l ] ]
 
 (* [plan_of renderer ~vt ~acc ~heads ~grouped ~tk ~dk ~dv] is the kernel's shape
    on [renderer]'s target for [heads] key heads of [grouped] rows over [tk] keys
@@ -1959,7 +1913,8 @@ let combine ~local ~width ~splits a xs =
    and {!core_block_bytes} on a core ({!split}), so that a lane's operands of
    [Q] and accumulators of [o] stay in its registers; and tiles of 64, 32 or
    16 keys, whole steps of the unit, at which what the kernel declares in
-   workgroup memory fits there: the fewest that hold all [tk] keys, else the
+   workgroup memory fits there, as 16 do in every float a target computes: the
+   fewest that hold all [tk] keys, else the
    most, since a tile's keys are unrolled and each past [tk] costs the kernel
    its code and, as a hidden pair, its work. On FFMA for sm_89 the most is 64
    keys at 36 float32 dimensions and 32 at 64 to 160, and 32 keys at 36 float64
@@ -2006,65 +1961,63 @@ let plan_of (r : Renderer.t) ~vt ~acc ~heads ~grouped ~tk ~dk ~dv =
       if chains t then Some (t, true) else None
   in
   let narrow = Dtype.equal vt Bfloat16 || Dtype.equal vt Float16 in
-  let unit =
-    match List.find_map named r.tensor_cores with
-    | Some (tc, transposed) when narrow && Dtype.equal acc Float32 ->
-        Some (tc, Wmma { transposed })
-    | _ when r.simd_threads >= 8 -> Some (ffma ~threads:r.simd_threads acc, Fma)
-    | _ -> None
-  in
-  match unit with
-  | Some (tc, mul) when r.has_local && r.has_shared -> (
-      let n, m, k = Tc.dims tc in
-      let kdims = split ~most:(chunk_bytes / Dtype.itemsize vt) ~step:k dk in
-      let block = match mul with Wmma _ -> core_block_bytes | Fma -> block_bytes in
-      let vdims = split ~most:(block / Dtype.itemsize acc) ~step:n dv in
-      let workgroups warps =
-        heads * ceil_div grouped (warps * m) * fst vdims
-      in
-      let warps =
-        match mul with
-        | Wmma _ ->
-            if fst vdims > 1 && workgroups 8 >= r.local_workgroups then 8 else 4
-        | Fma -> max 1 (ffma_rows / m)
-      in
-      (* Few rows take fewer warps: a decode step's one query of each head. *)
-      let warps = min warps (ceil_div grouped m) in
-      (* What {!core} declares in workgroup memory: a tile's rows of keys and
-         values and a byte a key for their table checks, on FFMA the rows' chunk
-         of [Q], in the values' memory, and their weights, and beside them the
-         rows' maxima and sums, [bq · sharers] accumulators each, and the vote's
-         [int] a thread and a warp. The checks and the vote count where the
-         kernel has neither, so that keys paged or dense, under any mask, take
-         the same tiles. *)
-      let sharers = 1 lsl count Nb tc.frag_c.lanes in
-      let threads = warps * Tc.threads tc in
-      let bq = warps * m in
-      let isz = Dtype.itemsize in
-      let beside = (2 * bq * sharers * isz acc) + ((threads + warps) * 4) in
-      let kw = row mul vt (snd kdims) and cols = row mul vt (snd vdims) in
-      let bytes keys =
-        match mul with
-        | Wmma _ -> keys * (((kw + cols) * isz vt) + 1)
-        | Fma ->
-            (keys * ((kw * isz vt) + 1))
-            + (max (bq * kw) (keys * cols) * isz vt)
-            + (bq * row mul tc.dtype_in keys * isz tc.dtype_in)
-      in
-      let fits keys =
-        keys mod n = 0 && keys mod k = 0 && bytes keys + beside <= r.shared_max
-      in
-      match List.filter fits [ 64; 32; 16 ] with
-      | [] -> None
-      | most :: _ as fitting ->
-          let covering = List.filter (fun keys -> keys >= tk) fitting in
-          let keys = List.fold_left min most covering in
-          let splits =
-            splits_for ~stream:r.stream_threads ~workgroups:(workgroups warps)
-              ~threads ~tiles:(ceil_div tk keys)
-          in
-          Some { tc; mul; warps; keys; splits; kdims; vdims })
-  | _ -> None
+  if not (r.has_local && r.has_shared) then None
+  else
+    let tc, mul =
+      match List.find_map named r.tensor_cores with
+      | Some (tc, transposed) when narrow && Dtype.equal acc Float32 ->
+          (tc, Wmma { transposed })
+      | _ -> (ffma ~threads:r.simd_threads acc, Fma)
+    in
+    let n, m, k = Tc.dims tc in
+    let kdims = split ~most:(chunk_bytes / Dtype.itemsize vt) ~step:k dk in
+    let block =
+      match mul with Wmma _ -> core_block_bytes | Fma -> block_bytes
+    in
+    let vdims = split ~most:(block / Dtype.itemsize acc) ~step:n dv in
+    let workgroups warps =
+      heads * ceil_div grouped (warps * m) * fst vdims
+    in
+    let warps =
+      match mul with
+      | Wmma _ ->
+          if fst vdims > 1 && workgroups 8 >= r.local_workgroups then 8 else 4
+      | Fma -> max 1 (ffma_rows / m)
+    in
+    (* Few rows take fewer warps: a decode step's one query of each head. *)
+    let warps = min warps (ceil_div grouped m) in
+    (* What {!core} declares in workgroup memory: a tile's rows of keys and
+       values and a byte a key for their table checks, on FFMA the rows' chunk
+       of [Q], in the values' memory, and their weights, and beside them the
+       rows' maxima and sums, [bq · sharers] accumulators each, and the vote's
+       [int] a thread and a warp. The checks and the vote count where the
+       kernel has neither, so that keys paged or dense, under any mask, take
+       the same tiles. *)
+    let sharers = 1 lsl count Nb tc.frag_c.lanes in
+    let threads = warps * Tc.threads tc in
+    let bq = warps * m in
+    let isz = Dtype.itemsize in
+    let beside = (2 * bq * sharers * isz acc) + ((threads + warps) * 4) in
+    let kw = row mul vt (snd kdims) and cols = row mul vt (snd vdims) in
+    let bytes keys =
+      match mul with
+      | Wmma _ -> keys * (((kw + cols) * isz vt) + 1)
+      | Fma ->
+          (keys * ((kw * isz vt) + 1))
+          + (max (bq * kw) (keys * cols) * isz vt)
+          + (bq * row mul tc.dtype_in keys * isz tc.dtype_in)
+    in
+    let fits keys =
+      keys mod n = 0 && keys mod k = 0 && bytes keys + beside <= r.shared_max
+    in
+    let fitting = List.filter fits [ 64; 32 ] @ [ 16 ] in
+    let covering = List.filter (fun keys -> keys >= tk) fitting in
+    let keys = List.fold_left min (List.hd fitting) covering in
+    let splits =
+      splits_for ~stream:r.stream_threads ~workgroups:(workgroups warps)
+        ~threads ~tiles:(ceil_div tk keys)
+    in
+    Some { tc; mul; warps; keys; splits; kdims; vdims }
 
 let plan r a =
   plan_of r ~vt:a.vt ~acc:a.acc ~heads:(numel a.lead * a.hk)
@@ -2192,7 +2145,7 @@ let delta_kernel a xs =
   | [ delta; o; bo; blse ] ->
       let acc = Arith.dtype a.acc in
       let rows = numel a.lead * a.hq * a.tq in
-      let bq = simt_rows in
+      let bq = group_threads in
       let open Ops.O in
       let gr = range Global (Int (ceil_div rows bq)) 0 in
       let l = range Local (Int bq) 1 in
@@ -2366,7 +2319,7 @@ let core_dq c a tr xs =
   let tiles_q = ceil_div gr bq in
   let threads = c.qwarps * f.lanes in
   let open Ops.O in
-  let b, gtr, kh, group = groups ~local:true a tiles_q in
+  let b, gtr, kh, group = groups a tiles_q in
   let gt = int Stdlib.(tiles_q - 1) - gtr in
   let gc, first_col = block 2 c.qcols in
   let warp = range Local (Int c.qwarps) 3 in
@@ -2550,7 +2503,7 @@ let core_dkdv c a tr (part, cols) xs =
   let tiles_r = ceil_div gr br in
   let threads = c.kwarps * f.lanes in
   let open Ops.O in
-  let b, gt, kh, group = groups ~local:true a tiles_k in
+  let b, gt, kh, group = groups a tiles_k in
   let gc, first_col = block 2 cols in
   let warp = range Local (Int c.kwarps) 3 in
   let lane = range Warp (Int f.lanes) 4 in
@@ -2901,11 +2854,11 @@ let derivative_tile tc ~wide =
    and 0.79 ms with the capture constant.
    float32 and float64, and a 16-bit query no chaining core takes, run on
    {!plan}'s FFMA micro-tile, not on CUDA's float32 core, which rounds its
-   inputs to tf32's ten mantissa bits, outside float32's bound. A SIMT
-   backward was not built: per pair it takes
-   two products and three sums where the forward's SIMT kernel, 1.6 ms at 8
-   heads of 2048 rows of 64 on the RTX 5000 Ada, takes two products and one
-   sum, against 2.7 ms for the default's five contractions. Forward mode takes
+   inputs to tf32's ten mantissa bits, outside float32's bound. A
+   backward of a row a thread was not built: per pair it takes two products
+   and three sums where a forward so, 1.6 ms at 8 heads of 2048 rows of 64 on
+   the RTX 5000 Ada, took two products and one sum, against 2.7 ms for the
+   default's five contractions. Forward mode takes
    five products a tile; kernels of its own, in several launches as [dkdv]
    past 64 dimensions, were not built, and the default takes 4.0 ms at those
    shapes in bfloat16. *)
@@ -3226,11 +3179,10 @@ let lower ~device ~(renderer : Renderer.t)
           @ Option.to_list (Option.map operand starts)
           @ Array.to_list (Array.map fst caps)
         in
-        let local = renderer.has_local && renderer.has_shared in
         let acc_t = Arith.dtype a.acc in
         (* [o] and [lse], or with key splits the runs' [sums] and [parts]
            folded by {!combine}. *)
-        let launch ~raw splits kernel ~scratch =
+        let launch ~raw splits kernel ~fold ~scratch =
           if not raw then
             Shape.custom_kernel ((o :: lse :: scratch) @ inputs) kernel
           else
@@ -3239,35 +3191,31 @@ let lower ~device ~(renderer : Renderer.t)
             let outs = Shape.custom_kernel (sums :: parts :: scratch @ inputs) kernel in
             Shape.custom_kernel
               [ o; lse; List.nth outs 0; List.nth outs 1 ]
-              (combine ~local ~width:(simt_width renderer a) ~splits a)
+              fold
         in
         let outs =
           match plan renderer a with
-          | Some c -> launch ~raw:(raw c) c.splits (core c a) ~scratch:[]
+          | Some c ->
+              launch ~raw:(raw c) c.splits (core c a)
+                ~fold:(combine ~splits:c.splits a) ~scratch:[]
           | None ->
-              (* A GPU's runs fill [stream_threads] threads. The host's
-                 threads, a workgroup of rows each, run on its cores, so its
-                 runs fill [local_workgroups] of them, as many as leave each
+              (* The threads, a block of rows each, run on the host's cores, so
+                 its runs fill [local_workgroups] of them, as many as leave each
                  core about as many: a decode step's 8 rows ran on 8 of
                  fudge's 14 cores. *)
-              let bq, bk, width = simt_shape ~local renderer a in
-              let workgroups = numel lead * a.hk * ceil_div (grouped a) bq in
+              let bq, bk, width = host_shape renderer a in
+              let blocks = numel lead * a.hk * ceil_div (grouped a) bq in
               let splits =
-                if not local then
-                  splits_for ~stream:renderer.local_workgroups ~workgroups
-                    ~threads:1 ~tiles:(ceil_div tk bk)
-                else
-                  splits_for ~stream:renderer.stream_threads ~workgroups
-                    ~threads:bq ~tiles:(ceil_div tk bk)
+                splits_for ~stream:renderer.local_workgroups ~workgroups:blocks
+                  ~threads:1 ~tiles:(ceil_div tk bk)
               in
-              (* In lanes a workgroup's lanes past its last row have slots
-                 too ({!simt}). *)
-              let slots = if local then rows else workgroups * bq in
-              let sum =
-                Ops.new_buffer device (max 1 (slots * splits * dv)) acc_t
-              in
+              (* The lanes past a block's last row have slots too ({!host}). *)
+              let slots = blocks * bq * splits in
+              let sum = Ops.new_buffer device (max 1 (slots * dv)) acc_t in
               launch ~raw:(splits > 1) splits
-                (simt ~local ~bq ~bk ~width ~splits a)
+                (host ~bq ~bk ~width ~splits a)
+                ~fold:
+                  (host_combine ~splits ~width:(host_width renderer a) a)
                 ~scratch:[ sum ]
         in
         let o =
