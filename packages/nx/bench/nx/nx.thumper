@@ -1594,7 +1594,7 @@ statistics/log_softmax-f32-1024x1024	wall_time	batch=64	n=20	8.214e-05	7.998e-05
 statistics/log_softmax-f32-32x32000	alloc_words	exact	989
 statistics/log_softmax-f32-32x32000	wall_time	batch=128	n=20	6.983e-05	6.952e-05 6.955e-05 6.956e-05 6.959e-05 6.959e-05 6.960e-05 6.963e-05 6.966e-05 6.978e-05 6.979e-05 6.987e-05 6.996e-05 7.018e-05 7.026e-05 7.034e-05 7.035e-05 7.062e-05 7.078e-05 7.324e-05 7.532e-05
 statistics/log_softmax-f32-8x64	alloc_words	exact	989
-statistics/log_softmax-f32-8x64	wall_time	batch=1024	n=20	5.109e-06	5.073e-06 5.075e-06 5.079e-06 5.088e-06 5.091e-06 5.094e-06 5.094e-06 5.096e-06 5.098e-06 5.107e-06 5.110e-06 5.110e-06 5.113e-06 5.115e-06 5.121e-06 5.122e-06 5.124e-06 5.130e-06 5.137e-06 5.142e-06
+statistics/log_softmax-f32-8x64	wall_time	batch=1024	n=20	3.941e-06	3.909e-06 3.924e-06 3.926e-06 3.927e-06 3.930e-06 3.933e-06 3.936e-06 3.937e-06 3.938e-06 3.939e-06 3.944e-06 3.944e-06 3.947e-06 3.948e-06 3.949e-06 3.954e-06 3.957e-06 3.973e-06 3.975e-06 3.979e-06
 statistics/logsumexp-bf16-1M	alloc_words	exact	130
 statistics/logsumexp-bf16-1M	wall_time	batch=128	n=20	7.039e-05	6.979e-05 6.986e-05 6.989e-05 7.005e-05 7.028e-05 7.029e-05 7.032e-05 7.036e-05 7.038e-05 7.038e-05 7.040e-05 7.043e-05 7.050e-05 7.078e-05 7.149e-05 7.184e-05 7.223e-05 7.988e-05 8.314e-05 9.228e-05
 statistics/logsumexp-f32-1024x1024-cols	alloc_words	exact	177
@@ -1614,7 +1614,7 @@ statistics/softmax-f32-32x32000	wall_time	batch=64	n=20	9.635e-05	9.583e-05 9.59
 statistics/softmax-f32-64x128256	alloc_words	exact	1380
 statistics/softmax-f32-64x128256	wall_time	batch=2	n=20	2.791e-03	2.571e-03 2.623e-03 2.628e-03 2.648e-03 2.683e-03 2.750e-03 2.769e-03 2.781e-03 2.783e-03 2.788e-03 2.793e-03 2.807e-03 2.832e-03 2.832e-03 2.837e-03 2.841e-03 2.845e-03 2.880e-03 2.898e-03 2.903e-03
 statistics/softmax-f32-8x64	alloc_words	exact	1380
-statistics/softmax-f32-8x64	wall_time	batch=1024	n=20	5.255e-06	5.209e-06 5.218e-06 5.219e-06 5.223e-06 5.227e-06 5.234e-06 5.235e-06 5.239e-06 5.243e-06 5.253e-06 5.256e-06 5.258e-06 5.261e-06 5.269e-06 5.275e-06 5.277e-06 5.279e-06 5.291e-06 5.307e-06 5.321e-06
+statistics/softmax-f32-8x64	wall_time	batch=1024	n=20	4.409e-06	4.384e-06 4.386e-06 4.387e-06 4.389e-06 4.401e-06 4.403e-06 4.405e-06 4.406e-06 4.407e-06 4.408e-06 4.409e-06 4.418e-06 4.419e-06 4.419e-06 4.421e-06 4.421e-06 4.422e-06 4.425e-06 4.435e-06 4.465e-06
 statistics/softplus-f32-1M	alloc_words	exact	123
 statistics/softplus-f32-1M	wall_time	batch=64	n=20	1.345e-04	1.341e-04 1.342e-04 1.343e-04 1.343e-04 1.343e-04 1.344e-04 1.344e-04 1.344e-04 1.344e-04 1.345e-04 1.345e-04 1.346e-04 1.347e-04 1.350e-04 1.350e-04 1.353e-04 1.366e-04 1.428e-04 1.429e-04 1.490e-04
 statistics/standardize-f32-8192x4096	alloc_words	exact	2869

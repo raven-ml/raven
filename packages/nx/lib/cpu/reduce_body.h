@@ -7,44 +7,40 @@
    dtype, and the table that holds them. Included once, after cpu.h and
    nx_kinds.h. */
 
-/* The scratch a few-term reduction's lanes take: 1 KiB of outputs in each
+/* The scratch a tree of outputs' lanes takes: 1 KiB of outputs in each
    lane. */
-#define NX_CPU_FEW_BYTES (NX_CPU_LANES * 1024)
+#define NX_CPU_TREE_BYTES (NX_CPU_LANES * 1024)
 
 /* The monoids nx.cpu reduces by: NX_MONOID_SUM to NX_MONOID_MIN
    (nx_kernel.h). */
 enum { NX_CPU_MONOIDS = NX_MONOID_MIN + 1 };
 
-/* A monoid's kernels at a dtype. [lanes] adds the [n] terms at
-   [x], stepping [s] elements, into the NX_CPU_LANES lanes at [l]: term i
-   into lane (first + i) mod NX_CPU_LANES; [e] is the identity. [combine]
+/* A monoid's kernels at a dtype, [e] its identity. [combine]
    adds the [n] elements at [x], stepping [s], into the [n] contiguous
    accumulators at [a], element by element. [scan] runs [k] sequences, at
    most 4, side by side: sequence j adds the [n] elements at [x + j·xs],
    stepping [s], into the accumulator [a]'s element j in order, storing each
    sum at [y + j·ys], stepping [sy]. [blocks] stores into [v] the values of
-   the [n] blocks of NX_CPU_LANE_BLOCK contiguous terms from [x], each its
-   lanes from the identity [e] and the lanes' tree, as [lanes] and [combine]
-   give them. [few] stores the values of [h] rows of [w] outputs of [n] terms
-   each, n at most NX_CPU_LANES, output j of row i at [y + i·sy2 + j·sy]: its
-   term t at [x + i·s2 + j·s + off[t]], in lane t from the identity [e], then
-   the lanes' tree, as one block of [lanes] gives them; [l] is
-   NX_CPU_FEW_BYTES of scratch on 16 bytes for the lanes. [column] adds into
-   each of the [w] contiguous accumulators at [a] in turn the [n] rows of
-   [x], row i at [x + i·st] and its element j [s] further than j - 1:
-   accumulator j takes row 0's element j, then row 1's, and so on. */
+   [n] blocks of [k] terms each, from 1 to NX_CPU_LANE_BLOCK, block i's
+   contiguous at [x + i·s]. [tree] stores at [y] the values of the lanes of
+   [w] outputs, [n] of them an output, from 1 to NX_CPU_LANES: output j's
+   lane t is element j of [x[t]]; [l] is NX_CPU_TREE_BYTES of scratch on
+   16 bytes, which holds none of them. A lane starts from its first term,
+   and the tree ends on the identity, but a complex product's, which gives
+   the bits of lanes that start from it: a float sum of -0s alone is +0,
+   and a boolean is 0 or 1. [lanes] stores at [l] the lanes of [w] outputs
+   of [n] terms, n at least 1, rows of [w] of them side by side: output j's
+   term t is element j of [x[t]], in lane t mod NX_CPU_LANES, and the first
+   terms' rows may be the lanes' own. */
 typedef struct {
-  void (*lanes)(const uint8_t *x, int64_t s, int64_t n, const uint8_t *e,
-                uint8_t *l, int first);
   void (*combine)(uint8_t *a, const uint8_t *x, int64_t s, int64_t n);
   void (*scan)(uint8_t *a, const uint8_t *x, int64_t s, int64_t xs,
                uint8_t *y, int64_t sy, int64_t ys, int64_t n, int k);
-  void (*blocks)(const uint8_t *x, int64_t n, const uint8_t *e, uint8_t *v);
-  void (*few)(const uint8_t *x, const int64_t *off, int n, int64_t s,
-              int64_t w, int64_t s2, int64_t h, const uint8_t *e, uint8_t *y,
-              int64_t sy, int64_t sy2, uint8_t *l);
-  void (*column)(uint8_t *a, const uint8_t *x, int64_t st, int64_t n,
-                 int64_t s, int64_t w);
+  void (*blocks)(const uint8_t *x, int64_t n, int64_t k, int64_t s,
+                 const uint8_t *e, uint8_t *v);
+  void (*tree)(const uint8_t *const *x, int n, int64_t w, const uint8_t *e,
+               uint8_t *y, uint8_t *l);
+  void (*lanes)(const uint8_t *const *x, int64_t n, int64_t w, uint8_t *l);
 } nx_cpu_monoid;
 
 /* A sum of few products at a float dtype stores the [h] rows of
@@ -202,19 +198,18 @@ typedef void (*nx_cpu_network)(const uint8_t *x, int64_t xs, int64_t xl,
 #define UNROLL(n) PRAGMA(GCC unroll n)
 #endif
 
-/* The outputs whose lanes a few-term reduction holds side by side: a lane's
-   share of its scratch. */
-#define STRIP(T) (NX_CPU_FEW_BYTES / NX_CPU_LANES / (int64_t)sizeof(T))
+/* The outputs whose lanes a tree holds side by side: a lane's share of its
+   scratch. */
+#define STRIP(T) (NX_CPU_TREE_BYTES / NX_CPU_LANES / (int64_t)sizeof(T))
 
 /* How far a scan's sequences run behind one another, in elements. */
 #define LAG 16
 
 /* Lanes as vectors. A monoid's 16 lanes D_l, at the suffix D, come with
-   splat_D, load_D and store_D, and its steps on_ (16 terms into the
-   lanes), pair_ and start_ (lanes in memory, as few holds them; arrays
-   start by ARRAY_START), run_ (a run of terms into the lanes) and cols_
-   (columns into accumulators), from
-   which MONOID builds its kernels; VMONOID provides them over vectors,
+   splat_D, load_D, store_D and cut_D (the first lanes, the others the
+   identity), and its steps on_ (16 terms into the lanes), run_ (a run of
+   terms into the lanes) and cols_ (columns into accumulators), from which
+   MONOID builds its kernels; VMONOID provides them over vectors,
    XMONOID over whole vectors, AMONOID over arrays, and SMONOID over an
    array of its own. A real dtype's lanes are a struct of vectors of the
    target's width, NX_VECTOR_BYTES, or of one vector of all 16 where they
@@ -269,11 +264,24 @@ typedef void (*nx_cpu_network)(const uint8_t *x, int64_t xs, int64_t xl,
 #define FIELD_LOAD(f, i, l, x, M) l.f = ((const M *)(x))[i];
 #define FIELD_STORE(f, i, l, x, M) ((M *)(x))[i] = l.f;
 #define FIELD_ON(f, i, l, r, VF) l->f = VF(l->f, r.f);
+#define FIELD_CUT(f, i, l, m, v, U, V) l.f = SEL(U, V, m.f, l.f, v);
+
+/* [x] where the mask [m] is set, else [y], vectors [V] of the unsigned
+   vectors [U]. */
+#define SEL(U, V, m, x, y)                                                   \
+  ((V)(((U)(m) & (U)(x)) | (~(U)(m) & (U)(y))))
+
+/* 16 set elements of 8 bytes, then as many clear: the mask of the first [r]
+   of 16 elements of [W] bytes starts r·W bytes before the clear ones. */
+#define ONES8 -1, -1, -1, -1, -1, -1, -1, -1
+static const int64_t masks[32] = {ONES8, ONES8};
+#define FIRST(r, W) ((const uint8_t *)(masks + 16) - (r) * (int64_t)(W))
 
 /* [N] vectors of [B] bytes of [T] at the suffix [D]: the vectors D_v, of
    [U] D_u, the struct D_l, all of one value, loaded from its terms, stored
-   to them. A load or store goes through D_m, a D_v at any address and of
-   any type's memory: gcc keeps in memory lanes that memcpy fills. */
+   to them, or its elements from the [r]th on replaced by [e]. A load or
+   store goes through D_m, a D_v at any address and of any type's memory:
+   gcc keeps in memory lanes that memcpy fills. */
 #define VECTORS(D, T, U, B, N)                                               \
   typedef T D##_v __attribute__((vector_size(B)));                           \
   typedef U D##_u __attribute__((vector_size(B)));                           \
@@ -295,6 +303,12 @@ typedef void (*nx_cpu_network)(const uint8_t *x, int64_t xs, int64_t xl,
   }                                                                          \
   static inline void store_##D(T *x, D##_l l) {                              \
     EACH(N, FIELD_STORE, l, x, D##_m)                                        \
+  }                                                                          \
+  static inline D##_l cut_##D(D##_l l, int64_t r, T e) {                     \
+    D##_l m = load_##D((const T *)FIRST(r, sizeof(T)));                      \
+    D##_v v = e - (D##_v){0};                                                \
+    EACH(N, FIELD_CUT, l, m, v, D##_u, D##_v)                                \
+    return l;                                                                \
   }
 
 /* The 16 lanes of a real dtype of [T], [W] bytes, at the suffix [D]. */
@@ -314,15 +328,10 @@ typedef void (*nx_cpu_network)(const uint8_t *x, int64_t xs, int64_t xl,
     EACH(N, FIELD_ON, l, r, VF)                                              \
   }
 
-/* [x] where the mask [m] is set, else [y], vectors [V] of the unsigned
-   vectors [U]. */
-#define SEL(U, V, m, x, y)                                                   \
-  ((V)(((U)(m) & (U)(x)) | (~(U)(m) & (U)(y))))
-
 /* Vector ops over vectors [a] and [b] of the suffix [D]. Integer sums and
    products wrap in its unsigned vectors, as add_ and mul_ do; float
    extremes are nx_kinds.h's Maximum and Minimum, their selects and mask
-   over vectors; booleans' are any and all, a lane 0 or 1. */
+   over vectors; booleans' are any and the least byte. */
 #define V_ADD(D, a, b) ((a) + (b))
 #define V_MUL(D, a, b) ((a) * (b))
 #define V_WRAP_ADD(D, a, b) ((D##_v)((D##_u)(a) + (D##_u)(b)))
@@ -335,8 +344,8 @@ typedef void (*nx_cpu_network)(const uint8_t *x, int64_t xs, int64_t xl,
 #define V_MINIMUM(D, a, b)                                                   \
   ((D##_v)((D##_u)SEL(D##_u, D##_v, (a) != (a), a, V_MIN(D, a, b)) |         \
            ((D##_u)(a) & ~(D##_u)((a) != (b)))))
-#define V_ANY(D, a, b) ((a) | (D##_v)(((b) != 0) & 1))
-#define V_ALL(D, a, b) ((a) & (D##_v)(((b) != 0) & 1))
+#define V_ANY(D, a, b) ((D##_v)((((a) | (b)) != 0) & 1))
+#define V_ALL(D, a, b) V_MIN(D, a, b)
 
 /* 16 lanes of [T] as an array, of the suffix [D], for the monoids no
    vector op computes: complex products and extremes, and 64-bit integer
@@ -356,7 +365,11 @@ typedef void (*nx_cpu_network)(const uint8_t *x, int64_t xs, int64_t xl,
     memcpy(l.k, x, sizeof l.k);                                              \
     return l;                                                                \
   }                                                                          \
-  static inline void store_##D(T *x, D##_l l) { memcpy(x, l.k, sizeof l.k); }
+  static inline void store_##D(T *x, D##_l l) { memcpy(x, l.k, sizeof l.k); } \
+  static inline D##_l cut_##D(D##_l l, int64_t r, T e) {                     \
+    for (int k = (int)r; k < 16; k++) l.k[k] = e;                            \
+    return l;                                                                \
+  }
 
 #define ON_EACH(NAME, D, T, F)                                               \
   static inline void NAME(D##_l *l, const T *x) {                            \
@@ -368,21 +381,29 @@ typedef void (*nx_cpu_network)(const uint8_t *x, int64_t xs, int64_t xl,
    lanes stay in the vector registers. */
 #define GROUP(D) (sizeof(D##_l) > 4 * NX_VECTOR_BYTES ? 2 : 4)
 
-/* [FN] adds the [n] rows of [x], a row [st] further than the one before,
-   into the [w] accumulators at [a], 32 columns at once as two lanes'
-   worth, and returns the columns it took. */
+/* [FN] stores into the [w] elements at [a] a lane of rows, row x[0] then
+   every 16th to x[n - 1], 32 columns at once as two lanes' worth, and
+   returns the columns it took. */
 #define PAIRS(FN, NAME, D, T)                                                \
-  static inline int64_t FN(T *a, const T *x, int64_t st, int64_t n,          \
+  static inline int64_t FN(T *a, const uint8_t *const *x, int64_t n,         \
                            int64_t w) {                                      \
     int64_t j = 0;                                                           \
     for (; j + 32 <= w; j += 32) {                                           \
-      D##_l v0 = load_##D(a + j), v1 = load_##D(a + j + 16);                 \
-      for (int64_t i = 0; i < n; i++) {                                      \
-        on_##NAME(&v0, x + i * st + j);                                      \
-        on_##NAME(&v1, x + i * st + j + 16);                                 \
+      const T *r = (const T *)x[0] + j;                                      \
+      D##_l v0 = load_##D(r), v1 = load_##D(r + 16);                         \
+      for (int64_t i = 16; i < n; i += 16) {                                 \
+        r = (const T *)x[i] + j;                                             \
+        on_##NAME(&v0, r);                                                   \
+        on_##NAME(&v1, r + 16);                                              \
       }                                                                      \
       store_##D(a + j, v0);                                                  \
       store_##D(a + j + 16, v1);                                             \
+    }                                                                        \
+    for (; j + 16 <= w; j += 16) {                                           \
+      D##_l v = load_##D((const T *)x[0] + j);                               \
+      for (int64_t i = 16; i < n; i += 16)                                   \
+        on_##NAME(&v, (const T *)x[i] + j);                                  \
+      store_##D(a + j, v);                                                   \
     }                                                                        \
     return j;                                                                \
   }
@@ -405,10 +426,9 @@ typedef void (*nx_cpu_network)(const uint8_t *x, int64_t xs, int64_t xl,
 
 /* An exact monoid's run_ and cols_: RUNS's, with whole vectors Dx where
    they hold more than 16 lanes. run_ starts the whole vectors' lanes from
-   [e] and folds them into the 16 lanes at the end of the run. Where a
-   vector holds 16 columns or more, cols_ takes two vectors' columns at a
-   time, then one vector's, then 16 columns, so that two chains are in
-   flight; elsewhere it is PAIRS's. */
+   [e] and folds them into the 16 lanes at the end of the run. cols_ takes
+   the whole vectors' columns at a time, then 16, where they hold more than
+   PAIRS's 32; elsewhere it is PAIRS's. */
 #define WHOLE_RUNS(NAME, D, T)                                               \
   static inline int64_t run_##NAME(D##_l *v, const T *x, int64_t n, T e) {   \
     int64_t i = 0;                                                           \
@@ -431,56 +451,35 @@ typedef void (*nx_cpu_network)(const uint8_t *x, int64_t xs, int64_t xl,
     return i;                                                                \
   }                                                                          \
   PAIRS(pairs_##NAME, NAME, D, T)                                            \
-  static inline int64_t cols_##NAME(T *a, const T *x, int64_t st, int64_t n, \
+  static inline int64_t cols_##NAME(T *a, const uint8_t *const *x, int64_t n,\
                                     int64_t w) {                             \
-    int64_t j = 0, m = NX_VECTOR_BYTES / (int64_t)sizeof(T);                 \
-    if (m < 16) return pairs_##NAME(a, x, st, n, w);                         \
-    for (; j + 2 * m <= w; j += 2 * m) {                                     \
-      D##x_v v0 = *(const D##x_m *)(a + j), v1 = *(const D##x_m *)(a + j + m); \
-      for (int64_t i = 0; i < n; i++) {                                      \
-        v0 = opx_##NAME(v0, *(const D##x_m *)(x + i * st + j));              \
-        v1 = opx_##NAME(v1, *(const D##x_m *)(x + i * st + j + m));          \
-      }                                                                      \
-      *(D##x_m *)(a + j) = v0;                                               \
-      *(D##x_m *)(a + j + m) = v1;                                           \
-    }                                                                        \
-    for (; j + m <= w; j += m) {                                             \
-      D##x_v v = *(const D##x_m *)(a + j);                                   \
-      for (int64_t i = 0; i < n; i++)                                        \
-        v = opx_##NAME(v, *(const D##x_m *)(x + i * st + j));                \
-      *(D##x_m *)(a + j) = v;                                                \
+    int64_t j = 0;                                                           \
+    if (XN(D, T) < 64) return pairs_##NAME(a, x, n, w);                      \
+    for (; j + XN(D, T) <= w; j += XN(D, T)) {                               \
+      D##x_l v = load_##D##x((const T *)x[0] + j);                           \
+      for (int64_t i = 16; i < n; i += 16)                                   \
+        onx_##NAME(&v, (const T *)x[i] + j);                                 \
+      store_##D##x(a + j, v);                                                \
     }                                                                        \
     for (; j + 16 <= w; j += 16) {                                           \
-      D##_l v = load_##D(a + j);                                             \
-      for (int64_t i = 0; i < n; i++) on_##NAME(&v, x + i * st + j);         \
+      D##_l v = load_##D((const T *)x[0] + j);                               \
+      for (int64_t i = 16; i < n; i += 16)                                   \
+        on_##NAME(&v, (const T *)x[i] + j);                                  \
       store_##D(a + j, v);                                                   \
     }                                                                        \
     return j;                                                                \
   }
 
-/* A lane step and a combine of [F] over elements of [T], whose lanes at
-   the suffix [D] on_NAME combines and few_ starts by [START]. */
-#define MONOID(NAME, D, T, F, START)                                         \
-  static void lanes_##NAME(const uint8_t *x_, int64_t s, int64_t n,          \
-                           const uint8_t *e_, uint8_t *l_, int first) {     \
-    const T *x = (const T *)x_;                                              \
-    T *l = (T *)l_, e;                                                       \
-    memcpy(&e, e_, sizeof e);                                                \
-    int64_t i = 0;                                                           \
-    for (; i < n && ((first + i) & 15) != 0; i++)                            \
-      l[(first + i) & 15] = F(l[(first + i) & 15], x[i * s]);                \
-    if (s == 1 && n - i >= 16) {                                             \
-      D##_l v = load_##D(l);                                                 \
-      i += run_##NAME(&v, x + i, n - i, e);                                  \
-      store_##D(l, v);                                                       \
-    }                                                                        \
-    for (; i < n; i++) l[(first + i) & 15] = F(l[(first + i) & 15], x[i * s]); \
-  }                                                                          \
+/* The kernels of [F] over elements of [T], whose lanes of the suffix [D]
+   on_NAME combines. [ID] is 0 for a complex product alone, whose values
+   do not end on its identity: 1 + 0i times a term would change its signed
+   zeros. */
+#define MONOID(NAME, D, T, F, ID)                                            \
   static void combine_##NAME(uint8_t *a_, const uint8_t *x_, int64_t s,      \
                              int64_t n) {                                    \
     T *a = (T *)a_;                                                          \
     const T *x = (const T *)x_;                                              \
-    /* Steps of 2 and 4, a window's or a short row's, as constants the     \
+    /* Steps of 2 and 4, a window's or a short row's, as constants the       \
        compiler loads interleaved. */                                        \
     if (s == 1)                                                              \
       for (int64_t i = 0; i < n; i++) a[i] = F(a[i], x[i]);                  \
@@ -497,15 +496,15 @@ typedef void (*nx_cpu_network)(const uint8_t *x, int64_t xs, int64_t xl,
     const T *x = (const T *)x_;                                              \
     T *y = (T *)y_, a[4];                                                    \
     memcpy(a, a_, k * sizeof(T));                                            \
-    /* Sequence j runs LAG·j elements behind sequence 0: sequences a       \
-       multiple of 4 KiB apart would otherwise touch addresses x86 takes   \
+    /* Sequence j runs LAG·j elements behind sequence 0: sequences a         \
+       multiple of 4 KiB apart would otherwise touch addresses x86 takes     \
        for one another's (4K aliasing). */                                   \
     int64_t i = 0;                                                           \
     if (k == 4 && n > 3 * LAG) {                                             \
       for (int j = 0; j < 4; j++)                                            \
         for (int64_t m = 0; m < (3 - j) * LAG; m++)                          \
           y[j * ys + m * sy] = a[j] = F(a[j], x[j * xs + m * s]);            \
-      /* Four named accumulators, so that each stays in a register. */     \
+      /* Four named accumulators, so that each stays in a register. */       \
       T a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3];                          \
       const T *x1 = x + xs, *x2 = x + 2 * xs, *x3 = x + 3 * xs;              \
       T *y1 = y + ys, *y2 = y + 2 * ys, *y3 = y + 3 * ys;                    \
@@ -528,141 +527,158 @@ typedef void (*nx_cpu_network)(const uint8_t *x, int64_t xs, int64_t xl,
           y[j * ys + i * sy] = a[j] = F(a[j], x[j * xs + i * s]);            \
     memcpy(a_, a, k * sizeof(T));                                            \
   }                                                                          \
-  /* The lanes' tree. */                                                     \
-  static inline T fold_##NAME(D##_l v) {                                     \
-    T l[16];                                                                 \
-    store_##D(l, v);                                                         \
-    NX_CPU_LANE_TREE(i, j, l[i] = F(l[i], l[j]));                            \
-    return l[0];                                                             \
+  /* The lanes' tree of [n] blocks, at most 4, the lanes of each in [l]: its \
+     first two levels block by block, the last two over the blocks side by   \
+     side. gcc makes vectors of these loops only where it does not unroll    \
+     them first, and else a maximum's steps branch. */                       \
+  static inline void folds_##NAME(T *v, const D##_l *l, int n) {             \
+    T a[4][4] = {0};                                                         \
+    for (int b = 0; b < n; b++) {                                            \
+      T t[16];                                                               \
+      store_##D(t, l[b]);                                                    \
+      UNROLL(1)                                                              \
+      for (int i = 0; i < 8; i++) t[i] = F(t[i], t[i + 8]);                  \
+      UNROLL(1)                                                              \
+      for (int i = 0; i < 4; i++) a[b][i] = F(t[i], t[i + 4]);               \
+    }                                                                        \
+    T r[4];                                                                  \
+    UNROLL(1)                                                                \
+    for (int b = 0; b < 4; b++)                                              \
+      r[b] = F(F(a[b][0], a[b][2]), F(a[b][1], a[b][3]));                    \
+    memcpy(v, r, n * sizeof(T));                                             \
+  }                                                                          \
+  /* The lanes [l] of a block whose last terms, [r] of them, fewer than      \
+     16, are at [x], [most] elements readable there. */                      \
+  static inline void rest_##NAME(D##_l *l, const T *x, int64_t r,            \
+                                 int64_t most, T e) {                        \
+    if (r == 0) return;                                                      \
+    T t[16] = {0};                                                           \
+    if (most < 16) x = memcpy(t, x, (size_t)r * sizeof(T));                  \
+    store_##D(t, cut_##D(load_##D(x), r, e));                                \
+    on_##NAME(l, t);                                                         \
   }                                                                          \
   /* GROUP(D) blocks' lanes at once, so that more additions are in           \
      flight. */                                                              \
-  static inline void group_##NAME(const T *x, T e, T *v) {                   \
+  static inline void group_##NAME(const T *x, int64_t k, int64_t s,          \
+                                  int64_t most, T e, T *v) {                 \
     D##_l l0 = splat_##D(e), l1 = l0, l2 = l0, l3 = l0;                      \
-    for (int i = 0; i < BLOCK; i += 16) {                                    \
+    int64_t i = 0;                                                           \
+    for (; i + 16 <= k; i += 16) {                                           \
       on_##NAME(&l0, x + i);                                                 \
-      on_##NAME(&l1, x + BLOCK + i);                                         \
+      on_##NAME(&l1, x + s + i);                                             \
       if (GROUP(D) == 2) continue;                                           \
-      on_##NAME(&l2, x + 2 * BLOCK + i);                                     \
-      on_##NAME(&l3, x + 3 * BLOCK + i);                                     \
+      on_##NAME(&l2, x + 2 * s + i);                                         \
+      on_##NAME(&l3, x + 3 * s + i);                                         \
     }                                                                        \
-    v[0] = fold_##NAME(l0);                                                  \
-    v[1] = fold_##NAME(l1);                                                  \
-    if (GROUP(D) == 2) return;                                               \
-    v[2] = fold_##NAME(l2);                                                  \
-    v[3] = fold_##NAME(l3);                                                  \
+    D##_l l[4] = {l0, l1, l2, l3};                                           \
+    for (int b = 0; b < GROUP(D); b++)                                       \
+      rest_##NAME(&l[b], x + b * s + i, k - i, most - b * s - i, e);         \
+    folds_##NAME(v, l, GROUP(D));                                            \
   }                                                                          \
-  static inline void one_##NAME(const T *x, T e, T *v) {                     \
+  static inline void one_##NAME(const T *x, int64_t k, int64_t most, T e,    \
+                                T *v) {                                      \
     D##_l l = splat_##D(e);                                                  \
-    run_##NAME(&l, x, BLOCK, e);                                             \
-    *v = fold_##NAME(l);                                                     \
+    int64_t i = run_##NAME(&l, x, k, e);                                     \
+    rest_##NAME(&l, x + i, k - i, most - i, e);                              \
+    folds_##NAME(v, &l, 1);                                                  \
   }                                                                          \
-  static void blocks_##NAME(const uint8_t *x_, int64_t n, const uint8_t *e_, \
-                            uint8_t *v_) {                                   \
+  /* A block of a monoid that does not end on its identity. */               \
+  static inline void bare_##NAME(const T *x, int64_t k, T *v) {              \
+    T l[16];                                                                 \
+    int n = k < 16 ? (int)k : 16;                                            \
+    for (int i = 0; i < n; i++) l[i] = x[i];                                 \
+    for (int64_t i = 16; i < k; i++) l[i & 15] = F(l[i & 15], x[i]);         \
+    NX_CPU_LANE_TREE(i, j, if (j < n) l[i] = F(l[i], l[j]));                 \
+    *v = l[0];                                                               \
+  }                                                                          \
+  static void blocks_##NAME(const uint8_t *x_, int64_t n, int64_t k,         \
+                            int64_t s, const uint8_t *e_, uint8_t *v_) {     \
     const T *x = (const T *)x_;                                              \
     T *v = (T *)v_, e;                                                       \
     memcpy(&e, e_, sizeof e);                                                \
-    int64_t b = 0;                                                           \
-    for (; b + GROUP(D) <= n; b += GROUP(D))                                 \
-      group_##NAME(x + b * BLOCK, e, v + b);                                 \
-    for (; b < n; b++) one_##NAME(x + b * BLOCK, e, v + b);                  \
+    /* The elements from block b's first to the last block's last. */        \
+    int64_t b = 0, most = (n - 1) * s + k;                                   \
+    for (; ID && b + GROUP(D) <= n; b += GROUP(D))                           \
+      group_##NAME(x + b * s, k, s, most - b * s, e, v + b);                 \
+    for (; b < n; b++)                                                       \
+      if (ID) one_##NAME(x + b * s, k, most - b * s, e, v + b);              \
+      else bare_##NAME(x + b * s, k, v + b);                                 \
   }                                                                          \
-  static void column_##NAME(uint8_t *a_, const uint8_t *x_, int64_t st,      \
-                            int64_t n, int64_t s, int64_t w) {               \
-    T *a = (T *)a_;                                                          \
-    const T *x = (const T *)x_;                                              \
-    int64_t j = s == 1 ? cols_##NAME(a, x, st, n, w) : 0;                    \
-    for (; j < w; j++) {                                                     \
-      T v = a[j];                                                            \
-      for (int64_t i = 0; i < n; i++) v = F(v, x[i * st + j * s]);           \
-      a[j] = v;                                                              \
+  static void lanes_##NAME(const uint8_t *const *x, int64_t n, int64_t w,    \
+                           uint8_t *l_) {                                    \
+    T *l = (T *)l_;                                                          \
+    for (int64_t t = 0; t < n && t < 16; t++, l += w) {                      \
+      /* The last columns, fewer than 16, end a lane's worth read before the \
+         others are stored, which may be over its first terms. */            \
+      int rest = w >= 16 && (w & 15) != 0;                                   \
+      D##_l v = splat_##D((T){0});                                           \
+      for (int64_t i = t; rest && i < n; i += 16) {                          \
+        const T *r = (const T *)x[i] + w - 16;                               \
+        if (i == t) v = load_##D(r);                                         \
+        else on_##NAME(&v, r);                                               \
+      }                                                                      \
+      int64_t j = cols_##NAME(l, x + t, n - t, w);                           \
+      if (rest) {                                                            \
+        store_##D(l + w - 16, v);                                            \
+        continue;                                                            \
+      }                                                                      \
+      for (; j < w; j++) {                                                   \
+        T v1 = ((const T *)x[t])[j];                                         \
+        for (int64_t i = t + 16; i < n; i += 16)                             \
+          v1 = F(v1, ((const T *)x[i])[j]);                                  \
+        l[j] = v1;                                                           \
+      }                                                                      \
     }                                                                        \
   }                                                                          \
-  static void few_##NAME(const uint8_t *x_, const int64_t *off, int n,       \
-                         int64_t s, int64_t w, int64_t s2, int64_t h,        \
-                         const uint8_t *e_, uint8_t *y_, int64_t sy,         \
-                         int64_t sy2, uint8_t *l_) {                         \
-    const T *x = (const T *)x_;                                              \
+  /* [m] outputs' lanes at [a] and [b], or at [a] alone, into [d], on the    \
+     identity at the tree's root. [m] is a multiple of 16. */                \
+  static void pair_##NAME(T *d, const T *a, const T *b, int64_t m, int root, \
+                          T e) {                                             \
+    T ids[16];                                                               \
+    store_##D(ids, splat_##D(e));                                            \
+    for (int64_t i = 0; i < m; i += 16) {                                    \
+      D##_l v = load_##D(a + i);                                             \
+      if (b != NULL) on_##NAME(&v, b + i);                                   \
+      if (ID && root) on_##NAME(&v, ids);                                    \
+      store_##D(d + i, v);                                                   \
+    }                                                                        \
+  }                                                                          \
+  static void tree_##NAME(const uint8_t *const *x_, int n, int64_t w,        \
+                          const uint8_t *e_, uint8_t *y_, uint8_t *l_) {     \
     T *y = (T *)y_, e, (*l)[STRIP(T)] = (T(*)[STRIP(T)])l_;                  \
     memcpy(&e, e_, sizeof e);                                                \
-    int64_t cap = STRIP(T);                                                  \
-    /* Each term's values of a strip of outputs are copied side by side,   \
-       as many whole rows as fit or a piece of one, and padded with the    \
-       identity to whole vectors: the lanes and their tree then run over   \
-       vectors of outputs however short the rows. Loops of whole vectors,  \
-       since gcc at -O2 leaves a loop of any other count scalar. */         \
-    for (int64_t r = 0; r < h;) {                                            \
-      int64_t rows = w <= cap ? (h - r < cap / w ? h - r : cap / w) : 1;     \
-      for (int64_t c = 0; c < w; c += cap) {                                 \
-        int64_t m = w - c < cap ? w - c : cap, k = rows * m;                 \
-        int64_t k16 = (k + 15) & ~(int64_t)15;                               \
-        for (int t = 0; t < n; t++) {                                        \
-          T *d = l[t];                                                       \
-          for (int64_t q = 0; q < rows; q++, d += m) {                       \
-            const T *a = x + (r + q) * s2 + c * s + off[t];                  \
-            if (s == 1) memcpy(d, a, m * sizeof(T));                         \
-            else                                                             \
-              for (int64_t j = 0; j < m; j++) d[j] = a[j * s];               \
-          }                                                                  \
-          for (int64_t i = k; i < k16; i++) l[t][i] = e;                     \
-          START(NAME, F, l[t], k16, e);                                      \
-        }                                                                    \
-        for (int g = 8; g >= 1; g /= 2)                                      \
-          for (int t = 0; t < g && t + g < n; t++)                           \
-            for (int64_t i = 0; i < k16; i += 16)                            \
-              pair_##NAME(l[t] + i, l[t + g] + i);                           \
-        for (int64_t q = 0; q < rows; q++) {                                 \
-          T *d = y + (r + q) * sy2 + c * sy;                                 \
-          if (sy == 1) memcpy(d, l[0] + q * m, m * sizeof(T));               \
-          else                                                               \
-            for (int64_t j = 0; j < m; j++) d[j * sy] = l[0][q * m + j];     \
-        }                                                                    \
+    for (int64_t j = 0; j < w;) {                                            \
+      const T *x[NX_CPU_LANES];                                              \
+      /* Whole sixteens in place, the last one over the one before it, or    \
+         a short row from a copy filled out to sixteen. */                   \
+      int64_t m = w - j < STRIP(T) ? (w - j) & ~(int64_t)15 : STRIP(T);      \
+      if (m == 0 && w >= 16) j = w - (m = 16);                               \
+      for (int t = 0; t < n; t++) {                                          \
+        x[t] = (const T *)x_[t] + j;                                         \
+        if (m > 0) continue;                                                 \
+        for (int i = 0; i < 16; i++) l[t][i] = i < w ? x[t][i] : e;          \
+        x[t] = l[t];                                                         \
       }                                                                      \
-      r += rows;                                                             \
+      T last[16], *d = m > 0 ? y + j : last;                                 \
+      int64_t m16 = m > 0 ? m : 16;                                          \
+      if (n == 1) pair_##NAME(d, x[0], NULL, m16, 1, e);                     \
+      for (int g = NX_CPU_LANES / 2; g > 0; g /= 2)                          \
+        for (int t = 0; t < g && t + g < n; t++) {                           \
+          T *o = g == 1 ? d : l[t];                                          \
+          pair_##NAME(o, x[t], x[t + g], m16, g == 1, e);                    \
+          x[t] = o;                                                          \
+        }                                                                    \
+      if (m == 0) memcpy(y, last, w * sizeof(T));                            \
+      j += m16;                                                              \
     }                                                                        \
   }
-
-/* Sixteen lanes in memory, as few holds them: [pair] combines a's with
-   b's, [start] takes x's terms into lanes from [e]. IN_LANES's go through
-   the lanes of the suffix [D]; IN_ARRAY's pair goes by [F], lane by lane,
-   in place, and its start is ARRAY_START's. */
-#define IN_LANES(NAME, D, T)                                                 \
-  static inline void pair_##NAME(T *restrict a, const T *restrict b) {       \
-    D##_l v = load_##D(a);                                                   \
-    on_##NAME(&v, b);                                                        \
-    store_##D(a, v);                                                         \
-  }                                                                          \
-  static inline void start_##NAME(T *x, T e) {                               \
-    D##_l v = splat_##D(e);                                                  \
-    on_##NAME(&v, x);                                                        \
-    store_##D(x, v);                                                         \
-  }
-
-#define IN_ARRAY(NAME, T, F)                                                 \
-  static inline void pair_##NAME(T *restrict a, const T *restrict b) {       \
-    for (int k = 0; k < 16; k++) a[k] = F(a[k], b[k]);                       \
-  }
-
-/* few_'s start of the [n] terms at [x], a multiple of 16, into lanes from
-   [e]: LANES_START's through start_, ARRAY_START's by [F], term by term,
-   in place. gcc vectorises ARRAY_START's loop only where it is written out
-   in few_'s loop nest: as an inline function it left the loop scalar, and
-   a complex64 2x2 window's maximum took 1.7 times the instructions on
-   x86-64. Written out for every monoid, the loop took a float32 window's
-   maximum 1.4 times the instructions start_'s vectors take. */
-#define LANES_START(NAME, F, x, n, e)                                        \
-  for (int64_t i = 0; i < (n); i += 16) start_##NAME((x) + i, e)
-#define ARRAY_START(NAME, F, x, n, e)                                        \
-  for (int64_t i = 0; i < (n); i += 16)                                      \
-    for (int k = 0; k < 16; k++) (x)[i + k] = F(e, (x)[i + k])
 
 /* A monoid of a real dtype, its lanes combined by the vector op [OP]. */
 #define VMONOID(NAME, D, T, W, F, OP)                                        \
   static inline D##_v op_##NAME(D##_v a, D##_v b) { return OP(D, a, b); }    \
   ON(on_##NAME, D, T, FIELDS(W), op_##NAME)                                  \
-  IN_LANES(NAME, D, T)                                                       \
   RUNS(NAME, D, T)                                                           \
-  MONOID(NAME, D, T, F, LANES_START)
+  MONOID(NAME, D, T, F, 1)
 
 /* An exact monoid of a real dtype: VMONOID's, its runs and columns over
    whole vectors too. */
@@ -673,16 +689,14 @@ typedef void (*nx_cpu_network)(const uint8_t *x, int64_t xs, int64_t xl,
   }                                                                          \
   ON(on_##NAME, D, T, FIELDS(W), op_##NAME)                                  \
   ON(onx_##NAME, D##x, T, XFIELDS(W), opx_##NAME)                            \
-  IN_LANES(NAME, D, T)                                                       \
   WHOLE_RUNS(NAME, D, T)                                                     \
-  MONOID(NAME, D, T, F, LANES_START)
+  MONOID(NAME, D, T, F, 1)
 
 /* A monoid whose lanes are an array, combined lane by lane. */
-#define AMONOID(NAME, D, T, F)                                               \
+#define AMONOID(NAME, D, T, F, ID)                                           \
   ON_EACH(on_##NAME, D, T, F)                                                \
-  IN_ARRAY(NAME, T, F)                                                       \
   RUNS(NAME, D, T)                                                           \
-  MONOID(NAME, D, T, F, ARRAY_START)
+  MONOID(NAME, D, T, F, ID)
 
 /* A monoid of a real dtype whose vector op the target lacks: VMONOID's
    arguments, its lanes an array of their own. 64-bit integers' products
@@ -690,12 +704,12 @@ typedef void (*nx_cpu_network)(const uint8_t *x, int64_t xs, int64_t xl,
    the compilers emulate at a third of the speed of scalar ones. */
 #define SMONOID(NAME, D, T, W, F, OP)                                        \
   ARRAYS(NAME, T)                                                            \
-  AMONOID(NAME, NAME, T, F)
+  AMONOID(NAME, NAME, T, F, 1)
 
 #define ADD(a, b) ((a) + (b))
 #define MUL(a, b) ((a) * (b))
-#define ANY(a, b) ((uint8_t)((a) | ((b) != 0)))
-#define ALL(a, b) ((uint8_t)((a) & ((b) != 0)))
+#define ANY(a, b) ((uint8_t)(((a) | (b)) != 0))
+#define ALL(a, b) ((uint8_t)((a) < (b) ? (a) : (b)))
 
 /* The four monoids of an integer dtype of storage [T], of [W] bytes,
    unsigned [U], at the compute suffix [S] for its extremes, [C] its compute
@@ -705,8 +719,8 @@ typedef void (*nx_cpu_network)(const uint8_t *x, int64_t xs, int64_t xl,
 #define INTS(D, T, U, C, M, S, W, PROD)                                      \
   static inline T add_##D(T a, T b) { return (T)(U)((M)(U)a + (M)(U)b); }    \
   static inline T mul_##D(T a, T b) { return (T)(U)((M)(U)a * (M)(U)b); }    \
-  static inline T max_##D(T a, T b) { return (T)nx_maximum_##S((C)a, (C)b); } \
-  static inline T min_##D(T a, T b) { return (T)nx_minimum_##S((C)a, (C)b); } \
+  static inline T max_##D(T a, T b) { return (T)nx_maximum_##S((C)a, (C)b); }\
+  static inline T min_##D(T a, T b) { return (T)nx_minimum_##S((C)a, (C)b); }\
   WHOLE_VECTORS(D, T, U, W)                                                  \
   XMONOID(sum_##D, D, T, W, add_##D, V_WRAP_ADD)                             \
   PROD(prod_##D, D, T, W, mul_##D, V_WRAP_MUL)                               \
@@ -733,7 +747,8 @@ INTS(u64, uint64_t, uint64_t, uint64_t, uint64_t, u64, 8, SMONOID)
 FLOATS4(f32, float, uint32_t, 4)
 FLOATS4(f64, double, uint64_t, 8)
 
-/* Booleans' Max and Min: a lane is 0 or 1 from its identity on. */
+/* Booleans' Max and Min: any, and the least byte, which the identity, 1,
+   makes all. */
 WHOLE_VECTORS(b, uint8_t, uint8_t, 1)
 XMONOID(max_b, b, uint8_t, 1, ANY, V_ANY)
 XMONOID(min_b, b, uint8_t, 1, ALL, V_ALL)
@@ -767,17 +782,22 @@ XMONOID(min_b, b, uint8_t, 1, ALL, V_ALL)
     EACH(FIELDS(W), FIELD_SET, l, v)                                         \
     return (C##p_l){l, l};                                                   \
   }                                                                          \
+  /* A sum's identity is +0 in both parts. */                                \
+  static inline C##p_l cut_##C##p(C##p_l l, int64_t r, nx_##C e) {           \
+    l.lo = cut_##P(l.lo, r < 8 ? 2 * r : 16, e.re);                          \
+    l.hi = cut_##P(l.hi, r < 8 ? 0 : 2 * r - 16, e.re);                      \
+    return l;                                                                \
+  }                                                                          \
   static inline void on_sum_##C(C##p_l *l, const nx_##C *x) {                \
     on_sum_##P(&l->lo, (const E *)x);                                        \
     on_sum_##P(&l->hi, (const E *)x + 16);                                   \
   }                                                                          \
-  IN_LANES(sum_##C, C##p, nx_##C)                                            \
   RUNS(sum_##C, C##p, nx_##C)                                                \
-  MONOID(sum_##C, C##p, nx_##C, cadd_##C, LANES_START)                       \
+  MONOID(sum_##C, C##p, nx_##C, cadd_##C, 1)                                 \
   ARRAYS(C, nx_##C)                                                          \
-  AMONOID(prod_##C, C, nx_##C, nx_mul_##C)                                   \
-  AMONOID(max_##C, C, nx_##C, nx_maximum_##C)                                \
-  AMONOID(min_##C, C, nx_##C, nx_minimum_##C)
+  AMONOID(prod_##C, C, nx_##C, nx_mul_##C, 0)                                \
+  AMONOID(max_##C, C, nx_##C, nx_maximum_##C, 1)                             \
+  AMONOID(min_##C, C, nx_##C, nx_minimum_##C, 1)
 
 COMPLEX(c64, f32, float, 4)
 COMPLEX(c128, f64, double, 8)
@@ -785,7 +805,7 @@ COMPLEX(c128, f64, double, 8)
 /* Whether [v] is finite: an infinity or a NaN less itself is a NaN. */
 #define FINITE(v) ((v) - (v) == 0)
 
-#define LANES_OF(D, E)                                                        \
+#define LANES_OF(D, E)                                                       \
   for (int64_t l = 0; l < w; l++) (D)[l] = E
 
 /* Prefetches, for a write where [rw] is 1, the row of [w] lanes at [y].
@@ -794,8 +814,8 @@ COMPLEX(c128, f64, double, 8)
    stay within a 4 KiB page (Intel's optimization manual), so rows further
    apart are not fetched ahead; rows closer, as few slices make, are, and
    their prefetches are redundant. */
-#define PREFETCH_ROW(y, w, rw)                                                \
-  for (int64_t b = 0; b < (w) * (int64_t)sizeof *(y); b += 64)                \
+#define PREFETCH_ROW(y, w, rw)                                               \
+  for (int64_t b = 0; b < (w) * (int64_t)sizeof *(y); b += 64)               \
     __builtin_prefetch((const char *)(y) + b, rw)
 
 /* The terms ahead whose rows a network scan prefetches: on fudge,
@@ -821,7 +841,7 @@ COMPLEX(c128, f64, double, 8)
 /* The scratch elements a slice's tiles take: its levels' states, packed,
    their results, packed with one more a level, and the streaming
    network's sets; Moments', Logsumexp's being fewer. */
-#define NETWORK_ONE                                                         \
+#define NETWORK_ONE                                                          \
   (4 * PT + 3 * (2 * PT + NETWORK_P + 1) + 9 * TILE_LEVELS)
 
 /* Where a tile's level k starts among its states, packed level by level,
@@ -954,8 +974,8 @@ static int64_t results_at(int k) { return states_at(k) + k; }
         at[l] = n[l];                                                        \
       }                                                                      \
     }                                                                        \
-    /* At the widths units take, a constant one, so that the lanes' states \
-       stay in registers. */                                                \
+    /* At the widths units take, a constant one, so that the lanes' states   \
+       stay in registers. */                                                 \
     if (w == 1) {                                                            \
       ARG_ROWS(T, F, SAME, 1)                                                \
     } else if (w == 4) {                                                     \
@@ -1116,8 +1136,8 @@ ARG_COMPLEX(min_c128, c128, nx_minimum_c128)
 
 /* The table's monoids, by monoid then dtype: NULL where declined. */
 #define SET(M, DT, F)                                                        \
-  .monoid[M][DT] = {lanes_##F, combine_##F, scan_##F, blocks_##F, few_##F,   \
-                    column_##F},
+  .monoid[M][DT] = {combine_##F, scan_##F, blocks_##F, tree_##F,             \
+                    lanes_##F},
 
 #define ALL4(DT, D)                                                          \
   SET(NX_MONOID_SUM, DT, sum_##D)                                            \

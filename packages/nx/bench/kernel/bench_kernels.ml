@@ -915,18 +915,14 @@ let reduce_rows =
       work = [ F.Copy (bytes dt s); F.Copy (bytes dt s) ];
     }
   in
-  let complex_windows name r =
-    let s = [| 32; 16; 26; 26 |] in
+  let windows name dt s ~size ~step r =
     {
       bench =
-        reduce
-          (Printf.sprintf "reduce-%s-c64-2x2-windows-32x16x26x26" name)
-          r ~axes:[| 4; 5 |]
-          (fun () ->
-            let w axis = { M.axis; size = 2; step = 2; dilation = 1 } in
-            let a = filled D.Complex64 s in
+        reduce name r ~axes:[| 4; 5 |] (fun () ->
+            let w axis = { M.axis; size; step; dilation = 1 } in
+            let a = filled dt s in
             A.Any (Option.get (A.move (M.Window [| w 2; w 3 |]) a)));
-      work = [ F.Read (bytes D.Complex64 s) ];
+      work = [ F.Read (bytes dt s) ];
     }
   in
   let m = mib in
@@ -944,6 +940,8 @@ let reduce_rows =
     along "reduce-sum-f32-4096x4096-axis1" f32 [| 4096; 4096 |] [| 1 |] (Monoid Sum);
     (* Four terms an output. *)
     along "reduce-sum-f32-1Mx4-axis1" f32 [| m; 4 |] [| 1 |] (Monoid Sum);
+    (* Two lanes of terms an output. *)
+    along "reduce-sum-f32-32Kx32-axis1" f32 [| m / 32; 32 |] [| 1 |] (Monoid Sum);
     (* Exact monoids of bytes: their runs and blocks along the innermost
        axis, their columns across rows; booleans' Max is any, Min all. *)
     along "reduce-sum-i8-1024x1024-axis1" D.Int8 [| 1024; 1024 |] [| 1 |] (Monoid Sum);
@@ -960,16 +958,12 @@ let reduce_rows =
       work = [ F.Copy (4 * m) ];
     };
     (* The maximum of each 2x2 window of a pooling layer. *)
-    {
-      bench =
-        reduce "reduce-max-f32-2x2-windows-32x16x26x26" (Monoid Max) ~axes:[| 4; 5 |]
-          (fun () ->
-            let w axis = { M.axis; size = 2; step = 2; dilation = 1 } in
-            let a = filled f32 [| 32; 16; 26; 26 |] in
-            A.Any (Option.get (A.move (M.Window [| w 2; w 3 |]) a)));
-      work = [ F.Read (bytes f32 [| 32; 16; 26; 26 |]) ];
-    };
-    (* The same through a padded load, as a max-pool reads its image. *)
+    windows "reduce-max-f32-2x2-windows-32x16x26x26" f32 [| 32; 16; 26; 26 |]
+      ~size:2 ~step:2 (Monoid Max);
+    (* Windows of more than a lane of terms, in runs of five. *)
+    windows "reduce-max-f32-5x5-windows-8x64x58x58" f32 [| 8; 64; 58; 58 |]
+      ~size:5 ~step:1 (Monoid Max);
+    (* Through a padded load, as a max-pool reads its image. *)
     {
       bench = padded_max "reduce-max-f32-3x3s2-padded-8x56x56x64";
       work = [ F.Read (bytes f32 [| 8; 56; 56; 64 |]) ];
@@ -979,11 +973,11 @@ let reduce_rows =
       work = [ F.Read (2 * bytes f32 [| 8; 56; 56; 64 |]) ];
     };
     (* The product and the maximum of each complex64 2x2 window, lanes of
-       complex numbers held as arrays: the product's lanes start from their
-       first terms, by blocks, the maximum's from the identity, its few
-       terms side by side. *)
-    complex_windows "prod" (Monoid Prod);
-    complex_windows "max" (Monoid Max);
+       complex numbers held as arrays. *)
+    windows "reduce-prod-c64-2x2-windows-32x16x26x26" D.Complex64
+      [| 32; 16; 26; 26 |] ~size:2 ~step:2 (Monoid Prod);
+    windows "reduce-max-c64-2x2-windows-32x16x26x26" D.Complex64
+      [| 32; 16; 26; 26 |] ~size:2 ~step:2 (Monoid Max);
     running "scan-sum-f64-5M" f64 [| 5 * m |] 0;
     running "scan-sum-f32-4096x1024-axis1" f32 [| 4096; 1024 |] 1;
     running "scan-sum-f32-1024x4096-axis0" f32 [| 1024; 4096 |] 0;

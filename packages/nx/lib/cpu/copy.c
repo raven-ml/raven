@@ -54,6 +54,16 @@ static inline __attribute__((always_inline)) void strided(
   for (int64_t k = 0; k < n; k++, d += bd, s += bs) memcpy(d, s, w);
 }
 
+/* strided, its steps of 2 and 3 elements into adjacent ones, a window's or a
+   pair's, as constants, whose loads the compiler makes vectors' shuffles. */
+static inline __attribute__((always_inline)) void stepped(
+    uint8_t *d, int64_t bd, const uint8_t *s, int64_t bs, int64_t n, size_t w) {
+  int64_t e = (int64_t)w;
+  if (bd == e && bs == 2 * e) strided(d, e, s, 2 * e, n, w);
+  else if (bd == e && bs == 3 * e) strided(d, e, s, 3 * e, n, w);
+  else strided(d, bd, s, bs, n, w);
+}
+
 /* Copies the 4x4 block whose column q is the [4·w] bytes at [s + q·sc]
    into the rows at [d + p·dr], [4·w] bytes each: a transpose. */
 static inline __attribute__((always_inline)) void block(
@@ -70,7 +80,8 @@ static inline __attribute__((always_inline)) void block(
    between. 32 bytes of each line at a time beat the 16 of 4x4 blocks: a
    transposed 512x512 float32 copy on one thread takes 36.4 us against
    59.2 in 4x4 blocks on the M1, where Accelerate's vDSP_mtrans takes 35.4,
-   and 35.5 against 61.7 on kimchi, where OpenBLAS takes 41.2. */
+   and 35.5 against 61.7 on kimchi, where OpenBLAS takes 41.2. block4 is the
+   4x4 block, for the rows block8 leaves and short last axes. */
 #if defined(__aarch64__)
 static inline __attribute__((always_inline)) void transpose4(
     uint32x4_t a, uint32x4_t b, uint32x4_t c, uint32x4_t e, uint32x4_t *o) {
@@ -82,6 +93,15 @@ static inline __attribute__((always_inline)) void transpose4(
   o[1] = vreinterpretq_u32_u64(vtrn1q_u64(t1, t3));
   o[2] = vreinterpretq_u32_u64(vtrn2q_u64(t0, t2));
   o[3] = vreinterpretq_u32_u64(vtrn2q_u64(t1, t3));
+}
+
+static inline __attribute__((always_inline)) void block4(uint8_t *d, int64_t dr,
+                                                         const uint8_t *s,
+                                                         int64_t sc) {
+  uint32x4_t x[4], o[4];
+  for (int q = 0; q < 4; q++) x[q] = vld1q_u32((const uint32_t *)(s + q * sc));
+  transpose4(x[0], x[1], x[2], x[3], o);
+  for (int p = 0; p < 4; p++) vst1q_u32((uint32_t *)(d + p * dr), o[p]);
 }
 
 static inline __attribute__((always_inline)) void block8(uint8_t *d, int64_t dr,
@@ -100,6 +120,20 @@ static inline __attribute__((always_inline)) void block8(uint8_t *d, int64_t dr,
     }
 }
 #elif defined(__x86_64__)
+static inline __attribute__((always_inline)) void block4(uint8_t *d, int64_t dr,
+                                                         const uint8_t *s,
+                                                         int64_t sc) {
+  __m128 x0 = _mm_loadu_ps((const float *)s);
+  __m128 x1 = _mm_loadu_ps((const float *)(s + sc));
+  __m128 x2 = _mm_loadu_ps((const float *)(s + 2 * sc));
+  __m128 x3 = _mm_loadu_ps((const float *)(s + 3 * sc));
+  _MM_TRANSPOSE4_PS(x0, x1, x2, x3);
+  _mm_storeu_ps((float *)d, x0);
+  _mm_storeu_ps((float *)(d + dr), x1);
+  _mm_storeu_ps((float *)(d + 2 * dr), x2);
+  _mm_storeu_ps((float *)(d + 3 * dr), x3);
+}
+
 /* x86-64 writes each row's 32 bytes with two adjacent stores: a transposed
    512x512 float32 copy on one kimchi thread takes 35.5 us against 43.8
    with the halves of four rows interleaved. arm64 gains nothing from it. */
@@ -125,12 +159,18 @@ static inline __attribute__((always_inline)) void block8(uint8_t *d, int64_t dr,
   }
 }
 #else
+static inline __attribute__((always_inline)) void block4(uint8_t *d, int64_t dr,
+                                                         const uint8_t *s,
+                                                         int64_t sc) {
+  block(d, dr, s, sc, 4);
+}
+
 static inline __attribute__((always_inline)) void block8(uint8_t *d, int64_t dr,
                                                          const uint8_t *s,
                                                          int64_t sc) {
   for (int h = 0; h < 2; h++)
     for (int v = 0; v < 2; v++)
-      block(d + 4 * h * dr + 16 * v, dr, s + 4 * v * sc + 16 * h, sc, 4);
+      block4(d + 4 * h * dr + 16 * v, dr, s + 4 * v * sc + 16 * h, sc);
 }
 #endif
 
@@ -309,10 +349,11 @@ static inline __attribute__((always_inline)) void zip2(uint8_t *d,
 
 /* A block of elements of [w] bytes, steps in bytes: rows of adjacent
    elements are memcpy, a source that steps one element across rows into
-   adjacent elements moves in square blocks, 8x8 of 4-byte elements and 4x4
-   of the others, two adjacent runs of the source into adjacent elements
-   zip, other steps element by element. The square blocks of 4- and 8-byte
-   elements store past the caches where [nt]. */
+   adjacent elements moves in square blocks, 8x8 of 4-byte elements, then
+   4x4 of theirs and of the others, two adjacent runs of the source into
+   adjacent elements zip, other steps element by element. The square blocks,
+   block4's aside, of 4- and 8-byte elements store past the caches where
+   [nt]. */
 static inline __attribute__((always_inline)) void bytes(
     uint8_t *d, int64_t dr, int64_t dc, const uint8_t *s, int64_t sr,
     int64_t sc, int64_t rows, int64_t cols, size_t w, int nt) {
@@ -325,7 +366,7 @@ static inline __attribute__((always_inline)) void bytes(
     zip2(d, s, s + sc, rows, w);
     return;
   }
-  if (dc == sw && sr == sw)
+  if (dc == sw && sr == sw) {
     for (; i + side <= rows; i += side) {
       int64_t j = 0;
       for (; j + side <= cols; j += side)
@@ -343,13 +384,21 @@ static inline __attribute__((always_inline)) void bytes(
         strided(d + (i + p) * dr + j * sw, sw, s + (i + p) * sr + j * sc, sc,
                 cols - j, w);
     }
+    if (w == 4 && i + 4 <= rows) {
+      int64_t j = 0;
+      for (; j + 4 <= cols; j += 4)
+        block4(d + i * dr + j * sw, dr, s + i * sr + j * sc, sc);
+      for (int p = 0; p < 4; p++, i++)
+        strided(d + i * dr + j * sw, sw, s + i * sr + j * sc, sc, cols - j, w);
+    }
+  }
   for (; i < rows; i++)
     if (dc == sw && sc == sw) {
       if (sr != cols * sw && i + READ_AHEAD_ROWS < rows)
         read_ahead(s, (i + READ_AHEAD_ROWS) * sr, cols * sw);
       memcpy(d + i * dr, s + i * sr, (size_t)(cols * sw));
     } else
-      strided(d + i * dr, dc, s + i * sr, sc, cols, w);
+      stepped(d + i * dr, dc, s + i * sr, sc, cols, w);
 }
 
 /* A plane of nx_copy_box, inlined into its planes loop; of nx_stream_box

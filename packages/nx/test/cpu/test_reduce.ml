@@ -81,6 +81,11 @@ let computed_examples =
     (* Short rows of few terms, which units take in bands of rows. *)
     example ~specials:20 Sum f32 [| 46; 13; 2 |] [| 2 |];
     example ~specials:20 Max f64 [| 46; 13; 2 |] [| 2 |];
+    (* Outputs of a few lanes of terms, several a unit, each from its own
+       terms; then of runs of few terms, from rows of outputs. *)
+    example ~specials:20 Sum f32 [| 37; 45 |] [| 1 |];
+    example ~specials:20 Max f64 [| 37; 45 |] [| 1 |];
+    example ~specials:20 Sum f32 [| 5; 37; 5 |] [| 0; 2 |];
     example
       ~view:
         {
@@ -177,15 +182,14 @@ let wrap_examples =
     vector D.Int16 Sum [| 32767; 1 |];
   ]
 
-(* Rows of -0 alone, summed from +0: +0. *)
-let zero_example =
-  {
-    scan = false;
-    monoid = Sum;
-    axes = [| 1 |];
-    x = A.Any (A.of_array D.Float32 [| 64; 9 |] (Array.make (64 * 9) (-0.)));
-    views = [];
-  }
+(* -0 alone, summed from +0: +0, of a lane of terms or fewer and of more,
+   along rows and across them. *)
+let zero_examples =
+  List.map
+    (fun (m, n, axis) ->
+      let x = A.of_array D.Float32 [| m; n |] (Array.make (m * n) (-0.)) in
+      { scan = false; monoid = Sum; axes = [| axis |]; x = A.Any x; views = [] })
+    [ (64, 9, 1); (64, 40, 1); (40, 64, 0) ]
 
 (* The reference *)
 
@@ -503,6 +507,10 @@ let complex_examples =
     (* Extremes of 2x2 windows' terms, side by side. *)
     example ~specials:3 Max (D.Any D.Complex64) [| 5; 2; 2 |] [| 1; 2 |];
     example Min (D.Any D.Complex128) [| 7; 4 |] [| 1 |];
+    (* Products of more than a lane of terms, each output from its own, then of
+       runs of few. *)
+    example Prod (D.Any D.Complex64) [| 37; 21 |] [| 1 |];
+    example Prod (D.Any D.Complex64) [| 5; 37; 5 |] [| 0; 2 |];
     (* Terms broadcast along the reduced axis. *)
     example
       ~view:
@@ -4594,7 +4602,7 @@ let sums =
       prop
         ~examples:
           (computed_examples @ made_examples @ far_nan_examples @ wrap_examples
-         @ [ zero_example ])
+         @ zero_examples)
         "a float Sum or Prod adds in lane order, a scan by chunks of 4096"
         computed law_order;
       prop ~examples:complex_examples
