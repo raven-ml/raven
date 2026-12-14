@@ -590,6 +590,32 @@ let o_of acc ~l v =
   Ops.where (Ops.eq l (fl acc 0.)) (fl acc 0.)
     (Ops.add (Ops.alu v Op.Fdiv [ l ]) (fl acc 0.))
 
+(* Launch order
+
+   A launch starts its workgroups in order, its last range the fastest. Groups
+   of unequal work start longest first, so that it ends on short ones: a causal
+   mask shows the last rows the most keys, and the first keys the most rows, in
+   every head. So a batch row's tiles are a slower range than its heads, rows'
+   from the last and keys' from the first. The batch rows are the slowest: with
+   every batch row's heads side by side, a head's tiles find its keys gone from
+   the L2 cache once the batch's pass it, and read them from memory again. On
+   the host a core takes a block of the rows, and runs a head's together, whose
+   keys stay in its cache. *)
+
+(* [groups ~local a tiles] is a workgroup's batch row, tile of its head's
+   [tiles], and key head, and its ranges. *)
+let groups ~local a tiles =
+  let open Ops.O in
+  let lead = numel a.lead in
+  if local then
+    let g = range Global (Int Stdlib.(lead * tiles)) 0 in
+    let kh = range Global (Int a.hk) 1 in
+    (g // int tiles, g % int tiles, kh, [ g; kh ])
+  else
+    let h = range Weak (Int Stdlib.(lead * a.hk)) 0 in
+    let g = range Weak (Int tiles) 1 in
+    (h // int a.hk, g, h % int a.hk, [ h; g ])
+
 (* Key splits
 
    A launch of few workgroups splits each row's keys into [splits] runs of
@@ -695,14 +721,10 @@ let simt ~local ~bq ~bk ~width ~splits a xs =
   let in_lanes = (not local) && bq > 1 in
   let tiles_q = (gr + bq - 1) / bq in
   let rows = numel a.lead * a.hq * a.tq in
-  let heads = numel a.lead * a.hk in
   let open Ops.O in
   (* The host's outer loops are its threads' ([Weak]). *)
   let outer = if local then Ops.Axis_type.Global else Weak in
-  let gh = range outer (Int heads) 0 in
-  (* Row tiles from the last, which under a causal mask read the most keys:
-     the longest workgroups start first. *)
-  let gtr = range outer (Int tiles_q) 1 in
+  let b, gtr, kh, group = groups ~local a tiles_q in
   let gt = int Stdlib.(tiles_q - 1) - gtr in
   let l =
     if local then range Local (Int bq) 2
@@ -710,7 +732,6 @@ let simt ~local ~bq ~bk ~width ~splits a xs =
     else int 0
   in
   let gs = if Stdlib.(splits > 1) then Some (range outer (Int splits) 9) else None in
-  let b = gh // int a.hk and kh = gh % int a.hk in
   let r = (gt * int bq) + l in
   (* In lanes, a lane past the last row computes the last row, whose tiles
      its workgroup takes anyway, and stores nothing: so every read of a tile
@@ -731,8 +752,7 @@ let simt ~local ~bq ~bk ~width ~splits a xs =
   let jr = range Loop (Sym tiles) 3 in
   let j = first + jr in
   let at =
-    (if local || in_lanes then [ gh; gtr; l ] else [ gh; gtr ])
-    @ Option.to_list gs
+    group @ (if local || in_lanes then [ l ] else []) @ Option.to_list gs
   in
   (* A row's place among the rows of every run. *)
   let part = (row.index * int splits) + Option.value gs ~default:(int 0) in
@@ -750,7 +770,8 @@ let simt ~local ~bq ~bk ~width ~splits a xs =
     if local then (c * int rows) + part
     else if in_lanes then
       let g = Option.value gs ~default:(int 0) in
-      let w = (((gh * int tiles_q) + gtr) * int splits) + g in
+      let head = (b * int a.hk) + kh in
+      let w = (((head * int tiles_q) + gtr) * int splits) + g in
       (((w * int a.dv) + c) * int bq) + l
     else (part * int a.dv) + c
   in
@@ -1508,14 +1529,12 @@ let core c a xs =
   let bq = c.warps * m_ in
   let gr = grouped a in
   let tiles_q = ceil_div gr bq in
-  let heads = numel a.lead * a.hk in
   let threads = c.warps * lanes in
   let ec = f.ec in
   let slot_of = f.slot_of and slots = f.slots and first_of = f.first_of in
   let sharers = 1 lsl count Nb tc.frag_c.lanes in
   let open Ops.O in
-  let gh = range Global (Int heads) 0 in
-  let gtr = range Global (Int tiles_q) 1 in
+  let b, gtr, kh, group = groups ~local:true a tiles_q in
   let gt = int Stdlib.(tiles_q - 1) - gtr in
   let splits = c.splits in
   let gs = if Stdlib.(splits > 1) then Some (range Global (Int splits) 6) else None in
@@ -1528,7 +1547,6 @@ let core c a xs =
   let lane = range Warp (Int lanes) 4 in
   let u = { f; tc; mul = c.mul; lane } in
   let tid = (warp * int lanes) + lane in
-  let b = gh // int a.hk and kh = gh % int a.hk in
   let base = (gt * int bq) + (warp * int m_) in
   let row_of r = row_at a ~b ~kh (base + r) in
   let sp = span a x b in
@@ -1536,7 +1554,7 @@ let core c a xs =
   let jr = range Loop (Sym tiles) 5 in
   let j = first + jr in
   let at =
-    [ gh; gtr ] @ Option.to_list gs @ Option.to_list gc @ [ warp; lane ]
+    group @ Option.to_list gs @ Option.to_list gc @ [ warp; lane ]
   in
   let part r =
     (r.index * int splits) + Option.value gs ~default:(int 0)
@@ -2346,18 +2364,15 @@ let core_dq c a tr xs =
   let bq = c.qwarps * m_ in
   let gr = grouped a in
   let tiles_q = ceil_div gr bq in
-  let heads = numel a.lead * a.hk in
   let threads = c.qwarps * f.lanes in
   let open Ops.O in
-  let gh = range Global (Int heads) 0 in
-  let gtr = range Global (Int tiles_q) 1 in
+  let b, gtr, kh, group = groups ~local:true a tiles_q in
   let gt = int Stdlib.(tiles_q - 1) - gtr in
   let gc, first_col = block 2 c.qcols in
   let warp = range Local (Int c.qwarps) 3 in
   let lane = range Warp (Int f.lanes) 4 in
   let u = { f; tc; mul = c.dmul; lane } in
   let tid = (warp * int f.lanes) + lane in
-  let b = gh // int a.hk and kh = gh % int a.hk in
   let base = (gt * int bq) + (warp * int m_) in
   let row_of r = row_at a ~b ~kh (base + r) in
   let sp = span a x b in
@@ -2365,7 +2380,7 @@ let core_dq c a tr xs =
   let jr = range Loop (Sym tiles) 5 in
   (* The tile of step [s]: past the start's tile where the call has starts. *)
   let tile_at s = match sp.start with None -> s | Some _ -> from + s in
-  let at = [ gh; gtr ] @ gc @ [ warp; lane ] in
+  let at = group @ gc @ [ warp; lane ] in
   (* A row operand of the chunk from column [first], at a step's first
      coordinate [k0]. *)
   let operands buf width first =
@@ -2533,17 +2548,14 @@ let core_dkdv c a tr (part, cols) xs =
   let gr = grouped a in
   let tiles_k = ceil_div a.tk bkk in
   let tiles_r = ceil_div gr br in
-  let heads = numel a.lead * a.hk in
   let threads = c.kwarps * f.lanes in
   let open Ops.O in
-  let gh = range Global (Int heads) 0 in
-  let gt = range Global (Int tiles_k) 1 in
+  let b, gt, kh, group = groups ~local:true a tiles_k in
   let gc, first_col = block 2 cols in
   let warp = range Local (Int c.kwarps) 3 in
   let lane = range Warp (Int f.lanes) 4 in
   let u = { f; tc; mul = c.dmul; lane } in
   let tid = (warp * int f.lanes) + lane in
-  let b = gh // int a.hk and kh = gh % int a.hk in
   let k0 = gt * int bkk in
   let base = k0 + (warp * int m_) in
   let sp = span a x b in
@@ -2554,7 +2566,7 @@ let core_dkdv c a tr (part, cols) xs =
     | Some s -> k0 < sp.len &&: (s < k0 + int bkk)
   in
   let jr = range Loop (Sym (Ops.where reached (int tiles_r) (int 0))) 5 in
-  let at = [ gh; gt ] @ gc @ [ warp; lane ] in
+  let at = group @ gc @ [ warp; lane ] in
   let key_of_m r = base + r in
   (* A key operand of the chunk from column [first], at a step's first
      coordinate [k0]. *)
@@ -2581,7 +2593,7 @@ let core_dkdv c a tr (part, cols) xs =
     let ky = key_of_m (coord tc.frag_c Mb lane e) in
     let col = first_col + column u ~tiles t (coord tc.frag_c Nb lane e) in
     ( ky < int a.tk &&: (col < int width),
-      (((gh * int a.tk) + ky) * int width) + col )
+      (((((b * int a.hk) + kh) * int a.tk) + ky) * int width) + col )
   in
   let gk = lazy (sums acc ~slot:slot_acc ~size:Stdlib.(dtiles * f.ec) ~at ~jr) in
   let gv = lazy (sums acc ~slot:slot_sum ~size:Stdlib.(ctiles * f.ec) ~at ~jr) in

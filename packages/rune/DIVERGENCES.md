@@ -1410,9 +1410,12 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   rendered for sm_89 with sm_75's cores; CDNA's runs on no machine here.
   Their chain is correct wherever their products are. A tile the mask's
   ranges over the tile's pairs hide is skipped; one they leave unknown
-  runs where a workgroup's vote finds a visible pair. Few workgroups, or on the host
-  few rows, split each row's keys into runs, folded in order by a second
-  kernel; a host thread adds a vector of its row's columns at a time.
+  runs where a workgroup's vote finds a visible pair. On a GPU a launch
+  starts each batch row's workgroups a causal mask leaves the most pairs
+  first, the last rows' and the first keys', over its heads. Few
+  workgroups, or on the host few rows, split each row's keys into runs,
+  folded in order by a second kernel; a host thread adds a vector of its
+  row's columns at a time.
   Reverse mode on such a core, for keys and values whose sums take at
   most four blocks of columns, to 352 dimensions on CUDA, with no float
   capture or page table, runs three kernels in

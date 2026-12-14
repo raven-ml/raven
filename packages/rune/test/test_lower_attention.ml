@@ -840,6 +840,54 @@ let delta_cases =
         ])
     (List.filter (fun (t : Tolk.Helpers.Target.t) -> t.arch <> "sm_75") gpu_targets)
 
+(* The kernels of a causal call of 128 batch rows of 3 heads of 128 rows launch
+   a batch row's heads the fastest, then its tiles, a power of two, then the
+   batch rows: a batch row's groups start longest first over its heads, beside
+   no other batch row's. *)
+let launch_order (t, D (dt, acc)) =
+  let f () =
+    let z () = Nx.full dt [| 128; 3; 128; 64 |] 0.5 in
+    let q = z () and k = z () and v = z () in
+    Nx.cast Nx.float32
+      (fst (Nx.attention ~mask:Nx.causal ~acc ~kv:(Dense { k; v }) q))
+  in
+  let launched (name, ast) =
+    let uops = linearized t ast in
+    let axis n =
+      List.find_map
+        (fun u ->
+          match (O.arg u, O.vmax u) with
+          | String s, `Int z when s = n -> Some (Tolk.Bigint.to_int z + 1)
+          | _ -> None)
+        uops
+    in
+    satisfies
+      ~claim:(name ^ " launches 3 heads, some tiles and 128 batch rows")
+      Testable.(list int)
+      (function [ 3; tiles; 128 ] -> tiles > 1 | _ -> false)
+      (List.filter_map axis [ "gidx0"; "gidx1"; "gidx2" ])
+  in
+  let named names = List.filter (fun (n, _) -> List.mem n names) in
+  let forward = named [ "attention" ] (Lowered.own_kernels ~target:t f) in
+  let derivative =
+    List.concat_map
+      (fun ks ->
+        named
+          [ "attention_dq"; "attention_dkdv" ]
+          (Option.value ks ~default:[]))
+      (Lowered.derivative_kernels ~target:t f)
+  in
+  equal ~msg:"the forward's kernels" Testable.int 1 (List.length forward);
+  List.iter launched (forward @ derivative)
+
+let launch_cases =
+  List.concat_map
+    (fun t ->
+      List.filter_map
+        (fun ds -> if supported t ds then Some (t, ds) else None)
+        [ D (Nx.bfloat16, Nx.float32); D (Nx.float32, Nx.float32) ])
+    gpu_targets
+
 (* Whether float32's derivative of a query of [q]'s shape over keys and values
    of [kv]'s takes attention's own kernels on CUDA sm_89, plain. *)
 let own_kernels q kv =
@@ -1009,6 +1057,11 @@ let () =
                ~id:ffma_id ffma_cases
                (fun (t, ds, causal, d) ->
                  reads_written t (forward ~batches ~causal t ds d));
+           ];
+         group "the launch"
+           [
+             cases "starts a batch row's longest workgroups first"
+               ~id:bounded_id launch_cases launch_order;
            ];
          group "the derivative's δ"
            [

@@ -450,6 +450,9 @@ New:
 - Compiled attention over float16 or bfloat16 on an NVIDIA GPU runs faster with
   the same bits, over 8 heads of 2048 rows of 64 dimensions on an RTX 5000 Ada
   in 93 us, from 108, and its gradient in 0.37 ms, from 0.55.
+- Compiled attention under a causal mask, and its gradient, start their longest
+  work first over every head of a batch row: 8 heads of 2048 bfloat16 rows of
+  128 dimensions, forward and back, take 12% less time on an RTX 5000 Ada.
 - The compiled gradient of attention past 64 dimensions runs in fewer launches,
   and past 160, to 352, without storing the weights, over float16 or bfloat16
   on an NVIDIA GPU: 8 heads of 2048 rows of 256 dimensions on an RTX 5000 Ada
