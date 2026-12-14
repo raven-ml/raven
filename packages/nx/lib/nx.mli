@@ -5232,6 +5232,18 @@ module Ptree : sig
       entry point over structures names itself. {!fold} is
       [fold_by ~by:"Nx.Ptree.fold"]. *)
 
+  val stack : ('s, 'd) t -> 's list -> 's
+  (** [stack s xs] is the value of [s] whose array at each path is the
+      arrays of [xs] at that path, stacked by {!Nx.stack} along a new axis
+      [0], as [Rune.scan] stacks its outputs.
+
+      Raises [Invalid_argument] naming [Nx.Ptree.stack] if [xs] is empty; if
+      a value's {!val-visits} differ from the first's, with the message of
+      {!section-derived} for the first difference, the values named
+      [value 0] and [value i]; or if their arrays at a path differ in dtype
+      or shape, as in
+      ["Nx.Ptree.stack: w: [2] in value 0, [3] in value 2"]. *)
+
   (** {1:payloads Sets, dtypes and payloads}
 
       A structure's [walk] also changes the type of its parameter's positions

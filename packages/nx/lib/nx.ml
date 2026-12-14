@@ -8707,6 +8707,57 @@ module Ptree = struct
   let factor ~by k =
     if ndim k <> 0 then invalid_argf "%s: %a is not 0-d" by pp_value k
 
+  (* [stack]'s own arrays: the one top-level [stack], which [stack] below
+     hides inside this module. *)
+  let stack_arrays = stack
+
+  let stack (type d) s (xs : _ list) =
+    let by = "Nx.Ptree.stack" in
+    match xs with
+    | [] -> invalid_argf "%s: no value" by
+    | x0 :: _ ->
+        let flats = List.map (flatten_by ~by s) xs in
+        let k0 = snd (List.hd flats) in
+        List.iteri
+          (fun i (_, k) ->
+            match
+              Skeleton.diff ~this:"in value 0" k0
+                ~that:(Printf.sprintf "in value %d" i) k
+            with
+            | Some m -> invalid_argf "%s: %s" by m
+            | None -> ())
+          flats;
+        let paths =
+          List.filter_map
+            (function Leaf p -> Some p | Report _ -> None)
+            (visits s x0)
+        in
+        (* The arrays at one path, one per value: the rows' transpose. *)
+        let rec columns = function
+          | [] :: _ | [] -> []
+          | rows -> List.map List.hd rows :: columns (List.map List.tl rows)
+        in
+        let column p (arrays : d packed list) : d packed =
+          match arrays with
+          | [] -> assert false (* every value has an array at [p] *)
+          | P (type v s) (a0 : (v, s, d) tensor) :: rest ->
+              let like i (P a) : (v, s, d) tensor =
+                let i = i + 1 in
+                match D.equal_witness (dtype a0) (dtype a) with
+                | Some Type.Equal ->
+                    if shape a <> shape a0 then
+                      invalid_argf "%s: %a: %a in value 0, %a in value %d" by
+                        pp_path p pp_shape (shape a0) pp_shape (shape a) i;
+                    a
+                | None ->
+                    invalid_argf "%s: %a: %s in value 0, %s in value %d" by
+                      pp_path p (D.name (dtype a0)) (D.name (dtype a)) i
+              in
+              P (stack_arrays (a0 :: List.mapi like rest))
+        in
+        rebuild s ~like:x0
+          (List.map2 column paths (columns (List.map fst flats)))
+
   (* Refuses arrays of two shapes at one path. *)
   let same_shape ~by p a b =
     if shape a <> shape b then

@@ -341,30 +341,9 @@ let pack shape (px : Nx.host Pixels.t) (counts : counts) ~from =
 
 let place at b = Nx.Ptree.place_fixed walk at b
 
-(* Each batch's arrays by path, then the first's arrays replaced by the stack of
-   every batch's at their path (a gap of nx's: Ptree.stack). *)
 let stack = function
   | [] -> invalid_arg "Tessera.Batch.stack: no batch"
-  | first :: _ as bs ->
-      let s = Nx.Ptree.v walk in
-      let arrays b =
-        Nx.Ptree.fold s
-          (fun p a acc -> (Nx.Ptree.Path.to_string p, Nx.P a) :: acc)
-          b []
-      in
-      let all = List.map arrays bs in
-      Nx.Ptree.map s
-        (fun p a ->
-          let name = Nx.Ptree.Path.to_string p in
-          let row t =
-            let x = Nx.unpack (Nx.dtype a) (List.assoc name t) in
-            if Nx.shape x <> Nx.shape a then
-              invalid_arg
-                ("Tessera.Batch.stack: " ^ name ^ ": batches of two shapes");
-            x
-          in
-          Nx.stack (List.map row all))
-        first
+  | bs -> Nx.Ptree.stack (Nx.Ptree.v walk) bs
 
 (* Shapes *)
 

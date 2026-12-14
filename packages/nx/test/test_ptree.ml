@@ -645,6 +645,77 @@ let differing =
         "2: Some in the first value, None in the second" );
   ]
 
+(* stack's oracle is an unstack: index i on axis 0 at each path. *)
+let parts = P.(pair tensor tensor)
+
+let pp_parts ppf (a, b) =
+  Format.fprintf ppf "@[<v>%a@,%a@]" Nx.pp a Nx.pp b
+
+let same_array (Nx.P a) (Nx.P b) =
+  match D.equal_witness (Nx.dtype a) (Nx.dtype b) with
+  | Some Equal -> Nx.shape a = Nx.shape b && Nx.to_array a = Nx.to_array b
+  | None -> false
+
+let parts_t =
+  Testable.make ~pp:pp_parts ~equal:(fun (a, b) (c, d) ->
+      same_array (Nx.P a) (Nx.P c) && same_array (Nx.P b) (Nx.P d))
+
+let parts_list = list parts_t
+
+let unstack (x, y) =
+  List.init (Nx.dim 0 x) (fun i -> (Nx.get [ i ] x, Nx.get [ i ] y))
+
+let small_shape = Gen.(array ~size:(int_range 0 2) (int_range 0 3))
+
+(* 1 to 5 values of a float32 part and an int64 part, each part of one shape
+   in every value. *)
+let stackable =
+  let open Gen in
+  let* n, fs, is = triple (int_range 1 5) small_shape small_shape in
+  let numel s = Array.fold_left ( * ) 1 s in
+  let value =
+    let+ f =
+      array ~size:(int_range (numel fs) (numel fs)) (float_range (-1e3) 1e3)
+    and+ i = array ~size:(int_range (numel is) (numel is)) int64 in
+    (Nx.create Nx.float32 fs f, Nx.create Nx.int64 is i)
+  in
+  list ~size:(int_range n n) value |> with_pp (Testable.pp parts_list)
+
+let stacks_along_a_new_axis xs =
+  let a, b = List.hd xs in
+  let shapes = [ Nx.shape a; Nx.shape b ] in
+  cover "one value" (List.length xs = 1);
+  cover "five values" (List.length xs = 5);
+  cover "rank-0 arrays" (List.mem [||] shapes);
+  cover "an array with an extent 0" (List.exists (Array.mem 0) shapes);
+  Law.round_trip parts_list parts_t (P.stack parts) unstack xs
+
+let stack_refusals =
+  let leftright =
+    P.v (fun c (l, r) ->
+        let l = P.Walk.field c "left" P.Walk.tensor l in
+        let r = P.Walk.field c "right" P.Walk.tensor r in
+        (l, r))
+  in
+  let part = P.v (fun c x -> P.Walk.(field c "part" (option tensor) x)) in
+  let packed_part = P.v (fun c (Nx.P a) -> Nx.P (P.Walk.field c "part" P.Walk.tensor a)) in
+  let lr n = (Nx.zeros Nx.float32 [| 2 |], Nx.zeros Nx.float32 [| n |]) in
+  let call desc xs () = ignore (P.stack desc xs) in
+  [
+    ("no value", "no value", call parts []);
+    ( "a value without the part another has",
+      "part",
+      call part [ Some (Nx.scalar Nx.float32 0.); None ] );
+    ( "shapes that differ at right",
+      "right: [2] in value 0, [3] in value 2",
+      call leftright [ lr 2; lr 2; lr 3 ] );
+    ( "dtypes that differ at part",
+      "part: float32 in value 0, int64 in value 1",
+      call packed_part
+        [ Nx.P (Nx.zeros Nx.float32 [| 2 |]); Nx.P (Nx.zeros Nx.int64 [| 2 |]) ]
+    );
+  ]
+
 let maps =
   group "maps and folds"
     [
@@ -746,6 +817,17 @@ let maps =
               P.map2 fickle (fun _ a _ -> a) x1 x1);
           invalid ~by:"Nx.Ptree.Payload.map2" (fun () ->
               P.Payload.map2 (module Fickle) (fun _ a _ -> a) 1 1));
+      prop ~count:200 "stack stacks each path's arrays along a new axis 0"
+        stackable stacks_along_a_new_axis;
+      cases
+        ~id:(fun (name, _, _) -> name)
+        "stack refuses no value, and values of other visits, dtypes or \
+         shapes, naming the path"
+        stack_refusals
+        (fun (_, path, call) ->
+          let m = message call in
+          starts_with ~prefix:"Nx.Ptree.stack: " m;
+          contains ~sub:path m);
     ]
 
 (* Donation *)
