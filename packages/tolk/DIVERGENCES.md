@@ -10674,70 +10674,67 @@ D466.
   `Jit_gpu`'s argmax, argmin, sum and product over 51866 and 65537, and its
   bench row `Cuda/log-softmax-float32-51866` on fudge (358 us to 27.5).
 
-## D501. A map's innermost threads store 16 bytes together
+## D501. An axis pads to its threads, and a map's innermost takes them first
 
 - **tinygrad:** `codegen/opt/heuristic.py` `hand_coded_optimizations` (each
   ranked axis takes the first of `[32] * (axis == 0) + [16,8,4,3,2]` that
   divides it within 128 threads; the upcast loop's choices,
   `itertools.product(k.upcastable_dims, [3,4])`, sorted, so 3 before 4 of
   one axis; the same at `6b7b018da`).
-- **tolk:** `Heuristic.run_bytes`, `Heuristic.store_lanes`,
-  `Heuristic.locals`, `Heuristic.four_first` and `Heuristic.vector_axis`.
-- **Differs:** in a map on a GPU, where every store reads the innermost axis
-  at the stride of a thread's run of consecutive elements (its upcast along
-  the stores' unit stride, or one element), and that axis's candidate gives
-  it fewer threads than the runs of the narrowest store's elements that
-  span 16 bytes, the axis takes the least divisor of its size that reaches
-  them, within the workgroup's 128 threads; where the axes tinygrad ranks
-  before it would leave it fewer, it takes them first and those axes share
-  the rest. Those threads are `lidx0`'s (D486), consecutive in a SIMD group.
-  Elsewhere, where no divisor reaches them, and in a kernel that reduces,
-  the candidate stands. Its upcast loop takes an axis that both 3 and 4
-  divide by 4, not 3, where a store reads the axis at unit stride, in a
-  type whose accesses the target merges by 4 (`Coalesce.merges_four`) and
-  has natively: a thread's run of it is then one vector of 4 elements,
-  where 3 move one by one. Other axes, the types a GPU does not merge
-  (float64, 64-, 16- and 8-bit integers) and a type the target emulates,
-  as bfloat16 before sm_80, keep 3 first. Unit stride is not alignment: a
-  store into rows 2883 elements wide keeps its scalar accesses, and so
-  loses only threads. Taking 4 leaves 3/4 of the threads along the axis,
-  which a small map feels: one token by 2880 runs 45 workgroups of 16
-  threads against 30 of 32.
+- **tolk:** `Heuristic.locals`, `Heuristic.four_first` and
+  `Heuristic.vector_axis`.
+- **Differs:** an axis takes the first candidate that divides it or that it
+  pads to (PADTO) within `core_waste` (6/5) of its size, its masked tail
+  idling threads. A blocked contraction pads by its own plan alone (D212). In
+  a map the innermost axis takes its threads before the axes tinygrad ranks
+  first, which share what is left of the 128: its threads are `lidx0`'s
+  (D486), consecutive in a SIMD group. Its upcast loop takes an axis that both
+  3 and 4 divide by 4, not 3, where a store reads the axis at unit stride, in
+  a type whose accesses the target merges by 4 (`Coalesce.merges_four`) and
+  has natively: a thread's run of it is then one vector of 4 elements, where 3
+  move one by one. Other axes, the types a GPU does not merge (float64, 64-,
+  16- and 8-bit integers) and a type the target emulates, as bfloat16 before
+  sm_80, keep 3 first. Unit stride is not alignment: a store into rows 2883
+  elements wide keeps its scalar accesses, and so loses only threads. Taking 4
+  leaves 3/4 of the threads along the axis, which a small map feels: one token
+  by 2880 runs 45 workgroups of 16 threads against 30 of 32.
 - **Reason:** (d): the concurrent accesses of a warp coalesce into as many
   transactions as the 32-byte sectors they touch (CUDA C++ Best Practices
-  Guide §10.2.1). A head of 110 channels, TESSERA's, takes 2 threads under
-  tinygrad's candidates, so a bfloat16 transpose `[r; h; t; d] → [r; t; h;
-  d]` spread each warp's accesses over 16 runs of 4 bytes: on fudge's RTX
-  5000 Ada 391 us a launch (235 GB/s), runs of 8 bytes 221 us (416 GB/s),
-  and from 10 bytes on, 10 threads included, 177 to 184 us (499 to
-  519 GB/s), a contiguous add's rate. Taking them ahead of the ranking
-  serves AION's image codec, which scales each image's channels by a factor
-  of its own: in `[16; 96; 96; 128]` float32 the spatial axes, ranked first
-  as the factor does not index them, took the 128 threads and left the
-  channels none, so each warp stored 32 values 1.5 KiB apart, 1.08 ms a
-  launch, and 0.40 with 4 threads along the channels; its five such maps
-  took 3.60 ms of a `codec/image/16` call and take 1.50 (DEBUG=2), and the
-  row 72.62-72.67 ms and 70.56-70.78, three alternated rounds. The upcast
-  by 4: gpt-oss-20b's norm of 512 tokens by 2880 in bfloat16, its scaled
-  output `E_16_60_16_8_3_4` 9.91-10.45 us to `E_16_45_16_8_4_4` 5.02-5.33
-  (DEBUG=2, three rounds), 49 of them a prefill; its prefill of 512 tokens
-  over NV 42.59 (42.39-42.64) to 42.24 (42.16-42.29) ms and 42.52
-  (42.50-42.57) to 42.11 (41.95-42.12) on its bench row, four alternated
-  rounds, its Q8_0 prefill over both, and over CUDA 42.79 (42.47-42.99)
-  against 42.60 (42.44-42.63), within the ranges; its decode on the bench's
-  rows, AION's rows and whisper's on CUDA within theirs, whisper
-  large-v3-turbo's 680.71 (679.88-680.94) to 677.86 (677.39-679.15).
-  AMD and Metal are untimed.
+  Guide §10.2.1), and a launch starts its workgroups at a fixed rate, about 2
+  a ns on an RTX 5000 Ada, whatever each does. A head of 110 channels,
+  TESSERA's, takes 2 threads under tinygrad's candidates, so a bfloat16
+  transpose `[r; h; t; d] → [r; t; h; d]` spread each warp's accesses over 16
+  runs of 4 bytes: 235 GB/s, where runs of 16 bytes take a contiguous add's
+  519; 16 threads on 112 channels take 516. An axis of 12625, which no
+  candidate divides, ran a workgroup a row: a cumsum of 100 rows of 50500
+  float32 takes 233 us of kernels so and 107 padded, of 1025 by 1025 528 and
+  34, and a map of 2049 by 2049 225 and 48. Innermost first serves AION's
+  image codec, which scales each image's channels by a factor of its own: in
+  `[16; 96; 96; 128]` float32 the spatial axes, ranked first as the factor
+  does not index them, took the 128 threads and left the channels none, so
+  each warp stored 32 values 1.5 KiB apart, 1.08 ms a launch, and 0.40 with 4
+  threads along the channels. The upcast by 4: gpt-oss-20b's norm of 512
+  tokens by 2880 in bfloat16, its scaled output `E_16_60_16_8_3_4` 9.91-10.45
+  us to `E_16_45_16_8_4_4` 5.02-5.33 (DEBUG=2, three rounds), 49 of them a
+  prefill; its prefill of 512 tokens over NV 42.59 (42.39-42.64) to 42.24
+  (42.16-42.29) ms and 42.52 (42.50-42.57) to 42.11 (41.95-42.12) on its bench
+  row, four alternated rounds, its Q8_0 prefill over both, and over CUDA 42.79
+  (42.47-42.99) against 42.60 (42.44-42.63), within the ranges; its decode on
+  the bench's rows, AION's rows and whisper's on CUDA within theirs, whisper
+  large-v3-turbo's 680.71 (679.88-680.94) to 677.86 (677.39-679.15). AMD and
+  Metal are untimed.
 - **Pinned by:** the Codegen suite's `a head transpose's lid.x threads store
-  16 bytes together` and its `phi_arange_255` and `phi_arange_float` stage
-  goldens of CUDA, HIP and Metal; the heuristic suite's `add_odd` goldens of
-  Metal, CUDA and AMD and its table (`.tolk`, D501), and its `a map's
-  innermost threads store 16 bytes together where the axes ranked before
-  them would take the workgroup` and `a GPU map upcasts by 4 an axis it
-  stores as a vector`, and the Codegen suite's `outer` stage goldens of
-  CUDA, HIP and Metal (`.tolk`, D501); the tolk bench's
-  `gpt_oss/gpt_oss_prefill_norm`, tessera's `distil-step/medium` row and
-  AION's `codec/image/16` on CUDA.
+  16 bytes together` and its `cat`, `pad`, `phi_arange_255`,
+  `phi_arange_float`, `phi_arange_negative` and `stack_select` stage goldens
+  of CUDA, HIP and Metal and `conv_big` of CUDA and HIP (`.tolk`, D501); the
+  heuristic suite's `add_odd`, `matmul_half_ragged`, `pad_7x7` and
+  `sum_5_by_3` goldens and its table (`.tolk`, D501), and its `a map's
+  innermost threads store 16 bytes together, its channels padded where 16
+  threads do not divide them` and `a GPU map upcasts by 4 an axis it stores as
+  a vector`, and the Codegen suite's `outer` stage goldens of CUDA, HIP and
+  Metal (`.tolk`, D501); the tolk bench's `gpt_oss/gpt_oss_prefill_norm`,
+  rune's `Cuda/cumsum-float32-100x50500`, tessera's `distil-step/medium` row
+  and AION's `codec/image/16` on CUDA.
 
 ## D502. A padded range no reduce sums is loaded at its last index on the host
 

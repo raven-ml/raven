@@ -165,6 +165,18 @@ let pads_to ~waste k axis m =
       && Result.is_ok (K.apply_opt (K.copy k) (Opt.Padto { axis; amount = m }))
   | _ -> false
 
+(* Whether [m] divides the axis [axis] of [k], or would once padded
+   ({!pads_to}). *)
+let divides_padded ?(waste = core_waste) k axis m =
+  divisible (shape_at k axis) m || pads_to ~waste k axis m
+
+(* {!divides_padded}, with [axis] padded by a masked tail where [m] does not
+   divide it. *)
+let pad k axis m =
+  divisible (shape_at k axis) m
+  || pads_to ~waste:core_waste k axis m
+     && Result.is_ok (K.apply_opt k (Opt.Padto { axis; amount = m }))
+
 (* Whether a core of [dims] [(n, m, k)] takes extents [(a, b, c)] along them:
    padded, within [core_waste] of their volume, under {!Setting.tc_opt} [2],
    and below it only where [dims] divide them. *)
@@ -845,14 +857,8 @@ let streamed_layout k (w, x, reuse) =
          that 16 threads and lanes do not divide, took 1.43 ms in 330
          threads of the other rules and 0.14 ms streamed on 448. *)
       let width = across * columns in
-      let axis = axis_of c g in
-      let fits () =
-        divisible_at c g width
-        || pads_to ~waste:core_waste c axis width
-           && Result.is_ok
-                (K.apply_opt c (Opt.Padto { axis; amount = width }))
-      in
-      if wanted > 1 && fits () then Some (`Columns (g, c, across, wanted))
+      if wanted > 1 && pad c (axis_of c g) width then
+        Some (`Columns (g, c, across, wanted))
       else None
 
 (* Each contracted range that no split has taken, other than the lanes' [u],
@@ -1027,15 +1033,9 @@ let group k =
       (fun axes -> List.find_map (among axes) widths)
       [ first; rest ]
   in
-  (* [c]'s output axis split by the group's threads, padded first by a
-     masked tail where they do not divide it and the pad stays within
-     [core_waste]. *)
+  (* [c]'s output axis split by the group's threads. *)
   let split_across c axis =
-    (divisible (shape_at c axis) group_threads
-    || pads_to ~waste:core_waste c axis group_threads
-       && Result.is_ok
-            (K.apply_opt c (Opt.Padto { axis; amount = group_threads })))
-    && try_split c axis group_threads Opt.Local
+    pad c axis group_threads && try_split c axis group_threads Opt.Local
   in
   (* An output axis whose split leaves the group one, tried on a copy. *)
   let across axis =
@@ -1679,45 +1679,6 @@ let blocked_threads k ~held ranked greedy (ra, rb) =
         if pads (K.copy k) && pads k then plan else greedy
   | _ -> greedy
 
-(* The bytes of consecutive elements that the lanes along a map's innermost
-   axis store together at least ({!locals}). On an RTX 5000 Ada a bfloat16
-   head transpose whose warps stored runs of 4 bytes ran at 235 GB/s, of 8
-   at 416, and of 10 to 220 at a contiguous copy's 490 to 519, 16 at 519. *)
-let run_bytes = 16
-
-(* The threads along the range [r] whose runs of [k]'s stores span
-   {!run_bytes}: where each store reads [r] at the stride of the run of
-   consecutive elements a thread stores (its upcast along the store's unit
-   stride, or one element), the fewest such runs of the narrowest store's
-   elements that do. A store that reads [r] otherwise, or stores whose runs
-   differ, ask for none. *)
-let store_lanes k r =
-  let upcast = ranges_of k [ Upcast ] in
-  let run a =
-    match List.filter (fun u -> List.memq u upcast) (units a) with
-    | [] -> Some 1
-    | [ u ] -> Some (Bigint.to_int (size_at k (index_of u (K.rngs k))))
-    | _ -> None
-  in
-  let along a =
-    Option.bind (run a) (fun n ->
-        match stride r (idx a) with
-        | Some s when Bigint.(equal s (of_int n)) -> Some n
-        | _ -> None)
-  in
-  match stored_addresses k with
-  | [] -> None
-  | stores -> (
-      match List.map along stores with
-      | Some n :: rest when List.for_all (( = ) (Some n)) rest ->
-          let bytes =
-            List.fold_left
-              (fun m a -> min m (Dtype.itemsize (dtype a)))
-              max_int stores
-          in
-          Some ((run_bytes + (n * bytes) - 1) / (n * bytes))
-      | _ -> None)
-
 (* prioritize making expand axes local, of those every call and custom code
    reads; a blocked contraction's ({!block}) take its plan *)
 let locals ?blocked k =
@@ -1736,77 +1697,36 @@ let locals ?blocked k =
         else None)
       (K.axes_of ~reduce:false k [ Global; Weak ])
   in
+  (* A map's innermost axis takes its threads first: they are [lidx0]'s,
+     consecutive in a SIMD group, whose stores then make whole lines. Last,
+     it can be left none: AION's image codec scales [16; 96; 96; 128] float32
+     by a factor of each image and channel, whose spatial axes took the
+     workgroup's 128 threads, so that each warp stored 32 values 1.5 KiB
+     apart, in 1.08 ms on an RTX 5000 Ada, and 0.40 with 4 threads along the
+     channels. *)
+  let innermost =
+    if K.reduceop k <> None then -1
+    else List.fold_left (fun m (_, a) -> max m a) (-1) ranking
+  in
   let order (e0, a0) (e1, a1) =
-    match Bool.compare e1 e0 with 0 -> Int.compare a1 a0 | c -> c
+    Stdlib.compare (a1 = innermost, e1, a1) (a0 = innermost, e0, a0)
   in
-  (* A map's innermost axis, whose threads are [lidx0]'s, consecutive in a
-     SIMD group, takes the least divisor of its size whose threads store
-     {!run_bytes} together ({!store_lanes}) where tinygrad's candidate gives
-     it fewer: a head of 110 bfloat16 channels takes 10 threads, not 2, so
-     a warp's stores make 3 runs where they made 16. Where the axes ranked
-     before it, which an access does not index, leave it fewer than that, it
-     takes them first and they share what is left: AION's image codec scales
-     [16; 96; 96; 128] float32 by a factor of each image and channel, whose
-     spatial axes took the workgroup's 128 threads and left the channels
-     none, so that each warp stored 32 values 1.5 KiB apart, in 1.08 ms on an
-     RTX 5000 Ada; 4 threads along the channels took 0.40. A reduce stores
-     once an output, so its stores' runs count for little. *)
-  let innermost = List.fold_left (fun m (_, a) -> max m a) (-1) ranking in
-  let wanted axis =
-    if axis = innermost && K.reduceop k = None then
-      store_lanes k (List.nth (K.rngs k) axis)
-    else None
-  in
-  (* The least divisor of [axis]'s size from [want] whose threads, beside
-     [local_size], keep within the workgroup's. *)
-  let reaching axis want local_size =
-    match known_size (shape_at k axis) with
-    | Some n when Bigint.fits_int n ->
-        let n = Bigint.to_int n in
-        let rec least d =
-          if d > n || local_size * d * held > workgroup_threads then None
-          else if n mod d = 0 then Some d
-          else least (d + 1)
-        in
-        least want
-    | _ -> None
-  in
+  (* An axis pads to its threads, whose masked tail idles a few: where they
+     must divide it, 110 channels take 2, and 12625 rows none, in a launch of
+     as many workgroups. A blocked contraction's plan pads its own. *)
+  let waste = if Option.is_none blocked then core_waste else no_waste in
   let take to_local (_, axis) =
     let local_size = Helpers.prod (List.map snd to_local) in
     let candidates = (if axis = 0 then [ 32 ] else []) @ [ 16; 8; 4; 3; 2 ] in
-    let pick =
-      List.find_opt
-        (fun x ->
-          divisible (shape_at k axis) x
-          && local_size * x * held <= workgroup_threads)
-        candidates
+    let takes x =
+      local_size * x * held <= workgroup_threads
+      && divides_padded ~waste k axis x
     in
-    let pick =
-      match wanted axis with
-      | Some want when Option.value pick ~default:1 < want -> (
-          match reaching axis want local_size with
-          | Some d -> Some d
-          | None -> pick)
-      | _ -> pick
-    in
-    match pick with
+    match List.find_opt takes candidates with
     | Some sz -> to_local @ [ (axis, sz) ]
     | None -> to_local
   in
-  let ranked = List.stable_sort order ranking in
-  let greedy = List.fold_left take [] ranked in
-  let greedy =
-    let threads = Option.value (List.assoc_opt innermost greedy) ~default:1 in
-    match if innermost < 0 then None else wanted innermost with
-    | Some want when threads < want -> (
-        match reaching innermost want 1 with
-        | Some d ->
-            List.fold_left take
-              [ (innermost, d) ]
-              (List.filter (fun (_, a) -> a <> innermost) ranked)
-        | None -> greedy)
-    | _ -> greedy
-  in
+  let greedy = List.fold_left take [] (List.stable_sort order ranking) in
   let to_local =
     match blocked with
     | Some rs -> blocked_threads k ~held (List.map snd ranking) greedy rs
@@ -1826,7 +1746,10 @@ let locals ?blocked k =
   let order x y = ascending y x in
   let rngs = K.rngs k in
   List.iter
-    (fun (r, local_sz) -> ignore (split k (axis_of k r) local_sz Opt.Local))
+    (fun (r, local_sz) ->
+      let axis = axis_of k r in
+      ignore (pad k axis local_sz);
+      ignore (split k axis local_sz Opt.Local))
     (List.map
        (fun (axis, local_sz) -> (List.nth rngs axis, local_sz))
        (List.sort order first_three))

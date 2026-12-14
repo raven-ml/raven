@@ -3032,7 +3032,8 @@ let blocks =
       (* One AION-1 object's 858 rows, 48 rows and 580 rows over 2048 fall
          short of core_threads; the staged tile takes them, 4 by 4 a thread
          in 128 threads. 8 columns pad past four times the work in the tile,
-         which refuses them: they keep 4 by 3. *)
+         which refuses them: they keep 4 by 3, and their rows pad to 32
+         threads. *)
       cases "on sm_89 a float32 product short of core_threads takes the \
              staged tile where the tile takes it"
         ~id:(fun ((m, n, k), _) -> Printf.sprintf "%d by %d over %d" m n k)
@@ -3040,7 +3041,7 @@ let blocks =
           ((858, 768, 768), (16, 128));
           ((48, 1024, 1024), (16, 128));
           ((580, 768, 2048), (16, 128));
-          ((858, 8, 768), (12, 4));
+          ((858, 8, 768), (12, 64));
         ]
         (fun (shape, (outputs, threads)) ->
           let o = product_on (Lazy.force sm_89) shape in
@@ -4566,8 +4567,8 @@ let stores k =
 
 let innermost_first =
   cases
-    "a map's innermost threads store 16 bytes together where the axes ranked \
-     before them would take the workgroup"
+    "a map's innermost threads store 16 bytes together, its channels padded \
+     where 16 threads do not divide them"
     ~id:(fun (t, dt, b, p, c) ->
       Format.asprintf "%a %d by %d by %d by %d on %s" Dtype.pp dt b p p c t)
     [
@@ -4575,6 +4576,7 @@ let innermost_first =
       ("CUDA:CUDA:sm_89", Dtype.Float32, 4, 48, 256);
       ("AMD:HIP:gfx942", Dtype.Float32, 4, 96, 128);
       ("METAL:METAL:Apple9", Dtype.Bfloat16, 4, 48, 100);
+      ("CUDA:CUDA:sm_89", Dtype.Bfloat16, 4, 48, 110);
     ]
     (fun (t, dt, b, p, c) ->
       let ren =
