@@ -3,7 +3,7 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* A network scan's fast pass over one slice by tiles. The network's results
+/* A network scan of one slice by tiles. The network's results
    at a tile of PT terms aligned from the slice's start depend only on its
    terms and on two results of the network over the tiles' states at level
    NETWORK_P: the one before the tile and the one at it. In tile q, the
@@ -15,11 +15,10 @@
    top-down, each level's results follow from the next one's: an odd
    index's is the next level's result at its half, an even one's that
    level's result before joined with its own state. These are pass_'s
-   joins of the same states in the same order, by the fast pass's
-   arithmetic, so the bits are pass_'s; each level's joins run over its
-   positions at once. Level k's states hold 2^k terms each, so a Moments
-   join's weights are the same for the whole level. Results hold position
-   0 for the result before the tile.
+   joins of the same states in the same order, so the bits are pass_'s;
+   each level's joins run over its positions at once. Level k's states hold
+   2^k terms each, so a Moments join's weights are the same for the whole
+   level. Results hold position 0 for the result before the tile.
 
    The tiles' states at level NETWORK_P are all that ties tiles together,
    so where units are fewer than threads (network_in), the tiles' states
@@ -32,19 +31,14 @@
    N_FIELDS, the fields of a tile's results, its state's being two; and
    N_OUTS, the scan's outputs. The statistic gives at N, each inlined into
    the network's loops:
-   - join(a), its join of two rows of states in arithmetic a, which
-     stream_ takes; leaf, a row of terms' states; centers, the slices'
-     centers; put, a term's outputs from its state, 1 where one is not
-     finite;
+   - join, its join of two rows of states, which stream_ takes; leaf, a
+     row of terms' states; centers, the slices' centers; put, a term's
+     outputs from its state;
    - for a tile: leaves, its terms' states from the terms at level 0; up,
      a level's states from the pairs below; top, a full tile's state at
      level NETWORK_P; seed, the first result of a slice's first tile at a
      level, its state; down, a level's results at the even positions; and
-     results, the tile's outputs from its results, 1 where one is not
-     finite. */
-static void N(fast_leaf)(int64_t w, const T *x, const T *c, T *r) {
-  N(leaf)(FAST, w, x, c, r);
-}
+     results, the tile's outputs from its results. */
 
 /* Tile [t0]'s [L] terms, from [x] or [src], into level 0 of [scratch],
    their states of center [c] there and up through the levels, packed at
@@ -71,12 +65,12 @@ static void N(tile_up)(const T *x, int64_t xs,
 
 /* Tile [t0]'s [L] outputs from tile_up_'s states and the network's
    results [before] the tile and [at] its last term, NULL in the first
-   tile and a partial one, of center [c]: into [ym] and [yv], 1 where one
-   is not finite. Results are packed at results_at(k), each of the N_FIELDS
-   fields 2 PT + NETWORK_P + 1 after the one before. */
-static int N(tile_down)(int64_t t0, int64_t L, T c, const T *before,
-                        const T *at, T *ym, int64_t ms, T *yv,
-                        int64_t vs, T *scratch) {
+   tile and a partial one, of center [c]: into [ym] and [yv]. Results are
+   packed at results_at(k), each of the N_FIELDS fields
+   2 PT + NETWORK_P + 1 after the one before. */
+static void N(tile_down)(int64_t t0, int64_t L, T c, const T *before,
+                         const T *at, T *ym, int64_t ms, T *yv,
+                         int64_t vs, T *scratch) {
   T *sm = scratch, *ss = sm + 2 * PT, *r[N_FIELDS];
   for (int f = 0; f < N_FIELDS; f++)
     r[f] = ss + 2 * PT + f * (2 * PT + NETWORK_P + 1);
@@ -101,15 +95,15 @@ static int N(tile_down)(int64_t t0, int64_t L, T c, const T *before,
     N(down)(k, i0, (m + 1) / 2, u, bm, bs, o);
   }
   for (int f = 0; f < N_FIELDS; f++) r[f]++;
-  return N(results)(L, c, t0, r, ym, ms, yv, vs);
+  N(results)(L, c, t0, r, ym, ms, yv, vs);
 }
 
 /* One slice, tile by tile: the streaming network over the tiles' states,
    its sets after tile_up_'s levels and tile_down_'s results, takes each
    full tile's state on to its result. */
-static int N(tiles)(const T *x, int64_t xs, T *ym, int64_t ms, T *yv,
-                    int64_t vs, int64_t n, const nx_cpu_terms *src,
-                    T *scratch) {
+static void N(tiles)(const T *x, int64_t xs, T *ym, int64_t ms, T *yv,
+                     int64_t vs, int64_t n, const nx_cpu_terms *src,
+                     T *scratch) {
   T *sets = scratch + 4 * PT + N_FIELDS * (2 * PT + NETWORK_P + 1);
   T *held[TILE_LEVELS], *in[TILE_LEVELS], *joined[TILE_LEVELS];
   const T *got[TILE_LEVELS];
@@ -120,37 +114,32 @@ static int N(tiles)(const T *x, int64_t xs, T *ym, int64_t ms, T *yv,
   }
   T c, before[N_FIELDS];
   N(centers)(x, 0, 1, src, scratch, &c);
-  int bad = 0;
   for (int64_t t0 = 0, q = 0; t0 < n; t0 += PT, q++) {
     int64_t L = n - t0 < PT ? n - t0 : PT;
     const T *at = NULL;
     N(tile_up)(x, xs, src, t0, L, c, scratch, L == PT ? in[0] : NULL);
     if (L == PT) {
-      S(stream)(N(join)(FAST), 1, q, held, in, joined, got, NULL);
+      S(stream)(N(join), 1, q, held, in, joined, got, NULL);
       at = got[0];
     }
-    bad |= N(tile_down)(t0, L, c, q > 0 ? before : NULL, at, ym, ms,
-                        yv, vs, scratch);
+    N(tile_down)(t0, L, c, q > 0 ? before : NULL, at, ym, ms, yv, vs,
+                 scratch);
     for (int i = 0; at != NULL && i < N_FIELDS; i++) before[i] = at[i];
   }
-  return bad;
 }
 
-/* One pass of arithmetic [a] over terms [lo, hi): 0, or 1 where the fast
-   pass met a value not finite. Terms go in tiles of NX_CPU_NETWORK_TILE,
+/* One pass over terms [lo, hi). Terms go in tiles of NX_CPU_NETWORK_TILE,
    and lanes not contiguous in [x], or in an output, through rows of the
    scratch, so that every loop over the lanes reads and writes contiguous
    elements. Terms that [src] computes go into those rows too. A range
    past a slice's start is a tile of PT terms, from the network's results
    [carry] before it and, where full, [top] at its last term. */
-static int N(pass)(arith a, const T *x, int64_t xs, int64_t xl,
-                   T *ym, int64_t ms, int64_t ml, T *yv, int64_t vs,
-                   int64_t vl, int64_t lo, int64_t hi, int64_t w,
-                   T *scratch, const nx_cpu_terms *src,
-                   const T *carry, const T *top) {
-  S(join) join = N(join)(a);
+static void N(pass)(const T *x, int64_t xs, int64_t xl, T *ym, int64_t ms,
+                    int64_t ml, T *yv, int64_t vs, int64_t vl, int64_t lo,
+                    int64_t hi, int64_t w, T *scratch,
+                    const nx_cpu_terms *src, const T *carry, const T *top) {
   int64_t size = N_SIZE * w, tile = NX_CPU_NETWORK_TILE;
-  int bad = 0, levels = nx_cpu_network_levels(hi - lo);
+  int levels = nx_cpu_network_levels(hi - lo);
   T c[NX_CPU_NETWORK_LANES];
   T *tx = scratch + 3 * levels * size, *tm = tx + tile * w,
     *tv = tm + tile * w;
@@ -176,23 +165,21 @@ static int N(pass)(arith a, const T *x, int64_t xs, int64_t xl,
       if (N_OUTS > 1 && p < hi && vl == 1) PREFETCH_ROW(yv + p * vs, w, 1);
       const T *r = top;
       if (top == NULL || t < hi - 1) {
-        N(leaf)(a, w, xl == 1 ? x + t * xs : tx + i * w, c, in[0]);
-        S(stream)(join, w, t - lo, held, in, joined, got, carry);
+        N(leaf)(w, xl == 1 ? x + t * xs : tx + i * w, c, in[0]);
+        S(stream)(N(join), w, t - lo, held, in, joined, got, carry);
         r = got[0];
       }
       T *dm = ml == 1 ? ym + t * ms : tm + i * w;
       T *dv = N_OUTS > 1 && vl == 1 ? yv + t * vs : tv + i * w;
-      bad |= N(put)(a, w, c, r, (T)t + 1, dm, dv);
+      N(put)(w, c, r, (T)t + 1, dm, dv);
     }
     if (ml != 1) S(unrows)(tn, w, tm, ym + t0 * ms, ms, ml);
     if (N_OUTS > 1 && vl != 1) S(unrows)(tn, w, tv, yv + t0 * vs, vs, vl);
   }
-  return bad;
 }
 
-/* The scan (cpu.h): a slice alone runs its fast pass by tiles, slices
-   side by side by pass_, and the exact one, if needed, by pass_. By a
-   span, its step over tiles [q0, q1), each [L] terms from [t0], its
+/* The scan (cpu.h): a slice alone by tiles, slices side by side by pass_.
+   By a span, its step over tiles [q0, q1), each [L] terms from [t0], its
    state [st] at level NETWORK_P, the states before it at [st - size]. */
 static void N(network)(const uint8_t *x_, int64_t xs, int64_t xl,
                        uint8_t *y_, int64_t ms, int64_t ml,
@@ -201,25 +188,20 @@ static void N(network)(const uint8_t *x_, int64_t xs, int64_t xl,
                        const nx_cpu_terms *src, nx_cpu_span *span) {
   const T *x = (const T *)x_;
   T *ym = (T *)y_, *yv = (T *)y1_, *scratch = (T *)scratch_;
-  if (span == NULL || span->step == NX_CPU_EXACT) {
-    int exact = span != NULL;
-    if (!exact)
-      exact = w == 1 ? N(tiles)(x, xs, ym, ms, yv, vs, n, src, scratch)
-                     : N(pass)(FAST, x, xs, xl, ym, ms, ml, yv, vs, vl,
-                               0, n, w, scratch, src, NULL, NULL);
-    if (exact)
-      N(pass)(EXACT, x, xs, xl, ym, ms, ml, yv, vs, vl, 0, n, w,
-              scratch, src, NULL, NULL);
+  if (span == NULL) {
+    if (w == 1) N(tiles)(x, xs, ym, ms, yv, vs, n, src, scratch);
+    else
+      N(pass)(x, xs, xl, ym, ms, ml, yv, vs, vl, 0, n, w, scratch, src,
+              NULL, NULL);
     return;
   }
   int64_t size = N_SIZE * w;
   T *states = (T *)span->states, c[NX_CPU_NETWORK_LANES];
   if (span->step == NX_CPU_CARRIES) {
-    S(carries)(N(join)(FAST), size, w, span->q1, states, scratch);
+    S(carries)(N(join), size, w, span->q1, states, scratch);
     return;
   }
   N(centers)(x, xl, w, src, scratch, c);
-  int bad = 0;
   for (int64_t q = span->q0; q < span->q1; q++) {
     int64_t t0 = q * PT, L = n - t0 < PT ? n - t0 : PT;
     T *st = states + q * size;
@@ -227,15 +209,13 @@ static void N(network)(const uint8_t *x_, int64_t xs, int64_t xl,
     if (span->step == NX_CPU_TOTALS && w == 1)
       N(tile_up)(x, xs, src, t0, PT, c[0], scratch, st);
     else if (span->step == NX_CPU_TOTALS)
-      S(total)(N(join)(FAST), N(fast_leaf), size, x, xs, xl, c,
-               t0, w, scratch, src, st);
+      S(total)(N(join), N(leaf), size, x, xs, xl, c, t0, w, scratch, src,
+               st);
     else if (w == 1) {
       N(tile_up)(x, xs, src, t0, L, c[0], scratch, NULL);
-      bad |= N(tile_down)(t0, L, c[0], before, at, ym, ms, yv, vs,
-                          scratch);
+      N(tile_down)(t0, L, c[0], before, at, ym, ms, yv, vs, scratch);
     } else
-      bad |= N(pass)(FAST, x, xs, xl, ym, ms, ml, yv, vs, vl, t0,
-                     t0 + L, w, scratch, src, before, at);
+      N(pass)(x, xs, xl, ym, ms, ml, yv, vs, vl, t0, t0 + L, w, scratch,
+              src, before, at);
   }
-  span->bad |= bad;
 }

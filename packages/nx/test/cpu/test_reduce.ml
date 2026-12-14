@@ -2463,10 +2463,10 @@ let law_two_passes (c : stat) =
 
 (* A reduction or a scan into its own operand gives the bits of one into fresh
    destinations, as nx_cpu.mli states, though it overwrites the terms it reads:
-   a Moments scan whose terms take its exact pass, its mean or its variance in
-   place; running sums, Logsumexps and Arg's extremes of slices past a chunk,
-   more units than a job splits into chunks; and a float16 sum along no axis of
-   signalling NaNs, which stay NaNs. A NaN result is any NaN. *)
+   a Moments scan of an infinity, its mean or its variance in place; running
+   sums, Logsumexps and Arg's extremes of slices past a chunk, more units than a
+   job splits into chunks; and a float16 sum along no axis of signalling NaNs,
+   which stay NaNs. A NaN result is any NaN. *)
 let test_in_place () =
   let module K = (val cpu.kernels) in
   (* A float32 result's bits, any NaN as one, or an Arg's int64 positions:

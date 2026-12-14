@@ -2472,7 +2472,7 @@ static void finish(reduction *d, int e) {
    could not be allocated. A unit runs [lanes] slices side by side, along
    the outer axis that steps least. By tiles, [per] items a
    unit run [step] (cpu.h), over its states, [stride] bytes from the last
-   unit's; [bad] is set where Moments' fast pass met a value not finite. */
+   unit's. */
 typedef struct {
   int r;
   const nx_array *a[3];
@@ -2485,7 +2485,6 @@ typedef struct {
   nx_cpu_step step;
   int64_t per, full, stride; /* items a unit, its full tiles */
   uint8_t *states;
-  _Atomic int bad;
 } network;
 
 /* A unit's terms of a program: [w] slices from the virtual position [p],
@@ -2574,9 +2573,8 @@ static void network_units(int64_t lo, int64_t hi, int worker, void *ctx) {
     int64_t q1 = hi - i < q->per - q0 ? q0 + hi - i : q->per;
     /* CARRIES takes all of a unit's full tiles' states at once. */
     nx_cpu_span s = {q->step, q0, q->step == NX_CPU_CARRIES ? q->full : q1,
-                     q->states + u * q->stride, 0};
+                     q->states + u * q->stride};
     run_unit(q, run, u, scratch, states * w8, &s);
-    if (s.bad) q->bad = 1;
     i += q1 - q0;
   }
   nx_cpu_give(scratch);
@@ -2657,11 +2655,6 @@ static __attribute__((noinline)) int network_in(
     q.per = per[i];
     nx_cpu_job(units * q.per, bytes, share[i], network_units, &q);
   }
-  /* Where Moments' fast pass met a value not finite, every unit runs its
-     exact pass. */
-  q.step = NX_CPU_EXACT;
-  q.per = 1;
-  if (!q.failed && q.bad) nx_cpu_job(units, bytes, cost, network_units, &q);
   free(q.states);
   return q.failed ? -1 : NX_OK;
 }
@@ -3168,16 +3161,14 @@ static value run(const call *c, value vp, value vrs, int single, int rank,
   }
   if (!early) released = nx_cpu_release(cost, n, a);
   /* A load a destination aliases is read from a copy, since a scan reads
-     its terms again after it writes their results: for its chunks'
-     totals, and in a Moments scan's exact pass. The identity's one copy is
-     in the thread's kept scratch; a program's are on the heap, as many as
-     its loads, so that the thread's kept buffers hold no more than the
-     program's loop, each reduction's two carrier copies, all held while
-     they run, and their work, with the terms several reductions share
-     (Sharing): four for one reduction, and past KEPT the
-     thread takes fresh ones (job.c). The program's loop is in the kept
-     scratch, taken after the door and given back before its end, since
-     nothing raises in between. */
+     its terms again, for its chunks' totals, after it writes their results.
+     The identity's one copy is in the thread's kept scratch; a program's are
+     on the heap, as many as its loads, so that the thread's kept buffers hold
+     no more than the program's loop, each reduction's two carrier copies, all
+     held while they run, and their work, with the terms several reductions
+     share (Sharing): four for one reduction, and past KEPT the thread takes
+     fresh ones (job.c). The program's loop is in the kept scratch, taken
+     after the door and given back before its end: nothing raises between. */
   home h = g != NULL ? HEAP : KEPT_SCRATCH;
   nx_array identity_load, *loads = &identity_load;
   int copied = 0, oom = 0;

@@ -150,21 +150,13 @@ typedef struct {
    full tile: TOTALS stores tiles [q0, q1)'s states there, CARRIES takes
    the first [q1] states to the network's results over them, in their
    place, RESULTS computes tiles [q0, q1)'s results from those before
-   each tile and at its last term, setting [bad] where Moments' fast pass
-   met a value not finite, and EXACT, after a RESULTS that set it, runs
-   Moments' exact pass over the whole slices. */
-typedef enum {
-  NX_CPU_TOTALS,
-  NX_CPU_CARRIES,
-  NX_CPU_RESULTS,
-  NX_CPU_EXACT
-} nx_cpu_step;
+   each tile and at its last term. */
+typedef enum { NX_CPU_TOTALS, NX_CPU_CARRIES, NX_CPU_RESULTS } nx_cpu_step;
 
 typedef struct {
   nx_cpu_step step;
   int64_t q0, q1;
   uint8_t *states;
-  int bad;
 } nx_cpu_span;
 
 /* A network scan's terms per tile. On fudge,
@@ -815,9 +807,6 @@ COMPLEX(c128, f64, double, 8)
    are few: on fudge, scan/host-logsumexp-f32-1024x1024-cols took 0.36 ms
    in 16 units of 64, 0.31 in 64 of 16, 0.41 to 0.47 in 128 of 8. */
 #define NETWORK_LEAST 16
-
-/* A pass's arithmetic. */
-typedef enum { FAST, EXACT } arith;
 
 /* The terms a network scan's tile holds: 2^NETWORK_P. A float32 Moments
    scan of 1M terms took 4.2 ms on one M1 core at 5, 3.5 at 6, 3.1 at 7,

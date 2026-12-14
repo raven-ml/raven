@@ -120,53 +120,37 @@ static void S(products)(int n, int64_t w, int64_t h, const uint8_t *a_,
 
    where p0 is s0.s1, p1 s2.s3, q0 p0.p1 and a.b the join of a and b.
 
-   The fast pass computes by plain arithmetic, which gives the kinds' bits
-   wherever no value is a NaN or an infinity. Where one of its results is
-   not finite, the exact pass computes the unit again with the kinds' ops,
-   one kind per loop. */
+   Plain arithmetic gives the kinds' bits, a NaN's aside, which no result
+   fixes, and no branch depends on a term, so that a NaN or an infinity
+   costs what a number does. */
 
 typedef void (*S(join))(int64_t, const T *, const T *, T *);
 
+/* The mean of two joined states, [d] the second's less the first's [ma]
+   and [f] the second's share of their terms: where a mean is not finite,
+   their sum. ma + d f is that sum already where ma is finite and the other
+   mean is not, but a NaN where ma is an infinity and the other is not. */
+static inline T S(moments_mean)(T ma, T mb, T d, T f) {
+  T m = ma + d * f, sum = ma + mb;
+  return FINITE(ma) ? m : sum;
+}
+
 /* State [b] after state [a], into [r], each [w] elements a row. */
-static void S(moments_fast)(int64_t w, const T *restrict a,
+static void S(moments_join)(int64_t w, const T *restrict a,
                             const T *restrict b, T *restrict r) {
   T na = a[2 * w], nb = b[2 * w], k = na + nb, f = nb / k, g = na * f;
   for (int64_t l = 0; l < w; l++) {
-    T ma = a[l], d = b[l] - ma;
-    r[l] = ma + d * f;
+    T ma = a[l], mb = b[l], d = mb - ma;
+    r[l] = S(moments_mean)(ma, mb, d, f);
     r[w + l] = (a[w + l] + b[w + l]) + (d * d) * g;
   }
   r[2 * w] = k;
 }
 
-static void S(moments_exact)(int64_t w, const T *restrict a,
-                             const T *restrict b, T *restrict r) {
-  const T *ma = a, *va = a + w, *mb = b, *vb = b + w;
-  T na = a[2 * w], nb = b[2 * w], k = S(nx_add)(na, nb);
-  T f = S(nx_fdiv)(nb, k), g = S(nx_mul)(na, f);
-  T d[NX_CPU_NETWORK_LANES], t[NX_CPU_NETWORK_LANES],
-      sum[NX_CPU_NETWORK_LANES];
-  LANES_OF(d, S(nx_sub)(mb[l], ma[l]));
-  LANES_OF(t, S(nx_mul)(d[l], f));
-  LANES_OF(t, S(nx_add)(ma[l], t[l]));
-  LANES_OF(sum, S(nx_add)(ma[l], mb[l]));
-  LANES_OF(r, (FINITE(ma[l]) & FINITE(mb[l])) ? t[l] : sum[l]);
-  LANES_OF(d, S(nx_mul)(d[l], d[l]));
-  LANES_OF(d, S(nx_mul)(d[l], g));
-  LANES_OF(t, S(nx_add)(va[l], vb[l]));
-  LANES_OF(r + w, S(nx_add)(t[l], d[l]));
-  r[2 * w] = k;
-}
-
-static inline S(join) S(moments_join)(arith a) {
-  return a == EXACT ? S(moments_exact) : S(moments_fast);
-}
-
 /* The states of the terms [x] of each lane, shifted by [c]. */
-static void S(moments_leaf)(arith a, int64_t w, const T *restrict x,
+static void S(moments_leaf)(int64_t w, const T *restrict x,
                             const T *restrict c, T *restrict r) {
-  if (a == EXACT) LANES_OF(r, S(nx_sub)(x[l], c[l]));
-  else LANES_OF(r, x[l] - c[l]);
+  LANES_OF(r, x[l] - c[l]);
   LANES_OF(r + w, 0);
   r[2 * w] = 1;
 }
@@ -229,27 +213,19 @@ static void S(moments_centers)(const T *x, int64_t xl, int64_t w,
   LANES_OF(c, FINITE(x[l * xl]) ? x[l * xl] : 0);
 }
 
-/* Term m - 1's means c + mu and variances S over the count, of state
-   [r], into [dm] and [dv]; in the exact pass mu less itself where mu is
-   not finite. */
-static inline int S(moments_put)(arith a, int64_t w, const T *c,
-                                 const T *r, T m, T *dm, T *dv) {
-  if (a == EXACT) {
-    T nan[NX_CPU_NETWORK_LANES];
-    LANES_OF(dm, S(nx_add)(c[l], r[l]));
-    LANES_OF(dv, S(nx_fdiv)(r[w + l], m));
-    LANES_OF(nan, S(nx_sub)(r[l], r[l]));
-    LANES_OF(dv, FINITE(r[l]) ? dv[l] : nan[l]);
-    return 0;
-  }
-  int bad = 0;
+/* A variance of the sum [s] and mean [mu] of [n] terms: s / n, which is
+   never -0, or mu - mu, a NaN, where mu is not finite. */
+static inline T S(moments_var)(T mu, T s, T n) { return s / n + (mu - mu); }
+
+/* Term m - 1's means c + mu and variances, of state [r], into [dm] and
+   [dv]. */
+static inline void S(moments_put)(int64_t w, const T *c, const T *r, T m,
+                                  T *dm, T *dv) {
   for (int64_t l = 0; l < w; l++) {
-    T mean = c[l] + r[l], var = r[w + l] / m;
-    bad |= !(FINITE(mean) & FINITE(var));
-    dm[l] = mean;
-    dv[l] = var;
+    T mu = r[l], s = r[w + l];
+    dm[l] = c[l] + mu;
+    dv[l] = S(moments_var)(mu, s, m);
   }
-  return bad;
 }
 
 /* The state at level NETWORK_P of the PT terms of [w] slices from term
@@ -322,8 +298,8 @@ static inline void S(moments_up)(int k, int64_t m, const T *restrict am,
   T half = (T)(1 << (k - 1)), w = half + half, f = half / w;
   T g = half * f;
   for (int64_t i = 0; i < m; i++) {
-    T u = am[2 * i], d = am[2 * i + 1] - u;
-    um[i] = u + d * f;
+    T u = am[2 * i], v = am[2 * i + 1], d = v - u;
+    um[i] = S(moments_mean)(u, v, d, f);
     us[i] = (as[2 * i] + as[2 * i + 1]) + (d * d) * g;
   }
 }
@@ -352,8 +328,8 @@ static void S(moments_evens)(int64_t i0, int64_t e, T nb,
                              T *restrict os, T *restrict on) {
   for (int64_t i = i0; i < e; i++) {
     T na = un[i], w = na + nb, f = nb / w, g = na * f;
-    T u = um[i], d = bm[2 * i] - u;
-    om[2 * i + 1] = u + d * f;
+    T u = um[i], v = bm[2 * i], d = v - u;
+    om[2 * i + 1] = S(moments_mean)(u, v, d, f);
     os[2 * i + 1] = (us[i] + bs[2 * i]) + (d * d) * g;
     on[2 * i + 1] = w;
   }
@@ -367,28 +343,23 @@ static inline void S(moments_down)(int k, int64_t i0, int64_t e,
 }
 
 /* The means and variances of [n] terms from term [t0], their results
-   [rm], [rs] centred on [c], into [ym], [yv], stepping [ms], [vs]: 1
-   where one is not finite. Apart, whose restrict lets the compiler
-   vectorise the divisions. */
-static int S(moments_outs)(int64_t n, T c, int64_t t0,
-                           const T *restrict rm, const T *restrict rs,
-                           T *restrict ym, int64_t ms, T *restrict yv,
-                           int64_t vs) {
-  int bad = 0;
+   [rm], [rs] centred on [c], into [ym], [yv], stepping [ms], [vs].
+   Apart, whose restrict lets the compiler vectorise the divisions. */
+static void S(moments_outs)(int64_t n, T c, int64_t t0,
+                            const T *restrict rm, const T *restrict rs,
+                            T *restrict ym, int64_t ms, T *restrict yv,
+                            int64_t vs) {
   for (int64_t i = 0; i < n; i++) {
-    T mean = c + rm[i], var = rs[i] / ((T)(t0 + i) + 1);
-    bad |= !(FINITE(mean) & FINITE(var));
+    T mean = c + rm[i], var = S(moments_var)(rm[i], rs[i], (T)(t0 + i) + 1);
     ym[i * ms] = mean;
     yv[i * vs] = var;
   }
-  return bad;
 }
 
-static inline int S(moments_results)(int64_t L, T c, int64_t t0,
-                                     T *const *r, T *ym, int64_t ms,
-                                     T *yv, int64_t vs) {
-  return S(moments_outs)(L, c, t0, r[0], r[1], ym + t0 * ms, ms,
-                         yv + t0 * vs, vs);
+static inline void S(moments_results)(int64_t L, T c, int64_t t0,
+                                      T *const *r, T *ym, int64_t ms,
+                                      T *yv, int64_t vs) {
+  S(moments_outs)(L, c, t0, r[0], r[1], ym + t0 * ms, ms, yv + t0 * vs, vs);
 }
 
 #define N(name) S(moments_##name)
@@ -566,10 +537,10 @@ static inline T S(lse_result)(T m, T s) {
   return FINITE(m) ? r : m;
 }
 
-/* The network's hooks (reduce_network.h): Logsumexp has one arithmetic
-   and no center. A state is a row of [w] maxima then [w] sums. */
+/* The network's hooks (reduce_network.h): Logsumexp has no center. A
+   state is a row of [w] maxima then [w] sums. */
 /* State [b] after state [a], into [r]. */
-static void S(lse_pair)(int64_t w, const T *restrict a,
+static void S(lse_join)(int64_t w, const T *restrict a,
                         const T *restrict b, T *restrict r) {
   for (int64_t l = 0; l < w; l++) {
     T m = S(nx_maximum)(a[l], b[l]);
@@ -578,14 +549,7 @@ static void S(lse_pair)(int64_t w, const T *restrict a,
   }
 }
 
-static inline S(join) S(lse_join)(arith a) {
-  (void)a;
-  return S(lse_pair);
-}
-
-static inline void S(lse_leaf)(arith a, int64_t w, const T *x,
-                               const T *c, T *r) {
-  (void)a;
+static void S(lse_leaf)(int64_t w, const T *x, const T *c, T *r) {
   (void)c;
   for (int64_t l = 0; l < w; l++) {
     r[l] = x[l];
@@ -602,14 +566,12 @@ static inline void S(lse_centers)(const T *x, int64_t xl, int64_t w,
   LANES_OF(c, 0);
 }
 
-static inline int S(lse_put)(arith a, int64_t w, const T *c, const T *r,
-                             T m, T *dm, T *dv) {
-  (void)a;
+static inline void S(lse_put)(int64_t w, const T *c, const T *r, T m, T *dm,
+                              T *dv) {
   (void)c;
   (void)m;
   (void)dv;
   for (int64_t l = 0; l < w; l++) dm[l] = S(lse_result)(r[l], r[w + l]);
-  return 0;
 }
 
 static inline void S(lse_leaves)(int64_t L, T c, T *restrict sm,
@@ -670,13 +632,12 @@ static void S(lse_outs)(int64_t n, int64_t t0, const T *restrict rm,
     y[(t0 + i) * ys] = S(lse_result)(rm[i], rs[i]);
 }
 
-static inline int S(lse_results)(int64_t L, T c, int64_t t0, T *const *r,
-                                 T *ym, int64_t ms, T *yv, int64_t vs) {
+static inline void S(lse_results)(int64_t L, T c, int64_t t0, T *const *r,
+                                  T *ym, int64_t ms, T *yv, int64_t vs) {
   (void)c;
   (void)yv;
   (void)vs;
   S(lse_outs)(L, t0, r[0], r[1], ym, ms);
-  return 0;
 }
 
 #define N(name) S(lse_##name)

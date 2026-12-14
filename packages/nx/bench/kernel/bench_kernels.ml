@@ -991,7 +991,7 @@ let reduce_rows =
     moments "scan-moments-f32-1024x4096-axis0" f32 [| 1024; 4096 |] 0;
     moments "scan-moments-f32-1M" f32 [| m |] 0;
     moments "scan-moments-f32-5x768x5-axis1" f32 [| 5; 768; 5 |] 1;
-    (* A NaN last: the fast pass meets it, and the exact one runs. *)
+    (* A NaN last, which costs what a number does. *)
     {
       bench =
         scan "scan-moments-f32-1M-late-nan" Moments ~axis:0 (fun () ->
