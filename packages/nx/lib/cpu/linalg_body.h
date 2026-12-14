@@ -1985,8 +1985,7 @@ static void F(rswap)(R *x, R *y, int64_t n) {
 
 /* d[0..n) in the order [o], by selection as
    xSTEQR, xSTEDC, xLASDQ and xBDSDC, with the [nz] rows of z's columns,
-   [ldz] apart, and the [ny] rows of y's, [ldy] apart, where they are not
-   NULL. */
+   [ldz] apart, and the [ny] rows of y's, [ldy] apart. */
 static void F(sort)(int64_t n, R *d, order o, R *z, int64_t nz, int64_t ldz,
                     R *y, int64_t ny, int64_t ldy) {
   for (int64_t i = 0; i < n - 1; i++) {
@@ -1997,19 +1996,18 @@ static void F(sort)(int64_t n, R *d, order o, R *z, int64_t nz, int64_t ldz,
     R t = d[k];
     d[k] = d[i];
     d[i] = t;
-    if (z) F(rswap)(z + k * ldz, z + i * ldz, nz);
-    if (y) F(rswap)(y + k * ldy, y + i * ldy, ny);
+    F(rswap)(z + k * ldz, z + i * ldz, nz);
+    F(rswap)(y + k * ldy, y + i * ldy, ny);
   }
 }
 
 /* The eigenvalues of the symmetric tridiagonal T of the diagonal [d] and
-   subdiagonal [e], [n] of them, ascending into d, and, where [z] is not
-   NULL, z Z for T = Z diag d Zᵀ, z of [nz] rows and n columns [ldz] apart:
-   implicit QL or QR with Wilkinson shifts, whichever chases the bulge
-   from the end of larger magnitude, on each unreduced block scaled into
-   range, as LAPACK's xSTEQR. Values alone run the same iteration, so they
-   are the bits the vectors' call gives. [rot] holds 2n reals. Answers 0
-   if the iteration takes more than 30 n sweeps. */
+   subdiagonal [e], [n] of them, ascending into d, and z Z for T = Z diag d
+   Zᵀ into z, of [nz] rows and n columns [ldz] apart: implicit QL or QR
+   with Wilkinson shifts, whichever chases the bulge from the end of larger
+   magnitude, on each unreduced block scaled into range, as LAPACK's
+   xSTEQR. The values do not depend on nz, 0 for them alone. [rot] holds 2n
+   reals. Answers 0 if the iteration takes more than 30 n sweeps. */
 static int F(steqr)(int64_t n, R *d, R *e, R *z, int64_t nz, int64_t ldz,
                    R *rot) {
   const R eps2 = EPS * EPS, safmin = TINY;
@@ -2062,7 +2060,7 @@ static int F(steqr)(int64_t n, R *d, R *e, R *z, int64_t nz, int64_t ldz,
         if (m == l + 1) {
           R rt1, rt2, c, s;
           F(laev2)(d[l], e[l], d[l + 1], &rt1, &rt2, &c, &s);
-          if (z) F(rotate)(z + l * ldz, nz, ldz, 2, &c, &s, 1);
+          F(rotate)(z + l * ldz, nz, ldz, 2, &c, &s, 1);
           d[l] = rt1;
           d[l + 1] = rt2;
           e[l] = 0;
@@ -2087,7 +2085,7 @@ static int F(steqr)(int64_t n, R *d, R *e, R *z, int64_t nz, int64_t ldz,
           cs[i] = c;
           sn[i] = -s;
         }
-        if (z) F(rotate)(z + l * ldz, nz, ldz, m - l + 1, cs + l, sn + l, 1);
+        F(rotate)(z + l * ldz, nz, ldz, m - l + 1, cs + l, sn + l, 1);
         d[l] -= p;
         e[l] = g;
       }
@@ -2108,7 +2106,7 @@ static int F(steqr)(int64_t n, R *d, R *e, R *z, int64_t nz, int64_t ldz,
         if (m == l - 1) {
           R rt1, rt2, c, s;
           F(laev2)(d[l - 1], e[l - 1], d[l], &rt1, &rt2, &c, &s);
-          if (z) F(rotate)(z + (l - 1) * ldz, nz, ldz, 2, &c, &s, 0);
+          F(rotate)(z + (l - 1) * ldz, nz, ldz, 2, &c, &s, 0);
           d[l - 1] = rt1;
           d[l] = rt2;
           e[l - 1] = 0;
@@ -2133,7 +2131,7 @@ static int F(steqr)(int64_t n, R *d, R *e, R *z, int64_t nz, int64_t ldz,
           cs[i] = c;
           sn[i] = s;
         }
-        if (z) F(rotate)(z + m * ldz, nz, ldz, l - m + 1, cs + m, sn + m, 0);
+        F(rotate)(z + m * ldz, nz, ldz, l - m + 1, cs + m, sn + m, 0);
         d[l] -= p;
         e[l - 1] = g;
       }
@@ -2155,7 +2153,11 @@ static int F(steqr)(int64_t n, R *d, R *e, R *z, int64_t nz, int64_t ldz,
    1 + ρ Σ z_j² / (d_j − λ) = 0 (xLAED4), and their vectors by Gu and
    Eisenstat's recomputed z, so they stay orthogonal (xLAED3); the
    product with the halves' vectors is the merge's O(n³), by products
-   (product) on their nonzero blocks. Matrices are column-major. */
+   (product) on their nonzero blocks. A merge reads no more of the halves'
+   vectors than the last row of the first's and the first row of the
+   second's, so values alone carry the two end rows of each block's, which
+   makes the products O(n²) (Gu and Eisenstat 1995). Matrices are
+   column-major. */
 
 #define SMLSIZ 25
 
@@ -2530,11 +2532,28 @@ static int F(rgemm)(int64_t m, int64_t n, int64_t k, const R *a, int64_t lda,
                  c, ldc);
 }
 
+/* The 2-norm of the [n] reals at [x], as norm's. */
+static R F(rnorm)(const R *x, int64_t n) {
+  R q = 0, big = 0, t = 0;
+  for (int64_t i = 0; i < n; i++) q += x[i] * x[i];
+  if ((q >= SAFMIN && q <= 1 / SAFMIN) || q != q) return SQRT(q);
+  for (int64_t i = 0; i < n; i++) big = F(abs)(x[i]) > big ? F(abs)(x[i]) : big;
+  if (big == 0) return 0;
+  for (int64_t i = 0; i < n; i++) t += (x[i] / big) * (x[i] / big);
+  return big * SQRT(t);
+}
+
+/* [y] ← x / ‖x‖ for the [k] reals at [x], in the [order]. */
+static void F(unit)(int64_t k, const R *x, const int64_t *order, R *y) {
+  R t = 1 / F(rnorm)(x, k);
+  for (int64_t p = 0; p < k; p++) y[p] = x[order[p]] * t;
+}
+
 /* A merge's work on its [k] roots (secular), element by element. */
 typedef struct {
   secular phase;
   int64_t k, ldq;
-  R *q, *dlambda, *w, *t, *d, rho;
+  R *q, *dlambda, *w, *s, *d, rho;
   const int64_t *indxc;
   int failed;
 } F(secular_job);
@@ -2561,14 +2580,9 @@ static void F(secular_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
       break;
     case VECTORS:
       for (int64_t i = i0; i < i1; i++) {
-        R *qc = q + i * ldq, *t = j->t + i * k, big = 0, sum = 0;
-        for (int64_t r = 0; r < k; r++) {
-          t[r] = w[r] / qc[r];
-          big = F(abs)(t[r]) > big ? F(abs)(t[r]) : big;
-        }
-        for (int64_t r = 0; r < k; r++) sum += (t[r] / big) * (t[r] / big);
-        R norm = big * SQRT(sum);
-        for (int64_t r = 0; r < k; r++) qc[r] = t[j->indxc[r]] / norm;
+        R *qc = q + i * ldq;
+        for (int64_t r = 0; r < k; r++) qc[r] = w[r] / qc[r];
+        F(unit)(k, qc, j->indxc, j->s + i * k);
       }
       break;
   }
@@ -2598,10 +2612,12 @@ static int F(secular)(F(secular_job) *j, secular phase, arena *s) {
 /* Merges the spectra of the halves of [n] values, the first [n1], each
    ascending as indxq orders it, with the eigenvectors in the columns of
    q, [ldq] apart, torn by ρ (xLAED1): the values into d, their order into
-   indxq, the vectors into q. [work] holds 3n + 2n² reals and [iwork] 4n
+   indxq, the vectors into q. Where [ends] is not NULL, it holds the first
+   and the last row of each half's vectors, and on return of the merged
+   ones, and q is scratch. [work] holds 3n + 2n² reals and [iwork] 4n
    indices. Answers 1, 0 if a root does not converge, or −1 if an
    allocation failed. */
-static int F(merge)(int64_t n, int64_t n1, R *d, R *q, int64_t ldq,
+static int F(merge)(int64_t n, int64_t n1, R *d, R *q, int64_t ldq, R *ends,
                     int64_t *indxq, R rho, R *work, int64_t *iwork,
                     arena *sa) {
   int64_t n2 = n - n1, k = 0, k2 = n, ctot[4] = {0}, psm[4];
@@ -2609,10 +2625,16 @@ static int F(merge)(int64_t n, int64_t n1, R *d, R *q, int64_t ldq,
     *s = q2 + n * n;
   int64_t *indx = iwork, *indxc = indx + n, *coltyp = indxc + n,
           *indxp = coltyp + n;
+  /* The vectors' rows kept: [h1] of the first half's, then [h2] of the
+     second's. */
+  R *v = ends ? ends : q;
+  int64_t ldv = ends ? 2 : ldq, h1 = ends ? 1 : n1, h2 = ends ? 1 : n2,
+          h = h1 + h2;
   /* z: the last row of the first half's vectors and the first of the
      second's, ‖z‖ = 1 once scaled by 1/√2, ρ = |2ρ|. */
-  for (int64_t j = 0; j < n1; j++) z[j] = q[(n1 - 1) + j * ldq];
-  for (int64_t j = n1; j < n; j++) z[j] = q[n1 + j * ldq];
+  for (int64_t j = 0; j < n1; j++) z[j] = v[(ends ? 1 : n1 - 1) + j * ldv];
+  for (int64_t j = n1; j < n; j++) z[j] = v[(ends ? 0 : n1) + j * ldv];
+  for (int64_t j = 0; ends && j < n; j++) ends[(j < n1) + 2 * j] = 0;
   if (rho < 0)
     for (int64_t j = n1; j < n; j++) z[j] = -z[j];
   for (int64_t j = 0; j < n; j++) z[j] *= 1 / SQRT((R)2);
@@ -2631,11 +2653,11 @@ static int F(merge)(int64_t n, int64_t n1, R *d, R *q, int64_t ldq,
   if (rho * zmax <= tol) {
     /* Every value deflates: the halves' spectra, merged. */
     for (int64_t j = 0; j < n; j++) {
-      memcpy(q2 + j * n, q + indx[j] * ldq, sizeof(R) * n);
+      memcpy(q2 + j * h, v + indx[j] * ldv, sizeof(R) * h);
       dlambda[j] = d[indx[j]];
     }
     for (int64_t j = 0; j < n; j++) {
-      memcpy(q + j * ldq, q2 + j * n, sizeof(R) * n);
+      memcpy(v + j * ldv, q2 + j * h, sizeof(R) * h);
       d[j] = dlambda[j];
       indxq[j] = j;
     }
@@ -2677,8 +2699,8 @@ static int F(merge)(int64_t n, int64_t n1, R *d, R *q, int64_t ldq,
     z[pj] = 0;
     if (coltyp[nj] != coltyp[pj]) coltyp[nj] = 2;
     coltyp[pj] = 4;
-    R *x = q + pj * ldq, *y = q + nj * ldq;
-    for (int64_t r = 0; r < n; r++) {
+    R *x = v + pj * ldv, *y = v + nj * ldv;
+    for (int64_t r = 0; r < h; r++) {
       R xr = x[r];
       x[r] = cs * xr + sn * y[r];
       y[r] = cs * y[r] - sn * xr;
@@ -2708,32 +2730,26 @@ static int F(merge)(int64_t n, int64_t n1, R *d, R *q, int64_t ldq,
     indxc[psm[ct]++] = i;
   }
   int64_t n12 = ctot[0] + ctot[1], n23 = ctot[1] + ctot[2];
-  R *top = q2, *bot = q2 + n12 * n1, *defl = bot + n23 * n2;
+  R *top = q2, *bot = q2 + n12 * h1, *defl = bot + n23 * h2;
   for (int64_t i = 0; i < n; i++) {
-    const R *col = q + indx[i] * ldq;
+    const R *col = v + indx[i] * ldv;
     z[i] = d[indx[i]];
-    if (i >= k) memcpy(defl + (i - k) * n, col, sizeof(R) * n);
+    if (i >= k) memcpy(defl + (i - k) * h, col, sizeof(R) * h);
     else {
-      if (i < n12) memcpy(top + i * n1, col, sizeof(R) * n1);
+      if (i < n12) memcpy(top + i * h1, col, sizeof(R) * h1);
       if (i >= ctot[0])
-        memcpy(bot + (i - ctot[0]) * n2, col + n1, sizeof(R) * n2);
+        memcpy(bot + (i - ctot[0]) * h2, col + h1, sizeof(R) * h2);
     }
   }
   for (int64_t i = k; i < n; i++) {
-    memcpy(q + i * ldq, defl + (i - k) * n, sizeof(R) * n);
+    memcpy(v + i * ldv, defl + (i - k) * h, sizeof(R) * h);
     d[i] = z[i];
   }
-  /* The k roots, their vectors of the secular equation in q's first k
-     rows (xLAED3). */
+  /* The k roots, then their vectors of the secular equation into s, the
+     rows as the halves' vectors are grouped (xLAED3). */
   F(secular_job) sj = {.k = k, .ldq = ldq, .q = q, .dlambda = dlambda,
-                       .w = w, .t = s, .d = d, .rho = rho, .indxc = indxc};
+                       .w = w, .s = s, .d = d, .rho = rho, .indxc = indxc};
   if (!F(secular)(&sj, ROOTS, sa)) return 0;
-  if (k == 2)
-    for (int64_t i = 0; i < 2; i++) {
-      R *c = q + i * ldq, w0 = c[0], w1 = c[1];
-      c[0] = indxc[0] == 0 ? w0 : w1;
-      c[1] = indxc[1] == 0 ? w0 : w1;
-    }
   if (k > 2) {
     /* z recomputed from the roots (Gu and Eisenstat), so that the vectors
        are orthogonal to working accuracy. */
@@ -2741,61 +2757,82 @@ static int F(merge)(int64_t n, int64_t n1, R *d, R *q, int64_t ldq,
     F(secular)(&sj, WEIGHTS, sa);
     for (int64_t i = 0; i < k; i++) w[i] = F(sign)(SQRT(-w[i]), s[i]);
     F(secular)(&sj, VECTORS, sa);
-  }
+  } else
+    for (int64_t i = 0; i < k; i++)
+      for (int64_t r = 0; r < k; r++) s[r + i * k] = q[indxc[r] + i * ldq];
   /* The halves' vectors times the secular ones, each half by the rows of
      the columns nonzero in it. */
-  for (int64_t c = 0; c < k; c++)
-    memcpy(s + c * n23, q + ctot[0] + c * ldq, sizeof(R) * n23);
-  if (!F(rgemm)(n2, k, n23, bot, n2, s, n23, q + n1, ldq)) return -1;
-  for (int64_t c = 0; c < k; c++)
-    memcpy(s + c * n12, q + c * ldq, sizeof(R) * n12);
-  if (!F(rgemm)(n1, k, n12, top, n1, s, n12, q, ldq)) return -1;
+  if (!F(rgemm)(h2, k, n23, bot, h2, s + ctot[0], k, v + h1, ldv) ||
+      !F(rgemm)(h1, k, n12, top, h1, s, k, v, ldv))
+    return -1;
   F(lamrg)(k, n - k, d, 1, -1, indxq);
   return 1;
 }
 
+/* The identity of order [n] into [x]. */
+static void F(identity)(int64_t n, R *x) {
+  memset(x, 0, sizeof(R) * n * n);
+  for (int64_t j = 0; j < n; j++) x[j * (n + 1)] = 1;
+}
+
+/* The first and last rows of the identity of order [m] into [ends], which
+   a leaf's iteration starts from. */
+static void F(identity_ends)(int64_t m, R *ends) {
+  for (int64_t j = 0; j < m; j++) {
+    ends[2 * j] = j == 0;
+    ends[2 * j + 1] = j == m - 1;
+  }
+}
+
 /* T's eigenvalues into d and its eigenvectors into the columns of q, the
-   identity on entry, [ldq] apart, for T of [n] values torn in halves
-   [levels] times, the leaves by steqr (xLAED0's subproblems, solved
-   depth first); [indxq] orders d ascending. [work] and [iwork] as for
-   merge. Answers as merge. */
+   identity on entry, [ldq] apart, or their first and last rows into [ends]
+   where it is not NULL, as merge's, for T of [n] values torn in halves
+   [levels] times, the leaves by steqr (xLAED0's subproblems, solved depth
+   first); [indxq] orders d ascending. [work] and [iwork] as for merge.
+   Answers as merge. */
 static int F(laed0)(int64_t n, int levels, R *d, R *e, R *q, int64_t ldq,
-                    int64_t *indxq, R *work, int64_t *iwork, arena *s) {
+                    R *ends, int64_t *indxq, R *work, int64_t *iwork,
+                    arena *s) {
   if (levels == 0) {
     for (int64_t i = 0; i < n; i++) indxq[i] = i;
-    return F(steqr)(n, d, e, q, n, ldq, work);
+    if (ends) F(identity_ends)(n, ends);
+    return F(steqr)(n, d, e, ends ? ends : q, ends ? 2 : n, ends ? 2 : ldq,
+                    work);
   }
   int64_t n1 = n / 2;
   R rho = e[n1 - 1];
   d[n1 - 1] -= F(abs)(rho);
   d[n1] -= F(abs)(rho);
-  int ok = F(laed0)(n1, levels - 1, d, e, q, ldq, indxq, work, iwork, s);
+  int ok =
+      F(laed0)(n1, levels - 1, d, e, q, ldq, ends, indxq, work, iwork, s);
   if (ok == 1)
     ok = F(laed0)(n - n1, levels - 1, d + n1, e + n1, q + n1 + n1 * ldq, ldq,
-                  indxq + n1, work, iwork, s);
-  return ok == 1 ? F(merge)(n, n1, d, q, ldq, indxq, rho, work, iwork, s)
+                  ends ? ends + 2 * n1 : NULL, indxq + n1, work, iwork, s);
+  return ok == 1 ? F(merge)(n, n1, d, q, ldq, ends, indxq, rho, work, iwork, s)
                  : ok;
 }
 
 /* The eigenvalues of the symmetric tridiagonal T of the diagonal [d] and
    subdiagonal [e], [n] of them, ascending into d, and Z with T = Z diag d
-   Zᵀ into z, the identity on entry, columns [ldz] apart, as LAPACK's
-   xSTEDC: T's unreduced blocks of more than SMLSIZ values by divide and
-   conquer (laed0), scaled to a largest magnitude of one, the others by
-   steqr. [work] holds 3n + 2n² reals and [iwork] 5n indices. Answers 1,
-   0 if an iteration does not converge, or −1 if an allocation failed. */
-static int F(stedc)(int64_t n, R *d, R *e, R *z, int64_t ldz, R *work,
+   Zᵀ into z, columns n apart, as LAPACK's xSTEDC: T's unreduced blocks of
+   more than SMLSIZ values by divide and conquer (laed0), scaled to a
+   largest magnitude of one, the others by steqr. The values alone, the
+   same bits, where [ends] is not NULL, of 2n reals, and z is scratch.
+   [work] holds 3n + 2n² reals and [iwork] 5n indices. Answers 1, 0 if an
+   iteration does not converge, or −1 if an allocation failed. */
+static int F(stedc)(int64_t n, R *d, R *e, R *z, R *ends, R *work,
                     int64_t *iwork, arena *s) {
-  if (n <= SMLSIZ) return F(steqr)(n, d, e, z, n, ldz, work);
+  if (!ends) F(identity)(n, z);
+  if (n <= SMLSIZ) return F(steqr)(n, d, e, z, ends ? 0 : n, n, work);
   for (int64_t start = 0, end; start < n; start = end + 1) {
     for (end = start; end < n - 1; end++)
       if (F(abs)(e[end]) <=
           EPS * SQRT(F(abs)(d[end])) * SQRT(F(abs)(d[end + 1])))
         break;
     int64_t m = end - start + 1;
-    R *ds = d + start, *es = e + start, *zs = z + start + start * ldz;
+    R *ds = d + start, *es = e + start, *zs = z + start + start * n;
     if (m <= SMLSIZ) {
-      if (!F(steqr)(m, ds, es, zs, m, ldz, work)) return 0;
+      if (!F(steqr)(m, ds, es, zs, ends ? 0 : m, n, work)) return 0;
       continue;
     }
     R big = 0;
@@ -2807,31 +2844,22 @@ static int F(stedc)(int64_t n, R *d, R *e, R *z, int64_t ldz, R *work,
     F(scale)(ds, es, 0, m - 1, big, 1);
     int levels = 0;
     for (int64_t s = m; s > SMLSIZ; s = (s + 1) / 2) levels++;
-    int ok =
-        F(laed0)(m, levels, ds, es, zs, ldz, iwork + 4 * n, work, iwork, s);
+    int ok = F(laed0)(m, levels, ds, es, zs, n, ends, iwork + 4 * n, work,
+                      iwork, s);
     if (ok != 1) return ok;
-    /* The block's values and vectors in ascending order. */
-    for (int64_t i = 0; i < m; i++) {
-      int64_t j = iwork[4 * n + i];
-      work[i] = ds[j];
-      memcpy(work + m + i * m, zs + j * ldz, sizeof(R) * m);
-    }
-    for (int64_t i = 0; i < m; i++) {
-      ds[i] = work[i] * big;
-      memcpy(zs + i * ldz, work + m + i * m, sizeof(R) * m);
-    }
+    for (int64_t i = 0; i < m; i++) ds[i] *= big;
   }
-  F(sort)(n, d, ASCENDING, z, n, ldz, NULL, 0, 0);
+  F(sort)(n, d, ASCENDING, z, ends ? 0 : n, n, NULL, 0, 0);
   return 1;
 }
 
 /* Eigh on matrix [b] of [c] in the scratch [x]: w, and v where the call
    has vectors, as LAPACK's xHEEV and xHEEVD: the matrix scaled into
    [rmin, rmax] where its largest magnitude lies outside, reduced (hetrd,
-   or the two stages where eigh_two says), T's eigenvalues by steqr, or
-   with Z by stedc, then v = Q Z: Q's blocks of NB reflectors applied
-   last first (xUNMTR), after Q2 for the two stages. A matrix that holds
-   NaN or an infinity where it is read, or on which an iteration does not
+   or the two stages where eigh_two says), T's eigenvalues,
+   and Z, by stedc, then v = Q Z: Q's blocks of NB reflectors applied last
+   first (xUNMTR), after Q2 for the two stages. A matrix that holds NaN or
+   an infinity where it is read, or on which an iteration does not
    converge, is NaN in both. Answers 0 if an allocation failed. */
 static int F(eigh)(const call *c, int64_t b, T *x, arena *s) {
   int64_t n = c->n;
@@ -2843,8 +2871,8 @@ static int F(eigh)(const call *c, int64_t b, T *x, arena *s) {
   R *d = (R *)(slots + eigh_slots(n, c->vectors, CPLX, c->two_from)),
     *e = d + n,
     *z = e + n, *work = z + n * n;
-  int64_t *iwork = (int64_t *)(((uintptr_t)(work + 3 * n + 2 * n * n) + 7) &
-                               ~(uintptr_t)7);
+  R *ends = work + 3 * n + 2 * n * n;
+  int64_t *iwork = (int64_t *)(((uintptr_t)(ends + 2 * n) + 7) & ~(uintptr_t)7);
   R *wo = (R *)matrix_at(c, c->nops, b);
   /* The lower triangle, as hetrd reads it column-major, row p of the
      stage from column p on; as the two stages read it row-major, up to
@@ -2873,12 +2901,8 @@ static int F(eigh)(const call *c, int64_t b, T *x, arena *s) {
   } else if (finite && !F(hetrd)(a, n, n, d, e, tau, w, w + n * NB, s))
     return 0;
   int ok = finite;
-  if (ok && v) {
-    for (int64_t i = 0; i < n * n; i++) z[i] = i % (n + 1) == 0;
-    ok = F(stedc)(n, d, e, z, n, work, iwork, s);
-    if (ok < 0) return 0;
-  } else if (ok)
-    ok = F(steqr)(n, d, e, NULL, 0, 0, work);
+  if (ok) ok = F(stedc)(n, d, e, z, v ? NULL : ends, work, iwork, s);
+  if (ok < 0) return 0;
   if (!ok) {
     nans(wo, n, RDT);
     if (v) nans(v, n * n * (CPLX + 1), RDT);
@@ -2907,12 +2931,9 @@ static int F(eigh)(const call *c, int64_t b, T *x, arena *s) {
    Qᴴ B P, upper bidiagonal with real d and e (xGEBRD), or where svd_two
    says in two stages, Q = Q1 Q2 and P = P1 P2; that one's SVD U_B diag s
    V_Bᵀ is found by divide and conquer (xBDSDC); then u = Q U_B and vh =
-   (P V_B)ᴴ by the reflectors' blocks (back). Values alone run
-   implicit QR on the bidiagonal without vectors (xBDSQR), which for at
-   most SMLSIZ values is the vectors' call's iteration. Matrices are
-   column-major, but for B in QR and the two stages; V_B's vectors are its
-   columns, where LAPACK keeps Vᵀ's rows, so that every rotation moves
-   adjacent memory. */
+   (P V_B)ᴴ by the reflectors' blocks (back). Matrices are column-major,
+   but for B in QR and the two stages; V_B's vectors are its columns, where
+   LAPACK keeps Vᵀ's rows, so that every rotation moves adjacent memory. */
 
 /* The singular values [smin] <= [smax] of [f g; 0 h] (xLAS2). */
 static void F(las2)(R f, R g, R h, R *smin, R *smax) {
@@ -3201,14 +3222,12 @@ static int F(bdsqr)(int64_t n, R *d, R *e, R *u, int64_t nru, int64_t ldu,
 
 /* The singular values of the upper bidiagonal B, [n] × (n + [sqre]), of
    the diagonal [d] and superdiagonal [e], ascending into d, with u ← u
-   U_B for the n rows of [u] and v ← v V_B for the n + sqre rows of [v],
-   where they are not NULL, B = U_B [diag d 0] V_Bᵀ (xLASDQ): a B of
-   n + 1 columns made square by rotations from the right, which leave it
-   lower, then upper by rotations from the left, then bdsqr. [work] holds
-   4n reals. Answers as bdsqr. */
-static int F(lasdq)(int64_t n, int sqre, R *d, R *e, R *u, int64_t ldu,
-                    R *v, int64_t ldv, R *work) {
-  int64_t nv = n + sqre;
+   U_B for the [nru] rows of [u] and v ← v V_B for the [nrv] rows of [v],
+   B = U_B [diag d 0] V_Bᵀ (xLASDQ): a B of n + 1 columns made square by
+   rotations from the right, which leave it lower, then upper by rotations
+   from the left, then bdsqr. [work] holds 4n reals. Answers as bdsqr. */
+static int F(lasdq)(int64_t n, int sqre, R *d, R *e, R *u, int64_t nru,
+                    int64_t ldu, R *v, int64_t nrv, int64_t ldv, R *work) {
   R *cs = work, *sn = work + n, r;
   if (sqre) {
     for (int64_t i = 0; i < n; i++) {
@@ -3217,18 +3236,17 @@ static int F(lasdq)(int64_t n, int sqre, R *d, R *e, R *u, int64_t ldu,
       e[i] = i + 1 < n ? sn[i] * d[i + 1] : 0;
       if (i + 1 < n) d[i + 1] = cs[i] * d[i + 1];
     }
-    if (v) F(rotate)(v, nv, ldv, nv, cs, sn, 0);
+    F(rotate)(v, nrv, ldv, n + 1, cs, sn, 0);
     for (int64_t i = 0; i + 1 < n; i++) {
       F(rotation)(d[i], e[i], &cs[i], &sn[i], &r);
       d[i] = r;
       e[i] = sn[i] * d[i + 1];
       d[i + 1] = cs[i] * d[i + 1];
     }
-    if (u) F(rotate)(u, n, ldu, n, cs, sn, 0);
+    F(rotate)(u, nru, ldu, n, cs, sn, 0);
   }
-  if (!F(bdsqr)(n, d, e, u, u ? n : 0, ldu, v, v ? nv : 0, ldv, work))
-    return 0;
-  F(sort)(n, d, ASCENDING, u, n, ldu, v, nv, ldv);
+  if (!F(bdsqr)(n, d, e, u, nru, ldu, v, nrv, ldv, work)) return 0;
+  F(sort)(n, d, ASCENDING, u, nru, ldu, v, nrv, ldv);
   return 1;
 }
 
@@ -3499,20 +3517,9 @@ static int F(lasd4)(int64_t n, int64_t i, const R *d, const R *z, R *delta,
   return 0;
 }
 
-/* The 2-norm of the [n] reals at [x], as norm's. */
-static R F(rnorm)(const R *x, int64_t n) {
-  R q = 0, big = 0, t = 0;
-  for (int64_t i = 0; i < n; i++) q += x[i] * x[i];
-  if ((q >= SAFMIN && q <= 1 / SAFMIN) || q != q) return SQRT(q);
-  for (int64_t i = 0; i < n; i++) big = F(abs)(x[i]) > big ? F(abs)(x[i]) : big;
-  if (big == 0) return 0;
-  for (int64_t i = 0; i < n; i++) t += (x[i] / big) * (x[i] / big);
-  return big * SQRT(t);
-}
-
 /* A merge's work on its [k] roots, as secular's: the roots' deltas into
    u's first k columns and their sums into v's, z recomputed from them,
-   the left vectors normalised into q's columns, then the right ones. */
+   the right vectors normalised into q's columns, then the left ones. */
 typedef struct {
   singular phase;
   int64_t k, ldu, ldv;
@@ -3549,7 +3556,7 @@ static void F(sd_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
       for (int64_t i = i0; i < i1; i++)
         z[i] = F(sign)(SQRT(F(abs)(z[i])), q[i]);
       break;
-    case LEFT_VECTORS:
+    case RIGHT_VECTORS:
       for (int64_t i = i0; i < i1; i++) {
         R *ui = u + i * ldu, *wi = v + i * ldv;
         wi[0] = z[0] / ui[0] / wi[0];
@@ -3558,17 +3565,12 @@ static void F(sd_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
           wi[p] = z[p] / ui[p] / wi[p];
           ui[p] = ds[p] * wi[p];
         }
-        R t = 1 / F(rnorm)(ui, k);
-        q[i * k] = ui[0] * t;
-        for (int64_t p = 1; p < k; p++) q[p + i * k] = ui[j->idxc[p]] * t;
+        F(unit)(k, wi, j->idxc, q + i * k);
       }
       break;
-    case RIGHT_VECTORS:
-      for (int64_t i = i0; i < i1; i++) {
-        R *wi = v + i * ldv, t = 1 / F(rnorm)(wi, k);
-        q[i * k] = wi[0] * t;
-        for (int64_t p = 1; p < k; p++) q[p + i * k] = wi[j->idxc[p]] * t;
-      }
+    case LEFT_VECTORS:
+      for (int64_t i = i0; i < i1; i++)
+        F(unit)(k, u + i * ldu, j->idxc, q + i * k);
       break;
   }
 }
@@ -3591,13 +3593,15 @@ static int F(sd)(F(sd_job) *j, singular phase, arena *s) {
    makes equal to a neighbour (xLASD2), finds the others as the roots of
    the secular equation (lasd4) and their vectors from Gu and Eisenstat's
    recomputed z (xLASD3); the product with the halves' vectors is the
-   merge's O(n³), by products on their nonzero blocks. [work] holds n + m
+   merge's O(n³), by products on their nonzero blocks. Where [ends] is not
+   NULL, it holds the first and the last row of each half's right vectors,
+   and on return of B's, and u and v are scratch. [work] holds n + m
    + 2n² + m² reals, m = n + sqre, and [iwork] 4n indices. The roots'
    work runs on the call's threads where [sa] holds them (sd). Answers 1,
    0 if a root does not converge, or −1 if an allocation failed. */
 static int F(lasd1)(int64_t nl, int64_t nr, int sqre, R *d, R alpha, R beta,
-                    R *u, int64_t ldu, R *v, int64_t ldv, int64_t *idxq,
-                    R *work, int64_t *iwork, arena *sa) {
+                    R *u, int64_t ldu, R *v, int64_t ldv, R *ends,
+                    int64_t *idxq, R *work, int64_t *iwork, arena *sa) {
   int64_t n = nl + nr + 1, m = n + sqre, k = 1, k2 = n, ctot[4] = {0}, psm[4];
   R *z = work, *dsigma = z + m, *u2 = dsigma + n, *v2 = u2 + n * n,
     *q = v2 + m * m;
@@ -3609,17 +3613,24 @@ static int F(lasd1)(int64_t nl, int64_t nr, int sqre, R *d, R alpha, R beta,
   for (int64_t i = 0; i < n; i++) d[i] /= big;
   alpha /= big;
   beta /= big;
+  /* The vectors' rows kept: u's, and of the right ones' [h], [h1] of the
+     first half's, then [h2] of the second's. */
+  R *x = ends ? ends : v;
+  int64_t ldx = ends ? 2 : ldv, hu = ends ? 0 : n, h1 = ends ? 1 : nl + 1,
+          h2 = ends ? 1 : m - h1, h = h1 + h2;
+  int64_t last = ends ? 1 : nl, first = ends ? 0 : nl + 1;
   /* z: the torn row in the halves' right vectors, α times the last row
      of the first's and β times the first row of the second's; d[0] = 0
      its value, the halves' values after it. */
-  R z1 = alpha * v[nl + nl * ldv];
+  R z1 = alpha * x[last + nl * ldx];
   z[0] = z1;
   for (int64_t i = nl - 1; i >= 0; i--) {
-    z[i + 1] = alpha * v[nl + i * ldv];
+    z[i + 1] = alpha * x[last + i * ldx];
     d[i + 1] = d[i];
     idxq[i + 1] = idxq[i] + 1;
   }
-  for (int64_t i = nl + 1; i < m; i++) z[i] = beta * v[(nl + 1) + i * ldv];
+  for (int64_t i = nl + 1; i < m; i++) z[i] = beta * x[first + i * ldx];
+  for (int64_t i = 0; ends && i < m; i++) ends[(i <= nl) + 2 * i] = 0;
   /* Column types: 1 nonzero in the first nl rows of u alone, 2 in the
      last nr alone, 3 in both (two mixed by a rotation), 4 deflated. */
   for (int64_t i = 1; i < n; i++) coltyp[i] = i <= nl ? 1 : 2;
@@ -3668,8 +3679,8 @@ static int F(lasd1)(int64_t nl, int64_t nr, int sqre, R *d, R alpha, R beta,
       int64_t pj = idxq[idx[jprev] + 1], nj = idxq[idx[j] + 1];
       if (pj <= nl) pj--;
       if (nj <= nl) nj--;
-      F(rot)(u + pj * ldu, u + nj * ldu, n, c, s);
-      F(rot)(v + pj * ldv, v + nj * ldv, m, c, s);
+      F(rot)(u + pj * ldu, u + nj * ldu, hu, c, s);
+      F(rot)(x + pj * ldx, x + nj * ldx, h, c, s);
       if (coltyp[j] != coltyp[jprev]) coltyp[j] = 3;
       coltyp[jprev] = 4;
       /* jprev goes above the values deflated since it, which move down
@@ -3684,21 +3695,22 @@ static int F(lasd1)(int64_t nl, int64_t nr, int sqre, R *d, R alpha, R beta,
     idxp[k++] = jprev;
   }
   /* The vectors grouped by type into u2 and v2, the deflated ones last,
-     where they go back to u and v. */
+     where they go back to u and x. */
   for (int64_t i = 1; i < n; i++) ctot[coltyp[i] - 1]++;
   psm[0] = 1;
   for (int t = 1; t < 4; t++) psm[t] = psm[t - 1] + ctot[t - 1];
+  idxc[0] = 0;
   for (int64_t i = 1; i < n; i++) idxc[psm[coltyp[idxp[i]] - 1]++] = i;
   for (int64_t i = 1; i < n; i++) {
     dsigma[i] = d[idxp[i]];
     int64_t col = idxq[idx[idxp[idxc[i]]] + 1];
     if (col <= nl) col--;
-    memcpy(u2 + i * n, u + col * ldu, sizeof(R) * n);
-    memcpy(v2 + i * m, v + col * ldv, sizeof(R) * m);
+    memcpy(u2 + i * n, u + col * ldu, sizeof(R) * hu);
+    memcpy(v2 + i * h, x + col * ldx, sizeof(R) * h);
   }
   dsigma[0] = 0;
   if (F(abs)(dsigma[1]) <= tol / 2) dsigma[1] = tol / 2;
-  /* With n + 1 columns, a rotation of v's columns nl and n folds z's last
+  /* With n + 1 columns, a rotation of x's columns nl and n folds z's last
      element into its first. */
   R c = 1, s = 0;
   if (m > n) {
@@ -3713,21 +3725,21 @@ static int F(lasd1)(int64_t nl, int64_t nr, int sqre, R *d, R alpha, R beta,
   memset(u2, 0, sizeof(R) * n);
   u2[nl] = 1;
   if (m > n) {
-    R *vl = v + nl * ldv, *vm = v + (m - 1) * ldv;
-    for (int64_t i = 0; i <= nl; i++) {
+    R *vl = x + nl * ldx, *vm = x + (m - 1) * ldx;
+    for (int64_t i = 0; i < h1; i++) {
       vm[i] = -s * vl[i];
       v2[i] = c * vl[i];
     }
-    for (int64_t i = nl + 1; i < m; i++) {
+    for (int64_t i = h1; i < h; i++) {
       v2[i] = s * vm[i];
       vm[i] = c * vm[i];
     }
-    memcpy(v2 + (m - 1) * m, vm, sizeof(R) * m);
-  } else memcpy(v2, v + nl * ldv, sizeof(R) * m);
+    memcpy(v2 + (m - 1) * h, vm, sizeof(R) * h);
+  } else memcpy(v2, x + nl * ldx, sizeof(R) * h);
   for (int64_t i = k; i < n; i++) {
     d[i] = dsigma[i];
-    memcpy(u + i * ldu, u2 + i * n, sizeof(R) * n);
-    memcpy(v + i * ldv, v2 + i * m, sizeof(R) * m);
+    memcpy(u + i * ldu, u2 + i * n, sizeof(R) * hu);
+    memcpy(x + i * ldx, v2 + i * h, sizeof(R) * h);
   }
   /* The k roots (xLASD3): deltas into u's first k columns, the sums
      d_j + σ into v's, then z recomputed from the roots (Gu and
@@ -3735,50 +3747,43 @@ static int F(lasd1)(int64_t nl, int64_t nr, int sqre, R *d, R alpha, R beta,
      accuracy. */
   if (k == 1) {
     d[0] = F(abs)(z[0]);
-    memcpy(v, v2, sizeof(R) * m);
-    for (int64_t i = 0; i < n; i++) u[i] = z[0] > 0 ? u2[i] : -u2[i];
+    memcpy(x, v2, sizeof(R) * h);
+    for (int64_t i = 0; i < hu; i++) u[i] = z[0] > 0 ? u2[i] : -u2[i];
   } else {
     memcpy(q, z, sizeof(R) * k);
     R rho = F(rnorm)(z, k);
     for (int64_t i = 0; i < k; i++) z[i] /= rho;
     rho *= rho;
-    /* The secular vectors, normalised, rows by type: u's into q. */
     F(sd_job) sj = {.k = k, .ldu = ldu, .ldv = ldv, .u = u, .v = v, .q = q,
                     .z = z, .dsigma = dsigma, .d = d, .rho = rho,
                     .idxc = idxc};
     if (!F(sd)(&sj, SVD_ROOTS, sa)) return 0;
     F(sd)(&sj, SVD_WEIGHTS, sa);
-    F(sd)(&sj, LEFT_VECTORS, sa);
-    /* u = u2 q: its first nl rows from types 1 and 3, row nl from q's
-       first row, the last nr from types 2 and 3. */
+    /* The secular vectors into q, normalised, rows by type, the right ones
+       first: x = v2 q, its first half's rows from types 1 and 3. */
+    F(sd)(&sj, RIGHT_VECTORS, sa);
     int64_t c1 = ctot[0], c2 = ctot[1], c3 = ctot[2], k3 = 1 + c1 + c2;
-    if (k == 2) {
-      if (!F(rgemm)(n, k, k, u2, n, q, k, u, ldu)) return -1;
-    } else {
+    if (!F(rgemm)(h1, k, 1 + c1, v2, h, q, k, x, ldx) ||
+        !F(raccum)(h1, k, c3, v2 + k3 * h, h, q + k3, k, x, ldx))
+      return -1;
+    /* The second's take column 0 and types 2 and 3: column 0 moved next to
+       them, over the last of type 1. */
+    if (c1 > 0) {
+      for (int64_t i = 0; i < k; i++) q[c1 + i * k] = q[i * k];
+      for (int64_t i = h1; i < h; i++) v2[i + c1 * h] = v2[i];
+    }
+    if (!F(rgemm)(h2, k, 1 + c2 + c3, v2 + h1 + c1 * h, h, q + c1, k, x + h1,
+                  ldx))
+      return -1;
+    /* u = u2 q likewise, row nl from q's first row. */
+    if (!ends) {
+      F(sd)(&sj, LEFT_VECTORS, sa);
       if (!F(rgemm)(nl, k, c1, u2 + n, n, q + 1, k, u, ldu) ||
           !F(raccum)(nl, k, c3, u2 + k3 * n, n, q + k3, k, u, ldu))
         return -1;
       for (int64_t i = 0; i < k; i++) u[nl + i * ldu] = q[i * k];
       if (!F(rgemm)(nr, k, c2 + c3, u2 + (nl + 1) + (1 + c1) * n, n,
                     q + 1 + c1, k, u + nl + 1, ldu))
-        return -1;
-    }
-    /* v's into q, then v = v2 q likewise. */
-    F(sd)(&sj, RIGHT_VECTORS, sa);
-    if (k == 2) {
-      if (!F(rgemm)(m, k, k, v2, m, q, k, v, ldv)) return -1;
-    } else {
-      if (!F(rgemm)(nl + 1, k, 1 + c1, v2, m, q, k, v, ldv) ||
-          !F(raccum)(nl + 1, k, c3, v2 + k3 * m, m, q + k3, k, v, ldv))
-        return -1;
-      /* The last rows take column 0 and types 2 and 3: column 0 moved
-         next to them, over the last of type 1. */
-      if (c1 > 0) {
-        for (int64_t i = 0; i < k; i++) q[c1 + i * k] = q[i * k];
-        for (int64_t i = nl + 1; i < m; i++) v2[i + c1 * m] = v2[i];
-      }
-      if (!F(rgemm)(nr + sqre, k, 1 + c2 + c3, v2 + (nl + 1) + c1 * m, m,
-                    q + c1, k, v + nl + 1, ldv))
         return -1;
     }
   }
@@ -3791,7 +3796,7 @@ static int F(lasd1)(int64_t nl, int64_t nr, int sqre, R *d, R alpha, R beta,
    lasd1, each on its own slice of work and iwork, their answers into
    [ok]. */
 typedef struct {
-  R *d, *e, *u, *v, *work;
+  R *d, *e, *u, *v, *ends, *work;
   int64_t n, ldu, ldv, *idxq, *iwork, *at, *ok;
   int sqre, t, leaves;
   arena *workers;
@@ -3802,14 +3807,17 @@ static int F(lasd_node_run)(F(lasd_level) *l, int64_t j, arena *s) {
   int sq;
   lasd_node(l->n, l->sqre, l->t, j, &c, &size, &sq);
   R *d = l->d + c, *e = l->e + c, *u = l->u + c + c * ldu,
-    *v = l->v + c + c * ldv, *w = l->work + l->at[j];
+    *v = l->v + c + c * ldv, *w = l->work + l->at[j],
+    *ends = l->ends ? l->ends + 2 * c : NULL;
   if (l->leaves) {
     for (int64_t i = 0; i < size; i++) l->idxq[c + i] = i;
-    return F(lasdq)(size, sq, d, e, u, ldu, v, ldv, w);
+    if (ends) F(identity_ends)(size + sq, ends);
+    return F(lasdq)(size, sq, d, e, u, ends ? 0 : size, ldu, ends ? ends : v,
+                    ends ? 2 : size + sq, ends ? 2 : ldv, w);
   }
   int64_t nl = size / 2, nr = size - nl - 1;
-  return F(lasd1)(nl, nr, sq, d, d[nl], e[nl], u, ldu, v, ldv, l->idxq + c,
-                  w, l->iwork + 4 * c, s);
+  return F(lasd1)(nl, nr, sq, d, d[nl], e[nl], u, ldu, v, ldv, ends,
+                  l->idxq + c, w, l->iwork + 4 * c, s);
 }
 
 /* A unit runs on its worker's arena alone, as a solve's do. */
@@ -3822,15 +3830,15 @@ static void F(lasd_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
 }
 
 /* The SVD of the upper bidiagonal B, [n] × (n + [sqre]), of the diagonal
-   [d] and superdiagonal [e], into d, u and v as lasd1 leaves them, from
-   the identity: torn in two at row n / 2 [levels] times, the first half
-   of n + 1 columns, the last of its parent's, the leaves by lasdq, then
-   merged (xLASD0); [idxq] orders d ascending. The tree is solved level
-   by level from its leaves: a level's nodes are independent, so where it
-   has at least half as many as the threads its work pays for, they run on
-   the threads, one a unit, each on its slice of [work] and [iwork], and a
-   level of fewer runs its nodes in turn, each on the threads. A node's
-   arithmetic is the same either way.
+   [d] and superdiagonal [e], into d, u and v, the identity on entry, or
+   [ends], as lasd1 leaves them: torn in two at row n / 2 [levels] times,
+   the first half of n + 1 columns, the last of its parent's, the leaves by
+   lasdq, then merged (xLASD0); [idxq] orders d ascending. The tree is
+   solved level by level from its leaves: a level's nodes are independent,
+   so where it has at least half as many as the threads its work pays for,
+   they run on the threads, one a unit, each on its slice of [work] and
+   [iwork], and a level of fewer runs its nodes in turn, each on the
+   threads. A node's arithmetic is the same either way.
 
    bdsdc of svd-f64-256, -1024 and -2048, minima, took so 1.22, 13.2 and
    61.9 ms on the M1's 8 P-cores (timing lock, load 10-18, 2 rounds) and
@@ -3843,8 +3851,8 @@ static void F(lasd_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
    [work] holds 3(n + 1)² + 4n reals and [iwork] 4n indices. Answers 1, 0
    if a root does not converge, or −1 if an allocation failed. */
 static int F(lasd0)(int64_t n, int sqre, int levels, R *d, R *e, R *u,
-                    int64_t ldu, R *v, int64_t ldv, int64_t *idxq, R *work,
-                    int64_t *iwork, arena *s) {
+                    int64_t ldu, R *v, int64_t ldv, R *ends, int64_t *idxq,
+                    R *work, int64_t *iwork, arena *s) {
   int64_t avail = 3 * (n + 1) * (n + 1) + 4 * n;
   int64_t *ok =
       room(s->copy, ((int64_t)2 << levels) * (int64_t)sizeof(int64_t));
@@ -3860,10 +3868,11 @@ static int F(lasd0)(int64_t n, int sqre, int levels, R *d, R *e, R *u,
       total += lasd_work(size);
       big = size > big ? size : big;
     }
-    F(lasd_level) l = {.d = d, .e = e, .u = u, .v = v, .work = work, .n = n,
-                       .ldu = ldu, .ldv = ldv, .idxq = idxq, .iwork = iwork,
-                       .at = at, .ok = ok, .sqre = sqre, .t = t,
-                       .leaves = t == levels, .workers = s->workers};
+    F(lasd_level) l = {.d = d, .e = e, .u = u, .v = v, .ends = ends,
+                       .work = work, .n = n, .ldu = ldu, .ldv = ldv,
+                       .idxq = idxq, .iwork = iwork, .at = at, .ok = ok,
+                       .sqre = sqre, .t = t, .leaves = t == levels,
+                       .workers = s->workers};
     int64_t bytes = nodes * big * big * 2 * (int64_t)sizeof(R);
     double cost =
         total <= avail
@@ -3885,24 +3894,24 @@ static int F(lasd0)(int64_t n, int sqre, int levels, R *d, R *e, R *u,
 }
 
 /* The singular values of the upper bidiagonal B of the diagonal [d] and
-   superdiagonal [e], [n] of them, descending into d, and where [u] is not
-   NULL, B = U diag d Vᵀ into u and v, n × n, columns [ldu] and [ldv]
-   apart, as LAPACK's xBDSDC: B's unreduced blocks, split where an e is
-   below 0.9 u after B is scaled to a largest magnitude of one, by divide
-   and conquer (lasd0); B of at most SMLSIZ values, or without vectors, by
-   lasdq. [work] holds 3(n + 1)² + 4n reals and [iwork] 5n indices.
-   Answers 1, 0 if an iteration does not converge, or −1 if an allocation
-   failed. */
-static int F(bdsdc)(int64_t n, R *d, R *e, R *u, int64_t ldu, R *v,
-                    int64_t ldv, R *work, int64_t *iwork, arena *s) {
-  for (int64_t j = 0; u && j < n; j++)
-    for (int64_t i = 0; i < n; i++) {
-      u[i + j * ldu] = i == j;
-      v[i + j * ldv] = i == j;
-    }
-  if (u == NULL || n <= SMLSIZ) {
-    if (!F(lasdq)(n, 0, d, e, u, ldu, v, ldv, work)) return 0;
-    F(sort)(n, d, DESCENDING, u, n, ldu, v, n, ldv);
+   superdiagonal [e], [n] of them, descending into d, and B = U diag d Vᵀ
+   into u and v, n × n, as LAPACK's xBDSDC: B's unreduced blocks, split
+   where an e is below 0.9 u after B is scaled to a largest magnitude of
+   one, by divide and conquer (lasd0); B of at most SMLSIZ values by lasdq.
+   The values alone, the same bits, where [ends] is not NULL, of 2n reals,
+   and u and v are scratch. [work] holds 3(n + 1)² + 4n reals and [iwork]
+   5n indices. Answers 1, 0 if an iteration does not converge, or −1 if an
+   allocation failed. */
+static int F(bdsdc)(int64_t n, R *d, R *e, R *u, R *v, R *ends, R *work,
+                    int64_t *iwork, arena *s) {
+  int64_t rows = ends ? 0 : n;
+  if (!ends) {
+    F(identity)(n, u);
+    F(identity)(n, v);
+  }
+  if (n <= SMLSIZ) {
+    if (!F(lasdq)(n, 0, d, e, u, rows, n, v, rows, n, work)) return 0;
+    F(sort)(n, d, DESCENDING, u, rows, n, v, rows, n);
     return 1;
   }
   R big = 0;
@@ -3922,20 +3931,20 @@ static int F(bdsdc)(int64_t n, R *d, R *e, R *u, int64_t ldu, R *v,
     int64_t size = !small ? n - start : i - start + 1;
     if (small && i == n - 2) {
       /* The last value alone. */
-      u[(n - 1) + (n - 1) * ldu] = F(sign)(1, d[n - 1]);
+      u[n * n - 1] = F(sign)(1, d[n - 1]);
       d[n - 1] = F(abs)(d[n - 1]);
     }
     int levels = 0;
     if (size > SMLSIZ)
       for (levels = 1; (int64_t)(SMLSIZ + 1) << levels <= size;) levels++;
     int ok = F(lasd0)(size, 0, levels, d + start, e + start,
-                      u + start + start * ldu, ldu, v + start + start * ldv,
-                      ldv, iwork, work, iwork + n, s);
+                      u + start + start * n, n, v + start + start * n, n, ends,
+                      iwork, work, iwork + n, s);
     if (ok != 1) return ok;
     start = i + 1;
   }
   for (int64_t i = 0; i < n; i++) d[i] *= big;
-  F(sort)(n, d, DESCENDING, u, n, ldu, v, n, ldv);
+  F(sort)(n, d, DESCENDING, u, rows, n, v, rows, n);
   return 1;
 }
 
@@ -4557,8 +4566,8 @@ static int F(svd)(const call *c, int64_t b, T *x, arena *s) {
   T *ps = qs + slots / 2;
   R *d = (R *)(qs + slots), *e = d + k, *ub = e + k,
     *vb = ub + k * k, *work = vb + k * k;
-  R *iw = work + 3 * (k + 1) * (k + 1) + 4 * k;
-  int64_t *iwork = (int64_t *)(((uintptr_t)iw + 7) & ~(uintptr_t)7);
+  R *ends = work + 3 * (k + 1) * (k + 1) + 4 * k;
+  int64_t *iwork = (int64_t *)(((uintptr_t)(ends + 2 * k) + 7) & ~(uintptr_t)7);
   stage(c, 0, b, a, ld, by_rows == wide, s);
   R big = 0;
   int finite = F(scan)(a, mm * k, &big);
@@ -4589,9 +4598,8 @@ static int F(svd)(const call *c, int64_t b, T *x, arena *s) {
              s);
   } else if (finite && !F(gebrd)(bd, lb, k, lb, d, e, tauq, taup, ws, s))
     return 0;
-  int ok = finite ? F(bdsdc)(k, d, e, uo ? ub : NULL, k, uo ? vb : NULL, k,
-                             work, iwork, s)
-                  : 0;
+  int ok = finite;
+  if (ok) ok = F(bdsdc)(k, d, e, ub, vb, uo ? NULL : ends, work, iwork, s);
   if (ok < 0) return 0;
   if (!ok) {
     nans(so, k, RDT);

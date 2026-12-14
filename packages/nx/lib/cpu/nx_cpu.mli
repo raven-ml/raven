@@ -515,6 +515,10 @@
     - [eigh]: with [g = γ(16n)] and [h = ε(16n)],
       [‖a - v diag w vᴴ‖_F <= g ‖a‖_F + h] and [‖vᴴv - I‖_F <= g]; each
       eigenvalue within [g ‖a‖₂ + h] of the exact one, with [v] or without.
+      The values of a call without vectors, of [eigh] or [svd], have the bits
+      of those of the call with them, except where one call takes the two-stage
+      reduction and the other does not ({!with_two_stage}), from order 128 at
+      the least.
     - [svd]: with [g = γ(16 max(m, n) + 100)] and
       [h = ε(16 max(m, n) + 100)], [‖a - u diag s vh‖_F <= g ‖a‖_F + h]
       over [u]'s first [k] columns and [vh]'s first [k] rows,
@@ -522,8 +526,7 @@
       each singular value within [g ‖a‖₂ + h] of the exact one, with
       [vectors] or without. The 100 is the iteration's test of convergence
       on the bidiagonal, which drops a superdiagonal element below
-      [max(10, min(100, u{^-1/8})) u] times its neighbours. Values alone
-      may differ from the vectors' call's in their last bits.
+      [max(10, min(100, u{^-1/8})) u] times its neighbours.
     - [eig]: [a] is first balanced, [b = D⁻¹ Pᵀ a P D] with [P] a
       permutation and [D] diagonal, of powers of 2 that bring each row's
       norm near its column's; [D = I] where they are equal already, as on

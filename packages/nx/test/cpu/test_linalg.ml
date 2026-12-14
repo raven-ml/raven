@@ -460,6 +460,22 @@ let dtype_name = Format.asprintf "%a" pp_dtype
 
 (* What nx_cpu.mli's Matrices section states, under one target table, in its
    order. *)
+(* Below every crossover to the two-stage reduction, the values of a call
+   without vectors are those of the one with them, bit for bit. *)
+let test_values_alone (b : Support.backend) n =
+  let same what x routine =
+    match (run b (routine true) [| x |], run b (routine false) [| x |]) with
+    | Some y, Some y' -> equal ~msg:what same_bits (bits y.(0)) (bits y'.(0))
+    | _ -> fail "the kernels decline it"
+  in
+  List.iter
+    (fun dt ->
+      let c = fixed dt n (n + 3) in
+      let _, _, x = svd_operand c in
+      same "eigh" (eigh_operand c) (fun v -> Eigh v);
+      same "svd" x (fun v -> Svd (if v then Some Nx_kernel.Reduced else None)))
+    D.[ Any Float32; Any Float64; Any Complex64; Any Complex128 ]
+
 let cpu (b : Support.backend) =
   let run f x = b.around (fun () -> f x) in
   let test name f = test name (fun () -> b.around (f b)) in
@@ -569,6 +585,12 @@ let cpu (b : Support.backend) =
             "the values through the two-stage reduction are within their bound"
             test_svd_two_stage;
         ];
+      Windtrap.cases
+        "the values of eigh and svd without vectors have the bits of those \
+         with them"
+        ~id:string_of_int
+        [ 1; 2; 25; 26; 60; 127 ]
+        (test_values_alone b);
       group "eig"
         [
           prop "the results are within γ(16n)" case (run (law_eig bounds b));

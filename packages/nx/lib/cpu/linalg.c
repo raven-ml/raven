@@ -416,9 +416,9 @@ typedef enum { LOWER, UPPER, UNIT_LOWER, UNIT_UPPER, ADJOINT_LOWER } solve;
    vectors from the weights (VECTORS). */
 typedef enum { ROOTS, WEIGHTS, VECTORS } secular;
 
-/* An svd merge's, likewise: the roots, z's weights, then the left
-   vectors and, once products have read them, the right ones. */
-typedef enum { SVD_ROOTS, SVD_WEIGHTS, LEFT_VECTORS, RIGHT_VECTORS } singular;
+/* An svd merge's, likewise: the roots, z's weights, then the right
+   vectors and, once products have read them, the left ones. */
+typedef enum { SVD_ROOTS, SVD_WEIGHTS, RIGHT_VECTORS, LEFT_VECTORS } singular;
 
 /* The order a sort leaves values in. */
 typedef enum { ASCENDING, DESCENDING } order;
@@ -780,13 +780,13 @@ static int64_t scratch(const call *c) {
     case LU: return 2 * m * LU_PITCH;
     case QR: return m * (n + PAD) + k + qr_scratch(m, n);
     case EIGH:
-      return 4 * n * n + 16 * n + 2 + eigh_work(n, c->two_from) +
+      return 4 * n * n + 18 * n + 2 + eigh_work(n, c->two_from) +
              eigh_slots(n, c->vectors,
                         c->dt == NX_COMPLEX64 || c->dt == NX_COMPLEX128,
                         c->two_from);
     case SVD: {
       int cplx = c->dt == NX_COMPLEX64 || c->dt == NX_COMPLEX128;
-      return big * k + 3 * k * k + 3 * (k + 1) * (k + 1) + 19 * k + 2 +
+      return big * k + 3 * k * k + 3 * (k + 1) * (k + 1) + 21 * k + 2 +
              svd_scratch(big, k, cplx, c->two_from) +
              svd_slots(k, c->vectors, cplx, c->two_from);
     }

@@ -29,6 +29,7 @@ Nx is a numerical computing library for OCaml, close to NumPy in its names and i
 - **Types fix dtypes:** the operands of an operation share a dtype by their types, and Nx never promotes or casts one implicitly. `cast` converts explicitly. Nx has boolean and bit arrays, and no string arrays.
 - **Randomness comes from keys:** every draw is a function of a key, given as `~key` or taken from the enclosing `Rng.with_key` scope. Outside every scope a draw takes the next key of the domain's own, seeded from the system's entropy.
 - **Operators live in `Nx.Infix`:** a local open, `Nx.Infix.(a * b + c)`, applies them to arrays inside the parentheses, where integer arithmetic is `Stdlib.( + )`, and `*$`, `+$` take a scalar operand ([nx.mli, Operators](../lib/nx.mli)).
+- **Values alone are as accurate as with vectors:** on the CPU, `svdvals` and `eigvalsh` find their values by divide and conquer, as `svd` and `eigh` do, and below order 128 their values have the bits of those calls. NumPy's LAPACK iterates on the bidiagonal (dqds) without vectors, which finds the small singular values of a graded matrix to high relative accuracy; Nx's are accurate relative to the largest value ([nx_cpu.mli](../lib/cpu/nx_cpu.mli)).
 
 If you notice an undocumented difference, please open an issue; it's probably a bug.
 

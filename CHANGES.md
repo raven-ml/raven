@@ -207,6 +207,11 @@ New:
 - On the CPU, `Nx.qr`, `Nx.cholesky` and LU-based routines of float matrices of
   256 to 1024 rows take 8 to 25% less time, `Nx.eigh` and `Nx.svd` with their
   vectors about a third less on x86-64, and a product 4096 deep 9%.
+- On the CPU, `Nx.eigvalsh` and `Nx.svdvals` find the values by divide and
+  conquer, as `Nx.eigh` and `Nx.svd` do, and with their bits below order 128:
+  float64 matrices of 256 to 2048 rows take 0.6 to 0.75 of the time on 10
+  cores of a Core Ultra 5 235, and 0.85 to 0.97 on one, but `Nx.eigvalsh` of
+  32 rows takes 12% more there. `Nx.eigh` takes 4 to 13% less.
 - On the CPU, a scan along one long axis of a narrow float, as `Nx.cumsum`
   of a bfloat16 vector, takes about half the time: 1M elements in 0.63 ms,
   from 1.13, on one performance core of a Core Ultra 5 235, and 91 µs, from
