@@ -1444,8 +1444,8 @@ static void dots(problem *p, int64_t bytes, double cost) {
    lane at a time into the lane's sums, the job's. A second job sums the
    lanes and the blocks. Tiles read one to four lines of a row of such a b,
    then go 16 rows on. The elements run in turn: each has work for every
-   thread, and the sums, up to a quarter of one element's b, do not grow
-   with a batch that repeats b. */
+   thread, and the sums, at most a quarter of one element's b (sweeps), do
+   not grow with a batch that repeats b. */
 #define SWEEP_LANES 4
 #define SWEEP_COLUMNS 1024 /* halved, to SWEEP_TOTALS, for more units */
 #define SWEEP_ROWS 8
@@ -1453,22 +1453,22 @@ static void dots(problem *p, int64_t bytes, double cost) {
 
 /* Where [p] sweeps: b at least SWEEP_ROW_BYTES for one row of a, or
    SWEEP_BYTES for more, as a tile loads b once for all its rows; of
-   SWEEP_DEPTH, as the lanes' sums are 16·M / K of b's size; and of
-   SWEEP_NARROW columns, as a shorter row leaves the kernel few vectors. On
-   mochi, on 12 cores, two rows against a float64 b of 16 MiB, within the
-   caches, took 62 µs in tiles and 87 swept, and one row against 8 float32
-   columns 1050000 deep 166 and 398; one row against 4096 × 4096 float32, b
-   not in the caches, took 1176 in tiles and 858 swept. */
+   SWEEP_DEPTH, and 64 a row of a, as the lanes' sums are 16·M / K of b's
+   size; and of SWEEP_NARROW columns, as a shorter row leaves the kernel few
+   vectors. On mochi, on 12 cores, two rows against a float64 b of 16 MiB,
+   within the caches, took 62 µs in tiles and 87 swept, and one row against 8
+   float32 columns 1050000 deep 166 and 398; one row against 4096 × 4096
+   float32, b not in the caches, took 1176 in tiles and 858 swept. */
 #define SWEEP_ROW_BYTES (16 * 1024 * 1024)
 #define SWEEP_BYTES (32 * 1024 * 1024)
 #define SWEEP_DEPTH 256
 #define SWEEP_NARROW 64
 
 static int sweeps(const problem *p) {
-  int64_t n = p->ext[COL], k = p->ext[CON];
-  int64_t least = p->ext[ROW] == 1 ? SWEEP_ROW_BYTES : SWEEP_BYTES;
-  return adjacent(p, B, COL) && k >= SWEEP_DEPTH && n >= SWEEP_NARROW &&
-         n * k * p->w >= least;
+  int64_t m = p->ext[ROW], n = p->ext[COL], k = p->ext[CON];
+  int64_t least = m == 1 ? SWEEP_ROW_BYTES : SWEEP_BYTES;
+  return adjacent(p, B, COL) && k >= SWEEP_DEPTH && k >= 64 * m &&
+         n >= SWEEP_NARROW && n * k * p->w >= least;
 }
 
 /* Lane [q] of block [x] of the element's output (i, j). */
@@ -1515,8 +1515,8 @@ static void sweep_unit(int64_t lo, int64_t hi, int worker, void *ctx) {
   }
 }
 
-/* A unit is SWEEP_TOTALS columns. A lane adds into another as
-   its product by one. */
+/* A unit is SWEEP_TOTALS columns. A lane adds into another as its product
+   by one. */
 static void sweep_finish(int64_t lo, int64_t hi, int worker, void *ctx) {
   (void)worker;
   const lane_job *f = ctx;
