@@ -185,7 +185,8 @@ static void F(expand)(int64_t lo, int64_t hi, int worker, void *ctx) {
 
 /* c += sign · op(a) op(b) for c of [m] rows and [n] columns, rows [ldc]
    apart and its columns adjacent, and [k] products an element, by the
-   contraction (product). Answers 0 if an allocation failed.
+   contraction (product); or c ← op(a) op(b) where [sign] is 0, [k] then
+   at least 1. Answers 0 if an allocation failed.
 
    On reals, the smaller of a and b is copied negated where sign is -1.
    On complex numbers, the product is a real one, with no more flops (the
@@ -221,18 +222,19 @@ static int F(gemm)(int64_t m, int64_t n, int64_t k, int sign, operand a,
     brs = n;
     bcs = 1;
   }
-  return product(RDT, m, n, k, (strided){ap, ars, acs},
+  return product(RDT, sign == 0, m, n, k, (strided){ap, ars, acs},
                  (strided){bp, brs, bcs}, c, ldc);
 #else
   int copy_a = a.cs != 1 || a.conj;
   int64_t na = copy_a ? m * k : 0;
   T *w = room(s, (na + 2 * k * n) * (int64_t)sizeof(T));
   if (w == NULL) return 0;
-  F(expansion) g = {.a = a, .b = b, .m = m, .n = n, .k = k, .sign = sign,
+  F(expansion) g = {.a = a, .b = b, .m = m, .n = n, .k = k,
+                    .sign = sign < 0 ? -1 : 1,
                     .wa = copy_a ? w : NULL, .bt = (R *)(w + na)};
   copying(s, (copy_a ? m : 0) + k, (na + 2 * k * n) * (int64_t)sizeof(T),
           F(expand), &g);
-  return product(RDT, m, 2 * n, 2 * k,
+  return product(RDT, sign == 0, m, 2 * n, 2 * k,
                  (strided){copy_a ? w : a.p, 2 * (copy_a ? k : a.rs), 1},
                  (strided){g.bt, 2 * n, 1}, c, 2 * ldc);
 #endif
@@ -1094,8 +1096,7 @@ static void F(reflect)(const T *v, int64_t ldv, T tau, int64_t m, int64_t n,
    into [g], jb × jb. Answers 0 if an allocation failed. */
 static int F(block_t)(const T *v, int64_t h, int64_t jb, const T *tau, T *t,
                       int64_t ldt, T *g, arena *s) {
-  memset(g, 0, sizeof(T) * jb * jb);
-  if (!F(gemm)(jb, jb, h, 1, F(op_h)(v, jb), F(op)(v, jb, 1), g, jb, s))
+  if (!F(gemm)(jb, jb, h, 0, F(op_h)(v, jb), F(op)(v, jb, 1), g, jb, s))
     return 0;
   for (int64_t i = 0; i < jb; i++) {
     for (int64_t p = 0; p < i; p++) {
@@ -1133,10 +1134,9 @@ static int F(larfb)(const T *v, int64_t ldv, operand t, int64_t jb,
                     int64_t m2, int64_t n2, T *c, int64_t ldc, T *w,
                     arena *s) {
   T *w1 = w, *w2 = w + jb * n2;
-  memset(w, 0, sizeof(T) * 2 * jb * n2);
-  return F(gemm)(jb, n2, m2, 1, F(op_h)(v, ldv), F(op)(c, ldc, 1), w1, n2,
+  return F(gemm)(jb, n2, m2, 0, F(op_h)(v, ldv), F(op)(c, ldc, 1), w1, n2,
                  s) &&
-         F(gemm)(jb, n2, jb, 1, t, F(op)(w1, n2, 1), w2, n2, s) &&
+         F(gemm)(jb, n2, jb, 0, t, F(op)(w1, n2, 1), w2, n2, s) &&
          F(gemm)(m2, n2, jb, -1, F(op)(v, ldv, 1), F(op)(w2, n2, 1), c, ldc,
                  s);
 }
@@ -1150,10 +1150,9 @@ static int F(rlarfb)(const T *v, int64_t ldv, const T *t, int64_t ldt,
                      int64_t jb, int64_t h, int64_t m, T *y, int64_t ldy,
                      T *w, arena *s) {
   T *x = w, *x2 = w + m * jb;
-  memset(w, 0, sizeof(T) * 2 * m * jb);
-  return F(gemm)(m, jb, h, 1, F(op)(y, ldy, 1), (operand){v, ldv, 1, CPLX},
+  return F(gemm)(m, jb, h, 0, F(op)(y, ldy, 1), (operand){v, ldv, 1, CPLX},
                  x, jb, s) &&
-         F(gemm)(m, jb, jb, 1, F(op)(x, jb, 1), F(op)(t, 1, ldt), x2, jb,
+         F(gemm)(m, jb, jb, 0, F(op)(x, jb, 1), F(op)(t, 1, ldt), x2, jb,
                  s) &&
          F(gemm)(m, h, jb, -1, F(op)(x2, jb, 1), F(op)(v, 1, ldv), y, ldy, s);
 }
@@ -1204,10 +1203,9 @@ static int F(qr_panel)(T *a, int64_t h, int64_t n, int64_t ld, T *tau,
     memset(t12 + r * lv, 0, sizeof(T) * n2);
   }
   for (int64_t r = n1; r < n; r++) memset(t + r * lv, 0, sizeof(T) * n1);
-  memset(w, 0, sizeof(T) * 2 * n1 * n2);
-  return F(gemm)(n1, n2, h - n1, 1, F(op_h)(v + n1 * lv, lv),
+  return F(gemm)(n1, n2, h - n1, 0, F(op_h)(v + n1 * lv, lv),
                  F(op)(v + n1 * lv + n1, lv, 1), g, n2, s) &&
-         F(gemm)(n1, n2, n1, 1, F(op)(t, lv, 1), F(op)(g, n2, 1), x, n2,
+         F(gemm)(n1, n2, n1, 0, F(op)(t, lv, 1), F(op)(g, n2, 1), x, n2,
                  s) &&
          F(gemm)(n1, n2, n2, -1, F(op)(x, n2, 1),
                  F(op)(t + n1 * lv + n1, lv, 1), t12, lv, s);
@@ -1548,15 +1546,12 @@ static int F(he2hb)(T *a, int64_t n, int64_t ld, T *tau, T *w, int64_t kd,
     int64_t m = n - i0 - kd, kb = m < kd ? m : kd, lu = 3 * kb;
     T *c = a + (i0 + kd) * (ld + 1), *x = u + 2 * kb;
     /* U = [Y V X], Y = c V and X = Y T, then [W V W]. */
-    for (int64_t r = 0; r < m; r++) {
-      memset(u + r * lu, 0, sizeof(T) * lu);
+    for (int64_t r = 0; r < m; r++)
       memcpy(u + r * lu + kb, v + r * kd, sizeof(T) * kb);
-    }
-    memset(g, 0, sizeof(T) * 2 * kd * kd);
-    if (!F(gemm)(m, kb, m, 1, F(op)(c, ld, 1), F(op)(v, kd, 1), u, lu, s) ||
-        !F(gemm)(m, kb, kb, 1, F(op)(u, lu, 1), F(op)(t, kd, 1), x, lu, s) ||
-        !F(gemm)(kb, kb, m, 1, F(op_h)(v, kd), F(op)(x, lu, 1), g, kb, s) ||
-        !F(gemm)(kb, kb, kb, 1, F(op_h)(t, kd), F(op)(g, kb, 1), h, kb, s))
+    if (!F(gemm)(m, kb, m, 0, F(op)(c, ld, 1), F(op)(v, kd, 1), u, lu, s) ||
+        !F(gemm)(m, kb, kb, 0, F(op)(u, lu, 1), F(op)(t, kd, 1), x, lu, s) ||
+        !F(gemm)(kb, kb, m, 0, F(op_h)(v, kd), F(op)(x, lu, 1), g, kb, s) ||
+        !F(gemm)(kb, kb, kb, 0, F(op_h)(t, kd), F(op)(g, kb, 1), h, kb, s))
       return 0;
     for (int64_t i = 0; i < kb * kb; i++) h[i] *= (R)0.5;
     if (!F(gemm)(m, kb, kb, -1, F(op)(v, kd, 1), F(op)(h, kb, 1), x, lu, s))
@@ -2434,15 +2429,15 @@ static int F(laed4)(int64_t n, int64_t i, const R *d, const R *z, R *delta,
    cᵀ = bᵀ aᵀ. Answers 0 if an allocation failed. */
 static int F(raccum)(int64_t m, int64_t n, int64_t k, const R *a,
                      int64_t lda, const R *b, int64_t ldb, R *c, int64_t ldc) {
-  return k == 0 || product(RDT, n, m, k, (strided){b, ldb, 1},
+  return k == 0 || product(RDT, 0, n, m, k, (strided){b, ldb, 1},
                            (strided){a, lda, 1}, c, ldc);
 }
 
 /* c ← a b, as raccum. */
 static int F(rgemm)(int64_t m, int64_t n, int64_t k, const R *a, int64_t lda,
                     const R *b, int64_t ldb, R *c, int64_t ldc) {
-  for (int64_t j = 0; j < n; j++) memset(c + j * ldc, 0, sizeof(R) * m);
-  return F(raccum)(m, n, k, a, lda, b, ldb, c, ldc);
+  return product(RDT, 1, n, m, k, (strided){b, ldb, 1}, (strided){a, lda, 1},
+                 c, ldc);
 }
 
 /* A merge's work on its [k] roots (secular), element by element. */
@@ -4315,10 +4310,8 @@ static int F(ge2gb)(T *a, int64_t m, int64_t k, int64_t ld, T *tauq,
     int64_t jb = wn < kd ? wn : kd, kb = kd + jb;
     T *c = a + i0 * ld + i0 + kd, *c2 = c + kd * ld;
     /* Z into B's first kd rows, then c's first kd rows take H1ᴴ. */
-    memset(z1, 0, sizeof(T) * kd * wn);
-    memset(b, 0, sizeof(T) * kd * wn);
-    if (!F(gemm)(kd, wn, h, 1, F(op_h)(v, kd), F(op)(c, ld, 1), z1, wn, s) ||
-        !F(gemm)(kd, wn, kd, 1, F(op_h)(t, kd), F(op)(z1, wn, 1), b, wn, s) ||
+    if (!F(gemm)(kd, wn, h, 0, F(op_h)(v, kd), F(op)(c, ld, 1), z1, wn, s) ||
+        !F(gemm)(kd, wn, kd, 0, F(op_h)(t, kd), F(op)(z1, wn, 1), b, wn, s) ||
         !F(gemm)(kd, wn, kd, -1, F(op)(v, kd, 1), F(op)(b, wn, 1), c, ld, s))
       return 0;
     /* Their LQ, c = L H2ᴴ, as the QR of cᴴ = H2 Lᴴ. */
@@ -4331,23 +4324,19 @@ static int F(ge2gb)(T *a, int64_t m, int64_t k, int64_t ld, T *tauq,
     for (int64_t j = 0; j < wn; j++)
       for (int64_t r = 0; r < kd; r++) c[r * ld + j] = CONJ(y[j * kd + r]);
     /* U = [V1 Y] below the first kd rows, B's last jb rows V2ᴴ. */
-    memset(zv, 0, sizeof(T) * kd * jb);
-    memset(y1, 0, sizeof(T) * m2 * jb);
-    if (!F(gemm)(kd, jb, wn, 1, F(op)(b, wn, 1), F(op)(v2, kd, 1), zv, jb,
+    if (!F(gemm)(kd, jb, wn, 0, F(op)(b, wn, 1), F(op)(v2, kd, 1), zv, jb,
                  s) ||
-        !F(gemm)(m2, jb, wn, 1, F(op)(c2, ld, 1), F(op)(v2, kd, 1), y1, jb,
+        !F(gemm)(m2, jb, wn, 0, F(op)(c2, ld, 1), F(op)(v2, kd, 1), y1, jb,
                  s) ||
         !F(gemm)(m2, jb, kd, -1, F(op)(v + kd * kd, kd, 1), F(op)(zv, jb, 1),
                  y1, jb, s))
       return 0;
-    for (int64_t r = 0; r < m2; r++) {
+    for (int64_t r = 0; r < m2; r++)
       memcpy(u + r * 2 * kd, v + (kd + r) * kd, sizeof(T) * kd);
-      memset(u + r * 2 * kd + kd, 0, sizeof(T) * jb);
-    }
     for (int64_t r = 0; r < jb; r++)
       for (int64_t j = 0; j < wn; j++)
         b[(kd + r) * wn + j] = CONJ(v2[j * kd + r]);
-    if (!F(gemm)(m2, jb, jb, 1, F(op)(y1, jb, 1), F(op)(t2, kd, 1), u + kd,
+    if (!F(gemm)(m2, jb, jb, 0, F(op)(y1, jb, 1), F(op)(t2, kd, 1), u + kd,
                  2 * kd, s) ||
         !F(gemm)(m2, jb, kb, -1, F(op)(u, 2 * kd, 1), F(op)(b, wn, 1), c2, ld,
                  s))
@@ -5394,8 +5383,7 @@ static int F(eig)(const call *c, int64_t b, T *x, arena *s) {
      from row i + 1. */
   F(trevc)(n, h, wr, wi, xm, cn, xv);
   T *v = CPLX ? (T *)vo : vr;
-  for (int64_t i = 0; i < nn; i++) v[i] = 0;
-  if (!F(gemm)(n, n, n, 1, F(op)(z, 1, n), F(op)(xm, 1, n), v, n, s) ||
+  if (!F(gemm)(n, n, n, 0, F(op)(z, 1, n), F(op)(xm, 1, n), v, n, s) ||
       (hi > lo &&
        !F(back)(&M(a, lo + 1, lo), 1, n, AS_STORED, tau + lo, hi - lo,
                 hi - lo, n, v + (lo + 1) * n, n, AS_COLUMNS, ws, s)))
