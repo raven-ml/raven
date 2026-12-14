@@ -205,6 +205,9 @@ New:
 - On the CPU, a loop whose results of 16 MiB or more die reuses their memory,
   where one in three took new pages: `Nx.add` to 32 MiB of float32 takes 1.25
   ms, from 1.77, on 10 threads of a Core Ultra 5 235.
+- On the CPU, a padded max pooling and a padded convolution's gradient take up
+  to a quarter less time: the memory of the padded copy returns as the operation
+  ends, not at a later collection.
 - On the CPU, an operation that broadcasts a column of a narrow float or a 4-bit
   integer along the rows of a matrix takes about half the time or less.
 - On the CPU, `Nx.fma` over bfloat16 takes less than half the time, with the

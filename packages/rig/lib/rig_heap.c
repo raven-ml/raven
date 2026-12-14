@@ -561,8 +561,8 @@ value caml_rig_heap_reserve(value v_n, value v_budget) {
   return Val_true;
 }
 
-/* The bytes the collector has returned, ever, of buffers made before the
-   last major cycle ended, and the number of major cycles seen ended (see
+/* The bytes returned, ever, by a collection or a free, of buffers made before
+   the last major cycle ended, and the number of major cycles seen ended (see
    [slice_end]). A buffer's block holds the cycles seen ended when it was
    made: a buffer made and dropped within one cycle was never held live. */
 static LINED(_Atomic intnat) heap_collected;
@@ -1149,6 +1149,20 @@ static void heap_finalize(value v) {
   size_t size = p->size;
   free(h);
   heap_return(f, cycle, base, size);
+}
+
+/* Gives up the buffer's array [v] now, as its collection would: the last
+   array over the bytes returns them, [v] or a view. [v] is left over no
+   bytes, for which its collection has nothing to return. */
+value caml_rig_heap_end(value v) {
+  struct caml_ba_array *b = Caml_ba_array_val(v);
+  if (b->dim[0] == 0) return Val_unit;
+  heap_finalize(v);
+  b->proxy = NULL;
+  b->data = NULL;
+  b->dim[0] = 0;
+  *heap_mark(b) = 0;
+  return Val_unit;
 }
 
 /* Whether [caml_rig_heap_init] ran in this process. */

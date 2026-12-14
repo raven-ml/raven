@@ -4228,18 +4228,18 @@ module Conv = struct
     done;
     Rig.allocated Rig.host
 
-  (* The bytes the host holds more after [f ()], its cache included, which count
-     every buffer it held at once, below a quarter more than [bytes]: one more
-     copy of a 1 MB input passes that. One uncounted run comes first, and the
-     count before is read settled, so that no memory collected late serves the
-     counted run. *)
+  (* [f ()] runs where the host may hold a quarter more than [bytes] beyond what
+     it held: the budget counts every buffer held at once, also one [f] frees
+     before it returns, and one more copy of a 1 MB input passes it, which
+     raises. One run without the budget comes first. *)
   let held msg ~bytes f =
     ignore (f ());
-    let before = settled () in
-    let y = f () in
-    let grew = Rig.allocated Rig.host - before in
-    less ~msg int ~than:(5 * bytes / 4) grew;
-    Nx.sync y
+    let budget = Rig.budget Rig.host in
+    Rig.set_budget Rig.host (settled () + (5 * bytes / 4));
+    Fun.protect ~finally:(fun () -> Rig.set_budget Rig.host budget) @@ fun () ->
+    match f () with
+    | y -> Nx.sync y
+    | exception e -> failf "%s: %s" msg (Printexc.to_string e)
 
   (* An input of [[4; 32; 32; 64]] and a [[oc; 3; 3; ic]] kernel of [dt], the
      input's values [x], ready on the host. *)

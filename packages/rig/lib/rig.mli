@@ -989,7 +989,8 @@ val failure : unit -> string option
        array {!Buffer.read}, {!Buffer.write} or {!Buffer.export} made of it,
        is unreachable, the OCaml collector collects it, on whichever domain
        the collector runs. A prepared submission keeps the buffers it uses
-       reachable ({!Submission}). {!Buffer.free} skips this step.}
+       reachable ({!Submission}). {!Buffer.free} skips this step, but for
+       those arrays.}
     {- {e Waiting.} It waits until every point of its stamps, and of the
        work that used it through {!Submission.unordered} refs, which rig
        records beside the stamps, is reached or dropped.}
@@ -1141,7 +1142,7 @@ val failure : unit -> string option
        them pass the room at the default [custom_major_ratio], and the room
        bounds dropped memory before they do: an allocation that finds none
        reclaims, as below.}
-    {- The host keeps collected buffers of {!Buffer.paged_from} bytes or
+    {- The host keeps returned buffers of {!Buffer.paged_from} bytes or
        more for reuse. It keeps up to 32 MiB of them, and beyond that only
        while the bytes of its kept and live buffers together stay within the
        peak of its live buffers over the collector's current and previous
@@ -1193,7 +1194,7 @@ val budget : t -> int
 val allocated : t -> int
 (** [allocated d] is the bytes that [d] holds now of the memory that counts
     in its budget ({!section-reclaim}), its cache included, each region as
-    {!allocation} counts it. On {!host} it leaves out the collected buffers
+    {!allocation} counts it. On {!host} it leaves out the returned buffers
     the host keeps for reuse ({!free_cache}). They count in the host's
     budget, and an allocation frees them before the budget refuses it, so
     an allocation of [budget host - allocated host] bytes, as {!allocation}
@@ -1282,7 +1283,7 @@ val free_cache : t -> unit
     [d]'s work on other devices' values ({!section-loss}), but for the waits of
     work not yet done, and, where [d]'s driver's interface says so, the driver's
     memory, also once the work using it is done. On {!host}, it frees the
-    collected buffers the host keeps for reuse, and the blocks rig keeps for
+    returned buffers the host keeps for reuse, and the blocks rig keeps for
     later submits that no submit holds. On a lost [d] it raises no
     {!Lost}. *)
 

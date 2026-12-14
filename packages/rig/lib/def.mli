@@ -422,9 +422,9 @@ and alloc = {
   mutable why : string;  (** The last take's or free's reason. *)
   mutable entry : entry; [@atomic]
       (** The allocation's entry, {!Memory.no_entry} for host memory no
-          device borrowed and once a free let it go ({!Rig.Buffer.free}). Set
-          under [owner]'s lock, and read without it: the read orders the
-          reader's access to the entry's stamps, which C initialised. *)
+          device borrowed. Set under [owner]'s lock, and read without it: the
+          read orders the reader's access to the entry's stamps, which C
+          initialised. *)
   mutable token : token;
       (** Puts [entry] on [owner]'s release list once collected.
           {!Memory.no_token} for host memory until its first borrow, and for
@@ -434,7 +434,7 @@ and alloc = {
           ({!Rig.Buffer.free}). *)
   size : int;
       (** Its bytes: its bigarray's for host memory, its entry's otherwise.
-          A free that lets [keep] and [entry] go leaves it. *)
+          A free that lets [keep] go leaves it. *)
 }
 (** The type for one lifetime of an allocation, which every memory record
     over it shares: its claim, and the token that releases its entry. A

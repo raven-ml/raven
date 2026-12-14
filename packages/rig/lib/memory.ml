@@ -227,6 +227,7 @@ type bytes_ba =
    float32 product, one 16-column sliver a thread, took 2.4 us with its
    output 16 bytes past a line against 1.7 on one. *)
 external heap_bytes : int -> int -> bytes_ba = "caml_rig_heap_bytes"
+external heap_end : bytes_ba -> unit = "caml_rig_heap_end" [@@noalloc]
 external heap_footprint : int -> int = "caml_rig_heap_footprint" [@@noalloc]
 external heap_drop : unit -> unit = "caml_rig_heap_drop"
 external heap_trim : int -> unit = "caml_rig_heap_trim"
@@ -812,6 +813,11 @@ let let_go_word d =
   Lock.release d.live.lock;
   word_unmapped d
 
+(* Returns the host memory [keep] to the host's heap now, where its collection
+   would: a view that outlives it holds the bytes until its own. The caller's
+   bigarray stays the caller's. *)
+let end_keep = function Heap ba -> heap_end ba | Nothing | Bigarray _ -> ()
+
 (* Gives [e]'s region back to its driver, and its bytes to their keeper; or
    later ([waits]). *)
 let give_back (e : entry) : Dev.given =
@@ -820,7 +826,8 @@ let give_back (e : entry) : Dev.given =
     match e.backing with
     | Driver_memory { region; _ } -> free_region d region
     | Io_memory region -> free_io d region
-    | Kept _ ->
+    | Kept keep ->
+        end_keep keep;
         let_go ();
         Dev.Given
   in
@@ -1166,20 +1173,14 @@ let release_hold_now t h =
 
 (* Under [a]'s owner's lock, which a borrow's first entry takes too: puts
    [a]'s entry on the release list as [a]'s collection would, and lets go of
-   the host memory [a] keeps, which returns once the entry no longer keeps it
-   and the collector frees it. [kept] becomes [a]'s token: it releases the
+   the host memory [a] keeps. [kept] becomes [a]'s token: it releases the
    reference [a] took on the stamps once [a] is collected. Every reader of
    [a]'s entry checks its buffer live first, and [a]'s buffers are dead, but
-   a walk of the stamps that began before keeps reading them. An entry of
-   host memory keeps its bytes, so [a] lets it go; another entry stays, so
-   that a dead buffer keeps its place ({!Rig.Buffer.overlaps}). *)
+   a walk of the stamps that began before keeps reading them. *)
 let[@poll error] release_locked ((a : alloc), kept) =
   token_link a.token;
   a.token <- kept;
-  a.keep <- Nothing;
-  match a.entry.backing with
-  | Kept _ -> a.entry <- no_entry
-  | Driver_memory _ | Io_memory _ -> ()
+  a.keep <- Nothing
 
 (* The token that releases the stamps [st] once collected, or [no_token] if
    [a]'s owner's list is closed: [a]'s memory then returns at its
@@ -1194,9 +1195,15 @@ let stamps_token (a : alloc) st =
       stamps_unref st;
       raise e
 
+(* Memory no device borrowed has no entry to wait for, so it returns at
+   once. *)
 let release_early (a : alloc) =
   let st = a.entry.stamps in
-  if st = 0 then Dev.protect a.owner release_locked (a, no_token)
+  if st = 0 then begin
+    let keep = a.keep in
+    Dev.protect a.owner release_locked (a, no_token);
+    end_keep keep
+  end
   else
     let kept = stamps_token a st in
     if kept != no_token then Dev.protect a.owner release_locked (a, kept)

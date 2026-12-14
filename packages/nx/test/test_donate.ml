@@ -764,38 +764,41 @@ let in_place ~msg ~bytes grew =
 let copied ~msg ~bytes grew =
   at_least ~msg:(msg ^ ": a fresh result") int ~than:bytes grew
 
+(* [f (Nx.donate x)], and whether it lies over [x]'s memory, whose place a dead
+   buffer keeps. The host's count of bytes cannot tell: a freed donor leaves it
+   as a fresh result enters it. *)
+let over_donor f x =
+  let own x = Nx.Repr.read ~by:"test" x A.buffer in
+  let b = own x in
+  let y = f (Nx.donate x) in
+  (y, Rig.Buffer.overlaps b (own y))
+
 (* A value made from OCaml data or a bigarray's copy, or over an array its
    caller gives up, owns its memory, which its donation then writes; one over
    an array its caller keeps shares it. *)
 let test_made_in_place () =
   let n = 1 lsl 16 in
   let xs = Array.make n 1. in
-  let negated ~msg make =
-    let y, grew = grown_on Rig.host make (fun x -> Nx.neg (Nx.donate x)) in
+  let negated ~msg ~in_place x =
+    let y, over = over_donor Nx.neg x in
     equal ~msg (array float_exact) (Array.make n (-1.)) (elements y);
-    grew
+    equal ~msg:(msg ^ ": over the donor's memory") bool in_place over
   in
-  let in_place ~msg make =
-    less ~msg:(msg ^ ": no memory of the result's size") int ~than:(4 * n)
-      (negated ~msg make)
-  in
-  in_place ~msg:"Nx.create" (fun () -> Nx.create f32 [| n |] xs);
-  in_place ~msg:"Nx.init" (fun () -> Nx.init f32 [| n |] (fun _ -> 1.));
-  in_place ~msg:"Nx.of_bigarray" (fun () ->
-      Nx.of_bigarray
-        (Bigarray.genarray_of_array1
-           (Bigarray.Array1.init Bigarray.float32 Bigarray.c_layout n (fun _ ->
-                1.))));
-  in_place ~msg:"Nx.Repr.unsafe_of_array" (fun () ->
-      Nx.Repr.unsafe_of_array Nx.Host.v (A.of_array D.Float32 [| n |] xs));
-  at_least ~msg:"Nx.Repr.of_array: a fresh result" int ~than:(4 * n)
-    (negated ~msg:"Nx.Repr.of_array" (fun () ->
-         Nx.Repr.of_array Nx.Host.v (A.of_array D.Float32 [| n |] xs)));
+  negated ~msg:"Nx.create" ~in_place:true (Nx.create f32 [| n |] xs);
+  negated ~msg:"Nx.init" ~in_place:true (Nx.init f32 [| n |] (fun _ -> 1.));
+  negated ~msg:"Nx.of_bigarray" ~in_place:true
+    (Nx.of_bigarray
+       (Bigarray.genarray_of_array1
+          (Bigarray.Array1.init Bigarray.float32 Bigarray.c_layout n (fun _ ->
+               1.))));
+  negated ~msg:"Nx.Repr.unsafe_of_array" ~in_place:true
+    (Nx.Repr.unsafe_of_array Nx.Host.v (A.of_array D.Float32 [| n |] xs));
+  negated ~msg:"Nx.Repr.of_array" ~in_place:false
+    (Nx.Repr.of_array Nx.Host.v (A.of_array D.Float32 [| n |] xs));
   let ones () =
     Bigarray.Array1.init Bigarray.float32 Bigarray.c_layout n (fun _ -> 1.)
   in
-  at_least ~msg:"Nx.Host.wrap: a fresh result" int ~than:(4 * n)
-    (negated ~msg:"Nx.Host.wrap" (fun () -> Nx.Host.wrap [| n |] (ones ())));
+  negated ~msg:"Nx.Host.wrap" ~in_place:false (Nx.Host.wrap [| n |] (ones ()));
   let b = ones () in
   ignore (Nx.neg (Nx.donate (Nx.Host.wrap [| n |] b)));
   equal ~msg:"Nx.Host.wrap: the bigarray" float_exact 1. b.{n - 1}
@@ -803,11 +806,7 @@ let test_made_in_place () =
 (* Whether [consume (Nx.donate r)] writes its result over [r]'s memory: [None]
    for a result of no element, which has no memory to write. *)
 let written_over consume r =
-  if Nx.numel r = 0 then None
-  else
-    let own x = Nx.Repr.read ~by:"test" x A.buffer in
-    let b = own r in
-    Some (Rig.Buffer.overlaps b (own (consume (Nx.donate r))))
+  if Nx.numel r = 0 then None else Some (snd (over_donor consume r))
 
 let numbers r = written_over Nx.neg r
 let truths r = written_over Nx.logical_not r
@@ -1251,17 +1250,15 @@ let test_where_in_place () =
    memory. *)
 let test_strided_copied () =
   let n = 1 lsl 16 in
-  let make () =
-    let a =
-      A.of_array D.Float32
-        [| 2 * n |]
-        (Array.init (2 * n) (fun i -> Float.of_int (i mod 2)))
-    in
-    let odd = A.move (Slice [| { start = 1; count = n; step = 2 } |]) a in
-    Nx.Repr.unsafe_of_array Nx.Host.v (Option.get odd)
+  let a =
+    A.of_array D.Float32
+      [| 2 * n |]
+      (Array.init (2 * n) (fun i -> Float.of_int (i mod 2)))
   in
-  let y, grew = grown_on Rig.host make (fun x -> Nx.neg (Nx.donate x)) in
-  copied ~msg:"every other element" ~bytes:(4 * n) grew;
+  let odd = A.move (Slice [| { start = 1; count = n; step = 2 } |]) a in
+  let x = Nx.Repr.unsafe_of_array Nx.Host.v (Option.get odd) in
+  let y, over = over_donor Nx.neg x in
+  equal ~msg:"over the donor's memory" bool false over;
   equal (array float_exact) (Array.make n (-1.)) (elements y)
 
 (* A value that is a broadcast of the first row of memory it owns, of as
@@ -1269,20 +1266,16 @@ let test_strided_copied () =
    which would store every row into that one row, so it computes into fresh
    memory, and every row it does not set keeps the donor's elements. *)
 let test_broadcast_copied () =
-  let make () =
-    let a =
-      A.of_array D.Float32 [| 12 |]
-        (Array.init 12 (fun i -> Float.of_int ((i mod 4) + 1)))
-    in
-    let row = A.move (Slice [| { start = 0; count = 4; step = 1 } |]) a in
-    let wide = A.move (Broadcast [| 3; 4 |]) (Option.get row) in
-    Nx.Repr.unsafe_of_array Nx.Host.v (Option.get wide)
+  let a =
+    A.of_array D.Float32 [| 12 |]
+      (Array.init 12 (fun i -> Float.of_int ((i mod 4) + 1)))
   in
+  let row = A.move (Slice [| { start = 0; count = 4; step = 1 } |]) a in
+  let wide = A.move (Broadcast [| 3; 4 |]) (Option.get row) in
+  let x = Nx.Repr.unsafe_of_array Nx.Host.v (Option.get wide) in
   let nines = Nx.create f32 [| 4 |] (Array.make 4 9.) in
-  let y, grew =
-    grown_on Rig.host make (fun x -> Nx.set Nx.[ L [ 1 ] ] nines (Nx.donate x))
-  in
-  copied ~msg:"a broadcast" ~bytes:48 grew;
+  let y, over = over_donor (Nx.set Nx.[ L [ 1 ] ] nines) x in
+  equal ~msg:"over the donor's memory" bool false over;
   equal ~msg:"the rows" (array float_exact)
     [| 1.; 2.; 3.; 4.; 9.; 9.; 9.; 9.; 1.; 2.; 3.; 4. |]
     (elements y)

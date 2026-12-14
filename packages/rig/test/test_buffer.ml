@@ -957,25 +957,165 @@ let test_free_why () =
     (Some "donated to f", Some "donated to f")
     (B.dead b, B.dead v)
 
-(* Freed host memory that a device borrowed returns once the device's work on it
-   ran and the collector has run, while the buffer is still reachable. *)
+(* The collector runs no cycle in the host frees below: each settles it first,
+   so that what earlier tests dropped returns before and not during. *)
+let settled () =
+  collect Rig.host;
+  Gc.full_major ();
+  Rig.allocated Rig.host
+
+(* Freed host memory returns at the free, while its buffer is reachable: the
+   next buffer of its size is over it. The freed buffer's collection then
+   returns nothing, so the memory stays the new buffer's alone. Only fills and
+   blits reach the bytes: an array of {!B.read} would hold them until it is
+   collected. *)
 let test_free_host () =
+  let made n c =
+    let b = B.create Rig.host n in
+    B.fill b c;
+    b
+  in
+  List.iter
+    (fun n ->
+      let msg = Printf.sprintf "%d bytes: " n in
+      let before = settled () in
+      let h = B.create Rig.host n in
+      let at = Support.at h in
+      equal ~msg:(msg ^ "freed") bool true (B.free h);
+      equal ~msg:(msg ^ "allocated once freed") int before
+        (Rig.allocated Rig.host);
+      let b = made n 'b' in
+      if n >= B.paged_from then
+        equal ~msg:(msg ^ "the next buffer of its size") int at (Support.at b);
+      ignore (Sys.opaque_identity h);
+      ignore (settled ());
+      let other = made n 'o' in
+      not_equal ~msg:(msg ^ "one after the freed buffer's collection") int
+        (Support.at b) (Support.at other);
+      equal ~msg:(msg ^ "the next buffer's bytes") string (String.make n 'b')
+        (contents b);
+      equal ~msg:(msg ^ "both freed") (pair bool bool) (true, true)
+        (B.free b, B.free other);
+      equal ~msg:(msg ^ "allocated once both are") int before
+        (Rig.allocated Rig.host))
+    [ 1; 64; kib; B.paged_from; B.paged_from + 4093; 1 lsl 20 ]
+
+(* Buffers of no bytes have no memory of their own: a free of one leaves the
+   others. *)
+let test_free_empty () =
+  let a = B.create Rig.host 0 and b = B.create Rig.host 0 in
+  let before = Rig.allocated Rig.host in
+  equal ~msg:"freed" bool true (B.free a);
+  equal ~msg:"the other" string "" (bytes b);
+  equal ~msg:"the other, freed" bool true (B.free b);
+  equal ~msg:"allocated" int before (Rig.allocated Rig.host);
+  equal ~msg:"another made" string "" (bytes (B.create Rig.host 0))
+
+(* Freed host memory that a device borrowed returns through a host allocation
+   once the device's work on it ran, with no collection, while the buffer is
+   still reachable. *)
+let test_free_host_borrowed () =
   let d, p = P.open_ "buffer:free-host" in
   let n = 1 lsl 20 in
   let h = B.create Rig.host n in
+  let at = Support.at h in
   ignore
     (submit ~args:one (writes d) ~buffers:[| require_some (B.borrow d h) |]);
-  let settle () =
-    collect Rig.host;
-    Gc.full_major ();
-    Rig.allocated Rig.host
-  in
-  let before = settle () in
+  let before = settled () in
   equal ~msg:"freed" bool true (B.free h);
-  at_least ~msg:"while the work on it is queued" int ~than:before (settle ());
+  let other = B.create Rig.host n in
+  not_equal ~msg:"a buffer while the work is queued" int at (Support.at other);
+  equal ~msg:"allocated meanwhile" int (before + n) (Rig.allocated Rig.host);
   ignore (P.run p);
-  at_most ~msg:"once the work ran" int ~than:(before - n) (settle ());
-  ignore (Sys.opaque_identity h)
+  ignore (B.create Rig.host 0);
+  ignore (B.create d 0);
+  equal ~msg:"allocated once the work ran" int before (Rig.allocated Rig.host);
+  equal ~msg:"a buffer then" int at (Support.at (B.create Rig.host n));
+  ignore (Sys.opaque_identity (h, other))
+
+(* An array that outlives the function a host access gave it to holds freed
+   memory, borrowed before or not: its bytes stay, and no buffer is over them
+   until the array is collected. *)
+let test_free_host_viewed borrowed () =
+  let d, _ = P.open_ (Printf.sprintf "buffer:free-viewed-%b" borrowed) in
+  let n = B.paged_from in
+  let h = filled n 'h' in
+  let at = Support.at h in
+  if borrowed then ignore (require_some (B.borrow d h));
+  let view = ref (Some (B.read h Bigarray.char (fun a -> a))) in
+  let before = settled () in
+  equal ~msg:"freed" bool true (B.free h);
+  ignore (B.create Rig.host 0);
+  ignore (B.create d 0);
+  ignore (B.create Rig.host 0);
+  equal ~msg:"allocated while the array lives" int before
+    (Rig.allocated Rig.host);
+  let other = filled n 'o' in
+  not_equal ~msg:"a buffer while the array lives" int at (Support.at other);
+  let a = Option.get !view in
+  equal ~msg:"the array's bytes" string (String.make n 'h')
+    (String.init n (Bigarray.Array1.get a));
+  view := None;
+  equal ~msg:"allocated once it is collected" int before (settled ());
+  equal ~msg:"a buffer then" int at (Support.at (B.create Rig.host n));
+  ignore (Sys.opaque_identity (h, other))
+
+(* Memory a loop frees is no debt of the collector's: 400 results, 20 times the
+   ceiling's amount of them dropped at once, complete no cycle for it. *)
+let test_free_host_pace () =
+  let n = 1 lsl 20 in
+  ignore (settled ());
+  Fun.protect ~finally:(fun () -> Rig.set_ceiling 50) @@ fun () ->
+  Rig.set_ceiling 1;
+  let before = Rig.ceiling_cycles () and base = Rig.allocated Rig.host in
+  for _ = 1 to 400 do
+    let b = B.create Rig.host n in
+    equal ~msg:"held at once" int (base + n) (Rig.allocated Rig.host);
+    ignore (B.free b : bool)
+  done;
+  equal ~msg:"cycles for the ceiling" int before (Rig.ceiling_cycles ())
+
+(* Two domains: each buffer one of them makes both race to end, one by a free,
+   the other by a take whose buffer it then frees. One of the two wins, and the
+   bytes of the buffers each makes, fills and frees beside stay its own. *)
+let test_free_host_domains () =
+  let n = B.paged_from and rounds = 2000 in
+  let before = settled () in
+  let turn = Array.init 2 (fun _ -> Atomic.make 0) in
+  let raced = Array.init rounds (fun _ -> B.create Rig.host 256) in
+  let ends who b =
+    match
+      if who = 0 then B.free b
+      else Option.fold ~none:false ~some:B.free (Support.donated b)
+    with
+    | won -> if won then 1 else 0
+    | exception Invalid_argument _ -> 0
+  in
+  let run who () =
+    let mine = Char.chr (Char.code 'a' + who) and won = ref 0 and own = ref 0 in
+    for i = 0 to rounds - 1 do
+      Atomic.set turn.(who) (i + 1);
+      while Atomic.get turn.(1 - who) <= i do
+        Domain.cpu_relax ()
+      done;
+      won := !won + ends who raced.(i);
+      let b = filled n mine in
+      let whole =
+        B.read b Bigarray.char (fun a ->
+            a.{0} = mine && a.{n / 2} = mine && a.{n - 1} = mine)
+      in
+      if whole && B.free b then incr own
+    done;
+    (!won, !own)
+  in
+  let other = Domain.spawn (run 1) in
+  let won, own = run 0 () in
+  let won', own' = Domain.join other in
+  equal ~msg:"the raced buffers, each ended once" int rounds (won + won');
+  equal ~msg:"each domain's own buffers whole and freed" (pair int int)
+    (rounds, rounds) (own, own');
+  ignore (Sys.opaque_identity raced);
+  equal ~msg:"allocated" int before (settled ())
 
 (* A free where a take would be [None] is [false] and changes nothing: of a part
    of the memory, of memory a claim reads or a keep holds, of memory outside the
@@ -2508,8 +2648,20 @@ let () =
              test "a freed buffer's memory returns once its work is done"
                test_free;
              test "a free given a reason kills with it" test_free_why;
-             test "freed host memory returns once a device's work on it ran"
+             test "freed host memory returns at once, and once"
                test_free_host;
+             test "a free of no bytes leaves other empty buffers"
+               test_free_empty;
+             test "freed host memory returns once a device's work on it ran"
+               test_free_host_borrowed;
+             test "an array that outlives a free holds its host memory"
+               (test_free_host_viewed false);
+             test "an array that outlives a free holds borrowed host memory"
+               (test_free_host_viewed true);
+             test "a loop that frees its results owes the collector nothing"
+               test_free_host_pace;
+             test "two domains free and take host memory, each once"
+               test_free_host_domains;
              test "a free where a take would be refused changes nothing"
                test_free_refused;
              test "a free of a dead buffer raises" test_free_dead;
