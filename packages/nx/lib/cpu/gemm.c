@@ -1826,7 +1826,13 @@ int nx_gemm_contract_with(const nx_cpu_gemm *g, int acc, int order,
     if (narrow && !p.keeps_a) {
       int apart = writes_apart(&p);
       nx_gemm_transpose(&p);
-      if (!streams(&p) || writes_apart(&p) > apart) nx_gemm_transpose(&p);
+      /* An a too large for the caches is streamed whatever R's layout:
+         turned back, all of it would be packed. On mochi, on 12 cores, a
+         4096 × 8 × 4096 float32 product takes 744 µs so against 1472. */
+      int large = adjacent(&p, B, CON) &&
+                  p.ext[COL] * p.ext[CON] * p.w > FEW_SLIVERS_BYTES;
+      if (!streams(&p) || (!large && writes_apart(&p) > apart))
+        nx_gemm_transpose(&p);
     }
     fastest(&p);
     p.a_in = in_place(&p, A);

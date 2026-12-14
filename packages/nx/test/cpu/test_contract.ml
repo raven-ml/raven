@@ -2543,6 +2543,18 @@ let large_examples ~draw () =
         false );
     ]
 
+(* More rows than columns, a past 32 MiB, which the cpu backend streams where it
+   lies one step apart along k and packs where it is stepped, as here. *)
+let tall_examples ~draw () =
+  let f32 = D.Any D.Float32 and plain = Elements.plain 2 in
+  [
+    lazy
+      (make ~draw ~acc:f32 ~out:f32
+         ([||], [| 2050 |], [| 5 |], [| 4100 |])
+         (f32, { plain with stepped = true })
+         (f32, plain) None 7);
+  ]
+
 let by_columns_examples ?draw variants =
   let plain = Elements.plain 2 in
   List.concat_map
@@ -2819,6 +2831,7 @@ let cpu (b : Support.backend) =
                @ depth_one_examples ~draw depth_one_layouts
                @ edge_examples ~draw edge_layouts
                @ by_columns_examples ~draw by_columns_layouts
+               @ tall_examples ~draw ()
                @ [ packed_group ~draw () ])
             "a contraction's bits through any layout of its operands are their \
              C-contiguous copies'"
