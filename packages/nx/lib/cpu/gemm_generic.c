@@ -30,20 +30,18 @@
 #define KERNEL(name, T, FMA)                                                \
   static void name(int64_t m, int64_t n, int64_t k, const void *va,         \
                    int64_t a_row, int64_t a_k, const void *vb, int64_t b_k, \
-                   void *vc, int64_t ldc, nx_cpu_from from) {               \
+                   void *vc, int64_t ldc, int add) {                        \
     for (int64_t i0 = 0; i0 < m; i0 += MR) {                                \
       int64_t rows = m - i0 < MR ? m - i0 : MR;                             \
       const T *a = (const T *)va + i0 * a_row, *b = vb;                     \
-      T *c = (T *)vc + i0 * ldc, t[MR][NR];                                 \
-      for (int64_t i = 0; i < rows; i++)                                    \
-        for (int64_t j = 0; j < n; j++)                                     \
-          t[i][j] = from == NX_CPU_FROM_ZERO ? 0 : c[i * ldc + j];          \
+      T *c = (T *)vc + i0 * ldc, t[MR][NR] = {0};                           \
       for (int64_t p = 0; p < k; p++, a += a_k, b += b_k)                   \
         for (int64_t i = 0; i < rows; i++)                                  \
           for (int64_t j = 0; j < n; j++)                                   \
             t[i][j] = FMA(a[i * a_row], b[j], t[i][j]);                     \
       for (int64_t i = 0; i < rows; i++)                                    \
-        for (int64_t j = 0; j < n; j++) c[i * ldc + j] = t[i][j];           \
+        for (int64_t j = 0; j < n; j++)                                     \
+          c[i * ldc + j] = add ? c[i * ldc + j] + t[i][j] : t[i][j];        \
     }                                                                       \
   }
 
@@ -65,17 +63,15 @@
     }                                                                       \
   }
 
-/* Adds each of [r] rows' element of [a], [lda] apart, times each of the
-   [n] elements of [b] into the row's accumulators at [y], [ldy] apart,
-   from them or from +0 as [from] says (cpu.h's axpy). */
+/* Sets each of [r] rows of [n] outputs at [y], [ldy] apart, to the row's
+   element of [a], [lda] apart, times [b]'s (cpu.h's axpy). */
 #define AXPY(name, T, FMA)                                                  \
   static void name(const void *va, int64_t lda, int64_t r, const void *vb,  \
-                   int64_t n, void *vy, int64_t ldy, nx_cpu_from from) {    \
+                   int64_t n, void *vy, int64_t ldy) {                      \
     const T *a = va, *b = vb;                                               \
     for (int64_t i = 0; i < r; i++) {                                       \
       T x = a[i * lda], *y = (T *)vy + i * ldy;                             \
-      for (int64_t j = 0; j < n; j++)                                       \
-        y[j] = FMA(x, b[j], from == NX_CPU_FROM_ZERO ? 0 : y[j]);           \
+      for (int64_t j = 0; j < n; j++) y[j] = FMA(x, b[j], 0);               \
     }                                                                       \
   }
 

@@ -119,12 +119,10 @@
 enum { O, LSE, Q, K, V };
 
 /* A run of a block's keys that one step reaches, from key [j] of the
-   block: [n] keys, key i's value at v + i·vs, read in place or staged, its
-   key at position ka + i·kk of the keys' array. */
+   block: [n] keys, key i's key and value at positions ka + i·kk and
+   va + i·vk of their arrays. */
 typedef struct {
   int j, n;
-  const void *v;
-  int64_t vs;
   int64_t ka, kk, va, vk;
 } run;
 

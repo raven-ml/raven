@@ -153,21 +153,17 @@ static inline nx_cpu_run nx_cpu_convert(int s, int d) {
    units, keep one association. */
 #define NX_CPU_CHAIN_TERMS 256
 
-/* Where a microkernel's sums start: the tile's outputs, or +0, the tile
-   then only written. */
-typedef enum { NX_CPU_FROM_TILE, NX_CPU_FROM_ZERO } nx_cpu_from;
-
-/* A contraction's microkernel adds to the [m] × [n] outputs at [c], n at
-   most NR, output (i, j) at c + (i·ldc + j)·w, the products of [k] steps:
-   step p's element of a's row i at a + (i·a_row + p·a_k)·w, of b's column
-   j at b + (p·b_k + j)·w. It runs MR rows at a time, so that b's steps
-   stay in the caches across them, and reads b as nx_cpu_b_read says. Each
-   output adds its products in increasing p, each fused into its addition,
-   to the start [from] names. */
+/* A contraction's microkernel sums, for each of the [m] × [n] outputs at
+   [c], n at most NR, output (i, j) at c + (i·ldc + j)·w, the products of
+   [k] steps: step p's element of a's row i at a + (i·a_row + p·a_k)·w, of
+   b's column j at b + (p·b_k + j)·w. It runs MR rows at a time, so that
+   b's steps stay in the caches across them, and reads b as nx_cpu_b_read
+   says. Each sum takes its products in increasing p from +0, each fused
+   into its addition, then is added to its output where [add], else
+   written over it. */
 typedef void (*nx_cpu_kernel)(int64_t m, int64_t n, int64_t k, const void *a,
                               int64_t a_row, int64_t a_k, const void *b,
-                              int64_t b_k, void *c, int64_t ldc,
-                              nx_cpu_from from);
+                              int64_t b_k, void *c, int64_t ldc, int add);
 
 /* How a microkernel reads a: an element at a time, so that a is read in
    place however its rows lie; or MR elements of a step at once, from a
@@ -196,13 +192,12 @@ typedef enum {
 typedef void (*nx_cpu_dot)(const void *a, int64_t lda, int r, const void *b,
                            int64_t n, void *y, int64_t ldy);
 
-/* An axpy adds, for each of [r] rows, the element of [a] at a + i·lda·w
-   times each of the [n] contiguous elements of [b] into row i's [n]
-   contiguous accumulators at y + i·ldy·w, each fused, to the start
-   [from] names: a product of a depth of one in chain order. */
+/* An axpy sets, for each of [r] rows, row i's [n] contiguous outputs at
+   y + i·ldy·w to the element of [a] at a + i·lda·w times each of the [n]
+   contiguous elements of [b], fused into +0: a product of a depth of one
+   in chain order. */
 typedef void (*nx_cpu_axpy)(const void *a, int64_t lda, int64_t r,
-                            const void *b, int64_t n, void *y, int64_t ldy,
-                            nx_cpu_from from);
+                            const void *b, int64_t n, void *y, int64_t ldy);
 
 /* A lane tile sets y[i·ldy + j], for each of [r] rows of a, row i's
    element t at a + (i·lda + t·a_k)·w, and each of the [c] contiguous

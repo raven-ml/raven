@@ -331,12 +331,6 @@ static void start(const problem *p, int64_t e, int64_t i0, int64_t i1,
   }
 }
 
-/* Where an integer sum's tiles start in the block of k from [pc]. */
-static nx_cpu_from from(const problem *p, int64_t pc) {
-  return pc == 0 && p->op[INIT].x == NULL ? NX_CPU_FROM_ZERO
-                                          : NX_CPU_FROM_TILE;
-}
-
 /* Chain order */
 
 /* An operand's block as a kernel reads it: its first element at [at],
@@ -607,7 +601,7 @@ static src panel_sliver(const panel *c, int64_t e, int64_t v, int64_t j,
    tile, so that tile's frame holds no buffer, which macOS would probe page
    by page at each call. */
 static __attribute__((noinline)) void tile_apart(
-    const problem *p, nx_cpu_micro k, nx_cpu_from f, int64_t kc, src a, src b,
+    const problem *p, nx_cpu_micro k, int add, int64_t kc, src a, src b,
     int64_t e, int64_t i, int64_t j, int64_t m, int64_t n) {
   _Alignas(ALIGN) uint8_t t[NX_CPU_TILE];
   const int64_t *s = p->op[DST].st;
@@ -621,23 +615,24 @@ static __attribute__((noinline)) void tile_apart(
     nx_box out = {.extent = {1, rows, n},
                   .first = {at, 0},
                   .step = {{0, s[ROW], s[COL]}, {0, k.nr, 1}}};
-    if (f == NX_CPU_FROM_TILE) nx_copy_box(t, base, &in, 8 * w);
+    if (add) nx_copy_box(t, base, &in, 8 * w);
     k.f(rows, n, kc, a.at + r0 * a.row * w, a.row, a.k, b.at, b.k, t, k.nr,
-        f);
+        add);
     nx_copy_box(base, t, &out, 8 * w);
   }
 }
 
 /* The kernel's sums of a's rows [i, i + m) and b's columns [j, j + n) of
-   element [e] over [kc] steps of k from [a] and [b], started as [f] says:
-   in place where R's columns are adjacent, else through a buffer. */
-static void put(const problem *p, nx_cpu_micro k, nx_cpu_from f, int64_t kc,
+   element [e] over [kc] steps of k from [a] and [b], added into R where
+   [add], else written: in place where R's columns are adjacent, else
+   through a buffer. */
+static void put(const problem *p, nx_cpu_micro k, int add, int64_t kc,
                 src a, src b, int64_t e, int64_t i, int64_t j, int64_t m,
                 int64_t n) {
   const int64_t *s = p->op[DST].st;
   if (s[COL] == 1 || n == 1)
-    k.f(m, n, kc, a.at, a.row, a.k, b.at, b.k, at_r(p, e, i, j), s[ROW], f);
-  else tile_apart(p, k, f, kc, a, b, e, i, j, m, n);
+    k.f(m, n, kc, a.at, a.row, a.k, b.at, b.k, at_r(p, e, i, j), s[ROW], add);
+  else tile_apart(p, k, add, kc, a, b, e, i, j, m, n);
 }
 
 /* Adds the [n] elements at [t], [ts] apart, into R's outputs at [r],
@@ -660,26 +655,6 @@ static void add_row(const problem *p, uint8_t *r, int64_t step,
       for (int64_t j = 0; j < n; j++) y[j] += x[j];
     else
       for (int64_t j = 0; j < n; j++) y[j * step] += x[j * ts];
-  }
-}
-
-/* Adds a block's sums into R: the kernel computes them from +0 into a
-   buffer, MR rows at a time, each row then added into R's. Apart from
-   tile, as tile_apart is, for its buffer. */
-static __attribute__((noinline)) void joined(const problem *p,
-                                             nx_cpu_micro k, int64_t kc,
-                                             src a, src b, int64_t e,
-                                             int64_t i, int64_t j, int64_t m,
-                                             int64_t n) {
-  _Alignas(ALIGN) uint8_t t[NX_CPU_TILE];
-  int w = p->w;
-  for (int64_t r0 = 0; r0 < m; r0 += k.mr) {
-    int64_t rows = min64(k.mr, m - r0);
-    k.f(rows, n, kc, a.at + r0 * a.row * w, a.row, a.k, b.at, b.k, t, k.nr,
-        NX_CPU_FROM_ZERO);
-    for (int64_t r = 0; r < rows; r++)
-      add_row(p, at_r(p, e, i + r0 + r, j), p->op[DST].st[COL],
-              t + r * k.nr * w, 1, n);
   }
 }
 
@@ -716,20 +691,16 @@ static __attribute__((noinline)) void finish(const problem *p, int64_t e,
 static void tile(const problem *p, nx_cpu_micro k, int64_t pc, int64_t kc,
                  src a, src b, int64_t e, int64_t i, int64_t j, int64_t m,
                  int64_t n) {
-  if (!blocked(p)) {
-    put(p, k, from(p, pc), kc, a, b, e, i, j, m, n);
-    return;
-  }
-  int w = p->w;
-  for (int64_t q = 0; q < kc; q += NX_CPU_CHAIN_TERMS) {
-    int64_t len = min64(NX_CPU_CHAIN_TERMS, kc - q);
+  int w = p->w, floats = blocked(p);
+  int held = floats ? p->init_is_dst : p->op[INIT].x != NULL;
+  int64_t terms = floats ? NX_CPU_CHAIN_TERMS : kc;
+  for (int64_t q = 0; q < kc; q += terms) {
+    int64_t len = min64(terms, kc - q);
     src aq = {a.at + q * a.k * w, a.row, a.k};
     src bq = {b.at + q * b.k * w, b.row, b.k};
-    if (pc + q == 0 && !p->init_is_dst)
-      put(p, k, NX_CPU_FROM_ZERO, len, aq, bq, e, i, j, m, n);
-    else joined(p, k, len, aq, bq, e, i, j, m, n);
+    put(p, k, pc + q > 0 || held, len, aq, bq, e, i, j, m, n);
   }
-  if (pc + kc == p->ext[CON] && p->op[INIT].x && !p->init_is_dst)
+  if (floats && !held && p->op[INIT].x && pc + kc == p->ext[CON])
     finish(p, e, i, j, m, n);
 }
 
@@ -1671,12 +1642,10 @@ static void outer_unit(int64_t lo, int64_t hi, int worker, void *ctx) {
     if (a_in) a = oa->x->base + pos(p, A, e, i0, 0, 0) * w, lda = oa->st[ROW];
     else stage_at(p, A, e, i0, 0, 0, ROW, CON, r, 1, (uint8_t *)a, r);
     if (od->sp[ROW] == NULL)
-      f->axpy(a, lda, r, b, n, at_r(p, e, i0, 0), od->st[ROW],
-              NX_CPU_FROM_ZERO);
+      f->axpy(a, lda, r, b, n, at_r(p, e, i0, 0), od->st[ROW]);
     else
       for (int64_t i = 0; i < r; i++)
-        f->axpy(a + i * lda * w, 1, 1, b, n, at_r(p, e, i0 + i, 0), 0,
-                NX_CPU_FROM_ZERO);
+        f->axpy(a + i * lda * w, 1, 1, b, n, at_r(p, e, i0 + i, 0), 0);
   }
   nx_cpu_give(s);
 }

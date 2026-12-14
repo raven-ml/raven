@@ -58,16 +58,13 @@ static const int64_t ones64[8] = {-1, -1, -1, -1};
 #define MASK32(q) _mm256_loadu_si256((const __m256i *)(ones32 + 8 - (q)))
 #define MASK64(q) _mm256_loadu_si256((const __m256i *)(ones64 + 4 - (q)))
 
-#define LOADC(LOAD, MLOAD, ZERO, W, i)                             \
-  if (from == NX_CPU_FROM_ZERO || i >= rows) {                     \
-    c##i##0 = ZERO;                                                \
-    c##i##1 = ZERO;                                                \
-  } else if (n == 2 * W) {                                         \
-    c##i##0 = LOAD(y + i * ldc);                                   \
-    c##i##1 = LOAD(y + i * ldc + W);                               \
-  } else {                                                         \
-    c##i##0 = MLOAD(y + i * ldc, m0);                              \
-    c##i##1 = MLOAD(y + i * ldc + W, m1);                          \
+#define ADDC(ADD, LOAD, MLOAD, W, i)                    \
+  if (i < rows && n == 2 * W) {                         \
+    c##i##0 = ADD(c##i##0, LOAD(y + i * ldc));          \
+    c##i##1 = ADD(c##i##1, LOAD(y + i * ldc + W));      \
+  } else if (i < rows) {                                \
+    c##i##0 = ADD(c##i##0, MLOAD(y + i * ldc, m0));     \
+    c##i##1 = ADD(c##i##1, MLOAD(y + i * ldc + W, m1)); \
   }
 #define STOREC(STORE, MSTORE, W, i)            \
   if (i < rows && n == 2 * W) {                \
@@ -116,10 +113,13 @@ static const int64_t ones64[8] = {-1, -1, -1, -1};
   M("(%[" p "],%[r3],1)", 10, 11)              \
   M("(%[" p "],%[" s "],4)", 12, 13)           \
   M("(%[" p "],%[r5],1)", 14, 15)
-#define ASM_LOAD(at, c0, c1) \
-  "vmovups " at ", %%ymm" #c0 "\n\tvmovups 32" at ", %%ymm" #c1 "\n\t"
 #define ASM_STORE(at, c0, c1) \
   "vmovups %%ymm" #c0 ", " at "\n\tvmovups %%ymm" #c1 ", 32" at "\n\t"
+#define ASM_ADD(ADD, at, c0, c1)                \
+  ADD " " at ", %%ymm" #c0 ", %%ymm" #c0 "\n\t" \
+  ADD " 32" at ", %%ymm" #c1 ", %%ymm" #c1 "\n\t"
+#define ASM_ADD_F32(at, c0, c1) ASM_ADD("vaddps", at, c0, c1)
+#define ASM_ADD_F64(at, c0, c1) ASM_ADD("vaddpd", at, c0, c1)
 #define ASM_ZERO(at, c0, c1)                                 \
   "vxorps %%ymm" #c0 ", %%ymm" #c0 ", %%ymm" #c0 "\n\t"     \
   "vxorps %%ymm" #c1 ", %%ymm" #c1 ", %%ymm" #c1 "\n\t"
@@ -127,13 +127,14 @@ static const int64_t ones64[8] = {-1, -1, -1, -1};
 #define ASM_TIMES(s)                    \
   "lea (%[" s "],%[" s "],2), %[r3]\n\t" \
   "lea (%[" s "],%[" s "],4), %[r5]\n\t"
-/* The tile from [START], each accumulator's start: [BC] and [FMA] are
-   the dtype's broadcast and VFMADD231, [d1] to [d3] the bytes of 1 to 3
-   elements and [d4] of 4. Where [pf], the next tile's rows of a and of
-   the outputs, 6·rs and 6·ldc on, are prefetched, b3 pointing at each. */
-#define ASM_TILE(START, BC, FMA, d1, d2, d3, d4)  \
+/* The tile, each accumulator from +0: [BC] and [FMA] are the dtype's
+   broadcast and VFMADD231, [d1] to [d3] the bytes of 1 to 3 elements and
+   [d4] of 4. Where [pf], the next tile's rows of a and of the outputs, 6·rs
+   and 6·ldc on, are prefetched, b3 pointing at each; where [add], the
+   outputs are added by [ADD] before the stores. */
+#define ASM_TILE(ADD, BC, FMA, d1, d2, d3, d4)    \
   ASM_TIMES("ldc")                                \
-  ASM_SIX(START, "y", "ldc")                      \
+  ASM_SIX(ASM_ZERO, "y", "ldc")                   \
   "test %[pf], %[pf]\n\t"                         \
   "jz 5f\n\t"                                     \
   "lea (%[y],%[r3],2), %[b3]\n\t"                 \
@@ -168,47 +169,48 @@ static const int64_t ones64[8] = {-1, -1, -1, -1};
   "jnz 3b\n\t"                                    \
   "4:\n\t"                                        \
   ASM_TIMES("ldc")                                \
+  "cmpl $0, %[add]\n\t"                           \
+  "je 7f\n\t"                                     \
+  ASM_SIX(ADD, "y", "ldc")                        \
+  "7:\n\t"                                        \
   ASM_SIX(ASM_STORE, "y", "ldc")
-#define ASM_RUN(START, BC, FMA, d1, d2, d3, d4)                         \
-  __asm__ volatile(ASM_TILE(START, BC, FMA, d1, d2, d3, d4)             \
-                   : [a] "+r"(a), [b] "+r"(b), [nb] "+r"(nb),           \
-                     [nr] "+r"(nr), [r3] "=&r"(r3), [r5] "=&r"(r5),     \
-                     [b3] "=&r"(b3)                                     \
-                   : [y] "r"(y), [rs] "r"(rs), [bk] "r"(bk),            \
-                     [ldc] "r"(lc), [pf] "r"(pf)                        \
-                   : "cc", "memory", "xmm0", "xmm1", "xmm2", "xmm4",    \
-                     "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10",   \
-                     "xmm11", "xmm12", "xmm13", "xmm14", "xmm15")
 
-/* [name] adds a tile of MR rows of a, a_row elements apart, its elements
-   along k adjacent, and b's [k] steps, b_k apart, into the MR × NR
-   outputs at [y], ldc apart, from [from]; the next tile's lines
+/* [name] sums a tile of MR rows of a, a_row elements apart, its elements
+   along k adjacent, and b's [k] steps, b_k apart, into the MR × NR outputs
+   at [y], ldc apart, added to them where [add]; the next tile's lines
    prefetched where [pf]. */
-#define ASM_KERNEL(name, T, BC, FMA, d1, d2, d3, d4)                         \
+#define ASM_KERNEL(name, T, ADD, BC, FMA, d1, d2, d3, d4)                    \
   static inline __attribute__((always_inline)) void name(                   \
       const T *a, int64_t a_row, const T *b, int64_t b_k, int64_t k, T *y,  \
-      int64_t ldc, nx_cpu_from from, int64_t pf) {                          \
+      int64_t ldc, int add, int64_t pf) {                                   \
     int64_t nb = k / KU, nr = k % KU, r3, r5, b3;                           \
     int64_t rs = a_row * (int64_t)sizeof(T), bk = b_k * (int64_t)sizeof(T), \
             lc = ldc * (int64_t)sizeof(T);                                  \
-    if (from == NX_CPU_FROM_ZERO)                                           \
-      ASM_RUN(ASM_ZERO, BC, FMA, d1, d2, d3, d4);                           \
-    else ASM_RUN(ASM_LOAD, BC, FMA, d1, d2, d3, d4);                        \
+    __asm__ volatile(ASM_TILE(ADD, BC, FMA, d1, d2, d3, d4)                 \
+                     : [a] "+r"(a), [b] "+r"(b), [nb] "+r"(nb),             \
+                       [nr] "+r"(nr), [r3] "=&r"(r3), [r5] "=&r"(r5),       \
+                       [b3] "=&r"(b3)                                       \
+                     : [y] "r"(y), [rs] "r"(rs), [bk] "r"(bk),              \
+                       [ldc] "r"(lc), [pf] "r"(pf), [add] "m"(add)          \
+                     : "cc", "memory", "xmm0", "xmm1", "xmm2", "xmm4",      \
+                       "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10",     \
+                       "xmm11", "xmm12", "xmm13", "xmm14", "xmm15");        \
   }
-ASM_KERNEL(tile_asm_f32, float, "vbroadcastss", "vfmadd231ps", 4, 8, 12, 16)
-ASM_KERNEL(tile_asm_f64, double, "vbroadcastsd", "vfmadd231pd", 8, 16, 24,
-           32)
-#define NO_ASM(a, a_row, b, b_k, k, y, ldc, from, pf)
+ASM_KERNEL(tile_asm_f32, float, ASM_ADD_F32, "vbroadcastss", "vfmadd231ps", 4,
+           8, 12, 16)
+ASM_KERNEL(tile_asm_f64, double, ASM_ADD_F64, "vbroadcastsd", "vfmadd231pd", 8,
+           16, 24, 32)
+#define NO_ASM(a, a_row, b, b_k, k, y, ldc, add, pf)
 
 /* [name]: tiles of MR rows by [TILE] where it reads b whole and a's
    elements along k are adjacent ([FAST]); others, and a last tile of
    fewer rows, one step of k at a time. Before a tile, the next tile's
    first lines of a and of the outputs are prefetched. */
 #define KERNEL(name, T, V, W, MASK, LOAD, MLOAD, BLOAD, STORE, MSTORE,      \
-               BCAST, FMA, ZERO, FAST, TILE)                                \
+               BCAST, FMA, ADD, ZERO, FAST, TILE)                           \
   static void name(int64_t m, int64_t n, int64_t k, const void *va,         \
                    int64_t a_row, int64_t a_k, const void *vb, int64_t b_k, \
-                   void *vc, int64_t ldc, nx_cpu_from from) {               \
+                   void *vc, int64_t ldc, int add) {                        \
     __m256i m0 = MASK(n < W ? n : W), m1 = MASK(n > W ? n - W : 0);         \
     int64_t i0 = 0;                                                         \
     for (; FAST && a_k == 1 && i0 + MR <= m; i0 += MR) {                    \
@@ -218,7 +220,7 @@ ASM_KERNEL(tile_asm_f64, double, "vbroadcastsd", "vfmadd231pd", 8, 16, 24,
         _mm_prefetch((const char *)(a + i * a_row), _MM_HINT_T0);           \
         _mm_prefetch((const char *)(y + i * ldc), _MM_HINT_T0);             \
       }                                                                     \
-      TILE(a, a_row, vb, b_k, k, y, ldc, from, i0 + 2 * MR <= m);           \
+      TILE(a, a_row, vb, b_k, k, y, ldc, add, i0 + 2 * MR <= m);            \
     }                                                                       \
     for (; i0 < m; i0 += MR) {                                              \
       int64_t rows = m - i0 < MR ? m - i0 : MR;                             \
@@ -228,11 +230,13 @@ ASM_KERNEL(tile_asm_f64, double, "vbroadcastsd", "vfmadd231pd", 8, 16, 24,
         _mm_prefetch((const char *)(a + i * a_row), _MM_HINT_T0);           \
         _mm_prefetch((const char *)(y + i * ldc), _MM_HINT_T0);             \
       }                                                                     \
-      ROWS(DECL, V, T);                                                     \
-      ROWS(LOADC, LOAD, MLOAD, ZERO, W);                                    \
+      ROWS(DECL, V, T, ZERO);                                               \
       for (int64_t p = 0, q = 0; p < k; p++, q += a_k, b += b_k) {          \
         V b0 = BLOAD(b, m0), b1 = BLOAD(b + W, m1), ai;                     \
         ROWS(STEP, BCAST, FMA);                                             \
+      }                                                                     \
+      if (add) {                                                            \
+        ROWS(ADDC, ADD, LOAD, MLOAD, W);                                    \
       }                                                                     \
       ROWS(STOREC, STORE, MSTORE, W);                                       \
     }                                                                       \
@@ -245,28 +249,28 @@ ASM_KERNEL(tile_asm_f64, double, "vbroadcastsd", "vfmadd231pd", 8, 16, 24,
 #define TILES(name, T, NR)                                                   \
   static void name(int64_t m, int64_t n, int64_t k, const void *a,          \
                    int64_t a_row, int64_t a_k, const void *b, int64_t b_k,  \
-                   void *c, int64_t ldc, nx_cpu_from from) {                \
+                   void *c, int64_t ldc, int add) {                         \
     (n == NR ? whole_##T : edge_##T)(m, n, k, a, a_row, a_k, b, b_k, c, ldc, \
-                                     from);                                 \
+                                     add);                                  \
   }
 
 KERNEL(whole_f32, float, __m256, 8, MASK32, _mm256_loadu_ps,
        _mm256_maskload_ps, WHOLE32, _mm256_storeu_ps, _mm256_maskstore_ps,
-       _mm256_broadcast_ss, _mm256_fmadd_ps, _mm256_setzero_ps(), 1,
-       tile_asm_f32)
+       _mm256_broadcast_ss, _mm256_fmadd_ps, _mm256_add_ps,
+       _mm256_setzero_ps(), 1, tile_asm_f32)
 KERNEL(edge_f32, float, __m256, 8, MASK32, _mm256_loadu_ps,
        _mm256_maskload_ps, _mm256_maskload_ps, _mm256_storeu_ps,
        _mm256_maskstore_ps, _mm256_broadcast_ss, _mm256_fmadd_ps,
-       _mm256_setzero_ps(), 0, NO_ASM)
+       _mm256_add_ps, _mm256_setzero_ps(), 0, NO_ASM)
 TILES(kernel_f32, f32, 16)
 KERNEL(whole_f64, double, __m256d, 4, MASK64, _mm256_loadu_pd,
        _mm256_maskload_pd, WHOLE64, _mm256_storeu_pd, _mm256_maskstore_pd,
-       _mm256_broadcast_sd, _mm256_fmadd_pd, _mm256_setzero_pd(), 1,
-       tile_asm_f64)
+       _mm256_broadcast_sd, _mm256_fmadd_pd, _mm256_add_pd,
+       _mm256_setzero_pd(), 1, tile_asm_f64)
 KERNEL(edge_f64, double, __m256d, 4, MASK64, _mm256_loadu_pd,
        _mm256_maskload_pd, _mm256_maskload_pd, _mm256_storeu_pd,
        _mm256_maskstore_pd, _mm256_broadcast_sd, _mm256_fmadd_pd,
-       _mm256_setzero_pd(), 0, NO_ASM)
+       _mm256_add_pd, _mm256_setzero_pd(), 0, NO_ASM)
 TILES(kernel_f64, f64, 8)
 
 /* The integers' kernels, modulo their width, as unsigned numbers, which
@@ -295,8 +299,8 @@ TILES(kernel_f64, f64, 8)
    is stored. */
 
 #define LOADB16(b, b0, b1) LOAD2(b, b0, b1, 16)
-#define START16(y, c0, c1) LOAD2(y, c0, c1, 16)
-#define FINISH16(y, c0, c1, from) STORE2(y, c0, c1, 16)
+#define FINISH16(y, c0, c1, add) \
+  (PUT(y, c0, add, 16), PUT((y) + 16, c1, add, 16))
 #define BCAST16(p) _mm256_set1_epi16((int16_t) * (p))
 #define MAC32(a, b, c) _mm256_add_epi32(c, _mm256_mullo_epi32(a, b))
 #define MAC16(a, b, c) _mm256_add_epi16(c, _mm256_mullo_epi16(a, b))
@@ -307,17 +311,17 @@ TILES(kernel_f64, f64, 8)
    product. */
 #define BCAST8(p) _mm256_set1_epi8((char)*(p))
 #define LOADB8(b, b0, b1) (b0 = VLOAD(b), b1 = _mm256_srli_epi16(b0, 8))
-#define START8(y, c0, c1) (c0 = VLOAD(y), c1 = _mm256_srli_epi16(c0, 8))
-#define FINISH8(y, c0, c1, from)                                         \
-  VSTORE(y, _mm256_or_si256(_mm256_and_si256(c0, _mm256_set1_epi16(255)), \
-                            _mm256_slli_epi16(c1, 8)))
+#define FINISH8(y, c0, c1, add)                                       \
+  PUT(y,                                                              \
+      _mm256_or_si256(_mm256_and_si256(c0, _mm256_set1_epi16(255)),   \
+                      _mm256_slli_epi16(c1, 8)),                      \
+      add, 8)
 
-INTS(kernel_u32, uint32_t, 16, LOADB32, BCAST32, MAC32, START32, FINISH32)
-INTS(kernel_u16, uint16_t, 32, LOADB16, BCAST16, MAC16, START16, FINISH16)
-INTS(kernel_u8, uint8_t, 32, LOADB8, BCAST8, MAC16, START8, FINISH8)
+INTS(kernel_u32, uint32_t, 16, LOADB32, BCAST32, MAC32, FINISH32)
+INTS(kernel_u16, uint16_t, 32, LOADB16, BCAST16, MAC16, FINISH16)
+INTS(kernel_u8, uint8_t, 32, LOADB8, BCAST8, MAC16, FINISH8)
 
-/* Quads: c0 holds columns 0 to 3, two pair sums each, c1 columns 4 to 7.
-   The tile starts from zero and adds its outputs at the end. */
+/* Quads: c0 holds columns 0 to 3, two pair sums each, c1 columns 4 to 7. */
 #define WIDEN_S(p) _mm256_cvtepi8_epi16(_mm_loadu_si128((const __m128i *)(p)))
 #define WIDEN_U(p) _mm256_cvtepu8_epi16(_mm_loadu_si128((const __m128i *)(p)))
 #define LOADB_S(b, b0, b1) (b0 = WIDEN_S(b), b1 = WIDEN_S((b) + 4))
@@ -325,18 +329,13 @@ INTS(kernel_u8, uint8_t, 32, LOADB8, BCAST8, MAC16, START8, FINISH8)
 #define BCAST_S(p) _mm256_cvtepi8_epi16(_mm_set1_epi32((int32_t) * (p)))
 #define BCAST_U(p) _mm256_cvtepu8_epi16(_mm_set1_epi32((int32_t) * (p)))
 #define MADD(a, b, c) _mm256_add_epi32(c, _mm256_madd_epi16(a, b))
-#define START_Q(y, c0, c1) (c0 = c1 = _mm256_setzero_si256())
 /* VPHADDD sums each column's pairs within 128-bit halves, giving columns
    0 1 4 5 | 2 3 6 7; VPERMQ puts them in order. */
-#define FINISH_Q(y, c0, c1, from)                                         \
-  {                                                                       \
-    __m256i s = _mm256_permute4x64_epi64(_mm256_hadd_epi32(c0, c1), 0xD8); \
-    if (from == NX_CPU_FROM_TILE) s = _mm256_add_epi32(s, VLOAD(y));      \
-    VSTORE(y, s);                                                         \
-  }
+#define FINISH_Q(y, c0, c1, add) \
+  PUT(y, _mm256_permute4x64_epi64(_mm256_hadd_epi32(c0, c1), 0xD8), add, 32)
 
-INTS(kernel_sq, uint32_t, 8, LOADB_S, BCAST_S, MADD, START_Q, FINISH_Q)
-INTS(kernel_uq, uint32_t, 8, LOADB_U, BCAST_U, MADD, START_Q, FINISH_Q)
+INTS(kernel_sq, uint32_t, 8, LOADB_S, BCAST_S, MADD, FINISH_Q)
+INTS(kernel_uq, uint32_t, 8, LOADB_U, BCAST_U, MADD, FINISH_Q)
 
 QDOT(quads_dot_s8, WIDEN_S, 4, MADD)
 QDOT(quads_dot_u8, WIDEN_U, 4, MADD)

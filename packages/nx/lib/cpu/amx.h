@@ -75,6 +75,13 @@
 #define NX_AMX_FMA32(x, y, z) NX_AMX_FMA32_SKIP(x, y, z, 0)
 #define NX_AMX_FMA64(x, y, z) NX_AMX_FMA64_SKIP(x, y, z, 0)
 
+/* A pointwise sum: with bit 63 (vector mode) and bit 28 (Y skipped and
+   taken as 1), z[z][i] += x[i] for the one Z row [z], 0-63, X read from
+   its byte [x]. */
+#define NX_AMX_ADD (1ull << 63 | 1ull << 28)
+#define NX_AMX_ADDX32(x, z) NX_AMX_FMA32_SKIP(x, 0, z, NX_AMX_ADD)
+#define NX_AMX_ADDX64(x, z) NX_AMX_FMA64_SKIP(x, 0, z, NX_AMX_ADD)
+
 /* A column of Z into Y (extr_v.md, bit 26 clear; bits 28-29 1 for 32-bit
    lanes, 0 for 64-bit): Y's 16 lanes at byte offset [y], bits 0-8, take
    Z's lane c / 4 of the rows 4i + c mod 4, c in bits 20-25:

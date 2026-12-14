@@ -193,42 +193,22 @@
     else name##_whole(a, lda, r, b, n, y, ldy);                          \
   }
 
-/* One row's axpy: [n] elements from [y]'s start [Y](j) of the vector at
-   j, [SY](j) of the scalar. */
-#define AXPY_ROW(T, W, SFMA, Y, SY)                                      \
-  {                                                                      \
-    int64_t j = 0;                                                       \
-    for (; j + 4 * W <= n; j += 4 * W) {                                 \
-      VT y0 = FMA(Y(j), x, LOAD(b + j));                                 \
-      VT y1 = FMA(Y(j + W), x, LOAD(b + j + W));                         \
-      VT y2 = FMA(Y(j + 2 * W), x, LOAD(b + j + 2 * W));                 \
-      VT y3 = FMA(Y(j + 3 * W), x, LOAD(b + j + 3 * W));                 \
-      STORE(y + j, y0);                                                  \
-      STORE(y + j + W, y1);                                              \
-      STORE(y + j + 2 * W, y2);                                          \
-      STORE(y + j + 3 * W, y3);                                          \
-    }                                                                    \
-    for (; j + W <= n; j += W) STORE(y + j, FMA(Y(j), x, LOAD(b + j))); \
-    for (; j < n; j++) y[j] = SFMA(s, b[j], SY(j));                      \
-  }
-#define AXPY_HELD(j) LOAD(y + (j))
-#define AXPY_HELD_S(j) y[j]
-#define AXPY_ZERO(j) zero
-#define AXPY_ZERO_S(j) 0
-
-/* [name], cpu.h's axpy, adding the scalars by [SFMA]. */
+/* [name], cpu.h's axpy, taking the scalars by [SFMA]. */
 #define AXPY(name, T, W, SFMA)                                           \
   static void name(const void *va, int64_t lda, int64_t r,               \
-                   const void *vb, int64_t n, void *vy, int64_t ldy,     \
-                   nx_cpu_from from) {                                   \
+                   const void *vb, int64_t n, void *vy, int64_t ldy) {   \
     const T *a = va, *b = vb;                                            \
     VT zero = BCAST(0);                                                  \
     for (int64_t i = 0; i < r; i++) {                                    \
       T s = a[i * lda], *y = (T *)vy + i * ldy;                          \
       VT x = BCAST(s);                                                   \
-      if (from == NX_CPU_FROM_ZERO)                                      \
-        AXPY_ROW(T, W, SFMA, AXPY_ZERO, AXPY_ZERO_S)                     \
-      else AXPY_ROW(T, W, SFMA, AXPY_HELD, AXPY_HELD_S)                  \
+      int64_t j = 0;                                                     \
+      for (; j + 4 * W <= n; j += 4 * W)                                 \
+        for (int64_t v = j; v < j + 4 * W; v += W)                       \
+          STORE(y + v, FMA(zero, x, LOAD(b + v)));                       \
+      for (; j + W <= n; j += W)                                         \
+        STORE(y + j, FMA(zero, x, LOAD(b + j)));                         \
+      for (; j < n; j++) y[j] = SFMA(s, b[j], 0);                        \
     }                                                                    \
   }
 

@@ -26,6 +26,9 @@ typedef struct {
   uint8_t *lo, *hi; /* blocks each: the mask's least and greatest */
   uint8_t sees[ROWS], hides[ROWS], drops[ROWS], picks[ROWS];
   uint8_t bad[KEYS]; /* a value not finite */
+  const T *v;        /* the block's values: key vj + i's at v + i·vs, */
+  int64_t vs;        /* i < vn */
+  int vj, vn;
   run runs[KEYS];
 } F(scratch);
 
@@ -64,21 +67,28 @@ static int F(any_bad)(const T *x, int64_t n) {
   return any != 0;
 }
 
-/* The values of the runs [x->runs], [n] of them: in place, or staged into
-   vf at their place in the block. */
+/* The values of the block's [n] runs, from its first key present to its
+   last: one run's in place where they are read so, else staged into vf, an
+   absent key's 0. Its weight is 0 too, so that it adds nothing to a sum but
+   a +0, which can make a -0 +0, as the result's last + 0 does. */
 static void F(values_of)(const att *c, F(scratch) *x, int n) {
   const nx_array *v = &c->a[V];
-  for (int g = 0; g < n; g++) {
-    run *u = &x->runs[g];
-    if (c->v_in) {
-      u->v = (const T *)v->base + u->va;
-      u->vs = u->vk;
-    } else {
-      nx_cpu_stage_as(v, u->va, c->vd, u->vk, c->dv, u->n, DT,
-                      (uint8_t *)(x->vf + u->j * c->dv), c->dv);
-      u->v = x->vf + u->j * c->dv;
-      u->vs = c->dv;
-    }
+  const run *u = x->runs, *end = u + n;
+  x->vj = u->j;
+  x->vn = end[-1].j + end[-1].n - u->j;
+  if (n == 1 && c->v_in) {
+    x->v = (const T *)v->base + u->va;
+    x->vs = u->vk;
+    return;
+  }
+  x->v = x->vf;
+  x->vs = c->dv;
+  for (; u < end; u++) {
+    T *at = x->vf + (u->j - x->vj) * c->dv, *past = at + u->n * c->dv;
+    nx_cpu_stage_as(v, u->va, c->vd, u->vk, c->dv, u->n, DT, (uint8_t *)at,
+                    c->dv);
+    if (u + 1 < end)
+      memset(past, 0, sizeof(T) * (size_t)((u[1].j - u->j - u->n) * c->dv));
   }
 }
 
@@ -189,20 +199,17 @@ static void F(rescale)(const att *c, F(scratch) *x, int r) {
 /* Row r's products of the pairs [use] marks alone into its part, as the
    kernel adds them: from +0 in increasing key, each fused into its sum. */
 static void F(picked)(const att *c, F(scratch) *x, const uint8_t *use, int r,
-                      int nr, int nk) {
+                      int nk) {
   int64_t dv = c->dv;
   T *y = x->part + r * dv;
   memset(y, 0, sizeof(T) * (size_t)dv);
-  const T *p = x->s + r * KEYS;
-  const uint8_t *vis = use + r * nk;
-  for (int u = 0; u < nr; u++) {
-    const run *g = &x->runs[u];
-    for (int i = 0; i < g->n; i++) {
-      if (!vis[g->j + i]) continue;
-      T pj = p[g->j + i];
-      const T *v = (const T *)g->v + i * g->vs;
-      for (int64_t e = 0; e < dv; e++) y[e] = FMA(pj, v[e], y[e]);
-    }
+  const T *p = x->s + r * KEYS + x->vj;
+  const uint8_t *vis = use + r * nk + x->vj;
+  for (int i = 0; i < x->vn; i++) {
+    if (!vis[i]) continue;
+    T pj = p[i];
+    const T *v = x->v + i * x->vs;
+    for (int64_t e = 0; e < dv; e++) y[e] = FMA(pj, v[e], y[e]);
   }
 }
 
@@ -316,7 +323,7 @@ static void F(unit)(att *c, F(scratch) *x, int64_t u) {
         for (int j = 0; j < v->n; j += c->nr) {
           int n = v->n - j < c->nr ? v->n - j : c->nr;
           c->pv(rows, n, dk, x->q, dk, 1, x->kt + v->j + j, KEYS,
-                x->s + v->j + j, KEYS, NX_CPU_FROM_ZERO);
+                x->s + v->j + j, KEYS, 0);
         }
       else
         for (int i = 0; i < rows; i++) {
@@ -379,12 +386,8 @@ static void F(unit)(att *c, F(scratch) *x, int64_t u) {
     int picking = 0;
     if (hidden || dropping) {
       for (int j = 0; j < nk; j++) x->bad[j] = 0;
-      for (int g = 0; g < nr; g++) {
-        const run *v = &x->runs[g];
-        for (int j = 0; j < v->n; j++)
-          x->bad[v->j + j] =
-              (uint8_t)F(any_bad)((const T *)v->v + j * v->vs, dv);
-      }
+      for (int j = 0; j < x->vn; j++)
+        x->bad[x->vj + j] = (uint8_t)F(any_bad)(x->v + j * x->vs, dv);
       for (int i = 0; i < rows; i++) {
         x->picks[i] = 0;
         if (!x->hides[i] && !x->drops[i]) continue;
@@ -410,29 +413,22 @@ static void F(unit)(att *c, F(scratch) *x, int64_t u) {
       for (int i = 0; i < rows; i++) {
         if (!x->sees[i]) continue;
         if (picking && x->picks[i]) {
-          F(picked)(c, x, use, i, nr, nk);
+          F(picked)(c, x, use, i, nk);
           continue;
         }
         memset(x->part + i * dv, 0, sizeof(T) * (size_t)dv);
-        for (int g = 0; g < nr; g++) {
-          const run *v = &x->runs[g];
-          c->gemv(dv, v->n, v->v, v->vs, x->s + i * KEYS + v->j,
-                  x->part + i * dv);
-        }
+        c->gemv(dv, x->vn, x->v, x->vs, x->s + i * KEYS + x->vj,
+                x->part + i * dv);
       }
     else {
       for (int64_t e = 0; e < dv; e += c->nr) {
         int n = (int)(dv - e < c->nr ? dv - e : c->nr);
-        for (int g = 0; g < nr; g++) {
-          const run *v = &x->runs[g];
-          c->pv(rows, n, v->n, x->s + v->j, KEYS, 1, (const T *)v->v + e,
-                v->vs, x->part + e, dv,
-                g == 0 ? NX_CPU_FROM_ZERO : NX_CPU_FROM_TILE);
-        }
+        c->pv(rows, n, x->vn, x->s + x->vj, KEYS, 1, x->v + e, x->vs,
+              x->part + e, dv, 0);
       }
       for (int i = 0; i < rows; i++)
         if (x->sees[i] && picking && x->picks[i])
-          F(picked)(c, x, use, i, nr, nk);
+          F(picked)(c, x, use, i, nk);
     }
     for (int i = 0; i < rows; i++)
       if (x->sees[i]) F(rescale)(c, x, i);

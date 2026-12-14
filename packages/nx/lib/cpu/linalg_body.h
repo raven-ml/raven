@@ -478,7 +478,7 @@ static void F(solve_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
   arena *s = &j->workers[worker], *all = s->workers;
   s->workers = NULL;
   for (int64_t u = lo; u < hi; u++) {
-    int64_t c0 = u * j->r / j->units, c1 = (u + 1) * j->r / j->units;
+    int64_t c0 = cut(j->r, j->units, u), c1 = cut(j->r, j->units, u + 1);
     if (!F(part)(j, c0, c1 - c0, s))
       __atomic_store_n(&j->failed, 1, __ATOMIC_RELAXED);
   }
@@ -1780,8 +1780,8 @@ static void F(q2_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
   arena *s = &j->workers[worker], *all = s->workers;
   s->workers = NULL;
   for (int64_t u = lo; u < hi; u++)
-    if (!F(q2_cols)(j->slots, j->n, j->c, j->ldc, u * j->n / j->units,
-                    (u + 1) * j->n / j->units, s))
+    if (!F(q2_cols)(j->slots, j->n, j->c, j->ldc, cut(j->n, j->units, u),
+                    cut(j->n, j->units, u + 1), s))
       __atomic_store_n(&j->failed, 1, __ATOMIC_RELAXED);
   s->workers = all;
 }

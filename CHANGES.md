@@ -200,8 +200,9 @@ New:
 - `Nx.attention` under `Nx.causal` and no lengths takes 15 to 30 µs less a call
   on an RTX 5000 Ada, outside `Rune.jit`: the constants of its mask are folded
   before the GPU reads it.
-- On the CPU, `Nx.eigh`, `Nx.svd` and `Nx.qr` of float matrices of 64 to 1024
-  rows take 4 to 8% less time.
+- On the CPU, `Nx.eigh`, `Nx.svd`, `Nx.qr`, `Nx.cholesky` and LU-based routines
+  of float matrices of 256 to 1024 rows take 8 to 25% less time, and a product
+  4096 deep 9%.
 - On the CPU, a scan along one long axis of a narrow float, as `Nx.cumsum`
   of a bfloat16 vector, takes about half the time: 1M elements in 0.63 ms,
   from 1.13, on one performance core of a Core Ultra 5 235, and 91 µs, from

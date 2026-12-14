@@ -31,8 +31,8 @@
 #define DOT_S(a, b, c) _mm256_dpbssd_epi32(c, a, b)
 #define DOT_U(a, b, c) _mm256_dpbuud_epi32(c, a, b)
 
-INTS(kernel_s8, uint32_t, 16, LOADB32, BCAST32, DOT_S, START32, FINISH32)
-INTS(kernel_u8, uint32_t, 16, LOADB32, BCAST32, DOT_U, START32, FINISH32)
+INTS(kernel_s8, uint32_t, 16, LOADB32, BCAST32, DOT_S, FINISH32)
+INTS(kernel_u8, uint32_t, 16, LOADB32, BCAST32, DOT_U, FINISH32)
 QDOT(quads_dot_s8, VLOAD, 8, DOT_S)
 QDOT(quads_dot_u8, VLOAD, 8, DOT_U)
 

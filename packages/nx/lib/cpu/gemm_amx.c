@@ -37,9 +37,10 @@
    call of a chain's block, 256 steps of k, is 1,024 outer products,
    against which the tile's stores from Z cost about 12%, four times the
    3% measured for a call of a KC block of 1024 steps; each call starts
-   from +0, which four outer products write, so that no call loads a
-   tile. An M1 has one unit per cluster of cores, which every core of
-   the cluster feeds: products run on all the performance cores, which on
+   from +0, which four outer products write, and adds the outputs of the
+   blocks before it to Z's rows as it stores them. An M1 has one unit per
+   cluster of cores, which every core of the cluster feeds: products run
+   on all the performance cores, which on
    the M1 Max beat one thread per unit (1024³ float32: 1.09 against 2.02
    ms).
 
@@ -124,13 +125,12 @@ static int on128(const void *p, int64_t step) {
     }                                                                \
   } while (0)
 
-/* Moves the first [rows] rows of the tile at [c], [ldc] bytes apart, into
-   Z and back, each row's column halves [hi] bytes apart: row L·h + i of
-   the tile is the Z rows ZROW(w, i, 0) + 2h and the next, adjacent, so
-   that where its halves are adjacent and its rows start on 128 bytes each
-   moves in one instruction, else in two. One loop over the rows, rather
-   than these over h and i, made the pack's transposes a quarter slower on
-   the M1 Max. */
+/* Loads the first [rows] rows of the tile at [c], [ldc] bytes apart, into
+   Z, each row's column halves [hi] bytes apart: row L·h + i of the tile is
+   the Z rows ZROW(w, i, 0) + 2h and the next, adjacent, so that where its
+   halves are adjacent and its rows start on 128 bytes each moves in one
+   instruction, else in two. One loop over the rows, rather than these over
+   h and i, made the pack's transposes a quarter slower on the M1 Max. */
 INLINE void zload(int w, const uint8_t *c, int64_t ldc, int64_t hi,
                   int64_t rows) {
   int paired = hi == 64 && on128(c, ldc), l = LANES(w);
@@ -140,13 +140,21 @@ INLINE void zload(int w, const uint8_t *c, int64_t ldc, int64_t hi,
             paired);
 }
 
-INLINE void zstore(int w, uint8_t *c, int64_t ldc, int64_t hi,
-                   int64_t rows) {
+/* Z's rows to the tile, as zload reads them, or where [add] added to it:
+   each row loads into a pair of X's registers, four pairs by turns. */
+INLINE void zstore(int w, uint8_t *c, int64_t ldc, int64_t hi, int64_t rows,
+                   int add) {
   int paired = hi == 64 && on128(c, ldc), l = LANES(w);
   for (int h = 0; h < 2; h++)
-    for (int i = 0; i < l && l * h + i < rows; i++)
-      MOVE2(NX_AMX_STZ, c + (l * h + i) * ldc, ZROW(w, i, 0) + 2 * h, hi,
-            paired);
+    for (int i = 0; i < l && l * h + i < rows; i++) {
+      uint8_t *y = c + (l * h + i) * ldc;
+      int z = ZROW(w, i, 0) + 2 * h, r = 2 * (i % 4);
+      if (add) MOVE2(NX_AMX_LDX, y, r, hi, paired);
+      for (int q = 0; add && q < 2; q++)
+        if (w == 4) NX_AMX_ADDX32(64 * (r + q), z + q);
+        else NX_AMX_ADDX64(64 * (r + q), z + q);
+      MOVE2(NX_AMX_STZ, y, z, hi, paired);
+    }
 }
 
 /* A row of +0, a pair of Y registers for zeroing Z. */
@@ -193,10 +201,9 @@ typedef enum { B_AS_LAID, B_BY_LINES } b_load;
    3% longer through the lines. */
 INLINE void tile(int w, int64_t k, const uint8_t *a, int64_t a_k,
                  const uint8_t *b, int64_t b_k, uint8_t *c, int64_t ldc,
-                 int64_t hi, int64_t rows, b_load load, nx_cpu_from from) {
+                 int64_t hi, int64_t rows, b_load load, int add) {
   int pair_b = hi == 64 && on128(b, b_k);
-  if (from == NX_CPU_FROM_TILE) zload(w, c, ldc, hi, rows);
-  else zzero();
+  zzero();
   int64_t p = 0;
   if (load == B_BY_LINES) {
     for (; p < k; p++) {
@@ -210,7 +217,7 @@ INLINE void tile(int w, int64_t k, const uint8_t *a, int64_t a_k,
       if (off + hi > 64) NX_AMX_LDX(line + 128, 2);
       outer(w, off, off + (int)hi, 0);
     }
-    zstore(w, c, ldc, hi, rows);
+    zstore(w, c, ldc, hi, rows, add);
     return;
   }
   for (; p + 4 <= k; p += 4) {
@@ -225,7 +232,7 @@ INLINE void tile(int w, int64_t k, const uint8_t *a, int64_t a_k,
     MOVE2(NX_AMX_LDX, b + p * b_k, 0, hi, pair_b);
     outer4(w, 0);
   }
-  zstore(w, c, ldc, hi, rows);
+  zstore(w, c, ldc, hi, rows, add);
 }
 
 /* Copies [bytes] from [s] to [d], a multiple of 4 below 64, by moves of
@@ -256,17 +263,17 @@ INLINE void copy_short(uint8_t *d, const uint8_t *s, int64_t bytes) {
 static __attribute__((noinline)) void edge(
     int w, int64_t m, int64_t k, const uint8_t *a, int64_t a_row,
     int64_t a_k, const uint8_t *b, int64_t b_k, uint8_t *y, int64_t ldc,
-    int64_t n, nx_cpu_from from) {
+    int64_t n, int add) {
   _Alignas(ROW_BYTES) uint8_t t[EDGE_ROWS * ROW_BYTES];
-  for (int64_t i = 0; from == NX_CPU_FROM_TILE && i < m; i++)
+  for (int64_t i = 0; add && i < m; i++)
     copy_short(t + ROW_BYTES * i, y + i * ldc, n * w);
   for (int64_t i0 = 0; i0 < m; i0 += SIDE(w)) {
     int64_t rows = m - i0 < SIDE(w) ? m - i0 : SIDE(w);
     const uint8_t *ai = a + i0 * a_row;
     uint8_t *ti = t + i0 * ROW_BYTES;
     if (w == 4)
-      tile(4, k, ai, a_k, b, b_k, ti, ROW_BYTES, 64, rows, B_AS_LAID, from);
-    else tile(8, k, ai, a_k, b, b_k, ti, ROW_BYTES, 64, rows, B_AS_LAID, from);
+      tile(4, k, ai, a_k, b, b_k, ti, ROW_BYTES, 64, rows, B_AS_LAID, add);
+    else tile(8, k, ai, a_k, b, b_k, ti, ROW_BYTES, 64, rows, B_AS_LAID, add);
   }
   for (int64_t i = 0; i < m; i++)
     copy_short(y + i * ldc, t + ROW_BYTES * i, n * w);
@@ -275,7 +282,7 @@ static __attribute__((noinline)) void edge(
 /* a is packed (NX_CPU_A_PACKED), its rows adjacent. */
 INLINE void kernel(int w, int64_t m, int64_t n, int64_t k, const void *va,
                    int64_t a_row, int64_t a_k, const void *vb, int64_t b_k,
-                   void *vc, int64_t ldc, nx_cpu_from from) {
+                   void *vc, int64_t ldc, int add) {
   const uint8_t *a = va, *b = vb;
   uint8_t *c = vc;
   int wide = n >= LANES(w);
@@ -291,23 +298,23 @@ INLINE void kernel(int w, int64_t m, int64_t n, int64_t k, const void *va,
     uint8_t *ci = c + i0 * ldc * w;
     if (wide)
       tile(w, k, ai, a_k * w, b, b_k * w, ci, ldc * w, (n - LANES(w)) * w,
-           rows, load, from);
+           rows, load, add);
     else
       edge(w, rows, k, ai, a_row * w, a_k * w, b, b_k * w, ci, ldc * w, n,
-           from);
+           add);
   }
 }
 
 static void kernel_f32(int64_t m, int64_t n, int64_t k, const void *a,
                        int64_t a_row, int64_t a_k, const void *b,
-                       int64_t b_k, void *c, int64_t ldc, nx_cpu_from from) {
-  kernel(4, m, n, k, a, a_row, a_k, b, b_k, c, ldc, from);
+                       int64_t b_k, void *c, int64_t ldc, int add) {
+  kernel(4, m, n, k, a, a_row, a_k, b, b_k, c, ldc, add);
 }
 
 static void kernel_f64(int64_t m, int64_t n, int64_t k, const void *a,
                        int64_t a_row, int64_t a_k, const void *b,
-                       int64_t b_k, void *c, int64_t ldc, nx_cpu_from from) {
-  kernel(8, m, n, k, a, a_row, a_k, b, b_k, c, ldc, from);
+                       int64_t b_k, void *c, int64_t ldc, int add) {
+  kernel(8, m, n, k, a, a_row, a_k, b, b_k, c, ldc, add);
 }
 
 /* Transposes [rows] rows, at most 2L, of [steps] steps, L to 2L, from [s]

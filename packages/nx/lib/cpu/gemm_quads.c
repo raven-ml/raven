@@ -355,7 +355,7 @@ static void quad_unit(const quad_axpys_job *j, int64_t e, int64_t i0,
     const uint32_t *a = words_at(p, A, e, i0, 0) + q / 4;
     for (int64_t jj = 0; jj < c; jj += km.nr)
       km.f(m, min64(km.nr, c - jj), words, a, p->op[A].st[ROW], 1, z + jj,
-           zp, s + jj, c, NX_CPU_FROM_TILE);
+           zp, s + jj, c, 1);
   }
 }
 

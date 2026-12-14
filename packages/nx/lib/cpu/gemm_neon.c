@@ -56,11 +56,11 @@
    of [nv] vectors, a constant where it is inlined, reads b's columns from
    at[v] for vector v; one of fewer than L columns reads them through [t],
    L elements on the stack. */
-#define KERNEL(name, T, V, L, LOAD, STORE, DUP, FMA, ZERO)                   \
+#define KERNEL(name, T, V, L, LOAD, STORE, DUP, FMA, ADD, ZERO)              \
   static inline __attribute__((always_inline)) void name##_tile(            \
       int nv, int64_t rows, int64_t n, int64_t k, const T *const *ar,       \
       int64_t a_k, const T *b, int64_t b_k, T *y, int64_t ldc,              \
-      nx_cpu_from from) {                                                   \
+      int add) {                                                            \
     int narrow = nv == 1 && n < L;                                          \
     int64_t at[NV];                                                         \
     T t[L] = {0};                                                           \
@@ -68,13 +68,7 @@
     UNROLL(8) for (int v = 0; v < nv; v++)                                  \
       at[v] = v + 1 < nv || n % L == 0 ? L * v : n - L;                     \
     UNROLL(8) for (int i = 0; i < MR; i++)                                  \
-      UNROLL(8) for (int v = 0; v < nv; v++) {                              \
-        if (from == NX_CPU_FROM_ZERO || i >= rows) c[i][v] = ZERO;          \
-        else if (narrow) {                                                  \
-          for (int64_t j = 0; j < n; j++) t[j] = y[i * ldc + j];            \
-          c[i][v] = LOAD(t);                                                \
-        } else c[i][v] = LOAD(y + i * ldc + at[v]);                         \
-      }                                                                     \
+      UNROLL(8) for (int v = 0; v < nv; v++) c[i][v] = ZERO;                \
     for (int64_t p = 0, q = 0; p < k; p++, q += a_k, b += b_k) {            \
       V bv[NV];                                                             \
       UNROLL(8) for (int v = 0; v < nv; v++) {                              \
@@ -89,6 +83,14 @@
           c[i][v] = FMA(c[i][v], bv[v], x);                                 \
       }                                                                     \
     }                                                                       \
+    /* Every output of a row is read before one is written: its last two    \
+       vectors overlap. */                                                  \
+    UNROLL(8) for (int i = 0; add && i < rows; i++)                         \
+      UNROLL(8) for (int v = 0; v < nv; v++) {                              \
+        if (narrow)                                                         \
+          for (int64_t j = 0; j < n; j++) t[j] = y[i * ldc + j];            \
+        c[i][v] = ADD(c[i][v], LOAD(narrow ? t : y + i * ldc + at[v]));     \
+      }                                                                     \
     UNROLL(8) for (int i = 0; i < rows; i++)                                \
       UNROLL(8) for (int v = 0; v < nv; v++) {                              \
         if (!narrow) {                                                      \
@@ -101,7 +103,7 @@
   }                                                                         \
   static void name(int64_t m, int64_t n, int64_t k, const void *va,         \
                    int64_t a_row, int64_t a_k, const void *vb, int64_t b_k, \
-                   void *vc, int64_t ldc, nx_cpu_from from) {               \
+                   void *vc, int64_t ldc, int add) {                        \
     for (int64_t i0 = 0; i0 < m; i0 += MR) {                                \
       int64_t rows = m - i0 < MR ? m - i0 : MR;                             \
       const T *a = (const T *)va + i0 * a_row, *b = vb, *ar[MR];            \
@@ -109,27 +111,27 @@
       for (int i = 0; i < MR; i++)                                          \
         ar[i] = a + (i < rows ? i : rows - 1) * a_row;                      \
       if (n > 2 * L)                                                        \
-        name##_tile(3, rows, n, k, ar, a_k, b, b_k, y, ldc, from);          \
+        name##_tile(3, rows, n, k, ar, a_k, b, b_k, y, ldc, add);           \
       else if (n > L)                                                       \
-        name##_tile(2, rows, n, k, ar, a_k, b, b_k, y, ldc, from);          \
-      else name##_tile(1, rows, n, k, ar, a_k, b, b_k, y, ldc, from);       \
+        name##_tile(2, rows, n, k, ar, a_k, b, b_k, y, ldc, add);           \
+      else name##_tile(1, rows, n, k, ar, a_k, b, b_k, y, ldc, add);        \
     }                                                                       \
   }
 
 KERNEL(kernel_f32, float, float32x4_t, 4, vld1q_f32, vst1q_f32,
-       vld1q_dup_f32, vfmaq_f32, vdupq_n_f32(0))
+       vld1q_dup_f32, vfmaq_f32, vaddq_f32, vdupq_n_f32(0))
 KERNEL(kernel_f64, double, float64x2_t, 2, vld1q_f64, vst1q_f64,
-       vld1q_dup_f64, vfmaq_f64, vdupq_n_f64(0))
+       vld1q_dup_f64, vfmaq_f64, vaddq_f64, vdupq_n_f64(0))
 
 /* The integers of 8 to 32 bits by MLA, modulo their width, as unsigned
    numbers, which gives a signed accumulator's bits too; 64-bit ones have
    no vector multiply and keep the portable kernel. */
 KERNEL(kernel_u8, uint8_t, uint8x16_t, 16, vld1q_u8, vst1q_u8, vld1q_dup_u8,
-       vmlaq_u8, vdupq_n_u8(0))
+       vmlaq_u8, vaddq_u8, vdupq_n_u8(0))
 KERNEL(kernel_u16, uint16_t, uint16x8_t, 8, vld1q_u16, vst1q_u16,
-       vld1q_dup_u16, vmlaq_u16, vdupq_n_u16(0))
+       vld1q_dup_u16, vmlaq_u16, vaddq_u16, vdupq_n_u16(0))
 KERNEL(kernel_u32, uint32_t, uint32x4_t, 4, vld1q_u32, vst1q_u32,
-       vld1q_dup_u32, vmlaq_u32, vdupq_n_u32(0))
+       vld1q_dup_u32, vmlaq_u32, vaddq_u32, vdupq_n_u32(0))
 
 /* Quads of int8 or uint8 by SDOT or UDOT, where the host has them: each
    lane adds the four products of a word of b and the broadcast word of a,
@@ -142,9 +144,9 @@ KERNEL(kernel_u32, uint32_t, uint32x4_t, 4, vld1q_u32, vst1q_u32,
 #define UDOT(c, b, x) \
   vdotq_u32(c, vreinterpretq_u8_u32(b), vreinterpretq_u8_u32(x))
 KERNEL(kernel_sdot, uint32_t, uint32x4_t, 4, vld1q_u32, vst1q_u32,
-       vld1q_dup_u32, SDOT, vdupq_n_u32(0))
+       vld1q_dup_u32, SDOT, vaddq_u32, vdupq_n_u32(0))
 KERNEL(kernel_udot, uint32_t, uint32x4_t, 4, vld1q_u32, vst1q_u32,
-       vld1q_dup_u32, UDOT, vdupq_n_u32(0))
+       vld1q_dup_u32, UDOT, vaddq_u32, vdupq_n_u32(0))
 
 /* Quads' dots: the SDOT dot product of ggml's ggml_vec_dot_q8_0_q8_0,
    here over whole rows with no blocks or scales, in a tile of two rows of

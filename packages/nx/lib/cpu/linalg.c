@@ -596,6 +596,15 @@ static int product(int dt, int fresh, int64_t m, int64_t n, int64_t k,
   return nx_cpu_contract_on(dt, NX_CPU_CHAIN, &v, op);
 }
 
+/* Where unit [u] of [units] starts in [n] columns shared about evenly: on a
+   multiple of 16, so that where rows are whole lines no two threads write
+   one line. Cut at u·n / units, ten threads' units at order 1024 took 1.1
+   times as long in a solve and 1.4 in eigh's back-transform (Core Ultra 5
+   235). */
+static int64_t cut(int64_t n, int64_t units, int64_t u) {
+  return u == units ? n : u * n / units / 16 * 16;
+}
+
 /* Sets the [n] reals of the dtype [dt] at [p] to NaN: a failed matrix's
    result. */
 static void nans(void *p, int64_t n, int dt) {

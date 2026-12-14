@@ -9,8 +9,8 @@
 
    INTS is a tile of MR rows by two vectors of outputs: LOADB loads a step
    of b's sliver into two vectors, BCAST a's element into one, MAC adds
-   their product into an accumulator, START and FINISH load and store a
-   row's two accumulators. QDOT is a quads dot: W loads a vector of S
+   their product into an accumulator, FINISH writes a row's two or, where
+   [add], adds them to it. QDOT is a quads dot: W loads a vector of S
    words, MAC adds its products into an accumulator of 32-bit lanes.
    QAXPYS is a quads axpy of several rows over a file's axpy of a row
    alone. A file includes this header after <string.h> and cpu.h, with AVX2
@@ -33,9 +33,9 @@
    float32 took 1.08 times as long, 1024³ float64 1.12. */
 #define FEW 256
 
-/* Row i's two accumulators and its row of a. */
-#define DECL(V, T, i)                                       \
-  V c##i##0, c##i##1;                                       \
+/* Row i's two accumulators, from +0, and its row of a. */
+#define DECL(V, T, ZERO, i)                                 \
+  V c##i##0 = ZERO, c##i##1 = ZERO;                         \
   const T *a##i = a + (i < rows ? i : rows - 1) * a_row
 #define STEP(BCAST, FMA, i)          \
   ai = BCAST(a##i + q);              \
@@ -48,27 +48,26 @@
 #define VLOAD(p) _mm256_loadu_si256((const __m256i *)(p))
 #define VSTORE(p, x) _mm256_storeu_si256((__m256i *)(p), x)
 #define LOAD2(p, x0, x1, W) (x0 = VLOAD(p), x1 = VLOAD((p) + W))
-#define STORE2(p, x0, x1, W) (VSTORE(p, x0), VSTORE((p) + W, x1))
+/* [x], of [w]-bit lanes, to [p], or where [add] added to it. */
+#define PUT(p, x, add, w) \
+  VSTORE(p, (add) ? _mm256_add_epi##w(x, VLOAD(p)) : (x))
 
 #define LOADB32(b, b0, b1) LOAD2(b, b0, b1, 8)
-#define START32(y, c0, c1) LOAD2(y, c0, c1, 8)
-#define FINISH32(y, c0, c1, from) STORE2(y, c0, c1, 8)
+#define FINISH32(y, c0, c1, add) \
+  (PUT(y, c0, add, 32), PUT((y) + 8, c1, add, 32))
 #define BCAST32(p) _mm256_set1_epi32((int32_t) * (p))
 
-/* Row i's accumulators from y, or zero; stored, where the row is the
-   tile's. */
-#define ISTART(START, i)                        \
-  if (from == NX_CPU_FROM_ZERO || i >= rows)    \
-    c##i##0 = c##i##1 = _mm256_setzero_si256(); \
-  else                                          \
-    START(y + i * ld, c##i##0, c##i##1)
+/* INTS's accumulators start from a +0 whose value is hidden from gcc: its
+   partial redundancy elimination would take the first step's products,
+   0 + a·b, out of the loop and spill the accumulators in it, which made
+   int16's 256³ take 2.7 times as long. */
 #define IFINISH(FINISH, i) \
-  if (i < rows) FINISH(y + i * ld, c##i##0, c##i##1, from)
+  if (i < rows) FINISH(y + i * ld, c##i##0, c##i##1, add)
 
-#define INTS(name, T, NR, LOADB, BCAST, MAC, START, FINISH)                 \
+#define INTS(name, T, NR, LOADB, BCAST, MAC, FINISH)                        \
   static void name(int64_t m, int64_t n, int64_t k, const void *va,         \
                    int64_t a_row, int64_t a_k, const void *vb, int64_t b_k, \
-                   void *vc, int64_t ldc, nx_cpu_from from) {               \
+                   void *vc, int64_t ldc, int add) {                        \
     _Alignas(32) T t[MR * NR];                                              \
     size_t row = (size_t)n * sizeof(T);                                     \
     for (int64_t i0 = 0; i0 < m; i0 += MR) {                                \
@@ -76,13 +75,14 @@
       const T *a = (const T *)va + i0 * a_row, *b = vb;                     \
       T *y = (T *)vc + i0 * ldc;                                            \
       if (n < NR) {                                                         \
-        for (int64_t i = 0; i < rows && from == NX_CPU_FROM_TILE; i++)      \
+        for (int64_t i = 0; i < rows && add; i++)                           \
           memcpy(t + i * NR, y + i * ldc, row);                             \
         y = t;                                                              \
         ld = NR;                                                            \
       }                                                                     \
-      ROWS(DECL, __m256i, T);                                               \
-      ROWS(ISTART, START);                                                  \
+      __m256i zero = _mm256_setzero_si256();                                \
+      __asm__("" : "+x"(zero));                                             \
+      ROWS(DECL, __m256i, T, zero);                                         \
       for (int64_t p = 0, q = 0; p < k; p++, q += a_k, b += b_k) {          \
         __m256i b0, b1, ai;                                                 \
         LOADB(b, b0, b1);                                                   \
