@@ -1390,7 +1390,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   then the product with the values, each a kernel and the scores stored).
 - **Raven:** `lower_attention.ml` (`lower`, `host`, `host_width`, `core`,
   `plan`, `classes`, `skipping`, `run_tiles`, `combine`, `host_combine`,
-  `dplan`, `delta_kernel`, `core_dq`, `core_dkdv`, `linear`).
+  `dplan`, `delta_kernel`, `derivative`, `linear`).
 - **Differs:** one kernel folds each query row over its keys in tiles of
   up to 64 keys, the fewest the unit's steps allow that hold its keys,
   with a running maximum, sum and accumulator in base 2 (online softmax),

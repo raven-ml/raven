@@ -2183,17 +2183,16 @@ let delta_kernel a xs =
       Ops.sink ~kernel [ Ops.end_ store [ gr; l ] ]
   | _ -> invalid_arg "Lower_attention: the δ kernel's arguments"
 
-(* Which of [dkdv]'s outputs a launch computes. *)
-type part = Both | Keys | Values
+(* What a launch of {!derivative} computes: [q̄], by rows, or [k̄], [v̄] or
+   both, by keys. *)
+type part = Queries | Keys | Values | Both
 
 type dcore = {
   dtc : Tc.t;
   dmul : mul;  (* How a step of [dtc] multiplies. *)
-  qwarps : int;  (* [dq]'s warps, of [M] rows each. *)
-  qkeys : int;  (* [dq]'s keys a tile. *)
-  kwarps : int;  (* [dkdv]'s warps, of [M] keys each. *)
-  krows : int;  (* [dkdv]'s rows a tile. *)
-  stages : int;  (* The tiles of either in workgroup memory ({!tiles_of}). *)
+  warps : int;  (* The most warps of a workgroup, of [M] rows or keys each. *)
+  tile : int;  (* The keys or rows of a tile. *)
+  stages : int;  (* The tiles in workgroup memory ({!tiles_of}). *)
   kw : int;  (* The keys' and queries' dimensions, in whole steps of [K]. *)
   vw : int;  (* The values' and [ō]'s dimensions, in whole steps of [K]. *)
   kc : int * int;
@@ -2201,9 +2200,9 @@ type dcore = {
          in its lanes; on FFMA, whose row operand is a chunk's dimensions of
          four rows a lane, chunks it copies into workgroup memory. *)
   vc : int * int;  (* [vw]'s chunks. *)
-  qcols : int * int;  (* [q̄]'s blocks of columns ({!block}). *)
-  kv : (part * (int * int)) list;
-      (* [dkdv]'s launches and their outputs' blocks of columns. *)
+  launches : (part * (int * int)) list;
+      (* The launches, [q̄]'s first, and their outputs' blocks of columns
+         ({!block}). *)
 }
 
 (* [block id (n, w)] is the ranges of a launch over [n] blocks of [w] columns
@@ -2260,437 +2259,266 @@ let tiles_of ~stages ~jr ~inside ~tid ~threads ~n ~at ~shown ~stride operands =
       ~row:((half * int n) + row)
       ~dim
 
-(* [copied_rows u ~tid ~threads ~n ~at ~stride ~inside ~pin src buf ~width
-   ~cols ~row0 first] is, on FFMA, the [A] operand ({!step_operand}) of the
-   chunk of [cols] columns from [first] of a row operand of [n] rows of
-   [src] that [at] reads ({!stage}): the chunk copied into [buf] and read at
-   a lane's rows [row0 + r]. The copy is written through the ranges [pin],
-   the tiles', as X2 states a row operand's copy, a chunk a tile: the
-   operand's rows are every tile's, so that a copy that named no range of
-   the tiles' loop could be placed once before it. Here no other copy
-   writes [buf], so that copy would be right; the pin keeps one rule for
-   every copy into workgroup memory, which the loop law of the suites
-   holds, rather than an exception at one chunk. *)
-let copied_rows u ~tid ~threads ~n ~at ~stride ~inside ~pin src buf ~width
-    ~cols ~row0 first =
-  let staged =
-    stage ~tid ~threads ~n ~at ~stride (inside src)
-      (Ops.after (inside buf) pin)
-      ~width ~first ~cols
-  in
-  let b = Ops.after buf [ Ops.group staged ] in
-  Read
-    (fun k0 ->
-      Shape.stack
-        (List.init u.f.ea (fun e ->
-             reader ~stride b ~w:cols
-               ~row:Ops.O.(row0 + coord u.tc.frag_a Mb u.lane e)
-               ~dim:Ops.O.(k0 + coord u.tc.frag_a Kb u.lane e))))
+(* The rows or the keys of {!derivative}. *)
+type side = {
+  read : inside:(Ops.t -> Ops.t) -> within:Ops.t -> Ops.t -> Ops.t * Ops.t;
+      (* Whether one is read, where [within], and its index. *)
+  span : Ops.t -> int -> Ops.t * Ops.t;
+      (* The first and last of [n] from one. *)
+  operands : Ops.t * Ops.t;  (* What [S] and [dP] multiply of them. *)
+}
 
-(* The chunk dots' [B] reader from a tile staged whole, at the chunk from
-   [first]: on a core the tile itself, of one chunk. *)
-let chunk_of (u : product_unit) tile first =
-  match u.mul with
-  | Wmma _ -> tile
-  | Fma -> fun ~row ~dim -> tile ~row ~dim:Ops.O.(first + dim)
+(* A sum a launch of {!derivative} computes. *)
+type summed = {
+  dst : Ops.t;  (* Its output. *)
+  regs : sums;  (* A lane's elements of it. *)
+  tiles : int;  (* The micro-tiles of [N] columns they span. *)
+  width : int;  (* The output's columns. *)
+  by : float option;  (* The scale it is stored by. *)
+  chain : int;  (* The slot its weights chain through. *)
+}
 
-(* [values a ~ntiles ~ec acc f] is [f ()], [dP]'s accumulators, or zeros
-   where the values have no column: a call of [lse] alone reads no value and
-   no [ō]. *)
-let values a ~ntiles ~ec acc f =
-  if a.dv = 0 then Array.init ntiles (fun _ -> Array.make ec (fl acc 0.))
-  else f ()
-
-(* By rows: [q̄] of the rows a workgroup holds, over each tile of keys. A
-   warp holds [M] rows, their [Q] and [ō] operands in registers a chunk of
-   dimensions at a time; the tile's keys and values are staged in
-   workgroup memory. Arguments: [q̄], then {!dargs}'s. *)
-let core_dq c a tr xs =
-  let kt = fst c.kc * snd c.kc and vt_ = fst c.vc * snd c.vc in
-  let os, d = dargs a ~outs:1 xs in
-  let x = d.x in
-  let tc = c.dtc and bk = c.qkeys in
-  let f = facts tc in
-  let n_ = f.n_ and m_ = f.m_ and k_ = f.k_ in
-  let acc = Arith.dtype a.acc and vt = Ops.dtype x.q in
-  let ntiles = bk / n_ and vsteps = bk / k_ and dtiles = snd c.qcols / n_ in
-  let bq = c.qwarps * m_ in
-  let gr = grouped a in
-  let tiles_q = ceil_div gr bq in
-  let threads = c.qwarps * f.lanes in
-  let open Ops.O in
-  let b, gtr, kh, group = groups a tiles_q in
-  let gt = int Stdlib.(tiles_q - 1) - gtr in
-  let gc, first_col = block 2 c.qcols in
-  let warp = range Local (Int c.qwarps) 3 in
-  let lane = range Warp (Int f.lanes) 4 in
-  let u = { f; tc; mul = c.dmul; lane } in
-  let tid = (warp * int f.lanes) + lane in
-  let base = (gt * int bq) + (warp * int m_) in
-  let row_of r = row_at a ~b ~kh (base + r) in
-  let sp = span a x b in
-  let from, tiles = run_tiles ~tk:a.tk ~bk ~splits:1 ~gs:None sp in
-  let jr = range Loop (Sym tiles) 5 in
-  (* The tile of step [s]: past the start's tile where the call has starts. *)
-  let tile_at s = match sp.start with None -> s | Some _ -> from + s in
-  let at = group @ gc @ [ warp; lane ] in
-  (* A row operand of the chunk from column [first], at a step's first
-     coordinate [k0]. *)
-  let operands buf width first =
-    Read
-      (fun k0 ->
-        Shape.stack
-          (List.init f.ea (fun e ->
-               let r = row_of (coord tc.frag_a Mb lane e) in
-               let col = first + k0 + coord tc.frag_a Kb lane e in
-               ld_gated buf
-                 ((r.index * int width) + col)
-                 (r.live &&: (col < int width)))))
-  in
-  (* The workgroup's row [i]: whether it is one, and its index. *)
-  let rows_at ~within i =
-    let r = row_at a ~b ~kh ((gt * int bq) + i) in
-    (within &&: r.live, r.index)
-  in
-  (* Each row slot's [lse] and [δ]. *)
-  let per_slot buf =
-    Array.init f.slots (fun s ->
-        let r = row_of (coord tc.frag_c Mb lane (f.first_of s)) in
-        ld_gated buf r.index r.live)
-  in
-  let lses = per_slot x.lse and deltas = per_slot d.delta in
-  (* The lane's element [i] of [q̄]. *)
-  let elem i =
-    let e = Stdlib.(i mod f.ec) and t = Stdlib.(i / f.ec) in
-    let r = row_of (coord tc.frag_c Mb lane e) in
-    let col =
-      first_col + column u ~tiles:dtiles t (coord tc.frag_c Nb lane e)
-    in
-    (r.live &&: (col < int a.dk), (r.index * int a.dk) + col)
-  in
-  let size = Stdlib.(dtiles * f.ec) in
-  let g = sums acc ~slot:slot_acc ~size ~at ~jr in
-  let stride = row u.mul vt in
-  let ks =
-    Shape.placeholder ~slot:slot_ks ~addrspace:Local
-      [ Stdlib.(c.stages * bk * stride kt) ]
-      vt
-  in
-  let vs =
-    Shape.placeholder ~slot:slot_vs ~addrspace:Local
-      [ Stdlib.(c.stages * bk * stride vt_) ]
-      vt
-  in
-  let rs =
-    Shape.placeholder ~slot:slot_rbar ~addrspace:Local
-      [ Stdlib.(bq * row u.mul tc.dtype_in bk) ]
-      tc.dtype_in
-  in
-  (* On FFMA, the chunks of the rows' [Q] and [ō]. *)
-  let qrows =
-    Shape.placeholder ~slot:slot_qrows ~addrspace:Local
-      [ Stdlib.(bq * stride (snd c.kc)) ]
-      vt
-  in
-  let orows =
-    Shape.placeholder ~slot:slot_orows ~addrspace:Local
-      [ Stdlib.(bq * stride (snd c.vc)) ]
-      vt
-  in
-  let key s i = (tile_at s * int bk) + i in
-  let keys_at ~inside s ~within kl =
-    let ky = key s kl in
-    key_at a x ~inside ~b ~kh ~within:(within &&: holds sp ky) ky
-  in
-  let rows =
-    let first = gt * int bq in
-    ( first,
-      Ops.minimum (first + int Stdlib.(bq - 1)) (int Stdlib.(gr - 1)) )
-  in
-  let keys s = (key s (int 0), key s (int Stdlib.(bk - 1))) in
-  let pairs =
-    lane_pairs ~tiles:ntiles ~ec:f.ec (fun nt e ->
-        let kl = int Stdlib.(nt * n_) + coord tc.frag_c Nb lane e in
-        (row_of (coord tc.frag_c Mb lane e), key jr kl))
-  in
-  let body inside seen =
-    let tile =
-      tiles_of ~stages:c.stages ~jr ~inside ~tid ~threads ~n:bk ~at:keys_at
-        ~shown:(fun s -> shows a x ~b ~kh ~rows ~keys:(keys s))
-        ~stride
-        [ (x.k, ks, a.dk, kt); (x.v, vs, a.dv, vt_) ]
-    in
-    let k_tile = tile ks ~w:kt in
-    (* A row operand of [width] columns of [src]: on a core loaded in the
-       lanes, on FFMA copied into [buf] a chunk of [cols] at a time. *)
-    let rows src buf width cols =
-      match u.mul with
-      | Wmma _ -> operands src width
-      | Fma ->
-          copied_rows u ~tid ~threads ~n:bq ~at:rows_at ~stride ~inside ~pin:[ jr ]
-            src buf ~width ~cols ~row0:(warp * int m_)
-    in
-    (* S = Q Kᵀ and dP = ō Vᵀ, each tile of [N] keys an accumulator. *)
-    let dots slot id chunks ops tile =
-      dots u ~acc ~slot ~id ~inside ~at:(jr :: at) ~tiles:ntiles chunks ops
-        (chunk_of u tile)
-    in
-    let s = dots slot_s 13 c.kc (rows x.q qrows a.dk (snd c.kc)) k_tile in
-    let dp =
-      values a ~ntiles ~ec:f.ec acc (fun () ->
-          dots slot_dp 14 c.vc
-            (rows d.bo orows a.dv (snd c.vc))
-            (tile vs ~w:vt_))
-    in
-    let rbar =
-      Array.init ntiles (fun nt ->
-          Array.init f.ec (fun e ->
-              let sl = f.slot_of e in
-              let i = Stdlib.((nt * f.ec) + e) in
-              let r, ky = pairs.(i) and vis = seen.(i) in
-              let x2, back, kept =
-                pair_back a x ~tr ~inside ~b ~row:r ~key:ky ~seen:vis s.(nt).(e)
-              in
-              let p = weight acc ~seen:vis ~x2 ~lse:lses.(sl) in
-              let dp = dropped acc ~kept dp.(nt).(e) in
-              back (Ops.where vis (p * (dp - deltas.(sl))) (fl acc 0.))))
-    in
-    (* q̄ += r̄ K, [K] read along its keys. *)
-    let chained, ra = chain_a u ~inside ~tile:(rs, warp * int m_) rbar in
-    accumulate u g ~id:15 ~inside ~tiles:dtiles ~steps:vsteps
-      ~scale:(fun _ v -> v)
-      (ra (Ops.group chained))
-      (fun ~row ~col -> k_tile ~row ~dim:(first_col + col))
-  in
-  let loop =
-    Ops.end_
-      (skipping a x ~at:(jr :: at) ~b ~kh ~span:sp ~rows ~keys:(keys jr)
-         ~over:[ (warp, c.qwarps); (lane, f.lanes) ]
-         ~ids:(7, 8, 9) pairs body)
-      [ jr ]
-  in
-  let stores =
-    Ops.group
-      (List.init size (fun i ->
-           let ok, at = elem i in
-           let v = g.out loop i * fl acc a.scale in
-           Ops.store (Ops.index os.(0) [ Ops.where ok at Ops.invalid ]) (Ops.cast v vt)))
-  in
-  let kernel = Ops.kernel_info ~name:"attention_dq" ~opts_to_apply:[] () in
-  Ops.sink ~kernel [ Ops.end_ stores at ]
-
-(* By keys: [k̄] and [v̄] of the keys a workgroup holds, over each tile of
-   their group's rows. A warp holds [M] keys, their [K] and [V] operands in
-   registers a chunk of dimensions at a time; the tile's query rows and
-   their [ō] are staged in workgroup memory. Arguments: [k̄] and [v̄], or the
-   one the launch computes, in blocks [cols] of columns, then {!dargs}'s. *)
-let core_dkdv c a tr (part, cols) xs =
-  let want_k = part <> Values and want_v = part <> Keys in
-  let kt = fst c.kc * snd c.kc and vt_ = fst c.vc * snd c.vc in
+(* The derivative's kernel: a workgroup holds rows, where [part] is [Queries],
+   or keys, and loops over tiles of the other. A warp holds [M] of them, their
+   two operands, [Q] and [ō] of rows or [K] and [V] of keys, in registers a
+   chunk of dimensions at a time; a tile's two are staged in workgroup memory.
+   By rows [S = Q Kᵀ], [dP = ō Vᵀ] and [q̄ += r̄ K]; by keys [S] and [dP] are
+   their transposes, [k̄ += r̄ᵀ Q] and [v̄ += Pᵀ ō]. Arguments: the outputs, in
+   blocks [cols] of columns, then {!dargs}'s. *)
+let derivative c a tr (part, cols) xs =
+  let by_rows = part = Queries in
   let os, d = dargs a ~outs:(if part = Both then 2 else 1) xs in
-  let os = if part = Both then os else [| os.(0); os.(0) |] in
-  let x = d.x in
-  let tc = c.dtc and br = c.krows in
+  let x = d.x and tc = c.dtc and n = c.tile in
   let f = facts tc in
-  let n_ = f.n_ and m_ = f.m_ and k_ = f.k_ in
   let acc = Arith.dtype a.acc and vt = Ops.dtype x.q in
-  let ntiles = br / n_ and rsteps = br / k_ in
-  let columns w = if part = Both then w else snd cols in
-  let dtiles = columns c.kw / n_ and ctiles = columns c.vw / n_ in
-  let bkk = c.kwarps * m_ in
+  let kt = fst c.kc * snd c.kc and vt_ = fst c.vc * snd c.vc in
   let gr = grouped a in
-  let tiles_k = ceil_div a.tk bkk in
-  let tiles_r = ceil_div gr br in
-  let threads = c.kwarps * f.lanes in
+  let all = if by_rows then gr else a.tk in
+  let warps = max 1 (min c.warps (ceil_div all f.m_)) in
+  let count = warps * f.m_ in
+  let blocks = ceil_div all count in
+  let ntiles = n / f.n_ and threads = warps * f.lanes in
   let open Ops.O in
-  let b, gt, kh, group = groups a tiles_k in
+  let b, g, kh, group = groups a blocks in
+  let g = if by_rows then int Stdlib.(blocks - 1) - g else g in
   let gc, first_col = block 2 cols in
-  let warp = range Local (Int c.kwarps) 3 in
+  let warp = range Local (Int warps) 3 in
   let lane = range Warp (Int f.lanes) 4 in
   let u = { f; tc; mul = c.dmul; lane } in
   let tid = (warp * int f.lanes) + lane in
-  let k0 = gt * int bkk in
-  let base = k0 + (warp * int m_) in
-  let sp = span a x b in
-  (* A tile of keys past the row's length, or before its start, sees no row. *)
-  let reached =
-    match sp.start with
-    | None -> k0 < sp.len
-    | Some s -> k0 < sp.len &&: (s < k0 + int bkk)
-  in
-  let jr = range Loop (Sym (Ops.where reached (int tiles_r) (int 0))) 5 in
   let at = group @ gc @ [ warp; lane ] in
-  let key_of_m r = base + r in
-  (* A key operand of the chunk from column [first], at a step's first
-     coordinate [k0]. *)
-  let operands buf width first =
-    Read
-      (fun k0 ->
-        Shape.stack
-          (List.init f.ea (fun e ->
-               let ky = key_of_m (coord tc.frag_a Mb lane e) in
-               let ok, at =
-                 key_at a x ~inside:Fun.id ~b ~kh ~within:(holds sp ky) ky
-               in
-               let col = first + k0 + coord tc.frag_a Kb lane e in
-               ld_gated buf ((at * int width) + col) (ok &&: (col < int width)))))
+  let block0 = g * int count in
+  let base = block0 + (warp * int f.m_) in
+  let sp = span a x b in
+  let at_row i = row_at a ~b ~kh i in
+  let rows =
+    {
+      read =
+        (fun ~inside:_ ~within i ->
+          let r = at_row i in
+          (within &&: r.live, r.index));
+      span =
+        (fun i n ->
+          let last = i + int Stdlib.(n - 1) in
+          (i, Ops.minimum last (int Stdlib.(gr - 1))));
+      operands = (x.q, d.bo);
+    }
+  and keys =
+    {
+      read =
+        (fun ~inside ~within i ->
+          key_at a x ~inside ~b ~kh ~within:(within &&: holds sp i) i);
+      span = (fun i n -> (i, i + int Stdlib.(n - 1)));
+      operands = (x.k, x.v);
+    }
   in
-  (* The workgroup's key [i]: whether it is read, and its row. *)
-  let keys_at ~within i =
-    let ky = k0 + i in
-    key_at a x ~inside:Fun.id ~b ~kh ~within:(within &&: holds sp ky) ky
+  let held, tiled = if by_rows then (rows, keys) else (keys, rows) in
+  (* The rows' of the held side's [h] and the tiles' [t], then the keys'. *)
+  let by_side h t = if by_rows then (h, t) else (t, h) in
+  (* The first tile and the count of them; whether a held row or key has an
+     output, and its index; and the value of [buf] at a pair's row, which held
+     rows read once, before the loop. *)
+  let (from, tiles), output, of_row =
+    if by_rows then
+      ( run_tiles ~tk:a.tk ~bk:n ~splits:1 ~gs:None sp,
+        rows.read ~inside:Fun.id ~within:(bool true),
+        fun buf ->
+          let slots =
+            Array.init f.slots (fun s ->
+                let i = base + coord tc.frag_c Mb lane (f.first_of s) in
+                let r = at_row i in
+                ld_gated buf r.index r.live)
+          in
+          fun ~inside:_ e _ -> slots.(f.slot_of e) )
+    else
+      (* Keys past the row's length, or before its start, see no row. *)
+      let reached =
+        match sp.start with
+        | None -> block0 < sp.len
+        | Some s -> block0 < sp.len &&: (s < block0 + int count)
+      in
+      ( (int 0, Ops.where reached (int (ceil_div gr n)) (int 0)),
+        (fun i -> key_at a x ~inside:Fun.id ~b ~kh ~within:(i < int a.tk) i),
+        fun buf ~inside _ (r : row) -> ld_gated (inside buf) r.index r.live )
   in
-  (* The lane's element [i] of an output of [width] columns. *)
-  let elem ~tiles width i =
-    let e = Stdlib.(i mod f.ec) and t = Stdlib.(i / f.ec) in
-    let ky = key_of_m (coord tc.frag_c Mb lane e) in
-    let col = first_col + column u ~tiles t (coord tc.frag_c Nb lane e) in
-    ( ky < int a.tk &&: (col < int width),
-      (((((b * int a.hk) + kh) * int a.tk) + ky) * int width) + col )
-  in
-  let gk = lazy (sums acc ~slot:slot_acc ~size:Stdlib.(dtiles * f.ec) ~at ~jr) in
-  let gv = lazy (sums acc ~slot:slot_sum ~size:Stdlib.(ctiles * f.ec) ~at ~jr) in
-  let stride = row u.mul vt in
-  let qs =
-    Shape.placeholder ~slot:slot_ks ~addrspace:Local
-      [ Stdlib.(c.stages * br * stride kt) ]
-      vt
-  in
-  let dos =
-    Shape.placeholder ~slot:slot_vs ~addrspace:Local
-      [ Stdlib.(c.stages * br * stride vt_) ]
-      vt
-  in
-  (* On FFMA, the chunks of the keys' [K] and [V]. *)
-  let krows =
-    Shape.placeholder ~slot:slot_qrows ~addrspace:Local
-      [ Stdlib.(bkk * stride (snd c.kc)) ]
-      vt
-  in
-  let vrows =
-    Shape.placeholder ~slot:slot_orows ~addrspace:Local
-      [ Stdlib.(bkk * stride (snd c.vc)) ]
-      vt
-  in
-  (* [p]'s and [r̄]'s tiles, where they chain through workgroup memory. *)
-  let chained slot =
-    Shape.placeholder ~slot ~addrspace:Local
-      [ Stdlib.(bkk * row u.mul tc.dtype_in br) ]
-      tc.dtype_in
-  in
-  let row s i = row_at a ~b ~kh ((s * int br) + i) in
-  let rows_at ~inside:_ s ~within rl =
-    let r = row s rl in
-    (within &&: r.live, r.index)
-  in
-  let rows s =
-    let first = s * int br in
-    ( first,
-      Ops.minimum (first + int Stdlib.(br - 1)) (int Stdlib.(gr - 1)) )
-  in
-  let keys = (k0, k0 + int Stdlib.(bkk - 1)) in
+  let jr = range Loop (Sym tiles) 5 in
+  let tile s = (from + s) * int n in
   let pairs =
     lane_pairs ~tiles:ntiles ~ec:f.ec (fun nt e ->
-        let rl = int Stdlib.(nt * n_) + coord tc.frag_c Nb lane e in
-        (row jr rl, key_of_m (coord tc.frag_c Mb lane e)))
+        let row, key =
+          by_side
+            (base + coord tc.frag_c Mb lane e)
+            (tile jr + (int Stdlib.(nt * f.n_) + coord tc.frag_c Nb lane e))
+        in
+        (at_row row, key))
+  in
+  let spans t = by_side (held.span block0 count) (tiled.span t n) in
+  let lses = of_row x.lse and deltas = of_row d.delta in
+  let stride = row u.mul vt in
+  let local slot dt rows w =
+    Shape.placeholder ~slot ~addrspace:Local [ Stdlib.(rows * w) ] dt
+  in
+  let summed dst slot w width by chain =
+    let tiles = Stdlib.((if part = Both then w else snd cols) / f.n_) in
+    let regs = sums acc ~slot ~size:Stdlib.(tiles * f.ec) ~at ~jr in
+    { dst; regs; tiles; width; by; chain }
+  in
+  (* The sum by [p], [v̄], and by [r̄], [q̄] or [k̄]. *)
+  let by_p =
+    match part with
+    | Queries | Keys -> None
+    | Values -> Some (summed os.(0) slot_sum c.vw a.dv None slot_p)
+    | Both -> Some (summed os.(1) slot_sum c.vw a.dv None slot_p)
+  and by_rbar =
+    if part = Values then None
+    else Some (summed os.(0) slot_acc c.kw a.dk (Some a.scale) slot_rbar)
   in
   let body inside seen =
-    let tile =
-      tiles_of ~stages:c.stages ~jr ~inside ~tid ~threads ~n:br ~at:rows_at
-        ~shown:(fun s -> shows a x ~b ~kh ~rows:(rows s) ~keys)
+    let ts = local slot_ks vt Stdlib.(c.stages * n) (stride kt)
+    and td = local slot_vs vt Stdlib.(c.stages * n) (stride vt_) in
+    let staged =
+      tiles_of ~stages:c.stages ~jr ~inside ~tid ~threads ~n
+        ~at:(fun ~inside s ~within i -> tiled.read ~inside ~within (tile s + i))
+        ~shown:(fun s ->
+          let rows, keys = spans (tile s) in
+          shows a x ~b ~kh ~rows ~keys)
         ~stride
-        [ (x.q, qs, a.dk, kt); (d.bo, dos, a.dv, vt_) ]
+        [
+          (fst tiled.operands, ts, a.dk, kt);
+          (snd tiled.operands, td, a.dv, vt_);
+        ]
     in
-    let q_tile = tile qs ~w:kt and o_tile = tile dos ~w:vt_ in
-    (* A key operand of [width] columns of [src]: on a core loaded in the
-       lanes, on FFMA copied into [buf] a chunk of [cols] at a time. *)
-    let keys src buf width cols =
-      match u.mul with
-      | Wmma _ -> operands src width
-      | Fma ->
-          copied_rows u ~tid ~threads ~n:bkk ~at:keys_at ~stride ~inside ~pin:[ jr ]
-            src buf ~width ~cols ~row0:(warp * int m_)
+    let ts = staged ts ~w:kt and td = staged td ~w:vt_ in
+    (* The products of the held [src], of [width] columns, by the staged [tile],
+       each [N] of it an accumulator. On a core its operand is loaded in the
+       lanes; on FFMA, whose operand is four rows' dimensions a lane, a chunk is
+       copied into [buf] at each tile. The copy names the tiles' range [jr],
+       though its rows are every tile's: so does every copy into workgroup
+       memory, a rule the suites' loop law holds. *)
+    let dots slot id ((_, cols) as chunks) src buf width tile =
+      let operand first =
+        let load =
+          match u.mul with
+          | Wmma _ ->
+              fun r k ->
+                let ok, at =
+                  held.read ~inside:Fun.id ~within:(bool true) (base + r)
+                in
+                let col = first + k in
+                ld_gated src ((at * int width) + col) (ok &&: (col < int width))
+          | Fma ->
+              let buf = local buf vt count (stride cols) in
+              let copy =
+                stage ~tid ~threads ~n:count ~stride (inside src)
+                  (Ops.after (inside buf) [ jr ])
+                  ~at:(fun ~within i ->
+                    held.read ~inside:Fun.id ~within (block0 + i))
+                  ~width ~first ~cols
+              in
+              let buf = Ops.after buf [ Ops.group copy ] in
+              fun r k ->
+                reader ~stride buf ~w:cols ~row:((warp * int f.m_) + r) ~dim:k
+        in
+        Read
+          (fun k0 ->
+            Shape.stack
+              (List.init f.ea (fun e ->
+                   load
+                     (coord tc.frag_a Mb lane e)
+                     (k0 + coord tc.frag_a Kb lane e))))
+      in
+      dots u ~acc ~slot ~id ~inside ~at:(jr :: at) ~tiles:ntiles chunks operand
+        (fun first ~row ~dim -> tile ~row ~dim:(first + dim))
     in
-    (* Sᵀ = K Qᵀ and dPᵀ = V ōᵀ, each tile of [N] rows an accumulator. *)
-    let dots slot id chunks ops tile =
-      dots u ~acc ~slot ~id ~inside ~at:(jr :: at) ~tiles:ntiles chunks ops
-        (chunk_of u tile)
-    in
-    let s = dots slot_s 13 c.kc (keys x.k krows a.dk (snd c.kc)) q_tile in
+    let s = dots slot_s 13 c.kc (fst held.operands) slot_qrows a.dk ts in
+    (* A call of [lse] alone has values of no column and reads no [ō]. *)
     let dp =
-      if want_k then
-        values a ~ntiles ~ec:f.ec acc (fun () ->
-            dots slot_dp 14 c.vc (keys x.v vrows a.dv (snd c.vc)) o_tile)
-      else [||]
+      if part = Values then [||]
+      else if Stdlib.(a.dv = 0) then
+        Array.make_matrix ntiles f.ec (fl acc 0.)
+      else dots slot_dp 14 c.vc (snd held.operands) slot_orows a.dv td
     in
+    (* Each pair's [p] as [o] sums it, and its [r̄]. *)
     let weights =
       Array.init ntiles (fun nt ->
           Array.init f.ec (fun e ->
               let i = Stdlib.((nt * f.ec) + e) in
-              let r, ky = pairs.(i) and vis = seen.(i) in
+              let row, key = pairs.(i) and seen = seen.(i) in
               let x2, back, kept =
-                pair_back a x ~tr ~inside ~b ~row:r ~key:ky ~seen:vis s.(nt).(e)
+                pair_back a x ~tr ~inside ~b ~row ~key ~seen s.(nt).(e)
               in
-              let lse = ld_gated (inside x.lse) r.index r.live in
-              let p = weight acc ~seen:vis ~x2 ~lse in
-              let pv = dropped acc ~kept p in
-              if not want_k then (pv, pv)
-              else
-                let delta = ld_gated (inside d.delta) r.index r.live in
+              let p = weight acc ~seen ~x2 ~lse:(lses ~inside e row) in
+              let rbar () =
                 let dp = dropped acc ~kept dp.(nt).(e) in
-                (pv, back (Ops.where vis (p * (dp - delta)) (fl acc 0.)))))
+                let ds = p * (dp - deltas ~inside e row) in
+                back (Ops.where seen ds (fl acc 0.))
+              in
+              (dropped acc ~kept p, rbar)))
     in
-    let p = Array.map (Array.map fst) weights and rbar = Array.map (Array.map snd) weights in
-    (* v̄ += Pᵀ ō and k̄ += r̄ᵀ Q, the staged rows read along the rows. *)
-    let add s ~tiles ~slot ~id ops read =
-      let staged, oa =
-        chain_a u ~inside ~tile:(chained slot, warp * int m_) ops
+    (* The weights by the staged operand, read along its rows. *)
+    let add id weight tile o =
+      let buf = local o.chain tc.dtype_in count (row u.mul tc.dtype_in n) in
+      let chained, pa =
+        chain_a u ~inside ~tile:(buf, warp * int f.m_)
+          (Array.map (Array.map weight) weights)
       in
-      accumulate u s ~id ~inside ~tiles ~steps:rsteps
+      accumulate u o.regs ~id ~inside ~tiles:o.tiles ~steps:Stdlib.(n / f.k_)
         ~scale:(fun _ v -> v)
-        (oa (Ops.group staged))
-        (fun ~row ~col -> read ~row ~dim:(first_col + col))
+        (pa (Ops.group chained))
+        (fun ~row ~col -> tile ~row ~dim:(first_col + col))
     in
     Ops.group
-      ((if want_v then
-          [ add (Lazy.force gv) ~tiles:ctiles ~slot:slot_p ~id:15 p o_tile ]
-        else [])
-      @
-      if want_k then
-        [ add (Lazy.force gk) ~tiles:dtiles ~slot:slot_rbar ~id:16 rbar q_tile ]
-      else [])
+      (Option.to_list (Option.map (add 15 fst td) by_p)
+      @ Option.to_list (Option.map (add 16 (fun (_, r) -> r ()) ts) by_rbar))
   in
   let loop =
+    let rows, keys = spans (tile jr) in
     Ops.end_
-      (skipping a x ~at:(jr :: at) ~b ~kh ~span:sp ~rows:(rows jr) ~keys
-         ~over:[ (warp, c.kwarps); (lane, f.lanes) ]
+      (skipping a x ~at:(jr :: at) ~b ~kh ~span:sp ~rows ~keys
+         ~over:[ (warp, warps); (lane, f.lanes) ]
          ~ids:(7, 8, 9) pairs body)
       [ jr ]
   in
-  let stores out g ~tiles ~width scale =
+  let stores o =
     Ops.group
       (List.init
-         Stdlib.(tiles * f.ec)
+         Stdlib.(o.tiles * f.ec)
          (fun i ->
-           let ok, at = elem ~tiles width i in
-           let v = g.out loop i in
-           let v = match scale with Some s -> v * fl acc s | None -> v in
-           Ops.store (Ops.index out [ Ops.where ok at Ops.invalid ]) (Ops.cast v vt)))
+           let e = Stdlib.(i mod f.ec) and t = Stdlib.(i / f.ec) in
+           let live, at = output (base + coord tc.frag_c Mb lane e) in
+           let col =
+             first_col + column u ~tiles:o.tiles t (coord tc.frag_c Nb lane e)
+           in
+           let live = live &&: (col < int o.width) in
+           let at = Ops.where live ((at * int o.width) + col) Ops.invalid in
+           let v = o.regs.out loop i in
+           let v = match o.by with Some s -> v * fl acc s | None -> v in
+           Ops.store (Ops.index o.dst [ at ]) (Ops.cast v vt)))
   in
-  let kernel = Ops.kernel_info ~name:"attention_dkdv" ~opts_to_apply:[] () in
-  Ops.sink ~kernel
-    [
-      Ops.end_
-        (Ops.group
-           ((if want_k then
-               [ stores os.(0) (Lazy.force gk) ~tiles:dtiles ~width:a.dk (Some a.scale) ]
-             else [])
-           @
-           if want_v then
-             [ stores os.(1) (Lazy.force gv) ~tiles:ctiles ~width:a.dv None ]
-           else []))
-        at;
-    ]
+  let name = if by_rows then "attention_dq" else "attention_dkdv" in
+  let kernel = Ops.kernel_info ~name ~opts_to_apply:[] () in
+  let sums = Option.to_list by_rbar @ Option.to_list by_p in
+  Ops.sink ~kernel [ Ops.end_ (Ops.group (List.map stores sums)) at ]
 
 (* The most dimensions of keys or values the derivative's FFMA kernels take:
    past them the default takes 0.3 to 0.7 of their time. *)
@@ -2947,23 +2775,19 @@ let dplan (r : Renderer.t) a ~marked =
       in
       let shape launches ((stages, t) as tiles) =
         match (blocks tiles ~ops:both ~sums:1 kw, launches tiles) with
-        | Some qcols, Some kv ->
-            let warps n = max 1 (min (rows / m) (ceil_div n m)) in
+        | Some cols, Some kv ->
             Some
               {
                 dtc = c.tc;
                 dmul = c.mul;
-                qwarps = warps (grouped a);
-                qkeys = t;
-                kwarps = warps a.tk;
-                krows = t;
+                warps = rows / m;
+                tile = t;
                 stages;
                 kw;
                 vw;
                 kc;
                 vc;
-                qcols;
-                kv;
+                launches = (Queries, cols) :: kv;
               }
         | _ -> None
       in
@@ -3297,32 +3121,29 @@ let linear ~device ~(renderer : Renderer.t) (spec : Attention.spec) ~transposed
           @ [ flat (arg device lse_node); bo; delta ]
         in
         let tr = Attention.score_transpose spec in
-        let dq =
-          Shape.custom_kernel
-            (buf vt (rows * dk) :: call)
-            (core_dq c a tr)
-        in
-        let kv =
+        let outs =
           List.concat_map
             (fun ((part, _) as launch) ->
               let k = buf vt (nkeys * dk) and v = buf vt (nkeys * dv) in
               let outs =
                 match part with
+                | Queries -> [ buf vt (rows * dk) ]
                 | Both -> [ k; v ]
                 | Keys -> [ k ]
                 | Values -> [ v ]
               in
-              Shape.custom_kernel (outs @ call) (core_dkdv c a tr launch)
+              Shape.custom_kernel (outs @ call) (derivative c a tr launch)
               |> List.filteri (fun i _ -> i < List.length outs))
-            c.kv
+            c.launches
         in
-        let bk = List.hd kv in
         (* Values of no column, an lse-only call's: [v̄] has no element. *)
         let bv =
           if dv = 0 then Shape.empty ~device (Arith.dims vt sv) (Arith.dtype vt)
-          else shaped vt sv (List.nth kv 1)
+          else shaped vt sv (List.nth outs 2)
         in
-        let all = [ shaped vt sq (List.hd dq); shaped vt sk bk; bv ] in
+        let all =
+          [ shaped vt sq (List.nth outs 0); shaped vt sk (List.nth outs 1); bv ]
+        in
         Some (Array.of_list (List.filteri (fun j _ -> spec.tracked.(j)) all))
 
 (* The derivative's kernels from the call *)
