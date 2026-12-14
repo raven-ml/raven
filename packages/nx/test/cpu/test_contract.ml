@@ -2513,6 +2513,36 @@ let by_columns_layouts =
       (plain, { plain with reversed = Some 1 });
     ]
 
+(* b of 16 MiB or more against one row of a, of 32 against two, adjacent
+   along its columns, which the cpu backend reads in long runs: either side of
+   1024 columns and of a block, with init, an a whose rows are its columns, two
+   elements, and three that repeat one b. *)
+let large_examples ~draw () =
+  let f32 = D.Any D.Float32 and f64 = D.Any D.Float64 in
+  let plain = Elements.plain in
+  List.map
+    (fun (acc, batch, m, n, k, va, vb, init) ->
+      lazy
+        (make ~draw ~acc ~out:acc
+           (batch, [| m |], [| n |], [| k |])
+           (acc, va) (acc, vb)
+           (if init then Some (plain 2) else None)
+           (m + n + k)))
+    [
+      (f32, [||], 1, 4097, 1030, plain 2, plain 2, true);
+      (f32, [||], 2, 2047, 4110, swap 2, plain 2, false);
+      (f64, [||], 1, 8200, 257, plain 2, plain 2, false);
+      (f32, [| 2 |], 1, 1025, 4100, plain 3, plain 3, false);
+      ( f32,
+        [| 3 |],
+        1,
+        1100,
+        3930,
+        plain 3,
+        { (plain 3) with broadcast = [ 0 ] },
+        false );
+    ]
+
 let by_columns_examples ?draw variants =
   let plain = Elements.plain 2 in
   List.concat_map
@@ -2802,7 +2832,8 @@ let cpu (b : Support.backend) =
           prop ~count:16
             ~examples:
               (deep_examples () @ chain_block_examples ()
-              @ chain_unit_examples ())
+              @ chain_unit_examples ()
+              @ large_examples ~draw:finite_value ())
             "a contraction on the job's threads has one thread's bits"
             (deferred pp_case deep_cases)
             (forced (law_threads b));
@@ -2867,7 +2898,8 @@ let cpu (b : Support.backend) =
             ~examples:
               (deep_examples ~draw:finite_value ()
               @ edge_examples ~draw:finite_value edge_dtypes
-              @ by_columns_examples ~draw:finite_value by_columns_dtypes)
+              @ by_columns_examples ~draw:finite_value by_columns_dtypes
+              @ large_examples ~draw:finite_value ())
             "in lane order each output's products add in 16 lanes, blocks of \
              1024 by a tree, then init"
             (drawn_in Lane)

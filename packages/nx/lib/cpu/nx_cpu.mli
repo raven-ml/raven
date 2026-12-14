@@ -143,9 +143,15 @@
     elements in [acc], then copies them into [dst]: [dst]'s elements times
     [w] bytes, [w] those of an element of [acc], 64 MiB for a
     [4096 × 4096] [float32] result. Of at most 256 terms it adds into
-    [dst] in place. A segmented
-    contraction chooses one order for the whole call, from its rows,
-    columns and depth as above, [Rows]' columns those of one index along
+    [dst] in place.
+
+    A contraction in lane order of few rows against a [b] of 16 MiB or
+    more may hold 16 sums an output for each 1024 terms or fewer: up to a
+    quarter of the bytes of one batch element's [b], 32 MiB for 4 rows
+    against a [256 × 131072] [float32] [b].
+
+    A segmented contraction chooses one order for the whole call, from its
+    rows, columns and depth as above, [Rows]' columns those of one index along
     [b_axis], [Contracting]'s depth the pair's whole extent; each output
     adds its group's products in that order. A segmented contraction
     reads the ids whole before any write, so they may be [dst] itself. It
