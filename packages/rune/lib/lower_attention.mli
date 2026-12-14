@@ -68,9 +68,9 @@
     across workgroups. The kernels compute seven products a tile of pairs: [S],
     [dP] and [q̄] for [q̄], and [S], [dP], [k̄] and [v̄] for the keys' kernel. Where
     the keys' kernel passes the workgroup memory or a budget of a thread's
-    registers, on CUDA past 128 dimensions, [k̄] and [v̄] take a launch each,
+    registers, on CUDA past 144 dimensions, [k̄] and [v̄] take a launch each,
     which computes [S] again. On a tensor core a sum that alone passes that
-    budget, on CUDA [q̄]'s and [k̄]'s past 208 dimensions, is cut into two to four
+    budget, on CUDA [q̄]'s and [k̄]'s past 224 dimensions, is cut into two to four
     blocks of columns, a block a workgroup, each of which computes [S] and [dP]
     again. No split changes a bit. A call over values of no column, whose output
     is its [lse], takes no [v̄] kernel and no [dP]. Its [lse], [q̄] and [k̄] are
@@ -86,11 +86,11 @@
     bytes of a row at a time, and the pairs go in tiles of 32, 16 or 8 keys or
     rows, 16 first past 64 dimensions, the first whose workgroup memory and
     accumulators fit. Each sum adds in a fixed order of the shapes and the
-    target. Where four blocks do not fit, on CUDA past 320 dimensions of keys
+    target. Where four blocks do not fit, on CUDA past 352 dimensions of keys
     and values, and on an FFMA micro-tile past 160 of either, the derivative's
     default computes it, as products over the stored weights. On an idle RTX
     5000 Ada the tensor core's kernels take, over 8 heads of 2048 rows, 0.49 of
-    the default's time at 256 dimensions and 0.86 at 320, and over 1024 batches
+    the default's time at 256 dimensions and 0.92 at 352, and over 1024 batches
     of 4 heads of 40 rows up to 1.2 of it, where the operands' way from device
     memory is the time. Past 64 dimensions on an FFMA micro-tile, a call of
     whole vectors of 4 dimensions, of at least 256 keys and at least 256 query

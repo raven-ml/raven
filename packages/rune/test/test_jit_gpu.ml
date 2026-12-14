@@ -482,7 +482,7 @@ let attention_dtypes =
 
 (* Heads of every size, on the FFMA micro-tile in float32 and float64 and on
    the target's tensor core in bfloat16, forward and gradient: the gradient's
-   kernels are attention's own to 160 dimensions on FFMA and to 320 on CUDA's
+   kernels are attention's own to 160 dimensions on FFMA and to 352 on CUDA's
    core. *)
 let heads =
   Attentions.heads Nx.Dtype.[ Any Nx.float32; Any Nx.float64; Any Nx.bfloat16 ]
@@ -496,7 +496,7 @@ let blocked =
     (fun dtype ->
       List.map
         (fun (dk, dv) -> { c with Attentions.dtype; dk; dv })
-        [ (250, 250); (304, 304); (320, 320); (320, 36); (36, 400); (320, 0) ])
+        [ (250, 250); (304, 304); (350, 350); (320, 36); (36, 440); (320, 0) ])
     Nx.Dtype.[ Any Nx.bfloat16; Any Nx.float16 ]
 
 (* float32 keys of one chunk of dimensions, unmasked, over 128 batches of 2
@@ -4411,12 +4411,12 @@ let () =
                    ~grad:(dt = Nx.Dtype.Any Nx.bfloat16)
                    dt);
              Windtrap.cases
-               "a gradient of 129 to 320 dimensions compiles only kernels of \
+               "a gradient of 129 to 352 dimensions compiles only kernels of \
                 attention's own"
-               ~id:string_of_int [ 129; 160; 256; 320 ]
+               ~id:string_of_int [ 129; 160; 256; 352 ]
                (fun dims ->
                  let d, s = on_gpu () in
-                 (* 320 take the registers of a target that states their
+                 (* 352 take the registers of a target that states their
                     count. *)
                  assume
                    (dims <= 256

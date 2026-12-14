@@ -1414,7 +1414,7 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   few rows, split each row's keys into runs, folded in order by a second
   kernel; a host thread adds a vector of its row's columns at a time.
   Reverse mode on such a core, for keys and values whose sums take at
-  most four blocks of columns, to 320 dimensions on CUDA, with no float
+  most four blocks of columns, to 352 dimensions on CUDA, with no float
   capture or page table, runs three kernels in
   place of tinygrad's differentiated composition, which stores the
   scores and the weights: [δ = ō·o - l̄se] by rows, [q̄] by query rows
@@ -1423,8 +1423,8 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   rounded once to the operands' dtype for their products, no atomics; on
   CUDA a tile of rows of whole 16-byte words is copied into workgroup
   memory under the products of the tile before it;
-  past a budget of a thread's registers, at 128 dimensions on CUDA, [k̄] and
-  [v̄] run in a launch each, and a sum that alone passes it, past 208, in
+  past a budget of a thread's registers, at 144 dimensions on CUDA, [k̄] and
+  [v̄] run in a launch each, and a sum that alone passes it, past 224, in
   such blocks, a block a workgroup.
 - **nx:** `nx_kernel.mli` (attention: the pair program, visibility,
   [o] and [lse]), `nx.mli` (`attention`: the bound, the weights rounded

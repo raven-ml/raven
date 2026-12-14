@@ -2721,14 +2721,19 @@ let derivative_dims = 160
 let lane_accumulators = 176
 
 (* The registers of a thread that a core's budget leaves out of {!dplan}'s
-   count of a lane's accumulators and operands, 224 of sm_89's 255. Kernels
-   within it spill nothing at 112, 128, 160, 208 and 256 dimensions. *)
-let lane_spare = 31
+   count of a lane's accumulators and operands, 240 of sm_89's 255, a fit to
+   ptxas: at the widths of 112 to 352 dimensions compiled, kernels that count at
+   most 232 spill nothing, those at 240, of 224 and 352 dimensions, 8 to 48
+   bytes a lane, and those at 256, 104 to 136. Over 8 heads of 2048 rows a
+   gradient under a budget of 224 takes 1.22 times as long at 224 dimensions,
+   causal 1.13, and 1.09 at 144, causal 1.17; under one of 256 it takes 0.81 of
+   the time at 240, but causal 1.2 times as long. *)
+let lane_spare = 15
 
 (* The most blocks of columns a core's sum is cut into. Each past the first
-   computes [S] and [dP] again. At 320 dimensions [q̄] and [k̄] take 4 and a
-   gradient over 8 heads of 2048 rows 0.86 of the default's time, causal 0.53;
-   at 384 they would take 6, and 1.35 of it. *)
+   computes [S] and [dP] again. At 352 dimensions [q̄] and [k̄] take 4 and a
+   gradient over 8 heads of 2048 rows 0.92 of the default's time, causal 0.64;
+   at 384 they would take 6, and 1.36 of it, causal 0.85. *)
 let core_blocks = 4
 
 let wide a = a.dk > 64 || a.dv > 64
@@ -2802,14 +2807,14 @@ let derivative_tile tc ~wide =
    [k̄] and [v̄] take one launch where that fits, which computes [S] once for
    both and reads the operands from device memory once, and one each
    elsewhere, where [v̄]'s holds none of [V]'s operands: on sm_89's core one to
-   128 dimensions. A core's sum whose columns do not fit is cut into the fewest
-   blocks that do, to {!core_blocks}: [q̄] and [k̄] to 208 dimensions in one, to
-   272 in two, to 320 in three and four, and [v̄] to 272 in one. Past that the
-   default computes it. Reading the operands again for each tile, a chunk of
-   dimensions at a time as the forward does, in place of blocks took 1.3 to 1.8
-   times as long at 256. Warps that shared their rows and added partial scores
-   through workgroup memory, which compute [S] and [dP] once, took as long as
-   blocks: their shorter steps no longer cover a tile's copies.
+   144 dimensions. A core's sum whose columns do not fit is cut into the fewest
+   blocks that do, to {!core_blocks}: [q̄] and [k̄] to 224 dimensions in one, to
+   288 in two, to 320 in three and to 352 in four, and [v̄] to 288 in one. Past
+   that the default computes it. Reading the operands again for each tile, a
+   chunk of dimensions at a time as the forward does, in place of blocks took
+   1.3 to 1.8 times as long at 256. Warps that shared their rows and added
+   partial scores through workgroup memory, which compute [S] and [dP] once,
+   took as long as blocks: their shorter steps no longer cover a tile's copies.
 
    On mochi's RTX 5000 Ada, the kernels of a bfloat16 gradient, its forward's
    included, took in us, first with [k̄] and [v̄] apart to 128 dimensions and
@@ -2817,9 +2822,9 @@ let derivative_tile tc ~wide =
 
                              80    112   128   208    256    320
      8 heads of 2048 rows    484   630   731   4478   4215   5097
-                             411   556   640   1232   2048   4377
+                             411   556   640   1232   2048   3525
      causal                  454   548   605   4235   3973   4715
-                             382   462   532    922   1431   2514
+                             382   462   532    922   1431   2361
      1024 batches of 4       1790  2560  2934  4922   5270
        heads of 64 rows      1562  2253  2588  4766   5811
 
@@ -2833,8 +2838,8 @@ let derivative_tile tc ~wide =
    tile in registers, and two workgroups of 4 warps share a compute unit. With
    two tiles in workgroup memory its tiles hold 16 keys or rows. There are two
    where every copy is asynchronous: on a target that has such copies, of 16
-   bytes each, for rows of a whole number of them, and where they fit, at 320
-   dimensions in 42 of sm_89's 48 KiB. On mochi, the kernels of a gradient over
+   bytes each, for rows of a whole number of them, and where they fit, at 352
+   dimensions in 46 of sm_89's 48 KiB. On mochi, the kernels of a gradient over
    8 heads of 2048 bfloat16 rows took 351 us with two tiles of 16 and 347 with
    one of 32 at 64 dimensions, causal 322 and 314; at 128, 643 and with one of
    16 675, causal 525 and 562. At 110, whose rows end in 12 bytes that a thread

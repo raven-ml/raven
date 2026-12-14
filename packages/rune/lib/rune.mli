@@ -2077,7 +2077,7 @@ val jit :
     weights, rows by keys over every lead index and head in the accumulator,
     hold at most 2 GiB takes the contractions instead. Past 160 dimensions
     there, and on a tensor core where a sum takes more than four blocks of
-    columns, past 320 on CUDA, the contractions compute it, and store the
+    columns, past 352 on CUDA, the contractions compute it, and store the
     weights. A tile of keys that the mask hides from every row a workgroup
     computes is skipped, so a NaN or an infinity in a value at a key hidden from
     a row within its length may make that row's [o] a NaN, where nx.cpu's eager
