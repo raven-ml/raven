@@ -649,31 +649,30 @@ static int F(cholesky)(T *a, int64_t n, int64_t ld, arena *s) {
 /* LU
 
    P a = L U with partial pivoting, in place in the m × n [a], by blocks
-   of LU_NB or LU_NB / 2 columns (linalg.c), right-looking with a
-   lookahead of one block: once block k is factored, block k + 1's
-   columns take its update, k's interchanges, U12 = L11⁻¹ a12 and
-   a22 − L21 U12, the product on the call's threads; then a job factors
-   block k + 1 in its first unit while the others update the columns past
-   it by tiles, so that the next panel's factorisation runs beside the
-   update rather than after it. Every column takes its updates in the
-   same order on every thread and tiling, so the bits do not depend on
-   them. The columns left of a block take its interchanges at the end.
+   (lu_width), right-looking with a lookahead of one block: once block k is
+   factored, block k + 1's columns take its update, k's interchanges, U12 =
+   L11⁻¹ a12 and a22 − L21 U12, the product on the call's threads; then a
+   job factors block k + 1 in its first unit while the others update the
+   columns past it by tiles, so that the next panel's factorisation runs
+   beside the update rather than after it, and give the columns left of
+   block k its interchanges. Every column takes its updates in the same
+   order on every thread and tiling, so the bits do not depend on them.
 
-   A block's panel is factored as LAPACK's recursive xGETRF2 (ReLAPACK's
-   xGETRF): it factors its left half, solves the top rows of its right
-   half by L11, updates the rest of its right half by a22 − L21 U12, then
-   factors that. Interchanges swap the block's rows as they happen, so
-   that its columns all see them. A leaf of at most LEAF columns runs
-   column by column in Crout's order: a column takes the updates of those
-   to its left, then its pivot is found by a scan of the column from the
-   diagonal down that moves to each later row whose magnitude (|re| +
-   |im|) is greater than the current pivot's, NaN never greater; its row
-   swaps with the diagonal's; a nonzero pivot scales the column below it
-   by its reciprocal where its magnitude lies in [TINY, 1 / TINY], so
-   that the reciprocal is finite and not subnormal, and divides it
-   otherwise. Columns past the first k = min m n take U = L⁻¹ a, unit
-   lower L. [pivots] and [perm] take k and m positions. Answers 1, or 0
-   if an allocation failed. */
+   A block's panel is factored in a buffer, which its updates read, as
+   LAPACK's recursive xGETRF2 (ReLAPACK's xGETRF): it factors its left
+   half, solves the top rows of its right half by L11, updates the rest of
+   its right half by a22 − L21 U12, then factors that. Interchanges swap
+   the block's rows as they happen, so that its columns all see them. A
+   leaf of at most LEAF columns runs column by column in Crout's order: a
+   column takes the updates of those to its left, then its pivot is found
+   by a scan of the column from the diagonal down that moves to each later
+   row whose magnitude (|re| + |im|) is greater than the current pivot's,
+   NaN never greater; its row swaps with the diagonal's; a nonzero pivot
+   scales the column below it by its reciprocal where its magnitude lies in
+   [TINY, 1 / TINY], so that the reciprocal is finite and not subnormal,
+   and divides it otherwise. Columns past the first k = min m n take U =
+   L⁻¹ a, unit lower L. [pivots] and [perm] take k and m positions, and [w]
+   holds two panels. Answers 1, or 0 if an allocation failed. */
 
 static R F(magnitude)(T x) {
   R re = REAL(x), im = IMAG(x);
@@ -741,9 +740,8 @@ static void F(greater)(F(lanes) v, F(lanes) *top) {
    complex numbers each column to the left is two of reals: re y takes
    re l (−re u) then im l im u, and im y takes re l (−im u) then im l
    (−re u). */
-static int F(crout)(T *a, int64_t m, int64_t b0, int64_t b1, int64_t ld,
-                    int64_t j0, int64_t n, int64_t *pivots, int64_t *perm,
-                    arena *s) {
+static int F(crout)(T *a, int64_t m, int64_t b, int64_t ld, int64_t j0,
+                    int64_t n, int64_t *pivots, arena *s) {
   int64_t h = m - j0, lp = h + PAD, hw = F(leaf_pitch)(h);
   R *q = room(s, n * hw * (int64_t)sizeof(R));
   if (q == NULL) return 0;
@@ -810,16 +808,13 @@ static int F(crout)(T *a, int64_t m, int64_t b0, int64_t b1, int64_t ld,
     }
     pivots[j0 + j] = j0 + p;
     if (p != j) {
-      F(swap)(a + (j0 + j) * ld + b0, a + (j0 + p) * ld + b0, b1 - b0);
+      F(swap)(a + (j0 + j) * ld, a + (j0 + p) * ld, b);
       /* Each column's parts, lp reals each. */
       for (int64_t c = 0; c < hw * n; c += lp) {
         R t = q[c + j];
         q[c + j] = q[c + p];
         q[c + p] = t;
       }
-      int64_t t = perm[j0 + j];
-      perm[j0 + j] = perm[j0 + p];
-      perm[j0 + p] = t;
     }
     int64_t k = h - j - 1;
     R *xr = x + j + 1;
@@ -860,19 +855,18 @@ static int F(crout)(T *a, int64_t m, int64_t b0, int64_t b1, int64_t ld,
 #undef MAGNITUDES
 #undef LANES
 
-/* The panel of columns [j0, j0 + n) from row j0 down to row [m], in the
-   block of columns [b0, b1) of [a], whose rows its interchanges swap. */
-static int F(panel)(T *a, int64_t m, int64_t b0, int64_t b1, int64_t ld,
-                    int64_t j0, int64_t n, int64_t *pivots, int64_t *perm,
-                    arena *s) {
-  if (n <= LEAF) return F(crout)(a, m, b0, b1, ld, j0, n, pivots, perm, s);
+/* The panel of columns [j0, j0 + n) from row j0 down, in the m × b block
+   [a], whose rows its interchanges swap. */
+static int F(panel)(T *a, int64_t m, int64_t b, int64_t ld, int64_t j0,
+                    int64_t n, int64_t *pivots, arena *s) {
+  if (n <= LEAF) return F(crout)(a, m, b, ld, j0, n, pivots, s);
   int64_t n1 = split(n), n2 = n - n1, j1 = j0 + n1;
   T *a11 = a + j0 * ld + j0, *a12 = a11 + n1, *a21 = a11 + n1 * ld;
-  return F(panel)(a, m, b0, b1, ld, j0, n1, pivots, perm, s) &&
+  return F(panel)(a, m, b, ld, j0, n1, pivots, s) &&
          F(solve)(UNIT_LOWER, a11, n1, ld, a12, n2, ld, NULL, s) &&
          F(gemm)(m - j1, n2, n1, -1, F(op)(a21, ld, 1), F(op)(a12, ld, 1),
                  a21 + n1, ld, s) &&
-         F(panel)(a, m, b0, b1, ld, j1, n2, pivots, perm, s);
+         F(panel)(a, m, b, ld, j1, n2, pivots, s);
 }
 
 /* The interchanges of rows i and pivots[i], i from [k0] to [k1] in turn,
@@ -884,44 +878,68 @@ static void F(laswp)(T *a, int64_t ld, int64_t c0, int64_t c1,
       F(swap)(a + i * ld + c0, a + pivots[i] * ld + c0, c1 - c0);
 }
 
+/* Copies [h] rows of [jb] elements, rows [ls] apart at [x], to [y], rows
+   [ld] apart. */
+static void F(rows)(const T *x, int64_t ls, int64_t h, int64_t jb, T *y,
+                    int64_t ld) {
+  for (int64_t r = 0; r < h; r++)
+    memcpy(y + r * ld, x + r * ls, sizeof(T) * jb);
+}
+
+/* Factors the block of [nb] columns at [k] from its diagonal down, in [w],
+   rows LU_PITCH apart. */
+static int F(lu_panel)(T *a, int64_t m, int64_t ld, int64_t k, int64_t nb,
+                       T *w, int64_t *pivots, arena *s) {
+  T *at = a + k * ld + k;
+  F(rows)(at, ld, m - k, nb, w, LU_PITCH);
+  if (!F(panel)(w, m - k, nb, LU_PITCH, 0, nb, pivots + k, s)) return 0;
+  for (int64_t i = k; i < k + nb; i++) pivots[i] += k;
+  F(rows)(w, LU_PITCH, m - k, nb, at, ld);
+  return 1;
+}
+
 /* A step of LU: block [k, k + kb) factored and the next block's columns
-   [next, next + nb) updated by it, the next block factored and the
-   columns past it updated, by units: the first the next block, the
-   others LU_TILE columns each of the rest. */
+   [next, next + nb) updated by it, the next block factored, the columns
+   past it updated and those left of k interchanged, by units: the first
+   the next block, the others LU_TILE columns each of the rest. */
 typedef struct {
   T *a;
   int64_t m, n, ld, k, kb, next, nb;
-  int64_t *pivots, *perm;
+  T *l, *p; /* the block's panel and the next one's, rows LU_PITCH apart */
+  int64_t *pivots;
   int failed;
   arena *workers;
 } F(lu_step);
 
-/* Columns [c0, c1) updated by the step's block: its interchanges, its
-   L11⁻¹ and its L21. */
+/* Columns [c0, c1) updated by the step's block: its interchanges and, past
+   it, its L11⁻¹ and its L21. */
 static int F(lu_update)(const F(lu_step) *t, int64_t c0, int64_t c1,
                         arena *s) {
   int64_t k = t->k, kb = t->kb, ld = t->ld;
-  T *a = t->a, *l = a + k * ld + k;
+  T *u = t->a + k * ld + c0;
   if (c1 <= c0) return 1;
-  F(laswp)(a, ld, c0, c1, t->pivots, k, k + kb);
-  return F(lower)(l, kb, ld, a + k * ld + c0, c1 - c0, ld, 1, s) &&
-         F(gemm)(t->m - k - kb, c1 - c0, kb, -1, F(op)(l + kb * ld, ld, 1),
-                 F(op)(a + k * ld + c0, ld, 1), a + (k + kb) * ld + c0, ld,
-                 s);
+  F(laswp)(t->a, ld, c0, c1, t->pivots, k, k + kb);
+  return c0 < k ||
+         (F(lower)(t->l, kb, LU_PITCH, u, c1 - c0, ld, 1, s) &&
+          F(gemm)(t->m - k - kb, c1 - c0, kb, -1,
+                  F(op)(t->l + kb * LU_PITCH, LU_PITCH, 1),
+                  F(op)(u, ld, 1), u + kb * ld, ld, s));
 }
 
-/* Units [lo, hi): their columns of the rest take one update. */
+/* Units [lo, hi), whose columns run on from n to 0. */
 static int F(lu_units)(const F(lu_step) *t, int64_t lo, int64_t hi,
                        arena *s) {
-  int64_t next = t->next, nb = t->nb, rest = next + nb;
+  int64_t n = t->n, rest = t->next + t->nb;
   if (lo == 0) {
-    if (nb > 0 && !F(panel)(t->a, t->m, next, rest, t->ld, next, nb,
-                            t->pivots, t->perm, s))
+    if (t->nb > 0 && !F(lu_panel)(t->a, t->m, t->ld, t->next, t->nb, t->p,
+                                  t->pivots, s))
       return 0;
     lo = 1;
   }
   int64_t c0 = rest + (lo - 1) * LU_TILE, c1 = rest + (hi - 1) * LU_TILE;
-  return F(lu_update)(t, c0, c1 < t->n ? c1 : t->n, s);
+  c1 = c1 < n + t->k ? c1 : n + t->k;
+  return F(lu_update)(t, c0, c1 < n ? c1 : n, s) &&
+         F(lu_update)(t, c0 > n ? c0 - n : 0, c1 - n, s);
 }
 
 /* A chunk runs on its worker's arena alone, as a solve's units do. */
@@ -935,19 +953,19 @@ static void F(lu_chunk)(int64_t lo, int64_t hi, int worker, void *ctx) {
 }
 
 static int F(lu)(T *a, int64_t m, int64_t n, int64_t ld, int64_t *pivots,
-                 int64_t *perm, arena *s) {
+                 int64_t *perm, T *w, arena *s) {
   int64_t kk = m < n ? m : n, bw = lu_width(m, n);
   for (int64_t i = 0; i < m; i++) perm[i] = i;
   if (kk == 0) return 1;
-  int64_t nb0 = kk < bw ? kk : bw;
-  if (!F(panel)(a, m, 0, nb0, ld, 0, nb0, pivots, perm, s)) return 0;
+  T *l = w, *p = w + m * LU_PITCH;
+  if (!F(lu_panel)(a, m, ld, 0, kk < bw ? kk : bw, l, pivots, s)) return 0;
   for (int64_t k = 0; k < kk; k += bw) {
     lu_step_shape b = lu_step_at(m, n, k, (int64_t)sizeof(T));
     int64_t units = b.job.units, bytes = b.job.bytes;
     double cost = threaded(s, units, bytes, b.job.flops, CPLX);
     F(lu_step) t = {.a = a, .m = m, .n = n, .ld = ld, .k = k, .kb = b.kb,
-                    .next = b.next, .nb = b.nb, .pivots = pivots,
-                    .perm = perm, .workers = s->workers};
+                    .next = b.next, .nb = b.nb, .l = l, .p = p,
+                    .pivots = pivots, .workers = s->workers};
     if (!F(lu_update)(&t, b.next, b.next + b.nb, s)) return 0;
     if (cost == 0) {
       if (!F(lu_units)(&t, 0, units, s)) return 0;
@@ -956,12 +974,14 @@ static int F(lu)(T *a, int64_t m, int64_t n, int64_t ld, int64_t *pivots,
                     &t);
       if (t.failed) return 0;
     }
+    T *was = l;
+    l = p;
+    p = was;
   }
-  /* Each block's columns take the interchanges of the blocks right of
-     it. */
-  for (int64_t b0 = 0; b0 < kk; b0 += bw) {
-    int64_t b1 = kk - b0 < bw ? kk : b0 + bw;
-    F(laswp)(a, ld, b0, b1, pivots, b1, kk);
+  for (int64_t i = 0; i < kk; i++) {
+    int64_t was = perm[i];
+    perm[i] = perm[pivots[i]];
+    perm[pivots[i]] = was;
   }
   return 1;
 }
@@ -1117,14 +1137,6 @@ static void F(dense_v)(T *v, int64_t h, int64_t jb, int64_t ld) {
     for (int64_t p = r + 1; p < jb; p++) v[r * ld + p] = 0;
     v[r * ld + r] = 1;
   }
-}
-
-/* Copies [h] rows of [jb] elements, rows [ls] apart at [x], to [y], rows
-   [ld] apart. */
-static void F(rows)(const T *x, int64_t ls, int64_t h, int64_t jb, T *y,
-                    int64_t ld) {
-  for (int64_t r = 0; r < h; r++)
-    memcpy(y + r * ld, x + r * ls, sizeof(T) * jb);
 }
 
 /* c ← (I − V op(T) Vᴴ) c for c of [m2] × [n2], rows [ldc] apart; [v] the
@@ -5517,7 +5529,7 @@ static int F(matrix)(const call *c, int64_t b, T *w, arena *s) {
     stage(c, 0, b, d, n, 0, s);
     int64_t *pivots = (int64_t *)matrix_at(c, 2, b);
     int64_t *perm = (int64_t *)matrix_at(c, 3, b);
-    return F(lu)(d, m, n, n, pivots, perm, s);
+    return F(lu)(d, m, n, n, pivots, perm, w, s);
   }
   if (c->routine == CHOLESKY) {
     stage(c, 0, b, d, n, 0, s);

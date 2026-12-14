@@ -65,17 +65,19 @@
 
 /* The columns of LU's blocks: LU_NB where a matrix holds LU_BLOCKS of
    them, else half as many, so that a smaller matrix keeps blocks enough
-   for the lookahead to overlap. On the i9-9900K's 16 threads, ABBA over 8
-   rounds: 32 columns took 0.77 of the time of 64 on lu-f64-256 and 0.79 on
-   lu-c128-256, 1.03-1.17 of it at order 1024, 48 1.04-1.12, and 96 or 128
-   1.10-1.26.
+   for the lookahead to overlap. On 10 threads of mochi, a Core Ultra 5
+   235, 64 columns took 1.17 times 32's time at order 128 and 1.12 at 320
+   in complex128, 0.91 at 384 in float64 and 0.81 at 1024, and 48 0.85.
+   A panel is factored, and read by its block's updates, in a buffer, its
+   rows LU_PITCH apart: the steps wait on the chain of panels, and in the
+   matrix its rows lie a row of the matrix apart. There order 1024 took
+   1.14 times as long with the updates reading the matrix, 2048 1.18.
    The columns past the next block are shared by LU_TILE, few enough that a
-   step's job ends together on cores of two speeds: on 10 threads of mochi,
-   a Core Ultra 5 235, order 1024 took 1.22 times as long in tiles of 64
-   (f64), 1.10 in 48, 0.99 in 24 and 1.01 in 16, 2048 pivoting 1.09, 1.03,
-   1.05 and 1.16. */
+   step's job ends together on cores of two speeds: there order 1024 took
+   1.22 times as long in tiles of 64, 1.10 in 48, 0.99 in 24 and 1.01 in
+   16, 2048 1.09, 1.03, 1.05 and 1.16. */
 #define LU_NB 64
-#define LU_BLOCKS 16
+#define LU_BLOCKS 6
 #define LU_TILE 32
 
 /* The bytes of a vector of SSE2 and NEON: an LU leaf's scan for its pivot
@@ -88,6 +90,7 @@
    QR's columns and across a leaf's, and lines that far apart share one
    set of the cache. */
 #define PAD 8
+#define LU_PITCH (LU_NB + PAD)
 
 /* The columns of QR's blocks. On one core of the i9-9900K, blocks of 32,
    48 and 64 columns took 1.71, 1.69 and 1.92 ms on qr-f64-256, 74.0,
@@ -563,11 +566,11 @@ static int64_t lu_width(int64_t m, int64_t n) {
 }
 
 /* LU's step at the block at [k] of an m × n matrix of elements of [w]
-   bytes: the block's [kb] columns up to [next], the next block's [nb],
-   the [rest] past them, and its job, the next block a unit and LU_TILE of
-   the rest's columns each other one. */
+   bytes: the block's [kb] columns up to [next], the next block's [nb], and
+   its job, the next block a unit and LU_TILE of the other columns, those
+   past it then those left of the block, each other one. */
 typedef struct {
-  int64_t kb, next, nb, rest;
+  int64_t kb, next, nb;
   job_shape job;
 } lu_step_shape;
 
@@ -575,10 +578,10 @@ static lu_step_shape lu_step_at(int64_t m, int64_t n, int64_t k,
                                 int64_t w) {
   int64_t kk = m < n ? m : n, bw = lu_width(m, n);
   int64_t kb = kk - k < bw ? kk - k : bw, next = k + kb;
-  int64_t nb = kk - next < bw ? kk - next : bw, rest = n - next - nb;
-  return (lu_step_shape){kb, next, nb, rest,
-                         {1 + (rest + LU_TILE - 1) / LU_TILE,
-                          (m - k) * (n - k) * w,
+  int64_t nb = kk - next < bw ? kk - next : bw;
+  return (lu_step_shape){kb, next, nb,
+                         {1 + (n - kb - nb + LU_TILE - 1) / LU_TILE,
+                          ((m - k) * (n - k) + 2 * kb * k) * w,
                           2.0 * (m - next) * (n - next) * kb}};
 }
 
@@ -821,18 +824,20 @@ static int whole_batch(const call *c, int64_t bytes, double cost,
 }
 
 /* The elements of scratch a matrix of [c] takes besides its products':
-   a solve's triangle; QR's factored matrix, its τ and qr_scratch; eigh's
-   reduced matrix, its τ, eigh_work, the bulge chase's reflectors, then as
-   reals T's diagonals, Z and divide and conquer's work, and its indices;
-   svd's B, QR's R, the τ, a panel's X and Y, svd_scratch, X or W, then
-   as reals B's diagonals, U_B, V_B and divide and conquer's work, and its
-   indices; eig's balanced matrix, H, Z, X, v on reals, Q's τ, the scratch
-   of its blocks, then as reals the eigenvalues, the scales and S's column
-   norms, and a complex column (linalg_body.h). */
+   a solve's triangle; LU's two panels; QR's factored matrix, its τ and
+   qr_scratch; eigh's reduced matrix, its τ, eigh_work, the bulge chase's
+   reflectors, then as reals T's diagonals, Z and divide and conquer's
+   work, and its indices; svd's B, QR's R, the τ, a panel's X and Y,
+   svd_scratch, X or W, then as reals B's diagonals, U_B, V_B and divide
+   and conquer's work, and its indices; eig's balanced matrix, H, Z, X, v
+   on reals, Q's τ, the scratch of its blocks, then as reals the
+   eigenvalues, the scales and S's column norms, and a complex column
+   (linalg_body.h). */
 static int64_t scratch(const call *c) {
   int64_t m = c->m, n = c->n, big = m > n ? m : n, k = m < n ? m : n;
   switch (c->routine) {
     case SOLVE_TRIANGULAR: return n * n;
+    case LU: return 2 * m * LU_PITCH;
     case QR: return m * (n + PAD) + k + qr_scratch(m, n);
     case EIGH:
       return 4 * n * n + 16 * n + 2 + eigh_work(n, c->two_from) +
