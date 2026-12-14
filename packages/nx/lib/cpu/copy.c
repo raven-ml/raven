@@ -64,283 +64,136 @@ static inline __attribute__((always_inline)) void stepped(
   else strided(d, bd, s, bs, n, w);
 }
 
-/* Copies the 4x4 block whose column q is the [4·w] bytes at [s + q·sc]
-   into the rows at [d + p·dr], [4·w] bytes each: a transpose. */
-static inline __attribute__((always_inline)) void block(
-    uint8_t *d, int64_t dr, const uint8_t *s, int64_t sc, size_t w) {
-  uint8_t x[4][4 * 16];
-  for (int q = 0; q < 4; q++) memcpy(x[q], s + q * sc, 4 * w);
-  for (int p = 0; p < 4; p++)
-    for (int q = 0; q < 4; q++) memcpy(d + p * dr + q * w, x[q] + p * w, w);
+/* Vectors [NAME] of [N] elements of [T], and NAME_at, the same at any
+   address and of any type's memory, which loads and stores go through: gcc
+   keeps in memory a variable of that type. */
+#define VECTOR(NAME, T, N)                                                   \
+  typedef T NAME __attribute__((vector_size((N) * sizeof(T))));              \
+  typedef T NAME##_at                                                        \
+      __attribute__((vector_size((N) * sizeof(T)), aligned(1), may_alias))
+VECTOR(bytes4, uint8_t, 4);
+VECTOR(halves4, uint16_t, 4);
+VECTOR(words4, uint32_t, 4);
+VECTOR(longs2, uint64_t, 2);
+VECTOR(longs4, uint64_t, 4);
+
+/* The first, or the last, two elements of each of two vectors [V] of 4,
+   interleaved. */
+#define ZIP_LOW(V, a, b) NX_SHUFFLE(V, a, b, 0, 4, 1, 5)
+#define ZIP_HIGH(V, a, b) NX_SHUFFLE(V, a, b, 2, 6, 3, 7)
+
+/* Loads into [x] the transpose of the 4x4 block whose column q is the
+   vector [V] at [s + q·sc]: its rows. */
+#define TRANSPOSE(V, x, s, sc)                                               \
+  do {                                                                       \
+    V y0 = *(const V##_at *)(s), y1 = *(const V##_at *)((s) + (sc));         \
+    V y2 = *(const V##_at *)((s) + 2 * (sc));                                \
+    V y3 = *(const V##_at *)((s) + 3 * (sc));                                \
+    V a = ZIP_LOW(V, y0, y2), b = ZIP_LOW(V, y1, y3);                        \
+    V c = ZIP_HIGH(V, y0, y2), e = ZIP_HIGH(V, y1, y3);                      \
+    (x)[0] = ZIP_LOW(V, a, b), (x)[1] = ZIP_HIGH(V, a, b);                   \
+    (x)[2] = ZIP_LOW(V, c, e), (x)[3] = ZIP_HIGH(V, c, e);                   \
+  } while (0)
+
+/* Copies the 4x4 block whose column q is the vector [V] at [s + q·sc]
+   into the rows at [d + p·dr]. */
+#define BLOCK(NAME, V)                                                       \
+  static inline __attribute__((always_inline)) void NAME(                    \
+      uint8_t *d, int64_t dr, const uint8_t *s, int64_t sc) {                \
+    V x[4];                                                                  \
+    TRANSPOSE(V, x, s, sc);                                                  \
+    for (int p = 0; p < 4; p++) *(V##_at *)(d + p * dr) = x[p];              \
+  }
+BLOCK(block4x1, bytes4)
+BLOCK(block4x2, halves4)
+BLOCK(block4x4, words4)
+
+/* nx_stream32 of [a] then [b] at [d], joined in a register: two stores of
+   16 bytes do not forward to a load of 32. */
+static inline __attribute__((always_inline)) void stream(uint8_t *d, longs2 a,
+                                                         longs2 b) {
+  longs4 x = {a[0], a[1], b[0], b[1]};
+  nx_stream32(d, &x);
 }
 
 /* The 8x8 block of 4-byte elements whose column q is the 32 bytes at
    [s + q·sc] into the rows at [d + p·dr], in registers: each column read
    and each row written as two 16-byte vectors, four 4x4 transposes
-   between. 32 bytes of each line at a time beat the 16 of 4x4 blocks: a
-   transposed 512x512 float32 copy on one thread takes 36.4 us against
-   59.2 in 4x4 blocks on the M1, where Accelerate's vDSP_mtrans takes 35.4,
-   and 35.5 against 61.7 on kimchi, where OpenBLAS takes 41.2. block4 is the
-   4x4 block, for the rows block8 leaves and short last axes. */
-#if defined(__aarch64__)
-static inline __attribute__((always_inline)) void transpose4(
-    uint32x4_t a, uint32x4_t b, uint32x4_t c, uint32x4_t e, uint32x4_t *o) {
-  uint64x2_t t0 = vreinterpretq_u64_u32(vtrn1q_u32(a, b));
-  uint64x2_t t1 = vreinterpretq_u64_u32(vtrn2q_u32(a, b));
-  uint64x2_t t2 = vreinterpretq_u64_u32(vtrn1q_u32(c, e));
-  uint64x2_t t3 = vreinterpretq_u64_u32(vtrn2q_u32(c, e));
-  o[0] = vreinterpretq_u32_u64(vtrn1q_u64(t0, t2));
-  o[1] = vreinterpretq_u32_u64(vtrn1q_u64(t1, t3));
-  o[2] = vreinterpretq_u32_u64(vtrn2q_u64(t0, t2));
-  o[3] = vreinterpretq_u32_u64(vtrn2q_u64(t1, t3));
-}
-
-static inline __attribute__((always_inline)) void block4(uint8_t *d, int64_t dr,
-                                                         const uint8_t *s,
-                                                         int64_t sc) {
-  uint32x4_t x[4], o[4];
-  for (int q = 0; q < 4; q++) x[q] = vld1q_u32((const uint32_t *)(s + q * sc));
-  transpose4(x[0], x[1], x[2], x[3], o);
-  for (int p = 0; p < 4; p++) vst1q_u32((uint32_t *)(d + p * dr), o[p]);
-}
-
-static inline __attribute__((always_inline)) void block8(uint8_t *d, int64_t dr,
-                                                         const uint8_t *s,
-                                                         int64_t sc) {
-  uint32x4_t x[8][2], o[4];
-  for (int q = 0; q < 8; q++)
-    for (int h = 0; h < 2; h++)
-      x[q][h] = vld1q_u32((const uint32_t *)(s + q * sc + 16 * h));
-  for (int h = 0; h < 2; h++)
-    for (int v = 0; v < 2; v++) {
-      transpose4(x[4 * v][h], x[4 * v + 1][h], x[4 * v + 2][h],
-                 x[4 * v + 3][h], o);
-      for (int p = 0; p < 4; p++)
-        vst1q_u32((uint32_t *)(d + (4 * h + p) * dr + 16 * v), o[p]);
-    }
-}
-#elif defined(__x86_64__)
-static inline __attribute__((always_inline)) void block4(uint8_t *d, int64_t dr,
-                                                         const uint8_t *s,
-                                                         int64_t sc) {
-  __m128 x0 = _mm_loadu_ps((const float *)s);
-  __m128 x1 = _mm_loadu_ps((const float *)(s + sc));
-  __m128 x2 = _mm_loadu_ps((const float *)(s + 2 * sc));
-  __m128 x3 = _mm_loadu_ps((const float *)(s + 3 * sc));
-  _MM_TRANSPOSE4_PS(x0, x1, x2, x3);
-  _mm_storeu_ps((float *)d, x0);
-  _mm_storeu_ps((float *)(d + dr), x1);
-  _mm_storeu_ps((float *)(d + 2 * dr), x2);
-  _mm_storeu_ps((float *)(d + 3 * dr), x3);
-}
-
-/* x86-64 writes each row's 32 bytes with two adjacent stores: a transposed
-   512x512 float32 copy on one kimchi thread takes 35.5 us against 43.8
-   with the halves of four rows interleaved. arm64 gains nothing from it. */
-static inline __attribute__((always_inline)) void block8(uint8_t *d, int64_t dr,
-                                                         const uint8_t *s,
-                                                         int64_t sc) {
+   between, each row streamed where [nt]. 32 bytes of each line at a time
+   beat the 16 of 4x4 blocks: a transposed 512x512 float32 copy on one
+   thread takes 36.4 us against 59.2 in 4x4 blocks on the M1, where
+   Accelerate's vDSP_mtrans takes 35.4, and 35.5 against 61.7 on kimchi,
+   where OpenBLAS takes 41.2. Each row's two stores are adjacent: with the
+   halves of four rows interleaved that copy takes 43.8 on kimchi, and no
+   less on arm64. block4x4 takes the rows block8 leaves and short last
+   axes. */
+static inline __attribute__((always_inline)) void block8(
+    uint8_t *d, int64_t dr, const uint8_t *s, int64_t sc, int nt) {
   for (int h = 0; h < 2; h++) {
-    __m128 t[2][4];
-    for (int v = 0; v < 2; v++) {
-      const uint8_t *b = s + 4 * v * sc + 16 * h;
-      __m128 x0 = _mm_loadu_ps((const float *)b);
-      __m128 x1 = _mm_loadu_ps((const float *)(b + sc));
-      __m128 x2 = _mm_loadu_ps((const float *)(b + 2 * sc));
-      __m128 x3 = _mm_loadu_ps((const float *)(b + 3 * sc));
-      _MM_TRANSPOSE4_PS(x0, x1, x2, x3);
-      t[v][0] = x0, t[v][1] = x1, t[v][2] = x2, t[v][3] = x3;
-    }
+    words4 t[2][4];
+    for (int v = 0; v < 2; v++)
+      TRANSPOSE(words4, t[v], s + 4 * v * sc + 16 * h, sc);
     for (int p = 0; p < 4; p++) {
       uint8_t *o = d + (4 * h + p) * dr;
-      _mm_storeu_ps((float *)o, t[0][p]);
-      _mm_storeu_ps((float *)(o + 16), t[1][p]);
+      if (nt) {
+        stream(o, (longs2)t[0][p], (longs2)t[1][p]);
+        continue;
+      }
+      *(words4_at *)o = t[0][p];
+      *(words4_at *)(o + 16) = t[1][p];
     }
   }
 }
-#else
-static inline __attribute__((always_inline)) void block4(uint8_t *d, int64_t dr,
-                                                         const uint8_t *s,
-                                                         int64_t sc) {
-  block(d, dr, s, sc, 4);
-}
-
-static inline __attribute__((always_inline)) void block8(uint8_t *d, int64_t dr,
-                                                         const uint8_t *s,
-                                                         int64_t sc) {
-  for (int h = 0; h < 2; h++)
-    for (int v = 0; v < 2; v++)
-      block4(d + 4 * h * dr + 16 * v, dr, s + 4 * v * sc + 16 * h, sc);
-}
-#endif
 
 /* The 4x4 block of 8-byte elements whose column q is the 32 bytes at
    [s + q·sc] into the rows at [d + p·dr], in registers: each column read
    and each row written as two 16-byte vectors, the pairs of columns
-   interleaved. block's round trip through memory made a transposed
-   float64 pack of 96 rows by 256 7.5% slower than moving its elements one
-   by one on six kimchi cores. On arm64 the vectors load and store as
-   bytes: a complex64 element lies on a multiple of 4 bytes alone
-   (nx_array.mli), where a uint64_t pointer to it would be undefined. */
-#if defined(__aarch64__)
-static inline __attribute__((always_inline)) void block4x8(uint8_t *d,
-                                                           int64_t dr,
-                                                           const uint8_t *s,
-                                                           int64_t sc) {
-  uint64x2_t x[4][2];
-  for (int q = 0; q < 4; q++)
-    for (int h = 0; h < 2; h++)
-      x[q][h] = vreinterpretq_u64_u8(vld1q_u8(s + q * sc + 16 * h));
-  for (int h = 0; h < 2; h++)
+   interleaved, each row streamed where [nt]. On an Arrow Lake E core,
+   32-byte vectors take 1.3 times as long under gcc and 1.7 under clang,
+   and plain stores a whole row at a time twice as long under clang where
+   rows lie 4 KiB apart. */
+static inline __attribute__((always_inline)) void block4x8(
+    uint8_t *d, int64_t dr, const uint8_t *s, int64_t sc, int nt) {
+  for (int h = 0; h < 2; h++) {
+    longs2 r[2][2];
     for (int v = 0; v < 2; v++) {
-      uint64x2_t a = x[2 * v][h], b = x[2 * v + 1][h];
-      vst1q_u8(d + 2 * h * dr + 16 * v, vreinterpretq_u8_u64(vtrn1q_u64(a, b)));
-      vst1q_u8(d + (2 * h + 1) * dr + 16 * v,
-               vreinterpretq_u8_u64(vtrn2q_u64(a, b)));
+      longs2 a = *(const longs2_at *)(s + 2 * v * sc + 16 * h);
+      longs2 b = *(const longs2_at *)(s + (2 * v + 1) * sc + 16 * h);
+      r[0][v] = NX_SHUFFLE(longs2, a, b, 0, 2);
+      r[1][v] = NX_SHUFFLE(longs2, a, b, 1, 3);
+      for (int p = 0; !nt && p < 2; p++)
+        *(longs2_at *)(d + (2 * h + p) * dr + 16 * v) = r[p][v];
     }
-}
-#elif defined(__x86_64__)
-static inline __attribute__((always_inline)) void block4x8(uint8_t *d,
-                                                           int64_t dr,
-                                                           const uint8_t *s,
-                                                           int64_t sc) {
-  for (int h = 0; h < 2; h++)
-    for (int v = 0; v < 2; v++) {
-      __m128d a = _mm_loadu_pd((const double *)(s + 2 * v * sc + 16 * h));
-      __m128d b = _mm_loadu_pd((const double *)(s + (2 * v + 1) * sc + 16 * h));
-      _mm_storeu_pd((double *)(d + 2 * h * dr + 16 * v), _mm_unpacklo_pd(a, b));
-      _mm_storeu_pd((double *)(d + (2 * h + 1) * dr + 16 * v),
-                    _mm_unpackhi_pd(a, b));
-    }
-}
-#else
-static inline __attribute__((always_inline)) void block4x8(uint8_t *d,
-                                                           int64_t dr,
-                                                           const uint8_t *s,
-                                                           int64_t sc) {
-  block(d, dr, s, sc, 8);
-}
-#endif
-
-/* The square blocks past the caches: block8's and block4x8's rows, each
-   row's 32 bytes in one nx_stream32. They are functions of their own: one
-   stream takes a row's two halves together, and the plain blocks rewritten
-   so, their stores reordered, made a transposed 512x512 float32 copy 18%
-   slower on one fudge core under gcc. A target without such stores stores
-   plainly. */
-#if defined(__aarch64__)
-static inline __attribute__((always_inline)) void block8_nt(uint8_t *d,
-                                                            int64_t dr,
-                                                            const uint8_t *s,
-                                                            int64_t sc) {
-  uint32x4_t x[8][2], r[4][2];
-  for (int q = 0; q < 8; q++)
-    for (int h = 0; h < 2; h++)
-      x[q][h] = vld1q_u32((const uint32_t *)(s + q * sc + 16 * h));
-  for (int h = 0; h < 2; h++) {
-    uint32x4_t lo[4], hi[4];
-    transpose4(x[0][h], x[1][h], x[2][h], x[3][h], lo);
-    transpose4(x[4][h], x[5][h], x[6][h], x[7][h], hi);
-    for (int p = 0; p < 4; p++) {
-      r[p][0] = lo[p];
-      r[p][1] = hi[p];
-      nx_stream32(d + (4 * h + p) * dr, r[p]);
-    }
+    for (int p = 0; nt && p < 2; p++)
+      stream(d + (2 * h + p) * dr, r[p][0], r[p][1]);
   }
 }
-
-static inline __attribute__((always_inline)) void block4x8_nt(
-    uint8_t *d, int64_t dr, const uint8_t *s, int64_t sc) {
-  uint64x2_t x[4][2];
-  for (int q = 0; q < 4; q++)
-    for (int h = 0; h < 2; h++)
-      x[q][h] = vreinterpretq_u64_u8(vld1q_u8(s + q * sc + 16 * h));
-  for (int h = 0; h < 2; h++) {
-    uint64x2_t r[2][2] = {
-        {vtrn1q_u64(x[0][h], x[1][h]), vtrn1q_u64(x[2][h], x[3][h])},
-        {vtrn2q_u64(x[0][h], x[1][h]), vtrn2q_u64(x[2][h], x[3][h])}};
-    nx_stream32(d + 2 * h * dr, r[0]);
-    nx_stream32(d + (2 * h + 1) * dr, r[1]);
-  }
-}
-#elif defined(__x86_64__)
-static inline __attribute__((always_inline)) void block8_nt(uint8_t *d,
-                                                            int64_t dr,
-                                                            const uint8_t *s,
-                                                            int64_t sc) {
-  for (int h = 0; h < 2; h++) {
-    __m128 t[4][2];
-    for (int v = 0; v < 2; v++) {
-      const uint8_t *b = s + 4 * v * sc + 16 * h;
-      __m128 x0 = _mm_loadu_ps((const float *)b);
-      __m128 x1 = _mm_loadu_ps((const float *)(b + sc));
-      __m128 x2 = _mm_loadu_ps((const float *)(b + 2 * sc));
-      __m128 x3 = _mm_loadu_ps((const float *)(b + 3 * sc));
-      _MM_TRANSPOSE4_PS(x0, x1, x2, x3);
-      t[0][v] = x0, t[1][v] = x1, t[2][v] = x2, t[3][v] = x3;
-    }
-    for (int p = 0; p < 4; p++) nx_stream32(d + (4 * h + p) * dr, t[p]);
-  }
-}
-
-static inline __attribute__((always_inline)) void block4x8_nt(
-    uint8_t *d, int64_t dr, const uint8_t *s, int64_t sc) {
-  for (int h = 0; h < 2; h++) {
-    __m128d x[4];
-    for (int q = 0; q < 4; q++)
-      x[q] = _mm_loadu_pd((const double *)(s + q * sc + 16 * h));
-    __m128d r[2][2] = {
-        {_mm_unpacklo_pd(x[0], x[1]), _mm_unpacklo_pd(x[2], x[3])},
-        {_mm_unpackhi_pd(x[0], x[1]), _mm_unpackhi_pd(x[2], x[3])}};
-    nx_stream32(d + 2 * h * dr, r[0]);
-    nx_stream32(d + (2 * h + 1) * dr, r[1]);
-  }
-}
-#else
-#define block8_nt block8
-#define block4x8_nt block4x8
-#endif
 
 /* Interleaves the [n] elements of [w] bytes at [a] and at [b] into [d]:
    a's i-th element at d's 2i-th, b's at the 2i+1-th, as a window two
    elements wide reads its rows. 4- and 8-byte elements zip in registers,
-   four or two pairs at a time, the 8-byte ones loaded and stored as bytes
-   as block4x8's. */
+   four or two pairs at a time; the compiler makes vectors of the others'
+   loop. */
 static inline __attribute__((always_inline)) void zip2(uint8_t *d,
                                                        const uint8_t *a,
                                                        const uint8_t *b,
                                                        int64_t n, size_t w) {
   int64_t i = 0;
-#if defined(__aarch64__)
   if (w == 4)
     for (; i + 4 <= n; i += 4) {
-      uint32x4x2_t x = {{vld1q_u32((const uint32_t *)(a + 4 * i)),
-                         vld1q_u32((const uint32_t *)(b + 4 * i))}};
-      vst2q_u32((uint32_t *)(d + 8 * i), x);
+      words4 x = *(const words4_at *)(a + 4 * i);
+      words4 y = *(const words4_at *)(b + 4 * i);
+      words4_at *o = (words4_at *)(d + 8 * i);
+      o[0] = ZIP_LOW(words4, x, y), o[1] = ZIP_HIGH(words4, x, y);
     }
   if (w == 8)
     for (; i + 2 <= n; i += 2) {
-      uint64x2_t x = vreinterpretq_u64_u8(vld1q_u8(a + 8 * i));
-      uint64x2_t y = vreinterpretq_u64_u8(vld1q_u8(b + 8 * i));
-      vst1q_u8(d + 16 * i, vreinterpretq_u8_u64(vzip1q_u64(x, y)));
-      vst1q_u8(d + 16 * i + 16, vreinterpretq_u8_u64(vzip2q_u64(x, y)));
+      longs2 x = *(const longs2_at *)(a + 8 * i);
+      longs2 y = *(const longs2_at *)(b + 8 * i);
+      longs2_at *o = (longs2_at *)(d + 16 * i);
+      o[0] = NX_SHUFFLE(longs2, x, y, 0, 2);
+      o[1] = NX_SHUFFLE(longs2, x, y, 1, 3);
     }
-#elif defined(__x86_64__)
-  if (w == 4)
-    for (; i + 4 <= n; i += 4) {
-      __m128 x = _mm_loadu_ps((const float *)(a + 4 * i));
-      __m128 y = _mm_loadu_ps((const float *)(b + 4 * i));
-      _mm_storeu_ps((float *)(d + 8 * i), _mm_unpacklo_ps(x, y));
-      _mm_storeu_ps((float *)(d + 8 * i + 16), _mm_unpackhi_ps(x, y));
-    }
-  if (w == 8)
-    for (; i + 2 <= n; i += 2) {
-      __m128d x = _mm_loadu_pd((const double *)(a + 8 * i));
-      __m128d y = _mm_loadu_pd((const double *)(b + 8 * i));
-      _mm_storeu_pd((double *)(d + 16 * i), _mm_unpacklo_pd(x, y));
-      _mm_storeu_pd((double *)(d + 16 * i + 16), _mm_unpackhi_pd(x, y));
-    }
-#endif
   for (; i < n; i++) {
     memcpy(d + 2 * i * w, a + i * w, w);
     memcpy(d + (2 * i + 1) * w, b + i * w, w);
@@ -352,7 +205,7 @@ static inline __attribute__((always_inline)) void zip2(uint8_t *d,
    adjacent elements moves in square blocks, 8x8 of 4-byte elements, then
    4x4 of theirs and of the others, two adjacent runs of the source into
    adjacent elements zip, other steps element by element. The square blocks,
-   block4's aside, of 4- and 8-byte elements store past the caches where
+   block4x4's aside, of 4- and 8-byte elements store past the caches where
    [nt]. */
 static inline __attribute__((always_inline)) void bytes(
     uint8_t *d, int64_t dr, int64_t dc, const uint8_t *s, int64_t sr,
@@ -369,17 +222,17 @@ static inline __attribute__((always_inline)) void bytes(
   if (dc == sw && sr == sw) {
     for (; i + side <= rows; i += side) {
       int64_t j = 0;
-      for (; j + side <= cols; j += side)
-        if (w == 4 && nt)
-          block8_nt(d + i * dr + j * sw, dr, s + i * sr + j * sc, sc);
-        else if (w == 4)
-          block8(d + i * dr + j * sw, dr, s + i * sr + j * sc, sc);
-        else if (w == 8 && nt)
-          block4x8_nt(d + i * dr + j * sw, dr, s + i * sr + j * sc, sc);
-        else if (w == 8)
-          block4x8(d + i * dr + j * sw, dr, s + i * sr + j * sc, sc);
+      for (; j + side <= cols; j += side) {
+        uint8_t *o = d + i * dr + j * sw;
+        const uint8_t *a = s + i * sr + j * sc;
+        if (w == 1) block4x1(o, dr, a, sc);
+        else if (w == 2) block4x2(o, dr, a, sc);
+        else if (w == 4) block8(o, dr, a, sc, nt);
+        else if (w == 8) block4x8(o, dr, a, sc, nt);
         else
-          block(d + i * dr + j * sw, dr, s + i * sr + j * sc, sc, w);
+          for (int p = 0; p < 4; p++)
+            strided(o + p * dr, sw, a + p * sr, sc, 4, w);
+      }
       for (int p = 0; p < side; p++)
         strided(d + (i + p) * dr + j * sw, sw, s + (i + p) * sr + j * sc, sc,
                 cols - j, w);
@@ -387,7 +240,7 @@ static inline __attribute__((always_inline)) void bytes(
     if (w == 4 && i + 4 <= rows) {
       int64_t j = 0;
       for (; j + 4 <= cols; j += 4)
-        block4(d + i * dr + j * sw, dr, s + i * sr + j * sc, sc);
+        block4x4(d + i * dr + j * sw, dr, s + i * sr + j * sc, sc);
       for (int p = 0; p < 4; p++, i++)
         strided(d + i * dr + j * sw, sw, s + i * sr + j * sc, sc, cols - j, w);
     }

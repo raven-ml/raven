@@ -200,6 +200,10 @@ New:
 - `Nx.attention` under `Nx.causal` and no lengths takes 15 to 30 µs less a call
   on an RTX 5000 Ada, outside `Rune.jit`: the constants of its mask are folded
   before the GPU reads it.
+- On the CPU, transposed copies and casts run faster: on one performance core
+  of a Core Ultra 5 235, a 4096 by 4096 float32 copy takes 5.0 ms, from 9.3.
+  Elements of 1 and 2 bytes gain the most on its efficiency cores, where a
+  reduction of 4 or more adjacent int16 terms takes a fifth of its time.
 - On the CPU, `Nx.eigh`, `Nx.svd`, `Nx.qr`, `Nx.cholesky` and LU-based routines
   of float matrices of 256 to 1024 rows take 8 to 25% less time, and a product
   4096 deep 9%.
