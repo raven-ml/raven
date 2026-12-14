@@ -483,8 +483,7 @@ let apply_rows =
             (Op3 (Fma, 0, 1, 2))
             (A.create Rig.host f32 [| m |])
             (Array.init 3 (fun _ -> A.Any (filled f32 [| m |]))));
-      (* A narrow float's fma rounds to odd in its carrier, float16's in
-         float32 alone, bfloat16's in float64. *)
+      (* A narrow float's fma rounds its exact value once, through float32. *)
       narrow_fma "fma-f16-1M" D.Float16 m;
       narrow_fma "fma-bf16-1M" D.Bfloat16 m;
     ]

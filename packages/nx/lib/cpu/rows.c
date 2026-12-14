@@ -354,10 +354,28 @@ IDENT(8, uint64_t)
 
 FLOATS(f32, float, f32)
 FLOATS(f64, double, f64)
+/* nx_fma_bf16's value as bfloat16 rounds it, without its float64s, which
+   took five times as long. fma's [r] is the exact x rounded once, and a
+   second rounding errs only where r is halfway between two bfloat16s and x
+   is not r. [e] has the sign of x - r there, and r steps to the f32 of odd
+   bits on x's side, as nx_fma_bf16's does. Elsewhere e's sign may be wrong,
+   and a step crosses no halfway point, whose bits are even. Of several
+   NaNs it gives c's, else b's, where fma's choice is the compiler's. */
+static inline float fma_to_bf16(float a, float b, float c) {
+  float r = nx_fmaf(a, b, c);
+  float e = nx_fmaf(a, b, -r) + c;
+  int below = e < 0.0f, above = e > 0.0f;
+  int toward_zero = (below & (r > 0.0f)) | (above & (r < 0.0f));
+  uint32_t u = nx_float_bits(r) - (uint32_t)toward_zero;
+  r = nx_bits_float(u | (uint32_t)(below | above));
+  r = b == b ? r : b;
+  return c == c ? r : c;
+}
+
 /* Fma at a narrow float, over its float32 carriers: rounded to odd, so that
    the store rounds once (nx_kinds.h). */
 FMA(fma_narrow, float, , nx_fma_narrow)
-FMA(fma_bf16, float, , nx_fma_bf16)
+FMA(fma_bf16, float, , fma_to_bf16)
 UN(erf_f32, float, , nx_erf_f32)
 RANGED(erf_f64, double, nx_erf_big_f64, nx_erf_near_f64, nx_erf_far_f64,
        nx_erf_f64)
