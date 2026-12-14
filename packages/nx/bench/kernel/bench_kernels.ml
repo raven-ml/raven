@@ -669,6 +669,8 @@ let contract_rows =
       square acc64 "f64" 40;
       square acc64 "f64" 50;
       square acc64 "f64" 100;
+      (* Integers have kernels of their own. *)
+      square (D.Any D.Int16) "i16" 256;
       (* Few columns, many rows, [4096 × 256] by [256 × 64]: computed as
          its transpose, whose columns lie apart in dst. *)
       gemm ~acc:acc32 "contract-f32-4096x64x256" 4096 64 256;
