@@ -1168,6 +1168,8 @@ static void choose(plan *q, task op) {
   if (least < 0) return;
   int rows = red < 0 ||
              steps_less(q->kr[least], q->ks[least], q->rr[red], q->rs[red]);
+  /* Whether each output's terms lie side by side, all of them. */
+  int beside = !rows && q->re[red] == q->terms;
   if (op == REDUCE && !rows)
     rows = q->terms <= LANES ||
            !steps_less(q->rr[red], q->rs[red], q->kr[least], q->ks[least]) ||
@@ -1195,7 +1197,10 @@ static void choose(plan *q, task op) {
   q->slices = op == SCAN && !rows;
   int64_t most = q->slices ? SLICES : ROW / q->size;
   if (q->adjacent || (op == REDUCE && q->f != NULL && q->terms <= LANES)) {
-    most = UNIT / (q->terms * q->w);
+    /* Rows of terms that lie side by side are a copy, which takes as much.
+       A row is whole vectors. */
+    most = (beside && rows ? UNIT / 2 : UNIT) / (q->terms * q->w);
+    if (most > LANES) most -= most % LANES;
     if (q->f == NULL && most > STATES) most = STATES;
   }
   /* A monoid scan on one thread sweeps long rows; on several, its units
