@@ -1156,22 +1156,6 @@ static int F(larfb)(const T *v, int64_t ldv, operand t, int64_t jb,
                  s);
 }
 
-/* y ← y (I − V T Vᴴ)ᵀ = y − (y conj V) Tᵀ Vᵀ for the [m] × [h] y, rows
-   [ldy] apart: larfb from the right on the transposes of the columns it
-   takes, so that y, a complex product's a, is read in place, where as
-   larfb's b it is copied. [v] the dense h × jb V, rows [ldv] apart, [t] T,
-   rows [ldt] apart; [w] holds 2·m·jb elements. */
-static int F(rlarfb)(const T *v, int64_t ldv, const T *t, int64_t ldt,
-                     int64_t jb, int64_t h, int64_t m, T *y, int64_t ldy,
-                     T *w, arena *s) {
-  T *x = w, *x2 = w + m * jb;
-  return F(gemm)(m, jb, h, 0, F(op)(y, ldy, 1), (operand){v, ldv, 1, CPLX},
-                 x, jb, s) &&
-         F(gemm)(m, jb, jb, 0, F(op)(x, jb, 1), F(op)(t, 1, ldt), x2, jb,
-                 s) &&
-         F(gemm)(m, h, jb, -1, F(op)(x2, jb, 1), F(op)(v, 1, ldv), y, ldy, s);
-}
-
 /* The [h] × [n] panel [a], rows [ld] apart, factored: its reflectors in
    place and τ in [tau], its dense V into [v] and its T into [t], both rows
    [lv] apart, lv at least n. As LAPACK's recursive xGEQRT3: the left
@@ -1270,33 +1254,202 @@ static int F(form_q)(const T *a, int64_t m, int64_t n, int64_t ld,
   return 1;
 }
 
-/* c ← H_0 ⋯ H_(k−1) c for c of [h] rows, rows [ldc] apart, and [n]
-   columns, or under AS_ROWS its transpose, c ← c (H_0 ⋯ H_(k−1))ᵀ for c
-   of [n] rows and [h] columns (rlarfb); H_j = I − τ_j v_j v_jᴴ with
-   v_j[j] = 1 and v_j[r], r > j, at [x] + r·rs + j·cs, read as [how]
-   says: by blocks of NB reflectors, the last first (xUNMQR, xUNMLQ). The
-   scratch [w] holds (h + NB + 2n) NB elements. Answers 0 if an
-   allocation failed. */
-static int F(back)(const T *x, int64_t rs, int64_t cs, reading how,
-                   const T *tau, int64_t k, int64_t h, int64_t n, T *c,
-                   int64_t ldc, holding as, T *w, arena *s) {
-  T *t = w + h * NB, *ww = t + NB * NB;
-  for (int64_t j0 = k <= 0 ? -1 : (k - 1) / NB * NB; j0 >= 0; j0 -= NB) {
-    int64_t jb = NB < k - j0 ? NB : k - j0, hb = h - j0;
-    for (int64_t r = 0; r < hb; r++)
-      for (int64_t p = 0; p < jb; p++) {
-        T v = x[(j0 + r) * rs + (j0 + p) * cs];
-        w[r * jb + p] = how == CONJUGATED ? CONJ(v) : v;
+/* Back-transforms
+
+   C ← Q C for the vectors C's columns are and Q = Q_f ⋯ Q_0, its factors
+   products of reflectors: those a reduction stored, by blocks of NB, the
+   last first (xUNMQR, xUNMLQ), or those of a bulge chase, by blocks of
+   SWEEPS sweeps. A block I + N Vᴴ keeps the columns of V and N as rows,
+   formed once on the call's threads; then units of vectors take every
+   block on them, a vector a row of Y = Cᵀ in a buffer of the unit's own,
+
+     Y ← Y (I + N Vᴴ)ᵀ = Y + (Y conj V) Nᵀ,
+
+   two products a block, which read Y in place, as a complex product reads
+   its a. A vector's arithmetic is the same in any unit. */
+
+/* A factor: the [k] reflectors H_0 ⋯ H_(k−1) on the [h] rows from [at],
+   H_j = I − τ_j v_j v_jᴴ, v_j[j] = 1 and v_j[r], r > j, at [x] + r·rs +
+   j·cs, its conjugate there under [conj], as an LQ stores it; or, where
+   [tau] is NULL, Q2 of order [h] from the chase's slots at [x]. */
+typedef struct {
+  const T *x, *tau;
+  int64_t rs, cs, k, at, h;
+  int conj;
+} F(factor);
+
+/* A factor's block from its reflector, or its sweep, [j]: [jb] reflectors
+   on the [h] rows from [at], a chase's the [task]-th of their sweeps'; Vᵀ
+   and Nᵀ, jb × h, at [v] and v + jb·h. */
+typedef struct {
+  const F(factor) *f;
+  int64_t j, task, at, h, jb;
+  T *v;
+} F(block);
+
+/* [nf] factors at [f], the first applied first, on [n] vectors of [h]
+   elements: the first [k] have their first k elements in the rows of [x],
+   or of the reals [re] where x is NULL, and zeros below, and vector j ≥ k
+   is e_j. They go to the columns of [c], rows [ldc] apart, or under
+   [adjoint], conjugated, to its rows. */
+typedef struct {
+  const F(factor) *f;
+  int nf, adjoint;
+  const R *re;
+  const T *x;
+  int64_t k, n, h, ldc;
+  T *c;
+  F(block) *b; /* back's own from here */
+  int64_t blocks, units;
+  int failed;
+  arena *workers;
+} F(vectors);
+
+/* Lists [p]'s blocks in the order they apply, their V and N one after
+   another from [v], or only counts them where v is NULL. Answers the
+   elements these take. A chase's sweep s's reflector t takes rows s + 1 +
+   t·KD on, so that reflectors t of SWEEPS consecutive sweeps make one
+   block, of KD + SWEEPS − 1 rows, as PLASMA applies them. Reflector t of a
+   later sweep shares rows with reflector t + 1 of an earlier one alone, so
+   Q2 = Π_g (B_(g,J) ⋯ B_(g,0)) by groups in sweep order: the last group
+   applies first, its blocks t ascending. */
+static int64_t F(list)(F(vectors) *p, T *v) {
+  int64_t used = 0;
+  p->blocks = 0;
+  for (const F(factor) *f = p->f; f < p->f + p->nf; f++) {
+    int chase = f->tau == NULL;
+    int64_t nb = chase ? SWEEPS : NB, k = chase ? f->h - 1 : f->k;
+    for (int64_t j = k <= 0 ? -1 : (k - 1) / nb * nb; j >= 0; j -= nb)
+      for (int64_t t = 0, r = j + chase; r < f->h; t++, r += KD) {
+        int64_t h = f->h - r, jb = k - j < nb ? k - j : nb;
+        if (chase && h > KD + jb - 1) h = KD + jb - 1;
+        if (jb > h) jb = h;
+        F(block) b = {f, j, t, f->at + r, h, jb, v + used};
+        if (v) p->b[p->blocks] = b;
+        p->blocks++;
+        used += 2 * h * jb;
+        if (!chase) break;
       }
-    F(dense_v)(w, hb, jb, jb);
-    if (!F(block_t)(w, hb, jb, tau + j0, t, jb, ww, s) ||
-        !(as == AS_ROWS
-              ? F(rlarfb)(w, jb, t, jb, jb, hb, n, c + j0, ldc, ww, s)
-              : F(larfb)(w, jb, F(op)(t, jb, 1), jb, hb, n, c + j0 * ldc,
-                         ldc, ww, s)))
-      return 0;
   }
+  return used;
+}
+
+/* Forms [b]'s V and N. Column i of N is −τ_i (v_i + Σ_{p<i} n_p g_pi), G =
+   Vᴴ V, so that N = −Y diag τ for the Y of L Yᵀ = Vᵀ, L unit lower of
+   l_ip = g_pi τ_p. Answers 0 if an allocation failed. */
+static int F(form)(const F(block) *b, arena *s) {
+  const F(factor) *f = b->f;
+  int64_t jb = b->jb, h = b->h;
+  T tau[NB], *v = b->v, *n = v + jb * h;
+  T *l = room(s->copy, jb * jb * (int64_t)sizeof(T));
+  if (l == NULL) return 0;
+  if (f->tau) {
+    nx_box in = {.extent = {1, jb, h}, .step = {{0, h, 1}, {0, f->cs, f->rs}}};
+    nx_copy_box((uint8_t *)v, (const uint8_t *)(f->x + b->j * (f->rs + f->cs)),
+                &in, 8 * (int)sizeof(T));
+    for (int64_t i = 0; f->conj && i < jb * h; i++) v[i] = CONJ(v[i]);
+    memcpy(tau, f->tau + b->j, sizeof(T) * jb);
+  }
+  for (int64_t p = 0; p < jb; p++) {
+    T *vp = v + p * h;
+    if (!f->tau) {
+      const T *slot = f->x + (chased(f->h, b->j + p) + b->task) * KD;
+      int64_t len = h - p < KD ? h - p : KD;
+      tau[p] = slot[0];
+      memcpy(vp + p, slot, sizeof(T) * len);
+      memset(vp + p + len, 0, sizeof(T) * (h - p - len));
+    }
+    memset(vp, 0, sizeof(T) * p);
+    vp[p] = 1;
+  }
+  memcpy(n, v, sizeof(T) * jb * h);
+  if (!F(gemm)(jb, jb, h, 0, F(op)(v, h, 1), (operand){v, 1, h, CPLX}, l, jb,
+               s))
+    return 0;
+  for (int64_t i = 0; i < jb; i++)
+    for (int64_t p = 0; p < i; p++) l[i * jb + p] = MUL(l[i * jb + p], tau[p]);
+  if (!F(lower)(l, jb, jb, n, h, h, 1, s)) return 0;
+  for (int64_t p = 0; p < jb; p++)
+    for (int64_t r = 0; r < h; r++) n[p * h + r] = MUL(n[p * h + r], -tau[p]);
   return 1;
+}
+
+/* Vectors [j0, j1) of [p] through its blocks. */
+static int F(through)(const F(vectors) *p, int64_t j0, int64_t j1,
+                      arena *s) {
+  int64_t m = j1 - j0, h = p->h, ld = h + PAD, k = p->k;
+  T *y = nx_cpu_take(m * (ld + NB) * (int64_t)sizeof(T)), *w = y + m * ld;
+  if (y == NULL) return 0;
+  for (int64_t j = j0; j < j1; j++) {
+    T *yj = y + (j - j0) * ld;
+    int64_t own = j < k ? k : 0;
+    for (int64_t i = 0; i < own; i++)
+      yj[i] = p->x ? p->x[j * k + i] : p->re[j * k + i];
+    for (int64_t i = own; i < h; i++) yj[i] = i == j;
+  }
+  int ok = 1;
+  for (const F(block) *b = p->b; ok && b < p->b + p->blocks; b++) {
+    const T *n = b->v + b->jb * b->h;
+    ok = F(gemm)(m, b->jb, b->h, 0, F(op)(y + b->at, ld, 1),
+                 (operand){b->v, 1, b->h, CPLX}, w, b->jb, s) &&
+         F(gemm)(m, b->h, b->jb, 1, F(op)(w, b->jb, 1), F(op)(n, b->h, 1),
+                 y + b->at, ld, s);
+  }
+  nx_box out = {.extent = {1, h, m}, .step = {{0, p->ldc, 1}, {0, 1, ld}}};
+  if (!p->adjoint)
+    nx_copy_box((uint8_t *)(p->c + j0), (const uint8_t *)y, &out,
+                8 * (int)sizeof(T));
+  else
+    for (int64_t j = j0; j < j1; j++)
+      for (int64_t i = 0; i < h; i++)
+        p->c[j * p->ldc + i] = CONJ(y[(j - j0) * ld + i]);
+  nx_cpu_give(y);
+  return ok;
+}
+
+/* A job's units, blocks formed where [units] is 0, else units of vectors,
+   each on its worker's arena alone, as a solve's are. */
+static void F(back_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
+  F(vectors) *p = ctx;
+  arena *s = &p->workers[worker], *all = s->workers;
+  s->workers = NULL;
+  for (int64_t u = lo; u < hi; u++)
+    if (!(p->units == 0 ? F(form)(&p->b[u], s)
+                        : F(through)(p, cut(p->n, p->units, u),
+                                     cut(p->n, p->units, u + 1), s)))
+      __atomic_store_n(&p->failed, 1, __ATOMIC_RELAXED);
+  s->workers = all;
+}
+
+/* [p]'s [units] on the call's threads, or on this one where [cost] is 0. */
+static void F(back_units)(F(vectors) *p, int64_t units, int64_t bytes,
+                          double cost, arena *s) {
+  p->workers = cost == 0 ? s : s->workers;
+  if (cost == 0) F(back_unit)(0, units, 0, p);
+  else nx_cpu_job(units, bytes, cost, F(back_unit), p);
+}
+
+/* [p]'s vectors through its factors. Answers 0 if an allocation
+   failed. */
+static int F(back)(F(vectors) p, arena *s) {
+  int64_t used = F(list)(&p, NULL), w = sizeof(T), bytes = used * w;
+  T *v = nx_cpu_take(bytes + p.blocks * (int64_t)sizeof(F(block)));
+  if (v == NULL) return 0;
+  /* V and N are an even count of elements, 8 bytes at least. */
+  p.b = (F(block) *)(v + used);
+  F(list)(&p, v);
+  F(back_units)(&p, p.blocks, bytes,
+                threaded(s, p.blocks, bytes, 2.0 * NB * used, CPLX), s);
+  int64_t most = p.n / 16, least = p.n / BACK_VECTORS;
+  bytes = p.n * p.h * w;
+  double cost = threaded(s, most, bytes, 2.0 * p.n * used, CPLX);
+  int64_t threads = cost == 0 ? 1 : nx_cpu_threads(bytes, cost);
+  p.units = least > threads ? least : threads < most ? threads : most;
+  if (p.units == 0) p.units = 1;
+  if (cost > 0) count_split(SPLIT_BACK);
+  F(back_units)(&p, p.units, bytes, cost, s);
+  nx_cpu_give(v);
+  return !p.failed;
 }
 
 /* Eigh
@@ -1721,84 +1874,6 @@ static void F(hb2st)(const T *a, int64_t n, int64_t ld, T *b, T *slots,
     d[j] = REAL(b[j * 2 * kd]);
     if (j < n - 1) e[j] = REAL(b[j * 2 * kd + 1]);
   }
-}
-
-/* c ← Q2 c for columns [c0, c1) of the [n] × n [c], rows [ldc] apart,
-   from the chase's [slots]. Sweep s's reflector j takes rows s + 1 + j·KD
-   on, so that reflectors j of SWEEPS consecutive sweeps make one block,
-   I − V T Vᴴ with V of KD + SWEEPS − 1 rows (xLARFT, xLARFB), as PLASMA
-   applies them. Reflector j of a later sweep shares rows with reflector
-   j + 1 of an earlier one alone, so Q2 = Π_g (B_(g,J) ⋯ B_(g,0)) by
-   groups in sweep order: c takes the last group first, its blocks j
-   ascending. */
-static int F(q2_cols)(const T *slots, int64_t n, T *c, int64_t ldc,
-                      int64_t c0, int64_t c1, arena *s) {
-  int64_t nc = c1 - c0, sweeps = n - 1, g2 = SWEEPS * SWEEPS;
-  T *v = room(s->copy, ((KD + SWEEPS) * SWEEPS + 2 * g2 + SWEEPS +
-                        2 * SWEEPS * nc) * (int64_t)sizeof(T));
-  if (v == NULL) return 0;
-  T *t = v + (KD + SWEEPS) * SWEEPS, *g = t + g2, *tau = g + g2,
-    *w = tau + SWEEPS;
-  for (int64_t s0 = (sweeps - 1) / SWEEPS * SWEEPS; s0 >= 0; s0 -= SWEEPS) {
-    int64_t nb = sweeps - s0 < SWEEPS ? sweeps - s0 : SWEEPS;
-    for (int64_t r0 = s0 + 1; r0 < n; r0 += KD) {
-      int64_t h = n - r0 < KD + nb - 1 ? n - r0 : KD + nb - 1;
-      int64_t jb = n - r0 < nb ? n - r0 : nb, j = (r0 - s0 - 1) / KD;
-      memset(v, 0, sizeof(T) * h * jb);
-      for (int64_t q = 0; q < jb; q++) {
-        const T *sl = slots + (chased(n, s0 + q) + j) * KD;
-        int64_t len = n - r0 - q < KD ? n - r0 - q : KD;
-        tau[q] = sl[0];
-        v[q * jb + q] = 1;
-        for (int64_t r = 1; r < len; r++) v[(q + r) * jb + q] = sl[r];
-      }
-      if (!F(block_t)(v, h, jb, tau, t, jb, g, s) ||
-          !F(larfb)(v, jb, F(op)(t, jb, 1), jb, h, nc, c + r0 * ldc + c0, ldc,
-                    w, s))
-        return 0;
-    }
-  }
-  return 1;
-}
-
-/* Q2's application by units of columns on the call's threads; each
-   column's arithmetic is the same in any unit. A block's V reads fewer
-   than 2KD of c's rows, so that the vectors as c's columns give each
-   block rows of c whole: as its rows (rlarfb), Q2 took 2.4 times as long
-   in eigh-f64-1024 on the M1, 1.3 in eigh-c128-1024. */
-typedef struct {
-  const T *slots;
-  T *c;
-  int64_t n, ldc, units;
-  int failed;
-  arena *workers;
-} F(q2_job);
-
-/* A unit runs on its worker's arena alone, as a solve's do. */
-static void F(q2_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
-  F(q2_job) *j = ctx;
-  arena *s = &j->workers[worker], *all = s->workers;
-  s->workers = NULL;
-  for (int64_t u = lo; u < hi; u++)
-    if (!F(q2_cols)(j->slots, j->n, j->c, j->ldc, cut(j->n, j->units, u),
-                    cut(j->n, j->units, u + 1), s))
-      __atomic_store_n(&j->failed, 1, __ATOMIC_RELAXED);
-  s->workers = all;
-}
-
-/* c ← Q2 c for the [n] × n [c], rows [ldc] apart. Answers 0 if an
-   allocation failed. */
-static int F(q2)(const T *slots, int64_t n, T *c, int64_t ldc, arena *s) {
-  int64_t bytes = n * n * (int64_t)sizeof(T), units = n / KD;
-  double cost = threaded(s, units, bytes, 2.0 * n * n * n, CPLX);
-  if (cost == 0) return F(q2_cols)(slots, n, c, ldc, 0, n, s);
-  int threads = nx_cpu_threads(bytes, cost);
-  F(q2_job) j = {.slots = slots, .c = c, .n = n, .ldc = ldc,
-                 .workers = s->workers,
-                 .units = units < threads ? units : threads};
-  count_split(SPLIT_BACK);
-  nx_cpu_job(j.units, bytes, cost, F(q2_unit), &j);
-  return !j.failed;
 }
 
 /* c, s and r with [c s; −s c] [f; g] = [r; 0], as LAPACK's xLARTG. */
@@ -2750,37 +2825,6 @@ static int F(stedc)(int64_t n, R *d, R *e, R *z, int64_t ldz, R *work,
   return 1;
 }
 
-/* The [n] × [n] [v] transposed in place, by tiles of TILE × TILE, so
-   that a tile's rows stay in the cache while its columns are read. */
-static void F(transpose)(T *v, int64_t n) {
-  for (int64_t i0 = 0; i0 < n; i0 += TILE)
-    for (int64_t j0 = 0; j0 <= i0; j0 += TILE)
-      for (int64_t i = i0; i < i0 + TILE && i < n; i++)
-        for (int64_t j = j0; j < j0 + TILE && j < (i0 == j0 ? i : n); j++) {
-          T t = v[i * n + j];
-          v[i * n + j] = v[j * n + i];
-          v[j * n + i] = t;
-        }
-}
-
-/* y[i·ly + j] = f(x[j·lx + i]), i < [r] and j < [c]: the rows of y from
-   the columns of x, by bands of TILE rows of y, which read x a line at a
-   time, where a row of y at a time reads a line of x for each element. */
-#define FROM_COLUMNS(x, lx, r, c, y, ly, f)                             \
-  for (int64_t i0 = 0; i0 < (r); i0 += TILE) {                          \
-    int64_t ib = (r) - i0 < TILE ? (r) - i0 : TILE;                     \
-    for (int64_t j = 0; j < (c); j++)                                   \
-      for (int64_t i = 0; i < ib; i++)                                  \
-        (y)[(i0 + i) * (ly) + j] = f((x)[j * (lx) + i0 + i]);           \
-  }
-
-/* The rows of the [r] × [c] [y], [ly] apart, from the columns of the reals
-   [x], [lx] apart. */
-static void F(from_columns)(const R *x, int64_t lx, int64_t r, int64_t c,
-                            T *y, int64_t ly) {
-  FROM_COLUMNS(x, lx, r, c, y, ly, (T));
-}
-
 /* Eigh on matrix [b] of [c] in the scratch [x]: w, and v where the call
    has vectors, as LAPACK's xHEEV and xHEEVD: the matrix scaled into
    [rmin, rmax] where its largest magnitude lies outside, reduced (hetrd,
@@ -2826,8 +2870,7 @@ static int F(eigh)(const call *c, int64_t b, T *x, arena *s) {
     if (!F(he2hb)(a, n, n, tau, w, kd, s)) return 0;
     F(hb2st)(a, n, n, w, v ? slots : NULL, (int64_t *)(w + 2 * kd * n), d, e,
              kd, s);
-  } else if (finite && !F(hetrd)(a, n, n, d, e, tau, w,
-                                 w + (3 * n + NB) * NB, s))
+  } else if (finite && !F(hetrd)(a, n, n, d, e, tau, w, w + n * NB, s))
     return 0;
   int ok = finite;
   if (ok && v) {
@@ -2843,23 +2886,16 @@ static int F(eigh)(const call *c, int64_t b, T *x, arena *s) {
   }
   for (int64_t j = 0; j < n; j++) wo[j] = d[j] * (1 / sigma) + 0;
   if (!v) return 1;
-  F(from_columns)(z, n, n, n, v, n);
-  if (two && !F(q2)(slots, n, v, n, s)) return 0;
   /* Q = H_0 ⋯ H_(n−k−1) on rows k on, k = 1, or KD for Q1: reflector j is
      a's column j from row j + k, so that they are the reflectors of a QR
-     of rows k on. Complex vectors take Q1 from the right on their
-     transposes, v's rows, where products read them in place: in
-     eigh-c128-1024 on the M1, 38-41 ms against 69-74 with the transposes
-     (load 23-36). The one-stage path's Q gained nothing so at 256. */
+     of rows k on. */
   int64_t k = two ? KD : 1;
-  holding as = two && CPLX ? AS_ROWS : AS_COLUMNS;
-  if (as == AS_ROWS) F(transpose)(v, n);
-  if (!F(back)(two ? a + KD * n : a + 1, two ? n : 1, two ? 1 : n, AS_STORED,
-               tau, n - k, n - k, n, as == AS_ROWS ? v + k : v + k * n, n, as,
-               w, s))
-    return 0;
-  if (as == AS_ROWS) F(transpose)(v, n);
-  return 1;
+  F(factor) q[] = {{.x = slots, .h = n},
+                   {.x = two ? a + KD * n : a + 1, .tau = tau,
+                    .rs = two ? n : 1, .cs = two ? 1 : n, .k = n - k, .at = k,
+                    .h = n - k}};
+  return F(back)((F(vectors)){.f = q + !two, .nf = 1 + two, .re = z, .k = n,
+                              .n = n, .h = n, .c = v, .ldc = n}, s);
 }
 
 /* Singular value decomposition
@@ -2871,7 +2907,7 @@ static int F(eigh)(const call *c, int64_t b, T *x, arena *s) {
    Qᴴ B P, upper bidiagonal with real d and e (xGEBRD), or where svd_two
    says in two stages, Q = Q1 Q2 and P = P1 P2; that one's SVD U_B diag s
    V_Bᵀ is found by divide and conquer (xBDSDC); then u = Q U_B and vh =
-   (P V_B)ᴴ by the reflectors' blocks (q2, back). Values alone run
+   (P V_B)ᴴ by the reflectors' blocks (back). Values alone run
    implicit QR on the bidiagonal without vectors (xBDSQR), which for at
    most SMLSIZ values is the vectors' call's iteration. Matrices are
    column-major, but for B in QR and the two stages; V_B's vectors are its
@@ -4516,9 +4552,9 @@ static int F(svd)(const call *c, int64_t b, T *x, arena *s) {
   int64_t xc = wide ? vr : uc, ld = by_rows ? k : mm, kd = uo ? KD : KD_VALUES;
   T *a = x, *r = a + mm * k, *tau = r + k * k, *tauq = tau + k,
     *taup = tauq + k, *ws = taup + k,
-    *tmp = ws + svd_scratch(mm, k, CPLX, c->two_from);
+    *qs = ws + svd_scratch(mm, k, CPLX, c->two_from);
   int64_t slots = svd_slots(k, c->vectors, CPLX, c->two_from);
-  T *qs = tmp + (wide ? mm * xc : k * k), *ps = qs + slots / 2;
+  T *ps = qs + slots / 2;
   R *d = (R *)(qs + slots), *e = d + k, *ub = e + k,
     *vb = ub + k * k, *work = vb + k * k;
   R *iw = work + 3 * (k + 1) * (k + 1) + 4 * k;
@@ -4565,32 +4601,27 @@ static int F(svd)(const call *c, int64_t b, T *x, arena *s) {
   }
   for (int64_t j = 0; j < k; j++) so[j] = d[j] * (1 / sigma) + 0;
   if (!uo) return 1;
-  T *xo = wide ? tmp : uo, *wo = wide ? uo : tmp;
-  for (int64_t i = 0; i < mm; i++)
-    for (int64_t j = i < k ? k : 0; j < xc; j++) xo[i * xc + j] = i == j;
-  F(from_columns)(ub, k, k, k, xo, xc);
-  F(from_columns)(vb, k, k, k, wo, k);
   /* Q is the bidiagonalisation's, Q2 first in two stages, after QR's
      where it came first; P's reflectors are B's rows right of the
      superdiagonal, P1's right of the band, conjugated. */
   int64_t p0 = two ? kd : 1;
-  if (two && (!F(q2)(qs, k, xo, xc, s) || !F(q2)(ps, k, wo, k, s)))
-    return 0;
-  if (qrf && !F(back)(r, two ? k : 1, two ? 1 : k, AS_STORED, tauq, k, k, k,
-                      xo, xc, AS_COLUMNS, ws, s))
-    return 0;
-  if (!F(back)(a, by_rows ? k : 1, by_rows ? 1 : mm, AS_STORED,
-               qrf ? tau : tauq, k, mm, xc, xo, xc, AS_COLUMNS, ws, s) ||
-      !F(back)(two ? bd + kd : bd + lb, two ? 1 : lb, two ? k : 1, CONJUGATED,
-               taup, k - p0, k - p0, k, wo + p0 * k, k, AS_COLUMNS, ws, s))
-    return 0;
-  const T *src = wide ? xo : wo;
-  int64_t rows = wide ? vr : k;
-  FROM_COLUMNS(src, rows, rows, n, vo, n, CONJ);
-  return 1;
+  F(factor) q[3] = {{.x = qs, .h = k}}, *qf = q + 1;
+  if (qrf)
+    *qf++ = (F(factor)){.x = r, .tau = tauq, .rs = two ? k : 1,
+                        .cs = two ? 1 : k, .k = k, .h = k};
+  *qf++ = (F(factor)){.x = a, .tau = qrf ? tau : tauq, .rs = by_rows ? k : 1,
+                      .cs = by_rows ? 1 : mm, .k = k, .h = mm};
+  F(factor) p[] = {{.x = ps, .h = k},
+                   {.x = two ? bd + kd : bd + lb, .tau = taup,
+                    .rs = two ? 1 : lb, .cs = two ? k : 1, .k = k - p0,
+                    .at = p0, .h = k - p0, .conj = 1}};
+  F(vectors) xv = {.f = q + !two, .nf = (int)(qf - q) - !two, .re = ub,
+                   .k = k, .n = xc, .h = mm, .adjoint = wide,
+                   .c = wide ? vo : uo, .ldc = wide ? n : xc};
+  F(vectors) wv = {.f = p + !two, .nf = 1 + two, .re = vb, .k = k, .n = k,
+                   .h = k, .adjoint = !wide, .c = wide ? uo : vo, .ldc = k};
+  return F(back)(xv, s) && F(back)(wv, s);
 }
-
-#undef FROM_COLUMNS
 
 /* Eig
 
@@ -5338,9 +5369,9 @@ static void F(trevc)(int64_t n, const T *s, const R *wr, const R *wi, T *xm,
 static int F(eig)(const call *c, int64_t b, T *x, arena *s) {
   int64_t n = c->n, nn = n * n;
   if (n == 0) return 1;
-  T *a = x, *h = a + nn, *z = h + nn, *xm = z + nn, *vr = xm + nn,
-    *tau = vr + nn, *ws = tau + n;
-  R *wr = (R *)(ws + (3 * n + NB) * NB), *wi = wr + n, *scale = wi + n,
+  T *a = x, *h = a + nn, *z = h + nn, *xm = z + nn, *tau = xm + nn,
+    *ws = tau + n;
+  R *wr = (R *)(ws + n), *wi = wr + n, *scale = wi + n,
     *cn = scale + n;
   C *xv = (C *)(cn + n);
   R *wo = (R *)matrix_at(c, c->nops, b);
@@ -5394,14 +5425,16 @@ static int F(eig)(const call *c, int64_t b, T *x, arena *s) {
 #endif
   }
   if (!vo) return 1;
-  /* v = Z X, row-major, then Q from the left: reflector i is a's column i
-     from row i + 1. */
+  /* v = Q Z X, row-major, (Z X)ᵀ in h: reflector i of Q is a's column i
+     from row i + 1. On reals X's scratch takes v. */
   F(trevc)(n, h, wr, wi, xm, cn, xv);
-  T *v = CPLX ? (T *)vo : vr;
-  if (!F(gemm)(n, n, n, 0, F(op)(z, 1, n), F(op)(xm, 1, n), v, n, s) ||
-      (hi > lo &&
-       !F(back)(&M(a, lo + 1, lo), 1, n, AS_STORED, tau + lo, hi - lo,
-                hi - lo, n, v + (lo + 1) * n, n, AS_COLUMNS, ws, s)))
+  T *v = CPLX ? (T *)vo : xm;
+  F(factor) q = {.x = &M(a, lo + 1, lo), .tau = tau + lo, .rs = 1, .cs = n,
+                 .k = hi - lo, .at = lo + 1, .h = hi - lo};
+  F(vectors) xq = {.f = &q, .nf = 1, .x = h, .k = n, .n = n, .h = n, .c = v,
+                   .ldc = n};
+  if (!F(gemm)(n, n, n, 0, F(op)(xm, n, 1), F(op)(z, n, 1), h, n, s) ||
+      !F(back)(xq, s))
     return 0;
   /* Each column scaled to a largest |re| + |im| of 1, a pair's two
      together, as xTREVC3 leaves the back-transformed vectors, so that

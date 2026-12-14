@@ -486,11 +486,16 @@
     values alone, whatever its batch, its layout or the threads. A destination
     of [solve_triangular] identical to [a] or [b] is accepted: they are then
     read from copies the call holds, and the results are those of a fresh
-    destination. With [γ] as {!Nx_kernel.section-bounds} defines it, [ε(k) = k
-    η], [u] the dtype's unit roundoff and [η] its least positive subnormal
-    (2{^-149} or 2{^-1074}), [k] doubled on complex dtypes, and [|·|] taken
-    elementwise, the bounds below hold. Their [ε] terms bound what rounding
-    below the least normal number adds.
+    destination. For the vectors of a matrix, [k] its lesser extent and [l] its
+    greater, the call holds until it returns at most about [7 k²] elements for
+    [eigh], [3 l k + 9 k²] for [svd] and [5 k²] for [eig], in a batch for each
+    matrix in hand.
+
+    With [γ] as {!Nx_kernel.section-bounds} defines it, [ε(k) = k η], [u] the
+    dtype's unit roundoff and [η] its least positive subnormal (2{^-149} or
+    2{^-1074}), [k] doubled on complex dtypes, and [|·|] taken elementwise, the
+    bounds below hold. Their [ε] terms bound what rounding below the least
+    normal number adds.
     - [cholesky]: [L Lᴴ = a + Δ] with
       [|Δ_ij| <= γ(n + 1) (|L| |Lᴴ|)_ij + ε(n + 1) (1 + L_jj)]. The
       [Upper] factor is the [Lower] one's conjugate transpose, bit for bit.
@@ -582,15 +587,15 @@ val with_two_stage : int -> (unit -> 'a) -> 'a
 
 (** The stages of the two-stage reduction: to a band, the bulge chase from the
     band to a tridiagonal or bidiagonal matrix, and the back-transform of the
-    vectors by the chase's reflectors. *)
+    vectors by the reflectors of both, or by a one-stage reduction's. *)
 type two_stage = Band | Chase | Back
 
 val two_stage_splits : two_stage -> int
 (** [two_stage_splits s] is the count of stage [s]'s steps that the calling
-    thread's two-stage reductions handed to several threads since it started. A
-    step of [Band] updates the trailing matrix of one panel, one of [Chase] is
-    the whole chase, and one of [Back] applies one side's reflectors: an [svd]
-    with vectors takes two, for [u] and [vh]. For tests. *)
+    thread's routines handed to several threads since it started. A step of
+    [Band] updates the trailing matrix of one panel, one of [Chase] is the whole
+    chase, and one of [Back] applies one side's reflectors: an [svd] with
+    vectors takes two, for [u] and [vh]. For tests. *)
 
 val most_threads : unit -> int
 (** [most_threads ()] is the most threads a job of the calling thread on at most

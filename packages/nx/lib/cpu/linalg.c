@@ -247,13 +247,13 @@ static int64_t hemv_bound(int64_t h, int64_t blocks, int64_t b) {
 #define STRING(x) STRING_(x)
 static _Thread_local int64_t two_stage_from;
 
-/* The calling thread's count of each stage's steps that its two-stage
-   reductions handed to several threads: the band reduction's trailing
-   updates (he2hb, ge2gb), the bulge chase (hb2st, gb2bd) and the
-   back-transform (q2), in nx_cpu.ml's two_stage order. A stage takes the
-   threads only in a call whose batch is one unit (threaded), which runs on
-   the calling thread. A test reads it (two_stage_splits) to know that an
-   order reached the paths of several threads. */
+/* The calling thread's count of each stage's steps that its routines
+   handed to several threads: the band reduction's trailing updates
+   (he2hb, ge2gb), the bulge chase (hb2st, gb2bd) and the back-transforms
+   (back), in nx_cpu.ml's two_stage order. A stage takes the threads only
+   in a call whose batch is one unit (threaded), which runs on the calling
+   thread. A test reads it (two_stage_splits) to know that an order reached
+   the paths of several threads. */
 enum { SPLIT_BAND, SPLIT_CHASE, SPLIT_BACK, SPLIT_STAGES };
 static _Thread_local long two_stage_splits[SPLIT_STAGES];
 
@@ -273,6 +273,11 @@ static int eigh_two(int64_t n, int vectors, int cplx, int64_t from) {
    of 8 and 27.1 of 64 (load 8-10). */
 #define SWEEPS 16
 
+/* The vectors a back-transform takes through its blocks together: whole
+   tiles of every target's products. On one thread of a Core Ultra 5 235
+   eigh-f64-768 took 1.05 times as long by 48 and 0.98 by 192. */
+#define BACK_VECTORS 96
+
 /* The int64_t of a cache line, the M1's 128 bytes: the chase's sweeps
    count their tasks a line apart, so that a sweep's thread spins on a
    line that only the sweep before it writes. */
@@ -291,12 +296,11 @@ static int64_t chased(int64_t n, int64_t s) {
 }
 
 /* The elements of eigh's scratch between τ and the reflectors of the
-   bulge chase: the one-stage reduction's W, hemv's blocks of y, and the
-   back-transform's V, T and products; or the first stage's V, T, leaf
-   copy, products and U, which outnumber the band and its sweeps' counts,
-   from the values' crossover, the least. */
+   bulge chase: the one-stage reduction's W and hemv's blocks of y; or the
+   first stage's V, T, leaf copy, products and U, which outnumber the band
+   and its sweeps' counts, from the values' crossover, the least. */
 static int64_t eigh_work(int64_t n, int64_t from) {
-  int64_t one = (3 * n + NB) * NB + hemv_blocks(n) * n;
+  int64_t one = (NB + hemv_blocks(n)) * n;
   int64_t first = 4 * KD * n + 2 * LEAF * (n + 1) + 5 * KD * KD;
   return !eigh_two(n, 0, 0, from) || one > first ? one : first;
 }
@@ -351,12 +355,12 @@ static int svd_two(int64_t k, int vectors, int cplx, int64_t from) {
 }
 
 /* The elements of scratch svd's reductions of [mm] × [k] take: QR's, or
-   a block's V, T and products; or the first stage's V, T, U, Y, the
+   a panel's X and Y and a row; or the first stage's V, T, U, Y, the
    LQ's V, T and copy, B, its products and leaf copy, which outnumber the
    band and its sweeps' counts, from the values' crossover of a complex
    dtype under [cplx], its least. */
 static int64_t svd_scratch(int64_t mm, int64_t k, int cplx, int64_t from) {
-  int64_t qr = qr_scratch(mm, k), block = (3 * mm + NB + 1) * NB;
+  int64_t qr = qr_scratch(mm, k), block = (mm + k) * NB + k;
   int64_t one = qr > block ? qr : block;
   int64_t first = (4 * mm + 5 * k + 5 * KD) * KD + 2 * LEAF * (mm + 1);
   return !svd_two(k, 0, cplx, from) || one > first ? one : first;
@@ -415,14 +419,6 @@ typedef enum { SVD_ROOTS, SVD_WEIGHTS, LEFT_VECTORS, RIGHT_VECTORS } singular;
 
 /* The order a sort leaves values in. */
 typedef enum { ASCENDING, DESCENDING } order;
-
-/* How reflectors are read: as stored, or conjugated (an LQ's, which
-   store vᴴ). */
-typedef enum { AS_STORED, CONJUGATED } reading;
-
-/* How a back-transform's matrix holds its vectors: as its columns, or as
-   its rows, their transposes. */
-typedef enum { AS_COLUMNS, AS_ROWS } holding;
 
 /* A call: its routine and attributes, 0 where it has none: [upper] for the
    triangle Upper, [complete] for complete factors, which q's or u's and
@@ -614,11 +610,6 @@ static void nans(void *p, int64_t n, int dt) {
     for (int64_t i = 0; i < n; i++) ((double *)p)[i] = NAN;
 }
 
-/* The rows and columns of a tile of an in-place transpose. On the M1 at
-   load 23-32, eigh-c128-1024's two transposes took 4.9 ms in tiles of
-   16, 6.2 of 32 and 8.3 of 64 (minima of two runs). */
-#define TILE 16
-
 /* Progress words that a job's threads wait on with rig_pool_wait: a
    sweep's tasks done, a bidiagonalisation's open phase. */
 
@@ -773,12 +764,12 @@ static double flops(const call *c) {
    a solve's triangle; LU's two panels; QR's factored matrix, its τ and
    qr_scratch; eigh's reduced matrix, its τ, eigh_work, the bulge chase's
    reflectors, then as reals T's diagonals, Z and divide and conquer's
-   work, and its indices; svd's B, QR's R, the τ, a panel's X and Y,
-   svd_scratch, X or W, then as reals B's diagonals, U_B, V_B and divide
-   and conquer's work, and its indices; eig's balanced matrix, H, Z, X, v
-   on reals, Q's τ, the scratch of its blocks, then as reals the
-   eigenvalues, the scales and S's column norms, and a complex column
-   (linalg_body.h). */
+   work, and its indices; svd's B, QR's R, the τ, svd_scratch, the chase's
+   reflectors, then as reals B's diagonals, U_B, V_B and divide and
+   conquer's work, and its indices; eig's balanced matrix, H, Z, X, Q's τ,
+   a column, then as reals the eigenvalues, the scales and S's column
+   norms, and a complex column (linalg_body.h). A back-transform takes its
+   blocks apart from it. */
 static int64_t scratch(const call *c) {
   int64_t m = c->m, n = c->n, big = m > n ? m : n, k = m < n ? m : n;
   switch (c->routine) {
@@ -792,12 +783,11 @@ static int64_t scratch(const call *c) {
                         c->two_from);
     case SVD: {
       int cplx = c->dt == NX_COMPLEX64 || c->dt == NX_COMPLEX128;
-      int64_t tmp = m >= n ? k * k : big * (c->complete ? big : k);
       return big * k + 3 * k * k + 3 * (k + 1) * (k + 1) + 19 * k + 2 +
-             svd_scratch(big, k, cplx, c->two_from) + tmp +
+             svd_scratch(big, k, cplx, c->two_from) +
              svd_slots(k, c->vectors, cplx, c->two_from);
     }
-    case EIG: return 5 * n * n + 7 * n + (3 * n + NB) * NB;
+    case EIG: return 4 * n * n + 8 * n;
     default: return 0;
   }
 }
