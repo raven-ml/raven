@@ -42,15 +42,17 @@
    Chain order follows BLIS's loops (Goto and van de Geijn, "Anatomy of
    High-Performance Matrix Multiplication", 2008): per NC columns of b and
    KC of the contraction, one job packs a's rows into blocks of at most MC
-   rows, then a job computes each block against each of b's slivers, MR ×
+   rows, then a job computes each block against ranges of b's slivers, MR ×
    NR at a time, packing each sliver into the panel where it first needs
    it:
 
      for each group of batch elements, NC panel, KC block:
        job 1: a[m × kc] -> blocks of at most MC rows, kc steps each
-       job 2: per (element, block, sliver of b), in either order (unit_of):
-                b[kc × NR] -> the panel's sliver, once
-                for each MR rows of the block: R tile += a · b
+       job 2: per (element, block, range of slivers), in either order
+              (unit_of):
+                for each sliver of b, each MR rows of the block:
+                  b[kc × NR] -> the panel's sliver, once
+                  R tile += a · b
 
    The kernel reads both operands through their strides, and runs the
    block's MR-row tiles itself. An operand is read in place where its
@@ -387,7 +389,7 @@ enum { FREE, PACKING, PACKED };
    the job, which ends where a block of a does: where R's rows end inside a
    cache line, two threads write a line of each row along a range's edge,
    and chunks of single slivers had an edge at every one. On mochi, a Core
-   Ultra 5 235, a 700 x 257 x 33 float64 product, 4 ranges against 33, took
+   Ultra 5 235, a 700 × 257 × 33 float64 product, 4 ranges against 33, took
    24 us against 28. */
 static void split(panel *c, int64_t want) {
   int64_t ranges = min64(c->slivers, ceil_div(want, c->ne * c->mblocks));
@@ -401,7 +403,7 @@ static void split(panel *c, int64_t want) {
    block). Block ib's ranges of a packed b start ib / mblocks into it and
    wrap: threads that start together on blocks of their own then pack
    slivers of their own, where from range 0 each would pack them all: on
-   mochi a 2688 x 3072 x 1024 float64 product, 28 blocks on 14 threads,
+   mochi a 2688 × 3072 × 1024 float64 product, 28 blocks on 14 threads,
    then took 1.05 times as long. */
 static void unit_of(const panel *c, int64_t u, int64_t *e, int64_t *ib,
                     int64_t *v0, int64_t *v1) {
@@ -1012,9 +1014,9 @@ static int64_t block_rows(const problem *p, int64_t want, int64_t slivers) {
    more than the threads. A thread then keeps its blocks of a in its L2 and
    writes whole rows of R, where by columns it reads all of a and shares
    lines of R along every row: on mochi a 2048³ float64 product took 1.2
-   times as long by columns, a 2000 × 500 × 12 bfloat16 one 1.9 times. With
+   times as long by columns, a 2000 × 500 × 12 bfloat16 one 1.25 times. With
    fewer blocks threads share them either way, and by columns a thread reads
-   the slivers it packed: by rows a 300 × 256 × 33 bfloat16 product took 1.3
+   the slivers it packed: by rows a 300 × 256 × 33 bfloat16 product took 1.2
    times as long. Where b is in place, by columns a 256³ float32 one took
    1.02 to 1.18 times as long on the M1 Max. */
 static void chain(problem *p) {

@@ -96,7 +96,9 @@ void nx_cpu_job(int64_t total, int64_t bytes, double cost, rig_pool_body body,
    its end waits for a short one. On mochi, a Core Ultra 5 235, whose
    efficiency cores run a product at 0.6 of its performance cores' speed,
    the threads of a 1024^3 float32 product idled 12% of the time on 4
-   chunks a thread and 3% on many. */
+   chunks a thread and 3% on many. With chunks twice as long a 512^3 one
+   took 205 us against 193, though a 500 x 500 x 33 float64 one, short for
+   so many chunks, 24 against 26. */
 #define CHUNK_STARTS 4
 
 int64_t nx_cpu_chunks_at(int64_t bytes, double cost, double thread_bytes,
