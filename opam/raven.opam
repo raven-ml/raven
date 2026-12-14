@@ -23,6 +23,7 @@ depends: [
   "jera" {= version}
   "norn" {= version}
   "kaun" {= version}
+  "fehu" {= version}
   "munin" {= version}
   "hugin" {= version}
   "quill" {= version}

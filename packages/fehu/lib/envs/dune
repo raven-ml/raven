@@ -1,0 +1,5 @@
+(library
+ (name fehu_envs)
+ (public_name fehu.envs)
+ (private_modules discrete)
+ (libraries fehu nx))

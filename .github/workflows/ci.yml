@@ -255,8 +255,8 @@ jobs:
       - name: Build and test fehu
         if: ${{ !cancelled() }}
         run: |
-          opam exec -- dune build --release contrib/fehu
-          opam exec -- dune build --release @contrib/fehu/runtest
+          opam exec -- dune build --release packages/fehu
+          opam exec -- dune build --release @packages/fehu/runtest
 
       - name: Build and test munin
         if: ${{ !cancelled() }}
@@ -433,6 +433,10 @@ jobs:
       - name: Build and test norn
         if: ${{ !cancelled() && matrix.ocaml-compiler == '5.5' }}
         run: opam install -y --with-test norn
+
+      - name: Build and test fehu
+        if: ${{ !cancelled() && matrix.ocaml-compiler == '5.5' }}
+        run: opam install -y --with-test fehu
 
       - name: Build and test hugin
         if: ${{ !cancelled() && matrix.ocaml-compiler == '5.5' }}

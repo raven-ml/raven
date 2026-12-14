@@ -20,13 +20,14 @@ Welcome to Raven's documentation. Raven is an ecosystem of OCaml libraries for n
 | ᚹ | [**vega**](../packages/vega/doc/index.md) | Optax | Gradient-based optimizers and schedules |
 | ᛄ | [**jera**](../packages/jera/doc/index.md) | SciPy | Numerical methods: systems, minima, integrals, interpolation, differential equations |
 | ᚾ | [**norn**](../packages/norn/doc/index.md) | NumPyro / Stan | Probabilistic inference: models, samplers, diagnostics |
+| ᚠ | [**fehu**](../packages/fehu/doc/index.md) | Gymnasium | Reinforcement learning: environments, returns, replay |
 | ᚨ | [**brot**](../packages/brot/doc/index.md) | HF Tokenizers | Fast tokenization for language models |
 | ᛃ | [**talon**](../packages/talon/doc/index.md) | pandas / Polars | Dataframes with typed queries, CSV and Parquet |
 | ᛞ | [**hugin**](../packages/hugin/doc/index.md) | Matplotlib | Data visualization and plotting |
 | ᛈ | [**quill**](../packages/quill/doc/index.md) | Jupyter | Notebooks that are Markdown pages |
 | ᛗ | [**munin**](../packages/munin/doc/index.md) | W&B / MLflow | Local experiment tracking with live TUI dashboard |
 
-Packages that release on their own schedule, such as Fehu, Ymir, Jord and Mynd, live in the repository's [`contrib/`](https://github.com/raven-ml/raven/tree/main/contrib) directory.
+Packages that release on their own schedule, such as Ymir, Jord and Mynd, live in the repository's [`contrib/`](https://github.com/raven-ml/raven/tree/main/contrib) directory.
 
 ## Project
 

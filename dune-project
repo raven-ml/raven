@@ -388,6 +388,52 @@
   (bayesian inference mcmc probabilistic-programming)))
 
 (package
+ (name fehu)
+ (dir packages/fehu)
+ (synopsis "Reinforcement learning for OCaml")
+ (description
+  "Reinforcement learning as values over Nx: environments as pure functions, lanes that step them across episodes under vmap, scan and jit on any device, λ-returns and V-trace as segmented scans, a replay ring addressed by windows, and pools that step effectful simulators as lanes. CartPole, MountainCar, GridWorld, RandomWalk and Pendulum are in fehu.envs.")
+ (depends
+  (ocaml
+   (>= 5.5.0))
+  dune
+  (nx
+   (= :version))
+  ; rune is not a library dependency: users compose it with fehu in their
+  ; own code, as fehu's tests, benches and docs do.
+  (rune
+   (and
+    (= :version)
+    :with-test))
+  (windtrap
+   (and
+    :with-test
+    (>= 0.3.1)))
+  (thumper
+   (and
+    :with-test
+    (>= 0.1.0)))
+  ; examples
+  (kaun
+   (and
+    (= :version)
+    :with-dev-setup))
+  (norn
+   (and
+    (= :version)
+    :with-dev-setup))
+  (vega
+   (and
+    (= :version)
+    :with-dev-setup))
+  (rig
+   (and
+    (= :version)
+    :with-dev-setup)))
+ (tags
+  (reinforcement-learning machine-learning environments)))
+
+(package
  (name munin)
  (dir packages/munin)
  (synopsis "Local experiment tracking for Raven")
@@ -553,6 +599,8 @@
   (norn
    (= :version))
   (kaun
+   (= :version))
+  (fehu
    (= :version))
   (munin
    (= :version))

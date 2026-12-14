@@ -45,12 +45,13 @@ Breaking one causes real damage.
 | `packages/vega` | optimizers as values |
 | `packages/jera` | numerical methods: quadrature, interpolation, differential equations, splittings |
 | `packages/norn` | probabilistic inference over structures: distributions, bijectors, samplers, diagnostics; the model language is `norn.model` |
+| `packages/fehu` | reinforcement learning over nx: environments, lanes, returns, replay and pools. Algorithms live in `examples/`, never in the library; `fehu.envs` holds the environments |
 | `packages/lz` | compression between bigarrays: deflate, zlib, gzip, Zstandard, LZ4, Snappy and CRC-32, in raven's own C kernels; `lz.bytesrw` filters |
 | `packages/talon`, `hugin`, `brot`, `munin` | dataframes, plotting, tokenizers, run monitoring |
 | `packages/quill` | notebooks that are Markdown pages: `quill run` stores outputs in the file, `check`, `html` and `open`; each notebook runs in a runner that links exactly the libraries its first cell declares |
 | `packages/ppx_ptree` | derives a structure's `walk` from its type, for users and apps' libraries; no package's library depends on it |
 | `apps/` | programs that use raven for real work: aion, gpt-oss, tessera, whisper |
-| `contrib/` | fehu, ymir, jord, alda, mynd: own `dune-project`, own `CHANGES.md`, public core libraries, and OCaml libraries only as `contrib/README.md` allows |
+| `contrib/` | ymir, jord, alda, mynd: own `dune-project`, own `CHANGES.md`, public core libraries, and OCaml libraries only as `contrib/README.md` allows |
 
 A package's main library lives at `lib/`, each sub-library at
 `lib/<name>/`, named without the package prefix. tolk keeps its

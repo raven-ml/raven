@@ -51,14 +51,14 @@ still builds or runs, ported or not, and now gives other results, its
 package's section lists it first, since no compiler error points to it.
 
 Eight packages are new: `tolk`, `rig`, `norn`, `vega`, `jera`, `ppx_ptree`,
-`munin` and `lz`. `opam install raven` installs every package below except
-`ppx_ptree`. `munin` replaces `kaun-board`, `vega` holds kaun's optimizers,
-`Nx.Ptree` replaces `Kaun.Ptree` and `lz` replaces `nx.zip`. `mynd` replaces
-`sowilo` and lives with `fehu` in
+`munin` and `lz`, and `fehu`, rewritten, joins them in the core. `opam install
+raven` installs every package below except `ppx_ptree`. `munin` replaces
+`kaun-board`, `vega` holds kaun's optimizers, `Nx.Ptree` replaces `Kaun.Ptree`
+and `lz` replaces `nx.zip`. `mynd` replaces `sowilo` and lives in
 [`contrib/`](https://github.com/raven-ml/raven/blob/main/contrib/README.md),
 whose packages release on their own schedule. beta1 releases no `kaun-board`,
-`sowilo`, `fehu` or `mynd`, and alpha3's `sowilo` and `fehu` require nx
-1.0.0~alpha3. `nx-oxcaml` moved to a repository of its own.
+`sowilo` or `mynd`, and alpha3's `sowilo` requires nx 1.0.0~alpha3. `nx-oxcaml`
+moved to a repository of its own.
 
 raven builds and installs with no system library beyond OCaml, where alpha3's
 `nx` needed OpenBLAS, LAPACKE, zlib and pkg-config and `hugin` needed Cairo and
@@ -1198,6 +1198,39 @@ The [guide](https://github.com/raven-ml/raven/blob/main/packages/kaun/doc/index.
 builds a model, its step and its loop from a first program, and
 [the PyTorch comparison](https://github.com/raven-ml/raven/blob/main/packages/kaun/doc/05-pytorch-comparison.md)
 maps modules and training loops.
+
+### Fehu
+
+Reinforcement learning as values over nx.
+
+We rewrote `fehu` for beta1, and no alpha3 program builds against it. In
+alpha3 an environment was an object stepped from OCaml, so it could not be
+batched, compiled or placed on a device. Now an environment is a record of two
+pure functions, a reset and a step, and a lane steps one through its episodes,
+restarting it in the step that ends one. A lane is an `Nx.Ptree` structure, so
+`Rune.vmap` steps many lanes, `Rune.scan` steps them over time and `Rune.jit`
+compiles the rollout for any device set. Every draw is addressed by the
+lane's key, its episode and its step, so a lane's rows are the same alone,
+among many lanes, in segments and compiled.
+
+- A row records termination and a cut at a length limit apart, and
+  `Fehu.Return` computes λ-returns and V-trace from rows as segmented scans,
+  bootstrapping at a cut and never across an episode's end.
+- `Fehu.Replay` keeps the last rows of each lane in a ring and draws windows
+  of consecutive rows from it, uniformly or by priority.
+- `Fehu.Pool` steps simulators with effects, such as a C library, as lanes,
+  with a lane's bookkeeping and keys.
+- Spaces, wrappers, vectorised environments and the trajectory collector are
+  gone: an action is an array, a wrapper is a record built from another, and
+  a batch of environments is `Rune.vmap` over lanes.
+- `fehu.envs` holds CartPole, MountainCar, GridWorld, RandomWalk and
+  Pendulum. The examples carry the algorithms, from REINFORCE, DQN with
+  prioritised replay and PPO to IMPALA and SAC, each learning to a threshold.
+
+The [guide](https://github.com/raven-ml/raven/blob/main/packages/fehu/doc/index.md)
+steps a first lane call by call, and
+[the Gymnasium comparison](https://github.com/raven-ml/raven/blob/main/packages/fehu/doc/04-gymnasium-comparison.md)
+maps Gymnasium's, Stable-Baselines3's and PureJaxRL's names.
 
 ### Brot
 

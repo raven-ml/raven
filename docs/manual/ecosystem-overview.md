@@ -46,6 +46,10 @@ are typed records you define; optimizers come from **Vega**.
 interpolate and solve differential equations, with answers Rune
 differentiates. **Norn** builds on both for probabilistic inference.
 
+**Fehu** builds on Nx for reinforcement learning. Its lanes, returns and
+replay are Nx structures, so Rune maps, scans and compiles them. A learner
+is your own code, written with Kaun, Norn and Vega.
+
 **Talon**, **Brot** and **Hugin** each use Nx directly for their domain.
 
 **Quill** runs notebooks and depends on none of these libraries. A
@@ -62,6 +66,7 @@ program that links exactly those.
 | Solve equations, integrate, interpolate, fit | [Jera](../../packages/jera/doc/index.md) |
 | Fit a probabilistic model | [Norn](../../packages/norn/doc/index.md) |
 | Train neural networks | [Kaun](../../packages/kaun/doc/index.md) |
+| Train agents by reinforcement learning | [Fehu](../../packages/fehu/doc/index.md) |
 | Tokenize text for language models | [Brot](../../packages/brot/doc/index.md) |
 | Manipulate tabular data | [Talon](../../packages/talon/doc/index.md) |
 | Create plots and visualizations | [Hugin](../../packages/hugin/doc/index.md) |
@@ -200,6 +205,24 @@ let () = Format.printf "%a@." Norn.Summary.pp (Norn.Summary.v params ~stats draw
 
 [Norn documentation →](../../packages/norn/doc/index.md)
 
+## Fehu: Reinforcement learning
+
+Environments as two pure functions, and lanes that step one through its
+episodes, restarting it in the step that ends one. Rows record whether an
+episode terminated or was cut at a limit, and returns, V-trace and a replay
+ring read them. A lane is an Nx structure, so Rune maps it over a batch,
+scans its step over time and compiles the rollout for any device.
+
+```ocaml
+let env = Fehu_envs.Cart_pole.env
+let lane = Fehu.Lane.start ~limit:500 env (Nx.Rng.key 0)
+let lane, row = Fehu.Lane.step env lane action
+let g = Fehu.Return.lambda ~gamma:0.99 ~lambda:0.95 ~reward:rows.reward
+    ~discount:rows.discount ~last:rows.last ~next_value
+```
+
+[Fehu documentation →](../../packages/fehu/doc/index.md)
+
 ## Brot: Tokenization
 
 Fast, HuggingFace-compatible tokenization supporting BPE, WordPiece,
@@ -276,7 +299,6 @@ The repository's [`contrib/`](https://github.com/raven-ml/raven/tree/main/contri
 core libraries that release on their own schedule and install separately
 from `opam install raven`:
 
-- [Fehu](https://github.com/raven-ml/raven/tree/main/contrib/fehu): reinforcement learning environments
 - [Ymir](https://github.com/raven-ml/raven/tree/main/contrib/ymir): astronomy: units, frames, FITS, photometry, cosmology
 - [Mynd](https://github.com/raven-ml/raven/tree/main/contrib/mynd): images: colour, sampling, resizing, filters, masks
 

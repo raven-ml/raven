@@ -1,0 +1,9 @@
+; Fehu_test: what fehu's suites share. Keys and Bookkeeping are a lane's key
+; schedule and an episode's bookkeeping in OCaml numbers, for the Lane and
+; Pool models; Witness compares structures bit for bit; Rollout starts and
+; steps lanes together, eagerly and compiled; Packed is a part of any dtype.
+
+(library
+ (name fehu_test)
+ (wrapped false)
+ (libraries fehu nx rune windtrap))

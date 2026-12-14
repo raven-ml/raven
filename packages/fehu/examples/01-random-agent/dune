@@ -1,0 +1,14 @@
+(executable
+ (name main)
+ (libraries fehu fehu_envs nx))
+
+; Key 0 fixes the episodes, so the output is checked against main.expected.
+
+(rule
+ (alias runtest)
+ (action
+  (progn
+   (with-stdout-to
+    main.output
+    (run ./main.exe))
+   (diff? main.expected main.output))))

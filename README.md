@@ -58,6 +58,7 @@ let () = Hugin.(line ~x:(num x) ~y:(num y) () |> save "sine.png")
 | ᚹ   | [**vega**](packages/vega/)     | Optax             | Composable gradient-based optimizers                     |
 | ᛄ   | [**jera**](packages/jera/)     | SciPy             | Systems, minima, integrals, interpolation, ODEs and SDEs |
 | ᚾ   | [**norn**](packages/norn/)     | NumPyro / Stan    | Probabilistic inference: models, samplers, diagnostics   |
+| ᚠ   | [**fehu**](packages/fehu/)     | Gymnasium         | Reinforcement learning: environments, returns, replay    |
 | ᚨ   | [**brot**](packages/brot/)     | HF Tokenizers     | Fast, HuggingFace-compatible tokenization                |
 | ᛃ   | [**talon**](packages/talon/)   | pandas / Polars   | Dataframes with typed queries, CSV and Parquet           |
 | ᛞ   | [**hugin**](packages/hugin/)   | Matplotlib        | Publication-quality plotting                             |
@@ -70,7 +71,6 @@ Packages in [`contrib/`](contrib/) build against every change to the core and re
 
 |     | Package                               | Like      | What it does                                          |
 | --- | ------------------------------------- | --------- | ----------------------------------------------------- |
-| ᚠ   | [**fehu**](contrib/fehu/)             | Gymnasium | Reinforcement learning environments                   |
 |     | [**ymir**](contrib/ymir/)             | Astropy   | Astronomy: units, frames, FITS, photometry, cosmology |
 |     | [**jord**](contrib/jord/)             | rasterio  | Earth observation: systems, grids, warps, products    |
 |     | [**alda**](contrib/alda/)             | SciPy     | Signals: windows, spectra, filters, resampling        |

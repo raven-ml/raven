@@ -36,6 +36,9 @@ let groups =
           "Composable gradient-based optimizers.";
         v "brot" ~glyph:("ᚨ", "#06b6d4") ~like:"HF Tokenizers"
           "Tokenization that reads HuggingFace tokenizer.json.";
+        v "fehu" ~glyph:("ᚠ", "#22c55e") ~like:"Gymnasium"
+          "Reinforcement learning: environments, returns and replay, compiled \
+           on any device.";
       ] );
     ( "scientific computing",
       [
@@ -76,7 +79,6 @@ let hidden = [ "raven"; "ppx_ptree"; "lz" ]
 (* Contrib packages and their glyphs; their one line is their synopsis. *)
 let contrib =
   [
-    ("fehu", Some "ᚠ");
     ("ymir", None);
     ("jord", None);
     ("alda", None);

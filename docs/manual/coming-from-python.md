@@ -10,6 +10,7 @@ This page maps Python scientific computing concepts to their Raven equivalents. 
 | JAX | [Rune](../../packages/rune/doc/index.md) | Functional transformations: `grad`, `jvp`, `vmap` |
 | PyTorch / Flax | [Kaun](../../packages/kaun/doc/index.md) | Layers, losses, data batching; training loops you write |
 | Optax | [Vega](../../packages/vega/doc/index.md) | Optimizers and learning-rate schedules |
+| Gymnasium | [Fehu](../../packages/fehu/doc/index.md) | Environments as pure functions, lanes, returns and replay; algorithms you write |
 | HuggingFace Tokenizers | [Brot](../../packages/brot/doc/index.md) | BPE, WordPiece, Unigram; HF-compatible |
 | pandas / Polars | [Talon](../../packages/talon/doc/index.md) | Typed tables and queries; CSV and Parquet |
 | Matplotlib | [Hugin](../../packages/hugin/doc/index.md) | Figures from tensors, rendered to PNG, SVG and PDF |
@@ -221,4 +222,4 @@ Each library has a dedicated comparison page with side-by-side code examples:
 - [Vega vs Optax](../../packages/vega/doc/04-optax-comparison.md)
 - [Brot vs HuggingFace Tokenizers](../../packages/brot/doc/06-hf-tokenizers-comparison.md)
 - [Talon vs pandas](../../packages/talon/doc/05-pandas-comparison.md)
-- [Fehu vs Gymnasium](https://github.com/raven-ml/raven/blob/main/contrib/fehu/doc/04-gymnasium-comparison.md) (contrib)
+- [Fehu vs Gymnasium](../../packages/fehu/doc/04-gymnasium-comparison.md)

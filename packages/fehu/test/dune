@@ -1,0 +1,10 @@
+(tests
+ (names
+  test_transition
+  test_lane
+  test_pool
+  test_return
+  test_replay
+  test_envs)
+ (package fehu)
+ (libraries fehu fehu_envs fehu_test nx rune windtrap))

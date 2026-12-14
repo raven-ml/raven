@@ -1,0 +1,10 @@
+(executable
+ (name main)
+ (libraries fehu kaun norn nx rig rig.gpus rune vega))
+
+; Learns to the threshold its header states, from a fixed key, or fails.
+
+(rule
+ (alias learn)
+ (action
+  (run %{exe:main.exe})))

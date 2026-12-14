@@ -21,7 +21,7 @@ let ( / ) = Filename.concat
 
 type lib = {
   name : string;
-  dir : string;  (** In the repository: packages/nx, contrib/fehu. *)
+  dir : string;  (** In the repository: packages/nx, contrib/ymir. *)
   glyph : string;  (** HTML: its rune, or an empty slot of the same width. *)
   rune : bool;  (** Whether it has a rune. *)
   label : string;  (** "foundation · like JAX". *)

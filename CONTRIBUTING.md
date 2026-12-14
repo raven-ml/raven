@@ -13,7 +13,7 @@ OCAMLPATH=$PWD/_build/install/default/lib dune exec -- quill check <pages>
 ```
 
 `OCAMLPATH` makes quill's runners link the libraries just built. Every
-page is `packages/*/doc/*.md`, `contrib/*/doc/*.md`, the READMEs of rig,
+page is `packages/*/doc/*.md`, `contrib/*/doc/*.md`, the READMEs of rig, fehu,
 lz, quill and jord, and `packages/quill/examples/hello.md`. To store a
 page's new answers, run it the same way:
 
