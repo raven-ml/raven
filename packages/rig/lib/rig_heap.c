@@ -1206,10 +1206,15 @@ static void heap_ceiling(mlsize_t f) {
    takes one bound for both. The buffers that bound holds count up to the
    share of [room], what the host's budget has left. The block starts in the
    minor heap at any size ([start_young]), after a major cycle if the
-   ceiling is reached ([heap_ceiling]). */
+   ceiling is reached ([heap_ceiling]). Its bytes count as made before the
+   minor collection its birth may run: they are allocated beside those that
+   collection returns, and a peak without them would let one of these go to
+   the C library at each such birth ([heap_cache_cap]). */
 static value heap_bigarray(void *base, void *data, size_t n, mlsize_t room) {
   size_t f = heap_footprint(n);
   heap_ceiling(f);
+  uintnat cycle = atomic_load_explicit(&cycles_seen.v, memory_order_relaxed);
+  heap_add_made((intnat)f);
   mlsize_t mem = f, max = heap_cycle_bytes(f, room_share(room));
   start_young(&mem, &max);
   value ba = caml_alloc_custom(&heap_ops, HEAP_BLOCK_BYTES, mem, max);
@@ -1219,10 +1224,8 @@ static value heap_bigarray(void *base, void *data, size_t n, mlsize_t room) {
   b->flags = CAML_BA_CHAR | CAML_BA_C_LAYOUT | CAML_BA_MANAGED;
   b->proxy = NULL;
   b->dim[0] = (intnat)n;
-  uintnat cycle = atomic_load_explicit(&cycles_seen.v, memory_order_relaxed);
   *heap_mark(b) =
       (cycle << HEAP_OFFSET_BITS) | (uintnat)((char *)data - (char *)base);
-  heap_add_made((intnat)f);
   return ba;
 }
 

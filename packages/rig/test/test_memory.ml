@@ -2853,6 +2853,28 @@ let heap_bytes () =
   | Some n -> n
   | None -> skip ~reason:"the C library does not count its heap" ()
 
+(* A loop that drops each result reuses the memory of those it dropped, above
+   the 32 MiB the host keeps in any case: once the pace has brought its first
+   collections, each buffer holds the mark an earlier one was given. Memory new
+   from the C library holds none: at this size it is the system's. *)
+let test_host_reuses_large () =
+  Gc.full_major ();
+  Gc.full_major ();
+  Rig.free_cache Rig.host;
+  let n = 40 * mib and mark = "kept by the host" in
+  let k = String.length mark in
+  let marked () =
+    let b = B.create Rig.host n and held = Bytes.create k in
+    B.blit_to_bytes b (n - k) held 0 k;
+    B.blit_from_string mark 0 b (n - k) k;
+    Bytes.to_string held = mark
+  in
+  for _ = 1 to 8 do
+    ignore (marked () : bool)
+  done;
+  let reused = List.length (List.filter marked (List.init 24 (fun _ -> ()))) in
+  equal ~msg:"of 24 buffers, those reused" int 24 reused
+
 (* set_budget on the host gives back the memory it keeps until it holds at most
    the new budget: of four dropped buffers of 1 MiB, under a budget 2.5 MiB
    above its live bytes, it gives back at least 1.5 MiB and keeps the rest that
@@ -3075,6 +3097,8 @@ let tests =
       [
         test "the host keeps a collected buffer's memory for its size"
           test_host_cache;
+        test "a loop that drops large results reuses their memory"
+          test_host_reuses_large;
       ];
     group "refusals"
       [

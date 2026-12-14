@@ -202,6 +202,9 @@ New:
   fast and slow cores: order 1024 takes 3.5 ms at float64, from 4.2, and 4
   matrices of order 128 take 53 us, from 251, on 10 threads of a Core Ultra 5
   235, with the same bits.
+- On the CPU, a loop whose results of 16 MiB or more die reuses their memory,
+  where one in three took new pages: `Nx.add` to 32 MiB of float32 takes 1.25
+  ms, from 1.77, on 10 threads of a Core Ultra 5 235.
 - On the CPU, an operation that broadcasts a column of a narrow float or a 4-bit
   integer along the rows of a matrix takes about half the time or less.
 - On the CPU, `Nx.fma` over bfloat16 takes less than half the time, with the
