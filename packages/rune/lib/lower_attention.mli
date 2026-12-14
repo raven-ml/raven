@@ -89,8 +89,8 @@
     target. Where four blocks do not fit, on CUDA past 320 dimensions of keys
     and values, and on an FFMA micro-tile past 160 of either, the derivative's
     default computes it, as products over the stored weights. On an idle RTX
-    5000 Ada the tensor core's kernels take, over 8 heads of 2048 rows, 0.52 of
-    the default's time at 256 dimensions and 0.85 at 320, and over 1024 batches
+    5000 Ada the tensor core's kernels take, over 8 heads of 2048 rows, 0.49 of
+    the default's time at 256 dimensions and 0.86 at 320, and over 1024 batches
     of 4 heads of 40 rows up to 1.2 of it, where the operands' way from device
     memory is the time. Past 64 dimensions on an FFMA micro-tile, a call of
     whole vectors of 4 dimensions, of at least 256 keys and at least 256 query

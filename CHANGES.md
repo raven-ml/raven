@@ -437,7 +437,7 @@ New:
 - The compiled gradient of attention past 64 dimensions runs in fewer launches,
   and past 160, to 320, without storing the weights, over float16 or bfloat16
   on an NVIDIA GPU: 8 heads of 2048 rows of 256 dimensions on an RTX 5000 Ada
-  in 2.3 ms, from 4.3, and of 110 in 0.76, from 0.87. Past 160 dimensions its
+  in 2.3 ms, from 4.3, and of 110 in 0.70, from 0.87. Past 160 dimensions its
   bits change, within `Rune`'s bound.
 - On a GPU, a compiled norm or softmax computes its row's sums and maxima in
   the kernel that reads the row, one workgroup's threads sharing it, when the

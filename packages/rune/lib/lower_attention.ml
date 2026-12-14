@@ -2150,12 +2150,16 @@ let pair_back a x ~tr ~inside ~b ~row ~key ~seen raw =
   (x2, back, kept outs)
 
 (* A pair's weight from its row's [lse], [0] where hidden or [lse] is
-   [-∞]. *)
+   [-∞]. The guard is inside the exponential: around it, ptxas makes it a
+   branch, moves no load of the tile over it, and holds in registers through
+   the weights all that the later products read. *)
 let weight acc ~seen ~x2 ~lse =
-  Ops.where
-    (seen &&: Ops.ne lse (fl acc Float.neg_infinity))
-    (Ops.exp2 (Ops.sub x2 (Ops.mul lse (fl acc ln2e))))
-    (fl acc 0.)
+  let ninf = fl acc Float.neg_infinity in
+  Ops.exp2
+    (Ops.where
+       (seen &&: Ops.ne lse ninf)
+       (Ops.sub x2 (Ops.mul lse (fl acc ln2e)))
+       ninf)
 
 (* The kernel of [δ]: one thread a row, [ō·o] summed in column order, minus
    [l̄se]. Arguments: [δ], [o], [ō], [l̄se]. *)
@@ -2717,19 +2721,13 @@ let derivative_dims = 160
 let lane_accumulators = 176
 
 (* The registers of a thread that a core's budget leaves out of {!dplan}'s
-   count of a lane's accumulators and operands, 224 of sm_89's 255. The budget
-   is a fit to time, not the count from which a kernel spills: within it ptxas
-   spills, stored and reloaded each tile, 184 bytes a lane of [q̄]'s kernel and
-   176 of [k̄]'s at 208 dimensions in one block, 32, 120 and 136 of [k̄] with
-   [v̄]'s at 112, 120 and 128, and 80 of [v̄]'s at 256. On sm_89 a gradient whose
-   [q̄] and [k̄] take two blocks for one takes 1.08 times as long at 208, causal
-   1.2, and 0.78 at 224; one whose [k̄] and [v̄] take two launches for one takes
-   1.11 times as long at 112, causal 1.18, and 0.98 at 128, causal 1.18. *)
+   count of a lane's accumulators and operands, 224 of sm_89's 255. Kernels
+   within it spill nothing at 112, 128, 160, 208 and 256 dimensions. *)
 let lane_spare = 31
 
 (* The most blocks of columns a core's sum is cut into. Each past the first
    computes [S] and [dP] again. At 320 dimensions [q̄] and [k̄] take 4 and a
-   gradient over 8 heads of 2048 rows 0.85 of the default's time, causal 0.56;
+   gradient over 8 heads of 2048 rows 0.86 of the default's time, causal 0.53;
    at 384 they would take 6, and 1.35 of it. *)
 let core_blocks = 4
 
@@ -2818,12 +2816,12 @@ let derivative_tile tc ~wide =
    the default past 160, then as here:
 
                              80    112   128   208    256    320
-     8 heads of 2048 rows    489   678   778   4460   4189   5073
-                             441   612   792   1581   2183   4297
-     causal                  448   555   623   4238   3956   4699
-                             400   471   526    954   1423   2618
-     1024 batches of 4       1795  2557  2935  4927   5270
-       heads of 64 rows      1567  2248  2598  4782   5821
+     8 heads of 2048 rows    484   630   731   4478   4215   5097
+                             411   556   640   1232   2048   4377
+     causal                  454   548   605   4235   3973   4715
+                             382   462   532    922   1431   2514
+     1024 batches of 4       1790  2560  2934  4922   5270
+       heads of 64 rows      1562  2253  2588  4766   5811
 
    Those of 1024 batches pass the L2 cache, and their time is the operands'
    way from device memory, which each launch makes: the default, which makes it
@@ -2837,13 +2835,13 @@ let derivative_tile tc ~wide =
    where every copy is asynchronous: on a target that has such copies, of 16
    bytes each, for rows of a whole number of them, and where they fit, at 320
    dimensions in 42 of sm_89's 48 KiB. On mochi, the kernels of a gradient over
-   8 heads of 2048 bfloat16 rows took 356 us with two tiles of 16 and 410 with
-   one of 32 at 64 dimensions, causal 316 and 328; at 128, 777 and with one of
-   16 915, causal 619 and 698. At 110, whose rows end in 12 bytes that a thread
-   copies and waits for, two took 899 and one 824; on FFMA at 64, whose threads
-   copy their own operands too, 3.02 and 2.74 ms. Tiles of 64 at 64 dimensions
-   spilled and took up to 2.1 times as long, 8 warps 1.1 to 1.25 times, 2 warps
-   1.4 times at 128.
+   8 heads of 2048 bfloat16 rows took 351 us with two tiles of 16 and 347 with
+   one of 32 at 64 dimensions, causal 322 and 314; at 128, 643 and with one of
+   16 675, causal 525 and 562. At 110, whose rows end in 12 bytes that a thread
+   copies and waits for, two and one took 636 each, causal 518 and 501; on FFMA
+   at 64, whose threads copy their own operands too, 3.02 and 2.74 ms. Two tiles
+   of 32 took 342 at 64, causal 298, and 629 at 128, causal 533; two of 64 at
+   64, 351 and 309; 8 warps 1.1 to 1.3 times as long, 2 warps 1 to 1.25.
 
    FFMA copies two row operands a chunk at a time beside the two tiles it
    stages whole, so its chunks hold half the forward's bytes, and at most the
