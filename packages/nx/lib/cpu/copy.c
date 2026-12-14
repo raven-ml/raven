@@ -634,9 +634,35 @@ static int streams(int64_t bytes, int threads) {
 }
 
 /* Copies the loop [l] of the operands [a], destination first, [per] an
+   element, as one box on the calling thread, and answers whether it did:
+   where [l] has up to three axes and pays for no second thread even at a
+   strided walk's cost. It starts in 10 ns where a walk, which copies the
+   5 KiB loop twice, takes 150 (Core Ultra 5 235). As a walk does (walk.c,
+   rule 1), it runs along the rows where they are longer than their few
+   columns. */
+static int copy_small(const nx_array *a, const nx_loop *l, double per) {
+  if (l->rank > 3) return 0;
+  nx_box b = {.extent = {1, 1, 1}, .first = {l->first[0], l->first[1]}};
+  int swap = l->rank > 1 && a[0].bits >= 8 && l->extent[l->rank - 1] < 8 &&
+             l->extent[l->rank - 2] >= 8;
+  double n = 1;
+  for (int i = 0; i < l->rank; i++) {
+    int at = 3 - l->rank + i;
+    if (swap && at > 0) at = 3 - at;
+    b.extent[at] = l->extent[i];
+    for (int k = 0; k < 2; k++) b.step[k][at] = l->step[k][i];
+    n *= (double)l->extent[i];
+  }
+  if (n * per * NX_CPU_STRIDED_COST >= NX_CPU_RELEASE_BYTES) return 0;
+  nx_copy_box(a[0].base, a[1].base, &b, a[0].bits);
+  return 1;
+}
+
+/* Copies the loop [l] of the operands [a], destination first, [per] an
    element, on the threads its walk takes: only a transposed copy, which
    the walk tiles, streams. */
 static void copy_walk(nx_array *a, const nx_loop *l, double per) {
+  if (copy_small(a, l, per)) return;
   int64_t n = 1;
   for (int i = 0; i < l->rank; i++) n *= l->extent[i];
   int64_t bytes = n * a[0].bits / 8;

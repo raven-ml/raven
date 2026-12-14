@@ -181,6 +181,9 @@ New:
   heads of 2048 causal rows take 0.46 ms, from 1.63, and one row a head over
   8192 keys in a batch of 8 takes 0.54 ms, from 1.14. A mask is computed once
   a call, into a bit a pair that the heads and the batch share.
+- On the CPU, joining many small arrays takes a tenth of the time: 4096 blocks
+  of 4 by 16 float32 in 0.25 ms, from 2.4, on a Core Ultra 5 235. `concatenate`,
+  `eye`, `diag`, padding and max pooling run faster too, with the same bits.
 - `Nx.copy` of a value whose representation has a walk, as an
   `Nx_quant.matrix`, copies each part, as `Nx.place` places each. It raised the
   representation's refusal.

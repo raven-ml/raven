@@ -5,17 +5,15 @@
 
 /* Assemblies, and folds: the adjoint of a padded, windowed load.
 
-   An assembly fills what no piece covers, then copies each piece into its
-   region in order, so the last piece holding an element wins. Pieces
-   that cover the result (nx_array.h, Coverings), as a concatenation's do,
-   leave nothing to fill. One piece of unit steps inside the
-   result, as a pad's, is one job over the result's rows, axes the piece
-   covers whole joined into the rows where they can be, each row filled
-   before the piece, copied, and filled after it, so that every element is
-   written once; of a sub-byte dtype, whose rows may share bytes, it fills
-   the 2·rank boxes around the piece, then copies it. Any other set fills
-   the whole result first. A first piece that is the destination over the
-   whole result is already in place.
+   An assembly is one job over slabs, each a run of the result. A slab is
+   filled, then takes every piece's part in it in order, so the last piece
+   holding an element wins and each thread writes elements of its own, while
+   the lines it filled are still in its cache. Around a single piece, as a
+   pad's, only what the piece leaves out is filled, so that every element is
+   written once. Pieces that cover the result (nx_array.h, Coverings), as a
+   concatenation's do, leave nothing to fill, which is found out only where
+   that takes less time than the fill. A first piece that is the destination
+   over the whole result is already in place.
 
    A fold's result starts at -0, the sum of no term with no +0 in it: a
    float's -0 + x is x, so each element is the sum of its taps alone, a
@@ -70,43 +68,73 @@ static void fill_block(const nx_cpu_block *b, void *ctx) {
   nx_cpu_fill_block(f->dst, b, f->fill);
 }
 
+/* The most elements of a box that fills as one block, without a walk. */
+#define SMALL_BOX 4096
+
 /* Stores the element of bits [fill] into the box of [dst] from [first],
    of [r] axes of [extent] stepping [step] elements, on the job's threads
-   as a fill's walk does. */
+   as a fill's walk does; a small box of up to three axes is one block. */
 static void fill_box(const nx_array *dst, const uint8_t *fill, int r,
                      const int64_t *extent, const int64_t *step,
                      int64_t first) {
-  nx_loop l = {.first = {first}};
+  nx_loop l;
+  int64_t n = 1;
   for (int i = 0; i < r; i++) {
-    if (extent[i] == 0) return;
-    l.extent[i] = extent[i];
+    n *= l.extent[i] = extent[i];
     l.step[0][i] = step[i];
   }
+  if (n == 0) return;
+  l.first[0] = first;
   l.rank = nx_coalesce_dims(1, r, l.extent, l.step);
-  int w = dst->bits < 8 ? 1 : dst->bits / 8;
   filling f = {dst, fill};
+  int q = l.rank;
+  if (q <= 3 && n <= SMALL_BOX) {
+    nx_cpu_block b;
+    b.n0 = l.extent[q - 1];
+    b.n1 = q > 1 ? l.extent[q - 2] : 1;
+    b.n2 = q > 2 ? l.extent[0] : 1;
+    b.at[0] = first;
+    b.s0[0] = l.step[0][q - 1];
+    b.s1[0] = q > 1 ? l.step[0][q - 2] : 0;
+    b.s2[0] = q > 2 ? l.step[0][0] : 0;
+    fill_block(&b, &f);
+    return;
+  }
+  int w = dst->bits < 8 ? 1 : dst->bits / 8;
   nx_cpu_walk(1, dst, &l, NX_CPU_SLOT / w, w, fill_block, &f);
 }
 
-/* Elements of a pad's unit: a longer row is cut into parts of this many,
-   so that a long 1-d pad shares the job's threads. It is copy.c's
-   COPY_MOST, for its reason: at 64 Ki a unit's call costs next to nothing
-   beside its copy, and a job still has units to share. */
-#define PAD_PART (64 * 1024)
-
 /* What a call takes past its elements' moves (cpu.h, Calls and jobs,
-   scalar; M1 Max and fudge, 2026-10-14): a piece's copy loop, 6.1 KiB for
-   a piece of one element (M1); a pair of pieces' test along an axis
-   (nx_covers), 79 for two intervals' bounds of 2048 one-element pieces,
-   before ranges_meet's residue (fudge); a corner's
-   share of nx_covers's sort, per key and doubling of the keys, 96 for the
-   8194 keys of 4096 pieces of one cut axis (fudge); a span's step over a
+   scalar): a piece's copy in a slab, 5.6 KiB for one int4 element of rank 7
+   along reversed axes (Core Ultra 5 235, 2026-12-13); a span's step over a
    position of a tap (span_of), 313 for a fold of one axis, its sums
-   included (fudge). */
+   included (fudge, 2026-10-14). */
 #define PIECE_COST 16384
-#define PAIR_COST 128
-#define CORNER_COST 96
 #define SPAN_COST 512
+
+/* A slab's look at a piece, in the same bytes: slabs priced at 64 a look
+   ran the bench's grid of 4096 pieces in 1.1 to 1.5 times the time (Core
+   Ultra 5 235). */
+#define LOOK_COST 256
+
+/* What nx_covers takes, in the same bytes (Core Ultra 5 235, 2026-12-13):
+   its sort, 490 to 530 a key and doubling of the keys, for the 8194 and
+   16388 keys of 4096 pieces of one and two cut axes; a pair of pieces' test
+   along an axis, 79 for two intervals' bounds (fudge, 2026-10-14), before
+   ranges_meet's residue. */
+#define CORNER_COST 512
+#define PAIR_COST 128
+
+/* The mean bytes of a piece from which pieces that leave nothing to fill
+   run one after another, each a copy's own job. A transposed piece's tiles
+   then read whole lines and may stream (copy.c): two of 8 MiB took 208 us
+   in slabs against 139, two of 2 MiB 29 against 42 (Core Ultra 5 235). */
+#define LARGE_PIECE (4 * 1024 * 1024)
+
+/* The most bytes of a slab of a single piece, the rows of its fill and of
+   the piece close together: half the columns of 4096x4096 float32 took 1.31
+   ms in a job's chunks, 1.25 so, and 1.21 row by row (Core Ultra 5 235). */
+#define PAD_SLAB (32 * 1024)
 
 /* What moving, filling or adding [n] elements of [dt] takes, at a strided
    walk's bound (streaming): a walk of them at their bytes an element
@@ -115,215 +143,192 @@ static double moves_cost(int dt, double n) {
   return NX_CPU_STRIDED_COST * nx_cpu_width(dt) * n;
 }
 
-/* A pad: the result and its one piece, of whole bytes, the piece's box
-   [lo, hi) per axis of the result's [shape], their steps [sd] and [sp];
-   rows along the last axis, [parts] units each. */
+/* An assembly: the result a[0], of [r] axes of [shape], and its pieces a[1]
+   to a[np], piece j's region along axis i the range at ranges[3·(j·r + i)].
+   Pieces before [first] are in place, and an element's copy costs [per].
+   Where [fill] is not NULL the element of its bits is at every index first.
+   A slab is one of [parts] parts of the axis [cut] at one index of the axes
+   before it: a run of the result, which is C-contiguous. */
 typedef struct {
   const nx_array *a;
-  filling f;
-  int r;
+  const uint8_t *fill;
+  int first, np, r, cut;
   int64_t parts;
-  const int64_t *shape, *lo, *hi, *sd, *sp;
-} padding;
+  const int64_t *shape, *ranges;
+  double per;
+} assembly;
 
-/* Merges in place the [r] axes of a pad, whose extents, piece's [lo] and
-   [hi], and result's and piece's steps are the rows of [ax], and answers
-   the rank left. An axis of one element the piece covers is dropped, and
-   one it covers whole joins the axis before it where each operand steps
-   across the two as along one: a depthwise convolution's [n; h; w; c; 1;
-   1] input pads in rows of w·c elements, where its last axis would give
-   rows of one element, each dwarfed by its unit's call. */
-static int pad_axes(int r, int64_t (*ax)[NX_MAX_RANK]) {
-  int64_t *s = ax[0], *lo = ax[1], *hi = ax[2], *sd = ax[3], *sp = ax[4];
-  int n = 0;
+/* The elements in [lo, hi) of the range [x], a Move.range's start, count and
+   step: how many, at most 0 for none, from the range's index [*from]. */
+static int64_t within(const int64_t *x, int64_t lo, int64_t hi,
+                      int64_t *from) {
+  int64_t start = x[0], n = x[1], step = n > 1 ? x[2] : 1;
+  if (step < 0) {
+    /* Its elements negated ascend. */
+    int64_t least = 1 - hi;
+    hi = 1 - lo;
+    lo = least;
+    start = -start;
+    step = -step;
+  }
+  *from = 0;
+  if (start >= hi || start + (n - 1) * step < lo) return 0;
+  if (start < lo) *from = (lo - start + step - 1) / step;
+  int64_t end = (hi - start + step - 1) / step;
+  return (end < n ? end : n) - *from;
+}
+
+/* Copies piece [j]'s elements in the box [lo, hi) of the result. */
+static void copy_piece(const assembly *s, int j, const int64_t *lo,
+                       const int64_t *hi) {
+  const nx_array *d = &s->a[0], *p = &s->a[1 + j];
+  int r = s->r;
+  const int64_t *x = s->ranges + 3 * j * r;
+  nx_loop l;
+  l.first[0] = d->offset;
+  l.first[1] = p->offset;
+  for (int i = 0; i < r; i++, x += 3) {
+    int64_t from;
+    l.extent[i] = within(x, lo[i], hi[i], &from);
+    if (l.extent[i] <= 0) return;
+    l.step[0][i] = x[2] * d->dim[r + i];
+    l.step[1][i] = p->dim[r + i];
+    l.first[0] += x[0] * d->dim[r + i] + from * l.step[0][i];
+    l.first[1] += from * l.step[1][i];
+  }
+  l.rank = nx_coalesce_dims(2, r, l.extent, l.step);
+  nx_cpu_copy_loop(d->base, p->base, d->bits, &l, s->per);
+}
+
+static int64_t clamp(int64_t x, int64_t lo, int64_t hi) {
+  return x < lo ? lo : x > hi ? hi : x;
+}
+
+/* Fills the box [lo, hi) of the result: around a single piece, the boxes
+   before and after it along each axis, within it along the axes before;
+   else, or where that piece steps over indices, what is left whole. */
+static void fill_around(const assembly *s, const int64_t *lo,
+                        const int64_t *hi) {
+  const nx_array *d = &s->a[0];
+  int r = s->r, whole = s->np != 1;
+  const int64_t *step = d->dim + r;
+  int64_t extent[NX_MAX_RANK], first = d->offset;
   for (int i = 0; i < r; i++) {
-    int whole = lo[i] == 0 && hi[i] == s[i];
-    if (whole && s[i] == 1) continue;
-    int64_t jd, jp;
-    if (whole && n > 0 && !__builtin_mul_overflow(sd[i], s[i], &jd) &&
-        !__builtin_mul_overflow(sp[i], s[i], &jp) && jd == sd[n - 1] &&
-        jp == sp[n - 1]) {
-      s[n - 1] *= s[i];
-      lo[n - 1] *= s[i];
-      hi[n - 1] *= s[i];
-      sd[n - 1] = sd[i];
-      sp[n - 1] = sp[i];
+    extent[i] = hi[i] - lo[i];
+    first += lo[i] * step[i];
+  }
+  for (int i = 0; i < r && s->np == 1; i++) {
+    const int64_t *x = s->ranges + 3 * i;
+    if (x[1] > 1 && x[2] != 1) {
+      whole = 1;
       continue;
     }
-    for (int k = 0; k < 5; k++) ax[k][n] = ax[k][i];
-    n++;
+    int64_t from = clamp(x[0], lo[i], hi[i]);
+    int64_t to = clamp(x[0] + x[1], from, hi[i]);
+    extent[i] = from - lo[i];
+    fill_box(d, s->fill, r, extent, step, first);
+    extent[i] = hi[i] - to;
+    fill_box(d, s->fill, r, extent, step, first + (to - lo[i]) * step[i]);
+    extent[i] = to - from;
+    first += (from - lo[i]) * step[i];
   }
-  return n;
+  if (whole) fill_box(d, s->fill, r, extent, step, first);
 }
 
-/* Fills [n] elements of the result's row from position [pd]. */
-static void fill_run(const padding *p, int64_t pd, int64_t n) {
-  if (n <= 0) return;
-  nx_cpu_block b = {.n0 = n, .n1 = 1, .n2 = 1, .at = {pd},
-                    .s0 = {p->sd[p->r - 1]}};
-  nx_cpu_fill_block(p->f.dst, &b, p->f.fill);
-}
-
-static void pad_units(int64_t lo, int64_t hi, int worker, void *ctx) {
+/* A job's units: each a slab, its fill then every piece's part in order. */
+static void slab_units(int64_t from, int64_t to, int worker, void *ctx) {
   (void)worker;
-  const padding *p = ctx;
-  int last = p->r - 1;
-  int64_t n = p->shape[last], sd = p->sd[last], sp = p->sp[last];
-  for (int64_t u = lo; u < hi; u++) {
-    int64_t row = u / p->parts, c0 = u % p->parts * PAD_PART;
-    int64_t c1 = c0 + PAD_PART < n ? c0 + PAD_PART : n;
-    /* The row's positions in the result and the piece, and whether the
-       piece holds it. */
-    int64_t pd = p->a[0].offset, pp = p->a[1].offset;
-    int inside = 1;
-    for (int i = last - 1; i >= 0; i--) {
-      int64_t x = row % p->shape[i];
-      row /= p->shape[i];
-      pd += x * p->sd[i];
-      pp += (x - p->lo[i]) * p->sp[i];
-      inside &= x >= p->lo[i] && x < p->hi[i];
+  const assembly *s = ctx;
+  int64_t lo[NX_MAX_RANK] = {0}, hi[NX_MAX_RANK];
+  for (int i = 0; i < s->r; i++) hi[i] = s->shape[i];
+  for (int64_t u = from; u < to; u++) {
+    int64_t part = u % s->parts, at = u / s->parts;
+    if (s->r > 0) {
+      int64_t d = s->shape[s->cut];
+      lo[s->cut] = d * part / s->parts;
+      hi[s->cut] = d * (part + 1) / s->parts;
     }
-    /* The piece's columns of the part: none outside the piece. */
-    int64_t x0 = inside ? p->lo[last] : c1, x1 = inside ? p->hi[last] : c1;
-    x0 = x0 < c0 ? c0 : x0 > c1 ? c1 : x0;
-    x1 = x1 < x0 ? x0 : x1 > c1 ? c1 : x1;
-    fill_run(p, pd + c0 * sd, x0 - c0);
-    if (x1 > x0)
-      nx_copy_box(p->a[0].base, p->a[1].base,
-                  &(nx_box){{1, 1, x1 - x0},
-                            {pd + x0 * sd, pp + (x0 - p->lo[last]) * sp},
-                            {{0, 0, sd}, {0, 0, sp}}},
-                  p->a[0].bits);
-    fill_run(p, pd + x1 * sd, c1 - x1);
+    for (int i = s->cut - 1; i >= 0; i--) {
+      lo[i] = at % s->shape[i];
+      hi[i] = lo[i] + 1;
+      at /= s->shape[i];
+    }
+    if (s->fill != NULL) fill_around(s, lo, hi);
+    for (int j = s->first; j < s->np; j++) copy_piece(s, j, lo, hi);
   }
 }
 
-/* Pads the piece a[1] into the result a[0], of [total] elements of whole
-   bytes: [from] holds the result's [r] extents, the piece's box [lo, hi)
-   in it, and the result's and the piece's steps, as padding's. Answers 0,
-   doing nothing, where the axes merge into none, a result of one element
-   the piece covers. */
-static int pad_job(const nx_array *a, const uint8_t *fill, int r,
-                   const int64_t *const *from, int64_t total, double cost) {
-  int64_t ax[5][NX_MAX_RANK];
-  for (int k = 0; k < 5; k++)
-    memcpy(ax[k], from[k], sizeof(int64_t) * (size_t)r);
-  int m = pad_axes(r, ax);
-  if (m == 0) return 0;
-  padding pd = {.a = a,
-                .f = {&a[0], fill},
-                .r = m,
-                .parts = (ax[0][m - 1] + PAD_PART - 1) / PAD_PART,
-                .shape = ax[0],
-                .lo = ax[1],
-                .hi = ax[2],
-                .sd = ax[3],
-                .sp = ax[4]};
-  int64_t bytes = 2 * total * (nx_dtype_row_of(a[0].dtype).bits / 8);
-  nx_cpu_job(total / ax[0][m - 1] * pd.parts, bytes, cost, pad_units, &pd);
-  return 1;
+/* Chooses the slabs of the assembly [s], of [total] elements, and runs it at
+   [cost]. A slab costs at least what a job asks for a thread, and eight
+   times its looks at the pieces, and a single piece's holds at most PAD_SLAB
+   bytes. Large pieces run in one slab, where each copy begins a job of its
+   own. */
+static void assemble_job(assembly *s, int64_t total, double cost) {
+  int64_t bytes = total * s->a[0].bits / 8;
+  int threads = nx_cpu_threads(2 * bytes, cost);
+  int64_t slabs = threads == 1 ? 1 : (int64_t)threads * NX_CPU_CHUNKS;
+  if (s->np == 1 && slabs < bytes / PAD_SLAB) slabs = bytes / PAD_SLAB;
+  double most = cost / (NX_CPU_THREAD_BYTES + 8.0 * LOOK_COST * s->np);
+  if (slabs > most) slabs = (int64_t)most;
+  if (slabs < 1 || (s->fill == NULL && bytes / s->np >= LARGE_PIECE))
+    slabs = 1;
+  int64_t before = 1;
+  s->cut = 0;
+  while (s->cut < s->r - 1 && before * s->shape[s->cut] < slabs)
+    before *= s->shape[s->cut++];
+  s->parts = (slabs + before - 1) / before;
+  if (s->r > 0 && s->parts > s->shape[s->cut]) s->parts = s->shape[s->cut];
+  nx_cpu_job(s->r > 0 ? before * s->parts : 1, 2 * bytes, cost, slab_units, s);
 }
 
-/* The regions of unit steps, as [lo, hi) per axis, in [lo] and [hi]: 0 if
-   one steps otherwise. */
-static int intervals(int np, int r, const int64_t *ranges, int64_t (*lo)[NX_MAX_RANK],
-                     int64_t (*hi)[NX_MAX_RANK]) {
-  for (int j = 0; j < np; j++)
-    for (int i = 0; i < r; i++) {
-      const int64_t *x = ranges + 3 * (j * r + i);
-      if (x[2] != 1 && x[1] > 1) return 0;
-      /* A range of no element may start anywhere: its box is at 0. */
-      lo[j][i] = x[1] == 0 ? 0 : x[0];
-      hi[j][i] = lo[j][i] + x[1];
-    }
-  return 1;
-}
-
-/* What nx_covers takes (Calls and jobs) at most for [np] pieces of rank
-   [r], priced from their count alone so that nothing reads their regions
-   before the release: the corners of every piece along up to NX_TILE_AXES
-   axes, and each pair's comparison, which stepped regions take at any
-   rank. */
-static double covers_bound(int np, int r) {
+/* What nx_covers takes at most for [np] pieces of rank [r]: the corners of
+   every piece along up to NX_TILE_AXES axes, and each pair's comparison
+   where a region is [stepped] or more axes may be cut. */
+static double covers_cost(int np, int r, int stepped) {
   double m = np;
   int p = r < NX_TILE_AXES ? r : NX_TILE_AXES;
   uint64_t keys = (uint64_t)(np + 1) << p;
+  double pairs = stepped || r > NX_TILE_AXES ? m * (m - 1) / 2 * r : 0;
   return CORNER_COST * (double)keys * (64 - __builtin_clzll(keys)) +
-         PAIR_COST * m * (m - 1) / 2 * r;
+         PAIR_COST * pairs;
 }
 
-/* The pieces' descriptors, boxes and ranges, and nx_covers's scratch:
-   one block of their count, on the stack where it fits LOCAL_BYTES. In
-   the C heap a custom block owns it, so that an exception the door
-   raises leaves it to the finalizer. */
-typedef struct {
-  nx_array *a;
-  int64_t (*lo)[NX_MAX_RANK], (*hi)[NX_MAX_RANK];
-  int64_t *ranges;
-  void *covering;
-} pieces;
-
-static void free_scratch(value v) {
-  free(*(void **)Data_custom_val(v));
-  *(void **)Data_custom_val(v) = NULL;
+/* Whether the pieces are known to leave no index of the result out: asked
+   only where the answer, from one core, takes less time than the fill it
+   may save takes the job's threads, and 0 where its scratch cannot be had,
+   since a fill too many changes no element. */
+static int covered_for_less(const assembly *s, int64_t total, int stepped,
+                            double cost) {
+  int64_t bytes = total * s->a[0].bits / 8;
+  if (covers_cost(s->np, s->r, stepped) * nx_cpu_threads(2 * bytes, cost) >=
+      (double)bytes)
+    return 0;
+  void *scratch = malloc(nx_covers_bytes(s->np));
+  int covered = scratch != NULL && nx_covers(s->np, s->r, s->shape, s->ranges,
+                                             scratch) == 1;
+  free(scratch);
+  return covered;
 }
 
-/* Frees the scratch [v] owns, that of [many] pieces with the domain lock
-   released (nx_free_released). */
-static void drop_scratch(value v, int many) {
-  void *b = *(void **)Data_custom_val(v);
-  *(void **)Data_custom_val(v) = NULL;
-  if (many) nx_free_released(b);
-  else free(b);
-}
+/* The table of an assembly of more than NX_MAX_OPERANDS operands, their
+   descriptors then the pieces' ranges, which a custom block owns, so that an
+   exception the door raises leaves it to the finalizer. */
 
-static struct custom_operations scratch_ops = {
-    "nx.cpu.assemble",          free_scratch,
+static void free_table(value v) { free(*(void **)Data_custom_val(v)); }
+
+static struct custom_operations table_ops = {
+    "nx.cpu.assemble",          free_table,
     custom_compare_default,     custom_hash_default,
     custom_serialize_default,   custom_deserialize_default,
     custom_compare_ext_default, custom_fixed_length_default};
 
-/* The most scratch an assembly carves out of its own stack, as one of up
-   to seven pieces of any rank takes: there it needs no custom block and no
-   allocation. From the C heap, a concatenation of two 4-element pieces
-   spent a tenth of its instructions on its scratch. */
-#define LOCAL_BYTES (16 * 1024)
-
-/* The parts' sizes for [np] pieces of rank [r]: descriptors, boxes,
-   ranges; nx_covers's scratch follows them. Each is a multiple of 8
-   bytes, so each part starts aligned. */
-typedef struct {
-  size_t a, box, ranges, total;
-} sizes;
-
-static sizes sizes_of(int np, int r) {
-  size_t n = (size_t)np + 1;
-  sizes z = {n * sizeof(nx_array), n * sizeof(int64_t[NX_MAX_RANK]),
-             (3 * (size_t)r * (size_t)np + 1) * sizeof(int64_t), 0};
-  z.total = z.a + 2 * z.box + z.ranges + nx_covers_bytes(np);
-  return z;
-}
-
-/* Carves [p] out of the block [b] of the sizes [z]. */
-static void carve(uint8_t *b, sizes z, pieces *p) {
-  p->a = (nx_array *)b;
-  p->lo = (int64_t(*)[NX_MAX_RANK])(b + z.a);
-  p->hi = (int64_t(*)[NX_MAX_RANK])(b + z.a + z.box);
-  p->ranges = (int64_t *)(b + z.a + 2 * z.box);
-  p->covering = b + z.a + 2 * z.box + z.ranges;
-}
-
-/* Carves [p] of the sizes [z] out of a block that the root [*owner] then
-   owns, allocated with the domain lock released for [many] pieces
-   (nx_cpu_alloc_released); 0 if host memory runs out. A collection within
-   the release moves the custom block, so it is found through its root
-   after. */
-static int pieces_of(const value *owner, sizes z, int many, pieces *p) {
-  uint8_t *b = many ? nx_cpu_alloc_released(z.total) : malloc(z.total);
-  if (b == NULL) return 0;
-  *(void **)Data_custom_val(*owner) = b;
-  carve(b, z, p);
-  return 1;
+/* Frees the table [v] owns, if any, with the domain lock released
+   (nx_free_released). */
+static void drop_table(value v) {
+  if (v == Val_unit) return;
+  void *b = *(void **)Data_custom_val(v);
+  *(void **)Data_custom_val(v) = NULL;
+  nx_free_released(b);
 }
 
 /* Whether the range [x], a Move.range's start, count and step, keeps
@@ -341,12 +346,14 @@ static int keeps(const int64_t *x, int64_t d) {
 /* The operands of an assembly as the door reads them, the destination
    then each piece, from the roots [vd] and [vpieces]: each piece is read
    once, its region into [ranges] and checked there, as another domain may
-   write [vpieces]. [elements] counts the pieces', for the price. */
+   write [vpieces]. [elements] counts the pieces', for the price, and
+   [stepped] tells whether a region steps over an index. */
 typedef struct {
   const value *vd, *vpieces;
   int r, dt;
   const int64_t *shape;
   int64_t *ranges, elements;
+  int stepped;
 } reading;
 
 static int operand(void *ctx, int k, nx_operand *in) {
@@ -365,6 +372,7 @@ static int operand(void *ctx, int k, nx_operand *in) {
     int64_t *x = c->ranges + 3 * (j * r + i);
     for (int f = 0; f < 3; f++) x[f] = Long_val(Field(Field(region, i), f));
     if (!keeps(x, c->shape[i]) || ps[i] != x[1]) return NX_SHAPE;
+    c->stepped |= x[1] > 1 && x[2] != 1 && x[2] != -1;
     n *= x[1];
   }
   c->elements += n;
@@ -376,104 +384,62 @@ static int operand(void *ctx, int k, nx_operand *in) {
    the regions (operand). */
 value nx_cpu_assemble(value vfill, value vd, value vpieces) {
   CAMLparam3(vfill, vd, vpieces);
-  CAMLlocal1(owner);
-  int np = (int)Wosize_val(vpieces);
+  CAMLlocal1(table);
+  int np = (int)Wosize_val(vpieces), n = 1 + np;
   int64_t shape[2 * NX_MAX_RANK], off;
   int r = nx_array_layout(vd, shape, &off);
-  int n = 1 + np, many = n > NX_MAX_OPERANDS;
-  sizes z = sizes_of(np, r);
-  int local = !many && z.total <= LOCAL_BYTES;
-  _Alignas(16) uint8_t stack[LOCAL_BYTES];
-  pieces p;
-  if (local)
-    carve(stack, z, &p);
-  else {
-    owner = caml_alloc_custom(&scratch_ops, sizeof(void *), 0, 1);
-    *(void **)Data_custom_val(owner) = NULL;
-    if (!pieces_of(&owner, z, many, &p)) caml_raise_out_of_memory();
+  /* On the stack up to NX_MAX_OPERANDS operands: from the C heap, a
+     concatenation of two 4-element pieces spent a tenth of its
+     instructions on its table. */
+  nx_array few[NX_MAX_OPERANDS], *a = few;
+  int64_t few_ranges[3 * NX_MAX_RANK * NX_MAX_OPERANDS], *ranges = few_ranges;
+  if (n > NX_MAX_OPERANDS) {
+    size_t bytes = (size_t)n * sizeof *a;
+    table = caml_alloc_custom(&table_ops, sizeof(void *), 0, 1);
+    *(void **)Data_custom_val(table) = NULL;
+    a = nx_cpu_alloc_released(bytes + 3 * (size_t)r * np * sizeof *ranges);
+    if (a == NULL) caml_raise_out_of_memory();
+    /* A collection within the release moves the custom block, found through
+       its root after. */
+    *(void **)Data_custom_val(table) = a;
+    ranges = (int64_t *)((uint8_t *)a + bytes);
   }
   uint8_t fill[16] = {0};
   size_t nfill = caml_string_length(vfill);
   memcpy(fill, String_val(vfill), nfill < sizeof fill ? nfill : sizeof fill);
-  int dt = nx_array_dtype(vd), bits = nx_dtype_row_of(dt).bits, e;
-  int64_t *ranges = p.ranges;
-  nx_array *a = p.a;
-  reading c = {&vd, &vpieces, r, dt, shape, ranges, 0};
-  e = nx_read_each(n, operand, &c, a);
+  int dt = nx_array_dtype(vd);
+  reading c = {&vd, &vpieces, r, dt, shape, ranges, 0, 0};
+  int e = nx_read_each(n, operand, &c, a);
   if (e) {
-    if (!local) drop_scratch(owner, many);
+    drop_table(table);
     CAMLreturn(Val_int(e));
   }
-  int in_place = np > 0 && a[1].alias;
   double moved = nx_cpu_elements(&a[0]) + (double)c.elements;
-  double cost = moves_cost(dt, moved) + PIECE_COST * (double)np +
-                (in_place ? 0 : covers_bound(np, r));
+  double cost = moves_cost(dt, moved) + PIECE_COST * (double)np;
   int released = nx_cpu_release(cost, n, a);
   int64_t total = 1;
   for (int i = 0; i < r; i++) total *= shape[i];
-  const int64_t *step = a[0].dim + r;
-  int64_t(*lo)[NX_MAX_RANK] = p.lo, (*hi)[NX_MAX_RANK] = p.hi;
-  int unit = intervals(np, r, ranges, lo, hi);
   /* A piece the door found identical to the destination is in place only
      as the first, over the whole result in order; elsewhere the kernel
      would read it at other indices than it writes. */
-  for (int j = 0; j < np && !e; j++) {
-    if (!a[1 + j].alias) continue;
-    int whole = j == 0;
-    for (int i = 0; i < r && whole; i++) {
-      const int64_t *x = ranges + 3 * i;
-      whole = x[0] == 0 && x[1] == shape[i] && (x[2] == 1 || x[1] <= 1);
-    }
-    if (!whole) e = NX_OVERLAP;
+  int in_place = np > 0 && a[1].alias;
+  for (int i = 0; i < r && in_place; i++) {
+    const int64_t *x = ranges + 3 * i;
+    in_place = x[0] == 0 && x[1] == shape[i] && (x[2] == 1 || x[1] <= 1);
   }
-  /* Pieces that leave no index out need no fill. */
-  int covered =
-      in_place || nx_covers(np, r, shape, ranges, p.covering) == 1;
-  /* A sub-byte dtype's rows may share bytes: its pad keeps the boxes. */
-  int padded = !e && total > 0 && !covered && unit && np == 1 && r > 0 &&
-               bits >= 8;
-  if (padded) {
-    /* The piece covers some axis in part, so one axis at least is left. */
-    const int64_t *from[5] = {shape, lo[0], hi[0], step, a[1].dim + r};
-    pad_job(a, fill, r, from, total, moves_cost(dt, moved));
-  }
-  if (!e && total > 0 && !covered && !padded) {
-    if (unit && np == 1) {
-      /* The 2·rank boxes around the piece: before and after it along axis
-         i, within it along the axes before i, whole along those after. */
-      for (int i = 0; i < r; i++) {
-        int64_t extent[NX_MAX_RANK], first = a[0].offset;
-        for (int k = 0; k < r; k++) {
-          extent[k] = k < i ? hi[0][k] - lo[0][k] : shape[k];
-          if (k < i) first += lo[0][k] * step[k];
-        }
-        extent[i] = lo[0][i];
-        fill_box(&a[0], fill, r, extent, step, first);
-        extent[i] = shape[i] - hi[0][i];
-        fill_box(&a[0], fill, r, extent, step, first + hi[0][i] * step[i]);
-      }
-    } else
-      fill_box(&a[0], fill, r, shape, step, a[0].offset);
-  }
-  for (int j = 0; j < np && !e && !padded; j++) {
-    if (a[1 + j].alias) continue;
-    nx_loop l = {.rank = r, .first = {a[0].offset, a[1 + j].offset}};
-    int64_t n = 1;
-    for (int i = 0; i < r; i++) {
-      const int64_t *x = ranges + 3 * (j * r + i);
-      l.extent[i] = x[1];
-      l.first[0] += x[0] * step[i];
-      l.step[0][i] = x[2] * step[i];
-      l.step[1][i] = a[1 + j].dim[r + i];
-      n *= x[1];
-    }
-    if (n == 0) continue;
-    l.rank = nx_coalesce_dims(2, r, l.extent, l.step);
-    nx_cpu_copy_loop(a[0].base, a[1 + j].base, bits, &l, nx_cpu_width(dt));
+  for (int j = 0; j < np; j++)
+    if (a[1 + j].alias && !(j == 0 && in_place)) e = NX_OVERLAP;
+  assembly s = {.a = a, .fill = fill, .np = np, .r = r, .shape = shape,
+                .ranges = ranges, .per = nx_cpu_width(dt)};
+  if (!e && total > 0) {
+    s.first = in_place;
+    if (in_place || covered_for_less(&s, total, c.stepped, cost))
+      s.fill = NULL;
+    assemble_job(&s, total, cost);
   }
   nx_cpu_reacquire(released);
   nx_done(n, a);
-  if (!local) drop_scratch(owner, many);
+  drop_table(table);
   CAMLreturn(Val_int(e));
 }
 
@@ -841,17 +807,20 @@ static int pads(const folder *f, const int64_t *s, const int64_t *shape,
                 int64_t total, double cost) {
   static const uint8_t zero[16] = {0};
   if (nx_dtype_row_of(f->a[0].dtype).bits < 8) return 0;
-  int64_t lo[NX_MAX_RANK], hi[NX_MAX_RANK];
+  int64_t box[3 * NX_MAX_RANK];
   nx_array a[2] = {f->a[0], f->a[1]};
   for (int i = 0; i < f->r; i++) {
     const span *b = &f->boxes[0][i];
     if (s[i] != 1) return 0;
-    lo[i] = b->d0;
-    hi[i] = b->d0 + b->count;
+    box[3 * i] = b->d0;
+    box[3 * i + 1] = b->count;
+    box[3 * i + 2] = 1;
     a[1].offset += b->x0 * f->sx[i];
   }
-  const int64_t *from[5] = {shape, lo, hi, f->sd, f->sx};
-  return pad_job(a, zero, f->r, from, total, cost);
+  assembly one = {.a = a, .fill = zero, .np = 1, .r = f->r,
+                  .shape = shape, .ranges = box, .per = f->w};
+  assemble_job(&one, total, cost);
+  return 1;
 }
 
 value nx_cpu_fold_pad(value vpad, value vd, value vx) {
