@@ -45,8 +45,8 @@
      so (adjacent), where a reduced axis steps least through the operand:
      one output, or several of a block or less;
    - from each term's row of W outputs along the kept axis that steps
-     least, 16 rows of lanes (rows), elsewhere, and where outputs have few
-     terms or runs of few. A window's maximum takes this path.
+     least (rows), elsewhere, and where outputs have few terms or runs of
+     few. A window's maximum takes this path.
    Either way a kernel takes many outputs or a block of terms a call: its
    cost, and a unit's, is many terms'.
 
@@ -168,10 +168,14 @@
 
 
 
-/* The outputs of a unit of outputs of a block or less each reduced from its
-   own terms, fewer where the outputs' terms are more than the work holds: a
-   unit's own cost is several outputs' of a lane or two of terms. */
-#define ADJACENT 16
+/* The bytes of terms, in the carrier, of a unit of outputs of a block or
+   less, or of a row of them where they have a lane of terms or fewer: a
+   unit has a cost of its own, and these fit the L1 data cache and the
+   work's buffers. */
+#define UNIT (2 * LANES * ROW)
+
+/* The states a work's tree holds one after another. */
+#define STATES (NX_CPU_TREE_DEPTH * ROW / (int64_t)sizeof(nx_cpu_state))
 
 /* A scan's slices a unit runs side by side where its axis steps least. */
 #define SLICES 4
@@ -274,9 +278,9 @@ typedef struct {
   int64_t group;  /* blocks per group, a power of two */
   int64_t groups;
   uint8_t *scratch; /* each unit's group's values, where groups > 1 */
-  /* A unit's terms in the carrier, or NULL: a lane or fewer an output as
-     few reads them, else each output's side by side, all of them, or one
-     output's from its term [staged_from]. */
+  /* A unit's terms in the carrier, or NULL: each output's side by side, all
+     of them or one output's from its term [staged_from], or, of a lane of
+     terms or fewer, as rows stages them. */
   const uint8_t *staged_unit;
   int64_t staged_from;
   int64_t off[LANES]; /* a lane or fewer terms: their positions from the
@@ -312,11 +316,11 @@ typedef struct {
      first pages alone. */
   _Alignas(64) uint8_t run[RUN * WIDEST];
   _Alignas(64) uint8_t tree[NX_CPU_TREE_DEPTH][ROW];
-  /* A block's lanes (rows), or a tree's scratch (few, shared_rows). */
+  /* A block's lanes, or a tree's scratch (rows, shared_rows). */
   _Alignas(64) uint8_t lanes[NX_CPU_TREE_BYTES];
   /* Terms in the carrier, 32 KiB: as many of one output's full blocks as
      it holds (blocks), a block's or several outputs' blocks (adjacent,
-     rows, whose tree's scratch it then is), a unit's (few, center_units), a
+     rows, whose tree's scratch it then is), a unit's (center_units), a
      sum of products' factors (products), or a piece's (run_states, quad). */
   _Alignas(64) uint8_t terms[2 * BLOCK * WIDEST];
   /* A block's terms' rows of outputs, after its lanes' own (rows,
@@ -328,8 +332,8 @@ typedef struct {
   _Alignas(64) uint8_t held[2 * LANES * ROW];
   /* A scan's carry, results and chunk total (scan_units, carries). */
   _Alignas(64) uint8_t carry[SCAN_ROW], a[SCAN_ROW], v[SCAN_ROW];
-  /* A staged operand's or a program's terms, a piece of a chunk (rescan),
-     or a unit's gathered (few). */
+  /* A staged operand's or a program's terms, a piece of a chunk
+     (rescan). */
   _Alignas(64) uint8_t pieces[2 * SCAN_ROW];
 } work;
 
@@ -476,89 +480,60 @@ static int64_t term(const plan *q, int64_t p, int64_t t) {
   return q->nr > 0 ? p + t * q->rs[0] : p;
 }
 
-/* The terms' positions step through the reduced axes as an odometer: the
-   position of term [t] of the output at [p], and its indices into [idx]. */
-static int64_t odometer(const plan *q, int64_t p, int64_t t, int64_t *idx) {
-  for (int i = q->nr - 1; i >= 0; i--) {
-    idx[i] = t % q->re[i];
-    p += idx[i] * q->rs[i];
-    t /= q->re[i];
-  }
-  return p;
-}
-
-/* The position of the term after the one at [pos], its indices [idx]
-   stepped. */
-static int64_t next(const plan *q, int64_t *idx, int64_t pos) {
-  int i = q->nr - 1;
-  pos += q->rs[i];
-  while (++idx[i] == q->re[i] && i > 0) {
-    pos -= q->re[i] * q->rs[i];
-    idx[i--] = 0;
-    pos += q->rs[i];
-  }
-  return pos;
-}
-
 /* The stage */
 
-/* The program's terms as stage_terms gives the operand's, in the carrier.
-   Its rows take at most 2·LANES·ROW bytes, as every caller's buffer, their
-   held values through [held]. */
-static void fused_terms(const plan *q, int64_t p, int64_t s, int64_t W,
-                        int64_t t, int64_t m, uint8_t *buf, uint8_t *held) {
-  int r = q->nr - 1, c = q->carrier;
-  if (W == 1)
-    for (int64_t i = 0; i < m;) {
-      int64_t len = q->re[r] - (t + i) % q->re[r];
-      if (len > m - i) len = m - i;
-      eval_in(q->fused, c, term(q, p, t + i), q->rs[r], len, 0, 1,
-              buf + i * q->w, held);
-      i += len;
-    }
-  else
-    /* Each run of terms along the innermost reduced axis in one call, a
-       term a row of the W outputs. */
-    for (int64_t i = 0; i < m;) {
-      int64_t len = q->re[r] - (t + i) % q->re[r];
-      if (len > m - i) len = m - i;
-      eval_in(q->fused, c, term(q, p, t + i), s, W, q->rs[r], len,
-              buf + i * W * q->w, held);
-      i += len;
-    }
+/* The calls that read [len] terms of a run along the innermost reduced axis,
+   of [H] rows of [W] outputs, stepping [s] along a row and [s2] across rows:
+   [n1] rows of [n0] elements, stepping [s0] and [s1], [calls] times, one
+   term apart: one output's terms, a row's terms, or each term's rows. */
+typedef struct {
+  int64_t s0, n0, s1, n1, calls;
+} reads;
+
+static reads reads_of(int64_t rs, int64_t len, int64_t s, int64_t W,
+                      int64_t s2, int64_t H) {
+  if (H * W == 1) return (reads){rs, len, 0, 1, 1};
+  if (H == 1) return (reads){s, W, rs, len, 1};
+  return (reads){s, W, s2, H, len};
 }
 
-/* Converts into the carrier at [buf] the [W] elements, stepping [s], of
-   each of the [m] terms from [t] of the outputs from [p]: term t + i's row
-   at buf + i·W·w. One output's terms stage run by run along the innermost
-   reduced axis; several outputs' along one reduced axis, at once. A
-   program's held values go through [wk]. */
+/* The terms from [t] that lie along the innermost reduced axis, [m] at
+   most. */
+static int64_t run_of(const plan *q, int64_t t, int64_t m) {
+  int64_t e = q->re[q->nr - 1], len = e - t % e;
+  return len < m ? len : m;
+}
+
+/* Puts at [buf], in the carrier, the [m] terms from [t] of the outputs from
+   [p], [H] rows of [W] of them, stepping [s] along a row and [s2] across
+   rows: term t + i's outputs at buf + i·H·W·w. A run of terms along the
+   innermost reduced axis goes in one call, or, of several rows converted or
+   computed, a term. A program's held values go through [wk], at most
+   2·LANES·ROW bytes a call, as its callers' buffers. */
 static void stage_terms(const plan *q, work *wk, int64_t p, int64_t s,
-                        int64_t W, int64_t t, int64_t m, uint8_t *buf) {
-  int r = q->nr - 1;
-  if (q->fused != NULL) {
-    fused_terms(q, p, s, W, t, m, buf, wk->held);
-    return;
-  }
-  if (W == 1) {
-    for (int64_t i = 0; i < m;) {
-      int64_t len = q->re[r] - (t + i) % q->re[r];
-      if (len > m - i) len = m - i;
-      nx_cpu_stage_as(q->src, term(q, p, t + i), q->rs[r], 0, len, 1,
-                      q->carrier, buf + i * q->w, len);
-      i += len;
+                        int64_t W, int64_t s2, int64_t H, int64_t t,
+                        int64_t m, uint8_t *buf) {
+  int c = q->carrier;
+  int64_t rs = q->rs[q->nr - 1], row = H * W;
+  for (int64_t i = 0, len; i < m; i += len) {
+    int64_t o = term(q, p, t + i);
+    len = run_of(q, t + i, m - i);
+    if (!sourced(q) && row > 1) {
+      nx_copy_box(buf, q->src->base,
+                  &(nx_box){{H, len, W},
+                            {i * row, o},
+                            {{W, row, 1}, {s2, rs, s}}},
+                  8 * q->w);
+      continue;
     }
-    return;
+    reads x = reads_of(rs, len, s, W, s2, H);
+    for (int64_t k = 0; k < x.calls; k++, o += rs) {
+      uint8_t *d = buf + (i + k) * row * q->w;
+      if (q->fused != NULL)
+        eval_in(q->fused, c, o, x.s0, x.n0, x.s1, x.n1, d, wk->held);
+      else nx_cpu_stage_as(q->src, o, x.s0, x.s1, x.n0, x.n1, c, d, x.n0);
+    }
   }
-  if (q->nr == 1) {
-    nx_cpu_stage_as(q->src, p + t * q->rs[0], s, q->rs[0], W, m, q->carrier,
-                    buf, W);
-    return;
-  }
-  int64_t idx[NX_MAX_RANK], pos = odometer(q, p, t, idx);
-  for (int64_t i = 0; i < m; i++, pos = next(q, idx, pos))
-    nx_cpu_stage_as(q->src, pos, s, 0, W, 1, q->carrier, buf + i * W * q->w,
-                    W);
 }
 
 /* Blocks */
@@ -586,7 +561,12 @@ static void gather(const plan *q, work *wk, int64_t p, int64_t s, int64_t W,
   int r = q->nr - 1;
   if (q->fused != NULL && r > 0) {
     for (int64_t j = 0; j < W; j++)
-      stage_terms(q, wk, p + j * s, 0, 1, t0, n, buf + j * n * q->w);
+      stage_terms(q, wk, p + j * s, 0, 1, 0, 1, t0, n, buf + j * n * q->w);
+    return;
+  }
+  if (q->fused == NULL && r == 0 && q->rs[0] == 1 && s == n) {
+    /* The outputs' terms follow one another. */
+    nx_cpu_stage_as(q->src, p + t0, 1, 0, W * n, 1, q->carrier, buf, W * n);
     return;
   }
   for (int64_t i = 0; i < n;) {
@@ -673,31 +653,50 @@ static void lanes_tree(const plan *q, const uint8_t *l, int64_t W, int64_t n,
   q->f->tree(x, n < LANES ? (int)n : LANES, W, q->id, v, tmp);
 }
 
-/* A monoid's values of terms [t0, t0 + n), a block's, of [W] outputs as
-   adjacent's, into [v], from each term's row of the outputs: in place where
-   the operand holds them side by side, else staged, gathered or computed, 2
-   lanes of terms at a time. */
+/* A monoid's values of terms [t0, t0 + n), a block's, of [H] rows of [W]
+   outputs from [p], as stage_terms takes them, into [v], a row after the
+   other, from each term's outputs: in place where the operand holds a row of
+   them side by side, else staged, gathered or computed. Up to a lane of
+   terms are the tree's lanes as they lie; more, of one row alone, add into
+   lanes, staged 2 lanes of terms at a time. */
 static void rows(const plan *q, work *wk, int64_t p, int64_t s, int64_t W,
-                 int64_t t0, int64_t n, uint8_t *v) {
-  uint8_t *l = wk->lanes;
-  if (sourced(q) || s != 1)
-    for (int64_t t = 0; t < n; t += 2 * LANES) {
-      int64_t m = n - t < 2 * LANES ? n - t : 2 * LANES;
-      stage_terms(q, wk, p, s, W, t0 + t, m, wk->terms);
-      add_rows(q, wk, l, wk->terms, W, t, m);
-    }
-  else {
+                 int64_t s2, int64_t H, int64_t t0, int64_t n, uint8_t *v) {
+  const uint8_t **x = wk->rows;
+  if (!sourced(q) && s == 1 && (W >= LANES || n > LANES)) {
     int r = q->nr - 1;
     for (int64_t t = 0, end; t < n; t = end) {
-      const uint8_t *x = at(q, term(q, p, t0 + t));
+      const uint8_t *y = at(q, term(q, p, t0 + t));
       end = t + q->re[r] - (t0 + t) % q->re[r];
       if (end > n) end = n;
       for (int64_t i = t; i < end; i++)
-        wk->rows[i] = x + (i - t) * q->rs[r] * q->w;
+        x[i] = y + (i - t) * q->rs[r] * q->w;
     }
-    q->f->lanes(wk->rows, n, W, l);
+    if (n > LANES) {
+      q->f->lanes(x, n, W, wk->lanes);
+      lanes_tree(q, wk->lanes, W, n, v, wk->terms);
+    } else
+      for (int64_t h = 0; h < H; h++, v += W * q->w) {
+        q->f->tree(x, (int)n, W, q->id, v, wk->terms);
+        for (int64_t t = 0; t < n; t++) x[t] += s2 * q->w;
+      }
+    return;
   }
-  lanes_tree(q, l, W, n, v, wk->terms);
+  if (n <= LANES) {
+    const uint8_t *y = q->staged_unit;
+    if (y == NULL) {
+      stage_terms(q, wk, p, s, W, s2, H, t0, n, wk->terms);
+      y = wk->terms;
+    }
+    for (int64_t t = 0; t < n; t++) x[t] = y + t * H * W * q->w;
+    q->f->tree(x, (int)n, H * W, q->id, v, wk->lanes);
+    return;
+  }
+  for (int64_t t = 0; t < n; t += 2 * LANES) {
+    int64_t m = n - t < 2 * LANES ? n - t : 2 * LANES;
+    stage_terms(q, wk, p, s, W, 0, 1, t0 + t, m, wk->terms);
+    add_rows(q, wk, wk->lanes, wk->terms, W, t, m);
+  }
+  lanes_tree(q, wk->lanes, W, n, v, wk->terms);
 }
 
 /* The value of blocks [b0, b1) of the unit's outputs, of centers [c], by
@@ -734,7 +733,7 @@ static void blocks(const plan *q, work *wk, int64_t p, int64_t s, int64_t W,
       if (b < full) memcpy(stack[top++], run + i * q->w, q->w);
       else if (q->f == NULL || q->adjacent || W == 1)
         adjacent(q, wk, p, s, W, c, t0, k, stack[top++]);
-      else rows(q, wk, p, s, W, t0, k, stack[top++]);
+      else rows(q, wk, p, s, W, 0, 1, t0, k, stack[top++]);
       NX_CPU_TREE_STEP(b - b0 + 1, top,
                        join(q, stack[top - 2], stack[top - 1], W));
     }
@@ -919,63 +918,24 @@ static void products(const plan *q, work *wk, const unit *x, staged *kept) {
   }
 }
 
-/* Outputs of a lane of terms or fewer each, one block. The table reduces a
-   row of outputs at once, each term's values for them side by side: in
-   place where the operand or the staged terms hold them so, rows of a lane
-   of outputs or more; else the unit's rows are gathered into one, each
-   term's values at once. */
-static void few(const plan *q, work *wk, const unit *x, staged *kept) {
-  if (q->factor[0] >= 0) {
-    products(q, wk, x, kept);
-    return;
-  }
-  int n = (int)q->terms, last = q->nr - 1;
-  /* Term t of row h is a row of outputs, each [s] further, the first at
-     x->p + h s2 + off[t]; [run] terms lie [rs] apart. */
-  const uint8_t *src = sourced(q) ? q->staged_unit : q->src->base;
-  int64_t p = x->p, s = x->s, s2 = x->s2, rs = q->rs[last], run = q->re[last];
-  int64_t W = x->W, H = x->H, w = q->w, off[LANES];
-  memcpy(off, q->off, sizeof off);
-  if (sourced(q)) {
-    /* In the carrier, term t of row h at (h n + t)·W. */
-    if (src == NULL) {
-      src = wk->terms;
-      for (int64_t h = 0; h < H; h++)
-        stage_terms(q, wk, p + h * s2, s, W, 0, n, wk->terms + h * n * W * w);
-    }
-    p = 0, s = 1, s2 = n * W, rs = W, run = n;
-    for (int t = 0; t < n; t++) off[t] = t * W;
-  }
-  if (s != 1 || W < LANES) {
-    /* The longer of a row and the rows along the box's columns. */
-    int64_t row = H * W;
-    nx_box b = {{H, run, W}, {0, 0}, {{W, row, 1}, {s2, rs, s}}};
-    if (H > W) b = (nx_box){{W, run, H}, {0, 0}, {{1, row, W}, {s, rs, s2}}};
-    for (int t = 0; t < n; t += (int)run) {
-      b.first[0] = t * row;
-      b.first[1] = p + off[t];
-      nx_copy_box(wk->pieces, src, &b, (int)(8 * w));
-    }
-    for (int t = 0; t < n; t++) off[t] = t * row;
-    src = wk->pieces;
-    p = 0, W = row, H = 1;
-  }
-  /* The rows' results in place, or through a buffer where the destination
-     does not hold them so. */
-  int direct = x->sd == 1 && (H == x->H || x->sd2 == x->W);
-  uint8_t *y = direct ? q->dst->base + x->d * w : wk->tree[0];
-  for (int64_t h = 0; h < H; h++) {
-    const uint8_t *rows[LANES];
-    for (int t = 0; t < n; t++) rows[t] = src + (p + h * s2 + off[t]) * w;
-    q->f->tree(rows, n, W, q->id, y + h * (direct ? x->sd2 : W) * w,
-               wk->lanes);
-  }
-  if (!direct)
-    nx_copy_box(q->dst->base, y,
+/* A unit's outputs of a block of terms or less. A monoid's values are stored
+   as they are made where the destination holds them one after another, else
+   through a buffer, as states are, [c] their centers. */
+static void short_unit(const plan *q, work *wk, const unit *x, double *c) {
+  int direct = q->f != NULL && x->sd == 1 && (x->H == 1 || x->sd2 == x->W);
+  uint8_t *v = direct ? q->dst->base + x->d * q->w : wk->tree[0];
+  /* The center pass's blocks take no centers: it stores them. */
+  if (q->adjacent || x->H * x->W == 1)
+    adjacent(q, wk, x->p, x->s, x->W, q->centering ? NULL : c, 0, q->terms,
+             v);
+  else rows(q, wk, x->p, x->s, x->W, x->s2, x->H, 0, q->terms, v);
+  if (q->f == NULL) store_states(q, x, c, (const nx_cpu_state *)v);
+  else if (!direct)
+    nx_copy_box(q->dst->base, v,
                 &(nx_box){{1, x->H, x->W},
                           {x->d, 0},
                           {{0, x->sd2, x->sd}, {0, x->W, 1}}},
-                (int)(8 * w));
+                (int)(8 * q->w));
 }
 
 static void reduce_units(const plan *q, work *wk, int64_t lo, int64_t hi) {
@@ -983,14 +943,17 @@ static void reduce_units(const plan *q, work *wk, int64_t lo, int64_t hi) {
   staged kept = {{-1, -1}, {-1, -1}};
   for (int64_t u = lo; u < hi; u++) {
     unit x = unit_of(q, u);
-    if (q->f != NULL && q->terms <= LANES) {
-      few(q, wk, &x, &kept);
+    double *c = q->centers ? q->centers + u / q->groups * q->row : NULL;
+    if (q->factor[0] >= 0) {
+      products(q, wk, &x, &kept);
+      continue;
+    }
+    if (q->blocks == 1 && (q->f != NULL || q->adjacent)) {
+      short_unit(q, wk, &x, c);
       continue;
     }
     int64_t b0 = x.g * q->group, b1 = b0 + q->group;
     if (b1 > q->blocks) b1 = q->blocks;
-    double *c = q->centers ? q->centers + u / q->groups * q->row : NULL;
-    /* The center pass's blocks take no centers: it stores them. */
     const double *bc = q->centering ? NULL : c;
     if (q->groups == 1) {
       blocks(q, wk, x.p, x.s, x.W, bc, b0, b1, v);
@@ -1178,11 +1141,12 @@ static void periods(plan *q, int r) {
    that steps least makes runs of fewer than a lane, shorter than rows side by
    side, as a window's are; a sum of products' with the axis inside it where
    Periods holds. Outputs of a block or less are else reduced each from its own
-   terms, ADJACENT a unit. A scan takes rows where the kept axis steps less
-   than its own; its slices otherwise run SLICES side by side along that axis,
-   so that as many running sums are in flight. Outputs of a lane of terms or
-   fewer whose rows are short take bands of rows of the kept axis before the
-   row axis, so that a unit holds about a row's worth of outputs. */
+   terms. UNIT sizes the units of either, but for more than a lane of rows'
+   terms. A scan takes rows where the kept axis steps less than its own; its
+   slices otherwise run SLICES side by side along that axis, so that as many
+   running sums are in flight. Outputs of a lane of terms or fewer whose rows
+   are short take bands of rows of the kept axis before the row axis, so that a
+   unit still holds about UNIT bytes of terms. */
 static void choose(plan *q, task op) {
   int64_t outputs = 1;
   for (int i = 0; i < q->nk; i++) outputs *= q->ke[i];
@@ -1229,8 +1193,11 @@ static void choose(plan *q, task op) {
   q->kc[q->nk - 1] = c;
   q->kr[q->nk - 1] = r;
   q->slices = op == SCAN && !rows;
-  int64_t fit = 2 * BLOCK / q->terms, adj = fit < ADJACENT ? fit : ADJACENT;
-  int64_t most = q->slices ? SLICES : q->adjacent ? adj : ROW / q->size;
+  int64_t most = q->slices ? SLICES : ROW / q->size;
+  if (q->adjacent || (op == REDUCE && q->f != NULL && q->terms <= LANES)) {
+    most = UNIT / (q->terms * q->w);
+    if (q->f == NULL && most > STATES) most = STATES;
+  }
   /* A monoid scan on one thread sweeps long rows; on several, its units
      of ROW share the work more evenly, which gains more. Its bits do not
      depend on the rows. */
@@ -1246,7 +1213,8 @@ static void choose(plan *q, task op) {
   /* A sum of products stores its rows as it computes them: its units take
      more of them. */
   int64_t per = q->factor[0] >= 0 ? PRODUCTS_UNIT : most;
-  int64_t next = q->ke[q->nk - 2], want = (per + q->row - 1) / q->row;
+  int64_t next = q->ke[q->nk - 2], want = per / q->row;
+  if (q->adjacent || want < 2) return;
   q->bands = (next + want - 1) / want;
   q->band = (next + q->bands - 1) / q->bands;
   q->outer /= next;
@@ -1493,7 +1461,7 @@ static void rescan(const plan *q, work *wk, const unit *x, int64_t c,
   int64_t piece = (row <= ROW ? LANES * ROW : 2 * SCAN_ROW) / row;
   for (int64_t t = t0; t < t0 + n; t += piece) {
     int64_t m = t0 + n - t < piece ? t0 + n - t : piece;
-    stage_terms(q, wk, x->p, x->s, x->W, t, m, buf);
+    stage_terms(q, wk, x->p, x->s, x->W, 0, 1, t, m, buf);
     scan_run(q, x, a, buf, x->W, 1, t, m);
   }
 }
@@ -1967,7 +1935,7 @@ static int same_units(const plan *a, const plan *b) {
      block's rows come step by step, a multiple of a lane of them, each
      monoid adding them into its own lanes, as rows adds them.
    - Whole: outputs of a lane of terms or fewer, which each monoid reduces
-     as few does, or of a block or less each from its own terms. The unit's
+     as rows does, or of a block or less each from its own terms. The unit's
      terms come at once.
 
    A piece's or a step's terms take at most SHARED_BYTES, but for one
@@ -2151,35 +2119,25 @@ static void aim(const together *j, uint8_t *memo, int64_t e) {
   }
 }
 
-/* Terms [t0, t0 + m) of the [W] outputs of [q]'s units, the first at [p]
-   and each next [s] further, of each output [j] reads, into its buffer in
-   [memo] in its carrier from element [e]: term t0 + i's row of the outputs
-   at element e + i·W. The program runs once over them for all, as
-   fused_terms runs it for one, each output's held values then converted
-   into its carrier where they differ, as eval_in converts them. */
+/* Terms [t0, t0 + m) of outputs of [q]'s units, as stage_terms takes them,
+   of each output [j] reads, into its buffer in [memo] in its carrier from
+   element [e]: term t0 + i's outputs at element e + i·H·W. The program runs
+   once over them for all, each output's held values then converted into its
+   carrier where they differ, as eval_in converts them. */
 static void shared_terms(const together *j, const plan *q, uint8_t *memo,
-                         int64_t p, int64_t s, int64_t W, int64_t t0,
-                         int64_t m, int64_t e) {
+                         int64_t p, int64_t s, int64_t W, int64_t s2,
+                         int64_t H, int64_t t0, int64_t m, int64_t e) {
   const nx_cpu_prog *g = j->z->prog;
   const nx_cpu_places *pl = &j->z->pl;
   uint8_t **each = (uint8_t **)(memo + j->each);
-  int r = q->nr - 1;
-  if (W == 1)
-    for (int64_t i = 0; i < m;) {
-      int64_t len = q->re[r] - (t0 + i) % q->re[r];
-      if (len > m - i) len = m - i;
-      aim(j, memo, e + i);
-      nx_cpu_prog_each(g, pl, each, term(q, p, t0 + i), q->rs[r], len, 0, 1);
-      i += len;
-    }
-  else if (q->nr == 1) {
-    aim(j, memo, e);
-    nx_cpu_prog_each(g, pl, each, p + t0 * q->rs[0], s, W, q->rs[0], m);
-  } else {
-    int64_t idx[NX_MAX_RANK], pos = odometer(q, p, t0, idx);
-    for (int64_t i = 0; i < m; i++, pos = next(q, idx, pos)) {
-      aim(j, memo, e + i * W);
-      nx_cpu_prog_each(g, pl, each, pos, s, W, 0, 1);
+  int64_t rs = q->rs[q->nr - 1];
+  for (int64_t i = 0, len; i < m; i += len) {
+    int64_t o = term(q, p, t0 + i);
+    len = run_of(q, t0 + i, m - i);
+    reads x = reads_of(rs, len, s, W, s2, H);
+    for (int64_t k = 0; k < x.calls; k++, o += rs) {
+      aim(j, memo, e + (i + k) * H * W);
+      nx_cpu_prog_each(g, pl, each, o, x.s0, x.n0, x.s1, x.n1);
     }
   }
   for (int k = 0; k < j->nread; k++) {
@@ -2187,7 +2145,7 @@ static void shared_terms(const together *j, const plan *q, uint8_t *memo,
     if (o->h != o->c)
       nx_cpu_convert(o->h, o->c)(memo + o->held + e * o->hw,
                                  memo + o->carrier + e * nx_cpu_width(o->c),
-                                 m * W);
+                                 m * H * W);
   }
 }
 
@@ -2224,7 +2182,7 @@ static void shared_unit(const together *j, work *wk, uint8_t *memo,
   for (int64_t b = b0, k = 1; b < b1; b += j->piece, k++) {
     int64_t e = b + j->piece < b1 ? b + j->piece : b1;
     int64_t t0 = b * BLOCK, t1 = e * BLOCK < q->terms ? e * BLOCK : q->terms;
-    shared_terms(j, q, memo, x.p, 0, 1, t0, t1 - t0, 0);
+    shared_terms(j, q, memo, x.p, 0, 1, 0, 1, t0, t1 - t0, 0);
     for (int i = 0; i < j->shared; i++) {
       plan *p = &qs[i];
       uint8_t(*st)[VALUE] = stack + i * j->depth;
@@ -2273,7 +2231,7 @@ static void shared_rows(const together *j, work *wk, uint8_t *memo,
     int64_t t0 = b * BLOCK, n = q->terms - t0 < BLOCK ? q->terms - t0 : BLOCK;
     for (int64_t t = 0; t < n; t += j->step) {
       int64_t m = n - t < j->step ? n - t : j->step;
-      shared_terms(j, q, memo, x.p, x.s, W, t0 + t, m, 0);
+      shared_terms(j, q, memo, x.p, x.s, W, 0, 1, t0 + t, m, 0);
       for (int i = 0; i < j->shared; i++)
         add_rows(&qs[i], wk, memo + j->lanes + i * LANES * ROW,
                  qs[i].staged_unit, W, t, m);
@@ -2296,18 +2254,18 @@ static void shared_rows(const together *j, work *wk, uint8_t *memo,
 }
 
 /* Unit [u] of every sharing reduction (Whole): the unit's terms computed
-   once, as few stages them, term t of row h a row of the W outputs' at
-   element (h·n + t)·W, or each output's side by side, then each
+   once, as rows stages them or each output's side by side, then each
    reduction's outputs from them by its body. */
 static void shared_whole(const together *j, work *wk, uint8_t *memo,
                          int64_t u) {
   plan *qs = (plan *)memo;
   const plan *q = &qs[0];
   unit x = unit_of(q, u);
-  int64_t n = q->terms, each = q->adjacent ? x.W : x.H;
-  for (int64_t h = 0; h < each; h++)
-    if (q->adjacent) shared_terms(j, q, memo, x.p + h * x.s, 0, 1, 0, n, h * n);
-    else shared_terms(j, q, memo, x.p + h * x.s2, x.s, x.W, 0, n, h * n * x.W);
+  int64_t n = q->terms;
+  if (!q->adjacent)
+    shared_terms(j, q, memo, x.p, x.s, x.W, x.s2, x.H, 0, n, 0);
+  for (int64_t i = 0; q->adjacent && i < x.W; i++)
+    shared_terms(j, q, memo, x.p + i * x.s, 0, 1, 0, 1, 0, n, i * n);
   for (int i = 0; i < j->shared; i++)
     j->rd[j->who[i]].body(&qs[i], wk, u, u + 1);
 }

@@ -17,9 +17,9 @@
    Each scan includes reduce_network.h for its statistic. */
 
 /* Sums of few products, a vector of the target's width at a time. Lane t
-   starts from +0 and takes product t, then the lanes' tree, as few gives
-   them for the products as terms: +0 plus a product is the product but at
-   -0, whose lane holds +0, and a sum is -0 only where both its operands
+   starts from +0 and takes product t, then the lanes' tree, as a Sum takes
+   the products as terms: +0 plus a product is the product but at -0, whose
+   lane holds +0, and a sum is -0 only where both its operands
    are, so the tree over the products themselves, plus +0 once, has the
    same bits. Each count of products is compiled apart, its tree unrolled
    in registers. */
