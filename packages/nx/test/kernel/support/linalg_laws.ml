@@ -944,11 +944,11 @@ let stages vectors =
   if vectors = Unchecked then Nx_cpu.[ Band; Chase ]
   else Nx_cpu.[ Band; Chase; Back ]
 
-(* One order past each crossover to x86-64's nx.cpu's two-stage reduction, from
-   128 for values alone of either kind and for real vectors, where the bounds
-   hold as below it; on arm64 the order 129 takes the one-stage reduction. The
-   relations are checked whole, and the bits agree whatever the threads and
-   layout, in a batch. *)
+(* Orders past x86-64's nx.cpu's crossover to the two-stage reduction, from 128
+   for values alone of either kind, where the bounds hold as below it; vectors
+   take the one-stage reduction, as the order 129 does on arm64. The relations
+   are checked whole, and the bits agree whatever the threads and layout, in a
+   batch. *)
 let eigh_large r =
   D.
     [
@@ -962,9 +962,9 @@ let test_eigh_large (b : Support.backend) () =
 
 (* Under Nx_cpu.with_two_stage 128, the orders above, and the cases that arm64's
    crossovers reach only at larger orders: float64 values alone that repeat,
-   from 512 there; complex vectors, from 1024, which x86-64 never takes by
-   default; and real vectors, from 2048, at an order whose n − 1 sweeps leave
-   Q2's last block of sweeps short. Past 129 the relations are checked on
+   from 512 there; and vectors, which x86-64 never takes by default: complex
+   ones, from 1024, and real ones, from 2048, at an order whose n − 1 sweeps
+   leave Q2's last block of sweeps short. Past 129 the relations are checked on
    sampled elements. The bits agree whatever the threads and layout: of one
    matrix of complex64, and in a batch otherwise. Each order's stages run on
    several threads, as the large orders' do. *)
@@ -1425,12 +1425,11 @@ let check_shapes (b : Support.backend) r shapes =
       check_singular b ~vectors ?bits dt ~m ~n x sigma)
     shapes
 
-(* One shape past each crossover to x86-64's nx.cpu's two-stage reduction, by
-   the lesser extent, where the bounds hold as below it: from 128 for values
-   alone of either kind and 256 for real vectors; complex vectors take the
-   one-stage reduction, as real vectors do on arm64. The relations are checked
-   whole at 129 and on sampled elements past it, and the bits agree whatever the
-   threads and layout, in a batch. *)
+(* Shapes past x86-64's nx.cpu's crossover to the two-stage reduction, by the
+   lesser extent, from 128 for values alone of either kind, where the bounds
+   hold as below it; vectors take the one-stage reduction there, as they do on
+   arm64. The relations are checked whole at 129 and on sampled elements past
+   it, and the bits agree whatever the threads and layout, in a batch. *)
 let svd_large r =
   D.
     [
@@ -1443,12 +1442,12 @@ let test_svd_large (b : Support.backend) () =
   check_shapes b r (svd_large r)
 
 (* Under Nx_cpu.with_two_stage 128, the shapes above, and the cases that arm64's
-   crossovers reach only at larger extents: complex vectors of values that
-   repeat, from 512 there, which x86-64 never takes by default; and real vectors
-   of graded values, from 1024, by a lesser extent whose sweeps leave Q2's and
-   P2's last block of sweeps short. The relations are checked on sampled
-   elements, and the bits agree whatever the threads and layout, in a batch.
-   Each shape's stages run on several threads, as the large shapes' do. *)
+   crossovers reach only at larger extents, and x86-64's never: complex vectors
+   of values that repeat, from 512 there; and real vectors of graded values,
+   from 1024, by a lesser extent whose sweeps leave Q2's and P2's last block of
+   sweeps short. The relations are checked on sampled elements, and the bits
+   agree whatever the threads and layout, in a batch. Each shape's stages run on
+   several threads, as the large shapes' do. *)
 let test_svd_two_stage (b : Support.backend) () =
   let split r shapes =
     List.iter

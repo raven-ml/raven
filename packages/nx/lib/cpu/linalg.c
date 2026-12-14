@@ -211,10 +211,12 @@ static int64_t hemv_bound(int64_t h, int64_t blocks, int64_t b) {
    reduction. Two-stage time over one-stage time, minima:
 
    - fudge's 6 P-cores (load 3-5, 3 rounds): without vectors at kd 16,
-     f64 0.64 at 128, 0.42 at 256 and 1024, c128 0.70 at 256 (kd 32: f64
-     0.84 at 128, c128 1.09); with them at kd 32, f64 0.95 at 128, 0.70 at
-     256, 0.80 at 1024. Complex vectors stay one-stage there: at 1024 Q2
-     took 69 ms where the reduction saved 48 (c128 1.09, Q1 by columns).
+     f64 0.64 at 128, 0.42 at 256 and 1024, c128 0.70 at 256.
+   - 10 threads of a Core Ultra 5 235, with vectors at kd 32: f64 1.03 at
+     128, 1.26 at 256, 1.21 at 1024 and 2048, 0.99 at 4096, c128 1.19 at
+     256, 1.16 at 1024, 1.19 at 2048; on 5 P-cores f64 1.21 at 1024, 1.31
+     at 2048. x86-64's vectors stay one-stage: Q2 costs more than the
+     products save.
    - the M1's 8 P-cores (load 8-9, 3 rounds): without vectors at kd 16,
      f64 0.99 at 256, 0.89 at 512, 0.81 at 1024, c128 0.58 at 512; with
      them at kd 32, f64 1.15 at 512, 1.06 at 1024, 0.91 at 2048, c128 0.89
@@ -226,7 +228,7 @@ static int64_t hemv_bound(int64_t h, int64_t blocks, int64_t b) {
    with the vectors, bands of 32 give Q2 half as many blocks. */
 #if defined(__x86_64__)
 #define EIGH_VALUES 128
-#define EIGH_VECTORS 128
+#define EIGH_VECTORS INT64_MAX
 #define EIGH_COMPLEX INT64_MAX
 #else
 #define EIGH_VALUES 512
@@ -322,10 +324,11 @@ static int64_t eigh_slots(int64_t n, int vectors, int cplx, int64_t from) {
    minima:
 
    - fudge's 6 P-cores (load 8-14, 3 rounds): without vectors, f64 0.75
-     at 128, 0.58 at 256, 0.49 at 1024, c128 0.70 at 128, 0.53 at 512;
-     with them, f64 1.00 at 128, 0.95 at 256, 0.89 at 1024, c128 1.18 at
-     128, 1.06 at 256, 1.02 at 512. Complex vectors stay one-stage there,
-     as eigh's do.
+     at 128, 0.58 at 256, 0.49 at 1024, c128 0.70 at 128, 0.53 at 512.
+   - 10 threads of a Core Ultra 5 235, with vectors: f64 1.03 at 128, 1.13
+     at 256, 1.15 at 1024, 1.11 at 2048, c128 1.71 at 128, 1.42 at 1024;
+     on 5 P-cores f64 1.07 at 1024, 1.10 at 2048, on one thread 0.96 at
+     256, 0.93 at 1024. x86-64's vectors stay one-stage, as eigh's do.
    - the M1's 8 P-cores (load 11-15, 4 ABBA rounds): without vectors,
      f64 1.17 at 128, 0.92 at 192, 0.87 at 256, 0.79 at 512, 0.66 at
      1024, c128 0.72 at 128, 0.57 at 256, 0.47 at 512; with them, f64
@@ -336,7 +339,7 @@ static int64_t eigh_slots(int64_t n, int vectors, int cplx, int64_t from) {
 #if defined(__x86_64__)
 #define SVD_VALUES 128
 #define SVD_COMPLEX_VALUES 128
-#define SVD_VECTORS 256
+#define SVD_VECTORS INT64_MAX
 #define SVD_COMPLEX INT64_MAX
 #else
 #define SVD_VALUES 192

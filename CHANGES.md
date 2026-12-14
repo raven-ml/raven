@@ -204,9 +204,9 @@ New:
   of a Core Ultra 5 235, a 4096 by 4096 float32 copy takes 5.0 ms, from 9.3.
   Elements of 1 and 2 bytes gain the most on its efficiency cores, where a
   reduction of 4 or more adjacent int16 terms takes a fifth of its time.
-- On the CPU, `Nx.eigh`, `Nx.svd`, `Nx.qr`, `Nx.cholesky` and LU-based routines
-  of float matrices of 256 to 1024 rows take 8 to 25% less time, and a product
-  4096 deep 9%.
+- On the CPU, `Nx.qr`, `Nx.cholesky` and LU-based routines of float matrices of
+  256 to 1024 rows take 8 to 25% less time, `Nx.eigh` and `Nx.svd` with their
+  vectors about a third less on x86-64, and a product 4096 deep 9%.
 - On the CPU, a scan along one long axis of a narrow float, as `Nx.cumsum`
   of a bfloat16 vector, takes about half the time: 1M elements in 0.63 ms,
   from 1.13, on one performance core of a Core Ultra 5 235, and 91 µs, from
