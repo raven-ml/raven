@@ -177,7 +177,7 @@ The changes most ported code meets:
 New:
 
 - On an NVIDIA GPU, joining thousands of small arrays outside `Rune.jit` takes
-  two thirds of the time: 4096 blocks of 4 by 16 float32 in 4 ms, from 5.9.
+  little over half the time: 4096 blocks of 4 by 16 float32 in 3.3 ms, from 5.9.
 - `Nx.attention` over float16 or bfloat16 of at most 128 dimensions runs 2 to 5
   times faster on an NVIDIA GPU, outside `Rune.jit`: on an RTX 5000 Ada, 32
   heads of 2048 causal rows take 0.46 ms, from 1.63, and one row a head over

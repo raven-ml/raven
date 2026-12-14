@@ -9,7 +9,7 @@
     live, and writes its launches' parameters as kernels.h lays them out,
     as calls each submitted as one submission: every call's launches that
     share the workspace are one. A submission's refs follow its kernels
-    alone, and the sequences of kernels the plans make are fewer than 100.
+    alone, and the sequences of kernels the plans make are fewer than 120.
     A launch's grid follows its work alone and changes no bit. *)
 
 type index := (int64, Nx_array.Dtype.int64_elt) Nx_array.t
@@ -39,7 +39,8 @@ val assemble :
   Launch.plan
 (** [assemble ~fill ~dst pieces] plans {!Nx_kernel.S.assemble}: a fill
     where the pieces may not cover [dst], then the pieces in order, a
-    launch for each group of them its parameters hold. *)
+    launch for each group of them its parameters hold, 16 launches a
+    submission. *)
 
 val fold :
   Nx_kernel.pad ->

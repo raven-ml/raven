@@ -10,7 +10,8 @@
    and into its own operand, of no update, target or column, NaNs and infinities
    among the values, operands through strided, permuted and reversed views;
    every move of complex64 arrays aligned to their parts' 4 bytes alone, as
-   nx.cpu's; and the workspace that moves in a loop hold, within nx_cuda.mli's
+   nx.cpu's; an assembly of more overlapping pieces than one submission
+   takes; and the workspace that moves in a loop hold, within nx_cuda.mli's
    bytes. *)
 
 open Windtrap
@@ -423,6 +424,37 @@ let test_misaligned (b : Support.backend) () =
         (elements (A.Any (f ()))))
     want (misaligned_moves b)
 
+(* Nx_kernel: the last piece that holds an index gives its element, and the
+   fill where none does, over 700 pieces, past the launches nx.cuda submits
+   together, about 18 of them over an index. *)
+let test_many_pieces (b : Support.backend) () =
+  let module K = (val b.kernels) in
+  let n = 48 and rs = Random.State.make [| 11 |] in
+  let want = Array.make (n * n) (-1L) in
+  let piece i =
+    let range () =
+      let count = 1 + Random.State.int rs 12 in
+      let step = 1 + Random.State.int rs 2 in
+      let start = Random.State.int rs (n - 8 - ((count - 1) * step)) in
+      if Random.State.bool rs then { M.start; count; step }
+      else { M.start = start + ((count - 1) * step); count; step = -step }
+    in
+    let r = range () in
+    let c = range () in
+    let at j k = ((r.start + (j * r.step)) * n) + c.start + (k * c.step) in
+    let x = Array.init (r.count * c.count) (fun e -> (1000 * i) + e) in
+    Array.iteri
+      (fun e v -> want.(at (e / c.count) (e mod c.count)) <- Int64.of_int v)
+      x;
+    (Iarray.of_array [| r; c |], ints b [| r.count; c.count |] x)
+  in
+  let pieces = Iarray.init 700 piece in
+  let dst = A.create b.device D.Int64 (Iarray.of_array [| n; n |]) in
+  done_ (K.assemble ~fill:(-1L) ~dst pieces);
+  let host = A.create Rig.host D.Int64 (Iarray.of_array [| n; n |]) in
+  A.transfer ~src:dst ~dst:host;
+  equal (array int64) want (A.to_array host)
+
 (* nx_cuda.mli: a [Set] without [~unique] takes 4 bytes a target while it
    runs, here past the 64 MiB the device keeps: its workspace, a buffer of
    the call's own, which counts in the driver's units ({!Rig.allocation}). *)
@@ -507,6 +539,8 @@ let () =
                   cases (on law);
                 test "moves complex64 aligned to 4 bytes as nx.cpu does"
                   (on test_misaligned);
+                test "the last of 700 overlapping pieces gives an element"
+                  (on test_many_pieces);
                 test
                   "range gathers in a loop hold 24 bytes a run and 8 each 4096 \
                    runs"

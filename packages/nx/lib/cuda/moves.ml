@@ -16,13 +16,13 @@
    A call's launches that share the workspace run as one submission, so
    that no other call's work comes between them: every call but an
    assembly is one submission. An assembly, which reads no workspace,
-   submits each launch apart, ordered by its destination. So the kernel
-   sequences a device keeps submissions of are few: a move; a range
-   gather's 1, 2 or 4 launches; a fill or a copy of pieces; a fold; and a
-   scatter's copy of [into] or none, then one pass, a zeroing and one or
-   two passes, a tile pass, or a zeroing, a tile pass of 4 kinds, the
-   spill, 1 to 8 sort passes of 3 launches and the two tree launches:
-   under 100 in all.
+   submits up to [assembled] launches at a time, ordered by its destination.
+   So the kernel sequences a device keeps submissions of are few: a move; a
+   range gather's 1, 2 or 4 launches; 1 to [assembled] of an assembly's
+   kernel; a fold; and a scatter's copy of [into] or none, then one pass, a
+   zeroing and one or two passes, a tile pass, or a zeroing, a tile pass of
+   4 kinds, the spill, 1 to 8 sort passes of 3 launches and the two tree
+   launches: under 120 in all.
 
    A range gather takes two more launches past 4096 runs a row, and a
    tiled float Add a sort pass for each byte of its keys, of
@@ -169,32 +169,70 @@ let groups work =
   let g = (work + K.move_threads - 1) / K.move_threads in
   Int.max 1 (Int.min g 8192)
 
-(* A call's launches and the buffers of their slots as they grow, in
-   reverse, the slots taken and the workspace's bytes. Each launch's slots
-   follow the one before's, or, [apart], start a call of their own. *)
+(* A plan: its submission's launches and the buffers of their slots as they
+   grow, in reverse, each launch's slots following the one before's; their
+   count, the slots taken and the workspace's bytes; and the calls before
+   it, in reverse, each of [most] launches. *)
 type plan = {
-  apart : bool;
+  most : int;
   mutable launches : Launch.t list;
   mutable buffers : Rig.Buffer.t array list;
   mutable count : int;
   mutable slots : int;
   mutable workspace : int;
+  mutable calls : Launch.call list;
 }
 
-let plan ?(apart = false) () =
-  { apart; launches = []; buffers = []; count = 0; slots = 0; workspace = 0 }
+let plan ?(most = max_int) () =
+  {
+    most;
+    launches = [];
+    buffers = [];
+    count = 0;
+    slots = 0;
+    workspace = 0;
+    calls = [];
+  }
 
 (* The workspace, of at least [bytes] for [pl]. *)
 let workspace pl bytes =
   pl.workspace <- Int.max pl.workspace bytes;
   Launch.workspace
 
+(* [pl]'s launches and their buffers as a call, filled from the last. *)
+let close pl =
+  let launches = Array.make pl.count (List.hd pl.launches) in
+  List.iteri (fun i l -> launches.(pl.count - 1 - i) <- l) pl.launches;
+  let buffers = Array.make pl.slots Launch.workspace in
+  ignore
+    (List.fold_left
+       (fun at b ->
+         let at = at - Array.length b in
+         Array.blit b 0 buffers at (Array.length b);
+         at)
+       pl.slots pl.buffers);
+  pl.calls <-
+    {
+      Launch.launches;
+      buffers;
+      workspace = pl.workspace;
+      tickets = 0;
+      kept = true;
+      frees = [];
+    }
+    :: pl.calls;
+  pl.launches <- [];
+  pl.buffers <- [];
+  pl.count <- 0;
+  pl.slots <- 0
+
 let launch pl (p : params) ~work =
+  if pl.count = pl.most then close pl;
   let buffers = Array.make (Array.length p.slots) (Option.get p.slots.(0)) in
   for i = 1 to Array.length buffers - 1 do
     match p.slots.(i) with Some b -> buffers.(i) <- b | None -> ()
   done;
-  let base = if pl.apart then 0 else pl.slots in
+  let base = pl.slots in
   pl.slots <- base + Array.length buffers;
   pl.count <- pl.count + 1;
   pl.buffers <- buffers :: pl.buffers;
@@ -214,37 +252,9 @@ let launch pl (p : params) ~work =
     }
     :: pl.launches
 
-let call pl launches buffers =
-  {
-    Launch.launches;
-    buffers;
-    workspace = pl.workspace;
-    tickets = 0;
-    kept = true;
-    frees = [];
-  }
-
-(* [pl]'s launches and their buffers in one call, filled from the last. *)
-let one_call pl =
-  let launches = Array.make pl.count (List.hd pl.launches) in
-  List.iteri (fun i l -> launches.(pl.count - 1 - i) <- l) pl.launches;
-  let buffers = Array.make pl.slots Launch.workspace in
-  ignore
-    (List.fold_left
-       (fun at b ->
-         let at = at - Array.length b in
-         Array.blit b 0 buffers at (Array.length b);
-         at)
-       pl.slots pl.buffers);
-  call pl launches buffers
-
-(* The plan as one call, or, [apart], a call a launch. *)
 let finish pl : Launch.plan =
-  match pl.launches with
-  | [] -> Ok []
-  | ls when pl.apart ->
-      Ok (List.rev (List.map2 (fun l b -> call pl [| l |] b) ls pl.buffers))
-  | _ -> Ok [ one_call pl ]
+  if pl.count > 0 then close pl;
+  Ok (List.rev pl.calls)
 
 (* Arrays *)
 
@@ -440,8 +450,14 @@ let may_meet r r' =
 
 let regions_meet a b = Iarray.for_all2 may_meet a b
 
+(* The most launches of an assembly's submission, of which a device keeps
+   one a count. Past the plan, a launch submitted apart took the host 5 us,
+   and one of 16 together 3; at 64, 4096 pieces took 6% less (RTX 5000 Ada,
+   Core Ultra 5 235). *)
+let assembled = 16
+
 let assemble ~fill ~dst pieces =
-  let pl = plan ~apart:true () in
+  let pl = plan ~most:assembled () in
   let ys = shape_of dst in
   let r = Array.length ys and n = numel ys in
   let module P = K.Assemble_params in
