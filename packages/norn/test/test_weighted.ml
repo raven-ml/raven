@@ -122,6 +122,13 @@ let resample =
             (fun () ->
               W.resample t (Nx.Rng.key 1) ~n:3
                 (weighted [| Float.neg_infinity; Float.neg_infinity |])));
+      cases "raises on a NaN or +∞ log weight, naming it" ~id:fst
+        [ ("NaN", Float.nan); ("+∞", Float.infinity) ]
+        (fun (_, l) ->
+          raises_match
+            (Exn.invalid_arg ~sub:"Norn.Weighted.resample: log weight 1")
+            (fun () ->
+              W.resample t (Nx.Rng.key 1) ~n:3 (weighted [| 0.; l |])));
       test "raises for n below 1" (fun () ->
           raises_match (Exn.invalid_arg ~sub:"Norn.Weighted.resample")
             (fun () -> W.resample t (Nx.Rng.key 1) ~n:0 (weighted [| 0. |])));
