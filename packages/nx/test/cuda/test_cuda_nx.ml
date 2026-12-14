@@ -12,7 +12,8 @@
    within its bound. Shapes of zero, one and many elements along each axis, rows
    on either side of a block of 1024 terms and of a chunk of 4096. A take at
    every dtype is its definition, and a take and a scatter of several axes of
-   positions give the host's values (Nx_gather_support). Every test skips where
+   positions give the host's values (Nx_gather_support). Attention under causal
+   has the bits of its mask's array (Nx_causal_support). Every test skips where
    CUDA opens no GPU. *)
 
 open Windtrap
@@ -267,6 +268,8 @@ let () =
                 its n terms"
                (Gen.with_pp pp_rows rows) law_scan;
            ];
+         group "attention under causal"
+           (Nx_causal_support.tests (fun () -> Lazy.force set));
          group "takes and scatters"
            (Nx_gather_support.tests (fun () -> Lazy.force set));
          group "the first row of a batch, whatever the other rows hold"

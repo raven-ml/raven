@@ -183,6 +183,9 @@ New:
   heads of 2048 causal rows take 0.46 ms, from 1.63, and one row a head over
   8192 keys in a batch of 8 takes 0.54 ms, from 1.14. A mask is computed once
   a call, into a bit a pair that the heads and the batch share.
+- `Nx.attention` under `Nx.causal` and no lengths takes 15 to 30 µs less a call
+  on an RTX 5000 Ada, outside `Rune.jit`: the constants of its mask are folded
+  before the GPU reads it.
 - On the CPU, a product of a few rows with a large matrix stored by rows, as a
   token's with a weight, reads the matrix in long runs: one float32 row by
   4096 by 4096 takes 0.86 ms, from 1.19, and four take 1.03, from 1.94, on 12

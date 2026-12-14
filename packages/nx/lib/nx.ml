@@ -7657,13 +7657,33 @@ let recorded (type a d) ~(at : d Devices.placement) ~(acc : (float, a) D.t) ~tq
    [captures], each a number and a dtype, then, at [length] where given, the
    rows' lengths; output 0 [mask]'s cell, or [true], output 1 [score]'s cell, or
    the score, output 2 [keep]'s cell, or [true]. A pair's length reads that
-   operand, or the constant [tk]. *)
+   operand, or the constant [tk].
+
+   Without lengths, [causal]'s [len - tq] is a difference of constants, which
+   [causal] can't see: [len] is a value there. So int64 sums and differences
+   of constants, and [x + 0], are folded here, and every backend is given
+   [k <= q], or [k <= q + c]. *)
 let pair_program ~acc ~rank ~tk ?length st ~mask ~score ~keep captures =
   let nodes = ref [] and count = ref 0 in
+  (* The int64 constants by their nodes. *)
+  let ints = ref [] in
   let add (n : P.node) =
+    (match n with
+    | Const (D.Any D.Int64, b) ->
+        ints := (!count, String.get_int64_ne b 0) :: !ints
+    | _ -> ());
     nodes := n :: !nodes;
     incr count;
     !count - 1
+  in
+  let int x = add (Const (D.Any D.Int64, P.bits D.Int64 x)) in
+  let binary k a b =
+    match (k, List.assoc_opt a !ints, List.assoc_opt b !ints) with
+    | P.Binary Add, Some x, Some y -> int (Int64.add x y)
+    | Binary Sub, Some x, Some y -> int (Int64.sub x y)
+    | Binary Add, Some 0L, None -> b
+    | Binary Add, None, Some 0L -> a
+    | _ -> add (Op2 (k, a, b))
   in
   let score_in = add (In 0) in
   let operands =
@@ -7672,7 +7692,7 @@ let pair_program ~acc ~rank ~tk ?length st ~mask ~score ~keep captures =
   let len =
     match length with
     | Some j -> add (In j)
-    | None -> add (Const (D.Any D.Int64, P.bits D.Int64 (Int64.of_int tk)))
+    | None -> int (Int64.of_int tk)
   in
   let query = add (Coord (rank - 2)) and key = add (Coord (rank - 1)) in
   let cells = Array.of_list (List.rev st.cells) in
@@ -7693,7 +7713,7 @@ let pair_program ~acc ~rank ~tk ?length st ~mask ~score ~keep captures =
         | Node (Op2 (k, a, b)) ->
             let a = node a in
             let b = node b in
-            add (Op2 (k, a, b))
+            binary k a b
         | Node (Op3 (k, a, b, d)) ->
             let a = node a in
             let b = node b in

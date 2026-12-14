@@ -97,6 +97,7 @@
   nx_kernel
   nx_kernel_cases
   nx_cpu
+  nx_causal_support
   nx_kernels_support
   nx_rng_support
   nx_rows_support

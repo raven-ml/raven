@@ -2390,6 +2390,8 @@ let () =
                 see no key"
                test_padded_causal;
            ];
+         group "attention under causal"
+           (Nx_causal_support.tests (fun () -> (module Nx.Host)));
          group "attention"
            [
              prop ~count:2800

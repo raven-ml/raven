@@ -78,6 +78,7 @@
   nx
   nx_array
   nx_array_support
+  nx_causal_support
   nx_cuda
   nx_gather_support
   nx_rows_support

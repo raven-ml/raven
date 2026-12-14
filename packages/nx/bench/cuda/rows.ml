@@ -1756,19 +1756,19 @@ let matrices =
    program that does not fit before it. *)
 let attention_launches = S.loop_launches
 
-(* Nx.attention's program without lengths over a score in [acc]: a pair's length
-   is the constant [tk], output 0 Nx.causal's [k <= q + (len - tq)] or [true],
-   output 1 the score, output 2 [true]. *)
+(* Nx.attention's program without lengths over a score in [acc]: output 0
+   Nx.causal's [k <= q + (tk - tq)], its constants folded, or [true], output 1
+   the score, output 2 [true]. *)
 let pair_program acc ~tq ~tk ~causal =
   let int64 x = P.Const (D.Any D.Int64, P.bits D.Int64 (Int64.of_int x)) in
   let pair = [ P.In 0; int64 tk; Coord 2; Coord 3 ] in
   let mask =
-    if causal then
+    if causal && tk = tq then [ P.Op2 (Compare Less_equal, 3, 2) ]
+    else if causal then
       [
-        int64 tq;
-        Op2 (Binary Sub, 1, 4);
-        Op2 (Binary Add, 2, 5);
-        Op2 (Compare Less_equal, 3, 6);
+        int64 (tk - tq);
+        Op2 (Binary Add, 2, 4);
+        Op2 (Compare Less_equal, 3, 5);
       ]
     else [ Const (D.Any D.Bool, P.bits D.Bool true) ]
   in
