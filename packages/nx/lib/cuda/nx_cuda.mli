@@ -493,9 +493,9 @@
     lead index whose row lies outside a table read by rows, which sees no key.
     In a block's sums such a key's value counts as [+0].
 
-    A call takes one of two {e paths}, by its dtypes and [dk]. The matrix units
-    take [float16] or [bfloat16] queries into [float32] with [dk ≤ 128]. Fused
-    multiply-adds take every other call. *)
+    A call takes one of two {e paths}, by its dtypes. The matrix units take
+    [float16] or [bfloat16] queries into [float32]. Fused multiply-adds take
+    every other call. *)
 
 (** {2:attention_blocks A block}
 

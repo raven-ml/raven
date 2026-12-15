@@ -56,7 +56,7 @@
      f64.
    - CLEAR, SORT, UNIQUE (sort.cu): none.
    - FFT, FFT_REAL (fft.cu): the precision, f32 or f64.
-   - ATTENTION (attention.cu): the path; ATTENTION_BITS: none;
+   - ATTENTION (attention.cu): the product; ATTENTION_BITS: none;
      ATTENTION_MERGE: the accumulator.
    Instances are a budget: the plan packs an operand into a layout and
    dtype an instance reads. */
@@ -245,13 +245,11 @@
   X(fft_f64, FFT, f64)                                                      \
   X(fft_real_f32, FFT_REAL, f32)                                            \
   X(fft_real_f64, FFT_REAL, f64)                                            \
-  /* attention: fused multiply-adds on tiles of 128 rows into float32, of   \
-     16 rows (a key head's rows are few) and of 64 rows into float64, and   \
-     the matrix units; a mask's bits; and the merge of split keys' parts */ \
-  X(attention_f32, ATTENTION, f32)                                          \
-  X(attention_f32_r16, ATTENTION, f32_r16)                                  \
-  X(attention_f64, ATTENTION, f64)                                          \
-  X(attention_mma, ATTENTION, mma)                                          \
+  /* attention: fused multiply-adds into float32 and into float64, and the  \
+     matrix units; a mask's bits; and the merge of split keys' parts */     \
+  X(attention_f32, ATTENTION, Fma<float>)                                   \
+  X(attention_f64, ATTENTION, Fma<double>)                                  \
+  X(attention_mma, ATTENTION, Mma)                                          \
   X(attention_bits, ATTENTION_BITS)                                         \
   X(attention_merge_f32, ATTENTION_MERGE, float)                            \
   X(attention_merge_f64, ATTENTION_MERGE, double)
@@ -1260,11 +1258,12 @@ typedef struct {
    words' along the lead axes, the heads and the rows, a row's words
    contiguous.
 
-   A group has NX_ATT_THREADS threads and reads keys in blocks of NX_ATT_KEYS;
-   a tape of pairs runs NX_ATT_THREADS times NX_ATT_V elements, at most
-   NX_ATT_MOST_V, and the ranges' tape NX_ATT_CLASS_RUN, a block an element,
-   their planes first in shared memory. A box of a load holding more than
-   NX_ATT_BOX elements stands at its dtype's ends. */
+   A group has NX_ATT_THREADS threads, or fewer whole warps of the attention
+   kernel's, and reads keys in blocks of NX_ATT_KEYS; a tape of pairs runs
+   NX_ATT_V elements a thread, at most NX_ATT_MOST_V, and the ranges' tape
+   NX_ATT_CLASS_RUN, a block an element, their planes first in shared memory. A
+   box of a load holding more than NX_ATT_BOX elements stands at its dtype's
+   ends. */
 #define NX_ATT_WORDS 512
 #define NX_ATT_THREADS 256
 #define NX_ATT_KEYS 64
@@ -1357,7 +1356,7 @@ enum {
   NX_ATT_PBLOCKS, /* a part's blocks */
   NX_ATT_V,       /* a thread's elements of a tape's run */
   NX_ATT_SHARED,  /* the byte of the kernel's shared memory past the tapes'
-                     planes; an FFMA path's staging overlaps them */
+                     planes, whose end its weights overlap */
   NX_ATT_FLAGS,   /* NX_ATT_SCORE to NX_ATT_SCORES bits */
   NX_ATT_TAPE_AT, /* the output's tape on pairs, output 1's or the one whose
                      bits the launch writes: its first word, its constants

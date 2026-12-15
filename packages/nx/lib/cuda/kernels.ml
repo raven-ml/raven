@@ -225,10 +225,9 @@ let kernels =
     ("fft_f64", Fft "f64");
     ("fft_real_f32", Fft_real "f32");
     ("fft_real_f64", Fft_real "f64");
-    ("attention_f32", Attention "f32");
-    ("attention_f32_r16", Attention "f32_r16");
-    ("attention_f64", Attention "f64");
-    ("attention_mma", Attention "mma");
+    ("attention_f32", Attention "Fma<float>");
+    ("attention_f64", Attention "Fma<double>");
+    ("attention_mma", Attention "Mma");
     ("attention_bits", Attention_bits);
     ("attention_merge_f32", Attention_merge "float");
     ("attention_merge_f64", Attention_merge "double");

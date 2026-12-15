@@ -312,9 +312,9 @@ let pp_case ppf c =
 let keys c = Option.value c.len ~default:c.tk
 let dtypes = Gen.of_list ~pp:pp_dtypes [ F32; F64; F16; Bf16; F32_in_f64 ]
 
-(* One row, or more than 16: nx.cuda takes a key head's 16 rows or fewer of
-   float32 by a kernel of their own, and float16 and bfloat16 rows of at most 128
-   elements on the matrix units. *)
+(* One row, or more than 16: a warp of nx.cuda holds 16 rows and computes a
+   lane's first alone where it holds 4 or fewer, and takes float16 and bfloat16
+   rows on the matrix units. *)
 let rows = Gen.of_list [ 1; 17 ]
 
 (* The dtype of the queries, keys and values. *)
@@ -855,26 +855,21 @@ let some_rows ~nb =
 let rows_of ~nb = Gen.frequency [ (2, Gen.constant None); (1, some_rows ~nb) ]
 
 (* Calls whose keys stay below 8 blocks, so that nx.cuda cuts no keys into
-   parts, and, with [fused], whose float16 and bfloat16 rows hold more than 128
-   elements, which nx.cuda takes by fused multiply-adds. A quarter of them have
-   32 axes. *)
+   parts, and, with [fused], of float32 or float64 queries, which nx.cuda takes
+   by fused multiply-adds. A quarter of them have 32 axes. *)
 let calls ~fused =
   let open Gen in
   with_pp pp_call
-  @@ let* cd = dtypes in
+  @@ let* cd = if fused then of_list [ F32; F64; F32_in_f64 ] else dtypes in
      let* nb = int_range 1 2 in
      let* axes = frequency [ (3, constant 0); (1, constant 28) ] in
      let* hk = int_range 1 2 in
      let* g = int_range 1 3 in
-     let narrow = cd = F16 || cd = Bf16 in
      let* tq = int_range 1 40 in
      let* page = frequency [ (2, constant 0); (1, of_list [ 1; 7; 16 ]) ] in
      let* tk = int_range 1 200 in
      let ck = if page = 0 then tk else (tk + page - 1) / page * page in
-     let* cdk =
-       if fused && narrow then int_range 129 140
-       else frequency [ (3, int_range 1 40); (1, int_range 41 140) ]
-     in
+     let* cdk = frequency [ (3, int_range 1 40); (1, int_range 41 140) ] in
      let* cdv = frequency [ (3, int_range 1 40); (1, int_range 120 140) ] in
      let* lens =
        frequency
@@ -1509,8 +1504,8 @@ let range_laws (d : Support.declared) =
     ]
 
 (* nx_cuda.mli: a call whose keys go in one part, of float32 or float64 queries,
-   or of float16 and bfloat16 ones of more than 128 elements a row, takes nx.cpu's
-   arithmetic: its results are nx.cpu's bits but for a NaN's sign and payload. *)
+   takes nx.cpu's arithmetic: its results are nx.cpu's bits but for a NaN's sign
+   and payload. *)
 (* Whether a row of [c] reads 8 keys or more: its values, drawn at full
    precision, then sum to other bits in another order but by chance. *)
 let shows_order c =
@@ -1544,16 +1539,18 @@ let law_nv first nv c =
   cover "a row whose values' sum shows its order" (shows_order c);
   Elements.agree first nv (fun b -> run_call b c)
 
-(* Calls of float16 or bfloat16 of at most 128 elements a row, which nx.cuda
-   takes on the matrix units. Half are the calls it has a shorter program for:
-   dense keys, rows of a multiple of 16 elements, scores as they are and every
-   visible pair kept. A quarter of those hold values that are not finite, which
-   it computes again. *)
+(* Calls of float16 or bfloat16, which nx.cuda takes on the matrix units, a
+   quarter of them of 129 to 1024 elements a row, which it stages 128 at a
+   time. Half are the calls it has a shorter program for: dense keys, rows of a
+   multiple of 16 elements, scores as they are and every visible pair kept. A
+   quarter of those hold values that are not finite, which it computes again. *)
 let units =
   Gen.map
     (fun c ->
       let cd = if c.seed mod 2 = 0 then F16 else Bf16 in
-      let cdk = Int.min c.cdk 128 in
+      let cdk =
+        if c.seed land 48 = 0 then 129 + (c.seed lsr 6 mod 896) else c.cdk
+      in
       if c.seed land 2 = 0 then { c with cd; cdk }
       else
         let whole n = (n + 15) / 16 * 16 in
@@ -1649,6 +1646,7 @@ let law_units (cuda : Support.backend) c =
   in
   cover "masked" (c.mask <> No_mask);
   cover "rescored" (c.rescore <> No_score);
+  cover "rows of more than 128 elements" (c.cdk > 128);
   cover "whole rows of numbers" (whole && c.finite);
   cover "whole rows, some not of numbers" (whole && not c.finite);
   near_cpu cuda c

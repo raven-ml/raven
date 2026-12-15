@@ -184,6 +184,14 @@ New:
   columns takes 319 µs, from 449, on one core.
 - On an NVIDIA GPU, joining thousands of small arrays outside `Rune.jit` takes
   little over half the time: 4096 blocks of 4 by 16 float32 in 3.3 ms, from 5.9.
+- `Nx.attention` over float32 takes a third less time on an NVIDIA GPU, outside
+  `Rune.jit`, for 64 heads of 512 rows and keys of 64 dimensions, 6 to 13% less
+  for 32 heads of 2048 of 128, and 8 to 50% less for one row for each of 8
+  heads, as a decoding step reads, with the same bits.
+- `Nx.attention` over float16 or bfloat16 of more than 128 dimensions runs on
+  an NVIDIA GPU's matrix units, outside `Rune.jit`: 8 heads of 512 rows of 256
+  dimensions take 0.13 ms, from 0.33. Its results lie within the bound
+  `nx_cuda.mli` states for the matrix units, where they had nx.cpu's bits.
 - `Nx.attention` over float16 or bfloat16 of at most 128 dimensions runs 2 to 5
   times faster on an NVIDIA GPU, outside `Rune.jit`: on an RTX 5000 Ada, 32
   heads of 2048 causal rows take 0.46 ms, from 1.63, and one row a head over

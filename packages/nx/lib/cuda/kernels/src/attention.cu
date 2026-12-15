@@ -10,10 +10,11 @@
 
    A unit is a lead index's key head, some of its group's query heads
    ([hg] at most) and some of their rows ([tr] at most): a tile of rows
-   that share each block of keys and values. A group of NX_ATT_THREADS
-   threads takes a unit and NX_ATT_COLUMNS columns of o (64 in float64),
-   and walks the unit's blocks, anchored at key 0, from the block holding
-   its lead index's start up to its length, a key below the start absent:
+   that share each block of keys and values. A group, of 8 warps or the fewer
+   that hold a unit's rows, 16 a warp, takes a unit and NX_ATT_COLUMNS columns
+   of o (64 in float64), and walks the unit's blocks, anchored at key 0, from
+   the block holding its lead index's start up to its length, a key below the
+   start absent:
 
      the blocks some row sees, by output 0's words of bits (below)
        --> per block: the keys present, absent where a table entry is out
@@ -25,15 +26,15 @@
        --> a = α a + y, fused, y the block's p v from +0
      then o = a / l + 0 and lse = m + log l, or a part's (m, l, a)
 
-   The FFMA kernel (simt) computes nx.cpu's arithmetic, so a row's bits are
-   nx.cpu's: each score's products fused in increasing dimension from +0,
-   each block's value products fused in increasing key from +0. The
-   matrix-unit kernel (mma) takes float16 or bfloat16 q, k and v into
-   float32: q k^T and p v on mma.sync m16n8k16, each weight rounded once to
-   v's dtype for p v, the softmax in registers in nx.cpu's lane order. A
-   block whose values hold one that is not finite takes, in either kernel,
-   p v by fused products over each row's visible and kept pairs alone, so a
-   value hidden from a row or dropped never reaches its o.
+   One kernel (run) computes a unit by lanes, 32 pairs of a block each, around a
+   product that steps over them. Fused products (Fma) compute nx.cpu's
+   arithmetic, so a row's bits are nx.cpu's: each score's in increasing
+   dimension from +0, each block's values' in increasing key from +0. The matrix
+   units (Mma, mma.sync m16n8k16) take float16 or bfloat16 q, k and v into
+   float32, each weight rounded once to v's dtype for p v. Under both, a block
+   whose values hold one that is not finite takes p v by fused products over
+   each row's visible and kept pairs alone, so a value hidden from a row or
+   dropped never reaches its o.
 
    Outputs 0 and 2 read no score, so attention_bits computes each first,
    one that is not true everywhere, over the axes it varies along: a 64-bit
@@ -64,7 +65,7 @@
 #include "loop.cu"
 
 #define KEYS NX_ATT_KEYS
-#define AT NX_ATT_THREADS
+#define AT ((int)blockDim.x) /* NX_ATT_THREADS at most */
 
 namespace att {
 
@@ -133,6 +134,12 @@ __device__ __forceinline__ A rd(const void *x, int64_t i, int dt) {
   }
 }
 
+/* Whether a T holds the bits of an element of the float dtype [dt]. */
+template <class T> __device__ __forceinline__ bool holds(int dt) {
+  if (sizeof(T) == 2) return dt == NX_FLOAT16 || dt == NX_BFLOAT16;
+  return dt == (sizeof(T) == 4 ? NX_FLOAT32 : NX_FLOAT64);
+}
+
 /* [x] rounded once into [dt], at element [i] of [o]. */
 __device__ __noinline__ void wr(void *o, int64_t i, int dt, float x) {
   switch (dt) {
@@ -163,7 +170,12 @@ __device__ __forceinline__ unsigned pack2(float x, float y) {
 }
 
 /* The greatest of a and b, a NaN where either is. */
-template <class A> __device__ __forceinline__ A greatest(A a, A b) {
+__device__ __forceinline__ float greatest(float a, float b) {
+  float d;
+  asm("max.NaN.f32 %0, %1, %2;\n" : "=f"(d) : "f"(a), "f"(b));
+  return d;
+}
+__device__ __forceinline__ double greatest(double a, double b) {
   if (a != a || b != b) return a + b;
   return b > a ? b : a;
 }
@@ -241,11 +253,6 @@ __device__ __forceinline__ unit unit_of(const u64 *w, int64_t u) {
   return c;
 }
 
-/* unit_of out of line, for simt: inlined there, it has ptxas spill o. */
-__device__ __noinline__ unit unit_at(const u64 *w, int64_t u) {
-  return unit_of(w, u);
-}
-
 /* The positions of a unit's rows in an array: of row [r], by its head and its
    row of that head. */
 struct rows {
@@ -253,7 +260,7 @@ struct rows {
   int nt;
 
   __device__ __forceinline__ int64_t operator()(int r) const {
-    const int h = r / nt;
+    const int h = r < nt ? 0 : r / nt;
     return at + h * head + (r - h * nt) * row;
   }
 };
@@ -574,18 +581,17 @@ struct row_bits {
    it, with x increasing by one past the last answer, or from [first]. It
    reads 64 blocks' words at once, and [S], 8 shared words, holds nothing
    between calls. */
-template <int RT> struct blocks {
+struct blocks {
   int first, end;
   u64 map;
 
   __device__ __noinline__ u64 seen(const u64 *w, const unit &c, int x,
                                    u64 *S) const {
-    constexpr int G = AT / RT; /* threads a row */
-    const int r = threadIdx.x % RT;
+    const int r = threadIdx.x / 2; /* two threads a row */
     u64 m = 0;
     if (r < c.rows) {
       const u64 *a = row_bits(w, c, NX_ATT_BITS)(r);
-      for (int j = threadIdx.x / RT; j < 64 && x + j < end; j += G)
+      for (int j = threadIdx.x % 2; j < 64 && x + j < end; j += 2)
         m |= (u64)(a[x + j] != 0) << j;
     }
     __syncthreads(); /* the last call's readers of S are done */
@@ -652,214 +658,6 @@ __device__ __forceinline__ void rescore(const u64 *w, const unit &c, int n,
     if (v < n && jj[v] >= 0) x[v] = nx_loop::get<A>(E, out, slot(v));
 }
 
-/* The FFMA kernel: nx.cpu's arithmetic, bit for bit, on tiles.
-
-   Thread (ty, tx) holds rows ty RPT .. + RPT of both S and o, keys
-   4 tx .. 4 tx + 3 of S, and columns tx DPT .. + DPT of o. Each pair's
-   arithmetic is nx.cpu's, so a row's bits are nx.cpu's where the keys are
-   one part; the tile changes no bit. Staging goes in two halves: raw
-   loads into registers, issued a chunk ahead so that they are in flight
-   while the group computes, then the widening stores into shared memory.
-   R holds an element's bits: 32 bits under a float32 accumulator, 64
-   under float64. */
-
-template <class R, int W>
-__device__ __forceinline__ R raw_at(const void *x, int64_t i) {
-  if (W == 2) return ((const uint16_t *)x)[i];
-  if (W == 4) return ((const uint32_t *)x)[i];
-  return (R)((const unsigned long long *)x)[i];
-}
-
-template <class A, int DT, class R> __device__ __forceinline__ A widen(R r) {
-  if (DT == NX_FLOAT16) return (A)nx_f16_to_float((uint16_t)r);
-  if (DT == NX_BFLOAT16) return (A)nx_bf16_to_float((uint16_t)r);
-  if (DT == NX_FLOAT32) return (A)__uint_as_float((uint32_t)r);
-  return (A)__longlong_as_double((long long)r);
-}
-
-template <class R, int DT> __device__ __forceinline__ bool finite_raw(R r) {
-  if (DT == NX_FLOAT16) return (r & 0x7c00) != 0x7c00;
-  if (DT == NX_BFLOAT16) return (r & 0x7f80) != 0x7f80;
-  if (DT == NX_FLOAT32) return (r & 0x7f800000u) != 0x7f800000u;
-  return ((unsigned long long)r & 0x7ff0000000000000ull) !=
-         0x7ff0000000000000ull;
-}
-
-__device__ __forceinline__ bool narrow(int dt) {
-  return dt == NX_FLOAT16 || dt == NX_BFLOAT16;
-}
-
-/* A chunk of rows ro[] (element offsets, -1 absent) of x, dimensions
-   [dc, dc + nd) of stride sd: element it of this thread is dimension
-   8 (y % 4) + lane % 8 of row 4 (y / 4) + lane / 8, y = warp + 8 it, so
-   that a warp's shared stores fall in 32 banks: the thread's dimension
-   t_dim and its rows t_row + 8 it. */
-__device__ __forceinline__ int t_dim() {
-  return (threadIdx.x / 32 % 4) * 8 + threadIdx.x % 8;
-}
-
-__device__ __forceinline__ int t_row() {
-  return (threadIdx.x / 128) * 4 + threadIdx.x % 32 / 8;
-}
-
-template <class R, int W, int NI>
-__device__ __forceinline__ void ld_t(R (&raw)[NI], const void *x,
-                                     const int64_t *ro, int64_t sd, int64_t dc,
-                                     int nd) {
-  const int d = t_dim(), r = t_row();
-  const bool in = d < nd;
-  const int64_t at = (dc + d) * sd;
-#pragma unroll
-  for (int it = 0; it < NI; it++) {
-    int64_t a = ro[r + 8 * it];
-    raw[it] = a >= 0 && in ? raw_at<R, W>(x, a + at) : (R)0;
-  }
-}
-
-template <class R, int NI>
-__device__ __forceinline__ void ld_tw(R (&raw)[NI], const void *x,
-                                      const int64_t *ro, int64_t sd,
-                                      int64_t dc, int nd, int dt) {
-  if (narrow(dt)) ld_t<R, 2, NI>(raw, x, ro, sd, dc, nd);
-  else if (dt == NX_FLOAT32 || sizeof(R) == 4) ld_t<R, 4, NI>(raw, x, ro, sd, dc, nd);
-  else ld_t<R, 8, NI>(raw, x, ro, sd, dc, nd);
-}
-
-template <class A, int DT, class R, int NI>
-__device__ __forceinline__ void st_t(A *T, int TS, const R (&raw)[NI]) {
-  A *t = T + t_dim() * TS + t_row();
-#pragma unroll
-  for (int it = 0; it < NI; it++) t[8 * it] = widen<A, DT>(raw[it]);
-}
-
-template <class A, class R, int NI>
-__device__ __forceinline__ void st_tw(A *T, int TS, const R (&raw)[NI],
-                                      int dt) {
-  switch (dt) {
-  case NX_FLOAT16: st_t<A, NX_FLOAT16>(T, TS, raw); break;
-  case NX_BFLOAT16: st_t<A, NX_BFLOAT16>(T, TS, raw); break;
-  case NX_FLOAT32: st_t<A, NX_FLOAT32>(T, TS, raw); break;
-  default:
-    if constexpr (sizeof(A) == 8) st_t<A, NX_FLOAT64>(T, TS, raw);
-  }
-}
-
-/* A chunk of keys vo[0..nv) of v, columns [c0, c0 + DVC) below dv:
-   element it of this thread is e = tid + 256 it, key e / DVC, column
-   e % DVC, the thread's column for each; zeros elsewhere. */
-template <class R, int W, int NI, int DVC>
-__device__ __forceinline__ void ld_v(R (&raw)[NI], const void *x,
-                                     const int64_t *vo, int nv, int64_t sd,
-                                     int64_t c0, int64_t dv) {
-  static_assert(AT % DVC == 0, "a thread's column is one");
-  const int c = threadIdx.x % DVC, j = threadIdx.x / DVC;
-  const bool in = c0 + c < dv;
-  const int64_t at = (c0 + c) * sd;
-#pragma unroll
-  for (int it = 0; it < NI; it++) {
-    int jj = j + AT / DVC * it;
-    int64_t a = jj < nv ? vo[jj] : -1;
-    raw[it] = a >= 0 && in ? raw_at<R, W>(x, a + at) : (R)0;
-  }
-}
-
-template <class R, int NI, int DVC>
-__device__ __forceinline__ void ld_vw(R (&raw)[NI], const void *x,
-                                      const int64_t *vo, int nv, int64_t sd,
-                                      int64_t c0, int64_t dv, int dt) {
-  if (narrow(dt)) ld_v<R, 2, NI, DVC>(raw, x, vo, nv, sd, c0, dv);
-  else if (dt == NX_FLOAT32 || sizeof(R) == 4) ld_v<R, 4, NI, DVC>(raw, x, vo, nv, sd, c0, dv);
-  else ld_v<R, 8, NI, DVC>(raw, x, vo, nv, sd, c0, dv);
-}
-
-/* The stores; whether an element is not finite. */
-template <class A, int DT, class R, int NI>
-__device__ __forceinline__ int st_v(A *V, const R (&raw)[NI]) {
-  int bad = 0;
-#pragma unroll
-  for (int it = 0; it < NI; it++) {
-    bad |= !finite_raw<R, DT>(raw[it]);
-    V[threadIdx.x + AT * it] = widen<A, DT>(raw[it]);
-  }
-  return bad;
-}
-
-template <class A, class R, int NI>
-__device__ __forceinline__ int st_vw(A *V, const R (&raw)[NI], int dt) {
-  switch (dt) {
-  case NX_FLOAT16: return st_v<A, NX_FLOAT16>(V, raw);
-  case NX_BFLOAT16: return st_v<A, NX_BFLOAT16>(V, raw);
-  case NX_FLOAT32: return st_v<A, NX_FLOAT32>(V, raw);
-  default:
-    if constexpr (sizeof(A) == 8) return st_v<A, NX_FLOAT64>(V, raw);
-    return 0;
-  }
-}
-
-/* N consecutive A's from shared memory, by 16-byte loads where N fills
-   them (the callers align them). */
-template <class A, int N>
-__device__ __forceinline__ void ld(const A *x, A (&y)[N]) {
-  if (sizeof(A) * N % 16 == 0) {
-#pragma unroll
-    for (int i = 0; i < N; i += 16 / (int)sizeof(A)) {
-      if (sizeof(A) == 4) {
-        float4 v = *(const float4 *)(x + i);
-        ((float *)y)[i] = v.x, ((float *)y)[i + 1] = v.y;
-        ((float *)y)[i + 2] = v.z, ((float *)y)[i + 3] = v.w;
-      } else {
-        double2 v = *(const double2 *)(x + i);
-        ((double *)y)[i] = v.x, ((double *)y)[i + 1] = v.y;
-      }
-    }
-  } else {
-#pragma unroll
-    for (int i = 0; i < N; i++) y[i] = x[i];
-  }
-}
-
-/* One dimension of a thread's scores: RPT rows by 4 keys, fused. */
-template <class A, int RPT>
-__device__ __forceinline__ void dot_step(const A *q, const A *k,
-                                         A (&s)[RPT][4]) {
-  A qv[RPT], kv[4];
-  ld<A, RPT>(q, qv);
-  ld<A, 4>(k, kv);
-#pragma unroll
-  for (int r = 0; r < RPT; r++)
-#pragma unroll
-    for (int x = 0; x < 4; x++) s[r][x] = fma_(qv[r], kv[x], s[r][x]);
-}
-
-/* One key of a thread's o: RPT rows by DPT columns, fused. */
-template <class A, int RPT, int DPT>
-__device__ __forceinline__ void pv_step(const A *pr, const A *vr,
-                                        A (&o)[RPT][DPT]) {
-  A pv[RPT], vv[DPT];
-  ld<A, RPT>(pr, pv);
-  ld<A, DPT>(vr, vv);
-#pragma unroll
-  for (int r = 0; r < RPT; r++)
-#pragma unroll
-    for (int x = 0; x < DPT; x++) o[r][x] = fma_(pv[r], vv[x], o[r][x]);
-}
-
-template <class A, int RT, int DVC> struct Simt {
-  static constexpr int RPT = RT / 16, DPT = DVC / 16, DKC = 32, VKC = 32;
-  static constexpr int PAD = sizeof(A) == 4 ? 4 : 2;
-  static constexpr int QS = RT + PAD, KS = KEYS + PAD, PS = RT + PAD;
-  static constexpr int G = AT / RT; /* threads a row in the softmax */
-  /* Shared memory, in A's: the staging region (Qc and Kc, or Vc), P,
-     the rows' m, l, alpha, the greatest per thread of a row, the lanes. */
-  static constexpr int STAGE = (DKC * QS + DKC * KS) > (VKC * DVC)
-                                   ? (DKC * QS + DKC * KS)
-                                   : (VKC * DVC);
-  static constexpr int OFF_P = STAGE, OFF_M = OFF_P + KEYS * PS;
-  static constexpr int OFF_L = OFF_M + RT, OFF_AL = OFF_L + RT;
-  static constexpr int OFF_MX = OFF_AL + RT, OFF_RED = OFF_MX + RT;
-  static constexpr int OFF_LANE = OFF_RED + G * RT, N_A = OFF_LANE + 8 * RT;
-};
-
 /* Where the unit's rows put their results: o, of dtype [dt] and [step] between
    columns, and lse; or, [dt] being -1, this part's states in the workspace, a
    row's m, l then a. */
@@ -925,298 +723,6 @@ __device__ __forceinline__ int64_t first_block(const unit &c, int64_t kb0) {
   return s > kb0 ? s : kb0;
 }
 
-template <class A, int RT, int DVC>
-__device__ __forceinline__ void simt(const u64 *w) {
-  typedef Simt<A, RT, DVC> S;
-  typedef typename std::conditional<sizeof(A) == 8, unsigned long long,
-                                    uint32_t>::type R;
-  constexpr int RPT = S::RPT, DPT = S::DPT, DKC = S::DKC, VKC = S::VKC;
-  constexpr int QS = S::QS, KS = S::KS, PS = S::PS, G = S::G;
-  extern __shared__ __align__(16) unsigned char smem[];
-  int V = (int)w[NX_ATT_V];
-  A *sa = (A *)(smem + (size_t)w[NX_ATT_SHARED]);
-  A *Qc = sa, *Kc = sa + DKC * QS, *Vc = sa;
-  A *P = sa + S::OFF_P, *M = sa + S::OFF_M, *L = sa + S::OFF_L;
-  A *AL = sa + S::OFF_AL, *MX = sa + S::OFF_MX, *RED = sa + S::OFF_RED;
-  A *LANE = sa + S::OFF_LANE;
-  const bool scores = w[NX_ATT_FLAGS] & NX_ATT_SCORES;
-  const bool keeps = w[NX_ATT_KEEP] && !scores;
-  u64 *VIS = (u64 *)(sa + S::N_A);
-  int64_t *KO = (int64_t *)(VIS + RT), *VO = KO + KEYS;
-  int64_t *ROWQ = VO + KEYS;
-  u64 *SEEN = (u64 *)(ROWQ + RT), *KEEP = SEEN + AT / 32;
-
-  const int tid = threadIdx.x, ty = tid / 16, tx = tid % 16;
-  const int dt = (int)(w[NX_ATT_DT] & 0xff);
-  const int64_t dk = hw(w, NX_ATT_DK), dv = hw(w, NX_ATT_DV);
-  const int64_t ksd = dim_stride(w, NX_ATT_K), vsd = dim_stride(w, NX_ATT_VALUES);
-  const u64 *qd = desc(w, NX_ATT_Q);
-  const int nl = (int)w[NX_ATT_NLEAD];
-  const void *qx = base(w, qd), *kx = base(w, desc(w, NX_ATT_K));
-  const void *vx = base(w, desc(w, NX_ATT_VALUES));
-  const int64_t qsd = stride(qd, nl + 2);
-  const bool rescores = w[NX_ATT_FLAGS] & NX_ATT_SCORE;
-  A *const SC = (A *)w[NX_ATT_HEADER + w[NX_ATT_WORK]];
-  int64_t kb0, kb1;
-  part_blocks(w, &kb0, &kb1);
-  const A scale = (A)__longlong_as_double((long long)w[NX_ATT_SCALE]);
-  int64_t ncols = (dv + DVC - 1) / DVC;
-  ncols = ncols > 0 ? ncols : 1;
-
-  for (int64_t cb = blockIdx.y; cb < ncols; cb += gridDim.y)
-  for (int64_t u = blockIdx.x; u < hw(w, NX_ATT_UNITS); u += gridDim.x) {
-    const int64_t cbase = cb * DVC;
-    unit c = unit_at(w, u);
-    __syncthreads(); /* the previous unit's readers are done */
-    if (tid < RT) {
-      M[tid] = -INFINITY;
-      L[tid] = 0;
-      ROWQ[tid] = -1;
-      if (tid < c.rows)
-        ROWQ[tid] = rows_of(w, c, NX_ATT_Q)(tid);
-    }
-    A o[RPT][DPT];
-#pragma unroll
-    for (int rr = 0; rr < RPT; rr++)
-#pragma unroll
-      for (int x = 0; x < DPT; x++) o[rr][x] = 0;
-
-    int64_t nb = (c.len + KEYS - 1) / KEYS;
-    int64_t e1 = kb1 < nb ? kb1 : nb;
-    const u64 *vw = row_bits(w, c, NX_ATT_BITS)(tid);
-    const u64 *kw = keeps ? row_bits(w, c, NX_ATT_KEEP)(tid) : nullptr;
-    blocks<RT> seen = {(int)first_block(c, kb0), (int)e1, 0};
-    for (int kb = seen.next(w, c, seen.first, SEEN); kb < e1;
-         kb = seen.next(w, c, kb + 1, SEEN)) {
-      int64_t j0 = (int64_t)kb * KEYS;
-      int nk = (int)(c.len - j0 < KEYS ? c.len - j0 : KEYS);
-      const u64 here = present<true>(w, c, j0);
-      if (!here) continue;
-      __syncthreads(); /* the previous block's readers are done */
-      if (tid < KEYS) {
-        int64_t ko = -1, vo = -1;
-        if (tid < nk) key_at(w, c, j0 + tid, &ko, &vo);
-        KO[tid] = ko, VO[tid] = vo;
-      }
-      if (tid < RT) {
-        VIS[tid] = tid < c.rows ? here & (vw ? vw[kb] : ~0ull) : 0;
-        if (keeps) KEEP[tid] = tid < c.rows ? kw[kb] : 0;
-      }
-      __syncthreads();
-
-      /* S = q k^T: chunks of DKC dimensions, staged widened and
-         transposed. */
-      A s[RPT][4];
-#pragma unroll
-      for (int rr = 0; rr < RPT; rr++)
-#pragma unroll
-        for (int x = 0; x < 4; x++) s[rr][x] = 0;
-      R qr[RT / 8], kr[KEYS / 8];
-      if (dk > 0) {
-        int nd = (int)(dk < DKC ? dk : DKC);
-        ld_tw(qr, qx, ROWQ, qsd, 0, nd, dt);
-        ld_tw(kr, kx, KO, ksd, 0, nd, dt);
-      }
-      for (int64_t dc = 0; dc < dk; dc += DKC) {
-        int nd = (int)(dk - dc < DKC ? dk - dc : DKC);
-        __syncthreads();
-        st_tw(Qc, QS, qr, dt);
-        st_tw(Kc, KS, kr, dt);
-        __syncthreads();
-        if (dc + DKC < dk) {
-          int nn = (int)(dk - dc - DKC < DKC ? dk - dc - DKC : DKC);
-          ld_tw(qr, qx, ROWQ, qsd, dc + DKC, nn, dt);
-          ld_tw(kr, kx, KO, ksd, dc + DKC, nn, dt);
-        }
-        if (nd == DKC) {
-#pragma unroll 2
-          for (int d = 0; d < DKC; d++)
-            dot_step<A, RPT>(Qc + d * QS + ty * RPT, Kc + d * KS + tx * 4, s);
-        } else {
-#pragma unroll 1
-          for (int d = 0; d < nd; d++)
-            dot_step<A, RPT>(Qc + d * QS + ty * RPT, Kc + d * KS + tx * 4, s);
-        }
-      }
-#pragma unroll
-      for (int rr = 0; rr < RPT; rr++)
-#pragma unroll
-        for (int x = 0; x < 4; x++)
-          P[(tx * 4 + x) * PS + ty * RPT + rr] = s[rr][x] * scale;
-      __syncthreads();
-      if (scores) {
-        /* The block's present keys' scores, a row's keys by consecutive
-           threads. */
-        for (int e = tid; e < RT * KEYS; e += AT) {
-          int r = e / KEYS, j = e % KEYS;
-          if (r < c.rows && (VIS[r] >> j) & 1)
-            SC[score_at(w, c, r, j0 + j)] = P[j * PS + r];
-        }
-        continue;
-      }
-
-      /* Phase A: output 1 on the visible pairs, V of a thread's at once,
-         hidden pairs -inf, each thread's greatest. */
-      {
-        int r = tid % RT, k = tid / RT;
-        unsigned long long vis = r < c.rows ? VIS[r] : 0;
-        if (rescores)
-          for (int j1 = k; j1 < KEYS; j1 += G * V) {
-            A x[NX_ATT_MOST_V] = {};
-            int rr[NX_ATT_MOST_V] = {};
-            int64_t jj[NX_ATT_MOST_V];
-#pragma unroll
-            for (int v = 0; v < NX_ATT_MOST_V; v++) {
-              int j = j1 + G * v;
-              bool on = v < V && j < nk && ((vis >> j) & 1);
-              x[v] = on ? P[j * PS + r] : (A)0;
-              rr[v] = r;
-              jj[v] = on ? j0 + j : -1;
-            }
-            rescore<A>(w, c, V, x, rr, jj);
-#pragma unroll
-            for (int v = 0; v < NX_ATT_MOST_V; v++)
-              if (jj[v] >= 0) P[(j1 + G * v) * PS + r] = x[v];
-          }
-        A mx = -INFINITY;
-        if (vis)
-          for (int j = k; j < nk; j += G) {
-            A x = (vis >> j) & 1 ? P[j * PS + r] : (A)-INFINITY;
-            P[j * PS + r] = x;
-            mx = greatest(mx, x);
-          }
-        RED[k * RT + r] = mx;
-      }
-      /* The first chunk of v in flight through the softmax, issued past
-         output 1, whose run holds the most registers. */
-      R vr[VKC * DVC / AT];
-      ld_vw<R, VKC * DVC / AT, DVC>(vr, vx, VO, nk < VKC ? nk : VKC, vsd, cbase, dv, dt);
-      __syncthreads();
-      if (tid < RT && tid < c.rows && VIS[tid]) {
-        A mx = M[tid];
-        for (int k = 0; k < G; k++) mx = greatest(mx, RED[k * RT + tid]);
-        MX[tid] = mx;
-      }
-      __syncthreads();
-      /* Phase B: the weights, 0 where the greatest is -inf or the row sees
-         no key. */
-      {
-        int r = tid % RT, k = tid / RT;
-        bool on = r < c.rows && VIS[r] != 0 && MX[r] != (A)-INFINITY;
-        A mx = on ? MX[r] : (A)0;
-        for (int j = k; j < nk; j += G)
-          P[j * PS + r] = on ? exp_(P[j * PS + r] - mx) : (A)0;
-      }
-      __syncthreads();
-      /* Phase C: lane i sums terms i, i + 8, ... from +0. */
-      {
-        int r = tid % RT, k = tid / RT;
-        if (r < c.rows && VIS[r] != 0)
-          for (int i = k; i < 8; i += G) {
-            A t = 0;
-            for (int j = i; j < nk; j += 8) t = t + P[j * PS + r];
-            LANE[r * 8 + i] = t;
-          }
-      }
-      __syncthreads();
-      /* Phase D: the lanes' tree, l, m and alpha. */
-      if (tid < RT) {
-        A al = 1;
-        if (tid < c.rows && VIS[tid] != 0 && MX[tid] != (A)-INFINITY) {
-          A *ln = LANE + tid * 8, mx = MX[tid];
-          for (int hh = 4; hh > 0; hh /= 2)
-            for (int i = 0; i < hh; i++) ln[i] = ln[i] + ln[i + hh];
-          al = exp_(M[tid] - mx);
-          L[tid] = fma_(al, L[tid], ln[0]);
-          M[tid] = mx;
-        }
-        AL[tid] = al;
-      }
-      __syncthreads();
-      /* Phase E: the weights of the pairs output 2 drops, 0, past the
-         rows' sums. */
-      if (keeps) {
-        int r = tid % RT, k = tid / RT;
-        if (r < c.rows) {
-          unsigned long long kp = KEEP[r];
-          for (int j = k; j < nk; j += G)
-            if (!((kp >> j) & 1)) P[j * PS + r] = (A)0;
-        }
-        __syncthreads();
-      }
-
-      /* The block's products y from +0, by chunks of VKC keys, then
-         o = alpha o + y, fused. A chunk holding a value not finite takes
-         the pairs its rows see and keep alone. */
-      A y[RPT][DPT];
-#pragma unroll
-      for (int rr = 0; rr < RPT; rr++)
-#pragma unroll
-        for (int x = 0; x < DPT; x++) y[rr][x] = 0;
-      for (int vk = 0; vk < nk; vk += VKC) {
-        int nv = nk - vk < VKC ? nk - vk : VKC;
-        __syncthreads();
-        int bad = st_vw(Vc, vr, dt);
-        bad = __syncthreads_or(bad);
-        if (vk + VKC < nk) {
-          int nn = nk - vk - VKC < VKC ? nk - vk - VKC : VKC;
-          ld_vw<R, VKC * DVC / AT, DVC>(vr, vx, VO + vk + VKC, nn, vsd, cbase, dv, dt);
-        }
-        if (!bad && nv == VKC) {
-#pragma unroll 2
-          for (int jj = 0; jj < VKC; jj++)
-            pv_step<A, RPT, DPT>(P + (vk + jj) * PS + ty * RPT, Vc + jj * DVC + tx * DPT, y);
-        } else if (!bad) {
-#pragma unroll 1
-          for (int jj = 0; jj < nv; jj++)
-            pv_step<A, RPT, DPT>(P + (vk + jj) * PS + ty * RPT, Vc + jj * DVC + tx * DPT, y);
-        } else {
-          for (int jj = 0; jj < nv; jj++) {
-            const A *pr = P + (vk + jj) * PS + ty * RPT, *vv = Vc + jj * DVC + tx * DPT;
-#pragma unroll
-            for (int rr = 0; rr < RPT; rr++) {
-              unsigned long long use =
-                  VIS[ty * RPT + rr] & (keeps ? KEEP[ty * RPT + rr] : ~0ull);
-              if (!((use >> (vk + jj)) & 1)) continue;
-#pragma unroll
-              for (int x = 0; x < DPT; x++) y[rr][x] = fma_(pr[rr], vv[x], y[rr][x]);
-            }
-          }
-        }
-      }
-#pragma unroll
-      for (int rr = 0; rr < RPT; rr++) {
-        A al = AL[ty * RPT + rr];
-#pragma unroll
-        for (int x = 0; x < DPT; x++) o[rr][x] = fma_(al, o[rr][x], y[rr][x]);
-      }
-    }
-
-    if (scores) continue;
-    /* The rows' results: o and lse, or this part's state. One loop over
-       the thread's elements, out of registers. */
-    __syncthreads();
-    A ol[RPT * DPT];
-#pragma unroll
-    for (int rr = 0; rr < RPT; rr++)
-#pragma unroll
-      for (int x = 0; x < DPT; x++) ol[rr * DPT + x] = o[rr][x];
-    const results<A> to(w, c);
-#pragma unroll 1
-    for (int rr = 0; rr < RPT; rr++) {
-      int r = ty * RPT + rr;
-      if (r >= c.rows) continue;
-      const int64_t at = to.o(r);
-#pragma unroll 1
-      for (int x = 0; x < DPT; x++) {
-        int64_t col = cbase + tx * DPT + x;
-        if (col < dv) to.put_o(at, col, ol[rr * DPT + x], L[r]);
-      }
-    }
-    if (tid < c.rows && cb == 0) to.put_lse(tid, M[tid], L[tid]);
-  }
-}
-
 /* The parts' states merged in order, a thread an element of o (and the
    row's lse at column dv): mx = max, α = exp (m - mx), β = exp (m_p - mx),
    l = l α + l_p β, a = fma (β, a_p, α a), a sum where mx = -inf. */
@@ -1262,37 +768,156 @@ template <class A> __device__ void merge(const u64 *w) {
   }
 }
 
-/* The matrix-unit kernel: float16 or bfloat16 q, k and v into a float32
-   accumulator. Eight warps take 128 rows, a warp 16, against blocks of
-   64 keys:
+/* The products
 
-     q tile --> shared, once a tile
-     per block: S = q k^T (8 key tiles x dk/16 steps); scale, output 1,
-       hidden -inf; the row's greatest, the weights, lanes 2t and 2t + 1
-       in the thread, the tree across the quad (xor 2, xor 1): nx.cpu's
-       lane order; p rounded into A fragments; per pair of tiles of 8
-       columns, y = p v from +0 (4 steps), v by ldmatrix.trans, then
-       o = alpha o + y, fused
-     o --> shared, whole rows --> the output
+   A warp holds 16 rows of the unit, and each of its lanes, for each of eight
+   tiles of 8 columns of a product, four elements: L columns of 4 / L rows. A
+   lane's columns of tile n of q k^T are keys 8 n + L c + i, i below L, c its
+   place among the 8 / L lanes of a row. A product P gives:
 
-   Shared memory holds q's tile and one block of k and one of v. The next
-   block's k is in flight (cp.async) under this one's softmax and p v, and
-   its v under its own q k^T, so a block takes two barriers: k's region is
-   free and v is here; v's region is free and the next k is here.
+     A, T          the accumulator's type, and the elements' it multiplies
+     L, RS         the columns, and the step between the lane's rows from
+                   row (lane)
+     DC, STEP      q's and k's dimensions staged at once, and those of a step
+     COLS, VC      o's columns in a group, and v's staged at once
+     AHEAD         whether, where dk is at most DC, a block is one chunk of k
+                   and one of v, each with memory of its own, so that the next
+                   one's copies start under this one's products
+     column (c, n, e)  the column of v's chunk of o's element [n][e], whose
+                   row is its e / L-th
+     weights (r)   the weights' shared bytes for r rows
+     lay           o's element [.][e] and its row's next L - 1, at their columns
+                   of a row of shared memory
+     qk, put, pv   the scores' steps over a chunk; the weights to shared
+                   memory, where they go by it; and o = alpha o + y, fused, y
+                   the chunk's products from +0
+     weights_of (j)  key j's weights of the lane's rows. */
 
-   Registers bound this kernel: o and S are 96 of a thread's 255. q k^T
-   holds one step's fragments, since the products of a subcore's other warp
-   cover their loads, and a second step's would have ptxas order the whole
-   kernel for registers. What most launches never do (outputs 1 and 2, paged
-   keys, rows that are not 16-byte words, values that are not finite) is out
-   of line, in programs of the unit's own, so that the rest spills nothing. No
-   array is indexed by a variable, which would put it on the stack.
+/* N consecutive A's of shared memory, 16 bytes at a time. */
+template <class A, int N>
+__device__ __forceinline__ void ld(const A *x, A (&y)[N]) {
+#pragma unroll
+  for (int i = 0; i < N; i += 16 / (int)sizeof(A))
+    if constexpr (sizeof(A) == 4) {
+      const float4 v = *(const float4 *)(x + i);
+      y[i] = v.x, y[i + 1] = v.y, y[i + 2] = v.z, y[i + 3] = v.w;
+    } else {
+      const double2 v = *(const double2 *)(x + i);
+      y[i] = v.x, y[i + 1] = v.y;
+    }
+}
 
-   dk at most NX_ATT_MMA_DK, any dv by chunks of 128 columns. */
+template <class A, int N>
+__device__ __forceinline__ void st(A *x, const A (&y)[N]) {
+#pragma unroll
+  for (int i = 0; i < N; i += 16 / (int)sizeof(A))
+    if constexpr (sizeof(A) == 4) *(float4 *)(x + i) = make_float4(y[i], y[i + 1], y[i + 2], y[i + 3]);
+    else *(double2 *)(x + i) = make_double2(y[i], y[i + 1]);
+}
 
-constexpr int MMA_RT = 128, MMA_DVC = NX_ATT_COLUMNS, MMA_DK = NX_ATT_MMA_DK;
-constexpr int MMA_S = MMA_DK + 8; /* a staged row, in 16-bit elements */
-static_assert(MMA_DVC == MMA_DK, "q's, k's and v's rows are staged alike");
+__device__ __forceinline__ void st(uint16_t *x, const uint16_t (&y)[8]) {
+  *(uint4 *)x = make_uint4(y[0] | y[1] << 16, y[2] | y[3] << 16, y[4] | y[5] << 16, y[6] | y[7] << 16);
+}
+
+/* A staged row of [n] T's: 16 bytes more, so that rows 8 apart alone share
+   their banks. */
+template <class T> __device__ constexpr int staged_row(int n) { return n + 16 / (int)sizeof(T); }
+
+/* Fused multiply-adds of E's: nx.cpu's arithmetic, bit for bit. A lane holds
+   four rows of a column, 4 apart, and the weights go through shared memory,
+   where a key holds a lane's rows side by side. A warp computes the rows of
+   the unit it holds: its lanes' first alone where they are 4 or fewer. */
+template <class E> struct Fma {
+  typedef E A;
+  typedef E T;
+  static constexpr int L = 1, RS = 4, DC = 128 / sizeof(E), STEP = 4;
+  static constexpr bool AHEAD = false;
+  static constexpr int COLS = NX_ATT_COLUMNS * 4 / sizeof(E), VC = COLS / 2;
+  static constexpr int QS = staged_row<T>(DC), VS = staged_row<T>(VC);
+  const T *q, *k, *v;
+  A *p;
+  int ps, live;
+
+  static __device__ __forceinline__ int row(int lane) { return lane / 8; }
+  static __device__ __forceinline__ int column(int c, int n, int) { return n / 4 * 32 + 4 * c + n % 4; }
+  static __device__ __forceinline__ int weights(int rows) { return KEYS * staged_row<A>(rows) * (int)sizeof(A); }
+  static __device__ __forceinline__ A value(int, T x) { return x; }
+
+  /* Over the unit's [rows] rows, q's, k's and v's chunks and the weights. */
+  __device__ __forceinline__ Fma(const u64 *, int rows, const T *Q, const T *K, const T *V, A *P) {
+    const int lane = threadIdx.x % 32, first = threadIdx.x / 32 * 16;
+    q = Q + (first + lane / 8) * QS, k = K + lane % 8 * QS, v = V + lane % 8 * 4;
+    ps = staged_row<A>(AT / 2), p = P + first + lane / 8 * 4, live = rows - first;
+  }
+
+  static __device__ __forceinline__ void lay(const A (&o)[COLS / 8][4], int e, A *z, int c) {
+#pragma unroll
+    for (int n = 0; n < COLS / 8; n += 4) {
+      const A v[4] = {o[n][e], o[n + 1][e], o[n + 2][e], o[n + 3][e]};
+      st(z + 8 * n + 4 * c, v);
+    }
+  }
+
+  template <int X> __device__ __forceinline__ void steps(A (&s)[8][4], int nd) const {
+#pragma unroll 4
+    for (int d = 0; d < nd; d += STEP) {
+      A a[X][4];
+#pragma unroll
+      for (int x = 0; x < X; x++) ld(q + 4 * x * QS + d, a[x]);
+#pragma unroll
+      for (int n = 0; n < 8; n++) {
+        A b[4];
+        ld(k + 8 * n * QS + d, b);
+#pragma unroll
+        for (int i = 0; i < 4; i++)
+#pragma unroll
+          for (int x = 0; x < X; x++) s[n][x] = fma_(a[x][i], b[i], s[n][x]);
+      }
+    }
+  }
+
+  __device__ __forceinline__ void qk(A (&s)[8][4], int nd) const {
+    if (live > 4) steps<4>(s, nd);
+    else if (live > 0) steps<1>(s, nd);
+  }
+
+  __device__ __forceinline__ void put(const A (&s)[8][4]) const {
+#pragma unroll
+    for (int n = 0; n < 8; n++) st(p + (8 * n + threadIdx.x % 8) * ps, s[n]);
+  }
+
+  __device__ __forceinline__ void weights_of(int j, const A (&)[8][4], A (&y)[4]) const { ld(p + j * ps, y); }
+
+  template <int X>
+  __device__ __forceinline__ void sums(A (&o)[COLS / 8][4], const A (&alpha)[4], int cc, int n) const {
+    A y[VC / 8][4] = {};
+#pragma unroll 4
+    for (int j = 0; j < KEYS; j++) {
+      A a[4];
+      ld(p + j * ps, a);
+#pragma unroll
+      for (int b = 0; b < VC / 32; b++) {
+        if (32 * b >= n) break;
+        A z[4];
+        ld(v + j * VS + 32 * b, z);
+#pragma unroll
+        for (int i = 0; i < 4; i++)
+#pragma unroll
+          for (int x = 0; x < X; x++) y[4 * b + i][x] = fma_(a[x], z[i], y[4 * b + i][x]);
+      }
+    }
+#pragma unroll
+    for (int m = 0; m < VC / 8; m++)
+#pragma unroll
+      for (int x = 0; x < X; x++) o[cc / 8 + m][x] = fma_(alpha[x], o[cc / 8 + m][x], y[m][x]);
+  }
+
+  __device__ __forceinline__ void pv(A (&o)[COLS / 8][4], const A (&)[8][4], const A (&alpha)[4],
+                                     int cc, int n) const {
+    if (live > 4) sums<4>(o, alpha, cc, n);
+    else if (live > 0) sums<1>(o, alpha, cc, n);
+  }
+};
 
 __device__ __forceinline__ unsigned smem_at(const void *a) {
   return (unsigned)__cvta_generic_to_shared(a);
@@ -1330,11 +955,258 @@ __device__ __forceinline__ void mma16816(float (&d)[4], const unsigned (&a)[4],
         : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
 }
 
-/* The greater of a and b, a NaN where one is. */
-__device__ __forceinline__ float max_nan(float a, float b) {
-  float r;
-  asm("max.NaN.f32 %0, %1, %2;" : "=f"(r) : "f"(a), "f"(b));
-  return r;
+/* Matrix units, on float16 or, where [bf], bfloat16 q, k and v into float32.
+   A lane holds two columns of two rows, its weights, rounded to v's dtype, the
+   left fragments of p v. */
+struct Mma {
+  typedef float A;
+  typedef uint16_t T;
+  static constexpr int L = 2, RS = 8, DC = NX_ATT_MMA_DK, STEP = 16;
+  static constexpr bool AHEAD = true;
+  static constexpr int COLS = NX_ATT_COLUMNS, VC = COLS;
+  static constexpr int QS = staged_row<T>(DC), VS = staged_row<T>(VC);
+  unsigned q, k, v;
+  bool bf;
+
+  static __device__ __forceinline__ int row(int lane) { return lane / 4; }
+  static __device__ __forceinline__ int column(int c, int n, int e) { return 8 * n + 2 * c + e % 2; }
+  static __device__ __forceinline__ int weights(int) { return 0; }
+  static __device__ __forceinline__ float value(int dt, T x) {
+    return dt == NX_BFLOAT16 ? nx_bf16_to_float(x) : nx_f16_to_float(x);
+  }
+
+  __device__ __forceinline__ Mma(const u64 *w, int, const T *Q, const T *K, const T *V, float *) {
+    const int lane = threadIdx.x % 32, mi = lane / 8;
+    bf = (w[NX_ATT_DT] & 0xff) == NX_BFLOAT16;
+    q = smem_at(Q + (threadIdx.x / 32 * 16 + lane % 16) * QS + lane / 16 * 8);
+    k = smem_at(K + (mi / 2 * 8 + lane % 8) * QS + mi % 2 * 8);
+    v = smem_at(V + (mi % 2 * 8 + lane % 8) * VS + mi / 2 * 8);
+  }
+
+  static __device__ __forceinline__ void lay(const float (&o)[COLS / 8][4], int e, float *z, int c) {
+#pragma unroll
+    for (int n = 0; n < COLS / 8; n++) *(float2 *)(z + 8 * n + 2 * c) = make_float2(o[n][e], o[n][e + 1]);
+  }
+
+  template <bool BF> __device__ __forceinline__ void steps(float (&s)[8][4], int nd) const {
+    for (int i = 0; i < (nd + STEP - 1) / STEP; i++) {
+      unsigned qf[4], kf[4][4];
+      ldsm4(qf, q + 32 * i);
+#pragma unroll
+      for (int n = 0; n < 4; n++) ldsm4(kf[n], k + 2 * (16 * n * QS) + 32 * i);
+#pragma unroll
+      for (int n = 0; n < 4; n++) {
+        mma16816<BF>(s[2 * n], qf, kf[n][0], kf[n][1]);
+        mma16816<BF>(s[2 * n + 1], qf, kf[n][2], kf[n][3]);
+      }
+    }
+  }
+
+  template <bool BF>
+  __device__ __forceinline__ void sums(float (&o)[COLS / 8][4], const float (&s)[8][4],
+                                       const float (&alpha)[2], int nv) const {
+    unsigned p[4][4];
+#pragma unroll
+    for (int j = 0; j < 4; j++) {
+      p[j][0] = pack2<BF>(s[2 * j][0], s[2 * j][1]);
+      p[j][1] = pack2<BF>(s[2 * j][2], s[2 * j][3]);
+      p[j][2] = pack2<BF>(s[2 * j + 1][0], s[2 * j + 1][1]);
+      p[j][3] = pack2<BF>(s[2 * j + 1][2], s[2 * j + 1][3]);
+    }
+#pragma unroll
+    for (int n = 0; n < COLS / 8; n += 2) {
+      if (8 * n >= nv) break;
+      float y[2][4] = {};
+      unsigned vf[4][4];
+#pragma unroll
+      for (int j = 0; j < 4; j++) ldsm4t(vf[j], v + 2 * (16 * j * VS + 8 * n));
+#pragma unroll
+      for (int j = 0; j < 4; j++) {
+        mma16816<BF>(y[0], p[j], vf[j][0], vf[j][1]);
+        mma16816<BF>(y[1], p[j], vf[j][2], vf[j][3]);
+      }
+#pragma unroll
+      for (int t = 0; t < 2; t++)
+#pragma unroll
+        for (int e = 0; e < 4; e++) o[n + t][e] = fmaf(alpha[e / 2], o[n + t][e], y[t][e]);
+    }
+  }
+
+  /* Each dtype's loop is of its own, so that no mma issues predicated off. */
+  __device__ __forceinline__ void qk(float (&s)[8][4], int nd) const {
+    if (bf) steps<true>(s, nd);
+    else steps<false>(s, nd);
+  }
+
+  __device__ __forceinline__ void put(const float (&)[8][4]) const {}
+
+  __device__ __forceinline__ void weights_of(int j, const float (&s)[8][4], float (&y)[2]) const {
+    const int from = (threadIdx.x % 32 & ~3) | j % 8 / 2;
+#pragma unroll
+    for (int x = 0; x < 2; x++) {
+      y[x] = 0;
+#pragma unroll
+      for (int n = 0; n < 8; n++)
+        if (n == j / 8) y[x] = j % 2 ? s[n][2 * x + 1] : s[n][2 * x];
+      y[x] = __shfl_sync(0xffffffff, y[x], from);
+    }
+  }
+
+  __device__ __forceinline__ void pv(float (&o)[COLS / 8][4], const float (&s)[8][4],
+                                     const float (&alpha)[2], int, int n) const {
+    if (bf) sums<true>(o, s, alpha, n);
+    else sums<false>(o, s, alpha, n);
+  }
+};
+
+/* Staging */
+
+__device__ __forceinline__ void copy16(void *s, const void *x) {
+  asm volatile("cp.async.cg.shared.global [%0], [%1], 16;\n" ::"r"(smem_at(s)), "l"(x)
+               : "memory");
+}
+
+/* Waits for every copy of the thread, then for the group: what its threads
+   staged is in shared memory. */
+__device__ __forceinline__ void staged() {
+  asm volatile("cp.async.wait_group 0;\n" ::: "memory");
+  __syncthreads();
+}
+
+/* Elements x[0], x[step], ... of dtype [dt], n of them, then zeros, as T's: all
+   read, then widened, so that a thread waits for one read. */
+template <class T, class R, int N>
+__device__ __forceinline__ void read(T (&y)[N], const R *x, int64_t step, int64_t n, int dt) {
+  R r[N];
+#pragma unroll
+  for (int i = 0; i < N; i++) r[i] = i < n ? x[i * step] : (R)0;
+#pragma unroll
+  for (int i = 0; i < N; i++)
+    if constexpr (sizeof(R) == 2 && sizeof(T) > 2)
+      y[i] = dt == NX_BFLOAT16 ? nx_bf16_to_float(r[i]) : nx_f16_to_float(r[i]);
+    else y[i] = r[i];
+}
+
+/* Elements [0, n) of [rows] rows of x, of dtype dt and [step] between them,
+   into S, staged_row (LEN) apart and zeros up to a step of the product: row r's
+   from at (r), a row of zeros where that is -1. A thread takes 16 bytes of each
+   of its rows, by cp.async where they are 16 bytes of x, so that they are in
+   flight until [staged]; where WHOLE, they are. */
+template <class P, int LEN, bool WHOLE, class At>
+__device__ __forceinline__ void stage(typename P::T *S, int rows, const void *x, int dt,
+                                      int64_t step, int64_t n, At at) {
+  typedef typename P::T T;
+  constexpr int N = 16 / sizeof(T), PER = LEN / N;
+  const int e = threadIdx.x % PER * N;
+  if (e < (n + P::STEP - 1) / P::STEP * P::STEP) {
+    const bool flat = step == 1 && n >= e + N && holds<T>(dt);
+#pragma unroll 1
+    for (int r = threadIdx.x / PER; r < rows; r += AT / PER) {
+      T *s = S + r * staged_row<T>(LEN) + e;
+      const int64_t a = at(r);
+      const T *x16 = (const T *)x + a + e;
+      if (a >= 0 && (WHOLE || (flat && (uintptr_t)x16 % 16 == 0))) copy16(s, x16);
+      else {
+        T y[N] = {};
+        if (!WHOLE && a >= 0) {
+          const int64_t i = a + e * step;
+          if (holds<T>(dt)) read(y, (const T *)x + i, step, n - e, dt);
+          else if (holds<uint16_t>(dt)) read(y, (const uint16_t *)x + i, step, n - e, dt);
+          else if constexpr (sizeof(T) == 8) read(y, (const float *)x + i, step, n - e, dt);
+        }
+        st(s, y);
+      }
+    }
+  }
+  asm volatile("cp.async.commit_group;\n" ::: "memory");
+}
+
+/* Elements [d, d + n) of the unit's rows of q into S, and of a block's keys from
+   [j0] on, v's where V. What is not WHOLE is out of line, as the programs that
+   take it are slower by other things and stage at three places each. */
+template <class P, bool WHOLE>
+__device__ __forceinline__ void stage_q(const u64 *w, const unit &u, typename P::T *S, int64_t d,
+                                        int n) {
+  const u64 *qd = desc(w, NX_ATT_Q);
+  const rows at = rows_of(w, u, NX_ATT_Q);
+  const int64_t step = stride(qd, (int)w[NX_ATT_NLEAD] + 2);
+  stage<P, P::DC, WHOLE>(S, AT / 2, base(w, qd), (int)(w[NX_ATT_DT] & 0xff), step, n, [&](int i) {
+    return i < u.rows ? at(i) + d * step : (int64_t)-1;
+  });
+}
+
+template <class P, bool V>
+__device__ __noinline__ void stage_keys(const u64 *w, const unit &u, typename P::T *S, int64_t j0,
+                                        int64_t d, int n) {
+  const int f = V ? NX_ATT_VALUES : NX_ATT_K;
+  const int64_t step = dim_stride(w, f);
+  stage<P, V ? P::VC : P::DC, false>(
+      S, KEYS, base(w, desc(w, f)), (int)(w[NX_ATT_DT] & 0xff), step, n, [&](int r) {
+        int64_t at[2] = {-1, -1};
+        if (j0 + r < u.len) key_at(w, u, j0 + r, &at[0], &at[1]);
+        return at[V] < 0 ? (int64_t)-1 : at[V] + d * step;
+      });
+}
+
+template <class P>
+__device__ __noinline__ void stage_rows(const u64 *w, const unit &u, typename P::T *S, int64_t d,
+                                        int n) {
+  stage_q<P, false>(w, u, S, d, n);
+}
+
+/* The softmax, in registers */
+
+/* [v] at the lane's pairs whose bit of its row's word in [m] is 0. */
+template <int L, class A>
+__device__ __forceinline__ void fill(A (&s)[8][4], const u64 (&m)[4 / L], int c, A v) {
+  u64 all = ~0ull;
+#pragma unroll
+  for (int x = 0; x < 4 / L; x++) all &= m[x];
+  if (__all_sync(0xffffffff, all == ~0ull)) return;
+#pragma unroll
+  for (int x = 0; x < 4 / L; x++) {
+    const unsigned b[2] = {(unsigned)m[x] >> (L * c), (unsigned)(m[x] >> 32) >> (L * c)};
+#pragma unroll
+    for (int n = 0; n < 8; n++)
+#pragma unroll
+      for (int i = 0; i < L; i++)
+        if (!((b[n / 4] >> (8 * (n % 4) + i)) & 1)) s[n][L * x + i] = v;
+  }
+}
+
+/* Output 1 on the visible pairs among a lane's scores, four of a row at a time,
+   V of them a run of the tape: 32 / V runs a block. The index of the scores
+   stays a loop's, moved by selects, so that s stays in registers. */
+template <class P, int V, class A>
+__device__ __forceinline__ void rescore_tiles(const u64 *w, const unit &u, A (&s)[8][4], int r0,
+                                              int c, int64_t j0, const u64 (&vis)[4 / P::L]) {
+#pragma unroll 1
+  for (int g = 0; g < 8; g++) { /* element g / 2 of four tiles */
+    A x[4];
+    int rr[4];
+    int64_t jj[4];
+    bool any = false;
+#pragma unroll
+    for (int i = 0; i < 4; i++) {
+      x[i] = s[i][0];
+#pragma unroll
+      for (int m = 1; m < 8; m++)
+        if (m == g) x[i] = s[m % 2 * 4 + i][m / 2];
+      const int e = g / 2, j = 8 * (g % 2 * 4 + i) + P::L * c + e % P::L;
+      const bool on = (vis[e / P::L] >> j) & 1;
+      rr[i] = r0 + P::RS * (e / P::L);
+      jj[i] = on ? j0 + j : -1;
+      any |= on;
+    }
+    if (!any) continue;
+#pragma unroll
+    for (int h = 0; h < 4; h += V) rescore<A>(w, u, V, x + h, rr + h, jj + h);
+#pragma unroll
+    for (int i = 0; i < 4; i++)
+#pragma unroll
+      for (int m = 0; m < 8; m++)
+        if (m == g && jj[i] >= 0) s[m % 2 * 4 + i][m / 2] = x[i];
+  }
 }
 
 /* nx_exp_f32's bits at x at most 0, some number at a NaN. 1 + em takes the
@@ -1348,165 +1220,9 @@ __device__ __forceinline__ float exp_neg(float x) {
   const float em = fmaf(r * r, nx_exp_q_f32(r), r);
   return __uint_as_float(__float_as_uint(1.f + em) + (__float_as_uint(ks) << 23)) * 0x1p-64f;
 }
+__device__ __forceinline__ double exp_neg(double x) { return nx_exp_f64(x); }
 
-__device__ __forceinline__ void copy16(uint16_t *s, const uint16_t *x) {
-  asm volatile("cp.async.cg.shared.global [%0], [%1], 16;\n" ::"r"(smem_at(s)), "l"(x)
-               : "memory");
-}
-
-/* Eight elements of a row of x from element [a], -1 for an absent row, by
-   [st], the first [n] of them, then zeros, into [s]: by cp.async where they
-   are 16 bytes of x, so that they are in flight until a wait. */
-__device__ __forceinline__ void chunk(uint16_t *s, const uint16_t *x,
-                                      int64_t a, int64_t st, int64_t n) {
-  if (a >= 0 && st == 1 && n >= 8 && (uintptr_t)(x + a) % 16 == 0) {
-    copy16(s, x + a);
-    return;
-  }
-#pragma unroll 1
-  for (int e = 0; e < 8; e++) s[e] = a >= 0 && e < n ? x[a + e * st] : 0;
-}
-
-__device__ __forceinline__ void commit() {
-  asm volatile("cp.async.commit_group;\n" ::: "memory");
-}
-
-/* Waits for every copy of the thread, then for the group: what its threads
-   staged is in shared memory. */
-__device__ __forceinline__ void staged() {
-  asm volatile("cp.async.wait_group 0;\n" ::: "memory");
-  __syncthreads();
-}
-
-/* A row's [n] elements in whole steps of 16 of them, as the products read. */
-__device__ __forceinline__ int64_t steps16(int64_t n) { return (n + 15) / 16 * 16; }
-
-/* The unit's rows of q into S: a thread copies chunk tid % 16 of rows
-   tid / 16 + 16 h, so that a warp reads two rows. */
-__device__ __forceinline__ void stage_q(const u64 *w, const unit &c, uint16_t *S) {
-  const u64 *d = desc(w, NX_ATT_Q);
-  const uint16_t *x = (const uint16_t *)base(w, d);
-  const rows at = rows_of(w, c, NX_ATT_Q);
-  const int e = threadIdx.x % 16 * 8;
-  const int64_t st = stride(d, (int)w[NX_ATT_NLEAD] + 2), n = hw(w, NX_ATT_DK);
-  if (e < steps16(n))
-#pragma unroll 1
-    for (int r = threadIdx.x / 16; r < MMA_RT; r += AT / 16)
-      chunk(S + r * MMA_S + e, x, r < c.rows ? at(r) + e * st : -1, st, n - e);
-  commit();
-}
-
-/* The keys of a unit's blocks, k's or v's, as a thread copies them: chunk
-   tid % 16 of keys tid / 16 + 16 h, by the address of the thread's first one
-   at key 0. They are whole where the keys are dense and their rows are steps
-   of 16 elements that lie on 16 bytes. */
-struct keys_of {
-  const uint16_t *at;
-  uint16_t *s;
-  int64_t st;
-  bool in, whole;
-
-  __device__ __forceinline__ keys_of(const u64 *w, const unit &c, int f,
-                                     uint16_t *S, int64_t from, int64_t n) {
-    const u64 *d = desc(w, f);
-    const int nl = (int)w[NX_ATT_NLEAD], row = threadIdx.x / 16;
-    const int e = threadIdx.x % 16 * 8;
-    const int64_t first = f == NX_ATT_K ? c.ka : c.va;
-    st = stride(d, nl + 1);
-    in = e < steps16(n);
-    s = S + row * MMA_S + e;
-    at = (const uint16_t *)base(w, d) + first + c.kh * stride(d, nl) + row * st + from + e;
-    whole = w[NX_ATT_PAGE] == 0 && dim_stride(w, f) == 1 && n % 16 == 0 &&
-            ((uintptr_t)at | 2 * st) % 16 == 0;
-  }
-
-  /* The whole keys of block [x], its present ones the bits of [here]. */
-  __device__ __forceinline__ void stage(int64_t x, u64 here) const {
-    const uint16_t *a = at + x * KEYS * st;
-    if (in && here == ~0ull) {
-#pragma unroll
-      for (int h = 0; h < KEYS / 16; h++) copy16(s + 16 * h * MMA_S, a + 16 * h * st);
-    } else if (in) {
-#pragma unroll 1
-      for (int h = 0; h < KEYS / 16; h++)
-        if ((here >> (16 * h + threadIdx.x / 16)) & 1) copy16(s + 16 * h * MMA_S, a + 16 * h * st);
-        else *(uint4 *)(s + 16 * h * MMA_S) = make_uint4(0, 0, 0, 0);
-    }
-    commit();
-  }
-
-  /* The keys of block [x], of any layout. */
-  static __device__ __noinline__ void any(const u64 *w, const unit &c, int f,
-                                          uint16_t *S, int64_t from, int64_t n,
-                                          int64_t x0) {
-    const uint16_t *x = (const uint16_t *)base(w, desc(w, f));
-    const int64_t j0 = x0 * KEYS + threadIdx.x / 16, st = dim_stride(w, f);
-    const int e = threadIdx.x % 16 * 8;
-    if (e >= steps16(n)) return;
-    int64_t a[KEYS / 16]; /* the keys' table entries read at once */
-#pragma unroll
-    for (int h = 0; h < KEYS / 16; h++) {
-      int64_t k = -1, v = -1;
-      if (j0 + 16 * h < c.len) key_at(w, c, j0 + 16 * h, &k, &v);
-      a[h] = f == NX_ATT_K ? k : v;
-    }
-#pragma unroll
-    for (int h = 0; h < KEYS / 16; h++)
-      chunk(S + (16 * h + threadIdx.x / 16) * MMA_S + e, x,
-            a[h] < 0 ? -1 : a[h] + (from + e) * st, st, n - e);
-    commit();
-  }
-};
-
-/* Output 1 on the visible pairs among an mma thread's 32 scores s[n][e]
-   (rows r0 + 8 (e / 2), keys 8 n + 2 t4 + e % 2), a fragment's four at a
-   time, VV of them a run of the tape: 32 / VV runs a block. The
-   fragment's index stays a loop's, its scores moved by selects, so that s
-   stays in registers. */
-template <int VV>
-__device__ __forceinline__ void rescore_units(const u64 *w, const unit &c,
-                                              float (&s)[8][4], int r0,
-                                              int t4, int64_t j0,
-                                              const u64 (&vis)[2]) {
-#pragma unroll 1
-  for (int n = 0; n < 8; n++) {
-    float x[4];
-    int rr[4];
-    int64_t jj[4];
-#pragma unroll
-    for (int e = 0; e < 4; e++) {
-      x[e] = s[0][e];
-#pragma unroll
-      for (int m = 1; m < 8; m++)
-        if (m == n) x[e] = s[m][e];
-      const int j = 8 * n + 2 * t4 + e % 2;
-      rr[e] = r0 + 8 * (e / 2);
-      jj[e] = (vis[e / 2] >> j) & 1 ? j0 + j : -1;
-    }
-#pragma unroll
-    for (int h = 0; h < 4; h += VV) rescore<float>(w, c, VV, x + h, rr + h, jj + h);
-#pragma unroll
-    for (int e = 0; e < 4; e++)
-#pragma unroll
-      for (int m = 0; m < 8; m++)
-        if (m == n && jj[e] >= 0) s[m][e] = x[e];
-  }
-}
-
-/* [x] at the thread's pairs whose bit of its row's word in [m] is 0. */
-__device__ __forceinline__ void fill(float (&s)[8][4], const u64 (&m)[2], int t4,
-                                     float x) {
-  if (__all_sync(0xffffffff, (m[0] & m[1]) == ~0ull)) return;
-#pragma unroll
-  for (int h = 0; h < 2; h++) {
-    const unsigned b[2] = {(unsigned)m[h] >> (2 * t4), (unsigned)(m[h] >> 32) >> (2 * t4)};
-#pragma unroll
-    for (int n = 0; n < 8; n++)
-#pragma unroll
-      for (int e = 0; e < 2; e++)
-        if (!((b[n / 4] >> (8 * (n % 4) + e)) & 1)) s[n][2 * h + e] = x;
-  }
-}
+/* The results */
 
 /* The quotients x[i] / l to nearest, by one reciprocal y of l, which is 1 or
    more: q = x y corrected by its remainder, q + (x - l q) y, which is x / l to
@@ -1528,367 +1244,346 @@ __device__ __forceinline__ void divide(float (&x)[8], float l) {
     for (int i = 0; i < 8; i++) x[i] = x[i] / l;
 }
 
-/* The unit's rows of o from column [c0] on, or this part's a, from [O], rows
-   of MMA_S floats, past its columns the row's l: a thread stores 8 columns at
-   a time, at once where they are 16 bytes of a 16-bit o. */
-__device__ __forceinline__ void store_rows(const results<float> &d, int n,
-                                           int64_t dv, int64_t c0,
-                                           const float *O) {
-  constexpr int N = MMA_DVC / 8;
+__device__ __forceinline__ void divide(double (&x)[8], double l) {
 #pragma unroll 1
-  for (int e = threadIdx.x; e < n * N; e += AT) {
-    const int r = e / N;
-    const int64_t col = c0 + e % N * 8;
-    if (col >= dv) continue;
-    const float *x = O + r * MMA_S, l = x[MMA_DVC];
-    const int64_t at = d.o(r);
-    const float4 lo = ((const float4 *)x)[e % N * 2], hi = ((const float4 *)x)[e % N * 2 + 1];
-    float y[8] = {lo.x, lo.y, lo.z, lo.w, hi.x, hi.y, hi.z, hi.w};
-    if (d.dt >= 0) {
-      if (l != 0) divide(y, l); /* else y is 0 */
-#pragma unroll
-      for (int i = 0; i < 8; i++) y[i] = y[i] + 0.f;
-    }
-    uint16_t *p = (uint16_t *)d.x + at + col;
-    if (narrow(d.dt) && d.step == 1 && col + 8 <= dv && (uintptr_t)p % 16 == 0) {
-      unsigned h[4];
-#pragma unroll
-      for (int i = 0; i < 4; i++)
-        h[i] = d.dt == NX_BFLOAT16 ? pack2<true>(y[2 * i], y[2 * i + 1])
-                                   : pack2<false>(y[2 * i], y[2 * i + 1]);
-      *(uint4 *)p = make_uint4(h[0], h[1], h[2], h[3]);
-      continue;
-    }
-#pragma unroll 1
-    for (int i = 0; i < 8 && col + i < dv; i++) {
-      if (d.dt < 0) ((float *)d.x)[at + col + i] = y[i];
-      else wr(d.x, at + (col + i) * d.step, d.dt, y[i]);
-    }
-  }
+  for (int i = 0; i < 8; i++) x[i] = x[i] / l;
 }
 
-/* The unit's programs, each doing what the last leaves to it: WHOLE takes
-   dense keys in whole rows (keys_of) and a pair program of output 0 alone;
-   ANY, any keys and program; CAREFUL, any values. A value that is not finite
-   makes every row's o of its column so, a weight of 0 included, so the first
-   two look at o alone. SCORES stores the pairs' scores: in another program,
-   its loop, never run, would still cost ptxas the softmax's registers. */
-enum { WHOLE, ANY, CAREFUL, SCORES, DONE };
+/* The unit's [n] rows of o from column [c0] on, or this part's a, from [O],
+   rows of COLS elements and, past them, the row's l: a thread stores 8 columns
+   at a time, by 16 bytes where o has them so. Whether one of its a's is not
+   finite. */
+template <int COLS, class A>
+__device__ __forceinline__ bool store_rows(const results<A> &d, int n, int64_t dv, int64_t c0,
+                                           const A *O) {
+  const bool same = d.dt < 0 || holds<A>(d.dt);
+  bool finite = true;
+#pragma unroll 1
+  for (int e = threadIdx.x; e < n * COLS / 8; e += AT) {
+    const int r = e / (COLS / 8);
+    const int64_t col = c0 + e % (COLS / 8) * 8;
+    if (col >= dv) continue;
+    const A *x = O + r * (COLS + 8), l = x[COLS];
+    const int64_t at = d.o(r) + col * d.step;
+    A y[8];
+    ld(x + (col - c0), y);
+#pragma unroll
+    for (int i = 0; i < 8; i++) finite &= fabs(y[i]) < INFINITY;
+    if (d.dt >= 0) {
+      if (l != 0) divide(y, l);
+#pragma unroll
+      for (int i = 0; i < 8; i++) y[i] = l == 0 ? (A)0 : y[i] + 0;
+    }
+    void *p = (uint8_t *)d.x + at * (same ? sizeof(A) : 2);
+    const bool flat = d.step == 1 && col + 8 <= dv && (uintptr_t)p % 16 == 0;
+    if (flat && same) {
+      st((A *)p, y);
+      continue;
+    }
+    if constexpr (sizeof(A) == 4)
+      if (flat) {
+        unsigned h[4];
+#pragma unroll
+        for (int i = 0; i < 4; i++)
+          h[i] = d.dt == NX_BFLOAT16 ? pack2<true>(y[2 * i], y[2 * i + 1])
+                                     : pack2<false>(y[2 * i], y[2 * i + 1]);
+        *(uint4 *)p = make_uint4(h[0], h[1], h[2], h[3]);
+        continue;
+      }
+#pragma unroll 1
+    for (int i = 0; i < 8 && col + i < dv; i++)
+      if (d.dt < 0) ((A *)p)[i] = y[i];
+      else wr(d.x, at + i * d.step, d.dt, y[i]);
+  }
+  return !finite;
+}
 
-/* Unit [u] by chunk [cb] of columns under [HOW]: DONE, or the program that
-   does it. */
-template <int HOW>
-__device__ __forceinline__ int mma_unit(const u64 *w, int64_t cb, int64_t u) {
+/* The kernel
+
+   A group's programs: WHOLE where keys, queries and values are whole rows of 16
+   bytes, of P's dtype, no pair program but output 0's is given and, where P
+   stages AHEAD, q is one chunk; and ANY, any. RARE, any too, stores the pairs'
+   scores alone, or computes a group's units again where an o is not finite: a
+   value that is not makes every row's o of its column so, a weight of 0
+   included, so it looks at every value. What a program might do costs it
+   registers where it does not. */
+enum { WHOLE, ANY, RARE };
+
+/* Unit [u] by chunk [cb] of columns under [HOW]: whether an o is not finite. */
+template <class P, int HOW>
+__device__ __forceinline__ bool run(const u64 *w, int64_t cb, int64_t u) {
+  typedef typename P::A A;
+  typedef typename P::T T;
+  constexpr int L = P::L, X = 4 / L, RS = P::RS;
+  const bool scores = HOW == RARE && w[NX_ATT_FLAGS] & NX_ATT_SCORES;
   extern __shared__ __align__(16) unsigned char smem[];
-  uint16_t *Qs = (uint16_t *)(smem + (size_t)w[NX_ATT_SHARED]);
-  uint16_t *Ks = Qs + MMA_RT * MMA_S, *Vs = Ks + KEYS * MMA_S;
-  u64 *SEEN = (u64 *)(Vs + KEYS * MMA_S);
+  /* Shared memory: the weights, over the end of the tapes' planes, which no
+     pair program reads once they are written; q where it is one chunk; k's
+     chunk, with q's beside it where q has more; v's, over it unless ahead; and
+     the units' blocks seen. */
+  const int64_t dk = hw(w, NX_ATT_DK), dv = hw(w, NX_ATT_DV), c0 = cb * P::COLS;
+  const bool once = (HOW == WHOLE && P::AHEAD) || dk <= P::DC, ahead = P::AHEAD && once;
+  A *W = (A *)(smem + (size_t)w[NX_ATT_SHARED]);
+  T *Qs = (T *)((uint8_t *)W + P::weights(AT / 2)), *Ks = Qs + (once ? AT / 2 * P::QS : 0);
+  T *Q = once ? Qs : Ks + KEYS * P::QS;
+  const int kz = (once ? KEYS : KEYS + AT / 2) * P::QS, vz = KEYS * P::VS;
+  T *V = ahead ? Ks + kz : Ks;
+  u64 *SEEN = (u64 *)(ahead ? V + vz : Ks + (kz > vz ? kz : vz));
 
-  const int tid = threadIdx.x, lane = tid % 32, warp = tid / 32;
-  const int t4 = lane % 4, r0 = warp * 16 + lane / 4; /* rows r0, r0 + 8 */
-  const bool bf = (w[NX_ATT_DT] & 0xff) == NX_BFLOAT16;
-  const int64_t dk = hw(w, NX_ATT_DK), dv = hw(w, NX_ATT_DV);
-  const int nks = (int)((dk + 15) / 16);
+  const int lane = threadIdx.x % 32, c = lane % (8 / L);
+  const int r0 = threadIdx.x / 32 * 16 + P::row(lane);
+  const int dt = (int)(w[NX_ATT_DT] & 0xff);
+  const int ndv = (int)(dv - c0 < P::COLS ? (dv > c0 ? dv - c0 : 0) : P::COLS);
+  const A scale = (A)__longlong_as_double((long long)w[NX_ATT_SCALE]);
   int64_t kb0, kb1;
   part_blocks(w, &kb0, &kb1);
-  const float scale = (float)__longlong_as_double((long long)w[NX_ATT_SCALE]);
-  /* The lane's addresses in q, k and v, the fragments' offsets from them
-     constants. */
-  const int mi = lane / 8;
-  const unsigned qa = smem_at(Qs + (warp * 16 + lane % 16) * MMA_S + (lane / 16) * 8);
-  const unsigned ka = smem_at(Ks + (8 * (mi / 2) + lane % 8) * MMA_S + (mi % 2) * 8);
-  const unsigned va = smem_at(Vs + ((mi % 2) * 8 + lane % 8) * MMA_S + 8 * (mi / 2));
-
-  const int64_t cbase = cb * MMA_DVC;
-  const int ndv = (int)(dv - cbase < MMA_DVC ? (dv - cbase > 0 ? dv - cbase : 0) : MMA_DVC);
-  const unit c = unit_of(w, u);
-  const row_bits vis(w, c, NX_ATT_BITS);
-  const u64 *vw[2] = {vis(r0), vis(r0 + 8)}, *kw[2] = {};
-  if (HOW != WHOLE) {
-    const row_bits kept(w, c, NX_ATT_KEEP);
-    kw[0] = kept(r0), kw[1] = kept(r0 + 8);
+  const unit un = unit_of(w, u);
+  const row_bits vis(w, un, NX_ATT_BITS), kept(w, un, NX_ATT_KEEP);
+  const u64 *vw[X], *kw[X];
+#pragma unroll
+  for (int x = 0; x < X; x++) {
+    vw[x] = vis(r0 + RS * x);
+    kw[x] = HOW != WHOLE ? kept(r0 + RS * x) : nullptr;
   }
-  const keys_of ks(w, c, NX_ATT_K, Ks, 0, dk);
-  const keys_of vs(w, c, NX_ATT_VALUES, Vs, cbase, ndv);
-  if (HOW == WHOLE && __syncthreads_or(!ks.whole || !vs.whole)) return ANY;
-  const int64_t nb = (c.len + KEYS - 1) / KEYS;
-  blocks<MMA_RT> seen = {(int)first_block(c, kb0), (int)(kb1 < nb ? kb1 : nb), 0};
+  const u64 *kd = desc(w, NX_ATT_K), *vd = desc(w, NX_ATT_VALUES);
+  const int nl = (int)w[NX_ATT_NLEAD];
+  const int64_t ks = stride(kd, nl + 1), vs = stride(vd, nl + 1);
+  const T *kx = (const T *)base(w, kd) + un.ka + un.kh * stride(kd, nl);
+  const T *vx = (const T *)base(w, vd) + un.va + un.kh * stride(vd, nl) + c0;
+  auto queries = [&](T *S, int64_t d, int n) __attribute__((always_inline)) {
+    if (HOW == WHOLE) stage_q<P, true>(w, un, S, d, n);
+    else stage_rows<P>(w, un, S, d, n);
+  };
+  auto keys = [&](auto v, T *S, int kb, int64_t d, int n) __attribute__((always_inline)) {
+    constexpr bool V = decltype(v)::value;
+    const int64_t j0 = (int64_t)kb * KEYS, st = V ? vs : ks;
+    if (HOW == WHOLE) {
+      const u64 here = present<false>(w, un, j0);
+      stage<P, V ? P::VC : P::DC, true>(S, KEYS, (V ? vx : kx) + j0 * st + d, dt, 1, n, [&](int r) {
+        return (here >> r) & 1 ? r * st : (int64_t)-1;
+      });
+    } else stage_keys<P, V>(w, un, S, j0, (V ? c0 : 0) + d, n);
+  };
+  /* Block [kb]'s chunk of k, and of q, from dimension [d], and of v from column
+     [d]. */
+  auto chunk_k = [&](int kb, int64_t d) __attribute__((always_inline)) {
+    const int n = (int)(dk - d < P::DC ? dk - d : P::DC);
+    keys(std::false_type(), Ks, kb, d, n);
+    if (!once) queries(Q, d, n);
+  };
+  auto chunk_v = [&](int kb, int d) __attribute__((always_inline)) {
+    keys(std::true_type(), V, kb, d, ndv - d < P::VC ? ndv - d : P::VC);
+  };
 
-  float m[2], l[2], o[MMA_DVC / 8][4];
+  A m[X], l[X], o[P::COLS / 8][4] = {};
+#pragma unroll
+  for (int x = 0; x < X; x++) m[x] = -INFINITY, l[x] = 0;
+  const int64_t nb = (un.len + KEYS - 1) / KEYS;
+  blocks seen = {(int)first_block(un, kb0), (int)(kb1 < nb ? kb1 : nb), 0};
   __syncthreads(); /* the previous unit's readers are done */
-  stage_q(w, c, Qs);
-
-#pragma unroll
-  for (int x = 0; x < 2; x++) m[x] = -INFINITY, l[x] = 0;
-#pragma unroll
-  for (int n = 0; n < MMA_DVC / 8; n++)
-#pragma unroll
-    for (int e = 0; e < 4; e++) o[n][e] = 0;
-
-  auto stage_k = [&](int64_t x) __attribute__((always_inline)) {
-    if (HOW != WHOLE) keys_of::any(w, c, NX_ATT_K, Ks, 0, dk, x);
-    else ks.stage(x, present<false>(w, c, x * KEYS));
-  };
-  auto stage_v = [&](int64_t x) __attribute__((always_inline)) {
-    if (HOW != WHOLE) keys_of::any(w, c, NX_ATT_VALUES, Vs, cbase, ndv, x);
-    else vs.stage(x, present<false>(w, c, x * KEYS));
-  };
-  int kb = seen.next(w, c, seen.first, SEEN);
-  if (kb < seen.end) stage_k(kb), stage_v(kb);
-  staged();
+  if (once) queries(Q, 0, (int)dk);
+  int kb = seen.next(w, un, seen.first, SEEN);
+  if (ahead && kb < seen.end) chunk_k(kb, 0);
   while (kb < seen.end) {
+    const int kn = seen.next(w, un, kb + 1, SEEN);
     const int64_t j0 = (int64_t)kb * KEYS;
-    const int kn = seen.next(w, c, kb + 1, SEEN);
-    const u64 here = present<HOW != WHOLE>(w, c, j0);
-    u64 sees[2], keeps[2]; /* the thread's rows' visible and kept keys */
+    const u64 here = present<HOW != WHOLE>(w, un, j0);
+    u64 sees[X], keeps[X]; /* the lane's rows' visible and kept keys */
 #pragma unroll
-    for (int x = 0; x < 2; x++) {
-      sees[x] = r0 + 8 * x < c.rows ? here & (vw[x] ? vw[x][kb] : ~0ull) : 0;
-      keeps[x] = HOW != WHOLE && kw[x] ? kw[x][kb] : ~0ull;
+    for (int x = 0; x < X; x++) {
+      sees[x] = r0 + RS * x < un.rows ? here & (vw[x] ? vw[x][kb] : ~0ull) : 0;
+      keeps[x] = kw[x] ? kw[x][kb] : ~0ull;
     }
 
-    /* S = q k^T by steps of 16 dimensions. Each dtype's loop is of its own,
-       so that no mma issues predicated off. */
-    float s[8][4];
-#pragma unroll
-    for (int n = 0; n < 8; n++) s[n][0] = s[n][1] = s[n][2] = s[n][3] = 0;
-    auto qk = [&](auto bfc) __attribute__((always_inline)) {
-      for (int i = 0; i < nks; i++) {
-        unsigned qf[4], kf[4][4];
-        ldsm4(qf, qa + 32 * i);
-#pragma unroll
-        for (int n = 0; n < 4; n++) ldsm4(kf[n], ka + 2 * (16 * n * MMA_S) + 32 * i);
-#pragma unroll
-        for (int n = 0; n < 4; n++) {
-          mma16816<decltype(bfc)::value>(s[2 * n], qf, kf[n][0], kf[n][1]);
-          mma16816<decltype(bfc)::value>(s[2 * n + 1], qf, kf[n][2], kf[n][3]);
-        }
-      }
-    };
-    if (bf) qk(std::true_type());
-    else qk(std::false_type());
-
-    staged(); /* k's region is free, v is here */
-    if (kn < seen.end) stage_k(kn);
+    A s[8][4] = {}; /* q k^T */
+#pragma unroll 1
+    for (int64_t d = 0; d == 0 || d < (ahead ? 1 : dk); d += P::DC) {
+      if (!ahead) chunk_k(kb, d);
+      staged(); /* and, where ahead, v's last chunk is read */
+      if (ahead) chunk_v(kb, 0);
+      P(w, un.rows, Q, Ks, V, W).qk(s, (int)(dk - d < P::DC ? dk - d : P::DC));
+      if (!ahead) __syncthreads(); /* the chunk is read */
+    }
+    if (!ahead) chunk_v(kb, 0);
 #pragma unroll
     for (int n = 0; n < 8; n++)
 #pragma unroll
       for (int e = 0; e < 4; e++) s[n][e] = s[n][e] * scale;
 
-    if (HOW == SCORES) {
-      /* The thread's pairs' scores where their keys are present. */
-      float *const SC = (float *)w[NX_ATT_HEADER + w[NX_ATT_WORK]];
+    A alpha[X];
+    if (scores) {
+      /* The scores of the lane's pairs whose keys are present. */
+      A *const SC = (A *)w[NX_ATT_HEADER + w[NX_ATT_WORK]];
 #pragma unroll 1
-      for (int q = 0; q < 32; q++) {
-        int r = r0 + 8 * (q % 4 / 2), j = 8 * (q / 4) + 2 * t4 + q % 2;
-        if ((sees[q % 4 / 2] >> j) & 1) SC[score_at(w, c, r, j0 + j)] = s[q / 4][q % 4];
+      for (int h = 0; h < 32; h++) {
+        const int e = h % 4, r = r0 + RS * (e / L), j = h / 4 * 8 + L * c + e % L;
+        if ((sees[e / L] >> j) & 1) SC[score_at(w, un, r, j0 + j)] = s[h / 4][e];
       }
-      staged();
-      kb = kn; /* v is not read */
-      continue;
-    }
-
-    /* Output 1 on the thread's visible pairs. */
-    if (HOW != WHOLE && w[NX_ATT_FLAGS] & NX_ATT_SCORE && (sees[0] | sees[1])) {
-      const int V = (int)w[NX_ATT_V];
-      if (V >= 4) rescore_units<4>(w, c, s, r0, t4, j0, sees);
-      else if (V == 2) rescore_units<2>(w, c, s, r0, t4, j0, sees);
-      else rescore_units<1>(w, c, s, r0, t4, j0, sees);
-    }
-
-    /* The softmax of rows r0 (x = 0) and r0 + 8 (x = 1), in registers. */
-    fill(s, sees, t4, -INFINITY);
-    float mx[2], at[2], l0[2] = {0, 0}, l1[2] = {0, 0}, alpha[2];
-#pragma unroll
-    for (int x = 0; x < 2; x++) {
-      float g[8];
-#pragma unroll
-      for (int n = 0; n < 8; n++) g[n] = max_nan(s[n][2 * x], s[n][2 * x + 1]);
-#pragma unroll
-      for (int h = 4; h > 0; h /= 2)
-#pragma unroll
-        for (int n = 0; n < h; n++) g[n] = max_nan(g[n], g[n + h]);
-      mx[x] = max_nan(g[0], m[x]);
-    }
-#pragma unroll
-    for (int h = 1; h < 3; h++)
-#pragma unroll
-      for (int x = 0; x < 2; x++) mx[x] = max_nan(mx[x], __shfl_xor_sync(0xffffffff, mx[x], h));
-    /* Where m' is a NaN or inf, a weight is a NaN: the weights are some
-       numbers here, and alpha, a NaN, makes l and o NaNs. Where m' is
-       -inf, every weight is 0. */
-#pragma unroll
-    for (int x = 0; x < 2; x++) at[x] = mx[x] == -INFINITY ? 0.f : mx[x];
-#pragma unroll
-    for (int n = 0; n < 8; n++)
-#pragma unroll
-      for (int x = 0; x < 2; x++) {
-        s[n][2 * x] = exp_neg(s[n][2 * x] - at[x]);
-        s[n][2 * x + 1] = exp_neg(s[n][2 * x + 1] - at[x]);
-        l0[x] = l0[x] + s[n][2 * x], l1[x] = l1[x] + s[n][2 * x + 1];
-      }
-    /* lanes i and i + 4 (xor 2), then i + 2 (xor 1), then i + 1 */
-#pragma unroll
-    for (int h = 2; h > 0; h--)
-#pragma unroll
-      for (int x = 0; x < 2; x++) {
-        l0[x] = l0[x] + __shfl_xor_sync(0xffffffff, l0[x], h);
-        l1[x] = l1[x] + __shfl_xor_sync(0xffffffff, l1[x], h);
-      }
-#pragma unroll
-    for (int x = 0; x < 2; x++) {
-      const bool on = sees[x] != 0 && mx[x] != -INFINITY;
-      const float al = mx[x] < INFINITY ? exp_neg(m[x] - at[x]) : NAN;
-      alpha[x] = on ? al : 1.f;
-      l[x] = on ? fmaf(al, l[x], l0[x] + l1[x]) : l[x];
-      m[x] = on ? mx[x] : m[x];
-    }
-    /* The weights of the pairs output 2 drops, 0, past the row's sum. */
-    fill(s, keeps, t4, 0.f);
-
-    /* whether a value of the block is not finite */
-    int bad = 0;
-    if (HOW == CAREFUL) {
-      const uint16_t ex = bf ? 0x7f80 : 0x7c00;
-#pragma unroll 1
-      for (int e = tid; e < KEYS * ndv; e += AT)
-        bad |= (Vs[e / ndv * MMA_S + e % ndv] & ex) == ex;
-      bad = __syncthreads_or(bad);
-    }
-    if (HOW != CAREFUL || !bad) {
-      /* o = alpha o + p v, p from the score fragments, rounded into v's
-         dtype: a pair of tiles' products from +0, then fused into o. */
-      auto pv = [&](auto bfc) __attribute__((always_inline)) {
-        constexpr bool BF = decltype(bfc)::value;
-        unsigned pa[4][4];
-#pragma unroll
-        for (int kk = 0; kk < 4; kk++) {
-          pa[kk][0] = pack2<BF>(s[2 * kk][0], s[2 * kk][1]);
-          pa[kk][1] = pack2<BF>(s[2 * kk][2], s[2 * kk][3]);
-          pa[kk][2] = pack2<BF>(s[2 * kk + 1][0], s[2 * kk + 1][1]);
-          pa[kk][3] = pack2<BF>(s[2 * kk + 1][2], s[2 * kk + 1][3]);
-        }
-#pragma unroll
-        for (int n = 0; n < MMA_DVC / 8; n += 2) {
-          if (8 * n >= ndv) break;
-          float y[2][4] = {};
-          unsigned vf[4][4];
-#pragma unroll
-          for (int kk = 0; kk < 4; kk++) ldsm4t(vf[kk], va + 2 * (16 * kk * MMA_S + 8 * n));
-#pragma unroll
-          for (int kk = 0; kk < 4; kk++) {
-            mma16816<BF>(y[0], pa[kk], vf[kk][0], vf[kk][1]);
-            mma16816<BF>(y[1], pa[kk], vf[kk][2], vf[kk][3]);
-          }
-#pragma unroll
-          for (int t = 0; t < 2; t++)
-#pragma unroll
-            for (int e = 0; e < 4; e++)
-              o[n + t][e] = fmaf(alpha[e / 2], o[n + t][e], y[t][e]);
-        }
-      };
-      if (bf) pv(std::true_type());
-      else pv(std::false_type());
     } else {
-      /* The pairs each row sees and keeps, fused in increasing key from
-         +0, then fused into o: each key's weights from the quad's thread
-         that holds them. */
-      const u64 v0 = sees[0] & keeps[0], v1 = sees[1] & keeps[1];
-      float y[MMA_DVC / 8][4] = {};
-#pragma unroll 1
-      for (int j = 0; j < KEYS; j++) {
-        const int from = (lane & ~3) | (j % 8) / 2;
-        float w0 = 0, w1 = 0;
+      if (HOW != WHOLE && w[NX_ATT_FLAGS] & NX_ATT_SCORE) {
+        const int V = (int)w[NX_ATT_V];
+        if (V >= 4) rescore_tiles<P, 4>(w, un, s, r0, c, j0, sees);
+        else if (V == 2) rescore_tiles<P, 2>(w, un, s, r0, c, j0, sees);
+        else rescore_tiles<P, 1>(w, un, s, r0, c, j0, sees);
+        __syncthreads(); /* the weights go over the planes */
+      }
+      /* The scores to their weights, and the rows' m, l and alpha: the greatest
+         and the sum of lane j mod 8 of nx.cpu's, in order, in the lane, then
+         across the 8 / L lanes of a row, the sum by nx.cpu's tree. They are
+         written here: as a function, ptxas schedules them worse. */
+      fill<L, A>(s, sees, c, -INFINITY);
+      A mx[X], at[X], t[X][L];
 #pragma unroll
-        for (int x = 0; x < 8; x++)
-          if (x == j / 8) {
-            w0 = j % 2 ? s[x][1] : s[x][0];
-            w1 = j % 2 ? s[x][3] : s[x][2];
-          }
-        const float p0 = __shfl_sync(0xffffffff, w0, from);
-        const float p1 = __shfl_sync(0xffffffff, w1, from);
-        const bool s0 = (v0 >> j) & 1, s1 = (v1 >> j) & 1;
+      for (int x = 0; x < X; x++) {
+        A g[8];
 #pragma unroll
-        for (int n = 0; n < MMA_DVC / 8; n++) {
-          if (8 * n >= ndv) break;
+        for (int n = 0; n < 8; n++)
+          g[n] = L == 1 ? s[n][x] : greatest(s[n][2 * x % 4], s[n][(2 * x + 1) % 4]);
 #pragma unroll
-          for (int e = 0; e < 2; e++) {
-            const uint16_t x = Vs[j * MMA_S + 8 * n + 2 * t4 + e];
-            const float vx = bf ? nx_bf16_to_float(x) : nx_f16_to_float(x);
-            if (s0) y[n][e] = fmaf(p0, vx, y[n][e]);
-            if (s1) y[n][2 + e] = fmaf(p1, vx, y[n][2 + e]);
-          }
-        }
+        for (int h = 4; h > 0; h /= 2)
+#pragma unroll
+          for (int n = 0; n < h; n++) g[n] = greatest(g[n], g[n + h]);
+        mx[x] = greatest(g[0], m[x]);
+#pragma unroll
+        for (int i = 0; i < L; i++) t[x][i] = 0;
       }
 #pragma unroll
-      for (int n = 0; n < MMA_DVC / 8; n++)
+      for (int h = 1; h < 8 / L; h *= 2)
 #pragma unroll
-        for (int e = 0; e < 4; e++) o[n][e] = fmaf(alpha[e / 2], o[n][e], y[n][e]);
+        for (int x = 0; x < X; x++) mx[x] = greatest(mx[x], __shfl_xor_sync(0xffffffff, mx[x], h));
+      /* Where mx is a NaN or inf, a weight is a NaN: the weights are some numbers
+         here, and alpha, a NaN, makes l and o NaNs. Where mx is -inf, every weight
+         is 0. */
+#pragma unroll
+      for (int x = 0; x < X; x++) at[x] = mx[x] == -INFINITY ? (A)0 : mx[x];
+#pragma unroll
+      for (int n = 0; n < 8; n++)
+#pragma unroll
+        for (int e = 0; e < 4; e++) {
+          s[n][e] = exp_neg(s[n][e] - at[e / L]);
+          t[e / L][e % L] = t[e / L][e % L] + s[n][e];
+        }
+#pragma unroll
+      for (int h = 4; h >= L; h /= 2)
+#pragma unroll
+        for (int e = 0; e < 4; e++)
+          t[e / L][e % L] = t[e / L][e % L] + __shfl_xor_sync(0xffffffff, t[e / L][e % L], h / L);
+#pragma unroll
+      for (int x = 0; x < X; x++) {
+        if (L == 2) t[x][0] = t[x][0] + t[x][L - 1];
+        const bool on = sees[x] != 0 && mx[x] != -INFINITY;
+        const A al = mx[x] < INFINITY ? exp_neg(m[x] - at[x]) : (A)NAN;
+        alpha[x] = on ? al : (A)1;
+        l[x] = on ? fma_(al, l[x], t[x][0]) : l[x];
+        m[x] = on ? mx[x] : m[x];
+      }
+      fill<L, A>(s, keeps, c, 0); /* the weights output 2 drops, past the sum */
+      P(w, un.rows, Q, Ks, V, W).put(s);
     }
-    staged(); /* v's region is free, the next k is here */
-    if (kn < seen.end) stage_v(kn);
+
+#pragma unroll
+    for (int cc = 0; cc < P::COLS; cc += P::VC) {
+      if (cc > 0 && cc >= ndv) break;
+      const int n = ndv - cc < P::VC ? ndv - cc : P::VC;
+      if (cc > 0) chunk_v(kb, cc);
+      staged(); /* and, where ahead, k's chunk is read */
+      if (ahead && kn < seen.end) chunk_k(kn, 0);
+      /* whether a value of the chunk is not finite */
+      int bad = 0;
+      if (HOW == RARE && !scores) {
+#pragma unroll 1
+        for (int e = threadIdx.x; e < KEYS * n; e += AT)
+          bad |= !(fabs(P::value(dt, V[e / n * P::VS + e % n])) < INFINITY);
+        bad = __syncthreads_or(bad);
+      }
+      if (!scores && !bad) P(w, un.rows, Q, Ks, V, W).pv(o, s, alpha, cc, n);
+      if (HOW == RARE && bad) {
+        /* The pairs each row sees and keeps, fused in increasing key from
+           +0, then fused into o. */
+        A y[P::VC / 8][4] = {};
+        const P mul(w, un.rows, Q, Ks, V, W);
+#pragma unroll 1
+        for (int j = 0; j < KEYS; j++) {
+          A p[X];
+          mul.weights_of(j, s, p);
+#pragma unroll
+          for (int h = 0; h < P::VC / 8; h++) {
+            if (P::column(0, h, 0) >= n) break;
+#pragma unroll
+            for (int i = 0; i < L; i++) {
+              const A v = P::value(dt, V[j * P::VS + P::column(c, h, i)]);
+#pragma unroll
+              for (int x = 0; x < X; x++)
+                if ((sees[x] & keeps[x]) >> j & 1) y[h][L * x + i] = fma_(p[x], v, y[h][L * x + i]);
+            }
+          }
+        }
+#pragma unroll
+        for (int h = 0; h < P::VC / 8; h++)
+#pragma unroll
+          for (int e = 0; e < 4; e++)
+            o[cc / 8 + h][e] = fma_(alpha[e / L], o[cc / 8 + h][e], y[h][e]);
+      }
+      if (!ahead) __syncthreads(); /* the chunk is read */
+    }
     kb = kn;
   }
 
-  if (HOW == SCORES) return DONE;
-  if (HOW != CAREFUL) {
-    float most = 0;
-#pragma unroll
-    for (int n = 0; n < MMA_DVC / 8; n++)
-#pragma unroll
-      for (int e = 0; e < 4; e++) most = max_nan(most, fabsf(o[n][e]));
-    if (__syncthreads_or(!(most < INFINITY))) return CAREFUL;
-  }
+  /* Every copy is in, a unit's that sees no block included, before o goes
+     over them, and the last chunk is read. */
+  staged();
+  if (scores) return false;
 
   /* o by whole rows through shared memory, with each row's l past its
      columns, and lse. */
-  float *O = (float *)Qs;
-  static_assert(2 * MMA_RT == MMA_RT + 2 * KEYS, "o's rows fill q's, k's and v's");
+  constexpr int OS = P::COLS + 8;
+  A *O = (A *)(smem + (size_t)w[NX_ATT_SHARED]);
 #pragma unroll
-  for (int x = 0; x < 2; x++) {
-    float *y = O + (r0 + 8 * x) * MMA_S;
-#pragma unroll
-    for (int n = 0; n < MMA_DVC / 8; n++)
-      *(float2 *)(y + 8 * n + 2 * t4) = make_float2(o[n][2 * x], o[n][2 * x + 1]);
-    if (t4 == 0) y[MMA_DVC] = l[x];
+  for (int e = 0; e < 4; e++) {
+    A *z = O + (r0 + RS * (e / L)) * OS;
+    if (e % L == 0) P::lay(o, e, z, c);
+    if (c == 0) z[P::COLS] = l[e / L];
   }
   __syncthreads();
-  const results<float> to(w, c);
-  store_rows(to, c.rows, dv, cbase, O);
+  const results<A> to(w, un);
+  const bool bad = store_rows<P::COLS>(to, un.rows, dv, c0, O);
 #pragma unroll
-  for (int x = 0; x < 2; x++)
-    if (r0 + 8 * x < c.rows && t4 == 0 && cb == 0) to.put_lse(r0 + 8 * x, m[x], l[x]);
-  return DONE;
+  for (int x = 0; x < X; x++)
+    if (r0 + RS * x < un.rows && c == 0 && cb == 0) to.put_lse(r0 + RS * x, m[x], l[x]);
+  return bad;
 }
 
-/* The group's units under [HOW]: DONE, or the program to run them all by
-   next. Each program has a loop of its own: in one loop, ptxas would spill o
-   for each. */
-template <int HOW> __device__ __forceinline__ int mma_units(const u64 *w) {
+/* The group's units under [HOW]: whether an o of theirs is not finite. */
+template <class P, int HOW> __device__ __forceinline__ bool units(const u64 *w) {
   const int64_t dv = hw(w, NX_ATT_DV);
-  const int64_t ncols = dv > MMA_DVC ? (dv + MMA_DVC - 1) / MMA_DVC : 1;
-  int left = DONE;
+  const int64_t ncols = dv > P::COLS ? (dv + P::COLS - 1) / P::COLS : 1;
+  bool bad = false;
   for (int64_t cb = blockIdx.y; cb < ncols; cb += gridDim.y)
-    for (int64_t u = blockIdx.x; u < hw(w, NX_ATT_UNITS); u += gridDim.x) {
-      const int how = mma_unit<HOW>(w, cb, u);
-      left = how == DONE ? left : how;
-    }
-  return left;
+    for (int64_t u = blockIdx.x; u < hw(w, NX_ATT_UNITS); u += gridDim.x) bad |= run<P, HOW>(w, cb, u);
+  return __syncthreads_or(bad);
 }
 
-__device__ __noinline__ int mma_any(const u64 *w) { return mma_units<ANY>(w); }
-__device__ __noinline__ void mma_careful(const u64 *w) { mma_units<CAREFUL>(w); }
-__device__ __noinline__ void mma_scores(const u64 *w) { mma_units<SCORES>(w); }
+template <class P, int HOW> __device__ __noinline__ bool apart(const u64 *w) { return units<P, HOW>(w); }
 
-__device__ __forceinline__ void mma(const u64 *w) {
-  if (w[NX_ATT_FLAGS] & NX_ATT_SCORES) {
-    mma_scores(w);
-    return;
-  }
-  const bool plain = !w[NX_ATT_FLAGS] && !w[NX_ATT_KEEP] && !w[NX_ATT_PAGE];
-  int how = plain ? mma_units<WHOLE>(w) : ANY;
-  if (how == ANY) how = mma_any(w);
-  if (how == CAREFUL) mma_careful(w);
+/* Whether the rows of [n] elements of the array at header word [f] are whole
+   steps of P that lie on 16 bytes. */
+template <class P> __device__ __forceinline__ bool whole(const u64 *w, int f, int64_t n) {
+  const u64 *d = desc(w, f);
+  const int last = (int)w[NX_ATT_NLEAD] + 2;
+  u64 at = (u64)base(w, d) | d[1] * sizeof(typename P::T);
+  for (int x = 0; x < last; x++) at |= stride(d, x) * sizeof(typename P::T);
+  return at % 16 == 0 && n % P::STEP == 0 && stride(d, last) == 1;
+}
+
+template <class P> __device__ __forceinline__ void attention(const u64 *w) {
+  const int64_t dk = hw(w, NX_ATT_DK);
+  const bool plain = !w[NX_ATT_FLAGS] && !w[NX_ATT_KEEP] && !w[NX_ATT_PAGE] &&
+                     (!P::AHEAD || dk <= P::DC) &&
+                     holds<typename P::T>((int)(w[NX_ATT_DT] & 0xff)) &&
+                     whole<P>(w, NX_ATT_Q, dk) && whole<P>(w, NX_ATT_K, dk) &&
+                     whole<P>(w, NX_ATT_VALUES, hw(w, NX_ATT_DV));
+  if (w[NX_ATT_FLAGS] & NX_ATT_SCORES || (plain ? units<P, WHOLE>(w) : apart<P, ANY>(w)))
+    apart<P, RARE>(w);
 }
 
 } // namespace att
@@ -1896,19 +1591,13 @@ __device__ __forceinline__ void mma(const u64 *w) {
 #undef KEYS
 #undef AT
 
-/* The paths, each a kernel of its own: ptxas gives a kernel's functions their
-   registers together, so paths in one kernel would spill for one another. */
+/* The products, each a kernel of its own: ptxas gives a kernel's functions their
+   registers together, so products in one kernel would spill for one another. */
 
-namespace att {
-__device__ __forceinline__ void f32(const u64 *w) { simt<float, 128, NX_ATT_COLUMNS>(w); }
-__device__ __forceinline__ void f32_r16(const u64 *w) { simt<float, 16, NX_ATT_COLUMNS>(w); }
-__device__ __forceinline__ void f64(const u64 *w) { simt<double, 64, 64>(w); }
-} // namespace att
-
-#define ATTENTION(name, PATH)                                                  \
+#define ATTENTION(name, ...)                                                   \
   extern "C" __global__ void __launch_bounds__(NX_ATT_THREADS, 1)              \
       name(const __grid_constant__ attention_params p) {                       \
-    att::PATH((const u64 *)p.w);                                               \
+    att::attention<att::__VA_ARGS__>((const u64 *)p.w);                        \
   }
 
 #define ATTENTION_BITS(name, ...)                                              \

@@ -29,65 +29,71 @@ let set_bits_most n = Atomic.set bits_most (Int.max 0 (Int.min max_bits n))
 
 (* Paths *)
 
-(* A path: its kernel and its merge's, its rows of a tile, its columns of [o] a
-   group, its group's shared bytes past the tape's planes (attention.cu's
-   layouts: Simt, and the mma kernel's regions) and those of its staging region,
-   which fused multiply-adds lay over the planes: no tape runs while they
-   stage. *)
+(* A path: its kernel and its merge's, the most rows and the columns of [o] of a
+   group, the bytes of an element of [o], and the bytes of its shared memory for
+   [rows] rows, as attention.cu's [run] lays them: the weights, which the
+   tapes' planes may lie under, and what it stages. *)
 type path = {
   kernel : int;
   merge : int;
   rows : int;
   columns : int;
-  bytes : int;
-  stage : int;
+  size : int;
+  weights : rows:int -> int;
+  staged : rows:int -> dk:int -> int;
 }
 
-(* The shared bytes of the units' blocks seen. *)
-let seen = 8 * (K.att_threads / 32)
+(* The shared bytes of a row of [n] elements of [size] bytes. *)
+let staged_row size n = (size * n) + 16
 
-let fused name ~merge ~a ~rows ~columns =
-  let keys = K.att_keys and pad = if a = 4 then 4 else 2 in
-  let stage =
-    Int.max ((32 * (rows + pad)) + (32 * (keys + pad))) (32 * columns)
+let fused name ~merge size =
+  let rows = 512 / size and dims = 128 / size in
+  let columns = K.att_columns * 4 / size in
+  let staged ~rows ~dk =
+    let k = K.att_keys * staged_row size dims
+    and v = K.att_keys * staged_row size (columns / 2)
+    and q = rows * staged_row size dims in
+    if dk <= dims then q + Int.max k v else Int.max (k + q) v
   in
-  let floats =
-    stage + (keys * (rows + pad)) + (4 * rows) + K.att_threads + (8 * rows)
-  in
-  (* Each row's visible keys, first element and kept keys, and each key's first
-     elements in k and v. *)
-  let words = (3 * rows) + (2 * keys) in
   {
     kernel = Launch.kernel name;
     merge = Launch.kernel merge;
     rows;
     columns;
-    bytes = (a * floats) + (8 * words) + seen;
-    stage = a * stage;
+    size;
+    weights = (fun ~rows -> K.att_keys * staged_row size rows);
+    staged;
   }
 
-let f32 rows name =
-  fused name ~merge:"attention_merge_f32" ~a:4 ~rows ~columns:K.att_columns
-
-let path_f32 = f32 128 "attention_f32"
-let path_f32_r16 = f32 16 "attention_f32_r16"
-
-let path_f64 =
-  fused "attention_f64" ~merge:"attention_merge_f64" ~a:8 ~rows:64 ~columns:64
+let path_f32 = fused "attention_f32" ~merge:"attention_merge_f32" 4
+let path_f64 = fused "attention_f64" ~merge:"attention_merge_f64" 8
 
 let path_mma =
+  let row = staged_row 2 K.att_mma_dk in
   {
     path_f32 with
     kernel = Launch.kernel "attention_mma";
-    bytes = (2 * (128 + (2 * K.att_keys)) * (K.att_mma_dk + 8)) + seen;
-    stage = 0;
+    weights = (fun ~rows:_ -> 0);
+    staged =
+      (fun ~rows ~dk ->
+        if dk <= K.att_mma_dk then (rows + (2 * K.att_keys)) * row
+        else (rows + K.att_keys) * row);
   }
 
-(* A path's byte where its own shared memory starts past [planes] bytes of
-   the tape's planes, and its shared bytes in all. *)
-let layout path ~planes =
-  let start = Int.max 0 (planes - path.stage + 15) land lnot 15 in
-  (start, start + path.bytes)
+(* The threads of a warp and the rows it takes. *)
+let warp_threads = 32
+let warp_rows = 16
+
+(* [path]'s byte where its own shared memory starts for queries of [dk]
+   dimensions, beside [planes] bytes of a tape's planes, and its group's shared
+   bytes. *)
+let layout path ~warps ~dk ~planes =
+  let rows = warps * warp_rows in
+  let weights = path.weights ~rows in
+  let start = Int.max 0 (planes - weights + 15) land lnot 15 in
+  let blocks_seen = 8 * warps in
+  let run = weights + path.staged ~rows ~dk + blocks_seen in
+  (start, start + Int.max run (rows * (path.columns + 8) * path.size))
 
 let is_narrow = function
   | D.Any (D.Float16 | D.Bfloat16) -> true
@@ -315,7 +321,7 @@ type geometry = {
   rows : load option;
   o : load;
   lse : load;
-  paths : path list;
+  path : path;
 }
 
 (* The loop's shape. *)
@@ -466,7 +472,7 @@ let set_pair_tape ws (t : tape) ~v =
   set ws K.att_tape_out (List.hd t.outs);
   set ws K.att_v v
 
-let launch kernel ws ~refs ~groups ~shared =
+let launch ?(threads = K.att_threads) kernel ws ~refs ~groups ~shared =
   {
     Launch.kernel;
     size = 8 * K.att_words;
@@ -475,7 +481,7 @@ let launch kernel ws ~refs ~groups ~shared =
     args =
       {
         Rig.Submission.groups;
-        threads = (K.att_threads, 1, 1);
+        threads = (threads, 1, 1);
         shared;
         params = ws.b;
       };
@@ -649,22 +655,21 @@ let bits_of g x along band ~from =
       | r -> (
           match attempt t r with None -> attempt t None | b -> b))
 
-(* [path]'s cut of a call's queries: the heads of a group and rows of a head a
-   unit, its chunks of the group's heads, its tiles of the rows and its chunks
-   of o's columns. *)
-let cut g path =
-  let gq = g.hq / g.hk and rt = (path : path).rows in
+(* [path]'s cut of a call's queries into units of [rows] rows: the heads of a
+   group and rows of a head a unit, its chunks of the group's heads, its tiles
+   of the rows and its chunks of o's columns. *)
+let cut g rt =
+  let gq = g.hq / g.hk in
   let hg = Int.min gq (Int.max 1 (rt / Int.min g.tq rt)) in
   let tr = Int.min g.tq (rt / hg) in
-  let ncols = Int.max 1 (ceil_div g.dv path.columns) in
+  let ncols = Int.max 1 (ceil_div g.dv g.path.columns) in
   (hg, tr, ceil_div gq hg, ceil_div g.tq tr, ncols)
 
-(* The keys' parts and a part's blocks. They follow the groups of the call's
-   first path, whichever path runs: a tile of 16 rows, taken where a program
-   leaves a tile of 128 too little shared memory, keeps the call's
+(* The keys' parts and a part's blocks. They follow the path's largest groups,
+   whatever the launch's: a tape that leaves a group fewer rows keeps the call's
    association. *)
 let parts g =
-  let _, _, chunks, tiles, ncols = cut g (List.hd g.paths) in
+  let _, _, chunks, tiles, ncols = cut g g.path.rows in
   let groups = g.nb * g.hk * chunks * tiles * ncols and n = blocks g in
   let want =
     if groups >= parts_aim || n < 8 then 1
@@ -688,10 +693,12 @@ type pass =
   | Results of { mask : bits option; keep : bits option; score : output option }
   | Scores of load
 
-(* The step of [pass] over [band] on the first of [g]'s paths whose tape's
-   planes fit beside it. Every band leaves its rows' states at their places in
-   the call, so the parts merge after the last one. [None] where output 1's tape
-   does not run in the kernel or does not fit a launch. *)
+(* The step of [pass] over [band], in groups of the fewest warps that hold the
+   call's rows, at most [g.path.rows], or of the most where its groups leave
+   multiprocessors idle, so that more threads copy, and fewer where a tape's
+   planes leave them no room. Every band leaves its rows' states at their places in the call, so
+   the parts merge after the last one. [None] where output 1's tape does not run
+   in the kernel or does not fit a launch. *)
 let main g (band : band) pass =
   let mask, keep, score, scores =
     match pass with
@@ -703,21 +710,31 @@ let main g (band : band) pass =
     if Option.is_some scores then (1, blocks g) else parts g
   in
   let loads = match score with None -> [||] | Some x -> x.loads in
+  let path = g.path in
   let attempt tape =
-    let planes v =
-      match tape with None -> 0 | Some t -> plane_bytes t (v * K.att_threads)
+    let layout warps v =
+      let planes =
+        match tape with
+        | None -> 0
+        | Some t -> plane_bytes t (v * warps * warp_threads)
+      in
+      layout path ~warps ~dk:g.dk ~planes
     in
-    let fits path =
-      let shared v = snd (layout path ~planes:(planes v)) in
-      Option.map (fun v -> (path, v)) (elements shared)
+    let rec fit warps =
+      match elements (fun v -> snd (layout warps v)) with
+      | Some v -> Some (warps, v)
+      | None -> if warps = 1 then None else fit (warps / 2)
     in
-    match List.find_map fits g.paths with
+    let fewest = ceil_div (Int.min path.rows (g.hq / g.hk * g.tq)) warp_rows in
+    let _, tr, chunks, _, ncols = cut g (fewest * warp_rows) in
+    let groups = band.heads * chunks * ceil_div band.rows tr * ncols * nparts in
+    match fit (if groups < Contract.sms then path.rows / warp_rows else fewest) with
     | None -> None
-    | Some (path, v) -> (
-        let hg, tr, chunks, _, ncols = cut g path in
+    | Some (warps, v) -> (
+        let hg, tr, chunks, _, ncols = cut g (warps * warp_rows) in
         let tiles = ceil_div band.rows tr in
         let units = band.heads * chunks * tiles in
-        let start, shared = layout path ~planes:(planes v) in
+        let start, shared = layout warps v in
         (* Slots: the arrays read, then o, lse and the workspace or the
            scores. *)
         let reads =
@@ -812,6 +829,7 @@ let main g (band : band) pass =
             in
             let l =
               launch path.kernel ws ~refs ~shared
+                ~threads:(warps * warp_threads)
                 ~groups:(Int.min units 0x7fffffff, Int.min ncols 65535, nparts)
             in
             let last =
@@ -1036,15 +1054,10 @@ let attention (type v s w r c) (p : P.t) ~scale ~(o : (w, r) A.t)
   else
     let acc = D.Any (A.dtype lse) and dt = D.Any (A.dtype q) in
     let f64 = acc = D.Any D.Float64 in
-    let gq = hq / hk in
-    (* The path by the dtypes and the extents; on fused multiply-adds, a
-       tile of 16 rows where a tile of 128 leaves its tape's planes too
-       little room, which changes no bit. *)
-    let paths =
-      if f64 then [ path_f64 ]
-      else if is_narrow dt && dk <= K.att_mma_dk then [ path_mma ]
-      else if gq * tq <= 16 then [ path_f32_r16 ]
-      else [ path_f32; path_f32_r16 ]
+    let path =
+      if f64 then path_f64
+      else if is_narrow dt then path_mma
+      else path_f32
     in
     let g =
       {
@@ -1073,7 +1086,7 @@ let attention (type v s w r c) (p : P.t) ~scale ~(o : (w, r) A.t)
         rows = Option.map (fun r -> load_of (A.Any r)) rows;
         o = load_of (A.Any o);
         lse = load_of (A.Any lse);
-        paths;
+        path;
       }
     in
     let user = Array.of_list (List.map load_of (Iarray.to_list loads)) in
@@ -1087,7 +1100,7 @@ let attention (type v s w r c) (p : P.t) ~scale ~(o : (w, r) A.t)
     in
     let shown = along 0 and kept = along 2 in
     let bands =
-      let _, tr, _, _, _ = cut g (List.hd paths) in
+      let _, tr, _, _, _ = cut g path.rows in
       bands g ~tr (List.filter_map Fun.id [ shown; kept ])
     in
     (* The byte past output [k]'s bits of any band from byte [from]: the first
