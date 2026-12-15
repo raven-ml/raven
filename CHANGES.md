@@ -200,6 +200,12 @@ New:
 - `Nx.attention` under `Nx.causal` and no lengths takes 15 to 30 µs less a call
   on an RTX 5000 Ada, outside `Rune.jit`: the constants of its mask are folded
   before the GPU reads it.
+- On the CPU, `Nx.svd` and `Nx.eigh` of real matrices sum their matrix-vector
+  products' parts in vector lanes: on a Core Ultra 5 235, `Nx.svd` of a float32
+  matrix of order 1024 takes 123 ms on one core, from 253, and of order 4096
+  8.3 s, from 15.1; of a float64 matrix of order 1024 252 ms, from 315.
+  `Nx.eigh` of a float32 matrix of order 1024 takes 60 ms, from 83. Results
+  keep their bits.
 - On the CPU, `Nx.eig` and `Nx.eigvals` reduce the matrix to Hessenberg form by
   blocks, as LAPACK's `xGEHRD` does, its updates as products: on a Core Ultra
   5 235, `Nx.eig` of a float64 matrix of order 1024 takes 1.05 s on one core,

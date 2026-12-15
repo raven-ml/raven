@@ -1432,13 +1432,28 @@ static int F(back)(F(vectors) p, arena *s) {
    index; it is staged transposed, which on a Hermitian matrix swaps the
    triangles: a's lower triangle is read. */
 
+/* [name]: a sum in [p] parts by the index mod p, as p lanes of a vector
+   on reals; complex products, fused multiply-adds that vectors lack, part
+   by part. ADD_PARTS adds conj(a[l]) b[l] to part l < p. */
+#if CPLX
+#define PARTS(p, name) T name[p]
+#define ADD_PARTS(s, a, b, p) \
+  for (int l_ = 0; l_ < (p); l_++) (s)[l_] += MUL(CONJ((a)[l_]), (b)[l_])
+#else
+#define PARTS(p, name) T __attribute__((vector_size((p) * sizeof(T)))) name
+#define ADD_PARTS(s, a, b, p)                                             \
+  do {                                                                    \
+    PARTS(p, a_), b_;                                                     \
+    memcpy(&a_, a, sizeof a_), memcpy(&b_, b, sizeof b_), (s) += a_ * b_; \
+  } while (0)
+#endif
+
 /* xᴴ y over [n] elements, in four parts by the index mod 4 so that no
    addition waits on the one before. */
 static T F(dot)(const T *x, const T *y, int64_t n) {
-  T p[4] = {0, 0, 0, 0};
+  PARTS(4, p) = {0};
   int64_t r = 0;
-  for (; r + 4 <= n; r += 4)
-    for (int q = 0; q < 4; q++) p[q] += MUL(CONJ(x[r + q]), y[r + q]);
+  for (; r + 4 <= n; r += 4) ADD_PARTS(p, x + r, y + r, 4);
   for (; r < n; r++) p[r & 3] += MUL(CONJ(x[r]), y[r]);
   return (p[0] + p[1]) + (p[2] + p[3]);
 }
@@ -1447,9 +1462,9 @@ static T F(dot)(const T *x, const T *y, int64_t n) {
    triangle and its diagonal's real parts read, columns [ld] apart
    (xHEMV), into rows [j0, h) of [y]: the columns' products below their
    diagonal and their products with v. By four columns at a time, which
-   update y and take their products with v in one pass over their rows,
-   each product in two parts, by rows' parity, so that none waits on its
-   own additions. */
+   update y's rows 32 at a time, then take their products with v on those
+   rows from the cache, each product in two parts, by rows' parity, so
+   that none waits on its own additions. */
 static void F(hemv_block)(const T *restrict a, int64_t h, int64_t ld,
                           const T *restrict v, int64_t j0, int64_t j1,
                           T *restrict y) {
@@ -1457,7 +1472,8 @@ static void F(hemv_block)(const T *restrict a, int64_t h, int64_t ld,
   for (int64_t j = j0; j < j1; j += 4) {
     int64_t e = j + 4 < j1 ? j + 4 : j1;
     const T *c[4];
-    T vq[4], t[4] = {0, 0, 0, 0}, s[4][2] = {{0, 0}, {0, 0}, {0, 0}, {0, 0}};
+    T vq[4], t[4] = {0, 0, 0, 0};
+    PARTS(2, s[4]) = {0};
     for (int q = 0; q < 4; q++) {
       c[q] = a + (j + q < e ? j + q : j) * ld;
       vq[q] = j + q < e ? v[j + q] : 0;
@@ -1470,15 +1486,14 @@ static void F(hemv_block)(const T *restrict a, int64_t h, int64_t ld,
         t[q - j] += MUL(CONJ(c[q - j][r]), v[r]);
       }
     }
-    for (int64_t r = e; r < h; r += 2)
-      for (int l = 0; l < 2 && r + l < h; l++) {
-        T vr = v[r + l], u = y[r + l];
-        for (int q = 0; q < 4; q++) {
-          u += MUL(c[q][r + l], vq[q]);
-          s[q][l] += MUL(CONJ(c[q][r + l]), vr);
-        }
-        y[r + l] = u;
-      }
+    int64_t r = e;
+    for (int64_t g = e; g < h; g += 32) {
+      for (int64_t i = g; i < h && i < g + 32; i++)
+        for (int q = 0; q < 4; q++) y[i] += MUL(c[q][i], vq[q]);
+      for (; r + 2 <= h && r < g + 32; r += 2)
+        for (int q = 0; q < 4; q++) ADD_PARTS(s[q], c[q] + r, v + r, 2);
+    }
+    for (int q = 0; r < h && q < 4; q++) s[q][0] += MUL(CONJ(c[q][r]), v[r]);
     for (int64_t q = j; q < e; q++)
       y[q] += t[q - j] + (s[q - j][0] + s[q - j][1]);
   }
@@ -3930,11 +3945,10 @@ static void F(mvh)(int64_t m, int64_t n, const T *a, int64_t lda,
   for (; j + 4 <= n; j += 4) {
     const T *c[4] = {a + j * lda, a + (j + 1) * lda, a + (j + 2) * lda,
                      a + (j + 3) * lda};
-    T p[4][4] = {{0}};
+    PARTS(4, p[4]) = {0};
     int64_t r = 0;
     for (; r + 4 <= m; r += 4)
-      for (int l = 0; l < 4; l++)
-        for (int q = 0; q < 4; q++) p[q][l] += MUL(CONJ(c[q][r + l]), x[r + l]);
+      for (int q = 0; q < 4; q++) ADD_PARTS(p[q], c[q] + r, x + r, 4);
     for (; r < m; r++)
       for (int q = 0; q < 4; q++) p[q][r & 3] += MUL(CONJ(c[q][r]), x[r]);
     for (int q = 0; q < 4; q++)
@@ -5623,6 +5637,8 @@ static int F(matrix)(const call *c, int64_t b, T *w, arena *s) {
 #undef CK
 #undef MUL
 #undef DIV
+#undef PARTS
+#undef ADD_PARTS
 #undef TOLMUL
 #undef SAFMIN
 #undef EPS
