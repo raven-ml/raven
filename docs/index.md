@@ -33,6 +33,7 @@ Packages that release on their own schedule, such as Ymir, Jord and Mynd, live i
 
 - [Installation](manual/installation.md) — system dependencies, opam setup, building from source
 - [Roadmap](roadmap.md) — what works today and what's coming
+- [Freestanding Raven](roadmap-freestanding.md) — our plan to run models with no operating system, GPU driver or vendor compiler
 - [Updates](blog/index.md) — progress reports on Raven's development
 - [Introduction](manual/introduction.md) — vision and philosophy
 - [Support Raven](support-raven.md) — sponsorship and contributing
