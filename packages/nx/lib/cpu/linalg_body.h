@@ -201,19 +201,21 @@ static void F(divide)(T *x, int64_t r, T d) {
 }
 
 /* A leaf's columns: the [h] × [n] [a], rows [ld] apart, copied out into
-   [q], column c's real parts at q[c·hw], then on complex dtypes its
-   imaginary parts lp = h + PAD after, hw = lp or 2 lp, so that a column
-   streams and complex products run on reals in a vector's lanes. In
-   place, each of a column's elements is a line of its own, rows a power
-   of two apart sharing one set of the cache. Reals are copied by
+   [q], column c's real parts at q[c·hw], hw the pitch of h + PAD rows of
+   its parts, on complex dtypes its imaginary ones lp = hw / 2 after, so
+   that a column streams and complex products run on reals in a vector's
+   lanes. In place, each of a column's elements is a line of its own, rows
+   a power of two apart sharing one set of the cache. Reals are copied by
    nx_copy_box's square blocks; complex numbers row by row, each row's
    parts into its columns' two, in one pass. [q] holds n·hw reals. */
-static int64_t F(leaf_pitch)(int64_t h) { return (CPLX + 1) * (h + PAD); }
+static int64_t F(leaf_pitch)(int64_t h) {
+  return pitch((CPLX + 1) * (h + PAD), sizeof(R));
+}
 
 static void F(leaf_in)(R *q, const T *a, int64_t h, int64_t n, int64_t ld) {
   int64_t hw = F(leaf_pitch)(h);
 #if CPLX
-  int64_t lp = h + PAD;
+  int64_t lp = hw / 2;
   for (int64_t i = 0; i < h; i++) {
     const R *r = (const R *)(a + i * ld);
     for (int64_t c = 0; c < n; c++) {
@@ -231,7 +233,7 @@ static void F(leaf_out)(T *a, const R *q, int64_t h, int64_t n,
                         int64_t ld) {
   int64_t hw = F(leaf_pitch)(h);
 #if CPLX
-  int64_t lp = h + PAD;
+  int64_t lp = hw / 2;
   for (int64_t i = 0; i < h; i++) {
     R *r = (R *)(a + i * ld);
     for (int64_t c = 0; c < n; c++) {
@@ -329,7 +331,7 @@ static int F(upper)(const T *u, int64_t n, int64_t ld, T *x, int64_t r,
    and im y takes re x im l, then im x (−re l). */
 static int F(rleaf)(const T *l, int64_t n, int64_t ld, T *x, int64_t r,
                     int64_t ldx, arena *s) {
-  int64_t lp = r + PAD, hw = F(leaf_pitch)(r);
+  int64_t hw = F(leaf_pitch)(r), lp = hw / (CPLX + 1);
   R *q = room(s, n * hw * (int64_t)sizeof(R));
   if (q == NULL) return 0;
   nx_cpu_gemv gemv = nx_cpu_table->gemv[RDT];
@@ -468,7 +470,7 @@ static int F(solve)(solve kind, const T *l, int64_t n, int64_t ld, T *x,
    failed. */
 static int F(potf2)(T *a, int64_t n, int64_t ld, arena *s) {
   if (n == 0) return 1;
-  int64_t lp = n + PAD, hw = F(leaf_pitch)(n);
+  int64_t hw = F(leaf_pitch)(n), lp = hw / (CPLX + 1);
   R *q = room(s, n * hw * (int64_t)sizeof(R));
   if (q == NULL) return -1;
   nx_cpu_gemv gemv = nx_cpu_table->gemv[RDT];
@@ -679,7 +681,7 @@ static void F(greater)(F(lanes) v, F(lanes) *top) {
    (−re u). */
 static int F(crout)(T *a, int64_t m, int64_t b, int64_t ld, int64_t j0,
                     int64_t n, int64_t *pivots, arena *s) {
-  int64_t h = m - j0, lp = h + PAD, hw = F(leaf_pitch)(h);
+  int64_t h = m - j0, hw = F(leaf_pitch)(h), lp = hw / (CPLX + 1);
   R *q = room(s, n * hw * (int64_t)sizeof(R));
   if (q == NULL) return 0;
   nx_cpu_gemv gemv = nx_cpu_table->gemv[RDT];
@@ -1344,7 +1346,7 @@ static int F(form)(const F(block) *b, arena *s) {
 /* Vectors [j0, j1) of [p] through its blocks. */
 static int F(through)(const F(vectors) *p, int64_t j0, int64_t j1,
                       arena *s) {
-  int64_t m = j1 - j0, h = p->h, ld = h + PAD, k = p->k;
+  int64_t m = j1 - j0, h = p->h, ld = pitch(h, sizeof(T)), k = p->k;
   T *y = nx_cpu_take(m * (ld + NB) * (int64_t)sizeof(T)), *w = y + m * ld;
   if (y == NULL) return 0;
   for (int64_t j = j0; j < j1; j++) {
@@ -4608,12 +4610,12 @@ static int F(svd)(const call *c, int64_t b, T *x, arena *s) {
    eigenvalues a 2 × 2 block. The eigenvectors X of S come by back
    substitution (xTREVC3), then v = P D Q Z X (xGEBAK), each column of
    unit norm with its largest element real (xGEEV). The matrix is
-   column-major, element (i, j) at a[i + j·n], so that the routines follow
-   LAPACK's index for index; v is row-major from Z X on. */
+   column-major, element (i, j) at a[i + j·ld], ld n's pitch, so that the
+   routines follow LAPACK's index for index; v is row-major from Z X on. */
 
 /* The relative spacing of the dtype's numbers: LAPACK's precision. */
 #define ULP (2 * EPS)
-#define M(x, i, j) (x)[(i) + (j) * n]
+#define M(x, i, j) (x)[(i) + (j) * ld]
 
 /* |re| + |im| of the complex [x]. */
 static R F(cabs1)(C x) {
@@ -4648,7 +4650,8 @@ static void F(exchange)(T *x, T *y, int64_t n, int64_t s) {
    columns [lo, hi] between are scaled by powers of 2 until each row's and
    column's norms are within 5% of balanced. [scale] takes, outside
    [lo, hi], the index each was swapped with, inside, its scale. */
-static void F(gebal)(T *a, int64_t n, int64_t *lo, int64_t *hi, R *scale) {
+static void F(gebal)(T *a, int64_t n, int64_t ld, int64_t *lo, int64_t *hi,
+                     R *scale) {
   int64_t k = 0, l = n - 1;
   *lo = 0;
   *hi = n - 1;
@@ -4665,7 +4668,7 @@ static void F(gebal)(T *a, int64_t n, int64_t *lo, int64_t *hi, R *scale) {
       scale[l] = (R)i;
       if (i != l) {
         F(exchange)(&M(a, 0, i), &M(a, 0, l), l + 1, 1);
-        F(exchange)(&M(a, i, k), &M(a, l, k), n - k, n);
+        F(exchange)(&M(a, i, k), &M(a, l, k), n - k, ld);
       }
       noconv = 1;
       if (l == 0) {
@@ -4687,7 +4690,7 @@ static void F(gebal)(T *a, int64_t n, int64_t *lo, int64_t *hi, R *scale) {
       scale[k] = (R)j;
       if (j != k) {
         F(exchange)(&M(a, 0, j), &M(a, 0, k), l + 1, 1);
-        F(exchange)(&M(a, j, k), &M(a, k, k), n - k, n);
+        F(exchange)(&M(a, j, k), &M(a, k, k), n - k, ld);
       }
       noconv = 1;
       k++;
@@ -4702,9 +4705,9 @@ static void F(gebal)(T *a, int64_t n, int64_t *lo, int64_t *hi, R *scale) {
     noconv = 0;
     for (int64_t i = k; i <= l; i++) {
       R c = F(norm)(&M(a, k, i), l - k + 1, 1);
-      R r = F(norm)(&M(a, i, k), l - k + 1, n);
+      R r = F(norm)(&M(a, i, k), l - k + 1, ld);
       T x = M(a, F(iamax)(&M(a, 0, i), l + 1, 1), i);
-      T y = M(a, i, k + F(iamax)(&M(a, i, k), n - k, n));
+      T y = M(a, i, k + F(iamax)(&M(a, i, k), n - k, ld));
       R ca = F(lapy3)(REAL(x), IMAG(x), 0), ra = F(lapy3)(REAL(y), IMAG(y), 0);
       if (c == 0 || r == 0) continue;
       R g = r / 2, f = 1, s = c + r;
@@ -4728,10 +4731,10 @@ static void F(gebal)(T *a, int64_t n, int64_t *lo, int64_t *hi, R *scale) {
   }
 }
 
-/* c ← (I − τ v vᴴ) c for the [m] × [k] [c], columns [n] apart, v's [m]
+/* c ← (I − τ v vᴴ) c for the [m] × [k] [c], columns [ld] apart, v's [m]
    elements adjacent (xLARF from the left). [w] holds k elements. */
 static void F(larf_left)(const T *v, T tau, int64_t m, int64_t k, T *c,
-                         int64_t n, T *w) {
+                         int64_t ld, T *w) {
   if (tau == 0) return;
   for (int64_t j = 0; j < k; j++) {
     T s = 0;
@@ -4742,10 +4745,10 @@ static void F(larf_left)(const T *v, T tau, int64_t m, int64_t k, T *c,
     for (int64_t i = 0; i < m; i++) M(c, i, j) -= MUL(v[i], w[j]);
 }
 
-/* c ← c (I − τ v vᴴ) for the [m] × [k] [c], columns [n] apart (xLARF from
-   the right). [w] holds m elements. */
+/* c ← c (I − τ v vᴴ) for the [m] × [k] [c], columns [ld] apart (xLARF
+   from the right). [w] holds m elements. */
 static void F(larf_right)(const T *v, T tau, int64_t m, int64_t k, T *c,
-                          int64_t n, T *w) {
+                          int64_t ld, T *w) {
   if (tau == 0) return;
   for (int64_t i = 0; i < m; i++) w[i] = 0;
   for (int64_t j = 0; j < k; j++)
@@ -4760,14 +4763,15 @@ static void F(larf_right)(const T *v, T tau, int64_t m, int64_t k, T *c,
    I − τ_i v vᴴ with v[i + 1] = 1 and v[i + 2 … hi] in a's column i below
    H (xGEHD2). [tau] takes n − 1 elements, 0 outside [lo, hi); [w] holds
    n. */
-static void F(gehd2)(T *a, int64_t n, int64_t lo, int64_t hi, T *tau, T *w) {
+static void F(gehd2)(T *a, int64_t n, int64_t ld, int64_t lo, int64_t hi,
+                     T *tau, T *w) {
   for (int64_t i = 0; i < n - 1; i++) tau[i] = 0;
   for (int64_t i = lo; i < hi; i++) {
     T *v = &M(a, i + 1, i), alpha = *v;
     tau[i] = F(reflector)(&alpha, v + 1, hi - i - 1, 1);
     *v = 1;
-    F(larf_right)(v, tau[i], hi + 1, hi - i, &M(a, 0, i + 1), n, w);
-    F(larf_left)(v, CONJ(tau[i]), hi - i, n - i - 1, &M(a, i + 1, i + 1), n,
+    F(larf_right)(v, tau[i], hi + 1, hi - i, &M(a, 0, i + 1), ld, w);
+    F(larf_left)(v, CONJ(tau[i]), hi - i, n - i - 1, &M(a, i + 1, i + 1), ld,
                  w);
     *v = alpha;
   }
@@ -4781,7 +4785,7 @@ static void F(gehd2)(T *a, int64_t n, int64_t lo, int64_t hi, T *tau, T *w) {
 
 /* Whether H's subdiagonal element (k, k − 1) is negligible in the active
    block [lo, hi] (Ahues and Tisseur's test, as xLAHQR). */
-static int F(negligible)(const T *h, int64_t n, int64_t k, int64_t lo,
+static int F(negligible)(const T *h, int64_t ld, int64_t k, int64_t lo,
                          int64_t hi, R smlnum) {
   if (F(magnitude)(M(h, k, k - 1)) <= smlnum) return 1;
   R tst = F(magnitude)(M(h, k - 1, k - 1)) + F(magnitude)(M(h, k, k));
@@ -4807,7 +4811,7 @@ static int F(negligible)(const T *h, int64_t n, int64_t k, int64_t lo,
    a rotation's block, whose diagonals are rounding errors, coupled by an
    element of order u² that each sweep keeps at that order, it compares
    the coupling with the diagonals alone. */
-static int64_t F(split)(const T *h, int64_t n, int64_t l, int64_t i) {
+static int64_t F(split)(const T *h, int64_t ld, int64_t l, int64_t i) {
   R norm = 0;
   for (int64_t j = l; j <= i; j++)
     norm = F(lapy3)(norm, F(norm)(&M(h, l, j), (j < i ? j + 1 : i) - l + 1, 1),
@@ -4819,12 +4823,12 @@ static int64_t F(split)(const T *h, int64_t n, int64_t l, int64_t i) {
 
 #if CPLX
 /* H's eigenvalues [lo, hi] into wr and wi by single-shift QR sweeps
-   (xLAHQR), H, columns [n] apart, made upper triangular under [wantt],
+   (xLAHQR), H, columns [ld] apart, made upper triangular under [wantt],
    and Z's rows [lo, hi] multiplied by the sweeps' rotations where [z] is
    not NULL. A block that 30 max(10, hi − lo + 1) iterations leave whole
    is split where F(split) finds; answers 0 where it finds nowhere. */
-static int F(lahqr)(int wantt, int64_t n, int64_t lo, int64_t hi, T *h, R *wr,
-                    R *wi, T *z) {
+static int F(lahqr)(int wantt, int64_t n, int64_t ld, int64_t lo, int64_t hi,
+                    T *h, R *wr, R *wi, T *z) {
   if (n == 0) return 1;
   if (lo == hi) {
     wr[lo] = REAL(M(h, lo, lo));
@@ -4853,7 +4857,7 @@ static int F(lahqr)(int wantt, int64_t n, int64_t lo, int64_t hi, T *h, R *wr,
     int64_t l = lo, its = 0;
     for (; its <= itmax; its++) {
       int64_t k = i;
-      while (k > l && !F(negligible)(h, n, k, lo, hi, smlnum)) k--;
+      while (k > l && !F(negligible)(h, ld, k, lo, hi, smlnum)) k--;
       l = k;
       if (l > lo) M(h, l, l - 1) = 0;
       if (l >= i) break;
@@ -4944,7 +4948,7 @@ static int F(lahqr)(int wantt, int64_t n, int64_t lo, int64_t hi, T *h, R *wr,
     }
     if (its > itmax) {
       /* Split by the normwise test, then iterate again on what remains. */
-      int64_t k = F(split)(h, n, l, i);
+      int64_t k = F(split)(h, ld, l, i);
       if (k == l) return 0;
       M(h, k, k - 1) = 0;
       kdefl = 0;
@@ -5065,13 +5069,13 @@ static void F(rots)(R *x, R *y, int64_t n, int64_t st, R c, R s) {
 }
 
 /* H's eigenvalues [lo, hi] into wr and wi by Francis double-shift QR
-   sweeps (xLAHQR), H, columns [n] apart, made quasi-triangular under
+   sweeps (xLAHQR), H, columns [ld] apart, made quasi-triangular under
    [wantt] with each complex pair a 2 × 2 block in xLANV2's form, and Z's
    rows [lo, hi] multiplied by the sweeps' reflectors where [z] is not
    NULL. A block that 30 max(10, hi − lo + 1) iterations leave whole is
    split where F(split) finds; answers 0 where it finds nowhere. */
-static int F(lahqr)(int wantt, int64_t n, int64_t lo, int64_t hi, R *h, R *wr,
-                    R *wi, R *z) {
+static int F(lahqr)(int wantt, int64_t n, int64_t ld, int64_t lo, int64_t hi,
+                    R *h, R *wr, R *wi, R *z) {
   if (n == 0) return 1;
   if (lo == hi) {
     wr[lo] = M(h, lo, lo);
@@ -5087,7 +5091,7 @@ static int F(lahqr)(int wantt, int64_t n, int64_t lo, int64_t hi, R *h, R *wr,
     int64_t l = lo, its = 0;
     for (; its <= itmax; its++) {
       int64_t k = i;
-      while (k > l && !F(negligible)(h, n, k, lo, hi, smlnum)) k--;
+      while (k > l && !F(negligible)(h, ld, k, lo, hi, smlnum)) k--;
       l = k;
       if (l > lo) M(h, l, l - 1) = 0;
       if (l >= i - 1) break;
@@ -5188,7 +5192,7 @@ static int F(lahqr)(int wantt, int64_t n, int64_t lo, int64_t hi, R *h, R *wr,
     }
     if (its > itmax) {
       /* Split by the normwise test, then iterate again on what remains. */
-      int64_t k = F(split)(h, n, l, i);
+      int64_t k = F(split)(h, ld, l, i);
       if (k == l) return 0;
       M(h, k, k - 1) = 0;
       kdefl = 0;
@@ -5204,7 +5208,7 @@ static int F(lahqr)(int wantt, int64_t n, int64_t lo, int64_t hi, R *h, R *wr,
                &M(h, i, i), &wr[i - 1], &wi[i - 1], &wr[i], &wi[i], &cs, &sn);
       if (wantt) {
         if (i2 > i)
-          F(rots)(&M(h, i - 1, i + 1), &M(h, i, i + 1), i2 - i, n, cs, sn);
+          F(rots)(&M(h, i - 1, i + 1), &M(h, i, i + 1), i2 - i, ld, cs, sn);
         F(rots)(&M(h, i1, i - 1), &M(h, i1, i), i - i1 - 1, 1, cs, sn);
       }
       if (z) F(rots)(&M(z, lo, i - 1), &M(z, lo, i), hi - lo + 1, 1, cs, sn);
@@ -5229,8 +5233,8 @@ static void F(cscale)(C *x, int64_t k, R f) {
    where an element would pass bignum. On reals, a complex pair's x, for
    its λ of positive imaginary part, fills two columns, its real and its
    imaginary parts. [cn] holds n reals and [x] n complex numbers. */
-static void F(trevc)(int64_t n, const T *s, const R *wr, const R *wi, T *xm,
-                     R *cn, C *x) {
+static void F(trevc)(int64_t n, int64_t ld, const T *s, const R *wr,
+                     const R *wi, T *xm, R *cn, C *x) {
   const R smlnum = TINY * ((R)n / ULP), bignum = (1 - ULP) / smlnum;
   for (int64_t j = 0; j < n; j++) {
     cn[j] = 0;
@@ -5342,7 +5346,7 @@ static void F(trevc)(int64_t n, const T *s, const R *wr, const R *wi, T *xm,
    iteration does not converge, is NaN in both. Answers 0 if an
    allocation failed. */
 static int F(eig)(const call *c, int64_t b, T *x, arena *s) {
-  int64_t n = c->n, nn = n * n;
+  int64_t n = c->n, ld = pitch(n, sizeof(T)), nn = n * ld;
   if (n == 0) return 1;
   T *a = x, *h = a + nn, *z = h + nn, *xm = z + nn, *tau = xm + nn,
     *ws = tau + n;
@@ -5351,7 +5355,8 @@ static int F(eig)(const call *c, int64_t b, T *x, arena *s) {
   C *xv = (C *)(cn + n);
   R *wo = (R *)matrix_at(c, c->nops, b);
   R *vo = c->vectors ? (R *)matrix_at(c, c->nops + 1, b) : NULL;
-  stage(c, 0, b, a, n, 1, s);
+  stage(c, 0, b, a, ld, 1, s);
+  for (int64_t j = 0; j < n; j++) memset(&M(a, n, j), 0, (ld - n) * sizeof(T));
   R big = 0;
   int finite = F(scan)(a, nn, &big);
   int64_t lo = 0, hi = n - 1;
@@ -5364,7 +5369,7 @@ static int F(eig)(const call *c, int64_t b, T *x, arena *s) {
        [0 2^100; 2^-100 0] loses 2^-100, and its eigenvalues ±1 become 0,
        as float64's [1 1e300; 1e-300 1] loses 1e-300 and its 0 and 2
        become 1. Balancing's own guards keep it safe unscaled. */
-    F(gebal)(a, n, &lo, &hi, scale);
+    F(gebal)(a, n, ld, &lo, &hi, scale);
     /* The largest after balancing; the matrix is finite already. */
     big = 0;
     F(scan)(a, nn, &big);
@@ -5373,7 +5378,7 @@ static int F(eig)(const call *c, int64_t b, T *x, arena *s) {
             : big > 1 / small      ? 1 / small / big
                                    : 1;
     for (int64_t i = 0; sigma != 1 && i < nn; i++) a[i] *= sigma;
-    F(gehd2)(a, n, lo, hi, tau, ws);
+    F(gehd2)(a, n, ld, lo, hi, tau, ws);
     for (int64_t j = 0; j < n; j++)
       for (int64_t i = 0; i < n; i++)
         M(h, i, j) = i <= j + 1 ? M(a, i, j) : 0;
@@ -5381,12 +5386,12 @@ static int F(eig)(const call *c, int64_t b, T *x, arena *s) {
       wr[i] = REAL(M(h, i, i));
       wi[i] = IMAG(M(h, i, i));
     }
-    for (int64_t i = 0; vo && i < nn; i++) z[i] = i % (n + 1) == 0;
-    ok = F(lahqr)(vo != NULL, n, lo, hi, h, wr, wi, vo ? z : NULL);
+    for (int64_t i = 0; vo && i < nn; i++) z[i] = i % (ld + 1) == 0;
+    ok = F(lahqr)(vo != NULL, n, ld, lo, hi, h, wr, wi, vo ? z : NULL);
   }
   if (!ok) {
     nans(wo, 2 * n, RDT);
-    if (vo) nans(vo, 2 * nn, RDT);
+    if (vo) nans(vo, 2 * n * n, RDT);
     return 1;
   }
   for (int64_t j = 0; j < n; j++) {
@@ -5402,13 +5407,13 @@ static int F(eig)(const call *c, int64_t b, T *x, arena *s) {
   if (!vo) return 1;
   /* v = Q Z X, row-major, (Z X)ᵀ in h: reflector i of Q is a's column i
      from row i + 1. On reals X's scratch takes v. */
-  F(trevc)(n, h, wr, wi, xm, cn, xv);
+  F(trevc)(n, ld, h, wr, wi, xm, cn, xv);
   T *v = CPLX ? (T *)vo : xm;
-  F(factor) q = {.x = &M(a, lo + 1, lo), .tau = tau + lo, .rs = 1, .cs = n,
+  F(factor) q = {.x = &M(a, lo + 1, lo), .tau = tau + lo, .rs = 1, .cs = ld,
                  .k = hi - lo, .at = lo + 1, .h = hi - lo};
   F(vectors) xq = {.f = &q, .nf = 1, .x = h, .k = n, .n = n, .h = n, .c = v,
                    .ldc = n};
-  if (!F(gemm)(n, n, n, 0, F(op)(xm, n, 1), F(op)(z, n, 1), h, n, s) ||
+  if (!F(gemm)(n, n, n, 0, F(op)(xm, ld, 1), F(op)(z, ld, 1), h, n, s) ||
       !F(back)(xq, s))
     return 0;
   /* Each column scaled to a largest |re| + |im| of 1, a pair's two
@@ -5527,7 +5532,7 @@ static int F(matrix)(const call *c, int64_t b, T *w, arena *s) {
   if (c->routine == QR) {
     /* a factored in w, then R and Q out. */
     int64_t k = m < n ? m : n, qc = c->complete ? m : k;
-    int64_t lf = n + PAD;
+    int64_t lf = pitch(n, sizeof(T));
     T *f = w, *tau = f + m * lf, *ts = tau + k, *rest = ts + qr_ts(k);
     T *r = (T *)matrix_at(c, c->nops + 1, b);
     stage(c, 0, b, f, lf, 0, s);

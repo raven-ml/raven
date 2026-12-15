@@ -200,6 +200,12 @@ New:
 - `Nx.attention` under `Nx.causal` and no lengths takes 15 to 30 µs less a call
   on an RTX 5000 Ada, outside `Rune.jit`: the constants of its mask are folded
   before the GPU reads it.
+- On the CPU, `Nx.eig` takes a third to half the time at orders that are
+  multiples of a large power of two: its matrices' columns are laid out an
+  odd number of cache lines apart, as QR's, LU's and their leaves' now are
+  too, so that they no longer share a few sets of the cache. On one core of
+  a Core Ultra 5 235, `Nx.eig` of a float64 matrix of order 1024 takes 1.28 s,
+  from 3.68, and of a complex128 one 5.9 s, from 15.3, with the same bits.
 - On the CPU, products of complex matrices, and the routines of linear
   algebra built on them, take up to half the time: a complex operand is
   expanded into reals as it is packed, where a pass of its own wrote the whole

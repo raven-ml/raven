@@ -84,13 +84,17 @@
    compares that many at once. */
 #define VECTOR_BYTES 16
 
-/* The elements each row of QR's factored matrix takes past its n, and
-   each column of an LU leaf past its rows, so that for a power-of-two
-   length they lie no power of two apart: a block's products read down
-   QR's columns and across a leaf's, and lines that far apart share one
-   set of the cache. */
+/* The pitch of [n] elements of [bytes]: the least from n on that is an
+   odd number of 64-byte lines. Rows or columns a pitch apart visit every
+   set of the cache, where a power of two of lines apart share a few: on
+   a Core Ultra 5 235, eig of float64's 1024 took 3679 ms with columns
+   1024 apart, 1279 with 1032. PAD is the rows a leaf keeps past its own,
+   as potf2's gemv runs on to a multiple of PAD. */
 #define PAD 8
-#define LU_PITCH (LU_NB + PAD)
+static int64_t pitch(int64_t n, int64_t bytes) {
+  return ((n * bytes + 63) / 64 | 1) * 64 / bytes;
+}
+#define LU_PITCH pitch(LU_NB, sizeof(T))
 
 /* The columns of QR's blocks. On one core of the i9-9900K, blocks of 32,
    48 and 64 columns took 1.71, 1.69 and 1.92 ms on qr-f64-256, 74.0,
@@ -778,8 +782,8 @@ static int64_t scratch(const call *c) {
   int64_t m = c->m, n = c->n, big = m > n ? m : n, k = m < n ? m : n;
   switch (c->routine) {
     case SOLVE_TRIANGULAR: return n * n;
-    case LU: return 2 * m * LU_PITCH;
-    case QR: return m * (n + PAD) + k + qr_scratch(m, n);
+    case LU: return 2 * m * pitch(LU_NB, c->w);
+    case QR: return m * pitch(n, c->w) + k + qr_scratch(m, n);
     case EIGH:
       return 4 * n * n + 18 * n + 2 + eigh_work(n, c->two_from) +
              eigh_slots(n, c->vectors,
@@ -791,7 +795,7 @@ static int64_t scratch(const call *c) {
              svd_scratch(big, k, cplx, c->two_from) +
              svd_slots(k, c->vectors, cplx, c->two_from);
     }
-    case EIG: return 4 * n * n + 8 * n;
+    case EIG: return 4 * n * pitch(n, c->w) + 8 * n;
     default: return 0;
   }
 }
