@@ -192,6 +192,12 @@ New:
   of a bfloat16 vector, takes about half the time: 1M elements in 0.63 ms,
   from 1.13, on one performance core of a Core Ultra 5 235, and 91 µs, from
   149, on 10.
+- On the CPU, `Nx.logsumexp`, `Nx.var` and `Nx.std` down columns gather each
+  output's terms once for both their passes: 1024 by 1024 float32 takes 26%
+  less time for `Nx.logsumexp` and 41% less for `Nx.var` on one performance
+  core of a Core Ultra 5 235, 21% and 35% less on 10. On one core,
+  `Nx.logsumexp` along long rows takes 19 to 23% less: 64 rows of 128256
+  float32 in 4.27 ms, from 5.53.
 - On the CPU, a product of a few rows with a large matrix stored by rows, as a
   token's with a weight, reads the matrix in long runs: one float32 row by
   4096 by 4096 takes 0.86 ms, from 1.19, and four take 1.03, from 1.94, on 12

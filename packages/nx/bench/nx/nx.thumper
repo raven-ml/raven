@@ -1598,7 +1598,7 @@ statistics/log_softmax-f32-8x64	wall_time	batch=1024	n=20	3.941e-06	3.909e-06 3.
 statistics/logsumexp-bf16-1M	alloc_words	exact	130
 statistics/logsumexp-bf16-1M	wall_time	batch=128	n=20	7.039e-05	6.979e-05 6.986e-05 6.989e-05 7.005e-05 7.028e-05 7.029e-05 7.032e-05 7.036e-05 7.038e-05 7.038e-05 7.040e-05 7.043e-05 7.050e-05 7.078e-05 7.149e-05 7.184e-05 7.223e-05 7.988e-05 8.314e-05 9.228e-05
 statistics/logsumexp-f32-1024x1024-cols	alloc_words	exact	177
-statistics/logsumexp-f32-1024x1024-cols	wall_time	batch=64	n=20	9.561e-05	9.462e-05 9.471e-05 9.488e-05 9.519e-05 9.530e-05 9.534e-05 9.539e-05 9.546e-05 9.548e-05 9.550e-05 9.571e-05 9.577e-05 9.593e-05 9.608e-05 9.651e-05 9.653e-05 9.695e-05 9.807e-05 1.109e-04 1.145e-04
+statistics/logsumexp-f32-1024x1024-cols	wall_time	batch=64	n=20	8.261e-05	8.242e-05 8.243e-05 8.243e-05 8.248e-05 8.254e-05 8.254e-05 8.260e-05 8.260e-05 8.260e-05 8.261e-05 8.261e-05 8.262e-05 8.264e-05 8.267e-05 8.267e-05 8.267e-05 8.268e-05 8.274e-05 8.329e-05 8.492e-05
 statistics/logsumexp-f32-1M	alloc_words	exact	130
 statistics/logsumexp-f32-1M	wall_time	batch=128	n=20	5.581e-05	5.561e-05 5.563e-05 5.563e-05 5.563e-05 5.565e-05 5.565e-05 5.566e-05 5.566e-05 5.571e-05 5.574e-05 5.588e-05 5.590e-05 5.592e-05 5.598e-05 5.603e-05 5.609e-05 5.609e-05 5.636e-05 5.695e-05 5.949e-05
 statistics/max-bf16-1024x1024-cols	alloc_words	exact	208
@@ -1634,7 +1634,7 @@ statistics/var-bf16-1M	wall_time	batch=256	n=20	3.130e-05	3.106e-05 3.110e-05 3.
 statistics/var-bf16-8192x4096-rows	alloc_words	exact	646
 statistics/var-bf16-8192x4096-rows	wall_time	batch=8	n=20	7.029e-04	6.984e-04 6.986e-04 6.998e-04 7.006e-04 7.007e-04 7.008e-04 7.024e-04 7.024e-04 7.027e-04 7.028e-04 7.031e-04 7.032e-04 7.032e-04 7.035e-04 7.048e-04 7.073e-04 7.080e-04 7.150e-04 7.321e-04 7.984e-04
 statistics/var-f32-1024x1024-cols	alloc_words	exact	591
-statistics/var-f32-1024x1024-cols	wall_time	batch=128	n=20	5.206e-05	5.189e-05 5.191e-05 5.191e-05 5.191e-05 5.192e-05 5.192e-05 5.196e-05 5.197e-05 5.201e-05 5.206e-05 5.207e-05 5.232e-05 5.234e-05 5.244e-05 5.244e-05 5.259e-05 5.283e-05 5.571e-05 5.575e-05 5.781e-05
+statistics/var-f32-1024x1024-cols	wall_time	batch=128	n=20	3.552e-05	3.526e-05 3.528e-05 3.533e-05 3.534e-05 3.535e-05 3.537e-05 3.538e-05 3.539e-05 3.541e-05 3.551e-05 3.552e-05 3.556e-05 3.560e-05 3.561e-05 3.567e-05 3.570e-05 3.573e-05 3.589e-05 3.612e-05 3.678e-05
 statistics/var-f32-1M	alloc_words	exact	534
 statistics/var-f32-1M	wall_time	batch=512	n=20	1.424e-05	1.419e-05 1.420e-05 1.420e-05 1.421e-05 1.422e-05 1.423e-05 1.423e-05 1.423e-05 1.423e-05 1.424e-05 1.424e-05 1.424e-05 1.425e-05 1.425e-05 1.425e-05 1.427e-05 1.430e-05 1.433e-05 1.444e-05 1.457e-05
 statistics/var-f32-8192x4096-rows	alloc_words	exact	591

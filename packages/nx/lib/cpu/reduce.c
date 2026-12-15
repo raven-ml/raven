@@ -66,13 +66,12 @@
    element: a kernel makes a block's state from its terms, contiguous in
    the operand or copied so, and merges two states as the tree combines
    values. Logsumexp's and Moments' first pass finds each output's center,
-   which the second takes. A Moments unit runs both in turn, the second
-   over terms the first left in the caches, but where an output's blocks
-   fall into groups on several threads, whose first passes all end before
-   any second starts. Logsumexp's passes, whose time is their exp's, run
-   so but where it shares a program's terms (run_all). Arg reads a staged
-   operand in the carrier too; its extreme into the operand's dtype is the
-   term at its position, copied.
+   which the second takes. A unit runs both in turn, the second over terms
+   the first left in the caches, or gathered once for both, but where an
+   output's blocks fall into groups on several threads, whose first passes
+   all end before any second starts. Arg reads a staged operand in the
+   carrier too; its extreme into the operand's dtype is the term at its
+   position, copied.
 
    Arg's scans. An Arg scan cuts the same chunks and carries a state per
    slice: a chunk's total is its terms' state from none, the carry into
@@ -104,13 +103,12 @@
    own output, kind and dtype, that lay out the same units run in one job,
    each unit by each reduction in turn: the first reads the unit's terms
    from memory, the others from the caches, so the call reads its operand
-   once, as a Moments unit's two passes do. Several of them that read a
-   program's outputs compute each unit's terms once for all of them
-   (Sharing). A unit's results come from its own terms alone, so each
-   reduction's bits are its own alone. Logsumexp, but where it shares
-   terms, and a Moments whose outputs' blocks fall into groups, run their
-   passes alone, as do reductions whose units differ, as a wider dtype's
-   do across rows.
+   once, as a Logsumexp or Moments unit's two passes do. Several of them
+   that read a program's outputs compute each unit's terms once for all of
+   them (Sharing). A unit's results come from its own terms alone, so each
+   reduction's bits are its own alone. A Logsumexp or a Moments whose
+   outputs' blocks fall into groups runs its passes alone, as do
+   reductions whose units differ, as a wider dtype's do across rows.
 
    Networks. A Logsumexp or Moments scan computes, on each slice, the
    network of nx_kernel.mli's scans section over nx_cpu.mli's states, op by
@@ -986,21 +984,24 @@ static void finish_units(const plan *q, work *wk, int64_t lo, int64_t hi) {
    [q->r]. A unit's terms are one output's, or a row's of 16 outputs: 16
    KiB for rows of 4096 float32 terms, 512 KiB for columns of 8192. Those
    that a pass would stage, converted, gathered or computed, and that fit
-   the work's terms, are staged once for both, one output's block by block
-   as a pass stages them. Both passes run on one copy of the plan. */
+   half a core's L2, are staged once for both into the thread's scratch,
+   one output's block by block as a pass stages them. Both passes run on
+   one copy of the plan. */
 static void center_units(const plan *q, work *wk, int64_t lo, int64_t hi) {
   plan p = *q;
   int contiguous = q->nr == 1 && q->rs[0] == 1;
+  int64_t bytes = q->row * q->terms * q->w;
   int once = q->staged_unit == NULL && (sourced(q) || !contiguous) &&
-             q->row * q->terms * q->w <= (int64_t)sizeof wk->terms;
-  if (once) p.staged_unit = wk->terms;
+             bytes <= nx_cpu_l2 / 2;
+  uint8_t *terms = once ? nx_cpu_take(bytes) : NULL;
+  if (terms != NULL) p.staged_unit = terms;
   for (int64_t u = lo; u < hi; u++) {
-    if (once) {
+    if (terms != NULL) {
       unit x = unit_of(q, u);
       int64_t n = x.W > 1 ? q->terms : BLOCK;
       for (int64_t t = 0; t < q->terms; t += n)
         gather(q, wk, x.p, x.s, x.W, t, q->terms - t < n ? q->terms - t : n,
-               wk->terms + t * q->w);
+               terms + t * q->w);
     }
     p.r = q->center;
     p.centering = 1;
@@ -1009,6 +1010,7 @@ static void center_units(const plan *q, work *wk, int64_t lo, int64_t hi) {
     p.centering = 0;
     reduce_units(&p, wk, u, u + 1);
   }
+  nx_cpu_give(terms);
 }
 
 static int64_t magnitude(int64_t x) { return x < 0 ? -x : x; }
@@ -1797,9 +1799,8 @@ typedef struct {
   units_body body;
   int ready, joined;
   /* It shares its unit's terms (Sharing), its output's in the carrier at
-     byte [at] of a thread's memo. A Logsumexp that joins only where it
-     shares has [sweeps] (run_all). */
-  int shared, sweeps;
+     byte [at] of a thread's memo. */
+  int shared;
   int64_t at;
 } reduction;
 
@@ -1867,19 +1868,18 @@ static int plan_in(reduction *d, task op, int r, int dt, const int *axes,
   }
   if ((q->groups > 1 && q->scratch == NULL) || (center && q->centers == NULL))
     return -1;
-  /* A reduction's units, of a monoid or a state, or a Moments' whose
-     outputs' blocks fall in no groups, both its passes in turn
-     (center_units), each in one job. */
+  /* A reduction's units, of a monoid or a state, or a Logsumexp's or a
+     Moments' whose outputs' blocks fall in no groups, both its passes in
+     turn (center_units), each in one job. */
   if (op == REDUCE && !center) d->body = reduce_units;
-  else if (op == REDUCE && r == NX_CPU_MOMENTS && q->groups == 1)
-    d->body = center_units;
+  else if (op == REDUCE && q->groups == 1) d->body = center_units;
   d->ready = 1;
   return NX_OK;
 }
 
-/* Runs the planned [d] alone: by its body; or each pass of Logsumexp, or
-   of an output's groups on several threads, whose center needs them all
-   before its value's pass, each half the cost; or a scan. */
+/* Runs the planned [d] alone: by its body; or each pass of an output's
+   groups on several threads, whose center needs them all before its
+   value's pass, each half the cost; or a scan. */
 static void run_alone(reduction *d, task op) {
   plan *q = &d->q;
   int64_t units = d->units, bytes = d->bytes;
@@ -2308,36 +2308,18 @@ static void together_units(int64_t lo, int64_t hi, int worker, void *ctx) {
    unit by unit, so that a reduction of k reductions reads its operand
    once, whose bits are each reduction's alone, as nothing but a unit's
    own terms reaches its results; then each one's groups combined. Every
-   other runs alone. A Logsumexp whose outputs' blocks fall in no groups
-   joins them where it shares their terms (Sharing): its passes then run
-   unit by unit (center_units), which alone measured 9-11% slower than its
-   two sweeps, but its centers' pass computes no term of its own. */
+   other runs alone. */
 static void run_all(reduction *rd, int n, task op) {
   int lead = -1, joined = 0;
   for (int i = 0; i < n; i++) {
-    rd[i].joined = rd[i].shared = rd[i].sweeps = 0;
+    rd[i].joined = rd[i].shared = 0;
     if (!rd[i].ready || rd[i].body == NULL) continue;
     if (lead < 0) lead = i;
     rd[i].joined = same_units(&rd[lead].q, &rd[i].q);
     joined += rd[i].joined;
   }
-  for (int i = 0; lead >= 0 && i < n; i++)
-    if (rd[i].ready && rd[i].body == NULL && op == REDUCE &&
-        rd[i].q.center != NULL && rd[i].q.groups == 1 &&
-        same_units(&rd[lead].q, &rd[i].q)) {
-      rd[i].body = center_units;
-      rd[i].joined = rd[i].sweeps = 1;
-      joined++;
-    }
   together j = {.rd = rd, .n = n, .failed = rd[0].q.failed};
-  if (joined > 1) {
-    share(rd, n, &j);
-    for (int i = 0; i < n; i++)
-      if (rd[i].sweeps && rd[i].joined && !rd[i].shared) {
-        rd[i].joined = 0;
-        joined--;
-      }
-  }
+  if (joined > 1) share(rd, n, &j);
   if (joined > 1 && !*j.failed) {
     int64_t units = rd[lead].units * rd[lead].q.groups, bytes = 0;
     double cost = 0;
@@ -2355,7 +2337,6 @@ static void run_all(reduction *rd, int n, task op) {
   free(j.who);
   for (int i = 0; i < n; i++) {
     if (!rd[i].ready || rd[i].joined) continue;
-    if (rd[i].sweeps) rd[i].body = NULL;
     run_alone(&rd[i], op);
   }
 }

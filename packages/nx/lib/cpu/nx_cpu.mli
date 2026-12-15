@@ -206,9 +206,8 @@
     before any is written, any number of them. It reads the loop's terms once
     for all of them whose outputs' units are laid out alike (along a
     contiguous axis, any; across rows, those of one value width), but a
-    [Logsumexp], whose two passes run alone but where it shares a program's
-    terms as below, as a [Moments]' do where an output's terms are many
-    against the outputs. Where several reductions read a program's
+    [Logsumexp] or a [Moments] whose two passes run alone where an output's
+    terms are many against the outputs. Where several reductions read a program's
     outputs, it runs the program once a term for all of these: [Monoid]s,
     [Arg]s, and [Moments] and [Logsumexp]s whose passes run in turn, along
     the loop's innermost axes, each output of more than a lane of terms, a
