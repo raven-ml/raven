@@ -238,6 +238,10 @@ New:
   1024 50 ms, from 57; a float32 matrix of order 4096 0.32 s on ten, from
   0.44. The values change by rounding, within 9e-16 of the matrix's norm in
   float64.
+- `Nx.logcumsumexp` runs 10 to 35 times faster on an NVIDIA GPU, outside
+  `Rune.jit`, with the same bits: on an RTX 5000 Ada, along the rows of 1024
+  by 1024 float32 it takes 53 µs, from 1.88 ms, and of 4096 by 4096 0.76 ms,
+  from 7.49. A group of threads scans a row, where a thread did.
 - On the CPU, `Nx.svd` and `Nx.eigh` of real matrices sum their matrix-vector
   products' parts in vector lanes: on a Core Ultra 5 235, `Nx.svd` of a float32
   matrix of order 1024 takes 123 ms on one core, from 253, and of order 4096

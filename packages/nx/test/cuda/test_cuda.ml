@@ -461,6 +461,69 @@ let law_other_order (k, len, carried, seed) =
       in
       both D.Float32 ?carry outer_shape ~axis:0 Sum outer_xs
 
+(* Logsumexp and Moments combine a slice's terms by nx_kernel.mli's network,
+   whose bits no order of the work changes: nx.cpu streams it, so its bits are
+   the reference, a NaN's own aside. A group of nx.cuda's takes slices of up to
+   256 terms side by side, and a longer one by runs of up to 1024 in order, the
+   last one short. *)
+let networks =
+  List.concat_map
+    (fun r ->
+      List.map
+        (fun len -> (r, len))
+        [ 1; 100; 256; 257; 512; 513; 1024; 1025; 2500 ])
+    [ ("Logsumexp", Nx_kernel.Logsumexp, 1); ("Moments", Moments, 2) ]
+
+let network_bits ((_, r, outs), len) =
+  let g = S.gpu () in
+  let rs = Random.State.make [| len |] in
+  let finite () = Float.of_int (Random.State.int rs 4095 - 2047) /. 256. in
+  let any () =
+    match Random.State.int rs 192 with
+    | 0 -> Float.nan
+    | 1 -> Float.infinity
+    | 2 -> Float.neg_infinity
+    | _ -> finite ()
+  in
+  let check (type s) (dt : (float, s) D.t) shape draw =
+    let n = Iarray.fold_left ( * ) 1 shape in
+    let x = Nx_array.of_array dt shape (Array.init n (fun _ -> draw ())) in
+    let results device scan x =
+      let ys = List.init outs (fun _ -> Nx_array.create device dt shape) in
+      match
+        scan
+          ~dsts:(Iarray.of_list (List.map (fun y -> Nx_array.Any y) ys))
+          (Iarray.of_list [ Nx_kernel.Plain x ])
+      with
+      | Nx_array.Done -> Array.concat (List.map to_host ys)
+      | _ -> fail "a library declines the scan"
+    in
+    let p = identity (D.Any dt) in
+    let want = results Rig.host (Nx_cpu.scan p ~axis:1 (r, 0)) x in
+    let got =
+      results (S.device g) (Nx_cuda.scan p ~axis:1 (r, 0)) (on_gpu g x)
+    in
+    let bits = Int64.bits_of_float in
+    no_difference
+      (differences (outs * n)
+         (fun i ->
+           bits got.(i) = bits want.(i)
+           || (Float.is_nan got.(i) && Float.is_nan want.(i)))
+         (fun i ->
+           strf "%s, element %d: %h, not %h" (D.name dt) i got.(i) want.(i)))
+  in
+  List.iter
+    (fun shape ->
+      let shape = Iarray.of_list shape in
+      List.iter
+        (fun draw ->
+          check D.Float32 shape draw;
+          check D.Float64 shape draw;
+          check D.Float16 shape draw;
+          check D.Bfloat16 shape draw)
+        [ finite; any ])
+    [ [ 3; len ]; [ 2; len; 3 ] ]
+
 (* Contract *)
 
 (* How a case draws its operands: floats of exponents in [-e, e] (integers over
@@ -2366,6 +2429,9 @@ let scans =
         law_other_order;
       cases ~id:fst "a slice of -0 terms given no carry starts from +0"
         zero_starts zero_start;
+      cases
+        ~id:(fun ((name, _, _), len) -> strf "%s, %d terms" name len)
+        "a Logsumexp or Moments scan has nx.cpu's bits" networks network_bits;
     ]
 
 let codecs =

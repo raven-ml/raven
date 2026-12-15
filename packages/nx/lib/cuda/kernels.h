@@ -737,6 +737,7 @@ NX_SP_FN nx_sp_bd nx_sp_bd_layout(int64_t M, int K, int gc, int t, int r) {
 #define NX_LOOP_LANES 16
 #define NX_LOOP_CHUNK 4096
 #define NX_LOOP_STATE 8
+#define NX_LOOP_LEVELS 57
 
 /* The header's words. */
 enum {
@@ -758,43 +759,46 @@ enum {
   NX_LOOP_REDUCTION, /* reduction, then compute type << 8, carrier << 16,
                         finish << 24 */
   NX_LOOP_TERMS,     /* a row's terms */
-  NX_LOOP_SEGMENT,   /* an output's terms at most: a segment of a row */
+  NX_LOOP_SEGMENT,   /* an output's terms at most: a segment of a row; a
+                        network's log2 of its slot */
   NX_LOOP_SEGMENTS,  /* a row's segments */
   NX_LOOP_OUTPUTS,   /* the outputs: rows times segments */
   NX_LOOP_GROUP,     /* the blocks of a group, a power of two */
   NX_LOOP_GROUPS,    /* an output's groups */
   NX_LOOP_RUNS,      /* a block's runs, of its threads times v terms; a
-                        scan's of v */
+                        scan's of v; a network's slots of a slice */
   NX_LOOP_WORK,      /* the workspace's slot */
   NX_LOOP_TICKETS,   /* the tickets' slot, a zero word an output */
-  NX_LOOP_PARTIALS,  /* the byte of the groups' states, or a network's levels */
+  NX_LOOP_PARTIALS,  /* the byte of the groups' states */
   NX_LOOP_TOTALS,    /* the byte of a scan's chunk totals */
   NX_LOOP_CENTERS,   /* the byte of the outputs' centers */
   NX_LOOP_CARRY,     /* a scan's carry: its load, or -1 */
   NX_LOOP_COPY,      /* the shared byte of the parameters' copy, or -1 */
-  NX_LOOP_STAGE,     /* the shared byte of a staged scan's chunks */
+  NX_LOOP_STAGE,     /* the shared byte of a staged scan's chunks, or of a
+                        network's levels */
   NX_LOOP_HEADER
 };
 
 /* Modes: a map stores the body's values; a reduction folds each output's
    terms; a scan folds each chunk's in order; a network scans each slice by
-   nx_kernel.mli's odd/even network; carries turn each slice's chunk
-   totals into the states its chunks start from; a plain reduction folds a
-   Sum, Max or Min of one plain load at its carrier, of a loop of one
-   output axis and one term axis at most, without a tape, into its
-   destination or, its outputs the chunks of a scan's slices, into the
-   totals; a plain scan and its carries scan so too; a staged scan is a
-   Sum, Max or Min scan into a destination at its carrier whose results
-   step by one, in one pass, NX_LOOP_GROUP chunks a group at a time
-   through the shared memory the launch asks for from its byte
-   NX_LOOP_STAGE, its terms one plain load that steps by one, or, where
-   the tape has a body, the body's term plane, its chunks' totals from
-   byte NX_LOOP_TOTALS of the workspace, their inclusive carries from byte
-   NX_LOOP_PARTIALS, a flag a chunk, then a ticket and a count, in the
-   tickets; a look-back folds NX_LOOP_LOOK totals at a time through the
-   shared memory after the chunks. A plain
-   reduction's group merges an output's groups NX_LOOP_PLAIN_CHUNK at a
-   time; its columns take NX_LOOP_PLAIN_TALL blocks at most. */
+   nx_kernel.mli's odd/even network, its runs' blocks streamed through
+   NX_LOOP_LEVELS levels, one per bit of a run's index, in the shared memory
+   the launch asks for from its byte NX_LOOP_STAGE; carries turn each
+   slice's chunk totals into the states its chunks start from; a plain
+   reduction folds a Sum, Max or Min of one plain load at its carrier, of a
+   loop of one output axis and one term axis at most, without a tape, into
+   its destination or, its outputs the chunks of a scan's slices, into the
+   totals; a plain scan and its carries scan so too; a staged scan is a Sum,
+   Max or Min scan into a destination at its carrier whose results step by
+   one, in one pass, NX_LOOP_GROUP chunks a group at a time through the
+   shared memory the launch asks for from its byte NX_LOOP_STAGE, its terms
+   one plain load that steps by one, or, where the tape has a body, the
+   body's term plane, its chunks' totals from byte NX_LOOP_TOTALS of the
+   workspace, their inclusive carries from byte NX_LOOP_PARTIALS, a flag a
+   chunk, then a ticket and a count, in the tickets; a look-back folds
+   NX_LOOP_LOOK totals at a time through the shared memory after the chunks.
+   A plain reduction's group merges an output's groups NX_LOOP_PLAIN_CHUNK
+   at a time; its columns take NX_LOOP_PLAIN_TALL blocks at most. */
 enum {
   NX_LOOP_MAP, NX_LOOP_REDUCE, NX_LOOP_SCAN, NX_LOOP_NETWORK, NX_LOOP_CARRIES,
   NX_LOOP_PLAIN, NX_LOOP_PLAIN_SCAN, NX_LOOP_PLAIN_CARRIES, NX_LOOP_STAGED_SCAN

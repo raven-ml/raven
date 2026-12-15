@@ -2502,14 +2502,26 @@ __device__ __forceinline__ void staged_tape(const u64 *w, int E, int V) {
 }
 
 /* Networks: Logsumexp's and Moments' scans by nx_kernel.mli's odd/even
-   network, its states streamed in order through its levels, each level
-   holding the even state that waits for its partner and its last result,
-   as nx.cpu streams them (reduce_float.h), so the joins are nx.cpu's. A
-   Logsumexp state is a maximum and a sum; a Moments state a mean, a sum
-   of squared deviations and a count. A thread's levels lie in the
-   workspace from byte NX_LOOP_PARTIALS, NX_LOOP_GROUPS of them, two
-   states a level, level-major so that a warp's accesses are side by
-   side. */
+   network. Result g of a slice is its block, the pairwise tree of the 2^k
+   terms ending at g, 2^k the lowest set bit of g + 1, combined after
+   result g - 2^k where that is not -1. Any order of these combinations
+   gives the network's bits; nx.cpu streams the terms in order.
+
+   A run's element t holds position t of a slot of N = 2^n positions,
+   NX_LOOP_SEGMENT = n, a slice's terms from a multiple of N. A slice of
+   at most TB terms takes a slot of its count rounded up to a power of
+   two, E / N slices a run; a longer one takes runs of N = E terms in
+   order, all one group's. A run builds each position's block in place, up
+   by levels, then each result down by levels from the highest, its first
+   results after the result that ends the run before it. A run's last
+   block spans earlier runs: the group streams the runs' blocks through
+   levels from n up, as nx.cpu streams terms, an even block that waits for
+   its partner and the last result each, in shared memory from byte
+   NX_LOOP_STAGE past the planes.
+
+   A Logsumexp state is a maximum and a sum; a Moments state a mean, a sum
+   of squared deviations and a count. A run's states lie in its result
+   planes, a value a carrier's words. */
 
 template <class T> struct Net {
   T m, s, n;
@@ -2542,62 +2554,147 @@ __device__ Net<T> join(int rk, const Net<T> &a, const Net<T> &b) {
   return r;
 }
 
+/* The state at element [t] of the planes from [p]. */
+template <class T> __device__ Net<T> net_get(int E, int p, int t) {
+  const int k = sizeof(T) / 4;
+  Net<T> a = {get<T>(E, p, t), get<T>(E, p + k, t), get<T>(E, p + 2 * k, t)};
+  return a;
+}
+
+template <class T>
+__device__ void net_put(int E, int p, int t, const Net<T> &a) {
+  const int k = sizeof(T) / 4;
+  put<T>(E, p, t, a.m);
+  put<T>(E, p + k, t, a.s);
+  put<T>(E, p + 2 * k, t, a.n);
+}
+
+/* The levels' states: the even block of level k at NET_HELD + k, the last
+   result at NET_GOT + k, the result that ends the last run at NET_CARRY,
+   and the slice's center at NET_CENTER. A run's index has at most 64 - 8
+   bits, N being at least TB. */
+enum {
+  NET_LEVELS = NX_LOOP_LEVELS,
+  NET_HELD = 0,
+  NET_GOT = NET_LEVELS,
+  NET_CARRY = 2 * NET_LEVELS,
+  NET_CENTER
+};
+
+/* Run [q]'s block [in] streamed through the levels [lev]: its result. */
+template <class T>
+__device__ Net<T> stream_run(int rk, Net<T> *lev, int64_t q, Net<T> in) {
+  int k = 0;
+  for (; q & 1; k++, q >>= 1) in = join(rk, lev[NET_HELD + k], in);
+  Net<T> e = q == 0 ? in : join(rk, lev[NET_GOT + k + 1], in);
+  lev[NET_HELD + k] = in;
+  for (int h = 0; h <= k; h++) lev[NET_GOT + h] = e;
+  return e;
+}
+
+/* The network's walk of run [j], the terms in its plane NX_LOOP_TERM,
+   each result into its result planes. A position past its slice's terms
+   feeds none within them. */
+template <class T>
+__device__ void network_run(const u64 *w, int rk, int E, int V, int n,
+                            int64_t j, lanes x, Net<T> *lev) {
+  int64_t R = (int64_t)w[NX_LOOP_TERMS];
+  int tp = (int)w[NX_LOOP_TERM], rp = (int)w[NX_LOOP_RESULT];
+  int N = 1 << n;
+  bool lse = rk == NX_LOOP_LOGSUMEXP;
+  /* Moments' center: its slot's first term, its slice's, where finite. */
+#define FIRST(t) get<T>(E, tp, ((t) >> n) << n)
+#define CENTER(t)                                                              \
+  (j > 0 ? lev[NET_CENTER].m : fin_(FIRST(t)) ? FIRST(t) : T(0))
+  __syncthreads();
+  EACH {
+    if (v >= x.n) continue;
+    T y = get<T>(E, tp, i);
+    Net<T> in;
+    if (lse) {
+      in.m = y;
+      in.s = fin_(y) ? T(1) : y == -(T)INFINITY ? T(0) : y;
+      in.n = 0;
+    } else {
+      in.m = y - CENTER(i);
+      in.s = 0;
+      in.n = 1;
+    }
+    net_put(E, rp, i, in);
+  }
+  if (!lse && j == 0 && threadIdx.x == 0) lev[NET_CENTER].m = CENTER(0);
+  for (int d = 0; d < n; d++) {
+    __syncthreads();
+    for (int k = (int)threadIdx.x; k < E >> (d + 1); k += TB) {
+      int t = ((k + 1) << (d + 1)) - 1;
+      net_put(E, rp, t, join(rk, net_get<T>(E, rp, t - (1 << d)),
+                             net_get<T>(E, rp, t)));
+    }
+  }
+  for (int d = n - 1; d >= 0; d--) {
+    __syncthreads();
+    for (int k = (int)threadIdx.x; k < E >> (d + 1); k += TB) {
+      int t = (k << (d + 1)) + (1 << d) - 1;
+      if ((t & (N - 1)) >= 1 << d)
+        net_put(E, rp, t, join(rk, net_get<T>(E, rp, t - (1 << d)),
+                               net_get<T>(E, rp, t)));
+      else if (j > 0)
+        net_put(E, rp, t, join(rk, lev[NET_CARRY], net_get<T>(E, rp, t)));
+    }
+  }
+  __syncthreads();
+  if (R > N && threadIdx.x == 0 && (j + 1) * N <= R) {
+    Net<T> e = stream_run(rk, lev, j, net_get<T>(E, rp, N - 1));
+    net_put(E, rp, N - 1, e);
+    lev[NET_CARRY] = e;
+  }
+  __syncthreads();
+  EACH {
+    if (v >= x.n) continue;
+    Net<T> e = net_get<T>(E, rp, i);
+    T r0, r1 = 0;
+    if (lse) r0 = fin_(e.m) ? e.m + log_(e.s) : e.m;
+    else {
+      r0 = CENTER(i) + e.m;
+      r1 = fin_(e.m) ? e.s / ((T)(j * N + (i & (N - 1))) + 1) : e.m - e.m;
+    }
+    put<T>(E, rp, i, r0);
+    put<T>(E, rp + 4, i, r1);
+  }
+  /* Moments' results read the center from the term plane of their slot's
+     first element, which its thread overwrites in the next body: every
+     read ends before any thread leaves the run. */
+  if (!lse) __syncthreads();
+#undef FIRST
+#undef CENTER
+}
+
+/* A unit is a run's slots of slices from [s0], its slices' runs in
+   order. */
 template <class T>
 __device__ __noinline__ void network_mode(const u64 *w, int E, int V) {
   int64_t units = (int64_t)w[NX_LOOP_OUTPUTS], R = (int64_t)w[NX_LOOP_TERMS];
   int64_t runs = (int64_t)w[NX_LOOP_RUNS];
+  int n = (int)w[NX_LOOP_SEGMENT], N = 1 << n, Q = E >> n;
   int rk = (int)(w[NX_LOOP_REDUCTION] & 0xff);
-  int tp = (int)w[NX_LOOP_TERM], rp = (int)w[NX_LOOP_RESULT];
   int body = (int)(w[NX_LOOP_TAPE] + w[NX_LOOP_PROLOGUE]);
   int nbody = (int)w[NX_LOOP_BODY], nepi = (int)w[NX_LOOP_EPILOGUE];
-  int64_t nt = (int64_t)gridDim.x * TB;
-  Net<T> *mine = (Net<T> *)work_byte(w, NX_LOOP_PARTIALS) +
-                 (int64_t)blockIdx.x * TB + threadIdx.x;
-#define HELD(k) mine[(2 * (int64_t)(k)) * nt]
-#define GOT(k) mine[(2 * (int64_t)(k) + 1) * nt]
-  for (int64_t r0 = (int64_t)blockIdx.x * TB; r0 < units; r0 += nt) {
-    int64_t slice = r0 + threadIdx.x;
-    T c = 0;
+  Net<T> *lev = (Net<T> *)((uint8_t *)loop_planes + w[NX_LOOP_STAGE]);
+  int l = (int)threadIdx.x;
+  for (int64_t s0 = (int64_t)blockIdx.x * Q; s0 < units;
+       s0 += (int64_t)gridDim.x * Q)
     for (int64_t j = 0; j < runs; j++) {
-      int64_t end = slice < units ? (slice + 1) * R : 0;
-      lanes x = lanes_of(slice * R + j * V, 1, end, V);
+      lanes x;
+      if (N <= TB) {
+        int64_t pos = j * N + (l & (N - 1));
+        x = lanes_of((s0 + (l >> n)) * R + pos, (int)((TB >> n) * R),
+                     pos < R ? units * R : 0, V);
+      } else
+        x = lanes_of(s0 * R + j * N + l, TB, (s0 + 1) * R, V);
       run(w, E, V, x, body, nbody);
-      EACH {
-        if (v >= x.n) continue;
-        int64_t at = j * V + v;
-        T x = get<T>(E, tp, i);
-        Net<T> in;
-        if (rk == NX_LOOP_LOGSUMEXP) {
-          in.m = x;
-          in.s = fin_(x) ? T(1) : x == -(T)INFINITY ? T(0) : x;
-          in.n = 0;
-        } else {
-          if (at == 0) c = fin_(x) ? x : T(0);
-          in.m = x - c;
-          in.s = 0;
-          in.n = 1;
-        }
-        int k = 0;
-        int64_t q = at;
-        for (; q & 1; k++, q >>= 1) in = join(rk, HELD(k), in);
-        GOT(k) = q == 0 ? in : join(rk, GOT(k + 1), in);
-        HELD(k) = in;
-        Net<T> e = GOT(k);
-        for (int h = 0; h < k; h++) GOT(h) = e;
-        T r0v, r1v = 0;
-        if (rk == NX_LOOP_LOGSUMEXP) r0v = fin_(e.m) ? e.m + log_(e.s) : e.m;
-        else {
-          r0v = c + e.m;
-          r1v = fin_(e.m) ? e.s / ((T)at + 1) : e.m - e.m;
-        }
-        put<T>(E, rp, i, r0v);
-        put<T>(E, rp + 4, i, r1v);
-      }
+      network_run<T>(w, rk, E, V, n, j, x, lev);
       run(w, E, V, x, body + nbody, nepi);
     }
-  }
-#undef HELD
-#undef GOT
 }
 
 /* Maps: tiles of consecutive indices. */

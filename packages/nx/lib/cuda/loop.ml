@@ -1774,16 +1774,34 @@ let reduce (p : P.t) ~shape ~axes (rs : (Nx_kernel.reduction * int) iarray)
 
 (* Scans *)
 
-(* A scan's launch of [mode], one thread a unit, at most [groups] groups,
-   over runs of its elements: the body's terms, then the epilogue's stores
-   of the results into [outs]. *)
+(* The log2 of a network's slot of a slice of [terms] at [v] elements a
+   thread: its terms rounded up to a power of two where they fit a group's
+   threads, a run's slots then holding several slices, else a run's
+   elements, a slice then taking runs in order (loop.cu). *)
+let network_slot ~terms v =
+  let n = if terms <= K.loop_threads then terms else v * K.loop_threads in
+  let rec log2_up b = if 1 lsl b >= n then b else log2_up (b + 1) in
+  log2_up 0
+
+(* The bytes of a network's levels past the planes: two states of three
+   float64 values a level, then the last run's result and the center. *)
+let network_bytes = 8 * 3 * ((2 * K.loop_levels) + 2)
+
+(* A scan's launch of [mode], a thread a unit, or, for a network, a group
+   the slices of a run's slots, at most [groups] groups, over runs of its
+   elements: the body's terms, then the epilogue's stores of the results
+   into [outs]. *)
 let scan_launch (p : P.t) w ops outs ~dst_slots ~nslots ~k ~carrier ~mode ~rk
     ~units ~terms ~chunks ~carry ~work ~groups ~(r : Nx_kernel.reduction) =
+  let network = mode = K.loop_network in
+  let extra = if network then network_bytes else 0 in
   let build ~eager =
     let t = tape () in
-    let f = fixed t ~carrier ~center:false ~result:true in
+    let f =
+      fixed ~state:(not network) t ~carrier ~center:false ~result:true
+    in
     lower_term t p k ~carrier ~axis:(kernel_axis w) ~eager ~f;
-    ignore (elements t.pl.top);
+    ignore (elements ~extra t.pl.top);
     (t, f)
   in
   let t, f = fitted build ~needed:(fun _ -> false) in
@@ -1805,7 +1823,7 @@ let scan_launch (p : P.t) w ops outs ~dst_slots ~nslots ~k ~carrier ~mode ~rk
   | Arg _ -> store 1 ~plane:(f.result + 4) ~from:int64
   | Moments -> store 1 ~plane:(f.result + 4) ~from:carrier
   | Monoid _ | Logsumexp -> ());
-  let v = elements t.pl.top in
+  let v = elements ~extra t.pl.top in
   let h = header mode v in
   seti h K.loop_term f.term;
   seti h K.loop_state_at f.state;
@@ -1813,30 +1831,22 @@ let scan_launch (p : P.t) w ops outs ~dst_slots ~nslots ~k ~carrier ~mode ~rk
   seti h K.loop_reduction
     (reduction_word ~rk ~ct:(compute carrier) ~carrier ~fin:K.loop_put);
   seti h K.loop_terms terms;
-  seti h K.loop_segment K.loop_chunk;
   seti h K.loop_segments chunks;
   seti h K.loop_outputs units;
-  let len =
-    if mode = K.loop_network then terms else Int.min terms K.loop_chunk
-  in
-  seti h K.loop_runs (ceil_div len v);
+  let n = network_slot ~terms v and planes = shared_bytes t.pl.top v in
+  seti h K.loop_segment (if network then n else K.loop_chunk);
+  seti h K.loop_runs
+    (if network then ceil_div terms (1 lsl n)
+     else ceil_div (Int.min terms K.loop_chunk) v);
+  if network then seti h K.loop_stage planes;
   seti h K.loop_work work;
   seti h K.loop_totals 0;
   seti h K.loop_carry carry;
   let ws = params ~nslots w ops ~slots:Fun.id outs ~dst_slots t h in
+  let per = if network then (v * K.loop_threads) lsr n else K.loop_threads in
   launch_of ws ~reads:(Array.length ops) ~nslots
-    ~groups:(Int.min groups (ceil_div units K.loop_threads))
-    ~planes:(shared_bytes t.pl.top v)
-
-(* The most groups a network scan runs: each thread keeps its levels in
-   the workspace, so its groups bound the workspace it takes. *)
-let network_groups = 256
-
-(* The levels a network over [terms] terms holds: one per bit of the
-   greatest term's position, and one above. *)
-let levels terms =
-  let rec bits n = if n = 0 then 0 else 1 + bits (n lsr 1) in
-  bits terms + 1
+    ~groups:(Int.min groups (ceil_div units per))
+    ~planes:(planes + extra)
 
 (* The launch that turns each slice's chunk totals into the states its
    chunks start from, one thread a slice. *)
@@ -1894,8 +1904,7 @@ let identity dt =
    monoid's or Arg's other scan of several chunks a slice first reduces
    each chunk into the workspace, its total, then folds a slice's totals
    in order from its carry into the states its chunks start from. A
-   network's levels lie in the workspace, two states of three values a
-   level and a thread. *)
+   network's take no workspace. *)
 let rec scan_call ?carry (p : P.t) ~shape ~axis ((r : Nx_kernel.reduction), k)
     ops outs s =
   let p, ops = compact p ~roots:[ k ] ops in
@@ -1963,15 +1972,13 @@ let rec scan_call ?carry (p : P.t) ~shape ~axis ((r : Nx_kernel.reduction), k)
                s)
   | None, (Logsumexp | Moments) ->
       finish
-        (let l =
-           scan_launch p w wops wouts ~dst_slots ~nslots ~k ~carrier
-             ~mode:K.loop_network ~rk ~units:slices ~terms ~chunks:1 ~carry
-             ~work ~groups:network_groups ~r
-         in
-         let gx, _, _ = l.args.groups in
-         let threads = gx * K.loop_threads in
-         let value = 4 * words carrier in
-         ([ l ], 2 * levels terms * threads * 3 * value, 0))
+        ( [
+            scan_launch p w wops wouts ~dst_slots ~nslots ~k ~carrier
+              ~mode:K.loop_network ~rk ~units:slices ~terms ~chunks:1 ~carry
+              ~work ~groups:max_groups ~r;
+          ],
+          0,
+          0 )
   | None, (Monoid _ | Arg _) ->
       finish
         (let chunks = ceil_div terms K.loop_chunk in

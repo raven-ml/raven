@@ -626,6 +626,7 @@ let loop_block = 1024
 let loop_lanes = 16
 let loop_chunk = 4096
 let loop_state = 8
+let loop_levels = 57
 let loop_mode = 0
 let loop_rank = 1
 let loop_shape = 2
