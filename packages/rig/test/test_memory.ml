@@ -725,10 +725,11 @@ let test_mapper_beside_free () =
 
 (* Idle memory *)
 
-(* Cached memory that no allocation takes through an epoch of the collector's
-   major cycles returns at the allocation that ends the next one
-   (Rig.set_cache_epoch): between one and two epochs after it entered the cache,
-   when an allocation runs at every cycle. A tick ends a cycle with [Gc.major],
+(* Cached memory that no allocation takes through an epoch's length of whole
+   major cycles of the collector returns at the allocation that ends the epoch
+   in which it reached that age (Rig.set_cache_epoch): more than one and at
+   most two epochs after it entered the cache, when an allocation runs at every
+   cycle. A tick ends a cycle with [Gc.major],
    then allocates on the host. A pass ends cycles and allocates nothing, so the
    take after it can be the allocation that ends an epoch. The collector also
    ends cycles on its own now and then, after which an allocation may not run at
@@ -905,8 +906,9 @@ let idle_bytes m =
   List.fold_left (fun n (_, size) -> n + size) 0 m.live
   + List.fold_left (fun n e -> n + e.size) 0 m.cached
 
-(* Each region the driver freed by cycle [by] was cached memory that stayed an
-   epoch or more. A key's memory that entered the cache later may stay. *)
+(* Each region the driver freed by cycle [by] was cached memory that stayed
+   through an epoch's length of whole cycles: the cycle it entered in, then
+   [epoch] more, ended. A key's memory that entered the cache later may stay. *)
 let returned m ~by ats =
   let sizes =
     List.map
@@ -915,7 +917,7 @@ let returned m ~by ats =
         | None -> failf "the driver freed %#x, which is not cached" at
         | Some e ->
             at_least ~msg:"cycles a returned region stayed cached" int
-              ~than:epoch
+              ~than:(epoch + 1)
               (by - fst e.entered);
             m.cached <- List.filter (fun e -> e.at <> at) m.cached;
             e.size)
@@ -1081,8 +1083,9 @@ let end_epoch () =
   Gc.major ();
   ignore (Sys.opaque_identity (B.create Rig.host 64))
 
-(* Of a size's cached memory, what the cache held through an epoch returns at
-   the allocation that ends it, and what entered the cache during it stays. *)
+(* Of a size's cached memory, what no allocation took through an epoch's length
+   of whole cycles returns at the allocation that ends the epoch, and what
+   entered the cache during the epoch stays. *)
 let test_idle_oldest () =
   with_short_epochs "memory:idle-oldest" @@ fun d p ->
   let a = B.create d (4 * kib) and b = B.create d (4 * kib) in
@@ -1096,8 +1099,9 @@ let test_idle_oldest () =
   equal ~msg:"regions the epoch's end freed" (list int) [ at_a ]
     (regions frees known (List.length frees))
 
-(* An allocation that ends an epoch takes the memory of its size that the cache
-   held through it, which then neither returns nor is made again. *)
+(* An allocation that ends an epoch takes the memory of its size that no
+   allocation took through the epoch's length, which then neither returns nor
+   is made again. *)
 let test_idle_taken () =
   with_short_epochs "memory:idle-taken" @@ fun d p ->
   let a = B.create d (4 * kib) in
@@ -3011,7 +3015,7 @@ let tests =
         stateful ~count:100
           "cached memory no allocation takes for an epoch returns within two"
           idle_commands;
-        test "of a size's cached memory, what an epoch held returns at its end"
+        test "of a size's cached memory, what stayed an epoch's length returns"
           test_idle_oldest;
         test "an allocation that ends an epoch takes its size's idle memory"
           test_idle_taken;

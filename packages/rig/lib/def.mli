@@ -307,21 +307,22 @@ and entry = {
       (** The bytes it counts in its budget, as {!Rig.allocation} counts
           them: its driver's units in a device's budget, whole words in the
           host's. *)
+  mutable cached_at : int;
+      (** The major cycles ended when it last entered its owner's cache
+          ({!Memory.section-epochs}). Set under [owner]'s lock. *)
 }
 
 (** The type for the entries of one key of a device's cache, oldest first: the
     [n] cells of [entries] from [first] on, wrapping past its end, the latest
     cached last, and {!Memory.no_entry} in its other cells. Reuse takes the
-    latest, and a release the oldest. [low] counts the key's oldest entries that
-    it held when its epoch began ({!Memory.section-epochs}) and that no
-    allocation took since. The array's length is a power of two; it grows by
+    latest, and a release the oldest, so the entries are in the order of their
+    [cached_at]. The array's length is a power of two; it grows by
     replacement and keeps its length until the key is unbound. Guarded by the
     device's lock. *)
 and cached = {
   mutable entries : entry array;
   mutable first : int;
   mutable n : int;
-  mutable low : int;
 }
 
 (** The type for an io allocation's pages: not asked yet, a bigarray over

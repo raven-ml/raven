@@ -805,22 +805,23 @@ static mlsize_t heap_cycle_bytes(mlsize_t mem, mlsize_t cap) {
    and the library may return it to the system, so the next buffer of that
    size faults its pages in again. Freed buffers are kept instead, each under
    its exact size, and the next allocation of that size takes the one freed
-   last. A kept buffer that no allocation took through two whole major cycles of
-   the collector goes back to the library: since a take takes the newest of its
-   size, those are the oldest. Buffers of a size that allocations take every two
-   cycles stay, as many as the program held of that size at once. A device's
-   cache waits longer (memory.ml, Epochs), as its cached memory costs the
-   collector's marking; a kept host buffer costs only its memory. Of the 457
-   takes of max-pool-grad's chain over 8x64x56x56 float32 on 10 threads, two
-   cycles left 37 to the library, one 82, and keeping every buffer 15. A bound
-   by the most bytes buffers held at once would be too low: buffers of one size
-   wait while another size is made, so a program that reuses its sizes needs the
-   most it held of each size at once, more than the most it held in all. An
-   allocation that fails gives them all back before trying again. A kept buffer
-   holds its links in its first bytes: in the list of the cache, newest first,
-   and in its size's bucket, so a take walks the buffers of its bucket only. A
-   spin lock guards both, held for a few pointer writes and one bucket's walk.
-   */
+   last. A kept buffer that no allocation took through 2 whole major cycles of
+   the collector goes back to the library, as the cycle that completes them
+   ends: since a take takes the newest of its size, those are the oldest.
+   Buffers of a size that allocations take within every two cycles stay, as many
+   as the program held of that size at once. A device's cache follows the same
+   rule with 256 cycles (memory.ml, Epochs), as the collector's marking of its
+   records costs what making them again does only over that many; a kept host
+   buffer costs its memory alone. Of the 457 takes of max-pool-grad's chain over
+   8x64x56x56 float32 on 10 threads, two cycles left 37 to the library, one 82,
+   and keeping every buffer 15. A bound by the most bytes buffers held at once
+   would be too low: buffers of one size wait while another size is made, so a
+   program that reuses its sizes needs the most it held of each size at once,
+   more than the most it held in all. An allocation that fails gives them all
+   back before trying again. A kept buffer holds its links in its first bytes:
+   in the list of the cache, newest first, and in its size's bucket, so a take
+   walks the buffers of its bucket only. A spin lock guards both, held for a few
+   pointer writes and one bucket's walk. */
 
 #define HEAP_IDLE_CYCLES 2
 #define HEAP_BUCKETS 256

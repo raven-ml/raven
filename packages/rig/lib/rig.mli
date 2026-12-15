@@ -999,22 +999,22 @@ val failure : unit -> string option
        new buffer over it waits for no work of its earlier use.}
     {- {e Release.} Cached memory returns to the driver when the cache is freed
        ({!free_cache}), when the budget is lowered ({!set_budget}), or when an
-       allocation needs the room. rig also counts the collector's major cycles
-       in {e epochs} of many cycles each. Cached memory that no allocation
-       took through a whole epoch returns at the first allocation after that
-       epoch, on any device, once that allocation has taken its own memory
-       from its device's cache where it can. Memory that allocations take in
-       every epoch stays: the collector marks a cached allocation's records at
-       each cycle, and over an epoch the marking costs about what making the
-       allocation again does. A program that makes no allocation keeps its
+       allocation needs the room. Cached memory that no allocation took through
+       256 whole major cycles of the collector returns, at the first allocation
+       after the end of the {e epoch} of 256 cycles in which it reached that
+       age, on any device, once that allocation has taken its own memory from
+       its device's cache where it can. Memory that allocations take within
+       each 256 cycles stays: the collector marks a cached allocation's records
+       at each cycle, and over 256 cycles the marking costs about what making
+       the allocation again does. A program that makes no allocation keeps its
        cache until {!free_cache}. Staging memory that no copy holds
        ({!Buffer.section-copying}) returns at {!free_cache}, at a {!set_budget}
        that leaves its device over its budget, from reclamation's second round,
        and when a driver has no room for a mapping, once the work that used it
        is done. An allocation that finishes waiting while its device holds more
        than its budget skips the cache, as does an io device's memory, and
-       returns to the driver. A lost device's memory returns as {!section-stops}
-       states.}}
+       returns to the driver. A lost device's memory returns as
+       {!section-stops} states.}}
     Memory that an asynchronous exception leaked ({!section-errors}), the
     interrupted call's or a region on its way to the cache or the driver,
     may never take the steps it had left.
@@ -1143,12 +1143,16 @@ val failure : unit -> string option
        bounds dropped memory before they do: an allocation that finds none
        reclaims, as below.}
     {- The host keeps returned buffers of {!Buffer.paged_from} bytes or
-       more for reuse. A kept buffer that no allocation took through two
-       whole major cycles of the collector returns to the C library, so a
-       [Gc.full_major] returns every one that waits. Buffers of a size that
-       allocations take every two cycles stay, as many as the program held
-       of that size at once. Pages of a host buffer that reuses none fault
-       in at their first write, in the call that writes them.}
+       more for reuse. A kept buffer that no allocation took through 2
+       whole major cycles of the collector returns to the C library, as the
+       cycle that completes them ends, so a [Gc.full_major] returns every
+       one that waits. A device's cache waits 256 cycles ({!section-reclaim})
+       because the collector's marking of its records costs what making
+       them again does only over that many; a kept host buffer costs its
+       memory alone. Buffers of a size that allocations take within every
+       two cycles stay, as many as the program held of that size at once.
+       Pages of a host buffer that reuses none fault in at their first
+       write, in the call that writes them.}
     {- On a driver's device, an allocation larger than the budget it counts
        in raises {!Out_of_memory} immediately, without freeing the cache.}
     {- An allocation that its budget or its driver refuses first reclaims.
@@ -3036,13 +3040,13 @@ val on_drain : (unit -> unit) -> unit
 val set_cache_epoch : int -> int
 (** [set_cache_epoch n] makes an epoch [n] of the collector's major cycles, the
     running one ending within [n] cycles from now, and is an epoch's cycles
-    before. The first allocation once an epoch has ended starts the next one:
-    once it has taken its own memory from its device's cache where it can, it
-    returns the cached memory that no allocation took through the epoch that
-    ended, on every device ({!section-reclaim}). Memory so returns between one
-    and two epochs after it entered the cache, while an allocation runs at every
-    cycle. For rig's tests, which run epochs of a few cycles where a program's
-    take hundreds.
+    before, 256 at first. The first allocation once an epoch has ended starts
+    the next one: once it has taken its own memory from its device's cache
+    where it can, it returns the cached memory that no allocation took through
+    [n] whole cycles, on every device ({!section-reclaim}). Memory so returns
+    between [n + 1] and [2n] cycles after it entered the cache, while an
+    allocation runs at every cycle. For rig's tests, which run epochs of a few
+    cycles where a program's take hundreds.
 
     Raises [Invalid_argument] if [n < 1]. *)
 
