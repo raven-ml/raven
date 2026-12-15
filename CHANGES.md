@@ -206,6 +206,14 @@ New:
 - `Nx.attention` under `Nx.causal` and no lengths takes 15 to 30 µs less a call
   on an RTX 5000 Ada, outside `Rune.jit`: the constants of its mask are folded
   before the GPU reads it.
+- On the CPU, `Nx.eigh`, and `Nx.eigvalsh` below order 128, take each
+  matrix-vector product of their reduction to tridiagonal form in one pass,
+  reals and complex numbers alike: on a Core Ultra 5 235, `Nx.eigh` of a
+  complex128 matrix of order 512 takes 44.6 ms on one core, from 52.7; of a
+  float32 matrix of order 1024 52.8 ms, from 60.7, and 20.3 ms on ten, from
+  22.2; of a float64 matrix of order 4096 7.00 s on one core, from 7.24. The
+  results change by rounding, the values within 7e-16 of the matrix's norm in
+  float64.
 - On the CPU, `Nx.eigvalsh` from order 128 reduces the matrix to a band from
   its lower triangle alone, as LAPACK's `xHETRD_HE2HB` does, in 4/3 n³ flops
   where it took 2n³: on a Core Ultra 5 235, a float64 matrix of order 4096

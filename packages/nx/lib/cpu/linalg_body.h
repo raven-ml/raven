@@ -1462,9 +1462,14 @@ static T F(dot)(const T *x, const T *y, int64_t n) {
    triangle and its diagonal's real parts read, columns [ld] apart
    (xHEMV), into rows [j0, h) of [y]: the columns' products below their
    diagonal and their products with v. By four columns at a time, which
-   update y's rows 32 at a time, then take their products with v on those
-   rows from the cache, each product in two parts, by rows' parity, so
-   that none waits on its own additions. */
+   update y's rows and take their products with v from the same loads, 4
+   reals at a time: 4 rows of reals or 2 of complex numbers, their real
+   and imaginary parts side by side, each product in a vector's lanes so
+   that none waits on its own additions. A complex product is the lanes'
+   products with the other operand and with its parts swapped. */
+typedef R F(quad) __attribute__((vector_size(4 * sizeof(R))));
+typedef WORD F(quad_words) __attribute__((vector_size(4 * sizeof(R))));
+
 static void F(hemv_block)(const T *restrict a, int64_t h, int64_t ld,
                           const T *restrict v, int64_t j0, int64_t j1,
                           T *restrict y) {
@@ -1473,7 +1478,6 @@ static void F(hemv_block)(const T *restrict a, int64_t h, int64_t ld,
     int64_t e = j + 4 < j1 ? j + 4 : j1;
     const T *c[4];
     T vq[4], t[4] = {0, 0, 0, 0};
-    PARTS(2, s[4]) = {0};
     for (int q = 0; q < 4; q++) {
       c[q] = a + (j + q < e ? j + q : j) * ld;
       vq[q] = j + q < e ? v[j + q] : 0;
@@ -1486,16 +1490,30 @@ static void F(hemv_block)(const T *restrict a, int64_t h, int64_t ld,
         t[q - j] += MUL(CONJ(c[q - j][r]), v[r]);
       }
     }
+    F(quad) s[4] = {0}, m[4] = {0}, cr, vr, yr;
     int64_t r = e;
-    for (int64_t g = e; g < h; g += 32) {
-      for (int64_t i = g; i < h && i < g + 32; i++)
-        for (int q = 0; q < 4; q++) y[i] += MUL(c[q][i], vq[q]);
-      for (; r + 2 <= h && r < g + 32; r += 2)
-        for (int q = 0; q < 4; q++) ADD_PARTS(s[q], c[q] + r, v + r, 2);
+    for (; r + 4 / (1 + CPLX) <= h; r += 4 / (1 + CPLX)) {
+      memcpy(&yr, y + r, sizeof yr), memcpy(&vr, v + r, sizeof vr);
+      for (int q = 0; q < 4; q++) {
+        memcpy(&cr, c[q] + r, sizeof cr);
+        yr += cr * REAL(vq[q]), s[q] += cr * vr;
+        if (CPLX)
+          yr += NX_SHUFFLE(F(quad_words), cr, cr, 1, 0, 3, 2) *
+                ((F(quad)){-1, 1, -1, 1} * IMAG(vq[q])),
+              m[q] += cr * NX_SHUFFLE(F(quad_words), vr, vr, 1, 0, 3, 2);
+      }
+      memcpy(y + r, &yr, sizeof yr);
     }
-    for (int q = 0; r < h && q < 4; q++) s[q][0] += MUL(CONJ(c[q][r]), v[r]);
-    for (int64_t q = j; q < e; q++)
-      y[q] += t[q - j] + (s[q - j][0] + s[q - j][1]);
+    for (; r < h; r++)
+      for (int q = 0; q < 4; q++)
+        y[r] += MUL(c[q][r], vq[q]), t[q] += MUL(CONJ(c[q][r]), v[r]);
+    for (int64_t q = j; q < e; q++) {
+      F(quad) p = s[q - j], n = m[q - j];
+      R w[2] = {(p[0] + p[1]) + (p[2] + p[3]),
+                (n[0] - n[1]) + (n[2] - n[3])};
+      T z;
+      memcpy(&z, w, sizeof z), y[q] += t[q - j] + z;
+    }
   }
 }
 
