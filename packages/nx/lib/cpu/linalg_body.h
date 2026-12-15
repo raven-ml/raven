@@ -1103,18 +1103,21 @@ static void F(dense_v)(T *v, int64_t h, int64_t jb, int64_t ld) {
   }
 }
 
-/* c ← (I − V op(T) Vᴴ) c for c of [m2] × [n2], rows [ldc] apart; [v] the
-   dense m2 × jb V, rows [ldv] apart, [t] op(T): c −= V (op(T) (Vᴴ c)).
-   [w] holds 2·jb·n2 elements. */
+/* c ← (I − V op(T) Vᴴ) c for c of [m2] × [n2], rows [rs] and columns
+   [cs] apart, one of them 1; [v] the dense m2 × jb V, rows [ldv] apart,
+   [t] op(T): c −= V (op(T) (Vᴴ c)), as its transpose where c's rows lie
+   adjacent. [w] holds 2·jb·n2 elements. */
 static int F(larfb)(const T *v, int64_t ldv, operand t, int64_t jb,
-                    int64_t m2, int64_t n2, T *c, int64_t ldc, T *w,
-                    arena *s) {
+                    int64_t m2, int64_t n2, T *c, int64_t rs, int64_t cs,
+                    T *w, arena *s) {
   T *w1 = w, *w2 = w + jb * n2;
-  return F(gemm)(jb, n2, m2, 0, F(op_h)(v, ldv), F(op)(c, ldc, 1), w1, n2,
+  return F(gemm)(jb, n2, m2, 0, F(op_h)(v, ldv), F(op)(c, rs, cs), w1, n2,
                  s) &&
          F(gemm)(jb, n2, jb, 0, t, F(op)(w1, n2, 1), w2, n2, s) &&
-         F(gemm)(m2, n2, jb, -1, F(op)(v, ldv, 1), F(op)(w2, n2, 1), c, ldc,
-                 s);
+         (cs == 1 ? F(gemm)(m2, n2, jb, -1, F(op)(v, ldv, 1),
+                            F(op)(w2, n2, 1), c, rs, s)
+                  : F(gemm)(n2, m2, jb, -1, F(op)(w2, 1, n2),
+                            F(op)(v, 1, ldv), c, cs, s));
 }
 
 /* The [h] × [n] panel [a], rows [ld] apart, factored: its reflectors in
@@ -1154,7 +1157,7 @@ static int F(qr_panel)(T *a, int64_t h, int64_t n, int64_t ld, T *tau,
   int64_t n1 = split(n), n2 = n - n1;
   T *g = w, *x = w + n1 * n2, *t12 = t + n1;
   if (!F(qr_panel)(a, h, n1, ld, tau, v, t, lv, c, w, s) ||
-      !F(larfb)(v, lv, F(op_h)(t, lv), n1, h, n2, a + n1, ld, w, s) ||
+      !F(larfb)(v, lv, F(op_h)(t, lv), n1, h, n2, a + n1, ld, 1, w, s) ||
       !F(qr_panel)(a + n1 * ld + n1, h - n1, n2, ld, tau + n1,
                    v + n1 * lv + n1, t + n1 * lv + n1, lv, c, w, s))
     return 0;
@@ -1189,7 +1192,7 @@ static int F(qr_update)(const F(step) *t, int64_t c0, int64_t c1,
   T *w = room(s->copy, 2 * kb * (c1 - c0) * (int64_t)sizeof(T));
   return w != NULL &&
          F(larfb)(t->l, QR_NB, F(op_h)(t->ts + k * QR_NB, QR_NB), kb,
-                  t->m - k, c1 - c0, t->a + k * t->ld + c0, t->ld, w, s);
+                  t->m - k, c1 - c0, t->a + k * t->ld + c0, t->ld, 1, w, s);
 }
 
 static int F(qr)(T *a, int64_t m, int64_t n, int64_t ld, T *tau, T *ts,
@@ -1217,7 +1220,7 @@ static int F(form_q)(const T *a, int64_t m, int64_t n, int64_t ld,
     F(rows)(a + j0 * ld + j0, ld, h, jb, v, QR_NB);
     F(dense_v)(v, h, jb, QR_NB);
     if (!F(larfb)(v, QR_NB, F(op)(ts + j0 * QR_NB, QR_NB, 1), jb, h, qc - j0,
-                  q + j0 * ldq + j0, ldq, ww, s))
+                  q + j0 * ldq + j0, ldq, 1, ww, s))
       return 0;
   }
   return 1;
@@ -1623,7 +1626,7 @@ static int F(band_panel)(T *p, int64_t m, int64_t ld, T *tau, T *v, T *t,
   int64_t kb = m < kd ? m : kd;
   return F(qr_panel)(p, m, kb, ld, tau, v, t, kd, l, q, s) &&
          (kb == kd || F(larfb)(v, kd, F(op_h)(t, kd), kb, m, kd - kb, p + kb,
-                               ld, q, s));
+                               ld, 1, q, s));
 }
 
 /* A step's update of the trailing matrix [c], m × m, past its first kd
@@ -4348,7 +4351,7 @@ static int F(ge2gb)(T *a, int64_t m, int64_t k, int64_t ld, T *tauq,
       for (int64_t r = 0; r < kd; r++) y[j * kd + r] = CONJ(c[r * ld + j]);
     if (!F(qr_panel)(y, wn, jb, kd, taup + i0, v2, t2, kd, l, q, s) ||
         (jb < kd && !F(larfb)(v2, kd, F(op_h)(t2, kd), jb, wn, kd - jb,
-                              y + jb, kd, u, s)))
+                              y + jb, kd, 1, u, s)))
       return 0;
     for (int64_t j = 0; j < wn; j++)
       for (int64_t r = 0; r < kd; r++) c[r * ld + j] = CONJ(y[j * kd + r]);
@@ -4731,50 +4734,62 @@ static void F(gebal)(T *a, int64_t n, int64_t ld, int64_t *lo, int64_t *hi,
   }
 }
 
-/* c ← (I − τ v vᴴ) c for the [m] × [k] [c], columns [ld] apart, v's [m]
-   elements adjacent (xLARF from the left). [w] holds k elements. */
-static void F(larf_left)(const T *v, T tau, int64_t m, int64_t k, T *c,
-                         int64_t ld, T *w) {
-  if (tau == 0) return;
-  for (int64_t j = 0; j < k; j++) {
-    T s = 0;
-    for (int64_t i = 0; i < m; i++) s += MUL(CONJ(v[i]), M(c, i, j));
-    w[j] = MUL(tau, s);
-  }
-  for (int64_t j = 0; j < k; j++)
-    for (int64_t i = 0; i < m; i++) M(c, i, j) -= MUL(v[i], w[j]);
-}
-
-/* c ← c (I − τ v vᴴ) for the [m] × [k] [c], columns [ld] apart (xLARF
-   from the right). [w] holds m elements. */
-static void F(larf_right)(const T *v, T tau, int64_t m, int64_t k, T *c,
-                          int64_t ld, T *w) {
-  if (tau == 0) return;
-  for (int64_t i = 0; i < m; i++) w[i] = 0;
-  for (int64_t j = 0; j < k; j++)
-    for (int64_t i = 0; i < m; i++) w[i] += MUL(M(c, i, j), v[j]);
-  for (int64_t j = 0; j < k; j++) {
-    T t = MUL(tau, CONJ(v[j]));
-    for (int64_t i = 0; i < m; i++) M(c, i, j) -= MUL(w[i], t);
-  }
-}
-
 /* H = Qᴴ a Q upper Hessenberg in place, Q = H_lo ⋯ H_(hi−1), H_i =
    I − τ_i v vᴴ with v[i + 1] = 1 and v[i + 2 … hi] in a's column i below
-   H (xGEHD2). [tau] takes n − 1 elements, 0 outside [lo, hi); [w] holds
-   n. */
-static void F(gehd2)(T *a, int64_t n, int64_t ld, int64_t lo, int64_t hi,
-                     T *tau, T *w) {
+   H, as LAPACK's blocked xGEHRD, by panels of NB columns. A panel's
+   column takes its earlier reflectors, from the right by Y Vᴴ's column,
+   from the left one at a time, then gives its own and Y's column, Y =
+   A V T on rows 0 … hi (xLAHR2), V the panel's reflectors dense, rows a
+   panel's width apart. The columns past the panel then take A − Y Vᴴ
+   and, from the left, Hᴴ = I − V Tᴴ Vᴴ (larfb). [tau] takes n − 1
+   elements, 0 outside [lo, hi). Answers 0 if an allocation failed. */
+static int F(gehrd)(T *a, int64_t n, int64_t ld, int64_t lo, int64_t hi,
+                    T *tau, arena *s) {
+  int64_t m = hi + 1, bytes = (m + 3 * n + 2 * NB + 1) * NB * sizeof(T);
+  T *y = room(s->copy, bytes), *v = y + m * NB, *t = v + n * NB,
+    *g = t + NB * NB, *x = g + NB * NB, *w = x + NB;
+  if (y == NULL) return 0;
   for (int64_t i = 0; i < n - 1; i++) tau[i] = 0;
-  for (int64_t i = lo; i < hi; i++) {
-    T *v = &M(a, i + 1, i), alpha = *v;
-    tau[i] = F(reflector)(&alpha, v + 1, hi - i - 1, 1);
-    *v = 1;
-    F(larf_right)(v, tau[i], hi + 1, hi - i, &M(a, 0, i + 1), ld, w);
-    F(larf_left)(v, CONJ(tau[i]), hi - i, n - i - 1, &M(a, i + 1, i + 1), ld,
-                 w);
-    *v = alpha;
+  for (int64_t k = lo; k < hi; k += NB) {
+    int64_t ib = hi - k < NB ? hi - k : NB, r = hi - k;
+    memset(v, 0, r * ib * sizeof(T));
+    for (int64_t i = 0; i < ib; i++) {
+      int64_t c = k + i;
+      T *ac = &M(a, 0, c), *vi = v + i * ib + i, *yi = y + i * m;
+      for (int64_t p = 0; p < i; p++) {
+        T e = CONJ(v[(i - 1) * ib + p]);
+        for (int64_t q = 0; q < m; q++) ac[q] -= MUL(y[q + p * m], e);
+      }
+      for (int64_t p = 0; p < i; p++)
+        F(reflect)(v + p * ib + p, ib, CONJ(tau[k + p]), r - p, 1,
+                   ac + k + 1 + p, 1, w);
+      tau[c] = F(reflector)(ac + c + 1, ac + c + 2, hi - c - 1, 1);
+      vi[0] = 1;
+      for (int64_t q = 1; q < r - i; q++) vi[q * ib] = ac[c + 1 + q];
+      for (int64_t q = 0; q < m; q++) yi[q] = 0;
+      for (int64_t p = 0; p < r - i; p++) {
+        T e = vi[p * ib];
+        const T *ap = &M(a, 0, c + 1 + p);
+        for (int64_t q = 0; q < m; q++) yi[q] += MUL(ap[q], e);
+      }
+      for (int64_t p = 0; p < i; p++) {
+        x[p] = 0;
+        for (int64_t q = i; q < r; q++)
+          x[p] += MUL(CONJ(v[q * ib + p]), v[q * ib + i]);
+      }
+      for (int64_t p = 0; p < i; p++)
+        for (int64_t q = 0; q < m; q++) yi[q] -= MUL(y[q + p * m], x[p]);
+      for (int64_t q = 0; q < m; q++) yi[q] = MUL(yi[q], tau[c]);
+    }
+    if (!F(block_t)(v, r, ib, tau + k, t, NB, g, s) ||
+        !F(gemm)(r - ib + 1, m, ib, -1,
+                 (operand){v + (ib - 1) * ib, ib, 1, CPLX}, F(op)(y, m, 1),
+                 &M(a, 0, k + ib), ld, s) ||
+        !F(larfb)(v, ib, F(op_h)(t, NB), ib, r, n - k - ib,
+                  &M(a, k + 1, k + ib), 1, ld, w, s))
+      return 0;
   }
+  return 1;
 }
 
 /* xLAHQR's exceptional shifts: every KEXSH iterations without a
@@ -5348,10 +5363,8 @@ static void F(trevc)(int64_t n, int64_t ld, const T *s, const R *wr,
 static int F(eig)(const call *c, int64_t b, T *x, arena *s) {
   int64_t n = c->n, ld = pitch(n, sizeof(T)), nn = n * ld;
   if (n == 0) return 1;
-  T *a = x, *h = a + nn, *z = h + nn, *xm = z + nn, *tau = xm + nn,
-    *ws = tau + n;
-  R *wr = (R *)(ws + n), *wi = wr + n, *scale = wi + n,
-    *cn = scale + n;
+  T *a = x, *h = a + nn, *z = h + nn, *xm = z + nn, *tau = xm + nn;
+  R *wr = (R *)(tau + n), *wi = wr + n, *scale = wi + n, *cn = scale + n;
   C *xv = (C *)(cn + n);
   R *wo = (R *)matrix_at(c, c->nops, b);
   R *vo = c->vectors ? (R *)matrix_at(c, c->nops + 1, b) : NULL;
@@ -5378,7 +5391,7 @@ static int F(eig)(const call *c, int64_t b, T *x, arena *s) {
             : big > 1 / small      ? 1 / small / big
                                    : 1;
     for (int64_t i = 0; sigma != 1 && i < nn; i++) a[i] *= sigma;
-    F(gehd2)(a, n, ld, lo, hi, tau, ws);
+    if (!F(gehrd)(a, n, ld, lo, hi, tau, s)) return 0;
     for (int64_t j = 0; j < n; j++)
       for (int64_t i = 0; i < n; i++)
         M(h, i, j) = i <= j + 1 ? M(a, i, j) : 0;

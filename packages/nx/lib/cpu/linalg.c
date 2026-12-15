@@ -795,7 +795,7 @@ static int64_t scratch(const call *c) {
              svd_scratch(big, k, cplx, c->two_from) +
              svd_slots(k, c->vectors, cplx, c->two_from);
     }
-    case EIG: return 4 * n * pitch(n, c->w) + 8 * n;
+    case EIG: return 4 * n * pitch(n, c->w) + 7 * n;
     default: return 0;
   }
 }

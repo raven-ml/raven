@@ -200,6 +200,12 @@ New:
 - `Nx.attention` under `Nx.causal` and no lengths takes 15 to 30 µs less a call
   on an RTX 5000 Ada, outside `Rune.jit`: the constants of its mask are folded
   before the GPU reads it.
+- On the CPU, `Nx.eig` and `Nx.eigvals` reduce the matrix to Hessenberg form by
+  blocks, as LAPACK's `xGEHRD` does, its updates as products: on a Core Ultra
+  5 235, `Nx.eig` of a float64 matrix of order 1024 takes 1.05 s on one core,
+  from 1.28, and 0.94 on ten, from 1.19, and `Nx.eigvals` 0.46 s, from 0.68.
+  Their results' bits change, within the same accuracy. Below order 128 they
+  take a few microseconds more: 94 µs at order 32, from 82.
 - On the CPU, `Nx.eig` takes a third to half the time at orders that are
   multiples of a large power of two: its matrices' columns are laid out an
   odd number of cache lines apart, as QR's, LU's and their leaves' now are
