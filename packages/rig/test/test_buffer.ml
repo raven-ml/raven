@@ -1056,7 +1056,17 @@ let test_free_host_viewed borrowed () =
   equal ~msg:"the array's bytes" string (String.make n 'h')
     (String.init n (Bigarray.Array1.get a));
   view := None;
-  equal ~msg:"allocated once it is collected" int before (settled ());
+  (* A cycle at a time until the array is collected, so the bytes have
+     waited in the host's cache through fewer than two whole cycles. *)
+  let rec collected k =
+    Gc.major ();
+    ignore (B.create d 0);
+    ignore (B.create Rig.host 0);
+    if Rig.allocated Rig.host <> before && k > 1 then collected (k - 1)
+  in
+  collected 3;
+  equal ~msg:"allocated once it is collected" int before
+    (Rig.allocated Rig.host);
   equal ~msg:"a buffer then" int at (Support.at (B.create Rig.host n));
   ignore (Sys.opaque_identity (h, other))
 

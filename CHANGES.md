@@ -212,6 +212,13 @@ New:
   fast and slow cores: order 1024 takes 3.5 ms at float64, from 4.2, and 4
   matrices of order 128 take 53 us, from 251, on 10 threads of a Core Ultra 5
   235, with the same bits.
+- On the CPU, the memory of dead arrays of 64 KiB or more that no new array
+  reused through two whole major cycles of the collector returns to the C
+  library, so a `Gc.full_major` returns all of it, where up to 32 MiB stayed
+  in any case. Memory that the program reuses every two cycles stays, so a max
+  pooling's gradient over 8x64x56x56 float32 faults in 40% fewer pages and
+  takes 1.84 ms, from 1.92 (medians of 12 processes), on 10 threads of a Core
+  Ultra 5 235.
 - On the CPU, a loop whose results of 16 MiB or more die reuses their memory,
   where one in three took new pages: `Nx.add` to 32 MiB of float32 takes 1.25
   ms, from 1.77, on 10 threads of a Core Ultra 5 235.

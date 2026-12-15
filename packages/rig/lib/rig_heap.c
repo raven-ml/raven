@@ -501,7 +501,7 @@ static LINED(_Atomic intnat) heap_bytes;
    ([heap_add_made]), never if the C library or the driver refuses it. A
    refused reservation holds its bytes through the out-of-memory ladder,
    whose collections end cycles, so what live memory held at a cycle's end
-   and at its peak is read here. */
+   is read here. */
 static LINED(_Atomic intnat) heap_made;
 
 /* The bytes of [heap_made] of memory other than a buffer's array, such as a
@@ -509,22 +509,9 @@ static LINED(_Atomic intnat) heap_made;
    the ceiling's debt leaves it out ([heap_tally]); its device's counts it. */
 static LINED(_Atomic intnat) heap_pinned;
 
-/* The most bytes buffers held at once in the running major cycle, from what
-   they held as it began, and in the cycle before it. */
-static LINED(_Atomic intnat) heap_peak;
-static LINED(_Atomic intnat) heap_peak_before;
-
-/* Counts [n] reserved bytes as made, and raises the peak to what made
-   memory holds with them. */
+/* Counts [n] reserved bytes as made. */
 static void heap_add_made(intnat n) {
-  intnat held =
-      atomic_fetch_add_explicit(&heap_made.v, n, memory_order_relaxed) + n;
-  intnat peak = atomic_load_explicit(&heap_peak.v, memory_order_relaxed);
-  while (held > peak &&
-         !atomic_compare_exchange_weak_explicit(&heap_peak.v, &peak, held,
-                                                memory_order_relaxed,
-                                                memory_order_relaxed)) {
-  }
+  atomic_fetch_add_explicit(&heap_made.v, n, memory_order_relaxed);
 }
 
 /* [v_n] reserved bytes of memory other than a buffer's bigarray, made, such
@@ -683,8 +670,7 @@ static intnat heap_tally(void) {
 /* [heap_tally] at the last cycle's end. */
 static LINED(_Atomic intnat) tally_at_cycle;
 
-static size_t heap_cache_cap(void);
-static void heap_trim(size_t cap);
+static void heap_trim(size_t cap, uintnat seen);
 
 /* Run once per major cycle, after it ends ([slice_end]). */
 static void cycle_ended(void) {
@@ -705,11 +691,8 @@ static void cycle_ended(void) {
   atomic_store_explicit(&heap_confirmed.v, confirmed > 0 ? confirmed : 0,
                         memory_order_relaxed);
   atomic_store_explicit(&tally_at_cycle.v, heap_tally(), memory_order_relaxed);
-  heap_trim(heap_cache_cap());
-  atomic_store_explicit(
-      &heap_peak_before.v,
-      atomic_exchange_explicit(&heap_peak.v, held, memory_order_relaxed),
-      memory_order_relaxed);
+  heap_trim(SIZE_MAX,
+            atomic_load_explicit(&cycles_seen.v, memory_order_relaxed));
 }
 
 /* The end of each major slice, in whichever domain runs it, sees whether a
@@ -822,26 +805,31 @@ static mlsize_t heap_cycle_bytes(mlsize_t mem, mlsize_t cap) {
    and the library may return it to the system, so the next buffer of that
    size faults its pages in again. Freed buffers are kept instead, each under
    its exact size, and the next allocation of that size takes the one freed
-   last. They are kept while they and the live buffers hold no more than the
-   buffers alone held at once in the running major cycle and the one before
-   ([heap_peak]), so the cache never raises the program's peak over them, or
-   while they hold at most [HEAP_CACHE_FLOOR]. Past it the least recently
-   freed go back to the library, as they do when a cycle ends, before the
-   next one starts its peak; an allocation that fails gives them all back
-   before trying again. A cycle's pace ([heap_cycle_bytes]) would be too low
-   a bound: buffers made while a cycle runs survive it, so a cycle collects
-   more than it was due after. A kept buffer holds its links in its
-   first bytes: in the list of the cache, newest first, and in its size's
-   bucket, so a take walks the buffers of its bucket only. A spin lock
-   guards both, held for a few pointer writes and one bucket's walk. */
+   last. A kept buffer that no allocation took through two whole major cycles of
+   the collector goes back to the library: since a take takes the newest of its
+   size, those are the oldest. Buffers of a size that allocations take every two
+   cycles stay, as many as the program held of that size at once. A device's
+   cache waits longer (memory.ml, Epochs), as its cached memory costs the
+   collector's marking; a kept host buffer costs only its memory. Of the 457
+   takes of max-pool-grad's chain over 8x64x56x56 float32 on 10 threads, two
+   cycles left 37 to the library, one 82, and keeping every buffer 15. A bound
+   by the most bytes buffers held at once would be too low: buffers of one size
+   wait while another size is made, so a program that reuses its sizes needs the
+   most it held of each size at once, more than the most it held in all. An
+   allocation that fails gives them all back before trying again. A kept buffer
+   holds its links in its first bytes: in the list of the cache, newest first,
+   and in its size's bucket, so a take walks the buffers of its bucket only. A
+   spin lock guards both, held for a few pointer writes and one bucket's walk.
+   */
 
-#define HEAP_CACHE_FLOOR ((size_t)32 << 20)
+#define HEAP_IDLE_CYCLES 2
 #define HEAP_BUCKETS 256
 
 struct heap_entry {
   struct heap_entry *newer, *older; /* the cache, newest first */
   struct heap_entry *next, *prev;   /* its size's bucket, newest first */
   size_t n;
+  uintnat kept; /* the major cycles ended when it was kept */
 };
 
 /* The lock and what it guards, on lines of their own, as LINED. */
@@ -883,20 +871,15 @@ static void heap_unlink(struct heap_entry *e) {
   heap_cached.v -= e->n;
 }
 
-static size_t heap_cache_cap(void) {
-  intnat peak = atomic_load_explicit(&heap_peak.v, memory_order_relaxed);
-  intnat before =
-      atomic_load_explicit(&heap_peak_before.v, memory_order_relaxed);
-  intnat room = (peak > before ? peak : before) -
-                atomic_load_explicit(&heap_bytes.v, memory_order_relaxed);
-  return room < (intnat)HEAP_CACHE_FLOOR ? HEAP_CACHE_FLOOR : (size_t)room;
-}
-
-/* Unlinks the least recently kept buffers until the cache holds at most
-   [cap] bytes, and is them, linked by [older]. The lock is held. */
-static struct heap_entry *heap_over(size_t cap) {
+/* Unlinks the least recently kept buffers while the cache holds more than
+   [cap] bytes, or while the oldest was kept before the last
+   [HEAP_IDLE_CYCLES] whole cycles of the [seen] ended, and is them, linked by
+   [older]. The lock is held. */
+static struct heap_entry *heap_over(size_t cap, uintnat seen) {
   struct heap_entry *dropped = NULL;
-  while (heap_cached.v > cap) {
+  while (heap_cache.oldest != NULL &&
+         (heap_cached.v > cap ||
+          heap_cache.oldest->kept + HEAP_IDLE_CYCLES < seen)) {
     struct heap_entry *old = heap_cache.oldest;
     heap_unlink(old);
     old->older = dropped;
@@ -915,8 +898,8 @@ static void heap_free_list(struct heap_entry *e) {
 }
 
 static void heap_keep(void *data, size_t n) {
-  size_t cap = heap_cache_cap();
   struct heap_entry *e = data;
+  e->kept = caml_major_cycles_completed;
   heap_cache_acquire();
   e->n = n;
   e->older = heap_cache.newest;
@@ -930,17 +913,15 @@ static void heap_keep(void *data, size_t n) {
   if (*b) (*b)->prev = e;
   *b = e;
   heap_cached.v += n;
-  struct heap_entry *dropped = heap_over(cap);
   heap_cache_release();
-  heap_free_list(dropped);
 }
 
-/* Gives back what the cache holds beyond [cap], oldest first: run as a major
-   cycle ends with what the cache may keep now, so a program that stops
-   freeing buffers does not keep the share of a working set it dropped. */
-static void heap_trim(size_t cap) {
+/* Gives back, oldest first, what the cache holds beyond [cap] and what it
+   held through the last [HEAP_IDLE_CYCLES] whole cycles of the [seen] ended:
+   run as each major cycle ends, with no cap. */
+static void heap_trim(size_t cap, uintnat seen) {
   heap_cache_acquire();
-  struct heap_entry *dropped = heap_over(cap);
+  struct heap_entry *dropped = heap_over(cap, seen);
   heap_cache_release();
   heap_free_list(dropped);
 }
@@ -1011,7 +992,7 @@ value caml_rig_heap_confirmed(value unit) {
 value caml_rig_heap_trim(value v_budget) {
   intnat room = Long_val(v_budget) -
                 atomic_load_explicit(&heap_bytes.v, memory_order_relaxed);
-  heap_trim(room > 0 ? (size_t)room : 0);
+  heap_trim(room > 0 ? (size_t)room : 0, 0);
   return Val_unit;
 }
 
@@ -1220,10 +1201,7 @@ static void heap_ceiling(mlsize_t f) {
    takes one bound for both. The buffers that bound holds count up to the
    share of [room], what the host's budget has left. The block starts in the
    minor heap at any size ([start_young]), after a major cycle if the
-   ceiling is reached ([heap_ceiling]). Its bytes count as made before the
-   minor collection its birth may run: they are allocated beside those that
-   collection returns, and a peak without them would let one of these go to
-   the C library at each such birth ([heap_cache_cap]). */
+   ceiling is reached ([heap_ceiling]). */
 static value heap_bigarray(void *base, void *data, size_t n, mlsize_t room) {
   size_t f = heap_footprint(n);
   heap_ceiling(f);

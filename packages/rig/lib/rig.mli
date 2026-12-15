@@ -1143,11 +1143,12 @@ val failure : unit -> string option
        bounds dropped memory before they do: an allocation that finds none
        reclaims, as below.}
     {- The host keeps returned buffers of {!Buffer.paged_from} bytes or
-       more for reuse. It keeps up to 32 MiB of them, and beyond that only
-       while the bytes of its kept and live buffers together stay within the
-       peak of its live buffers over the collector's current and previous
-       major cycles. Pages of a host buffer that reuses none fault in at
-       their first write, in the call that writes them.}
+       more for reuse. A kept buffer that no allocation took through two
+       whole major cycles of the collector returns to the C library, so a
+       [Gc.full_major] returns every one that waits. Buffers of a size that
+       allocations take every two cycles stay, as many as the program held
+       of that size at once. Pages of a host buffer that reuses none fault
+       in at their first write, in the call that writes them.}
     {- On a driver's device, an allocation larger than the budget it counts
        in raises {!Out_of_memory} immediately, without freeing the cache.}
     {- An allocation that its budget or its driver refuses first reclaims.

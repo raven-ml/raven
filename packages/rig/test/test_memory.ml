@@ -37,6 +37,13 @@ let collect d =
   Gc.full_major ();
   ignore (Sys.opaque_identity (B.create d 0))
 
+(* Runs [k] major cycles: a check that a kept host buffer is reused runs fewer
+   than the three cycle ends after which the host returns it. *)
+let majors k =
+  for _ = 1 to k do
+    Gc.major ()
+  done
+
 (* A buffer of [n] bytes on [d] that the submission [s], of one write, writes
    once, and that is unreachable once this returns: its address. Its return
    waits for that work. *)
@@ -144,8 +151,7 @@ let test_host_keeps_size () =
   not_equal ~msg:"while the view lives" int !at (Support.at other);
   ignore (Sys.opaque_identity !view);
   view := None;
-  Gc.full_major ();
-  Gc.full_major ();
+  majors 3;
   equal ~msg:"once it is collected" int !at (Support.at (B.create Rig.host n));
   ignore (Sys.opaque_identity other)
 
@@ -245,8 +251,7 @@ let test_borrowed_host () =
   not_equal ~msg:"while the work is queued" int at (Support.at other);
   ignore (P.run p);
   ignore (B.create Rig.host 0);
-  Gc.full_major ();
-  Gc.full_major ();
+  majors 2;
   equal ~msg:"once it ran" int at (Support.at (B.create Rig.host n));
   ignore (Sys.opaque_identity other)
 
@@ -388,11 +393,9 @@ let test_borrowed_host_elsewhere () =
   in
   let at = Domain.join (Domain.spawn written) in
   ignore (P.run p);
-  Gc.full_major ();
-  Gc.full_major ();
+  majors 3;
   ignore (B.create Rig.host 0);
-  Gc.full_major ();
-  Gc.full_major ();
+  majors 2;
   equal ~msg:"its memory, reused" int at (Support.at (B.create Rig.host n))
 
 (* A keep collected after its domain ended lasts until a host buffer's creation
@@ -2285,8 +2288,7 @@ let test_host_cache () =
   Rig.free_cache Rig.host;
   let n = paged + 4093 in
   let first = dropped Rig.host n in
-  Gc.full_major ();
-  Gc.full_major ();
+  majors 3;
   equal ~msg:"reused" int first (Support.at (B.create Rig.host n));
   let at, view =
     (fun () ->
@@ -2853,9 +2855,9 @@ let heap_bytes () =
   | Some n -> n
   | None -> skip ~reason:"the C library does not count its heap" ()
 
-(* A loop that drops each result reuses the memory of those it dropped, above
-   the 32 MiB the host keeps in any case: once the pace has brought its first
-   collections, each buffer holds the mark an earlier one was given. Memory new
+(* A loop that drops each result reuses the memory of those it dropped: once
+   the pace has brought its first collections, each buffer holds the mark an
+   earlier one was given. Memory new
    from the C library holds none: at this size it is the system's. *)
 let test_host_reuses_large () =
   Gc.full_major ();
@@ -2876,17 +2878,15 @@ let test_host_reuses_large () =
   equal ~msg:"of 24 buffers, those reused" int 24 reused
 
 (* set_budget on the host gives back the memory it keeps until it holds at most
-   the new budget: of four dropped buffers of 1 MiB, under a budget 2.5 MiB
+   the new budget: of four freed buffers of 1 MiB, under a budget 2.5 MiB
    above its live bytes, it gives back at least 1.5 MiB and keeps the rest that
    fits. *)
 let test_host_set_budget () =
   Gc.full_major ();
   Rig.free_cache Rig.host;
-  let live = ref (List.init 4 (fun _ -> B.create Rig.host mib)) in
-  ignore (Sys.opaque_identity !live);
-  live := [];
-  Gc.full_major ();
-  Gc.full_major ();
+  List.iter
+    (fun b -> equal ~msg:"freed" bool true (B.free b))
+    (List.init 4 (fun _ -> B.create Rig.host mib));
   let kept = heap_bytes () in
   with_host_budget
     (Rig.allocated Rig.host + (5 * mib / 2))
@@ -2910,25 +2910,76 @@ let test_free_cache () =
    once in thirteen runs on Ubuntu 24.04, after the tests before this one. *)
 let heap_slack = 4 * kib
 
-(* free_cache on the host gives back the memory it keeps of collected buffers:
-   the C heap shrinks by a dropped buffer's bytes, short of [heap_slack] at
-   most, which no buffer kept would give. Both counts follow two full cycles,
-   which free what the runtime allocated for the cycles before them. The cycles
-   give back none of the buffer, which the host keeps across cycles in its cache
-   of up to 32 MiB. *)
+(* free_cache on the host gives back the memory it keeps: the C heap shrinks by
+   a freed buffer's bytes, short of [heap_slack] at most, which no buffer kept
+   would give. The counts follow two full cycles, which free what the runtime
+   allocated for the cycles before them, and run no cycle between them. *)
 let test_host_free_cache () =
   let n = 4 * mib in
-  let settled () =
-    Gc.full_major ();
-    Gc.full_major ();
-    heap_bytes ()
-  in
+  Gc.full_major ();
   Gc.full_major ();
   Rig.free_cache Rig.host;
-  ignore (dropped Rig.host n);
-  let kept = settled () in
+  equal ~msg:"freed" bool true (B.free (B.create Rig.host n));
+  let kept = heap_bytes () in
   Rig.free_cache Rig.host;
-  at_least ~msg:"bytes given back" int ~than:(n - heap_slack) (kept - settled ())
+  at_least ~msg:"bytes given back" int ~than:(n - heap_slack)
+    (kept - heap_bytes ())
+
+(* The host keeps a buffer that allocations of its size take: of two kept
+   buffers of a size, where an allocation of that size takes one and frees it
+   again each cycle, the one taken stays across any number of cycles, and the
+   other, never taken, returns to the C library. *)
+let test_host_idle_taken () =
+  let n = 4 * mib in
+  Gc.full_major ();
+  Gc.full_major ();
+  Rig.free_cache Rig.host;
+  let idle = B.create Rig.host n and taken = B.create Rig.host n in
+  let at = Support.at taken in
+  equal ~msg:"freed" bool true (B.free idle);
+  equal ~msg:"freed" bool true (B.free taken);
+  let kept = heap_bytes () in
+  for _ = 1 to 8 do
+    majors 1;
+    let b = B.create Rig.host n in
+    equal ~msg:"the taken one" int at (Support.at b);
+    equal ~msg:"freed" bool true (B.free b)
+  done;
+  at_least ~msg:"the idle one given back" int ~than:(n - heap_slack)
+    (kept - heap_bytes ())
+
+(* A kept buffer that no allocation takes returns to the C library once two
+   whole major cycles ended after it was kept: the cycle that runs as it is
+   kept ends first, so it stays through two cycle ends and returns at the
+   third, and a full_major, three, returns it. A host buffer's creation looks
+   at the cycles ended. *)
+let test_host_idle_returns () =
+  let n = 4 * mib in
+  let after run =
+    run ();
+    ignore (Sys.opaque_identity (B.create Rig.host 64));
+    heap_bytes ()
+  in
+  let kept_by run =
+    Gc.full_major ();
+    Gc.full_major ();
+    Rig.free_cache Rig.host;
+    let before = heap_bytes () in
+    equal ~msg:"freed" bool true (B.free (B.create Rig.host n));
+    (before, after run)
+  in
+  let before, kept = kept_by (fun () -> majors 2) in
+  at_least ~msg:"kept through two cycle ends" int
+    ~than:(before + n - heap_slack) kept;
+  at_least ~msg:"given back at the third" int ~than:(n - heap_slack)
+    (kept - after (fun () -> majors 1));
+  for cycles = 0 to 2 do
+    let before, kept = kept_by (fun () -> majors cycles; Gc.full_major ()) in
+    at_least
+      ~msg:(Printf.sprintf "given back by a full_major after %d cycles" cycles)
+      int ~than:(n - heap_slack)
+      (before + n - kept)
+  done
 
 let tests =
   [
@@ -3214,6 +3265,13 @@ let tests =
           test_free_cache;
         test "free_cache on the host gives back what it keeps"
           test_host_free_cache;
+      ];
+    group "host idle buffers"
+      [
+        test "a kept host buffer that its size's allocations take stays"
+          test_host_idle_taken;
+        test "a kept host buffer that nothing takes for two cycles returns"
+          test_host_idle_returns;
       ];
   ]
 
