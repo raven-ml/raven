@@ -702,8 +702,8 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 - **Reference:** `mixin/op.py:936` (`sort`: a bitonic network of the values,
   each position recovered by matching equal values and their counts), `:988`
   (`argsort`).
-- **Raven:** `lower_index.ml` (`bitonic`, `ranked`, `selecting`, `chosen`,
-  `rounds`, `rounding`, `key`, `keys`, `sort`), `lower_reduce.ml` (`budget`).
+- **Raven:** `lower_index.ml` (`bitonic`, `ranked`, `chosen`, `rounds`,
+  `cheapest`, `key`, `keys`, `sort`), `lower_reduce.ml` (`launch`).
 - **Differs:** tinygrad's network sorts order keys, each the unsigned integer
   of its width with R3's ordering, every NaN the greatest, complemented for a
   descending sort, packed in an `int64` above its position. Packed integers
@@ -712,15 +712,13 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   significant first. The sorted values are the operand's elements at those
   positions, read by I3's gather. tinygrad's recovery never matches a NaN, and
   its network compares floats. A sort that keeps the first `k` of one 32-bit
-  key each ranks every packed key by the keys that precede it, stored, then
-  reads the positions of the first `k` ranks: two kernels, in place of the
-  network's launch per stage. It does so where `k` exceeds 2 or the rounds'
-  steps below and a row's `n (n + k)` comparisons over the rows are within
-  `Lower_reduce.budget`, `2^16` times the target's units. Elsewhere, with `k`
-  at most the network's `s(s+1)/2` compare steps for `n <= 2^s`, it takes `k`
-  reductions, each the least packed key above the last: `k` kernels of `n`
-  comparisons a slice (tinygrad's `topk`, `mixin/op.py:999`, sorts then keeps
-  `k`).
+  key each takes the cheapest of three forms in comparisons, a launch costing
+  `Lower_reduce.launch` of them: ranking every packed key by the keys that
+  precede it, stored, then reading the positions of the first `k` ranks, two
+  kernels of `n (n + k)` comparisons a slice; `k` reductions, each the least
+  packed key above the last, `k` kernels of `n`; or the network, a kernel of
+  `n` at each of its `s(s+1)/2` compare steps for `n <= 2^s` (tinygrad's
+  `topk`, `mixin/op.py:999`, sorts then keeps `k`).
 - **nx:** `nx_kernel.mli`, `sort`: stable, `-0` below `+0` and every NaN above
   `+inf`, reversed when descending, bits unchanged.
 - **Class:** exact.
@@ -730,14 +728,12 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   and `Cuda/top-k-4-of-512x32` (the ranks), `Jit/top-k-4-of-512x32` (the
   rounds) in `rune.thumper`, and `GptOss/decode-step-cache-1024` and
   `GptOss/prefill-512` in `gpt_oss.thumper`; the `rune.thumper` rows'
-  baselines wait for the next scheduled re-record. Rounds lose to the
-  network where few rows hold long slices: over one row of 4096 on an RTX
-  5000 Ada they take 1.5 times the network's kernel time at `k = 16` and 3.2
-  times at `k = 64`, the second timed by `Cuda/top-k-64-of-1x4096`.
+  baselines wait for the next scheduled re-record. Over one row of 4096 on
+  an RTX 5000 Ada the first 64 take 346 us of kernels by rounds and 34 by
+  ranks (`Cuda/top-k-64-of-1x4096`).
 - **Pinned by:** `Lower_index › sorts › sorts give eager's values and
-  positions`, for the ranks `a first k of 32 keys is two kernels` and `a
-  first k selects up to its bound of comparisons`, for the rounds `a first k
-  past the ranks' bound is k kernels at any rows`, and on a GPU `Rune.jit
+  positions`, whose cases cover each form, `a first k whose comparisons
+  overflow keeps the network`, and on a GPU `Rune.jit
   on a GPU › top k › a first k compiles to eager's values and positions`.
 
 ### R6. Complex reductions, scans and contractions by parts

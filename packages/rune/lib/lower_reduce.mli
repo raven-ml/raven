@@ -166,11 +166,15 @@ type operand = {
   scale : scale option;
 }
 
+val launch : Tolk.Renderer.t -> int
+(** [launch r] is what a launch on [r]'s target costs, in comparisons: those a
+    kernel there makes in its time. [2{^16}] times a GPU's units, one where
+    it states none, and [2{^10}] on the host. *)
+
 val budget : Tolk.Renderer.t -> int
 (** [budget r] is the comparisons a kernel on [r]'s target makes in place of
-    the launches of a scan, a search or rounds that compute the same
-    integers: [2{^16}] times [r]'s units, or [2{^16}] where it states
-    none. *)
+    the launches of a scan or a search that compute the same integers:
+    [2{^16}] times [r]'s units, or [2{^16}] where it states none. *)
 
 val contract :
   renderer:Tolk.Renderer.t Lazy.t ->

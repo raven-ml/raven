@@ -1001,15 +1001,7 @@ let ranked axis h =
    is the one exactly [r] keys precede. Each key's rank, the count of keys
    that precede it, is one reduce of [n] comparisons an output, stored, and
    the first [k] ranks' positions a second of [k n] a row: two kernels, in
-   place of a network's, one per stage, or [k] rounds, each a launch. Two
-   rounds take as few, so a first [k] past 2, or past the rounds below,
-   takes the ranks while the [n (n + k)] comparisons of a row over the rows
-   are within the budget ({!Lower_reduce.budget}). It divides so that a
-   shape's product cannot overflow. *)
-
-let selecting ~budget ~k s axis =
-  let n = List.nth s axis in
-  n + k <= budget / (numel s / n) / n
+   place of a network's, one per stage, or [k] rounds, each a launch. *)
 
 (* [chosen axis k h] is the int64 positions of the [k] leading keys of the
    sort of [h], in sort order, as [ranked] would give them. *)
@@ -1091,21 +1083,10 @@ let keys (D.Any dt as d) ~descending u =
   in
   List.concat_map split ks
 
-(* Past the ranks' bound a first [k] still need not sort: the [r]th of the
-   packed keys, which are distinct, is the least above the one before it, a
-   reduction over the slice. [k] rounds are [k·n] comparisons and [k] kernels,
-   where the network makes a pass of [n] and a kernel at each of its [s(s+1)/2]
-   compare steps, [s] the least with [n <= 2^s]: rounds take a first [k]
-   wherever [k] is at most those steps. The count weighs a round as a step,
-   which holds for many rows; on a GPU a round over few rows, a reduction with
-   few outputs, is slower than a step: over one row of 4096 rounds take 1.5
-   times the network's kernel time at [k = 16] and 3.2 times at [k = 64]. tolk
-   reduces by [Max], so a round takes the greatest of the complements [m - p]
-   below the last round's, [m] the greatest [int64]. *)
-
-let rounding ~k n =
-  let s = bit_length (n - 1) in
-  k <= s * (s + 1) / 2
+(* Rounds do not sort either: the [r]th of the packed keys, which are
+   distinct, is the least above the one before it, a reduction over the slice.
+   tolk reduces by [Max], so a round takes the greatest of the complements
+   [m - p] below the last round's, [m] the greatest [int64]. *)
 
 (* [rounds axis k h] is the int64 positions of the [k] leading keys of the sort
    of [h], in sort order, as [ranked] would give them. *)
@@ -1128,7 +1109,24 @@ let rounds axis k h =
   let m = Shape.cat ~axis (List.hd ms) (List.tl ms) in
   Ops.bitwise_and (Ops.sub (most m) m) (int m ((1 lsl low) - 1))
 
-let sort ~budget d ~axis ~descending ~k x =
+(* The form of a first [k] that costs least, in comparisons, a launch being
+   [launch] of them. The ranks are two launches and [n + k] comparisons a key.
+   A round is a launch and one, as is each of the network's [l(l+1)/2] steps,
+   [l] the least with [n <= 2^l]. The sum is a float: no shape's overflows. *)
+let cheapest ~launch ~k s axis =
+  let n = List.nth s axis in
+  let l = bit_length (n - 1) in
+  let steps = l * (l + 1) / 2 in
+  let cost launches compared =
+    Float.of_int (launches * launch)
+    +. (Float.of_int (numel s) *. Float.of_int compared)
+  in
+  let passes = min k steps in
+  if cost 2 (n + k) < cost passes passes then `Ranks
+  else if k <= steps then `Rounds
+  else `Network
+
+let sort ~launch d ~axis ~descending ~k x =
   let s = extents (List.hd (Arith.parts d x)) in
   let n = List.nth s axis in
   if n > 1 lsl 31 then unlowered "a Sort of more than 2^31 elements";
@@ -1156,22 +1154,17 @@ let sort ~budget d ~axis ~descending ~k x =
             (fun p h -> Bits.take p axis (ranked axis (Bits.take h axis p)))
             (ranked axis least) rest
     in
-    match (k, ks) with
-    | Some k, [ h ]
-      when k > 0
-           && (k > 2 || not (rounding ~k n))
-           && selecting ~budget ~k s axis ->
-        let positions = chosen axis k h in
-        (gathered positions, positions)
-    | Some k, [ h ] when k > 0 && rounding ~k n ->
-        let positions = rounds axis k h in
-        (gathered positions, positions)
-    | None, _ ->
-        let positions = sorted () in
-        (gathered positions, positions)
-    | Some k, _ ->
-        let positions = sorted () in
-        (first k (gathered positions), first k positions)
+    let positions =
+      match (k, ks) with
+      | None, _ -> sorted ()
+      | Some k, [ h ] when k > 0 -> (
+          match cheapest ~launch ~k s axis with
+          | `Ranks -> chosen axis k h
+          | `Rounds -> rounds axis k h
+          | `Network -> first k (sorted ()))
+      | Some k, _ -> first k (sorted ())
+    in
+    (gathered positions, positions)
 
 (* Numbering
 
@@ -1207,8 +1200,8 @@ let unique ~host ren device ~size keys =
       Ops.bitcast (Shape.reshape c [ Ops.Int n ]) Uint64
     in
     let positions u =
-      let budget = Lower_reduce.budget ren in
-      snd (sort ~budget (D.Any D.Uint64) ~axis:0 ~descending:false ~k:None u)
+      let launch = Lower_reduce.launch ren in
+      snd (sort ~launch (D.Any D.Uint64) ~axis:0 ~descending:false ~k:None u)
     in
     let rec from j p =
       if j < 0 then p

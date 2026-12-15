@@ -784,13 +784,17 @@ type route = {
   used : Ops.t;  (** [Bs]: the blocks the groups take, unstored. *)
 }
 
-(* Comparisons in place of launches: [comparisons] bounds those that pay for
-   the launches they save on one unit, from a sort's first [k] on the host;
-   a target of [units] units spreads one kernel's comparisons over them. No
-   sum's order follows it: both forms of each choice compute the same
-   integers. *)
-let comparisons = 1 lsl 16
-let budget (r : Renderer.t) = comparisons * max 1 r.units
+(* What a launch costs, in comparisons of int64 keys, fitted to the forms of a
+   sort's first [k] on fudge. Each is inside a range where no shape timed took
+   over 15% more than by the rule before: 2^8 to 2^11 on its 14-core host, and
+   2^21 to 2^23 on its RTX 5000 Ada, whose 100 units share a kernel's
+   comparisons. *)
+let launch (r : Renderer.t) =
+  if r.has_local then (1 lsl 16) * max 1 r.units else 1 lsl 10
+
+(* Comparisons that pay for the launches they save. No sum's order follows
+   them: both forms of each choice compute the same integers. *)
+let budget (r : Renderer.t) = (1 lsl 16) * max 1 r.units
 
 (* [within budget es] is whether the product of the extents [es] is at most
    [budget], by division, so that the product cannot overflow. *)

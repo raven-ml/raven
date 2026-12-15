@@ -1657,9 +1657,9 @@ let ties c =
 
 (* Each dtype, whose specials repeat, an empty slice, slices of 17 and 9
    elements, whose networks have 5 and 4 stages, a first k by rounds, of 2 and
-   of a whole slice, a first 16 of 17 past both the ranks' budget and the
-   rounds, which keeps the network, a first 0 of one axis, and a first 3 along
-   the middle of three axes. *)
+   of a whole slice, a first 16 of 17 that the network takes, being fewer
+   steps than rounds and fewer comparisons than the ranks, a first 0 of one
+   axis, and a first 3 along the middle of three axes. *)
 let sort_examples =
   let each i d =
     let s = [| 3; 4 |] and view = List.nth views (i mod 4) in
@@ -1703,12 +1703,12 @@ let sort_examples =
   :: { (shaped 3 (D.Any D.Uint16) [| 2; 9; 2 |] 1) with o_k = Some 3 }
   :: List.mapi each D.all
 
-(* A first k of keys of at most 32 bits ranks the keys where [k] exceeds 2
-   or the network's [s(s+1)/2] compare steps for [n <= 2^s], and the whole
-   array's [n (n + k)] comparisons are within the host's budget, [2^16].
-   Otherwise it takes [k] rounds where [k] is at most those steps. [first c]
-   is the path [c] takes, if either. *)
-let budget = 1 lsl 16
+(* A first k of keys of at most 32 bits takes the cheapest form, a launch
+   costing the host's [2^10] comparisons: the ranks, two launches and [n + k]
+   comparisons an element, or [k] rounds, or the network's [s(s+1)/2] compare
+   steps for [n <= 2^s], whichever are fewer, each a launch and a comparison
+   an element. [first c] is the path [c] takes, if either of the first two. *)
+let launch = 1 lsl 10
 
 let first c =
   let n = c.o_shape.(c.o_axis) and size = numel c.o_shape in
@@ -1720,10 +1720,11 @@ let first c =
   let s = bits (n - 1) in
   match c.o_k with
   | Some k when k > 0 && n > 1 && size > 0 && not wide ->
-      let rounds = k <= s * (s + 1) / 2 in
-      if (k > 2 || not rounds) && size * (n + k) <= budget then
+      let steps = s * (s + 1) / 2 in
+      let passes = min k steps in
+      if (2 * launch) + (size * (n + k)) < passes * (launch + size) then
         Some `Selection
-      else if rounds then Some `Rounds
+      else if k <= steps then Some `Rounds
       else None
   | _ -> None
 
