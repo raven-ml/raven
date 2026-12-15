@@ -71,7 +71,8 @@
    output's blocks fall into groups on several threads, whose first passes
    all end before any second starts. Arg reads a staged operand in the
    carrier too; its extreme into the operand's dtype is the term at its
-   position, copied.
+   position, copied. Being exact, Arg needs no tree: a row of outputs
+   takes its states term by term from its scan's lanes, one an output.
 
    Arg's scans. An Arg scan cuts the same chunks and carries a state per
    slice: a chunk's total is its terms' state from none, the carry into
@@ -231,7 +232,7 @@ typedef struct {
   const nx_cpu_monoid *f;   /* a monoid's kernels, or NULL */
   const nx_cpu_pass *r;     /* a stateful reduction's pass, or NULL */
   const nx_cpu_pass *center; /* the pass each unit runs before [r], or NULL */
-  const nx_cpu_scan_pass *z; /* an Arg scan's kernels, or NULL */
+  const nx_cpu_scan_pass *z; /* an Arg's scan kernels, or NULL */
   double *centers;          /* its outputs' centers, a row of them a unit */
   int centering;            /* the pass stores the centers */
   int w;
@@ -240,7 +241,6 @@ typedef struct {
   int carrier, staged;      /* the dtype terms reduce in; src is not in it */
   int own;                  /* Arg's extreme is of src's dtype, not the
                                carrier's: its term, copied */
-  int arg;                  /* an Arg, whose chunk totals are reductions */
   int64_t size;             /* the bytes of an output's value */
   _Alignas(16) uint8_t id[WIDEST];
   /* The destinations, the second the first again for one, and the operand
@@ -697,10 +697,39 @@ static void rows(const plan *q, work *wk, int64_t p, int64_t s, int64_t W,
   lanes_tree(q, wk->lanes, W, n, v, wk->terms);
 }
 
+/* An Arg's states [a] of terms [t0, t0 + n) of [W] outputs from [p], each
+   next [s] further along the operand, by its scan's lanes, a row of the
+   outputs a term: in place a run along the innermost reduced axis at a
+   time, else staged or computed a piece at a time. The scan's running
+   results go to scratch, each over the last. */
+static void arg_rows(const plan *q, work *wk, int64_t p, int64_t s, int64_t W,
+                     int64_t t0, int64_t n, nx_cpu_state *a) {
+  int64_t at_[LANES], rs = q->rs[q->nr - 1];
+  int64_t piece = LANES * ROW / (W * WIDEST);
+  none(a, W, t0);
+  for (int64_t t = t0, m; t < t0 + n; t += m) {
+    if (sourced(q)) {
+      m = t0 + n - t < piece ? t0 + n - t : piece;
+      stage_terms(q, wk, p, s, W, 0, 1, t, m, wk->terms);
+      q->z->rows(a, wk->terms, W, 1, m, W, wk->extremes, 0, 1, at_, 0, 1);
+    } else {
+      m = run_of(q, t, t0 + n - t);
+      q->z->rows(a, at(q, term(q, p, t)), rs, s, m, W, wk->extremes, 0, 1,
+                 at_, 0, 1);
+    }
+  }
+}
+
 /* The value of blocks [b0, b1) of the unit's outputs, of centers [c], by
-   the counter, into [v]: the identity for no block. */
+   the counter, into [v]: the identity for no block. An Arg's row of
+   outputs takes its states by arg_rows, which need no tree. */
 static void blocks(const plan *q, work *wk, int64_t p, int64_t s, int64_t W,
                    const double *c, int64_t b0, int64_t b1, uint8_t *v) {
+  if (q->z != NULL && W > 1) {
+    int64_t t0 = b0 * BLOCK, t1 = b1 * BLOCK < q->terms ? b1 * BLOCK : q->terms;
+    arg_rows(q, wk, p, s, W, t0, t1 - t0, (nx_cpu_state *)v);
+    return;
+  }
   uint8_t(*stack)[ROW] = wk->tree, *run = wk->run;
   int top = 0;
   int64_t row = W * q->size;
@@ -1828,13 +1857,12 @@ static int plan_in(reduction *d, task op, int r, int dt, const int *axes,
   plan *q = &d->q;
   *q = (plan){.f = stateful ? NULL : &table.monoid[r][dt],
               .r = stateful ? &st->value : NULL,
-              .z = stateful && op == SCAN ? &st->scan : NULL,
+              .z = arg ? &st->scan : NULL,
               .w = w,
               .first = r == NX_MONOID_PROD && p != dt,
               .carrier = dt,
               .staged = x->dtype != dt,
               .own = arg && x->dtype != dt && y->dtype == x->dtype,
-              .arg = arg,
               .size = stateful ? (int64_t)sizeof(nx_cpu_state) : w,
               .dst = y,
               .dst1 = y1,

@@ -176,6 +176,12 @@ The changes most ported code meets:
 
 New:
 
+- On the CPU, `Nx.argmax` and `Nx.argmin` down a matrix's columns, or along a
+  short axis of a strided view such as a window's taps, take 1.4 to 4.8 times
+  less time. Over the 3 taps of each 3 by 3 window, stride 2, of 8x64x58x58
+  float32 they take 8.2 ms, from 38.3, on one performance core of a Core
+  Ultra 5 235, and 0.96 ms, from 4.56, on 10. 1024 by 1024 float32 down
+  columns takes 319 µs, from 449, on one core.
 - On an NVIDIA GPU, joining thousands of small arrays outside `Rune.jit` takes
   little over half the time: 4096 blocks of 4 by 16 float32 in 3.3 ms, from 5.9.
 - `Nx.attention` over float16 or bfloat16 of at most 128 dimensions runs 2 to 5

@@ -1568,7 +1568,7 @@ statistics/argmax-bf16-1M	wall_time	batch=256	n=20	2.742e-05	2.726e-05 2.727e-05
 statistics/argmax-bool-1M	alloc_words	exact	222
 statistics/argmax-bool-1M	wall_time	batch=1024	n=20	6.344e-06	6.288e-06 6.291e-06 6.317e-06 6.326e-06 6.332e-06 6.332e-06 6.333e-06 6.336e-06 6.342e-06 6.344e-06 6.345e-06 6.351e-06 6.352e-06 6.353e-06 6.355e-06 6.357e-06 6.359e-06 6.367e-06 6.408e-06 6.551e-06
 statistics/argmax-f32-1024x1024-cols	alloc_words	exact	231
-statistics/argmax-f32-1024x1024-cols	wall_time	batch=128	n=20	3.741e-05	3.657e-05 3.657e-05 3.662e-05 3.665e-05 3.668e-05 3.678e-05 3.679e-05 3.692e-05 3.696e-05 3.719e-05 3.763e-05 3.763e-05 3.767e-05 3.774e-05 3.775e-05 3.788e-05 3.799e-05 3.820e-05 3.838e-05 4.018e-05
+statistics/argmax-f32-1024x1024-cols	wall_time	batch=256	n=20	3.283e-05	3.258e-05 3.262e-05 3.263e-05 3.272e-05 3.273e-05 3.273e-05 3.273e-05 3.275e-05 3.277e-05 3.282e-05 3.284e-05 3.286e-05 3.291e-05 3.293e-05 3.294e-05 3.296e-05 3.576e-05 3.626e-05 3.849e-05 4.405e-05
 statistics/argmax-f32-1024x1024-rows	alloc_words	exact	231
 statistics/argmax-f32-1024x1024-rows	wall_time	batch=256	n=20	2.049e-05	2.016e-05 2.017e-05 2.020e-05 2.023e-05 2.028e-05 2.031e-05 2.033e-05 2.040e-05 2.042e-05 2.049e-05 2.050e-05 2.053e-05 2.059e-05 2.072e-05 2.075e-05 2.076e-05 2.080e-05 2.125e-05 2.224e-05 2.338e-05
 statistics/argmax-f32-1M	alloc_words	exact	222
