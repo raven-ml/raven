@@ -98,8 +98,11 @@ static void stage_raw(const nx_array *a, const nx_cpu_block *b, int k,
       p.n1 = b->n1 - j < rows ? b->n1 - j : rows;
       p.at[k] = b->at[k] + j * b->s1[k] + i * b->s0[k];
       gather(a, &p, k, raw);
-      for (int64_t r = 0; r < p.n1; r++)
-        decode(raw + r * p.n0 * w, dst + (j + r) * row + i * 4, p.n0);
+      /* Rows back to back in [dst], as in [raw], decode as one run. */
+      if (row == p.n0 * 4) decode(raw, dst + j * row, p.n0 * p.n1);
+      else
+        for (int64_t r = 0; r < p.n1; r++)
+          decode(raw + r * p.n0 * w, dst + (j + r) * row + i * 4, p.n0);
     }
 }
 

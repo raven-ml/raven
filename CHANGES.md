@@ -188,6 +188,10 @@ New:
   before the GPU reads it.
 - On the CPU, `Nx.eigh`, `Nx.svd` and `Nx.qr` of float matrices of 64 to 1024
   rows take 4 to 8% less time.
+- On the CPU, a scan along one long axis of a narrow float, as `Nx.cumsum`
+  of a bfloat16 vector, takes about half the time: 1M elements in 0.63 ms,
+  from 1.13, on one performance core of a Core Ultra 5 235, and 91 µs, from
+  149, on 10.
 - On the CPU, a product of a few rows with a large matrix stored by rows, as a
   token's with a weight, reads the matrix in long runs: one float32 row by
   4096 by 4096 takes 0.86 ms, from 1.19, and four take 1.03, from 1.94, on 12
