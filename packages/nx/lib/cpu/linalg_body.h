@@ -1629,7 +1629,8 @@ static int F(hetrd)(T *a, int64_t n, int64_t ld, R *d, R *e, T *tau, T *w,
    half the one-stage reduction's are matrix-vector products that read
    the trailing matrix once a column; the second stage's O(n² kd) work
    runs on the band alone. The matrix is row-major here, element (i, j)
-   at a[i·ld + j], both its triangles. */
+   at a[i·ld + j], its lower triangle and, above it, element (i, j) from
+   i = j0 + kd − KD, j0 the first column of j's block of kd from (0, 0). */
 
 /* The [m] × kd panel [p] of a, rows [ld] apart, below the band,
    factored (qr_panel): H = I − V T Vᴴ, its τ into [tau], V and T into
@@ -1644,29 +1645,46 @@ static int F(band_panel)(T *p, int64_t m, int64_t ld, T *tau, T *v, T *t,
                                ld, 1, q, s));
 }
 
-/* A step's update of the trailing matrix [c], m × m, past its first kd
-   columns: c −= [W V] [V W]ᴴ by blocks of kd columns, from U = [W V W],
-   kb columns each, and the next panel's factorisation, whose columns are
-   c's first, beside them: unit 0 the panel, unit k columns k·kd on. */
+/* A step on the trailing matrix [c], m × m: where [y], Y = c V into U's
+   first kb columns, unit k Y's KD rows from r0 = k·KD, from c's rows to
+   the diagonal's KD × KD block, which the matrix holds whole, then its
+   columns below, Z = Vᴴ c, read along their rows, Y += Zᴴ; else
+   c −= [W V] [V W]ᴴ past c's first kd columns, from U = [W V W], kb
+   columns each, unit k columns k·kd on from KD − kd rows above the
+   diagonal, beside the next panel's factorisation, whose columns are
+   c's first, as unit 0. */
 typedef struct {
-  const T *u;
-  T *c, *tau, *v, *t, *l, *q;
+  T *u, *c, *tau, *v, *t, *l, *q;
   int64_t m, kb, ld, kd;
-  int failed;
+  int y, failed;
   arena *workers;
 } F(band_step);
 
 static void F(band_units)(F(band_step) *j, int64_t lo, int64_t hi,
                           arena *s) {
-  int64_t m = j->m, kb = j->kb, lu = 3 * kb, kd = j->kd;
+  int64_t m = j->m, kb = j->kb, lu = 3 * kb, kd = j->kd, ld = j->ld;
+  T *c = j->c, *v = j->v;
   for (int64_t k = lo; k < hi; k++) {
-    int64_t c0 = k * kd, cb = m - c0 < kd ? m - c0 : kd;
-    if (k == 0 ? !F(band_panel)(j->c + kd * j->ld, m - kd, j->ld, j->tau,
-                                j->v, j->t, j->l, j->q, kd, s)
-               : !F(gemm)(m, cb, 2 * kb, -1, F(op)(j->u, lu, 1),
-                          F(op_h)(j->u + kb + c0 * lu, lu), j->c + c0, j->ld,
-                          s))
-      __atomic_store_n(&j->failed, 1, __ATOMIC_RELAXED);
+    int ok;
+    if (j->y) {
+      int64_t r0 = k * KD, r1 = r0 + KD < m ? r0 + KD : m, rb = r1 - r0;
+      T *u = j->u + r0 * lu, z[KD * KD];
+      ok = F(gemm)(rb, kb, r1, 0, F(op)(c + r0 * ld, ld, 1),
+                   F(op)(v, kd, 1), u, lu, s) &&
+           F(gemm)(kb, rb, m - r1, 0, F(op_h)(v + r1 * kd, kd),
+                   F(op)(c + r1 * ld + r0, ld, 1), z, rb, s);
+      for (int64_t i = 0; r1 < m && i < rb; i++)
+        for (int64_t l = 0; l < kb; l++) u[i * lu + l] += CONJ(z[l * rb + i]);
+    } else if (k == 0)
+      ok = F(band_panel)(c + kd * ld, m - kd, ld, j->tau, v, j->t, j->l, j->q,
+                         kd, s);
+    else {
+      int64_t c0 = k * kd, cb = m - c0 < kd ? m - c0 : kd;
+      int64_t r0 = c0 + kd > KD ? c0 + kd - KD : 0;
+      ok = F(gemm)(m - r0, cb, 2 * kb, -1, F(op)(j->u + r0 * lu, lu, 1),
+                   F(op_h)(j->u + kb + c0 * lu, lu), c + r0 * ld + c0, ld, s);
+    }
+    if (!ok) __atomic_store_n(&j->failed, 1, __ATOMIC_RELAXED);
   }
 }
 
@@ -1679,6 +1697,19 @@ static void F(band_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
   s->workers = all;
 }
 
+/* Runs [j]'s [units] on the call's threads where they pay. Answers 0 if
+   an allocation failed. */
+static int F(band_job)(F(band_step) *j, int64_t units, arena *s) {
+  int64_t m = j->m, bytes = m * m / 2 * (int64_t)sizeof(T);
+  double cost = threaded(s, units, bytes, 2.0 * m * m * j->kb, CPLX);
+  if (cost == 0) F(band_units)(j, 0, units, s);
+  else {
+    count_split(SPLIT_BAND);
+    nx_cpu_job(units, bytes, cost, F(band_unit), j);
+  }
+  return !j->failed;
+}
+
 /* a = Q1 B Q1ᴴ in place in the [n] × [n] [a], rows [ld] apart: B's band
    in a's lower triangle, Q1 = H_0 ⋯ H_(n−kd−1) below it, v_j from row
    j + kd of column j, its τ in [tau]. By panels of kd columns: a panel's
@@ -1686,11 +1717,14 @@ static void F(band_unit)(int64_t lo, int64_t hi, int worker, void *ctx) {
    trailing matrix c ← Hᴴ c H = c − W Vᴴ − V Wᴴ, W = X − ½ V Tᴴ (Vᴴ X),
    X = c V T: c's first kd columns, then the next panel's factorisation
    beside the rest's update on the threads, as Cholesky's next diagonal
-   block. Both of c's triangles are kept, 2n³ flops where xHETRD_HE2HB's
-   one triangle takes 4/3 n³, so that each product reads c in place,
-   where a complex product copies its b, and its update is a product of
-   the square, [W V] [V W]ᴴ. The scratch [w] holds eigh_work elements.
-   Answers 0 if an allocation failed. */
+   block. c's lower triangle alone, as xHETRD_HE2HB's, 4/3 n³ flops where
+   both triangles took 2n³; Y by blocks of rows, each unit's rows its own,
+   so that the threads change none of its sums. Its columns below a block
+   are read a second time, by runs of KD elements, which on one core of a
+   Core Ultra 5 235 stream at a third of whole rows' rate: eigvalsh f64
+   4096 took 0.93 times as long as with both triangles on one core and
+   0.81 on ten, by runs of 16 elements 0.98 and 0.80. The scratch [w]
+   holds eigh_work elements. Answers 0 if an allocation failed. */
 static int F(he2hb)(T *a, int64_t n, int64_t ld, T *tau, T *w, int64_t kd,
                     arena *s) {
   T *v = w, *t = v + n * kd, *q = t + kd * kd, *l = q + 2 * kd * kd,
@@ -1700,10 +1734,13 @@ static int F(he2hb)(T *a, int64_t n, int64_t ld, T *tau, T *w, int64_t kd,
   for (int64_t i0 = 0; i0 + kd < n; i0 += kd) {
     int64_t m = n - i0 - kd, kb = m < kd ? m : kd, lu = 3 * kb;
     T *c = a + (i0 + kd) * (ld + 1), *x = u + 2 * kb;
+    F(band_step) j = {.u = u, .c = c, .tau = tau + i0 + kd, .v = v, .t = t,
+                      .l = l, .q = q, .m = m, .kb = kb, .ld = ld, .kd = kd,
+                      .y = 1, .workers = s->workers};
     /* U = [Y V X], Y = c V and X = Y T, then [W V W]. */
     for (int64_t r = 0; r < m; r++)
       memcpy(u + r * lu + kb, v + r * kd, sizeof(T) * kb);
-    if (!F(gemm)(m, kb, m, 0, F(op)(c, ld, 1), F(op)(v, kd, 1), u, lu, s) ||
+    if (!F(band_job)(&j, (m + KD - 1) / KD, s) ||
         !F(gemm)(m, kb, kb, 0, F(op)(u, lu, 1), F(op)(t, kd, 1), x, lu, s) ||
         !F(gemm)(kb, kb, m, 0, F(op_h)(v, kd), F(op)(x, lu, 1), g, kb, s) ||
         !F(gemm)(kb, kb, kb, 0, F(op_h)(t, kd), F(op)(g, kb, 1), h, kb, s))
@@ -1716,19 +1753,8 @@ static int F(he2hb)(T *a, int64_t n, int64_t ld, T *tau, T *w, int64_t kd,
     if (!F(gemm)(m, m <= kd ? m : kd, 2 * kb, -1, F(op)(u, lu, 1),
                  F(op_h)(u + kb, lu), c, ld, s))
       return 0;
-    if (m <= kd) continue;
-    F(band_step) j = {.u = u, .c = c, .tau = tau + i0 + kd, .v = v, .t = t,
-                      .l = l, .q = q, .m = m, .kb = kb, .ld = ld, .kd = kd,
-                      .workers = s->workers};
-    int64_t units = (m + kd - 1) / kd, bytes = m * m * (int64_t)sizeof(T);
-    double cost =
-        threaded(s, units, bytes, 2.0 * m * m * 2 * kb, CPLX);
-    if (cost == 0) F(band_units)(&j, 0, units, s);
-    else {
-      count_split(SPLIT_BAND);
-      nx_cpu_job(units, bytes, cost, F(band_unit), &j);
-    }
-    if (j.failed) return 0;
+    j.y = 0;
+    if (m > kd && !F(band_job)(&j, (m + kd - 1) / kd, s)) return 0;
   }
   return 1;
 }
@@ -2863,7 +2889,7 @@ static int F(eigh)(const call *c, int64_t b, T *x, arena *s) {
   R *wo = (R *)matrix_at(c, c->nops, b);
   /* The lower triangle, as hetrd reads it column-major, row p of the
      stage from column p on; as the two stages read it row-major, up to
-     column p. */
+     column p, and he2hb up to KD columns past it. */
   stage(c, 0, b, a, n, !two, s);
   R big = 0;
   int finite = 1;
@@ -2881,7 +2907,8 @@ static int F(eigh)(const call *c, int64_t b, T *x, arena *s) {
         a[p * n + q] *= sigma;
   if (finite && two) {
     for (int64_t p = 0; p < n; p++)
-      for (int64_t q = 0; q < p; q++) a[q * n + p] = CONJ(a[p * n + q]);
+      for (int64_t q = p > KD ? p - KD : 0; q < p; q++)
+        a[q * n + p] = CONJ(a[p * n + q]);
     if (!F(he2hb)(a, n, n, tau, w, kd, s)) return 0;
     F(hb2st)(a, n, n, w, v ? slots : NULL, (int64_t *)(w + 2 * kd * n), d, e,
              kd, s);

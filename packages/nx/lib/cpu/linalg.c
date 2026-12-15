@@ -254,9 +254,9 @@ static int64_t hemv_bound(int64_t h, int64_t blocks, int64_t b) {
 static _Thread_local int64_t two_stage_from;
 
 /* The calling thread's count of each stage's steps that its routines
-   handed to several threads: the band reduction's trailing updates
-   (he2hb, ge2gb), the bulge chase (hb2st, gb2bd) and the back-transforms
-   (back), in nx_cpu.ml's two_stage order. A stage takes the threads only
+   handed to several threads: the band reduction's products (he2hb,
+   ge2gb), the bulge chase (hb2st, gb2bd) and the back-transforms (back),
+   in nx_cpu.ml's two_stage order. A stage takes the threads only
    in a call whose batch is one unit (threaded), which runs on the calling
    thread. A test reads it (two_stage_splits) to know that an order reached
    the paths of several threads. */
