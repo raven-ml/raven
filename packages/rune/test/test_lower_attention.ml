@@ -738,7 +738,9 @@ let ffma_id (t, ds, causal, d) =
    lowers its three kernels in about half a second, and sm_75's in up to
    ten: every pair at every dimension, 84 rows, took over 60 s. A copy the
    tiles' loop leaves unpinned shows only in a plain row at d1, or sm_75's
-   plain rows, so those stay. *)
+   plain rows, so those stay. sm_75's causal row at d110, whose loads'
+   addresses nest within each other's, did not render in 8 minutes while
+   the emulation of bfloat16 rewrote each address afresh. *)
 let both f ds = List.concat_map (fun d -> [ f false d; f true d ]) ds
 
 let derivative_cases =
@@ -778,7 +780,8 @@ let ffma_derivative_cases =
         (f64, true, 24);
       ]
   @ on "METAL:METAL:Apple9" [ (f32, false, 64); (f32, true, 110) ]
-  @ on "CUDA:CUDA:sm_75" [ (bf16_32, false, 36); (bf16_32, true, 1) ]
+  @ on "CUDA:CUDA:sm_75"
+      [ (bf16_32, false, 36); (bf16_32, true, 1); (bf16_32, true, 110) ]
 
 let derivative_id = ffma_id
 

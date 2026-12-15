@@ -572,8 +572,8 @@ let rec f2f ?(sat = true) v fr to_ =
   end
 
 (* Emulating [fr] as [to_]. *)
-and f2f_load x fr to_ =
-  let storage_idx = f2f_rewrite (fr, to_) (nth x 0) in
+and f2f_load ((fr, to_, _) as ctx) x =
+  let storage_idx = f2f_rewrite ctx (nth x 0) in
   let rest = List.tl (src x) in
   match max_numel x with
   | 1 -> f2f (load storage_idx rest) fr to_
@@ -601,7 +601,7 @@ and f2f_store st idx value fr to_ =
    selection between such values, and stacks and lanes of them. A move keeps
    every code, a signalling NaN's included, where converting through the
    emulating float would quiet it. *)
-and moved ((fr, _) as ctx) x =
+and moved ((fr, _, _) as ctx) x =
   let all xs =
     List.fold_right
       (fun x acc ->
@@ -635,22 +635,36 @@ and moved ((fr, _) as ctx) x =
 
 (* [x], a value of the emulating float, rounded to the emulated float [fr]: its
    bits encoded as [fr]'s, decoded back. *)
-and rounded (fr, to_) x =
+and rounded (fr, to_, _) x =
   f2f (f2f (bitcast x (f2f_dt to_)) to_ fr) fr to_
 
-and f2f_rewrite ctx x =
-  graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx x
-    (Before_sources (Lazy.force pm_float_decomp))
+(* A node's rewrite within a rule, kept for the pass: an address reaches
+   through workgroup memory's stores to loads whose addresses are rewritten
+   within it again, and a CUDA kernel of bfloat16 attention for sm_75, its
+   loads 7 to 9 such rewrites deep, did not render in 8 minutes. The table is
+   here, not in [graph_rewrite]: no other rule of tolk's rewrites a node by
+   its own rules within a pass, and the engine cannot tell that a nested
+   call's rules and context are its caller's. *)
+and f2f_rewrite ((_, _, kept) as ctx) x =
+  match Tbl.find_opt kept x with
+  | Some r -> r
+  | None ->
+      let r =
+        graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx x
+          (Before_sources (Lazy.force pm_float_decomp))
+      in
+      Tbl.replace kept x r;
+      r
 
 and pm_float_decomp =
   lazy
-    (let emulated (fr, _) x = Dtype.equal (dtype x) fr in
-     let storage (fr, _) idx = Dtype.equal (dtype idx) (f2f_dt fr) in
+    (let emulated (fr, _, _) x = Dtype.equal (dtype x) fr in
+     let storage (fr, _, _) idx = Dtype.equal (dtype idx) (f2f_dt fr) in
      let floats = Dtype.floats in
      Pattern_matcher.v
        (fun () -> [
          rule_ctx (Upat.v ~op:Op.Set.defines ~name:"x" ())
-           (fun ((fr, _) as ctx) m ->
+           (fun ((fr, _, _) as ctx) m ->
              let x = m "x" in
              match arg x with
              | Param p when emulated ctx x ->
@@ -676,9 +690,9 @@ and pm_float_decomp =
                let idx = f2f_rewrite ctx (nth x 0) in
                Some (replace x ~src:(idx :: List.tl (src x))));
          rule_ctx (Upat.op Op.Load ~dtype:floats ~name:"x")
-           (fun ((fr, to_) as ctx) m ->
+           (fun ctx m ->
              let x = m "x" in
-             if emulated ctx x then Some (f2f_load x fr to_) else None);
+             if emulated ctx x then Some (f2f_load ctx x) else None);
          (* A bitcast of a load loads the bits. *)
          rule_ctx
            (Upat.op Op.Bitcast ~src:[ Upat.op Op.Load ~name:"ld" ] ~name:"bc")
@@ -693,7 +707,7 @@ and pm_float_decomp =
          (* A bitcast from the emulating float. *)
          rule_ctx
            (Upat.op Op.Bitcast ~src:[ Upat.var ~dtype:floats "x" ] ~name:"bc")
-           (fun (fr, to_) m ->
+           (fun (fr, to_, _) m ->
              let x = m "x" and bc = m "bc" in
              if
                Dtype.equal (dtype x) to_
@@ -703,13 +717,13 @@ and pm_float_decomp =
          (* A bitcast to the emulated float. *)
          rule_ctx
            (Upat.op Op.Bitcast ~src:[ Upat.var "x" ] ~name:"bc")
-           (fun (fr, to_) m ->
+           (fun (fr, to_, _) m ->
              if Dtype.equal (dtype (m "bc")) fr then
                Some (f2f (bitcast (m "x") (f2f_dt fr)) fr to_)
              else None);
          rule_ctx
            (Upat.op Op.Cast ~dtype:floats ~src:[ Upat.var "val" ] ~name:"x")
-           (fun ((_, to_) as ctx) m ->
+           (fun ((_, to_, _) as ctx) m ->
              if emulated ctx (m "x") then
                Some (rounded ctx (narrow (m "val") to_))
              else None);
@@ -717,7 +731,7 @@ and pm_float_decomp =
            (Upat.v
               ~op:(Op.Set.union Op.Set.alu (ops [ Op.Stack; Op.Index ]))
               ~dtype:floats ~name:"x" ())
-           (fun ((fr, to_) as ctx) m ->
+           (fun ((fr, to_, _) as ctx) m ->
              let x = m "x" in
              if not (emulated ctx x) then None
              else
@@ -733,7 +747,7 @@ and pm_float_decomp =
            (Upat.v ~op:(ops [ Op.Store ]) ~allow_any_len:true
               ~src:[ Upat.var "idx"; Upat.var "val" ]
               ~name:"st" ())
-           (fun ((fr, _) as ctx) m ->
+           (fun ((fr, _, _) as ctx) m ->
              let st = m "st" and value = m "val" in
              if not (Dtype.equal (dtype value) fr) then None
              else
@@ -751,7 +765,7 @@ and pm_float_decomp =
                 [
                   Upat.or_casted (Upat.var "idx"); Upat.var ~dtype:floats "val";
                 ])
-           (fun ((fr, to_) as ctx) m ->
+           (fun ((fr, to_, _) as ctx) m ->
              let idx = m "idx" and value = m "val" in
              if Dtype.equal (dtype value) to_ && storage ctx idx then
                Some (f2f_store (m "st") idx value fr to_)
@@ -796,7 +810,9 @@ let do_dtype_decomps ctx sink =
         if Setting.value Setting.debug >= 2 then
           Format.eprintf "emulating %a as %a@." Dtype.pp fr Dtype.pp to_;
         if Dtype.mem fr Dtype.floats then
-          graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:(fr, to_) sink
+          graph_rewrite ~calls:Skip ~pass:Fixed_point
+            ~ctx:(fr, to_, Tbl.create 64)
+            sink
             (Before_sources pm_float_decomp)
         else
           graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() sink
