@@ -1012,10 +1012,11 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
 - **Reference:** none.
 - **Raven:** `lower_index.ml` (`fold`, `unwindow`, `unends`, `uninterior`).
 - **No source:** the adjoint of a padded load: each of its movements undone in
-  reverse by its adjoint, the windows' copies summed where they overlap, in
-  the carrier and rounded once. Integers wrap on the unsigned pattern of 32 or
-  64 bits. The same movements over a mark per term, folded by their maximum,
-  find where every term is `-0.`, which the sum from `+0.` would make `+0.`.
+  reverse by its adjoint, an element summing one term of each window that
+  reaches it, in the carrier and rounded once. Integers wrap on the unsigned
+  pattern of 32 or 64 bits. The same movements over a mark per term, folded by
+  their maximum, find where every term is `-0.`, which the sum from `+0.`
+  would make `+0.`.
   A boolean fold is refused.
 - **nx:** `nx_kernel.mli`, `fold`: the terms summed with no `+0` before the
   first, `+0` where there is none.

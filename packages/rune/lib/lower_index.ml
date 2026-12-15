@@ -740,10 +740,12 @@ let ints a b = (Ops.Int a, Ops.Int b)
 
 (* [unwindow op u w s] is the adjoint of the window [w] over a value of shape
    [s]: [u]'s elements, of the windowed shape, folded by [op] into the place
-   each reads. The axis is laid out as rows one element longer than
-   [w.dilation] apart from a whole number of copies of it, so that the
-   window's element [j] at window [l] lands [j·dilation + l·step] into a copy:
-   the copies' sum is the fold. *)
+   each reads. A window's places, its dilation's gaps among them, are [t] rows
+   of [step], and its row [i] lies where row [0] of the [i]th window after it
+   does: a place folds one element of each row, row [i]'s windows running [i]
+   late. At step 1 the gaps are left out, and element [i] runs [i·dilation]
+   late. Rows of windows [late] longer than the [k] the folded ones have, read
+   in rows of [k], run so. *)
 let unwindow op u (w : Nx_array.Move.window) s =
   let a = w.axis and r = List.length s in
   let n = List.nth s a and l = Bits.extent u a in
@@ -751,33 +753,32 @@ let unwindow op u (w : Nx_array.Move.window) s =
   else
     let others = List.filter (( <> ) a) (List.init r Fun.id) in
     let o = List.map (List.nth s) others in
-    let scale = Int.max 1 (ceil_div ((l * w.step) - w.dilation) n) in
-    let row = (n * scale) + w.dilation in
-    let copies = ceil_div (w.size * row) n in
-    let reshape x e = Shape.reshape x (dims (o @ e)) in
-    let pad_to x e = Shape.pad_to x (List.map Option.some (dims (o @ e))) in
-    let x = Shape.permute u (others @ [ r; a ]) in
-    let x = reshape x [ w.size; l; 1 ] in
-    let x = pad_to x [ w.size; l; w.step ] in
-    let x = reshape x [ w.size; l * w.step ] in
-    let x = pad_to x [ w.size; row ] in
-    let x = reshape x [ w.size * row ] in
-    let x = pad_to x [ copies * n ] in
-    let x = Shape.rop (reshape x [ copies; n ]) op [ r - 1 ] in
+    let shape e x = Shape.reshape x (dims (o @ e)) in
+    let fit e x =
+      let upto n m = Some (ints 0 (m - n)) in
+      Shape.pad x (List.map2 upto (extents x) (o @ e))
+    in
+    let gap, late = if w.step = 1 then (1, w.dilation) else (w.dilation, 1) in
+    let t = ceil_div (((w.size - 1) * gap) + 1) w.step in
+    let k = l + ((t - 1) * late) in
+    let x = Shape.permute u (others @ [ r; a ]) |> shape [ w.size; 1; l ] in
+    let x = fit [ w.size; gap; l ] x |> shape [ w.size * gap; l ] in
+    let x = fit [ t * w.step; k + late ] x |> shape [ t; w.step; k + late ] in
+    let x = Shape.transpose x (r - 1) r |> shape [ w.step; t * (k + late) ] in
+    let x = fit [ w.step; t * k ] x |> shape [ w.step; t; k ] in
+    let x = Shape.transpose (Shape.rop x op [ r ]) (r - 1) r in
+    let x = shape [ k * w.step ] x |> fit [ n ] in
     let back i = if i = a then r - 1 else if i < a then i else i - 1 in
     Shape.permute x (List.init r back)
 
-(* [unends lo hi s u] is the adjoint of padding a value of shape [s] by [lo]
-   and [hi]: [u] padded with zeros where the load cropped, then cropped where
-   it padded. *)
-let unends lo hi s u =
-  let at f = List.init (List.length s) (fun i -> Some (f i)) in
-  let cropped i a = Int.max 0 (-Iarray.get a i) in
-  let u = Shape.pad u (at (fun i -> ints (cropped i lo) (cropped i hi))) in
-  Shape.shrink u
-    (at (fun i ->
-         let b = Int.max 0 (Iarray.get lo i) in
-         ints b (b + List.nth s i)))
+(* [unends lo hi u] is the adjoint of padding by [lo] and [hi]: [u] padded with
+   zeros where the load cropped, then cropped where it padded. *)
+let unends lo hi u =
+  let ends f =
+    let width e i = f (-Iarray.get e i) in
+    List.init (Shape.ndim u) (fun i -> Some (ints (width lo i) (width hi i)))
+  in
+  Shape.pad (Shape.pad u (ends (Int.max 0))) (ends (Int.min 0))
 
 (* [uninterior k s u] is the adjoint of spacing a value of shape [s] by [k]:
    every [k.(i) + 1]th element of [u] along each axis [i]. *)
@@ -815,7 +816,7 @@ let fold (D.Any dt as d) (pad : Nx_kernel.pad) shape x =
   in
   let back op u =
     let u = List.fold_left (fun u (w, s) -> unwindow op u w s) u windows in
-    uninterior pad.interior s0 (unends pad.lo pad.hi s1 u)
+    uninterior pad.interior s0 (unends pad.lo pad.hi u)
   in
   let ca = Nx_kernel.carrier d in
   let part u =

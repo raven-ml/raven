@@ -1334,9 +1334,28 @@ let fold_examples =
             ];
       }
   in
+  (* Windows whose step, or dilation, or both, put several over an element:
+     a step that divides neither the window nor the dilation, one that divides
+     the dilation, and a dilation at step 1. *)
+  let along n size step dilation =
+    spaced (D.Any D.Float32) [| n; 2 |]
+      {
+        K.lo = a [ 0; 0 ];
+        hi = a [ 0; 0 ];
+        interior = a [ 0; 0 ];
+        windows = a [ { M.axis = 0; size; step; dilation } ];
+      }
+  in
+  (* Ends that crop past a whole axis, whose other end pads it back. *)
+  let past =
+    spaced (D.Any D.Float32) [| 2 |]
+      { K.lo = a [ -3 ]; hi = a [ 5 ]; interior = a [ 0 ]; windows = a [] }
+  in
   unreached (D.Any D.Int64)
   :: unreached (D.Any D.Float32)
-  :: negative :: beside :: empty :: line :: cube
+  :: negative :: beside :: empty :: line :: cube :: past
+  :: along 12 5 2 1 :: along 17 5 2 3 :: along 11 3 2 2 :: along 13 4 1 3
+  :: along 20 4 6 1
   :: List.mapi
        (fun i d ->
          {
@@ -1418,6 +1437,32 @@ let folds =
                (List.combine (parts dt e) (parts dt l))
                mags
          | _ -> same_bits dt op))
+
+(* An element of a fold reads one term of each window that reaches it, however
+   long the window: windows of 400 every 160 elements, as a spectrogram's
+   frames are summed, reach each at most 3 times. *)
+let fold_reads =
+  test "a fold reads an element once a window that reaches it" (fun () ->
+      let frames = Nx.zeros D.Float32 [| 98; 400 |] in
+      let pad : K.pad =
+        {
+          lo = Iarray.of_list [ 0 ];
+          hi = Iarray.of_list [ 0 ];
+          interior = Iarray.of_list [ 0 ];
+          windows =
+            Iarray.of_list
+              [ { M.axis = 0; size = 400; step = 160; dilation = 1 } ];
+        }
+      in
+      let n = (97 * 160) + 400 in
+      let shape = Iarray.of_list [ n ] in
+      let _, bytes =
+        Lowered.work (fun () ->
+            P.eval ~by:"t" (P.Fold { shape; pad; x = frames }))
+      in
+      (* The terms of the sum, those of its mark of [-0] and the element. *)
+      let words = 3 + 3 + 1 in
+      at_most int ~than:(words * 4 * n) bytes)
 
 (* Assemblies *)
 
@@ -1920,7 +1965,7 @@ let () =
          group "gathers and scatters"
            [ gathers; scatters_moved; scatter_adds; unreached ];
          group "workgroups" [ scatter_workgroups ];
-         group "folds and assemblies" [ folds; assemblies ];
+         group "folds and assemblies" [ folds; fold_reads; assemblies ];
          group "sorts" [ sorts; selection_wide ];
          group "numbering" wide_unique;
        ])

@@ -68,6 +68,8 @@ Attention/causal-sinks-8x256x64-grad	alloc_words	exact	11479
 Attention/causal-sinks-8x256x64-grad	wall_time	batch=1	n=20	1.118e-03	9.885e-04 1.050e-03 1.053e-03 1.066e-03 1.083e-03 1.087e-03 1.107e-03 1.107e-03 1.115e-03 1.117e-03 1.119e-03 1.139e-03 1.139e-03 1.178e-03 1.248e-03 1.293e-03 1.296e-03 1.368e-03 1.369e-03 1.466e-03
 Conv/conv-train-step	alloc_words	exact	41089
 Conv/conv-train-step	wall_time	batch=8	n=20	8.365e-04	7.436e-04 7.511e-04 7.587e-04 7.613e-04 7.714e-04 7.835e-04 7.895e-04 7.939e-04 8.194e-04 8.365e-04 8.366e-04 8.377e-04 8.405e-04 8.430e-04 8.650e-04 8.769e-04 8.781e-04 8.801e-04 9.227e-04 9.316e-04
+Conv/max-pool-grad-compiled-8x56x56x64-3x3s2	alloc_words	exact	649
+Conv/max-pool-grad-compiled-8x56x56x64-3x3s2	wall_time	batch=4	n=20	1.773e-03	1.551e-03 1.562e-03 1.637e-03 1.640e-03 1.664e-03 1.666e-03 1.683e-03 1.687e-03 1.697e-03 1.750e-03 1.797e-03 1.807e-03 1.846e-03 1.852e-03 1.867e-03 1.869e-03 1.887e-03 1.899e-03 1.974e-03 2.087e-03
 Engine/call-joining-a-2000-token-prefix-of-remembered-slots	alloc_words	exact	235687
 Engine/call-joining-a-2000-token-prefix-of-remembered-slots	wall_time	batch=8	n=20	9.934e-04	7.777e-04 8.737e-04 8.871e-04 9.108e-04 9.242e-04 9.481e-04 9.481e-04 9.587e-04 9.631e-04 9.927e-04 9.940e-04 1.000e-03 1.004e-03 1.006e-03 1.008e-03 1.024e-03 1.026e-03 1.027e-03 1.045e-03 1.052e-03
 Engine/call-of-64-decode-lanes-at-131072-columns	alloc_words	exact	31149

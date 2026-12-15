@@ -9,8 +9,9 @@
    - an MLP (784 -> 256 -> 128 -> 10, relu, batch 128, float32, softmax
    cross-entropy) trained one full step with Adam, and separately with SGD; -
    the same MLP's forward pass in isolation; - a small CNN (two conv + max-pool
-   blocks then a dense head) trained one full step with Adam; - a single Linear
-   layer (512 -> 512, batch 128) forward, and forward+backward; - a layer norm
+   blocks then a dense head) trained one full step with Adam; - a 3 x 3
+   max-pool's gradient, compiled; - a single Linear layer (512 -> 512, batch
+   128) forward, and forward+backward; - a layer norm
    over 8 x 512 tokens of 512 features; - causal attention over 8 heads of 256
    positions, with and without sinks, forward, and its gradient in the queries,
    and that gradient compiled; - the compiled LoRA training step of a small
@@ -235,6 +236,25 @@ let one_hot n =
   in
   Nx.cast Nx.float32 (Nx.one_hot ~num_classes:d_out labels)
 
+(* The gradient of a 3 × 3 max-pool at stride 2, padded by one, over 8 float32
+   images of [56; 56; 64], compiled, warm: windows that overlap, whose
+   cotangents sum back onto the image. *)
+let max_pool_grad () =
+  let x = Nx.Rng.normal ~key:(Nx.Rng.key 1) Nx.float32 [| 8; 56; 56; 64 |] in
+  let dy = Nx.Rng.normal ~key:(Nx.Rng.key 2) Nx.float32 [| 8; 28; 28; 64 |] in
+  let pool =
+    Kaun.Pool.max ~window:[| 3; 3 |] ~stride:[| 2; 2 |]
+      ~padding:[| (1, 1); (1, 1) |]
+  in
+  let grad =
+    Rune.jit
+      Nx.Ptree.(tensor @-> returns tensor)
+      (Rune.grad' (fun x -> Nx.sum (Nx.mul dy (pool x))))
+  in
+  let call () = Nx.sync (grad x) in
+  call ();
+  call
+
 let mlp = Nx.Ptree.instantiate (module Mlp)
 let cnn = Nx.Ptree.instantiate (module Cnn)
 
@@ -339,7 +359,11 @@ let () =
       Thumper.group "Forward"
         [ Thumper.bench "apply" (fun () -> Mlp.apply params x) ];
       Thumper.group "Conv"
-        [ Thumper.bench "conv train step" (fun () -> cnn_step ()) ];
+        [
+          Thumper.bench "conv train step" (fun () -> cnn_step ());
+          Thumper.bench_with_setup ~setup:max_pool_grad
+            "max pool grad compiled 8x56x56x64-3x3s2" (fun call -> call ());
+        ];
       Thumper.group "Linear"
         [
           Thumper.bench "linear fwd" (fun () -> Kaun.Linear.apply lin lx);

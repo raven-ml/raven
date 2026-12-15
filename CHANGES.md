@@ -176,6 +176,12 @@ The changes most ported code meets:
 
 New:
 
+- Under `Rune.jit`, gradients through overlapping windows, as of
+  `Kaun.Pool.max`, and sums of overlapping frames sum each element over the
+  windows that reach it alone, with the same bits. On one core of a Core
+  Ultra 5 235, the gradient of a 3 by 3 max pooling, stride 2, over 8x56x56x64
+  float32 takes 14 ms, from 50, and on an RTX 5000 Ada 59 µs, from 79. Frames
+  of 400 every 160 elements sum in 0.05 ms on the CPU, from 6.0.
 - On the CPU, products of complex matrices whose first operand's rows are not
   contiguous, such as a transposed matrix times a vector, copy that operand on
   the cores the product runs on, where they copied it on one. On 10 cores of a
