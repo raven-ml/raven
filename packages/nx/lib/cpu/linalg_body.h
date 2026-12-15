@@ -826,14 +826,15 @@ static void F(rows)(const T *x, int64_t ls, int64_t h, int64_t jb, T *y,
 }
 
 /* Factors the block of [nb] columns at [k] from its diagonal down, in [w],
-   rows LU_PITCH apart. */
+   rows LU_PITCH(nb) apart. */
 static int F(lu_panel)(T *a, int64_t m, int64_t ld, int64_t k, int64_t nb,
                        T *w, int64_t *pivots, arena *s) {
   T *at = a + k * ld + k;
-  F(rows)(at, ld, m - k, nb, w, LU_PITCH);
-  if (!F(panel)(w, m - k, nb, LU_PITCH, 0, nb, pivots + k, s)) return 0;
+  int64_t lp = LU_PITCH(nb);
+  F(rows)(at, ld, m - k, nb, w, lp);
+  if (!F(panel)(w, m - k, nb, lp, 0, nb, pivots + k, s)) return 0;
   for (int64_t i = k; i < k + nb; i++) pivots[i] += k;
-  F(rows)(w, LU_PITCH, m - k, nb, at, ld);
+  F(rows)(w, lp, m - k, nb, at, ld);
   return 1;
 }
 
@@ -922,25 +923,24 @@ static int F(lu_next)(const F(step) *t, arena *s) {
    it, its L11⁻¹ and its L21. */
 static int F(lu_update)(const F(step) *t, int64_t c0, int64_t c1,
                         arena *s) {
-  int64_t k = t->k, kb = t->kb, ld = t->ld;
+  int64_t k = t->k, kb = t->kb, ld = t->ld, lp = LU_PITCH(kb);
   T *u = t->a + k * ld + c0;
   if (c1 <= c0) return 1;
   F(laswp)(t->a, ld, c0, c1, t->pivots, k, k + kb);
   return c0 < k ||
-         (F(lower)(t->l, kb, LU_PITCH, u, c1 - c0, ld, 1, s) &&
-          F(gemm)(t->m - k - kb, c1 - c0, kb, -1,
-                  F(op)(t->l + kb * LU_PITCH, LU_PITCH, 1),
+         (F(lower)(t->l, kb, lp, u, c1 - c0, ld, 1, s) &&
+          F(gemm)(t->m - k - kb, c1 - c0, kb, -1, F(op)(t->l + kb * lp, lp, 1),
                   F(op)(u, ld, 1), u + kb * ld, ld, s));
 }
 
 static int F(lu)(T *a, int64_t m, int64_t n, int64_t ld, int64_t *pivots,
                  int64_t *perm, T *w, arena *s) {
-  int64_t kk = m < n ? m : n;
+  int64_t kk = m < n ? m : n, bw = lu_width(m, n, sizeof(T));
   F(step) t = {.panel = F(lu_next), .update = F(lu_update), .a = a,
-               .l = w + m * LU_PITCH, .p = w, .m = m, .n = n, .ld = ld,
-               .pivots = pivots};
+               .l = w + m * LU_PITCH(bw), .p = w, .m = m, .n = n,
+               .ld = ld, .pivots = pivots};
   for (int64_t i = 0; i < m; i++) perm[i] = i;
-  if (!F(steps)(&t, lu_width(m, n), 2, s)) return 0;
+  if (!F(steps)(&t, bw, 2, s)) return 0;
   for (int64_t i = 0; i < kk; i++) {
     int64_t was = perm[i];
     perm[i] = perm[pivots[i]];

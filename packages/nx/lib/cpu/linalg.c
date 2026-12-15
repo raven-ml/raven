@@ -65,9 +65,14 @@
 
 /* The columns of LU's blocks: LU_NB where a matrix holds LU_BLOCKS of
    them, else half as many, so that a smaller matrix keeps blocks enough
-   for the lookahead to overlap. On 10 threads of mochi, a Core Ultra 5
-   235, 64 columns took 1.17 times 32's time at order 128 and 1.12 at 320
-   in complex128, 0.91 at 384 in float64 and 0.81 at 1024, and 48 0.85.
+   for the lookahead to overlap; twice as many past NX_CPU_CACHE_BYTES,
+   where each step's update reads and writes the trailing matrix from
+   memory, so that it does so half as often. On 10 threads of mochi, a
+   Core Ultra 5 235, 64 columns took 1.17 times 32's time at order 128 and
+   1.12 at 320 in complex128, 0.91 at 384 in float64 and 0.81 at 1024, and
+   48 0.85; 128 took 0.82 of 64's time at 4096 in float64, 0.88 in
+   float32 and 0.90 at 3072, and within those bytes 1.02 at 2048 and 1.13
+   at 1024.
    A panel is factored, and read by its block's updates, in a buffer, its
    rows LU_PITCH apart: the steps wait on the chain of panels, and in the
    matrix its rows lie a row of the matrix apart. There order 1024 took
@@ -94,7 +99,7 @@
 static int64_t pitch(int64_t n, int64_t bytes) {
   return ((n * bytes + 63) / 64 | 1) * 64 / bytes;
 }
-#define LU_PITCH pitch(LU_NB, sizeof(T))
+#define LU_PITCH(nb) pitch((nb) > LU_NB ? (nb) : LU_NB, sizeof(T))
 
 /* The columns of QR's blocks. On one core of the i9-9900K, blocks of 32,
    48 and 64 columns took 1.71, 1.69 and 1.92 ms on qr-f64-256, 74.0,
@@ -532,9 +537,10 @@ static double threaded(const arena *s, int64_t units, int64_t bytes,
   return nx_cpu_threads(bytes, cost) > 1 ? cost : 0;
 }
 
-/* The width of an m × n LU's blocks. */
-static int64_t lu_width(int64_t m, int64_t n) {
-  return (m < n ? m : n) >= LU_BLOCKS * LU_NB ? LU_NB : LU_NB / 2;
+/* The width of the blocks of an m × n LU of [w]-byte elements. */
+static int64_t lu_width(int64_t m, int64_t n, int64_t w) {
+  if ((m < n ? m : n) < LU_BLOCKS * LU_NB) return LU_NB / 2;
+  return m * n * w > NX_CPU_CACHE_BYTES ? 2 * LU_NB : LU_NB;
 }
 
 /* Runs [body] over the [units] of a copy of [bytes]: on the call's
@@ -782,7 +788,7 @@ static int64_t scratch(const call *c) {
   int64_t m = c->m, n = c->n, big = m > n ? m : n, k = m < n ? m : n;
   switch (c->routine) {
     case SOLVE_TRIANGULAR: return n * n;
-    case LU: return 2 * m * pitch(LU_NB, c->w);
+    case LU: return 2 * m * pitch(2 * LU_NB, c->w);
     case QR: return m * pitch(n, c->w) + k + qr_scratch(m, n);
     case EIGH:
       return 4 * n * n + 18 * n + 2 + eigh_work(n, c->two_from) +

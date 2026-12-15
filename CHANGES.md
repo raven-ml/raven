@@ -206,6 +206,13 @@ New:
 - `Nx.attention` under `Nx.causal` and no lengths takes 15 to 30 µs less a call
   on an RTX 5000 Ada, outside `Rune.jit`: the constants of its mask are folded
   before the GPU reads it.
+- On the CPU, `Nx.lu`, and `Nx.solve`, `Nx.inv`, `Nx.det` and `Nx.slogdet`
+  through it, factor a matrix past 32 MiB by blocks of 128 columns, where they
+  took 64, so that each step's update reads and writes the trailing matrix half
+  as often: on ten cores of a Core Ultra 5 235, `Nx.lu` of a float64 matrix of
+  order 4096 takes 124 ms, from 151, of a float32 one 61 ms, from 71, and
+  `Nx.solve` 117 ms, from 145. One core keeps its time. The factors of such
+  matrices change by rounding, as accurate as before.
 - On the CPU, `Nx.eigvalsh` reduces matrices of orders 128 to 191 in one stage,
   now the faster there on one core and on ten: on a Core Ultra 5 235, a float64
   matrix of order 160 takes 0.67 ms on one core, from 0.74, and of order 128
