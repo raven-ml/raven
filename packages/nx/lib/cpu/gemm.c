@@ -1181,14 +1181,26 @@ static int rows_a(problem *p, int in_place, rows_of_a *r) {
   return 1;
 }
 
+/* Moves [p]'s operands on by [by] indices of axis [x]. */
+static void move(problem *p, int x, int64_t by) {
+  for (int o = 0; o < 4; o++) {
+    operand *q = &p->op[o];
+    q->first += by * q->st[x];
+    if (q->sp[x]) q->skip[x] += by;
+    if (q->s && q->s->t[x]) q->s->t[x] += by;
+  }
+}
+
 /* Units */
 
-/* A unit takes groups of LANE_COLUMNS columns and a range of blocks; its
-   own block sums hold at most LANE_SUMS bytes; a tile's staged block of
-   b at most TILE_STAGE, rows of 512 bytes, which the tile does not
-   prefetch (gemm_lanes.h). */
+/* A unit takes groups of columns, LANE_COLUMNS each but in a sweep, and a
+   range of blocks; its own block sums hold at most LANE_SUMS bytes, or a
+   group; a tile's staged block of b at most TILE_STAGE, rows of 512 bytes,
+   which the tile does not prefetch (gemm_lanes.h). Where the sums are the
+   job's, a unit of the second job totals TOTALS columns. */
 #define LANE_COLUMNS 16
 #define LANE_SUMS (64 * 1024)
+#define TOTALS 256
 #define TILE_STAGE (512 * 1024)
 
 typedef struct lane_job lane_job;
@@ -1202,7 +1214,9 @@ typedef void (*lane_sums)(const lane_job *f, uint8_t *bp, int64_t e,
 
 struct lane_job {
   problem *p;
-  int64_t blocks, groups;    /* of k, and of LANE_COLUMNS columns */
+  int64_t group;             /* columns a unit's are a multiple of */
+  int64_t lanes;             /* sums of a block: 1, or a sweep's lanes */
+  int64_t blocks, groups;    /* sums of an output, and groups of columns */
   int64_t span, units;       /* groups a unit takes, units an element */
   int64_t ranges, per_range; /* ranges of blocks a unit takes */
   int64_t cols;              /* columns of b a dot or a stage takes */
@@ -1215,9 +1229,7 @@ struct lane_job {
   int whole;                 /* an output's one block is its sum */
   rows_of_a a;
   uint8_t *sums; /* block x of output (i, j) of element e at
-                    (((e·blocks + x)·M + i)·N + j)·w, with ranges > 1; a
-                    sweep's, lane_at */
-  int64_t element; /* a sweep's */
+                    (((e·blocks + x)·M + i)·N + j)·w, with ranges > 1 */
 };
 
 /* Dots: f->cols columns of b at a time, each block's dot against each
@@ -1323,9 +1335,10 @@ static void lane_unit(int64_t lo, int64_t hi, int worker, void *ctx) {
   if (bp == NULL) return;
   uint8_t *mine = bp + f->stage;
   for (int64_t u = lo; u < hi; u++) {
-    int64_t r = u % f->ranges, v = u / f->ranges, e = v / f->units;
-    int64_t j0 = v % f->units * f->span * LANE_COLUMNS;
-    int64_t c = min64(f->span * LANE_COLUMNS, n - j0);
+    int64_t outer = p->ext[BATCH] * f->units;
+    int64_t r = u / outer, v = u % outer, e = v / f->units;
+    int64_t j0 = v % f->units * f->span * f->group;
+    int64_t c = min64(f->span * f->group, n - j0);
     int64_t x0 = r * f->per_range, x1 = min64(f->blocks, x0 + f->per_range);
     int64_t ldr, steps = piece(d, COL, j0, c, &ldr);
     if (f->whole && steps == c && d->sp[ROW] == NULL &&
@@ -1348,46 +1361,53 @@ static void lane_unit(int64_t lo, int64_t hi, int worker, void *ctx) {
   nx_cpu_give(bp);
 }
 
-/* A unit is an element: each output's total of its blocks. */
+/* A unit is TOTALS columns of an element: each output's total of its
+   blocks. */
 static void lane_finish(int64_t lo, int64_t hi, int worker, void *ctx) {
   (void)worker;
   const lane_job *f = ctx;
   const problem *p = f->p;
-  int64_t m = p->ext[ROW], n = p->ext[COL];
-  for (int64_t e = lo; e < hi; e++)
-    totals(f, e, 0, n, f->sums + e * f->blocks * m * n * p->w, n, m * n);
+  int64_t m = p->ext[ROW], n = p->ext[COL], per = ceil_div(n, TOTALS);
+  for (int64_t u = lo; u < hi; u++) {
+    int64_t e = u / per, j = u % per * TOTALS;
+    totals(f, e, j, min64(TOTALS, n - j),
+           f->sums + (e * f->blocks * m * n + j) * p->w, n, m * n);
+  }
 }
 
 /* [f]'s units, then a second job that totals their block sums where the
    blocks split into ranges: groups of columns first, then ranges of
-   blocks, until each thread has its units. */
+   blocks, until each thread has its units. A range is a power of two
+   blocks, so that a sweep's holds whole sets of SWEEP_LANES. */
 static void lane_job_run(lane_job *f, int64_t bytes, double cost) {
   problem *p = f->p;
   int64_t batch = p->ext[BATCH], m = p->ext[ROW], n = p->ext[COL];
   int64_t w = p->w, outputs = batch * m * n;
-  f->blocks = ceil_div(p->ext[CON], NX_CPU_LANE_BLOCK);
-  f->groups = ceil_div(n, LANE_COLUMNS);
+  f->blocks = ceil_div(p->ext[CON], NX_CPU_LANE_BLOCK) * f->lanes;
+  f->groups = ceil_div(n, f->group);
   f->whole = f->blocks == 1 && p->op[INIT].x == NULL;
   int64_t want = units(bytes, cost, NX_CPU_THREAD_BYTES);
   int64_t per = ceil_div(want, batch);
   f->span = f->groups > per ? f->groups / per : 1;
   f->units = ceil_div(f->groups, f->span);
   int64_t outer = batch * f->units;
-  f->per_range = outer < want ? ceil_div(f->blocks, ceil_div(want, outer))
-                              : f->blocks;
+  f->per_range = f->blocks;
+  if (outer < want) {
+    int64_t most = ceil_div(f->blocks, ceil_div(want, outer));
+    for (f->per_range = 1; 2 * f->per_range <= most;) f->per_range *= 2;
+  }
   f->ranges = ceil_div(f->blocks, f->per_range);
-  int64_t most = min64(f->span * LANE_COLUMNS,
+  int64_t most = min64(f->span * f->group,
                        LANE_SUMS / (f->blocks * m * w));
-  f->own = most < LANE_COLUMNS ? LANE_COLUMNS
-                               : most / LANE_COLUMNS * LANE_COLUMNS;
-  if (f->ranges > 1) f->sums = alloc(outputs * f->blocks * w);
+  f->own = most < f->group ? f->group : most / f->group * f->group;
+  if (f->ranges > 1) f->sums = nx_cpu_take(outputs * f->blocks * w);
   if (f->ranges > 1 && f->sums == NULL) atomic_store(&p->failed, 1);
   else nx_cpu_job(outer * f->ranges, bytes, cost, lane_unit, f);
   if (f->ranges > 1 && !atomic_load(&p->failed))
-    nx_cpu_job(batch, outputs * f->blocks * w,
+    nx_cpu_job(batch * ceil_div(n, TOTALS), outputs * f->blocks * w,
                nx_gemm_work_cost(LANE_SPEED, batch, m, n, f->blocks, w),
                lane_finish, f);
-  nx_cpu_aligned_free(f->sums);
+  if (f->sums != NULL) nx_cpu_give(f->sums);
   nx_cpu_aligned_free(f->a.staged);
 }
 
@@ -1400,6 +1420,8 @@ static void dots(problem *p, int64_t bytes, double cost) {
   int64_t len = min64(p->ext[CON], NX_CPU_LANE_BLOCK);
   int64_t fit = NX_CPU_DOT_ROWS * (NX_CPU_LANE_BLOCK / len);
   lane_job f = {.p = p,
+                .group = LANE_COLUMNS,
+                .lanes = 1,
                 .cols = min64(DOT_COLUMNS, fit),
                 .stage = NX_CPU_DOT_ROWS * NX_CPU_LANE_BLOCK * p->w,
                 .sums_of = dots_of,
@@ -1411,17 +1433,17 @@ static void dots(problem *p, int64_t bytes, double cost) {
 /* Sweeps */
 
 /* A b too large for the caches, adjacent along its columns, is read in long
-   runs: a unit is (block, SWEEP_LANES lanes next to one another, up to
-   SWEEP_COLUMNS columns) of an element, and adds SWEEP_ROWS rows of b a
-   lane at a time into the lane's sums, the job's. A second job sums the
-   lanes and the blocks. Tiles read one to four lines of a row of such a b,
-   then go 16 rows on. The elements run in turn: each has work for every
-   thread, and the sums, at most a quarter of one element's b (sweeps), do
-   not grow with a batch that repeats b. */
+   runs, where tiles read one to four lines of a row and then go 16 rows on:
+   SWEEP_ROWS rows of a lane at a time, up to SWEEP_COLUMNS columns of them,
+   are added into the lane's sums in memory. A lane is a block to the job, so
+   that a block's lanes split over the threads: its columns do not, as runs
+   of 256 took 1.2 to 1.5 times as long as of 1024 on one thread of mochi.
+   The elements run in turn: each has work for every thread, and the sums,
+   at most a quarter of one element's b (sweeps), do not grow with a batch
+   that repeats b. */
 #define SWEEP_LANES 4
-#define SWEEP_COLUMNS 1024 /* halved, to SWEEP_TOTALS, for more units */
+#define SWEEP_COLUMNS 1024
 #define SWEEP_ROWS 8
-#define SWEEP_TOTALS 256 /* columns a unit of the second job takes */
 
 /* Where [p] sweeps: b at least SWEEP_ROW_BYTES for one row of a, or
    SWEEP_BYTES for more, as a tile loads b once for all its rows; of
@@ -1443,104 +1465,73 @@ static int sweeps(const problem *p) {
          n >= SWEEP_NARROW && n * k * p->w >= least;
 }
 
-/* Lane [q] of block [x] of the element's output (i, j). */
-static uint8_t *lane_at(const lane_job *f, int64_t x, int64_t q, int64_t i,
-                        int64_t j) {
-  int64_t m = f->p->ext[ROW], n = f->p->ext[COL];
-  return f->sums + (((x * NX_CPU_LANES + q) * m + i) * n + j) * f->p->w;
-}
-
-static void sweep_unit(int64_t lo, int64_t hi, int worker, void *ctx) {
-  (void)worker;
-  const lane_job *f = ctx;
+/* Sweeps: a sum x is lane x mod NX_CPU_LANES of a block, SWEEP_LANES of
+   them read together. A block's lanes are stored in the order of their
+   bits reversed, where the lanes' tree is the first steps of the blocks',
+   so that totals serves them. */
+static void sweep_of(const lane_job *f, uint8_t *bp, int64_t e, int64_t j0,
+                     int64_t c, int64_t x0, int64_t x1, uint8_t *y,
+                     int64_t ldy, int64_t ldc, int64_t ys) {
+  static const uint8_t reversed[NX_CPU_LANES] = {0, 8, 4, 12, 2, 10, 6, 14,
+                                                 1, 9, 5, 13, 3, 11, 7, 15};
   const problem *p = f->p;
-  const operand *b = &p->op[B];
   nx_cpu_gemv gemv = nx_cpu_table->gemv[p->acc];
-  int64_t m = p->ext[ROW], n = p->ext[COL], w = p->w;
-  int64_t e = f->element, sets = NX_CPU_LANES / SWEEP_LANES;
-  for (int64_t u = lo; u < hi; u++) {
-    int64_t j = u % f->units * f->cols, v = u / f->units;
-    int64_t c = min64(f->cols, n - j);
-    int64_t q0 = v % sets * SWEEP_LANES, q1 = q0 + SWEEP_LANES;
-    int64_t x = v / sets, k0 = x * NX_CPU_LANE_BLOCK;
-    int64_t len = min64(NX_CPU_LANE_BLOCK, p->ext[CON] - k0);
-    for (int64_t q = q0; q < q1; q++)
-      for (int64_t i = 0; i < m; i++)
-        memset(lane_at(f, x, q, i, j), 0, (size_t)(c * w));
-    for (int64_t t = 0; t < len; t += SWEEP_ROWS * NX_CPU_LANES)
-      for (int64_t q = q0; q < q1 && t + q < len; q++) {
-        int64_t r = min64(SWEEP_ROWS, ceil_div(len - t - q, NX_CPU_LANES));
-        const uint8_t *rows =
-            b->x->base + pos(p, B, e, 0, j, k0 + t + q) * w;
-        for (int64_t i = 0; i < m; i++) {
-          double s[SWEEP_ROWS]; /* a's elements, in acc */
-          const uint8_t *a =
-              f->a.a +
-              (e * f->a.batch + i * f->a.row + (k0 + t + q) * f->a.k) * w;
-          for (int64_t y = 0; y < r; y++)
-            memcpy((uint8_t *)s + y * w, a + y * NX_CPU_LANES * f->a.k * w,
-                   (size_t)w);
-          gemv(c, r, rows, NX_CPU_LANES * b->st[CON], s,
-               lane_at(f, x, q, i, j));
-        }
+  int64_t m = p->ext[ROW], w = p->w, ldb = p->op[B].st[CON];
+  (void)bp, (void)ldc;
+  for (int64_t j = 0; j < c; j += SWEEP_COLUMNS) {
+    int64_t nc = min64(SWEEP_COLUMNS, c - j), nx;
+    for (int64_t x = x0; x < x1; x += nx) {
+      int64_t l = x % NX_CPU_LANES, k0 = (x - l) / NX_CPU_LANES;
+      k0 *= NX_CPU_LANE_BLOCK;
+      nx = min64(SWEEP_LANES - l % SWEEP_LANES, x1 - x);
+      int64_t len = min64(NX_CPU_LANE_BLOCK, p->ext[CON] - k0);
+      const uint8_t *a = f->a.a + (e * f->a.batch + k0 * f->a.k) * w;
+      const uint8_t *b = p->op[B].x->base + pos(p, B, e, 0, j0 + j, k0) * w;
+      uint8_t *lane[SWEEP_LANES];
+      for (int64_t q = 0; q < nx; q++) {
+        lane[q] = y + ((x - l + reversed[l + q]) * ys + j) * w;
+        for (int64_t i = 0; i < m; i++)
+          memset(lane[q] + i * ldy * w, 0, (size_t)(nc * w));
       }
-  }
-}
-
-/* A unit is SWEEP_TOTALS columns. A lane adds into another as its product
-   by one. */
-static void sweep_finish(int64_t lo, int64_t hi, int worker, void *ctx) {
-  (void)worker;
-  const lane_job *f = ctx;
-  const problem *p = f->p;
-  nx_cpu_gemv gemv = nx_cpu_table->gemv[p->acc];
-  int64_t m = p->ext[ROW], n = p->ext[COL];
-  const float one32 = 1;
-  const double one64 = 1;
-  const void *one = &one64;
-  if (p->acc == NX_FLOAT32) one = &one32;
-  for (int64_t u = lo; u < hi; u++) {
-    int64_t j = u * SWEEP_TOTALS, c = min64(SWEEP_TOTALS, n - j);
-    for (int64_t x = 0; x < f->blocks; x++)
-      for (int64_t i = 0; i < m; i++)
-        NX_CPU_LANE_TREE(q, r,
-                         gemv(c, 1, lane_at(f, x, r, i, j), 0, one,
-                              lane_at(f, x, q, i, j)));
-    totals(f, f->element, j, c, lane_at(f, 0, 0, 0, j), n,
-           NX_CPU_LANES * m * n);
+      for (int64_t t0 = l; t0 < len; t0 += SWEEP_ROWS * NX_CPU_LANES)
+        for (int64_t t = t0; t < t0 + nx && t < len; t++) {
+          int64_t rows = min64(SWEEP_ROWS, ceil_div(len - t, NX_CPU_LANES));
+          for (int64_t i = 0; i < m; i++) {
+            double s[SWEEP_ROWS]; /* a's elements, in acc */
+            for (int64_t h = 0; h < rows; h++)
+              memcpy((uint8_t *)s + h * w,
+                     a + (i * f->a.row + (t + h * NX_CPU_LANES) * f->a.k) * w,
+                     (size_t)w);
+            gemv(nc, rows, b + t * ldb * w, NX_CPU_LANES * ldb, s,
+                 lane[t - t0] + i * ldy * w);
+          }
+        }
+    }
   }
 }
 
 static void sweep(problem *p, int64_t bytes, double cost) {
-  int64_t batch = p->ext[BATCH], m = p->ext[ROW], n = p->ext[COL];
-  lane_job f = {.p = p,
-                .blocks = ceil_div(p->ext[CON], NX_CPU_LANE_BLOCK),
-                .cols = SWEEP_COLUMNS};
-  if (!rows_a(p, raw(p, A), &f.a)) return;
-  int64_t lanes = f.blocks * NX_CPU_LANES, sums = lanes * m * n * p->w;
-  int64_t want = units(bytes / batch, cost / (double)batch,
-                       NX_CPU_THREAD_BYTES);
-  while (f.cols > SWEEP_TOTALS && lanes / SWEEP_LANES * n < want * f.cols)
-    f.cols /= 2;
-  f.units = ceil_div(n, f.cols);
-  f.sums = nx_cpu_take(sums);
-  if (f.sums == NULL) atomic_store(&p->failed, 1);
-  else {
-    double add = nx_gemm_work_cost(LANE_SPEED, 1, m, n, lanes, p->w);
-    for (; f.element < batch; f.element++) {
-      nx_cpu_job(lanes / SWEEP_LANES * f.units, bytes / batch,
-                 cost / (double)batch, sweep_unit, &f);
-      nx_cpu_job(ceil_div(n, SWEEP_TOTALS), sums, add, sweep_finish, &f);
-    }
-    nx_cpu_give(f.sums);
+  int64_t batch = p->ext[BATCH];
+  p->ext[BATCH] = 1;
+  for (int64_t e = 0; e < batch && !atomic_load(&p->failed); e++) {
+    lane_job f = {.p = p,
+                  .group = SWEEP_COLUMNS,
+                  .lanes = NX_CPU_LANES,
+                  .sums_of = sweep_of};
+    if (rows_a(p, raw(p, A), &f.a))
+      lane_job_run(&f, bytes / batch, cost / (double)batch);
+    move(p, BATCH, 1);
   }
-  nx_cpu_aligned_free(f.a.staged);
+  p->ext[BATCH] = batch;
+  move(p, BATCH, -batch);
 }
 
 /* a is read in place where it is raw, else staged whole first. */
 static void tiles(problem *p, int64_t bytes, double cost) {
   int64_t w = p->w;
   lane_job f = {.p = p,
+                .group = LANE_COLUMNS,
+                .lanes = 1,
                 .tile = nx_cpu_table->tile[p->acc],
                 .sums_of = tiles_of,
                 .in_place = adjacent(p, B, COL)};
@@ -1586,7 +1577,7 @@ static void lane_pass(problem *p) {
   else tiles(p, bytes, cost);
 }
 
-/* Passes of LANE_ROWS rows: each moves a, init and dst on by its rows.
+/* Passes of LANE_ROWS rows: each moves the operands on by its rows.
    The call's entry prices the whole product (nx_gemm_call_cost), so that it
    releases the domain lock though each pass's jobs cost less: on one
    core a 2000 × 2000 × 16 float32 product held it for 45 ms, in 250
@@ -1597,12 +1588,7 @@ static void lanes(problem *p) {
   for (int64_t i = 0; i < m && !atomic_load(&p->failed); i += LANE_ROWS) {
     p->ext[ROW] = min64(LANE_ROWS, m - i);
     lane_pass(p);
-    for (int o = 0; o < 4; o++) {
-      operand *q = &p->op[o];
-      q->first += p->ext[ROW] * q->st[ROW];
-      if (q->sp[ROW]) q->skip[ROW] += p->ext[ROW];
-      if (q->s && q->s->t[ROW]) q->s->t[ROW] += p->ext[ROW];
-    }
+    move(p, ROW, p->ext[ROW]);
   }
 }
 
