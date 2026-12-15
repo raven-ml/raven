@@ -107,137 +107,74 @@ static inline C F(csqrt)(C a) {
 
 /* Products */
 
-#if !CPLX
-/* w ← −x for the [r] × [c] x, element (i, j) at x[i·rs + j·cs], w's rows
-   [c] long. A unit is a block of 8 rows, copied row by row, or column by
-   column where x's rows lie adjacent, as a transposed operand's do, so
-   that x is read a line at a time, once. */
+/* w ← op(x) for the [r] × [c] x, element (i, j) at x[i·rs + j·cs], w's
+   rows [c] long: x negated where [neg], conjugated where [conj]. A unit
+   is a block of 8 rows, copied row by row, or column by column where x's
+   rows lie adjacent, as a transposed operand's do, so that x is read a
+   line at a time, once. */
 typedef struct {
   const T *x;
   int64_t r, c, rs, cs;
+  int neg, conj;
   T *w;
-} F(negation);
+} F(copy);
 
-static void F(negate)(int64_t lo, int64_t hi, int worker, void *ctx) {
+/* [x] conjugated where [conj], then negated where [neg]. */
+static T F(op_of)(T x, int neg, int conj) {
+  x = conj ? CONJ(x) : x;
+  return neg ? -x : x;
+}
+
+static void F(copy_rows)(int64_t lo, int64_t hi, int worker, void *ctx) {
   (void)worker;
-  const F(negation) *g = ctx;
+  const F(copy) *g = ctx;
   const T *x = g->x;
   int64_t c = g->c, rs = g->rs, cs = g->cs;
+  int neg = g->neg, conj = g->conj;
   T *w = g->w;
   for (int64_t i0 = 8 * lo; i0 < 8 * hi && i0 < g->r; i0 += 8) {
     int64_t i1 = i0 + 8 < g->r ? i0 + 8 : g->r;
     if (rs != 1 || cs == 1) {
       for (int64_t i = i0; i < i1; i++)
-        for (int64_t j = 0; j < c; j++) w[i * c + j] = -x[i * rs + j * cs];
+        for (int64_t j = 0; j < c; j++)
+          w[i * c + j] = F(op_of)(x[i * rs + j * cs], neg, conj);
       continue;
     }
     for (int64_t j = 0; j < c; j++)
-      for (int64_t i = i0; i < i1; i++) w[i * c + j] = -x[i + j * cs];
+      for (int64_t i = i0; i < i1; i++)
+        w[i * c + j] = F(op_of)(x[i + j * cs], neg, conj);
   }
 }
-
-/* The negated copy of the [r] × [c] [x] into [w], on the call's threads
-   where [s] holds them (copying). */
-static void F(negated)(const T *x, int64_t r, int64_t c, int64_t rs,
-                       int64_t cs, T *w, const arena *s) {
-  F(negation) g = {.x = x, .r = r, .c = c, .rs = rs, .cs = cs, .w = w};
-  copying(s, (r + 7) / 8, r * c * (int64_t)sizeof(T), F(negate), &g);
-}
-#else
-/* A complex product's copies: a's [m] rows of [k] where [wa] takes them,
-   then sign · op(b)'s [k] rows of [n] expanded into [bt] (gemm). A unit
-   is a row. */
-typedef struct {
-  operand a, b;
-  int64_t m, n, k;
-  R sign;
-  T *wa;
-  R *bt;
-} F(expansion);
-
-static void F(expand)(int64_t lo, int64_t hi, int worker, void *ctx) {
-  (void)worker;
-  const F(expansion) *g = ctx;
-  const T *ap = g->a.p, *bp = g->b.p;
-  int64_t ma = g->wa != NULL ? g->m : 0, n = g->n, k = g->k;
-  for (int64_t u = lo; u < hi; u++) {
-    if (u < ma) {
-      for (int64_t p = 0; p < k; p++) {
-        T x = ap[u * g->a.rs + p * g->a.cs];
-        g->wa[u * k + p] = g->a.conj ? CONJ(x) : x;
-      }
-      continue;
-    }
-    int64_t p = u - ma;
-    R *r0 = g->bt + 2 * p * 2 * n, *r1 = r0 + 2 * n;
-    for (int64_t j = 0; j < n; j++) {
-      T z = bp[p * g->b.rs + j * g->b.cs];
-      R x = g->sign * REAL(z);
-      R y = g->sign * (g->b.conj ? -IMAG(z) : IMAG(z));
-      r0[2 * j] = x;
-      r0[2 * j + 1] = y;
-      r1[2 * j] = -y;
-      r1[2 * j + 1] = x;
-    }
-  }
-}
-#endif
 
 /* c += sign · op(a) op(b) for c of [m] rows and [n] columns, rows [ldc]
    apart and its columns adjacent, and [k] products an element, by the
    contraction (product); or c ← op(a) op(b) where [sign] is 0, [k] then
    at least 1. Answers 0 if an allocation failed.
 
-   On reals, the smaller of a and b is copied negated where sign is -1.
-   On complex numbers, the product is a real one, with no more flops (the
-   1m method, Van Zee, 2020): a's [m] rows of [k] complex numbers are [m]
-   rows of [2k] reals, and c's are [m] rows of [2n] reals,
-   where b is copied into [2k] rows of [2n] reals, sign · op(b)'s element
-   (p, j) = x + iy as
-
-     row 2p:     … x  y …        so that a's re·x + im·(−y) is c's real
-     row 2p + 1: … −y x …        part and re·y + im·x its imaginary one.
-
-   a is read in place where its complex numbers lie adjacent along k and
-   unconjugated, and copied otherwise. The copies run on the call's
-   threads where [s] holds them. */
+   On reals, the smaller of a and b is copied negated where sign is -1. On
+   complex numbers, a is copied where its numbers lie apart along k or it
+   is conjugated, and the contraction negates b's parts as sign and its
+   conjugation ask (gemm_complex.c). The copies run on the call's threads
+   where [s] holds them. */
 static int F(gemm)(int64_t m, int64_t n, int64_t k, int sign, operand a,
                    operand b, T *c, int64_t ldc, arena *s) {
   if (m == 0 || n == 0 || k == 0) return 1;
-#if !CPLX
-  const T *ap = a.p, *bp = b.p;
-  int64_t ars = a.rs, acs = a.cs, brs = b.rs, bcs = b.cs;
-  if (sign < 0 && m * k <= k * n) {
-    T *w = room(s, m * k * (int64_t)sizeof(T));
+  int neg = !CPLX && sign < 0;
+  int copy_a = CPLX ? a.cs != 1 || a.conj : neg && m * k <= k * n;
+  if (copy_a || neg) {
+    operand *x = copy_a ? &a : &b;
+    int64_t r = copy_a ? m : k, cols = copy_a ? k : n;
+    T *w = room(s, r * cols * (int64_t)sizeof(T));
     if (w == NULL) return 0;
-    F(negated)(ap, m, k, ars, acs, w, s);
-    ap = w;
-    ars = k;
-    acs = 1;
-  } else if (sign < 0) {
-    T *w = room(s, k * n * (int64_t)sizeof(T));
-    if (w == NULL) return 0;
-    F(negated)(bp, k, n, brs, bcs, w, s);
-    bp = w;
-    brs = n;
-    bcs = 1;
+    F(copy) g = {.x = x->p, .r = r, .c = cols, .rs = x->rs, .cs = x->cs,
+                 .neg = neg, .conj = x->conj, .w = w};
+    copying(s, (r + 7) / 8, r * cols * (int64_t)sizeof(T), F(copy_rows), &g);
+    *x = (operand){w, cols, 1, 0};
   }
-  return product(RDT, sign == 0, m, n, k, (strided){ap, ars, acs},
-                 (strided){bp, brs, bcs}, c, ldc);
-#else
-  int copy_a = a.cs != 1 || a.conj;
-  int64_t na = copy_a ? m * k : 0;
-  T *w = room(s, (na + 2 * k * n) * (int64_t)sizeof(T));
-  if (w == NULL) return 0;
-  F(expansion) g = {.a = a, .b = b, .m = m, .n = n, .k = k,
-                    .sign = sign < 0 ? -1 : 1,
-                    .wa = copy_a ? w : NULL, .bt = (R *)(w + na)};
-  copying(s, (copy_a ? m : 0) + k, (na + 2 * k * n) * (int64_t)sizeof(T),
-          F(expand), &g);
-  return product(RDT, sign == 0, m, 2 * n, 2 * k,
-                 (strided){copy_a ? w : a.p, 2 * (copy_a ? k : a.rs), 1},
-                 (strided){g.bt, 2 * n, 1}, c, 2 * ldc);
-#endif
+  int dt = !CPLX ? RDT : RDT == NX_FLOAT32 ? NX_COMPLEX64 : NX_COMPLEX128;
+  int re = sign < 0 && CPLX ? -1 : 1;
+  return product(dt, sign == 0, m, n, k, (strided){a.p, a.rs, a.cs},
+                 (strided){b.p, b.rs, b.cs}, c, ldc, re, b.conj ? -re : re);
 }
 
 /* The operand of [x], rows [rs] and columns [cs] apart. */
@@ -2552,14 +2489,14 @@ static int F(laed4)(int64_t n, int64_t i, const R *d, const R *z, R *delta,
 static int F(raccum)(int64_t m, int64_t n, int64_t k, const R *a,
                      int64_t lda, const R *b, int64_t ldb, R *c, int64_t ldc) {
   return k == 0 || product(RDT, 0, n, m, k, (strided){b, ldb, 1},
-                           (strided){a, lda, 1}, c, ldc);
+                           (strided){a, lda, 1}, c, ldc, 1, 1);
 }
 
 /* c ← a b, as raccum. */
 static int F(rgemm)(int64_t m, int64_t n, int64_t k, const R *a, int64_t lda,
                     const R *b, int64_t ldb, R *c, int64_t ldc) {
   return product(RDT, 1, n, m, k, (strided){b, ldb, 1}, (strided){a, lda, 1},
-                 c, ldc);
+                 c, ldc, 1, 1);
 }
 
 /* The 2-norm of the [n] reals at [x], as norm's. */

@@ -200,6 +200,13 @@ New:
 - `Nx.attention` under `Nx.causal` and no lengths takes 15 to 30 µs less a call
   on an RTX 5000 Ada, outside `Rune.jit`: the constants of its mask are folded
   before the GPU reads it.
+- On the CPU, products of complex matrices, and the routines of linear
+  algebra built on them, take up to half the time: a complex operand is
+  expanded into reals as it is packed, where a pass of its own wrote the whole
+  expansion first. On 10 cores of a Core Ultra 5 235, `Nx.qr` of a complex128
+  matrix of order 1024 takes 37.6 ms, from 44.7 (211 ms on one, from 249),
+  and a complex128 product of 48 by 2000 by 2000 takes 4.1 ms, from 9.0, with
+  the same bits.
 - On the CPU, transposed copies and casts run faster: on one performance core
   of a Core Ultra 5 235, a 4096 by 4096 float32 copy takes 5.0 ms, from 9.3.
   Elements of 1 and 2 bytes gain the most on its efficiency cores, where a

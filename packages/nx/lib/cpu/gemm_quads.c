@@ -279,7 +279,7 @@ static void quad_dots_on(nx_cpu_quads_dot dot, const nx_cpu_gemm *g, int acc,
                          const nx_contract_view *u,
                          const nx_array *const *op) {
   problem p = {.acc = acc, .w = nx_cpu_width(acc), .g = g};
-  nx_gemm_lay_out(&p, u, op);
+  nx_gemm_lay_out(&p, u, op, NULL);
   if (p.ext[COL] < p.ext[ROW]) nx_gemm_transpose(&p);
   int64_t batch = p.ext[BATCH], m = p.ext[ROW], n = p.ext[COL];
   int64_t k = p.ext[CON], groups = ceil_div(n, DOT_COLUMNS);
@@ -426,7 +426,7 @@ static int quad_axpys_on(nx_cpu_quads_axpy axpy, const nx_cpu_gemm *g,
                          int acc, int64_t k, const nx_contract_view *u,
                          const nx_array *const *op) {
   problem p = {.acc = acc, .w = nx_cpu_width(acc), .g = g};
-  nx_gemm_lay_out(&p, u, op);
+  nx_gemm_lay_out(&p, u, op, NULL);
   atomic_init(&p.failed, 0);
   int64_t batch = p.ext[BATCH], m = p.ext[ROW], n = p.ext[COL], bytes;
   double cost = axpys_cost(g, u, k, &bytes);

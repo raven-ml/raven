@@ -269,7 +269,7 @@ static void stage_at(const problem *p, int o, int64_t e, int64_t i,
                      int64_t n1, uint8_t *dst, int64_t pitch) {
   const operand *q = &p->op[o];
   const int64_t c[4] = {e, i, j, k};
-  if (q->sp[x0] || q->sp[x1])
+  if (q->sp[x0] || q->sp[x1] || q->ex)
     nx_gemm_pack_at(p, NULL, o, c, x0, x1, n0, n1, dst, pitch);
   else if (q->s && stage_f4(p, o, c, x0, x1, n0, n1, dst, pitch))
     return;
@@ -335,11 +335,12 @@ typedef struct {
   int64_t row, k;
 } src;
 
-/* Whether operand [o] may be read in place: in acc, unscaled, of one run
-   along each axis. */
+/* Whether operand [o] may be read in place: in acc, unscaled, no
+   expansion, of one run along each axis. */
 static int raw(const problem *p, int o) {
   const operand *q = &p->op[o];
-  return q->x->dtype == p->acc && q->s == NULL && q->sp[ROW] == NULL &&
+  return q->x->dtype == p->acc && q->s == NULL && q->ex == NULL &&
+         q->sp[ROW] == NULL &&
          q->sp[COL] == NULL && q->sp[CON] == NULL;
 }
 
@@ -465,6 +466,81 @@ static void pack(const problem *p, nx_cpu_pack move, int o, int64_t at,
   stage_acc(p, o, at, s0, s1, n0, n1, d, pitch);
 }
 
+/* The index of the number of the expansion [ex] at [i] along its axis
+   [x], k or its columns, its real's parity into [*odd]: two reals a
+   number, but along columns of one part. */
+static int64_t number(const expansion *ex, int x, int64_t i, int *odd) {
+  if (x != CON && ex->part >= 0) {
+    *odd = ex->part;
+    return i;
+  }
+  *odd = (int)(i & 1);
+  return i >> 1;
+}
+
+/* Rows [u1] and [u1 + 1] of an expansion, its numbers' two rows, from
+   [row], a pair of reals a number [s] apart (expand). */
+#define EXPAND_PAIRS(T, s)                                                 \
+  do {                                                                     \
+    const T *x = (const T *)q->x->base + row;                              \
+    T *t0 = (T *)d + u1 * pitch, *t1 = t0 + pitch;                         \
+    for (int64_t h = 0; h < n0 / 2; h++) {                                 \
+      T re = x[h * (s)], im = x[h * (s) + 1];                              \
+      t0[2 * h] = f[0][0] ? -re : re;                                      \
+      t0[2 * h + 1] = f[0][1] ? -im : im;                                  \
+      t1[2 * h] = f[1][0] ? -im : im;                                      \
+      t1[2 * h + 1] = f[1][1] ? -re : re;                                  \
+    }                                                                      \
+  } while (0)
+
+/* Row [u1] of an expansion, a real at a time, from [row] (expand). */
+#define EXPAND_ROW(T)                                                      \
+  do {                                                                     \
+    const T *x = (const T *)q->x->base + row;                              \
+    T *t = (T *)d + u1 * pitch;                                            \
+    for (int64_t u0 = 0; u0 < n0; u0++) {                                  \
+      int odd0;                                                            \
+      int64_t at = along(q, x0, number(ex, x0, c[x0] + u0, &odd0));       \
+      T v = x[at + (odd0 ^ odd1)];                                         \
+      t[u0] = (x0 == CON ? neg[odd0][odd1] : neg[odd1][odd0]) ? -v : v;    \
+    }                                                                      \
+  } while (0)
+
+/* Packs operand [o]'s block, an expansion, as nx_gemm_pack_at does, [x0]
+   and [x1] k and its columns: its real (k, j), of parities s and t, is
+   part s ^ t of its number, negated where its sign is. Where both axes
+   pair its reals into numbers, from a number, and x0 is one run, it
+   writes a number's four reals at once. */
+static void expand(const problem *p, int o, const int64_t *c, int x0,
+                   int x1, int64_t n0, int64_t n1, uint8_t *d,
+                   int64_t pitch) {
+  const operand *q = &p->op[o];
+  const expansion *ex = q->ex;
+  const int neg[2][2] = {{ex->re < 0, ex->im < 0}, {ex->im > 0, ex->re < 0}};
+  int f[2][2]; /* by the parities along x1 and x0 */
+  for (int a = 0; a < 2; a++)
+    for (int b = 0; b < 2; b++) f[a][b] = x0 == CON ? neg[b][a] : neg[a][b];
+  int whole = ex->part < 0 && q->sp[x0] == NULL && c[x0] % 2 == 0 &&
+              n0 % 2 == 0 && c[x1] % 2 == 0 && n1 % 2 == 0;
+  int64_t st = q->st[x0], i[4] = {c[0], c[1], c[2], c[3]};
+  i[x0] = i[x1] = 0;
+  int64_t first = pos(p, o, i[BATCH], i[ROW], i[COL], i[CON]) -
+                  along(q, x0, 0) - along(q, x1, 0);
+  for (int64_t u1 = 0; u1 < n1; u1 += whole ? 2 : 1) {
+    int odd1;
+    int64_t row = first + along(q, x1, number(ex, x1, c[x1] + u1, &odd1));
+    if (whole) {
+      row += c[x0] / 2 * st;
+      /* Adjacent numbers take a loop of their own, which vectorises. */
+      if (p->w == 4 && st == 2) EXPAND_PAIRS(float, 2);
+      else if (p->w == 4) EXPAND_PAIRS(float, st);
+      else if (st == 2) EXPAND_PAIRS(double, 2);
+      else EXPAND_PAIRS(double, st);
+    } else if (p->w == 4) EXPAND_ROW(float);
+    else EXPAND_ROW(double);
+  }
+}
+
 /* Packs operand [o]'s block from its element [c], (e, i, j, k), as pack
    does: [n0] along axis [x0] in a row and [n1] rows along [x1], into [d]
    [pitch] apart. Along an axis of several runs, as a window's taps make,
@@ -484,6 +560,10 @@ void nx_gemm_pack_at(const problem *p, nx_cpu_pack move, int o,
                      const int64_t *c, int x0, int x1, int64_t n0, int64_t n1,
                      uint8_t *d, int64_t pitch) {
   const operand *q = &p->op[o];
+  if (q->ex) {
+    expand(p, o, c, x0, x1, n0, n1, d, pitch);
+    return;
+  }
   int64_t tile = move == NULL ? 1 : o == A ? p->g->kernel.mr : p->g->kernel.nr;
   for (int64_t u1 = 0, m1; u1 < n1; u1 += m1) {
     int64_t s0, s1;
@@ -1176,12 +1256,16 @@ static int rows_a(problem *p, int in_place, rows_of_a *r) {
   return 1;
 }
 
-/* Moves [p]'s operands on by [by] indices of axis [x]. */
+/* Moves [p]'s operands on by [by] indices of axis [x]: an expansion's by
+   its numbers, of which [by], even, are half along k and its columns. */
 static void move(problem *p, int x, int64_t by) {
   for (int o = 0; o < 4; o++) {
     operand *q = &p->op[o];
-    q->first += by * q->st[x];
-    if (q->sp[x]) q->skip[x] += by;
+    int odd, cols = o == A ? ROW : COL;
+    int64_t n = q->ex && (x == CON || x == cols) ? number(q->ex, x, by, &odd)
+                                                  : by;
+    q->first += n * q->st[x];
+    if (q->sp[x]) q->skip[x] += n;
     if (q->s && q->s->t[x]) q->s->t[x] += by;
   }
 }
@@ -1732,70 +1816,79 @@ static void alone(problem *p) {
   if (p->g->leave) p->g->leave();
 }
 
-/* [p]'s operands and extents: [v]'s of [op]. */
+/* [p]'s operands and extents: [v]'s of [op], a and b read along a group
+   of several runs where [sp], a's and b's by group, is not NULL and the
+   group's spans hold more than one. */
 void nx_gemm_lay_out(problem *p, const nx_contract_view *v,
-                     const nx_array *const *op) {
+                     const nx_array *const *op, const reads *sp) {
   for (int o = 0; o < 4; o++) {
     p->op[o].x = op[o];
     p->op[o].first = v->offset[o];
     for (int x = 0; x < 4; x++) p->op[o].st[x] = v->stride[o][x];
   }
   for (int x = 0; x < 4; x++) p->ext[x] = v->extent[x];
+  for (int o = A; sp && o <= B; o++)
+    for (int x = ROW; x <= CON; x++)
+      if (sp->of[o][x].n > 1) p->op[o].sp[x] = &sp->of[o][x];
 }
 
 /* nx_cpu_contract_on on the kernels [g], a and b scaled by [s] where it is
-   not NULL, and read along a group of several runs where [sp], a's and
-   b's by group, is not NULL and the group's spans hold more than one. */
+   not NULL, and read along spans [sp] (nx_gemm_lay_out). */
 int nx_gemm_contract_with(const nx_cpu_gemm *g, int acc, int order,
                           const nx_contract_view *v, const nx_array *const *op,
                           const scale *s, const reads *sp) {
   problem p = {.acc = acc, .w = nx_cpu_width(acc), .g = g};
-  nx_gemm_lay_out(&p, v, op);
-  for (int o = A; sp && o <= B; o++)
-    for (int x = ROW; x <= CON; x++)
-      if (sp->of[o][x].n > 1) p.op[o].sp[x] = &sp->of[o][x];
+  nx_gemm_lay_out(&p, v, op, sp);
   scale own[2]; /* the problem's, which its passes move on */
   for (int o = A; s && o <= B; o++)
     if (s[o].v) {
       own[o] = s[o];
       p.op[o].s = &own[o];
     }
-  if (p.ext[BATCH] == 0 || p.ext[ROW] == 0 || p.ext[COL] == 0) return 1;
-  p.init_is_dst = init_is_dst(&p);
-  atomic_init(&p.failed, 0);
-  if (order == NX_CPU_LANE) lanes(&p);
-  else if (!outer(&p)) {
+  return nx_gemm_run(&p, order);
+}
+
+/* Computes the problem [p], laid out, in [order]: 0 if an allocation
+   failed. */
+int nx_gemm_run(problem *p, int order) {
+  if (p->ext[BATCH] == 0 || p->ext[ROW] == 0 || p->ext[COL] == 0) return 1;
+  p->init_is_dst = init_is_dst(p);
+  atomic_init(&p->failed, 0);
+  if (order == NX_CPU_LANE) lanes(p);
+  else if (!outer(p)) {
     /* Kept in place, whether or not a stays in the caches: on the
        i9-9900K a 300 × 16 × 600 float64 product takes 91 µs on one core
        so against 166 transposed, a 256 × 64 × 256 one 24 µs on 16 threads
        against 33. */
-    int narrow = p.ext[COL] < p.ext[ROW];
-    p.keeps_a = narrow && in_place(&p, A);
-    if (narrow && !p.keeps_a) {
-      int apart = writes_apart(&p);
-      nx_gemm_transpose(&p);
+    int narrow = p->ext[COL] < p->ext[ROW];
+    p->keeps_a = narrow && in_place(p, A);
+    if (narrow && !p->keeps_a) {
+      int apart = writes_apart(p);
+      nx_gemm_transpose(p);
       /* An a too large for the caches: streamed, it is read from memory
          once, and R's tiles pass through a buffer once a KC block; turned
          back, a is read, written to its pack and read again. On mochi, on
          10 threads, a 4096 × 8 × 4096 float32 product takes 906 µs so
          against 1754, and a 230 × 128 × 45217 one, its 15 slivers uneven on
          the threads, 6.0 ms against 5.1. */
-      int large = adjacent(&p, B, CON) &&
-                  p.ext[COL] * p.ext[CON] * p.w > NX_CPU_CACHE_BYTES;
-      if (!streams(&p) || (!large && writes_apart(&p) > apart))
-        nx_gemm_transpose(&p);
+      int large = adjacent(p, B, CON) &&
+                  p->ext[COL] * p->ext[CON] * p->w > NX_CPU_CACHE_BYTES;
+      if (!streams(p) || (!large && writes_apart(p) > apart))
+        nx_gemm_transpose(p);
     }
-    fastest(&p);
-    p.a_in = in_place(&p, A);
-    p.b_in = in_place(&p, B);
-    if (p.alone) alone(&p);
-    else products(&p);
+    fastest(p);
+    p->a_in = in_place(p, A);
+    p->b_in = in_place(p, B);
+    if (p->alone) alone(p);
+    else products(p);
   }
-  return !atomic_load(&p.failed);
+  return !atomic_load(&p->failed);
 }
 
 int nx_cpu_contract_on(int acc, int order, const nx_contract_view *v,
-                       const nx_array *const *op) {
+                       const nx_array *const *op, int re, int im) {
+  if (part_of(acc) != acc)
+    return nx_gemm_complex_on(acc, order, v, op, NULL, re, im);
   return nx_gemm_contract_with(&nx_cpu_table->gemm[acc], acc, order, v, op,
                                NULL, NULL);
 }
@@ -1818,13 +1911,14 @@ int nx_gemm_contract_view(int acc, int order, int da, int db,
   if (s) return nx_gemm_contract_with(g, acc, order, v, op, s, sp);
   const nx_cpu_gemm *quads = nx_gemm_quads_for(acc, da, db);
   if (quads) return nx_gemm_quads_on(quads, acc, v, op);
-  if (part_of(acc) != acc) return nx_gemm_complex_on(acc, order, v, op, sp);
+  if (part_of(acc) != acc)
+    return nx_gemm_complex_on(acc, order, v, op, sp, 1, 1);
   return nx_gemm_contract_with(g, acc, order, v, op, NULL, sp);
 }
 
 /* Whether nx_gemm_contract_view reads a and b along spans: chain order's packs
    and lane order's stages do, scaled or not, and a complex contraction's
-   parts of a and blocks of b, where no quads take it. A scaled contraction
+   parts of a and expansion of b, where no quads take it. A scaled contraction
    takes no quads. */
 int nx_gemm_spanned(int acc, int da, int db, const scale *s) {
   return s != NULL || nx_gemm_quads_for(acc, da, db) == NULL;

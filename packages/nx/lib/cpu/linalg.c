@@ -572,12 +572,13 @@ typedef struct {
 } operand;
 
 /* c += a·b for c of [m] rows and [n] columns, rows [ldc] apart and its
-   columns adjacent, and [k] products an element, in [dt], float32 or
-   float64, by the contraction (gemm.c) in chain order, c its own init; or
-   c ← a·b where [fresh], which takes no init. Answers 0 if an allocation
-   failed. */
+   columns adjacent, and [k] products an element, in [dt], a float or
+   complex dtype, a complex b's parts times [re] and [im], by the
+   contraction (gemm.c) in chain order, c its own init; or c ← a·b where
+   [fresh], which takes no init. Answers 0 if an allocation failed. */
 static int product(int dt, int fresh, int64_t m, int64_t n, int64_t k,
-                   strided a, strided b, void *c, int64_t ldc) {
+                   strided a, strided b, void *c, int64_t ldc, int re,
+                   int im) {
   int bits = 8 * nx_cpu_width(dt);
   nx_array x[3] = {{.base = (uint8_t *)a.p, .dtype = dt, .bits = bits},
                    {.base = (uint8_t *)b.p, .dtype = dt, .bits = bits},
@@ -592,7 +593,7 @@ static int product(int dt, int fresh, int64_t m, int64_t n, int64_t k,
     v.stride[o][NX_VIEW_COLUMN] = 1;
   }
   const nx_array *op[4] = {&x[0], &x[1], fresh ? NULL : &x[2], &x[2]};
-  return nx_cpu_contract_on(dt, NX_CPU_CHAIN, &v, op);
+  return nx_cpu_contract_on(dt, NX_CPU_CHAIN, &v, op, re, im);
 }
 
 /* Where unit [u] of [units] starts in [n] columns shared about evenly: on a

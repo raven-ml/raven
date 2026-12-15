@@ -76,11 +76,23 @@ typedef struct {
   spans of[2][4];
 } reads;
 
+/* A complex b read as its 1m expansion (gemm_complex.c): its number (k,
+   j) = x + iy, its parts times [re] and [im], each 1 or -1, as the reals
+   re·x and im·y of row 2k, columns 2j and 2j + 1, and −im·y and re·x of
+   row 2k + 1; or, where [part] is 0 or 1, as column j, the part's
+   column 2j + part alone. Its columns are its operand's COL as b, ROW as
+   a once the product is transposed. */
+typedef struct {
+  int re, im, part;
+} expansion;
+
 /* An operand as the view lays it out: its element (e, i, j, k) lies at
    position first + e·st[BATCH] + i·st[ROW] + j·st[COL] + k·st[CON], and
    an axis it lacks has step 0; along an axis of several runs, sp[x] not
    NULL, the runs of index skip[x] + i step instead (along), so that lane
-   order's passes move on by rows as [first] moves the others. */
+   order's passes move on by rows as [first] moves the others. An
+   expansion's [x] holds its numbers' parts, and its positions are their
+   real parts', by its numbers' indices. */
 typedef struct {
   const nx_array *x; /* NULL for an absent init */
   int64_t first;
@@ -88,6 +100,7 @@ typedef struct {
   const spans *sp[4];
   int64_t skip[4];
   scale *s; /* NULL for an unscaled operand */
+  const expansion *ex; /* NULL but for a complex b's expansion */
 } operand;
 
 typedef struct {
@@ -255,7 +268,8 @@ void nx_gemm_pack_at(const problem *p, nx_cpu_pack move, int o,
                      uint8_t *d, int64_t pitch);
 void nx_gemm_transpose(problem *p);
 void nx_gemm_lay_out(problem *p, const nx_contract_view *v,
-                     const nx_array *const *op);
+                     const nx_array *const *op, const reads *sp);
+int nx_gemm_run(problem *p, int order);
 int nx_gemm_contract_with(const nx_cpu_gemm *g, int acc, int order,
                           const nx_contract_view *v, const nx_array *const *op,
                           const scale *s, const reads *sp);
@@ -269,7 +283,8 @@ int nx_gemm_order_of(int acc, const double *x);
 /* gemm_complex.c */
 
 int nx_gemm_complex_on(int acc, int order, const nx_contract_view *v,
-                       const nx_array *const *op, const reads *sp);
+                       const nx_array *const *op, const reads *sp, int re,
+                       int im);
 
 /* gemm_quads.c */
 

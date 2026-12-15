@@ -808,12 +808,13 @@ int nx_contract_fill_layouts(nx_contract_view *w, nx_contract_runs *r,
 /* A contraction's order of summation (gemm.c). */
 enum { NX_CPU_CHAIN = 0, NX_CPU_LANE = 1 };
 
-/* Stores into op[NX_VIEW_DST] the contraction in [acc], float32 or
-   float64, and in [order], of op[NX_VIEW_A], op[NX_VIEW_B] and
-   op[NX_VIEW_INIT] (or NULL), arrays of [acc] laid out as [v] (gemm.c).
-   Answers 0 if an allocation failed. */
+/* Stores into op[NX_VIEW_DST] the contraction in [acc], a float or
+   complex dtype, and in [order], of op[NX_VIEW_A], op[NX_VIEW_B] and
+   op[NX_VIEW_INIT] (or NULL), arrays of [acc] laid out as [v], a complex
+   b's real and imaginary parts times [re] and [im], each 1 or -1
+   (gemm.c). Answers 0 if an allocation failed. */
 int nx_cpu_contract_on(int acc, int order, const nx_contract_view *v,
-                       const nx_array *const *op);
+                       const nx_array *const *op, int re, int im);
 
 /* The speed (nx_cpu_micro) of the core's vector kernel of products in
    [acc], float32 or float64: the table's, or its other kernels' where the
