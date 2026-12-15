@@ -214,8 +214,8 @@ static int64_t hemv_bound(int64_t h, int64_t blocks, int64_t b) {
    reals and EIGH_COMPLEX on complex numbers; below, the one-stage
    reduction. Two-stage time over one-stage time, minima:
 
-   - fudge's 6 P-cores (load 3-5, 3 rounds): without vectors at kd 16,
-     f64 0.64 at 128, 0.42 at 256 and 1024, c128 0.70 at 256.
+   - a Core Ultra 5 235 without vectors, 1 core | 10 threads: c128 1.09 |
+     1.03 at 160, 1.08 | 0.97 at 192; f64 1.09 | 1.03 at 256.
    - 10 threads of a Core Ultra 5 235, with vectors at kd 32: f64 1.03 at
      128, 1.26 at 256, 1.21 at 1024 and 2048, 0.99 at 4096, c128 1.19 at
      256, 1.16 at 1024, 1.19 at 2048; on 5 P-cores f64 1.21 at 1024, 1.31
@@ -231,7 +231,7 @@ static int64_t hemv_bound(int64_t h, int64_t blocks, int64_t b) {
    Bands of 16 halve the chase's work, which the values alone favour;
    with the vectors, bands of 32 give Q2 half as many blocks. */
 #if defined(__x86_64__)
-#define EIGH_VALUES 128
+#define EIGH_VALUES 192
 #define EIGH_VECTORS INT64_MAX
 #define EIGH_COMPLEX INT64_MAX
 #else
