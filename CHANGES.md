@@ -176,6 +176,12 @@ The changes most ported code meets:
 
 New:
 
+- On the CPU, products of a few hundred rows by few columns over a long
+  contraction, such as a convolution's weight gradient, run faster on several
+  cores: their rows are packed and computed in more blocks than the threads.
+  On 10 cores of a Core Ultra 5 235, the weight gradient of a 3 by 3
+  convolution over 8x56x56x64 float32 takes 3.6 ms, from 4.6, with the same
+  bits.
 - On the CPU, `Nx.argmax` and `Nx.argmin` down a matrix's columns, or along a
   short axis of a strided view such as a window's taps, take 1.4 to 4.8 times
   less time. Over the 3 taps of each 3 by 3 window, stride 2, of 8x64x58x58

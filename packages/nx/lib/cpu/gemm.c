@@ -1040,18 +1040,22 @@ static void few_rows(problem *p) {
    of b's [slivers]: equal blocks of at most MC rows, a multiple of MR, so
    that a job's units take equal times (100 rows are blocks of 54 and 46,
    not 96 and 4). A product that keeps a (keeps_a), as BLIS's small products
-   read it, takes as many blocks as make a chunk's tiles of rows about as
-   many as its slivers (bli_thread_partition_2x2): runs of b's few slivers
-   would each write a piece of every row of R.
+   read it, or whose slivers are fewer than half its threads, takes as many
+   blocks as make a chunk's tiles of rows about as many as its slivers
+   (bli_thread_partition_2x2), of four tiles at least: runs of b's few
+   slivers would each write a piece of every row of R, and a's pack, a
+   unit a block, would leave threads idle.
    On the i9-9900K's 16 threads a 1024 × 16 × 16 float64 product takes 3.0
    µs in blocks of 24 rows against 20 in blocks of 96; a 256³ float32 one
-   45 µs in such blocks against 37 in MC's. */
+   45 µs in such blocks against 37 in MC's. On mochi's 10 threads a
+   convolution's weight gradient, 576 × 64 × 25088 float32 products of
+   windows, took 3.5 ms in 24 blocks against 4.6 in 6. */
 static int64_t block_rows(const problem *p, int64_t want, int64_t slivers) {
   int64_t m = p->ext[ROW], tiles = ceil_div(m, p->g->kernel.mr);
   int64_t blocks = ceil_div(m, p->g->mc);
-  if (p->keeps_a) {
+  if (p->keeps_a || 2 * slivers * UNITS < want) {
     double per = (double)ceil_div(want, p->ext[BATCH]);
-    int64_t most = min64((int64_t)sqrt(per * tiles / slivers), tiles);
+    int64_t most = min64((int64_t)sqrt(per * tiles / slivers), tiles / 4);
     blocks = blocks < most ? most : blocks;
   }
   return padded(p->g->kernel, ceil_div(m, blocks));
