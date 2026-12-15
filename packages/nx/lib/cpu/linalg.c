@@ -105,11 +105,11 @@
 static int64_t qr_ts(int64_t k) { return (k + QR_NB) * QR_NB; }
 
 /* The elements of scratch QR of [m] × [n] takes besides its factored
-   matrix and τ: its blocks' T, a block's V, a leaf's copy and row, and two
+   matrix and τ: its blocks' T, two blocks' V, a leaf's copy and row, and two
    products of a block (linalg_body.h). */
 static int64_t qr_scratch(int64_t m, int64_t n) {
   int64_t k = m < n ? m : n, big = m > n ? m : n;
-  return qr_ts(k) + m * QR_NB + (m + 1) * 2 * LEAF + 2 * QR_NB * big;
+  return qr_ts(k) + 2 * m * QR_NB + (m + 1) * 2 * LEAF + 2 * QR_NB * big;
 }
 
 /* The chunks of svd's reduction's panel (labrd): its products of the

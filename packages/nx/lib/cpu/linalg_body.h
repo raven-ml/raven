@@ -898,22 +898,90 @@ static int F(lu_panel)(T *a, int64_t m, int64_t ld, int64_t k, int64_t nb,
   return 1;
 }
 
-/* A step of LU: block [k, k + kb) factored and the next block's columns
-   [next, next + nb) updated by it, the next block factored, the columns
-   past it updated and those left of k interchanged, by units: the first
-   the next block, the others LU_TILE columns each of the rest. */
-typedef struct {
-  T *a;
-  int64_t m, n, ld, k, kb, next, nb;
-  T *l, *p; /* the block's panel and the next one's, rows LU_PITCH apart */
-  int64_t *pivots;
+/* Steps
+
+   A step of a blocked factorisation, LU's or QR's: block k's panel
+   factored and held at [l], the next block's columns [next, next + nb)
+   take its update on the call's threads; then a job's first unit
+   factors the next block into [p] while the others update the columns
+   past it, LU_TILE each, and, where it has [pivots], those left of k,
+   which take its interchanges, its columns running on from n to 0. The
+   panel and the update are the routine's; a column takes its updates in
+   the same order on every thread and tiling. */
+typedef struct F(step) F(step);
+struct F(step) {
+  int (*panel)(const F(step) *t, arena *s);
+  int (*update)(const F(step) *t, int64_t c0, int64_t c1, arena *s);
+  T *a, *l, *p; /* the matrix, the block's panel and the next one's */
+  int64_t m, n, ld, k, kb, next, nb, left;
+  int64_t *pivots; /* LU's */
+  T *tau, *ts, *c; /* QR's */
   int failed;
   arena *workers;
-} F(lu_step);
+};
+
+/* Units [lo, hi). */
+static int F(step_units)(const F(step) *t, int64_t lo, int64_t hi,
+                         arena *s) {
+  int64_t n = t->n, rest = t->next + t->nb;
+  if (lo == 0) {
+    if (t->nb > 0 && !t->panel(t, s)) return 0;
+    lo = 1;
+  }
+  int64_t c0 = rest + (lo - 1) * LU_TILE, c1 = rest + (hi - 1) * LU_TILE;
+  c1 = c1 < n + t->left ? c1 : n + t->left;
+  return t->update(t, c0, c1 < n ? c1 : n, s) &&
+         t->update(t, c0 > n ? c0 - n : 0, c1 - n, s);
+}
+
+/* A chunk runs on its worker's arena alone, as a solve's units do. */
+static void F(step_chunk)(int64_t lo, int64_t hi, int worker, void *ctx) {
+  F(step) *t = ctx;
+  arena *s = &t->workers[worker], *all = s->workers;
+  s->workers = NULL;
+  if (!F(step_units)(t, lo, hi, s))
+    __atomic_store_n(&t->failed, 1, __ATOMIC_RELAXED);
+  s->workers = all;
+}
+
+/* [t]'s steps by blocks of [bw] columns, [l] and [p] its two buffers, an
+   update of a column [rate]·m·kb real flops. */
+static int F(steps)(F(step) *t, int64_t bw, double rate, arena *s) {
+  int64_t m = t->m, n = t->n, kk = m < n ? m : n;
+  t->workers = s->workers;
+  t->next = 0, t->nb = kk < bw ? kk : bw;
+  if (kk == 0 || !t->panel(t, s)) return kk == 0;
+  for (int64_t k = 0; k < kk; k += bw) {
+    T *was = t->l;
+    t->l = t->p, t->p = was;
+    t->k = k, t->kb = t->nb, t->next = k + t->kb;
+    t->nb = kk - t->next < bw ? kk - t->next : bw;
+    t->left = t->pivots ? k : 0;
+    int64_t rest = n - t->next - t->nb + t->left;
+    int64_t units = 1 + (rest + LU_TILE - 1) / LU_TILE;
+    int64_t bytes = ((m - k) * (n - k) + 2 * t->kb * t->left) * sizeof(T);
+    double flops = rate * (m - t->next) * (n - t->next) * t->kb;
+    double cost = threaded(s, units, bytes, flops, CPLX);
+    if (!t->update(t, t->next, t->next + t->nb, s)) return 0;
+    if (cost == 0) {
+      if (!F(step_units)(t, 0, units, s)) return 0;
+    } else {
+      nx_cpu_job_at(units, bytes, cost, NX_CPU_THREAD_BYTES, F(step_chunk),
+                    t);
+      if (t->failed) return 0;
+    }
+  }
+  return 1;
+}
+
+/* LU's next block: its panel into [p]. */
+static int F(lu_next)(const F(step) *t, arena *s) {
+  return F(lu_panel)(t->a, t->m, t->ld, t->next, t->nb, t->p, t->pivots, s);
+}
 
 /* Columns [c0, c1) updated by the step's block: its interchanges and, past
    it, its L11⁻¹ and its L21. */
-static int F(lu_update)(const F(lu_step) *t, int64_t c0, int64_t c1,
+static int F(lu_update)(const F(step) *t, int64_t c0, int64_t c1,
                         arena *s) {
   int64_t k = t->k, kb = t->kb, ld = t->ld;
   T *u = t->a + k * ld + c0;
@@ -926,61 +994,14 @@ static int F(lu_update)(const F(lu_step) *t, int64_t c0, int64_t c1,
                   F(op)(u, ld, 1), u + kb * ld, ld, s));
 }
 
-/* Units [lo, hi), whose columns run on from n to 0. */
-static int F(lu_units)(const F(lu_step) *t, int64_t lo, int64_t hi,
-                       arena *s) {
-  int64_t n = t->n, rest = t->next + t->nb;
-  if (lo == 0) {
-    if (t->nb > 0 && !F(lu_panel)(t->a, t->m, t->ld, t->next, t->nb, t->p,
-                                  t->pivots, s))
-      return 0;
-    lo = 1;
-  }
-  int64_t c0 = rest + (lo - 1) * LU_TILE, c1 = rest + (hi - 1) * LU_TILE;
-  c1 = c1 < n + t->k ? c1 : n + t->k;
-  return F(lu_update)(t, c0, c1 < n ? c1 : n, s) &&
-         F(lu_update)(t, c0 > n ? c0 - n : 0, c1 - n, s);
-}
-
-/* A chunk runs on its worker's arena alone, as a solve's units do. */
-static void F(lu_chunk)(int64_t lo, int64_t hi, int worker, void *ctx) {
-  F(lu_step) *t = ctx;
-  arena *s = &t->workers[worker], *all = s->workers;
-  s->workers = NULL;
-  if (!F(lu_units)(t, lo, hi, s))
-    __atomic_store_n(&t->failed, 1, __ATOMIC_RELAXED);
-  s->workers = all;
-}
-
 static int F(lu)(T *a, int64_t m, int64_t n, int64_t ld, int64_t *pivots,
                  int64_t *perm, T *w, arena *s) {
-  int64_t kk = m < n ? m : n, bw = lu_width(m, n);
+  int64_t kk = m < n ? m : n;
+  F(step) t = {.panel = F(lu_next), .update = F(lu_update), .a = a,
+               .l = w + m * LU_PITCH, .p = w, .m = m, .n = n, .ld = ld,
+               .pivots = pivots};
   for (int64_t i = 0; i < m; i++) perm[i] = i;
-  if (kk == 0) return 1;
-  T *l = w, *p = w + m * LU_PITCH;
-  if (!F(lu_panel)(a, m, ld, 0, kk < bw ? kk : bw, l, pivots, s)) return 0;
-  for (int64_t k = 0; k < kk; k += bw) {
-    int64_t kb = kk - k < bw ? kk - k : bw, next = k + kb;
-    int64_t nb = kk - next < bw ? kk - next : bw;
-    int64_t units = 1 + (n - kb - nb + LU_TILE - 1) / LU_TILE;
-    int64_t bytes = ((m - k) * (n - k) + 2 * kb * k) * (int64_t)sizeof(T);
-    double cost = threaded(s, units, bytes,
-                           2.0 * (m - next) * (n - next) * kb, CPLX);
-    F(lu_step) t = {.a = a, .m = m, .n = n, .ld = ld, .k = k, .kb = kb,
-                    .next = next, .nb = nb, .l = l, .p = p,
-                    .pivots = pivots, .workers = s->workers};
-    if (!F(lu_update)(&t, next, next + nb, s)) return 0;
-    if (cost == 0) {
-      if (!F(lu_units)(&t, 0, units, s)) return 0;
-    } else {
-      nx_cpu_job_at(units, bytes, cost, NX_CPU_THREAD_BYTES, F(lu_chunk),
-                    &t);
-      if (t.failed) return 0;
-    }
-    T *was = l;
-    l = p;
-    p = was;
-  }
+  if (!F(steps)(&t, lu_width(m, n), 2, s)) return 0;
   for (int64_t i = 0; i < kk; i++) {
     int64_t was = perm[i];
     perm[i] = perm[pivots[i]];
@@ -1108,10 +1129,11 @@ static void F(reflect)(const T *v, int64_t ldv, T tau, int64_t m, int64_t n,
    it, its τ in [tau]. By blocks of QR_NB columns: a block's reflectors and
    their product H = I − V T Vᴴ by the recursive panel (xGEQRT3), then Hᴴ =
    I − V Tᴴ Vᴴ applied to the columns right of the block by products
-   (xLARFB). Each block's T is kept for [form_q] in [ts], QR_NB × QR_NB a
-   block, rows QR_NB apart. The scratch [q] holds a block's dense V, a
-   leaf's copy and row, and two QR_NB × max m n products, as qr_scratch
-   counts them. Answers 1, or 0 if an allocation failed. */
+   (xLARFB), with a lookahead of one block (Steps). Each block's T is kept
+   for [form_q] in [ts], QR_NB × QR_NB a block, rows QR_NB apart. The
+   scratch [q] holds two blocks' dense V, a leaf's copy and row, and two
+   QR_NB × max m n products, as qr_scratch counts them. Answers 1, or 0 if
+   an allocation failed. */
 
 /* T of the block of the [jb] reflectors in the dense [h] × jb [v], into
    [t], rows [ldt] apart: T[i][i] = τ_i, T[0:i][i] = −τ_i T[0:i][0:i]
@@ -1210,29 +1232,39 @@ static int F(qr_panel)(T *a, int64_t h, int64_t n, int64_t ld, T *tau,
                  F(op)(t + n1 * lv + n1, lv, 1), t12, lv, s);
 }
 
+/* QR's next block: its reflectors in place, τ, its dense V into [p] and
+   its T into ts. */
+static int F(qr_next)(const F(step) *t, arena *s) {
+  int64_t j = t->next;
+  return F(qr_panel)(t->a + j * t->ld + j, t->m - j, t->nb, t->ld,
+                     t->tau + j, t->p, t->ts + j * QR_NB, QR_NB, t->c,
+                     t->c + (t->m + 1) * 2 * LEAF, s);
+}
+
+/* Columns [c0, c1) updated by the step's block: Hᴴ, in the scratch of the
+   worker's copy arena, as the products take its own. */
+static int F(qr_update)(const F(step) *t, int64_t c0, int64_t c1,
+                        arena *s) {
+  int64_t k = t->k, kb = t->kb;
+  if (c1 <= c0) return 1;
+  T *w = room(s->copy, 2 * kb * (c1 - c0) * (int64_t)sizeof(T));
+  return w != NULL &&
+         F(larfb)(t->l, QR_NB, F(op_h)(t->ts + k * QR_NB, QR_NB), kb,
+                  t->m - k, c1 - c0, t->a + k * t->ld + c0, t->ld, w, s);
+}
+
 static int F(qr)(T *a, int64_t m, int64_t n, int64_t ld, T *tau, T *ts,
                  T *q, arena *s) {
-  int64_t k = m < n ? m : n;
-  T *v = q, *c = v + m * QR_NB, *w = c + (m + 1) * 2 * LEAF;
-  for (int64_t j0 = 0; j0 < k; j0 += QR_NB) {
-    int64_t jb = QR_NB < k - j0 ? QR_NB : k - j0, j1 = j0 + jb, h = m - j0;
-    T *t = ts + j0 * QR_NB;
-    if (!F(qr_panel)(a + j0 * ld + j0, h, jb, ld, tau + j0, v, t, QR_NB, c, w,
-                     s))
-      return 0;
-    if (j1 < n &&
-        !F(larfb)(v, QR_NB, F(op_h)(t, QR_NB), jb, h, n - j1,
-                  a + j0 * ld + j1, ld, w, s))
-      return 0;
-  }
-  return 1;
+  F(step) t = {.panel = F(qr_next), .update = F(qr_update), .a = a,
+               .l = q + m * QR_NB, .p = q, .m = m, .n = n, .ld = ld,
+               .tau = tau, .ts = ts, .c = q + 2 * m * QR_NB};
+  return F(steps)(&t, QR_NB, 4, s);
 }
 
 /* q ← the first [qc] columns of H_0 ⋯ H_(k−1), m × qc, rows [ldq] apart,
    from [qr]'s reflectors in [a] and its blocks' T in [ts]: from the
    identity, the blocks applied last first (LAPACK's xORGQR and xUNGQR).
-   The scratch [w] as [qr] left it, the last block's dense V first, which
-   saves a matrix of one block its second copy. */
+   [w] holds a block's dense V and two products of a block. */
 static int F(form_q)(const T *a, int64_t m, int64_t n, int64_t ld,
                      const T *ts, T *q, int64_t qc, int64_t ldq, T *w,
                      arena *s) {
@@ -1243,10 +1275,8 @@ static int F(form_q)(const T *a, int64_t m, int64_t n, int64_t ld,
   int64_t last = k == 0 ? 0 : (k - 1) / QR_NB * QR_NB;
   for (int64_t j0 = last; k > 0 && j0 >= 0; j0 -= QR_NB) {
     int64_t jb = QR_NB < k - j0 ? QR_NB : k - j0, h = m - j0;
-    if (j0 < last) {
-      F(rows)(a + j0 * ld + j0, ld, h, jb, v, QR_NB);
-      F(dense_v)(v, h, jb, QR_NB);
-    }
+    F(rows)(a + j0 * ld + j0, ld, h, jb, v, QR_NB);
+    F(dense_v)(v, h, jb, QR_NB);
     if (!F(larfb)(v, QR_NB, F(op)(ts + j0 * QR_NB, QR_NB, 1), jb, h, qc - j0,
                   q + j0 * ldq + j0, ldq, ww, s))
       return 0;
