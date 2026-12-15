@@ -34,6 +34,33 @@ static nx_array as_parts(const nx_array *x, int r) {
   return y;
 }
 
+/* A copy of operand [o] into [d] (parts_of), on the threads its bytes
+   pay for: a unit is PART_ROWS of one element's rows along [x1]. On
+   mochi, a Core Ultra 5 235, on 10 threads the product of a 1024 × 1024
+   column-major complex128 matrix by a vector takes 167 us so, 1768 in a
+   copy on the calling thread. */
+#define PART_ROWS 16
+
+typedef struct {
+  const problem *p;
+  int o, x0, x1;
+  int64_t blocks;
+  uint8_t *d;
+} parts_copy;
+
+static void parts_rows(int64_t lo, int64_t hi, int worker, void *ctx) {
+  (void)worker;
+  const parts_copy *g = ctx;
+  int64_t n0 = g->p->ext[g->x0], n1 = g->p->ext[g->x1];
+  for (int64_t u = lo; u < hi; u++) {
+    int64_t e = u / g->blocks, i = u % g->blocks * PART_ROWS, c[4] = {e};
+    c[g->x1] = i;
+    nx_gemm_pack_at(g->p, NULL, g->o, c, g->x0, g->x1, n0,
+                    min64(PART_ROWS, n1 - i),
+                    g->d + (e * n1 + i) * n0 * g->p->w, n0);
+  }
+}
+
 /* Operand [o] of the complex problem [p], rows along the axis [x1] of
    numbers along [x0], as [u]'s operand [y] of parts: in place, each step
    doubled, or under [copy] copied into acc in scratch (nx_cpu_take) as
@@ -54,10 +81,10 @@ static uint8_t *parts_of(const problem *p, int o, int x0, int x1, int copy,
   int64_t ne = q->st[BATCH] == 0 ? 1 : p->ext[BATCH];
   uint8_t *d = nx_cpu_take(ne * n1 * n0 * 2 * w);
   if (d == NULL) return NULL;
-  for (int64_t e = 0; e < ne; e++) {
-    const int64_t c[4] = {e, 0, 0, 0};
-    nx_gemm_pack_at(p, NULL, o, c, x0, x1, n0, n1, d + e * n1 * n0 * 2 * w, n0);
-  }
+  parts_copy g = {.p = p, .o = o, .x0 = x0, .x1 = x1,
+                  .blocks = ceil_div(n1, PART_ROWS), .d = d};
+  nx_cpu_job(ne * g.blocks, 2 * ne * n1 * n0 * p->w,
+             nx_gemm_part_cost(ne, n1, n0, p->w), parts_rows, &g);
   *y = (nx_array){.base = d, .dtype = r, .bits = 8 * w};
   u->offset[o] = 0;
   u->stride[o][BATCH] = q->st[BATCH] == 0 ? 0 : 2 * n1 * n0;

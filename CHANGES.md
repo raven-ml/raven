@@ -176,6 +176,11 @@ The changes most ported code meets:
 
 New:
 
+- On the CPU, products of complex matrices whose first operand's rows are not
+  contiguous, such as a transposed matrix times a vector, copy that operand on
+  the cores the product runs on, where they copied it on one. On 10 cores of a
+  Core Ultra 5 235, a transposed 1024 by 1024 complex128 matrix times a vector
+  takes 0.17 ms, from 1.77, with the same bits.
 - On the CPU, products of a few hundred rows by few columns over a long
   contraction, such as a convolution's weight gradient, run faster on several
   cores: their rows are packed and computed in more blocks than the threads.
