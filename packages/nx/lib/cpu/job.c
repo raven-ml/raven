@@ -15,7 +15,7 @@
    1.8 us against 3.8. Work whose threads take longer to start, as the M1's
    matrix unit's do, states its own bytes a thread (nx_cpu_job_at). The
    threads are the performance cores while the bytes the job touches fit
-   in the caches, and every core past CACHE_BYTES: a job the
+   in the caches, and every core past NX_CPU_CACHE_BYTES: a job the
    caches hold ran up to 1.6 times as long on all ten of the M1 Max's cores
    as on its eight performance cores, and past the caches the efficiency
    cores add their share of the memory's bandwidth (a 64 MiB copy: 665 us on
@@ -36,8 +36,6 @@
 #include <stdlib.h>
 
 #include "cpu.h"
-
-#define CACHE_BYTES (32 * 1024 * 1024)
 
 _Thread_local int nx_cpu_held;
 _Thread_local int nx_cpu_one;
@@ -71,8 +69,8 @@ int nx_cpu_threads(int64_t bytes, double cost) {
 int nx_cpu_threads_at(int64_t bytes, double cost, double thread_bytes) {
   if (nx_cpu_held || nx_cpu_one) return 1;
   double threads = cost / thread_bytes;
-  int cores =
-      bytes > CACHE_BYTES ? rig_pool_cores() : rig_pool_performance_cores();
+  int cores = bytes > NX_CPU_CACHE_BYTES ? rig_pool_cores()
+                                         : rig_pool_performance_cores();
   if (threads > cores) return cores;
   return threads < 1 ? 1 : (int)threads;
 }

@@ -104,21 +104,16 @@
    reading b again. */
 #define LANE_ROWS 8
 
-/* The bytes of a's element up to which chain order reads a in place,
-   where it allows: each tile streams its MR rows, which stay in the caches
-   from one sliver of b to the next, and no job packs it. On the i9-9900K
-   a 128³ float32 product takes 6.1 µs on 16 threads with a in place
-   against 11.8 packed, a 256³ one 36.6 against 49.3; a 1024³ one the
-   same either way. */
-#define IN_PLACE_BYTES (2 * 1024 * 1024)
-
-/* The same where b has at most FEW_SLIVERS slivers, whose tiles read a too
-   few times to pay for a pack of it. On mochi, a Core Ultra 5 235, a 2048 ×
-   64 × 2048 float32 product takes 407 µs on 14 threads with a, 16 MiB, in
-   place against 516 packed. An a of 64 MiB comes from memory again for
-   each sliver: a 4096 × 32 × 4096 one took 1.2 times as long in place. */
-#define FEW_SLIVERS 8
-#define FEW_SLIVERS_BYTES (32 * 1024 * 1024)
+/* Chain order reads a in place, where it allows, up to NX_CPU_CACHE_BYTES
+   an element, at any count of b's slivers: each tile streams its MR rows,
+   which stay in the caches from one sliver of b to the next, and no job
+   packs it. On the i9-9900K a 128³ float32 product took 6.1 µs on 16
+   threads with a in place against 11.8 packed, a 256³ one 36.6 against
+   49.3. On mochi, a Core Ultra 5 235, on 10 threads, an a of 4 to 30 MiB
+   took 0.4 to 0.85 times as long in place against b's 5 to 128 columns,
+   0.88 to 1.04 against 160 to 3000, on one thread 0.96 to 1.00. An a of
+   64 MiB comes from memory again for each sliver: a 4096 × 32 × 4096
+   product took 1.2 times as long in place. */
 
 /* The bytes of a job's packed b: a group of batch elements shares one job
    while their panels fit, so that small batched products start few
@@ -1446,22 +1441,22 @@ static void dots(problem *p, int64_t bytes, double cost) {
 #define SWEEP_ROWS 8
 
 /* Where [p] sweeps: b at least SWEEP_ROW_BYTES for one row of a, or
-   SWEEP_BYTES for more, as a tile loads b once for all its rows; of
-   SWEEP_DEPTH, and 64 a row of a, as the lanes' sums are 16·M / K of b's
-   size; and of SWEEP_NARROW columns, as a shorter row leaves the kernel few
-   vectors. On mochi, on 12 cores, two rows against a float64 b of 16 MiB,
+   NX_CPU_CACHE_BYTES for more, as a tile loads b once for all its rows; of
+   a depth of 64 a row of a, as the lanes' sums are 16·M / K of b's size;
+   and of SWEEP_NARROW columns, as a shorter row leaves the kernel few
+   vectors. Past 32 MiB, from 64 columns, depths of 20 to 1024 took 0.46
+   to 1.25 times as long swept as in tiles on mochi; 16 columns, 1.5 to
+   3.2. On mochi, on 12 cores, two rows against a float64 b of 16 MiB,
    within the caches, took 62 µs in tiles and 87 swept, and one row against 8
    float32 columns 1050000 deep 166 and 398; one row against 4096 × 4096
    float32, b not in the caches, took 1176 in tiles and 858 swept. */
 #define SWEEP_ROW_BYTES (16 * 1024 * 1024)
-#define SWEEP_BYTES (32 * 1024 * 1024)
-#define SWEEP_DEPTH 256
 #define SWEEP_NARROW 64
 
 static int sweeps(const problem *p) {
   int64_t m = p->ext[ROW], n = p->ext[COL], k = p->ext[CON];
-  int64_t least = m == 1 ? SWEEP_ROW_BYTES : SWEEP_BYTES;
-  return adjacent(p, B, COL) && k >= SWEEP_DEPTH && k >= 64 * m &&
+  int64_t least = m == 1 ? SWEEP_ROW_BYTES : NX_CPU_CACHE_BYTES;
+  return adjacent(p, B, COL) && k >= 64 * m &&
          n >= SWEEP_NARROW && n * k * p->w >= least;
 }
 
@@ -1663,7 +1658,7 @@ static int outer(problem *p) {
 /* Whether chain order reads operand [o] of [p] in place: in acc, adjacent
    along the axis the kernel streams (b along its columns, a along k where
    the kernel reads it an element at a time), and within its bound: a,
-   IN_PLACE_BYTES an element, or FEW_SLIVERS_BYTES; b, half a core's L2,
+   NX_CPU_CACHE_BYTES an element; b, half a core's L2,
    or, where the product keeps a (keeps_a), the span of a sliver's kc rows,
    a row of b apart, within half its L1. b's sliver is read again for each
    tile of a's rows, and past the bound its rows fall out between tiles. On the
@@ -1681,10 +1676,7 @@ static int in_place(const problem *p, int o) {
            kc * p->op[B].st[CON] * p->w <= nx_cpu_l1 / 2;
   }
   int64_t n = o == A ? p->ext[ROW] : p->ext[COL];
-  int few = p->ext[COL] <= FEW_SLIVERS * p->g->kernel.nr;
-  int64_t most = o == B ? nx_cpu_l2 / 2
-                 : few  ? FEW_SLIVERS_BYTES
-                        : IN_PLACE_BYTES;
+  int64_t most = o == B ? nx_cpu_l2 / 2 : NX_CPU_CACHE_BYTES;
   if (p->ext[CON] > most / p->w / n) return 0;
   if (o == B) return adjacent(p, B, COL);
   return p->g->kernel.a == NX_CPU_A_ELEMENTS && adjacent(p, A, CON);
@@ -1789,7 +1781,7 @@ int nx_gemm_contract_with(const nx_cpu_gemm *g, int acc, int order,
          against 1754, and a 230 × 128 × 45217 one, its 15 slivers uneven on
          the threads, 6.0 ms against 5.1. */
       int large = adjacent(&p, B, CON) &&
-                  p.ext[COL] * p.ext[CON] * p.w > FEW_SLIVERS_BYTES;
+                  p.ext[COL] * p.ext[CON] * p.w > NX_CPU_CACHE_BYTES;
       if (!streams(&p) || (!large && writes_apart(&p) > apart))
         nx_gemm_transpose(&p);
     }

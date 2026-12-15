@@ -1027,7 +1027,7 @@ value nx_cpu_two_stage_splits(value stage) {
   return Val_long(two_stage_splits[Int_val(stage)]);
 }
 
-/* The most threads a job on at most CACHE_BYTES (job.c) runs on:
+/* The most threads a job on at most NX_CPU_CACHE_BYTES runs on:
    most_threads' answer. */
 value nx_cpu_most_threads(value unit) {
   (void)unit;

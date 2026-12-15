@@ -497,6 +497,12 @@ static inline double nx_cpu_bytes(const nx_array *a) {
 /* The cost a job takes for each of its threads (nx_cpu_threads). */
 #define NX_CPU_THREAD_BYTES (128 * 1024)
 
+/* The bytes past which work no longer stays in the caches, mochi's 24 MiB
+   L3 and 26 of L2: a job past them runs on every core (job.c), chain
+   order packs a, which it reads again for each sliver of b, and lane order
+   sweeps a b of several rows (gemm.c). */
+#define NX_CPU_CACHE_BYTES (32 * 1024 * 1024)
+
 /* The least price at which a call releases the domain lock: the least
    cost at which a job takes a second thread. */
 #define NX_CPU_RELEASE_BYTES (2 * NX_CPU_THREAD_BYTES)
