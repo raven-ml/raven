@@ -902,9 +902,9 @@ rounded sum; a stated bound) and its reason. A rounded sum's bound is
   against 5.1, a set of a computed row 18.4-18.6 against 10.1, and a pad of
   [x + 1] by 16 columns, doubled, 10.2 against 4.1 (by one column, 10.2
   against 12.3, a gain). On the host, rotary halves read by a row dot
-  55.8-59.9 against 28.5-32.1: the stores' launch and the row dot each move
-  their bytes in the 8 blocks the bytes rule gives (D80), against 22 for the
-  selection's operations; and a pad of [x + 1] by one column 67.7-89.2
+  55.8-59.9 against 28.5-32.1: the stores' launch and the row dot each moved
+  their bytes in 8 blocks, the most D80's rule then gave bytes, against 22 for
+  the selection's operations; and a pad of [x + 1] by one column 67.7-89.2
   against 46.2-63.4, a kernel and its write and read more than the
   selection. Read
   by attention (`Jit/rope-in-attention-512x128`, kaun's workload), the

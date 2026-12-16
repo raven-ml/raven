@@ -693,32 +693,24 @@ let nested b f =
 (* A launch costs the start and join of its threads: on an Intel Core Ultra 5
    235, whose pool's threads spin between a program's launches, a job of one
    empty block on each of its 14 cores takes 1.3 to 1.5 us, and a job of 2 us
-   a core ends 2.1 to 3.7 us past its work at loads of 5.1 to 8.5. A kernel
-   that does more operations than it moves bytes is bound by its cores'
-   operations, 19 a nanosecond on that CPU: a block of 2^16 of them takes 3.4
+   a core ends 2.1 to 3.7 us past its work at loads of 5.1 to 8.5. A core of
+   it does 19 operations a nanosecond, so a block of 2^16 of them takes 3.4
    us, about twice that cost. Its bench rows split at 2^17 operations gained
    less than at 2^16; at 2^15 some gained more and one ran slower than at
    2^18, so 2^16 is the smallest at which none lost. *)
 let compute_work = 1 lsl 16
 
-(* A kernel that moves at least as many bytes as it does operations is bound
-   by memory, whose bandwidth its blocks share, so a further block speeds it
-   less than it speeds a compute-bound kernel: it takes a block for each 2^18
-   operations or bytes, bytes asking at most 8 blocks. On the Core Ultra 5
-   235, concatenations that move 2 and 4 MiB ran slower in the 25 and 24
-   blocks their operations ask at 2^16 than in 8, a copy of 512 KiB slower in
-   the 8 blocks its bytes ask at 2^16 than in 2, and a copy of 4 MiB alike in
-   6 or 8 blocks and slower in 16 to 64. *)
+(* Bytes cost a core less than operations, and less surely: it moves 14 a
+   nanosecond from memory and past 100 in its caches. On 10 threads of the
+   same CPU, bench rows whose kernels move 1 MiB lying in the caches ran
+   fastest with those in 4 to 8 blocks, where 2^18 gives 4, and 1.2 to 1.4
+   times as long in the 16 that 2^16 would. *)
 let memory_work = 1 lsl 18
-let memory_blocks = 8
 
 (* The blocks a split launch of [extent] iterations, [ops] operations and
    [bytes] bytes moved runs in, and the iterations of each but the last. *)
 let blocks ~extent ~ops ~bytes =
-  let n =
-    if ops > bytes then ops / compute_work
-    else max (ops / memory_work) (min memory_blocks (bytes / memory_work))
-  in
+  let n = max (ops / compute_work) (bytes / memory_work) in
   let n = max 1 (min extent n) in
   (n, max 1 (((extent - 1) / n) + 1))
 

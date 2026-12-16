@@ -2119,8 +2119,7 @@ cubin again, measured with the driver's cache missing.
   `Codegen.pm_number_params` and `Codegen.whole_loop`; `Ops.kernel_info`'s
   `split`; `Shape.program_info_of_sink`; `Realize.get_call_kernel_args`;
   `Tolk_engine.compute_work`, `Tolk_engine.memory_work`,
-  `Tolk_engine.memory_blocks`, `Tolk_engine.blocks` and
-  `Tolk_engine.split_grid`.
+  `Tolk_engine.blocks` and `Tolk_engine.split_grid`.
 - **Differs:**
   - For a CPU target, once the kernel is final (after `pm_cast_const`), the
     largest range of axis type `WEAK` whose end reads no range, of at least
@@ -2137,10 +2136,9 @@ cubin again, measured with the driver's cache missing.
     and the two slots, by which each launch finds the bounds; `n` is its
     program's first global size, and its estimates count the whole loop,
     exactly when they read no other variable.
-  - A host launch cuts `[0, n)` into `min(n, ops / 2^16)` blocks where
-    `ops > mem`, and `min(n, max(ops / 2^18, min(8, mem / 2^18)))` otherwise,
-    at least one, `ops` and `mem` the estimates' operations and bytes of
-    memory. Each block is a group of rig's host of as many threads as
+  - A host launch cuts `[0, n)` into `min(n, max(ops / 2^16, mem / 2^18))`
+    blocks, at least one, `ops` and `mem` the estimates' operations and bytes
+    of memory. Each block is a group of rig's host of as many threads as
     iterations, which rig's pool runs on the performance cores, a thread for
     each block up to their count; the block count does not read the host's
     cores. The entry
@@ -2151,11 +2149,18 @@ cubin again, measured with the driver's cache missing.
   `lorenz/r_128_16_3_4_4_3_3_400_400/heuristic` takes 0.79 ms against 5.85 ms in
   one block. A block costs its threads' start and join, 1.3-1.5 us on all 14 of
   fudge's cores (rig's `launch/empty-all-cores`); 2^16 operations a block is the
-  smallest at which no row of the rune or tolk bench lost. Bytes keep 2^18,
-  since a block for each 2^17 or 2^16 bytes made a row slower, and ask at most 8
-  blocks, since a memory-bound kernel gains to about 8 and on a loaded host each
-  further thread can be held up. tinygrad deleted its CPU threading
-  (`OptOps.THREAD`) at 4197f7423, before the pin.
+  smallest at which no row of the rune or tolk bench lost. Bytes keep 2^18: at
+  2^16 the 59 bench rows that change took 0.95 times as long on 10 threads,
+  geometric mean, but ten of them ran 3 to 17% slower, those of 1 MiB in the
+  caches the most. The gains of `eigh` and `svd` there, 0.51 and 0.64, are not
+  the bytes': each is nearly all one kernel's, and `svd`'s gathers by a computed
+  index, whose arithmetic `ops` leaves out. Neither count caps the other. A
+  kernel of no more operations than bytes once took a quarter of the blocks, and
+  bytes asked at most 8: a sum of 128,000 squares in 500 runs, 1,500 bytes past
+  its operations, got 1 block where 7 were due, and the 33 bench rows whose
+  launches change took 1.07 times as long on 10 threads, geometric mean.
+  tinygrad deleted its CPU threading (`OptOps.THREAD`) at 4197f7423, before the
+  pin.
 - **Pinned by:** the Codegen suite: `host programs in blocks › a host program
   splits the loop each store's address reads`, `› a split loop's estimates
   count its whole loop past 2^31`, `› stores of separate loops split none`, `›
@@ -2167,12 +2172,12 @@ cubin again, measured with the driver's cache missing.
   beside one that does not depend on it does not split`, `› one beside a loop
   runs once`, `› a loop that one depends on splits, beside no store` and `› a
   loop that code depends on splits`; the Tolk_engine suite: `host programs in
-  blocks › a launch of more operations than bytes runs a block per 2^16
-  operations, another per 2^18 operations or bytes, bytes up to 8`, `› a
-  program writes the same bits in any blocks`, `› a kernel that moves many
-  bytes for few operations writes its values` and `› a run of a large kernel
-  computes its sums`, `a variable named as a block's bounds is a variable like
-  any other`, and `a kernel whose estimates fit no int › splits and runs`.
+  blocks › a launch runs a block per 2^16 operations or 2^18 bytes, whichever
+  gives more`, `› a program writes the same bits in any blocks`, `› a kernel
+  that moves many bytes for few operations writes its values` and `› a run of a
+  large kernel computes its sums`, `a variable named as a block's bounds is a
+  variable like any other`, and `a kernel whose estimates fit no int › splits
+  and runs`.
 
 ## D81. Withdrawn
 

@@ -179,6 +179,11 @@ New:
 - On the CPU, reductions and running reductions of small arrays cost less, with
   the same bits: on a Core Ultra 5 235, `Nx.sum` of 16 float32 takes 0.52 µs,
   from 0.57, and `Nx.mean` 0.88, from 0.93.
+- On the CPU, compiled kernels that move more bytes than they do operations
+  run on as many cores as their bytes fill, where they ran in at most 8 blocks,
+  and some on one core. On a Core Ultra 5 235, setting a row of a 1024 by 1024
+  matrix and summing it takes 21 µs, from 28, and the eigenvectors of a 128 by
+  128 float64 matrix 41 ms, from 49, with the same bits.
 - Under `Rune.jit`, gradients through overlapping windows, as of
   `Kaun.Pool.max`, and sums of overlapping frames sum each element over the
   windows that reach it alone, with the same bits. On one core of a Core

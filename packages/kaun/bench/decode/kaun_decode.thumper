@@ -123,10 +123,10 @@ Attention/cuda/prefill-attention-8/8-heads-4096-tokens-widest-reach	wall_time	ba
 DeltaRule/cuda/one-token-8-layers-of-32-heads-128-in-pools	wall_time	batch=64	n=20	7.551e-05	7.534e-05 7.534e-05 7.536e-05 7.540e-05 7.544e-05 7.544e-05 7.545e-05 7.545e-05 7.547e-05 7.550e-05 7.551e-05 7.552e-05 7.555e-05 7.555e-05 7.555e-05 7.555e-05 7.559e-05 7.566e-05 7.576e-05 7.651e-05
 Gpt2/cuda/decode-step-at-128-width-256	wall_time	batch=4	n=20	1.251e-03	1.246e-03 1.248e-03 1.249e-03 1.249e-03 1.250e-03 1.250e-03 1.250e-03 1.250e-03 1.251e-03 1.251e-03 1.251e-03 1.252e-03 1.253e-03 1.253e-03 1.254e-03 1.254e-03 1.262e-03 1.263e-03 1.265e-03 1.280e-03
 Gpt2/cuda/decode-step-at-128-width-65536	wall_time	batch=4	n=20	1.397e-03	1.393e-03 1.394e-03 1.395e-03 1.395e-03 1.396e-03 1.396e-03 1.396e-03 1.396e-03 1.397e-03 1.397e-03 1.398e-03 1.398e-03 1.398e-03 1.399e-03 1.399e-03 1.400e-03 1.405e-03 1.410e-03 1.410e-03 1.418e-03
-Gpt2/decode-step-at-128-width-1024	alloc_words	exact	9720
-Gpt2/decode-step-at-128-width-1024	wall_time	batch=1	n=20	7.699e-03	7.650e-03 7.652e-03 7.655e-03 7.657e-03 7.666e-03 7.676e-03 7.676e-03 7.676e-03 7.682e-03 7.696e-03 7.701e-03 7.712e-03 7.713e-03 7.727e-03 7.733e-03 7.737e-03 7.746e-03 7.749e-03 7.816e-03 8.847e-03
-Gpt2/decode-step-at-128-width-1024-through-apply	alloc_words	exact	11031
-Gpt2/decode-step-at-128-width-1024-through-apply	wall_time	batch=1	n=20	7.701e-03	7.640e-03 7.642e-03 7.664e-03 7.670e-03 7.672e-03 7.673e-03 7.689e-03 7.689e-03 7.690e-03 7.699e-03 7.703e-03 7.705e-03 7.715e-03 7.718e-03 7.773e-03 7.774e-03 7.811e-03 7.875e-03 8.104e-03 8.216e-03
+Gpt2/decode-step-at-128-width-1024	alloc_words	exact	9724
+Gpt2/decode-step-at-128-width-1024	wall_time	batch=1	n=20	6.946e-03	6.921e-03 6.926e-03 6.928e-03 6.929e-03 6.931e-03 6.933e-03 6.934e-03 6.941e-03 6.941e-03 6.944e-03 6.947e-03 6.952e-03 6.970e-03 7.046e-03 7.080e-03 7.209e-03 7.436e-03 7.517e-03 7.590e-03 7.952e-03
+Gpt2/decode-step-at-128-width-1024-through-apply	alloc_words	exact	11041
+Gpt2/decode-step-at-128-width-1024-through-apply	wall_time	batch=1	n=20	7.027e-03	6.911e-03 6.911e-03 6.912e-03 6.920e-03 6.938e-03 6.940e-03 6.950e-03 6.994e-03 7.012e-03 7.018e-03 7.037e-03 7.067e-03 7.117e-03 7.132e-03 7.135e-03 7.474e-03 7.654e-03 7.676e-03 7.851e-03 8.123e-03
 Gpt2/decode-step-at-128-width-256	alloc_words	exact	9720
 Gpt2/decode-step-at-128-width-256	wall_time	batch=1	n=20	7.293e-03	7.183e-03 7.200e-03 7.208e-03 7.216e-03 7.247e-03 7.262e-03 7.282e-03 7.288e-03 7.290e-03 7.293e-03 7.294e-03 7.294e-03 7.294e-03 7.296e-03 7.297e-03 7.361e-03 7.385e-03 7.555e-03 7.719e-03 8.259e-03
 Gpt2/decode-step-at-128-width-4096	alloc_words	exact	9720
@@ -135,8 +135,8 @@ Gpt2/decode-step-cache-1024	alloc_words	exact	9720
 Gpt2/decode-step-cache-1024	wall_time	batch=1	n=20	7.955e-03	7.937e-03 7.939e-03 7.945e-03 7.945e-03 7.951e-03 7.951e-03 7.951e-03 7.952e-03 7.952e-03 7.953e-03 7.957e-03 7.958e-03 7.966e-03 7.999e-03 8.023e-03 8.035e-03 8.047e-03 8.065e-03 8.602e-03 8.797e-03
 Gpt2/decode-step-cache-256	alloc_words	exact	9720
 Gpt2/decode-step-cache-256	wall_time	batch=1	n=20	7.291e-03	7.270e-03 7.274e-03 7.277e-03 7.278e-03 7.284e-03 7.285e-03 7.285e-03 7.285e-03 7.287e-03 7.288e-03 7.293e-03 7.295e-03 7.298e-03 7.298e-03 7.300e-03 7.302e-03 7.302e-03 7.318e-03 7.343e-03 7.546e-03
-Parallel/mixture-of-experts-row-parallel-over-4-memory-devices	alloc_words	exact	2259
-Parallel/mixture-of-experts-row-parallel-over-4-memory-devices	wall_time	batch=64	n=20	8.909e-05	8.457e-05 8.463e-05 8.464e-05 8.472e-05 8.475e-05 8.480e-05 8.493e-05 8.553e-05 8.867e-05 8.891e-05 8.926e-05 8.928e-05 8.936e-05 8.940e-05 8.950e-05 8.973e-05 9.009e-05 9.078e-05 9.165e-05 9.270e-05
+Parallel/mixture-of-experts-row-parallel-over-4-memory-devices	alloc_words	batch=128	n=20	2.259e+03	2.259e+03 2.259e+03 2.259e+03 2.259e+03 2.259e+03 2.259e+03 2.259e+03 2.259e+03 2.259e+03 2.259e+03 2.259e+03 2.259e+03 2.260e+03 2.260e+03 2.261e+03 2.261e+03 2.261e+03 2.261e+03 2.261e+03 2.267e+03
+Parallel/mixture-of-experts-row-parallel-over-4-memory-devices	wall_time	batch=128	n=20	6.209e-05	6.183e-05 6.186e-05 6.187e-05 6.187e-05 6.192e-05 6.196e-05 6.196e-05 6.204e-05 6.204e-05 6.205e-05 6.214e-05 6.214e-05 6.218e-05 6.272e-05 6.281e-05 6.329e-05 6.351e-05 6.434e-05 6.565e-05 6.573e-05
 Parallel/tensor-parallel-feed-forward-over-4-memory-devices	alloc_words	exact	2259
 Parallel/tensor-parallel-feed-forward-over-4-memory-devices	wall_time	batch=32	n=20	2.696e-04	2.320e-04 2.593e-04 2.615e-04 2.619e-04 2.633e-04 2.649e-04 2.664e-04 2.674e-04 2.679e-04 2.694e-04 2.697e-04 2.707e-04 2.735e-04 2.738e-04 2.744e-04 2.763e-04 2.891e-04 3.123e-04 3.131e-04 3.179e-04
 Quant/cuda/mxfp4-blocks-product-1-token	wall_time	batch=256	n=20	2.378e-05	2.340e-05 2.340e-05 2.342e-05 2.346e-05 2.350e-05 2.352e-05 2.353e-05 2.371e-05 2.375e-05 2.377e-05 2.378e-05 2.381e-05 2.381e-05 2.381e-05 2.382e-05 2.386e-05 2.386e-05 2.387e-05 2.388e-05 2.389e-05
