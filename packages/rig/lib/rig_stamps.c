@@ -976,11 +976,14 @@ add_point(struct rig_call *r, int own, uint64_t own_base, uint64_t p) {
    The host, of index 0, reserves no word and gets NULL: its work is done
    when its submit returns, before a raise could store its point, so a
    point of it orders nothing. Its reservation would be (0, 0), the empty
-   word, which another device's reservation takes. */
+   word, which another device's reservation takes. Only the host's work names
+   memory with no stamps, host memory no device used, and follows nothing
+   through it. */
 static _Atomic uint64_t *add_memory(struct rig_call *r, int own,
                                     uint64_t base, struct rig_stamps *st,
                                     enum rig_use u) {
   int host = own == 0;
+  if (st == NULL) return NULL;
   if (u == RIG_USE_UNORDERED)
     return host ? NULL : reserve_any(st, own, base, 1);
   int every = u == RIG_USE_WRITE;

@@ -831,6 +831,118 @@ let test_host_after_closed () =
   in
   at_least ~msg:"the device's read" int ~than:(Rig.Point.value p) signaled
 
+(* The point of work on [d] that stores [x] in the first word of [m]. *)
+let device_writing d m x =
+  let params = Bytes.make 16 '\000' in
+  Bytes.set_int64_le params 8 (Int64.of_int x);
+  let refs = Sub.[| write 0 ~at:0 |] in
+  Rig.submit
+    (Sub.make d [| Sub.fill ~refs Rig_support.poke ~params:16 |])
+    ~buffers:[| require_some (B.borrow d m) |]
+    ~args:[| { (values 0) with params } |]
+
+(* The first word of [m], as a host launch reads it. *)
+let launch_read m =
+  let out = S.words 1 in
+  ignore
+    (affine_on (Lazy.force affine) ~n:1 ~t:1 ~a:1 ~c:0 (B.of_bigarray out) m);
+  Int64.to_int out.{0}
+
+(* Each round, this domain launches reads of a new buffer while another borrows
+   it and submits its first device work, which stores the round. The launches
+   that race the submit follow it or not. One that starts once it returned reads
+   its store, which a Polled device runs only when a wait sleeps. *)
+let test_racing_borrow () =
+  let d, _ = P.open_ "host:racing" in
+  let rounds = 200 in
+  let buffers = Array.init rounds (fun _ -> zeroed shared_bytes) in
+  let started = Atomic.make 0 and submitted = Atomic.make 0 in
+  let device =
+    Domain.spawn (fun () ->
+        for i = 1 to rounds do
+          while Atomic.get started < i do
+            Domain.cpu_relax ()
+          done;
+          ignore (device_writing d buffers.(i - 1) i);
+          Atomic.set submitted i
+        done)
+  in
+  let during = ref 0 in
+  Fun.protect
+    ~finally:(fun () ->
+      Atomic.set started rounds;
+      Domain.join device)
+    (fun () ->
+      for i = 1 to rounds do
+        let m = buffers.(i - 1) in
+        Atomic.set started i;
+        while Atomic.get submitted < i do
+          let x = launch_read m in
+          if x <> 0 then equal ~msg:"a racing launch's read" int i x;
+          incr during
+        done;
+        equal ~msg:"a later launch's read" int i (launch_read m)
+      done);
+  greater ~msg:"launches that raced a submit" int ~than:0 !during
+
+(* A submission that fixes host memory follows the work devices submit on it
+   after it was made. *)
+let test_fixed_before_borrow () =
+  let d, pd = P.open_ "host:fixed-before" in
+  let m = zeroed shared_bytes in
+  let s = Sub.make ~fixed:[ (m, Rig.Read) ] Rig.host [||] in
+  let p = device_writing d m 1 in
+  equal ~msg:"queued before" int 1 (P.queued pd);
+  ignore (Rig.submit s ~buffers:[||] ~args:[||]);
+  done_ ~msg:"the device's write" d p
+
+(* Launches over memory no device used make nothing that other memory follows:
+   a device's work on one buffer stays queued through launches, waits and device
+   work on others that launches used first. *)
+let test_unrelated () =
+  let d, pd = P.open_ "host:unrelated" in
+  let a = zeroed shared_bytes and b = zeroed shared_bytes in
+  equal ~msg:"a launch's read of each" (list int) [ 0; 0 ]
+    (List.map launch_read [ a; b ]);
+  let p = device_writing d a 1 in
+  equal ~msg:"a launch's read of the other" int 0 (launch_read b);
+  B.wait b Read_write;
+  B.wait (zeroed 8) Read_write;
+  equal ~msg:"queued" int 1 (P.queued pd);
+  equal ~msg:"a launch's read of the device's write" int 1 (launch_read a);
+  done_ ~msg:"the device's write" d p
+
+(* A launch's first use of a buffer allocates nothing and leaves the host's
+   allocated bytes as they were. *)
+let test_first_use () =
+  let n = 100 in
+  let fn = require_some (Rig.Image.resolve (load "empty") "empty") in
+  let refs = Sub.[| read 0 ~at:0; write 1 ~at:8 |] in
+  let s = Sub.make Rig.host [| Sub.launch ~refs fn ~params:16 |] in
+  let args = [| values 16 |] in
+  let pairs = Array.init (n + 1) (fun _ -> [| zeroed 8; zeroed 64 |]) in
+  ignore (Rig.submit s ~buffers:pairs.(n) ~args);
+  let held = Rig.allocated Rig.host in
+  equal ~msg:"bytes of the OCaml heap" int 0
+    (Rig_support.allocated_bytes (fun () ->
+         for i = 0 to n - 1 do
+           ignore (Sys.opaque_identity (Rig.submit s ~buffers:pairs.(i) ~args))
+         done));
+  equal ~msg:"the host's allocated bytes" int held (Rig.allocated Rig.host);
+  ignore (Sys.opaque_identity pairs)
+
+(* A launch on the host of a lost device's memory raises its loss, and one of a
+   buffer of the host's goes on. *)
+let test_lost_memory () =
+  let d, p = P.open_ "host:lost" in
+  let m = require_some (B.borrow Rig.host (B.create d 8)) in
+  P.fail p;
+  let lost = function Rig.Lost (d', _) -> Rig.equal d d' | _ -> false in
+  raises_match ~msg:"the device's submit" lost (fun () ->
+      Rig.submit (Sub.make d [||]) ~buffers:[||] ~args:[||]);
+  raises_match ~msg:"a launch" lost (fun () -> launch_read m);
+  equal ~msg:"a launch on the host's memory" int 0 (launch_read (zeroed 8))
+
 (* [f w] while waiting.c's launch over [w] runs on a domain of its own: [f]'s
    result and the launch's point. *)
 let while_held f =
@@ -969,6 +1081,16 @@ let launch_tests =
         "a wait for a write during a host launch follows a device's read after \
          a closed device's"
         test_host_after_closed;
+      test
+        "a launch follows the first device work on its buffer, submitted \
+         beside earlier launches"
+        test_racing_borrow;
+      test "a submission follows later device work on host memory it fixes"
+        test_fixed_before_borrow;
+      test "launches of new buffers order no work on others" test_unrelated;
+      test "a launch's first use of a buffer allocates nothing" test_first_use;
+      test "a launch of a lost device's memory raises its loss"
+        test_lost_memory;
       test "a profile records a launch's work, named after its function"
         test_profiled;
       test "a profile records a software device's launch" test_software_profiled;

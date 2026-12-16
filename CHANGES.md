@@ -176,6 +176,9 @@ The changes most ported code meets:
 
 New:
 
+- A call of a function `Rune.jit` compiled for the CPU costs 0.3 to 0.4 µs less
+  for each new array it returns: on one core of a Core Ultra 5 235, one that
+  returns its argument of 16 float32 takes 0.73 µs, from 1.14.
 - On the CPU, the gradient of a sliding window, as of `Kaun.Pool`'s pools, runs
   on every core whatever the batch, where it ran on one a batch element, and
   keeps the part of the result it sums in cache, with the same bits. On 10

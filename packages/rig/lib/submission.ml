@@ -297,7 +297,9 @@ let kind_name = function
   | Copy -> "copies"
   | Launch -> "launches"
 
-(* The record of [b]'s memory, which holds the stamps a submission raises. *)
+(* The record of [b]'s memory, which holds the stamps a submission raises. A
+   prepared submission keeps its fixed buffers' stamps, so they are made here
+   also for the host's, which follow the work devices submit later. *)
 let[@inline] entry_of b =
   let a = b.mem.alloc in
   if a.entry == Memory.no_entry then Memory.ensure_entry a;
@@ -1291,9 +1293,9 @@ let name_one s c use k b =
     invalid_argf "Rig.%s: buffers.(%d) is on %s, not on %s: borrow it" fn k
       b.mem.dev.name s.dev.name;
   check_owner s b;
-  let a = b.mem.alloc in
-  if a.entry == Memory.no_entry then Memory.ensure_entry a;
-  let e = a.entry in
+  (* The host's work is done when its submit returns and adds no point, so it
+     reads the stamps its buffers have and makes none. *)
+  let e = if Dev.is_host s.dev then b.mem.alloc.entry else entry_of b in
   if use <> Use_read && Buffer.access b = Def.Read then
     invalid_argf "Rig.%s: buffers.(%d) is written and admits only reads" fn k;
   (* -1 for memory with no address, which the collect refuses a ref to. *)
