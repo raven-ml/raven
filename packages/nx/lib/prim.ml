@@ -516,23 +516,20 @@ let filled shape pieces a =
 (* The positions are [operands]' above: a scatter's [into] after [idx] and
    [updates], a contraction's [init] after [a] and [b], an assembly's first
    piece first. *)
-let own_index : type r. r prim -> (int list * L.t * D.any) option =
-  function
-  | Map { layout; outs = dt :: _; loads; _ } ->
+let own_index : type r. r prim -> (int list * D.any) option = function
+  | Map { outs = dt :: _; loads; _ } ->
       let plain = ref ([] : int list) in
       Iarray.iteri
         (fun i -> function
           | Plain _ -> plain := List.cons i !plain
           | Padded _ -> ())
         loads;
-      Some (List.rev !plain, layout, D.Any dt)
-  | Scatter { into; _ } ->
-      Some ([ 2 ], L.contiguous (layout_shape into), D.Any (dtype into))
-  | Contract { out; init = Some i; _ } ->
-      Some ([ 2 ], L.contiguous (layout_shape i), D.Any out)
+      Some (List.rev !plain, D.Any dt)
+  | Scatter { into; _ } -> Some ([ 2 ], D.Any (dtype into))
+  | Contract { out; init = Some _; _ } -> Some ([ 2 ], D.Any out)
   | Assemble { dtype; shape; pieces = (region, _) :: _; _ }
     when whole_region region shape ->
-      Some ([ 0 ], L.contiguous shape, D.Any dtype)
+      Some ([ 0 ], D.Any dtype)
   | Map _ | Reduce _ | Scan _ | Gather _ | Gather_ranges _ | Contract _
   | Sort _ | Unique _ | Fft _ | Linalg _ | Fold _ | Assemble _ | Copy _
   | Move _ | Bitcast _ | Place _ | Check _ | Attention _ ->

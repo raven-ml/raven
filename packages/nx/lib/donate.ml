@@ -67,9 +67,9 @@ let read ~by x =
 (* Claims
 
    A claim reads its consumer's operands. [handles] holds every handle among
-   [operands], in their order, [taken] the live buffers {!reuse} gave results,
-   which a consumer that raises leaves to no result, and [ended] guards the
-   steps after {!consumed}. *)
+   [operands], in their order, [taken] the live buffers {!taken} gave, which
+   a consumer that raises leaves to no result, and [ended] guards the steps
+   after {!consumed}. *)
 type 'd claim = {
   by : string;
   operands : 'd Value.any array;
@@ -82,12 +82,6 @@ type 'd claim = {
 let unended c =
   if c.ended then invalid_argf "%s: the consumer ended its handles" c.by
 
-(* What reads the operation after the claim reads its handles' arrays as
-   live values. *)
-let called c op =
-  unended c;
-  Prim.map live op
-
 let operand c i =
   unended c;
   if i < 0 || i >= Array.length c.operands then
@@ -96,8 +90,8 @@ let operand c i =
 
 (* Reuse *)
 
-(* Whether no consumption killed [b]: a buffer over memory a {!reuse} took,
-   or that the ending of a claim consumed, is dead. *)
+(* Whether no consumption killed [b]: a buffer over memory {!taken} took, or
+   that the ending of a claim consumed, is dead. *)
 let unconsumed b = Option.is_none (Rig.Buffer.dead b)
 
 (* Whether [a] and [a'] are one buffer placing each index at the same bytes
@@ -114,20 +108,10 @@ let holds dt layout a =
   && L.equal (A.layout a) layout
   && Rig.Buffer.spans (A.buffer a)
 
-(* [b]'s memory taken for [by] where no other value reads it: the live buffer
-   over it, if so. *)
-let take_memory ~by b =
-  Option.map List.hd (Rig.Buffer.take ~why:("donated to " ^ by) [ b ])
-
 let has_bytes (type v s d) (x : (v, s, d) Value.t) =
   match x with
   | Value.Array _ | Value.Shards _ | Value.Handle _ -> true
   | Value.Traced _ -> false
-
-(* Which array of a handle a reuse takes: its one array on one device, or its
-   array on the device at a position of its placement, its one array at [0]
-   and its shard there over several. *)
-type at = One | Piece of int
 
 (* Whether array [a'] of operand [j] lies apart from [b], the live buffer of
    [a], or reads it as [a] places it, being at a position of [own]. Overlap is
@@ -172,104 +156,92 @@ let rec alone operands ~own a b j =
   let (Value.Any y) = operands.(j) in
   arrays_apart ~own a b j y && alone operands ~own a b (j + 1)
 
-(* The buffer of a handle's array [a], if it holds the result over memory no
-   earlier reuse took and every operand of [operands] lies apart from its memory
-   but those at positions of [own], which may read it as [a] places it and no
-   other way: a view of the array in another layout reads other indices of it. A
-   call asks this of each result it pairs, over every operand, so it allocates
+(* Whether a handle's array [a] holds a result of [dt] and [layout] over memory
+   no earlier take took, every operand of [operands] apart from that memory but
+   those at positions of [own], which may read it as [a] places it and no other
+   way: a view of the array in another layout reads other indices of it. A call
+   asks this of each result it pairs, over every operand, so it allocates
    nothing. *)
 let held operands ~own dt layout a =
   let b = A.buffer a in
-  if holds dt layout a && unconsumed b && alone operands ~own a b 0 then Some b
-  else None
+  holds dt layout a && unconsumed b && alone operands ~own a b 0
 
-(* The buffer of the array of [x] that a reuse at [at] takes, [x] a handle with
-   an array there that {!held} holds for a result of [dt] and [layout]. *)
-let fits (type v s d) operands ~own ~at dt layout (x : (v, s, d) Value.t) =
-  match (x, at) with
-  | Value.Handle { over = Value.Array { a; _ }; _ }, (One | Piece 0) ->
-      held operands ~own dt layout a
-  | Value.Handle { over = Value.Shards { arrays; _ }; _ }, Piece j
-    when j >= 0 && j < Iarray.length arrays ->
-      held operands ~own dt layout (Iarray.get arrays j)
-  | (Value.Handle _ | Value.Array _ | Value.Shards _ | Value.Traced _), _ ->
-      None
-
-let reuse_at (type w r d) (c : d claim) ~own ~at (dt : (w, r) D.t) layout :
-    (Rig.Buffer.t * (w, r) A.t) option =
-  unended c;
-  (* The buffer of operand [i], a handle whose array there {!held} holds. *)
-  let fits i =
-    let (Value.Any x) = operand c i in
-    fits c.operands ~own ~at dt layout x
-  in
-  List.find_map
-    (fun i ->
-      match fits i with
-      | None -> None
-      | Some b -> (
-          match take_memory ~by:c.by b with
-          | Some b' ->
-              c.taken <- b' :: c.taken;
-              Some (b, A.v dt layout b')
-          | None -> None))
-    own
-
-let reuse c ~own dt layout = reuse_at c ~own ~at:One dt layout
-
-(* Whether each of [arrays] from [k] on holds a result of [dt] laid out as
-   [layouts] gives its position, over memory no earlier reuse took. *)
-let rec fit dt layouts arrays k =
+(* Whether each of [arrays] from [k] on is {!held} for its layout of
+   [layouts]. *)
+let rec all_held operands ~own dt layouts arrays k =
   k = Iarray.length arrays
-  ||
-  let a = Iarray.get arrays k in
-  holds dt layouts.(k) a
-  && unconsumed (A.buffer a)
-  && fit dt layouts arrays (k + 1)
+  || held operands ~own dt layouts.(k) (Iarray.get arrays k)
+     && all_held operands ~own dt layouts arrays (k + 1)
 
-(* Whether every operand of [operands] lies apart from each of [arrays] from [k]
-   on, each live, as {!held} asks of one array. *)
-let rec cut_alone operands ~own arrays k =
-  k = Iarray.length arrays
-  || (let h = Iarray.get arrays k in
-      alone operands ~own h (A.buffer h) 0)
-     && cut_alone operands ~own arrays (k + 1)
+(* The live buffers over the memory of [bs], taken for [c]'s consumer, all of it
+   at once, or [None], taking nothing, where another value reads some of it or
+   two of [bs] share it. *)
+let taken c bs =
+  let bs = Rig.Buffer.take ~why:("donated to " ^ c.by) bs in
+  Option.iter (fun bs -> c.taken <- bs @ c.taken) bs;
+  bs
 
-(* The memory of the first handle [c] claimed at a position of [own] over
-   shards on several devices, each array of [dt] laid out as [layouts]
-   gives its device's window, over all of its memory, every other operand
-   apart from each of them as {!reuse} asks: all of it taken at once, or
-   none. Shards that share memory, as borrows of one allocation do, read
-   each other's, so the take refuses them. *)
-let reuse_cut (type w r d) (c : d claim) ~own (dt : (w, r) D.t) layouts :
-    (Rig.Buffer.t * (w, r) A.t) array option =
-  unended c;
-  let fits i =
-    let (Value.Any x) = operand c i in
-    match x with
-    | Value.Handle { over = Value.Shards { arrays; _ }; _ }
-      when Iarray.length arrays = Array.length layouts ->
-        if fit dt layouts arrays 0 && cut_alone c.operands ~own arrays 0 then
-          Some
-            (Array.init (Iarray.length arrays) (fun j ->
-                 A.buffer (Iarray.get arrays j)))
+(* The layout on each device of [p] of its window of a result laid out whole as
+   [l], C-contiguous as [l] is. *)
+let windows ~by p l =
+  match Grid.count (Devices.grid p) with
+  | 1 -> [| l |]
+  | n ->
+      let shape = Iarray.to_array (L.shape l) in
+      Array.init n (fun j ->
+          L.contiguous (Route.extents (Devices.window ~by p shape j)))
+
+(* The buffers of the first operand at a position of [own] that is a handle
+   whose every array is {!held} for a result of [dt] laid out as [layouts],
+   each with the live buffer over its memory, now taken. *)
+let reuse c ~own dt layouts =
+  let reused i =
+    match c.operands.(i) with
+    | Value.Any (Value.Handle { over }) ->
+        let arrays = Prim.arrays over in
+        if all_held c.operands ~own dt layouts arrays 0 then
+          let bs = Iarray.to_list (Iarray.map A.buffer arrays) in
+          Option.map (List.combine bs) (taken c bs)
         else None
-    | Value.Handle _ | Value.Array _ | Value.Shards _ | Value.Traced _ -> None
+    | Value.Any (Value.Array _ | Value.Shards _ | Value.Traced _) -> None
   in
-  List.find_map
-    (fun i ->
-      match fits i with
-      | None -> None
-      | Some bufs -> (
-          let why = "donated to " ^ c.by in
-          match Rig.Buffer.take ~why (Array.to_list bufs) with
-          | None -> None
-          | Some bs ->
-              c.taken <- bs @ c.taken;
-              let bs = Array.of_list bs in
-              let over j b = (b, A.v dt layouts.(j) bs.(j)) in
-              Some (Array.mapi over bufs)))
-    own
+  List.find_map reused own
+
+(* [x]'s arrays, read through the live buffer of each that [reused] pairs with
+   one. *)
+let reading (type v s d) reused (x : (v, s, d) Value.t) : (v, s, d) Value.t =
+  let over (type v s) (a : (v, s) A.t) : (v, s) A.t =
+    match List.assq_opt (A.buffer a) reused with
+    | Some b -> A.v (A.dtype a) (A.layout a) b
+    | None -> a
+  in
+  match live x with
+  | Value.Array r -> Value.Array { r with a = over r.a }
+  | Value.Shards r -> Value.Shards { r with arrays = Iarray.map over r.arrays }
+  | (Value.Handle _ | Value.Traced _) as x -> x
+
+(* A route that computes by partials writes its result from the closing, so it
+   takes no memory. *)
+let called (type r d) (c : d claim) (r : Prim.routed) (op : r Value.prim) :
+    r Value.prim * d Value.any option =
+  unended c;
+  match (Prim.own_index op, r.route) with
+  | Some (own, D.Any dt), Some { compute = Windows; result = p; _ } -> (
+      let layouts = windows ~by:c.by p r.layouts.(0) in
+      let at_result i =
+        let (Value.Any x) = c.operands.(i) in
+        Devices.equal (Prim.placement x) p
+      in
+      match reuse c ~own:(List.filter at_result own) dt layouts with
+      | None -> (Prim.map live op, None)
+      | Some reused ->
+          let over j (_, b) = A.v dt layouts.(j) b in
+          let arrays = Iarray.of_list (List.mapi over reused) in
+          let shape = Iarray.to_array (L.shape r.layouts.(0)) in
+          ( Prim.map (fun x -> reading reused x) op,
+            Some (Value.Any (Prim.of_arrays p ~shape arrays)) ))
+  | Some _, (Some { compute = Partials; _ } | None) | None, _ ->
+      (Prim.map live op, None)
 
 (* Ending *)
 
@@ -311,7 +283,7 @@ let with_consumer ~by xs f =
       y
   | exception e ->
       (* The claim ends on a raise too, since nothing else would return its
-         handles' memory. No result holds the memory a reuse took for one,
+         handles' memory. No result holds the memory taken for one,
          which is freed unless a later consumption killed it. *)
       let bt = Printexc.get_raw_backtrace () in
       consumed c;
@@ -384,15 +356,28 @@ let value (type v s d) (c : d claim) i (dt : (v, s) D.t) : (v, s, d) Value.t =
     Iarray.iter (fun a -> Rig.Buffer.share (A.buffer a)) arrays;
   Prim.expect dt (Value.Any y)
 
+(* The buffer of array [piece] of [x], a handle, if it is {!held} for a result
+   of [dt] and [l], every other operand apart from it. *)
+let takable (type v s d) operands i ~piece dt l (x : (v, s, d) Value.t) =
+  match x with
+  | Value.Handle { over } ->
+      let arrays = Prim.arrays over in
+      if piece < 0 || piece >= Iarray.length arrays then None
+      else
+        let a = Iarray.get arrays piece in
+        if held operands ~own:[ i ] dt l a then Some (A.buffer a) else None
+  | Value.Array _ | Value.Shards _ | Value.Traced _ -> None
+
 (* A result written over operand [i] reads it, at any index, through the
    array [take] gives, so no other position may share its memory. *)
 let take c i ~piece dt l =
-  let (Value.Any _) = bytes_at c i in
-  Option.map snd (reuse_at c ~own:[ i ] ~at:(Piece piece) dt l)
+  let (Value.Any x) = bytes_at c i in
+  match takable c.operands i ~piece dt l x with
+  | None -> None
+  | Some b -> Option.map (fun bs -> A.v dt l (List.hd bs)) (taken c [ b ])
 
-(* {!take}'s tests, by {!fits} as [take] decides them, for a result of the dtype
-   and layout of the array at [piece], with rig's query where [take] takes the
-   memory. *)
+(* {!take}'s tests, as [take] decides them, for a result of the dtype and layout
+   of the array at [piece], with rig's query where [take] takes the memory. *)
 let takes xs i ~piece =
   let operands = Array.of_list xs in
   let n = Array.length operands in
@@ -406,8 +391,6 @@ let takes xs i ~piece =
   && piece < Iarray.length arrays
   &&
   let a = Iarray.get arrays piece in
-  match
-    fits operands ~own:[ i ] ~at:(Piece piece) (A.dtype a) (A.layout a) x
-  with
+  match takable operands i ~piece (A.dtype a) (A.layout a) x with
   | Some b -> Rig.Buffer.own b
   | None -> false

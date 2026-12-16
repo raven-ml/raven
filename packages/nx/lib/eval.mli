@@ -19,7 +19,7 @@
     The operation consumes the donated handles among its operands as {!Donate}
     states, after the route ({!Donate.with_consumer}): its first result takes
     the memory of a handle that may hold it and lies where the route puts the
-    results ({!Donate.reuse}), and one that raises frees that memory when its
+    results ({!Donate.called}), and one that raises frees that memory when its
     claim ends. A movement of a handle claims nothing.
     It passes on a handle over the moved arrays. A [Place]
     onto the host from another set first waits on that set ({!Check.wait}),

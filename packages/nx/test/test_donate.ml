@@ -1096,7 +1096,19 @@ let test_cut_in_place () =
   case ~msg:"shards given up" ~donor:(shards ~own:true) ~fresh:false (fun () ->
       Nx.place cut (host (Array.make n 2.)));
   case ~msg:"shards kept" ~donor:(shards ~own:false) ~fresh:true (fun () ->
-      Nx.place cut (host (Array.make n 2.)))
+      Nx.place cut (host (Array.make n 2.)));
+  (* One handle at two operands: both read the memory taken. *)
+  List.iter
+    (fun d ->
+      let y, grew =
+        grown_on d (donor cut) (fun x ->
+            let h = Nx.donate x in
+            Nx.add h h)
+      in
+      let msg = "one handle twice on " ^ Rig.name d in
+      in_place ~msg ~bytes:(2 * n) grew;
+      equal ~msg (array float_exact) (Array.make n 2.) (elements y))
+    [ device; Nx_support.memory 0 ]
 
 (* A result an operation moves from what it computed over a value cut across
    devices holds each device's window of that memory, as on one device: a

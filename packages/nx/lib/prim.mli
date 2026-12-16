@@ -171,14 +171,13 @@ val operands : 'r prim -> operands
     a triangular solve's [a] then [b]; [Check]'s [ok] then its data; the one
     operand of the others. Every position below is one in this order. *)
 
-val own_index :
-  'r prim -> (int list * Nx_array.Layout.t * Nx_array.Dtype.any) option
+val own_index : 'r prim -> (int list * Nx_array.Dtype.any) option
 (** [own_index op] is the positions in {!val-operands} of the operands [op]
     reads only at its first result's own index, each of which a kernel may
     take as that result's destination ({!Nx_kernel.S}), with that result's
-    layout and dtype: a map's plain loads, a scatter's [into], a
-    contraction's [init], an assembly's first piece where it covers the whole
-    result. [None] for an operation with none. *)
+    dtype: a map's plain loads, a scatter's [into], a contraction's [init], an
+    assembly's first piece where it covers the whole result. [None] for an
+    operation with none. *)
 
 val fold :
   ('v 's 'd. 'e -> 'a -> ('v, 's, 'd) t -> 'a) -> 'e -> 'a -> 'r prim -> 'a

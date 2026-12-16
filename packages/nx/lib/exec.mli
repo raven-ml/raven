@@ -61,7 +61,7 @@ val windows :
     placement [p], where its operands must lie, its results of the shapes
     of [layouts] ({!Prim.val-layouts}), fresh and C-contiguous but the
     first, which is over [into]'s array where it is given: memory of a
-    donated operand ({!Donate.reuse}) that holds the first result. It is the
+    donated operand ({!Donate.called}) that holds the first result. It is the
     kernels that refuse a loop's dtypes and coordinates: the call computes
     nothing and raises as {!Prim.check_dtypes} does.
 
