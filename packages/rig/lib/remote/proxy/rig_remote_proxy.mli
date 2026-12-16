@@ -206,11 +206,6 @@ val capability : t -> Rig_remote_abi.t
 
 (**/**)
 
-val threads : int -> int option array
-(** [threads id] is what the agent stated when it loaded the program [id]
-    ({!Wire.type-request}), until {!unload} unloads it, or [[||]] for none.
-    It fills the [threads] of {!Rig_remote_abi.type-host}. *)
-
 (* For rig's tests: holds a {!Link}'s transfer or abort at a point of its
    protocol, a sender whose send failed once it released the link ([Cut]), or
    the thread that begins a job's failure before it sends the aborts

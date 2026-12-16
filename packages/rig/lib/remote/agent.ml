@@ -1015,9 +1015,7 @@ let answer : type a. state -> a Wire.request -> a =
         Rig_program.load_received ~rails binary
           ~device:(Hashtbl.find_opt s.devices)
       with
-      | Ok p ->
-          Hashtbl.replace s.objects id (Program p);
-          Rig_program.threads p
+      | Ok p -> Hashtbl.replace s.objects id (Program p)
       | Error why -> raise (Refused why)
       | exception Rig.Out_of_memory (d, n) -> raise (Refused (no_memory d n)))
   | Wire.Entry { image; name } -> (

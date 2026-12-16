@@ -467,11 +467,7 @@ let hosts () =
     [ Rig.reaches h Rig.host; Rig.reaches Rig.host h ];
   (match Rig.capability h Rig_remote_abi.key with
   | Some (Rig_remote_abi.Host r) ->
-      equal string (at a (Rig.name h)) r.machine;
-      equal ~msg:"threads of no program"
-        (array (option int))
-        [||]
-        (r.threads (Rig_remote_proxy.Link.fresh ()))
+      equal string (at a (Rig.name h)) r.machine
   | _ -> fail "a host's record is Host");
   is_none ~msg:"no proxy's record" (Rig.capability Rig.host Rig_remote_abi.key);
   is_error (Rig.Image.load h "code")

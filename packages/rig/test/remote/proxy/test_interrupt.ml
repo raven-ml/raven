@@ -5,12 +5,11 @@
 
 (* Interrupt walks of the proxies and their links. A call is made once for
    each allocation it makes, with another call from a Gc.Memprof callback at
-   that allocation, on the calling thread. What the agents stated of their
-   programs is read and changed under no lock, so a load or an unload from
-   the callback answers, and through rig the machine's host is not lost. A
-   link's next and answer hold a lock across their work, counted among the
-   thread's locks: the callback's next or answer raises Invalid_argument,
-   having changed nothing, exactly where the thread holds a lock. *)
+   that allocation, on the calling thread. A load or an unload from the
+   callback answers, and through rig the machine's host is not lost. A link's
+   next and answer hold a lock across their work, counted among the thread's
+   locks: the callback's next or answer raises Invalid_argument, having changed
+   nothing, exactly where the thread holds a lock. *)
 
 open Windtrap
 open Proxy_machine
@@ -36,9 +35,6 @@ let program name =
   | Some id -> id
   | None -> failf "the agent loaded no program %s" name
 
-(* What the proxies keep of the program [name], one entry per function. *)
-let kept name = Array.length (Proxy.threads (program name))
-
 let loaded p binary =
   match Proxy.image p binary with
   | Ok (Rig_edge.Loaded i) -> i
@@ -47,29 +43,31 @@ let loaded p binary =
 
 (* Programs *)
 
-(* An unload from a callback in a load: both answer, and the proxies keep
-   the loaded program's limits and not the unloaded one's. *)
+(* An unload from a callback in a load: both answer, the agent is told to
+   release the unloaded program, and the loaded one has its function. *)
 let unload_in_load () =
   walk (fun n ->
       let reached = ref false in
       with_machine (fun m ->
           let p = m.raw in
-          let gone = strf "gone%d" n and first = strf "first%d" n in
-          let i = loaded p gone in
-          equal ~msg:"the limits of a loaded program" int 1 (kept gone);
-          let unloaded = ref false in
+          let unneeded = strf "gone%d" n and first = strf "first%d" n in
+          let gone = loaded p unneeded in
+          let image = ref None and unloaded = ref false in
           let call () =
-            Proxy.unload p i;
+            Proxy.unload p gone;
             unloaded := true
           in
           reached :=
             Rig_support.interrupted ~landing:(Call call) n (fun () ->
-                ignore (loaded p first));
-          if not !unloaded then Proxy.unload p i;
-          equal ~msg:(strf "from allocation %d, the unloaded program" n) int 0
-            (kept gone);
-          equal ~msg:(strf "from allocation %d, the loaded program" n) int 1
-            (kept first));
+                image := Some (loaded p first));
+          if not !unloaded then Proxy.unload p gone;
+          let release = Drop (program unneeded) in
+          until ~what:"the unloaded program's release" (fun () ->
+              List.mem release (events m.ag));
+          match Proxy.entry (require_some !image) first with
+          | Rig_edge.Entry _ -> ()
+          | Absent | No_memory _ ->
+              failf "from allocation %d, no function %s" n first);
       !reached)
 
 (* A load from a callback in a load, through rig: both load, or the
@@ -83,21 +81,21 @@ let load_in_load_rig () =
           let images = ref [] in
           let call () =
             match Rig.Image.load m.host second with
-            | Ok i -> images := i :: !images
+            | Ok i -> images := (second, i) :: !images
             | Error why -> failf "the load in the callback: %s" why
             | exception Invalid_argument _ -> ()
           in
           reached :=
             Rig_support.interrupted ~landing:(Call call) n (fun () ->
-                images := require_ok (Rig.Image.load m.host first) :: !images);
+                let i = require_ok (Rig.Image.load m.host first) in
+                images := (first, i) :: !images);
           is_none ~msg:(strf "from allocation %d, the loss" n)
             (Rig.lost m.host);
-          equal ~msg:(strf "from allocation %d, the first program" n) int 1
-            (kept first);
-          if List.length !images = 2 then
-            equal ~msg:(strf "from allocation %d, the second program" n) int 1
-              (kept second);
-          ignore (Sys.opaque_identity !images));
+          List.iter
+            (fun (name, i) ->
+              is_some ~msg:(strf "from allocation %d, %s" n name)
+                (Rig.Image.resolve i name))
+            !images);
       !reached)
 
 (* Links *)

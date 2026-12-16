@@ -131,8 +131,7 @@ let gate ag =
       done)
 
 (* The binary the host loads lists its functions, separated by commas; one that
-   starts with "bad" is refused. Its answer states no bound of threads for
-   each function. *)
+   starts with "bad" is refused. *)
 let functions = Hashtbl.create 8
 
 let answer : type a. agent -> a Wire.request -> (a, string) result =
@@ -156,9 +155,8 @@ let answer : type a. agent -> a Wire.request -> (a, string) result =
       if String.starts_with ~prefix:"bad" binary then
         Error "the agent refuses it"
       else begin
-        let fs = String.split_on_char ',' binary in
-        Hashtbl.replace functions id fs;
-        Ok (Array.of_list (List.map (fun _ -> None) fs))
+        Hashtbl.replace functions id (String.split_on_char ',' binary);
+        Ok ()
       end
   | Wire.Entry { image; name } -> (
       match Hashtbl.find_opt functions image with
@@ -358,12 +356,7 @@ let with_machine ?(reaches = []) ?(room = max_int) f =
   let raw = ref None in
   let opener =
     Proxy.device far host_account
-      (Rig_remote_abi.Host
-         {
-           machine;
-           rail = no_rails;
-           threads = Proxy.threads;
-         })
+      (Rig_remote_abi.Host { machine; rail = no_rails })
   in
   let make ~word =
     Result.map

@@ -157,29 +157,12 @@ let flush _ = ()
 
 (* Code *)
 
-(* What the agents stated of each program they loaded, by id, until its
-   unload: the most threads a group of each of its launches has. It changes
-   by atomic swaps and takes no lock, so a signal handler, finaliser or
-   Gc.Memprof callback inside a load or an unload may load or unload too. *)
-module Ids = Map.Make (Int)
-
-let launches = Atomic.make Ids.empty
-
-let rec change f =
-  let m = Atomic.get launches in
-  if not (Atomic.compare_and_set launches m (f m)) then change f
-
-let threads id =
-  Option.value ~default:[||] (Ids.find_opt id (Atomic.get launches))
-
 let image d binary =
   if d.account.id <> 0 then Error (strf "%s loads no code" d.account.name)
   else
     let id = Link.fresh () in
     match request d.link (Wire.Load { id; binary }) with
-    | Ok limits ->
-        change (Ids.add id limits);
-        Ok (Rig_edge.Loaded { id; link = d.link })
+    | Ok () -> Ok (Rig_edge.Loaded { id; link = d.link })
     | Error why -> Error why
 
 let entry (i : image) name =
@@ -188,9 +171,7 @@ let entry (i : image) name =
       Rig_edge.Entry { code; launch = 0n; params = None; threads = None }
   | Ok None | Error _ -> Absent
 
-let unload d (i : image) =
-  change (Ids.remove i.id);
-  Link.drop d.link i.id
+let unload d (i : image) = Link.drop d.link i.id
 
 (* Timeline *)
 

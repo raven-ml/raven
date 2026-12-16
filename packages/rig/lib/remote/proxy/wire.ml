@@ -17,7 +17,7 @@ let err_malformed = "a malformed handshake"
 (* Constants *)
 
 let magic = "rig-job\n"
-let version = 18
+let version = 19
 let min_key = 16
 let max_key = 4096
 let nonce_bytes = 32
@@ -311,7 +311,7 @@ type _ request =
     }
       -> bool request
   | Map : { id : int; device : int; region : int } -> bool request
-  | Load : { id : int; binary : string } -> int option array request
+  | Load : { id : int; binary : string } -> unit request
   | Entry : { image : int; name : string } -> int option request
   | Rail : {
       id : int;

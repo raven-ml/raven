@@ -666,80 +666,69 @@ let unaddressed_input () =
       G.run p { inputs = [| x |]; ints = [||] });
   equal ~msg:"the job's failure" (option string) None (Rig_remote.failed j)
 
-(* A run raises at the call on threads per group, read from the frame's ints,
-   past the most of its launch's function, which the agent stated at load, and
-   the job goes on: Polled's main has at most 1024 threads a group, and x by
-   y past it is refused whatever z is, as every submit refuses it. A loop's
-   trip word changes as the run goes, so the call checks no launch that reads
-   it, here in a loop of no trips. *)
+(* Polled's main runs at most 1024 threads a group. The agent refuses a launch
+   of more as it loads it where its threads are constant, and the job goes on.
+   A run whose ints set more is refused at its step, which fails the job with
+   the launch's name, the most and the threads. *)
 let too_many_threads () =
-  with_job @@ fun j _ ->
-  let h = List.hd (Rig_remote.hosts j) in
-  let d = List.hd (polled h) in
-  let main threads =
-    G.Submit
+  with_agents @@ fun agents ->
+  let agent = List.hd agents in
+  let j = connect agents in
+  let d = List.hd (polled (List.hd (Rig_remote.hosts j))) in
+  let load threads =
+    G.load
       {
-        device = 0;
-        slots = [||];
-        parts =
+        G.devices = archs [| d |];
+        memory = [||];
+        images = [| { G.device = 0; binary = "functions" } |];
+        inputs = [||];
+        ints = 1;
+        steps =
           [|
-            G.Launch
+            G.Submit
               {
-                image = 0;
-                name = "main";
-                label = "main";
-                params = "";
-                scalars = [||];
-                refs = [||];
-                groups = (fixed 1, fixed 1, fixed 1);
-                threads;
-                shared = fixed 0;
+                device = 0;
+                slots = [||];
+                parts =
+                  [|
+                    G.Launch
+                      {
+                        image = 0;
+                        name = "main";
+                        label = "main";
+                        params = "";
+                        scalars = [||];
+                        refs = [||];
+                        groups = (fixed 1, fixed 1, fixed 1);
+                        threads;
+                        shared = fixed 0;
+                      };
+                  |];
               };
           |];
       }
+      (Iarray.of_array [| d |])
   in
-  let t =
-    {
-      G.devices = archs [| d |];
-      memory = [||];
-      images =
-        [| { G.device = 0; binary = "functions" } |];
-      inputs = [||];
-      ints = 3;
-      steps =
-        [|
-          main (int_at 0, fixed 2, int_at 2);
-          G.Loop
-            {
-              trips = fixed 0;
-              trip = Some 1;
-              flag = None;
-              body = [| main (int_at 1, fixed 1, fixed 1) |];
-            };
-        |];
-    }
-  in
+  contains ~msg:"constant threads" ~sub:"main runs at most 1024 threads"
+    (require_error (load (fixed 513, fixed 2, fixed 1)));
   let p =
-    require_ok ~pp:Format.pp_print_string (G.load t (Iarray.of_array [| d |]))
+    require_ok ~pp:Format.pp_print_string
+      (load (int_at 0, fixed 2, fixed 1))
   in
-  equal ~msg:"what the agent stated" (array (option int))
-    [| Some 1024; Some 1024 |] (G.threads p);
-  raises ~msg:"513x2x1 threads"
-    (Invalid_argument
-       "Rig_program.run: main runs at most 1024 threads per group; the frame \
-        sets 513x2x1") (fun () ->
-      G.run p
-        { inputs = [||]; ints = [| 513; 4096; 1 |] });
-  raises ~msg:"513x2x0 threads, past the most in x and y alone"
-    (Invalid_argument
-       "Rig_program.run: main runs at most 1024 threads per group; the frame \
-        sets 513x2x0") (fun () ->
-      G.run p
-        { inputs = [||]; ints = [| 513; 4096; 0 |] });
-  Array.iter Rig.Point.wait
-    (G.run p
-       { inputs = [||]; ints = [| 512; 0; 1 |] });
-  equal ~msg:"the job's failure" (option string) None (Rig_remote.failed j)
+  let run x = G.run p { inputs = [||]; ints = [| x |] } in
+  Array.iter Rig.Point.wait (run 512);
+  equal ~msg:"before the refused run" (option string) None
+    (Rig_remote.failed j);
+  let cause =
+    at agent (Rig.name d)
+    ^ " aborted: Rig.submit: main runs at most 1024 threads per group; \
+       args.(0) sets 513x2x1"
+  in
+  raises_match ~msg:"513x2x1 threads"
+    (fun e -> lost_why e = Some cause)
+    (fun () -> Array.iter Rig.Point.wait (run 513));
+  equal ~msg:"the job's failure" (option string) (Some cause)
+    (Rig_remote.failed j)
 
 let () =
   exit
@@ -779,7 +768,7 @@ let () =
            "a run raises at the call on an input its host step cannot address"
            unaddressed_input;
          test
-           "a run raises at the call on more threads than a launch's function \
-            has"
+           "threads past a function's most refuse a load, and fail the job of \
+            a run that sets them"
            too_many_threads;
        ])

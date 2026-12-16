@@ -166,13 +166,6 @@ type host = {
 
           Raises [Invalid_argument] if [peer] is this host or {!check_transfers}
           is [Error]. *)
-  threads : int -> int option array;
-      (** [threads p] is what the machine's agent stated when it loaded the
-          program whose function ["run"] the machine's host names [p]
-          ([Rig.Image.entry]): the most threads a group of each launch of the
-          program may have, in the order of its steps with a loop's body in
-          place ([Rig.Image.threads]). It is [[||]] for no such program. Any
-          domain may call it. *)
 }
 (** The type for the record of another machine's host. *)
 

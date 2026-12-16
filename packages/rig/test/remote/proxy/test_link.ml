@@ -935,8 +935,8 @@ let case_g =
        Case (Wire.Map { id; device; region }, a, Windtrap.bool));
       (let+ id = id
        and+ binary = string
-       and+ a = answer (small_array (option id)) in
-       Case (Wire.Load { id; binary }, a, Windtrap.(array (option int))));
+       and+ a = answer (constant ()) in
+       Case (Wire.Load { id; binary }, a, Windtrap.unit));
       (let+ image = id and+ name = text and+ a = answer (option id) in
        Case (Wire.Entry { image; name }, a, Windtrap.(option int)));
       (let+ id = id
@@ -992,8 +992,8 @@ let large_load =
   [
     Case
       ( Wire.Load { id = 1; binary = String.make (1 lsl 20) 'b' },
-        Ok [| Some 1024; None |],
-        Windtrap.(array (option int)) );
+        Ok (),
+        Windtrap.unit );
   ]
 
 let undecodable_answer () =
@@ -1976,7 +1976,7 @@ let nexts_in_order () =
     ^ frame k_request ("\002" ^ str "MEM"));
   let answer_load = function
     | Ok (Wire.Request (Wire.Load _ as r)) -> (
-        match Link.answer l r (Ok [||]) with
+        match Link.answer l r (Ok ()) with
         | () -> Some (Ok ())
         | exception Invalid_argument why -> Some (Error why))
     | _ -> None

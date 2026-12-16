@@ -990,12 +990,11 @@ let binds (t : t) =
     (Array.of_list !others)
 
 (* Each launch of [t], in the order of its steps, a loop's body in place: its
-   image, its function and its threads. *)
+   image and its function. *)
 let launches (t : t) =
   let acc = ref [] in
   let part = function
-    | Launch { image; name; threads; _ } ->
-        acc := (image, name, threads) :: !acc
+    | Launch { image; name; _ } -> acc := (image, name) :: !acc
     | Words _ | Copy _ -> ()
   in
   let rec step = function
@@ -1005,53 +1004,6 @@ let launches (t : t) =
   in
   Iarray.iter step t.steps;
   Array.of_list (List.rev !acc)
-
-(* The words of the run's ints that [t]'s steps may write: [None] for any, as a
-   [Submit] slot written or a [Move]'s destination may; else the loops' trip
-   words. *)
-let ints_written (t : t) =
-  let any = ref false and trips = ref [] in
-  let ints = function Ints -> any := true | Memory _ | Input _ -> () in
-  let rec step = function
-    | Submit s ->
-        let w = written s in
-        Iarray.iteri (fun i slot -> if w.(i) then ints slot) s.slots
-    | Move { dst; _ } -> ints dst
-    | Loop { trip; body; _ } ->
-        Option.iter (fun w -> trips := w :: !trips) trip;
-        Iarray.iter step body
-    | Send _ -> ()
-  in
-  Iarray.iter step t.steps;
-  if !any then None else Some !trips
-
-(* A launch whose threads a run reads from the frame's ints, which no step
-   writes, with the most threads a group of its function has: a run on another
-   machine checks it at the call. *)
-type watched = { kernel : string; sizes : value * value * value; most : int }
-
-(* The launches of [t] to watch, [limits] giving each launch's most threads. *)
-let watched (t : t) limits =
-  let ls = launches t in
-  if Array.length limits <> Array.length ls then
-    refuse "the agent states the threads of %d launches, the program has %d"
-      (Array.length limits) (Array.length ls);
-  match ints_written t with
-  | None -> [||]
-  | Some trips ->
-      let unchanged (v : value) =
-        Iarray.for_all (fun (w, _) -> not (List.mem w trips)) v.terms
-      in
-      let reads v = not (is_constant v) in
-      let watch k (_, kernel, ((x, y, z) as sizes)) =
-        match limits.(k) with
-        | Some most
-          when List.for_all unchanged [ x; y; z ] && List.exists reads [ x; y; z ]
-          ->
-            Some { kernel; sizes; most }
-        | Some _ | None -> None
-      in
-      Array.of_list (List.filter_map Fun.id (List.mapi watch (Array.to_list ls)))
 
 (* A program loaded on this machine. *)
 type here = {
@@ -1551,7 +1503,7 @@ let load_here ~rails t devices =
     (* Every launched function starts being made before the steps resolve
        the first, so that a device makes them concurrently. *)
     Array.iter
-      (fun (image, name, _) ->
+      (fun (image, name) ->
         if not (Hashtbl.mem funcs (image, name)) then
           Rig.Image.prepare p.images.(image) name)
       (launches t);
@@ -2009,8 +1961,6 @@ type there = {
   devices : Rig.t array;
   access : Rig.access array;
   binds : bind array;
-  limits : int option array; (* What the agent stated at load ([threads]). *)
-  watch : watched array;
   entry : int;
   sub : Sub.t; (* Of the run's words alone. *)
   times : times_there option;
@@ -2059,10 +2009,9 @@ let load_there t devices =
   then
     broken "%d inputs and %d ints: more than a run's words hold" inputs t.ints;
   let host = Rig.host_of devices.(0) in
-  let ids, threads =
+  let ids =
     match Rig.capability host Rig_remote_abi.key with
-    | Some (Rig_remote_abi.Host { threads; _ }) ->
-        (Array.map proxy_id devices, threads)
+    | Some (Rig_remote_abi.Host _) -> Array.map proxy_id devices
     | Some (Rig_remote_abi.Device _) | None ->
         broken "%s is no host of an agent" (Rig.name host)
   in
@@ -2076,12 +2025,7 @@ let load_there t devices =
       match Rig.Image.resolve image "run" with
       | exception Invalid_argument why -> Error why
       | None -> Error (strf "%s: the program has no run" (Rig.name host))
-      | Some run -> (
-          let entry = Rig.Image.entry run in
-          let limits = threads entry in
-          match watched t limits with
-          | exception Refused why -> Error why
-          | watch ->
+      | Some run ->
           let buffer = B.create Rig.host (words_bytes t) in
           let part = Sub.words buffer in
           (* The function stays until the runs' work is done. *)
@@ -2093,14 +2037,12 @@ let load_there t devices =
                  devices;
                  access = input_access t;
                  binds = binds t;
-                 limits;
-                 watch;
-                 entry;
+                 entry = Rig.Image.entry run;
                  sub;
                  times = times_there t host buffer run;
                  words = B.export buffer Bigarray.char;
                  lock = Mutex.create ();
-               })))
+               }))
 
 let no_rails _ = None
 
@@ -2146,49 +2088,6 @@ let get_word words at =
   done;
   !v
 
-let threads = function
-  | Here p ->
-      Array.map
-        (fun (image, kernel, _) ->
-          Rig.Image.threads (Hashtbl.find p.funcs (image, kernel)))
-        (launches p.t)
-  | There p -> p.limits
-
-(* A watched size as [f] sets it, or -1 for one the agent knows: one that
-   reads a word past the frame's, or whose sum is past an [int]. *)
-let watched_size (f : frame) (v : value) =
-  let n = Array.length f.ints in
-  let s = ref v.add and known = ref true in
-  for i = 0 to Iarray.length v.terms - 1 do
-    let w, factor = Iarray.get v.terms i in
-    if w >= n then known := false
-    else if !known then
-      match add_exn !s (mul_exn f.ints.(w) factor) with
-      | x -> s := x
-      | exception Overflow -> known := false
-  done;
-  if !known then !s else -1
-
-(* Whether [n] is a size that a header word holds. *)
-let header_size n = n >= 0 && n <= 0xffff_ffff
-
-(* Refuses a watched launch whose threads per group, as the frame's ints set
-   them, exceed its function's most, as load and every submit refuse them
-   ([past_most]). An [x] or a [y] outside a header word, or that reads a
-   word the frame does not write, is left to the agent, and so is the
-   product with such a [z]. A loop, so each run allocates nothing here. *)
-let check_threads watch (f : frame) =
-  for i = 0 to Array.length watch - 1 do
-    let { kernel; sizes = x, y, z; most } = watch.(i) in
-    let x = watched_size f x
-    and y = watched_size f y
-    and z = watched_size f z in
-    let z = if header_size z then z else -1 in
-    if header_size x && header_size y && past_most ~most x y z then
-      invalid "%s runs at most %d threads per group; the frame sets %s" kernel
-        most (threads_of x y z)
-  done
-
 (* Submits [sub] over [buffers], which runs [p]'s words, naming the region
    [times] for the steps' times, and is its point. The words are placed on
    the host's queue when [submit] hands them over, so the next run writes
@@ -2197,7 +2096,6 @@ let check_threads watch (f : frame) =
    borrow, once per allocation and device. *)
 let run_words p sub ~times ~buffers (f : frame) =
   check_counts p.t f;
-  check_threads p.watch f;
   set_word p.words 0 p.entry;
   set_word p.words 8 times;
   for i = 0 to Array.length f.inputs - 1 do

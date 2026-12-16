@@ -50,7 +50,6 @@ type host = {
     send:transfer array ->
     receive:transfer array ->
     (rail, string) result;
-  threads : int -> int option array;
 }
 
 type device = { id : int }

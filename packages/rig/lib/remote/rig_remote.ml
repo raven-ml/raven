@@ -140,14 +140,7 @@ let rail m (peer : Rig_remote_abi.host option) ~send ~receive :
 (* Opening *)
 
 let open_host m (a : Wire.account) =
-  let record =
-    Rig_remote_abi.Host
-      {
-        machine = m.name;
-        rail = rail m;
-        threads = Proxy.threads;
-      }
-  in
+  let record = Rig_remote_abi.Host { machine = m.name; rail = rail m } in
   Rig.open_host ~machine:m.name (Proxy.device m.link a record)
 
 let machine_of_host h =

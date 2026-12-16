@@ -274,7 +274,7 @@ let encode_answer : type a. a Wire.request -> a -> string =
   | Wire.Open _ -> add_list b add_account v
   | Wire.Alloc _ -> add_u8 b (Bool.to_int v)
   | Wire.Map _ -> add_u8 b (Bool.to_int v)
-  | Wire.Load _ -> add_array b add_int_option v
+  | Wire.Load _ -> ()
   | Wire.Entry _ -> add_int_option b v
   | Wire.Rail _ -> ()
   | Wire.Capacity _ -> (
@@ -303,7 +303,7 @@ let decode_answer : type a. a Wire.request -> reader -> a =
     | Wire.Open _ -> list r account
     | Wire.Alloc _ -> bool r
     | Wire.Map _ -> bool r
-    | Wire.Load _ -> array r int_option
+    | Wire.Load _ -> ()
     | Wire.Entry _ -> int_option r
     | Wire.Rail _ -> ()
     | Wire.Capacity _ -> capacity r

@@ -453,18 +453,9 @@ val time : loaded -> frame -> int array
     [0]s.
 
     {!run} raises here, before the submission, for each refusal that comes
-    before any step. It also raises [Invalid_argument] here for a launch
-    whose threads per group exceed the most its function may have
-    ({!Rig.Image.threads}), where its three sizes read only words of the
-    frame's ints that no step may change and at least one size reads one,
-    as every {!Rig.submit} refuses them: [x] by [y] past the most whatever
-    [z] is, or the three. A size whose sum does not fit an [int] is left to
-    the agent. A step may change the ints where a [Submit] passes [Ints] in
-    a slot it writes or a [Move] writes [Ints], and a loop changes the word
-    [trip] it stores its trips in. The agent loads
-    and runs the program with the two functions below, and a run they refuse
-    or raise on at a step, such as any other launch with too many threads,
-    fails the job ([Rig_remote]'s failure section). *)
+    before any step. The agent loads and runs the program with the two functions
+    below, and a run they refuse or raise on at a step fails the job
+    ([Rig_remote]'s failure section). *)
 
 val load_received :
   ?rails:(int -> Rig_remote_abi.end_ option) ->
@@ -494,12 +485,3 @@ val run_received :
     [Error why] if [w] is malformed, or [program] or [region] gives nothing for
     an id it names, or the times' memory is not 8 bytes per step. Otherwise it
     raises as {!run} or {!time}. *)
-
-(**/**)
-
-val threads : loaded -> int option array
-(** [threads p] is, for each [Launch] part of [p]'s description in the order of
-    its steps, with a loop's body in place, the most threads a group of its
-    function may have, or [None] if its driver does not know it
-    ({!Rig.Image.threads}). On another machine, it is what the machine's agent
-    stated when it loaded [p] ({!section-machines}). *)

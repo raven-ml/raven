@@ -22,8 +22,8 @@
     job's key over both ends' nonces, the dialing end first:
 
     {v
-     accepting: "rig-job\n", version 18 (u32), 0, its nonce (32 bytes)
-                or "rig-job\n", version 18 (u32), 1 and why
+     accepting: "rig-job\n", version 19 (u32), 0, its nonce (32 bytes)
+                or "rig-job\n", version 19 (u32), 1 and why
      dialing:   its nonce (32 bytes), its process, the accepting end's
                 process, its proof (32 bytes)
      accepting: 0 and its proof (32 bytes)
@@ -100,7 +100,7 @@
 (** {1:handshakes Handshakes} *)
 
 val version : int
-(** [version] is the protocol's version, the handshake's: 18. Ends at other
+(** [version] is the protocol's version, the handshake's: 19. Ends at other
     versions refuse each other, so a request kind an end does not know never
     reaches it. Adding or removing a level of an x86-64
     host's [Rig.arch], which an account carries and [Rig_program.load]
@@ -223,10 +223,8 @@ type _ request =
   | Map : { id : int; device : int; region : int } -> bool request
       (** Maps the memory [region], of another device of the machine, on
           [device] as [id]: [false] if [device] cannot map it. *)
-  | Load : { id : int; binary : string } -> int option array request
-      (** Loads the program [binary] on the machine's host as [id]: the most
-          threads a group of each of its launches may have, in the order of
-          its steps with a loop's body in place. *)
+  | Load : { id : int; binary : string } -> unit request
+      (** Loads the program [binary] on the machine's host as [id]. *)
   | Entry : { image : int; name : string } -> int option request
       (** The function [name] of the image [image]: [None] if it has none. *)
   | Rail : {

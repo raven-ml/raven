@@ -122,14 +122,7 @@ let two_links () =
 
 let make_misuse () =
   with_job_link @@ fun far ->
-  let rig_host =
-    Rig_remote_abi.Host
-      {
-        machine = "m";
-        rail = no_rails;
-        threads = Proxy.threads;
-      }
-  in
+  let rig_host = Rig_remote_abi.Host { machine = "m"; rail = no_rails } in
   raises_match ~msg:"a host's record for device 1" Exn.invalid_arg (fun () ->
       Result.get_ok
         (Rig_gpu_support.opened
@@ -644,12 +637,7 @@ let closing_handover () =
     ok_or_fail
       (Rig.open_host ~machine
          (Proxy.device far (account 0 ~reaches:[])
-            (Rig_remote_abi.Host
-               {
-                 machine;
-                 rail = no_rails;
-                 threads = Proxy.threads;
-               })))
+            (Rig_remote_abi.Host { machine; rail = no_rails })))
   in
   let _, closed = spawn (fun () -> Link.close job) in
   Fun.protect
@@ -713,12 +701,7 @@ let with_raw_host f =
     ok_or_fail
       (Rig.open_host ~machine
          (Proxy.device far (account 0 ~reaches:[])
-            (Rig_remote_abi.Host
-               {
-                 machine;
-                 rail = no_rails;
-                 threads = Proxy.threads;
-               })))
+            (Rig_remote_abi.Host { machine; rail = no_rails })))
   in
   Fun.protect
     ~finally:(fun () ->
