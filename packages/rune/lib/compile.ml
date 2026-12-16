@@ -1850,7 +1850,8 @@ let issue st cs env (type r) base (op : r Nx.Prim.t) =
   let rig = op_rig st op in
   let device = Rig.name rig in
   match op with
-  | Check { ok; data; fail } -> check st cs env ok data fail
+  | Check { ok; data; fail; lanes } ->
+      check st cs env ok data (Nx.Prim.failure ~lanes fail)
   | _ ->
       (* A scatter combines into fresh storage, which {!lower} replaces by a
          donated argument's where the scatter's result takes it, or into the
@@ -4377,7 +4378,7 @@ let issue_checks t v slots s =
   in
   let (F f) = issued t.program t.forms in
   let ok = Nx.Repr.unsafe_of_array (Nx.Placement.devices f.placement) flag in
-  Nx.Prim.eval ~by (Check { ok; data = []; fail })
+  Nx.Prim.eval ~by (Check { ok; data = []; fail; lanes = 0 })
 
 (* A buffer for one element of [dt]. *)
 let one rig (type v s) (dt : (v, s) D.t) = Rig.Buffer.create rig (D.bytes dt 1)

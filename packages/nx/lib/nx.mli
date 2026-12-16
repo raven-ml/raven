@@ -6828,17 +6828,22 @@ module Prim : sig
         ok : (bool, Dtype.bool_elt, 'd) nx;
         data : ('d, 'e) data;
         fail : int array -> 'e -> exn;
+        lanes : int;
+            (** The leading axes of [ok] that are the lanes of maps around
+                the check, outermost first: [fail] receives the index past
+                them, and {!failure} names them. *)
       }
         -> unit t
-        (** Raises [fail i e] at the first index [i], in C order, where [ok]
-            is [false], [e] each of [data]'s elements at [i], in order: OCaml
-            values, which belong to no device set. Each value of [data] has
-            [ok]'s shape. An empty [ok] passes. It is computed where [ok]'s
-            bytes lie, and raises at the call on the host, and otherwise at a
-            {{!section-waiting}wait} on [ok]'s set. A check of one element
-            reduces nothing: its flag is that element, read on the device
-            that holds it, and its first index is [0], so it needs no
-            kernels. *)
+        (** Raises [failure ~lanes fail i e] at the first index [i], in C
+            order, where [ok] is [false], [e] each of [data]'s elements at
+            [i], in order: OCaml values, which belong to no device set. Each
+            value of [data] has [ok]'s shape, and [lanes] is at most its
+            number of axes. An empty [ok] passes. It is
+            computed where [ok]'s bytes lie, and raises at the call on the
+            host, and otherwise at a {{!section-waiting}wait} on [ok]'s set. A
+            check of one element reduces nothing: its flag is that element,
+            read on the device that holds it, and its first index is [0], so
+            it needs no kernels. *)
     | Attention : {
         prog : Nx_kernel.Prog.t;
         scale : float;
@@ -6892,6 +6897,16 @@ module Prim : sig
 
   val map : ('v 's 'd. ('v, 's, 'd) nx -> ('v, 's, 'd) nx) -> 'r t -> 'r t
   (** [map m op] is [op] with each operand [x] replaced by [m x]. *)
+
+  val lanes_named : int array -> string
+  (** [lanes_named k] is [", in lane k.(0), in lane k.(1), …"], how a failure
+      under maps names the lanes [k], outermost first; [""] for none. *)
+
+  val failure : lanes:int -> (int array -> 'e -> exn) -> int array -> 'e -> exn
+  (** [failure ~lanes fail] is the failure of a check whose index leads with
+      [lanes] lanes: at [i] it is [fail] at the index past them, an
+      [Invalid_argument m] becoming [Invalid_argument (m ^ lanes_named k)],
+      [k] the lanes' coordinates in [i]. It is [fail] for [lanes = 0]. *)
 
   val form : ('v, 's, 'd) nx -> ('v, 's, 'd) form
   (** [form x] is [x] without its bytes. *)

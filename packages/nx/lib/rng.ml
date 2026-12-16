@@ -717,7 +717,7 @@ let refuse (type v s) ~by name text ~show (p : (v, s, 'd) Value.t)
       (Format.asprintf "%s: %s at %a is %s, not in %s" by name pp_shape i
          (show v) text)
   in
-  Eval.eval ~by (Value.Check { ok; data = [ p ]; fail })
+  Eval.eval ~by (Value.Check { ok; data = [ p ]; fail; lanes = 0 })
 
 (* Checks the float parameter [p] of a sampler computing at [c] against [d]. *)
 let require ~by name d (p : (float, 's, 'd) Value.t) =
@@ -827,14 +827,14 @@ let require_range (type v r) ~by s (low : (v, r, 'd) Value.t option)
       let prog = above dt ~low:false in
       let ok = map dispatched ~by s prog D.Bool [| Value.Any high |] in
       let fail i (hi, ()) = fail i (show (D.zero dt)) hi in
-      Eval.eval ~by (Value.Check { ok; data = [ high ]; fail })
+      Eval.eval ~by (Value.Check { ok; data = [ high ]; fail; lanes = 0 })
   | Some low ->
       let low = Eval.broadcast ~by s low in
       let prog = above dt ~low:true in
       let loads = [| Value.Any low; Value.Any high |] in
       let ok = map dispatched ~by s prog D.Bool loads in
       let fail i (lo, (hi, ())) = fail i (show lo) hi in
-      Eval.eval ~by (Value.Check { ok; data = [ low; high ]; fail })
+      Eval.eval ~by (Value.Check { ok; data = [ low; high ]; fail; lanes = 0 })
 
 let randint ?key ?low high =
   let by = "Nx.Rng.randint" in

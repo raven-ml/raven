@@ -973,11 +973,10 @@ let rule (type r) n held i ~by (op : r Prim.t) : r =
   | Move (mv, x) -> results i ~by op (move i n ~by mv x)
   | Bitcast (dt, x) -> batched (Bitcast (dt, b x))
   | Place (q, x) -> results i ~by op (place i n ~by q x)
-  | Check { ok; data = d; fail } ->
-      (* Checked as one lane's, then a failure receives the index within the
-         failing lane. *)
+  | Check { ok; data = d; fail; lanes } ->
+      (* Checked as one lane's: the lane's axis leads, before the lanes of the
+         maps inside, and the evaluator names them all ({!Nx.Prim.failure}). *)
       Prim.results ~by (fun _ _ -> invalid_arg "Rune: a check's result") op;
-      let fail idx e = fail (Array.sub idx 1 (Array.length idx - 1)) e in
       let ok = b ok in
       (* A held lane's check passes. *)
       let ok =
@@ -987,7 +986,7 @@ let rule (type r) n held i ~by (op : r Prim.t) : r =
             let r = flags_at ~what:"Nx.check" h.running ok in
             Nx.logical_or ok (Nx.logical_not (along r ok))
       in
-      Prim.eval ~by (Check { ok; data = data i n d; fail })
+      Prim.eval ~by (Check { ok; data = data i n d; fail; lanes = lanes + 1 })
   | Attention a ->
       (* The lanes as a lead axis: the program's coordinates shift, and pools of
          lanes of their own are one pool of every lane's pages. A table read by
@@ -2116,8 +2115,8 @@ and switch_apart ~name ?held i axis n (sw : Program.switch) ~lcap ~bcaps =
   let zeros () =
     Array.map (fun f -> Loops.filled ~zero:true (Program.stacked n f)) results
   in
-  (* Each running lane's index in range, a check, naming the first lane
-     outside. *)
+  (* Each running lane's index in range, a check of this map's lane, which
+     the failure names as it names those of the maps around it. *)
   let inside =
     Nx.logical_and (Nx.greater_equal_s b 0l) (Nx.less_s b (Int32.of_int nb))
   in
@@ -2128,10 +2127,11 @@ and switch_apart ~name ?held i axis n (sw : Program.switch) ~lcap ~bcaps =
         Nx.logical_or inside
           (Nx.logical_not (flags_at ~what:sw.name h.running b))
   in
-  Nx.check Nx.Ptree.tensor ok b (fun at k ->
-      Invalid_argument
-        (Printf.sprintf "%s: index %ld outside 0 .. %d, in lane %d" sw.name
-           (Nx.item [] k) (nb - 1) at.(0)));
+  let fail _ (k, ()) =
+    Invalid_argument
+      (Printf.sprintf "%s: index %ld outside 0 .. %d" sw.name k (nb - 1))
+  in
+  Prim.eval ~by:sw.name (Check { ok; data = [ b ]; fail; lanes = 1 });
   let chose k = Program.V (Nx.equal_s b (Int32.of_int k)) in
   (* The lanes that run branch [k]: those that chose it, of those running. *)
   let takes k =

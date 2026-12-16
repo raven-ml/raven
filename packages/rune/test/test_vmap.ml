@@ -1572,6 +1572,22 @@ let test_check () =
           x)
         xs)
 
+(* Under two maps a failure names both lanes, outermost first, eagerly and
+   compiled, and a map of a compiled function's check alike: lane 1 of the
+   outer map, lane 0 of the inner, index 2. *)
+let test_check_lanes () =
+  let xs = Nx.create f64 [| 2; 3; 4 |] (Array.init 24 Float.of_int) in
+  let inner x =
+    Nx.check T.tensor (Nx.less_s x 14.) x (fun i d ->
+        Invalid_argument
+          (Printf.sprintf "x = %g at %d" (Nx.item [] d) i.(0)));
+    x
+  in
+  let sub = "x = 14 at 2, in lane 1, in lane 0" in
+  invalid ~sub (fun () -> Rune.vmap' (Rune.vmap' inner) xs);
+  invalid ~sub (fun () -> Rune.jit' (Rune.vmap' (Rune.vmap' inner)) xs);
+  invalid ~sub (fun () -> Rune.vmap' (Rune.vmap' (Rune.jit' inner)) xs)
+
 (* A draw without a key is one every lane shares; one from each lane's key is
    its own. *)
 let test_draws () =
@@ -1759,6 +1775,8 @@ let () =
                batch_of_one law_batch_of_one;
              test "a creation, reading no lane, is computed once" test_bare;
              test "a check raises its first failing lane's exception" test_check;
+             test "a check under two maps names both lanes, outermost first"
+               test_check_lanes;
            ];
          group "lane_count"
            [

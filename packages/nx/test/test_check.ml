@@ -46,7 +46,7 @@ let pass _ _ = Failure "the check passed its data"
 
 (* A check of nx's primitive, its data a list of arrays. *)
 let check ok data fail =
-  Nx.Prim.eval ~by:"test" (Nx.Prim.Check { ok; data; fail })
+  Nx.Prim.eval ~by:"test" (Nx.Prim.Check { ok; data; fail; lanes = 0 })
 
 (* A device whose queue runs only when the test runs it or a wait sleeps on it,
    its memory the host's where [host_visible]. *)
@@ -617,6 +617,17 @@ let checks =
   group "checks"
     [
       at_call;
+      test "a check of more lanes than its flag has axes is refused"
+        (fun () ->
+          refuses ~by:"test" (fun () ->
+              Nx.Prim.eval ~by:"test"
+                (Nx.Prim.Check
+                   {
+                     ok = Nx.create Nx.bool [| 3 |] [| true; false; true |];
+                     data = [];
+                     fail = (fun _ () -> Failed 0);
+                     lanes = 2;
+                   })));
       test "a wait raises a failure another domain issued" (fun () ->
           Domain.join (Domain.spawn (fun () -> s_side.issue true 8));
           raises (Failed 8) (fun () -> s_side.wait Sync);

@@ -8970,7 +8970,7 @@ let check s ok data fail =
   in
   let (Datum (d, read)) = datum leaves in
   let fail i e = fail i (Ptree.rebuild s ~like:skeleton (read e)) in
-  Eval.eval ~by (Value.Check { ok; data = d; fail })
+  Eval.eval ~by (Value.Check { ok; data = d; fail; lanes = 0 })
 
 (* The interval of [p · c_{n-1}] among the running maximum [c] of the
    positive weights' prefix sums. A zero weight's prefix sum is masked to 0,
@@ -9309,6 +9309,7 @@ module Prim = struct
         ok : (bool, Dtype.bool_elt, 'd) Value.t;
         data : ('d, 'e) data;
         fail : int array -> 'e -> exn;
+        lanes : int;
       }
         -> unit t
     | Attention : {
@@ -9334,6 +9335,8 @@ module Prim = struct
   let operands = Prim.operands
   let iteri = Prim.iteri
   let map = Prim.map
+  let lanes_named = Prim.lanes_named
+  let failure = Prim.failure
   let form = Prim.form
   let results = Prim.results
   let iter_results = Prim.iter_results

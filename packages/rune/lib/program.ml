@@ -1833,8 +1833,7 @@ and lane_names shape i =
       index.(d) <- !rest mod shape.(d);
       rest := !rest / shape.(d)
     done;
-    String.concat ""
-      (Array.to_list (Array.map (Printf.sprintf ", in lane %d") index))
+    Nx.Prim.lanes_named index
 
 (* Pruning *)
 

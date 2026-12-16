@@ -303,6 +303,7 @@ and _ prim =
       ok : (bool, Nx_array.Dtype.bool_elt, 'd) t;
       data : ('d, 'e) data;
       fail : int array -> 'e -> exn;
+      lanes : int;
     }
       -> unit prim
   | Attention : {

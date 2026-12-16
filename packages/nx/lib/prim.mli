@@ -209,6 +209,12 @@ val home : 'r prim -> unit Devices.placement option
 val map : ('v 's 'd. ('v, 's, 'd) t -> ('v, 's, 'd) t) -> 'r prim -> 'r prim
 (** [map m op] is [op] with each operand [x] replaced by [m x]. *)
 
+val lanes_named : int array -> string
+(** See {!Nx.Prim.lanes_named}. *)
+
+val failure : lanes:int -> (int array -> 'e -> exn) -> int array -> 'e -> exn
+(** See {!Nx.Prim.failure}. *)
+
 val mapi :
   ('v 's 'd. int -> ('v, 's, 'd) t -> ('v, 's, 'd) t) -> 'r prim -> 'r prim
 (** [mapi m op] is [op] with each operand [x] at position [i] in {!val-operands}

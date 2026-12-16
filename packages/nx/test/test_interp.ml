@@ -855,6 +855,7 @@ let ill_formed () =
             ok = Nx.less x x;
             data = [ y ];
             fail = (fun _ _ -> Failure "fails");
+            lanes = 0;
           } );
   ]
   @ misplaced ()
@@ -1057,7 +1058,13 @@ let counted_cases () =
     (Case ("svd", Linalg (Svd { factors = Reduced; dtype = f32; a = m })), 3);
     ( Case
         ( "check",
-          Check { ok = Nx.less x x; data = []; fail = (fun _ () -> Exit) } ),
+          Check
+            {
+              ok = Nx.less x x;
+              data = [];
+              fail = (fun _ () -> Exit);
+              lanes = 0;
+            } ),
       0 );
   ]
 
@@ -2278,7 +2285,8 @@ let operand_rows =
         fun () ->
           let ok = z Nx.bool [| 2 |] and d0 = z f32 [| 2 |] in
           let d1 = z Nx.int32 [| 2 |] in
-          ( Check { ok; data = [ d0; d1 ]; fail = (fun _ _ -> Exit) },
+          ( Check
+              { ok; data = [ d0; d1 ]; fail = (fun _ _ -> Exit); lanes = 0 },
             [ V ok; V d0; V d1 ] ) );
     Ops
       ( "a transform's operand",

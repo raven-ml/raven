@@ -950,6 +950,10 @@ val check_transpose :
     ([Nx.item: the value is traced by Rune.vmap]), so an OCaml [if] cannot take
     one branch per lane: {!switch} does, and {!Nx.where} selects per lane.
 
+    {b Failures.} A check that fails in a lane, as {!Nx.check}'s, raises its
+    [Invalid_argument] with [", in lane k"] for each map around it, outermost
+    first ({!Nx.Prim.failure}): [x = 14 at 2, in lane 1, in lane 0].
+
     {b Held lanes.} Where an {!iterate}'s lanes stop apart, or a {!switch}'s
     lanes take different branches, a lane may be {e held}: it computes at its
     {e donor}, the first lane that runs, on the donor's values detached, its own

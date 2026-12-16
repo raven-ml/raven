@@ -628,6 +628,9 @@ The changes most ported code meets:
 
 New:
 
+- A check that fails under `Rune.vmap`, an `Nx.check` or one of rune's own,
+  names the lane of each map around it, outermost first:
+  `x = 14 at 2, in lane 1, in lane 0`.
 - Compiled attention over float16 or bfloat16 on an NVIDIA GPU runs faster with
   the same bits, over 8 heads of 2048 rows of 64 dimensions on an RTX 5000 Ada
   in 93 us, from 108, and its gradient in 0.37 ms, from 0.55.

@@ -151,14 +151,20 @@ let flagged (type d e) (e : Partition.engine) ~by here
     | [] -> []
     | x :: rest -> alone e ~by here x :: placed rest
   in
-  let op = Check { ok = alone e ~by here ok; data = placed data; fail } in
+  let op =
+    Check { ok = alone e ~by here ok; data = placed data; fail; lanes = 0 }
+  in
   e.run ~by ~origin:Prim.no_origin here [||] op
 
 let rec partition : type r. Partition.engine -> by:string -> r prim -> r =
  fun e ~by op ->
   match op with
   | Place (p, x) -> Partial.place e ~by p x
-  | Check { ok; data; fail } ->
+  | Check ({ fail; lanes; _ } as c) when lanes > 0 ->
+      ignore (Prim.layouts ~by op);
+      let fail = Prim.failure ~lanes fail in
+      partition e ~by (Check { c with fail; lanes = 0 })
+  | Check { ok; data; fail; _ } ->
       ignore (Prim.layouts ~by op);
       split_check e ~by ok data fail
   | _ -> partitioned e ~by (Prim.route ~by op) op
@@ -505,7 +511,7 @@ let check (type d e) ~by (ok : (bool, D.bool_elt, d) t) (data : (d, e) data)
           r =
        fun ~by ?into ~origin here layouts op ->
         match op with
-        | Check { ok; data; fail } ->
+        | Check { ok; data; fail; _ } ->
             Check.add ~devices n (one_flag ok data fail)
         | _ -> Exec.eager.run ~by ?into ~origin here layouts op
       in
@@ -513,9 +519,16 @@ let check (type d e) ~by (ok : (bool, D.bool_elt, d) t) (data : (d, e) data)
 
 let rec run : type r. by:string -> r prim -> r =
  fun ~by op ->
-  match Prim.home op with
-  | Some p -> Exec.windows ~by p (Prim.layouts ~by op) op
-  | None -> general ~by op
+  match op with
+  | Check ({ fail; lanes; _ } as c) when lanes > 0 ->
+      (* The maps around the check are done: its failure names their lanes. *)
+      ignore (Prim.layouts ~by op);
+      let fail = Prim.failure ~lanes fail in
+      run ~by (Check { c with fail; lanes = 0 })
+  | _ -> (
+      match Prim.home op with
+      | Some p -> Exec.windows ~by p (Prim.layouts ~by op) op
+      | None -> general ~by op)
 
 (* The raising walk, a closure over [by], is built only for an operand that
    fails. *)
@@ -616,7 +629,7 @@ and plain : type r. by:string -> r prim -> r =
  fun ~by op ->
   match op with
   | Place (p, x) -> placed ~by p x
-  | Check { ok; data; fail } ->
+  | Check { ok; data; fail; _ } ->
       ignore (Prim.layouts ~by op);
       check ~by ok data fail
   | _ -> routed ~by (Prim.route ~by op) op
@@ -635,7 +648,7 @@ and routed : type r.
  fun ~by ?into ?cut r op ->
   match op with
   | Place (p, x) -> placed ~by p x
-  | Check { ok; data; fail } -> check ~by ok data fail
+  | Check { ok; data; fail; _ } -> check ~by ok data fail
   | _ -> (
       match (into, cut) with
       | None, None -> partitioned Exec.eager ~by r op

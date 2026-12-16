@@ -862,6 +862,19 @@ let mapi : type r.
       then op
       else Attention { a with q; kv; lengths; starts; loads }
 
+(* Checks under maps *)
+
+let lanes_named k =
+  String.concat "" (Array.to_list (Array.map (Printf.sprintf ", in lane %d") k))
+
+let failure ~lanes fail =
+  if lanes = 0 then fail
+  else fun i e ->
+    match fail (Array.sub i lanes (Array.length i - lanes)) e with
+    | Invalid_argument m ->
+        Invalid_argument (m ^ lanes_named (Array.sub i 0 lanes))
+    | x -> x
+
 let map : type r.
     ('v 's 'd. ('v, 's, 'd) t -> ('v, 's, 'd) t) -> r prim -> r prim =
  fun m op -> mapi (fun _ x -> m x) op
@@ -2457,8 +2470,10 @@ let layouts : type r. by:string -> r prim -> L.t array =
         | Array { a; _ }, Some _ -> Nx_array.layout a
         | _ -> contiguous s);
       |]
-  | Check { ok; data; _ } ->
+  | Check { ok; data; lanes; _ } ->
       let s = shape ok in
+      if lanes < 0 || lanes > Array.length s then
+        invalid_argf "%s: %d lanes for a flag of shape %a" by lanes pp_shape s;
       List.iteri
         (fun i (Any x) ->
           if shape x <> s then
