@@ -34,15 +34,14 @@ let uint i = u64 (Int64.of_int i)
 let two32 = 0x1_0000_0000L
 let block ~key i = E.threefry i key
 
-(* A block's two words, uint64 nodes below 2^32: word 0 is its low half and
-   word 1 its high half. *)
-let word0 t = E.(t land u64 0xFFFF_FFFFL)
-let word1 t = E.(t / u64 two32)
+(* A word is the low 32 bits of a uint64 node, whatever its high bits: a
+   block's first word is the block itself, its second the block's high half. *)
+let high t = E.(t / u64 two32)
 
-(* Word [j] of a draw, a uint64 node below 2^32. *)
+(* Word [j] of a draw. *)
 let word ~key j =
   let t = block ~key E.(j / u64 2L) in
-  E.(where (j land u64 1L = u64 0L) (word0 t) (word1 t))
+  E.(where (j land u64 1L = u64 0L) t (high t))
 
 (* The largest [p] such that every multiple of 2^-p in [0, 1) is a value of
    [dt]: the significand's width where the format reaches 2^-p, else the
@@ -78,7 +77,7 @@ let rounded (type v s w r) (dt : (v, s) D.t) (x : (w, r) E.t) : (v, s) E.t =
 
 (* 53 random bits of the block [t], a uint64 node below 2^53: its low word's
    low 21 bits over its high word. *)
-let bits53 t = E.(((t land u64 0x1F_FFFFL) * u64 two32) + word1 t)
+let bits53 t = E.(((t land u64 0x1F_FFFFL) * u64 two32) + high t)
 
 (* Uniform draws in [0, 1) of the compute dtype [c], exact, so each is a
    multiple of 2^-p below 1: at float32, from the word [w], its low [p] bits
@@ -115,7 +114,7 @@ let uniforms (type s) ~key ~p (c : (float, s) D.t) j n : (float, s) E.t array =
       let blocks = Array.init b block in
       Array.init n (fun m ->
           let t = blocks.(m / 2) in
-          of_word ~p c (if m mod 2 = 0 then word0 t else word1 t))
+          of_word ~p c (if m mod 2 = 0 then t else high t))
 
 (* Programs by dtype. A sampler's program depends on its dtypes alone, so it
    is lowered once per dtype, into the slot of the dtype's code, and kept.
@@ -1752,7 +1751,7 @@ let gumbel_noise (type s) ~key (c : (float, s) D.t) j : (float, s) E.t =
   let b, k =
     match c with
     | D.Float64 -> (53, bits53 (block ~key j))
-    | _ -> (32, word ~key j)
+    | _ -> (32, E.(word ~key j land u64 0xFFFF_FFFFL))
   in
   let scale = lit c (Float.ldexp 1. (-b)) in
   let half = lit c 0.5 in
