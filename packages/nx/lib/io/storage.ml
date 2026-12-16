@@ -95,13 +95,6 @@ let value ~big b (D.Any dt as any) layout =
 
 (* Saving *)
 
-(* [as_bytes a] is the bytes of [a], C-contiguous and of a dtype of a byte or
-   more, as a uint8 vector over [a]'s buffer. *)
-let as_bytes a =
-  let n = D.bytes (A.dtype a) (L.numel (A.layout a)) in
-  let b = Option.get (A.bitcast D.Uint8 a) in
-  Option.get (A.move (A.Move.Reshape (Iarray.of_array [| n |])) b)
-
 (* [x]'s array is read in place where it is C-contiguous and in the host's byte
    order is the file's; otherwise a copy holds what the file holds. On a
    big-endian host the swap comes first, on [x]'s set, and its result is fresh
@@ -110,5 +103,4 @@ let with_bytes ~by x f =
   let x = if Sys.big_endian then byteswap x else x in
   Nx.Repr.read ~by x @@ fun a ->
   let a = if L.is_contiguous (A.layout a) then a else A.copy a in
-  A.read (as_bytes a) (fun g ->
-      f (Bigarray.array1_of_genarray g))
+  A.read (Option.get (A.bitcast D.Uint8 a)) f

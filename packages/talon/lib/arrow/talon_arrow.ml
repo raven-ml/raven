@@ -80,7 +80,7 @@ let next_node c =
 
 let fresh n =
   let a = Nx_array.host Nx.uint8 [| n |] in
-  (a, Bigarray.array1_of_genarray (Nx_array.bigarray a))
+  (a, Nx_array.bigarray a)
 
 (* A Zstandard block regenerates at most 128 KiB (RFC 8878, Block_Maximum_Size)
    from at least four bytes, and LZ4's length bytes add at most 255 each, so a
@@ -205,8 +205,8 @@ let views c path s n =
   done;
   let a, out = fresh !total in
   let d = Nx_array.host Nx.int64 [| n + 1 |] in
-  Nx_array.write d (fun g ->
-      let off = Bigarray.array1_of_genarray g and o = ref 0 in
+  Nx_array.write d (fun off ->
+      let o = ref 0 in
       for i = 0 to n - 1 do
         A1.unsafe_set off i (Int64.of_int !o);
         let l = I.word s.ba (at i) in
@@ -242,8 +242,7 @@ let decimals (type a) path ~scale ~width (t : a Type.t) ba first n valid :
       | Error why -> fail "column %S: a decimal value %s" path why)
   | Int64 ->
       let a = Nx_array.host Nx.int64 [| n |] in
-      Nx_array.write a (fun g ->
-          let out = Bigarray.array1_of_genarray g in
+      Nx_array.write a (fun out ->
           for i = 0 to n - 1 do
             if valid i then begin
               if not (Decimal.unscaled ba ~first:(at i) ~len:w ~big:false out i)

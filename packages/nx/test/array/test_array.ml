@@ -1661,8 +1661,8 @@ let test_to_device_io_views () =
 let test_bigarray () =
   let a = floats32 [| 2; 3 |] [| 0.; 1.; 2.; 3.; 4.; 5. |] in
   let g = A.bigarray a in
-  equal ints [| 2; 3 |] (Bigarray.Genarray.dims g);
-  Bigarray.Genarray.set g [| 1; 2 |] 9.;
+  equal int 6 (Bigarray.Array1.dim g);
+  g.{5} <- 9.;
   equal (values f32) [| 9. |] [| A.get a [| 1; 2 |] |];
   let t = Option.get (A.move (M.Permute [| 1; 0 |]) a) in
   raises_match (Exn.invalid_arg ~sub:"not C-contiguous") (fun () ->
@@ -1678,7 +1678,7 @@ let test_bigarray () =
          a)
   in
   let g = A.bigarray row in
-  equal float_exact 9. (Bigarray.Genarray.get g [| 0; 2 |]);
+  equal float_exact 9. g.{2};
   claimed ~msg:"never taken after bigarray" (A.buffer a)
 
 (* Bigarray's kind for a dtype, where Bigarray has the format. *)
@@ -1696,15 +1696,18 @@ let kind : type v s. (v, s) D.t -> (v, s) Bigarray.kind option = function
   | D.Complex64 -> Some Bigarray.complex32
   | _ -> None
 
-(* [bigarray] of a host array holds its elements if the array is C-contiguous,
-   of rank at most 16 and of a dtype Bigarray has a kind for, and raises
-   naming itself otherwise. *)
+(* The elements of a bigarray. *)
+let elements g = Array.init (Bigarray.Array1.dim g) (fun i -> g.{i})
+
+(* [bigarray] of a host array holds its elements in C order if the array is
+   C-contiguous and of a dtype Bigarray has a kind for, and raises naming itself
+   otherwise. *)
 let law_bigarray (Case (a, m)) =
   let check : type v s. (v, s) A.t -> unit =
    fun a ->
     let l = A.layout a in
     let has_kind = Option.is_some (kind (A.dtype a)) in
-    let fits = L.is_contiguous l && L.rank l <= 16 in
+    let fits = L.is_contiguous l in
     cover "no kind" (not has_kind);
     cover "raises" (has_kind && not fits);
     cover "a bigarray" (has_kind && fits);
@@ -1716,13 +1719,7 @@ let law_bigarray (Case (a, m)) =
         raises_match (Exn.invalid_arg ~sub:"Nx_array.bigarray") (fun () ->
             A.bigarray a)
     | Some _ ->
-        let g = A.bigarray a in
-        let s = Iarray.to_array (L.shape l) in
-        equal ints s (Bigarray.Genarray.dims g);
-        equal
-          (values (A.dtype a))
-          (A.to_array a)
-          (Array.of_list (List.map (Bigarray.Genarray.get g) (indices s)))
+        equal (values (A.dtype a)) (A.to_array a) (elements (A.bigarray a))
   in
   match Option.bind m (fun m -> A.move m a) with
   | Some b -> check b
@@ -1734,13 +1731,10 @@ let test_of_bigarray_misaligned () =
   let a = A.of_bigarray D.Int16 (S.int16_at 2 4) in
   equal iints [| 4 |] (L.shape (A.layout a))
 
+(* An array of more axes than a Bigarray has. *)
 let test_bigarray_rank () =
-  let a = A.create Rig.host D.Uint8 (Iarray.init 16 (Fun.const 1)) in
-  equal ints (Array.make 16 1)
-    (Bigarray.Genarray.dims (A.bigarray a));
-  let a = A.create Rig.host D.Uint8 (Iarray.init 17 (Fun.const 1)) in
-  raises_match (Exn.invalid_arg ~sub:"at most 16") (fun () ->
-      A.bigarray a)
+  let a = A.of_array D.Uint8 (Iarray.init L.max_rank (Fun.const 1)) [| 7 |] in
+  equal (array int) [| 7 |] (elements (A.bigarray a))
 
 (* [bigarray] waits for the work on its array's memory: a Late device's store
    into a host array it borrowed, pending until a wait sleeps on the device. A
@@ -1755,7 +1749,7 @@ let test_wait_bigarray () =
     (Rig.signaled d, Rig.submitted d);
   let g = A.bigarray a in
   equal (values f32) [| 3.; 4. |]
-    (Array.init 2 (fun i -> Bigarray.Genarray.get g [| i |]))
+    (Array.init 2 (fun i -> g.{i}))
 
 let test_of_bigarray () =
   let g =
@@ -1777,9 +1771,9 @@ let read_fails ?msg substring f =
       Exn.invalid_arg ~sub:"Nx_array.read" e && Exn.invalid_arg ~sub:substring e)
     f
 
-(* [read] passes a bigarray of a C-contiguous array's shape holding its
-   elements, on the host and on a software device, and refuses a strided one and
-   a dtype Bigarray has no kind for. It leaves no claim. *)
+(* [read] passes a bigarray of a C-contiguous array's elements in C order, on the
+   host and on a software device, and refuses a strided one and a dtype Bigarray
+   has no kind for. It leaves no claim. *)
 let law_read (Case (a, m)) =
   let check : type v s. (v, s) A.t -> Rig.Buffer.t =
    fun a ->
@@ -1795,15 +1789,7 @@ let law_read (Case (a, m)) =
         read_fails (if contiguous then "Bigarray kind" else "contiguous")
           (fun () -> A.read a ignore)
     | Some _ when contiguous ->
-        let s = Iarray.to_array (L.shape l) in
-        let elements g =
-          Array.of_list (List.map (Bigarray.Genarray.get g) (indices s))
-        in
-        let dims, xs =
-          A.read a (fun g -> (Bigarray.Genarray.dims g, elements g))
-        in
-        equal ints s dims;
-        equal (values (A.dtype a)) (A.to_array a) xs
+        equal (values (A.dtype a)) (A.to_array a) (A.read a elements)
     | Some _ -> read_fails "contiguous" (fun () -> A.read a ignore));
     A.buffer (retaken a)
   in
@@ -1828,7 +1814,7 @@ let law_read (Case (a, m)) =
   in
   ignore (check (Option.get (A.borrow (Lazy.force memory) a)))
 
-(* [write] passes a bigarray of a C-contiguous array's shape over its own
+(* [write] passes a bigarray of a C-contiguous array's elements over its own
    bytes: it reads the array's elements, and what it stores is the array's
    elements afterwards. Here it stores them in reverse. It refuses a strided
    array and a dtype Bigarray has no kind for, and leaves no claim. *)
@@ -1850,21 +1836,15 @@ let law_write (Case (a, m)) =
     (match kind (A.dtype a) with
     | None -> if contiguous then fails "Bigarray kind"
     | Some _ when contiguous ->
-        let s = Iarray.to_array (L.shape l) in
-        let idxs = Array.of_list (indices s) in
-        let n = Array.length idxs in
         let before = A.to_array a in
+        let n = Array.length before in
         let seen =
           A.write a (fun g ->
-              let xs = Array.map (Bigarray.Genarray.get g) idxs in
-              Array.iteri
-                (fun k i -> Bigarray.Genarray.set g i xs.(n - 1 - k))
-                idxs;
-              (Bigarray.Genarray.dims g, xs))
+              let xs = elements g in
+              Array.iteri (fun k x -> g.{n - 1 - k} <- x) xs;
+              xs)
         in
-        equal ints s (fst seen);
-        equal ~msg:"read through the bigarray" (values (A.dtype a)) before
-          (snd seen);
+        equal ~msg:"read through the bigarray" (values (A.dtype a)) before seen;
         equal ~msg:"stored through the bigarray" (values (A.dtype a))
           (Array.init n (fun k -> before.(n - 1 - k)))
           (A.to_array a)
@@ -1892,8 +1872,8 @@ let test_host () =
     (Iarray.of_array [| 2; 3 |])
     (L.shape (A.layout a));
   A.write a (fun g ->
-      Bigarray.Genarray.fill g 0L;
-      Bigarray.Genarray.set g [| 1; 2 |] 7L);
+      Bigarray.Array1.fill g 0L;
+      g.{5} <- 7L);
   equal (array int64) [| 0L; 0L; 0L; 0L; 0L; 7L |] (A.to_array a)
 
 (* The claim holds while [f] runs and ends when it returns or raises, leaving
@@ -1911,34 +1891,26 @@ let test_read_refuses () =
       A.read off ignore);
   let dead = floats32 [| 2 |] [| 1.; 2. |] in
   kill (A.buffer dead);
-  read_fails ~msg:"dead" "consumed by the test" (fun () ->
-      A.read dead ignore);
-  let a = A.create Rig.host D.Uint8 (Iarray.init 16 (Fun.const 1)) in
-  equal ~msg:"16 axes" ints (Array.make 16 1)
-    (A.read a Bigarray.Genarray.dims);
-  let a = A.create Rig.host D.Uint8 (Iarray.init 17 (Fun.const 1)) in
-  read_fails ~msg:"17 axes" "17" (fun () ->
-      A.read a ignore)
+  read_fails ~msg:"dead" "consumed by the test" (fun () -> A.read dead ignore)
 
 (* An array with no element passes an empty bigarray, wherever its memory
    lies. *)
 let test_read_empty () =
-  let dims d = A.read (A.create d f32 [| 2; 0 |]) Bigarray.Genarray.dims in
-  equal ~msg:"on the host" ints [| 2; 0 |] (dims Rig.host);
-  equal ~msg:"off the host" ints [| 2; 0 |] (dims (S.off_host ()))
+  let length d = A.read (A.create d f32 [| 2; 0 |]) Bigarray.Array1.dim in
+  equal ~msg:"on the host" int 0 (length Rig.host);
+  equal ~msg:"off the host" int 0 (length (S.off_host ()))
 
 let test_write_empty () =
-  let dims d = A.write (A.create d f32 [| 2; 0 |]) Bigarray.Genarray.dims in
-  equal ~msg:"on the host" ints [| 2; 0 |] (dims Rig.host);
-  equal ~msg:"off the host" ints [| 2; 0 |] (dims (S.off_host ()))
+  let length d = A.write (A.create d f32 [| 2; 0 |]) Bigarray.Array1.dim in
+  equal ~msg:"on the host" int 0 (length Rig.host);
+  equal ~msg:"off the host" int 0 (length (S.off_host ()))
 
 let test_wait_read () =
   let d, _ = late () in
   let a = on_late d [| 0.; 0. |] in
   pending a [| 3.; 4. |];
   equal (values f32) [| 3.; 4. |]
-    (A.read a (fun g ->
-         Array.init 2 (fun i -> Bigarray.Genarray.get g [| i |])));
+    (A.read a elements);
   released (A.buffer a)
 
 (* Calls over an array of a lost device: its work faulted, or the device
@@ -2185,7 +2157,7 @@ let tests =
         prop ~count:500 "views a C-contiguous host array and raises otherwise"
           case law_bigarray;
         test "refuses an array off Rig.host" test_bigarray_off_rig_host;
-        test "takes up to 16 axes" test_bigarray_rank;
+        test "takes an array of any rank" test_bigarray_rank;
         test "refuses a dead buffer off the host" test_dead_bigarray;
         test "raises Lost for memory a lost device's work must precede"
           test_bigarray_lost;

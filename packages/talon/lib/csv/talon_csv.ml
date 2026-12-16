@@ -200,7 +200,6 @@ let no_texts =
    once collected. They are filled under write claims and become the column's
    values with no copy. *)
 let host dt n = Nx_array.host dt [| n |]
-let write a f = Nx_array.write a (fun g -> f (Bigarray.array1_of_genarray g))
 let value a = Nx.Repr.unsafe_of_array Nx.Host.v a
 
 (* [texts ~quote ~nulls s j ~first ~rows] is the binary column of field [j] of
@@ -215,8 +214,8 @@ let texts ~quote ~nulls s j ~first ~rows =
   let data = host Nx.uint8 !total and offsets = host Nx.int64 (rows + 1) in
   let validity = ref None in
   let used =
-    write data @@ fun data ->
-    write offsets @@ fun offsets ->
+    Nx_array.write data @@ fun data ->
+    Nx_array.write offsets @@ fun offsets ->
     A1.unsafe_set offsets 0 0L;
     let o = ref 0 in
     (* [row i] copies the field of row [i] unless [null], and ends it. *)
@@ -240,7 +239,7 @@ let texts ~quote ~nulls s j ~first ~rows =
     let masked i0 =
       let a = host Nx.uint8 ((rows + 7) / 8) in
       validity := Some a;
-      write a @@ fun v ->
+      Nx_array.write a @@ fun v ->
       A1.fill v 0xFF;
       for i = i0 to rows - 1 do
         let null = is_null nulls s (first + i) j in

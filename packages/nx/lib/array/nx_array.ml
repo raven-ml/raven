@@ -775,9 +775,6 @@ let borrow d a =
 
 (* Bigarrays *)
 
-(* The most axes a Bigarray has. *)
-let bigarray_max_rank = 16
-
 (* The bytes of [a], a C-contiguous array of elements of [k]'s width. *)
 let bigarray_bytes k a =
   let l = a.layout and w = Bigarray.kind_size_in_bytes k in
@@ -785,20 +782,9 @@ let bigarray_bytes k a =
   if first = 0 && length = Buffer.length a.buffer then a.buffer
   else Buffer.view a.buffer ~first ~length
 
-(* A vector's bigarray is the flat one, with no reshape to allocate. *)
-let of_flat a flat =
-  let g = Bigarray.genarray_of_array1 flat in
-  if Layout.rank a.layout = 1 then g
-  else Bigarray.reshape g (Iarray.to_array (Layout.shape a.layout))
-
-(* Raises naming [fn] unless a bigarray of [l]'s shape lies over the bytes of
-   an array laid out by [l]: C-contiguous, of at most Bigarray's axes. *)
-let bigarray_fits fn l =
+let check_contiguous fn l =
   if not (Layout.is_contiguous l) then
-    invalid_argf "%s: %a is not C-contiguous" fn Layout.pp l;
-  if Layout.rank l > bigarray_max_rank then
-    invalid_argf "%s: %d axes, a bigarray has at most %d" fn (Layout.rank l)
-      bigarray_max_rank
+    invalid_argf "%s: %a is not C-contiguous" fn Layout.pp l
 
 (* The kind [a]'s dtype stores, which its type fixes, or a raise naming [fn]
    for a dtype Bigarray has no kind for. *)
@@ -810,13 +796,13 @@ let kind (type v s) fn (a : (v, s) t) : (v, s) Bigarray.kind =
 let bigarray a =
   let fn = "Nx_array.bigarray" in
   live fn a.buffer;
-  bigarray_fits fn a.layout;
+  check_contiguous fn a.layout;
   let k = kind fn a in
   let d = device a in
   if not (Rig.equal d Rig.host) then
     invalid_argf "%s: the array is on %a, and a bigarray needs Rig.host's memory"
       fn Rig.pp d;
-  of_flat a (Buffer.export (bigarray_bytes k a) k)
+  Buffer.export (bigarray_bytes k a) k
 
 (* [read] and [write] take the door's claims as [door] does, inline, so that a
    call allocates no closure or cell for its result; a refusal names the
@@ -826,7 +812,7 @@ let bigarray a =
 
 let read a f =
   let fn = "Nx_array.read" in
-  bigarray_fits fn a.layout;
+  check_contiguous fn a.layout;
   let k = kind fn a in
   let operands : any iarray = [| Any a |] in
   match admit [||] operands with
@@ -834,7 +820,7 @@ let read a f =
       match
         if Layout.numel a.layout > 0 && host_address a.buffer < 0 then
           refused fn Off_host [ Any a ];
-        Buffer.read (bigarray_bytes k a) k (fun flat -> f (of_flat a flat))
+        Buffer.read (bigarray_bytes k a) k f
       with
       | r ->
           release [||] operands;
@@ -846,7 +832,7 @@ let read a f =
 
 let write a f =
   let fn = "Nx_array.write" in
-  bigarray_fits fn a.layout;
+  check_contiguous fn a.layout;
   let k = kind fn a in
   let operands : any iarray = [| Any a |] in
   match admit operands [||] with
@@ -854,7 +840,7 @@ let write a f =
       match
         if Layout.numel a.layout > 0 && host_address a.buffer < 0 then
           refused fn Off_host [ Any a ];
-        Buffer.write (bigarray_bytes k a) k (fun flat -> f (of_flat a flat))
+        Buffer.write (bigarray_bytes k a) k f
       with
       | r ->
           release operands [||];

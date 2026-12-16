@@ -148,7 +148,6 @@ let binary ?validity offsets data =
    which paces the collector by the program's memory and is reused once
    collected. *)
 let host dt n = Nx_array.host dt [| n |]
-let write a f = Nx_array.write a (fun g -> f (Bigarray.array1_of_genarray g))
 let value a = Nx.Repr.unsafe_of_array Nx.Host.v a
 
 (* Reading
@@ -460,7 +459,7 @@ let bits_of c ~rows =
   if not c.has_null then None
   else begin
     let a = host Nx.uint8 ((rows + 7) / 8) in
-    write a (fun v ->
+    Nx_array.write a (fun v ->
         for i = 0 to A1.dim v - 1 do
           A1.unsafe_set v i (Char.code (Bytes.get c.valid i))
         done;
@@ -529,7 +528,7 @@ let rec flush e c ~rows =
       | None -> None
       | Some child ->
           let offsets = host Nx.int64 (rows + 1) in
-          write offsets (fun o ->
+          Nx_array.write offsets (fun o ->
               A1.unsafe_set o 0 0L;
               for i = 1 to rows do
                 A1.unsafe_set o i (Int64.of_int q.off.(i))
@@ -564,11 +563,11 @@ let rec flush e c ~rows =
 and flush_text e c l ~rows =
   let len = if rows = 0 then 0 else l.ends.(rows) in
   let data = host Nx.uint8 len and offsets = host Nx.int64 (rows + 1) in
-  write data (fun d ->
+  Nx_array.write data (fun d ->
       for i = 0 to len - 1 do
         A1.unsafe_set d i (Char.code (Bytes.unsafe_get l.data i))
       done);
-  write offsets (fun o ->
+  Nx_array.write offsets (fun o ->
       A1.unsafe_set o 0 0L;
       for i = 1 to rows do
         A1.unsafe_set o i (Int64.of_int l.ends.(i))

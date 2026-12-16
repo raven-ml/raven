@@ -134,8 +134,8 @@ let fresh dt n = Nx_array.host dt [| n |]
 
 (* [writing a f] and [peek a f] are [f b] for [b] the elements of the host
    vector [a], under a write or a read claim. *)
-let writing a f = Nx_array.write a (fun g -> f (Bigarray.array1_of_genarray g))
-let peek a f = Nx_array.read a (fun g -> f (Bigarray.array1_of_genarray g))
+let writing = Nx_array.write
+let peek = Nx_array.read
 
 (* [value a] is the host value over [a]'s memory, which the decoder filled and
    gives up. *)

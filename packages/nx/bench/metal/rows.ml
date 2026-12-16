@@ -1996,8 +1996,7 @@ let check_bound name (x : (Complex.t, D.complex32_elt) A.t) y ~axis ~lines ~n =
      Complex.t, the three of 2^24 points took 1.8 s to make. *)
   let module B = Bigarray.Array1 in
   let parts (type s) (d : (float, s) D.t) a =
-    let g = A.bigarray (Option.get (A.bitcast d a)) in
-    Bigarray.reshape_1 g (numel (Bigarray.Genarray.dims g))
+    A.bigarray (Option.get (A.bitcast d a))
   in
   let host a = A.copy (A.to_device Rig.host a) in
   let xs = parts D.Float32 (host x) and ys = parts D.Float32 (host y) in

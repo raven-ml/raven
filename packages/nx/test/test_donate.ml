@@ -1144,8 +1144,7 @@ let test_cut_moved_in_place () =
 let test_read_in_place () =
   let read c =
     Nx.Repr.read ~by:"test" c (fun a ->
-        Nx_array.read a (fun b ->
-            ignore (Bigarray.Genarray.get b [| 5; 0 |])));
+        Nx_array.read a (fun b -> ignore b.{0}));
     c
   in
   let y, grew =

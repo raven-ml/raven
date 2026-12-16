@@ -734,10 +734,7 @@ let run_vector (type s) (dt : (float, s) D.t) (k : (float, s) Bigarray.kind)
     let x = vector ops.(0) and z = vector ops.(Array.length ops - 1) in
     A.read x (fun x ->
         A.read z (fun z ->
-            Nx_kinds_support.run name
-              (Bigarray.array1_of_genarray x)
-              (Bigarray.array1_of_genarray z)
-              y));
+            Nx_kinds_support.run name x z y));
     if compare then Array.init n (fun i -> Bool.to_int (y.{i} <> 0.))
     else bits_of (A.of_bigarray dt (Bigarray.genarray_of_array1 y))
 

@@ -41,12 +41,12 @@ let reading ~by x k f = Nx.Repr.read ~by x (fun a -> array_bytes a k f)
    them to the values it returns, with no copy. *)
 
 let fresh dt n = Nx_array.host dt [| n |]
-let fill a f = Nx_array.write a (fun g -> f (Bigarray.array1_of_genarray g))
+let fill = Nx_array.write
 let value a = Nx.Repr.unsafe_of_array Nx.Host.v a
 
 (* [peek a f] is [f b], [b] the elements of the host vector [a], under a
    read claim. *)
-let peek a f = Nx_array.read a (fun g -> f (Bigarray.array1_of_genarray g))
+let peek = Nx_array.read
 
 (* Host bytes *)
 

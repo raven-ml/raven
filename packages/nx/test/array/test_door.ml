@@ -977,8 +977,7 @@ let to_array x = equal (values f32) ones (A.to_array x)
 
 let read x =
   equal (values f32) ones
-    (A.read x (fun g ->
-         Array.init 4 (fun i -> Bigarray.Genarray.get g [| i |])))
+    (A.read x (fun g -> Array.init 4 (fun i -> g.{i})))
 
 (* A submit under a keep, so that no take kills [x] while it runs. *)
 let submit x =

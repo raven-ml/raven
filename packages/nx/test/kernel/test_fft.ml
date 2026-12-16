@@ -442,7 +442,7 @@ let check got = equal answer A.Done got
 let poisoned (b : Support.backend) (D.Any dt) s =
   let fill (type v w) (dt : (v, w) D.t) (nan : v) =
     let y = A.create Rig.host dt (Iarray.of_array s) in
-    A.write y (fun v -> Bigarray.Genarray.fill v nan);
+    A.write y (fun v -> Bigarray.Array1.fill v nan);
     A.Any (Support.on b y)
   in
   let nan = { Complex.re = Float.nan; im = Float.nan } in
@@ -871,7 +871,6 @@ let impulse_line (type s) (b : Support.backend) (dt : (Complex.t, s) D.t) n at =
     in
     let err = ref 0. in
     A.read (Support.host y) @@ fun y ->
-    let y = Bigarray.reshape_1 y n in
     for k = n - 1 downto 0 do
       let (z : Complex.t) = y.{k} in
       let phi =
@@ -958,7 +957,6 @@ let drawn kind ~wide s seed =
   let fill (type v w) (dt : (v, w) D.t) (point : unit -> v) =
     let x = A.create Rig.host dt (Iarray.of_array s) in
     A.write x (fun v ->
-        let v = Bigarray.reshape_1 v (total s) in
         for k = 0 to total s - 1 do
           v.{k} <- point ()
         done);

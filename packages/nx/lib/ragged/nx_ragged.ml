@@ -24,7 +24,7 @@ let host by x f =
     if Nx_array.Layout.is_contiguous (Nx_array.layout a) then a
     else Nx_array.copy a
   in
-  Nx_array.read a (fun g -> f (Bigarray.array1_of_genarray g))
+  Nx_array.read a f
 
 (* [ints by xs] reads the 0-D int64 values [xs] in one read, for the function
    [by]. *)
@@ -126,7 +126,6 @@ let of_strings ss =
   let offsets = Nx_array.host Nx.int64 [| n + 1 |] in
   let total =
     Nx_array.write offsets @@ fun o ->
-    let o = Bigarray.array1_of_genarray o in
     o.{0} <- 0L;
     for i = 0 to n - 1 do
       o.{i + 1} <- Int64.add o.{i} (Int64.of_int (String.length ss.(i)))
@@ -135,7 +134,6 @@ let of_strings ss =
   in
   let values = Nx_array.host Nx.uint8 [| total |] in
   (Nx_array.write values @@ fun b ->
-   let b = Bigarray.array1_of_genarray b in
    let at = ref 0 in
    for i = 0 to n - 1 do
      let s = ss.(i) in

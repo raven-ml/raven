@@ -235,15 +235,15 @@ val borrow : Rig.t -> ('v, 's) t -> ('v, 's) t option
 
     {!bigarray}, {!read}, {!write} and {!of_bigarray} share bytes with the
     value they take, without a copy. The bigarray that {!bigarray}, {!read}
-    and {!write} give is of the kind [a]'s dtype stores
+    and {!write} give holds the elements of the array [a] they take in C order
+    of indices, whatever [a]'s shape, and is of the kind [a]'s dtype stores
     ({!Dtype.to_bigarray_kind}), which its type fixes. They raise
-    [Invalid_argument] unless the array [a] they take is C-contiguous
-    ({!Layout.is_contiguous}) and of rank at most 16, the most axes a Bigarray
-    has, if [a]'s dtype has no Bigarray kind, and if [a]'s buffer is dead.
-    They raise {!Rig.Lost} as {!Rig.Buffer.wait} does. *)
+    [Invalid_argument] unless [a] is C-contiguous ({!Layout.is_contiguous}),
+    if [a]'s dtype has no Bigarray kind, and if [a]'s buffer is dead. They
+    raise {!Rig.Lost} as {!Rig.Buffer.wait} does. *)
 
-val bigarray : ('v, 's) t -> ('v, 's, Bigarray.c_layout) Bigarray.Genarray.t
-(** [bigarray a] is a bigarray of [a]'s shape over [a]'s own bytes. Writes
+val bigarray : ('v, 's) t -> ('v, 's, Bigarray.c_layout) Bigarray.Array1.t
+(** [bigarray a] is [a]'s elements as a bigarray over [a]'s own bytes. Writes
     through it write [a], and are allowed only if [a]'s memory admits them
     ({!Rig.Buffer.val-access}). It waits once for the work on [a]'s memory, and
     from then on that memory is never taken ({!Rig.Buffer.export}). Access
@@ -260,10 +260,10 @@ val bigarray : ('v, 's) t -> ('v, 's, Bigarray.c_layout) Bigarray.Genarray.t
     on {!Rig.host}. *)
 
 val read :
-  ('v, 's) t -> (('v, 's, Bigarray.c_layout) Bigarray.Genarray.t -> 'a) -> 'a
-(** [read a f] is [f b], where [b] is a bigarray of [a]'s shape over [a]'s own
-    bytes; an [a] with no element gives an empty [b], whatever its memory. It
-    claims [a]'s memory for reading, waits for the device work a read must
+  ('v, 's) t -> (('v, 's, Bigarray.c_layout) Bigarray.Array1.t -> 'a) -> 'a
+(** [read a f] is [f b], where [b] is [a]'s elements as a bigarray over [a]'s
+    own bytes; an [a] with no element gives an empty [b], whatever its memory.
+    It claims [a]'s memory for reading, waits for the device work a read must
     follow ({!Rig.Buffer.wait}), and ends the claim when [f] returns or raises.
     The memory stays inside the claims, so a donation can take it once [f]
     returns ({!Rig.Buffer.take}), which {!bigarray} prevents for good.
@@ -278,9 +278,9 @@ val read :
     element and the host does not address its memory. *)
 
 val write :
-  ('v, 's) t -> (('v, 's, Bigarray.c_layout) Bigarray.Genarray.t -> 'a) -> 'a
-(** [write a f] is [f b], where [b] is a bigarray of [a]'s shape over [a]'s own
-    bytes: what [f] stores through [b] is [a]'s elements. An [a] with no
+  ('v, 's) t -> (('v, 's, Bigarray.c_layout) Bigarray.Array1.t -> 'a) -> 'a
+(** [write a f] is [f b], where [b] is [a]'s elements as a bigarray over [a]'s
+    own bytes: what [f] stores through [b] is [a]'s elements. An [a] with no
     element gives an empty [b], whatever its memory. It claims [a]'s memory for
     writing, waits for the device work a write must follow
     ({!Rig.Buffer.wait}), and ends the claim when [f] returns or raises, as
