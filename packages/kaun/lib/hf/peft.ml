@@ -449,7 +449,7 @@ let load (type c) (dt : (float, c) Nx.dtype) dir : c t =
         Hashtbl.add modules m f;
         f
   in
-  let note name =
+  let note (name, x) =
     if not (String.starts_with ~prefix name) then
       failf by "%s: %s: no %S prefix" file name prefix;
     let n = String.length prefix in
@@ -458,10 +458,10 @@ let load (type c) (dt : (float, c) Nx.dtype) dir : c t =
     | Linear_b m -> (factors m).lb <- Some name
     | Embedding_a m -> (factors m).ea <- Some name
     | Embedding_b m -> (factors m).eb <- Some name
-    | Base (m, p) -> bases := (m, p, name) :: !bases
+    | Base (m, p) -> bases := (m, p, name, x) :: !bases
     | Other -> failf by "%s: %s: not an entry of a low-rank adapter" file name
   in
-  List.iter note (Archive.names archive);
+  List.iter note (Archive.to_list archive);
   if Hashtbl.length modules = 0 then failf by "%s: no factors" file;
   (* The file's two factors of [m], [[| r; n |]] and [[| m; r |]] as it stores
      them, at [dt]. *)
@@ -522,10 +522,10 @@ let load (type c) (dt : (float, c) Nx.dtype) dir : c t =
       (fun acc (m, f) -> adapter m f acc)
       ([], []) (List.sort by_name named)
   in
-  let base (m, p, name) =
+  let base (m, p, name, x) =
     if not (Hashtbl.mem modules m) then
       failf by "%s: %s: a parameter of a module without factors" file name;
-    (m ^ "." ^ p, Option.get (Archive.find name archive))
+    (m ^ "." ^ p, x)
   in
   {
     scale = config.scale;
@@ -630,7 +630,7 @@ let save (type c) dir (t : c t) =
     invalidf by "dropout %a is outside [0; 1)" pp_number t.dropout;
   Option.iter (utf_8 "base_model") t.base_model;
   Option.iter (utf_8 "revision") t.revision;
-  let base name =
+  let base (name, w) =
     utf_8 "the base entry" name;
     let m, p =
       match String.rindex_opt name '.' with
@@ -644,9 +644,9 @@ let save (type c) dir (t : c t) =
     let stored = m ^ base_layer ^ p in
     if entry stored <> Base (m, p) then
       invalidf by "%s: an entry of base whose name load reads otherwise" name;
-    (prefix ^ stored, Option.get (Archive.find name t.base))
+    (prefix ^ stored, w)
   in
-  let bases = List.map base (Archive.names t.base) in
+  let bases = List.map base (Archive.to_list t.base) in
   let linear (m, (l : c adapter)) =
     [ (prefix ^ m ^ linear_a, Nx.P l.a); (prefix ^ m ^ linear_b, Nx.P l.b) ]
   in
@@ -979,17 +979,13 @@ let based ~by (t : _ t) name (Nx.P w as entry) =
 
 let with_base t a =
   let by = "Kaun_hf.Peft.with_base" in
-  let get name archive = Option.get (Archive.find name archive) in
-  let replaced name = (name, based ~by t name (get name a)) in
+  let replaced (name, w) = (name, based ~by t name w) in
   (* An entry the checkpoint lacks is a tied head's, which to_adapters checks
      against the table. *)
-  let added name =
-    if Option.is_some (Archive.find name a) then None
-    else Some (name, get name t.base)
-  in
+  let added (name, _) = Option.is_none (Archive.find name a) in
   Archive.of_list
-    (List.map replaced (Archive.names a)
-    @ List.filter_map added (Archive.names t.base))
+    (List.map replaced (Archive.to_list a)
+    @ List.filter added (Archive.to_list t.base))
 
 (* Merging a checkpoint *)
 
@@ -1090,24 +1086,23 @@ let merge_files (module M : Nx.Ptree.S) ~targets t model files dir =
     (List.sort_uniq String.compare needed);
   (* Each entry as the write gives it to [merge], from the headers alone: a
      [t.base] entry at the file's dtype. *)
-  let check a name =
-    let entry = Option.get (Archive.find name a) in
+  let check (name, entry) =
     same_shape ~by t name entry;
     mergeable ~by t name entry
   in
-  List.iter (fun (_, a, _) -> List.iter (check a) (Archive.names a)) archives;
+  List.iter (fun (_, a, _) -> List.iter check (Archive.to_list a)) archives;
   (try Kaun_download.mkdir_p dir with
   | Unix.Unix_error (e, _, _) -> failf by "%s: %s" dir (Unix.error_message e)
   | Failure m -> failf by "%s: %s" dir m);
   let write (f, a, metadata) =
-    let entry name =
-      let w = based ~by t name (Option.get (Archive.find name a)) in
+    let entry (name, w) =
+      let w = based ~by t name w in
       (name, Option.value ~default:w (merge t name w))
     in
     Nx_io_unix.save
       (Filename.concat dir (Filename.basename f))
       (Nx_io.Safetensors.encode ~metadata
-         (Archive.of_list (List.map entry (Archive.names a))))
+         (Archive.of_list (List.map entry (Archive.to_list a))))
     |> Result.error_to_failure
   in
   List.iter write archives

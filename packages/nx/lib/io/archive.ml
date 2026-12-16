@@ -16,7 +16,8 @@ type 'd t = { entries : 'd Nx.packed Names.t; trackers : Read.t Atomic.t list }
 let untracked entries = { entries; trackers = [] }
 
 (* Formats build an archive from names they keep distinct and non-empty, and
-   write one's bindings. *)
+   write one's bindings, which notes no read: an importer that also saves its
+   archive has not used the entries. *)
 
 let empty = { entries = Names.empty; trackers = [] }
 let add name x t = { t with entries = Names.add name x t.entries }
@@ -62,6 +63,11 @@ let names t = List.map fst (Names.bindings t.entries)
 let find name t =
   note name t;
   Names.find_opt name t.entries
+
+let to_list t =
+  let entries = bindings t in
+  List.iter (fun (name, _) -> note name t) entries;
+  entries
 
 (* Typed entries *)
 

@@ -44,11 +44,7 @@ let () =
       (field "encoder_state_dict"
          (Nx_io_unix.load path Nx_io.Pytorch.decode |> Result.error_to_failure))
   in
-  let all =
-    List.map
-      (fun n -> (n, Option.get (Nx_io.Archive.find n weights)))
-      (Nx_io.Archive.names weights)
-  in
+  let all = Nx_io.Archive.to_list weights in
   exit
     (run "nx.io PyTorch teacher"
        [

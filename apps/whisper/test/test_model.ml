@@ -152,14 +152,12 @@ let structure =
       equal (list string)
         (Nx_io.Archive.names loaded)
         (Nx_io.Archive.names cast);
-      List.iter
-        (fun name ->
-          let get a =
-            Nx.to_array
-              (Nx.unpack Nx.float64 (Option.get (Nx_io.Archive.find name a)))
-          in
-          equal ~msg:name (array float_exact) (get loaded) (get cast))
-        (Nx_io.Archive.names loaded))
+      let values x = Nx.to_array (Nx.unpack Nx.float64 x) in
+      List.iter2
+        (fun (name, x) (_, y) ->
+          equal ~msg:name (array float_exact) (values x) (values y))
+        (Nx_io.Archive.to_list loaded)
+        (Nx_io.Archive.to_list cast))
 (* Forward passes *)
 
 let goldens =

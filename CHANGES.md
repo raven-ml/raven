@@ -171,7 +171,10 @@ The changes most ported code meets:
   without them.
 - `Nx_io` opens no file. `Nx_io.load_npy path` is
   `Nx_io_unix.load path Nx_io.Npy.decode`, from the new `nx.io.unix`, and an
-  error is `Error msg` where alpha3 raised `Failure`. `Nx_io.Image.decode`
+  error is `Error msg` where alpha3 raised `Failure`. `Nx_io.Npz.decode` and
+  `Nx_io.Safetensors.decode` give an `Nx_io.Archive.t` where `load_npz` and
+  `load_safetensors` gave a `(string, packed) Hashtbl.t`, with `to_list` and
+  `find` for `Hashtbl.fold` and `Hashtbl.find_opt`. `Nx_io.Image.decode`
   keeps the file's channels, from 1 to 4, where `load_image` gave three.
 
 New:

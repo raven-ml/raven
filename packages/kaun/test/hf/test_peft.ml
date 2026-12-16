@@ -95,9 +95,7 @@ let entry_of (Nx.P x) = (Nx.Dtype.name (Nx.dtype x), value_of x)
 let entries = list (pair string entry)
 
 let entries_of a =
-  List.map
-    (fun name -> (name, entry_of (Option.get (Archive.find name a))))
-    (Archive.names a)
+  List.map (fun (name, x) -> (name, entry_of x)) (Archive.to_list a)
 
 let adapters = list (pair string (pair entry entry))
 
@@ -1571,11 +1569,10 @@ let forwards =
       if tied then
         is_some ~msg:"the table's one adapter"
           (Peft.tied_adapter ~embedding:"embed_tokens" ~head:"lm_head" t);
-      let merge name =
-        let w = Option.get (Archive.find name entries) in
+      let merge (name, w) =
         (name, Option.value (Peft.merge t name w) ~default:w)
       in
-      let merged = Archive.of_list (List.map merge (Archive.names entries)) in
+      let merged = Archive.of_list (List.map merge (Archive.to_list entries)) in
       equal ~msg:"the merged checkpoint" close want
         (logits (tiny f64 ~tied merged)))
 

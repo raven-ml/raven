@@ -300,11 +300,7 @@ let refusals =
    dropped, or replaced by [p]. *)
 let replace name p =
   Nx_io.Archive.of_list
-    (List.filter_map
-       (fun k ->
-         if k = name then None
-         else Option.map (fun v -> (k, v)) (Nx_io.Archive.find k weights))
-       (Nx_io.Archive.names weights)
+    (List.filter (fun (k, _) -> k <> name) (Nx_io.Archive.to_list weights)
     @ Option.to_list (Option.map (fun p -> (name, p)) p))
 
 let loading =

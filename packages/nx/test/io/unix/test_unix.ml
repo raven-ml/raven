@@ -56,12 +56,7 @@ let packed : Nx.host Nx.packed testable =
       && bytes a = bytes b)
 
 let archive =
-  Testable.contramap
-    (fun a ->
-      List.map
-        (fun n -> (n, Option.get (Nx_io.Archive.find n a)))
-        (Nx_io.Archive.names a))
-    (list (pair string packed))
+  Testable.contramap Nx_io.Archive.to_list (list (pair string packed))
 
 (* The saves, each of a uint8 value of [shape]: text holds a matrix, every other
    format the image [shape] makes. *)

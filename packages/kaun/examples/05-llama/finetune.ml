@@ -62,15 +62,14 @@ let json_file path v =
    deviation 0.02, each norm is ones. *)
 let tiny_checkpoint dir =
   let zero = Llama.to_hf (Llama.make ~key:(Nx.Rng.key 0) tiny) in
-  let draw i name =
-    let (Nx.P x) = Option.get (Nx_io.Archive.find name zero) in
+  let draw i (name, Nx.P x) =
     let shape = Nx.shape x in
     if Array.length shape = 1 then (name, Nx.P x)
     else
       let key = Nx.Rng.fold_in (Nx.Rng.key 1) i in
       (name, Nx.P (Nx.mul_s (Nx.Rng.normal ~key Nx.float32 shape) 0.02))
   in
-  let entries = List.mapi draw (Nx_io.Archive.names zero) in
+  let entries = List.mapi draw (Nx_io.Archive.to_list zero) in
   let first (name, _) = String.starts_with ~prefix:"model.layers.0." name in
   let one, two = List.partition first entries in
   let shards =

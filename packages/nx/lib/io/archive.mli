@@ -15,12 +15,13 @@ val add : string -> 'd Nx.packed -> 'd t -> 'd t
     not in [a]. *)
 
 val bindings : 'd t -> (string * 'd Nx.packed) list
-(** [bindings a] is [a]'s entries, in name order. *)
+(** [bindings a] is {!to_list}[ a], which {!import} does not note. *)
 
 val of_list : (string * 'd Nx.packed) list -> 'd t
 val union : 'd t list -> 'd t
 val names : 'd t -> string list
 val find : string -> 'd t -> 'd Nx.packed option
+val to_list : 'd t -> (string * 'd Nx.packed) list
 
 val tensor :
   ?shape:int array -> ('v, 's) Nx.dtype -> string -> 'd t -> ('v, 's, 'd) Nx.t

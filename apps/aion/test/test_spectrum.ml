@@ -863,11 +863,10 @@ let of_archive =
   let without_block () =
     let a = Fixture.load "spectrum_codec" in
     Nx_io.Archive.of_list
-      (List.filter_map
-         (fun n ->
-           if String.starts_with ~prefix:"encoder.stages.2.0." n then None
-           else Option.map (fun p -> (n, p)) (Nx_io.Archive.find n a))
-         (Nx_io.Archive.names a))
+      (List.filter
+         (fun (n, _) ->
+           not (String.starts_with ~prefix:"encoder.stages.2.0." n))
+         (Nx_io.Archive.to_list a))
   and one_weight () =
     Nx_io.Archive.of_list
       [ ("pre_quant_norm.weight", Nx.P (Nx.ones Nx.float32 [| 8 |])) ]

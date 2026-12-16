@@ -40,10 +40,7 @@ let archive =
   Nx_io_unix.load "tiny/model.safetensors" Nx_io.Safetensors.decode
   |> Result.error_to_failure
 
-let entries =
-  List.map
-    (fun n -> (n, Option.get (Nx_io.Archive.find n archive)))
-    (Nx_io.Archive.names archive)
+let entries = Nx_io.Archive.to_list archive
 
 let model = M.v ~config ~tokenizer ~max_tokens entries
 

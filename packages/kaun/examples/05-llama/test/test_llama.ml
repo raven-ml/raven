@@ -287,14 +287,8 @@ let leaves p =
     Nx_io.Archive.of_value (Nx.Ptree.instantiate (module Llama.Params)) p
   in
   List.map
-    (fun name ->
-      let shape =
-        match Nx_io.Archive.find name a with
-        | Some (Nx.P t) -> Nx.shape t
-        | None -> [||]
-      in
-      (name, Nx.to_array (Nx_io.Archive.float ~shape Nx.float64 name a)))
-    (Nx_io.Archive.names a)
+    (fun (name, Nx.P x) -> (name, Nx.to_array (Nx.cast Nx.float64 x)))
+    (Nx_io.Archive.to_list a)
 
 let test_import =
   prop ~count:8 "a converted file loads as the HuggingFace one" Gen.nat
@@ -985,19 +979,15 @@ let test_peft_roundtrip =
 (* Values that float32 sums in two orders give. *)
 let near32 = pair (array int) (array (float_rel ~rel:1e-5 ~abs:1e-5))
 
-(* The model's checkpoint as [files] of [dir], each a list of entry names. *)
-let write_checkpoint base dir files =
-  let entries = Llama.to_hf base in
+(* A checkpoint written as [files] of [dir], each a list of entries. *)
+let write_checkpoint dir files =
   List.map
-    (fun (file, names) ->
+    (fun (file, entries) ->
       let path = Filename.concat dir file in
       Nx_io_unix.save path
         (Nx_io.Safetensors.encode
            ~metadata:[ ("format", "pt") ]
-           (Nx_io.Archive.of_list
-              (List.map
-                 (fun n -> (n, Option.get (Nx_io.Archive.find n entries)))
-                 names)))
+           (Nx_io.Archive.of_list entries))
       |> Result.error_to_failure;
       path)
     files
@@ -1009,9 +999,9 @@ let test_merged_export =
     "the merged checkpoint computes the adapted model's logits" [ true; false ]
     (fun tied ->
       let cfg, base, _, ads = tune_fixture ~tied in
-      let names = Nx_io.Archive.names (Llama.to_hf base) in
-      let first n = String.starts_with ~prefix:"model.layers.0." n in
-      let one, two = List.partition first names in
+      let entries = Nx_io.Archive.to_list (Llama.to_hf base) in
+      let first (n, _) = String.starts_with ~prefix:"model.layers.0." n in
+      let one, two = List.partition first entries in
       let targets = Llama.targets cfg in
       let t =
         Peft.of_adapters (module Llama.Params) ~targets (Peft.empty ~scale) ads
@@ -1019,7 +1009,7 @@ let test_merged_export =
       with_dir (fun src ->
           with_dir (fun dst ->
               let files =
-                write_checkpoint base src
+                write_checkpoint src
                   [ ("a.safetensors", one); ("b.safetensors", two) ]
               in
               Peft.merge_files (module Llama.Params) ~targets t base files dst;
@@ -1052,16 +1042,14 @@ let test_merged_refuses () =
     Peft.of_adapters (module Llama.Params) ~targets (Peft.empty ~scale) ads
   in
   let down = "model.layers.1.mlp.down_proj" in
-  let names =
+  let entries =
     List.filter
-      (fun n -> n <> down ^ ".weight")
-      (Nx_io.Archive.names (Llama.to_hf base))
+      (fun (n, _) -> n <> down ^ ".weight")
+      (Nx_io.Archive.to_list (Llama.to_hf base))
   in
   with_dir (fun src ->
       with_dir (fun parent ->
-          let files =
-            write_checkpoint base src [ ("model.safetensors", names) ]
-          in
+          let files = write_checkpoint src [ ("model.safetensors", entries) ] in
           let dst = Filename.concat parent "merged" in
           raises
             (Failure

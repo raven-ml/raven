@@ -199,11 +199,20 @@ let lists =
     ]
 
 let names_find =
-  group "Archive.names and find"
+  group "Archive.names, find and to_list"
     [
       test "names are sorted, and an entry is found by its name" (fun () ->
           equal (list string) [ "count"; "q"; "w" ] (Archive.names entries);
           is_none ~pp:pp_packed (Archive.find "absent" entries));
+      prop "to_list is the entries of_list was given, sorted by name"
+        (Gen.permutation names) (fun ns ->
+          let entry n =
+            (n, Nx.P (vec Nx.float32 [| float_of_int (String.length n) |]))
+          in
+          equal
+            (list (pair string packed))
+            (List.map entry (List.sort String.compare names))
+            (Archive.to_list (Archive.of_list (List.map entry ns))));
     ]
 
 let tensors =
@@ -808,9 +817,19 @@ let imports =
                    ~like:(vec Nx.float32 [| 0. |]) a) );
         ]
         (fun (_, r) -> Archive.import ~unread:(fun n -> n <> "a") r four);
+      test "to_list reads every entry" (fun () ->
+          equal int 4
+            (Archive.import (fun a -> List.length (Archive.to_list a)) four));
       test "names reads no entry" (fun () ->
           fails_with (never_read "a" 4) (fun () ->
               Archive.import (fun a -> ignore (Archive.names a)) four));
+      cases "an encoder that writes the archive reads no entry" ~id:fst
+        [
+          ("npz", fun a -> Nx_io.Npz.encode a ignore);
+          ("safetensors", fun a -> Nx_io.Safetensors.encode a ignore);
+        ]
+        (fun (_, encode) ->
+          fails_with (never_read "a" 4) (fun () -> Archive.import encode four));
       test "what f raises passes on, and nothing is checked" (fun () ->
           raises (Failure "f") (fun () ->
               Archive.import (fun _ -> failwith "f") four);

@@ -105,11 +105,10 @@ let () =
   | [ "entries"; f ] ->
       let a = load f in
       List.iter
-        (fun n ->
-          let (Nx.P x) = Option.get (Nx_io.Archive.find n a) in
+        (fun (n, Nx.P x) ->
           Format.printf "%s %a %a@." n Nx.pp_dtype (Nx.dtype x) Nx.pp_shape
             (Nx.shape x))
-        (Nx_io.Archive.names a)
+        (Nx_io.Archive.to_list a)
   | [ "ints"; f; name ] ->
       let x = get Nx.int64 name (load f) in
       let w = Nx.dim (-1) x in

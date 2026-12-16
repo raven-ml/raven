@@ -50,9 +50,5 @@ let model ?offline () =
     | Error e -> failwith (path ^ ": " ^ e)
   in
   let weights = Kaun_hf.load_safetensors ?offline ~revision repo in
-  let entries =
-    List.map
-      (fun n -> (n, Option.get (Nx_io.Archive.find n weights)))
-      (Nx_io.Archive.names weights)
-  in
+  let entries = Nx_io.Archive.to_list weights in
   Minilm.Model.v ~config ~tokenizer ~max_tokens:(max_tokens ?offline ()) entries

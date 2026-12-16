@@ -510,10 +510,7 @@ let safetensors_dtypes =
 module Archive = Nx_io.Archive
 
 (* An archive compares as its named values, in name order. *)
-let listed a =
-  List.map (fun n -> (n, Option.get (Archive.find n a))) (Archive.names a)
-
-let archive = Testable.contramap listed (list (pair string packed))
+let archive = Testable.contramap Archive.to_list (list (pair string packed))
 let find a name = Option.get (Archive.find name a)
 
 let entry_names = [ "w"; "layer.0/weight"; "a b"; "é"; "日本"; "deep/er/name" ]

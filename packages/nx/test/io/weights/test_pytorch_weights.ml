@@ -79,10 +79,9 @@ let () =
            (fun () ->
              equal (list string) names (Nx_io.Archive.names ours);
              List.iter
-               (fun n ->
-                 equal ~msg:n entry (reference ref n)
-                   (stored (Option.get (Nx_io.Archive.find n ours))))
-               names);
+               (fun (n, x) ->
+                 equal ~msg:n entry (reference ref n) (stored x))
+               (Nx_io.Archive.to_list ours));
          test "its hyperparameters are Python's" (fun () ->
              let scalars = function
                | Pt.Dict kv ->

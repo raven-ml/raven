@@ -21,11 +21,7 @@ let () =
       (Nx_io.Safetensors.decode ~name:"model.safetensors"
          (Rig.Buffer.of_bigarray (model ())))
   in
-  let entries =
-    List.map
-      (fun n -> (n, Option.get (Nx_io.Archive.find n weights)))
-      (Nx_io.Archive.names weights)
-  in
+  let entries = Nx_io.Archive.to_list weights in
   let config = ok (Jsont_bytesrw.decode_string Jsont.json (config ())) in
   let tokenizer = ok (Brot.of_string (tokenizer ())) in
   let m = Minilm.Model.v ~config ~tokenizer ~max_tokens entries in

@@ -170,6 +170,10 @@ module Archive : sig
   val find : string -> 'd t -> 'd Nx.packed option
   (** [find name a] is [a]'s entry [name], if any. *)
 
+  val to_list : 'd t -> (string * 'd Nx.packed) list
+  (** [to_list a] is [a]'s entries, each with its name, sorted by name.
+      [of_list (to_list a)] holds the same entries as [a]. *)
+
   val tensor :
     ?shape:int array -> ('v, 's) Nx.dtype -> string -> 'd t -> ('v, 's, 'd) Nx.t
   (** [tensor ~shape dt name a] is [a]'s entry [name], as stored. Without
@@ -199,9 +203,10 @@ module Archive : sig
 
   val import : ?unread:(string -> bool) -> ('d t -> 'a) -> 'd t -> 'a
   (** [import ~unread f a] is [f a'], where [a'] holds [a]'s entries and
-      notes each name read from it by {!find}, {!tensor}, {!float}, and
-      {!to_value} for the entries it reads. {!names} reads none. After [f]
-      returns, [import] raises if an entry of [a] was not read and [unread]
+      notes each name read from it by {!find}, {!tensor}, {!float}, {!to_list},
+      which reads every entry, and {!to_value} for the entries it reads.
+      {!names} reads none, and neither does an encoder that writes [a']. After
+      [f] returns, [import] raises if an entry of [a] was not read and [unread]
       (default: none) does not accept its name. So a file with an extra or
       misnamed layer is refused. An entry left out on purpose is named by
       [unread], or read and dropped.
