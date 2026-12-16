@@ -323,11 +323,13 @@ let test_bitcast_refuses () =
          a)
   in
   is_none (A.bitcast D.Uint16 s);
-  is_none (A.bitcast f32 (A.of_array D.Uint8 [| 2; 3 |] (Array.make 6 0)));
+  raises_match Exn.invalid_arg (fun () ->
+      A.bitcast f32 (A.of_array D.Uint8 [| 2; 3 |] (Array.make 6 0)));
   let e = A.create Rig.host D.Uint8 [| 0; 4 |] in
   equal (option iints) (Some [| 0 |])
     (Option.map (fun a -> L.shape (A.layout a)) (A.bitcast f32 e));
-  is_none (A.bitcast f32 (A.create Rig.host D.Uint8 [| 0; 3 |]));
+  raises_match Exn.invalid_arg (fun () ->
+      A.bitcast f32 (A.create Rig.host D.Uint8 [| 0; 3 |]));
   let b = B.view (B.create Rig.host 32) ~first:4 ~length:16 in
   let c = A.v D.Complex64 (L.contiguous [| 2 |]) b in
   is_none (A.bitcast D.Float64 c);
@@ -349,45 +351,6 @@ let law_bitcast_round_trip (Case (a, m)) =
         match A.bitcast (A.dtype a) u with
         | None -> fail "widening a narrowing answered None"
         | Some back -> equal layout (A.layout a) (A.layout back))
-
-(* The layout [bitcast] gives a layout [l] of [src] read as [dst] over [b], by
-   the rule its interface states; [None] where widening's conditions fail or the
-   first element is misaligned for [dst]. *)
-let bitcast_reference (D.Any src) (D.Any dst) l b =
-  let bs = D.bits src and bd = D.bits dst in
-  let s = L.shape l and st = L.strides l and o = L.offset l in
-  let r = Iarray.length s in
-  let result =
-    if bs = bd then Some l
-    else if bs > bd then
-      let k = bs / bd in
-      Some
-        (L.v ~offset:(o * k)
-           ~strides:(Iarray.append (Iarray.map (( * ) k) st) [| 1 |])
-           (Iarray.append s [| k |]))
-    else
-      let k = bd / bs in
-      let outer = Iarray.sub s ~pos:0 ~len:(max 0 (r - 1)) in
-      if r = 0 || Iarray.get s (r - 1) <> k then None
-      else if L.numel l = 0 then
-        Some (L.v ~strides:(Iarray.init (r - 1) (Fun.const 0)) outer)
-      else
-        let st' = Iarray.sub st ~pos:0 ~len:(r - 1) in
-        if
-          Iarray.get st (r - 1) <> 1
-          || o mod k <> 0
-          || Iarray.exists (fun t -> t mod k <> 0) st'
-        then None
-        else
-          Some
-            (L.v ~offset:(o / k)
-               ~strides:(Iarray.map (fun t -> t / k) st')
-               outer)
-  in
-  Option.bind result (fun l' ->
-      if L.numel l' = 0 || B.aligned b ~at:0 (alignment (D.Any dst)) then
-        Some l'
-      else None)
 
 (* Two dtypes and a layout of the first over a host buffer at any byte where its
    elements are aligned: often the narrowing of a layout of the second, so that
@@ -415,30 +378,38 @@ let bitcast_case =
      let+ slot = int_range 0 4 in
      (s, d, l, slot * alignment s))
 
-let law_bitcast (D.Any src, (D.Any dst as d), l, first) =
+let law_bitcast (D.Any src, D.Any dst, l, first) =
   let length = reach_bytes (D.bits src) (snd (L.span l)) in
   let b = B.view (B.create Rig.host (length + 64)) ~first ~length in
   let a = A.v src l b in
-  let bs = D.bits src and bd = D.bits dst in
-  cover "equal widths" (bs = bd);
-  cover "narrowing" (bs > bd);
-  (* A narrowing would append an axis past max_rank, which raises; its
-     fixed case is test_bitcast_refuses's. *)
-  let deep = bs > bd && L.rank l = L.max_rank in
-  let reference = if deep then None else bitcast_reference (D.Any src) d l b in
-  cover "widening" (bs < bd && Option.is_some reference);
-  cover "widening refused" ((not deep) && Option.is_none reference);
-  if deep then raises_match Exn.invalid_arg (fun () -> A.bitcast dst a)
-  else
-    match (reference, A.bitcast dst a) with
-    | Some l', Some c ->
-        equal layout l' (A.layout c);
-        satisfies ~claim:"over the source's buffer" pass
-          (fun c -> A.buffer c == b)
-          c
-    | None, None -> ()
-    | Some l', None -> failf "None where %a was expected" L.pp l'
-    | None, Some c -> failf "%a where None was expected" L.pp (A.layout c)
+  let from = D.bits src and into = D.bits dst in
+  let expected =
+    match L.bitcast ~from ~into l with
+    | l' -> Ok l'
+    | exception Invalid_argument _ -> Error ()
+  in
+  let aligned l' =
+    L.numel l' = 0 || B.aligned b ~at:0 (alignment (D.Any dst))
+  in
+  let view = match expected with Ok (Some l') -> aligned l' | _ -> false in
+  cover "equal widths" (from = into);
+  cover "narrowing" (view && from > into);
+  cover "widening" (view && from < into);
+  cover "no layout" (expected = Ok None);
+  cover "misaligned"
+    (match expected with Ok (Some l') -> not (aligned l') | _ -> false);
+  cover "refused" (expected = Error ());
+  match expected with
+  | Error () -> raises_match Exn.invalid_arg (fun () -> A.bitcast dst a)
+  | Ok l' ->
+      let c = A.bitcast dst a in
+      equal (option layout)
+        (if view then l' else None)
+        (Option.map A.layout c);
+      Option.iter
+        (satisfies ~claim:"over the source's buffer" pass (fun c ->
+             A.buffer c == b))
+        c
 
 let test_expect () =
   let a = floats32 [| 1 |] [| 3. |] in
@@ -2095,11 +2066,12 @@ let tests =
         test "a narrowing reads the bytes, its widening returns"
           test_bitcast_bytes;
         test "sub-byte elements lie LSB first" test_bitcast_sub_byte;
-        test "a widening refuses strides it cannot divide" test_bitcast_refuses;
+        test "a widening refuses strides it cannot divide and another last axis"
+          test_bitcast_refuses;
         prop ~count:400 "a narrowing then its widening is the identity" case
           law_bitcast_round_trip;
-        prop ~count:1000 "follows its rule over any layout" bitcast_case
-          law_bitcast;
+        prop ~count:1000 "is Layout.bitcast over its buffer, where aligned"
+          bitcast_case law_bitcast;
         test "is a view on a software device and off the host"
           test_bitcast_devices;
       ];

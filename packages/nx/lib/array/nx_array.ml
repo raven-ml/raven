@@ -222,65 +222,14 @@ let move m a =
   | Some layout -> Some { a with layout }
   | None -> None
 
-(* A layout of elements [r] times narrower over the same bits: a trailing axis
-   of extent [r] and stride 1, every other stride and the offset times [r]. *)
-let narrow fn r l =
-  let k = Layout.rank l in
-  if k >= Layout.max_rank then
-    invalid_argf "%s: a narrowing bitcast of rank %d" fn Layout.max_rank;
-  let shape = Shape.zeros (k + 1) and strides = Shape.zeros (k + 1) in
-  for i = 0 to k - 1 do
-    shape.(i) <- Layout.dim l i;
-    strides.(i) <- Layout.stride l i * r
-  done;
-  shape.(k) <- r;
-  strides.(k) <- 1;
-  Layout.v ~offset:(Layout.offset l * r) ~strides:(Shape.freeze strides)
-    (Shape.freeze shape)
-
-(* A layout of elements [r] times wider over the same bits, if [l] has a
-   trailing axis of extent [r] and stride 1, and an offset and other strides
-   that are multiples of [r]. *)
-let widen r l =
-  let k = Layout.rank l in
-  if k = 0 || Layout.dim l (k - 1) <> r then None
-  else
-    let shape = Shape.zeros (k - 1) in
-    for i = 0 to k - 2 do
-      shape.(i) <- Layout.dim l i
-    done;
-    let shape = Shape.freeze shape in
-    if Layout.numel l = 0 then Some (Layout.contiguous shape)
-    else
-      let fits =
-        ref (Layout.stride l (k - 1) = 1 && Layout.offset l mod r = 0)
-      in
-      let strides = Shape.zeros (k - 1) in
-      for i = 0 to k - 2 do
-        let s = Layout.stride l i in
-        if s mod r <> 0 then fits := false;
-        strides.(i) <- s / r
-      done;
-      if !fits then
-        Some
-          (Layout.v ~offset:(Layout.offset l / r)
-             ~strides:(Shape.freeze strides) shape)
-      else None
-
 (* A bitcast keeps the bits the array reaches, so its bounds hold. *)
 let bitcast dtype' a =
   live "Nx_array.bitcast" a.buffer;
-  let w = Dtype.bits a.dtype and w' = Dtype.bits dtype' in
-  let layout =
-    if w = w' then Some a.layout
-    else if w' < w then Some (narrow "Nx_array.bitcast" (w / w') a.layout)
-    else widen (w' / w) a.layout
-  in
-  match layout with
-  | None -> None
+  let from = Dtype.bits a.dtype and into = Dtype.bits dtype' in
+  match Layout.bitcast ~from ~into a.layout with
   | Some layout when aligned dtype' layout a.buffer ->
       Some { dtype = dtype'; layout; buffer = a.buffer }
-  | Some _ -> None
+  | Some _ | None -> None
 
 let expect (type v s) (dt : (v, s) Dtype.t) (Any a) : (v, s) t =
   match Dtype.equal_witness dt a.dtype with

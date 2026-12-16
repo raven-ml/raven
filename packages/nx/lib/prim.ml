@@ -2176,40 +2176,21 @@ let local : type r. r prim -> Nx_array.Move.range array -> r prim * origin =
   | Linalg _ | Contract _ | Copy _ | Bitcast _ | Place _ | Check _ ->
       (op, no_origin)
 
-(* A bitcast's layout and shape: one width keeps them; a narrower dtype appends
-   an axis of the ratio, a wider one removes it where strides allow, and a
-   copy's contiguous layout otherwise. *)
-let bitcast_layout ~by l (from : D.any) (into : D.any) =
-  let (D.Any f) = from in
-  let (D.Any t) = into in
-  let bf = D.bits f and bt = D.bits t in
-  let s = L.shape l and st = L.strides l and o = L.offset l in
-  let r = Iarray.length s in
-  if bf = bt then l
-  else if bf > bt then begin
-    let k = bf / bt in
-    if r >= L.max_rank then
-      invalid_argf "%s: a narrowing bitcast of rank %d" by r;
-    L.v ~offset:(o * k)
-      ~strides:(Iarray.append (Iarray.map (fun x -> x * k) st) [| 1 |])
-      (Iarray.append s [| k |])
-  end
-  else begin
-    let k = bt / bf in
-    if r = 0 || Iarray.get s (r - 1) <> k then
-      invalid_argf "%s: a widening bitcast needs a trailing axis of %d" by k;
-    let s' = Iarray.sub s ~pos:0 ~len:(r - 1) in
-    let st' = Iarray.sub st ~pos:0 ~len:(r - 1) in
-    let viewable =
-      L.numel l = 0
-      || Iarray.get st (r - 1) = 1
-         && o mod k = 0
-         && Iarray.for_all (fun x -> x mod k = 0) st'
-    in
-    if viewable && L.numel l > 0 then
-      L.v ~offset:(o / k) ~strides:(Iarray.map (fun x -> x / k) st') s'
-    else L.contiguous s'
-  end
+(* The layout of a bitcast of elements laid out by [l], or a copy's contiguous
+   one where no strides express it. *)
+let bitcast_layout ~by l (D.Any from) (D.Any into) =
+  let from = D.bits from and into = D.bits into in
+  match L.bitcast ~from ~into l with
+  | Some l' -> l'
+  | None ->
+      L.contiguous (Iarray.sub (L.shape l) ~pos:0 ~len:(L.rank l - 1))
+  | exception Invalid_argument _ ->
+      if from < into then
+        invalid_argf "%s: a widening bitcast needs a trailing axis of %d" by
+          (into / from)
+      else
+        invalid_argf "%s: a narrowing bitcast has no room to append %d to %a" by
+          (from / into) pp_ints (L.shape l)
 
 (* Gathers, scatters and assemblies *)
 

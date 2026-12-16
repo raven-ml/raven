@@ -326,6 +326,47 @@ let move m l =
           ws;
         Some (moved s' (Shape.freeze st) (offset l))
 
+(* Bitcasts. A result's reaches are [l]'s times or divided by a ratio of at
+   most 128, so they fit in an int and [finish] bounds them. *)
+
+let bitcast ~from ~into l =
+  let fn = "Layout.bitcast" and k = rank l in
+  if from = into then Some l
+  else if into < from then begin
+    let r = from / into in
+    Shape.check_rank fn (k + 1);
+    let shape = Shape.zeros (k + 1) and strides = Shape.zeros (k + 1) in
+    for i = 0 to k - 1 do
+      shape.(i) <- unsafe_dim l i;
+      strides.(i) <- unsafe_stride l i * r
+    done;
+    shape.(k) <- r;
+    strides.(k) <- 1;
+    let shape = Shape.freeze shape in
+    ignore (Shape.numel fn shape);
+    Some (finish fn shape (Shape.freeze strides) (offset l * r))
+  end
+  else begin
+    let r = into / from in
+    if k = 0 || unsafe_dim l (k - 1) <> r then
+      invalid_argf "%s: the last axis of %a is not of extent %d" fn Shape.pp
+        l.shape r;
+    let divides =
+      ref (numel l = 0 || (unsafe_stride l (k - 1) = 1 && offset l mod r = 0))
+    in
+    let shape = Shape.zeros (k - 1) and strides = Shape.zeros (k - 1) in
+    for i = 0 to k - 2 do
+      let st = unsafe_stride l i in
+      if st mod r <> 0 then divides := false;
+      shape.(i) <- unsafe_dim l i;
+      strides.(i) <- st / r
+    done;
+    if !divides then
+      Some
+        (finish fn (Shape.freeze shape) (Shape.freeze strides) (offset l / r))
+    else None
+  end
+
 (* Coalescing *)
 
 external coalesce_into : t array -> int array -> int = "nx_array_coalesce"

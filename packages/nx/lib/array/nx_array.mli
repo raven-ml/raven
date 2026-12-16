@@ -126,21 +126,14 @@ val move : Move.t -> ('v, 's) t -> ('v, 's) t option
     Raises [Invalid_argument] as {!Move.shape} does. *)
 
 val bitcast : ('w, 'r) Dtype.t -> ('v, 's) t -> ('w, 'r) t option
-(** [bitcast dt a] is [a]'s bits read as elements of [dt], over [a]'s buffer.
-    With [r] the ratio of the two widths:
-    - equal widths keep the layout;
-    - to a narrower dtype, a trailing axis of extent [r] and stride 1 is
-      appended, and the other strides and the offset are multiplied by [r];
-    - to a wider dtype, [a] needs a trailing axis of extent [r] and stride 1,
-      and an offset and other strides that are multiples of [r]; the axis is
-      removed and they are divided by [r]. An array with no element needs only
-      the trailing axis of extent [r].
+(** [bitcast dt a] is [a]'s bits read as elements of [dt], over [a]'s buffer:
+    equal widths keep the layout, a narrower [dt] appends an axis and a wider
+    one removes it ({!Layout.bitcast}). It is [None] where [Layout.bitcast] is,
+    and where the result's first element is not on a multiple of [dt]'s
+    alignment.
 
-    It is [None] where widening's conditions fail or the result's first element
-    is not on a multiple of [dt]'s alignment.
-
-    Raises [Invalid_argument] if [a]'s buffer is dead, and on a narrowing of an
-    array of rank {!Layout.max_rank}. *)
+    Raises [Invalid_argument] if [a]'s buffer is dead, and as
+    {!Layout.bitcast} does. *)
 
 (** {1:elements Elements}
 

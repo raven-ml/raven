@@ -297,11 +297,14 @@ let fits_examples =
 type call =
   | Contiguous of int array
   | V of { offset : int; strides : int array; shape : int array }
+  | Bitcast of { from : int; into : int; layout : L.t }
 
 let make_layout = function
-  | Contiguous s -> L.contiguous (Iarray.of_array s)
+  | Contiguous s -> Some (L.contiguous (Iarray.of_array s))
   | V { offset; strides; shape } ->
-      L.v ~offset ~strides:(Iarray.of_array strides) (Iarray.of_array shape)
+      Some
+        (L.v ~offset ~strides:(Iarray.of_array strides) (Iarray.of_array shape))
+  | Bitcast { from; into; layout } -> L.bitcast ~from ~into layout
 
 let v ?(offset = 0) strides shape = V { offset; strides; shape }
 
@@ -338,6 +341,10 @@ let refusals =
     ( "v whose negative reach passes max_numel",
       v ~offset:max_numel [| -max_numel |] [| 2 |],
       None );
+    ( "bitcast to more elements than max_numel",
+      Bitcast
+        { from = 16; into = 8; layout = L.v ~strides:[| 0 |] [| max_numel |] },
+      None );
   ]
 
 (* The message of [f]'s Invalid_argument. *)
@@ -347,7 +354,10 @@ let refusal f =
 let test_refuses (_, c, axis) =
   let m = refusal (fun () -> ignore (make_layout c)) in
   let prefix =
-    match c with Contiguous _ -> "Layout.contiguous:" | V _ -> "Layout.v:"
+    match c with
+    | Contiguous _ -> "Layout.contiguous:"
+    | V _ -> "Layout.v:"
+    | Bitcast _ -> "Layout.bitcast:"
   in
   starts_with ~prefix m;
   Option.iter (fun sub -> contains ~sub m) axis
@@ -470,6 +480,86 @@ let law_move (l, m) =
           satisfies ~claim:"no strides express the reshape" iints
             (fun s' -> not (expressible (Iarray.to_array s') target))
             s')
+
+(* Bitcasts *)
+
+(* Two widths and a layout of elements of the first, often the narrowing of a
+   layout of the second, so that widening has its last axis. *)
+let bitcast_case =
+  let open Gen in
+  with_pp
+    (fun ppf (from, into, l) ->
+      Format.fprintf ppf "%d bits to %d, %a" from into L.pp l)
+    (let width = of_list ~pp:Format.pp_print_int [ 4; 8; 16; 32 ] in
+     let* from = width in
+     let* into = width in
+     let* l = any_layout in
+     let+ narrowed = bool in
+     let r = into / from in
+     let l =
+       if narrowed && r > 1 && L.rank l < L.max_rank then
+         L.v
+           ~offset:(L.offset l * r)
+           ~strides:(Iarray.append (Iarray.map (( * ) r) (L.strides l)) [| 1 |])
+           (Iarray.append (L.shape l) [| r |])
+       else l
+     in
+     (from, into, l))
+
+(* [r] elements of the narrower width make one of the wider, in order from a
+   position that is a multiple of [r]. *)
+let law_bitcast (from, into, l) =
+  let r = max from into / min from into in
+  let s = Iarray.to_array (L.shape l) in
+  let k = Array.length s in
+  (* Whether the elements at [wide]'s indices [s] are those [narrow] has along
+     its last axis. *)
+  let parts narrow s wide =
+    List.for_all
+      (fun idx ->
+        List.for_all
+          (fun j ->
+            position narrow (Array.append idx [| j |]) = (wide idx * r) + j)
+          (List.init r Fun.id))
+      (indices s)
+  in
+  let refused =
+    if from > into then k = L.max_rank
+    else from < into && (k = 0 || s.(k - 1) <> r)
+  in
+  cover "one width" (from = into);
+  cover "narrowing" (from > into && not refused);
+  cover "another last axis" (from < into && refused);
+  if refused then
+    raises_match Exn.invalid_arg (fun () -> L.bitcast ~from ~into l)
+  else
+    let cast = L.bitcast ~from ~into l in
+    cover "widening" (from < into && Option.is_some cast);
+    cover "no layout" (Option.is_none cast);
+    Option.iter (satisfies ~claim:"canonical" layout canonical) cast;
+    if from = into then equal (option layout) (Some l) cast
+    else if from > into then begin
+      let l' = require_some cast in
+      equal iints (Iarray.append (L.shape l) [| r |]) (L.shape l');
+      satisfies ~claim:"l's elements in parts" layout
+        (fun l' -> parts l' s (position l))
+        l'
+    end
+    else
+      let outer = Array.sub s 0 (k - 1) in
+      match cast with
+      | Some l' ->
+          equal iints (Iarray.of_array outer) (L.shape l');
+          satisfies ~claim:"l's elements joined" layout
+            (fun l' -> parts l outer (position l'))
+            l'
+      | None ->
+          satisfies ~claim:"elements that make no wider one" layout
+            (fun l ->
+              not
+                (parts l outer (fun idx ->
+                     position l (Array.append idx [| 0 |]) / r)))
+            l
 
 (* Axis maps *)
 
@@ -867,6 +957,10 @@ let tests =
         prop "two maps in turn are their composition" maps_composed
           law_map_composed;
       ];
+    prop ~count:1000
+      "bitcast's elements hold l's bits in order, None is parts no wider \
+       element holds, and it raises on another last axis and past max_rank"
+      bitcast_case law_bitcast;
     group "coalesce"
       [
         prop

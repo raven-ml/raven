@@ -19,9 +19,9 @@
     {!equal}. Its sizes are at most {!max_numel}, so code that multiplies them
     checks nothing.
 
-    The messages of {!contiguous}, {!v}, {!dim}, {!stride} and {!coalesce} start
-    with the function's name, as [Layout.v:], and, where one axis is at fault,
-    name it; {!move} raises as {!Move.shape} does. *)
+    The messages of {!contiguous}, {!v}, {!dim}, {!stride}, {!bitcast} and
+    {!coalesce} start with the function's name, as [Layout.v:], and, where one
+    axis is at fault, name it; {!move} raises as {!Move.shape} does. *)
 
 type t
 (** The type for layouts. *)
@@ -110,6 +110,24 @@ val move : Move.t -> t -> t option
     is a [Reshape] that no strides express.
 
     Raises [Invalid_argument] as {!Move.shape} does on [shape l]. *)
+
+val bitcast : from:int -> into:int -> t -> t option
+(** [bitcast ~from ~into l] is the layout of elements of [into] bits over the
+    bits [l] gives its elements of [from] bits, in the same order, where one
+    width divides the other. With [r] the ratio of the two widths:
+    - equal widths keep [l];
+    - to narrower elements, a last axis of extent [r] and stride 1 is appended,
+      and the other strides and the offset are multiplied by [r];
+    - to wider elements, [l]'s last axis, of extent [r], is removed, and the
+      other strides and the offset are divided by [r].
+
+    It is [None] where the elements get wider, [l] has an element, and its last
+    axis's stride is not [1], or another stride or the offset is no multiple of
+    [r].
+
+    Raises [Invalid_argument] if [l]'s last axis is not of extent [r] where the
+    elements get wider, and, where they get narrower, if [l] has {!max_rank}
+    axes or the result passes {!max_numel}. *)
 
 val coalesce : t array -> t array
 (** [coalesce ls] is layouts of one shape that reach the positions [ls] reach,
