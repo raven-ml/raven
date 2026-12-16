@@ -816,8 +816,7 @@ let of_exprs ~ins outs = lower "Nx_kernel.Prog.of_exprs" ~ins outs
 (* The nodes the outputs reach are lowered as of_exprs lowers the
    expressions they stand for, without making those: each is added once by
    its index in [p], after its operands in depth-first order, and a leaf's
-   substitute is walked into the same tables. A draw binds its position
-   into its sampler's program, of thousands of nodes for beta, this way. *)
+   substitute is walked into the same tables. *)
 let subst ?outs ~ins f p =
   let fn = "Nx_kernel.Prog.subst" in
   let picked =
@@ -874,6 +873,27 @@ let subst ?outs ~ins f p =
       r
   in
   lowered l (Iarray.map go picked)
+
+(* A draw binds its sizes and key into its sampler's program, of thousands of
+   nodes for beta, this way: finding each node's equal, as subst does, cost
+   more than computing a small draw. *)
+let with_constants p cs =
+  let fn = "Nx_kernel.Prog.with_constants" in
+  let kept = Iarray.length p.ins - Array.length cs in
+  if kept < 0 then
+    invalid_arg
+      (strf "%s: %d constants for %d operands" fn (Array.length cs)
+         (Iarray.length p.ins));
+  let const i bits =
+    let dt = Iarray.get p.ins (kept + i) in
+    if not (is_element dt bits) then
+      invalid_arg (strf "%s: constant %d is no element of its dtype" fn i);
+    Const (dt, bits)
+  in
+  let consts = Array.mapi const cs in
+  let node = function In k when k >= kept -> consts.(k - kept) | nd -> nd in
+  let ins = Iarray.sub p.ins ~pos:0 ~len:kept in
+  if cs = [||] then p else { p with ins; nodes = Iarray.map node p.nodes }
 
 (* Ranges *)
 

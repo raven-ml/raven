@@ -624,6 +624,20 @@ val subst :
     {!of_exprs} does for the expressions over [ins], or if [outs] is empty
     or names no output of [p]. *)
 
+val with_constants : t -> string array -> t
+(** [with_constants p cs] is [p] with its last [Array.length cs] operands made
+    constants: each node that reads one is the [Const] of its dtype whose bits,
+    as {!bits} writes them, are that operand's element of [cs]. Its operands
+    are [p]'s others, and its other nodes and its outputs are [p]'s, so it
+    computes what {!subst} of those operands by those constants computes:
+    {!subst} that keeps every leaf takes both to one program. It takes time
+    linear in [p]'s nodes and looks none of them up, so it may hold two
+    nodes of one structure where {!subst} holds one. With no constants it
+    is [p] itself.
+
+    Raises [Invalid_argument] if [cs] is longer than [p]'s operands or if a
+    string of [cs] is no element of its operand's dtype. *)
+
 (** {1:ranges Ranges}
 
     For kernel libraries that skip work a program's output rules out, as

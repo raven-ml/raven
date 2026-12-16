@@ -247,11 +247,12 @@ New:
 - `Nx.attention` under `Nx.causal` and no lengths takes 15 to 30 µs less a call
   on an RTX 5000 Ada, outside `Rune.jit`: the constants of its mask are folded
   before the GPU reads it.
-- A draw of `Nx.Rng` without `~key` binds its key and its positions into the
-  sampler's program in one pass, where it took two, with the same bits: on one
-  performance core of a Core Ultra 5 235, one element of `Nx.Rng.normal` takes
-  3.5 µs, from 4.9, of `gamma` 32 µs, from 51, and of `poisson` 0.20 ms, from
-  0.33.
+- A sampler of `Nx.Rng` keeps its program for the axes it draws along and gives
+  each draw its sizes and its scope's key as constants in a copy, where each
+  draw built the program anew, with the same bits: on one performance core of a
+  Core Ultra 5 235, one element takes 2.4 µs from `Nx.Rng.normal`, where it took
+  4.9, 13 µs from `gamma`, from 51, and 84 µs from `poisson`, from 334.
+  `Nx_kernel.Prog.with_constants` makes a program's last operands constants.
 - On the CPU, maps that hold many values at once, as the draws of `Nx.Rng` do,
   run over longer blocks, with the same bits: on one performance core of a Core
   Ultra 5 235, 64K draws of `Nx.Rng.poisson` take 18.7 ms, from 49.3, and of

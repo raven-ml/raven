@@ -116,37 +116,44 @@ let uniforms (type s) ~key ~p (c : (float, s) D.t) j n : (float, s) E.t array =
           let t = blocks.(m / 2) in
           of_word ~p c (if m mod 2 = 0 then t else high t))
 
-(* Programs by dtype. A sampler's program depends on its dtypes alone, so it
-   is lowered once per dtype, into the slot of the dtype's code, and kept.
-   Programs are immutable data: two domains that race to fill a slot build
-   equal programs, and either may stay. *)
-let programs () = Array.init (List.length D.all) (fun _ -> Atomic.make None)
+(* Programs by dtype and, for a sampler, by the axes its draw's positions
+   count along. A program depends on these alone, so it is lowered once for
+   them and kept. Programs are immutable data: two domains that race to add
+   one build equal programs, and one that is lost is lowered again. *)
+let programs () = Array.init (List.length D.all) (fun _ -> Atomic.make [])
 
-(* The program of [slot], made by [make] the first time. *)
-let kept slot make =
-  match Atomic.get slot with
+(* The program of [slot] for [axes], made by [make] the first time. *)
+let kept ?(axes = []) slot make =
+  match List.assoc_opt axes (Atomic.get slot) with
   | Some p -> p
   | None ->
       let p = make () in
-      Atomic.set slot (Some p);
+      Atomic.set slot ((axes, p) :: Atomic.get slot);
       p
 
-(* [table]'s program for [dt], made by [make] the first time. *)
-let cached table dt make = kept table.(D.code dt) make
-
-(* A sampler program's operands: the element's key, its position in the
-   draw, both uint64, then the sampler's parameters. *)
-let key_operand = 0
-let position_operand = 1
-let first_param = 2
+(* [table]'s program for [dt] and [axes], made by [make] the first time. *)
+let cached ?axes table dt make = kept ?axes table.(D.code dt) make
 
 (* The program of [table] for [dt], whose element at position [j] of its draw
-   is [body ~key ~j], over parameters of dtypes [ins]. *)
-let lowered table dt ins body =
-  cached table dt (fun () ->
-      let ins = Array.append [| D.Any D.Uint64; D.Any D.Uint64 |] ins in
-      let key = E.input key_operand D.Uint64 in
-      let j = E.input position_operand D.Uint64 in
+   is [body ~key ~j]. Its operands are the sampler's parameters, of dtypes
+   [ins], then the element's key, a uint64, then an int64 weight for each of
+   [axes] but the first: the position is the sum of the coordinates along
+   [axes] by their weights, and the first's, the innermost axis's, is 1. *)
+let lowered table dt ins body axes =
+  cached ~axes table dt (fun () ->
+      let n = Array.length ins in
+      let key = E.input n D.Uint64 in
+      let term i a = E.(coord a * input Stdlib.(n + 1 + i) D.Int64) in
+      let j, outer =
+        match axes with
+        | [] -> (u64 0L, [])
+        | a :: outer ->
+            let terms = List.mapi term outer in
+            let flat = List.fold_left E.( + ) (E.coord a) terms in
+            (E.bitcast D.Uint64 flat, outer)
+      in
+      let weights = Array.make (List.length outer) (D.Any D.Int64) in
+      let ins = Array.concat [ ins; [| D.Any D.Uint64 |]; weights ] in
       P.of_exprs ~ins:(Iarray.of_array ins) [| E.any (body ~key ~j) |])
 
 (* Draws *)
@@ -186,43 +193,23 @@ let map ev ~by ?at shape prog dt loads =
   in
   x
 
-(* The flat index in C order, a uint64 node, of each element of [shape]
-   among the elements that share its key: over the axes where [keys], the
+(* The axes along which an element's flat index in C order, among the
+   elements of [shape] that share its key, counts, innermost first, each with
+   its weight there, the first's 1: those longer than 1 where [keys], the
    extents of the key's batch in [shape]'s axes, is 1. *)
-let position shape keys =
-  let flat = ref None and weight = ref 1 in
-  for a = Array.length shape - 1 downto 0 do
-    if keys.(a) = 1 && shape.(a) > 1 then begin
-      let at = E.coord a in
-      let w = E.const D.Int64 (Int64.of_int !weight) in
-      let term = if !weight = 1 then at else E.(at * w) in
-      flat := Some (match !flat with None -> term | Some f -> E.(f + term));
-      weight := !weight * shape.(a)
-    end
-  done;
-  match !flat with None -> u64 0L | Some f -> E.bitcast D.Uint64 f
-
-(* The sampler program [prog] over [loads], its parameters after its key, with
-   its position the value of [position], an expression of coordinates, and
-   its key that of [key] where given: [loads] are then the parameters alone. *)
-let bind ?key (prog : P.t) loads position =
-  let dtype (Value.Any x) = D.Any (Prim.dtype x) in
-  let ins = Iarray.of_array (Array.map dtype loads) in
-  let gone = Iarray.length prog.ins - Iarray.length ins in
-  let leaf : P.node -> E.any option = function
-    | In i when i = key_operand -> key
-    | In i when i = position_operand -> Some (E.any position)
-    | In i ->
-        let (D.Any dt) = Iarray.get prog.ins i in
-        Some (E.any (E.input (i - gone) dt))
-    | _ -> None
+let counted shape keys =
+  let rec from a weight =
+    if a < 0 then []
+    else if keys.(a) = 1 && shape.(a) > 1 then
+      (a, weight) :: from (a - 1) (weight * shape.(a))
+    else from (a - 1) weight
   in
-  P.subst ~ins leaf prog
+  from (Array.length shape - 1) 1
 
-(* Where a draw's key comes from: [Key k], which its program reads as
-   operand 0, or [Words w], one key's two words as one uint64, the first
-   low, bound into its program as constants, as its position is, so that
-   the program reads its parameters alone. *)
+(* Where a draw's key comes from: [Key k], which its program reads after the
+   parameters, or [Words w], one key's two words as one uint64, the first
+   low, a constant of its program, as the weights of its position are, so
+   that the program reads its parameters alone. *)
 type 'd source = Key of 'd key | Words of int64
 
 let source_batch = function Key k -> batch k | Words _ -> [||]
@@ -299,10 +286,14 @@ let drawn ~by ~params ?at source dt s prog =
     Array.init rank (fun a ->
         if a < first || a >= first + b then 1 else batch.(a - first))
   in
-  let position = position shape keys in
+  let axes, weights = List.split (counted shape keys) in
+  let weight w = P.bits D.Int64 (Int64.of_int w) in
+  let weights = Array.of_list (List.map weight (List.drop 1 weights)) in
+  let prog = prog axes in
   match source with
   | Words w ->
-      let prog = bind ~key:(E.any (u64 w)) prog params position in
+      let key = P.bits D.Uint64 w in
+      let prog = P.with_constants prog (Array.append [| key |] weights) in
       map dispatched ~by ?at shape prog dt params
   | Key k ->
       (* Without parameters, a draw from a host scope's words is a creation at
@@ -322,8 +313,8 @@ let drawn ~by ~params ?at source dt s prog =
       in
       let w = Eval.broadcast ~by shape w in
       let w = match at with None -> w | Some p -> read_at ~by p w in
-      let loads = Array.append [| Value.Any w |] params in
-      map dispatched ~by shape (bind prog loads position) dt loads
+      let loads = Array.append params [| Value.Any w |] in
+      map dispatched ~by shape (P.with_constants prog weights) dt loads
 
 (* A draw made at a sum is the draw made where the sum lies closed, placed
    there: on each group's first device. *)
@@ -333,9 +324,6 @@ let draw ~by ?(params = [||]) ?at source dt s prog =
       let at = Devices.closed p in
       Eval.place ~by p (drawn ~by ~params ~at source dt s prog)
   | Some _ | None -> drawn ~by ~params ?at source dt s prog
-
-(* Parameter [i] of a draw, of dtype [dt], as a node of its program. *)
-let operand i dt = E.input (first_param + i) dt
 
 (* Keys *)
 
@@ -683,7 +671,7 @@ let exponential_at p ?key dt s =
 (* Parameters *)
 
 (* Parameter [i] of a draw, of dtype [dt], at the compute dtype [c]. *)
-let param c i dt = rounded c (operand i dt)
+let param c i dt = rounded c (E.input i dt)
 
 (* A float parameter's domain: as a refusal writes it, and the boolean node of
    whether [x], the parameter at its sampler's compute dtype [c], lies in it.
@@ -803,7 +791,7 @@ let randint_prog dt ~low =
   let table = if low then randint_programs else randint_from_zero in
   let ins = if low then [| D.Any dt; D.Any dt |] else [| D.Any dt |] in
   lowered table dt ins (fun ~key ~j ->
-      let wide i = E.cast D.Uint64 (operand i dt) in
+      let wide i = E.cast D.Uint64 (E.input i dt) in
       let lo, hi = if low then (wide 0, wide 1) else (u64 0L, wide 0) in
       E.cast dt E.(lo + below_at ~key j (hi - lo)))
 
@@ -879,7 +867,7 @@ let randint ?key ?low high =
    the bits from its second, so that no bit reads a block [K] read. There is
    a program per round count, which reads the key and [n] as operands. [n] is
    below 2^62, so [K + n] fits. *)
-let permute_programs = Array.init 64 (fun _ -> Atomic.make None)
+let permute_programs = Array.init 64 (fun _ -> Atomic.make [])
 
 (* [6 ⌈log2 n⌉], [⌈log2 n⌉] being the bit length of [n - 1]. *)
 let rounds n =
@@ -1332,7 +1320,7 @@ let binomial ?key (count : (int32, D.int32_elt, 'd) Value.t) prob =
   let prog =
     lowered binomial_programs dt [| D.Any D.Int32; D.Any dt |] (fun ~key ~j ->
         let (Carrier { c; p = bits; lit }) = carrier dt in
-        let count = operand 0 D.Int32 in
+        let count = E.input 0 D.Int32 in
         let n = E.cast c count in
         let p = param c 1 dt in
         let flip = E.(lit 0.5 < p) in
@@ -1473,7 +1461,7 @@ let truncated_normal ?key lower upper =
   let prog =
     lowered truncated_normal_programs dt ins (fun ~key ~j ->
         let (Carrier { c; p; lit }) = carrier dt in
-        let mass i = operand i c in
+        let mass i = E.input i c in
         let below_lo = mass 2 and above_lo = mass 3 in
         let log_below_lo = mass 4 and log_above_lo = mass 5 in
         let below_hi = mass 6 and above_hi = mass 7 in
@@ -1687,7 +1675,7 @@ let dirichlet_by ~by ~width ?key a =
     in
     let prog =
       lowered dirichlet_programs dt [| D.Any dt; D.Any c |] (fun ~key ~j ->
-          let a = param c 0 dt and least = operand 1 c in
+          let a = param c 0 dt and least = E.input 1 c in
           let la, q = log_gamma ~key ~p c j a in
           E.((least * la) + (least / a * q)))
     in

@@ -1727,6 +1727,99 @@ let test_subst_refuses (_, outs, ins, f) =
   refuses (fun () ->
       P.subst ?outs ~ins:(Iarray.of_array ins) f (three_leaves ()))
 
+(* with_constants *)
+
+(* A drawn program and constants for some of its last operands, each of the
+   operand's dtype: one time in two a constant the program holds, where it
+   holds one of that dtype. *)
+let constants_bound =
+  let open Gen in
+  with_pp
+    (fun ppf (d, cs) ->
+      Format.fprintf ppf "%a,@ its last operands %a" pp_drawn d
+        (Format.pp_print_list pp_node)
+        (Array.to_list cs))
+    (let* d = drawn_over (int_range 1 4) in
+     let n = Array.length d.ins in
+     let+ bound = int_range 0 n
+     and+ choices = array ~size:(constant n) (int_range 0 0x3FFF_FFFF) in
+     let held (D.Any _ as dt) =
+       List.filter
+         (function P.Const (c, _) -> same c dt | _ -> false)
+         (Array.to_list d.nodes)
+     in
+     let constant i =
+       let dt = d.ins.(n - bound + i) and c = choices.(i) in
+       let held = if c mod 2 = 0 then held dt else [] in
+       let l = if held = [] then constants dt else held in
+       List.nth l (c / 2 mod List.length l)
+     in
+     (d, Array.init bound constant))
+
+let const_bits = function P.Const (_, b) -> b | _ -> failwith "no constant"
+
+(* How many times the nodes [nodes] read node [i]. *)
+let reads nodes i =
+  let read j = if j = i then 1 else 0 in
+  Array.fold_left
+    (fun n (nd : P.node) ->
+      match nd with
+      | In _ | Coord _ | Const _ -> n
+      | Op1 (_, _, a) -> n + read a
+      | Op2 (_, a, b) -> n + read a + read b
+      | Op3 (_, a, b, c) -> n + read a + read b + read c)
+    0 nodes
+
+let law_with_constants (d, cs) =
+  let kept = Array.length d.ins - Array.length cs in
+  let nodes_of k =
+    List.filter
+      (fun i -> d.nodes.(i) = P.In k)
+      (List.init (Array.length d.nodes) Fun.id)
+  in
+  let bound = List.init (Array.length cs) (fun i -> nodes_of (kept + i)) in
+  cover "no operand bound" (cs = [||]);
+  cover "every operand bound" (kept = 0);
+  cover "an operand of two nodes"
+    (List.exists (fun l -> List.length l > 1) bound);
+  cover "an operand's node read twice"
+    (List.exists (List.exists (fun i -> reads d.nodes i > 1)) bound);
+  cover "an operand never read" (List.mem [] bound);
+  cover "an operand's node an output"
+    (List.exists (List.exists (fun i -> Array.mem i d.outs)) bound);
+  cover "a constant the program holds"
+    (Array.exists (fun c -> Array.mem c d.nodes) cs);
+  let p = program d in
+  let q = P.with_constants p (Array.map const_bits cs) in
+  if cs = [||] then equal ~msg:"p itself" bool true (p == q);
+  let ins = Array.sub d.ins 0 kept in
+  let const : P.node -> P.node = function
+    | In k when k >= kept -> cs.(k - kept)
+    | nd -> nd
+  in
+  equal ~msg:"node for node" structural
+    (program { d with ins; nodes = Array.map const d.nodes })
+    q;
+  let f : P.node -> ex option = function
+    | In k when k >= kept ->
+        let (D.Any dt) = d.ins.(k) in
+        Some (Ex (P.E.const dt (element dt (const_bits cs.(k - kept)))))
+    | _ -> None
+  in
+  equal ~msg:"subst's program" structural
+    (subst ~ins f d)
+    (P.subst ~ins:q.ins (fun _ -> None) q)
+
+let test_with_constants_refuses (_, cs) =
+  refuses (fun () -> P.with_constants (three_leaves ()) cs)
+
+let with_constants_refusals =
+  let zero = String.make 8 '\000' in
+  [
+    ("more constants than operands", [| zero; zero; zero |]);
+    ("bits of another width", [| String.make 4 '\000' |]);
+  ]
+
 (* Ranges *)
 
 (* An integer or boolean element as its value in an int64, unsigned ones
@@ -2530,6 +2623,15 @@ let tests =
         cases "subst raises where its expressions or outs do not fit"
           ~id:(fun (n, _, _, _) -> n)
           subst_refusals test_subst_refuses;
+      ];
+    group "with_constants"
+      [
+        prop
+          "with_constants is p, node for node, its last operands constants, \
+           and subst takes it to subst of p by them"
+          constants_bound law_with_constants;
+        cases "with_constants raises where its constants do not fit" ~id:fst
+          with_constants_refusals test_with_constants_refuses;
       ];
     group "ranges"
       [
