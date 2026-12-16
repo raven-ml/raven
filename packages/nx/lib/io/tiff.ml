@@ -13,9 +13,9 @@
   place. [samples] is the window of the whole raster, or a value over the file's
   bytes.
 
-  A save writes a placeholder of its header, IFD and tag values, its chunks
-  after them, then the directory again with the chunks' offsets and counts:
-  the directory's length depends on its entries' types and counts alone.
+  A save holds its compressed chunks until their sizes are known, then writes
+  the header, the IFD and its tags' values, with each chunk's offset and count,
+  and the chunks after them.
   ---------------------------------------------------------------------------*)
 
 open Bigarray

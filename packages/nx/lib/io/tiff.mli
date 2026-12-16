@@ -52,5 +52,4 @@ val encode :
   ('v, 's, 'd) Nx.t ->
   Sink.t ->
   unit
-(** Raises [Invalid_argument] naming [Nx_io.Tiff.encode] and {!Fail.Malformed}
-    as {!Nx_io.Tiff.encode} states. *)
+(** Raises [Invalid_argument] naming [Nx_io.Tiff.encode] as it states. *)

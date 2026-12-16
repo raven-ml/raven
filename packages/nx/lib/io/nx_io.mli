@@ -320,15 +320,16 @@ val to_string : (sink -> unit) -> string
     let fill p rs =
       List.fold_left (fun p (at, n) -> Nx_io.Partial.add p ~at (get at n)) p rs
 
-    let rec window p ~row ~col ~rows ~cols =
-      match Nx_io.Tiff.decode_partial p with
-      | Error (`Missing rs) -> window (fill p rs) ~row ~col ~rows ~cols
+    let rec read p f =
+      match f p with
+      | Ok x -> x
+      | Error (`Missing rs) -> read (fill p rs) f
       | Error (`Malformed e) -> failwith e
-      | Ok ds -> (
-          match Nx_io.Tiff.window (List.hd ds) ~row ~col ~rows ~cols with
-          | Ok x -> x
-          | Error (`Missing rs) -> window (fill p rs) ~row ~col ~rows ~cols
-          | Error (`Malformed e) -> failwith e)
+
+    let window p ~row ~col ~rows ~cols =
+      read p @@ fun p ->
+      Result.bind (Nx_io.Tiff.decode_partial p) @@ fun ds ->
+      Nx_io.Tiff.window (List.hd ds) ~row ~col ~rows ~cols
     ]} *)
 
 (** Partial files. *)
@@ -1456,14 +1457,6 @@ module Hdf5 : sig
         {!Hdf5.attribute} states for a dataset's. *)
   end
 
-  (**/**)
-
-  (* For the tests: the checksum of version-2 object headers, Jenkins'
-     lookup3 (hashlittle) of a string from the initial value [init]
-     (default 0). *)
-
-  val lookup3 : ?init:int -> string -> int
-
   val decode :
     name:string -> Rig.Buffer.t -> (Group.t list * string t list, string) result
   (** [decode ~name b] is the groups and the datasets of the HDF5 file of bytes
@@ -1488,6 +1481,13 @@ module Hdf5 : sig
 
       It is [Error (`Malformed msg)], [msg] starting with [p]'s name, where
       {!decode} is [Error msg]. *)
+
+  (**/**)
+
+  (* For the tests: the checksum of version-2 object headers, Jenkins' lookup3
+     (hashlittle) of a string from the initial value [init] (default 0). *)
+
+  val lookup3 : ?init:int -> string -> int
 end
 
 (** {1:audio Audio}

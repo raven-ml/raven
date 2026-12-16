@@ -35,5 +35,4 @@ val encode :
   ('v, 's, 'd) Nx.t ->
   Sink.t ->
   unit
-(** Raises [Invalid_argument] naming [Nx_io.Audio.encode_wav] and
-    {!Fail.Malformed} as {!Nx_io.Audio.encode_wav} states. *)
+(** Raises [Invalid_argument] naming [Nx_io.Audio.encode_wav] as it states. *)

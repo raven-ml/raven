@@ -1066,8 +1066,8 @@ let merge_files (module M : Nx.Ptree.S) ~targets t model files dir =
     if holds dir f then invalidf by "%s: the directory of %s" dir f
   in
   List.iter file files;
-  (* The metadata too is read here: [load_safetensors_metadata] refuses a key
-     given twice, which [load_safetensors] accepts. *)
+  (* The metadata too is read here: [Safetensors.decode_metadata] refuses a key
+     given twice, which [Safetensors.decode] accepts. *)
   let read f =
     ( f,
       Nx_io_unix.load f Nx_io.Safetensors.decode |> Result.error_to_failure,

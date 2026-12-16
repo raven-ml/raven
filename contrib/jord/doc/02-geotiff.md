@@ -93,21 +93,25 @@ let fill p rs =
       Nx_io.Partial.add p ~at (String.sub bytes at n))
     p rs
 
-let rec ifd p =
-  match Nx_io.Tiff.decode_partial p with
-  | Error (`Missing rs) -> ifd (fill p rs)
+(* [p] with the bytes [f] takes of it, and what [f] reads. *)
+let rec read p f =
+  match f p with
+  | Ok x -> (p, x)
+  | Error (`Missing rs) -> read (fill p rs) f
   | Error (`Malformed e) -> failwith e
-  | Ok ds -> (p, List.hd ds)
 
-let rec block p ~row ~col ~rows ~cols =
-  let p, d = ifd p in
-  match Nx_io.Tiff.window d ~row ~col ~rows ~cols with
-  | Ok x -> Nx.unpack Nx.uint8 x
-  | Error (`Missing rs) -> block (fill p rs) ~row ~col ~rows ~cols
-  | Error (`Malformed e) -> failwith e
+let ifd p = Result.map List.hd (Nx_io.Tiff.decode_partial p)
+
+let block p ~row ~col ~rows ~cols =
+  let window p =
+    Result.bind (ifd p) (fun d -> Nx_io.Tiff.window d ~row ~col ~rows ~cols)
+  in
+  Nx.unpack Nx.uint8 (snd (read p window))
 
 let p, d =
-  ifd (Nx_io.Partial.v ~name:"cog_overviews.tif" ~length:(String.length bytes))
+  read
+    (Nx_io.Partial.v ~name:"cog_overviews.tif" ~length:(String.length bytes))
+    ifd
 
 let src = Result.get_ok (Jord_geotiff.grid (Nx_io.Tiff.tags d))
 ```
@@ -117,9 +121,14 @@ val bytes : string =
   "II*\000\xC0\000\000\000GDAL_STRUCTURAL_METADATA_SIZE=000140 bytes\nLAYOUT=IFDS_BEFORE_DATA\nBLOCK_ORDER=ROW_MAJOR\nBLOCK_LEADER=SIZE_AS_UINT4\nBLOCK_TRAILER=LAST_4_BYTES_REPEATED\nKNOWN_INCOMPATIBLE_EDITION=NO\n \000\018\000\000\001\003\000\001\000\000\000K\000\000\000\001\001\003\000\001\000\000\0003\000\000\000\002\001\003\000\001\000\000\000\b\000\000\000\003\001\003\000\001\000\000\000\b\000\000\000\006\001\003\000\001\000\000\000\001\000\000\000\021\001\003\000\001\000\000\000\001\000\000\000\028\001\003\000\001\000\000\000\001\000\000\000=\001\003\000\001\000\000\000\001\000\000\000B\001\003\000\001\000\000\000\016"... (* string length 5898; truncated *)
 val fetched : int ref = {contents = 0}
 val fill : Nx_io.Partial.t -> (int * int) list -> Nx_io.Partial.t = <fun>
+val read :
+  Nx_io.Partial.t ->
+  (Nx_io.Partial.t ->
+   ('a, [< `Malformed of string | `Missing of (int * int) list ]) result) ->
+  Nx_io.Partial.t * 'a = <fun>
 val ifd :
-  Nx_io.Partial.t -> Nx_io.Partial.t * Nx_io.Partial.error Nx_io.Tiff.t =
-  <fun>
+  Nx_io.Partial.t ->
+  (Nx_io.Partial.error Nx_io.Tiff.t, Nx_io.Partial.error) result = <fun>
 val block :
   Nx_io.Partial.t ->
   row:int ->
@@ -403,4 +412,4 @@ GeoKeyDirectory (34735) is missing
 The Grids section of [`jord_geotiff.mli`](../lib/geotiff/jord_geotiff.mli)
 lists the tags and keys a grid is read from.
 
-<!-- quill 46c5baad75362d52b1368348bb58be71 -->
+<!-- quill a4ed0890149181c0c53ac590bd0bd833 -->
