@@ -660,6 +660,19 @@ let elements ?(most = 4) ?(extra = 0) planes =
   in
   fit most
 
+(* Pushes the words that place an operand of the strides [s] on [w]'s walk
+   (kernels.h): its last axis's stride, then each later axis's wrap. A
+   reduction's destination, whose strides are its own axes', takes its
+   outputs one after another and has none. *)
+let push_strides ws w s =
+  let r = Array.length s in
+  if r = Array.length w.ext && r > 0 then begin
+    push_int ws s.(r - 1);
+    for a = 1 to r - 1 do
+      push_int ws (s.(a - 1) - (w.ext.(a) * s.(a)))
+    done
+  end
+
 (* The words of a launch: [header], set by the caller, then the address
    words, the extents, the descriptors and [t]'s tape. *)
 let params ~nslots w (ops : operand array) ~slots (dsts : operand array)
@@ -671,14 +684,16 @@ let params ~nslots w (ops : operand array) ~slots (dsts : operand array)
   let set i x = h.(i) <- x in
   set K.loop_rank (Array.length w.ext);
   set K.loop_shape ws.n;
+  let numel = Array.fold_left ( * ) 1 w.ext in
+  let inner = ref numel in
   Array.iter
     (fun e ->
-      let at = ws.n in
-      push ws 0L;
-      push ws 0L;
-      Plan.axis ws.b at e)
+      push_int ws e;
+      push ws
+        (if Plan.small numel then Plan.divisor !inner else Int64.of_int !inner);
+      inner := !inner / e)
     w.ext;
-  set K.loop_numel (Array.fold_left ( * ) 1 w.ext);
+  set K.loop_numel numel;
   let table field (os : operand array) slot_of =
     let at = ws.n in
     set field at;
@@ -690,7 +705,7 @@ let params ~nslots w (ops : operand array) ~slots (dsts : operand array)
         push_int ws (code o.dtype lor (padded lsl 8) lor (slot_of k lsl 16));
         push_int ws o.offset;
         match o.access with
-        | Strided s -> Array.iter (push_int ws) s
+        | Strided s -> push_strides ws w s
         | Pad { fill; reads } ->
             let b = Bytes.make 16 '\000' in
             Bytes.blit_string fill 0 b 0 (String.length fill);

@@ -118,8 +118,9 @@ enum {
   NX_LOOP_MODE,      /* v << 8, then a reduction's work-items a block << 16 */
   NX_LOOP_GRID,      /* the launch's groups along x */
   NX_LOOP_RANK,      /* the loop's axes */
-  NX_LOOP_SHAPE,     /* the word of its first axis's head (NX_AXIS_N and
-                        NX_AXIS_DIV), the others' following it */
+  NX_LOOP_SHAPE,     /* the word of its first axis's extent and divisor
+                        (NX_AXIS_N and NX_AXIS_DIV), the others' following
+                        them */
   NX_LOOP_NUMEL,     /* its indices */
   NX_LOOP_TAPE,      /* the word of the tape's first instruction */
   NX_LOOP_PROLOGUE,  /* the words of the tape's constants, written once */
@@ -157,10 +158,20 @@ enum {
 
 /* A descriptor's words: its dtype, then whether it is padded << 8 and its
    address word << 16; its first element's position; then a plain
-   operand's stride along each axis of the loop, or a padded one's fill
-   (two words), its rank r and, per axis of the operand, NX_LOOP_PAD words:
-   its lo, its interior, its extent, its stride, the loop axes it reads
-   (the second << 16, 0xffff for none), and their coefficients. */
+   operand's stride along the loop's last axis and its wrap along each axis
+   from the second, or a padded one's fill (two words), its rank r and, per
+   axis of the operand, NX_LOOP_PAD words: its lo, its interior, its
+   extent, its stride, the loop axes it reads (the second << 16, 0xffff for
+   none), and their coefficients.
+
+   Index L has passed over the axes before axis a Q_a times, L by the
+   product of the extents from a on. An operand of strides s_a along axes
+   of extents n_a, its first element at p, has index L's element at
+   p + L s_last + sum over a >= 1 of Q_a w_a, where the wrap
+   w_a = s_(a-1) - n_a s_a is what a pass over axis a adds past its n_a
+   steps: 0 where the operand is contiguous across it. An axis's divisor is
+   that product: its divisor word (Plan.divisor) in a loop of fewer than
+   2^32 indices, else itself. */
 enum { NX_LOOP_PAD = 7 };
 
 /* An instruction: its op, then its planes d, a, b and c of 12 bits from

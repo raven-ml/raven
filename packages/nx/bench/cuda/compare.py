@@ -256,6 +256,9 @@ def loop(op, dt, dims):
         return lambda: t.T + y
     if op == "fused4":
         return lambda: x * y + torch.exp(x) - 0.5
+    if op == "slice":
+        z = draw((s[0], s[1] + 1, s[2] + 1), dt)
+        return lambda: z[:, :-1, :-1].contiguous()
     if op == "pad9":
         n, c, h, w = s
         f = torch.nn.functional.unfold

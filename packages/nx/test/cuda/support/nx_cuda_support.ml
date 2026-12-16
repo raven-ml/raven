@@ -10,6 +10,7 @@ external kernels : unit -> string array = "nx_cuda_support_kernels"
 external bind_symbol : nativeint -> unit = "nx_cuda_support_bind"
 external attribute : int -> int = "nx_cuda_support_attribute"
 external floors : unit -> int * int * int = "nx_cuda_support_floors"
+external loop_over : int -> int -> bool -> int = "nx_cuda_support_loop_over"
 
 module A = Nx_array
 

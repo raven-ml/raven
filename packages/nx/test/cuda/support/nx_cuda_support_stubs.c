@@ -16,6 +16,7 @@
 #include <caml/mlvalues.h>
 
 #include "harness.h"
+#include "kernels.h"
 
 /* The harness's cubin, embedded as nx.cuda embeds its own */
 
@@ -65,6 +66,13 @@ value nx_cuda_support_floors(value unit) {
   Store_field(r, 1, Val_int(NX_READ_THREADS));
   Store_field(r, 2, Val_int(NX_READ_VECS));
   CAMLreturn(r);
+}
+
+/* An index over a loop's divisor, as loop.cu divides it. */
+value nx_cuda_support_loop_over(value l, value d, value small) {
+  int s = Bool_val(small);
+  return Val_long(
+      nx_loop_over(Long_val(l), nx_loop_divisor(Long_val(d), s), s));
 }
 
 /* CUDA, as the capability finds it */

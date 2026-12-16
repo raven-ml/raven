@@ -238,3 +238,9 @@ val generate :
 
     Raises [Invalid_argument] if [dt] is complex or narrower than a byte: it
     draws the floats from float64 to float8, the integers and booleans. *)
+
+(** {1:loops Loops} *)
+
+val loop_over : int -> int -> bool -> int
+(** [loop_over l d small] is [l / d] as a loop's kernel divides an index [l] by
+    the product [d] of its inner extents, in 32 bits where [small]. *)

@@ -545,65 +545,70 @@ __device__ __noinline__ void write(uint8_t *b, int64_t p, int dt, held h) {
 
 /* Walks */
 
-/* The loop's [rank] axes' extents and index [L]'s coordinate along axis
-   [a]. */
-__device__ __noinline__ int64_t coordinate(const u64 *w, int64_t L, int a) {
-  int rank = (int)w[NX_LOOP_RANK];
-  const u64 *ext = w + w[NX_LOOP_SHAPE];
-  for (int k = rank - 1; k > a; k--) L /= (int64_t)ext[k];
-  return L % (int64_t)ext[a];
+/* How often index [L] has passed over the axes before axis [a]. */
+__device__ __forceinline__ int64_t passes(const u64 *w, int64_t L, int a) {
+  return nx_loop_over(L, w[w[NX_LOOP_SHAPE] + 2 * a + 1],
+                      w[NX_LOOP_NUMEL] >> 32 == 0);
 }
 
-/* The position of a plain operand's element at loop index [L]: its
-   descriptor [d], the first position then a stride per axis. In 32 bits
-   where the loop's indices fit them. */
-__device__ __noinline__ int64_t place(const u64 *w, const u64 *d, int64_t L) {
+/* Index [L]'s coordinate along axis [a] of the loop. */
+__device__ __noinline__ int64_t coordinate(const u64 *w, int64_t L, int a) {
+  int64_t n = (int64_t)w[w[NX_LOOP_SHAPE] + 2 * a];
+  int64_t q = a + 1 < (int)w[NX_LOOP_RANK] ? passes(w, L, a + 1) : L;
+  return q - passes(w, L, a) * n;
+}
+
+/* The bytes [at] of a plain operand's elements of [bytes] at the first [V]
+   of the indices [x], by its descriptor [d] (NX_LOOP_PAD): an axis at a
+   time, whose words are read once for them all, an axis the operand is
+   contiguous across passed over. */
+template <int M>
+__device__ __forceinline__ void places(const u64 *w, const u64 *d, lanes x,
+                                       int V, int bytes, int64_t (&at)[M]) {
   int rank = (int)w[NX_LOOP_RANK];
-  const u64 *ext = w + w[NX_LOOP_SHAPE];
-  const int64_t *st = (const int64_t *)d + 2;
-  int64_t at = (int64_t)d[1];
-  if (rank == 0) return at;
-  if (w[NX_LOOP_NUMEL] >> 32 == 0) {
-    uint32_t l = (uint32_t)L;
-    for (int k = rank - 1; k > 0; k--) {
-      uint32_t e = (uint32_t)ext[k], q = l / e;
-      at += (int64_t)(l - q * e) * st[k];
-      l = q;
-    }
-    return at + (int64_t)l * st[0];
+  int64_t s = rank > 0 ? (int64_t)d[2] * bytes : 0;
+  int64_t p = (int64_t)d[1] * bytes + x.L0 * s, step = x.step * s;
+#pragma unroll
+  for (int v = 0; v < M; v++) at[v] = p + v * step;
+#pragma unroll 1
+  for (int a = rank - 1; a > 0; a--) {
+    int64_t wrap = (int64_t)d[2 + a] * bytes;
+    if (wrap == 0) continue;
+#pragma unroll
+    for (int v = 0; v < M; v++)
+      if (v < V) at[v] += passes(w, index_of(x, v), a) * wrap;
   }
-  for (int k = rank - 1; k > 0; k--) {
-    int64_t e = (int64_t)ext[k], q = L / e;
-    at += (L - q * e) * st[k];
-    L = q;
-  }
-  return at + L * st[0];
+}
+
+/* The position of a plain operand's element at loop index [L]. */
+__device__ __noinline__ int64_t place(const u64 *w, const u64 *d, int64_t L) {
+  int64_t at[1];
+  places(w, d, lanes{L, 0, 1}, 1, 1, at);
+  return at[0];
+}
+
+/* A plain operand's strides along the rows [so] and the terms [st] of a
+   loop of one or two axes, rows of no stride where it has none. */
+__device__ __forceinline__ void row_strides(const u64 *w, const u64 *d,
+                                            int64_t &so, int64_t &st) {
+  st = (int64_t)d[2];
+  so = w[NX_LOOP_RANK] == 2
+           ? (int64_t)d[3] + (int64_t)w[w[NX_LOOP_SHAPE] + 2] * st
+           : 0;
 }
 
 /* The position a padded operand reads at loop index [L], or -1 where it
    reads its fill: per axis of the operand, the padded coordinate from the
-   loop axes it reads less lo, where it lands on an element. Each axis
-   takes its loop coordinates from one pass down the loop's axes, which
-   keeps no coordinates beside it. */
+   loop axes it reads less lo, where it lands on an element. */
 __device__ __noinline__ int64_t padded_place(const u64 *w, const u64 *d, int64_t L) {
-  int rank = (int)w[NX_LOOP_RANK], r = (int)d[4];
-  bool narrow = w[NX_LOOP_NUMEL] >> 32 == 0;
-  const u64 *ext = w + w[NX_LOOP_SHAPE];
+  int r = (int)d[4];
   int64_t at = (int64_t)d[1];
   for (int j = 0; j < r; j++) {
     const int64_t *a = (const int64_t *)d + 5 + NX_LOOP_PAD * j;
     int a1 = (int)(a[4] & 0xffff), a2 = (int)((a[4] >> 16) & 0xffff);
-    int low = a2 == 0xffff || a1 < a2 ? a1 : a2;
-    int64_t q = -a[0], l = L;
-    for (int k = rank - 1; k >= low; k--) {
-      /* In 32 bits where the loop's indices fit them, as place. */
-      int64_t e = (int64_t)ext[k];
-      int64_t n = narrow ? (int64_t)((uint32_t)l / (uint32_t)e) : l / e;
-      int64_t c = l - n * e;
-      if (k == a1) q += c * a[5];
-      if (k == a2) q += c * a[6];
-      l = n;
-    }
+    int64_t q = -a[0];
+    if (a1 != 0xffff) q += coordinate(w, L, a1) * a[5];
+    if (a2 != 0xffff) q += coordinate(w, L, a2) * a[6];
     /* An axis without an interior takes no division. */
     int64_t s = a[1] + 1;
     if (s > 1) {
@@ -639,59 +644,6 @@ __device__ __noinline__ held load_at(const u64 *w, int k, int64_t L) {
   return read(buffer(w, d), place(w, d, L), dt);
 }
 
-/* A plain operand's bytes along the thread's elements, by its descriptor
-   [d] and its elements' [bytes], for a loop of at most two axes: element
-   v's position steps from the first index's by the step's coordinates, a
-   division an instruction, its byte at + v's sum of the steps, plus
-   [wrap] each time the last axis's coordinate passes its extent. */
-typedef struct {
-  int64_t at, step, wrap, c, dc, e;
-} walker;
-
-__device__ __forceinline__ walker walker_of(const u64 *w, const u64 *d,
-                                            lanes x, int bytes) {
-  int rank = (int)w[NX_LOOP_RANK];
-  walker k;
-  int64_t s0 = rank > 0 ? (int64_t)d[2] * bytes : 0;
-  if (rank <= 1) {
-    k.at = ((int64_t)d[1] * bytes) + x.L0 * s0;
-    k.step = x.step * s0;
-    k.wrap = 0;
-    k.c = 0;
-    k.dc = 0;
-    k.e = 1;
-    return k;
-  }
-  int64_t s1 = (int64_t)d[3] * bytes, e = (int64_t)w[w[NX_LOOP_SHAPE] + 1];
-  int64_t r, dr;
-  if (w[NX_LOOP_NUMEL] >> 32 == 0) {
-    r = (uint32_t)x.L0 / (uint32_t)e;
-    dr = (uint32_t)x.step / (uint32_t)e;
-  } else {
-    r = x.L0 / e;
-    dr = x.step / e;
-  }
-  k.c = x.L0 - r * e;
-  k.dc = x.step - dr * e;
-  k.e = e;
-  k.at = (int64_t)d[1] * bytes + r * s0 + k.c * s1;
-  k.step = dr * s0 + k.dc * s1;
-  k.wrap = s0 - e * s1;
-  return k;
-}
-
-/* The walker's byte, then the next element's. */
-__device__ __forceinline__ int64_t next(walker &k) {
-  int64_t at = k.at;
-  k.at += k.step;
-  k.c += k.dc;
-  if (k.c >= k.e) {
-    k.c -= k.e;
-    k.at += k.wrap;
-  }
-  return at;
-}
-
 /* Copies the 4 bytes at [b] + [at] to the shared byte [to], or, where
    not [in], zeros, asynchronously (cp.async), without a branch. */
 __device__ __forceinline__ void copy4(unsigned to, const uint8_t *b, int64_t at,
@@ -702,8 +654,8 @@ __device__ __forceinline__ void copy4(unsigned to, const uint8_t *b, int64_t at,
 }
 
 /* Load [k]'s elements at the thread's indices into plane [d], a padded
-   load's, a load of fewer than 8 bits' or a loop's of more than two axes:
-   each element in turn, an element of no index taking zeros. */
+   load's or a load of fewer than 8 bits': each element in turn, an element
+   of no index taking zeros. */
 __device__ __noinline__ void load_each(const u64 *w, int E, int V, lanes x,
                                        int d, int k) {
   const u64 *desc = operand(w, NX_LOOP_LOADS, k);
@@ -724,44 +676,37 @@ __device__ __forceinline__ void load(const u64 *w, int E, int V, lanes x,
                                      int d, int k) {
   const u64 *desc = operand(w, NX_LOOP_LOADS, k);
   int dt = (int)(desc[0] & 0xff), n = words_of(dt), bits = bits_of(dt);
-  if (((desc[0] >> 8) & 1) || bits < 8 || w[NX_LOOP_RANK] > 2) {
+  if (((desc[0] >> 8) & 1) || bits < 8) {
     load_each(w, E, V, x, d, k);
     return;
   }
   const uint8_t *b = buffer(w, desc);
-  walker q = walker_of(w, desc, x, bits >= 32 ? 4 * n : bits / 8);
+  int64_t at[NX_LOOP_MOST];
+  places(w, desc, x, V, bits >= 32 ? 4 * n : bits / 8, at);
   if (bits >= 32) {
     /* An element of no index copies 0 bytes of [b], which fills its words
        with zeros: the copies take no branch. */
     unsigned to = (unsigned)__cvta_generic_to_shared(&word(E, d, threadIdx.x));
     if (n == 1) {
-      ALL copy4(to + 4 * v * TB, b, next(q), v < x.n);
+      ALL copy4(to + 4 * v * TB, b, at[v], v < x.n);
       return;
     }
 #pragma unroll 1
-    for (int j = 0; j < n; j++) {
-      walker r = q;
-      ALL copy4(to + 4 * (j * E + v * TB), b, next(r) + 4 * j, v < x.n);
-    }
+    for (int j = 0; j < n; j++)
+      ALL copy4(to + 4 * (j * E + v * TB), b, at[v] + 4 * j, v < x.n);
     return;
   }
   uint32_t y[NX_LOOP_MOST] = {};
   if (bits == 16) {
-    ALL {
-      int64_t at = next(q);
-      if (v < x.n) y[v] = *(const uint16_t *)(b + at);
-    }
+    ALL if (v < x.n) y[v] = *(const uint16_t *)(b + at[v]);
   } else {
-    ALL {
-      int64_t at = next(q);
-      if (v < x.n) y[v] = b[at];
-    }
+    ALL if (v < x.n) y[v] = b[at[v]];
   }
   ALL word(E, d, i) = (uint32_t)of_raw(dt, y[v]);
 }
 
-/* Stores plane [a]'s elements at the thread's indices into destination
-   [k], placed as load places them, each in turn. */
+/* Stores plane [a]'s elements of fewer than 8 bits at the thread's indices
+   into destination [k], each in turn. */
 __device__ __noinline__ void store_each(const u64 *w, int E, int V, lanes x,
                                         int a, int k) {
   const u64 *desc = operand(w, NX_LOOP_DSTS, k);
@@ -772,36 +717,33 @@ __device__ __noinline__ void store_each(const u64 *w, int E, int V, lanes x,
 }
 
 /* Stores plane [a]'s elements at the thread's indices into destination
-   [k], placed as load places them: elements of 8 to 32 bits of a loop of
-   at most two axes, each read before any is stored, in line; others by
-   store_each. */
+   [k], placed as load places them, a word plane at a time, each read before
+   any is stored: in line, but for elements of fewer than 8 bits. */
 __device__ __forceinline__ void store(const u64 *w, int E, int V, lanes x,
                                       int a, int k) {
   const u64 *desc = operand(w, NX_LOOP_DSTS, k);
-  int bits = bits_of((int)(desc[0] & 0xff));
-  if (bits > 32 || bits < 8 || w[NX_LOOP_RANK] > 2) {
+  int dt = (int)(desc[0] & 0xff), n = words_of(dt), bits = bits_of(dt);
+  if (bits < 8) {
     store_each(w, E, V, x, a, k);
     return;
   }
   uint8_t *b = buffer(w, desc);
-  walker q = walker_of(w, desc, x, bits / 8);
+  int64_t at[NX_LOOP_MOST];
+  places(w, desc, x, V, bits >= 32 ? 4 * n : bits / 8, at);
   uint32_t y[NX_LOOP_MOST] = {};
+  if (bits >= 32) {
+#pragma unroll 1
+    for (int j = 0; j < n; j++) {
+      ALL y[v] = word(E, a + j, i);
+      ALL if (v < x.n) *(uint32_t *)(b + at[v] + 4 * j) = y[v];
+    }
+    return;
+  }
   ALL y[v] = word(E, a, i);
-  if (bits == 32) {
-    ALL {
-      int64_t at = next(q);
-      if (v < x.n) *(uint32_t *)(b + at) = y[v];
-    }
-  } else if (bits == 16) {
-    ALL {
-      int64_t at = next(q);
-      if (v < x.n) *(uint16_t *)(b + at) = (uint16_t)y[v];
-    }
+  if (bits == 16) {
+    ALL if (v < x.n) *(uint16_t *)(b + at[v]) = (uint16_t)y[v];
   } else {
-    ALL {
-      int64_t at = next(q);
-      if (v < x.n) b[at] = (uint8_t)y[v];
-    }
+    ALL if (v < x.n) b[at[v]] = (uint8_t)y[v];
   }
 }
 
@@ -1766,8 +1708,8 @@ __device__ __noinline__ void plain_mode(const u64 *w) {
   const uint8_t *x = buffer(w, d) + d[1] * es;
   int64_t O = (int64_t)w[NX_LOOP_OUTPUTS], R = (int64_t)w[NX_LOOP_TERMS];
   int64_t SEG = (int64_t)w[NX_LOOP_SEGMENT], segs = (int64_t)w[NX_LOOP_SEGMENTS];
-  bool two = w[NX_LOOP_RANK] == 2;
-  int64_t so = two ? (int64_t)d[2] : 0, st = (int64_t)d[2 + two];
+  int64_t so, st;
+  row_strides(w, d, so, st);
   if (st == 1)
     plain_rows(w, ct, rk, ld, carrier, x, es, O, R, so, SEG, segs,
                (int)w[NX_LOOP_GROUP], (int64_t)w[NX_LOOP_GROUPS]);
@@ -1991,9 +1933,9 @@ __device__ __noinline__ void plain_scan_mode(const u64 *w) {
   int64_t O = (int64_t)w[NX_LOOP_OUTPUTS], R = (int64_t)w[NX_LOOP_TERMS];
   int64_t chunks = (int64_t)w[NX_LOOP_SEGMENTS];
   int A = (int)w[NX_LOOP_GROUP];
-  bool two = w[NX_LOOP_RANK] == 2;
-  int64_t so = two ? (int64_t)d[2] : 0, st = (int64_t)d[2 + two];
-  int64_t yso = two ? (int64_t)e[2] : 0, yst = (int64_t)e[2 + two];
+  int64_t so, st, yso, yst;
+  row_strides(w, d, so, st);
+  row_strides(w, e, yso, yst);
   u64 *totals = (u64 *)work_byte(w, NX_LOOP_TOTALS);
   if ((int)threadIdx.x >= A) return;
   for (int64_t u = (int64_t)blockIdx.x * A + threadIdx.x; u < O * chunks;
@@ -2384,7 +2326,8 @@ template <int WHAT> __device__ __noinline__ bool staged_scan(const u64 *w) {
   /* The plain load's slices, and the destination's, which is
      C-contiguous: slice o's results from y + o R. */
   const uint8_t *x = tape ? nullptr : buffer(w, d) + d[1] * es;
-  int64_t so = !tape && w[NX_LOOP_RANK] == 2 ? (int64_t)d[2] : 0;
+  int64_t so = 0, st = 1;
+  if (!tape) row_strides(w, d, so, st);
   bool vin = (((u64)x | (u64)(so * es)) & 15) == 0;
   bool vout = (((u64)y | (u64)(O > 1 ? R * es : 0)) & 15) == 0;
   u64 *totals = (u64 *)work_byte(w, NX_LOOP_TOTALS);

@@ -993,10 +993,10 @@ let lds = function
 
 let vgprs = function
   | Zero -> 5
-  | Loop_map -> 83
-  | Loop_reduce -> 120
-  | Loop_scan -> 97
-  | Loop_network -> 94
+  | Loop_map -> 99
+  | Loop_reduce -> 137
+  | Loop_scan -> 113
+  | Loop_network -> 98
   | Loop_carries -> 43
   | Loop_plain -> 107
   | Loop_plain_scan -> 107

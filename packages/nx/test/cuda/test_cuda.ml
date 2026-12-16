@@ -2434,6 +2434,89 @@ let scans =
         "a Logsumexp or Moments scan has nx.cpu's bits" networks network_bits;
     ]
 
+(* Loops' places *)
+
+(* Divisors about every power of two and some primes, with each index at a
+   multiple and one below: the first multiples, the last, and others between;
+   an index [l] and a divisor [d] of a small loop lie below 2^32. *)
+let loop_divisions () =
+  let st = Random.State.make [| 32 |] in
+  let check ~small most d =
+    let last = most / d in
+    let quotients =
+      List.init 64 Fun.id
+      @ List.init 64 (fun i -> last - i)
+      @ List.init 256 (fun _ -> Random.State.full_int st (Int.max 1 last))
+    in
+    List.iter
+      (fun q ->
+        List.iter
+          (fun l ->
+            if l >= 0 && l <= most then
+              equal ~msg:(strf "%d / %d" l d) int (l / d)
+                (S.loop_over l d small))
+          [ q * d; (q * d) - 1; most ])
+      (List.filter (fun q -> q >= 0 && q <= last) quotients)
+  in
+  let about bits =
+    List.concat_map
+      (fun k -> [ (1 lsl k) - 1; 1 lsl k; (1 lsl k) + 1 ])
+      (List.init bits Fun.id)
+    |> List.filter (( < ) 0)
+  in
+  List.iter
+    (check ~small:true ((1 lsl 32) - 1))
+    (about 32 @ [ (1 lsl 32) - 1; 641; 65_537; 2_147_483_647; 4_294_967_291 ]);
+  List.iter (check ~small:false max_int) (about 40 @ [ 4_294_967_291 ])
+
+(* A loop of 2^32 indices and more divides in 64 bits: a sum over 70,000
+   repeats of 3 rows of 20,700, three axes of which none merges with the
+   next. *)
+let loop_past_bound () =
+  let g = S.gpu () in
+  let repeats = 70_000 and rows = 3 and n = 20_700 in
+  let x =
+    Nx_array.of_array D.Int32 [| 1; rows; n |]
+      (Array.init (rows * n) (fun i -> Int32.of_int ((i * 7919 mod 1009) - 504)))
+  in
+  let term i j = Int64.of_int ((((i * n) + j) * 7919 mod 1009) - 504) in
+  let wide =
+    Option.get
+      (Nx_array.move
+         (Nx_array.Move.Broadcast [| repeats; rows; n |])
+         (on_gpu g x))
+  in
+  let y = Nx_array.create (S.device g) D.Int64 [| n |] in
+  let p =
+    Nx_kernel.Prog.v ~ins:[| D.Any D.Int32 |]
+      [| In 0; Op1 (Cast, D.Any D.Int64, 0) |]
+      ~outs:[| 1 |]
+  in
+  (match
+     Nx_cuda.reduce p ~shape:[| repeats; rows; n |] ~axes:[| 0; 1 |]
+       [| (Monoid Sum, 0) |]
+       ~dsts:[| Nx_array.Any y |]
+       [| Plain wide |]
+   with
+  | Nx_array.Done -> ()
+  | _ -> fail "nx.cuda declined the reduction");
+  let want =
+    Array.init n (fun j ->
+        Int64.mul (Int64.of_int repeats)
+          (Int64.add (term 0 j) (Int64.add (term 1 j) (term 2 j))))
+  in
+  equal string
+    (S.read (Nx_array.buffer (Nx_array.of_array D.Int64 [| n |] want)))
+    (S.read (Nx_array.buffer y))
+
+let loops =
+  group "loops"
+    [
+      test "an index over a divisor is exact at and below its multiples"
+        loop_divisions;
+      test "a loop past 2^32 indices places its elements" loop_past_bound;
+    ]
+
 let codecs =
   group "codecs"
     [
@@ -2507,6 +2590,6 @@ let driver =
 
 let tests =
   if S.through_nv () then [ group "contract" driver ]
-  else [ codecs; scans; group "contract" (arithmetic @ driver) ]
+  else [ codecs; loops; scans; group "contract" (arithmetic @ driver) ]
 
 let () = exit (run "nx.cuda" tests)

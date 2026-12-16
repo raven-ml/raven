@@ -27,6 +27,9 @@ module K = Kernels
 
 external kind_code : P.node -> int = "nx_cuda_kind" [@@noalloc]
 
+(* kernels.h's nx_loop_divisor. *)
+external divisor : int -> bool -> int = "nx_cuda_loop_divisor" [@@noalloc]
+
 (* Dtypes *)
 
 let code (D.Any d) = D.code d
@@ -645,6 +648,19 @@ let elements ?(most = 4) ?(extra = 0) planes =
   in
   fit most
 
+(* Pushes the words that place an operand of the strides [s] on [w]'s walk
+   (kernels.h): its last axis's stride, then each later axis's wrap. A
+   reduction's destination, whose strides are its own axes', takes its
+   outputs one after another and has none. *)
+let push_strides ws w s =
+  let r = Array.length s in
+  if r = Array.length w.ext && r > 0 then begin
+    push_int ws s.(r - 1);
+    for a = 1 to r - 1 do
+      push_int ws (s.(a - 1) - (w.ext.(a) * s.(a)))
+    done
+  end
+
 (* The words of a launch: [header], set by the caller, then the slots, the
    extents, the descriptors and [t]'s tape. *)
 let params ~nslots w (ops : operand array) ~slots (dsts : operand array)
@@ -657,8 +673,15 @@ let params ~nslots w (ops : operand array) ~slots (dsts : operand array)
   let set i x = h.(i) <- x in
   set K.loop_rank (Array.length w.ext);
   set K.loop_shape ws.n;
-  Array.iter (push_int ws) w.ext;
-  set K.loop_numel (Array.fold_left ( * ) 1 w.ext);
+  let numel = Array.fold_left ( * ) 1 w.ext in
+  let inner = ref numel in
+  Array.iter
+    (fun e ->
+      push_int ws e;
+      push_int ws (divisor !inner (numel < 1 lsl 32));
+      inner := !inner / e)
+    w.ext;
+  set K.loop_numel numel;
   let table field (os : operand array) slot_of =
     let at = ws.n in
     set field at;
@@ -670,7 +693,7 @@ let params ~nslots w (ops : operand array) ~slots (dsts : operand array)
         push_int ws (code o.dtype lor (padded lsl 8) lor (slot_of k lsl 16));
         push_int ws o.offset;
         match o.access with
-        | Strided s -> Array.iter (push_int ws) s
+        | Strided s -> push_strides ws w s
         | Pad { fill; reads } ->
             let b = Bytes.make 16 '\000' in
             Bytes.blit_string fill 0 b 0 (String.length fill);
@@ -1198,8 +1221,9 @@ let part s (p : P.t) ~shape ops =
    guards it. A loop's rank is at most 32 ({!L.max_rank}), so an
    operand's descriptor takes at most 35 words, a padded one's 230 (6,
    then 7 a read, a read an axis). With a padded load, its copy fits: 30
-   header words, 2 slots, 32 extents, 230 and 35, and a tape of a load
-   and a store, under {!K.loop_words}' 512, in 2 values' planes. With
+   header words, 2 slots, 64 words of extents and divisors, 230 and 35,
+   and a tape of a load and a store, under {!K.loop_words}' 512, in 2
+   values' planes. With
    every load plain and a live computed node, the first cut's part fits:
    one node over at most 3 operands, 4 descriptors and a few
    instructions, in at most 18 planes, 18 KiB at one element a thread.

@@ -421,6 +421,187 @@ let pp_inside ppf c =
     | Iota a -> Printf.sprintf "Coord %d" a)
     pp_dtype c.dt pp_ints c.shape c.lead c.trail
 
+(* Walks *)
+
+(* How an operand steps along an axis of a loop: past [gap - 1] elements
+   between two, backwards where [back]; or nowhere, its element repeated. *)
+type along = Step of { gap : int; back : bool } | Repeated
+
+(* An operand's dtype, its axes from the one its elements lie closest along to
+   the farthest, and its step along each axis of the loop. *)
+type walked = { wdt : D.any; nest : int array; along : along array }
+
+(* A loop of the extents [over], which copies two operands into two
+   destinations that repeat nothing, and where [coord], an axis's index into an
+   int64. *)
+type walk = {
+  over : int array;
+  froms : walked array;
+  intos : walked array;
+  coord : int option;
+}
+
+let pp_walk ppf c =
+  let operand ppf o =
+    Format.fprintf ppf "%a in %a by" pp_dtype o.wdt pp_ints o.nest;
+    Array.iter
+      (function
+        | Repeated -> Format.fprintf ppf " 0"
+        | Step { gap; back } ->
+            Format.fprintf ppf " %d" (if back then -gap else gap))
+      o.along
+  in
+  let operands = Format.pp_print_list ~pp_sep:Format.pp_print_cut operand in
+  Format.fprintf ppf "@[<v>%a%s@,%a@,into@,%a@]" pp_ints c.over
+    (match c.coord with None -> "" | Some a -> Printf.sprintf ", Coord %d" a)
+    operands (Array.to_list c.froms) operands (Array.to_list c.intos)
+
+(* At most 2^14 indices, so that no axis is cut short: of one to six axes, or of
+   the most an array has, of extents 1 and 2; at times an axis of none. Gaps spread an operand over at
+   most 2^18 elements. *)
+let walk_cases =
+  let open Gen in
+  let ints = of_list ~pp:Format.pp_print_int in
+  let bounded over =
+    let n = ref 1 in
+    Array.map
+      (fun e ->
+        let e = if !n * e > 1 lsl 14 then 1 else e in
+        n := !n * e;
+        e)
+      over
+  in
+  let* over =
+    frequency
+      [
+        (5, array ~size:(int_range 1 6) (ints [ 1; 2; 3; 4; 5; 8; 9; 17; 33 ]));
+        (1, array ~size:(constant L.max_rank) (ints [ 1; 1; 2 ]));
+      ]
+  in
+  let over = bounded over in
+  let r = Array.length over in
+  let* none = frequency [ (9, constant (-1)); (1, int_range 0 (r - 1)) ] in
+  let over = Array.mapi (fun a e -> if a = none then 0 else e) over in
+  let dts =
+    of_list ~pp:pp_dtype
+      D.[ Any Int8; Any Float16; Any Float32; Any Float64; Any Complex128 ]
+  in
+  let step =
+    let+ gap = ints [ 1; 1; 1; 2; 3 ] and+ back = bool in
+    Step { gap; back }
+  in
+  (* C order half the time, whose axes merge where no gap parts them. *)
+  let operand along =
+    let* wdt = dts in
+    let* c_order = bool in
+    let* keys = array ~size:(constant r) (int_range 0 1000) in
+    let+ along = array ~size:(constant r) along in
+    let nest = Array.init r (fun i -> r - 1 - i) in
+    if not c_order then
+      Array.stable_sort (fun a b -> Int.compare keys.(a) keys.(b)) nest;
+    let span = ref (Array.fold_left (fun n e -> n * Int.max 1 e) 1 over) in
+    let along =
+      Array.map
+        (function
+          | Step { gap; back } when !span * gap <= 1 lsl 18 ->
+              span := !span * gap;
+              Step { gap; back }
+          | Step { back; _ } -> Step { gap = 1; back }
+          | Repeated -> Repeated)
+        along
+    in
+    { wdt; nest; along }
+  in
+  let from = operand (frequency [ (3, step); (1, constant Repeated) ]) in
+  let* froms = array ~size:(constant 2) from in
+  let* intos = array ~size:(constant 2) (operand step) in
+  let+ coord = option (int_range 0 (r - 1)) in
+  let intos = Array.map2 (fun x y -> { y with wdt = x.wdt }) froms intos in
+  { over; froms; intos; coord }
+
+(* [o]'s strides and first position over the extents [over], and the elements
+   its buffer holds, two of them past its ends. *)
+let walked_layout over o =
+  let strides = Array.map (fun _ -> 0) over in
+  let span = ref 1 and first = ref 1 in
+  Array.iter
+    (fun a ->
+      match o.along.(a) with
+      | Repeated -> ()
+      | Step { gap; back } ->
+          let s = !span * gap and e = Int.max 1 over.(a) in
+          strides.(a) <- (if back then -s else s);
+          if back then first := !first + ((e - 1) * s);
+          span := e * s)
+    o.nest;
+  (L.v ~offset:!first ~strides:(Iarray.of_array strides) (Iarray.of_array over),
+   !span + 2)
+
+(* A loop's every element lands where its destination's strides place it, from
+   where its operand's do, and no byte between them changes. *)
+let law_walk (b : Support.backend) c =
+  let module K = (val b.kernels) in
+  let has f = Array.exists (fun o -> Array.exists f o.along) in
+  cover "a repeated operand" (has (( = ) Repeated) c.froms);
+  cover "backwards into a destination"
+    (has (function Step { back; _ } -> back | Repeated -> false) c.intos);
+  cover "the most axes" (Array.length c.over = L.max_rank);
+  cover "an extent of 1" (Array.mem 1 c.over);
+  cover "an extent of 0" (Array.mem 0 c.over);
+  cover "a Coord" (Option.is_some c.coord);
+  let made seed o =
+    let (D.Any dt) = o.wdt in
+    let l, span = walked_layout c.over o in
+    let whole = Support.on b (seeded dt [| span |] seed) in
+    (A.Any whole, A.Any (A.v dt l (A.buffer whole)), l)
+  in
+  let froms = Array.mapi (fun i o -> made (i + 1) o) c.froms in
+  let intos = Array.mapi (fun i o -> made (i + 3) o) c.intos in
+  let bytes (A.Any x, _, _) = bytes_of x in
+  let want = Array.map bytes intos in
+  let idx = Array.of_list (indices c.over) in
+  let at l i =
+    let p = ref (L.offset l) in
+    Array.iteri (fun a x -> p := !p + (x * L.stride l a)) i;
+    !p
+  in
+  Array.iteri
+    (fun k (_, _, into) ->
+      let (D.Any dt) = c.froms.(k).wdt in
+      let w = D.bits dt / 8 in
+      let _, _, from = froms.(k) and src = bytes froms.(k) in
+      Array.iter
+        (fun i -> Array.blit src (w * at from i) want.(k) (w * at into i) w)
+        idx)
+    intos;
+  let view (_, v, _) = v in
+  let index = A.create b.device D.Int64 (Iarray.of_array c.over) in
+  let nodes, outs, dsts =
+    match c.coord with
+    | None -> ([| P.In 0; In 1 |], [| 0; 1 |], [||])
+    | Some a -> ([| P.In 0; In 1; Coord a |], [| 0; 1; 2 |], [| A.Any index |])
+  in
+  let p =
+    P.v
+      ~ins:(Iarray.of_array (Array.map (fun o -> o.wdt) c.froms))
+      (Iarray.of_array nodes) ~outs:(Iarray.of_array outs)
+  in
+  let load o =
+    let (A.Any x) = view o in
+    Nx_kernel.Plain x
+  in
+  equal answer A.Done
+    (K.map p
+       ~dsts:(Iarray.of_array (Array.append (Array.map view intos) dsts))
+       (Iarray.of_array (Array.map load froms)));
+  Array.iteri (fun k o -> equal (array int) want.(k) (bytes o)) intos;
+  Option.iter
+    (fun a ->
+      equal (array int64)
+        (Array.map (fun i -> Int64.of_int i.(a)) idx)
+        (A.to_array (Support.host index)))
+    c.coord
+
 (* Const, and Coord along an axis, into a C-contiguous destination at an offset
    into a larger buffer, mid-byte for a sub-byte dtype, store what they store
    into a fresh array and leave the elements around it; a library that declines
@@ -2690,6 +2871,11 @@ let laws (d : Support.declared) =
               @ long_programs)
             "gives the bits of its nodes run one by one" split_cases
             (run (law_split ~declines:(fun _ _ -> false)));
+          prop ~count:300
+            "places each element by its operand's strides, and writes nothing \
+             between them"
+            (Gen.with_pp pp_walk walk_cases)
+            (run law_walk);
           cases
             ~id:(Format.asprintf "%a" pp_wide)
             "too wide for a launch gives the bits of its nodes run one by one"

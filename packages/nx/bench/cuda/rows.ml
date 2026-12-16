@@ -757,6 +757,19 @@ let loop_op op (D.Any d as dt) shape g =
           [ plain x; plain y ]
       in
       (run, (2 * n * esize) + ybytes, copy_floor [ x; y ] z)
+  | "slice" ->
+      (* Out of an array of one more along its last two axes, so that no two
+         axes are one. *)
+      let rows = shape.(1) + 1 and cols = shape.(2) + 1 in
+      let x = fresh g ~seed:1 dt [| shape.(0); rows; cols |] in
+      let z = fresh g dt shape in
+      let run =
+        loop_run g op
+          (prog [ x ] [ P.In 0 ] 0)
+          Map ~shape ~dsts:[ z ]
+          [ plain (view x ~strides:[| rows * cols; cols; 1 |] shape) ]
+      in
+      (run, 2 * n * esize, None)
   | "pad9" ->
       (* The 9 taps of a 3x3 window over the last two axes, zero past the
          edges: load (dy, dx) is x shifted by (dy - 1, dx - 1). *)
@@ -900,6 +913,7 @@ let loops =
       sized "map" "bcast_add" f32 square;
       sized "map" "t_add" f32 square;
       sized "map" "fused4" f32 vec;
+      sized "map" "slice" f32 ([| 64; 128; 128 |], [| 256; 512; 512 |]);
       sized "map" "pad9" f32 ([| 1; 64; 64; 64 |], [| 1; 64; 512; 512 |]);
       sized "map" "where_lt" f32 vec;
       sized "reduce" "argmax" f32 square;

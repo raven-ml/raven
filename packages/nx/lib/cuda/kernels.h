@@ -20,6 +20,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* A function the host and the device both call. */
+#ifdef __CUDACC__
+#define NX_FN __host__ __device__ __forceinline__
+#else
+#define NX_FN static inline
+#endif
+
 /* Kernels */
 
 /* A step's arithmetic format, where one kernel serves every format. */
@@ -606,36 +613,30 @@ typedef struct {
 #define NX_SP_LEAF 32
 #define NX_SP_BD_NB 32
 
-#ifdef __CUDACC__
-#define NX_SP_FN __host__ __device__ __forceinline__
-#else
-#define NX_SP_FN static inline
-#endif
-
 /* Jacobi's matrices a group and their shared bytes: eigh's of order n,
    svd's of m x n, g its M x K orientation. A group's dynamic shared
    memory is at most NX_SP_JACOBI_SMEM: sm_89's 99 KiB less the 6 KiB of
    its static slots. */
 #define NX_SP_JACOBI_SMEM (93 * 1024)
-NX_SP_FN int nx_sp_eigh_per(int n) {
+NX_FN int nx_sp_eigh_per(int n) {
   return n * n >= NX_SP_THREADS ? 1 : NX_SP_THREADS / (n * n);
 }
-NX_SP_FN size_t nx_sp_eigh_smem(int n, int t, int r) {
+NX_FN size_t nx_sp_eigh_smem(int n, int t, int r) {
   size_t per = (size_t)nx_sp_eigh_per(n);
   return per * (2 * (size_t)n * n + 2 * (size_t)n) * t + (per * n + 1) * 4 +
          per * n * r;
 }
-NX_SP_FN size_t nx_sp_svd_span(int M, int K) {
+NX_FN size_t nx_sp_svd_span(int M, int K) {
   return (size_t)M * K + (size_t)K * K + (size_t)M * M + 2 * (size_t)K + M;
 }
-NX_SP_FN int nx_sp_svd_per(int m, int n, int t, int r) {
+NX_FN int nx_sp_svd_per(int m, int n, int t, int r) {
   int M = m > n ? m : n, K = m > n ? n : m;
   int per = m * n >= NX_SP_THREADS ? 1 : NX_SP_THREADS / (m * n);
   size_t slot = nx_sp_svd_span(M, K) * t + 2 * (size_t)K * 4 + (size_t)(K + M) * r;
   while (per > 1 && per * slot > NX_SP_JACOBI_SMEM) per--;
   return per;
 }
-NX_SP_FN size_t nx_sp_svd_smem(int m, int n, int t, int r) {
+NX_FN size_t nx_sp_svd_smem(int m, int n, int t, int r) {
   int M = m > n ? m : n, K = m > n ? n : m;
   size_t per = (size_t)nx_sp_svd_per(m, n, t, r);
   return per * nx_sp_svd_span(M, K) * t + per * 2 * K * 4 + per * (K + M) * r;
@@ -645,17 +646,17 @@ NX_SP_FN size_t nx_sp_svd_smem(int m, int n, int t, int r) {
    Vc, T, G, tau; d, e; two words), divide and conquer's (Q, Qt, S; ten
    vectors; six of ints and four words) and eig's (H, Z, X; X's complex
    copy; tau; four vectors of R; a word). */
-NX_SP_FN size_t nx_sp_round(size_t x) { return (x + 255) & ~(size_t)255; }
-NX_SP_FN size_t nx_sp_td_per(int n, int t, int r) {
+NX_FN size_t nx_sp_round(size_t x) { return (x + 255) & ~(size_t)255; }
+NX_FN size_t nx_sp_td_per(int n, int t, int r) {
   size_t nn = (size_t)n * n;
   return nx_sp_round((nn + 2 * (size_t)n * NX_SP_TNB + 2 * NX_SP_TNB * NX_SP_TNB + n) * t +
                      2 * (size_t)n * r + 16);
 }
-NX_SP_FN size_t nx_sp_dc_per(int n, int r) {
+NX_FN size_t nx_sp_dc_per(int n, int r) {
   size_t nn = (size_t)n * n;
   return nx_sp_round((3 * nn + 10 * (size_t)n) * r + (6 * (size_t)n + 4) * 4);
 }
-NX_SP_FN size_t nx_sp_eig_per(int n, int t, int r) {
+NX_FN size_t nx_sp_eig_per(int n, int t, int r) {
   size_t nn = (size_t)n * n;
   return nx_sp_round(3 * nn * t + nn * 2 * r + (size_t)n * t + 4 * (size_t)n * r + 16);
 }
@@ -680,7 +681,7 @@ enum {
   NX_SP_ST_NREC, NX_SP_ST_WORDS
 };
 
-NX_SP_FN nx_sp_bd nx_sp_bd_layout(int64_t M, int K, int gc, int t, int r) {
+NX_FN nx_sp_bd nx_sp_bd_layout(int64_t M, int K, int gc, int t, int r) {
   nx_sp_bd l;
   size_t o = 0, mk = (size_t)(M > K ? M : K), wc = (size_t)(gc > K ? gc : K);
 #define NX_SP_T(f, n) (l.f = o, o += (size_t)(n) * t)
@@ -743,7 +744,8 @@ enum {
   NX_LOOP_MODE,      /* NX_LOOP_MAP to NX_LOOP_NETWORK, then v << 8, then a
                         reduction's threads a block << 16 */
   NX_LOOP_RANK,      /* the loop's axes */
-  NX_LOOP_SHAPE,     /* the word of its first extent */
+  NX_LOOP_SHAPE,     /* the word of its first axis's extent and divisor, the
+                        others' following them */
   NX_LOOP_NUMEL,     /* its indices */
   NX_LOOP_TAPE,      /* the word of the tape's first instruction */
   NX_LOOP_PROLOGUE,  /* the words of the tape run once a group: constants */
@@ -807,12 +809,40 @@ enum {
 #define NX_LOOP_LOOK 512
 
 /* A descriptor's words: its dtype, then whether it is padded << 8 and its
-   slot << 16; its first element's position; then a plain operand's
-   stride along each axis of the loop, or a padded one's fill (two words),
-   its rank r and, per axis of the operand, NX_LOOP_PAD words: its lo, its
-   interior, its extent, its stride, the loop axes it reads (the second <<
-   16, 0xffff for none), and their coefficients. */
+   slot << 16; its first element's position; then a plain operand's stride
+   along the loop's last axis and its wrap along each axis from the second,
+   or a padded one's fill (two words), its rank r and, per axis of the
+   operand, NX_LOOP_PAD words: its lo, its interior, its extent, its
+   stride, the loop axes it reads (the second << 16, 0xffff for none), and
+   their coefficients.
+
+   Index L has passed over the axes before axis a Q_a times, L by the
+   product of the extents from a on. An operand of strides s_a along axes
+   of extents n_a, its first element at p, has index L's element at
+   p + L s_last + sum over a >= 1 of Q_a w_a, where the wrap
+   w_a = s_(a-1) - n_a s_a is what a pass over axis a adds past its n_a
+   steps: 0 where the operand is contiguous across it. */
 #define NX_LOOP_PAD 7
+
+/* An axis's divisor, the product [d] >= 1 of the extents from it on, and an
+   index [l] >= 0 of the loop by it. A loop of 2^32 indices or more divides
+   in 64 bits by [d] itself. A [small] one's word holds s = ceil(log2 d) in
+   its high half and m = floor(2^32 (2^s - d) / d) + 1, below 2^32, in its
+   low one: l / d is l (2^32 + m) / 2^(32 + s), rounded down. It is exact for
+   every l below 2^32 (Granlund and Montgomery, 1994): (2^32 + m) d exceeds
+   2^(32 + s) by some e, 0 < e <= d <= 2^s, so the product exceeds l / d by
+   l e / (d 2^(32 + s)) < 1 / d, short of the next integer. */
+NX_FN uint64_t nx_loop_divisor(uint64_t d, int small) {
+  if (!small) return d;
+  int s = 0;
+  while (((uint64_t)1 << s) < d) s++;
+  return (((((uint64_t)1 << s) - d) << 32) / d + 1) | (uint64_t)s << 32;
+}
+NX_FN int64_t nx_loop_over(int64_t l, uint64_t w, int small) {
+  if (!small) return (int64_t)((uint64_t)l / w);
+  uint64_t t = ((uint64_t)(uint32_t)l * (uint32_t)w) >> 32;
+  return (int64_t)((t + (uint32_t)l) >> (w >> 32));
+}
 
 /* An instruction: its op, then its planes d, a, b and c of 12 bits from
    bits 16, 28, 40 and 52. A kind's op is its compute type << 7 and its

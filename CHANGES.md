@@ -232,6 +232,13 @@ New:
   of order 512 3.50 ms, from 9.37, and of one float32 matrix of order 4096
   35.4 ms, from 43.6. Their panels and leaves hold 32 columns, where they held
   64. `nx.amd` has the change too, not timed.
+- On an NVIDIA GPU, outside `Rune.jit`, arithmetic on an array of three axes or
+  more that is not contiguous, as a slice or a broadcast, takes half the time
+  or less, with the same bits: copying 256 by 256 by 256 float32 out of a
+  larger array takes 0.27 ms on an RTX 5000 Ada, from 0.57. The gradients of
+  `Kaun.Pool`'s pools take 18 to 30% less time. `Nx.argmax` and `Nx.cumprod`
+  down a matrix's columns take 13% more. `nx.amd` has the change too, not
+  timed.
 - On an NVIDIA GPU, joining thousands of small arrays outside `Rune.jit` takes
   little over half the time: 4096 blocks of 4 by 16 float32 in 3.3 ms, from 5.9.
 - `Nx.attention` over float32 takes a third less time on an NVIDIA GPU, outside
