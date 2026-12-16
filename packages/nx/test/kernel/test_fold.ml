@@ -50,8 +50,8 @@ let loaded (p : Nx_kernel.pad) s = Result.to_option (Nx_kernel.Shape.padded p s)
 let folded = List.filter (fun (D.Any d) -> not (D.is D.Boolean d)) D.all
 
 (* How a case's first axis leads: as drawn; unwindowed and unpadded, so
-   that the fold's units are slabs of the result; or unwindowed and padded,
-   so that the fold starts the whole result first. The last two window the
+   that each slab of the result receives the operand's; or unwindowed and
+   padded, so that some slab receives none. The last two window the
    last axis, of a result of two or three axes. [Pad] draws no window and no
    interior padding on any axis: the fold is a pad, as a slice's transpose
    is. Unless [last] draws its last extent, its result has more than one
@@ -322,7 +322,7 @@ let leading c =
   go 0
 
 (* Whether every result index along the leading axes receives an operand
-   index: the fold then starts and adds its result a slab at a time. *)
+   index. *)
 let slabs c =
   let p = c.pad in
   let covers a =
@@ -351,8 +351,8 @@ let law_reference (b : Support.backend) = function
         D.bits d >= 8);
       cover "interior" (Iarray.exists (fun i -> i > 0) c.pad.interior);
       cover "cropped" (Iarray.exists (fun l -> l < 0) c.pad.lo);
-      cover "slabs started per unit" (work && n > 0 && units > 1 && slabs c);
-      cover "whole started, a leading axis padded"
+      cover "leading axes whole" (work && n > 0 && units > 1 && slabs c);
+      cover "a leading axis padded"
         (work && n > 0 && not (slabs c));
       (let (D.Any d) = dtype_of c.x in
        let counts = reached c in
@@ -556,14 +556,12 @@ let test_wide_windows (b : Support.backend) () =
 (* A convolution's input gradient on nx.cpu's threads, at float32, int4 and
    bfloat16, the last two through views of the operand. nx.cpu gives a job a
    thread for each 128 KiB of its cost (job.c), a fold's four bytes of work for
-   each byte it adds or reads (assemble.c), so each fold by slabs, whose units
-   add slabs of the result alone, int4's of an odd number of elements, which
-   share a byte with their neighbours', is worth 2.8 to 4.5 threads. A result
-   whose units miss some slab starts whole first, a walk of its bytes, a
-   sub-byte dtype's elements, that takes a second thread from 256 KiB: each fold
-   cropped to one batch row starts a result of 3 2^17 or more, from an operand
-   of that row alone. A worker of one core runs each on one thread, where the
-   test checks the sums alone. *)
+   each byte it adds or reads (assemble.c), so each fold takes more than two
+   threads, and more than two units: one a channel at float32, whose slab is
+   copied, else boxes of 8 KiB, int4's of 7803 elements, which share a byte
+   with their neighbours'. A [whole] fold is cropped to one batch row, so that
+   most units receive no element. A worker of one core runs each on one thread,
+   where the test checks the sums alone. *)
 let test_threads (b : Support.backend) () =
   let w axis = { M.axis; size = 3; step = 1; dilation = 1 } in
   let conv lo0 =
@@ -588,12 +586,46 @@ let test_threads (b : Support.backend) () =
   let stepped = { (plain 6) with stepped = true }
   and reversed = { (plain 6) with reversed = Some 3 } in
   fold slabs (D.Any D.Float32) [| 4; 8; 8; 8 |] (plain 6);
-  fold slabs (D.Any D.Int4) [| 8; 8; 9; 9 |] stepped;
-  fold slabs (D.Any D.Bfloat16) [| 4; 8; 9; 9 |] reversed;
+  fold slabs (D.Any D.Int4) [| 16; 9; 17; 17 |] stepped;
+  fold slabs (D.Any D.Bfloat16) [| 16; 8; 9; 9 |] reversed;
   let whole d shape v = fold (cropped shape) d shape v in
   whole (D.Any D.Float32) [| 12; 16; 24; 24 |] (plain 6);
   whole (D.Any D.Int4) [| 16; 8; 59; 59 |] stepped;
   whole (D.Any D.Bfloat16) [| 13; 16; 32; 32 |] reversed
+
+(* Folds whose units nx.cpu cuts across windowed axes, each a box of 8 KiB of
+   the result (assemble.c) to which it clips the taps: one index of a stepped
+   axis and 8 of the next one's 11, whose interior is padded, with the taps
+   before the channels in memory, as a pooling's cotangent has them; at int4, 11
+   of 33 rows of an odd length, so that neighbours share a byte; and ranges of
+   the one row of a bfloat16 result. *)
+let test_cut_windows (b : Support.backend) () =
+  let w axis ~size ~step ~dilation = { M.axis; size; step; dilation } in
+  let fold d shape ~lo ~interior windows v =
+    let rs = Random.State.make [| 17 |] in
+    let r = Array.length shape in
+    let pad =
+      { Nx_kernel.lo; hi = Iarray.init r (fun _ -> 1); interior; windows }
+    in
+    let x =
+      operand d (Option.get (loaded pad shape)) v (fun _ -> term d rs)
+    in
+    let c = { shape; pad; x; views = view_names v; load = plain r } in
+    match fold_on b c with
+    | None -> failf "%s declined a fold" b.name
+    | Some y -> agrees b c y
+  in
+  fold (D.Any D.Float32) [| 2; 6; 11; 256 |]
+    ~lo:[| 0; 1; -1; 0 |]
+    ~interior:[| 0; 0; 1; 0 |]
+    [| w 1 ~size:3 ~step:2 ~dilation:1; w 2 ~size:3 ~step:1 ~dilation:2 |]
+    { (plain 6) with perm = [| 0; 1; 2; 5; 3; 4 |] };
+  fold (D.Any D.Int4) [| 33; 701 |] ~lo:[| 1; -2 |] ~interior:[| 0; 0 |]
+    [| w 0 ~size:4 ~step:1 ~dilation:1; w 1 ~size:3 ~step:2 ~dilation:1 |]
+    (plain 4);
+  fold (D.Any D.Bfloat16) [| 20001 |] ~lo:[| 1 |] ~interior:[| 0 |]
+    [| w 0 ~size:3 ~step:2 ~dilation:1 |]
+    (plain 2)
 
 (* Rows longer than a slot of float32, of a narrow float and of int4: they add
    through their carrier a piece at a time. *)
@@ -799,7 +831,7 @@ let subnormal_sum =
 (* Folds of 3 slabs, each 4 elements windowed by [w] along the last axis: at
    complex64, of windows of 2 taps; at bfloat16, of windows of 1 tap 2 apart,
    which leave elements no tap reaches; and at int4. The draws reach a narrow
-   float, complex64 and slabs started per unit one case in 9 to 11 where float64
+   float, complex64 and leading axes whole one case in 9 to 11 where float64
    and complex128 are declined. At float32, 3 rows of 8 elements under windows
    of 4 taps over [mixed] numbers, whose sums the taps' order changes, which the
    draws reach about one case in 110. *)
@@ -869,6 +901,8 @@ let suite (d : Support.declared) =
                 "at every dtype, through views" cases (computed law_reference);
               test "a convolution's input gradient on the job's threads"
                 (fun () -> around test_threads ());
+              test "units cut across windowed axes" (fun () ->
+                  around test_cut_windows ());
               test "four windows, and a step and padding past 2^30" (fun () ->
                   around test_wide_windows ());
               test "rows longer than a slot, at bfloat16 and int4" (fun () ->

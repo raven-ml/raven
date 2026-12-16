@@ -27,22 +27,23 @@
    axis, the operand's indices whose padded coordinate w·step + j·dilation
    lands on an element, lo + i·(interior + 1) with 0 <= i < d, step by a
    constant and so do the i they land on: a tap is one box of the operand
-   added into one box of the result, rows by rows.c's add. An axis no
-   window takes is one of step 1 and tap 0, and its span is every tap's:
-   the leading such axes, as a convolution's batch and channels, cut the
-   boxes into slabs of disjoint results that threads take whole, each
-   starting its slab at -0, then adding its taps in order while it holds
-   the operand's slab in cache. Where the leading axes' indices miss some
-   slab, as padding along them does, the whole result starts at -0 first.
+   added into one box of the result, rows by rows.c's add.
+
+   A unit of the work is a box of the result, to which it clips each tap's
+   box: each element is summed by one thread, its taps in order, however
+   the work is cut. The unit starts its box at -0, then adds its taps while
+   it holds the box in cache.
 
    An operand whose taps lie innermost, as a convolution's [n; c; h; w; kh;
    kw] does, gives each tap's rows a step of the taps' count: adding them
    ran at about three cycles an element on one fudge core. On a target
    that copies strided rows (cpu.h's NX_CPU_COPY_STRIDED), where the
-   slab fits half the L2, a unit first copies it into scratch with the
-   taps outermost, through the copy's transposed tiles, and adds each
-   tap's rows from there in unit steps. A narrow float's or sub-byte
-   dtype's rows, which the stage gathers into slots anyway, do not. */
+   operand's slab of one index of each leading axis no window takes fits
+   half the L2, a unit holds the result's slab there: it first copies the
+   operand's into scratch with the taps outermost, through the copy's
+   transposed tiles, and adds each tap's rows from there in unit steps. A
+   narrow float's or sub-byte dtype's rows, which the stage gathers into
+   slots anyway, do not. */
 
 #include <stdlib.h>
 #include <string.h>
@@ -517,7 +518,7 @@ static int negative_zero(int dt, uint8_t *start) {
 }
 
 /* An axis of a tap's box: [count] operand indices from [x0] stepping [xs],
-   landing on result indices from [d0] stepping [ds]. */
+   landing on result indices from [d0] stepping [ds], at least 1. */
 typedef struct {
   int64_t count, x0, xs, d0, ds;
 } span;
@@ -527,7 +528,7 @@ typedef struct {
    lo + i·s. */
 static span span_of(int64_t n, int64_t step, int64_t j, int64_t dilation,
                     int64_t lo, int64_t s, int64_t d) {
-  span a = {0, 0, 0, 0, 0};
+  span a = {.ds = 1};
   for (int64_t w = 0; w < n; w++) {
     int64_t q = w * step + j * dilation - lo;
     if (q < 0 || q % s != 0 || q / s >= d) continue;
@@ -540,6 +541,18 @@ static span span_of(int64_t n, int64_t step, int64_t j, int64_t dilation,
     }
     a.count++;
   }
+  return a;
+}
+
+/* The part of [a] that lands on result indices in [from, to). */
+static span clip(span a, int64_t from, int64_t to) {
+  int64_t k = 0, end = a.count;
+  if (a.d0 < from) k = (from - a.d0 + a.ds - 1) / a.ds;
+  if (a.d0 + (end - 1) * a.ds >= to)
+    end = a.d0 < to ? (to - a.d0 + a.ds - 1) / a.ds : 0;
+  a.count = k < end ? end - k : 0;
+  a.x0 += k * a.xs;
+  a.d0 += k * a.ds;
   return a;
 }
 
@@ -577,19 +590,22 @@ static void add_row(const nx_cpu_row2 add, const nx_array *a, int w,
   }
 }
 
-/* Adds the box of [r] spans from the operand's position [px] into the
-   result's [pd], each span's steps scaled by the strides [sx] and [sd]. */
+/* Adds the box of [r] spans, each clipped to the result's indices in [from,
+   to) along its axis, from the operand's position [px] into the result's
+   [pd], each span's steps scaled by the strides [sx] and [sd]. */
 static void add_box(const nx_cpu_row2 add, const nx_array *a, int w, int r,
-                    const span *b, const int64_t *sx, const int64_t *sd,
-                    int64_t px, int64_t pd) {
+                    const span *box, const int64_t *from, const int64_t *to,
+                    const int64_t *sx, const int64_t *sd, int64_t px,
+                    int64_t pd) {
   int64_t extent[NX_MAX_RANK], step[2][NX_MAX_RANK];
   for (int i = 0; i < r; i++) {
-    if (b[i].count == 0) return;
-    extent[i] = b[i].count;
-    step[0][i] = b[i].ds * sd[i];
-    step[1][i] = b[i].xs * sx[i];
-    pd += b[i].d0 * sd[i];
-    px += b[i].x0 * sx[i];
+    span b = clip(box[i], from[i], to[i]);
+    if (b.count == 0) return;
+    extent[i] = b.count;
+    step[0][i] = b.ds * sd[i];
+    step[1][i] = b.xs * sx[i];
+    pd += b.d0 * sd[i];
+    px += b.x0 * sx[i];
   }
   int n = nx_coalesce_dims(2, r, extent, step);
   int64_t at[NX_MAX_RANK] = {0};
@@ -606,18 +622,32 @@ static void add_box(const nx_cpu_row2 add, const nx_array *a, int w, int r,
   }
 }
 
+/* The most bytes of the result a unit of a fold holds, or one index of its
+   cut axis: they stay in the L1 across the taps, beside the operand's lines
+   they take. On one thread a 7x7 window's fold took 1.9 times the time at
+   32 KiB, and 1.2 times over the whole result (Core Ultra 5 235,
+   2026-12-16). */
+#define FOLD_BYTES 8192
+
 typedef struct {
   const nx_array *a; /* the result, the operand */
   nx_cpu_row2 add;
-  int w, r, leading; /* bytes, rank, leading axes no window takes */
+  int w, r; /* bytes, rank */
+  const int64_t *shape;
   int64_t taps;
-  int64_t slab; /* elements a unit starts first, or 0 */
+  /* A unit's box of the result: an index of each axis before [cut], a range
+     of [range] of that axis's indices, [ranges] of them covering it, and the
+     axes past it whole, [plane] elements. */
+  int cut;
+  int64_t range, ranges, plane;
   const uint8_t *start; /* the bits each result element starts from */
   /* Whether a unit copies its operand slab into [scratch_bytes] of
-     scratch, taps first: the slab's copy there from position 0, its
-     elements per tap and its steps along the result's axes. */
-  int tap_major;
-  int64_t scratch_bytes, plane;
+     scratch, taps first: the [leading] axes, which no window takes, of which
+     a slab holds one index, the slab's copy there from position 0, its
+     elements per tap and its steps along the result's axes, 0 along the
+     leading ones. */
+  int tap_major, leading;
+  int64_t scratch_bytes, per_tap;
   nx_box copy;
   int64_t ss[NX_MAX_RANK];
   span (*boxes)[NX_MAX_RANK]; /* by tap, then axis */
@@ -625,39 +655,51 @@ typedef struct {
   int64_t sx[NX_MAX_RANK], sd[NX_MAX_RANK];
 } folder;
 
-/* Units: an index of each leading axis's span, in C order. Each adds its
-   slab of every tap's box in tap order, so a thread holds its operand's
-   slab in cache across the taps. Where the scratch cannot be had, the
-   taps add from the operand, strided. */
+/* Units: the boxes of the result, in C order. Each adds its part of every
+   tap's box in tap order. Where the scratch cannot be had, the taps add from
+   the operand, strided. */
 static void fold_units(int64_t lo, int64_t hi, int worker, void *ctx) {
   (void)worker;
   const folder *f = ctx;
   uint8_t *scratch = f->tap_major ? nx_cpu_take(f->scratch_bytes) : NULL;
   nx_array s[2] = {f->a[0], {.base = scratch}};
+  int64_t from[NX_MAX_RANK] = {0}, to[NX_MAX_RANK];
+  for (int i = 0; i < f->r; i++) to[i] = f->shape[i];
   for (int64_t u = lo; u < hi; u++) {
-    int64_t v = u, pd = f->a[0].offset, px = 0;
-    for (int i = f->leading - 1; i >= 0; i--) {
-      const span *b = &f->boxes[0][i];
-      int64_t k = v % b->count;
-      v /= b->count;
-      pd += (b->d0 + k * b->ds) * f->sd[i];
-      px += (b->x0 + k * b->xs) * f->sx[i];
+    int64_t v = u / f->ranges, pd = f->a[0].offset, n = f->plane;
+    if (f->r > 0) {
+      int64_t end = (u % f->ranges + 1) * f->range;
+      from[f->cut] = end - f->range;
+      to[f->cut] = end < f->shape[f->cut] ? end : f->shape[f->cut];
+      n *= to[f->cut] - from[f->cut];
     }
-    int rest = f->r - f->leading;
-    if (f->slab > 0) start_run(&f->a[0], f->start, pd, f->slab);
+    for (int i = f->cut - 1; i >= 0; i--) {
+      from[i] = v % f->shape[i];
+      to[i] = from[i] + 1;
+      v /= f->shape[i];
+    }
+    int64_t at = pd, px = 0;
+    for (int i = 0; i < f->r; i++) at += from[i] * f->sd[i];
+    start_run(&f->a[0], f->start, at, n);
     if (scratch == NULL) {
       for (int64_t t = 0; t < f->taps; t++)
-        add_box(f->add, f->a, f->w, rest, f->boxes[t] + f->leading,
-                f->sx + f->leading, f->sd + f->leading, px + f->tap_px[t],
-                pd);
+        add_box(f->add, f->a, f->w, f->r, f->boxes[t], from, to, f->sx, f->sd,
+                f->tap_px[t], pd);
       continue;
     }
+    int lands = 1;
+    for (int i = 0; i < f->leading; i++) {
+      span b = clip(f->boxes[0][i], from[i], to[i]);
+      lands = lands && b.count > 0;
+      px += b.x0 * f->sx[i];
+    }
+    if (!lands) continue;
     nx_box b = f->copy;
     b.first[1] = f->tap_px[0] + px;
     nx_copy_box(scratch, f->a[1].base, &b, f->a[1].bits);
     for (int64_t t = 0; t < f->taps; t++)
-      add_box(f->add, s, f->w, rest, f->boxes[t] + f->leading,
-              f->ss + f->leading, f->sd + f->leading, t * f->plane, pd);
+      add_box(f->add, s, f->w, f->r, f->boxes[t], from, to, f->ss, f->sd,
+              t * f->per_tap, pd);
   }
   nx_cpu_give(scratch);
 }
@@ -671,12 +713,12 @@ static int slab_copy(folder *f, const nx_array *a, const int64_t *xs,
                      int64_t (*win)[4], int nw) {
   int r = f->r, rx = r + nw, n = 0;
   int64_t extent[NX_MAX_RANK], step[NX_MAX_OPERANDS][NX_MAX_RANK];
-  f->plane = 1;
+  f->per_tap = 1;
   for (int i = r - 1; i >= f->leading; i--) {
-    f->ss[i] = f->plane;
-    f->plane *= xs[i];
+    f->ss[i] = f->per_tap;
+    f->per_tap *= xs[i];
   }
-  int64_t at = f->plane;
+  int64_t at = f->per_tap;
   for (int k = nw - 1; k >= 0; k--) {
     extent[k] = win[k][1];
     step[0][k] = at;
@@ -829,7 +871,8 @@ value nx_cpu_fold_pad(value vpad, value vd, value vx) {
       2, a);
   if (total > 0 && xn == 0) zero_run(&a[0], a[0].offset, total);
   if (total > 0 && xn > 0) {
-    folder f = {.a = a, .add = add, .w = w, .r = r, .taps = taps};
+    folder f = {
+        .a = a, .add = add, .w = w, .r = r, .shape = shape, .taps = taps};
     uint8_t start[16];
     int signed_zero = negative_zero(dt, start);
     f.start = start;
@@ -873,22 +916,24 @@ value nx_cpu_fold_pad(value vpad, value vd, value vx) {
       nx_done(2, a);
       CAMLreturn(Val_int(NX_OK));
     }
-    /* The leading axes no window takes have one span for every tap: their
-       indices cut the work into units of disjoint results, each holding
-       whole rows of the last axis, which its adds take at once. */
-    int64_t units = 1, slab = 1;
-    while (f.leading < r - 1 && !windowed[f.leading])
-      units *= f.boxes[0][f.leading++].count;
-    for (int i = f.leading; i < r; i++) slab *= shape[i];
-    /* Where the units miss some slab, the whole result starts at -0 first,
-       on the job's threads: on one thread a 64 MiB result's start took
-       2.6 ms more (fudge, 2026-10-27). */
-    if (units * slab == total) f.slab = slab;
-    else fill_box(&a[0], start, r, shape, f.sd, a[0].offset);
+    while (f.leading < r - 1 && !windowed[f.leading]) f.leading++;
+    f.tap_major = NX_CPU_COPY_STRIDED && nx_cpu_carrier(dt) == dt && r > 0 &&
+                  f.sx[r - 1] != 1 && slab_copy(&f, a, xs, win, nw);
+    /* A unit that copies a slab holds its whole result; another, FOLD_BYTES:
+       an index of each axis of which one index exceeds them, and a range of
+       the next. */
+    f.plane = total;
+    for (int i = 0; i < r; i++) {
+      f.cut = i;
+      f.plane /= shape[i];
+      if (f.tap_major ? i == f.leading : f.plane * w <= FOLD_BYTES) break;
+    }
+    int64_t extent = r > 0 ? shape[f.cut] : 1;
+    f.range = f.tap_major ? extent : FOLD_BYTES / (f.plane * w);
+    if (f.range > extent) f.range = extent;
+    f.ranges = (extent + f.range - 1) / f.range;
+    int64_t units = total / (f.plane * extent) * f.ranges;
     int64_t bytes = xn * w + taps * total * w;
-    f.tap_major = NX_CPU_COPY_STRIDED && nx_cpu_carrier(dt) == dt &&
-                  r > f.leading && f.sx[r - 1] != 1 &&
-                  slab_copy(&f, a, xs, win, nw);
     nx_cpu_job(units, bytes, adds, fold_units, &f);
     int lost = signed_zero && unreached_zeros(&f, shape, win, nw);
     free(f.boxes);

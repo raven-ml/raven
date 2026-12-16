@@ -176,6 +176,12 @@ The changes most ported code meets:
 
 New:
 
+- On the CPU, the gradient of a sliding window, as of `Kaun.Pool`'s pools, runs
+  on every core whatever the batch, where it ran on one a batch element, and
+  keeps the part of the result it sums in cache, with the same bits. On 10
+  cores of a Core Ultra 5 235, the gradient of a 7 by 7 average pooling, stride
+  1, over 56x56x64 float32 takes 1.3 ms, from 3.6, and of a 3 by 3 by 3 max
+  pooling, stride 1, over 4x24x24x24x32 18 ms, from 29.
 - On the CPU, reductions and running reductions of small arrays cost less, with
   the same bits: on a Core Ultra 5 235, `Nx.sum` of 16 float32 takes 0.52 µs,
   from 0.57, and `Nx.mean` 0.88, from 0.93.
