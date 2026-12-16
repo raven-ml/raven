@@ -270,6 +270,14 @@ let test_padded_bound (_, p, x, want) = equal shape want (Shape.padded p x)
 
 (* Shape.reduce *)
 
+(* Reductions read off an array of their kinds, all of output 0. *)
+let kinds_view =
+  {
+    Nx_kernel.reductions = Array.length;
+    kind = Array.get;
+    output = (fun _ _ -> 0);
+  }
+
 let extreme : Nx_kernel.reduction -> bool = function
   | Monoid (Max | Min) | Arg _ -> true
   | Monoid (Sum | Prod) | Logsumexp | Moments -> false
@@ -319,7 +327,9 @@ let law_reduce (c : reduce_case) =
   cover "fits" (Result.is_ok want);
   cover "no term" no_term;
   cover "an extreme of no term" (Result.is_error want);
-  equal shape want (Shape.reduce ~axes:(Iarray.of_array c.axes) c.rs c.y)
+  equal shape want
+    (Shape.reduce ~axes:(Iarray.of_array c.axes) ~reductions:kinds_view c.rs
+       c.y)
 
 let reduce_examples =
   let empty = [| 2; 0 |] and sum = Nx_kernel.Monoid Sum in
@@ -344,7 +354,8 @@ let reduce_errors =
 
 let test_reduce_error (_, axes) =
   is_error ~pp:pp_ints
-    (Shape.reduce ~axes:(Iarray.of_array axes) [| Monoid Sum |] [| 2; 3 |])
+    (Shape.reduce ~axes:(Iarray.of_array axes) ~reductions:kinds_view
+       [| Monoid Sum |] [| 2; 3 |])
 
 (* Shape.scan and Shape.carry *)
 

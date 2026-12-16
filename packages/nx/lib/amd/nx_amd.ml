@@ -363,10 +363,7 @@ let reduce p ~shape ~axes rs ~dsts loads =
   | Some (refused, _) -> refused
   | None -> (
       let s = Iarray.to_array shape in
-      let kinds =
-        Array.init (Iarray.length rs) (fun i -> fst (Iarray.get rs i))
-      in
-      match Nx_kernel.Shape.reduce ~axes kinds s with
+      match Nx_kernel.Shape.reduce ~axes ~reductions rs s with
       | Ok want when fits ~shape:s loads ~want dsts ->
           (* No term: each destination element takes the identity. *)
           if Array.mem 0 s && not (Array.mem 0 want) then

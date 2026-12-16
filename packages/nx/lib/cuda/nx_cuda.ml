@@ -380,10 +380,7 @@ let reduce p ~shape ~axes rs ~dsts loads =
   | Some (refused, _) -> refused
   | None -> (
       let s = Iarray.to_array shape in
-      let kinds =
-        Array.init (Iarray.length rs) (fun i -> fst (Iarray.get rs i))
-      in
-      match Nx_kernel.Shape.reduce ~axes kinds s with
+      match Nx_kernel.Shape.reduce ~axes ~reductions rs s with
       | Ok want when fits ~shape:s loads ~want dsts ->
           let (A.Any y) = Iarray.get dsts 0 in
           let read = load_arrays loads in

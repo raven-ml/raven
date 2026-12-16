@@ -1943,7 +1943,7 @@ let programmed_parts (b : Support.backend) c =
     else
       Result.get_ok
         (Nx_kernel.Shape.reduce ~axes:(Iarray.of_array c.axes)
-           (Array.map fst rs) c.shape)
+           ~reductions:reductions_view rs c.shape)
   in
   (p, types, loads, rs, ys)
 
@@ -2186,8 +2186,8 @@ let law_several (b : Support.backend) c =
   let n = Array.length rs in
   let ys =
     Result.get_ok
-      (Nx_kernel.Shape.reduce ~axes:(Iarray.of_array c.axes) (Array.map fst rs)
-         c.shape)
+      (Nx_kernel.Shape.reduce ~axes:(Iarray.of_array c.axes)
+         ~reductions:reductions_view rs c.shape)
   in
   let reduce p rs loads =
     let dsts = programmed_dsts b p rs ys in
@@ -2343,7 +2343,9 @@ let wide_call (c : Kernels_cases.wide) scanned =
   let axes = Iarray.of_list [ 0; 1 ] in
   let ys =
     if scanned then shape
-    else Result.get_ok (Nx_kernel.Shape.reduce ~axes (Array.map fst rs) shape)
+    else
+      Result.get_ok
+        (Nx_kernel.Shape.reduce ~axes ~reductions:reductions_view rs shape)
   in
   let call (b : Support.backend) =
     let module K = (val b.kernels) in

@@ -406,7 +406,8 @@ val reductions :
   ('d, 'r) reductions -> (Nx_kernel.reduction * int * Nx_array.Dtype.any) array
 (** [reductions rs] is {!val-reduction} of each of [rs], in order. *)
 
-val kernel_reductions : ('d, 'r) reductions -> (Nx_kernel.reduction * int) array
+val kernel_reductions :
+  ('d, 'r) reductions -> (Nx_kernel.reduction * int) iarray
 (** [kernel_reductions rs] is what each of [rs] computes and the output it
     reduces, in order, as {!Nx_kernel.S.reduce} takes them. *)
 

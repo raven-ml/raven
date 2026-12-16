@@ -897,13 +897,23 @@ let width : Nx_kernel.reduction -> int = function
   | Monoid _ | Logsumexp -> 1
   | Arg _ | Moments -> 2
 
+(* Reductions read off an array of their kinds, for {!Nx_kernel.Shape}. *)
+let kinds_view =
+  {
+    Nx_kernel.reductions = Array.length;
+    kind = Array.get;
+    output = (fun _ _ -> 0);
+  }
+
 (* The shape the destinations of [m] fit, if its loop and axes do. *)
 let fit_of m =
   let module Shape = Nx_kernel.Shape in
   let loop = match m.pad with None -> Ok m.x | Some p -> Shape.padded p m.x in
   Result.bind loop (fun y ->
       if m.scan then Shape.scan ~axis:m.axes.(0) y
-      else Shape.reduce ~axes:(Iarray.of_array m.axes) m.rs y)
+      else
+        Shape.reduce ~axes:(Iarray.of_array m.axes) ~reductions:kinds_view m.rs
+          y)
 
 let misfits =
   Gen.with_pp pp_misfit
@@ -3697,7 +3707,8 @@ let fused_fits c =
   Result.is_ok
     (if c.scan then Nx_kernel.Shape.scan ~axis:c.axes.(0) c.shape
      else
-       Nx_kernel.Shape.reduce ~axes:(Iarray.of_array c.axes) [| c.red |] c.shape)
+       Nx_kernel.Shape.reduce ~axes:(Iarray.of_array c.axes)
+         ~reductions:kinds_view [| c.red |] c.shape)
 
 (* [c] by [M] into [dsts] over [loads]. *)
 let fused_compute (module M : Nx_kernel.S) c ~dsts loads =

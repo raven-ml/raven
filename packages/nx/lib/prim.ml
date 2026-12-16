@@ -1056,38 +1056,7 @@ let rec count_reductions : type d r. (d, r) reductions -> int = function
   | [] -> 0
   | _ :: rest -> 1 + count_reductions rest
 
-(* Each of [rs]' kinds into [a], from [i] on. *)
-let rec fill_kinds : type d r.
-    Nx_kernel.reduction array -> int -> (d, r) reductions -> unit =
- fun a i rs ->
-  match rs with
-  | [] -> ()
-  | r :: rest ->
-      a.(i) <- reduction_kind r;
-      fill_kinds a (i + 1) rest
-
 let kernel_reduction r = (reduction_kind r, output r)
-
-(* Each of [rs] as a kernel takes it into [a], from [i] on. *)
-let rec fill_kernel : type d r.
-    (Nx_kernel.reduction * int) array -> int -> (d, r) reductions -> unit =
- fun a i rs ->
-  match rs with
-  | [] -> ()
-  | r :: rest ->
-      a.(i) <- kernel_reduction r;
-      fill_kernel a (i + 1) rest
-
-(* [rs]' kinds, in order. *)
-let kinds rs =
-  let a = Array.make (count_reductions rs) Nx_kernel.Moments in
-  fill_kinds a 0 rs;
-  a
-
-let kernel_reductions rs =
-  let a = Array.make (count_reductions rs) (Nx_kernel.Moments, 0) in
-  fill_kernel a 0 rs;
-  a
 
 let pp_reduced (prog : P.t) (pr : printer) ppf (r, k, _) =
   Format.fprintf ppf "%s %a" (reduction_name r) pr.expr
@@ -1219,6 +1188,9 @@ let reductions_view =
     output = output_at;
   }
 
+let kernel_reductions rs =
+  Iarray.init (count_reductions rs) (fun i -> (kind_at rs i, output_at rs i))
+
 let rec outs_count : type d r. (d, r) outs -> int = function
   | [] -> 0
   | _ :: rest -> 1 + outs_count rest
@@ -1311,7 +1283,9 @@ let check_map (type d) ~by layout (loads : d load iarray)
 (* The shape of the results of [rs] along [axes] of a loop of [layout]: its
    rule. *)
 let reduced_shape ~by layout axes rs =
-  shaped ~by (Shape.reduce ~axes (kinds rs) (Iarray.to_array (L.shape layout)))
+  shaped ~by
+    (Shape.reduce ~axes ~reductions:reductions_view rs
+       (Iarray.to_array (L.shape layout)))
 
 (* A reduction's loads' shapes and its placement; its results' shape. *)
 let check_reduce (type d r) ~by layout axes (rs : (d, r) reductions)

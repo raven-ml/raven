@@ -254,9 +254,9 @@ let call : type r.
     | Value.Map { prog; loads; _ } ->
         K.map prog ~dsts:(dsts op r) (kernel_loads loads)
     | Value.Reduce { layout; axes; prog; reductions; loads; _ } ->
-        let rs = Iarray.of_array (Prim.kernel_reductions reductions) in
-        K.reduce prog ~shape:(L.shape layout) ~axes rs ~dsts:(dsts op r)
-          (kernel_loads loads)
+        K.reduce prog ~shape:(L.shape layout) ~axes
+          (Prim.kernel_reductions reductions)
+          ~dsts:(dsts op r) (kernel_loads loads)
     | Value.Scan { axis; prog; reduction; loads; carry; _ } ->
         let carry = Option.map (fun (Value.Any c) -> A.Any (one c)) carry in
         K.scan ?carry prog ~axis (Prim.kernel_reduction reduction)

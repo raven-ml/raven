@@ -591,12 +591,13 @@ module Shape : sig
       than its axis gives it no window, as {!Nx_array.Move.Window} counts
       them. *)
 
-  val reduce : axes:int iarray -> reduction array -> t -> t result
-  (** [reduce ~axes rs y] is the shape of each destination of reductions
-      [rs] along [axes] of a loop of shape [y]: [y] without [axes], and [y]
-      itself for no axis. It is an [Error] if [axes] are not strictly
-      increasing axes of [y], or if a [Monoid Max], [Monoid Min] or [Arg]
-      of [rs] has a destination element and no term. *)
+  val reduce :
+    axes:int iarray -> reductions:'r reductions -> 'r -> t -> t result
+  (** [reduce ~axes ~reductions rs y] is the shape of each destination of
+      reductions [rs] along [axes] of a loop of shape [y]: [y] without [axes],
+      and [y] itself for no axis. It is an [Error] if [axes] are not strictly
+      increasing axes of [y], or if a [Monoid Max], [Monoid Min] or [Arg] of
+      [rs] has a destination element and no term. *)
 
   val scan : axis:int -> t -> t result
   (** [scan ~axis y] is the shape of a scan's destinations along [axis] of a

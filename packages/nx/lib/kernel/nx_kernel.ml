@@ -454,9 +454,15 @@ module Shape = struct
         (Iarray.to_array axes) r
     else Ok ()
 
-  let extreme = function Monoid (Max | Min) | Arg _ -> true | _ -> false
+  (* Whether a reduction of [rs] from the [i]th on is an extreme. *)
+  let rec extreme c rs i =
+    i < c.reductions rs
+    &&
+    match c.kind rs i with
+    | Monoid (Max | Min) | Arg _ -> true
+    | _ -> extreme c rs (i + 1)
 
-  let reduce ~axes rs y =
+  let reduce ~axes ~reductions rs y =
     match check_axes axes (Array.length y) with
     | Error e -> Error e
     | Ok () ->
@@ -475,7 +481,7 @@ module Shape = struct
             total := !total * y.(i)
           end
         done;
-        if !empty >= 0 && !total > 0 && Array.exists extreme rs then
+        if !empty >= 0 && !total > 0 && extreme reductions rs 0 then
           errorf "an extreme of no term: no element along axis %d of %a" !empty
             pp y
         else Ok kept
