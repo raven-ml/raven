@@ -48,6 +48,9 @@ val devices : t -> int array
 val count : t -> int
 (** [count g] is the number of [g]'s devices. *)
 
+val first : t -> int
+(** [first g] is [devices g]'s first. It allocates nothing. *)
+
 val one : t -> int option
 (** [one g] is [Some k] iff [g] is the device [k] alone. *)
 

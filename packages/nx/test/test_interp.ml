@@ -861,10 +861,19 @@ let ill_formed () =
 
 let case_id (Case (name, _)) = name
 
+(* [x]'s elements' bytes. *)
+let raw (type v s d) (x : (v, s, d) Nx.t) =
+  let w = D.bits (Nx.dtype x) and n = Nx.numel x in
+  let x = if w < 8 then Nx.reshape [| n * w / 8; 8 / w |] x else x in
+  let b = Nx.bitcast Nx.uint8 x in
+  elements (Nx.reshape [| Nx.numel b |] b)
+
 (* [op] raises naming [by] eagerly, under either reach and from results, before
-   any kernel and before results makes a value. *)
+   results makes a value, and its operands' elements stay as they were. *)
 let refused (Case (_, op)) =
-  C.reset ();
+  let (Nx.Prim.Operands xs) = Nx.Prim.operands op in
+  let held () = List.map (fun (Nx.Prim.Any x) -> raw x) xs in
+  let before = held () in
   invalid ~sub:"test.by: " (fun () -> Nx.Prim.eval ~by:"test.by" op);
   List.iter
     (fun reach ->
@@ -885,7 +894,7 @@ let refused (Case (_, op)) =
           failwith "made")
         op);
   equal ~msg:"values results made" int 0 !made;
-  equal ~msg:"kernel calls" int 0 (C.calls ())
+  equal ~msg:"operands" (list (array int)) before (held ())
 
 let refusal (Case (name, op)) =
   match Nx.Prim.eval ~by:"test.by" op with
@@ -918,12 +927,6 @@ let of_bytes (type v s) (dt : (v, s) D.t) bytes : (v, s, Nx.host) Nx.t =
   let n = Array.length bytes * 8 / w in
   if w > 8 then Nx.bitcast dt (Nx.reshape [| n; w / 8 |] u)
   else Nx.reshape [| n |] (Nx.bitcast dt u)
-
-let raw (type v s d) (x : (v, s, d) Nx.t) =
-  let w = D.bits (Nx.dtype x) and n = Nx.numel x in
-  let x = if w < 8 then Nx.reshape [| n * w / 8; 8 / w |] x else x in
-  let b = Nx.bitcast Nx.uint8 x in
-  elements (Nx.reshape [| Nx.numel b |] b)
 
 (* Each dtype outside the base set that is not complex, and the codes its
    constants are drawn from: every code up to eight bits; for the 16-bit floats
@@ -3657,14 +3660,30 @@ let () =
            [
              cases
                "an ill-formed operation raises naming its function, eagerly, \
-                under either reach and from results, before any kernel"
+                under either reach and from results, and writes no operand"
                ~id:case_id (ill_formed ()) refused;
              test
-               "a loop names where it lies exactly when it has no loads, and \
-                its refusals say why" (fun () ->
-                 expect (String.concat "\n" (List.map refusal (misplaced ())))
+               "an ill-formed operation's refusal says why, a loop's that it \
+                names where it lies exactly when it has no loads" (fun () ->
+                 expect (String.concat "\n" (List.map refusal (ill_formed ())))
                  @@ __POS_OF__
                       {|
+                   a maximum of no term: test.by: an extreme of no term: no element along axis 0 of [0; 2]
+                   a position of a minimum of no term: test.by: an extreme of no term: no element along axis 0 of [0; 2]
+                   loads of another shape: test.by: load 1 has shape [2], the map [3]
+                   a load of another dtype: test.by: load 1 is int32 where the program reads float32
+                   a permutation of another rank: test.by: Permute does not apply to shape [3]
+                   a reshape of another size: test.by: Reshape does not apply to shape [3]
+                   a wider bitcast of an odd axis: test.by: a widening bitcast needs a trailing axis of 2
+                   a map's coordinate past its rank: test.by: a coordinate along axis 1 of a loop of rank 1
+                   a reduction's coordinate past its rank: test.by: a coordinate along axis 1 of a loop of rank 1
+                   a scan's coordinate past its rank: test.by: a coordinate along axis 1 of a loop of rank 1
+                   a gather's positions of another rank: test.by: positions [2] do not fit [2; 3] along axis 0
+                   a gather along an axis past the rank: test.by: axis 2 of an operand of rank 2
+                   a scatter's positions and updates of two shapes: test.by: positions [2; 1] and updates [2; 2] differ
+                   a scatter that adds bools: test.by: Add does not take bool
+                   an assembly's piece of another shape than its region: test.by: piece 0 has shape [2; 3], its region [1; 3]
+                   data of another shape: test.by: datum 0 has shape [2], the flag [3]
                    a map of no loads that names no placement: test.by: a map of no loads names no placement
                    a map of loads that names a placement: test.by: a map of 1 loads names a placement
                    a map of no loads at a cut of an axis it lacks: test.by: axis 1 is cut and the shape has rank 1

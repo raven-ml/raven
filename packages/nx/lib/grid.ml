@@ -101,6 +101,7 @@ let v ~devices ~extents ~cuts ~sums =
 let devices = function One k -> [| k |] | Grid g -> Array.of_list g.devices
 let count = function One _ -> 1 | Grid g -> List.length g.devices
 let one = function One k -> Some k | Grid _ -> None
+let first = function One k -> k | Grid g -> List.hd g.devices
 
 let rec index (k : int) i = function
   | [] -> -1

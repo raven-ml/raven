@@ -61,7 +61,9 @@ val windows :
     placement [p], where its operands must lie, its results of the shapes
     of [layouts] ({!Prim.val-layouts}), fresh and C-contiguous but the
     first, which is over [into]'s array where it is given: memory of a
-    donated operand ({!Donate.reuse}) that holds the first result.
+    donated operand ({!Donate.reuse}) that holds the first result. It is the
+    kernels that refuse a loop's dtypes and coordinates: the call computes
+    nothing and raises as {!Prim.check_dtypes} does.
 
     Raises [Invalid_argument] as an internal fault for a [Place] or a
     [Check]. *)
@@ -75,10 +77,7 @@ val run :
   'r Value.prim ->
   'r
 (** [run ~by ?into ~origin p layouts op] is {!windows}[ ~by p layouts
-    (Prim.offset op origin)] over the memory of [into]'s array. Without
-    [into], a map whose loads lie beside each other ({!is_local}), and whose
-    one result, if alone, is laid out C-contiguous from offset 0, computes by
-    {!local}, which gives it the same results. *)
+    (Prim.offset op origin)] over the memory of [into]'s array. *)
 
 val eager : Partition.engine
 (** [eager] is the engine of eager execution. {!run} computes its
@@ -100,21 +99,6 @@ val passing : Rig.Buffer.t iarray -> Partition.engine
     engine that moves a handle over a value cut across devices, whose memory
     [own] the handle passes on to its result, as {!Eval.owned} needs. A copy, a
     move between devices and any other operation are {!eager}'s. *)
-
-(** {1:local Maps beside each other} *)
-
-val is_local : 'r Value.prim -> bool
-(** [is_local op] is whether [op] is a map whose loads are live arrays read
-    plainly at physically one placement. It allocates nothing. *)
-
-val local : by:string -> 'r Value.prim -> 'r
-(** [local ~by op] is the map [op], for which {!is_local} holds, computed on
-    its loads' one device without a route: its rule checked
-    ({!Prim.val-layouts}), its results fresh there, the set's kernels called
-    once.
-
-    Raises [Invalid_argument] naming [by] where [op]'s operands break its
-    rule, and as an internal fault for an operation {!is_local} refuses. *)
 
 (** {1:placing Placing}
 

@@ -958,7 +958,7 @@ let allocation =
                  contract from init 238
                  cast 56
                  transpose 37
-                 take 172
+                 take 156
                  Ptree.map 37
                  Ptree.flatten 103
                  Ptree.cast 214

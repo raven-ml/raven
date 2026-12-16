@@ -1301,12 +1301,10 @@ let check_at (type d) ~by ~what ?(sums = false) layout (loads : d load iarray)
       ignore (Devices.window ~by p (Iarray.to_array (L.shape layout)) 0)
   | None -> ()
 
-(* A map's rule; its result's layout, C-contiguous of [shape]. *)
-let check_map (type d r) ~by layout (prog : P.t) (outs : (d, r) outs)
-    (loads : d load iarray) (at : d Devices.placement option) =
-  refused_by ~by
-    (Nx_kernel.map_refusal prog ~rank:(L.rank layout) ~dsts:outs_view outs
-       ~loads:loads_view loads);
+(* A map's loads' shapes and its placement. {!check_dtypes} checks the rest of
+   a loop's rule, here and below. *)
+let check_map (type d) ~by layout (loads : d load iarray)
+    (at : d Devices.placement option) =
   check_loads ~by ~what:"map" layout loads;
   check_at ~by ~what:"map" ~sums:true layout loads at
 
@@ -1315,27 +1313,18 @@ let check_map (type d r) ~by layout (prog : P.t) (outs : (d, r) outs)
 let reduced_shape ~by layout axes rs =
   shaped ~by (Shape.reduce ~axes (kinds rs) (Iarray.to_array (L.shape layout)))
 
-(* A reduction's rule; its results' shape. *)
-let check_reduce (type d r) ~by layout axes prog (rs : (d, r) reductions)
+(* A reduction's loads' shapes and its placement; its results' shape. *)
+let check_reduce (type d r) ~by layout axes (rs : (d, r) reductions)
     (loads : d load iarray) at =
-  refused_by ~by
-    (Nx_kernel.reduce_refusal prog ~rank:(L.rank layout)
-       ~reductions:reductions_view rs ~dsts:results_view rs ~loads:loads_view
-       loads);
   check_loads ~by ~what:"reduction" layout loads;
   check_at ~by ~what:"reduction" layout loads at;
   reduced_shape ~by layout axes rs
 
-(* A scan's rule, {!Nx_kernel.scan_refusal}'s, then its loads' shapes, its
-   placement, and its carry's shape, which {!Nx_kernel.Shape.carry} gives,
-   and placement: one of no loads lies where the scan does. *)
-let check_scan (type d r) ~by layout axis prog (r : (d, r) reduction)
-    (loads : d load iarray) (carry : d any option) at =
-  refused_by ~by
-    (Nx_kernel.scan_refusal prog ~rank:(L.rank layout) (reduction_kind r)
-       ~output:(output r) ~dsts:reduction_view r
-       ?carry:(Option.map (fun (Any c) -> D.Any (dtype c)) carry)
-       ~loads:loads_view loads);
+(* A scan's loads' shapes, its placement, and its carry's shape, which
+   {!Nx_kernel.Shape.carry} gives, and placement: one of no loads lies where
+   the scan does. *)
+let check_scan (type d) ~by layout axis (loads : d load iarray)
+    (carry : d any option) at =
   check_loads ~by ~what:"scan" layout loads;
   check_at ~by ~what:"scan" layout loads at;
   let y = shaped ~by (Shape.scan ~axis (Iarray.to_array (L.shape layout))) in
@@ -1762,6 +1751,22 @@ let join acc q =
 
 (* Where [op]'s operands lie together. *)
 let together op = fold (fun () acc x -> join acc (placement x)) () Unseen op
+
+let home (type r) (op : r prim) =
+  let first () p (type v s d) (x : (v, s, d) t) =
+    match (p, x) with None, Array r -> Some r.at | _ -> p
+  in
+  let lives p ok (type v s d) (x : (v, s, d) t) =
+    match x with
+    | Array r -> ok && r.at == p && r.dead == None
+    | Shards _ | Handle _ | Traced _ -> false
+  in
+  match op with
+  | Place _ | Check _ -> None
+  | _ -> (
+      match fold first () None op with
+      | Some p as home when fold lives p true op -> home
+      | Some _ | None -> None)
 
 (* Sums *)
 
@@ -2449,13 +2454,13 @@ let attention_shapes (type v s w r a d) ~by (prog : P.t) (acc : (float, a) D.t)
 let layouts : type r. by:string -> r prim -> L.t array =
  fun ~by op ->
   match op with
-  | Map { layout; prog; outs; loads; at } ->
-      check_map ~by layout prog outs loads at;
+  | Map { layout; loads; at; _ } ->
+      check_map ~by layout loads at;
       [| layout |]
-  | Reduce { layout; axes; prog; reductions; loads; at } ->
-      [| contiguous (check_reduce ~by layout axes prog reductions loads at) |]
-  | Scan { layout; axis; prog; reduction; loads; carry; at } ->
-      check_scan ~by layout axis prog reduction loads carry at;
+  | Reduce { layout; axes; reductions; loads; at; _ } ->
+      [| contiguous (check_reduce ~by layout axes reductions loads at) |]
+  | Scan { layout; axis; loads; carry; at; _ } ->
+      check_scan ~by layout axis loads carry at;
       [| layout |]
   | Gather { axis; idx; x } -> [| contiguous (gather_shape ~by axis idx x) |]
   | Gather_ranges { size; starts; ends; x } ->
@@ -2512,10 +2517,30 @@ let layouts : type r. by:string -> r prim -> L.t array =
       in
       [| contiguous o; contiguous lse |]
 
+let check_dtypes (type r) ~by (op : r prim) =
+  match op with
+  | Map { layout; prog; outs; loads; _ } ->
+      refused_by ~by
+        (Nx_kernel.map_refusal prog ~rank:(L.rank layout) ~dsts:outs_view outs
+           ~loads:loads_view loads)
+  | Reduce { layout; prog; reductions = rs; loads; _ } ->
+      refused_by ~by
+        (Nx_kernel.reduce_refusal prog ~rank:(L.rank layout)
+           ~reductions:reductions_view rs ~dsts:results_view rs
+           ~loads:loads_view loads)
+  | Scan { layout; prog; reduction = r; loads; carry; _ } ->
+      refused_by ~by
+        (Nx_kernel.scan_refusal prog ~rank:(L.rank layout) (reduction_kind r)
+           ~output:(output r) ~dsts:reduction_view r
+           ?carry:(Option.map (fun (Any c) -> D.Any (dtype c)) carry)
+           ~loads:loads_view loads)
+  | _ -> ()
+
 type routed = { route : unit Route.t option; layouts : L.t array }
 
 let route : type r. by:string -> r prim -> routed =
  fun ~by op ->
+  check_dtypes ~by op;
   let layouts = layouts ~by op in
   match op with
   | Place _ | Check _ -> { route = None; layouts }
@@ -2579,6 +2604,7 @@ let results : type r.
     r prim ->
     r =
  fun ~by m op ->
+  check_dtypes ~by op;
   let layouts = layouts ~by op in
   (* A placement and a check have no route: the one lies at its own
      placement and the other has no result. *)

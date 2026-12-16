@@ -52,8 +52,7 @@ let ran ~by answer dsts ops =
 let view_of a = Rig.Buffer.share (A.buffer a)
 
 (* The device of a placement on one device. *)
-let rig_of p =
-  Devices.rig (Devices.set p) (Option.get (Grid.one (Devices.grid p)))
+let rig_of p = Devices.rig (Devices.set p) (Grid.first (Devices.grid p))
 
 (* A fresh array of [dt] on [d] laid out as [l], C-contiguous from offset 0.
    A dtype narrower than a byte is created, whose spare bits in its last byte
@@ -363,6 +362,9 @@ let call : type r.
     | Value.Move _ | Value.Bitcast _ | Value.Place _ | Value.Check _ ->
         invalid_arg "Exec.call: an operation no kernel computes"
   in
+  (* A loop that does not fit its program raises in its rule's words, whether
+     the library refused it or declined. *)
+  if answer <> Done then Prim.check_dtypes ~by op;
   match answer with
   | Done -> true
   | Declined -> false
@@ -440,85 +442,21 @@ let mapped (type w r d) ~by (module K : Nx_kernel.S) (at : d Devices.placement)
   | refusal ->
       A.refused by refusal (A.Any dst :: List.map any (Iarray.to_list loads))
 
-(* Whether [loads] are live arrays read plainly at physically one placement,
-   the first's: a map over them computes on its one device, where its route
-   would read them and put its results ({!Prim.route}). *)
-let beside_first (type d) (loads : d Value.load iarray) =
-  let n = Iarray.length loads in
-  n > 0
-  &&
-  match Iarray.get loads 0 with
-  | Value.Plain (Value.Array f) when f.dead == None ->
-      let at = f.at and i = ref 1 in
-      while
-        !i < n
-        &&
-        match Iarray.get loads !i with
-        | Value.Plain (Value.Array r) -> r.at == at && r.dead == None
-        | Value.Plain _ | Value.Padded _ -> false
-      do
-        incr i
-      done;
-      !i = n
-  | Value.Plain _ | Value.Padded _ -> false
-
-(* The kernel's load of [l], an array read plainly. *)
-let plain_array (type d) (l : d Value.load) : Nx_kernel.load =
-  match l with
-  | Value.Plain (Value.Array r) -> Nx_kernel.Plain r.a
-  | Value.Plain _ | Value.Padded _ -> invalid_arg "Exec.local"
-
-(* The map [op] over loads {!beside_first} holds, computed as {!windows}
-   computes it at their placement without its route: its rule checked, its
-   results fresh there, the set's kernels called once. A map of one result,
-   as an interpreter's one-node map is, builds the kernels' loads directly
-   and computes as {!map} does, by {!mapped}. *)
-let local_in : type r. by:string -> L.t array -> r Value.prim -> r =
- fun ~by layouts op ->
-  match op with
-  | Value.Map { layout; prog; outs = [ dt ]; loads; _ } -> (
-      match Iarray.get loads 0 with
-      | Value.Plain (Value.Array { at; a; _ }) ->
-          let kernels = kernels_of ~by ~op:"Map" (Devices.set at) in
-          let arrays = Iarray.map plain_array loads in
-          let dst = fresh_over dt layout (A.device a) in
-          (mapped ~by kernels at prog dst arrays, ())
-      | Value.Plain _ | Value.Padded _ -> invalid_arg "Exec.local")
-  | Value.Map { loads; _ } -> (
-      match Iarray.get loads 0 with
-      | Value.Plain (Value.Array { at; a; _ }) ->
-          let p = at in
-          let r = Prim.results_at p layouts (fun k f -> alloc k f) op in
-          let kernels = kernels_of ~by ~op:"Map" (Devices.set at) in
-          if call ~by kernels op r then r
-          else
-            let (module K : Nx_kernel.S) = kernels in
-            refused ~by ~kernels:K.name (A.device a) op
-      | Value.Plain _ | Value.Padded _ -> invalid_arg "Exec.local")
-  | _ -> invalid_arg "Exec.local: not a map"
-
-let local ~by op = local_in ~by (Prim.layouts ~by op) op
-
-let is_local : type r. r Value.prim -> bool = function
-  | Value.Map { loads; _ } -> beside_first loads
-  | _ -> false
-
 (* Windows *)
 
-(* [op] into its results [r] on device [k] of [set] by the kernels. A decline
-   raises. *)
+(* [op] into its results [r] at the one-device placement [p] by the kernels. A
+   decline raises. *)
 let on_device : type r.
     by:string ->
     (module Nx_kernel.S) ->
-    unit Devices.t ->
+    unit Devices.placement ->
     r ->
-    int ->
     r Value.prim ->
     unit =
- fun ~by kernels set r k op ->
+ fun ~by kernels p r op ->
   if not (call ~by kernels op r) then
     let (module K : Nx_kernel.S) = kernels in
-    refused ~by ~kernels:K.name (Devices.rig set k) op
+    refused ~by ~kernels:K.name (rig_of p) op
 
 (* Placing *)
 
@@ -744,7 +682,7 @@ let each_box shape s e f =
    returns once the host has moved its bytes ({!Rig.Buffer.submit_copy}), so
    the next slab reuses the host arrays, and the host holds a slab and its
    staging whatever the window. *)
-let slabs ~by kernels set op (dsts : A.any iarray) =
+let slabs ~by kernels op (dsts : A.any iarray) =
   let host = Devices.on Devices.host in
   let (A.Any first) = Iarray.get dsts 0 in
   let layout = A.layout first in
@@ -783,7 +721,7 @@ let slabs ~by kernels set op (dsts : A.any iarray) =
               }
           in
           let r = Prim.results_at host [| layout |] into op in
-          on_device ~by kernels set r 0 op
+          on_device ~by kernels host r op
         else
           let op, origin = Prim.within op box in
           let op = Prim.offset op origin in
@@ -797,7 +735,7 @@ let slabs ~by kernels set op (dsts : A.any iarray) =
             Value.Array { at = f.placement; a; dead = None }
           in
           let r = Prim.results_at host [| L.contiguous extents |] into op in
-          on_device ~by kernels set r 0 op);
+          on_device ~by kernels host r op);
     Iarray.iteri
       (fun j (A.Any h) ->
         let (A.Any d) = Iarray.get dsts j in
@@ -860,8 +798,7 @@ let created : type r.
     by:string -> unit Devices.placement -> L.t array -> r Value.prim -> r =
  fun ~by p layouts op ->
   let host = Devices.on Devices.host in
-  let set = Devices.set host in
-  let kernels = kernels_of ~by ~op:(Prim.name op) set in
+  let kernels = kernels_of ~by ~op:(Prim.name op) (Devices.set host) in
   let r = Prim.results_at p layouts (fun k f -> alloc k f) op in
   let dsts = dsts op r in
   (match repeated op with
@@ -872,8 +809,8 @@ let created : type r.
         let a = Option.get (A.borrow Rig.host a) in
         Value.Array { at = f.placement; a; dead = None }
       in
-      on_device ~by kernels set (Prim.results_at host layouts into op) 0 op
-  | None -> if L.numel layouts.(0) > 0 then slabs ~by kernels set op dsts);
+      on_device ~by kernels host (Prim.results_at host layouts into op) op
+  | None -> if L.numel layouts.(0) > 0 then slabs ~by kernels op dsts);
   r
 
 let windows : type r d.
@@ -898,16 +835,20 @@ let windows : type r d.
   | Value.Contract _ | Value.Copy _ | Value.Attention _ ->
       (* Fresh results on the route's one device, computed there by its
          kernels over the operands, which lie there. *)
-      let r = Prim.results_at p layouts (fun k f -> alloc ?into k f) op in
-      let set = Devices.set p in
-      let kernels = kernels_of ~by ~op:(Prim.name op) set in
-      on_device ~by kernels set r (Option.get (Grid.one (Devices.grid p))) op;
+      let r : r =
+        match (into, op) with
+        | None, Value.Map { layout; outs = [ dt ]; _ } ->
+            (* As [alloc] makes it, without its closure and form: 9 words of
+               the 80 or so of a small map. *)
+            let a = fresh_over dt layout (rig_of p) in
+            (Value.Array { at = p; a; dead = None }, ())
+        | _ -> Prim.results_at p layouts (fun k f -> alloc ?into k f) op
+      in
+      let kernels = kernels_of ~by ~op:(Prim.name op) (Devices.set p) in
+      on_device ~by kernels p r op;
       r
 
-(* [windows], over the memory [into]'s array holds, or {!local} where the
-   two give one result: a map beside its loads into fresh results, whose
-   one result, if alone, is laid out C-contiguous from offset 0, as
-   [windows] lays it. [into] passes on as it came: a donating call
+(* [windows] of [op] at [origin]. [into] passes on as it came: a donating call
    allocates no option for it. *)
 let run : type r d.
     by:string ->
@@ -918,15 +859,7 @@ let run : type r d.
     r Value.prim ->
     r =
  fun ~by ?into ~origin p layouts op ->
-  let op = Prim.offset op origin in
-  match (into, op) with
-  | None, Value.Map { layout; outs; _ }
-    when is_local op
-         && (match outs with
-            | [ _ ] -> L.is_contiguous layout && L.offset layout = 0
-            | _ -> true) ->
-      local_in ~by layouts op
-  | _ -> windows ~by ?into p layouts op
+  windows ~by ?into p layouts (Prim.offset op origin)
 
 let eager = { Partition.run; piece; view; bring = bring_one; gather; assemble }
 
@@ -996,7 +929,10 @@ let place : type v s d e.
 let map ~by kernels at p dt x loads =
   mapped ~by kernels at p (destination dt x) loads
 
-(* The contraction of live arrays on one device, at physically one placement
+(* Eager contractions without the operation: building one, its rule and its
+   result's layout take about 50 ns, 12 to 14% of a contraction up to 16x16.
+
+   The contraction of live arrays on one device, at physically one placement
    whose set has kernels, computed by them without building the operation into
    a result of the shape its rule gives; a decline raises. [None] elsewhere and
    where the pairs do not fit the operands: the operation decides those. *)

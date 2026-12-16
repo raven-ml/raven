@@ -512,7 +512,10 @@ let check (type d e) ~by (ok : (bool, D.bool_elt, d) t) (data : (d, e) data)
       split_check { Exec.eager with run } ~by ok data fail
 
 let rec run : type r. by:string -> r prim -> r =
- fun ~by op -> if Exec.is_local op then Exec.local ~by op else general ~by op
+ fun ~by op ->
+  match Prim.home op with
+  | Some p -> Exec.windows ~by p (Prim.layouts ~by op) op
+  | None -> general ~by op
 
 (* The raising walk, a closure over [by], is built only for an operand that
    fails. *)
@@ -880,8 +883,7 @@ let representation op =
 
 let rec dispatch : type r. by:string -> r prim -> r =
  fun ~by op ->
-  if quiet () && (Exec.is_local op || not (Prim.exists is_traced op)) then
-    run ~by op
+  if quiet () && not (Prim.exists is_traced op) then run ~by op
   else
     match represented ~by op with
     | Some r -> r

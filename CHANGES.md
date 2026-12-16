@@ -346,6 +346,9 @@ New:
   integer along the rows of a matrix takes about half the time or less.
 - On the CPU, `Nx.fma` over bfloat16 takes less than half the time, with the
   same values.
+- Outside `Rune.jit`, a reduction, a running sum, a `take` or a sort of a small
+  array takes 13 to 21% less time: the sum of 16 float32 0.47 us, from 0.59, on
+  a Core Ultra 5 235.
 - On the CPU, joining many small arrays takes a tenth of the time: 4096 blocks
   of 4 by 16 float32 in 0.25 ms, from 2.4, on a Core Ultra 5 235. `concatenate`,
   `eye`, `diag`, padding and max pooling run faster too, with the same bits.

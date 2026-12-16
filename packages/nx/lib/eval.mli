@@ -10,8 +10,12 @@
     ({!Prim.val-route}) before anything is allocated, claimed or computed. Each
     operand is read where the route reads it, by views of its arrays where it
     lies, and the operation computes by partials ({!Partial}) or by windows
-    ({!Partition.windows}), as the route says, on {!Exec.eager}. An operation of no operands
-    computes where {!Prim.val-route} puts it, each device its window.
+    ({!Partition.windows}), as the route says, on {!Exec.eager}. An operation
+    whose operands are live arrays at one placement ({!Prim.home}) computes
+    there by {!Exec.windows}, as its route would have it: its shapes are
+    checked first ({!Prim.val-layouts}), and its kernels refuse a loop's dtypes
+    and coordinates. An operation of no operands computes where
+    {!Prim.val-route} puts it, each device its window.
     The operation consumes the donated handles among its operands as {!Donate}
     states, after the route ({!Donate.with_consumer}): its first result takes
     the memory of a handle that may hold it and lies where the route puts the

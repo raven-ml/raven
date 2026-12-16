@@ -200,6 +200,12 @@ val lies_at : 'd Devices.placement -> 'r prim -> bool
 (** [lies_at p op] is whether every operand of [op] lies at [p], and a loop
     of no loads names [p], physically. It allocates nothing. *)
 
+val home : 'r prim -> unit Devices.placement option
+(** [home op] is the placement of [op]'s operands where each is a live [Array]
+    and they lie at physically one: {!val-route} reads them there and puts the
+    results there, computed by windows. [None] elsewhere, for a loop of no
+    loads, a [Place] and a [Check]. *)
+
 val map : ('v 's 'd. ('v, 's, 'd) t -> ('v, 's, 'd) t) -> 'r prim -> 'r prim
 (** [map m op] is [op] with each operand [x] replaced by [m x]. *)
 
@@ -297,12 +303,22 @@ val layouts : by:string -> 'r prim -> Nx_array.Layout.t array
     C-contiguous from offset 0: a loop's own layout, which its rule requires
     so, or the contiguous layout of the result's shape.
 
+    It leaves a loop's dtypes to {!check_dtypes}.
+
     Raises [Invalid_argument] naming [by] where [op]'s operands break its
     rule, a loop of no loads with no placement or one with loads that names
     one included, and where a loop of no loads names a placement that cuts
     an axis its shape lacks ({!Devices.window}), a reduction or a scan of
     no loads one that is a sum, or a scan of no loads one its carry does not
     lie at. *)
+
+val check_dtypes : by:string -> 'r prim -> unit
+(** [check_dtypes ~by op] raises [Invalid_argument] naming [by] where a loop
+    [op]'s loads, results or coordinates do not fit its program
+    ({!Nx_kernel.map_refusal}, {!Nx_kernel.reduce_refusal},
+    {!Nx_kernel.scan_refusal}). {!val-route} and {!val-results} check so; every
+    kernel library refuses such a loop too, so an operation that goes straight
+    to its kernel asks this only to name what it refused. *)
 
 val terms : 'r prim -> (int -> bool) -> Route.terms
 (** [terms op summed] is what [op] makes of its operands that [summed] names by
@@ -354,9 +370,9 @@ val route : by:string -> 'r prim -> routed
     from a carry by its carry, which lies there. Any other operation of no
     operands lies on the host.
 
-    Raises as {!val-layouts} does, then as {!Route.route} does, and where
-    a result at a sum, a map's, a creation's or a contraction's, is of a
-    dtype not {!summable}. *)
+    Raises as {!check_dtypes} and {!val-layouts} do, then as {!Route.route}
+    does, and where a result at a sum, a map's, a creation's or a
+    contraction's, is of a dtype not {!summable}. *)
 
 val results_at :
   unit Devices.placement ->
