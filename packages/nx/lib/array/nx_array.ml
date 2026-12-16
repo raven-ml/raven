@@ -465,20 +465,12 @@ let packed l =
   done;
   Layout.v ~offset:!offset ~strides:(Shape.freeze strides) (Layout.shape l)
 
-(* [l]'s axes that take more than one index, outermost first: by decreasing
-   magnitude of stride, ties in axis order. *)
-let run_order l =
-  List.init (Layout.rank l) Fun.id
-  |> List.filter (fun a -> Layout.dim l a > 1)
-  |> List.stable_sort (fun a b ->
-      Int.compare (abs (Layout.stride l b)) (abs (Layout.stride l a)))
-  |> Array.of_list
-
 (* The axes outside the runs that copy between layouts [s] and [t] of one shape,
    outermost first, and the runs' length: [t]'s innermost axes in its stride
-   order where both lie as consecutive positions. *)
+   order where both lie as consecutive positions. [t] has an element and is
+   distinct, so its axes of stride 0 are those of extent 1. *)
 let runs s t =
-  let order = run_order t in
+  let order = stride_order t in
   let k = ref (Array.length order) and n = ref 1 in
   while
     !k > 0
