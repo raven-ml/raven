@@ -129,6 +129,10 @@
   (system
    "CAML_LD_LIBRARY_PATH=\"support:$CAML_LD_LIBRARY_PATH\" %{bin:ocamlrun} %{dep:test_readers.bc}")))
 
+; Both suites bound the growth of the C heap. glibc makes an arena and a cache
+; for a thread when it first allocates, at a time that depends on the machine's
+; load, so they run with one arena and no caches.
+
 (tests
  (package rig)
  (names test_model test_model_fork)
@@ -150,7 +154,12 @@
   rig_amd_support
   threads.posix
   unix
-  windtrap))
+  windtrap)
+ (action
+  (setenv
+   GLIBC_TUNABLES
+   glibc.malloc.arena_max=1:glibc.malloc.tcache_count=0
+   (run %{test}))))
 
 ; toplevel.t loads rig's archives into the bytecode toplevel, from the
 ; build directory, as dune ocaml top's directives do. Under sanitize and tsan

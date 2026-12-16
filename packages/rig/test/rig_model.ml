@@ -2787,7 +2787,8 @@ let census ~fork n =
   | Some bytes, Some files -> (bytes, files)
   | _ -> skip ~reason:"the system counts no C heap or descriptors" ()
 
-(* Bytes the C heap's own bookkeeping may grow by over eight programs. *)
+(* Bytes the C heap's own bookkeeping may grow by over eight programs. A leak
+   below 2 KiB a program stays under them. *)
 let slack = 16 * 1024
 
 (* The process makes what lasts it over its first programs (devices, the staging
