@@ -1103,17 +1103,6 @@ intnat nx_array_host(value b) {
 
 value nx_array_host_byte(value b) { return Val_long(nx_array_host(b)); }
 
-/* The byte [i] of the host buffer [b], loaded atomically: other threads may
-   store elements of a sub-byte array in it. */
-intnat nx_array_load_byte(value b, intnat i) {
-  const uint8_t *p = rig_buffer_host(b);
-  return __atomic_load_n(p + i, __ATOMIC_RELAXED);
-}
-
-value nx_array_load_byte_byte(value b, value i) {
-  return Val_long(nx_array_load_byte(b, Long_val(i)));
-}
-
 /* get: [v]'s element at position [vp], which its layout reaches, boxed as
    its dtype's OCaml values are. The caller holds a claim on [v]'s memory,
    which the host addresses, and has waited for the device work a read must

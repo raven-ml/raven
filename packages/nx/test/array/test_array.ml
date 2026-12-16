@@ -627,22 +627,19 @@ let gather_commands =
       (fun i a -> A.get a [| i |]);
   ]
 
-(* to_device of [count] int4s from element 1, the first sharing a byte with
-   element 0, while another domain stores element 0 and the element after the
-   view: the copy holds the view's elements, and the stores are kept. Four
-   elements reach three bytes and pack; five reach three and keep the layout,
-   copying element 0's half byte. *)
-let to_device_commands count =
-  let n = count + 2 in
-  let inner =
-    Array.init count (fun i -> if i mod 2 = 0 then i + 1 else -i - 1)
+(* to_device of a view [l] of [n] int4s while another domain stores the two
+   elements outside it, [others]: the copy holds the view's elements, and the
+   stores are kept. *)
+let to_device_commands n l others =
+  let a, b = others in
+  let start =
+    Array.init n (fun i ->
+        if i = a || i = b then 0 else if i mod 2 = 0 then i else -i)
   in
-  let start = Array.concat [ [| 0 |]; inner; [| 0 |] ] in
-  let neighbour = Gen.map (fun last -> if last then n - 1 else 0) Gen.bool in
-  let placed a =
-    let view = M.Slice [| { M.start = 1; count; step = 1 } |] in
-    A.to_array (A.to_device Rig.host (Option.get (A.move view a)))
-  in
+  let neighbour = Gen.map (fun last -> if last then b else a) Gen.bool in
+  let view a = A.v D.Int4 l (A.buffer a) in
+  let placed a = A.to_array (A.to_device Rig.host (view a)) in
+  let elements m = A.to_array (view (A.of_array D.Int4 [| n |] m)) in
   [
     command "create"
       (Gen.unit @-> makes int4s)
@@ -650,8 +647,7 @@ let to_device_commands count =
       (fun () -> A.of_array D.Int4 [| n |] start);
     command "to_device"
       (int4s ^-> returns (array int))
-      (fun m -> Array.sub m 1 count)
-      placed;
+      elements placed;
     command "set"
       (neighbour @-> nibble @-> int4s ^-> returns unit)
       (fun i x m -> m.(i) <- x)
@@ -1072,17 +1068,27 @@ let count l =
     Iarray.fold_left ( * ) 1
       (Iarray.mapi (fun a d -> if L.stride l a = 0 then 1 else d) (L.shape l))
 
-(* The layout [to_device] gives a layout [l] of [bits]-bit elements, by its
-   .mli, and whether it keeps [l]: [l] shifted to the copy where the bytes of
-   its span are no more than its elements', one per index with an axis of stride
-   0 counted once; otherwise [l]'s stride order from position 0. *)
-let moved bits l =
+(* The bytes [l]'s span of [bits]-bit elements covers. *)
+let span_bytes bits l =
+  let lo, hi = L.span l in
+  reach_bytes bits hi - (lo * bits / 8)
+
+(* The layout [to_device] gives a layout [l] of [bits]-bit elements in memory
+   the host addresses ([host]) or not, by its .mli, and whether it keeps [l]:
+   [l] shifted to the copy where the bytes of its span are no more than its
+   elements', one per index with an axis of stride 0 counted once, but for
+   sub-byte elements the host addresses; otherwise [l]'s stride order from
+   position 0. *)
+let moved ~host bits l =
   let r = L.rank l in
   let axes = List.init r Fun.id in
   let n = count l in
-  let lo, hi = L.span l in
+  let lo, _ = L.span l in
   let first = lo * bits / 8 in
-  if reach_bytes bits hi - first <= reach_bytes bits n then
+  if
+    span_bytes bits l <= reach_bytes bits n
+    && not (host && bits < 8)
+  then
     ( `Kept,
       L.v
         ~offset:(L.offset l - (8 * first / bits))
@@ -1107,7 +1113,8 @@ let moved bits l =
 let check_moved ?(msg = "") d a =
   let c = A.to_device d a in
   let bits = D.bits (A.dtype a) in
-  let how, want = moved bits (A.layout a) in
+  let host = Rig.reaches Rig.host (A.device a) in
+  let how, want = moved ~host bits (A.layout a) in
   equal ~msg:(msg ^ "device") device d (A.device c);
   equal ~msg:(msg ^ "layout") layout want (A.layout c);
   let lo, hi = L.span want in
@@ -1144,12 +1151,8 @@ let law_to_device (Case (a, m)) =
     cover "a packed copy" (how = `Packed);
     cover "a packed sub-byte copy" (how = `Packed && bits < 8);
     cover "a kept strided view" (how = `Kept && not (L.is_contiguous l));
-    cover "a sub-byte span sharing an end byte"
-      (how = `Kept && bits < 8
-      && L.numel l > 0
-      &&
-      let lo, hi = L.span l in
-      lo * bits mod 8 <> 0 || hi * bits mod 8 <> 0);
+    cover "a sub-byte span as short as its elements"
+      (bits < 8 && span_bytes bits l <= reach_bytes bits (count l));
     if B.length (A.buffer c) > 0 then fresh a c
   in
   let b = Option.bind m (fun m -> A.move m a) in
@@ -1191,6 +1194,26 @@ let test_to_device_layouts () =
   moves "overlap" f32
     (L.v ~strides:[| 2; 1 |] [| 3; 2 |])
     (A.v f32 (L.v ~strides:[| 2; 2 |] [| 3; 2 |]) (A.buffer m));
+  (* Int4s come back packed, also where their bytes hold no other element, as
+     elements 2 to 5 of these, or a span is as long as they are, as 1 to 5. *)
+  let i4 = iota D.Int4 [| 8 |] in
+  let windows offset =
+    A.v D.Int4 (L.v ~offset ~strides:[| 1; 1 |] [| 3; 2 |]) (A.buffer i4)
+  in
+  moves "sub-byte windows over bytes of their own" D.Int4
+    (L.v ~strides:[| 2; 1 |] [| 3; 2 |])
+    (windows 2);
+  moves "sub-byte windows over bytes they share" D.Int4
+    (L.v ~strides:[| 2; 1 |] [| 3; 2 |])
+    (windows 1);
+  moves "sub-byte span from inside a byte" D.Int4
+    (L.contiguous [| 5 |])
+    (slice [ (1, 5, 1) ] i4);
+  (* Bits 2 and 5 are in none of these windows, and bits 3 and 4 in two. *)
+  let b1 = iota D.Bit [| 8 |] in
+  moves "sub-byte windows around a gap" D.Bit
+    (L.v ~strides:[| 4; 2; 1 |] [| 2; 2; 2 |])
+    (A.v D.Bit (L.v ~strides:[| 3; 3; 1 |] [| 2; 2; 2 |]) (A.buffer b1));
   moves "broadcast of a column" f32
     (L.v ~strides:[| 1; 0 |] [| 8; 4 |])
     (Option.get
@@ -2106,12 +2129,24 @@ let tests =
           test_to_device_io;
         test "packs views of io and software devices on the host"
           test_to_device_io_views;
+        (* Four int4s from element 1 reach three bytes; five fill them but for
+           half of the first. *)
         stateful ~domains:2 ~count:100
           "packs a sub-byte view while another domain stores its neighbours"
-          (to_device_commands 4);
+          (to_device_commands 6
+             (L.v ~offset:1 ~strides:[| 1 |] [| 4 |])
+             (0, 5));
         stateful ~domains:2 ~count:100
-          "copies a sub-byte span while another domain stores its neighbours"
-          (to_device_commands 5);
+          "packs a sub-byte span that ends inside bytes another domain stores"
+          (to_device_commands 7
+             (L.v ~offset:1 ~strides:[| 1 |] [| 5 |])
+             (0, 6));
+        (* Two overlapping windows of 0 to 2 and 4 to 6. *)
+        stateful ~domains:2 ~count:100
+          "packs sub-byte windows around elements another domain stores"
+          (to_device_commands 8
+             (L.v ~strides:[| 4; 1; 1 |] [| 2; 2; 2 |])
+             (3, 7));
       ];
     group "transfer"
       [

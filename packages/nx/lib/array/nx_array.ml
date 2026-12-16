@@ -406,30 +406,6 @@ let blit fn ~src ~dst =
   | Done -> ()
   | refusal -> refused fn refusal [ Any dst; Any src ]
 
-external load_byte : Buffer.t -> (int[@untagged]) -> (int[@untagged])
-  = "nx_array_load_byte_byte" "nx_array_load_byte"
-[@@noalloc]
-
-(* Copies [src] to [dst], of one length, the bytes of a sub-byte array's span
-   that [head] and [tail] say it shares at its ends with elements outside it.
-   Another domain may store those elements while the copy runs: on memory the
-   host addresses, each shared byte is loaded atomically and copied on its own,
-   as a kernel's stores to it are atomic. *)
-let copy_span ~head ~tail src dst =
-  let n = Buffer.length src in
-  if (not (head || tail)) || not (hosted src) then copy_bytes ~src ~dst
-  else begin
-    Buffer.wait src Rig.Read;
-    let i = if head then 1 else 0 and j = if tail then n - 1 else n in
-    if j > i then
-      copy_bytes
-        ~src:(Buffer.view src ~first:i ~length:(j - i))
-        ~dst:(Buffer.view dst ~first:i ~length:(j - i));
-    let edge k = set_byte dst k (Char.chr (load_byte src k)) in
-    if head then edge 0;
-    if tail && (n > 1 || not head) then edge (n - 1)
-  end
-
 (* The elements of [l]: one per index, an axis of stride 0 counted once. *)
 let elements l =
   let n = ref (if Layout.numel l = 0 then 0 else 1) in
@@ -698,50 +674,50 @@ let copy a =
 (* [a]'s elements laid out [packed] on [d]. The host gathers a sub-byte array it
    cannot store on [d] into a buffer of its own, moved whole. *)
 let move_packed d a =
-  let t = packed a.layout and bits = Dtype.bits a.dtype in
-  let n = elements a.layout in
+  let bits = Dtype.bits a.dtype and n = elements a.layout in
   let fresh d =
     let buffer = Buffer.create d (Dtype.bytes a.dtype n) in
-    zero_tail bits n buffer;
-    { a with layout = t; buffer }
+    { a with layout = packed a.layout; buffer }
   in
   let dst = fresh d in
   let into =
-    if bits < 8 && host_address dst.buffer < 0 then fresh Rig.host else dst
+    if bits < 8 && not (hosted dst.buffer) then fresh Rig.host else dst
   in
+  zero_tail bits n into.buffer;
   transfer_by "Nx_array.to_device" ~src:(first_of_broadcast a)
     ~dst:(first_of_broadcast into);
   if into != dst then copy_bytes ~src:into.buffer ~dst:dst.buffer;
   dst
 
-(* [a] over a copy of the bytes from its first to its last position, one
-   copy but for a sub-byte span's shared end bytes ([copy_span]), its layout
-   shifted to the copy. *)
-let move_span d a =
+(* [a] over a copy on [d] of the bytes it spans, its layout shifted to them. *)
+let copy_span d a =
   let l = a.layout and bits = Dtype.bits a.dtype in
-  let lo, hi = Layout.span l in
-  let first = lo * bits / 8 and last = ((hi * bits) + 7) / 8 in
-  let buffer = Buffer.create d (last - first) in
-  if last > first then begin
-    let src = Buffer.view a.buffer ~first ~length:(last - first) in
-    let head = lo * bits mod 8 <> 0 and tail = hi * bits mod 8 <> 0 in
-    reading "Nx_array.to_device" a (fun () ->
-        copy_span ~head ~tail src buffer)
-  end;
+  let src = span_bytes a in
+  let buffer = Buffer.create d (Buffer.length src) in
+  if Buffer.length src > 0 then copy_bytes ~src ~dst:buffer;
+  let first = fst (Layout.span l) * bits / 8 in
   let offset = Layout.offset l - (8 * first / bits) in
   let layout = Layout.v ~offset ~strides:(Layout.strides l) (Layout.shape l) in
   v a.dtype layout buffer
 
-(* The span is copied where it holds no more bytes than the elements, as for
-   whole rows, a transpose or an overlapping window; other layouts are packed
-   and filled by [transfer]. *)
+(* Whether [a]'s elements go as the bytes they span. Those are no more than the
+   elements', as for whole rows, a transpose or an overlapping window. A byte
+   the host addresses may also hold sub-byte elements outside [a], which another
+   domain stores meanwhile, and a copy of bytes does not load it atomically as
+   a gather does: the bytes are then [a]'s alone, which makes [a] [packed]. *)
+let whole a =
+  let l = a.layout and bits = Dtype.bits a.dtype in
+  if bits >= 8 || not (hosted a.buffer) then
+    Buffer.length (span_bytes a) <= Dtype.bytes a.dtype (elements l)
+  else
+    let lo, hi = Layout.span l in
+    lo * bits mod 8 = 0
+    && hi * bits mod 8 = 0
+    && Layout.strides (packed l) = Layout.strides l
+
 let to_device d a =
   live "Nx_array.to_device" a.buffer;
-  let l = a.layout and bits = Dtype.bits a.dtype in
-  let lo, hi = Layout.span l in
-  let span = (((hi * bits) + 7) / 8) - (lo * bits / 8) in
-  if span <= Dtype.bytes a.dtype (elements l) then move_span d a
-  else move_packed d a
+  if whole a then copy_span d a else move_packed d a
 
 let borrow d a =
   live "Nx_array.borrow" a.buffer;

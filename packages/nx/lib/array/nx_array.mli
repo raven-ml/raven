@@ -191,14 +191,13 @@ val to_device : Rig.t -> ('v, 's) t -> ('v, 's) t
 (** [to_device d a] is [a]'s elements on [d], also when [a] is on [d], in a
     fresh buffer of at most [Dtype.bytes] of one element per index of [a], an
     axis of stride [0] counted once. Where the bytes from [a]'s first to its
-    last position are no more than those, the copy keeps [a]'s layout shifted
-    to it, and a sub-byte copy's first and last bytes keep the source's bits
-    beside the elements, each as found before or after a store another domain
-    makes to it meanwhile. Otherwise the copy's axes go by decreasing magnitude
-    of [a]'s stride, ties in axis order, the last at stride [1] and each other
-    at the product of the extents after it. Each takes the sign of [a]'s
-    stride, an axis of stride [0] keeps [0], and the least position is at
-    [0]. Shape [[3; 2]] at strides [[2; 2]] gets strides [[2; 1]].
+    last position are no more than those, the copy keeps [a]'s layout shifted to
+    it, unless [a]'s elements are narrower than a byte and the host addresses
+    its memory. Otherwise the copy's axes go by decreasing magnitude of [a]'s
+    stride, ties in axis order, the last at stride [1] and each other at the
+    product of the extents after it. Each takes the sign of [a]'s stride, an
+    axis of stride [0] keeps [0], and the least position is at [0]. Shape
+    [[3; 2]] at strides [[2; 2]] gets strides [[2; 1]].
 
     Raises [Invalid_argument] if [a]'s buffer is dead. *)
 
