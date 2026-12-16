@@ -97,7 +97,7 @@ max difference: 0
 A value owns the names under its prefix, `model` here, and every name when it has none. Within them, reading back is strict, and fails with `Failure`, naming the entry, before any tensor is read:
 
 - when a tensor of `like` has no entry;
-- when an entry has another dtype or shape, as in `model.l1.w: shape [4; 8] in the archive, [8; 4] in the value`;
+- when an entry has another dtype or shape, as in `model.l1.w: shape [4; 8] in the archive, [8; 4] asked for`;
 - when an entry is named by no tensor of `like`: a model of 12 blocks refuses a file of 24, since `model.blocks.12.w` names nothing.
 
 Nothing is converted: `like` states the dtype it expects, so a restart that names the wrong dtype fails instead of narrowing its state.

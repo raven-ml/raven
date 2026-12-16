@@ -542,8 +542,8 @@ let to_values =
               [ ("blocks.0.w", Nx.P (Nx.zeros Nx.float32 [| 2 |])) ]
           in
           fails_with
-            "Nx_io.Archive.to_value: blocks.0.b: no entry in the archive, an \
-             array in the value" (fun () -> Archive.to_value s ~like:x without);
+            "Nx_io.Archive.to_value: blocks.0.b: no entry in the archive"
+            (fun () -> Archive.to_value s ~like:x without);
           let shaped =
             Archive.of_list
               [
@@ -553,7 +553,7 @@ let to_values =
           in
           fails_with
             "Nx_io.Archive.to_value: blocks.0.w: shape [3] in the archive, [2] \
-             in the value" (fun () -> Archive.to_value s ~like:x shaped);
+             asked for" (fun () -> Archive.to_value s ~like:x shaped);
           let typed =
             Archive.of_list
               [
@@ -563,7 +563,7 @@ let to_values =
           in
           fails_with
             "Nx_io.Archive.to_value: blocks.0.w: float64 in the archive, \
-             float32 in the value" (fun () -> Archive.to_value s ~like:x typed));
+             float32 asked for" (fun () -> Archive.to_value s ~like:x typed));
       test "to_value places each entry where the value's array lies" (fun () ->
           let module M = (val Nx.devices [ Nx_support.memory 1 ]) in
           let s = record ("w", P.tensor) ("b", P.tensor) in
@@ -651,7 +651,7 @@ let to_values =
           (try ignore (failing ()) with Failure _ -> ());
           let before = settled device in
           fails_with
-            (msg "scale: shape [2] in the archive, [] in the value")
+            (msg "scale: shape [2] in the archive, [] asked for")
             failing;
           equal ~msg:"bytes placed by the failed read" int 0
             (Rig.allocated device - before);

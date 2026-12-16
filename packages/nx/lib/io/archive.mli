@@ -3,7 +3,7 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** Archives of named arrays. {!Nx_io.Archive} documents the public part. *)
+(** Archives of named arrays, as {!Nx_io.Archive} documents them. *)
 
 type 'd t
 
@@ -15,7 +15,8 @@ val add : string -> 'd Nx.packed -> 'd t -> 'd t
     not in [a]. *)
 
 val bindings : 'd t -> (string * 'd Nx.packed) list
-(** [bindings a] is {!to_list}[ a], which {!import} does not note. *)
+(** [bindings a] is {!to_list}[ a], which {!import} does not note: an importer
+    that also writes its archive has not used the entries. *)
 
 val of_list : (string * 'd Nx.packed) list -> 'd t
 val union : 'd t list -> 'd t
