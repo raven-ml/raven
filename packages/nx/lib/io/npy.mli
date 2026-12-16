@@ -51,8 +51,6 @@ val rows :
     and {!Fail.Malformed} if [h]'s array has no axis or lays out a row's
     elements apart. *)
 
-val encode : ?length:int -> ('v, 's) Nx_array.Dtype.t -> int array -> string
+val encode : ('v, 's) Nx_array.Dtype.t -> int array -> string
 (** [encode dt s] is the header of a C-order little-endian stream of [dt]
-    elements at shape [s]. [dt] must pass {!check}. With [~length] it is
-    padded to [length] bytes, which must be a multiple of 64 at least its
-    own padded length. *)
+    elements at shape [s]. [dt] must pass {!check}. *)
