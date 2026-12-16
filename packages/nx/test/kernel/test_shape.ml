@@ -714,6 +714,12 @@ let contract_errors =
       call ~batch:[| (0, 1); (1, 1) |] ~contracting:[||] sq sq );
     ( "an axis in two contracting pairs",
       call ~batch:[||] ~contracting:[| (1, 0); (1, 1) |] sq sq );
+    ( "the last of the most axes in two pairs",
+      let last = L.max_rank - 1 and ones = Array.make L.max_rank 1 in
+      call
+        ~batch:[| (last, last) |]
+        ~contracting:[| (last, 0) |]
+        ones ones );
   ]
 
 (* A matrix product of [a] by [b], scaled by [sa] and [sb]. *)
@@ -809,6 +815,15 @@ let contract_bounds =
       b
   in
   let none = call ~batch:[||] ~contracting:[||] in
+  (* Each operand's last axis contracted, the one before free, the others in
+     batch pairs. *)
+  let deepest =
+    let r = L.max_rank in
+    call
+      ~batch:(Array.init (r - 2) (fun i -> (i, i)))
+      ~contracting:[| (r - 1, r - 1) |]
+      (ones r) (ones r)
+  in
   [
     ( "a result of the most axes",
       none (ones L.max_rank) [||],
@@ -816,6 +831,7 @@ let contract_bounds =
     ("a result past the most axes", none (ones L.max_rank) [| 1 |], misfit);
     ("groups' result of the most axes", deep [| 1; 1 |], Ok (ones L.max_rank));
     ("groups' result past the most axes", deep [| 1; 1; 1 |], misfit);
+    ("operands of the most axes", deepest, Ok (ones L.max_rank));
     ("a result of max_numel", mm [| k / 2; 0 |] [| 0; k |], Ok [| k / 2; k |]);
     ("a result past max_numel", mm [| k; 0 |] [| 0; k |], misfit);
     ( "groups of max_numel",

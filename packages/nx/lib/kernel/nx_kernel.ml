@@ -573,23 +573,14 @@ module Shape = struct
     in
     go 0
 
-  (* Pair [k] of a contraction: its batch pairs, then its contracting ones. *)
-  let nth_pair batch contracting k =
-    let nb = Iarray.length batch in
-    if k < nb then Iarray.get batch k else Iarray.get contracting (k - nb)
+  (* Whether [axes], a bit for each axis of an operand that pairs name, has axis
+     [i]: {!Nx_array.Layout.max_rank} is below an int's width. *)
+  let named axes i = (axes lsr i) land 1 = 1
 
-  (* Whether pair [k] is the first to name axis [i] of [side]. *)
-  let first_on side batch contracting k i =
-    let earlier = ref 0 in
-    while !earlier < k && side (nth_pair batch contracting !earlier) <> i do
-      incr earlier
-    done;
-    !earlier = k
-
-  (* Whether a pair names axis [i] of [side]. *)
-  let paired side batch contracting i =
-    let n = Iarray.length batch + Iarray.length contracting in
-    not (first_on side batch contracting n i)
+  (* [axes] with the axis of [side] that each pair from [k] on names. *)
+  let rec name side pairs k axes =
+    if k = Iarray.length pairs then axes
+    else name side pairs (k + 1) (axes lor (1 lsl side (Iarray.get pairs k)))
 
   (* Whether a scale of shape [s] fits an operand of shape [x]: of its rank,
      each extent dividing the operand's, 0 only along an empty axis. *)
@@ -613,18 +604,18 @@ module Shape = struct
     done;
     !fit
 
-  let check_free name side r batch contracting ax =
-    if ax < 0 || ax >= r then errorf "no axis %d of %s to segment" ax name
-    else if paired side batch contracting ax then
-      errorf "axis %d of %s is in a pair and segmented" ax name
+  let check_free what axes r ax =
+    if ax < 0 || ax >= r then errorf "no axis %d of %s to segment" ax what
+    else if named axes ax then
+      errorf "axis %d of %s is in a pair and segmented" ax what
     else Ok ()
 
   (* The groups' count of [segments], checked against the pairs. *)
-  let check_segments ~batch ~contracting a b = function
+  let check_segments ~batch ~contracting ~in_a ~in_b a b = function
     | None -> Ok 0
     | Some (Rows { ids; a_axis; b_axis }) ->
-        let* () = check_free "a" fst (Array.length a) batch contracting a_axis in
-        let* () = check_free "b" snd (Array.length b) batch contracting b_axis in
+        let* () = check_free "a" in_a (Array.length a) a_axis in
+        let* () = check_free "b" in_b (Array.length b) b_axis in
         if fits batch a ids a.(a_axis) then Ok b.(b_axis)
         else errorf "ids of shape %a" pp ids
     | Some (Contracting { ids; groups; pair }) ->
@@ -635,34 +626,28 @@ module Shape = struct
           Ok groups
         else errorf "ids of shape %a" pp ids
 
-  let check_pairs ~batch ~contracting a b =
-    let ra = Array.length a and rb = Array.length b in
-    let nb = Iarray.length batch in
-    let n = nb + Iarray.length contracting in
-    let error = ref None and k = ref 0 in
-    while Option.is_none !error && !k < n do
-      let i, j = nth_pair batch contracting !k in
-      let what = if !k < nb then "batch" else "contracting" in
-      let p = if !k < nb then !k else !k - nb in
-      if i < 0 || i >= ra then
-        error := Some (Printf.sprintf "%s pair %d: no axis %d of a" what p i)
-      else if j < 0 || j >= rb then
-        error := Some (Printf.sprintf "%s pair %d: no axis %d of b" what p j)
-      else if not (first_on fst batch contracting !k i) then
-        error := Some (Printf.sprintf "axis %d of a is in two pairs" i)
-      else if not (first_on snd batch contracting !k j) then
-        error := Some (Printf.sprintf "axis %d of b is in two pairs" j)
+  (* Checks the pairs from [k] on, [in_a] and [in_b] the axes that earlier ones
+     name. *)
+  let rec check_pairs what a b pairs k in_a in_b =
+    if k = Iarray.length pairs then Ok ()
+    else
+      let i, j = Iarray.get pairs k in
+      if i < 0 || i >= Array.length a then
+        errorf "%s pair %d: no axis %d of a" what k i
+      else if j < 0 || j >= Array.length b then
+        errorf "%s pair %d: no axis %d of b" what k j
+      else if named in_a i then errorf "axis %d of a is in two pairs" i
+      else if named in_b j then errorf "axis %d of b is in two pairs" j
       else if a.(i) <> b.(j) then
-        error :=
-          Some
-            (Printf.sprintf "%s pair %d: extents %d and %d" what p a.(i) b.(j));
-      incr k
-    done;
-    match !error with Some e -> Error e | None -> Ok ()
+        errorf "%s pair %d: extents %d and %d" what k a.(i) b.(j)
+      else
+        check_pairs what a b pairs (k + 1)
+          (in_a lor (1 lsl i))
+          (in_b lor (1 lsl j))
 
   (* The groups' axis of [Contracting], the batch extents, then the free ones:
      [a]'s, then [b]'s but [Rows]' [b_axis]. *)
-  let result ~batch ~contracting ~segments g a b =
+  let result ~batch ~contracting ~segments ~in_a ~in_b g a b =
     let ra = Array.length a and rb = Array.length b in
     let nb = Iarray.length batch in
     let n = nb + Iarray.length contracting in
@@ -679,13 +664,13 @@ module Shape = struct
     done;
     let k = ref (lead + nb) in
     for ax = 0 to ra - 1 do
-      if not (paired fst batch contracting ax) then begin
+      if not (named in_a ax) then begin
         y.(!k) <- a.(ax);
         incr k
       end
     done;
     for ax = 0 to rb - 1 do
-      if ax <> drop && not (paired snd batch contracting ax) then begin
+      if ax <> drop && not (named in_b ax) then begin
         y.(!k) <- b.(ax);
         incr k
       end
@@ -697,15 +682,24 @@ module Shape = struct
   (* Plain matches and loops: the eager path allocates nothing here beyond the
      result. *)
   let contract ~batch ~contracting ~segments (a, sa) (b, sb) =
-    match check_pairs ~batch ~contracting a b with
+    match check_pairs "batch" a b batch 0 0 0 with
     | Error _ as e -> e
     | Ok () -> (
-        match (check_scale "a" a sa, check_scale "b" b sb) with
-        | (Error _ as e), _ | _, (Error _ as e) -> e
-        | Ok (), Ok () -> (
-            match check_segments ~batch ~contracting a b segments with
-            | Error _ as e -> e
-            | Ok g -> result ~batch ~contracting ~segments g a b))
+        let in_a = name fst batch 0 0 and in_b = name snd batch 0 0 in
+        match check_pairs "contracting" a b contracting 0 in_a in_b with
+        | Error _ as e -> e
+        | Ok () -> (
+            let in_a = name fst contracting 0 in_a
+            and in_b = name snd contracting 0 in_b in
+            match (check_scale "a" a sa, check_scale "b" b sb) with
+            | (Error _ as e), _ | _, (Error _ as e) -> e
+            | Ok (), Ok () -> (
+                match
+                  check_segments ~batch ~contracting ~in_a ~in_b a b segments
+                with
+                | Error _ as e -> e
+                | Ok g ->
+                    result ~batch ~contracting ~segments ~in_a ~in_b g a b)))
 
   let c2c ~axes x =
     if Iarray.length axes = 0 then Error "a transform along no axis"
