@@ -1227,7 +1227,7 @@ let tensors v =
   in
   let stack = Stack.create () in
   Stack.push (`Walk (Some [], v)) stack;
-  let archive = ref Archive.empty in
+  let arrays = ref [] and names = Hashtbl.create 64 in
   let found = ref 0 in
   let holds = Hashtbl.create 16 in
   let under path c = Option.map (List.cons c) path in
@@ -1244,9 +1244,10 @@ let tensors v =
             | Some p ->
                 let n = name p in
                 if n = "" then fail path "a tensor with the empty name";
-                if Archive.find n !archive <> None then
+                if Hashtbl.mem names n then
                   fail path "two tensors have this name";
-                archive := Archive.add n x !archive)
+                Hashtbl.add names n ();
+                arrays := (n, x) :: !arrays)
         | Object o ->
             fail path "%s, an object, whose call may have been given a tensor" o
         | Shared (id, x) ->
@@ -1288,7 +1289,7 @@ let tensors v =
         | Bytes _ | Global _ ->
             ())
   done;
-  !archive
+  Archive.of_list !arrays
 
 (* Reading by path *)
 

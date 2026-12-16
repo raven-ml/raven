@@ -434,18 +434,18 @@ let metadata file =
 
 let load file =
   let n, entries, _ = read_header file in
-  List.fold_left
-    (fun archive e ->
-      let b = B.view file ~first:(8 + n + e.first) ~length:e.length in
-      let dt, shape =
-        match e.kind with
-        | Dtype dt -> (dt, e.shape)
-        | Bytes { whole } ->
-            (D.Any D.Uint8, if whole then e.shape else [| e.length |])
-      in
-      let layout = Nx_array.Layout.contiguous (Iarray.of_array shape) in
-      Archive.add e.name (Storage.value ~big:false b dt layout) archive)
-    Archive.empty entries
+  let array e =
+    let b = B.view file ~first:(8 + n + e.first) ~length:e.length in
+    let dt, shape =
+      match e.kind with
+      | Dtype dt -> (dt, e.shape)
+      | Bytes { whole } ->
+          (D.Any D.Uint8, if whole then e.shape else [| e.length |])
+    in
+    let layout = Nx_array.Layout.contiguous (Iarray.of_array shape) in
+    (e.name, Storage.value ~big:false b dt layout)
+  in
+  Archive.of_list (List.map array entries)
 
 (* Writing *)
 

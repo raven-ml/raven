@@ -7,13 +7,6 @@
 
 type 'd t
 
-val empty : 'd t
-(** [empty] has no entry. *)
-
-val add : string -> 'd Nx.packed -> 'd t -> 'd t
-(** [add name x a] is [a] with the entry [name]. [name] must be non-empty and
-    not in [a]. *)
-
 val bindings : 'd t -> (string * 'd Nx.packed) list
 (** [bindings a] is {!to_list}[ a], which {!import} does not note: an importer
     that also writes its archive has not used the entries. *)

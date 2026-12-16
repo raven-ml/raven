@@ -345,29 +345,26 @@ let layout name dtype shape =
 let read_tensors file ~data_start ~alignment infos =
   let file_len = B.length file in
   let by_name = Hashtbl.create (Array.length infos) in
-  let tensors =
-    Array.fold_left
-      (fun tensors (name, dtype, dims, offset) ->
-        if name = "" then Fail.malformed "a tensor has an empty name";
-        if Hashtbl.mem by_name name then
-          Fail.malformedf "tensor %S is named twice" name;
-        if offset mod alignment <> 0 then
-          Fail.malformedf "tensor %S is at offset %d, not a multiple of %d" name
-            offset alignment;
-        let shape = Array.of_list (List.rev (Array.to_list dims)) in
-        Option.iter
-          (Fail.malformedf "tensor %S: %s" name)
-          (Nx_array.Layout.refusal (Iarray.of_array shape));
-        let dt, stored, len = layout name dtype shape in
-        if
-          offset > file_len - data_start || len > file_len - data_start - offset
-        then Fail.malformedf "the file ends before tensor %S's data" name;
-        let b = B.view file ~first:(data_start + offset) ~length:len in
-        let layout = Nx_array.Layout.contiguous (Iarray.of_array stored) in
-        Hashtbl.add by_name name { dtype; shape };
-        Archive.add name (Storage.value ~big:false b dt layout) tensors)
-      Archive.empty infos
+  let tensor (name, dtype, dims, offset) =
+    if name = "" then Fail.malformed "a tensor has an empty name";
+    if Hashtbl.mem by_name name then
+      Fail.malformedf "tensor %S is named twice" name;
+    if offset mod alignment <> 0 then
+      Fail.malformedf "tensor %S is at offset %d, not a multiple of %d" name
+        offset alignment;
+    let shape = Array.of_list (List.rev (Array.to_list dims)) in
+    Option.iter
+      (Fail.malformedf "tensor %S: %s" name)
+      (Nx_array.Layout.refusal (Iarray.of_array shape));
+    let dt, stored, len = layout name dtype shape in
+    if offset > file_len - data_start || len > file_len - data_start - offset
+    then Fail.malformedf "the file ends before tensor %S's data" name;
+    let b = B.view file ~first:(data_start + offset) ~length:len in
+    let layout = Nx_array.Layout.contiguous (Iarray.of_array stored) in
+    Hashtbl.add by_name name { dtype; shape };
+    (name, Storage.value ~big:false b dt layout)
   in
+  let tensors = Archive.of_list (List.map tensor (Array.to_list infos)) in
   (tensors, by_name)
 
 let read name file =

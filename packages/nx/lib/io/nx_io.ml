@@ -105,17 +105,17 @@ module Npz = struct
     Fail.decode name @@ fun () ->
     let zip = Zip.open_in file in
     let suffix = ".npy" in
-    List.fold_left
-      (fun archive e ->
-        let entry = Zip.name e in
-        if not (String.ends_with ~suffix entry) then archive
-        else
-          let n = String.length entry - String.length suffix in
-          let key = String.sub entry 0 n in
-          if key = "" then
-            Fail.malformed {|the entry ".npy" has no name before .npy|};
-          Archive.add key (npy_entry (Zip.read zip e)) archive)
-      Archive.empty (Zip.entries zip)
+    let array e =
+      let entry = Zip.name e in
+      if not (String.ends_with ~suffix entry) then None
+      else
+        let n = String.length entry - String.length suffix in
+        let name = String.sub entry 0 n in
+        if name = "" then
+          Fail.malformed {|the entry ".npy" has no name before .npy|};
+        Some (name, npy_entry (Zip.read zip e))
+    in
+    Archive.of_list (List.filter_map array (Zip.entries zip))
 
   let encode archive sink =
     let by = "Nx_io.Npz.encode" in

@@ -13,10 +13,6 @@ type 'd t = { entries : 'd Nx.packed Names.t; note : string -> unit }
 
 let untracked entries = { entries; note = ignore }
 
-(* Formats build an archive from names they keep distinct and non-empty. *)
-
-let empty = { entries = Names.empty; note = ignore }
-let add name x t = { t with entries = Names.add name x t.entries }
 let bindings t = Names.bindings t.entries
 
 (* Constructors *)
