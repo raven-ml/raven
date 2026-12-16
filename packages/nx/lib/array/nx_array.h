@@ -52,7 +52,7 @@
 #endif
 
 #define NX_MAX_RANK 32
-/* The length of the door's runs, Nx_array.max_operands, which shape.ml
+/* The length of the door's runs, Nx_array.max_operands, which nx_array.ml
    sets to the same number. It is 18 because a run of that many operands
    keeps other domains waiting to collect for about one unloaded core's
    copy of 1 MiB, the bound the door promises. A loop (nx_loop) and a
