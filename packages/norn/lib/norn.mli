@@ -23,7 +23,37 @@
     devices along the chain axis. {!Hmc}, {!Ensemble}, {!Nested} and {!Smc}
     read across chains, so each device must hold whole tensors of the
     position, as {!Nx.beside} places them; they raise naming the tensor
-    otherwise. *)
+    otherwise.
+
+    {1:problems Many problems}
+
+    A run is the calls from one [init] on its states, or one {!Smc.run} or
+    {!Nested.run}, and its chains are draws of one target, its {e problem}.
+    What differs between problems, as each object's data in a survey, belongs
+    to separate runs. Every function of norn runs under {!Rune.val-jit} and
+    {!Rune.val-vmap}, a whole run included, but for those that read values on
+    the host, which say so and raise inside a compiled or mapped function.
+    {!Rune.val-vmap} of a run over the problems' data, keys and starts gives
+    each lane its own run: lane [i]'s run is problem [i]'s, computed as a lone
+    run is but for the order in which float reductions associate. A last-bit
+    difference can change an acceptance, so its draws may part from a lone
+    run's while following the same law. Pass a problem's data as a mapped
+    argument: a captured value is the same in every lane. A check that fails
+    in one lane raises for the whole call, naming its lane.
+
+    The lanes move in lock step: every loop of a run lasts as long as its
+    slowest lane's, a transition's leapfrog steps and a step-size search as a
+    tempering run's temperatures, each move's trajectory and each
+    temperature's root search. Map problems of like difficulty together, or
+    run them apart.
+
+    Outside the map a result leads with the lanes, and every function of one
+    run's result reads them as chains, draws or particles: Diag's and
+    Summary's host readers, {!Evidence.sample}, and tensor functions such as
+    {!Diag.ebfmi}, {!Diag.divergent_shift} and {!Weighted.ess}, which mix
+    problems without raising. Apply them inside the map, or to lane [i],
+    [Nx.Ptree.map p (fun _ t -> Nx.get [ i ] t) r], [p] the result's
+    structure. *)
 
 (** {1:densities Densities} *)
 
@@ -337,8 +367,10 @@ module Diag : sig
       per element, at the element's dtype: [(rhat schools post).tau] is the
       R-hat of [tau]. The importance sampling diagnostics take one tensor, of
       log ratios or log likelihoods, and return numbers at its dtype.
-      Diagnostics read their draws on the host, compute at float64, and take
-      float tensors.
+      The chain and importance diagnostics read their draws on the host and
+      compute at float64, and {!rank_uniformity} reads its ranks there;
+      {!ebfmi}, {!divergent_shift} and {!rank} are tensor code at the draws'
+      dtype. Diagnostics take float tensors.
 
       The chain diagnostics follow Vehtari, Gelman, Simpson, Carpenter and
       Bürkner (2021). Each splits every chain into its two halves, dropping the
@@ -530,7 +562,8 @@ module Summary : sig
       chains.
 
       A statistic overflows only where its value does, and a standard deviation
-      or an error of the mean whose value is normal does not underflow.
+      or an error of the mean whose value is normal does not underflow. A
+      summary reads its values on the host.
 
       {[
       Format.printf "%a@." Norn.Summary.pp (Norn.Summary.v schools ~stats post)
@@ -1892,7 +1925,9 @@ module Evidence : sig
   (** [effective_groups z] is [K = (Σ_g W_g)² / Σ_g W_g²], a scalar, [W_g] the
       posterior mass of the independent group [g]: nested sampling's lineages,
       tempering's chains. It is [1] when one group carries the whole sample and
-      the number of groups when they carry equal mass. *)
+      the number of groups when they carry equal mass. For tempering every
+      chain carries [1 / M] of the mass, so [K = M]: it counts the chains the
+      error comes from, not the modes the particles hold. *)
 
   (** {1:stop Why a run stopped} *)
 
@@ -1922,7 +1957,7 @@ module Evidence : sig
   val pp : Format.formatter -> ('u, 'f, 'd) t -> unit
   (** [pp] formats an estimate as [ln Z = -412.31 ± 0.08, H = 5.20 nats],
       followed, for a spent budget, by [, budget spent with 0.52 nats left] or
-      [, budget spent at β = 0.73]. *)
+      [, budget spent at β = 0.73]. It reads its values on the host. *)
 end
 
 module Nested : sig
@@ -2093,12 +2128,27 @@ module Smc : sig
       - [Slice], hit-and-run slice steps (Neal 2003) along directions of unit
         length; nothing is tuned and the densities need no derivative.
 
+      {b Particles and ancestors.} The [N] particles of [start] and the [M]
+      ancestors a step resamples, [resampled], are the run's two choices, and
+      each chain's [N / M] states follow. Systematic resampling gives a
+      particle [M w] copies in expectation, so a region holding a share
+      [w < 1 / M] of the reweighted mass keeps an ancestor with probability at
+      most [M w], and moves from the ancestors seldom reach a mode none of
+      them is in. More particles keep more ancestors at the same chain length.
+
       {b Error.} Each temperature's mean incremental weight has a variance
       estimated from its [M] chains read as one stationary chain: their pooled
       autocovariances summed by Geyer's initial monotone sequence (Dau and
       Chopin 2022). {!Evidence.error} is the root of the relative variances
-      summed over temperatures, whose errors are nearly independent when the
-      chains are long beside their number.
+      summed over temperatures: the Monte Carlo error given the regions the
+      particles reached, low when the chains are short beside their
+      autocorrelation. A mode the particles lost is missing from [ln Z] and
+      from the error alike. Independent runs, each with its own key and its
+      own start of [N] prior draws, show it as estimates that disagree beyond
+      their errors, but only where one of them kept the mode: [r] runs that
+      each meet a region of share [w < 1 / M] all lose it with probability at
+      least [(1 - M w)^r]. Map {!run} with {!Rune.val-vmap} over pairs of a
+      key and a start.
 
       {b Densities.} [prior] and [likelihood] are densities over positions of
       the same structure, evaluated on the [M] chains of a move. The prior is
