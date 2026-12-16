@@ -19,9 +19,3 @@ let file name f =
 
 let result f = match f () with v -> Ok v | exception Malformed m -> Error m
 let decode name f = result (fun () -> file name f)
-
-let partial f =
-  match f () with
-  | Ok v -> Ok v
-  | Error rs -> Error (`Missing rs)
-  | exception Malformed m -> Error (`Malformed m)

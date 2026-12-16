@@ -185,6 +185,15 @@ let memory =
         | Over_file -> "over the file's pages"
         | Own_memory -> "in memory of its own"))
 
+(* [overlap x y] is [true] iff the elements of [x] and [y] share memory. *)
+let overlap x y =
+  let buffer (Nx.P x) =
+    match Nx.Repr.array ~by:"test" x with
+    | Some a -> Nx_array.buffer a
+    | None -> failf "a value over no array"
+  in
+  Rig.Buffer.overlaps (buffer x) (buffer y)
+
 (* [placed ~address ~offset s] is a host buffer of the bytes of [s] that start
    [address] bytes past a multiple of 16 and [offset] bytes into the buffer's
    memory, a bigarray's bytes. The buffer's memory starts at the byte [first] of

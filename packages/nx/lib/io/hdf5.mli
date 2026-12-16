@@ -8,7 +8,7 @@
     file's bytes or its partial file, and its header's messages, which its
     readers decode. *)
 
-type t
+type 'e t
 
 module Group : sig
   type t
@@ -18,37 +18,26 @@ module Group : sig
   val attribute : t -> string -> (Nx.host Nx.packed, string) result
 end
 
-val read : string -> Rig.Buffer.t -> Group.t list * t list
-(** [read path file] is the groups and the datasets of the bytes [file] named
-    [path].
+val read : 'e Partial.source -> (Group.t list * 'e t list, 'e) result
+(** [read s] is as {!Nx_io.Hdf5.decode} and {!Nx_io.Hdf5.decode_partial} state.
+*)
 
-    Raises {!Fail.Malformed} without the name as {!Nx_io.Hdf5.decode} states. *)
-
-val decode : Partial.t -> (Group.t list * t list, Partial.error) result
-(** As {!Nx_io.Hdf5.decode_partial}. *)
-
-val path : t -> string
-val shape : t -> (int array, string) result
-val chunk : t -> (int array option, string) result
-val attributes : t -> (string list, string) result
-val attribute : t -> string -> (Nx.host Nx.packed, string) result
-val values : t -> (Nx.host Nx.packed, string) result
+val path : _ t -> string
+val shape : _ t -> (int array, string) result
+val chunk : _ t -> (int array option, string) result
+val attributes : _ t -> (string list, string) result
+val attribute : _ t -> string -> (Nx.host Nx.packed, string) result
+val values : 'e t -> (Nx.host Nx.packed, 'e) result
 
 val lookup3 : ?init:int -> string -> int
 
 val window :
-  t ->
-  start:int array ->
-  shape:int array ->
-  (Nx.host Nx.packed, Partial.error) result
+  'e t -> start:int array -> shape:int array -> (Nx.host Nx.packed, 'e) result
 (** As {!Nx_io.Hdf5.window}. *)
 
 val rows :
-  t ->
-  row:int array ->
-  rows:int array ->
-  (Nx.host Nx.packed, Partial.error) result
+  'e t -> row:int array -> rows:int array -> (Nx.host Nx.packed, 'e) result
 (** As {!Nx_io.Hdf5.rows}. *)
 
-val strings : t -> Nx.host Nx.packed -> (string array, string) result
+val strings : _ t -> Nx.host Nx.packed -> (string array, string) result
 (** As {!Nx_io.Hdf5.strings}. *)

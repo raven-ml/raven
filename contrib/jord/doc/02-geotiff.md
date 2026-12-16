@@ -22,7 +22,7 @@ let tiff path = Nx_io_unix.load path Nx_io.Tiff.decode |> Result.error_to_failur
 ```
 
 ```output
-val tiff : string -> Nx_io.Tiff.t list = <fun>
+val tiff : string -> string Nx_io.Tiff.t list = <fun>
 ```
 
 ```ocaml {.run}
@@ -117,7 +117,9 @@ val bytes : string =
   "II*\000\xC0\000\000\000GDAL_STRUCTURAL_METADATA_SIZE=000140 bytes\nLAYOUT=IFDS_BEFORE_DATA\nBLOCK_ORDER=ROW_MAJOR\nBLOCK_LEADER=SIZE_AS_UINT4\nBLOCK_TRAILER=LAST_4_BYTES_REPEATED\nKNOWN_INCOMPATIBLE_EDITION=NO\n \000\018\000\000\001\003\000\001\000\000\000K\000\000\000\001\001\003\000\001\000\000\0003\000\000\000\002\001\003\000\001\000\000\000\b\000\000\000\003\001\003\000\001\000\000\000\b\000\000\000\006\001\003\000\001\000\000\000\001\000\000\000\021\001\003\000\001\000\000\000\001\000\000\000\028\001\003\000\001\000\000\000\001\000\000\000=\001\003\000\001\000\000\000\001\000\000\000B\001\003\000\001\000\000\000\016"... (* string length 5898; truncated *)
 val fetched : int ref = {contents = 0}
 val fill : Nx_io.Partial.t -> (int * int) list -> Nx_io.Partial.t = <fun>
-val ifd : Nx_io.Partial.t -> Nx_io.Partial.t * Nx_io.Tiff.t = <fun>
+val ifd :
+  Nx_io.Partial.t -> Nx_io.Partial.t * Nx_io.Partial.error Nx_io.Tiff.t =
+  <fun>
 val block :
   Nx_io.Partial.t ->
   row:int ->
@@ -125,7 +127,7 @@ val block :
   rows:int -> cols:int -> (int, Nx.Dtype.int8_unsigned_elt, Nx.host) Nx.t =
   <fun>
 val p : Nx_io.Partial.t = <abstr>
-val d : Nx_io.Tiff.t = <abstr>
+val d : Nx_io.Partial.error Nx_io.Tiff.t = <abstr>
 val src : Jord.Grid.t =
   {Grid.crs = WGS 84 / UTM zone 33N; rows = 51; cols = 75;
    origin = (500000., 5300000.); row_step = (0., -10.); col_step = (10., 0.)}
@@ -347,9 +349,8 @@ let () =
   let k = Warp.span world q in
   let row, col, rows, cols = Warp.area_window world q in
   let part col cols =
-    match Nx_io.Tiff.window d ~row ~col ~rows ~cols with
-    | Ok x -> Nx.cast Nx.float64 (Nx.unpack Nx.uint8 x)
-    | Error _ -> assert false
+    Nx_io.Tiff.window d ~row ~col ~rows ~cols
+    |> Result.error_to_failure |> Nx.unpack Nx.uint8 |> Nx.cast Nx.float64
   in
   let x' =
     if col + cols <= world.cols then part col cols
@@ -402,4 +403,4 @@ GeoKeyDirectory (34735) is missing
 The Grids section of [`jord_geotiff.mli`](../lib/geotiff/jord_geotiff.mli)
 lists the tags and keys a grid is read from.
 
-<!-- quill 8c22aca3a68e93a3be6b390963497465 -->
+<!-- quill 46c5baad75362d52b1368348bb58be71 -->

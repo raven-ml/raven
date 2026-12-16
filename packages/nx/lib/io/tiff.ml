@@ -6,13 +6,12 @@
   Design"), Deflate (Adobe Photoshop TIFF Technical Notes, 2002) and the
   floating point predictor (Adobe Photoshop TIFF Technical Note 3, 2005).
 
-  A load reads the tags of every IFD, from a file or a partial file, and
-  names the ranges a partial file lacks. [window] plans one IFD's chunks,
-  checks each against the file before it allocates, names the ranges of
-  the chunks it covers that a partial file lacks, then decodes each with
-  lz, undoes its predictor and byte order or unpacks its samples in
-  nx_io_tiff.c, and copies its rows in the window into place. [samples] is
-  the window of the whole raster, or a value over the file's pages.
+  A load reads the tags of every IFD. [window] plans one IFD's chunks, checks
+  each against the file before it allocates, takes the bytes of the chunks it
+  covers, then decodes each with lz, undoes its predictor and byte order or
+  unpacks its samples in nx_io_tiff.c, and copies its rows in the window into
+  place. [samples] is the window of the whole raster, or a value over the file's
+  bytes.
 
   A save writes a placeholder of its header, IFD and tag values, its chunks
   after them, then the directory again with the chunks' offsets and counts:
@@ -43,16 +42,10 @@ type value =
 
 type compression = Uncompressed | Deflate
 
-(* Where an IFD's bytes are: a file, or a partial file. *)
-type source = File of B.t | Part of Partial.t
-
-let length = function File b -> B.length b | Part p -> Partial.length p
-
-(* An IFD: its tags in file order, its file's byte order, and the file or
-   partial file, named [name], from which [window] and [samples] read. *)
-type t = {
-  name : string;
-  source : source;
+(* An IFD: the source from which [window] and [samples] read, its file's byte
+   order, and its tags in file order. *)
+type 'e t = {
+  source : 'e Partial.source;
   big : bool;
   tags : (int * value) list;
 }
@@ -204,84 +197,59 @@ let take length taken n =
     Fail.malformedf
       "the IFDs and their values take more than the file's %d bytes" length
 
-let ( let* ) = Option.bind
-let ( let+ ) x f = Option.map f x
-
-(* The [n] bytes of [source] from byte [pos], or [None] where a partial file
-   lacks some of them, whose ranges [need] then gains. Raises [Fail.Malformed]
-   if they do not lie in the file. *)
-let get source need ~pos n =
-  match source with
-  | File b -> Some (Storage.string b ~pos n)
-  | Part p -> (
-      Storage.within ~length:(Partial.length p) ~pos n;
-      match Partial.lacking p ~pos n with
-      | [] -> Some (Partial.string p ~pos n)
-      | rs ->
-          need := rs @ !need;
-          None)
-
-(* The IFD at [at]: its tags and the offset of the next IFD, 0 after the
-   last, or [None] where a partial file lacks its entries. A value is in
-   its entry's last field when it fits there, and at the offset that field
-   holds otherwise; a value a partial file lacks is left out, and [need]
-   gains its range. [taken] counts the bytes read. *)
-let ifd source f taken need at =
-  let length = length source in
+(* The IFD at [at]: its tags and the offset of the next IFD, 0 after the last. A
+   value is in its entry's last field when it fits there, and at the offset that
+   field holds otherwise; [lacks] gains the bytes of one the file lacks. [taken]
+   counts the bytes read. *)
+let ifd file f taken lacks at =
+  let length = Partial.length file in
   let wide = word_size f and entry = entry_size f in
-  let* n, first =
+  let n, first =
     if f.bigtiff then
-      let+ s = get source need ~pos:at 8 in
+      let s = Partial.string file ~pos:at 8 in
       (address "an entry count" (i64 f s 0), at + 8)
-    else
-      let+ s = get source need ~pos:at 2 in
-      (u16 f s 0, at + 2)
+    else (u16 f (Partial.string file ~pos:at 2) 0, at + 2)
   in
   if n > (length - first) / entry then
     Fail.malformedf "the IFD at byte %d states %d entries, past the file's end"
       at n;
   take length taken (first - at + (n * entry) + wide);
-  let+ es = get source need ~pos:first ((n * entry) + wide) in
+  let es = Partial.string file ~pos:first ((n * entry) + wide) in
   let next = word f es (n * entry) in
   let seen = Hashtbl.create n in
-  let rec entries k acc =
-    if k = n then List.rev acc
-    else
-      let e = k * entry in
-      let tag = u16 f es e and code = u16 f es (e + 2) in
-      let count =
-        if f.bigtiff then address "a count" (i64 f es (e + 4))
-        else u32 f es (e + 4)
-      in
-      let size = type_size code in
-      if size = 0 then entries (k + 1) acc
+  let tag k =
+    let e = k * entry in
+    let tag = u16 f es e and code = u16 f es (e + 2) in
+    let count =
+      if f.bigtiff then address "a count" (i64 f es (e + 4))
+      else u32 f es (e + 4)
+    in
+    let size = type_size code in
+    if size = 0 then None
+    else begin
+      if Hashtbl.mem seen tag then
+        Fail.malformedf "the IFD at byte %d holds tag %d twice" at tag;
+      Hashtbl.add seen tag ();
+      if count > length / size then
+        Fail.malformedf "%s states %d values, past the file's end" (field tag)
+          count;
+      let bytes = count * size in
+      let value s = (tag, decode f code count s) in
+      if bytes <= wide then Some (value (String.sub es (e + 4 + wide) bytes))
       else begin
-        if Hashtbl.mem seen tag then
-          Fail.malformedf "the IFD at byte %d holds tag %d twice" at tag;
-        Hashtbl.add seen tag ();
-        if count > length / size then
-          Fail.malformedf "%s states %d values, past the file's end" (field tag)
-            count;
-        let bytes = count * size and value = e + 4 + wide in
-        let s =
-          if bytes <= wide then Some (String.sub es value bytes)
-          else begin
-            take length taken bytes;
-            get source need ~pos:(word f es value) bytes
-          end
-        in
-        match s with
-        | Some s -> entries (k + 1) ((tag, decode f code count s) :: acc)
-        | None -> entries (k + 1) acc
+        take length taken bytes;
+        Partial.attempt lacks (fun () ->
+            value (Partial.string file ~pos:(word f es (e + 4 + wide)) bytes))
       end
+    end
   in
-  (entries 0 [], next)
+  (List.filter_map tag (List.init n Fun.id), next)
 
 (* The header (TIFF 6.0, section 2; BigTIFF Design): the byte order, 42 or
    43, BigTIFF's offset size and reserved zeros ("If they're not, a reader
    should give up"), then the first IFD's offset. *)
-let header source need =
-  let* s = get source need ~pos:0 8 in
+let header file =
+  let s = Partial.string file ~pos:0 8 in
   let big =
     match String.sub s 0 2 with
     | "II" -> false
@@ -290,52 +258,33 @@ let header source need =
   in
   let f = { big; bigtiff = false } in
   match u16 f s 2 with
-  | 42 -> Some (f, u32 f s 4)
+  | 42 -> (f, u32 f s 4)
   | 43 ->
       if u16 f s 4 <> 8 || u16 f s 6 <> 0 then
         Fail.malformed "a BigTIFF header whose offsets are not of 8 bytes";
       let f = { big; bigtiff = true } in
-      let+ s = get source need ~pos:8 8 in
-      (f, word f s 0)
+      (f, word f (Partial.string file ~pos:8 8) 0)
   | v -> Fail.malformedf "TIFF version %d, neither 42 nor BigTIFF's 43" v
 
-(* The IFDs of [source], or the ranges a partial file lacks of the bytes
-   the chain's reading reads next: the header, an IFD's entries, and the
-   values of every IFD it reaches. It follows the chain past an IFD whose
-   values the partial file lacks, which only adds ranges: every check
-   reads only bytes held, and no value's bytes can fail one. *)
-let chain name source =
-  let need = ref [] in
-  let ifds =
-    match header source need with
-    | None -> []
-    | Some (f, first) ->
-        if first = 0 then Fail.malformed "the file has no IFD";
-        let seen = Hashtbl.create 8 and taken = ref 0 in
-        let rec walk at acc =
-          if at = 0 then List.rev acc
-          else begin
-            if Hashtbl.mem seen at then
-              Fail.malformedf "the IFDs' chain comes back to byte %d" at;
-            Hashtbl.add seen at ();
-            match ifd source f taken need at with
-            | None -> List.rev acc
-            | Some (tags, next) ->
-                walk next ({ name; source; big = f.big; tags } :: acc)
-          end
-        in
-        walk first []
+(* The IFDs of [file]. The chain is followed past an IFD whose values the file
+   lacks, so that one round names the values of every IFD it reaches. *)
+let read ({ file; run } as source : _ Partial.source) =
+  run @@ fun () ->
+  let f, first = header file in
+  if first = 0 then Fail.malformed "the file has no IFD";
+  let seen = Hashtbl.create 8 and taken = ref 0 in
+  Partial.gather @@ fun lacks ->
+  let rec walk at acc =
+    if at = 0 then List.rev acc
+    else begin
+      if Hashtbl.mem seen at then
+        Fail.malformedf "the IFDs' chain comes back to byte %d" at;
+      Hashtbl.add seen at ();
+      let tags, next = ifd file f taken lacks at in
+      walk next ({ source; big = f.big; tags } :: acc)
+    end
   in
-  match !need with [] -> Ok ifds | rs -> Error (Partial.ranges rs)
-
-let read path file =
-  match chain path (File file) with
-  | Ok ds -> ds
-  | Error _ -> assert false (* A file holds every byte. *)
-
-let decode p =
-  let name = Partial.name p in
-  Fail.partial @@ fun () -> Fail.file name (fun () -> chain name (Part p))
+  walk first []
 
 (* Plans *)
 
@@ -659,20 +608,10 @@ let contiguous p =
   && Array.for_all Fun.id
        (Array.mapi (fun k off -> off = p.offsets.(0) + (k * stride)) p.offsets)
 
-(* [with_chunk source at n f] is [f bytes], [bytes] the bytes [at] to
-   [at + n - 1] of [source], which a partial file must hold: their pages in
-   the file, which the host borrows for the extent of [f], or a copy of
-   them alone where the system cannot map the file, or the partial file's
-   own. *)
-let with_chunk source at n f =
-  match source with
-  | File b -> Storage.read (B.view b ~first:at ~length:n) f
-  | Part p -> f (Partial.bytes p ~pos:at n)
-
-(* Along a side of [side] pixels a chunk, the [n] pixels from pixel [at]
-   lie in [over side at n] chunks from chunk [first side at]. A window
-   covers [across] chunks a row from chunk row [r0] and chunk column [c0],
-   and [chunk p ~r0 ~c0 ~across i] is the [i]th, in the file's order. *)
+(* Along a side of [side] pixels a chunk, the [n] pixels from pixel [at] lie in
+   [over side at n] chunks from chunk [first side at]. A window covers [across]
+   chunks a row from chunk row [r0] and chunk column [c0], and [chunk p ~r0 ~c0
+   ~across i] is the [i]th, in the file's order. *)
 let first side at = at / side
 
 let over side at n =
@@ -681,18 +620,25 @@ let over side at n =
 let chunk p ~r0 ~c0 ~across i =
   ((r0 + (i / across)) * p.across) + c0 + (i mod across)
 
-(* The window's samples, from the chunks it covers, all held. Each chunk is
-   decoded whole; its rows in the window are swapped or unpredicted, row by
-   row as the predictors work, and copied or unpacked into place. *)
-let decode_window (t : t) p ~row ~col ~rows ~cols =
+(* The window's samples. Every chunk it covers is read from the file before the
+   first is decoded, so that a partial file names all it lacks. Each is decoded
+   whole; its rows in the window are swapped or unpredicted, row by row as the
+   predictors work, and copied or unpacked into place. *)
+let read_window (t : _ t) p ~row ~col ~rows ~cols =
   let (D.Any dt) = p.dt in
+  check_chunks p (Partial.length t.source.file);
   let packed = packed p.bits in
   let swapped = t.big <> Sys.big_endian && p.bytes > 1 && not packed in
   let px = p.spp * p.bytes and crow = chunk_row p in
   let orow = cols * px in
-  let out = B.create Rig.host (rows * orow) in
   let r0 = first p.rows row and c0 = first p.cols col in
   let down = over p.rows row rows and across = over p.cols col cols in
+  let chunk_bytes =
+    Partial.reads t.source.file (down * across) (fun i ->
+        let k = chunk p ~r0 ~c0 ~across i in
+        (p.offsets.(k), p.counts.(k)))
+  in
+  let out = B.create Rig.host (rows * orow) in
   (* Chunk 0 has the most rows, so it decodes to the most bytes, which
      [check_chunks] bounds by the file's. *)
   let largest = if down * across = 0 then 0 else decoded p 0 in
@@ -701,7 +647,7 @@ let decode_window (t : t) p ~row ~col ~rows ~cols =
       for i = 0 to (down * across) - 1 do
         let k = chunk p ~r0 ~c0 ~across i in
         let r, c, krows, kcols = place p k in
-        with_chunk t.source p.offsets.(k) p.counts.(k) @@ fun src ->
+        chunk_bytes i @@ fun src ->
         (* The chunk's rows [y0 - r] to [y1 - r - 1] and columns
            [x0 - c] to [x1 - c - 1] lie in the window. *)
         let y0 = Int.max r row and x0 = Int.max c col in
@@ -738,25 +684,8 @@ let decode_window (t : t) p ~row ~col ~rows ~cols =
   let layout = L.contiguous (Iarray.of_array [| rows; cols; p.spp |]) in
   Nx.P (Nx.Repr.unsafe_of_array Nx.Host.v (A.v dt layout out))
 
-(* The ranges a partial file lacks of the chunks a window covers, none for
-   a file, after the checks of every chunk. *)
-let lacking (t : t) p ~row ~col ~rows ~cols =
-  check_chunks p (length t.source);
-  match t.source with
-  | File _ -> []
-  | Part q ->
-      let r0 = first p.rows row and c0 = first p.cols col in
-      let across = over p.cols col cols in
-      let lacks i =
-        let k = chunk p ~r0 ~c0 ~across i in
-        Partial.lacking q ~pos:p.offsets.(k) p.counts.(k)
-      in
-      Partial.ranges
-        (List.concat (List.init (over p.rows row rows * across) lacks))
-
-let window (t : t) ~row ~col ~rows ~cols =
-  Fail.partial @@ fun () ->
-  Fail.file t.name @@ fun () ->
+let window (t : _ t) ~row ~col ~rows ~cols =
+  t.source.run @@ fun () ->
   let p = plan t in
   if row < 0 || rows < 0 || row > p.h - rows then
     Fail.invalid_argf
@@ -767,25 +696,20 @@ let window (t : t) ~row ~col ~rows ~cols =
       "Nx_io.Tiff.window: %d columns from column %d lie outside the %d \
        columns"
       cols col p.w;
-  match lacking t p ~row ~col ~rows ~cols with
-  | [] -> Ok (decode_window t p ~row ~col ~rows ~cols)
-  | rs -> Error rs
+  read_window t p ~row ~col ~rows ~cols
 
-let samples (t : t) =
-  Fail.decode t.name @@ fun () ->
+let samples (t : _ t) =
+  t.source.run @@ fun () ->
   let p = plan t in
-  match t.source with
-  | File file when contiguous p ->
-      check_chunks p (B.length file);
-      let total = p.h * p.w * p.spp * p.bytes and first = p.offsets.(0) in
-      let layout = L.contiguous (Iarray.of_array [| p.h; p.w; p.spp |]) in
-      Storage.value ~big:t.big (B.view file ~first ~length:total) p.dt layout
-  | File _ | Part _ -> (
-      match lacking t p ~row:0 ~col:0 ~rows:p.h ~cols:p.w with
-      | [] -> decode_window t p ~row:0 ~col:0 ~rows:p.h ~cols:p.w
-      | (at, n) :: _ ->
-          Fail.malformedf "the partial file lacks bytes %d to %d" at (at + n - 1)
-      )
+  if not (contiguous p) then read_window t p ~row:0 ~col:0 ~rows:p.h ~cols:p.w
+  else begin
+    check_chunks p (Partial.length t.source.file);
+    let total = p.h * p.w * p.spp * p.bytes in
+    let layout = L.contiguous (Iarray.of_array [| p.h; p.w; p.spp |]) in
+    Storage.value ~big:t.big
+      (Partial.view t.source.file ~pos:p.offsets.(0) total)
+      p.dt layout
+  end
 
 (* Saving *)
 

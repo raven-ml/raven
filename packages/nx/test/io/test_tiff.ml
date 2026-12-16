@@ -314,10 +314,10 @@ let ifd ?(edit = Fun.id) l r blobs =
   (blobs, fun at -> by_tag (edit (fields l r ~at ~counts)))
 
 (* The file of [r] laid out by [l], with [edit] applied to its fields. *)
-let tiff ?edit l r =
-  let encoded rows = encode l r rows (Array.length rows.(0)) in
-  let blobs = List.map encoded (cut l r) in
-  build l.form [ ifd ?edit l r blobs ]
+let blobs l r =
+  List.map (fun rows -> encode l r rows (Array.length rows.(0))) (cut l r)
+
+let tiff ?edit l r = build l.form [ ifd ?edit l r (blobs l r) ]
 
 let read_one path =
   Result.bind (Nx_io_unix.load path Nx_io.Tiff.decode) @@ function
@@ -1330,7 +1330,7 @@ let outcomes t =
 
 let ifds = outcomes (list (list (pair int value)))
 let windowed = outcomes packed
-let decoded_tags = List.map T.tags
+let decoded_tags ds = List.map T.tags ds
 
 let tags = function
   | Done ds -> Done (decoded_tags ds)
@@ -1341,6 +1341,9 @@ let tags = function
 (* A partial file's IFDs, and a window of an IFD, as outcomes. *)
 let decode_of p = outcome "part" (fun () -> Nx_io.Tiff.decode_partial p)
 
+(* A whole file's result, its message as a partial file's. *)
+let of_whole r = Result.map_error (fun m -> `Malformed m) r
+
 let window_of name d (row, rows, col, cols) =
   outcome name (fun () -> T.window d ~row ~col ~rows ~cols)
 
@@ -1348,18 +1351,25 @@ let window_of name d (row, rows, col, cols) =
 let whole_of whole k win =
   let path = file whole in
   let ds =
-    outcome path (fun () ->
-        Result.map_error
-          (fun m -> `Malformed m)
-          (Nx_io_unix.load path Nx_io.Tiff.decode))
+    outcome path (fun () -> of_whole (Nx_io_unix.load path Nx_io.Tiff.decode))
   in
   let w =
     match ds with
     | Done ds when k < List.length ds ->
-        Some (window_of path (List.nth ds k) win)
+        let row, rows, col, cols = win in
+        Some
+          (outcome path (fun () ->
+               of_whole (T.window (List.nth ds k) ~row ~col ~rows ~cols)))
     | _ -> None
   in
   (tags ds, w)
+
+(* The samples of IFD [k] of the whole file [whole], under the name [part]. *)
+let samples_of whole k =
+  match Nx_io.Tiff.decode ~name:"part" (Rig.Buffer.of_string whole) with
+  | Ok ds when k < List.length ds ->
+      Some (outcome "part" (fun () -> of_whole (T.samples (List.nth ds k))))
+  | _ -> None
 
 (* [rs] is a list of ranges of a file of [n] bytes in normal form: not empty,
    each of a byte or more, sorted, apart, and lacking from [held]. *)
@@ -1552,7 +1562,11 @@ let unread =
             equal ifds decoded' (tags o);
             match o with
             | Done ds when d.k < List.length ds -> (
-                match window_of "part" (List.nth ds d.k) d.win with
+                let ifd = List.nth ds d.k in
+                (match outcome "part" (fun () -> T.samples ifd) with
+                | Lacks rs -> check_ranges ~held:d.held n rs
+                | x -> equal (option windowed) (samples_of d.whole d.k) (Some x));
+                match window_of "part" ifd d.win with
                 | Lacks rs ->
                     check_ranges ~held:d.held n rs;
                     None
@@ -1649,14 +1663,11 @@ let window_tests =
           List.hd (Nx_io.Tiff.decode ~name:"t.tif" b |> Result.error_to_failure)
         in
         let (Nx.P s) = T.samples d |> Result.error_to_failure in
-        match missing (T.window d ~row ~col ~rows ~cols) with
-        | Ok y ->
-            equal memory Own_memory (memory_of y);
-            equal packed
-              (Nx.P
-                 (Nx.slice [ Nx.R (row, row + rows); Nx.R (col, col + cols) ] s))
-              y
-        | Error rs -> failf "a file's IFD lacks %d ranges" (List.length rs));
+        let y = T.window d ~row ~col ~rows ~cols |> Result.error_to_failure in
+        equal memory Own_memory (memory_of y);
+        equal packed
+          (Nx.P (Nx.slice [ Nx.R (row, row + rows); Nx.R (col, col + cols) ] s))
+          y);
     test "returns where samples raises for a chunk it does not cover" (fun () ->
         (* [small]'s second strip is no LZW stream: its first code is not
            ClearCode. *)
@@ -1672,7 +1683,8 @@ let window_tests =
         let (Nx.P s) = small in
         equal windowed
           (Done (Nx.P (Nx.slice [ Nx.R (0, 2) ] s)))
-          (window_of path d (0, 2, 0, 5)));
+          (outcome path (fun () ->
+               of_whole (T.window d ~row:0 ~rows:2 ~col:0 ~cols:5))));
     test
       "raises for every chunk's offset and count, the chunks it does not cover \
        among them" (fun () ->
@@ -1682,7 +1694,7 @@ let window_tests =
             (Nx_io_unix.load path Nx_io.Tiff.decode |> Result.error_to_failure)
         in
         fails ~path ~naming:"strip 1" (fun () ->
-            malformed (T.window d ~row:0 ~col:0 ~rows:2 ~cols:5)));
+            T.window d ~row:0 ~col:0 ~rows:2 ~cols:5));
     test
       "refuses strips whose counts sum past the largest integer, in a partial \
        file of any length" (fun () ->
@@ -1848,17 +1860,56 @@ let decode_tests =
         let whole = tiff l (raster small) in
         let p = partial whole (Array.init (String.length whole) (( > ) 8)) in
         equal ifds (lacks [ (8, 8) ]) (tags (decode_of p)));
+    test "one round names a value of an IFD and the entries of the next"
+      (fun () ->
+        let r = raster small in
+        let one = ifd plain r (blobs plain r) in
+        let whole = build f [ one; one ] in
+        let u32 at = Int32.to_int (String.get_int32_le whole at) in
+        let first = u32 4 in
+        let entries = 12 * String.get_uint16_le whole first in
+        let next = u32 (first + 2 + entries) in
+        (* The first IFD's BitsPerSample, three shorts after its link, and what
+           follows the second's count. *)
+        let rs = [ (first + 2 + entries + 4, 6); (next + 2, entries + 4) ] in
+        let held i = List.for_all (fun (at, n) -> i < at || i >= at + n) rs in
+        equal ifds (lacks rs)
+          (tags
+             (decode_of
+                (partial whole (Array.init (String.length whole) held)))));
     test "a file shorter than a header raises with its name" (fun () ->
         fails ~path:"part" (fun () ->
             malformed (Nx_io.Tiff.decode_partial (P.v ~name:"part" ~length:5))));
   ]
 
 let samples_lacking =
-  test "samples of a partial file's IFD raise naming the first range it lacks"
-    (fun () ->
+  test "samples of a partial file's IFD are the ranges it lacks" (fun () ->
       let p = partial strips (strips_held 30 40) in
       let d = List.hd (Result.get_ok (Nx_io.Tiff.decode_partial p)) in
-      fails ~path:"part" ~naming:"30 to 39" (fun () -> T.samples d))
+      equal
+        (list (pair int int))
+        [ (30, 10) ]
+        (match T.samples d with Error (`Missing rs) -> rs | _ -> []))
+
+let samples_shared =
+  test
+    "samples of a partial file lie over the bytes one add gave, which a \
+     donation leaves as they were" (fun () ->
+      let all = Array.make (String.length strips) true in
+      let samples p =
+        let ds = Result.get_ok (Nx_io.Tiff.decode_partial p) in
+        Result.get_ok (T.samples (List.hd ds))
+      in
+      let p =
+        P.add (P.v ~name:"part" ~length:(Array.length all)) ~at:0 strips
+      in
+      let (Nx.P x as s) = samples p in
+      equal ~msg:"shares its memory" bool true (overlap s (samples p));
+      ignore (Nx.neg (Nx.donate x));
+      equal packed small (samples p);
+      let pieces = partial strips all in
+      equal ~msg:"shares its memory, from several adds" bool false
+        (overlap (samples pieces) (samples pieces)))
 
 (* A Sentinel-2 file *)
 
@@ -1963,7 +2014,9 @@ let () =
          group "TIFF" [ reading; packs; gdal; sentinel ];
          group "Tiff.tags" tag_values;
          group "Tiff.samples"
-           (read_values @ refusals @ [ mapped; samples_lacking ] @ corrupted);
+           (read_values @ refusals
+           @ [ mapped; samples_lacking; samples_shared ]
+           @ corrupted);
          group "Tiff.window" window_tests;
          group "Tiff.decode" load_tests;
          group "Tiff.encode" save_tests;

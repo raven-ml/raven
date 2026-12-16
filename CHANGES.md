@@ -443,7 +443,9 @@ New:
   is read in place. `Nx_io.Gguf.join` reads a GGUF file stored as several
   parts as one file, and `Nx_io.Gguf.part_names` names the parts' files.
   `Nx_io.Gguf.import`, as `Nx_io.Archive.import` does, refuses a file with an
-  array its importer never read.
+  array its importer never read. A TIFF or HDF5 file is also read from the
+  byte ranges of it a program holds (`Nx_io.Partial`): a read that needs others
+  is an error that names them.
 - `nx.quant` holds weights in GGUF's Q8_0, Q4_K, Q6_K and IQ4_NL formats, in
   MXFP4, and as floats at a dtype float32 holds exactly (`Nx_quant.float`), as
   a GGUF file's BF16 arrays, which a product reads where they lie, `nx.ragged` rows of varying lengths over `int64` offsets and `nx.wide`

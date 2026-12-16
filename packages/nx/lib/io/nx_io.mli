@@ -281,9 +281,10 @@ val to_string : (sink -> unit) -> string
 
     A {e partial file} is what a program holds of a file it reads in pieces,
     such as a remote file read by byte ranges: the file's length, and its bytes
-    at some of its offsets. The {e partial readers}, {!Tiff.decode_partial},
-    {!Tiff.window}, {!Hdf5.decode_partial}, {!Hdf5.window} and {!Hdf5.rows},
-    read only the bytes a partial file holds, and return the bytes it lacks as
+    at some of its offsets. The {e partial readers}, {!Tiff.decode_partial} and
+    {!Hdf5.decode_partial}, and {!Tiff.samples}, {!Tiff.window}, {!Hdf5.values},
+    {!Hdf5.window} and {!Hdf5.rows} of the IFDs and datasets these return, read
+    only the bytes a partial file holds, and return the bytes it lacks as
     [Error (`Missing rs)], [rs] the {e ranges}: [(offset, length)] pairs sorted
     by offset, disjoint, merged where they touch, and never empty, the same list
     for the same bytes. Bytes that break their format are
@@ -303,8 +304,8 @@ val to_string : (sink -> unit) -> string
     An IFD or a dataset keeps the partial file it was decoded from, and
     {b never reads bytes added after it was decoded}. After adding bytes, decode
     the new partial file again, which reads only bytes already held, and take
-    the IFD or dataset at the same position, which monotony keeps. A window of
-    one decoded before the bytes were added returns the same [`Missing] again.
+    the IFD or dataset at the same position, which monotony keeps. A read of one
+    decoded before the bytes were added returns the same [`Missing] again.
 
     A partial file keeps every byte added to it. A program that reads a large
     file in many windows, such as a pass over all its rows, holds each window's
@@ -1151,57 +1152,62 @@ module Tiff : sig
     | Slong8 of int64 array
         (** SLONG8 (17), BigTIFF's: signed 64-bit integers. *)
 
-  type t
-  (** The type for one IFD of a TIFF file. It keeps the bytes it was read from:
-      the buffer {!decode} read, as a mapped value does, and
+  type 'e t
+  (** The type for one IFD of a TIFF file, whose samples' reads have errors
+      ['e]: a message for one {!decode} returned, a {!Partial.error} for one
+      {!decode_partial} returned. It keeps the bytes it was read from: the
+      buffer {!decode} read, as a mapped value does, and
       {b its bytes must not change while the IFD is reachable}; or a partial
       file ({!section-partial}), which never changes. *)
 
-  val tags : t -> (int * value) list
+  val tags : 'e t -> (int * value) list
   (** [tags d] is [d]'s tags, each by its number, in file order. *)
 
-  val samples : t -> (Nx.host Nx.packed, string) result
+  val samples : 'e t -> (Nx.host Nx.packed, 'e) result
   (** [samples d] is [d]'s raster, of shape [[|h; w; c|]] for [h] its
       ImageLength (257), [w] its ImageWidth (256) and [c] its SamplesPerPixel
-      (277), at its samples' dtype. It is a mapped value where the raster lies
-      in the file as one array in C order: uncompressed, in the host's byte
-      order, in chunks as wide as the raster that follow each other from a byte
-      aligned for a sample, offset into the borrowed memory and address.
-      Otherwise each call reads the bytes again, into memory of its own.
+      (277), at its samples' dtype.
 
-      For an IFD decoded from a partial file, it is {!window} of the whole
-      raster, in memory of its own.
+      Where the raster lies in the file as one array in C order (uncompressed,
+      in the host's byte order, in chunks as wide as the raster that follow each
+      other from a byte aligned for a sample, offset into the borrowed memory
+      and address) it shares the memory it was read from: it is a mapped value,
+      or, for a partial file that was given the raster's bytes by one
+      {!Partial.add}, a value over all the bytes that call added. It keeps that
+      memory while it is reachable, and {!Nx.copy} of it keeps the samples
+      alone. A donation of it computes into fresh memory, as a mapped value's
+      does. Otherwise each call reads the bytes again, into memory of its own.
 
       It is [Error] as {!section-errors} states, naming the tag, if a tag
       without a default is missing, of another type, or of a value or count the
       section does not read, or if a chunk lies past the file's end, has too few
       bytes or does not decode to its rows, as in
       ["l.tif: Compression (259) 5: tile 3 at byte 1024: malformed at byte 7:
-       invalid code"], and naming the first range a partial file lacks of its
+       invalid code"]. For a partial file these are [`Malformed], and
+      [`Missing rs] gives the ranges ({!section-partial}) it lacks of the
       chunks. *)
 
   val window :
-    t ->
+    'e t ->
     row:int ->
     col:int ->
     rows:int ->
     cols:int ->
-    (Nx.host Nx.packed, Partial.error) result
+    (Nx.host Nx.packed, 'e) result
   (** [window d ~row ~col ~rows ~cols] is [Ok x], [x] the samples of [d]'s rows
       [row] to [row + rows - 1] and columns [col] to [col + cols - 1], of shape
-      [[|rows; cols; c|]] at {!samples}'s dtype, in memory of its own; or
-      [Error (`Missing rs)], [rs] the ranges ({!section-partial}) of the chunks
-      the window covers that [d]'s partial file lacks. It reads each chunk the
-      window covers, whole, and no other: [x] is
+      [[|rows; cols; c|]] at {!samples}'s dtype, in memory of its own; or, for a
+      partial file, [Error (`Missing rs)], [rs] the ranges ({!section-partial})
+      it lacks of the chunks the window covers. It reads each chunk the window
+      covers, whole, and no other: [x] is
       [Nx.slice [R (row, row + rows); R (col, col + cols)] (samples d)] where
       {!samples} returns, and [window] may return where {!samples} is [Error]
       for a chunk the window does not cover. A window of no row or no column
-      reads no chunk. An IFD {!decode} read is never [`Missing].
+      reads no chunk.
 
       Raises [Invalid_argument] if the window does not lie in [d]'s raster. It
-      is [Error (`Malformed msg)] as {!samples} is [Error msg], for its tags and
-      every chunk's offset and count, and for each chunk the window covers that
-      does not decode. *)
+      is [Error] as {!samples} is, for its tags and every chunk's offset and
+      count, and for each chunk the window covers that does not decode. *)
 
   (** The type for how {!encode} stores chunks. *)
   type compression =
@@ -1211,7 +1217,7 @@ module Tiff : sig
             differencing for integer samples (Predictor 2), and after the
             floating point predictor for float samples (3). *)
 
-  val decode : name:string -> Rig.Buffer.t -> (t list, string) result
+  val decode : name:string -> Rig.Buffer.t -> (string t list, string) result
   (** [decode ~name b] is the IFDs of the TIFF file of bytes [b], in the order
       the file chains them, with their tags. It reads no sample.
 
@@ -1219,7 +1225,7 @@ module Tiff : sig
       TIFF or BigTIFF header or names no IFD, if an IFD or a value lies past its
       end, if an IFD holds a tag twice, or if the chain comes back to an IFD. *)
 
-  val decode_partial : Partial.t -> (t list, Partial.error) result
+  val decode_partial : Partial.t -> (Partial.error t list, Partial.error) result
   (** [decode_partial p] is [Ok ds], [ds] the IFDs {!decode} reads from the
       whole file [p] holds part of, or [Error (`Missing rs)], [rs] the ranges
       ({!section-partial}) [p] lacks of the bytes it reads next: the header, an
@@ -1317,23 +1323,25 @@ end
 
 (** HDF5 datasets. *)
 module Hdf5 : sig
-  type t
-  (** The type for one dataset of an HDF5 file. It keeps the bytes it was read
-      from: the buffer {!decode} read, as a mapped value does, and
+  type 'e t
+  (** The type for one dataset of an HDF5 file, whose elements' reads have
+      errors ['e]: a message for one {!decode} returned, a {!Partial.error} for
+      one {!decode_partial} returned. It keeps the bytes it was read from: the
+      buffer {!decode} read, as a mapped value does, and
       {b its bytes must not change while the dataset is reachable}; or a partial
       file ({!section-partial}), which never changes. *)
 
-  val path : t -> string
+  val path : 'e t -> string
   (** [path d] is the least of [d]'s paths. *)
 
-  val shape : t -> (int array, string) result
+  val shape : 'e t -> (int array, string) result
   (** [shape d] is [d]'s shape, from its dataspace. A scalar dataset's is
       [[||]].
 
       It is [Error] as {!values} does for a dataspace it does not read, such as
       a null one. *)
 
-  val chunk : t -> (int array option, string) result
+  val chunk : 'e t -> (int array option, string) result
   (** [chunk d] is the shape of [d]'s chunks, or [None] when [d] is not
       chunked. A window whose box is a union of chunks decodes no element
       it does not return.
@@ -1341,28 +1349,31 @@ module Hdf5 : sig
       It is [Error] as {!values} does for a dataspace, datatype or layout it
       does not read. *)
 
-  val attributes : t -> (string list, string) result
+  val attributes : 'e t -> (string list, string) result
   (** [attributes d] is the names of [d]'s attributes, in the order its
       header holds them.
 
       It is [Error] naming [d]'s path for attributes stored outside its header,
       in a fractal heap. *)
 
-  val attribute : t -> string -> (Nx.host Nx.packed, string) result
+  val attribute : 'e t -> string -> (Nx.host Nx.packed, string) result
   (** [attribute d name] is the value of [d]'s attribute [name], at its
       datatype's dtype as for {!values}, in memory of its own.
 
       It is [Error] naming [d]'s path and [name] if [d] has no attribute [name],
       or for a datatype or dataspace {!section-hdf5} does not read. *)
 
-  val values : t -> (Nx.host Nx.packed, string) result
-  (** [values d] is [d]'s array, of {!shape} followed by its datatype's axes. It
-      is a mapped value where [d] is contiguous, in the host's byte order and
-      aligned for its elements, offset into the borrowed memory and address.
-      Otherwise each call reads the bytes again, into memory of its own.
+  val values : 'e t -> (Nx.host Nx.packed, 'e) result
+  (** [values d] is [d]'s array, of {!shape} followed by its datatype's axes.
 
-      For a dataset decoded from a partial file, it is {!window} of the
-      whole array, in memory of its own.
+      Where [d] is contiguous, in the host's byte order and aligned for its
+      elements, offset into the borrowed memory and address, it shares the
+      memory it was read from: it is a mapped value, or, for a partial file that
+      was given [d]'s bytes by one {!Partial.add}, a value over all the bytes
+      that call added. It keeps that memory while it is reachable, and
+      {!Nx.copy} of it keeps the elements alone. A donation of it computes into
+      fresh memory, as a mapped value's does. Otherwise each call reads the
+      bytes again, into memory of its own.
 
       It allocates the whole array, also where the file stores none of its
       chunks, so a small file may name an array of any size up to 2{^ 53}
@@ -1374,35 +1385,29 @@ module Hdf5 : sig
       bytes or fails its checksum, as in
       ["f.h5: /x: chunk at [8], byte 2091: filter 3 (Fletcher-32): the checksum
        does not match the data"], for a chunk B-tree that is malformed, such as
-      a node not one level below its parent, and naming the first range a
-      partial file lacks. *)
+      a node not one level below its parent. For a partial file these are
+      [`Malformed], and [`Missing rs] gives the ranges it lacks, as {!window}
+      states. *)
 
   val window :
-    t ->
-    start:int array ->
-    shape:int array ->
-    (Nx.host Nx.packed, Partial.error) result
+    'e t -> start:int array -> shape:int array -> (Nx.host Nx.packed, 'e) result
   (** [window d ~start ~shape] is [Ok x], [x] the elements of [d] from [start]
       along each axis for [shape] elements, followed by its datatype's axes, in
-      memory of its own; or [Error (`Missing rs)], [rs] the ranges
-      ({!section-partial}) a partial file lacks of the B-tree nodes that index
-      the chunks the box covers, or, once it holds them, of those chunks. It
-      reads each chunk the box covers, whole, and no other; of a contiguous
-      dataset, the run of elements of each row of the box along its last axis.
-      [x] is [Nx.slice] of {!values} over the box where {!values} returns, and
-      [window] may return where {!values} is [Error] for a chunk the box does
-      not cover. A box of no element reads nothing. A dataset {!decode} read is
-      never [`Missing].
+      memory of its own; or, for a partial file, [Error (`Missing rs)], [rs] the
+      ranges ({!section-partial}) it lacks of the B-tree nodes that index the
+      chunks the box covers, or, once it holds them, of those chunks. It reads
+      each chunk the box covers, whole, and no other; of a contiguous dataset,
+      the run of elements of each row of the box along its last axis. [x] is
+      [Nx.slice] of {!values} over the box where {!values} returns, and [window]
+      may return where {!values} is [Error] for a chunk the box does not cover.
+      A box of no element reads nothing.
 
       Raises [Invalid_argument] if [start] or [shape] is not of [d]'s rank or
-      the box does not lie in [d]. It is [Error (`Malformed msg)] as {!values}
-      is [Error msg], for each chunk the box covers. *)
+      the box does not lie in [d]. It is [Error] as {!values} is, for each chunk
+      the box covers. *)
 
   val rows :
-    t ->
-    row:int array ->
-    rows:int array ->
-    (Nx.host Nx.packed, Partial.error) result
+    'e t -> row:int array -> rows:int array -> (Nx.host Nx.packed, 'e) result
   (** [rows d ~row ~rows] is [Ok x], [x] for each [j] in order the rows
       [row.(j)] to [row.(j) + rows.(j) - 1] along axis 0 of [d], its window [j],
       joined along axis 0: of shape [k] followed by [d]'s other extents and its
@@ -1416,10 +1421,10 @@ module Hdf5 : sig
       Raises [Invalid_argument] if [row] and [rows] differ in length, if [d] is
       scalar, or, naming [j], if [row.(j)] or [rows.(j)] is negative or window
       [j] ends past [d]'s first extent, and if the windows hold more than
-      2{^ 53} elements, having read nothing. It is [Error (`Malformed msg)] as
-      {!values} is [Error msg], for each chunk a window covers. *)
+      2{^ 53} elements, having read nothing. It is [Error] as {!values} is, for
+      each chunk a window covers. *)
 
-  val strings : t -> Nx.host Nx.packed -> (string array, string) result
+  val strings : 'e t -> Nx.host Nx.packed -> (string array, string) result
   (** [strings d x] is the fixed-length strings of [x], bytes read from [d]
       by {!values}, {!window} or {!rows}: one string per element of [x]
       without its last axis, in C order. Each is cut as [d]'s datatype
@@ -1460,7 +1465,7 @@ module Hdf5 : sig
   val lookup3 : ?init:int -> string -> int
 
   val decode :
-    name:string -> Rig.Buffer.t -> (Group.t list * t list, string) result
+    name:string -> Rig.Buffer.t -> (Group.t list * string t list, string) result
   (** [decode ~name b] is the groups and the datasets of the HDF5 file of bytes
       [b], each in the order of their paths, the root group first. It reads the
       superblock, the groups and each object's header, and no element.
@@ -1472,7 +1477,7 @@ module Hdf5 : sig
       take more bytes in all than the file holds. *)
 
   val decode_partial :
-    Partial.t -> (Group.t list * t list, Partial.error) result
+    Partial.t -> (Group.t list * Partial.error t list, Partial.error) result
   (** [decode_partial p] is [Ok (gs, ds)], the groups and datasets {!decode}
       reads from the whole file [p] holds part of, or [Error (`Missing rs)],
       [rs] the ranges ({!section-partial}) [p] lacks of the structures it reads

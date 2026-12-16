@@ -40,9 +40,3 @@ val result : (unit -> 'a) -> ('a, string) result
 
 val decode : string -> (unit -> 'a) -> ('a, string) result
 (** [decode name f] is [result (fun () -> file name f)]. *)
-
-val partial :
-  (unit -> ('a, (int * int) list) result) ->
-  ('a, [> `Missing of (int * int) list | `Malformed of string ]) result
-(** [partial f] is [f ()], its ranges as [`Missing], or [`Malformed why] if [f]
-    raises {!Malformed}. *)

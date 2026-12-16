@@ -24,29 +24,25 @@ type value =
   | Long8 of int64 array
   | Slong8 of int64 array
 
-type t
+type 'e t
 type compression = Uncompressed | Deflate
 
-val read : string -> Rig.Buffer.t -> t list
-(** [read path file] is the IFDs of the bytes [file] named [path].
+val read : 'e Partial.source -> ('e t list, 'e) result
+(** [read s] is as {!Nx_io.Tiff.decode} and {!Nx_io.Tiff.decode_partial} state.
+*)
 
-    Raises {!Fail.Malformed} without the name as {!Nx_io.Tiff.decode} states. *)
-
-val decode : Partial.t -> (t list, Partial.error) result
-(** As {!Nx_io.Tiff.decode_partial}. *)
-
-val tags : t -> (int * value) list
+val tags : _ t -> (int * value) list
 
 val window :
-  t ->
+  'e t ->
   row:int ->
   col:int ->
   rows:int ->
   cols:int ->
-  (Nx.host Nx.packed, Partial.error) result
+  (Nx.host Nx.packed, 'e) result
 (** As {!Nx_io.Tiff.window}. *)
 
-val samples : t -> (Nx.host Nx.packed, string) result
+val samples : 'e t -> (Nx.host Nx.packed, 'e) result
 (** As {!Nx_io.Tiff.samples}. *)
 
 val encode :

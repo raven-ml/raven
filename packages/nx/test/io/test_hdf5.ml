@@ -122,12 +122,9 @@ let windows =
                  shape)
         | None -> false);
       cover "no element" (Array.exists (( = ) 0) shape);
-      match H.window d ~start ~shape with
-      | Ok x ->
-          equal packed
-            (slice (H.values d |> Result.error_to_failure) ~start ~shape)
-            x
-      | Error _ -> failf "a whole file lacked bytes")
+      equal packed
+        (slice (H.values d |> Result.error_to_failure) ~start ~shape)
+        (H.window d ~start ~shape |> Result.error_to_failure))
 
 (* Partial files *)
 
@@ -147,6 +144,17 @@ let partial whole held =
     end
   in
   from 0 (P.v ~name:"part" ~length:n)
+
+(* The partial file "part" that holds all of [whole], in pieces that start at
+   byte 0 and at each of [starts]. *)
+let cut whole starts =
+  let n = String.length whole in
+  let rec from p = function
+    | a :: (b :: _ as rest) ->
+        from (P.add p ~at:a (String.sub whole a (b - a))) rest
+    | _ -> p
+  in
+  from (P.v ~name:"part" ~length:n) (List.sort_uniq compare (0 :: n :: starts))
 
 let fill whole p rs =
   List.fold_left (fun p (at, n) -> P.add p ~at (String.sub whole at n)) p rs
@@ -200,14 +208,17 @@ let map_done f = function
   | Raised m -> Raised m
   | Refused m -> Refused m
 
+(* A whole file's result, its message as a partial file's. *)
+let of_whole r = Result.map_error (fun m -> `Malformed m) r
+
 (* The window of the box [b] draws of [d], as an outcome. *)
 let window_of name d b =
   outcome name (fun () ->
-      match H.shape d with
-      | Error m -> Error (`Malformed m)
-      | Ok dims ->
+      Result.bind
+        (of_whole (H.shape d))
+        (fun dims ->
           let start, shape = box dims b in
-          H.window d ~start ~shape)
+          H.window d ~start ~shape))
 
 (* A drawn partial file: a fixture, maybe with a byte flipped; the bytes held,
    none or all but a few holes; a dataset and a box of it. *)
@@ -266,16 +277,20 @@ let drawn = Gen.with_pp pp_drawn drawn
 let whole_of d =
   let path = Io_support.file d.whole in
   let ds =
-    outcome path (fun () ->
-        Result.map_error
-          (fun m -> `Malformed m)
-          (Nx_io_unix.load path Nx_io.Hdf5.decode))
+    outcome path (fun () -> of_whole (Nx_io_unix.load path Nx_io.Hdf5.decode))
   in
   let w =
     match ds with
     | Done (_, (_ :: _ as ds)) ->
         let x = List.nth ds (d.k mod List.length ds) in
-        if small x then Some (window_of path x d.b) else None
+        if small x then
+          Some
+            (outcome path (fun () ->
+                 of_whole
+                   (Result.bind (H.shape x) (fun dims ->
+                        let start, shape = box dims d.b in
+                        H.window x ~start ~shape))))
+        else None
     | _ -> None
   in
   (map_done named ds, w)
@@ -373,6 +388,77 @@ let lacking_chunk =
     k = index 0 paths;
     b = (true, List.init 4 (fun _ -> (0, 0)));
   }
+
+(* Two headers of hdf5_layouts.h5 are damaged, /chunked's at byte 712 and, after
+   it in path order, /g's at byte 752. The whole file's walk fails at the first.
+   A drawn file has one damaged byte at most. *)
+let first_failure =
+  test "a failure past a range the file lacks is not reported" (fun () ->
+      let built = read (fixture "hdf5_layouts.h5") in
+      let whole = flip_byte (flip_byte built 712) 752 in
+      let held = Array.init (String.length whole) (fun i -> i <> 712) in
+      match Nx_io.Hdf5.decode_partial (partial whole held) with
+      | Error (`Missing rs) ->
+          let names_712 (at, n) = at <= 712 && 712 < at + n in
+          equal bool true (List.exists names_712 rs)
+      | Error (`Malformed m) -> failf "%s" m
+      | Ok _ -> failf "decoded a file that lacks a byte")
+
+(* The values of the dataset at [path] of [p], or why [p] did not decode. *)
+let values_of path p =
+  outcome "part" (fun () ->
+      Result.bind (Nx_io.Hdf5.decode_partial p) (fun (_, ds) ->
+          H.values (find ds path)))
+
+(* hdf5_fletcher_flipped.h5 held whole, at /fletcher, a chunk of which fails its
+   checksum: its values raise, as those of about one drawn case in 200 do. *)
+let failing_values =
+  let file = "hdf5_fletcher_flipped" in
+  let whole = read (fixture (file ^ ".h5")) in
+  let paths = List.map H.path (load (file ^ ".h5")) in
+  let index = List.find_index (String.equal "/fletcher") paths in
+  {
+    file;
+    whole;
+    held = Array.make (String.length whole) true;
+    more = [];
+    k = Option.get index;
+    b = (true, List.init 4 (fun _ -> (0, 0)));
+  }
+
+let values_agree =
+  prop ~count:300 ~examples:[ failing_values ]
+    "a partial file's values are its whole file's, or the ranges it lacks, and \
+     never depend on those"
+    drawn (fun d ->
+      let n = String.length d.whole in
+      match Nx_io.Hdf5.decode ~name:"part" (Rig.Buffer.of_string d.whole) with
+      | Error _ | Ok (_, []) -> ()
+      | Ok (_, ds) ->
+          let x = List.nth ds (d.k mod List.length ds) in
+          if small x then begin
+            let path = H.path x and held = Array.copy d.held in
+            let rec settle p rounds =
+              if rounds > n then failf "%d rounds for %d bytes" rounds n;
+              let o = values_of path p in
+              (* A file that differs wherever [p] lacks a byte. *)
+              let other =
+                String.mapi (fun i c -> if held.(i) then c else flip c) d.whole
+              in
+              equal windowed o (values_of path (partial other held));
+              match o with
+              | Lacks rs ->
+                  check_ranges ~held n rs;
+                  hold held rs;
+                  settle (fill d.whole p rs) (rounds + 1)
+              | o -> (o, rounds)
+            in
+            let o, rounds = settle (partial d.whole held) 0 in
+            cover "values that lacked bytes" (rounds > 0 && not (raised o));
+            cover "values of no chunk" (H.chunk x = Ok None && not (raised o));
+            cover "a raise" (raised o);
+            equal windowed (outcome "part" (fun () -> of_whole (H.values x))) o
+          end)
 
 let monotone =
   prop ~count:200 ~examples:[ lacking_chunk ]
@@ -509,9 +595,7 @@ let joined d ws =
   let window (row, rows) =
     let start = Array.mapi (fun a _ -> if a = 0 then row else 0) dims in
     let shape = Array.mapi (fun a n -> if a = 0 then rows else n) dims in
-    match H.window d ~start ~shape with
-    | Ok x -> x
-    | Error _ -> failf "a whole file lacked bytes"
+    H.window d ~start ~shape |> Result.error_to_failure
   in
   match List.map window ((0, 0) :: ws) with
   | Nx.P first :: rest ->
@@ -1037,7 +1121,7 @@ let values =
            let d = dataset file path in
            fails ~path:(fixture file) ~naming (fun () -> H.values d);
            fails ~path:(fixture file) ~naming (fun () ->
-               malformed (H.window d ~start:[| 0 |] ~shape:[| 1 |]))));
+               H.window d ~start:[| 0 |] ~shape:[| 1 |])));
       (let file = "hdf5_fletcher_flipped.h5" in
        test "a chunk whose byte is flipped raises, naming it" (fun () ->
            fails ~path:(fixture file) ~naming:"/fletcher: chunk at [8], byte "
@@ -1101,8 +1185,8 @@ let values =
           fails ~path ~naming:"/chunked: " (fun () ->
               H.values (find ds "/chunked")));
       test
-        "values of a dataset from a partial file is its whole window, in \
-         memory of its own, or raises naming the first range lacking" (fun () ->
+        "values of a partial file's dataset are its whole file's, or the \
+         ranges it lacks" (fun () ->
           let whole = read (fixture "hdf5_filters.h5") in
           let decoded held =
             match Nx_io.Hdf5.decode_partial (partial whole held) with
@@ -1110,26 +1194,81 @@ let values =
             | Error _ -> failf "the partial file lacked structure"
           in
           let d = decoded (Array.make (String.length whole) true) in
-          let v = H.values d |> Result.error_to_failure in
           equal packed
             (H.values (dataset "hdf5_filters.h5" "/lzf")
             |> Result.error_to_failure)
-            v;
-          equal memory Own_memory (memory_of v);
+            (Result.get_ok (H.values d));
           (* /lzf's first chunk, 113 bytes from byte 5550
              (hdf5_filters.chunks). *)
           let held =
             Array.init (String.length whole) (fun i -> i < 5550 || i >= 5663)
           in
-          equal (result packed string)
-            (Error "part: the partial file lacks bytes 5550 to 5662")
-            (H.values (decoded held)));
+          equal
+            (list (pair int int))
+            [ (5550, 113) ]
+            (match H.values (decoded held) with
+            | Error (`Missing rs) -> rs
+            | _ -> []));
+      test
+        "values of a partial file lie over the bytes one add gave, which a \
+         donation leaves as they were" (fun () ->
+          let p = cut (read (fixture "hdf5_layouts.h5")) [] in
+          let aligned () =
+            match Nx_io.Hdf5.decode_partial p with
+            | Ok (_, ds) -> Result.get_ok (H.values (find ds "/aligned"))
+            | Error _ -> failf "the partial file lacked structure"
+          in
+          let (Nx.P x as v) = aligned () in
+          equal ~msg:"shares its memory" bool true (overlap v (aligned ()));
+          ignore (Nx.neg (Nx.donate x));
+          equal packed
+            (H.values (dataset "hdf5_layouts.h5" "/aligned")
+            |> Result.error_to_failure)
+            (aligned ()));
     ]
+
+(* [window_takes p path box held] asserts that a window of dataset [path] of [p]
+   takes, besides its result, [held] bytes of the host's memory: nothing is
+   collected meanwhile, so each copy the read made counts. *)
+let window_takes p path (start, shape) held =
+  let make () =
+    match Nx_io.Hdf5.decode_partial p with
+    | Ok (_, ds) -> find ds path
+    | Error _ -> failf "the partial file lacked structure"
+  in
+  let window d = Result.get_ok (H.window d ~start ~shape) in
+  let Nx.P x, grew = grown Rig.host make window in
+  let result = Nx.numel x * Nx_array.Dtype.bytes (Nx.dtype x) 1 in
+  let takes n = Rig.allocation Rig.host n in
+  at_most int ~than:(takes result + takes held) grew
 
 let window =
   group "Hdf5.window"
     [
       windows;
+      test
+        "a column of a contiguous dataset held in pieces copies none of the \
+         bytes between its rows" (fun () ->
+          (* /i16le's six rows of 8 bytes, cut after the third. *)
+          let _, _, d = structures "hdf5_layouts" "/i16le" in
+          let at, _, _ = laid_out "hdf5_layouts" d in
+          let whole = read (fixture "hdf5_layouts.h5") in
+          let p = cut whole [ Option.get at + 24 ] in
+          window_takes p "/i16le" ([| 0; 1 |], [| 6; 1 |]) 0);
+      test
+        "a window whose chunks all cross pieces holds one chunk's copy at a \
+         time" (fun () ->
+          let chunks =
+            List.filter
+              (fun (path, _, _, _) -> path = "/deflate")
+              (chunks_of "hdf5_filters")
+          in
+          let halves = List.map (fun (_, _, at, n) -> at + (n / 2)) chunks in
+          let most =
+            List.fold_left (fun m (_, _, _, n) -> Int.max m n) 0 chunks
+          in
+          let p = cut (read (fixture "hdf5_filters.h5")) halves in
+          window_takes p "/deflate" ([| 0; 0 |], [| 20; 30 |]) most);
       cases "a box past an axis's end, or of another rank, is refused" ~id:fst
         [
           ("past the first axis's end", ([| 5; 0 |], [| 3; 1 |]));
@@ -1357,7 +1496,9 @@ let loads =
               Nx_io_unix.load path Nx_io.Hdf5.decode));
     ]
 
-let decodes = group "Hdf5.decode_partial" [ agreement; monotone ]
+let decodes =
+  group "Hdf5.decode_partial"
+    [ agreement; values_agree; first_failure; monotone ]
 
 let () =
   exit

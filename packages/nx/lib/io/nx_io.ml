@@ -273,8 +273,8 @@ end
 module Tiff = struct
   include Tiff
 
-  let decode_partial = Tiff.decode
-  let decode ~name file = Fail.decode name @@ fun () -> Tiff.read name file
+  let decode ~name b = read (Partial.whole ~name b)
+  let decode_partial p = read (Partial.part p)
 end
 
 (* HDF5 *)
@@ -282,8 +282,8 @@ end
 module Hdf5 = struct
   include Hdf5
 
-  let decode_partial = Hdf5.decode
-  let decode ~name file = Fail.decode name @@ fun () -> Hdf5.read name file
+  let decode ~name b = read (Partial.whole ~name b)
+  let decode_partial p = read (Partial.part p)
 end
 
 (* Audio *)

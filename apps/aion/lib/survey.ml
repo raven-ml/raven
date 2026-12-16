@@ -101,7 +101,7 @@ type t = {
   survey : survey;
   path : string;
   group : string;
-  datasets : (string, Nx_io.Hdf5.t) Hashtbl.t;
+  datasets : (string, string Nx_io.Hdf5.t) Hashtbl.t;
   length : int;
 }
 
@@ -171,9 +171,7 @@ let select t n rows =
       (if Array.length shape = 0 then "no" else string_of_int shape.(0))
       t.length;
   let ones = Array.make (Array.length rows) 1 in
-  match Nx_io.Hdf5.rows d ~row:rows ~rows:ones with
-  | Ok x -> (d, x)
-  | Error _ -> fail "%s: %s: a partial read" t.path (Nx_io.Hdf5.path d)
+  (d, Nx_io.Hdf5.rows d ~row:rows ~rows:ones |> Result.error_to_failure)
 
 let float32 t n rows =
   let _, Nx.P x = select t n rows in

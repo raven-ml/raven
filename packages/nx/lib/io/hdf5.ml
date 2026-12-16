@@ -6,33 +6,21 @@
   (FMT3): superblocks 0 and 1, version-1 object headers, groups stored as
   symbol tables, and datasets of version-3 layout.
 
-  A load walks the groups from the root in path order, reads each object
-  header it reaches once, and keeps each dataset's header messages, from a
-  file or a partial file; it decodes no dataset's messages. [plan] decodes
-  them when a dataset is read: its dataspace, datatype, layout, filters
-  and fill value. [window] reads one box and [rows] a box for each window.
-  Both find the chunks the boxes cover in the dataset's version-1 B-tree in
-  one walk, name the ranges a partial file lacks of the B-tree's nodes and
-  then of the chunks, then run each chunk's filters backwards once and copy
-  its rows in each box into place. [values] is the window of the whole
-  dataset, or a value over the file's pages.
-
-  A walk over a partial file raises only while it has found no range
-  lacking: past one, the whole file's walk could meet structures the
-  partial file's skipped first, so a failure there returns the ranges
-  instead.
+  A load walks the groups from the root in path order, reads each object header
+  it reaches once, and keeps each dataset's header messages, from a file or a
+  partial file; it decodes no dataset's messages. [plan] decodes them when a
+  dataset is read: its dataspace, datatype, layout, filters and fill value.
+  [window] reads one box and [rows] a box for each window. Both find the chunks
+  the boxes cover in the dataset's version-1 B-tree in one walk, take their
+  bytes from the file, then run each chunk's filters backwards once and copy its
+  rows in each box into place. [values] is the window of the whole dataset, or a
+  value over the file's bytes.
   ---------------------------------------------------------------------------*)
 
 open Bigarray
-module A = Nx_array
 module B = Rig.Buffer
 module D = Nx_array.Dtype
 module L = Nx_array.Layout
-
-(* Where a dataset's bytes are: a file, or a partial file. *)
-type source = File of B.t | Part of Partial.t
-
-let length = function File b -> B.length b | Part p -> Partial.length p
 
 (* The bytes of an address and of a length, as the superblock states. *)
 type form = { offsets : int; lengths : int }
@@ -42,9 +30,6 @@ type message = { kind : int; flags : int; data : string }
 
 
 (* Numbers (FMT3, I.A: little-endian) *)
-
-let ( let* ) = Option.bind
-let ( let+ ) x f = Option.map f x
 
 let byte s i = Char.code s.[i]
 let u16 s i = String.get_uint16_le s i
@@ -81,42 +66,17 @@ let need s i n what =
 
 (* Reading *)
 
-(* A walk's reads: from [source], the ranges a partial file lacks in
-   [lacks], and the bytes of structures read in [taken], which a load
-   bounds by the file's length so that it reads linear in it. *)
-type reader = {
-  source : source;
-  form : form;
-  lacks : (int * int) list ref;
-  taken : int ref;
-}
+(* A walk's reads: from [file], with the bytes of structures read in [taken],
+   which a load bounds by the file's length so that it reads linear in it. *)
+type reader = { file : Partial.t; form : form; taken : int ref }
 
-(* The [n] bytes from [pos], or [None] where a partial file lacks some of
-   them, whose ranges then join [r.lacks]. *)
-let get r ~pos n =
-  match r.source with
-  | File b -> Some (Storage.string b ~pos n)
-  | Part p -> (
-      Storage.within ~length:(Partial.length p) ~pos n;
-      match Partial.lacking p ~pos n with
-      | [] -> Some (Partial.string p ~pos n)
-      | rs ->
-          r.lacks := rs @ !(r.lacks);
-          None)
+let get r ~pos n = Partial.string r.file ~pos n
 
 let take r n =
-  let length = length r.source in
+  let length = Partial.length r.file in
   r.taken := !(r.taken) + n;
   if !(r.taken) > length then
     Fail.malformedf "the file's structures take more than its %d bytes" length
-
-(* [walk r f] is [Ok (f ())], or [Error] of the ranges [r] lacks, also when [f]
-   raises [Fail.Malformed] past a lacking range. *)
-let walk r f =
-  match f () with
-  | x -> if !(r.lacks) = [] then Ok x else Error (Partial.ranges !(r.lacks))
-  | exception Fail.Malformed _ when !(r.lacks) <> [] ->
-      Error (Partial.ranges !(r.lacks))
 
 (* The superblock (FMT3, II.A) *)
 
@@ -131,7 +91,7 @@ let superblock_bytes = 28 + (4 * 8) + 40
    lengths and the root group's object header. It is read in one piece, to
    save a partial file's caller a round. *)
 let superblock r =
-  let* s = get r ~pos:0 (Int.min superblock_bytes (length r.source)) in
+  let s = get r ~pos:0 (Int.min superblock_bytes (Partial.length r.file)) in
   let what = "the superblock" in
   need s 0 9 what;
   if String.sub s 0 8 <> signature then
@@ -159,11 +119,11 @@ let superblock r =
   | Some _ ->
       Fail.malformed "a driver information block, as a file split in parts has");
   (match address f s (at 2) with
-  | Some eof when eof > length r.source ->
+  | Some eof when eof > Partial.length r.file ->
       Fail.malformedf "the file ends at byte %d, before its end of data at %d"
-        (length r.source) eof
+        (Partial.length r.file) eof
   | _ -> ());
-  Some (f, defined f s (at 4 + offsets) "the root group's object header")
+  (f, defined f s (at 4 + offsets) "the root group's object header")
 
 (* Checksums (FMT3, I.A: Jenkins' lookup3) *)
 
@@ -278,20 +238,20 @@ let prefix_bytes = 4 + 2 + 16 + 4 + 8
    some of them. *)
 let header r at =
   let what = Printf.sprintf "the object header at byte %d" at in
-  let length = length r.source in
+  let length = Partial.length r.file in
   if at >= length then Fail.malformedf "%s lies past the file's end" what;
-  let* s = get r ~pos:at (Int.min prefix_bytes (length - at)) in
+  let s = get r ~pos:at (Int.min prefix_bytes (length - at)) in
   need s 0 16 what;
   let v2 = String.sub s 0 4 = "OHDR" in
   (* The first block, its messages from [first] to [last], and how each
      continuation block reads. *)
-  let* chunk, first, last, crt =
+  let chunk, first, last, crt =
     if not v2 then begin
       if byte s 0 <> 1 then
         Fail.malformedf "%s is of version %d" what (byte s 0);
       let n = u32 s 8 in
       take r (16 + n);
-      let+ c = get r ~pos:(at + 16) n in
+      let c = get r ~pos:(at + 16) n in
       (c, 0, n, false)
     end
     else begin
@@ -305,7 +265,7 @@ let header r at =
       let n = uint "an object header's size" s p w in
       let first = p + w in
       take r (first + n + 4);
-      let+ c = get r ~pos:at (first + n + 4) in
+      let c = get r ~pos:at (first + n + 4) in
       checked c what;
       (c, first, first + n, flags land 4 <> 0)
     end
@@ -313,10 +273,10 @@ let header r at =
   let ms, conts = messages r ~v2 ~crt chunk first last what in
   let rec blocks todo acc =
     match todo with
-    | [] -> Some (List.concat (List.rev acc))
+    | [] -> List.concat (List.rev acc)
     | (pos, n) :: rest ->
         let what = Printf.sprintf "the continuation block at byte %d" pos in
-        let* c = get r ~pos n in
+        let c = get r ~pos n in
         let first, last =
           if not v2 then (0, n)
           else begin
@@ -344,7 +304,7 @@ type target = Hard of int | Soft of string
 (* The local heap at [at]'s data segment. *)
 let heap r at =
   let f = r.form in
-  let* s = get r ~pos:at (8 + (2 * f.lengths) + f.offsets) in
+  let s = get r ~pos:at (8 + (2 * f.lengths) + f.offsets) in
   if String.sub s 0 4 <> "HEAP" then
     Fail.malformedf "no local heap at byte %d" at;
   let n = size f s 8 in
@@ -367,7 +327,7 @@ let name h off =
 let node r ~kind ~key at =
   let f = r.form in
   let head = 8 + (2 * f.offsets) in
-  let* s = get r ~pos:at head in
+  let s = get r ~pos:at head in
   if String.sub s 0 4 <> "TREE" then
     Fail.malformedf "no B-tree node at byte %d" at;
   if byte s 4 <> kind then
@@ -376,7 +336,7 @@ let node r ~kind ~key at =
   let level = byte s 5 and n = u16 s 6 in
   let len = ((n + 1) * key) + (n * f.offsets) in
   take r (head + len);
-  let+ s = get r ~pos:(at + head) len in
+  let s = get r ~pos:(at + head) len in
   let entry i = i * (key + f.offsets) in
   let keys = Array.init (n + 1) (fun i -> String.sub s (entry i) key) in
   let children =
@@ -396,7 +356,7 @@ let symbols r m =
   let f = r.form in
   need m.data 0 (2 * f.offsets) "a symbol table message";
   let root = defined f m.data 0 "a group's B-tree" in
-  let* h = heap r (defined f m.data f.offsets "a group's local heap") in
+  let h = heap r (defined f m.data f.offsets "a group's local heap") in
   let seen = Hashtbl.create 8 in
   let visit at =
     if Hashtbl.mem seen at then
@@ -407,12 +367,12 @@ let symbols r m =
   let entry = (2 * f.offsets) + 24 in
   let snod at =
     visit at;
-    let* s = get r ~pos:at 8 in
+    let s = get r ~pos:at 8 in
     if String.sub s 0 4 <> "SNOD" then
       Fail.malformedf "no symbol table node at byte %d" at;
     let n = u16 s 6 in
     take r (8 + (n * entry));
-    let+ s = get r ~pos:(at + 8) (n * entry) in
+    let s = get r ~pos:(at + 8) (n * entry) in
     List.init n (fun i ->
         let e = i * entry in
         let n = name h (uint "a name's offset" s e f.offsets) in
@@ -425,16 +385,16 @@ let symbols r m =
   in
   let rec tree at ~level =
     visit at;
-    let* l, _, children = node r ~kind:0 ~key:f.lengths at in
+    let l, _, children = node r ~kind:0 ~key:f.lengths at in
     (match level with
     | Some v when v <> l ->
         Fail.malformedf "the B-tree node at byte %d is at level %d, not %d" at l
           v
     | _ -> ());
     let below c = if l = 0 then snod c else tree c ~level:(Some (l - 1)) in
-    let parts = Array.to_list (Array.map below children) in
-    if List.mem None parts then None
-    else Some (List.concat_map Option.get parts)
+    Partial.gather @@ fun lacks ->
+    let part c = Partial.attempt lacks (fun () -> below c) in
+    List.concat (List.filter_map part (Array.to_list children))
   in
   tree root ~level:None
 
@@ -489,8 +449,7 @@ let classify r path messages =
       Fail.malformed "a symbol table and a link info message at once"
   | Some m, None ->
       if has layout then Fail.malformed "a group and a dataset at once";
-      let+ links = symbols r m in
-      Group links
+      Group (symbols r m)
   | None, Some m ->
       if has layout then Fail.malformed "a group and a dataset at once";
       (* The link info message (FMT3, IV.A.2.c): a version, flags, a
@@ -507,11 +466,11 @@ let classify r path messages =
             if m.kind = link_kind then Some (link r.form path m.data) else None)
           messages
       in
-      Some (Group links)
+      Group links
   | None, None ->
       if has link_kind then
         Fail.malformed "link messages without a link info message";
-      Some (if has layout then Dataset else Other)
+      if has layout then Dataset else Other
 
 (* The walk *)
 
@@ -527,115 +486,100 @@ let path_of = function [] -> "/" | ns -> "/" ^ String.concat "/" ns
 let names p =
   List.filter (fun n -> n <> "" && n <> ".") (String.split_on_char '/' p)
 
-(* An object read by a walk: its path, as messages name it, and its
-   header's messages. *)
-type obj = {
-  name : string;
-  source : source;
+(* An object's header: the file that holds it, the object's path, as messages
+   name it, and its header's messages. *)
+type header = {
+  file : Partial.t;
   form : form;
   path : string;
   messages : message list;
 }
 
-type t = obj
-type group = obj
+(* A dataset: its header, and the source its elements are read from. *)
+type 'e t = { header : header; source : 'e Partial.source }
 
-let path (t : obj) = t.path
+let path t = t.header.path
 
-(* [objects name r] is the groups and the datasets [r] reaches from the
-   root, each in path order and read once, at the first of its paths
-   pending, which is the least: the path of a soft link is that of its
-   target. A soft link whose target is missing, or another soft link of a
-   cycle, leads nowhere and is not listed. *)
-let objects name r =
-  match superblock r with
-  | None -> ([], [])
-  | Some (form, root) ->
-      let r = { r with form } in
-      let memo = Hashtbl.create 64 in
-      let read path at =
-        match Hashtbl.find_opt memo at with
-        | Some o -> Some o
-        | None ->
-            let* messages = header r at in
-            let+ kind = classify r path messages in
-            Hashtbl.replace memo at (messages, kind);
-            (messages, kind)
-      in
-      (* The object [value] names from the group at [base], or [Some None]
-         when it names none. [follows] holds the soft links followed, so a
-         cycle of them names none. *)
-      let rec resolve path ~base ~follows value =
-        let rec down at ns =
-          match ns with
-          | [] -> Some (Some at)
-          | n :: rest -> (
-              match read path at with
+(* [objects r] is the groups and the datasets [r] reaches from the root, each in
+   path order and read once, at the first of its paths pending, which is the
+   least: the path of a soft link is that of its target. A soft link whose
+   target is missing, or another soft link of a cycle, leads nowhere and is not
+   listed. *)
+let objects r =
+  let form, root = superblock r in
+  let r = { r with form } in
+  let memo = Hashtbl.create 64 in
+  let read path at =
+    match Hashtbl.find_opt memo at with
+    | Some o -> o
+    | None ->
+        let messages = header r at in
+        let o = (messages, classify r path messages) in
+        Hashtbl.replace memo at o;
+        o
+  in
+  (* The object [value] names from the group at [base], if any. [follows] holds
+     the soft links followed, so a cycle of them names none. *)
+  let rec resolve path ~base ~follows value =
+    let rec down at = function
+      | [] -> Some at
+      | n :: rest -> (
+          match read path at with
+          | _, (Dataset | Other) -> None
+          | _, Group links -> (
+              match List.assoc_opt n links with
               | None -> None
-              | Some (_, (Dataset | Other)) -> Some None
-              | Some (_, Group links) -> (
-                  match List.assoc_opt n links with
-                  | None -> Some None
-                  | Some (Hard a) -> down a rest
-                  | Some (Soft v) ->
-                      if List.mem (at, n) follows then Some None
-                      else
-                        let* o =
-                          resolve path ~base:at ~follows:((at, n) :: follows) v
-                        in
-                        match o with
-                        | None -> Some None
-                        | Some a -> down a rest))
-        in
-        let absolute = String.starts_with ~prefix:"/" value in
-        down (if absolute then root else base) (names value)
-      in
-      let seen = Hashtbl.create 64 in
-      let rec next pending groups datasets =
-        match Pending.min_elt_opt pending with
-        | None -> (List.rev groups, List.rev datasets)
-        | Some ((ns, target, base) as p) -> (
-            let pending = Pending.remove p pending in
-            let path = path_of ns in
-            let at =
-              Fail.file path @@ fun () ->
-              match target with
-              | Hard a -> Some (Some a)
-              | Soft v -> resolve path ~base ~follows:[] v
-            in
-            match at with
-            | None | Some None -> next pending groups datasets
-            | Some (Some at) when Hashtbl.mem seen at ->
-                next pending groups datasets
-            | Some (Some at) -> (
-                Hashtbl.add seen at ();
-                let source = r.source in
-                match Fail.file path (fun () -> read path at) with
-                | None | Some (_, Other) -> next pending groups datasets
-                | Some (messages, Group links) ->
-                    let add ps (n, t) = Pending.add (ns @ [ n ], t, at) ps in
-                    let g = { name; source; form; path; messages } in
-                    let pending = List.fold_left add pending links in
-                    next pending (g :: groups) datasets
-                | Some (messages, Dataset) ->
-                    let d = { name; source; form; path; messages } in
-                    next pending groups (d :: datasets)))
-      in
-      next (Pending.singleton ([], Hard root, root)) [] []
+              | Some (Hard a) -> down a rest
+              | Some (Soft _) when List.mem (at, n) follows -> None
+              | Some (Soft v) ->
+                  Option.bind
+                    (resolve path ~base:at ~follows:((at, n) :: follows) v)
+                    (fun a -> down a rest)))
+    in
+    let absolute = String.starts_with ~prefix:"/" value in
+    down (if absolute then root else base) (names value)
+  in
+  let seen = Hashtbl.create 64 in
+  (* The object header the link [target] of the group at [base] leads to, unless
+     it was read already, and what it holds. *)
+  let follow path target ~base =
+    Fail.file path @@ fun () ->
+    let at =
+      match target with
+      | Hard a -> Some a
+      | Soft v -> resolve path ~base ~follows:[] v
+    in
+    match at with
+    | Some at when not (Hashtbl.mem seen at) ->
+        Hashtbl.add seen at ();
+        Some (at, read path at)
+    | Some _ | None -> None
+  in
+  Partial.gather @@ fun lacks ->
+  let rec next pending groups datasets =
+    match Pending.min_elt_opt pending with
+    | None -> (List.rev groups, List.rev datasets)
+    | Some ((ns, target, base) as p) -> (
+        let pending = Pending.remove p pending in
+        let path = path_of ns in
+        let o = Partial.attempt lacks (fun () -> follow path target ~base) in
+        match Option.join o with
+        | None | Some (_, (_, Other)) -> next pending groups datasets
+        | Some (at, (messages, Group links)) ->
+            let add ps (n, t) = Pending.add (ns @ [ n ], t, at) ps in
+            let g = { file = r.file; form; path; messages } in
+            next (List.fold_left add pending links) (g :: groups) datasets
+        | Some (_, (messages, Dataset)) ->
+            let d = { file = r.file; form; path; messages } in
+            next pending groups (d :: datasets))
+  in
+  next (Pending.singleton ([], Hard root, root)) [] []
 
-let reader source =
+let read ({ file; run } as source : _ Partial.source) =
+  run @@ fun () ->
   let form = { offsets = 8; lengths = 8 } in
-  { source; form; lacks = ref []; taken = ref 0 }
-
-let read path file =
-  let r = reader (File file) in
-  objects path r
-
-let decode p =
-  let name = Partial.name p in
-  Fail.file name @@ fun () ->
-  let r = reader (Part p) in
-  walk r (fun () -> objects name r)
+  let groups, datasets = objects { file; form; taken = ref 0 } in
+  (groups, List.map (fun header -> { header; source }) datasets)
 
 (* Datatypes (FMT3, IV.A.2.d) *)
 
@@ -836,7 +780,7 @@ let attribute_info = 0x15
 (* The last message type FMT3 defines. *)
 let known = 0x18
 
-let message (t : t) kind =
+let message (t : header) kind =
   match List.find_opt (fun m -> m.kind = kind) t.messages with
   | None -> None
   | Some m ->
@@ -847,18 +791,18 @@ let message (t : t) kind =
           Fail.malformedf "message %d is shared, stored in another object" kind;
       Some m.data
 
-let required (t : t) kind what =
+let required (t : header) kind what =
   match message t kind with
   | Some d -> d
   | None -> Fail.malformedf "no %s message" what
 
-let shape (t : t) =
-  Fail.file t.name @@ fun () ->
+let shape (t : header) =
+  Fail.file (Partial.name t.file) @@ fun () ->
   Fail.file t.path @@ fun () ->
   dataspace t.form (required t dataspace_kind "dataspace")
 
 (* The layout (FMT3, IV.A.2.i): version 3. *)
-let storage (t : t) ~shape ~elt =
+let storage (t : header) ~shape ~elt =
   let f = t.form in
   let rank = Array.length shape in
   let bytes = Array.fold_left ( * ) elt shape in
@@ -904,7 +848,7 @@ let storage (t : t) ~shape ~elt =
 
 (* The filter pipeline (FMT3, IV.A.2.l), version 1, the one libhdf5 writes
    into files of superblock 0 or 1, in the order a write applies it. *)
-let filters (t : t) =
+let filters (t : header) =
   match message t pipeline_kind with
   | None -> []
   | Some s ->
@@ -959,7 +903,7 @@ let filters (t : t) =
    one. libhdf5 writes the message's version 2 into files of superblock 0
    or 1, and beside it, for a fill value the program set, the old fill
    value message (IV.A.2.e), which holds the same value and is not read. *)
-let fill (t : t) ~bytes =
+let fill (t : header) ~bytes =
   let s = required t fill_kind "fill value" in
   need s 0 4 "a fill value message";
   if byte s 0 <> 2 then
@@ -975,7 +919,7 @@ let fill (t : t) ~bytes =
     else String.sub s 8 n
   end
 
-let plan (t : t) =
+let plan (t : header) =
   let shape = dataspace t.form (required t dataspace_kind "dataspace") in
   let e = element (required t datatype_kind "datatype") 0 in
   if List.exists (fun m -> m.kind = external_kind) t.messages then
@@ -1000,8 +944,8 @@ let plan (t : t) =
   then Fail.malformed "two compressing filters";
   { shape; e; storage; filters; fill = fill t ~bytes:e.bytes }
 
-let chunk (t : t) =
-  Fail.file t.name @@ fun () ->
+let chunk (t : header) =
+  Fail.file (Partial.name t.file) @@ fun () ->
   Fail.file t.path @@ fun () ->
   let shape = dataspace t.form (required t dataspace_kind "dataspace") in
   let e = element (required t datatype_kind "datatype") 0 in
@@ -1186,16 +1130,6 @@ let copy ~src ~origin ~dims ~e ~lo ~hi dst ~start ~shape =
         Array1.blit (src !at span) (Array1.sub dst !out span))
   end
 
-(* [with_bytes source ~first ~length f] is [f bytes], [bytes] the [length]
-   bytes of [source] from byte [first], which a partial file must hold:
-   their pages in the file, which the host borrows for the extent of [f], or
-   a copy of them alone where the system cannot map the file, or the partial
-   file's own. *)
-let with_bytes source ~first ~length f =
-  match source with
-  | File b -> Storage.read (B.view b ~first ~length) f
-  | Part p -> f (Partial.bytes p ~pos:first length)
-
 (* Chunk B-trees (FMT3, III.A.1, node type 1) *)
 
 (* A chunk's record: its offset in elements, its address, its stored bytes
@@ -1205,56 +1139,56 @@ type record = { at : int; stored : int; mask : int }
 (* The records of the chunks at [targets], offsets sorted in C order, in
    the B-tree at [root], by offset; a target the tree lacks is a chunk
    never written. *)
-let chunks r ~rank root targets =
+let chunks r lacks ~rank root targets =
   let key = 8 + (8 * (rank + 1)) in
   let offset k =
     Array.init rank (fun a -> uint "a chunk offset" k (8 + (8 * a)) 8)
   in
   let found = Hashtbl.create 64 in
   let rec visit at ~level targets =
+    let l, keys, children = node r ~kind:1 ~key at in
+    (match level with
+    | Some v when v <> l ->
+        Fail.malformedf "the B-tree node at byte %d is at level %d, not %d" at l
+          v
+    | _ -> ());
+    let lows = Array.map offset keys in
+    let n = Array.length children in
+    (* Child [i] holds the chunks from key [i], up to key [i + 1]. *)
+    let rec split i targets =
+      if i < n then begin
+        let mine, rest =
+          if i = n - 1 then (targets, [])
+          else List.partition (fun t -> compare t lows.(i + 1) < 0) targets
+        in
+        let mine = List.filter (fun t -> compare t lows.(i) >= 0) mine in
+        if l = 0 then
+          List.iter
+            (fun t ->
+              if t = lows.(i) then
+                let k = keys.(i) in
+                Hashtbl.replace found t
+                  { at = children.(i); stored = u32 k 0; mask = u32 k 4 })
+            mine
+        else below children.(i) ~level:(Some (l - 1)) mine;
+        split (i + 1) rest
+      end
+    in
+    split 0 targets
+  and below at ~level targets =
     if targets <> [] then
-      match node r ~kind:1 ~key at with
-      | None -> ()
-      | Some (l, keys, children) ->
-          (match level with
-          | Some v when v <> l ->
-              Fail.malformedf
-                "the B-tree node at byte %d is at level %d, not %d" at l v
-          | _ -> ());
-          let lows = Array.map offset keys in
-          let n = Array.length children in
-          (* Child [i] holds the chunks from key [i], up to key [i + 1]. *)
-          let rec split i targets =
-            if i < n then begin
-              let mine, rest =
-                if i = n - 1 then (targets, [])
-                else
-                  List.partition (fun t -> compare t lows.(i + 1) < 0) targets
-              in
-              let mine = List.filter (fun t -> compare t lows.(i) >= 0) mine in
-              if l = 0 then
-                List.iter
-                  (fun t ->
-                    if t = lows.(i) then
-                      let k = keys.(i) in
-                      Hashtbl.replace found t
-                        { at = children.(i); stored = u32 k 0; mask = u32 k 4 })
-                  mine
-              else visit children.(i) ~level:(Some (l - 1)) mine;
-              split (i + 1) rest
-            end
-          in
-          split 0 targets
+      ignore
+        (Partial.attempt lacks (fun () -> visit at ~level targets)
+          : unit option)
   in
-  visit root ~level:None targets;
+  below root ~level:None targets;
   found
 
 (* Windows *)
 
-(* The layout of the elements [e] at [shape]. *)
+(* The layout of an array of [shape] elements [e]. *)
 let layout (e : element) shape =
-  let dims = Array.append shape (Array.of_list e.trailing) in
-  L.contiguous (Iarray.of_array dims)
+  L.contiguous (Iarray.of_array (Array.append shape (Array.of_list e.trailing)))
 
 let output (e : element) shape buf =
   Storage.owned ~big:e.big buf e.dt (layout e shape)
@@ -1268,7 +1202,7 @@ let fill_row fill n =
   done;
   b
 
-let box_error (t : t) ~start ~shape dims =
+let box_error (t : header) ~start ~shape dims =
   let r = Array.length dims in
   if Array.length start <> r || Array.length shape <> r then
     Fail.invalid_argf
@@ -1290,125 +1224,35 @@ type box = { start : int array; shape : int array; out : int }
 let box_bytes e b = Array.fold_left ( * ) e b.shape
 let box_end b = Array.map2 ( + ) b.start b.shape
 
-(* The result of [dims] elements, the boxes' elements, from bytes the
-   source holds. [plan] has checked every byte it reads lies in the file.
-   [records] are the chunks the boxes cover, each read once. *)
-let assemble (t : t) p ~dims ~boxes ~records =
-  let e = p.e.bytes and r = Array.length p.shape in
-  let total = Array.fold_left ( * ) e dims in
-  let buf = B.create Rig.host total in
-  let boxes = List.filter (fun b -> box_bytes e b > 0) boxes in
-  let span b = if r = 0 then e else b.shape.(r - 1) * e in
-  let row = List.fold_left (fun n b -> Int.max n (span b)) 0 boxes in
-  let filled = lazy (fill_row p.fill row) in
-  (* [into dst b ~src ~origin ~dims ~lo ~hi] copies the elements [lo] to
-     [hi] of [b], from [src] of [dims] elements from [origin]. *)
-  let into dst b ~src ~origin ~dims ~lo ~hi =
-    let dst = Array1.sub dst b.out (box_bytes e b) in
-    copy ~src ~origin ~dims ~e ~lo ~hi dst ~start:b.start ~shape:b.shape
-  in
-  let fill dst b ~origin ~dims ~lo ~hi =
-    let f = Lazy.force filled in
-    into dst b ~src:(fun _ n -> Array1.sub f 0 n) ~origin ~dims ~lo ~hi
-  in
-  let zero = Array.make r 0 in
-  let whole dst b ~src =
-    into dst b ~src ~origin:zero ~dims:p.shape ~lo:b.start ~hi:(box_end b)
-  in
-  if total > 0 then
-    B.write buf int8_unsigned (fun dst ->
-        match p.storage with
-        | Compact s ->
-            let src = create (String.length s) in
-            String.iteri (fun i c -> Array1.unsafe_set src i (Char.code c)) s;
-            List.iter (whole dst ~src:(Array1.sub src)) boxes
-        | Contiguous None ->
-            List.iter
-              (fun b ->
-                fill dst b ~origin:zero ~dims:p.shape ~lo:b.start
-                  ~hi:(box_end b))
-              boxes
-        | Contiguous (Some at) -> (
-            match t.source with
-            | Part q ->
-                let src i n = Partial.bytes q ~pos:(at + i) n in
-                List.iter (whole dst ~src) boxes
-            | File _ ->
-                (* Each box's bytes in the file, from its first element's
-                   to past its last's. *)
-                let cs = strides p.shape e in
-                let offset idx =
-                  Array.fold_left ( + ) 0
-                    (Array.mapi (fun a v -> v * cs.(a)) idx)
-                in
-                List.iter
-                  (fun b ->
-                    let lo = offset b.start in
-                    let last = Array.map (fun h -> h - 1) (box_end b) in
-                    let length = offset last + e - lo in
-                    with_bytes t.source ~first:(at + lo) ~length (fun bytes ->
-                        let src i n = Array1.sub bytes (i - lo) n in
-                        whole dst b ~src))
-                  boxes)
-        | Chunked (_, dims) ->
-            let bytes_of = Array.fold_left ( * ) e dims in
-            (* The chunks come in C order, so their first rows never
-               decrease. A box opens once a chunk reaches its first row and
-               closes once a chunk starts past its last, so a chunk meets
-               the open boxes alone: those whose rows it shares, and those
-               about to close. *)
-            (* A box's or a chunk's first row, and the row past its last;
-               a scalar's one element is row 0. *)
-            let row a = if r = 0 then 0 else a.(0) in
-            let past a = if r = 0 then 1 else a.(0) in
-            let by_row a b = Int.compare (row a.start) (row b.start) in
-            let sorted = Array.of_list (List.stable_sort by_row boxes) in
-            let next = ref 0 and opened = ref [] in
-            List.iter
-              (fun (origin, record) ->
-                let top = Array.map2 ( + ) origin dims in
-                while
-                  !next < Array.length sorted
-                  && row sorted.(!next).start < past top
-                do
-                  opened := sorted.(!next) :: !opened;
-                  incr next
-                done;
-                opened :=
-                  List.filter (fun b -> past (box_end b) > row origin) !opened;
-                (* The part of each open box the chunk holds. *)
-                let parts =
-                  List.filter_map
-                    (fun b ->
-                      let lo = Array.map2 Int.max origin b.start in
-                      let hi = Array.map2 Int.min top (box_end b) in
-                      if Array.for_all2 ( < ) lo hi then Some (b, lo, hi)
-                      else None)
-                    !opened
-                in
-                match record with
-                | None ->
-                    List.iter
-                      (fun (b, lo, hi) -> fill dst b ~origin ~dims ~lo ~hi)
-                      parts
-                | Some c ->
-                    with_bytes t.source ~first:c.at ~length:c.stored
-                    @@ fun stored ->
-                    let chunk =
-                      try
-                        unfilter ~filters:p.filters ~mask:c.mask
-                          ~bytes:bytes_of stored c.stored
-                      with Fail.Malformed m ->
-                        Fail.malformedf "chunk at %s, byte %d: %s"
-                          (Fail.pp_shape origin) c.at m
-                    in
-                    List.iter
-                      (fun (b, lo, hi) ->
-                        into dst b ~src:(Array1.sub chunk) ~origin ~dims ~lo
-                          ~hi)
-                      parts)
-              records);
-  output p.e dims buf
+(* The bytes of a contiguous dataset at byte [at], of shape [dims] and elements
+   of [e] bytes, from the first element of box [b] to its last: the offset of
+   the first and their number. *)
+let extent ~dims e at b =
+  let cs = strides dims e in
+  let offset i = Array.fold_left ( + ) 0 (Array.map2 ( * ) i cs) in
+  let first = offset b.start in
+  let last = offset (Array.map (fun h -> h - 1) (box_end b)) in
+  (at + first, last + e - first)
+
+(* The boxes to read of a contiguous dataset for the box [b]: [b], or, where no
+   one piece of [file] holds the bytes from its first element to its last, the
+   rows of [b] along its last axis, whose bytes lie together: the bytes between
+   rows may be lacking, and are never copied. *)
+let runs file ~dims e at b =
+  let pos, n = extent ~dims e at b in
+  let rank = Array.length dims in
+  if rank = 0 || Partial.together file ~pos n then [ b ]
+  else begin
+    let shape = Array.make rank 1 in
+    shape.(rank - 1) <- b.shape.(rank - 1);
+    let rows = ref [] and out = ref b.out in
+    each b.start (box_end b) (fun i ->
+        let start = Array.copy i in
+        start.(rank - 1) <- b.start.(rank - 1);
+        rows := { start; shape; out = !out } :: !rows;
+        out := !out + box_bytes e { b with shape });
+    List.rev !rows
+  end
 
 (* The offsets of the chunks of [dims] a box covers, in C order. *)
 let covered dims b =
@@ -1433,96 +1277,176 @@ let covered dims b =
     List.rev !acc
   end
 
-(* The ranges a partial file lacks of what the boxes read, and the chunks
-   they read, each once with its record, in C order, after checking every
-   byte read lies in the file. *)
-let reads (t : t) p r boxes =
-  let e = p.e.bytes in
-  let length = length t.source in
-  match p.storage with
-  | Compact _ | Contiguous None -> []
-  | Contiguous (Some at) ->
-      let total = Array.fold_left ( * ) e p.shape in
-      Storage.within ~length ~pos:at total;
-      (match t.source with
-      | File _ -> ()
-      | Part q ->
-          let rank = Array.length p.shape in
-          let cs = strides p.shape e in
-          let lacks b =
-            if box_bytes e b > 0 then begin
-              let span = if rank = 0 then e else b.shape.(rank - 1) * e in
-              let row i =
-                let off = ref at in
-                for a = 0 to rank - 1 do
-                  let v = if a = rank - 1 then b.start.(a) else i.(a) in
-                  off := !off + (v * cs.(a))
-                done;
-                r.lacks := Partial.lacking q ~pos:!off span @ !(r.lacks)
-              in
-              if rank = 0 then row [||] else each b.start (box_end b) row
-            end
+(* The chunks the boxes cover of a dataset of plan [p], whose chunks of [dims]
+   elements the B-tree at [root] lists: each once, in C order, with its record,
+   whose stored bytes the file holds, or [None] for a chunk never written. *)
+let stored_chunks (t : header) p ~root ~dims boxes =
+  Partial.gather @@ fun lacks ->
+  let targets = List.sort_uniq compare (List.concat_map (covered dims) boxes) in
+  let r = { file = t.file; form = t.form; taken = ref 0 } in
+  let found =
+    match root with
+    | None -> Hashtbl.create 0
+    | Some root -> chunks r lacks ~rank:(Array.length dims) root targets
+  in
+  let bytes = Array.fold_left ( * ) p.e.bytes dims in
+  let chunk origin =
+    match Hashtbl.find_opt found origin with
+    | None -> (origin, None)
+    | Some c ->
+        Storage.within ~length:(Partial.length t.file) ~pos:c.at c.stored;
+        let bound =
+          List.fold_left
+            (fun n f -> if n > max_int / ratio f then max_int else n * ratio f)
+            c.stored p.filters
+        in
+        if bound < bytes then
+          Fail.malformedf "the chunk at %s holds %d bytes, too few for its %d"
+            (Fail.pp_shape origin) c.stored bytes;
+        let need () = Partial.need t.file ~pos:c.at c.stored in
+        ignore (Partial.attempt lacks need : unit option);
+        (origin, Some c)
+  in
+  List.map chunk targets
+
+(* The elements of the boxes, [dims] in all. What they take from the file is
+   read before the result is allocated, so that a partial file names all it
+   lacks. *)
+let read_boxes (t : header) p ~dims boxes =
+  Fail.file t.path @@ fun () ->
+  let e = p.e.bytes and r = Array.length p.shape in
+  let total = Array.fold_left ( * ) e dims in
+  let boxes = List.filter (fun b -> box_bytes e b > 0) boxes in
+  let span b = if r = 0 then e else b.shape.(r - 1) * e in
+  let row = List.fold_left (fun n b -> Int.max n (span b)) 0 boxes in
+  let filled = lazy (fill_row p.fill row) in
+  (* [into dst b ~src ~origin ~dims ~lo ~hi] copies the elements [lo] to [hi] of
+     [b], from [src] of [dims] elements from [origin]. *)
+  let into dst b ~src ~origin ~dims ~lo ~hi =
+    let dst = Array1.sub dst b.out (box_bytes e b) in
+    copy ~src ~origin ~dims ~e ~lo ~hi dst ~start:b.start ~shape:b.shape
+  in
+  let fill dst b ~origin ~dims ~lo ~hi =
+    let f = Lazy.force filled in
+    into dst b ~src:(fun _ n -> Array1.sub f 0 n) ~origin ~dims ~lo ~hi
+  in
+  let zero = Array.make r 0 in
+  let whole dst b ~src =
+    into dst b ~src ~origin:zero ~dims:p.shape ~lo:b.start ~hi:(box_end b)
+  in
+  (* [write dst] writes the boxes' elements. *)
+  let write =
+    match p.storage with
+    | Compact s ->
+        fun dst ->
+          let src = create (String.length s) in
+          String.iteri (fun i c -> Array1.unsafe_set src i (Char.code c)) s;
+          List.iter (whole dst ~src:(Array1.sub src)) boxes
+    | Contiguous None ->
+        fun dst ->
+          let fill b =
+            fill dst b ~origin:zero ~dims:p.shape ~lo:b.start ~hi:(box_end b)
           in
-          List.iter lacks boxes);
-      []
-  | Chunked (root, dims) ->
-      let targets =
-        List.sort_uniq compare (List.concat_map (covered dims) boxes)
-      in
-      let found =
-        match root with
-        | None -> Hashtbl.create 0
-        | Some root -> chunks r ~rank:(Array.length dims) root targets
-      in
-      let bytes = Array.fold_left ( * ) e dims in
-      List.map
-        (fun origin ->
-          match Hashtbl.find_opt found origin with
-          | None -> (origin, None)
-          | Some c ->
-              Storage.within ~length ~pos:c.at c.stored;
-              let bound =
-                List.fold_left
-                  (fun n f ->
-                    if n > max_int / ratio f then max_int else n * ratio f)
-                  c.stored p.filters
+          List.iter fill boxes
+    | Contiguous (Some at) ->
+        let all = Array.fold_left ( * ) e p.shape in
+        Storage.within ~length:(Partial.length t.file) ~pos:at all;
+        let runs =
+          Array.of_list (List.concat_map (runs t.file ~dims:p.shape e at) boxes)
+        in
+        let ranges = Array.map (extent ~dims:p.shape e at) runs in
+        let read =
+          Partial.reads t.file (Array.length ranges) (Array.get ranges)
+        in
+        fun dst ->
+          let copy i b =
+            let first = fst ranges.(i) - at in
+            read i @@ fun bytes ->
+            whole dst b ~src:(fun i n -> Array1.sub bytes (i - first) n)
+          in
+          Array.iteri copy runs
+    | Chunked (root, dims) ->
+        let chunks = stored_chunks t p ~root ~dims boxes in
+        let most =
+          List.fold_left
+            (fun n (_, c) ->
+              match c with Some c -> Int.max n c.stored | None -> n)
+            0 chunks
+        in
+        let read = Partial.reader t.file ~most in
+        fun dst ->
+          let bytes_of = Array.fold_left ( * ) e dims in
+          (* The chunks come in C order, so their first rows never
+             decrease. A box opens once a chunk reaches its first row and
+             closes once a chunk starts past its last, so a chunk meets
+             the open boxes alone: those whose rows it shares, and those
+             about to close. *)
+          (* A box's or a chunk's first row, and the row past its last;
+             a scalar's one element is row 0. *)
+          let row a = if r = 0 then 0 else a.(0) in
+          let past a = if r = 0 then 1 else a.(0) in
+          let by_row a b = Int.compare (row a.start) (row b.start) in
+          let sorted = Array.of_list (List.stable_sort by_row boxes) in
+          let next = ref 0 and opened = ref [] in
+          List.iter
+            (fun (origin, record) ->
+              let top = Array.map2 ( + ) origin dims in
+              while
+                !next < Array.length sorted
+                && row sorted.(!next).start < past top
+              do
+                opened := sorted.(!next) :: !opened;
+                incr next
+              done;
+              opened :=
+                List.filter (fun b -> past (box_end b) > row origin) !opened;
+              (* The part of each open box the chunk holds. *)
+              let parts =
+                List.filter_map
+                  (fun b ->
+                    let lo = Array.map2 Int.max origin b.start in
+                    let hi = Array.map2 Int.min top (box_end b) in
+                    if Array.for_all2 ( < ) lo hi then Some (b, lo, hi)
+                    else None)
+                  !opened
               in
-              if bound < bytes then
-                Fail.malformedf
-                  "the chunk at %s holds %d bytes, too few for its %d"
-                  (Fail.pp_shape origin) c.stored bytes;
-              (match t.source with
-              | File _ -> ()
-              | Part q ->
-                  let rs = Partial.lacking q ~pos:c.at c.stored in
-                  r.lacks := rs @ !(r.lacks));
-              (origin, Some c))
-        targets
+              match record with
+              | None ->
+                  List.iter
+                    (fun (b, lo, hi) -> fill dst b ~origin ~dims ~lo ~hi)
+                    parts
+              | Some c ->
+                  read ~pos:c.at c.stored @@ fun stored ->
+                  let chunk =
+                    try
+                      unfilter ~filters:p.filters ~mask:c.mask ~bytes:bytes_of
+                        stored c.stored
+                    with Fail.Malformed m ->
+                      Fail.malformedf "chunk at %s, byte %d: %s"
+                        (Fail.pp_shape origin) c.at m
+                  in
+                  List.iter
+                    (fun (b, lo, hi) ->
+                      into dst b ~src:(Array1.sub chunk) ~origin ~dims ~lo ~hi)
+                    parts)
+            chunks
+  in
+  let buf = B.create Rig.host total in
+  if total > 0 then B.write buf int8_unsigned write;
+  output p.e dims buf
 
-let reader_of (t : t) = { (reader t.source) with form = t.form }
-
-(* The result of [dims] elements that holds the boxes, or the ranges a
-   partial file lacks of them. *)
-let read_boxes (t : t) p ~dims boxes =
-  let r = reader_of t in
-  let reads () = Fail.file t.path (fun () -> reads t p r boxes) in
-  match walk r reads with
-  | Error rs -> Error rs
-  | Ok records ->
-      Ok (Fail.file t.path (fun () -> assemble t p ~dims ~boxes ~records))
-
-let window (t : t) ~start ~shape =
-  Fail.file t.name @@ fun () ->
+let window { header = t; source } ~start ~shape =
+  source.run @@ fun () ->
   let p = Fail.file t.path (fun () -> plan t) in
   box_error t ~start ~shape p.shape;
   read_boxes t p ~dims:shape [ { start; shape; out = 0 } ]
 
-let rows (t : t) ~row ~rows =
+let rows { header = t; source } ~row ~rows =
   let by = "Nx_io.Hdf5.rows" in
   if Array.length row <> Array.length rows then
     Fail.invalid_argf "%s: %d windows' rows and %d counts" by (Array.length row)
       (Array.length rows);
-  Fail.file t.name @@ fun () ->
+  source.run @@ fun () ->
   let p = Fail.file t.path (fun () -> plan t) in
   let rank = Array.length p.shape in
   if rank = 0 then Fail.invalid_argf "%s: %s is scalar, of no row" by t.path;
@@ -1552,25 +1476,18 @@ let rows (t : t) ~row ~rows =
     row;
   read_boxes t p ~dims:(Array.append [| !k |] cell) (List.rev !boxes)
 
-let values (t : t) =
-  let p = Fail.file t.name (fun () -> Fail.file t.path (fun () -> plan t)) in
-  match (t.source, p.storage) with
-  | File file, Contiguous (Some at) ->
-      Fail.file t.name @@ fun () ->
-      let total = Array.fold_left ( * ) p.e.bytes p.shape in
-      Fail.file t.path (fun () ->
-          Storage.within ~length:(B.length file) ~pos:at total);
-      Storage.value ~big:p.e.big
-        (B.view file ~first:at ~length:total)
-        p.e.dt (layout p.e p.shape)
-  | _ -> (
+let values { header = t; source } =
+  source.run @@ fun () ->
+  let p = Fail.file t.path (fun () -> plan t) in
+  match p.storage with
+  | Contiguous (Some at) ->
+      Fail.file t.path @@ fun () ->
+      let bytes = Array.fold_left ( * ) p.e.bytes p.shape in
+      let bytes = Partial.view t.file ~pos:at bytes in
+      Storage.value ~big:p.e.big bytes p.e.dt (layout p.e p.shape)
+  | Compact _ | Contiguous None | Chunked _ ->
       let start = Array.make (Array.length p.shape) 0 in
-      match window t ~start ~shape:p.shape with
-      | Ok x -> x
-      | Error rs ->
-          let at, n = List.hd rs in
-          Fail.malformedf "%s: the partial file lacks bytes %d to %d" t.name at
-            (at + n - 1))
+      read_boxes t p ~dims:p.shape [ { start; shape = p.shape; out = 0 } ]
 
 (* Strings (FMT3, IV.A.2.d, class 3): the padding types. *)
 
@@ -1586,10 +1503,10 @@ let trim c s =
   done;
   String.sub s 0 !n
 
-let strings (t : t) (Nx.P x) =
+let strings (t : header) (Nx.P x) =
   let by = "Nx_io.Hdf5.strings" in
   let e, pad =
-    Fail.file t.name @@ fun () ->
+    Fail.file (Partial.name t.file) @@ fun () ->
     Fail.file t.path @@ fun () ->
     let e = element (required t datatype_kind "datatype") 0 in
     match e.pad with
@@ -1672,7 +1589,7 @@ let attr s =
   { key; shared; dt; ds; at }
 
 (* The attributes of [t]'s header, each with its message's data. *)
-let attrs (t : t) =
+let attrs (t : header) =
   (match message t attribute_info with
   | Some s ->
       (* The attribute info message (FMT3, IV.A.2.v): a version, flags,
@@ -1689,12 +1606,12 @@ let attrs (t : t) =
       if m.kind <> attribute_kind then None else Some (attr m.data, m.data))
     t.messages
 
-let attributes (t : t) =
-  Fail.file t.name @@ fun () ->
+let attributes (t : header) =
+  Fail.file (Partial.name t.file) @@ fun () ->
   Fail.file t.path @@ fun () -> List.map (fun (a, _) -> a.key) (attrs t)
 
-let attribute (t : t) name =
-  Fail.file t.name @@ fun () ->
+let attribute (t : header) name =
+  Fail.file (Partial.name t.file) @@ fun () ->
   Fail.file t.path @@ fun () ->
   match List.find_opt (fun (a, _) -> a.key = name) (attrs t) with
   | None -> Fail.malformedf "no attribute named %S" name
@@ -1713,26 +1630,21 @@ let attribute (t : t) name =
             done);
       output e shape buf
 
-(* Results: the reads above raise [Fail.Malformed], which each public read
-   returns as an error. *)
-
-let decode p = Fail.partial (fun () -> decode p)
-let shape t = Fail.result (fun () -> shape t)
-let chunk t = Fail.result (fun () -> chunk t)
-let attributes t = Fail.result (fun () -> attributes t)
-let attribute t name = Fail.result (fun () -> attribute t name)
-let values t = Fail.result (fun () -> values t)
-let window t ~start ~shape = Fail.partial (fun () -> window t ~start ~shape)
-let read_rows = rows
-let rows t ~row ~rows = Fail.partial (fun () -> read_rows t ~row ~rows)
-let strings t x = Fail.result (fun () -> strings t x)
+(* Results: the reads of a header above raise [Fail.Malformed], which each
+   public read returns as an error. *)
 
 module Group = struct
-  type t = group
+  type t = header
 
   let path (g : t) = g.path
-  let attributes = attributes
-  let attribute = attribute
+  let attributes g = Fail.result (fun () -> attributes g)
+  let attribute g name = Fail.result (fun () -> attribute g name)
 end
+
+let shape t = Fail.result (fun () -> shape t.header)
+let chunk t = Fail.result (fun () -> chunk t.header)
+let attributes t = Group.attributes t.header
+let attribute t name = Group.attribute t.header name
+let strings t x = Fail.result (fun () -> strings t.header x)
 
 let lookup3 ?(init = 0) s = hash ~init s (String.length s)
