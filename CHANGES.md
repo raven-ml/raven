@@ -247,6 +247,11 @@ New:
 - `Nx.attention` under `Nx.causal` and no lengths takes 15 to 30 µs less a call
   on an RTX 5000 Ada, outside `Rune.jit`: the constants of its mask are folded
   before the GPU reads it.
+- A draw of `Nx.Rng` without `~key` binds its key and its positions into the
+  sampler's program in one pass, where it took two, with the same bits: on one
+  performance core of a Core Ultra 5 235, one element of `Nx.Rng.normal` takes
+  3.5 µs, from 4.9, of `gamma` 32 µs, from 51, and of `poisson` 0.20 ms, from
+  0.33.
 - On the CPU, maps that hold many values at once, as the draws of `Nx.Rng` do,
   run over longer blocks, with the same bits: on one performance core of a Core
   Ultra 5 235, 64K draws of `Nx.Rng.poisson` take 18.7 ms, from 49.3, and of

@@ -202,23 +202,22 @@ let position shape keys =
   done;
   match !flat with None -> u64 0L | Some f -> E.bitcast D.Uint64 f
 
-(* [prog] with its operand [k] the value of [x], over its other operands in
-   order: a read of [In i] for [i > k] reads [In (i - 1)]. Binding an
-   operand to an expression of coordinates gives each element a value
-   computed from its index, as [draw] binds its position. *)
-let bind (prog : P.t) k x =
-  let ins =
-    Iarray.init (Iarray.length prog.ins - 1) (fun i ->
-        Iarray.get prog.ins (if i < k then i else i + 1))
-  in
-  let shift : P.node -> E.any option = function
-    | In i when i = k -> Some x
-    | In i when i > k ->
+(* The sampler program [prog] over [loads], its parameters after its key, with
+   its position the value of [position], an expression of coordinates, and
+   its key that of [key] where given: [loads] are then the parameters alone. *)
+let bind ?key (prog : P.t) loads position =
+  let dtype (Value.Any x) = D.Any (Prim.dtype x) in
+  let ins = Iarray.of_array (Array.map dtype loads) in
+  let gone = Iarray.length prog.ins - Iarray.length ins in
+  let leaf : P.node -> E.any option = function
+    | In i when i = key_operand -> key
+    | In i when i = position_operand -> Some (E.any position)
+    | In i ->
         let (D.Any dt) = Iarray.get prog.ins i in
-        Some (E.any (E.input (i - 1) dt))
+        Some (E.any (E.input (i - gone) dt))
     | _ -> None
   in
-  P.subst ~ins shift prog
+  P.subst ~ins leaf prog
 
 (* Where a draw's key comes from: [Key k], which its program reads as
    operand 0, or [Words w], one key's two words as one uint64, the first
@@ -300,10 +299,10 @@ let drawn ~by ~params ?at source dt s prog =
     Array.init rank (fun a ->
         if a < first || a >= first + b then 1 else batch.(a - first))
   in
-  let prog = bind prog position_operand (E.any (position shape keys)) in
+  let position = position shape keys in
   match source with
   | Words w ->
-      let prog = bind prog key_operand (E.any (u64 w)) in
+      let prog = bind ~key:(E.any (u64 w)) prog params position in
       map dispatched ~by ?at shape prog dt params
   | Key k ->
       (* Without parameters, a draw from a host scope's words is a creation at
@@ -323,7 +322,8 @@ let drawn ~by ~params ?at source dt s prog =
       in
       let w = Eval.broadcast ~by shape w in
       let w = match at with None -> w | Some p -> read_at ~by p w in
-      map dispatched ~by shape prog dt (Array.append [| Value.Any w |] params)
+      let loads = Array.append [| Value.Any w |] params in
+      map dispatched ~by shape (bind prog loads position) dt loads
 
 (* A draw made at a sum is the draw made where the sum lies closed, placed
    there: on each group's first device. *)

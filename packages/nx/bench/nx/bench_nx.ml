@@ -585,6 +585,10 @@ let rng_rows =
         (fun (key, rates) -> draw (Nx.Rng.poisson ~key rates));
       Thumper.bench_with_setup "normal-f32-1" ~setup:key (fun key ->
           draw (Nx.Rng.normal ~key D.Float32 [| 1 |]));
+      (* The scope's key, computed and written into the draw's program. *)
+      Thumper.bench_with_setup "normal-f32-1-scope" ~setup:key (fun key ->
+          Nx.Rng.with_key key (fun () ->
+              draw (Nx.Rng.normal D.Float32 [| 1 |])));
       Thumper.bench_with_setup "beta-f32-1" ~setup:(keyed [| 1 |] 2.)
         (fun (key, one) -> draw (Nx.Rng.beta ~key one one));
       (* Rows of 8, each one gamma draw per element and an integer row sum. *)
