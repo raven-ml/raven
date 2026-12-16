@@ -354,6 +354,8 @@ let laws ~name b =
             (on (test_huge_pivot bounds));
           test "QR of matrices scaled to the ends of the exponent range"
             (on test_qr_scaled);
+          test "QR of fewer rows than columns, after one of NaN"
+            (on test_qr_wide);
           test
             "QR of runs of rows apart in the exponent range, or with an \
              element not finite"

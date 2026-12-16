@@ -2574,6 +2574,25 @@ let test_qr_scaled (b : Support.backend) () =
         (Any Complex128, f64);
       ]
 
+(* QR of matrices of fewer rows than columns in one launch, each after a QR of
+   as many columns whose results are NaN. Every core of a GPU ran that one, and
+   a group starts with what the last left in its memory: a sum over the columns
+   past the last reflector would read its NaN. *)
+let test_qr_wide (b : Support.backend) () =
+  let nans = { Complex.re = Float.nan; im = Float.nan } in
+  List.iter
+    (fun dt ->
+      List.iter
+        (fun (m, n) ->
+          let shape = [| 2048; n; n |] in
+          let v = Array.make (2048 * n * n) nans in
+          ignore (run b (Qr Reduced) [| of_values dt shape v |]);
+          let msg = Format.asprintf "%a %dx%d" pp_dtype dt m n in
+          qr_in_range b ~msg dt ~e:0 [| 256 |] m n
+            (rows_scaled ~batch:[| 256 |] dt m n (fun _ -> 1.)))
+        [ (1, 2); (1, 3); (2, 5); (7, 8); (3, 16); (15, 16) ])
+    D.[ Any Float32; Any Complex64; Any Float64; Any Complex128 ]
+
 (* The unblocked algorithm on the host *)
 
 (* Arithmetic of a routine's format, on doubles holding its values: a

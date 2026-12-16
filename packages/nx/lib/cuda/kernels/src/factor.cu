@@ -976,12 +976,14 @@ template <typename T> __device__ void qr_panel(const la_qr_params &p) {
   }
   s.larft(gram);
   if (!p.q) return;
-  /* The whole matrix: M = T V1ᴴ (w × qc), Q = I − V M, R. */
+  /* The whole matrix: M = T V1ᴴ (steps × qc), Q = I − V M, R. A panel
+     wider than its rows has [steps] reflectors: T's later columns were
+     never written, so no sum reads them. */
   const int64_t qc = p.qc;
   for (int64_t c = lane; c < qc; c += G)
-    for (int64_t r = 0; r < w; r++) {
+    for (int64_t r = 0; r < steps; r++) {
       T x = zero<T>();
-      for (int64_t s2 = r; s2 < w; s2++) x = mac(x, ts[r * w + s2], conj_(s.vd(tile + c * s.ldt, c, s2)));
+      for (int64_t s2 = r; s2 < steps; s2++) x = mac(x, ts[r * w + s2], conj_(s.vd(tile + c * s.ldt, c, s2)));
       M[r * qc + c] = x;
     }
   s.sync();
@@ -989,7 +991,7 @@ template <typename T> __device__ void qr_panel(const la_qr_params &p) {
   for (int64_t i = 0; i < m; i++)
     for (int64_t c = lane; c < qc; c += G) {
       T x = i == c ? one<T>() : zero<T>();
-      for (int64_t s2 = 0; s2 < w && s2 <= i; s2++) x = nmac(x, s.vd(tile + i * s.ldt, i, s2), M[s2 * qc + c]);
+      for (int64_t s2 = 0; s2 < steps && s2 <= i; s2++) x = nmac(x, s.vd(tile + i * s.ldt, i, s2), M[s2 * qc + c]);
       qo[i * qc + c] = x;
     }
   T *ro = (T *)p.r + z * qc * p.n;
