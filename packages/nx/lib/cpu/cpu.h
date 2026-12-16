@@ -1061,9 +1061,8 @@ void nx_cpu_prog_reads(const nx_cpu_prog *j, int o, uint8_t *loads,
    at its cost (nx_cpu_kind_cost). */
 double nx_cpu_prog_cost(const nx_cpu_prog *j);
 
-/* Whether a run of [j] could not have an arena or its tables on the heap,
-   as a program of many values or operands needs: its outputs are then
-   unspecified. */
+/* Whether a block of [j] could not have its arena or its tables in the
+   thread's scratch: its outputs are then unspecified. */
 int nx_cpu_prog_failed(const nx_cpu_prog *j);
 
 /* Sorts of 64-bit keys with their positions (sort.c, index.c) */

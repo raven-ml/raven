@@ -232,6 +232,11 @@ New:
 - `Nx.attention` under `Nx.causal` and no lengths takes 15 to 30 µs less a call
   on an RTX 5000 Ada, outside `Rune.jit`: the constants of its mask are folded
   before the GPU reads it.
+- On the CPU, maps that hold many values at once, as the draws of `Nx.Rng` do,
+  run over longer blocks, with the same bits: on one performance core of a Core
+  Ultra 5 235, 64K draws of `Nx.Rng.poisson` take 18.7 ms, from 49.3, and of
+  `gamma` 3.6 ms, from 4.1, and `Nx.Rng.permute` of 16K positions 31 ms, from
+  97.
 - On the CPU, `Nx.top_k` of up to 64 elements passes over the blocks of a slice
   that hold none of its greatest, with the same bits: on a Core Ultra 5 235, the
   10 greatest of 1M float32 elements take 0.32 ms on one core, from 2.7, and the

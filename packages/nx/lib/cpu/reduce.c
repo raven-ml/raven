@@ -3106,10 +3106,13 @@ static value run(const call *c, value vp, value vrs, int single, int rank,
      The identity's one copy is in the thread's kept scratch; a program's are
      on the heap, as many as its loads, so that the thread's kept buffers hold
      no more than the program's loop, each reduction's two carrier copies, all
-     held while they run, and their work, with the terms several reductions
-     share (Sharing): four for one reduction, and past KEPT the thread takes
-     fresh ones (job.c). The program's loop is in the kept scratch, taken
-     after the door and given back before its end: nothing raises between. */
+     held while they run, their work, the terms a unit's passes (center_units)
+     or several reductions (Sharing) share, and, while a block of terms is
+     computed, the map's arena and tables where they are not on the stack
+     (map.c): seven for one reduction. Past KEPT, as for three Moments into a
+     narrow dtype, the thread takes fresh ones (job.c), an arena's at each
+     block. The program's loop is in the kept scratch, taken after the door
+     and given back before its end: nothing raises between. */
   home h = g != NULL ? HEAP : KEPT_SCRATCH;
   nx_array identity_load, *loads = &identity_load;
   int copied = 0, oom = 0;

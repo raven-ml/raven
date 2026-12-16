@@ -11,9 +11,9 @@
    is that index's place in C order, from which each coordinate is
    divided out. The loop is walked in blocks. Per block, plane by
    plane, the nodes that compute run in order over values held in slots of
-   an arena on the stack, through rows.c's rows, as apply.c's kinds do.
-   Each node that runs writes its value's view, where the plane's rows of
-   it lie, into the arena, and a node reads its operands' views there:
+   an arena, through rows.c's rows, as apply.c's kinds do. Each node that
+   runs writes its value's view, where the plane's rows of it lie, into
+   the arena, and a node reads its operands' views there:
 
    - a load held in its own dtype whose rows are contiguous is read in
      place;
@@ -53,12 +53,9 @@
    Slots go by liveness: a value is held from the node that computes it to
    the last node or output that reads it, and a slot is free once its value
    is no longer held, so that a node never writes a slot it reads. The
-   arena is cut into one slot per value held at once, and TEMPS more where
-   a node casts or holds a dtype other than its carrier, so that the more
-   values a program holds, the fewer elements a block has, down to LEAST.
-   An arena of more than ARENA bytes, as a program of many values of a
-   wide dtype needs, comes from the heap in place of the stack, once per
-   block the walk runs at a time: a block puts it back for the next.
+   arena has one slot per value held at once, and TEMPS more where a node
+   casts or holds a dtype other than its carrier. It is on the stack up to
+   STACK bytes, else in the thread's kept scratch (nx_cpu_take).
 
    Every load is plain: nx_cpu.ml realises a padded one first. */
 
@@ -73,20 +70,9 @@
 
 #include "cpu.h"
 
-/* A block's values live in an arena: a slot for each value the program
-   holds at once, and where needed TEMPS temporaries, which a node decodes
-   its operands into and computes in before it encodes. A program that
-   holds HELD values gets LEAST elements of the widest carrier,
-   complex128's, a slot in ARENA bytes; one that holds fewer gets longer
-   blocks, up to SLOT bytes a slot; one that holds more gets LEAST
-   elements of its widest carrier a slot. The arena is on the stack up to
-   ARENA bytes, past them from the heap: at a carrier of one byte, up to
-   1040 values stay on the stack. After the slots, the view of each node's
-   value in the plane, which take their bytes of ARENA first. */
-#define HELD 256
+/* The temporaries a node decodes its operands into and computes in before
+   it encodes. */
 #define TEMPS 4
-#define LEAST 16
-#define ARENA ((HELD + TEMPS) * LEAST * 16)
 
 /* The most bytes a slot holds. Slots of half apply.c's NX_CPU_SLOT ran
    faster on both machines: on the M1 Max map-add-f32-1M took 23.6 us in 8
@@ -95,6 +81,18 @@
    in a simulated 48 KiB L1, map-6-f32-1M in 16 KiB slots took 3% fewer
    instructions and missed on 57% more writes. */
 #define SLOT (8 * 1024)
+
+/* The most bytes an arena's slots take, past which each is cut to its
+   share, a cache line at least: the more elements a block has, the fewer
+   times each node is entered, until the slots outgrow the L2. A draw of
+   Nx.Rng.poisson, whose program holds 50 values, took 316 ns at 128 KiB on
+   a Core Ultra 5 235, 302 at 256, 295 at 384 and 291 at 512 and 1024. */
+#define ARENA (384 * 1024)
+
+/* The most bytes an arena takes on the stack. In the kept scratch, the
+   7-slot arena of Nx.Rng.bernoulli slowed 1M draws by 4% at ten threads on
+   the same machine. */
+#define STACK (64 * 1024)
 
 /* The bytes of the cache line a slot starts on. */
 #define LINE 64
@@ -125,6 +123,7 @@ typedef struct {
   int64_t yw[3]; /* their held dtypes' widths */
   int arity;  /* of the kinds of one to three operands; 0 otherwise */
   int slot;   /* its slot, or -1 for a value read elsewhere */
+  int owner;  /* step k's: the latest value slot k held */
   int alias;  /* the node whose value it is, itself no alias, or -1 */
   int last;   /* the last node that reads its value; an output's is past all */
   int k;      /* In: its loop operand */
@@ -146,8 +145,7 @@ typedef struct {
   const nx_array *a;
   int n, nouts, nnodes;
   int index; /* the index's loop operand, or -1 */
-  struct heap *heap; /* the arenas past ARENA bytes */
-  struct heap *tabs; /* a block's tables past NX_MAX_OPERANDS operands */
+  int *failed; /* set where a block's scratch cannot be had */
   /* The loop's extents, and the product of those past each axis. */
   int64_t extent[NX_MAX_RANK], inner[NX_MAX_RANK];
   const step *s;
@@ -156,8 +154,6 @@ typedef struct {
   int nheld; /* the values held at once: their slots come first */
   int temps; /* TEMPS where a node casts or is not of its carrier, else 0 */
   int w;     /* the bytes of the widest carrier a block holds */
-  int64_t views; /* the bytes of a plane's views, one a node, after its
-                    slots in the arena */
 } prog;
 
 /* A value of a plane: row r's element i at p + r·s1 + i·s0·w bytes, w its
@@ -660,45 +656,11 @@ static inline __attribute__((always_inline)) void store(const prog *j,
   nx_cpu_unstage(a, &b, 0, v.p, v.s1, h);
 }
 
-/* Arenas, or a block's tables, on the heap, of [bytes] each, which a
-   walk's blocks share: a block takes a spare one or allocates one, and
-   puts it back, so a walk allocates as many as it runs blocks at once;
-   past SPARES spares, one given back is freed. [failed] is set where one
-   cannot be had; [made] is set once one is allocated, so that walks whose
-   blocks all fit on the stack, as a small map's do, free nothing. */
-#define SPARES 64
-
-struct heap {
-  int64_t bytes;
-  void *spare[SPARES];
-  int failed, made;
-};
-
-static void *arena_take(struct heap *h) {
-  for (int i = 0; i < SPARES; i++) {
-    void *p = __atomic_exchange_n(&h->spare[i], NULL, __ATOMIC_ACQ_REL);
-    if (p != NULL) return p;
-  }
-  void *p = malloc((size_t)h->bytes);
-  if (p == NULL) __atomic_store_n(&h->failed, 1, __ATOMIC_RELAXED);
-  else __atomic_store_n(&h->made, 1, __ATOMIC_RELAXED);
+/* [bytes] of the thread's kept scratch, or NULL, having noted it in [j]. */
+static void *take(const prog *j, int64_t bytes) {
+  void *p = nx_cpu_take(bytes);
+  if (p == NULL) __atomic_store_n(j->failed, 1, __ATOMIC_RELAXED);
   return p;
-}
-
-/* Frees [h]'s spares, once its walks have ended. */
-static void heap_end(struct heap *h) {
-  if (!__atomic_load_n(&h->made, __ATOMIC_RELAXED)) return;
-  for (int i = 0; i < SPARES; i++) free(h->spare[i]);
-}
-
-static void arena_give(struct heap *h, void *p) {
-  for (int i = 0; i < SPARES; i++) {
-    void *none = NULL;
-    if (__atomic_compare_exchange_n(&h->spare[i], &none, p, 0,
-                                    __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
-      return;
-  }
-  free(p);
 }
 
 /* A block of the map's operands: [n2] planes of [n1] rows of [n0]
@@ -722,13 +684,13 @@ typedef struct {
 static inline __attribute__((always_inline)) void planes(
     const block_tables *b, const prog *j, const sink *terms, int64_t first,
     int64_t *t, int own, view own_v) {
-  /* The arena, as long as the block needs, on a cache line, its slots and
-     then its views: on the stack up to ARENA bytes, else from the heap. */
+  /* The arena, as long as the block needs, on a cache line: its slots, then
+     its views. */
   int64_t bytes = (b->n0 * b->n1 * j->w + LINE - 1) & -(int64_t)LINE;
   int64_t slots = (j->nheld + j->temps) * bytes;
-  int64_t size = slots + j->views + LINE;
-  uint8_t stack[size <= ARENA + LINE ? size : 1];
-  uint8_t *room = size <= ARENA + LINE ? stack : arena_take(j->heap);
+  int64_t size = slots + j->nnodes * (int64_t)sizeof(view) + LINE;
+  uint8_t stack[size <= STACK ? size : 1];
+  uint8_t *room = size <= STACK ? stack : take(j, size);
   if (room == NULL) return;
   int64_t *at = t, *s0 = t + j->n;
   uint8_t *arena = room + (LINE - (uintptr_t)room % LINE) % LINE;
@@ -749,7 +711,7 @@ static inline __attribute__((always_inline)) void planes(
     for (int i = j->first; i >= 0; i = j->s[i].next) run(j, &f, i);
     for (int o = 0; o < j->nouts; o++) store(j, &f, o);
   }
-  if (room != stack) arena_give(j->heap, room);
+  if (room != stack) nx_cpu_give(room);
 }
 
 static void block(const nx_cpu_block *b, void *ctx) {
@@ -764,8 +726,8 @@ static void block(const nx_cpu_block *b, void *ctx) {
    output 0 among them, as many as a block holds beside the virtual
    operand, which follows them (cpu.h, Places): the walk's tiles and the
    rows it gives each block follow them. Each block places every operand
-   from the virtual one's positions, in tables of TABLES rows taken from
-   the prog's [tabs]. The walk's order decides no bit, so such a map
+   from the virtual one's positions, in tables of TABLES rows of the
+   thread's scratch. The walk's order decides no bit, so such a map
    computes what a block of all its operands would. */
 typedef struct {
   const prog *j;
@@ -777,7 +739,7 @@ static void wide_block(const nx_cpu_block *b, void *ctx) {
   const wide *w = ctx;
   const prog *j = w->j;
   int n = j->n, v = w->v;
-  int64_t *t = arena_take(j->tabs);
+  int64_t *t = take(j, TABLES * n * (int64_t)sizeof *t);
   if (t == NULL) return;
   nx_cpu_places_at(&w->pl, b->at[v], t);
   nx_cpu_places_along(&w->pl, b->s0[v], t + n);
@@ -785,7 +747,7 @@ static void wide_block(const nx_cpu_block *b, void *ctx) {
   nx_cpu_places_along(&w->pl, b->s2[v], t + 3 * n);
   block_tables x = {b->n0, b->n1, b->n2, t, t + n, t + 2 * n, t + 3 * n};
   planes(&x, j, NULL, 0, t + 4 * n, -1, (view){NULL, 0, 0});
-  arena_give(j->tabs, t);
+  nx_cpu_give(t);
 }
 
 /* Decoding */
@@ -818,10 +780,9 @@ static void const_of(step *s) {
 }
 
 /* Fills the steps [s], copied from a program of [nn] nodes and outputs
-   [outs] over a loop of rank [rank], and answers NX_OK, NX_SHAPE for a
-   coordinate past the rank, or -1 where memory runs out; on NX_OK
-   [index] says whether a coordinate reads the index and [slots] counts
-   the values held at once. */
+   [outs] over a loop of rank [rank], and answers NX_OK, or NX_SHAPE for a
+   coordinate past the rank; on NX_OK [index] says whether a coordinate
+   reads the index and [slots] counts the values held at once. */
 static int decode(step *s, int nn, int nouts, const int32_t *outs, int rank,
                   int *index, int *slots) {
   *index = 0;
@@ -895,21 +856,16 @@ static int decode(step *s, int nn, int nouts, const int32_t *outs, int rank,
         s[x].h == s[x].dt && y->h == y->dt && y->wh == s[x].wh)
       s[x].out = o;
   }
-  /* A value takes the first slot whose value is no longer held: owner[k]
-     is slot k's latest value. */
-  int local[HELD], *owner = local;
-  if (nn > HELD && (owner = malloc(sizeof(int) * (size_t)nn)) == NULL)
-    return -1;
+  /* A value takes the first slot whose value is no longer held. */
   *slots = 0;
   for (int i = 0; i < nn; i++) {
     if (s[i].alias >= 0 || s[i].tag == NX_NODE_CONST) continue;
     int k = 0;
-    while (k < *slots && s[owner[k]].last >= i) k++;
+    while (k < *slots && s[s[k].owner].last >= i) k++;
     if (k == *slots) (*slots)++;
-    owner[k] = i;
+    s[k].owner = i;
     s[i].slot = k;
   }
-  if (owner != local) free(owner);
   return NX_OK;
 }
 
@@ -1032,34 +988,27 @@ static void plan(prog *j, step *s, int nn, const nx_array *a) {
 
 /* Decodes the program copied into the steps [s], of [nn] nodes and outputs
    [outs], into [j] over the [n] operands [a], its outputs first and of the
-   loop's shape, the index after them where a coordinate reads it, its
-   arenas past ARENA bytes from [heap] and a wide block's tables from
-   [tabs]; sets [most], the elements a block holds. [outs] outlives [j]. */
+   loop's shape, the index after them where a coordinate reads it, noting a
+   block's failure in [failed]; sets [most], the elements a block holds.
+   [outs] outlives [j]. */
 static int setup(prog *j, step *s, int nn, int nouts, const int32_t *outs,
-                 nx_array *a, int n, struct heap *heap, struct heap *tabs,
-                 int64_t *most) {
+                 nx_array *a, int n, int *failed, int64_t *most) {
   int index, slots, e;
   if ((e = decode(s, nn, nouts, outs, a[0].rank, &index, &slots))) return e;
   *j = (prog){.a = a, .n = n, .nouts = nouts, .nnodes = nn, .index = -1,
-              .heap = heap, .tabs = tabs, .s = s, .outs = outs,
-              .nheld = slots, .temps = temps(s, nn), .w = widest(s, nn),
-              .views = nn * (int64_t)sizeof(view)};
+              .failed = failed, .s = s, .outs = outs, .nheld = slots,
+              .temps = temps(s, nn), .w = widest(s, nn)};
   plan(j, s, nn, a);
   if (index) {
     a[n] = index_of(&a[0], j->extent, j->inner);
     j->index = j->n++;
   }
-  tabs->bytes = TABLES * j->n * (int64_t)sizeof(int64_t);
   /* A program of constants alone holds nothing in the arena: its blocks
-     take SLOT bytes, as one of few slots does. The views take their bytes
-     of ARENA first. */
+     take SLOT bytes, as one of few slots does. */
   int held = slots + j->temps;
-  int64_t bytes = held > 0 ? (ARENA - j->views) / held / LINE * LINE : SLOT;
+  int64_t bytes = ARENA / (held > 0 ? held : 1) / LINE * LINE;
   if (bytes > SLOT) bytes = SLOT;
-  if (bytes < LEAST * j->w) bytes = LEAST * j->w;
-  /* A block's arena takes at most its slots of [bytes] and its views, on
-     a cache line. */
-  heap->bytes = held * ((bytes + LINE - 1) / LINE * LINE) + j->views + LINE;
+  if (bytes < LINE) bytes = LINE;
   *most = bytes / j->w;
   return NX_OK;
 }
@@ -1105,14 +1054,14 @@ static int walk_wide(const prog *j, nx_array *a, int64_t (*rows)[NX_MAX_RANK],
 static int run_map(step *s, int nn, int nouts, const int32_t *outs,
                    nx_array *a, int n, int64_t (*rows)[NX_MAX_RANK],
                    int64_t *first) {
-  struct heap heap = {0}, tabs = {0};
+  int failed = 0;
   prog j;
   int64_t most;
   /* A program whose nodes' and operands' analysis costs a release's worth
      is analysed with the lock released, whatever its walk costs. */
   int early = nn + n > NX_CPU_ITEMS, released = 0;
   if (early) released = nx_cpu_release(NX_CPU_RELEASE_BYTES, n, a);
-  int e = setup(&j, s, nn, nouts, outs, a, n, &heap, &tabs, &most);
+  int e = setup(&j, s, nn, nouts, outs, a, n, &failed, &most);
   nx_loop l;
   if (!e && rows != NULL)
     e = walk_wide(&j, a, rows, first, most, early, &released);
@@ -1123,9 +1072,7 @@ static int run_map(step *s, int nn, int nouts, const int32_t *outs,
     nx_cpu_walk(j.n, a, &l, most, per, block, &j);
   }
   nx_cpu_reacquire(released);
-  heap_end(&heap);
-  heap_end(&tabs);
-  return heap.failed || tabs.failed ? -1 : e;
+  return failed ? -1 : e;
 }
 
 /* Copies the program at the root [vp], a Prog.t, into the steps [s], one
@@ -1203,7 +1150,7 @@ struct nx_cpu_prog {
   nx_array a_local[NX_MAX_OPERANDS];
   void *owned;
   prog j;
-  struct heap heap, tabs;
+  int failed;
   int64_t most;
 };
 
@@ -1279,8 +1226,6 @@ nx_cpu_prog *nx_cpu_prog_copy(const value *vp) {
 
 void nx_cpu_prog_free(nx_cpu_prog *g) {
   if (g == NULL) return;
-  heap_end(&g->heap);
-  heap_end(&g->tabs);
   if (g->s != g->local) free(g->s);
   free(g->owned);
   keep_spare(g);
@@ -1357,8 +1302,7 @@ void nx_cpu_prog_reads(const nx_cpu_prog *g, int o, uint8_t *loads,
 }
 
 int nx_cpu_prog_failed(const nx_cpu_prog *g) {
-  return __atomic_load_n(&g->heap.failed, __ATOMIC_RELAXED) ||
-         __atomic_load_n(&g->tabs.failed, __ATOMIC_RELAXED);
+  return __atomic_load_n(&g->failed, __ATOMIC_RELAXED);
 }
 
 int nx_cpu_prog_bind(nx_cpu_prog *g, const nx_array *a, int rank,
@@ -1374,7 +1318,7 @@ int nx_cpu_prog_bind(nx_cpu_prog *g, const nx_array *a, int rank,
   }
   for (int k = 0; k < g->nins; k++) g->a[g->nouts + k] = a[k];
   int e = setup(&g->j, g->s, g->nn, g->nouts, g->outs, g->a,
-                g->nouts + g->nins, &g->heap, &g->tabs, &g->most);
+                g->nouts + g->nins, &g->failed, &g->most);
   if (!e) *index = g->j.index >= 0;
   return e;
 }
@@ -1392,9 +1336,11 @@ static void terms_of(const nx_cpu_prog *g, const nx_cpu_places *pl,
   int n = j->n, nouts = g->nouts;
   /* The block's tables, the first positions of each piece, and the two
      its planes rewrite: on the stack up to NX_MAX_OPERANDS operands, else
-     taken from [tabs]. The outputs, stored as terms, step nowhere. */
+     in the thread's scratch. The outputs, stored as terms, step nowhere. */
   int64_t local[TABLES * NX_MAX_OPERANDS], *t = local;
-  if (n > NX_MAX_OPERANDS && (t = arena_take(j->tabs)) == NULL) return;
+  if (n > NX_MAX_OPERANDS &&
+      (t = take(j, TABLES * n * (int64_t)sizeof *t)) == NULL)
+    return;
   int64_t *at = t, *b0 = t + n, *b1 = t + 2 * n, *c = t + 3 * n;
   for (int k = 0; k < nouts; k++) {
     at[k] = b1[k] = 0;
@@ -1422,7 +1368,7 @@ static void terms_of(const nx_cpu_prog *g, const nx_cpu_places *pl,
       if (own >= 0) v.p += r * own_v.s1 + i * width(g->ins[own - nouts]);
       planes(&x, j, out, r * n0 + i, t + 4 * n, own, v);
     }
-  if (t != local) arena_give(j->tabs, t);
+  if (t != local) nx_cpu_give(t);
 }
 
 void nx_cpu_prog_terms(const nx_cpu_prog *g, const nx_cpu_places *pl,
