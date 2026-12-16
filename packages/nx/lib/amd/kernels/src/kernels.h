@@ -1362,11 +1362,10 @@ enum {
   NX_LA_SLOT_HEAD = 32,
   /* QR's sums over rows: blocks of NX_LA_QBLK rows from row 0. */
   NX_LA_QBLK = 256,
-  /* qr_panel's stages with P > 1: a step's first and second launch, and
-     the Gram pairs' launches. */
-  NX_LA_QR_STEP_A = 1,
-  NX_LA_QR_STEP_B = 2,
-  NX_LA_QR_STEP_G = 3,
+  /* qr_panel's stages with P > 1: the steps' launches and the Gram
+     pairs'. */
+  NX_LA_QR_STEP = 1,
+  NX_LA_QR_PAIRS = 2,
 };
 
 /* trsm: x <- op(l)^-1 x for the lower triangular n x n view op(l), n at

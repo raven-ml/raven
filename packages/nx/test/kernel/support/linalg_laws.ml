@@ -2517,10 +2517,39 @@ let fixed ?(seed = 7) ?(triangle = Nx_kernel.Lower) ?(adjoint = false) dt n r =
     scale = Plain;
   }
 
+(* QR of the [count] matrices of [m] x [n] of [v], [batch] their axes: every
+   result a number and within its bound, residuals taken on the values scaled
+   by 2^e. *)
+let qr_in_range (b : Support.backend) ~msg dt ~e batch m n v =
+  let x = of_values dt (Array.append batch [| m; n |]) v in
+  match run b (Qr Reduced) [| x |] with
+  | None -> ()
+  | Some y ->
+      Array.iteri
+        (fun i y ->
+          let w = values y in
+          equal
+            ~msg:(Printf.sprintf "%s: numbers in result %d" msg i)
+            int
+            ((if is_complex dt then 2 else 1) * Array.length w)
+            (numbers dt w))
+        y;
+      check_qr ~underflow:b.underflow dt ~e
+        ~count:(Array.fold_left ( * ) 1 batch)
+        ~m ~n ~qc:(min m n)
+        (up e (values x))
+        (values y.(0))
+        (up e (values y.(1)))
+
+(* A matrix of [m] x [n] of [dt], row [i] scaled by [scale i]. *)
+let rows_scaled ?(batch = [||]) dt m n scale =
+  let _, x = lu_operand { (fixed ~seed:10 dt m n) with batch } in
+  Array.mapi
+    (fun k z -> Complex.mul z { re = scale (k / n mod m); im = 0. })
+    (values x)
+
 (* QR of matrices scaled below the least normal number, past it, and near
-   the largest, through its one launch, its blocks and its meetings: every
-   result a number and within its bound, residuals taken on the values
-   scaled back by 2^e. *)
+   the largest, through its one launch, its blocks and its meetings. *)
 let test_qr_scaled (b : Support.backend) () =
   let f32 = [ (1e20, -67); (1e-20, 66); (1e-40, 133) ]
   and f64 = [ (1e300, -997); (1e-300, 997); (1e-310, 1030) ] in
@@ -2528,37 +2557,13 @@ let test_qr_scaled (b : Support.backend) () =
     (fun (dt, scales) ->
       List.iter
         (fun (batch, m, n) ->
-          let _, x = lu_operand { (fixed ~seed:10 dt m n) with batch } in
-          let count = Array.fold_left ( * ) 1 batch in
           List.iter
             (fun (scale, e) ->
-              let v =
-                Array.map
-                  (fun z -> Complex.mul z { re = scale; im = 0. })
-                  (values x)
+              let msg =
+                Format.asprintf "%a %dx%d scaled by %g" pp_dtype dt m n scale
               in
-              let shape = Array.append batch [| m; n |] in
-              match run b (Qr Reduced) [| of_values dt shape v |] with
-              | None -> ()
-              | Some y ->
-                  let msg =
-                    Format.asprintf "%a %dx%d scaled by %g" pp_dtype dt m n
-                      scale
-                  in
-                  Array.iteri
-                    (fun i y ->
-                      let w = values y in
-                      equal
-                        ~msg:(Printf.sprintf "%s: numbers in result %d" msg i)
-                        int
-                        ((if is_complex dt then 2 else 1) * Array.length w)
-                        (numbers dt w))
-                    y;
-                  let k = min m n in
-                  check_qr ~underflow:b.underflow dt ~e ~count ~m ~n ~qc:k
-                    (up e v)
-                    (values y.(0))
-                    (up e (values y.(1))))
+              qr_in_range b ~msg dt ~e batch m n
+                (rows_scaled ~batch dt m n (fun _ -> scale)))
             scales)
         [ ([| 4 |], 8, 8); ([||], 40, 40); ([||], 300, 20); ([||], 300, 40) ])
     D.
@@ -2945,14 +2950,11 @@ let first (A.Any x) =
   in
   A.Any (Option.get (A.move (Nx_array.Move.Slice (Iarray.of_array one)) x))
 
-(* QR of a matrix of [m] rows and [n] columns alone, its rows split over
+(* QR of the matrix [x] of [m] rows and [n] columns alone, its rows split over
    several blocks a step, has the bits it has in a batch of 50, whose
-   matrices take a block each: 300 rows over 2 blocks in two launches a
-   step, 4500 over 18, and 32768 over 128, the most a panel's rows split
-   into. The batch is the matrix broadcast. *)
-let qr_blocks (b : Support.backend) dt (m, n) =
-  let _, x = lu_operand { (fixed ~seed:10 dt m n) with batch = [| 1 |] } in
-  let (A.Any x) = x in
+   matrices take a block each. The batch is the matrix broadcast. Its
+   results alone. *)
+let qr_alone_as_batched (b : Support.backend) ~msg (m, n) (A.Any x) =
   let x = Support.on b x in
   let batch =
     Option.get
@@ -2963,14 +2965,67 @@ let qr_blocks (b : Support.backend) dt (m, n) =
   with
   | Some y, Some z ->
       Array.iteri
-        (fun i z ->
-          equal
-            ~msg:(Printf.sprintf "%dx%d: result %d" m n i)
-            same_bits
-            (bits (first y.(i)))
-            (bits z))
-        z
-  | _ -> ()
+        (fun i z -> same (Printf.sprintf "%s: result %d" msg i) (first y.(i)) z)
+        z;
+      Some z
+  | _ -> None
+
+(* 300 rows over 2 blocks, 4500 over 18, and 32768 over 128, the most a
+   panel's rows split into. *)
+let qr_blocks b dt (m, n) =
+  let _, x = lu_operand { (fixed ~seed:10 dt m n) with batch = [| 1 |] } in
+  ignore (qr_alone_as_batched b ~msg:(Printf.sprintf "%dx%d" m n) (m, n) x)
+
+(* QR of columns whose runs of 256 rows lie apart in the exponent range, each
+   run summed at a scale of its own: runs at both ends of the range, and a
+   small and a subnormal run among zeros, within their bounds, which a small
+   run lost would exceed; and one element that is
+   not finite, which leaves the columns before its own their bits of [r] and
+   no finite diagonal in its own. *)
+let test_qr_runs (b : Support.backend) () =
+  let m = 1200 and n = 20 in
+  List.iter
+    (fun (dt, tiny, low, small, huge, large) ->
+      let named what = Format.asprintf "%a, %s" pp_dtype dt what in
+      let alike msg v =
+        qr_alone_as_batched b ~msg (m, n) (of_values dt [| 1; m; n |] v)
+      in
+      let scaled scales = rows_scaled dt m n (fun i -> scales.(i / 256)) in
+      List.iter
+        (fun (what, e, scales) ->
+          let v = scaled scales and msg = named what in
+          qr_in_range b ~msg dt ~e [||] m n v;
+          ignore (alike msg v))
+        [
+          ("runs at both ends", large, [| tiny; huge; 1.; tiny; huge |]);
+          ("small runs among zeros", small, [| 0.; low; 0.; tiny; 0. |]);
+        ];
+      let plain = scaled (Array.make 5 1.) in
+      let finite = alike (named "runs near one") plain in
+      List.iter
+        (fun bad ->
+          let msg = named (Printf.sprintf "%g in column 3" bad) in
+          let v = Array.copy plain in
+          v.((700 * n) + 3) <- { re = bad; im = 0. };
+          match (finite, alike msg v) with
+          | Some y, Some z ->
+              let before r =
+                Array.init (3 * n) (fun k -> (values r).((k mod n * n) + (k / n)))
+              in
+              let column r = of_values dt [| 3 * n |] (before r) in
+              same (msg ^ ": r's columns before it") (column y.(1)) (column z.(1));
+              is_false
+                ~msg:(msg ^ ": r's diagonal there is finite")
+                (Float.is_finite (values z.(1)).((3 * n) + 3).re)
+          | _ -> ())
+        [ Float.nan; Float.infinity; Float.neg_infinity ])
+    D.
+      [
+        (Any Float32, 0x1p-140, 0x1p-120, 133, 0x1p120, -67);
+        (Any Complex64, 0x1p-140, 0x1p-120, 133, 0x1p120, -67);
+        (Any Float64, 0x1p-1060, 0x1p-1000, 1030, 0x1p1000, -997);
+        (Any Complex128, 0x1p-1060, 0x1p-1000, 1030, 0x1p1000, -997);
+      ]
 
 (* A matrix in a batch of others has the bits it has alone. A case makes
    all its calls before it reads any result, so that the device runs them

@@ -55,7 +55,7 @@ let one_launch f = if f.bytes = 16 then K.la_leaf / 2 else K.la_leaf
 let leaf = 32
 
 (* The columns of a QR panel. *)
-let qr_width f = if f.bytes = 16 then 16 else 32
+let qr_width = 16
 
 (* Cholesky's diagonal blocks. *)
 let chol_nb = 64
@@ -661,7 +661,7 @@ let qr_panel c ~f:fv ~m ~n ~c0 ~w:wd ~tau ~k ?v ?t ?qr ~qc ?(ldto = 0) ?(st = 0)
         w refs
     end
     else begin
-      (* P blocks a matrix, one launch between two meetings of theirs: two
+      (* P blocks a matrix, one launch between two meetings of theirs: one
          a step, then the Gram pairs' batches (factor.cu's stages). *)
       ptr refs w P.parts (ws (c.batch * parts) c) ~write:true;
       ptr refs w P.spill (ws (c.batch * p * spill) c) ~write:true;
@@ -674,12 +674,11 @@ let qr_panel c ~f:fv ~m ~n ~c0 ~w:wd ~tau ~k ?v ?t ?qr ~qc ?(ldto = 0) ?(st = 0)
         launch c "la_qr_panel" ~gx:(c.batch * p) ~threads ~shared:hdr o refs
       in
       for k = 0 to steps do
-        stage K.la_qr_step_a k;
-        if k < steps then stage K.la_qr_step_b k
+        stage K.la_qr_step k
       done;
       if Option.is_some t then
         for i = 1 to batches do
-          stage K.la_qr_step_g i
+          stage K.la_qr_pairs i
         done
     end
   end;
@@ -743,7 +742,7 @@ let qr ~q ~r x =
       (C.slot c.b buf, at)
     in
     let qp = slot_of q and rp = slot_of r in
-    let wq = qr_width f in
+    let wq = qr_width in
     if m = 0 || k = 0 then qr_out c ~f:None ~q:qp ~r:rp ~m ~n ~qc
     else begin
       let tau = ws (batch * k * f.bytes) c in

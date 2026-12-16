@@ -207,6 +207,12 @@ New:
   float32 they take 8.2 ms, from 38.3, on one performance core of a Core
   Ultra 5 235, and 0.96 ms, from 4.56, on 10. 1024 by 1024 float32 down
   columns takes 319 µs, from 449, on one core.
+- `Nx.qr` takes up to half the time on an NVIDIA GPU, outside `Rune.jit`: on an
+  RTX 5000 Ada, a float32 matrix of order 4096 takes 102 ms, from 166, one of
+  65536 by 64 4.4 ms, from 8.0, and 64 of order 256 4.4 ms, from 6.6. It
+  eliminates a column in one launch, where it took two, in panels of 16
+  columns. complex128 keeps its time. The factors change by rounding, as
+  accurate as before. `nx.amd` has the change too, not timed.
 - `Nx.lu` and `Nx.solve_triangular` of matrices past 64 columns, outside
   `Rune.jit`, take up to 3.3 times less time on an NVIDIA GPU, with the same
   bits, most in batches and at complex64: on an RTX 5000 Ada, `Nx.lu` of 64

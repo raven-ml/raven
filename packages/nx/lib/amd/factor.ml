@@ -64,7 +64,7 @@ let chol_nb = one_launch
 let leaf = 32
 
 (* The columns of a QR panel. *)
-let qr_width f = if f.bytes = 16 then 16 else 32
+let qr_width = 16
 
 (* The most bytes of the one launch of a QR's header, nx_amd.mli's 32 KiB. *)
 let qr_header_most = 32 * 1024
@@ -696,7 +696,7 @@ let qr_panel c ~f:fv ~m ~n ~c0 ~w:wd ~tau ~k ?v ?t ?qr ~qc ?(ldto = 0) ?(st = 0)
     end
   end
   else begin
-    (* P groups a matrix, one launch between two meetings of theirs: two a step,
+    (* P groups a matrix, one launch between two meetings of theirs: one a step,
        then the Gram pairs' batches (factor.hip's stages). *)
     set w K.la_qr_g K.la_threads;
     set w K.la_qr_mats 1;
@@ -713,12 +713,11 @@ let qr_panel c ~f:fv ~m ~n ~c0 ~w:wd ~tau ~k ?v ?t ?qr ~qc ?(ldto = 0) ?(st = 0)
         ~shared:hdr ()
     in
     for k = 0 to steps do
-      stage K.la_qr_step_a k;
-      if k < steps then stage K.la_qr_step_b k
+      stage K.la_qr_step k
     done;
     if Option.is_some t then
       for i = 1 to batches do
-        stage K.la_qr_step_g i
+        stage K.la_qr_pairs i
       done
   end;
   Plan.release c.b mark
@@ -764,7 +763,7 @@ let qr ~q ~r x =
     let c = call x ~batch in
     let f = c.f in
     let qp = of_array c q and rp = of_array c r in
-    let wq = qr_width f in
+    let wq = qr_width in
     if m = 0 || k = 0 then qr_out c ~f:None ~q:qp ~r:rp ~m ~n ~qc
     else begin
       let tau = ws c (batch * k * f.bytes) in

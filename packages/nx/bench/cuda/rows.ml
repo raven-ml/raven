@@ -1885,20 +1885,33 @@ let probe_contracts =
   @ [ kf f64 1 4096 4096; kf f64 8 4096 4096; kf ~batch:256 f64 64 64 64 ]
   @ [ kf c64 1024 1024 1024 ]
 
-(* The bench's suite: floors, contractions, reductions, scans and loops, and an
+(* The bench's suite: floors, contractions, reductions, scans and loops, an
    attention on the matrix units under a mask, one of a row a head, and one on
-   fused multiply-adds. *)
+   fused multiply-adds, and a large matrix and a batch of each factorization,
+   solve and eigendecomposition. *)
 let all =
+  let batch = [| 64; 256; 256 |] and large = [| 1; 4096; 4096 |] in
   floors @ contracts @ reductions @ loops
   @ D.
       [
         attention_row (Any Float16) "causal" mid;
         attention_row (Any Float16) "full" decode;
         attention_row (Any Float32) "full" mid;
+        matrix_row Lu (Any Float32) large;
+        matrix_row Lu (Any Float32) batch;
+        matrix_row Qr (Any Float32) large;
+        matrix_row Qr (Any Float32) batch;
+        matrix_row Chol (Any Float32) [| 1; 4096 |];
+        matrix_row Chol (Any Float32) [| 64; 256 |];
+        matrix_row Solve (Any Float32) large;
+        matrix_row Solve (Any Float32) batch;
+        matrix_row Eigh (Any Float32) [| 1; 2048; 2048 |];
+        matrix_row Eigh (Any Float32) batch;
       ]
 
 (* What compare and gate also time: every family against PyTorch. *)
 let compared =
-  let attention r = List.exists (fun x -> x.name = r.name) all in
-  all @ probe_contracts @ sorts @ moves @ transforms @ matrices
-  @ List.filter (fun r -> not (attention r)) attentions
+  let more r = not (List.exists (fun x -> x.name = r.name) all) in
+  all
+  @ List.filter more
+      (probe_contracts @ sorts @ moves @ transforms @ matrices @ attentions)

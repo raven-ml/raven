@@ -1077,10 +1077,10 @@ let vgprs = function
   | La_chol_f64 -> 46
   | La_chol_c64 -> 48
   | La_chol_c128 -> 58
-  | La_qr_panel_f32 -> 155
-  | La_qr_panel_f64 -> 160
-  | La_qr_panel_c64 -> 163
-  | La_qr_panel_c128 -> 172
+  | La_qr_panel_f32 -> 164
+  | La_qr_panel_f64 -> 169
+  | La_qr_panel_c64 -> 167
+  | La_qr_panel_c128 -> 173
   | La_gather -> 32
   | La_chol_finish -> 39
   | La_diag_zero -> 28
@@ -1880,9 +1880,8 @@ let la_trsm_threads = 64
 let la_leaf = 64
 let la_slot_head = 32
 let la_qblk = 256
-let la_qr_step_a = 1
-let la_qr_step_b = 2
-let la_qr_step_g = 3
+let la_qr_step = 1
+let la_qr_pairs = 2
 let la_trsm_l = 0
 let la_trsm_x = 1
 let la_trsm_src = 2

@@ -21,7 +21,7 @@
    their own order (below).
 
    Steps:
-   - trsm: a triangular solve of at most leaf_rows rows, a thread a column.
+   - trsm: a triangular solve of at most NX_LA_LEAF rows, a thread a column.
    - lu_panel: partial pivoting on a panel of columns, its rows held by
      one block, or by P blocks over one launch a column (no block waits
      on another block of its launch).
@@ -122,11 +122,6 @@ HD c128 divd(c128 x, c128 d) {
 
 template <typename T> HD T mul(T a, T b) { return mac(zero<T>(), a, b); }
 
-
-/* The most rows of a triangular solve's leaf: its columns' values, a
-   thread's each, fill 64 KB of shared memory at 128 threads. */
-template <typename T> constexpr int leaf_rows() { return sizeof(T) == 16 ? NX_LA_LEAF / 2 : NX_LA_LEAF; }
-
 template <typename T> __device__ __forceinline__ T ld(const T *p) { return *p; }
 
 __device__ __forceinline__ int64_t r16d(int64_t a) { return (a + 15) / 16 * 16; }
@@ -137,7 +132,7 @@ __device__ __forceinline__ int64_t cdiv(int64_t a, int64_t b) {
 
 /* Triangular solve leaf */
 
-/* x ← op(l)⁻¹ x for the lower triangular n × n view op(l), n <= leaf_rows, and
+/* x ← op(l)⁻¹ x for the lower triangular n × n view op(l), n <= NX_LA_LEAF, and
    the n × r view x of each matrix, a thread a column: x_i takes −l_ip x_p
    for p < i in increasing p, one nmac each, then is divided by l_ii unless
    [unit]. op(l)'s element (i, p) is l's at i·lrs + p·lcs, conjugated under
@@ -467,7 +462,6 @@ template <typename T> __device__ void fill(const la_fill_params &p) {
   if (g < p.count) p.x[g] = p.value;
 }
 
-
 /* Cholesky */
 
 /* L of the diagonal block of order nb at (k, k) of each matrix, in place,
@@ -578,7 +572,6 @@ template <typename T> __device__ void nan_where(const la_diag_params &p) {
   if (p.flag[z]) ((T *)p.x)[z * p.sx + g % p.xn] = mk<T>(NAN, NAN);
 }
 
-
 /* QR */
 
 /* Sums over rows run in this order: the rows of the matrix in blocks of
@@ -593,9 +586,9 @@ template <typename T> __device__ void nan_where(const la_diag_params &p) {
 /* Householder QR of the panel of columns [c0, c0 + w) of rows [c0, m) of
    each matrix f, in place: LAPACK's xGEQR2 with xLARFG's reflectors, the
    panel's rows held by P blocks as LU's are, in whole NX_LA_QBLK blocks of
-   rows. Step j's sums over the rows below the diagonal, Σ|x_i|², the
-   largest part of x and s_c = Σ conj(x_i) a_ic for the later columns,
-   take one reduction (two where the maxima ask for a scale); then v = [1; x σ], σ = 1 / (α − β), w_c = a_jc +
+   rows. Step j's sums over the rows below the diagonal, Σ|x_i|² and
+   s_c = Σ conj(x_i) a_ic for the later columns, take one reduction, each
+   block's over x at a power of two of its own (see [partials]); then v = [1; x σ], σ = 1 / (α − β), w_c = a_jc +
    conj(σ) s_c, and a_ic −= (conj(τ) w_c) v_i, one nmac each. Then the
    dense V (ones on its diagonal, zeros above), where asked, and T with
    H_0 ⋯ H_(w−1) = I − V T Vᴴ (xLARFT), from Vᴴ V by the same reductions.
@@ -615,16 +608,17 @@ template <typename T> __device__ __forceinline__ T shfl_down(T x, int o, int wid
   return mk<T>(__shfl_down_sync(mask, re(x), o, width), __shfl_down_sync(mask, im(x), o, width));
 }
 
-/* A value's partials of [nb] blocks, [stride] apart, combined by one warp:
-   superblocks of QSUP by the tree, then in order. Every lane returns it. */
-template <typename T, bool MAX>
-__device__ T blocks_tree(const T *part, int64_t stride, int64_t nb) {
+/* A value's partials of [nb] blocks combined by one warp, [part(b)] block
+   b's: superblocks of QSUP by the tree, then in order. Every lane returns
+   it. */
+template <typename T, bool MAX, typename F>
+__device__ T blocks_tree(int64_t nb, F part) {
   const int lane = threadIdx.x % 32;
   T total = zero<T>();
   for (int64_t s0 = 0; s0 < nb; s0 += QSUP) {
     const int64_t here = min((int64_t)QSUP, nb - s0);
     T x = zero<T>();
-    if (lane < here) x = part[(s0 + lane) * stride];
+    if (lane < here) x = part(s0 + lane);
     for (int o = 16; o >= 1; o /= 2) {
       T y = shfl_down(x, o, 32, 0xffffffffu);
       if (lane + o < here) x = combine<T, MAX>(x, y);
@@ -640,17 +634,6 @@ template <typename R> __device__ __forceinline__ R safmin() {
   return sizeof(R) == 4 ? (R)0x1p-102 : (R)0x1p-969;
 }
 
-/* Below it, or above its reciprocal, x's largest part takes the scaled
-   sums, its squares near the normal range's ends; likewise the product
-   of x's largest part with the later columns' (prod_lo), below which the
-   largest products keep fewer than u's bits above the subnormals. */
-template <typename R> __device__ __forceinline__ R safe_lo() {
-  return sizeof(R) == 4 ? (R)0x1p-30 : (R)0x1p-250;
-}
-template <typename R> __device__ __forceinline__ int prod_lo() {
-  return sizeof(R) == 4 ? -100 : -900;
-}
-
 /* sqrt (a² + b² + c²), scaled (xLAPY3). */
 template <typename R> __device__ R lapy3(R a, R b, R c) {
   R xa = fabs(a), xb = fabs(b), xc = fabs(c);
@@ -662,18 +645,15 @@ template <typename R> __device__ R lapy3(R a, R b, R c) {
   return w * sqrt(fma_(xa, xa, fma_(xb, xb, xc * xc)));
 }
 
-/* What a reduction sums a row: step j's [MAIN] values over x times an
-   exact power of two 2^s (|2^s x|², its largest part, the later columns'
-   largest part, conj(2^s x) a_c for each later column), or [GRAM] pairs
-   of V's columns from pair v0. A pass takes [ALL] its values, the
-   [MAXIMA] (MAIN's values 1 and 2) or the [SUMS] (the others). */
+/* What a reduction sums a row: step j's [MAIN] values, |x|² then
+   conj(x) a_c for each later column, or [GRAM] pairs of V's columns from
+   pair v0. */
 enum { MAIN, GRAM };
-enum { ALL, MAXIMA, SUMS };
 
 /* A panel's launches with P > 1, la_qr_params' [stage] (kernels.h):
-   launch (A, k) finishes step k − 1 and takes step k's maxima, (B, k)
-   step k's sums, (G, i) the Gram pairs' batch i − 1 into the pairs'
-   store and batch i's partials, and after the last batch T. */
+   launch (STEP, k) finishes step k − 1 and takes step k's partials,
+   (GRAM, i) the Gram pairs' batch i − 1 into the pairs' store and batch
+   i's partials, and after the last batch T. */
 template <typename T> struct Qr {
   typedef R_of<T> R;
   const la_qr_params &p;
@@ -694,94 +674,87 @@ template <typename T> struct Qr {
     return rr > c ? row[c] : rr == c ? one<T>() : zero<T>();
   }
 
-  __device__ T term(int mode, int v, T acc, const T *row, int64_t i, int64_t j, R big, int64_t v0) {
+  __device__ T term(int mode, int v, T acc, const T *row, int64_t i, int64_t j, R s, R t, int64_t v0) {
     if (mode == GRAM) {
       int64_t x = v0 + v, pa = 0;
       while ((pa + 1) * (2 * w - pa - 2) / 2 <= x) pa++;
       int64_t pb = x - pa * (2 * w - pa - 1) / 2 + pa + 1;
       return mac(acc, conj_(vd(row, i, pa)), vd(row, i, pb));
     }
-    T x = row[j];
-    if (big != 0) /* big: the exponent of the scale s = 2^big, exact; scalbn
-                     for a subnormal x, whose s may exceed the largest float */
-      x = mk<T>(scalbn(re(x), (int)big), scalbn(im(x), (int)big));
+    const T x = mk<T>(re(row[j]) * s * t, im(row[j]) * s * t);
     if (v == 0) return mk<T>(fma_(re(x), re(x), fma_(im(x), im(x), re(acc))), 0);
-    if (v == 1) return mk<T>(fmax(re(acc), fmax(fabs(re(x)), fabs(im(x)))), 0);
-    if (v == 2) {
-      R most = re(acc);
-      for (int64_t c = j + 1; c < w; c++) most = fmax(most, fmax(fabs(re(row[c])), fabs(im(row[c]))));
-      return mk<T>(most, 0);
-    }
-    return mac(acc, conj_(x), row[j + v - 2]);
-  }
-
-  static __device__ bool maximum(int mode, int v) { return mode == MAIN && (v == 1 || v == 2); }
-  static __device__ bool chosen(int mode, int v, int sel) {
-    return sel == ALL || (sel == MAXIMA) == maximum(mode, v);
+    return mac(acc, conj_(x), row[j + v]);
   }
 
   /* This block's partials of [nv] values over the rows from [from], one
-     per NX_LA_QBLK block of rows, into the store of [parity]. */
-  __device__ __noinline__ void partials(int mode, int nv, int sel, int64_t from, int64_t j, R big,
-                                        int64_t v0) {
-    T *pp = parts + parity * nblocks * most;
+     per NX_LA_QBLK block of rows, into the store of [parity]. MAIN sums
+     x 2^-e, e the exponent of the largest part of x in the block of rows,
+     stored last: squares and products then have the columns' own
+     magnitude, as LAPACK's v_i a_ic do. The scale is exact, by two
+     factors, as 2^-e may exceed the largest float. */
+  __device__ __noinline__ void partials(int mode, int nv, int64_t from, int64_t j, int64_t v0) {
     const int H = G / 16, h = lane / 16, hl = lane % 16;
     const int64_t my_b0 = lo / NX_LA_QBLK, my_nb = rows > 0 ? (hi - 1) / NX_LA_QBLK - my_b0 + 1 : 0;
+    T *pp = parts + (parity * nblocks + my_b0 - b_first) * most;
+    auto rows_of = [&](int64_t b, auto f) {
+      for (int64_t i = (my_b0 + b) * NX_LA_QBLK + hl; i < (my_b0 + b + 1) * NX_LA_QBLK; i += 16)
+        if (i >= from && i >= lo && i < hi) f(i, tile + (i - lo) * ldt);
+    };
+    for (int64_t b = h; b < my_nb && mode == MAIN; b += H) {
+      T big = zero<T>();
+      rows_of(b, [&](int64_t, const T *row) {
+        big = combine<T, true>(big, mk<T>(fmax(fabs(re(row[j])), fabs(im(row[j]))), 0));
+      });
+      for (int o = 8; o >= 1; o /= 2) big = combine<T, true>(big, shfl_down(big, o, 16, hmask));
+      const R x = re(big);
+      if (hl == 0) pp[(b + 1) * most - 1] = mk<T>(x == 0 ? -(R)INFINITY : x - x == 0 ? (R)ilogb(x) : 0, 0);
+    }
+    if (mode == MAIN) sync();
     for (int64_t t = h; t < my_nb * nv; t += H) {
-      const int64_t b = my_b0 + t / nv;
+      const int64_t b = t / nv;
       const int v = (int)(t % nv);
-      if (!chosen(mode, v, sel)) continue;
-      const bool mx = maximum(mode, v);
+      const R x = mode == MAIN ? re(pp[(b + 1) * most - 1]) : 0;
+      const int e = x - x == 0 ? (int)x : 0;
+      const R s0 = scalbn((R)1, -e / 2), s1 = scalbn((R)1, -e - -e / 2);
       T acc = zero<T>();
-      for (int64_t i = b * NX_LA_QBLK + hl; i < (b + 1) * NX_LA_QBLK; i += 16)
-        if (i >= from && i >= lo && i < hi) acc = term(mode, v, acc, tile + (i - lo) * ldt, i, j, big, v0);
-      for (int o = 8; o >= 1; o /= 2) {
-        T y = shfl_down(acc, o, 16, hmask);
-        acc = mx ? combine<T, true>(acc, y) : combine<T, false>(acc, y);
-      }
-      if (hl == 0) pp[(b - b_first) * most + v] = acc;
+      rows_of(b, [&](int64_t i, const T *row) { acc = term(mode, v, acc, row, i, j, s0, s1, v0); });
+      for (int o = 8; o >= 1; o /= 2) acc = combine<T, false>(acc, shfl_down(acc, o, 16, hmask));
+      if (hl == 0) pp[b * most + v] = acc;
     }
   }
 
-  /* Every block's partials of [parity]'s store combined, into vals. Values
-     1 and 2 of MAIN are maxima. */
-  __device__ __noinline__ void tree(int mode, int nv, int sel) {
-    T *pp = parts + parity * nblocks * most;
-    if (G >= 32) {
+  /* Every block's partials of [parity]'s store combined into vals, MAIN's
+     at the largest e of the blocks, which it returns: exactly, but where a
+     sum passes below the least normal number. */
+  __device__ __noinline__ int tree(int mode, int nv) {
+    const T *pp = parts + parity * nblocks * most;
+    auto exponent = [&](int64_t b) { return mode == MAIN ? re(pp[(b + 1) * most - 1]) : 0; };
+    R e = exponent(0);
+    if (G < 32) { /* one block */
+      for (int v = lane; v < nv; v += G) vals[v] = pp[v];
+    } else {
+      e = re(blocks_tree<T, true>(nblocks, [&](int64_t b) { return mk<T>(exponent(b), 0); }));
       for (int v = lane / 32; v < nv; v += G / 32) {
-        if (!chosen(mode, v, sel)) continue;
-        T x = maximum(mode, v) ? blocks_tree<T, true>(pp + v, most, nblocks)
-                               : blocks_tree<T, false>(pp + v, most, nblocks);
+        const T x = blocks_tree<T, false>(nblocks, [&](int64_t b) {
+          const R d = exponent(b) - e; /* not a number of rows without x */
+          const T y = pp[b * most + v];
+          const int k = d < 0 && d > -(R)INFINITY ? (int)d * (v == 0 ? 2 : 1) : 0;
+          return k == 0 ? y : mk<T>(scalbn(re(y), k), scalbn(im(y), k));
+        });
         if (lane % 32 == 0) vals[v] = x;
       }
-    } else {
-      for (int v = lane; v < nv; v += G) /* one block */
-        if (chosen(mode, v, sel)) vals[v] = pp[v];
     }
     sync();
+    return e > -(R)INFINITY ? (int)e : 0;
   }
 
   /* A reduction within one launch (P = 1). */
-  __device__ __noinline__ void reduce(int mode, int nv, int64_t from, int64_t j, R big, int64_t v0) {
-    partials(mode, nv, ALL, from, j, big, v0);
+  __device__ __noinline__ int reduce(int mode, int nv, int64_t from, int64_t j, int64_t v0) {
+    partials(mode, nv, from, j, v0);
     sync();
-    tree(mode, nv, ALL);
+    const int e = tree(mode, nv);
     parity ^= 1;
-  }
-
-  /* The exponent e of step j's sums, from their maxima: 0, or where x's
-     squares, or its largest products with the later columns, are near
-     the normal range's ends, the exponent of x's largest part, so that
-     the sums over x 2^-e have the columns' own magnitude, as LAPACK's
-     v_i a_ic do. */
-  __device__ int scale(R big, R most) {
-    /* The largest product's exponent, from the factors' own: their
-       product may underflow to 0. */
-    const int pe = most != 0 && most - most == 0 ? ilogb(big) + ilogb(most) : 0;
-    if (big != 0 && big - big == 0 &&
-        (big < safe_lo<R>() || big > 1 / safe_lo<R>() || pe < prod_lo<R>() || pe > -prod_lo<R>()))
-      return ilogb(big);
-    return 0;
+    return e;
   }
 
   /* This block's rows of the panel. */
@@ -825,7 +798,7 @@ template <typename T> struct Qr {
         ai *= 1 / sf;
         /* A zero x's sums are zero at any scale: e stays, σ's scaled
            copy finite. */
-        if (re(vals[1]) != 0) e -= ilogb(sf);
+        if (re(vals[0]) != 0) e -= ilogb(sf);
         xnorm = scalbn(sqrt(re(vals[0])), e);
         beta = -copysign(lapy3(ar, ai, xnorm), ar);
       }
@@ -838,7 +811,7 @@ template <typename T> struct Qr {
       /* w_c = a_jc + conj(σ) s_c, s_c = 2^e times the sums. */
       const T se = mk<T>(scalbn(re(sigma), e), scalbn(im(sigma), e));
       for (int64_t c = j + 1 + lane; c < w; c += G)
-        tc[c] = mul(conj_(tau), mac(dr[c], conj_(se), vals[c - j + 2]));
+        tc[c] = mul(conj_(tau), mac(dr[c], conj_(se), vals[c - j]));
     }
     if (lane == 0 && q == 0) ((T *)p.tau)[z * p.stau + c0 + j] = tau;
     ts[j * w + j] = tau; /* T's diagonal, for T below */
@@ -939,51 +912,41 @@ template <typename T> __device__ void qr_panel(const la_qr_params &p) {
   const int64_t steps = min(m - c0, w);
   /* Gram pairs' batches, and step j's values. */
   const int64_t batches = cdiv(npair, most);
-  auto nv = [&](int64_t j) { return (int)(w - j + 2); };
+  auto nv = [&](int64_t j) { return (int)(w - j); };
   auto nvg = [&](int64_t i) { return (int)min(most, npair - i * most); };
 
   if (many) {
     const int64_t k = p.k;
-    if (p.stage == NX_LA_QR_STEP_B) {
-      /* Step k's sums at the scale its maxima give. */
-      s.parity = (int)(k & 1);
-      s.tree(MAIN, nv(k), MAXIMA);
-      const int e = s.scale(re(vals[1]), re(vals[2]));
-      s.partials(MAIN, nv(k), SUMS, c0 + k + 1, k, (R)-e, 0);
-      return;
-    }
-    if (p.stage == NX_LA_QR_STEP_A) {
+    if (p.stage == NX_LA_QR_STEP) {
       if (k == 0) {
         s.load();
       } else {
         s.parity = (int)((k - 1) & 1);
-        s.tree(MAIN, nv(k - 1), MAXIMA);
-        const int e = s.scale(re(vals[1]), re(vals[2]));
-        s.tree(MAIN, nv(k - 1), SUMS);
+        const int e = s.tree(MAIN, nv(k - 1));
         s.finish(k - 1, e);
       }
       if (k < steps) {
         s.diagonal(k);
         s.parity = (int)(k & 1);
-        s.partials(MAIN, nv(k), MAXIMA, c0 + k + 1, k, 0, 0);
+        s.partials(MAIN, nv(k), c0 + k + 1, k, 0);
         return;
       }
       s.panel();
       if (!p.t) return;
       s.parity = (int)(steps & 1);
-      s.partials(GRAM, nvg(0), ALL, c0, 0, 0, 0);
+      s.partials(GRAM, nvg(0), c0, 0, 0);
       return;
     }
-    /* NX_LA_QR_STEP_G, k = i: batch i − 1 into the store, batch i's sums; after
+    /* NX_LA_QR_PAIRS, k = i: batch i − 1 into the store, batch i's sums; after
        the last, T. */
     if (s.q == 0) {
       s.parity = (int)((steps + k - 1) & 1);
-      s.tree(GRAM, nvg(k - 1), ALL);
+      s.tree(GRAM, nvg(k - 1));
       for (int v = lane; v < nvg(k - 1); v += G) gstore[(k - 1) * most + v] = vals[v];
     }
     if (k < batches) {
       s.parity = (int)((steps + k) & 1);
-      s.partials(GRAM, nvg(k), ALL, c0, 0, 0, k * most);
+      s.partials(GRAM, nvg(k), c0, 0, k * most);
       return;
     }
     if (s.q != 0) return;
@@ -998,9 +961,7 @@ template <typename T> __device__ void qr_panel(const la_qr_params &p) {
   s.load();
   for (int64_t j = 0; j < steps; j++) {
     s.diagonal(j);
-    s.reduce(MAIN, nv(j), c0 + j + 1, j, 0, 0);
-    const int e = s.scale(re(vals[1]), re(vals[2]));
-    if (e != 0) s.reduce(MAIN, nv(j), c0 + j + 1, j, (R)-e, 0);
+    const int e = s.reduce(MAIN, nv(j), c0 + j + 1, j, 0);
     s.finish(j, e);
   }
 
@@ -1009,7 +970,7 @@ template <typename T> __device__ void qr_panel(const la_qr_params &p) {
   if (!p.t && !p.q) return;
   /* Pair v = (pa < pb), row-major: Σ_i conj(V_i,pa) V_i,pb. */
   for (int64_t i = 0; i < batches; i++) {
-    s.reduce(GRAM, nvg(i), c0, 0, 0, i * most);
+    s.reduce(GRAM, nvg(i), c0, 0, i * most);
     for (int v = lane; v < nvg(i); v += G) gram[i * most + v] = vals[v];
     s.sync();
   }

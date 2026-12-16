@@ -465,30 +465,27 @@
     output's own value for the first range of a product that updates it;
     the ranges' sums are added in increasing k.
 
-    A [qr]'s panels, of at most 32 columns (16 at [complex128]), take
-    Householder steps in column order. Step [j]'s sums over the rows below
-    its diagonal, of [|x_i|²], of the largest real or imaginary part of
-    [x_i] and of the later columns' elements, and of [conj(x_i) a_ic] for
-    each later column [c], run over the matrix's rows in blocks of 256 from
-    row 0. A block's rows go to 16 lanes by row modulo 16, each lane's sum
+    A [qr]'s panels, of at most 16 columns, take Householder steps in column
+    order. Step [j]'s sums over the rows below its diagonal, of [|x_i|²] and
+    of [conj(x_i) a_ic] for each later column [c], run over the matrix's rows
+    in blocks of 256 from row 0. A block sums [x_i 2{^-e}], [e] the exponent
+    of the largest real or imaginary part of its [x_i], [0] where that is
+    infinite. A block's rows go to 16 lanes by row modulo 16, each lane's sum
     from [+0] in increasing row, one fused multiply-add a term, two for
-    [|x_i|²] and each part of a complex product; lane [l] then adds lane
-    [l + 8]'s, [l + 4]'s, [l + 2]'s and [l + 1]'s, in turn. The blocks from
-    the panel's first go 32 to a group, combined by the same tree over 32
-    lanes, [l + 16] first, and the groups' sums are added in increasing
-    order. Where [x]'s largest part [g] is below [2{^-30}] or above
-    [2{^30}] ([2{^-250}] and [2{^250}] at a 64-bit part), or the exponents
-    of [g] and of the later columns' largest part add to below [-100] or
-    above [100] ([-900] and [900]), the sums are of [x_i 2{^-e}],
-    [e] [g]'s exponent. The reflector is xLARFG's: [β = -sign(Re α)
-    ‖(α, x)‖₂], taken again of [x] and [α] multiplied by [2{^102}]
-    ([2{^969}]) while [|β|] is below [2{^-102}] ([2{^-969}]), at most 20
-    times, [τ = (β - α) / β], [σ = 1 / (α - β)] and [v = (1, σ x)]. A later
-    column takes [w_c = conj(τ) (a_jc + conj(σ) s_c)], [s_c] its sum, and
-    [a_ic - w_c v_i], one fused multiply-add. T is xLARFT's from the sums
-    of [conj(v_ia) v_ib], [T_ri = -τ_i Σ T_rc g_ci] summed from [+0] in
-    increasing [c]. The one launch's [q] is [I - V M], [M = T V1ᴴ], each
-    element of [M] summed from [+0] and each of [q] from its identity
+    [|x_i|²] and each part of a complex product; lane [l] then adds lane [l +
+    8]'s, [l + 4]'s, [l + 2]'s and [l + 1]'s, in turn. Each block's sums are
+    multiplied by the power of two that brings its [e] to the largest of the
+    blocks whose [x_i] are not all zero. The blocks from the panel's first go
+    32 to a group, combined by the same tree over 32 lanes, [l + 16] first,
+    and the groups' sums are added in increasing order. The reflector is
+    xLARFG's: [β = -sign(Re α) ‖(α, x)‖₂], taken again of [x] and [α]
+    multiplied by [2{^102}] ([2{^969}]) while [|β|] is below [2{^-102}]
+    ([2{^-969}]), at most 20 times, [τ = (β - α) / β], [σ = 1 / (α - β)] and
+    [v = (1, σ x)]. A later column takes [w_c = conj(τ) (a_jc + conj(σ) s_c)],
+    [s_c] its sum, and [a_ic - w_c v_i], one fused multiply-add. T is xLARFT's
+    from the sums of [conj(v_ia) v_ib], [T_ri = -τ_i Σ T_rc g_ci] summed from
+    [+0] in increasing [c]. The one launch's [q] is [I - V M], [M = T V1ᴴ],
+    each element of [M] summed from [+0] and each of [q] from its identity
     element, in increasing step. *)
 
 (** {2:matrices_bounds Bounds}
@@ -520,8 +517,8 @@
 
 (** {2:matrices_memory Memory}
 
-    With [e] the bytes of an element, [w = min(n, 64)] and
-    [b = min(k, 128)] (32 and 64 at [complex128]), and [B = max(n, c)],
+    With [e] the bytes of an element, [w = min(n, 64)] (32 at
+    [complex128]), [b = min(k, 64)] and [B = max(n, c)],
     [c] [q]'s columns, each routine takes at most these bytes of workspace
     a matrix:
     {ul
@@ -535,8 +532,7 @@
        otherwise; past 64 columns (32 at [complex128]) [(m + 2n) (n e + 16)]
        where that is more.}
     {- [qr]: [e (k + m n + (m + 800) (w' + 2) + w'²)],
-       [w' = min(n, 32)] (16 at [complex128]). Past 32 columns (16 at
-       [complex128]) or 1024 rows, or where
+       [w' = min(n, 16)]. Past 16 columns or 1024 rows, or where
        [(64 + n + n² + n (n - 1) / 2 + n c) e] exceeds 32 KiB,
        [e (m b + ⌈k / b⌉ b² + 2 b B) + (b + 2 B) m e + 16 (m + 2 B)] more,
        and where [m] is at least 2048 [S ⌈b / h⌉ h ⌈B' / v⌉ v e'] more and

@@ -401,6 +401,10 @@ let laws () =
             (on (test_huge_pivot bounds));
           test "QR of matrices scaled to the ends of the exponent range"
             (on test_qr_scaled);
+          test
+            "QR of runs of rows apart in the exponent range, or with an \
+             element not finite"
+            (on test_qr_runs);
           prop "QR's factors within γ(k(2m + 10))" case (on law_qr);
           cases "past every blocking" test_large;
           cases "LU's tall panel" test_tall_lu;

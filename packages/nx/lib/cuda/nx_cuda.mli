@@ -399,12 +399,11 @@
     [solve_triangular] copies an [a] whose batch axes do not merge into one
     strided axis into workspace, and [qr] an [a] it does not read in place.
     With [c] [q]'s columns and [w] the bytes of an element, a [qr] of more
-    than 32 columns (16 at [complex128]) or 1024 rows, or for which
-    [(64 + n + n² + n (n - 1) / 2 + n c) w] exceeds 48 KiB, also takes
-    [m b + 2 b max(n, c) + b² ⌈k / b⌉] elements a matrix, [b = min k 128]
-    (64 at [complex128]). Every call takes workspace of a few elements a
-    matrix and a row, and some calls a tile of each matrix. A call on large
-    matrices allocates words that grow with their extents. *)
+    than 16 columns or 1024 rows, or for which [(64 + n + n² + n (n - 1) / 2 +
+    n c) w] exceeds 48 KiB, also takes [m b + 2 b max(n, c) + b² ⌈k / b⌉]
+    elements a matrix, [b = min k 64]. Every call takes workspace of a few
+    elements a matrix and a row, and some calls a tile of each matrix. A call
+    on large matrices allocates words that grow with their extents. *)
 
 (** {3:spectral_memory Memory of [eigh], [svd] and [eig]}
 

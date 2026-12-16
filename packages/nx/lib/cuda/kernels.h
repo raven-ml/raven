@@ -574,11 +574,10 @@ typedef struct {
 /* QR's sums over rows: blocks of NX_LA_QBLK rows from row 0. */
 #define NX_LA_QBLK 256
 
-/* la_qr_params' stages with P > 1: a step's first and second launch, and
-   the Gram pairs' launches. */
-#define NX_LA_QR_STEP_A 1
-#define NX_LA_QR_STEP_B 2
-#define NX_LA_QR_STEP_G 3
+/* la_qr_params' stages with P > 1: the steps' launches and the Gram
+   pairs'. */
+#define NX_LA_QR_STEP 1
+#define NX_LA_QR_PAIRS 2
 
 /* Spectral routines (spectral.cu)
 
