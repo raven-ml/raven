@@ -96,6 +96,7 @@ let final a = Nx.exp a.x_bar
 type ('u, 'd) window = {
   n : 'd Nx.int32_t; (* the window's draws so far *)
   shift : 'u; (* the window's first position *)
+  gshift : 'u; (* its score *)
   sx : 'u;
   sxx : 'u;
   sg : 'u;
@@ -110,17 +111,18 @@ let window_ptree (type u) (u : (u, 'd) P.t) : ((u, 'd) window, 'd) P.t =
     let open P.Walk in
     let n = field c "n" tensor w.n in
     let shift = field c "shift" (structure u) w.shift in
+    let gshift = field c "gshift" (structure u) w.gshift in
     let sx = field c "sx" (structure u) w.sx in
     let sxx = field c "sxx" (structure u) w.sxx in
     let sg = field c "sg" (structure u) w.sg in
     let sgg = field c "sgg" (structure u) w.sgg in
     let xs = field c "xs" (structure u) w.xs in
     let gs = field c "gs" (structure u) w.gs in
-    { n; shift; sx; sxx; sg; sgg; xs; gs }
+    { n; shift; gshift; sx; sxx; sg; sgg; xs; gs }
   in
   P.v walk
 
-let empty u ~buffer x =
+let empty u ~buffer x g =
   let buffers =
     P.map u
       (fun _ t ->
@@ -134,6 +136,7 @@ let empty u ~buffer x =
   {
     n = Nx.scalar_at (Rows.beside "Norn" ~what:"the position" u x) Nx.int32 0l;
     shift = x;
+    gshift = g;
     sx = z;
     sxx = z;
     sg = z;
@@ -142,11 +145,12 @@ let empty u ~buffer x =
     gs = buffers;
   }
 
-let reopen u w x =
+let reopen u w x g =
   {
     w with
     n = Nx.zeros_like w.n;
     shift = x;
+    gshift = g;
     sx = Rows.zeros u w.sx;
     sxx = Rows.zeros u w.sxx;
     sg = Rows.zeros u w.sg;
@@ -155,10 +159,12 @@ let reopen u w x =
 
 let sq u x = P.map u (fun _ t -> Nx.mul t t) x
 
-(* The sums are shifted by the window's first position. A buffer of length 0
-   records nothing. *)
+(* The sums are shifted by the window's first position and score, so that an
+   element that does not vary sums to exactly 0. A buffer of length 0 records
+   nothing. *)
 let record u w x g =
   let dx = P.map2 u (fun _ x sh -> Nx.sub x sh) x w.shift in
+  let dg = P.map2 u (fun _ g sh -> Nx.sub g sh) g w.gshift in
   let at buf v =
     P.map2 u
       (fun _ b v ->
@@ -173,10 +179,11 @@ let record u w x g =
   {
     n = Nx.add_s w.n 1l;
     shift = w.shift;
+    gshift = w.gshift;
     sx = Rows.add u w.sx dx;
     sxx = Rows.add u w.sxx (sq u dx);
-    sg = Rows.add u w.sg g;
-    sgg = Rows.add u w.sgg (sq u g);
+    sg = Rows.add u w.sg dg;
+    sgg = Rows.add u w.sgg (sq u dg);
     xs = at w.xs x;
     gs = at w.gs g;
   }
@@ -185,9 +192,11 @@ let record u w x g =
 
    The Gaussian that minimises the Fisher divergence to draws and their scores
    (Seyboldt, Carlson and Carpenter 2026): a diagonal scale [sqrt (sd x / sd
-   score)] per element, clipped where a score does not vary, then the [rank]
-   directions along which the draws' and the scores' covariances, whitened by
-   it, disagree most. *)
+   score)] per element, then the [rank] directions along which the draws' and
+   the scores' covariances, whitened by it, disagree most. What a window cannot
+   resolve is neutral: an element whose draws or scores did not vary keeps the
+   chain's scale and takes no part in the directions, and a direction neither
+   the draws nor the scores span has variance 1. *)
 
 (* The variance limits of a fit. *)
 let variance_low = 1e-20
@@ -200,12 +209,27 @@ let clip x =
     ~max:(Nx.Dtype.of_float dt variance_high)
     x
 
-let scale u vx vg =
+(* [fitted u vx vg] is each element's scale [sqrt (sd x / sd score)], of
+   variances [vx] and [vg], where its draws and scores varied by a finite
+   amount, and [0] where they did not. *)
+let fitted u vx vg =
   P.map2 u
     (fun _ vx vg ->
-      let r = Nx.sqrt (Nx.div vx vg) in
-      Nx.sqrt (clip (Nx.where (Nx.isnan r) (Nx.ones_like r) r)))
+      let varied x =
+        Nx.logical_and (Nx.greater x (Nx.zeros_like x)) (Nx.isfinite x)
+      in
+      Nx.where
+        (Nx.logical_and (varied vx) (varied vg))
+        (Nx.sqrt (clip (Nx.sqrt (Nx.div vx vg))))
+        (Nx.zeros_like vx))
     vx vg
+
+(* [scale u ~current f] is the fitted scales [f], [current] where an element
+   did not vary. *)
+let scale u ~current f =
+  P.map2 u
+    (fun _ f current -> Nx.where (Nx.greater f (Nx.zeros_like f)) f current)
+    f current
 
 (* [rows_matrix u dt x] is [x], each tensor with a leading axis of [L], as an
    [[L; d]] matrix of the float elements; [matrix_rows u like m] reads the [k]
@@ -242,13 +266,20 @@ let matrix_rows u like m =
 (* The regularisation of the covariances a low-rank fit compares. *)
 let low_rank_ridge = 1e-5
 
-(* [low_rank u dt ~rank valid m s xs gs] is the Gaussian of mean [m], diagonal
-   scale [s], and the [rank] directions where the draws [xs] and scores [gs]
-   whose row is [valid], whitened by [s], disagree most. In the span [Q] of
-   both, the covariance minimising the Fisher divergence is the geometric mean
-   of the draws' covariance [C_x] and the inverse of the scores' [C_g]; its
-   eigenvalues farthest from 1 in ratio give the directions. *)
-let low_rank (type f) u (dt : (float, f) Nx.dtype) ~rank valid m s xs gs =
+(* [low_rank u dt ~rank valid ~moves m mg s xs gs] is the Gaussian of mean
+   [m], diagonal scale [s], and the [rank] directions where the draws [xs] and
+   scores [gs] whose row is [valid], centred on their means [m] and [mg] and
+   whitened by [s], disagree most, over the elements where [moves] is [1]. In
+   the span [Q] of both, the covariance minimising the Fisher divergence is the
+   geometric mean [Σ] of the draws' covariance [C_x] and the inverse of the
+   scores' [C_g], the solution of [Σ C_g Σ = C_x]; its eigenvalues farthest
+   from 1 in ratio give the directions. With [L_x] and [L_g] the Cholesky
+   factors of the covariances and [U S Vᵀ] the SVD of [L_gᵀ L_x], [Σ = Kᵀ K]
+   for [K = S^-½ Vᵀ L_xᵀ], so [K]'s SVD gives [Σ]'s eigenpairs and no step
+   forms a matrix whose condition is a square of theirs, as [C_g^½ C_x C_g^½]
+   is. A fit that is still not finite is the diagonal, as {!population}'s. *)
+let low_rank (type f) u (dt : (float, f) Nx.dtype) ~rank valid ~moves m mg s
+    xs gs =
   let x = rows_matrix u dt xs and g = rows_matrix u dt gs in
   let l = (Nx.shape x).(0) in
   let valid = Nx.reshape [| l; 1 |] (Nx.cast dt valid) in
@@ -256,11 +287,12 @@ let low_rank (type f) u (dt : (float, f) Nx.dtype) ~rank valid m s xs gs =
   let row t =
     rows_matrix u dt (P.map u (fun _ t -> Nx.unsqueeze ~axes:[ 0 ] t) t)
   in
-  let x = Nx.mul valid (Nx.div (Nx.sub x (row m)) (row s)) in
-  let g_mean =
-    Nx.div (Nx.sum ~axes:[ 0 ] ~keepdims:true (Nx.mul valid g)) count
-  in
-  let g = Nx.mul valid (Nx.mul (Nx.sub g g_mean) (row s)) in
+  (* A row outside the window, or an element that did not vary, is 0: by
+     [where], so that a value that is not finite there leaves the others. *)
+  let kept = Nx.greater (Nx.mul valid (row moves)) (Nx.zeros_like x) in
+  let keep a = Nx.where kept a (Nx.zeros_like a) in
+  let x = keep (Nx.div (Nx.sub x (row m)) (row s)) in
+  let g = keep (Nx.mul (Nx.sub g (row mg)) (row s)) in
   let q, _ = Nx.qr (Nx.transpose (Nx.concatenate ~axis:0 [ x; g ])) in
   let r = (Nx.shape q).(1) in
   let ridge = Nx.mul_s (Nx.eye_at (Nx.beside q) dt r) low_rank_ridge in
@@ -268,16 +300,15 @@ let low_rank (type f) u (dt : (float, f) Nx.dtype) ~rank valid m s xs gs =
     let p = Nx.matmul a q in
     Nx.add (Nx.div (Nx.matmul (Nx.transpose p) p) count) ridge
   in
-  let cx = cov x and cg = cov g in
-  let power m e =
-    let w, v = Nx.eigh dt m in
-    let w = Nx.pow_s w e in
-    Nx.matmul (Nx.mul v (Nx.unsqueeze ~axes:[ 0 ] w)) (Nx.transpose v)
+  let lx = Nx.cholesky (cov x) and lg = Nx.cholesky (cov g) in
+  let _, sv, vh = Nx.svd dt (Nx.matmul (Nx.transpose lg) lx) in
+  let k =
+    Nx.matmul
+      (Nx.div vh (Nx.unsqueeze ~axes:[ 1 ] (Nx.sqrt sv)))
+      (Nx.transpose lx)
   in
-  let half = power cg 0.5 and inv_half = power cg (-0.5) in
-  let inner = power (Nx.matmul half (Nx.matmul cx half)) 0.5 in
-  let sigma = Nx.matmul inv_half (Nx.matmul inner inv_half) in
-  let w, v = Nx.eigh dt sigma in
+  let _, sk, rt = Nx.svd dt k in
+  let w = Nx.square sk and v = Nx.transpose rt in
   let order = Nx.argsort ~descending:true (Nx.abs (Nx.log w)) in
   let keep = Nx.slice [ Nx.R (0, min rank r) ] order in
   let variances = Nx.take keep w in
@@ -296,9 +327,18 @@ let low_rank (type f) u (dt : (float, f) Nx.dtype) ~rank valid m s xs gs =
         Nx.concatenate ~axis:0
           [ variances; Nx.ones_at (Nx.beside q) dt [| rank - r |] ] )
   in
+  let ok =
+    Nx.logical_and
+      (Nx.all (Nx.greater variances (Nx.zeros_like variances)))
+      (Nx.logical_and
+         (Nx.all (Nx.isfinite variances))
+         (Nx.all (Nx.isfinite directions)))
+  in
+  let variances = Nx.where ok (clip variances) (Nx.ones_like variances) in
+  let directions = Nx.where ok directions (Nx.zeros_like directions) in
   Gaussian.low_rank u ~mean:m ~scale:s
     ~directions:(matrix_rows u m directions)
-    ~variances:(clip variances)
+    ~variances
 
 (* [moments u n shift s ss] is the mean and variance of [n] values whose sums,
    shifted by [shift], are [s] and whose sums of squares are [ss]. *)
@@ -318,11 +358,16 @@ let moments u n shift s ss =
   in
   (mean, var)
 
+(* [moves u f] is [1] where the fitted scales [f] are an element's own. *)
+let moves u f =
+  P.map u (fun _ f -> Nx.cast (Nx.dtype f) (Nx.greater f (Nx.zeros_like f))) f
+
 let per_chain (type u f) (u : (u, 'd) P.t) (dt : (float, f) Nx.dtype) ~rank
-    (w : (u, 'd) window) : (u, f, 'd) Gaussian.t =
+    ~scale:current (w : (u, 'd) window) : (u, f, 'd) Gaussian.t =
   let mean, vx = moments u w.n w.shift w.sx w.sxx in
-  let _, vg = moments u w.n (Rows.zeros u w.sg) w.sg w.sgg in
-  let s = scale u vx vg in
+  let mg, vg = moments u w.n w.gshift w.sg w.sgg in
+  let f = fitted u vx vg in
+  let s = scale u ~current f in
   let gp = Gaussian.ptree u in
   if rank = 0 then
     Rune.vmap
@@ -333,14 +378,14 @@ let per_chain (type u f) (u : (u, 'd) P.t) (dt : (float, f) Nx.dtype) ~rank
     let buffer = P.fold u (fun _ t _ -> (Nx.shape t).(1)) w.xs 0 in
     let valid = Nx.less (Nx.arange_at (Nx.beside w.n) Nx.int32 0 buffer 1) w.n in
     Rune.vmap
-      P.(u @-> u @-> u @-> u @-> returns gp)
-      (fun m s xs gs -> low_rank u dt ~rank valid m s xs gs)
-      mean s w.xs w.gs
+      P.(u @-> u @-> u @-> u @-> u @-> u @-> returns gp)
+      (fun moves m mg s xs gs -> low_rank u dt ~rank valid ~moves m mg s xs gs)
+      (moves u f) mean mg s w.xs w.gs
 
 (* The chains' draws pooled: the variance across them is the mean of the chains'
    variances plus the variance of their means. *)
 let pooled (type u f) (u : (u, 'd) P.t) (dt : (float, f) Nx.dtype) ~rank
-    (w : (u, 'd) window) : (u, f, 'd) Gaussian.t =
+    ~scale:current (w : (u, 'd) window) : (u, f, 'd) Gaussian.t =
   let pool (mean, var) =
     let m = P.map u (fun _ t -> Nx.mean ~axes:[ 0 ] t) mean in
     let v =
@@ -353,8 +398,9 @@ let pooled (type u f) (u : (u, 'd) P.t) (dt : (float, f) Nx.dtype) ~rank
     (m, v)
   in
   let mean, vx = pool (moments u w.n w.shift w.sx w.sxx) in
-  let _, vg = pool (moments u w.n (Rows.zeros u w.sg) w.sg w.sgg) in
-  let s = scale u vx vg in
+  let mg, vg = pool (moments u w.n w.gshift w.sg w.sgg) in
+  let f = fitted u vx vg in
+  let s = scale u ~current f in
   if rank = 0 then Gaussian.diagonal u dt ~mean ~scale:s
   else
     let c, buffer =
@@ -373,7 +419,8 @@ let pooled (type u f) (u : (u, 'd) P.t) (dt : (float, f) Nx.dtype) ~rank
     in
     let draw = Nx.arange_at (Nx.beside w.n) Nx.int32 0 (c * buffer) 1 in
     let valid = Nx.less (Nx.mod_s draw (Int32.of_int buffer)) w.n in
-    low_rank u dt ~rank valid mean s (flat w.xs) (flat w.gs)
+    low_rank u dt ~rank valid ~moves:(moves u f) mean mg s (flat w.xs)
+      (flat w.gs)
 
 (* Population fits *)
 

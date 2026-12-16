@@ -46,6 +46,7 @@ val final : ('f, 'd) averaging -> (float, 'f, 'd) Nx.t
 type ('u, 'd) window = {
   n : 'd Nx.int32_t;
   shift : 'u;
+  gshift : 'u;
   sx : 'u;
   sxx : 'u;
   sg : 'u;
@@ -54,16 +55,18 @@ type ('u, 'd) window = {
   gs : 'u;
 }
 (** A window's draws and scores of every chain: their count, sums shifted by the
-    window's first position, and a buffer of them per chain. *)
+    window's first position and score, and a buffer of them per chain. *)
 
 val window_ptree : ('u, 'd) Nx.Ptree.t -> (('u, 'd) window, 'd) Nx.Ptree.t
 
-val empty : ('u, 'd) Nx.Ptree.t -> buffer:int -> 'u -> ('u, 'd) window
-(** [empty u ~buffer x] is a window opened at the position [x] that buffers
-    [buffer] draws per chain, none if [buffer = 0]. *)
+val empty : ('u, 'd) Nx.Ptree.t -> buffer:int -> 'u -> 'u -> ('u, 'd) window
+(** [empty u ~buffer x g] is a window opened at the position [x] of score [g]
+    that buffers [buffer] draws per chain, none if [buffer = 0]. *)
 
-val reopen : ('u, 'd) Nx.Ptree.t -> ('u, 'd) window -> 'u -> ('u, 'd) window
-(** [reopen u w x] is [w] emptied and opened at [x], keeping its buffers. *)
+val reopen :
+  ('u, 'd) Nx.Ptree.t -> ('u, 'd) window -> 'u -> 'u -> ('u, 'd) window
+(** [reopen u w x g] is [w] emptied and opened at [x], of score [g], keeping
+    its buffers. *)
 
 val record : ('u, 'd) Nx.Ptree.t -> ('u, 'd) window -> 'u -> 'u -> ('u, 'd) window
 (** [record u w x g] is [w] with the draw [x] and its score [g]. *)
@@ -77,22 +80,29 @@ val per_chain :
   ('u, 'd) Nx.Ptree.t ->
   (float, 'f) Nx.dtype ->
   rank:int ->
+  scale:'u ->
   ('u, 'd) window ->
   ('u, 'f, 'd) Gaussian.t
-(** [per_chain u dt ~rank w] is each chain's Gaussian fitted to its draws and
-    scores in [w] by the Fisher divergence (Seyboldt, Carlson and Carpenter
-    2026), stacked on the chain axis: a diagonal scale [sqrt (sd x / sd score)]
-    per element, then [rank] directions, the window buffering at least [rank]
-    draws. *)
+(** [per_chain u dt ~rank ~scale w] is each chain's Gaussian fitted to its
+    draws and scores in [w] by the Fisher divergence (Seyboldt, Carlson and
+    Carpenter 2026), stacked on the chain axis: a diagonal scale
+    [sqrt (sd x / sd score)] per element, then [rank] directions, the window
+    buffering at least [rank] draws. What the window cannot resolve is
+    neutral: an element whose draws or scores did not vary keeps its chain's
+    [scale] and takes no part in the directions, a direction neither the draws
+    nor the scores span has variance [1], and a fit that is still not finite,
+    or not positive, is the diagonal. It raises for no value. *)
 
 val pooled :
   ('u, 'd) Nx.Ptree.t ->
   (float, 'f) Nx.dtype ->
   rank:int ->
+  scale:'u ->
   ('u, 'd) window ->
   ('u, 'f, 'd) Gaussian.t
-(** [pooled u dt ~rank w] is one Gaussian fitted as {!per_chain} to every
-    chain's draws together. *)
+(** [pooled u dt ~rank ~scale w] is one Gaussian fitted as {!per_chain} to
+    every chain's draws together, an element that did not vary keeping
+    [scale]. *)
 
 val population :
   ('u, 'd) Nx.Ptree.t ->

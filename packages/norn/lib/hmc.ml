@@ -255,7 +255,7 @@ let warmup (type f) u lp k ~steps (s : (_, f, 'd) state) =
             bar = Nx.log s0.length;
             count = zero;
           };
-        window = Adapt.empty u ~buffer s0.position;
+        window = Adapt.empty u ~buffer s0.position s0.grad;
       }
     in
     let one (a : (_, f, 'd) adapt) =
@@ -269,7 +269,9 @@ let warmup (type f) u lp k ~steps (s : (_, f, 'd) state) =
       { st; averaging; chees; window }
     in
     let window (a : (_, f, 'd) adapt) (length, refit) =
-      let a = { a with window = Adapt.reopen u a.window a.st.position } in
+      let a =
+        { a with window = Adapt.reopen u a.window a.st.position a.st.grad }
+      in
       let a =
         Rune.iterate (adapt_ptree u) ~max:longest
           ~until:(fun a -> Nx.greater_equal a.window.n length)
@@ -278,7 +280,9 @@ let warmup (type f) u lp k ~steps (s : (_, f, 'd) state) =
       (* At a slow window's end: refit the geometry to every chain's draws, find
          a step size for it and restart the averaging there. *)
       let refit = Nx.not_equal_s refit 0l in
-      let geometry = Adapt.pooled u dt ~rank a.window in
+      let geometry =
+        Adapt.pooled u dt ~rank ~scale:a.st.geometry.scale a.window
+      in
       let gp = Gaussian.ptree u in
       let refitted =
         {

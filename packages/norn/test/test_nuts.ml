@@ -722,6 +722,113 @@ let warmup =
                 (fun e -> Float.is_finite e && e > 0.)
                 e)
             (floats s.step_size));
+      (* A product of Student t's of 5 degrees of freedom in 30 dimensions, at
+         float32: the window's covariances in its draws' span are near
+         singular, and the geometric mean formed as [C_g^-½ (C_g^½ C_x
+         C_g^½)^½ C_g^-½] rounded to negative eigenvalues and raised on keys 1
+         to 4. Through the Cholesky factors and SVDs the fit is finite, and
+         it is the factorisation's, not the guard's diagonal, whose variances
+         are all 1. *)
+      test "a float32 warmup in 30 dimensions fits a finite geometry"
+        (fun () ->
+          let student x =
+            Nx.mul_s
+              (Nx.sum ~axes:[ 1 ] (Nx.log1p (Nx.div_s (Nx.square x) 5.)))
+              (-3.)
+          in
+          let x = Nx.Rng.normal ~key:(Nx.Rng.key 1) Nx.float32 [| 4; 30 |] in
+          let s =
+            N.warmup t student (Nx.Rng.key 101) ~steps:200
+              (N.init t student x)
+          in
+          Array.iter
+            (fun e ->
+              satisfies ~claim:"finite and positive" (float 1e-12)
+                (fun e -> Float.is_finite e && e > 0.)
+                e)
+            (Array.append (floats s.step_size) (floats (variances s)));
+          let v = Nx.cast Nx.float64 s.geometry.variances in
+          Array.iter
+            (fun far -> greater (float 1e-12) ~than:0.01 far)
+            (floats (Nx.max ~axes:[ 1 ] (Nx.abs (Nx.log v)))));
+      (* Element 2 is uniform on [-1000, 1000], beyond the reach of 150
+         transitions, so its score is 0 at every draw while its draws move: the window cannot resolve its
+         scale, which stays the one warmup began with, where [sqrt (sd x / sd
+         score)] gave it 1e10. Elements 0 and 1 are a Gaussian of correlation
+         0.9, so a low-rank fit's directions lie in their plane, away from the
+         direction of variance 1 along element 2. A trajectory never turns
+         along a flat element, so the trees stop at depth 4. *)
+      cases "an element whose score does not vary keeps its scale"
+        ~id:fst
+        [ ("diagonal", 0); ("low rank", 2) ]
+        (fun (_, rank) ->
+          let lp x =
+            let at i = Nx.slice [ Nx.A; Nx.I i ] x in
+            let a = at 0 and b = at 1 and c = at 2 in
+            let q =
+              Nx.sub
+                (Nx.add (Nx.square a) (Nx.square b))
+                (Nx.mul_s (Nx.mul a b) 1.8)
+            in
+            let box =
+              Nx.where
+                (Nx.less_s (Nx.abs c) 1000.)
+                (Nx.zeros_like c)
+                (Nx.full_like c Float.neg_infinity)
+            in
+            Nx.add (Nx.mul_s q (-0.5 /. 0.19)) box
+          in
+          let geometry =
+            Norn.Gaussian.low_rank t
+              ~mean:(Nx.zeros Nx.float64 [| 3 |])
+              ~scale:(Nx.ones Nx.float64 [| 3 |])
+              ~directions:(Nx.zeros Nx.float64 [| rank; 3 |])
+              ~variances:(Nx.ones Nx.float64 [| rank |])
+          in
+          let x = Nx.Rng.normal ~key:(Nx.Rng.key 5) Nx.float64 [| 2; 3 |] in
+          let s =
+            N.warmup t lp (Nx.Rng.key 6) ~steps:150
+              (N.init t ~max_depth:4 ~geometry lp x)
+          in
+          let column i v = Nx.to_array (Nx.slice [ Nx.A; Nx.I i ] v) in
+          equal (array float_exact) [| 1.; 1. |] (column 2 s.geometry.scale);
+          equal
+            (array (float_rel ~rel:1e-9 ~abs:0.))
+            [| 1.; 1. |]
+            (column 2 (variances s)));
+      (* A float32 chain whose density is finite at its start alone rejects
+         every move: its draws and scores do not vary, so each window keeps
+         the scale warmup began with, where the fit gave 1. *)
+      cases "a chain that cannot move keeps its scale" ~id:fst
+        [ ("diagonal", 0); ("low rank", 2) ]
+        (fun (_, rank) ->
+          let c = Nx.create Nx.float32 [| 3 |] [| 0.3; -1.2; 2.5 |] in
+          let lp x =
+            let at =
+              Nx.all ~axes:[ 1 ] (Nx.equal x (Nx.unsqueeze ~axes:[ 0 ] c))
+            in
+            let z = Nx.sum ~axes:[ 1 ] (Nx.mul_s x 0.) in
+            Nx.where at z (Nx.full_like z Float.neg_infinity)
+          in
+          let scale = Nx.create Nx.float32 [| 3 |] [| 2.; 0.5; 1. |] in
+          let geometry =
+            Norn.Gaussian.low_rank t
+              ~mean:(Nx.zeros Nx.float32 [| 3 |])
+              ~scale
+              ~directions:(Nx.zeros Nx.float32 [| rank; 3 |])
+              ~variances:(Nx.ones Nx.float32 [| rank |])
+          in
+          let x =
+            Nx.copy (Nx.broadcast_to [| 2; 3 |] (Nx.unsqueeze ~axes:[ 0 ] c))
+          in
+          let s =
+            N.warmup t lp (Nx.Rng.key 5) ~steps:40 (N.init t ~geometry lp x)
+          in
+          let flat v = floats (Nx.cast Nx.float64 (Nx.flatten v)) in
+          equal (array float_exact)
+            (flat (Nx.concatenate ~axis:0 [ scale; scale ]))
+            (flat s.geometry.scale);
+          equal (array float_exact) (flat x) (flat s.position));
       (* Chain 3 starts beside a wall where the density falls to -inf, and its
          trees diverge there. *)
       test "a chain's warmup does not depend on the chain count" (fun () ->

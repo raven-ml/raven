@@ -1547,10 +1547,12 @@ module Nuts : sig
       accepts about [0.96] and one of [0.6] about [0.76]. At each window's end
       each chain's geometry is refitted to its window's draws and gradients by
       the Fisher divergence (Seyboldt, Carlson and Carpenter 2026): a diagonal
-      scale [sqrt (sd x / sd score)] per element, then its directions.
-      Transition [n] of the run, counted by [s.draw], has the key
-      [Nx.Rng.fold_in k n], as in {!sample}, so warmup and sampling may share a
-      key.
+      scale [sqrt (sd x / sd score)] per element, then its directions. An
+      element that did not vary during a window keeps its chain's scale, and a
+      direction neither the window's draws nor its scores span has variance
+      [1]; warmup raises for no value but its density's. Transition [n] of the
+      run, counted by [s.draw], has the key [Nx.Rng.fold_in k n], as in
+      {!sample}, so warmup and sampling may share a key.
 
       Raises [Invalid_argument] if [steps < 0]. *)
 
@@ -1706,7 +1708,10 @@ module Hmc : sig
       - At each window's end the geometry is refitted to every chain's draws and
         gradients of the window by the Fisher divergence (Seyboldt, Carlson and
         Carpenter 2026): a diagonal scale [sqrt (sd x / sd score)] per element,
-        then its directions.
+        then its directions. An element that did not vary during a window
+        keeps its scale, and a direction neither the window's draws nor its
+        scores span has variance [1]; warmup raises for no value but its
+        density's.
 
       Transition [n] of the run, counted by [s.draw], has the key
       [Nx.Rng.fold_in k n], as in {!sample}, so warmup and sampling may share a
