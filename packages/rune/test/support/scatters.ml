@@ -141,19 +141,26 @@ let gen =
   let* combine = of_list (combines d) in
   let* p = int_range 1 2 in
   let* q = int_range 1 3 in
-  (* A quarter of the cases scatter many updates into few targets, which the
-     threads take in chunks. *)
-  let* few = frequency [ (3, constant false); (1, constant true) ] in
+  (* A quarter of the cases scatter many updates into few targets, and an
+     eighth many more into a thousand, which a GPU's threads take in chunks
+     of runs of several positions. *)
+  let* family =
+    frequency
+      [ (5, constant `Some); (2, constant `Few); (1, constant `Many) ]
+  in
   let* n =
-    if few then frequency [ (1, int_range 1 2); (1, int_range 17 20) ]
-    else int_range 33 40
+    match family with
+    | `Few -> frequency [ (1, int_range 1 2); (1, int_range 17 20) ]
+    | `Many -> int_range 1000 1100
+    | `Some -> int_range 33 40
   in
   (* A donated target is updated in place, so it also draws few updates. *)
   let* donated = bool in
   let* k =
-    if few then int_range 1800 2400
-    else if donated then int_range 1 48
-    else int_range 33 48
+    match family with
+    | `Few -> int_range 1800 2400
+    | `Many -> int_range 34_000 40_000
+    | `Some -> if donated then int_range 1 48 else int_range 33 48
   in
   let s = [| p; n; q |] and t = [| p; k; q |] in
   let* positions = of_list [ Full; Trailing; Leading; Transposed ] in
@@ -170,7 +177,10 @@ let gen =
   let exact = exactly d combine in
   let* into = if exact then halved d into else constant into in
   let+ updates = if exact then halved d updates else constant updates in
-  let updates = if exact && few then quiet d updates else updates in
+  let updates =
+    if exact && family <> `Some && is_narrow d then quiet d updates
+    else updates
+  in
   {
     dtype = d;
     combine;
@@ -185,9 +195,15 @@ let gen =
 
 (* Examples *)
 
+(* The [j]th position of an example along [n]: a few positions in and out of
+   the axis, or past 1000 positions every one of them and [n], outside. *)
+let position n j =
+  let ps = [| 0L; 0L; 2L; -1L; 33L; 1L; Int64.max_int; 32L; Int64.min_int |] in
+  if n < 1000 then ps.(j mod Array.length ps)
+  else Int64.of_int (j * 7919 mod (n + 1))
+
 let example i (d, (combine : Nx.combine), positions, offset, donated, n, k) =
   let s = [| 2; n; 3 |] and t = [| 2; k; 3 |] in
-  let ps = [| 0L; 0L; 2L; -1L; 33L; 1L; Int64.max_int; 32L; Int64.min_int |] in
   let operand view m : Operand.t =
     let value j =
       if not (exactly d combine) then pool.((i + j) mod Array.length pool)
@@ -201,7 +217,8 @@ let example i (d, (combine : Nx.combine), positions, offset, donated, n, k) =
     if offset then operand (Offset 2) (numel t + 2) else operand Plain (numel t)
   in
   let updates =
-    if exactly d combine && k >= 1800 then quiet d updates else updates
+    if exactly d combine && k >= 1800 && is_narrow d then quiet d updates
+    else updates
   in
   let m = numel (drawn positions t) in
   {
@@ -210,7 +227,7 @@ let example i (d, (combine : Nx.combine), positions, offset, donated, n, k) =
     into_shape = s;
     updates_shape = t;
     positions;
-    pos = Array.init m (fun j -> ps.(j mod Array.length ps));
+    pos = Array.init m (position n);
     into = operand Plain (numel s);
     updates;
     donated;
@@ -278,6 +295,10 @@ let examples =
         (Any Nx.bool, Set, Trailing, false, false, 2, 1900);
         (Any Nx.float32, Add, Full, false, false, 200, 2000);
         (Any Nx.int32, Set, Trailing, false, true, 200, 2000);
+        (Any Nx.float32, Add, Full, false, false, 1050, 36_000);
+        (Any Nx.bfloat16, Add, Trailing, false, false, 1050, 36_000);
+        (Any Nx.float32, Add, Full, false, false, 6000, 41_000);
+        (Any Nx.int32, Max, Leading, false, false, 6000, 41_000);
       ]
   @ one_signed
 
@@ -336,6 +357,8 @@ let check ~flushes (module S : Nx.Devices) c =
     ((not trailing) && q > 1);
   let n = c.into_shape.(1) in
   cover "many updates into few targets" (n <= 20 && c.updates_shape.(1) >= 1800);
+  cover "many updates into a thousand targets or more"
+    (n >= 1000 && c.updates_shape.(1) >= 34_000);
   let integer = not (is_floating c.dtype || is_bool c.dtype) in
   let one_sign =
     Array.for_all (function F x -> x > 0. | _ -> false) c.updates.values

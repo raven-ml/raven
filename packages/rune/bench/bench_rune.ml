@@ -3476,6 +3476,26 @@ let gpu_rows g =
               let f = Rune.jit (tri_fn ()) histogram in
               fun () -> ignore (synced (f p u into)));
         };
+      (* A banded gather's gradient, as a spectrum model's: 8 rows of 287,896
+         updates added into 4899 targets each, more elements than the
+         threads that keep the GPU busy, which take the updates in
+         chunks. *)
+      on_gpu g "scatter-add-8x287896-into-8x4899"
+        {
+          at =
+            (fun at ->
+              let put x = Nx.place at x in
+              let rows t s = put (Nx.reshape s t) in
+              let k = 287_896 and n = 4899 in
+              let p = rows (positions (8 * k) n) [| 8; k |] in
+              let u = rows (floats (8 * k)) [| 8; k |] in
+              let into = rows (floats (8 * n)) [| 8; n |] in
+              let f =
+                Rune.jit (tri_fn ()) (fun p u into ->
+                    Nx.scatter ~combine:Nx.Add ~axis:1 p u into)
+              in
+              fun () -> ignore (synced (f p u into)));
+        };
       (* Elections of a prefill's rows, each row's comparisons one reduce
          that tolk spreads over a workgroup's threads: 512 rows, 4096, and
          16384, where one reduce loses to a split of it that tolk lacks. *)

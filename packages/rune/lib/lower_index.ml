@@ -81,12 +81,16 @@ let gather d ~axis idx x =
    extreme, Add adds each chunk's sum. So Set, Max and Min keep eager's bits,
    and Add's terms are summed in another association, within the same bound.
    Chunks shorten each thread's walk from [k] updates to [k / chunks], at the
-   cost of the second kernel, its [chunks] steps and a fill of the marks,
-   which a GPU's threads that carry their element write instead, so
-   [chunks] is about [√k], and the partials are bounded to [stream_threads]
-   elements. At 16 targets and 2{^20} updates on an RTX 5000 Ada, a
-   comparison of every update with every target took 2.8 ms, the walk in one
-   run a target 64.5 ms, and the chunked walk 63 µs.
+   cost of the second kernel, its [chunks] steps for each [stream_threads]
+   of the elements, and a fill of the marks, which a GPU's threads that
+   carry their element write instead, so [chunks] is about the square root
+   of [k] over those waves. On a GPU the partials hold at most as many
+   elements as the updates, or [stream_threads] where those are fewer, so
+   that many targets take chunks too: on an RTX 5000 Ada, 8 rows of 287,896
+   updates into 4899 targets took the walk in one chunk 20 ms, and in 58
+   chunks 664 µs. At 16 targets and 2{^20} updates, a comparison of every
+   update with every target took 2.8 ms, the walk in one run a target
+   64.5 ms, and the chunked walk 63 µs.
 
    On a GPU, updates whose targets are distinct take no walk: a thread per
    update combines it into its element, and no two threads write one. The
@@ -97,8 +101,8 @@ let gather d ~axis idx x =
    comparisons in one reduce, and replaces by [-1] each position a later
    row shares: each target keeps its last row in C order, so the result is
    eager's bit for bit, with no atomic store, which tolk lacks.
-   It elects where the walk takes [k] steps a thread, in one chunk, from
-   [elect_least] rows to [elect_work] comparisons: below, the walk is
+   It elects where a thread of the walk takes more than [2 √k] updates,
+   from [elect_least] rows to [elect_work] comparisons: below, the walk is
    shorter than the election's launch, and above, the election's
    comparisons outgrow it. Positions the caller promises distinct
    ([unique]) take the threads with no election, under any combine. On an
@@ -133,16 +137,27 @@ let isqrt k =
 
 (* The runs of positions and the chunks of updates a walk takes, for the
    renderer's [stream_threads] threads that keep the device busy: chunks
-   where they shorten the walk by more than the two launches they add. *)
+   where they shorten the walk by more than the two launches they add and
+   the merge's [chunks] steps, for each [stream_threads] of the [m]
+   elements. The partials hold [chunks·m] elements: at most
+   [stream_threads] on the host, and on a GPU at most the greater of that
+   and the updates' [p·k·q] elements, so that the scratch grows with the
+   updates, never past them in elements.
+   The chunks at each index of the other axes take at most
+   [stream_threads] threads, so that the walk runs in one wave. *)
 let plan ~host (ren : Renderer.t) ~p ~n ~q ~k =
-  let threads = ren.stream_threads in
+  let threads = ren.stream_threads and m = p * n * q in
   let runs c =
     if host then 1
     else Int.min n (Int.min (ceil_div k c) (Int.max 1 (threads / (p * q * c))))
   in
-  let c = Int.min (threads / (p * n * q)) (isqrt k) in
+  let waves = ceil_div m threads in
+  let room = if host then threads else Int.max threads (p * k * q) in
+  let c =
+    Int.min (Int.min (room / m) (threads / (p * q))) (isqrt (k / waves))
+  in
   let launch = if host then host_launch_steps else gpu_launch_steps in
-  if c < 2 || k - (ceil_div k c + c) <= 2 * launch then (runs 1, 1)
+  if c < 2 || k - (ceil_div k c + (c * waves)) <= 2 * launch then (runs 1, 1)
   else (runs c, c)
 
 (* [spread u] is the axes along which the view [u] broadcasts its source: those
@@ -523,14 +538,19 @@ let elect_least = 16
 let elect_work = 1 lsl 30
 
 (* [election ren ~p ~n ~q ~k] is whether a GPU's [Set] of [k] rows at each
-   of [p] indices elects. It elects where the walk takes one chunk, [k]
-   steps a thread: a chunked walk takes about [2 √k] and needs no
-   election. tolk may spread a row's [k] comparisons over a workgroup's
-   threads, which it does where the rows are too few to keep the GPU busy
-   and [k] is long. *)
+   of [p] indices elects. It elects where a thread of the walk takes more
+   than [2 √k] updates: a walk in about [√k] chunks takes about [2 √k]
+   steps and needs no election, one in fewer takes more. At 4096 rows of
+   4 into 1024 on an RTX 5000 Ada, the walk in 8 chunks took 65 µs a call
+   and the election 39; at 8192 rows of 512 into 64, the election 84 and
+   the walk in 64 chunks 66. tolk may spread a row's [k] comparisons over
+   a workgroup's threads, which it does where the rows are too few to keep
+   the GPU busy and [k] is long. *)
 let election ren ~p ~n ~q ~k =
   let _, chunks = plan ~host:false ren ~p ~n ~q ~k in
-  k >= elect_least && chunks = 1 && p * k * k <= elect_work
+  k >= elect_least
+  && ceil_div k chunks > 2 * isqrt k
+  && p * k * k <= elect_work
 
 (* Updates where they lie
 

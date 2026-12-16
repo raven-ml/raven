@@ -1937,6 +1937,78 @@ let scatter_workgroups =
         gpu_targets;
       at_most int ~than:block_threads most)
 
+(* A GPU's scatter plan for [into] of [p·n·q] elements under [p·k·q]
+   updates. *)
+type plan_case = {
+  l_p : int;
+  l_n : int;
+  l_q : int;
+  l_k : int;
+  l_target : Tolk.Helpers.Target.t;
+}
+
+let pp_plan_case ppf c =
+  Format.fprintf ppf "%d updates into %d, p %d q %d, on %s:%s" c.l_k c.l_n c.l_p
+    c.l_q c.l_target.device c.l_target.arch
+
+let plan_case =
+  let open Gen in
+  let* l_p = frequency [ (1, constant 1); (2, int_range 1 64) ] in
+  let* l_q = frequency [ (1, constant 1); (2, int_range 1 64) ] in
+  let* l_n = frequency [ (1, int_range 1 32); (2, int_range 33 10_000) ] in
+  let* l_k = frequency [ (1, int_range 1 2048); (2, int_range 2049 400_000) ] in
+  let+ l_target = among gpu_targets in
+  { l_p; l_n; l_q; l_k; l_target }
+
+(* A spectrum model's banded gather transposed: 8 rows of 287,896 updates
+   into 4899 targets, more elements than a GPU's [stream_threads]. *)
+let band_examples =
+  List.map
+    (fun l_target -> { l_p = 8; l_n = 4899; l_q = 1; l_k = 287_896; l_target })
+    gpu_targets
+
+let isqrt k =
+  let rec root r = if (r + 1) * (r + 1) <= k then root (r + 1) else r in
+  root 0
+
+(* A GPU's chunks hold their partials in at most [stream_threads] elements or
+   the updates', whichever is more, a chunk takes about [√k] updates or more,
+   and the runs are at most the positions and the updates. *)
+let scatter_plans =
+  prop "a GPU's scatter chunks within the updates' storage" ~count:200
+    ~examples:band_examples
+    (Gen.with_pp pp_plan_case plan_case)
+    (fun c ->
+      let ren = Tolk.Cstyle.without_compiler c.l_target in
+      let s = ren.stream_threads and m = c.l_p * c.l_n * c.l_q in
+      let runs, chunks =
+        Rune.Lower.scatter_plan ~host:false ren ~p:c.l_p ~n:c.l_n ~q:c.l_q
+          ~k:c.l_k
+      in
+      cover "chunks into more elements than the threads" (chunks > 1 && m > s);
+      cover "chunks into fewer elements" (chunks > 1 && m <= s);
+      cover "one chunk" (chunks = 1);
+      at_least int ~than:1 runs;
+      at_most int ~than:(Int.min c.l_n c.l_k) runs;
+      at_least int ~than:1 chunks;
+      at_most int ~than:(isqrt c.l_k) chunks;
+      if chunks > 1 then
+        at_most int ~than:(Int.max s (c.l_p * c.l_k * c.l_q)) (chunks * m))
+
+(* The band takes chunks on every GPU, where one chunk walks 287,896 updates a
+   thread. *)
+let band_chunks =
+  test "a band's transposed gather takes chunks on every GPU" (fun () ->
+      List.iter
+        (fun c ->
+          let ren = Tolk.Cstyle.without_compiler c.l_target in
+          let _, chunks =
+            Rune.Lower.scatter_plan ~host:false ren ~p:c.l_p ~n:c.l_n ~q:c.l_q
+              ~k:c.l_k
+          in
+          at_least int ~than:2 chunks)
+        band_examples)
+
 (* Numbering *)
 
 (* A numbering of [n] rows of keys of no columns, which hold no element, so
@@ -1965,6 +2037,7 @@ let () =
          group "gathers and scatters"
            [ gathers; scatters_moved; scatter_adds; unreached ];
          group "workgroups" [ scatter_workgroups ];
+         group "plans" [ scatter_plans; band_chunks ];
          group "folds and assemblies" [ folds; fold_reads; assemblies ];
          group "sorts" [ sorts; selection_wide ];
          group "numbering" wide_unique;
