@@ -4349,6 +4349,58 @@ let test_many_reductions () =
      nx.cpu checks and prices them with the lock released. *)
   List.iter (agree (Nx_kernel.Monoid Sum) 1) [ 17; 18; 35; 36; 63; 64 ]
 
+(* Reductions of one operand's outputs of several dtypes, the narrow one planned
+   first or last, each have the bits of a call of their own: down columns and
+   along rows, with Args, whose extreme keeps its output's dtype. *)
+let test_mixed_outputs () =
+  let module K = (val cpu.kernels) in
+  let f16 = D.Any D.Float16 and f64 = D.Any D.Float64 in
+  let p =
+    P.v ~ins:[| D.Any D.Float32 |]
+      [| P.In 0; Op1 (Cast, f16, 0); Op1 (Cast, f64, 0) |]
+      ~outs:[| 1; 0; 2 |]
+  in
+  let shape : int iarray = [| 1100; 35 |] in
+  let value i = (Float.of_int (i * 7919 mod 1009) /. 7.) -. 60. in
+  let x = A.of_array D.Float32 shape (Array.init (1100 * 35) value) in
+  let reduce axis rs =
+    let out : int iarray = [| Iarray.get shape (1 - axis) |] in
+    let dsts ((r : Nx_kernel.reduction), k) =
+      let (D.Any dt) = P.dtype p (Iarray.get p.outs k) in
+      let y () = A.Any (A.create Rig.host dt out) in
+      match r with
+      | Arg _ -> [ y (); A.Any (A.create Rig.host D.Int64 out) ]
+      | Moments -> [ y (); y () ]
+      | Monoid _ | Logsumexp -> [ y () ]
+    in
+    let dsts = List.concat_map dsts rs in
+    equal Elements.answer A.Done
+      (K.reduce p ~shape ~axes:(Iarray.of_list [ axis ]) (Iarray.of_list rs)
+         ~dsts:(Iarray.of_list dsts)
+         [| plain_of (A.Any x) |]);
+    dsts
+  in
+  let agree axis rs =
+    List.iteri
+      (fun i (A.Any want, A.Any got) ->
+        equal
+          ~msg:(Printf.sprintf "axis %d, destination %d" axis i)
+          (Kernels_cases.same_values (D.Any (A.dtype want)))
+          (Kernels_cases.bits_of want)
+          (Kernels_cases.bits_of got))
+      (List.combine (List.concat_map (fun r -> reduce axis [ r ]) rs)
+         (reduce axis rs))
+  in
+  List.iter
+    (fun (r : Nx_kernel.reduction) ->
+      let narrow_first = [ (r, 0); (r, 1); (r, 2) ] in
+      List.iter
+        (fun axis ->
+          agree axis narrow_first;
+          agree axis (List.rev narrow_first))
+        [ 0; 1 ])
+    [ Monoid Sum; Monoid Max; Arg Max; Moments; Logsumexp ]
+
 (* Nine Moments over no axis, the mean each element and the variance 0, take
    every destination and the load in one claim: a broadcast destination or two
    identical ones are refused before any is written, and a destination identical
@@ -4589,6 +4641,8 @@ let reductions =
       test "a program of any number of loads reduces and scans" test_wide_loads;
       test "any number of reductions of one loop gives each one's bits"
         test_many_reductions;
+      test "reductions of outputs of several dtypes give each one's bits"
+        test_mixed_outputs;
       test "every destination is checked before any is written" test_many_claims;
       test "a destination identical to the operand gives a fresh one's bits"
         test_in_place;

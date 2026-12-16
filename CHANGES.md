@@ -176,6 +176,9 @@ The changes most ported code meets:
 
 New:
 
+- On the CPU, reductions and running reductions of small arrays cost less, with
+  the same bits: on a Core Ultra 5 235, `Nx.sum` of 16 float32 takes 0.52 µs,
+  from 0.57, and `Nx.mean` 0.88, from 0.93.
 - Under `Rune.jit`, gradients through overlapping windows, as of
   `Kaun.Pool.max`, and sums of overlapping frames sum each element over the
   windows that reach it alone, with the same bits. On one core of a Core

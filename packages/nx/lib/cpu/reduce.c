@@ -246,7 +246,9 @@ typedef struct {
   _Alignas(16) uint8_t id[WIDEST];
   /* The destinations, the second the first again for one, and the operand
      as loaded, or a program's virtual one, of no buffer, read through
-     [z]. */
+     [fused]. A call's plans share the virtual one, whose dtype becomes each
+     reduction's output's in turn (reduction_of): a plan takes its dtype,
+     extents and steps as it is made, and reads nothing of it after. */
   const nx_array *dst, *dst1, *src;
   const fused *fused;
   /* A scan's carries, of the carrier, or NULL: the destination's shape but
@@ -1741,16 +1743,15 @@ static void reduce_jobs(const plan *q, units_body body, int64_t units,
   combine_groups(q, units, term);
 }
 
-/* Whether [op] by [r] of [x] along the [naxes] axes [axes] fits the
-   destinations [y] and [y1]: NX_OK, setting the terms per output and the
-   outputs, or NX_SHAPE, an extreme of no term included. */
+/* Whether [op] by [r] of the loop of [rank] axes of extents [shape] along
+   the [naxes] axes [axes] fits the destinations [y] and [y1]: NX_OK,
+   setting the terms per output and the outputs, or NX_SHAPE, an extreme of
+   no term included. */
 static int checked(task op, int r, const int *axes, int naxes,
-                   const nx_array *y, const nx_array *y1, const nx_array *x,
-                   int64_t *terms, int64_t *outputs) {
-  if (!fits(op, x->dim, x->rank, y->dim, y->rank, axes, naxes, terms,
-            outputs) ||
-      !fits(op, x->dim, x->rank, y1->dim, y1->rank, axes, naxes, terms,
-            outputs))
+                   const nx_array *y, const nx_array *y1, const int64_t *shape,
+                   int rank, int64_t *terms, int64_t *outputs) {
+  if (!fits(op, shape, rank, y->dim, y->rank, axes, naxes, terms, outputs) ||
+      !fits(op, shape, rank, y1->dim, y1->rank, axes, naxes, terms, outputs))
     return NX_SHAPE;
   int extreme = r == NX_MONOID_MAX || r == NX_MONOID_MIN ||
                 r == NX_CPU_ARG_MAX || r == NX_CPU_ARG_MIN;
@@ -1821,7 +1822,6 @@ static __attribute__((noinline)) void cast(const nx_array *b,
 typedef struct {
   plan q;
   fused z;
-  nx_array x;
   const nx_array *y[2];
   nx_array t[2];
   int copied[2];
@@ -1835,23 +1835,20 @@ typedef struct {
   int64_t at;
 } reduction;
 
-/* Plans [d]'s [op] by [r] of [d->x], of [dt] or staged into it, into [y]
-   and [y1] in the dtype [dt]: a monoid into [y], [y1] being [y];
+/* Plans [d]'s [op] by [r] of [x], [terms] terms to each of [outputs]
+   outputs, of [dt] or staged into it, into [y] and [y1] in the dtype [dt],
+   which fit it (checked): a monoid into [y], [y1] being [y];
    Logsumexp into [y], [y1] being [y], or Arg into the extreme [y] and its
    int64 position [y1]; or reduced, Moments into the mean [y] and the
    variance [y1]. The destinations are of [dt], but Arg's positions, and
    its extreme where that is of [x]'s dtype, its term copied. A monoid's
    scan starts from the carries [cy] where they are not NULL; a program's
    output is read through [z] where it is not NULL. A reduction of no term
-   fills its destinations here. NX_OK, NX_SHAPE for shapes that do not
-   fit, an extreme of no term included, or -1 if host memory runs out. */
+   fills its destinations here. NX_OK, or -1 if host memory runs out. */
 static int plan_in(reduction *d, task op, int r, int dt, const int *axes,
                    int naxes, const nx_array *y, const nx_array *y1,
+                   const nx_array *x, int64_t terms, int64_t outputs,
                    const nx_array *cy, const fused *z, _Atomic int *failed) {
-  const nx_array *x = &d->x;
-  int64_t terms, outputs;
-  int e = checked(op, r, axes, naxes, y, y1, x, &terms, &outputs);
-  if (e) return e;
   int stateful = r >= NX_CPU_MONOIDS, w = nx_cpu_width(dt), p = part_of(dt);
   int arg = r == NX_CPU_ARG_MAX || r == NX_CPU_ARG_MIN;
   const nx_cpu_stateful *st =
@@ -2382,14 +2379,14 @@ static void run_all(reduction *rd, int n, task op) {
    its frame is off the stack the jobs run on. */
 static __attribute__((noinline)) int prepare(
     reduction *d, task op, int r, const int *axes, int naxes,
-    const nx_array *y, const nx_array *y1, const nx_array *x,
-    const nx_array *cy, const fused *z, double term, _Atomic int *failed) {
+    const nx_array *y, const nx_array *y1, const nx_array *x, int64_t terms,
+    int64_t outputs, const nx_array *cy, const fused *z, double term,
+    _Atomic int *failed) {
   d->q.scratch = NULL;
   d->q.centers = NULL;
   d->y[0] = y;
   d->y[1] = y1;
   d->copied[0] = d->copied[1] = 0;
-  d->x = *x;
   d->term = term;
   d->body = NULL;
   d->ready = d->joined = 0;
@@ -2406,7 +2403,7 @@ static __attribute__((noinline)) int prepare(
       d->copied[k] = 1;
     }
   }
-  return plan_in(d, op, r, c, axes, naxes, t[0], t[1], cy,
+  return plan_in(d, op, r, c, axes, naxes, t[0], t[1], x, terms, outputs, cy,
                  z != NULL ? &d->z : NULL, failed);
 }
 
@@ -2622,17 +2619,11 @@ static __attribute__((noinline)) int network_in(
    destinations of any dtype: a narrow [x] cast whole into carrier_copy's
    array first, or a program's terms converted tile by tile, and
    destinations not of the carrier computed into such arrays, then rounded
-   once into them. A term costs [term]. NX_OK, NX_SHAPE for shapes that do
-   not fit, or -1 if host memory runs out. */
+   once into them. A term costs [term]. NX_OK, or -1 if host memory runs
+   out. */
 static int network_into(int r, int axis, const nx_array *y,
-                        const nx_array *y1, const nx_array *x,
-                        const fused *z, double term) {
-  int64_t terms, outputs;
-  if (!fits(NETWORK, x->dim, x->rank, y->dim, y->rank, &axis, 1, &terms,
-            &outputs) ||
-      !fits(NETWORK, x->dim, x->rank, y1->dim, y1->rank, &axis, 1, &terms,
-            &outputs))
-    return NX_SHAPE;
+                        const nx_array *y1, const nx_array *x, int64_t terms,
+                        int64_t outputs, const fused *z, double term) {
   if (outputs == 0 || terms == 0) return NX_OK;
   int c = nx_cpu_carrier(x->dtype), e = NX_OK;
   int nd = y1 == y ? 1 : 2;
@@ -2886,12 +2877,12 @@ static int operand(void *ctx, int k, nx_operand *in) {
   return NX_OK;
 }
 
-/* Whether the operand [x] has the loop [l]'s shape: NX_OK, else
-   NX_SHAPE. */
-static int shaped(const nx_array *x, const nx_array *l) {
-  if (x->rank != l->rank) return NX_SHAPE;
-  for (int i = 0; i < x->rank; i++)
-    if (x->dim[i] != l->dim[i]) return NX_SHAPE;
+/* Whether the operand [x] has the loop's [shape] of [rank] axes: NX_OK,
+   else NX_SHAPE. */
+static int shaped(const nx_array *x, const int64_t *shape, int rank) {
+  if (x->rank != rank) return NX_SHAPE;
+  for (int i = 0; i < rank; i++)
+    if (x->dim[i] != shape[i]) return NX_SHAPE;
   return NX_OK;
 }
 
@@ -2899,8 +2890,8 @@ static int shaped(const nx_array *x, const nx_array *l) {
    reductions' codes, outputs and first destinations, the door's arrays
    [a], [nd] destinations then the loads, the loads as read [loads], the
    program [g] and its terms' block [z] where it has them, its virtual
-   operand [x], the carries [cy], the loop's [shape] of [rank] axes, and
-   what term_cost takes of its terms. */
+   operand [x], the carries [cy], the loop's [shape] of [rank] axes, its
+   [terms] an output and [outputs], and what term_cost takes of its terms. */
 typedef struct {
   const call *c;
   const int *rs, *ks, *first;
@@ -2912,6 +2903,7 @@ typedef struct {
   nx_array *x;
   const nx_array *cy;
   const int64_t *shape;
+  int64_t terms, outputs;
   int rank, contiguous;
   double per;
 } reading;
@@ -2951,7 +2943,7 @@ static __attribute__((noinline)) int reduce_all(const reading *r, int nr) {
     double term = reduction_of(r, i, &y, &y1, &terms);
     prepared++;
     e = prepare(&rd[i], r->c->op, r->rs[i], r->c->axes, r->c->naxes, y, y1,
-                terms, r->cy, r->z, term, &failed);
+                terms, r->terms, r->outputs, r->cy, r->z, term, &failed);
   }
   if (!e) {
     run_all(rd, prepared, r->c->op);
@@ -3075,14 +3067,12 @@ static value run(const call *c, value vp, value vrs, int single, int rank,
   const nx_array *cy = nc ? &a[nd + nl] : NULL;
   /* Each load has the loop's shape, and every reduction's destinations
      fit it, before any load is copied. */
-  nx_array loop = {.rank = rank};
-  memcpy(loop.dim, shape, sizeof(int64_t) * (size_t)rank);
-  for (int i = 0; !e && i < nl; i++) e = shaped(&a[nd + i], &loop);
+  int64_t terms = 0, outputs = 0;
+  for (int i = 0; !e && i < nl; i++) e = shaped(&a[nd + i], shape, rank);
   for (int i = 0; !e && i < nr; i++) {
-    int64_t terms, outputs;
     const nx_array *y = &a[first[i]];
     e = checked(c->op, rs[i], c->axes, c->naxes, y,
-                two(rs[i]) ? y + 1 : y, &loop, &terms, &outputs);
+                two(rs[i]) ? y + 1 : y, shape, rank, &terms, &outputs);
   }
   if (!e && nc) {
     call ci = *c;
@@ -3130,23 +3120,27 @@ static value run(const call *c, value vp, value vrs, int single, int rank,
     fused_tables(z, nl);
     loads = z->loads;
   }
+  /* The identity has one load, read where it lies unless it is copied. */
   for (; copied < nl && !oom; copied++) {
     nx_array *l = &a[nd + copied];
-    loads[copied] = *l;
+    if (g != NULL) loads[copied] = *l;
+    else if (!l->alias) loads = l;
     if (l->alias) oom = own_copy(l, &loads[copied], h);
   }
   /* A carry a destination aliases, from a copy, as the results may
      overwrite it before it is read. */
-  nx_array kept_carry = {0};
+  nx_array kept_carry;
+  kept_carry.base = NULL;
   if (!oom && cy != NULL && cy->alias) oom = own_copy(cy, &kept_carry, HEAP);
   if (kept_carry.base != NULL) cy = &kept_carry;
   /* A program's virtual operand is C-contiguous over the loop's shape,
      the loads'. */
   int index = 0;
-  nx_array x = {.rank = rank};
+  nx_array x;
   if (!oom && g != NULL) e = nx_cpu_prog_bind(g, loads, rank, shape, &index);
   if (!oom && !e && g != NULL) {
     z->prog = g;
+    x = (nx_array){.rank = rank};
     int64_t past = 1;
     for (int d = rank - 1; d >= 0; d--) {
       x.dim[d] = shape[d];
@@ -3155,12 +3149,12 @@ static value run(const call *c, value vp, value vrs, int single, int rank,
     }
     fuse(z, &x, index);
   }
-  reading r = {c, rs, ks, first, a, nd, loads, g, z, &x, cy, shape, rank,
-               contiguous, per};
+  reading r = {c, rs, ks, first, a, nd, loads, g, z, &x, cy, shape, terms,
+               outputs, rank, contiguous, per};
   if (!oom && !e && c->op == NETWORK) {
-    const nx_array *y, *y1, *terms;
-    double term = reduction_of(&r, 0, &y, &y1, &terms);
-    e = network_into(rs[0], c->axes[0], y, y1, terms, z, term);
+    const nx_array *y, *y1, *src;
+    double term = reduction_of(&r, 0, &y, &y1, &src);
+    e = network_into(rs[0], c->axes[0], y, y1, src, terms, outputs, z, term);
   } else if (!oom && !e) e = reduce_all(&r, nr);
   /* A program that could not have its arenas computed nothing. */
   if (!oom && !e && g != NULL && nx_cpu_prog_failed(g)) e = -1;
