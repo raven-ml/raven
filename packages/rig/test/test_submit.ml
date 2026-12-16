@@ -368,7 +368,16 @@ let own_commands =
 (* The model: the parameter of the last store, [None] where it put values
    the launch refuses. *)
 type passed = { mutable stored : int option }
-type passing = { sub : Sub.t; args : Sub.args array }
+type passing = { sub : Sub.t; args : Sub.args array; calls : int Atomic.t }
+
+(* Runs a call's [f] between two atomic operations on one cell, so that a call
+   that returned happens before one that begins later, as the judge orders
+   them. The store is a plain write, which its core may otherwise make after
+   the call returned, and so after a later store of the other domain. Calls
+   that overlap still race. *)
+let in_order t f =
+  Atomic.incr t.calls;
+  Fun.protect ~finally:(fun () -> Atomic.incr t.calls) f
 
 let passing_t =
   abstract
@@ -387,15 +396,15 @@ let passing_commands =
       (fun () -> { stored = Some 0 })
       (fun () ->
         let sub = filling_on (Lazy.force pool_device) in
-        { sub; args = [| fill_values 0 |] });
+        { sub; args = [| fill_values 0 |]; calls = Atomic.make 0 });
     command "store"
       (passing_t ^-> Gen.int_range 1 1000 @-> returns unit)
       (fun m v -> m.stored <- Some v)
-      (fun t v -> t.args.(0) <- fill_values v);
+      (fun t v -> in_order t (fun () -> t.args.(0) <- fill_values v));
     command "spoil"
       (passing_t ^-> returns unit)
       (fun m -> m.stored <- None)
-      (fun t -> t.args.(0) <- too_long);
+      (fun t -> in_order t (fun () -> t.args.(0) <- too_long));
     command "submit"
       (passing_t ^-> judges int)
       (fun m -> function
@@ -404,7 +413,7 @@ let passing_commands =
               (Some got)
         | Error (Invalid_argument _) when m.stored = None -> ()
         | Error e -> raise e)
-      (fun t -> fill_with t.sub t.args);
+      (fun t -> in_order t (fun () -> fill_with t.sub t.args));
   ]
 
 (* A submission of [n] launches of [fill] on the domain tests' device. *)
