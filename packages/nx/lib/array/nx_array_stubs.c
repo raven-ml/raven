@@ -41,21 +41,25 @@ enum {
 
 /* Layouts */
 
-/* Copies the layout [v] into [a]'s rank, flags, offset and dims: the record
-   lives in the OCaml heap, which moves. Layout's constructors make every
-   layout well formed (strides of its shape's length, at most
-   NX_MAX_RANK), so nothing here checks it again. */
-static void read_layout(value v, nx_array *a) {
-  value shape = Field(v, NX_LAYOUT_SHAPE);
-  value strides = Field(v, NX_LAYOUT_STRIDES);
+/* Copies the layout [l]'s extents, then its strides, into [dim], and its
+   offset, and answers its rank: the record lives in the OCaml heap, which
+   moves. Layout's constructors make every layout well formed (strides of its
+   shape's length, at most NX_MAX_RANK), so nothing here checks it again. */
+static inline int read_dims(value l, int64_t *dim, int64_t *offset) {
+  value shape = Field(l, NX_LAYOUT_SHAPE);
+  value strides = Field(l, NX_LAYOUT_STRIDES);
   int r = (int)Wosize_val(shape);
-  a->rank = r;
-  a->offset = Long_val(Field(v, NX_LAYOUT_OFFSET));
-  a->flags = (int)Long_val(Field(v, NX_LAYOUT_FLAGS));
   for (int i = 0; i < r; i++) {
-    a->dim[i] = Long_val(Field(shape, i));
-    a->dim[r + i] = Long_val(Field(strides, i));
+    dim[i] = Long_val(Field(shape, i));
+    dim[r + i] = Long_val(Field(strides, i));
   }
+  *offset = Long_val(Field(l, NX_LAYOUT_OFFSET));
+  return r;
+}
+
+static void read_layout(value l, nx_array *a) {
+  a->rank = read_dims(l, a->dim, &a->offset);
+  a->flags = (int)Long_val(Field(l, NX_LAYOUT_FLAGS));
 }
 
 /* The door
@@ -77,16 +81,7 @@ static void read_layout(value v, nx_array *a) {
 int nx_array_dtype(value v) { return (int)Long_val(Field(v, ARRAY_DTYPE)); }
 
 int nx_array_layout(value v, int64_t *dim, int64_t *offset) {
-  value l = Field(v, ARRAY_LAYOUT);
-  value shape = Field(l, NX_LAYOUT_SHAPE);
-  value strides = Field(l, NX_LAYOUT_STRIDES);
-  int r = (int)Wosize_val(shape);
-  for (int i = 0; i < r; i++) {
-    dim[i] = Long_val(Field(shape, i));
-    dim[r + i] = Long_val(Field(strides, i));
-  }
-  *offset = Long_val(Field(l, NX_LAYOUT_OFFSET));
-  return r;
+  return read_dims(Field(v, ARRAY_LAYOUT), dim, offset);
 }
 
 static int claim_code(enum rig_claim c) {
