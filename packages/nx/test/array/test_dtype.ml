@@ -740,8 +740,8 @@ let test_sweep (F (dt, f)) =
   equal ~msg:"of_array" (list string) []
     (wrong (A.to_array (A.of_array dt [| Array.length xs |] xs)))
 
-(* [Dtype.store]'s bits: a signed integer's sign-extended, an unsigned one's and
-   a narrow float's zero-extended. *)
+(* [Dtype.store]'s bits: a signed integer's sign-extended, any other's
+   zero-extended. *)
 let stored_bits =
   D.
     [
@@ -758,6 +758,12 @@ let stored_bits =
       (Any Bool, 2., 1L);
       (Any Float16, -1., 0xBC00L);
       (Any Float8_e4m3fn, 448., 0x7EL);
+      (Any Float32, -1., 0xBF800000L);
+      (Any Float32, Int64.float_of_bits 0xFFF0000020000000L, 0xFFC00001L);
+      (Any Float64, -1., 0xBFF0000000000000L);
+      ( Any Float64,
+        Int64.float_of_bits 0xFFF0000000000001L,
+        0xFFF8000000000001L );
     ]
 
 let test_store_bits (D.Any dt, x, bits) =

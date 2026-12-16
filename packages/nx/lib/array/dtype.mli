@@ -350,8 +350,8 @@ external store : (int[@untagged]) -> (float[@unboxed]) -> (int64[@unboxed])
   = "nx_dtype_store_byte" "nx_dtype_store"
 [@@noalloc]
 (** [store c x] is the bits a store of [x] ({!section-stores}) writes into an
-    element of the integer, boolean or narrow float dtype of code [c]
-    ({!code}), sign-extended for a signed integer dtype. *)
+    element of the dtype of code [c] ({!code}), which is not complex. They are
+    sign-extended for a signed integer dtype and zero-extended for any other. *)
 
 module Float_text : sig
   type format = { precision : int; emin : int }

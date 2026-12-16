@@ -479,7 +479,8 @@ let exact a b =
 
 (* Conversions. Both stores go through nx_dtype.h, the one source of the rule:
    [round] is a float's value once stored in a float dtype, [store] the bits a
-   store writes into an integer dtype, sign-extended for signed ones. *)
+   store writes into any dtype but a complex one, sign-extended for signed
+   integers. *)
 
 external round : (int[@untagged]) -> (float[@unboxed]) -> (float[@unboxed])
   = "nx_dtype_round_byte" "nx_dtype_round"
@@ -491,20 +492,12 @@ external store : (int[@untagged]) -> (float[@unboxed]) -> (int64[@unboxed])
 
 let small dt x = Int64.to_int (store (code dt) x)
 let word dt x = Int64.to_int32 (store (code dt) x)
-let complex32 x = { Complex.re = round (code Float32) x; im = 0. }
-
-(* [x], quiet where it is a NaN: its quiet bit set, its sign and the rest of
-   its payload kept. *)
-let quiet x =
-  if Float.is_nan x then
-    let bits = Int64.bits_of_float x in
-    Int64.float_of_bits (Int64.logor bits 0x0008000000000000L)
-  else x
+let real part x = { Complex.re = round (code part) x; im = 0. }
 
 let of_float : type v s. (v, s) t -> float -> v =
  fun dt x ->
   match dt with
-  | Float64 -> quiet x
+  | Float64 -> round (code dt) x
   | Float32 -> round (code dt) x
   | Float16 -> round (code dt) x
   | Bfloat16 -> round (code dt) x
@@ -521,8 +514,8 @@ let of_float : type v s. (v, s) t -> float -> v =
   | Uint8 -> small dt x
   | Int4 -> small dt x
   | Uint4 -> small dt x
-  | Complex128 -> { Complex.re = quiet x; im = 0. }
-  | Complex64 -> complex32 x
+  | Complex128 -> real Float64 x
+  | Complex64 -> real Float32 x
   | Bool -> x <> 0.
   | Bit -> x <> 0.
 

@@ -119,43 +119,30 @@ let accepts3 k c x =
 
 (* Bits *)
 
-(* The bits a store of [x] writes into the float dtype [dt] of at most 16
-   bits. *)
-let narrow_bits dt x = Int64.to_int (D.store dt x)
-
 let check_range dt x =
   if not (D.holds dt x) then
     invalid_arg
       (Printf.sprintf "Nx_kernel.Prog.bits: %d is outside %s's range" x
          (D.name dt))
 
-(* The bits a store of [x] gives (Dtype's stores): a NaN quiet, of its sign,
-   with the top of its payload. Int32.bits_of_float narrows with the C library,
-   and RISC-V gives its canonical NaN, positive and of no payload, so a float32
-   NaN's bits are taken from its double's. Neither allocates. *)
-let[@inline] float64_bits x =
-  let b = Int64.bits_of_float x in
-  if Float.is_nan x then Int64.logor b 0x0008_0000_0000_0000L else b
-
-let[@inline] float32_bits x =
-  if not (Float.is_nan x) then Int32.bits_of_float x
-  else
-    let b = Int64.bits_of_float x in
-    let sign = Int64.logand (Int64.shift_right_logical b 32) 0x8000_0000L in
-    let payload = Int64.logand (Int64.shift_right_logical b 29) 0x3F_FFFFL in
-    Int64.to_int32 (Int64.logor sign (Int64.logor 0x7FC0_0000L payload))
+(* [bits64 dt x] is the bits a store of [x] writes into the float dtype [dt]
+   (Dtype's stores). [bits32] and [bits16] are the low ones, for a dtype no
+   wider than that. Inlined, they box no integer. *)
+let[@inline] bits64 dt x = D.store (D.code dt) x
+let[@inline] bits32 dt x = Int64.to_int32 (bits64 dt x)
+let[@inline] bits16 dt x = Int64.to_int (bits64 dt x)
 
 let bits : type v s. (v, s) D.t -> v -> string =
  fun dt x ->
   let b = Bytes.create (D.bytes dt 1) in
   (match dt with
-  | Float64 -> Bytes.set_int64_ne b 0 (float64_bits x)
-  | Float32 -> Bytes.set_int32_ne b 0 (float32_bits x)
-  | Float16 -> Bytes.set_uint16_ne b 0 (narrow_bits (D.code dt) x)
-  | Bfloat16 -> Bytes.set_uint16_ne b 0 (narrow_bits (D.code dt) x)
-  | Float8_e4m3fn -> Bytes.set_uint8 b 0 (narrow_bits (D.code dt) x)
-  | Float8_e5m2 -> Bytes.set_uint8 b 0 (narrow_bits (D.code dt) x)
-  | Float4_e2m1fn -> Bytes.set_uint8 b 0 (narrow_bits (D.code dt) x)
+  | Float64 -> Bytes.set_int64_ne b 0 (bits64 dt x)
+  | Float32 -> Bytes.set_int32_ne b 0 (bits32 dt x)
+  | Float16 -> Bytes.set_uint16_ne b 0 (bits16 dt x)
+  | Bfloat16 -> Bytes.set_uint16_ne b 0 (bits16 dt x)
+  | Float8_e4m3fn -> Bytes.set_uint8 b 0 (bits16 dt x)
+  | Float8_e5m2 -> Bytes.set_uint8 b 0 (bits16 dt x)
+  | Float4_e2m1fn -> Bytes.set_uint8 b 0 (bits16 dt x)
   | Int64 -> Bytes.set_int64_ne b 0 x
   | Uint64 -> Bytes.set_int64_ne b 0 x
   | Int32 -> Bytes.set_int32_ne b 0 x
@@ -179,11 +166,11 @@ let bits : type v s. (v, s) D.t -> v -> string =
       check_range dt x;
       Bytes.set_uint8 b 0 x
   | Complex128 ->
-      Bytes.set_int64_ne b 0 (float64_bits x.re);
-      Bytes.set_int64_ne b 8 (float64_bits x.im)
+      Bytes.set_int64_ne b 0 (bits64 D.Float64 x.re);
+      Bytes.set_int64_ne b 8 (bits64 D.Float64 x.im)
   | Complex64 ->
-      Bytes.set_int32_ne b 0 (float32_bits x.re);
-      Bytes.set_int32_ne b 4 (float32_bits x.im)
+      Bytes.set_int32_ne b 0 (bits32 D.Float32 x.re);
+      Bytes.set_int32_ne b 4 (bits32 D.Float32 x.im)
   | Bool -> Bytes.set_uint8 b 0 (Bool.to_int x)
   | Bit -> Bytes.set_uint8 b 0 (Bool.to_int x));
   Bytes.unsafe_to_string b
