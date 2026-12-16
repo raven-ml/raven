@@ -43,7 +43,7 @@ Breaking one causes real damage.
 | `packages/tolk` | the compiler, a port of tinygrad. Departures from tinygrad are recorded in `packages/tolk/DIVERGENCES.md` |
 | `packages/kaun` | layers, losses and data batching over nx structures. Models live in `examples/` and `apps/`, never in the library |
 | `packages/vega` | optimizers as values |
-| `packages/jera` | numerical methods: quadrature, interpolation, differential equations, splittings |
+| `packages/jera` | numerical methods: linear systems, roots and nonlinear systems, minimisation, quadrature, interpolation, differential equations, splittings |
 | `packages/norn` | probabilistic inference over structures: distributions, bijectors, samplers, diagnostics; the model language is `norn.model` |
 | `packages/fehu` | reinforcement learning over nx: environments, lanes, returns, replay and pools. Algorithms live in `examples/`, never in the library; `fehu.envs` holds the environments |
 | `packages/lz` | compression between bigarrays: deflate, zlib, gzip, Zstandard, LZ4, Snappy and CRC-32, in raven's own C kernels; `lz.bytesrw` filters |
