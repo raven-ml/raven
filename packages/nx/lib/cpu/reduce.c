@@ -39,8 +39,9 @@
    payload are not fixed.
 
    Paths. The operand and the destination, read at the operand's shape with
-   step 0 along the reduced axes, coalesce: reduced and kept axes never
-   merge, and the axes keep their order. A unit of work reduces W outputs:
+   step 0 along the reduced axes, the kept axes first, coalesce: reduced and
+   kept axes never merge, and each kind keeps its order. A unit of work
+   reduces W outputs:
    - from each output's own terms, side by side in the operand or gathered
      so (adjacent), where a reduced axis steps least through the operand:
      one output, or several of a block or less;
@@ -1700,19 +1701,20 @@ static void lay_out(plan *q, task op, const int *axes, int naxes,
   }
   /* The loop: the destinations step 0 along the reduced axes; a program's
      loads follow the operand, so that each of the plan's axes steps every
-     load evenly. */
+     load evenly. The kept axes come before the reduced, so that two merge
+     where a view has a reduced one between them. */
   int rank = x->rank, nl = q->fused != NULL ? q->fused->nloads : 0;
   int64_t extent[NX_MAX_RANK], local[3][NX_MAX_RANK];
   int64_t (*step)[NX_MAX_RANK] = q->fused != NULL ? q->fused->rows : local;
   for (int i = 0, k = 0, j = 0; i < rank; i++) {
-    extent[i] = x->dim[i];
-    step[2][i] = x->dim[rank + i];
+    int reduced = j < naxes && axes[j] == i, a = reduced ? rank - naxes + j : k;
+    extent[a] = x->dim[i];
+    step[2][a] = x->dim[rank + i];
     for (int o = 0; o < nl; o++)
-      step[3 + o][i] = q->fused->loads[o].dim[rank + i];
-    int reduced = j < naxes && axes[j] == i;
+      step[3 + o][a] = q->fused->loads[o].dim[rank + i];
+    step[0][a] = reduced ? 0 : y->dim[y->rank + k];
+    step[1][a] = reduced ? 0 : y1->dim[y1->rank + k];
     j += reduced;
-    step[0][i] = reduced ? 0 : y->dim[y->rank + k];
-    step[1][i] = reduced ? 0 : y1->dim[y1->rank + k];
     k += !reduced;
   }
   q->x0 = x->offset;

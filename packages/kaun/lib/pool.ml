@@ -8,8 +8,10 @@ let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
 let pp_ints a =
   "[|" ^ String.concat "; " (Array.to_list (Array.map string_of_int a)) ^ "|]"
 
-(* [x] padded with [fill], cut into windows: [[n; t…; c; window…]], the
-   window axes last, from views of one padded copy. *)
+(* [x] padded with [fill], cut into windows: [[n; t…; window…; c]] and the
+   window axes, a view of one padded copy. One movement cuts every axis, so
+   that a gradient folds the windows back once, and the channels stay last, so
+   that it runs over them in place. *)
 let windows ~by ~window ?stride ?padding fill x =
   let k = Array.length window in
   if k = 0 then invalid_argf "Pool.%s: window has no extent" by;
@@ -43,11 +45,15 @@ let windows ~by ~window ?stride ?padding fill x =
     if Array.for_all (( = ) (0, 0)) padding then x
     else Nx.pad (Array.concat [ [| (0, 0) |]; padding; [| (0, 0) |] ]) fill x
   in
-  let v = ref x in
-  for i = 0 to k - 1 do
-    v := Nx.sliding_window ~axis:(1 + i) ~window:window.(i) ~step:stride.(i) !v
-  done;
-  (!v, List.init k (fun i -> k + 2 + i))
+  let cut i : Nx_array.Move.window =
+    { axis = 1 + i; size = window.(i); step = stride.(i); dilation = 1 }
+  in
+  let v =
+    Nx.Prim.eval ~by:("Pool." ^ by) (Move (Window (Iarray.init k cut), x))
+  in
+  let taps = List.init k (fun i -> k + 2 + i) in
+  ( Nx.transpose ~axes:(List.init (k + 1) Fun.id @ taps @ [ k + 1 ]) v,
+    List.init k (fun i -> k + 1 + i) )
 
 let max ~window ?stride ?padding x =
   let fill = Nx.Dtype.min_value (Nx.dtype x) in
