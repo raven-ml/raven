@@ -124,7 +124,6 @@ typedef struct {
   int64_t yw[3]; /* their held dtypes' widths */
   int arity;  /* of the kinds of one to three operands; 0 otherwise */
   int slot;   /* its slot, or -1 for a value read elsewhere */
-  int owner;  /* step k's: the latest value slot k held */
   int alias;  /* the node whose value it is, itself no alias, or -1 */
   int last;   /* the last node that reads its value; an output's is past all */
   int k;      /* In: its loop operand */
@@ -137,7 +136,8 @@ typedef struct {
   int plain;  /* a kind other than Cast whose operands and result are held
                  in their carriers, or a Where: it reads its operands' views
                  as they are */
-  int next;   /* the node a plane runs after it, or -1 */
+  int next;   /* the node a plane runs after it, or -1; in decode, the next
+                 value whose slot is free */
   void *f;    /* a kind's row */
   uint8_t bits[16]; /* Const: its element, held */
 } step;
@@ -780,6 +780,18 @@ static void const_of(step *s) {
     round_held(dt, bits, s->bits, NULL, 1);
 }
 
+/* Holds the value of node [i] of [s] to node [last], unless a later node
+   does: in the slot of the first of [ended], the values whose nodes come
+   after [last], or in a new one of [slots]. A constant takes none. */
+static void hold(step *s, int i, int last, int *ended, int *slots) {
+  step *t = &s[s[i].alias >= 0 ? s[i].alias : i];
+  if (t->last >= 0) return;
+  t->last = last;
+  if (t->tag == NX_NODE_CONST) return;
+  t->slot = *ended < 0 ? (*slots)++ : s[*ended].slot;
+  if (*ended >= 0) *ended = s[*ended].next;
+}
+
 /* Fills the steps [s], copied from a program of [nn] nodes and outputs
    [outs] over a loop of rank [rank], and answers NX_OK, or NX_SHAPE for a
    coordinate past the rank; on NX_OK [index] says whether a coordinate
@@ -790,8 +802,7 @@ static int decode(step *s, int nn, int nouts, const int32_t *outs, int rank,
   for (int i = 0; i < nn; i++) {
     step *t = &s[i];
     t->arity = 0;
-    t->slot = t->alias = t->out = -1;
-    t->last = i;
+    t->slot = t->alias = t->out = t->last = -1;
     t->f = NULL;
     t->c = nx_cpu_carrier(t->dt);
     t->h = held(t->dt);
@@ -831,15 +842,6 @@ static int decode(step *s, int nn, int nouts, const int32_t *outs, int rank,
     }
     if (t->alias >= 0 && s[t->alias].alias >= 0) t->alias = s[t->alias].alias;
   }
-  /* Liveness: a value lives to its last reader, an output's to the end. */
-  for (int i = 0; i < nn; i++) {
-    int arity = s[i].tag == NX_NODE_OP1 && s[i].alias >= 0 ? 0 : s[i].arity;
-    for (int o = 0; o < arity; o++) {
-      int x = s[s[i].x[o]].alias >= 0 ? s[s[i].x[o]].alias : s[i].x[o];
-      if (s[x].last < i) s[x].last = i;
-    }
-    if (s[i].alias >= 0 && s[s[i].alias].last < i) s[s[i].alias].last = i;
-  }
   /* An output computed by a kind into its own dtype, or a Copy, Cast or
      Bitcast of one into a dtype of its width, is written in place in its
      destination, once no load is read after it: a load identical to the
@@ -849,23 +851,25 @@ static int decode(step *s, int nn, int nouts, const int32_t *outs, int rank,
   int ins_end = 0;
   for (int i = 0; i < nn; i++)
     if (s[i].tag == NX_NODE_IN) ins_end = i + 1;
+  int ended = -1;
+  *slots = 0;
   for (int o = nouts - 1; o >= 0; o--) {
     const step *y = &s[outs[o]];
     int x = y->alias >= 0 ? y->alias : outs[o];
-    s[x].last = nn;
+    hold(s, x, nn, &ended, slots);
     if (s[x].arity > 0 && s[x].alias < 0 && x >= ins_end &&
         s[x].h == s[x].dt && y->h == y->dt && y->wh == s[x].wh)
       s[x].out = o;
   }
-  /* A value takes the first slot whose value is no longer held. */
-  *slots = 0;
-  for (int i = 0; i < nn; i++) {
-    if (s[i].alias >= 0 || s[i].tag == NX_NODE_CONST) continue;
-    int k = 0;
-    while (k < *slots && s[s[k].owner].last >= i) k++;
-    if (k == *slots) (*slots)++;
-    s[k].owner = i;
-    s[i].slot = k;
+  /* From the last node back, a value is met at its last reader first. Its
+     own node frees its slot, once its operands hold theirs. */
+  for (int i = nn - 1; i >= 0; i--) {
+    hold(s, i, i, &ended, slots);
+    for (int o = 0; o < s[i].arity; o++)
+      hold(s, s[i].x[o], i, &ended, slots);
+    if (s[i].slot < 0) continue;
+    s[i].next = ended;
+    ended = i;
   }
   return NX_OK;
 }
