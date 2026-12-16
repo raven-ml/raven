@@ -1975,6 +1975,39 @@ let same_compiled f x y = same_outcome f x y (compiled f x y)
 let same_compiled_as set key f x y =
   same_outcome f x y (compiled_as set key f x y)
 
+(* A product of rows by two matrices cut along them, fewer than the devices,
+   its ids in range and out of it, kept as the devices' terms, with [init] and
+   without: compiled, it lies as eagerly, and closes to the host's bits. A
+   device of no matrix has a term too. *)
+let few_matrices set =
+  let ids = Nx.create Nx.int64 [| 4 |] [| 1L; 0L; 2L; 1L |] in
+  let x = integers ~seed:1 [| 4; 3 |] and w = integers ~seed:2 [| 2; 3; 2 |] in
+  let init = integers ~seed:3 [| 4; 2 |] in
+  let on v = Nx.place (at set On) v in
+  let terms ids (x, w, init) =
+    let product ?init () = Nx.matmul_segments ~sum:true ?init ids x w in
+    (product (), product ~init ())
+  in
+  let args = (on x, Nx.place (at set (Split 0)) w, on init) in
+  let before = Rune.evaluations () in
+  let bare, joined =
+    Rune.jit
+      T.(
+        tensor
+        @-> triple tensor tensor tensor
+        @-> returns (pair tensor tensor))
+      terms (on ids) args
+  in
+  Compiled.here ();
+  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - before);
+  let bare', joined' = terms (on ids) args in
+  let same msg host eager jit =
+    equal ~msg (placement ()) (Nx.placement eager) (Nx.placement jit);
+    equal ~msg bits_t (bits host) (bits (Nx.place Nx.Host.on jit))
+  in
+  same "without init" (Nx.matmul_segments ids x w) bare' bare;
+  same "with init" (Nx.matmul_segments ~init ids x w) joined' joined
+
 (* A reduction along each axis and a running sum along each of a ramp of the
    coordinates of [x]'s shape, of no loads at [x]'s placement, beside [x]:
    compiled, each window reads its coordinates from its start. *)
@@ -3790,6 +3823,11 @@ let () =
                "an expert product cut along its inputs" experts_cases (fun c ->
                  Compiled.here ();
                  over c.devices { law = (fun set -> expert_product set c) });
+             test "a product of fewer matrices than devices keeps its sum"
+               (fun () ->
+                 Compiled.here ();
+                 over 3 { law = few_matrices };
+                 over 4 { law = few_matrices });
              group "values computed from constants"
                [
                  test "decoded bytes over two devices" (fun () ->

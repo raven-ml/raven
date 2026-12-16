@@ -653,6 +653,9 @@ New:
   expert and of 16 from 32, where it took blocks of 64 from 16: blocks of 64
   were mostly padding: Qwen4-35B-A3B prefills 512 tokens in 0.93 s on an RTX
   5000 Ada, from 2.3 s. Measured on CUDA only.
+- A compiled `Nx.matmul_segments` whose matrices are cut across devices
+  compiles fewer programs, as the devices share more of them: 13 over 4
+  devices, from 21, and 19 over 8, from 49.
 - `let g = Rune.jit s f` must be bound once, and `g` traces `f` once per key,
   which holds the dtypes, shapes and placements of its arguments among other
   things. `RUNE_JIT_DEBUG=1` prints why a call traced again. Inside a traced

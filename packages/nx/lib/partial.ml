@@ -65,7 +65,9 @@ let rec gcd a b = if b = 0 then a else gcd b (a mod b)
 
 (* The ranges [lo, hi) splits into, in order, each within one block of
    every length of [rs] or from one of their common edges to another:
-   [lo, hi) itself where [rs] is empty or [lo, hi) holds no element. *)
+   [lo, hi) itself where [rs] is empty, and the range of no element at [0]
+   where [lo, hi) holds none, so that every piece starts within the axis
+   ({!shift}). *)
 let pieces rs lo hi =
   let l = List.fold_left (fun l r -> l / gcd l r * r) 1 rs in
   let rec from x =
@@ -78,7 +80,7 @@ let pieces rs lo hi =
       in
       { M.start = x; count = y - x; step = 1 } :: from y
   in
-  if lo >= hi then [ { M.start = lo; count = 0; step = 1 } ] else from lo
+  if lo >= hi then [ { M.start = 0; count = 0; step = 1 } ] else from lo
 
 (* The pieces of [tile], its ranges of the folded factors, each factor's
    range cut by {!pieces} at [runs], its scale blocks' lengths, in C
@@ -1367,18 +1369,6 @@ let scan (type d a) eng ~by (route : unit Route.t) rule layout axis prog
 
 (* Contractions *)
 
-(* The ids of a device's tile of [Rows]' groups from [start], its window
-   [ids] of the whole's: group [e] of the tile is group [start + e] of the
-   whole, so its ids are the whole's less [start], an id outside the tile
-   then outside [\[0, count)] ({!Nx_kernel.type-segments}). *)
-let local_ids (type d) eng ~by (here : d Devices.placement) start
-    (ids : d Value.index) : d Value.index =
-  if start = 0 then ids
-  else
-    let s = E.const D.Int64 (Int64.of_int start) in
-    let e = E.any E.(input 0 D.Int64 - s) in
-    Prim.expect D.Int64 (List.hd (map eng ~by here [ Value.Any ids ] [ e ]))
-
 (* A contraction's partials closed where no sum is asked for: each device's
    [partial j], its slot in the accumulator [ad], added in C order of the
    tiles' first indices and rounded once into [out]. *)
@@ -1470,7 +1460,9 @@ let contract (type v s d a b c e) eng ~by (route : unit Route.t) rule ~batch
         let w = reads rule i (Prim.shape g.ids) (resw j) (Array.get r) in
         let q = r.(Array.length pairs) in
         let ids = view eng ~by ks.(j) w g.ids in
-        let ids = local_ids eng ~by (here j) q.start ids in
+        let n = Prim.dim b g.b_axis in
+        let ids = shift eng ~by E.( - ) q.start n (Value.Any ids) in
+        let ids = Prim.expect D.Int64 ids in
         Some (Nx_kernel.Rows { g with ids })
     | Some (Contracting _) ->
         invalid_arg "Partial.contract: groups of a contracting pair"
