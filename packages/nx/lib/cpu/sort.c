@@ -17,8 +17,8 @@
    sorting them ascending, stably, gives the reversed order with equal
    elements in increasing position.
 
-   Keys sort with their positions, stably: by insertion below SMALL
-   elements; into k slots where a sort keeps k of many; otherwise by LSD
+   Keys sort with their positions, stably: into k slots where a sort keeps
+   k of many; by insertion below SMALL elements; otherwise by LSD
    radix of 8-bit digits of each key less the slice's least, over the
    digits their span takes, skipping a digit every key shares, from one
    pass that counts every digit; a long slice's keys wider than 4 bytes
@@ -44,6 +44,9 @@
    times longer, keeps them in slots. */
 #define KEEP 64
 #define SPARE 8
+
+/* The elements a sort into slots makes the keys of at once. */
+#define BLOCK 256
 
 /* A long slice's buckets of at most this many items sort in the cache: an
    item's key and position, 16 bytes, through two buffers, 1 MiB a bucket,
@@ -151,24 +154,6 @@ static int key_bytes(int dt) {
 }
 
 /* Orders */
-
-/* Keeps in [k] and [p] the [keep] least of the [n] keys [in], in order,
-   the earlier position first among equal ones. */
-static void slots(const uint64_t *in, int64_t n, int64_t keep, uint64_t *k,
-                  int64_t *p) {
-  int64_t used = 0;
-  for (int64_t i = 0; i < n; i++) {
-    uint64_t x = in[i];
-    if (used == keep && x >= k[keep - 1]) continue;
-    int64_t j = used < keep ? used++ : keep - 1;
-    for (; j > 0 && k[j - 1] > x; j--) {
-      k[j] = k[j - 1];
-      p[j] = p[j - 1];
-    }
-    k[j] = x;
-    p[j] = i;
-  }
-}
 
 /* Sorts the [n] keys [k] of [kb] bytes with their positions [p] by
    nx_cpu_radix through the buffers [k2] and [p2]; the result lands back
@@ -471,18 +456,17 @@ static int sort_long(const sorter *s, int64_t blocks, int64_t bytes,
 
 /* Slices */
 
-/* Makes the keys of the slice at [x] into [k], xored with [flip], and
-   their least and greatest into [span], the slice's elements [step] bytes
-   apart. The common dtypes have loops of their own, where key_of's switch
-   folds away and the loop vectorises; keys of at most 4 bytes find their
-   span in 32 bits, which x86's base vectors compare and 64 bits they do
-   not. Through key_of's switch, fudge's sort-f32-rows-512x512 ran 7%
-   slower. */
+/* Makes the keys of the [n] elements at [x], [step] bytes apart, into [k],
+   xored with [flip], and their least and greatest into [span]. The common
+   dtypes have loops of their own, where key_of's switch folds away and the
+   loop vectorises; keys of at most 4 bytes find their span in 32 bits,
+   which x86's base vectors compare and 64 bits they do not. Through
+   key_of's switch, fudge's sort-f32-rows-512x512 ran 7% slower. */
 static __attribute__((flatten)) void make_keys(const sorter *s,
-                                               const uint8_t *x, int64_t step,
-                                               uint64_t flip, uint64_t *k,
+                                               const uint8_t *x, int64_t n,
+                                               int64_t step, uint64_t flip,
+                                               uint64_t *k,
                                                uint64_t span[2]) {
-  int64_t n = s->n;
 #define KEYS(U, dt)                                                          \
   do {                                                                       \
     U least = (U)~0ull, most = 0;                                            \
@@ -505,6 +489,36 @@ static __attribute__((flatten)) void make_keys(const sorter *s,
       else KEYS(uint64_t, s->dt);
   }
 #undef KEYS
+}
+
+/* Whether a sort keeps few enough elements to keep them in slots. */
+static int few(const sorter *s) {
+  return s->keep <= KEEP && s->keep * SPARE <= s->n && s->dt != NX_COMPLEX128;
+}
+
+/* Keeps in [k] and [p] the least keys of the slice at [x], as many as [s]
+   keeps, in order, the earlier position first among equal ones. A block
+   with no key below the last kept is passed over whole. */
+static void slots(const sorter *s, const uint8_t *x, int64_t step,
+                  uint64_t flip, uint64_t *k, int64_t *p) {
+  int64_t n = s->n, keep = s->keep, used = 0;
+  uint64_t in[BLOCK], span[2];
+  for (int64_t i0 = 0; i0 < n; i0 += BLOCK) {
+    int64_t m = n - i0 < BLOCK ? n - i0 : BLOCK;
+    make_keys(s, x + i0 * step, m, step, flip, in, span);
+    if (used == keep && span[0] >= k[keep - 1]) continue;
+    for (int64_t i = 0; i < m; i++) {
+      uint64_t y = in[i];
+      if (used == keep && y >= k[keep - 1]) continue;
+      int64_t j = used < keep ? used++ : keep - 1;
+      for (; j > 0 && k[j - 1] > y; j--) {
+        k[j] = k[j - 1];
+        p[j] = p[j - 1];
+      }
+      k[j] = y;
+      p[j] = i0 + i;
+    }
+  }
 }
 
 /* Sorts the slice's keys [k], whose least and greatest are [span], by radix
@@ -548,24 +562,20 @@ static void sort_slice(const sorter *s, int64_t pv, int64_t pp, int64_t px,
   }
   uint64_t mask = s->kb == 8 ? ~0ull : (1ull << (8 * s->kb)) - 1;
   uint64_t flip = s->descending ? mask : 0, span[2];
-  make_keys(s, x, step, flip, k, span);
   int64_t keep = s->keep;
-  int few = keep <= KEEP && keep * SPARE <= n;
-  if (s->dt != NX_COMPLEX128 && n >= SMALL && !few)
-    by_span(s, span, k, p, k2, p2);
+  if (few(s)) slots(s, x, step, flip, k, p);
   else {
-    for (int64_t i = 0; i < n; i++) p[i] = i;
-    if (s->dt == NX_COMPLEX128) {
-      /* The imaginary parts' order, then the real parts' over it. */
-      radix(k, p, k2, p2, n, 8);
-      for (int64_t i = 0; i < n; i++)
-        k[i] = real_key((const double *)(x + p[i] * s->sx * s->w)) ^ flip;
-      radix(k, p, k2, p2, n, 8);
-    } else if (n < SMALL)
-      nx_cpu_insertion(k, p, n);
+    make_keys(s, x, n, step, flip, k, span);
+    if (s->dt != NX_COMPLEX128 && n >= SMALL) by_span(s, span, k, p, k2, p2);
     else {
-      memcpy(k2, k, (size_t)n * sizeof *k);
-      slots(k2, n, keep, k, p);
+      for (int64_t i = 0; i < n; i++) p[i] = i;
+      if (s->dt == NX_COMPLEX128) {
+        /* The imaginary parts' order, then the real parts' over it. */
+        radix(k, p, k2, p2, n, 8);
+        for (int64_t i = 0; i < n; i++)
+          k[i] = real_key((const double *)(x + p[i] * s->sx * s->w)) ^ flip;
+        radix(k, p, k2, p2, n, 8);
+      } else nx_cpu_insertion(k, p, n);
     }
   }
   int64_t *pos = (int64_t *)s->a[1].base + pp;
@@ -672,9 +682,8 @@ value nx_cpu_sort(value vaxis, value vdescending, value vv, value vp,
   /* One long slice sorts on the job's threads, a block of its items each;
      a complex128's two keys, a sub-byte slice, whose blocks would read
      their elements by byte, and keeping a few, stay on one. */
-  int slots = keep <= KEEP && keep * SPARE <= s.n;
   if (slices == 1 && workers > 1 && s.n >= LONG && dt != NX_COMPLEX128 &&
-      s.bits >= 8 && !slots && s.n <= UINT32_MAX) {
+      s.bits >= 8 && !few(&s) && s.n <= UINT32_MAX) {
     int e = sort_long(&s, workers, bytes, cost);
     nx_cpu_reacquire(released);
     nx_done(3, a);

@@ -217,6 +217,11 @@ New:
 - `Nx.attention` under `Nx.causal` and no lengths takes 15 to 30 µs less a call
   on an RTX 5000 Ada, outside `Rune.jit`: the constants of its mask are folded
   before the GPU reads it.
+- On the CPU, `Nx.top_k` of up to 64 elements passes over the blocks of a slice
+  that hold none of its greatest, with the same bits: on a Core Ultra 5 235, the
+  10 greatest of 1M float32 elements take 0.32 ms on one core, from 2.7, and the
+  8 greatest of each of 64 rows of 16384 take 67 µs on its six performance
+  cores, from 153.
 - On the CPU, `Nx.lu`, and `Nx.solve`, `Nx.inv`, `Nx.det` and `Nx.slogdet`
   through it, factor a matrix past 32 MiB by blocks of 128 columns, where they
   took 64, so that each step's update reads and writes the trailing matrix half
