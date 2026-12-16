@@ -57,19 +57,28 @@ val memory_coalescing : Ops.t -> Renderer.t -> Ops.t
     accesses ordered after the same effects: rewriting lifts each element's
     offset into the order, and the offset is read back out of it.
 
-    The longest length that fits is taken first. A group starts at an element
-    whose count from the boundary behind the buffer's first element, a multiple
-    of its alignment (its phase and alignment, {!Ops.type-param_arg}), the
-    group's length divides, and is no wider than that alignment, so that every
-    vector access is aligned to its width. On the ["CPU"] device, whose vectors
-    are aligned to their element, every buffer is taken to start on a boundary
-    of one vector register, or of 16 bytes where [r] does not know its
-    registers. A merged load is a {!Op.Shrink} of the buffer from its first
-    access's index, gate included, whose elements each former load reads by
-    index; a merged store stores the stack of the former values. An access
-    merged with no other is left as it is, and so are register memory where
-    [r] computes no vectors ({!Renderer.t.vector_lanes} is [1]), volatile
-    parameters, the bodies of calls, and everything under {!Setting.dmc}.
+    Register memory, which holds accumulators, merges by its own rule, of any
+    type: by the lanes of one vector register ([16] bytes where [r] does not
+    know its registers), then the rest at once, whatever their count, but for
+    [3] elements that do not end the memory or whose index is not constant,
+    which merge as [2] and one: C moves a vector of [3] as [4]. Booleans, and
+    register memory of which an elementwise operation reads a lane alone, do
+    not merge.
+
+    In any other memory the longest length that fits is taken first. A group
+    starts at an element whose count from the boundary behind the buffer's
+    first element, a multiple of its alignment (its phase and alignment,
+    {!Ops.type-param_arg}), the group's length divides, and is no wider than
+    that alignment, so that every vector access is aligned to its width. On the
+    ["CPU"] device, whose vectors are aligned to their element, every buffer is
+    taken to start on a boundary of one vector register, or of 16 bytes where
+    [r] does not know its registers. A merged load is a {!Op.Shrink} of the
+    buffer from its first access's index, gate included, whose elements each
+    former load reads by index; a merged store stores the stack of the former
+    values. An access merged with no other is left as it is, and so are
+    register memory where [r] computes no vectors ({!Renderer.t.vector_lanes}
+    is [1]), volatile parameters, the bodies of calls, and everything under
+    {!Setting.dmc}.
 
     The depth of an access is the greatest pair, in lexicographic order, of
     the counts of global and of local stores on a chain of sources it waits

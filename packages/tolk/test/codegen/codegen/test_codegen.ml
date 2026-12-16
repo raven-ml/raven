@@ -9088,6 +9088,54 @@ let square_wrapping =
         (shift_counts_prop
            "a shift by a literal or weak count of any size computes the shift"))
 
+(* Accumulators of a count of lanes that is no power of two *)
+
+let odd_lanes = [ 3; 5; 6; 7 ]
+
+(* The greatest values of rows of [x], of type [dt] and 64 to a row: of the
+   first 3 rows, the first 5, the first 6 and the first 7, each group in an
+   accumulator of its own, side by side in one loop. *)
+let side_by_side_kernel dt =
+  let x = Shape.param ~shape:[ Int (7 * 64) ] 4 dt in
+  let r = Ops.range ~axis_type:Weak (Int 64) [ 0 ] in
+  Ops.sink
+    ~kernel:(Ops.kernel_info ~opts_to_apply:[] ())
+    (List.mapi
+       (fun slot n ->
+         let l = Ops.range ~axis_type:Upcast (Int n) [ slot + 1 ] in
+         let out = Shape.param ~shape:[ Int n ] slot dt in
+         let at = Ops.O.((l * Ops.int 64) + r) in
+         let greatest = Ops.reduce (Ops.index x [ at ]) Op.Max [ r ] in
+         Ops.end_ (Ops.store (Ops.index out [ l ]) greatest) [ l ])
+       odd_lanes)
+
+let odd_accumulators =
+  cases
+    "accumulators of 3, 5, 6 and 7 lanes side by side hold each lane's \
+     greatest value, of"
+    ~id:(Format.asprintf "%a" Dtype.pp)
+    Dtype.[ Float32; Int32; Int64; Float64; Bool ]
+    (fun dt ->
+      let prg = Codegen.to_program (side_by_side_kernel dt) (Lazy.force host) in
+      (* A row's greatest value stands alone in it, at a place of its own; the
+         boolean rows 0, 3 and 6 hold a true one. *)
+      let value row j =
+        let top = j = (row * 9) + 1 in
+        if Dtype.is_bool dt then `Bool (top && row mod 3 = 0)
+        else
+          let v = if top then 100 + row else -(j + 1) in
+          if Dtype.is_float dt then `Float (float_of_int v)
+          else `Int (Bigint.of_int v)
+      in
+      let x = Array.init (7 * 64) (fun i -> value (i / 64) (i mod 64)) in
+      let outputs = Run.on_host prg [ (4, x) ] in
+      List.iteri
+        (fun slot n ->
+          equal (array Dtypes.value)
+            (Array.init n (fun row -> value row ((row * 9) + 1)))
+            (List.assoc slot outputs))
+        odd_lanes)
+
 (* An accumulator no lane adds to *)
 
 (* [x] summed into each element [l] of three, where [l² mod 3 = 2]. No [l]
@@ -13086,6 +13134,7 @@ let () =
            lanes;
            invalid_lanes;
            shared_ranges;
+           odd_accumulators;
            unselected_sum;
            weak_max;
            vectors;

@@ -812,6 +812,12 @@ let register_loads =
     (Shape.placeholder ~slot:3 ~addrspace:Reg [ 16 ] Float32)
     (List.init 4 Fun.id)
 
+let register dtype n = Shape.placeholder ~slot:3 ~addrspace:Reg [ n ] dtype
+
+(* A host of 32-byte registers that computes vectors. *)
+let wide =
+  Renderer.v ~vector_lanes:64 ~registers:{ Renderer.count = 16; bytes = 32 } cpu
+
 let merges_as_values =
   [
     cases "loads at indices ordered after a store merge as at their values, at"
@@ -826,6 +832,39 @@ let merges_as_values =
              (coalesce
                 ~renderer:(Renderer.v ~vector_lanes:4 cpu)
                 register_loads)));
+    cases "register memory merges by a register of 32 bytes, then the rest, of"
+      ~id:(fun (n, dtype, _) ->
+        Format.asprintf "%d lanes of %a" n Dtype.pp dtype)
+      Dtype.
+        [
+          (3, Float32, [ 3 ]);
+          (7, Float32, [ 7 ]);
+          (8, Float32, [ 8 ]);
+          (15, Int32, [ 7; 8 ]);
+          (7, Float64, [ 3; 4 ]);
+          (4, Int64, [ 4 ]);
+          (2, Bool, [ 1; 1 ]);
+        ]
+      (fun (n, dtype, expected) ->
+        equal (list int) expected
+          (List.sort Int.compare
+             (widths Op.Load
+                (coalesce ~renderer:wide
+                   (loads (register dtype n) (List.init n Fun.id))))));
+    test "3 elements that do not end register memory merge as 2 and 1"
+      (fun () ->
+        equal (list int) [ 1; 2 ]
+          (List.sort Int.compare
+             (widths Op.Load
+                (coalesce ~renderer:wide
+                   (loads (register Dtype.Float32 4) [ 0; 1; 2 ])))));
+    test "register memory an operation reads a lane of alone stays apart"
+      (fun () ->
+        let lanes = List.init 4 (load_at (register Dtype.Float32 4)) in
+        equal (list int) [ 1; 1; 1; 1 ]
+          (widths Op.Load
+             (coalesce ~renderer:wide
+                (Ops.sink (List.map (fun l -> Ops.O.(l + l)) lanes)))));
   ]
 
 (* merges_four *)

@@ -153,14 +153,21 @@ let memory_coalescing sink (r : Renderer.t) =
        first byte's vector: where that byte is not its vector's first, as in a
        value straddling two vector loads, it loads from the wrong address.
        Only bytes reverse so: a wider element keeps its own bytes ascending,
-       and the combine folds no such order. *)
+       and the combine folds no such order.
+
+       Register memory a computation reads one lane at a time is kept too: its
+       sums are computed lane by lane, and lanes moved as a vector would be
+       unpacked and packed again around each. *)
     let apart = Tbl.create 16 in
     let read_apart u =
       if Op.Set.mem (op u) Op.Set.elementwise then
         List.iter
           (fun s ->
-            if op s = Op.Load && Dtype.mem (dtype s) Dtype.[ Int8; Uint8 ] then
-              Tbl.replace apart s ())
+            if op s = Op.Load then
+              if addrspace (nth s 0) = Some Dtype.Reg then
+                Tbl.replace apart (buf_uop (nth (nth s 0) 0)) ()
+              else if Dtype.mem (dtype s) Dtype.[ Int8; Uint8 ] then
+                Tbl.replace apart s ())
           (src u)
     in
     List.iter
@@ -339,6 +346,21 @@ let memory_coalescing sink (r : Renderer.t) =
             List.filter (fun l -> l = 1 || l * size <= align) lengths
           else [ 1 ]
         in
+        (* Register memory has no alignment: its lanes move as they are computed,
+           a vector register's at a time and the rest as one vector. Pieces of
+           the rest would each cross registers at every trip of a loop: the
+           seventh lane of a maximum, alone, made it 2.5 times as long. C moves 3
+           lanes as 4, so they move whole only where they end the memory, which
+           is declared with a fourth there: elsewhere it would be another's. A
+           mask is no boolean's storage in C, so booleans move alone. *)
+        let register_lanes =
+          if addrspace key.buf <> Some Dtype.Reg then None
+          else if Dtype.equal dt Dtype.Bool || Tbl.mem apart (buf_uop key.buf)
+          then Some 1
+          else
+            let bytes = match r.registers with Some r -> r.bytes | None -> 16 in
+            Some (bytes / size)
+        in
         let at first =
           match key.base with
           | Some b ->
@@ -354,12 +376,26 @@ let memory_coalescing sink (r : Renderer.t) =
               | [] -> ()
               | first :: _ ->
                   let length =
-                    List.find
-                      (fun l ->
-                        l <= List.length grp
-                        && Option.is_some
-                             (divides (at (Bigint.add first lead)) (Bigint.of_int l)))
-                      lengths
+                    match register_lanes with
+                    | Some lanes ->
+                        let l = Int.min lanes (List.length grp) in
+                        let n = max_numel (buf_uop key.buf) in
+                        let ends =
+                          key.base = None
+                          && n land 3 = 3
+                          && Bigint.equal (Bigint.add first (Bigint.of_int 3))
+                               (Bigint.of_int n)
+                        in
+                        if l = 3 && not ends then 2 else l
+                    | None ->
+                        List.find
+                          (fun l ->
+                            l <= List.length grp
+                            && Option.is_some
+                                 (divides
+                                    (at (Bigint.add first lead))
+                                    (Bigint.of_int l)))
+                          lengths
                   in
                   let now = List.filteri (fun i _ -> i < length) grp
                   and rest = List.filteri (fun i _ -> i >= length) grp in

@@ -1046,6 +1046,14 @@ let jit_rows () =
         let f = Rune.jit (split_fn ()) (fun x -> Nx.top_k ~k:4 x) in
         fun () -> f logits)
       (fun f -> synced2 (f ()));
+    (* The greatest value of each channel: a kernel keeps 3 accumulators a
+       batch element, which no power of two of lanes holds. *)
+    warm "max-float32-of-8x3x224x224"
+      (fun () ->
+        let images = between f32 66 (-4.) 4. [| 8; 3; 224; 224 |] in
+        let f = Rune.jit' (Nx.max ~axes:[ 2; 3 ]) in
+        fun () -> f images)
+      (fun f -> synced (f ()));
     (* A compiled variance and root, which scale every lane. *)
     warm "var-float64-1M"
       (fun () -> Rune.jit' Nx.var)

@@ -193,7 +193,7 @@ let render_index ctx buf idx =
     | _ -> strf "(%s)[%s]" ctx.%{buf} ctx.%{idx}
   else strf "(%s+%s)" ctx.%{buf} ctx.%{idx}
 
-let render_buffer ctx x =
+let render_buffer ?(spare = 0) ctx x =
   let prefix =
     if addrspace x = Some Dtype.Local then
       ctx.lang.smem_align ^ ctx.lang.smem_prefix
@@ -201,7 +201,7 @@ let render_buffer ctx x =
   in
   strf "%s%s %s[%d];" prefix
     (render_dtype ctx.lang (dtype x))
-    ctx.%{x} (max_numel x)
+    ctx.%{x} (max_numel x + spare)
 
 let wmma_name u =
   match arg u with
@@ -1768,6 +1768,12 @@ let clang_vectors =
   in
   Pattern_matcher.fold (fun () ->
       [
+        (* C moves a vector of 3 lanes as 4: an accumulator that 3 lanes end
+           (Coalesce.memory_coalescing) has a fourth, which nothing reads *)
+        r (Upat.op ~name:"x" Op.Buffer) (fun ctx m ->
+            let x = m "x" in
+            if max_numel x land 3 = 3 then Some (render_buffer ~spare:1 ctx x)
+            else None);
         (* a lane of a mask is a boolean *)
         r
           (Upat.op ~name:"x" ~src:[ Upat.var "buf"; Upat.var "idx" ] Op.Index)

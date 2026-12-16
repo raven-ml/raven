@@ -2153,7 +2153,7 @@ cubin again, measured with the driver's cache missing.
   2^16 the 59 bench rows that change took 0.95 times as long on 10 threads,
   geometric mean, but ten of them ran 3 to 17% slower, those of 1 MiB in the
   caches the most. The gains of `eigh` and `svd` there, 0.51 and 0.64, are not
-  the bytes': each is nearly all one kernel's, and `svd`'s gathers by a computed
+  the bytes': each is nearly all one kernel's, which gathers by a computed
   index, whose arithmetic `ops` leaves out. Neither count caps the other. A
   kernel of no more operations than bytes once took a quarter of the blocks, and
   bytes asked at most 8: a sum of 128,000 squares in 500 runs, 1,500 bytes past
@@ -3859,7 +3859,7 @@ driver signals its own (D146).
   calls, and operations on a weak type (an address) or an emulated one still
   compute each lane apart; an address is computed lane by lane through the
   vector operations it reads, so accesses still merge, register memory's too
-  (where tinygrad merges memory's alone). A sum of products sums each run of
+  (D515; tinygrad merges memory's alone). A sum of products sums each run of
   its widest lane axis, the last of them on a tie (`Codegen.run_widest`:
   the sum is rebuilt over its source with that axis last, its running sums
   held in that order and permuted back once summed), with the axes of one
@@ -5801,8 +5801,9 @@ into D183, which holds its rule, its reason and its pins.
   of float64, float32, float16, int32, uint32, the 8-bit floats, int8 and
   uint8 merge into accesses of a power of two of elements up to one register:
   8 floats, 4 doubles or 32 bytes in AVX2's 32-byte registers, 4 floats, 2
-  doubles or 16 bytes on SSE and NEON. A store of doubles or bytes merges so
-  only when each value is a load, as an accumulator's read is; doubles and
+  doubles or 16 bytes on SSE and NEON. Register memory follows D515 instead. A
+  store of doubles or bytes merges so only when each value is a load, as an
+  accumulator's read is; doubles and
   bytes computed lane by lane are stored one by one, as tinygrad stores them.
   A group of byte loads any of which a computation reads alone is not merged,
   as tinygrad merges no bytes: LLVM's load combine folds an or of bytes in
@@ -11382,3 +11383,43 @@ D466.
 - **Pinned by:** the Tolk.Helpers suite's `Programs › system preserves empty
   arguments and white space` and `Programs › cpu_objdump prints the
   instructions of an object`.
+
+## D515. An accumulator moves as its lanes are computed
+
+- **tinygrad:** `codegen/late/coalesce.py` `memory_coalescing` (register memory
+  never merges: each lane is loaded and stored alone).
+- **tolk:** `Coalesce.memory_coalescing`; `Cstyle.clang_vectors`.
+- **Differs:** where the renderer computes vectors (D141), the lanes of an
+  accumulator move by one vector register's lanes, then the rest as one vector,
+  of any type and count. Clang moves a vector of 3 lanes as 4, so an accumulator
+  whose last 3 move so is declared with a fourth, which nothing reads, and 3
+  lanes elsewhere move as 2 and 1. They move alone, as tinygrad moves them,
+  where an elementwise operation reads one of them alone, so that its sums are
+  computed lane by lane, and where they are booleans: C computes a vector of
+  booleans as a mask, which is not how it stores them, and moving one as bytes
+  would need a conversion at each load and store. This replaces D187's lengths
+  for register memory, by which the rest moved in halves of a register down to
+  one lane, doubles and bytes merged only where their stores were loads, and
+  int64 never.
+- **Reason:** (d): a lane left alone lies in a general register and crosses to a
+  vector one and back at each trip, and a vector computed lane by lane is taken
+  apart and put together at each. On fudge, 3 to 7 runs a side on ten cores: the
+  4 greatest of each of 4096 rows of 32 (`Jit/top-k-4-of-4096x32`, int64
+  accumulators that moved alone) take 49 to 50 µs against 81 to 85, a decode
+  step of attention (`Attention/jit-f32-decode-8x4096x64`, float32 ones computed
+  apart that moved by 8) 86 to 95 against 117 to 123, and the greatest of each
+  of 3 channels (`Jit/max-float32-of-8x3x224x224`, which moved as 2 and 1) 38
+  against 46 to 48. Cost: a kernel whose lanes are computed apart holds a load
+  and a store for each: the tolk bench's `conv/warm`, which reads a
+  convolution's program of 24 such lanes back from the disk cache, takes 403 to
+  411 µs against 371 to 382, `conv/linearize` 376 to 388 against 316 to 324, and
+  `conv/render` 454 to 461 against 393 to 406. The kernel itself takes 208 ns
+  against 207. The entry would go if tinygrad merged register memory as it
+  merges other memory, or if Clang kept a lane alone in a vector register.
+- **Pinned by:** the Coalesce suite's `memory_coalescing › register memory
+  merges by a register of 32 bytes, then the rest, of` (every case), `› 3
+  elements that do not end register memory merge as 2 and 1` and `› register
+  memory an operation reads a lane of alone stays apart`; the Codegen suite's
+  `accumulators of 3, 5, 6 and 7 lanes side by side hold each lane's greatest
+  value, of` (every case); rune's bench rows `Jit/max-float32-of-8x3x224x224`,
+  `Jit/top-k-4-of-512x32` and `Attention/jit-f32-decode-8x4096x64`.
