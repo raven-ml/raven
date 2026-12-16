@@ -618,6 +618,9 @@ New:
   derivatives in both modes and a map under `vmap`. An eager `scan` over small
   arrays costs more per operation than its steps written out, and `jit`
   removes the difference.
+- A `custom_vjp` pullback may donate its cotangent. Before, where the rule's
+  result was the function's, that ended the array the caller gave `vjp`'s
+  pullback.
 - `Rune.root` differentiates a solver's result through its residual, and
   `remat` computes a function again in the backward pass.
 - Every nx operation has a derivative, factorisations and special functions

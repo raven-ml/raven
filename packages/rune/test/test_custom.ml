@@ -126,6 +126,22 @@ let vjp_tests =
         exact ~msg:"first" (Nx.mul_s (along ()) 100.) (pb (along ()));
         exact ~msg:"second" (Nx.full f64 [| 3 |] 100.)
           (pb (Nx.ones f64 [| 3 |])));
+    test "a vjp pullback may donate its cotangent" (fun () ->
+        let donor k =
+          Rune.custom_vjp tensor tensor (fun x ->
+              (Nx.mul_s x k, fun w -> Nx.mul_s (Nx.donate w) k))
+        in
+        let pulled f =
+          let w = along () in
+          let g = snd (Rune.vjp' f (v3 ())) w in
+          exact ~msg:"the caller's" (along ()) w;
+          g
+        in
+        exact ~msg:"of the result" (Nx.mul_s (along ()) 2.) (pulled (donor 2.));
+        exact ~msg:"of two terms" (Nx.mul_s (along ()) 5.)
+          (pulled (fun x -> Nx.add (donor 2. x) (donor 3. x)));
+        exact ~msg:"of a term beside the argument" (Nx.mul_s (along ()) 3.)
+          (pulled (fun x -> Nx.add x (donor 2. x))));
     test "jvp of a custom_vjp is refused" (fun () ->
         raises (Invalid_argument no_forward) (fun () ->
             Rune.jvp' my_sin (v3 ()) (along ())));

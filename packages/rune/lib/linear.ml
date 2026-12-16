@@ -1322,7 +1322,14 @@ let linear_call env ~name ~apply ~transpose ~args ~captures ~residuals ~forms
     | None, Traced t ->
         Program.threaded t (fun totals ->
             Program.eval ~totals t (Array.append cts (const residuals)))
-    | _, Host pb -> pb cts
+    | _, Host pb ->
+        (* A view each, which [pb] may donate: it marks the cotangent's memory
+           shared, so no donation writes or frees it. *)
+        let view (V c) =
+          let whole = Iarray.of_array (Nx.shape c) in
+          V (Prim.eval ~by:name (Move (Reshape whole, c)))
+        in
+        pb (Array.map view cts)
   in
   Array.iteri (fun k (V a) -> if env.lin a then env.give a (held out.(k))) args
 
