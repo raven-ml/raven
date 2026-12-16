@@ -975,6 +975,15 @@ let naming =
         (fun (_, v) ->
           raises_match (Exn.failure ~sub:"Nx_io.Pytorch.tensors") (fun () ->
               ignore (Pt.tensors v)));
+      cases "refuses a tensor of the empty name" ~id:fst
+        [
+          ("at the root", t); ("under the empty key", Pt.Dict [ (String "", t) ]);
+        ]
+        (fun (_, v) ->
+          raises
+            (Failure
+               "Nx_io.Pytorch.tensors: the value: a tensor with the empty name")
+            (fun () -> ignore (Pt.tensors v)));
       test "tensors refuses a shared value that holds a tensor" (fun () ->
           let v =
             load_pickle ~storages:four

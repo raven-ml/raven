@@ -1216,9 +1216,12 @@ let load file =
 let tensors v =
   let name path = String.concat "." (List.rev path) in
   let fail path fmt =
-    Fail.failf
-      ("Nx_io.Pytorch.tensors: %s: " ^^ fmt)
-      (match path with Some [] | None -> "the value" | Some p -> name p)
+    let at =
+      match Option.map name path with
+      | None | Some "" -> "the value"
+      | Some n -> n
+    in
+    Fail.failf ("Nx_io.Pytorch.tensors: %s: " ^^ fmt) at
   in
   let stack = Stack.create () in
   Stack.push (`Walk (Some [], v)) stack;
@@ -1236,9 +1239,9 @@ let tensors v =
             match path with
             | None ->
                 fail path "a tensor under a key that names nothing, or in a set"
-            | Some [] -> fail path "a tensor with the empty name"
             | Some p ->
                 let n = name p in
+                if n = "" then fail path "a tensor with the empty name";
                 if Archive.find n !archive <> None then
                   fail path "two tensors have this name";
                 archive := Archive.add n x !archive)

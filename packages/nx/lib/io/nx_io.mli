@@ -853,7 +853,7 @@ module Pytorch : sig
         set;
       - if two tensors have one name, as ["a.b"] for
         [{"a.b": x, "a": {"b": y}}], or a tensor has the empty name, as [v]
-        itself does. *)
+        itself or one under the key [""] has. *)
 
   val find : string list -> value -> value option
   (** [find path v] is the value at [path] from [v], each step the value of
