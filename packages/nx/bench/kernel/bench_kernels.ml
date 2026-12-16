@@ -1212,6 +1212,7 @@ let assembly_rows =
     }
   in
   let image = [| 32; 64; 56; 56 |] in
+  let pooled = [| 4; 62; 62; 64 |] in
   let bytes s = 4 * Array.fold_left ( * ) 1 s in
   [
     {
@@ -1263,6 +1264,27 @@ let assembly_rows =
             any [| 32; 64; 56; 56; 3; 3 |] ());
       work =
         [ F.Read (bytes [| 32; 64; 56; 56; 3; 3 |]); F.Copy (9 * bytes image) ];
+    };
+    (* The cotangent of a 7 by 7 pooling, the taps before the channels in
+       memory: 49 taps of each result element. *)
+    {
+      bench =
+        (let w axis = { M.axis; size = 7; step = 1; dilation = 1 } in
+         let zeros : int iarray = [| 0; 0; 0; 0 |] in
+         fold_row "fold-7x7-f32-4x62x62x64" ~shape:pooled
+           {
+             Nx_kernel.lo = zeros;
+             hi = zeros;
+             interior = zeros;
+             windows = [| w 1; w 2 |];
+           }
+           (fun () ->
+             let x = filled f32 [| 4; 56; 56; 7; 7; 64 |] in
+             A.Any (Option.get (A.move (M.Permute [| 0; 1; 2; 5; 3; 4 |]) x))));
+      work =
+        [
+          F.Read (bytes [| 4; 56; 56; 7; 7; 64 |]); F.Copy (49 * bytes pooled);
+        ];
     };
     (* The adjoint of a slice of half the columns: half the result receives
        no element and is +0. *)

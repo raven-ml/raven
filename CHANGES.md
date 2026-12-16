@@ -1339,12 +1339,13 @@ New:
   takes 1.55.
 - Gradients through `Pool.max` and `Pool.avg` fold their windows back once for
   all axes, where they did once an axis. On a Core Ultra 5 235, over
-  8x56x56x64 float32, they take 20 to 31% less time on one core and 5 to 34%
-  less on 10, for 3 by 3 windows at strides 1 and 2 and 2 by 2 ones; compiled,
-  up to 17% less on one core. On an RTX 5000 Ada most gain up to 8%, and
-  average pooling's eager gradient at 3 by 3, stride 1, takes 5% more. Where
-  windows overlap, a gradient's elements can differ in their last bits, by up
-  to 1e-6 here, as their terms add in another order. Outputs keep their bits.
+  8x56x56x64 float32, they take 22 to 41% less time on one core and 13 to 50%
+  less on 10, for windows of 2 by 2, 3 by 3 and 7 by 7; compiled, up to 17%
+  less on one core. On an RTX 5000 Ada most gain up to 8%, but average
+  pooling's eager gradient loses where windows overlap: at stride 1 it takes
+  5% more time at 3 by 3, 16% at 5 by 5 and 22% at 7 by 7. Where windows
+  overlap, a gradient's elements can differ in their last bits, by up to 1e-6
+  here, as their terms add in another order. Outputs keep their bits.
 - `Delta_rule.apply` applies the gated delta rule to any number of tokens, one
   decoded token or a whole prompt, from a state it returns updated. A token at
   position `0` starts from an empty state and a token at `-1` is padding.
