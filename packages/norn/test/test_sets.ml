@@ -33,10 +33,12 @@ let key = Nx.Rng.place first (Nx.Rng.key 2)
 (* [lies p name x] checks that [x] lies at [p]. *)
 let lies p name x = equal ~msg:name string (pp p) (at x)
 
+(* Below 20 steps warmup fits no geometry (Stan's schedule); at 30 its slow
+   window refits each chain's, so the fit runs on the cut chains too. *)
 let nuts =
   cases "NUTS keeps the chains whole or split" ~id:fst placements (fun (_, p) ->
       let s = Norn.Nuts.init t normal (start p 4) in
-      let s = Norn.Nuts.warmup t normal key ~steps:10 s in
+      let s = Norn.Nuts.warmup t normal key ~steps:30 s in
       let s, d, stats = Norn.Nuts.sample t normal key ~draws:5 s in
       lies p "position" s.position;
       lies p "draws" (d :> (float, Nx.float64_elt, Pair.d) Nx.t);

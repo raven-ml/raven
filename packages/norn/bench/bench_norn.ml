@@ -189,6 +189,27 @@ let eager_gp step =
       step ~warmed:20 "gp_pois_regr/4" (M.coords p.model) (M.log_density p.model p.y)
         (fun () -> M.init p.model p.y ~chains:4 (Nx.Rng.key 1))
 
+(* A banana of 9 operations per evaluation, eager: what evaluating a density
+   costs per operation outside [jit]. Its NUTS transition evaluates it inside
+   the trajectory's loop, and an ensemble's two half-moves outside any loop,
+   once per evaluation, which is the worst case for that cost. *)
+let banana x =
+  let a = Nx.slice [ Nx.A; Nx.I 0 ] x and b = Nx.slice [ Nx.A; Nx.I 1 ] x in
+  let b' = Nx.sub b (Nx.mul_s (Nx.square a) 0.3) in
+  Nx.mul_s (Nx.add (Nx.square a) (Nx.mul_s (Nx.square b') 4.)) (-0.5)
+
+let banana_start c () =
+  Nx.Rng.normal ~key:(Nx.Rng.key 21) Nx.float64 [| c; 2 |]
+
+let eager_banana step =
+  step ~warmed:50 "banana/4" Nx.Ptree.tensor banana (banana_start 4)
+
+let eager_ensemble =
+  let t = Nx.Ptree.tensor in
+  let setup () = Norn.Ensemble.init t banana (banana_start 64 ()) in
+  Thumper.bench_with_setup ~setup "eager/banana/64" (fun s ->
+      Norn.Ensemble.step t banana (Nx.Rng.key 2) s)
+
 (* An ensemble transition, compiled, of 64 walkers in one ensemble. *)
 let ensemble_step =
   let setup () =
@@ -476,6 +497,7 @@ let run () =
           nuts_step 64;
           eager_schools eager_nuts;
           eager_gp eager_nuts;
+          eager_banana eager_nuts;
         ]
         @ cuda);
       Thumper.group "hmc"
@@ -486,7 +508,7 @@ let run () =
           eager_schools eager_hmc;
           eager_gp eager_hmc;
         ];
-      Thumper.group "ensemble" [ ensemble_step ];
+      Thumper.group "ensemble" [ ensemble_step; eager_ensemble ];
       Thumper.group "pathfinder" [ pathfinder ];
       Thumper.group "vi" [ vi_fit ];
       Thumper.group "nested" [ nested_step; nested_run ];
