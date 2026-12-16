@@ -232,8 +232,8 @@ let make_plan (prog : P.t) tangents =
         let m = Iarray.length tp.ins in
         let acc = P.dtype prog (Iarray.get prog.outs 1) in
         let linear = Array.init m (fun i -> i >= n) in
-        let _, tr, got =
-          Scalar.transpose tp ~linear ~cts:[| (0, acc, false) |]
+        let given, tr, got =
+          Scalar.transpose tp ~linear ~cts:[| (0, acc) |]
         in
         let next = ref 0 in
         Array.init (m - n) (fun i ->
@@ -242,6 +242,9 @@ let make_plan (prog : P.t) tangents =
                 let k = !next in
                 incr next;
                 Some (one k tr)
+            | _ when List.mem_assoc (n + i) given ->
+                let ins = Iarray.append prog.ins [| acc |] in
+                Some (P.v ~ins [| In n |] ~outs:[| 0 |])
             | _ -> None)
   in
   {

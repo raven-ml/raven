@@ -106,15 +106,15 @@ exception Nonlinear of string
 val transpose :
   P.t ->
   linear:bool array ->
-  cts:(int * D.any * bool) array ->
+  cts:(int * D.any) array ->
   (int * int) list * P.t option * bool array
 (** [transpose p ~linear ~cts] is the transpose of [p] in its operands [j] with
     [linear.(j)]: [(given, program, received)]. [given] is each linear operand
-    whose contribution is a cotangent [(k, dt, true)] of [cts] as it stands,
-    with that cotangent's position. [received] is for each operand of [p]
+    whose contribution is a cotangent of [cts] as it stands, with that
+    cotangent's position. [received] is for each operand of [p]
     whether it is linear and receives another contribution. The program's
     operands are [p]'s fixed operands, in order, then each cotangent
-    [(k, dt, _)] of [cts], of output [k] in the dtype [dt], in order, cast into
+    [(k, dt)] of [cts], of output [k] in the dtype [dt], in order, cast into
     output [k]'s dtype. Its outputs are the contributions [received] marks, in
     order. The program is [None] where it marks none. A node's cotangent is the
     sum of its contributions in the order they come, with no zero before the

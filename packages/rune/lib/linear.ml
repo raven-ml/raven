@@ -276,10 +276,10 @@ let transpose_plan prog linear cts =
     received = Scalar.positions received;
   }
 
-(* Plans by the program, its linear loads and each cotangent's output, dtype and
-   whether it is in C order, as a code. *)
+(* Plans by the program, its linear loads and each cotangent's output and dtype,
+   as a code. *)
 let transposes = Memo.create ()
-let code (k, D.Any dt, c) = (k lsl 9) lor (Bool.to_int c lsl 8) lor D.code dt
+let code (k, D.Any dt) = (k lsl 8) lor D.code dt
 let codes cts = Array.map code cts
 
 let rec same_from codes cts k =
@@ -311,12 +311,11 @@ let transposed env prog linear cts =
    [cts], each of the loop's shape: the cotangents given as they stand, then one
    map over the constant loads and the cotangents, each of its results a
    contribution to a linear load, a padded one's folded back to its value's
-   shape. A cotangent out of C order, as a sum's one element repeated, goes
-   through the map: a product packs it slower. *)
+   shape. *)
 let sweep (type d) env layout prog (loads : d Prim.load iarray) cts =
   let n = Iarray.length loads in
   let linear = Array.init n (fun j -> load_lin env (Iarray.get loads j)) in
-  let spec (k, dt, V c) = (k, dt, L.is_contiguous (Prim.form c).layout) in
+  let spec (k, dt, V _) = (k, dt) in
   let plan = transposed env prog linear (Array.map spec cts) in
   let give ct l (Prim.Any y) =
     match l with

@@ -1736,7 +1736,7 @@ let customs set ~jit =
   let x = eight set in
   let square =
     Rune.custom_vjp Nx.Ptree.tensor Nx.Ptree.tensor (fun x ->
-        (Nx.mul x x, fun ct -> Nx.mul_s ct 3.))
+        (Nx.mul x x, fun ct -> Nx.mul_s (Nx.donate ct) 3.))
   in
   let s = Nx.Ptree.(tensor @-> returns tensor) in
   let g x _ = Nx.add (Rune.remat s square x) x in

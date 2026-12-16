@@ -305,7 +305,7 @@ let transpose (p : P.t) ~linear ~cts =
   let ins =
     Iarray.append
       (Iarray.of_list (List.map (Iarray.get p.ins) constants))
-      (Iarray.of_array (Array.map (fun (_, dt, _) -> dt) cts))
+      (Iarray.of_array (Array.map snd cts))
   in
   let lin = depends p linear and dts = P.dtypes p in
   (* The constant nodes, recomputed over the fixed operands. *)
@@ -326,7 +326,7 @@ let transpose (p : P.t) ~linear ~cts =
   in
   let given = Array.mapi (fun i _ -> read ins (first + i)) cts in
   Array.iteri
-    (fun i (k, _, _) ->
+    (fun i (k, _) ->
       let o = Iarray.get p.outs k in
       add o (cast dts.(o) given.(i)))
     cts;
@@ -374,12 +374,10 @@ let transpose (p : P.t) ~linear ~cts =
   done;
   (* Operand [j]'s contribution where it is a cotangent as it stands. *)
   let given j =
-    Option.bind opct.(j) (fun x ->
-        Option.bind
-          (Array.find_index (( == ) x) given)
-          (fun i ->
-            let _, _, whole = cts.(i) in
-            if linear.(j) && whole then Some (j, i) else None))
+    if not linear.(j) then None
+    else
+      Option.bind opct.(j) (fun x ->
+          Option.map (fun i -> (j, i)) (Array.find_index (( == ) x) given))
   in
   let given = List.filter_map given (List.init m Fun.id) in
   List.iter (fun (j, _) -> opct.(j) <- None) given;

@@ -142,6 +142,26 @@ let vjp_tests =
           (pulled (fun x -> Nx.add (donor 2. x) (donor 3. x)));
         exact ~msg:"of a term beside the argument" (Nx.mul_s (along ()) 3.)
           (pulled (fun x -> Nx.add x (donor 2. x))));
+    test "a vjp pullback may donate a cotangent of repeated elements" (fun () ->
+        let rule give k =
+          Rune.custom_vjp tensor tensor (fun x ->
+              (Nx.mul_s x k, fun w -> Nx.mul_s (give w) k))
+        in
+        let windows x = Nx.sliding_window ~window:2 x in
+        List.iter
+          (fun (msg, loss) ->
+            let grad give = Rune.grad' (loss (rule give)) in
+            let kept = grad Fun.id (v3 ()) in
+            exact ~msg kept (grad Nx.donate (v3 ()));
+            exact ~msg:(msg ^ ", compiled") kept
+              (Rune.jit' (grad Nx.donate) (v3 ())))
+          [
+            ("a sum", fun d x -> Nx.sum (d 2. x));
+            ("two terms' sum", fun d x -> Nx.sum (Nx.add (d 2. x) (d 3. x)));
+            ("a sum beside the argument", fun d x -> Nx.sum (Nx.add x (d 2. x)));
+            ( "overlapping windows' means",
+              fun d x -> Nx.sum (Nx.mean ~axes:[ -1 ] (windows (d 2. x))) );
+          ]);
     test "jvp of a custom_vjp is refused" (fun () ->
         raises (Invalid_argument no_forward) (fun () ->
             Rune.jvp' my_sin (v3 ()) (along ())));

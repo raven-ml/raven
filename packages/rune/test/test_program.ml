@@ -82,14 +82,12 @@ let test_constructs () =
         with x0 = %5
       %7 : float32 [2] at CPU = Move (x0: float32 [1] at CPU)
         with x0 = %6
-      %8 : float32 [2] at CPU = Map [x0] (x0: float32 [2] at CPU)
-        with x0 = %7
-      %9 : float32 [2] at CPU = Map [mul(x1, x0)] (x0: float32 [2] at CPU) (x1: float32 [2] at CPU)
-        with x0 = c0, x1 = %8
-      %10 : float32 [2] at CPU = detach %0
-      %11 : float32 [2] at CPU = Map [add(x0, x1)] (x0: float32 [2] at CPU) (x1: float32 [2] at CPU)
-        with x0 = %10, x1 = %9
-      return %11
+      %8 : float32 [2] at CPU = Map [mul(x1, x0)] (x0: float32 [2] at CPU) (x1: float32 [2] at CPU)
+        with x0 = c0, x1 = %7
+      %9 : float32 [2] at CPU = detach %0
+      %10 : float32 [2] at CPU = Map [add(x0, x1)] (x0: float32 [2] at CPU) (x1: float32 [2] at CPU)
+        with x0 = %9, x1 = %8
+      return %10
       totals %2
     |}
 
@@ -139,17 +137,17 @@ let test_custom () =
     program (%0)
       %1 : float32 [2] at CPU, %2 : float32 [2] at CPU = Rune.custom_vjp (%0), captures ()
         primal
-          program (%10)
-            %11 : float32 [2] at CPU = Map [sin(x0)] (x0: float32 [2] at CPU)
-              with x0 = %10
-            %12 : float32 [2] at CPU = Map [cos(x0)] (x0: float32 [2] at CPU)
-              with x0 = %10
-            return %11, %12
+          program (%9)
+            %10 : float32 [2] at CPU = Map [sin(x0)] (x0: float32 [2] at CPU)
+              with x0 = %9
+            %11 : float32 [2] at CPU = Map [cos(x0)] (x0: float32 [2] at CPU)
+              with x0 = %9
+            return %10, %11
         pullback
-          program (%13, %14)
-            %15 : float32 [2] at CPU = Map [mul(x0, x1)] (x0: float32 [2] at CPU) (x1: float32 [2] at CPU)
-              with x0 = %13, x1 = %14
-            return %15
+          program (%12, %13)
+            %14 : float32 [2] at CPU = Map [mul(x0, x1)] (x0: float32 [2] at CPU) (x1: float32 [2] at CPU)
+              with x0 = %12, x1 = %13
+            return %14
       %3 : float32 [] at CPU = Reduce [Sum x0] over [0] (x0: float32 [2] at CPU)
         with x0 = %1
       %4 : float32 [] at CPU = Map [float32:0x0000803f] at CPU
@@ -157,13 +155,11 @@ let test_custom () =
         with x0 = %4
       %6 : float32 [2] at CPU = Move (x0: float32 [1] at CPU)
         with x0 = %5
-      %7 : float32 [2] at CPU = Map [x0] (x0: float32 [2] at CPU)
-        with x0 = %6
-      %8 : float32 [2] at CPU = Map [mul(x0, x1)] (x0: float32 [2] at CPU) (x1: float32 [2] at CPU)
-        with x0 = %7, x1 = %2
-      %9 : float32 [2] at CPU = Copy (x0: float32 [2] at CPU)
-        with x0 = %8
-      return %9
+      %7 : float32 [2] at CPU = Map [mul(x0, x1)] (x0: float32 [2] at CPU) (x1: float32 [2] at CPU)
+        with x0 = %6, x1 = %2
+      %8 : float32 [2] at CPU = Copy (x0: float32 [2] at CPU)
+        with x0 = %7
+      return %8
     |}
 
 (* A linear call carries its function and transpose: under grad, the call of the
@@ -185,22 +181,22 @@ let test_linear () =
     program (%0)
       %1 : float32 [2] at CPU = Rune.custom_jvp (%0), captures ()
         primal
-          program (%9)
-            return %9
+          program (%8)
+            return %8
         tangent map
-          program (%10)
-            %11 : float32 [2] at CPU = linear Rune.custom_transpose (%10), captures (), residuals ()
+          program (%9)
+            %10 : float32 [2] at CPU = linear Rune.custom_transpose (%9), captures (), residuals ()
               function
-                program (%12)
-                  %13 : float32 [2] at CPU = Map [mul(x0, float32:0x00000040)] (x0: float32 [2] at CPU)
-                    with x0 = %12
-                  return %13
+                program (%11)
+                  %12 : float32 [2] at CPU = Map [mul(x0, float32:0x00000040)] (x0: float32 [2] at CPU)
+                    with x0 = %11
+                  return %12
               transpose
-                program (%14)
-                  %15 : float32 [2] at CPU = Map [mul(x0, float32:0x00004040)] (x0: float32 [2] at CPU)
-                    with x0 = %14
-                  return %15
-            return %11
+                program (%13)
+                  %14 : float32 [2] at CPU = Map [mul(x0, float32:0x00004040)] (x0: float32 [2] at CPU)
+                    with x0 = %13
+                  return %14
+            return %10
       %2 : float32 [] at CPU = Reduce [Sum x0] over [0] (x0: float32 [2] at CPU)
         with x0 = %1
       %3 : float32 [] at CPU = Map [float32:0x0000803f] at CPU
@@ -208,22 +204,20 @@ let test_linear () =
         with x0 = %3
       %5 : float32 [2] at CPU = Move (x0: float32 [1] at CPU)
         with x0 = %4
-      %6 : float32 [2] at CPU = Map [x0] (x0: float32 [2] at CPU)
-        with x0 = %5
-      %7 : float32 [2] at CPU = linear Rune.custom_transpose (%6), captures (), residuals ()
+      %6 : float32 [2] at CPU = linear Rune.custom_transpose (%5), captures (), residuals ()
         function
-          program (%14)
-            %15 : float32 [2] at CPU = Map [mul(x0, float32:0x00004040)] (x0: float32 [2] at CPU)
-              with x0 = %14
-            return %15
+          program (%13)
+            %14 : float32 [2] at CPU = Map [mul(x0, float32:0x00004040)] (x0: float32 [2] at CPU)
+              with x0 = %13
+            return %14
         transpose
-          program (%12)
-            %13 : float32 [2] at CPU = Map [mul(x0, float32:0x00000040)] (x0: float32 [2] at CPU)
-              with x0 = %12
-            return %13
-      %8 : float32 [2] at CPU = Copy (x0: float32 [2] at CPU)
-        with x0 = %7
-      return %8
+          program (%11)
+            %12 : float32 [2] at CPU = Map [mul(x0, float32:0x00000040)] (x0: float32 [2] at CPU)
+              with x0 = %11
+            return %12
+      %7 : float32 [2] at CPU = Copy (x0: float32 [2] at CPU)
+        with x0 = %6
+      return %7
     |}
 
 (* Two traces of one function print alike. *)
