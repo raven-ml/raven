@@ -793,6 +793,65 @@ let test_close_unmaps_word () =
   equal ~msg:"its mappings, and those given back" (pair int int) (1, 1)
     (count "map_host" cp, count "unmap" cp)
 
+(* How [consumer] waits for a new producer [name]: the waits in its queue, and
+   whether the producer's work was done once the submit returned, as it is after
+   a wait on the host. Polled runs the work only at a wait. *)
+let waits_for consumer cp name =
+  let producer, _ = P.open_ name in
+  let q, reads = link producer consumer (B.create consumer 8) in
+  let p = submit reads in
+  let waited = Rig.signaled producer >= Rig.Point.value q in
+  Rig.Point.wait p;
+  Rig.close producer;
+  (List.length (P.last_waits cp), waited)
+
+let on_host = (0, true)
+let in_queue = (1, false)
+
+(* A device whose driver refuses to map rig's array waits on the host, and asks
+   again for the next producer: once the driver maps it, it waits in its
+   queue. *)
+let test_array_refused () =
+  let consumer, cp = P.open_ ~waits_on:[ `Host ] "reuse:refused-consumer" in
+  let waits i =
+    waits_for consumer cp (Printf.sprintf "reuse:refused-producer-%d" i)
+  in
+  P.never_map cp true;
+  equal ~msg:"refused" (pair int bool) on_host (waits 1);
+  equal ~msg:"refused again" (pair int bool) on_host (waits 2);
+  P.never_map cp false;
+  equal ~msg:"mapped" (pair int bool) in_queue (waits 3);
+  Rig.close consumer
+
+(* Polled whose mapping of rig's array has no address. *)
+module Addressless = struct
+  include P
+
+  let array = fst (Rig_edge_primitive.words ())
+
+  let locate r =
+    let l = P.locate r in
+    if l.host = Some array then { l with address = None } else l
+end
+
+(* A device that maps rig's array at no address its work could name waits on the
+   host. *)
+let test_array_addressless () =
+  let cp = P.make ~waits_on:[ `Host ] () in
+  let consumer =
+    require_ok ~pp:Format.pp_print_string
+      (Rig.open_
+         {
+           name = "reuse:addressless-consumer";
+           driver = (module Addressless);
+           make = (fun ~word -> Ok (P.bind cp ~word));
+         })
+  in
+  equal (pair int bool) on_host
+    (waits_for consumer cp "reuse:addressless-producer");
+  equal ~msg:"its mappings" int 1 (count "map_host" cp);
+  Rig.close consumer
+
 (* The first decision waits in its map, at Polled's [before] seam, until the
    second has decided and its submit returned; it then takes the second's way
    and gives its own mapping back. Both waits run. *)
@@ -1259,6 +1318,13 @@ let () =
                "a device that maps the host reads every slot's word through \
                 one mapping, given back at its close"
                test_close_unmaps_word;
+             test
+               "a device whose driver refuses rig's words waits on the host, \
+                and in its queue once it maps them"
+               test_array_refused;
+             test
+               "a device that maps rig's words at no address waits on the host"
+               test_array_addressless;
              test
                "two domains that decide at once how a device waits for another \
                 keep one mapping of its word"

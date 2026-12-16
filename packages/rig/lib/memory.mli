@@ -331,18 +331,9 @@ type making = { region : region; make : unit -> unit }
     frees that give it back find it, then calls [make], which stores the
     driver's answer in it before its count ends. *)
 
-val host_making : device -> int -> int -> making option
-(** [host_making d p n] makes [d]'s mapping of the [n] bytes of host memory
-    at [p], or is [None] where [d] maps none. *)
-
 val peer_making : device -> region -> making option
 (** [peer_making d r] makes [d]'s mapping of [r], a region of another device
     of [d]'s driver, or is [None] for another driver's region. *)
-
-val unmap : device -> region -> Dev.given
-(** [unmap d r] gives back [d]'s mapping [r], which counts in no memory, now,
-    or later among [d]'s pending releases, once [d] stopped. It is what
-    {!Dev.give} answered. *)
 
 (** {2:words Mappings of words}
 
@@ -435,10 +426,11 @@ val borrow : device -> buffer -> buffer option
     and raises what asking for them raises. *)
 
 val reach_kept : device -> memory -> memory option
-(** [reach_kept d m] is [d]'s reach of [m]'s allocation for a copy, through
-    [d]'s mapping, made if [d] has none and kept until the memory returns,
-    or as [borrow] reaches it with no mapping, with no lease. [None] where
-    [d] cannot map it or its driver refuses. *)
+(** [reach_kept d m] is [d]'s reach of [m]'s allocation, for a copy or a wait
+    on rig's array of words, through [d]'s mapping, made if [d] has none and
+    kept until the memory returns or [d] is Stopped, or as [borrow] reaches
+    it with no mapping, with no lease. [None] where [d] cannot map it or its
+    driver refuses. *)
 
 val staging : device -> memory -> memory option
 (** [staging d m] is {!reach_kept}[ d m] for [m], staging memory, whose

@@ -1053,88 +1053,13 @@ external c_submit : c -> call -> int = "caml_rig_submit"
 let host_wait = -1
 
 (* rig's array of timeline words, where every device's word lies, but for a
-   word of a driver's own ([Def.live]'s [word] [0]). *)
-let words_start, words_bytes = Rig_edge_primitive.words ()
-
-(* Under [d]'s lock: records [r], [d]'s mapping of the array about to be
-   made, among its mappings of the array, which go back once [d] is
-   Stopped, unless [d]'s stop returned, as its drain may have given them back
-   already: whether it recorded it. *)
-let record_words (d, r) =
-  let l = d.live in
-  (not (Dev.stop_returned d))
-  && begin
-    let maps = r :: l.word_maps in
-    l.word_maps <- maps;
-    true
-  end
-
-(* Under [d]'s lock: takes [r] out of [d]'s mappings of the array, whether it
-   was there. *)
-let take_words (d, r) =
-  let l = d.live in
-  List.memq r l.word_maps
-  && begin
-    l.word_maps <- List.filter (fun r' -> r' != r) l.word_maps;
-    true
-  end
-
-let words_of x = Dev.protect (fst x) take_words x
-
-let unmap_words (d, r) (_ : bool) =
-  ignore (Memory.unmap d r : Dev.given);
-  false
-
-(* Gives back [d]'s mapping [r] of the array, unless [d]'s stop's drain took
-   it first, taken and given back with the thread's signals blocked
-   ([Dev.batch]). *)
-let drop_words d r = Dev.batch words_of unmap_words (d, r) ~stop:false
-
-(* Decides how [d]'s queues read the array, [at], unless another decision
-   came first: that one, then. *)
-let set_words (d, at) =
-  let l = d.live in
-  if l.words <> 0 then Some l.words
-  else begin
-    l.words <- at;
-    None
-  end
-
-let decide_words d at =
-  match Lock.protect d.live.lock set_words (d, at) with
-  | None -> at
-  | Some first -> first
-
-(* Where [d]'s work reads the array: one mapping for every producer, made at
-   its first wait on a word in it, which [d] keeps until it is Stopped, or
-   [host_wait] if [d] maps none. The mapping is recorded among [d]'s
-   mappings of the array before the driver's call that makes it, so an
-   exception from then on leaves it to [d]'s drain once [d] is Stopped. Racy,
-   as [pair]: the decision that comes second gives its mapping back, as
-   does one that finds no address. *)
-let words_at d =
-  let l = d.live in
-  if l.words <> 0 then l.words
-  else
-    match Memory.host_making d words_start words_bytes with
-    | None -> decide_words d host_wait
-    | Some { region; make; _ } -> (
-        if not (Lock.protect l.lock record_words (d, region)) then
-          Dev.raise_lost d;
-        make ();
-        let at =
-          if Memory.made region then (Memory.locate region).address else None
-        in
-        match at with
-        | None ->
-            drop_words d region;
-            decide_words d host_wait
-        | Some at -> (
-            match Lock.protect l.lock set_words (d, at) with
-            | None -> at
-            | Some first ->
-                drop_words d region;
-                first))
+   word of a driver's own ([Def.live]'s [word] [0]): host memory that is never
+   freed and that no work claims, so it has no stamps and counts in no
+   budget. *)
+let word_array =
+  let start, bytes = Rig_edge_primitive.words () in
+  Memory.make ~host:start ~address:start Dev.host
+    (Memory.entry ~room:0 Dev.host (Kept Nothing) bytes 0)
 
 (* How [d], a device of [p]'s driver, waits in its queue for [p]'s word where
    it does not reach rig's array: through its driver's mapping of [p]'s word
@@ -1164,8 +1089,9 @@ let map_word d p r =
 
 (* How [d] waits for [p]'s values, decided once per pair: [host_wait], or for a
    queue that waits in it, the address of [p]'s word as [d] maps it: inside
-   [d]'s one mapping of rig's array, or, for a device of [p]'s driver that maps
-   no host memory, a mapping of [p]'s word region, which comes with the way. *)
+   [d]'s one mapping of rig's array, which rig keeps until [d] is Stopped, or,
+   for a device of [p]'s driver that maps no host memory, a mapping of [p]'s
+   word region, which comes with the way. *)
 let decide d p =
   let l = d.live and pl = p.live in
   let waits =
@@ -1175,8 +1101,10 @@ let decide d p =
   in
   if (not waits) || not (Dev.same_machine p d) then (host_wait, None)
   else if d.maps_host && pl.word <> 0 then
-    let at = words_at d in
-    ((if at = host_wait then at else at + (pl.word - words_start)), None)
+    match Memory.reach_kept d word_array with
+    | Some m when m.address >= 0 ->
+        (m.address + (pl.word - word_array.host), None)
+    | Some _ | None -> (host_wait, None)
   else
     match pl.word_region with
     | Some r when d.key = p.key -> map_word d p r

@@ -244,15 +244,6 @@ and live = {
           read without the lock sees its fields together. Grown by
           replacement, written under the lock, and read without it. Emptied,
           its mappings given back, once the device is Stopped. *)
-  mutable words : int; [@atomic]
-      (** How its queues read rig's array of words: [0] undecided, [-1] they
-          do not, or the array's address as its work addresses it, through
-          one mapping. Set once under the lock, and read without it. *)
-  mutable word_maps : region list; [@atomic]
-      (** Its mappings of rig's array, written under the lock: the one its
-          [words] decided, and one an exception left, which rig records here
-          before the driver's call that makes it. They go back to its
-          driver once the device is Stopped. *)
   mapped : (entry * mapping) Tbl.Make(Int).t;
       (** Its mappings of entries, by their [id], each with the entry it
           maps, under the lock: a mapping goes back with the entry, or once
@@ -351,7 +342,8 @@ and mapping = {
       (** The borrows that hold it, under the owner's lock: it goes once the
           last one's lease ends, unless [kept]. *)
   mutable kept : bool;
-      (** Whether it stays until its memory returns: rig's staging, and
+      (** Whether it stays until its memory returns or its device is Stopped:
+          a mapping of rig's staging, of its array of timeline words, or of
           memory the host does not page that a copy maps. Set under the
           owner's lock. *)
 }
@@ -362,7 +354,7 @@ and pending =
   | Free of entry
   | Give of entry
       (** A freed entry whose last mapping went, given back to its driver. *)
-  | Unmap of region * entry option
+  | Unmap of region * entry
       (** A mapping, and the memory it maps, given back after its last
           unmap. *)
   | Unload of loaded

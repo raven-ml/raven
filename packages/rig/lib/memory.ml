@@ -584,12 +584,6 @@ let waits d p (given : Dev.given) =
   (match given with Given -> () | Later -> defer d p);
   given
 
-(* Gives back [d]'s mapping [r] now, or later ([waits]). *)
-let unmap d r : Dev.given =
-  match free_region d r with
-  | Given -> Given
-  | Later -> waits d (Unmap (r, None)) Later
-
 (* The address [a] if it is off a multiple of [align]. *)
 let off align = function
   | Some a when a land (align - 1) <> 0 -> Some a
@@ -864,7 +858,7 @@ let entry_unmapped (e : entry) : Dev.given =
 let give d r e : Dev.given =
   match free_region d r with
   | Given -> entry_unmapped e
-  | Later -> waits d (Unmap (r, Some e)) Later
+  | Later -> waits d (Unmap (r, e)) Later
 
 (* The keys of mappings in their devices' tables. *)
 let map_ids = Atomic.make 0
@@ -888,7 +882,7 @@ let rec release_maps (e : entry) = function
       (match unmap_now mp with
       | Given -> ignore (entry_unmapped e : Dev.given)
       | Later ->
-          ignore (waits mp.on (Unmap (mp.map, Some e)) Later : Dev.given));
+          ignore (waits mp.on (Unmap (mp.map, e)) Later : Dev.given));
       Dev.protect mp.on forget_note (mp.on, mp.id);
       release_maps e maps
 
@@ -1481,15 +1475,14 @@ let release_cache ?upto ~wait d =
 let run_pending d : pending -> Dev.given = function
   | Free e -> free_entry e
   | Give e -> give_back e
-  | Unmap (r, after) as p -> (
-      match (waits d p (free_region d r), after) with
-      | Given, Some e -> (
+  | Unmap (r, e) as p -> (
+      match waits d p (free_region d r) with
+      | Given ->
           (* A [Later] from [e]'s owner leaves [e] on the owner's queue, so
              [d]'s walk goes on. *)
           ignore (entry_unmapped e : Dev.given);
-          Given)
-      | Given, None -> Given
-      | Later, _ -> Later)
+          Given
+      | Later -> Later)
   | Unload loaded as p -> (
       match waits d p (unload_now d loaded) with
       | Later -> Later
@@ -1513,18 +1506,6 @@ let run_pending d : pending -> Dev.given = function
 (* A walk of a Stopped device's mappings ([give_maps]): the device, and the
    keys of the entries it maps that the walk has yet to take. *)
 type mappings = { by : device; mutable ids : int list }
-
-(* Under [x.by]'s lock: ends its way to rig's array, and takes its mapping
-   of the array, as a release, or is [no_pending]. *)
-let pop_words_map x =
-  let l = x.by.live in
-  l.words <- -1;
-  match l.word_maps with
-  | r :: rest ->
-      let p = Unmap (r, None) in
-      l.word_maps <- rest;
-      p
-  | [] -> no_pending
 
 let undecided = { occupant = -1; way = -1; word_map = None }
 
@@ -1577,11 +1558,10 @@ let rec take_mapped x =
       x.ids <- rest;
       match Dev.protect x.by pop_mapped (x.by, id) with
       | Some ((e, mp) as taken) ->
-          let p = Unmap (mp.map, Some e) in
+          let p = Unmap (mp.map, e) in
           if Dev.protect e.owner take_back taken then p else take_mapped x
       | None -> take_mapped x)
 
-let words_of x = Dev.protect x.by pop_words_map x
 let pairs_of x = Dev.protect x.by pop_pair_map x
 
 let give_mapping x p =
@@ -1596,7 +1576,6 @@ let give_mapping x p =
    ends. *)
 let give_maps d =
   let x = { by = d; ids = [] } in
-  Dev.batch words_of give_mapping x ~stop:no_pending;
   Dev.batch pairs_of give_mapping x ~stop:no_pending;
   x.ids <- Dev.protect d mapped_ids d.live;
   Dev.batch take_mapped give_mapping x ~stop:no_pending
@@ -1724,7 +1703,7 @@ let idle l =
   && not (released_any l.release)
 
 let kept_locked l =
-  l.cached > 0 || l.word_maps != []
+  l.cached > 0
   || fst l.pending != []
   || Cache.length l.mapped > 0
   || first_mapped l.pairs 0 >= 0
@@ -1938,14 +1917,9 @@ let holds_back (pool, l) =
   Array.exists (charged pool) (Array.sub l.retiring 0 l.nretiring)
   ||
   let holds = function
-    | _, (Free e | Give e | Unmap (_, Some e)) -> charged pool e
+    | _, (Free e | Give e | Unmap (_, e)) -> charged pool e
     | _, Unload (Loaded { code; _ }) -> charged pool !code
-    | _,
-      ( Unmap (_, None)
-      | Unload (Linked _)
-      | Unmap_word _
-      | Let_go _ | Unhold _ ) ->
-        false
+    | _, (Unload (Linked _) | Unmap_word _ | Let_go _ | Unhold _) -> false
   in
   let front, back = l.pending in
   List.exists holds front || List.exists holds back
@@ -2477,8 +2451,9 @@ let rec map_on d = function
 let find_map ((e : entry), d) = map_on d e.maps
 
 (* What takes a mapping: a borrow's lease, which holds it until the lease
-   ends, or rig, which keeps it until its memory returns: rig's staging, and
-   memory the host does not page that a copy reaches ([reach_kept]). *)
+   ends, or rig, which keeps it until its memory returns or its device is
+   Stopped: one of rig's staging, of its array of timeline words, or of memory
+   the host does not page that a copy reaches ([reach_kept]). *)
 type purpose = Hold | Keep
 
 (* Takes [mp] for [how], under its memory's owner's lock. *)

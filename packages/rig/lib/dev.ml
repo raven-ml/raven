@@ -197,8 +197,6 @@ let make_device ~index ~name ~machine ~kind ~c ~arch ~bus ~queues ~copy_engine
       freeing = false;
       pending = ([], []);
       pairs = [||];
-      words = 0;
-      word_maps = [];
       mapped = Cache.create 4;
       halves = [||];
       laps = 0;
