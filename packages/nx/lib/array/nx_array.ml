@@ -632,32 +632,16 @@ let copy_runs src dst =
        (boxes src.layout s0 dst.layout t0 eb)
       : Rig.Point.t)
 
-(* Stores [s], laid out in [t]'s stride order, into [t]: by [copy_runs],
-   unless the host addresses [t] and the runs are several, where the host
-   blits from [s], brought to it by one copy if the host does not address
-   it. *)
-let spread fn s t =
-  let _, n = runs s.layout t.layout in
-  if n = Layout.numel t.layout || not (hosted t.buffer) then copy_runs s t
-  else begin
-    let h =
-      if hosted s.buffer then s
-      else { s with buffer = Buffer.create Rig.host (Buffer.length s.buffer) }
-    in
-    if h != s then copy_bytes ~src:s.buffer ~dst:h.buffer;
-    blit fn ~src:h ~dst:t
-  end
-
 (* The host blits where it addresses both arrays' memory. Otherwise a device
    that computes and that the host does not address copies its source's runs
    ([copy_runs]); the host gathers them from other memory, and of a sub-byte
-   array, whose runs a byte copy cannot cut. Each gathers into the destination
-   where it reaches it, otherwise into a buffer laid out in the destination's
-   stride order on its side, which [spread] moves, unless the runs between the
-   two arrays are already as long. A device's runs go into memory the host
-   addresses in one copy, which rig gathers through its staging memory: a
-   packing on the device would queue behind the device's later work, which the
-   read would then wait for. *)
+   array, whose runs a byte copy cannot cut. Each gathers into the
+   destination where it reaches it, otherwise into a buffer laid out in the
+   destination's stride order on its side, which a device copies from, unless
+   the runs between the two arrays are already as long. A device's runs go
+   into memory the host addresses in one copy, which rig gathers through its
+   staging memory: a packing on the device would queue behind the device's
+   later work, which the read would then wait for. *)
 let transfer_by fn ~src ~dst =
   live fn src.buffer;
   live fn dst.buffer;
@@ -693,7 +677,7 @@ let transfer_by fn ~src ~dst =
           let buffer = Buffer.create side (Dtype.bytes dst.dtype n) in
           let stage = { dst with layout = l; buffer } in
           gather stage;
-          spread fn stage dst
+          copy_runs stage dst
         end
     in
     (* The door refuses a destination that shares a byte with the source unless
