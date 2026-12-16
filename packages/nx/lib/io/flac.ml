@@ -239,7 +239,7 @@ let run t cursor ~md5 ~skip dst ~at ~rows rest =
     let n = Int.min window (len - base) in
     let c = [| 0; cursor.(1); 0; 0 |] in
     let kept =
-      Storage.read (Storage.pages t.file ~first:base ~length:n) @@ fun src ->
+      Storage.read (B.view t.file ~first:base ~length:n) @@ fun src ->
       try
         Fail.stub (fun () ->
             decode src
@@ -404,7 +404,7 @@ let seek t row =
     &&
     let pos = t.first + p.offset in
     let n = Int.min header_bytes (len - pos) in
-    Storage.read (Storage.pages t.file ~first:pos ~length:n) (fun src ->
+    Storage.read (B.view t.file ~first:pos ~length:n) (fun src ->
         header src (stream_of t n ~more:false) 0 found)
     && found.(0) = p.row
     && found.(1) = p.rows

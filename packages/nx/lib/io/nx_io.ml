@@ -212,7 +212,7 @@ end
 (* The pixels are decoded into host memory the value owns, which its donation
    may write, as an inflated npz entry's are. *)
 let decode_image file =
-  Storage.read (Storage.whole file) @@ fun src ->
+  Storage.read file @@ fun src ->
   let h, w, c = Image.probe src in
   let write = Image.decode src in
   let pixels = Rig.Buffer.create Rig.host (h * w * c) in

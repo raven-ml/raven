@@ -939,9 +939,11 @@ let load_storage l ~swap s (data : Zip.data) =
 let tensor (v : view) =
   let s = v.sref.storage in
   let layout = layout v in
-  let (D.Any dt) = match v.dt with Nx d -> d | Raw _ -> D.Any D.Uint8 in
+  let (D.Any dt as any) =
+    match v.dt with Nx d -> d | Raw _ -> D.Any D.Uint8
+  in
   match Option.get s.memory with
-  | Mapped b -> Nx.P (Storage.value b dt layout)
+  | Mapped b -> Storage.value ~big:Sys.big_endian b any layout
   | Own b ->
       let a = A.v dt layout b in
       (* One view owns the memory, which its donation may write; several share
@@ -1130,7 +1132,7 @@ let load_zip file =
   value l ~records:(fun key -> read ("data/" ^ key)) ~swap d
 
 let load_legacy file =
-  let pages = Storage.whole file in
+  let pages = Storage.host file in
   let next pos what =
     let d = decode ~ctx:(Printf.sprintf "the %s's pickle" what) pages ~pos in
     (d, d.stop)

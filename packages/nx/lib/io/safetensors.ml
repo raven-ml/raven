@@ -436,19 +436,14 @@ let load file =
   List.fold_left
     (fun archive e ->
       let b = B.view file ~first:(8 + n + e.first) ~length:e.length in
-      let value =
+      let dt, shape =
         match e.kind with
-        | Dtype (D.Any dt) ->
-            Nx.P
-              (Storage.little b dt
-                 (Nx_array.Layout.contiguous (Iarray.of_array e.shape)))
+        | Dtype dt -> (dt, e.shape)
         | Bytes { whole } ->
-            let shape = if whole then e.shape else [| e.length |] in
-            Nx.P
-              (Storage.value b D.Uint8
-                 (Nx_array.Layout.contiguous (Iarray.of_array shape)))
+            (D.Any D.Uint8, if whole then e.shape else [| e.length |])
       in
-      Archive.add e.name value archive)
+      let layout = Nx_array.Layout.contiguous (Iarray.of_array shape) in
+      Archive.add e.name (Storage.value ~big:false b dt layout) archive)
     Archive.empty entries
 
 (* Writing *)

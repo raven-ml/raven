@@ -24,19 +24,15 @@ let string b ~pos n =
   B.blit_to_bytes b pos s 0 n;
   Bytes.unsafe_to_string s
 
-(* The host's borrow of the range's bytes, or, where the host cannot borrow
-   them, a copy of the range's bytes alone. *)
-let pages file ~first ~length =
-  let range = B.view file ~first ~length in
-  match B.borrow Rig.host range with
+let host b =
+  match B.borrow Rig.host b with
   | Some h -> h
   | None ->
-      let h = B.create Rig.host length in
-      B.copy ~src:range ~dst:h;
+      let h = B.create Rig.host (B.length b) in
+      B.copy ~src:b ~dst:h;
       h
 
-let whole file = pages file ~first:0 ~length:(B.length file)
-let read b f = B.read b Bigarray.int8_unsigned f
+let read b f = B.read (host b) Bigarray.int8_unsigned f
 
 (* Loading *)
 
@@ -58,25 +54,12 @@ let alignment (type v s) (dt : (v, s) D.t) =
   | D.Complex -> D.bits dt / 16
   | D.Float | D.Signed | D.Unsigned | D.Boolean -> Int.max 1 (D.bits dt / 8)
 
-let copied b dt layout =
-  let c = B.create Rig.host (B.length b) in
-  B.copy ~src:b ~dst:c;
-  Nx.Repr.unsafe_of_array Nx.Host.v (A.v dt layout c)
-
 (* A host buffer's memory may start at any address, as a bigarray's does, so the
    offset into it and the address are checked apart. *)
 let mapped b k =
   match B.borrow Rig.host b with
   | Some h when B.offset h mod k = 0 && B.aligned h ~at:0 k -> Some h
   | Some _ | None -> None
-
-(* [value b dt layout] reads [b]'s own memory, through the host's borrow of a
-   file's pages, where that borrow is aligned for [dt], and shares it; it reads
-   a copy of [b]'s bytes otherwise, which it owns. *)
-let value b dt layout =
-  match mapped b (alignment dt) with
-  | Some h -> Nx.Repr.of_array Nx.Host.v (A.v dt layout h)
-  | None -> copied b dt layout
 
 (* Each element's bytes are a last axis of [w], split into components of [k]
    bytes, whose order is reversed: a complex number keeps its real part
@@ -93,9 +76,22 @@ let byteswap (type v s d) (x : (v, s, d) Nx.t) : (v, s, d) Nx.t =
     let swapped = Nx.flip ~axes:[ -1 ] bytes in
     Nx.bitcast dt (Nx.reshape (Array.append s [| w |]) swapped)
 
-let little b dt layout =
-  let x = value b dt layout in
-  if Sys.big_endian then byteswap x else x
+(* [packed ~big x] is [x], elements of the byte order [big] states, in the
+   host's. *)
+let packed ~big x = Nx.P (if big <> Sys.big_endian then byteswap x else x)
+
+let owned ~big b (D.Any dt) layout =
+  packed ~big (Nx.Repr.unsafe_of_array Nx.Host.v (A.v dt layout b))
+
+let copied ~big b dt layout =
+  let c = B.create Rig.host (B.length b) in
+  B.copy ~src:b ~dst:c;
+  owned ~big c dt layout
+
+let value ~big b (D.Any dt as any) layout =
+  match mapped b (alignment dt) with
+  | Some h -> packed ~big (Nx.Repr.of_array Nx.Host.v (A.v dt layout h))
+  | None -> copied ~big b any layout
 
 (* Saving *)
 

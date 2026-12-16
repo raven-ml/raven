@@ -14,7 +14,7 @@ type header = private {
   dtype : Nx_array.Dtype.any;
   shape : int array;
   fortran : bool;  (** Whether the first axis varies fastest. *)
-  swap : bool;  (** Whether the elements' byte order differs from the host's. *)
+  big : bool;  (** Whether the elements are big-endian. *)
   data : int;  (** The offset of the data from the header's start. *)
   size : int;  (** The data's length in bytes. *)
 }

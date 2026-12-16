@@ -25,20 +25,13 @@ val string : Rig.Buffer.t -> pos:int -> int -> string
 
     Raises {!Fail.Malformed} if they do not lie in [b]. *)
 
-val pages : Rig.Buffer.t -> first:int -> length:int -> Rig.Buffer.t
-(** [pages file ~first ~length] is the [length] bytes of [file] from byte
-    [first], on the host. They are the host's borrow of them, a file's pages
-    mapped into the host, or a copy of those bytes alone where the host cannot
-    borrow them, so a read of a range of such a file reads that range.
-
-    Raises [Invalid_argument] as {!Rig.Buffer.view} does if the bytes do not
-    lie in [file]. *)
-
-val whole : Rig.Buffer.t -> Rig.Buffer.t
-(** [whole file] is [pages file] of all its bytes. *)
+val host : Rig.Buffer.t -> Rig.Buffer.t
+(** [host b] is [b]'s bytes on the host: the host's borrow of them, a file's
+    pages mapped, or a copy where the host cannot borrow them. A range of a file
+    is a {!Rig.Buffer.view}, whose [host] copies that range alone. *)
 
 val read : Rig.Buffer.t -> (bytes -> 'a) -> 'a
-(** [read b f] is [f] of [b]'s bytes, [b] on the host ({!Rig.Buffer.read}). *)
+(** [read b f] is [f] of the bytes of [host b] ({!Rig.Buffer.read}). *)
 
 (** {1:loading Loading} *)
 
@@ -60,41 +53,40 @@ val mapped : Rig.Buffer.t -> int -> Rig.Buffer.t option
     Raises as {!Rig.Buffer.borrow} does. *)
 
 val value :
+  big:bool ->
   Rig.Buffer.t ->
-  ('v, 's) Nx_array.Dtype.t ->
+  Nx_array.Dtype.any ->
   Nx_array.Layout.t ->
-  ('v, 's, Nx.host) Nx.t
-(** [value b dt l] is the host value of [dt] elements laid out by [l] over [b],
-    bytes of a file or of host memory, in the host's byte order. Where
-    [mapped b (alignment dt)] is [Some h], the value reads [h], [b]'s own
-    memory, and its donation writes its result elsewhere ({!Nx.Repr.of_array}).
-    Otherwise it reads a copy of [b]'s bytes, which it owns
-    ({!Nx.Repr.unsafe_of_array}).
+  Nx.host Nx.packed
+(** [value ~big b dt l] is the host value of [dt] elements laid out by [l] over
+    [b], bytes of a file or of host memory, big-endian iff [big]. Elements of
+    the host's byte order are read where they lie if [mapped b (alignment dt)]
+    is [Some h]: the value reads [h], [b]'s own memory, and its donation writes
+    its result elsewhere ({!Nx.Repr.of_array}). Any others are read into memory
+    that the value owns.
 
     Raises [Invalid_argument] as {!Nx_array.v} does. *)
 
 val copied :
+  big:bool ->
   Rig.Buffer.t ->
-  ('v, 's) Nx_array.Dtype.t ->
+  Nx_array.Dtype.any ->
   Nx_array.Layout.t ->
-  ('v, 's, Nx.host) Nx.t
-(** [copied b dt l] is {!value} over a copy of [b]'s bytes in fresh host memory,
-    which the value owns ({!Nx.Repr.unsafe_of_array}): for bytes nothing else
-    may read once loaded, such as an inflated entry's.
+  Nx.host Nx.packed
+(** [copied ~big b dt l] is {!value} over a copy of [b]'s bytes in fresh host
+    memory, which the value owns. *)
+
+val owned :
+  big:bool ->
+  Rig.Buffer.t ->
+  Nx_array.Dtype.any ->
+  Nx_array.Layout.t ->
+  Nx.host Nx.packed
+(** [owned ~big b dt l] is {!value} over the host memory [b] itself, which the
+    value owns from then on: its donation may write there
+    ({!Nx.Repr.unsafe_of_array}), so nothing else may read or write [b] again.
 
     Raises [Invalid_argument] as {!Nx_array.v} does. *)
-
-val byteswap : ('v, 's, 'd) Nx.t -> ('v, 's, 'd) Nx.t
-(** [byteswap x] is [x] with the bytes of each element reversed, those of each
-    component for a complex dtype. *)
-
-val little :
-  Rig.Buffer.t ->
-  ('v, 's) Nx_array.Dtype.t ->
-  Nx_array.Layout.t ->
-  ('v, 's, Nx.host) Nx.t
-(** [little b dt l] is {!value} of little-endian elements: swapped on a
-    big-endian host. *)
 
 (** {1:saving Saving} *)
 

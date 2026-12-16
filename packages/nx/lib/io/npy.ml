@@ -51,7 +51,7 @@ type header = {
   dtype : D.any;
   shape : int array;
   fortran : bool;
-  swap : bool;
+  big : bool;
   data : int;
   size : int;
 }
@@ -187,24 +187,22 @@ let dictionary text =
     required "fortran_order" !fortran,
     required "shape" !dims )
 
-(* A descr is a byte-order mark and a dtype's code, as ["<f4"]. Its elements are
-   swapped where their order differs from the host's. *)
+(* A descr is a byte-order mark and a dtype's code, as ["<f4"]. *)
 let descr d =
   let n = String.length d in
   if n < 2 then Fail.malformedf "the dtype %S" d;
   match of_code (String.sub d 1 (n - 1)) with
   | None -> Fail.malformedf "the dtype %S" d
   | Some (D.Any dt as any) ->
-      let wide = D.bits dt > 8 in
-      let swap =
+      let big =
         match d.[0] with
-        | '=' -> false
-        | '<' -> wide && Sys.big_endian
-        | '>' -> wide && not Sys.big_endian
-        | '|' when not wide -> false
+        | '=' -> Sys.big_endian
+        | '<' -> false
+        | '>' -> true
+        | '|' when D.bits dt <= 8 -> false
         | _ -> Fail.malformedf "the dtype %S" d
       in
-      (any, swap)
+      (any, big)
 
 let le s i n =
   let v = ref 0 in
@@ -233,7 +231,7 @@ let header read ~length =
   let data = 8 + width + n in
   if data > length then Fail.malformedf "the file ends inside its header";
   let d, fortran, shape = dictionary (read (8 + width) n) in
-  let dtype, swap = descr d in
+  let dtype, big = descr d in
   Storage.check_shape shape;
   let (D.Any dt) = dtype in
   let numel = Array.fold_left ( * ) 1 shape in
@@ -241,7 +239,7 @@ let header read ~length =
   if size <> length - data then
     Fail.malformedf "%d bytes of data, %d for its dtype and shape"
       (length - data) size;
-  { dtype; shape; fortran; swap; data; size }
+  { dtype; shape; fortran; big; data; size }
 
 (* Fortran order lays out the first axis fastest. *)
 let layout h =
@@ -255,20 +253,10 @@ let layout h =
     done;
     L.v ~strides:(Iarray.of_array strides) shape
 
-(* The stream [b]'s array over its data's bytes, read by [read]. *)
-let read_data
-    (read :
-      'v 's.
-      Rig.Buffer.t ->
-      ('v, 's) D.t ->
-      Nx_array.Layout.t ->
-      ('v, 's, Nx.host) Nx.t) h b =
-  let (D.Any dt) = h.dtype in
-  let x = read (Rig.Buffer.view b ~first:h.data ~length:h.size) dt (layout h) in
-  Nx.P (if h.swap then Storage.byteswap x else x)
-
-let value h b = read_data Storage.value h b
-let copied h b = read_data Storage.copied h b
+(* The bytes of the stream [b]'s array. *)
+let data h b = Rig.Buffer.view b ~first:h.data ~length:h.size
+let value h b = Storage.value ~big:h.big (data h b) h.dtype (layout h)
+let copied h b = Storage.copied ~big:h.big (data h b) h.dtype (layout h)
 
 (* Windows of rows. A row's elements lie together in C order, and in Fortran
    order only where its cell holds one element or none, as in a vector: a
@@ -305,10 +293,7 @@ let rows ~by h file ~row ~rows =
   let boxes = Array.of_list (List.rev !boxes) in
   ignore (Rig.Buffer.submit_copy ~src:file ~dst boxes : Rig.Point.t);
   let shape = Iarray.of_array (Array.append [| !k |] cell) in
-  let x =
-    Nx.Repr.unsafe_of_array Nx.Host.v (Nx_array.v dt (L.contiguous shape) dst)
-  in
-  Nx.P (if h.swap then Storage.byteswap x else x)
+  Storage.owned ~big:h.big dst h.dtype (L.contiguous shape)
 
 (* Writing *)
 

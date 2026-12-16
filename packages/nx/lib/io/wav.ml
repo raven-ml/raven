@@ -271,15 +271,13 @@ let window t ~row ~rows =
   if rows = 0 then Nx.P (Nx.zeros dt [| 0; t.channels |])
   else if direct t then
     let bytes = B.view t.file ~first ~length:(rows * align) in
-    let x = Storage.copied bytes dt (layout t rows) in
-    Nx.P (if Sys.big_endian then Storage.byteswap x else x)
+    Storage.copied ~big:false bytes t.dt (layout t rows)
   else
     let w = D.bytes dt 1 and n = rows * t.channels in
     let out = B.create Rig.host (n * w) in
     let bad =
       B.write out int8_unsigned @@ fun dst ->
-      Storage.read (Storage.pages t.file ~first ~length:(rows * align))
-      @@ fun src ->
+      Storage.read (B.view t.file ~first ~length:(rows * align)) @@ fun src ->
       match t.coding with
       | Alaw | Mulaw ->
           g711 src 0 dst n (t.coding = Alaw);
@@ -297,14 +295,10 @@ let window t ~row ~rows =
 let samples t =
   if not (direct t) then window t ~row:0 ~rows:t.length
   else
-    let (D.Any dt) = t.dt in
     let bytes = t.length * t.channels * t.container in
-    let x =
-      Storage.little
-        (B.view t.file ~first:t.data ~length:bytes)
-        dt (layout t t.length)
-    in
-    Nx.P x
+    Storage.value ~big:false
+      (B.view t.file ~first:t.data ~length:bytes)
+      t.dt (layout t t.length)
 
 (* Saving *)
 

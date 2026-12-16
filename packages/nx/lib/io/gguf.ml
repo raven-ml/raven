@@ -357,17 +357,14 @@ let read_tensors file ~data_start ~alignment infos =
         let shape = Array.of_list (List.rev (Array.to_list dims)) in
         (try Storage.check_shape shape
          with Fail.Malformed m -> Fail.malformedf "tensor %S: %s" name m);
-        let D.Any dt, stored, len = layout name dtype shape in
+        let dt, stored, len = layout name dtype shape in
         if
           offset > file_len - data_start || len > file_len - data_start - offset
         then Fail.malformedf "the file ends before tensor %S's data" name;
         let b = B.view file ~first:(data_start + offset) ~length:len in
-        let x =
-          Storage.little b dt
-            (Nx_array.Layout.contiguous (Iarray.of_array stored))
-        in
+        let layout = Nx_array.Layout.contiguous (Iarray.of_array stored) in
         Hashtbl.add by_name name { dtype; shape };
-        Archive.add name (Nx.P x) tensors)
+        Archive.add name (Storage.value ~big:false b dt layout) tensors)
       Archive.empty infos
   in
   (tensors, by_name)
@@ -376,7 +373,7 @@ let read name file =
   let file_len = B.length file in
   if file_len < min_header then
     Fail.malformedf "%d bytes is too short for a GGUF file" file_len;
-  let pages = Storage.whole file in
+  let pages = Storage.host file in
   let header =
     Storage.read pages @@ fun bytes ->
     let c = { bytes; pos = 0 } in

@@ -666,7 +666,7 @@ let contiguous p =
    own. *)
 let with_chunk source at n f =
   match source with
-  | File b -> Storage.read (Storage.pages b ~first:at ~length:n) f
+  | File b -> Storage.read (B.view b ~first:at ~length:n) f
   | Part p -> f (Partial.bytes p ~pos:at n)
 
 (* Along a side of [side] pixels a chunk, the [n] pixels from pixel [at]
@@ -777,12 +777,9 @@ let samples (t : t) =
   match t.source with
   | File file when contiguous p ->
       check_chunks p (B.length file);
-      let (D.Any dt) = p.dt in
       let total = p.h * p.w * p.spp * p.bytes and first = p.offsets.(0) in
       let layout = L.contiguous (Iarray.of_array [| p.h; p.w; p.spp |]) in
-      let x = Storage.value (B.view file ~first ~length:total) dt layout in
-      let swapped = t.big <> Sys.big_endian && p.bytes > 1 in
-      Nx.P (if swapped then Storage.byteswap x else x)
+      Storage.value ~big:t.big (B.view file ~first ~length:total) p.dt layout
   | File _ | Part _ -> (
       match lacking t p ~row:0 ~col:0 ~rows:p.h ~cols:p.w with
       | [] -> decode_window t p ~row:0 ~col:0 ~rows:p.h ~cols:p.w

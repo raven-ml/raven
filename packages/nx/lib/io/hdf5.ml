@@ -639,15 +639,14 @@ let decode p =
 
 (* Datatypes (FMT3, IV.A.2.d) *)
 
-(* How an element lies in the file: as [trailing] elements of [dt], in
-   C order, each of the file's byte order, swapped when [swap]. An element
-   of a datatype nx lacks is its bytes: [dt] is uint8 and [trailing] its
-   size. A fixed-length string, or an array of them, has the padding type
-   its datatype states in [pad]. *)
+(* How an element lies in the file: as [trailing] elements of [dt], in C order,
+   big-endian when [big]. An element of a datatype nx lacks is its bytes: [dt]
+   is uint8 and [trailing] its size. A fixed-length string, or an array of them,
+   has the padding type its datatype states in [pad]. *)
 type element = {
   dt : D.any;
   trailing : int list;
-  swap : bool;
+  big : bool;
   bytes : int;
   pad : int option;
 }
@@ -656,7 +655,7 @@ let refuse fmt =
   Printf.ksprintf (fun m -> Fail.malformed ("datatype: " ^ m)) fmt
 
 let as_bytes n =
-  { dt = D.Any D.Uint8; trailing = [ n ]; swap = false; bytes = n; pad = None }
+  { dt = D.Any D.Uint8; trailing = [ n ]; big = false; bytes = n; pad = None }
 
 (* The integers of [n] bytes, signed or not. *)
 let integer ~signed n =
@@ -719,8 +718,8 @@ let rec element s i =
   if n = 0 then refuse "a type of no byte";
   let p = i + 8 in
   (* Bit 0 is the byte order, set for big-endian. *)
-  let swap = bits land 1 = 1 <> Sys.big_endian && n > 1 in
-  let whole dt = { dt; trailing = []; swap; bytes = n; pad = None } in
+  let big = bits land 1 = 1 in
+  let whole dt = { dt; trailing = []; big; bytes = n; pad = None } in
   match cls with
   | 0 | 4 ->
       need s p 4 "a datatype message";
@@ -1194,7 +1193,7 @@ let copy ~src ~origin ~dims ~e ~lo ~hi dst ~start ~shape =
    file's own. *)
 let with_bytes source ~first ~length f =
   match source with
-  | File b -> Storage.read (Storage.pages b ~first ~length) f
+  | File b -> Storage.read (B.view b ~first ~length) f
   | Part p -> f (Partial.bytes p ~pos:first length)
 
 (* Chunk B-trees (FMT3, III.A.1, node type 1) *)
@@ -1252,12 +1251,13 @@ let chunks r ~rank root targets =
 
 (* Windows *)
 
-let output (e : element) shape buf =
-  let (D.Any dt) = e.dt in
+(* The layout of the elements [e] at [shape]. *)
+let layout (e : element) shape =
   let dims = Array.append shape (Array.of_list e.trailing) in
-  let layout = L.contiguous (Iarray.of_array dims) in
-  let x = Nx.Repr.unsafe_of_array Nx.Host.v (A.v dt layout buf) in
-  Nx.P (if e.swap then Storage.byteswap x else x)
+  L.contiguous (Iarray.of_array dims)
+
+let output (e : element) shape buf =
+  Storage.owned ~big:e.big buf e.dt (layout e shape)
 
 (* A fill row of [n] bytes, the fill element repeated. *)
 let fill_row fill n =
@@ -1557,14 +1557,12 @@ let values (t : t) =
   match (t.source, p.storage) with
   | File file, Contiguous (Some at) ->
       Fail.file t.name @@ fun () ->
-      let (D.Any dt) = p.e.dt in
       let total = Array.fold_left ( * ) p.e.bytes p.shape in
       Fail.file t.path (fun () ->
           Storage.within ~length:(B.length file) ~pos:at total);
-      let dims = Array.append p.shape (Array.of_list p.e.trailing) in
-      let layout = L.contiguous (Iarray.of_array dims) in
-      let x = Storage.value (B.view file ~first:at ~length:total) dt layout in
-      Nx.P (if p.e.swap then Storage.byteswap x else x)
+      Storage.value ~big:p.e.big
+        (B.view file ~first:at ~length:total)
+        p.e.dt (layout p.e p.shape)
   | _ -> (
       let start = Array.make (Array.length p.shape) 0 in
       match window t ~start ~shape:p.shape with
