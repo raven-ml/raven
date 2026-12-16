@@ -2256,6 +2256,74 @@ let test_two_leaves () =
   equal ~msg:"vjp" floats (Array.append sin x_cos)
     (both (pullback (Nx.ones_like x)))
 
+(* Cotangents given as they stand
+
+   The transpose of a sum gives each term the cotangent itself, whichever terms
+   share it: each gradient is memory of its own, which its donation may write
+   over, and the cotangent the pullback was given lives on. Each case is a
+   function of two values and its pullback's results at [w]. *)
+let given_c = [| 0.25; -3. |]
+
+let given =
+  let c () = v given_c and neg = Array.map Float.neg and zero = [| 0.; 0. |] in
+  let padded a = Nx.slice [ R (1, 3) ] (Nx.pad [| (1, 1) |] 0. a) in
+  let scaled w = Array.map2 (fun w c -> (w *. c) +. w) w given_c in
+  [
+    ("a constant", (fun (a, _) -> Nx.add a (c ())), fun w -> (w, zero));
+    ("a scalar", (fun (a, _) -> Nx.add_s a 1.), fun w -> (w, zero));
+    ("two terms", (fun (a, b) -> Nx.add a b), fun w -> (w, w));
+    ("a difference", (fun (a, b) -> Nx.sub a b), fun w -> (w, neg w));
+    ( "a term twice",
+      (fun (a, _) -> Nx.add a a),
+      fun w -> (Array.map2 ( +. ) w w, zero) );
+    ( "a term and its product",
+      (fun (a, b) -> Nx.add (Nx.mul a (c ())) (Nx.add a b)),
+      fun w -> (scaled w, w) );
+    ( "terms that cancel",
+      (fun (a, b) -> Nx.add a (Nx.sub b a)),
+      fun w -> (zero, w) );
+    ("a padded term", (fun (a, b) -> Nx.add (padded a) b), fun w -> (w, w));
+  ]
+
+let test_given (_, f, law) =
+  let ws = [| 3.; -5. |] in
+  let x = (v [| 1.; 2. |], v [| -4.; 0.5 |]) and w = v ws in
+  let a, b = law ws in
+  let expected = Array.append a b in
+  let check msg g = equal ~msg (array float_exact) expected (both g) in
+  let _, pullback = Rune.vjp (two ()) T.tensor f x in
+  let a, b = pullback w in
+  fresh ~msg:"a gradient is its own" a;
+  ignore (Nx.mul_s (Nx.donate a) 7.);
+  check "a gradient beside one written over" (fst (pullback w), b);
+  equal ~msg:"the cotangent" (array float_exact) ws (Nx.to_array w);
+  let a', b' = law [| 3.; 3. |] in
+  let repeated = pullback (Nx.broadcast_to [| 2 |] (v [| 3. |])) in
+  equal ~msg:"at one element repeated" (array float_exact) (Array.append a' b')
+    (both repeated);
+  fresh ~msg:"its gradient is its own" (fst repeated);
+  let grad_at w = Rune.grad (two ()) (fun x -> Nx.sum (Nx.mul w (f x))) in
+  let fn = T.(two () @-> returns (two ())) in
+  check "grad" (grad_at w x);
+  check "jit of grad" (Rune.jit fn (grad_at w) x);
+  let lanes x = Nx.stack [ x; x ] and lane x = Nx.get [ 1 ] x in
+  let a, b = Rune.vmap fn (grad_at w) (lanes (fst x), lanes (snd x)) in
+  check "a lane of vmap of grad" (lane a, lane b);
+  (* One gradient written over where it is computed, beside the other. *)
+  let over x =
+    let a, b = grad_at w x in
+    (Nx.mul_s (Nx.donate a) 2., b)
+  in
+  let halved (a, b) = (Nx.mul_s a 0.5, b) in
+  check "one donated" (halved (over x));
+  check "one donated under jit" (halved (Rune.jit fn over x));
+  let a, b = Rune.vmap fn over (lanes (fst x), lanes (snd x)) in
+  check "one donated under vmap" (halved (lane a, lane b));
+  (* The gradient is linear in [w], so its tangent along [w] is itself. *)
+  let along w = grad_at w x in
+  let ones = v [| 1.; 1. |] in
+  check "jvp of grad" (snd (Rune.jvp T.tensor (two ()) along ones w))
+
 (* A gradient whose computation ends with a contraction's axes moved back is a
    value of its own. *)
 let test_contraction_fresh () =
@@ -4003,6 +4071,9 @@ let () =
              test "an integer cotangent" test_int_cotangent;
              test "one array at two leaves" test_two_leaves;
              test "a gradient after a contraction" test_contraction_fresh;
+             cases "a cotangent given as it stands"
+               ~id:(fun (name, _, _) -> name)
+               given test_given;
              test "through a Q8_0 product" (test_quantised Quants.Q8_0);
              test "through a Q6_K product" (test_quantised Quants.Q6_K);
              test "through a Q4_K product of float32 rows"

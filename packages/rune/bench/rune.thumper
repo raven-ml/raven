@@ -771,8 +771,8 @@ Maps/vmap-scan-capture-64-lanes	alloc_words	exact	1086
 Maps/vmap-scan-capture-64-lanes	wall_time	batch=1024	n=20	7.747e-06	7.696e-06 7.710e-06 7.711e-06 7.719e-06 7.721e-06 7.726e-06 7.730e-06 7.730e-06 7.737e-06 7.738e-06 7.756e-06 7.758e-06 7.768e-06 7.769e-06 7.781e-06 7.795e-06 7.802e-06 7.818e-06 7.842e-06 7.843e-06
 MlpGrad/mlp-forward-nx-eager	alloc_words	exact	1807
 MlpGrad/mlp-forward-nx-eager	wall_time	batch=32	n=20	9.765e-05	9.120e-05 9.123e-05 9.153e-05 9.355e-05 9.459e-05 9.466e-05 9.521e-05 9.542e-05 9.587e-05 9.597e-05 9.934e-05 1.025e-04 1.028e-04 1.049e-04 1.064e-04 1.093e-04 1.224e-04 1.806e-04 2.487e-04 2.525e-04
-MlpGrad/mlp-value_and_grad	alloc_words	exact	11794
-MlpGrad/mlp-value_and_grad	wall_time	batch=8	n=20	2.501e-04	2.364e-04 2.375e-04 2.375e-04 2.425e-04 2.441e-04 2.466e-04 2.479e-04 2.484e-04 2.489e-04 2.492e-04 2.510e-04 2.600e-04 2.604e-04 2.620e-04 2.678e-04 2.751e-04 2.783e-04 2.852e-04 3.135e-04 4.755e-04
+MlpGrad/mlp-value_and_grad	alloc_words	exact	11117
+MlpGrad/mlp-value_and_grad	wall_time	batch=16	n=20	2.557e-04	2.350e-04 2.355e-04 2.375e-04 2.377e-04 2.379e-04 2.389e-04 2.396e-04 2.401e-04 2.408e-04 2.555e-04 2.559e-04 2.571e-04 2.588e-04 2.614e-04 2.616e-04 2.624e-04 2.652e-04 2.667e-04 2.669e-04 3.472e-04
 PerSampleGrads/per-sample-grads-ew	alloc_words	exact	6286
 PerSampleGrads/per-sample-grads-ew	wall_time	batch=64	n=20	1.030e-04	9.869e-05 9.909e-05 9.931e-05 9.936e-05 9.976e-05 1.009e-04 1.014e-04 1.025e-04 1.025e-04 1.029e-04 1.032e-04 1.033e-04 1.035e-04 1.036e-04 1.047e-04 1.063e-04 1.067e-04 1.069e-04 1.075e-04 1.076e-04
 PerSampleGrads/per-sample-mlp-w3-grads	alloc_words	exact	10499

@@ -257,26 +257,33 @@ let load_at env r : 'd Prim.load -> 'e Prim.load = function
   | Plain x -> Plain (rebrand r (env.const x))
   | Padded { x; fill; pad } -> Padded { x = rebrand r (env.const x); fill; pad }
 
-(* A loop's transpose: its program, the constant loads it reads and the linear
-   ones that receive a contribution, by position. *)
-type plan = { tp : P.t option; constants : int array; received : int array }
+(* A loop's transpose: the linear loads whose contribution is a cotangent as it
+   stands, each with it; the program of the other contributions, the constant
+   loads it reads and the linear ones that receive one, by position. *)
+type plan = {
+  given : (int * int) list;
+  tp : P.t option;
+  constants : int array;
+  received : int array;
+}
 
 let positions flags =
   Array.of_list
     (List.filter (fun j -> flags.(j)) (List.init (Array.length flags) Fun.id))
 
 let transpose_plan prog linear cts =
-  let tp, received = Scalar.transpose prog ~linear ~cts in
+  let given, tp, received = Scalar.transpose prog ~linear ~cts in
   {
+    given;
     tp;
     constants = positions (Array.map not linear);
     received = positions received;
   }
 
-(* Plans by the program, its linear loads and each cotangent's output and
-   dtype as a code. *)
+(* Plans by the program, its linear loads and each cotangent's output, dtype and
+   whether it is in C order, as a code. *)
 let transposes = Memo.create ()
-let code (k, D.Any dt) = (k lsl 8) lor D.code dt
+let code (k, D.Any dt, c) = (k lsl 9) lor (Bool.to_int c lsl 8) lor D.code dt
 let codes cts = Array.map code cts
 
 let rec same_from codes cts k =
@@ -305,16 +312,32 @@ let transposed env prog linear cts =
 (* Loops *)
 
 (* The transpose of a loop over [loads] whose outputs [k] receive the cotangents
-   [cts], each of the loop's shape: one map over the constant loads and the
-   cotangents, each of its results a contribution to a linear load, a padded
-   one's folded back to its value's shape. *)
+   [cts], each of the loop's shape: the cotangents given as they stand, then one
+   map over the constant loads and the cotangents, each of its results a
+   contribution to a linear load, a padded one's folded back to its value's
+   shape. A cotangent out of C order, as a sum's one element repeated, goes
+   through the map: a product packs it slower. *)
 let sweep (type d) env layout prog (loads : d Prim.load iarray) cts =
   let n = Iarray.length loads in
   let linear = Array.init n (fun j -> load_lin env (Iarray.get loads j)) in
-  let spec = Array.map (fun (k, dt, _) -> (k, dt)) cts in
-  match transposed env prog linear spec with
+  let spec (k, dt, V c) = (k, dt, L.is_contiguous (Prim.form c).layout) in
+  let plan = transposed env prog linear (Array.map spec cts) in
+  let give ct l (Prim.Any y) =
+    match l with
+    | Prim.Plain x -> env.give x (ct (V y))
+    | Padded { x; pad; _ } ->
+        let shape = Iarray.of_array (Nx.shape x) in
+        let y = Prim.eval ~by:env.name (Fold { shape; pad; x = y }) in
+        env.give x (fresh (V y))
+  in
+  List.iter
+    (fun (j, i) ->
+      let _, _, V c = cts.(i) in
+      give held (Iarray.get loads j) (Prim.Any c))
+    plan.given;
+  match plan with
   | { tp = None; _ } -> ()
-  | { tp = Some tp; constants; received } -> (
+  | { tp = Some tp; constants; received; _ } -> (
       (* The constants and the cotangents meet at the first one's brand. *)
       let first =
         if Array.length constants > 0 then
@@ -335,14 +358,6 @@ let sweep (type d) env layout prog (loads : d Prim.load iarray) cts =
                   let _, _, V c = cts.(i - nc) in
                   Prim.Plain (rebrand r c))
           in
-          let give l (Prim.Any y) =
-            match l with
-            | Prim.Plain x -> env.give x (fresh (V y))
-            | Padded { x; pad; _ } ->
-                let shape = Iarray.of_array (Nx.shape x) in
-                let y = Prim.eval ~by:env.name (Fold { shape; pad; x = y }) in
-                env.give x (fresh (V y))
-          in
           let map outs =
             Prim.Map { layout; prog = tp; outs; loads = loads'; at = None }
           in
@@ -352,10 +367,10 @@ let sweep (type d) env layout prog (loads : d Prim.load iarray) cts =
               match Iarray.get loads j with
               | Prim.Plain x as l ->
                   let y, () = Prim.eval ~by:env.name (map [ Nx.dtype x ]) in
-                  give l (Prim.Any y)
+                  give fresh l (Prim.Any y)
               | Padded { x; _ } as l ->
                   let y, () = Prim.eval ~by:env.name (map [ Nx.dtype x ]) in
-                  give l (Prim.Any y))
+                  give fresh l (Prim.Any y))
           | outs ->
               let outs = Array.map (Iarray.get loads) outs in
               let dts =
@@ -368,7 +383,7 @@ let sweep (type d) env layout prog (loads : d Prim.load iarray) cts =
               in
               let (Prim.Outputs (o, read)) = Prim.outputs dts in
               let ys = read (Prim.eval ~by:env.name (map o)) in
-              List.iteri (fun k y -> give outs.(k) y) ys))
+              List.iteri (fun k y -> give fresh outs.(k) y) ys))
 
 (* A reduction's cotangent over the loop, along the reduced axes broadcast. *)
 let spread layout axes (V c) =

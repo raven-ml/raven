@@ -354,7 +354,7 @@ let transpose (p : P.t) ~linear ~cts =
   let ins =
     Array.append
       (Array.of_list (List.map (fun j -> pins.(j)) constants))
-      (Array.map snd cts)
+      (Array.map (fun (_, dt, _) -> dt) cts)
   in
   let b = blank ins in
   let lin = depends p linear in
@@ -382,7 +382,7 @@ let transpose (p : P.t) ~linear ~cts =
   in
   let first = List.length constants in
   Array.iteri
-    (fun i (k, _) ->
+    (fun i (k, _, _) ->
       let o = Iarray.get p.outs k in
       add o (in_dtype b (P.dtype p o) (operand b (first + i))))
     cts;
@@ -429,6 +429,15 @@ let transpose (p : P.t) ~linear ~cts =
             if lin.(l) then add l c)
     | Some _ | None -> ()
   done;
+  let given j =
+    match Option.map (Array.get b.nodes) opct.(j) with
+    | Some (In i) when linear.(j) && i >= first ->
+        let _, _, whole = cts.(i - first) in
+        if whole then Some (j, i - first) else None
+    | _ -> None
+  in
+  let given = List.filter_map given (List.init m Fun.id) in
+  List.iter (fun (j, _) -> opct.(j) <- None) given;
   let received = Array.map Option.is_some opct in
   let outs =
     List.filter_map
@@ -437,5 +446,5 @@ let transpose (p : P.t) ~linear ~cts =
   in
   let received = Array.mapi (fun j r -> linear.(j) && r) received in
   match outs with
-  | [] -> (None, received)
-  | outs -> (Some (finish b ~outs:(Array.of_list outs)), received)
+  | [] -> (given, None, received)
+  | outs -> (given, Some (finish b ~outs:(Array.of_list outs)), received)

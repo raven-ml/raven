@@ -232,7 +232,9 @@ let make_plan (prog : P.t) tangents =
         let m = Iarray.length tp.ins in
         let acc = P.dtype prog (Iarray.get prog.outs 1) in
         let linear = Array.init m (fun i -> i >= n) in
-        let tr, got = Scalar.transpose tp ~linear ~cts:[| (0, acc) |] in
+        let _, tr, got =
+          Scalar.transpose tp ~linear ~cts:[| (0, acc, false) |]
+        in
         let next = ref 0 in
         Array.init (m - n) (fun i ->
             match tr with

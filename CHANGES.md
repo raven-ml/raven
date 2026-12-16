@@ -618,6 +618,9 @@ New:
   derivatives in both modes and a map under `vmap`. An eager `scan` over small
   arrays costs more per operation than its steps written out, and `jit`
   removes the difference.
+- Outside `Rune.jit`, the backward pass of an addition no longer copies its
+  cotangent: the gradient of eight additions to a million float32 numbers takes
+  3.3 ms on one CPU thread, from 5.4 ms.
 - A `custom_vjp` pullback may donate its cotangent. Before, where the rule's
   result was the function's, that ended the array the caller gave `vjp`'s
   pullback.
