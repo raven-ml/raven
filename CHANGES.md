@@ -202,6 +202,13 @@ New:
   float32 they take 8.2 ms, from 38.3, on one performance core of a Core
   Ultra 5 235, and 0.96 ms, from 4.56, on 10. 1024 by 1024 float32 down
   columns takes 319 µs, from 449, on one core.
+- `Nx.lu` and `Nx.solve_triangular` of matrices past 64 columns, outside
+  `Rune.jit`, take up to 3.3 times less time on an NVIDIA GPU, with the same
+  bits, most in batches and at complex64: on an RTX 5000 Ada, `Nx.lu` of 64
+  complex64 matrices of order 256 takes 1.67 ms, from 5.54, of 64 float32 ones
+  of order 512 3.50 ms, from 9.37, and of one float32 matrix of order 4096
+  35.4 ms, from 43.6. Their panels and leaves hold 32 columns, where they held
+  64. `nx.amd` has the change too, not timed.
 - On an NVIDIA GPU, joining thousands of small arrays outside `Rune.jit` takes
   little over half the time: 4096 blocks of 4 by 16 float32 in 3.3 ms, from 5.9.
 - `Nx.attention` over float32 takes a third less time on an NVIDIA GPU, outside

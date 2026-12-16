@@ -47,10 +47,14 @@ let fmt_of (D.Any dt as any) =
   | D.Complex128 -> { name = "c128"; code = K.fmt_c128; bytes = 16; dt = any }
   | _ -> invalid_arg "Factor: not a routine's dtype"
 
-(* The most rows of a solve's leaf, and the columns of an LU panel: half
-   at 16 bytes an element, so that their tiles fit shared memory. *)
-let leaf f = if f.bytes = 16 then K.la_leaf / 2 else K.la_leaf
-let panel_width f = if f.bytes = 16 then 32 else 64
+(* The most columns of a matrix that LU or a solve takes in one launch:
+   half at 16 bytes an element, so that its tile fits shared memory. *)
+let one_launch f = if f.bytes = 16 then K.la_leaf / 2 else K.la_leaf
+
+(* Past it, the rows of a solve's leaves and the columns of LU's panels. *)
+let leaf = 32
+
+(* The columns of a QR panel. *)
 let qr_width f = if f.bytes = 16 then 16 else 32
 
 (* Cholesky's diagonal blocks. *)
@@ -241,10 +245,10 @@ let product c ?(neg = true) ?(conj_a = false) ?(tri = 0) ?(ranges = 1)
    (ReLAPACK's recursive xTRSM). *)
 let rec trsm c ~l ~conj ~unit ~x ~n ~r =
   if n = 0 || r = 0 || c.batch = 0 then ()
-  else if n <= leaf c.f then
+  else if n <= leaf then
     trsm_leaf c ~l ~conj ~unit ~x ~n ~r ~src:(null, 0) ~whole:false
   else
-    let n1 = split n (leaf c.f) in
+    let n1 = split n leaf in
     let n2 = n - n1 in
     trsm c ~l ~conj ~unit ~x ~n:n1 ~r;
     product c ~conj_a:conj (at x n1 0) (at l n1 0) x ~rows:n2 ~cols:r ~k:n1;
@@ -410,10 +414,9 @@ let iota c perm ~m =
   end
 
 let rec lu_rec c ~a ~m ~n ~c0 ~w ~piv ~k ~perm =
-  let wp = panel_width c.f in
-  if w <= wp then lu_panel c ~a ~m ~n ~c0 ~w ~piv ~k ~perm ()
+  if w <= leaf then lu_panel c ~a ~m ~n ~c0 ~w ~piv ~k ~perm ()
   else
-    let n1 = split w wp in
+    let n1 = split w leaf in
     let n2 = w - n1 in
     lu_rec c ~a ~m ~n ~c0 ~w:n1 ~piv ~k ~perm;
     trsm c ~l:(at a c0 c0) ~conj:false ~unit:true
@@ -444,7 +447,7 @@ let lu ~lu:dst ~pivots ~perm x =
     in
     let piv = slot_of pivots and pm = slot_of perm in
     let a = contiguous_view (buffer dst) ~off:(offset dst) ~rows:m ~cols:n in
-    if k > 0 && n <= panel_width f then begin
+    if k > 0 && n <= one_launch f then begin
       (* One launch: the operand read in place where it is C-contiguous,
          LU, pivots and perm stored. *)
       let src =
@@ -915,7 +918,7 @@ let solve_triangular (t : Nx_kernel.triangle) ~adjoint ~unit_diagonal ~dst a bm
         (reversed l ~n, { x with off = x.off + ((n - 1) * r); rs = -r })
       else (l, x)
     in
-    if n <= leaf f then begin
+    if n <= one_launch f then begin
       (* One launch: b read in place where it is C-contiguous, x stored,
          the diagonal checked. *)
       let src =

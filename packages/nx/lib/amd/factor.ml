@@ -19,11 +19,11 @@
 
    A call reads its operand in place where it can, and copies it otherwise: LU's
    and Cholesky's a that is not C-contiguous into their destination, as every a
-   of more than one panel or block; a solve's b likewise, past one leaf, and its
-   a whose batch axes do not form one run of strides into workspace; QR's a into
-   workspace unless it is C-contiguous and factored in one launch. A panel's or
-   a block's tile lies in the workspace where LDS does not hold it or the
-   panel's rows span several groups. *)
+   of more than one panel or block; a solve's b likewise, past one launch, and
+   its a whose batch axes do not form one run of strides into workspace; QR's a
+   into workspace unless it is C-contiguous and factored in one launch. A
+   panel's or a block's tile lies in the workspace where LDS does not hold it or
+   the panel's rows span several groups. *)
 
 module A = Nx_array
 module D = Nx_array.Dtype
@@ -54,11 +54,16 @@ let pick f (f32, f64, c64, c128) =
   else if f.code = K.la_c64 then c64
   else c128
 
-(* The most rows of a solve's leaf, and the columns of an LU panel and a
-   Cholesky block: half at 16 bytes an element, so that their tiles fit LDS. *)
-let leaf f = if f.bytes = 16 then K.la_leaf / 2 else K.la_leaf
-let panel_width = leaf
-let chol_nb = leaf
+(* The most columns of a matrix that LU takes as one panel and a solve in one
+   launch, and the columns of a Cholesky block: half at 16 bytes an element, so
+   that their tiles fit LDS. *)
+let one_launch f = if f.bytes = 16 then K.la_leaf / 2 else K.la_leaf
+let chol_nb = one_launch
+
+(* Past it, the rows of a solve's leaves and the columns of LU's panels. *)
+let leaf = 32
+
+(* The columns of a QR panel. *)
 let qr_width f = if f.bytes = 16 then 16 else 32
 
 (* The most bytes of the one launch of a QR's header, nx_amd.mli's 32 KiB. *)
@@ -233,10 +238,10 @@ let copy c (A.Any x) v =
    recursive xTRSM). *)
 let rec trsm c ~l ~conj ~unit ~x ~n ~r =
   if n = 0 || r = 0 || c.batch = 0 then ()
-  else if n <= leaf c.f then
+  else if n <= leaf then
     trsm_leaf c ~l ~conj ~unit ~x ~n ~r ~src:None ~whole:false
   else
-    let n1 = split n (leaf c.f) in
+    let n1 = split n leaf in
     let n2 = n - n1 in
     trsm c ~l ~conj ~unit ~x ~n:n1 ~r;
     product c ~conj_a:conj (at x n1 0) (at l n1 0) x ~rows:n2 ~cols:r ~k:n1;
@@ -420,10 +425,9 @@ let iota c perm ~m =
   end
 
 let rec lu_rec c ~a ~m ~n ~c0 ~w ~piv ~k ~perm =
-  let wp = panel_width c.f in
-  if w <= wp then lu_panel c ~a ~m ~n ~c0 ~w ~piv ~k ~perm ~src:None
+  if w <= leaf then lu_panel c ~a ~m ~n ~c0 ~w ~piv ~k ~perm ~src:None
   else
-    let n1 = split w wp in
+    let n1 = split w leaf in
     let n2 = w - n1 in
     lu_rec c ~a ~m ~n ~c0 ~w:n1 ~piv ~k ~perm;
     trsm c ~l:(at a c0 c0) ~conj:false ~unit:true
@@ -448,7 +452,7 @@ let lu ~lu:dst ~pivots ~perm x =
     if k = 0 then iota c pm ~m
     else begin
       let a = of_dst dst ~rows:m ~cols:n in
-      if n <= panel_width c.f then begin
+      if n <= one_launch c.f then begin
         (* One panel, of one launch or, where P groups hold its rows, one a
            step: the operand read in place where it is C-contiguous, LU, pivots
            and perm stored. *)
@@ -937,7 +941,7 @@ let solve_triangular (t : Nx_kernel.triangle) ~adjoint ~unit_diagonal ~dst a bm
         (reversed l ~n, { x with off = x.off + ((n - 1) * r); rs = -r })
       else (l, x)
     in
-    if n <= leaf f then begin
+    if n <= one_launch f then begin
       (* One launch: b read in place where it is C-contiguous, x stored, the
          diagonal checked. *)
       let src =
