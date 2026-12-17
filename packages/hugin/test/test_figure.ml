@@ -922,6 +922,26 @@ let contour_ =
         ];
     ]
 
+let isoline_ =
+  let isoline ?x ?width ?stroke ?(levels = [| 1. |]) z () =
+    isoline ?x ?width ?stroke ~levels ~z ()
+  in
+  group "isoline"
+    [
+      checks "raises iff its levels, shape, positions or pens place no field"
+        [
+          ("rank 1", refused (isoline (num v)));
+          ("a constant z", refused (isoline (const Color.red)));
+          ("a NaN level", refused (isoline ~levels:[| 1.; Float.nan |] (num m)));
+          ("x varying along the rows", refused (isoline ~x:(num m) (num m)));
+          ( "a width varying along the columns",
+            refused (isoline ~width:(index 1) (num m)) );
+          ( "a stroke varying along the rows",
+            refused (isoline ~stroke:(dim 0) (num m)) );
+          ("no level", made (isoline ~levels:[||] (num m)));
+        ];
+    ]
+
 (* Composing *)
 
 let grid_ =
@@ -1654,6 +1674,7 @@ let () =
          rule_;
          image_;
          contour_;
+         isoline_;
          coord_;
          view_;
          grid_;

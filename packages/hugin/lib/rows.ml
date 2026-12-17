@@ -18,9 +18,11 @@ type col =
       role : ('d, 'r) Role.t;
       values : 'r array;
       norm : float array option;
+      unclamped : float array option;
       fn : (float -> 'r) option;
       ticks : float array option;
       levels : float array option;
+      normalize : (float -> float) option;
       cats : int array option;
       band : float option;
       zero : float option;
@@ -86,6 +88,10 @@ let get : type d v. t -> (d, v) Role.t -> v array option =
 let normalized r (role : _ Role.t) =
   Option.bind (find r role) (fun (Col c) -> Option.map Array.copy c.norm)
 
+let unclamped r (role : _ Role.t) =
+  Option.bind (find r role) (fun (Col c) ->
+      match c.unclamped with Some _ as u -> u | None -> c.norm)
+
 let range : type d v. t -> (d, v) Role.t -> (float -> v) option =
  fun r role ->
   match find r role with
@@ -100,6 +106,9 @@ let ticks r (role : _ Role.t) =
 
 let levels r (role : _ Role.t) =
   Option.bind (find r role) (fun (Col c) -> Option.map Array.copy c.levels)
+
+let normalize r (role : (float, _) Role.t) =
+  Option.bind (find r role) (fun (Col c) -> c.normalize)
 
 let scale : type d. t -> [ `X | `Y ] -> d Scale.kind -> d Scale.t option =
  fun r axis kind ->

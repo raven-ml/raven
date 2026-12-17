@@ -1149,7 +1149,7 @@ let image ?fx ?fy px =
     @ facets fx fy)
     draw_image
 
-(* Contours *)
+(* Sampled fields *)
 
 let strictly_monotone a =
   let n = Array.length a in
@@ -1163,13 +1163,29 @@ let strictly_monotone a =
      let s = Float.compare a.(1) a.(0) in
      s <> 0 && go 0 s
 
-let draw_contour rows =
+(* [fields rows vs draw] is [draw first f] for each field [f] of the mark, the
+   values [vs] over its grid, [first] being the row of its first sample. *)
+let fields rows vs draw =
   let shape = Mark.shape rows in
   let rank = Array.length shape in
   let n = shape.(rank - 2) and m = shape.(rank - 1) in
-  let us = Option.get (Mark.normalized rows Role.fill) in
   let xs = Option.get (Mark.get rows Role.x)
   and ys = Option.get (Mark.get rows Role.y) in
+  let field k =
+    let first = k * n * m in
+    let cols = Array.init m (fun j -> xs.(first + j))
+    and rows_y = Array.init n (fun i -> ys.(first + (i * m))) in
+    if not (strictly_monotone cols && strictly_monotone rows_y) then begin
+      Mark.warn rows "a field whose positions are not strictly monotone";
+      Picture.empty
+    end
+    else
+      let z = Nx.create Nx.float64 [| n; m |] (Array.sub vs first (n * m)) in
+      draw first (Field2.v ~xs:cols ~ys:rows_y z)
+  in
+  Picture.group (List.init (Mark.length rows / (n * m)) field)
+
+let draw_contour rows =
   let colour = Option.get (Mark.range rows Role.fill) in
   let opacities = or_const rows Role.opacity 1. in
   let levels = Option.get (Mark.levels rows Role.fill) in
@@ -1188,7 +1204,8 @@ let draw_contour rows =
      the steps from [k] up, faded as one: no step shows the paper through its
      shared edges. Steps of mixed alphas would show each other through the
      regions above them, so they are bands side by side. *)
-  let paint o f =
+  let paint first f =
+    let o = opacities.(first) in
     let region k =
       let path =
         Pgon2.to_path (Field2.isoband ~lo:(lo k) ~hi:Float.infinity f)
@@ -1203,19 +1220,7 @@ let draw_contour rows =
         (Picture.group (List.init steps region))
     else Picture.group (List.init steps band)
   in
-  let field k =
-    let first = k * n * m in
-    let cols = Array.init m (fun j -> xs.(first + j))
-    and rows_y = Array.init n (fun i -> ys.(first + (i * m))) in
-    if not (strictly_monotone cols && strictly_monotone rows_y) then begin
-      Mark.warn rows "a field whose positions are not strictly monotone";
-      Picture.empty
-    end
-    else
-      let z = Nx.create Nx.float64 [| n; m |] (Array.sub us first (n * m)) in
-      paint opacities.(first) (Field2.v ~xs:cols ~ys:rows_y z)
-  in
-  Picture.group (List.init (Mark.length rows / (n * m)) field)
+  fields rows (Option.get (Mark.normalized rows Role.fill)) paint
 
 (* [grid role ch] binds [ch], a position of a sampled field, to [role]: the
    field's extent is its grid, so it implies [nice] off on quantities. *)
@@ -1225,39 +1230,143 @@ let grid : type d r. (d, r) Role.t -> (d, r) channel -> Mark.binding =
   | Some Scale.Quantitative -> on ~imply:(Scale.linear ~nice:false ()) role ch
   | Some (Scale.Categorical | Scale.Temporal) | None -> on role ch
 
-let contour ?x ?y ?opacity ?fx ?fy ~fill () =
-  if Option.is_none (kind fill) then err "contour" "fill is a constant";
+type any = Any : ('d, 'r) channel -> any
+
+(* [sampled name ?swatch ?x ?y each bindings draw] is the mark [name] of fields
+   sampled on the grid that [x] and [y] place, which reads [bindings] besides.
+   [each] are the channels, with their names, that hold one value per field. *)
+let sampled name ?swatch ?x ?y each bindings draw =
   let on_x =
     match x with Some x -> grid Role.x x | None -> grid Role.x (index (-1))
   and on_y =
     match y with Some y -> grid Role.y y | None -> grid Role.y (index (-2))
   in
-  let bindings =
-    List.filter_map Fun.id
-      [
-        Some on_x;
-        Some on_y;
-        Some (on ~imply:(Scale.linear ~steps:`Ticks ()) Role.fill fill);
-        opt Role.opacity opacity;
-        opt Role.fx fx;
-        opt Role.fy fy;
-      ]
-  in
+  let bindings = on_x :: on_y :: List.filter_map Fun.id bindings in
   let shape = Mark.broadcast bindings in
-  let rank = Array.length shape in
-  if rank < 2 then
-    err "contour" "the shape %a has fewer than two axes" pp_shape shape;
+  if Array.length shape < 2 then
+    err name "the shape %a has fewer than two axes" pp_shape shape;
   (* The defaults, [index (-1)] and [index (-2)], vary along their own axes. *)
   let can_vary c a =
     match c with Some c -> varies shape c a | None -> false
   in
-  if can_vary x (-2) then err "contour" "x can vary along the rows of the grid";
-  if can_vary y (-1) then
-    err "contour" "y can vary along the columns of the grid";
-  if can_vary opacity (-2) || can_vary opacity (-1) then
-    err "contour" "opacity can vary along the grid";
-  if can_vary fx (-2) || can_vary fx (-1) then
-    err "contour" "fx can vary along the grid";
-  if can_vary fy (-2) || can_vary fy (-1) then
-    err "contour" "fy can vary along the grid";
-  Mark.v ~name:"contour" bindings draw_contour
+  if can_vary x (-2) then err name "x can vary along the rows of the grid";
+  if can_vary y (-1) then err name "y can vary along the columns of the grid";
+  List.iter
+    (fun (channel, Any c) ->
+      if varies shape c (-2) || varies shape c (-1) then
+        err name "%s can vary along the grid" channel)
+    (List.filter_map Fun.id each);
+  Mark.v ~name ?swatch bindings draw
+
+let named name c = Option.map (fun c -> (name, Any c)) c
+
+let contour ?x ?y ?opacity ?fx ?fy ~fill () =
+  if Option.is_none (kind fill) then err "contour" "fill is a constant";
+  sampled "contour" ?x ?y
+    [ named "opacity" opacity; named "fx" fx; named "fy" fy ]
+    (Some (on ~imply:(Scale.linear ~steps:`Ticks ()) Role.fill fill)
+    :: opt Role.opacity opacity :: facets fx fy)
+    draw_contour
+
+(* Isolines *)
+
+let levels_param =
+  Role.param ~name:"levels" ~equal:(fun a b ->
+      Array.length a = Array.length b && Array.for_all2 Float.equal a b)
+
+(* [level_places rows] is the normalised levels of an isoline: those given, or
+   else the edges between the steps of its scale, or else the scale's ticks. *)
+let level_places rows =
+  match first_value rows levels_param with
+  | Some vs ->
+      let normalize = Option.get (Mark.normalize rows Role.fill) in
+      let vs = List.filter Float.is_finite (Array.to_list vs) in
+      let us = List.map normalize vs in
+      if List.exists Float.is_nan us then
+        Mark.warn rows "a level that its scale has no place for";
+      List.filter (fun u -> not (Float.is_nan u)) us
+  | None -> (
+      match Mark.levels rows Role.fill with
+      | Some us -> Array.to_list (Array.sub us 1 (Array.length us - 2))
+      | None -> Array.to_list (Option.get (Mark.ticks rows Role.fill)))
+
+(* [opened d p] is [p] with each closed subpath that has a point outside the box
+   [d] an open one that ends where it starts. The cut of a closed path runs
+   along the edges of [d], which a line does not follow; a subpath inside [d]
+   stays closed, so its stroke joins where it starts. *)
+let opened d p =
+  let out x y =
+    x < Box2.minx d || x > Box2.maxx d || y < Box2.miny d || y > Box2.maxy d
+  in
+  let push acc = function Some l -> l :: acc | None -> acc in
+  let leaves =
+    let see (acc, cur) x y = (acc, Option.map (fun l -> l || out x y) cur) in
+    let acc, cur =
+      Path.fold
+        ~move:(fun (acc, cur) x y -> (push acc cur, Some (out x y)))
+        ~line:see
+        ~cubic:(fun st a b c e x y -> see (see (see st a b) c e) x y)
+        ~close:Fun.id ([], None) p
+    in
+    List.rev (push acc cur)
+  in
+  let move (p, _, leaves) x y =
+    let s = P2.v x y in
+    match leaves with
+    | l :: rest -> (Path.move_to s p, (s, l), rest)
+    | [] -> (Path.move_to s p, (s, false), [])
+  in
+  let p, _, _ =
+    Path.fold ~move
+      ~line:(fun (p, s, r) x y -> (Path.line_to (P2.v x y) p, s, r))
+      ~cubic:(fun (p, s, r) a b c e x y ->
+        (Path.cubic_to (P2.v a b) (P2.v c e) (P2.v x y) p, s, r))
+      ~close:(fun (p, ((s, l) as sl), r) ->
+        ((if l then Path.line_to s p else Path.close p), sl, r))
+      (Path.empty, (P2.v 0. 0., false), leaves)
+      p
+  in
+  p
+
+let draw_isoline rows =
+  let levels = List.sort_uniq Float.compare (level_places rows) in
+  let colours =
+    faded rows (or_const rows Role.stroke (Theme.ink (Mark.theme rows)))
+  and widths = or_const rows Role.width (em rows line_em)
+  and dashes = or_const rows Role.dash Dash.solid
+  and d = domain rows in
+  fields rows
+    (Option.get (Mark.unclamped rows Role.fill))
+    (fun first f ->
+      let add p l = Path.append (Field2.isoline l f) p in
+      let lines = opened d (List.fold_left add Path.empty levels) in
+      Picture.stroke
+        (pen ~cap:`Butt widths.(first) dashes.(first))
+        colours.(first) (Mark.project rows lines))
+
+let isoline ?x ?y ?stroke ?width ?dash ?opacity ?fx ?fy ?levels ~z () =
+  if Option.is_none (kind z) then err "isoline" "z is a constant";
+  Option.iter
+    (fun ls ->
+      if Array.exists Float.is_nan ls then err "isoline" "a level is NaN")
+    levels;
+  let levels = Option.map (fun ls -> const (Array.copy ls)) levels in
+  sampled "isoline" ~swatch:draw_rule ?x ?y
+    [
+      named "stroke" stroke;
+      named "width" width;
+      named "dash" dash;
+      named "opacity" opacity;
+      named "fx" fx;
+      named "fy" fy;
+    ]
+    ([
+       Some (on Role.fill (unkeyed z));
+       opt levels_param levels;
+       opt Role.stroke stroke;
+       opt Role.width width;
+       opt Role.dash dash;
+       opt Role.opacity opacity;
+     ]
+    @ facets fx fy)
+    draw_isoline

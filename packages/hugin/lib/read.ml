@@ -352,8 +352,23 @@ let area ctx i u =
 
 (* Columns *)
 
-let column ?norm ?fn ?ticks ?levels ?cats ?band ?zero ?start role values =
-  Rows.Col { role; values; norm; fn; ticks; levels; cats; band; zero; start }
+let column ?norm ?unclamped ?fn ?ticks ?levels ?normalize ?cats ?band ?zero
+    ?start role values =
+  Rows.Col
+    {
+      role;
+      values;
+      norm;
+      unclamped;
+      fn;
+      ticks;
+      levels;
+      normalize;
+      cats;
+      band;
+      zero;
+      start;
+    }
 
 (* [zero s] is the normalised value of [0.] clamped into the domain of [s]. *)
 let zero (s : float Scale.t) =
@@ -386,16 +401,18 @@ let scaled ?(stack : (float array * float array) option) ctx ~stroked ~rooms rd
   let (F f as s) = ctx.scales.(i) in
   let room = position_room rooms b.role.use i in
   let place = lerp (fst room, 1. -. snd room) in
-  let column ?norm ?fn ?ticks ?levels ?cats ?band ?zero ?start role values =
+  let column ?norm ?unclamped ?fn ?ticks ?levels ?normalize ?cats ?band ?zero
+      ?start role values =
     match b.role.use with
     | Position _ ->
         let width w = w *. (1. -. fst room -. snd room) in
-        column ?norm ?fn ?ticks ?levels ?cats ?band:(Option.map width band)
-          ?zero:(Option.map place zero)
+        column ?norm ?unclamped ?fn ?ticks ?levels ?normalize ?cats
+          ?band:(Option.map width band) ?zero:(Option.map place zero)
           ?start:(Option.map (Array.map place) start)
           role values
     | Facet _ | Encoding _ | Value ->
-        column ?norm ?fn ?ticks ?levels ?cats ?band ?zero ?start role values
+        column ?norm ?unclamped ?fn ?ticks ?levels ?normalize ?cats ?band ?zero
+          ?start role values
   in
   match base ctx ~stroked ~room b.role.use b.role.range i with
   | None -> None
@@ -405,9 +422,15 @@ let scaled ?(stack : (float array * float array) option) ctx ~stroked ~rooms rd
       match (f.kind, source rd bd index (Some (i, s))) with
       | Quantities, Values v ->
           let normalize = Array.map (Scale.normalize f.scale) in
-          let norm, start =
+          (* A line at a level, such as an isoline's, is traced on values a
+             clamped scale leaves beyond its domain, as it is without clamp. *)
+          let free = Scale.unclamped f.scale in
+          let norm, unclamped, start =
             match stack with
-            | None -> (normalize (floats rd v sel), None)
+            | None ->
+                let vs = floats rd v sel in
+                let unclamped s = Array.map (Scale.normalize s) vs in
+                (normalize vs, Option.map unclamped free, None)
             | Some (starts, ends) ->
                 let n = count rd.mark.shape sel in
                 let at a = Array.init n (fun k -> a.(row_of sel k)) in
@@ -422,12 +445,14 @@ let scaled ?(stack : (float array * float array) option) ctx ~stroked ~rooms rd
                     Scale.normalize f.scale (Float.max lo (Float.min hi v))
                   else u
                 in
-                (normalize (at ends), Some (Array.map start (at starts)))
+                (normalize (at ends), None, Some (Array.map start (at starts)))
           in
           let zero = zero f.scale in
           let col =
-            column b.role (Array.map fn norm) ~norm ~fn ~ticks
-              ?levels:(levels ctx i) ~zero ?start
+            column b.role (Array.map fn norm) ~norm ?unclamped ~fn ~ticks
+              ?levels:(levels ctx i)
+              ~normalize:(Scale.normalize (Option.value ~default:f.scale free))
+              ~zero ?start
           in
           Some (col, Array.map Float.is_nan norm)
       | Instants, Counts (c, r, m) ->
@@ -683,19 +708,22 @@ let swatch ctx m ~id projection ~warn ~scale ~reads ~n ~k u =
         | Some (range, missing) ->
             let fn = fn s range missing (mapping b.ch) in
             let ticks = ticks ctx scale in
-            let cats, band, zero =
-              match f.kind with
+            let column = column ~norm:[| u |] ~fn ~ticks in
+            Some
+              (match f.kind with
               | Categories ->
                   let k = Option.value ~default:(-1) (index_at f.scale u) in
-                  (Some [| k |], Some (Scale.bandwidth f.scale), None)
-              | Quantities -> (None, None, Some (zero f.scale))
-              | Instants -> (None, None, None)
-            in
-            Some
-              (column b.role
-                 [| fn u |]
-                 ~norm:[| u |] ~fn ~ticks ?levels:(levels ctx scale) ?cats ?band
-                 ?zero))
+                  let band = Scale.bandwidth f.scale in
+                  column ~cats:[| k |] ~band b.role [| fn u |]
+              | Quantities ->
+                  column ?levels:(levels ctx scale)
+                    ~normalize:
+                      (Scale.normalize
+                         (Option.value ~default:f.scale
+                            (Scale.unclamped f.scale)))
+                    ~zero:(zero f.scale) b.role
+                    [| fn u |]
+              | Instants -> column b.role [| fn u |]))
     | None -> (
         match b.role.range with
         | Role.Colors ->

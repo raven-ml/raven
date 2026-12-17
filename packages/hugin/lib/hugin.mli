@@ -494,8 +494,9 @@ val varies : int array -> ('d, 'r) channel -> int -> bool
     default.
 
     A mark without a colour channel paints with the theme's accent
-    ({!Theme.accent}), except {!rule} and {!text}, which paint with its ink
-    ({!Theme.ink}). Default lengths are the theme's ({!Theme.section-lengths}).
+    ({!Theme.accent}), except {!rule}, {!abline}, {!isoline} and {!text}, which
+    paint with its ink ({!Theme.ink}). Default lengths are the theme's
+    ({!Theme.section-lengths}).
 
     A mark raises [Invalid_argument] when it is made if its channels do not
     broadcast together, or as {!dim}, {!index} and {!Mark.v} state. *)
@@ -843,6 +844,70 @@ val contour :
     [fill] is a constant, if [x] or [y] can vary along the axis it must not vary
     along ({!varies}), or if [opacity], [fx] or [fy], which hold one value per
     field, can vary along either axis of the grid. *)
+
+val isoline :
+  ?x:('x, float) channel ->
+  ?y:('y, float) channel ->
+  ?stroke:('s, Color.t) channel ->
+  ?width:('w, float) channel ->
+  ?dash:(string, Dash.t) channel ->
+  ?opacity:('o, float) channel ->
+  ?fx:(string, string) channel ->
+  ?fy:(string, string) channel ->
+  ?levels:float array ->
+  z:(float, Color.t) channel ->
+  unit ->
+  t
+(** [isoline ~x ~y ~levels ~z ()] strokes the level lines of fields sampled on
+    grids: for each field, the curves along which it crosses each of [levels].
+    [z] holds the samples. [x], [y] and the mark's shape lay them out as
+    {!contour} lays out its fields, and imply what they imply there.
+
+    [z] reads the colour scale, as the [fill] of a contour does, and shows no
+    colour: it yields no legend, and a line has the colour of [stroke]. [levels]
+    are in the units of [z], whatever the scale's transform. So one channel
+    serves the fills and the lines over them, and the lines lie where the fills
+    reach their levels. With [p] a density and [l68] and [l95] its values on the
+    edges of two regions,
+    {[
+    let z = num ~scale:(Scale.log ()) p in
+    layer
+      [
+        contour ~x ~y ~fill:z ();
+        isoline ~x ~y ~levels:[| l68 |] ~z ();
+        isoline ~x ~y ~levels:[| l95 |] ~dash:(const Dash.dashed) ~z ();
+      ]
+    ]}
+    draws the edge of one region solid and that of the other dashed. With
+    [~dash:(strings [| "68 %" |])] and [~dash:(strings [| "95 %" |])] they are
+    so too, and a legend names them. Without [levels], lines lie at the edges
+    between the steps of the scale, or at its ticks if it doesn't step
+    ({!Mark.levels}, {!Mark.ticks}): [isoline ~x ~y ~z ()] alone draws those of
+    a contour without its fills, and over it outlines its steps.
+
+    [z] contributes to the domain of its scale. Another field than that of the
+    fills can widen it, which changes their colours and their bar: to keep them
+    apart, name a scale for [z], as in [Scale.linear ~name:"other" ()].
+
+    Lines are stroked with [stroke], the ink by default, at [width], the theme's
+    line width by default, with butt caps, broken by [dash], {!Dash.solid} by
+    default, and are cut at the edges of the domain ({!Mark.project}). Between
+    two samples, a line crosses where the normalised field, taken as linear,
+    reaches its level ({!Hugin_gg_kit.Field2.isoline}). A scale that clamps
+    draws the same lines as without [clamp]: samples and levels beyond its
+    domain keep their places, as {!abline} cuts its line before a scale clamps
+    it.
+
+    Missing samples cut holes. An infinite level draws nothing. So do, with a
+    warning, a level that the scale has no place for, such as [0.] on a log
+    scale, and a field whose columns' x or rows' y are not strictly monotone
+    once normalised. [levels] is copied.
+
+    Raises [Invalid_argument] if a level is NaN, if [z] is a constant, if the
+    mark's shape has fewer than two axes, if [x] or [y] can vary along the axis
+    it must not vary along ({!varies}), or if [stroke], [width], [dash],
+    [opacity], [fx] or [fy], which hold one value per field, can vary along
+    either axis of the grid. *)
 
 (** {1:scales Scales}
 
@@ -1809,6 +1874,13 @@ module Mark : sig
       reads no scale. {!range} is constant between consecutive levels. A mark
       that draws the steps themselves has {!bind} imply [steps] on its scale.
       The array is fresh. *)
+
+  val normalize : rows -> (float, 'r) Role.t -> (float -> float) option
+  (** [normalize rows r] is [Some f] if [r] is bound to a channel that reads a
+      quantitative scale, and [None] otherwise. [f v] is the value [v], in the
+      units of the data, normalised by that scale ({!Scale.normalize}) as if it
+      did not clamp: it places a value that no row holds, such as the level of a
+      line, beyond the domain too. *)
 
   val positions : rows -> float array * float array
   (** [positions rows] is [(us, vs)], row [i] being at the normalised position

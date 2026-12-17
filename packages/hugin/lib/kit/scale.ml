@@ -929,3 +929,5 @@ let transform s : transform =
   | Symlog c -> Symlog c
   | Pow e -> Pow e
   | Custom c -> Custom c.name
+
+let unclamped s = if is_set s.clamp then Some { s with clamp = None } else None

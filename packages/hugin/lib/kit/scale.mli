@@ -576,3 +576,9 @@ val equal : 'd t -> 'd t -> bool
 val pp : Format.formatter -> 'd t -> unit
 (** [pp ppf s] formats the properties [s] sets, for debugging and tests, a
     custom transform by its name. *)
+
+(**/**)
+
+val unclamped : 'd t -> 'd t option
+(** [unclamped s] is [Some s'] if [s] clamps, [s'] being [s] without [clamp],
+    and [None] otherwise. *)

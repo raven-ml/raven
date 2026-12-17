@@ -36,6 +36,8 @@ val normalized : rows -> ('d, 'r) Role.t -> float array option
 val range : rows -> ('d, 'r) Role.t -> (float -> 'r) option
 val ticks : rows -> ('d, 'r) Role.t -> float array option
 val levels : rows -> ('d, 'r) Role.t -> float array option
+val normalize : rows -> (float, 'r) Role.t -> (float -> float) option
+val unclamped : rows -> ('d, 'r) Role.t -> float array option
 val scale : rows -> [ `X | `Y ] -> 'd Scale.kind -> 'd Scale.t option
 val positions : rows -> float array * float array
 val points : rows -> float array * float array

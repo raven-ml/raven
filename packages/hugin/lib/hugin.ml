@@ -24,6 +24,7 @@ let abline = Marks.abline
 let text = Marks.text
 let image = Marks.image
 let contour = Marks.contour
+let isoline = Marks.isoline
 
 (* Views *)
 

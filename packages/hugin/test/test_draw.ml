@@ -2790,6 +2790,220 @@ let stripes (paint, bands) =
   check ~msg:"below the domain" (-0.25) 0;
   check ~msg:"above the domain" 1.25 (bands - 1)
 
+(* Isolines *)
+
+(* [ramp] runs from 1 to 100 along its 9 columns, evenly in logarithm, and
+   [hill] is a cone of height 10 on the middle of a grid of 9 by 9. *)
+let ramp =
+  Nx.init Nx.float64 [| 3; 9 |] (fun i -> 100. ** (Float.of_int i.(1) /. 8.))
+
+let hill =
+  Nx.init Nx.float64 [| 9; 9 |] (fun i ->
+      10. -. Float.hypot (Float.of_int (i.(0) - 4)) (Float.of_int (i.(1) - 4)))
+
+(* A peak from 1 at the corners to 100, whose logarithm is a cone. *)
+let peak = Nx.map_item (fun v -> 100. ** (1. -. ((10. -. v) /. 5.7))) hill
+let points_drawn l = List.concat_map (fun (_, _, p) -> points_of p) l
+
+(* [columns id f] is where the vertical lines that the mark [id] of [f] draws
+   cross its panel, as fractions of its domain. *)
+let columns id f =
+  let p = panel f in
+  let u (x, _) = (x -. Box2.minx p.domain) /. Box2.w p.domain in
+  let near a b = if Float.abs (a -. b) < 1e-9 then 0 else Float.compare a b in
+  List.sort_uniq near (List.map u (points_drawn (strokes id (drawn f))))
+
+let color_scale f = Resolved.scale (resolve f) (Scale.linear ~name:"color" ())
+
+(* Scales that read [peak]. *)
+let level_scales =
+  Gen.of_list
+    ~pp:(fun ppf (n, _) -> Format.pp_print_string ppf n)
+    [
+      ("linear", fun steps -> Scale.linear ~steps ());
+      ("reversed", fun steps -> Scale.linear ~reverse:true ~steps ());
+      ("log", fun steps -> Scale.log ~steps ());
+      ("pow", fun steps -> Scale.pow ~exponent:0.5 ~steps ());
+      ("zoomed", fun steps -> Scale.log ~domain:(3., 30.) ~steps ());
+    ]
+
+let isolines =
+  group "isoline"
+    [
+      prop "lines lie on the edges of the steps of a contour at their levels"
+        (Gen.pair level_scales
+           (Gen.array ~size:(Gen.int_range 1 5) (Gen.float_range 3.1 29.)))
+        (fun ((name, scale), levels) ->
+          let z = num ~scale:(scale (`At levels)) peak in
+          let d = drawn (layer [ contour ~fill:z (); isoline ~levels ~z () ]) in
+          cover "a log scale" (name = "log");
+          cover "several levels" (Array.length levels > 2);
+          let edges = points_drawn (fills mark_id d) in
+          let lines = points_drawn (strokes second_id d) in
+          greater int ~than:0 (List.length lines);
+          let off (x, y) =
+            not
+              (List.exists
+                 (fun (x', y') -> Float.hypot (x -. x') (y -. y') < 1e-9)
+                 edges)
+          in
+          equal (list (pair float_exact float_exact)) [] (List.filter off lines));
+      cases "levels are in the field's units over fills on a log scale" ~id:fst
+        [
+          ("z on the scale of the fills", num ~scale:(Scale.log ()) ramp);
+          ("z without its transform", num ramp);
+        ]
+        (fun (_, z) ->
+          let fill = num ~scale:(Scale.log ()) ramp in
+          let levels = [| 10.; 100. ** 0.3 |] in
+          equal (list near) [ 0.3; 0.5 ]
+            (columns second_id
+               (layer [ contour ~fill (); isoline ~levels ~z () ])));
+      test "without levels, lines lie at the steps of the scale" (fun () ->
+          let scale =
+            Scale.log ~ticks:[| 1.; 100. |] ~steps:(`At [| 10. |]) ()
+          in
+          equal (list near) [ 0.5 ]
+            (columns mark_id (layer [ isoline ~z:(num ~scale ramp) () ])));
+      test "without levels or steps, lines lie at the ticks of the scale"
+        (fun () ->
+          let m, ticks =
+            probe
+              [ Mark.bind Role.fill (unkeyed (num hill)) ]
+              (fun rows -> Option.get (Mark.ticks rows Role.fill))
+          in
+          let lines f = points_drawn (strokes mark_id (drawn f)) in
+          let alone = lines (layer [ isoline ~z:(num hill) (); m ]) in
+          greater int ~than:1 (Array.length (only ticks));
+          let (Scale.Floats (a, b)) =
+            Scale.domain (color_scale (isoline ~z:(num hill) ()))
+          in
+          let levels = Array.map (fun u -> a +. (u *. (b -. a))) (only ticks) in
+          let written = lines (layer [ isoline ~levels ~z:(num hill) (); m ]) in
+          equal (list (pair near near)) alone written);
+      test "lines at a field's own levels leave its colours and bar alone"
+        (fun () ->
+          let c = contour ~fill:(num hill) () in
+          let both = layer [ c; isoline ~z:(num hill) ~levels:[| 7. |] () ] in
+          equal fscale (color_scale c) (color_scale both);
+          equal (list id) (legends (drawn (layer [ c ]))) (legends (drawn both)));
+      test "a field in lines alone has no legend and contributes to the scale"
+        (fun () ->
+          let f =
+            isoline ~z:(num (f64 [| 3.; 8. |] |> Nx.reshape [| 2; 1 |]))
+          in
+          let f = f ~levels:[||] () in
+          equal (list id) [] (legends (drawn (layer [ f ])));
+          let (Scale.Floats (a, b)) = Scale.domain (color_scale f) in
+          at_most float_exact ~than:3. a;
+          at_least float_exact ~than:8. b);
+      test "lines named by their dash are keyed by lines" (fun () ->
+          let lines name level =
+            isoline ~dash:(strings [| name |]) ~levels:[| level |] ~z:(num hill)
+              ()
+          in
+          let d = drawn (layer [ lines "68 %" 8.; lines "95 %" 6. ]) in
+          let legend = path [ Field "legend"; Field "dash"; Field "cat" ] in
+          equal int 2 (List.length (strokes legend d));
+          equal int 0 (List.length (fills legend d)));
+      test "each field has its own stroke" (fun () ->
+          let z = num (Nx.broadcast_to [| 2; 9; 9 |] hill) in
+          let colours = [| Color.red; Color.blue |] in
+          let stroke =
+            map_range Fun.id
+              (num
+                 ~scale:
+                   (Scale.linear ~name:"which" ~domain:(0., 1.)
+                      ~scheme:(Scheme.ramp colours) ())
+                 (Nx.create Nx.float64 [| 2; 1; 1 |] [| 0.; 1. |]))
+          in
+          let d = drawn (layer [ isoline ~stroke ~levels:[| 7. |] ~z () ]) in
+          equal (list color) (Array.to_list colours)
+            (List.map (fun (_, c, _) -> c) (strokes mark_id d)));
+      test "a closed line that the domain cuts does not follow its edge"
+        (fun () ->
+          let x =
+            num
+              ~scale:(Scale.linear ~domain:(4., 8.) ())
+              (f64 (Array.init 9 Float.of_int))
+          in
+          let f = layer [ isoline ~x ~z:(num hill) ~levels:[| 7.5 |] () ] in
+          let left = P2.x (in_domain (panel f) 0. 0.) in
+          let lines = strokes mark_id (drawn f) in
+          equal (list int) [ 0 ] (List.map (fun (_, _, p) -> closes p) lines);
+          let on_edge (x, _) = Float.abs (x -. left) < 1e-9 in
+          equal int 2 (List.length (List.filter on_edge (points_drawn lines))));
+      test "a closed line inside the domain is closed" (fun () ->
+          let f = layer [ isoline ~z:(num hill) ~levels:[| 7.5 |] () ] in
+          equal (list int) [ 1 ]
+            (List.map (fun (_, _, p) -> closes p) (strokes mark_id (drawn f))));
+      test "a closed line inside the domain stays closed beside one it cuts"
+        (fun () ->
+          let x =
+            num
+              ~scale:(Scale.linear ~domain:(1., 8.) ())
+              (f64 (Array.init 9 Float.of_int))
+          in
+          (* Rings of radius 3.5, from x 0.5, and 1, about the hill's top. *)
+          let f = layer [ isoline ~x ~z:(num hill) ~levels:[| 6.5; 9. |] () ] in
+          equal (list int) [ 1 ]
+            (List.map (fun (_, _, p) -> closes p) (strokes mark_id (drawn f))));
+      test "missing samples cut holes in the lines" (fun () ->
+          (* The hill without its middle row: its rings split into arcs above
+             and below it, none crossing the cells beside the row. *)
+          let holed =
+            Nx.init Nx.float64 [| 9; 9 |] (fun i ->
+                if i.(0) = 4 then Float.nan
+                else
+                  10.
+                  -. Float.hypot
+                       (Float.of_int (i.(0) - 4))
+                       (Float.of_int (i.(1) - 4)))
+          in
+          let f = layer [ isoline ~z:(num holed) ~levels:[| 7.5 |] () ] in
+          let p = panel f in
+          let row r = P2.y (in_domain p 0. (Float.of_int r /. 8.)) in
+          let lo = Float.min (row 3) (row 5)
+          and hi = Float.max (row 3) (row 5) in
+          let ys = List.map snd (points_drawn (strokes mark_id (drawn f))) in
+          let count test = List.length (List.filter test ys) in
+          equal ~msg:"across the missing row" int 0
+            (count (fun y -> y > lo +. 1e-9 && y < hi -. 1e-9));
+          greater ~msg:"on one side" int ~than:0 (count (fun y -> y <= lo));
+          greater ~msg:"on the other" int ~than:0 (count (fun y -> y >= hi)));
+      prop "a scale that clamps draws the lines it draws without clamp"
+        (Gen.quad Gen.bool (Gen.float_range 4.5 7.) (Gen.float_range 7.5 9.5)
+           (Gen.array ~size:(Gen.int_range 1 4) (Gen.float_range 4.4 9.99)))
+        (fun (log, a, b, levels) ->
+          let lines clamp =
+            let scale =
+              if log then Scale.log ~domain:(a, b) ~clamp ()
+              else Scale.linear ~domain:(a, b) ~clamp ()
+            in
+            let z = num ~scale hill in
+            points_drawn
+              (strokes mark_id (drawn (layer [ isoline ~levels ~z () ])))
+          in
+          let beyond l = l < a || l > b in
+          cover "a level beyond the domain" (Array.exists beyond levels);
+          cover "a level inside the domain"
+            (Array.exists (fun l -> not (beyond l)) levels);
+          cover "a log scale" log;
+          equal (list (pair near near)) (lines false) (lines true));
+      cases "a level the scale cannot place draws nothing, and warns" ~id:fst
+        [ ("0 on a log scale", (0., 1)); ("infinity", (Float.infinity, 0)) ]
+        (fun (_, (level, warnings)) ->
+          let z = num ~scale:(Scale.log ()) ramp in
+          let d = drawn (layer [ isoline ~z ~levels:[| level |] () ]) in
+          equal int 0 (List.length (points_drawn (strokes mark_id d)));
+          equal int warnings (List.length (warned d)));
+      test "levels are copied" (fun () ->
+          let levels = [| 10. |] in
+          let f = isoline ~z:(num ~scale:(Scale.log ()) ramp) ~levels () in
+          levels.(0) <- 50.;
+          equal (list near) [ 0.5 ] (columns mark_id (layer [ f ])));
+    ]
+
 let contours =
   group "contour"
     [
@@ -3458,11 +3672,28 @@ let scales =
               (fun rows -> Option.get (Mark.ticks rows Role.fill))
           in
           equal floats (ticks None) (ticks (Some (`At [| 1.; 1.7 |]))));
-      test "a constant has no levels" (fun () ->
-          equal (option floats) None
-            (rows_of
-               [ Mark.bind Role.fill (const Color.red) ]
-               (fun rows -> Mark.levels rows Role.fill)));
+      test "a constant has no levels and normalises nothing" (fun () ->
+          rows_of
+            [ Mark.bind Role.fill (const Color.red) ]
+            (fun rows ->
+              equal (option floats) None (Mark.levels rows Role.fill);
+              equal bool true (Option.is_none (Mark.normalize rows Role.fill))));
+      prop "normalize gives a value what normalized gives its row"
+        (Gen.array ~size:(Gen.int_range 1 8) (Gen.float_range (-5.) 50.))
+        (fun vs ->
+          let scale = Scale.log ~domain:(1., 20.) () in
+          rows_of
+            [ Mark.bind Role.fill (num ~scale (f64 vs)) ]
+            (fun rows ->
+              let normalize = Option.get (Mark.normalize rows Role.fill) in
+              equal (option floats)
+                (Mark.normalized rows Role.fill)
+                (Some (Array.map normalize vs))));
+      test "a scale of categories normalises no quantity" (fun () ->
+          rows_of
+            [ Mark.bind Role.fill (strings [| "a" |]) ]
+            (fun rows ->
+              equal bool true (Option.is_none (Mark.normalize rows Role.fill))));
       test "a stepped scale steps at its explicit ticks" (fun () ->
           let scale =
             Scale.linear ~domain:(0., 1.) ~steps:`Ticks ~ticks:[| 0.5; 0.25 |]
@@ -6495,6 +6726,7 @@ let () =
            ablines;
            texts_marks;
            images_marks;
+           isolines;
            contours;
            edges_cells;
            scales;

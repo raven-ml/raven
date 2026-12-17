@@ -120,6 +120,20 @@ val contour :
   unit ->
   t
 
+val isoline :
+  ?x:('x, float) channel ->
+  ?y:('y, float) channel ->
+  ?stroke:('s, Color.t) channel ->
+  ?width:('w, float) channel ->
+  ?dash:(string, Dash.t) channel ->
+  ?opacity:('o, float) channel ->
+  ?fx:(string, string) channel ->
+  ?fy:(string, string) channel ->
+  ?levels:float array ->
+  z:(float, Color.t) channel ->
+  unit ->
+  t
+
 val key : Mark.rows -> Picture.t
 (** [key rows] is the key of a mark that gives no swatch: the symbol {!dot}
     draws if it binds [symbol] or [size], else the box {!rect} draws if it binds
