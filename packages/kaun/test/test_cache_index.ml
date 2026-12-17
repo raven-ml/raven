@@ -449,6 +449,7 @@ let law_lanes_cells t =
          && stands m 0 <= s + n - 1
          && not (reads ?reach (s, n) (stands m 0))));
   cover "compiled" t.compiled;
+  if t.compiled then Compiled.here ();
   let room =
     Cache_index.room Nx.Host.on (Lanes { batch; length = t.room_length })
   in
@@ -828,6 +829,7 @@ let law_made d =
     (some (fun b -> fed b && fst d.runs.(b) = 0));
   cover "the Sequence store first" d.sequence_first;
   cover "compiled" d.compiled;
+  if d.compiled then Compiled.here ();
   let table, stable, seen, sees, pool, read, spool = model_made d in
   cover "a lane reads a column whose cell is -1"
     (some (fun b ->
@@ -1070,6 +1072,7 @@ let law_tree t =
        t.trees);
   cover "a reach" (Option.is_some reach);
   cover "compiled" t.compiled;
+  if t.compiled then Compiled.here ();
   let named s = s >= 0 && s < tree_slots in
   let pool = Array.init tree_slots pinitial in
   for b = 0 to 1 do
@@ -1604,6 +1607,7 @@ let seq_layer pos values entries =
 
 let seq_layer_compiled =
   fixture (fun () ->
+      Compiled.here ();
       Rune.jit
         Nx.Ptree.(tensor @-> tensor @-> tensor @-> returns (pair tensor tensor))
         seq_layer)
@@ -1671,37 +1675,45 @@ let seq_test ~compiled =
 
 let test_sequence_whole () =
   let u = Nx.ones Nx.float64 [| 2; 2; 3 |] in
+  let indices =
+    [
+      ("whole", Cache_index.whole (Nx.zeros Nx.float64 [| 2; 3 |]));
+      ("packed", Cache_index.packed (int64s [| 2; 3 |] [| 0; 1; 0; 0; 1; 2 |]));
+    ]
+  in
+  let pool room =
+    Cache_index.pool room Nx.float64 Cache_index.Sequence [| 2; 3 |]
+  in
   List.iter
     (fun (what, (index, room)) ->
-      let p =
-        Cache_index.pool room Nx.float64 Cache_index.Sequence [| 2; 3 |]
-      in
+      let p = pool room in
       let r = Cache_index.read index p in
       equal ~msg:(what ^ ": read's shape") (array int) [| 2; 2; 3 |]
         (Nx.shape r);
       equal ~msg:(what ^ ": read") (array float_exact) (Array.make 12 0.)
         (flat r);
       equal ~msg:(what ^ ": write is p") bool true
-        (Cache_index.write index p u == p);
-      let step index entries u =
-        let p = pool_of Cache_index.Sequence entries in
-        (Cache_index.read index p, (Cache_index.write index p u).entries)
-      in
+        (Cache_index.write index p u == p))
+    indices;
+  Compiled.here ();
+  let step index entries u =
+    let p = pool_of Cache_index.Sequence entries in
+    (Cache_index.read index p, (Cache_index.write index p u).entries)
+  in
+  List.iter
+    (fun (what, (index, room)) ->
       let r, entries =
         Rune.jit
           Nx.Ptree.(
             index_s @-> tensor @-> tensor @-> returns (pair tensor tensor))
-          step index p.entries u
+          step index (pool room).entries u
       in
       equal ~msg:(what ^ ": compiled read") (array float_exact)
         (Array.make 12 0.) (flat r);
       equal
         ~msg:(what ^ ": compiled write's shape")
         (array int) [| 0; 2; 3 |] (Nx.shape entries))
-    [
-      ("whole", Cache_index.whole (Nx.zeros Nx.float64 [| 2; 3 |]));
-      ("packed", Cache_index.packed (int64s [| 2; 3 |] [| 0; 1; 0; 0; 1; 2 |]));
-    ]
+    indices
 
 let sequence_refusals =
   let room = Cache_index.room Nx.Host.on (Lanes { batch = 2; length = 4 }) in

@@ -2142,17 +2142,19 @@ let law_apply (table, edit, n, last) =
   let tensor shape a = Nx.create Nx.int64 shape (Array.map Int64.of_int a) in
   let books = ([ tensor [| a_rows; a_width |] table ], num last) in
   let edits = [ tensor [| 3; a_cells |] edit ] in
-  List.iter
-    (fun (how, apply) ->
-      let run () =
-        let tables, number = apply books (num n) edits in
-        Nx.wait_checks ();
-        (ints (List.hd tables), Int64.to_int (Nx.item [] number))
-      in
-      if n = last + 1 then
-        equal (pair (array int) int) ~msg:how (expected, n) (run ())
-      else raises_match ~msg:how applied (fun () -> run ()))
-    [ ("eager", E.apply); ("compiled", Lazy.force compiled_apply) ]
+  let check how apply =
+    let run () =
+      let tables, number = apply books (num n) edits in
+      Nx.wait_checks ();
+      (ints (List.hd tables), Int64.to_int (Nx.item [] number))
+    in
+    if n = last + 1 then
+      equal (pair (array int) int) ~msg:how (expected, n) (run ())
+    else raises_match ~msg:how applied (fun () -> run ())
+  in
+  check "eager" E.apply;
+  Compiled.here ();
+  check "compiled" (Lazy.force compiled_apply)
 
 (* Raises through the simulation *)
 
