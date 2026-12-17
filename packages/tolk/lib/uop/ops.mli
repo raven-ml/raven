@@ -635,18 +635,18 @@ val bound_loads : t -> bool
 (** [bound_loads r] is [true] iff the range [r] has a bound that, its ordering
     after effects ({!Op.After}) aside, reads memory, as [j < x[i]]: how many
     trips the loop runs is what memory holds. A bound reads memory through a
-    load ({!Op.Load}) or through an index ({!Op.Index}) into global or
-    workgroup storage ({!Dtype.Global}, {!Dtype.Local}), as a scheduled kernel
-    reads it before its loads are explicit.
+    load ({!Op.Load}) or through an index ({!Op.Index}) into global or workgroup
+    storage ({!Dtype.Global}, {!Dtype.Local}), as a scheduled kernel reads it
+    before its loads are explicit.
 
     Raises [Invalid_argument] if [r] is not a range. *)
 
 val known_at_launch : t -> bool
 (** [known_at_launch r] is [true] iff the range [r] has a bound that, its
     ordering after effects ({!Op.After}) aside, reads no range and no memory
-    ({!bound_loads}), as [j < n] for a variable [n] and unlike [j < x[i]] or [j < i + 1]: a
-    launch computes it from the run's variables alone, before the kernel runs,
-    as it does a count of workgroups or of blocks.
+    ({!bound_loads}), as [j < n] for a variable [n] and unlike [j < x[i]] or
+    [j < i + 1]: a launch computes it from the run's variables alone, before the
+    kernel runs, as it does a count of workgroups or of blocks.
 
     Raises [Invalid_argument] if [r] is not a range. *)
 
@@ -704,8 +704,8 @@ val operand_bounds : t -> t -> Dtype.value * Dtype.value
     operation on a committed integer commits a weak integer operand to its type,
     which wraps it, so bounds that leave the type are one value wrapped, or the
     type's; an operation on a committed float commits a weak float operand to
-    its type, which rounds it, and its bounds round with it. A shift's count
-    is a number of bits and keeps its own bounds. *)
+    its type, which rounds it, and its bounds round with it. A shift's count is
+    a number of bits and keeps its own bounds. *)
 
 val overflows : t -> Dtype.t -> bool
 (** [overflows u dt] is [true] iff [u]'s bounds reach outside [dt]'s. *)
@@ -731,7 +731,7 @@ val exec_alu :
     to a negative integer power truncates toward [0]: it is [0] but for [1] and
     [-1]. A shift's count and a power's exponent are numbers, read at no width:
     truncated to a committed integer type a left shift by a count of its width
-    or more is [0], a right shift is the floor of its division by 2{^count},
+    or more is [0], a right shift is the floor of its division by 2{^ count},
     whatever the count, and a power is computed in the type's bits, whatever the
     exponent. Out-of-domain values follow IEEE: [log2 0.] is [-inf], [sqrt] of a
     negative is NaN, [1. /. 0.] is an infinity of the operand's sign, [sin] of
@@ -762,8 +762,8 @@ val exec_alu :
 
 val is_number : t -> int -> bool
 (** [is_number u i] is [true] iff source [i] of [u] is a number and no value of
-    its peer's type, so that it never wraps at that type's width: the count of
-    a {!Op.Shl} or {!Op.Shr}, or the weak integer exponent of an {!Op.Pow} of an
+    its peer's type, so that it never wraps at that type's width: the count of a
+    {!Op.Shl} or {!Op.Shr}, or the weak integer exponent of an {!Op.Pow} of an
     integer base. *)
 
 val exact_power : Dtype.value -> Dtype.value -> bool
@@ -826,8 +826,7 @@ val sink : ?kernel:kernel_info -> t list -> t
 
 val group : t list -> t
 (** [group us] is the empty {!Op.Stack} ordered after [us] ({!after}): the
-    effects [us] merged without a value. When [us] is one node, it is that
-    node. *)
+    effects [us] merged without a value. [group [u]] is [u]. *)
 
 val is_group : t -> bool
 (** [is_group u] is [true] if and only if [u] is an {!Op.After} of the empty
@@ -849,50 +848,49 @@ val load : t -> t list -> t
 
 val store : ?gate:t -> t -> t -> t
 (** [store p x] is the {!Op.Store} of [x] through [p], guarded by [gate]. A
-    tensor graph that stores through a broadcast is refused when it is
-    prepared ({!Prepare.prepare_rangeify}). Outside a kernel, {!after} says
-    which state of its storage a store is over. A store through a bitcast to
-    a type of another size writes the bytes it views. Unless that bitcast is
-    the outermost and the only one that resizes, they are one run of the
-    storage's bytes, which begins and ends on whole elements of the storage
-    where a bound variable places either end, or the store is refused when it
-    is prepared ({!Prepare.prepare_rangeify}). *)
+    tensor graph that stores through a broadcast is refused when it is prepared
+    ({!Prepare.prepare_rangeify}). Outside a kernel, {!after} says which state
+    of its storage a store is over. A store through a bitcast to a type of
+    another size writes the bytes it views. Unless that bitcast is the outermost
+    and the only one that resizes, they are one run of the storage's bytes,
+    which begins and ends on whole elements of the storage where a bound
+    variable places either end, or the store is refused when it is prepared
+    ({!Prepare.prepare_rangeify}). *)
 
 val end_ : t -> t list -> t
 (** [end_ u rs] is the {!Op.End} of the ranges [rs] around [u], or [u] if [rs]
     is empty.
 
-    Around a call, outside a kernel, it is a loop: [rs] are
-    {!Axis_type.Loop} ranges, and the call runs whole once for each value of
-    them, the first varying slowest, whether or not it is compiled on its own.
-    An end of such an end is one loop over the outer end's ranges and the
-    inner's, the outer's varying slowest. A loop runs one call: outside a
-    kernel, an end of a call over a range of another type, an end of a
-    {!group}, of calls or of stores, or an end around calls or loops in any
-    other form ({!backedge}, {!Op.Linear}), is refused when the graph is
-    scheduled ({!Prepare.sequence}). Several calls or stores, or a loop, run in
-    a loop as the call of a body that runs them.
+    Around a call, outside a kernel, it is a loop: [rs] are {!Axis_type.Loop}
+    ranges, and the call runs whole once for each value of them, the first
+    varying slowest, whether or not it is compiled on its own. An end of such an
+    end is one loop over the outer end's ranges and the inner's, the outer's
+    varying slowest. A loop runs one call: outside a kernel, an end of a call
+    over a range of another type, an end of a {!group}, of calls or of stores,
+    or an end around calls or loops in any other form ({!backedge},
+    {!Op.Linear}), is refused when the graph is scheduled ({!Prepare.sequence}).
+    Several calls or stores, or a loop, run in a loop as the call of a body that
+    runs them.
 
     Around a {!backedge} of a call, over one {!Axis_type.Weak} range [l] of
-    lanes, the points of [l], one thread each, not the lanes of a vector, or
-    the [0] that a range of one lane simplifies to, it is a loop of lanes: one
-    kernel over the lanes, the call's body inlined, and every tensor call it
-    reaches, in which each lane runs its trips as the back edge alone would
-    over that lane's arguments, apart from the other lanes and in no order
-    with them. Each argument the call writes is a carry: its view moves with
-    [l], and the lanes' elements do not overlap; no other argument names
-    storage a carry writes but the carry's own view, read as the carry, no
-    two written arguments view one row, and the call writes no storage it is
-    not passed; the back edge's condition is a carry of one boolean at each
-    lane. A trip reads each carry as it starts, and its writes land once its
-    reads are done. The carries, and the call's own storage, one for each
-    lane and each trip, lie in each lane's registers while they fit a
-    thread's private memory ({!Renderer.t.private_max}), and past it in rows
-    of new storage. A loop of lanes otherwise formed, whose call reaches code
-    or a loop, or whose trips read more buffers than
-    {!Setting.max_kernel_buffers}, is refused when the graph is scheduled
-    ({!Prepare.sequence}, {!Rangeify.get_kernel_graph}); one whose
-    registers, with a stage of a trip's values that cannot move to storage,
+    lanes, the points of [l], one thread each, not the lanes of a vector, or the
+    [0] that a range of one lane simplifies to, it is a loop of lanes: one kernel
+    over the lanes, the call's body inlined, and every tensor call it reaches, in
+    which each lane runs its trips as the back edge alone would over that lane's
+    arguments, apart from the other lanes and in no order with them. Each
+    argument the call writes is a carry: its view moves with [l], and the lanes'
+    elements do not overlap; no other argument names storage a carry writes but
+    the carry's own view, read as the carry, no two written arguments view one
+    row, and the call writes no storage it is not passed; the back edge's
+    condition is a carry of one boolean at each lane. A trip reads each carry as
+    it starts, and its writes land once its reads are done. The carries, and the
+    call's own storage, one for each lane and each trip, lie in each lane's
+    registers while they fit a thread's private memory
+    ({!Renderer.t.private_max}), and past it in rows of new storage. A loop of
+    lanes otherwise formed, whose call reaches code or a loop, or whose trips
+    read more buffers than {!Setting.max_kernel_buffers}, is refused when the
+    graph is scheduled ({!Prepare.sequence}, {!Rangeify.get_kernel_graph}); one
+    whose registers, with a stage of a trip's values that cannot move to storage,
     pass a thread's private memory, when its kernel is compiled
     ({!Stage.check_frame}). *)
 
@@ -903,15 +901,15 @@ val backedge : t -> loop:t -> cond:t -> t
     Around a call outside a kernel, or around an {!Op.Linear} of calls in a
     schedule ({!Schedule.create_schedule}), it tests [cond] before each trip:
     [loop] is a {!Axis_type.Loop} range, or the [0] that a range of one trip
-    simplifies to, [cond] is storage of one boolean, and the calls run in
-    order once per trip of [loop] while [cond] holds, so they may run no trip,
-    each whole, whether or not it is compiled on its own. Outside a kernel, a
-    back edge around anything but a call is refused when the graph is
-    scheduled ({!Prepare.sequence}), as {!end_} says. Under an {!end_} over
-    lanes, [cond] is one element of storage at each lane, and the back edge
-    is each lane's loop ({!end_}): its condition is tested as the lane starts
-    and after each trip, with the trip count below [loop]'s bound; any other
-    [cond] that moves with ranges is refused. *)
+    simplifies to, [cond] is storage of one boolean, and the calls run in order
+    once per trip of [loop] while [cond] holds, so they may run no trip, each
+    whole, whether or not it is compiled on its own. Outside a kernel, a back
+    edge around anything but a call is refused when the graph is scheduled
+    ({!Prepare.sequence}), as {!end_} says. Under an {!end_} over lanes,
+    [cond] is one element of storage at each lane, and the back edge is each
+    lane's loop ({!end_}): its condition is tested as the lane starts and after
+    each trip, with the trip count below [loop]'s bound; any other [cond] that
+    moves with ranges is refused. *)
 
 val after : t -> t list -> t
 (** [after u deps] is [u] ordered after [deps], or [u] if [deps] is empty.
@@ -919,43 +917,42 @@ val after : t -> t list -> t
     Outside a kernel, a graph's stores, calls and loops of calls are its
     effects, each run once. An {!Op.After} of storage whose [deps] list effects
     names a state of it: the latest of the state [u] names, the states its
-    effects leave the storage in, and the states of the storage its effects
-    read or run after. The effects land in the order listed, the first over
-    the state [u] names, or over a later one it reads or runs after, each
-    reading the states the graph names, older states as they were, so a later
-    store wins where stores overlap. An effect runs after the state of each
-    {!Op.After} that lists it and whose storage it writes, after the effects
-    listed before its first place there, and after the effects whose states
-    it reads; nothing else orders effects, neither the order of a {!sink}'s
-    items nor where a walk of the graph first meets an effect. An effect
-    listed again over a state that already holds it adds no order: it lands
-    at its first place. A destination, and an argument a call writes, writes
-    the storage as the effect runs; the state it names decides which state an
-    unlisted write is over, below.
+    effects leave the storage in, and the states of the storage its effects read
+    or run after. The effects land in the order listed, the first over the state
+    [u] names, or over a later one it reads or runs after, each reading the
+    states the graph names, older states as they were, so a later store wins
+    where stores overlap. An effect runs after the state of each {!Op.After}
+    that lists it and whose storage it writes, after the effects listed before
+    its first place there, and after the effects whose states it reads; nothing
+    else orders effects, neither the order of a {!sink}'s items nor where a walk
+    of the graph first meets an effect. An effect listed again over a state that
+    already holds it adds no order: it lands at its first place. A destination,
+    and an argument a call writes, writes the storage as the effect runs; the
+    state it names decides which state an unlisted write is over, below.
 
     Each state has at most one successor. A write is over the state of the
     {!Op.After} of its storage that lists it; a write no {!Op.After} of its
-    storage lists is over the state its destination names. Two writes over one state (an
-    {!Op.After} over a view of a state is a write over that state) leave
-    undecided which lands last, unless one runs after the other, reading a
-    state the other made or a value ordered after it: such writes are
-    refused when the graph is scheduled
-    ({!Schedule.create_linear_with_vars}). List them in one {!Op.After}, in
-    the order they land, or one over the {!Op.After} of the other; stores of
-    disjoint elements, in one {!after_disjoint}. An effect listed over a state
-    that needs it, which would then run before itself, is refused too.
+    storage lists is over the state its destination names. Two writes over one
+    state (an {!Op.After} over a view of a state is a write over that state)
+    leave undecided which lands last, unless one runs after the other, reading a
+    state the other made or a value ordered after it: such writes are refused
+    when the graph is scheduled ({!Schedule.create_linear_with_vars}). List them
+    in one {!Op.After}, in the order they land, or one over the {!Op.After} of
+    the other; stores of disjoint elements, in one {!after_disjoint}. An effect
+    listed over a state that needs it, which would then run before itself, is
+    refused too.
 
     One whose [deps] are all {!Op.After}s, or whose [u] is no storage nor a
     state of it, names no state of its own: it holds [u]'s value, and an effect
-    that reads it runs after the effects [deps] reach, which run whether read
-    or not. One whose [deps] are all {!Op.After}s is a join ({!is_join}). *)
+    that reads it runs after the effects [deps] reach, which run whether read or
+    not. One whose [deps] are all {!Op.After}s is a join ({!is_join}). *)
 
 val after_disjoint : t -> t list -> t
 (** [after_disjoint u stores] is {!after} [u stores] with a promise from its
     maker: [stores], the stores of one write of [u]'s storage, write pairwise
-    disjoint elements, none reads an element another writes, and every kernel
-    of them may run at once. A schedule then runs the kernels of this write as
-    one launch, where it can, without testing which elements each writes
+    disjoint elements, none reads an element another writes, and every kernel of
+    them may run at once. A schedule then runs the kernels of this write as one
+    launch, where it can, without testing which elements each writes
     ({!Schedule.create_linear_with_vars}).
 
     Stores that break the promise give undefined values: a {!after} of them,
@@ -969,8 +966,8 @@ val is_disjoint : t -> bool
 
 val is_join : t -> bool
 (** [is_join u] is [true] iff [u] is an {!Op.After} whose dependencies are all
-    {!Op.After}s: a join, which holds the value of its first source, read
-    after them, and writes nothing ({!after}). *)
+    {!Op.After}s: a join, which holds the value of its first source, read after
+    them, and writes nothing ({!after}). *)
 
 val without_after : t -> t
 (** [without_after u] is [u] without its {!Op.After}s. *)
@@ -1010,11 +1007,14 @@ val reduce : t -> Op.t -> t list -> t
 *)
 
 val get_idx : t -> t
-(** [get_idx u] is [u] without its validity condition. *)
+(** [get_idx u] is [u] without its validity condition: [x] for
+    [where c x invalid], and [u] for any other scalar. A stack's is the stack of
+    its elements'. *)
 
 val get_valid : t -> t
-(** [get_valid u] is [u]'s validity condition: [true] unless [u] is [`Invalid].
-*)
+(** [get_valid u] is [u]'s validity condition: [c] for [where c x invalid],
+    [false] for {!invalid}, and [true] for any other scalar. A stack's is the
+    stack of its elements'. *)
 
 val stage : ?opts:stage_opts -> t -> t list -> t
 (** [stage ~opts u ranges] is the {!Op.Stage} of [u] over [ranges], into a
@@ -1034,12 +1034,6 @@ val copy_to_device : t -> device -> t
 (** [copy_to_device u d] is the copy of [u] to [d].
 
     Raises [Invalid_argument] if [d] is a disk or [u]'s type is weak. *)
-
-val size_src : int option -> t
-(** [size_src n] is the first source of a {!Op.Param}, {!Op.Buffer} or
-    {!Op.Alloc} of [n] elements: the weak integer constant [n], or the empty
-    {!Op.Stack} for a scalar ([None]). The size is never symbolic: storage of a
-    symbolic size is a larger one shrunk. *)
 
 (** {1:movement Movement} *)
 
@@ -1065,6 +1059,12 @@ type movement =
     Sizes of storage are [int]s: a shape of more than [max_int] elements raises
     [Invalid_argument]. *)
 
+val size_src : int option -> t
+(** [size_src n] is the first source of a {!Op.Param}, {!Op.Buffer} or
+    {!Op.Alloc} of [n] elements: the weak integer constant [n], or the empty
+    {!Op.Stack} for a scalar ([None]). The size is never symbolic: storage of a
+    symbolic size is a larger one shrunk. *)
+
 val addrspace : t -> Dtype.addr_space option
 (** [addrspace u] is the address space [u] lives in. A node of type [Void] holds
     no memory and lives in [Alu]. Storage lives where its argument places it,
@@ -1079,9 +1079,10 @@ val addrspace : t -> Dtype.addr_space option
 
 val whole : t -> t
 (** [whole p] is the parameter of the storage the {!Op.Param} [p] views, its
-    second source, for a {e view}: a parameter of its own that a run of a
-    buffer takes where a store stores into it or a copy or a stage reads it,
-    so that the kernel's program does not depend on where the run starts. Any other node is its own [whole]. *)
+    second source, for a {e view}: a parameter of its own that a run of a buffer
+    takes where a store stores into it or a copy or a stage reads it, so that
+    the kernel's program does not depend on where the run starts. Any other node
+    is its own [whole]. *)
 
 val buf_uop : t -> t
 (** [buf_uop u] is the storage node [u] accesses. *)
@@ -1127,14 +1128,9 @@ val set : ?ends:t list -> t -> t -> t
 
 (** {1:variables Variables} *)
 
-val variable :
-  ?dtype:Dtype.t ->
-  string ->
-  Dtype.value ->
-  Dtype.value ->
-  t
-(** [variable ~dtype name lo hi] is the scalar variable [name] of
-    type [dtype] (default {!Dtype.Weak_int}) ranging over [lo] to [hi]. *)
+val variable : ?dtype:Dtype.t -> string -> Dtype.value -> Dtype.value -> t
+(** [variable ~dtype name lo hi] is the scalar variable [name] of type [dtype]
+    (default {!Dtype.Weak_int}) ranging over [lo] to [hi]. *)
 
 val expr : t -> string
 (** [expr u] is the name of the parameter or buffer [u], [p] and its slot for
@@ -1147,8 +1143,8 @@ val expr : t -> string
 val const_factor : t -> Bigint.t
 (** [const_factor u] is a known integer that divides every value [u] takes as an
     unbounded integer, which a weak integer's values are; a committed integer
-    that wraps may take others ([x * 3] at {!Dtype.Int8} is [44] at
-    [x = 100]). *)
+    that wraps may take others, as [x * 3] at {!Dtype.Int8} takes [44] at
+    [x = 100]. *)
 
 val pop_const : ?op:Op.t -> t -> t * Dtype.const
 (** [pop_const ~op u] is [(x, c)] for [u = op x c] with [c] a constant, and
@@ -1202,22 +1198,21 @@ val ins : ?dtype:Dtype.t -> ?regs:t list -> t -> string -> t list -> t
 
 val call : ?precompile:bool -> ?inline:bool -> t -> t list -> t
 (** [call ~inline body args] calls [body] on [args]; a call of code in the
-    target's language is written into its reader if [inline] (default
-    [false]). The call has the type and the shape of [body]. Given one state
-    of storage at an argument [body] writes ({!Shape.written_params}) and at
-    another, it reads that state at the other as it was before the call, as
-    [memmove] reads its source. A call compiled on its own takes storage and a
-    run of its elements as they are, wherever the run starts, where that start
-    fits its parameter ({!Shape.fits_start}), a row a loop moves along among
-    them, and reads a copy of most other arguments, made once before a loop
-    around the call; scheduling refuses one it would copy where the call writes
-    it, and a constant ({!Indexing.run_rangeify}). In a loop, an argument the
-    call only reads that reads a state the loop writes, or a later one, is
-    computed as each trip starts, each read in it taking its own state: a state
-    older than the one the loop is listed over as it was. A value that moves
-    with the loop and is no row of storage, or that reads, at a state the loop
-    writes or a later one, a join over other writes of that storage, is
-    refused.
+    target's language is written into its reader if [inline] (default [false]).
+    The call has the type and the shape of [body]. Given one state of storage at
+    an argument [body] writes ({!Shape.written_params}) and at another, it reads
+    that state at the other as it was before the call, as [memmove] reads its
+    source. A call compiled on its own takes storage and a run of its elements
+    as they are, wherever the run starts, where that start fits its parameter
+    ({!Shape.fits_start}), a row a loop moves along among them, and reads a copy
+    of most other arguments, made once before a loop around the call; scheduling
+    refuses one it would copy where the call writes it, and a constant
+    ({!Indexing.run_rangeify}). In a loop, an argument the call only reads that
+    reads a state the loop writes, or a later one, is computed as each trip
+    starts, each read in it taking its own state: a state older than the one the
+    loop is listed over as it was. A value that moves with the loop and is no
+    row of storage, or that reads, at a state the loop writes or a later one, a
+    join over other writes of that storage, is refused.
 
     Raises [Invalid_argument] if [body] cannot be called ({!opaque_call_bodies})
     or a range leaks out of it. *)
@@ -1246,9 +1241,8 @@ module type Elementwise = sig
       [bitwise_xor], [shl] and [shr] are {!Op.Add}, {!Op.Mul}, {!Op.Cmplt},
       {!Op.Cmpeq}, {!Op.Max}, {!Op.And}, {!Op.Or}, {!Op.Xor}, {!Op.Shl} and
       {!Op.Shr} of their promoted operands. [reciprocal], [trunc], [sqrt],
-      [exp2] and [log2] are {!Op.Recip}, {!Op.Trunc}, {!Op.Sqrt},
-      {!Op.Exp2} and {!Op.Log2} of their operand. The others are built from
-      these. *)
+      [exp2] and [log2] are {!Op.Recip}, {!Op.Trunc}, {!Op.Sqrt}, {!Op.Exp2} and
+      {!Op.Log2} of their operand. The others are built from these. *)
 
   val add : t -> t -> t
   val mul : t -> t -> t

@@ -2020,8 +2020,7 @@ module type Elementwise_base = sig
   (* The operands of a binary operation, promoted. *)
 
   val direct_floor : bool
-  (* Whether [//] and [%] are DIV and MOD whatever the operands'
-     types. *)
+  (* Whether [//] and [%] are DIV and MOD whatever the operands' types. *)
 end
 
 module Make_elementwise (B : Elementwise_base) = struct
@@ -2030,6 +2029,7 @@ module Make_elementwise (B : Elementwise_base) = struct
   let alu = alu
   let cast = cast
 
+  (* A binary operation of its promoted operands. *)
   let binop op x y =
     let a, b = broadcasted x y in
     alu a op [ b ]
@@ -2076,32 +2076,34 @@ module Make_elementwise (B : Elementwise_base) = struct
     let b = trunc x in
     where (lt x b) (sub b (int 1)) b
 
+  (* [a] times [b]'s reciprocal, [a] made a float if it is an integer or a
+     boolean. *)
+  let float_quotient a b =
+    let a =
+      if Dtype.is_int (dtype a) || Dtype.equal (dtype a) Dtype.Bool then
+        cast a (Dtype.default_float ())
+      else a
+    in
+    alu a Op.Mul [ reciprocal b ]
+
   let div ?rounding x y =
     let a, b = broadcasted x y in
     let ints = Dtype.is_int (dtype a) && Dtype.is_int (dtype b) in
     match rounding with
     | Some `Trunc when ints -> alu a Op.Truncdiv [ b ]
     | Some `Floor when ints -> alu a Op.Div [ b ]
-    | _ -> (
-        let a =
-          if Dtype.is_int (dtype a) || Dtype.equal (dtype a) Dtype.Bool then
-            cast a (Dtype.default_float ())
-          else a
-        in
-        let d = alu a Op.Mul [ reciprocal b ] in
-        match rounding with
-        | None -> d
-        | Some `Trunc -> trunc d
-        | Some `Floor -> floor d)
+    | Some `Trunc -> trunc (float_quotient a b)
+    | Some `Floor -> floor (float_quotient a b)
+    | None -> float_quotient a b
 
+  (* The remainder of [div ~rounding x y]: of integers, [op] itself. *)
   let remainder op rounding x y =
     let a, b = broadcasted x y in
     if Dtype.is_int (dtype a) && Dtype.is_int (dtype b) then alu a op [ b ]
     else sub a (mul (div ~rounding a b) b)
 
   let mod_ x y =
-    if direct_floor then binop Op.Mod x y
-    else remainder Op.Mod `Floor x y
+    if direct_floor then binop Op.Mod x y else remainder Op.Mod `Floor x y
 
   let fmod x y = remainder Op.Truncmod `Trunc x y
 
@@ -2122,6 +2124,7 @@ module Make_elementwise (B : Elementwise_base) = struct
   let bitwise_and x y = binop Op.And x y
   let bitwise_or x y = binop Op.Or x y
   let bitwise_xor x y = binop Op.Xor x y
+
   let shift op x y =
     let a, b = broadcasted x y in
     alu a op [ number_operand a y b ]
@@ -2141,16 +2144,16 @@ module Make_elementwise (B : Elementwise_base) = struct
   (* An integer minimum maps each operand through an order-reversing xor, takes
      the maximum, and maps back. *)
   let minimum x y =
-    let t, x = broadcasted x y in
-    let dt = Dtype.least_upper [ dtype t; dtype x ] in
-    if Dtype.is_float dt then neg (alu (neg t) Op.Max [ neg x ])
+    let a, b = broadcasted x y in
+    let dt = Dtype.least_upper [ dtype a; dtype b ] in
+    if Dtype.is_float dt then neg (alu (neg a) Op.Max [ neg b ])
     else
       let k =
         literal
           (Dtype.const dt
              (Value.( + ) (Dtype.min dt) (Dtype.max dt) :> Dtype.const))
       in
-      bitwise_xor (alu (bitwise_xor t k) Op.Max [ bitwise_xor x k ]) k
+      bitwise_xor (alu (bitwise_xor a k) Op.Max [ bitwise_xor b k ]) k
 
   module O = struct
     let int = int
@@ -2208,13 +2211,16 @@ let is_invalid u = is_const_invalid u
 let ccast u dt =
   if u.op = Op.Const then const ~dtype:dt (value u) else cast u dt
 
+(* [u] with the constant its first sources lead to made a [dt] constant, and the
+   nodes above it, movements of it, rebuilt. *)
 let rec remint u dt =
-  if u.op = Op.Const then ccast u dt
-  else
-    match u.src with
-    | s :: rest -> replace u ~src:(remint s dt :: rest)
-    | [] -> ccast u dt
+  match u.src with
+  | s :: rest when u.op <> Op.Const -> replace u ~src:(remint s dt :: rest)
+  | _ -> ccast u dt
 
+(* The operands of a binary operation, promoted to their least upper type: a
+   weak constant, moved or not, stays weak, at the weak type of that bound, and
+   [`Invalid] stays as it is. *)
 let broadcasted x y =
   let out = Dtype.least_upper [ x.dtype; y.dtype ] in
   let promote t =
@@ -2246,6 +2252,9 @@ let int ?dtype n = const ?dtype (`Int (Bigint.of_int n))
 let float ?dtype x = const ?dtype (`Float x)
 let bool ?dtype b = const ?dtype (`Bool b)
 let invalid = const `Invalid
+let usum x ys = List.fold_left add x ys
+let uprod x ys = List.fold_left mul x ys
+let uand x ys = List.fold_left bitwise_and x ys
 
 (* Validity *)
 
@@ -2265,26 +2274,24 @@ let rec get_valid u =
     | Op.Where, [ c; _; y ] when is_invalid y -> c
     | _ -> const (`Bool (not (is_invalid u)))
 
-(* Bounds *)
+(* Accessed storage *)
+
+(* The end of [u]'s first sources, stopping at a definition or a stage. *)
+let rec first_leaf u =
+  match u.src with
+  | s :: _ when not (u.op = Op.Stage || Op.Set.mem u.op Op.Set.defines) ->
+      first_leaf s
+  | _ -> u
 
 let rec buf_uop u =
-  match u.op with
-  | op when Op.Set.mem op Op.Set.defines -> u
-  | _ ->
-      let b = base u in
-      if b.op = Op.After then buf_uop (first b.op b.src)
-      else
-        let rec down s =
-          match s.src with
-          | first :: _
-            when not (s.op = Op.Stage || Op.Set.mem s.op Op.Set.defines)
-            ->
-              down first
-          | _ -> s
-        in
-        down u
+  if Op.Set.mem u.op Op.Set.defines then u
+  else
+    let b = base u in
+    if b.op = Op.After then buf_uop (first b.op b.src) else first_leaf u
 
 let whole u = match (u.op, u.src) with Op.Param, [ _; w ] -> w | _ -> u
+
+(* Bounds *)
 
 (* The elements of a constant table read as [dt]. *)
 let table_values dt bytes : Dtype.value list =
@@ -2324,6 +2331,11 @@ let extremes = function
       (List.fold_left Value.min x rest, List.fold_left Value.max x rest)
   | [] -> invalid_arg "no values to bound"
 
+(* Whether [v] is a NaN. *)
+let is_nan_value : Dtype.value -> bool = function
+  | `Float x -> Float.is_nan x
+  | _ -> false
+
 (* The types a cast's bounds are clamped to. *)
 let clamped_types = Dtype.sints @ Dtype.weaks
 
@@ -2333,6 +2345,16 @@ let clamped_types = Dtype.sints @ Dtype.weaks
 let unbounded dt : Dtype.value * Dtype.value =
   if Dtype.is_float dt then (`Float Float.neg_infinity, `Float Float.infinity)
   else (Dtype.min dt, Dtype.max dt)
+
+(* The bounds of a read of [dt] from the storage [b]: those of its values if [b]
+   is a constant table without NaN, its type's otherwise. *)
+let table_bounds dt b =
+  match b with
+  | { op = Op.Binary; arg = Bytes bytes; _ } ->
+      let values = table_values dt bytes in
+      if List.exists is_nan_value values then unbounded dt else extremes values
+  | { op = Op.Binary; _ } -> invalid_arg "a constant table needs bytes"
+  | _ -> unbounded dt
 
 (* A committed integer wraps at its width: bounds that leave its type are one
    value wrapped, or the type's. *)
@@ -2370,6 +2392,7 @@ let shift_count z = if Bigint.fits_int z then Bigint.to_int z else Int.max_int
 let masked_read i =
   List.exists (fun c -> get_valid c != bool true) (List.tl i.src)
 
+(* Bounds widened to take in 0. *)
 let with_zero (lo, hi) =
   (Value.min lo (`Int Bigint.zero), Value.max hi (`Int Bigint.zero))
 
@@ -2377,126 +2400,14 @@ let with_zero (lo, hi) =
    value, which keeps a count from allocating more than memory holds. *)
 let max_exact_shift = 0x100_0000
 
-(* Bounds read only the sources their rule needs, so they recurse rather than
-   fill the whole graph below. A node's bounds, and those of an operand an
-   operation commits to its type, are at their width. *)
-let rec min_max u =
-  let b = u.memos.min_max_memo in
-  if b != unset_bounds then b
-  else
-    let b = at_width u.dtype (compute_min_max u) in
-    (own_memos u).min_max_memo <- b;
-    b
-
-and operand_bounds u s =
-  let operands =
-    if Op.Set.mem u.op Op.Set.comparison then promo_dtype u.src else u.dtype
-  in
-  match (u.op, u.src) with
-  (* a count is a number of bits, read at no width but its own *)
-  | (Op.Shl | Op.Shr), [ _; c ] when c == s -> min_max s
-  | _ ->
-      if Dtype.equal s.dtype Dtype.Weak_float && Dtype.mem operands Dtype.floats
-      then rounded operands (min_max s)
-      else at_width operands (min_max s)
-
-and compute_min_max u : Dtype.value * Dtype.value =
-  let dt = u.dtype in
-  let bounds x = operand_bounds u x in
-  let binary =
-    if Op.Set.mem u.op Op.Set.binary then
-      match u.src with
-      | [ x; y ] when Dtype.is_float dt ->
-          float_bounds u.op dt (bounds x) (bounds y)
-      | [ x; y ] -> binary_bounds u (bounds x) (bounds y)
-      | _ -> None
-    else None
-  in
-  match binary with
-  | Some b -> b
-  | None -> (
-      let src0 () = first u.op u.src in
-      match (u.op, u.arg) with
-      | Op.Where, _ -> (
-          match u.src with
-          (* an integer [where (a < b) a b] is the minimum of [a] and [b] *)
-          | [ { op = Op.Cmplt; src = [ a; b ]; _ }; x; y ]
-            when Dtype.is_int dt && a == x && b == y ->
-              let (x0, x1), (y0, y1) = (bounds x, bounds y) in
-              (Value.min x0 y0, Value.min x1 y1)
-          | [ c; x; y ] ->
-              let (x0, x1), (y0, y1) = (selected c (bounds x) x, bounds y) in
-              (Value.min x0 y0, Value.max x1 y1)
-          | _ -> invalid_arg "where needs three sources")
-      | op, Param { vmin_vmax = Some b; _ } when Op.Set.mem op Op.Set.defines ->
-          b
-      | (Op.Range | Op.Special), _ when not (Dtype.equal dt Dtype.Void) ->
-          (`Int Bigint.zero, snd (min_max (sub (src0 ()) (int 1))))
-      | Op.Stack, _ when not (List.is_empty u.src) ->
-          let bs = List.map bounds u.src in
-          (fst (extremes (List.map fst bs)), snd (extremes (List.map snd bs)))
-      (* an ungated load from a constant table, every coordinate valid, is one
-         of its values *)
-      | Op.Load, _ -> (
-          match u.src with
-          | [ i ] when i.op = Op.Index && not (masked_read i) -> (
-              match buf_uop i with
-              | { op = Op.Binary; arg = Bytes b; _ } ->
-                  let values = table_values dt b in
-                  let is_nan = function
-                    | `Float x -> Float.is_nan x
-                    | _ -> false
-                  in
-                  if List.exists is_nan values then unbounded dt
-                  else extremes values
-              | { op = Op.Binary; _ } ->
-                  invalid_arg "a constant table needs bytes"
-              | _ -> unbounded dt)
-          | _ -> unbounded dt)
-      | Op.Const, Const ((`Bool _ | `Int _) as c) -> (c, c)
-      | Op.Const, Const (`Float x) when not (Float.is_nan x) ->
-          (`Float x, `Float x)
-      (* a pad adds zeros, as does a read at a masked coordinate *)
-      | Op.Pad, _ -> with_zero (bounds (src0 ()))
-      | Op.Index, _ when masked_read u -> with_zero (bounds (src0 ()))
-      | ( Op.Index | Op.Stage | Op.After | Op.Detach | Op.Copy
-        | Op.Contiguous_backward ),
-        _ ->
-          bounds (src0 ())
-      | op, _ when Op.Set.mem op Op.Set.movement -> bounds (src0 ())
-      | Op.Trunc, _ ->
-          let trunc = function `Float x -> `Float (Float.trunc x) | v -> v in
-          let lo, hi = bounds (src0 ()) in
-          (trunc lo, trunc hi)
-      | Op.Neg, _ when Dtype.is_float dt ->
-          let lo, hi = bounds (src0 ()) in
-          (Value.( ~- ) hi, Value.( ~- ) lo)
-      | Op.Cast, _ -> (
-          let x = src0 () in
-          match cast_bounds x.dtype dt (min_max x) with
-          | Some b -> b
-          | None -> unbounded dt)
-      | _ -> unbounded dt)
-
-(* Where a float comparison [a < b] holds, neither operand is NaN, [a] is below
-   [b]'s greatest value and [b] above [a]'s least: [selected c (lo, hi) t] is
-   [t]'s bounds [(lo, hi)] narrowed so, where [c] selects [t]. *)
-and selected c (lo, hi) t =
-  match (c.op, c.src) with
-  | Op.Cmplt, [ a; b ] when Dtype.is_float a.dtype ->
-      if t == a then (lo, Value.min hi (snd (min_max b)))
-      else if t == b then (Value.max lo (fst (min_max a)), hi)
-      else (lo, hi)
-  | _ -> (lo, hi)
-
 (* A float sum, difference or product of operands with finite bounds has bounds:
    the corners, widened by more than the result's rounding, a relative 2^-m and
-   the smallest normal of its type. A target that flushes subnormals to zero
-   may flush an operand as well as the result: an operand's end within the
+   the smallest normal of its type. A target that flushes subnormals to zero may
+   flush an operand as well as the result: an operand's end within the
    subnormals counts as 0, and the widening covers the result. Finite operands
    make a finite result, never NaN, which no bounds hold; a result that may
    overflow its type has none. *)
-and float_bounds op dt (s0_min, s0_max) (s1_min, s1_max) =
+let float_bounds op dt (s0_min, s0_max) (s1_min, s1_max) =
   let finite : Dtype.value -> float option = function
     | `Float x when Float.is_finite x -> Some x
     | `Int z -> Some (Bigint.to_float z)
@@ -2537,11 +2448,11 @@ and float_bounds op dt (s0_min, s0_max) (s1_min, s1_max) =
    integer, to nearest into a float, which for a weak float is a double, as its
    value is ({!Dtype.const}). An integer keeps its value in an integer type,
    where [min_max] wraps it. A float target holds the rounded bounds only where
-   they are its values: a value past them is the greatest finite value or a
-   NaN in a type without infinities, and a NaN bound is no value. A signed
-   target holds the part of the source range that overlaps it; a float
-   overflowing an integer is undefined. *)
-and cast_bounds src dt (lo, hi) =
+   they are its values: a value past them is the greatest finite value or a NaN
+   in a type without infinities, and a NaN bound is no value. A signed target
+   holds the part of the source range that overlaps it; a float overflowing an
+   integer is undefined. *)
+let cast_bounds src dt (lo, hi) =
   let round (x : Dtype.value) : Dtype.value =
     match x with
     | `Float f when not (Float.is_finite f) -> x
@@ -2568,12 +2479,17 @@ and cast_bounds src dt (lo, hi) =
   then Some (Value.max (Dtype.min dt) lo, Value.min hi (Dtype.max dt))
   else None
 
-and binary_bounds u (s0_min, s0_max) (s1_min, s1_max) =
+(* The bounds of a binary operation whose result is an integer or a boolean,
+   from its operands', where a rule gives them. A comparison's operands may be
+   floats. *)
+let binary_bounds u (s0_min, s0_max) (s1_min, s1_max) =
   let add = Value.( + ) and sub = Value.( - ) and mul = Value.( * ) in
   let neg = Value.( ~- ) and lt = Value.( < ) and le = Value.( <= ) in
   let equal = Value.( = ) in
-  let z = Value.to_z and zero = `Int Bigint.zero in
+  let z = Value.to_z and zero = `Int Bigint.zero and one = `Int Bigint.one in
   let ints = List.for_all (function `Float _ -> false | _ -> true) in
+  let int_op = Dtype.is_int u.dtype in
+  (* the second operand is one value *)
   let c1 = equal s1_min s1_max in
   let float_operands =
     match u.src with s :: _ -> Dtype.is_float s.dtype | [] -> false
@@ -2583,6 +2499,19 @@ and binary_bounds u (s0_min, s0_max) (s1_min, s1_max) =
       (extremes
          [ f s0_min s1_min; f s0_min s1_max; f s0_max s1_min; f s0_max s1_max ])
   in
+  (* the greatest value of [n] bits *)
+  let ones n = `Int (Bigint.pred (Bigint.shift_left Bigint.one n)) in
+  (* whether the divisor has one sign, so is never 0 *)
+  let signed_divisor () =
+    Bigint.gt (Bigint.mul (z s1_min) (z s1_max)) Bigint.zero
+  in
+  (* a truncated remainder has its dividend's sign, its magnitude at most [m] *)
+  let signed_remainder m =
+    Some
+      (if le zero s0_min then (zero, m)
+       else if le s0_max zero then (neg m, zero)
+       else (neg m, m))
+  in
   match u.op with
   (* a sum of booleans is their disjunction *)
   | (Op.Add | Op.Or) when Dtype.equal u.dtype Dtype.Bool ->
@@ -2591,71 +2520,56 @@ and binary_bounds u (s0_min, s0_max) (s1_min, s1_max) =
           if Value.to_bool s0_max then s0_max else s1_max )
   | Op.Add -> Some (add s0_min s1_min, add s0_max s1_max)
   | Op.Sub -> Some (sub s0_min s1_max, sub s0_max s1_min)
-  | Op.And
-    when Dtype.is_int u.dtype && c1 && (le zero s0_min || le zero s1_max) ->
+  | Op.And when int_op && c1 && (le zero s0_min || le zero s1_max) ->
       if lt s0_min zero then Some (zero, s1_max)
       else
-        let mask = Bigint.pred (Bigint.shift_left Bigint.one (Bigint.numbits (z s0_max))) in
+        let mask = z (ones (Bigint.numbits (z s0_max))) in
         Some (zero, Value.min s0_max (`Int (Bigint.logand (z s1_max) mask)))
   | Op.Mul -> corners mul
   (* A shift by a negative count is undefined: its bounds are the type's. *)
   | Op.Shl when c1 && ints [ s0_min; s0_max; s1_min ] && le zero s1_min ->
       let k = shift_count (z s1_min) in
+      let shl x = `Int (Bigint.shift_left (z x) k) in
       if Dtype.mem u.dtype Dtype.ints && k >= Dtype.bitsize u.dtype then
         Some (zero, zero)
       else if k > max_exact_shift then None
-      else
-        Some (`Int (Bigint.shift_left (z s0_min) k), `Int (Bigint.shift_left (z s0_max) k))
+      else Some (shl s0_min, shl s0_max)
   | Op.Shr when c1 && ints [ s0_min; s0_max; s1_min ] && le zero s1_min ->
       let k = shift_count (z s1_min) in
-      Some (`Int (Bigint.shift_right (z s0_min) k), `Int (Bigint.shift_right (z s0_max) k))
+      let shr x = `Int (Bigint.shift_right (z x) k) in
+      Some (shr s0_min, shr s0_max)
   | Op.Truncmod when c1 && lt zero s1_max ->
       let c = s1_min in
       Some
         ( (if lt zero s0_min then zero
            else if lt (neg c) s0_min then s0_min
-           else neg (sub s1_max (`Int Bigint.one))),
+           else neg (sub s1_max one)),
           if lt s0_max zero then zero
           else if lt s0_max c then s0_max
-          else sub c (`Int Bigint.one) )
-  | Op.Truncmod when lt zero s1_min ->
-      let m = sub s1_max (`Int Bigint.one) in
-      Some
-        (if le zero s0_min then (zero, m)
-         else if le s0_max zero then (neg m, zero)
-         else (neg m, m))
-  | Op.Truncmod when lt s1_max zero ->
-      let m = sub (neg s1_min) (`Int Bigint.one) in
-      Some
-        (if le zero s0_min then (zero, m)
-         else if le s0_max zero then (neg m, zero)
-         else (neg m, m))
-  | Op.Truncdiv when Bigint.gt (Bigint.mul (z s1_min) (z s1_max)) Bigint.zero ->
-      let d a b = divide `Quotient ~toward_zero:true a b in
-      corners d
+          else sub c one )
+  | Op.Truncmod when lt zero s1_min -> signed_remainder (sub s1_max one)
+  | Op.Truncmod when lt s1_max zero -> signed_remainder (sub (neg s1_min) one)
+  | Op.Truncdiv when signed_divisor () ->
+      corners (divide `Quotient ~toward_zero:true)
   | (Op.Div | Op.Mod) when lt s0_max s0_min -> Some (zero, zero)
-  | Op.Div when Bigint.gt (Bigint.mul (z s1_min) (z s1_max)) Bigint.zero ->
-      let d a b = Value.(a // b) in
-      corners d
+  | Op.Div when signed_divisor () -> corners Value.( // )
   | Op.Mod when c1 && not (Bigint.equal (z s1_min) Bigint.zero) ->
       let c = s1_min in
       if Value.(s0_min // c = s0_max // c) then
         Some (Value.(s0_min % c), Value.(s0_max % c))
-      else if lt zero c then Some (zero, sub c (`Int Bigint.one))
-      else Some (add c (`Int Bigint.one), zero)
-  | Op.Mod when lt zero s1_min -> Some (zero, sub s1_max (`Int Bigint.one))
-  | Op.Mod when lt s1_max zero -> Some (add s1_min (`Int Bigint.one), zero)
+      else if lt zero c then Some (zero, sub c one)
+      else Some (add c one, zero)
+  | Op.Mod when lt zero s1_min -> Some (zero, sub s1_max one)
+  | Op.Mod when lt s1_max zero -> Some (add s1_min one, zero)
   | Op.Xor
     when equal s1_min (`Int Bigint.minus_one)
          && equal s1_max (`Int Bigint.minus_one)
          && ints [ s0_min; s0_max ] ->
       Some (`Int (Bigint.lognot (z s0_max)), `Int (Bigint.lognot (z s0_min)))
   | (Op.Or | Op.Xor)
-    when Dtype.is_int u.dtype
-         && ints [ s0_max; s1_max ]
-         && le zero s0_min && le zero s1_min ->
-      let n = Bigint.numbits (z (Value.max s0_max s1_max)) in
-      Some (zero, `Int (Bigint.pred (Bigint.shift_left Bigint.one n)))
+    when int_op && ints [ s0_max; s1_max ] && le zero s0_min && le zero s1_min
+    ->
+      Some (zero, ones (Bigint.numbits (z (Value.max s0_max s1_max))))
   | Op.Max -> Some (Value.max s0_min s1_min, Value.max s0_max s1_max)
   (* bounds never prove a float comparison true: a NaN compares false *)
   | Op.Cmplt ->
@@ -2674,6 +2588,106 @@ and binary_bounds u (s0_min, s0_max) (s1_min, s1_max) =
           if Value.to_bool s0_max then s1_max else s0_max )
   | _ -> None
 
+(* Bounds read only the sources their rule needs, so they recurse rather than
+   fill the whole graph below. A node's bounds, and those of an operand an
+   operation commits to its type, are at their width. *)
+let rec min_max u =
+  let b = u.memos.min_max_memo in
+  if b != unset_bounds then b
+  else
+    let b = at_width u.dtype (compute_min_max u) in
+    (own_memos u).min_max_memo <- b;
+    b
+
+and operand_bounds u s =
+  let operands =
+    if Op.Set.mem u.op Op.Set.comparison then promo_dtype u.src else u.dtype
+  in
+  match (u.op, u.src) with
+  (* a count is a number of bits, read at no width but its own *)
+  | (Op.Shl | Op.Shr), [ _; c ] when c == s -> min_max s
+  | _ ->
+      if Dtype.equal s.dtype Dtype.Weak_float && Dtype.mem operands Dtype.floats
+      then rounded operands (min_max s)
+      else at_width operands (min_max s)
+
+and compute_min_max u : Dtype.value * Dtype.value =
+  let dt = u.dtype in
+  let bounds x = operand_bounds u x in
+  let binary =
+    match u.src with
+    | [ x; y ] when Op.Set.mem u.op Op.Set.binary ->
+        if Dtype.is_float dt then float_bounds u.op dt (bounds x) (bounds y)
+        else binary_bounds u (bounds x) (bounds y)
+    | _ -> None
+  in
+  match binary with Some b -> b | None -> node_bounds u
+
+(* The bounds of a node no binary rule bounds. *)
+and node_bounds u =
+  let dt = u.dtype in
+  let bounds x = operand_bounds u x in
+  let src0 () = first u.op u.src in
+  match (u.op, u.arg) with
+  | Op.Where, _ -> (
+      match u.src with
+      (* an integer [where (a < b) a b] is the minimum of [a] and [b] *)
+      | [ { op = Op.Cmplt; src = [ a; b ]; _ }; x; y ]
+        when Dtype.is_int dt && a == x && b == y ->
+          let (x0, x1), (y0, y1) = (bounds x, bounds y) in
+          (Value.min x0 y0, Value.min x1 y1)
+      | [ c; x; y ] ->
+          let (x0, x1), (y0, y1) = (selected c (bounds x) x, bounds y) in
+          (Value.min x0 y0, Value.max x1 y1)
+      | _ -> invalid_arg "where needs three sources")
+  | op, Param { vmin_vmax = Some b; _ } when Op.Set.mem op Op.Set.defines -> b
+  | (Op.Range | Op.Special), _ when not (Dtype.equal dt Dtype.Void) ->
+      (`Int Bigint.zero, snd (min_max (sub (src0 ()) (int 1))))
+  | Op.Stack, _ when not (List.is_empty u.src) ->
+      let los, his = List.split (List.map bounds u.src) in
+      (fst (extremes los), snd (extremes his))
+  (* an ungated load from a constant table, every coordinate valid, is one of
+     its values *)
+  | Op.Load, _ -> (
+      match u.src with
+      | [ i ] when i.op = Op.Index && not (masked_read i) ->
+          table_bounds dt (buf_uop i)
+      | _ -> unbounded dt)
+  | Op.Const, Const ((`Bool _ | `Int _) as c) -> (c, c)
+  | Op.Const, Const (`Float x) when not (Float.is_nan x) -> (`Float x, `Float x)
+  (* a pad adds zeros, as does a read at a masked coordinate *)
+  | Op.Pad, _ -> with_zero (bounds (src0 ()))
+  | Op.Index, _ when masked_read u -> with_zero (bounds (src0 ()))
+  | ( ( Op.Index | Op.Stage | Op.After | Op.Detach | Op.Copy
+      | Op.Contiguous_backward ),
+      _ ) ->
+      bounds (src0 ())
+  | op, _ when Op.Set.mem op Op.Set.movement -> bounds (src0 ())
+  | Op.Trunc, _ ->
+      let trunc = function `Float x -> `Float (Float.trunc x) | v -> v in
+      let lo, hi = bounds (src0 ()) in
+      (trunc lo, trunc hi)
+  | Op.Neg, _ when Dtype.is_float dt ->
+      let lo, hi = bounds (src0 ()) in
+      (Value.( ~- ) hi, Value.( ~- ) lo)
+  | Op.Cast, _ -> (
+      let x = src0 () in
+      match cast_bounds x.dtype dt (min_max x) with
+      | Some b -> b
+      | None -> unbounded dt)
+  | _ -> unbounded dt
+
+(* Where a float comparison [a < b] holds, neither operand is NaN, [a] is below
+   [b]'s greatest value and [b] above [a]'s least: [selected c (lo, hi) t] is
+   [t]'s bounds [(lo, hi)] narrowed so, where [c] selects [t]. *)
+and selected c (lo, hi) t =
+  match (c.op, c.src) with
+  | Op.Cmplt, [ a; b ] when Dtype.is_float a.dtype ->
+      if t == a then (lo, Value.min hi (snd (min_max b)))
+      else if t == b then (Value.max lo (fst (min_max a)), hi)
+      else (lo, hi)
+  | _ -> (lo, hi)
+
 let vmin u = fst (min_max u)
 let vmax u = snd (min_max u)
 
@@ -2688,7 +2702,8 @@ let fits_no_int u =
     Bigint.numbits (Value.to_z b) <= Dtype.bitsize Dtype.Weak_int / 2
   in
   overflows u Dtype.Int64 && overflows u Dtype.Uint64
-  && known (vmin u) && known (vmax u)
+  && known (vmin u)
+  && known (vmax u)
 
 let exact dt vs =
   (not (Dtype.mem dt Dtype.ints))
@@ -2755,13 +2770,13 @@ let rec ended_ranges u =
   if l != unset_ranges then l
   else
     let l =
-      match u.op with
-      | Op.End -> List.filter (fun r -> r.op = Op.Range) (List.drop 1 u.src)
-      | Op.Backedge -> ( match u.src with _ :: loop :: _ -> [ loop ] | _ -> [])
-      | op when Option.is_some (range_start op) ->
-          List.drop (Option.get (range_start op)) u.src
-      | Op.After -> List.concat_map ended_ranges (List.drop 1 u.src)
-      | Op.Barrier -> List.concat_map ended_ranges u.src
+      match (u.op, range_start u.op) with
+      | Op.End, _ -> List.filter (fun r -> r.op = Op.Range) (List.drop 1 u.src)
+      | Op.Backedge, _ -> (
+          match u.src with _ :: loop :: _ -> [ loop ] | _ -> [])
+      | _, Some i -> List.drop i u.src
+      | Op.After, _ -> List.concat_map ended_ranges (List.drop 1 u.src)
+      | Op.Barrier, _ -> List.concat_map ended_ranges u.src
       | _ -> []
     in
     (own_memos u).ended_ranges_memo <- l;
@@ -2810,9 +2825,8 @@ let range_str ?(color = false) u =
 
 let compare_range_arg r0 r1 =
   let id0, t0 = range_arg r0 and id1, t1 = range_arg r1 in
-  match Axis_type.compare t0 t1 with
-  | 0 -> List.compare Int.compare id0 id1
-  | c -> c
+  let c = Axis_type.compare t0 t1 in
+  if c <> 0 then c else List.compare Int.compare id0 id1
 
 let multirange_str ?color ?pad rs =
   let s =
@@ -2838,7 +2852,6 @@ let param_arg_of u =
 let sink ?kernel us =
   v Op.Sink ~src:us
     ~arg:(match kernel with Some k -> Kernel k | None -> No_arg)
-
 
 let broadcast u n =
   if n = 1 then u else v Op.Stack ~src:(List.init n (fun _ -> u))
@@ -2866,6 +2879,7 @@ let after_disjoint u = function
 
 let is_disjoint u =
   u.op = Op.After && match u.arg with Disjoint -> true | _ -> false
+
 let group = function [ u ] -> u | us -> after (v Op.Stack) us
 
 let is_group u =
@@ -2886,7 +2900,9 @@ let barrier u rest = v Op.Barrier ~src:(u :: rest)
 let cconst dt c = v Op.Cast ~src:[ const c ] ~arg:(Dtype dt)
 
 let range ?(axis_type = Axis_type.Loop) ?(dtype = Dtype.Weak_int) end_ axis_id =
-  v Op.Range ~src:[ sint_to_uop ~dtype end_ ] ~arg:(Range { axis_id; axis_type })
+  v Op.Range
+    ~src:[ sint_to_uop ~dtype end_ ]
+    ~arg:(Range { axis_id; axis_type })
 
 let loop ?(deps = []) axis =
   range ~dtype:Void (Sym (after (v Op.Noop) deps)) [ axis ]
@@ -2905,7 +2921,7 @@ let stage ?opts u ranges =
   v Op.Stage ~src:(u :: ranges)
     ~arg:(match opts with Some o -> Stage o | None -> No_arg)
 
-(* Devices *)
+(* Placement *)
 
 let rec device u =
   memoized ~calls:Enter ~unset:unset_device
@@ -2927,6 +2943,13 @@ let on_disk u =
 
 let is_virtual u = Option.is_none (device u) || Dtype.mem u.dtype Dtype.weaks
 
+let copy_to_device u d =
+  if Helpers.is_disk_device d then
+    invalid_arg "cannot copy to a disk; store into a disk buffer instead";
+  if Dtype.mem u.dtype Dtype.weaks then
+    invalid_argf "cannot store a weak %s" (repr_dtype u.dtype);
+  v Op.Copy ~src:[ u ] ~arg:(Device d)
+
 let rec addrspace u =
   memoized ~calls:Enter ~unset:unset_addrspace
     ~get:(fun n -> n.memos.addrspace_memo)
@@ -2944,16 +2967,20 @@ and compute_addrspace u =
   | (Op.Index | Op.Cast | Op.After | Op.Reduce | Op.End), _ ->
       addrspace (first u.op u.src)
   | op, _ when Op.Set.mem op Op.Set.movement -> addrspace (first u.op u.src)
-  | op, _
-    when op = Op.Stack || op = Op.Wmma || Op.Set.mem op Op.Set.elementwise -> (
-      match List.filter_map addrspace u.src with
-      | a :: rest when List.for_all (( = ) a) rest -> Some a
-      | _ -> None)
+  | (Op.Stack | Op.Wmma), _ -> shared_addrspace u
+  | op, _ when Op.Set.mem op Op.Set.elementwise -> shared_addrspace u
   | _ -> None
 
-(* The nodes of the value [u] computes: the effects an after orders it after,
-   as the store of [after n [x[i] = y[i]]], and a call's body are no part of
-   it. *)
+(* The address space all of [u]'s sources that live somewhere share. *)
+and shared_addrspace u =
+  match List.filter_map addrspace u.src with
+  | a :: rest when List.for_all (( = ) a) rest -> Some a
+  | _ -> None
+
+(* Loop bounds *)
+
+(* The nodes of the value [u] computes: the effects an after orders it after, as
+   the store of [after n [x[i] = y[i]]], and a call's body are no part of it. *)
 let value_nodes u =
   let seen = Tbl.create 16 in
   let rec walk acc u =
@@ -2970,9 +2997,9 @@ let value_nodes u =
   in
   walk [] u
 
-(* A scheduled kernel reads memory through bare indices, which become loads
-   once loads are explicit: an index into global or workgroup storage reads
-   memory as a load does. *)
+(* A scheduled kernel reads memory through bare indices, which become loads once
+   loads are explicit: an index into global or workgroup storage reads memory as
+   a load does. *)
 let reads_memory u =
   u.op = Op.Load
   || u.op = Op.Index
@@ -2981,6 +3008,7 @@ let reads_memory u =
           [ Some Dtype.Global; Some Dtype.Local ]
 
 let bound_loads r =
+  (* raises unless [r] is a range *)
   ignore (range_arg r);
   match r.src with
   | [ bound ] -> List.exists reads_memory (value_nodes bound)
@@ -2989,6 +3017,7 @@ let bound_loads r =
 (* A loop's source is a [Noop], or one ordered after effects: it has no bound,
    so no launch knows one. *)
 let known_at_launch r =
+  (* raises unless [r] is a range *)
   ignore (range_arg r);
   match r.src with
   | [ bound ] when (without_after bound).op <> Op.Noop ->
@@ -2996,17 +3025,19 @@ let known_at_launch r =
       not (List.exists reads (value_nodes bound))
   | _ -> false
 
+(* Storage *)
+
+let size_src = function None -> v Op.Stack | Some n -> int n
+
 let rec has_buffer_identity ?(after_ok = false) u =
   match u.op with
   | Op.Reshape -> has_buffer_identity ~after_ok (first u.op u.src)
   | Op.After when after_ok -> has_buffer_identity ~after_ok (first u.op u.src)
   | op -> Op.Set.mem op Op.Set.defines && addrspace u <> Some Dtype.Alu
 
-(* Movement *)
-
-(* Each node walked keeps the storage found: the n stores into one buffer
-   target a chain of n afters, which their storage bases then walk once in all,
-   not once each. *)
+(* Each node walked keeps the storage found: the n stores into one buffer target
+   a chain of n afters, which their storage bases then walk once in all, not
+   once each. *)
 let storage_base u =
   let strips n =
     match n.op with
@@ -3027,56 +3058,11 @@ let needs_storage u =
   (not (is_virtual u))
   && ((storage_base u).op = Op.Alloc || not (has_buffer_identity u))
 
-(* Data types *)
-
-let bitcast x dt =
-  if Dtype.mem x.dtype Dtype.weaks || Dtype.mem dt Dtype.weaks then
-    invalid_argf "a bitcast needs committed types, not %s to %s"
-      (repr_dtype x.dtype) (repr_dtype dt);
-  if Dtype.equal x.dtype dt then x else v Op.Bitcast ~src:[ x ] ~arg:(Dtype dt)
-
-let commit_dtype ?default_int x =
-  if Dtype.equal x.dtype Dtype.Weak_int then
-    Dtype.commit_int ?default_int (Value.to_z (vmin x)) (Value.to_z (vmax x))
-  else Dtype.strong x.dtype
-
-let widens x =
-  x.op = Op.Cast
-  &&
-  let s = (nth x 0).dtype and d = x.dtype in
-  (not (Dtype.equal s Dtype.Bool))
-  && (not (Dtype.mem s Dtype.weaks))
-  && (not (Dtype.mem d Dtype.weaks))
-  && Dtype.itemsize s < Dtype.itemsize d
-  && Dtype.can_lossless_cast s d
-
-let element_size x =
-  if Dtype.mem x.dtype Dtype.weaks then
-    invalid_argf "a %s has no size" (repr_dtype x.dtype);
-  Dtype.itemsize x.dtype
-
 let contiguous x =
   if Dtype.mem x.dtype Dtype.weaks then x
   else if x.op = Op.Stage || Option.is_none (device x) || has_buffer_identity x
   then x
   else v Op.Stage ~src:[ x ]
-
-let usum x ys = List.fold_left add x ys
-let uprod x ys = List.fold_left mul x ys
-let uand x ys = List.fold_left bitwise_and x ys
-
-(* Devices *)
-
-let size_src = function None -> v Op.Stack | Some n -> int n
-
-let copy_to_device u d =
-  if Helpers.is_disk_device d then
-    invalid_arg "cannot copy to a disk; store into a disk buffer instead";
-  if Dtype.mem u.dtype Dtype.weaks then
-    invalid_argf "cannot store a weak %s" (repr_dtype u.dtype);
-  v Op.Copy ~src:[ u ] ~arg:(Device d)
-
-(* Storage *)
 
 let unique = Atomic.make 0
 let unique_num () = Atomic.fetch_and_add unique 1
@@ -3087,9 +3073,9 @@ let rec take_unique n =
   if next <= n && not (Atomic.compare_and_set unique next (n + 1)) then
     take_unique n
 
-let param_arg ?vmin_vmax ?name
-    ?(addrspace = Dtype.Global) ?device ?(volatile = false)
-    ?(bind_on_realize = false) ?bound ?(phase = 0) ?(align = 16) ~slot dtype =
+let param_arg ?vmin_vmax ?name ?(addrspace = Dtype.Global) ?device
+    ?(volatile = false) ?(bind_on_realize = false) ?bound ?(phase = 0)
+    ?(align = 16) ~slot dtype =
   if not (List.mem align [ 1; 2; 4; 8; 16 ]) then
     invalid_argf "alignment %d is not a power of two up to 16" align;
   let step = min (Dtype.itemsize dtype) align in
@@ -3129,14 +3115,43 @@ let new_buffer ?slot ?phase ?align d size dt =
 
 let set ?(ends = []) p x = after (first p.op p.src) [ end_ (store p x) ends ]
 
+(* Committed types *)
+
+let bitcast x dt =
+  if Dtype.mem x.dtype Dtype.weaks || Dtype.mem dt Dtype.weaks then
+    invalid_argf "a bitcast needs committed types, not %s to %s"
+      (repr_dtype x.dtype) (repr_dtype dt);
+  if Dtype.equal x.dtype dt then x else v Op.Bitcast ~src:[ x ] ~arg:(Dtype dt)
+
+let commit_dtype ?default_int x =
+  if Dtype.equal x.dtype Dtype.Weak_int then
+    Dtype.commit_int ?default_int (Value.to_z (vmin x)) (Value.to_z (vmax x))
+  else Dtype.strong x.dtype
+
+let widens x =
+  x.op = Op.Cast
+  &&
+  let s = (nth x 0).dtype and d = x.dtype in
+  (not (Dtype.equal s Dtype.Bool))
+  && (not (Dtype.mem s Dtype.weaks))
+  && (not (Dtype.mem d Dtype.weaks))
+  && Dtype.itemsize s < Dtype.itemsize d
+  && Dtype.can_lossless_cast s d
+
+let element_size x =
+  if Dtype.mem x.dtype Dtype.weaks then
+    invalid_argf "a %s has no size" (repr_dtype x.dtype);
+  Dtype.itemsize x.dtype
+
 (* Variables *)
 
 let variable ?(dtype = Dtype.Weak_int) name lo hi =
-  v Op.Param ~src:[ size_src None ]
+  v Op.Param
+    ~src:[ size_src None ]
     ~arg:
       (Param
-         (param_arg ~vmin_vmax:(lo, hi) ~name
-            ~addrspace:Dtype.Alu ~slot:(-1) dtype))
+         (param_arg ~vmin_vmax:(lo, hi) ~name ~addrspace:Dtype.Alu ~slot:(-1)
+            dtype))
 
 let expr u =
   match (u.op, u.arg) with
@@ -3146,6 +3161,18 @@ let expr u =
   | op, _ -> invalid_argf "%s has no name" (Op.name op)
 
 (* Divisibility *)
+
+let as_value (c : Dtype.const) : Dtype.value =
+  match c with
+  | `Invalid -> invalid_arg "Invalid is not a number"
+  | #Dtype.value as x -> x
+
+(* A constant that takes part in a greatest common divisor: an integer. *)
+let integer c =
+  match as_value c with
+  | `Float x when not (Float.is_integer x) ->
+      invalid_argf "%s is not an integer" (repr_const c)
+  | v -> Value.to_z v
 
 let rec const_factor u : Bigint.t =
   match u.op with
@@ -3157,18 +3184,6 @@ let rec const_factor u : Bigint.t =
       else Bigint.one
   | _ -> Bigint.one
 
-and as_value (c : Dtype.const) : Dtype.value =
-  match c with
-  | `Invalid -> invalid_arg "Invalid is not a number"
-  | #Dtype.value as x -> x
-
-(* A constant that takes part in a greatest common divisor: an integer. *)
-and integer c =
-  match as_value c with
-  | `Float x when not (Float.is_integer x) ->
-      invalid_argf "%s is not an integer" (repr_const c)
-  | v -> Value.to_z v
-
 let pop_const ?(op = Op.Add) u : t * Dtype.const =
   match u.src with
   | [ x; c ] when Op.equal u.op op && c.op = Op.Const -> (x, value c)
@@ -3179,9 +3194,9 @@ let pop_const ?(op = Op.Add) u : t * Dtype.const =
 (* Correctly rounded folds
 
    [sin], [log2], [exp2] and a float [pow] are computed on integers and rounded
-   once, so that a folded constant is the same on every host: C libraries
-   differ in the last place, and glibc's [log2], [exp2] and [pow] round some
-   operands one unit off. *)
+   once, so that a folded constant is the same on every host: C libraries differ
+   in the last place, and glibc's [log2], [exp2] and [pow] round some operands
+   one unit off. *)
 
 (* [n * 2^e] rounded to the nearest float, ties to even, for [n >= 0]: a
    subnormal below the least normal, an infinity past the greatest float. *)
@@ -3206,17 +3221,18 @@ let round_scaled n e =
     in
     Float.ldexp (Bigint.to_float m) q
 
+(* [round_scaled] for an [n] of either sign. *)
 let round_signed n e =
   if Bigint.sign n < 0 then -.round_scaled (Bigint.neg n) e
   else round_scaled n e
 
 (* [ziv f] is the float that the bounds of [f w] round to, for the first [w] of
-   64, 128, 256, ... at which both round to one float. [f w] is [(n, err, e)],
-   a value within [err * 2^e] of [n * 2^e], where [err] shrinks against [n] as
-   [w] grows. It ends where the value is neither a float nor halfway between
-   two, true of every value it is given here: a logarithm, a power of two and a
-   power that are not exact are irrational. The bounds compare by their bits,
-   so that [-0.] and [0.] differ. *)
+   64, 128, 256, ... at which both round to one float. [f w] is [(n, err, e)], a
+   value within [err * 2^e] of [n * 2^e], where [err] shrinks against [n] as [w]
+   grows. It ends where the value is neither a float nor halfway between two,
+   true of every value it is given here: a logarithm, a power of two and a power
+   that are not exact are irrational. The bounds compare by their bits, so that
+   [-0.] and [0.] differ. *)
 let rec ziv ?(w = 64) f =
   let n, err, e = f w in
   let lo = round_signed Bigint.(n - err) e
@@ -3226,9 +3242,9 @@ let rec ziv ?(w = 64) f =
 
 (* [atanh_fixed num den w] is [atanh (num / den) * 2^w] for [0 <= num / den <=
    1/3], truncated, and a bound on its error in units: the sum of [s^(2k+1) /
-   (2k+1)], each power truncated from the last. A power's error stays below
-   [1 / (1 - s^2)], under 2 units, a term's below 3, and the terms dropped
-   once a power is 0 sum below 3. *)
+   (2k+1)], each power truncated from the last. A power's error stays below [1 /
+   (1 - s^2)], under 2 units, a term's below 3, and the terms dropped once a
+   power is 0 sum below 3. *)
 let atanh_fixed num den w =
   let num2 = Bigint.(num * num) and den2 = Bigint.(den * den) in
   let rec sum acc t k =
@@ -3266,12 +3282,12 @@ let log2_fixed m e w =
 
 (* [exp2_fixed z z_err w] is [2^(z * 2^-w)] as [ziv] takes it, where [z] is
    within [z_err] units of the exponent: [2^k * e^t] for [k] the floor of the
-   exponent and [t] its fraction times ln 2, [0 <= t < 0.7], by its series,
-   each term truncated from the last. With [t]'s error [t_err], a term's error
-   stays below [t_err + 3] and the terms dropped sum below [2 (t_err + 3)]; an
+   exponent and [t] its fraction times ln 2, [0 <= t < 0.7], by its series, each
+   term truncated from the last. With [t]'s error [t_err], a term's error stays
+   below [t_err + 3] and the terms dropped sum below [2 (t_err + 3)]; an
    exponent's error of one unit moves the result, below [2^(k+1)], by under 2
-   units. [k] saturates at [+-2000], where the power rounds to an infinity or
-   0 as it does past them. *)
+   units. [k] saturates at [+-2000], where the power rounds to an infinity or 0
+   as it does past them. *)
 let exp2_fixed z z_err w =
   let k = Bigint.shift_right z w in
   let frac = Bigint.(z - shift_left k w) in
@@ -3348,17 +3364,17 @@ let odd_mantissa x =
   (Bigint.shift_right m z, e + z)
 
 (* [|x|^y] for finite [x <> 0] and [y <> 0], where [x < 0] only with an integer
-   [y]. With [|x| = mx * 2^ex] and [y = a / 2^tb], [mx] and [a] odd or [tb] 0:
+   [y]. With [|x| = mx * 2^ex] and [y = a / 2^tb], [mx] and [a] odd or [tb] 0, a
+   power of two, [mx = 1], is [2^(ex y)], exact where [ex y] is an integer.
 
-   - a power of two, [mx = 1], is [2^(ex y)], exact where [ex y] is an
-     integer;
-   - [ziv] ends unless the power is halfway between two floats, an odd integer
-     of 54 bits times a power of two: so a power [r^a * 2^(ex y)] for
-     [mx = r^(2^tb)], [a > 0] and [r^a] below [2^54] is computed exactly. Any
-     other power is a float, or no float and no midpoint, or irrational;
-   - [ziv] computes it as [2^(y log2 |x|)], the logarithm to [log2 |y|] more
-     bits. Where the exponent is past 1100 in magnitude, the power is an
-     infinity or 0. *)
+   [ziv] ends unless the power is halfway between two floats, an odd integer of
+   54 bits times a power of two: so a power [r^a * 2^(ex y)], for [r] the
+   [2^tb]th root of [mx], [a > 0] and [r^a] below [2^54], is computed exactly.
+   Any other power is a float, or no float and no midpoint, or irrational.
+
+   Otherwise [ziv] computes the power as [2^(y log2 |x|)], the logarithm to
+   [log2 |y|] more bits. Where the exponent is past 1100 in magnitude, the power
+   is an infinity or 0. *)
 let float_pow fx fy =
   let mx, ex = odd_mantissa (Float.abs fx) in
   let my, ey = odd_mantissa (Float.abs fy) in
@@ -3369,7 +3385,9 @@ let float_pow fx fy =
   let exact_root () =
     let nb = Bigint.numbits mx and cap = 54 lsl tb in
     if
-      tb > 6 || Bigint.sign a <= 0 || ex mod (1 lsl tb) <> 0
+      tb > 6
+      || Bigint.sign a <= 0
+      || ex mod (1 lsl tb) <> 0
       || Bigint.(geq (of_int (Int.pred nb) * a) (of_int cap))
     then None
     else Option.map (fun r -> (r, Bigint.to_int a)) (iroot mx (1 lsl tb))
@@ -3399,13 +3417,12 @@ let float_pow fx fy =
               let z_err = Bigint.(shift_right (abs a * l_err) tb + of_int 2) in
               exp2_fixed z z_err wl)
 
-let is_number u i = number_at u.op u.src i
-
 (* Whether [b ** e] can be computed exactly: a base of 0, 1 or -1 stays small at
    any exponent, and otherwise each step of a power adds its base's bits. *)
 let exact_power b e =
   let b = Bigint.abs (Value.to_z b) and e = Value.to_z e in
-  Bigint.leq b Bigint.one || Bigint.sign e < 0
+  Bigint.leq b Bigint.one
+  || Bigint.sign e < 0
   || Bigint.leq
        (Bigint.mul e (Bigint.of_int (Bigint.numbits b)))
        (Bigint.of_int max_exact_shift)
@@ -3414,27 +3431,30 @@ let py_pow (x : Dtype.value) (y : Dtype.value) : Dtype.value =
   match (x, y) with
   | (`Bool _ | `Int _), (`Bool _ | `Int _) ->
       let b = Value.to_z x and e = Value.to_z y in
-      if Bigint.geq e Bigint.zero && not (Bigint.leq (Bigint.abs b) Bigint.one) then (
-        if not (exact_power x y) then
-          invalid_argf "a power %s ** %s, of no width, has no value"
-            (Bigint.to_string b) (Bigint.to_string e);
-        `Int (Bigint.pow b (Bigint.to_int e)))
-      else if Bigint.geq e Bigint.zero then
+      let even = Bigint.divisible e (Bigint.of_int 2) in
+      let small = Bigint.leq (Bigint.abs b) Bigint.one in
+      if Bigint.sign e < 0 then
+        (* a negative power truncates toward 0, which only 1 and -1 escape *)
+        `Int
+          (if not (Bigint.equal (Bigint.abs b) Bigint.one) then Bigint.zero
+           else if even then Bigint.one
+           else b)
+      else if small then
         (* 0, 1 and -1 stay small at any exponent *)
         `Int
           (if Bigint.sign b = 0 then
              if Bigint.sign e = 0 then Bigint.one else Bigint.zero
-           else if Bigint.divisible e (Bigint.of_int 2) then Bigint.one
+           else if even then Bigint.one
            else b)
-      else if Bigint.equal (Bigint.abs b) Bigint.one then
-        (* a negative power truncates toward 0, which only 1 and -1 escape *)
-        `Int (if Bigint.divisible e (Bigint.of_int 2) then Bigint.one else b)
-      else `Int Bigint.zero
+      else if not (exact_power x y) then
+        invalid_argf "a power %s ** %s, of no width, has no value"
+          (Bigint.to_string b) (Bigint.to_string e)
+      else `Int (Bigint.pow b (Bigint.to_int e))
   | _ ->
       let fx = Value.to_float x and fy = Value.to_float y in
       (* C's pow is Python's, except that a zero to a negative power raises in
-         Python, which the folding catches as an infinity. Where an operand is
-         a zero, an infinity or a NaN, and for a negative [x] to a power that is
+         Python, which the folding catches as an infinity. Where an operand is a
+         zero, an infinity or a NaN, and for a negative [x] to a power that is
          not an integer, C's pow gives the value IEEE states. *)
       if Float.equal fx 0. && fy < 0. then `Float Float.infinity
       else if
@@ -3451,13 +3471,17 @@ let py_pow (x : Dtype.value) (y : Dtype.value) : Dtype.value =
    greatest quotient of a float by pi/2, about 2^1024, is far below the smallest
    remainder of a float, about 2^-62. *)
 let half_pi_bits = 1200
+
 let half_pi =
   Bigint.of_string
-    "0x1921fb54442d18469898cc51701b839a252049c1114cf98e804177d4c76273644a\
-     29410f31c6809bbdf2a33679a748636605614dbe4be286e9fc26adadaa3848bc90\
-     b6aecc4bcfd8de89885d34c6fdad617feb96de80d6fdbdc70d7f6b5133f4b5d3e4\
-     822f8963fcc9250cca3d9c8b67b8400f97142c77e0b31b4906c38aba734d22c7f5\
-     1fa499ebf06caba47b9475b2c38c5e6ac410b"
+    (String.concat ""
+       [
+         "0x1921fb54442d18469898cc51701b839a252049c1114cf98e804177d4c76273644a";
+         "29410f31c6809bbdf2a33679a748636605614dbe4be286e9fc26adadaa3848bc90";
+         "b6aecc4bcfd8de89885d34c6fdad617feb96de80d6fdbdc70d7f6b5133f4b5d3e4";
+         "822f8963fcc9250cca3d9c8b67b8400f97142c77e0b31b4906c38aba734d22c7f5";
+         "1fa499ebf06caba47b9475b2c38c5e6ac410b";
+       ])
 
 (* The bits [sine] keeps of a reduced argument. *)
 let sine_precision = 192
@@ -3504,6 +3528,7 @@ let sine x =
     in
     if negative <> Float.sign_bit x then -.y else y
 
+(* The operands of [op], which takes integers alone. *)
 let int_operands op (x : Dtype.value) (y : Dtype.value) =
   match (x, y) with
   | `Float _, _ | _, `Float _ -> invalid_argf "%s needs integers" (Op.name op)
@@ -3513,9 +3538,11 @@ let int_operands op (x : Dtype.value) (y : Dtype.value) =
 let shift_operands op x y =
   let a, b = int_operands op x y in
   if Bigint.sign b < 0 then
-    invalid_argf "a shift by a negative count, %s, has no value" (Bigint.to_string b);
+    invalid_argf "a shift by a negative count, %s, has no value"
+      (Bigint.to_string b);
   (a, shift_count b)
 
+(* A bitwise [op]: [fb] on booleans, [fz] on integers. *)
 let bitwise op fb fz (x : Dtype.value) (y : Dtype.value) : Dtype.value =
   match (x, y) with
   | `Bool a, `Bool b -> `Bool (fb a b)
@@ -3523,6 +3550,8 @@ let bitwise op fb fz (x : Dtype.value) (y : Dtype.value) : Dtype.value =
       let a, b = int_operands op x y in
       `Int (fz a b)
 
+(* [op] on values of no width: integers exactly, floats as doubles, each
+   operation rounded to the nearest double. *)
 let python_alu op (args : Dtype.value list) : Dtype.value =
   let unary f =
     match args with
@@ -3538,7 +3567,8 @@ let python_alu op (args : Dtype.value list) : Dtype.value =
   | Op.Log2 ->
       unary (fun x ->
           if Value.( < ) (`Int Bigint.zero) x then `Float (py_log2 x)
-          else if Value.( = ) x (`Int Bigint.zero) then `Float Float.neg_infinity
+          else if Value.( = ) x (`Int Bigint.zero) then
+            `Float Float.neg_infinity
           else `Float Dtype.nan)
   | Op.Exp2 -> unary py_exp2
   | Op.Sqrt ->
@@ -3629,6 +3659,29 @@ let pow_wrapped b e bits =
   in
   go e
 
+(* [op] on [args] for a result of [dt]: a float multiply-add rounds once
+   ([mulacc]), and when [truncated] a power or a left shift at a committed
+   integer type keeps only the bits [dt] holds. Other operations are
+   [python_alu]'s. *)
+let fold_value ~truncated op dt args : Dtype.value =
+  match (op, args) with
+  | Op.Mulacc, [ a; b; c ] when Dtype.is_float dt ->
+      let f = Value.to_float in
+      `Float (mulacc ~truncated dt (f a) (f b) (f c))
+  (* a power truncated to a committed integer keeps its low bits alone, so that
+     a large exponent folds in its bits' count of steps *)
+  | Op.Pow, [ ((`Int _ | `Bool _) as b); ((`Int _ | `Bool _) as e) ]
+    when truncated && Dtype.mem dt Dtype.ints
+         && Bigint.geq (Value.to_z e) Bigint.zero ->
+      `Int (pow_wrapped (Value.to_z b) (Value.to_z e) (8 * Dtype.itemsize dt))
+  (* a left shift's value is 0 once its count passes the width, and a huge count
+     leaves the exact shift out of memory *)
+  | Op.Shl, [ (`Int _ | `Bool _); ((`Int _ | `Bool _) as k) ]
+    when truncated && Dtype.mem dt Dtype.ints
+         && Bigint.geq (Value.to_z k) (Bigint.of_int (Dtype.bitsize dt)) ->
+      `Int Bigint.zero
+  | _ -> python_alu op args
+
 let exec_alu ?(truncate_output = true) op dt (args : Dtype.const list) :
     Dtype.const =
   let truncate (x : Dtype.value) : Dtype.const =
@@ -3646,50 +3699,28 @@ let exec_alu ?(truncate_output = true) op dt (args : Dtype.const list) :
         Dtype.const dt x
     | x -> truncate x
   in
-  if
-    Op.Set.mem op Op.Set.binary
-    && List.exists (function `Invalid -> true | _ -> false) args
-  then `Invalid
-  else
-    match (op, args) with
-    | Op.Where, [ c; x; y ] -> (
-        match if Value.to_bool (as_value c) then x else y with
-        | `Invalid -> `Invalid
-        | #Dtype.value as v -> move v)
-    | _ ->
-        let args = List.map as_value args in
-        let is_nan = function `Float f -> Float.is_nan f | _ -> false in
-        (* The NaN of an invalid operation is the canonical one, whatever the
-           host's FPU makes of it: x86 gives a negative NaN. *)
-        let v =
-          match (op, args) with
-          | Op.Mulacc, [ a; b; c ] when Dtype.is_float dt ->
-              let f = Value.to_float in
-              `Float (mulacc ~truncated:truncate_output dt (f a) (f b) (f c))
-          (* a power truncated to a committed integer keeps its low bits alone,
-             so that a large exponent folds in its bits' count of steps *)
-          | Op.Pow, [ ((`Int _ | `Bool _) as b); ((`Int _ | `Bool _) as e) ]
-            when truncate_output
-                 && Dtype.mem dt Dtype.ints
-                 && Bigint.geq (Value.to_z e) Bigint.zero ->
-              `Int
-                (pow_wrapped (Value.to_z b) (Value.to_z e)
-                   (8 * Dtype.itemsize dt))
-          (* a left shift's value is 0 once its count passes the width, and
-             a huge count leaves the exact shift out of memory *)
-          | Op.Shl, [ (`Int _ | `Bool _); ((`Int _ | `Bool _) as k) ]
-            when truncate_output
-                 && Dtype.mem dt Dtype.ints
-                 && Bigint.geq (Value.to_z k) (Bigint.of_int (Dtype.bitsize dt)) ->
-              `Int Bigint.zero
-          | _ -> python_alu op args
-        in
-        let v =
-          match v with
-          | v when is_nan v && not (List.exists is_nan args) -> `Float Dtype.nan
-          | v -> v
-        in
-        if Op.equal op Op.Neg then move v else truncate v
+  match (op, args) with
+  | _
+    when Op.Set.mem op Op.Set.binary
+         && List.exists (function `Invalid -> true | _ -> false) args ->
+      `Invalid
+  | Op.Where, [ c; x; y ] -> (
+      match if Value.to_bool (as_value c) then x else y with
+      | `Invalid -> `Invalid
+      | #Dtype.value as v -> move v)
+  | _ ->
+      let args = List.map as_value args in
+      let v = fold_value ~truncated:truncate_output op dt args in
+      (* The NaN of an invalid operation is the canonical one, whatever the
+         host's FPU makes of it: x86 gives a negative NaN. *)
+      let v =
+        if is_nan_value v && not (List.exists is_nan_value args) then
+          `Float Dtype.nan
+        else v
+      in
+      if Op.equal op Op.Neg then move v else truncate v
+
+let is_number u i = number_at u.op u.src i
 
 (* Patterns *)
 
