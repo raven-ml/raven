@@ -244,6 +244,19 @@ let check_dtypes context u x =
                 context path name at dtype)
     x ()
 
+(* [check_gradient context u g] refuses a start whose gradient [g] is not finite
+   at a chain: a sampler would scale or move by NaN with no word. *)
+let check_gradient context u g =
+  let ok = finite u g in
+  let c = (Nx.shape ok).(0) in
+  let chain = Nx.arange_at (Nx.beside ok) Nx.int32 0 c 1 in
+  Nx.check P.tensor ok chain (fun _ chain ->
+      Invalid_argument
+        (Printf.sprintf
+           "%s: the density's gradient is not finite at chain %ld; a chain \
+            starts where its gradient is finite"
+           context (Nx.item [] chain)))
+
 (* [check_start context l] refuses a start whose log density [l] is [-inf] at a
    chain: no transition is defined from a point of zero density. *)
 let check_start context l =

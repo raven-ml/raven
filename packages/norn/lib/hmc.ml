@@ -89,12 +89,13 @@ let init u ?(accept = 0.8) ?(rank = 2) ?geometry lp position =
   let l, g = Rows.evaluate context u lp position in
   Rows.check_range context l;
   Rows.check_start context l;
+  Rows.check_gradient context u g;
   let dt = Nx.dtype l and on = Nx.beside l in
   (* Orthonormal directions number at most a chain's float elements. *)
   let rank = min rank (Rows.elements u c position) in
   let geometry =
     match geometry with
-    | Some g -> g
+    | Some g -> Gaussian.geometry context u ~rank position g
     | None ->
         (* The chains' mean, and a variance per element that is the inverse of
            the gradient's root mean square over chains. *)
@@ -106,17 +107,7 @@ let init u ?(accept = 0.8) ?(rank = 2) ?geometry lp position =
               Nx.sqrt (Adapt.clip (Nx.recip rms)))
             g
         in
-        if rank = 0 then Gaussian.diagonal u dt ~mean ~scale
-        else
-          let directions =
-            P.map u
-              (fun _ t ->
-                Nx.zeros_at (Nx.beside t) (Nx.dtype t)
-                  (Array.append [| rank |] (Nx.shape t)))
-              mean
-          in
-          Gaussian.low_rank u ~mean ~scale ~directions
-            ~variances:(Nx.ones_at on dt [| rank |])
+        Gaussian.pad u rank (Gaussian.diagonal u dt ~mean ~scale)
   in
   let zero = Nx.zeros_at on dt [| c |] and no = Nx.zeros_at on Nx.bool [| c |] in
   {

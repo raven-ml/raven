@@ -186,6 +186,15 @@ let low_rank =
         (fun (_, v) ->
           raises_match (Exn.invalid_arg ~sub:"Norn.Gaussian.low_rank")
             (fun () -> low_rank two (vec v)));
+      test "raises for more directions than elements" (fun () ->
+          raises
+            (Invalid_argument
+               "Norn.Gaussian.low_rank: 5 directions exceed the mean's 4 float \
+                elements")
+            (fun () ->
+              low_rank
+                (Nx.ones Nx.float64 [| 5; 4 |])
+                (Nx.ones Nx.float64 [| 5 |])));
     ]
 
 let of_precision_refusals =

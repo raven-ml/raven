@@ -276,15 +276,8 @@ let pathfinder u ?(history = 6) ?(elbo_draws = 5) ~steps lp k start =
   if d = 0 then invalid_argf "%s: the position has no float element" context;
   let l0, g0 = Rows.evaluate context u lp start in
   Rows.check_range context l0;
-  let finite = Nx.logical_and (Nx.isfinite l0) (Rows.finite u g0) in
-  Nx.check P.tensor finite
-    (Nx.arange_at (Nx.beside l0) Nx.int32 0 c 1)
-    (fun _ i ->
-      Invalid_argument
-        (Printf.sprintf
-           "%s: the density or its gradient is not finite at chain %ld of the \
-            start"
-           context (Nx.item [] i)));
+  Rows.check_start context l0;
+  Rows.check_gradient context u g0;
   let at = Nx.beside l0 in
   let k = Nx.Rng.place at k in
   let xs = iterates u lp ~history ~steps c start in

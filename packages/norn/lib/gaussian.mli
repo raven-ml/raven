@@ -90,6 +90,26 @@ val rank : ('u, 'f, 'd) t -> int
 (** [rank g] is the number of [g]'s directions, also of Gaussians stacked on a
     chain axis. *)
 
+val pad : ('u, 'd) Nx.Ptree.t -> int -> ('u, 'f, 'd) t -> ('u, 'f, 'd) t
+(** [pad u k g] is the one Gaussian [g] with [k] directions, its own then zero
+    directions of variance [1], which change no covariance; [g] if it has [k]
+    or more. *)
+
+val geometry :
+  string ->
+  ('u, 'd) Nx.Ptree.t ->
+  rank:int ->
+  'u ->
+  ('u, 'f, 'd) t ->
+  ('u, 'f, 'd) t
+(** [geometry context u ~rank position g] is [g] as the given geometry of
+    chains at [position], with the larger of [rank] and its own directions
+    ({!pad}).
+
+    Raises [Invalid_argument] naming [context] if [g] is Gaussians stacked on
+    a leading axis, or if a tensor of its mean is not of the shape of a point
+    of [position], naming its path. *)
+
 (** {1:flat Flat rows}
 
     The samplers move in whitened coordinates held as one row per chain

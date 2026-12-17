@@ -139,6 +139,10 @@ val check_dtypes : string -> ('u, 'd) Nx.Ptree.t -> 'u -> unit
     the path of a float tensor of [x] whose dtype differs from the first float
     tensor's. *)
 
+val check_gradient : string -> ('u, 'd) Nx.Ptree.t -> 'u -> unit
+(** [check_gradient context u g] raises through {!Nx.check} at a chain whose
+    gradient [g] has an element that is not finite, naming it. *)
+
 val check_start : string -> (float, 'f, 'd) Nx.t -> unit
 (** [check_start context l] raises through {!Nx.check} at a chain whose log
     density [l] is [-inf], naming it. *)

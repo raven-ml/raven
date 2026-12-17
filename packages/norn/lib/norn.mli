@@ -1269,8 +1269,9 @@ module Gaussian : sig
       [0] to the number of elements, orthonormalised, and whose variances along
       them are [variances], of shape [[k]].
 
-      Raises [Invalid_argument] if [variances] is not of shape [[k]], and
-      through {!Nx.check} if one is not positive and finite. *)
+      Raises [Invalid_argument] if [variances] is not of shape [[k]], if [k]
+      exceeds the number of float elements, and through {!Nx.check} if one is
+      not positive and finite. *)
 
   val of_precision :
     ('u, 'd) Nx.Ptree.t ->
@@ -1514,19 +1515,27 @@ module Nuts : sig
     ('u, 'f, 'd) state
   (** [init u ?max_depth ?accept ?rank ?geometry lp start] is the state of
       chains at [start], a position. [max_depth] defaults to [10], [accept], the
-      acceptance warmup aims for, to [0.8], and [rank], the directions warmup
-      fits beside the diagonal, to [2]. Two directions gain correlated
+      acceptance warmup aims for, to [0.8], and [rank], the fewest directions
+      warmup fits beside the diagonal, to [2]. Two directions gain correlated
       posteriors several times their effective draws per gradient, at a cost
       linear in the dimension; a rank above a chain's number of float elements
-      is that number. Each chain's geometry is [geometry], which seeds every
-      chain, or a diagonal centred on the chain's start whose variance is the
-      inverse of the absolute gradient there, clipped to [[1e-20, 1e20]]; its
-      step size is [1].
+      is that number. Each chain's geometry starts as [geometry], one
+      Gaussian, or by default as a diagonal centred on the chain's start whose
+      variance is the inverse of the absolute gradient there, clipped to
+      [[1e-20, 1e20]]. Warmup fits the larger of [rank] and [geometry]'s
+      directions beside the diagonal; those a geometry or a fit lacks have
+      variance [1], which changes no covariance. Each chain's step size is
+      [1].
 
       Raises [Invalid_argument] if [max_depth < 1], [accept] is not in [(0, 1)],
       [rank < 0], if a tensor of [start] is not of a float dtype or not of its
-      first float tensor's, naming its path, if [lp] is NaN, [+inf] or [-inf] at
-      a chain, naming it, or if [lp] returns other than a 0-d tensor, as in
+      first float tensor's, naming its path, if [lp] is NaN, [+inf] or [-inf]
+      or its gradient is not finite at a chain, naming it, if a tensor of
+      [geometry]'s mean is not of a point's shape, naming its path, or
+      [geometry] is Gaussians stacked on a leading axis, as in
+      [Norn.Nuts.init: the geometry holds 4 Gaussians; pass one, and give each
+       problem its own in a map over runs], or if [lp] returns other than a
+      0-d tensor, as in
       [Norn.Nuts.init: the density returned shape [8] at a point; a density
        returns one log density, shape [], and what it captures is the same at
        every point: give each problem's data to a map around the run]. *)
@@ -1664,18 +1673,21 @@ module Hmc : sig
     ('u, 'f, 'd) state
   (** [init u ?accept ?rank ?geometry lp start] is the state of chains at
       [start], a position. [accept], the harmonic mean acceptance warmup aims
-      for, defaults to [0.8], and [rank], the directions warmup fits beside the
-      diagonal, to [2]; a rank above a chain's number of float elements is that
-      number. The geometry is [geometry], or a diagonal centred on the chains'
-      mean whose variance is the inverse of the gradient's root mean square over
-      the chains at the start, clipped to [[1e-20, 1e20]]. The step size and the
-      length are [1].
+      for, defaults to [0.8], and [rank], the fewest directions warmup fits
+      beside the diagonal, to [2]; a rank above a chain's number of float
+      elements is that number. The geometry starts as [geometry], one
+      Gaussian, or by default as a diagonal centred on the chains' mean whose
+      variance is the inverse of the gradient's root mean square over the
+      chains at the start, clipped to [[1e-20, 1e20]]. Warmup fits the larger
+      of [rank] and [geometry]'s directions, as {!Nuts.init} states. The step
+      size and the length are [1].
 
       Raises [Invalid_argument] if [accept] is not in [(0, 1)], [rank < 0], if a
       tensor of [start] is not of a float dtype or not of its first float
-      tensor's, naming its path, if [lp] is NaN, [+inf] or [-inf] at a chain,
-      naming it, or if [lp] returns other than a 0-d tensor, as
-      {!Nuts.init} does. *)
+      tensor's, naming its path, if [lp] is NaN, [+inf] or [-inf] or its
+      gradient is not finite at a chain, naming it, if [geometry] is not one
+      Gaussian of a point's shape, or if [lp] returns other than a 0-d tensor,
+      as {!Nuts.init} does. *)
 
   val step :
     ('u, 'd) Nx.Ptree.t ->

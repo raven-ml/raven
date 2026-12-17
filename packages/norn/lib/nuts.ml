@@ -587,6 +587,7 @@ let init u ?(max_depth = 10) ?(accept = 0.8) ?(rank = 2) ?geometry lp position =
   let l, g = Rows.evaluate context u lp position in
   Rows.check_range context l;
   Rows.check_start context l;
+  Rows.check_gradient context u g;
   let dt = Nx.dtype l and on = Nx.beside l in
   let gp = Gaussian.ptree u in
   (* Orthonormal directions number at most a chain's float elements. *)
@@ -597,25 +598,16 @@ let init u ?(max_depth = 10) ?(accept = 0.8) ?(rank = 2) ?geometry lp position =
         P.map gp
           (fun _ t ->
             Nx.copy (Nx.broadcast_to (Array.append [| c |] (Nx.shape t)) t))
-          g
+          (Gaussian.geometry context u ~rank position g)
     | None ->
         let scale =
           P.map u (fun _ g -> Nx.sqrt (Adapt.clip (Nx.recip (Nx.abs g)))) g
         in
-        let fit =
-          if rank = 0 then fun m s -> Gaussian.diagonal u dt ~mean:m ~scale:s
-          else fun m s ->
-            let directions =
-              P.map u
-                (fun _ t ->
-                  Nx.zeros_at (Nx.beside t) (Nx.dtype t)
-                    (Array.append [| rank |] (Nx.shape t)))
-                m
-            in
-            Gaussian.low_rank u ~mean:m ~scale:s ~directions
-              ~variances:(Nx.ones_at on dt [| rank |])
-        in
-        Rune.vmap P.(u @-> u @-> returns gp) fit position scale
+        Rune.vmap
+          P.(u @-> u @-> returns gp)
+          (fun m s ->
+            Gaussian.pad u rank (Gaussian.diagonal u dt ~mean:m ~scale:s))
+          position scale
   in
   let zero = Nx.zeros_at on dt [| c |] and no = Nx.zeros_at on Nx.bool [| c |] in
   {

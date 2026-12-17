@@ -167,6 +167,68 @@ let init =
           equal (array float_exact)
             (Array.concat [ v; v; v ])
             (floats (variances s)));
+      test "a stacked geometry is refused" (fun () ->
+          let stack =
+            Rune.vmap
+              Nx.Ptree.(tensor @-> returns (Norn.Gaussian.ptree t))
+              (fun m ->
+                Norn.Gaussian.diagonal t Nx.float64 ~mean:m ~scale:narrow.s)
+              (start 4)
+          in
+          raises
+            (Invalid_argument
+               "Norn.Nuts.init: the geometry holds 4 Gaussians; pass one, and \
+                give each problem its own in a map over runs")
+            (fun () -> N.init t ~geometry:stack banana (start 4)));
+      (* Warmup fits the larger of [rank] and the geometry's directions. *)
+      test "a given geometry gets rank's directions, of variance 1" (fun () ->
+          let s = N.init t ~geometry:narrow.g banana (start 3) in
+          equal int 2 (rank s);
+          let along =
+            Nx.Ptree.fold (Norn.Gaussian.ptree t)
+              (fun p x v ->
+                if Nx.Ptree.Path.to_string p = "variances" then
+                  Some (floats (Nx.cast Nx.float64 x))
+                else v)
+              s.geometry None
+          in
+          equal (array float_exact)
+            [| 1.; 1.; 1.; 1.; 1.; 1. |]
+            (Option.get along));
+      test "a diagonal of a mean on a chain axis is refused" (fun () ->
+          let g =
+            Norn.Gaussian.diagonal t Nx.float64 ~mean:(start 4)
+              ~scale:(Nx.ones Nx.float64 [| 4; dim |])
+          in
+          raises
+            (Invalid_argument
+               "Norn.Nuts.init: the geometry's mean has shape [4; 2], a \
+                point's [2]")
+            (fun () -> N.init t ~geometry:g banana (start 4)));
+      test "a geometry of more directions than rank keeps them in warmup"
+        (fun () ->
+          let g =
+            Norn.Gaussian.low_rank t ~mean:narrow.m ~scale:narrow.s
+              ~directions:(Nx.create Nx.float64 [| 1; dim |] [| 0.6; 0.8 |])
+              ~variances:(Nx.create Nx.float64 [| 1 |] [| 2. |])
+          in
+          let s = N.init t ~rank:0 ~geometry:g banana (start 4) in
+          equal int ~msg:"init" 1 (rank s);
+          let s = N.warmup t banana (Nx.Rng.key 5) ~steps:150 s in
+          equal int ~msg:"warmup" 1 (rank s));
+      (* [-sqrt |x_0|] has an infinite slope at [x_0 = 0], chain 1's start. *)
+      test "a gradient not finite at a chain is refused, naming it" (fun () ->
+          let kinked x =
+            Nx.sub (normal x) (Nx.sqrt (Nx.abs (Nx.get [ 0 ] x)))
+          in
+          let x =
+            Nx.set [ Nx.I 1; Nx.I 0 ] (Nx.scalar Nx.float64 0.) (start 4)
+          in
+          raises
+            (Invalid_argument
+               "Norn.Nuts.init: the density's gradient is not finite at \
+                chain 1; a chain starts where its gradient is finite")
+            (fun () -> N.init t kinked x));
     ]
 
 (* step

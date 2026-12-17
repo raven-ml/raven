@@ -282,6 +282,10 @@ let low_rank u ~mean ~scale ~directions ~variances =
   | s, _ ->
       invalid_argf "%s: variances of shape [%s] do not match the directions"
         context (shape_string s));
+  let k = (Nx.shape variances).(0) and d = elements u mean in
+  if k > d then
+    invalid_argf "%s: %d directions exceed the mean's %d float elements"
+      context k d;
   check_positive context "variances" variances;
   let q, _ = Nx.qr (matrix u variances directions) in
   { mean; scale; directions = split u mean q; variances }
@@ -380,6 +384,45 @@ let mean _ g = g.mean
 (* [rank g] is the number of [g]'s directions, also of Gaussians stacked on a
    chain axis. *)
 let rank g = (Nx.shape g.variances).(Nx.ndim g.variances - 1)
+
+let pad u k g =
+  let extra = k - rank g in
+  if extra <= 0 then g
+  else
+    let more t =
+      let s = Nx.shape t in
+      Nx.zeros_at (Nx.beside t) (Nx.dtype t)
+        (Array.append [| extra |] (Array.sub s 1 (Array.length s - 1)))
+    in
+    let v = g.variances in
+    {
+      g with
+      directions =
+        Nx.Ptree.map u
+          (fun _ d -> Nx.concatenate ~axis:0 [ d; more d ])
+          g.directions;
+      variances =
+        Nx.concatenate ~axis:0
+          [ v; Nx.ones_at (Nx.beside v) (Nx.dtype v) [| extra |] ];
+    }
+
+let geometry context u ~rank:fewest position g =
+  if Nx.ndim g.variances <> 1 then
+    invalid_argf
+      "%s: the geometry holds %d Gaussians; pass one, and give each problem \
+       its own in a map over runs"
+      context
+      (Nx.shape g.variances).(0);
+  let shapes x = Nx.Ptree.fold u (fun p t l -> (p, Nx.shape t) :: l) x [] in
+  List.iter2
+    (fun (p, m) (_, x) ->
+      let point = Array.sub x 1 (Array.length x - 1) in
+      if m <> point then
+        invalid_argf "%s: %s has shape [%s], a point's [%s]" context
+          (Rows.path ~root:"the geometry's mean" p)
+          (shape_string m) (shape_string point))
+    (shapes g.mean) (shapes position);
+  pad u (Int.max fewest (rank g)) g
 
 let variance u g =
   one "Norn.Gaussian.variance" g;
