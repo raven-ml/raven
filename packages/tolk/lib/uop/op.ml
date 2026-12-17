@@ -5,8 +5,8 @@
   SPDX-License-Identifier: MIT AND ISC
   ---------------------------------------------------------------------------*)
 
-(* The declaration order is the order of [compare]: graph orderings and
-   canonical operand orders are derived from it. *)
+(* A constant constructor is its tag, so [to_int] and [compare] follow
+   declaration order. [ops] repeats that order. *)
 type t =
   (* Definitions *)
   | Special
@@ -82,6 +82,11 @@ type t =
   | Expand
   | Pad
   | Reduce
+
+external to_int : t -> int = "%identity"
+
+let equal (o : t) o' = o = o'
+let compare o o' = Int.compare (to_int o) (to_int o')
 
 let ops =
   [
@@ -225,13 +230,8 @@ let name = function
   | Pad -> "PAD"
   | Reduce -> "REDUCE"
 
-external to_int : t -> int = "%identity"
-
-let equal (o : t) o' = o = o'
-let compare o o' = Int.compare (to_int o) (to_int o')
-
-(* Each operation by its name, looked up by hashing: a graph read back names
-   an operation at each of its nodes. *)
+(* Each operation by its name. Reading a graph back looks up the operation of
+   each of its nodes, so the lookup hashes. *)
 let by_name =
   let t = Hashtbl.create 128 in
   List.iter (fun o -> Hashtbl.replace t (name o) o) ops;
@@ -249,11 +249,14 @@ let pp ppf o = Format.fprintf ppf "Ops.%s" (name o)
 module Set = struct
   let pp_op = pp
 
-  (* Bits indexed by [to_int], the first [width] in [low] and the others in
-     [high]: a set is three words and testing it reads one. *)
+  (* A set holds bit [i] for the operation whose [to_int] is [i], bits below
+     [width] in [low] and the others in [high]. A set is three words, and a
+     membership test reads one. *)
   type t = { low : int; high : int }
 
-  let width = 62
+  (* The bits of a word below its sign bit, as the matcher's operation tests in
+     Ops hold them. *)
+  let width = Sys.int_size - 1
   let () = assert (List.length ops <= 2 * width)
   let empty = { low = 0; high = 0 }
 

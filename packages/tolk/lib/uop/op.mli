@@ -5,17 +5,19 @@
   SPDX-License-Identifier: MIT AND ISC
   ---------------------------------------------------------------------------*)
 
-(** Operations.
+(** Operations of the intermediate representation.
 
-    An operation names what a node of the intermediate representation does. One
-    vocabulary serves every stage: tensor graphs, kernels, programs and command
-    sequences.
+    An operation names what a node does. One vocabulary serves every stage:
+    tensor graphs, kernels and programs.
 
-    Operations are totally ordered by their declaration order in {!t}. The order
-    is part of the contract: graph orderings and canonical operand orders are
-    derived from it.
+    Operations are totally ordered by their declaration order in {!t}. Graph
+    orderings and canonical operand orders derive from that order, so it is part
+    of the contract.
 
-    The arithmetic operations name their sources [x], [y] and [z], in order. *)
+    The arithmetic operations name their sources [x], [y] and [z], in order. An
+    integer quotient by [0] ({!Truncdiv}, {!Div}) is [0] and the remainder
+    ({!Truncmod}, {!Mod}) is [x] when the integer is committed. When it is weak
+    ({!Dtype.Weak_int}), both are unspecified. *)
 
 (** {1:ops Operations} *)
 
@@ -34,11 +36,12 @@ type t =
   | Noop  (** Computes nothing. *)
   | Param
       (** A parameter of a function: a buffer or a scalar variable. Its first
-          source is its size. A view of storage has the storage's parameter
-          as a second source ({!Ops.whole}). *)
+          source is its size. A view of storage has the storage's parameter as a
+          second source ({!Ops.whole}). *)
   | Refparam
-      (** A buffer parameter passed by its address: its first source is its
-          size, as a {!Param}'s, its second the address, a {!Dtype.Uint64}. *)
+      (** A buffer parameter passed by its address. Its first source is its
+          size, as for {!Param}, and its second is the address, a
+          {!Dtype.Uint64}. *)
   | Call
       (** An invocation of the body in its first source on the remaining
           sources. A call that produces a value writes it into {!Alloc}
@@ -49,16 +52,14 @@ type t =
   | Linear  (** Operations in execution order. *)
   | Source  (** The rendered source text of a program. *)
   | Binary
-      (** A constant string of bytes: the machine code of a program, or bytes
-          placed in a command packet or a buffer. *)
+      (** A constant string of bytes: the machine code of a program, or a table
+          a program loads from. *)
   | Sink  (** A root gathering what a graph must compute. *)
   | After
-      (** Its first source, ordered after the remaining sources: every consumer
-          runs after them. *)
+      (** Its first source. Every consumer of the [After] runs after its
+          remaining sources. *)
   | Stack  (** A vector of its sources. *)
-  | Getaddr
-      (** The device address of a buffer or of a command sequence, for command
-          queues. *)
+  | Getaddr  (** The device address of a buffer, a {!Dtype.Uint64}. *)
   (* Memory *)
   | Index  (** A pointer into its first source, offset by the others. *)
   | Shrink
@@ -68,9 +69,7 @@ type t =
   | Store  (** Writes its second source through its first. *)
   (* Arithmetic *)
   | Wmma  (** A matrix multiply-accumulate on matrix units. *)
-  | Cast
-      (** Converts the value of its source to another type. {!Bitcast} keeps the
-          bits instead. *)
+  | Cast  (** Converts the value of its source to another type. *)
   | Bitcast  (** Reinterprets the bits as another type of the same width. *)
   | Exp2  (** [2]{^ [x]}. *)
   | Log2  (** The base-2 logarithm. *)
@@ -83,21 +82,13 @@ type t =
   | Mul  (** [x * y]. *)
   | Shl  (** Shifts [x] left by [y] bits. *)
   | Shr  (** Shifts [x] right by [y] bits. *)
-  | Truncdiv
-      (** Integer division rounding toward zero; a quotient of a committed
-          integer by [0] is [0], and one of a weak integer by [0] is
-          unspecified. *)
+  | Truncdiv  (** Integer division rounding toward zero. *)
   | Max
-      (** The greater of [x] and [y], computed as [y] where [x < y] and as [x]
-          elsewhere. Where neither is less than the other, a NaN against any
-          value or [-0.] against [0.], it is either of the two: rewrites treat
-          [Max] as commutative ({!Set.commutative}) and may swap them. It is
-          neither IEEE 754's maximum, which gives NaN, nor its maximumNumber,
-          which gives the number; a caller that needs one tests for NaN. *)
-  | Truncmod
-      (** The remainder of {!Truncdiv}: it has the sign of [x], and is [x] by
-          [0] for a committed integer; a weak integer's by [0] is
-          unspecified. *)
+      (** The greater of [x] and [y]. Where neither is less than the other, as
+          for a NaN against any value or [-0.] against [0.], it is either of the
+          two ({!Set.commutative}). A caller that needs IEEE 754's maximum or
+          maximumNumber tests for NaN and for zeros of opposite sign. *)
+  | Truncmod  (** The remainder of {!Truncdiv}, with the sign of [x]. *)
   | Cmplt  (** [x < y]. *)
   | Cmpne  (** [x <> y]. *)
   | Cmpeq  (** [x = y]. *)
@@ -109,22 +100,18 @@ type t =
   | Sub  (** [x - y]. *)
   | Fdiv  (** Floating-point division. *)
   | Pow  (** [x]{^ [y]}. *)
-  | Div
-      (** Integer division rounding toward negative infinity; a quotient of a
-          committed integer by [0] is [0], and one of a weak integer by [0] is
-          unspecified. *)
-  | Mod
-      (** The remainder of {!Div}: it has the sign of [y], and is [x] by [0]
-          for a committed integer; a weak integer's by [0] is unspecified. *)
+  | Div  (** Integer division rounding toward negative infinity. *)
+  | Mod  (** The remainder of {!Div}, with the sign of [y]. *)
   | Where  (** [y] where [x] holds, [z] otherwise. *)
   | Mulacc  (** [x * y + z]. *)
   (* Control flow, constants and target code *)
   | Barrier  (** Synchronises the threads of a workgroup. *)
   | Range
       (** A loop variable counting from 0 to its source, exclusive, or an
-          unbounded loop when its type is void. A range of at most one trip is
-          a conditional: a node runs inside it only when it depends on it
-          ({!Ops.val-ranges}) or reads through an {!After} of it. *)
+          unbounded loop when its type is void. A range of at most one trip acts
+          as a conditional. A node runs inside such a range only when the node
+          depends on the range ({!Ops.val-ranges}) or reads through an {!After}
+          of it. *)
   | If  (** Runs the operations it guards only when its condition holds. *)
   | End  (** Closes the loops of its range sources around an effect. *)
   | Endif  (** Closes an {!If}. *)
@@ -132,29 +119,26 @@ type t =
       (** Runs its body, then repeats its unbounded {!Range} while its condition
           holds. *)
   | Const
-      (** A constant. An integer literal an operation reads holds the value that
-          operation's integer type gives it ({!Ops.v}). *)
-  | Ins
-      (** An instruction named by its argument: a machine instruction, or a
-          command of a device queue such as a wait, a barrier or a timestamp. *)
+      (** A constant. An integer literal that an operation reads is wrapped to
+          the integer type that operation fixes for it ({!Ops.v}). *)
+  | Ins  (** A machine instruction named by its argument. *)
   (* Tensor graph *)
   | Contiguous_backward  (** Its source, whose gradient is made contiguous. *)
   | Detach  (** Its source, through which no gradient flows. *)
   | Stage  (** Realizes its source into a new buffer. *)
   | Copy  (** Copies its source to another device. *)
   | Custom_function
-      (** A function named by its argument and implemented outside the graph,
-          such as a device submission or an external callee. *)
+      (** A function implemented outside the graph: an external symbol, or code
+          in the target's language ({!Ops.type-custom_function}). *)
   | Reshape  (** Gives its source a new shape with the same element count. *)
   | Permute  (** Permutes the axes of its source. *)
   | Expand  (** Broadcasts axes of size one of its source. *)
   | Pad  (** Pads each axis of its source. *)
   | Reduce
-      (** Reduces axes of its source with {!Add}, {!Mul} or {!Max}, in an
-          order the compiler chooses; over no element it is the operation's
-          identity. Since {!Max} gives either operand for a NaN, a maximum
-          over elements one of which is NaN is NaN, the identity or one of
-          the elements. *)
+      (** Reduces axes of its source with {!Add}, {!Mul} or {!Max}, in an order
+          the compiler chooses; over no element it is the operation's identity.
+          Since {!Max} gives either operand for a NaN, a maximum over elements
+          one of which is NaN is NaN, the identity or one of the elements. *)
 
 val equal : t -> t -> bool
 (** [equal o0 o1] is [true] iff [o0] and [o1] are the same operation. *)
@@ -225,8 +209,7 @@ module Set : sig
   val binary : t
   (** [binary] is the operations of two operands: {!Add}, {!Mul}, {!Truncdiv},
       {!Max}, {!Truncmod}, {!Cmplt}, {!Cmpne}, {!Cmpeq}, {!Xor}, {!Shl}, {!Shr},
-      {!Or}, {!And}, {!Threefry}, {!Sub}, {!Fdiv}, {!Pow}, {!Div} and
-      {!Mod}. *)
+      {!Or}, {!And}, {!Threefry}, {!Sub}, {!Fdiv}, {!Pow}, {!Div} and {!Mod}. *)
 
   val ternary : t
   (** [ternary] is the operations of three operands: {!Where} and {!Mulacc}. *)
@@ -245,8 +228,8 @@ module Set : sig
 
   val defines : t
   (** [defines] is the operations that declare storage or variables, and
-      constant bytes: {!Param}, {!Refparam}, {!Buffer}, {!Alloc} and
-      {!Binary}. *)
+      constant bytes: {!Param}, {!Refparam}, {!Buffer}, {!Alloc} and {!Binary}.
+  *)
 
   val irreducible : t
   (** [irreducible] is the operations that index arithmetic treats as atoms:
@@ -258,22 +241,21 @@ module Set : sig
 
   val effectful : t
   (** [effectful] is the operations that may act beyond their value each time
-      they run: {!Store}, {!Call} and {!Barrier}. A rewrite that
-      changes how often one runs, or whether it runs, changes what the kernel
-      does. *)
+      they run: {!Store}, {!Call} and {!Barrier}. A rewrite that changes how
+      often one runs, or whether it runs, changes what the kernel does. *)
 
   val commutative : t
   (** [commutative] is the binary operations [f] with [f x y = f y x], whose
       operands rewrites may swap: {!Add}, {!Mul}, {!Max}, {!Cmpne}, {!Cmpeq},
-      {!Xor}, {!And} and {!Or}. For {!Max} it holds up to which of two values
-      neither less than the other it gives. *)
+      {!Xor}, {!And} and {!Or}. For {!Max}, the two sides may differ where
+      neither operand is less than the other. *)
 
   val associative : t
-  (** [associative] is the binary operations that rewrites may regroup, each
-      satisfying [f (f x y) z = f x (f y z)] on integers and booleans, and
-      {!Max} on floats up to which of two values neither less than the other it
-      gives: {!Add}, {!Mul}, {!And}, {!Or}, {!Max} and {!Xor}. {!Add} and {!Mul}
-      round a float at each step, so regrouping one can change its value. *)
+  (** [associative] is the binary operations that rewrites may regroup: {!Add},
+      {!Mul}, {!And}, {!Or}, {!Max} and {!Xor}. Each satisfies
+      [f (f x y) z = f x (f y z)] on integers and booleans. On floats, {!Add}
+      and {!Mul} round at each step, so regrouping can change the value, and
+      {!Max} can give either of two operands neither less than the other. *)
 
   val idempotent : t
   (** [idempotent] is the binary operations [f] with [f x x = x]: {!Or}, {!And}
@@ -281,9 +263,7 @@ module Set : sig
 
   val reduce : t
   (** [reduce] is the operations a {!Reduce} can reduce with: {!Add}, {!Mul} and
-      {!Max}. Each is in {!commutative} and {!associative}: a {!Reduce} combines
-      elements in an order the compiler chooses, which gives one result on
-      integers and booleans; on floats the result depends on that order. *)
+      {!Max}. Each is in {!commutative} and {!associative}. *)
 
   val comparison : t
   (** [comparison] is the operations whose result is a boolean whatever the type

@@ -8,9 +8,9 @@
 (** The intermediate representation: nodes, patterns and graph rewriting.
 
     A node ({!t}) is an operation ({!Op.t}) applied to source nodes, with a
-    payload ({!type-arg}) and a data type derived from the three. Nodes form a directed acyclic graph, and one vocabulary serves
-    every stage of compilation: tensor graphs, kernels, programs and command
-    sequences.
+    payload ({!type-arg}) and a data type derived from the three. Nodes form a
+    directed acyclic graph, and one vocabulary serves every stage of
+    compilation: tensor graphs, kernels and programs.
 
     {b Identity.} Nodes are hash-consed: building a node equal to a live one
     returns that node, so two nodes are structurally equal iff they are
