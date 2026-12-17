@@ -261,7 +261,7 @@ let load_at env r : 'd Prim.load -> 'e Prim.load = function
    stands, each with it; the program of the other contributions, the constant
    loads it reads and the linear ones that receive one, by position. *)
 type plan = {
-  given : (int * int) list;
+  given : (int * int) array;
   tp : P.t option;
   constants : int array;
   received : int array;
@@ -270,7 +270,7 @@ type plan = {
 let transpose_plan prog linear cts =
   let given, tp, received = Scalar.transpose prog ~linear ~cts in
   {
-    given;
+    given = Array.of_list given;
     tp;
     constants = Scalar.positions (Array.map not linear);
     received = Scalar.positions received;
@@ -326,11 +326,12 @@ let sweep (type d) env layout prog (loads : d Prim.load iarray) cts =
         let y = Prim.eval ~by:env.name (Fold { shape; pad; x = y }) in
         env.give x (fresh (V y))
   in
-  List.iter
-    (fun (j, i) ->
-      let _, _, V c = cts.(i) in
-      give held (Iarray.get loads j) (Prim.Any c))
-    plan.given;
+  (* A loop, which makes no closure: most maps are given none. *)
+  for m = 0 to Array.length plan.given - 1 do
+    let j, i = plan.given.(m) in
+    let _, _, V c = cts.(i) in
+    give held (Iarray.get loads j) (Prim.Any c)
+  done;
   match plan with
   | { tp = None; _ } -> ()
   | { tp = Some tp; constants; received; _ } -> (
