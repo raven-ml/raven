@@ -1255,6 +1255,7 @@ let test_confined n =
 (* A process runs a job on every core, forks, and the child pins itself to one
    CPU before its first job. *)
 let test_fork_confined () =
+  ignore (affinity ());
   P.needs_two_cores ();
   P.needs_fork ();
   match
