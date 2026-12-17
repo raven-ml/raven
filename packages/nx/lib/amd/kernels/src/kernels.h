@@ -369,17 +369,15 @@ enum {
    launch's pieces before it, the mask of the launch's later pieces whose
    regions meet its own and the chunks of its last axis's rows, an axis's
    head; then per axis its record (NX_AXIS_*) of its stride, and its
-   region's start and step along dst's axis. A launch of [mode] NX_ASSEMBLE_FILL stores [fill], skipping with
-   [check] what the launch's pieces cover, which are then every piece; one
-   of NX_ASSEMBLE_COPY copies its [total] elements of pieces.
+   region's start and step along dst's axis. A launch of [mode]
+   NX_ASSEMBLE_FILL stores [fill] in every element of dst and reads no
+   piece; one of NX_ASSEMBLE_COPY copies its [total] elements of pieces.
 
-   With [runs], each row of dst's last axis, or of a piece's, is a run
-   of NX_MOVE_RUN bytes or more, copied by a wave a chunk as move copies
-   its runs (NX_MOVE_CHUNK). A fill's pieces then each step by 1 or -1
-   along the last axis, so that a row's covered elements are a span a
-   piece; a copy's step by 1 along it, their sources by one element, and
-   meet no later piece of the launch; [total] and each piece's [prefix]
-   count chunks, and [chunks], an axis's head, those of dst's rows. */
+   With [runs], dst, or each row of a piece's last axis, is a run of
+   NX_MOVE_RUN bytes or more, written by a wave a chunk as move copies its
+   runs (NX_MOVE_CHUNK), and [total] and each piece's [prefix] count
+   chunks. A copy's pieces then step by 1 along the last axis, their
+   sources by one element, and meet no later piece of the launch. */
 enum {
   NX_ASSEMBLE_PIECES = 16,
   NX_ASSEMBLE_TABLE = 448,
@@ -414,14 +412,11 @@ enum {
   NX_ASSEMBLE_RANK,
   NX_ASSEMBLE_N,
   NX_ASSEMBLE_SMALL,
-  NX_ASSEMBLE_CHECK,
   NX_ASSEMBLE_UNIT,
   NX_ASSEMBLE_COUNT,
   NX_ASSEMBLE_MODE,
   NX_ASSEMBLE_GROUPS,
   NX_ASSEMBLE_RUNS,
-  NX_ASSEMBLE_CHUNKS,
-  NX_ASSEMBLE_CHUNKS_DIV,
   NX_ASSEMBLE_DN,
   NX_ASSEMBLE_DN_AXIS = NX_AXIS_STRIDES,
   NX_ASSEMBLE_WORDS =

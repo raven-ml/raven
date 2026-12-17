@@ -371,7 +371,6 @@ let assemble ~fill ~dst pieces =
     Array.iteri
       (fun a e -> Plan.axis w (K.assemble_dn + (K.assemble_dn_axis * a)) e)
       ys;
-    if r > 0 then Plan.axis w K.assemble_chunks (run_chunks (ys.(last) * es));
     let f0, f1 = fill_bits (A.dtype dst) fill in
     (* A complex64 fill is two units of 32 bits, a word each. *)
     let f0, f1 =
@@ -427,21 +426,14 @@ let assemble ~fill ~dst pieces =
     set w K.assemble_total !prefix;
     (w, List.rev !refs, !prefix)
   in
+  (* The fill goes everywhere, then the pieces over it: nx.cuda measured a test
+     of each place against the pieces dearer than storing it twice. *)
   if n > 0 && not covered then begin
-    let check = np <= per in
-    (* By runs where dst's rows are runs and each piece the fill skips steps by
-       1 or -1 along the last axis. *)
-    let runs =
-      r > 0
-      && is_run ~unit ~count ys.(last)
-      && ((not check) || Array.for_all (fun p -> abs (step_last p) = 1) pieces)
-    in
-    let w, refs, _ = table ~runs K.assemble_fill 0 (Int.min np per) in
-    set w K.assemble_check (Bool.to_int check);
-    let work =
-      if runs then n / ys.(last) * run_chunks (ys.(last) * es) * wave
-      else work_of ~unit n
-    in
+    let runs = is_run ~unit ~count n in
+    let w, refs, _ = table ~runs K.assemble_fill 0 0 in
+    let chunks = run_chunks (n * es) in
+    if runs then set w K.assemble_total chunks;
+    let work = if runs then chunks * wave else work_of ~unit n in
     launch b K.Assemble ~groups:K.assemble_groups ~work w refs
   end;
   let first = ref 0 in

@@ -793,26 +793,21 @@ let assemble_pieces = 16
 let assemble_words = 448
 let assemble_head = 4
 let assemble_axis = 5
-let assemble_fill = 0
-let assemble_copy = 1
 
 module Assemble_params = struct
-  let size = 4040
+  let size = 4016
   let dst = 0
   let src = 8
   let total = 136
   let dst_off = 144
   let dn = 152
-  let fill = 408
-  let rank = 424
-  let pieces = 428
-  let small = 432
-  let check = 436
-  let unit = 440
-  let count = 444
-  let mode = 448
-  let unused = 452
-  let tab = 456
+  let rank = 408
+  let pieces = 412
+  let small = 416
+  let unit = 420
+  let count = 424
+  let unused = 428
+  let tab = 432
 end
 
 

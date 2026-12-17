@@ -366,7 +366,7 @@ __device__ __forceinline__ bool covers(const int64_t *t, int rank,
 /* Element e of the launch's pieces one after the other, copied unless a
    later piece of the launch covers its place; later launches store
    after. */
-__device__ void assemble_pieces(const assemble_params &p) {
+__device__ void assemble(const assemble_params &p) {
   const int rec = record(p);
   MOVES_LOOP(e, p.total) {
     int k = 0;
@@ -395,41 +395,6 @@ __device__ void assemble_pieces(const assemble_params &p) {
     if (!hidden)
       st(p.dst, pd, p.unit, p.count, ld(p.src[k], ps, p.unit, p.count));
   }
-}
-
-/* [fill] where no piece covers, with [check]; else everywhere, the pieces'
-   launches storing theirs after. */
-__device__ void assemble_fill(const assemble_params &p) {
-  int64_t numel = 1;
-#pragma unroll 1
-  for (int a = 0; a < p.rank; a++) numel *= p.dn[a];
-  const int rec = record(p);
-  auto open = [&](int64_t e) {
-    if (!p.check) return true;
-    int64_t cd[NX_MOVE_RANK];
-#pragma unroll 1
-    for (int a = p.rank - 1; a >= 0; a--) cd[a] = divmod(e, p.dn[a], p.small);
-#pragma unroll 1
-    for (int r = 0; r < p.pieces; r++)
-      if (covers(p.tab + r * rec, p.rank, cd)) return false;
-    return true;
-  };
-  if (p.unit < 8) {
-    words(p.dst, p.dst_off, numel, p.unit, [&](int64_t e, unsigned &v) {
-      v = (unsigned)p.fill[0];
-      return open(e);
-    });
-    return;
-  }
-  const el v = {p.fill[0], p.fill[1]};
-  MOVES_LOOP(e, numel) if (open(e)) st(p.dst, p.dst_off + e, p.unit, p.count, v);
-}
-
-__device__ void assemble(const assemble_params &p) {
-  if (p.mode == NX_ASSEMBLE_FILL)
-    assemble_fill(p);
-  else
-    assemble_pieces(p);
 }
 
 /* Arithmetic */

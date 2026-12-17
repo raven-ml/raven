@@ -293,7 +293,7 @@ let work_of ~unit n = if unit < 8 then (n * unit / 32) + 2 else n
    axis [a]'s strides of the source and of the positions. *)
 let move pl ~dst ~dst_byte ~dst_off ~unit:(unit, count) ~mode ~shape ~axes
     ?(axis = -1) ?src ?(src_off = 0) ?idx ?(idx_off = 0) ?runs ?(d = 0)
-    ?(sa = 0) ?(k = 0) () =
+    ?(sa = 0) ?(k = 0) ?(fill = (0L, 0L)) () =
   let module M = K.Move_params in
   let n = numel shape in
   if n > 0 then begin
@@ -314,6 +314,8 @@ let move pl ~dst ~dst_byte ~dst_off ~unit:(unit, count) ~mode ~shape ~axes
     i64 p M.d d;
     i64 p M.sa sa;
     i64 p M.k k;
+    u64 p M.fill (fst fill);
+    u64 p (M.fill + 8) (snd fill);
     let r = Array.length shape in
     i32 p M.rank r;
     i32 p M.axis axis;
@@ -480,26 +482,16 @@ let assemble ~fill ~dst pieces =
       (Array.map fst pieces)
   in
   (* The parameters of [npieces] pieces from [first]. *)
-  let table mode first npieces =
+  let table first npieces =
     let p = params "assemble" in
     ptr p P.dst (A.buffer dst);
     i64 p P.dst_off (offset_of dst);
     Array.iteri (fun a e -> i64 p (P.dn + (8 * a)) e) ys;
-    let f0, f1 = fill_bits (A.dtype dst) fill in
-    (* A complex64 fill is two units of 32 bits, a word each. *)
-    let f0, f1 =
-      if unit = 32 && count = 2 then
-        (Int64.logand f0 0xFFFFFFFFL, Int64.shift_right_logical f0 32)
-      else (f0, f1)
-    in
-    u64 p P.fill f0;
-    u64 p (P.fill + 8) f1;
     i32 p P.rank r;
     i32 p P.pieces npieces;
     i32 p P.small (small (Int.max n total));
     i32 p P.unit unit;
     i32 p P.count count;
-    i32 p P.mode mode;
     let prefix = ref 0 in
     for i = 0 to npieces - 1 do
       let rs, x = pieces.(first + i) in
@@ -533,15 +525,25 @@ let assemble ~fill ~dst pieces =
     i64 p P.total !prefix;
     (p, !prefix)
   in
-  if n > 0 && not covered then begin
-    let p, _ = table K.assemble_fill 0 (Int.min np per) in
-    i32 p P.check (if np <= per then 1 else 0);
-    launch pl p ~work:(work_of ~unit n)
+  (* The fill goes everywhere, then the pieces over it: a test of each place
+     against the pieces costs more than storing it twice. *)
+  if not covered then begin
+    let f0, f1 = fill_bits (A.dtype dst) fill in
+    (* A complex64 fill is two units of 32 bits, a word each. *)
+    let fill =
+      if unit = 32 && count = 2 then
+        (Int64.logand f0 0xFFFFFFFFL, Int64.shift_right_logical f0 32)
+      else (f0, f1)
+    in
+    move pl ~dst:(A.buffer dst) ~dst_byte:0 ~dst_off:(offset_of dst)
+      ~unit:(unit, count) ~mode:K.move_fill ~shape:[| n |]
+      ~axes:(fun _ -> (0, 0))
+      ~fill ()
   end;
   let first = ref 0 in
   while !first < np do
     let c = Int.min per (np - !first) in
-    let p, elements = table K.assemble_copy !first c in
+    let p, elements = table !first c in
     launch pl p ~work:elements;
     first := !first + c
   done;

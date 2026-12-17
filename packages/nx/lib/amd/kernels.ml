@@ -681,7 +681,7 @@ let words = function
   | Runs_chunk -> 144
   | Runs_carry -> 144
   | Runs_merge -> 144
-  | Assemble -> 528
+  | Assemble -> 525
   | Fold -> 461
   | Scatter -> 217
   | Scatter_tile_f32 -> 217
@@ -843,7 +843,7 @@ let lds = function
   | Runs_chunk -> 1216
   | Runs_carry -> 1216
   | Runs_merge -> 1152
-  | Assemble -> 6272
+  | Assemble -> 4200
   | Fold -> 3688
   | Scatter -> 1736
   | Scatter_tile_f32 -> 17136
@@ -1412,17 +1412,14 @@ let assemble_fill_hi = 4
 let assemble_rank = 5
 let assemble_n = 6
 let assemble_small = 7
-let assemble_check = 8
-let assemble_unit = 9
-let assemble_count = 10
-let assemble_mode = 11
-let assemble_groups = 12
-let assemble_runs = 13
-let assemble_chunks = 14
-let assemble_chunks_div = 15
-let assemble_dn = 16
+let assemble_unit = 8
+let assemble_count = 9
+let assemble_mode = 10
+let assemble_groups = 11
+let assemble_runs = 12
+let assemble_dn = 13
 let assemble_dn_axis = 2
-let assemble_words = 528
+let assemble_words = 525
 let fold_few = 3
 let fold_axis_lo = 2
 let fold_axis_inter = 3

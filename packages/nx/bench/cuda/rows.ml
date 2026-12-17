@@ -1175,6 +1175,18 @@ let assemble_run ~fill shape pieces g =
     (fun (module Kn : K.S) (dst, pieces) ->
       Kn.assemble ~fill ~dst (Iarray.of_array pieces))
 
+(* An array of [shape] with [by] elements of 1.5 at each end of an axis. *)
+let pad_row op shape ~by =
+  let padded = Array.map2 (fun n b -> n + (2 * b)) shape by in
+  let region =
+    Array.map2
+      (fun start count -> { Nx_array.Move.start; count; step = 1 })
+      by shape
+  in
+  move_row (op ^ "_f32") op (D.Any D.Float32)
+    ~bytes:(4 * (numel shape + numel padded))
+    (assemble_run ~fill:1.5 padded [ (Array.to_list region, shape) ])
+
 (* 64 by 64 pieces of [4; 16], as a join of groups' results places them. *)
 let assemble_grid =
   let from i n = { Nx_array.Move.start = i * n; count = n; step = 1 } in
@@ -1246,16 +1258,9 @@ let moves =
                   whole 4096;
                 ],
                 [| 2048; 4096 |] ))));
-    move_row "assemble_pad_f32" "assemble_pad" f32
-      ~bytes:(4 * ((8192 * 8192) + (8200 * 8200)))
-      (assemble_run ~fill:1.5 [| 8200; 8200 |]
-         [
-           ( [
-               { Nx_array.Move.start = 4; count = 8192; step = 1 };
-               { start = 4; count = 8192; step = 1 };
-             ],
-             [| 8192; 8192 |] );
-         ]);
+    pad_row "assemble_pad" [| 8192; 8192 |] ~by:[| 4; 4 |];
+    pad_row "assemble_pad_image" [| 8; 56; 56; 64 |] ~by:[| 0; 1; 1; 0 |];
+    pad_row "assemble_pad_tenth" [| 2592; 2592 |] ~by:[| 2800; 2800 |];
     move_row "fold_col2im_f32" "fold_col2im" f32
       ~bytes:(4 * 32 * 64 * 64 * 64 * 10)
       fold_col2im;

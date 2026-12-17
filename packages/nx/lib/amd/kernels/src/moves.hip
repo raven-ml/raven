@@ -578,28 +578,16 @@ DEVICE bool covers(const int64_t *w, const int64_t *t, int64_t lin) {
   return true;
 }
 
-/* Whether no piece of the launch covers dst's element [lin], where
-   [check]. */
-DEVICE bool open(const int64_t *w, int64_t lin) {
-  if (!w[NX_ASSEMBLE_CHECK]) return true;
-  const int rec = record(w);
-  const int64_t *tab = table(w);
-#pragma unroll 1
-  for (int r = 0; r < (int)w[NX_ASSEMBLE_N]; r++)
-    if (covers(w, tab + r * rec, lin)) return false;
-  return true;
-}
-
 struct fill_bits {
   const int64_t *w;
-  DEVICE_MEMBER bool at(int64_t e, uint32_t &v) const {
+  DEVICE_MEMBER bool at(int64_t, uint32_t &v) const {
     v = (uint32_t)w[NX_ASSEMBLE_FILL_LO];
-    return open(w, e);
+    return true;
   }
 };
 
-/* [fill] where no piece covers, with [check]; else everywhere, the pieces'
-   launches storing theirs after. */
+/* [fill] in every element of dst, the pieces' launches storing theirs
+   after. */
 DEVICE void assemble_fill(const int64_t *w) {
   int64_t numel = 1;
 #pragma unroll 1
@@ -613,9 +601,7 @@ DEVICE void assemble_fill(const int64_t *w) {
     return;
   }
   const el v = {(u64)w[NX_ASSEMBLE_FILL_LO], (u64)w[NX_ASSEMBLE_FILL_HI]};
-  STRIDE(e, numel, groups, MT) {
-    if (open(w, e)) st(dst, off + e, unit, count, v);
-  }
+  STRIDE(e, numel, groups, MT) st(dst, off + e, unit, count, v);
 }
 
 /* Element e of the launch's pieces one after the other, copied unless a
@@ -706,14 +692,6 @@ DEVICE void assemble_copy_runs(const int64_t *w) {
   }
 }
 
-/* Whether element [e] of a row lies in one of the [m] spans [s]. */
-DEVICE bool spanned(const int64_t (*s)[2], int m, int64_t e) {
-#pragma unroll 1
-  for (int i = 0; i < m; i++)
-    if (e >= s[i][0] && e < s[i][1]) return true;
-  return false;
-}
-
 /* The fill's 16 bytes at [a], [a] 16-aligned and [row] the row's first
    byte: [lo], [hi] its units, of [ub] bytes, [count] an element. */
 DEVICE v4 fill_vector(uint64_t lo, uint64_t hi, int ub, int count,
@@ -760,100 +738,34 @@ DEVICE void fill_unit(GLOBAL uint8_t *d, int64_t i, uint64_t lo, uint64_t hi,
   }
 }
 
-/* The fill of dst's rows but the spans the launch's pieces cover, which
-   the wave keeps in LDS. */
+/* The fill, dst one run: a wave a chunk of it. */
 DEVICE void assemble_fill_runs(const int64_t *w) {
-  static SHARED int64_t spans[MT / RUN_LANES][NX_ASSEMBLE_PIECES][2];
-  const int rank = (int)uniform(w[NX_ASSEMBLE_RANK]), last = rank - 1;
-  const int n = (int)uniform(w[NX_ASSEMBLE_N]), rec = record(w);
-  const bool check = uniform(w[NX_ASSEMBLE_CHECK]);
-  const bool small = uniform(w[NX_ASSEMBLE_SMALL]);
   const int ub = (int)uniform(w[NX_ASSEMBLE_UNIT]) / 8;
   const int count = (int)uniform(w[NX_ASSEMBLE_COUNT]);
   const int64_t es = ub * count;
   const uint64_t lo = (uint64_t)uniform(w[NX_ASSEMBLE_FILL_LO]);
   const uint64_t hi = (uint64_t)uniform(w[NX_ASSEMBLE_FILL_HI]);
-  const int64_t *dn = w + NX_ASSEMBLE_DN;
-  const int64_t len = uniform(dn[NX_ASSEMBLE_DN_AXIS * last]);
-  const int64_t chunks = uniform(w[NX_ASSEMBLE_CHUNKS]);
-  const uint64_t chunks_div = (uint64_t)uniform(w[NX_ASSEMBLE_CHUNKS_DIV]);
-  int64_t runs = 1;
+  int64_t numel = 1;
 #pragma unroll 1
-  for (int a = 0; a < last; a++) runs *= uniform(dn[NX_ASSEMBLE_DN_AXIS * a]);
+  for (int a = 0; a < (int)uniform(w[NX_ASSEMBLE_RANK]); a++)
+    numel *= uniform(w[NX_ASSEMBLE_DN + NX_ASSEMBLE_DN_AXIS * a]);
   const int64_t waves = uniform(w[NX_ASSEMBLE_GROUPS]) * (MT / RUN_LANES);
-  const uintptr_t dst = (uintptr_t)uniform(w[NX_ASSEMBLE_DST]) +
-                        (uintptr_t)(uniform(w[NX_ASSEMBLE_DST_OFF]) * es);
-  const int64_t *tab = table(w);
-  const uint32_t l = lane();
-  int64_t(*s)[2] = spans[wave()];
-  for (int64_t t = uniform((int64_t)group_x() * (MT / RUN_LANES) + wave());
-       t < runs * chunks; t += waves) {
-    int64_t row = t;
-    const int64_t c = split(row, chunks, chunks_div, small);
-    /* The spans of the row the pieces cover, written by lane 0 once the
-       wave has read the last row's. */
-    wave_barrier();
-    int m = 0;
-#pragma unroll 1
-    for (int k = 0; check && k < n; k++) {
-      const int64_t *ax = tab + k * rec + NX_ASSEMBLE_HEAD;
-      int64_t rest = row;
-      bool in = true;
-#pragma unroll 1
-      for (int a = last - 1; a >= 0 && in; a--) {
-        const int64_t *x = ax + a * NX_ASSEMBLE_AXIS;
-        const int64_t *y = dn + NX_ASSEMBLE_DN_AXIS * a;
-        const int64_t i = split(rest, uniform(y[NX_AXIS_N]),
-                                (uint64_t)uniform(y[NX_AXIS_DIV]), small);
-        const int64_t step = uniform(x[NX_ASSEMBLE_AXIS_STEP]);
-        const int64_t d = i - uniform(x[NX_ASSEMBLE_AXIS_START]);
-        in = (step > 0 ? d >= 0 : d <= 0) && d % step == 0 &&
-             d / step < uniform(x[NX_AXIS_N]);
-      }
-      if (!in) continue;
-      const int64_t *x = ax + last * NX_ASSEMBLE_AXIS;
-      const int64_t start = uniform(x[NX_ASSEMBLE_AXIS_START]);
-      const int64_t cnt = uniform(x[NX_AXIS_N]);
-      const bool up = uniform(x[NX_ASSEMBLE_AXIS_STEP]) > 0;
-      if (l == 0) {
-        s[m][0] = up ? start : start - cnt + 1;
-        s[m][1] = up ? start + cnt : start + 1;
-      }
-      m++;
-    }
-    wave_barrier();
-    const uintptr_t r0 = dst + (uintptr_t)(row * len * es);
-    const chunk k = chunk_of(r0, len * es, c);
-    /* A unit's element is its byte's from the row's first over [es]. */
-    const int64_t nh = (int64_t)(k.head - k.lo) / ub;
-    const int64_t nt = (int64_t)(k.hi - k.tail) / ub;
-    if ((int64_t)l < nh &&
-        !spanned(s, m, (int64_t)(k.lo + l * ub - r0) / es))
+  const uintptr_t r0 = (uintptr_t)uniform(w[NX_ASSEMBLE_DST]) +
+                       (uintptr_t)(uniform(w[NX_ASSEMBLE_DST_OFF]) * es);
+  const int64_t chunks = uniform(w[NX_ASSEMBLE_TOTAL]);
+  const int64_t l = lane();
+  for (int64_t c = uniform((int64_t)group_x() * (MT / RUN_LANES) + wave());
+       c < chunks; c += waves) {
+    const chunk k = chunk_of(r0, numel * es, c);
+    if (l < (int64_t)(k.head - k.lo) / ub)
       fill_unit((GLOBAL uint8_t *)k.lo, l, lo, hi, ub, count, r0);
-    if ((int64_t)l >= 16 && (int64_t)l - 16 < nt &&
-        !spanned(s, m, (int64_t)(k.tail + (l - 16) * ub - r0) / es))
+    if (l >= 16 && l - 16 < (int64_t)(k.hi - k.tail) / ub)
       fill_unit((GLOBAL uint8_t *)k.tail, l - 16, lo, hi, ub, count, r0);
     const int64_t nv = k.vhi > k.vlo ? (int64_t)(k.vhi - k.vlo) / 16 : 0;
 #pragma unroll 1
     for (int64_t v = l; v < nv; v += RUN_LANES) {
       const uintptr_t a = k.vlo + (uintptr_t)v * 16;
-      const int64_t f = (int64_t)(a - r0) / es;
-      const int64_t g = (int64_t)(a + 15 - r0) / es;
-      /* Whether a span meets the vector's elements, and one holds them. */
-      bool meets = false, within = false;
-#pragma unroll 1
-      for (int i = 0; i < m; i++) {
-        const int64_t x0 = s[i][0], x1 = s[i][1];
-        if (f < x1 && g >= x0) meets = true;
-        if (f >= x0 && g < x1) within = true;
-      }
-      if (!meets)
-        *(GLOBAL v4 *)a = fill_vector(lo, hi, ub, count, a, r0);
-      else if (!within)
-#pragma unroll 1
-        for (int u = 0; u < 16 / ub; u++)
-          if (!spanned(s, m, (int64_t)(a + u * ub - r0) / es))
-            fill_unit((GLOBAL uint8_t *)a, u, lo, hi, ub, count, r0);
+      *(GLOBAL v4 *)a = fill_vector(lo, hi, ub, count, a, r0);
     }
   }
 }

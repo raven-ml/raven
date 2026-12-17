@@ -962,23 +962,20 @@ typedef struct {
    elements of the launch's pieces before it and the mask of the launch's
    later pieces whose regions meet its own; then per axis its
    extent, its stride, its region's start and step along dst's axis, and
-   that step times dst's stride. dst has the extents [dn]. A launch of
-   [mode] NX_ASSEMBLE_FILL stores [fill], skipping with [check] what the
-   launch's pieces cover, which are then every piece; one of
-   NX_ASSEMBLE_COPY copies its pieces. */
+   that step times dst's stride. dst has the extents [dn]. Where the
+   pieces leave a place of dst open, a move's NX_MOVE_FILL comes before
+   them. */
 #define NX_ASSEMBLE_PIECES 16
 #define NX_ASSEMBLE_WORDS 448
 #define NX_ASSEMBLE_HEAD 4
 #define NX_ASSEMBLE_AXIS 5
-enum { NX_ASSEMBLE_FILL, NX_ASSEMBLE_COPY };
 
 typedef struct {
   void *dst;
   const void *src[NX_ASSEMBLE_PIECES];
   int64_t total, dst_off;
   int64_t dn[NX_MOVE_RANK];
-  uint64_t fill[2];
-  int32_t rank, pieces, small, check, unit, count, mode, unused;
+  int32_t rank, pieces, small, unit, count, unused;
   int64_t tab[NX_ASSEMBLE_WORDS];
 } assemble_params;
 
