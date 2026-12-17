@@ -6,7 +6,7 @@
 <title>Roadmap — raven</title>
 <meta name="description" content="The road to 1.0: training and deployment, each against the Python stack it replaces.">
 <meta name="color-scheme" content="dark">
-<meta name="source" content="docs/roadmap.md 22507ad6bc4c">
+<meta name="source" content="docs/roadmap.md 1b4c1bc5bf17">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fonts/Geist-Regular.woff2" as="font" type="font/woff2" crossorigin>
@@ -141,7 +141,7 @@
 <li class="ms">
 <h3 class="h4">Multi-node serving</h3><span class="ms-st"><span class="state" style="color: var(--dim)"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--dim)"></span>open</span></span><span class="small ms-d">The engine spans nodes, reusing the collectives and launcher from distributed training.</span></li>
 <li class="ms">
-<h3 class="h4">Ahead-of-time compilation</h3><span class="ms-st"><span class="state" style="color: var(--dim)"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--dim)"></span>open</span></span><span class="small ms-d">Native code on CPU, precompiled kernels on GPU: nothing gets JIT-compiled at startup.</span></li>
+<h3 class="h4">Ahead-of-time compilation</h3><span class="ms-st"><span class="state" style="color: var(--dim)"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--dim)"></span>open</span></span><span class="small ms-d">Native code on CPU, precompiled kernels on GPU: nothing gets JIT-compiled at startup. <a href="https://github.com/raven-ml/raven/blob/main/docs/roadmap-freestanding.md" class="u">Freestanding Raven ↗</a> builds on this to run models without an operating system.</span></li>
 <li class="ms">
 <h3 class="h4">Weight streaming</h3><span class="ms-st"><span class="state" style="color: var(--text-2)"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--text-1); background: linear-gradient(90deg, var(--text-1) 50%, transparent 50%)"></span>in progress</span></span><span class="small ms-d">Checkpoints load at disk bandwidth. Rig already maps files and overlaps disk reads with transfers; direct I/O and loading several GPUs at once remain.</span></li>
 <li class="ms">
