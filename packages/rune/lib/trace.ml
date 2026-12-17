@@ -1268,29 +1268,36 @@ and switch_parts st i (c : construct) =
         if nk = no then ky
         else
           (* The known values the linear branches read in place, each through
-             the links a branch reads it by, and each once, after the slots. *)
+             the links a branch reads it by, after the slots. The branches share
+             each, but a branch that reads one twice, as two parameters, takes
+             an argument for each: [taken] are those it has. *)
           let read = ref [] and nread = ref 0 in
-          let position v links =
+          let position taken v links =
             let rec go j = function
               | [] ->
                   read := (v, links, through ~rows:false v links) :: !read;
                   incr nread;
-                  j
+                  !nread - 1
               | (u, l, _) :: rest ->
-                  if same u v && same_links l links then !nread - 1 - j
+                  let at = !nread - 1 - j in
+                  if same u v && same_links l links && not (List.mem at !taken)
+                  then at
                   else go (j + 1) rest
             in
-            go 0 !read
+            let at = go 0 !read in
+            taken := at :: !taken;
+            at
           in
           let nkf = Array.length kforms in
           let lins =
             Array.mapi
               (fun k (_, own, (lin, r)) ->
+                let taken = ref [] in
                 let arg = function
                   | Kept j -> nu + at.(k).(j)
                   | Param (p, links) ->
                       let v = if p < nkf then kcaps.(p) else own.(p - nkf) in
-                      nu + nslot + position v links
+                      nu + nslot + position taken v links
                 in
                 ( lin,
                   Array.append (Array.init nu Fun.id) (Array.map arg r.sources)

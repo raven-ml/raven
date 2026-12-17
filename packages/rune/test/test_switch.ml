@@ -1502,6 +1502,28 @@ let test_filled () =
     (codes (scalar Float.nan))
     (codes (Rune.jit' (Rune.grad' f) (scalar 0.)))
 
+(* A branch that reads one element of a captured array twice, as a function that
+   reads its parameters each time it is applied: compiled, each read has the
+   element, from an array of the branch's size and from a large one. *)
+let test_repeated_read n =
+  Rune_support.Compiled.here ();
+  let loss p z =
+    let k () = Nx.get [ 0 ] p in
+    Rune.cond' (Nx.greater_s z 0.)
+      (fun () -> Nx.add (Nx.mul (k ()) z) (Nx.mul (k ()) (Nx.sin z)))
+      (fun () -> z)
+  in
+  let p = Nx.full f64 [| n |] 3. in
+  let grad =
+    Rune.jit
+      T.(tensor @-> tensor @-> returns tensor)
+      (fun p z -> Rune.grad' (loss p) z)
+  in
+  equal ~msg:"taken" close
+    (scalar (3. +. (3. *. cos 0.5)))
+    (grad p (scalar 0.5));
+  equal ~msg:"untaken" close (scalar 1.) (grad p (scalar (-0.5)))
+
 let () =
   exit
     (run "rune switch"
@@ -1543,6 +1565,8 @@ let () =
          prop ~examples:compiled_examples
            "a compiled switch computes eager's derivatives" compiled_cases
            law_compiled;
+         Windtrap.cases "a branch reads one element twice" ~id:string_of_int
+           [ 1; 5; 64 ] test_repeated_read;
          test "a traced switch fills a missing derivative with a zero"
            test_filled;
        ])

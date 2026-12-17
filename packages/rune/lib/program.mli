@@ -1005,8 +1005,8 @@ val switched : t array -> form array
 
 val widen : t -> at:int array -> int -> t
 (** [widen p ~at n] is [p] over [n] arguments, where [p]'s argument [k] is
-    argument [at.(k)] and the others are unread, then its totals' running values
-    in. *)
+    argument [at.(k)], distinct for each [k], and the others are unread, then
+    its totals' running values in. *)
 
 (** The type for where an argument {!moved} makes starts: new argument [k], or a
     value the program reads as a constant. *)
