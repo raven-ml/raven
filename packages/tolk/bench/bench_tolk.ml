@@ -304,26 +304,30 @@ let cache_element dt n i : Dtype.value =
   if Dtype.is_int dt then `Int (Bigint.of_int (if n = 1 then position else i))
   else element dt n i
 
-(* Whether CUDA's first GPU opens, asked of a forked child: the workers forked
-   to isolate the cases open it as that child did. *)
-let cuda_opens () = Result.is_ok (Rig_gpus.opens "CUDA")
+(* Probe each driver in a child. Pass its opener to the workers so the parent
+   starts no driver. *)
+let gpu name =
+  match Rig_gpus.opens name with
+  | Error _ -> None
+  | Ok () -> Some (fun () -> Result.error_to_failure (Rig_gpus.open_ name))
 
-let cuda () = Result.error_to_failure (Rig_gpus.open_ "CUDA")
+(* A GPU buffer's release allocates when the collector finalises it, so a call's
+   allocation count depends on the collection's phase. *)
+let gpu_group device name rows =
+  Thumper.group name
+    ~metrics:[ Thumper.Metric.wall_time ]
+    (match device with None -> [] | Some open_device -> rows open_device)
 
-(* Only the time is measured: a GPU buffer's release allocates when the
-   collector finalises it, so a call's count depends on the collection's
-   phase. *)
-let gpt_oss () =
+let gpt_oss open_device =
   let case (kernel, text) =
     Thumper.bench_with_setup
       ~setup:(fun () ->
-        compiled ~scratch:(values cache_element) (cuda ()) (Graph.of_string text))
+        compiled ~scratch:(values cache_element) (open_device ())
+          (Graph.of_string text))
       kernel
       (fun run -> run ())
   in
-  Thumper.group "gpt_oss"
-    ~metrics:[ Thumper.Metric.wall_time ]
-    (if cuda_opens () then List.map case Gpt_oss_kernels.all else [])
+  List.map case Gpt_oss_kernels.all
 
 (* Streamed contractions *)
 
@@ -359,11 +363,11 @@ let rows_of all =
 let cold =
   [ "key-projection-64"; "mxfp4-64"; "mxfp4-512"; "q8_0-core-64"; "q8_0-512" ]
 
-let gpu_rows ?(gpu = "CUDA") name all =
+let gpu_rows all open_device =
   let case (row, kernels) =
     Thumper.bench_with_setup
       ~setup:(fun () ->
-        let d = Result.error_to_failure (Rig_gpus.open_ gpu) in
+        let d = open_device () in
         let bytes = ref 0 in
         let scratch d dt n =
           bytes := !bytes + (n * Dtype.itemsize dt);
@@ -390,23 +394,14 @@ let gpu_rows ?(gpu = "CUDA") name all =
       row
       (fun call -> call ())
   in
-  Thumper.group name
-    ~metrics:[ Thumper.Metric.wall_time ]
-    (if Result.is_ok (Rig_gpus.opens gpu) then List.map case (rows_of all)
-     else [])
+  List.map case (rows_of all)
 
-let stream () = gpu_rows "stream" Stream_kernels.all
-
-let stream_nv () =
+let stream_nv =
   let rows = [ "dense-bf16-32."; "mxfp4-512." ] in
   let kept (name, _) =
     List.exists (fun prefix -> String.starts_with ~prefix name) rows
   in
-  gpu_rows ~gpu:"NV" "stream-nv" (List.filter kept Stream_kernels.all)
-
-(* Contractions on tensor cores and in registers *)
-
-let contract () = gpu_rows "contract" Contract_kernels.all
+  List.filter kept Stream_kernels.all
 
 (* Gated contractions *)
 
@@ -440,7 +435,7 @@ let gated_product n =
 
 (* The gated product of 2048 with [off] of its 16 blocks flagged off, spread
    over the rows, with the hand-coded optimisations. *)
-let gated () =
+let gated open_device =
   let n = 2048 in
   let blocks = n / 128 in
   let flags off =
@@ -454,16 +449,11 @@ let gated () =
           if Dtype.equal dt Int32 then Run.buffer d dt (flags off)
           else filled d dt size
         in
-        compiled ~scratch (cuda ()) (gated_product n))
+        compiled ~scratch (open_device ()) (gated_product n))
       row
       (fun run -> run ())
   in
-  Thumper.group "gated"
-    ~metrics:[ Thumper.Metric.wall_time ]
-    (if cuda_opens () then
-       List.map case
-         [ ("bf16-2048-5-of-16-blocks-off", 5); ("bf16-2048-all-on", 0) ]
-     else [])
+  List.map case [ ("bf16-2048-5-of-16-blocks-off", 5); ("bf16-2048-all-on", 0) ]
 
 (* Searches *)
 
@@ -697,13 +687,12 @@ let cold_launches d =
     "compile-256"
     (fun (compiler, text) -> Renderer.Compiler.compile compiler text)
 
-let launch () =
+let launch device =
   Thumper.group "launch"
     [
       Thumper.group "host" (launch_rows (fun () -> Rig.host));
-      Thumper.group "cuda" ~metrics:[ Thumper.Metric.wall_time ]
-        (if cuda_opens () then launch_rows cuda @ [ cold_launches cuda ]
-         else []);
+      gpu_group device "cuda" (fun open_device ->
+          launch_rows open_device @ [ cold_launches open_device ]);
       Thumper.bench_with_setup
         ~setup:(fun () -> launch_kernel 256)
         "lower-256"
@@ -846,15 +835,16 @@ let walks =
 (* These groups compile kernels in their setups. Warm the disk cache in
    Thumper's workers so each GPU setup owns its device and buffers. *)
 let kernel_groups () =
+  let cuda = gpu "CUDA" in
   [
     lorenz;
     host;
-    gpt_oss ();
-    stream ();
-    stream_nv ();
-    contract ();
-    gated ();
-    launch ();
+    gpu_group cuda "gpt_oss" gpt_oss;
+    gpu_group cuda "stream" (gpu_rows Stream_kernels.all);
+    gpu_group (gpu "NV") "stream-nv" (gpu_rows stream_nv);
+    gpu_group cuda "contract" (gpu_rows Contract_kernels.all);
+    gpu_group cuda "gated" gated;
+    launch cuda;
   ]
 
 let suite () =
