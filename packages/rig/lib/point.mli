@@ -7,10 +7,11 @@
 
     A point is a device's index in bits 47 to 62 and a value on its timeline
     in bits 0 to 46, the 63 bits of an OCaml int, so storing one allocates
-    nothing. The int [0] stands for the absence of a point, since index 0
-    is the host, whose values start at 1. The host's work is never stamped:
-    it is done when its submit returns. From index 32768 on a point is a
-    negative int, so code that orders points orders their {!value}s.
+    nothing. The int [0] is the host's value 0, which it has always reached:
+    a point that is done, wherever there is no other to name. The host's own
+    work is never stamped, as it is done when its submit returns. From index
+    32768 on a point is a negative int, so code that orders points orders
+    their {!value}s.
 
     The C stubs encode points the same way ([RIG_POINT] in [rig_stubs.h]),
     and the two change together. *)

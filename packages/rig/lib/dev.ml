@@ -1030,10 +1030,14 @@ let wait_point_by st every p until =
     end
     else ended
 
-let wait_point st every p = ignore (wait_point_by st every p max_int : bool)
+(* Most points of a walk of stamps are 0, so it answers before any read. *)
+let wait_point st every p =
+  if p <> 0 then ignore (wait_point_by st every p max_int : bool)
 
 (* The word is read before the loss is, as [wait_point] reads them. *)
 let is_done p =
+  p = 0
+  ||
   let d = of_index (Point.index p) in
   if not (owns d p) then c_done p
   else

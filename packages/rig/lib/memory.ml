@@ -30,8 +30,8 @@ external stamps_uses : unit -> int = "caml_rig_stamps_uses"
 
 (* The number of use words, of write words and of keep words in a chunk of
    stamps. A walk reads each chunk's words from the first chunk, the stamps
-   themselves, on, and ends where [stamps_followed] answers [ended]; a point
-   0 is a word with no point. *)
+   themselves, on, and ends where [stamps_followed] answers [ended]. A word
+   with no point reads 0, a point that is done. *)
 let uses = stamps_uses ()
 let ended = min_int
 
@@ -43,14 +43,13 @@ let rec iter_from f c i =
     else
       let p = stamps_followed c i true in
       if p <> ended then begin
-        if p <> 0 then f p;
+        f p;
         iter_from f c (i + 1)
       end
 
 let iter_points f st =
   iter_from f st 0;
-  let p = stamps_folded st in
-  if p <> 0 then f p
+  f (stamps_folded st)
 
 (* Waits for the use points of [a]'s stamps if [every], their write points
    otherwise, from the chunk [c]'s [i]th word on, with no closure: the walk
@@ -62,7 +61,7 @@ let rec wait_from (a : alloc) every c i =
   else
     let p = if c = 0 then ended else stamps_followed c i every in
     if p <> ended then begin
-      if p <> 0 then Dev.wait_point a.entry.stamps every p;
+      Dev.wait_point a.entry.stamps every p;
       wait_from a every c (i + 1)
     end
 
@@ -70,8 +69,7 @@ let rec wait_from (a : alloc) every c i =
 let wait_all (a : alloc) every =
   let st = a.entry.stamps in
   wait_from a every st 0;
-  let p = stamps_folded st in
-  if p <> 0 then Dev.wait_point a.entry.stamps every p;
+  Dev.wait_point st every (stamps_folded st);
   ignore (Sys.opaque_identity a)
 
 let wait_points m = wait_all m.alloc true
@@ -88,14 +86,13 @@ let rec reached_from (a : alloc) every c i ok =
     let p = stamps_followed c i every in
     if p = ended then ok
     else
-      let ok = (p = 0 || Dev.reached_point p) && ok in
+      let ok = Dev.reached_point p && ok in
       reached_from a every c (i + 1) ok
 
 let reached_all (a : alloc) every =
   let st = a.entry.stamps in
   let ok = reached_from a every st 0 true in
-  let p = stamps_folded st in
-  let ok = (p = 0 || Dev.reached_point p) && ok in
+  let ok = Dev.reached_point (stamps_folded st) && ok in
   ignore (Sys.opaque_identity a);
   ok
 
@@ -110,12 +107,11 @@ let rec all_from f c i =
   if i = uses then all_from f (stamps_next c) 0
   else
     let p = stamps_followed c i true in
-    p = ended || ((p = 0 || f p) && all_from f c (i + 1))
+    p = ended || (f p && all_from f c (i + 1))
 
 let uses_done m =
   let st = m.alloc.entry.stamps in
-  let p = stamps_folded st in
-  all_from Dev.is_done st 0 && (p = 0 || Dev.is_done p)
+  all_from Dev.is_done st 0 && Dev.is_done (stamps_folded st)
 
 let check_points st = iter_points Dev.check st
 
@@ -139,9 +135,7 @@ let rec all_kept f c i =
   c = 0
   ||
   if i = uses then all_kept f (stamps_next c) 0
-  else
-    let p = stamps_keep c i in
-    (p = 0 || f p) && all_kept f c (i + 1)
+  else f (stamps_keep c i) && all_kept f c (i + 1)
 
 (* Whether every point of [st] has settled, its keep points included. *)
 let reached st = all_from Dev.settled st 0 && all_kept Dev.settled st 0

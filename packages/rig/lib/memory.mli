@@ -90,14 +90,10 @@ val stamps_unref : int -> unit
 (** [stamps_unref st] drops a reference to [st], and frees [st] with the
     last. *)
 
-val iter_points : (int -> unit) -> int -> unit
-(** [iter_points f st] is [f] over the points of [st], each device's last
-    use, which a write also raises; none for [0]. It allocates nothing. *)
-
 val wait_points : memory -> unit
-(** [wait_points m] is {!Dev.wait_point} of each point of [m]'s stamps, as
-    {!iter_points} walks them, for an access that follows every use. [m]'s
-    allocation stays reachable until it returns. *)
+(** [wait_points m] is {!Dev.wait_point} of each device's last use of [m]'s
+    stamps, which a write also raises, for an access that follows every use.
+    [m]'s allocation stays reachable until it returns. *)
 
 val wait_write : memory -> unit
 (** [wait_write m] is {!Dev.wait_point} of each device's last write of [m]'s

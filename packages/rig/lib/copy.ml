@@ -940,8 +940,7 @@ let holding d writer ~pack ~size ~two f =
    while later legs are queued, and a commit made at the wait would let the
    device hold the leg until they are done too. *)
 let pipelined n p =
-  if n > 1 && p <> 0 then
-    Dev.commit (Dev.of_index (Point.index p)) (Point.value p);
+  if n > 1 then Dev.commit (Dev.of_index (Point.index p)) (Point.value p);
   p
 
 (* [into]'s move of piece [k] of [ps] into its half of [b0] and [b1] from
@@ -1274,10 +1273,10 @@ let copied src dst n =
           if Dev.is_io d then undirected fn src dst [| row n |]
           else queued_run fn d src dst n
         in
-        if p <> 0 then Dev.wait_point 0 true p
+        Dev.wait_point 0 true p
     | Staged ->
         let p = route fn src dst [| row n |] in
-        if p <> 0 then Dev.wait_point 0 true p
+        Dev.wait_point 0 true p
 
 let copy ~src ~dst =
   let fn = "Buffer.copy" in
@@ -1315,7 +1314,7 @@ let upload fn dst put =
               0)
             ~out_of:(fun h base p -> leg_out_of fn h base dst p)
         in
-        if p <> 0 then Dev.wait_point 0 true p)
+        Dev.wait_point 0 true p)
 
 (* The bytes of [src], which the host does not address, through staging
    memory, holding a read claim on it: [take h base at len] reads the [len]
@@ -1487,5 +1486,5 @@ let fill b c =
     Buffer.check_live fn b;
     Claim.reading fn b (fun () ->
         let p = filled fn b c in
-        if p <> 0 then Dev.wait_point 0 true p)
+        Dev.wait_point 0 true p)
   end
