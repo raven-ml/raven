@@ -392,9 +392,9 @@ Amd/sin-read-by-two-float64-1000	wall_time	batch=8	n=20	7.555e-04	6.984e-04 7.04
 # host: mochi · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
 
-Attention/jit-f32-8x512x64-causal	alloc_words	exact	869
+Attention/jit-f32-8x512x64-causal	alloc_words	exact	828
 Attention/jit-f32-8x512x64-causal	wall_time	batch=1	n=20	1.731e-03	1.618e-03 1.630e-03 1.671e-03 1.673e-03 1.675e-03 1.706e-03 1.719e-03 1.725e-03 1.728e-03 1.729e-03 1.733e-03 1.734e-03 1.736e-03 1.737e-03 1.738e-03 1.753e-03 1.767e-03 1.769e-03 2.080e-03 2.192e-03
-Attention/jit-f32-decode-8x4096x64	alloc_words	exact	869
+Attention/jit-f32-decode-8x4096x64	alloc_words	exact	828
 Attention/jit-f32-decode-8x4096x64	wall_time	batch=1	n=20	9.735e-05	9.520e-05 9.528e-05 9.586e-05 9.601e-05 9.602e-05 9.631e-05 9.676e-05 9.698e-05 9.704e-05 9.708e-05 9.762e-05 1.078e-04 1.125e-04 1.130e-04 1.154e-04 1.165e-04 1.168e-04 1.181e-04 1.373e-04 3.317e-04
 Attention/lengths-grad-alternating-512x128	alloc_words	exact	434810
 Attention/lengths-grad-alternating-512x128	wall_time	batch=1	n=20	5.251e-03	5.003e-03 5.027e-03 5.054e-03 5.060e-03 5.088e-03 5.100e-03 5.115e-03 5.127e-03 5.159e-03 5.228e-03 5.274e-03 5.282e-03 5.308e-03 5.321e-03 5.397e-03 5.609e-03 6.467e-03 6.512e-03 6.991e-03 8.192e-03
