@@ -3,6 +3,7 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
+module Layout = Nx_array.Layout
 module Move = Nx_array.Move
 
 type axis = { first : int; count : int; step : int; back : bool }
@@ -67,13 +68,6 @@ type source = {
   order : int list;
 }
 
-let strides s =
-  let st = Array.make (Array.length s) 1 in
-  for k = Array.length s - 2 downto 0 do
-    st.(k) <- st.(k + 1) * s.(k + 1)
-  done;
-  st
-
 (* Whether the windows [w] along an axis read each element once, [n] of them: no
    two taps' elements meet. *)
 let once (w : Move.window) n =
@@ -89,71 +83,37 @@ let once (w : Move.window) n =
   in
   n = 0 || apart 1
 
-(* [mv] as an affine map of indices, [(o, h)]: its result's element at [i] is
-   its operand's at offset [o + Σ h.(a) i.(a)] in C order. A broadcast repeats
-   an element along each axis of [h.(a) = 0], and windows that share elements
-   read one at several indices. *)
-let affine (mv : Move.t) s =
-  let st = strides s in
-  match mv with
-  | Reshape s' -> (0, strides (Iarray.to_array s'))
-  | Permute p ->
-      let h a = if a < 0 then 0 else st.(a) in
-      (0, Array.map h (Iarray.to_array p))
-  | Slice rs ->
-      let rs = Iarray.to_array rs in
-      let o = ref 0 in
-      Array.iteri (fun k (r : Move.range) -> o := !o + (st.(k) * r.start)) rs;
-      (!o, Array.mapi (fun k (r : Move.range) -> st.(k) * r.step) rs)
-  | Broadcast b ->
-      let lead = Iarray.length b - Array.length s in
-      let h i = if i < lead || s.(i - lead) = 1 then 0 else st.(i - lead) in
-      (0, Array.init (Iarray.length b) h)
-  | Window ws ->
-      (* An axis by its windows' step, then each window's taps by its
-         dilation. *)
-      let ws = Iarray.to_list ws in
-      let h k =
-        match List.find_opt (fun (w : Move.window) -> w.axis = k) ws with
-        | Some w -> st.(k) * w.step
-        | None -> st.(k)
-      in
-      let tap (w : Move.window) = st.(w.axis) * w.dilation in
-      ( 0,
-        Array.append
-          (Array.init (Array.length s) h)
-          (Array.of_list (List.map tap ws)) )
-
-(* The part at [r] reads the operand at the offsets [base + Σ j.(a) g.(a)], a
-   step [g.(a) = h.(a) r.(a).step] for each axis [a] of more than one element
-   that moves. Its normal form flips each negative step, adding its run to
-   [base], sorts the steps, and joins each to the next where that one is its
-   whole run, as row [0] of a [[4; 6]] array reshaped [[2; 3; 4]] joins a step
-   of 1 by 4 and one of 4 by 3 into one run of 12. A run of [c] steps [g] moves
-   along the one axis [k] with [g = t st.(k)] and [t < s.(k)]. Where its steps
-   span the axis or more, as [(c - 1) t >= s.(k)], it is runs of [w] steps along
-   [k], where [w t = s.(k)], a step [st.(k - 1)] apart along the next axis out,
-   which splits in turn: the run of 12 is two of 6, [x[0:2]]. The part reads
-   each element of one region once exactly where each axis of the operand then
-   holds at most one range, within the axis: two ranges along one axis never
-   chain, as two runs that would were joined, so one of them would carry into
-   another axis or meet the other. The ranges hold the region in C order with
-   the part's axes by their steps, longest first. *)
+(* The operand is laid out in C order, so a position of the part's layout over
+   it is an element's index in that order, and the part's strides are its steps
+   there. Its normal form starts at its lowest position, which flips each
+   negative step, sorts the steps, and joins each to the next where that one is
+   its whole run, as row [0] of a [[4; 6]] array reshaped [[2; 3; 4]] joins a
+   step of 1 by 4 and one of 4 by 3 into one run of 12. A run of [c] steps [g]
+   moves along the one axis [k] with [g = t (st k)] and [t < s.(k)]. Where its
+   steps span the axis or more, as [(c - 1) t >= s.(k)], it is runs of [w] steps
+   along [k], where [w t = s.(k)], a step [st (k - 1)] apart along the next axis
+   out, which splits in turn: the run of 12 is two of 6, [x[0:2]]. The part
+   reads each element of one region once exactly where each axis of the operand
+   then holds at most one range, within the axis: two ranges along one axis
+   never chain, as two runs that would were joined, so one of them would carry
+   into another axis or meet the other. The ranges hold the region in C order
+   with the part's axes by their steps, longest first. *)
 let source mv s (r : Move.range iarray) =
-  let o, h = affine mv s in
-  let st = strides s and r = Iarray.to_array r and n = Array.length s in
-  let s' = Move.shape mv (Iarray.of_array s) in
-  let axes = List.init (Array.length r) Fun.id in
-  let summed = List.filter (fun a -> h.(a) = 0 && Iarray.get s' a > 1) axes in
-  let moving = List.filter (fun a -> h.(a) <> 0 && r.(a).count > 1) axes in
-  let step a = h.(a) * r.(a).step in
+  let operand = Layout.contiguous (Iarray.of_array s) in
+  (* Strides express every movement of a contiguous operand, and every slice. *)
+  let whole = Option.get (Layout.move mv operand) in
+  let part = Option.get (Layout.move (Slice r) whole) in
+  let n = Array.length s and st = Layout.stride operand in
+  let step = Layout.stride part in
+  let axes = List.init (Layout.rank part) Fun.id in
+  let repeats a = Layout.dim whole a > 1 && Layout.stride whole a = 0 in
+  let summed = List.filter repeats axes in
+  let moving = List.filter (fun a -> step a <> 0) axes in
   let flipped = List.filter (fun a -> step a < 0) moving in
-  let base = ref o in
-  Array.iteri (fun a (x : Move.range) -> base := !base + (h.(a) * x.start)) r;
-  List.iter (fun a -> base := !base + (step a * (r.(a).count - 1))) flipped;
+  let base = fst (Layout.span part) in
   let runs =
     List.sort compare
-      (List.map (fun a -> (Int.abs (step a), r.(a).count)) moving)
+      (List.map (fun a -> (Int.abs (step a), Layout.dim part a)) moving)
   in
   let rec join = function
     | (g, c) :: (g', c') :: rest when g' = g * c -> join ((g, c * c') :: rest)
@@ -161,14 +121,14 @@ let source mv s (r : Move.range iarray) =
     | [] -> []
   in
   let along g k =
-    s.(k) > 1 && g mod st.(k) = 0 && g >= st.(k) && g < st.(k) * s.(k)
+    s.(k) > 1 && g mod st k = 0 && g >= st k && g < st k * s.(k)
   in
   (* [c] steps [g] as [(k, t, count)] along operand axes, innermost first. *)
   let rec split (g, c) =
     match List.find_opt (along g) (List.init n Fun.id) with
     | None -> None
     | Some k ->
-        let t = g / st.(k) in
+        let t = g / st k in
         let w = s.(k) / t in
         if (c - 1) * t < s.(k) then Some [ (k, t, c) ]
         else if s.(k) mod t <> 0 || c mod w <> 0 then None
@@ -179,7 +139,7 @@ let source mv s (r : Move.range iarray) =
   else
     let ranges = List.concat_map Option.get ranges in
     let range k : Move.range option =
-      let start = !base / st.(k) mod s.(k) in
+      let start = if s.(k) = 1 then 0 else base / st k mod s.(k) in
       match List.filter (fun (k', _, _) -> k' = k) ranges with
       | [] -> Some { start; count = 1; step = 1 }
       | [ (_, step, count) ] when start + ((count - 1) * step) < s.(k) ->

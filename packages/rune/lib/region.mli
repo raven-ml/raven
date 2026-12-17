@@ -55,4 +55,7 @@ val source :
     [reshape [16]] of a [4; 4] array is the region [[0:2; 0:4:2]], and [r] at
     [[0; :; :]] of [reshape [2; 3; 4]] of a [4; 6] array is [[0:2; 0:6]]. [None]
     where those elements are not the elements of one region of the operand, each
-    once, as where two windows share elements. [r] holds an element. *)
+    once, as where two windows share elements. [r] holds an element.
+
+    Raises [Invalid_argument] unless [mv] applies to [s] and [Slice r] to its
+    result ({!Nx_array.Move.shape}). *)

@@ -1148,6 +1148,35 @@ let test_moved_zeros () =
     }
     (rows 3 4)
 
+(* Two of a broadcast's three copies of row 0, each element weighted apart: the
+   row receives both copies' weights, and row 1 keeps the [-0.] of the read of
+   all of [x], which alone reaches it. *)
+let test_broadcast_part () =
+  Compiled.here ();
+  let module Two = Operand.Two in
+  let x = Nx.create f64 [| 2; 3 |] [| 1.; 2.; 3.; 4.; 5.; 6. |] in
+  let want = [| 5.; 7.; 9.; -0.; -0.; -0. |] in
+  let want = Array.map (fun w -> (Float.sign_bit w, w)) want in
+  let at (type d) where (p : d Nx.Placement.t) =
+    let weights =
+      Nx.place p (Nx.create f64 [| 2; 1; 3 |] [| 1.; 2.; 3.; 4.; 5.; 6. |])
+    in
+    let f x =
+      let copies = Nx.broadcast_to [| 3; 2; 3 |] x in
+      let part = Nx.slice [ R (1, 3); R (0, 1) ] copies in
+      Nx.add
+        (Nx.sum (Nx.mul part weights))
+        (Nx.sum (Nx.mul x (Nx.full_like x (-0.))))
+    in
+    let x = Nx.place p x in
+    let signs g = with_signs (Nx.place Nx.Host.on g) in
+    equal ~msg:where signed want (signs (Rune.grad' f x));
+    let g = Rune.jit T.(tensor @-> returns tensor) (Rune.grad' f) in
+    equal ~msg:(where ^ ", compiled") signed want (signs (g x))
+  in
+  at "on the host" Nx.Host.on;
+  at "on two devices" Two.on
+
 (* Parts of a movement
 
    [x] read whole beside parts of a movement of it, a reshape, a transpose and
@@ -1522,8 +1551,9 @@ let moved_parts_law c =
 
 (* Parts that join axes of the result before they split over [x]'s, as row [0]
    of [[4; 6]] reshaped [[2; 3; 4]] reads [x[0:2]], a part that joins axes read
-   in opposite directions, and a part of a cut [x] whose axes join, which goes
-   whole. *)
+   in opposite directions, parts reversed along two axes, which join or do not,
+   a part of an [x] with an axis of one element, and a part of a cut [x] whose
+   axes join, which goes whole. *)
 let moved_parts_examples =
   let part shape reshape ?(flips = []) parts =
     let perm = List.init (Array.length reshape) Fun.id in
@@ -1536,6 +1566,9 @@ let moved_parts_examples =
     part [| 4; 6 |] [| 2; 3; 2; 2 |]
       [| (0, 2, 1); (0, 3, 1); (0, 2, 1); (0, 1, 1) |];
     part [| 8 |] [| 4; 2 |] ~flips:[ 0 ] [| (1, 2, 1); (0, 2, 1) |];
+    part [| 4; 6 |] [| 4; 6 |] ~flips:[ 0; 1 ] [| (1, 2, 1); (0, 6, 1) |];
+    part [| 4; 6 |] [| 4; 6 |] ~flips:[ 0; 1 ] [| (1, 2, 1); (1, 3, 1) |];
+    part [| 4; 1; 6 |] [| 4; 6 |] [| (1, 2, 1); (2, 3, 1) |];
     {
       (part [| 4; 6 |] [| 4; 3; 2 |] [| (0, 4, 1); (0, 2, 1); (0, 2, 1) |]) with
       spot = Cut;
@@ -4031,6 +4064,7 @@ let () =
                ~id:(fun c -> c.construct)
                construct_reads construct_zeros;
              test "signs of zero through movements" test_moved_zeros;
+             test "a part of a broadcast sums its copies" test_broadcast_part;
              prop ~count:300 ~examples:moved_parts_examples
                "a movement's parts give each element what reaches it"
                moved_parts_gen moved_parts_law;
