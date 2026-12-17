@@ -3,8 +3,8 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* Host memory the GPU suites own, by address. None of these blocks, so
-   each holds the runtime. */
+/* Host memory the GPU suites own, by address, and the GPU memory of their
+   process. None of these blocks for long, so each holds the runtime. */
 
 #define _GNU_SOURCE
 
@@ -31,11 +31,57 @@
 #endif
 
 #if defined(__linux__)
+#include <dlfcn.h>
 #include <linux/dma-buf.h>
 #include <sys/ioctl.h>
 #endif
 
 #define Addr_val(v) ((void *)Long_val(v))
+
+/* NVML, NVIDIA's management library */
+
+/* The processes a GPU may list before NVML refuses. */
+#define PROCESSES 1024
+
+/* NVML's nvmlProcessInfo_t. */
+struct process {
+  unsigned pid;
+  unsigned long long used;
+  unsigned gpu_instance, compute_instance;
+};
+
+/* The bytes of every NVIDIA GPU's memory that NVML counts for this process, or
+   -1 on a machine without NVML. Each call starts NVML once more and never
+   stops it. */
+value rig_gpu_test_used(value v_unit) {
+  (void)v_unit;
+#if defined(__linux__)
+  static struct process ps[PROCESSES];
+  void *nvml = dlopen("libnvidia-ml.so.1", RTLD_NOW);
+  if (nvml == NULL) return Val_int(-1);
+  int (*init)(void) = dlsym(nvml, "nvmlInit_v2");
+  int (*count)(unsigned *) = dlsym(nvml, "nvmlDeviceGetCount_v2");
+  int (*by_index)(unsigned, void **) =
+      dlsym(nvml, "nvmlDeviceGetHandleByIndex_v2");
+  int (*running)(void *, unsigned *, struct process *) =
+      dlsym(nvml, "nvmlDeviceGetComputeRunningProcesses_v3");
+  unsigned gpus;
+  if (!init || !count || !by_index || !running || init() || count(&gpus))
+    caml_failwith("NVML does not start");
+  intnat used = 0;
+  for (unsigned i = 0; i < gpus; i++) {
+    void *gpu;
+    unsigned n = PROCESSES;
+    if (by_index(i, &gpu) || running(gpu, &n, ps))
+      caml_failwith("NVML does not list a GPU's processes");
+    for (unsigned j = 0; j < n; j++)
+      if (ps[j].pid == (unsigned)getpid()) used += (intnat)ps[j].used;
+  }
+  return Val_long(used);
+#else
+  return Val_int(-1);
+#endif
+}
 
 /* Dma-bufs */
 

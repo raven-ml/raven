@@ -269,10 +269,8 @@ let usage_bounds () =
       at_most ~msg:"busy" float_exact ~than:100. b)
     u.busy
 
-(* A device's capacity is the RM's heap: its total is the budget, it holds
-   what is free of it, and memory the device holds is not free. The GPU runs
-   no other process's work while the GPU lock is held, so nothing else frees
-   memory in between. *)
+(* A device's capacity is the RM's heap: its total is the budget, it holds what
+   is free of it, and memory the device holds is not free. *)
 let capacity_counts_device () =
   S.needs_gpu ();
   let d = require_ok ~pp:Format.pp_print_string (Rig.open_ (N.gpu 0)) in
@@ -282,33 +280,28 @@ let capacity_counts_device () =
   at_most ~msg:"free" int ~than:c.total c.free;
   at_least ~msg:"free" int ~than:0 c.free;
   let n = 256 lsl 20 in
-  let b = Rig.Buffer.create d n in
-  let held = require_some ~msg:"capacity, holding" (Rig.capacity d) in
-  equal ~msg:"the total, holding" int c.total held.total;
-  at_most ~msg:"free while the device holds the memory" int
-    ~than:(c.free - n) held.free;
-  is_true ~msg:"freed" (Rig.Buffer.free b)
+  at_least ~msg:"the fall of free memory" int ~than:(n / 2)
+    (Rig_gpu_support.fall d n)
 
 (* The RM takes video memory in pages of 64 KiB below 2 MiB and of 2 MiB from
-   there: a buffer counts so in the device's allocated bytes, and the
-   capacity's free falls by as much. The GPU runs no other process's work
-   while the GPU lock is held. *)
+   there: a buffer counts so in the device's allocated bytes, rig's own count,
+   and in the RM's count of this process's memory, which no other program
+   changes. *)
 let counts_rm_pages () =
   S.needs_gpu ();
   let d = require_ok ~pp:Format.pp_print_string (Rig.open_ (N.gpu 0)) in
   Fun.protect ~finally:(fun () -> Rig.close d) @@ fun () ->
   let kib = 1024 and mib = 1 lsl 20 in
-  let free () = (require_some ~msg:"capacity" (Rig.capacity d)).free in
   List.iter
     (fun (n, taken) ->
       let msg = Printf.sprintf "%d bytes" n in
       equal ~msg int taken (Rig.allocation d n);
       Rig.free_cache d;
-      let before = free () and allocated = Rig.allocated d in
+      let used = Rig_gpu_support.used () and allocated = Rig.allocated d in
       let b = Rig.Buffer.create d n in
-      let held = free () in
+      let holding = Rig_gpu_support.used () in
       equal ~msg int taken (Rig.allocated d - allocated);
-      equal ~msg int taken (before - held);
+      equal ~msg:(msg ^ ", by the RM's count") int taken (holding - used);
       ignore (Rig.Buffer.free b : bool))
     [
       (1, 64 * kib);

@@ -71,6 +71,27 @@ val skipped : string -> 'a
 (** [skipped why] ends this process, a child {!child} runs, as a skip of the
     test for [why]. *)
 
+(** {1:memory GPU memory}
+
+    A GPU's free memory is the whole GPU's, so each program on it moves it
+    between two reads: by a few MiB as it works, and by any amount as it opens
+    or closes. *)
+
+val used : unit -> int
+(** [used ()] is the bytes of the NVIDIA GPUs' memory that the kernel driver
+    counts for this process, which no other program moves, as NVIDIA's
+    management library (NVML) reports them: [0] if it lists no work of the
+    process. It skips the test if the machine has no NVML. *)
+
+val median : (unit -> int) -> int
+(** [median f] is the median of 5 calls of [f], for a figure that a program
+    opening or closing the GPU meanwhile may move by any amount. *)
+
+val fall : Rig.t -> int -> int
+(** [fall d n] is the {!median} fall of [d]'s free memory ({!Rig.val-capacity})
+    as [d] takes a buffer of [n] bytes from its driver: the bytes it takes, give
+    or take the few MiB of other programs. It checks that the total stays. *)
+
 (** {1:host Host memory} *)
 
 (** Host memory the suites own, by address. *)

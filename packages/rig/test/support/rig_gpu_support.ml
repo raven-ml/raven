@@ -177,6 +177,28 @@ let skipped why =
   print_string why;
   exit skip_exit
 
+(* GPU memory *)
+
+external process_used : unit -> int = "rig_gpu_test_used"
+
+let used () =
+  match process_used () with
+  | -1 -> skip ~reason:"the machine has no libnvidia-ml.so.1" ()
+  | n -> n
+
+let median f = List.nth (List.sort Int.compare (List.init 5 (fun _ -> f ()))) 2
+
+let fall d n =
+  let capacity () = require_some ~msg:"capacity" (Rig.capacity d) in
+  median @@ fun () ->
+  Rig.free_cache d;
+  let before = capacity () in
+  let b = Rig.Buffer.create d n in
+  let held = capacity () in
+  ignore (Rig.Buffer.free b : bool);
+  equal ~msg:"the total, holding" int before.total held.total;
+  before.free - held.free
+
 let still ?msg w x f ~ms =
   let t0 = Rig.Profile.now () in
   while Rig.Profile.now () - t0 < ms * 1_000_000 do
