@@ -372,6 +372,19 @@ let dtypes p =
   done;
   types
 
+(* The identities made so far, by dtype code. A slot two domains fill at once
+   keeps either's program, which are equal. *)
+let identities : t option array = Array.make (List.length D.all) None
+
+let identity dt =
+  let i = D.code dt in
+  match identities.(i) with
+  | Some p -> p
+  | None ->
+      let p = v ~ins:[| D.Any dt |] [| In 0 |] ~outs:[| 0 |] in
+      identities.(i) <- Some p;
+      p
+
 let is_identity p =
   Iarray.length p.ins = 1
   && Iarray.length p.outs = 1

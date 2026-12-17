@@ -477,7 +477,7 @@ let summed (type v s w q d) ~by (w : (w, q) D.t) na lone
   let dx = Prim.dtype x in
   let prog =
     match D.equal_witness dx w with
-    | Some Type.Equal -> Prim.identity dx
+    | Some Type.Equal -> P.identity dx
     | None ->
         P.of_exprs ~ins:[| D.Any dx |]
           [| P.E.any (P.E.cast w (P.E.input 0 dx)) |]

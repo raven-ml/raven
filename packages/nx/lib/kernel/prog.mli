@@ -411,6 +411,10 @@ val fold : (int -> 'a node_over -> 'a) -> t -> 'a array
     is the node over its operands' values. [f] is called on each node once, in
     order. *)
 
+val identity : ('v, 's) Nx_array.Dtype.t -> t
+(** [identity dt] is the program of one operand of [dt] that gives it back. It
+    is made once for each dtype, and a call that finds it allocates nothing. *)
+
 val is_identity : t -> bool
 (** [is_identity p] is [true] iff [p] has one operand and one output, and its
     output is that operand's [In] node, so that [p] gives its operand

@@ -1662,7 +1662,7 @@ let dirichlet_by ~by ~width ?key a =
     in
     let z = draw ~by ~params:[| Value.Any a; Value.Any least |] key c s prog in
     let top =
-      along_last ~by shape (Prim.identity c) Nx_kernel.Max c [| Value.Any z |]
+      along_last ~by shape (P.identity c) Nx_kernel.Max c [| Value.Any z |]
     in
     let terms =
       let e = E.(exp ((input 0 c - input 1 c) / input 2 c)) in
@@ -1774,7 +1774,7 @@ let categorical ?key ?(axis = -1) logits =
          {
            layout = Nx_array.Layout.contiguous (Iarray.of_array shape);
            axes = [| Array.length shape - Array.length s + a |];
-           prog = Prim.identity c;
+           prog = P.identity c;
            reductions = Value.[ Arg (Nx_kernel.Max, 0, c) ];
            loads = [| Value.Plain noisy |];
            at = None;

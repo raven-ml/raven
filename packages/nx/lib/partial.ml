@@ -705,7 +705,7 @@ let fold_slots (type v s w q d) eng ~by ~lead here
       {
         layout = L.contiguous (Iarray.of_array (Prim.shape s));
         axes = Iarray.init lead Fun.id;
-        prog = Prim.identity (Prim.dtype s);
+        prog = P.identity (Prim.dtype s);
         reductions = Value.[ r ];
         loads = [| Plain s |];
         at = None;
@@ -902,8 +902,7 @@ let reduce (type d r) eng ~by (route : unit Route.t) rule layout axes prog
         in
         let total j =
           let s, () =
-            over j (Prim.identity t) Value.[ Monoid (Sum, 0, c) ]
-              [| Plain (x j) |]
+            over j (P.identity t) Value.[ Monoid (Sum, 0, c) ] [| Plain (x j) |]
           in
           s
         in
@@ -1221,7 +1220,7 @@ let scan (type d a) eng ~by (route : unit Route.t) rule layout axis prog
             {
               layout = L.contiguous (Iarray.of_array stack_shape);
               axis = 0;
-              prog = Prim.identity c;
+              prog = P.identity c;
               reduction = Monoid (m, 0, c);
               loads = [| Plain x |];
               carry = None;
@@ -1280,7 +1279,7 @@ let scan (type d a) eng ~by (route : unit Route.t) rule layout axis prog
              {
                layout = L.contiguous (Iarray.of_array stack_shape);
                axis = 0;
-               prog = Prim.identity dt;
+               prog = P.identity dt;
                reduction = Arg (e, 0, dt);
                loads = [| Plain xs |];
                carry = None;

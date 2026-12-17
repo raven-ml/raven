@@ -2547,7 +2547,7 @@ let reduce_by ~by s axes xs rs out =
    identity program, kept. *)
 let reduce_by_one ~by r axes x =
   let layout = Nx_array.Layout.contiguous (Prim.layout_shape x) in
-  let prog = Prim.identity (dtype x) in
+  let prog = P.identity (dtype x) in
   fst
     (Eval.eval ~by
        (Value.Reduce
@@ -2606,7 +2606,7 @@ let scan_by ~by r axis x =
        {
          layout = Nx_array.Layout.contiguous (Prim.layout_shape x);
          axis;
-         prog = Prim.identity (dtype x);
+         prog = P.identity (dtype x);
          reduction = r;
          loads = [| Plain x |];
          carry = None;

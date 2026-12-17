@@ -2618,27 +2618,15 @@ let node3 k c x =
       kept nodes3 i
         (P.of_node ~ins:[| D.Any c; D.Any x; D.Any x |] (Op3 (k, 0, 1, 2)))
 
-(* The program that gives its one operand back, by the operand's dtype. *)
-let identities : P.t option array = Array.make dtypes None
-
-let identity dt =
-  let i = D.code dt in
-  match identities.(i) with
-  | Some p -> p
-  | None ->
-      let p = P.v ~ins:[| D.Any dt |] [| In 0 |] ~outs:[| 0 |] in
-      identities.(i) <- Some p;
-      p
-
-(* A literal's program: [k] of its one operand and the literal, read second,
-   or first where [swapped]. A program of three nodes, made at each call: it
-   holds the literal's bits, so no two calls share a program. Its operands
-   are {!identity}'s. *)
+(* A literal's program: [k] of its one operand and the literal, read second, or
+   first where [swapped]. A program of three nodes, made at each call: it holds
+   the literal's bits, so no two calls share a program. Its operands are
+   [P.identity]'s. *)
 let literal2 ~by ~swapped k dt c =
   check_value ~by dt c;
   if not (P.accepts2 k dt) then
     refused ~by (P.Op2 (k, 0, 1)) [| D.Any dt; D.Any dt |];
-  let ins = (identity dt).ins in
+  let ins = (P.identity dt).ins in
   let op : P.node = if swapped then Op2 (k, 1, 0) else Op2 (k, 0, 1) in
   P.v ~ins [| In 0; Const (Iarray.get ins 0, P.bits dt c); op |] ~outs:[| 2 |]
 

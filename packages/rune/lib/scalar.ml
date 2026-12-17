@@ -231,19 +231,6 @@ let derivative (p : P.t) ~tangents ~extra =
 
 let program d ~outs = P.of_exprs ~ins:d.ins (Iarray.of_array outs)
 
-(* The identities made so far, by dtype code. A slot two domains fill at once
-   keeps either's program, which are equal. *)
-let identities : P.t option array = Array.make (List.length D.all) None
-
-let identity (D.Any dt as d) =
-  let i = D.code dt in
-  match identities.(i) with
-  | Some p -> p
-  | None ->
-      let p = P.v ~ins:[| d |] [| In 0 |] ~outs:[| 0 |] in
-      identities.(i) <- Some p;
-      p
-
 (* Parts of programs *)
 
 (* These two match each node by hand, and so allocate their results and marks

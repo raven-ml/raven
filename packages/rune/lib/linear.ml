@@ -450,7 +450,7 @@ let from_each (type v s e) ~by ~axis (w : (v, s, e) Nx.t) : (v, s, e) Nx.t =
          {
            layout = L.contiguous (Iarray.of_array shape);
            axis;
-           prog = Scalar.identity (D.Any dt);
+           prog = P.identity dt;
            reduction = Monoid (Sum, 0, dt);
            loads = [| Plain reversed |];
            carry = Some (Any carry);
@@ -690,7 +690,7 @@ let summed (type v s d) ~by axes (w : (v, s, d) Nx.t) : (v, s, d) Nx.t =
          {
            layout = L.contiguous (Iarray.of_array (Nx.shape w));
            axes = Iarray.of_list axes;
-           prog = Scalar.identity (D.Any dt);
+           prog = P.identity dt;
            reductions = [ Monoid (Sum, 0, dt) ];
            loads = [| Plain w |];
            at = None;
@@ -1190,7 +1190,7 @@ let rule (type r) env (op : r Prim.t) (cts : int -> value option) =
                 (Map
                    {
                      layout;
-                     prog = Scalar.identity (D.Any dt);
+                     prog = P.identity dt;
                      outs = [ dt ];
                      loads = [| Padded { x = ct; fill = D.zero dt; pad } |];
                      at = None;

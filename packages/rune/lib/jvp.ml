@@ -697,7 +697,7 @@ let scan_rule (type d r) i ~by layout axis (prog : P.t)
   in
   let scan1 (type v s q) (x : (v, s, d) Nx.t)
       (reduction : (d, q) Prim.reduction) carry : q =
-    let prog = Scalar.identity (D.Any (Nx.dtype x)) in
+    let prog = P.identity (Nx.dtype x) in
     Prim.eval ~by
       (Scan
          {

@@ -234,7 +234,7 @@ and reduce : type d a.
        {
          layout = L.contiguous (Iarray.of_array shape);
          axes = Iarray.init (Array.length shape) Fun.id;
-         prog = Prim.identity D.Bool;
+         prog = Nx_kernel.Prog.identity D.Bool;
          reductions = [ r ];
          loads = [| Plain ok |];
          at = None;

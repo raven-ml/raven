@@ -1026,6 +1026,16 @@ let test_dtype_refuses at =
 
 let identity = { ins = [| f32 |]; nodes = [| P.In 0 |]; outs = [| 0 |] }
 
+let test_identity () =
+  let check (D.Any dt) =
+    let p = P.identity dt in
+    equal ~msg:(D.name dt) structural
+      (P.v ~ins:[| D.Any dt |] [| P.In 0 |] ~outs:[| 0 |])
+      p;
+    equal ~msg:(D.name dt) bool true (P.is_identity p && P.identity dt == p)
+  in
+  List.iter check D.all
+
 (* Programs beside the identity that is_identity tells apart. *)
 let near_identities =
   [
@@ -2554,6 +2564,7 @@ let tests =
       ];
     group "is_identity"
       [
+        test "identity gives its operand back, and is made once" test_identity;
         prop ~examples:near_identities
           "is_identity is true iff one operand, one output, its In" drawn
           law_identity;

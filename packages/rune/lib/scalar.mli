@@ -70,12 +70,6 @@ val same_coordinates : D.any -> D.any -> bool
     and the other that of its parts, so that a bitcast between them is
     linear. *)
 
-val identity : D.any -> P.t
-(** [identity dt] is the program whose one output is its one operand, of
-    [dt] ({!Nx_kernel.Prog.is_identity}), as nx's reductions of one array
-    take it. It is made once per dtype: a call that finds it allocates
-    nothing. *)
-
 (** {1:parts Parts of programs} *)
 
 val depends : P.t -> bool array -> bool array
