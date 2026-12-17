@@ -15,7 +15,7 @@
 13 Ops.RANGE dtypes.weakint [0] (AxisType.WEAK, 1)
 14 Ops.INDEX dtypes.f32 [10, 13]
 15 Ops.REDUCE dtypes.f32 [14, 13] (Ops.ADD, 0)
-16 Ops.STAGE dtypes.f32 [15] BufferizeOpts(device="CPU", broadcast=True)
+16 Ops.STAGE dtypes.f32 [15] StageOpts(device="CPU", removable=True, broadcast=True)
 17 Ops.INDEX dtypes.f32 [16]
 18 Ops.STORE dtypes.void [12, 17]
 19 Ops.END dtypes.void [18, 11]

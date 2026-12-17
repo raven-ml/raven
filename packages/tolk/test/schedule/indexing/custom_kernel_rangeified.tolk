@@ -24,7 +24,7 @@
 22 Ops.INDEX dtypes.f32 [17, 21]
 23 Ops.CONST dtypes.weakfloat [] 2.0
 24 Ops.MUL dtypes.f32 [22, 23]
-25 Ops.STAGE dtypes.f32 [24, 18, 20] BufferizeOpts(device="CPU", removable=False, argument=True)
+25 Ops.STAGE dtypes.f32 [24, 18, 20] StageOpts(device="CPU", argument=True)
 26 Ops.RESHAPE dtypes.f32 [25, 0]
 27 Ops.CALL dtypes.void [15, 16, 26] CallInfo()
 28 Ops.AFTER dtypes.f32 [1, 27]

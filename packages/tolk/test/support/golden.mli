@@ -10,7 +10,11 @@
     Each function here reads its golden when the test runs, except {!cases},
     which reads it when the suite is declared, to make its rows. A file that
     cannot be read raises [Sys_error], and one that is not a golden raises
-    [Failure]. *)
+    [Failure].
+
+    A golden's [BufferizeOpts(...)] reads as the [StageOpts(...)] of the same
+    stage: [removable] is [True] by default in the first and [False] in the
+    second. A [.tolk]'s hash is of the golden's text as it is on disk. *)
 
 (** {1:tolk Tolk's output}
 

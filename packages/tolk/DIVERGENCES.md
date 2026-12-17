@@ -8906,18 +8906,22 @@ reason and its pins.
 ## D418. A slot given to storage is taken
 
 - **tinygrad:** `uop/ops.py` `UOp.new_buffer`, `UOp.alloc` and
-  `UOp.placeholder`: a given number leaves `UOp.unique_num` where it was.
+  `UOp.placeholder`: a given number leaves `UOp.unique_num` where it was, and
+  so does a graph unpickled (`UOp.__reduce__`).
 - **tolk:** `Ops.new_buffer`, `Shape.alloc` and `Shape.placeholder` take a given
-  slot (`Ops.take_unique`).
-- **Differs:** a number given to one of them is never returned by a later
-  `Ops.unique_num`.
+  slot (`Ops.take_unique`); `Graph.of_string` takes each slot and range axis of
+  the graph it reads.
+- **Differs:** a number given to one of them, or read in a graph, is never
+  returned by a later `Ops.unique_num`.
 - **Reason:** (e). Storage made later without a slot could draw the given number
   and, at the same size and type, be the same node: two storages as one, so a
-  write to one reaches the other.
+  write to one reaches the other. A range made later could likewise be one of
+  the graph's loops.
 - **Pinned by:** `Tolk.Ops › new_buffer › given a slot, is no buffer made
   without one`, `Tolk.Shape › storage › an alloc given a slot is no alloc made
   without one` and `› a placeholder given a slot is no placeholder made without
-  one`.
+  one`; `Tolk.Graph › of_string › every number unique_num returns afterwards is
+  greater than each slot and range axis`.
 
 ## D419. Metal hides a bfloat16 product's operands from its compiler
 

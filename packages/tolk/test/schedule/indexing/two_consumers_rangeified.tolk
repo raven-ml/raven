@@ -13,7 +13,7 @@
 11 Ops.CONST dtypes.weakfloat [] 1.4426950408889634
 12 Ops.MUL dtypes.f32 [10, 11]
 13 Ops.EXP2 dtypes.f32 [12]
-14 Ops.STAGE dtypes.f32 [13, 6, 8] BufferizeOpts(device="CPU")
+14 Ops.STAGE dtypes.f32 [13, 6, 8] StageOpts(device="CPU", removable=True)
 15 Ops.RANGE dtypes.weakint [0] (AxisType.WEAK, 1)
 16 Ops.INDEX dtypes.f32 [14, 15, 2]
 17 Ops.REDUCE dtypes.f32 [16, 15] (Ops.ADD, 0)

@@ -42,6 +42,11 @@ let program =
 let kernel ?opts_to_apply applied_opts =
   Ops.sink ~kernel:(Ops.kernel_info ~applied_opts ?opts_to_apply ()) [ x ]
 
+let stage keep =
+  Ops.v ~src:[ buffer ]
+    ~arg:(Stage { device = Some "CPU"; addrspace = Global; keep })
+    Stage
+
 (* to_string *)
 
 (* The argument [u]'s line writes: what follows its sources. *)
@@ -94,6 +99,10 @@ let values =
     ( "an empty tuple",
       kernel ~opts_to_apply:[] [],
       "KernelInfo(opts_to_apply=())" );
+    ("a stage kept whole", stage Whole, {|StageOpts(device="CPU")|});
+    ( "a removable stage",
+      stage Removable,
+      {|StageOpts(device="CPU", removable=True)|} );
   ]
 
 let to_string =
@@ -177,6 +186,8 @@ let kinds =
     Ops.v ~src:[ buffer ]
       ~arg:(Stage { device = Some "CPU"; addrspace = Local; keep = Whole })
       Stage;
+    stage Removable;
+    stage Broadcast;
     Ops.sink
       ~kernel:
         (k ~name:"r_16"
@@ -298,6 +309,26 @@ let faults =
       0,
       "KernelInfo has no field size",
       "0 Ops.SINK dtypes.void [] KernelInfo(size=1)\n" );
+    ( "an addition's argument other than its fusable mark",
+      1,
+      "fuse",
+      "0 Ops.CONST dtypes.weakint [] 1\n\
+       1 Ops.ADD dtypes.weakint [0, 0] \"sum\"\n" );
+    ( "a broadcast stage that is not removable",
+      2,
+      "a broadcast stage is removable",
+      "0 Ops.CONST dtypes.weakint [] 4\n\
+       1 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, \
+       device=\"CPU\")\n\
+       2 Ops.STAGE dtypes.f32 [1] StageOpts(device=\"CPU\", broadcast=True)\n"
+    );
+    ( "a stage's options under the name tinygrad gave them before StageOpts",
+      2,
+      "StageOpts",
+      "0 Ops.CONST dtypes.weakint [] 4\n\
+       1 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, \
+       device=\"CPU\")\n\
+       2 Ops.STAGE dtypes.f32 [1] BufferizeOpts(device=\"CPU\")\n" );
     ( "a call that precompiles its backward pass",
       1,
       "backward",

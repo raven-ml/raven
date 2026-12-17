@@ -22,6 +22,62 @@ let golden_body file =
     failwith (file ^ ": not a golden");
   String.sub contents 0 last
 
+(* Goldens recorded before the pin
+
+   tinygrad wrote a stage's options as [BufferizeOpts], whose [removable] is
+   [True] by default, until it named them [StageOpts], whose [removable] is
+   [False] by default. A golden recorded before is read as the pin writes it:
+   [BufferizeOpts(device="CPU")] as [StageOpts(device="CPU", removable=True)],
+   and [BufferizeOpts(device="CPU", removable=False)] as
+   [StageOpts(device="CPU")]. This goes once no golden holds a
+   [BufferizeOpts]. *)
+
+let old_stage = "BufferizeOpts("
+
+(* The fields of the [StageOpts] for [fields], the text between a
+   [BufferizeOpts]'s parentheses. [removable] is the last of these, written only
+   when [False]. *)
+let stage_fields fields =
+  if String.contains fields '(' then
+    failwith ("a BufferizeOpts of nested fields: " ^ fields);
+  let fields = List.map String.trim (String.split_on_char ',' fields) in
+  match List.rev fields with
+  | "removable=False" :: rest -> List.rev rest
+  | _ -> fields @ [ "removable=True" ]
+
+(* The position of [s] in [text] from [pos] on, if it is there. *)
+let rec find text s pos =
+  let n = String.length s in
+  match String.index_from_opt text pos s.[0] with
+  | None -> None
+  | Some i
+    when i + n <= String.length text && String.equal (String.sub text i n) s ->
+      Some i
+  | Some i -> find text s (i + 1)
+
+(* [body] with each [BufferizeOpts] written as a [StageOpts]. *)
+let restage body =
+  let b = Buffer.create (String.length body) in
+  let rec from pos =
+    match find body old_stage pos with
+    | None -> Buffer.add_substring b body pos (String.length body - pos)
+    | Some at ->
+        let start = at + String.length old_stage in
+        let close = String.index_from body start ')' in
+        Buffer.add_substring b body pos (at - pos);
+        Buffer.add_string b "StageOpts(";
+        Buffer.add_string b
+          (String.concat ", "
+             (stage_fields (String.sub body start (close - start))));
+        Buffer.add_char b ')';
+        from (close + 1)
+  in
+  from 0;
+  Buffer.contents b
+
+(* The body of the golden [file], in the pin's form. *)
+let upstream_body file = restage (golden_body file)
+
 (* Tolk's output
 
    [x.tolk] sits beside [x.golden] where tolk differs from upstream on purpose.
@@ -136,7 +192,7 @@ let check_tolk file tolk { entries; hash } body =
              tolk file
              (String.concat " " entries)
              h now tolk);
-      if String.equal golden body then
+      if String.equal (restage golden) body then
         failwith
           (Printf.sprintf
              "%s: its body is the same as %s: delete %s, tolk no longer differs"
@@ -146,7 +202,7 @@ let check_tolk file tolk { entries; hash } body =
    entries it names, to label a failure's diff. *)
 let expected file =
   let tolk = tolk_name file in
-  if not (exists tolk) then (golden_body file, None)
+  if not (exists tolk) then (upstream_body file, None)
   else begin
     let header, body = tolk_parts tolk in
     check_tolk file tolk header body;
@@ -166,7 +222,7 @@ let update file actual =
   let tolk = tolk_name file in
   let golden = if exists file then Some (golden_body file) else None in
   match golden with
-  | Some g when String.equal g actual ->
+  | Some g when String.equal (restage g) actual ->
       if exists tolk then
         Windtrap.fail
           (tolk ^ ": tolk's output is " ^ file ^ " again: delete " ^ tolk)
@@ -207,7 +263,7 @@ let sink file =
   if updating && exists tolk then parsed file (snd (tolk_parts tolk))
   else parsed file (body file)
 
-let upstream file = parsed file (golden_body file)
+let upstream file = parsed file (upstream_body file)
 
 (* Tables *)
 

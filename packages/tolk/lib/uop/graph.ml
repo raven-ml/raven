@@ -667,6 +667,8 @@ let stage_opts : Ops.stage_opts codec =
       if argument && (removable || broadcast) then
         fail "an argument's stage is neither removable nor broadcast"
       else if argument then Argument
+      else if broadcast && not removable then
+        fail "a broadcast stage is removable"
       else if not removable then Whole
       else if broadcast then Broadcast
       else Removable
@@ -674,11 +676,11 @@ let stage_opts : Ops.stage_opts codec =
     { device; addrspace; keep }
   in
   let get (f : Ops.stage_opts -> _) = f in
-  record "BufferizeOpts" make
+  record "StageOpts" make
   |> field "device" (option device) (get (fun b -> b.device))
   |> field "addrspace" ~default:Dtype.Global addr_space
        (get (fun b -> b.addrspace))
-  |> field "removable" ~default:true bool
+  |> field "removable" ~default:false bool
        (get (fun b -> b.keep = Removable || b.keep = Broadcast))
   |> field "broadcast" ~default:false bool (get (fun b -> b.keep = Broadcast))
   |> field "argument" ~default:false bool (get (fun b -> b.keep = Argument))
@@ -782,8 +784,9 @@ let arg_of (o : Op.t) v : Ops.arg =
   | After ->
       if bool.read v then Disjoint
       else fail "an after's argument states its stores are disjoint"
-  (* a sum's addition that fuses with its product is marked by its argument *)
-  | Add -> String (str.read v)
+  | Add ->
+      if String.equal (str.read v) "fusable" then String "fusable"
+      else fail "an addition's argument marks a sum whose products fuse into it"
   | o -> fail "%s takes no argument" (Format.asprintf "%a" Op.pp o)
 
 (* Graphs *)

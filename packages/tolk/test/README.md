@@ -233,7 +233,9 @@ about 330,000 graphs, and refused none.
 
 | Op | Arg |
 |---|---|
-| the ALU ops, `INDEX`, `SHRINK`, `STACK`, `RESHAPE`, `EXPAND`, `PAD`, `AFTER`, `GROUP`, `END`, `BARRIER`, `IF`, `ENDIF`, `NOOP`, `BACKEDGE`, `DETACH`, `CONTIGUOUS_BACKWARD` | none |
+| the ALU ops other than `ADD`, `INDEX`, `SHRINK`, `STACK`, `RESHAPE`, `EXPAND`, `PAD`, `GROUP`, `END`, `BARRIER`, `IF`, `ENDIF`, `NOOP`, `BACKEDGE`, `DETACH`, `CONTIGUOUS_BACKWARD` | none |
+| `ADD` | none, or tolk's own string `"fusable"`: the products of its sum fuse into it (D25) |
+| `AFTER` | none, or tolk's own `True`: its stores write disjoint elements (D405) |
 | `LOAD`, `STORE` | none, or a string: a flag of the access, such as `"nontemporal"` |
 | `CONST` | an integer, a boolean, a float or `Invalid`; its dtype follows from the kind: `dtypes.weakint`, `dtypes.bool`, `dtypes.weakfloat` and `dtypes.bool` |
 | `CAST`, `BITCAST` | the target data type |
@@ -250,7 +252,7 @@ about 330,000 graphs, and refused none.
 | `PARAM`, `BUFFER`, `ALLOC`, `EXTERN` | `ParamArg` |
 | `CALL` | `CallInfo` |
 | `SINK` | none, or `KernelInfo` |
-| `STAGE` | none, or `BufferizeOpts` |
+| `STAGE` | none, or `StageOpts` |
 | `PROGRAM` | `ProgramInfo` |
 
 The records, with their fields in order:
@@ -258,14 +260,14 @@ The records, with their fields in order:
 | Record | Fields |
 |---|---|
 | `ParamArg` | `slot` integer, `dtype`, `vmin_vmax` a pair of constants, `name` string, `addrspace` `AddrSpace`, `device` a device, `volatile` boolean, `bind_on_realize` boolean, `val` a constant, and tolk's own `phase` and `align` integers (D54, never in tinygrad's goldens); `image` and `spec` are excluded and `buffer` is runtime state, and none is written |
-| `KernelInfo` | `name` string, `applied_opts` and `opts_to_apply` tuples of `Opt` (the second may be none), `estimates` `Estimates` or none, `beam` integer, `optimized` and `kernel` booleans, and tolk's own `split`, a triple of a size and two integers (D80) |
+| `KernelInfo` | `name` string, `applied_opts` and `opts_to_apply` tuples of `Opt` (the second may be none), `estimates` `Estimates` or none, `beam` integer, `optimized` and `kernel` booleans; tolk's own `split`, a triple of a size and two integers (D80), and `row` boolean (D511) |
 | `Opt` | `op` `OptOps`, `axis` integer or none, `arg` an integer, a tuple, or none |
 | `Estimates` | `ops`, `lds`, `mem`: each an integer or a node |
-| `ProgramInfo` | `global_size` and `local_size` tuples of integers, `params` a tuple of nodes, `globals`, `outs` and `ins` tuples of integers, `target` `Target` |
+| `ProgramInfo` | `global_size` and `local_size` tuples, each item an integer or a node, `params` a tuple of nodes, `globals`, `outs` and `ins` tuples of integers, `target` `Target` |
 | `Target` | `device`, `renderer`, `arch`, `interface`, `indices`, `props`: strings |
 | `CallInfo` | `grad_fxn` (never written), `precompile`, `precompile_backward` and `inline` booleans, and tolk's own `loop` boolean and `write` pairs of integers; a `CallInfo` carrying `hcq` does not read, and one whose `precompile_backward` is `True` does not read, since tolk does not differentiate |
 | `NativeInfo` | `code` string, `fmt` boolean |
-| `BufferizeOpts` | `device` a device or none, `addrspace` `AddrSpace`, `removable`, `broadcast` and `argument` booleans |
+| `StageOpts` | `device` a device or none, `addrspace` `AddrSpace`, `removable` boolean, and tolk's own `broadcast` (D77) and `argument` (D465) booleans |
 
 A device is a string. The enumerations are `Ops`, `AxisType`, `AddrSpace` and `OptOps`.
 `PYLITERAL`, `REWRITE_ERROR` and the operations of

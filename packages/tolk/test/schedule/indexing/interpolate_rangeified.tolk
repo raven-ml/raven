@@ -35,15 +35,15 @@
 33 Ops.WHERE dtypes.i32 [32, 20, 31]
 34 Ops.CMPLT dtypes.bool [8, 33]
 35 Ops.WHERE dtypes.i32 [34, 8, 33]
-36 Ops.STAGE dtypes.i32 [35, 10] BufferizeOpts(device="CPU")
+36 Ops.STAGE dtypes.i32 [35, 10] StageOpts(device="CPU", removable=True)
 37 Ops.RANGE dtypes.weakint [2] (AxisType.WEAK, 14)
 38 Ops.INDEX dtypes.i32 [36, 37]
 39 Ops.CONST dtypes.weakint [] 16
 40 Ops.DIV dtypes.i32 [38, 39]
-41 Ops.STAGE dtypes.i32 [40, 37] BufferizeOpts(device="CPU", broadcast=True)
+41 Ops.STAGE dtypes.i32 [40, 37] StageOpts(device="CPU", removable=True, broadcast=True)
 42 Ops.RANGE dtypes.weakint [2] (AxisType.WEAK, 13)
 43 Ops.INDEX dtypes.i32 [41, 42]
-44 Ops.STAGE dtypes.i32 [43, 20, 20, 42] BufferizeOpts(device="CPU")
+44 Ops.STAGE dtypes.i32 [43, 20, 20, 42] StageOpts(device="CPU", removable=True)
 45 Ops.INDEX dtypes.i32 [44, 20, 20, 3]
 46 Ops.RANGE dtypes.weakint [28] (AxisType.WEAK, 11)
 47 Ops.RANGE dtypes.weakint [28] (AxisType.WEAK, 12)
@@ -54,11 +54,11 @@
 52 Ops.AND dtypes.bool [9, 51]
 53 Ops.WHERE dtypes.i32 [52, 19, 20]
 54 Ops.REDUCE dtypes.i32 [53, 47] (Ops.ADD, 0)
-55 Ops.STAGE dtypes.i32 [54, 46] BufferizeOpts(device="CPU", broadcast=True)
+55 Ops.STAGE dtypes.i32 [54, 46] StageOpts(device="CPU", removable=True, broadcast=True)
 56 Ops.RANGE dtypes.weakint [28] (AxisType.WEAK, 10)
 57 Ops.INDEX dtypes.i32 [55, 56]
 58 Ops.ADD dtypes.i32 [57, 23]
-59 Ops.STAGE dtypes.i32 [58, 56] BufferizeOpts(device="CPU", broadcast=True)
+59 Ops.STAGE dtypes.i32 [58, 56] StageOpts(device="CPU", removable=True, broadcast=True)
 60 Ops.RANGE dtypes.weakint [28] (AxisType.WEAK, 2)
 61 Ops.INDEX dtypes.i32 [59, 60]
 62 Ops.CMPEQ dtypes.bool [45, 61]
@@ -81,10 +81,10 @@
 79 Ops.MUL dtypes.weakint [18, 23]
 80 Ops.ADD dtypes.i32 [78, 79]
 81 Ops.DIV dtypes.i32 [80, 39]
-82 Ops.STAGE dtypes.i32 [81, 76] BufferizeOpts(device="CPU", broadcast=True)
+82 Ops.STAGE dtypes.i32 [81, 76] StageOpts(device="CPU", removable=True, broadcast=True)
 83 Ops.RANGE dtypes.weakint [2] (AxisType.WEAK, 8)
 84 Ops.INDEX dtypes.i32 [82, 83]
-85 Ops.STAGE dtypes.i32 [84, 20, 20, 83] BufferizeOpts(device="CPU")
+85 Ops.STAGE dtypes.i32 [84, 20, 20, 83] StageOpts(device="CPU", removable=True)
 86 Ops.INDEX dtypes.i32 [85, 20, 20, 63]
 87 Ops.CMPEQ dtypes.bool [86, 66]
 88 Ops.WHERE dtypes.f32 [87, 72, 73]
@@ -99,14 +99,14 @@
 97 Ops.CONST dtypes.weakfloat [] 16.0
 98 Ops.RECIP dtypes.weakfloat [97]
 99 Ops.MUL dtypes.f32 [96, 98]
-100 Ops.STAGE dtypes.f32 [99, 93] BufferizeOpts(device="CPU", broadcast=True)
+100 Ops.STAGE dtypes.f32 [99, 93] StageOpts(device="CPU", removable=True, broadcast=True)
 101 Ops.RANGE dtypes.weakint [2] (AxisType.WEAK, 5)
 102 Ops.INDEX dtypes.f32 [100, 101]
-103 Ops.STAGE dtypes.f32 [102, 20, 20, 101] BufferizeOpts(device="CPU")
+103 Ops.STAGE dtypes.f32 [102, 20, 20, 101] StageOpts(device="CPU", removable=True)
 104 Ops.INDEX dtypes.f32 [103, 20, 20, 63]
 105 Ops.MUL dtypes.f32 [92, 104]
 106 Ops.ADD dtypes.f32 [75, 105]
-107 Ops.STAGE dtypes.f32 [106, 20, 20, 69, 63] BufferizeOpts(device="CPU", broadcast=True)
+107 Ops.STAGE dtypes.f32 [106, 20, 20, 69, 63] StageOpts(device="CPU", removable=True, broadcast=True)
 108 Ops.INDEX dtypes.f32 [107, 20, 20, 60, 5]
 109 Ops.WHERE dtypes.f32 [62, 108, 73]
 110 Ops.REDUCE dtypes.f32 [109, 60] (Ops.ADD, 0)
