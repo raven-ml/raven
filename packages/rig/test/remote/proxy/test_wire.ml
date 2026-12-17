@@ -621,20 +621,22 @@ let proofs =
 (* Silence
 
    A raw peer stays silent, or trickles the message the end waits for a byte at
-   a time, then reads until the end closes. An end waits at most [limit] for
-   each reply, so it gives up on a trickling peer before the message is whole,
-   which takes twice [limit] or more: an end whose wait restarted with each byte
-   would read it whole. The cases run at once, so they take one [limit]. *)
+   a time over twice [limit], then reads until the end closes. An end waits at
+   most [limit] for each reply, so it gives up on a trickling peer before the
+   message is whole: an end whose wait restarted with each byte would read it
+   whole. The bound tested from above is about twice [limit]. The cases run at
+   once, so they take one [limit]. *)
 
-(* Writes [s] a byte at a time, one every half second, until it is whole or the
-   end closes: whether it went whole. The end sends nothing while it waits for
-   [s], so a byte to read means it closed. *)
+(* Writes [s] a byte at a time, evenly over twice [limit], until it is whole or
+   the end closes: whether it went whole. The end sends nothing while it waits
+   for [s], so a byte to read means it closed. *)
 let trickle fd s =
+  let pace = 2. *. limit /. Float.of_int (String.length s) in
   let rec go i =
     if i = String.length s then true
     else
       match write fd (String.make 1 s.[i]) with
-      | () -> (not (readable fd 0.5)) && go (i + 1)
+      | () -> (not (readable fd pace)) && go (i + 1)
       | exception e when closed_by_peer e -> false
   in
   go 0
