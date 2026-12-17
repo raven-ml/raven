@@ -52,6 +52,7 @@ type ('v, 's) t =
   | Bit : (bool, bit_elt) t
 
 type any = Any : ('v, 's) t -> any [@@unboxed]
+type any_float = Any_float : (float, 's) t -> any_float [@@unboxed]
 
 let all =
   [
@@ -264,6 +265,11 @@ let equal_witness : type v s w r.
   | Bit, Bit -> Some Equal
   | _ -> None
 
+let part (type s) (dt : (Complex.t, s) t) =
+  match dt with
+  | Complex128 -> Any_float Float64
+  | Complex64 -> Any_float Float32
+
 (* Bigarray kinds *)
 
 let of_bigarray_kind : type v s. (v, s) Bigarray.kind -> (v, s) t option =
@@ -436,16 +442,14 @@ let reals (type v s) (dt : (v, s) t) =
         nan = f.nans;
       }
   in
-  match dt with
-  | Complex128 -> float Float64
-  | Complex64 -> float Float32
-  | Bool | Bit -> Truth
-  | _ -> (
-      match kind dt with
-      | Float -> float dt
-      | Signed -> Integers { signed = true; m = bits dt - 1 }
-      | Unsigned -> Integers { signed = false; m = bits dt }
-      | Complex | Boolean -> assert false)
+  match kind dt with
+  | Float -> float dt
+  | Complex ->
+      let (Any_float f) = part dt in
+      float f
+  | Signed -> Integers { signed = true; m = bits dt - 1 }
+  | Unsigned -> Integers { signed = false; m = bits dt }
+  | Boolean -> Truth
 
 let exact_reals (type v s w r) (a : (v, s) t) (b : (w, r) t) =
   ((not (is Complex a)) || is Complex b)
@@ -492,7 +496,10 @@ external store : (int[@untagged]) -> (float[@unboxed]) -> (int64[@unboxed])
 
 let small dt x = Int64.to_int (store (code dt) x)
 let word dt x = Int64.to_int32 (store (code dt) x)
-let real part x = { Complex.re = round (code part) x; im = 0. }
+
+let real dt x =
+  let (Any_float f) = part dt in
+  { Complex.re = round (code f) x; im = 0. }
 
 let of_float : type v s. (v, s) t -> float -> v =
  fun dt x ->
@@ -514,8 +521,8 @@ let of_float : type v s. (v, s) t -> float -> v =
   | Uint8 -> small dt x
   | Int4 -> small dt x
   | Uint4 -> small dt x
-  | Complex128 -> real Float64 x
-  | Complex64 -> real Float32 x
+  | Complex128 -> real dt x
+  | Complex64 -> real dt x
   | Bool -> x <> 0.
   | Bit -> x <> 0.
 
@@ -595,7 +602,8 @@ let pp_float digits dt ppf x =
   Format.pp_print_string ppf (float_text digits (code dt) x)
 
 let pp_complex digits dt ppf (z : Complex.t) =
-  let part = float_text digits (code dt) in
+  let (Any_float f) = part dt in
+  let part = float_text digits (code f) in
   let im = part z.im in
   let sign = if String.length im > 0 && im.[0] = '-' then "" else "+" in
   Format.fprintf ppf "%s%s%si" (part z.re) sign im
@@ -624,8 +632,8 @@ let pp_value : type v s.
     | Uint8 -> Format.pp_print_int ppf v
     | Int4 -> Format.pp_print_int ppf v
     | Uint4 -> Format.pp_print_int ppf v
-    | Complex128 -> pp_complex digits Float64 ppf v
-    | Complex64 -> pp_complex digits Float32 ppf v
+    | Complex128 -> pp_complex digits dt ppf v
+    | Complex64 -> pp_complex digits dt ppf v
     | Bool -> Format.pp_print_bool ppf v
     | Bit -> Format.pp_print_bool ppf v
 

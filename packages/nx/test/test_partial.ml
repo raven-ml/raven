@@ -2127,7 +2127,7 @@ let fold f = function
    as the logsumexp of the tiles'. *)
 let floats_combined (type s) r axes tiles (x : (float, s, Nx.Host.d) Nx.t) =
   let dt = Nx.dtype x in
-  let (Nx_kernel.Any_float w) = Nx_kernel.float_carrier dt in
+  let (D.Any_float w) = Nx_kernel.float_carrier dt in
   let k v = Nx.scalar w v in
   let n = List.fold_left (fun n a -> n * Nx.dim a x) 1 axes in
   let n = k (Float.of_int n) in

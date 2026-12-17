@@ -16,11 +16,12 @@ let parts re im = Nx.stack ~axis:(Nx.ndim re) [ float re; float im ]
 
 let element : type a b. (a, b, Nx.host) Nx.t -> Nx.host Nx.uint64_t =
  fun x ->
-  match (Nx.Dtype.kind (Nx.dtype x), Nx.dtype x) with
-  | Float, _ -> float x
-  | _, Complex64 -> parts (Nx.real Nx.float32 x) (Nx.imag Nx.float32 x)
-  | _, Complex128 -> parts (Nx.real Nx.float64 x) (Nx.imag Nx.float64 x)
-  | _ -> Nx.order_key Nx.uint64 x
+  match Nx.Dtype.kind (Nx.dtype x) with
+  | Float -> float x
+  | Complex ->
+      let (Nx.Dtype.Any_float f) = Nx.Dtype.part (Nx.dtype x) in
+      parts (Nx.real f x) (Nx.imag f x)
+  | Signed | Unsigned | Boolean -> Nx.order_key Nx.uint64 x
 
 (* Rows of elements of any dtype. *)
 type rows = Rows : ('v, 's, Nx.host) Nx_ragged.t -> rows

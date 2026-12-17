@@ -48,12 +48,11 @@ let element_name d i =
 
 (* Conversion *)
 
-(* [scale_components d x f] scales the real and imaginary parts of [x] by [f]'s
-   real part, with one multiply of its components read as [d]. A complex product
-   by [f + 0i] would multiply an infinite part by the zero imaginary part and
-   give NaN. *)
-let scale_components (type b c) (d : (float, b) Nx.dtype)
-    (x : (Complex.t, c, _) Nx.t) (f : Complex.t) =
+(* [scale_components x f] scales the real and imaginary parts of [x] by [f]'s
+   real part, with one multiply. A complex product by [f + 0i] would multiply an
+   infinite part by the zero imaginary part and give NaN. *)
+let scale_components (type c) (x : (Complex.t, c, _) Nx.t) (f : Complex.t) =
+  let (Nx.Dtype.Any_float d) = Nx.Dtype.part (Nx.dtype x) in
   Nx.bitcast (Nx.dtype x) (Nx.mul_s (Nx.bitcast d x) f.re)
 
 (* [int_range d f] is the range of [d] divided by [f], rounded inwards, and
@@ -77,8 +76,8 @@ let scale (type a b) fn ~from ~into (x : (a, b, _) Nx.t) (f : a) : (a, b, _) Nx.
     Nx.mul_s x f
   in
   match d with
-  | Nx.Dtype.Complex64 -> scale_components Nx.float32 x f
-  | Complex128 -> scale_components Nx.float64 x f
+  | Nx.Dtype.Complex64 -> scale_components x f
+  | Complex128 -> scale_components x f
   | Int4 -> checked (int_range d f)
   | Uint4 -> checked (int_range d f)
   | Int8 -> checked (int_range d f)

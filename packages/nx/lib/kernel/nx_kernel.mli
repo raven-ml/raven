@@ -203,11 +203,7 @@ val carrier : Nx_array.Dtype.any -> Nx_array.Dtype.any
     ({!S.scan}): [float32] for a float narrower than it, [int8] and [uint8]
     for [int4] and [uint4], [bool] for [bit], else [dt]. *)
 
-(** The type for a float dtype, whatever its storage. *)
-type any_float = Any_float : (float, 's) Nx_array.Dtype.t -> any_float
-[@@unboxed]
-
-val float_carrier : (float, 's) Nx_array.Dtype.t -> any_float
+val float_carrier : (float, 's) Nx_array.Dtype.t -> Nx_array.Dtype.any_float
 (** [float_carrier dt] is {!carrier} of the float [dt], the compute type
     in which a float kind of [dt] computes before it rounds once to [dt]
     ({!Prog}). *)

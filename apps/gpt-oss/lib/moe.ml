@@ -23,7 +23,7 @@ let walk c p =
    association tolk takes, and a lane holding a NaN NaN. *)
 let softmax_sorted v =
   let dt = Nx.dtype v in
-  let (Nx_kernel.Any_float w) = Nx_kernel.float_carrier dt in
+  let (Nx.Dtype.Any_float w) = Nx_kernel.float_carrier dt in
   let x = Nx.cast w v in
   let lead = List.init (Nx.ndim x - 1) (fun _ -> Nx.A) in
   let first = Rune.detach (Nx.slice (lead @ [ Nx.R (0, 1) ]) x) in

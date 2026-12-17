@@ -1426,13 +1426,13 @@ let opposed (type v s d) ~by (x : (v, s, d) t) (v : (v, s, d) t) : (v, s, d) t =
     let two = scalar_beside ~by x (dtype x) (D.of_float (dtype x) 2.) in
     ternary ~by Fma two x (unary ~by Neg v)
   in
-  let parts (type p) (p : (float, p) D.t) =
-    let pairs y = Eval.bitcast ~by p y in
-    Eval.owned ~by (Eval.bitcast ~by (dtype x)) (twice_less (pairs x) (pairs v))
-  in
-  match dtype x with
-  | D.Complex64 -> parts D.Float32
-  | D.Complex128 -> parts D.Float64
+  match D.kind (dtype x) with
+  | D.Complex ->
+      let (D.Any_float p) = D.part (dtype x) in
+      let pairs y = Eval.bitcast ~by p y in
+      Eval.owned ~by
+        (Eval.bitcast ~by (dtype x))
+        (twice_less (pairs x) (pairs v))
   | _ -> twice_less x v
 
 (* [x] with [lo] samples before it along [a] and [hi] after it, each within
@@ -2758,22 +2758,18 @@ type ('s, 'd) parts =
   | Parts : (float, 'r) D.t * (int -> (float, 'r, 'd) t) -> ('s, 'd) parts
 
 let parts (type s d) ~by (z : (Complex.t, s, d) t) : (s, d) parts =
-  let split (type r) (f : (float, r) D.t) =
-    let pairs : (float, r, d) t = Eval.bitcast ~by f z in
-    let r = Prim.rank z in
-    let part i =
-      let one =
-        Array.init (r + 1) (fun a ->
-            if a = r then { Nx_array.Move.start = i; count = 1; step = 1 }
-            else whole (Prim.dim z a))
-      in
-      squeeze_by ~by ~axes:[ ndim z ] (sliced ~by one pairs)
+  let (D.Any_float f) = D.part (dtype z) in
+  let pairs = Eval.bitcast ~by f z in
+  let r = Prim.rank z in
+  let part i =
+    let one =
+      Array.init (r + 1) (fun a ->
+          if a = r then { Nx_array.Move.start = i; count = 1; step = 1 }
+          else whole (Prim.dim z a))
     in
-    Parts (f, part)
+    squeeze_by ~by ~axes:[ ndim z ] (sliced ~by one pairs)
   in
-  match dtype z with
-  | D.Complex64 -> split D.Float32
-  | D.Complex128 -> split D.Float64
+  Parts (f, part)
 
 (* Where a float of [dt]'s format is an infinity: [false] in a format with
    none. *)
@@ -2838,7 +2834,7 @@ let float_map (type v s d) fn (xs : (v, s, d) t list) : (v, s, d) t =
         match Atomic.get slot with
         | Some p -> p
         | None ->
-            let (Nx_kernel.Any_float w) = Nx_kernel.float_carrier dt in
+            let (D.Any_float w) = Nx_kernel.float_carrier dt in
             let ins =
               Array.of_list (List.mapi (fun k x -> at w (operand k x)) xs)
             in
@@ -3475,7 +3471,7 @@ let mean (type v s d) ?axes ?(keepdims = false) (x : (v, s, d) t) :
   let y =
     match D.kind dt with
     | D.Float ->
-        let (Nx_kernel.Any_float w) = Nx_kernel.float_carrier dt in
+        let (D.Any_float w) = Nx_kernel.float_carrier dt in
         within w (Float.of_int n)
     | D.Complex -> within dt { Complex.re = Float.of_int n; im = 0. }
     | D.Signed -> integer D.Int64
@@ -3565,7 +3561,7 @@ let spread (type s d) ~by ~root ?axes ?(keepdims = false) ?(ddof = 0)
   let n = reduced_count s axes in
   if ddof < 0 || (n > 0 && ddof >= n) then
     invalid_argf "%s: ddof %d for %d elements" by ddof n;
-  let (Nx_kernel.Any_float w) = Nx_kernel.float_carrier dt in
+  let (D.Any_float w) = Nx_kernel.float_carrier dt in
   let lit = E.const w in
   let ratio = Float.of_int n /. Float.of_int (n - ddof) in
   let corrected e = if ddof = 0 then e else E.(e * lit ratio) in
@@ -3669,7 +3665,7 @@ let logmeanexp (type s d) ?axes ?(keepdims = false) (x : (float, s, d) t) :
   let s = shape x and dt = dtype x in
   let axes = reduced_axes ~by x axes in
   let n = Float.of_int (reduced_count s axes) in
-  let (Nx_kernel.Any_float w) = Nx_kernel.float_carrier dt in
+  let (D.Any_float w) = Nx_kernel.float_carrier dt in
   let l = reduce_by_one ~by (Logsumexp (0, w)) axes x in
   let y =
     elementwise ~by dt [ Any l ] E.(cast dt (operand 0 l - log (const w n)))
@@ -3706,7 +3702,7 @@ let average (type s d) ~by ~alpha axis (x : (float, s, d) t) : (float, s, d) t =
     let y = Pairwise.scan ~by s axis combine terms in
     cast_by ~by dt (Prim.expect w y.(1))
   in
-  let (Nx_kernel.Any_float w) = Nx_kernel.float_carrier dt in
+  let (D.Any_float w) = Nx_kernel.float_carrier dt in
   go w
 
 let ewma ?axis ~alpha x =
@@ -3840,7 +3836,7 @@ let softmax (type s d) ?(axes = [ -1 ]) ?(scale = 1.) ?where
   let c = mask_of ~by s where in
   if numel x = 0 then x
   else
-    let (Nx_kernel.Any_float w) = Nx_kernel.float_carrier dt in
+    let (D.Any_float w) = Nx_kernel.float_carrier dt in
     let lanes y = across ~by s axes y in
     match D.equal_witness w dt with
     | Some Type.Equal ->
@@ -3907,7 +3903,7 @@ let log_softmax (type s d) ?(axes = [ -1 ]) ?(scale = 1.) ?where
   let c = mask_of ~by s where in
   if numel x = 0 then x
   else
-    let (Nx_kernel.Any_float w) = Nx_kernel.float_carrier dt in
+    let (D.Any_float w) = Nx_kernel.float_carrier dt in
     let shifted, m = shift ~by w s axes ~scale ?c x in
     let lowest = Float.neg_infinity in
     let sum, () =
@@ -4068,7 +4064,7 @@ let rms_norm (type s d) ?(axes = [ -1 ]) ?(eps = 1e-6) ?scale
   let g = affine_operand ~by s scale in
   if numel x = 0 then x
   else
-    let (Nx_kernel.Any_float w) = Nx_kernel.float_carrier dt in
+    let (D.Any_float w) = Nx_kernel.float_carrier dt in
     let n = Float.of_int (reduced_count s axes) in
     let traced = match x with Value.Traced _ -> true | _ -> false in
     let _, emin = exponent_bounds w in
@@ -4130,7 +4126,7 @@ let standardize (type s d) ?(axes = [ -1 ]) ?(eps = 1e-5) ?scale ?shift
   let g = affine_operand ~by s scale and b = affine_operand ~by s shift in
   if numel x = 0 then x
   else
-    let (Nx_kernel.Any_float w) = Nx_kernel.float_carrier dt in
+    let (D.Any_float w) = Nx_kernel.float_carrier dt in
     let n = Float.of_int (reduced_count s axes) in
     let lit = E.const w in
     let lanes y = across ~by s axes y in
@@ -4209,9 +4205,9 @@ let imag dt z = imag_by ~by:"Nx.imag" dt z
 let of_parts (type r s d) ~by (dt : (float, r) D.t) (z : (Complex.t, s, d) t)
     (body : 'w. (float, 'w) D.t -> (float, 'w) E.t -> (float, 'w) E.t -> (float, 'w) E.t) : (float, r, d) t =
   let (Parts (f, part)) = parts ~by z in
-  let (Nx_kernel.Any_float w) =
-    if D.bits dt > D.bits f then Nx_kernel.Any_float dt
-    else Nx_kernel.Any_float f
+  let (D.Any_float w) =
+    if D.bits dt > D.bits f then D.Any_float dt
+    else D.Any_float f
   in
   let re = part 0 and im = part 1 in
   let v = body w (at w (operand 0 re)) (at w (operand 1 im)) in
@@ -4229,15 +4225,13 @@ let angle dt z = of_parts ~by:"Nx.angle" dt z (fun _ re im -> E.atan2 im re)
 let paired (type c a d) ~by (dt : (Complex.t, c) D.t) s
     ~(re : (float, a, d) t) ~(im : (float, a, d) t) : (Complex.t, c, d) t =
   let r = Array.length s in
-  let pairs (type p) (f : (float, p) D.t) =
-    let unit = Array.append s [| 1 |] and both = Array.append s [| 2 |] in
-    let part x =
-      unsqueeze_by ~by ~axes:[ r ] (Eval.broadcast ~by s (cast_by ~by f x))
-    in
-    let pieces = [ (region unit r 0 1, part re); (region unit r 1 1, part im) ] in
-    Eval.owned ~by (Eval.bitcast ~by dt) (assemble ~by f both 0. pieces)
+  let (D.Any_float f) = D.part dt in
+  let unit = Array.append s [| 1 |] and both = Array.append s [| 2 |] in
+  let part x =
+    unsqueeze_by ~by ~axes:[ r ] (Eval.broadcast ~by s (cast_by ~by f x))
   in
-  match dt with D.Complex64 -> pairs D.Float32 | D.Complex128 -> pairs D.Float64
+  let pieces = [ (region unit r 0 1, part re); (region unit r 1 1, part im) ] in
+  Eval.owned ~by (Eval.bitcast ~by dt) (assemble ~by f both 0. pieces)
 
 let complex_of (type c a d) ~by (dt : (Complex.t, c) D.t)
     ~(re : (float, a, d) t) ~(im : (float, a, d) t) : (Complex.t, c, d) t =
@@ -4252,13 +4246,10 @@ let complex dt ~re ~im = complex_of ~by:"Nx.complex" dt ~re ~im
 let complex_parts (type v s d) ~by
     (f : 'w 'r. ('w, 'r, d) t -> ('w, 'r, d) t) (x : (v, s, d) t) :
     (v, s, d) t =
-  let parts (type p) (p : (float, p) D.t) =
-    let pairs = Eval.bitcast ~by p x in
-    Eval.owned ~by (Eval.bitcast ~by (dtype x)) (f pairs)
-  in
-  match dtype x with
-  | D.Complex64 -> parts D.Float32
-  | D.Complex128 -> parts D.Float64
+  match D.kind (dtype x) with
+  | D.Complex ->
+      let (D.Any_float p) = D.part (dtype x) in
+      Eval.owned ~by (Eval.bitcast ~by (dtype x)) (f (Eval.bitcast ~by p x))
   | _ -> f x
 
 (* A complex value's imaginary parts negated: the odd elements of its pairs
@@ -4650,10 +4641,11 @@ let routine_dtype ~by x =
 
 (* The float of [x]'s precision, the dtype the routines give a real result
    of [x] in. *)
-let real_precision (type v s d) ~by (x : (v, s, d) t) : Nx_kernel.any_float =
-  match dtype x with
-  | D.Float32 | D.Complex64 -> Any_float D.Float32
-  | D.Float64 | D.Complex128 -> Any_float D.Float64
+let real_precision (type v s d) ~by (x : (v, s, d) t) : D.any_float =
+  let dt = dtype x in
+  match D.kind dt with
+  | D.Float when Nx_kernel.full_precision dt -> D.Any_float dt
+  | D.Complex -> D.part dt
   | _ -> not_routine ~by x
 
 (* Refuses what is not a batch of matrices of a dtype the routines take. *)
@@ -4705,12 +4697,13 @@ let unit_lower ~by x =
 (* [f] of [x]'s magnitudes, floats of [x]'s precision. *)
 let magnitudes (type v s d b) ~by (x : (v, s, d) t)
     (f : 'r. (float, 'r, d) t -> b) : b =
-  match dtype x with
-  | D.Float32 -> f (unary ~by Abs x)
-  | D.Float64 -> f (unary ~by Abs x)
-  | D.Complex64 -> f (magnitude_by ~by D.Float32 x)
-  | D.Complex128 -> f (magnitude_by ~by D.Float64 x)
-  | dt -> invalid_argf "%s: %s has no magnitudes" by (D.name dt)
+  let dt = dtype x in
+  match D.kind dt with
+  | D.Float when Nx_kernel.full_precision dt -> f (unary ~by Abs x)
+  | D.Complex ->
+      let (D.Any_float r) = D.part dt in
+      f (magnitude_by ~by r x)
+  | _ -> invalid_argf "%s: %s has no magnitudes" by (D.name dt)
 
 (* [a] and [b] with their leading axes broadcast, [b] as columns of [rows]
    rows, and whether [b] is a vector: of one axis fewer than [a], one
@@ -4770,7 +4763,7 @@ let lu a =
 
 let svd_by ~by ?(factors = Reduced) dt a =
   matrices ~by a;
-  let (Nx_kernel.Any_float r) = real_precision ~by a in
+  let (D.Any_float r) = real_precision ~by a in
   let s, u, vh = routine ~by (Svd { factors; dtype = r; a }) in
   (u, cast_by ~by dt s, vh)
 
@@ -4778,7 +4771,7 @@ let svd ?factors dt a = svd_by ~by:"Nx.svd" ?factors dt a
 
 let svdvals_by ~by dt a =
   matrices ~by a;
-  let (Nx_kernel.Any_float r) = real_precision ~by a in
+  let (D.Any_float r) = real_precision ~by a in
   cast_by ~by dt (routine ~by (Svd_values { dtype = r; a }))
 
 let svdvals dt a = svdvals_by ~by:"Nx.svdvals" dt a
@@ -4810,7 +4803,7 @@ let eigvals (type v s c d) (dt : (Complex.t, c) D.t) (a : (v, s, d) t) :
 
 let eigh_by ~by ?(triangle = Lower) dt a =
   square_matrices ~by a;
-  let (Nx_kernel.Any_float r) = real_precision ~by a in
+  let (D.Any_float r) = real_precision ~by a in
   let w, v = routine ~by (Eigh { dtype = r; a = lower_of ~by triangle a }) in
   (cast_by ~by dt w, v)
 
@@ -4819,7 +4812,7 @@ let eigh ?triangle dt a = eigh_by ~by:"Nx.eigh" ?triangle dt a
 let eigvalsh ?(triangle = Lower) dt a =
   let by = "Nx.eigvalsh" in
   square_matrices ~by a;
-  let (Nx_kernel.Any_float r) = real_precision ~by a in
+  let (D.Any_float r) = real_precision ~by a in
   let a = lower_of ~by triangle a in
   cast_by ~by dt (routine ~by (Eigh_values { dtype = r; a }))
 
@@ -4854,12 +4847,14 @@ let det a =
    overflow. *)
 let log_magnitudes (type v s d b) ~by (x : (v, s, d) t)
     (f : 'r. (float, 'r, d) t -> b) : b =
-  match dtype x with
-  | D.Float32 -> f (unary ~by Log (unary ~by Abs x))
-  | D.Float64 -> f (unary ~by Log (unary ~by Abs x))
-  | D.Complex64 -> f (real_by ~by D.Float32 (unary ~by Log x))
-  | D.Complex128 -> f (real_by ~by D.Float64 (unary ~by Log x))
-  | dt -> invalid_argf "%s: %s has no magnitudes" by (D.name dt)
+  let dt = dtype x in
+  match D.kind dt with
+  | D.Float when Nx_kernel.full_precision dt ->
+      f (unary ~by Log (unary ~by Abs x))
+  | D.Complex ->
+      let (D.Any_float r) = D.part dt in
+      f (real_by ~by r (unary ~by Log x))
+  | _ -> invalid_argf "%s: %s has no magnitudes" by (D.name dt)
 
 let slogdet dt a =
   let by = "Nx.slogdet" in
@@ -4998,7 +4993,7 @@ let lstsq (type v s r d) ?rtol (dt : (float, r) D.t) (a : (v, s, d) t)
   let m = dim (-2) a and n = dim (-1) a in
   let tol = cutoff ~by rtol a in
   let a', b', vector = columns ~by ~rows:m a b in
-  let (Nx_kernel.Any_float f) = real_precision ~by a in
+  let (D.Any_float f) = real_precision ~by a in
   let x, s, rank =
     if Stdlib.min m n = 0 then
       let lead = batch b' in
@@ -5037,7 +5032,7 @@ let pinv ?rtol ?(hermitian = false) a =
     let dt = dtype a in
     fill_beside ~by a dt (Array.append (batch a) [| n; m |]) (D.zero dt)
   else if hermitian then begin
-    let (Nx_kernel.Any_float f) = real_precision ~by a in
+    let (D.Any_float f) = real_precision ~by a in
     let w, v = eigh_by ~by f a in
     (* An eigenvalue's reciprocal keeps its sign: its magnitude decides. *)
     let kept = reciprocals ~by ~tol w in
@@ -5052,7 +5047,7 @@ let pinv ?rtol ?(hermitian = false) a =
     matmul_by ~by scaled (adjoint ~by v)
   end
   else
-    let (Nx_kernel.Any_float f) = real_precision ~by a in
+    let (D.Any_float f) = real_precision ~by a in
     let u, s, vh = svd_by ~by f a in
     resynthesise ~by u (cast_by ~by (dtype a) (reciprocals ~by ~tol s)) vh
 
@@ -5098,7 +5093,7 @@ type formats = Formats : (float, 'r) D.t * (Complex.t, 'c) D.t -> formats
 (* The formats of the wider of a float [dt]'s compute dtype
    ({!Nx_kernel.float_carrier}) and a complex [c]'s precision. *)
 let formats dt c =
-  let (Nx_kernel.Any_float w) = Nx_kernel.float_carrier dt in
+  let (D.Any_float w) = Nx_kernel.float_carrier dt in
   if D.bits w > 32 || D.bits c > 64 then Formats (D.Float64, D.Complex128)
   else Formats (D.Float32, D.Complex64)
 
@@ -5219,7 +5214,7 @@ let matrix_rank (type v s d) ?rtol (a : (v, s, d) t) : d int64_t =
     if Stdlib.min (dim (-2) a) (dim (-1) a) = 0 then
       fill_beside ~by a D.Int64 (batch a) 0L
     else
-      let (Nx_kernel.Any_float f) = real_precision ~by a in
+      let (D.Any_float f) = real_precision ~by a in
       let s = svdvals_by ~by f a in
       let r = ndim s - 1 in
       let top = reduction ~by Max ~axes:[ r ] ~keepdims:true s in
@@ -5236,7 +5231,7 @@ let matrix_rank (type v s d) ?rtol (a : (v, s, d) t) : d int64_t =
   in
   match D.kind (dtype a) with
   | D.Float when not (Nx_kernel.full_precision (dtype a)) ->
-      let (Nx_kernel.Any_float w) = Nx_kernel.float_carrier (dtype a) in
+      let (D.Any_float w) = Nx_kernel.float_carrier (dtype a) in
       rank (cast_by ~by w a)
   | _ -> rank a
 
@@ -5329,12 +5324,12 @@ let signed_of_width = function
    float4_e2m1fn's values read as float8_e4m3fn's at 8 bits. *)
 let float_of_width (type s) (dt : (float, s) D.t) w =
   match (w, dt) with
-  | 16, D.Bfloat16 -> Nx_kernel.Any_float D.Bfloat16
-  | 8, D.Float4_e2m1fn -> Nx_kernel.Any_float D.Float8_e4m3fn
-  | w, dt when D.bits dt = w -> Nx_kernel.Any_float dt
-  | 16, _ -> Nx_kernel.Any_float D.Float16
-  | 32, _ -> Nx_kernel.Any_float D.Float32
-  | _ -> Nx_kernel.Any_float D.Float64
+  | 16, D.Bfloat16 -> D.Any_float D.Bfloat16
+  | 8, D.Float4_e2m1fn -> D.Any_float D.Float8_e4m3fn
+  | w, dt when D.bits dt = w -> D.Any_float dt
+  | 16, _ -> D.Any_float D.Float16
+  | 32, _ -> D.Any_float D.Float32
+  | _ -> D.Any_float D.Float64
 
 (* The node of [x]'s key in the unsigned [kd] of [w] bits: an integer's value
    with the sign bit flipped, a float's bits flipped where negative and only its
@@ -5349,7 +5344,7 @@ let key_node (type v s k r) ~merge (dt : (v, s) D.t) (kd : (k, r) D.t) w
   | D.Signed -> E.bitcast kd E.(cast s x lxor int sign_bit)
   | D.Complex -> assert false
   | D.Float ->
-      let (Nx_kernel.Any_float f) = float_of_width dt w in
+      let (D.Any_float f) = float_of_width dt w in
       let v = at f x in
       let v = if merge then E.(v + const f 0.) else v in
       let i = E.bitcast s v in
@@ -5899,7 +5894,7 @@ let quantile (type s d) ?axis qs (x : (float, s, d) t) : (float, s, d) t =
   let below = take_axis ~by a (index lo) s
   and above = take_axis ~by a (index hi) s in
   let dt = dtype x in
-  let (Nx_kernel.Any_float w) = Nx_kernel.float_carrier dt in
+  let (D.Any_float w) = Nx_kernel.float_carrier dt in
   let along =
     Array.mapi (fun i _ -> if i = a then Array.length qs else 1) (shape x)
   in
@@ -6770,7 +6765,7 @@ let moments_of (type s d) ~by ~lo ~hi (x : (float, s, d) t) =
   let l, _, r = clipped ~by ~lo ~hi x in
   rows_whole ~by x;
   let dt = dtype x and m = Prim.dim lo 0 in
-  let (Nx_kernel.Any_float w) = Nx_kernel.float_carrier dt in
+  let (D.Any_float w) = Nx_kernel.float_carrier dt in
   let lit = E.const w and input k = E.input k w in
   let finite v = E.(abs v < lit Float.infinity) in
   let half v = E.(v * lit 0.5) in
@@ -8206,13 +8201,9 @@ let chirps (type s d) ~by (p : d Placement.t) (dt : (Complex.t, s) D.t)
   let part =
     match keep with None -> part | Some k -> E.(where k part (lit 0.))
   in
-  let pairs (type f) (f : (float, f) D.t) =
-    Eval.owned ~by (Eval.bitcast ~by dt)
-      (leaf ~by p f [| count; 2 |] (E.cast f part))
-  in
-  match dt with
-  | D.Complex64 -> pairs D.Float32
-  | D.Complex128 -> pairs D.Float64
+  let (D.Any_float f) = D.part dt in
+  Eval.owned ~by (Eval.bitcast ~by dt)
+    (leaf ~by p f [| count; 2 |] (E.cast f part))
 
 let zoom_chirp dt ~start ~step ~first n =
   let by = "Nx.zoom_chirp" in
@@ -8794,7 +8785,7 @@ module Ptree = struct
     let by = "Nx.Ptree.norm" in
     alive_all ~by (operands ~by s x);
     let read = Donate.lent in
-    let (Nx_kernel.Any_float w) = Nx_kernel.float_carrier dt in
+    let (D.Any_float w) = Nx_kernel.float_carrier dt in
     let add_components _ a acc =
       List.rev_append (components ~by w (read a)) acc
     in

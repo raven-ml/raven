@@ -20,7 +20,7 @@ module P = Nx_kernel.Prog
 let fulls = D.[ Any Float32; Any Float64; Any Complex64; Any Complex128 ]
 
 (* The float of a dtype's precision, the routines' real results'. *)
-let real_of (type v s) (dt : (v, s) D.t) : Nx_kernel.any_float =
+let real_of (type v s) (dt : (v, s) D.t) : D.any_float =
   match dt with
   | D.Float32 | D.Complex64 -> Any_float D.Float32
   | _ -> Any_float D.Float64
@@ -37,7 +37,7 @@ let complex_of (type v s) (dt : (v, s) D.t) =
 let float_formats =
   D.
     [
-      Nx_kernel.Any_float Float64;
+      D.Any_float Float64;
       Any_float Float32;
       Any_float Float16;
       Any_float Bfloat16;
@@ -303,7 +303,7 @@ let test_rounded_once =
       let _, l_r = Nx.slogdet r a in
       let _, res_r, _, ls_r = Nx.lstsq r a a in
       List.iter
-        (fun (Nx_kernel.Any_float f) ->
+        (fun (D.Any_float f) ->
           cover "wider" (D.bits f > D.bits r);
           let msg what = what ^ " in " ^ D.name f in
           let _, s', _ = Nx.svd f a in
@@ -335,7 +335,7 @@ let test_unheld () =
   let nan = f64 [| 2; 2 |] [| 1.; Float.nan; 0.; 1. |] in
   let singular = f64 [| 2; 2 |] [| 1.; 2.; 2.; 4. |] in
   List.iter
-    (fun (Nx_kernel.Any_float f) ->
+    (fun (D.Any_float f) ->
       let msg what = what ^ " in " ^ D.name f in
       let cast v = parts (Nx.cast f (Nx.full Nx.float64 [| 2 |] v)) in
       equal ~msg:(msg "svdvals' NaN") (array float_exact) (cast Float.nan)
@@ -348,7 +348,7 @@ let test_unheld () =
       equal ~msg:(msg "slogdet's -inf") (array float_exact)
         [| (cast Float.neg_infinity).(0) |]
         (parts (snd (Nx.slogdet f singular))))
-    D.[ Nx_kernel.Any_float Float8_e4m3fn; Any_float Float4_e2m1fn ]
+    D.[ D.Any_float Float8_e4m3fn; Any_float Float4_e2m1fn ]
 
 (* The precision a norm computes at is the wider of its operand's and its
    dtype's, then it rounds once to its dtype: the same norm of the operand cast
@@ -371,7 +371,7 @@ let precise_case =
         (String.concat "; " (Array.to_list (Array.map string_of_int s)))
         D.pp f)
     (let* (D.Any dt) = of_list operands in
-     let* (Nx_kernel.Any_float f) = of_list float_formats in
+     let* (D.Any_float f) = of_list float_formats in
      let* s = array ~size:(int_range 2 3) (int_range 0 3) in
      let part =
        array
@@ -398,7 +398,7 @@ let law_precision (Precise (dt, f, s, re, im)) =
   let x = operand dt s re im in
   let operand64 = (D.is D.Float dt && D.bits dt = 64) || D.bits dt = 128 in
   let (Any_float w) =
-    if operand64 || D.bits f = 64 then Nx_kernel.Any_float D.Float64
+    if operand64 || D.bits f = 64 then D.Any_float D.Float64
     else Any_float D.Float32
   in
   let (Wide wide) = widened w x in
@@ -2401,7 +2401,7 @@ let test_cond_alone () =
 let test_cond_raises () =
   let by = "Nx.cond" in
   List.iter
-    (fun (Nx_kernel.Any_float f) ->
+    (fun (D.Any_float f) ->
       if not (D.float_format f).infinities then
         invalid_by ~by (fun () -> Nx.cond f (Nx.eye Nx.float32 2)))
     float_formats;

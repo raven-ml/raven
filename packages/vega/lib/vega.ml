@@ -367,12 +367,10 @@ let clip_by_global_norm p ~max_norm grads =
 let clip (type a b d) ~max (g : (a, b, d) Nx.t) : (a, b, d) Nx.t =
   let dt = Nx.dtype g in
   match Nx.Dtype.kind dt with
-  | Complex -> (
-      let parts (type w) (w : w wide) =
-        let part z = Nx.clamp ~min:(-.max) ~max (z (dtype w) g) in
-        Nx.complex dt ~re:(part Nx.real) ~im:(part Nx.imag)
-      in
-      match dt with Complex128 -> parts F64 | Complex64 -> parts F32)
+  | Complex ->
+      let (Nx.Dtype.Any_float f) = Nx.Dtype.part dt in
+      let part z = Nx.clamp ~min:(-.max) ~max (z f g) in
+      Nx.complex dt ~re:(part Nx.real) ~im:(part Nx.imag)
   | Float ->
       let of_float = Nx.Dtype.of_float dt in
       Nx.clamp ~min:(of_float (-.max)) ~max:(of_float max) g

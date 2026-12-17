@@ -47,8 +47,6 @@ let format dt =
     max = f.max_finite;
   }
 
-let float32 = format Nx.Dtype.Float32
-let float64 = format Nx.Dtype.Float64
 let emax f = snd (Float.frexp f.max) - 1
 
 let classify f r =
@@ -298,8 +296,9 @@ let to_int n = Option.get (Nat.to_int n)
 let round : type a b.
     (a, b) Nx.Dtype.t -> (base * int * int) list -> (a, error) result =
  fun d v ->
-  let complex f =
-    Result.map (fun re -> { Complex.re; im = 0. }) (round_float f v)
+  let complex d =
+    let (Nx.Dtype.Any_float f) = Nx.Dtype.part d in
+    Result.map (fun re -> { Complex.re; im = 0. }) (round_float (format f) v)
   in
   let small bits = Result.map to_int (round_int (max_bits bits) v) in
   let int32 bits =
@@ -314,8 +313,8 @@ let round : type a b.
   | Float8_e4m3fn -> round_float (format d) v
   | Float8_e5m2 -> round_float (format d) v
   | Float4_e2m1fn -> round_float (format d) v
-  | Complex64 -> complex float32
-  | Complex128 -> complex float64
+  | Complex64 -> complex d
+  | Complex128 -> complex d
   | Int4 -> small 3
   | Uint4 -> small 4
   | Int8 -> small 7

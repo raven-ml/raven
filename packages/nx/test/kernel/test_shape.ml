@@ -43,12 +43,12 @@ let floats =
   List.filter_map
     (fun (D.Any dt) ->
       match D.kind dt with
-      | Float -> Some (Nx_kernel.Any_float dt)
+      | Float -> Some (D.Any_float dt)
       | Complex | Signed | Unsigned | Boolean -> None)
     D.all
 
-let test_float_carrier (Nx_kernel.Any_float dt) =
-  let (Nx_kernel.Any_float c) = Nx_kernel.float_carrier dt in
+let test_float_carrier (D.Any_float dt) =
+  let (D.Any_float c) = Nx_kernel.float_carrier dt in
   equal string (name (Nx_kernel.carrier (D.Any dt))) (D.name c)
 
 let reductions : Nx_kernel.reduction list =
@@ -1220,7 +1220,7 @@ let () =
          group "float_carrier"
            [
              cases "is the carrier of the float"
-               ~id:(fun (Nx_kernel.Any_float dt) -> D.name dt)
+               ~id:(fun (D.Any_float dt) -> D.name dt)
                floats test_float_carrier;
            ];
          group "accepts"

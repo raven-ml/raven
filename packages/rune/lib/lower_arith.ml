@@ -458,10 +458,8 @@ let cast_parts ~src:(D.Any s as src) (D.Any dt as d) xs =
   | Complex when D.is D.Complex s ->
       List.map (fun x -> Folded.cast x (dtype d)) xs
   | Complex ->
-      let part =
-        if D.equal dt D.Complex128 then D.Any D.Float64 else D.Any D.Float32
-      in
-      let re = store_real part (source src xs) in
+      let (D.Any_float part) = D.part dt in
+      let re = store_real (D.Any part) (source src xs) in
       [ re; Shape.const_like re (`Float 0.) ]
   | _ -> [ store_real d (source src xs) ]
 

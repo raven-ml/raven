@@ -1330,7 +1330,7 @@ let cover_slices tss =
   cover "a zero" (any (List.exists (Float.equal 0.)))
 
 let float_law (type s) ~scan which c (dt : (float, s) D.t) =
-  let (K.Any_float cd) = K.float_carrier dt in
+  let (D.Any_float cd) = K.float_carrier dt in
   let x = operand dt c in
   let tss = slices ~scan c (Nx.to_array (Nx.cast D.Float64 x)) in
   cover_slices tss;

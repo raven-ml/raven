@@ -297,18 +297,16 @@ let variance eng ~by (D.Any dt) n s1 s2 =
 
 (* The values [x] orders by: itself, or a complex number's parts. *)
 let keys (type v s d) eng ~by (x : (v, s, d) Value.t) : d Value.any list =
-  let parts (type w r) (pt : (w, r) D.t) =
-    let pairs = on eng ~by x (Value.Bitcast (pt, x)) in
-    let shape = Prim.shape x in
-    let half j =
-      let part = slice eng ~by (Array.length shape) j 1 pairs in
-      Value.Any (squeezed eng ~by [ Array.length shape ] part)
-    in
-    [ half 0; half 1 ]
-  in
-  match Prim.dtype x with
-  | D.Complex64 -> parts D.Float32
-  | D.Complex128 -> parts D.Float64
+  match D.kind (Prim.dtype x) with
+  | D.Complex ->
+      let (D.Any_float pt) = D.part (Prim.dtype x) in
+      let pairs = on eng ~by x (Value.Bitcast (pt, x)) in
+      let shape = Prim.shape x in
+      let half j =
+        let part = slice eng ~by (Array.length shape) j 1 pairs in
+        Value.Any (squeezed eng ~by [ Array.length shape ] part)
+      in
+      [ half 0; half 1 ]
   | _ -> [ Value.Any x ]
 
 (* Of two ranked partials of the extreme [e], each its extreme and its

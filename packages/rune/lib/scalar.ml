@@ -89,9 +89,10 @@ let scaled b t c = Option.map (fun t -> mul b t c) t
 
 (* The real dtype of a complex one's parts. *)
 let part (D.Any dt) =
-  match dt with
-  | D.Complex64 -> D.Any D.Float32
-  | D.Complex128 -> D.Any D.Float64
+  match D.kind dt with
+  | D.Complex ->
+      let (D.Any_float f) = D.part dt in
+      D.Any f
   | _ -> invalid_arg "Scalar.part"
 
 (* [1 - x²] as [(1 - x) (1 + x)], exact where [x²] rounds near [|x| = 1]. *)

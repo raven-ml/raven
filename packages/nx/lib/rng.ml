@@ -66,7 +66,7 @@ type carrier =
       -> carrier
 
 let carrier dt =
-  let (Nx_kernel.Any_float c) = Nx_kernel.float_carrier dt in
+  let (D.Any_float c) = Nx_kernel.float_carrier dt in
   Carrier { c; p = precision c; lit = lit c }
 
 (* [x] rounded once to [dt]. *)

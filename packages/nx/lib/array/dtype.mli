@@ -130,6 +130,9 @@ type ('v, 's) t =
     type. An [any] is its dtype's own value, so making one allocates nothing. *)
 type any = Any : ('v, 's) t -> any [@@unboxed]
 
+(** The type for float dtypes chosen at run time. *)
+type any_float = Any_float : (float, 's) t -> any_float [@@unboxed]
+
 val all : any list
 (** [all] is every dtype, in {!code} order. *)
 
@@ -183,6 +186,10 @@ val kind : ('v, 's) t -> 'v kind
 
 val is : 'k kind -> ('v, 's) t -> bool
 (** [is k dt] is [true] iff [kind dt] is [k]. *)
+
+val part : (Complex.t, 's) t -> any_float
+(** [part dt] is the dtype of [dt]'s real and imaginary parts: [Float32] for
+    [Complex64], [Float64] for [Complex128]. *)
 
 (** {1:equality Equality} *)
 
