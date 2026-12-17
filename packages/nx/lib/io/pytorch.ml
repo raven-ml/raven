@@ -549,6 +549,11 @@ and call l n c g args value entries =
   | _, args -> (
       match (g, List.map value args) with
       | "collections.OrderedDict", [] -> entries c.entries
+      | "collections.OrderedDict", [ List pairs ]
+        when Dynarray.is_empty c.entries ->
+          (* As Python 2 writes one. *)
+          let pair = function List [ k; v ] -> (k, v) | _ -> refuse () in
+          Dict (List.map pair pairs)
       | "collections.Counter", [] -> Dict []
       | "collections.Counter", [ Dict d ] -> Dict d
       | ("builtins.set" | "builtins.frozenset"), [] -> Set []

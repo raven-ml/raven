@@ -656,6 +656,10 @@ let opcodes : (string * string * Pt.value) list =
     ( "OrderedDict, its attributes dropped",
       odict ^ "K\x01K\x02s}(" ^ str "_metadata" ^ "}ub",
       Dict [ (Int 1, Int 2) ] );
+    ( "OrderedDict of a list of pairs, as Python 2 writes one",
+      global "collections" "OrderedDict"
+      ^ "](](U\x01aK\x01e](U\x01bK\x02ee\x85R}" ^ str "_metadata" ^ "}sb",
+      Dict [ (String "a", Int 1); (String "b", Int 2) ] );
     ( "a call of the callable a call made",
       global "builtins" "getattr" ^ "(" ^ global "m" "C" ^ str "f" ^ "tR)R",
       Object "builtins.getattr" );
@@ -702,8 +706,11 @@ let refusals : (string * string * string) list =
     ( "a set's list that grows after",
       "]q\x00" ^ global "builtins" "set" ^ "(h\x00tRq\x010h\x00Na00h\x01",
       "does not take" );
-    ( "OrderedDict with arguments",
+    ( "OrderedDict of an int",
       global "collections" "OrderedDict" ^ "(K\x01tR",
+      "does not take" );
+    ( "OrderedDict of a list of ints",
+      global "collections" "OrderedDict" ^ "](K\x01e\x85R",
       "does not take" );
     ( "a long global written again and again",
       str (String.make 600 'm') ^ "q\x00h\x00\x93",
