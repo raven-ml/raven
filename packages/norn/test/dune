@@ -18,6 +18,7 @@
   test_nested_expectation
   test_weighted
   test_smc
+  test_mapped
   test_fit)
  (modules
   test_sets
@@ -38,6 +39,7 @@
   test_nested_expectation
   test_weighted
   test_smc
+  test_mapped
   test_fit
   nested_runs)
  (package norn)

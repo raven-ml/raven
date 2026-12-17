@@ -977,49 +977,6 @@ let calibrated () =
   let p = Norn.Diag.rank_uniformity t ~draws (List.init 100 rank) in
   at_least (float 1e-12) ~than:0.005 (Nx.item [] p)
 
-(* Three problems, normals of means [mus], each a lane of a map over their
-   data, keys and starts. Lane [i]'s first transition is problem [i]'s lone
-   one, but for how float reductions associate, and each lane of whole runs
-   compiled samples its own problem. *)
-let mapped () =
-  let mus = Nx.create Nx.float64 [| 3; dim |] [| 0.; 0.; 10.; -5.; -20.; 3. |] in
-  let lp mu x =
-    Nx.mul_s (Nx.sum (Nx.square (Nx.sub x mu))) (-0.5)
-  in
-  let keys = Nx.Rng.split_batch ~n:3 (Nx.Rng.key 61) in
-  let starts =
-    Nx.add (Nx.unsqueeze ~axes:[ 1 ] mus)
-      (Nx.Rng.normal ~key:(Nx.Rng.key 62) Nx.float64 [| 3; 4; dim |])
-  in
-  let lane i (mu, k, x) =
-    let at t = Nx.get [ i ] t in
-    (at mu, Nx.Ptree.map Nx.Rng.ptree (fun _ t -> at t) k, at x)
-  in
-  let args = Nx.Ptree.(triple tensor Nx.Rng.ptree tensor) in
-  let first (mu, k, x) = (N.step t (lp mu) k (N.init t (lp mu) x)).position in
-  let firsts = Rune.vmap Nx.Ptree.(args @-> returns tensor) first in
-  let all = firsts (mus, keys, starts) in
-  for i = 0 to 2 do
-    equal ~msg:(Printf.sprintf "lane %d's first transition" i)
-      (array (float 1e-9))
-      (floats (first (lane i (mus, keys, starts))))
-      (floats (Nx.get [ i ] all))
-  done;
-  let run (mu, k, x) =
-    let s = N.init t (lp mu) x in
-    let s = N.warmup t (lp mu) (Nx.Rng.fold_in k 0) ~steps:200 s in
-    let _, d, _ = N.sample t (lp mu) (Nx.Rng.fold_in k 1) ~draws:200 s in
-    d
-  in
-  let sr = Nx.Ptree.(args @-> returns (Norn.Draws.ptree t)) in
-  let d = Rune.jit sr (Rune.vmap sr run) (mus, keys, starts) in
-  let d = (d :> Nx.host Nx.float64_t) in
-  for i = 0 to 2 do
-    let mean = Nx.mean ~axes:[ 0; 1 ] (Nx.get [ i ] d) in
-    equal ~msg:(Printf.sprintf "lane %d's mean" i) (array (float 0.3))
-      (floats (Nx.get [ i ] mus)) (floats mean)
-  done
-
 let sample =
   group "sample"
     [
@@ -1043,7 +1000,6 @@ let sample =
           recovered ~accept:0.95 ~draws:300
             "eight_schools-eight_schools_noncentered");
       test "ranks of simulated truths among its draws are uniform" calibrated;
-      test "a map over problems gives each lane its problem's run" mapped;
     ]
 
 let () = exit (run "Norn.Nuts" [ init; step; warmup; sample ])

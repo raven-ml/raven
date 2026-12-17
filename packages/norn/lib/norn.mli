@@ -48,11 +48,17 @@
     temperature's root search. Map problems of like difficulty together, or
     run them apart.
 
-    Outside the map a result leads with the lanes, and every function of one
-    run's result reads them as chains, draws or particles: Diag's and
-    Summary's host readers, {!Evidence.sample}, and tensor functions such as
-    {!Diag.ebfmi}, {!Diag.divergent_shift} and {!Weighted.ess}, which mix
-    problems without raising. Apply them inside the map, or to lane [i],
+    The problems' axis may be cut across devices: each device runs its own
+    problems, and the map hides the cut axis, so {!Smc}, which refuses
+    particles cut across devices, runs problems cut so.
+
+    Outside the map a result leads with the lanes. An evidence estimate is a
+    batch whose numbers are one per run, and whose readers of one run's
+    axes, such as {!Evidence.sample}, refuse it ({!Evidence}). Other functions
+    of one run's result read the lanes as chains, draws or particles: Diag's
+    and Summary's host readers, and tensor functions such as {!Diag.ebfmi},
+    {!Diag.divergent_shift} and {!Weighted.ess}, which mix problems without
+    raising. Apply them inside the map, or to lane [i],
     [Nx.Ptree.map p (fun _ t -> Nx.get [ i ] t) r], [p] the result's
     structure. *)
 
@@ -1895,26 +1901,41 @@ module Evidence : sig
       For a prior [π] and a likelihood [L] the evidence is [Z = ∫ L π], the
       posterior's normaliser and the probability of the data under the model.
       {!Norn.Nested} and {!Norn.Smc} estimate it, and their particles weighted
-      by the posterior are its {!sample}. *)
+      by the posterior are its {!sample}.
+
+      A map over runs, such as {!Rune.val-vmap} around {!Norn.Smc.run}, gives
+      a batch of estimates, its tensors stacked on the runs' axes. The numbers
+      of a run, {!log_evidence}, {!error}, {!information},
+      {!effective_groups} and {!converged}, are one value per run, of the
+      runs' shape. The readers of one run's axes, {!sample}, {!expectation},
+      {!stop} and {!pp}, refuse a batch: read one run with [Nx.Ptree.map
+      (Evidence.ptree u) (fun _ t -> Nx.get [ i ] t) z]. *)
 
   type ('u, 'f, 'd) t
   (** The type for evidence estimates over positions ['u]. *)
 
   val log_evidence : ('u, 'f, 'd) t -> (float, 'f, 'd) Nx.t
-  (** [log_evidence z] is the estimate of [ln Z], a scalar. *)
+  (** [log_evidence z] is the estimate of [ln Z]: a scalar, or one per run of
+      a batch. *)
 
   val error : ('u, 'f, 'd) t -> (float, 'f, 'd) Nx.t
-  (** [error z] is the estimate's standard error in [ln Z], a scalar. *)
+  (** [error z] is the estimate's standard error in [ln Z], of
+      {!log_evidence}'s shape. *)
 
   val information : ('u, 'f, 'd) t -> (float, 'f, 'd) Nx.t
   (** [information z] is [H], the posterior's Kullback-Leibler divergence from
       the prior in nats, [E_post (ln L) - ln Z]: how much the data narrowed the
-      prior. At a {!Temperature} stop it is the tempered posterior's, with [L^β]
-      for [L]. *)
+      prior, of {!log_evidence}'s shape. At a {!Temperature} stop it is the
+      tempered posterior's, with [L^β] for [L]. *)
 
   val sample : ('u, 'f, 'd) t -> ('u, 'f, 'd) Weighted.t
   (** [sample z] is draws weighted by the posterior, their log weights
-      normalised. *)
+      normalised.
+
+      Raises [Invalid_argument] if [z] is a batch of runs, as in
+      [Norn.Evidence.sample: the estimate is a batch of [62; 4] runs; read one
+       with Nx.Ptree.map (Evidence.ptree u) (fun _ t -> Nx.get [ i; j ] t) z,
+       or all with Evidence.converged]. *)
 
   val expectation :
     ('u, 'd) Nx.Ptree.t ->
@@ -1946,10 +1967,14 @@ module Evidence : sig
       groups carry the posterior and the interval is wide: for nested
       sampling, double the live points until [K] is large, as Lee and Whiteley
       (2018, §6.2) double a particle filter's particles until its estimated
-      variance is small enough. *)
+      variance is small enough.
+
+      Raises [Invalid_argument] if [z] is a batch of runs, as {!sample}
+      does. *)
 
   val effective_groups : ('u, 'f, 'd) t -> (float, 'f, 'd) Nx.t
-  (** [effective_groups z] is [K = (Σ_g W_g)² / Σ_g W_g²], a scalar, [W_g] the
+  (** [effective_groups z] is [K = (Σ_g W_g)² / Σ_g W_g²], of
+      {!log_evidence}'s shape, [W_g] the
       posterior mass of the independent group [g]: nested sampling's lineages,
       tempering's chains. It is [1] when one group carries the whole sample and
       the number of groups when they carry equal mass. For tempering every
@@ -1973,7 +1998,14 @@ module Evidence : sig
 
   val stop : ('u, 'f, 'd) t -> stop
   (** [stop z] is why the run that gave [z] stopped. It reads [z]'s tensors, so
-      it waits for a computation that produces them. *)
+      it waits for a computation that produces them.
+
+      Raises [Invalid_argument] if [z] is a batch of runs, as {!sample}
+      does. *)
+
+  val converged : ('u, 'f, 'd) t -> 'd Nx.bool_t
+  (** [converged z] is whether [stop z] is {!Converged}, as data: one boolean
+      per run, of the runs' shape, [[]] for one run. *)
 
   (** {1:structure Structure and formatting} *)
 
@@ -1984,7 +2016,10 @@ module Evidence : sig
   val pp : Format.formatter -> ('u, 'f, 'd) t -> unit
   (** [pp] formats an estimate as [ln Z = -412.31 ± 0.08, H = 5.20 nats],
       followed, for a spent budget, by [, budget spent with 0.52 nats left] or
-      [, budget spent at β = 0.73]. It reads its values on the host. *)
+      [, budget spent at β = 0.73]. It reads its values on the host.
+
+      Raises [Invalid_argument] if [z] is a batch of runs, as {!sample}
+      does. *)
 end
 
 module Nested : sig

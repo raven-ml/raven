@@ -127,6 +127,45 @@ let draws =
         lies Pair.on "simulate" (s :> (float, Nx.float64_elt, Pair.d) Nx.t));
   ]
 
+(* Problems are a map over runs, and their axis may be cut across devices:
+   each device runs its own problems. Two normal likelihoods of means [mu]
+   under a normal prior, their data, keys and starts cut, give each lane the
+   run the map gives them whole, its estimate cut as they are. *)
+let problems =
+  [
+    test "SMC maps over problems cut across devices" (fun () ->
+        let prior x = Nx.mul_s (Nx.sum (Nx.square x)) (-0.5 /. 9.) in
+        let run (mu, k, x) =
+          Norn.Smc.run t ~budget:50 ~prior
+            ~likelihood:(fun x ->
+              Nx.mul_s (Nx.sum (Nx.square (Nx.sub x mu))) (-0.5))
+            k x
+        in
+        let sz =
+          Nx.Ptree.(
+            triple tensor Nx.Rng.ptree tensor
+            @-> returns (Norn.Evidence.ptree t))
+        in
+        let runs = Rune.jit sz (Rune.vmap sz run) in
+        let at p =
+          ( Nx.place p (Nx.create Nx.float64 [| 2; 2 |] [| 0.; 0.; 2.; -1. |]),
+            Nx.Rng.place p (Nx.Rng.split_batch ~n:2 (Nx.Rng.key 3)),
+            Nx.place p
+              (Nx.Rng.normal ~key:(Nx.Rng.key 4) Nx.float64 [| 2; 200; 2 |]) )
+        in
+        let cut = Pair.split ~axis:0 in
+        let z = runs (at cut) and whole = runs (at Pair.on) in
+        lies cut "log_evidence" (Norn.Evidence.log_evidence z);
+        lies cut "converged" (Norn.Evidence.converged z);
+        equal (array bool) ~msg:"converged" [| true; true |]
+          (Nx.to_array (Norn.Evidence.converged z));
+        equal
+          (array (float_rel ~rel:1e-5 ~abs:0.))
+          ~msg:"ln Z"
+          (Nx.to_array (Norn.Evidence.log_evidence whole))
+          (Nx.to_array (Norn.Evidence.log_evidence z)));
+  ]
+
 let () =
   exit
     (run "Norn on a device set"
@@ -135,4 +174,5 @@ let () =
          group "whole chains" whole;
          group "refusals" refusals;
          group "draws" draws;
+         group "problems" problems;
        ])

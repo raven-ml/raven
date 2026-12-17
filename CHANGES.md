@@ -700,7 +700,9 @@ diagnostics come back as values of that structure, so
 gives the log density of one point, a 0-d tensor, and `norn` maps it over its
 chains with `Rune.vmap`. A density that returns another shape is refused,
 naming the shape. Many independent problems run as a `Rune.vmap` around a
-whole run, each with its own data and key. Gradient samplers differentiate the
+whole run, each with its own data and key, their axis cut across devices if
+need be, and `Norn.Evidence.converged` says which runs of such a batch
+converged, one boolean per run. Gradient samplers differentiate the
 density with `rune`. `Norn.with_gradient` gives a density a gradient of the
 user's own. A density runs under that map, so a gradient rule that reads the
 values it receives, as an adjoint solver does, raises.

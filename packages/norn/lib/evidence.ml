@@ -8,7 +8,8 @@ type ('u, 'f, 'd) t = {
   log_evidence : (float, 'f, 'd) Nx.t;
   error : (float, 'f, 'd) Nx.t;
   information : (float, 'f, 'd) Nx.t;
-  stop : 'd Nx.int32_t; (* [converged], [remaining] or [temperature] *)
+  stop : 'd Nx.int32_t;
+      (* [converged_code], [remaining_code] or [temperature_code] *)
   reached : (float, 'f, 'd) Nx.t; (* the payload of [stop] *)
   replicates : (float, 'f, 'd) Nx.t;
       (* the sample's normalised log weights in each resampled run, [[r; n]];
@@ -24,9 +25,9 @@ type ('u, 'f, 'd) t = {
 
 type ('u, 'f, 'd) evidence = ('u, 'f, 'd) t
 
-let converged = 0l
-let remaining = 1l
-let temperature = 2l
+let converged_code = 0l
+let remaining_code = 1l
+let temperature_code = 2l
 
 (* [masses w groups g] is the posterior mass of each of the [g] groups. *)
 let masses w groups g =
@@ -34,9 +35,9 @@ let masses w groups g =
     (Nx.zeros_at (Nx.beside w) (Nx.dtype w) [| g |])
 
 (* [v ... ~stop ~reached ~replicates ~groups] is an estimate that stopped as
-   [stop] codes it: [converged], [remaining] or [temperature], whose payload is
-   [reached], a scalar. The error of an expectation reads [replicates] and
-   [groups]. *)
+   [stop] codes it: [converged_code], [remaining_code] or [temperature_code],
+   whose payload is [reached], a scalar. The error of an expectation reads
+   [replicates] and [groups]. *)
 let v ~sample ~log_evidence ~error ~information ~stop ~reached ~replicates
     ~groups ~group_count =
   let w = Nx.exp sample.Weighted.log_weights in
@@ -59,8 +60,29 @@ let v ~sample ~log_evidence ~error ~information ~stop ~reached ~replicates
 let log_evidence z = z.log_evidence
 let error z = z.error
 let information z = z.information
-let sample z = z.sample
 let effective_groups z = z.effective
+let converged z = Nx.equal_s z.stop converged_code
+
+(* A run's [ln Z] is 0-d, so a batch of runs, stacked by a map, witnesses
+   itself by rank. The readers of one run's axes refuse it. *)
+let one context z =
+  let runs = Nx.shape z.log_evidence in
+  if Array.length runs > 0 then
+    let ix =
+      List.init (Array.length runs) (fun a ->
+          String.make 1 (Char.chr (Char.code 'i' + a)))
+    in
+    Printf.ksprintf invalid_arg
+      "%s: the estimate is a batch of [%s] runs; read one with Nx.Ptree.map \
+       (Evidence.ptree u) (fun _ t -> Nx.get [ %s ] t) z, or all with \
+       Evidence.converged"
+      context
+      (String.concat "; " (Array.to_list (Array.map string_of_int runs)))
+      (String.concat "; " ix)
+
+let sample z =
+  one "Norn.Evidence.sample" z;
+  z.sample
 
 let ptree (type u f) (u : (u, 'd) Nx.Ptree.t) : ((u, f, 'd) t, 'd) Nx.Ptree.t =
   let w = Weighted.ptree u in
@@ -166,6 +188,7 @@ let t975 df =
 
 let expectation (type u f) (u : (u, 'd) Nx.Ptree.t) (f : u -> (float, f, 'd) Nx.t)
     (z : (u, f, 'd) t) =
+  one "Norn.Evidence.expectation" z;
   let fx = Rune.vmap Nx.Ptree.(u @-> returns tensor) f z.sample.values in
   let n = (Nx.shape fx).(0) in
   let shape = Array.sub (Nx.shape fx) 1 (Nx.ndim fx - 1) in
@@ -212,22 +235,26 @@ type stop = Converged | Remaining of float | Temperature of float
 
 let float x = Nx.item [] (Nx.cast Nx.float64 x)
 
-let stop z =
+let stop_of context z =
+  one context z;
   let code = Nx.item [] z.stop in
-  if code = remaining then Remaining (float z.reached)
-  else if code = temperature then Temperature (float z.reached)
+  if code = remaining_code then Remaining (float z.reached)
+  else if code = temperature_code then Temperature (float z.reached)
   else Converged
+
+let stop z = stop_of "Norn.Evidence.stop" z
 
 (* [f2 x] is [x] to two decimals, as C's [%.2f] writes it where it rounds
    once, the same text on every system. *)
 let f2 = Norn_float_text.Float_print.f 2
 
 let pp ppf z =
+  let stopped = stop_of "Norn.Evidence.pp" z in
   Format.fprintf ppf "ln Z = %s ± %s, H = %s nats"
     (f2 (float z.log_evidence))
     (f2 (float z.error))
     (f2 (float z.information));
-  match stop z with
+  match stopped with
   | Converged -> ()
   | Remaining r -> Format.fprintf ppf ", budget spent with %s nats left" (f2 r)
   | Temperature b -> Format.fprintf ppf ", budget spent at β = %s" (f2 b)

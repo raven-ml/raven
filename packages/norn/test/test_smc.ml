@@ -460,6 +460,73 @@ let spread_is_error (m, runs) =
 let law_runs =
   List.map (fun m -> (m, runs_of m)) [ conjugate; gaussian; mixture; truncated ]
 
+(* Two runs of the ten-dimensional Gaussian with a budget of two temperatures,
+   a map over their likelihood's scale: at scale 0 the likelihood is constant and the run
+   converges at once, at scale 1 it spends its budget. *)
+let batch () =
+  let ez = Norn.Evidence.ptree t in
+  let one scale =
+    Norn.Smc.run t ~budget:2 ~prior:gaussian.prior
+      ~likelihood:(fun x -> Nx.mul (gaussian.likelihood x) scale)
+      (Nx.Rng.key 1)
+      (gaussian.draw (Nx.Rng.key 2) particles)
+  in
+  ( one,
+    Rune.vmap Nx.Ptree.(tensor @-> returns ez) one
+      (Nx.create Nx.float64 [| 2 |] [| 0.; 1. |]) )
+
+let batch_tests =
+  group "a batch of runs"
+    [
+      test "converged is one boolean per run" (fun () ->
+          let _, z = batch () in
+          equal (array bool) [| true; false |]
+            (Nx.to_array (Norn.Evidence.converged z)));
+      test "the numbers of a run are one per run" (fun () ->
+          let _, z = batch () in
+          List.iter
+            (fun (name, x) -> equal (array int) ~msg:name [| 2 |] (Nx.shape x))
+            [
+              ("log_evidence", Norn.Evidence.log_evidence z);
+              ("error", Norn.Evidence.error z);
+              ("information", Norn.Evidence.information z);
+              ("effective_groups", Norn.Evidence.effective_groups z);
+            ]);
+      test "sample refuses a batch, naming how to read one run" (fun () ->
+          let _, z = batch () in
+          raises
+            (Invalid_argument
+               "Norn.Evidence.sample: the estimate is a batch of [2] runs; \
+                read one with Nx.Ptree.map (Evidence.ptree u) (fun _ t -> \
+                Nx.get [ i ] t) z, or all with Evidence.converged")
+            (fun () -> ignore (Norn.Evidence.sample z)));
+      cases "the readers of one run's axes refuse a batch" ~id:fst
+        [
+          ( "Norn.Evidence.expectation",
+            fun z -> ignore (Norn.Evidence.expectation t (fun x -> x) z) );
+          ("Norn.Evidence.stop", fun z -> ignore (Norn.Evidence.stop z));
+          ( "Norn.Evidence.pp",
+            fun z -> ignore (Format.asprintf "%a" Norn.Evidence.pp z) );
+        ]
+        (fun (by, read) ->
+          let _, z = batch () in
+          raises_match (Exn.invalid_arg ~sub:(by ^ ": the estimate is a batch"))
+            (fun () -> read z));
+      test "a run read from a batch is its lone run" (fun () ->
+          let one, z = batch () in
+          let z1 =
+            Nx.Ptree.map (Norn.Evidence.ptree t) (fun _ x -> Nx.get [ 1 ] x) z
+          in
+          let lone = one (Nx.scalar Nx.float64 1.) in
+          let close = float_rel ~rel:1e-5 ~abs:0. in
+          (match (Norn.Evidence.stop lone, Norn.Evidence.stop z1) with
+          | Temperature b, Temperature b1 -> equal close ~msg:"β" b b1
+          | s, s1 ->
+              failf "stopped as %a, its lane as %a" (Testable.pp stop) s
+                (Testable.pp stop) s1);
+          equal close ~msg:"ln Z" (ln_z lone) (ln_z z1));
+    ]
+
 let run_tests =
   group "run"
     [
@@ -571,4 +638,11 @@ let run_tests =
 let () =
   exit
     (run "Norn.Smc"
-       [ ptree_tests; init_tests; step_tests; evidence_tests; run_tests ])
+       [
+         ptree_tests;
+         init_tests;
+         step_tests;
+         evidence_tests;
+         run_tests;
+         batch_tests;
+       ])

@@ -379,8 +379,8 @@ let evidence (type f) (s : (_, f, 'd) state) =
     ~information:(Nx.sub (Nx.mean tempered) s.log_evidence)
     ~stop:
       (Nx.where (finished s)
-         (Nx.scalar_at on Nx.int32 Evidence.converged)
-         (Nx.scalar_at on Nx.int32 Evidence.temperature))
+         (Nx.scalar_at on Nx.int32 Evidence.converged_code)
+         (Nx.scalar_at on Nx.int32 Evidence.temperature_code))
     ~reached:s.beta
     ~replicates:(Nx.reshape [| 1; n |] log_weights)
     ~groups:

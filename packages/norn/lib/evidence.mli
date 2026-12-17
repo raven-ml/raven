@@ -18,6 +18,8 @@ val sample : ('u, 'f, 'd) t -> ('u, 'f, 'd) Weighted.t
 
 val effective_groups : ('u, 'f, 'd) t -> (float, 'f, 'd) Nx.t
 
+val converged : ('u, 'f, 'd) t -> 'd Nx.bool_t
+
 val expectation :
   ('u, 'd) Nx.Ptree.t ->
   ('u -> (float, 'f, 'd) Nx.t) ->
@@ -41,14 +43,14 @@ val pp : Format.formatter -> ('u, 'f, 'd) t -> unit
 
 (** {1:construct Construction} *)
 
-val converged : int32
-(** [converged] is the code of {!Converged} in [v]'s [stop]. *)
+val converged_code : int32
+(** [converged_code] is the code of {!Converged} in [v]'s [stop]. *)
 
-val remaining : int32
-(** [remaining] is the code of {!Remaining}. *)
+val remaining_code : int32
+(** [remaining_code] is the code of {!Remaining}. *)
 
-val temperature : int32
-(** [temperature] is the code of {!Temperature}. *)
+val temperature_code : int32
+(** [temperature_code] is the code of {!Temperature}. *)
 
 val v :
   sample:('u, 'f, 'd) Weighted.t ->
@@ -63,12 +65,12 @@ val v :
   ('u, 'f, 'd) t
 (** [v ~sample ~log_evidence ~error ~information ~stop ~reached ~replicates
     ~groups ~group_count] is the estimate that stopped as the scalar code
-    [stop] says, {!converged}, {!remaining} or {!temperature}, the latter two
-    with the payload [reached], a scalar. [sample]'s log weights must
-    be normalised. [replicates], of shape [[r; n]] for [n] draws, holds the
-    sample's normalised log weights in each of [r] resampled runs, or
-    [sample]'s own log weights as one row. [groups] gives each draw its group,
-    from [0] to [group_count - 1]: draws of one group may be correlated, draws
-    of two are independent. {!expectation}'s variance is the spread over
-    [replicates] when they have more than one row, else the variance between
-    [groups]; [groups] also give {!effective_groups}. *)
+    [stop] says, {!converged_code}, {!remaining_code} or {!temperature_code},
+    the latter two with the payload [reached], a scalar. [sample]'s log
+    weights must be normalised. [replicates], of shape [[r; n]] for [n]
+    draws, holds the sample's normalised log weights in each of [r] resampled
+    runs, or [sample]'s own log weights as one row. [groups] gives each draw
+    its group, from [0] to [group_count - 1]: draws of one group may be
+    correlated, draws of two are independent. {!expectation}'s variance is the
+    spread over [replicates] when they have more than one row, else the
+    variance between [groups]; [groups] also give {!effective_groups}. *)

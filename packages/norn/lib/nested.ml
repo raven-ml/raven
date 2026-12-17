@@ -463,8 +463,8 @@ let evidence (type f) u k (s : (_, f, 'd) state) =
     ~log_evidence:log_z ~error:(Nx.std simulated) ~information
     ~stop:
       (Nx.where (converged s)
-         (Nx.scalar_at on Nx.int32 Evidence.converged)
-         (Nx.scalar_at on Nx.int32 Evidence.remaining))
+         (Nx.scalar_at on Nx.int32 Evidence.converged_code)
+         (Nx.scalar_at on Nx.int32 Evidence.remaining_code))
     ~reached:(remaining s) ~replicates
     ~groups:(Nx.cast Nx.int32 lineage)
     ~group_count:n
