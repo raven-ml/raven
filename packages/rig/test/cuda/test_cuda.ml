@@ -16,12 +16,13 @@ let strf = Printf.sprintf
 let found : Rig_edge.entry_answer -> Rig_edge.entry = function
   | Entry e -> e
   | Absent -> fail "no such function"
+  | Refused why -> failwith why
   | No_memory n -> failf "no memory for %d bytes" n
 
 (* The code of the function an entry answered, if it answered one. *)
 let code_of : Rig_edge.entry_answer -> int option = function
   | Entry e -> Some e.code
-  | Absent | No_memory _ -> None
+  | Absent | Refused _ | No_memory _ -> None
 
 let watchdog = 17 (* CU_DEVICE_ATTRIBUTE_KERNEL_EXEC_TIMEOUT *)
 let l2_cache_size = 38 (* CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE *)

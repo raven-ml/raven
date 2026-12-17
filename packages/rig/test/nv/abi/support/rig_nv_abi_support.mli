@@ -41,6 +41,7 @@ val kernel :
   ?shared_bytes:int ->
   ?stack_bytes:int ->
   ?params_offset:int ->
+  ?params_bytes:int ->
   ?banks:Cubin.bank list ->
   unit ->
   Cubin.kernel

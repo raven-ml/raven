@@ -362,10 +362,10 @@ val capability : t -> Rig_nv_abi.Gpu.t
     driver reserves, so that much stays from the first function an image's
     {!entry} sets up until its {!unload}. It answers [No_memory n], having made
     nothing, if the GPU has no memory for the [n] bytes of that local memory,
-    and raises [Invalid_argument] with the reason if the function takes more
-    than a launch can, such as a constant bank 0 of more than 64 KiB. {!unload}
-    frees the launch descriptors of the image's functions, and leaves its code
-    region to rig. *)
+    and [Refused] with {!Rig_nv_abi.Launch.make}'s reason if the function takes
+    more than a launch can, such as a constant bank 0 of more than 64 KiB.
+    {!unload} frees the launch descriptors of the image's functions, and leaves
+    its code region to rig. *)
 
 (** {1:faults Faults and stopping}
 

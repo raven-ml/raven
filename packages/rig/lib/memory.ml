@@ -1930,10 +1930,6 @@ let rec reclaim_from d pool need n f round seen =
 let reclaiming d ~pool ~need n f =
   reclaim_from d pool need n f 1 never_collected
 
-(* A driver's entry raises [Invalid_argument] for a function that needs more
-   than the device offers, which loses nothing. *)
-let entry_scope = Dev.Any_but [%extension_constructor Invalid_argument]
-
 (* [image] stays reachable until the driver's calls return: its collection
    unloads [i], whose function a driver may still be compiling, as Metal does.
    The driver's prepares make what is slow first, each a wait of at most
@@ -1962,7 +1958,7 @@ let kernel_entry image f =
         | None -> invalid_arg "Rig: an image its driver did not make"
       in
       let d = image.idev in
-      let ask () = Dev.counted d entry_scope (fun () -> D.entry i f) () in
+      let ask () = Dev.counted d Dev.Any (fun () -> D.entry i f) () in
       let made still_ms =
         if D.prepare i f ~still_ms then Some (ask ()) else None
       in
@@ -1971,16 +1967,21 @@ let kernel_entry image f =
         | Some answer -> answer
         | None -> first ()
       in
+      let refused why =
+        invalid_argf "Rig.Image.resolve: %s cannot run %s: %s" d.name f why
+      in
       let again () =
         match ask () with
         | Rig_edge.Entry e -> Some (Some e)
         | Absent -> Some None
+        | Refused why -> refused why
         | No_memory _ -> None
       in
       let e =
         match first () with
         | Rig_edge.Entry e -> Some e
         | Absent -> None
+        | Refused why -> refused why
         | No_memory n -> reclaiming d ~pool:d ~need:0 n again
       in
       ignore (Sys.opaque_identity image);

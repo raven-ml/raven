@@ -404,11 +404,11 @@ let test_entry_reclaims () =
 
 (* The driver finds the function needs more than the device offers. *)
 let test_entry_refused () =
-  let d, p = P.open_ "image:entry-refused" in
+  let d, _ = P.open_ "image:entry-refused" in
   let i = load d "functions" in
-  P.before p "entry" (fun () -> invalid_arg "main needs more than 1 TiB");
-  raises_match (Exn.invalid_arg ~sub:"main needs more than 1 TiB") (fun () ->
-      Image.resolve i "main");
+  raises_match
+    (Exn.invalid_arg ~sub:" cannot run vast: it needs more than 1 TiB")
+    (fun () -> Image.resolve i "vast");
   equal ~msg:"the device's loss" (option string) None (Rig.lost d)
 
 (* The fault lands at the device's next fallible call: parts of a function

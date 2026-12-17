@@ -131,7 +131,7 @@ let gate ag =
       done)
 
 (* The binary the host loads lists its functions, separated by commas; one that
-   starts with "bad" is refused. *)
+   starts with "bad" is refused, and so is the function "vast" of any. *)
 let functions = Hashtbl.create 8
 
 let answer : type a. agent -> a Wire.request -> (a, string) result =
@@ -158,6 +158,7 @@ let answer : type a. agent -> a Wire.request -> (a, string) result =
         Hashtbl.replace functions id (String.split_on_char ',' binary);
         Ok ()
       end
+  | Wire.Entry { name = "vast"; _ } -> Error "the agent refuses it"
   | Wire.Entry { image; name } -> (
       match Hashtbl.find_opt functions image with
       | None -> Ok None

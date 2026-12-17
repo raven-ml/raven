@@ -22,12 +22,18 @@ let strf = Printf.sprintf
 let found : Rig_edge.entry_answer -> Rig_edge.entry = function
   | Entry e -> e
   | Absent -> fail "no such function"
+  | Refused why -> failwith why
   | No_memory n -> failf "no memory for %d bytes" n
+
+(* The refusal an entry answered, if it answered one. *)
+let refusal : Rig_edge.entry_answer -> string = function
+  | Refused why -> why
+  | Entry _ | Absent | No_memory _ -> ""
 
 (* The code of the function an entry answered, if it answered one. *)
 let code_of : Rig_edge.entry_answer -> int option = function
   | Entry e -> Some e.code
-  | Absent | No_memory _ -> None
+  | Absent | Refused _ | No_memory _ -> None
 
 let still = Rig_gpu_support.still
 let host r = Option.get (A.locate r).host
@@ -417,18 +423,19 @@ let entries () =
   let e = found (A.entry m "ids") in
   not_equal nativeint ~msg:"a PM4 queue's launch" 0n e.launch;
   equal nativeint ~msg:"made once" e.launch (found (A.entry m "ids")).launch;
-  raises_match ~msg:"a kernel with scratch that reads its dispatch packet"
-    (Exn.invalid_arg ~sub:"dispatch packet") (fun () ->
-      A.entry m "packet_scratch");
+  contains ~msg:"a kernel with scratch that reads its dispatch packet"
+    ~sub:"dispatch packet"
+    (refusal (A.entry m "packet_scratch"));
   not_equal nativeint ~msg:"a kernel with scratch" 0n
     (found (A.entry m "scratch")).launch;
-  raises_match ~msg:"a kernel that reads its dispatch packet"
-    (Exn.invalid_arg ~sub:"dispatch packet") (fun () -> A.entry m "packet");
+  contains ~msg:"a kernel that reads its dispatch packet" ~sub:"dispatch packet"
+    (refusal (A.entry m "packet"));
   A.unload g m;
   A.free g r;
   let m, r, _ = load g (read_fixture "hidden_gfx1201.hsaco") in
-  raises_match ~msg:"a kernel that reads a runtime's service"
-    (Exn.invalid_arg ~sub:"hidden_printf_buffer") (fun () -> A.entry m "every");
+  contains ~msg:"a kernel that reads a runtime's service"
+    ~sub:"hidden_printf_buffer"
+    (refusal (A.entry m "every"));
   A.unload g m;
   A.free g r
 

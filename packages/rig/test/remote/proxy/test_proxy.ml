@@ -518,6 +518,10 @@ let images () =
   equal (option int) (Some 1)
     (Option.map Rig.Image.entry (Rig.Image.resolve i "step"));
   is_none (Rig.Image.resolve i "walk");
+  raises_match ~msg:"the agent's reason for a function"
+    (Exn.invalid_arg ~sub:" cannot run vast: the agent refuses it") (fun () ->
+      Rig.Image.resolve i "vast");
+  equal ~msg:"lost" (option string) None (Rig.lost m.host);
   let why = require_error (Rig.Image.load m.host "bad code") in
   starts_with ~msg:"the reason starts with the host's name"
     ~prefix:(Rig.name m.host) why;

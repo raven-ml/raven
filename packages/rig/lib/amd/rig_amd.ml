@@ -983,9 +983,9 @@ external h_dims : unit -> int = "caml_rig_amd_h_dims" [@@noalloc]
 external h_lds : unit -> int = "caml_rig_amd_h_lds" [@@noalloc]
 external hidden_count : unit -> int = "caml_rig_amd_hidden" [@@noalloc]
 
-(* The offsets of the implicit arguments [k] reads, at their indices, or
-   -1. *)
-let hidden f (k : Code_object.kernel) =
+(* The offsets of the implicit arguments [k] reads, at their indices, or -1.
+   [refusal] refuses a kernel that reads one of another kind. *)
+let hidden (k : Code_object.kernel) =
   let at = Array.make (hidden_count ()) (-1) in
   let axis : Code_object.axis -> int = function X -> 0 | Y -> 1 | Z -> 2 in
   let set (h : Code_object.hidden) off =
@@ -996,11 +996,7 @@ let hidden f (k : Code_object.kernel) =
     | Global_offset a -> at.(h_offset () + axis a) <- off
     | Grid_dims -> at.(h_dims ()) <- off
     | Dynamic_lds_size -> at.(h_lds ()) <- off
-    | Other kind ->
-        invalid_argf
-          "Rig_amd.entry: kernel %s reads the implicit argument %s, which a \
-           launch does not write"
-          f kind
+    | Other _ -> assert false
   in
   List.iter (fun (h, off) -> set h off) k.hidden;
   at
@@ -1053,7 +1049,7 @@ let c_launch_of g (k : Code_object.kernel) ~base ~lds f =
           offset (Workgroup_size Z);
           offset Group_segment_size;
         |]
-      (limits k ~lds) (hidden f k)
+      (limits k ~lds) (hidden k)
   else
     let dispatch group =
       template
@@ -1077,25 +1073,16 @@ let c_launch_of g (k : Code_object.kernel) ~base ~lds f =
     in
     c_launch_pm4 words holes
       [| at; word words at; word more at - word words at; granule |]
-      (limits k ~lds) (hidden f k)
+      (limits k ~lds) (hidden k)
 
-(* [m]'s launch of its kernel [k], named [f], and the scratch of its private
-   segment, which grows only for a kernel the launch takes: [Error bytes] if the
-   GPU has no memory for the [bytes] of scratch, having made nothing. A PM4
-   dispatch hands a kernel no dispatch packet. The launch is this call's from
-   [c_launch_of] on until [m] holds it: an exception before, such as an
-   asynchronous one where the growth allocates, frees it. *)
-let launch m f (k : Code_object.kernel) =
-  let g = m.dev in
-  if k.dispatch_ptr && not g.aql then
-    invalid_argf
-      "Rig_amd.entry: kernel %s reads its dispatch packet, which a launch on a \
-       GPU of one die does not write"
-      f;
-  let l = c_launch_of g.gpu k ~base:m.base ~lds:g.lds f in
+(* Keeps [l], [m]'s launch of its kernel [k], named [f], once the scratch of the
+   kernel's private segment serves it; or frees [l] and is the entry's answer,
+   that the GPU has no memory for the scratch. An exception, such as an
+   asynchronous one where the growth allocates, frees [l] too. *)
+let keep_launch m f (k : Code_object.kernel) l =
   match
     let grown =
-      if k.private_segment > 0 then grow_scratch g k.private_segment
+      if k.private_segment > 0 then grow_scratch m.dev k.private_segment
       else Served
     in
     match grown with
@@ -1105,7 +1092,7 @@ let launch m f (k : Code_object.kernel) =
         m.launches <- launches;
         m.made <- kept;
         made
-    | Short bytes -> Error bytes
+    | Short bytes -> Error (Rig_edge.No_memory bytes)
     | Stopped -> raise (Fault "the device is stopped")
   with
   | Ok _ as made -> made
@@ -1115,6 +1102,39 @@ let launch m f (k : Code_object.kernel) =
   | exception e ->
       free_launch l;
       reraise e
+
+(* Why a launch on [g] cannot run [k], if so. A PM4 dispatch hands a kernel no
+   dispatch packet; an AQL queue's descriptor bounds the scratch. *)
+let refusal g (k : Code_object.kernel) =
+  let unwritten = function
+    | Code_object.Other kind, _ -> Some kind
+    | _ -> None
+  in
+  let share = Abi.Scratch.per_die g.gpu k.private_segment in
+  match List.find_map unwritten k.hidden with
+  | Some kind ->
+      Some
+        (strf "it reads the implicit argument %s, which a launch does not write"
+           kind)
+  | None when k.dispatch_ptr && not g.aql ->
+      Some
+        "it reads its dispatch packet, which a launch on a GPU of one die does \
+         not write"
+  | None when g.aql && share > Abi.Scratch.max_records ->
+      Some
+        (strf
+           "it takes %d bytes of scratch per lane, %d for a die, expected at \
+            most %d for a die"
+           k.private_segment share Abi.Scratch.max_records)
+  | None -> None
+
+(* [m]'s launch of its kernel [k], named [f], or, with nothing made, the entry's
+   answer. The scratch grows only for a kernel a launch takes. *)
+let launch m f (k : Code_object.kernel) =
+  let g = m.dev in
+  match refusal g k with
+  | Some why -> Error (Rig_edge.Refused why)
+  | None -> keep_launch m f k (c_launch_of g.gpu k ~base:m.base ~lds:g.lds f)
 
 let entry m f =
   match Code_object.kernel m.co f with
@@ -1135,7 +1155,7 @@ let entry m f =
               params = Some k.explicit_size;
               threads = Some k.max_threads;
             }
-      | Error bytes -> No_memory bytes)
+      | Error answer -> answer)
 
 (* An entry makes its launch at once, with nothing to start ahead. *)
 let prepare _ _ ~still_ms:_ = true

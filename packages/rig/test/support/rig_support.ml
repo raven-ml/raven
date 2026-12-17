@@ -519,6 +519,7 @@ module Driver = struct
   let entry i f =
     let launch = polled_kernel f in
     if counted i.owner "entry" then Rig_edge.No_memory entry_scratch
+    else if f = "vast" then Refused "it needs more than 1 TiB"
     else if launch = 0n then Absent
     else
       let code = match i.code with Some r -> r.at | None -> 0 in

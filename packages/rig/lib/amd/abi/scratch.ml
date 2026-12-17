@@ -25,7 +25,6 @@ let per_lane g n =
   let unit = granule g / lanes in
   (Int.max n min_per_lane + unit - 1) / unit * unit
 
-(* The bytes of one die's share of the buffer. *)
 let per_die (g : Gpu.t) n =
   per_lane g n * lanes * g.scratch_slots * g.compute_units
 
@@ -74,7 +73,7 @@ let index_stride_64 = 3
 let oob_select_raw = 2
 let mask32 = 0xffff_ffff
 
-(* NUM_RECORDS, a descriptor's word 2: the bytes of a die's share. *)
+(* NUM_RECORDS, a descriptor's word 2. *)
 let max_records = 0xffff_ffff
 
 let descriptor (g : Gpu.t) ~base n =

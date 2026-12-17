@@ -66,7 +66,7 @@ let unload_in_load () =
               List.mem release (events m.ag));
           match Proxy.entry (require_some !image) first with
           | Rig_edge.Entry _ -> ()
-          | Absent | No_memory _ ->
+          | Absent | Refused _ | No_memory _ ->
               failf "from allocation %d, no function %s" n first);
       !reached)
 

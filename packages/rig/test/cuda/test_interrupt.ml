@@ -33,6 +33,7 @@ let retaken = "Rig_cuda: a lock taken again by the thread that holds it"
 let found : Rig_edge.entry_answer -> Rig_edge.entry = function
   | Entry e -> e
   | Absent -> fail "no such function"
+  | Refused why -> failwith why
   | No_memory n -> failf "no memory for %d bytes" n
 
 let image g = S.loaded (require_ok (C.image g (S.fixture "kernels.ptx")))

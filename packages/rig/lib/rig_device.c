@@ -1053,7 +1053,7 @@ value caml_rig_lose(value v_d, value v_why, value v_counts, value v_fault) {
 /* Ends the counted call on [v_d] that raised [v_exn], losing [v_d] first
    if [v_exn] is of [v_fault], the constructor of its driver's faults, or
    of one the scope [v_scope] names: none other for [Faults] (0), every
-   other for [Any] (1), every other but its constructor's for [Any_but].
+   other for [Any] (1).
    A fault's loss keeps its message and counts as a fault
    ([caml_rig_faulted]); another exception's keeps its constructor's name
    and its integer and string arguments ([caml_format_exception]), or "out
@@ -1066,9 +1066,7 @@ value caml_rig_raised(value v_d, value v_exn, value v_fault, value v_scope) {
   struct rig_device *d = Device_val(v_d);
   value k = Tag_val(v_exn) == 0 ? Field(v_exn, 0) : v_exn;
   int fault = k == v_fault;
-  int loses = fault || v_scope == Val_int(1) ||
-              (Is_block(v_scope) && Field(v_scope, 0) != k);
-  if (!loses) {
+  if (!fault && v_scope == Val_int(0)) {
     leave_count(d);
     return Val_false;
   }

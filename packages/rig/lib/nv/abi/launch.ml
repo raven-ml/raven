@@ -68,6 +68,11 @@ let rec banks_refusal = function
   | b :: bs -> (
       match bank_refusal b with None -> banks_refusal bs | refused -> refused)
 
+(* The bytes of the constant bank 0 of a launch of a kernel of these banks. *)
+let rec bank0_bytes = function
+  | [] -> default_bank0.bytes
+  | (b : Cubin.bank) :: bs -> if b.index = 0 then b.bytes else bank0_bytes bs
+
 (* Compared before the driver's 1 KiB is added, which a corrupt size near
    max_int would overflow. *)
 let refusal (k : Cubin.kernel) =
@@ -81,7 +86,19 @@ let refusal (k : Cubin.kernel) =
     Some
       (strf "the kernel uses %d registers per thread, expected at most %d"
          k.registers max_registers)
-  else banks_refusal k.banks
+  else
+    match banks_refusal k.banks with
+    | Some _ as refused -> refused
+    | None ->
+        let stop = k.params_offset + k.params_bytes in
+        let held = bank0_bytes k.banks in
+        if stop > held then
+          Some
+            (strf
+               "the kernel's parameters end at byte %d of its constant bank 0 \
+                of %d bytes"
+               stop held)
+        else None
 
 let make (g : Gpu.t) (k : Cubin.kernel) =
   let layout =

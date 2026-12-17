@@ -36,7 +36,8 @@ let gpu ?(compute_class = ada) ?(sass_version = 0x89)
   }
 
 let kernel ?(code_bytes = 0x100) ?(registers = 32) ?(shared_bytes = 0)
-    ?(stack_bytes = 0x20) ?(params_offset = 0) ?(banks = []) () =
+    ?(stack_bytes = 0x20) ?(params_offset = 0) ?(params_bytes = 0) ?(banks = [])
+    () =
   {
     Cubin.code = 0x80;
     code_bytes;
@@ -44,7 +45,7 @@ let kernel ?(code_bytes = 0x100) ?(registers = 32) ?(shared_bytes = 0)
     shared_bytes;
     stack_bytes;
     params_offset;
-    params_bytes = 0;
+    params_bytes;
     banks;
   }
 

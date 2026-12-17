@@ -20,6 +20,7 @@ let prepared_entry () =
       match S.entry i "small" with
       | Entry _ -> [ "entered" ]
       | Absent -> [ "absent" ]
+      | Refused why -> [ why ]
       | No_memory n -> [ Printf.sprintf "no memory for %d bytes" n ])
 
 (* [prepared_entry] in a fresh process, which reaches Metal's compiler. *)

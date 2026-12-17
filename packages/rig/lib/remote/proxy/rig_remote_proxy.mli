@@ -166,12 +166,13 @@ val capability : t -> Rig_remote_abi.t
     {!val-image}[ d b] loads [b] on the agent's host if [d] is the machine's
     host. It is [Ok (Loaded i)], or [Error why] with the agent's reason,
     rig.program's for a binary it does not load. On any other proxy it is
-    [Error why], [why] saying the proxy loads no code. It raises {!Fault} if
-    [d] is the machine's host and the job has failed. {!entry} is the agent's
-    answer for the function, [None] if the image has none or the agent
-    refuses; it raises {!Fault} if the job has failed. {!unload} sends the
-    release of the image, after every message sent before, and the agent
-    releases it once the work submitted before no longer needs it. *)
+    [Error why], [why] saying the proxy loads no code. It raises {!Fault} if [d]
+    is the machine's host and the job has failed. {!entry} is the agent's answer
+    for the function, [Absent] if the image has none and [Refused why] if the
+    agent refuses, with its reason; it raises {!Fault} if the job has failed.
+    {!unload} sends the release of the image, after every message sent before,
+    and the agent releases it once the work submitted before no longer needs it.
+*)
 
 (** {1:progress Timeline, failure and stopping}
 

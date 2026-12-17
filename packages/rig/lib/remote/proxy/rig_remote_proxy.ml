@@ -168,7 +168,8 @@ let entry (i : image) name =
   match request i.link (Wire.Entry { image = i.id; name }) with
   | Ok (Some code) ->
       Rig_edge.Entry { code; launch = 0n; params = None; threads = None }
-  | Ok None | Error _ -> Absent
+  | Ok None -> Absent
+  | Error why -> Refused why
 
 let unload d (i : image) = Link.drop d.link i.id
 

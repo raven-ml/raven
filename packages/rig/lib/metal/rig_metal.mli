@@ -412,21 +412,20 @@ val capability : t -> Rig_metal_abi.t
     exit.
 
     {!entry} takes the pipeline of the compile a prepare found answered, and
-    waits for nothing. Every later call returns the same entry, which is
-    valid until {!unload}. The entry's [code] is the pipeline's address, and
-    its [launch] the address of what a launch reads, the pipeline and its
-    limits. Its [threads] are the least of the pipeline's
-    [maxTotalThreadsPerThreadgroup] and the device's axes. Its [params] are
-    the size, trailing padding included, of the struct the function reads
-    as kernel buffer 0, [Some 0] for a function with no buffer 0, and [None]
-    where buffer 0 points to another type, such as words, whose length the
-    function does not state. {!entry} raises [Invalid_argument] with Metal's
-    reason if Metal made no pipeline of the function, such as for a function
-    that needs more threadgroup memory than the GPU family has, and with the
-    reason of a refusal of the image's values ({!section-specialised}).
-    The refusal is kept: every later entry raises it, until the metallib is
-    loaded again. An entry of a function that no prepare found answered raises
-    [Invalid_argument].
+    waits for nothing. Every later call returns the same entry, which is valid
+    until {!unload}. The entry's [code] is the pipeline's address, and its
+    [launch] the address of what a launch reads, the pipeline and its limits.
+    Its [threads] are the least of the pipeline's
+    [maxTotalThreadsPerThreadgroup] and the device's axes. Its [params] are the
+    size, trailing padding included, of the struct the function reads as kernel
+    buffer 0, [Some 0] for a function with no buffer 0, and [None] where buffer
+    0 points to another type, such as words, whose length the function does not
+    state. {!entry} answers [Refused] with Metal's reason if Metal made no
+    pipeline of the function, such as for a function that needs more threadgroup
+    memory than the GPU family has, and with the reason of a refusal of the
+    image's values ({!section-specialised}). The refusal is kept: every later
+    entry answers it, until the metallib is loaded again. An entry of a function
+    that no prepare found answered raises [Invalid_argument].
 
     {!unload} releases the library, the pipelines {!prepare} started and the
     launches {!entry} made of them. It waits for no compile: a pipeline Metal

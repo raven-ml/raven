@@ -35,7 +35,8 @@ let classes =
     ]
 
 (* What a launch can take: 100 KiB of shared memory, the driver's 1 KiB
-   included; 255 registers a thread; banks 0 to 7 of at most 64 KiB. *)
+   included; 255 registers a thread; banks 0 to 7 of at most 64 KiB; parameters
+   inside bank 0, of 352 bytes where the kernel has none. *)
 
 let limit = (100 * 1024) - 1024
 
@@ -47,6 +48,11 @@ let edges ~max =
         Gen.of_list ~pp:Format.pp_print_int
           [ 0; max - 1; max; max + 1; max_int - 1023; max_int ] );
     ]
+
+let bank0_bytes banks =
+  match List.find_opt (fun (b : Cubin.bank) -> b.index = 0) banks with
+  | Some b -> b.bytes
+  | None -> 352
 
 let kernel_gen =
   let open Gen in
@@ -60,10 +66,17 @@ let kernel_gen =
     and+ bytes = edges ~max:0x10000 in
     { Cubin.index; offset = 0; bytes }
   in
-  let+ shared_bytes = edges ~max:limit
+  let* shared_bytes = edges ~max:limit
   and+ registers = edges ~max:255
   and+ banks = list ~size:(int_range 0 2) bank in
-  S.kernel ~shared_bytes ~registers ~banks ()
+  let held = Int.min 0x10000 (bank0_bytes banks) in
+  let* stop =
+    frequency
+      [ (3, int_range 0 held); (1, constant held); (1, constant (held + 1)) ]
+  in
+  let+ params_offset = int_range 0 stop in
+  S.kernel ~shared_bytes ~registers ~banks ~params_offset
+    ~params_bytes:(stop - params_offset) ()
 
 let fits (k : Cubin.kernel) =
   k.shared_bytes <= limit && k.registers <= 255
@@ -71,6 +84,7 @@ let fits (k : Cubin.kernel) =
        (fun (b : Cubin.bank) ->
          b.index >= 0 && b.index <= 7 && b.bytes <= 0x10000)
        k.banks
+  && k.params_offset + k.params_bytes <= bank0_bytes k.banks
 
 let memory =
   group "memory"
@@ -89,6 +103,9 @@ let memory =
             (List.exists (fun (b : Cubin.bank) -> b.bytes = 0x10001) k.banks);
           cover "a bank past 7"
             (List.exists (fun (b : Cubin.bank) -> b.index > 7) k.banks);
+          let past = k.params_offset + k.params_bytes - bank0_bytes k.banks in
+          cover "parameters to bank 0's end" (past = 0);
+          cover "parameters a byte past bank 0" (past = 1);
           cover "a kernel within" (fits k);
           equal ~msg:"Ok" bool (fits k)
             (Result.is_ok (Launch.make (S.gpu ~compute_class:cls ()) k)));
@@ -158,9 +175,12 @@ let find s sub =
   go 0
 
 let launch cls ?(params_offset = 0) ?shared_window ?local_window () =
+  let bank0 =
+    { Cubin.index = 0; offset = 0; bytes = Int.max 352 params_offset }
+  in
   S.launch
     (S.gpu ~compute_class:cls ?shared_window ?local_window ())
-    (S.kernel ~params_offset ())
+    (S.kernel ~params_offset ~banks:[ bank0 ] ())
 
 let zero = Template.Int 0
 

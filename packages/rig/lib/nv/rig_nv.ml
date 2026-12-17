@@ -1748,12 +1748,7 @@ let image (T d) bin =
    it; a function the GPU has no memory for makes nothing. The launch is
    [c]'s from [new_launch] on: an exception before [c] holds it, such as an
    asynchronous one where the entry allocates, frees it. *)
-let set_up c name (k : Cubin.kernel) =
-  let l =
-    match Launch.make c.gpu k with
-    | Ok l -> l
-    | Error why -> invalid_arg ("Rig_nv.entry: " ^ why)
-  in
+let set_up c name (k : Cubin.kernel) l =
   let bytes = Launch.local_bytes l in
   match c.grow_local c.need bytes with
   | Short n -> Rig_edge.No_memory n
@@ -1790,7 +1785,10 @@ let entry c name =
   | None -> (
       match Cubin.kernel c.cubin name with
       | None -> Absent
-      | Some k -> set_up c name k)
+      | Some k -> (
+          match Launch.make c.gpu k with
+          | Error why -> Refused why
+          | Ok l -> set_up c name k l))
 
 (* An entry sets up its launch at once, with nothing to start ahead. *)
 let prepare _ _ ~still_ms:_ = true

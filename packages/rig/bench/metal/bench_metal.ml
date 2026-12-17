@@ -16,6 +16,7 @@ module H = Rig_gpu_support.Host
 let found : Rig_edge.entry_answer -> Rig_edge.entry = function
   | Entry e -> e
   | Absent -> failwith "no such function"
+  | Refused why -> failwith why
   | No_memory n -> failwith (Printf.sprintf "no memory for %d bytes" n)
 
 let metallib = S.fixture ~dir:"../../test/metal/fixtures" "fill"

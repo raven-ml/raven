@@ -19,7 +19,7 @@ let strf = Printf.sprintf
 (* The code of the function an entry answered, if it answered one. *)
 let code_of : Rig_edge.entry_answer -> int option = function
   | Entry e -> Some e.code
-  | Absent | No_memory _ -> None
+  | Absent | Refused _ | No_memory _ -> None
 
 let second = 1_000_000_000
 let host = S.host

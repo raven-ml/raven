@@ -70,6 +70,7 @@ let entries i fs =
       match A.entry i f with
       | Entry _ -> ()
       | Absent -> failwith (f ^ " is absent")
+      | Refused why -> failwith why
       | No_memory n -> failwith (strf "no memory for %s's %d bytes" f n))
     fs
 

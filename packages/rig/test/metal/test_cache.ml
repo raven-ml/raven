@@ -111,6 +111,7 @@ let build () =
       match S.entry i "small" with
       | Entry _ -> Ok ()
       | Absent -> Error "the function is absent"
+      | Refused why -> Error why
       | No_memory n -> Error (Printf.sprintf "no memory for %d bytes" n))
 
 (* Processes of the suite *)

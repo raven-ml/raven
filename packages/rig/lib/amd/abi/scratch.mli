@@ -12,6 +12,10 @@
     ({!Code_object.kernel.private_segment}), at least 128 bytes, rounded up
     to the generation's granule of 16 bytes on GFX9 and 4 bytes after. *)
 
+val per_die : Gpu.t -> int -> int
+(** [per_die g n] is the bytes of one die's share of the scratch buffer,
+    [size g n / g.xccs]. *)
+
 val size : Gpu.t -> int -> int
 (** [size g n] is the bytes of the scratch buffer of [g] for kernels of [n]
     bytes per lane: a wave's 64 lanes, for every scratch slot of every
@@ -29,14 +33,18 @@ val tmpring : Gpu.t -> int -> int
     field holds: 131056 bytes on GFX9, 131068 on GFX11 and 1048572 on
     GFX12. *)
 
+val max_records : int
+(** [max_records] is the most bytes of scratch a {!descriptor} gives a die,
+    [2{^32} - 1]. *)
+
 val descriptor : Gpu.t -> base:int -> int -> string
 (** [descriptor g ~base n] is the 16 bytes of the buffer descriptor of the
     scratch buffer of [n] bytes at address [base], split evenly among [g]'s
-    dies, [n / g.xccs] bytes each, as a queue that dispatches AQL packets
-    hands it to kernels. A die's share is the descriptor's record count, the
-    32 bits of its third word ([NUM_RECORDS]), so [n / g.xccs] is less than
-    [2{^32}]. [base] is a 48-bit address.
+    dies, [n / g.xccs] bytes each, as a queue that dispatches AQL packets hands
+    it to kernels. A die's share is the descriptor's record count, the 32 bits
+    of its third word ([NUM_RECORDS]), so [n / g.xccs] is at most
+    {!max_records}. [base] is a 48-bit address.
 
-    Raises [Invalid_argument] if [n] is negative, if [n / g.xccs] is
-    [2{^32}] or more, if [base] is negative or [2{^48}] or more, or if [g]'s
-    GC has no buffer descriptor layout. *)
+    Raises [Invalid_argument] if [n] is negative, if [n / g.xccs] is more than
+    {!max_records}, if [base] is negative or [2{^48}] or more, or if [g]'s GC
+    has no buffer descriptor layout. *)

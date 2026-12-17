@@ -458,6 +458,8 @@ type entry = {
 type entry_answer =
   | Entry of entry  (** The function. *)
   | Absent  (** The image has no function of that name. *)
+  | Refused of string
+      (** The function needs more than the device offers, and why. *)
   | No_memory of int
       (** The device has no memory for the bytes the function's launches
           need, such as its scratch. rig reclaims memory and asks again
@@ -518,10 +520,9 @@ type grown =
     {!Driver.val-entry}, {!Driver.val-grow}, {!Driver.val-retire} or
     {!Driver.unload} on a device that is not lost also loses it, with the
     exception's text, since the call may have left the driver's state half
-    changed. An [Invalid_argument] from [entry] loses nothing. Neither does any
-    exception from {!Driver.val-facts}, {!Driver.locate} or {!Driver.peer}, or
-    one other than [Fault] from {!Driver.val-capacity}, {!Driver.val-prepare}
-    or {!Driver.sleep}.
+    changed. An exception from {!Driver.val-facts}, {!Driver.locate} or
+    {!Driver.peer} loses nothing, nor does one other than [Fault] from
+    {!Driver.val-capacity}, {!Driver.val-prepare} or {!Driver.sleep}.
 
     An asynchronous exception ([Rig]'s Errors section) can end any OCaml
     code of the driver, and rig calls {!Driver.val-stop},
@@ -687,9 +688,9 @@ module type Driver = sig
       reclamation an allocation does, asks again after each, and raises
       [Rig.Out_of_memory] after the last.
 
-      Raises [Invalid_argument] with the driver's reason if [f] needs more
-      than the device offers, where the driver finds that only after the
-      load, here or in what [prepare] made. *)
+      It is [Refused why] if [f] needs more than the device offers, where the
+      driver finds that only after the load, here or in what [prepare] made.
+      [why] leaves out [f]'s name, which [Rig.Image.resolve] adds. *)
 
   val prepare : image -> string -> still_ms:int -> bool
   (** [prepare i f ~still_ms] makes the part of what a launch of [i]'s

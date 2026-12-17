@@ -186,7 +186,7 @@ let kernels ?dir g =
   let code name =
     match Rig_cuda.entry m name with
     | Entry e -> e.code
-    | Absent | No_memory _ -> invalid_arg ("no kernel " ^ name)
+    | Absent | Refused _ | No_memory _ -> invalid_arg ("no kernel " ^ name)
   in
   (m, code)
 

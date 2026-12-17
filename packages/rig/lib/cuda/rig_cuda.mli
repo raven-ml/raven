@@ -491,18 +491,17 @@ val capability : t -> Rig_cuda_abi.t
     refuses [bin], for instance a cubin for another GPU or PTX that the driver
     does not compile, or lacks the memory for its code.
 
-    {!entry}[ m f] is the entry of kernel [f] of [m]. Its [code] is the
-    kernel's [CUfunction], which compiled code passes to [cuLaunchKernel].
-    Its [launch] is C memory that holds the function and its limits: the most
-    threads a group of it has ([CU_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK]),
-    and the most dynamic shared memory a group of it takes. Both are valid
-    until [m] is unloaded, and a second {!entry} for [f] returns the same.
-    Its [params] end at the kernel's last parameter
-    ([cuFuncGetParamInfo]), and its [threads] are the most threads above. A
-    launch hands CUDA those [params] bytes of its parameters, since CUDA
-    refuses a buffer of another size. {!entry} raises [Invalid_argument] for
-    a kernel of more parameter bytes than CUDA launches on the GPU: 32,764
-    on compute capability 7.0 or later, and 4,096 below.
+    {!entry}[ m f] is the entry of kernel [f] of [m]. Its [code] is the kernel's
+    [CUfunction], which compiled code passes to [cuLaunchKernel]. Its [launch]
+    is C memory that holds the function and its limits: the most threads a group
+    of it has ([CU_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK]), and the most dynamic
+    shared memory a group of it takes. Both are valid until [m] is unloaded, and
+    a second {!entry} for [f] returns the same. Its [params] end at the kernel's
+    last parameter ([cuFuncGetParamInfo]), and its [threads] are the most
+    threads above. A launch hands CUDA those [params] bytes of its parameters,
+    since CUDA refuses a buffer of another size. {!entry} answers [Refused] for
+    a kernel of more parameter bytes than CUDA launches on the GPU: 32,764 on
+    compute capability 7.0 or later, and 4,096 below.
 
     {!unload} destroys the device's graphs that hold a function of the image and
     forgets the keys that name one ({!section-replay}), then unloads the module.

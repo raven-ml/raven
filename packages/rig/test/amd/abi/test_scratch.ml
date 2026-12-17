@@ -90,9 +90,10 @@ let laws =
           let share = round_up (Int.max n 128) (granule g) in
           cover "below the floor" (n < 128);
           cover "off the granule" (n > 128 && n mod granule g <> 0);
-          equal int
-            (share * 64 * g.scratch_slots * g.compute_units * g.xccs)
-            (Scratch.size g n));
+          let die = share * 64 * g.scratch_slots * g.compute_units in
+          equal (pair int int)
+            (die, die * g.xccs)
+            (Scratch.per_die g n, Scratch.size g n));
       prop
         "a descriptor holds the base, below 2^48, and n / xccs bytes, below \
          2^32 a die"

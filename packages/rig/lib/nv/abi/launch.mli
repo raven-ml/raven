@@ -27,7 +27,8 @@ val make : Gpu.t -> Cubin.kernel -> (t, string) result
     - more shared memory than 100 KiB, the 1 KiB the driver reserves included;
     - more than 255 registers a thread;
     - a constant bank of index outside \[[0];[7]\], the banks a launch
-      descriptor names, or of more than 64 KiB.
+      descriptor names, or of more than 64 KiB;
+    - parameters that end past its constant bank [0] ({!banks}).
 
     Raises [Invalid_argument] if [g.compute_class] is none of the classes
     {!Gpu.t} names, or if [g.sass_version] is outside \[[0];[0xff]\], the

@@ -634,8 +634,7 @@ let entry_held (i : image) f =
         | exception x ->
             release made;
             reraise x)
-    | exception Failure why ->
-        invalid_argf "Rig_metal.entry: no pipeline of %S: %s" f why
+    | exception Failure why -> Refused ("no pipeline: " ^ why)
 
 (* Holds [i.guard], taken without a closure, in [locked]'s form. *)
 let entry (i : image) f =

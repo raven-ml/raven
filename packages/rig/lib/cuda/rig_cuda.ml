@@ -908,10 +908,11 @@ let entry (m : image) f =
         | p when p >= 0 && entry_params p > m.params_bound ->
             let n = entry_params p in
             forget p;
-            invalid_argf
-              "Rig_cuda.entry: %s takes %d bytes of parameters, more than the \
-               %d this GPU and driver launch"
-              f n m.params_bound
+            Refused
+              (strf
+                 "it takes %d bytes of parameters, more than the %d this GPU \
+                  and driver launch"
+                 n m.params_bound)
         | p when p >= 0 ->
             let e =
               {

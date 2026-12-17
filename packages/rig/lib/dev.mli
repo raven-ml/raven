@@ -267,9 +267,8 @@ val lose : device -> string -> unit
 (** [lose d why] is {!Rig.lose}[ d why]. *)
 
 (** Which exceptions besides a fault lose a device when they escape a counted
-    call: none, every one, or every one but a constructor's, which are the
-    caller's. *)
-type scope = Faults | Any | Any_but of Obj.Extension_constructor.t
+    call: none, or every one. *)
+type scope = Faults | Any
 
 val counted : device -> scope -> ('a -> 'b) -> 'a -> 'b
 (** [counted d scope f x] is [f x] as a counted call on [d], so [d]'s stop

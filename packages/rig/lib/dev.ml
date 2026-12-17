@@ -73,9 +73,8 @@ external c_stamps_lost : int -> bool -> int = "caml_rig_stamps_lost"
 external c_lose : c -> string -> counts:bool -> fault:bool -> bool
   = "caml_rig_lose"
 
-(* [caml_rig_raised] reads a scope as [Faults] 0, [Any] 1, or [Any_but]'s
-   block. *)
-type scope = Faults | Any | Any_but of Obj.Extension_constructor.t
+(* [caml_rig_raised] reads a scope as [Faults] 0 or [Any] 1. *)
+type scope = Faults | Any
 
 external c_raised : c -> exn -> Obj.Extension_constructor.t -> scope -> bool
   = "caml_rig_raised"

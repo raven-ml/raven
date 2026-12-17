@@ -203,17 +203,18 @@
        the kernel and both sizes.}}
 
     {!entry} returns the address of the kernel's descriptor, the symbol
-    [f ^ ".kd"], as [code], which a dispatch names, the kernel's
-    [explicit_size] as [params] and its [max_threads] as [threads]
-    ({!Rig_amd_abi.Code_object.type-kernel}). It makes the kernel's
-    launch and grows the device's scratch memory to the kernel's private
-    segment. It answers [No_memory n], having made nothing, if the GPU has no
-    memory for the [n] bytes of that scratch. It raises [Invalid_argument]
-    for a kernel:
-    {ul
-    {- that reads an implicit argument that is a runtime's service ([Other]
-       of {!Rig_amd_abi.Code_object.type-hidden});}
-    {- that reads its dispatch packet, on a GPU of one die.}}
+    [f ^ ".kd"], as [code], which a dispatch names, the kernel's [explicit_size]
+    as [params] and its [max_threads] as [threads]
+    ({!Rig_amd_abi.Code_object.type-kernel}). It makes the kernel's launch and
+    grows the device's scratch memory to the kernel's private segment. It
+    answers [No_memory n], having made nothing, if the GPU has no memory for the
+    [n] bytes of that scratch. It answers [Refused] for a kernel:
+    - that reads an implicit argument that is a runtime's service ([Other] of
+      {!Rig_amd_abi.Code_object.type-hidden});
+    - that reads its dispatch packet, on a GPU of one die;
+    - whose scratch for a die of a GPU of several exceeds
+      {!Rig_amd_abi.Scratch.max_records} bytes.
+
     {!unload} frees the launches. *)
 
 (** {1:driver Driver}

@@ -16,7 +16,13 @@ let strf = Printf.sprintf
 let found : Rig_edge.entry_answer -> Rig_edge.entry = function
   | Entry e -> e
   | Absent -> fail "no such function"
+  | Refused why -> failwith why
   | No_memory n -> failf "no memory for %d bytes" n
+
+(* The refusal an entry answered, if it answered one. *)
+let refusal : Rig_edge.entry_answer -> string = function
+  | Refused why -> why
+  | Entry _ | Absent | No_memory _ -> ""
 
 (* The ring
 
@@ -2136,8 +2142,8 @@ let no_kernel () =
 let start i f = ignore (Rig_metal.prepare i f ~still_ms:0 : bool)
 
 (* An image loads whatever its kernels need; the entry of one that needs more
-   than the GPU has raises with Metal's reason, each time it is asked, from
-   the refusal the image keeps, and the others' entries work. *)
+   than the GPU has answers Metal's reason, each time it is asked, from the
+   refusal the image keeps, and the others' entries work. *)
 let beyond_limits () =
   let t = dev () in
   let i =
@@ -2148,12 +2154,7 @@ let beyond_limits () =
     | Place _ -> failf "Metal asked to place its code"
   in
   ignore (found (S.entry i "small")).code;
-  let refused () =
-    raises_match
-      (Exn.invalid_arg
-         ~sub:"Rig_metal.entry: no pipeline of \"wide\": ")
-      (fun () -> S.entry i "wide")
-  in
+  let refused () = contains ~sub:"no pipeline: " (refusal (S.entry i "wide")) in
   refused ();
   refused ();
   equal int ~msg:"functions with an entry or a build, the refusal kept" 2
@@ -2173,7 +2174,7 @@ type held = {
 
 let entry_system h f =
   match S.entry h.i f with
-  | Absent | No_memory _ -> false
+  | Absent | Refused _ | No_memory _ -> false
   | Entry { code = p; _ } -> (
       Mutex.protect h.m @@ fun () ->
       match Hashtbl.find_opt h.first f with
@@ -2247,8 +2248,6 @@ let small_image =
 let small_functions =
   Gen.of_list ~pp:Format.pp_print_string [ "small"; "wide"; "none" ]
 
-let refusal = "Rig_metal.entry: no pipeline of \"wide\": "
-
 let entry_model m = function
   | "small" ->
       cover "an entry of a prepared function" (m.small = Prepared);
@@ -2263,10 +2262,9 @@ let entry_answer s f =
       if s.code = 0 then s.code <- code;
       if code = s.code then "entry" else "another pipeline"
   | Absent -> "absent"
+  | Refused why when String.starts_with ~prefix:"no pipeline: " why -> "refused"
+  | Refused why -> why
   | No_memory n -> strf "no memory for %d bytes" n
-  | exception Invalid_argument why when String.starts_with ~prefix:refusal why
-    ->
-      "refused"
 
 let unload_model m =
   m.unloaded <- true;
@@ -2509,7 +2507,10 @@ let written d binary f n =
   match Rig.Image.resolve image f with
   | exception Invalid_argument why ->
       raises (Invalid_argument why) (fun () -> Rig.Image.resolve image f);
-      Error why
+      let from = strf "Rig.Image.resolve: %s cannot run %s: " (Rig.name d) f in
+      let n = String.length from in
+      equal string ~msg:"the refusal's start" from (String.sub why 0 n);
+      Error (String.sub why n (String.length why - n))
   | _ ->
       let out = zeroed d 32 in
       run_once d image f out;
@@ -2528,7 +2529,7 @@ let spec_id { f; words; _ } =
   | None -> f ^ " of the metallib alone"
   | Some ws -> Format.asprintf "%s of [%a]" f pp_words ws
 
-let refusal_prefix f = strf "Rig_metal.entry: no pipeline of %S: " f
+let refusal_prefix = "no pipeline: "
 
 (* Words for constants 0 to 8 of [typed], from 3 on [ws]. *)
 let typed ws = Some ([ 0; 0; 0 ] @ ws)
@@ -2541,7 +2542,7 @@ let out_of_range f x c k ws =
     words = ws;
     expect =
       Error
-        (refusal_prefix f
+        (refusal_prefix
         ^ strf "the value %d lies outside the type of its constant %s (%d)" x c
             k);
   }
@@ -2556,7 +2557,7 @@ let specs =
       words = Some [ 5 ];
       expect =
         Error
-          (refusal_prefix "pair"
+          (refusal_prefix
           ^ "its required constant b (1) is past the image's 1 value");
     };
     { f = "fixed"; words = None; expect = Ok [ 42 ] };
@@ -2599,7 +2600,7 @@ let specs =
       words = typed [ 0; 0; 0; 0; 0; 0; 0 ];
       expect =
         Error
-          (refusal_prefix "real"
+          (refusal_prefix
           ^ "its constant f (9) is of a type the image's values do not carry");
     };
   ]
@@ -2622,8 +2623,8 @@ let required_missing () =
     match written t.d binary "pair" 2 with
     | Ok ws -> failf "made a pipeline, which wrote %a" pp_words ws
     | Error why ->
-        equal string ~msg:"the reason's start" (refusal_prefix "pair")
-          (String.sub why 0 (String.length (refusal_prefix "pair")));
+        equal string ~msg:"the reason's start" refusal_prefix
+          (String.sub why 0 (String.length refusal_prefix));
         why
   in
   let required n = strf "is past the image's %d values" n in
@@ -2684,7 +2685,7 @@ let drain d =
 (* rig_metal's refusal of an image's values comes from the start, which asks
    Metal for the function's constants on the queue the gate holds: a prepare
    that waits for nothing finds it unanswered while the gate is closed, and
-   answered once it opens, with the refusal the entry raises. The image
+   answered once it opens, with the refusal the entry answers. The image
    [specialised [ 5 ]] gives [pair] no value for its required constant b. *)
 let refusal_held () =
   let t = dev () in
@@ -2701,11 +2702,9 @@ let refusal_held () =
   Rig_metal.settle ();
   equal bool ~msg:"answered once open" true
     (Rig_metal.prepare i "pair" ~still_ms:0);
-  raises
-    (Invalid_argument
-       (refusal_prefix "pair"
-       ^ "its required constant b (1) is past the image's 1 value"))
-    (fun () -> Rig_metal.entry i "pair");
+  equal string
+    (refusal_prefix ^ "its required constant b (1) is past the image's 1 value")
+    (refusal (Rig_metal.entry i "pair"));
   Rig_metal.unload t.g i
 
 (* A specialised function's start waits behind the gate: a prepare finds the
