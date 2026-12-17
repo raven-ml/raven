@@ -154,12 +154,12 @@ type step = {
 }
 
 let step_tree =
-  Nx.Ptree.v (fun cur (s : step) ->
-      let open Nx.Ptree.Walk in
-      let x = field cur "x" tensor s.x in
-      let index = field cur "index" Cache_index.walk s.index in
-      let c = field cur "c" (structure cache_tree) s.c in
-      { x; index; c })
+  Nx.Ptree.(
+    record (fun r ->
+        let x = part r "x" tensor (fun s -> s.x) in
+        let index = part r "index" (v Cache_index.walk) (fun s -> s.index) in
+        let c = part r "c" cache_tree (fun s -> s.c) in
+        { x; index; c }))
 
 let step_of p { x; index; c } =
   let y, c = call p c index x in
@@ -1723,11 +1723,11 @@ let mapped_gen =
 type selected = { step : step; only : Nx.host Nx.int64_t }
 
 let selected_tree =
-  Nx.Ptree.v (fun cur (s : selected) ->
-      let open Nx.Ptree.Walk in
-      let step = field cur "step" (structure step_tree) s.step in
-      let only = field cur "only" tensor s.only in
-      { step; only })
+  Nx.Ptree.(
+    record (fun r ->
+        let step = part r "step" step_tree (fun s -> s.step) in
+        let only = part r "only" tensor (fun s -> s.only) in
+        { step; only }))
 
 let selected_of p { step = { x; index; c }; only } =
   let y, c = composed ~only p c index x in

@@ -62,11 +62,11 @@ let accuracy params (x, y) =
 (* The training state: the model's tensors under [model] and AdamW's under
    [optim]. *)
 let state =
-  Nx.Ptree.v (fun c (params, ostate) ->
-      let open Nx.Ptree.Walk in
-      let params = field c "model" (structure cnn) params in
-      let ostate = field c "optim" (structure (Vega.adam_ptree cnn)) ostate in
-      (params, ostate))
+  Nx.Ptree.(
+    record (fun r ->
+        let params = part r "model" cnn fst in
+        let ostate = part r "optim" (Vega.adam_ptree cnn) snd in
+        (params, ostate)))
 
 let save_training_state path s =
   Nx_io_unix.save path

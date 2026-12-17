@@ -158,12 +158,12 @@ type 'd scaled = {
 }
 
 let scaled gpt2_tree =
-  Nx.Ptree.v (fun c t ->
-      let open Nx.Ptree.Walk in
-      let params = field c "params" (structure gpt2_tree) t.params in
-      let step = field c "step" tensor t.step in
-      let ls = field c "ls" Vega.Loss_scale.walk t.ls in
-      { params; step; ls })
+  Nx.Ptree.(
+    record (fun r ->
+        let params = part r "params" gpt2_tree (fun t -> t.params) in
+        let step = part r "step" tensor (fun t -> t.step) in
+        let ls = part r "ls" (v Vega.Loss_scale.walk) (fun t -> t.ls) in
+        { params; step; ls }))
 
 let train_step_scaled gpt2_tree objective { params; step; ls } =
   (* The scale enters as the backward seed: the pullback of the scale cotangent

@@ -153,7 +153,7 @@ let () =
 resumed at step 0
 ```
 
-The optimizer moments are named after the model's paths because their structure nests the model's. `Batch_norm` running statistics are saved the same way, under their own prefix, with `Nx.Ptree.instantiate (module Batch_norm.Stats)`. A training state saved as one value is a module whose `walk` visits each part with `Nx.Ptree.Walk.structure`, so its paths are `params.…` and `opt.mu.…`; see [Writing structures](../../nx/doc/06-structures.md).
+The optimizer moments are named after the model's paths because their structure nests the model's. `Batch_norm` running statistics are saved the same way, under their own prefix, with `Nx.Ptree.instantiate (module Batch_norm.Stats)`. A training state saved as one value is described part by part with `Nx.Ptree.record`, so its paths are `params.…` and `opt.mu.…`; see [Writing structures](../../nx/doc/06-structures.md).
 
 A section can be read into part of a model. A classifier saved under `model`, with fields `backbone` and `head`, gives its backbone to a new model through `Nx_io.Archive.to_value ~prefix:"model.backbone" backbone`: that value owns the names under `model.backbone`, and the old head's entries are left alone.
 
