@@ -1384,6 +1384,26 @@ let makings =
         ((d, p) :: producers, call));
   ]
 
+(* Calls whose drain gives back to Polled what their setup made and dropped: the
+   drain takes it off the device's pending releases and calls the driver. *)
+let givings =
+  [
+    making "the unload of a collected image" (fun () ->
+        let d, p = P.open_ (fresh "giving:image") in
+        ignore
+          (Sys.opaque_identity (Result.get_ok (Rig.Image.load d "functions")));
+        ([ (d, p) ], fun () -> ignore (B.create d 0 : B.t)));
+    making "the end of a borrow's hold of a peer's memory" (fun () ->
+        let o, po = P.open_ (fresh "giving:owner") in
+        let d, p = P.open_ (fresh "giving:borrower") in
+        let b = B.create o 64 in
+        ignore (Sys.opaque_identity (B.borrow d b));
+        ( [ (d, p); (o, po) ],
+          fun () ->
+            ignore (B.create d 0 : B.t);
+            ignore (Sys.opaque_identity b) ));
+  ]
+
 (* Runs [m]'s call with [landing] at the [n]-th of its allocations that [from]
    holds for, then checks what rig left: no device lost, the call served again,
    and nothing held by the driver once the call's values are collected and the
@@ -1474,6 +1494,23 @@ let test_overstated () =
   S.needs_fork ();
   let rec walk n = if overstated n then walk (n + 1) else n - 1 in
   greater ~msg:"the landings" int ~than:0 (walk 1)
+
+let giving_tests =
+  List.concat_map
+    (fun m ->
+      [
+        test
+          (Printf.sprintf
+             "an exception at any allocation of %s outside its driver's calls \
+              still gives it back"
+             m.what)
+          (makes m ~from:(fun a -> not (in_call a)) ~landing:raise_once);
+        test
+          (Printf.sprintf "a SIGINT at any allocation of %s still gives it back"
+             m.what)
+          (makes m ~from:(fun _ -> true) ~landing:S.Signal);
+      ])
+    givings
 
 let making_tests =
   List.concat_map
@@ -1967,5 +2004,5 @@ let () =
                  (test_release_signaled ~budget:256 ~cache:false (fun d ->
                       ignore (Sys.opaque_identity (B.create d 0))));
              ]
-           @ making_tests);
+           @ making_tests @ giving_tests);
        ]

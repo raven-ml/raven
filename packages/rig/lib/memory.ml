@@ -434,14 +434,16 @@ let image_of l =
   | Ok (Rig_edge.Loaded i), _ | _, Some i -> Some i
   | (Ok (Place _) | Error _), None -> None
 
-(* Linked code is unmapped once its record is collected. *)
+(* Linked code is unmapped once its record is collected. The image is read in
+   place: nothing allocates between the release's take and the driver's call,
+   where an exception would lose the image. *)
 let unload_now d = function
   | Loaded l -> (
-      match image_of l with
-      | Some i ->
-          let module D = (val l.m) in
+      let module D = (val l.m) in
+      match (l.answer, l.laid) with
+      | Ok (Rig_edge.Loaded i), _ | _, Some i ->
           Dev.give d Dev.Any D.unload l.h i
-      | None -> Dev.gave d)
+      | (Ok (Place _) | Error _), None -> Dev.gave d)
   | Linked _ -> Dev.gave d
 
 (* The budget memory of [kind] on [d] counts in. Pinned memory is [d]'s own
@@ -894,24 +896,30 @@ let end_hold_locked ((e : entry), mp) =
     end
   end
 
-(* The entry of the lease's mapping [mp] if the hold ended was the last, taken
-   out of its device's table. *)
-let last_hold d w mp =
+(* The entry of the lease's mapping [mp], which the hold ended took out of its
+   mappings if it was the last, or [no_entry]. *)
+let last_hold w mp =
   match Weak.get w 0 with
-  | Some (e : entry) when Dev.protect e.owner end_hold_locked (e, mp) ->
-      Dev.protect d forget_note (d, mp.id);
-      Some e
-  | Some _ | None -> None
+  | Some (e : entry) when Dev.protect e.owner end_hold_locked (e, mp) -> e
+  | Some _ | None -> no_entry
 
 (* Ends a hold of [d]'s mapping [mp] of [e], once [d] ran the work submitted
    before the lease ended, and gives the mapping back after the last ([give]).
-   The hold counts apart from the mapping, which may wait. *)
+   The hold counts apart from the mapping, which may wait. Nothing allocates
+   between the mapping's take and its give, where an exception would lose it:
+   its note in [d]'s table goes after, as [release_maps]'s does. *)
 let end_hold d w mp : Dev.given =
-  match last_hold d w mp with
-  | None -> Dev.gave d
-  | Some e ->
+  match last_hold w mp with
+  | e when e == no_entry -> Dev.gave d
+  | e -> (
       Dev.paid d;
-      give d mp.map e
+      match give d mp.map e with
+      | given ->
+          Dev.protect d forget_note (d, mp.id);
+          given
+      | exception x ->
+          Dev.protect d forget_note (d, mp.id);
+          reraise x)
   | exception e ->
       Dev.paid d;
       reraise e
