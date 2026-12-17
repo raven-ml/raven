@@ -198,7 +198,7 @@ typedef enum {
 
 static _Atomic int current = none;
 /* falling_asleep's rounds: the round in the high 32 bits, begun as its job's
-   caller finds no chunk left, and bit w of the low 32 set once worker w parks
+   caller runs its first chunk, and bit w of the low 32 set once worker w parks
    within it. */
 static _Atomic uint64_t sleeps;
 static _Atomic int target; /* the worker a scenario holds */
@@ -284,15 +284,10 @@ static void lot_hook(int ph, rig_pool_point at) {
     sig(l_counted);
 }
 
-/* await_asleep's jobs: a round begins once the job's caller sends no more
-   signals, and a worker's park marks the round it read. A park read before
-   a round began fails its exchange once the round begins, and marks
+/* await_asleep's jobs: a worker's park marks the round it read. A park read
+   before a round began fails its exchange once the round begins, and marks
    none. */
 static void falling_asleep_hook(rig_pool_point at) {
-  if (at == RIG_POOL_AT_CLAIMED) {
-    atomic_store(&sleeps, ((atomic_load(&sleeps) >> 32) + 1) << 32);
-    return;
-  }
   int id = who();
   if (at != RIG_POOL_AT_PARKING || id < 1 || id >= 32) return;
   uint64_t was = atomic_load(&sleeps), round = was >> 32;
@@ -453,10 +448,19 @@ typedef struct {
   int signals;                    /* the first chunk signals body_began */
   _Atomic int signalled_body;
   int holds; /* its chunks wait for y_seen, the first signalling x_began */
+  int opens_round; /* the caller's first chunk begins a round of [sleeps], and
+                      the others' chunks wait until it has */
+  _Atomic int round_open;
 } tally;
 
 static void body(int64_t lo, int64_t hi, int w, void *ctx) {
   tally *j = ctx;
+  if (j->opens_round && w == 0 && !atomic_load(&j->round_open)) {
+    atomic_store(&sleeps, ((atomic_load(&sleeps) >> 32) + 1) << 32);
+    atomic_store(&j->round_open, 1);
+  }
+  if (j->opens_round && w != 0)
+    while (!atomic_load(&j->round_open) && !past()) sched_yield();
   for (int64_t i = 0; i < j->chunks; i++)
     if (i * j->total / j->chunks >= lo &&
         (i + 1) * j->total / j->chunks <= hi) {
@@ -594,30 +598,42 @@ static int asleep_since_return(uint64_t workers, int64_t grace) {
    kick forever. */
 static const int64_t first_grace_ns = 1000000;
 
+/* A job on every core whose caller's first chunk begins a round, and whose
+   workers' chunks wait until it has. */
+static void kick_round(void) {
+  tally j;
+  tally_init(&j, max_chunks);
+  j.opens_round = 1;
+  run_tally(rig_pool_cores(), &j);
+}
+
 /* Runs jobs on every core until the [workers], a bit each, sleep, each in a
-   wait it began after a job's caller found no chunk left, with no wakeup
+   wait it began after a job's caller began its chunks, with no wakeup
    pending. A parked bit alone does not say so: a worker the job signalled
    keeps its bit until it runs. Nor does a wait begun after the job's
    publication: the job signals its parked workers outside the parking mutex
    (wake_parked), so a worker that was parking as the job read its bit can
    run the job and park again before the signal goes out, which then wakes
    that later wait. A job's caller sends every signal before it claims, so a
-   wait begun after its claims holds none, and no job runs after it: such a
-   worker whose bit is set while this thread holds the parking mutex waits,
-   and only for a later job. A worker found asleep in a wait begun before
-   may hold a signal: another job wakes it, and it parks after that job.
-   The round begins there (falling_asleep_hook), not once the job returns:
-   a worker that leaves the job parks a spin window later, while its caller
-   may still wait to be run, and a round begun after that park misses it:
-   on a host slow to wake the caller, at every job. The scenario's phase is
-   set aside meanwhile, so none of its hooks acts. Past the deadline,
-   records [asleep] as [await] does. */
+   wait begun after its first chunk holds none, and no job runs after it:
+   such a worker whose bit is set while this thread holds the parking mutex
+   waits, and only for a later job. A worker found asleep in a wait begun
+   before may hold a signal: another job wakes it, and it parks after that
+   job. The round begins there (kick_round), and the workers' chunks wait for
+   it, so a worker that runs a chunk parks within the round. One that runs
+   none finds the job closed, or its own strip taken, which before the round
+   only the caller takes, after its first chunk. Without the wait, a worker
+   could run every chunk and park while the caller waited to run again, as
+   where the system runs a woken thread on its waker's core and the other
+   cores are busy: then at every job. The scenario's phase is set aside
+   meanwhile, so none of its hooks acts. Past the deadline, records [asleep]
+   as [await] does. */
 static void await_asleep(uint64_t workers) {
   int ph = atomic_load(&current);
   atomic_store(&current, falling_asleep);
   int r = 0;
   for (int64_t grace = first_grace_ns; r == 0; grace *= 2) {
-    kick();
+    kick_round();
     r = asleep_since_return(workers, grace);
   }
   if (r < 0) gave_up(asleep);
