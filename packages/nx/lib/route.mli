@@ -266,6 +266,10 @@ type named = {
   at : unit Devices.placement;
   read : unit Devices.placement;
 }
+(** The type for the argument of a composite operation that an operand derives
+    from, which a refusal names in its place: the composite [by], the argument's
+    [name], the function that places it, as ["Nx.place"], its placement [at],
+    and the placement [read] at which the operand would be read. *)
 
 val route :
   by:string ->
