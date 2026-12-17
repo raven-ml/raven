@@ -384,11 +384,12 @@ let of_array (type v s) (dt : (v, s) Dtype.t) s (values : v array) =
   if Array.length values <> Layout.numel layout then
     invalid_argf "%s: %d values for shape %a" fn (Array.length values) Shape.pp
       (Layout.shape layout);
-  (* Only integers can fall outside their dtype's range. Iterating over a float
-     array would box every element. *)
+  (* Only an integer narrower than 32 bits can fall outside its dtype: its
+     OCaml value is an [int]. *)
   (match Dtype.kind dt with
-  | Float | Complex | Boolean -> ()
-  | Signed | Unsigned -> Array.iter (checked fn dt) values);
+  | Signed | Unsigned when Dtype.bits dt < 32 ->
+      Array.iter (fun x -> checked fn dt x) values
+  | _ -> ());
   let a = alloc Rig.host dt layout in
   match of_array_from a values with
   | Done -> a

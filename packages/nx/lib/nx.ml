@@ -430,15 +430,16 @@ let owned a : (_, _, host) t =
   Value.Array { at = Devices.one Host_set.v 0; a; dead = None }
 
 (* The host value of [dt] and shape [s] holding [vs], naming [by] where
-   {!create} refuses them. Only integers can lie outside their dtype, and
-   iterating over a float array would box each element. *)
+   {!create} refuses them. Only an integer narrower than 32 bits can lie outside
+   its dtype: its OCaml value is an [int]. *)
 let of_values (type v s) ~by (dt : (v, s) D.t) s (vs : v array) =
   let n = Nx_array.Layout.numel (contiguous ~by s) in
   if Array.length vs <> n then
     invalid_argf "%s: %d values for shape %a" by (Array.length vs) pp_shape s;
   (match D.kind dt with
-  | Float | Complex | Boolean -> ()
-  | Signed | Unsigned -> Array.iter (Prim.check_value ~by dt) vs);
+  | Signed | Unsigned when D.bits dt < 32 ->
+      Array.iter (fun v -> Prim.check_value ~by dt v) vs
+  | _ -> ());
   owned (Nx_array.of_array dt (Iarray.of_array s) vs)
 
 let create dt shape vs = of_values ~by:"Nx.create" dt shape vs
