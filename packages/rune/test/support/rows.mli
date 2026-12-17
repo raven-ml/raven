@@ -69,8 +69,13 @@ val examples : t list
     bfloat16 at 2048. *)
 
 val apply :
-  t -> (float, 's) Nx.dtype -> (float, 's, 'd) Nx.t -> (float, 's, 'd) Nx.t
-(** [apply c dt x] is [c]'s program over [x] of type [dt]. *)
+  t ->
+  (float, 's) Nx.dtype ->
+  'd Nx.Placement.t ->
+  (float, 's, 'd) Nx.t ->
+  (float, 's, 'd) Nx.t
+(** [apply c dt on] is [c]'s program over rows of type [dt], with its scale or
+    gather positions already at [on]. *)
 
 val input : t -> (float, Bigarray.float32_elt, Nx.host) Nx.t
 (** [input c] is [c]'s [x] in float32: normal draws, with [c.specials] a NaN in

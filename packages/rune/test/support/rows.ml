@@ -111,32 +111,38 @@ let examples =
 
 let axis c = if c.first then 0 else 1
 
-let apply (type s d) c (dt : (float, s) Nx.dtype) (x : (float, s, d) Nx.t) :
-    (float, s, d) Nx.t =
+(* Prepare the data each program reads before tracing it. In particular,
+   linspace computes the scale in float64 even at a narrower dtype. *)
+let apply (type s d) c (dt : (float, s) Nx.dtype) (on : d Nx.Placement.t) :
+    (float, s, d) Nx.t -> (float, s, d) Nx.t =
   let axis = axis c and axes = [ axis c ] in
   match c.program with
   | Rms ->
       let shape = if c.first then [| c.n; 1 |] else [| c.n |] in
-      let w = Nx.linspace_at (Nx.beside x) dt 0.5 1.5 c.n in
-      let w = Nx.reshape shape w in
-      Nx.rms_norm ~axes ~scale:w x
+      let scale = Nx.place on (Nx.reshape shape (Nx.linspace dt 0.5 1.5 c.n)) in
+      fun x -> Nx.rms_norm ~axes ~scale x
   | Layer ->
-      let m = Nx.mean ~axes ~keepdims:true x in
-      let v = Nx.var ~axes ~keepdims:true x in
-      Nx.div (Nx.sub x m) (Nx.sqrt (Nx.add_s v 1e-5))
-  | Softmax -> Nx.softmax ~axes x
-  | Log_softmax -> Nx.log_softmax ~axes x
-  | L2 -> Nx.div x (Nx.sqrt (Nx.sum ~axes ~keepdims:true (Nx.square x)))
-  | Top_softmax -> fst (Nx.top_k ~k:(min 4 c.n) ~axis (Nx.softmax ~axes x))
-  | Argmax -> Nx.cast dt (Nx.argmax ~axis ~keepdims:true x)
+      fun x ->
+        let m = Nx.mean ~axes ~keepdims:true x in
+        let v = Nx.var ~axes ~keepdims:true x in
+        Nx.div (Nx.sub x m) (Nx.sqrt (Nx.add_s v 1e-5))
+  | Softmax -> fun x -> Nx.softmax ~axes x
+  | Log_softmax -> fun x -> Nx.log_softmax ~axes x
+  | L2 ->
+      fun x -> Nx.div x (Nx.sqrt (Nx.sum ~axes ~keepdims:true (Nx.square x)))
+  | Top_softmax ->
+      fun x -> fst (Nx.top_k ~k:(min 4 c.n) ~axis (Nx.softmax ~axes x))
+  | Argmax -> fun x -> Nx.cast dt (Nx.argmax ~axis ~keepdims:true x)
   | Sum_dot ->
-      Nx.sum ~axes ~keepdims:true (Nx.mul x (Nx.sum ~axes ~keepdims:true x))
-  | Cumsum -> Nx.cumsum ~axis (Nx.softmax ~axes x)
-  | Col_divide -> Nx.div x (Nx.sum ~axes:[ 1 - axis ] ~keepdims:true (Nx.abs x))
+      fun x ->
+        Nx.sum ~axes ~keepdims:true (Nx.mul x (Nx.sum ~axes ~keepdims:true x))
+  | Cumsum -> fun x -> Nx.cumsum ~axis (Nx.softmax ~axes x)
+  | Col_divide ->
+      fun x -> Nx.div x (Nx.sum ~axes:[ 1 - axis ] ~keepdims:true (Nx.abs x))
   | Gathered ->
       let reversed = Array.init c.n (fun i -> Int64.of_int (c.n - 1 - i)) in
-      let at = Nx.place (Nx.beside x) (Nx.create Nx.int64 [| c.n |] reversed) in
-      Nx.softmax ~axes (Nx.take ~axis at x)
+      let at = Nx.place on (Nx.create Nx.int64 [| c.n |] reversed) in
+      fun x -> Nx.softmax ~axes (Nx.take ~axis at x)
 
 let input c =
   let st = Random.State.make [| c.seed |] in
@@ -171,10 +177,8 @@ let running c =
 let law (module S : Nx.Devices) c =
   let (F dt) = c.dtype in
   let x = Nx.cast dt (input c) in
-  let eager = apply c dt x in
-  let compiled =
-    Rune.jit Nx.Ptree.(tensor @-> returns tensor) (apply c dt) (Nx.place S.on x)
-  in
+  let eager = apply c dt Nx.Host.on x in
+  let compiled = Rune.jit' (apply c dt S.on) (Nx.place S.on x) in
   let values y = Nx.to_array (Nx.cast Nx.float64 (Nx.place Nx.Host.on y)) in
   let want = values eager and got = values compiled in
   let finite = Array.to_list want |> List.filter Float.is_finite in

@@ -3332,9 +3332,10 @@ let unfused f = Tolk.Setting.(context [ B (rows, false) ]) f
 
 (* The program's values are stored as float64, a cast its last kernel
    computes. *)
-let row_program (c : Rows.t) () =
+let row_program (c : Rows.t) =
   let (Rows.F dt) = c.dtype in
-  Nx.cast Nx.float64 (Rows.apply c dt (Nx.cast dt (Rows.input c)))
+  let apply = Rows.apply c dt Nx.Host.on in
+  fun () -> Nx.cast Nx.float64 (apply (Nx.cast dt (Rows.input c)))
 
 let row_kernels c = List.length (Lowered.sources ~target:sm_89 (row_program c))
 
