@@ -471,18 +471,35 @@ let of_bigarray (type v s) (b : (v, s, Bigarray.c_layout) Bigarray.Genarray.t)
         | Bigarray.Int -> "int"
         | _ -> "nativeint")
 
-(* [x], waited for, for the read [by]. A read is not an operation: no
-   interpretation receives it. *)
-let readable ~by x =
+(* [x] as a live value that holds elements, for the read [by]. A read is not an
+   operation: no interpretation receives it. *)
+let readable (type v s d) ~by (x : (v, s, d) t) : (v, s, d) t =
   Prim.alive ~by x;
-  let live = Donate.live x in
-  Check.wait ~by live;
-  live
+  match Donate.live x with
+  | Value.Traced _ as x -> Prim.refuse ~by x Elements
+  | (Value.Array _ | Value.Shards _ | Value.Handle _) as x -> x
 
-let sync x = ignore (readable ~by:"Nx.sync" x)
+let sync x =
+  let by = "Nx.sync" in
+  Check.wait ~by (readable ~by x)
+
 let wait_checks = Check.wait_all
 
-let read ~by x = Check.on_host ~by (readable ~by x)
+(* A read in two steps: [read_copy] submits the copy, before any wait
+   ({!Check} says why), and [read_wait] waits for it and raises the oldest
+   failed check. The array may be [x]'s own, whose work may still run. *)
+let read_copy ~by x =
+  let live = readable ~by x in
+  (live, Check.on_host ~by live)
+
+let read_wait (live, a) =
+  Rig.Buffer.wait (Nx_array.buffer a) Read;
+  Check.raise_oldest live
+
+let read ~by x =
+  let ((_, a) as r) = read_copy ~by x in
+  read_wait r;
+  a
 
 module Repr = struct
   let of_array s a = Repr.of_array ~by:"Nx.Repr.of_array" s a
@@ -561,35 +578,39 @@ let item i x =
   item_index by s index 0 i;
   (* A donated value raises before its twin is read. *)
   Prim.alive ~by x;
-  let live = readable ~by (Eval.read_through x) in
+  let x = readable ~by (Eval.read_through x) in
   (* A sum's element is its terms' sum: the sum closes where it lies, as a read
      closes it, and the element is read from the closed value. The close is part
      of the read, so no interpretation receives it. *)
-  let live =
-    let p = Prim.placement live in
-    if Devices.partial p then
-      Eval.run ~by (Value.Place (Devices.closed p, live))
-    else live
+  let closed =
+    let p = Prim.placement x in
+    if Devices.partial p then Eval.run ~by (Value.Place (Devices.closed p, x))
+    else x
   in
-  match live with
-  | Value.Array { a; _ } when Rig.reaches Rig.host (Nx_array.device a) ->
-      Nx_array.get a (Iarray.of_array index)
-  | live ->
-      (* The element from the first device whose window holds it: a read
-         moves what it reads, and a value cut over devices holds the element
-         on some of them alone. *)
-      let p = Prim.placement live in
-      let holds j =
-        let w = Devices.window p s j in
-        Array.for_all2
-          (fun (r : Nx_array.Move.range) i ->
-            i >= r.start && i < r.start + r.count)
-          w index
-      in
-      let j = List.find holds (List.init (Devices.size p) Fun.id) in
-      let w = element_window index in
-      let v = Partition.read Exec.eager live (Devices.nth p j) w in
-      Nx_array.get (Check.on_host ~by v) (Iarray.init r (fun _ -> 0))
+  let e =
+    match closed with
+    | Value.Array { a; _ } when Rig.reaches Rig.host (Nx_array.device a) ->
+        Nx_array.get a (Iarray.of_array index)
+    | closed ->
+        (* The element from the first device whose window holds it: a read moves
+           what it reads, and a value cut over devices holds the element on some
+           of them alone. *)
+        let p = Prim.placement closed in
+        let holds j =
+          let w = Devices.window p s j in
+          Array.for_all2
+            (fun (r : Nx_array.Move.range) i ->
+              i >= r.start && i < r.start + r.count)
+            w index
+        in
+        let j = List.find holds (List.init (Devices.size p) Fun.id) in
+        let w = element_window index in
+        let v = Partition.read Exec.eager closed (Devices.nth p j) w in
+        Nx_array.get (Check.on_host ~by v) (Iarray.init r (fun _ -> 0))
+  in
+  (* After the copy, as [read] does. *)
+  Check.raise_oldest x;
+  e
 
 let same_shape = Prim.same_shape
 
@@ -8593,14 +8614,15 @@ let pp ppf x =
             let unread why =
               note (fun ppf -> Format.fprintf ppf ", unread: %s" why)
             in
-            let live = Donate.live x in
-            match Check.wait ~by:"Nx.pp" live with
+            (* Only the copy may leave the value unread: a check's failure
+               raises whatever it is. *)
+            match read_copy ~by:"Nx.pp" x with
             | exception Rig.Lost (d, why) -> lost d why
-            | () -> (
-                match Check.on_host ~by:"Nx.pp" live with
-                | a -> `Elements a
-                | exception Rig.Lost (d, why) -> lost d why
-                | exception Invalid_argument why -> unread why)))
+            | exception Invalid_argument why -> unread why
+            | (_, a) as r -> (
+                match read_wait r with
+                | () -> `Elements a
+                | exception Rig.Lost (d, why) -> lost d why)))
   in
   let header () =
     Format.fprintf ppf "%s %a" (D.name (dtype x)) pp_shape (shape x);

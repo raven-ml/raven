@@ -239,15 +239,18 @@ let oldest_failure ?(before = max_int) n =
   in
   Option.join (claimed ~wait:true n (fun () -> go (oldest n)))
 
+let raise_oldest x =
+  let n = Devices.number (Devices.set (Prim.placement x)) in
+  if Sets.mem n (Atomic.get table) && not (building ()) then
+    match oldest_failure n with Some b -> raise (built b) | None -> ()
+
 let wait : type v s d. by:string -> (v, s, d) Value.t -> unit =
  fun ~by x ->
   match x with
   | Value.Traced _ -> Prim.refuse ~by x Elements
-  | Value.Array _ | Value.Shards _ | Value.Handle _ -> (
+  | Value.Array _ | Value.Shards _ | Value.Handle _ ->
       Iarray.iter (fun a -> Rig.Buffer.wait (A.buffer a) Read) (Prim.arrays x);
-      let n = Devices.number (Devices.set (Prim.placement x)) in
-      if Sets.mem n (Atomic.get table) && not (building ()) then
-        match oldest_failure n with Some b -> raise (built b) | None -> ())
+      raise_oldest x
 
 (* The set whose oldest entry is the oldest of the table's, where that entry is
    stamped before [before], with the stamp before which each of the set's

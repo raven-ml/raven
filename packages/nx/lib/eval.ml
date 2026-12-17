@@ -23,18 +23,16 @@ let checked (type v s d) ~by (x : (v, s, d) t) =
   | Traced _ -> Prim.refuse ~by x Eager
   | Array _ | Shards _ | Handle _ -> Prim.alive ~by x
 
-(* [x] placed at [p]. Onto the host from another set it is a wait: on [x]'s
-   set first, then for the copies that brought the elements, so that it
-   returns with them there. *)
+(* [x] placed at [p]. Onto the host from another set it is a wait: it submits
+   the copies, waits for them, so that it returns with the elements there, then
+   raises what [x]'s set has pending ({!Check} says why in this order). *)
 let placed ~by p x =
-  if Devices.on_host_set p && not (Devices.on_host_set (Prim.placement x))
-  then begin
-    Check.wait ~by x;
-    let y = Exec.place ~by p x in
+  let y = Exec.place ~by p x in
+  if Devices.on_host_set p && not (Devices.on_host_set (Prim.placement x)) then begin
     Iarray.iter (fun a -> Rig.Buffer.wait (A.buffer a) Read) (Prim.arrays y);
-    y
-  end
-  else Exec.place ~by p x
+    Check.raise_oldest x
+  end;
+  y
 
 (* Whether [checked] raises for [x]. *)
 let unusable (type v s d) (x : (v, s, d) t) =

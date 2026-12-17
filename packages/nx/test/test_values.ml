@@ -151,8 +151,10 @@ let reads =
 
 (* A device whose memory the host does not address, so that a read copies out of
    it on its queue, which runs only when a wait sleeps on it. *)
-let hidden_device, _ =
-  Rig_support.Polled.open_ ~capacity:(1 lsl 16) ~host_visible:false
+module Polled = Rig_support.Polled
+
+let hidden_device, hidden =
+  Polled.open_ ~capacity:(1 lsl 16) ~host_visible:false ~waits_on:[ `Host ]
     "nx-values-hidden"
 
 module Hidden = (val Nx.devices [ hidden_device ])
@@ -201,6 +203,16 @@ let read_bytes (type v s d) read (dt : (v, s) D.t) (x : (v, s, d) Nx.t) =
       Nx_support.bytes
         (Option.get (Nx.Repr.array ~by:"test" (Nx.place Nx.Host.on x)))
 
+(* The array [a]'s bytes queued to the hidden device, as a value there. *)
+let hide a =
+  let b = A.buffer a in
+  let bytes = Rig.Buffer.length b in
+  let on_device = Rig.Buffer.create hidden_device bytes in
+  ignore
+    (Rig.Buffer.submit_copy ~src:b ~dst:on_device [| Rig.Buffer.row bytes |]
+      : Rig.Point.t);
+  Nx.Repr.of_array Hidden.v (A.v (A.dtype a) (A.layout a) on_device)
+
 (* A read of a value on a device returns what the same read of the value on the
    host returns, whatever its dtype and layout. The value lies in the device's
    memory in the layout of its host array, so a strided or broadcast layout is
@@ -213,16 +225,54 @@ let law_off (Nx_support.Bits a, read) =
   cover "one element" (n = 1);
   cover "a strided layout" (n > 1 && not (L.is_contiguous layout));
   cover "a dtype narrower than a byte" (D.bits dt < 8);
-  let b = A.buffer a in
-  let bytes = Rig.Buffer.length b in
-  let on_device = Rig.Buffer.create hidden_device bytes in
-  ignore
-    (Rig.Buffer.submit_copy ~src:b ~dst:on_device [| Rig.Buffer.row bytes |]
-      : Rig.Point.t);
-  let x = Nx.Repr.of_array Hidden.v (A.v dt layout on_device) in
   equal (array int) ~msg:"the elements' bytes"
     (read_bytes read dt (Nx.Repr.of_array Nx.Host.v a))
-    (read_bytes read dt x)
+    (read_bytes read dt (hide a))
+
+(* "Work that another domain submits once the copy is submitted runs after it":
+   a read on another domain sleeps at the device's gate when work that waits for
+   a producer nothing runs is submitted, and returns with that work
+   unreached. *)
+let test_meanwhile read =
+  let submit s = Rig.submit s ~buffers:[||] ~args:[||] in
+  let producer, q =
+    Polled.open_ (Format.asprintf "nx-values-producer %a" pp_read read)
+  in
+  let m = Rig_support.shared () in
+  ignore (submit (Rig_support.fixing producer [ (m, Rig.Read_write) ]));
+  let a = A.of_array D.Float32 (Iarray.of_array [| 2 |]) [| 3.; 5. |] in
+  let x = hide a in
+  Polled.gate hidden;
+  let reader = Domain.spawn (fun () -> read_bytes read D.Float32 x) in
+  Rig_support.await "the read to sleep" (fun () -> Polled.sleepers hidden > 0);
+  let later = submit (Rig_support.fixing hidden_device [ (m, Rig.Read) ]) in
+  Polled.open_gate hidden;
+  let got = Domain.join reader in
+  let reached = Rig.Point.reached later in
+  ignore (Polled.run q);
+  Rig.Point.wait later;
+  Rig.close producer;
+  equal bool ~msg:"the work submitted meanwhile, reached at the return" false
+    reached;
+  equal (array int) ~msg:"the elements' bytes"
+    (read_bytes read D.Float32 (Nx.Repr.of_array Nx.Host.v a))
+    got
+
+(* "It waits for [x]'s set": [Repr.read]'s function is given [x]'s own memory
+   once the device that writes it has, here one that runs only for a wait. *)
+let test_read_waits () =
+  let d, _ = Polled.open_ "nx-values-writer" in
+  let b = Rig_support.shared () in
+  let n = Rig.Buffer.length b in
+  let x = Nx.Repr.of_array Nx.Host.v (A.v D.Uint8 (L.contiguous [| n |]) b) in
+  let write =
+    Rig.submit
+      (Rig_support.fixing d [ (b, Rig.Read_write) ])
+      ~buffers:[||] ~args:[||]
+  in
+  equal bool ~msg:"the memory's writer, reached inside the read" true
+    (Nx.Repr.read ~by:"test" x (fun _ -> Rig.Point.reached write));
+  Rig.close d
 
 let off_device =
   group "reads off a device"
@@ -230,6 +280,13 @@ let off_device =
       prop ~count:200
         "a read returns the elements the same read gives on the host" off_case
         law_off;
+      cases
+        ~id:(Format.asprintf "%a" pp_read)
+        "a read waits for no work submitted after its copy"
+        [ To_array; Item; Place_host ]
+        test_meanwhile;
+      test "a read in place waits for the device that writes the memory"
+        test_read_waits;
     ]
 
 (* Errors *)

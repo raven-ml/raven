@@ -58,9 +58,12 @@
     of the work in flight and of that batch; on a domain whose submits stop,
     they stay until a wait.
 
-    This module lies above {!Exec} and below {!Eval}, [Rng] and [Nx]. [Nx]'s
-    reads of a value on the host wait on its set first, and [Nx] and [Rng]
-    read values on the host through {!on_host}. *)
+    This module lies above {!Exec} and below {!Eval}, [Rng] and [Nx]. [Nx] and
+    [Rng] read values on the host through {!on_host}. A read of [Nx]'s, and a
+    placement onto the host, submits its copy first and raises what the value's
+    set has pending after ({!raise_oldest}): work that another domain submits
+    during a wait made first would go ahead of the copy, which would then wait
+    for it. *)
 
 val written : own:bool -> Rig.Buffer.t list -> bool
 (** [written ~own bs] is whether a host read of the buffers [bs] waits for
@@ -97,14 +100,20 @@ val add_read : devices:Rig.t list -> int -> (unit -> exn) option -> unit
     the builder of its exception for a failing one, [Some], and nothing for a
     passing one. *)
 
-val wait : by:string -> ('v, 's, 'd) Value.t -> unit
-(** [wait ~by x] waits for the work [x]'s arrays depend on, then raises the
-    oldest failure pending on [x]'s set as stated above, unless it runs
-    inside the build of a failure's exception.
+val raise_oldest : ('v, 's, 'd) Value.t -> unit
+(** [raise_oldest x] raises the oldest failure pending on [x]'s set as stated
+    above, unless it runs inside the build of a failure's exception. It waits
+    for the checks it reads, and not for [x].
 
-    Raises that failure: what its [fail] returns or raises, or what reading
-    it raises, such as {!Rig.Lost}; and [Invalid_argument] naming [by] for a
-    traced [x]. *)
+    Raises that failure: what its [fail] returns or raises, or what reading it
+    raises, such as {!Rig.Lost}. *)
+
+val wait : by:string -> ('v, 's, 'd) Value.t -> unit
+(** [wait ~by x] waits for the work [x]'s arrays depend on, then is
+    {!raise_oldest}[ x].
+
+    Raises as {!raise_oldest}, and [Invalid_argument] naming [by] for a traced
+    [x]. *)
 
 val wait_all : unit -> unit
 (** [wait_all ()] is {!wait} on every set, for the checks stamped before the

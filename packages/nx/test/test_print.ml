@@ -354,14 +354,16 @@ let test_unread () =
 float32 [2] on set [m3; nx-off-host], unread: Nx.pp: set [m3; nx-off-host] has no kernels to compute Map; place the value on a set with kernels, mint the set with kernels, or apply the function where a compiler stages it
 |}
 
-let test_failed_check () =
+(* [e] is any failure, [Invalid_argument] included, which a print also takes
+   for a value it cannot read. *)
+let test_failed_check e () =
   let module S = (val Nx.devices [ m 0 ]) in
   let d = Nx.place S.on (Nx.create Nx.float32 [| 2 |] [| 1.; 2. |]) in
   let ok = Nx.place S.on (Nx.create Nx.bool [| 2 |] [| false; true |]) in
-  Nx.check Nx.Ptree.unit ok () (fun _ () -> Exit);
+  Nx.check Nx.Ptree.unit ok () (fun _ () -> e);
   let b = Buffer.create 16 in
   let ppf = Format.formatter_of_buffer b in
-  raises Exit (fun () -> Nx.pp ppf d);
+  raises e (fun () -> Nx.pp ppf d);
   Format.pp_print_flush ppf ();
   equal string "" (Buffer.contents b)
 
@@ -674,7 +676,9 @@ let () =
              test "a sum on a set without kernels prints why it is unread"
                test_unread;
              test "a print that raises a failed check has printed nothing"
-               test_failed_check;
+               (test_failed_check Exit);
+             test "a print raises a check failed with Invalid_argument"
+               (test_failed_check (Invalid_argument "a failed check"));
              test "a sum prints its closed elements" test_sum;
              prop "elements print as Dtype.pp_value does at 8 digits"
                every_dtype law_pp_value;
