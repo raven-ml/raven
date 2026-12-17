@@ -580,6 +580,7 @@ let decode_refuses =
 (* Beam search *)
 
 let beams = Json.read "upstream/beam.json"
+let beam_cases = Json.list (Json.mem "cases" beams)
 
 let beam_case c =
   let size = Json.int (Json.mem "size" c) in
@@ -606,10 +607,10 @@ let row a len k =
    [1e-2] and more. *)
 let sum_tolerance = 1e-4
 
-let beam_upstream ?decode name =
+let beam_upstream ?decode name cs =
   cases name
     ~id:(fun c -> Json.string (Json.mem "name" c))
-    (Json.list (Json.mem "cases" beams))
+    cs
     (fun c ->
       let o, search = beam_case c in
       let out, results = decode_case ?decode search o c in
@@ -1181,6 +1182,27 @@ let greedy_jit =
         decode_cases;
       accurate ~decode:jit_decode ())
 
+(* Compiling a beam search takes seconds, once per options. Compiled, it runs
+   three cases, which between them decode with and without timestamps, keep
+   fewer and more candidates than beams, start from a prompt and a prefix, and
+   search with a beam of one. *)
+let beam_jit =
+  let named n =
+    match
+      List.find_opt (fun c -> Json.string (Json.mem "name" c) = n) beam_cases
+    with
+    | Some c -> c
+    | None -> failwith ("upstream/beam.json: no case " ^ n)
+  in
+  beam_upstream ~decode:jit_decode
+    "Rune.jit of beam search finishes, keeps and chooses upstream's candidates"
+    (List.map named
+       [
+         "beam 5, patience 0.5, prompt and prefix";
+         "beam 2, patience 1.5, length penalty 0.6, prompt";
+         "beam 1, without timestamps";
+       ])
+
 let () =
   exit
     (run "whisper.decoding"
@@ -1193,7 +1215,8 @@ let () =
          group "beam"
            [
              beam_upstream
-               "beam search finishes, keeps and chooses upstream's candidates";
+               "beam search finishes, keeps and chooses upstream's candidates"
+               beam_cases;
            ];
          group "search" [ candidates; search_refuses; sample_law ];
          group "results" [ results_rank ];
@@ -1202,11 +1225,5 @@ let () =
          group "languages" [ languages_upstream; languages_refuses ];
          group "compression ratio"
            [ ratio_upstream; ratio_decisions; ratio_law; ratio_empty ];
-         group "compiled"
-           [
-             greedy_jit;
-             beam_upstream ~decode:jit_decode
-               "Rune.jit of beam search finishes, keeps and chooses upstream's \
-                candidates";
-           ];
+         group "compiled" [ greedy_jit; beam_jit ];
        ])
