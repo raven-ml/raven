@@ -612,8 +612,9 @@ let grow = 10.
    m] the field the steps see; [first m], if any, the field a step's first stage
    evaluates afresh instead of taking the last step's last stage, for a field
    that jumps where one step ends and the next starts; [limit m] the largest
-   step, if any; [accept m ~t ~t_end ~h ~v ~ks v'] the memory after an accepted
-   step from [(t, v)] to [(t_end, v')]. Each also gives conditions that end a
+   step, if any; [accept m ~only ~t ~t_end ~h ~v stepped] the memory after the
+   step from [(t, v)] to [t_end] where [only] holds, and [m] elsewhere: it
+   writes the rows it changes with {!put}. Each also gives conditions that end a
    lane, with their status, settled in order. *)
 type 'd outcome = 'd Nx.bool_t * Solution.status
 
@@ -625,12 +626,12 @@ type ('y, 't, 'm, 'd) memory = {
   limit : 'm -> ('t, 'd) time option;
   accept :
     'm ->
+    only:'d Nx.bool_t ->
     t:('t, 'd) time ->
     t_end:('t, 'd) time ->
     h:('t, 'd) time ->
     v:'y ->
-    ks:'y array ->
-    'y ->
+    ('y, 'd) stepped ->
     'm * 'd outcome list;
 }
 
@@ -642,7 +643,7 @@ let plain f =
     field = (fun () -> f);
     first = None;
     limit = (fun () -> None);
-    accept = (fun () ~t:_ ~t_end:_ ~h:_ ~v:_ ~ks:_ _ -> ((), []));
+    accept = (fun () ~only:_ ~t:_ ~t_end:_ ~h:_ ~v:_ _ -> ((), []));
   }
 
 (* The search's carry. *)
@@ -726,6 +727,14 @@ let step_times a b span sigma0 sigma1 =
     time_at a b span sigma1,
     Nx.mul span (Nx.sub sigma1 sigma0) )
 
+(* The fraction where step [i] of an interval starts, its steps' ends from row
+   [first] of [ends]. *)
+let start_fraction ends first i =
+  Nx.where (Nx.equal_s i 0l)
+    (Nx.zeros_at (Nx.beside ends) (Nx.dtype ends) [||])
+    (scalar_at ends
+       (Nx.maximum (Nx.sub_s (Nx.add first i) 1l) (Nx.zeros_like i)))
+
 (* [rows] with [x] combined into row [i], where [only] holds if given: a
    scatter, at the position [-1] elsewhere, which writes nothing, so that a
    loop's step whose carry [rows] is writes that row alone. *)
@@ -737,6 +746,43 @@ let put ?(combine = Nx.Set) ?only i x rows =
   let shape = Array.append [| 1 |] (Nx.shape x) in
   let p = Nx.broadcast_to shape (Nx.reshape (Array.map (fun _ -> 1) shape) i) in
   Nx.scatter ~combine ~axis:0 p (Nx.reshape shape x) rows
+
+(* [a] where the scalar [c] holds, and [b] elsewhere. *)
+let choose y c a b =
+  Nx.Ptree.map2 y
+    (fun _ a b -> Nx.where (Nx.broadcast_to (Nx.shape a) c) a b)
+    a b
+
+(* [v + h Σ_i w.(i) k_i]. *)
+let combine y h w v ks =
+  let acc = ref v in
+  Array.iteri
+    (fun i wi ->
+      if wi <> 0. then acc := Nx.Ptree.axpy y (Nx.mul_s h wi) ks.(i) !acc)
+    w;
+  !acc
+
+(* The estimate of a step's error, by the weights [w] of its stages when the
+   step does not give it. *)
+let local_error y w h v stepped =
+  match stepped.error with
+  | Some e -> e
+  | None ->
+      combine y h w
+        (Nx.Ptree.map y (fun _ x -> Nx.zeros_like x) v)
+        stepped.stages
+
+(* Values stacked on a new leading axis of each leaf. *)
+let stack y vs =
+  let one v = Nx.Ptree.map y (fun _ x -> Nx.unsqueeze ~axes:[ 0 ] x) v in
+  Array.fold_left
+    (fun acc v ->
+      Nx.Ptree.map2 y (fun _ a x -> Nx.concatenate ~axis:0 [ a; x ]) acc (one v))
+    (one vs.(0))
+    (Array.sub vs 1 (Array.length vs - 1))
+
+(* The state at the last time of [states], which hold two. *)
+let last y states = Nx.Ptree.map y (fun _ x -> Nx.get [ 1 ] x) states
 
 (* What to change for a solve that stopped short, from its lane's facts. *)
 let fix tol (st : Solution.status) facts =
@@ -912,17 +958,7 @@ let search fn repeats y m ~tol ~budget mem ~at y0 =
         t t_end hh s.v (Some k0)
     in
     let v' = stepped.next and ks = stepped.stages in
-    let e =
-      match stepped.error with
-      | Some e -> e
-      | None ->
-          let acc = ref (zeros_like s.v) in
-          Array.iteri
-            (fun i w ->
-              if w <> 0. then acc := Nx.Ptree.axpy y (Nx.mul_s hh w) ks.(i) !acc)
-            emb.e;
-          !acc
-    in
+    let e = local_error y emb.e hh s.v stepped in
     (* A failed stage solve rejects the attempt. A non-finite stage makes the
        estimate's norm non-finite, which rejects it too. *)
     let norm = error_norm y tol (Nx.beside at) dtype e s.v v' in
@@ -938,22 +974,8 @@ let search fn repeats y m ~tol ~budget mem ~at y0 =
       Nx.logical_and running (Nx.logical_or empty (Nx.less_equal_s r 1.))
     in
     let taken = Nx.logical_and ok (Nx.logical_not empty) in
-    let v' =
-      Nx.Ptree.map2 y
-        (fun _ x z -> Nx.where (Nx.broadcast_to (Nx.shape x) empty) z x)
-        v' s.v
-    in
-    let k' =
-      Nx.Ptree.map2 y
-        (fun _ x z -> Nx.where (Nx.broadcast_to (Nx.shape x) empty) z x)
-        k' s.k
-    in
-    let e =
-      Nx.Ptree.map y
-        (fun _ x ->
-          Nx.where (Nx.broadcast_to (Nx.shape x) empty) (Nx.zeros_like x) x)
-        e
-    in
+    let v' = choose y empty s.v v' and k' = choose y empty s.k k' in
+    let e = choose y empty (zeros_like e) e in
     let lands = Nx.logical_or lands empty in
     (* Controller *)
     let rr = Nx.maximum r (Nx.full_like r 1e-10) in
@@ -969,11 +991,6 @@ let search fn repeats y m ~tol ~budget mem ~at y0 =
     let h =
       Nx.minimum span_all (Nx.where ok (Nx.mul s.h fac_ok) (Nx.mul s.h fac_bad))
     in
-    let pick_y c a b =
-      Nx.Ptree.map2 y
-        (fun _ x z -> Nx.where (Nx.broadcast_to (Nx.shape x) c) x z)
-        a b
-    in
     let abs_e = Nx.Ptree.map y (fun _ x -> Nx.abs x) e in
     let acc' = Nx.Ptree.axpy y one abs_e s.acc in
     let finishing = Nx.logical_and ok lands in
@@ -988,7 +1005,9 @@ let search fn repeats y m ~tol ~budget mem ~at y0 =
     in
     let interval = Nx.where finishing (Nx.add_s s.interval 1l) s.interval in
     let st = s.status in
-    let memory, outcomes = mem.accept s.memory ~t ~t_end ~h:hh ~v:s.v ~ks v' in
+    let memory, outcomes =
+      mem.accept s.memory ~only:taken ~t ~t_end ~h:hh ~v:s.v stepped
+    in
     let st =
       List.fold_left
         (fun st (c, status) ->
@@ -1028,11 +1047,11 @@ let search fn repeats y m ~tol ~budget mem ~at y0 =
         Budget_spent
     in
     {
-      v = pick_y ok v' s.v;
-      k = pick_y ok k' s.k;
+      v = choose y ok v' s.v;
+      k = choose y ok k' s.k;
       ys = put_row finishing s.ys v';
       errs = put_row finishing s.errs acc';
-      acc = pick_y ok acc' s.acc;
+      acc = choose y ok acc' s.acc;
       interval;
       sigma =
         Nx.where ok (Nx.where lands (Nx.zeros_like sigma_end) sigma_end) s.sigma;
@@ -1050,10 +1069,7 @@ let search fn repeats y m ~tol ~budget mem ~at y0 =
              (Nx.cast Nx.int32 stepping)
              (Nx.add_s stepped.evaluations refreshed));
       status = st;
-      memory =
-        Nx.Ptree.map2 mem.tree
-          (fun _ x z -> Nx.where (Nx.broadcast_to (Nx.shape x) taken) x z)
-          memory s.memory;
+      memory = Nx.Ptree.map mem.tree (fun _ x -> Rune.detach x) memory;
     }
   in
   let initial =
@@ -1116,8 +1132,7 @@ let reached ~at s =
     (time_at a b (Nx.sub b a) s.sigma)
 
 (* The answer's report, from the search's carry. *)
-let report ?(facts = []) fn m ~tol ~budget ~at (s, disorder) ~value ~error
-    ~answered =
+let report ?(facts = []) fn m ~tol ~budget ~at (s, disorder) ~value ~error =
   let n = Nx.dim 0 at in
   let dtype = Nx.dtype at in
   let at0 = Rune.detach at in
@@ -1128,8 +1143,7 @@ let report ?(facts = []) fn m ~tol ~budget ~at (s, disorder) ~value ~error
   let count c = Nx.cast dtype c in
   Solution.v ~fn ~settings
     ~spent:{ used = s.attempts; unit = "attempted steps"; budget }
-    ~fix:(fix tol) ~value ~error ~status:s.status
-    ~evaluations:(Nx.add s.evals answered)
+    ~fix:(fix tol) ~value ~error ~status:s.status ~evaluations:s.evals
     ~facts:
       ([
          Solution.Fact ("t", reached ~at s);
@@ -1142,89 +1156,80 @@ let report ?(facts = []) fn m ~tol ~budget ~at (s, disorder) ~value ~error
       @ facts)
     ()
 
-(* The states at the times of [at]: each interval's accepted steps taken again
-   with the tracked field, as fractions of the interval, so a moved end
-   stretches every step. *)
-let samples fn y m mem ~tol ~budget ~at y0 s =
+(* The search's accepted steps taken in turn with the tracked field, each a
+   fraction of its interval, so a moved end stretches every step: the states at
+   the times of [at], and the last stage and the memory after the last step. A
+   solve's answer is what its search found, stated to be what it makes of
+   these. *)
+let replay fn y m mem ~tol ~budget ~at y0 s =
   let n = Nx.dim 0 at in
   let n_int = n - 1 in
-  let dtype = Nx.dtype at in
   let stages = Array.length m.tableau.b in
-  let ok = Nx.equal_s s.status (Solution.code Converged) in
+  let always = Nx.scalar_at (Nx.beside at) Nx.bool true in
   let offsets = Nx.sub (Nx.cumsum ~axis:0 s.counts) s.counts in
-  let refreshed = if Option.is_some mem.first then 1l else 0l in
-  let replay (v, (k, (mm, evals))) (a, (b, (offset, count))) =
+  let replay (v, (k, mm)) (a, (b, (offset, count))) =
     let span = Nx.sub b a in
-    let inner ((v, (k, (mm, evals))), i) =
-      let idx = Nx.add offset i in
-      let sigma0 =
-        Nx.where (Nx.equal_s i 0l)
-          (Nx.zeros_at (Nx.beside at) dtype [||])
-          (scalar_at s.ends
-             (Nx.maximum (Nx.sub_s idx 1l)
-                (Nx.scalar_at (Nx.beside at) Nx.int32 0l)))
-      in
-      let sigma1 = scalar_at s.ends idx in
+    let inner ((v, (k, mm)), i) =
+      let sigma0 = start_fraction s.ends offset i
+      and sigma1 = scalar_at s.ends (Nx.add offset i) in
       let t, t_end, h = step_times a b span sigma0 sigma1 in
       let k =
         match mem.first with None -> k | Some g -> eval fn y (g mm) t v
       in
-      let { next = v'; stages = ks; evaluations; _ } =
+      let stepped =
         step ~stages:(tol, Stated) fn y m (mem.field mm) t t_end h v (Some k)
       in
-      let mm, _ = mem.accept mm ~t ~t_end ~h ~v ~ks v' in
-      let evals = Nx.add evals (Nx.add_s evaluations refreshed) in
-      ((v', (ks.(stages - 1), (mm, evals))), Nx.add_s i 1l)
+      let mm, _ = mem.accept mm ~only:always ~t ~t_end ~h ~v stepped in
+      ((stepped.next, (stepped.stages.(stages - 1), mm)), Nx.add_s i 1l)
     in
-    let c = Nx.Ptree.(pair y (pair y (pair mem.tree tensor))) in
+    let c = Nx.Ptree.(pair y (pair y mem.tree)) in
     let carry, _ =
       Rune.iterate
         Nx.Ptree.(pair c tensor)
         ~max:budget
         ~until:(fun (_, i) -> Nx.greater_equal i count)
         inner
-        ((v, (k, (mm, evals))), Nx.scalar_at (Nx.beside at) Nx.int32 0l)
+        ((v, (k, mm)), Nx.scalar_at (Nx.beside at) Nx.int32 0l)
     in
     (carry, fst carry)
   in
-  let c = Nx.Ptree.(pair y (pair y (pair mem.tree tensor))) in
-  let replay =
-    if n_int = 1 then replay
-    else
-      let r =
-        Rune.remat
-          Nx.Ptree.(
-            c
-            @-> pair tensor (pair tensor (pair tensor tensor))
-            @-> returns (pair c y))
-          replay
-      in
-      r
-  in
+  let c = Nx.Ptree.(pair y (pair y mem.tree)) in
   let m0, _ = mem.start (Nx.get [ 0 ] at) y0 in
-  let k_start = eval fn y (mem.field m0) (Nx.get [ 0 ] at) y0 in
-  (* The answer evaluates the field once at the start, then each accepted step
-     again. *)
-  let (_, (_, (_, evals))), ys =
-    Rune.scan c
-      Nx.Ptree.(pair tensor (pair tensor (pair tensor tensor)))
-      y replay
-      ~init:(y0, (k_start, (m0, Nx.scalar_at (Nx.beside at) Nx.int32 1l)))
-      ( Nx.slice [ Nx.R (0, n_int) ] at,
-        (Nx.slice [ Nx.R (1, n) ] at, (offsets, s.counts)) )
+  let init = (y0, (eval fn y (mem.field m0) (Nx.get [ 0 ] at) y0, m0)) in
+  (* One interval is taken by its loop alone, whose reverse keeps the steps
+     taken: inside a scan it would keep room for [budget]. Of several, each is
+     taken again in reverse, so the states at [at] are all that is kept. *)
+  let (_, (k, mm)), ys =
+    if n_int = 1 then
+      let first v = Nx.get [ 0 ] v in
+      let carry, v =
+        replay init
+          (first at, (Nx.get [ 1 ] at, (first offsets, first s.counts)))
+      in
+      (carry, Nx.Ptree.map y (fun _ x -> Nx.unsqueeze ~axes:[ 0 ] x) v)
+    else
+      let row = Nx.Ptree.(pair tensor (pair tensor (pair tensor tensor))) in
+      let replay =
+        Rune.remat Nx.Ptree.(c @-> row @-> returns (pair c y)) replay
+      in
+      Rune.scan c row y replay ~init
+        ( Nx.slice [ Nx.R (0, n_int) ] at,
+          (Nx.slice [ Nx.R (1, n) ] at, (offsets, s.counts)) )
   in
-  let answer =
-    Nx.Ptree.map2 y
+  ( Nx.Ptree.map2 y
       (fun _ x0 xs ->
         Nx.concatenate ~axis:0 [ Nx.unsqueeze ~axes:[ 0 ] x0; xs ])
-      y0 ys
-  in
-  let value =
-    Nx.Ptree.map2 y
-      (fun _ a b -> Nx.where (Nx.broadcast_to (Nx.shape a) ok) a b)
-      answer s.ys
-  in
-  (value, evals)
+      y0 ys,
+    k,
+    mm )
+
+let converged s = Nx.equal_s s.status (Solution.code Converged)
+
+(* The states at the times of [at]. *)
+let samples fn y m mem ~tol ~budget ~at y0 s =
+  Elementwise.computed_where y ~ok:(converged s) s.ys (fun () ->
+      let states, _, _ = replay fn y m mem ~tol ~budget ~at y0 s in
+      states)
 
 let sample y m ~tol ~budget f ~at y0 =
   let fn = "Jera.Ode.sample" in
@@ -1240,8 +1245,8 @@ let sample y m ~tol ~budget f ~at y0 =
     let ((s, _) as found) =
       search fn `Refused y m ~tol ~budget (plain f) ~at y0
     in
-    let value, answered = samples fn y m (plain f) ~tol ~budget ~at y0 s in
-    report fn m ~tol ~budget ~at found ~value ~error:s.errs ~answered
+    let value = samples fn y m (plain f) ~tol ~budget ~at y0 s in
+    report fn m ~tol ~budget ~at found ~value ~error:s.errs
 
 let solve y m ~tol ~budget f ~t0 ~t1 y0 =
   let fn = "Jera.Ode.solve" in
@@ -1250,10 +1255,9 @@ let solve y m ~tol ~budget f ~t0 ~t1 y0 =
   let ((s, _) as found) =
     search fn `Allowed y m ~tol ~budget (plain f) ~at y0
   in
-  let last v = Nx.Ptree.map y (fun _ x -> Nx.get [ 1 ] x) v in
-  let value, answered = samples fn y m (plain f) ~tol ~budget ~at y0 s in
-  report fn m ~tol ~budget ~at found ~value:(last value) ~error:(last s.errs)
-    ~answered
+  let value = samples fn y m (plain f) ~tol ~budget ~at y0 s in
+  report fn m ~tol ~budget ~at found ~value:(last y value)
+    ~error:(last y s.errs)
 
 (* Paths *)
 
@@ -1287,6 +1291,10 @@ let extension_of fn m =
       | Some e -> Fields e.dense
       | None -> invalid_arg (fn ^ ": the method has no embedded formula"))
 
+(* The stages the extension of a step reads. *)
+let extended ext stepped =
+  match ext with Fields _ -> stepped.stages | Values _ -> stepped.values
+
 let degree = function
   | Fields dense -> Array.length dense.(0)
   | Values (idx, _) -> Array.length idx - 1
@@ -1303,17 +1311,8 @@ let lagrange ~mul ~sub_s ~scale cs j theta =
     cs;
   !acc
 
-(* [v + h Σ_i w.(i) k_i]. *)
-let combine y h w v ks =
-  let acc = ref v in
-  Array.iteri
-    (fun i wi ->
-      if wi <> 0. then acc := Nx.Ptree.axpy y (Nx.mul_s h wi) ks.(i) !acc)
-    w;
-  !acc
-
-(* The extension at the float fraction [theta] of the step [(ks, zs)]. *)
-let node y ext h v (ks, zs) theta =
+(* The extension at the float fraction [theta] of the step of stages [ks]. *)
+let node y ext h v ks theta =
   match ext with
   | Fields dense ->
       combine y h
@@ -1334,18 +1333,9 @@ let node y ext h v (ks, zs) theta =
           acc :=
             Nx.Ptree.axpy y
               (Nx.scalar_at (Nx.beside h) (Nx.dtype h) w)
-              zs.(i) !acc)
+              ks.(i) !acc)
         idx;
       !acc
-
-(* Values stacked on a new leading axis of each leaf. *)
-let stack y vs =
-  let one v = Nx.Ptree.map y (fun _ x -> Nx.unsqueeze ~axes:[ 0 ] x) v in
-  Array.fold_left
-    (fun acc v ->
-      Nx.Ptree.map2 y (fun _ a x -> Nx.concatenate ~axis:0 [ a; x ]) acc (one v))
-    (one vs.(0))
-    (Array.sub vs 1 (Array.length vs - 1))
 
 let path y m ~tol ~budget f ~t0 ~t1 y0 =
   let fn = "Jera.Ode.path" in
@@ -1363,83 +1353,62 @@ let path y m ~tol ~budget f ~t0 ~t1 y0 =
   Nx.Ptree.fold y float_leaf y0 ();
   let emb = embedded fn m in
   let dtype = Nx.dtype at in
-  let s, disorder = search fn `Allowed y m ~tol ~budget (plain f) ~at y0 in
-  let span = Nx.sub t1 t0 in
+  let ext = extension_of fn m in
+  let thetas = Array.map (fun u -> (u +. 1.) /. 2.) (Cheb.nodes (degree ext)) in
+  (* The memory: the count of accepted steps, their accumulated errors, and a
+     row per step of its continuous extension at the Chebyshev points and of the
+     errors accumulated through it. *)
+  let recording =
+    {
+      tree = Nx.Ptree.(pair tensor (pair y (pair y y)));
+      field = (fun _ -> f);
+      first = None;
+      limit = (fun _ -> None);
+      start =
+        (fun _ v ->
+          let rows lead =
+            Nx.Ptree.map y
+              (fun _ x ->
+                Nx.zeros_at (Nx.beside x) (Nx.dtype x)
+                  (Array.concat [ [| budget |]; lead; Nx.shape x ]))
+              v
+          in
+          ( ( Nx.scalar_at (Nx.beside t0) Nx.int32 0l,
+              ( Nx.Ptree.map y (fun _ x -> Nx.zeros_like x) v,
+                (rows [| Array.length thetas |], rows [||]) ) ),
+            [] ));
+      accept =
+        (fun (i, (acc, (nodes, accs))) ~only ~t:_ ~t_end:_ ~h ~v stepped ->
+          let ks = extended ext stepped in
+          let node = stack y (Array.map (node y ext h v ks) thetas) in
+          let e = local_error y emb.e h v stepped in
+          let acc' =
+            Nx.Ptree.map2 y
+              (fun _ a e -> Nx.add a (Rune.detach (Nx.abs e)))
+              acc e
+          in
+          let write rows x =
+            Nx.Ptree.map2 y (fun _ r x -> put ~only i x r) rows x
+          in
+          ( ( Nx.add i (Nx.cast Nx.int32 only),
+              (choose y only acc' acc, (write nodes node, write accs acc')) ),
+            [] ));
+    }
+  in
+  let s, disorder = search fn `Allowed y m ~tol ~budget recording ~at y0 in
+  let span = Rune.detach (Nx.sub t1 t0) in
   (* A path over no time has no piece of positive width. *)
   let s =
     {
       s with
       status =
-        Nx.where
-          (Nx.equal_s (Rune.detach span) 0.)
+        Nx.where (Nx.equal_s span 0.)
           (Nx.scalar_at (Nx.beside t0) Nx.int32 (Solution.code Stalled))
           s.status;
     }
   in
-  let ok = Nx.equal_s s.status (Solution.code Converged) in
-  let ext = extension_of fn m in
-  let thetas = Array.map (fun u -> (u +. 1.) /. 2.) (Cheb.nodes (degree ext)) in
-  let stages = Array.length m.tableau.b in
-  let zeros = Nx.Ptree.map y (fun _ x -> Nx.zeros_like x) y0 in
-  (* [budget] rows of zeros, each of [lead] then a leaf's shape. *)
-  let rows lead =
-    Nx.Ptree.map y
-      (fun _ x ->
-        Nx.zeros_at (Nx.beside x) (Nx.dtype x)
-          (Array.concat [ [| budget |]; lead; Nx.shape x ]))
-      y0
-  in
-  (* Each accepted step taken again with the tracked field: its continuous
-     extension at the Chebyshev points and the accumulated magnitudes of the
-     local estimates, written into row [i] of the pieces. *)
-  let piece (v, (k, (acc, (sigma0, ((i, evals), (nodes, accs)))))) =
-    let sigma1 = scalar_at s.ends i in
-    let t, t_end, h = step_times t0 t1 span sigma0 sigma1 in
-    let stepped = step ~stages:(tol, Stated) fn y m f t t_end h v (Some k) in
-    let v' = stepped.next and ks = stepped.stages in
-    let node =
-      stack y (Array.map (node y ext h v (ks, stepped.values)) thetas)
-    in
-    let e =
-      match stepped.error with
-      | Some e -> e
-      | None -> combine y h emb.e zeros ks
-    in
-    let acc =
-      Nx.Ptree.map2 y (fun _ a e -> Nx.add a (Rune.detach (Nx.abs e))) acc e
-    in
-    let write rows x = Nx.Ptree.map2 y (fun _ r x -> put i x r) rows x in
-    let evals = Nx.add evals stepped.evaluations in
-    ( v',
-      ( ks.(stages - 1),
-        ( acc,
-          (sigma1, ((Nx.add_s i 1l, evals), (write nodes node, write accs acc)))
-        ) ) )
-  in
-  let c =
-    Nx.Ptree.(
-      pair y
-        (pair y (pair y (pair tensor (pair (pair tensor tensor) (pair y y))))))
-  in
-  let init =
-    ( y0,
-      ( eval fn y f t0 y0,
-        ( zeros,
-          ( Nx.zeros_at (Nx.beside t0) dtype [||],
-            ( ( Nx.scalar_at (Nx.beside t0) Nx.int32 0l,
-                Nx.scalar_at (Nx.beside t0) Nx.int32 1l ),
-              (rows [| Array.length thetas |], rows [||]) ) ) ) ) )
-  in
-  (* The answer evaluates the field once at [t0], then each accepted step
-     again. *)
-  let v, (_, (acc, (_, ((_, answered), (nodes, accs))))) =
-    Rune.iterate c ~max:budget
-      ~until:(fun (_, (_, (_, (_, ((i, _), _))))) ->
-        Nx.greater_equal i s.accepted)
-      piece init
-  in
   (* The pieces past the accepted steps are empty at the last one's end: the
-     state there, and its accumulated estimates. *)
+     state there, and its accumulated errors. *)
   let live =
     Nx.less
       (Nx.arange_at (Nx.beside t0) Nx.int32 0 budget 1)
@@ -1456,63 +1425,62 @@ let path y m ~tol ~budget f ~t0 ~t1 y0 =
           (Nx.broadcast_to (Nx.shape r) (Nx.unsqueeze ~axes:[ 0 ] x)))
       rows x
   in
-  let nodes = past nodes (stack y (Array.map (fun _ -> v) thetas))
-  and accs = past accs acc in
   (* The breaks as fractions of the span: past the accepted steps, the last
      one's end. *)
-  let live =
-    Nx.less
-      (Nx.arange_at (Nx.beside t0) Nx.int32 0 budget 1)
-      (Nx.broadcast_to [| budget |] s.accepted)
-  in
-  let last =
-    Nx.where
-      (Nx.greater_s s.accepted 0l)
-      (scalar_at s.ends
-         (Nx.maximum (Nx.sub_s s.accepted 1l)
-            (Nx.scalar_at (Nx.beside t0) Nx.int32 0l)))
-      (Nx.zeros_at (Nx.beside t0) dtype [||])
-  in
+  let last_end = start_fraction s.ends (Nx.zeros_like s.accepted) s.accepted in
   let fractions =
     Nx.concatenate ~axis:0
       [
         Nx.zeros_at (Nx.beside t0) dtype [| 1 |];
-        Nx.where live s.ends (Nx.broadcast_to [| budget |] last);
+        Nx.where live s.ends (Nx.broadcast_to [| budget |] last_end);
       ]
   in
-  let breaks = time_at t0 t1 span fractions in
   (* A path backward in time holds its pieces in increasing time: reversed, each
      piece's points reversed, which is [u ↦ −u]. *)
-  let backward = Nx.less_s (Rune.detach span) 0. in
+  let backward = Nx.less_s span 0. in
   let orient axes v =
     Nx.where (Nx.broadcast_to (Nx.shape v) backward) (Nx.flip ~axes v) v
   in
-  let breaks = orient [ 0 ] breaks in
-  let held v = Nx.where (Nx.broadcast_to (Nx.shape v) ok) v (Rune.detach v) in
-  let series coefficients =
-    { Cheb.s = y; breaks = held breaks; coefficients; extension = Cheb.Bounded }
+  (* The breaks and series of the steps' nodes, between [t0] and [t1], that end
+     at the state [v]. *)
+  let fitted t0 t1 v nodes =
+    let nodes = past nodes (stack y (Array.map (fun _ -> v) thetas)) in
+    ( orient [ 0 ] (time_at t0 t1 (Nx.sub t1 t0) fractions),
+      Nx.Ptree.map y
+        (fun _ x -> Num.on_float fn Cheb.fit (orient [ 0; 1 ] x))
+        nodes )
   in
-  let value =
-    series
-      (Nx.Ptree.map y
-         (fun _ x -> held (Num.on_float fn Cheb.fit (orient [ 0; 1 ] x)))
-         nodes)
+  let _, (_, (nodes, accs)) = s.memory in
+  let ((breaks, _) as best) =
+    fitted (Rune.detach t0) (Rune.detach t1) s.v nodes
+  in
+  let answer =
+    Elementwise.computed_where
+      Nx.Ptree.(pair tensor y)
+      ~ok:(converged s) best
+      (fun () ->
+        let states, _, (_, (_, (nodes, _))) =
+          replay fn y m recording ~tol ~budget ~at y0 s
+        in
+        fitted t0 t1 (last y states) nodes)
+  in
+  let series (breaks, coefficients) =
+    { Cheb.s = y; breaks; coefficients; extension = Cheb.Bounded }
   in
   let error =
-    series
-      (Nx.Ptree.map y
-         (fun _ x -> Nx.unsqueeze ~axes:[ 1 ] (orient [ 0 ] x))
-         accs)
+    Nx.Ptree.map y
+      (fun _ x -> Nx.unsqueeze ~axes:[ 1 ] (orient [ 0 ] x))
+      (past accs s.acc)
   in
-  report fn m ~tol ~budget ~at (s, disorder) ~value ~error ~answered
-    ~facts:
-      [ Fact ("no time", Nx.cast dtype (Nx.equal_s (Rune.detach span) 0.)) ]
+  report fn m ~tol ~budget ~at (s, disorder) ~value:(series answer)
+    ~error:(series (breaks, error))
+    ~facts:[ Fact ("no time", Nx.cast dtype (Nx.equal_s span 0.)) ]
 
 (* Events *)
 
 (* The continuous extension at the fraction [theta], a scalar tensor, of the
-   step from [v] by [h] with stage fields [ks] and values [zs]. *)
-let extension y ext h v (ks, zs) theta =
+   step from [v] by [h] of stages [ks]. *)
+let extension y ext h v ks theta =
   match ext with
   | Fields dense ->
       let weight row =
@@ -1535,7 +1503,7 @@ let extension y ext h v (ks, zs) theta =
             Option.value ~default:(Nx.ones_like theta)
               (lagrange ~mul:Nx.mul ~sub_s:Nx.sub_s ~scale:Nx.mul_s cs j theta)
           in
-          acc := Nx.Ptree.axpy y w zs.(i) !acc)
+          acc := Nx.Ptree.axpy y w ks.(i) !acc)
         idx;
       !acc
 
@@ -1544,18 +1512,22 @@ let event y m ~tol ~budget f ~event ~t0 ~t1 y0 =
   let at = endpoints fn t0 t1 in
   check fn ~at ~budget;
   let dtype = Nx.dtype at in
-  let stages = Array.length m.tableau.b in
+  let ext = extension_of fn m in
   (* The event's components, flat, in the time's dtype. *)
   let watch t v = Nx.cast dtype (Nx.reshape [| -1 |] (event t v)) in
   (* The search remembers the components' last non-zero signs at the state and
      before the last accepted step, and ends a lane at the first accepted step
      across which one changes. A zero at a step's end keeps the sign before it,
      so a crossing does not depend on whether a step lands on its zero; a zero
-     at [t0] has no sign before it, and is no crossing. *)
+     at [t0] has no sign before it, and is no crossing. It also remembers where
+     that step starts, for its extension, which holds the crossing: its start,
+     end and size, and the state and the field there. *)
   let signs t v = Nx.sign (Rune.detach (watch t v)) in
+  let signed = Nx.Ptree.(pair tensor tensor)
+  and began = Nx.Ptree.(pair (pair tensor (pair tensor tensor)) (pair y y)) in
   let watching =
     {
-      tree = Nx.Ptree.(pair tensor tensor);
+      tree = Nx.Ptree.(pair signed began);
       field = (fun _ -> f);
       first = None;
       limit = (fun _ -> None);
@@ -1564,74 +1536,38 @@ let event y m ~tol ~budget f ~event ~t0 ~t1 y0 =
           let e = signs t v in
           if Nx.dim 0 e = 0 then
             invalid_arg (fn ^ ": the event has no component");
-          ((e, e), []));
+          (((e, e), ((t, (t, Nx.zeros_like t)), (v, v))), []));
       accept =
-        (fun (now, _) ~t:_ ~t_end ~h:_ ~v:_ ~ks:_ v' ->
-          let e = signs t_end v' in
+        (fun ((now, before), held) ~only ~t ~t_end ~h ~v stepped ->
+          let e = signs t_end stepped.next in
           let e = Nx.where (Nx.equal_s e 0.) now e in
           let crossed =
             Nx.logical_and
               (Nx.not_equal now (Nx.zeros_like now))
               (Nx.not_equal e now)
           in
-          ( (e, now),
+          ( ( choose signed only (e, now) (now, before),
+              choose began only ((t, (t_end, h)), (v, stepped.stages.(0))) held
+            ),
             [ (Nx.any (Nx.isnan e), Not_finite); (Nx.any crossed, Converged) ]
           ));
     }
   in
   let s, disorder = search fn `Allowed y m ~tol ~budget watching ~at y0 in
-  let signs, before = s.memory in
+  let (signs, before), (((ta, (tb, _)), _) as held) = s.memory in
   let n = Nx.dim 0 signs in
   let int32 x = Nx.scalar_at (Nx.beside t0) Nx.int32 x in
-  let span = Nx.sub t1 t0 in
-  let fraction i = scalar_at s.ends (Nx.maximum i (int32 0l)) in
-  (* The accepted steps but the last, taken again with the tracked field. *)
-  let replay (v, (k, (i, evals))) =
-    let sigma0 =
-      Nx.where (Nx.equal_s i 0l)
-        (Nx.zeros_at (Nx.beside t0) dtype [||])
-        (fraction (Nx.sub_s i 1l))
-    in
-    let sigma1 = fraction i in
-    let t, t_end, h = step_times t0 t1 span sigma0 sigma1 in
-    let { next = v; stages = ks; evaluations; _ } =
-      step ~stages:(tol, Stated) fn y m f t t_end h v (Some k)
-    in
-    (v, (ks.(stages - 1), (Nx.add_s i 1l, Nx.add evals evaluations)))
+  (* The state at a time on the extension of the step from [(t, v)] to [t_end]
+     by [h], [k] the field at its start, and the evaluations taking it costs. *)
+  let along stages f ((t, (t_end, h)), (v, k)) =
+    let stepped = step ~stages:(tol, stages) fn y m f t t_end h v (Some k) in
+    let ks = extended ext stepped in
+    ((fun at -> extension y ext h v ks (Nx.div (Nx.sub at t) h)), stepped)
   in
-  let last = Nx.sub_s s.accepted 1l in
-  let v_a, (k_a, (_, replayed)) =
-    Rune.iterate
-      Nx.Ptree.(pair y (pair y (pair tensor tensor)))
-      ~max:budget
-      ~until:(fun (_, (_, (i, _))) -> Nx.greater_equal i last)
-      replay
-      (y0, (eval fn y f t0 y0, (int32 0l, int32 1l)))
-  in
-  (* The last accepted step, of zero length when there is none: the step that
-     holds a crossing. *)
-  let sigma0 =
-    Nx.where
-      (Nx.greater_equal_s s.accepted 2l)
-      (fraction (Nx.sub_s s.accepted 2l))
-      (Nx.zeros_at (Nx.beside t0) dtype [||])
-  and sigma1 =
-    Nx.where
-      (Nx.greater_equal_s s.accepted 1l)
-      (fraction last)
-      (Nx.zeros_at (Nx.beside t0) dtype [||])
-  in
-  let t_a, t_b, h = step_times t0 t1 span sigma0 sigma1 in
-  let { next = v_b; stages = ks; values = zs; evaluations; _ } =
-    step ~stages:(tol, Stated) fn y m f t_a t_b h v_a (Some k_a)
-  in
-  (* The answer evaluates the field once at [t0], then each accepted step
-     again. *)
-  let answered = Nx.add replayed evaluations in
-  let ext = extension_of fn m in
-  let h_safe = Nx.where (Nx.equal_s h 0.) (Nx.ones_like h) h in
-  let at_time t =
-    extension y ext h v_a (ks, zs) (Nx.div (Nx.sub t t_a) h_safe)
+  let searched, taken =
+    along Searched
+      (fun t v -> Nx.Ptree.map y (fun _ x -> Rune.detach x) (f t v))
+      held
   in
   (* The crossing, on detached values: each component that changed sign across
      the step is bracketed on the step's piece to the time's resolution, which
@@ -1644,12 +1580,6 @@ let event y m ~tol ~budget f ~event ~t0 ~t1 y0 =
       (Nx.not_equal signs before)
   in
   let crossing = Nx.any crossed in
-  let detached v = Nx.Ptree.map y (fun _ x -> Rune.detach x) v in
-  let ta = Rune.detach t_a and hd = Rune.detach h_safe in
-  let tb = Rune.detach t_b in
-  let vd = detached v_a
-  and ksd = Array.map detached ks
-  and zsd = Array.map detached zs in
   let eye =
     Nx.cast dtype
       (Nx.equal
@@ -1663,8 +1593,7 @@ let event y m ~tol ~budget f ~event ~t0 ~t1 y0 =
     let all =
       Rune.vmap
         Nx.Ptree.(tensor @-> returns tensor)
-        (fun t ->
-          watch t (extension y ext hd vd (ksd, zsd) (Nx.div (Nx.sub t ta) hd)))
+        (fun t -> Rune.detach (watch t (searched t)))
         ts
     in
     let e = Nx.sum ~axes:[ 1 ] (Nx.mul all eye) in
@@ -1685,7 +1614,7 @@ let event y m ~tol ~budget f ~event ~t0 ~t1 y0 =
     Nx.logical_and crossed (Nx.equal_s st (Solution.code Converged))
   in
   let past = Nx.where (Nx.equal (Nx.sign fa) signs) a b in
-  let direction = Nx.sign (Rune.detach span) in
+  let direction = Nx.sign (Rune.detach (Nx.sub t1 t0)) in
   let key =
     Nx.where found
       (Nx.mul (Nx.sub past ta) direction)
@@ -1701,32 +1630,50 @@ let event y m ~tol ~budget f ~event ~t0 ~t1 y0 =
       (Nx.scalar_at (Nx.beside t0) Nx.int32 (Solution.code Stalled))
       s.status
   in
-  let s = { s with status } in
-  let ok = Nx.equal_s status (Solution.code Converged) in
+  let s = { s with status; evals = Nx.add s.evals taken.evaluations } in
+  let time = Nx.where crossing (pick past) (Rune.detach t1) in
+  let state = choose y crossing (searched time) s.v in
   (* The answer: the crossing's time as a zero of the tracked component on the
-     tracked piece, or [t1] without a crossing, and the state there. *)
+     tracked step, and the state there; without a crossing, [t1] and the state
+     after the last step. The steps before the crossing's are taken in turn, and
+     it alone at the end. *)
   let onehot =
     Nx.cast dtype
       (Nx.equal
          (Nx.arange_at (Nx.beside t0) Nx.int32 0 n 1)
          (Nx.broadcast_to [| n |] c))
   in
-  let time =
-    Rune.root Nx.Ptree.tensor
-      ~residual:(fun t ->
-        Nx.where crossing
-          (Nx.sum (Nx.mul onehot (watch t (at_time t))))
-          (Nx.sub t t1))
-      (fun () -> Nx.where crossing (pick past) t1)
+  let time, state =
+    Elementwise.computed_where
+      Nx.Ptree.(pair tensor y)
+      ~ok:(converged s) (time, state)
+      (fun () ->
+        let before = Nx.sub s.accepted (Nx.cast Nx.int32 crossing) in
+        let states, k, () =
+          replay fn y m (plain f) ~tol ~budget ~at y0
+            { s with counts = Nx.reshape [| 1 |] before }
+        in
+        let v = last y states in
+        Rune.cond
+          Nx.Ptree.(pair tensor y)
+          crossing
+          (fun () ->
+            let zero = Nx.zeros_like before in
+            let t, t_end, h =
+              step_times t0 t1 (Nx.sub t1 t0)
+                (start_fraction s.ends zero before)
+                (scalar_at s.ends before)
+            in
+            let state, _ = along Stated f ((t, (t_end, h)), (v, k)) in
+            let time =
+              Rune.root Nx.Ptree.tensor
+                ~residual:(fun t -> Nx.sum (Nx.mul onehot (watch t (state t))))
+                (fun () -> time)
+            in
+            (time, state time))
+          (fun () -> (t1, v)))
   in
-  let state =
-    Nx.Ptree.map2 y
-      (fun _ x z -> Nx.where (Nx.broadcast_to (Nx.shape x) crossing) x z)
-      (at_time time) v_b
-  in
-  let index = Nx.where crossing c (int32 (-1l)) in
-  let held v = Nx.where (Nx.broadcast_to (Nx.shape v) ok) v (Rune.detach v) in
-  let value = (held time, Nx.Ptree.map y (fun _ x -> held x) state, index) in
+  let value = (time, state, Nx.where crossing c (int32 (-1l))) in
   let error =
     ( Nx.where crossing
         (pick (Nx.div_s (Nx.sub b a) 2.))
@@ -1734,7 +1681,7 @@ let event y m ~tol ~budget f ~event ~t0 ~t1 y0 =
       s.acc,
       int32 0l )
   in
-  report fn m ~tol ~budget ~at (s, disorder) ~value ~error ~answered
+  report fn m ~tol ~budget ~at (s, disorder) ~value ~error
     ~facts:
       [
         Fact ("crossing lost", Nx.cast dtype lost);
@@ -1902,36 +1849,31 @@ let delay y m ~tol ~budget ~pieces f ~lags ~history ~at y0 =
         first = Some (fun mm t v -> f t v (lookup `Right mm (Nx.sub t lags)));
         limit = (fun _ -> Some smallest);
         accept =
-          (fun (starts, (widths, (count, coef))) ~t ~t_end ~h ~v ~ks _ ->
+          (fun (starts, (widths, (count, coef)))
+            ~only
+            ~t
+            ~t_end
+            ~h
+            ~v
+            stepped
+          ->
             let column q = Array.map (fun row -> row.(q)) emb.dense in
             let zeros = Nx.Ptree.map y (fun _ x -> Nx.zeros_like x) v in
             let piece =
               stack y
                 (Array.append [| v |]
-                   (Array.init degree (fun q -> combine y h (column q) zeros ks)))
+                   (Array.init degree (fun q ->
+                        combine y h (column q) zeros stepped.stages)))
             in
-            let at_slot =
-              Nx.equal
-                (Nx.arange_at (Nx.beside at) Nx.int32 0 pieces 1)
-                (Nx.broadcast_to [| pieces |] (slot_of count))
-            in
-            let put rows x =
-              let mask =
-                Nx.reshape
-                  (Array.append [| pieces |] (Array.make (Nx.ndim rows - 1) 1))
-                  at_slot
-              in
-              Nx.where
-                (Nx.broadcast_to (Nx.shape rows) mask)
-                (Nx.broadcast_to (Nx.shape rows) (Nx.unsqueeze ~axes:[ 0 ] x))
-                rows
-            in
-            let starts = put starts t and widths = put widths h in
-            let count = Nx.add_s count 1l in
+            let slot = slot_of count in
+            let starts = put ~only slot t starts
+            and widths = put ~only slot h widths in
+            let count = Nx.add count (Nx.cast Nx.int32 only) in
             ( ( starts,
                 ( widths,
-                  (count, Nx.Ptree.map2 y (fun _ r x -> put r x) coef piece) )
-              ),
+                  ( count,
+                    Nx.Ptree.map2 y (fun _ r x -> put ~only slot x r) coef piece
+                  ) ) ),
               [ (short ~t:t_end (starts, (widths, (count, coef))), Stalled) ] ));
       }
     in
@@ -1977,8 +1919,8 @@ let delay y m ~tol ~budget ~pieces f ~lags ~history ~at y0 =
     let s, _ = search fn `Allowed y m ~tol ~budget memory ~at:sorted y0 in
     let pick v = Nx.Ptree.map y (fun _ x -> Nx.take ~axis:0 rows x) v in
     let t = reached ~at:sorted s in
-    let value, answered = samples fn y m memory ~tol ~budget ~at:sorted y0 s in
-    report fn m ~tol ~budget ~at:sorted (s, disorder) ~answered
+    let value = samples fn y m memory ~tol ~budget ~at:sorted y0 s in
+    report fn m ~tol ~budget ~at:sorted (s, disorder)
       ~facts:
         [
           Fact ("lags not positive", Nx.cast dtype (Nx.less_equal_s smallest 0.));

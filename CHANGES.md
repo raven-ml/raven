@@ -707,8 +707,10 @@ next wait on another device set.
 A solve searches on detached values, then states its answer by its equation,
 and rune differentiates that statement. A zero or a minimum is stated through
 `Rune.root`, an integral by its rule over the final partition and an ODE
-solution by its accepted steps taken again. The zero `x` of `x³ − c` that
-`Root.bracket` finds has the derivative `1 / (3 x²)` in `c`, whatever steps
+solution by its accepted steps. Those run again only inside a
+differentiation, so a solve outside one costs its search, whatever its budget.
+The zero `x` of `x³ − c` that `Root.bracket` finds has the derivative
+`1 / (3 x²)` in `c`, whatever steps
 the search took. A lane that did not converge has a zero derivative, and
 `Minimize.nelder_mead` gives none. When the function that `Root.bracket`
 searches runs `Ode.event`, `Rune.grad` through the solve raises

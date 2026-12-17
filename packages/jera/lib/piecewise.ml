@@ -272,29 +272,24 @@ let adapt s ~degree ~tol ~budget f a b =
     in
     { s; breaks; coefficients = c; extension = Cheb.Bounded }
   in
-  (* The answer interpolates the tracked f at the final pieces' points; a piece
-     it drops is evaluated at the whole range's points, as the search first did,
-     and zeroed. *)
-  let tracked =
-    let level, index, _ = Partition.answer p in
-    fit f (points a b (fractions (sorted level) (sorted index)))
-  in
   let best = series a0 b0 (Nx.Ptree.map s (fun _ x -> sorted x) c) in
-  let answer = series a b tracked in
-  let choose =
-    Nx.Ptree.map2 s (fun _ x y ->
-        Nx.where (Nx.broadcast_to (Nx.shape x) ok) x y)
+  (* The answer interpolates f at the final pieces' points; a piece it drops is
+     evaluated at the whole range's points, as the search first did, and
+     zeroed. *)
+  let breaks, coefficients =
+    Elementwise.computed_where
+      Nx.Ptree.(pair tensor s)
+      ~ok
+      (best.breaks, best.coefficients)
+      (fun () ->
+        let level, index, _ = Partition.answer p in
+        let answer =
+          series a b
+            (fit f (points a b (fractions (sorted level) (sorted index))))
+        in
+        (answer.breaks, answer.coefficients))
   in
-  let value =
-    {
-      answer with
-      breaks =
-        Nx.where
-          (Nx.broadcast_to (Nx.shape answer.breaks) ok)
-          answer.breaks best.breaks;
-      coefficients = choose answer.coefficients best.coefficients;
-    }
-  in
+  let value = { best with breaks; coefficients } in
   let error =
     {
       best with
@@ -322,8 +317,7 @@ let adapt s ~degree ~tol ~budget f a b =
     ~settings:
       (Format.asprintf "degree %d, tol %a, budget %d" degree Tol.pp tol budget)
     ~spent:{ used = p.used; unit = "pieces"; budget }
-    ~fix ~value ~error ~status:st
-    ~evaluations:(Nx.add_s n (Int32.of_int (m * budget)))
+    ~fix ~value ~error ~status:st ~evaluations:n
     ~facts:[ Fact ("worst from", worst_from); Fact ("worst to", worst_to) ]
     ()
 

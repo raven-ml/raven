@@ -254,8 +254,6 @@ let refine s ~at ~budget ~lanes ~dims ~cost ~evaluate ~point ~verdict =
     ~until:(fun p -> Nx.logical_not (Nx.any (Elementwise.searching p.status)))
     step initial
 
-let padded budget = chunk * ((budget + chunk - 1) / chunk)
-
 let answer p =
   let ok = Nx.equal_s p.status (Solution.code Converged) in
   let used = in_use p in
@@ -268,7 +266,7 @@ let answer p =
 
 let integrate p f =
   let budget = Nx.dim 0 p.error in
-  let padded = padded budget in
+  let padded = chunk * ((budget + chunk - 1) / chunk) in
   let pad v =
     if padded = budget then v
     else

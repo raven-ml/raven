@@ -41,3 +41,20 @@ let state fn ~ok r x =
     (fun () -> x)
 
 let accepted tol ~e ~y = Nx.less_equal_s (Tol.ratio tol ~e ~y) 1.
+
+let computed (type s d) (s : (s, d) Nx.Ptree.t) (v : s) f =
+  let minus (type a b) _ (y : (a, b, d) Nx.t) (x : (a, b, d) Nx.t) =
+    match Nx.Dtype.kind (Nx.dtype y) with
+    | Float | Complex -> Nx.sub y x
+    | Signed | Unsigned | Boolean -> y
+  in
+  Rune.root s
+    ~linear_solve:(fun _ b -> b)
+    ~residual:(fun y -> Nx.Ptree.map2 s minus y (f ()))
+    (fun () -> v)
+
+let computed_where s ~ok v f =
+  computed s v (fun () ->
+      Nx.Ptree.map2 s
+        (fun _ x v -> Nx.where (Nx.broadcast_to (Nx.shape x) ok) x v)
+        (f ()) v)

@@ -392,14 +392,15 @@ let adaptive r ~tol ~budget f range =
         ( Nx.logical_not (Nx.isfinite total),
           Elementwise.accepted tol ~e:(Partition.sum live p.error) ~y:total ))
   in
-  let ok = Nx.equal_s p.status (Solution.code Converged) in
-  (* The answer: the rule over the final partition, tracked. *)
-  let total =
-    Partition.integrate p (fun level index -> fst (pieces f range level index))
-  in
   let live = Partition.in_use p in
   let estimate = Partition.sum live p.data
   and error = Partition.sum live p.error in
+  (* The answer: the rule over the final partition. *)
+  let value =
+    Elementwise.computed Nx.Ptree.tensor estimate (fun () ->
+        Partition.integrate p (fun level index ->
+            fst (pieces f range level index)))
+  in
   Solution.v ~fn
     ~settings:
       (Format.asprintf "rule %s, tol %a, budget %d" r.name Tol.pp tol budget)
@@ -413,10 +414,7 @@ let adaptive r ~tol ~budget f range =
            "A piece cannot be bisected further: the integrand has a \
             singularity inside the range; split the range there, or use \
             Quad.tanh_sinh for one at an end.")
-    ~value:(Nx.where ok total estimate)
-    ~error ~status:p.status
-    ~evaluations:
-      (Nx.add_s p.evaluations (Int32.of_int (m * Partition.padded budget)))
+    ~value ~error ~status:p.status ~evaluations:p.evaluations
     ~facts:
       (range_facts range
       @ [ Fact ("estimate", estimate); Fact ("error", error) ])
@@ -692,22 +690,25 @@ let tanh_sinh ~tol f range =
   in
   let ok = Nx.equal_s st (Solution.code Converged) in
   (* The answer: 2^-K times the terms of every level up to each lane's final
-     level K, tracked, chunk by chunk. A lane that did not converge takes no
-     term, so its derivative is zero. *)
-  let chunk_sum total (k, (s, (u, w))) =
-    let live =
-      Nx.logical_and ok (Nx.less_equal (Nx.broadcast_to lanes k) final)
+     level K, chunk by chunk. A lane that did not converge takes no term, so its
+     derivative is zero. *)
+  let value =
+    Elementwise.computed Nx.Ptree.tensor current @@ fun () ->
+    let chunk_sum total (k, (s, (u, w))) =
+      let live =
+        Nx.logical_and ok (Nx.less_equal (Nx.broadcast_to lanes k) final)
+      in
+      let t = terms fn f range ~live (column s, column u, column w) in
+      (Nx.add total (Nx.sum ~axes:[ 0 ] t), ())
     in
-    let t = terms fn f range ~live (column s, column u, column w) in
-    (Nx.add total (Nx.sum ~axes:[ 0 ] t), ())
+    let total, () =
+      Rune.scan Nx.Ptree.tensor
+        Nx.Ptree.(pair tensor (pair tensor (pair tensor tensor)))
+        Nx.Ptree.unit chunk_sum ~init:zeros
+        (levels, (side, (offset, weight)))
+    in
+    Nx.mul total (Nx.exp2 (Nx.neg (Nx.cast dtype final)))
   in
-  let total, () =
-    Rune.scan Nx.Ptree.tensor
-      Nx.Ptree.(pair tensor (pair tensor (pair tensor tensor)))
-      Nx.Ptree.unit chunk_sum ~init:zeros
-      (levels, (side, (offset, weight)))
-  in
-  let answer = Nx.mul total (Nx.exp2 (Nx.neg (Nx.cast dtype final))) in
   let error = Nx.abs (Nx.sub current prev) in
   Solution.v ~fn
     ~settings:(Format.asprintf "tol %a" Tol.pp tol)
@@ -718,9 +719,7 @@ let tanh_sinh ~tol f range =
             above the tolerance: the integrand decays too slowly at an end, or \
             the tolerance is below the dtype's reach. Scale the variable so \
             the integrand's width is near 1.")
-    ~value:(Nx.where ok answer current)
-    ~error ~status:st
-    ~evaluations:(Nx.add_s n (Int32.of_int (n_chunks * de_chunk)))
+    ~value ~error ~status:st ~evaluations:n
     ~facts:
       (range_facts range @ [ Fact ("estimate", current); Fact ("error", error) ])
     ()
@@ -888,17 +887,17 @@ let cubature ~tol ~budget f (box : (_, 'd) Box.t) =
         ( Nx.logical_not (Nx.isfinite total),
           Elementwise.accepted tol ~e:(Partition.sum live b.error) ~y:total ))
   in
-  let ok = Nx.equal_s b.status (Solution.code Converged) in
-  (* The answer: the degree-7 rule over the final partition, tracked. *)
-  let total =
-    Partition.integrate b (fun levels indices ->
-        let lo, hi = bounds box.lo box.hi levels indices in
-        let s7, _, _ = sums f lo hi in
-        s7)
-  in
   let live = Partition.in_use b in
   let estimate = Partition.sum live b.data
   and error = Partition.sum live b.error in
+  (* The answer: the degree-7 rule over the final partition. *)
+  let value =
+    Elementwise.computed Nx.Ptree.tensor estimate (fun () ->
+        Partition.integrate b (fun levels indices ->
+            let lo, hi = bounds box.lo box.hi levels indices in
+            let s7, _, _ = sums f lo hi in
+            s7))
+  in
   Solution.v ~fn
     ~settings:(Format.asprintf "tol %a, budget %d" Tol.pp tol budget)
     ~spent:{ used = b.used; unit = "boxes"; budget }
@@ -910,11 +909,7 @@ let cubature ~tol ~budget f (box : (_, 'd) Box.t) =
          ~stalled:
            "A box cannot be bisected further: the integrand has a singularity \
             inside the box.")
-    ~value:(Nx.where ok total estimate)
-    ~error ~status:b.status
-    ~evaluations:
-      (Nx.add_s b.evaluations
-         (Int32.of_int (n_points * Partition.padded budget)))
+    ~value ~error ~status:b.status ~evaluations:b.evaluations
     ~facts:[ Fact ("estimate", estimate); Fact ("error", error) ]
     ()
 
@@ -1099,33 +1094,37 @@ let qmc key ~tol ~budget f (box : (_, 'd) Box.t) =
           ) ) )
   in
   let ok = Nx.equal_s st (Solution.code Converged) in
-  (* The answer: the volume times the mean over each lane's final points,
-     tracked, chunk by chunk. A chunk the answer drops, past a lane's last or of
-     a lane that did not converge, is evaluated where the search began, Sobol
-     point 0 under each shift, which is the shift itself, and adds zero, so
-     neither its value nor its derivative reaches the sum. *)
-  let first =
-    Nx.reshape
-      (Array.concat [ [| 1; shifts |]; Array.make (rank - 1) 1; [| d |] ])
-      (unit_points dtype shift)
-  in
-  let sum_chunk total j =
-    let keep =
+  (* The answer: the volume times the mean over each lane's final points, chunk
+     by chunk. A chunk the answer drops, past a lane's last or of a lane that
+     did not converge, is evaluated where the search began, Sobol point 0 under
+     each shift, which is the shift itself, and adds zero, so neither its value
+     nor its derivative reaches the sum. *)
+  let value =
+    Elementwise.computed Nx.Ptree.tensor estimate @@ fun () ->
+    let first =
       Nx.reshape
-        (Array.append [| 1; 1 |] lanes)
-        (Nx.logical_and ok (Nx.less (per_lane j) used))
+        (Array.concat [ [| 1; shifts |]; Array.make (rank - 1) 1; [| d |] ])
+        (unit_points dtype shift)
     in
-    let u = Nx.where (Nx.unsqueeze ~axes:[ -1 ] keep) (unit_chunk j) first in
-    let y = values f box.lo box.hi u in
-    let y = Nx.where keep y (Nx.zeros_like y) in
-    (Nx.add total (Nx.sum ~axes:[ 0; 1 ] y), ())
+    let sum_chunk total j =
+      let keep =
+        Nx.reshape
+          (Array.append [| 1; 1 |] lanes)
+          (Nx.logical_and ok (Nx.less (per_lane j) used))
+      in
+      let u = Nx.where (Nx.unsqueeze ~axes:[ -1 ] keep) (unit_chunk j) first in
+      let y = values f box.lo box.hi u in
+      let y = Nx.where keep y (Nx.zeros_like y) in
+      (Nx.add total (Nx.sum ~axes:[ 0; 1 ] y), ())
+    in
+    let total, () =
+      Rune.scan Nx.Ptree.tensor Nx.Ptree.tensor Nx.Ptree.unit sum_chunk
+        ~init:zeros
+        (Nx.arange_at at Nx.int32 0 budget 1)
+    in
+    let count = Nx.mul_s (Nx.cast dtype used) (float (qmc_chunk * shifts)) in
+    Nx.mul (Nx.div total count) (volume box.lo box.hi)
   in
-  let total, () =
-    Rune.scan Nx.Ptree.tensor Nx.Ptree.tensor Nx.Ptree.unit sum_chunk
-      ~init:zeros
-      (Nx.arange_at at Nx.int32 0 budget 1)
-  in
-  let count = Nx.mul_s (Nx.cast dtype used) (float (qmc_chunk * shifts)) in
   Solution.v ~fn
     ~settings:(Format.asprintf "tol %a, budget %d" Tol.pp tol budget)
     ~spent:{ used; unit = "chunks"; budget }
@@ -1135,14 +1134,7 @@ let qmc key ~tol ~budget f (box : (_, 'd) Box.t) =
            "Raise the budget or loosen tol: the standard error of a smooth \
             integrand falls about as the inverse of the point count."
          ~stalled:"")
-    ~value:
-      (Nx.where ok
-         (Nx.mul (Nx.div total count) (volume box.lo box.hi))
-         estimate)
-    ~error ~status:st
-    ~evaluations:
-      (Nx.mul_s
-         (Nx.add_s used (Int32.of_int budget))
-         (Int32.of_int (qmc_chunk * shifts)))
+    ~value ~error ~status:st
+    ~evaluations:(Nx.mul_s used (Int32.of_int (qmc_chunk * shifts)))
     ~facts:[ Fact ("estimate", estimate); Fact ("error", error) ]
     ()

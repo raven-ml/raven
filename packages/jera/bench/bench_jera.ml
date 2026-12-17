@@ -251,6 +251,25 @@ let sample =
     rows = all;
   }
 
+(* 10³ decays y' = −y² from their own states, each lane choosing its own steps,
+   under a budget of 10⁴ of which they take some tens: a solve costs the steps
+   it takes, whatever its budget. *)
+let lanes_budget =
+  {
+    id = "ode-solve-tsit5-1k-lanes-budget-10k";
+    f =
+      Rune.vmap
+        Nx.Ptree.(tensor @-> returns tensor)
+        (fun y ->
+          Solution.get
+            (Ode.solve Nx.Ptree.tensor Ode.tsit5 ~tol:(Tol.rel 1e-6)
+               ~budget:10_000
+               (fun _ y -> Nx.neg (Nx.square y))
+               ~t0:(Nx.scalar f64 0.) ~t1:(Nx.scalar f64 10.) y));
+    x = (fun () -> Nx.linspace f64 0.001 1. 1_000);
+    rows = [ Compiled ];
+  }
+
 (* The same pendulums as a path, evaluated at 101 times. *)
 let path =
   {
@@ -684,6 +703,7 @@ let workloads =
     cubature;
     adapt;
     sample;
+    lanes_budget;
     path;
     event;
     delay;

@@ -647,14 +647,10 @@ let adapt_tests =
     test "budget pieces end it Budget_spent" (fun () ->
         equal Oracle.status_t Budget_spent
           (Oracle.status (adapt ~budget:3 kink 0. 1.)));
-    test "evaluations count the search's pieces and the answer's budget"
-      (fun () ->
-        (* Budget 3 at degree 8: 2·3 − 1 pieces searched, then 3 again, 9 points
-           each. *)
+    test "evaluations count the pieces searched" (fun () ->
+        (* Budget 3 at degree 8: 2·3 − 1 pieces of 9 points each. *)
         let s = adapt ~budget:3 kink 0. 1. in
-        equal int32
-          (Int32.of_int (9 * (5 + 3)))
-          (Nx.item [] (Solution.evaluations s)));
+        equal int32 (Int32.of_int (9 * 5)) (Nx.item [] (Solution.evaluations s)));
     test "a non-finite value ends it Not_finite" (fun () ->
         (* The midpoint 0.5 of [0, 1] is a node at degree 8. *)
         let s = adapt (fun x -> Nx.recip (Nx.sub_s x 0.5)) 0. 1. in
@@ -678,14 +674,13 @@ let adapt_tests =
     test "a piece at level 62 ends it Stalled" (fun () ->
         (* √x looks the same on [0, 2^−L] at every L, so its tail there never
            meets a relative tol, and floats never run out near 0: only the level
-           stops it, at 63 pieces, which evaluate 9 (2 · 63 − 1 + 400)
-           points. *)
+           stops it, at 63 pieces, which evaluate 9 (2 · 63 − 1) points. *)
         let s =
           Piecewise.adapt Nx.Ptree.tensor ~degree:8 ~tol:(Tol.rel 1e-10)
             ~budget:400 Nx.sqrt (scalar 0.) (scalar 1.)
         in
         equal Oracle.status_t Stalled (Oracle.status s);
-        equal int32 4725l (Nx.item [] (Solution.evaluations s)));
+        equal int32 1125l (Nx.item [] (Solution.evaluations s)));
     test "its empty pieces extend from its last real piece" (fun () ->
         (* Beyond b the last piece of positive width continues, e^x to 1e-6 a
            little past the end. *)

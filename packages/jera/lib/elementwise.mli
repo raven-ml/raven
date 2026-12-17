@@ -28,6 +28,16 @@ val state :
     with one more product, raising [Invalid_argument] naming [fn] where it
     misses: [r] read another element. *)
 
+val computed : ('a, 'd) Nx.Ptree.t -> 'a -> (unit -> 'a) -> 'a
+(** [computed s v f] is the detached [v] a search found, stated to be what
+    [f ()] computes: the root of [v - f ()], whose derivative is [f ()]'s. [f]
+    runs only inside a differentiation. *)
+
+val computed_where :
+  ('a, 'd) Nx.Ptree.t -> ok:'d Nx.bool_t -> 'a -> (unit -> 'a) -> 'a
+(** [computed_where s ~ok v f] is {!computed}[ s v f] where the scalar [ok]
+    holds, and [v] with a zero derivative elsewhere. *)
+
 val accepted :
   Tol.t -> e:(float, 'b, 'd) Nx.t -> y:(float, 'b, 'd) Nx.t -> 'd Nx.bool_t
 (** [accepted tol ~e ~y] is [true] where the error [e] at [y] meets [tol], each

@@ -82,10 +82,6 @@ val worst :
 (** [worst p ~point] is, per lane, the ends of the box of largest error along
     its split axis, mapped by [point] as {!refine} maps them. *)
 
-val padded : int -> int
-(** [padded budget] is the slots {!integrate} evaluates for [budget] slots:
-    [budget] rounded up to a whole number of chunks of 32. *)
-
 val answer : ('q, 'b, 'd) t -> 'd Nx.int32_t * 'd Nx.int64_t * 'd Nx.bool_t
 (** [answer p] is the slots an answer evaluates: each slot's level and index,
     and whether the answer keeps it. A slot it drops, unused or of a lane that
@@ -99,5 +95,5 @@ val integrate :
   (float, 'b, 'd) Nx.t
 (** [integrate p f] is the sum of [f level index] over the slots {!answer}
     keeps, [f] taking a chunk of [k] boxes per lane and returning [[k] @ lanes].
-    The chunks run under a {!Rune.scan}, so reverse mode keeps one chunk's
-    values. *)
+    It evaluates every slot, in chunks of 32 under a {!Rune.scan}, so reverse
+    mode keeps one chunk's values. *)

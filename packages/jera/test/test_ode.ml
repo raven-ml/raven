@@ -904,8 +904,7 @@ let solve =
         List.iter
           (fun sub -> contains ~sub report)
           [ "Jera.Ode.solve"; "tsit5"; "budget 3"; "3 of 3" ]);
-    cases
-      "evaluations count the first step's two, each attempt's and the answer's"
+    cases "evaluations count the first step's two and each attempt's"
       ~id:(fun (n, _, _) -> n)
       [
         ("bs3", embedded Ode.bs3, 3);
@@ -924,7 +923,7 @@ let solve =
         in
         equal Oracle.status_t Budget_spent (Oracle.status s);
         equal int32
-          (Int32.of_int (2 + (3 * per_step) + 1 + (3 * per_step)))
+          (Int32.of_int (2 + (3 * per_step)))
           (Nx.item [] (Solution.evaluations s)));
     test "a leaf that is not a float is carried unchanged" (fun () ->
         let s = Nx.Ptree.(pair tensor tensor) in
@@ -1613,6 +1612,33 @@ let event =
           (Oracle.tensor ~rel:1e-8 ())
           (scalar (-1. /. (gravity *. reaches 10. 3.)))
           g);
+    cases "a compiled gradient in a rate each stage reads"
+      ~id:(fun (name, _) -> name)
+      [ ("bs3", `Bs3); ("tsit5", `Tsit5) ]
+      (fun (_, m) ->
+        (* y = e^(−a t) falls to 1/2 at t = ln 2 / a, for a the first of 64
+           rates. *)
+        let time rates =
+          let solve m =
+            Ode.event one m
+              ~tol:(Tol.v ~rel:1e-9 ~abs:1e-12)
+              ~budget:2000
+              (fun _ y -> Nx.neg (Nx.mul (Nx.get [ 0 ] rates) y))
+              ~event:(fun _ y -> Nx.sub_s y 0.5)
+              ~t0:(scalar 0.) ~t1:(scalar 5.) (scalar 1.)
+          in
+          let t, _, _ =
+            Solution.get
+              (match m with `Bs3 -> solve Ode.bs3 | `Tsit5 -> solve Ode.tsit5)
+          in
+          t
+        in
+        Compiled.here ();
+        let g = Rune.jit' (Rune.grad' time) (Nx.full f64 [| 64 |] 2.) in
+        equal
+          (Oracle.tensor ~rel:1e-7 ())
+          (scalar (-.log 2. /. 4.))
+          (Nx.get [ 0 ] g));
     test "grad of the time in t0 is 1 for a field that ignores time" (fun () ->
         let g =
           Rune.grad'
@@ -1697,6 +1723,29 @@ let event =
         in
         equal (Oracle.tensor ~rel:5e-12 ()) (scalar (reaches 10. 0.)) t;
         equal (Oracle.tensor ()) (index 0l) i);
+    cases "over no time, the state is the initial one, and so its derivative"
+      ~id:fst
+      [ ("tsit5", `Tsit5); ("kvaerno5", `Kvaerno5) ]
+      (fun (_, m) ->
+        let ends y0 =
+          let solve m =
+            Ode.event one m ~tol:(Tol.rel 1e-6) ~budget:20
+              (decay (scalar 1.))
+              ~event:(fun _ y -> Nx.sub_s y 0.5)
+              ~t0:(scalar 1.) ~t1:(scalar 1.) y0
+          in
+          let t, y, i =
+            Solution.get
+              (match m with
+              | `Tsit5 -> solve Ode.tsit5
+              | `Kvaerno5 -> solve (kvaerno (decay (scalar 1.))))
+          in
+          equal (Oracle.tensor ()) (index (-1l)) i;
+          equal (Oracle.tensor ()) (scalar 1.) (Rune.detach t);
+          y
+        in
+        equal (Oracle.tensor ()) (scalar 2.) (ends (scalar 2.));
+        equal (Oracle.tensor ()) (scalar 1.) (Rune.grad' ends (scalar 2.)));
     test "an event of no component raises before any step" (fun () ->
         let calls = ref 0 in
         let counted t y =

@@ -104,13 +104,15 @@
       tolerance, a budget) is a solve and returns a {!Solution.t}, with a status
       per lane; one that cannot is a formula and returns its value, and its
       derivative is the composition's.
-    - {b Searches and answers.} A solve searches on detached values, then states
-      its answer from the search's decisions: a zero or a minimum by its
-      equation through {!Rune.root}, an integral by its rule over the final
-      partition, a flow by its accepted steps taken again, a fit by its final
-      pieces. The derivative is the answer's: no search is differentiated, and a
-      lane that did not converge has a zero derivative, under the condition its
-      section states where one does.
+    - {b Searches and answers.} A solve searches on detached values and returns
+      what it found, stated through {!Rune.root} to be what its decisions make
+      it: a zero or a minimum by its equation, an integral by its rule over the
+      final partition, a flow by its accepted steps, a fit by its final pieces.
+      The derivative is the statement's: no search is differentiated, and a lane
+      that did not converge has a zero derivative, under the condition its
+      section states where one does. The statement is computed only inside a
+      differentiation, over the whole [budget] where its section says so; a
+      solve outside one costs its search.
     - {b Tags.} A method's tag says which drivers take it: [`Formula] runs in a
       formula, [`Embedded] estimates its error and drives a solve. An impossible
       pairing is a type error.
@@ -239,9 +241,9 @@ module Solution : sig
       solve defines it: an estimate, never a bound. *)
 
   val evaluations : ('a, 'd) t -> 'd Nx.int32_t
-  (** [evaluations s] is each lane's count of the points at which the call
-      evaluated the problem's function for it, the answer's final pass included,
-      of the lanes' shape. *)
+  (** [evaluations s] is each lane's count of the points at which the solve
+      evaluated the problem's function for it, of the lanes' shape. A
+      derivative's evaluations are not counted. *)
 
   val ptree : ('a, 'd) Nx.Ptree.t -> (('a, 'd) t, 'd) Nx.Ptree.t
   (** [ptree s] is the structure of answers of structure [s], so a compiled
@@ -1063,15 +1065,15 @@ module Quad : sig
   (** {1:solves Solves}
 
       Each solve is elementwise: every element of the range is its own integral,
-      with its own status. Its search runs on detached values; the answer of a
-      converged element is its rule over its final decisions, tracked, so its
-      derivative is that rule's, and an element that did not converge returns
-      its detached best estimate: its last finite one, or 0 if it had none. A
-      point the answer drops (an element that did not converge, an unused piece,
-      box or chunk, a padding node) is evaluated where the element's search
-      began and adds zero, so an element that did not converge has a zero
-      derivative wherever the integrand and its derivative are finite at the
-      first points its search evaluated. *)
+      with its own status. Its search runs on detached values. A converged
+      element's integral is stated to be its rule over its final decisions, so
+      its derivative is that rule's, and an element that did not converge
+      returns its detached best estimate: its last finite one, or 0 if it had
+      none. A point the derivative drops (an element that did not converge, an
+      unused piece, box or chunk, a padding node) is evaluated where the
+      element's search began and adds zero, so an element that did not converge
+      has a zero derivative wherever the integrand and its derivative are finite
+      at the first points its search evaluated. *)
 
   val adaptive :
     [> `Embedded ] Rule.t ->
@@ -1092,13 +1094,13 @@ module Quad : sig
       float strictly inside, ends [Stalled]; a non-finite sum ends it
       [Not_finite]; [budget] pieces end it [Budget_spent]. A feature narrower
       than the first rule's nodes can be invisible to every estimate, and an
-      element can converge without it. {b Cost.} [2n + 1] points per piece the
-      search evaluates, [2k − 1] pieces for [k] in use, and the answer evaluates
-      [budget] pieces again, rounded up to a multiple of 32, in chunks of 32
-      under a {!Rune.scan}, so reverse mode keeps one chunk's values; an unused
-      piece is the whole range with weight zero. {b Derivative.} The final
-      partition's rule's: the pieces are integers [(level, index)] whose ends
-      are [a + (b − a) index / 2^level], so it reaches the ends.
+      element can converge without it. {b Cost.} [2n + 1] points per piece,
+      [2k − 1] pieces for [k] in use. A derivative evaluates [budget] pieces
+      more, rounded up to a multiple of 32, in chunks of 32 under a
+      {!Rune.scan}, so reverse mode keeps one chunk's values; an unused piece is
+      the whole range with weight zero. {b Derivative.} The final partition's
+      rule's: the pieces are integers [(level, index)] whose ends are
+      [a + (b − a) index / 2^level], so it reaches the ends.
 
       Raises [Invalid_argument] if [budget < 1], or as {!fixed} does. *)
 
@@ -1126,11 +1128,11 @@ module Quad : sig
       end from its argument. {b Error.} [e] is the difference of the last two
       levels and [y] the integral. A lane whose terms at the truncation do not
       fall below the tolerance, or whose finest level does not meet it, ends
-      [Stalled]; a non-finite sum ends it [Not_finite]. {b Cost.} The search
-      evaluates chunks of 64 nodes up to the finest level's, per element, and
-      the answer evaluates every chunk of the dtype's schedule again, those past
-      the element's final level with weight zero. {b Derivative.} That of the
-      sum over the final level, through the ends and the integrand's parameters.
+      [Stalled]; a non-finite sum ends it [Not_finite]. {b Cost.} Chunks of 64
+      nodes up to the final level's, per element. A derivative evaluates every
+      chunk of the dtype's schedule more, those past the element's final level
+      with weight zero. {b Derivative.} That of the sum over the final level,
+      through the ends and the integrand's parameters.
 
       Raises [Invalid_argument] if [f]'s result has another shape than its
       points. *)
@@ -1153,8 +1155,8 @@ module Quad : sig
       level 62 along its axis, or holds no float strictly inside along it, ends
       [Stalled]; a non-finite sum ends it [Not_finite]; [budget] boxes end it
       [Budget_spent]. {b Cost.} [2^d + 2d² + 2d + 1] points per box, [budget]
-      boxes at most per lane, [2k − 1] evaluated for [k] in use, and the answer
-      evaluates [budget] boxes again, rounded up to a multiple of 32, an unused
+      boxes at most per lane, [2k − 1] evaluated for [k] in use. A derivative
+      evaluates [budget] boxes more, rounded up to a multiple of 32, an unused
       one with weight zero. {b Derivative.} The final partition's rule's,
       through the corners and the integrand's parameters.
 
@@ -1184,7 +1186,7 @@ module Quad : sig
       estimate at a fixed point count is unbiased, and the stopped one to within
       its standard error. [budget] chunks end a lane [Budget_spent]. {b Cost.}
       1024 points per chunk, 64 under each of 16 shifts, [budget] chunks at
-      most, and the answer evaluates all [budget] chunks again, those past the
+      most. A derivative evaluates all [budget] chunks more, those past the
       lane's last with weight zero. {b Derivative.} The estimate's over the
       final points, through the corners and the integrand's parameters: an
       estimate of the integral's derivative where the integrand is Lipschitz in
@@ -1356,13 +1358,13 @@ module Piecewise : sig
       last finite partition as its best, or the zero series on [[a, b]] if it
       had none; [budget] pieces end it [Budget_spent]. The error is a series of
       degree 0 on the answer's breaks, each piece's tail. {b Cost.} [degree + 1]
-      evaluations of [f] per piece, [2k − 1] pieces for [k] in use, and the
-      answer evaluates [f] again at the points of all [budget] pieces, an unused
-      piece's inside the range. {b Derivative.} The final partition's
-      interpolant's: its breaks are [a + (b − a) index / 2^level], so it reaches
-      the ends. A piece the answer drops is evaluated at the first points the
-      search evaluated, those of [[a, b]], so a fit that did not converge has a
-      zero derivative wherever [f] and its derivative are finite there.
+      evaluations of [f] per piece, [2k − 1] pieces for [k] in use. A derivative
+      evaluates [f] at the points of all [budget] pieces more, an unused piece's
+      inside the range. {b Derivative.} The final partition's interpolant's: its
+      breaks are [a + (b − a) index / 2^level], so it reaches the ends. A piece
+      the derivative drops is evaluated at the first points the search
+      evaluated, those of [[a, b]], so a fit that did not converge has a zero
+      derivative wherever [f] and its derivative are finite there.
 
       Raises [Invalid_argument] if [degree < 2], [budget < 1], if [a] or [b] is
       not a scalar, or if [f]'s leaves do not start with the points' shape. *)
@@ -1686,8 +1688,9 @@ module Ode : sig
       A solve chooses its steps to meet a tolerance: an embedded method
       estimates each step's local error, and the proportional–integral
       controller of Hairer, Nørsett and Wanner (I, §II.4) sizes the next. The
-      search runs on detached values and records its accepted steps; the answer
-      takes them again with the tracked field.
+      search runs on detached values and records its accepted steps. Its states
+      are stated to be those steps' with the tracked field, which a derivative
+      takes again.
 
       {b Error.} [e] is one step's embedded error, and [y], per component, the
       larger of the step's two states; a step is accepted when [e] meets [tol].
@@ -1703,14 +1706,14 @@ module Ode : sig
       controller keeps [h] inside its stability region, so on a stiff field its
       steps fall to that limit and the budget runs out first. {b Cost.} Choosing
       the first step costs two evaluations, and each attempt the method's
-      evaluations per step. The answer evaluates the field once at the start and
-      each accepted step again; {!Solution.evaluations} counts them all. Reverse
-      mode keeps one state per time of [at] and, while it reverses an interval,
-      its carries: compiled, [budget] of them; eagerly, the steps taken.
-      {b Derivative.} The accepted steps', each a fraction [s] of its interval,
-      [h = (b − a) s]: through the initial state, the times and every tracked
-      value the field reads. A lane that did not converge returns its detached
-      estimate, with a zero derivative. *)
+      evaluations per step. A derivative evaluates the field once more at the
+      start and takes each accepted step again. Reverse mode keeps one state per
+      time of [at] and, while it reverses an interval, its carries: compiled,
+      [budget] of them; eagerly, the steps taken. {b Derivative.} The accepted
+      steps', each a fraction [s] of its interval, [h = (b − a) s]: through the
+      initial state, the times and every tracked value the field reads. A lane
+      that did not converge returns its detached estimate, with a zero
+      derivative. *)
 
   val solve :
     ('y, 'd) Nx.Ptree.t ->
@@ -1784,12 +1787,11 @@ module Ode : sig
       {b Error.} The error is a series of degree 0 on the same breaks: on each
       piece, per component, the sum of the magnitudes of the local estimates of
       the accepted steps through it. {b Stability.} As {!solve}'s. {b Cost.} A
-      solve's search, then its accepted steps taken again with the tracked
-      field, whatever the [budget], which sizes the pieces' storage. Each piece
-      costs [p + 1] combinations of the stages for an extension of order [p].
-      {b Derivative.} The accepted steps' and their extensions', through the
-      initial state, [t0], [t1] and every tracked value the field reads; the
-      breaks move with [t0] and [t1].
+      solve's, and [budget] pieces' storage. Each piece costs [p + 1]
+      combinations of the stages for an extension of order [p]. {b Derivative.}
+      The accepted steps' and their extensions', through the initial state,
+      [t0], [t1] and every tracked value the field reads; the breaks move with
+      [t0] and [t1].
 
       Raises [Invalid_argument] if [budget < 1], if [t0] or [t1] is not a
       scalar, if a leaf of the state is not a float tensor, or as {!march} does
@@ -1843,12 +1845,13 @@ module Ode : sig
       bracket does not converge ends the lane [Stalled]. {b Cost.} A solve's
       search with one evaluation of [event] per attempted step, then the
       crossing's search, at most [2b + 1] iterations for a time of [b] bits,
-      each of which evaluates [event] once per component; the answer takes the
-      accepted steps again. {b Derivative.} The time is stated as a zero of the
-      crossing component [R t = event t (y t)] on the tracked step, so its
-      derivative is [−∂R/∂θ / ∂R/∂t], through the initial state, [t0] and every
-      tracked value the field and [event] read; the state's is the extension's
-      at that time. Without a crossing, the derivative is {!solve}'s.
+      each of which evaluates [event] once per component, on the extension of
+      the last accepted step, which is taken once more. {b Derivative.} The time
+      is stated as a zero of the crossing component [R t = event t (y t)] on the
+      tracked step, so its derivative is [−∂R/∂θ / ∂R/∂t], through the initial
+      state, [t0] and every tracked value the field and [event] read; the
+      state's is the extension's at that time. Without a crossing, the
+      derivative is {!solve}'s.
 
       A compiled function returns the answer as a value of this structure, [s]
       the state's:
@@ -1903,7 +1906,7 @@ module Ode : sig
       may jump where one step ends and the next starts. Each stage reads [lags]
       delayed states, each a binary search of the [pieces] pieces and a series
       of the extension's degree; the carry holds [pieces] pieces, so a compiled
-      reverse keeps [budget × pieces]. {b Derivative.} The answer reads its own
+      reverse keeps [budget × pieces]. {b Derivative.} The steps read their own
       tracked pieces, so the derivative reaches the delayed states, [history],
       the lags and every tracked value [f] reads.
 

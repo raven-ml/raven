@@ -513,13 +513,12 @@ let adaptive_tests =
     test "budget pieces end an element Budget_spent" (fun () ->
         let s = adaptive ~budget:2 Nx.log (unit_range (vec [| 0. |])) in
         equal Oracle.status_t Budget_spent (Oracle.status s));
-    test "evaluations count the search's pieces and the answer's 32" (fun () ->
-        (* Budget 3: 2·3 − 1 pieces searched, then one chunk of 32 pieces, 15
-           points each. *)
+    test "evaluations count the pieces searched" (fun () ->
+        (* Budget 3: 2·3 − 1 pieces of 15 points each. *)
         let s = adaptive ~budget:3 Nx.log (unit_range (vec [| 0. |])) in
         equal Oracle.status_t Budget_spent (Oracle.status s);
         equal (exact ())
-          (Nx.create Nx.int32 [| 1 |] [| Int32.of_int (15 * (5 + 32)) |])
+          (Nx.create Nx.int32 [| 1 |] [| Int32.of_int (15 * 5) |])
           (Solution.evaluations s));
     test "a pole at a node is a non-finite sum" (fun () ->
         (* The 15-point rule's middle node on [0, 1] is 0.5, where 1 / (x − 0.5)
@@ -544,27 +543,27 @@ let adaptive_tests =
         equal (exact ()) (Solution.best spent) (Solution.best failed));
     test "a jump no piece resolves ends Stalled" (fun () ->
         (* Floats near 0.3 are 2^−54 apart, so the piece holding the jump holds
-           none inside at level 54: 55 pieces, which evaluate 15 (2 · 55 − 1 +
-           416) points with the answer's 13 chunks. *)
+           none inside at level 54: 55 pieces, which evaluate 15 (2 · 55 − 1)
+           points. *)
         let s =
           adaptive ~budget:400 ~tol:(Tol.rel 1e-30) jump
             (unit_range (vec [| 0. |]))
         in
         equal Oracle.status_t Stalled (Oracle.status s);
         equal (exact ())
-          (Nx.create Nx.int32 [| 1 |] [| 7875l |])
+          (Nx.create Nx.int32 [| 1 |] [| 1635l |])
           (Solution.evaluations s));
     test "a piece at level 62 ends Stalled" (fun () ->
         (* The worst piece of x^(−½) is [0, 2^−L], whose floats never run out:
-           only the level stops it, at 63 pieces, which evaluate 15 (2 · 63 − 1
-           + 96) points with the answer's 3 chunks. *)
+           only the level stops it, at 63 pieces, which evaluate 15 (2 · 63 − 1)
+           points. *)
         let s =
           adaptive ~budget:80 ~tol:(Tol.rel 1e-30) Nx.rsqrt
             (unit_range (vec [| 0. |]))
         in
         equal Oracle.status_t Stalled (Oracle.status s);
         equal (exact ())
-          (Nx.create Nx.int32 [| 1 |] [| 3315l |])
+          (Nx.create Nx.int32 [| 1 |] [| 1875l |])
           (Solution.evaluations s));
     test "grad in a parameter is the exact integral's" (fun () ->
         (* The derivative's integrand x e^(θx), on the partition chosen for
@@ -702,11 +701,9 @@ let tanh_sinh_tests =
         let best = Solution.best s in
         equal ~msg:"finite" (exact ()) both (Nx.isfinite best);
         equal ~msg:"lane 0" (exact ()) (scalar 0.) (Nx.get [ 0 ] best));
-    test "evaluations count the search's chunks and the whole schedule"
-      (fun () ->
-        (* Lane 0 diverges and searches every chunk of 64 nodes, so it evaluates
-           the schedule twice; lane 1 converges sooner and adds its search's
-           chunks to one pass. *)
+    test "evaluations count the nodes searched, in chunks of 64" (fun () ->
+        (* Lane 0 diverges and searches the whole schedule; lane 1 converges
+           sooner. *)
         let f x =
           let lane i = Nx.slice [ Nx.A; Nx.I i ] x in
           Nx.stack ~axis:1 [ Nx.recip (lane 0); Nx.sqrt (lane 1) ]
@@ -716,10 +713,8 @@ let tanh_sinh_tests =
           (Nx.create Nx.bool [| 2 |] [| false; true |])
           (Solution.ok s);
         let n = Nx.to_array (Solution.evaluations s) in
-        let schedule = Int32.div n.(0) 2l in
-        equal ~msg:"lane 0, in chunks" int32 0l (Int32.rem schedule 64l);
-        equal ~msg:"lane 1's search, in chunks" int32 0l
-          (Int32.rem (Int32.sub n.(1) schedule) 64l);
+        equal ~msg:"lane 0, in chunks" int32 0l (Int32.rem n.(0) 64l);
+        equal ~msg:"lane 1, in chunks" int32 0l (Int32.rem n.(1) 64l);
         less int32 ~than:n.(0) n.(1));
     test "grad in a is 2 / a³" (fun () ->
         equal
@@ -862,12 +857,12 @@ let cubature_tests =
     test "budget boxes end a lane Budget_spent" (fun () ->
         let s = cube ~budget:2 peak2 (unit_box [||] 2) in
         equal Oracle.status_t Budget_spent (Oracle.status s));
-    test "evaluations count the search's boxes and the answer's 32" (fun () ->
-        (* Budget 2 in two dimensions: 2·2 − 1 boxes searched, then one chunk of
-           32 boxes, 2² + 2·2² + 2·2 + 1 = 17 points each. *)
+    test "evaluations count the boxes searched" (fun () ->
+        (* Budget 2 in two dimensions: 2·2 − 1 boxes of 2² + 2·2² + 2·2 + 1 = 17
+           points each. *)
         let s = cube ~budget:2 peak2 (unit_box [| 1 |] 2) in
         equal (exact ())
-          (Nx.create Nx.int32 [| 1 |] [| Int32.of_int (17 * (3 + 32)) |])
+          (Nx.create Nx.int32 [| 1 |] [| Int32.of_int (17 * 3) |])
           (Solution.evaluations s));
     test "a pole at a point is a non-finite sum" (fun () ->
         (* The box's center has x = 0.5. *)
@@ -1010,31 +1005,28 @@ let qmc_tests =
         (* The test is statistical: five standard errors. *)
         equal (Oracle.tensor ~abs:5e-5 ()) (scalar 1.) (Solution.get s));
     test "a converged lane stops at a power of two chunks" (fun () ->
-        let budget = 300 in
         let s =
-          Quad.qmc key ~tol:(Tol.abs 1e-5) ~budget tilted (unit_box [||] 5)
+          Quad.qmc key ~tol:(Tol.abs 1e-5) ~budget:300 tilted (unit_box [||] 5)
         in
         equal Oracle.status_t Converged (Oracle.status s);
-        (* Evaluations are the chunks searched and the answer's [budget], 1024
-           points each. *)
+        (* A chunk is 1024 points. *)
         let n = Int32.to_int (Nx.item [] (Solution.evaluations s)) in
         satisfies ~claim:"a power of two" int
           (fun k -> k > 0 && k land (k - 1) = 0)
-          ((n / 1024) - budget));
+          (n / 1024));
     test "budget chunks end a lane Budget_spent" (fun () ->
         let s =
           Quad.qmc key ~tol:(Tol.abs 1e-300) ~budget:3 product (unit_box [||] 2)
         in
         equal Oracle.status_t Budget_spent (Oracle.status s));
-    test "evaluations count the search's chunks and the answer's budget"
-      (fun () ->
-        (* Budget 3: three chunks of 1024 points searched, then three again. *)
+    test "evaluations count the chunks searched" (fun () ->
+        (* Budget 3: three chunks of 1024 points. *)
         let s =
           Quad.qmc key ~tol:(Tol.abs 1e-300) ~budget:3 product
             (unit_box [| 1 |] 2)
         in
         equal (exact ())
-          (Nx.create Nx.int32 [| 1 |] [| Int32.of_int (1024 * (3 + 3)) |])
+          (Nx.create Nx.int32 [| 1 |] [| Int32.of_int (1024 * 3) |])
           (Solution.evaluations s));
     test "a NaN of f ends a lane Not_finite" (fun () ->
         let s =
@@ -1086,8 +1078,8 @@ let qmc_tests =
     test "a lane that did not converge has a zero derivative" (fun () ->
         (* f is NaN where x₀ > 1 − 2^−12. Under key 1 chunk 0 has no such point
            and a later chunk has one, so the lane ends Not_finite after 8
-           chunks: 1024 (8 + 16) evaluations with the answer's. The answer drops
-           that chunk, where its NaN would meet t's zero cotangent. *)
+           chunks: 1024 · 8 evaluations. The derivative drops that chunk, where
+           its NaN would meet t's zero cotangent. *)
         let edge = 1. -. Float.ldexp 1. (-12) in
         let f t x =
           let c = coord 0 x in
@@ -1102,7 +1094,7 @@ let qmc_tests =
         in
         let t = scalar 1. in
         equal Oracle.status_t Not_finite (Oracle.status (solve t));
-        equal int32 24576l (Nx.item [] (Solution.evaluations (solve t)));
+        equal int32 8192l (Nx.item [] (Solution.evaluations (solve t)));
         equal (exact ()) (scalar 0.)
           (Rune.grad' (fun t -> Solution.best (solve t)) t));
     test "a Not_finite lane's best is its last finite estimate" (fun () ->
