@@ -131,6 +131,30 @@ let description archs =
       |];
   }
 
+(* [description] with a third input, of [bytes] bytes on device 0, that a first
+   step only reads: Polled's [copy] of none of its bytes into memory 0. *)
+let reading ~bytes archs =
+  let t = description archs in
+  let read =
+    G.Submit
+      {
+        device = 0;
+        slots =
+          [| G.Input 2; G.Memory { memory = 0; offset = 0; length = size } |];
+        parts =
+          [|
+            launch ~image:0 ~groups:(fixed 1) "copy"
+              (le64 0 ^ le64 0 ^ le64 0)
+              [| ref_ Read 0 0; ref_ Write 8 1 |];
+          |];
+      }
+  in
+  {
+    t with
+    inputs = Iarray.append t.inputs [| { G.device = 0; bytes } |];
+    steps = Iarray.append [| read |] t.steps;
+  }
+
 (* The most groups of a time's fill, and the most groups a core runs in a
    nanosecond: Polled calls its [fill] once per group, and no core makes more
    than one call a cycle at 8 GHz. A fill of [large] groups thus takes at least

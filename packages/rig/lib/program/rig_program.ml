@@ -2212,11 +2212,14 @@ let run_received w ~program ~region =
                 (B.length b) bytes
           | Some b -> Some b)
     in
-    let input _ =
+    let input i =
       let id = R.int r in
       let first = R.int r in
       let length = R.int r in
       match region id with
+      (* A buffer of no bytes may have no memory on the machine to name. *)
+      | None when length = 0 ->
+          B.create p.devices.((Iarray.get p.t.inputs i).device) 0
       | None -> R.fail r "no memory %d" id
       | Some b -> (
           try B.view b ~first ~length

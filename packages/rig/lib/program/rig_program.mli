@@ -479,11 +479,12 @@ val run_received :
   (Rig.Point.t array, string) result
 (** [run_received w ~program ~region] is {!run} of the program that [program]
     gives for the value [w] starts with, over the frame [w] holds. Each input is
-    the view of [region id] at its offset and length. Where [w]'s times word is
-    an id, it is {!time} instead, which writes each step's time into [region id]
-    as a little-endian 64-bit integer, and is the run's ends
-    ({!section-machines}).
+    the view of [region id] at its offset and length, or, where [region] gives
+    nothing for an input of no bytes, new memory of none on its device. Where
+    [w]'s times word is an id, it is {!time} instead, which writes each step's
+    time into [region id] as a little-endian 64-bit integer, and is the run's
+    ends ({!section-machines}).
 
     [Error why] if [w] is malformed, or [program] or [region] gives nothing for
-    an id it names, or the times' memory is not 8 bytes per step. Otherwise it
-    raises as {!run} or {!time}. *)
+    an id it names, but for such an input, or the times' memory is not 8 bytes
+    per step. Otherwise it raises as {!run} or {!time}. *)

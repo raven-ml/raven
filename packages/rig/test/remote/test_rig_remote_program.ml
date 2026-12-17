@@ -67,6 +67,38 @@ let same_bytes () =
   let far = runs (Array.of_list (polled h)) in
   equal ~msg:"on the agent" (list (pair string string)) local far
 
+(* A run over an input of no bytes, whether memory of none or a view of none,
+   leaves the bytes it leaves here, and the job goes on. *)
+let empty_input () =
+  let runs ds =
+    let p =
+      require_ok ~pp:Format.pp_print_string
+        (G.load
+           (reading ~bytes:0 (archs (with_host ds)))
+           (Iarray.of_array (with_host ds)))
+    in
+    let run empty =
+      let x = far_of_string ds.(1) (String.make size '\000') in
+      let c = far_of_string ds.(0) (le64 0) in
+      let groups, trips = List.hd frames in
+      Array.iter Rig.Point.wait
+        (G.run p { inputs = [| x; c; empty |]; ints = [| groups; trips |] });
+      (read x, read c)
+    in
+    let none = run (Rig.Buffer.create ds.(0) 0) in
+    let some = Rig.Buffer.create ds.(0) 8 in
+    [ none; run (Rig.Buffer.view some ~first:8 ~length:0) ]
+  in
+  let expected = List.hd (model ()) in
+  let same ~msg =
+    equal ~msg (list (pair string string)) [ expected; expected ]
+  in
+  same ~msg:"here" (runs (here ()));
+  with_job @@ fun j _ ->
+  let h = List.hd (Rig_remote.hosts j) in
+  same ~msg:"on the agent" (runs (Array.of_list (polled h)));
+  equal ~msg:"the job's failure" (option string) None (Rig_remote.failed j)
+
 (* A run's answer is the host's point, reached once the run's work there is
    done. *)
 let host_point () =
@@ -736,6 +768,8 @@ let () =
        [
          test "a program leaves the same bytes on an agent's devices as here"
            same_bytes;
+         test "a run on an agent takes an input of no bytes, as one here"
+           empty_input;
          test "a run on an agent is a point of its machine's host" host_point;
          test
            "a time on an agent has each step's duration there, and refuses a \
