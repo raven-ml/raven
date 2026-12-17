@@ -1225,6 +1225,26 @@ let across_linear_stretch m =
          ~tol:(Tol.abs 1e-8) ~budget:200 f
          (vec [| 10.; -8.; 15. |])) )
 
+(* At float16 a sum of squares above 65504 is infinite. The changes of gradient
+   along this problem's steps have such squares, though [f] and its gradient
+   stay below 4000. The trusted minimum is [t], representable. *)
+let stiff_at_float16 =
+  cases "a curvature whose square float16 cannot hold is searched" ~id:fst
+    (let linear () = Linear.cg ~rel:1e-2 ~budget:50 ~precondition:Fun.id in
+     [
+       ("bfgs", Minimize.bfgs ~linear:(linear ()));
+       ("lbfgs", Minimize.lbfgs ~memory:3 ~linear:(linear ()));
+     ])
+    (fun (_, m) ->
+      let create = Nx.create Nx.float16 [| 4 |] in
+      let t = create [| 1.; -1.; 0.5; 2. |] in
+      let root = create [| 245.; 194.; 154.; 122. |] in
+      let f x = Nx.mul_s (Nx.sum (Nx.square (Nx.mul root (Nx.sub x t)))) 0.5 in
+      let start = Nx.add t (create [| -0.05; 0.035; 0.035; -0.05 |]) in
+      let s = Minimize.solve one m ~tol:(Tol.rel 0.01) ~budget:100 f start in
+      equal Oracle.status_t Converged (Oracle.status s);
+      equal (Oracle.tensor ~rel:0.01 ()) t (Solution.get s))
+
 let bfgs_tests =
   [
     test "a step of no curvature leaves its estimate H, and it goes on"
@@ -2724,6 +2744,7 @@ let () =
          group "minima" minima_tests;
          group "error" error_tests;
          group "derivative" derivative_tests;
+         group "quasi-Newton" [ stiff_at_float16 ];
          group "bfgs" bfgs_tests;
          group "lbfgs" lbfgs_tests;
          group "newton" newton_tests;

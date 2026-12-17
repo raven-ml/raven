@@ -429,26 +429,26 @@ linear-gmres-convection-256/eager	alloc_words	exact	3769751
 linear-gmres-convection-256/eager	wall_time	batch=1	n=20	2.294e-02	2.264e-02 2.267e-02 2.269e-02 2.274e-02 2.278e-02 2.278e-02 2.279e-02 2.281e-02 2.286e-02 2.292e-02 2.296e-02 2.296e-02 2.296e-02 2.312e-02 2.318e-02 2.329e-02 2.364e-02 2.514e-02 2.555e-02 2.909e-02
 linear-gmres-convection-256/grad	alloc_words	exact	1512
 linear-gmres-convection-256/grad	wall_time	batch=1	n=20	6.612e-03	6.499e-03 6.532e-03 6.533e-03 6.541e-03 6.545e-03 6.549e-03 6.560e-03 6.580e-03 6.586e-03 6.595e-03 6.629e-03 6.634e-03 6.663e-03 6.672e-03 6.672e-03 6.685e-03 6.686e-03 6.692e-03 6.799e-03 6.952e-03
-minimize-bfgs-convex-16/compiled	alloc_words	exact	1435
-minimize-bfgs-convex-16/compiled	wall_time	batch=128	n=20	4.534e-05	4.029e-05 4.030e-05 4.146e-05 4.213e-05 4.385e-05 4.489e-05 4.508e-05 4.523e-05 4.525e-05 4.529e-05 4.539e-05 4.541e-05 4.572e-05 4.579e-05 4.580e-05 4.608e-05 4.645e-05 4.699e-05 4.878e-05 4.928e-05
-minimize-bfgs-convex-16/eager	alloc_words	exact	906698
-minimize-bfgs-convex-16/eager	wall_time	batch=1	n=20	4.772e-03	4.484e-03 4.554e-03 4.637e-03 4.659e-03 4.692e-03 4.709e-03 4.719e-03 4.751e-03 4.769e-03 4.769e-03 4.776e-03 4.778e-03 4.837e-03 4.848e-03 4.862e-03 4.875e-03 4.875e-03 4.880e-03 4.893e-03 4.950e-03
-minimize-bfgs-convex-16/grad	alloc_words	exact	1512
-minimize-bfgs-convex-16/grad	wall_time	batch=64	n=20	5.568e-05	5.363e-05 5.364e-05 5.368e-05 5.369e-05 5.370e-05 5.370e-05 5.389e-05 5.513e-05 5.516e-05 5.558e-05 5.579e-05 5.621e-05 5.743e-05 6.323e-05 6.338e-05 6.355e-05 6.384e-05 6.395e-05 6.400e-05 6.423e-05
+minimize-bfgs-convex-16/compiled	alloc_words	exact	1151
+minimize-bfgs-convex-16/compiled	wall_time	batch=128	n=20	4.014e-05	3.889e-05 3.928e-05 3.940e-05 3.947e-05 3.982e-05 3.985e-05 3.985e-05 3.987e-05 3.988e-05 4.000e-05 4.027e-05 4.039e-05 4.065e-05 4.067e-05 4.068e-05 4.069e-05 4.071e-05 4.083e-05 4.109e-05 4.140e-05
+minimize-bfgs-convex-16/eager	alloc_words	exact	872312
+minimize-bfgs-convex-16/eager	wall_time	batch=1	n=20	4.543e-03	4.182e-03 4.375e-03 4.390e-03 4.470e-03 4.489e-03 4.502e-03 4.514e-03 4.517e-03 4.525e-03 4.527e-03 4.559e-03 4.563e-03 4.563e-03 4.602e-03 4.616e-03 4.618e-03 4.677e-03 4.716e-03 4.772e-03 4.777e-03
+minimize-bfgs-convex-16/grad	alloc_words	exact	1203
+minimize-bfgs-convex-16/grad	wall_time	batch=128	n=20	5.258e-05	5.180e-05 5.190e-05 5.195e-05 5.197e-05 5.197e-05 5.202e-05 5.207e-05 5.243e-05 5.255e-05 5.257e-05 5.260e-05 5.262e-05 5.275e-05 5.285e-05 5.288e-05 5.296e-05 5.297e-05 5.318e-05 5.358e-05 5.361e-05
 minimize-bracket-1k/compiled	alloc_words	exact	1421
 minimize-bracket-1k/compiled	wall_time	batch=64	n=20	1.438e-04	1.401e-04 1.405e-04 1.405e-04 1.405e-04 1.406e-04 1.406e-04 1.411e-04 1.415e-04 1.425e-04 1.427e-04 1.449e-04 1.463e-04 1.499e-04 1.500e-04 1.500e-04 1.504e-04 1.504e-04 1.508e-04 1.515e-04 1.529e-04
 minimize-bracket-1k/eager	alloc_words	exact	232656
 minimize-bracket-1k/eager	wall_time	batch=1	n=20	1.574e-03	1.443e-03 1.509e-03 1.517e-03 1.519e-03 1.520e-03 1.521e-03 1.537e-03 1.540e-03 1.552e-03 1.569e-03 1.579e-03 1.599e-03 1.600e-03 1.603e-03 1.611e-03 1.612e-03 1.668e-03 1.679e-03 1.744e-03 1.751e-03
-minimize-lbfgs-nnls-200/compiled	alloc_words	exact	1498
-minimize-lbfgs-nnls-200/compiled	wall_time	batch=1	n=20	2.400e-02	2.392e-02 2.393e-02 2.395e-02 2.396e-02 2.396e-02 2.397e-02 2.397e-02 2.397e-02 2.400e-02 2.400e-02 2.400e-02 2.401e-02 2.402e-02 2.402e-02 2.402e-02 2.402e-02 2.402e-02 2.402e-02 2.440e-02 2.583e-02
-minimize-lbfgs-nnls-200/eager	alloc_words	exact	11834254
-minimize-lbfgs-nnls-200/eager	wall_time	batch=1	n=20	1.021e-01	1.014e-01 1.014e-01 1.016e-01 1.017e-01 1.018e-01 1.018e-01 1.020e-01 1.020e-01 1.020e-01 1.021e-01 1.021e-01 1.023e-01 1.023e-01 1.024e-01 1.026e-01 1.026e-01 1.027e-01 1.028e-01 1.029e-01 1.042e-01
-minimize-lbfgs-rosenbrock-64/compiled	alloc_words	exact	1435
-minimize-lbfgs-rosenbrock-64/compiled	wall_time	batch=2	n=20	2.486e-03	2.475e-03 2.477e-03 2.477e-03 2.478e-03 2.478e-03 2.480e-03 2.483e-03 2.484e-03 2.485e-03 2.486e-03 2.487e-03 2.489e-03 2.493e-03 2.494e-03 2.502e-03 2.507e-03 2.513e-03 2.548e-03 2.555e-03 2.564e-03
-minimize-lbfgs-rosenbrock-64/eager	alloc_words	exact	37868234
-minimize-lbfgs-rosenbrock-64/eager	wall_time	batch=1	n=20	1.928e-01	1.920e-01 1.923e-01 1.925e-01 1.927e-01 1.927e-01 1.927e-01 1.927e-01 1.927e-01 1.927e-01 1.928e-01 1.928e-01 1.928e-01 1.928e-01 1.929e-01 1.929e-01 1.930e-01 1.932e-01 1.932e-01 1.933e-01 1.934e-01
-minimize-lbfgs-rosenbrock-64/grad	alloc_words	exact	1512
-minimize-lbfgs-rosenbrock-64/grad	wall_time	batch=2	n=20	2.707e-03	2.695e-03 2.696e-03 2.699e-03 2.699e-03 2.701e-03 2.702e-03 2.704e-03 2.705e-03 2.707e-03 2.707e-03 2.708e-03 2.709e-03 2.709e-03 2.712e-03 2.713e-03 2.716e-03 2.720e-03 2.722e-03 2.775e-03 2.824e-03
+minimize-lbfgs-nnls-200/compiled	alloc_words	exact	1189
+minimize-lbfgs-nnls-200/compiled	wall_time	batch=1	n=20	2.504e-02	2.300e-02 2.319e-02 2.334e-02 2.338e-02 2.342e-02 2.362e-02 2.398e-02 2.404e-02 2.424e-02 2.502e-02 2.506e-02 2.529e-02 2.541e-02 2.541e-02 2.549e-02 2.579e-02 2.603e-02 2.647e-02 2.756e-02 2.858e-02
+minimize-lbfgs-nnls-200/eager	alloc_words	exact	10793179
+minimize-lbfgs-nnls-200/eager	wall_time	batch=1	n=20	1.249e-01	1.166e-01 1.181e-01 1.186e-01 1.189e-01 1.209e-01 1.211e-01 1.227e-01 1.233e-01 1.240e-01 1.248e-01 1.251e-01 1.258e-01 1.261e-01 1.261e-01 1.266e-01 1.280e-01 1.282e-01 1.286e-01 1.315e-01 1.315e-01
+minimize-lbfgs-rosenbrock-64/compiled	alloc_words	exact	1151
+minimize-lbfgs-rosenbrock-64/compiled	wall_time	batch=2	n=20	2.655e-03	2.620e-03 2.623e-03 2.623e-03 2.624e-03 2.628e-03 2.631e-03 2.637e-03 2.644e-03 2.645e-03 2.646e-03 2.665e-03 2.699e-03 2.702e-03 2.702e-03 2.707e-03 2.709e-03 2.709e-03 2.711e-03 2.712e-03 2.719e-03
+minimize-lbfgs-rosenbrock-64/eager	alloc_words	exact	35436286
+minimize-lbfgs-rosenbrock-64/eager	wall_time	batch=1	n=20	1.719e-01	1.707e-01 1.714e-01 1.715e-01 1.716e-01 1.717e-01 1.717e-01 1.718e-01 1.718e-01 1.719e-01 1.719e-01 1.720e-01 1.721e-01 1.721e-01 1.722e-01 1.724e-01 1.738e-01 1.745e-01 1.745e-01 1.749e-01 1.749e-01
+minimize-lbfgs-rosenbrock-64/grad	alloc_words	exact	1203
+minimize-lbfgs-rosenbrock-64/grad	wall_time	batch=2	n=20	2.824e-03	2.802e-03 2.802e-03 2.811e-03 2.813e-03 2.814e-03 2.818e-03 2.818e-03 2.820e-03 2.820e-03 2.823e-03 2.825e-03 2.827e-03 2.831e-03 2.838e-03 2.841e-03 2.842e-03 2.859e-03 2.865e-03 2.893e-03 2.937e-03
 minimize-lm-exponential-200/compiled	alloc_words	exact	1435
 minimize-lm-exponential-200/compiled	wall_time	batch=64	n=20	9.067e-05	8.827e-05 8.848e-05 8.853e-05 8.864e-05 8.865e-05 8.869e-05 8.875e-05 8.924e-05 9.052e-05 9.060e-05 9.074e-05 9.123e-05 9.144e-05 9.732e-05 9.746e-05 9.785e-05 9.801e-05 9.803e-05 9.812e-05 9.850e-05
 minimize-lm-exponential-200/eager	alloc_words	exact	847518

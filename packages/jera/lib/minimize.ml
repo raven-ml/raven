@@ -384,14 +384,23 @@ let balance s y =
   let eta = Nx.exp2 (Nx.floor (Nx.mul_s (Nx.add (half s) (half y)) 0.5)) in
   (Nx.div s eta, Nx.div y eta)
 
+(* [inverse_curvature ~ys y v] is [(yᵀs / yᵀy) v], the initial inverse Hessian
+   of Nocedal and Wright, (6.20), on [v]. It divides by [|y|] twice: a
+   {!balance}d [y] is about the square root of the curvature, so [yᵀy] overflows
+   at float16 from a curvature of [2^16], or less over many components, and
+   would scale the direction to zero. *)
+let inverse_curvature ~ys y v =
+  let size = Search.norm y in
+  Nx.mul (Nx.div ys size) (Nx.div v size)
+
 let outer u v = Nx.mul (Nx.reshape [| -1; 1 |] u) (Nx.reshape [| 1; -1 |] v)
 
-(* BFGS keeps the inverse Hessian's estimate [H], scaled to [yᵀs / yᵀy] before
-   its first update (Nocedal and Wright, (6.20)), and updates it by [H ← (I − ρ
-   s yᵀ) H (I − ρ y sᵀ) + ρ s sᵀ], [ρ = 1 / yᵀs], on a pair of positive
-   curvature, expanded to [H − ρ (s (H y)ᵀ + H y sᵀ) + (ρ² yᵀ H y + ρ) s sᵀ]:
-   one product [H y], added in {!Num.sum_rows}'s fixed order, so that a compiled
-   search rounds as an eager one. Its pairs are {!balance}d. *)
+(* BFGS keeps the inverse Hessian's estimate [H], the {!inverse_curvature}
+   before its first update, and updates it by [H ← (I − ρ s yᵀ) H (I − ρ y sᵀ) +
+   ρ s sᵀ], [ρ = 1 / yᵀs], on a pair of positive curvature, expanded to [H − ρ
+   (s (H y)ᵀ + H y sᵀ) + (ρ² yᵀ H y + ρ) s sᵀ]: one product [H y], added in
+   {!Num.sum_rows}'s fixed order, so that a compiled search rounds as an eager
+   one. Its pairs are {!balance}d. *)
 let bfgs_method at dtype n ~trials evaluate =
   let eye = Nx.eye_at at dtype n in
   let direction (s : _ Search.state) (h, _) =
@@ -433,10 +442,7 @@ let bfgs_method at dtype n ~trials evaluate =
     let curved = Nx.greater_s ys 0. in
     let rho = Nx.recip (Nx.where curved ys (Nx.ones_like ys)) in
     let h =
-      Nx.where
-        (Nx.logical_and first curved)
-        (Nx.mul eye (Nx.mul ys (Nx.recip (Search.dot y y))))
-        h
+      Nx.where (Nx.logical_and first curved) (inverse_curvature ~ys y eye) h
     in
     let hy = Num.matvec h y in
     let h' =
@@ -462,12 +468,12 @@ let bfgs_method at dtype n ~trials evaluate =
 (* L-BFGS keeps the last [m] pairs of positive curvature, {!balance}d, newest
    first, zero in an empty slot. The direction is the two-loop recursion
    (Nocedal, 1980) over them, an empty slot entering neither loop, with the
-   initial inverse Hessian [yᵀs / yᵀy] of the newest pair. In a box its model is
-   the compact representation [B = θ I − W M Wᵀ] of Byrd, Nocedal and Schnabel
-   (1994), [W = [Y, θ S]], [M = [[−D, Lᵀ], [L, θ SᵀS]]⁻¹], [D] the pairs'
-   curvatures and [L] their [sᵢᵀ yⱼ] of [i] newer than [j], with [θ] the newest
-   pair's [yᵀy / yᵀs]; its reduced systems are solved by Sherman, Morrison and
-   Woodbury's formula on the [2m × 2m] matrix. *)
+   {!inverse_curvature} of the newest pair. In a box its model is the compact
+   representation [B = θ I − W M Wᵀ] of Byrd, Nocedal and Schnabel (1994), [W =
+   [Y, θ S]], [M = [[−D, Lᵀ], [L, θ SᵀS]]⁻¹], [D] the pairs' curvatures and [L]
+   their [sᵢᵀ yⱼ] of [i] newer than [j], with [θ] the newest pair's [yᵀy / yᵀs];
+   its reduced systems are solved by Sherman, Morrison and Woodbury's formula on
+   the [2m × 2m] matrix. *)
 let lbfgs_method at dtype n m ~trials evaluate =
   let direction (s : _ Search.state) (ss, (ys, rhos)) =
     let pair i = (Nx.get [ i ] ss, Nx.get [ i ] ys, Nx.get [ i ] rhos) in
@@ -479,13 +485,9 @@ let lbfgs_method at dtype n m ~trials evaluate =
       alphas.(i) <- Nx.mul rho (Search.dot s !q);
       q := Nx.sub !q (Nx.mul alphas.(i) y)
     done;
-    let _, y0, rho0 = pairs.(0) in
-    let gamma =
-      Nx.where (Nx.greater_s rho0 0.)
-        (Nx.recip (Nx.mul rho0 (Search.dot y0 y0)))
-        (Nx.ones_like rho0)
-    in
-    let r = ref (Nx.mul gamma !q) in
+    let _, y, rho = pairs.(0) in
+    let scaled = inverse_curvature ~ys:(Nx.recip rho) y !q in
+    let r = ref (Nx.where (Nx.greater_s rho 0.) scaled !q) in
     for i = m - 1 downto 0 do
       let s, y, rho = pairs.(i) in
       let beta = Nx.mul rho (Search.dot y !r) in
