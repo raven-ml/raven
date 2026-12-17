@@ -2405,6 +2405,80 @@ let test_refused_lost () =
   P.fault p "the engine hung";
   raises_match (lost d) (fun () -> B.create d (32 * kib))
 
+(* A device whose budget is [4 * n] and another of its driver that borrows its
+   memory, with their drivers. *)
+let lender name n =
+  let open_ ?budget s = P.open_ ~host_visible:false ?budget (name ^ s) in
+  (open_ ~budget:(4 * n) ":lender", open_ ":borrower")
+
+(* Hands [e] work that writes a buffer of [n] bytes of [d] through a borrow,
+   then frees the buffer, or drops it with [free] false. [e] gets other work
+   after, which its mapping of the buffer also waits for. *)
+let[@inline never] lent ?(free = true) d e n =
+  let b = B.create d n in
+  let s = Sub.make e [| Support.touching [| Sub.write |] |] in
+  ignore (submit s ~buffers:[| require_some (B.borrow e b) |] ~args:one);
+  ignore (submit (Sub.make e [||]));
+  if free then ignore (B.free ~why:"replaced" b)
+
+(* An allocation the budget refuses waits for the work that holds back its
+   device's memory, the device's own or another's, then uses its room, whatever
+   its size: memory freed, or dropped, which the ladder's collection finds. *)
+let test_refused_waits_work (own, free) =
+  let n = 64 * kib in
+  let name = Printf.sprintf "memory:refused-work-%b-%b" own free in
+  let (d, _), (e, _) = lender name n in
+  let live = B.create d n in
+  lent ~free d (if own then d else e) (2 * n);
+  equal int (3 * n) (B.length (B.create d (3 * n)));
+  ignore (Sys.opaque_identity live)
+
+(* A refused allocation waits for no more work than brings its room: here, for
+   the first borrower's, while the second's would never end. *)
+let test_refused_waits_enough () =
+  let n = 64 * kib in
+  let (d, _), (e, _) = lender "memory:refused-enough" n in
+  let stuck, ps = P.open_ ~host_visible:false "memory:refused-enough:stuck" in
+  lent d e (2 * n);
+  lent d stuck n;
+  P.gate ps;
+  equal int (3 * n) (B.length (B.create d (3 * n)));
+  P.open_gate ps
+
+(* A loss of the device that holds the memory back ends the wait: the allocation
+   raises Out_of_memory for its own device, which stays live. *)
+let test_refused_borrower_lost () =
+  let n = 64 * kib in
+  let (d, _), (e, pe) = lender "memory:refused-borrower-lost" n in
+  lent d e (3 * n);
+  P.fault pe "the engine hung";
+  raises_match (out_of_memory d (2 * n)) (fun () -> B.create d (2 * n));
+  equal ~msg:"the borrower" (option string) (Some "the engine hung")
+    (Rig.lost e);
+  equal ~msg:"the device" (option string) None (Rig.lost d)
+
+(* An allocation that what other devices hold back would not make room for
+   raises without waiting for them: here the borrower's work would never end. *)
+let test_refused_unwaited () =
+  let n = 64 * kib in
+  let (d, _), (e, pe) = lender "memory:refused-unwaited" n in
+  let live = B.create d (2 * n) in
+  lent d e n;
+  raises_match (out_of_memory d (3 * n)) (fun () -> B.create d (3 * n));
+  equal ~msg:"the borrower's sleeps" int 0 (P.sleeps pe);
+  ignore (Sys.opaque_identity live)
+
+(* A host allocation the host's budget refuses waits for the work of a device
+   that holds back host memory it borrowed. *)
+let test_refused_waits_host () =
+  let d, _ = P.open_ "memory:refused-host" in
+  let n = mib in
+  with_host_budget
+    (Rig.allocated Rig.host + n + (n / 2))
+    (fun () ->
+      lent Rig.host d n;
+      equal int n (B.length (B.create Rig.host n)))
+
 (* A reclamation round waits for a device whose lock another thread holds: the
    device's cached memory charged to the host's budget returns to a host
    allocation the budget refused. The other thread holds the lock while its
@@ -2599,8 +2673,8 @@ let test_ladder_beside_fault () =
   collect Rig.host;
   P.fault p "the engine hung";
   let raised =
-    with_host_budget 0 (fun () ->
-        match B.create Rig.host (64 * kib) with
+    with_host_budget (Rig.allocated Rig.host) (fun () ->
+        match B.create Rig.host (32 * kib) with
         | _ -> "allocated"
         | exception Rig.Out_of_memory (d', _) when Rig.equal d' Rig.host ->
             "out of memory"
@@ -3211,6 +3285,25 @@ let tests =
           test_refused_waits;
         test "an allocation the budget refuses raises the loss of that work"
           test_refused_lost;
+        cases
+          "an allocation the budget refuses waits for the work that holds back \
+           its device's memory"
+          ~id:(fun (own, free) ->
+            Printf.sprintf "%s by %s work"
+              (if free then "freed" else "dropped")
+              (if own then "its device's" else "another device's"))
+          [ (true, true); (true, false); (false, true); (false, false) ]
+          test_refused_waits_work;
+        test "a refused allocation waits for no more work than it needs"
+          test_refused_waits_enough;
+        test "the loss of a device a refused allocation waits for ends the wait"
+          test_refused_borrower_lost;
+        test
+          "an allocation no other device's work makes room for raises without \
+           waiting for it"
+          test_refused_unwaited;
+        test "a refused host allocation waits for work on borrowed host memory"
+          test_refused_waits_host;
         test "a round waits for a device whose lock another thread holds"
           test_round_waits_for_lock;
         test "a Ctrl-C in a reclamation round's wait loses none of the cache"

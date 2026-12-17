@@ -1868,28 +1868,104 @@ let set_epoch n =
    against the room left in its device's budget ([pace] in rig_heap.c). *)
 let rounds = 4
 
-(* Whether the memory [e] counts in the budget of [pool], the host or a
-   device. *)
+(* Whether the bytes [e] gives back count in the budget of [pool], the host or a
+   device: its own memory's, or those of the host's bigarray it keeps, which a
+   device borrowed. *)
 let charged pool (e : entry) =
-  match entry_budget e with
-  | Device_budget -> e.owner == pool
-  | Host_budget -> Dev.is_host pool
-  | No_budget -> false
+  match (entry_budget e, e.backing) with
+  | Device_budget, _ -> e.owner == pool
+  | Host_budget, _ | No_budget, Kept (Heap _) -> Dev.is_host pool
+  | No_budget, _ -> false
 
-(* Under [l]'s lock: whether its device holds memory that counts in
-   [pool]'s budget back from its return until work is done: collected memory
-   outside the cache, and returns deferred until the device's handed work is
-   done. *)
-let holds_back (pool, l) =
-  Array.exists (charged pool) (Array.sub l.retiring 0 l.nretiring)
-  ||
-  let holds = function
-    | _, (Free e | Give e | Unmap (_, e)) -> charged pool e
-    | _, Unload (Loaded { code; _ }) -> charged pool !code
-    | _, (Unload (Linked _) | Unmap_word _ | Let_go _ | Unhold _) -> false
+(* What devices hold of the memory charged to a budget: the bytes they cache,
+   which return without a wait, and, the newest first, the bytes of each memory
+   that work holds back with the points it waits for. *)
+type held = { cached : int; back : (int * int list) list }
+
+(* The points of [st] not settled, its keep points included ([reached]). *)
+let unsettled st =
+  let points = ref [] in
+  let add p =
+    if not (Dev.settled p) then points := p :: !points;
+    true
   in
-  let front, back = l.pending in
-  List.exists holds front || List.exists holds back
+  ignore (all_from add st 0 && all_kept add st 0 : bool);
+  !points
+
+(* Under [d]'s lock: [held] and what [d] holds of [pool]'s memory. It holds back
+   the returns deferred until its own work is done, and its collected memory,
+   until the points of any device in its stamps settle. Memory a bigarray reads
+   waits for a collection, which no work brings. *)
+let held_by ((d : device), pool, held) =
+  let l = d.live in
+  let bytes e =
+    match e.backing with Kept _ -> heap_footprint e.bytes | _ -> e.room
+  in
+  let add back e points =
+    if charged pool e then (bytes e, points) :: back else back
+  in
+  let deferred back (v, p) =
+    let points = [ Point.make d.index v ] in
+    match p with
+    | Free e | Give e | Unmap (_, e) -> add back e points
+    | Unload (Loaded { code; _ }) -> add back !code points
+    | Unload (Linked _) | Unmap_word _ | Let_go _ | Unhold _ -> back
+  in
+  let retiring back e =
+    if viewed e || not (charged pool e) then back
+    else add back e (unsettled e.stamps)
+  in
+  let cached _ c n =
+    if takes (charged pool) c then n + (c.n * (oldest c).room) else n
+  in
+  let front, rest = l.pending in
+  let back = List.fold_left deferred held.back front in
+  let back = List.fold_left deferred back (List.rev rest) in
+  let back =
+    Array.fold_left retiring back (Array.sub l.retiring 0 l.nretiring)
+  in
+  { cached = Int_map.fold cached l.cache held.cached; back }
+
+let held_of pool =
+  let held = ref { cached = 0; back = [] } in
+  let look d =
+    if (not (Dev.is_lost d)) || Dev.stopped d then
+      held := Dev.protect d held_by (d, pool, !held)
+  in
+  look Dev.host;
+  Dev.iter look;
+  !held
+
+(* Waits for the points of the memory [back], the oldest first, until [lacking]
+   of its bytes wait for no work. Each point is of work already handed over,
+   whose own waits are for work handed over before it, so their order is free. A
+   device's loss ends its wait: what its points hold returns once it stopped.
+   The caller holds no lock. *)
+let rec wait_back lacking = function
+  | (bytes, points) :: back when lacking > 0 ->
+      List.iter
+        (fun p ->
+          if not (Dev.settled p) then
+            let d = Dev.of_index (Point.index p) in
+            if not (Dev.is_lost d) then memory_wait d (Point.value p))
+        points;
+      wait_back (lacking - bytes) back
+  | _ -> ()
+
+let room_of pool = pool.budget - allocated pool
+
+(* Waits for work that holds back memory charged to [pool]'s budget: where the
+   budget is [short] of [need] bytes, for what brings them, or for nothing if
+   all of it would not, and otherwise, the driver having refused, for all. *)
+let wait_held pool ~short need =
+  let room = room_of pool in
+  if not (short && room >= need) then begin
+    let { cached; back } = held_of pool in
+    let lacking = need - room - cached in
+    let all = List.fold_left (fun n (bytes, _) -> n + bytes) 0 back in
+    if not short then wait_back max_int (List.rev back)
+    else if lacking <= all then wait_back lacking (List.rev back)
+  end
 
 (* Drains every device, the host included. *)
 let drain_all () =
@@ -1919,32 +1995,45 @@ let collect seen =
     n
   end
 
-(* A round of the ladder for [pool]'s budget: every cached memory on any device
-   that counts in it returns once its device's handed work is done, waited for;
-   for the host, its kept buffers too. A device whose handed work holds back the
-   return of memory that counts in it is waited for too, so that memory returns
-   and a loss shows as one. Then every device drains, which returns collected
-   memory and runs the unmaps that hold it; from the second round free staging
-   memory returns, a device's pool gives back what its queues grew into and the
-   memory its driver's [trim] frees, such as CUDA's graphs, which hold the GPU's
-   memory outside any budget, and a collection ([collect]) finds the memory
-   unreachable since. The driver's [retire] waits for a free_cache, as it may
-   shrink memory that code the driver did not set up relies on. [seen] and the
-   result are [collect]'s. *)
-let reclaim_round pool round seen =
+(* Frees every cached memory on any device that is charged to [pool]'s budget
+   once its device's handed work is done, waited for; for the host, its kept
+   buffers too. *)
+let release_charged pool =
   if Dev.is_host pool then heap_drop ();
-  Dev.iter (fun d ->
-      if Dev.protect d holds_back (pool, d.live) && not (Dev.is_lost d) then
-        memory_wait d (Dev.submitted d);
-      release_cache_if ~wait:true d (charged pool));
+  Dev.iter (fun d -> release_cache_if ~wait:true d (charged pool))
+
+(* A round of the ladder for [need] bytes of [pool]'s budget, [0] for those its
+   driver refused. It first frees the cached memory ([release_charged]). From
+   the second round free staging memory returns, a device's pool gives back what
+   its queues grew into and the memory its driver's [trim] frees, such as CUDA's
+   graphs, which hold the GPU's memory outside any budget, and a collection
+   ([collect]) finds the memory unreachable since. The driver's [retire] waits
+   for a free_cache, as it may shrink memory that code the driver did not set up
+   relies on. Then the round waits for the work that holds memory back
+   ([wait_held]), last, so that it finds what the round itself released, and
+   every device drains, which returns collected memory to its cache and runs the
+   unmaps that hold it. The last round frees that cache too, as no other
+   follows. [seen] and the result are [collect]'s. *)
+let reclaim_round pool need round seen =
+  let short = need > 0 && room_of pool < need in
+  release_charged pool;
+  let seen =
+    if round < 2 then seen
+    else begin
+      drain_all ();
+      release_staging Dev.host;
+      Dev.iter release_staging;
+      if not (Dev.is_host pool) then Dev.trim_queues pool;
+      collect seen
+    end
+  in
+  wait_held pool ~short need;
   drain_all ();
-  if round < 2 then seen
-  else begin
-    release_staging Dev.host;
-    Dev.iter release_staging;
-    if not (Dev.is_host pool) then Dev.trim_queues pool;
-    collect seen
-  end
+  if round = rounds - 1 then begin
+    release_charged pool;
+    drain_all ()
+  end;
+  seen
 
 (* A round may find [d] lost, such as by a fault its wait finds. Its memory
    returns only once its close has stopped it, so the allocation raises the
@@ -1953,17 +2042,18 @@ let reclaim_round pool round seen =
    from the second round the allocation waits for [pool]'s submitted work before
    it tries. Here a loss ends that wait; CUDA's allocation would wait for the
    same memory with nothing to end it. *)
-let rec reclaim_from d pool n f round seen =
+let rec reclaim_from d pool need n f round seen =
   if round >= rounds then raise (Dev.Out_of_memory (d, n));
-  let seen = reclaim_round pool round seen in
+  let seen = reclaim_round pool need round seen in
   if round >= 2 && (not (Dev.is_host pool)) && not (Dev.is_lost pool) then
     memory_wait pool (Dev.submitted pool);
   if Dev.is_lost d then Dev.raise_lost d;
   match f () with
   | Some x -> x
-  | None -> reclaim_from d pool n f (round + 1) seen
+  | None -> reclaim_from d pool need n f (round + 1) seen
 
-let reclaiming d ~pool n f = reclaim_from d pool n f 1 never_collected
+let reclaiming d ~pool ~need n f =
+  reclaim_from d pool need n f 1 never_collected
 
 (* A driver's entry raises [Invalid_argument] for a function that needs more
    than the device offers, which loses nothing. *)
@@ -2016,7 +2106,7 @@ let kernel_entry image f =
         match first () with
         | Rig_edge.Entry e -> Some e
         | Absent -> None
-        | No_memory n -> reclaiming d ~pool:d n again
+        | No_memory n -> reclaiming d ~pool:d ~need:0 n again
       in
       ignore (Sys.opaque_identity image);
       e
@@ -2056,8 +2146,8 @@ let grow_queues d ~round ~lacked ~seen =
       | Rig_edge.Grown -> (round + 1, lacked, seen)
       | Short n ->
           if round >= rounds then raise (Dev.Out_of_memory (d, n));
-          let seen = reclaim_round d round seen in
-          let seen = reclaim_round Dev.host round seen in
+          let seen = reclaim_round d 0 round seen in
+          let seen = reclaim_round Dev.host 0 round seen in
           (round + 1, n, seen))
   | Io | Host -> invalid_argf "Rig: %s has no queues to grow" d.name
 
@@ -2286,7 +2376,7 @@ let laddered d kind n home =
   | Some e -> e
   | None ->
       let pool = if budget_of d kind = Host_budget then Dev.host else d in
-      reclaiming d ~pool n (try_entry d kind n home)
+      reclaiming d ~pool ~need:(counts d kind n) n (try_entry d kind n home)
 
 let alloc_entry d kind n home =
   let limit =
@@ -2368,7 +2458,7 @@ let host_buffer n =
        bytes in [made] as it makes them; [made] is made under a handler
        too, so the first try allocates nothing. *)
     if not (heap_reserve footprint Dev.host.budget) then
-      reclaiming Dev.host ~pool:Dev.host n (reserve footprint);
+      reclaiming Dev.host ~pool:Dev.host ~need:footprint n (reserve footprint);
     let ba =
       match heap_bytes n Dev.host.budget with
       | ba -> ba
@@ -2378,7 +2468,9 @@ let host_buffer n =
               heap_refuse footprint;
               raise x
           | made -> (
-              match reclaiming Dev.host ~pool:Dev.host n (bytes n made) with
+              match
+                reclaiming Dev.host ~pool:Dev.host ~need:0 n (bytes n made)
+              with
               | () -> !made
               | exception x ->
                   if !made == empty then heap_refuse footprint;

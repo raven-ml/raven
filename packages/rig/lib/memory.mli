@@ -451,11 +451,15 @@ val of_io : device -> io_region -> access:access -> int -> memory
     ladder ({!reclaiming}), whose rounds {!Rig.section-reclaim} states. A round
     frees, on each device that is live or Stopped, the cached memory that counts
     in the refusing budget, and for the host's budget the host's kept buffers.
-    Then every device drains, and from the second round every device's free
-    staging halves return, as {!Rig.Buffer.free} returns memory. The second
-    round then runs a full major collection and drains every device again, and
-    so does a later round once rig let go of a value that may hold memory, or a
-    finaliser ran, since the ladder's last collection began. *)
+    From the second round every device then drains and its free staging halves
+    return, as {!Rig.Buffer.free} returns memory. The second round runs a full
+    major collection and drains every device again, and so does a later round
+    once rig let go of a value that may hold memory, or a finaliser ran, since
+    the ladder's last collection began. Each round ends with a wait for the
+    points that the stamps of the budget's retiring memory hold, on whichever
+    device, and for the values its pending releases wait for, as far as the
+    allocation needs that memory, and a drain of every device. The last round
+    then frees the cached memory again. *)
 
 val drain : device -> unit
 (** [drain d] releases the collected holds ({!hold_token}) and drains each
@@ -476,14 +480,16 @@ val on_drain : (unit -> unit) -> unit
     once, before its first step. [f] is unset before it runs. For rig's tests
     ({!Rig.on_drain}). *)
 
-val reclaiming : device -> pool:device -> int -> (unit -> 'a option) -> 'a
-(** [reclaiming d ~pool n f] is the first [Some] result of [f], a try at [n]
-    bytes of [d], after each round of the ladder, once a try has returned
-    [None]. [pool] is the device whose budget refused: the host for memory
-    the host's budget counts, [d] otherwise. A caller tries first and enters
-    the ladder on a refusal, so a try that succeeds builds no closure.
-    Raises {!Dev.Out_of_memory}[ (d, n)] when [f] returns [None] after the
-    last round. *)
+val reclaiming :
+  device -> pool:device -> need:int -> int -> (unit -> 'a option) -> 'a
+(** [reclaiming d ~pool ~need n f] is the first [Some] result of [f], a try at
+    [n] bytes of [d], after each round of the ladder, once a try has returned
+    [None]. [pool] is the device whose budget refused: the host for memory the
+    host's budget counts, [d] otherwise. [need] is the bytes the memory counts
+    in that budget, or [0] where its driver refused it and not the budget. A
+    caller tries first and enters the ladder on a refusal, so a try that
+    succeeds builds no closure. Raises {!Dev.Out_of_memory}[ (d, n)] when [f]
+    returns [None] after the last round. *)
 
 val room : device -> int
 (** [room d] is the bytes left in [d]'s budget, [0] if it holds more. *)
