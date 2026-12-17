@@ -591,8 +591,8 @@ let replayed_answer () =
   is_error (greet_with hello (fun a _ -> write a answer))
 
 (* Every byte of the transcript, changed in transit, fails the end that reads
-   it; a change before the answer fails the accepting end too. Each fails
-   before its wait for a reply, [limit], runs out. *)
+   it; a change before the answer fails the accepting end too. Each fails before
+   its wait for a reply, [limit], runs out. *)
 let changed_bytes () =
   for at = 0 to transcript_size - 1 do
     let msg = Printf.sprintf "byte %d changed" at in
@@ -605,8 +605,8 @@ let changed_bytes () =
   done
 
 (* A relay that closes both connections after [cut] bytes; the accepting end
-   holds the dialing end's whole proof from [greeting_size + proof_size]
-   bytes on. Each end fails before its wait for a reply, [limit], runs out. *)
+   holds the dialing end's whole proof from [greeting_size + proof_size] bytes
+   on. Each end fails before its wait for a reply, [limit], runs out. *)
 let cut_handshakes () =
   for cut = 0 to transcript_size - 1 do
     let msg = Printf.sprintf "closed after %d bytes" cut in
