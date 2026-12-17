@@ -218,6 +218,17 @@ let unmapped l =
       let char u = Printf.sprintf "U+%04X" (Uchar.to_int u) in
       Some (String.concat ", " (List.map char us))
 
+let check_mapped id text l =
+  Option.iter
+    (fun chars ->
+      let it = match Text.Layout.missing l with [ _ ] -> "it" | _ -> "them" in
+      err "layout"
+        "%a: %a holds %s, which no face of the theme has. Write the text \
+         without %s, or load a face that has %s with Font.of_file and pass \
+         ~theme:(Theme.v ~fonts:(Theme.fonts Theme.default @@ [ face ]) ())"
+        pp_id id Text.pp text chars it it)
+    (unmapped l)
+
 (* Texts *)
 
 let no_text = Text.v ""
@@ -439,11 +450,7 @@ let header cx g ~length ~wrap s cat title =
     | Some t ->
         (* The category is data, drawn whatever glyphs it lacks; the title is
            figure text, which must have them all. *)
-        Option.iter
-          (fun chars ->
-            err "layout" "%a: %a holds %s, which no face of the theme has" pp_id
-              g.id Text.pp t chars)
-          (unmapped (set cx label_em t));
+        check_mapped g.id t (set cx label_em t);
         Text.concat [ t; Text.v " "; category_text s cat ]
   in
   let p =

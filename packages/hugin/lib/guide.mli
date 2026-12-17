@@ -96,6 +96,10 @@ val unmapped : Text.Layout.t -> string option
 (** [unmapped l] is the characters of [l] that no face has, written for a
     message, if there are any. *)
 
+val check_mapped : Common.id -> Text.t -> Text.Layout.t -> unit
+(** [check_mapped id t l] raises [Invalid_argument], as [layout] of the guide
+    [id], if a character of the figure text [t], set as [l], is in no face. *)
+
 type tier = Proper | Headers | Scale_titles | Legends | Figure_titles
 
 val tier : kind -> tier

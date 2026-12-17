@@ -2524,6 +2524,19 @@ let layout_group =
           let theme = Option.map (fun locale -> Theme.v ~locale ()) locale in
           fails_naming [ node; "U+10FFFD" ] (fun () ->
               lay ?theme (Size.panels 50. 50.) f));
+      test "the message for a text no face draws names the remedies" (fun () ->
+          let refused s =
+            fails_naming
+              [
+                "U+10FFFD";
+                "Write the text without " ^ s;
+                "Font.of_file";
+                "~fonts:(Theme.fonts Theme.default @ [ face ])";
+              ]
+          in
+          let titled s () = lay (Size.panels 50. 50.) (title s (plain ramp)) in
+          refused "it," (titled ("a" ^ unmapped ^ unmapped));
+          refused "them," (titled (unmapped ^ "\u{4E2D}")));
       test "a row header's category no face draws is a warning" (fun () ->
           let fy = strings ~title:"layer" [| "a"; "b" ^ unmapped; "a"; "a" |] in
           let l =

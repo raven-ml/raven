@@ -1580,12 +1580,10 @@ let solve em unit size ~final root =
 let check guides =
   let note (g : Guide.t) acc = function
     | Guide.Text p | Label p -> (
+        if not p.data then Guide.check_mapped g.spec.id p.text p.set;
         match Guide.unmapped p.set with
         | None -> acc
         | Some chars ->
-            if not p.data then
-              err "layout" "%a: %a holds %s, which no face of the theme has"
-                pp_id g.spec.id Text.pp p.text chars;
             ( g.spec.id,
               Format.asprintf
                 "the label %a has %s, which no face of the theme has" Text.pp
