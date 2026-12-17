@@ -52,7 +52,7 @@ let ran ~by answer dsts ops =
 let view_of a = Rig.Buffer.share (A.buffer a)
 
 (* The device of a placement on one device. *)
-let rig_of p = Devices.rig (Devices.set p) (Grid.first (Devices.grid p))
+let rig_of p = Devices.rig p 0
 
 (* A fresh array of [dt] on [d] laid out as [l], C-contiguous from offset 0.
    A dtype narrower than a byte is created, whose spare bits in its last byte
@@ -570,13 +570,11 @@ let gather (type v s d e) at (dt : (v, s) D.t) shape
 (* An array whose writer is done, as an [iarray], without a copy. *)
 external freeze : 'a array -> 'a iarray = "%opaque"
 
-(* The array of the device at position [j] of [p]'s grid, where its window
-   is empty: memory of no bytes of its own, where a view of a source would
-   hold, and share, all of that source's memory. *)
+(* The array of the device at position [j] of [p], where its window is empty:
+   memory of no bytes of its own, where a view of a source would hold, and
+   share, all of that source's memory. *)
 let empty_window p shape dt j =
-  let w = Devices.window ~by:"Exec.assemble" p shape j in
-  let k = (Grid.devices (Devices.grid p)).(j) in
-  A.create (Devices.rig (Devices.set p) k) dt (Route.extents w)
+  A.create (Devices.rig p j) dt (Route.extents (Devices.window p shape j))
 
 let piece_array p shape dt ps j =
   match ps.(j) with Some v -> one v | None -> empty_window p shape dt j
@@ -903,8 +901,7 @@ let value : type v s d e.
       invalid_arg "Exec.value: a traced value is placed by its owner"
   | Value.Handle _ ->
       invalid_arg "Exec.value: a donated value is placed as its consumer"
-  | Value.Array { at; a; _ } when Grid.count (Devices.grid p) = 1 ->
-      to_one at a p
+  | Value.Array { at; a; _ } when Devices.size p = 1 -> to_one at a p
   | Value.Array _ | Value.Shards _ -> Partial.place eager ~by p x
 
 let place : type v s d e.
@@ -912,8 +909,7 @@ let place : type v s d e.
     =
  fun ~by p x ->
   match x with
-  | Value.Array { at; a; _ } when Grid.count (Devices.grid p) = 1 ->
-      placed_one at a p
+  | Value.Array { at; a; _ } when Devices.size p = 1 -> placed_one at a p
   | _ ->
       let y = value ~by p x in
       (* A value over [x]'s memory, kept or borrowed, shares it. *)
@@ -943,7 +939,6 @@ let contract (type v s a b c e d) ~by ~batch ~contracting ~acc
   | Value.Array rx, Value.Array ry
     when rx.at == ry.at && rx.dead == None && ry.dead == None -> (
       let at = rx.at in
-      let set = Devices.set at in
       let array =
         match init with
         | None -> Some None
@@ -956,9 +951,9 @@ let contract (type v s a b c e d) ~by ~batch ~contracting ~acc
           (Iarray.to_array (L.shape (A.layout rx.a)), None)
           (Iarray.to_array (L.shape (A.layout ry.a)), None)
       in
-      match (array, shape, Grid.one (Devices.grid at), Devices.kernels set) with
-      | Some array, Ok shape, Some k, Some (module K) -> (
-          let dst = A.create (Devices.rig set k) dt (Iarray.of_array shape) in
+      match (array, shape, Devices.kernels (Devices.set at)) with
+      | Some array, Ok shape, Some (module K) -> (
+          let dst = A.create (rig_of at) dt (Iarray.of_array shape) in
           match
             K.contract ~batch ~contracting ~segments:None ~acc ~dst
               ~init:array

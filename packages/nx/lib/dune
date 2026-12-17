@@ -5,7 +5,6 @@
  (name nx)
  (public_name nx)
  (modules
-  grid
   devices
   route
   value
@@ -27,7 +26,6 @@
   special
   nx)
  (private_modules
-  grid
   devices
   route
   value

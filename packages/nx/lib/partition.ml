@@ -89,64 +89,32 @@ let same a b = Array.length a = Array.length b && same_from a b 0
 
 (* Replicas
 
-   On a set whose devices are of several architectures, two devices that
-   hold one window could compute it to different bits. The first device
-   holding a window decides: the devices of its architecture compute it,
-   and the others receive a copy of its result. *)
+   On a set whose devices are of several architectures, two devices that hold
+   one share could compute it to different bits. The first device holding a
+   share decides: the devices of its architecture compute it, and the others
+   receive a copy of its result. *)
 
-(* Whether the devices [ks] of [set] are of several architectures. *)
-let mixed set (ks : int array) =
-  Array.length ks > 1
-  &&
-  let a = Rig.arch (Devices.rig set ks.(0)) in
-  Array.exists (fun k -> not (String.equal (Rig.arch (Devices.rig set k)) a)) ks
-
-(* Each position's source: itself where it computes, else the first position
-   [i] with [one i j], whose result it copies. *)
-let sources_by set ks one =
-  let n = Array.length ks in
-  let src = Array.init n Fun.id in
-  if mixed set ks then
-    for j = 1 to n - 1 do
-      let i = ref 0 in
-      while not (one !i j) do
-        incr i
-      done;
-      let arch k = Rig.arch (Devices.rig set ks.(k)) in
-      if not (String.equal (arch !i) (arch j)) then src.(j) <- !i
-    done;
-  src
-
-(* Two devices of [g] hold one value where they hold one window of one term. *)
-let alike g i j = Grid.term g i = Grid.term g j
-
-let sources ~by p shape =
-  let g = Devices.grid p in
-  let set = Devices.set p and ks = Grid.devices g in
-  let w j = Devices.window ~by p shape j in
-  sources_by set ks (fun i j -> same (w i) (w j) && alike g i j)
+let source p j =
+  let i = Devices.leader p j in
+  let arch j = Rig.arch (Devices.rig p j) in
+  if String.equal (arch i) (arch j) then j else i
 
 let copy e here x = e.bring here [ (x, Array.map Route.full (Prim.shape x)) ]
 
 (* Reading *)
 
-(* [read] of [x] of [shape]. *)
-let read_of (type v s d) e ~by (x : (v, s, d) Value.t) shape k w :
+let read (type v s d) e (x : (v, s, d) Value.t) (here : d Devices.placement) w :
     (v, s, d) Value.t =
   let at = Prim.placement x in
-  if Route.empty w then
-    let here = Devices.one (Devices.set at) k in
-    e.assemble here (counts w) (Prim.dtype x) [| None |]
+  if Route.empty w then e.assemble here (counts w) (Prim.dtype x) [| None |]
   else
-    let j = Grid.position (Devices.grid at) k in
+    let j = Devices.index at here in
     if j < 0 then invalid_arg "Partition.read: no piece on the device";
-    let held = Devices.window ~by at shape j in
+    let held = Devices.window at (Prim.shape x) j in
     if not (Route.contains held w) then
       invalid_arg "Partition.read: the window is not held";
-    let piece = e.piece x j (Devices.one (Devices.set at) k) in
+    let piece = e.piece x j here in
     if same held w then piece else e.view (slice (relative held w)) piece
-
-let read e ~by x k w = read_of e ~by x (Prim.shape x) k w
 
 (* Sums *)
 
@@ -171,7 +139,7 @@ let identity (type v s d) e ~by (here : d Devices.placement)
 
 let is_local (route : unit Route.t) op =
   let p = route.result in
-  Grid.count (Devices.grid p) = 1 && Prim.lies_at p op
+  Devices.size p = 1 && Prim.lies_at p op
 
 (* [op] where its device [here] computes it: a loop of no loads names its
    placement. *)
@@ -226,95 +194,81 @@ let windows : type r d.
   if is_local route op then e.run ~by ?into ~origin route.result layouts op
   else
     let p = route.result in
-    let set = Devices.set p in
-    match Grid.one (Devices.grid p) with
-    | Some k ->
-        (* On one device each operand is read whole: itself where it lies
-           there, and otherwise its piece there. *)
-        let read _ x =
-          if Prim.placement x == p then x
-          else
-            let s = Prim.shape x in
-            read_of e ~by x s k (Array.map Route.full s)
-        in
-        e.run ~by ?into ~origin p layouts (Prim.mapi read op)
-    | None ->
-        (* Each device's window [w] of the first result, computed there over
-           each operand's window ({!Route.window}). A device computes where
-           a result's window there holds elements. Balanced windows put the
-           empty ones last, so the first device's windows are empty only
-           where every device's are; it then computes, so that the kernels
-           answer for the operation as on one device. A loop given at an
-           origin already computes a window: its coordinates are offset
-           before it is cut again. *)
-        let op = Prim.offset op origin in
-        let rule = Prim.rule op in
-        let devices = Grid.devices (Devices.grid p) in
-        (* Each device's window of each layout's results, the first's
-           first; its results there are fresh and C-contiguous. *)
-        let windows l =
-          let s = Iarray.to_array (L.shape l) in
-          Array.mapi (fun j _ -> Devices.window ~by p s j) devices
-        in
-        let ws = Array.map windows layouts in
-        let holds j (w : M.range array array) = not (Route.empty w.(j)) in
-        (* A device that holds no group's first term of a sum adds no
-           whole operand ({!Prim.off_first}). *)
-        let g = Devices.grid p in
-        let summed =
-          if not (Grid.is_partial g) then None
-          else
-            let (Prim.Operands xs) = Prim.operands op in
-            let ps =
-              Array.of_list
-                (List.map
-                   (fun (Value.Any x) -> Devices.partial (Prim.placement x))
-                   xs)
-            in
-            Some (fun i -> ps.(i))
-        in
-        let computes j = j = 0 || Array.exists (holds j) ws in
-        let local j =
-          let k = devices.(j) and w = ws.(0).(j) in
-          let view i x =
-            let s = Prim.shape x in
-            read_of e ~by x s k (Route.window rule ~operand:i s w)
+    if Devices.size p = 1 then
+      (* On one device each operand is read whole: itself where it lies there,
+         and otherwise its piece there. *)
+      let whole _ x =
+        if Prim.placement x == p then x
+        else read e x p (Array.map Route.full (Prim.shape x))
+      in
+      e.run ~by ?into ~origin p layouts (Prim.mapi whole op)
+    else
+      (* Each device's window [w] of the first result, computed there over each
+         operand's window ({!Route.window}). A device computes where a result's
+         window there holds elements. Balanced windows put the empty ones last,
+         so the first device's windows are empty only where every device's are;
+         it then computes, so that the kernels answer for the operation as on
+         one device. A loop given at an origin already computes a window: its
+         coordinates are offset before it is cut again. *)
+      let op = Prim.offset op origin in
+      let rule = Prim.rule op in
+      let n = Devices.size p in
+      (* Each device's window of each layout's results, the first's first; its
+         results there are fresh and C-contiguous. *)
+      let windows l =
+        let s = Iarray.to_array (L.shape l) in
+        Array.init n (Devices.window p s)
+      in
+      let ws = Array.map windows layouts in
+      let holds j (w : M.range array array) = not (Route.empty w.(j)) in
+      (* A device that holds no group's first term of a sum adds no whole
+         operand ({!Prim.off_first}). *)
+      let summed =
+        if not (Devices.partial p) then None
+        else
+          let (Prim.Operands xs) = Prim.operands op in
+          let ps =
+            Array.of_list
+              (List.map
+                 (fun (Value.Any x) -> Devices.partial (Prim.placement x))
+                 xs)
           in
-          let here = Devices.one set k in
-          let op, origin = Prim.local (Prim.mapi view op) w in
-          let op =
-            match summed with
-            | Some summed when Grid.term g j <> 0 -> off_first e ~by here op summed
-            | Some _ | None -> op
+          Some (fun i -> ps.(i))
+      in
+      let computes j = j = 0 || Array.exists (holds j) ws in
+      let local j =
+        let here = Devices.nth p j and w = ws.(0).(j) in
+        let view i x =
+          read e x here (Route.window rule ~operand:i (Prim.shape x) w)
+        in
+        let op, origin = Prim.local (Prim.mapi view op) w in
+        let op =
+          match summed with
+          | Some summed when Devices.term p j <> 0 ->
+              off_first e ~by here op summed
+          | Some _ | None -> op
+        in
+        let contiguous w = L.contiguous (Route.extents w.(j)) in
+        let layouts = Array.map contiguous ws in
+        let into =
+          Option.map (fun (Value.Any v) -> Value.Any (e.piece v j here)) into
+        in
+        e.run ~by ?into ~origin here layouts (at_device here op)
+      in
+      let copies j = computes j && source p j <> j in
+      let rs =
+        Array.init n (fun j ->
+            if computes j && not (copies j) then Some (local j) else None)
+      in
+      Prim.zip op rs (fun i vs ->
+          let copied j v =
+            if copies j then
+              Some (copy e (Devices.nth p j) (Option.get vs.(source p j)))
+            else v
           in
-          let contiguous w = L.contiguous (Route.extents w.(j)) in
-          let layouts = Array.map contiguous ws in
-          let into =
-            Option.map (fun (Value.Any v) -> Value.Any (e.piece v j here)) into
-          in
-          e.run ~by ?into ~origin here layouts (at_device here op)
-        in
-        let src =
-          sources_by set devices (fun i j ->
-              Array.for_all (fun w -> same w.(i) w.(j)) ws
-              && alike (Devices.grid p) i j)
-        in
-        let rs =
-          Array.mapi
-            (fun j _ ->
-              if computes j && src.(j) = j then Some (local j) else None)
-            devices
-        in
-        Prim.zip op rs (fun i vs ->
-            let copied j v =
-              if computes j && src.(j) <> j then
-                let here = Devices.one set devices.(j) in
-                Some (copy e here (Option.get vs.(src.(j))))
-              else v
-            in
-            let vs = Array.mapi copied vs in
-            let dt = Prim.dtype (Option.get (Array.find_map Fun.id vs)) in
-            e.assemble p (shape_at layouts i) dt vs)
+          let vs = Array.mapi copied vs in
+          let dt = Prim.dtype (Option.get (Array.find_map Fun.id vs)) in
+          e.assemble p (shape_at layouts i) dt vs)
 
 (* Placing *)
 
@@ -323,97 +277,77 @@ let windows : type r d.
    order. *)
 let rec seen src i sw = i >= 0 && (same src.(i) sw || seen src (i - 1) sw)
 
-(* The first index from [i] of a source of window [sw] on [d], else [i]. *)
-let rec on_rig at ks src d sw i i' =
-  if i' = Array.length src then i
-  else if same src.(i') sw && Rig.equal (Devices.rig (Devices.set at) ks.(i')) d
-  then i'
-  else on_rig at ks src d sw i (i' + 1)
-
-(* [x]'s piece on its [i]th device, made once, when a window first reads it:
-   [pieces.(i)] is [x] until then. *)
-let piece_of eng x pieces at ks i =
-  if pieces.(i) != x then pieces.(i)
-  else
-    let v = eng.piece x i (Devices.one (Devices.set at) ks.(i)) in
-    pieces.(i) <- v;
-    v
-
-(* The window [w] of a value [x] at [at], its pieces' windows [src], on the
-   device [devices.(j)] of [set]: from the pieces that hold all of it, or
-   gathered from the box each distinct source window shares with it, from a
-   piece on that device where one holds that window. *)
-let window_of eng x pieces src at ks set devices j w =
-  let n = Array.length src in
-  let here = Devices.one set devices.(j) in
-  let holders = ref [] in
-  for i = n - 1 downto 0 do
-    if Route.contains src.(i) w then
-      holders := (piece_of eng x pieces at ks i, relative src.(i) w) :: !holders
-  done;
-  match !holders with
-  | _ :: _ -> eng.bring here !holders
-  | [] ->
-      let d = Devices.rig set devices.(j) in
-      let boxes = ref [] in
-      for i = n - 1 downto 0 do
-        let sw = src.(i) in
-        if not (seen src (i - 1) sw) then
-          match meet sw w with
-          | None -> ()
-          | Some box ->
-              let v = piece_of eng x pieces at ks (on_rig at ks src d sw i i) in
-              boxes := (relative w box, v, relative sw box) :: !boxes
-      done;
-      eng.gather here (Prim.dtype x) (Route.extents w) !boxes
-
+(* [x]'s pieces and the windows they hold. [pieces.(i)] is [x] until a window
+   first reads it. *)
 type ('v, 's, 'd) held = {
   x : ('v, 's, 'd) Value.t;
   src : M.range array array;
   pieces : ('v, 's, 'd) Value.t array;
 }
 
-let held (type v s d) ~by (x : (v, s, d) Value.t) : (v, s, d) held =
-  let at = Prim.placement x and shape = Prim.shape x in
+let held x =
+  let at = Prim.placement x in
   if Devices.partial at then invalid_arg "Partition.held: a sum's terms";
-  let n = Grid.count (Devices.grid at) in
-  let src = Array.init n (fun i -> Devices.window ~by at shape i) in
+  let n = Devices.size at in
+  let src = Array.init n (Devices.window at (Prim.shape x)) in
   { x; src; pieces = Array.make n x }
 
-let take eng h here w =
-  let at = Prim.placement h.x in
-  let ks = Grid.devices (Devices.grid at) in
-  let set = Devices.set here and devices = Grid.devices (Devices.grid here) in
-  window_of eng h.x h.pieces h.src at ks set devices 0 w
+let piece_of (e : engine) h i =
+  if h.pieces.(i) == h.x then
+    h.pieces.(i) <- e.piece h.x i (Devices.nth (Prim.placement h.x) i);
+  h.pieces.(i)
 
-let place (type v s d e) eng ~by (p : e Devices.placement)
-    (x : (v, s, d) Value.t) : (v, s, e) Value.t =
-  let at = Prim.placement x and shape = Prim.shape x and dt = Prim.dtype x in
+(* The first index from [i] of a source of window [sw] on [d], else [i]. *)
+let on_rig h d sw i =
+  let at = Prim.placement h.x in
+  let rec from i' =
+    if i' = Array.length h.src then i
+    else if same h.src.(i') sw && Rig.equal (Devices.rig at i') d then i'
+    else from (i' + 1)
+  in
+  from i
+
+(* From the pieces that hold all of [w], or gathered from the box each distinct
+   source window shares with it, from a piece on [here]'s device where one holds
+   that window. *)
+let take (e : engine) h here w =
+  let n = Array.length h.src in
+  let holders = ref [] in
+  for i = n - 1 downto 0 do
+    if Route.contains h.src.(i) w then
+      holders := (piece_of e h i, relative h.src.(i) w) :: !holders
+  done;
+  match !holders with
+  | _ :: _ -> e.bring here !holders
+  | [] ->
+      let d = Devices.rig here 0 in
+      let boxes = ref [] in
+      for i = n - 1 downto 0 do
+        let sw = h.src.(i) in
+        if not (seen h.src (i - 1) sw) then
+          match meet sw w with
+          | None -> ()
+          | Some box ->
+              let v = piece_of e h (on_rig h d sw i) in
+              boxes := (relative w box, v, relative sw box) :: !boxes
+      done;
+      e.gather here (Prim.dtype h.x) (Route.extents w) !boxes
+
+let place (type v s d e) e (p : e Devices.placement) (x : (v, s, d) Value.t) :
+    (v, s, e) Value.t =
+  let at = Prim.placement x and shape = Prim.shape x in
+  let there = Devices.equal at p in
   (* A device's piece of a sum is its own term: moving it elsewhere would
      read one term as the value. *)
-  if Devices.partial at && not (Devices.equal at p) then
+  if Devices.partial at && not there then
     invalid_arg "Partition.place: a sum placed elsewhere, which closes";
-  let ks = Grid.devices (Devices.grid at) in
-  let n = Array.length ks in
-  if Devices.equal at p then begin
-    let ps = Array.make n None in
-    for j = 0 to n - 1 do
-      ps.(j) <- Some (eng.piece x j (Devices.one (Devices.set at) ks.(j)))
-    done;
-    eng.assemble p shape dt ps
-  end
-  else begin
-    let src = Array.make n [||] in
-    for i = 0 to n - 1 do
-      src.(i) <- Devices.window ~by at shape i
-    done;
-    let pieces = Array.make n x in
-    let set = Devices.set p and devices = Grid.devices (Devices.grid p) in
-    let ps = Array.make (Array.length devices) None in
-    for j = 0 to Array.length devices - 1 do
-      let w = Devices.window ~by p shape j in
-      if not (Route.empty w) then
-        ps.(j) <- Some (window_of eng x pieces src at ks set devices j w)
-    done;
-    eng.assemble p shape dt ps
-  end
+  let n = Devices.size p in
+  let ps =
+    if there then Array.init n (fun j -> Some (e.piece x j (Devices.nth at j)))
+    else
+      let h = held x in
+      Array.init n (fun j ->
+          let w = Devices.window p shape j in
+          if Route.empty w then None else Some (take e h (Devices.nth p j) w))
+  in
+  e.assemble p shape (Prim.dtype x) ps

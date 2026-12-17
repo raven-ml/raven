@@ -56,10 +56,9 @@ type engine = {
   piece :
     'v 's 'd.
     ('v, 's, 'd) Value.t -> int -> 'd Devices.placement -> ('v, 's, 'd) Value.t;
-      (** [piece x j here] is [x]'s piece on the device at position [j] of
-          its placement's grid, whose one-device placement is [here]: [x]
-          itself on one device. A piece of an empty window has no
-          elements. *)
+      (** [piece x j here] is [x]'s piece on the device at position [j] of its
+          placement, whose one-device placement is [here]: [x] itself on one
+          device. A piece of an empty window has no elements. *)
   view :
     'v 's 'd. Nx_array.Move.t -> ('v, 's, 'd) Value.t -> ('v, 's, 'd) Value.t;
       (** [view mv x] is [Move (mv, x)] for [x] on one device, over [x]'s
@@ -95,9 +94,9 @@ type engine = {
     ('v, 's) Value.dtype ->
     ('v, 's, 'd) Value.t option array ->
     ('v, 's, 'e) Value.t;
-      (** [assemble p s dt ps] is the value of shape [s] at [p] whose piece
-          on the device at position [j] of [p]'s grid is [ps.(j)], or of no
-          elements where [ps.(j)] is [None]. *)
+      (** [assemble p s dt ps] is the value of shape [s] at [p] whose piece on
+          the device at position [j] of [p] is [ps.(j)], or of no elements where
+          [ps.(j)] is [None]. *)
 }
 
 val identity :
@@ -108,29 +107,25 @@ val identity :
   int array ->
   ('v, 's, 'd) Value.t
 (** [identity e ~by here dt s] is the value of [dt] and shape [s] at the
-    one-device placement [here] whose every element is the additive
-    identity, [-0] for a float and a complex number's parts, [0] for an
-    integer, computed by {!engine}'s [run] of a map of no loads. A device
-    that holds no group's first term of a sum holds it in place of a value
-    that is none ({!Grid.sums}). *)
+    one-device placement [here] whose every element is the additive identity,
+    [-0] for a float and a complex number's parts, [0] for an integer, computed
+    by {!engine}'s [run] of a map of no loads. A device that holds no group's
+    first term of a sum holds it in place of a value that is none
+    ({!Devices.partial}). *)
 
 (** {1:replicas Replicas}
 
-    On a set whose devices are of several architectures ({!Rig.arch}), the
-    first device, in its grid's order, that holds a window of a result
-    decides who computes it: the devices of its architecture compute it,
-    and every other device that holds the window receives a copy of the
-    first's, by {!engine}'s [bring]. Every device holding a window then
-    holds its bits from devices of one architecture, so replicas are
-    equal bit for bit. On a set of one architecture every device computes
-    its windows. *)
+    On a set whose devices are of several architectures ({!Rig.arch}), the first
+    device, in its placement's order, that holds a window of a result decides
+    who computes it: the devices of its architecture compute it, and every other
+    device that holds the window receives a copy of the first's, by {!engine}'s
+    [bring]. Every device holding a window then holds its bits from devices of
+    one architecture, so replicas are equal bit for bit. On a set of one
+    architecture every device computes its windows. *)
 
-val sources :
-  by:string -> 'd Devices.placement -> int array -> int array
-(** [sources ~by p shape] is, for the device at each position of [p]'s
-    grid, the position whose result of [shape] it holds: its own where it
-    computes its window, else the first device holding that window, whose
-    result it copies, as {!section-replicas} says. *)
+val source : 'd Devices.placement -> int -> int
+(** [source p j] is the position of the device of [p] whose result the one at
+    [j] holds: [j] itself where it computes, else {!Devices.leader}[ p j]. *)
 
 val copy :
   engine -> 'e Devices.placement -> ('v, 's, 'd) Value.t -> ('v, 's, 'e) Value.t
@@ -139,17 +134,15 @@ val copy :
 
 val read :
   engine ->
-  by:string ->
   ('v, 's, 'd) Value.t ->
-  int ->
+  'd Devices.placement ->
   Nx_array.Move.range array ->
   ('v, 's, 'd) Value.t
-(** [read e ~by x k w] is the window [w] of [x]'s whole on its set's device
-    [k], a value there alone: a view of [x]'s piece on [k], or {!engine}'s
+(** [read e x here w] is the window [w] of [x]'s whole on the one device of
+    [here], which is one of [x]'s: a view of [x]'s piece there, or {!engine}'s
     [assemble] of no piece for an empty [w].
 
-    Raises [Invalid_argument] if no piece of [x] on [k] holds a nonempty
-    [w]. *)
+    Raises [Invalid_argument] if no piece of [x] there holds a nonempty [w]. *)
 
 val windows :
   engine ->
@@ -183,8 +176,8 @@ type ('v, 's, 'd) held
     {!take} takes windows. Each piece is made once, when a window first
     reads it. *)
 
-val held : by:string -> ('v, 's, 'd) Value.t -> ('v, 's, 'd) held
-(** [held ~by x] is [x]'s pieces and their windows. *)
+val held : ('v, 's, 'd) Value.t -> ('v, 's, 'd) held
+(** [held x] is [x]'s pieces and their windows. *)
 
 val take :
   engine ->
@@ -199,18 +192,13 @@ val take :
     device where one holds the box's window. [w] holds elements. *)
 
 val place :
-  engine ->
-  by:string ->
-  'e Devices.placement ->
-  ('v, 's, 'd) Value.t ->
-  ('v, 's, 'e) Value.t
-(** [place e ~by p x] is [x]'s elements at [p]: [x]'s pieces where [x] lies
-    at [p]. Otherwise each device of [p] whose window [w] holds elements
-    takes it from the pieces of [x] that hold all of [w], by {!engine}'s
-    [bring] of their views, or, where none does, gathers it by {!engine}'s
-    [gather] from the box each distinct window of [x]'s shares with [w],
-    viewed from a piece on that device where one holds the box's window.
+  engine -> 'e Devices.placement -> ('v, 's, 'd) Value.t -> ('v, 's, 'e) Value.t
+(** [place e p x] is [x]'s elements at [p]: [x]'s pieces where [x] lies at [p].
+    Otherwise each device of [p] whose window [w] holds elements takes it from
+    the pieces of [x] that hold all of [w], by {!engine}'s [bring] of their
+    views, or, where none does, gathers it by {!engine}'s [gather] from the box
+    each distinct window of [x]'s shares with [w], viewed from a piece on that
+    device where one holds the box's window.
 
-    Raises [Invalid_argument] naming [by] if [p] cuts an axis [x] lacks,
-    and as an internal fault for a sum [x] placed at another placement than
-    its own, which {!Partial.place} closes. *)
+    Raises [Invalid_argument] as an internal fault for a sum [x] placed at
+    another placement than its own, which {!Partial.place} closes. *)

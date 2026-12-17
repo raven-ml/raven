@@ -476,6 +476,8 @@ let sharing =
         ~id:narrow_id narrows law_narrow;
     ]
 
+type ('v, 's, 'd) Nx.Prim.payload += Mark : ('v, 's, 'd) Nx.Prim.payload
+
 (* An operation of a kind, on a value of any set. *)
 type kind = { run : 'd. (float, A.Dtype.float32_elt, 'd) Nx.t -> unit }
 
@@ -485,6 +487,25 @@ let refusals =
       test "a split of an axis the value lacks raises" (fun () ->
           let (V x) = host [| 6 |] in
           invalid ~by:"Nx.place" (fun () -> Nx.place (S4.split ~axis:1) x));
+      test "so does the operation, naming its caller" (fun () ->
+          let (V x) = host [| 6 |] in
+          invalid ~by:"test" (fun () ->
+              Nx.Prim.eval ~by:"test" (Place (S4.split ~axis:1, x))));
+      test "so do its results, before one is made" (fun () ->
+          let (V x) = host [| 6 |] in
+          invalid ~by:"test" (fun () ->
+              Nx.Prim.results ~by:"test"
+                (fun _ _ -> fail "a result is made")
+                (Place (S4.split ~axis:1, x))));
+      test "a traced value split along an axis it lacks raises" (fun () ->
+          let (V x) = host [| 6 |] in
+          let form = { (Nx.Prim.form x) with placement = S4.split ~axis:1 } in
+          let rule i ~by op =
+            Nx.Prim.results ~by (fun _ f -> Nx.Prim.traced i f Mark) op
+          in
+          Nx.Prim.interpret ~name:"test" Nx.Prim.Values rule (fun i ->
+              invalid ~by:"Nx.Prim.traced" (fun () ->
+                  Nx.Prim.traced i form Mark)));
       test "a lost device raises when placed from, and its facts answer"
         (fun () ->
           let d = Result.get_ok (Rig.software "nx-place-lost") in

@@ -86,7 +86,7 @@ type host = Devices.host
 module Devices = struct
   include Devices
 
-  let to_list s = List.init (count s) (rig s)
+  let to_list s = List.init (count s) (rig (on s))
   let has_kernels s = Option.is_some (kernels s)
 end
 
@@ -130,26 +130,21 @@ module Placement = struct
     | None -> ());
     Devices.uncut ?axis p
 
-  let cut_axes p =
-    Array.fold_right
-      (fun (axis, _) axes -> axis :: axes)
-      (Grid.cuts (Devices.grid p))
-      []
-
+  let cut_axes p = List.map fst (Devices.cuts p)
   let pp = Devices.pp_placement
 
   let with_leading_axis p =
-    Devices.shift_axes ~by:"Nx.Placement.with_leading_axis" p 1
+    let behind a _ =
+      Devices.check_axis "Nx.Placement.with_leading_axis" (a + 1);
+      Some (a + 1)
+    in
+    Devices.filter_map behind p
 
   let without_leading_axis p =
-    Devices.shift_axes ~by:"Nx.Placement.without_leading_axis"
-      (Devices.uncut ~axis:0 p) (-1)
+    Devices.filter_map (fun a _ -> if a = 0 then None else Some (a - 1)) p
 
   let leading_axis p =
-    Array.fold_left
-      (fun p (a, _) -> if a = 0 then p else Devices.uncut ~axis:a p)
-      p
-      (Grid.cuts (Devices.grid p))
+    Devices.filter_map (fun a _ -> if a = 0 then Some 0 else None) p
 end
 
 module type Devices = sig
@@ -584,17 +579,16 @@ let item i x =
          moves what it reads, and a value cut over devices holds the element
          on some of them alone. *)
       let p = Prim.placement live in
-      let ks = Grid.devices (Devices.grid p) in
       let holds j =
-        let w = Devices.window ~by p s j in
+        let w = Devices.window p s j in
         Array.for_all2
           (fun (r : Nx_array.Move.range) i ->
             i >= r.start && i < r.start + r.count)
           w index
       in
-      let j = List.find holds (List.init (Array.length ks) Fun.id) in
+      let j = List.find holds (List.init (Devices.size p) Fun.id) in
       let w = element_window index in
-      let v = Partition.read Exec.eager ~by live ks.(j) w in
+      let v = Partition.read Exec.eager live (Devices.nth p j) w in
       Nx_array.get (Check.on_host ~by v) (Iarray.init r (fun _ -> 0))
 
 let same_shape = Prim.same_shape
@@ -892,9 +886,8 @@ and load_beside : type w r d.
     let (Value.Any y) =
       if dropped = [] then Value.Any x
       else
-        let cuts = Grid.cuts (Devices.grid (placement x)) in
         let first a d : Nx_array.Move.range =
-          let cut = Array.exists (fun (c, _) -> c = a) cuts in
+          let cut = Devices.tiles (placement x) a > 1 in
           let count = if kept a || cut then d else Stdlib.min 1 d in
           { start = 0; count; step = 1 }
         in
@@ -4414,9 +4407,7 @@ let eyes ~by ~k p dt s = leaf ~by p dt s (ones_where_k dt ~k s)
    interpretation that computes it now. *)
 let eye_by ~by ?m ?(k = 0) p dt n =
   let m = Option.value m ~default:n in
-  if Grid.is_cut (Devices.grid p) || Grid.is_partial (Devices.grid p)
-     || Devices.bare p
-  then eyes ~by ~k p dt [| n; m |]
+  if (not (Devices.whole p)) || Devices.bare p then eyes ~by ~k p dt [| n; m |]
   else begin
     (* The shape is checked first, so that a refused one allocates nothing. *)
     ignore (contiguous ~by [| n; m |]);
@@ -6493,12 +6484,10 @@ let rows_of ~by x =
    that keeps its other cuts. *)
 let rows_whole ~by x =
   let p = placement x in
-  if Array.exists (fun (a, _) -> a = 0) (Grid.cuts (Devices.grid p)) then
+  if Devices.tiles p 0 > 1 then
     let q = Devices.uncut ~axis:0 p in
     invalid_argf "%s: x lies at %a and is read at %a; Nx.place (%a) x" by
-      Devices.pp_placement p Devices.pp_placement q
-      (Route.pp_call ~by (Devices.set q))
-      (Devices.grid q)
+      Devices.pp_placement p Devices.pp_placement q Devices.pp_call q
 
 (* A scatter of [x]'s rows, which folds the rows of each device and closes
    them by partials where [ids] and [x] are split along them. *)
@@ -6661,10 +6650,7 @@ let clipped ~by ~lo ~hi x =
    along the ranges beside [x]'s other cuts: a range's row is read wherever
    the bounds cut the ranges. *)
 let per_range ~by x m dt v =
-  let at = placement x in
-  let at =
-    if Grid.is_cut (Devices.grid at) then Devices.uncut ~axis:0 at else at
-  in
+  let at = Devices.uncut ~axis:0 (placement x) in
   fill ~by at dt (Array.append [| m |] (Array.sub (shape x) 1 (ndim x - 1))) v
 
 (* The table over [x] alone, combined by [k]. *)
@@ -6879,13 +6865,13 @@ let block ~segments j =
 (* The number of windows of devices that cut [t]'s first axis, which must be
    a position axis. *)
 let device_windows ~by what ~positional t =
-  Array.fold_left
+  List.fold_left
     (fun r (a, n) ->
       if a <> 0 || not positional then
         invalid_argf "%s: %s is split over devices along axis %d" by what a;
       r * n)
     1
-    (Grid.cuts (Devices.grid (placement t)))
+    (Devices.cuts (placement t))
 
 (* Per group of [named] along [axes], its first in-range position as a
    position of the group, and whether it has one. [named] has a group's shape,
@@ -7149,16 +7135,13 @@ let map_segments_of ~by ~segments ids f x =
     else
       (* Whole on each device, the positions are one group. *)
       let pi = placement ids in
-      let split = if Grid.is_cut (Devices.grid pi) then pi else placement x in
+      let split = if Devices.cuts pi = [] then placement x else pi in
       let q = Devices.uncut ~axis:0 split in
-      let place ppf () =
-        Route.pp_call ~by (Devices.set q) ppf (Devices.grid q)
-      in
       invalid_argf
         "%s: ids %a are split in %d windows of unequal extents, with several \
-         positions at each index of their first axis, and are read whole \
-         with x; Nx.place (%a) ids and Nx.place (%a) x"
-        by pp_shape s windows place () place ()
+         positions at each index of their first axis, and are read whole with \
+         x; Nx.place (%a) ids and Nx.place (%a) x"
+        by pp_shape s windows Devices.pp_call q Devices.pp_call q
   in
   let call ~g ~c owners rows =
     let y = f owners rows in
@@ -7224,11 +7207,7 @@ let map_segments ~segments ids f x =
    second. *)
 let flat_keeps x xs =
   let p = placement x and s = shape x in
-  let windows =
-    Array.init
-      (Array.length (Grid.devices (Devices.grid p)))
-      (fun j -> Devices.window ~by:"Nx.matmul_segments" p s j)
-  in
+  let windows = Array.init (Devices.size p) (fun j -> Devices.window p s j) in
   let counts i =
     Array.map (fun (w : Nx_array.Move.range array) -> w.(i).count) windows
   in
@@ -7908,9 +7887,8 @@ let attention_op (type v s a d) ?scale ?lengths ?starts ?mask ?score ?keep
    most. Its read in place takes the pages whole; a cut along another axis
    is refused as in place. *)
 let cut_pages x =
-  let cuts = Grid.cuts (Devices.grid (placement x)) in
-  Array.exists (fun (a, _) -> a = 0) cuts
-  && Array.for_all (fun (a, _) -> a = 0 || a = 1) cuts
+  let p = placement x in
+  Devices.tiles p 0 > 1 && List.for_all (fun (a, _) -> a <= 1) (Devices.cuts p)
 
 (* A table read by [rows], as the call reads it: row [b] is [table]'s row
    [rows[b]], or [-1] throughout where [rows[b]] is outside [[0, n)]. *)
@@ -7941,8 +7919,7 @@ let attention (type v s a d) ?scale ?lengths ?starts ?mask ?score ?keep
   let by = "Nx.attention" in
   (match kv with
   | Paged { table; rows = Some _; _ } ->
-      let cuts = Grid.cuts (Devices.grid (placement table)) in
-      if Array.exists (fun (a, _) -> a = 0) cuts then
+      if Devices.tiles (placement table) 0 > 1 then
         invalid_argf "%s: the page table %a read by rows is cut along its rows"
           by pp_value table
   | Dense _ | Paged _ -> ());
@@ -9347,11 +9324,9 @@ module Prim = struct
   let offset = Prim.offset
 
   let pieces p shape =
-    let set = Devices.set p in
-    Array.mapi
-      (fun j k ->
-        (Devices.one set k, Devices.window ~by:"Nx.Prim.pieces" p shape j))
-      (Grid.devices (Devices.grid p))
+    Devices.check_rank ~by:"Nx.Prim.pieces" p (Array.length shape);
+    Array.init (Devices.size p) (fun j ->
+        (Devices.nth p j, Devices.window p shape j))
 
   type interpretation = Value.interpretation
   type reach = Value.reach = Values | Extent

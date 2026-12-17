@@ -485,16 +485,16 @@ val devices : ?kernels:(module Nx_kernel.S) -> Rig.t list -> (module Devices)
     at split ~axis:0 [CUDA:0; CUDA:1]; Nx.place (Placement.split ~axis:0 s) y
     v}
 
-    A function that computes by several operations over values it derives
-    from its arguments, as {!reduce_ranges} does by gathers and maps of its
-    rows and bounds, raises in their place where one of them refuses an
-    operand derived from an argument: the message names the function, the
-    argument as its documentation names it, where it lies, and the call of
-    the argument's placing function, {!place} for a value, that reads the
-    operand where the operation needs it, the grid moved back through each
-    operation between them ({!composite}). An argument that the remedy
-    leaves where it lies is passed over for the next. Over [lo] and [x]
-    split along their rows and columns over the same devices:
+    A function that computes by several operations over values it derives from
+    its arguments, as {!reduce_ranges} does by gathers and maps of its rows and
+    bounds, raises in their place where one of them refuses an operand derived
+    from an argument: the message names the function, the argument as its
+    documentation names it, where it lies, and the call of the argument's
+    placing function, {!place} for a value, that reads the operand where the
+    operation needs it, the placement moved back through each operation between
+    them ({!composite}). An argument that the remedy leaves where it lies is
+    passed over for the next. Over [lo] and [x] split along their rows and
+    columns over the same devices:
 
     {v
     Nx.reduce_ranges: x lies at split ~axis:1 [CUDA:0; CUDA:1] and is read
@@ -7099,7 +7099,10 @@ module Prim : sig
     ('v, 's, 'd) nx
   (** [traced i f p] is a value of form [f] that [i] owns, keeping [p]. Its
       form, payload and owner answer after [i] returns; any operation on it then
-      raises. *)
+      raises.
+
+      Raises [Invalid_argument] if [f]'s placement cuts an axis its shape lacks.
+  *)
 
   val twinned :
     interpretation -> ('v, 's, 'd) nx -> ('v, 's, 'd) payload -> ('v, 's, 'd) nx

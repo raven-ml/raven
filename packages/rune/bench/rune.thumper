@@ -396,31 +396,31 @@ Attention/jit-f32-8x512x64-causal	alloc_words	exact	869
 Attention/jit-f32-8x512x64-causal	wall_time	batch=1	n=20	1.731e-03	1.618e-03 1.630e-03 1.671e-03 1.673e-03 1.675e-03 1.706e-03 1.719e-03 1.725e-03 1.728e-03 1.729e-03 1.733e-03 1.734e-03 1.736e-03 1.737e-03 1.738e-03 1.753e-03 1.767e-03 1.769e-03 2.080e-03 2.192e-03
 Attention/jit-f32-decode-8x4096x64	alloc_words	exact	869
 Attention/jit-f32-decode-8x4096x64	wall_time	batch=1	n=20	9.735e-05	9.520e-05 9.528e-05 9.586e-05 9.601e-05 9.602e-05 9.631e-05 9.676e-05 9.698e-05 9.704e-05 9.708e-05 9.762e-05 1.078e-04 1.125e-04 1.130e-04 1.154e-04 1.165e-04 1.168e-04 1.181e-04 1.373e-04 3.317e-04
-Attention/lengths-grad-alternating-512x128	alloc_words	exact	438641
+Attention/lengths-grad-alternating-512x128	alloc_words	exact	434810
 Attention/lengths-grad-alternating-512x128	wall_time	batch=1	n=20	5.251e-03	5.003e-03 5.027e-03 5.054e-03 5.060e-03 5.088e-03 5.100e-03 5.115e-03 5.127e-03 5.159e-03 5.228e-03 5.274e-03 5.282e-03 5.308e-03 5.321e-03 5.397e-03 5.609e-03 6.467e-03 6.512e-03 6.991e-03 8.192e-03
-Attention/lengths-grad-shuffled-8x512	alloc_words	exact	51520
+Attention/lengths-grad-shuffled-8x512	alloc_words	exact	48091
 Attention/lengths-grad-shuffled-8x512	wall_time	batch=1	n=20	1.490e-03	1.385e-03 1.403e-03 1.413e-03 1.461e-03 1.462e-03 1.471e-03 1.472e-03 1.473e-03 1.476e-03 1.489e-03 1.491e-03 1.495e-03 1.503e-03 1.511e-03 1.516e-03 1.544e-03 1.558e-03 1.588e-03 1.659e-03 1.691e-03
-Attention/lengths-grad-sorted-8x512	alloc_words	exact	46946
+Attention/lengths-grad-sorted-8x512	alloc_words	exact	43543
 Attention/lengths-grad-sorted-8x512	wall_time	batch=1	n=20	1.429e-03	1.220e-03 1.271e-03 1.275e-03 1.294e-03 1.338e-03 1.349e-03 1.387e-03 1.389e-03 1.405e-03 1.421e-03 1.437e-03 1.446e-03 1.451e-03 1.461e-03 1.496e-03 1.508e-03 1.525e-03 1.527e-03 1.559e-03 1.665e-03
-Attention/prefixes-grad-8x1024x64	alloc_words	exact	11726
+Attention/prefixes-grad-8x1024x64	alloc_words	exact	10874
 Attention/prefixes-grad-8x1024x64	wall_time	batch=4	n=20	6.571e-04	5.806e-04 6.063e-04 6.137e-04 6.204e-04 6.239e-04 6.251e-04 6.289e-04 6.303e-04 6.372e-04 6.547e-04 6.595e-04 6.733e-04 6.880e-04 6.989e-04 7.416e-04 7.511e-04 7.629e-04 7.651e-04 7.815e-04 7.914e-04
-Attention/query-grad-2x4x64x512	alloc_words	exact	7275
+Attention/query-grad-2x4x64x512	alloc_words	exact	6906
 Attention/query-grad-2x4x64x512	wall_time	batch=1	n=20	4.991e-04	3.740e-04 3.857e-04 3.880e-04 3.916e-04 4.045e-04 4.091e-04 4.559e-04 4.610e-04 4.711e-04 4.930e-04 5.051e-04 5.129e-04 5.178e-04 5.296e-04 5.318e-04 5.371e-04 5.386e-04 5.462e-04 5.467e-04 7.429e-04
-Attention/query-jvp-2x4x64x512	alloc_words	exact	5759
+Attention/query-jvp-2x4x64x512	alloc_words	exact	5463
 Attention/query-jvp-2x4x64x512	wall_time	batch=8	n=20	4.190e-04	3.929e-04 3.934e-04 3.939e-04 4.012e-04 4.034e-04 4.071e-04 4.091e-04 4.097e-04 4.169e-04 4.179e-04 4.201e-04 4.255e-04 4.255e-04 4.281e-04 4.290e-04 4.352e-04 4.741e-04 4.881e-04 4.957e-04 5.393e-04
-Attention/softmax-grad-8x256x256	alloc_words	exact	5632
+Attention/softmax-grad-8x256x256	alloc_words	exact	5570
 Attention/softmax-grad-8x256x256	wall_time	batch=4	n=20	4.939e-04	4.522e-04 4.625e-04 4.750e-04 4.763e-04 4.830e-04 4.837e-04 4.845e-04 4.890e-04 4.903e-04 4.905e-04 4.973e-04 4.991e-04 5.153e-04 5.211e-04 5.220e-04 5.375e-04 5.971e-04 6.079e-04 6.104e-04 6.196e-04
-Attention/values-jvp-2x4x64x512	alloc_words	exact	4361
+Attention/values-jvp-2x4x64x512	alloc_words	exact	4132
 Attention/values-jvp-2x4x64x512	wall_time	batch=8	n=20	2.635e-04	2.466e-04 2.470e-04 2.487e-04 2.540e-04 2.547e-04 2.568e-04 2.577e-04 2.601e-04 2.614e-04 2.617e-04 2.653e-04 2.695e-04 2.706e-04 2.709e-04 2.730e-04 2.774e-04 2.809e-04 2.814e-04 3.027e-04 3.568e-04
-Bodies/grad-scan-in-a-rule-in-a-total-scope-eager	alloc_words	exact	53158
+Bodies/grad-scan-in-a-rule-in-a-total-scope-eager	alloc_words	exact	52235
 Bodies/grad-scan-in-a-rule-in-a-total-scope-eager	wall_time	batch=16	n=20	2.047e-04	2.013e-04 2.017e-04 2.017e-04 2.017e-04 2.021e-04 2.021e-04 2.021e-04 2.031e-04 2.040e-04 2.044e-04 2.049e-04 2.053e-04 2.066e-04 2.080e-04 2.081e-04 2.087e-04 2.094e-04 2.102e-04 2.102e-04 2.104e-04
-ConvGrad/conv-grad-f32-32x28x28x1-3x3-to-8	alloc_words	exact	4817
+ConvGrad/conv-grad-f32-32x28x28x1-3x3-to-8	alloc_words	exact	4619
 ConvGrad/conv-grad-f32-32x28x28x1-3x3-to-8	wall_time	batch=16	n=20	1.189e-04	1.092e-04 1.122e-04 1.127e-04 1.142e-04 1.153e-04 1.160e-04 1.176e-04 1.187e-04 1.187e-04 1.187e-04 1.190e-04 1.196e-04 1.196e-04 1.197e-04 1.204e-04 1.206e-04 1.215e-04 1.216e-04 1.223e-04 5.994e-04
 ConvGrad/depthwise-grads-jit-f32-8x56x56x64-3x3	alloc_words	exact	887
 ConvGrad/depthwise-grads-jit-f32-8x56x56x64-3x3	wall_time	batch=4	n=20	1.276e-03	1.134e-03 1.144e-03 1.165e-03 1.184e-03 1.187e-03 1.199e-03 1.215e-03 1.223e-03 1.257e-03 1.275e-03 1.276e-03 1.301e-03 1.301e-03 1.334e-03 1.354e-03 1.384e-03 1.386e-03 1.444e-03 1.463e-03 1.503e-03
-ConvGrad/depthwise-input-grad-f32-8x56x56x64-3x3	alloc_words	exact	5199
+ConvGrad/depthwise-input-grad-f32-8x56x56x64-3x3	alloc_words	exact	5083
 ConvGrad/depthwise-input-grad-f32-8x56x56x64-3x3	wall_time	batch=1	n=20	1.132e-02	8.878e-03 1.029e-02 1.032e-02 1.037e-02 1.058e-02 1.073e-02 1.074e-02 1.078e-02 1.102e-02 1.130e-02 1.134e-02 1.134e-02 1.137e-02 1.152e-02 1.156e-02 1.161e-02 1.184e-02 1.186e-02 1.186e-02 1.194e-02
-ConvGrad/depthwise-weight-grad-f32-8x56x56x64-3x3	alloc_words	exact	6464
+ConvGrad/depthwise-weight-grad-f32-8x56x56x64-3x3	alloc_words	exact	6288
 ConvGrad/depthwise-weight-grad-f32-8x56x56x64-3x3	wall_time	batch=1	n=20	4.539e-03	3.115e-03 3.130e-03 3.158e-03 3.170e-03 3.201e-03 3.371e-03 3.377e-03 3.692e-03 4.231e-03 4.536e-03 4.542e-03 4.650e-03 4.782e-03 4.822e-03 4.903e-03 4.953e-03 5.010e-03 5.241e-03 5.310e-03 5.358e-03
 Cuda/argmax-bfloat16-201088	wall_time	batch=256	n=20	1.679e-05	1.643e-05 1.646e-05 1.647e-05 1.648e-05 1.649e-05 1.649e-05 1.651e-05 1.667e-05 1.678e-05 1.679e-05 1.680e-05 1.680e-05 1.681e-05 1.682e-05 1.684e-05 1.684e-05 1.685e-05 1.685e-05 1.687e-05 1.690e-05
 Cuda/attention/jit-bf16-2048x40x1024-full	wall_time	batch=4	n=20	1.479e-03	1.467e-03 1.467e-03 1.471e-03 1.472e-03 1.476e-03 1.476e-03 1.476e-03 1.477e-03 1.478e-03 1.479e-03 1.480e-03 1.480e-03 1.481e-03 1.481e-03 1.481e-03 1.481e-03 1.482e-03 1.484e-03 1.485e-03 1.485e-03
@@ -532,11 +532,11 @@ Custom/custom-vjp-grad-grad	alloc_words	exact	73230
 Custom/custom-vjp-grad-grad	wall_time	batch=16	n=20	2.373e-04	2.176e-04 2.212e-04 2.269e-04 2.298e-04 2.317e-04 2.329e-04 2.339e-04 2.342e-04 2.363e-04 2.370e-04 2.377e-04 2.382e-04 2.383e-04 2.384e-04 2.385e-04 2.404e-04 2.409e-04 2.413e-04 2.422e-04 2.445e-04
 Declined/add-1-nx-eager	alloc_words	exact	5400
 Declined/add-1-nx-eager	wall_time	batch=256	n=20	2.719e-05	2.703e-05 2.709e-05 2.711e-05 2.711e-05 2.712e-05 2.713e-05 2.713e-05 2.716e-05 2.717e-05 2.718e-05 2.720e-05 2.721e-05 2.722e-05 2.722e-05 2.740e-05 2.745e-05 2.746e-05 2.747e-05 2.750e-05 2.757e-05
-Declined/add-1-under-grad	alloc_words	exact	6916
+Declined/add-1-under-grad	alloc_words	exact	6877
 Declined/add-1-under-grad	wall_time	batch=256	n=20	3.107e-05	3.076e-05 3.084e-05 3.086e-05 3.091e-05 3.094e-05 3.098e-05 3.100e-05 3.102e-05 3.105e-05 3.106e-05 3.107e-05 3.109e-05 3.110e-05 3.112e-05 3.112e-05 3.115e-05 3.120e-05 3.123e-05 3.125e-05 3.128e-05
-Declined/add-1-under-scan	alloc_words	exact	6390
+Declined/add-1-under-scan	alloc_words	exact	6324
 Declined/add-1-under-scan	wall_time	batch=256	n=20	2.844e-05	2.835e-05 2.836e-05 2.838e-05 2.839e-05 2.839e-05 2.840e-05 2.840e-05 2.842e-05 2.842e-05 2.844e-05 2.844e-05 2.846e-05 2.849e-05 2.849e-05 2.856e-05 2.865e-05 2.869e-05 2.869e-05 2.874e-05 2.875e-05
-Declined/add-1-under-vmap	alloc_words	exact	5779
+Declined/add-1-under-vmap	alloc_words	exact	5770
 Declined/add-1-under-vmap	wall_time	batch=256	n=20	2.771e-05	2.736e-05 2.739e-05 2.746e-05 2.752e-05 2.755e-05 2.756e-05 2.759e-05 2.766e-05 2.767e-05 2.771e-05 2.771e-05 2.771e-05 2.771e-05 2.772e-05 2.774e-05 2.775e-05 2.775e-05 2.776e-05 2.778e-05 2.784e-05
 DeepChain/chain-fwd-nx-eager	alloc_words	exact	5231
 DeepChain/chain-fwd-nx-eager	wall_time	batch=256	n=20	2.440e-05	2.429e-05 2.430e-05 2.435e-05 2.435e-05 2.437e-05 2.438e-05 2.439e-05 2.439e-05 2.439e-05 2.440e-05 2.440e-05 2.442e-05 2.443e-05 2.443e-05 2.446e-05 2.447e-05 2.448e-05 2.492e-05 2.495e-05 2.496e-05
@@ -550,11 +550,11 @@ Hmc/leapfrog	alloc_words	exact	83434
 Hmc/leapfrog	wall_time	batch=16	n=20	2.759e-04	2.740e-04 2.743e-04 2.749e-04 2.749e-04 2.749e-04 2.750e-04 2.752e-04 2.753e-04 2.754e-04 2.757e-04 2.760e-04 2.761e-04 2.761e-04 2.763e-04 2.774e-04 2.775e-04 2.776e-04 2.792e-04 2.808e-04 2.820e-04
 Jacobians/jacfwd-64	alloc_words	exact	101617
 Jacobians/jacfwd-64	wall_time	batch=8	n=20	4.851e-04	4.633e-04 4.636e-04 4.636e-04 4.642e-04 4.649e-04 4.668e-04 4.707e-04 4.752e-04 4.768e-04 4.815e-04 4.888e-04 4.889e-04 4.892e-04 4.902e-04 4.907e-04 4.908e-04 4.925e-04 4.935e-04 4.949e-04 4.990e-04
-Jacobians/jacrev-64	alloc_words	exact	80611
+Jacobians/jacrev-64	alloc_words	exact	80041
 Jacobians/jacrev-64	wall_time	batch=8	n=20	5.063e-04	4.901e-04 4.956e-04 4.959e-04 4.990e-04 5.003e-04 5.017e-04 5.050e-04 5.050e-04 5.061e-04 5.063e-04 5.063e-04 5.073e-04 5.236e-04 5.243e-04 5.258e-04 5.262e-04 5.305e-04 5.322e-04 5.335e-04 5.357e-04
 Jit/add-1-hit	alloc_words	exact	725
 Jit/add-1-hit	wall_time	batch=4096	n=20	1.066e-06	1.056e-06 1.057e-06 1.059e-06 1.059e-06 1.059e-06 1.061e-06 1.062e-06 1.063e-06 1.065e-06 1.065e-06 1.067e-06 1.068e-06 1.069e-06 1.070e-06 1.071e-06 1.076e-06 1.084e-06 1.085e-06 1.088e-06 1.089e-06
-Jit/binomial-float32-64K	alloc_words	exact	1340
+Jit/binomial-float32-64K	alloc_words	exact	1166
 Jit/binomial-float32-64K	wall_time	batch=1	n=20	1.073e-02	1.054e-02 1.054e-02 1.058e-02 1.060e-02 1.060e-02 1.061e-02 1.064e-02 1.065e-02 1.067e-02 1.071e-02 1.075e-02 1.078e-02 1.082e-02 1.084e-02 1.085e-02 1.085e-02 1.095e-02 1.145e-02 1.169e-02 1.172e-02
 Jit/callback-1-hit	alloc_words	exact	1473
 Jit/callback-1-hit	wall_time	batch=2048	n=20	2.456e-06	2.437e-06 2.439e-06 2.441e-06 2.443e-06 2.445e-06 2.446e-06 2.447e-06 2.449e-06 2.453e-06 2.456e-06 2.456e-06 2.457e-06 2.458e-06 2.461e-06 2.465e-06 2.466e-06 2.466e-06 2.472e-06 2.472e-06 2.479e-06
@@ -574,25 +574,25 @@ Jit/cumsum-float32-4096x32	alloc_words	exact	646
 Jit/cumsum-float32-4096x32	wall_time	batch=64	n=20	3.481e-05	3.315e-05 3.334e-05 3.406e-05 3.419e-05 3.424e-05 3.444e-05 3.446e-05 3.452e-05 3.460e-05 3.473e-05 3.489e-05 3.520e-05 3.584e-05 3.592e-05 3.946e-05 3.949e-05 3.958e-05 3.983e-05 4.017e-05 4.189e-05
 Jit/cumsum-float64-100x50500	alloc_words	exact	646
 Jit/cumsum-float64-100x50500	wall_time	batch=1	n=20	3.995e-03	2.951e-03 2.959e-03 2.987e-03 2.995e-03 3.153e-03 3.300e-03 3.352e-03 3.524e-03 3.789e-03 3.844e-03 4.147e-03 5.247e-03 5.277e-03 5.318e-03 5.345e-03 5.369e-03 5.506e-03 5.529e-03 6.114e-03 6.120e-03
-Jit/cumsum-neg-log-uniform-8x1024	alloc_words	exact	662
+Jit/cumsum-neg-log-uniform-8x1024	alloc_words	exact	610
 Jit/cumsum-neg-log-uniform-8x1024	wall_time	batch=128	n=20	2.341e-05	2.307e-05 2.311e-05 2.313e-05 2.315e-05 2.317e-05 2.323e-05 2.335e-05 2.336e-05 2.338e-05 2.341e-05 2.341e-05 2.344e-05 2.508e-05 2.542e-05 2.550e-05 2.590e-05 2.811e-05 2.827e-05 3.146e-05 5.012e-05
 Jit/cumsum-scaled-float32-100x400	alloc_words	exact	646
 Jit/cumsum-scaled-float32-100x400	wall_time	batch=128	n=20	3.193e-05	3.145e-05 3.147e-05 3.152e-05 3.152e-05 3.152e-05 3.153e-05 3.153e-05 3.155e-05 3.163e-05 3.182e-05 3.203e-05 3.255e-05 3.302e-05 3.531e-05 3.598e-05 4.869e-05 4.946e-05 6.338e-05 6.399e-05 7.330e-05
-Jit/devices/check-4	alloc_words	exact	2470
+Jit/devices/check-4	alloc_words	exact	2291
 Jit/devices/check-4	wall_time	batch=128	n=20	2.378e-05	2.332e-05 2.333e-05 2.333e-05 2.338e-05 2.350e-05 2.353e-05 2.364e-05 2.367e-05 2.368e-05 2.373e-05 2.383e-05 2.401e-05 2.419e-05 2.436e-05 2.438e-05 2.544e-05 2.593e-05 2.632e-05 2.634e-05 2.671e-05
-Jit/devices/dp-step-16	alloc_words	exact	21995
+Jit/devices/dp-step-16	alloc_words	exact	21187
 Jit/devices/dp-step-16	wall_time	batch=8	n=20	6.609e-04	6.170e-04 6.236e-04 6.291e-04 6.340e-04 6.428e-04 6.435e-04 6.449e-04 6.463e-04 6.490e-04 6.517e-04 6.701e-04 6.756e-04 6.799e-04 7.058e-04 7.225e-04 7.473e-04 7.561e-04 7.589e-04 7.606e-04 7.787e-04
-Jit/devices/fsdp-backward-8	alloc_words	exact	8132
+Jit/devices/fsdp-backward-8	alloc_words	exact	7486
 Jit/devices/fsdp-backward-8	wall_time	batch=4	n=20	1.505e-03	1.265e-03 1.290e-03 1.356e-03 1.364e-03 1.419e-03 1.429e-03 1.447e-03 1.484e-03 1.496e-03 1.500e-03 1.511e-03 1.540e-03 1.544e-03 1.554e-03 1.586e-03 1.640e-03 1.671e-03 1.677e-03 1.689e-03 1.755e-03
 Jit/devices/step-4-domains	alloc_words	batch=32	n=20	9.633e+02	9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.889e+02
 Jit/devices/step-4-domains	wall_time	batch=32	n=20	1.305e-05	1.273e-05 1.275e-05 1.276e-05 1.277e-05 1.278e-05 1.279e-05 1.299e-05 1.302e-05 1.302e-05 1.304e-05 1.307e-05 1.308e-05 1.311e-05 3.609e-05 3.881e-05 4.174e-05 4.271e-05 1.315e-04 1.659e-04 3.011e-04
-Jit/devices/switch-4	alloc_words	batch=256	n=20	1.871e+03	1.871e+03 1.871e+03 1.871e+03 1.871e+03 1.871e+03 1.871e+03 1.871e+03 1.871e+03 1.871e+03 1.871e+03 1.871e+03 1.871e+03 1.871e+03 1.871e+03 1.871e+03 1.871e+03 1.871e+03 1.871e+03 1.871e+03 1.872e+03
+Jit/devices/switch-4	alloc_words	exact	1691
 Jit/devices/switch-4	wall_time	batch=256	n=20	2.418e-05	2.308e-05 2.316e-05 2.333e-05 2.377e-05 2.398e-05 2.406e-05 2.407e-05 2.407e-05 2.416e-05 2.417e-05 2.419e-05 2.422e-05 2.426e-05 2.430e-05 2.432e-05 2.432e-05 2.440e-05 2.444e-05 2.451e-05 2.464e-05
-Jit/dirichlet-f32-4Kx8	alloc_words	exact	1091
+Jit/dirichlet-f32-4Kx8	alloc_words	exact	968
 Jit/dirichlet-f32-4Kx8	wall_time	batch=8	n=20	8.052e-04	8.027e-04 8.028e-04 8.031e-04 8.033e-04 8.037e-04 8.037e-04 8.039e-04 8.041e-04 8.044e-04 8.046e-04 8.057e-04 8.058e-04 8.066e-04 8.075e-04 8.103e-04 8.535e-04 8.771e-04 8.841e-04 9.098e-04 9.656e-04
 Jit/donated-step-4096	alloc_words	exact	789
 Jit/donated-step-4096	wall_time	batch=4096	n=20	1.332e-06	1.318e-06 1.318e-06 1.319e-06 1.322e-06 1.322e-06 1.325e-06 1.326e-06 1.330e-06 1.331e-06 1.332e-06 1.333e-06 1.333e-06 1.334e-06 1.334e-06 1.334e-06 1.335e-06 1.338e-06 1.338e-06 1.342e-06 1.344e-06
-Jit/dropout-mask-float32-1024x1024	alloc_words	exact	1091
+Jit/dropout-mask-float32-1024x1024	alloc_words	exact	968
 Jit/dropout-mask-float32-1024x1024	wall_time	batch=16	n=20	3.134e-04	2.761e-04 2.845e-04 2.859e-04 2.863e-04 2.876e-04 2.879e-04 2.892e-04 2.903e-04 2.988e-04 3.131e-04 3.136e-04 3.140e-04 3.143e-04 3.149e-04 3.185e-04 3.194e-04 3.259e-04 3.262e-04 3.292e-04 4.131e-04
 Jit/eigh-float32-64x8x8	alloc_words	exact	776
 Jit/eigh-float32-64x8x8	wall_time	batch=64	n=20	8.928e-05	8.711e-05 8.714e-05 8.718e-05 8.719e-05 8.721e-05 8.723e-05 8.730e-05 8.743e-05 8.751e-05 8.896e-05 8.959e-05 9.049e-05 9.075e-05 9.156e-05 9.165e-05 9.166e-05 9.175e-05 9.204e-05 9.213e-05 9.469e-05
@@ -620,13 +620,13 @@ Jit/gaussian-process-grad-float64-8x11	alloc_words	exact	1065
 Jit/gaussian-process-grad-float64-8x11	wall_time	batch=128	n=20	2.348e-05	2.207e-05 2.212e-05 2.213e-05 2.217e-05 2.230e-05 2.255e-05 2.284e-05 2.312e-05 2.314e-05 2.332e-05 2.364e-05 2.368e-05 2.371e-05 2.371e-05 2.373e-05 2.378e-05 2.379e-05 2.384e-05 2.430e-05 2.444e-05
 Jit/grad-broadcast-radius-float64-104x104	alloc_words	exact	645
 Jit/grad-broadcast-radius-float64-104x104	wall_time	batch=16	n=20	3.722e-04	3.689e-04 3.703e-04 3.704e-04 3.707e-04 3.708e-04 3.711e-04 3.716e-04 3.717e-04 3.720e-04 3.721e-04 3.724e-04 3.725e-04 3.726e-04 3.730e-04 3.745e-04 3.747e-04 3.751e-04 3.753e-04 3.783e-04 3.808e-04
-Jit/grad-of-jit-mlp-float32	alloc_words	exact	5284
+Jit/grad-of-jit-mlp-float32	alloc_words	exact	5181
 Jit/grad-of-jit-mlp-float32	wall_time	batch=256	n=20	3.235e-05	3.221e-05 3.227e-05 3.228e-05 3.229e-05 3.230e-05 3.231e-05 3.231e-05 3.232e-05 3.232e-05 3.234e-05 3.235e-05 3.236e-05 3.238e-05 3.241e-05 3.243e-05 3.247e-05 3.250e-05 3.257e-05 3.283e-05 3.962e-05
 Jit/jit-run-chain	alloc_words	exact	645
 Jit/jit-run-chain	wall_time	batch=128	n=20	4.282e-05	4.242e-05 4.246e-05 4.247e-05 4.267e-05 4.268e-05 4.276e-05 4.278e-05 4.278e-05 4.279e-05 4.279e-05 4.285e-05 4.314e-05 4.317e-05 4.323e-05 4.379e-05 4.384e-05 4.389e-05 4.408e-05 4.418e-05 4.420e-05
 Jit/kv-concat-decode	alloc_words	exact	752
 Jit/kv-concat-decode	wall_time	batch=32	n=20	5.988e-05	4.983e-05 5.062e-05 5.283e-05 5.358e-05 5.395e-05 5.533e-05 5.633e-05 5.890e-05 5.963e-05 5.981e-05 5.995e-05 6.050e-05 6.059e-05 6.102e-05 6.103e-05 6.104e-05 6.311e-05 6.555e-05 6.610e-05 6.761e-05
-Jit/lanes-3-after-2-hit	alloc_words	exact	1257
+Jit/lanes-3-after-2-hit	alloc_words	exact	1223
 Jit/lanes-3-after-2-hit	wall_time	batch=2048	n=20	1.627e-06	1.608e-06 1.613e-06 1.618e-06 1.619e-06 1.619e-06 1.622e-06 1.622e-06 1.623e-06 1.624e-06 1.626e-06 1.628e-06 1.628e-06 1.628e-06 1.630e-06 1.632e-06 1.632e-06 1.635e-06 1.637e-06 1.659e-06 2.207e-06
 Jit/linear-float32-3328x440-to-1792	alloc_words	exact	752
 Jit/linear-float32-3328x440-to-1792	wall_time	batch=1	n=20	5.117e-03	4.789e-03 4.797e-03 4.819e-03 4.844e-03 4.969e-03 5.008e-03 5.081e-03 5.089e-03 5.096e-03 5.114e-03 5.120e-03 5.282e-03 5.325e-03 5.409e-03 5.433e-03 5.565e-03 5.746e-03 5.785e-03 6.034e-03 6.337e-03
@@ -638,7 +638,7 @@ Jit/matmul-plus-remainder-float32-64x4096-by-512	alloc_words	exact	974
 Jit/matmul-plus-remainder-float32-64x4096-by-512	wall_time	batch=16	n=20	6.060e-04	4.906e-04 5.019e-04 5.730e-04 5.732e-04 5.778e-04 5.881e-04 5.973e-04 5.985e-04 6.015e-04 6.042e-04 6.077e-04 6.135e-04 6.293e-04 6.358e-04 6.388e-04 6.408e-04 6.447e-04 6.467e-04 6.489e-04 6.529e-04
 Jit/maximum-matmul-float32-64	alloc_words	exact	752
 Jit/maximum-matmul-float32-64	wall_time	batch=1024	n=20	4.438e-06	4.160e-06 4.163e-06 4.214e-06 4.220e-06 4.290e-06 4.323e-06 4.371e-06 4.371e-06 4.395e-06 4.426e-06 4.451e-06 4.484e-06 4.536e-06 4.542e-06 4.722e-06 5.129e-06 5.669e-06 5.905e-06 7.142e-06 7.296e-06
-Jit/normal-float32-1M	alloc_words	exact	662
+Jit/normal-float32-1M	alloc_words	exact	610
 Jit/normal-float32-1M	wall_time	batch=8	n=20	1.099e-03	1.025e-03 1.026e-03 1.027e-03 1.027e-03 1.028e-03 1.031e-03 1.032e-03 1.054e-03 1.076e-03 1.099e-03 1.100e-03 1.100e-03 1.103e-03 1.116e-03 1.117e-03 1.121e-03 1.123e-03 1.127e-03 1.316e-03 1.338e-03
 Jit/normed-projection-bfloat16-1x2880-to-5120	alloc_words	exact	862
 Jit/normed-projection-bfloat16-1x2880-to-5120	wall_time	batch=32	n=20	2.627e-04	1.905e-04 1.906e-04 1.906e-04 1.907e-04 1.908e-04 1.908e-04 1.922e-04 2.052e-04 2.609e-04 2.626e-04 2.629e-04 2.633e-04 2.641e-04 2.650e-04 2.651e-04 2.692e-04 2.770e-04 2.775e-04 2.848e-04 3.302e-04
@@ -734,7 +734,7 @@ JitFootprint/rnn-grad-h20-replay	alloc_words	exact	5547
 JitFootprint/rnn-grad-h20-replay	wall_time	batch=32	n=20	1.684e-04	1.594e-04 1.596e-04 1.663e-04 1.665e-04 1.667e-04 1.670e-04 1.680e-04 1.681e-04 1.683e-04 1.684e-04 1.684e-04 1.688e-04 1.695e-04 1.700e-04 1.703e-04 1.719e-04 1.721e-04 1.727e-04 1.778e-04 1.784e-04
 JitFootprint/stacked-grad-scan-k4-replay	alloc_words	exact	1175
 JitFootprint/stacked-grad-scan-k4-replay	wall_time	batch=16	n=20	2.032e-04	1.760e-04 1.762e-04 1.766e-04 1.767e-04 1.769e-04 1.978e-04 1.996e-04 2.023e-04 2.024e-04 2.028e-04 2.037e-04 2.049e-04 2.050e-04 2.050e-04 2.052e-04 2.065e-04 2.092e-04 2.476e-04 2.491e-04 2.620e-04
-JitLoops/cond-untaken-scan-1m-trips	alloc_words	exact	1113
+JitLoops/cond-untaken-scan-1m-trips	alloc_words	exact	956
 JitLoops/cond-untaken-scan-1m-trips	wall_time	batch=1024	n=20	5.453e-06	5.032e-06 5.065e-06 5.188e-06 5.246e-06 5.293e-06 5.333e-06 5.346e-06 5.394e-06 5.410e-06 5.423e-06 5.483e-06 5.501e-06 5.518e-06 5.528e-06 5.552e-06 5.559e-06 5.561e-06 5.715e-06 5.755e-06 6.027e-06
 JitLoops/iterate-64-rows-into-4096x64-replay	alloc_words	exact	905
 JitLoops/iterate-64-rows-into-4096x64-replay	wall_time	batch=64	n=20	6.077e-05	5.203e-05 5.287e-05 5.435e-05 5.538e-05 5.639e-05 5.727e-05 6.044e-05 6.048e-05 6.071e-05 6.074e-05 6.080e-05 6.089e-05 6.130e-05 6.136e-05 6.183e-05 6.195e-05 6.215e-05 6.245e-05 6.406e-05 6.413e-05
@@ -756,7 +756,7 @@ JitLoops/scan-cycle-through-scan-1024x1024-8-trips	alloc_words	exact	916
 JitLoops/scan-cycle-through-scan-1024x1024-8-trips	wall_time	batch=4	n=20	1.870e-03	1.710e-03 1.738e-03 1.744e-03 1.753e-03 1.761e-03 1.772e-03 1.776e-03 1.832e-03 1.841e-03 1.867e-03 1.872e-03 1.877e-03 1.877e-03 1.882e-03 1.884e-03 1.885e-03 1.900e-03 1.907e-03 1.916e-03 1.957e-03
 JitLoops/scan-two-carries-1024x1024-8-trips	alloc_words	exact	914
 JitLoops/scan-two-carries-1024x1024-8-trips	wall_time	batch=1	n=20	5.000e-03	4.916e-03 4.948e-03 4.954e-03 4.959e-03 4.962e-03 4.964e-03 4.968e-03 4.968e-03 4.971e-03 4.995e-03 5.004e-03 5.240e-03 5.252e-03 5.401e-03 5.493e-03 5.639e-03 5.858e-03 5.971e-03 5.978e-03 6.473e-03
-JitLoops/switch-4-branches-pairs-1024x1024	alloc_words	exact	1494
+JitLoops/switch-4-branches-pairs-1024x1024	alloc_words	exact	1304
 JitLoops/switch-4-branches-pairs-1024x1024	wall_time	batch=8	n=20	2.990e-04	2.605e-04 2.635e-04 2.644e-04 2.682e-04 2.719e-04 2.776e-04 2.925e-04 2.934e-04 2.938e-04 2.981e-04 3.000e-04 3.006e-04 3.014e-04 3.015e-04 3.025e-04 3.026e-04 3.072e-04 3.087e-04 3.158e-04 3.315e-04
 JitLoops/vmap-newton-256-lanes-replay	alloc_words	exact	968
 JitLoops/vmap-newton-256-lanes-replay	wall_time	batch=512	n=20	1.527e-05	1.447e-05 1.478e-05 1.492e-05 1.497e-05 1.499e-05 1.519e-05 1.523e-05 1.525e-05 1.525e-05 1.527e-05 1.528e-05 1.530e-05 1.538e-05 1.541e-05 1.557e-05 1.568e-05 1.597e-05 1.601e-05 1.602e-05 1.604e-05
@@ -766,35 +766,35 @@ Loops/scan-grad-100x100	alloc_words	exact	3996719
 Loops/scan-grad-100x100	wall_time	batch=1	n=20	1.664e-02	1.602e-02 1.607e-02 1.611e-02 1.618e-02 1.623e-02 1.632e-02 1.648e-02 1.655e-02 1.658e-02 1.660e-02 1.668e-02 1.671e-02 1.676e-02 1.682e-02 1.682e-02 1.682e-02 1.697e-02 1.698e-02 1.699e-02 1.715e-02
 Loops/scan-jvp-100x100	alloc_words	exact	1892829
 Loops/scan-jvp-100x100	wall_time	batch=1	n=20	7.995e-03	7.910e-03 7.911e-03 7.922e-03 7.927e-03 7.932e-03 7.933e-03 7.961e-03 7.980e-03 7.984e-03 7.993e-03 7.997e-03 8.015e-03 8.026e-03 8.034e-03 8.059e-03 8.087e-03 8.091e-03 8.118e-03 8.120e-03 8.129e-03
-Loops/vmap-newton-256-lanes-eager	alloc_words	exact	44099
+Loops/vmap-newton-256-lanes-eager	alloc_words	exact	42246
 Loops/vmap-newton-256-lanes-eager	wall_time	batch=32	n=20	2.022e-04	1.988e-04 1.997e-04 2.005e-04 2.006e-04 2.007e-04 2.008e-04 2.013e-04 2.019e-04 2.019e-04 2.021e-04 2.023e-04 2.026e-04 2.027e-04 2.036e-04 2.037e-04 2.040e-04 2.045e-04 2.048e-04 2.053e-04 2.069e-04
 Maps/vmap-scan-capture-64-lanes	alloc_words	exact	1086
 Maps/vmap-scan-capture-64-lanes	wall_time	batch=1024	n=20	7.747e-06	7.696e-06 7.710e-06 7.711e-06 7.719e-06 7.721e-06 7.726e-06 7.730e-06 7.730e-06 7.737e-06 7.738e-06 7.756e-06 7.758e-06 7.768e-06 7.769e-06 7.781e-06 7.795e-06 7.802e-06 7.818e-06 7.842e-06 7.843e-06
-MlpGrad/mlp-forward-nx-eager	alloc_words	exact	1807
+MlpGrad/mlp-forward-nx-eager	alloc_words	exact	1744
 MlpGrad/mlp-forward-nx-eager	wall_time	batch=32	n=20	9.765e-05	9.120e-05 9.123e-05 9.153e-05 9.355e-05 9.459e-05 9.466e-05 9.521e-05 9.542e-05 9.587e-05 9.597e-05 9.934e-05 1.025e-04 1.028e-04 1.049e-04 1.064e-04 1.093e-04 1.224e-04 1.806e-04 2.487e-04 2.525e-04
-MlpGrad/mlp-value_and_grad	alloc_words	exact	11117
+MlpGrad/mlp-value_and_grad	alloc_words	exact	10859
 MlpGrad/mlp-value_and_grad	wall_time	batch=16	n=20	2.557e-04	2.350e-04 2.355e-04 2.375e-04 2.377e-04 2.379e-04 2.389e-04 2.396e-04 2.401e-04 2.408e-04 2.555e-04 2.559e-04 2.571e-04 2.588e-04 2.614e-04 2.616e-04 2.624e-04 2.652e-04 2.667e-04 2.669e-04 3.472e-04
-PerSampleGrads/per-sample-grads-ew	alloc_words	exact	6286
+PerSampleGrads/per-sample-grads-ew	alloc_words	exact	6208
 PerSampleGrads/per-sample-grads-ew	wall_time	batch=64	n=20	1.030e-04	9.869e-05 9.909e-05 9.931e-05 9.936e-05 9.976e-05 1.009e-04 1.014e-04 1.025e-04 1.025e-04 1.029e-04 1.032e-04 1.033e-04 1.035e-04 1.036e-04 1.047e-04 1.063e-04 1.067e-04 1.069e-04 1.075e-04 1.076e-04
-PerSampleGrads/per-sample-mlp-w3-grads	alloc_words	exact	10499
+PerSampleGrads/per-sample-mlp-w3-grads	alloc_words	exact	9909
 PerSampleGrads/per-sample-mlp-w3-grads	wall_time	batch=32	n=20	1.235e-04	1.192e-04 1.195e-04 1.204e-04 1.207e-04 1.216e-04 1.220e-04 1.223e-04 1.225e-04 1.230e-04 1.234e-04 1.237e-04 1.237e-04 1.265e-04 1.266e-04 1.281e-04 1.300e-04 1.309e-04 1.373e-04 1.382e-04 1.512e-04
 Probes/emit-100-closed	alloc_words	exact	900
 Probes/emit-100-closed	wall_time	batch=2048	n=20	2.682e-06	2.656e-06 2.657e-06 2.660e-06 2.665e-06 2.668e-06 2.673e-06 2.675e-06 2.678e-06 2.679e-06 2.679e-06 2.684e-06 2.687e-06 2.688e-06 2.691e-06 2.692e-06 2.693e-06 2.694e-06 2.695e-06 2.699e-06 2.706e-06
 Remat/chain-grad	alloc_words	exact	89990
 Remat/chain-grad	wall_time	batch=16	n=20	2.786e-04	2.605e-04 2.704e-04 2.738e-04 2.742e-04 2.758e-04 2.767e-04 2.776e-04 2.780e-04 2.784e-04 2.786e-04 2.786e-04 2.787e-04 2.796e-04 2.797e-04 2.803e-04 2.811e-04 2.817e-04 2.858e-04 2.861e-04 2.886e-04
-Roots/grad-root-in-scan-16-eager	alloc_words	exact	168899
+Roots/grad-root-in-scan-16-eager	alloc_words	exact	159576
 Roots/grad-root-in-scan-16-eager	wall_time	batch=8	n=20	6.726e-04	6.571e-04 6.575e-04 6.593e-04 6.598e-04 6.608e-04 6.613e-04 6.663e-04 6.690e-04 6.699e-04 6.724e-04 6.727e-04 6.769e-04 6.795e-04 6.798e-04 6.819e-04 6.829e-04 6.844e-04 6.854e-04 6.865e-04 6.885e-04
 Roots/grad-root-in-scan-16-replay	alloc_words	exact	905
 Roots/grad-root-in-scan-16-replay	wall_time	batch=256	n=20	2.840e-05	2.741e-05 2.788e-05 2.796e-05 2.796e-05 2.806e-05 2.808e-05 2.825e-05 2.828e-05 2.837e-05 2.839e-05 2.841e-05 2.844e-05 2.845e-05 2.850e-05 2.853e-05 2.857e-05 2.874e-05 2.916e-05 2.947e-05 2.959e-05
-Totals/vmap-remat-own-total-64-lanes-eager	alloc_words	exact	4284
+Totals/vmap-remat-own-total-64-lanes-eager	alloc_words	exact	4172
 Totals/vmap-remat-own-total-64-lanes-eager	wall_time	batch=256	n=20	1.580e-05	1.567e-05 1.568e-05 1.570e-05 1.578e-05 1.578e-05 1.579e-05 1.579e-05 1.579e-05 1.580e-05 1.580e-05 1.580e-05 1.581e-05 1.582e-05 1.582e-05 1.584e-05 1.588e-05 1.589e-05 1.592e-05 1.603e-05 1.612e-05
-Totals/vmap-scan-64-lanes-eager	alloc_words	exact	173213
+Totals/vmap-scan-64-lanes-eager	alloc_words	exact	172961
 Totals/vmap-scan-64-lanes-eager	wall_time	batch=8	n=20	5.507e-04	5.465e-04 5.471e-04 5.474e-04 5.477e-04 5.478e-04 5.489e-04 5.495e-04 5.503e-04 5.504e-04 5.507e-04 5.507e-04 5.513e-04 5.528e-04 5.533e-04 5.547e-04 5.558e-04 5.570e-04 5.587e-04 5.589e-04 5.591e-04
-Totals/vmap-scan-64-lanes-replay	alloc_words	exact	1310
+Totals/vmap-scan-64-lanes-replay	alloc_words	exact	1198
 Totals/vmap-scan-64-lanes-replay	wall_time	batch=512	n=20	8.673e-06	8.123e-06 8.238e-06 8.348e-06 8.377e-06 8.379e-06 8.421e-06 8.523e-06 8.540e-06 8.545e-06 8.634e-06 8.711e-06 8.718e-06 8.754e-06 8.792e-06 8.851e-06 8.879e-06 8.880e-06 8.916e-06 8.935e-06 8.935e-06
 Totals/vmap-scan-alike-total-256-lanes-replay	alloc_words	exact	646
 Totals/vmap-scan-alike-total-256-lanes-replay	wall_time	batch=16	n=20	3.106e-04	3.094e-04 3.099e-04 3.099e-04 3.099e-04 3.101e-04 3.104e-04 3.104e-04 3.105e-04 3.106e-04 3.106e-04 3.106e-04 3.106e-04 3.109e-04 3.109e-04 3.110e-04 3.126e-04 3.130e-04 3.178e-04 3.239e-04 3.615e-04
-Trace/chain-100	alloc_words	exact	10200
+Trace/chain-100	alloc_words	exact	10134
 Trace/chain-100	wall_time	batch=512	n=20	1.601e-05	1.577e-05 1.585e-05 1.586e-05 1.586e-05 1.588e-05 1.593e-05 1.594e-05 1.597e-05 1.599e-05 1.600e-05 1.602e-05 1.602e-05 1.603e-05 1.604e-05 1.604e-05 1.607e-05 1.608e-05 1.609e-05 1.613e-05 1.617e-05
 TrainStep/train-step	alloc_words	exact	5577
 TrainStep/train-step	wall_time	batch=32	n=20	2.260e-04	2.231e-04 2.237e-04 2.241e-04 2.243e-04 2.246e-04 2.249e-04 2.253e-04 2.254e-04 2.256e-04 2.260e-04 2.260e-04 2.306e-04 2.364e-04 2.481e-04 2.583e-04 2.613e-04 2.618e-04 2.625e-04 2.626e-04 2.643e-04

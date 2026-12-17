@@ -50,17 +50,15 @@ let unusable (type v s d) (x : (v, s, d) t) =
 let repeats (type v s d) (e : Partition.engine) (x : (v, s, d) t) a =
   let along l = A.Layout.numel l = 0 || A.Layout.stride l a = 0 in
   let at = Prim.placement x in
-  let set = Devices.set at in
   let layout (y : (v, s, d) t) =
     match y with
     | Traced { form; _ } -> along form.layout
     | Array _ | Shards _ | Handle _ ->
         Iarray.for_all (fun arr -> along (A.layout arr)) (Prim.arrays y)
   in
-  let ks = Grid.devices (Devices.grid at) in
   let rec all j =
-    j >= Array.length ks
-    || (layout (e.piece x j (Devices.one set ks.(j))) && all (j + 1))
+    j >= Devices.size at
+    || (layout (e.piece x j (Devices.nth at j)) && all (j + 1))
   in
   all 0
 
@@ -87,17 +85,16 @@ let rec positions : type d. int -> d positions = function
       let (Positions (outs, list)) = positions (k - 1) in
       Positions (D.Int64 :: outs, fun (x, r) -> x :: list r)
 
-(* The one-device placement of the first device, in [x]'s grid, whose window
+(* The one-device placement of the first device of [x]'s placement whose window
    holds an element of [x], which has one. *)
-let holder ~by x =
+let holder x =
   let at = Prim.placement x and shape = Prim.shape x in
-  let ks = Grid.devices (Devices.grid at) in
   let rec from j =
-    if j = Array.length ks - 1 || not (Route.empty (Devices.window ~by at shape j))
-    then j
+    if j = Devices.size at - 1 || not (Route.empty (Devices.window at shape j))
+    then Devices.nth at j
     else from (j + 1)
   in
-  Devices.one (Devices.set at) ks.(from 0)
+  from 0
 
 (* [x] at the one-device placement [here]: itself where it lies there. *)
 let alone e ~by here x =
@@ -164,7 +161,7 @@ and gather : type r.
 and moves : type v s d. unit Route.t -> int -> (v, s, d) t -> bool =
  fun route i x ->
   let p = Prim.placement x in
-  (not (Grid.equal (Devices.grid p) (Devices.grid route.operands.(i))))
+  (not (Devices.equal p route.operands.(i)))
   && Route.gathers route i p (Prim.shape x)
 
 (* [x] where [route] reads it. An axis that [x]'s placement does not cut and
@@ -179,25 +176,21 @@ and moved : type v s d.
     (v, s, d) t ->
     (v, s, d) t =
  fun e ~by route i x ->
-  let q = Devices.grid route.operands.(i) in
+  let q = route.operands.(i) in
   let s = Prim.shape x in
   let at = Prim.placement x in
-  let set = Devices.set at in
-  let cuts = Grid.cuts (Devices.grid at) in
-  let cut a = Array.exists (fun (c, _) -> c = a) cuts in
-  let repeats a = s.(a) > 1 && (not (cut a)) && repeats e x a in
+  let repeats a = s.(a) > 1 && Devices.tiles at a = 1 && repeats e x a in
   let axes = Array.init (Array.length s) Fun.id in
-  if not (Array.exists repeats axes) then
-    Partition.place e ~by (Devices.v ~by set q) x
+  if not (Array.exists repeats axes) then Partition.place e q x
   else
     let one a =
       { A.Move.start = 0; count = (if repeats a then 1 else s.(a)); step = 1 }
     in
-    let whole q a = if repeats a then Grid.uncut q ~axis:a else q in
-    let q = Devices.v ~by set (Array.fold_left whole q axes) in
+    let whole a _ = if repeats a then None else Some a in
+    let q = Devices.filter_map whole q in
     let slice = A.Move.Slice (Iarray.init (Array.length s) one) in
     let core = partition e ~by (Move (slice, x)) in
-    let core = Partition.place e ~by q core in
+    let core = Partition.place e q core in
     partition e ~by (Move (Broadcast (Iarray.of_array s), core))
 
 (* A check's partition, as [Nx.Prim.partition] states: [ok], which holds
@@ -213,10 +206,10 @@ and split_check : type d e.
   let shape = Prim.shape ok in
   if Array.mem 0 shape then ()
   else if Array.for_all (( = ) 1) shape then
-    flagged e ~by (holder ~by ok) ok data fail
+    flagged e ~by (holder ok) ok data fail
   else
     let (holds, first), () = reduce e ~by ok (Arg (Min, 0, D.Bool)) in
-    let here = holder ~by holds in
+    let here = holder holds in
     let cs = lazy (coordinates e ~by first shape) in
     (* Each datum's element, of shape [1; ...; 1] where it lies, as a 0-d
        value of [holds]'s shape on [here]. *)
@@ -447,9 +440,8 @@ let check (type d e) ~by (ok : (bool, D.bool_elt, d) t) (data : (d, e) data)
   else if Devices.on_host_set p then
     Option.iter (fun b -> raise (b ())) (read_now ~by ok shape data fail)
   else
-    let set = Devices.set p in
-    let devices = Array.map (Devices.rig set) (Grid.devices (Devices.grid p)) in
-    let devices = Array.to_list devices and n = Devices.number set in
+    let devices = List.init (Devices.size p) (Devices.rig p) in
+    let n = Devices.number (Devices.set p) in
     let flags = Iarray.fold_left (fun bs a -> List.cons (A.buffer a) bs) in
     let bs = data_buffers data (flags [] (Prim.arrays ok)) in
     (* Reading now reduces the flags on the set and reads the result at once,
@@ -694,6 +686,8 @@ let interpret ~name reach
         run
 
 let traced i form payload =
+  Devices.check_rank ~by:"Nx.Prim.traced" form.placement
+    (Nx_array.Layout.rank form.layout);
   Traced
     { form; owner = i; payload; held = Some payload; twin = None; dead = None }
 
@@ -843,13 +837,8 @@ let recast ~by dt x =
 
 (* Composites *)
 
-(* Whether [x]'s placement cuts an axis or is a sum. *)
-let spread x =
-  let g = Devices.grid (Prim.placement x) in
-  Grid.is_cut g || Grid.is_partial g
-
 (* Whether [x] lies whole at [p]. *)
-let whole_at p x = (not (spread x)) && Devices.equal (Prim.placement x) p
+let whole_at p x = Devices.whole p && Devices.equal (Prim.placement x) p
 
 type 'd arg =
   | Arg : string * ('v, 's, 'd) t -> 'd arg
@@ -1094,8 +1083,7 @@ let place ~by p x =
    operand go through {!eval}, which copies or raises naming [by]. *)
 let move ~by mv x =
   match x with
-  | Array ({ at; a; _ } as r)
-    when r.dead == None && quiet () && not (Grid.is_cut (Devices.grid at)) -> (
+  | Array ({ at; a; _ } as r) when r.dead == None && quiet () -> (
       match A.move mv a with
       | Some v ->
           Exec.view_of a;
@@ -1103,8 +1091,7 @@ let move ~by mv x =
           if not (Composite.idle ()) then note (Move (mv, x)) y;
           y
       | None | (exception Invalid_argument _) -> eval ~by (Move (mv, x)))
-  | Handle { over = Array ({ at; a; _ } as r) }
-    when quiet () && not (Grid.is_cut (Devices.grid at)) -> (
+  | Handle { over = Array ({ a; _ } as r) } when quiet () -> (
       Prim.alive ~by x;
       match A.move mv a with
       | Some v ->
@@ -1117,8 +1104,7 @@ let move ~by mv x =
 (* A bitcast, as {!move} is. *)
 let bitcast ~by dt x =
   match x with
-  | Array ({ at; a; _ } as r)
-    when r.dead == None && quiet () && not (Grid.is_cut (Devices.grid at)) -> (
+  | Array ({ at; a; _ } as r) when r.dead == None && quiet () -> (
       match A.bitcast dt a with
       | Some v ->
           Exec.view_of a;
@@ -1126,8 +1112,7 @@ let bitcast ~by dt x =
           if not (Composite.idle ()) then note (Bitcast (dt, x)) y;
           y
       | None | (exception Invalid_argument _) -> eval ~by (Bitcast (dt, x)))
-  | Handle { over = Array ({ at; a; _ } as r) }
-    when quiet () && not (Grid.is_cut (Devices.grid at)) -> (
+  | Handle { over = Array ({ a; _ } as r) } when quiet () -> (
       Prim.alive ~by x;
       match A.bitcast dt a with
       | Some v ->

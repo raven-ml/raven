@@ -8,8 +8,8 @@
     A route is plain data from placements and shapes; it computes nothing. The
     engine takes placements from it alone, for traced results and eager ones, so
     a traced result lies where its eager twin does, and a route that raises
-    raises at trace time as it would eagerly. This module lies above {!Grid}
-    and {!Devices}; {!Prim} builds each operation's route by it.
+    raises at trace time as it would eagerly. This module lies above {!Devices};
+    {!Prim} builds each operation's route by it.
 
     Each operand is read where it lies, and the results lie at the
     {e forward union} of the operands' cuts. A cut of an operand's axis that
@@ -20,23 +20,21 @@
     operation reduces cuts nothing in the results, and the devices compute by
     partials ({!Partial}), where every operand that holds that axis is cut alike
     along it; an axis of its blocks is cut alike in tiles that divide both
-    extents. Grid axes that cut a reduced axis hold copies of the results, or,
+    extents. Mesh axes that cut a reduced axis hold copies of the results, or,
     for a contraction that asks for its sum or has an operand that is one, sum
     them ({!type-terms}). A scatter along a cut axis computes by partials too.
 
-    The cuts join in operand order. The first operand gives its cuts, and
-    each next one adds its own where they join the union so far
-    ({!Grid.union}), and none where they do not. Where that order refuses an
-    operand, as below, the operands of positions join last, so that the
-    values read at positions keep their cuts. Where that order refuses too,
-    each operand of positions on the set joins as if it lay whole on every
-    device of it, and the route is that order's or its refusal: such an
-    operand is read where the union puts it, and moves there
-    ({!gathers}). An operand alone on
-    one device beside operands whole on every device of the set puts the
-    results on that device. A cut of the
-    union along an axis that an operand regroups into in tiles that do not
-    divide both extents is undone.
+    The cuts join in operand order. The first operand gives its cuts, and each
+    next one adds its own where they join the union so far ({!Devices.union}),
+    and none where they do not. Where that order refuses an operand, as below,
+    the operands of positions join last, so that the values read at positions
+    keep their cuts. Where that order refuses too, each operand of positions on
+    the set joins as if it lay whole on every device of it, and the route is
+    that order's or its refusal: such an operand is read where the union puts
+    it, and moves there ({!gathers}). An operand alone on one device beside
+    operands whole on every device of the set puts the results on that device. A
+    cut of the union along an axis that an operand regroups into in tiles that
+    do not divide both extents is undone.
 
     Each operand is read at the union moved back to its axes, but a sum the
     operation adds to its results ({!route}'s [addend]), which is read at the
@@ -45,26 +43,24 @@
     is read at, as a value whole on every device does, it is read by a view of
     that window.
 
-    The route raises [Invalid_argument] where an operand is read neither
-    way, so that a device of the results needs a window of it the device
-    does not hold: an operand cut along an axis read whole, along an axis
-    the union cuts over other devices or in tiles that do not hold the
-    union's, or along two axes where the union cuts one over the same
-    devices, and one alone on another device than the results. It raises
-    too where an operand lies on another set. The message names the
-    function, the operand, its placement, the placement it is read at, and
-    the [Nx.place] to write, writing the set as [s] and the operand as [x],
-    [y], [z], then [x3], [x4], …:
+    The route raises [Invalid_argument] where an operand is read neither way, so
+    that a device of the results needs a window of it the device does not hold:
+    an operand cut along an axis read whole, along an axis the union cuts over
+    other devices or in tiles that do not hold the union's, or along two axes
+    where the union cuts one over the same devices, and one alone on another
+    device than the results. The message names the function, the operand, its
+    placement, the placement it is read at, and the [Nx.place] to write, writing
+    the set as [s] and the operand as [x], [y], [z], then [x3], [x4], …:
 
     {v
     Nx.matmul: operand 1 lies at split ~axis:1 [CUDA:0; CUDA:1] and is read
     at split ~axis:0 [CUDA:0; CUDA:1]; Nx.place (Placement.split ~axis:0 s) y
     v}
 
-    The expression is [Placement.on s], [Placement.device s] with the
-    device's name, [Placement.split ~axis s], or a [Placement.mesh] over
-    [Mesh.v s] whose axes, named ["g0"], ["g1"], …, are the read placement's
-    grid axes in normal form ({!Grid}). *)
+    The expression is [Placement.on s], [Placement.device s] with the device's
+    name, [Placement.split ~axis s], or, over a [Mesh.v s] of the fewest axes
+    that make the placement, named ["g0"], ["g1"], …, a [Placement.mesh], or a
+    [Placement.partial] for a sum. *)
 
 (** The type for what an operation makes of an operand's axis. *)
 type axis =
@@ -217,7 +213,7 @@ val empty : Nx_array.Move.range array -> bool
 val contains : Nx_array.Move.range array -> Nx_array.Move.range array -> bool
 (** [contains o w] is [true] iff each range of [w] lies within [o]'s along
     its axis, for windows of one rank whose ranges step by [1], as
-    {!Grid.window}'s do. It allocates nothing.
+    {!Devices.window}'s do. It allocates nothing.
 
     Raises [Invalid_argument] if [o] and [w] differ in rank. *)
 
@@ -235,7 +231,7 @@ type compute =
           ({!Partial}). *)
 
 (** The type for what an operation makes of operands that are sums
-    ({!Grid.sums}). *)
+    ({!Devices.partial}). *)
 type terms =
   | Closes
       (** It raises for a partial operand, naming the [Nx.place] that closes
@@ -248,7 +244,7 @@ type terms =
           partials, a partial operand raises as for [Closes]. *)
   | Sums
       (** A contraction that asks for its sum, or whose [a], [b] or [init] is
-          one: as [Keeps], but the grid axes that cut an axis it reduces leave
+          one: as [Keeps], but the mesh axes that cut an axis it reduces leave
           the results a sum over them too, in place of copies, each device
           computing its term from its tiles ({!Partial}). *)
 
@@ -263,22 +259,17 @@ type 'd t = {
   compute : compute;
 }
 
-(** The type for the argument of a composite operation that an operand
-    derives from, which a refusal names in its place: the composite [by],
-    the argument's [name], the function that places it, as ["Nx.place"],
-    its placement [at], and the grid [read] that places it where the
-    operand would be read. *)
 type named = {
   by : string;
   name : string;
   place : string;
   at : unit Devices.placement;
-  read : Grid.t;
+  read : unit Devices.placement;
 }
 
 val route :
   by:string ->
-  ?named:(int -> Grid.t -> named option) ->
+  ?named:(int -> unit Devices.placement -> named option) ->
   ?positions:int list ->
   ?terms:terms ->
   ?addend:int ->
@@ -305,34 +296,33 @@ val route :
     devices compute by windows; one it indexes keeps its cut, and every other
     axis keeps its own.
 
-    Raises [Invalid_argument] naming [by] if an operand's placement cuts an axis
-    its shape lacks ({!Grid.window}), with the preamble's message where an
+    The placements [ps] are over one set, as their operation's brand has them,
+    and each fits its shape ({!Devices.check_rank}).
+
+    Raises [Invalid_argument] naming [by] with the preamble's message where an
     operand cannot be read where it lies, and naming the [Nx.place] that closes
     a partial operand where [terms] does not keep it, where two partial operands
     are sums over other groups, or where [addend] is a sum over other groups
     than the results'. Where [named i q] (default [None]) is [Some n] for the
-    operand [i] a refusal names, and [q] the grid that places it as the remedy
-    needs, the message names [n] in its place: [n.by], then [n.name], [n.at],
-    [n.place] and [n.read] where the preamble's message names the operand, its
-    placement, [Nx.place] and its remedy. *)
+    operand [i] a refusal names, and [q] the placement that puts it as the
+    remedy needs, the message names [n] in its place: [n.by], then [n.name],
+    [n.at], [n.place] and [n.read] where the preamble's message names the
+    operand, its placement, [Nx.place] and its remedy. *)
 
-val backward : rule -> int -> int array -> Grid.t -> Grid.t
-(** [backward r i s q] is the grid of operand [i], of shape [s], that
-    results at the grid [q] read by [r]: [q]'s cut of a result axis that an
-    axis of the operand becomes, scans, indexes or regroups into in tiles
-    that divide both extents cuts that axis, and every other cut of [q]
-    holds copies. *)
+val backward :
+  rule -> int -> int array -> 'd Devices.placement -> 'd Devices.placement
+(** [backward r i s q] is the placement of operand [i], of shape [s], that
+    results at [q] read by [r]: [q]'s cut of a result axis that an axis of the
+    operand becomes, scans, indexes or regroups into in tiles that divide both
+    extents cuts that axis, and every other cut of [q] holds copies. *)
+
+val holds : 'd Devices.placement -> int array -> 'e Devices.placement -> bool
+(** [holds p s q] is [true] iff a value of shape [s] at [p] holds, on each
+    device of [q], the window [q] gives that device, so that a view of the array
+    there reads it. A device holds every empty window. *)
 
 val gathers : 'd t -> int -> 'e Devices.placement -> int array -> bool
-(** [gathers r i p s] is [true] iff [r] reads its operand [i], at [p] of
-    shape [s], at a placement [p] does not hold on each device: the operand
-    moves there first, each device receiving the part of its window it
-    lacks. It allocates only where [p] is neither that placement nor whole
-    on every device. *)
-
-val pp_call :
-  by:string -> 'd Devices.t -> Format.formatter -> Grid.t -> unit
-(** [pp_call ~by s ppf q] formats the [Nx.Placement] expression that makes
-    [q] over [s], as the preamble's message writes it, writing the set as
-    [s]. [by] is given to {!Devices.split}, which does not raise for an axis
-    [q] cuts. *)
+(** [gathers r i p s] is [true] iff [r] reads its operand [i], at [p] of shape
+    [s], at a placement [p] does not hold on each device: the operand moves
+    there first, each device receiving the part of its window it lacks. It
+    allocates only where [p] is not the placement [r] reads it at. *)

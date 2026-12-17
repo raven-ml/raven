@@ -931,9 +931,9 @@ let allocation =
           let params = { Layer.w = a; b = Some bias } in
           budget ~msg:"add [1]" 52. (fun () -> Nx.add one one);
           budget ~msg:"add [4; 4]" 52. (fun () -> Nx.add a a);
-          budget ~msg:"matmul" 157. (fun () -> Nx.matmul a a);
-          budget ~msg:"contract" 179. (fun () -> Nx.contract Nx.float32 p a a);
-          budget ~msg:"contract from init" 238. (fun () ->
+          budget ~msg:"matmul" 155. (fun () -> Nx.matmul a a);
+          budget ~msg:"contract" 177. (fun () -> Nx.contract Nx.float32 p a a);
+          budget ~msg:"contract from init" 236. (fun () ->
               Nx.contract Nx.float32 ~init:bias p a a);
           budget ~msg:"cast" 56. (fun () -> Nx.cast Nx.float64 a);
           budget ~msg:"transpose" 37. (fun () -> Nx.transpose a);

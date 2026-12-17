@@ -32,12 +32,12 @@ type named = {
   name : string;
   place : string;
   at : unit Devices.placement;
-  read : Grid.t;
+  read : unit Devices.placement;
 }
 
-(* The operands' cuts join over the union's axes: the results', then each
-   factor [f] that [rule] reduces at [factor_axis f], past every axis a value
-   has. *)
+(* The operands' placements join in the union, a placement of the operation's
+   loops: over the results' axes, then each factor [f] that [rule] reduces at
+   [factor_axis f], past every axis a value has. *)
 let factor_axis f = Nx_array.Layout.max_rank + f
 let is_factor a = a >= Nx_array.Layout.max_rank
 
@@ -186,27 +186,11 @@ let window rule ~operand:i shape (w : M.range array) =
           | Whole | Reduced _ | Blocks _ -> full d)
         shape
 
-let uncut_all axes g = Array.fold_left (fun g axis -> Grid.uncut g ~axis) g axes
+(* Operand [i]'s placement [p], of shape [s], over the union's axes: a cut that
+   lands on none of them holds copies. *)
+let forward rule i s p = Devices.filter_map (lands rule i s) p
 
-(* The tiles of [g]'s cut axis [a]. *)
-let tiles g a =
-  Option.get
-    (Array.find_map (fun (c, t) -> if c = a then Some t else None) (Grid.cuts g))
-
-(* Operand [i]'s grid [g], of shape [s], over the union's axes: a cut that
-   lands on none of them holds copies. [Grid.map_axes] renumbers the cut axes
-   alone, each one that lands. *)
-let forward rule i s g =
-  let lost =
-    Array.of_list
-      (List.filter_map
-         (fun (a, t) -> if lands rule i s a t = None then Some a else None)
-         (Array.to_list (Grid.cuts g)))
-  in
-  let g = uncut_all lost g in
-  Grid.map_axes (fun a -> Option.get (lands rule i s a (tiles g a))) g
-
-(* The grid [u] over the union's axes moved back to operand [i]'s, of shape
+(* The placement [u] over the union's axes moved back to operand [i]'s, of shape
    [s]: a cut of an axis that no axis of the operand lands on holds copies. *)
 let backward rule i s u =
   let source a' t =
@@ -217,14 +201,7 @@ let backward rule i s u =
     in
     find 0
   in
-  let orphans =
-    Array.of_list
-      (List.filter_map
-         (fun (a', t) -> if source a' t = None then Some a' else None)
-         (Array.to_list (Grid.cuts u)))
-  in
-  let u = uncut_all orphans u in
-  Grid.map_axes (fun a' -> Option.get (source a' (tiles u a'))) u
+  Devices.filter_map source u
 
 (* [target] with each cut undone that an operand of [shapes] regroups into
    across rows: its tiles do not divide both extents. *)
@@ -232,7 +209,7 @@ let aligned rule shapes target =
   match rule with
   | Elementwise -> target
   | Axes r ->
-      let across (a', t) =
+      let across a' t =
         let straddles i s =
           Array.exists
             (fun a ->
@@ -246,13 +223,9 @@ let aligned rule shapes target =
         in
         Array.exists Fun.id (Array.mapi straddles shapes)
       in
-      let undone =
-        Array.of_list
-          (List.filter_map
-             (fun ((a', _) as c) -> if across c then Some a' else None)
-             (Array.to_list (Grid.cuts target)))
-      in
-      uncut_all undone target
+      Devices.filter_map
+        (fun a' t -> if across a' t then None else Some a')
+        target
 
 (* The axes of operand [i], of rank [rank], that [rule] reduces, scans or
    indexes. *)
@@ -296,7 +269,7 @@ let folds_empty rule shapes =
 let computed rule shapes operands =
   let cut i p =
     let axes = folds rule i (Array.length shapes.(i)) in
-    Array.exists (fun (a, _) -> Array.mem a axes) (Grid.cuts (Devices.grid p))
+    Array.exists (fun a -> Devices.tiles p a > 1) axes
   in
   if
     Array.exists Fun.id (Array.mapi cut operands)
@@ -304,73 +277,37 @@ let computed rule shapes operands =
   then Partials
   else Windows
 
-(* The union [u] without its factors' cuts: the results' grid, where the grid
-   axes that cut a factor hold copies. *)
+(* The union [u] without its factors' cuts: where the results lie, the mesh axes
+   that cut a factor holding copies. *)
 let results u =
-  Array.fold_left
-    (fun g (a, _) -> if is_factor a then Grid.uncut g ~axis:a else g)
-    u (Grid.cuts u)
+  Devices.filter_map (fun a _ -> if is_factor a then None else Some a) u
 
-(* The union [u] without its factors' cuts, where the operation [terms]
-   sums them: the grid axes that cut a factor sum the results. *)
+(* The union [u] without its factors' cuts, where the operation [terms] sums
+   them: the mesh axes that cut a factor sum the results. *)
 let summed_results terms u =
   match terms with
   | Closes | Keeps -> results u
   | Sums ->
-      Array.fold_left
-        (fun g (a, _) -> if is_factor a then Grid.sum g ~axis:a else g)
-        u (Grid.cuts u)
+      List.fold_left
+        (fun u (a, _) -> if is_factor a then Devices.sum u ~axis:a else u)
+        u (Devices.cuts u)
 
-(* The grid of [g]'s groups and terms alone: every cut undone. *)
-let sums g = uncut_all (Array.map fst (Grid.cuts g)) g
-
-(* Whether [g]'s devices are among [g']'s. *)
-let among g g' =
-  let ks = Grid.devices g' in
-  Array.for_all (fun k -> Array.mem k ks) (Grid.devices g)
-
-(* The union [u] of the operands before one whose grid over the union's axes
-   is [l], joined with it: [u] where [l] cuts nothing and lies on [u]'s
-   devices, [l] where [u] cuts nothing and lies on [l]'s, as for an operand
-   alone on one device beside one whole on every device, and their
-   {!Grid.union} otherwise. *)
-let join u l =
-  let whole g = not (Grid.is_cut g || Grid.is_partial g) in
-  if whole l && among u l then Some u
-  else if whole u && among l u then Some l
-  else Grid.union u l
-
-(* Whether an operand of shape [s] at [p] holds, on each device of the grid
-   [q], the window [q] gives that device. An empty window reads nothing. *)
+(* Whether an operand of shape [s] at [p] holds, on each device of [q], the
+   window [q] gives that device. An empty window reads nothing. *)
 let holds p s q =
-  let have = Devices.grid p in
-  let ks = Grid.devices have in
-  let held j k =
-    match Grid.window q s j with
-    | Error _ -> false
-    | Ok w -> (
-        empty w
-        ||
-        match Array.find_index (( = ) k) ks with
-        | None -> false
-        | Some j' -> (
-            match Grid.window have s j' with
-            | Ok h -> contains h w
-            | Error _ -> false))
+  let held j =
+    let w = Devices.window q s j in
+    empty w
+    ||
+    let i = Devices.index p (Devices.nth q j) in
+    i >= 0 && contains (Devices.window p s i) w
   in
-  Array.for_all Fun.id (Array.mapi held (Grid.devices q))
-
-(* Whether [p] is the whole on every device of its set. *)
-let everywhere p =
-  let g = Devices.grid p in
-  (not (Grid.is_cut g || Grid.is_partial g))
-  && Grid.count g = Devices.count (Devices.set p)
+  let rec from j = j = Devices.size q || (held j && from (j + 1)) in
+  from 0
 
 let gathers r i p s =
-  let q = Devices.grid r.operands.(i) in
-  (not (Grid.equal (Devices.grid p) q))
-  && (not (everywhere p))
-  && not (holds p s q)
+  let q = r.operands.(i) in
+  (not (Devices.equal p q)) && not (holds p s q)
 
 (* Refusals *)
 
@@ -381,112 +318,52 @@ let name = function
   | 2 -> "z"
   | i -> "x" ^ string_of_int i
 
-let pp_list pp ppf l =
-  if l = [] then Format.pp_print_string ppf "[]"
-  else
-    Format.fprintf ppf "[ %a ]"
-    (Format.pp_print_list
-       ~pp_sep:(fun ppf () -> Format.pp_print_string ppf "; ")
-       pp)
-    l
-
-(* The [Nx.Placement] expression that makes [q], a grid over [set], for the
-   set named [s]: a mesh of [q]'s extents, its axes named [g0], [g1], …,
-   where no simpler one does. A grid of several devices lists the set's
-   devices in order, as every placement nx makes does, and so does
-   [Mesh.v]. *)
-let pp_call ~by set ppf q =
-  let mesh_axis g = Printf.sprintf "%S" ("g" ^ string_of_int g) in
-  let split a = Devices.grid (Devices.split ~by ~axis:a set) in
-  let partial = Grid.is_partial q in
-  match (Grid.one q, Grid.cuts q) with
-  | _, [||] when Grid.count q = Devices.count set && not partial ->
-      Format.pp_print_string ppf "Placement.on s"
-  | Some k, _ ->
-      Format.fprintf ppf "Placement.device s %s" (Rig.name (Devices.rig set k))
-  | None, [| (a, _) |] when Grid.equal q (split a) ->
-      Format.fprintf ppf "Placement.split ~axis:%d s" a
-  | None, cuts ->
-      let axes =
-        List.mapi (fun g e -> (g, e)) (Array.to_list (Grid.extents q))
-      in
-      let cut (a, _) = (a, Array.to_list (Grid.over q a)) in
-      let names l = pp_list Format.pp_print_string ppf (List.map mesh_axis l) in
-      if partial then Format.pp_print_string ppf "Placement.partial"
-      else Format.pp_print_string ppf "Placement.mesh";
-      Format.fprintf ppf " (Mesh.v s %a) "
-        (pp_list (fun ppf (g, e) ->
-             Format.fprintf ppf "(%s, %d)" (mesh_axis g) e))
-        axes;
-      if partial then begin
-        names (Array.to_list (Grid.sums q));
-        Format.pp_print_string ppf " "
-      end;
-      pp_list
-        (fun ppf (a, over) ->
-          Format.fprintf ppf "(%d, %a)" a
-            (pp_list Format.pp_print_string)
-            (List.map mesh_axis over))
-        ppf
-        (List.map cut (Array.to_list cuts))
-
-(* Raises: operand [i], at [p], is read at the grid [q] over [set]. The remedy
-   places it there, or the argument it derives from where [named] knows one. *)
-let refuse ~by ~named set i p q =
+(* Raises: operand [i], at [p], is read at [q]. The remedy places it there, or
+   the argument it derives from where [named] knows one. *)
+let refuse ~by ~named i p q =
   match named i q with
   | Some n ->
-      let set = Devices.set n.at in
-      invalid_argf "%s: %s lies at %a and is read at %a; %s (%a) %s" n.by
-        n.name Devices.pp_placement n.at Devices.pp_placement
-        (Devices.v ~by set n.read) n.place (pp_call ~by set) n.read n.name
+      invalid_argf "%s: %s lies at %a and is read at %a; %s (%a) %s" n.by n.name
+        Devices.pp_placement n.at Devices.pp_placement n.read n.place
+        Devices.pp_call n.read n.name
   | None ->
       invalid_argf
         "%s: operand %d lies at %a and is read at %a; Nx.place (%a) %s" by i
-        Devices.pp_placement p Devices.pp_placement (Devices.v ~by set q)
-        (pp_call ~by set) q (name i)
+        Devices.pp_placement p Devices.pp_placement q Devices.pp_call q (name i)
 
 (* Raises: operand [i] lies at [p], a sum the operation does not keep, or
    [what]. The remedy closes it where it lies, or the argument it derives
    from where [named] knows one. *)
 let unkept ~by ~named ?(what = "a sum the operation does not keep") i p =
-  match named i (Grid.closed (Devices.grid p)) with
+  let q = Devices.closed p in
+  match named i q with
   | Some n ->
       invalid_argf "%s: %s lies at %a, %s; %s (%a) %s" n.by n.name
-        Devices.pp_placement n.at what n.place
-        (pp_call ~by (Devices.set n.at))
-        n.read n.name
+        Devices.pp_placement n.at what n.place Devices.pp_call n.read n.name
   | None ->
       invalid_argf "%s: operand %d lies at %a, %s; Nx.place (%a) %s" by i
-        Devices.pp_placement p what
-        (pp_call ~by (Devices.set p))
-        (Grid.closed (Devices.grid p))
-        (name i)
+        Devices.pp_placement p what Devices.pp_call q (name i)
 
 (* Routes *)
 
 (* The route of operands joined in [order], or the refusal of the first
    operand it cannot read where it lies. *)
 let attempt ~by ~named ~terms ~addend rule ps shapes order =
-  let set = Devices.set ps.(0) in
-  let other i = Devices.number (Devices.set ps.(i)) <> Devices.number set in
   (* A sum the operation adds to its results is one over their groups: its cuts
      join the union, and its terms are the results'. *)
   let added i =
     (match addend with Some a -> a = i | None -> false)
     && Devices.partial ps.(i)
-    && not (other i)
   in
   let lifted i =
-    let g = forward rule i shapes.(i) (Devices.grid ps.(i)) in
-    if added i then Grid.closed g else g
+    let p = forward rule i shapes.(i) ps.(i) in
+    if added i then Devices.closed p else p
   in
-  (* One of another set adds no cut, and is refused below. One whose cuts do
-     not join the union adds none, and is refused below unless it holds what
-     it is read at. *)
-  let order = List.filter (fun i -> not (other i)) order in
+  (* An operand whose cuts do not join the union adds none, and is refused below
+     unless it holds what it is read at. *)
   let u =
     List.fold_left
-      (fun u i -> Option.value (join u (lifted i)) ~default:u)
+      (fun u i -> Option.value (Devices.union u (lifted i)) ~default:u)
       (lifted (List.hd order))
       (List.tl order)
   in
@@ -498,8 +375,8 @@ let attempt ~by ~named ~terms ~addend rule ps shapes order =
   let r = summed_results terms u in
   let r =
     match addend with
-    | Some i when added i && not (Grid.is_partial r) ->
-        Option.value (Grid.union r (sums (Devices.grid ps.(i)))) ~default:r
+    | Some i when added i && not (Devices.partial r) ->
+        Option.value (Devices.union r (Devices.uncut ps.(i))) ~default:r
     | Some _ | None -> r
   in
   (* Where operand [i], at [p], is read: at the union moved back to its axes,
@@ -508,40 +385,34 @@ let attempt ~by ~named ~terms ~addend rule ps shapes order =
      them. *)
   let at i p =
     let q = backward rule i shapes.(i) (if added i then r else u) in
-    if Devices.partial p then q else Grid.closed q
+    if Devices.partial p then q else Devices.closed q
   in
   let read i p =
     let q = at i p in
     (* A sum's terms are read only as the terms of the same groups. *)
-    let terms () = Grid.equal (sums (Devices.grid p)) (sums q) in
-    if other i then None
-    else if Grid.equal (Devices.grid p) q then Some p
-    else if holds p shapes.(i) q && ((not (Devices.partial p)) || terms ())
-    then Some (Devices.v ~by set q)
+    let terms () = Devices.(equal (uncut p) (uncut q)) in
+    if Devices.equal p q then Some p
+    else if holds p shapes.(i) q && ((not (Devices.partial p)) || terms ()) then
+      Some q
     else None
   in
   let reads = Array.mapi read ps in
   (* Whether the results are a sum over other groups than those of the sum added
      to them, operand [i]: closed, it joins theirs. *)
   let apart i =
-    added i && Grid.is_partial r
-    && not (Grid.equal (sums (Devices.grid ps.(i))) (sums r))
+    added i && Devices.partial r && not Devices.(equal (uncut ps.(i)) (uncut r))
   in
   match Array.find_index Option.is_none reads with
   | Some i when apart i ->
       let what = "a sum over other groups than the result's" in
       Error (fun () -> unkept ~by ~named ~what i ps.(i))
-  | Some i -> Error (fun () -> refuse ~by ~named set i ps.(i) (at i ps.(i)))
+  | Some i -> Error (fun () -> refuse ~by ~named i ps.(i) (at i ps.(i)))
   | None ->
       let operands = Array.map Option.get reads in
       (* The results lie at an operand's own placement where it is theirs, so
          that operations chained over one placement keep it physically. *)
-      let result =
-        let own p = Grid.equal (Devices.grid p) r in
-        match Array.find_opt own ps with
-        | Some p -> p
-        | None -> Devices.v ~by set r
-      in
+      let own p = Devices.equal p r in
+      let result = Option.value (Array.find_opt own ps) ~default:r in
       Ok { operands; result; compute = computed rule shapes operands }
 
 (* The route of operands not all at one placement, or at one that cuts an
@@ -565,16 +436,12 @@ let general ~by ~named ~positions ~terms ~addend rule ps shapes =
         match attempt ~by rule ps shapes (values @ indices) with
         | Ok r -> r
         | Error last -> (
-            let set = Devices.set ps.(0) in
-            let same i =
-              Devices.number (Devices.set ps.(i)) = Devices.number set
-            in
+            let on = Devices.on (Devices.set ps.(0)) in
             let gathered =
-              List.filter (fun i -> same i && not (everywhere ps.(i))) indices
+              List.filter (fun i -> not (Devices.equal ps.(i) on)) indices
             in
             if gathered = [] then last ()
             else
-              let on = Devices.on set in
               let moved i p = if List.mem i gathered then on else p in
               let ps = Array.mapi moved ps in
               match attempt ~by rule ps shapes (values @ indices) with
@@ -597,10 +464,10 @@ let summed ~by ~named ~addend terms ps =
       match List.filter (fun i -> addend <> Some i) partial with
       | [] -> ()
       | i :: rest ->
-          let g = sums (Devices.grid ps.(i)) in
+          let terms = Devices.uncut ps.(i) in
           List.iter
             (fun j ->
-              if not (Grid.equal g (sums (Devices.grid ps.(j)))) then
+              if not (Devices.equal terms (Devices.uncut ps.(j))) then
                 let what = "a sum over other groups than another operand's" in
                 unkept ~by ~named ~what j ps.(j))
             rest)
@@ -609,11 +476,6 @@ let nameless _ _ = None
 
 let route ~by ?(named = nameless) ?(positions = []) ?(terms = Closes) ?addend
     rule ps shapes =
-  for i = 0 to Array.length ps - 1 do
-    match Grid.window (Devices.grid ps.(i)) shapes.(i) 0 with
-    | Ok _ -> ()
-    | Error e -> invalid_argf "%s: %s" by e
-  done;
   summed ~by ~named ~addend terms ps;
   (* Operands at one placement are read there, and the results lie there,
      where it cuts no axis or the operation is elementwise: each device reads
@@ -621,7 +483,7 @@ let route ~by ?(named = nameless) ?(positions = []) ?(terms = Closes) ?addend
   let p = ps.(0) in
   let alone = Array.for_all (fun q -> q == p) ps in
   let elementwise = match rule with Elementwise -> true | Axes _ -> false in
-  if alone && (elementwise || not (Grid.is_cut (Devices.grid p))) then
+  if alone && (elementwise || Devices.cuts p = []) then
     { operands = Array.make (Array.length ps) p; result = p; compute = Windows }
   else
     let r = general ~by ~named ~positions ~terms ~addend rule ps shapes in

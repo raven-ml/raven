@@ -26,19 +26,18 @@ let of_array ~by s a =
   x
 
 let unsafe_of_shards ~by p arrays =
-  let set = Devices.set p and devices = Grid.devices (Devices.grid p) in
-  let n = Array.length devices in
+  let n = Devices.size p in
   if Iarray.length arrays <> n then
     invalid_argf "%s: %d arrays for a placement of %d devices" by
       (Iarray.length arrays) n;
-  Array.iteri
-    (fun j k ->
-      let d = Devices.rig set k and a = Iarray.get arrays j in
+  Iarray.iteri
+    (fun j a ->
+      let d = Devices.rig p j in
       if not (Rig.equal (A.device a) d) then
         invalid_argf "%s: array %d lies on %s, where the placement puts %s" by j
           (Rig.name (A.device a))
           (Rig.name d))
-    devices;
+    arrays;
   let shapes =
     Array.init n (fun j ->
         Iarray.to_array (L.shape (A.layout (Iarray.get arrays j))))
@@ -49,8 +48,8 @@ let unsafe_of_shards ~by p arrays =
       if Array.length s <> rank then
         invalid_argf "%s: array %d's rank differs from array 0's" by j)
     shapes;
-  let cuts = Grid.cuts (Devices.grid p) in
-  Array.iter
+  let cuts = Devices.cuts p in
+  List.iter
     (fun (axis, _) ->
       if axis >= rank then
         invalid_argf "%s: the placement cuts axis %d of arrays of rank %d" by
@@ -60,14 +59,14 @@ let unsafe_of_shards ~by p arrays =
      along it is the sum of every array's extent along it, times [t / n]. The
      windows of that shape then check each array. *)
   let shape = Array.copy shapes.(0) in
-  Array.iter
+  List.iter
     (fun (axis, t) ->
       let sum = Array.fold_left (fun sum s -> sum + s.(axis)) 0 shapes in
       shape.(axis) <- sum * t / n)
     cuts;
   Array.iteri
     (fun j s ->
-      let w = Devices.window ~by p shape j in
+      let w = Devices.window p shape j in
       if Array.exists2 (fun (r : M.range) e -> r.count <> e) w s then
         invalid_argf "%s: array %d of shape %a is not its window of %a" by j
           pp_shape s pp_shape shape)

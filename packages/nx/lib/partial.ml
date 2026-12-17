@@ -27,10 +27,6 @@ let binary : Nx_kernel.monoid -> P.binary = function
   | Max -> Maximum
   | Min -> Minimum
 
-(* The position of device [k] among [p]'s. *)
-let position p k =
-  Option.get (Array.find_index (( = ) k) (Grid.devices (Devices.grid p)))
-
 (* The window of operand [i], of [shape], that a device reads by [rule]: the
    window its window [w] of the results reads ({!Route.window}), but [tile f]
    along an axis of the folded factor [f]. An axis of blocks of [f] is
@@ -51,13 +47,11 @@ let reads rule i shape (w : M.range array) tile =
 (* The tile of each device of [route]'s result, in order: its window along
    [axes] of [operand], of [shape], where [route] reads it. The route reads
    every operand that holds them alike along them. *)
-let tiles ~by (route : unit Route.t) ~operand shape axes =
+let tiles (route : unit Route.t) ~operand shape axes =
   let q = route.operands.(operand) in
-  Array.map
-    (fun k ->
-      let w = Devices.window ~by q shape (position q k) in
+  Array.init (Devices.size route.result) (fun j ->
+      let w = Devices.window q shape j in
       Array.map (fun a -> w.(a)) axes)
-    (Grid.devices (Devices.grid route.result))
 
 (* Contraction pieces *)
 
@@ -114,7 +108,7 @@ let at : type r d.
     r =
  fun eng ~by ?into ?(origin = Prim.no_origin) p op ->
   let layouts = Prim.layouts ~by op in
-  if Grid.count (Devices.grid p) = 1 && Prim.lies_at p op then
+  if Devices.size p = 1 && Prim.lies_at p op then
     eng.run ~by ?into ~origin p layouts op
   else
     let (Prim.Operands xs) = Prim.operands op in
@@ -127,28 +121,25 @@ let at : type r d.
 (* [op] at [x]'s placement. *)
 let on eng ~by x op = at eng ~by (Prim.placement x) op
 
-(* For each device [j] of [p] that [holds] a window of a result of [shape],
-   in order, [compute j], or, on a device that copies a replica
-   ({!Partition.sources}), [copy here] of its source's, [here] its
-   one-device placement. *)
-let replicated (type a d) ~by (p : d Devices.placement) shape ~holds
-    ~(compute : int -> a) ~(copy : d Devices.placement -> a -> a) :
-    a option array =
-  let set = Devices.set p and ks = Grid.devices (Devices.grid p) in
-  let src = Partition.sources ~by p shape in
-  let rs = Array.make (Array.length ks) None in
-  for j = 0 to Array.length ks - 1 do
+(* For each device [j] of [p] that [holds] a window of a result, in order,
+   [compute j], or, on a device that copies a replica ({!Partition.source}),
+   [copy here] of its source's, [here] its one-device placement. *)
+let replicated (type a d) (p : d Devices.placement) ~holds ~(compute : int -> a)
+    ~(copy : d Devices.placement -> a -> a) : a option array =
+  let rs = Array.make (Devices.size p) None in
+  for j = 0 to Devices.size p - 1 do
     if holds j then
+      let i = Partition.source p j in
       rs.(j) <-
         Some
-          (if src.(j) = j then compute j
-           else copy (Devices.one set ks.(j)) (Option.get rs.(src.(j))))
+          (if i = j then compute j
+           else copy (Devices.nth p j) (Option.get rs.(i)))
   done;
   rs
 
 (* {!replicated} of values. *)
-let values eng ~by p shape ~holds compute =
-  replicated ~by p shape ~holds ~compute ~copy:(Partition.copy eng)
+let values eng p ~holds compute =
+  replicated p ~holds ~compute ~copy:(Partition.copy eng)
 
 (* Values *)
 
@@ -213,13 +204,13 @@ let cast (type d) eng ~by (D.Any dt) (Value.Any x : d Value.any) : d Value.any =
   | Some Type.Equal -> Value.Any x
   | None -> Value.Any (fst (on eng ~by x (Prim.op1 ~by Cast dt x)))
 
-(* [x]'s window [w] from its piece on its set's device [k]. *)
-let view eng ~by k w x = Partition.read eng ~by x k w
+(* [x]'s window [w] from its piece on [here]'s device. *)
+let view eng here w x = Partition.read eng x here w
 
-let view_load (type d) eng ~by k w (l : d Value.load) : d Value.load =
+let view_load (type d) eng here w (l : d Value.load) : d Value.load =
   match l with
-  | Plain x -> Plain (view eng ~by k w x)
-  | Padded p -> Padded { p with x = view eng ~by k w p.x }
+  | Plain x -> Plain (view eng here w x)
+  | Padded p -> Padded { p with x = view eng here w p.x }
 
 (* The map over [vs], of one shape, its inputs in order, to [exprs], with
    its results at [p], at [origin] where it is given. *)
@@ -435,16 +426,15 @@ let renumber eng ~by ~(origin : Prim.origin) axes (w : M.range array) whole pos
 
 (* Closings *)
 
-(* Where a reduction's or a contraction's partials close: [result], the
-   route's; [stacked], the placement of the partials stacked along a new
-   leading axis per cut folded axis, of [held] elements, each cut over the
-   grid axes that cut its folded axis, the others cut as [result] cuts
-   them; and [parts], where each device computes its part of the results:
-   [result] with the grid axes that cut the leading axes moved to an axis
-   the result keeps whole, where it has one of at least a group's devices.
-   [held] is, for each cut folded axis in order, the number of its tiles
-   that hold terms, which come first: the route computes by partials only
-   where every folded axis has elements ({!Route.computed}). *)
+(* Where a reduction's or a contraction's partials close: [result], the route's;
+   [stacked], the placement of the partials stacked along a new leading axis per
+   cut folded axis, of [held] elements, each cut over the mesh axes that cut its
+   folded axis, the others cut as [result] cuts them; and [parts], where each
+   device computes its part of the results: [result] with the mesh axes that cut
+   the leading axes moved to an axis the result keeps whole, where it has one of
+   at least a group's devices. [held] is, for each cut folded axis in order, the
+   number of its tiles that hold terms, which come first: the route computes by
+   partials only where every folded axis has elements ({!Route.computed}). *)
 type closing = {
   result : unit Devices.placement;
   stacked : unit Devices.placement;
@@ -456,50 +446,39 @@ type closing = {
    each of [extent a] elements, into results of [shape] at [route]'s
    result. *)
 let closing ~by (route : unit Route.t) ~operand ~axes ~extent shape =
-  let r = route.result in
-  let like = Devices.grid route.operands.(operand) and g = Devices.grid r in
-  let set = Devices.set r in
-  let cut_tiles a =
-    Array.find_map
-      (fun (b, t) -> if a = b then Some t else None)
-      (Grid.cuts like)
-  in
+  let r = route.result and like = route.operands.(operand) in
   (* Sorted, so that the slots lie in C order of the tiles' first indices
      whatever the order of [axes], as a contraction's pairs give them. *)
   let cut =
-    List.sort Int.compare
-      (List.filter (fun a -> Option.is_some (cut_tiles a)) axes)
+    List.sort Int.compare (List.filter (fun a -> Devices.tiles like a > 1) axes)
   in
-  let tiles = List.map (fun a -> Option.get (cut_tiles a)) cut in
+  let tiles = List.map (Devices.tiles like) cut in
   let held = List.map2 (fun a t -> Int.min (extent a) t) cut tiles in
   let group = List.fold_left ( * ) 1 tiles in
   let lead = List.length cut in
-  let cut_at axes axis g =
-    match Grid.cut_like g ~like ~axes ~axis with
-    | Ok g -> g
-    | Error e -> invalid_argf "%s: Partial.closing: %s" by e
+  let join p q =
+    match Devices.union p q with
+    | Some p -> p
+    | None ->
+        invalid_argf "%s: Partial.closing: the fold is cut as its results" by
   in
-  let up = Grid.map_axes (( + ) lead) g in
   let stacked =
-    List.fold_left
-      (fun g (i, a) -> cut_at [ a ] i g)
-      up
-      (List.mapi (fun i a -> (i, a)) cut)
+    join
+      (Devices.filter_map (fun a _ -> Some (a + lead)) r)
+      (Devices.filter_map (fun a _ -> List.find_index (Int.equal a) cut) like)
   in
-  let whole a = not (Array.exists (fun (b, _) -> a = b) (Grid.cuts g)) in
-  let split =
-    List.find_opt
-      (fun a -> whole a && shape.(a) >= group)
-      (List.init (Array.length shape) Fun.id)
-  in
+  let whole a = Devices.tiles r a = 1 && shape.(a) >= group in
   let parts =
-    match split with
-    | Some k ->
-        let placed = cut_at cut (k + lead) up in
-        Devices.v ~by set (Grid.map_axes (fun a -> a - lead) placed)
+    match List.find_opt whole (List.init (Array.length shape) Fun.id) with
+    | Some axis ->
+        (* The fold's tiles, as terms, then as the tiles of [axis]. *)
+        let terms =
+          List.fold_left (fun p axis -> Devices.sum p ~axis) like cut
+        in
+        Devices.unsum (join r (Devices.uncut terms)) ~axis
     | None -> r
   in
-  { result = r; stacked = Devices.v ~by set stacked; parts; held }
+  { result = r; stacked; parts; held }
 
 (* The slots of [c], in order: their indices along the leading axes, in C
    order. *)
@@ -515,12 +494,12 @@ let slots c =
    leading axes: the slot of the device at position [j], its window of the
    results, is [partial j], and a device whose slot holds no element, as
    one whose tile is empty, holds an empty piece. *)
-let stack (type v s d) eng ~by c (dt : (v, s) D.t) shape
+let stack (type v s d) eng c (dt : (v, s) D.t) shape
     (partial : int -> (v, s, d) Value.t) : (v, s, d) Value.t =
   let shape = Array.append (Array.of_list c.held) shape in
-  let w j = Devices.window ~by c.stacked shape j in
+  let w j = Devices.window c.stacked shape j in
   let slots =
-    values eng ~by c.stacked shape
+    values eng c.stacked
       ~holds:(fun j -> not (Route.empty (w j)))
       (fun j -> eng.Partition.view (M.Reshape (Route.extents (w j))) (partial j))
   in
@@ -585,25 +564,19 @@ type 'd taken = {
 }
 
 (* [f]'s results, of [dts], at the route's result, from [stacks], each at
-   [c.stacked], of the results of [shape] after their leading axes. Each
-   device computes its part, its window at [c.parts], piece by piece:
-   [f k here w taken] computes the piece [w] on the set's device [k] alone,
-   at [here], from each stack's slots there, which it takes ({!taken}).
-   Each device of the result then gathers its window from the pieces, its
-   own where it holds them. So a device holds, beside its slots, at most
-   one piece's slots and what [f] makes of them at a time, then its pieces
-   and its window of the results. A part of a dtype narrower than a byte on a device whose memory
-   the host does not address, where a piece may start inside a byte, is
-   one piece. *)
-let closed (type d) (eng : Partition.engine) ~by c shape dts
+   [c.stacked], of the results of [shape] after their leading axes. Each device
+   computes its part, its window at [c.parts], piece by piece: [f here w taken]
+   computes the piece [w] on one device, at [here], from each stack's slots
+   there, which it takes ({!taken}). Each device of the result then gathers its
+   window from the pieces, its own where it holds them. So a device holds,
+   beside its slots, at most one piece's slots and what [f] makes of them at a
+   time, then its pieces and its window of the results. A part of a dtype
+   narrower than a byte on a device whose memory the host does not address,
+   where a piece may start inside a byte, is one piece. *)
+let closed (type d) (eng : Partition.engine) c shape dts
     (stacks : d Value.any list)
-    (f :
-      int ->
-      d Devices.placement ->
-      M.range array ->
-      d taken ->
-      d Value.any list) : d Value.any list =
-  let set = Devices.set c.parts in
+    (f : d Devices.placement -> M.range array -> d taken -> d Value.any list) :
+    d Value.any list =
   let t = List.fold_left ( * ) 1 c.held in
   let lead = Array.of_list (List.map Route.full c.held) in
   let narrow = List.exists (fun (D.Any dt) -> D.bits dt < 8) dts in
@@ -613,12 +586,12 @@ let closed (type d) (eng : Partition.engine) ~by c shape dts
       0 stacks
   in
   let held =
-    List.map (fun (Value.Any s) -> Held (s, Partition.held ~by s)) stacks
+    List.map (fun (Value.Any s) -> Held (s, Partition.held s)) stacks
   in
-  (* Each device's pieces: its set device, their windows and results. *)
-  let device j k =
-    let here = Devices.one set k and d = Devices.rig set k in
-    let w = Devices.window ~by c.parts shape j in
+  (* Each device's pieces: their windows and results. *)
+  let device j =
+    let here = Devices.nth c.parts j and d = Devices.rig c.parts j in
+    let w = Devices.window c.parts shape j in
     let ps =
       if narrow && not (Rig.reaches Rig.host d) then [ w ]
       else part_pieces t ~bits w
@@ -643,68 +616,61 @@ let closed (type d) (eng : Partition.engine) ~by c shape dts
         let one i = { M.start = i; count = 1; step = 1 } in
         at ~s:(counts p) (Array.append (Array.of_list (List.map one index)) p)
       in
-      (p, f k here p { slot; all })
+      (p, f here p { slot; all })
     in
-    (k, List.map piece ps)
+    List.map piece ps
   in
-  (* A device that copies a replica of a part ({!Partition.sources}) copies
-     its source's pieces. *)
-  let ks = Grid.devices (Devices.grid c.parts) in
-  let src = Partition.sources ~by c.parts shape in
-  let parts = Array.make (Array.length ks) (0, []) in
-  Array.iteri
-    (fun j k ->
-      let i = src.(j) in
-      let empty = Route.empty (Devices.window ~by c.parts shape j) in
-      parts.(j) <-
-        (if i = j || empty then device j k
-         else
-           let here = Devices.one set k in
-           let one (Value.Any y) = Value.Any (Partition.copy eng here y) in
-           (k, List.map (fun (p, ys) -> (p, List.map one ys)) (snd parts.(i)))))
-    ks;
+  (* A device that copies a replica of a part ({!Partition.source}) copies its
+     source's pieces. *)
+  let n = Devices.size c.parts in
+  let parts = Array.make n [] in
+  for j = 0 to n - 1 do
+    let i = Partition.source c.parts j in
+    let empty = Route.empty (Devices.window c.parts shape j) in
+    parts.(j) <-
+      (if i = j || empty then device j
+       else
+         let copy (Value.Any y) =
+           Value.Any (Partition.copy eng (Devices.nth c.parts j) y)
+         in
+         List.map (fun (p, ys) -> (p, List.map copy ys)) parts.(i))
+  done;
   let r = c.result in
-  let rs = Grid.devices (Devices.grid r) in
   List.mapi
     (fun i (D.Any dt) ->
       let nth ys = Prim.expect dt (List.nth ys i) in
       let window j =
-        let k = rs.(j) in
-        let w = Devices.window ~by r shape j in
+        let w = Devices.window r shape j in
         if Route.empty w then None
         else
-          (* The pieces within [w], of distinct windows, [k]'s where it holds
+          (* The pieces within [w], of distinct windows, [j]'s where it holds
              one, in C order of their starts: each device gathers a window of
              one shape from its boxes in one order, one program for all. *)
           let within = ref [] in
-          let add own =
-            Array.iter
-              (fun (k', ps) ->
-                if (k' = k) = own then
-                  List.iter
-                    (fun (p, ys) ->
-                      if
-                        Route.contains w p
-                        && not (List.exists (fun (q, _) -> q = p) !within)
-                      then within := (p, nth ys) :: !within)
-                    ps)
-              parts
+          let add ps =
+            List.iter
+              (fun (p, ys) ->
+                if
+                  Route.contains w p
+                  && not (List.exists (fun (q, _) -> q = p) !within)
+                then within := (p, nth ys) :: !within)
+              ps
           in
-          add true;
-          add false;
+          add parts.(j);
+          Array.iter add parts;
           let start (p, _) = Array.map (fun (q : M.range) -> q.start) p in
           match List.sort (fun a b -> compare (start a) (start b)) !within with
           | [ (p, y) ] when p = w -> Some y
           | boxes ->
-              let here = Devices.one (Devices.set r) k in
               let whole =
                 Array.map (fun (q : M.range) -> { q with start = 0 })
               in
               let box (p, y) = (relative w p, y, whole p) in
               let boxes = List.map box boxes in
+              let here = Devices.nth r j in
               Some (eng.Partition.gather here dt (Route.extents w) boxes)
       in
-      let ws = Array.init (Array.length rs) window in
+      let ws = Array.init (Devices.size r) window in
       Value.Any (eng.Partition.assemble r shape dt ws))
     dts
 
@@ -747,17 +713,16 @@ let fold_slots (type v s w q d) eng ~by ~lead here
   in
   fst (at eng ~by here op)
 
-(* [then_] of the reduction [r], at the route's result, of [s], the stack
-   at [c.stacked], of the results of [shape], over its leading axes, into
-   [dt]: the reduction itself by default. A monoid's slots combine one by
-   one in C order of their indices ({!running}), then round into [dt]; a
-   logsumexp's reduce at once. [then_ k here w] finishes the piece [w] on
-   the set's device [k], at [here]. *)
-let reduced (type v s w q a b d) eng ~by c shape ?(then_ = fun _ _ _ y -> y)
+(* [then_] of the reduction [r], at the route's result, of [s], the stack at
+   [c.stacked], of the results of [shape], over its leading axes, into [dt]: the
+   reduction itself by default. A monoid's slots combine one by one in C order
+   of their indices ({!running}), then round into [dt]; a logsumexp's reduce at
+   once. [then_] finishes a piece. *)
+let reduced (type v s w q a b d) eng ~by c shape ?(then_ = Fun.id)
     (dt : (w, q) D.t) (r : (d, (a, b, d) Value.t) Value.reduction)
     (s : (v, s, d) Value.t) : (w, q, d) Value.t =
   let lead = List.length c.held in
-  let f k here w taken =
+  let f here _ taken =
     let y =
       match r with
       | Monoid (m, _, rt) ->
@@ -768,9 +733,9 @@ let reduced (type v s w q a b d) eng ~by c shape ?(then_ = fun _ _ _ y -> y)
           | [ Value.Any s ] -> Value.Any (fold_slots eng ~by ~lead here r s)
           | _ -> invalid_arg "Partial.reduced: one stack")
     in
-    [ then_ k here w y ]
+    [ then_ y ]
   in
-  let ys = closed eng ~by c shape [ D.Any dt ] [ Value.Any s ] f in
+  let ys = closed eng c shape [ D.Any dt ] [ Value.Any s ] f in
   Prim.expect dt (List.hd ys)
 
 (* Reductions *)
@@ -783,11 +748,10 @@ let reduce (type d r) eng ~by (route : unit Route.t) rule layout axes prog
   let shape = Iarray.to_array (L.shape layout) in
   let ax = Array.of_list (List.sort Int.compare (Iarray.to_list axes)) in
   let p = route.result in
-  let set = Devices.set p and ks = Grid.devices (Devices.grid p) in
   let out = Prim.reduced shape axes in
   let whole = Array.map (fun a -> shape.(a)) ax in
-  let outw j = Devices.window ~by p out j in
-  let here j = Devices.one set ks.(j) in
+  let outw j = Devices.window p out j in
+  let here j = Devices.nth p j in
   (* Operand 0 is the first load, or a reduction of no loads' one at its
      placement, of the loop's shape. *)
   let tiles =
@@ -797,7 +761,7 @@ let reduce (type d r) eng ~by (route : unit Route.t) rule layout axes prog
         let (Value.Any x) = Prim.load_any (Iarray.get loads 0) in
         Prim.shape x
     in
-    tiles ~by route ~operand:0 first ax
+    tiles route ~operand:0 first ax
   in
   let cl =
     closing ~by route ~operand:0 ~axes:(Array.to_list ax)
@@ -817,7 +781,7 @@ let reduce (type d r) eng ~by (route : unit Route.t) rule layout axes prog
     Iarray.mapi
       (fun i l ->
         let (Value.Any x) = Prim.load_any l in
-        view_load eng ~by ks.(j)
+        view_load eng (here j)
           (reads rule i (Prim.shape x) (outw j) (along j))
           l)
       loads
@@ -861,7 +825,7 @@ let reduce (type d r) eng ~by (route : unit Route.t) rule layout axes prog
   in
   let partials =
     let (Reductions rl) = locals rs in
-    Array.init (Array.length ks) (fun j ->
+    Array.init (Devices.size p) (fun j ->
         lazy
           (let ys = ref [] in
            Prim.iter_reductions
@@ -884,10 +848,10 @@ let reduce (type d r) eng ~by (route : unit Route.t) rule layout axes prog
     let (D.Any c) = carrier o in
     match r with
     | Monoid (m, _, dt) ->
-        let s = stack eng ~by cl c out (partial c i) in
+        let s = stack eng cl c out (partial c i) in
         reduced eng ~by cl out dt (Monoid (m, 0, dt)) s
     | Logsumexp (_, dt) ->
-        let s = stack eng ~by cl c out (partial c i) in
+        let s = stack eng cl c out (partial c i) in
         reduced eng ~by cl out dt (Logsumexp (0, dt)) s
     | Arg (e, o, dt) ->
         (* Each tile's extreme and its position in the whole's order,
@@ -899,22 +863,21 @@ let reduce (type d r) eng ~by (route : unit Route.t) rule layout axes prog
           let q = renumber eng ~by ~origin ax tiles.(j) whole (Value.Any q) in
           (x, Prim.expect D.Int64 q)
         in
-        let pairs = Array.init (Array.length ks) (fun j -> lazy (pair j)) in
-        let extremes =
-          stack eng ~by cl t out (fun j -> fst (Lazy.force pairs.(j)))
+        let pairs = Array.init (Devices.size p) (fun j -> lazy (pair j)) in
+        let extremes = stack eng cl t out (fun j -> fst (Lazy.force pairs.(j)))
         and positions =
-          stack eng ~by cl D.Int64 out (fun j -> snd (Lazy.force pairs.(j)))
+          stack eng cl D.Int64 out (fun j -> snd (Lazy.force pairs.(j)))
         in
         (* A piece's first extremes and positions: the slots combined in
            order, then the extremes cast. *)
-        let first _ _ _ taken =
+        let first _ _ taken =
           match running cl taken (first_of eng ~by e) with
           | [ x; q ] -> [ cast eng ~by (D.Any dt) x; q ]
           | _ -> invalid_arg "Partial.reduce: an extreme and its position"
         in
         let stacks = [ Value.Any extremes; Value.Any positions ] in
         let dts = [ D.Any dt; D.Any D.Int64 ] in
-        begin match closed eng ~by cl out dts stacks first with
+        begin match closed eng cl out dts stacks first with
         | [ x; q ] -> (Prim.expect dt x, Prim.expect D.Int64 q)
         | _ -> invalid_arg "Partial.reduce: an extreme and its position"
         end
@@ -925,7 +888,7 @@ let reduce (type d r) eng ~by (route : unit Route.t) rule layout axes prog
         let (D.Any t) = term o in
         let n = numel whole in
         let xs =
-          Array.init (Array.length ks) (fun j ->
+          Array.init (Devices.size p) (fun j ->
               lazy
                 (terms eng ~by (here j) layout prog o (D.Any t) (viewed j)
                    (loop j)))
@@ -944,10 +907,11 @@ let reduce (type d r) eng ~by (route : unit Route.t) rule layout axes prog
           in
           s
         in
-        let means _ _ _ y = List.hd (mean eng ~by n y) in
+        let means y = List.hd (mean eng ~by n y) in
         let m =
-          reduced eng ~by cl out ~then_:means c (Monoid (Sum, 0, c))
-            (stack eng ~by cl c out total)
+          reduced eng ~by cl out ~then_:means c
+            (Monoid (Sum, 0, c))
+            (stack eng cl c out total)
         in
         let mean = Prim.expect dt (cast eng ~by (D.Any dt) (Value.Any m)) in
         let centred j =
@@ -955,7 +919,7 @@ let reduce (type d r) eng ~by (route : unit Route.t) rule layout axes prog
           let units =
             Array.mapi (fun a e -> if Iarray.mem a axes then 1 else e) shape
           in
-          let mj = view eng ~by ks.(j) (outw j) m in
+          let mj = view eng (here j) (outw j) m in
           (* The mean, without the reduced axes, with them back at one element
              each, by a map. *)
           let mj =
@@ -977,15 +941,15 @@ let reduce (type d r) eng ~by (route : unit Route.t) rule layout axes prog
         in
         (* The variance closes from the deviations' sums alone, so the mean
            goes once each device has them. *)
-        let ds = Array.init (Array.length ks) (fun j -> lazy (centred j)) in
-        let part f = stack eng ~by cl c out (fun j -> f (Lazy.force ds.(j))) in
+        let ds = Array.init (Devices.size p) (fun j -> lazy (centred j)) in
+        let part f = stack eng cl c out (fun j -> f (Lazy.force ds.(j))) in
         let stacks = [ Value.Any (part fst); Value.Any (part snd) ] in
-        let var _ here _ taken =
+        let var here _ taken =
           match running cl taken (combined eng ~by here Sum) with
           | [ a; b ] -> variance eng ~by (D.Any dt) n a b
           | _ -> invalid_arg "Partial.reduce: two sums"
         in
-        let v = closed eng ~by cl out [ D.Any dt ] stacks var in
+        let v = closed eng cl out [ D.Any dt ] stacks var in
         (mean, Prim.expect dt (List.hd v))
   in
   let rec each : type q. int -> (d, q) Value.reductions -> q =
@@ -1029,7 +993,6 @@ let attention_parts (type v s w q a d) eng ~by (route : unit Route.t) rule
     (w, q, d) Value.t * (float, a, d) Value.t =
   let r = Prim.rank q in
   let p = route.result in
-  let set = Devices.set p and ks = Grid.devices (Devices.grid p) in
   let qs = Prim.shape q in
   let factor, page, dv =
     match kv with
@@ -1042,28 +1005,28 @@ let attention_parts (type v s w q a d) eng ~by (route : unit Route.t) rule
   let tk = fshape.(faxis) * page in
   let os = Array.append (Array.sub qs 0 (r - 1)) [| dv |] in
   let ls = Array.sub qs 0 (r - 1) in
-  let tiles = tiles ~by route ~operand fshape [| faxis |] in
+  let tiles = tiles route ~operand fshape [| faxis |] in
   let closing_of shape =
     closing ~by route ~operand ~axes:[ faxis ]
       ~extent:(fun a -> fshape.(a))
       shape
   in
   let co = closing_of os and cl = closing_of ls in
-  let outw j = Devices.window ~by p os j in
-  let here j = Devices.one set ks.(j) in
+  let outw j = Devices.window p os j in
+  let here j = Devices.nth p j in
   let part j =
     let w = outw j and tile = tiles.(j).(0) in
-    let k = ks.(j) and h = here j in
+    let h = here j in
     let first = tile.M.start * page and keys = tile.count * page in
     let read i x =
       let window = reads rule i (Prim.shape x) w (fun _ -> tile) in
-      view eng ~by k window x
+      view eng h window x
     in
     (* The loads' keys, read whole where paged, are the device's. *)
     let read_load i x =
       let window = reads rule i (Prim.shape x) w (fun _ -> tile) in
       window.(r - 1) <- { M.start = first; count = keys; step = 1 };
-      view eng ~by k window x
+      view eng h window x
     in
     let q = read 0 q in
     let kv : (v, s, d) Value.kv =
@@ -1104,14 +1067,14 @@ let attention_parts (type v s w q a d) eng ~by (route : unit Route.t) rule
       (Value.Attention
          { prog; scale; acc; out = acc; q; kv; lengths; starts; loads })
   in
-  let parts = Array.init (Array.length ks) (fun j -> lazy (part j)) in
+  let parts = Array.init (Devices.size p) (fun j -> lazy (part j)) in
   let o j = fst (Lazy.force parts.(j)) and l j = snd (Lazy.force parts.(j)) in
   let lse =
-    reduced eng ~by cl ls acc (Logsumexp (0, acc)) (stack eng ~by cl acc ls l)
+    reduced eng ~by cl ls acc (Logsumexp (0, acc)) (stack eng cl acc ls l)
   in
-  let os_ = stack eng ~by co acc os o in
+  let os_ = stack eng co acc os o in
   let ls_ =
-    stack eng ~by co acc os (fun j ->
+    stack eng co acc os (fun j ->
         let x = l j in
         let s = Prim.shape (o j) in
         spread eng ~by s
@@ -1120,9 +1083,9 @@ let attention_parts (type v s w q a d) eng ~by (route : unit Route.t) rule
              [ Array.length (Prim.shape x) ]
              x))
   in
-  let sum k here w taken =
+  let sum here w taken =
     let lw = Array.sub w 0 (r - 1) in
-    let total = view eng ~by k lw lse in
+    let total = view eng here lw lse in
     let total =
       spread eng ~by (counts w)
         (unsqueezed eng ~by (Array.length lw + 1) [ Array.length lw ] total)
@@ -1153,9 +1116,7 @@ let attention_parts (type v s w q a d) eng ~by (route : unit Route.t) rule
     | Some y -> [ cast eng ~by (D.Any out) y ]
     | None -> invalid_arg "Partial.attention: no part holds keys"
   in
-  let o =
-    closed eng ~by co os [ D.Any out ] [ Value.Any os_; Value.Any ls_ ] sum
-  in
+  let o = closed eng co os [ D.Any out ] [ Value.Any os_; Value.Any ls_ ] sum in
   (Prim.expect out (List.hd o), lse)
 
 let attention : type r.
@@ -1173,38 +1134,28 @@ let scan (type d a) eng ~by (route : unit Route.t) rule layout axis prog
     (r : (d, a) Value.reduction) (loads : d Value.load iarray) : a =
   let shape = Iarray.to_array (L.shape layout) in
   let p = route.result in
-  let set = Devices.set p and ks = Grid.devices (Devices.grid p) in
-  let n = Array.length ks in
-  let win j = Devices.window ~by p shape j in
-  let here j = Devices.one set ks.(j) in
+  let win j = Devices.window p shape j in
+  let here j = Devices.nth p j in
   let viewed j =
     let tile _ = invalid_arg "Partial.scan: a reduced axis" in
     Iarray.mapi
       (fun i l ->
         let (Value.Any x) = Prim.load_any l in
-        view_load eng ~by ks.(j)
-          (reads rule i (Prim.shape x) (win j) tile)
-          l)
+        view_load eng (here j) (reads rule i (Prim.shape x) (win j) tile) l)
       loads
   in
   (* The tiles' totals, each of the results' shape but one element along the
      axis, stacked along a new leading axis cut as the axis is, of one slot
      per tile holding terms; then placed whole on each device. The tiles
      holding terms come first, so the others hold no slot. *)
-  let g = Devices.grid p in
-  let tiles =
-    Option.get
-      (Array.find_map
-         (fun (a, t) -> if a = axis then Some t else None)
-         (Grid.cuts g))
-  in
+  let tiles = Devices.tiles p axis in
   let row = Array.copy shape in
   row.(axis) <- 1;
   let stack_shape = Array.append [| Int.min shape.(axis) tiles |] row in
-  let lead = Grid.map_axes (fun a -> if a = axis then 0 else a + 1) g in
-  let stacked = Devices.v ~by set lead
-  and placed = Devices.v ~by set (Grid.uncut lead ~axis:0) in
-  let index j = (Devices.window ~by stacked stack_shape j).(0).start in
+  let lead a _ = Some (if a = axis then 0 else a + 1) in
+  let stacked = Devices.filter_map lead p in
+  let placed = Devices.uncut ~axis:0 stacked in
+  let index j = (Devices.window stacked stack_shape j).(0).start in
   (* A device's scan of its tile alone, by [reduction]. *)
   let scanned j reduction =
     let op =
@@ -1225,7 +1176,7 @@ let scan (type d a) eng ~by (route : unit Route.t) rule layout axis prog
   (* [x]'s last element along the axis, as its slot of the stack. *)
   let last (type v s) j (x : (v, s, d) Value.t) : (v, s, d) Value.t =
     let e = Prim.dim x axis in
-    let slot = Devices.window ~by stacked stack_shape j in
+    let slot = Devices.window stacked stack_shape j in
     let y = slice eng ~by axis (e - 1) 1 x in
     (* The stack's axis comes first, as a new axis of the slot. *)
     if (counts slot).(0) = 1 then unsqueezed eng ~by (Array.length slot) [ 0 ] y
@@ -1235,18 +1186,17 @@ let scan (type d a) eng ~by (route : unit Route.t) rule layout axis prog
      term. *)
   let totals (type v s) (dt : (v, s) D.t)
       (slot : int -> (v, s, d) Value.t option) : (v, s, d) Value.t =
-    eng.assemble stacked stack_shape dt (Array.init n slot)
+    eng.assemble stacked stack_shape dt (Array.init (Devices.size p) slot)
   in
   (* Slot [i] of [x], a stack at [placed], on device [j]: its row of the
      results' shape. The slot is brought from [j]'s own piece, which holds every
      slot: a move of a window, whose start an engine may bind when the program
      runs, so that each device's program is every device's. *)
   let earlier (type v s) j i (x : (v, s, d) Value.t) : (v, s, d) Value.t =
-    let held = Devices.window ~by placed stack_shape j in
+    let held = Devices.window placed stack_shape j in
     let w = Array.map (fun (r : M.range) -> { r with start = 0 }) held in
     w.(0) <- { M.start = i; count = 1; step = 1 };
-    let here = here j in
-    squeezed eng ~by [ 0 ] (eng.bring here [ (eng.piece x j here, w) ])
+    squeezed eng ~by [ 0 ] (eng.bring (here j) [ (eng.piece x j (here j), w) ])
   in
   let wide j (Value.Any x : d Value.any) =
     Value.Any (spread eng ~by (counts (win j)) x)
@@ -1261,12 +1211,11 @@ let scan (type d a) eng ~by (route : unit Route.t) rule layout axis prog
         Nx_kernel.carrier (P.dtype prog (Iarray.get prog.outs o))
       in
       let ys =
-        values eng ~by p shape ~holds:held (fun j ->
-            scanned j (Monoid (m, o, c)))
+        values eng p ~holds:held (fun j -> scanned j (Monoid (m, o, c)))
       in
       let prefix =
         let x = totals c (fun j -> Option.map (last j) ys.(j)) in
-        let x = Partition.place eng ~by placed x in
+        let x = Partition.place eng placed x in
         let op =
           Value.Scan
             {
@@ -1299,7 +1248,7 @@ let scan (type d a) eng ~by (route : unit Route.t) rule layout axis prog
           in
           Prim.expect dt (List.hd v)
       in
-      eng.assemble p shape dt (values eng ~by p shape ~holds:held combined)
+      eng.assemble p shape dt (values eng p ~holds:held combined)
   | Arg (e, o, dt) ->
       (* Each tile scans alone, its positions from the axis's start; the
          first extreme of the tiles before its own, in tile order, combines
@@ -1312,7 +1261,7 @@ let scan (type d a) eng ~by (route : unit Route.t) rule layout axis prog
         (Partition.copy eng here v, Partition.copy eng here q)
       in
       let pairs =
-        replicated ~by p shape ~holds:held ~copy:pair ~compute:(fun j ->
+        replicated p ~holds:held ~copy:pair ~compute:(fun j ->
             let v, q = scanned j (Arg (e, o, dt)) in
             let s = (win j).(axis).start in
             let q = shift eng ~by E.( + ) s shape.(axis) (Value.Any q) in
@@ -1323,8 +1272,8 @@ let scan (type d a) eng ~by (route : unit Route.t) rule layout axis prog
       and qs =
         totals D.Int64 (fun j -> Option.map (fun (_, q) -> last j q) pairs.(j))
       in
-      let xs = Partition.place eng ~by placed xs
-      and qs = Partition.place eng ~by placed qs in
+      let xs = Partition.place eng placed xs
+      and qs = Partition.place eng placed qs in
       let firsts, slots =
         at eng ~by placed
           (Value.Scan
@@ -1357,9 +1306,7 @@ let scan (type d a) eng ~by (route : unit Route.t) rule layout axis prog
           | [ x; y ] -> (Prim.expect dt x, Prim.expect D.Int64 y)
           | _ -> invalid_arg "Partial.scan: an extreme and its position"
       in
-      let results =
-        replicated ~by p shape ~holds:held ~compute:result ~copy:pair
-      in
+      let results = replicated p ~holds:held ~compute:result ~copy:pair in
       ( eng.assemble p shape dt (Array.map (Option.map fst) results),
         eng.assemble p shape D.Int64 (Array.map (Option.map snd) results) )
   | Logsumexp _ | Moments _ ->
@@ -1376,7 +1323,7 @@ let closed_sum (type v s d) eng ~by route ~operand ~folded ~of_folded shape
     closing ~by route ~operand ~axes:(Array.to_list folded)
       ~extent:(Array.get of_folded) shape
   in
-  let s = stack eng ~by cl ad shape partial in
+  let s = stack eng cl ad shape partial in
   reduced eng ~by cl shape out (Monoid (Sum, 0, out)) s
 
 let contract (type v s d a b c e) eng ~by (route : unit Route.t) rule ~batch
@@ -1390,9 +1337,8 @@ let contract (type v s d a b c e) eng ~by (route : unit Route.t) rule ~batch
   in
   let pairs = Iarray.to_array contracting in
   let p = route.result in
-  let set = Devices.set p and ks = Grid.devices (Devices.grid p) in
-  let resw j = Devices.window ~by p shape j in
-  let here j = Devices.one set ks.(j) in
+  let resw j = Devices.window p shape j in
+  let here j = Devices.nth p j in
   (* The folded axes: [a]'s of the pairs, or [b]'s of the pairs then of
      [Rows]' groups, the factor after the pairs. *)
   let operand, folded, of_folded =
@@ -1403,11 +1349,11 @@ let contract (type v s d a b c e) eng ~by (route : unit Route.t) rule ~batch
     | Some (Contracting _) ->
         invalid_arg "Partial.contract: groups of a contracting pair"
   in
-  let tiles = tiles ~by route ~operand of_folded folded in
+  let tiles = tiles route ~operand of_folded folded in
   (* Operand [i] on device [j], its factors' ranges [r]. *)
   let read (type w q) j i r (x : (w, q, d) Value.t) =
     let w = reads rule i (Prim.shape x) (resw j) (Array.get r) in
-    view eng ~by ks.(j) w x
+    view eng (here j) w x
   in
   (* The scale [sc] of [x], operand [i], on device [j]: along an axis of
      blocks of a factor, the blocks that [x]'s range of it in [r] spans. *)
@@ -1423,10 +1369,8 @@ let contract (type v s d a b c e) eng ~by (route : unit Route.t) rule ~batch
         | Becomes _ | Whole | Reduced _ | Scanned _ | Indexed _ | Regroups _ ->
             ()
       in
-      (match rule with
-      | Axes t -> Array.iteri narrow t.(i)
-      | Elementwise -> ());
-      view eng ~by ks.(j) w v
+      (match rule with Axes t -> Array.iteri narrow t.(i) | Elementwise -> ());
+      view eng (here j) w v
     in
     match sc with
     | Exponent v -> Exponent (blocks v)
@@ -1457,7 +1401,7 @@ let contract (type v s d a b c e) eng ~by (route : unit Route.t) rule ~batch
         let i = b_at + Bool.to_int (Option.is_some b_scale) in
         let w = reads rule i (Prim.shape g.ids) (resw j) (Array.get r) in
         let q = r.(Array.length pairs) in
-        let ids = view eng ~by ks.(j) w g.ids in
+        let ids = view eng (here j) w g.ids in
         let n = Prim.dim b g.b_axis in
         let ids = shift eng ~by E.( - ) q.start n (Value.Any ids) in
         let ids = Prim.expect D.Int64 ids in
@@ -1514,13 +1458,13 @@ let contract (type v s d a b c e) eng ~by (route : unit Route.t) rule ~batch
             (fun j -> partial j (zero j))
         in
         let joined j =
-          let s = Value.Any (view eng ~by ks.(j) (resw j) sum) in
-          let i = cast eng ~by acc (Value.Any (view eng ~by ks.(j) (resw j) i)) in
+          let s = Value.Any (view eng (here j) (resw j) sum) in
+          let i = cast eng ~by acc (Value.Any (view eng (here j) (resw j) i)) in
           let e = E.any (E.cast out E.(input 0 ad + input 1 ad)) in
           Prim.expect out (List.hd (map eng ~by (here j) [ s; i ] [ e ]))
         in
         let holds j = not (Route.empty (resw j)) in
-        eng.assemble p shape out (values eng ~by p shape ~holds joined)
+        eng.assemble p shape out (values eng p ~holds joined)
   else
     (* Under [Rows], an output's products lie on the devices holding its row's
        group: one where the pairs are whole, one for each window of a cut pair.
@@ -1553,7 +1497,7 @@ let contract (type v s d a b c e) eng ~by (route : unit Route.t) rule ~batch
           let w =
             reads rule k (Prim.shape ids) (resw j) (Array.get tiles.(j))
           in
-          let ids = view eng ~by ks.(j) w ids in
+          let ids = view eng (here j) w ids in
           let ids = eng.view (M.Permute (Iarray.of_array perm)) ids in
           let ids = eng.view (M.Broadcast (Iarray.of_array shape)) ids in
           let q = tiles.(j).(Array.length pairs) in
@@ -1572,11 +1516,11 @@ let contract (type v s d a b c e) eng ~by (route : unit Route.t) rule ~batch
        pair is cut too, several devices hold a group, each over its window of
        the pair, and the rows of the group take [init] from the first. *)
     let leads j =
-      let g = Devices.grid p and at = Array.length pairs in
+      let at = Array.length pairs in
       let earlier = ref false in
-      for i = 0 to Array.length ks - 1 do
+      for i = 0 to Devices.size p - 1 do
         if
-          Grid.term g i < Grid.term g j
+          Devices.term p i < Devices.term p j
           && tiles.(i).(at) = tiles.(j).(at)
           && resw i = resw j
         then earlier := true
@@ -1592,16 +1536,16 @@ let contract (type v s d a b c e) eng ~by (route : unit Route.t) rule ~batch
       match (init, segments) with
       | None, _ -> None
       | Some i, _ when Devices.partial (Prim.placement i) ->
-          let i = Value.Any (view eng ~by ks.(j) (resw j) i) in
+          let i = Value.Any (view eng (here j) (resw j) i) in
           Some (Prim.expect ad (cast eng ~by acc i))
       | Some _, Some _ when not (leads j) ->
           Some (Partition.identity eng ~by (here j) ad (counts (resw j)))
       | Some i, Some g ->
           let zero = Partition.identity eng ~by (here j) ad (counts (resw j)) in
-          let i = Value.Any (view eng ~by ks.(j) (resw j) i) in
+          let i = Value.Any (view eng (here j) (resw j) i) in
           Some (owned j ~first g (Prim.expect ad (cast eng ~by acc i)) zero)
       | Some i, None when first ->
-          let i = Value.Any (view eng ~by ks.(j) (resw j) i) in
+          let i = Value.Any (view eng (here j) (resw j) i) in
           Some (Prim.expect ad (cast eng ~by acc i))
       | Some _, None ->
           Some (Partition.identity eng ~by (here j) ad (counts (resw j)))
@@ -1609,14 +1553,13 @@ let contract (type v s d a b c e) eng ~by (route : unit Route.t) rule ~batch
     (* Each device's term, its window of the result: its partial from what
        [from] gives it, [init] in its sum's first term or, under [Rows], on the
        first device that holds a row's group. *)
-    let g = Devices.grid p in
-    let term j = partial j (from j ~first:(Grid.term g j = 0)) in
+    let term j = partial j (from j ~first:(Devices.term p j = 0)) in
     (* Each term rounds once from the accumulator into the result's dtype. *)
     let rounded j =
       Prim.expect out (cast eng ~by (D.Any out) (Value.Any (term j)))
     in
     let holds j = not (Route.empty (resw j)) in
-    eng.assemble p shape out (values eng ~by p shape ~holds rounded)
+    eng.assemble p shape out (values eng p ~holds rounded)
 
 (* Gathers *)
 
@@ -1636,13 +1579,12 @@ let bits_of (type v s) (dt : (v, s) D.t) : D.any =
 let gather (type v s d) eng ~by (route : unit Route.t) rule axis
     (idx : d Value.index) (x : (v, s, d) Value.t) : (v, s, d) Value.t =
   let p = route.result in
-  let set = Devices.set p and ks = Grid.devices (Devices.grid p) in
   let out = Prim.shape idx and sx = Prim.shape x in
   let dt = Prim.dtype x in
   let (D.Any u) = bits_of dt in
   let parts = D.bits dt / D.bits u in
   let bits = if parts = 1 then out else Array.append out [| parts |] in
-  let tiles = tiles ~by route ~operand:1 sx [| axis |] in
+  let tiles = tiles route ~operand:1 sx [| axis |] in
   let cl =
     closing ~by route ~operand:1 ~axes:[ axis ] ~extent:(fun _ -> sx.(axis)) out
   in
@@ -1650,17 +1592,17 @@ let gather (type v s d) eng ~by (route : unit Route.t) rule axis
      start, one outside it reading zero bits, and reads the result's bits as
      [u]. *)
   let own j =
-    let w = Devices.window ~by p out j and t = tiles.(j).(0) in
-    let here = Devices.one set ks.(j) in
-    let i = Value.Any (view eng ~by ks.(j) w idx) in
+    let w = Devices.window p out j and t = tiles.(j).(0) in
+    let here = Devices.nth p j in
+    let i = Value.Any (view eng here w idx) in
     let i = shift eng ~by E.( - ) t.start sx.(axis) i in
-    let x = view eng ~by ks.(j) (reads rule 1 sx w (fun _ -> t)) x in
+    let x = view eng here (reads rule 1 sx w (fun _ -> t)) x in
     let idx = Prim.expect D.Int64 i in
     let y = at eng ~by here (Value.Gather { axis; idx; x }) in
     at eng ~by here (Value.Bitcast (u, y))
   in
   (* Only the tile holding a position reads bits other than zeros there. *)
-  let s = stack eng ~by cl u bits own in
+  let s = stack eng cl u bits own in
   let y = reduced eng ~by cl bits u (Monoid (Max, 0, u)) s in
   on eng ~by y (Value.Bitcast (dt, y))
 
@@ -1673,7 +1615,6 @@ let gather_ranges (type v s d) eng ~by (route : unit Route.t) rule size
     (starts : d Value.index) (ends : d Value.index) (x : (v, s, d) Value.t) :
     (v, s, d) Value.t =
   let p = route.result in
-  let set = Devices.set p and ks = Grid.devices (Devices.grid p) in
   let ss = Prim.shape starts and sx = Prim.shape x in
   let a = Array.length ss - 1 in
   let out = Array.copy sx in
@@ -1682,22 +1623,22 @@ let gather_ranges (type v s d) eng ~by (route : unit Route.t) rule size
   let (D.Any u) = bits_of dt in
   let parts = D.bits dt / D.bits u in
   let bits = if parts = 1 then out else Array.append out [| parts |] in
-  let tiles = tiles ~by route ~operand:2 sx [| a |] in
+  let tiles = tiles route ~operand:2 sx [| a |] in
   let cl =
     closing ~by route ~operand:2 ~axes:[ a ] ~extent:(fun _ -> sx.(a)) out
   in
   let own j =
-    let w = Devices.window ~by p out j and t = tiles.(j).(0) in
-    let here = Devices.one set ks.(j) in
-    let runs i y = view eng ~by ks.(j) (Route.window rule ~operand:i ss w) y in
+    let w = Devices.window p out j and t = tiles.(j).(0) in
+    let here = Devices.nth p j in
+    let runs i y = view eng here (Route.window rule ~operand:i ss w) y in
     let s = Value.Any (runs 0 starts) in
     let s = shift eng ~by E.( - ) t.start sx.(a) s in
     let starts = Prim.expect D.Int64 s and ends = runs 1 ends in
-    let x = view eng ~by ks.(j) (reads rule 2 sx w (fun _ -> t)) x in
+    let x = view eng here (reads rule 2 sx w (fun _ -> t)) x in
     let y = at eng ~by here (Value.Gather_ranges { size; starts; ends; x }) in
     at eng ~by here (Value.Bitcast (u, y))
   in
-  let s = stack eng ~by cl u bits own in
+  let s = stack eng cl u bits own in
   let y = reduced eng ~by cl bits u (Monoid (Max, 0, u)) s in
   on eng ~by y (Value.Bitcast (dt, y))
 
@@ -1707,15 +1648,14 @@ let scatter (type v s d) eng ~by (route : unit Route.t) rule combine unique axis
     (idx : d Value.index) (updates : (v, s, d) Value.t)
     (into : (v, s, d) Value.t) : (v, s, d) Value.t =
   let p = route.result in
-  let set = Devices.set p and ks = Grid.devices (Devices.grid p) in
   let shape = Prim.shape into in
   (* Device [j] writes into its window the updates at the positions moved
      to the window's start: one outside it writes nothing. *)
-  let w j = Devices.window ~by p shape j in
+  let w j = Devices.window p shape j in
   let own j =
-    let w = w j and here = Devices.one set ks.(j) in
+    let w = w j and here = Devices.nth p j in
     let read i x =
-      view eng ~by ks.(j) (Route.window rule ~operand:i (Prim.shape x) w) x
+      view eng here (Route.window rule ~operand:i (Prim.shape x) w) x
     in
     let i = Value.Any (read 0 idx) in
     let i = shift eng ~by E.( - ) w.(axis).start shape.(axis) i in
@@ -1724,7 +1664,7 @@ let scatter (type v s d) eng ~by (route : unit Route.t) rule combine unique axis
     at eng ~by here (Value.Scatter { combine; unique; axis; idx; updates; into })
   in
   let holds j = not (Route.empty (w j)) in
-  eng.assemble p shape (Prim.dtype into) (values eng ~by p shape ~holds own)
+  eng.assemble p shape (Prim.dtype into) (values eng p ~holds own)
 
 (* A scatter of updates cut along one or more of their [k] axes from [axis],
    which replace [into]'s: device [j] writes its tile of them, at the positions
@@ -1750,12 +1690,11 @@ let summed (type v s d) eng ~by (route : unit Route.t) rule
     (updates : (v, s, d) Value.t) (into : (v, s, d) Value.t) :
     (v, s, d) Value.t =
   let p = route.result in
-  let set = Devices.set p and ks = Grid.devices (Devices.grid p) in
   let shape = Prim.shape into and su = Prim.shape updates in
   let dt = Prim.dtype into in
   let k = Array.length su - Array.length shape + 1 in
   let axes = Array.init k (fun i -> axis + i) in
-  let tiles = tiles ~by route ~operand:1 su axes in
+  let tiles = tiles route ~operand:1 su axes in
   let cl =
     closing ~by route ~operand:1 ~axes:(Array.to_list axes)
       ~extent:(fun a -> su.(a))
@@ -1772,12 +1711,10 @@ let summed (type v s d) eng ~by (route : unit Route.t) rule
         (v, s, d) Value.t ->
         (v, s, d) Value.t ->
         (a, b, d) Value.t) : (a, b, d) Value.t =
-    let w = Devices.window ~by p shape j and t = tiles.(j) in
-    let here = Devices.one set ks.(j) in
+    let w = Devices.window p shape j and t = tiles.(j) in
+    let here = Devices.nth p j in
     let read i x =
-      view eng ~by ks.(j)
-        (reads rule i (Prim.shape x) w (fun a -> t.(a - axis)))
-        x
+      view eng here (reads rule i (Prim.shape x) w (fun a -> t.(a - axis))) x
     in
     let i = Value.Any (read 0 idx) in
     let i = shift eng ~by E.( - ) w.(axis).start shape.(axis) i in
@@ -1789,8 +1726,7 @@ let summed (type v s d) eng ~by (route : unit Route.t) rule
       (Value.Scatter { combine = c; unique; axis; idx; updates; into })
   in
   let close stacks dts f =
-    closed eng ~by cl shape dts stacks (fun _ here _ taken ->
-        f here taken)
+    closed eng cl shape dts stacks (fun here _ taken -> f here taken)
   in
   match combine with
   | Add ->
@@ -1808,7 +1744,7 @@ let summed (type v s d) eng ~by (route : unit Route.t) rule
             (* The target is fresh: the updates add into its memory. *)
             scatter here Add ~into:(Value.Any into) idx updates into)
       in
-      let s = Value.Any (stack eng ~by cl c shape tile) in
+      let s = Value.Any (stack eng cl c shape tile) in
       Prim.expect dt
         (List.hd
            (close [ s ] [ D.Any dt ] (fun here taken ->
@@ -1820,7 +1756,7 @@ let summed (type v s d) eng ~by (route : unit Route.t) rule
         own j (fun _ here idx updates into ->
             scatter here combine idx updates into)
       in
-      let s = Value.Any (stack eng ~by cl dt shape tile) in
+      let s = Value.Any (stack eng cl dt shape tile) in
       Prim.expect dt
         (List.hd
            (close [ s ] [ D.Any dt ] (fun here taken ->
@@ -1840,8 +1776,8 @@ let summed (type v s d) eng ~by (route : unit Route.t) rule
             in
             scatter here Set idx (constant true updates) (constant false into))
       in
-      let v = Value.Any (stack eng ~by cl dt shape tile)
-      and w = Value.Any (stack eng ~by cl D.Bool shape wrote) in
+      let v = Value.Any (stack eng cl dt shape tile)
+      and w = Value.Any (stack eng cl D.Bool shape wrote) in
       let later here acc slot =
         match (acc, slot) with
         | [ a; fa ], [ b; fb ] ->
@@ -1858,51 +1794,40 @@ let summed (type v s d) eng ~by (route : unit Route.t) rule
 
 (* Sums *)
 
-(* [x], a sum, closed at [p], which is no sum. Each device of a group adds
-   the terms of its part, as a fold's slots add: [p] itself where [p] cuts an
-   axis over the grid axes [x] sums over alone, a reduce-scatter; else its
-   window of [x]'s placement closed, cut along the first axis it keeps whole
-   that holds a term per device of a group, which each device then gathers,
-   an all-reduce, then placed at [p]. *)
+(* [x], a sum, closed at [p], which is no sum. Each device of a group adds the
+   terms of its part, as a fold's slots add: [p] itself where [p] cuts an axis
+   over the mesh axes [x] sums over alone, a reduce-scatter; else its window of
+   [x]'s placement closed, cut along the first axis it keeps whole that holds a
+   term per device of a group, which each device then gathers, an all-reduce,
+   then placed at [p]. *)
 let close (type v s d e) eng ~by (p : e Devices.placement)
     (x : (v, s, d) Value.t) : (v, s, e) Value.t =
   let at = Prim.placement x and shape = Prim.shape x and dt = Prim.dtype x in
-  let g = Devices.grid at and set = Devices.set at in
-  let unsum g axis =
-    match Grid.unsum g ~axis with
-    | Ok u -> Devices.v ~by set u
-    | Error e -> invalid_argf "%s: Partial.close: %s" by e
-  in
-  let whole = Devices.closed at in
-  let e = Grid.extents g in
-  let n = Array.fold_left (fun n a -> n * e.(a)) 1 (Grid.sums g) in
-  let free a = not (Array.exists (fun (b, _) -> a = b) (Grid.cuts g)) in
-  let scatters (a, _) =
-    if free a && Devices.equal (unsum g a) p then Some p else None
-  in
+  let whole = Devices.closed at and n = Devices.group at in
+  let free a = Devices.tiles at a = 1 in
+  let scatters (a, _) = free a && Devices.equal (Devices.unsum at ~axis:a) p in
   let result, parts =
-    match Array.find_map scatters (Grid.cuts (Devices.grid p)) with
-    | Some p -> (p, p)
-    | None -> (
-        let holds a = free a && shape.(a) >= n in
-        match List.find_opt holds (List.init (Array.length shape) Fun.id) with
-        | Some a -> (whole, unsum g a)
-        | None -> (whole, whole))
+    if List.exists scatters (Devices.cuts p) then (p, p)
+    else
+      let holds a = free a && shape.(a) >= n in
+      match List.find_opt holds (List.init (Array.length shape) Fun.id) with
+      | Some a -> (whole, Devices.unsum at ~axis:a)
+      | None -> (whole, whole)
   in
-  let stacked = unsum (Grid.map_axes (( + ) 1) g) 0 in
+  let behind = Devices.filter_map (fun a _ -> Some (a + 1)) at in
+  let stacked = Devices.unsum behind ~axis:0 in
   let c = { result; stacked; parts; held = [ n ] } in
   let y =
     if numel shape = 0 then
       eng.Partition.assemble result shape dt
-        (Array.make (Grid.count (Devices.grid result)) None)
+        (Array.make (Devices.size result) None)
     else
-      let ks = Grid.devices g in
-      let term j = eng.Partition.piece x j (Devices.one set ks.(j)) in
-      let s = Value.Any (stack eng ~by c dt shape term) in
-      let added _ here _ taken = running c taken (combined eng ~by here Sum) in
-      Prim.expect dt (List.hd (closed eng ~by c shape [ D.Any dt ] [ s ] added))
+      let term j = eng.Partition.piece x j (Devices.nth at j) in
+      let s = Value.Any (stack eng c dt shape term) in
+      let added here _ taken = running c taken (combined eng ~by here Sum) in
+      Prim.expect dt (List.hd (closed eng c shape [ D.Any dt ] [ s ] added))
   in
-  Partition.place eng ~by p y
+  Partition.place eng p y
 
 (* [x], which is no sum, at the sum [p]: on each device whose term is the
    first of its group its window, on every other the identity. *)
@@ -1910,27 +1835,27 @@ let spread_terms (type v s d e) eng ~by (p : e Devices.placement)
     (x : (v, s, d) Value.t) : (v, s, e) Value.t =
   let shape = Prim.shape x and dt = Prim.dtype x in
   Prim.summable ~by dt;
-  let y = Partition.place eng ~by (Devices.closed p) x in
-  let g = Devices.grid p and set = Devices.set p in
-  let ks = Grid.devices g in
+  let y = Partition.place eng (Devices.closed p) x in
   let term j =
-    let here = Devices.one set ks.(j) and w = Devices.window ~by p shape j in
+    let w = Devices.window p shape j in
     if Route.empty w then None
-    else if Grid.term g j = 0 then Some (eng.Partition.piece y j here)
-    else Some (Partition.identity eng ~by here dt (counts w))
+    else if Devices.term p j = 0 then
+      Some (eng.Partition.piece y j (Devices.nth p j))
+    else Some (Partition.identity eng ~by (Devices.nth p j) dt (counts w))
   in
-  eng.assemble p shape dt (Array.init (Array.length ks) term)
+  eng.assemble p shape dt (Array.init (Devices.size p) term)
 
 let place eng ~by p x =
+  Devices.check_rank ~by p (Prim.rank x);
   let at = Prim.placement x in
-  if Devices.equal at p then Partition.place eng ~by p x
+  if Devices.equal at p then Partition.place eng p x
   else if Devices.partial p then
     let x =
       if Devices.partial at then close eng ~by (Devices.closed at) x else x
     in
     spread_terms eng ~by p x
   else if Devices.partial at then close eng ~by p x
-  else Partition.place eng ~by p x
+  else Partition.place eng p x
 
 let run (type r) eng ~by route (op : r Value.prim) : r =
   let rule = Prim.rule op in
@@ -1941,11 +1866,11 @@ let run (type r) eng ~by route (op : r Value.prim) : r =
   | Value.Scatter { combine; unique; axis; idx; updates; into } ->
       (* The updates are read cut along one of their axes that replace [into]'s
          only where the route closes their tiles by partials. *)
-      let cuts = Grid.cuts (Devices.grid route.operands.(1)) in
       let k =
         Array.length (Prim.shape updates) - Array.length (Prim.shape into) + 1
       in
-      if Array.exists (fun (a, _) -> a >= axis && a < axis + k) cuts then
+      let cut (a, _) = a >= axis && a < axis + k in
+      if List.exists cut (Devices.cuts route.operands.(1)) then
         summed eng ~by route rule combine unique axis idx updates into
       else scatter eng ~by route rule combine unique axis idx updates into
   | Value.Reduce { layout; axes; prog; reductions; loads; _ } ->

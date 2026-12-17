@@ -53,9 +53,8 @@ type ('v, 's, 'd) t =
       arrays : ('v, 's) Nx_array.t iarray;
       mutable dead : string option; [@atomic]  (** Its word. *)
     }
-      (** On [at]'s devices, two or more: per device, in
-          [Grid.devices (Devices.grid at)]'s order, its window of the value
-          ({!Grid.window}). *)
+      (** On [at]'s devices, two or more: per device, in [at]'s order, its
+          window of the value ({!Devices.window}). *)
   | Handle of {
       over : ('v, 's, 'd) t;
           (** The [Array] or [Shards] the handle reads: the value donated,

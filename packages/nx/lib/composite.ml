@@ -117,9 +117,9 @@ let note y n =
   let s = Domain.DLS.get state in
   s.notes <- Ephemeron.K1.make (Obj.repr y) n :: s.notes
 
-(* Walks back from [x]'s node, each operand's grid moved back through the
+(* Walks back from [x]'s node, each operand's placement moved back through the
    rule that made its result, and keeps the argument of the outermost open
-   frame, the first in operand order, whose grid is not where it lies. A
+   frame, the first in operand order, whose placement is not where it lies. A
    node is visited once. *)
 let named x q =
   let s = Domain.DLS.get state in
@@ -132,7 +132,7 @@ let named x q =
           seen := n :: !seen;
           match n with
           | Argument { frame; name; place; at; origin } ->
-              let read = if Devices.partial at then q else Grid.closed q in
+              let read = if Devices.partial at then q else Devices.closed q in
               let outer =
                 match !best with
                 | Some (d, _) -> frame.depth < d
@@ -141,7 +141,7 @@ let named x q =
               if
                 outer
                 && (not (Atomic.get frame.ended))
-                && not (Grid.equal read (Devices.grid at))
+                && not (Devices.equal read at)
               then begin
                 let n = { Route.by = frame.by; name; place; at; read } in
                 best := Some (frame.depth, n)

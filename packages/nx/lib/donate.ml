@@ -183,13 +183,13 @@ let taken c bs =
 
 (* The layout on each device of [p] of its window of a result laid out whole as
    [l], C-contiguous as [l] is. *)
-let windows ~by p l =
-  match Grid.count (Devices.grid p) with
+let windows p l =
+  match Devices.size p with
   | 1 -> [| l |]
   | n ->
       let shape = Iarray.to_array (L.shape l) in
       Array.init n (fun j ->
-          L.contiguous (Route.extents (Devices.window ~by p shape j)))
+          L.contiguous (Route.extents (Devices.window p shape j)))
 
 (* The buffers of the first operand at a position of [own] that is a handle
    whose every array is {!held} for a result of [dt] laid out as [layouts],
@@ -227,7 +227,7 @@ let called (type r d) (c : d claim) (r : Prim.routed) (op : r Value.prim) :
   unended c;
   match (Prim.own_index op, r.route) with
   | Some (own, D.Any dt), Some { compute = Windows; result = p; _ } -> (
-      let layouts = windows ~by:c.by p r.layouts.(0) in
+      let layouts = windows p r.layouts.(0) in
       let at_result i =
         let (Value.Any x) = c.operands.(i) in
         Devices.equal (Prim.placement x) p

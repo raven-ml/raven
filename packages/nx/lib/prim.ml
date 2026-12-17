@@ -255,7 +255,7 @@ let broadcast_shape ~by s s' =
 let of_layout (type v s d) (dtype : (v, s) dtype) layout
     (placement : d Devices.placement) : (v, s, d) form =
   if
-    Grid.count (Devices.grid placement) > 1
+    Devices.size placement > 1
     && not (L.is_contiguous layout && L.offset layout = 0)
   then { dtype; layout = L.contiguous (L.shape layout); placement }
   else { dtype; layout; placement }
@@ -1271,8 +1271,7 @@ let check_at (type d) ~by ~what ?(sums = false) layout (loads : d load iarray)
   | Some p when (not sums) && Devices.partial p ->
       invalid_argf "%s: a %s of no loads at %a, a sum" by what
         Devices.pp_placement p
-  | Some p ->
-      ignore (Devices.window ~by p (Iarray.to_array (L.shape layout)) 0)
+  | Some p -> Devices.check_rank ~by p (L.rank layout)
   | None -> ()
 
 (* A map's loads' shapes and its placement. {!check_dtypes} checks the rest of
@@ -1704,11 +1703,6 @@ let rule : type r. r prim -> Route.rule =
   | Attention { q; kv; lengths; starts; loads; _ } ->
       attention_rule q kv lengths starts loads
 
-(* Whether [p] holds the whole value on each of its devices. *)
-let uncut p =
-  let g = Devices.grid p in
-  not (Grid.is_cut g || Grid.is_partial g)
-
 (* The host's placement, where an operation of no operands lies unless it is
    a map that names its own. *)
 let host = Devices.on Devices.host
@@ -1925,9 +1919,9 @@ let off_first (type r) (op : r prim) summed : r prim =
    cuts no axis, the results lie there; else as {!Route.route} routes that
    load, which it reads at [p], no sum ({!check_at}). *)
 let unloaded_route (type r) ~by (op : r prim) p (layout : L.t) =
-  if uncut p then { Route.operands = [| p |]; result = p; compute = Windows }
-  else
-    Route.route ~by (rule op) [| p |] [| Iarray.to_array (L.shape layout) |]
+  if Devices.whole p then
+    { Route.operands = [| p |]; result = p; compute = Windows }
+  else Route.route ~by (rule op) [| p |] [| Iarray.to_array (L.shape layout) |]
 
 (* [op]'s route over its operands ({!Route.route}). Where every operand lies
    at one placement that cuts no axis, all are read there and the results lie
@@ -1947,7 +1941,7 @@ let route_of (type r) ~by (op : r prim) : unit Route.t =
       let r = { Route.operands = [||]; result; compute = Windows } in
       summed_results ~by op r;
       r
-  | _, One p when uncut p ->
+  | _, One p when Devices.whole p ->
       let n = fold (fun () n _ -> n + 1) () 0 op in
       { Route.operands = Array.make n p; result = p; compute = Windows }
   | _, (One _ | Apart) ->
@@ -2452,12 +2446,11 @@ let layouts : type r. by:string -> r prim -> L.t array =
   | Bitcast (dt, x) ->
       [| bitcast_layout ~by (form_layout x) (D.Any (dtype x)) (D.Any dt) |]
   | Place (p, x) ->
-      let s = shape x in
-      ignore (Devices.window ~by p s 0);
+      Devices.check_rank ~by p (rank x);
       [|
-        (match (x, Devices.device p) with
-        | Array { a; _ }, Some _ -> Nx_array.layout a
-        | _ -> contiguous s);
+        (match x with
+        | Array { a; _ } when Devices.size p = 1 -> Nx_array.layout a
+        | _ -> contiguous (shape x));
       |]
   | Check { ok; data; lanes; _ } ->
       let s = shape ok in
@@ -2554,7 +2547,7 @@ let results_at : type r.
    building the route a tracer does not run. *)
 let result_placement ~by op =
   match together op with
-  | One p when uncut p -> p
+  | One p when Devices.whole p -> p
   | Unseen | One _ | Apart -> (route_of ~by op).result
 
 let results : type r.

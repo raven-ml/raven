@@ -9,17 +9,16 @@
     A composite computes by other operations, over values it derives from
     its arguments by movements, maps, folds and the rest. Where one of those
     operations refuses an operand ({!Route.route}), its remedy would place a
-    value the caller never made. A composite declares its arguments by name
-    for the extent of its body ({!call}). Each operation in that extent
-    notes how its results derive from its operands that derive from an
-    argument ({!note}), and a refusal of such an operand names, in its
-    place, the argument and the grid that reads the operand where the route
-    needs it: that grid moved back through each operation's rule
-    ({!Route.backward}), to the first argument, in operand order, that it
-    places elsewhere than it lies ({!named}). The arguments of the outermost
-    composite that do so are named, so that the caller reads the names it
-    passed. An operand that derives from no argument, or whose remedy moves
-    none, keeps the route's message.
+    value the caller never made. A composite declares its arguments by name for
+    the extent of its body ({!call}). Each operation in that extent notes how
+    its results derive from its operands that derive from an argument ({!note}),
+    and a refusal of such an operand names, in its place, the argument and the
+    placement that reads the operand where the route needs it: that placement
+    moved back through each operation's rule ({!Route.backward}), to the first
+    argument, in operand order, that it places elsewhere than it lies
+    ({!named}). The arguments of the outermost composite that do so are named,
+    so that the caller reads the names it passed. An operand that derives from
+    no argument, or whose remedy moves none, keeps the route's message.
 
     The notes are the calling domain's. They hold no value alive, and live
     from the outermost composite's start to its end. A body that resumes on
@@ -66,7 +65,7 @@ val note : ('v, 's, 'd) Value.t -> node -> unit
     outermost composite's extent ends. An operation notes each of its
     results of the first's shape, as its rule's windows are the first's. *)
 
-val named : value -> Grid.t -> Route.named option
-(** [named x q] is the argument of an open composite that [x] derives from
-    and the grid that places it so that [x] lies at [q], as the preamble
-    states, or [None]. *)
+val named : value -> unit Devices.placement -> Route.named option
+(** [named x q] is the argument of an open composite that [x] derives from and
+    the placement that puts it so that [x] lies at [q], as the preamble states,
+    or [None]. *)

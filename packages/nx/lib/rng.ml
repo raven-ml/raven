@@ -214,30 +214,11 @@ type 'd source = Key of 'd key | Words of int64
 
 let source_batch = function Key k -> batch k | Words _ -> [||]
 
-(* Whether [x], at [q], holds on each device of [p] the window [p] gives that
-   device of [x]'s shape. *)
-let holds ~by q p x =
-  let s = Prim.shape x in
-  let have = Grid.devices (Devices.grid q) in
-  let held j k =
-    let w = Devices.window ~by p s j in
-    match Array.find_index (( = ) k) have with
-    | None -> false
-    | Some i ->
-        Array.for_all2
-          (fun (o : M.range) (r : M.range) ->
-            r.start >= o.start && r.start + r.count <= o.start + o.count)
-          (Devices.window ~by q s i)
-          w
-  in
-  Array.for_all Fun.id (Array.mapi held (Grid.devices (Devices.grid p)))
-
 (* Raises naming [by]: a key at [q] is read at [p], which does not hold it. *)
 let misplaced ~by q p =
   invalid_argf "%s: the key lies at %a and is read at %a; Nx.Rng.place (%a) key"
-    by Devices.pp_placement q Devices.pp_placement p
-    (Route.pp_call ~by (Devices.set p))
-    (Devices.grid (Devices.closed (Devices.uncut p)))
+    by Devices.pp_placement q Devices.pp_placement p Devices.pp_call
+    (Devices.closed (Devices.uncut p))
 
 (* The key [w], stretched to a draw's shape, read at the draw's placement
    [p]: a view of each device's window of it ({!Place}), so no bytes move.
@@ -245,8 +226,9 @@ let misplaced ~by q p =
    route refuses an operand. *)
 let read_at ~by p w =
   let q = Prim.placement w in
+  Devices.check_rank ~by p (Prim.rank w);
   if Devices.equal q p then w
-  else if holds ~by q p w then Eval.place ~by p w
+  else if Route.holds q (Prim.shape w) p then Eval.place ~by p w
   else misplaced ~by q p
 
 (* The shape of a draw from a key of batch [batch]: [batch] then [s] for a
@@ -346,8 +328,7 @@ let key seed = key_by dispatched ~by:"Nx.Rng.key" seed
    words': a key's two words lie whole on one device, which reads them as one
    block. *)
 let whole ~by p r =
-  let words (a, _) = a = r - 1 in
-  if Array.exists words (Grid.cuts (Devices.grid p)) then
+  if Devices.tiles p (r - 1) > 1 then
     invalid_argf "%s: %a cuts a key's words, which lie whole on one device" by
       Devices.pp_placement p
 

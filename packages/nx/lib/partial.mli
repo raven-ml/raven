@@ -30,21 +30,20 @@
     closes nothing ({!section-scatters}). An attention's partials close as
     [Nx.attention] states.
 
-    A device's windows of the operands along the folded axes are its
-    {e tile}. The devices that hold one window of the results form a
-    {e group}. The grid axes that cut the folded axes number a group's [N]
-    tiles in C order of their first indices. The group's other grid axes
-    hold copies of the operands, so devices that differ only along them
-    share a tile. A tile is empty only where a folded axis has fewer
-    elements than tiles, and the tiles that {e hold terms} come first along
-    each cut axis. A group's partials are {e stacked} into one value of a
-    new leading axis per cut folded axis, in the order of the first
-    operand's axes, or one for [b]'s groups, each of as many elements as
-    its folded axis has tiles holding terms. A device whose tile holds
-    terms holds its partial, its {e slot}, at its tile's number along each
-    cut folded axis: the stack's placement cuts each leading axis over the
-    grid axes that cut its folded axis and every other axis as the result
-    is cut, so a device whose tile is empty holds no slot.
+    A device's windows of the operands along the folded axes are its {e tile}.
+    The devices that hold one window of the results form a {e group}. The mesh
+    axes that cut the folded axes number a group's [N] tiles in C order of their
+    first indices. The group's other mesh axes hold copies of the operands, so
+    devices that differ only along them share a tile. A tile is empty only where
+    a folded axis has fewer elements than tiles, and the tiles that
+    {e hold terms} come first along each cut axis. A group's partials are
+    {e stacked} into one value of a new leading axis per cut folded axis, in the
+    order of the first operand's axes, or one for [b]'s groups, each of as many
+    elements as its folded axis has tiles holding terms. A device whose tile
+    holds terms holds its partial, its {e slot}, at its tile's number along each
+    cut folded axis: the stack's placement cuts each leading axis over the mesh
+    axes that cut its folded axis and every other axis as the result is cut, so
+    a device whose tile is empty holds no slot.
 
     A partial is in the {e carrier} of the result's terms
     ({!Nx_kernel.carrier}), a contraction's accumulator, an [Arg]'s term's
@@ -61,38 +60,35 @@
 
 (** {1:reductions Reductions and contractions}
 
-    A reduction or a contraction closes so. Each device of a group computes
-    its {e part} of the group's window of the results: its window along the
-    result's first axis that the result keeps whole and that holds at least
-    [N] elements, that axis cut over the group as the grid axes cut the
-    leading axes, or the whole window where the result has no such axis. It
-    computes its part in {e pieces}, each of whose slots hold at most
-    [C = 256] KiB, a buffer of fixed size whatever the result's
-    (Rajbhandari et al., {e ZeRO}, SC 2020, §6.2): boxes in C order that
-    tile the part, for the first axis on which the slots of one index fit
-    in [C], single indices of every axis before it and runs along it of as
-    many indices as fit, every axis after it whole. A part is one piece
-    where its slots fit in [C], or where its dtype is narrower than a byte
-    and the host does not address the device's memory, since a piece may
-    start inside a byte. For each
-    piece in turn, the device takes the slots' elements there one slot at a
-    time, in C order of their indices ({!Partition.take}), and combines each
-    with what the slots before it gave, by one map of the fold's monoid: the
-    piece's results are the left fold of the slots in that order, finished
-    by the maps below. A device so holds at most two slots of a piece and
-    their combination at a time, and every device folds a window's slots in
-    one order, so each result's bits depend on the slots and the
-    architecture of the devices that compute it alone, whatever the
-    pieces. A [Logsumexp], which has no
-    monoid, takes every slot's elements of a piece at once, and one [Reduce]
-    over the leading axes gives the piece's results, by the kernels'
-    association of each output's terms: where that association depends on
-    their count alone, as nx.cpu's does ({!Nx_cpu.section-lane_order}), each
-    result has the bits of one [Reduce] of every slot of the group's window,
-    and a device holds every slot of a piece at once. Each device of the
-    route's
-    result then gathers its window from the pieces, its own where it holds
-    them. A [Reduce] of several reductions computes each one alone.
+    A reduction or a contraction closes so. Each device of a group computes its
+    {e part} of the group's window of the results: its window along the result's
+    first axis that the result keeps whole and that holds at least [N] elements,
+    that axis cut over the group as the mesh axes cut the leading axes, or the
+    whole window where the result has no such axis. It computes its part in
+    {e pieces}, each of whose slots hold at most [C = 256] KiB, a buffer of
+    fixed size whatever the result's (Rajbhandari et al., {e ZeRO}, SC 2020,
+    §6.2): boxes in C order that tile the part, for the first axis on which the
+    slots of one index fit in [C], single indices of every axis before it and
+    runs along it of as many indices as fit, every axis after it whole. A part
+    is one piece where its slots fit in [C], or where its dtype is narrower than
+    a byte and the host does not address the device's memory, since a piece may
+    start inside a byte. For each piece in turn, the device takes the slots'
+    elements there one slot at a time, in C order of their indices
+    ({!Partition.take}), and combines each with what the slots before it gave,
+    by one map of the fold's monoid: the piece's results are the left fold of
+    the slots in that order, finished by the maps below. A device so holds at
+    most two slots of a piece and their combination at a time, and every device
+    folds a window's slots in one order, so each result's bits depend on the
+    slots and the architecture of the devices that compute it alone, whatever
+    the pieces. A [Logsumexp], which has no monoid, takes every slot's elements
+    of a piece at once, and one [Reduce] over the leading axes gives the piece's
+    results, by the kernels' association of each output's terms: where that
+    association depends on their count alone, as nx.cpu's does
+    ({!Nx_cpu.section-lane_order}), each result has the bits of one [Reduce] of
+    every slot of the group's window, and a device holds every slot of a piece
+    at once. Each device of the route's result then gathers its window from the
+    pieces, its own where it holds them. A [Reduce] of several reductions
+    computes each one alone.
 
     A [Sum], [Prod], [Max] or [Min] partial reduces its tile into the
     carrier, and the closing folds the slots by the same monoid. Over
@@ -207,14 +203,14 @@
 
     A contraction asked for its sum ([sum], {!Value.Contract}) does not close:
     each device's partial, its first piece adding [init] on the device whose
-    term is its group's first ({!Grid.term}), under [Rows] on the tile of the
+    term is its group's first ({!Devices.term}), under [Rows] on the tile of the
     row's group, the first tile taking the rows in no group, and
     {!Partition.identity} on the others where there is an [init], so that [init]
     joins the sum once, is its term, rounded once into the result's dtype
     ({!section-sums}). An [init] that is a sum is one over the same groups
     ({!Route.route}), and each device's first piece adds its own term of it. Its
     terms are numbered as the tiles of its folded axes, in C order of their
-    first indices ({!Grid.sum}). In the accumulator, as the tiles' errors
+    first indices ({!Devices.sum}). In the accumulator, as the tiles' errors
     above add, they sum to within [γ(β(m) + p) (|init| + Σ|a||b|)] of the
     exact sum. Rounded into a dtype of unit roundoff [v],
     each term errs by [v] more, and a closing of [t] terms adds them there,
@@ -322,21 +318,20 @@
 
     {1:sums Sums}
 
-    A value at a partial placement ({!Grid.sums}) is a {e sum}: each
-    device holds a term, its window of a value of the whole's shape, and
-    the value is the sum of its group's terms. Its terms are values of its
-    dtype, a float, a complex or an integer that is its own carrier, and add
-    as its own additions do ({!Prim.summable}). {!place} closes a sum
-    at a placement that is none as a reduction closes: its terms are the
-    slots, stacked in term order along one leading axis cut over the summed
-    grid axes, and each device of a group computes its part piece by piece,
-    the left fold of the slots in term order by one map of [Add] of the
-    dtype, from the first term and from no [+0]. Each element so has the same
-    bits whichever device adds it, but a NaN's sign and payload. Where the
-    target cuts one axis over the summed grid axes alone, a
-    {e reduce-scatter}, it is the parts: each device computes its own
-    window. Otherwise the parts cut, over the summed grid axes, the first
-    axis that the placement closed ({!Grid.closed}) keeps whole and that
+    A value at a partial placement ({!Devices.partial}) is a {e sum}: each
+    device holds a term, its window of a value of the whole's shape, and the
+    value is the sum of its group's terms. Its terms are values of its dtype, a
+    float, a complex or an integer that is its own carrier, and add as its own
+    additions do ({!Prim.summable}). {!place} closes a sum at a placement that
+    is none as a reduction closes: its terms are the slots, stacked in term
+    order along one leading axis cut over the summed mesh axes, and each device
+    of a group computes its part piece by piece, the left fold of the slots in
+    term order by one map of [Add] of the dtype, from the first term and from no
+    [+0]. Each element so has the same bits whichever device adds it, but a
+    NaN's sign and payload. Where the target cuts one axis over the summed mesh
+    axes alone, a {e reduce-scatter}, it is the parts: each device computes its
+    own window. Otherwise the parts cut, over the summed mesh axes, the first
+    axis that the placement closed ({!Devices.closed}) keeps whole and that
     holds an element per term of a group, or are that placement where no
     axis does; each device of it gathers its window from the parts, an
     {e all-reduce}, and the result moves to the target ({!Partition.place}).
@@ -444,5 +439,5 @@ val run : Partition.engine -> by:string -> unit Route.t -> 'r Value.prim -> 'r
     [Reduce], a [Scan] of no carry, a [Gather], a [Gather_ranges], a
     [Scatter], an [Attention] or a [Contract]
     of no segments or of [Rows], since no route computes another by partials,
-    and where the result's grid and the folded operand's are not of one
-    mesh ({!Grid.cut_like}). *)
+    and where the result's cuts and the folded operand's are not of one mesh
+    ({!Devices.union}). *)
