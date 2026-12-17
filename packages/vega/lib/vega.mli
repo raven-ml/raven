@@ -73,22 +73,26 @@
 
     - {b One skeleton.} The parameters, the gradients and each part of a state
       that has the parameters' shape visit the same leaves and reports under [p]
-      (the same {!Nx.Ptree.val-visits}) and have equal dtypes leaf by leaf.
-      Every step raises [Invalid_argument] naming itself, the first path at
-      which a value differs from the parameters, and what the value and the
-      parameters hold there, for example
+      (the same {!Nx.Ptree.val-visits}) and have equal dtypes leaf by leaf. At
+      each leaf a step moves, they have equal shapes too, except that the parts
+      of an {!type-adafactor_state} and the [s] and [y] of an
+      {!type-lbfgs_state} have the shapes those types state. Every step raises
+      [Invalid_argument] naming itself, the first path at which a value differs,
+      what the value holds there and what it should, for example
       ["Vega.adam_step: the root: length 1 in the gradients, length 2 in the
        parameters"] or
-      ["Vega.adam_step: w: float32 in the gradients, float64 in the parameters"].
-      A skeleton mismatch raises before any leaf is stepped or any rule asked
-      ({!section-decay}); a dtype mismatch raises at its leaf. The other
-      functions that take two values raise as {!Nx.Ptree.map2} does.
+      ["Vega.adam_step: w: shape [3] in the gradients, expected [2; 3]"]. A
+      skeleton mismatch raises before any leaf is stepped or any rule asked
+      ({!section-decay}); a dtype or a shape mismatch raises at its leaf. The
+      other functions that take two values raise as {!Nx.Ptree.map2} does.
     - {b Non-parameter leaves.} A structure may carry tensors that are not
       parameters: an {!Nx.Rng.type-key} threaded through a compiled step, a
-      counter, a batch of indices. [Rune.grad] does not differentiate them,
-      and a step passes every leaf whose dtype is neither a float nor a
-      complex one through unchanged, in the parameters and in the state. So
-      one structure serves the objective, the gradient and the update.
+      counter, a batch of indices. [Rune.grad] does not differentiate them, and
+      a step passes every leaf whose dtype is neither a float nor a complex one
+      through unchanged, in the parameters and in the state. Its shape may
+      change from one step to the next, as a last batch's does, but not under
+      {!lbfgs_step}, whose history holds every leaf. So one structure serves the
+      objective, the gradient and the update.
     - {b Complex leaves.} A complex parameter is two real coordinates per
       element, its real and imaginary parts, and a step moves them as it moves
       real parameters, each part with its own state: Adam's second moment of

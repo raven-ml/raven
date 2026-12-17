@@ -609,6 +609,10 @@ Ported one for one, these behave differently:
   `Invalid_argument` on a float16 parameter. alpha3 stepped it at float16, where
   `eps` rounds to zero and an element whose squared gradients underflow becomes
   NaN or infinite. Keep the parameters at float32 and cast them in the loss.
+- A step raises `Invalid_argument` on a gradient of another shape than its
+  parameter, naming the parameter's path. alpha3 broadcast one against the
+  other, so a gradient of shape `[4; 2; 3]` turned a parameter of shape
+  `[2; 3]` into one of shape `[4; 2; 3]`.
 - A float16 or bfloat16 parameter is computed at float32 and stored with
   stochastic rounding, so an update below half a spacing still moves it on
   average. alpha3 rounded each operation to nearest. The draws come from

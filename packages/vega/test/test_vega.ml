@@ -37,20 +37,20 @@ type 's ran = {
 }
 
 (* Every step, by its call, with its function's and its init's names: [run n p x
-   g] steps [n] times from the step's initial state over the parameters [x],
-   each time at the gradient [g]. *)
+   g] steps [n] times from the step's initial state over the parameters [x], or
+   over [from], each time at the gradient [g]. *)
 type step = {
   name : string;
   fn : string;
   init : string;
-  run : 's. int -> ('s, Nx.host) Nx.Ptree.t -> 's -> 's -> 's ran;
+  run : 's. ?from:'s -> int -> ('s, Nx.host) Nx.Ptree.t -> 's -> 's -> 's ran;
 }
 
 let arrays s x = fst (Nx.Ptree.flatten s x)
 let copies = List.map (fun (Nx.P a) -> Nx.P (Nx.copy a))
 
-let stepping init state step n p x g =
-  let st = init p x in
+let stepping ?from init state step n p x g =
+  let st = init p (Option.value from ~default:x) in
   let initial = copies (arrays (state p) st) in
   let rec go k (x, st') =
     if k = 0 then (x, st') else go (k - 1) (step p st' x g)
@@ -71,8 +71,8 @@ let steps =
       fn = "Vega.sgd_step";
       init = "Vega.sgd_init";
       run =
-        (fun n p ->
-          stepping Vega.sgd_init Vega.sgd_ptree
+        (fun ?from n p ->
+          stepping ?from Vega.sgd_init Vega.sgd_ptree
             (fun p st x g -> Vega.sgd_step p ~lr st ~params:x ~grads:g)
             n p);
     };
@@ -81,8 +81,8 @@ let steps =
       fn = "Vega.sgd_step";
       init = "Vega.sgd_init";
       run =
-        (fun n p ->
-          stepping Vega.sgd_init Vega.sgd_ptree
+        (fun ?from n p ->
+          stepping ?from Vega.sgd_init Vega.sgd_ptree
             (fun p st x g ->
               Vega.sgd_step p ~lr ~momentum:0.9 st ~params:x ~grads:g)
             n p);
@@ -92,8 +92,8 @@ let steps =
       fn = "Vega.lars_step";
       init = "Vega.lars_init";
       run =
-        (fun n p ->
-          stepping Vega.lars_init Vega.sgd_ptree
+        (fun ?from n p ->
+          stepping ?from Vega.lars_init Vega.sgd_ptree
             (fun p st x g -> Vega.lars_step p ~lr st ~params:x ~grads:g)
             n p);
     };
@@ -102,8 +102,8 @@ let steps =
       fn = "Vega.muon_step";
       init = "Vega.muon_init";
       run =
-        (fun n p ->
-          stepping Vega.muon_init Vega.sgd_ptree
+        (fun ?from n p ->
+          stepping ?from Vega.muon_init Vega.sgd_ptree
             (fun p st x g -> Vega.muon_step p ~lr st ~params:x ~grads:g)
             n p);
     };
@@ -112,8 +112,8 @@ let steps =
       fn = "Vega.adam_step";
       init = "Vega.adam_init";
       run =
-        (fun n p ->
-          stepping Vega.adam_init Vega.adam_ptree
+        (fun ?from n p ->
+          stepping ?from Vega.adam_init Vega.adam_ptree
             (fun p st x g -> Vega.adam_step p ~lr st ~params:x ~grads:g)
             n p);
     };
@@ -122,8 +122,8 @@ let steps =
       fn = "Vega.adamw_step";
       init = "Vega.adamw_init";
       run =
-        (fun n p ->
-          stepping Vega.adamw_init Vega.adam_ptree
+        (fun ?from n p ->
+          stepping ?from Vega.adamw_init Vega.adam_ptree
             (fun p st x g -> Vega.adamw_step p ~lr st ~params:x ~grads:g)
             n p);
     };
@@ -133,8 +133,8 @@ let steps =
       fn = "Vega.radam_step";
       init = "Vega.radam_init";
       run =
-        (fun n p ->
-          stepping Vega.radam_init Vega.adam_ptree
+        (fun ?from n p ->
+          stepping ?from Vega.radam_init Vega.adam_ptree
             (fun p st x g ->
               Vega.radam_step p ~lr ~b2:0.9 st ~params:x ~grads:g)
             n p);
@@ -144,8 +144,8 @@ let steps =
       fn = "Vega.lamb_step";
       init = "Vega.lamb_init";
       run =
-        (fun n p ->
-          stepping Vega.lamb_init Vega.adam_ptree
+        (fun ?from n p ->
+          stepping ?from Vega.lamb_init Vega.adam_ptree
             (fun p st x g -> Vega.lamb_step p ~lr st ~params:x ~grads:g)
             n p);
     };
@@ -154,8 +154,8 @@ let steps =
       fn = "Vega.rmsprop_step";
       init = "Vega.rmsprop_init";
       run =
-        (fun n p ->
-          stepping Vega.rmsprop_init Vega.rmsprop_ptree
+        (fun ?from n p ->
+          stepping ?from Vega.rmsprop_init Vega.rmsprop_ptree
             (fun p st x g ->
               Vega.rmsprop_step p ~lr ~momentum:0.9 st ~params:x ~grads:g)
             n p);
@@ -165,8 +165,8 @@ let steps =
       fn = "Vega.adagrad_step";
       init = "Vega.adagrad_init";
       run =
-        (fun n p ->
-          stepping Vega.adagrad_init Vega.adagrad_ptree
+        (fun ?from n p ->
+          stepping ?from Vega.adagrad_init Vega.adagrad_ptree
             (fun p st x g -> Vega.adagrad_step p ~lr st ~params:x ~grads:g)
             n p);
     };
@@ -175,8 +175,8 @@ let steps =
       fn = "Vega.adan_step";
       init = "Vega.adan_init";
       run =
-        (fun n p ->
-          stepping Vega.adan_init Vega.adan_ptree
+        (fun ?from n p ->
+          stepping ?from Vega.adan_init Vega.adan_ptree
             (fun p st x g -> Vega.adan_step p ~lr st ~params:x ~grads:g)
             n p);
     };
@@ -185,8 +185,8 @@ let steps =
       fn = "Vega.lion_step";
       init = "Vega.lion_init";
       run =
-        (fun n p ->
-          stepping Vega.lion_init Vega.lion_ptree
+        (fun ?from n p ->
+          stepping ?from Vega.lion_init Vega.lion_ptree
             (fun p st x g -> Vega.lion_step p ~lr st ~params:x ~grads:g)
             n p);
     };
@@ -195,8 +195,8 @@ let steps =
       fn = "Vega.adafactor_step";
       init = "Vega.adafactor_init";
       run =
-        (fun n p ->
-          stepping
+        (fun ?from n p ->
+          stepping ?from
             (fun p x -> Vega.adafactor_init p x)
             Vega.adafactor_ptree
             (fun p st x g -> Vega.adafactor_step p ~lr st ~params:x ~grads:g)
@@ -207,8 +207,8 @@ let steps =
       fn = "Vega.lbfgs_step";
       init = "Vega.lbfgs_init";
       run =
-        (fun n p ->
-          stepping
+        (fun ?from n p ->
+          stepping ?from
             (fun p x -> Vega.lbfgs_init p ~history:2 x)
             Vega.lbfgs_ptree
             (fun p st x g ->
@@ -257,6 +257,71 @@ let one_skeleton =
           ^ ": the root: length 1 in the gradients, length 2 in the parameters"
            ))
         (fun () -> step.run 1 p [ m; m ] [ m ]))
+
+(* [[1; 3]] broadcasts to the parameters' [[2; 3]], and [[4; 2; 3]] is what they
+   broadcast to. *)
+let one_shape =
+  let m = Nx.ones Nx.float32 [| 2; 3 |] in
+  cases "every step refuses gradients of another shape"
+    ~id:(fun (s, shape) -> Format.asprintf "%s, %a" s.name Nx.pp_shape shape)
+    (List.concat_map (fun s -> [ (s, [| 1; 3 |]); (s, [| 4; 2; 3 |]) ]) steps)
+    (fun (step, shape) ->
+      raises
+        (Invalid_argument
+           (Format.asprintf
+              "%s: the root: shape %a in the gradients, expected [2; 3]" step.fn
+              Nx.pp_shape shape))
+        (fun () -> step.run 1 Nx.Ptree.tensor m (Nx.ones Nx.float32 shape)))
+
+let test_steps_check_the_state_shapes () =
+  let p = Nx.Ptree.tensor in
+  let m = Nx.ones Nx.float32 [| 2; 3 |] in
+  let row = Nx.ones Nx.float32 [| 1; 3 |] in
+  let lr = Vega.rate 0.1 in
+  let rejects fn part step =
+    raises
+      (Invalid_argument
+         (Printf.sprintf "%s: the root: shape [1; 3] in %s, expected [2; 3]" fn
+            part))
+      step
+  in
+  rejects "Vega.sgd_step" "the velocity" (fun () ->
+      let st = Vega.sgd_init p row in
+      Vega.sgd_step p ~lr ~momentum:0.9 st ~params:m ~grads:m);
+  rejects "Vega.adam_step" "nu" (fun () ->
+      let st = Vega.adam_init p m in
+      Vega.adam_step p ~lr { st with nu = row } ~params:m ~grads:m);
+  rejects "Vega.lbfgs_step" "grads" (fun () ->
+      Vega.lbfgs_step p ~lr m { (Vega.lbfgs_init p m) with grads = row })
+
+(* Adafactor's averages and L-BFGS's pairs have shapes of their own. A [[4; 2;
+   3]] average would broadcast the parameter, and the pair missing from a short
+   [y] would be read as zeros. *)
+let test_steps_check_their_own_shapes () =
+  let p = Nx.Ptree.tensor in
+  let ones shape = Nx.ones Nx.float32 shape in
+  let m = ones [| 2; 3 |] and wide = ones [| 4; 2; 3 |] in
+  let lr = Vega.rate 0.1 in
+  let rejects fn message step =
+    raises (Invalid_argument (fn ^ ": the root: shape " ^ message)) step
+  in
+  let adafactor ?factored message x =
+    rejects "Vega.adafactor_step" message (fun () ->
+        let st = Vega.adafactor_init p ?factored x in
+        Vega.adafactor_step p ~lr st ~params:m ~grads:m)
+  in
+  adafactor ~factored:false "[4; 2; 3] in nu, expected [2; 3]" wide;
+  adafactor ~factored:false "[1; 3] in nu, expected [2; 3]" (ones [| 1; 3 |]);
+  adafactor "[4; 2; 1] in nu_row, expected [2; 1]" wide;
+  adafactor "[1; 4] in nu_col, expected [1; 3]" (ones [| 2; 4 |]);
+  let lbfgs message change =
+    rejects "Vega.lbfgs_step" message (fun () ->
+        Vega.lbfgs_step p ~lr m (change (Vega.lbfgs_init p ~history:3 m)))
+  in
+  lbfgs "[2; 2; 3] in y, expected [3; 2; 3]" (fun st ->
+      { st with y = ones [| 2; 2; 3 |] });
+  lbfgs "[3; 1; 3] in s, expected [3; 2; 3]" (fun st ->
+      { st with s = ones [| 3; 1; 3 |] })
 
 (* A structure over packed tensors, whose leaves' dtypes differ between
    values. *)
@@ -408,6 +473,30 @@ let non_parameter_leaves =
         (list (array int64))
         (integers (parts ran.initial))
         (integers (parts ran.final)))
+
+(* A batch of indices carried beside a parameter may change its length between
+   the state's making and a step: the last batch of an epoch is shorter.
+   L-BFGS's history holds the leaf at its first length, so it refuses. *)
+let shorter_batch =
+  cases "every step but L-BFGS's passes an integer leaf of a new length through"
+    ~id:(fun s -> s.name)
+    steps
+    (fun step ->
+      let p, x, g = with_counter in
+      let from = (fst x, Nx.zeros Nx.int32 [| 3 |]) in
+      let run () = step.run ~from 2 p x g in
+      if step.fn = "Vega.lbfgs_step" then
+        raises
+          (Invalid_argument
+             "Vega.lbfgs_step: 1: shape [3] in grads, expected [2]") run
+      else
+        let ran = run () in
+        equal ~msg:"the batch" (array int32)
+          (Nx.to_array (snd x))
+          (Nx.to_array (snd ran.params));
+        equal ~msg:"the parameter" (array float_exact)
+          (Nx.to_array (fst (step.run 2 p x g).params))
+          (Nx.to_array (fst ran.params)))
 
 (* A step leaves the parameters, the gradients and the state it is given as they
    were. *)
@@ -1542,6 +1631,11 @@ let () =
              group "one skeleton"
                [
                  one_skeleton;
+                 one_shape;
+                 test "a state's part of another shape is refused"
+                   test_steps_check_the_state_shapes;
+                 test "a part with shapes of its own has the ones expected"
+                   test_steps_check_their_own_shapes;
                  test "a state's part, a path and a dtype name the mismatch"
                    test_steps_check_the_skeleton;
                  test "an L-BFGS state's parts have the parameters' dtypes"
@@ -1549,7 +1643,8 @@ let () =
                  test "a mismatch raises before any leaf is stepped"
                    test_raises_before_stepping;
                ];
-             group "non-parameter leaves" [ non_parameter_leaves ];
+             group "non-parameter leaves"
+               [ non_parameter_leaves; shorter_batch ];
              group "purity" [ arguments_unchanged ];
              group "inits" [ inits_are_zero ];
              group "complex leaves"

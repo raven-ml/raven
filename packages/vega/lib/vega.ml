@@ -52,7 +52,9 @@ let validate_positive_finite ctx name value =
 
 (* Values that share the parameters' skeleton. A step flattens the parameters
    and every other value once, checks that each has the parameters' skeleton,
-   then walks the parameters, taking one tensor of each other value per leaf. *)
+   then walks the parameters, taking one tensor of each other value per leaf, of
+   the parameter's dtype. At a leaf it steps, it checks each tensor's shape too:
+   the arithmetic would broadcast another. *)
 
 let describe path =
   match Nx.Ptree.Path.segments path with
@@ -81,6 +83,12 @@ let take (type a b d) fn name path (x : (a, b, d) Nx.t) rest : (a, b, d) Nx.t =
             (Nx.Dtype.name (Nx.dtype y))
             name
             (Nx.Dtype.name (Nx.dtype x)))
+
+let check_shape fn name path expected y =
+  if Nx.shape y <> expected then
+    invalid_arg
+      (Format.asprintf "%s: %s: shape %a in %s, expected %a" fn (describe path)
+         Nx.pp_shape (Nx.shape y) name Nx.pp_shape expected)
 
 (* A step computes at float32, or at float64 for a float64 or complex128 leaf,
    and returns each leaf at its own dtype. Float16 and bfloat16 leaves round
@@ -221,17 +229,19 @@ let refuse_float16 fn path =
      bfloat16 parameters, or float32 ones cast to float16 inside the objective"
     fn (describe path)
 
-(* [leafwise fn p ~counter ~params ~grads parts ~f] steps [params] leaf by
-   leaf. [parts] are the state's values of the parameters' skeleton, each with
-   its name for errors. At a float leaf, [f path leaf w x g s] takes the
-   parameter's path, the parameter [leaf] as it is stored, and the parameter
-   [x], its gradient and its leaf of each part, in order, cast to the compute
-   dtype [w]. It returns the new parameter and the parts' new leaves, which
-   are stored back at the leaf's dtype, a half one with draws keyed by
-   [counter]. [leaf] is read for its shape and dtype alone: a step asks its
-   rules with them ([asks]). A part [f] returns as it took it, or as the
-   gradient, is the input itself, with nothing drawn. With [squared], the
-   parts average squared gradients and a float16 leaf raises.
+(* [leafwise fn p ~counter ~params ~grads parts ~f] steps [params] leaf by leaf.
+   [parts] are the state's values of the parameters' skeleton, each with its
+   name for errors. At a float leaf, [f path leaf w x g s] takes the parameter's
+   path, the parameter [leaf] as it is stored, and the parameter [x], its
+   gradient and its leaf of each part, in order, cast to the compute dtype [w].
+   It returns the new parameter and the parts' new leaves, which are stored back
+   at the leaf's dtype, a half one with draws keyed by [counter]. [leaf] is read
+   for its shape and dtype alone: a step asks its rules with them ([asks]). A
+   part [f] returns as it took it, or as the gradient, is the input itself, with
+   nothing drawn. With [squared], the parts average squared gradients and a
+   float16 leaf raises. At a leaf of shape [shape], where the parts have the
+   shapes [held], they must have the shapes [shapes shape held], by default
+   [shape] each.
 
    A complex leaf steps as its real and imaginary parts, two real coordinates
    per element, stacked along a new first axis: [f] sees the leaf of real
@@ -241,7 +251,9 @@ let refuse_float16 fn path =
    [(∂f/∂x, ∂f/∂y)], so the step descends along the conjugate. Other leaves
    pass through unchanged. The result is the new parameters and the new
    parts. *)
-let leafwise ?(squared = false) fn p ~counter ~params ~grads parts
+let leafwise ?(squared = false)
+    ?(shapes = fun shape held -> Array.map (fun _ -> shape) held) fn p ~counter
+    ~params ~grads parts
     ~(f :
        'a 'b 'w.
        Nx.Ptree.Path.t ->
@@ -298,6 +310,14 @@ let leafwise ?(squared = false) fn p ~counter ~params ~grads parts
   let update path x =
     let g = take fn "the gradients" path x grads in
     let s = Array.map (fun (name, rest) -> take fn name path x rest) leaves in
+    if updates x then begin
+      let shape = Nx.shape x in
+      check_shape fn "the gradients" path shape g;
+      let expected = shapes shape (Array.map Nx.shape s) in
+      Array.iteri
+        (fun i y -> check_shape fn (fst leaves.(i)) path expected.(i) y)
+        s
+    end;
     let x, s = step path x g s in
     Array.iteri (fun i y -> parts'.(i) := Nx.P y :: !(parts'.(i))) s;
     x
@@ -306,9 +326,8 @@ let leafwise ?(squared = false) fn p ~counter ~params ~grads parts
   let rebuild i (_, like) = Nx.Ptree.rebuild p ~like (List.rev !(parts'.(i))) in
   (params, Array.mapi rebuild parts)
 
-(* [asks rule path leaf] is [rule]'s answer for the parameter [leaf] at
-   [path], and [true], with nothing asked, for a step given no rule: such a
-   step does not allocate the leaf's shape. *)
+(* [asks rule path leaf] is [rule]'s answer for the parameter [leaf] at [path],
+   and [true], with nothing asked, for a step given no rule. *)
 let asks rule path leaf =
   match rule with None -> true | Some rule -> rule path (Nx.shape leaf)
 
@@ -1176,9 +1195,9 @@ let adafactor_ptree p = Nx.Ptree.nest (module Adafactor_state) p
 
 (* A factored leaf keeps its statistics in [nu_row] and [nu_col], any other in
    [nu], and the parts a leaf does not use hold a scalar zero. So the state
-   records which leaves are factored: those whose [nu] has fewer axes than the
-   leaf itself. A leaf the step does not update is never factored and holds
-   zeros of its own shape in every part, as it does in every other state. *)
+   records which leaves are factored: those of two or more axes whose [nu] is a
+   scalar. A leaf the step does not update is never factored and holds zeros of
+   its own shape in every part, as it does in every other state. *)
 let adafactor_init p ?(factored = true) params =
   let factors x = factored && updates x && Nx.ndim x >= 2 in
   let unused x =
@@ -1201,6 +1220,15 @@ let adafactor_init p ?(factored = true) params =
         params;
     step = counter "Vega.adafactor_init" p params;
   }
+
+(* [adafactor_shapes shape held] is the shapes of [nu_row], [nu_col] and [nu] at
+   a leaf of [shape], factored if the shapes [held] say so. *)
+let adafactor_shapes shape held =
+  let n = Array.length shape in
+  if n >= 2 && held.(2) = [||] then
+    let mean axis = Array.mapi (fun i d -> if i = axis then 1 else d) shape in
+    [| mean (n - 1); mean (n - 2); [||] |]
+  else [| [||]; [||]; shape |]
 
 (* Raises unless [eps] is a normal number of [dt], the dtype a leaf computes in.
    Below it the column factor [sqrt (mean_c nu_row') / sqrt nu_col'], bounded by
@@ -1269,7 +1297,8 @@ let adafactor_step p ~lr ?(decay_rate = 0.8) ?(eps = 1e-30)
   in
   let parts = [ ("nu_row", st.nu_row); ("nu_col", st.nu_col); ("nu", st.nu) ] in
   let params, parts =
-    leafwise ~squared:true fn p ~counter:st.step ~params ~grads parts ~f
+    leafwise ~squared:true ~shapes:adafactor_shapes fn p ~counter:st.step
+      ~params ~grads parts ~f
   in
   (params, { nu_row = parts.(0); nu_col = parts.(1); nu = parts.(2); step })
 
@@ -1378,17 +1407,29 @@ let leaves () =
 let lbfgs_step p ~lr grads st =
   let fn = "Vega.lbfgs_step" in
   let lr = lr st.step in
-  (* Every value has the parameters' skeleton and dtypes, checked before the
-     leaves are widened, which would hide a part of another dtype. *)
+  (* Every value has the parameters' skeleton, dtypes and shapes, behind the
+     history's axis in [s] and [y], checked before the leaves are widened, which
+     would hide a part of another dtype. The history holds every leaf, so the
+     shapes are checked at those the step does not move too. *)
   let skeleton = snd (Nx.Ptree.flatten p st.params) in
-  let parts =
-    List.map
-      (fun (name, x) -> (name, ref (aligned fn p skeleton name x)))
-      [ ("the gradients", grads); ("grads", st.grads); ("s", st.s); ("y", st.y) ]
+  let part (name, x) = (name, ref (aligned fn p skeleton name x)) in
+  let gradients =
+    List.map part [ ("the gradients", grads); ("grads", st.grads) ]
+  in
+  let memories = List.map part [ ("s", st.s); ("y", st.y) ] in
+  let history =
+    match fst (Nx.Ptree.flatten p st.s) with
+    | Nx.P t :: _ -> Nx.dim 0 t
+    | [] -> invalid_arg (fn ^ ": the parameters hold no array")
   in
   Nx.Ptree.fold p
     (fun path x () ->
-      List.iter (fun (name, rest) -> ignore (take fn name path x rest)) parts)
+      let check shape (name, rest) =
+        check_shape fn name path shape (take fn name path x rest)
+      in
+      let shape = Nx.shape x in
+      List.iter (check shape) gradients;
+      List.iter (check (Array.append [| history |] shape)) memories)
     st.params ();
   let float64 =
     Nx.Ptree.fold p
@@ -1409,11 +1450,6 @@ let lbfgs_step p ~lr grads st =
   let g = conjugate grads in
   let diff = difference g (conjugate st.grads) in
   let newest = st.newest in
-  let history =
-    match fst (Nx.Ptree.flatten p st.s) with
-    | Nx.P t :: _ -> Nx.dim 0 t
-    | [] -> invalid_arg (fn ^ ": the parameters hold no array")
-  in
   let order = newest_first newest history in
   let pairs x =
     Nx.Ptree.map flat (fun _ m -> Nx.take ~axis:0 order m) (wide x)
