@@ -401,10 +401,6 @@ let[@inline] check_held fn =
 (* The host of each other machine named so far: a machine has one for its
    life. *)
 let machines : device Strings.t ref = ref Strings.empty
-
-(* The machines whose host an open is making, by the host's full name. *)
-let hosting : string Strings.t ref = ref Strings.empty
-
 let table_lock = Lock.create ()
 
 let host_of (d : device) =
@@ -492,7 +488,6 @@ type request = {
   k : string option * string;
   full : string;
   key : int;
-  host : bool;
   thread : int;
   mutable opening : bool;
   index : int Atomic.t;
@@ -1090,14 +1085,14 @@ let made r =
   else Error ""
 
 (* Under the table's lock: ends [r]'s open with [result]. The name's slot
-   changes last, so an open that an exception stopped half way still reads
-   [Opening], and ending it again ends it as once. *)
+   changes last: until then it reads [Opening], so no other host of [r]'s
+   machine opens, and ending [r] again after an exception ends it as once. *)
 let end_open (r, result) =
-  let on_machine f = if r.host then Option.iter f (fst r.k) in
-  on_machine (fun m -> hosting := Strings.remove m !hosting);
   (match result with
   | Ok d ->
-      on_machine (fun m -> machines := Strings.add m d !machines);
+      (match r.machine with
+      | Hosts m -> machines := Strings.add m d !machines
+      | Here | On _ -> ());
       table := Names.add r.k (Open d) !table
   | Error _ ->
       c_give r.index;
@@ -1123,15 +1118,20 @@ let end_interrupted () =
 (* A machine has one host, open or opening. *)
 let check_host r =
   match r.machine with
-  | Hosts m -> (
+  | Hosts m ->
       (match Strings.find_opt m !machines with
       | Some h when h.name <> r.full && not (is_lost h) ->
           invalid_argf "Rig.%s: machine %s's host is %s" r.fn m h.name
       | _ -> ());
-      match Strings.find_opt m !hosting with
-      | Some n when n <> r.full ->
-          invalid_argf "Rig.%s: machine %s's host is opening as %s" r.fn m n
-      | _ -> ())
+      Names.iter
+        (fun _ slot ->
+          match slot with
+          | Opening { machine = Hosts m'; full; _ }
+            when m' = m && full <> r.full ->
+              invalid_argf "Rig.%s: machine %s's host is opening as %s" r.fn m
+                full
+          | Opening _ | Open _ -> ())
+        !table
   | Here | On _ -> ()
 
 (* A machine whose host is lost or closing opens nothing more, its host
@@ -1179,10 +1179,6 @@ let claim r =
   | `Make ->
       r.opening <- true;
       table := Names.add r.k (Opening r) !table;
-      if r.host then
-        Option.iter
-          (fun m -> hosting := Strings.add m r.full !hosting)
-          (fst r.k);
       Some `Make
   | (`Open _ | `Stop _ | `Error _) as found -> Some found
 
@@ -1205,7 +1201,6 @@ let open_named ~fn ~machine ~name ~key make =
   check_held fn;
   let m = machine_name machine in
   let full = match m with None -> name | Some m -> name ^ "@" ^ m in
-  let host = match machine with Hosts _ -> true | Here | On _ -> false in
   let r =
     {
       fn;
@@ -1213,7 +1208,6 @@ let open_named ~fn ~machine ~name ~key make =
       k = (m, name);
       full;
       key;
-      host;
       thread = c_thread ();
       opening = false;
       index = Atomic.make 0;
