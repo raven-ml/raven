@@ -12,12 +12,6 @@
     (:include objc_flags.sexp)))))
 
 (rule
- (alias bench)
- (deps rig.exe)
- (action
-  (progn)))
-
-(rule
  (targets objc_flags.sexp)
  (enabled_if
   (= %{system} macosx))
