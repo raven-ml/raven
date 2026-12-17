@@ -17,11 +17,10 @@
  (deps
   (glob_files ../../examples/01-add/kernels/add*)))
 
-; Names, on the CPU alone: no case starts a GPU's driver. test_opens_domain
-; is its own executable, since a process that spawned a domain cannot fork.
+; Names, on the CPU alone: no case starts a GPU's driver.
 
-(tests
+(test
  (package rig)
- (names test_names test_opens_domain)
- (modules test_names test_opens_domain)
+ (name test_names)
+ (modules test_names)
  (libraries rig rig_gpus windtrap))

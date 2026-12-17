@@ -92,6 +92,16 @@ let opens_refusal () =
   if here = "" then fail "NV:4096 opened";
   equal ~msg:"the child's refusal" string here child
 
+let after_domain () =
+  Domain.join (Domain.spawn ignore);
+  refused "CUDA:01";
+  List.iter
+    (fun name ->
+      raises_match ~msg:name Exn.failure (fun () -> Rig_gpus.opens name))
+    [ "CPU"; "NV:4096" ];
+  equal ~msg:"open_ still opens" (result string string) (Ok "CPU:1")
+    (Result.map Rig.name (Rig_gpus.open_ "CPU:1"))
+
 let () =
   if Sys.win32 then exit 0;
   exit
@@ -115,5 +125,6 @@ let () =
              test "a child opens the host's and a software device's names"
                opens_cpu;
              test "a child's refusal is opens's" opens_refusal;
+             test "after a domain, only valid names reach fork" after_domain;
            ];
        ]
