@@ -865,7 +865,10 @@ val word : int
     waits for none of the calls in flight in the parent. A child forked
     inside a driver call ({!section-domains}) other than a driver's stop,
     such as from {!Buffer.write}'s function, is outside it, and its
-    {!close} of a device it opened runs as any close does. *)
+    {!close} of a device it opened runs as any close does. A child forked
+    inside a driver's stop, from code the stop runs such as the driver's own,
+    runs the rest of that stop on the state of the parent's driver, which rig
+    cannot prevent, and calls that driver no more once the stop returned. *)
 
 (** {2:errors Errors and failure}
 
