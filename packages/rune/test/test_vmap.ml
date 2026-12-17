@@ -1585,6 +1585,7 @@ let test_check_lanes () =
   in
   let sub = "x = 14 at 2, in lane 1, in lane 0" in
   invalid ~sub (fun () -> Rune.vmap' (Rune.vmap' inner) xs);
+  Rune_support.Compiled.here ();
   invalid ~sub (fun () -> Rune.jit' (Rune.vmap' (Rune.vmap' inner)) xs);
   invalid ~sub (fun () -> Rune.vmap' (Rune.vmap' (Rune.jit' inner)) xs)
 

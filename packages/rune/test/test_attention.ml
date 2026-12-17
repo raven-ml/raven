@@ -1380,6 +1380,7 @@ let law_no_start (D (dt, acc), c, starts) =
   cover "paged" (c.page <> None);
   cover "lengths" (c.lengths <> None);
   cover "a start of min_int" (Array.mem min_int starts);
+  Rune_support.Compiled.here ();
   let q, k, v = operands dt c in
   let s = starts_of starts in
   let o, lse = compiled (call acc c ~lead:lead2 ~starts:s) q k v in
@@ -1409,6 +1410,7 @@ let law_starts_jit (D (dt, acc), c, starts) =
   let q, k, v = operands dt c in
   let f = call acc c ~lead:lead2 ~starts:(starts_of starts) in
   let o, lse = f q k v in
+  Rune_support.Compiled.here ();
   let o', lse' = compiled f q k v in
   let o = Nx.to_array o and o' = Nx.to_array o' in
   let lse' = Nx.to_array lse' in
@@ -1466,6 +1468,7 @@ let arbitrary = [| 0L; 1L; 2L; 3L; 4L; -1L; Int64.min_int; Int64.max_int |]
    [-0] sum into [+0]: gradients compare but for the sign of a zero. *)
 let law_outside (D (dt, acc), c, starts) =
   cover "paged" (c.page <> None);
+  Rune_support.Compiled.here ();
   let inside b key =
     let s, l = range c starts b in
     s <= key && key < l
@@ -1644,7 +1647,6 @@ let law_rows (D (dt, acc), c, starts, (n, entries, rows)) =
     same_bits (msg ^ " lse") lse lse'
   in
   both "eager" (picked q k v) (by_rows q k v);
-  both "compiled" (compiled picked q k v) (compiled by_rows q k v);
   let w = draw acc c 10. [| 2; hq c; c.tq; c.dv |] in
   let grad f =
     let loss = function
@@ -1662,6 +1664,8 @@ let law_rows (D (dt, acc), c, starts, (n, entries, rows)) =
   List.iter2 (same_bits "gradient")
     (grad picked [ q; k; v ])
     (grad by_rows [ q; k; v ]);
+  Rune_support.Compiled.here ();
+  both "compiled" (compiled picked q k v) (compiled by_rows q k v);
   List.iter2
     (same_bits "compiled gradient")
     (jit_grad picked [ q; k; v ])

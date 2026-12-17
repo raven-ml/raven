@@ -2338,7 +2338,6 @@ let test_given (_, f, law) =
   let grad_at w = Rune.grad (two ()) (fun x -> Nx.sum (Nx.mul w (f x))) in
   let fn = T.(two () @-> returns (two ())) in
   check "grad" (grad_at w x);
-  check "jit of grad" (Rune.jit fn (grad_at w) x);
   let lanes x = Nx.stack [ x; x ] and lane x = Nx.get [ 1 ] x in
   let a, b = Rune.vmap fn (grad_at w) (lanes (fst x), lanes (snd x)) in
   check "a lane of vmap of grad" (lane a, lane b);
@@ -2349,13 +2348,15 @@ let test_given (_, f, law) =
   in
   let halved (a, b) = (Nx.mul_s a 0.5, b) in
   check "one donated" (halved (over x));
-  check "one donated under jit" (halved (Rune.jit fn over x));
   let a, b = Rune.vmap fn over (lanes (fst x), lanes (snd x)) in
   check "one donated under vmap" (halved (lane a, lane b));
   (* The gradient is linear in [w], so its tangent along [w] is itself. *)
   let along w = grad_at w x in
   let ones = v [| 1.; 1. |] in
-  check "jvp of grad" (snd (Rune.jvp T.tensor (two ()) along ones w))
+  check "jvp of grad" (snd (Rune.jvp T.tensor (two ()) along ones w));
+  Compiled.here ();
+  check "jit of grad" (Rune.jit fn (grad_at w) x);
+  check "one donated under jit" (halved (Rune.jit fn over x))
 
 (* A gradient whose computation ends with a contraction's axes moved back is a
    value of its own. *)
