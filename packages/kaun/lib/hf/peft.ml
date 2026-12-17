@@ -422,21 +422,30 @@ type factors = {
 
 let by_name (a, _) (b, _) = String.compare a b
 
+(* The state dict that PEFT saved by [torch.save] before it wrote
+   SafeTensors. *)
+let decode_pickle ~name b =
+  match Result.map Nx_io.Pytorch.tensors (Nx_io.Pytorch.decode ~name b) with
+  | r -> r
+  | exception Failure m -> Error (name ^ ": " ^ m)
+
 let load (type c) (dt : (float, c) Nx.dtype) dir : c t =
   let by = "Kaun_hf.Peft.load" in
   if not (four dt) then
     invalidf by "dtype %s is not %s" (Nx.Dtype.name dt) four_names;
   let config_path = Filename.concat dir config_file in
-  let file = Filename.concat dir weights_file in
   if not (Sys.file_exists config_path) then failf by "%s: no %s" dir config_file;
-  if not (Sys.file_exists file) then
-    failf by "%s: no %s%s" dir weights_file
-      (if Sys.file_exists (Filename.concat dir pickle_file) then
-         "; " ^ pickle_file ^ " is a pickle, which is not read"
-       else "");
+  let safetensors = Filename.concat dir weights_file in
+  let pickle = Filename.concat dir pickle_file in
+  (* PEFT reads the SafeTensors file of a directory that holds both. *)
+  let file, decode =
+    if Sys.file_exists safetensors then (safetensors, Nx_io.Safetensors.decode)
+    else if Sys.file_exists pickle then (pickle, decode_pickle)
+    else failf by "%s: no %s or %s" dir weights_file pickle_file
+  in
   let config = read_config ~by config_path in
   let archive =
-    match Nx_io_unix.load file Nx_io.Safetensors.decode with
+    match Nx_io_unix.load file decode with
     | Ok a -> a
     | Error m -> failf by "%s" m
   in

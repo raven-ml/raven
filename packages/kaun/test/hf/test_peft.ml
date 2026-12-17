@@ -26,6 +26,7 @@ let four_names = "float16, bfloat16, float32 or float64"
 
 let config_file = "adapter_config.json"
 let weights_file = "adapter_model.safetensors"
+let pickle_file = "adapter_model.bin"
 let ( // ) = Filename.concat
 
 (* The tests run where dune copied the goldens. *)
@@ -332,10 +333,11 @@ let load_tied () =
   equal ~msg:"ranks" (list int) [ 3; 2; 2 ]
     (List.map (fun (_, (l : _ Lora.t)) -> Nx.dim 0 l.a) t.linear)
 
-let load_untied () =
-  let dir = golden // "untied" in
+let check_untied dir =
   let file =
-    Nx_io_unix.load (dir // weights_file) Nx_io.Safetensors.decode
+    Nx_io_unix.load
+      (golden // "untied" // weights_file)
+      Nx_io.Safetensors.decode
     |> Result.error_to_failure
   in
   let t = Peft.load f32 dir in
@@ -353,6 +355,15 @@ let load_untied () =
     (entries_of t.base);
   equal ~msg:"ranks" (list int) [ 1; 2 ]
     (List.map (fun (_, (l : _ Lora.t)) -> Nx.dim 0 l.a) t.linear)
+
+let load_untied () = check_untied (golden // "untied")
+let load_pickle () = check_untied (golden // "untied_pickle")
+
+(* As PEFT reads a directory that holds both files. *)
+let load_both () =
+  let dir = edited "untied" [] in
+  write (dir // pickle_file) "not a checkpoint";
+  check_untied dir
 
 (* A factor at another dtype than the file's is the entry's cast. *)
 let load_dtypes =
@@ -871,11 +882,7 @@ let load_files =
       row "no config" [ (weights_file, "") ] ": no adapter_config.json";
       row "no factors"
         [ (config_file, config) ]
-        ": no adapter_model.safetensors";
-      row "a pickle"
-        [ (config_file, config); ("adapter_model.bin", "") ]
-        ": no adapter_model.safetensors; adapter_model.bin is a pickle, which \
-         is not read";
+        ": no adapter_model.safetensors or adapter_model.bin";
       in_config "a config that is no object"
         [ (config_file, "[]"); (weights_file, "") ]
         ": not a JSON object";
@@ -889,14 +896,27 @@ let load_files =
         (Failure (by_load ^ ": " ^ message dir))
         (fun () -> Peft.load f32 dir))
 
-(* A file that is not SafeTensors fails as Nx_io does, under load's name. *)
-let load_bad_file () =
-  let dir = temp_dir () in
-  write (dir // config_file) {|{"peft_type": "LORA"}|};
-  write (dir // weights_file) "not safetensors";
-  raises_match
-    (fun e -> Exn.failure ~sub:(by_load ^ ": ") e)
-    (fun () -> Peft.load f32 dir)
+(* A checkpoint of PyTorch's legacy format that holds one object, [m.C()]. *)
+let object_checkpoint =
+  "\x80\x02\x8a\x0a\x6c\xfc\x9c\x46\xf9\x20\x6a\xa8\x50\x19."
+  ^ "\x80\x02M\xe9\x03." ^ "\x80\x02}." ^ "\x80\x02cm\nC\n)R." ^ "\x80\x02]."
+
+(* A file of another format, or a pickle of no state dict, fails as Nx_io does,
+   under load's name. *)
+let load_bad_file =
+  cases "load fails on a bad file of factors" ~id:fst
+    [
+      ("SafeTensors", (weights_file, "not safetensors"));
+      ("a pickle", (pickle_file, "not a checkpoint"));
+      ("an object", (pickle_file, object_checkpoint));
+    ]
+    (fun (_, (name, text)) ->
+      let dir = temp_dir () in
+      write (dir // config_file) {|{"peft_type": "LORA"}|};
+      write (dir // name) text;
+      raises_match
+        (Exn.failure ~sub:(Printf.sprintf "%s: %s: " by_load (dir // name)))
+        (fun () -> Peft.load f32 dir))
 
 let load_refuses_dtype =
   cases "load raises Invalid_argument for a dtype it does not read"
@@ -2650,6 +2670,10 @@ let () =
              test "reads PEFT's adapter of a tied model" load_tied;
              test "reads PEFT's adapter of a model with a head of its own"
                load_untied;
+             test "reads the same adapter saved as a PyTorch checkpoint"
+               load_pickle;
+             test "reads the SafeTensors file of a directory with both"
+               load_both;
              load_dtypes;
              load_config_keys;
              test "reads a config without the keys that have a default"
@@ -2662,8 +2686,7 @@ let () =
              test "reads a module named as an entry's suffix" load_names;
              test "refuses a module name that holds a newline" load_newlines;
              load_files;
-             test "raises Failure on a file that is not SafeTensors"
-               load_bad_file;
+             load_bad_file;
              load_refuses_dtype;
            ];
          group "save"

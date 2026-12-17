@@ -7,7 +7,8 @@
 
     {{:https://huggingface.co/docs/peft}PEFT} stores the low-rank adapters of a
     model ({!Kaun.Lora}) as a directory of two files: [adapter_config.json], the
-    {e config}, and [adapter_model.safetensors], the factors. A value of
+    {e config}, and [adapter_model.safetensors], the factors, which older
+    versions wrote as a PyTorch checkpoint, [adapter_model.bin]. A value of
     {!type-t} is what the two files say, as plain data. An adapter is named by
     its {e module}, the name the base model's checkpoint gives a layer, as
     ["model.layers.0.self_attn.q_proj"], whose weight is the checkpoint's entry
@@ -180,14 +181,17 @@ val load : (float, 'c) Nx.dtype -> string -> 'c t
     [dtype]. A factor is the file's entry where the entry's dtype is [dtype],
     and its cast otherwise ({!Nx_io.Archive.float}). The factors read the file
     where it is mapped, a table's through a transpose. Modules are in name
-    order.
+    order. [adapter_model.bin] is read only where [dir] has no
+    [adapter_model.safetensors], as PEFT does, and runs nothing
+    ({!Nx_io.Pytorch}).
 
     Raises [Invalid_argument] if [dtype] is not float16, bfloat16, float32 or
     float64. Raises [Failure] naming the file, and the key or the entry where
     there is one: if [dir] lacks one of the two files, the config is not a JSON
     object or a key has a value of another type than PEFT writes, a key or an
     entry is refused ({!section-format}), and with the error of
-    {!Nx_io_unix.load} of {!Nx_io.Safetensors.decode}. *)
+    {!Nx_io_unix.load} of {!Nx_io.Safetensors.decode} or of
+    {!Nx_io.Pytorch.decode}, and of {!Nx_io.Pytorch.tensors}. *)
 
 val save : string -> 'c t -> unit
 (** [save dir t] writes [t] as the PEFT directory [dir], which it makes if it

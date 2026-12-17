@@ -25,6 +25,7 @@ reads them:
                              linear layers of ranks 2 and 3, rsLoRA
     untied/                  PEFT's adapter of the untied model: the table, the
                              head and a linear layer, each with its own factors
+    untied_pickle/           the same, saved with safe_serialization=False
     tied_head_rank/          a tied adapter whose config gives the head rank 8
                              over factors of rank 2: PEFT scales the head by
                              alpha / 8 and the table by alpha / 2
@@ -240,7 +241,7 @@ def distance(x, y):
     return float((x - y).abs().max())
 
 
-def peft_writes(out, name, tied, seed, **config):
+def peft_writes(out, name, tied, seed, safe=True, **config):
     """Writes out/name as PEFT's save_pretrained does, with factors that are
     multiples of 1/16, and is the model."""
     pm = quiet(lambda: get_peft_model(base(tied), LoraConfig(**config)))
@@ -256,7 +257,7 @@ def peft_writes(out, name, tied, seed, **config):
             # "Setting `save_embedding_layers` to `True` as embedding layers
             # found in `target_modules`."
             warnings.simplefilter("ignore")
-            pm.save_pretrained(tmp)
+            pm.save_pretrained(tmp, safe_serialization=safe)
         text = pathlib.Path(tmp, "adapter_config.json").read_text()
         config = json.loads(text)
         assert json.dumps(config, indent=2) == text
@@ -264,7 +265,8 @@ def peft_writes(out, name, tied, seed, **config):
         d = out / name
         d.mkdir(parents=True)
         (d / "adapter_config.json").write_text(json.dumps(config, indent=2))
-        shutil.copy(pathlib.Path(tmp, "adapter_model.safetensors"), d)
+        weights = "adapter_model" + (".safetensors" if safe else ".bin")
+        shutil.copy(pathlib.Path(tmp, weights), d)
     return pm
 
 
@@ -290,9 +292,10 @@ def write_peft(out):
                 ensure_weight_tying=True)
     # The pattern is one a user writes. Without ensure_weight_tying each
     # module's multiplier comes from a rank that its factors have.
-    peft_writes(out, "untied", False, 2, r=2, lora_alpha=4,
-                target_modules=["embed_tokens", "up", "lm_head"],
-                rank_pattern={"up": 1})
+    for name, safe in (("untied", True), ("untied_pickle", False)):
+        peft_writes(out, name, False, 2, safe, r=2, lora_alpha=4,
+                    target_modules=["embed_tokens", "up", "lm_head"],
+                    rank_pattern={"up": 1})
     pm = peft_writes(out, "tied_bare", True, 4, r=4, lora_alpha=6,
                      target_modules=["embed_tokens", "up", "down"],
                      rank_pattern={"embed_tokens": 2, "lm_head": 2, "up": 3},
