@@ -18,6 +18,9 @@ type 'd member = {
   m_d : 'd Channel.data;
   m_imply : 'd Scale.t option;
   m_keyed : bool;  (** Its mark draws keys in the scale's legend. *)
+  m_tint : (Hugin_gg.Color.t -> Hugin_gg.Color.t) option;
+      (** The composed {!Channel.map_range} function of its channel, if its role
+          maps to colours. *)
   m_hull : ('d * 'd) option;
       (** The least and greatest of its values that the scale places, once
           fitted, if it is continuous and some value is kept. *)
@@ -40,6 +43,10 @@ type fitted =
       legend : bool;
           (** A keyed channel reads it through a role other than a position or
               facet. *)
+      tint : Hugin_gg.Color.t -> Hugin_gg.Color.t;
+          (** What its colour bar does to its colours: nothing if [legend], else
+              the [m_tint] of its first member in the figure's order that has
+              one. *)
       spec : 'd Scale.t;  (** Merged. *)
       scale : 'd Scale.t;  (** Fitted, then zoomed. *)
     }

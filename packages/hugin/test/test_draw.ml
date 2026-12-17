@@ -610,6 +610,27 @@ let map_ranges =
             (Nx.sub (Nx.full_like plain 255) plain)
             mapped;
           within_one ~msg:"unkeyed" plain (bar (unkeyed (num z))));
+      (let z = f64 [| 1.; 2. |]
+       and invert c = Color.(v (1. -. r c) (1. -. g c) (1. -. b c)) in
+       let dots f = dot ~x:(num z) ~y:(num z) ~fill:(map_range f (num z)) ()
+       and bare = dot ~x:(num z) ~y:(num z) () in
+       let bar f =
+         match images (drawn (layer [ f; legend "color" ])) with
+         | [ (_, px) ] -> Nx.slice [ A; A; R (0, 3) ] px
+         | l -> failf "%d images" (List.length l)
+       in
+       (* In the grid, the cells' marks come before the mark layered over them
+          in the figure, though its first cell reads first. *)
+       cases "the bar of unkeyed channels shows the function of the first"
+         ~id:(fun (name, _, _) -> name)
+         [
+           ("of a layer", layer [ dots invert; dots Fun.id ], invert);
+           ("of a layer, swapped", layer [ dots Fun.id; dots invert ], Fun.id);
+           ( "of a grid and a mark over it",
+             layer [ grid [ [ bare; dots invert ] ]; dots Fun.id ],
+             invert );
+         ]
+         (fun (_, f, first) -> within_one ~msg:"bar" (bar (dots first)) (bar f)));
     ]
 
 let unkeyed_group =

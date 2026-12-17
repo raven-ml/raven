@@ -36,12 +36,22 @@ type 'd member = {
   m_d : 'd data;
   m_imply : 'd Scale.t option;
   m_keyed : bool;
+  m_tint : (Hugin_gg.Color.t -> Hugin_gg.Color.t) option;
   m_hull : ('d * 'd) option;
   m_entries : int list;
 }
 
 type reading =
   | R : { m : 'd member; kind : 'd kind; name : string; key : key } -> reading
+
+(* [tint role ch] is the composed [map_range] function of [ch] if [role] maps to
+   colours. *)
+let tint : type d r.
+    (d, r) Role.t ->
+    (d, r) Channel.t ->
+    (Hugin_gg.Color.t -> Hugin_gg.Color.t) option =
+ fun role ch ->
+  match role.range with Role.Colors -> Some (Channel.mapping ch) | _ -> None
 
 let readings_of pid occ =
   let env = { shares = occ.shares; pending = []; cell = pid } in
@@ -77,6 +87,7 @@ let readings_of pid occ =
                        m_d = d;
                        m_imply = b.imply;
                        m_keyed = Channel.keyed b.ch;
+                       m_tint = tint b.role b.ch;
                        m_hull = None;
                        m_entries = [];
                      };
@@ -472,6 +483,7 @@ type fitted =
       kind : 'd kind;
       members : 'd member list;
       legend : bool;
+      tint : Hugin_gg.Color.t -> Hugin_gg.Color.t;
       spec : 'd Scale.t; (* Merged. *)
       scale : 'd Scale.t; (* Fitted, then zoomed. *)
     }
@@ -910,6 +922,11 @@ let afresh view figure =
             kind = g.kind;
             members = g.members;
             legend = g.legend;
+            tint =
+              (if g.legend then Fun.id
+               else
+                 List.find_map (fun m -> m.m_tint) (by_order g.members)
+                 |> Option.value ~default:Fun.id);
             spec;
             scale = spec;
           })
