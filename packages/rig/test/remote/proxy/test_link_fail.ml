@@ -29,11 +29,13 @@ let k_abort = 9
    loaded host stalls a process for. *)
 let bound = 1.25
 
-(* The silence bound of a scene whose fault is a severed connection: link.mli's
-   10 seconds. Its faulted link's peer sends nothing, so a process slowed past
-   [bound] before the fault, as a CPU quota slows it, would fail the job of that
-   peer's silence first. *)
-let severed_bound = Link.default_silence
+(* The silence bound of a scene whose fault is a severed connection: an hour,
+   past any scene's end. Its faulted link's peer sends nothing, so a process
+   stalled past a shorter bound before the fault, as a loaded runner stalls it
+   for more than link.mli's 10 seconds, would fail the job of that peer's
+   silence first, and a point the test waits for would never be reached. Its
+   peers' ends close before the job's, which ends its links' reads. *)
+let severed_bound = 3600.
 
 (* The seconds this suite's clock may run apart from the link's. *)
 let skew = 0.01

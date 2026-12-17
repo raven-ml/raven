@@ -64,9 +64,12 @@ let connected () =
   let peer, _ = Unix.accept ~cloexec:true listener in
   (fd, peer)
 
-(* The silence bound of a job whose ready function must find the send claim
-   free: a link beats, taking the claim, a tenth of the bound after its last
-   send, and an hour's tenth is past any scene's end. *)
+(* The silence bound of every scene's job: an hour, past any scene's end. The
+   test's peers send nothing, so a runner stalled past a shorter bound would
+   fail the job of their silence before the test fails it, and no thread would
+   reach the point [Probe.held] waits for. A link also beats, taking the send
+   claim, a tenth of the bound after its last send, where a ready function must
+   find the claim free. *)
 let unbeaten = 3600.
 
 let joined_release () =
@@ -127,7 +130,7 @@ let joined_release () =
 
 let with_rail ~send ~receive f =
   let fd, peer = connected () in
-  let job = Link.job () in
+  let job = Link.job ~silence:unbeaten () in
   Fun.protect ~finally:(fun () ->
       Probe.resume ();
       Link.fail job "test ended";
