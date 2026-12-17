@@ -518,23 +518,25 @@ let child_start () =
 (* Agents of mode "gated" *)
 
 (* Runs [f] with a job over an agent of mode "gated", and [tell], which sends
-   the agent a command and checks its reply. The gate of its GATED device is
+   the agent a command and checks its reply. The gates of its GATED device are
    opened before the job closes. *)
 let with_gated f =
   with_key_file @@ fun file ->
   let input, commands = Unix.pipe ~cloexec:true () in
   let a = start ~mode:"gated" ~input file in
   Unix.close input;
-  let opened = ref true in
+  let shut = ref [] in
   let tell line reply =
     send commands (line ^ "\n");
     equal ~msg:line string reply (input_line a.out);
-    if line = "gate" then opened := false;
-    if line = "open" then opened := true
+    match line with
+    | "gate" -> shut := "open" :: !shut
+    | "gate locates" -> shut := "open locates" :: !shut
+    | _ -> shut := List.filter (( <> ) line) !shut
   in
   let j = connect [ a ] in
   Fun.protect ~finally:(fun () ->
-      if not !opened then send commands "open\n";
+      List.iter (fun line -> send commands (line ^ "\n")) !shut;
       Rig_remote.close j;
       Unix.close commands;
       kill a)

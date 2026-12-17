@@ -53,6 +53,10 @@
     its two slots. A step therefore follows the earlier steps whose memory it
     names, and its device's earlier work.
 
+    On another machine a run is one submission that names every input with the
+    access its steps use it with ({!section-machines}), so later work and host
+    access follow the whole run on each input it uses.
+
     Host code runs as a [Submit] step on the machine's host, whose launches
     are done when its submit returns ({!Rig.section-host_launches}).
 
@@ -436,12 +440,16 @@ val time : loaded -> frame -> int array
     image ({!Rig.Image.load}), and asks for the image's function ["run"]
     ({!Rig.Image.resolve}). Each {!run} is then one submission on that host,
     whose one part is a {!Rig.Submission.words}: the function's value, the
-    {e times word}, [-1] for a run, the frame's inputs, each as its memory's
-    id on the machine, its offset and its length, and the frame's ints. The
-    submission names only the memory of this process that holds these words,
-    and its point is reached once the run's work on that machine is done.
-    The machine's agent runs it after the work submitted to the machine
-    before it, and runs the work submitted after it once the run is done
+    {e times word}, [-1] for a run, the frame's inputs, each as its memory's id
+    on the machine, its offset and its length, and the frame's ints. The part
+    names each input as a slot of its [uses] ({!Rig.Submission.words}):
+    [Read_write] if the run writes it ({!section-running}), and [Read]
+    otherwise. The run's point so joins each input's stamps as any submission's
+    does ({!Rig.section-order}). A later access to an input follows the run's
+    whole work where the run writes the input, and a later write follows it
+    where the run reads it. The point is reached once the run's work on that
+    machine is done. The agent runs the run after the work submitted to the
+    machine before it, and runs the work submitted after it once the run is done
     ([Rig_remote]'s order section).
 
     For a program without a loop that has a [Submit] step, {!load} also

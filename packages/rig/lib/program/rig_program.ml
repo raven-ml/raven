@@ -1945,9 +1945,9 @@ let share_magic = "rig.share\n"
 let no_times = -1
 
 (* What a time of a program of another machine uses: the region on that
-   machine's host that its agent writes the steps' times into, as
-   little-endian 64-bit integers, and a submission of the run's words and a
-   copy of the region into its slot 0, the time's own memory of this
+   machine's host that its agent writes the steps' times into, as little-endian
+   64-bit integers, and a submission of the run's words and a copy of the region
+   into its last slot, past the inputs': the time's own memory of this
    process. *)
 type times_there = { region : B.t; timed : Sub.t }
 
@@ -1958,7 +1958,8 @@ type there = {
   access : Rig.access array;
   binds : bind array;
   entry : int;
-  sub : Sub.t; (* Of the run's words alone. *)
+  sub : Sub.t; (* Of the run's words alone, which use the inputs as slots. *)
+  slots : B.t array; (* The inputs as a run read them, unset outside one. *)
   times : times_there option;
       (* [None] for a program that has a loop, which [time] refuses, or no
          [Submit] step, whose times are all [0]. *)
@@ -1977,15 +1978,16 @@ let input_word i = 16 + (24 * i)
 
 let is_submit = function Submit _ -> true | Loop _ | Move _ | Send _ -> false
 
-(* [t]'s times on another machine, whose host is [host], with the words of
-   [words] run as [run]. *)
+(* [t]'s times on another machine, whose host is [host], with the run's [words]
+   run as [run]. *)
 let times_there (t : t) host words run =
   if Iarray.exists is_loop t.steps || not (Iarray.exists is_submit t.steps)
   then None
   else
     let region = B.create host (8 * Iarray.length t.steps) in
-    let copy = Sub.copy ~src:(Sub.Buffer region) ~dst:(Sub.Slot 0) in
-    Some { region; timed = Sub.make ~keep:run host [| Sub.words words; copy |] }
+    let last = Iarray.length t.inputs in
+    let copy = Sub.copy ~src:(Sub.Buffer region) ~dst:(Sub.Slot last) in
+    Some { region; timed = Sub.make ~keep:run host [| words; copy |] }
 
 (* [d]'s id on its machine, as its agent names it. *)
 let proxy_id d =
@@ -2023,19 +2025,22 @@ let load_there t devices =
       | None -> Error (strf "%s: the program has no run" (Rig.name host))
       | Some run ->
           let buffer = B.create Rig.host (words_bytes t) in
-          let part = Sub.words buffer in
+          let access = input_access t in
+          let uses = Array.mapi (fun i a -> (i, a)) access in
+          let words = Sub.words ~uses buffer in
           (* The function stays until the runs' work is done. *)
-          let sub = Sub.make ~keep:run host [| part |] in
+          let sub = Sub.make ~keep:run host [| words |] in
           Ok
             (There
                {
                  t;
                  devices;
-                 access = input_access t;
+                 access;
                  binds = binds t;
                  entry = Rig.Image.entry run;
                  sub;
-                 times = times_there t host buffer run;
+                 slots = Array.make inputs unset;
+                 times = times_there t host words run;
                  words = B.export buffer Bigarray.char;
                  lock = Mutex.create ();
                }))
@@ -2084,18 +2089,20 @@ let get_word words at =
   done;
   !v
 
-(* Submits [sub] over [buffers], which runs [p]'s words, naming the region
-   [times] for the steps' times, and is its point. The words are placed on
-   the host's queue when [submit] hands them over, so the next run writes
-   them again once it returned. Each input is read once, checked and written:
-   the agent checks again what it decodes. A borrow here asks the agent's own
-   borrow, once per allocation and device. *)
-let run_words p sub ~times ~buffers (f : frame) =
+(* Submits [sub] over [slots], which runs [p]'s words, naming the region [times]
+   for the steps' times, and is its point. The words are placed on the host's
+   queue when [submit] hands them over, so the next run writes them again once
+   it returned. Each input is read once, into [slots], checked and written: the
+   agent checks again what it decodes, and a change to [f] during the run
+   changes neither what the run uses nor what it stamps. A borrow here asks the
+   agent's own borrow, once per allocation and device. *)
+let run_words p sub ~times ~slots (f : frame) =
   check_counts p.t f;
   set_word p.words 0 p.entry;
   set_word p.words 8 times;
   for i = 0 to Array.length f.inputs - 1 do
     let b = f.inputs.(i) and spec = Iarray.get p.t.inputs i in
+    slots.(i) <- b;
     check_input i spec p.devices.(spec.device) b;
     if p.access.(i) = Rig.Read_write && B.access b = Rig.Read then
       invalid "input %d is read-only memory, which the program writes" i;
@@ -2116,21 +2123,26 @@ let run_words p sub ~times ~buffers (f : frame) =
   for i = 0 to Array.length f.ints - 1 do
     set_word p.words (at + 8 + (8 * i)) f.ints.(i)
   done;
-  Rig.submit sub ~buffers ~args:[||]
+  Rig.submit sub ~buffers:slots ~args:[||]
+
+(* Drops the run's inputs, as [unbind] does. *)
+let unbind_there p = Array.fill p.slots 0 (Array.length p.slots) unset
 
 (* [run_words] under the lock, as [run_here] takes it. *)
-let submit_there p sub ~times ~buffers (f : frame) =
+let submit_there p sub ~times ~slots (f : frame) =
   lock p.lock;
-  match run_words p sub ~times ~buffers f with
+  match run_words p sub ~times ~slots f with
   | point ->
+      unbind_there p;
       Mutex.unlock p.lock;
       point
   | exception e ->
+      unbind_there p;
       Mutex.unlock p.lock;
       raise e
 
 let run_there p (f : frame) =
-  [| submit_there p p.sub ~times:no_times ~buffers:[||] f |]
+  [| submit_there p p.sub ~times:no_times ~slots:p.slots f |]
 
 (* A run of [p] whose agent writes the steps' times into [x]'s region, which
    a copy brings back into memory of this time's own. The region needs no
@@ -2139,7 +2151,8 @@ let time_times p x (f : frame) =
   let n = Iarray.length p.t.steps in
   let region = Nativeint.to_int (B.handle x.region) in
   let local = B.create Rig.host (8 * n) in
-  let point = submit_there p x.timed ~times:region ~buffers:[| local |] f in
+  let slots = Array.make (Iarray.length p.t.inputs + 1) local in
+  let point = submit_there p x.timed ~times:region ~slots f in
   Rig.Point.wait point;
   B.read local Bigarray.char (fun a ->
       Array.init n (fun i -> get_word a (8 * i)))

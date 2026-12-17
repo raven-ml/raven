@@ -96,26 +96,25 @@ let gating () =
     | Some p -> p
     | None -> fail "GATED is not open"
   in
-  let rec asleep p =
-    if P.sleepers p = 0 then begin
+  let rec blocked calls p =
+    if calls p = 0 then begin
       Thread.delay 0.001;
-      asleep p
+      blocked calls p
     end
   in
   let rec take () =
+    let run f reply =
+      f (dev ());
+      print_endline reply;
+      take ()
+    in
     match In_channel.input_line stdin with
-    | Some "gate" ->
-        P.gate (dev ());
-        print_endline "gated";
-        take ()
-    | Some "asleep" ->
-        asleep (dev ());
-        print_endline "asleep";
-        take ()
-    | Some "open" ->
-        P.open_gate (dev ());
-        print_endline "opened";
-        take ()
+    | Some "gate" -> run P.gate "gated"
+    | Some "asleep" -> run (blocked P.sleepers) "asleep"
+    | Some "open" -> run P.open_gate "opened"
+    | Some "gate locates" -> run P.gate_locates "locates gated"
+    | Some "locating" -> run (blocked P.locaters) "locating"
+    | Some "open locates" -> run P.open_locates "locates opened"
     | Some _ | None -> ()
   in
   take ()

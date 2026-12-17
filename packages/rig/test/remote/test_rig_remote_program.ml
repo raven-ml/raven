@@ -151,6 +151,155 @@ let upload () =
   equal ~msg:"over the fill" string (String.make 8 'u') (read y);
   equal ~msg:"through this process" string (String.make 8 'x') (read z)
 
+(* The stamps of a run on an agent *)
+
+(* "A later access to an input follows the run's whole work where the run writes
+   the input, and a later write follows it where the run reads it": a gated fill
+   of another device holds the agent's order before a run, whose inputs are then
+   reached by their access. A run borrows an input on each device that a step of
+   it names the input on, a round trip the held order would hold, so the inputs
+   are borrowed on the host before. *)
+let stamped () =
+  with_gated @@ fun j tell ->
+  let h = List.hd (Rig_remote.hosts j) in
+  let ds = with_host (Array.of_list (polled h)) in
+  let p =
+    require_ok ~pp:Format.pp_print_string
+      (G.load (reading ~bytes:8 (archs ds)) (Iarray.of_array ds))
+  in
+  let x = far_of_string ds.(1) (String.make size '\000') in
+  let c = far_of_string ds.(0) (le64 0) in
+  let r = far_of_string ds.(0) (le64 7) in
+  let inputs = [| x; c; r |] in
+  Array.iter (fun b -> ignore (Rig.Buffer.borrow h b)) inputs;
+  Array.iter (fun b -> Rig.Buffer.wait b Rig.Read_write) inputs;
+  hold_order (Rig.Buffer.create (gated_device h) 8) tell;
+  let groups, trips = List.hd frames in
+  let ends = G.run p { inputs; ints = [| groups; trips |] } in
+  let reached =
+    [
+      ("the run's point", Rig.Point.reached ends.(0));
+      ("input 0, written, for reads", Rig.Buffer.reached x Read);
+      ("input 1, written, for reads", Rig.Buffer.reached c Read);
+      ("input 2, read, for reads", Rig.Buffer.reached r Read);
+      ("input 2, read, for writes", Rig.Buffer.reached r Read_write);
+    ]
+  in
+  tell "open" "opened";
+  equal ~msg:"reached while the order is held"
+    (list (pair string bool))
+    [
+      ("the run's point", false);
+      ("input 0, written, for reads", false);
+      ("input 1, written, for reads", false);
+      ("input 2, read, for reads", true);
+      ("input 2, read, for writes", false);
+    ]
+    reached;
+  equal ~msg:"the inputs' bytes" (pair string string)
+    (List.hd (model ()))
+    (read x, read c)
+
+(* A run and a time read their inputs once: one replaced in the frame meanwhile
+   is neither used nor in the stamps, and the one they read is in both. Their
+   first borrow of input 1 asks the agent, where it is held once they read input
+   0, and then their work is held. *)
+let read_once call () =
+  with_gated @@ fun j tell ->
+  let h = List.hd (Rig_remote.hosts j) in
+  let d = List.hd (polled h) and g = gated_device h in
+  let copy =
+    {
+      G.devices = archs [| g; d |];
+      memory = [||];
+      images = [| { G.device = 0; binary = "functions" } |];
+      inputs = [| { G.device = 0; bytes = 8 }; { G.device = 1; bytes = 8 } |];
+      ints = 0;
+      steps =
+        [|
+          G.Submit
+            {
+              device = 0;
+              slots = [| G.Input 0; G.Input 1 |];
+              parts =
+                [|
+                  launch ~image:0 ~groups:(fixed 1) "copy"
+                    (le64 0 ^ le64 0 ^ le64 8)
+                    [| ref_ Read 0 1; ref_ Write 8 0 |];
+                |];
+            };
+        |];
+    }
+  in
+  let p = require_ok ~pp:Format.pp_print_string (G.load copy [| g; d |]) in
+  let x = far_of_string g (le64 1) and y = far_of_string g (le64 2) in
+  let inputs = [| x; far_of_string d (le64 3) |] in
+  let on_host = Rig.Buffer.create h 8 in
+  tell "gate" "gated";
+  tell "gate locates" "locates gated";
+  let running = Thread.create (fun () -> call p { G.inputs; ints = [||] }) () in
+  tell "locating" "locating";
+  inputs.(0) <- y;
+  tell "open locates" "locates opened";
+  tell "asleep" "asleep";
+  (* The submit the agent runs holds the host's turn until it raised its stamps,
+     and this one takes the turn after it. *)
+  ignore (Rig.Buffer.submit_fill on_host 'h');
+  let reached = (Rig.Buffer.reached x Read, Rig.Buffer.reached y Read) in
+  tell "open" "opened";
+  Thread.join running;
+  equal ~msg:"the inputs read and not, reached meanwhile" (pair bool bool)
+    (false, true) reached;
+  equal ~msg:"their bytes" (pair string string) (le64 3, le64 2) (read x, read y)
+
+(* A loop of steps that each write a new buffer and give up the step before's,
+   freed or dropped, runs in a budget that holds two of them, though their runs
+   are still to come as the next is made. *)
+let step_loop free () =
+  with_job @@ fun j _ ->
+  let h = List.hd (Rig_remote.hosts j) in
+  let d =
+    List.hd
+      (require_ok ~pp:Format.pp_print_string (Rig_remote.devices h "BOUNDED"))
+  in
+  let n = 400_000 in
+  let fill =
+    {
+      G.devices = archs [| d |];
+      memory = [||];
+      images = [| { G.device = 0; binary = "functions" } |];
+      inputs = [| { G.device = 0; bytes = n } |];
+      ints = 0;
+      steps =
+        [|
+          G.Submit
+            {
+              device = 0;
+              slots = [| G.Input 0 |];
+              parts =
+                [|
+                  launch ~image:0
+                    ~groups:(fixed (n / 8))
+                    "fill"
+                    (le64 0 ^ le64 5)
+                    [| ref_ Write 0 0 |];
+                |];
+            };
+        |];
+    }
+  in
+  let p = require_ok ~pp:Format.pp_print_string (G.load fill [| d |]) in
+  let last = ref (Rig.Buffer.create d n) in
+  for _ = 1 to 200 do
+    let b = Rig.Buffer.create d n in
+    ignore (G.run p { inputs = [| b |]; ints = [||] });
+    if free then ignore (Rig.Buffer.free ~why:"replaced" !last);
+    last := b
+  done;
+  equal ~msg:"the last step's bytes" string
+    (words (n / 8) (fun i -> 5 + i))
+    (read !last)
+
 (* A run's answer is the host's point, reached once the run's work there is
    done. *)
 let host_point () =
@@ -895,6 +1044,19 @@ let () =
             process between them"
            crossed_runs;
          test "a run on an agent is a point of its machine's host" host_point;
+         test "a run on an agent is in its inputs' stamps, by their access"
+           stamped;
+         cases "a call on an agent reads its inputs once"
+           ~id:(fun (name, _) -> name)
+           [
+             ("run", fun p f -> ignore (G.run p f));
+             ("time", fun p f -> ignore (G.time p f));
+           ]
+           (fun (_, call) -> read_once call ());
+         cases "a loop of steps on an agent runs in a small budget"
+           ~id:(fun free -> if free then "freed" else "dropped")
+           [ true; false ]
+           (fun free -> step_loop free ());
          test
            "a time on an agent has each step's duration there, and refuses a \
             loop"

@@ -29,12 +29,14 @@ val main : unit -> unit
     it takes lines on stdin while it serves, each on GATED's device, which must
     be open: "gate" gates its sleeps, then prints "gated"; "asleep" waits until
     a sleep is blocked at the gate, then prints "asleep"; "open" opens the gate,
-    then prints "opened". In mode "held" it is reached through a relay, whose
-    port it prints, that passes the first connection, the controller's, at once,
-    and holds each later one, an agent's dial, until a line comes on stdin: it
-    prints "dialled" as it takes each, so the dials in flight at once can be
-    counted. It exits once the relay has passed every byte both ways, the
-    agent's close included.
+    then prints "opened"; "gate locates", "locating" and "open locates" do the
+    same for its locates of the memory it maps, and print "locates gated",
+    "locating" and "locates opened". In mode "held" it is reached through a
+    relay, whose port it prints, that passes the first connection, the
+    controller's, at once, and holds each later one, an agent's dial, until a
+    line comes on stdin: it prints "dialled" as it takes each, so the dials in
+    flight at once can be counted. It exits once the relay has passed every byte
+    both ways, the agent's close included.
 
     It serves fifteen kinds. "MEM" is two software devices. "POLLED" is two
     Polled devices, which launch Polled's host functions. "TIGHT" is a Polled
