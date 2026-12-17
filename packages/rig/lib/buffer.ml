@@ -133,6 +133,7 @@ let view b ~first ~length =
   { b with offset = b.offset + first; length }
 
 let spans b = b.offset = 0 && b.length = b.mem.alloc.size
+let same_allocation a b = a.mem.alloc == b.mem.alloc
 
 external meet : t -> t -> bool -> bool = "caml_rig_buffer_meet" [@@noalloc]
 

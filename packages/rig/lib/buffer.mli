@@ -117,6 +117,9 @@ val view : t -> first:int -> length:int -> t
 val spans : t -> bool
 (** [spans b] is {!Rig.Buffer.spans}[ b]. *)
 
+val same_allocation : t -> t -> bool
+(** [same_allocation a b] is {!Rig.Buffer.same_allocation}[ a b]. *)
+
 val overlaps : t -> t -> bool
 (** [overlaps b b'] is {!Rig.Buffer.overlaps}[ b b']: whether they share a
     word. *)

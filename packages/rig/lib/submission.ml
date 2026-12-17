@@ -1029,7 +1029,7 @@ let make ?keep ?(fixed = []) d parts =
 
 (* Whether the bytes of [b] lie in those of [f]. *)
 let within b f =
-  b.mem.alloc == f.mem.alloc && f.offset <= b.offset
+  Buffer.same_allocation b f && f.offset <= b.offset
   && b.length <= f.length - (b.offset - f.offset)
 
 let address s b =

@@ -4288,7 +4288,8 @@ let took arrays ys =
   let dead (A.Any a) = Option.is_some (Rig.Buffer.dead (A.buffer a)) in
   let over keep b =
     List.exists
-      (fun (A.Any a as x) -> keep x && Rig.Buffer.overlaps b (A.buffer a))
+      (fun (A.Any a as x) ->
+        Rig.Buffer.same_allocation b (A.buffer a) && keep x)
       buffers
   in
   Array.for_all
@@ -4329,7 +4330,7 @@ let evaluated ~fresh p args c =
           Array.init (Array.length out) (fun i ->
               let ys = arrays_of r i in
               let bs = Array.map (fun (A.Any a) -> A.buffer a) ys in
-              let shares b = List.exists (Rig.Buffer.overlaps b) !held in
+              let shares b = List.exists (Rig.Buffer.same_allocation b) !held in
               let keep = took arrays ys && not (Array.exists shares bs) in
               if keep then held := Array.to_list bs @ !held;
               keep))

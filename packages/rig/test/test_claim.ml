@@ -906,6 +906,7 @@ let take_law c =
       List.iter2
         (fun (m, _, _) b ->
           let msg = Printf.sprintf "memory %d's new buffer" m in
+          equal ~msg bool true (B.same_allocation (List.nth memories m) b);
           equal ~msg string (String.make c.n (made m)) (text b);
           equal ~msg
             (triple (option string) bool access)

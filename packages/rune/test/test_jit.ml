@@ -3798,6 +3798,29 @@ let test_evaluated_empty_placed () =
   check ~msg:"the argument" Fun.id;
   check ~msg:"a value an operation made" (fun x -> Nx.add_s x 1.)
 
+(* A repeated result of an evaluated call takes its donor's allocation once,
+   even when the allocation has no bytes. The check on another set makes the
+   compiler decline the call. *)
+let test_empty_donor () =
+  let two = T.(pair tensor tensor) in
+  let f =
+    Rune.jit
+      T.(two @-> returns two)
+      (fun (a, x) ->
+        let flags = Nx.place (on (Device 0)) (Nx.isfinite (Nx.sum a)) in
+        Nx.check T.tensor flags flags (fun _ _ -> Exit);
+        let y = Nx.neg x in
+        (y, y))
+  in
+  let buffer x = Nx.Repr.read ~by:"test" x Nx_array.buffer in
+  let x = fresh [||] in
+  let b = buffer x and before = Rune.evaluations () in
+  let y, z = f (v [| 1. |], Nx.donate x) in
+  greater ~msg:"evaluated" int ~than:before (Rune.evaluations ());
+  equal ~msg:"results over the donor" (pair bool bool) (true, false)
+    ( Rig.Buffer.same_allocation b (buffer y),
+      Rig.Buffer.same_allocation b (buffer z) )
+
 type donation_case =
   | Donation_case :
       (float, 's) Nx.dtype * int array * Operand.t * Operand.t * Expr.t
@@ -10172,6 +10195,8 @@ let () =
                test_evaluated_donation;
              test "an evaluated program places a donation of no elements"
                test_evaluated_empty_placed;
+             test "a repeated result takes an empty donation once"
+               test_empty_donor;
              group "Fully sharded"
                [
                  Windtrap.cases

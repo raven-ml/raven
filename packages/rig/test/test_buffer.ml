@@ -183,6 +183,7 @@ let test_empty_borrow (_, make) =
   let m, (d, p) = make () in
   let b = require_some (B.borrow d m) in
   equal ~msg:"its length" int 0 (B.length b);
+  equal ~msg:"the same empty allocation" bool true (B.same_allocation m b);
   Option.iter
     (fun p ->
       equal ~msg:"host mappings" (list int) [] (P.host_maps p);
@@ -941,8 +942,10 @@ let test_free () =
   not_equal ~msg:"another allocation while its work is queued" int at
     (Support.at other);
   ignore (P.run p);
-  equal ~msg:"an allocation once its work ran" int at
-    (Support.at (B.create d (4 * kib)));
+  let reused = B.create d (4 * kib) in
+  equal ~msg:"an allocation once its work ran" int at (Support.at reused);
+  equal ~msg:"same address, new allocation" bool false
+    (B.same_allocation b reused);
   ignore (Sys.opaque_identity (b, other))
 
 (* A free given a reason kills the buffer with it, and every buffer over its
@@ -1709,6 +1712,11 @@ let cover_views c =
   cover "of one buffer, sharing no word" (c.same && not (share_words c));
   cover "of two buffers" (not c.same)
 
+let same_allocation_law c =
+  cover_views c;
+  let a, b = made_views c in
+  equal bool c.same (B.same_allocation a b)
+
 (* [overlaps] is whether two buffers hold bytes of one word. *)
 let overlaps_law c =
   cover_views c;
@@ -1755,6 +1763,7 @@ let test_overlaps_across () =
   let d = memory "buffer:words-borrow" in
   let h = B.create Rig.host B.paged_from in
   let back = require_some (B.borrow d (B.view h ~first:0 ~length:5)) in
+  equal ~msg:"a borrow of a view" bool true (B.same_allocation h back);
   equal ~msg:"a borrow and the next bytes of its word" bool true
     (B.overlaps back (B.view h ~first:5 ~length:3));
   equal ~msg:"a borrow and the next word" bool false
@@ -1767,6 +1776,8 @@ let test_overlaps_across () =
     (B.overlaps (of_sub 0 5) (of_sub 5 3));
   equal ~msg:"a bigarray and one over its bytes" bool true
     (B.overlaps (B.of_bigarray ba) (of_sub 8 8));
+  equal ~msg:"two wraps of the same bigarray" bool false
+    (B.same_allocation (B.of_bigarray ba) (B.of_bigarray ba));
   equal ~msg:"a bigarray and an empty view of it" bool false
     (B.overlaps (B.of_bigarray ba)
        (B.view (B.of_bigarray ba) ~first:4 ~length:0))
@@ -2723,6 +2734,9 @@ let () =
                ~id:(fun (n, _, _) -> n)
                spans_cases test_spans;
              test "a freed buffer spans its memory as it did" test_spans_freed;
+             prop ~count:300 ~examples:views_examples
+               "views share an allocation iff their buffers do" views
+               same_allocation_law;
              prop ~count:300 ~examples:views_examples
                "overlaps is whether two buffers hold bytes of one word" views
                overlaps_law;

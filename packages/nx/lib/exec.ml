@@ -610,12 +610,7 @@ let to_one (type v s d e) (at : d Devices.placement) (a : (v, s) A.t)
     (p : e Devices.placement) : (v, s, e) Value.t =
   Value.Array { at = p; a = one_array at a p; dead = None }
 
-(* Whether [b] lies over [a]'s memory: kept, [a]'s own buffer, or borrowed,
-   sharing its bytes. A kept buffer of no bytes overlaps nothing
-   ({!Rig.Buffer.overlaps}), yet a take of [a]'s memory kills it. *)
-let over a b =
-  let a = A.buffer a and b = A.buffer b in
-  a == b || Rig.Buffer.overlaps a b
+let over a b = Rig.Buffer.same_allocation (A.buffer a) (A.buffer b)
 
 (* Whether [b] lies over the memory of an array of [xs] from position [i]. *)
 let rec over_any xs b i =

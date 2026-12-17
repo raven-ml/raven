@@ -114,11 +114,11 @@ let has_bytes (type v s d) (x : (v, s, d) Value.t) =
   | Value.Traced _ -> false
 
 (* Whether array [a'] of operand [j] lies apart from [b], the live buffer of
-   [a], or reads it as [a] places it, being at a position of [own]. Overlap is
-   asked first: rig allocates a dead buffer's reason. *)
+   [a], or reads it as [a] places it, being at a position of [own]. A take would
+   kill even an empty view of the allocation. *)
 let apart ~own a b j a' =
   let b' = A.buffer a' in
-  (b' != b && not (Rig.Buffer.overlaps b' b && unconsumed b'))
+  (not (Rig.Buffer.same_allocation b' b && unconsumed b'))
   || (List.mem j own && identical a a')
 
 (* Whether every array of operand [j], [x], is {!apart}, walked without
@@ -303,15 +303,13 @@ let arrays c i =
   let (Value.Any x) = bytes_at c i in
   Prim.any (Prim.arrays x)
 
-(* Whether buffer [b'] is one of [arrays] from [k] on, or shares memory with
-   one, both live: a dead buffer's place may lie in memory made since its memory
-   was freed. Overlap is asked first: rig allocates a dead buffer's reason. *)
+(* Whether [b'] shares an allocation with an array from [k] on, both live. Check
+   liveness last since rig allocates a dead buffer's reason. *)
 let rec meets arrays b' k =
   k < Iarray.length arrays
   &&
   let b = A.buffer (Iarray.get arrays k) in
-  b' == b
-  || (Rig.Buffer.overlaps b' b && unconsumed b' && unconsumed b)
+  (Rig.Buffer.same_allocation b' b && unconsumed b' && unconsumed b)
   || meets arrays b' (k + 1)
 
 (* Whether an array of [x] {!meets} [arrays], walked without {!Prim.arrays}'s

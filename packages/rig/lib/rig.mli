@@ -594,13 +594,13 @@ val signaled : t -> int
 
 (** {2:words Words}
 
-    rig orders memory in {e words}. A word is the {!word} bytes that start
-    at a multiple of {!word} from the first byte of an allocation, or of the
-    host's address space for host memory. Two buffers {e share memory}
-    where they hold bytes of one word ({!Buffer.overlaps}), and rule 2 and
-    the claims ({!section-claims}) order them as one. A copy refuses only
-    buffers that share a byte ({!Buffer.share_byte}), since a copy writes
-    bytes.
+    rig orders memory in {e words}. A word is the {!word} bytes that start at a
+    multiple of {!word} from the first byte of an allocation, or of the host's
+    address space for host memory. Two buffers {e share memory} for rule 2 where
+    they hold bytes of one word ({!Buffer.overlaps}). Rule 3 and the claims
+    ({!section-claims}) cover a whole allocation ({!Buffer.same_allocation}),
+    even across disjoint views. A copy refuses buffers that share a byte
+    ({!Buffer.share_byte}).
 
     A non-empty allocation that {!Buffer.create} makes holds whole words:
     its bytes past its length, up to the next multiple of {!word}, hold
@@ -1513,6 +1513,13 @@ module Buffer : sig
   (** [spans b] is [true] iff [b]'s bytes are all of its memory, as for a
       buffer {!create}, {!of_string}, {!of_bigarray} or {!of_io} made, a
       borrow of one, or a view of all of one. *)
+
+  val same_allocation : t -> t -> bool
+  (** [same_allocation a b] is [true] iff [a] and [b] belong to one allocation
+      ({!Rig.section-claims}). Views and borrows keep their buffer's allocation,
+      even when empty. A {!take} keeps it too, so its result and the dead
+      original still belong to one allocation. Two calls of {!of_bigarray} make
+      distinct allocations even over the same bytes. *)
 
   val overlaps : t -> t -> bool
   (** [overlaps b b'] is [true] iff [b] and [b'] share memory: they hold

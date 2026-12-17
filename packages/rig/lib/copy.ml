@@ -1208,7 +1208,7 @@ let check fn src dst =
     invalid_argf "Rig.%s: the buffers overlap" fn;
   if
     Dev.is_io src.mem.dev <> Dev.is_io dst.mem.dev
-    && src.mem.alloc == dst.mem.alloc
+    && Buffer.same_allocation src dst
   then
     invalid_argf "Rig.%s: one buffer is a borrow of the other's io memory" fn;
   if Buffer.access dst = Read then
