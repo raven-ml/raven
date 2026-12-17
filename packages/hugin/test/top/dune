@@ -7,14 +7,16 @@
 (library
  (name hugin_top_interfaces)
  (modules hugin_top_interfaces)
+ ; The toplevel adds its own standard library. Keep the compiler's
+ ; installation path out of this empty module's cached .cmt.
+ (ocamlc_flags
+  (:standard -nopervasives -nostdlib))
  (libraries hugin nx))
 
 (rule
- (with-stdout-to
+ (write-file
   paths.ml
-  (progn
-   (echo "let cmo = {|%{cmo:hugin_top_interfaces}|}\n")
-   (echo "let root = {|%{workspace_root}|}\n"))))
+  "let cmt = {|%{cmt:hugin_top_interfaces}|}\nlet root = {|%{workspace_root}|}\n"))
 
 ; The library takes the modules the other stanzas leave, paths among them.
 ; Naming paths would fail another package's build, which drops the rule above
@@ -49,6 +51,6 @@
  (package hugin)
  (deps
   (sandbox none)
-  .hugin_top_interfaces.objs/byte/hugin_top_interfaces.cmt)
+  %{cmt:hugin_top_interfaces})
  (action
   (run %{exe:test_top.bc.exe})))

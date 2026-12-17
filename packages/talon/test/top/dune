@@ -7,14 +7,16 @@
 (library
  (name talon_top_interfaces)
  (modules talon_top_interfaces)
+ ; The toplevel adds its own standard library. Keep the compiler's
+ ; installation path out of this empty module's cached .cmt.
+ (ocamlc_flags
+  (:standard -nopervasives -nostdlib))
  (libraries talon))
 
 (rule
- (with-stdout-to
+ (write-file
   paths.ml
-  (progn
-   (echo "let cmo = {|%{cmo:talon_top_interfaces}|}\n")
-   (echo "let root = {|%{workspace_root}|}\n"))))
+  "let cmt = {|%{cmt:talon_top_interfaces}|}\nlet root = {|%{workspace_root}|}\n"))
 
 ; The library takes the modules the other stanzas leave, paths among them.
 ; Naming paths would fail another package's build, which drops the rule above
@@ -49,6 +51,6 @@
  (package talon)
  (deps
   (sandbox none)
-  .talon_top_interfaces.objs/byte/talon_top_interfaces.cmt)
+  %{cmt:talon_top_interfaces})
  (action
   (run %{exe:test_top.bc.exe})))
