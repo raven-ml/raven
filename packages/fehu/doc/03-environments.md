@@ -232,7 +232,7 @@ val reshaped :
   Fehu.Env.t =
   {Fehu.Env.reset = <fun>; step = <fun>; walk_state = <fun>;
    walk_observation = <fun>}
-Fehu.Lane.step: observation: [3] after a reset, [1; 3] after a step
+Fehu.Lane.step: observation: shape [3] after a reset, [1; 3] after a step
 ```
 
 `Fehu.Lane.start` and `Fehu.Lane.step` run the environment in a scope that
@@ -356,4 +356,4 @@ A task with effects, such as a C library, a process or a generator with
 mutable state, cannot be traced or mapped.
 [Simulators in a pool](05-pools.md) binds one.
 
-<!-- quill 5a959a67be10efed2bb6709b8d722ff5 -->
+<!-- quill e14a19aeef9cad81ec18668182425d10 -->

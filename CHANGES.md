@@ -428,6 +428,8 @@ New:
   `Nx.Prim.inert` is the one that refuses every operation.
   `Nx.Ptree.fold_by` and `flatten_by` name the walking function, as an entry
   point names itself, and `Nx.Ptree.Walk.path` gives a walk's path.
+- `Nx.Ptree.same_leaves` checks that two values of a structure have the same
+  parts, dtypes and shapes, and names the first difference.
 - `Nx.contract` and `rearrange` over `Nx.Pattern`, `conv`, `conv_transpose`,
   `attention` over dense or paged keys and values, `lu`, `solve_triangular`,
   `dct`, `dst`, `stft`, `top_k`, `unique`, `searchsorted`, `quantile`,

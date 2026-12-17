@@ -124,21 +124,11 @@ let space fn what x like =
       | Float -> make (Nx.dtype t)
       | _ -> assert false)
 
-(* The leaves' dtypes and shapes, which [a]'s value must keep. *)
-let layout x v =
-  ( Nx.Ptree.visits x v,
-    Nx.Ptree.fold x
-      (fun _ t acc -> (Nx.Dtype.name (Nx.dtype t), Nx.shape t) :: acc)
-      v [] )
-
 let checked fn what x a u =
   let v = a u in
-  if layout x v <> layout x u then
-    invalid_arg
-      (Printf.sprintf
-         "%s: %s returned a value of another structure, dtype or shape than \
-          its argument"
-         fn what);
+  Nx.Ptree.same_leaves ~by:fn x
+    ~this:("in " ^ what ^ "'s value")
+    v ~that:"in its argument" u;
   v
 
 (* Solvers

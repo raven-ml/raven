@@ -44,10 +44,8 @@ let dims x =
 
 (* The restarted and continued state and observation, selected part by part
    where [last] holds. A reset and a step that differ in visits, dtype or
-   shape break [Env.t]'s rule; the error names the first such path. The
-   skeletons are compared only once [Nx.Ptree.map2] has refused. *)
+   shape break [Env.t]'s rule. *)
 let select (env : _ Env.t) last ~restarted ~continued =
-  let fn = "Fehu.Lane.step" in
   let parts =
     Nx.Ptree.v (fun c (s, o) ->
         let open Nx.Ptree.Walk in
@@ -55,24 +53,9 @@ let select (env : _ Env.t) last ~restarted ~continued =
         let o = field c "observation" env.walk_observation o in
         (s, o))
   in
-  let pick p r c =
-    if Nx.shape r <> Nx.shape c then
-      invalid_arg
-        (Format.asprintf "%s: %a: %s after a reset, %s after a step" fn
-           Nx.Ptree.Path.pp p (dims r) (dims c));
-    Nx.where last r c
-  in
-  match Nx.Ptree.map2 parts pick restarted continued with
-  | parts' -> parts'
-  | exception Invalid_argument m
-    when String.starts_with ~prefix:"Nx.Ptree.map2" m -> (
-      let _, k = Nx.Ptree.flatten parts restarted in
-      let _, k' = Nx.Ptree.flatten parts continued in
-      match
-        Nx.Ptree.Skeleton.diff ~this:"after a reset" k ~that:"after a step" k'
-      with
-      | Some d -> invalid_arg (fn ^ ": " ^ d)
-      | None -> invalid_arg (fn ^ ": after a reset and after a step, " ^ m))
+  Nx.Ptree.same_leaves ~by:"Fehu.Lane.step" parts ~this:"after a reset"
+    restarted ~that:"after a step" continued;
+  Nx.Ptree.map2 parts (fun _ r c -> Nx.where last r c) restarted continued
 
 (* The next episode's reset runs at every step, whether or not the episode
    ends, so that one program serves the lanes that end and those that go on;

@@ -3391,6 +3391,13 @@ let test_represent_refusing () =
   raises ~msg:"flatten" (at "Nx.Ptree.flatten") (fun () -> Nx.Ptree.flatten s v);
   raises ~msg:"flatten by an entry point" (at "test.entry") (fun () ->
       Nx.Ptree.flatten_by ~by:"test.entry" s v);
+  let same_leaves x y () =
+    Nx.Ptree.same_leaves ~by:"test.entry" s ~this:"here" x ~that:"there" y
+  in
+  raises ~msg:"same_leaves, the first value" (at "test.entry")
+    (same_leaves v { w = x; b = x });
+  raises ~msg:"same_leaves, the second value" (at "test.entry")
+    (same_leaves { w = x; b = x } v);
   raises ~msg:"cast" (at "Nx.Ptree.cast") (fun () ->
       Nx.Ptree.cast (module Held) f64 v);
   raises ~msg:"place" (at "Nx.Ptree.place") (fun () ->

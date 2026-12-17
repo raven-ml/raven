@@ -707,7 +707,7 @@ let stack_refusals =
       "part",
       call part [ Some (Nx.scalar Nx.float32 0.); None ] );
     ( "shapes that differ at right",
-      "right: [2] in value 0, [3] in value 2",
+      "right: shape [2] in value 0, [3] in value 2",
       call leftright [ lr 2; lr 2; lr 3 ] );
     ( "dtypes that differ at part",
       "part: float32 in value 0, int64 in value 1",
@@ -1590,8 +1590,9 @@ let arithmetic =
          [
            ( "dot of two shapes",
              (fun () -> P.dot vector Nx.float32 (x ()) (y ()) |> ignore),
-             `Is "Nx.Ptree.dot: 0.0: [2] in the first value, [3] in the second"
-           );
+             `Is
+               "Nx.Ptree.dot: 0.0: shape [2] in the first value, [3] in the \
+                second" );
            ( "dot of two visits",
              (fun () ->
                P.dot vector Nx.float32 (x ()) ([], i32 [| 0l |]) |> ignore),
@@ -1675,6 +1676,28 @@ let rebuild_errors =
       [ "int32"; "float32" ] );
   ]
 
+(* Two arrays of any dtypes and an integer. *)
+let counted : (host Nx.packed * host Nx.packed * int, host) P.t =
+  P.v (fun c (Nx.P a, Nx.P b, n) ->
+      let a = P.Walk.(field c "a" tensor a) in
+      let b = P.Walk.(field c "b" tensor b) in
+      let n = P.Walk.(field c "n" int n) in
+      (Nx.P a, Nx.P b, n))
+
+(* Two values and what [same_leaves] says of them. Each pair also differs in
+   something that is compared later. *)
+let unlike =
+  let f1 = Nx.P (f32 [| 1. |]) and f2 = Nx.P (f32 [| 1.; 2. |]) in
+  let i2 = Nx.P (i32 [| 1l; 2l |]) in
+  [
+    ("a visit", (f1, f1, 1), (i2, i2, 2), "n: int 1 here, int 2 there");
+    ("a dtype", (f1, f1, 1), (i2, i2, 1), "a: float32 here, int32 there");
+    ( "a shape at an earlier path",
+      (f1, f1, 1),
+      (f2, i2, 1),
+      "a: shape [1] here, [2] there" );
+  ]
+
 let flattening =
   group "flattening"
     [
@@ -1711,6 +1734,20 @@ let flattening =
             (Some "window: int 8 here, int 4 in the previous key")
             (P.Skeleton.diff ~this:"here" (k 8) ~that:"in the previous key"
                (k 4)));
+      test "same_leaves passes values that differ in their contents alone"
+        (fun () ->
+          P.same_leaves ~by:"f" block ~this:"here" example ~that:"there"
+            { example with steps = i32 [| 8l |] });
+      cases
+        "same_leaves names the first difference: a visit, then by path a \
+         dtype before a shape"
+        ~id:(fun (name, _, _, _) -> name)
+        unlike
+        (fun (_, x, y, m) ->
+          let check () =
+            P.same_leaves ~by:"f" counted ~this:"here" x ~that:"there" y
+          in
+          equal string ("f: " ^ m) (message check));
       cases "rebuild names the array it lacks, the counts or the dtypes"
         ~id:(fun (name, _, _, _) -> name)
         rebuild_errors

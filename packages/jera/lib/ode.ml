@@ -322,21 +322,10 @@ let kvaerno5 ?mass ~linear derivative =
 type ('y, 't, 'd) field = (float, 't, 'd) Nx.t -> 'y -> 'y
 type ('t, 'd) time = (float, 't, 'd) Nx.t
 
-(* The leaves' dtypes and shapes, which a field's value must keep. *)
-let layout y v =
-  ( Nx.Ptree.visits y v,
-    Nx.Ptree.fold y
-      (fun _ x acc -> (Nx.Dtype.name (Nx.dtype x), Nx.shape x) :: acc)
-      v [] )
-
 let eval fn y f t v =
   let dv = f t v in
-  if layout y dv <> layout y v then
-    invalid_arg
-      (Printf.sprintf
-         "%s: the field returned a value of another structure, dtype or shape \
-          than its state"
-         fn);
+  Nx.Ptree.same_leaves ~by:fn y ~this:"in the field's value" dv
+    ~that:"in its state" v;
   dv
 
 (* The time of a stage at [c] of the step from [t] to [t_end] of size [h]: a
@@ -1797,11 +1786,8 @@ let delay y m ~tol ~budget ~pieces f ~lags ~history ~at y0 =
     let n_lags = Nx.dim 0 lags in
     let past s =
       let v = history s in
-      if layout y v <> layout y y0 then
-        invalid_arg
-          (fn
-         ^ ": history returned a value of another structure, dtype or shape \
-            than the state");
+      Nx.Ptree.same_leaves ~by:fn y ~this:"in the history" v
+        ~that:"in the state" y0;
       v
     in
     (* The memory: the last [pieces] accepted steps' pieces in a ring, each its

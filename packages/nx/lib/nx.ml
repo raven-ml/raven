@@ -8699,58 +8699,33 @@ module Ptree = struct
      hides inside this module. *)
   let stack_arrays = stack
 
-  let stack (type d) s (xs : _ list) =
-    let by = "Nx.Ptree.stack" in
-    match xs with
-    | [] -> invalid_argf "%s: no value" by
-    | x0 :: _ ->
-        let flats = List.map (flatten_by ~by s) xs in
-        let k0 = snd (List.hd flats) in
+  let stack s = function
+    | [] -> invalid_argf "Nx.Ptree.stack: no value"
+    | x0 :: rest as xs ->
+        let by = "Nx.Ptree.stack" in
         List.iteri
-          (fun i (_, k) ->
-            match
-              Skeleton.diff ~this:"in value 0" k0
-                ~that:(Printf.sprintf "in value %d" i) k
-            with
-            | Some m -> invalid_argf "%s: %s" by m
-            | None -> ())
-          flats;
-        let paths =
-          List.filter_map
-            (function Leaf p -> Some p | Report _ -> None)
-            (visits s x0)
-        in
+          (fun i x ->
+            let that = Printf.sprintf "in value %d" (i + 1) in
+            same_leaves ~by s ~this:"in value 0" x0 ~that x)
+          rest;
         (* The arrays at one path, one per value: the rows' transpose. *)
         let rec columns = function
           | [] :: _ | [] -> []
           | rows -> List.map List.hd rows :: columns (List.map List.tl rows)
         in
-        let column p (arrays : d packed list) : d packed =
-          match arrays with
-          | [] -> assert false (* every value has an array at [p] *)
-          | P (type v s) (a0 : (v, s, d) tensor) :: rest ->
-              let like i (P a) : (v, s, d) tensor =
-                let i = i + 1 in
-                match D.equal_witness (dtype a0) (dtype a) with
-                | Some Type.Equal ->
-                    if shape a <> shape a0 then
-                      invalid_argf "%s: %a: %a in value 0, %a in value %d" by
-                        pp_path p pp_shape (shape a0) pp_shape (shape a) i;
-                    a
-                | None ->
-                    invalid_argf "%s: %a: %s in value 0, %s in value %d" by
-                      pp_path p (D.name (dtype a0)) (D.name (dtype a)) i
-              in
-              P (stack_arrays (a0 :: List.mapi like rest))
+        let column = function
+          | [] -> assert false (* every value has an array at each path *)
+          | P a0 :: rest ->
+              P (stack_arrays (a0 :: List.map (unpack (dtype a0)) rest))
         in
-        rebuild s ~like:x0
-          (List.map2 column paths (columns (List.map fst flats)))
+        let rows = List.map (fun x -> fst (flatten_by ~by s x)) xs in
+        rebuild s ~like:x0 (List.map column (columns rows))
 
   (* Refuses arrays of two shapes at one path. *)
   let same_shape ~by p a b =
     if shape a <> shape b then
-      invalid_argf "%s: %a: %a in the first value, %a in the second" by pp_path
-        p pp_shape (shape a) pp_shape (shape b)
+      invalid_argf "%s: %a: shape %a in the first value, %a in the second" by
+        pp_path p pp_shape (shape a) pp_shape (shape b)
 
   (* Where a 0-d result over [x]'s arrays lies: at the first array's
      placement in walk order, whole on each of its devices. *)
@@ -9005,14 +8980,15 @@ let inverse_cdf w u =
 let associative_scan ?axis:(a = 0) s f x =
   let by = "Nx.associative_scan" in
   let flat y =
-    let leaves, k = Ptree.flatten_by ~by s y in
-    (Array.of_list (List.map (fun (P t) -> Value.Any t) leaves), k)
+    fst (Ptree.flatten_by ~by s y)
+    |> List.map (fun (P t) -> Value.Any t)
+    |> Array.of_list
   in
   let structure states =
     Ptree.rebuild s ~like:x
       (Array.to_list (Array.map (fun (Value.Any t) -> P t) states))
   in
-  let states, skeleton = flat x in
+  let states = flat x in
   let axes = Array.map (fun (Value.Any t) -> axis ~by t a) states in
   Array.iteri
     (fun k (Value.Any t) ->
@@ -9025,20 +9001,11 @@ let associative_scan ?axis:(a = 0) s f x =
      shapes. The runs are slices, views that share the reads' memory, so a run
      [f] keeps stays readable after the call. *)
   let combine earlier later =
-    let ys, k = flat (f (structure earlier) (structure later)) in
-    (match
-       Ptree.Skeleton.diff ~this:"in f's result" k ~that:"in its operand"
-         skeleton
-     with
-    | Some m -> invalid_argf "%s: %s" by m
-    | None -> ());
-    Array.iter2
-      (fun (Value.Any u) (Value.Any v) ->
-        if not (D.equal (dtype u) (dtype v) && shape u = shape v) then
-          invalid_argf "%s: f returned %a for an operand of %a" by pp_value v
-            pp_value u)
-      earlier ys;
-    ys
+    let operand = structure earlier in
+    let y = f operand (structure later) in
+    Ptree.same_leaves ~by s ~this:"in f's result" y ~that:"in its operand"
+      operand;
+    flat y
   in
   if Array.length states = 0 then x
   else

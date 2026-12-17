@@ -157,31 +157,13 @@ let rec placed_alike stands name ~this ~that xs ys =
    same dtype and shape, as [this] and [that] name them, and the same placement
    where [placed] says what one stands for beside the other. *)
 let same_leaves ?placed name s ~this x ~that y =
-  let _, k = Ptree.flatten_by ~by:name s x
-  and _, k' = Ptree.flatten_by ~by:name s y in
-  Option.iter
-    (fun msg -> invalid_argf "%s: %s" name msg)
-    (Ptree.Skeleton.diff ~this k ~that k');
+  Ptree.same_leaves ~by:name s ~this x ~that y;
   let leaves x =
     List.rev (Ptree.fold s (fun p y acc -> (p, V y) :: acc) x [])
   in
-  let xs = leaves x and ys = leaves y in
-  List.iter2
-    (fun (p, V a) (_, V b) ->
-      if not (Nx.Dtype.equal (Nx.dtype a) (Nx.dtype b)) then
-        invalid_argf "%s: %s: %s %s, %s %s" name (path_name p)
-          (Nx.Dtype.name (Nx.dtype a))
-          this
-          (Nx.Dtype.name (Nx.dtype b))
-          that;
-      if Nx.shape a <> Nx.shape b then
-        invalid_argf "%s: %s: shape %s %s, %s %s" name (path_name p)
-          (Format.asprintf "%a" pp_shape (Nx.shape a))
-          this
-          (Format.asprintf "%a" pp_shape (Nx.shape b))
-          that)
-    xs ys;
-  Option.iter (fun stands -> placed_alike stands name ~this ~that xs ys) placed
+  Option.iter
+    (fun stands -> placed_alike stands name ~this ~that (leaves x) (leaves y))
+    placed
 
 (* The carry a step returned against the one it received. *)
 let same_carry name s ~received returned =

@@ -178,19 +178,9 @@ let reversible_heun = Reversible_heun
 
 (* Marches *)
 
-let layout y v =
-  ( Nx.Ptree.visits y v,
-    Nx.Ptree.fold y
-      (fun _ x acc -> (Nx.Dtype.name (Nx.dtype x), Nx.shape x) :: acc)
-      v [] )
-
 let checked fn what y v r =
-  if layout y r <> layout y v then
-    invalid_arg
-      (Printf.sprintf
-         "%s: the %s returned a value of another structure, dtype or shape \
-          than its state"
-         fn what);
+  Nx.Ptree.same_leaves ~by:fn y ~this:("in the " ^ what) r
+    ~that:"in its state" v;
   r
 
 let march y m ~steps ~drift ~diffusion w ~at y0 =

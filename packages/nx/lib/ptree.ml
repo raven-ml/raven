@@ -366,6 +366,30 @@ let flatten_by ~by s x =
   (List.rev f.leaves, Array.of_list (List.rev f.visits))
 
 let flatten s x = flatten_by ~by:"Nx.Ptree.flatten" s x
+
+(* The skeletons first, then the arrays, path by path. *)
+let same_leaves ~by s ~this x ~that y =
+  let xs, k = flatten_by ~by s x and ys, k' = flatten_by ~by s y in
+  (match Skeleton.diff ~this k ~that k' with
+  | Some m -> invalid_argf "%s: %s" by m
+  | None -> ());
+  let paths =
+    List.filter_map
+      (function Leaf p -> Some p | Report _ -> None)
+      (Array.to_list k)
+  in
+  let same p (P x, P y) =
+    let dx = Prim.dtype x and dy = Prim.dtype y in
+    if not (D.equal dx dy) then
+      invalid_argf "%s: %a: %s %s, %s %s" by pp_path p (D.name dx) this
+        (D.name dy) that;
+    let sx = Prim.shape x and sy = Prim.shape y in
+    if sx <> sy then
+      invalid_argf "%s: %a: shape %a %s, %a %s" by pp_path p Prim.pp_shape sx
+        this Prim.pp_shape sy that
+  in
+  List.iter2 same paths (List.combine xs ys)
+
 let skeleton ~by s x = Array.of_list (visits_by ~by s x)
 
 let map_by ~by s

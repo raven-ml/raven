@@ -5250,6 +5250,21 @@ module Ptree : sig
       entry point over structures names itself. {!fold} is
       [fold_by ~by:"Nx.Ptree.fold"]. *)
 
+  val same_leaves :
+    by:string -> ('s, 'd) t -> this:string -> 's -> that:string -> 's -> unit
+  (** [same_leaves ~by s ~this x ~that y] checks that [x] and [y] have equal
+      {!val-visits} and, at each path, arrays of one dtype and shape, walking
+      them as the function [by], as {!fold_by}. {!Skeleton.diff} compares visits
+      alone.
+
+      Raises [Invalid_argument] with the message of {!section-derived}, [by]
+      for [fn] and the phrases [this] and [that] for [in the first value] and
+      [in the second], for the first visit that differs. Where the visits are
+      equal, the message is for the first path whose arrays differ, its
+      dtypes before its shapes:
+      ["Jera.Ode.march: w: shape [3] in the field's value, [2] in its state"].
+  *)
+
   val stack : ('s, 'd) t -> 's list -> 's
   (** [stack s xs] is the value of [s] whose array at each path is the
       arrays of [xs] at that path, stacked by {!Nx.stack} along a new axis
@@ -5260,7 +5275,7 @@ module Ptree : sig
       {!section-derived} for the first difference, the values named
       [value 0] and [value i]; or if their arrays at a path differ in dtype
       or shape, as in
-      ["Nx.Ptree.stack: w: [2] in value 0, [3] in value 2"]. *)
+      ["Nx.Ptree.stack: w: shape [2] in value 0, [3] in value 2"]. *)
 
   (** {1:payloads Sets, dtypes and payloads}
 
@@ -5367,7 +5382,8 @@ module Ptree : sig
 
       The functions of two values raise [Invalid_argument] as {!map2} does, with
       their own name, and where the arrays at one path differ in shape, as in
-      ["Nx.Ptree.dot: w: [2; 3] in the first value, [3; 2] in the second"]. *)
+      ["Nx.Ptree.dot: w: shape [2; 3] in the first value, [3; 2] in the
+       second"]. *)
 
   val dot :
     ('s, 'd) t -> (float, 'c) dtype -> 's -> 's -> (float, 'c, 'd) tensor

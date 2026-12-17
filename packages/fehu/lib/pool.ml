@@ -57,21 +57,11 @@ let check_lanewise fn b what x =
 
 (* Observations [o], refused unless they have [like]'s visits, dtypes and
    shapes. *)
-let shaped_like fn b what ~like o =
-  let pick p x y =
-    if Nx.shape x <> Nx.shape y then
-      invalid_arg
-        (Format.asprintf "%s: the binding returned %s %a of shape %s, not %s"
-           fn what Nx.Ptree.Path.pp p (dims x) (dims y));
-    x
-  in
-  match Nx.Ptree.map2 (observations b) pick o like with
-  | o -> o
-  | exception Invalid_argument m
-    when String.starts_with ~prefix:"Nx.Ptree.map2" m ->
-      invalid_arg
-        (Printf.sprintf "%s: the binding returned %s unlike the last, %s" fn
-           what m)
+let shaped_like fn b what o ~that like =
+  Nx.Ptree.same_leaves ~by:fn (observations b)
+    ~this:("in the binding's " ^ what)
+    o ~that like;
+  o
 
 let usable fn t =
   match t.status with
@@ -128,7 +118,8 @@ let advance fn t a =
     b.step a
   in
   let next_observation =
-    shaped_like fn b "observation" ~like:t.observation next_observation
+    shaped_like fn b "observation" next_observation ~that:"in the last"
+      t.observation
   in
   check_lanewise fn b "reward" reward;
   check_lanewise fn b "terminated" terminated;
@@ -146,7 +137,8 @@ let advance fn t a =
     else
       let reset = b.reset adv.last (seeds (Episode.next_reset_key t.episode)) in
       let reset =
-        shaped_like fn b "reset observation" ~like:next_observation reset
+        shaped_like fn b "reset observation" reset ~that:"in its step's"
+          next_observation
       in
       Nx.Ptree.map2 (observations b)
         (fun _ r o ->

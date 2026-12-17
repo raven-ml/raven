@@ -252,4 +252,8 @@ end
 
 val flatten_by : by:string -> ('s, 'd) t -> 's -> 'd packed list * Skeleton.t
 val flatten : ('s, 'd) t -> 's -> 'd packed list * Skeleton.t
+
+val same_leaves :
+  by:string -> ('s, 'd) t -> this:string -> 's -> that:string -> 's -> unit
+
 val rebuild : ('s, 'd) t -> like:'s -> 'd packed list -> 's
