@@ -1651,7 +1651,8 @@ value caml_rig_submit(value v_s, value v_c) {
 /* Committing */
 
 /* Commits [d]'s submitted work under the turn ([rig_commit_fn]), unless it
-   is committed. The mutex is held, the turn free. */
+   is committed, as it always is for a driver without [commit]. The mutex is
+   held, the turn free. */
 static int commit(struct rig_device *d) {
   uint64_t v = atomic_load(&d->line->submitted);
   if (atomic_load(&d->committed) >= v) return SUBMIT_OK;

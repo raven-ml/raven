@@ -24,7 +24,7 @@
     device's queues, [submit] places them on the queues as the work of the next
     value of the device's timeline, and [commit] lets that work run. [settle]
     writes the times of work that ran, [measures] its counters, and [trim] gives
-    back what the queues grew into. A driver may leave any of these three
+    back what the queues grew into. A driver may leave [commit] and those three
     [NULL].
 
     A device reports progress in its {e timeline word}, eight bytes of memory
@@ -360,11 +360,11 @@ type 'region facts = {
     ([Rig.Submission.side]). A driver must decide again on each call
     what it derives from them.
 
-    A driver whose [submit] always returns [RIG_COMMITTED] is never asked
-    to commit. Every other driver must commit on its own at least once every
-    [k] values it receives, so that the word shows each value at most [k]
-    values late while work is submitted. [k] is the driver's own constant,
-    which rig does not read, and the driver's interface states it.
+    A driver whose [submit] always returns [RIG_COMMITTED] is never asked to
+    commit, and sets [commit] to [NULL]. Every other driver must commit on its
+    own at least once every [k] values it receives, so that the word shows each
+    value at most [k] values late while work is submitted. [k] is the driver's
+    own constant, which rig does not read, and the driver's interface states it.
 
     A driver must keep three properties:
     {ul

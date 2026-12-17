@@ -56,16 +56,8 @@ value caml_rig_nv_set_rank_byte(value v_rank) {
 
 /* Making a device */
 
-/* Each value's hand-over writes its release: a commit does nothing. */
-static int rig_nv_commit(void *self, uint64_t v, const char **failure) {
-  (void)self;
-  (void)v;
-  (void)failure;
-  return RIG_OK;
-}
-
 static const struct rig_driver driver = {rig_nv_room, rig_nv_submit,
-                                         rig_nv_commit, rig_nv_settle, NULL,
+                                         NULL, rig_nv_settle, NULL,
                                          rig_nv_trim};
 
 /* A device whose timeline word is the host's 64-bit word at [v_word], the

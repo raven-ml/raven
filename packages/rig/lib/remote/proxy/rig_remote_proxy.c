@@ -286,16 +286,8 @@ no_memory:
   return RIG_FAILED;
 }
 
-/* Each value's hand-over sends its message: a commit does nothing. */
-static int proxy_commit(void *self, uint64_t v, const char **failure) {
-  (void)self;
-  (void)v;
-  (void)failure;
-  return RIG_OK;
-}
-
-static const struct rig_driver proxy_driver = {proxy_room, proxy_submit,
-                                               proxy_commit, NULL, NULL, NULL};
+static const struct rig_driver proxy_driver = {proxy_room, proxy_submit, NULL,
+                                               NULL, NULL, NULL};
 
 /* Stubs */
 

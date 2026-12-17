@@ -195,7 +195,8 @@ typedef int rig_submit_fn(void *self, uint64_t v, const struct rig_wait *waits,
                          const char **failure);
 
 /* Commits the device's work up to [v] (rig_edge.mli, The C functions:
-   [commit]). A failure sets [*failure] as a submission's. */
+   [commit]). A failure sets [*failure] as a submission's. A driver whose
+   every submission answers RIG_COMMITTED sets [commit] to NULL. */
 typedef int rig_commit_fn(void *self, uint64_t v, const char **failure);
 
 /* Writes the times of [v], whose submission was given [times], unless the
