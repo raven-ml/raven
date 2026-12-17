@@ -286,8 +286,7 @@ let casts16 dt () = Casts16.law (snd (on_gpu ())) dt
    its kernels lack float64. *)
 let widened_zeros cs =
   let d, s = on_gpu () in
-  let wide (Widened_zeros.Case c) = Nx.Dtype.equal c.wide Nx.float64 in
-  Widened_zeros.laws s (List.filter (fun c -> has_float64 d || not (wide c)) cs)
+  Widened_zeros.laws ~float64:(has_float64 d) s cs
 
 (* The attention law on the GPU, a float64 case discarded where its kernels
    lack float64. *)

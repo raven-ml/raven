@@ -44,52 +44,35 @@ let operand_name = function
   | Times -> "x' * y'"
   | Square -> "y' * y'"
 
-(* Each widening, as a case's maker. *)
-type make = {
-  name : string;
-  make :
-    z:float ->
-    operand:operand ->
-    cmp:cmp ->
-    zero_first:bool ->
-    value_first:bool ->
-    use:use ->
-    narrowed:bool ->
-    n:int ->
-    pattern:float array ->
-    t;
-}
+type widening = W : (float, 'a) Nx.dtype * (float, 'b) Nx.dtype -> widening
 
-let widening name narrow wide =
-  let make ~z ~operand ~cmp ~zero_first ~value_first ~use ~narrowed ~n ~pattern
-      =
-    Case
-      {
-        narrow;
-        wide;
-        z;
-        operand;
-        cmp;
-        zero_first;
-        value_first;
-        use;
-        narrowed;
-        n;
-        pattern;
-      }
-  in
-  { name; make }
+let make (W (narrow, wide)) ~z ~operand ~cmp ~zero_first ~value_first ~use
+    ~narrowed ~n ~pattern =
+  Case
+    {
+      narrow;
+      wide;
+      z;
+      operand;
+      cmp;
+      zero_first;
+      value_first;
+      use;
+      narrowed;
+      n;
+      pattern;
+    }
 
 let widenings =
   [
-    widening "float16 to float32" Nx.float16 Nx.float32;
-    widening "bfloat16 to float32" Nx.bfloat16 Nx.float32;
-    widening "float16 to float64" Nx.float16 Nx.float64;
-    widening "bfloat16 to float64" Nx.bfloat16 Nx.float64;
-    widening "float32 to float64" Nx.float32 Nx.float64;
+    W (Nx.float16, Nx.float32);
+    W (Nx.bfloat16, Nx.float32);
+    W (Nx.float16, Nx.float64);
+    W (Nx.bfloat16, Nx.float64);
+    W (Nx.float32, Nx.float64);
   ]
 
-let widening_name (Case { narrow; wide; _ }) =
+let widening_name (W (narrow, wide)) =
   Format.asprintf "%a to %a" Nx.pp_dtype narrow Nx.pp_dtype wide
 
 let pp ppf
@@ -104,12 +87,14 @@ let pp ppf
          narrowed;
          n;
          pattern;
-         _;
-       } as c) =
+         narrow;
+         wide;
+       }) =
   let a, b = if zero_first then ("z", "s") else ("s", "z") in
   Format.fprintf ppf
     "%s, z = %h, s = %s, m = where (%s %s %s) %s, %s%s, %d of [%a]"
-    (widening_name c) z (operand_name operand) a (cmp_name cmp) b
+    (widening_name (W (narrow, wide)))
+    z (operand_name operand) a (cmp_name cmp) b
     (if value_first then "s z" else "z s")
     (use_name use)
     (if narrowed then ", narrowed" else "")
@@ -142,7 +127,7 @@ let gen =
    and+ narrowed = bool
    and+ n = of_list lengths
    and+ pattern = array ~size:(int_range 1 4) value in
-   w.make ~z ~operand ~cmp ~zero_first ~value_first ~use ~narrowed ~n ~pattern)
+   make w ~z ~operand ~cmp ~zero_first ~value_first ~use ~narrowed ~n ~pattern)
   |> with_pp pp
 
 (* For each widening, [z < x' ? z : x'] at [z = 0.] with each use, and of a
@@ -154,7 +139,7 @@ let examples =
   let at w ~z ~operand ~zero_first ~value_first ~use ~pattern =
     List.map
       (fun n ->
-        w.make ~z ~operand ~cmp:Lt ~zero_first ~value_first ~use ~narrowed:true
+        make w ~z ~operand ~cmp:Lt ~zero_first ~value_first ~use ~narrowed:true
           ~n ~pattern)
       [ 1; 32 ]
   in
@@ -168,12 +153,15 @@ let examples =
           [ (true, true); (true, false); (false, true); (false, false) ])
       constants
   in
-  List.concat_map
-    (fun w ->
-      if List.mem w.name [ "float16 to float32"; "float32 to float64" ] then
-        nans w
-      else [])
-    widenings
+  nans (W (Nx.float16, Nx.float32))
+  @ nans (W (Nx.float32, Nx.float64))
+  @ List.map
+      (fun n ->
+        make
+          (W (Nx.float16, Nx.float32))
+          ~z:0. ~operand:Widened ~cmp:Lt ~zero_first:true ~value_first:false
+          ~use:Alone ~narrowed:true ~n ~pattern:[| -0. |])
+      (List.filter (fun n -> n <> 1 && n <> 32) lengths)
   @ List.concat_map
       (fun w ->
         List.concat_map
@@ -244,7 +232,7 @@ let eager (Case c as case) =
   if c.narrowed then read (List.map (Nx.cast c.narrow) floats, flags)
   else read (floats, flags)
 
-let check (Case c as case) compiled =
+let check supported (Case c as case) compiled =
   let seen = Array.sub c.pattern 0 (min c.n (Array.length c.pattern)) in
   let reached = Array.exists (fun x -> 1. /. x = Float.neg_infinity) seen in
   List.iter
@@ -255,9 +243,11 @@ let check (Case c as case) compiled =
     (fun u -> cover ("-0. selected " ^ use_name u) (reached && c.use = u))
     uses;
   List.iter
-    (fun w ->
-      cover ("-0. from " ^ w.name) (reached && widening_name case = w.name))
-    widenings;
+    (fun (W (narrow, wide) as w) ->
+      cover
+        ("-0. from " ^ widening_name w)
+        (reached && Nx.Dtype.equal c.narrow narrow && Nx.Dtype.equal c.wide wide))
+    supported;
   List.iter
     (fun o ->
       cover ("-0. compared as " ^ operand_name o) (reached && c.operand = o))
@@ -271,5 +261,12 @@ let check (Case c as case) compiled =
   List.iter2 (fun e y -> equal ~msg:"a float result" bits_t e y) floats' floats;
   List.iter2 (fun e y -> equal ~msg:"a flag" codes_t e y) flags' flags
 
-let laws (module S : Nx.Devices) cs =
-  Batch.each (call (module S)) (fun c compiled -> check c (compiled ())) cs
+let laws ~float64 (module S : Nx.Devices) cs =
+  let supports dt = float64 || not (Nx.Dtype.equal dt Nx.float64) in
+  let supported = List.filter (fun (W (_, wide)) -> supports wide) widenings in
+  let cs = List.filter (fun (Case c) -> supports c.wide) cs in
+  assume (cs <> []);
+  Batch.each
+    (call (module S))
+    (fun c compiled -> check supported c (compiled ()))
+    cs

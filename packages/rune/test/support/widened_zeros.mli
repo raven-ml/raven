@@ -56,10 +56,12 @@ val examples : t list
     each product [s], alone, [z < s ? s : z] at [z = -0.] and [s < z ? s : z] at
     [z = 0.], over [-0.] and [0.]; and for float16 through float32 and float32
     through float64, at 1 and 32 elements, [x' * y'] compared with each of [±1.]
-    and [±infinity] in each order, alone, each arm first, over NaN. *)
+    and [±infinity] in each order, alone, each arm first, over NaN. A widening
+    from float16 to float32 selects [-0.] at every other length of {!gen}. *)
 
-val laws : (module Nx.Devices) -> t list -> unit
-(** [laws s cs] checks that each case's call, compiled on [s]'s first device,
-    gives eager's bits on the host, the cases compiled as one program
+val laws : float64:bool -> (module Nx.Devices) -> t list -> unit
+(** [laws ~float64 s cs] checks that each case's call, compiled on [s]'s first
+    device, gives eager's bits on the host, the cases compiled as one program
     ({!Batch.each}). It covers [-0.] at each length, use, widening and operand,
-    and a NaN compared with each of [±1.] and [±infinity]. *)
+    and a NaN compared with each of [±1.] and [±infinity]. With [float64:false]
+    it excludes widenings to float64 from both the calls and their coverage. *)

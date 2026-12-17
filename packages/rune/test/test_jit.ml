@@ -10025,7 +10025,7 @@ let () =
                "a selection of a zero and a widened float or a product of them \
                 gives eager's bits"
                (Batch.drawn 8 Widened_zeros.gen)
-               (Widened_zeros.laws (module Nx.Host));
+               (Widened_zeros.laws ~float64:true (module Nx.Host));
              test "a selection of a minimum against its constant is exact"
                test_nested_minimum;
              test "roundeven is exact" test_roundeven;
