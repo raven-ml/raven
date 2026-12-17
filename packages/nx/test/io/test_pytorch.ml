@@ -490,6 +490,39 @@ let torch_files =
            equal (list string) [ "weight" ] (Archive.names (model ckpt));
            equal value weight (Tensor (find (model ckpt) "weight"));
            equal value beside (field "beside" ckpt)));
+      test
+        "a Parameter, a tensor and a Buffer with Python attributes load as \
+         tensors" (fun () ->
+          equal value
+            (Dict
+               [
+                 (String "weight", f32 [| 1; 4 |] [| 0.; 1.; 2.; 3. |]);
+                 (String "scale", f32 [| 1 |] [| 2. |]);
+                 (String "mean", f32 [| 1 |] [| 3. |]);
+               ])
+            (Nx_io_unix.load (fixture "pt_attributes.pt") Nx_io.Pytorch.decode
+            |> Result.error_to_failure));
+      cases "a tensor with attributes that torch builds otherwise is an object"
+        ~id:fst
+        [
+          ( "a tensor of a class of its own",
+            ( global "torch._utils" "_rebuild_tensor",
+              global "m" "Image",
+              tuple [ pid "0" 4; int1 0; int1 4 ^ "\x85"; int1 1 ^ "\x85" ] ) );
+          ( "a sparse tensor",
+            ( global "torch._utils" "_rebuild_sparse_tensor",
+              global "torch" "Tensor",
+              ")" ) );
+          ( "a call that makes no tensor",
+            (global "builtins" "set", global "torch" "Tensor", "]\x85") );
+        ]
+        (fun (_, (build, class_, args)) ->
+          equal value (Object "torch._tensor._rebuild_from_type_v2")
+            (load_pickle ~storages:four
+               (pickle
+                  (global "torch._tensor" "_rebuild_from_type_v2"
+                  ^ tuple [ build; class_; args; "}" ]
+                  ^ "R"))));
       test "a storage whose CRC-32 does not match fails, mapped as it is"
         (fun () ->
           let s = read (fixture "pt_views.pt") in
@@ -924,6 +957,11 @@ let tensor_cases =
           ( "a Parameter of no tensor",
             ( global "torch._utils" "_rebuild_parameter"
               ^ tuple [ "N"; "\x88"; odict ]
+              ^ "R",
+              "does not take" ) );
+          ( "a Parameter without its state",
+            ( global "torch._utils" "_rebuild_parameter_with_state"
+              ^ tuple [ rebuild "0" 4; "\x88"; odict ]
               ^ "R",
               "does not take" ) );
           ( "a storage class torch lacks",

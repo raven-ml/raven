@@ -755,8 +755,10 @@ end
       options;
     - [torch.Size] as a list, [builtins.set] and [frozenset] as sets, and
       [complex], [bytes], [bytearray] and [_codecs.encode] as their values;
-    - [torch._utils._rebuild_tensor], [_v2], [_v3] and [_rebuild_parameter] as
-      tensors.
+    - [torch._utils._rebuild_tensor], [_v2], [_v3], [_rebuild_parameter] and
+      [_rebuild_parameter_with_state] as tensors, and so
+      [torch._tensor._rebuild_from_type_v2] of one of the first three where the
+      type is [torch.Tensor].
 
     It refuses a call of the vocabulary that is given anything else. Any other
     call, such as a numpy scalar's, a config's or a module's, is an {e opaque}
@@ -783,8 +785,8 @@ end
     Storages of float64, float32, float16, bfloat16, float8_e4m3fn, float8_e5m2,
     the integers of 8 to 64 bits, complex and bool load at that dtype, and other
     dtypes as bytes at [uint8], with a last axis of an element's bytes when
-    wider than one. A tensor's [requires_grad], [Parameter] class and device are
-    not kept.
+    wider than one. A tensor's [requires_grad], device and Python attributes are
+    not kept, nor is a [Parameter]'s class.
 
     This reads a checkpoint [{"model": state_dict, "args": args}] whose [args],
     a dict or a [Namespace], holds an option [dim]:

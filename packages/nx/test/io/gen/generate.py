@@ -658,6 +658,12 @@ def pytorch_fixtures():
     }.items():
         torch.save({"model": module.state_dict(), "beside": beside},
                    f"pt_beside_{name}.pt")
+    # A Parameter, a tensor and a Buffer, each with Python attributes.
+    param = torch.nn.Parameter(torch.arange(4, dtype=torch.float32).view(1, 4))
+    scale = torch.tensor([2.0])
+    param.decay, scale.decay = False, False
+    torch.save({"weight": param, "scale": scale,
+                "mean": torch.nn.Buffer(torch.tensor([3.0]))}, "pt_attributes.pt")
     # CRCs off.
     torch.serialization.set_crc32_options(False)
     torch.save({"w": torch.arange(4, dtype=torch.float32)}, "pt_nocrc.pt")

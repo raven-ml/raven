@@ -427,7 +427,25 @@ let vocabulary =
     "torch._utils._rebuild_tensor_v2";
     "torch._utils._rebuild_tensor_v3";
     "torch._utils._rebuild_parameter";
+    "torch._utils._rebuild_parameter_with_state";
   ]
+
+(* [applied c] is what [c] calls and on what. PyTorch writes a Parameter or a
+   plain tensor that has Python attributes as a call given them, and [applied]
+   is then the call that builds it without them. A tensor of another class may
+   mean something else by its elements, and is opaque. *)
+let applied (c : P.call) =
+  match (c.fn, c.args) with
+  | ( Global "torch._utils._rebuild_parameter_with_state",
+      [| data; grad; hooks; _ |] ) ->
+      (P.Global "torch._utils._rebuild_parameter", [| data; grad; hooks |])
+  | ( Global "torch._tensor._rebuild_from_type_v2",
+      [|
+        Global f as fn; Global "torch.Tensor"; Node { kind = Tuple args; _ }; _;
+      |] )
+    when String.starts_with ~prefix:"torch._utils._rebuild_tensor" f ->
+      (fn, args)
+  | fn_args -> fn_args
 
 (* [value l ~depth ~at v] is the value of [v], which the node made at byte [at]
    holds. Each node is read once, from the pickle's value down, so a part that
@@ -499,16 +517,17 @@ and node l ~depth (n : P.node) =
       | Global g | Object g -> Object g
       | _ -> fail l.ctx n.at "an object of a value that is no class")
   | Call c -> (
-      match value c.fn with
-      | Global g when List.mem g vocabulary -> call l n c g value entries
+      let fn, args = applied c in
+      match value fn with
+      | Global g when List.mem g vocabulary -> call l n c g args value entries
       | Global g | Object g -> Object g
       | _ -> fail l.ctx n.at "a call of a value that is not callable")
 
-(* [call l n c g value entries] is what the call [c] of the vocabulary's [g]
-   builds, refused if it has an argument, a state, items or entries [g] does not
-   take. Python gives a call its arguments as they are then, so one that gains
-   items later is refused. *)
-and call l n c g value entries =
+(* [call l n c g args value entries] is what the call [c] of the vocabulary's
+   [g] to [args] builds, refused if it has an argument, a state, items or
+   entries [g] does not take. Python gives a call its arguments as they are
+   then, so one that gains items later is refused. *)
+and call l n c g args value entries =
   let refuse () =
     fail l.ctx n.at "%s with arguments, items or a state it does not take" g
   in
@@ -519,8 +538,8 @@ and call l n c g value entries =
     | P.Node a when a.changed > n.at -> refuse ()
     | _ -> ()
   in
-  Array.iter finished c.args;
-  match (g, Array.to_list c.args) with
+  Array.iter finished args;
+  match (g, Array.to_list args) with
   | ( ( "torch._utils._rebuild_tensor" | "torch._utils._rebuild_tensor_v2"
       | "torch._utils._rebuild_tensor_v3" ),
       Node { kind = Persistent i; _ } :: args ) -> (
