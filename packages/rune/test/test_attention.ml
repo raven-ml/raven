@@ -1625,8 +1625,10 @@ let pp_rows ppf (d, c, starts, (n, _, rows)) =
     n (ints rows)
 
 (* Law: a table read by rows has the bits of the table they gather, eagerly and
-   compiled, and so does its gradient. *)
-let law_rows (D (dt, acc), c, starts, (n, entries, rows)) =
+   compiled, and so does its eager gradient. The compiled gradient adds the same
+   products as the eager one in an order the compiler chooses, so it is that
+   gradient within [law_grad]'s tolerances. *)
+let law_rows ((D (dt, acc) as d), c, starts, (n, entries, rows)) =
   let pages = c.tk / Option.get c.page in
   cover "repeated rows" (rows.(0) = rows.(1));
   cover "a row outside the table" (Array.exists (fun r -> r < 0 || r >= n) rows);
@@ -1658,18 +1660,19 @@ let law_rows (D (dt, acc), c, starts, (n, entries, rows)) =
     in
     Rune.grad T.(list tensor) loss
   in
-  let jit_grad f =
-    Rune.jit T.(list tensor @-> returns (list tensor)) (grad f)
-  in
-  List.iter2 (same_bits "gradient")
-    (grad picked [ q; k; v ])
-    (grad by_rows [ q; k; v ]);
+  let g = grad by_rows [ q; k; v ] in
+  List.iter2 (same_bits "gradient") (grad picked [ q; k; v ]) g;
   Rune_support.Compiled.here ();
   both "compiled" (compiled picked q k v) (compiled by_rows q k v);
+  let tol = if is_float64 d then 1e-9 else 1e-3 in
+  let close = array (float_rel ~rel:tol ~abs:tol) in
   List.iter2
-    (same_bits "compiled gradient")
-    (jit_grad picked [ q; k; v ])
-    (jit_grad by_rows [ q; k; v ])
+    (fun g g' ->
+      equal ~msg:"compiled gradient" close (Nx.to_array g) (Nx.to_array g'))
+    g
+    (Rune.jit
+       T.(list tensor @-> returns (list tensor))
+       (grad by_rows) [ q; k; v ])
 
 (* Law: lanes of their own starts, rows and tables or pools, mapped by vmap, are
    each lane's call, bit for bit: vmap reads lanes' tables as one table of every
@@ -2161,8 +2164,8 @@ let () =
              cases "the gradient by central differences, zero outside the range"
                ~id:start_grad_id start_grad_cases start_grads;
              prop ~examples:rows_examples ~count:6
-               "rows have the bits of the table they gather, and so does the \
-                gradient"
+               "rows have the bits of the table they gather, and their \
+                gradient compiled is eager's"
                (Gen.with_pp pp_rows (rows_case pairs))
                law_rows;
              prop ~examples:rows_examples ~count:60
