@@ -1340,7 +1340,10 @@ val bitcast : t -> Dtype.t -> t
 val commit_dtype : ?default_int:Dtype.t -> t -> Dtype.t
 (** [commit_dtype x] is the type [x] is stored as: a weak integer commits to the
     narrowest type holding its bounds ({!Dtype.commit_int}), a weak float to its
-    default ({!Dtype.strong}). *)
+    default ({!Dtype.strong}).
+
+    Raises [Invalid_argument] if [x] is a weak integer and [default_int] is not
+    in {!Dtype.ints}, or [x]'s bounds are one value no 64-bit integer holds. *)
 
 val widens : t -> bool
 (** [widens x] is [true] iff [x] casts its source to a type of more bytes that
