@@ -940,6 +940,48 @@ let reaping pid f =
       reap pid;
       Printexc.raise_with_backtrace e bt
 
+let process_status =
+  let pp ppf = function
+    | Unix.WEXITED n -> Format.fprintf ppf "exited %d" n
+    | Unix.WSIGNALED n ->
+        Format.fprintf ppf "killed by %s" (Sys.signal_to_string n)
+    | Unix.WSTOPPED n ->
+        Format.fprintf ppf "stopped by %s" (Sys.signal_to_string n)
+  in
+  Windtrap.Testable.make ~pp ~equal:( = )
+
+let after_fork (r, w) pid child =
+  match pid with
+  | 0 ->
+      Unix.close r;
+      let lines = try child () with e -> [ Printexc.to_string e ] in
+      let oc = Unix.out_channel_of_descr w in
+      List.iter (fun l -> output_string oc (l ^ "\n")) lines;
+      close_out oc;
+      Unix._exit 0
+  | pid ->
+      Unix.close w;
+      let ic = Unix.in_channel_of_descr r in
+      Fun.protect ~finally:(fun () -> close_in ic) @@ fun () ->
+      if pid < 0 then Windtrap.fail "the callback did not fork";
+      let lines, status =
+        reaping pid @@ fun () ->
+        let lines = In_channel.input_lines ic in
+        (lines, snd (Unix.waitpid [] pid))
+      in
+      Windtrap.equal ~msg:"the child" process_status (Unix.WEXITED 0) status;
+      lines
+
+let in_child child =
+  needs_fork ();
+  let r, w = Unix.pipe ~cloexec:true () in
+  match Unix.fork () with
+  | pid -> after_fork (r, w) pid child
+  | exception e ->
+      Unix.close r;
+      Unix.close w;
+      raise e
+
 (* The system's refusal of a socket bound to the loopback, if it refuses one:
    EPERM or EACCES, where any other answer leaves the test to fail. *)
 let refused () =

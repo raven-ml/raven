@@ -558,6 +558,28 @@ val reaping : int -> (unit -> 'a) -> 'a
     exception again with its backtrace. A test that ends early so leaves no
     child. *)
 
+val process_status : Unix.process_status Windtrap.testable
+(** [process_status] compares how two processes ended and names signals. *)
+
+val in_child : (unit -> string list) -> string list
+(** [in_child f] runs [f ()] in a forked child. The child writes each string of
+    the result followed by a newline, or the exception if [f] raises. It exits
+    without running exit handlers. The parent reads the lines with
+    [In_channel.input_lines].
+
+    Skips as {!needs_fork} does and fails unless the child exits with code zero.
+    An interrupted wait reaps the child as {!reaping} does. *)
+
+val after_fork :
+  Unix.file_descr * Unix.file_descr ->
+  int ->
+  (unit -> string list) ->
+  string list
+(** [after_fork pipe pid f] is {!in_child} for a test that must fork inside a
+    callback. Call {!needs_fork} and make [pipe] with [Unix.pipe] before the
+    fork. Both processes pass the result [pid] of [Unix.fork] and both ends of
+    [pipe], which [after_fork] closes. *)
+
 val needs_loopback : unit -> unit
 (** [needs_loopback ()] skips the running test where the system refuses this
     process a TCP socket bound to [127.0.0.1], as opam's sandbox on macOS does:

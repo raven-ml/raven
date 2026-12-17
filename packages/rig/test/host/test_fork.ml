@@ -13,32 +13,6 @@ module B = Rig.Buffer
 module Sub = Rig.Submission
 module S = Rig_host_support
 
-let status = function
-  | Unix.WEXITED n -> Printf.sprintf "exited %d" n
-  | Unix.WSIGNALED n -> "killed by " ^ Sys.signal_to_string n
-  | Unix.WSTOPPED n -> "stopped by " ^ Sys.signal_to_string n
-
-(* Runs [child] in a forked child and is what it returned: the child writes its
-   answer to a pipe and leaves without running this process's exit. *)
-let in_child child =
-  Rig_support.needs_fork ();
-  let r, w = Unix.pipe () in
-  match Unix.fork () with
-  | 0 ->
-      Unix.close r;
-      let lines = try child () with e -> [ Printexc.to_string e ] in
-      let oc = Unix.out_channel_of_descr w in
-      List.iter (fun l -> output_string oc (l ^ "\n")) lines;
-      close_out oc;
-      Unix._exit 0
-  | pid ->
-      Unix.close w;
-      let ic = Unix.in_channel_of_descr r in
-      let lines = In_channel.input_lines ic in
-      close_in ic;
-      let _, status = Unix.waitpid [] pid in
-      (lines, status)
-
 let obj =
   lazy
     (S.fixture
@@ -89,22 +63,21 @@ let affine image ~n ~a ~c =
 let n = 1 lsl 16
 
 let test_child () =
-  (* Skips on Windows before any setup; [in_child] asks again once the pool's
-     threads run. *)
+  (* Skips on Windows before any setup; [Rig_support.in_child] asks again once
+     the pool's threads run. *)
   Rig_support.needs_fork ();
   let image = load (Lazy.force obj) in
   equal ~msg:"the parent's launch" string "right" (affine image ~n ~a:3 ~c:1);
   (* The child links an object of its own, which no image of its parent's
      shares. *)
-  let lines, ended =
-    in_child (fun () ->
+  let lines =
+    Rig_support.in_child (fun () ->
         let lost = Option.value ~default:"not lost" (Rig.lost Rig.host) in
         let parents = affine image ~n ~a:5 ~c:2 in
         let own = load (S.fresh (Lazy.force obj)) in
         let linked = if entry own = entry image then "shared" else "its own" in
         [ lost; parents; linked; affine own ~n ~a:7 ~c:3 ])
   in
-  equal string "exited 0" (status ended);
   equal (list string) [ "not lost"; "right"; "its own"; "right" ] lines;
   equal ~msg:"the parent's launch after the fork" string "right"
     (affine image ~n ~a:11 ~c:4)

@@ -153,36 +153,6 @@ let case (module G : Gpu) held cut () =
     "GPU lost: " ^ string_of_bool (Rig.lost d <> None);
   ]
 
-let status = function
-  | Unix.WEXITED n -> Printf.sprintf "exited %d" n
-  | Unix.WSIGNALED n -> Printf.sprintf "killed by signal %d" n
-  | Unix.WSTOPPED n -> Printf.sprintf "stopped by signal %d" n
-
-(* Runs [f] in a child and is the lines it returned, or the exception it raised.
-   A wait for the child that the test's timeout ends kills it. *)
-let in_child f =
-  Rig_support.needs_fork ();
-  let r, w = Unix.pipe ~cloexec:true () in
-  match Unix.fork () with
-  | 0 ->
-      Unix.close r;
-      let lines = try f () with e -> [ Printexc.to_string e ] in
-      let oc = Unix.out_channel_of_descr w in
-      List.iter (fun l -> output_string oc (l ^ "\n")) lines;
-      close_out oc;
-      Unix._exit 0
-  | pid ->
-      Unix.close w;
-      let ic = Unix.in_channel_of_descr r in
-      let lines, ended =
-        Fun.protect ~finally:(fun () -> close_in ic) @@ fun () ->
-        Rig_support.reaping pid @@ fun () ->
-        let lines = In_channel.input_lines ic in
-        (lines, snd (Unix.waitpid [] pid))
-      in
-      equal ~msg:"the child" string "exited 0" (status ended);
-      lines
-
 let gpus =
   [ ((module Rig_amd_support : Gpu), amd); ((module Rig_nv_support : Gpu), nv) ]
 
@@ -199,7 +169,7 @@ let tests =
             "terminal: true true true";
             "GPU lost: false";
           ]
-          (in_child (case (module G) held cut))
+          (Rig_support.in_child (case (module G) held cut))
       in
       [
         test (G.class_ ^ ": the agent dies") (check `Kill);

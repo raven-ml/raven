@@ -19,36 +19,8 @@ let count call p = List.length (List.filter (( = ) call) (P.log p))
 let failure () = Option.value ~default:"none" (Rig.failure ())
 let reason d = Option.value ~default:"not lost" (Rig.lost d)
 
-let status = function
-  | Unix.WEXITED n -> Printf.sprintf "exited %d" n
-  | Unix.WSIGNALED n -> "killed by " ^ Sys.signal_to_string n
-  | Unix.WSTOPPED n -> "stopped by " ^ Sys.signal_to_string n
-
-(* Runs [child] in a forked child and is what it returned: the child writes its
-   answer to a pipe and leaves without running this process's exit. *)
-let in_child child =
-  let r, w = Unix.pipe () in
-  Support.needs_fork ();
-  match Unix.fork () with
-  | 0 ->
-      Unix.close r;
-      let lines = try child () with e -> [ Printexc.to_string e ] in
-      let oc = Unix.out_channel_of_descr w in
-      List.iter (fun l -> output_string oc (l ^ "\n")) lines;
-      close_out oc;
-      Unix._exit 0
-  | pid ->
-      Unix.close w;
-      let ic = Unix.in_channel_of_descr r in
-      Fun.protect ~finally:(fun () -> close_in ic) @@ fun () ->
-      Support.reaping pid @@ fun () ->
-      let lines = In_channel.input_lines ic in
-      let _, status = Unix.waitpid [] pid in
-      (lines, status)
-
 let child_case expected child () =
-  let lines, ended = in_child child in
-  equal string "exited 0" (status ended);
+  let lines = Support.in_child child in
   equal (list string) expected lines
 
 (* [child_case], but on Windows, which has no fork, [child] runs in this
@@ -61,8 +33,7 @@ let isolated expected child () =
 (* A walk's child answers a line per run, which [line n] states for its [n]-th;
    it lands at least once. *)
 let walk_case line child () =
-  let lines, ended = in_child child in
-  equal string "exited 0" (status ended);
+  let lines = Support.in_child child in
   equal (list string)
     (List.init (List.length lines) (fun n -> line (n + 1)))
     lines;
@@ -438,7 +409,7 @@ let test_release_unclaimed () =
       Support.reaping pid @@ fun () ->
       let err = In_channel.input_all ic in
       let _, ended = Unix.waitpid [] pid in
-      equal string (status (Unix.WSIGNALED Sys.sigabrt)) (status ended);
+      equal Support.process_status (Unix.WSIGNALED Sys.sigabrt) ended;
       equal string "Fatal error: rig_buffer_release: no read claim to end\n" err
 
 (* fail *)

@@ -49,28 +49,6 @@ let close_one () =
   Rig.close d;
   (d, p)
 
-(* [in_child child] runs [child] in a forked child, which holds what it opened
-   until it ends, and is the lines it returned, with how it ended. The child
-   writes them to a pipe and leaves without running this process's exit. *)
-let in_child child =
-  Support.needs_fork ();
-  let r, w = Unix.pipe () in
-  match Unix.fork () with
-  | 0 ->
-      Unix.close r;
-      let lines = try child () with e -> [ Printexc.to_string e ] in
-      let oc = Unix.out_channel_of_descr w in
-      List.iter (fun l -> output_string oc (l ^ "\n")) lines;
-      close_out oc;
-      Unix._exit 0
-  | pid ->
-      Unix.close w;
-      let ic = Unix.in_channel_of_descr r in
-      Fun.protect ~finally:(fun () -> close_in ic) @@ fun () ->
-      Support.reaping pid @@ fun () ->
-      let lines = In_channel.input_lines ic in
-      (lines, snd (Unix.waitpid [] pid))
-
 let answer = function Ok d -> "Ok " ^ Rig.name d | Error _ -> "Error"
 
 (* The first failure, made in a child, is a software device lost with every
@@ -80,8 +58,8 @@ let answer = function Ok d -> "Ok " ^ Rig.name d | Error _ -> "Error"
 let test_first_failure () =
   if Rig.failure () <> None then
     skip ~reason:"a device of this process failed before this test" ();
-  let lines, ended =
-    in_child (fun () ->
+  let lines =
+    Support.in_child (fun () ->
         let d = opened (Rig.software "limit:first-failure") in
         let p = submit (empty d) in
         Rig.Point.wait p;
@@ -106,9 +84,9 @@ let test_first_failure () =
     ~msg:
       "the child: an open once every slot is held, and the device the first \
        failure's point names"
-    (pair (list string) bool)
-    ([ "Error"; "the first failure" ], true)
-    (lines, ended = Unix.WEXITED 0)
+    (list string)
+    [ "Error"; "the first failure" ]
+    lines
 
 (* More opens than the process has slots, each of a device that closes: the
    first device's point answers as reached and names no device once its slot
@@ -152,17 +130,14 @@ let fill () =
 (* Once one of the devices that hold every slot closed and its slot passed on,
    an open succeeds. *)
 let test_every_slot_held () =
-  let lines, ended =
-    in_child (fun () ->
+  let lines =
+    Support.in_child (fun () ->
         let held, refused = fill () in
         Rig.close (List.hd held);
         released ();
         [ answer refused; answer (Rig.software "limit:held-after") ])
   in
-  equal ~msg:"the child"
-    (pair (list string) bool)
-    ([ "Error"; "Ok limit:held-after" ], true)
-    (lines, ended = Unix.WEXITED 0)
+  equal ~msg:"the child" (list string) [ "Error"; "Ok limit:held-after" ] lines
 
 let[@inline never] [@local never] hold_memory d held =
   held := Some (Rig.Buffer.create d 64)
@@ -171,8 +146,8 @@ let[@inline never] [@local never] hold_memory d held =
    while the memory is reachable, and once the program dropped it, an open
    collects it and takes the slot, with no other call to rig in between. *)
 let test_dropped_memory_slot () =
-  let lines, ended =
-    in_child (fun () ->
+  let lines =
+    Support.in_child (fun () ->
         let held, refused = fill () in
         let d = List.hd held and memory = ref None in
         hold_memory d memory;
@@ -182,10 +157,9 @@ let test_dropped_memory_slot () =
         memory := None;
         [ answer refused; reachable; answer (Rig.software "limit:dropped") ])
   in
-  equal ~msg:"the child"
-    (pair (list string) bool)
-    ([ "Error"; "Error"; "Ok limit:dropped" ], true)
-    (lines, ended = Unix.WEXITED 0)
+  equal ~msg:"the child" (list string)
+    [ "Error"; "Error"; "Ok limit:dropped" ]
+    lines
 
 (* A device that closed keeps nothing once its slot passes on: its line is
    static, its C record goes with its OCaml record, and the slot's next device

@@ -18,39 +18,6 @@ let empty d = Sub.make d [||]
 let raised f =
   match f () with _ -> "returned" | exception Rig.Lost _ -> "Lost"
 
-let status = function
-  | Unix.WEXITED n -> Printf.sprintf "exited %d" n
-  | Unix.WSIGNALED n -> "killed by " ^ Sys.signal_to_string n
-  | Unix.WSTOPPED n -> "stopped by " ^ Sys.signal_to_string n
-
-(* After a fork that returned [pid], runs [child] in the child and is what it
-   returned, with the child's status: the child writes its answer to the pipe
-   [(r, w)] made before the fork and leaves without running this process's exit.
-   A wait for the answer that the test's timeout ends kills the child. *)
-let answer (r, w) pid child =
-  match pid with
-  | 0 ->
-      Unix.close r;
-      let lines = try child () with e -> [ Printexc.to_string e ] in
-      let oc = Unix.out_channel_of_descr w in
-      List.iter (fun l -> output_string oc (l ^ "\n")) lines;
-      close_out oc;
-      Unix._exit 0
-  | pid ->
-      Unix.close w;
-      let ic = Unix.in_channel_of_descr r in
-      Fun.protect ~finally:(fun () -> close_in ic) @@ fun () ->
-      Support.reaping pid @@ fun () ->
-      let lines = In_channel.input_lines ic in
-      let _, status = Unix.waitpid [] pid in
-      (lines, status)
-
-(* Runs [child] in a forked child, as [answer] does. *)
-let in_child child =
-  let pipe = Unix.pipe () in
-  Support.needs_fork ();
-  answer pipe (Unix.fork ()) child
-
 (* The child sees the device lost, calls no driver function and reads no word:
    memory dropped in it stays, even once the word reads every submitted value,
    which would free it in a process that read it. A device lost before the fork
@@ -64,8 +31,8 @@ let test_child () =
   let pt = submit (empty d) in
   let v = Rig.Point.value pt in
   let calls = P.log p in
-  let lines, ended =
-    in_child (fun () ->
+  let lines =
+    Support.in_child (fun () ->
         let lost = Rig.lost d in
         let submit = raised (fun () -> submit (empty d)) in
         let wait = raised (fun () -> Rig.Point.wait pt) in
@@ -85,7 +52,6 @@ let test_child () =
           Option.value ~default:"not lost" (Rig.lost given_up);
         ])
   in
-  equal string "exited 0" (status ended);
   equal (list string)
     [
       "forked";
@@ -144,15 +110,14 @@ let test_io_child () =
   Support.needs_fork ();
   let io = open_io "fork:io" in
   let d, _ = P.open_ "fork:beside-io" in
-  let lines, ended =
-    in_child (fun () ->
+  let lines =
+    Support.in_child (fun () ->
         [
           Option.value ~default:"not lost" (Rig.lost io);
           Printf.sprintf "bytes made: %d" (B.length (store io 8));
           Option.value ~default:"not lost" (Rig.lost d);
         ])
   in
-  equal string "exited 0" (status ended);
   equal (list string) [ "not lost"; "bytes made: 8"; "forked" ] lines
 
 (* A forked child frees the io memory it drops, as its parent does: a child that
@@ -160,8 +125,8 @@ let test_io_child () =
 let test_io_loop () =
   Support.needs_fork ();
   let io = open_io "fork:io-loop" in
-  let lines, ended =
-    in_child (fun () ->
+  let lines =
+    Support.in_child (fun () ->
         let base = Atomic.get Store.held and most = ref 0 in
         for _ = 1 to 100 do
           ignore (Sys.opaque_identity (store io 8));
@@ -170,7 +135,6 @@ let test_io_loop () =
         done;
         [ Printf.sprintf "most held: %d" !most ])
   in
-  equal string "exited 0" (status ended);
   equal (list string) [ "most held: 1" ] lines
 
 (* A parent's device works on the parent's copy of io memory: the child frees
@@ -184,15 +148,14 @@ let test_io_used () =
   let buffers = [| require_some (B.borrow d (Option.get !m)) |] in
   ignore (submit s ~buffers ~args:(Support.zeros 1));
   let before = Atomic.get Store.held in
-  let lines, ended =
-    in_child (fun () ->
+  let lines =
+    Support.in_child (fun () ->
         m := None;
         Gc.full_major ();
         Gc.full_major ();
         ignore (B.create io 0);
         [ Printf.sprintf "freed: %d" (before - Atomic.get Store.held) ])
   in
-  equal string "exited 0" (status ended);
   equal (list string) [ "freed: 1" ] lines;
   ignore (P.run p);
   ignore (Sys.opaque_identity !m)
@@ -205,8 +168,8 @@ let test_io_closed () =
   let io = open_io "fork:io-closed" in
   let m = ref (Some (store io 8)) in
   Rig.close io;
-  let lines, ended =
-    in_child (fun () ->
+  let lines =
+    Support.in_child (fun () ->
         Rig.free_cache io;
         let before = Atomic.get Store.held in
         m := None;
@@ -214,7 +177,6 @@ let test_io_closed () =
         Rig.free_cache io;
         [ Printf.sprintf "freed: %d" (before - Atomic.get Store.held) ])
   in
-  equal string "exited 0" (status ended);
   equal (list string) [ "freed: 1" ] lines;
   ignore (Sys.opaque_identity !m)
 
@@ -238,8 +200,8 @@ let test_io_owed () =
   let closer = Thread.create Rig.close io in
   Support.await "the close's loss" (fun () -> Rig.lost io <> None);
   let held = Atomic.get Store.held in
-  let lines, ended =
-    in_child (fun () ->
+  let lines =
+    Support.in_child (fun () ->
         other := None;
         Gc.full_major ();
         Rig.close io;
@@ -249,7 +211,6 @@ let test_io_owed () =
   Atomic.set Store.parked false;
   Thread.join reader;
   Thread.join closer;
-  equal string "exited 0" (status ended);
   equal (list string) [ "freed: 0" ] lines;
   equal ~msg:"the parent's close" (option string) (Some "closed") (Rig.lost io);
   ignore (Sys.opaque_identity !other)
@@ -294,10 +255,10 @@ let test_slot_of_io () =
   Rig.close io;
   Rig.free_cache io;
   let d = on_slot v (fun () -> fst (P.open_ (numbered "after-io"))) in
-  let lines, ended =
-    in_child (fun () -> [ Option.value ~default:"not lost" (Rig.lost d) ])
+  let lines =
+    Support.in_child (fun () ->
+        [ Option.value ~default:"not lost" (Rig.lost d) ])
   in
-  equal string "exited 0" (status ended);
   equal (list string) [ "forked" ] lines
 
 (* A buffer of [n] bytes on [d] that is unreachable once this returns: its
@@ -309,8 +270,8 @@ let[@inline never] dropped d n = Support.at (B.create d n)
 let test_own_device () =
   Support.needs_fork ();
   let inherited, _ = P.open_ "fork:inherited" in
-  let lines, ended =
-    in_child (fun () ->
+  let lines =
+    Support.in_child (fun () ->
         let d, _ = P.open_ "fork:own" in
         let at = dropped d 4096 in
         Gc.full_major ();
@@ -322,7 +283,6 @@ let test_own_device () =
           Option.value ~default:"not lost" (Rig.lost inherited);
         ])
   in
-  equal string "exited 0" (status ended);
   equal (list string) [ "not lost"; "reused: true"; "forked" ] lines
 
 (* A part that holds one unit of a Polled queue. *)
@@ -350,8 +310,8 @@ let test_locks () =
   in
   let holder = Thread.create blocked () in
   Support.await "a blocked submit" (fun () -> P.blocked p = 1);
-  let lines, ended =
-    in_child (fun () ->
+  let lines =
+    Support.in_child (fun () ->
         let made = B.length (store io 8) in
         let e, _ = P.open_ ~capacity:1 ~may_block:true "fork:opened-in-child" in
         let v = Rig.Point.value (submit_part (one_part e)) in
@@ -365,7 +325,6 @@ let test_locks () =
   in
   ignore (P.run p);
   Thread.join holder;
-  equal string "exited 0" (status ended);
   equal (list string)
     [ "bytes made: 8"; "submitted: 1"; "forked"; "a submit: Lost" ]
     lines
@@ -383,8 +342,8 @@ let test_child_memory () =
     | _ -> "returned"
     | exception Rig.Lost (d', why) when Rig.equal d d' -> why
   in
-  let lines, ended =
-    in_child (fun () ->
+  let lines =
+    Support.in_child (fun () ->
         let dst = B.create Rig.host 64 in
         [
           outcome (fun () -> B.wait h Rig.Read_write);
@@ -395,7 +354,6 @@ let test_child_memory () =
           outcome (fun () -> B.borrow Rig.host m);
         ])
   in
-  equal string "exited 0" (status ended);
   equal (list string) (List.init 6 (fun _ -> "forked")) lines;
   B.wait h Rig.Read_write
 
@@ -423,8 +381,8 @@ let test_staging () =
     Thread.create (fun () -> B.copy ~src ~dst:(B.create Rig.host 64)) ()
   in
   Support.await "a copy holding a half" (fun () -> P.sleepers p = 1);
-  let lines, ended =
-    in_child (fun () ->
+  let lines =
+    Support.in_child (fun () ->
         let e, _ = P.open_ ~host_visible:false "fork:staging-child" in
         let on_e = B.create e 64 and back = B.create Rig.host 64 in
         B.copy ~src:(filled 'c') ~dst:on_e;
@@ -438,7 +396,6 @@ let test_staging () =
   in
   P.open_gate p;
   Thread.join holder;
-  equal string "exited 0" (status ended);
   equal (list string) [ "c"; "forked" ] lines;
   equal ~msg:"the queued copy in the parent" string "s"
     (B.read paged Bigarray.char (fun a -> String.make 1 a.{0}));
@@ -461,8 +418,8 @@ let counted runs =
    collected in the child, then in the parent once its work is done. *)
 let collected_in_child ?on d p runs h =
   let on = Option.value on ~default:[ d; Rig.host ] in
-  let lines, ended =
-    in_child (fun () ->
+  let lines =
+    Support.in_child (fun () ->
         h := None;
         Gc.full_major ();
         Gc.full_major ();
@@ -470,7 +427,6 @@ let collected_in_child ?on d p runs h =
         Gc.full_major ();
         [ Printf.sprintf "collected: %d" (Atomic.get runs) ])
   in
-  equal string "exited 0" (status ended);
   equal (list string) ~msg:"in the child" [ "collected: 1" ] lines;
   ignore (Sys.opaque_identity !h);
   h := None;
@@ -540,8 +496,8 @@ let test_word_maps () =
     String.concat " " (List.filteri (fun i _ -> i >= calls) (P.log p))
   in
   let calls_c = List.length (P.log c) and calls_p = List.length (P.log p) in
-  let lines, ended =
-    in_child (fun () ->
+  let lines =
+    Support.in_child (fun () ->
         Rig.free_cache d;
         Rig.free_cache consumer;
         Rig.close consumer;
@@ -552,7 +508,6 @@ let test_word_maps () =
           Printf.sprintf "producer calls: %s" (since calls_p p);
         ])
   in
-  equal string "exited 0" (status ended);
   equal (list string) [ "consumer calls: "; "producer calls: " ] lines;
   equal ~msg:"the word's frees while the consumer is open" int 0
     (P.word_frees p);
@@ -567,12 +522,11 @@ let test_own_word () =
   let d, p = P.open_ ~transport:true "fork:own-word" in
   Rig.Point.wait (submit (empty d));
   let seen = Rig.signaled d in
-  let lines, ended =
-    in_child (fun () ->
+  let lines =
+    Support.in_child (fun () ->
         P.set_word p (seen + 1);
         [ string_of_int (Rig.signaled d) ])
   in
-  equal string "exited 0" (status ended);
   equal (list string) [ string_of_int seen ] lines;
   equal ~msg:"in the parent" int seen (Rig.signaled d)
 
@@ -585,14 +539,14 @@ let test_mapped_write () =
   let d, p = P.open_ ~host_visible:false "fork:mapped-write" in
   let m = B.create ~memory:Mapped d 64 in
   let calls = P.log p in
-  let pipe = Unix.pipe () in
+  let pipe = Unix.pipe ~cloexec:true () in
   let pid =
     B.write m Bigarray.char (fun a ->
         a.{0} <- 'w';
         Unix.fork ())
   in
-  let lines, ended =
-    answer pipe pid (fun () ->
+  let lines =
+    Support.after_fork pipe pid (fun () ->
         let n = List.length calls in
         let since = List.filteri (fun i _ -> i >= n) (P.log p) in
         let counted = Support.counted () in
@@ -605,7 +559,6 @@ let test_mapped_write () =
           "its own device: " ^ Option.value ~default:"not lost" (Rig.lost own);
         ])
   in
-  equal string "exited 0" (status ended);
   equal (list string)
     [
       "driver calls since the fork: ";
@@ -623,7 +576,7 @@ let test_close_in_write () =
   Support.needs_fork ();
   let d, _ = P.open_ ~host_visible:false "fork:close-in-write" in
   let m = B.create ~memory:Mapped d 64 in
-  let pipe = Unix.pipe () in
+  let pipe = Unix.pipe ~cloexec:true () in
   let closed = ref "" in
   let pid =
     B.write m Bigarray.char (fun _ ->
@@ -637,8 +590,7 @@ let test_close_in_write () =
             0
         | pid -> pid)
   in
-  let lines, ended = answer pipe pid (fun () -> [ !closed ]) in
-  equal string "exited 0" (status ended);
+  let lines = Support.after_fork pipe pid (fun () -> [ !closed ]) in
   equal ~msg:"its own device's close" (list string) [ "closed" ] lines
 
 (* A child forked by a callback inside a driver's counted call, here an
@@ -647,7 +599,7 @@ let test_close_in_write () =
 let test_counted_call () =
   Support.needs_fork ();
   let d, p = P.open_ ~host_visible:false "fork:counted-call" in
-  let pipe = Unix.pipe () in
+  let pipe = Unix.pipe ~cloexec:true () in
   let pid = ref (-1) in
   P.before p "alloc" (fun () -> pid := Unix.fork ());
   let made =
@@ -657,8 +609,8 @@ let test_counted_call () =
         "made"
     | exception Rig.Lost _ -> "lost"
   in
-  let lines, ended =
-    answer pipe !pid (fun () ->
+  let lines =
+    Support.after_fork pipe !pid (fun () ->
         let counted = Support.counted () in
         let own = Result.get_ok (Rig.software "fork:counted-own") in
         Rig.close own;
@@ -667,7 +619,6 @@ let test_counted_call () =
           "its own device: " ^ Option.value ~default:"not lost" (Rig.lost own);
         ])
   in
-  equal string "exited 0" (status ended);
   equal (list string) [ "counted calls: 0"; "its own device: closed" ] lines;
   equal ~msg:"the parent's allocation" string "made" made;
   equal ~msg:"the parent's counted calls" int 0 (Support.counted ())
