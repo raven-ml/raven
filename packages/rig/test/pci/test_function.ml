@@ -882,6 +882,40 @@ let test_released_holder how () =
       | _ -> fail "the holder did not exit");
       equal ~msg:"none after its exit" (list string) [] (memory_files root)
 
+(* The test's executable, run with [reading], is [exit_reading]'s process. *)
+let reading = "--exit-reading"
+
+(* Takes [bus] of the machine at [root] with its bus mastering on, allocates
+   memory at [va] and runs the functions an exit runs, then ends, with 0 iff
+   the memory still reads what it held. *)
+let exit_reading root bus va =
+  let f = take_mastering (Machine.at root) bus in
+  reserved f;
+  let w, _ = given (Function.alloc_dma ~va f mib) in
+  Window.set32 w 0 42;
+  do_at_exit ();
+  exit (if Window.get32 w 0 = 42 then 0 else 1)
+
+(* An exit leaves the memory to the process's other domains, which run until
+   it ends: rig may still read a device's word there. *)
+let test_exit_memory () =
+  if not flocks then skip ~reason:"locking a function's file needs flock" ();
+  let fn = Tree.gpu "0000:03:00.0" in
+  let root = Tree.make [ fn ] in
+  let va = free_base + (6 * mib) in
+  ignore (frames root va mib);
+  let exe = Sys.executable_name in
+  let pid =
+    Unix.create_process exe
+      [| exe; reading; root; fn.bus; string_of_int va |]
+      Unix.stdin Unix.stdout Unix.stderr
+  in
+  let code = match wait_exit pid with WEXITED c -> c | _ -> -1 in
+  equal ~msg:"read after the exit's functions ran" int 0 code;
+  equal ~msg:"its function stopped" hex 0
+    (command_in root fn.bus land bus_master);
+  equal ~msg:"its memory file gone" (list string) [] (memory_files root)
+
 (* At a take, the files processes that died left go if they list no function,
    whatever memory they hold, as one that died between giving back a
    function's memory and leaving its list holds some, or one that died being
@@ -1215,6 +1249,10 @@ let system_memory =
         "a living process that released its function holds no memory (a \
          child holds)"
         (test_released_holder "released-wait");
+      test
+        "a process's memory stays readable until it ends, and its file goes \
+         with its exit"
+        test_exit_memory;
       test
         "a take deletes the files processes that died left listing no \
          function, and keeps one that lists a function until its reset"
@@ -2503,6 +2541,8 @@ let interrupts =
 let () =
   match Sys.argv with
   | [| _; arg; root; bus |] when arg = exiting -> exit_mastering root bus
+  | [| _; arg; root; bus; va |] when arg = reading ->
+      exit_reading root bus (int_of_string va)
   | [| _; arg; how; root; bus; va |] when arg = holding ->
       hold_memory how root bus (int_of_string va)
   | [| _; arg; root; bus; va; n |] when arg = interrupting ->

@@ -129,8 +129,9 @@ val unreach : store -> int -> int -> unit
 
 val exit : unit -> unit
 (** [exit ()] deletes the process's files that list no function, blocks and
-    all, since nothing else frees them once the process exits. The exit
-    function of {!Local} calls it, after its takes are given back. *)
+    all, since nothing else frees them once the process exits. Their memory
+    stays mapped until then. The exit function of {!Local} calls it, after
+    its takes are given back. *)
 
 val collect_dead : root:string -> unit
 (** [collect_dead ~root] deletes the files under [root] that dead processes

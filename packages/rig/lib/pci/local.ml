@@ -236,7 +236,7 @@ let intx_off t u =
 (* Leaves a physical take's function as the take found it: its DMA stopped, its
    INTx as it was, and, once its bus mastering reads off, its pins given back
    and the function off its memory files' lists. Is whether its bus mastering
-   reads off. The memory [alloc_dma] gave goes after ([Sysmem.free_all]). *)
+   reads off. The memory [alloc_dma] gave stays, for [Sysmem.free_all]. *)
 let give_back t s =
   stop_dma t;
   Option.iter
@@ -257,10 +257,11 @@ let give_back t s =
    its GPU while it still reaches memory. It turns every function's bus
    mastering off before it gives any back, since one function may write
    memory another's take holds, such as a network adapter writing a GPU's
-   memory through its BAR (Memory.bus). It is a list in an atomic, so that
-   a child of fork meets no held lock. An exit from a callback inside a lock
-   may hold a lock the handler takes: that take raises, the handler prints it,
-   and goes on with the other functions. *)
+   memory through its BAR (Memory.bus). The memory stays mapped, since other
+   domains may read it until the process ends. It is a list in an atomic, so
+   that a child of fork meets no held lock. An exit from a callback inside a
+   lock may hold a lock the handler takes: that take raises, the handler prints
+   it, and goes on with the other functions. *)
 let physical = Atomic.make []
 let hold t = update physical (List.cons (Unix.getpid (), t))
 let unhold t = update physical (List.filter (fun (_, t') -> t' != t))
@@ -276,7 +277,7 @@ let release_all () =
   in
   let give_back t =
     match t.way with
-    | Physical_take s -> if give_back t s then Sysmem.free_all s
+    | Physical_take s -> ignore (give_back t s : bool)
     | Iommu_take _ -> ()
   in
   let held = Atomic.get physical in
