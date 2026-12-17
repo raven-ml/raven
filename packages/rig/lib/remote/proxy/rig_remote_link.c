@@ -218,6 +218,13 @@ static void rails_atfork(void) {
 /* rig_now_ns, signed for the arithmetic of deadlines. */
 static int64_t now_ns(void) { return (int64_t)rig_now_ns(); }
 
+/* The milliseconds a poll waits for [ns] > 0 nanoseconds to pass, at most
+   [cap]: rounded up, so a wait that ends at a bound ends at or after it. */
+static int poll_ms(int64_t ns, int cap) {
+  int64_t ms = (ns + 999999) / 1000000;
+  return ms < cap ? (int)ms : cap;
+}
+
 /* Waits on [cv] until [until] on now_ns. */
 static void wait_until(pthread_cond_t *cv, pthread_mutex_t *mu,
                        int64_t until) {
@@ -306,12 +313,12 @@ static int send_all(struct rig_remote_link *l, const void *p, size_t n) {
       stuck = now_ns();
       seen = got;
     }
-    int64_t left = (bound_ns(l) - (now_ns() - stuck)) / 1000000;
+    int64_t left = bound_ns(l) - (now_ns() - stuck);
     if (left <= 0) return STALLED;
     rig_remote_pollfd pf = {0};
     pf.fd = l->fd;
     pf.events = POLLOUT;
-    if (poll(&pf, 1, left < 1000 ? (int)left : 1000) < 0) {
+    if (poll(&pf, 1, poll_ms(left, 1000)) < 0) {
       e = rig_remote_sock_error();
       if (!again(e)) return e;
     }
@@ -817,12 +824,12 @@ static int recv_all(struct rig_remote_link *l, unsigned char *p, uint64_t n,
     }
     int e = rig_remote_sock_error();
     if (!again(e)) return e;
-    int64_t left = (bound_ns(l) - (now_ns() - rd->last)) / 1000000;
+    int64_t left = bound_ns(l) - (now_ns() - rd->last);
     if (left <= 0) return SILENT;
     rig_remote_pollfd pf = {0};
     pf.fd = l->fd;
     pf.events = POLLIN;
-    int k = poll(&pf, 1, left < LOOK_MS ? (int)left : LOOK_MS);
+    int k = poll(&pf, 1, poll_ms(left, LOOK_MS));
     if (k < 0 && !again(e = rig_remote_sock_error())) return e;
   }
 }
@@ -1133,12 +1140,12 @@ static void drain(struct rig_remote_link *l, struct reader *rd) {
     pthread_mutex_unlock(&l->mu);
     int64_t until = (sent > start ? sent : start) + bound;
     int64_t end = rd->last + bound < until ? rd->last + bound : until;
-    int64_t left = (end - now_ns()) / 1000000;
+    int64_t left = end - now_ns();
     if (left <= 0) return;
     rig_remote_pollfd pf = {0};
     pf.fd = l->fd;
     pf.events = POLLIN;
-    (void)poll(&pf, 1, left < LOOK_MS ? (int)left : LOOK_MS);
+    (void)poll(&pf, 1, poll_ms(left, LOOK_MS));
   }
 }
 
