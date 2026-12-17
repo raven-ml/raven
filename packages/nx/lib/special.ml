@@ -708,9 +708,9 @@ let lgamma1p_ratio a =
 
 (* [S w = sum_j w^(j - 1) / (2j + 1)] to [n] terms: [atanh z = z (1 + z^2 S
    z^2)]. *)
-let atanh_series (t : T.t) n w =
-  let cs = t.igamma_atanh in
-  horner (Array.sub cs Stdlib.(Array.length cs - n) n) w
+let atanh_series n w =
+  let c i = 1. /. float_of_int Stdlib.((2 * (n - i)) + 1) in
+  horner (Array.init n c) w
 
 (* Stirling's correction [s a = lgamma a - (a - 1/2) log a + a - log (2 pi)/2]
    for [a >= 1]: fdlibm's polynomial from 8, and below, shifted past 8 by the
@@ -725,7 +725,7 @@ let stirling_from_one (t : T.t) a =
     (fun k terms ->
       let z = recip ((a * lit 2.) + lit (float_of_int Stdlib.((2 * k) + 1))) in
       let w = z * z in
-      let d = w * atanh_series t (int_of_float terms) w in
+      let d = w * atanh_series terms w in
       s := !s + where (n > lit (float_of_int k)) d (lit 0.))
     t.igamma_shift_terms;
   !s
@@ -751,25 +751,15 @@ let erfcx_at w =
   where r.below_near r_below (where r.tail r_tail r_far)
 
 (* Temme's sum [T = sum_k c_k(eta) u^k], [u = 1/a], each [c_k] a polynomial in
-   [eta] to the degree the table gives. *)
+   [eta], as [c_k + u s] from the highest [k]: a gradient adds its terms in the
+   order of the program's nodes, which the order of [+]'s operands sets. *)
 let temme_sum (t : T.t) eta u =
-  let cs = t.igamma_temme in
-  let polys =
-    let off = ref 0 in
-    Array.map
-      (fun d ->
-        let n = Stdlib.(int_of_float d + 1) in
-        let c = horner (Array.sub cs !off n) eta in
-        (off := Stdlib.(!off + n));
-        c)
-      t.igamma_temme_degrees
-  in
-  let k = Array.length polys in
-  let acc = ref polys.(Stdlib.(k - 1)) in
-  for i = Stdlib.(k - 2) downto 0 do
-    acc := polys.(i) + (u * !acc)
+  let cs = Array.map (fun c -> horner c eta) t.igamma_temme in
+  let s = ref cs.(0) in
+  for k = 1 to Stdlib.(Array.length cs - 1) do
+    s := cs.(k) + (u * !s)
   done;
-  !acc
+  !s
 
 (* [log (1 - e^l)] for [l < 0]. *)
 let log1mexp l =
@@ -804,7 +794,7 @@ let igamma_cf (t : T.t) a x =
   let lit = lit x in
   let xa = x - a in
   let f = ref (lit 0.) in
-  for n = int_of_float t.igamma_cf_depth downto 1 do
+  for n = t.igamma_cf_depth downto 1 do
     let k = float_of_int n in
     f := (lit k - a) * lit k / (xa + lit ((2. *. k) +. 1.) - !f)
   done;
@@ -816,7 +806,7 @@ let corner_series (t : T.t) a x =
   let lit = lit x in
   let jsum = ref (lit 0.) in
   let factorial = ref 1. in
-  let terms = int_of_float t.igamma_corner_terms in
+  let terms = t.igamma_corner_terms in
   for n = 1 to terms do
     factorial := !factorial *. float_of_int n
   done;
@@ -851,7 +841,7 @@ let igamma_core a x log_x upper =
   let near = abs v <= lit T.igamma_near_v in
   let vn = clamp near v 0. in
   let w = vn * vn in
-  let s = atanh_series t (Array.length t.igamma_atanh) w in
+  let s = atanh_series t.igamma_near_terms w in
   let kappa = (lit 2. / (lit 1. - vn)) - (vn * s * lit 2.) in
   let lam = x / a_hi in
   let tiny = lam < lit (min_normal lam) in
@@ -867,7 +857,7 @@ let igamma_core a x log_x upper =
   (* P's series. *)
   let a_s = clamp series a 2. and x_s = clamp series x 1. in
   let sum = ref (lit 1.) in
-  for n = int_of_float t.igamma_series_terms downto 1 do
+  for n = t.igamma_series_terms downto 1 do
     sum := (!sum * (x_s / (a_s + lit (float_of_int n)))) + lit 1.
   done;
   let lp_series = lr + log !sum in
@@ -1133,7 +1123,7 @@ let gaminv_guess t a l q_tail lp lq =
   let xs = where tiny_x x4 (clamp low xc 1.) in
   let xs = where (xs <= ap1 * lit 0.7) xs (ap1 * lit 0.7) in
   let term = ref (lit 1.) and sum = ref (lit 1.) in
-  for k = 1 to int_of_float T.igamma_guess_terms do
+  for k = 1 to T.igamma_guess_terms do
     term := !term * (xs / (a_w + lit (float_of_int k)));
     sum := !sum + !term
   done;
@@ -1227,7 +1217,7 @@ let igamma_inverse a p upper =
     y - where (abs d <= lit 1.) d (where (d < lit 0.) (lit (-1.)) (lit 1.))
   in
   let y = ref y in
-  for _ = 1 to int_of_float t.igamma_halley_steps do
+  for _ = 1 to t.igamma_halley_steps do
     y := halley !y
   done;
   (* The last step: [g = a y - x - log Γ(a + 1)] has the derivatives [a - x],
@@ -1275,14 +1265,13 @@ let gammaincinv_at a p upper =
    x] come from it to the dtype's precision. *)
 
 (* [(e - log1p e) / e^2] for [|e| <= rlog1_series], from [log1p e = 2 atanh r],
-   [r = e / (e + 2)]: [1/(e + 2) - 2 e P(r^2) / (e + 2)^3], [P] the series of
-   [sum_k r^2k / (2k + 3)]; no term cancels another. *)
+   [r = e / (e + 2)]: [1/(e + 2) - 2 r S(r^2) / (e + 2)^2], [S] that of
+   [atanh_series]; no term cancels another. *)
 let rlog1_ratio e =
   let lit = lit e in
-  let t = tables e in
   let d = recip (e + lit 2.) in
   let r = e * d in
-  d - (r * d * d * lit 2. * horner t.rlog1 (r * r))
+  d - (r * d * d * lit 2. * atanh_series (tables e).rlog1_terms (r * r))
 
 (* [a - (a + b) x] to the dtype's precision: [a + b] and its product with [x]
    are held in two parts, so that the difference keeps its precision near the
@@ -1904,26 +1893,13 @@ let temme_guess a b m l q_tail =
   let s2 = x0 and sc = sqrt (x0 * y0) in
   let n = ndtri_mass (where q_tail (lit 0.5 - m) (m - lit 0.5)) l in
   let eta0 = n / sqrt r in
-  (* [e_k]'s term [j] is [c_kj(s^2) eta0^j / (d_kj (s c)^n_kj)], the tables'
-     rows one after the other. *)
   let rec power x n =
     if Stdlib.(n = 0) then lit 1. else x * power x Stdlib.(n - 1)
   in
-  let row = ref 0 in
+  (* The term [c(s^2) / (d (s c)^n)] of [eta0^j]. *)
+  let term (d, n, c) = horner c s2 / (power sc n * lit d) in
   let e =
-    Array.map
-      (fun count ->
-        let count = int_of_float count in
-        let terms =
-          Array.init count (fun j ->
-              let k = Stdlib.(!row + j) in
-              horner T.beta_temme.(k) s2
-              / (power sc (int_of_float T.beta_temme_power.(k))
-                * lit T.beta_temme_scale.(k)))
-        in
-        (row := Stdlib.(!row + count));
-        horner_t (Array.of_list (List.rev (Array.to_list terms))) eta0)
-      T.beta_temme_terms
+    Array.map (fun row -> horner_t (Array.map term row) eta0) T.beta_temme
   in
   let e1 = e.(0) and e2 = e.(1) and e3 = e.(2) in
   let ir = recip r in
@@ -2089,7 +2065,7 @@ let ibeta_inverse a b p upper =
       (where (next < z_lo) z_lo (where (next > z_hi) z_hi next))
   in
   let z = ref z in
-  for _ = 1 to int_of_float t.beta_halley_steps do
+  for _ = 1 to t.beta_halley_steps do
     z := halley !z
   done;
   (* The last step, from the iterate held constant. [g = a log x + b log (1 -

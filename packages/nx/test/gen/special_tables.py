@@ -597,7 +597,7 @@ def atanh_s(w, n):
     return sum(w ** (j - 1) / (2 * j + 1) for j in range(1, n + 1))
 
 
-def igamma_atanh_terms(fmt):
+def igamma_near_terms(fmt):
     """S's count for bd0 up to |v| = IGAMMA_NEAR_V: mu - log1p mu = 2 v^2/(1 -
     v) - 2 v^3 S(v^2) within u/8 relatively, and its derivative in v."""
     vs = [v for v in grid(-mpf(IGAMMA_NEAR_V), mpf(IGAMMA_NEAR_V), 101) if v != 0]
@@ -1028,23 +1028,18 @@ def igamma_halley_steps(fmt):
 
 def igamma_tables(fmt):
     """The incomplete gamma's per-dtype fields."""
-    j = igamma_atanh_terms(fmt)
-    shifts = igamma_shift_terms(fmt)
-    assert max(shifts) <= j
     degrees = igamma_temme(fmt)
     with mp.workprec(200):
-        temme = [round_to(fmt, TEMME[k][n]) for k, deg in enumerate(degrees) for n in range(deg, -1, -1)]
-        atanh = [round_to(fmt, mpf(1) / (2 * i + 1)) for i in range(j, 0, -1)]
+        temme = [[round_to(fmt, c) for c in reversed(TEMME[k][:deg + 1])] for k, deg in enumerate(degrees)]
     return [
-        ("igamma_corner_terms", ocaml_float(float(igamma_corner_terms(fmt)))),
-        ("igamma_series_terms", ocaml_float(float(igamma_series_terms(fmt)))),
-        ("igamma_cf_depth", ocaml_float(float(igamma_cf_depth(fmt)))),
-        ("igamma_atanh", ocaml_array(atanh)),
-        ("igamma_shift_terms", ocaml_array([float(n) for n in shifts])),
-        ("igamma_temme", ocaml_array(temme)),
-        ("igamma_temme_degrees", ocaml_array([float(d) for d in degrees])),
-        ("igamma_halley_steps", ocaml_float(float(igamma_halley_steps(fmt)))),
-        ("beta_halley_steps", ocaml_float(float(beta_halley_steps(fmt)))),
+        ("igamma_corner_terms", str(igamma_corner_terms(fmt))),
+        ("igamma_series_terms", str(igamma_series_terms(fmt))),
+        ("igamma_cf_depth", str(igamma_cf_depth(fmt))),
+        ("igamma_near_terms", str(igamma_near_terms(fmt))),
+        ("igamma_shift_terms", ocaml_ints(igamma_shift_terms(fmt))),
+        ("igamma_temme", ocaml_matrix(reversed(temme))),
+        ("igamma_halley_steps", str(igamma_halley_steps(fmt))),
+        ("beta_halley_steps", str(beta_halley_steps(fmt))),
         ("erfcx_series", ocaml_array([float((-1) ** k * mpmath.fac2(2 * k - 1))
                                       for k in range(erfcx_far_terms(fmt) - 1, -1, -1)])),
     ]
@@ -1174,7 +1169,7 @@ def shared_tables():
         ("igamma_near_v", ocaml_float(IGAMMA_NEAR_V)),
         ("igamma_guess_p", ocaml_array([float(c) for c in reversed(GAMINV_A)])),
         ("igamma_guess_q", ocaml_array([float(c) for c in reversed(GAMINV_B)] + [1.0])),
-        ("igamma_guess_terms", ocaml_float(float(GAMINV_TERMS))),
+        ("igamma_guess_terms", str(GAMINV_TERMS)),
         ("beta_bpser_bx", ocaml_float(BETA_BPSER_BX)),
         ("beta_bup_x", ocaml_float(BETA_BUP_X)),
         ("beta_power_bx", ocaml_float(BETA_POWER_BX)),
@@ -1424,13 +1419,7 @@ def beta_temme_check():
 
 def beta_temme_tables():
     beta_temme_check()
-    rows = [(d, n, c) for row in BETA_TEMME for d, n, c in row]
-    return [
-        ("beta_temme", ocaml_matrix([[float(v) for v in reversed(c)] for _, _, c in rows])),
-        ("beta_temme_scale", ocaml_array([float(d) for d, _, _ in rows])),
-        ("beta_temme_power", ocaml_array([float(n) for _, n, _ in rows])),
-        ("beta_temme_terms", ocaml_array([float(len(row)) for row in BETA_TEMME])),
-    ]
+    return [("beta_temme", ocaml_terms(BETA_TEMME))]
 
 
 # nx's guess for the beta's quantile, branch for branch, in exact arithmetic:
@@ -1968,7 +1957,7 @@ def beta_tables(fmt):
     high = lambda poly: [round_to(fmt, mpf(v.numerator) / v.denominator) for v in reversed(poly)]
     return [
         ("beta_eps", ocaml_float(BETA_EPS[fmt])),
-        ("rlog1", ocaml_array(high([Fraction(1, 2 * k + 3) for k in range(counts["rlog1"])]))),
+        ("rlog1_terms", str(counts["rlog1"])),
         ("bpser_terms", str(counts["bpser"])),
         ("bfrac_depth", str(counts["bfrac"])),
         ("basym", ocaml_matrix([high(p) for p in basym_coefficients(counts["basym"])])),
@@ -1999,7 +1988,25 @@ def ocaml_matrix(rows):
         "    [|\n" + "".join(f"      {ocaml_float(x)};\n" for x in row) + "    |];\n" for row in rows) + "  |]"
 
 
+def ocaml_ints(ns):
+    return "[| " + "; ".join(map(str, ns)) + " |]"
+
+
+def ocaml_terms(rows):
+    """The rows of terms (d, n, c), each row's last term first and each c
+    highest degree first."""
+    def term(d, n, c):
+        words = [f"{ocaml_float(float(d))},", f"{n},", "[|"] + [f"{ocaml_float(float(v))};" for v in reversed(c)]
+        return "\n".join(wrap(words, "      (", "       ", " |]);")) + "\n"
+    return "[|\n" + "".join(
+        "    [|\n" + "".join(term(*t) for t in reversed(row)) + "    |];\n" for row in rows) + "  |]"
+
+
 def ocaml_kind(value):
+    if value.startswith("[| "):
+        return "int array"
+    if value.startswith("[|\n    [|\n      ("):
+        return "(float * int * float array) array array"
     if value.startswith("[|\n    [|"):
         return "float array array"
     if value.startswith("[|"):
@@ -2204,10 +2211,8 @@ SECTIONS = {
                          "+ b) to its third term, its equation for x solved by "
                          "[beta_guess_newton] Newton steps. Its corrections e1, e2 and e3 "
                          "are sums over j of c_kj(s^2) eta0^j / (d_kj (s c)^n_kj): "
-                         "[beta_temme] holds the c_kj one after the other, highest "
-                         "degree first, [beta_temme_scale] the d_kj and "
-                         "[beta_temme_power] the n_kj, [beta_temme_terms] the count of "
-                         "each e_k's terms."),
+                         "[beta_temme] holds each e_k's terms (d_kj, n_kj, c_kj), highest j "
+                         "first."),
 }
 
 # The record's field docs, each on the first field of its group.
@@ -2246,15 +2251,14 @@ FIELD_DOCS = {
                            "u/8 of the same sum run to 2n + 40 terms, relatively, and whose "
                            "derivatives are within 2u in x and 2^-44 (2^-20 at float32) in a "
                            "of that sum's, relative to the larger of the derivative and the "
-                           "value. [igamma_atanh] is S(w) = sum_j w^(j-1)/(2j + 1), highest "
-                           "degree first, to the least count within u/8 of bd0's series, mu "
+                           "value. [igamma_near_terms] is the count of S(w) = sum_j w^(j-1)/(2j + "
+                           "1), the least within u/8 of bd0's series, mu "
                            "- log1p mu, to |v| = [igamma_near_v] and of its derivative. The "
-                           "shift of Stirling's correction from \\[1, 8) runs the last "
-                           "[igamma_shift_terms.(k)] of S in its k-th term, each the least "
+                           "shift of Stirling's correction from \\[1, 8) runs "
+                           "[igamma_shift_terms.(k)] terms of S in its k-th term, each the least "
                            "within u/64, absolutely, of the term and of its derivative. "
-                           "[igamma_temme] holds Temme's c_k(eta), k < K, each to the degree "
-                           "in [igamma_temme_degrees], highest first, one after the other: "
-                           "each degree the least whose truncation of the scaled tail, and "
+                           "[igamma_temme] holds Temme's c_k(eta), k < K, highest k first, "
+                           "each to the degree that is the least whose truncation of the scaled tail, and "
                            "of its derivative, is at most u/32 at a = 20 over Temme's "
                            "window, and K the least within u/8 of the tail with its "
                            "derivatives within the counts' bounds. [igamma_halley_steps] is "
@@ -2271,7 +2275,7 @@ FIELD_DOCS = {
                            "from [erfc_far_from], (-1)^k (2k - 1)!! in 1/(2x^2), its least "
                            "count within u/8 of the value and of the derivative.",
     "beta_eps": "TOMS 708's tolerance, the dtype's epsilon but 1e-15 at float64, below which "
-                "an argument is negligible; the series of e - log1p e in r^2, r = e / (e + 2); "
+                "an argument is negligible; the count of S's terms in e - log1p e, at r^2 for r = e / (e + 2); "
                 "the incomplete beta's term counts and depths, each the least at which its "
                 "run is within u/8 of the same run far past convergence, relative to the "
                 "value f the run computes, and its derivative d in each argument p within "

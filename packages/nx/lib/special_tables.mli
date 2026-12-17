@@ -180,7 +180,7 @@ val igamma_guess_p : float array
 
 val igamma_guess_q : float array
 
-val igamma_guess_terms : float
+val igamma_guess_terms : int
 
 (** {1:beta The incomplete beta function}
 
@@ -246,9 +246,7 @@ val rlog1_series : float
     else Temme's asymptotic form in 1/(a + b) to its third term, its equation
     for x solved by [beta_guess_newton] Newton steps. Its corrections e1, e2 and
     e3 are sums over j of c_kj(s^2) eta0^j / (d_kj (s c)^n_kj): [beta_temme]
-    holds the c_kj one after the other, highest degree first, [beta_temme_scale]
-    the d_kj and [beta_temme_power] the n_kj, [beta_temme_terms] the count of
-    each e_k's terms. *)
+    holds each e_k's terms (d_kj, n_kj, c_kj), highest j first. *)
 
 val beta_guess_terms : int
 
@@ -264,13 +262,7 @@ val beta_guess_temme_from : float
 
 val beta_guess_gamma_from : float
 
-val beta_temme : float array array
-
-val beta_temme_scale : float array
-
-val beta_temme_power : float array
-
-val beta_temme_terms : float array
+val beta_temme : (float * int * float array) array array
 
 (** {1:dtypes Tables per dtype} *)
 
@@ -335,53 +327,52 @@ type t = {
   i1e_near : float array;
   i0e_far : float array;
   i1e_far : float array;
-  igamma_corner_terms : float;
+  igamma_corner_terms : int;
       (** The incomplete gamma's counts of the corner's series, P's series and
           Q's continued fraction, each the least whose sum is within u/8 of the
           same sum run to 2n + 40 terms, relatively, and whose derivatives are
           within 2u in x and 2^-44 (2^-20 at float32) in a of that sum's,
-          relative to the larger of the derivative and the value. [igamma_atanh]
-          is S(w) = sum_j w^(j-1)/(2j + 1), highest degree first, to the least
-          count within u/8 of bd0's series, mu - log1p mu, to |v| =
+          relative to the larger of the derivative and the value.
+          [igamma_near_terms] is the count of S(w) = sum_j w^(j-1)/(2j + 1), the
+          least within u/8 of bd0's series, mu - log1p mu, to |v| =
           [igamma_near_v] and of its derivative. The shift of Stirling's
-          correction from \[1, 8) runs the last [igamma_shift_terms.(k)] of S in
+          correction from \[1, 8) runs [igamma_shift_terms.(k)] terms of S in
           its k-th term, each the least within u/64, absolutely, of the term and
-          of its derivative. [igamma_temme] holds Temme's c_k(eta), k < K, each
-          to the degree in [igamma_temme_degrees], highest first, one after the
-          other: each degree the least whose truncation of the scaled tail, and
-          of its derivative, is at most u/32 at a = 20 over Temme's window, and
-          K the least within u/8 of the tail with its derivatives within the
-          counts' bounds. [igamma_halley_steps] is the inverses' Halley steps
-          after the first guess, the least after which the last step, of fifth
-          order, puts x within u/8 of the quantile, relatively, its first
-          derivative in the tail's logarithm within an eighth of rune.mli's
-          budget and its second within sqrt(eps)/8 of its terms, for a up to
-          2^20 and either tail down to the least subnormal. [beta_halley_steps]
-          is the beta's quantile's Halley steps after its first guess, the least
-          after which its last step does as much, for shapes from 1e-30 to 2^20
-          and either tail down to the least subnormal. [erfcx_series] is erfc x
-          e^(x^2) x sqrt pi from [erfc_far_from], (-1)^k (2k - 1)!! in 1/(2x^2),
-          its least count within u/8 of the value and of the derivative. *)
-  igamma_series_terms : float;
-  igamma_cf_depth : float;
-  igamma_atanh : float array;
-  igamma_shift_terms : float array;
-  igamma_temme : float array;
-  igamma_temme_degrees : float array;
-  igamma_halley_steps : float;
-  beta_halley_steps : float;
+          of its derivative. [igamma_temme] holds Temme's c_k(eta), k < K,
+          highest k first, each to the degree that is the least whose truncation
+          of the scaled tail, and of its derivative, is at most u/32 at a = 20
+          over Temme's window, and K the least within u/8 of the tail with its
+          derivatives within the counts' bounds. [igamma_halley_steps] is the
+          inverses' Halley steps after the first guess, the least after which
+          the last step, of fifth order, puts x within u/8 of the quantile,
+          relatively, its first derivative in the tail's logarithm within an
+          eighth of rune.mli's budget and its second within sqrt(eps)/8 of its
+          terms, for a up to 2^20 and either tail down to the least subnormal.
+          [beta_halley_steps] is the beta's quantile's Halley steps after its
+          first guess, the least after which its last step does as much, for
+          shapes from 1e-30 to 2^20 and either tail down to the least subnormal.
+          [erfcx_series] is erfc x e^(x^2) x sqrt pi from [erfc_far_from],
+          (-1)^k (2k - 1)!! in 1/(2x^2), its least count within u/8 of the value
+          and of the derivative. *)
+  igamma_series_terms : int;
+  igamma_cf_depth : int;
+  igamma_near_terms : int;
+  igamma_shift_terms : int array;
+  igamma_temme : float array array;
+  igamma_halley_steps : int;
+  beta_halley_steps : int;
   erfcx_series : float array;
   beta_eps : float;
       (** TOMS 708's tolerance, the dtype's epsilon but 1e-15 at float64, below
-          which an argument is negligible; the series of e - log1p e in r^2, r =
-          e / (e + 2); the incomplete beta's term counts and depths, each the
-          least at which its run is within u/8 of the same run far past
-          convergence, relative to the value f the run computes, and its
-          derivative d in each argument p within u (|f| + |d p|) / |p| of that
-          run's, BASYM's count rounded up to even; BASYM's coefficients G_i(h),
-          d_i = sign (b - a)^i G_i(h) / (1 + h)^(i div 2), and BGRAT's d_n(b).
-          *)
-  rlog1 : float array;
+          which an argument is negligible; the count of S's terms in e - log1p
+          e, at r^2 for r = e / (e + 2); the incomplete beta's term counts and
+          depths, each the least at which its run is within u/8 of the same run
+          far past convergence, relative to the value f the run computes, and
+          its derivative d in each argument p within u (|f| + |d p|) / |p| of
+          that run's, BASYM's count rounded up to even; BASYM's coefficients
+          G_i(h), d_i = sign (b - a)^i G_i(h) / (1 + h)^(i div 2), and BGRAT's
+          d_n(b). *)
+  rlog1_terms : int;
   bpser_terms : int;
   bfrac_depth : int;
   basym : float array array;
