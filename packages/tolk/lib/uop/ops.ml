@@ -261,6 +261,22 @@ and movement =
   | Shrink of (sint * sint) list
   | Permute of int list
 
+let kernel_info ?(name = "test") ?(applied_opts = []) ?opts_to_apply ?estimates
+    ?(beam = 0) ?(optimized = false) ?(kernel = true) ?split ?(row = false) () =
+  {
+    name;
+    applied_opts;
+    opts_to_apply;
+    estimates;
+    beam;
+    optimized;
+    kernel;
+    split;
+    row;
+  }
+
+let function_name (k : kernel_info) = Helpers.to_function_name k.name
+
 (* Equality and hashing of arguments. Nodes inside them compare by [==]:
    polymorphic equality would walk whole graphs and their memo fields. *)
 
@@ -2760,11 +2776,6 @@ let range_start = function
   | Op.Linear -> Some 0
   | _ -> None
 
-let body u =
-  match (u.op, u.src) with
-  | Op.Call, b :: _ -> b
-  | op, _ -> invalid_argf "%s is not a call" (Op.name op)
-
 let rec ended_ranges u =
   let l = u.memos.ended_ranges_memo in
   if l != unset_ranges then l
@@ -2839,9 +2850,11 @@ let multirange_str ?color ?pad rs =
 
 (* Construction *)
 
-let as_index (c : Dtype.const) : Dtype.value =
+(* [c] as a value. Raises [Invalid_argument] naming [noun], what [c] stands for,
+   if [c] is [`Invalid]. *)
+let const_value noun (c : Dtype.const) : Dtype.value =
   match c with
-  | `Invalid -> invalid_arg "Invalid is not an index"
+  | `Invalid -> invalid_argf "Invalid is not %s" noun
   | #Dtype.value as x -> x
 
 let param_arg_of u =
@@ -2859,7 +2872,7 @@ let broadcast u n =
 let index u idxs =
   match (u.op, idxs) with
   | Op.Stack, [ ({ op = Op.Const; _ } as c) ] ->
-      let i = Value.to_int (as_index (value c)) in
+      let i = Value.to_int (const_value "an index" (value c)) in
       let n = List.length u.src in
       let i = if i < 0 then n + i else i in
       if i < 0 || i >= n then
@@ -3162,10 +3175,7 @@ let expr u =
 
 (* Divisibility *)
 
-let as_value (c : Dtype.const) : Dtype.value =
-  match c with
-  | `Invalid -> invalid_arg "Invalid is not a number"
-  | #Dtype.value as x -> x
+let as_value c = const_value "a number" c
 
 (* A constant that takes part in a greatest common divisor: an integer. *)
 let integer c =
@@ -3722,6 +3732,72 @@ let exec_alu ?(truncate_output = true) op dt (args : Dtype.const list) :
 
 let is_number u i = number_at u.op u.src i
 
+(* Calls *)
+
+let body u =
+  match (u.op, u.src) with
+  | Op.Call, b :: _ -> b
+  | op, _ -> invalid_argf "%s is not a call" (Op.name op)
+
+let opaque_call_bodies =
+  Op.Set.of_list Op.[ Sink; Program; Linear; Store; Native ]
+
+type returns = Like of t | Scalar of Dtype.t
+
+let native ?returns code =
+  let src =
+    match returns with
+    | None -> []
+    | Some (Like s) -> [ s ]
+    | Some (Scalar dt) ->
+        weak_storage dt;
+        [
+          v Op.Param
+            ~src:[ size_src None ]
+            ~arg:(Param (param_arg ~slot:(-1) dt));
+        ]
+  in
+  v Op.Native ~src ~arg:(Native code)
+
+let call ?(precompile = false) ?(inline = false) body args =
+  if not (Op.Set.mem body.op opaque_call_bodies) then
+    invalid_argf "a %s cannot be called" (Op.name body.op);
+  if Nodes.cardinal (ranges body) > 0 then
+    invalid_arg "ranges leak out of the called body";
+  v Op.Call ~src:(body :: args)
+    ~arg:(Call { precompile; inline; loop = false; write = [] })
+
+let ins ?dtype ?(regs = []) u code srcs =
+  let dtype = Option.value dtype ~default:u.dtype in
+  let body =
+    match regs with
+    | r :: rest ->
+        native ~returns:(Like (after (cast r dtype) rest)) (Symbol code)
+    | [] -> native ~returns:(Scalar dtype) (Symbol code)
+  in
+  call body (u :: srcs)
+
+let is_inline_call u =
+  u.op = Op.Call
+  &&
+  match (body u, u.arg) with
+  | { op = Op.Sink; arg = No_arg; _ }, Call c -> not c.precompile
+  | _ -> false
+
+(* Whether [x] is storage made for a call's output that no buffer is bound to
+   yet. *)
+let unbound_output x =
+  let b = base x in
+  b.op = Op.Alloc && not (param_arg_of b).bind_on_realize
+
+let has_unbound_outputs c =
+  c.op = Op.Call && List.exists unbound_output (src_without_body c)
+
+let unbound_outputs c =
+  List.filter_map
+    (fun x -> if unbound_output x then Some (after x [ c ]) else None)
+    (src_without_body c)
+
 (* Patterns *)
 
 module Upat = struct
@@ -3739,8 +3815,8 @@ module Upat = struct
     cached : bool;
         (* Variables are memoised by their arguments: equal variables are one
            pattern, so their operands in any order are one ordering. *)
-    unique : bool;  (* At most one naming of any node. *)
-    nameless : bool;  (* Names no node: a match is a test. *)
+    unique : bool; (* At most one naming of any node. *)
+    nameless : bool; (* Names no node: a match is a test. *)
   }
 
   (* A pattern's sources as given: in order, in any order, each matching one
@@ -3889,67 +3965,50 @@ module Upat = struct
     let direct_floor = true
   end)
 
-  let or_casted ?name p =
-    any
-      [
-        (match name with None -> p | Some n -> named n p);
-        make ~ops:[ Op.Cast ] ?name ~in_src:(Fixed [ p ]) ();
-      ]
+  (* Matches the node [o] whose sources [p :: rest] match in order. *)
+  let on ?dtypes ?arg ?name ?allow_any_len o p rest =
+    make ~ops:[ o ] ?dtypes ?arg ?name ?allow_any_len
+      ~in_src:(Fixed (p :: rest))
+      ()
 
-  let or_bitcasted ?name p =
-    any
-      [
-        (match name with None -> p | Some n -> named n p);
-        make ~ops:[ Op.Bitcast ] ?name ~in_src:(Fixed [ p ]) ();
-      ]
+  (* [p], or the node [o] of the one source [p] matches; [name] names either. *)
+  let or_op ?name ?allow_any_len o p =
+    let p_named = match name with None -> p | Some n -> named n p in
+    any [ p_named; on ?name ?allow_any_len o p [] ]
 
-  let or_after ?name p =
-    any
-      [
-        (match name with None -> p | Some n -> named n p);
-        make ~ops:[ Op.After ] ?name ~in_src:(Fixed [ p ]) ~allow_any_len:true
-          ();
-      ]
+  let or_casted ?name p = or_op ?name Op.Cast p
+  let or_bitcasted ?name p = or_op ?name Op.Bitcast p
+  let or_after ?name p = or_op ?name ~allow_any_len:true Op.After p
 
   let f ?dtype ?name ?arg ?allow_any_len p o =
-    make ~ops:[ o ] ?dtypes:dtype ?name ?arg ?allow_any_len
-      ~in_src:(Fixed [ p ]) ()
+    on ?dtypes:dtype ?name ?arg ?allow_any_len o p []
 
   let sink ?name ps = make ~ops:[ Op.Sink ] ?name ~in_src:(Fixed ps) ()
 
   let index ?name ?allow_any_len p rest =
-    make ~ops:[ Op.Index ] ?name ?allow_any_len ~in_src:(Fixed (p :: rest)) ()
+    on ?name ?allow_any_len Op.Index p rest
 
-  let load ?name ?allow_any_len p rest =
-    make ~ops:[ Op.Load ] ?name ?allow_any_len ~in_src:(Fixed (p :: rest)) ()
+  let load ?name ?allow_any_len p rest = on ?name ?allow_any_len Op.Load p rest
 
   let store ?name ?allow_any_len p rest =
-    make ~ops:[ Op.Store ] ?name ?allow_any_len ~in_src:(Fixed (p :: rest)) ()
+    on ?name ?allow_any_len Op.Store p rest
+
+  let end_ ?name ?allow_any_len p rest = on ?name ?allow_any_len Op.End p rest
 
   let reduce ?name ?op ?allow_any_len p rest =
-    make ~ops:[ Op.Reduce ] ?dtypes:p.dtypes ?name ?allow_any_len
-      ?arg:(Option.map (fun op -> Reduce { op; num_axes = 0 }) op)
-      ~in_src:(Fixed (p :: rest))
-      ()
+    let arg = Option.map (fun op -> Reduce { op; num_axes = 0 }) op in
+    on ?dtypes:p.dtypes ?arg ?name ?allow_any_len Op.Reduce p rest
+
+  let after ?name ?allow_any_len p rest =
+    on ?dtypes:p.dtypes ?name ?allow_any_len Op.After p rest
 
   let broadcast ?name p =
     make ~ops:[ Op.Stack ] ?dtypes:p.dtypes ?name ~in_src:(Each p) ()
 
-  let after ?name ?allow_any_len p rest =
-    make ~ops:[ Op.After ] ?dtypes:p.dtypes ?name ?allow_any_len
-      ~in_src:(Fixed (p :: rest))
-      ()
-
-  let end_ ?name ?allow_any_len p rest =
-    make ~ops:[ Op.End ] ?name ?allow_any_len ~in_src:(Fixed (p :: rest)) ()
-
-  let backedge ?name p ~loop ~cond =
-    make ~ops:[ Op.Backedge ] ?name ~in_src:(Fixed [ p; loop; cond ]) ()
+  let backedge ?name p ~loop ~cond = on ?name Op.Backedge p [ loop; cond ]
 
   let bitcast ?dtype p =
-    make ~ops:[ Op.Bitcast ]
-      ?dtypes:(Option.map (fun d -> [ d ]) dtype)
-      ~in_src:(Fixed [ p ]) ()
+    on ?dtypes:(Option.map (fun d -> [ d ]) dtype) Op.Bitcast p []
 
   (* Arguments compare as numbers do. *)
   let arg_matches (a : arg) (b : arg) =
@@ -3965,20 +4024,22 @@ module Upat = struct
 
   exception No_match
 
-  (* [store] extended with what [p] names in [u]. Raises [No_match] if the name
-     is bound to another node. *)
-  let rec bound_in n u store = function
+  (* [store] with [n] naming [u]. [rest] is the part of [store] not yet searched
+     for [n]; callers pass [store]. Raises [No_match] if [n] names another
+     node. *)
+  let rec bound_in n u store rest =
+    match rest with
     | Empty -> Bound (n, u, store)
     | Bound (m, b, rest) ->
         if not (String.equal m n) then bound_in n u store rest
         else if b == u then store
         else raise_notrace No_match
 
-  (* Patterns that each name a node in at most one way, whose namings, in order,
-     are [p]'s namings in the order {!match_} enumerates them, at most [limit]
-     patterns; [None] past it, or when a pattern that repeats over every source
-     has several namings, whose number is the number of sources. A nameless
-     pattern is one test. *)
+  (* [p] as at most [limit] patterns that each name a node in at most one way,
+     whose namings, in order, are [p]'s in {!match_}'s order. [None] past
+     [limit], where a pattern repeated over every source names nodes in several
+     ways, and where an any names its node. A nameless pattern stays one
+     test. *)
   let alternatives ~limit p =
     let exception Too_many in
     let check l = if List.length l > limit then raise_notrace Too_many else l in
@@ -3997,11 +4058,7 @@ module Upat = struct
                  (fun tuple ->
                    List.map
                      (fun tuple ->
-                       {
-                         p with
-                         p_src = Some (Tuples [ tuple ]);
-                         unique = true;
-                       })
+                       { p with p_src = Some (Tuples [ tuple ]); unique = true })
                      (product tuple))
                  tuples)
         | Some (Repeat q) when q.nameless -> [ { p with unique = true } ]
@@ -4023,11 +4080,11 @@ module Upat = struct
 
      A pattern is compiled on its rule's first try into closures that test only
      the fields it has: an operation, a type, an argument, a fixed tuple of
-     sources or their orderings, a pattern every source matches. Matching a
-     node runs them and never inspects the pattern again. A test is [None] when
-     every node passes it, so that a source matched by any node is not visited.
-     A rule's own operation is not tested: the matcher only tries the rules of
-     the node's operation. *)
+     sources or their orderings, a pattern every source matches. Matching a node
+     runs them and never inspects the pattern again. A test is [None] when every
+     node passes it, so that a source matched by any node is not visited. A
+     rule's own operation is not tested: the matcher only tries the rules of the
+     node's operation. *)
 
   type test = (node -> bool) option
 
@@ -4287,31 +4344,34 @@ module Upat = struct
             @ List.map (fun (n, path) -> (n, First_with :: path)) occurrences )
       | Some (Tuples _ | Choices _) -> assert false
 
+  let no_name name = invalid_argf "the pattern names no %s" name
+
   (* The node [occurrences] names [name] in [u]. *)
   let rec find_name occurrences u name =
     match occurrences with
-    | [] -> invalid_argf "the pattern names no %s" name
+    | [] -> no_name name
     | (n, at) :: rest -> (
         if not (String.equal n name) then find_name rest u name
         else
           match at u with v -> v | exception No_match -> find_name rest u name)
 
-  let no_names name = invalid_argf "the pattern names no %s" name
+  (* The test of [p], which names nodes in at most one way, and its names, each
+     with the function from a node that passes the test to the node it names. *)
+  let unique_compiled ~root p =
+    let t, occurrences = unique_parts ~root p in
+    let located = List.map (fun (n, path) -> (n, at path)) occurrences in
+    (with_agreement t occurrences, located)
 
   (* [p], which names nodes in at most one way, as a test of a node and the
      function of a node that passes it to the nodes it names. *)
   let compile ~root p =
-    let t, occurrences = unique_parts ~root p in
+    let t, occurrences = unique_compiled ~root p in
     let names =
       match occurrences with
-      | [] -> fun _ -> no_names
-      | occurrences ->
-          let occurrences =
-            List.map (fun (n, path) -> (n, at path)) occurrences
-          in
-          fun u name -> find_name occurrences u name
+      | [] -> fun _ -> no_name
+      | _ -> fun u name -> find_name occurrences u name
     in
-    (with_agreement t occurrences, names)
+    (t, names)
 
   (* [store] extended with what [occurrences] names in [u]. Raises [No_match] if
      a name is bound to another node. *)
@@ -4382,9 +4442,7 @@ module Upat = struct
 
   let rec general ~root p =
     if p.unique || p.nameless then
-      let t, occurrences = unique_parts ~root p in
-      let t = with_agreement t occurrences in
-      let occurrences = List.map (fun (n, path) -> (n, at path)) occurrences in
+      let t, occurrences = unique_compiled ~root p in
       let bind u store k =
         match bind_all occurrences u store with
         | store -> k store
@@ -4470,7 +4528,7 @@ module Pattern_matcher = struct
 
   let rec lookup store name =
     match store with
-    | Upat.Empty -> invalid_argf "the pattern names no %s" name
+    | Upat.Empty -> Upat.no_name name
     | Bound (n, u, rest) -> if String.equal n name then u else lookup rest name
 
   (* The first of [fn]'s results on the namings of [u] by [alternatives], in
@@ -4533,7 +4591,9 @@ module Pattern_matcher = struct
   let rule pattern f = rule_ctx pattern (fun _ m -> f m)
 
   (* The context a part's rules read: the matcher's, or none. *)
-  type ('ctx, 'c) reads = Ctx : ('ctx, 'ctx) reads | No_ctx : ('ctx, unit) reads
+  type ('ctx, 'c) reads =
+    | Ctx : ('ctx, 'ctx) reads
+    | No_ctx : ('ctx, unit) reads
 
   (* A matcher is a list of parts, each with its rules indexed by operation, its
      own way of declining and the context its rules read, so that appending and
@@ -4589,7 +4649,8 @@ module Pattern_matcher = struct
   let append m0 m1 = make (fun () -> parts m0 @ parts m1)
   let concat ms = make (fun () -> List.concat_map parts ms)
 
-  (* A part of a matcher without context reads none, whatever the context. *)
+  (* A part of a matcher without context reads none, whatever the context. Each
+     arm learns that the part's rules read [unit]; an or-pattern would not. *)
   let ignore_ctx : type ctx r. (unit, r) part -> (ctx, r) part =
    fun (Part p) ->
     match p.reads with
@@ -4638,12 +4699,12 @@ type 'ctx rules =
       after : ('ctx, t) Pattern_matcher.t;
     }
 
-(* [u], the node [n] rebuilt on rewritten sources, with the weak constant
-   branches of a where committed at [n]'s type where that type is committed
-   and [u]'s is weak. A where's type is its branches': a weak constant takes
-   the width of the other branch, which an Invalid, the value of no element,
-   does not state. A float64 where of [x] and a weak zero, whose [x] became
-   Invalid, would leave the zero weak, and a bitcast of it no width. *)
+(* [u], the node [n] rebuilt on rewritten sources, with its weak constant
+   branches committed at [n]'s type where [u] is a where of a weak type and
+   [n]'s type is committed. A where's type is its branches', and a weak constant
+   takes the width of the other branch, which an Invalid branch does not state.
+   A float64 where of [x] and a weak zero, once [x] has become Invalid, would
+   leave the zero weak, and a bitcast of it without a width. *)
 let kept_where_type n u =
   let weak dt = Dtype.mem dt Dtype.weaks in
   if u.op <> Op.Where || (not (weak u.dtype)) || weak n.dtype then u
@@ -4659,18 +4720,18 @@ let kept_where_type n u =
 let graph_rewrite ~calls ~pass ~ctx root rules =
   let exception Gate of t in
   let exception Blocked in
+  (* [pm] rewrites a node once its sources are rewritten, [bpm] before them. *)
   let pm, bpm =
     match rules with
     | After_sources m -> (Some m, None)
     | Before_sources m -> (None, Some m)
     | Around_sources { before; after } -> (Some after, Some before)
   in
-  let walk = pass = Once in
   (* A row per node met: the node; what it stands for once rewritten, [unset]
      before it is pushed and, in the fixed-point rewrite, [placeholder] while it
      is on the stack; its rewrite before the sources, [unset] before one is
-     tried and [placeholder] when none applies; and, in the fixed-point
-     rewrite, the first and last entries waiting for it. *)
+     tried and [placeholder] when none applies; and, in the fixed-point rewrite,
+     the first and last entries waiting for it. *)
   let lease = Pool.lease () in
   let rows = Local.create lease ~width:3 ~iwidth:2 in
   let replaced l = Local.get rows l 1 in
@@ -4694,8 +4755,10 @@ let graph_rewrite ~calls ~pass ~ctx root rules =
   let pm_rewrite x =
     match pm with None -> None | Some pm -> Pattern_matcher.rewrite pm ctx x
   in
+  (* [n] rebuilt on [srcs], the rewrites of the sources it enters, with its body
+     kept first where calls are skipped. *)
   let rebuilt n srcs =
-    let src = if skips_body ~calls n then List.hd n.src :: srcs else srcs in
+    let src = if skips_body ~calls n then body n :: srcs else srcs in
     kept_where_type n (v n.op ~src ~arg:n.arg)
   in
   let work = Work.create lease in
@@ -4705,6 +4768,11 @@ let graph_rewrite ~calls ~pass ~ctx root rules =
     Work.release work;
     Work.release waits
   in
+  (* The stages of a node's entry on the work list. Down: rewrite it before its
+     sources and, unless that rewrite stands, push the sources of its rewrite.
+     Rebuild: once the sources are done, rebuild it on them and rewrite it. Link
+     (the fixed-point rewrite only): it becomes whatever its rewrite became. *)
+  let down = 0 and rebuild = 1 and link = 2 in
   let once () =
     (* A single pass: a node rewritten on the way down is not entered, and one
        rewritten on the way up is not rewritten again. *)
@@ -4726,19 +4794,19 @@ let graph_rewrite ~calls ~pass ~ctx root rules =
       | x :: rest ->
           push_srcs rest;
           let l = Local.add rows x in
-          if replaced l == unset then Work.push work l 0 0 0
+          if replaced l == unset then Work.push work l down 0 0
     in
-    Work.push work (Local.add rows root) 0 0 0;
+    Work.push work (Local.add rows root) down 0 0;
     while not (Work.is_empty work) do
-      let l = Work.top work 0 and processed = Work.top work 1 in
+      let l = Work.top work 0 and stage = Work.top work 1 in
       Work.drop work;
       if replaced l == unset then begin
         let n = Local.node rows l in
-        if processed = 0 then begin
+        if stage = down then begin
           let r = if Option.is_some bpm then bpm_rewrite l else placeholder in
           if r != placeholder then Local.set rows l 1 r
           else begin
-            Work.push work l 1 0 0;
+            Work.push work l rebuild 0 0;
             push_srcs (walked_srcs ~calls n)
           end
         end
@@ -4755,21 +4823,18 @@ let graph_rewrite ~calls ~pass ~ctx root rules =
     now root
   in
   let fixed_point () =
-    (* Each entry is a node's number, a stage and the number of the node it
-       currently stands for. Down: rewrite bottom-up to a fixed point and push
-       the sources. Rebuild: once the sources are done, rebuild on them and
-       rewrite top-down. Link: the node becomes whatever its rewrite became. An
-       entry whose dependency is not done waits for it instead of spinning. *)
-    let down = 0 and rebuild = 1 and link = 2 in
+    (* Each entry is a node's number, its stage and the number of the node it
+       currently stands for. Down rewrites the node before its sources until no
+       rule applies. An entry whose dependency is not done waits for it instead
+       of spinning. *)
     let limit = Setting.value Setting.rewrite_stack_limit in
-    (* An entry waits in [waits], chained from its dependency's row in the
-       order the entries began to wait, by the entries' last ints. *)
+    (* An entry waits in [waits], chained from its dependency's row in the order
+       the entries began to wait, by the entries' last ints. *)
     let wait d l stage other =
       let e = Work.length waits in
       Work.push waits l stage other Ids.free;
       let last = Local.iget rows d 1 in
-      if last = Ids.free then Local.iset rows d 0 e
-      else Work.set waits last 3 e;
+      if last = Ids.free then Local.iset rows d 0 e else Work.set waits last 3 e;
       Local.iset rows d 1 e
     in
     let finish l r =
@@ -4787,7 +4852,7 @@ let graph_rewrite ~calls ~pass ~ctx root rules =
     in
     (* A node rewritten bottom-up to a fixed point; the set of the nodes it went
        through is made only when it moves. *)
-    let fixed_point l n =
+    let bottom_up l n =
       match bpm with
       | None -> n
       | Some _ -> (
@@ -4851,7 +4916,7 @@ let graph_rewrite ~calls ~pass ~ctx root rules =
       if not (is_replaced l) then
         if stage = down then begin
           let n = Local.node rows l in
-          match fixed_point l n with
+          match bottom_up l n with
           | exception Gate gated -> finish l gated
           | new_n ->
               let nl = if new_n == n then l else Local.add rows new_n in
@@ -4883,21 +4948,16 @@ let graph_rewrite ~calls ~pass ~ctx root rules =
       invalid_arg
         "graph_rewrite does not terminate: a node's rewrite depends on itself"
   in
-  match if walk then once () else fixed_point () with
-  | r ->
-      release ();
-      r
-  | exception e ->
-      release ();
-      reraise e
+  releasing release
+    (match pass with Once -> once | Fixed_point -> fixed_point)
 
 let pm_substitute : (t Tbl.t, t) Pattern_matcher.t =
   Pattern_matcher.(
-    v
-      (fun () -> [
-        rule_ctx (Upat.v ~op:Op.Set.all ~name:"x" ()) (fun subs m ->
-            Tbl.find_opt subs (m "x"));
-      ]))
+    v (fun () ->
+        [
+          rule_ctx (Upat.v ~op:Op.Set.all ~name:"x" ()) (fun subs m ->
+              Tbl.find_opt subs (m "x"));
+        ]))
 
 let substitute ?extra_pm ~calls ~pass u subs =
   let tbl = Tbl.create 16 in
@@ -4917,98 +4977,24 @@ let substitute ?extra_pm ~calls ~pass u subs =
    apart. *)
 let pm_keep_ranges =
   Pattern_matcher.(
-    v
-      (fun () -> [
-        rule_ctx (Upat.op Op.Range ~name:"r") (fun subs m ->
-            if Tbl.mem subs (m "r") then None else raise Bottom_up_gate);
-      ]))
+    v (fun () ->
+        [
+          rule_ctx (Upat.op Op.Range ~name:"r") (fun subs m ->
+              if Tbl.mem subs (m "r") then None else raise Bottom_up_gate);
+        ]))
 
 let assuming u subs =
   substitute ~extra_pm:pm_keep_ranges ~calls:Skip ~pass:Fixed_point u subs
 
 let pm_drop_after =
   Pattern_matcher.(
-    v (fun () -> [ rule (Upat.op Op.After ~name:"a") (fun m -> Some (nth (m "a") 0)) ]))
+    v (fun () ->
+        [ rule (Upat.op Op.After ~name:"a") (fun m -> Some (nth (m "a") 0)) ]))
 
 let gate_kernel_sink u =
   match (u.op, u.arg) with
   | Op.Linear, _ | Op.Sink, Kernel _ -> false
   | _ -> true
-
-(* Calls *)
-
-let opaque_call_bodies =
-  Op.Set.of_list Op.[ Sink; Program; Linear; Store; Native ]
-
-type returns = Like of t | Scalar of Dtype.t
-
-let native ?returns code =
-  let src =
-    match returns with
-    | None -> []
-    | Some (Like s) -> [ s ]
-    | Some (Scalar dt) ->
-        weak_storage dt;
-        [
-          v Op.Param
-            ~src:[ size_src None ]
-            ~arg:(Param (param_arg ~slot:(-1) dt));
-        ]
-  in
-  v Op.Native ~src ~arg:(Native code)
-
-let call ?(precompile = false) ?(inline = false) body args =
-  if not (Op.Set.mem body.op opaque_call_bodies) then
-    invalid_argf "a %s cannot be called" (Op.name body.op);
-  if Nodes.cardinal (ranges body) > 0 then
-    invalid_arg "ranges leak out of the called body";
-  v Op.Call ~src:(body :: args)
-    ~arg:(Call { precompile; inline; loop = false; write = [] })
-
-let ins ?dtype ?(regs = []) u code srcs =
-  let dtype = Option.value dtype ~default:u.dtype in
-  let body =
-    match regs with
-    | r :: rest ->
-        native ~returns:(Like (after (cast r dtype) rest)) (Symbol code)
-    | [] -> native ~returns:(Scalar dtype) (Symbol code)
-  in
-  call body (u :: srcs)
-
-let is_inline_call u =
-  u.op = Op.Call && (body u).op = Op.Sink
-  && (match (body u).arg with No_arg -> true | _ -> false)
-  && match u.arg with Call c -> not c.precompile | _ -> false
-
-let unbound_output x =
-  let b = base x in
-  b.op = Op.Alloc && not (param_arg_of b).bind_on_realize
-
-let has_unbound_outputs c =
-  c.op = Op.Call && List.exists unbound_output (src_without_body c)
-
-let unbound_outputs c =
-  List.filter_map
-    (fun x -> if unbound_output x then Some (after x [ c ]) else None)
-    (List.drop 1 c.src)
-
-(* Programs *)
-
-let kernel_info ?(name = "test") ?(applied_opts = []) ?opts_to_apply ?estimates
-    ?(beam = 0) ?(optimized = false) ?(kernel = true) ?split ?(row = false) () =
-  {
-    name;
-    applied_opts;
-    opts_to_apply;
-    estimates;
-    beam;
-    optimized;
-    kernel;
-    split;
-    row;
-  }
-
-let function_name (k : kernel_info) = Helpers.to_function_name k.name
 
 (* Memos *)
 

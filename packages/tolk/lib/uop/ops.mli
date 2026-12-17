@@ -1165,8 +1165,8 @@ val opaque_call_bodies : Op.Set.t
     {!Op.Program}, {!Op.Linear}, {!Op.Store} and {!Op.Native}. *)
 
 val is_inline_call : t -> bool
-(** [is_inline_call u] is [true] iff [u] calls a plain sink that is not compiled
-    on its own. *)
+(** [is_inline_call u] is [true] iff [u] is a call of a sink whose argument is
+    {!No_arg}, and is not compiled on its own ({!call}'s [precompile]). *)
 
 val has_unbound_outputs : t -> bool
 (** [has_unbound_outputs c] is [true] iff the call [c] still has outputs that no
@@ -1397,8 +1397,8 @@ val uand : t -> t list -> t
 (** Patterns.
 
     A pattern describes nodes by their operation, type, argument and sources,
-    and names the nodes it matches. A name used twice must match the same
-    node. *)
+    and names the nodes it matches. A pattern that uses a name twice matches
+    only where both uses name one node. *)
 module Upat : sig
   type node := t
 
@@ -1418,12 +1418,12 @@ module Upat : sig
     unit ->
     t
   (** [v ()] matches the nodes of an operation in [op], a type in [dtype] and
-      argument [arg], each when given. Sources are matched in
-      order by [src], in any order by [perm], or each by [each]; [src] and
-      [perm] require exactly as many sources unless [allow_any_len]. [name]
-      names the node matched. [early_reject] is operations the node's sources
-      must include for the pattern to be tried, by default the operations the
-      source patterns require.
+      argument [arg], each when given. Sources are matched in order by [src], in
+      any order by [perm], or each by [each]; [src] and [perm] require exactly
+      as many sources unless [allow_any_len]. [name] names the node matched.
+      [early_reject] is operations the node's sources must include for the
+      pattern to be tried, by default the operation of each source pattern that
+      has exactly one.
 
       Arguments compare as numbers do: [`Int 0], [`Float 0.] and [`Bool false]
       are equal, and so are two NaNs.
@@ -1451,7 +1451,8 @@ module Upat : sig
   (** [var ~dtype name] matches any node of a type in [dtype], named [name]. *)
 
   val cvar : ?dtype:Dtype.t list -> ?arg:Dtype.const -> string -> t
-  (** [cvar ~dtype ~arg name] matches a constant, named [name]. *)
+  (** [cvar ~dtype ~arg name] matches a constant of a type in [dtype] and of
+      value [arg], each when given, named [name]. *)
 
   val const : ?dtype:Dtype.t list -> Dtype.const -> t
   (** [const ~dtype c] matches the constant [c]. *)
@@ -1479,8 +1480,18 @@ module Upat : sig
     t ->
     Op.t ->
     t
-  (** [f p o] matches the node [o] of the one source [p] matches: [f p Cast]
+  (** [f p o] matches the node [o] of the one source [p] matches. [f p Cast]
       matches a cast of [p] to any type. *)
+
+  val broadcast : ?name:string -> t -> t
+  (** [broadcast p] matches a stack whose sources each match [p]. *)
+
+  (** The patterns from [sink] to [backedge] match the operation of their name
+      on sources that the given patterns match in order, exactly as many unless
+      [allow_any_len]. The given patterns are [ps] for [sink ps], [p], [loop]
+      and [cond] for [backedge], and [p] then the list for the others.
+      [reduce ~op] matches a reduce by [op] that reduces no leading axes.
+      [reduce] and [after] require [p]'s types. *)
 
   val sink : ?name:string -> t list -> t
   val index : ?name:string -> ?allow_any_len:bool -> t -> t list -> t
@@ -1489,9 +1500,6 @@ module Upat : sig
 
   val reduce :
     ?name:string -> ?op:Op.t -> ?allow_any_len:bool -> t -> t list -> t
-
-  val broadcast : ?name:string -> t -> t
-  (** [broadcast p] matches a stack whose sources each match [p]. *)
 
   val after : ?name:string -> ?allow_any_len:bool -> t -> t list -> t
   val end_ : ?name:string -> ?allow_any_len:bool -> t -> t list -> t
@@ -1506,8 +1514,8 @@ module Upat : sig
   include Elementwise with type t := t
   (** Commutative operations match their operands in either order, and the
       literals of {!O} match constants of any type ({!cvar}). [cast p dt] is [p]
-      if [p] requires exactly [dt]. [//] and [%] match {!Op.Div} and
-      {!Op.Mod}. *)
+      if [p] requires exactly [dt]. The operators [//] and [%] match {!Op.Div}
+      and {!Op.Mod}. *)
 
   include module type of O
   (** The operators are also at the top, so that [Upat.(var "x" + cvar "c")]
@@ -1548,19 +1556,19 @@ module Pattern_matcher : sig
   (** The type for pattern matchers. *)
 
   val v : (unit -> ('ctx, node) rule list) -> ('ctx, node) t
-  (** [v rules] is the rewriter of the rules [rules ()] returns, which it
-      calls on its first rewrite. Domains that rewrite first at once may each
-      call [rules ()]; all of them use the one result the matcher keeps. A
-      rule declines by returning [None] or the node it matched; the next rule
-      is then tried.
+  (** [v rules] is the rewriter of the rules [rules ()] returns, which it calls
+      on its first rewrite. Domains that make the first rewrite in parallel may
+      each call [rules ()]; all of them use the one result the matcher keeps. A
+      rule declines by returning [None] or the node it matched; the next rule is
+      then tried.
 
       The first rewrite raises [Invalid_argument] if a rule's pattern has no
       operation. *)
 
   val fold : (unit -> ('ctx, 'r) rule list) -> ('ctx, 'r) t
   (** [fold rules] is the matcher of the rules [rules ()] returns, which it
-      calls on its first rewrite as {!v} does, and whose results are not the
-      nodes they match. A rule declines by returning [None].
+      calls on its first rewrite as {!v} does, for results of any type. A rule
+      declines by returning [None].
 
       The first rewrite raises [Invalid_argument] if a rule's pattern has no
       operation. *)
@@ -1624,8 +1632,8 @@ val graph_rewrite : calls:calls -> pass:pass -> ctx:'ctx -> t -> 'ctx rules -> t
 
     A where of a committed type whose rebuild on its sources derives a weak
     type, as a weak constant beside an [`Invalid] does, has its weak constant
-    branches committed at the where's type; a weak branch that is not a
-    constant stays weak.
+    branches committed at the where's type; a weak branch that is not a constant
+    stays weak.
 
     Raises [Invalid_argument] if a {!Fixed_point} rewrite does not terminate: a
     rule before the sources cycles, the work list exceeds

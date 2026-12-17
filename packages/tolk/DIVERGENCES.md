@@ -6903,7 +6903,7 @@ against 2.77).
 - **tinygrad:** `uop/ops.py` `UPat.match` (extends its result with a store
   for each ordering of each source pattern, so a store comes back once for
   each way a part that names nothing matches).
-- **tolk:** `Ops.Upat.first`, `Ops.Upat.alternatives` and so
+- **tolk:** `Ops.Upat.general`, `Ops.Upat.alternatives` and so
   `Ops.Upat.match_` and `Ops.Pattern_matcher.rewrite`.
 - **Differs:** ways of matching that differ only within a part of the
   pattern that names nothing give one naming, where tinygrad gives the same
