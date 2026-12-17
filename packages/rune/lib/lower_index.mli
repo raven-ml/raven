@@ -35,24 +35,9 @@ val gather : Nx_array.Dtype.any -> axis:int -> Ops.t -> Ops.t -> Ops.t
     and zero bits where a position lies outside the axis. Each element is one
     indexed load. *)
 
-(** The storage a scatter combines into. *)
-type dst =
-  | Filled of (Ops.t -> Ops.t)
-      (** [Filled f]: [f v], where [v] is [into]'s parts flat in C order, is
-          storage of [v]'s dtype and element count that holds [v], such as a
-          buffer once [v] is stored into it, an {!Ops.after} over the store. *)
-  | Holding of Ops.t
-      (** [Holding s]: [s] is storage of [into]'s parts flat in C order that
-          holds them already, such as a loop's carry that [into] reads. The
-          scatter's kernel reads [idx] and [updates] while it writes [s]. Where
-          one of them reads [s]'s storage through another argument, as a
-          scatter's updates computed from a donated target do once the caller
-          puts the target's storage in place of [s], the kernel reads that
-          storage as it was before the kernel, through a copy tolk makes
-          ({!Tolk.Schedule.create_schedule}). *)
-
 val scatter :
-  ?dst:dst ->
+  ?dst:(Ops.t -> Ops.t) ->
+  ?changes:(Ops.t -> bool) ->
   host:bool ->
   unique:bool ->
   Renderer.t ->
@@ -64,12 +49,12 @@ val scatter :
   updates:Ops.t ->
   Ops.t ->
   Ops.t
-(** [scatter ~dst ~host ~unique ren device d combine ~axis ~idx ~updates into]
-    is [into], a value of [d], with [updates] combined by [combine] at the
-    positions [idx] holds along [axis], as {!Nx.Prim.Scatter} states: [idx] and
-    [updates] are [into] with [axis] replaced by one axis or more, which the
-    kernel walks as one, in C order. It is for a program on [device], whose
-    kernels compile for the host's processors where [host] holds
+(** [scatter ~dst ~changes ~host ~unique ren device d combine ~axis ~idx
+     ~updates into] is [into], a value of [d], with [updates] combined by
+    [combine] at the positions [idx] holds along [axis], as {!Nx.Prim.Scatter}
+    states: [idx] and [updates] are [into] with [axis] replaced by one axis or
+    more, which the kernel walks as one, in C order. It is for a program on
+    [device], whose kernels compile for the host's processors where [host] holds
     ({!Tolk_engine.target}) and are rendered by [ren]. [unique] is the caller's
     promise that no two updates target one element: where two do, the result
     there is unspecified. Without it, under [Set], the last update in C order of
@@ -78,51 +63,53 @@ val scatter :
     For [n] positions and [k] updates along [axis], nx's kernel stores [n + k]
     elements. The scatter combines the updates in a kernel of its own, into
     storage that holds [into], each thread walking its updates in C order:
-    [n + k] work at each index of the other axes where [host] holds, and at
-    most [n + r k] elsewhere, for [r <= min n k] runs of positions, as many as
-    keep [ren]'s [stream_threads] busy; [n] of it fills the storage, none
-    where [dst] is [Holding]. A thread walks every update whatever [r], so
-    threads may take [h <= √k] chunks of [⌈k / h⌉] consecutive updates
-    each, each chunk combined apart into storage of its own, then the chunks in
-    their order: a walk of about [k / h] updates, [h m] more work for the [m]
-    elements of [into], and up to two more kernels. That storage holds [h m]
-    elements: at most [stream_threads] where [host] holds, and elsewhere at
-    most [stream_threads] or the elements of [updates], whichever is more.
-    The threads take chunks where they shorten the walk by more than the two
-    kernels and the chunks' combine, [h] steps for each [stream_threads] of
-    the [m] elements ({!plan}). An element then takes [Set]'s last
-    update and [Max]'s or [Min]'s extreme as in C order, and [Add]'s sum of
-    each chunk's updates in C order, the chunks' sums in order. A narrow
-    float's [Add] sums in a [float32] copy of [into] and marks where updates
-    land in a byte per element of [into].
+    [n + k] work at each index of the other axes where [host] holds, and at most
+    [n + r k] elsewhere, for [r <= min n k] runs of positions, as many as keep
+    [ren]'s [stream_threads] busy; [n] of it fills the storage. A thread walks
+    every update whatever [r], so threads may take [h <= √k] chunks of [⌈k / h⌉]
+    consecutive updates each, each chunk combined apart into storage of its own,
+    then the chunks in their order: a walk of about [k / h] updates, [h m] more
+    work for the [m] elements of [into], and up to two more kernels. That
+    storage holds [h m] elements: at most [stream_threads] where [host] holds,
+    and elsewhere at most [stream_threads] or the elements of [updates],
+    whichever is more. The threads take chunks where they shorten the walk by
+    more than the two kernels and the chunks' combine, [h] steps for each
+    [stream_threads] of the [m] elements ({!plan}). An element then takes
+    [Set]'s last update and [Max]'s or [Min]'s extreme as in C order, and
+    [Add]'s sum of each chunk's updates in C order, the chunks' sums in order. A
+    narrow float's [Add] sums in a [float32] copy of [into] and marks where
+    updates land in a byte per element of [into].
 
-    On a GPU, updates that target distinct elements take no walk: a thread
-    for each combines it into its element, [n + k] work. That holds under
-    [unique], for every combine but a narrow float's [Add], and for a [Set]
-    of rows, positions an expansion repeats along every axis after [axis],
-    where each thread of the walk would take more than [2 √k] updates and
-    within the bounds {!election} states. Such a [Set] first elects its
-    rows: in one kernel, each row's position is compared with those of the
-    later rows at its index of the axes before [axis], [p k{^2}] comparisons
-    for [p] such indices, and each row a later one overwrites is dropped.
-    Each target then takes one update, the last in C order, as the walk
-    gives it. A walk of chunks of at most [2 √k] updates is about as short
-    as the election; below the bounds the walk is shorter than the
-    election's launch, and above them the comparisons outnumber the walk's
-    steps. The host always walks.
+    On a GPU, updates that target distinct elements take no walk: a thread for
+    each combines it into its element, [n + k] work. That holds under [unique],
+    for every combine but a narrow float's [Add], and for a [Set] of rows,
+    positions an expansion repeats along every axis after [axis], where each
+    thread of the walk would take more than [2 √k] updates and within the bounds
+    {!election} states. Such a [Set] first elects its rows: in one kernel, each
+    row's position is compared with those of the later rows at its index of the
+    axes before [axis], [p k{^2}] comparisons for [p] such indices, and each row
+    a later one overwrites is dropped. Each target then takes one update, the
+    last in C order, as the walk gives it. A walk of chunks of at most [2 √k]
+    updates is about as short as the election; below the bounds the walk is
+    shorter than the election's launch, and above them the comparisons outnumber
+    the walk's steps. The host always walks.
 
-    Other combines combine into [dst]'s storage, and the result is that
-    storage once combined. The scatter writes over it, so no value but the
-    result may lie in it once the scatter's kernel runs: it is fresh storage,
-    a donated argument's that the result takes, or a carry's that the result
-    replaces, each value that reads the argument or carry as it was reading it
-    before. [dst] defaults to [Filled] by a fresh buffer that [into] is stored
-    into.
+    Other combines combine into [dst v], storage of [v]'s dtype and element
+    count that holds [v], [into]'s parts flat in C order, and the result is that
+    storage once combined. No value but the result may lie in it once the
+    scatter's kernel runs. [dst] defaults to a fresh buffer that [v] is stored
+    into. A caller may put storage that holds [into] already in place of [dst v]
+    in the graph, as a donated argument's or a loop's carry's: the scatter then
+    fills nothing, and what reads that storage as it was before the kernel reads
+    it first, or through a copy tolk makes ({!Tolk.Schedule.create_schedule}).
 
-    The kernel reads [updates] through the movements that view them where
-    they view storage that starts where its parameter assumes, without
-    storing them first. Updates that view a computed value, or that view
-    through a pad or a symbolic movement, are stored first.
+    The kernel reads [updates] through the movements that view them where they
+    view storage that starts where its parameter assumes, without storing them
+    first. Updates that view a computed value, or that view through a pad or a
+    symbolic movement, are stored first, as are those that view a storage [b]
+    where [changes b], which a scatter may write over: a kernel that read it
+    while it wrote there would read a copy of the whole storage. [changes] holds
+    of none by default.
 
     Raises {!Lower_arith.Unlowered} for a boolean [Add]. *)
 

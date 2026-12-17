@@ -407,6 +407,10 @@ New:
 - `Rune.root` differentiates a solver's result through its residual, which
   runs only inside a differentiation, and `remat` computes a function again in
   the backward pass.
+- A compiled `scan` or `iterate` writes only the updates of an array its step
+  changes by scatters, even where the step reads the array to choose them, as a
+  heap, a queue or `Quad.cubature`'s partition does. Before, each step copied
+  the whole array.
 - A compiled `scan` or `iterate` neither stores nor computes the carries and
   outputs that nothing reads.
 - Every nx operation has a derivative, factorisations and special functions

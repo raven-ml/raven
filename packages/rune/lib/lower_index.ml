@@ -521,8 +521,6 @@ let fresh device v =
   let b = Ops.new_buffer device (Shape.max_numel v) (Ops.dtype v) in
   Ops.after b [ Ops.store b v ]
 
-type dst = Filled of (Ops.t -> Ops.t) | Holding of Ops.t
-
 (* The election's bounds, on an RTX 5000 Ada, for [k] rows of 512 bfloat16
    into twice as many positions, [p = 1]; the walk against the election
    and its stores:
@@ -573,10 +571,10 @@ let constant_marg u =
   | Shrink b -> List.for_all (fun (a, n) -> int a && int n) b
   | Permute _ -> true
 
-(* [lying v] is the flat storage the elements of the flat [v] are read from
-   and the index into it of [v]'s element at an index, where [v] is a view
+(* [lying ~changes v] is the flat storage the elements of the flat [v] are read
+   from and the index into it of [v]'s element at an index, where [v] is a view
    the kernel reads through. *)
-let lying v =
+let lying ~changes v =
   let rec peel u =
     if not (Op.Set.mem (Ops.op u) Op.Set.movement) then (u, [])
     else
@@ -589,7 +587,7 @@ let lying v =
     ms = []
     || (not (Ops.has_buffer_identity ~after_ok:true b))
     || Option.is_none (Ops.device b)
-    || Ops.on_disk b
+    || Ops.on_disk b || changes b
     || (not (ints (Shape.shape b)))
     || not (List.for_all constant_marg ms)
   then None
@@ -609,7 +607,7 @@ let lying v =
     in
     Some (Shape.reshape b [ Ops.Int (Shape.max_numel b) ], at)
 
-let looped ~dst ~host ~unique (ren : Renderer.t) device (D.Any dt as d)
+let looped ~dst ~changes ~host ~unique (ren : Renderer.t) device (D.Any dt as d)
     (c : Nx_kernel.combine) ~axis ~idx ~updates into =
   let s = extents (List.hd (Arith.parts d into)) and t = extents idx in
   let r = List.length t in
@@ -635,7 +633,7 @@ let looped ~dst ~host ~unique (ren : Renderer.t) device (D.Any dt as d)
   let fresh = fresh device in
   let arg v = Ops.contiguous (on_device v) in
   let lying v =
-    match lying v with Some l -> l | None -> (arg v, Fun.id)
+    match lying ~changes v with Some l -> l | None -> (arg v, Fun.id)
   in
   let combined olds us =
     match c with
@@ -658,14 +656,8 @@ let looped ~dst ~host ~unique (ren : Renderer.t) device (D.Any dt as d)
       let first i = if i > last then Some (Ops.Int 0, Ops.Int 1) else None in
       Shape.reshape (Shape.shrink idx (List.init r first)) [ Ops.Int (p * k) ]
   in
-  (* The store that fills [y] computes [into]: a constant [into] is a fill.
-     Storage that holds [into] needs none. *)
-  let y =
-    match dst with
-    | _ when narrow -> fresh (flat into)
-    | Filled f -> f (flat into)
-    | Holding s -> s
-  in
+  (* The store that fills [y] computes [into]: a constant [into] is a fill. *)
+  let y = (if narrow then fresh else dst) (flat into) in
   (* On a GPU, distinct targets, promised or elected, take a thread per
      update. *)
   let distinct =
@@ -729,12 +721,13 @@ let looped ~dst ~host ~unique (ren : Renderer.t) device (D.Any dt as d)
         let hit = Shape.reshape (List.nth outs 3) (dims s) in
         Ops.where (Ops.ne hit (int hit 0)) (Arith.cast ~src:ca d y) into
 
-let scatter ?dst ~host ~unique ren device d c ~axis ~idx ~updates into =
+let scatter ?dst ?(changes = Fun.const false) ~host ~unique ren device d c ~axis
+    ~idx ~updates into =
   let s = extents (List.hd (Arith.parts d into)) and t = extents idx in
   if List.nth s axis = 0 || numel t = 0 then into
   else
-    let dst = Option.value dst ~default:(Filled (fresh device)) in
-    looped ~dst ~host ~unique ren device d c ~axis ~idx ~updates into
+    let dst = Option.value dst ~default:(fresh device) in
+    looped ~dst ~changes ~host ~unique ren device d c ~axis ~idx ~updates into
 
 (* Folds
 

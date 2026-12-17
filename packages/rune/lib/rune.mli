@@ -2214,15 +2214,17 @@ val jit :
     compiled once whatever its number of steps: each step reads its row, writes
     its outputs' row, and updates the carry in its own storage. A carry whose
     next value is a scatter ({!Nx.scatter}, or {!Nx.set} by positions) into the
-    carry itself as the step received it, not a view or a reshape of it, is
-    updated there with the scatter's updates alone, whatever its number of rows,
-    where its dtype has 8 bits or more, the scatter is not an [Add] of a float
-    narrower than 32 bits, neither its positions nor its updates read the carry,
-    and the carry's next value reads no carry whose next value reads it in turn,
-    a value the step holds in storage of its own, such as a nested loop's or
-    switch's result, counting as reading none. Otherwise each step writes the
-    whole carry. A carry or an output takes storage, and the step work for it,
-    only where it is read: by the program, the stop, a check, an addition to a
+    carry itself as the step received it, or a run of scatters, each into the
+    result of the one before, a reshape of either but no other view of it
+    included, is updated there with the scatters' updates alone, whatever its
+    number of rows, where its dtype has 8 bits or more and no scatter is an
+    [Add] of a float narrower than 32 bits. Updates that read the carry, as a
+    heap's or a partition's do, or a carry whose next value reads this one, are
+    computed into storage of their own before the scatter writes. A step that
+    reads such a carry's old value after work that needs its new one reads a
+    copy of the whole carry. Otherwise each step writes the whole carry. A carry
+    or an output takes storage, and the step work for it, only where it is read:
+    by the program, the stop, a check, an addition to a
     {{!section-totals}total}, or another carry or output that is read. A nested
     {!iterate}'s stop and a {!switch}'s index are checks. A step reads its rows,
     however far apart they lie, and the other values it reads from the program,

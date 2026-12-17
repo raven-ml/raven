@@ -261,9 +261,8 @@ let draws (prog : Nx_kernel.Prog.t) =
     (function Nx_kernel.Prog.Op2 (Binary Threefry, _, _) -> true | _ -> false)
     prog.nodes
 
-let op ?dst ~renderer ~device ~host ~local
-    (node : 'v 's 'd. ('v, 's, 'd) Nx.t -> Ops.t) (type r)
-    (o : r P.t) =
+let op ?dst ?changes ~renderer ~device ~host ~local
+    (node : 'v 's 'd. ('v, 's, 'd) Nx.t -> Ops.t) (type r) (o : r P.t) =
   Folded.memoised @@ fun () ->
   match o with
   | Map { layout; prog; loads; outs = _; at = _ } -> body node layout prog loads
@@ -311,7 +310,8 @@ let op ?dst ~renderer ~device ~host ~local
       [| Lower_index.gather (D.Any (Nx.dtype x)) ~axis (node idx) (node x) |]
   | Scatter { combine; unique; axis; idx; updates; into } ->
       [|
-        Lower_index.scatter ?dst ~host ~unique (Lazy.force renderer) device
+        Lower_index.scatter ?dst ?changes ~host ~unique (Lazy.force renderer)
+          device
           (D.Any (Nx.dtype into))
           combine ~axis ~idx:(node idx) ~updates:(node updates) (node into);
       |]

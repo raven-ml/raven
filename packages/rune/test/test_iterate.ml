@@ -2084,6 +2084,9 @@ type rows_case =
       max : int;
       scan : bool;  (** A scan over the steps' counts instead. *)
       reads : bool;  (** The updates read the array's previous row. *)
+      again : bool;
+          (** The row written is then written again, one row on, from the array
+              that holds it. *)
       table : Operand.t;
       into : Operand.t;
     }
@@ -2108,12 +2111,13 @@ let halves (o : Operand.t) complex =
   { o with values }
 
 let pp_rows ppf (Rows_case c) =
-  Format.fprintf ppf "%a %s into %d rows of %a at +[%s], %d trips, max %d%s%s"
+  Format.fprintf ppf "%a %s into %d rows of %a at +[%s], %d trips, max %d%s%s%s"
     Nx.pp_dtype c.dt (combine_name c.combine) c.n Operand.pp_shape c.row
     (String.concat "; " (List.map string_of_int c.offsets))
     c.trips c.max
     (if c.scan then ", a scan" else "")
     (if c.reads then ", reading the previous row" else "")
+    (if c.again then ", written again" else "")
 
 let rows_cases =
   let open Gen in
@@ -2143,13 +2147,27 @@ let rows_cases =
    let* max = of_list [ trips; trips + 2 ] in
    let* scan = frequency [ (3, constant false); (1, constant true) ] in
    let* reads = bool in
+   let* again = bool in
    let* table = Operand.draw (Array.append [| k |] row) in
    let* into = Operand.draw (Array.append [| n |] row) in
    let exact = combine = Add && floating in
    let* table = if exact then halves table complex else constant table in
    let+ into = if exact then halves into complex else constant into in
    Rows_case
-     { dt; combine; n; row; offsets; trips; max; scan; reads; table; into })
+     {
+       dt;
+       combine;
+       n;
+       row;
+       offsets;
+       trips;
+       max;
+       scan;
+       reads;
+       again;
+       table;
+       into;
+     })
   |> with_pp pp_rows
 
 (* The law's check of the loop [c] makes, at the operands of its table and its
@@ -2184,6 +2202,17 @@ let rows_agree ~jit (Rows_case c) =
         (along (Nx.add offsets (Nx.broadcast_to [| k |] at)))
         updates a
     in
+    let a' =
+      if not (c.again && c.n > 0) then a'
+      else
+        let one = Array.append [| 1 |] (Array.map (fun _ -> 1) c.row) in
+        Nx.scatter ~axis:0
+          (Nx.broadcast_to
+             (Array.append [| 1 |] c.row)
+             (Nx.reshape one (Nx.add_s at 1L)))
+          (Nx.take ~axis:0 (Nx.reshape [| 1 |] last) a')
+          a'
+    in
     (a', (prev, (a, tick i)))
   in
   let until (_, (_, (_, i))) =
@@ -2214,6 +2243,7 @@ let rows_agree ~jit (Rows_case c) =
       (c.trips > 0
       && List.exists (fun o -> o < 0 || o + c.trips - 1 >= c.n) c.offsets);
     cover "updates that read the array" c.reads;
+    cover "a run of scatters" c.again;
     cover "a scan" c.scan;
     let table = Operand.make c.dt (Array.append [| k |] c.row) table in
     let into = Operand.make c.dt (Array.append [| c.n |] c.row) into in
@@ -2248,7 +2278,8 @@ type rows_form = {
   check : Operand.t -> Operand.t -> unit;
 }
 
-let rows_form (D.Any dt) combine n row offsets ~trips ~max ~scan ~reads =
+let rows_form ?(again = false) (D.Any dt) combine n row offsets ~trips ~max
+    ~scan ~reads =
   let none = { Operand.view = Plain; values = [||] } in
   let spec =
     Rows_case
@@ -2262,6 +2293,7 @@ let rows_form (D.Any dt) combine n row offsets ~trips ~max ~scan ~reads =
         max;
         scan;
         reads;
+        again;
         table = none;
         into = none;
       }
@@ -2271,12 +2303,13 @@ let rows_form (D.Any dt) combine n row offsets ~trips ~max ~scan ~reads =
 let rows_forms =
   let f = rows_form in
   [|
-    f (D.Any f64) Add 3 [| 2 |] [ 0; 1 ] ~trips:2 ~max:4 ~scan:false ~reads:true;
-    f (D.Any f32) Set 0 [| 3 |] [ 0 ] ~trips:0 ~max:0 ~scan:false ~reads:false;
-    f (D.Any Nx.float16) Max 5 [||] [ 0; -1 ] ~trips:3 ~max:3 ~scan:true
-      ~reads:false;
-    f (D.Any Nx.bfloat16) Min 2 [| 2; 2 |] [ 0 ] ~trips:2 ~max:4 ~scan:false
+    f ~again:true (D.Any f64) Add 3 [| 2 |] [ 0; 1 ] ~trips:2 ~max:4 ~scan:false
       ~reads:true;
+    f (D.Any f32) Set 0 [| 3 |] [ 0 ] ~trips:0 ~max:0 ~scan:false ~reads:false;
+    f ~again:true (D.Any Nx.float16) Max 5 [||] [ 0; -1 ] ~trips:3 ~max:3
+      ~scan:true ~reads:false;
+    f ~again:true (D.Any Nx.bfloat16) Min 2 [| 2; 2 |] [ 0 ] ~trips:2 ~max:4
+      ~scan:false ~reads:true;
     f (D.Any Nx.float8_e4m3fn) Add 4 [| 1 |] [ 0; 4; -5 ] ~trips:3 ~max:3
       ~scan:false ~reads:false;
     f (D.Any Nx.float8_e5m2) Set 3 [| 0 |] [ 1 ] ~trips:1 ~max:3 ~scan:true
@@ -2287,27 +2320,27 @@ let rows_forms =
       ~reads:true;
     f (D.Any Nx.uint64) Min 3 [| 2 |] [ 0; -1 ] ~trips:0 ~max:2 ~scan:false
       ~reads:false;
-    f (D.Any Nx.int32) Set 4 [||] [ 0; 0; 1 ] ~trips:4 ~max:4 ~scan:false
-      ~reads:true;
+    f ~again:true (D.Any Nx.int32) Set 4 [||] [ 0; 0; 1 ] ~trips:4 ~max:4
+      ~scan:false ~reads:true;
     f (D.Any Nx.uint32) Add 2 [| 3 |] [ -1 ] ~trips:3 ~max:5 ~scan:true
       ~reads:false;
     f (D.Any Nx.int16) Max 3 [| 2; 2 |] [ 0; 1 ] ~trips:1 ~max:1 ~scan:false
       ~reads:true;
     f (D.Any Nx.uint16) Min 0 [| 1 |] [ 0 ] ~trips:1 ~max:3 ~scan:false
       ~reads:false;
-    f (D.Any Nx.int8) Set 5 [| 2 |] [ 0; 5 ] ~trips:3 ~max:5 ~scan:false
-      ~reads:false;
+    f ~again:true (D.Any Nx.int8) Set 5 [| 2 |] [ 0; 5 ] ~trips:3 ~max:5
+      ~scan:false ~reads:false;
     f (D.Any Nx.uint8) Add 3 [| 0 |] [ 0 ] ~trips:2 ~max:2 ~scan:false
       ~reads:true;
-    f (D.Any Nx.int4) Max 4 [| 3 |] [ 0; -1 ] ~trips:2 ~max:4 ~scan:true
-      ~reads:true;
+    f ~again:true (D.Any Nx.int4) Max 4 [| 3 |] [ 0; -1 ] ~trips:2 ~max:4
+      ~scan:true ~reads:true;
     f (D.Any Nx.uint4) Set 2 [| 1 |] [ 1 ] ~trips:2 ~max:2 ~scan:false
       ~reads:false;
-    f (D.Any c128) Add 3 [| 2 |] [ 0; -1 ] ~trips:3 ~max:5 ~scan:false
-      ~reads:true;
+    f ~again:true (D.Any c128) Add 3 [| 2 |] [ 0; -1 ] ~trips:3 ~max:5
+      ~scan:false ~reads:true;
     f (D.Any c64) Set 4 [||] [ 0 ] ~trips:4 ~max:4 ~scan:true ~reads:false;
-    f (D.Any Nx.bool) Max 3 [| 2 |] [ 0; 1 ] ~trips:2 ~max:2 ~scan:false
-      ~reads:true;
+    f ~again:true (D.Any Nx.bool) Max 3 [| 2 |] [ 0; 1 ] ~trips:2 ~max:2
+      ~scan:false ~reads:true;
     f (D.Any Nx.bit) Min 2 [| 3 |] [ 0 ] ~trips:1 ~max:3 ~scan:false
       ~reads:false;
   |]
@@ -2424,10 +2457,10 @@ let test_rows_grad () =
   equal ~msg:"lanes compiled" bits_t (bits per_lane)
     (bits (Rune.jit' (Rune.vmap' iterated) xs))
 
-(* A scatter that reads its target at other rows than it writes, into a
-   carry and into a donated argument, and a carry whose row is another carry
-   that reads the array in turn: compiled, each gives the loop's values and
-   no call is evaluated. *)
+(* A scatter that reads its target at other rows than it writes, into a carry
+   and into a donated argument, one whose positions are its target, and a carry
+   whose row is another carry that reads the array in turn: compiled, each gives
+   the loop's values and no call is evaluated. *)
 let test_rows_read_carry () =
   Compiled.here ();
   let perm = Nx.create Nx.int64 [| 2 |] [| 1L; 0L |] in
@@ -2447,6 +2480,49 @@ let test_rows_read_carry () =
     (bits (Rune.jit' (fun a -> fst (swap a ())) (Nx.donate (Nx.copy a))));
   Compiled.here ();
   equal ~msg:"a donated swap compiled" int 0 (Rune.evaluations () - calls);
+  (* An array that is its own positions. *)
+  let own a _ = (Nx.scatter ~axis:0 a (Nx.flip a) a, ()) in
+  let a = Nx.create Nx.int64 [| 5 |] [| 3L; 0L; 4L; 1L; 1L |] in
+  let placed a =
+    fst (Rune.scan t t T.unit own ~init:a (Nx.zeros Nx.int32 [| 3 |]))
+  in
+  let expected = fst (own (fst (own (fst (own a ())) ())) ()) in
+  equal ~msg:"own positions" codes_t (codes expected) (codes (placed a));
+  let calls = Rune.evaluations () in
+  equal ~msg:"own positions compiled" codes_t (codes expected)
+    (codes (Rune.jit' placed a));
+  Compiled.here ();
+  equal ~msg:"own positions, no call evaluated" int 0
+    (Rune.evaluations () - calls);
+  (* Rows read where they lie: a slice of the carry, then one of the first
+     scatter's result, and two carries that trade slices. *)
+  let row k a = Nx.slice [ R (k, k + 1) ] a in
+  let put k r a = Nx.scatter ~axis:0 (Nx.full Nx.int64 [| 1; 2 |] k) r a in
+  let moved a _ =
+    let b = put 0L (row 3 a) a in
+    (put 3L (row 1 b) (put 1L (row 0 b) b), ())
+  in
+  let traded (a, b) _ = ((put 0L (row 2 b) a, put 1L (row 0 a) b), ()) in
+  let grid from = Nx.arange_f Nx.float64 from (from +. 8.) 1. in
+  let m = Nx.reshape [| 4; 2 |] (grid 0.) in
+  let n = Nx.reshape [| 4; 2 |] (grid 8.) in
+  let both = T.(pair tensor tensor) in
+  let loop3 c step init =
+    fst (Rune.scan c t T.unit step ~init (Nx.zeros Nx.int32 [| 3 |]))
+  in
+  let thrice step x = fst (step (fst (step (fst (step x ())) ())) ()) in
+  let calls = Rune.evaluations () in
+  let m' = Rune.jit' (loop3 t moved) m in
+  let a', b' = Rune.jit T.(both @-> returns both) (loop3 both traded) (m, n) in
+  Compiled.here ();
+  equal ~msg:"slices, no call evaluated" int 0 (Rune.evaluations () - calls);
+  equal ~msg:"slices of the carry" bits_t (bits (thrice moved m)) (bits m');
+  equal ~msg:"slices of a donated argument" bits_t
+    (bits (fst (moved m ())))
+    (bits (Rune.jit' (fun a -> fst (moved a ())) (Nx.donate (Nx.copy m))));
+  let a, b = thrice traded (m, n) in
+  equal ~msg:"slices traded, the first" bits_t (bits a) (bits a');
+  equal ~msg:"slices traded, the second" bits_t (bits b) (bits b');
   let c = T.(pair tensor (pair tensor tensor)) in
   let step (x, (table, i)) =
     let at = Nx.cast Nx.int64 i in
@@ -2475,6 +2551,49 @@ let test_rows_read_carry () =
   Compiled.here ();
   equal ~msg:"carries that read each other compiled" int 0
     (Rune.evaluations () - calls)
+
+(* Steps that read the rows of arrays they write: two arrays that trade rows,
+   two rows of one swapped by two writes, and values that mix one array as the
+   step received it with another as the step leaves it, each way. Compiled, each
+   gives the steps' values and no call is evaluated. *)
+let test_rows_traded () =
+  let row p a = Nx.take ~axis:0 (Nx.reshape [| 1 |] p) a in
+  let write p x a =
+    Nx.scatter ~axis:0
+      (Nx.broadcast_to [| 1; 2 |] (Nx.reshape [| 1; 1 |] p))
+      x a
+  in
+  let c = T.(pair (pair tensor tensor) (pair (pair tensor tensor) tensor)) in
+  let step ((a, b), ((u, w), i)) =
+    let p = Nx.cast Nx.int64 i in
+    let q = Nx.rsub_s 4L p in
+    let a' = write p (row q b) a in
+    let a' = write q (row p a) a' in
+    let b' = write q (row p a) b in
+    let u' = Nx.add u (Nx.sub (Nx.mul_s a 2.) b')
+    and w' = Nx.add w (Nx.sub (Nx.mul_s b 3.) a') in
+    ((a', b'), ((u', w'), tick i))
+  in
+  let until (_, (_, i)) = Nx.greater_equal_s i 5l in
+  let rows from =
+    Nx.reshape [| 5; 2 |] (Nx.arange_f f32 from (from +. 10.) 1.)
+  in
+  let z = Nx.zeros f32 [| 5; 2 |] in
+  let init = ((rows 1., rows 101.), ((z, z), k0 ())) in
+  let all ((a, b), ((u, w), i)) =
+    ((bits a, bits b), ((bits u, bits w), codes i))
+  in
+  let all_t =
+    Testable.(pair (pair bits_t bits_t) (pair (pair bits_t bits_t) codes_t))
+  in
+  let expected = all (looped ~max:5 ~until step init) in
+  let loop init = Rune.iterate c ~max:5 ~until step init in
+  equal ~msg:"eagerly" all_t expected (all (loop init));
+  let calls = Rune.evaluations () in
+  equal ~msg:"compiled" all_t expected
+    (all (Rune.jit T.(c @-> returns c) loop init));
+  Compiled.here ();
+  equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - calls)
 
 let () =
   exit
@@ -2548,6 +2667,7 @@ let () =
                law_rows_compiled;
              test "rows written into a carry, differentiated" test_rows_grad;
              test "a carry's scatter that reads carries" test_rows_read_carry;
+             test "rows traded between carries" test_rows_traded;
            ];
          group "iterate"
            [

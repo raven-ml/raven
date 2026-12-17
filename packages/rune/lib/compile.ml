@@ -303,11 +303,11 @@ type lowered = {
   bound : (Ops.t * Rig.Buffer.t) list;  (** The captures' storage. *)
 }
 
-(* The storage a scatter combines into ({!Lower_index.scatter}): its buffer,
-   the node that holds the target there, and the target's node; or a carry's
-   update ({!update}): the carry's storage, the update's state of it, the
-   carry's node. And the nodes of what it reads beside the target. *)
-type dst = { buf : Ops.t; filled : Ops.t; into : Ops.t; reads : Ops.t list }
+(* The storage a scatter combines into ({!Lower_index.scatter}): its buffer, the
+   node that holds the target there, and the target's node; or a carry's update
+   ({!update}): the carry's storage, the update's state of it, the carry's
+   node. *)
+type dst = { buf : Ops.t; filled : Ops.t; into : Ops.t }
 
 (* The form on whose set a call issues its checks: its first argument's, or
    else its first result's. *)
@@ -350,10 +350,14 @@ type state = {
   dsts : dst Ops.Tbl.t;
       (** The storage each scatter that combines in a kernel of its own
           combines into, by its result's node without reshapes. *)
+  written : unit Ops.Tbl.t;
+      (** The storage a scatter may write in: each donated argument's, each
+          loop's carries' parameters and the storage each scatter combines
+          into. *)
   updates : dst Ops.Tbl.t;
       (** Each map that may update a loop's carry in place ({!update}): the
-          carry's storage, the update's last state, the carry's node and the
-          assembly's pieces, by the map's node without reshapes. *)
+          carry's storage, the update's last state and the carry's node, by the
+          map's node without reshapes. *)
   mutable places : (Ops.t * Ops.t) list;
       (** Each piece's storage that a kernel of its own writes, with the run
           of its assembly's storage it writes instead ({!assembled}): the
@@ -896,9 +900,6 @@ type env = {
   carried : int;
       (** The leading parameters a loop's step carries, each to the output at
           its index: none outside a step. *)
-  donated : bool array;
-      (** Whether each parameter is a donated argument of the program:
-          none's but the program's own. *)
   nodes : Ops.t option array;
   reaches : reach array;
   readers : int array;
@@ -992,14 +993,12 @@ let windows (p : Program.t) =
     p.eqns;
   Array.map2 ( && ) sliced read
 
-let env_of ~split ?(carried = 0) ?donated ?live (p : Program.t) =
+let env_of ~split ?(carried = 0) ?live (p : Program.t) =
   let readers, shared = read_counts p in
   let all () = Array.make (Array.length p.outputs - Array.length p.adds) true in
   {
     p;
     carried;
-    donated =
-      Option.value donated ~default:(Array.make (Array.length p.params) false);
     nodes = Array.make p.slots None;
     reaches = Array.make p.slots nothing;
     live =
@@ -1157,21 +1156,6 @@ let is_next env base v =
     env.p.params.(j) = v && var env y = base
   in
   List.exists next (List.init env.carried Fun.id)
-
-(* Whether a scatter's result, variable [base], may take its target [into]'s
-   own storage, where it writes only its updates: where [into] is a loop's
-   carry and the result its next value, or [into] a donated argument and the
-   result one of the program's. The scatter then combines into fresh storage
-   filled with [into], which the loop ({!repeat}) or lending ({!lend})
-   replaces by [into]'s own where their rules let the result take it. *)
-let may_take env base into =
-  let v = var env into in
-  let donated k = env.donated.(k) && env.p.params.(k) = v in
-  let output (Program.V y) = var env y = base in
-  v >= 0
-  && (is_next env base v
-     || List.exists donated (List.init (Array.length env.donated) Fun.id)
-        && Array.exists output env.p.outputs)
 
 (* The device [op] computes on: its result's. *)
 let op_rig st (type r) (op : r Nx.Prim.t) =
@@ -1800,7 +1784,7 @@ let updating st env s prog vars c =
             let piece b (_, v) = store b v in
             let stores = List.map gap gaps @ List.map2 piece bs pieces in
             let filled = Ops.after_disjoint buf stores in
-            Some { buf; filled; into = u; reads = List.map snd pieces }
+            Some { buf; filled; into = u }
       | _ -> None)
   | _ -> None
 
@@ -1858,28 +1842,23 @@ let issue st cs env (type r) base (op : r Nx.Prim.t) =
   | Check { ok; data; fail; lanes } ->
       check st cs env ok data (Nx.Prim.failure ~lanes fail)
   | _ ->
-      (* A scatter combines into fresh storage, which {!lower} replaces by a
-         donated argument's where the scatter's result takes it, or into the
-         storage of the carry it updates ({!may_take}). *)
+      (* A scatter combines into fresh storage filled with its target, which
+         lending ({!lend}) replaces by a donated argument's and a loop
+         ({!repeat}) by its carry's, where the scatter's result takes it. *)
       let given = ref None in
       let dst v =
         let buf = Ops.new_buffer device (Shape.max_numel v) (Ops.dtype v) in
         let filled = Ops.after buf [ Ops.store buf v ] in
         given := Some (buf, filled);
+        Ops.Tbl.replace st.written buf ();
         filled
       in
-      let dst : Lower_index.dst option =
+      let dst =
         match op with
-        | Scatter { into; combine; _ } when not (packed (Nx.dtype into)) ->
-            let dt = Nx.dtype into in
-            let narrow = combine = Add && D.is D.Float dt && D.bits dt < 32 in
-            if narrow || not (may_take env base into) then Some (Filled dst)
-            else
-              let u = node st env into in
-              let flat = Shape.reshape u (ints [ Shape.max_numel u ]) in
-              Some (Holding (dst flat))
+        | Scatter { into; _ } when not (packed (Nx.dtype into)) -> Some dst
         | _ -> None
       in
+      let changes u = Ops.Tbl.mem st.written (Ops.storage_base u) in
       let host = on_host rig in
       let read x = node st env x in
       let step1 (r : A.Move.range) = r.step = 1 in
@@ -1969,13 +1948,15 @@ let issue st cs env (type r) base (op : r Nx.Prim.t) =
                  region is a run. *)
               if not (packed dtype || permuted) then
                 Ops.Tbl.replace st.dsts (unshaped y)
-                  { buf; filled; into = filled; reads = List.map snd pieces };
+                  { buf; filled; into = filled };
               [| y |]
         | _ -> (
             let ys =
               let renderer = lazy (Engine.renderer rig) in
               let local = Rig.runs_on_host rig in
-              match Lower.op ?dst ~renderer ~device ~host ~local read op with
+              match
+                Lower.op ?dst ~changes ~renderer ~device ~host ~local read op
+              with
               | ys -> ys
               | exception Arith.Unlowered why -> decline "%s" why
             in
@@ -2025,9 +2006,9 @@ let issue st cs env (type r) base (op : r Nx.Prim.t) =
           ys
       in
       (match (op, !given) with
-      | Scatter { into; idx; updates; _ }, Some (buf, filled) ->
-          let reads = [ read idx; read updates ] and into = read into in
-          Ops.Tbl.replace st.dsts (unshaped ys.(0)) { buf; filled; into; reads }
+      | Scatter { into; _ }, Some (buf, filled) ->
+          let into = read into in
+          Ops.Tbl.replace st.dsts (unshaped ys.(0)) { buf; filled; into }
       | Map _, _ -> update st env base op ys.(0)
       | _ -> ());
       let r = combine (operand_reaches { get = (fun x -> reach env x) } op) in
@@ -2051,15 +2032,17 @@ let identity st form =
    enclosing program's nodes, so each part of the body that reads none of the
    trip's parameters is computed once, before the loop ({!Loop.cut}). On trip
    [i] the body reads row [i] of each stacked input and writes row [i] of each
-   stacked output, row [n - 1 - i] where the scan is reversed, rows lying 16 bytes of memory apart, as the body's vector
-   accesses require. Each carry, and each sum of the step's additions, is one
-   buffer that each trip updates in place, once every kernel that reads it
-   ran, as the schedule orders them; the schedule computes a next carry that
-   reads the carry elsewhere than at its own index into storage of its own
-   first. So is, each trip, the latest of carries whose next values read each
-   other in a cycle, such as two carries that swap, unless its next value lies
-   in storage already, as a nested loop's result does, which the carry's store
-   then reads alone. A switch's loops carry the results in the first branch's
+   stacked output, row [n - 1 - i] where the scan is reversed, rows lying 16
+   bytes of memory apart, as the body's vector accesses require. Each carry, and
+   each sum of the step's additions, is one buffer that each trip updates in
+   place, once every kernel that reads it ran, as the schedule orders them; the
+   schedule computes a next carry that reads the carry elsewhere than at its own
+   index into storage of its own first. So is, each trip, the latest of carries
+   whose next values read each other in a cycle, such as two carries that swap,
+   unless its next value lies in storage already, as a nested loop's result
+   does, which the carry's store then reads alone. A carry that scatters update
+   is written by their updates alone: what they read of the carries, they read
+   before they write. A switch's loops carry the results in the first branch's
    storage, each in place.
 
    A stopped scan lowers as a loop of at most [length] trips: its flag at the
@@ -2752,6 +2735,7 @@ and repeat ?(into = [||]) st cs ~n ~reverse ~hoist ~stop ~bound inits xs trip
           (Tolk.Shape.param ~shape:[ Ops.Int k ] ~device (unique ())
              (Ops.dtype u))
       in
+      Ops.Tbl.replace st.written p ();
       let b, first =
         match into with
         | Some held -> held
@@ -2913,6 +2897,28 @@ and repeat ?(into = [||]) st cs ~n ~reverse ~hoist ~stop ~bound inits xs trip
      reads only the storage. *)
   let views = Array.mapi (fun i c -> Option.map (fun _ -> view i) c) carried in
   let read = reads ~stored:true views in
+  (* The run of scatters, the last one first, each into the one before it, that
+     makes a carry's next value from the carry: it writes its updates in the
+     carry's storage, and the trip stores nothing more. *)
+  let runs =
+    let rec run p v =
+      let v = unshaped v in
+      if v == p then Some []
+      else
+        match Ops.Tbl.find_opt st.dsts v with
+        (* An assembly is made in storage of its own, no carry's. *)
+        | Some d when d.into != d.filled ->
+            Option.map (List.cons d) (run p d.into)
+        | Some _ | None -> None
+    in
+    Array.mapi
+      (fun i c ->
+        match c with
+        | Some (_, _, p) when unshaped nexts.(i) != unshaped p ->
+            run (unshaped p) nexts.(i)
+        | _ -> None)
+      carried
+  in
   let edges = Array.make k [] and copied = Array.make k false in
   let seen = Array.make k false in
   let rec reaches j i =
@@ -2923,35 +2929,20 @@ and repeat ?(into = [||]) st cs ~n ~reverse ~hoist ~stop ~bound inits xs trip
          List.exists (fun l -> reaches l i) edges.(j)
        end
   in
-  for i = 0 to k - 1 do
+  let order i =
     Array.fill seen 0 k false;
     let others = List.filter (( <> ) i) (read nexts.(i)) in
     if List.exists (fun j -> reaches j i) others then copied.(i) <- true
     else edges.(i) <- others
-  done;
-  (* A carry whose next value is a scatter into it takes the carry's storage,
-     where the scatter's storage is a fill of the carry's ({!may_take}), its
-     positions and updates do not read the carry, and the carry is copied for
-     no cycle: the scatter then writes its updates there, and the trip stores
-     nothing more. Whether its positions and updates read the carry counts
-     their reads through storage too. *)
+  in
+  (* Only a carry its trip stores whole is copied for a cycle: the schedule
+     orders a run's writes, and copies what a cycle through them needs. *)
+  Array.iteri (fun i r -> if Option.is_none r then order i) runs;
+  (* Each scatter of a run writes in its target's storage, not in a fill of
+     it. *)
   let taken = ref [] in
-  let read_all = lazy (reads ~stored:false views) in
-  let takes i p v =
-    match Ops.Tbl.find_opt st.dsts (unshaped v) with
-    | Some d ->
-        let p = unshaped p in
-        let reads_it u = List.mem i (Lazy.force read_all u) in
-        if
-          unshaped d.into == p
-          && (not copied.(i))
-          && not (List.exists reads_it d.reads)
-        then begin
-          taken := (d.filled, p) :: !taken;
-          true
-        end
-        else false
-    | None -> false
+  let take =
+    List.iter (fun (d : dst) -> taken := (d.filled, unshaped d.into) :: !taken)
   in
   (* A carry whose next value is an update of it ({!update}) is built in its
      storage: the trip stores the update's state. *)
@@ -2971,7 +2962,8 @@ and repeat ?(into = [||]) st cs ~n ~reverse ~hoist ~stop ~bound inits xs trip
       (fun i c ->
         match c with
         | None -> fun _ -> inits.(i)
-        | Some (b, _, p) when takes i p nexts.(i) ->
+        | Some (b, _, _) when Option.is_some runs.(i) ->
+            take (Option.get runs.(i));
             stores := Ops.base nexts.(i) :: !stores;
             fun e -> Shape.reshape (Ops.after b [ e ]) (Shape.shape inits.(i))
         | Some (b, _, _) when Option.is_some updates.(i) ->
@@ -3054,7 +3046,17 @@ and repeat ?(into = [||]) st cs ~n ~reverse ~hoist ~stop ~bound inits xs trip
   let sink = Ops.sink (List.rev !stores) in
   let sink =
     if !taken = [] then sink
-    else Ops.substitute ~calls:Skip ~pass:Once sink !taken
+    else
+      (* A replacement may hold other replaced nodes, as the second scatter of a
+         run holds the first: each is made from those before it. *)
+      let replaced images u =
+        match List.assq_opt u !taken with
+        | None -> images
+        | Some v ->
+            (u, Ops.substitute ~calls:Skip ~pass:Once v images) :: images
+      in
+      let images = List.fold_left replaced [] (Ops.toposort ~calls:Skip sink) in
+      Ops.substitute ~calls:Skip ~pass:Once sink images
   in
   let sink =
     match st.places with
@@ -3198,11 +3200,12 @@ let lower ~name ~rigs ~split ~uploads (p : Program.t) (forms : form array)
       uploads;
       views = Ops.Tbl.create 8;
       dsts = Ops.Tbl.create 4;
+      written = Ops.Tbl.create 4;
       updates = Ops.Tbl.create 4;
       places = [];
     }
   in
-  let env = env_of ~split:st.split ~donated p in
+  let env = env_of ~split:st.split p in
   let params =
     Array.mapi
       (fun k (F f) ->
@@ -3220,6 +3223,7 @@ let lower ~name ~rigs ~split ~uploads (p : Program.t) (forms : form array)
           let b, u = storage ~device ~start:starts.(k) f.dtype layouts.(k) in
           env.nodes.(var) <- Some u;
           view_of st u;
+          if donated.(k) then Ops.Tbl.replace st.written (Ops.storage_base u) ();
           Some b
         end)
       forms

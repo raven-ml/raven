@@ -1872,17 +1872,45 @@ let four_branches (i, (a, b)) =
     (List.init 4 (fun j () ->
          (Nx.add_s a (Float.of_int j), Nx.mul_s b (Float.of_int (j + 2)))))
 
+(* 64 steps on 4096 rows of 64, step [i] swapping the row of largest element in
+   column [i] with the first by two scatters, as a heap's pop swaps its root: a
+   step reads a column and writes two rows, one a slice of the array, so a copy
+   of the array at each step shows. *)
+let swaps x =
+  let row p a = Nx.take ~axis:0 (Nx.reshape [| 1 |] p) a in
+  let write p r a =
+    Nx.scatter ~axis:0
+      (Nx.broadcast_to [| 1; 64 |] (Nx.reshape [| 1; 1 |] p))
+      r a
+  in
+  let step (a, i) =
+    let column = Nx.take ~axis:1 (Nx.reshape [| 1 |] (Nx.cast Nx.int64 i)) a in
+    let p = Nx.argmax column in
+    let first = Nx.slice [ R (0, 1) ] a in
+    (write (Nx.zeros Nx.int64 [||]) (row p a) (write p first a), Nx.add_s i 1l)
+  in
+  fst
+    (Rune.iterate
+       Nx.Ptree.(pair tensor tensor)
+       ~max:64
+       ~until:(fun (_, i) -> Nx.greater_equal_s i 64l)
+       step
+       (x, Nx.scalar Nx.int32 0l))
+
 let jit_loop_rows () =
   let carried = (normal 19 [| 1024; 1024 |], normal 20 [| 1024; 1024 |]) in
   let state k = normal k [| 64 |] in
   let s = { lx = state 13; ly = state 14; lz = state 15 } in
   let a = between f32 42 0.5 4.5 [| 1024 |] in
   let lanes_a = lane_values () in
-  let row = normal 16 [| 64 |] in
+  let row = normal 16 [| 64 |] and table = normal 17 [| 4096; 64 |] in
   [
     warm "iterate-64-rows-into-4096x64-replay"
       (fun () -> Rune.jit' rows_loop)
       (fun g -> synced (g row));
+    warm "iterate-64-swaps-in-4096x64-replay"
+      (fun () -> Rune.jit' swaps)
+      (fun g -> synced (g table));
     warm "lorenz-scan-n100-replay"
       (fun () ->
         Rune.jit Nx.Ptree.(lorenz_t @-> returns tensor) (lorenz_scan 100))
