@@ -477,6 +477,42 @@ let test_affine (n, t, a, c, input) =
   equal (array int) expected (Array.init n (fun i -> Int64.to_int out.{i}));
   equal ~msg:"the word past the last" int64 7L out.{n}
 
+(* Enough groups to use the pool's workers before the fork. The child runs both
+   the inherited code and a link of its own. *)
+let test_fork () =
+  Rig_support.needs_fork ();
+  let code = obj "affine" in
+  let image = load_on Rig.host code in
+  let run image ~a ~c =
+    let n = 1 lsl 16 in
+    let inb = S.words n and out = S.words n in
+    for i = 0 to n - 1 do
+      inb.{i} <- Int64.of_int i
+    done;
+    ignore
+      (affine_on image ~n ~t:64 ~a ~c (B.of_bigarray out) (B.of_bigarray inb));
+    let rec check i =
+      if i = n then "right"
+      else if out.{i} <> Int64.of_int ((a * i) + c) then
+        strf "word %d is %Ld" i out.{i}
+      else check (i + 1)
+    in
+    check 0
+  in
+  equal ~msg:"the parent's launch" string "right" (run image ~a:3 ~c:1);
+  let lines =
+    Rig_support.in_child (fun () ->
+        let lost = Option.value ~default:"not lost" (Rig.lost Rig.host) in
+        let inherited = run image ~a:5 ~c:2 in
+        let own = load_on Rig.host (S.fresh code) in
+        let shared = entry_of own "affine" = entry_of image "affine" in
+        let linked = if shared then "shared" else "its own" in
+        [ lost; inherited; linked; run own ~a:7 ~c:3 ])
+  in
+  equal (list string) [ "not lost"; "right"; "its own"; "right" ] lines;
+  equal ~msg:"the parent's launch after the fork" string "right"
+    (run image ~a:11 ~c:4)
+
 (* An int64 parameter holds every int64, those whose bits 63 and 62 differ among
    them: affine.c with [a = 0] stores its [c] into [out]. *)
 let test_int64_parameter () =
@@ -1039,6 +1075,7 @@ let launch_tests =
       prop
         "a launch runs its function over every thread, done when submit returns"
         affine_case test_affine;
+      test "a forked child runs host code, its parent's and its own" test_fork;
       prop
         "a software device's launch runs its function over every thread, done \
          when its submit returns"
