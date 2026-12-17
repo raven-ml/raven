@@ -24,8 +24,7 @@ let rec equal_value (a : Pt.value) (b : Pt.value) =
       Int64.equal (Int64.bits_of_float x) (Int64.bits_of_float y)
   | Complex x, Complex y -> x = y
   | Tensor x, Tensor y -> same_value x y
-  | Tuple xs, Tuple ys | List xs, List ys | Set xs, Set ys ->
-      List.equal equal_value xs ys
+  | List xs, List ys | Set xs, Set ys -> List.equal equal_value xs ys
   | Dict xs, Dict ys ->
       List.equal
         (fun (k, v) (k', v') -> equal_value k k' && equal_value v v')
@@ -48,7 +47,6 @@ let rec pp_value ppf (v : Pt.value) =
   | Complex c -> Format.fprintf ppf "(%h+%hj)" c.re c.im
   | String s -> Format.fprintf ppf "%S" s
   | Bytes s -> Format.fprintf ppf "b%S" s
-  | Tuple l -> Format.fprintf ppf "(%a)" list l
   | List l -> Format.fprintf ppf "[%a]" list l
   | Set l -> Format.fprintf ppf "{%a}" list l
   | Dict kv ->
@@ -281,13 +279,13 @@ let meta ~proto : Pt.value =
       (s "bytes", Bytes "\x00\xff");
       (s "bytearray", Bytes "ab");
       (s "empty_bytes", Bytes "");
-      (s "tuple", Tuple [ Int 1; String "a" ]);
+      (s "tuple", List [ Int 1; String "a" ]);
       (s "list", List [ Int 1; Int 2 ]);
       (s "set", Set [ Int 3; Int 4 ]);
       (s "frozenset", Set [ Int 5 ]);
       (s "odict", Dict [ (s "a", Int 1) ]);
       (s "counter", Dict [ (s "x", Int 2) ]);
-      (s "size", Tuple [ Int 2; Int 3 ]);
+      (s "size", List [ Int 2; Int 3 ]);
       (s "dtype", Global "torch.float32");
       ( s "namespace",
         Object
@@ -298,7 +296,7 @@ let meta ~proto : Pt.value =
           [
             (Int 0, s "zero");
             (Float 1.5, s "half");
-            (Tuple [ Int 1; Int 2 ], s "pair");
+            (List [ Int 1; Int 2 ], s "pair");
           ] );
     ]
 
@@ -575,11 +573,11 @@ let opcodes : (string * string * Pt.value) list =
     ("READONLY_BUFFER", "C\x01a\x98", Bytes "a");
     ( "NONE, NEWTRUE, NEWFALSE",
       "N\x88\x89\x87",
-      Tuple [ Null; Bool true; Bool false ] );
+      List [ Null; Bool true; Bool false ] );
     ( "EMPTY_TUPLE, TUPLE1, TUPLE2, TUPLE3",
       ")K\x01\x85K\x02K\x03\x86\x87",
-      Tuple [ Tuple []; Tuple [ Int 1 ]; Tuple [ Int 2; Int 3 ] ] );
-    ("TUPLE", "(K\x01K\x02t", Tuple [ Int 1; Int 2 ]);
+      List [ List []; List [ Int 1 ]; List [ Int 2; Int 3 ] ] );
+    ("TUPLE", "(K\x01K\x02t", List [ Int 1; Int 2 ]);
     ( "EMPTY_LIST, APPEND, APPENDS",
       "]K\x01a(K\x02K\x03e",
       List [ Int 1; Int 2; Int 3 ] );
@@ -590,14 +588,14 @@ let opcodes : (string * string * Pt.value) list =
     ("DICT", "(K\x01K\x02d", Dict [ (Int 1, Int 2) ]);
     ("EMPTY_SET, ADDITEMS", "\x8f(K\x01K\x02\x90", Set [ Int 1; Int 2 ]);
     ("FROZENSET", "(K\x01\x91", Set [ Int 1 ]);
-    ("BINPUT, BINGET", "]q\x00h\x00\x86", Tuple [ List []; List [] ]);
+    ("BINPUT, BINGET", "]q\x00h\x00\x86", List [ List []; List [] ]);
     ( "LONG_BINPUT, LONG_BINGET",
       "]r" ^ le 4 7 ^ "j" ^ le 4 7 ^ "\x86",
-      Tuple [ List []; List [] ] );
-    ("MEMOIZE", "]\x94h\x00\x86", Tuple [ List []; List [] ]);
+      List [ List []; List [] ] );
+    ("MEMOIZE", "]\x94h\x00\x86", List [ List []; List [] ]);
     ("POP", "K\x01N0", Int 1);
     ("POP_MARK", "K\x01(NN1", Int 1);
-    ("DUP", "K\x012\x86", Tuple [ Int 1; Int 1 ]);
+    ("DUP", "K\x012\x86", List [ Int 1; Int 1 ]);
     ("GLOBAL", global "torch" "float16", Global "torch.float16");
     ("STACK_GLOBAL", "\x8c\x05torch\x8c\x04bool\x93", Global "torch.bool");
     ("REDUCE", global "m" "C" ^ ")R", Object "m.C");
@@ -764,8 +762,8 @@ let opcode_cases =
       test "a value 10 000 deep loads, and 10 001 deep is refused" (fun () ->
           let nested n = pickle (")" ^ String.make (n - 1) '\x85') in
           let rec depth = function
-            | Pt.Tuple [ t ] -> 1 + depth t
-            | Tuple [] -> 1
+            | Pt.List [ t ] -> 1 + depth t
+            | List [] -> 1
             | v -> failf "%a" pp_value v
           in
           equal int 10_000 (depth (load_pickle (nested 10_000)));
@@ -777,7 +775,7 @@ let opcode_cases =
       test "a value of 2^26 - 1 values loads, and one of twice that is refused"
         (fun () ->
           let rec depth = function
-            | Pt.Tuple [ a; b ] ->
+            | Pt.List [ a; b ] ->
                 equal ~msg:"one value" bool true (a == b);
                 1 + depth a
             | _ -> 0
@@ -1335,7 +1333,7 @@ let legacy_views =
             ^ "Q"
           in
           equal value
-            (Tuple [ Global "m.Net"; Object "m.Net" ])
+            (List [ Global "m.Net"; Object "m.Net" ])
             (load (legacy (pickle (class_ ^ class_ ^ ")\x81\x86")) [] [])));
       cases "a view past its storage is refused" ~id:fst
         [

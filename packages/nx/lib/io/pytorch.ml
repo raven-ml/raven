@@ -22,7 +22,6 @@ type value =
   | Complex of Complex.t
   | String of string
   | Bytes of string
-  | Tuple of value list
   | List of value list
   | Set of value list
   | Dict of (value * value) list
@@ -351,18 +350,16 @@ let rebuild l at g r args =
   in
   let offset, shape, strides, hooks, dt, metadata =
     match (g, args) with
-    | "torch._utils._rebuild_tensor", [ o; Tuple s; Tuple t ] ->
+    | "torch._utils._rebuild_tensor", [ o; List s; List t ] ->
         (o, s, t, Null, r.dtype, Null)
-    | "torch._utils._rebuild_tensor_v2", [ o; Tuple s; Tuple t; Bool _; h ] ->
+    | "torch._utils._rebuild_tensor_v2", [ o; List s; List t; Bool _; h ] ->
         (o, s, t, h, r.dtype, Null)
-    | "torch._utils._rebuild_tensor_v2", [ o; Tuple s; Tuple t; Bool _; h; m ]
-      ->
+    | "torch._utils._rebuild_tensor_v2", [ o; List s; List t; Bool _; h; m ] ->
         (o, s, t, h, r.dtype, m)
-    | "torch._utils._rebuild_tensor_v3", [ o; Tuple s; Tuple t; Bool _; h; dt ]
-      ->
+    | "torch._utils._rebuild_tensor_v3", [ o; List s; List t; Bool _; h; dt ] ->
         (o, s, t, h, named dt, Null)
-    | ( "torch._utils._rebuild_tensor_v3",
-        [ o; Tuple s; Tuple t; Bool _; h; dt; m ] ) ->
+    | "torch._utils._rebuild_tensor_v3", [ o; List s; List t; Bool _; h; dt; m ]
+      ->
         (o, s, t, h, named dt, m)
     | _ -> fail l.ctx at "%s with arguments it does not take" g
   in
@@ -477,7 +474,7 @@ and node l ~depth (n : P.node) =
     Dict (List.map entry (Dynarray.to_list d))
   in
   match n.kind with
-  | Tuple a -> Tuple (List.map value (Array.to_list a))
+  | Tuple a -> List (List.map value (Array.to_list a))
   | List d -> List (values d)
   | Set d -> Set (values d)
   | Dict d -> entries d
@@ -527,8 +524,7 @@ and call l n c g value entries =
       | "collections.Counter", [] -> Dict []
       | "collections.Counter", [ Dict d ] -> Dict d
       | ("builtins.set" | "builtins.frozenset"), [] -> Set []
-      | ("builtins.set" | "builtins.frozenset"), [ (List xs | Tuple xs) ] ->
-          Set xs
+      | ("builtins.set" | "builtins.frozenset"), [ List xs ] -> Set xs
       | "builtins.complex", [ re; im ] ->
           let part = function
             | Int i -> Float.of_int i
@@ -543,7 +539,7 @@ and call l n c g value entries =
           (* Each call copies [s], which the pickle may hold once. *)
           grow l n.at (String.length s);
           match latin1 s with Some b -> Bytes b | None -> refuse ())
-      | "torch.Size", [ Tuple shape ] -> Tuple shape
+      | "torch.Size", [ List shape ] -> List shape
       | ( "torch._utils._rebuild_parameter",
           [ Tensor x; Bool _; (Null | Dict []) ] ) ->
           Tensor x
@@ -750,7 +746,7 @@ let tensors v =
     | Object o ->
         fail path "%s, an object, whose call may have been given a tensor" o
     | Dict kvs -> List.fold_left entry acc kvs
-    | List xs | Tuple xs -> snd (List.fold_left item (0, acc) xs)
+    | List xs -> snd (List.fold_left item (0, acc) xs)
     | Set xs -> List.fold_left (walk None) acc xs
     | Null | Bool _ | Int _ | Long _ | Float _ | Complex _ | String _ | Bytes _
     | Global _ ->
@@ -766,7 +762,6 @@ let kind = function
   | Complex _ -> "a complex"
   | String _ -> "a str"
   | Bytes _ -> "bytes"
-  | Tuple _ -> "a tuple"
   | List _ -> "a list"
   | Set _ -> "a set"
   | Dict _ -> "a dict"

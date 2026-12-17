@@ -15,7 +15,6 @@ type value =
   | Complex of Complex.t
   | String of string
   | Bytes of string
-  | Tuple of value list
   | List of value list
   | Set of value list
   | Dict of (value * value) list

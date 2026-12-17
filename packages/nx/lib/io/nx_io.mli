@@ -751,7 +751,7 @@ end
     A decoder runs nothing. It reads a closed set of calls, the {e vocabulary},
     as the values they build:
     - [collections.OrderedDict] and [Counter] as dicts;
-    - [torch.Size] as a tuple, [builtins.set] and [frozenset] as sets, and
+    - [torch.Size] as a list, [builtins.set] and [frozenset] as sets, and
       [complex], [bytes], [bytearray] and [_codecs.encode] as their values;
     - [torch._utils._rebuild_tensor], [_v2], [_v3] and [_rebuild_parameter] as
       tensors, with empty [backward_hooks] and [metadata].
@@ -818,8 +818,7 @@ module Pytorch : sig
         (** A [str], in UTF-8, which may hold the encodings of surrogate code
             points, as Python writes a lone one. *)
     | Bytes of string  (** A [bytes] or a [bytearray]. *)
-    | Tuple of value list
-    | List of value list
+    | List of value list  (** A list, a tuple or a [torch.Size]. *)
     | Set of value list
         (** A [set] or a [frozenset], in the file's order. An element given
             twice, which Python never writes, is twice. *)
@@ -840,10 +839,10 @@ module Pytorch : sig
 
   val tensors : value -> Nx.host Archive.t
   (** [tensors v] is the archive of [v]'s tensors, each named by its path from
-      [v]: a dict's string or [Int] key, or a list's or a tuple's index in
-      decimal, joined by dots, as ["model.layers.0.weight"]. A tensor the file
-      holds twice is under both its paths. Nothing is copied. It takes time
-      linear in [v]'s size and in its names' total length.
+      [v]: a dict's string or [Int] key, or a list's index in decimal, joined by
+      dots, as ["model.layers.0.weight"]. A tensor the file holds twice is under
+      both its paths. Nothing is copied. It takes time linear in [v]'s size and
+      in its names' total length.
 
       Raises [Failure] naming the path:
       - if [v] holds an {!Object}, whether or not its call was given a tensor,
