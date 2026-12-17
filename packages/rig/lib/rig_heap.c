@@ -508,11 +508,11 @@ value caml_rig_lists_due(value v_holds, value v_list) {
 static LINED(_Atomic intnat) heap_bytes;
 
 /* The bytes of [heap_bytes] whose memory is made: a reservation counts in it
-   once its buffer's array or a device's pinned memory is made
-   ([heap_add_made]), never if the C library or the driver refuses it. A
-   refused reservation holds its bytes through the out-of-memory ladder,
-   whose collections end cycles, so what live memory held at a cycle's end
-   is read here. */
+   once its buffer's array is made, never if the C library refuses it, and
+   for a device's pinned memory from just before the driver's call that makes
+   it ([heap_add_made]). A refused reservation of a buffer's holds its bytes
+   through the out-of-memory ladder, whose collections end cycles, so what
+   live memory held at a cycle's end is read here. */
 static LINED(_Atomic intnat) heap_made;
 
 /* The bytes of [heap_made] of memory other than a buffer's array, such as a

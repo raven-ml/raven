@@ -473,14 +473,12 @@ let budget_of d = function
   | Device | Mapped -> Device_budget
   | Pinned -> if Dev.reaches Dev.host d then Device_budget else Host_budget
 
-(* The budget [e] counts in: memory a library or a keeper frees counts in
-   none, and memory its driver did not make in none, since its allocation gave
-   its room back. *)
+(* The budget [e] counts its [room] in: memory a library or a keeper frees
+   counts in none. *)
 let entry_budget (e : entry) =
   match e.backing with
-  | Driver_memory { memory; region; _ } when made region ->
-      budget_of e.owner memory
-  | Driver_memory _ | Io_memory _ | Kept _ -> No_budget
+  | Driver_memory { memory; _ } -> budget_of e.owner memory
+  | Io_memory _ | Kept _ -> No_budget
 
 let owns (e : entry) = entry_budget e = Device_budget
 
@@ -538,22 +536,46 @@ let allocation ?(memory = Device) d n =
   if n < 0 then invalid_argf "Rig.allocation: %d bytes is negative" n;
   counts d memory n
 
-(* Gives back [room] bytes of the budget memory of [d] counts in. *)
-let give_room d budget room =
-  match budget with
-  | Device_budget ->
-      let l = d.live in
-      Lock.hold l.lock;
-      l.used <- l.used - room;
-      Lock.release l.lock
-  | Host_budget -> heap_release room
-  | No_budget -> ()
+(* Takes [e]'s [room] of its budget, if it fits, in one step: whether it did.
+   Two domains' allocations never both take the last of it. *)
+let[@poll error] charge_device l budget (e : entry) room =
+  l.used + room <= budget
+  && begin
+    l.used <- l.used + room;
+    e.room <- room;
+    true
+  end
 
-(* Gives back the room taken for memory that was never made. *)
-let refuse_room d budget room =
-  match budget with
-  | Host_budget -> heap_refuse room
-  | Device_budget | No_budget -> give_room d budget room
+let[@poll error] charge_host budget (e : entry) room =
+  heap_reserve room budget
+  && begin
+    heap_made room;
+    e.room <- room;
+    true
+  end
+
+(* Under [e]'s owner's lock: a closed function, so a charge allocates
+   nothing. *)
+let charge_owner (e : entry) =
+  let d = e.owner in
+  charge_device d.live d.budget e (granted d e.bytes)
+
+let charge (e : entry) =
+  match entry_budget e with
+  | Device_budget -> Dev.protect e.owner charge_owner e
+  | Host_budget -> charge_host Dev.host.budget e (whole e.bytes)
+  | No_budget -> true
+
+(* Gives back [e]'s [room]. *)
+let discharge (e : entry) =
+  match entry_budget e with
+  | Device_budget ->
+      let l = e.owner.live in
+      Lock.hold l.lock;
+      l.used <- l.used - e.room;
+      Lock.release l.lock
+  | Host_budget -> heap_release e.room
+  | No_budget -> ()
 
 (* Releases *)
 
@@ -617,7 +639,7 @@ let breaks d kind n (l : Rig_edge.location) =
 (* A new entry of [n] bytes of [d]'s memory of [kind], whose memory is not
    made yet ([make_memory]), and so lies nowhere. An io device's memory has no
    kind. *)
-let fresh_entry d (kind : memory_kind) n ~room =
+let fresh_entry d (kind : memory_kind) n =
   let backing =
     match d.kind with
     | Driver { m; h; rid } ->
@@ -630,7 +652,7 @@ let fresh_entry d (kind : memory_kind) n ~room =
     | Io -> invalid_arg "Rig: an io device makes no memory"
     | Host -> invalid_arg "Rig: the host's memory has no driver"
   in
-  entry ~room d backing n (stamps_new ())
+  entry ~room:0 d backing n (stamps_new ())
 
 (* Whether [e]'s memory is made: a new entry's is once its driver's call
    returned it into the entry's record. *)
@@ -698,9 +720,8 @@ let give_back (e : entry) : Dev.given =
   match given with
   | Given ->
       drop_stamps e;
-      let budget = entry_budget e in
-      give_room d budget e.room;
-      if budget = Device_budget then note d;
+      discharge e;
+      if owns e then note d;
       Given
   | Later -> waits d (Give e) Later
 
@@ -2120,27 +2141,6 @@ let[@poll error] record_new d r t (e : entry) =
     true
   end
 
-(* Links [t] and takes [e], an image's code that its driver made no memory for,
-   out of [r] with its stamps and its count, in one step. The image's own count
-   remains. *)
-let[@poll error] let_go_unmade r t (e : entry) =
-  token_link t;
-  r := no_entry;
-  owe_less e.owner.live.release;
-  if e.stamps <> 0 then stamps_unref e.stamps
-
-(* Lets go of what a try recorded in [r] with [t] and returns to nobody: [t]
-   puts its entry on its list now, as its collection would, so the next drain
-   gives back what the entry holds and its device frees its slot without
-   waiting for a collection. As an image's code, an entry its driver made no
-   memory for leaves the image and its stamps go; made code memory is the
-   image's. *)
-let let_go_try (r, t) =
-  let e = !r in
-  if t == no_token && e != no_entry && not (made_memory e) then
-    let_go_unmade r t e
-  else token_link t
-
 (* A memory record over the entry [e] of [d], with its token [t]. [Mapped]
    memory has no host address in it: the host reaches its window only
    inside rig's writes ([window]). *)
@@ -2156,92 +2156,55 @@ let of_entry d (e : entry) t =
   m.alloc.token <- t;
   m
 
-(* A new entry within the budget memory of [kind] counts in, recorded in [r]
-   before its memory is made, or [no_entry] if the budget or the driver
-   refuses it. Its room is taken before the driver is asked, so two domains'
-   allocations never both fit the last room, and given back if the driver
-   makes nothing. Once the driver's call returned the memory into the entry's
-   record, the room is the entry's, which gives it back with the memory: an
-   exception then leaves both to the entry's free. The take of the room and
-   the host's count of made memory are each marked by the store after them,
-   with nothing that polls between, for the handler. *)
-let new_counted d kind n ((r, t) as s) =
-  let budget = budget_of d kind in
-  let room = ref 0 and taken = ref false and counted = ref false in
-  if Dev.is_host d then no_entry
-  else
-    match
-      room := if budget = Device_budget then granted d n else whole n;
-      (match budget with
-      | Device_budget ->
-          let l = d.live in
-          Lock.hold l.lock;
-          if l.used + !room <= d.budget then begin
-            l.used <- l.used + !room;
-            taken := true
-          end;
-          Lock.release l.lock
-      | Host_budget -> taken := heap_reserve !room Dev.host.budget
-      | No_budget -> taken := true);
-      if not !taken then no_entry
-      else begin
-        let e = fresh_entry d kind n ~room:!room in
-        if not (record_new d r t e) then begin
-          drop_stamps e;
-          Dev.raise_lost d
-        end;
-        make_memory d e;
-        if budget = Host_budget && made_memory e then begin
-          heap_made !room;
-          counted := true
-        end;
-        if made_memory e then e
-        else begin
-          refuse_room d budget !room;
-          taken := false;
-          no_entry
-        end
-      end
-    with
-    | e -> e
-    | exception x ->
-        (* The handler's first steps: a call there that polls could take a
-           second exception first. *)
-        let e = !r in
-        if not !taken then ()
-        else if e == no_entry || not (made_memory e) then
-          refuse_room d budget !room
-        else if budget = Host_budget && not !counted then heap_made !room;
-        let bt = Printexc.get_raw_backtrace () in
-        let_go_try s;
-        Printexc.raise_with_backtrace x bt
+(* Drops the entry that a try recorded in [r] and whose memory was not made,
+   with its room and its count: its token's, or its own as an image's code,
+   which the image does not hold from then on. *)
+let refuse (r, t) =
+  Dev.masked @@ fun () ->
+  let e = !r in
+  r := no_entry;
+  if t == no_token then owe_less e.owner.live.release else token_link t;
+  drop_stamps e;
+  discharge e
+
+(* A new entry of [n] bytes of [d]'s memory of [kind], recorded in [r] before
+   its room is taken and its memory made, so an exception leaves both to the
+   entry's free, or [no_entry] if the budget or the driver refuses it. *)
+let new_made d kind n ((r, t) as s) =
+  let e = fresh_entry d kind n in
+  if not (record_new d r t e) then begin
+    drop_stamps e;
+    Dev.raise_lost d
+  end;
+  if charge e then make_memory d e;
+  if made_memory e then begin
+    note d;
+    e
+  end
+  else begin
+    refuse s;
+    no_entry
+  end
 
 (* One try at [n] bytes of [d]'s memory of [kind], recorded in [home] before it
    takes the memory: from its cache, else from its driver within the budget.
    Idle memory returns ([return_idle]) after the try looks in the cache, so the
    cache keeps for it an entry of its size that stayed idle, and before it asks
-   the driver, so the memory returned makes room. A try that takes none lets go
-   of its record, as one does whose return of idle memory raises. *)
+   the driver, so the memory returned makes room. A try that raises puts its
+   entry on its list now, as its token's collection would, so that its device
+   frees its slot without waiting for one; an image's code is its image's. *)
 let try_entry d kind n home () =
   let ((_, t) as s) = slot d kind n home in
-  let e = take_cached d kind n s in
-  (match return_idle () with
-  | () -> ()
+  match
+    let e = take_cached d kind n s in
+    return_idle ();
+    if e != no_entry then e else new_made d kind n s
+  with
+  | e -> if e == no_entry then None else Some (e, t)
   | exception x ->
       let bt = Printexc.get_raw_backtrace () in
-      let_go_try s;
-      Printexc.raise_with_backtrace x bt);
-  if e != no_entry then Some (e, t)
-  else
-    let e = new_counted d kind n s in
-    if e != no_entry then begin
-      note d;
-      Some (e, t)
-    end
-    else begin
-      let_go_try s;
-      None
-    end
+      token_link t;
+      Printexc.raise_with_backtrace x bt
 
 (* [n] bytes of [d]'s memory of [kind], through the ladder of the budget it
    counts in once refused. *)

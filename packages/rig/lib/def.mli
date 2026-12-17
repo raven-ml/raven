@@ -281,10 +281,10 @@ and entry = {
       (** Whether a PCI function other than its owner's reaches it by DMA
           ({!Rig.Buffer.dma}), so that it never returns to the cache. Set
           under [owner]'s lock. *)
-  room : int;
-      (** The bytes it counts in its budget, as {!Rig.allocation} counts
-          them: its driver's units in a device's budget, whole words in the
-          host's. *)
+  mutable room : int;
+      (** The bytes it counts in its budget, as {!Rig.allocation} counts them:
+          its driver's units in a device's budget, whole words in the host's.
+          Set in the step that takes them. *)
   mutable entered : int;
       (** When it entered the ring that holds it: in its owner's cache, the
           major cycles ended then ({!Memory.section-epochs}), and among its
