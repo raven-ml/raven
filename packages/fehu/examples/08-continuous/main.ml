@@ -64,8 +64,6 @@ module Stats = struct
     let count = field c "count" tensor t.count in
     { mean; var; count }
 
-  let ptree () = Nx.Ptree.v walk
-
   let init n =
     {
       mean = Nx.zeros Nx.float32 [| n |];
@@ -141,7 +139,7 @@ end
 
 let agent = Nx.Ptree.instantiate (module Agent)
 let opt = Vega.adam_ptree agent
-let stats = Stats.ptree ()
+let stats = Nx.Ptree.v Stats.walk
 let lane = Fehu.Lane.ptree env
 let tr = Fehu.Transition.ptree Nx.Ptree.tensor Nx.Ptree.tensor
 let out = Nx.Ptree.(pair tr (triple tensor tensor tensor))

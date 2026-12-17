@@ -15,14 +15,14 @@ type ('r, 'd) t = {
 }
 
 let ptree desc =
-  Nx.Ptree.v (fun c t ->
-      let open Nx.Ptree.Walk in
-      let rows = field c "rows" (structure desc) t.rows in
-      let head = field c "head" tensor t.head in
-      let held = field c "held" tensor t.held in
-      let capacity = field c "capacity" int t.capacity in
-      let lanes = field c "lanes" int t.lanes in
-      { rows; head; held; capacity; lanes })
+  Nx.Ptree.(
+    record (fun r ->
+        let rows = part r "rows" desc (fun t -> t.rows) in
+        let head = part r "head" tensor (fun t -> t.head) in
+        let held = part r "held" tensor (fun t -> t.held) in
+        let capacity = part r "capacity" int (fun t -> t.capacity) in
+        let lanes = part r "lanes" int (fun t -> t.lanes) in
+        { rows; head; held; capacity; lanes }))
 
 (* The leading extent shared by every array of [x], and their placement. *)
 let leading fn what desc x =
