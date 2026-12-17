@@ -667,8 +667,9 @@ New:
   raises on a leaf of fewer than two axes, on one of more without `?stacks`,
   and on one cut across devices along both axes of its matrices.
 - The schedules `polynomial_decay`, `warmup_cosine_decay`,
-  `cosine_decay_restarts`, `one_cycle`, `piecewise_constant` and `join`. Runs
-  that differ only in a peak rate or a run length share one compiled program.
+  `cosine_decay_restarts`, `one_cycle`, `piecewise_constant` and `join`.
+  `warmup_cosine_decay` and `one_cycle` can omit either phase. Runs with the
+  same phases share a compiled program across rates and lengths.
 - `?decays` on the steps that decay (`lars_step`, `muon_step`, `adamw_step`,
   `lamb_step`, `adan_step`): a rule on a leaf's path and shape that can leave
   biases and norm scales undecayed. By default every leaf decays. Nothing

@@ -235,7 +235,14 @@ let warmup_cosine_refusals =
 let warmup_cosine_decay_formula =
   prop ~count:300 "warmup_cosine_decay is its formula"
     Gen.(
-      let* w, d = pair step_count step_count in
+      let* w, d =
+        frequency
+          [
+            (2, pair step_count step_count);
+            (1, pair (constant 0) step_count);
+            (1, pair step_count (constant 0));
+          ]
+      in
       let specials = [ 0; 1; w; w + 1; w + d; w + d + 1 ] in
       let+ v =
         quad value value (option value_or_zero) (counter specials (3 * (w + d)))
@@ -245,16 +252,15 @@ let warmup_cosine_decay_formula =
       let e = Option.value end_value ~default:0. in
       cover "step 0" (c = 0);
       cover "step 1" (c = 1);
-      cover "the end of warmup" (c = w);
-      cover "the first step of decay" (c = w + 1);
+      cover "no warmup" (w = 0);
+      cover "no decay" (d = 0);
+      cover "the end of warmup" (w > 0 && c = w);
+      cover "the first step of decay" (d > 0 && c = w + 1);
       cover "the last step" (c = w + d);
       cover "past the end" (c > w + d);
       cover "the default end_value" (end_value = None);
-      (* "up to warmup_steps it is linear from init_value to peak_value, and at
-         s = step - warmup_steps after it end_value + (peak_value - end_value) *
-         (1 + cos (pi * min s decay_steps / decay_steps)) / 2" *)
       let expected =
-        if c <= w then linear init_value peak_value w c
+        if d = 0 || (w > 0 && c <= w) then linear init_value peak_value w c
         else e +. ((peak_value -. e) *. cosine_factor (ratio (c - w) d))
       in
       (* The cosine factor's [6u], a product and a sum: [8u] of the largest
@@ -268,14 +274,10 @@ let warmup_cosine_decay_formula =
            c))
 
 let warmup_cosine_decay_refusals =
-  cases
-    "warmup_cosine_decay raises Invalid_argument if warmup_steps or \
-     decay_steps is not positive"
-    ~id:fst
+  cases "warmup_cosine_decay refuses negative steps or two empty phases" ~id:fst
     [
-      ("warmup_steps 0", (0, 10));
+      ("both empty", (0, 0));
       ("warmup_steps -1", (-1, 10));
-      ("decay_steps 0", (10, 0));
       ("decay_steps -1", (10, -1));
     ]
     (fun (_, (warmup_steps, decay_steps)) ->
@@ -408,12 +410,6 @@ let one_cycle_formula =
       let decay s n =
         end_value +. ((max_value -. end_value) *. cosine_factor (ratio s n))
       in
-      (* "Phase 1 (warmup): linear from max_value / div_factor to max_value over
-         w = truncate (pct_start * total_steps) steps. Phase 2 (decay): cosine
-         from max_value to max_value / final_div_factor over the remaining
-         total_steps - w steps. Where w is 0, the schedule is phase 2 alone over
-         total_steps; where w is total_steps, phase 1 alone, which then stays at
-         max_value." *)
       let expected =
         if w = 0 then decay c total_steps
         else if w = total_steps || c <= w then linear init_value max_value w c
@@ -428,6 +424,14 @@ let one_cycle_formula =
            (S.one_cycle ~max_value ~total_steps ?div_factor ?final_div_factor
               ?pct_start ())
            c))
+
+let one_cycle_all_warmup =
+  test "a full warmup starts at the initial rate even for max_int steps"
+    (fun () ->
+      let s =
+        S.one_cycle ~max_value:25. ~total_steps:max_int ~pct_start:1. ()
+      in
+      equal float_exact 1. (S.eval s 0))
 
 let one_cycle_refusals =
   cases
@@ -618,6 +622,7 @@ let () =
              cosine_decay_restarts_formula;
              cosine_decay_restarts_refusals;
              one_cycle_formula;
+             one_cycle_all_warmup;
              one_cycle_refusals;
            ];
          group "composition"

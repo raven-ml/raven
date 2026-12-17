@@ -477,7 +477,8 @@ let schedule_cases =
         equal (float 1e-7) 0. (at ~warmup:0.05 ~steps:30 0);
         equal (float 1e-7) 1. (at ~warmup:0.05 ~steps:30 1);
         (* 0.1 · 6 = 0.6: none, so step 0 is at the peak. *)
-        equal (float 1e-7) 1. (at ~warmup:0.1 ~steps:6 0));
+        equal (float 1e-7) 1. (at ~warmup:0.1 ~steps:6 0);
+        equal float_exact 1. (at ~warmup:0.3 ~steps:0 0));
     test "a warmup's steps are truncated" (fun () ->
         equal (list int) [ 1; 0; 2; 0; 7 ]
           (List.map
@@ -486,7 +487,12 @@ let schedule_cases =
     cases "a schedule refuses a warmup or run it cannot count"
       ~id:(fun (w, s) -> Printf.sprintf "%g %d" w s)
       [
-        (-0.1, 6); (0.1, -1); (Float.nan, 6); (Float.infinity, 6); (1e300, 6);
+        (-0.1, 6);
+        (-0.1, 0);
+        (0.1, -1);
+        (Float.nan, 6);
+        (Float.infinity, 6);
+        (1e300, 6);
       ]
       (fun (warmup, steps) ->
         raises_match (Exn.invalid_arg ~sub:"Tessera.Barlow.warmup_steps")

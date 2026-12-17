@@ -15,21 +15,19 @@
     {!eval} to read a schedule at a host counter for logging or for loops that
     keep their own count.
 
-    A schedule's numbers, its values and its step counts, are data, not
-    constants. A constructor computes each on the host in float64 and rounds
-    it once into a 0-d float32 host array, which the schedule captures and
-    places beside the counter when applied, so its values are those of the
-    numbers written into the arithmetic as literals: the same bits, NaN for
-    NaN, since a compiled step folds literals and a NaN folded there can
-    take another sign than one computed at run time. Under
-    [Rune.jit] the arrays are data of the program, so schedules of one
-    constructor that differ only in their numbers compile to one program: a
-    new run length or peak rate compiles nothing the last run did not. A
-    compiled step on a device copies the numbers there, and an eager
-    application places them beside the counter ({!Nx.place}). What shapes
-    the schedule is the program's: the number of [boundaries] or [segments],
-    and the branches its numbers select at construction ([t_mul = 1.] in
-    {!cosine_decay_restarts}, an empty phase of {!one_cycle}).
+    A constructor computes its numbers on the host in float64 and rounds each
+    once into a scalar float32 array. {!join} keeps its segment starts and
+    lengths in int32. The schedule places each array beside the counter on
+    application ({!Nx.place}). The arithmetic gives the same bits as writing
+    those numbers as literals. A NaN may differ in sign when the compiler folds
+    a literal expression.
+
+    Under [Rune.jit] these arrays are inputs. Runs of the same constructor share
+    one program when the rates or lengths change and the structure stays the
+    same. The structure depends on the number of [boundaries] or [segments] and
+    on branches chosen at construction. For example, changing [t_mul] from [1.]
+    in {!cosine_decay_restarts} or omitting a phase in {!warmup_cosine_decay} or
+    {!one_cycle} changes the program.
 
     Optimizer steps take a schedule as their [~lr], and the steps that decay
     as their [~weight_decay], and apply it to their state's counter:
@@ -131,16 +129,18 @@ val warmup_cosine_decay :
   'd t
 (** [warmup_cosine_decay ~init_value ~peak_value ~warmup_steps ~decay_steps
      ?end_value ()] is linear warmup from [init_value] to [peak_value] over
-    [warmup_steps], then cosine decay to [end_value] over [decay_steps]: up to
-    [warmup_steps] it is {!linear} from [init_value] to [peak_value], and at
-    [s = step - warmup_steps] after it
-    [end_value + (peak_value - end_value) * (1 + cos (pi * min s decay_steps /
-     decay_steps)) / 2], which stays at [end_value] after [decay_steps].
+    [warmup_steps], then cosine decay to [end_value] over [decay_steps].
 
+    The warmup follows {!linear} through step [warmup_steps]. The decay at
+    [s = step - warmup_steps] is
+    [end_value + (peak_value - end_value) * (1 + cos (pi * min s decay_steps /
+     decay_steps)) / 2]. It stays at [end_value] after [decay_steps].
+
+    A zero count omits that phase. Without warmup, decay starts at [peak_value]
+    at step [0]. Without decay, the rate stays at [peak_value] after warmup.
     [end_value] defaults to [0.].
 
-    Raises [Invalid_argument] if [warmup_steps] or [decay_steps] is not
-    positive. *)
+    Raises [Invalid_argument] if either count is negative or both are zero. *)
 
 (** {1:restarts Warm Restarts} *)
 
@@ -181,13 +181,11 @@ val one_cycle :
 (** [one_cycle ~max_value ~total_steps ?div_factor ?final_div_factor ?pct_start
      ()] is the 1cycle schedule.
 
-    Phase 1 (warmup): linear from [max_value / div_factor] to [max_value] over
-    [w = truncate (pct_start * total_steps)] steps, the product a float64 one.
-    Phase 2 (decay): cosine from [max_value] to [max_value / final_div_factor]
-    over the remaining [total_steps - w] steps, as {!warmup_cosine_decay}. Where
-    [w] is [0], the schedule is phase 2 alone over [total_steps], from
-    [max_value] at [0]; where [w] is [total_steps], phase 1 alone, which then
-    stays at [max_value].
+    It follows {!warmup_cosine_decay} from [max_value / div_factor] to
+    [max_value], then to [max_value / final_div_factor]. The warmup takes
+    [truncate (pct_start * total_steps)] steps, computed in float64, and the
+    decay takes the remaining steps. At [pct_start = 1.] the warmup takes
+    exactly [total_steps] steps.
 
     [div_factor] defaults to [25.0]. [final_div_factor] defaults to [10000.0].
     [pct_start] defaults to [0.3].

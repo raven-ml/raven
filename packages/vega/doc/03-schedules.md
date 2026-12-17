@@ -96,8 +96,8 @@ Vega.Schedule.warmup_cosine ~init_value:0.0 ~peak_value:0.001 ~warmup_steps:1000
 
 ### warmup_cosine_decay
 
-The most common schedule for transformer training: linear warmup followed
-by cosine decay:
+A linear warmup brings the rate to `peak_value`. Cosine decay then takes it
+to `end_value`.
 
 ```ocaml
 Vega.Schedule.warmup_cosine_decay
@@ -108,6 +108,11 @@ Vega.Schedule.warmup_cosine_decay
   ~end_value:0.0        (* down to 0 *)
   ()
 ```
+
+Set `warmup_steps` to zero to start at the peak, or `decay_steps` to zero
+to hold the peak after warmup. At least one phase must have a positive
+length. Runs with the same phases share a compiled program when you vary
+the rates or step counts.
 
 ## Warm restarts
 

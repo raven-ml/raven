@@ -343,18 +343,14 @@ let warmup_steps ~warmup ~steps =
       "Tessera.Barlow.warmup_steps: more warmup steps than an int holds";
   Float.to_int w
 
-(* Vega.Schedule.warmup_cosine_decay refuses a warmup of 0 steps (a gap of
-   vega's: schedules at their edges), so the edges are cases of their own. *)
 let schedule ~lr ~warmup ~steps =
   let w = warmup_steps ~warmup ~steps in
-  if w >= steps then
-    if w = 0 then Vega.rate lr
-    else Vega.Schedule.linear ~init_value:0. ~end_value:lr ~steps:w
-  else if w = 0 then
-    Vega.Schedule.cosine_decay ~init_value:lr ~decay_steps:steps ()
+  if steps = 0 then Vega.rate lr
   else
     Vega.Schedule.warmup_cosine_decay ~init_value:0. ~peak_value:lr
-      ~warmup_steps:w ~decay_steps:(steps - w) ()
+      ~warmup_steps:w
+      ~decay_steps:(max 0 (steps - w))
+      ()
 
 let step ~compute w ~dropout ~lr ~weight_decay ?(decays = decays) ~clip
     ((gs : ('d Nx.float32_t, 'd) group), (st : ('d Nx.float32_t, 'd) state)) =

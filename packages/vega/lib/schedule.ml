@@ -91,27 +91,31 @@ let warmup_cosine ~init_value ~peak_value ~warmup_steps =
 
 let warmup_cosine_decay ~init_value ~peak_value ~warmup_steps ~decay_steps
     ?(end_value = 0.) () =
-  if warmup_steps <= 0 then
-    invalid_arg "Schedule.warmup_cosine_decay: warmup_steps must be positive";
-  if decay_steps <= 0 then
-    invalid_arg "Schedule.warmup_cosine_decay: decay_steps must be positive";
-  let w = count warmup_steps and d = count decay_steps in
-  let rise = num (peak_value -. init_value) and init = num init_value in
-  let fall = num (peak_value -. end_value) and fin = num end_value in
-  fun step ->
-    let s = to_f32 step and w = beside step w in
-    let warm_ratio = clamp_ratio w s in
-    let linear_part =
-      Nx.add (Nx.mul warm_ratio (beside step rise)) (beside step init)
+  if warmup_steps < 0 || decay_steps < 0 then
+    invalid_arg "Schedule.warmup_cosine_decay: step counts must be nonnegative";
+  if warmup_steps = 0 && decay_steps = 0 then
+    invalid_arg "Schedule.warmup_cosine_decay: both phases are empty";
+  if decay_steps = 0 then
+    linear ~init_value ~end_value:peak_value ~steps:warmup_steps
+  else
+    let d = count decay_steps in
+    let fall = num (peak_value -. end_value) and fin = num end_value in
+    let decay step s =
+      let ratio = clamp_ratio (beside step d) s in
+      Nx.add (Nx.mul (cosine_factor ratio) (beside step fall)) (beside step fin)
     in
-    let decay_step = Nx.maximum_s (Nx.sub s w) 0.0 in
-    let decay_ratio = clamp_ratio (beside step d) decay_step in
-    let decay_part =
-      Nx.add
-        (Nx.mul (cosine_factor decay_ratio) (beside step fall))
-        (beside step fin)
-    in
-    Nx.where (Nx.greater s w) decay_part linear_part
+    if warmup_steps = 0 then fun step -> decay step (to_f32 step)
+    else
+      let w = count warmup_steps in
+      let rise = num (peak_value -. init_value) and init = num init_value in
+      fun step ->
+        let s = to_f32 step and w = beside step w in
+        let ratio = clamp_ratio w s in
+        let warmup =
+          Nx.add (Nx.mul ratio (beside step rise)) (beside step init)
+        in
+        let elapsed = Nx.maximum_s (Nx.sub s w) 0.0 in
+        Nx.where (Nx.greater s w) (decay step elapsed) warmup
 
 let cosine_decay_restarts ~init_value ~decay_steps ?(t_mul = 1.0) ?(m_mul = 1.0)
     ?(alpha = 0.) () =
@@ -171,23 +175,16 @@ let one_cycle ~max_value ~total_steps ?(div_factor = 25.0)
     invalid_arg "Schedule.one_cycle: div_factor must be positive";
   if not (final_div_factor > 0.0) then
     invalid_arg "Schedule.one_cycle: final_div_factor must be positive";
-  let warmup_steps = int_of_float (pct_start *. float_of_int total_steps) in
+  (* Rounding [max_int] to float can take it outside the range of [int]. *)
+  let warmup_steps =
+    if pct_start = 1. then total_steps
+    else int_of_float (pct_start *. float_of_int total_steps)
+  in
   let decay_steps = total_steps - warmup_steps in
   let init_value = max_value /. div_factor in
   let end_value = max_value /. final_div_factor in
-  if warmup_steps <= 0 then
-    (* All decay: warmup is degenerate, the counter ramps straight down. *)
-    let n = count decay_steps and fall = num (max_value -. end_value) in
-    let fin = num end_value in
-    fun step ->
-      let ratio = clamp_ratio (beside step n) (to_f32 step) in
-      Nx.add (Nx.mul (cosine_factor ratio) (beside step fall)) (beside step fin)
-  else if decay_steps <= 0 then
-    (* All warmup: the schedule never leaves its ramp. *)
-    linear ~init_value ~end_value:max_value ~steps:warmup_steps
-  else
-    warmup_cosine_decay ~init_value ~peak_value:max_value ~warmup_steps
-      ~decay_steps ~end_value ()
+  warmup_cosine_decay ~init_value ~peak_value:max_value ~warmup_steps
+    ~decay_steps ~end_value ()
 
 let piecewise_constant ~boundaries ~values =
   let n_boundaries = List.length boundaries in

@@ -1013,7 +1013,14 @@ module Literal : Forms = struct
 
   let warmup_cosine_decay ~init_value ~peak_value ~warmup_steps ~decay_steps
       ?(end_value = 0.) () =
-    fun step ->
+    if decay_steps = 0 then
+      linear ~init_value ~end_value:peak_value ~steps:warmup_steps
+    else if warmup_steps = 0 then fun step ->
+      let ratio = clamp_ratio ~steps:decay_steps (to_f32 step) in
+      Nx.add_s
+        (Nx.mul_s (cosine_factor ratio) (peak_value -. end_value))
+        end_value
+    else fun step ->
       let s = to_f32 step in
       let warm_ratio = clamp_ratio ~steps:warmup_steps s in
       let linear_part =
@@ -1077,34 +1084,8 @@ module Literal : Forms = struct
     let decay_steps = total_steps - warmup_steps in
     let init_value = max_value /. div_factor in
     let end_value = max_value /. final_div_factor in
-    if warmup_steps <= 0 then fun step ->
-      (* All decay: warmup is degenerate, the counter ramps straight down. *)
-      let ratio = clamp_ratio ~steps:decay_steps (to_f32 step) in
-      Nx.add_s
-        (Nx.mul_s (cosine_factor ratio) (max_value -. end_value))
-        end_value
-    else if decay_steps <= 0 then fun step ->
-      (* All warmup: the schedule never leaves its ramp. *)
-      let ratio = clamp_ratio ~steps:warmup_steps (to_f32 step) in
-      Nx.add_s (Nx.mul_s ratio (max_value -. init_value)) init_value
-    else fun step ->
-      let s = to_f32 step in
-      let warm_ratio = clamp_ratio ~steps:warmup_steps s in
-      let linear_part =
-        Nx.add_s (Nx.mul_s warm_ratio (max_value -. init_value)) init_value
-      in
-      let decay_step =
-        Nx.maximum_s (Nx.sub_s s (float_of_int warmup_steps)) 0.0
-      in
-      let decay_ratio = clamp_ratio ~steps:decay_steps decay_step in
-      let decay_part =
-        Nx.add_s
-          (Nx.mul_s (cosine_factor decay_ratio) (max_value -. end_value))
-          end_value
-      in
-      Nx.where
-        (Nx.greater_s s (float_of_int warmup_steps))
-        decay_part linear_part
+    warmup_cosine_decay ~init_value ~peak_value:max_value ~warmup_steps
+      ~decay_steps ~end_value ()
 
   let piecewise_constant ~boundaries ~values =
     let boundaries = Array.of_list boundaries in
@@ -1196,6 +1177,10 @@ module Sets (F : Forms) = struct
             (0., 1e-3, 100, 9900, 0.);
             (1e-7, 0.1, 500, 99500, 1e-5);
           ] );
+      ( "warmup_cosine_decay without warmup",
+        List.map wcd [ (1., 0., 0, 7, 0.1); (0., 2e-3, 0, 33, 0.) ] );
+      ( "warmup_cosine_decay without decay",
+        List.map wcd [ (0., 1e-3, 17, 0, 0.); (0.1, 0., 3, 0, 1.) ] );
       ( "cosine_decay_restarts",
         [
           ( F.cosine_decay_restarts ~init_value:1e-3 ~decay_steps:100 ~m_mul:0.9
