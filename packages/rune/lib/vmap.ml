@@ -293,67 +293,16 @@ let positions flags =
   Array.of_list
     (List.filter (fun j -> flags.(j)) (List.init (Array.length flags) Fun.id))
 
-let operands = function
-  | P.In _ | Coord _ | Const _ -> []
-  | Op1 (_, _, a) -> [ a ]
-  | Op2 (_, a, b) -> [ a; b ]
-  | Op3 (_, a, b, c) -> [ a; b; c ]
-
 (* [p]'s outputs [outs], in order, over the loads they read. *)
 let restrict (p : P.t) outs =
-  let nodes = p.nodes and nout = Iarray.length p.outs in
-  let n = Iarray.length nodes in
-  let reach = Array.make n false in
-  List.iter (fun k -> reach.(Iarray.get p.outs k) <- true) outs;
-  for v = n - 1 downto 0 do
-    if reach.(v) then
-      List.iter (fun a -> reach.(a) <- true) (operands (Iarray.get nodes v))
-  done;
-  let read = Array.make (Iarray.length p.ins) false in
-  Iarray.iteri
-    (fun v node ->
-      match node with P.In j when reach.(v) -> read.(j) <- true | _ -> ())
-    nodes;
-  let loads = positions read in
-  let at_load = Array.make (Iarray.length p.ins) (-1) in
-  Array.iteri (fun k j -> at_load.(j) <- k) loads;
-  let at = Array.make n (-1) and kept = ref [] and next = ref 0 in
-  Iarray.iteri
-    (fun v node ->
-      if reach.(v) then begin
-        let node : P.node =
-          match node with
-          | P.In j -> In at_load.(j)
-          | (Coord _ | Const _) as c -> c
-          | Op1 (k, dt, a) -> Op1 (k, dt, at.(a))
-          | Op2 (k, a, b) -> Op2 (k, at.(a), at.(b))
-          | Op3 (k, a, b, c) -> Op3 (k, at.(a), at.(b), at.(c))
-        in
-        kept := node :: !kept;
-        at.(v) <- !next;
-        incr next
-      end)
-    nodes;
-  let index = Array.make nout (-1) in
+  let index = Array.make (Iarray.length p.outs) (-1) in
   List.iteri (fun m k -> index.(k) <- m) outs;
-  let prog =
-    P.v
-      ~ins:(Iarray.of_array (Array.map (Iarray.get p.ins) loads))
-      (Iarray.of_list (List.rev !kept))
-      ~outs:(Iarray.of_list (List.map (fun k -> at.(Iarray.get p.outs k)) outs))
-  in
-  { prog; loads; index }
+  let outs = Array.of_list outs in
+  let keep = Scalar.reads p ~outs in
+  { prog = Scalar.prune p ~keep ~outs; loads = positions keep; index }
 
 let plan (p : P.t) laned_load =
-  let nodes = p.nodes in
-  let reads = Array.make (Iarray.length nodes) false in
-  Iarray.iteri
-    (fun v node ->
-      reads.(v) <-
-        (match node with
-        | P.In j -> laned_load.(j)
-        | node -> List.exists (fun a -> reads.(a)) (operands node)))
-    nodes;
+  let reads = Scalar.depends p laned_load in
   let laned = Array.map (fun o -> reads.(o)) (Iarray.to_array p.outs) in
   let nout = Array.length laned in
   let part flag =

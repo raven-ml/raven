@@ -511,18 +511,8 @@ let carried ~lanes ~inside ~at ~shown ~read ~mask n =
    ranges, which the kernel computes ahead of any guard around it, so it
    gains nothing from one and would hold its values across the tile. *)
 let reads_capture (p : P.t) =
-  let reads = Array.make (Iarray.length p.nodes) false in
-  Iarray.iteri
-    (fun i (n : P.node) ->
-      reads.(i) <-
-        (match n with
-        | In j -> j > 0
-        | Coord _ | Const _ -> false
-        | Op1 (_, _, j) -> reads.(j)
-        | Op2 (_, j, k) -> reads.(j) || reads.(k)
-        | Op3 (_, j, k, l) -> reads.(j) || reads.(k) || reads.(l)))
-    p.nodes;
-  reads.(Iarray.get p.outs 0)
+  let captures = Array.init (Iarray.length p.ins) (fun j -> j > 0) in
+  (Scalar.depends p captures).(Iarray.get p.outs 0)
 
 (* [skipping a x ~at ~b ~kh ~span ~rows ~keys ~over ~ids pairs body] is [body
    inside seen] in guards that skip a tile its classes hide, and a tile of
