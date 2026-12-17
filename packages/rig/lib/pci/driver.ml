@@ -519,17 +519,19 @@ let kernel_holds g files bus ~bound =
   | None -> g.unreleased ~root:(Sysfs.root files) bus
 
 (* Waits up to [g.teardown_ms] until the kernel lets go, reading every [poll_s]
-   and refusing a process that opens a file meanwhile. *)
+   and refusing a process that opens a file meanwhile. Each round reads the
+   clock before the kernel's holds, so a release by the deadline counts however
+   late the round reads it. *)
 let poll_s = 0.1
 
 let let_go g files bus nodes ~bound =
   let deadline = Rig_edge_primitive.now () + (g.teardown_ms * 1_000_000) in
   let rec go () =
     refuse_held files bus nodes;
+    let late = Rig_edge_primitive.now () >= deadline in
     match kernel_holds g files bus ~bound with
     | None -> ()
-    | Some why when Rig_edge_primitive.now () >= deadline ->
-        Fail.fail "%s after %d ms: %s" bus g.teardown_ms why
+    | Some why when late -> Fail.fail "%s after %d ms: %s" bus g.teardown_ms why
     | Some _ ->
         Machine.nap poll_s;
         go ()
