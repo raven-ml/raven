@@ -531,6 +531,13 @@ let buffer_rows =
       row "borrow-software"
         (fun () -> (memory (), B.create (memory ()) 64))
         (fun (d, b) -> ignore (B.borrow d b));
+      (* A device's borrow of its own buffer, never used: most of its cost is
+         the checks that no device lost the memory. *)
+      row "borrow-own"
+        (fun () ->
+          let d = memory () in
+          (d, B.create d 64))
+        (fun (d, b) -> ignore (B.borrow d b));
       row "wait-reached-24"
         (fun () -> written (memory ()) slots)
         (fun bs ->

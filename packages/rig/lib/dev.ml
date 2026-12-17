@@ -1000,7 +1000,9 @@ let raise_point_lost p =
     | Some d -> raise_lost d
     | None -> invalid_arg "Rig: an earlier device's lost point lies in no range"
 
-let check p = if c_lost p then raise_point_lost p
+(* Most points of a walk of stamps are 0, which no device lost, so it answers
+   before any call to C. *)
+let check p = if p <> 0 && c_lost p then raise_point_lost p
 
 (* A lost device's point is done if its word reached it before the loss: its
    stop raises the word whatever ran. The word is read before the loss is, so a

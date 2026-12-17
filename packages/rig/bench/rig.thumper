@@ -401,6 +401,8 @@ buffer/blit-from-string-4K	alloc_words	exact	0
 buffer/blit-from-string-4K	wall_time	batch=65536	n=20	4.702e-08	4.683e-08 4.686e-08 4.691e-08 4.692e-08 4.693e-08 4.695e-08 4.697e-08 4.697e-08 4.701e-08 4.702e-08 4.703e-08 4.706e-08 4.707e-08 4.709e-08 4.710e-08 4.714e-08 4.715e-08 4.715e-08 4.718e-08 4.731e-08
 buffer/blit-to-bytes-4M	alloc_words	exact	0
 buffer/blit-to-bytes-4M	wall_time	batch=64	n=20	1.835e-04	1.835e-04 1.835e-04 1.835e-04 1.835e-04 1.835e-04 1.835e-04 1.835e-04 1.835e-04 1.835e-04 1.835e-04 1.835e-04 1.835e-04 1.835e-04 1.836e-04 1.836e-04 1.836e-04 1.836e-04 1.836e-04 1.836e-04 1.837e-04
+buffer/borrow-own	alloc_words	exact	2
+buffer/borrow-own	wall_time	batch=1048576	n=20	7.651e-09	7.640e-09 7.640e-09 7.644e-09 7.645e-09 7.647e-09 7.647e-09 7.647e-09 7.648e-09 7.650e-09 7.651e-09 7.651e-09 7.653e-09 7.655e-09 7.656e-09 7.664e-09 7.666e-09 7.671e-09 7.678e-09 7.687e-09 7.793e-09
 buffer/borrow-software	alloc_words	exact	23
 buffer/borrow-software	wall_time	batch=262144	n=20	2.457e-08	2.427e-08 2.436e-08 2.438e-08 2.441e-08 2.445e-08 2.446e-08 2.447e-08 2.448e-08 2.449e-08 2.457e-08 2.457e-08 2.458e-08 2.461e-08 2.461e-08 2.462e-08 2.463e-08 2.466e-08 2.467e-08 2.469e-08 2.469e-08
 buffer/host-create-16	alloc_words	exact	32
