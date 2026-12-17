@@ -301,26 +301,30 @@ let declared () =
   | None -> fail "no record under the key");
   is_none ~msg:"the host" (Rig.capability Rig.host Rig_cuda_abi.key)
 
-(* The capacity is cuMemGetInfo's pair, whose total starts the budget: its
-   free lies between two reads of CUDA's around it. *)
+(* The capacity is cuMemGetInfo's pair, whose total starts the budget: its free
+   lies between two reads of CUDA's around it, but where another program moves
+   it there and back meanwhile. *)
 let capacity () =
   S.with_ @@ fun t ->
-  let before = S.free_memory () in
-  let c = require_some (Rig.capacity t.d) in
-  let after = S.free_memory () in
-  equal int ~msg:"the budget" (Rig.budget t.d) c.total;
-  at_least int ~msg:"free" ~than:(Int.min before after) c.free;
-  at_most int ~msg:"free" ~than:(Int.max before after) c.free
+  let outside () =
+    let before = S.free_memory () in
+    let c = require_some (Rig.capacity t.d) in
+    let after = S.free_memory () in
+    equal int ~msg:"the budget" (Rig.budget t.d) c.total;
+    let low = Int.min before after and high = Int.max before after in
+    Int.max 0 (Int.max (low - c.free) (c.free - high))
+  in
+  equal int ~msg:"free, outside CUDA's reads by" 0
+    (Rig_gpu_support.median outside)
 
 (* CUDA takes an allocation of more than 1 MiB in whole blocks of 2 MiB of its
-   own: a buffer counts so in the device's allocated bytes, and the
-   capacity's free falls by as much. A smaller one counts its bytes in
-   multiples of 256, the least it takes of a block it shares. The GPU runs no
-   other process's work while the suite holds the GPU lock. *)
+   own: a buffer counts so in the device's allocated bytes, rig's own count, and
+   in the kernel driver's count of this process's memory, which no other program
+   changes. A smaller one counts its bytes in multiples of 256, the least it
+   takes of a block it shares. *)
 let counts_blocks () =
   S.with_ @@ fun t ->
   let mib = 1 lsl 20 in
-  let free () = (require_some (Rig.capacity t.d)).free in
   equal int ~msg:"one byte" 256 (Rig.allocation t.d 1);
   equal int ~msg:"1 MiB" mib (Rig.allocation t.d mib);
   List.iter
@@ -328,11 +332,11 @@ let counts_blocks () =
       let msg = Printf.sprintf "%d bytes" n in
       equal ~msg int taken (Rig.allocation t.d n);
       Rig.free_cache t.d;
-      let before = free () and allocated = Rig.allocated t.d in
+      let used = Rig_gpu_support.used () and allocated = Rig.allocated t.d in
       let b = Rig.Buffer.create t.d n in
-      let held = free () in
+      let holding = Rig_gpu_support.used () in
       equal ~msg int taken (Rig.allocated t.d - allocated);
-      equal ~msg int taken (before - held);
+      equal ~msg:(msg ^ ", by the driver's count") int taken (holding - used);
       ignore (Rig.Buffer.free b : bool))
     [
       (mib + 4096, 2 * mib);
@@ -897,6 +901,14 @@ let unload_aside () =
    with every function's code. *)
 let global = 256 * 1024 * 1024
 
+(* The process, which holds [without] bytes of the GPU without the global, holds
+   it now, or no longer. *)
+let global_held msg without =
+  at_least int ~msg ~than:(without + (global / 2)) (Rig_gpu_support.used ())
+
+let global_gone msg without =
+  at_most int ~msg ~than:(without + (global / 2)) (Rig_gpu_support.used ())
+
 let load_global t =
   S.loaded (require_ok (C.image t.S.g (S.fixture "global.ptx")))
 
@@ -904,13 +916,13 @@ let load_global t =
    follows it. *)
 let unload_after_stop () =
   S.with_ @@ fun ({ g; _ } as t) ->
-  let before = S.free_memory () in
+  let without = Rig_gpu_support.used () in
   let m = load_global t in
-  at_most int ~msg:"loaded" ~than:(before - (global / 2)) (S.free_memory ());
+  global_held "loaded" without;
   S.close t;
-  at_most int ~msg:"stopped" ~than:(before - (global / 2)) (S.free_memory ());
+  global_held "stopped" without;
   C.unload g m;
-  at_least int ~msg:"unloaded" ~than:(before - (global / 2)) (S.free_memory ())
+  global_gone "unloaded" without
 
 (* A stop that finds work running leaves the GPU to that work; once it ended,
    the GPU opens again, and the old device's unload then returns its image's
@@ -921,16 +933,16 @@ let unload_after_reopen () =
     skip ~reason:"a display watchdog ends long kernels" ();
   let flag = require_some (C.alloc g Pinned 8) in
   Fun.protect ~finally:(fun () -> H.set64 (host flag) 1) @@ fun () ->
-  let before = S.free_memory () in
+  let without = Rig_gpu_support.used () in
   let m = load_global t in
   lose t flag;
   S.close t;
   H.set64 (host flag) 1;
   C.stop (reopened ()) ~fault:None;
   S.with_ @@ fun t' ->
-  at_most int ~msg:"reopened" ~than:(before - (global / 2)) (S.free_memory ());
+  global_held "reopened" without;
   C.unload g m;
-  at_least int ~msg:"unloaded" ~than:(before - (global / 2)) (S.free_memory ());
+  global_gone "unloaded" without;
   Rig.Point.wait (S.submit t' [||])
 
 let stop_idle () =
@@ -1555,7 +1567,7 @@ let collect d =
    image's lay, as the C library's allocator tends to place them. *)
 let unload_graphed () =
   S.with_ @@ fun { d; g } ->
-  let before = S.free_memory () in
+  let without = Rig_gpu_support.used () in
   let[@inline never] play () =
     let image = require_ok (Rig.Image.load d (S.fixture "global.ptx")) in
     let touch = launch (func image "touch") ~params:16 ~slot:(-1) in
@@ -1570,11 +1582,11 @@ let unload_graphed () =
     equal int ~msg:"touch's graphs made" 1 made;
     equal (pair int int) ~msg:"touch's runs played and plain launches" (1, 2)
       counts;
-    at_most int ~msg:"loaded" ~than:(before - (global / 2)) (S.free_memory ())
+    global_held "loaded" without
   in
   play ();
   collect d;
-  at_least int ~msg:"unloaded" ~than:(before - (global / 2)) (S.free_memory ());
+  global_gone "unloaded" without;
   let out = B.create ~memory:Pinned d 8 in
   let[@inline never] ids first =
     let image = require_ok (Rig.Image.load d (S.fixture "launch.ptx")) in

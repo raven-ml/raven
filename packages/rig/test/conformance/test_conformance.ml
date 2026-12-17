@@ -288,10 +288,7 @@ let facts (module G : Gpu) () =
 
 (* A driver's report of the device's memory, where it gives one: its total
    starts the budget and stays, its free lies within it, and a fresh buffer
-   lowers its free by at least its bytes. The suite's GPU lock does not stop
-   another process, such as a display server, from freeing memory between
-   two reads, so a try counts only where the free is back where it started
-   once rig returns the buffer. *)
+   lowers its free by its bytes, give or take what other programs move. *)
 let capacity (module G : Gpu) () =
   G.with_ @@ fun t ->
   match Rig.capacity t.d with
@@ -300,23 +297,9 @@ let capacity (module G : Gpu) () =
       equal int ~msg:"the budget at open" c.total (Rig.budget t.d);
       at_least int ~msg:"free" ~than:0 c.free;
       at_most int ~msg:"free" ~than:c.total c.free;
-      let n = 16 lsl 20 in
-      let free () = require_some ~msg:"capacity" (Rig.capacity t.d) in
-      let rec try_ k =
-        let before = (free ()).free in
-        let b = B.create t.d n in
-        let held = free () in
-        is_true ~msg:"freed" (B.free b);
-        Rig.free_cache t.d;
-        let after = (free ()).free in
-        equal int ~msg:"the total" c.total held.total;
-        if before = after then
-          at_least int ~msg:"the free bytes the buffer took" ~than:n
-            (before - held.free)
-        else if k > 1 then try_ (k - 1)
-        else skip ~reason:"other processes changed the free memory" ()
-      in
-      try_ 3
+      let n = 256 lsl 20 in
+      at_least int ~msg:"the free bytes the buffer took" ~than:(n / 2)
+        (Rig_gpu_support.fall t.d n)
 
 (* Each kind no queue of the device runs is refused by make, and no value is
    assigned. *)
