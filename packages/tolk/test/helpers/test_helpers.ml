@@ -78,17 +78,7 @@ let play = function
       | () -> print_endline "put"
       | exception Sys_error _ -> print_endline "Sys_error");
       print_string (printed (Diskcache.get ~table "k"))
-  | "fill" ->
-      for i = 1 to 4 do
-        Diskcache.put ~table:Sys.argv.(1)
-          (Sys.argv.(2) ^ string_of_int i)
-          (String.make 4096 'v')
-      done
   | "system" -> print_string (system "cat")
-  | "find_llvm_objdump" -> (
-      match find_llvm_objdump () with
-      | path -> print_string path
-      | exception Failure m -> print_string ("Failure: " ^ m))
   | role -> failwith ("unknown role " ^ role)
 
 type ended = { status : Unix.process_status; out : string; err : string }
@@ -1267,18 +1257,22 @@ let unbounded () =
       List.iter (fun k -> Diskcache.put ~table k entry_value) keys);
   equal (list string) keys (held table keys)
 
-(* Each process puts less than the bound; together they put more. *)
+(* One 4 KiB value fits, two cannot. Each process must see the other's put when
+   deciding whether to trim. *)
 let processes_share_the_bound () =
-  let table = fresh_table () and limit = 1 lsl 16 in
-  for i = 1 to 10 do
-    ignore
-      (succeeds
-         (child
-            ~env:[ ("CACHESIZE", Some (string_of_int limit)) ]
-            "fill"
-            [ table; string_of_int i ]));
-    at_most int ~than:limit (cache_bytes ())
-  done
+  let table = fresh_table () and limit = 6 * 1024 in
+  let check key =
+    at_most int ~than:limit (cache_bytes ());
+    equal (list string) [ key ] (held table [ "a"; "b"; "c" ])
+  in
+  sized limit (fun () ->
+      Diskcache.put ~table "a" entry_value;
+      check "a";
+      let env = [ ("CACHESIZE", Some (string_of_int limit)) ] in
+      ignore (succeeds (child ~env "put" [ table; "b"; entry_value ]));
+      check "b";
+      Diskcache.put ~table "c" entry_value;
+      check "c")
 
 (* The file in which the puts of all processes count the cache's size. *)
 let size_file = Filename.concat cachedb "f7bd60b75b29d79b660a2859395c1a24_size"
@@ -1597,11 +1591,8 @@ let programs =
           if macos () then skip ~reason:"Homebrew's path is the answer" ();
           if Sys.file_exists "/opt/rocm/llvm/bin/llvm-objdump" then
             skip ~reason:"ROCm's llvm-objdump is installed" ();
-          starts_with ~prefix:"Failure: "
-            (succeeds
-               (child
-                  ~env:[ ("PATH", Some (temp_dir ())) ]
-                  "find_llvm_objdump" [])));
+          setenv "PATH" (Some (temp_dir ()));
+          raises_match (fun e -> Exn.failure e) find_llvm_objdump);
       test
         "amdgpu_disassemble prints a code object up to its end, without padding"
         (fun () ->
