@@ -173,9 +173,6 @@ let relay port plans =
   | Unix.ADDR_INET (_, p) -> p
   | Unix.ADDR_UNIX _ -> assert false
 
-(* A plan that holds nothing. *)
-let free = ((fun src dst -> copy src dst), fun src dst -> copy src dst)
-
 (* A deadline passed
 
    A process that stalls past a deadline still takes an answer that came by it.
@@ -199,7 +196,7 @@ let controller_held () =
     in
     copy ~at:(greeting_size + answer_size) ~f src dst
   in
-  let port = relay a.port [ (fst free, hold_answer) ] in
+  let port = relay a.port [ ((fun src dst -> copy src dst), hold_answer) ] in
   let r = ref None in
   let landing () =
     open_gate answer;
@@ -246,6 +243,70 @@ let close_job fd =
   let rec drain () = match next_frame fd with Some _ -> drain () | None -> () in
   drain ();
   Unix.close fd
+
+(* The first agent's dial of the second is held past its join's deadline: the
+   relay before the second agent passes the first agent's proof, which marks the
+   time, and holds the second agent's answer. The test stops the first agent,
+   lets the answer through, and resumes it a second after its join's deadline,
+   [answer_bound] after a time before the proof. Its dial takes the answer, and
+   the job joins. The test is the controller, and waits for the join's answers
+   without a bound of its own, under the job's silence bound of
+   [held_silence_ns], which outlasts the stop. *)
+let held_silence_ns = 40_000_000_000
+
+let dialer_held () =
+  if Sys.win32 then skip ~reason:"Windows has no signal that stops a process" ();
+  with_key_file @@ fun file ->
+  let a1 = start file and a2 = start file in
+  Fun.protect ~finally:(fun () -> List.iter kill [ a1; a2 ]) @@ fun () ->
+  let proved = Atomic.make None and answer = gate () in
+  let mark () = Atomic.set proved (Some (Rig.Profile.now ())) in
+  let held_dial =
+    ( copy ~at:proof_size ~f:mark,
+      copy ~at:greeting_size ~f:(fun () -> pass answer) )
+  in
+  let port = relay a2.port [ held_dial ] in
+  let controller a i =
+    match dial a.port Wire.Controller (Wire.Agent i) with
+    | fd, Ok () -> fd
+    | _, Error why -> failf "dial of agent %d: %s" i why
+  in
+  let fds = [ controller a1 1; controller a2 2 ] in
+  let entry name port = str name ^ str "127.0.0.1" ^ u32 port in
+  let join =
+    u8 1 ^ u32 2
+    ^ entry (machine a1) a1.port
+    ^ entry (machine a2) port
+    ^ u64 held_silence_ns
+  in
+  List.iter (fun fd -> send fd (frame k_request join)) fds;
+  until ~what:"the first agent's proof" (fun () -> Atomic.get proved <> None);
+  Unix.kill a1.pid Sys.sigstop;
+  (match Unix.waitpid [ Unix.WUNTRACED ] a1.pid with
+  | _, Unix.WSTOPPED _ -> ()
+  | _ -> fail "the first agent did not stop");
+  open_gate answer;
+  let past =
+    Option.get (Atomic.get proved) + Float.to_int ((answer_bound +. 1.) *. 1e9)
+  in
+  while Rig.Profile.now () <= past do
+    Thread.delay 0.01
+  done;
+  Unix.kill a1.pid Sys.sigcont;
+  List.iteri
+    (fun i fd ->
+      match next_frame fd with
+      | Some (k, p) when k = k_answer && p.[0] = '\000' -> ()
+      | Some (k, p) when k = k_answer ->
+          failf "agent %d refused its join: %s" (i + 1)
+            (String.sub p 5 (String.length p - 5))
+      | Some (k, _) -> failf "agent %d sent a frame of kind %d" (i + 1) k
+      | None -> failf "agent %d ended its connection" (i + 1))
+    fds;
+  List.iter close_job fds;
+  List.iter
+    (fun a -> equal ~msg:(machine a) exit_w (0, [ "closed" ]) (finish a))
+    [ a1; a2 ]
 
 (* An agent replies to its controller before it serves the job, and the
    controller then joins the job's agents, which dial each other. A dial that
@@ -300,6 +361,8 @@ let () =
                dialled_while_replying;
              test "two agents that cannot reach each other fail the join"
                unjoined;
+             test "an agent held past its join takes an answer that came"
+               dialer_held;
              test "a controller held past its join takes an answer that came"
                controller_held;
            ];
