@@ -318,8 +318,9 @@ type wmma = {
 }
 (** The type for the arguments of {!Op.Wmma}. *)
 
-(** The type for node arguments. Each operation carries one shape of argument,
-    given by {!v}'s table; the others carry [No_arg]. *)
+(** The type for node arguments. Each constructor's doc names the operations
+    that carry it. Other operations carry [No_arg], as may {!Op.Sink} and
+    {!Op.After}. *)
 type arg =
   | No_arg
   | Const of Dtype.const  (** {!Op.Const}: its value. *)
@@ -456,13 +457,12 @@ val compare_structure : t -> t -> int
     Raises as {!pp_arg} does where it prints an argument. *)
 
 val structure_ranks : t -> t -> int
-(** [structure_ranks u] numbers [u] and the nodes it reaches, call bodies
-    included, in the order of {!compare_structure}, and is the function that
-    gives each its number: of two of them [n0] and [n1], [n0]'s number is less
-    than [n1]'s exactly when [compare_structure n0 n1 < 0], and the two are
-    equal exactly when it is [0]. Numbering a graph costs about its nodes
-    times their logarithm, where {!compare_structure} walks the graphs it
-    compares.
+(** [structure_ranks u] is the function that numbers [u] and the nodes it
+    reaches, call bodies included, in the order of {!compare_structure}: of two
+    of them [n0] and [n1], [n0]'s number is less than [n1]'s exactly when
+    [compare_structure n0 n1 < 0], and the two are equal exactly when it is [0].
+    Numbering a graph costs about its nodes times their logarithm, where
+    {!compare_structure} walks the graphs it compares.
 
     The function raises [Not_found] on a node [u] does not reach. Raises as
     {!pp_arg} does where it prints an argument. *)

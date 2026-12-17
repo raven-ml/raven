@@ -8,6 +8,18 @@
 let strf = Printf.sprintf
 let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
 
+external reraise : exn -> 'a = "%reraise"
+
+(* Powers of two *)
+
+(* The least [b] with [2^b >= n]. *)
+let log2_up n =
+  let b = ref 0 in
+  while 1 lsl !b < n do
+    incr b
+  done;
+  !b
+
 (* Axis types *)
 
 module Axis_type = struct
@@ -105,7 +117,8 @@ let repr_tuple = function
 let repr_option f = function None -> "None" | Some x -> f x
 let repr_bool b = if b then "True" else "False"
 let repr_const c = Format.asprintf "%a" Dtype.pp_const c
-(* As [Dtype.pp] prints it, without a formatter: keys write one per node. *)
+
+(* As [Dtype.pp] prints it, without making a formatter for each type. *)
 let repr_dtype dt = "dtypes." ^ Dtype.name dt
 let repr_addr_space a = Format.asprintf "%a" Dtype.pp_addr_space a
 
@@ -115,8 +128,6 @@ type device = string
 
 let repr_device = repr_string
 let pp_device ppf d = Format.pp_print_string ppf (repr_device d)
-
-(* Tags *)
 
 (* Arguments *)
 
@@ -141,37 +152,6 @@ type stage_opts = {
   addrspace : Dtype.addr_space;
   keep : keep;
 }
-
-(* Sets and tables of nodes keyed by their ids with open addressing in an int
-   array of [2^bits] slots: a lookup reads its node once and probes ints, and
-   growing reads no node, where a hash table of nodes reads every node it
-   rehashes. Multiplying an id by an odd constant and keeping the top bits
-   spreads ids that are close, as a graph's nodes are, over the whole array. *)
-module Ids = struct
-  let free = -1
-  let mix = 0x3C6EF372FE94F82B
-  let slot bits id = (id * mix) lsr (Sys.int_size - bits)
-
-  (* The slot holding [id], or the free slot where it goes. *)
-  let rec probe keys mask id i =
-    let k = Array.unsafe_get keys i in
-    if k = id || k = free then i else probe keys mask id ((i + 1) land mask)
-
-  let index keys bits id =
-    if bits = 0 then -1
-    else probe keys (Array.length keys - 1) id (slot bits id)
-
-  let held keys i = i >= 0 && Array.unsafe_get keys i <> free
-
-  (* The bits of the least array that holds [n] ids at most three quarters
-     full. *)
-  let bits_for n =
-    let rec go b = if 3 lsl b >= 4 * n then b else go (b + 1) in
-    go 3
-
-  (* Puts [id], absent, in [keys]; there is a free slot. *)
-  let add keys bits id = Array.unsafe_set keys (index keys bits id) id
-end
 
 type wmma_axis = (Axis_type.t * int list) * int
 
@@ -333,10 +313,10 @@ let equal_program_info (p0 : program_info) (p1 : program_info) =
   && p0.globals = p1.globals && p0.outs = p1.outs && p0.ins = p1.ins
   && p0.target = p1.target
 
-let equal_stage_opts (b0 : stage_opts) (b1 : stage_opts) =
-  Option.equal String.equal b0.device b1.device
-  && b0.addrspace = b1.addrspace
-  && b0.keep = b1.keep
+let equal_stage_opts (s0 : stage_opts) (s1 : stage_opts) =
+  Option.equal String.equal s0.device s1.device
+  && s0.addrspace = s1.addrspace
+  && s0.keep = s1.keep
 
 let equal_native (n0 : native) (n1 : native) =
   match (n0, n1) with
@@ -348,6 +328,12 @@ let equal_call_info (c0 : call_info) (c1 : call_info) =
   && Bool.equal c0.inline c1.inline
   && Bool.equal c0.loop c1.loop
   && c0.write = c1.write
+
+let equal_wmma (w0 : wmma) (w1 : wmma) =
+  w0.dims = w1.dims
+  && Dtype.equal w0.dtype_in w1.dtype_in
+  && Int.equal w0.threads w1.threads
+  && w0.upcast_axes = w1.upcast_axes
 
 let equal_arg (a0 : arg) (a1 : arg) =
   match (a0, a1) with
@@ -362,16 +348,12 @@ let equal_arg (a0 : arg) (a1 : arg) =
       Op.equal r0.op r1.op && Int.equal r0.num_axes r1.num_axes
   | Device d0, Device d1 -> String.equal d0 d1
   | String s0, String s1 | Bytes s0, Bytes s1 -> String.equal s0 s1
-  | Stage b0, Stage b1 -> equal_stage_opts b0 b1
+  | Stage s0, Stage s1 -> equal_stage_opts s0 s1
   | Kernel k0, Kernel k1 -> equal_kernel_info k0 k1
   | Program p0, Program p1 -> equal_program_info p0 p1
   | Native n0, Native n1 -> equal_native n0 n1
   | Call c0, Call c1 -> equal_call_info c0 c1
-  | Wmma w0, Wmma w1 ->
-      w0.dims = w1.dims
-      && Dtype.equal w0.dtype_in w1.dtype_in
-      && Int.equal w0.threads w1.threads
-      && w0.upcast_axes = w1.upcast_axes
+  | Wmma w0, Wmma w1 -> equal_wmma w0 w1
   | Disjoint, Disjoint -> true
   | _ -> false
 
@@ -387,7 +369,7 @@ let hash_arg (a : arg) =
   | Device d -> h (7, d)
   | String s -> h (11, s)
   | Bytes s -> h (12, s)
-  | Stage b -> h (15, b.device, b.keep)
+  | Stage s -> h (15, s.device, s.keep)
   | Kernel k -> h (16, k.name, k.beam)
   | Program p -> h (17, p.globals, List.map hash_sint p.global_size)
   | Native n -> h (20, n)
@@ -395,50 +377,7 @@ let hash_arg (a : arg) =
   | Wmma w -> h (19, w.dims, w.threads)
   | Disjoint -> h 21
 
-(* Hash-consing *)
-
-(* A node's hash from its parts, computed once per lookup: the low bits pick its
-   slot and the high bits its shard, so both are mixed. *)
-let node_hash op src arg =
-  let rec fold h = function
-    | [] -> h
-    | s :: rest -> fold ((h * 31) + s.id) rest
-  in
-  let h = fold ((Op.to_int op * 31) + hash_arg arg) src * 0x4F1BBCDCBFA53E0B in
-  (h lxor (h lsr 29)) land max_int
-
-(* The table is split in shards, each behind its own lock, so that domains
-   building nodes rarely wait for each other. A shard is open addressing over
-   [2^bits] slots, each the hash of a node, [-1] if never used, and the node,
-   held weakly so that the table keeps no node alive. A lookup compares hashes
-   and reads only the nodes whose hash is its own. A slot whose node was
-   collected stays used: lookups pass over it, and the first addition whose walk
-   passes it takes it. An addition that would use more than half the slots first
-   rebuilds the shard with its live nodes, so that an exception in the rebuild
-   leaves the shard as it was, with unused slots to end every lookup. A shard
-   starts at the least size, so that a program that builds no node keeps no
-   table in the heap every major collection marks. *)
-type shard = {
-  mutable hashes : int array;
-  mutable nodes : t Weak.t;
-  mutable log_size : int;
-  mutable used : int;
-  lock : Mutex.t;
-}
-
-let shard_bits = 6
-
-let shards =
-  Array.init (1 lsl shard_bits) (fun _ ->
-      {
-        hashes = Array.make 8 (-1);
-        nodes = Weak.create 8;
-        log_size = 3;
-        used = 0;
-        lock = Mutex.create ();
-      })
-
-let next_id = Atomic.make 0
+(* Memo sentinels *)
 
 (* The sentinels of the memo fields. Each is allocated when the program
    starts, from an argument the compiler cannot see, so that no constant of
@@ -540,13 +479,12 @@ let dtype_of op src arg =
   | Op.Store | Op.Linear | Op.Sink | Op.Program | Op.Source | Op.Backedge
   | Op.Barrier | Op.If | Op.Endif | Op.Noop ->
       Dtype.Void
-  | Op.Call -> (first op src).dtype
-  (* native code returns the type of its source, nothing without one *)
-  | Op.Native -> ( match src with s :: _ -> s.dtype | [] -> Dtype.Void)
-  | Op.Index -> (first op src).dtype
-  | Op.Load | Op.Reduce | Op.After | Op.Range | Op.Contiguous_backward
-  | Op.Copy | Op.Stage | Op.Detach | Op.Special | Op.End ->
+  | Op.Call | Op.Index | Op.Load | Op.Reduce | Op.After | Op.Range
+  | Op.Contiguous_backward | Op.Copy | Op.Stage | Op.Detach | Op.Special
+  | Op.End ->
       (first op src).dtype
+  (* Native code returns its source's type, or nothing without one. *)
+  | Op.Native -> ( match src with s :: _ -> s.dtype | [] -> Dtype.Void)
   | Op.Cmplt | Op.Cmpne | Op.Cmpeq -> Dtype.Bool
   | Op.Sin | Op.Log2 | Op.Exp2 | Op.Sqrt | Op.Recip ->
       let x = first op src in
@@ -568,12 +506,8 @@ let dtype_of op src arg =
   | Op.Getaddr | Op.Threefry -> Dtype.Uint64
   | Op.Fdiv -> Dtype.least_upper_float (promo_dtype src)
   | Op.Shl | Op.Shr ->
-      if
-        not
-          (List.for_all
-             (fun x -> Dtype.is_int x.dtype || is_const_invalid (base x))
-             src)
-      then
+      let is_int x = Dtype.is_int x.dtype || is_const_invalid (base x) in
+      if not (List.for_all is_int src) then
         invalid_argf "shift operands must be integers, not %s"
           (String.concat ", " (List.map (fun x -> repr_dtype x.dtype) src));
       (first op src).dtype
@@ -589,9 +523,59 @@ let dtype_of op src arg =
   | op when Op.Set.mem op Op.Set.movement -> (first op src).dtype
   | op -> invalid_argf "%s has no type" (Op.name op)
 
-(* Nodes *)
+let identity_element op dt : Dtype.const =
+  match op with
+  | Op.Add -> Dtype.const dt (`Int Bigint.zero)
+  | Op.Mul -> Dtype.const dt (`Int Bigint.one)
+  (* A weak type has no least value: a weak integer's minimum is that of its
+     800-bit place in the lattice, which no integer holds. *)
+  | Op.Max -> Dtype.const dt (Dtype.min (Dtype.strong dt) :> Dtype.const)
+  | op -> invalid_argf "%s has no identity element" (Op.name op)
 
-external reraise : exn -> 'a = "%reraise"
+(* Hash-consing *)
+
+(* A node's hash from its parts, computed once per lookup: the low bits pick its
+   slot and the high bits its shard, so both are mixed. *)
+let node_hash op src arg =
+  let rec fold h = function
+    | [] -> h
+    | s :: rest -> fold ((h * 31) + s.id) rest
+  in
+  let h = fold ((Op.to_int op * 31) + hash_arg arg) src * 0x4F1BBCDCBFA53E0B in
+  h lxor (h lsr 29) land max_int
+
+(* The table is split in shards, each behind its own lock, so that domains
+   building nodes rarely wait for each other. A shard is open addressing over
+   [2^log_size] slots, each the hash of a node, [-1] if never used, and the
+   node, held weakly so that the table keeps no node alive. A lookup compares
+   hashes and reads only the nodes whose hash is its own. A slot whose node was
+   collected stays used: lookups pass over it, and the first addition whose walk
+   passes it takes it. An addition that would use more than half the slots first
+   rebuilds the shard with its live nodes, so that an exception in the rebuild
+   leaves the shard as it was, with unused slots to end every lookup. A shard
+   starts at the least size, so that a program that builds no node keeps no
+   table in the heap every major collection marks. *)
+type shard = {
+  mutable hashes : int array;
+  mutable nodes : t Weak.t;
+  mutable log_size : int;
+  mutable used : int;
+  lock : Mutex.t;
+}
+
+let shard_bits = 6
+
+let shards =
+  Array.init (1 lsl shard_bits) (fun _ ->
+      {
+        hashes = Array.make 8 (-1);
+        nodes = Weak.create 8;
+        log_size = 3;
+        used = 0;
+        lock = Mutex.create ();
+      })
+
+let next_id = Atomic.make 0
 
 (* Rebuilds [sh] with its live nodes, at most a quarter full once the node it
    makes room for is added. A node moves with [Weak.get] and [Weak.set]:
@@ -603,11 +587,7 @@ let rebuild sh =
   for i = 0 to size - 1 do
     if Weak.check sh.nodes i then incr live
   done;
-  let bits = ref 3 in
-  while 1 lsl !bits < 4 * (!live + 1) do
-    incr bits
-  done;
-  let bits = !bits in
+  let bits = max 3 (log2_up (4 * (!live + 1))) in
   let hashes = Array.make (1 lsl bits) (-1)
   and nodes = Weak.create (1 lsl bits) in
   let mask = (1 lsl bits) - 1 and moved = ref 0 in
@@ -669,6 +649,8 @@ let rec intern sh hash op src arg free i =
         u
     | Some _ -> intern sh hash op src arg free next
     | None -> intern sh hash op src arg (if free < 0 then i else free) next
+
+(* Nodes *)
 
 (* Whether source [i] of [op] over [src] is a number, read at no type's width: a
    shift's count, or the weak integer exponent of an integer base. *)
@@ -785,6 +767,37 @@ module Tbl = Hashtbl.Make (Key)
 
 let dedup_nodes l = Helpers.dedup (module Key) l
 
+(* Sets and tables of nodes keyed by their ids with open addressing in an int
+   array of [2^bits] slots: a lookup reads its node once and probes ints, and
+   growing reads no node, where a hash table of nodes reads every node it
+   rehashes. Multiplying an id by an odd constant and keeping the top bits
+   spreads ids that are close, as a graph's nodes are, over the whole array. *)
+module Ids = struct
+  let free = -1
+  let mix = 0x3C6EF372FE94F82B
+  let slot bits id = (id * mix) lsr (Sys.int_size - bits)
+
+  (* The slot holding [id], or the free slot where it goes. *)
+  let rec probe keys mask id i =
+    let k = Array.unsafe_get keys i in
+    if k = id || k = free then i else probe keys mask id ((i + 1) land mask)
+
+  let index keys bits id =
+    if bits = 0 then -1
+    else probe keys (Array.length keys - 1) id (slot bits id)
+
+  let held keys i = i >= 0 && Array.unsafe_get keys i <> free
+
+  (* The bits of the least array that holds [n] ids at most three quarters
+     full. *)
+  let bits_for n =
+    let rec go b = if 3 lsl b >= 4 * n then b else go (b + 1) in
+    go 3
+
+  (* Puts [id] in [keys], which holds it or has a free slot. *)
+  let add keys bits id = Array.unsafe_set keys (index keys bits id) id
+end
+
 module Nodes = struct
   type t = nodes
 
@@ -795,11 +808,7 @@ module Nodes = struct
     else
       let bits = Ids.bits_for cardinal in
       let ids = Array.make (1 lsl bits) Ids.free in
-      List.iter
-        (fun u ->
-          if not (Ids.held ids (Ids.index ids bits u.id)) then
-            Ids.add ids bits u.id)
-        order;
+      List.iter (fun u -> Ids.add ids bits u.id) order;
       { order; cardinal; ids; bits }
 
   let mem u s =
@@ -812,10 +821,6 @@ module Nodes = struct
 end
 
 (* Printing *)
-
-let repr_sint_with repr_node = function
-  | Int n -> string_of_int n
-  | Sym u -> repr_node u
 
 let repr_opt o = Format.asprintf "%a" Opt.pp o
 let repr_value_pair (a, b) = repr_tuple [ repr_const a; repr_const b ]
@@ -843,12 +848,12 @@ let repr_param_arg (p : param_arg) =
   in
   strf "ParamArg(%s)" (String.concat ", " args)
 
-let repr_stage_opts (b : stage_opts) =
+let repr_stage_opts (s : stage_opts) =
   strf "StageOpts(device=%s, addrspace=%s, removable=%s, broadcast=%s)"
-    (repr_option repr_device b.device)
-    (repr_addr_space b.addrspace)
-    (repr_bool (b.keep = Removable || b.keep = Broadcast))
-    (repr_bool (b.keep = Broadcast))
+    (repr_option repr_device s.device)
+    (repr_addr_space s.addrspace)
+    (repr_bool (s.keep = Removable || s.keep = Broadcast))
+    (repr_bool (s.keep = Broadcast))
 
 (* NativeInfo's code and fmt. *)
 let native_fields = function Symbol c -> (c, false) | Format c -> (c, true)
@@ -933,7 +938,7 @@ and arg_repr u =
     (own_memos u).arg_repr_memo <- s;
     s
 
-and repr_sint s = repr_sint_with repr s
+and repr_sint = function Int n -> string_of_int n | Sym u -> repr u
 
 and repr_estimates (e : estimates) =
   strf "Estimates(ops=%s, lds=%s, mem=%s)" (repr_sint e.ops) (repr_sint e.lds)
@@ -980,7 +985,7 @@ and repr_arg = function
   | Device d -> repr_device d
   | String s -> repr_string s
   | Bytes s -> repr_bytes s
-  | Stage b -> repr_stage_opts b
+  | Stage s -> repr_stage_opts s
   | Kernel k -> repr_kernel_info k
   | Program p -> repr_program_info p
   | Native n -> repr_native n
@@ -998,6 +1003,7 @@ type calls = Enter | Skip
 
 let skips_body ~calls u = calls = Skip && u.op = Op.Call
 
+(* The sources a walk enters: a call's arguments alone where it skips calls. *)
 let walked_srcs ~calls u =
   if skips_body ~calls u then List.drop 1 u.src else u.src
 
@@ -1087,16 +1093,8 @@ module Pool = struct
     let pools = Domain.DLS.get held in
     if pools == l.pools then l else leased pools
 
-  (* The bits of the least power of two at least [n]. *)
-  let bits n =
-    let b = ref 0 in
-    while 1 lsl !b < n do
-      incr b
-    done;
-    !b
-
   let give pool stacks a =
-    let b = bits (Array.length a) in
+    let b = log2_up (Array.length a) in
     let cell = Cell { a; next = Nil } in
     match cell with
     | Cell c ->
@@ -1124,26 +1122,26 @@ module Pool = struct
   let make_nodes n = Array.make n unset
 
   (* An array of at least [n] entries. *)
-  let ints l n = take (here l).int_stacks (bits n) make_ints
+  let ints l n = take (here l).int_stacks (log2_up n) make_ints
 
   (* The largest array of at least [n] entries: a walk that outgrows its
      arrays takes the largest, which an earlier pass over the program left,
      rather than doubling them, each doubling a copy of what it holds. *)
   let largest_ints l n =
-    let l = here l and b = bits n in
+    let l = here l and b = log2_up n in
     take l.int_stacks (largest l.int_stacks b l.pools.ints.top) make_ints
 
   (* Pairs of ints, each free, of at least [n] ints. *)
-  let pairs l n = take (here l).pair_stacks (bits n) make_ints
+  let pairs l n = take (here l).pair_stacks (log2_up n) make_ints
 
   let largest_pairs l n =
-    let l = here l and b = bits n in
+    let l = here l and b = log2_up n in
     take l.pair_stacks (largest l.pair_stacks b l.pools.pairs.top) make_ints
 
-  let nodes l n = take (here l).node_stacks (bits n) make_nodes
+  let nodes l n = take (here l).node_stacks (log2_up n) make_nodes
 
   let largest_nodes l n =
-    let l = here l and b = bits n in
+    let l = here l and b = log2_up n in
     take l.node_stacks (largest l.node_stacks b l.pools.nodes.top) make_nodes
 
   let give_ints l a =
@@ -1227,7 +1225,7 @@ module Local = struct
      trusting the rows' pairs. *)
   let grow_slots t =
     let slots = Pool.largest_pairs t.lease (4 lsl t.bits) in
-    let bits = Pool.bits (Array.length slots) - 1 in
+    let bits = log2_up (Array.length slots) - 1 in
     let mask = (1 lsl bits) - 1 and old = t.slots in
     t.moving <- true;
     for i = 0 to (1 lsl t.bits) - 1 do
@@ -1341,6 +1339,23 @@ module Work = struct
   let release s = Pool.give_ints s.lease s.a
 end
 
+(* Pushes the numbers of [srcs] on [work], unvisited, the first on top. *)
+let rec push_srcs work seen = function
+  | [] -> ()
+  | s :: rest ->
+      push_srcs work seen rest;
+      Work.push work (Local.add seen s) 0 0 0
+
+(* [f ()], after which [release ()] runs, also when [f] raises. *)
+let releasing release f =
+  match f () with
+  | x ->
+      release ();
+      x
+  | exception e ->
+      release ();
+      reraise e
+
 (* Each node is pushed with a flag: unset, its sources are pushed after it; set,
    its sources are done and it is. A node pushed twice before it is done is
    finished at its first pop with the flag set. A row's int is set once its node
@@ -1351,29 +1366,21 @@ let toposort ?gate ~calls root =
   let seen = Local.create lease ~width:1 ~iwidth:1
   and work = Work.create lease
   and order = Work.create lease in
-  let rec push_srcs = function
-    | [] -> ()
-    | s :: rest ->
-        push_srcs rest;
-        Work.push work (Local.add seen s) 0 0 0
-  in
+  let enters node = match gate with None -> true | Some g -> g node in
   let walk () =
     Work.push work (Local.add seen root) 0 0 0;
     while not (Work.is_empty work) do
       let l = Work.top work 0 and visited = Work.top work 1 in
       Work.drop work;
-      if Local.iget seen l 0 = Ids.free then begin
-        let node = Local.node seen l in
-        if visited = 0 then begin
-          if match gate with None -> true | Some g -> g node then begin
-            Work.push work l 1 0 0;
-            push_srcs (walked_srcs ~calls node)
-          end
-        end
-        else begin
-          Local.iset seen l 0 1;
-          Work.push order l 0 0 0
-        end
+      let node = Local.node seen l in
+      if Local.iget seen l 0 <> Ids.free then ()
+      else if visited <> 0 then begin
+        Local.iset seen l 0 1;
+        Work.push order l 0 0 0
+      end
+      else if enters node then begin
+        Work.push work l 1 0 0;
+        push_srcs work seen (walked_srcs ~calls node)
       end
     done;
     let nodes = ref [] in
@@ -1382,51 +1389,37 @@ let toposort ?gate ~calls root =
     done;
     !nodes
   in
-  let release () =
-    Local.release seen;
-    Work.release work;
-    Work.release order
-  in
-  match walk () with
-  | nodes ->
-      release ();
-      nodes
-  | exception e ->
-      release ();
-      reraise e
+  releasing
+    (fun () ->
+      Local.release seen;
+      Work.release work;
+      Work.release order)
+    walk
 
 let topovisit root f cache =
   let lease = Pool.lease () in
-  let seen = Local.create lease ~width:1 ~iwidth:0 and work = Work.create lease in
-  let rec push_srcs = function
-    | [] -> ()
-    | s :: rest ->
-        push_srcs rest;
-        Work.push work (Local.add seen s) 0 0 0
-  in
+  let seen = Local.create lease ~width:1 ~iwidth:0
+  and work = Work.create lease in
   let walk () =
     Work.push work (Local.add seen root) 0 0 0;
     while not (Work.is_empty work) do
       let l = Work.top work 0 and visited = Work.top work 1 in
       Work.drop work;
       let node = Local.node seen l in
-      if not (Tbl.mem cache node) then
-        if visited = 0 then begin
-          Work.push work l 1 0 0;
-          push_srcs node.src
-        end
-        else Tbl.replace cache node (f node)
+      if Tbl.mem cache node then ()
+      else if visited <> 0 then Tbl.replace cache node (f node)
+      else begin
+        Work.push work l 1 0 0;
+        push_srcs work seen node.src
+      end
     done
   in
-  match walk () with
-  | () ->
+  releasing
+    (fun () ->
       Local.release seen;
-      Work.release work;
-      Tbl.find cache root
-  | exception e ->
-      Local.release seen;
-      Work.release work;
-      reraise e
+      Work.release work)
+    walk;
+  Tbl.find cache root
 
 let rec all_known unset get = function
   | [] -> true
@@ -1474,9 +1467,8 @@ let ops_reached u =
     ~get:(fun n -> n.memos.ops_reached_memo)
     ~set:(fun n s -> (own_memos n).ops_reached_memo <- s)
     ~compute:(fun n ->
-      let sets =
-        List.map (fun s -> s.memos.ops_reached_memo) (src_without_body n)
-      in
+      let srcs = src_without_body n in
+      let sets = List.map (fun s -> s.memos.ops_reached_memo) srcs in
       let all = List.fold_left Op.Set.union (Op.Set.of_list [ n.op ]) sets in
       Option.value ~default:all (List.find_opt (Op.Set.equal all) sets))
     u
@@ -1503,20 +1495,21 @@ let rec split_uop u sep =
   if Op.equal u.op sep then List.concat_map (fun s -> split_uop s sep) u.src
   else [ u ]
 
+(* Structural order *)
+
 (* A node's own fields in structural order: operation, argument, data type.
    Equal arguments or types, which most ties have, compare without the
    arguments' reprs or the types' order. *)
 let[@inline] compare_fields u0 u1 =
-  match Int.compare (Op.to_int u0.op) (Op.to_int u1.op) with
-  | 0 -> (
-      match
-        if u0.arg == u1.arg then 0
-        else String.compare (arg_repr u0) (arg_repr u1)
-      with
-      | 0 ->
-          if u0.dtype = u1.dtype then 0 else Dtype.compare u0.dtype u1.dtype
-      | c -> c)
-  | c -> c
+  let c = Int.compare (Op.to_int u0.op) (Op.to_int u1.op) in
+  if c <> 0 then c
+  else
+    let c =
+      if u0.arg == u1.arg then 0 else String.compare (arg_repr u0) (arg_repr u1)
+    in
+    if c <> 0 then c
+    else if u0.dtype = u1.dtype then 0
+    else Dtype.compare u0.dtype u1.dtype
 
 (* Two lists of sources, in order, by [cmp], a shorter prefix first. *)
 let rec compare_srcs cmp l0 l1 =
@@ -1641,31 +1634,35 @@ let structure_ranks u =
   (* Under [e], the class of [x], made after [after] if no class there is
      equal to [x], and the root of the subtree. *)
   let rec join e after x =
-    if e = 0 then
+    if e = 0 then (
       let y = Order.insert_after order after in
       rep.(y) <- x;
       Tbl.replace element x y;
-      y
+      y)
     else
-      match
+      let c =
         match compare_fields x rep.(e) with
         | 0 -> compare_srcs by_label x.src rep.(e).src
         | c -> c
-      with
-      | 0 ->
-          Tbl.replace element x e;
-          e
-      | c when c < 0 ->
-          let l = join left.(e) after x in
-          left.(e) <- l;
-          if priority l > priority e then rotate_right e else e
-      | _ ->
-          let r = join right.(e) e x in
-          right.(e) <- r;
-          if priority r > priority e then rotate_left e else e
+      in
+      if c = 0 then begin
+        Tbl.replace element x e;
+        e
+      end
+      else if c < 0 then begin
+        let l = join left.(e) after x in
+        left.(e) <- l;
+        if priority l > priority e then rotate_right e else e
+      end
+      else
+        let r = join right.(e) e x in
+        right.(e) <- r;
+        if priority r > priority e then rotate_left e else e
   in
   ignore (List.fold_left (fun root x -> join root 0 x) 0 nodes);
   label
+
+(* Keys *)
 
 (* A node as [key] reads it: its operation, type and argument written so
    that different nodes write differently, then its sources' keys, each of a
@@ -1920,15 +1917,6 @@ let key_with ~arg u =
               digest b n n.arg ~node_key:key ~src_key:src_memo)
     (toposort ~calls:Enter u);
   src_key u
-
-let identity_element op dt : Dtype.const =
-  match op with
-  | Op.Add -> Dtype.const dt (`Int Bigint.zero)
-  | Op.Mul -> Dtype.const dt (`Int Bigint.one)
-  (* A weak type has no least value: a weak integer's minimum is that of its
-     800-bit place in the lattice, which no integer holds. *)
-  | Op.Max -> Dtype.const dt (Dtype.min (Dtype.strong dt) :> Dtype.const)
-  | op -> invalid_argf "%s has no identity element" (Op.name op)
 
 (* Numbers *)
 
