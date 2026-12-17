@@ -206,7 +206,9 @@ static void watch_forks(void) {}
 
 static int fork_count(void) { return 0; }
 
-static void pause_ns(int64_t ns) { Sleep((DWORD)(ns / 1000000)); }
+/* Sleeps [ns] rounded up to whole milliseconds, Sleep's unit, so a pause
+   shorter than one still waits. */
+static void pause_ns(int64_t ns) { Sleep((DWORD)((ns + 999999) / 1000000)); }
 
 /* The error of a run the suite fails (rig_disk_fault_runs). */
 #define FAULT_CODE ERROR_READ_FAULT
