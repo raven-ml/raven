@@ -57,7 +57,7 @@ value caml_rig_nv_set_rank_byte(value v_rank) {
 /* Making a device */
 
 static const struct rig_driver driver = {rig_nv_room, rig_nv_submit,
-                                         NULL, rig_nv_settle, NULL,
+                                         NULL, rig_nv_settle,
                                          rig_nv_trim};
 
 /* A device whose timeline word is the host's 64-bit word at [v_word], the

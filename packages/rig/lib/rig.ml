@@ -176,7 +176,7 @@ let software = Software.open_
 
 module Timer = Submission.Timer
 
-let time_pairs = Submission.time_pairs
+let time_records = Submission.time_records
 let submit_state = Submission.submit_state
 let wait_room = Dev.wait_room
 let set_ceiling = Memory.set_ceiling

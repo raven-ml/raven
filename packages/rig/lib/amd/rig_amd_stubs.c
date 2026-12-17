@@ -33,14 +33,8 @@ static intnat at(value a, int i) { return Long_val(Field(a, i)); }
 
 /* State */
 
-/* A device's functions, and a measuring device's, whose facts list
-   counters (Rig_edge: [measures] is NULL iff they list none). */
-static const struct rig_driver driver = {rig_amd_room, rig_amd_submit,
-                                         NULL, rig_amd_settle, NULL,
-                                         NULL};
-static const struct rig_driver measuring = {rig_amd_room, rig_amd_submit,
-                                            NULL, rig_amd_settle,
-                                            rig_amd_measures, NULL};
+static const struct rig_driver driver = {rig_amd_room, rig_amd_submit, NULL,
+                                         rig_amd_settle, NULL};
 
 /* The header's values that Rig_amd and Template read rather than state,
    each by its name: caml_rig_amd_<name> is [v]. */
@@ -569,7 +563,6 @@ value caml_rig_amd_counting(value v_self, value v_filter, value v_programs,
     rig_amd_counting_free(c);
     caml_raise_out_of_memory();
   }
-  Edge_val(v_self)->driver = &measuring;
   CAMLreturn(Val_unit);
 }
 

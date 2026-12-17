@@ -487,7 +487,7 @@ static void copy_out(struct rig_amd *d, uint64_t word);
 /* Keeps the records of a timed value's launches (Counters). */
 static struct rig_amd_counted *count(struct rig_amd *d, uint64_t v,
                                      const struct rig_part *parts, int n,
-                                     const uint8_t *args);
+                                     const uint8_t *args, uint64_t *rows);
 
 /* The room of [d] once what [g] made is installed. */
 static struct cost room_after(const struct rig_amd *d,
@@ -809,6 +809,7 @@ int rig_amd_settle(void *self, uint64_t v, const char **failure) {
     return RIG_FAILED;
   }
   convert_upto(d, v, rig_now_ns());
+  copy_out(d, atomic_load_explicit(d->word, memory_order_acquire));
   if (d->times_failure == NULL) return RIG_OK;
   *failure = d->times_failure;
   return RIG_FAILED;
@@ -1227,7 +1228,7 @@ int rig_amd_submit(void *self, uint64_t v, const struct rig_wait *waits,
 
   struct rig_amd_ring *compute = &d->rings[RIG_AMD_COMPUTE];
   s.timed = take_slot(d, v, nparts > 0 ? times : NULL);
-  if (s.timed != NULL) s.counted = count(d, v, parts, nparts, args);
+  if (s.timed != NULL) s.counted = count(d, v, parts, nparts, args, times + 2);
   if (nwaits > 0) enter(&s, RIG_AMD_COMPUTE, waits, nwaits, copy_parts);
   int placed[RIG_AMD_QUEUES] = {0};
   for (int i = 0; i < nparts; i++) {
@@ -1318,7 +1319,7 @@ static int drained(const struct rig_amd_counting *c,
    its launches are then unmeasured. */
 static struct rig_amd_counted *count(struct rig_amd *d, uint64_t v,
                                      const struct rig_part *parts, int n,
-                                     const uint8_t *args) {
+                                     const uint8_t *args, uint64_t *rows) {
   struct rig_amd_counting *c = d->counting;
   if (c == NULL) return NULL;
   int launches = 0;
@@ -1331,15 +1332,14 @@ static struct rig_amd_counted *count(struct rig_amd *d, uint64_t v,
     c->counted = m;
     c->cap = cap;
   }
-  size_t row = 3 + c->values;
   struct rig_amd_counted *k =
-      calloc(1, sizeof *k + (size_t)launches * (sizeof *k->at + 8 + 8 * row));
+      calloc(1, sizeof *k + (size_t)launches * (sizeof *k->at + 8));
   if (k == NULL) return NULL;
   k->v = v;
   k->n = launches;
   k->at = (volatile uint8_t **)(k + 1);
   k->waves = (uint64_t *)(k->at + launches);
-  k->rows = k->waves + launches;
+  k->rows = rows;
   int j = 0;
   for (int i = 0; i < n; i++) {
     if (parts[i].kind != RIG_LAUNCH) continue;
@@ -1400,61 +1400,19 @@ static void copy_one(struct rig_amd *d, struct rig_amd_counted *k) {
     c->marked = 1;
     c->stale = atomic_load_explicit(&d->last, memory_order_relaxed);
   }
-  k->copied = 1;
 }
 
 static void copy_out(struct rig_amd *d, uint64_t word) {
   struct rig_amd_counting *c = d->counting;
   if (c == NULL) return;
-  size_t i = c->uncopied, j = i;
+  size_t i = 0;
   for (; i < c->ncounted && c->counted[i]->v <= word; i++) {
-    struct rig_amd_counted *k = c->counted[i];
-    copy_one(d, k);
-    if (k->dropped) free(k);
-    else c->counted[j++] = k;
+    copy_one(d, c->counted[i]);
+    free(c->counted[i]);
   }
-  memmove(&c->counted[j], &c->counted[i],
-          (c->ncounted - i) * sizeof *c->counted);
-  c->ncounted -= i - j;
-  c->uncopied = j;
-}
-
-/* The index of [v]'s records in [c]'s table, or its count if none. */
-static size_t find(const struct rig_amd_counting *c, uint64_t v) {
-  size_t lo = 0, hi = c->ncounted;
-  while (lo < hi) {
-    size_t mid = lo + (hi - lo) / 2;
-    if (c->counted[mid]->v < v) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo < c->ncounted && c->counted[lo]->v == v ? lo : c->ncounted;
-}
-
-int rig_amd_measures(void *self, uint64_t v, uint64_t *out,
-                     const char **failure) {
-  (void)failure;
-  struct rig_amd *d = ((struct rig_amd_edge *)self)->d;
-  struct rig_amd_counting *c = d->counting;
-  if (c == NULL) return RIG_OK;
-  copy_out(d, atomic_load_explicit(d->word, memory_order_acquire));
-  size_t i = find(c, v);
-  if (i == c->ncounted) return RIG_OK;
-  struct rig_amd_counted *k = c->counted[i];
-  if (out != NULL) {
-    if (k->copied)
-      memcpy(out, k->rows, 8 * (size_t)k->n * (3 + c->values));
-    return RIG_OK;
-  }
-  if (!k->copied) {
-    k->dropped = 1;
-    return RIG_OK;
-  }
-  free(k);
-  memmove(&c->counted[i], &c->counted[i + 1],
-          (c->ncounted - i - 1) * sizeof *c->counted);
-  c->ncounted--;
-  c->uncopied--;
-  return RIG_OK;
+  if (i == 0) return;
+  c->ncounted -= i;
+  memmove(c->counted, &c->counted[i], c->ncounted * sizeof *c->counted);
 }
 
 void rig_amd_counting_free(struct rig_amd_counting *c) {

@@ -29,8 +29,8 @@
     mapping rig gave back is seen only once the device holds no mapping of
     that word.
 
-    Polled also checks that rig settles the value a time pair timed before it
-    gives the pair to another value. A breach, which a submit sees with no
+    Polled also checks that rig settles the value a time record timed before it
+    gives the record to another value. A breach, which a submit sees with no
     OCaml call to return to, is only recorded. *)
 module Polled : sig
   include Rig_edge.Driver
@@ -91,26 +91,29 @@ module Polled : sig
       to [4096]), and its regions start on a page, which may break a larger
       [alignment]. They state [granules] (defaults to [[(0, 4)]]) as given. They
       state [cache_bytes], [compute_units] and [counters] (each defaults to
-      none) as given, unchecked, though its [measures] is [NULL]. Its budget is
-      [budget] (defaults to 1 GiB); it holds at most [memory] bytes of [Device]
-      memory and [window] bytes of [Mapped] memory (default to [max_int]);
-      [Pinned] memory is unbounded. Its [capacity] is [None] for an unbounded
-      [memory], and otherwise its total is [budget] and its free what its
-      [Device] regions leave of it, a counted call that logs ["capacity"]. Its
-      word advances as [completion] says (defaults to [`Host]): with [`Store],
-      as a queue's store writes it. Its queue waits for producers iff [waits]
-      (defaults to [false]). With [answer] [`Stopped] (the default) its stop
-      drops its queued work and writes the last value it received into its word,
-      and frees what it ran work with: its queue, and the records {!last_waits},
-      {!layout}, {!copies}, {!blocked} and {!launches} read, which then read
-      none. With [`Unknown] it leaves all of it, as a driver whose work may
-      still run. With [runs] [`Itself] (the default is [`When_slept]) a thread
-      of the driver also runs its queue as work arrives, until the stop, as a
-      device runs its own work: its work is done at no point a test chooses.
-      With [lag] (defaults to [1]) it commits on its own once [lag] values are
-      uncommitted, and before a submit waits for room: with [1] each hand-over
-      commits its value. Its queue runs only committed submissions, and a sleep
-      that finds only uncommitted ones queued, its word unmoved, raises
+      none) as given, unchecked. It measures its counters around each launch of
+      more than one group that rig times: the [j]th of their values, from [1],
+      counts [j] a group. It writes them once the work ran, at its next settle
+      or [room], whichever value that names. Its budget is [budget] (defaults to
+      1 GiB); it holds at most [memory] bytes of [Device] memory and [window]
+      bytes of [Mapped] memory (default to [max_int]); [Pinned] memory is
+      unbounded. Its [capacity] is [None] for an unbounded [memory], and
+      otherwise its total is [budget] and its free what its [Device] regions
+      leave of it, a counted call that logs ["capacity"]. Its word advances as
+      [completion] says (defaults to [`Host]): with [`Store], as a queue's store
+      writes it. Its queue waits for producers iff [waits] (defaults to
+      [false]). With [answer] [`Stopped] (the default) its stop drops its queued
+      work and writes the last value it received into its word, and frees what
+      it ran work with: its queue, and the records {!last_waits}, {!layout},
+      {!copies}, {!blocked} and {!launches} read, which then read none. With
+      [`Unknown] it leaves all of it, as a driver whose work may still run. With
+      [runs] [`Itself] (the default is [`When_slept]) a thread of the driver
+      also runs its queue as work arrives, until the stop, as a device runs its
+      own work: its work is done at no point a test chooses. With [lag]
+      (defaults to [1]) it commits on its own once [lag] values are uncommitted,
+      and before a submit waits for room: with [1] each hand-over commits its
+      value. Its queue runs only committed submissions, and a sleep that finds
+      only uncommitted ones queued, its word unmoved, raises
       [Failure "Polled: nothing committed"], as a wait for work nobody committed
       would hang. Without [timed] (defaults to [true]) its work leaves the times
       rig gives it [0], as a driver's that cannot time its work. With [hang_ms]
@@ -151,6 +154,7 @@ module Polled : sig
     ?granules:(int * int) list ->
     ?cache_bytes:int ->
     ?compute_units:int ->
+    ?counters:(string * int) list ->
     ?budget:int ->
     ?memory:int ->
     ?window:int ->

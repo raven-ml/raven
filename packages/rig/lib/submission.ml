@@ -237,9 +237,12 @@ external call_no_room_at : call -> int = "caml_rig_call_no_room_at"
 [@@noalloc]
 
 external call_producer : call -> int = "caml_rig_call_producer" [@@noalloc]
-external call_timed : call -> bool -> unit = "caml_rig_call_timed" [@@noalloc]
-external call_pair : call -> int = "caml_rig_call_pair" [@@noalloc]
-external times_read : Def.c -> int -> int * int = "caml_rig_times_read"
+external call_timed : call -> int -> unit = "caml_rig_call_timed" [@@noalloc]
+external call_record : call -> int = "caml_rig_call_record" [@@noalloc]
+
+external times_word : Def.c -> int -> int -> int = "caml_rig_times_word"
+[@@noalloc]
+
 external times_free : Def.c -> int -> unit = "caml_rig_times_free" [@@noalloc]
 
 external times_owe : Def.c -> int -> int -> unit = "caml_rig_times_owe"
@@ -1351,84 +1354,75 @@ type taking = {
 (* The taking of a submit while no profile is taken. *)
 let untaken = { ps = []; moves = [||]; asked = 0 }
 
-(* Gives back [d]'s owed time pairs whose values [d] reached, one at a time,
-   each once its driver settled it, after which the driver writes it no
-   more. A pair taken here and not given back, as by an exception in the
-   settle, stays with the device. *)
+(* Gives back [d]'s owed time records whose values [d] reached, one at a time,
+   each once its driver settled it, after which the driver writes it no more. A
+   record taken here and not given back, as by an exception in the settle or a
+   loss, stays with the device. *)
 let rec give_owed d =
   let v = times_due d.live.c in
-  if v > 0 then begin
-    ignore (Dev.settle d v);
+  if v > 0 && Dev.settle d v then begin
     times_give d.live.c v;
     give_owed d
   end
 
-(* A timed value of [device] and its time pair, [-1] where its submit took
-   none, which its holders share: an entry of each profile taken at its
-   submit, and the step of a timer that timed it. [left] counts the holders
-   that have not dropped it, [settled] whether a read settled the value,
-   after which its driver writes the pair no more, and [measured] whether
-   its driver measures its launches. *)
+(* A timed value of [device] and its time record, [-1] where its submit took
+   none, which its holders share: an entry of each profile taken at its submit,
+   and the step of a timer that timed it. [left] counts the holders that have
+   not dropped it, [settled] whether a read settled the value, after which its
+   driver writes the record no more. *)
 type timed = {
   device : device;
   value : int;
-  pair : int;
-  measured : bool;
+  record : int;
   mutable left : int [@atomic];
   mutable settled : bool [@atomic];
 }
 
 (* What a timer's step holds while it has no timed value. *)
 let nothing =
-  {
-    device = Dev.host;
-    value = 0;
-    pair = -1;
-    measured = false;
-    left = 0;
-    settled = false;
-  }
+  { device = Dev.host; value = 0; record = -1; left = 0; settled = false }
 
-(* Gives back [x]'s time pair: at once if a read settled its value, and
+(* Gives back [x]'s time record: at once if a read settled its value, and
    otherwise owed, since the device may still write it, until [give_owed]
    finds the value reached. Allocates nothing. *)
-let give_pair x =
-  if x.pair >= 0 then
+let give_record x =
+  if x.record >= 0 then
     let c = x.device.live.c in
-    if x.settled then times_free c x.pair else times_owe c x.pair x.value
+    if x.settled then times_free c x.record else times_owe c x.record x.value
 
-(* Ends one hold of [x]. The last gives back its pair and has its driver
-   forget its measures. *)
+(* Ends one hold of [x]. The last gives back its record. *)
 let drop_timed x =
-  if Atomic.Loc.fetch_and_add [%atomic.loc x.left] (-1) = 1 then begin
-    give_pair x;
-    if x.measured then ignore (Dev.forget_measures x.device x.value)
-  end
+  if Atomic.Loc.fetch_and_add [%atomic.loc x.left] (-1) = 1 then give_record x
 
-(* The times [x]'s driver wrote for its value, which its device reached,
-   [(0, 0)] where it timed nothing or the submit took no pair. It settles the
-   value first. Raises [Lost] if the settle failed or found the device
-   lost. *)
+(* The times [x]'s driver wrote for its value, which its device reached, [(0,
+   0)] where it timed nothing or the submit took no record. It settles the value
+   first. Raises [Lost] if the settle failed or found the device lost. *)
 let read_timed x =
-  if x.pair < 0 then (0, 0)
+  if x.record < 0 then (0, 0)
   else begin
     if not (Dev.settle x.device x.value) then Dev.raise_lost x.device;
     x.settled <- true;
-    times_read x.device.live.c x.pair
+    let c = x.device.live.c in
+    (times_word c x.record 0, times_word c x.record 1)
   end
 
-(* Reads into [prof] the measures of [s]'s value [v] from its driver: a
-   [Counters] per measured launch, its times within [work]'s where the work
-   was timed, and an [Unmeasured] counting the others, at the work's end. *)
-let counters s prof v work =
+(* The words of a launch's measures on [d], as its driver writes them ([struct
+   rig_driver]'s [submit]). *)
+let row d = 3 + List.fold_left (fun a (_, k) -> a + k) 0 d.counters
+
+(* The words of a timed value of [s]: its times, then its launches' measures. *)
+let record_words s =
+  if s.dev.counters = [] then 2 else 2 + (Array.length s.launches * row s.dev)
+
+(* Adds to [prof] the measures of [x], [s]'s settled value: a [Counters] per
+   measured launch, its times within [work]'s where the work was timed, and an
+   [Unmeasured] counting the others, at the work's end. *)
+let counters s prof x work =
   let device = s.dev in
-  let n = Array.length s.launches in
-  let places = List.fold_left (fun a (_, k) -> a + k) 0 device.counters in
-  let row = 3 + places in
-  let out = Bigarray.(Array1.create Int64 C_layout (n * row)) in
-  Bigarray.Array1.fill out 0L;
-  if not (Dev.measures device v out) then Dev.raise_lost device;
-  let at i = Int64.to_int (Bigarray.Array1.get out i) in
+  let n = Array.length s.launches and row = row device in
+  let at i =
+    if x.record < 0 then 0 else times_word device.live.c x.record (2 + i)
+  in
   let within t =
     match work with Some (a, b) -> Int.max a (Int.min b t) | None -> t
   in
@@ -1462,8 +1456,8 @@ let counters s prof v work =
 
 (* Leaves to each profile of [t.ps] an entry that reads into it the work of
    [s]'s value [p], [x]'s value, and a copy per move of [t.moves] once [p] is
-   reached, from the time pair its driver wrote. A driver that left the pair
-   0, or no pair, timed nothing: no work, and the copies run from [t.asked] to
+   reached, from the time record its driver wrote. A driver that left the times
+   0, or no record, timed nothing: no work, and the copies run from [t.asked] to
    when the host saw [p] reached, now if the device ran the work in its
    submit, and otherwise at the read. A device of another machine records no
    work, so its times count as none. A settle that failed or found the device
@@ -1472,6 +1466,7 @@ let record s (lane, name) { ps; moves; asked } p x =
   let device = s.dev in
   let here = Dev.same_machine device Dev.host in
   let seen = if Dev.is_done p then Rig_clock.now () else -1 in
+  let measured = device.counters <> [] in
   let read prof =
     let copies start stop =
       Array.iter
@@ -1484,30 +1479,29 @@ let record s (lane, name) { ps; moves; asked } p x =
     match if here then times else (0, 0) with
     | 0, 0 ->
         copies asked (if seen >= 0 then seen else Rig_clock.now ());
-        if x.measured then counters s prof x.value None
+        if measured then counters s prof x None
     | start, stop ->
         Profile.add [ prof ]
           (Work { point = p; device; lane; name; start; stop });
         copies start stop;
-        if x.measured then counters s prof x.value (Some (start, stop))
+        if measured then counters s prof x (Some (start, stop))
   in
   let drop () = drop_timed x in
   Profile.pend ps { Profile.device; value = x.value; read; drop }
 
-(* Leaves the time pair [pair] of [s]'s value [p] to its holders: an entry of
+(* Leaves the time record [taken] of [s]'s value [p] to its holders: an entry of
    each profile of [t.ps] and, with [timer = Some (steps, i)], step [i] of
    [steps], which drops the value the step held. The last to drop it gives it
-   back. An asynchronous exception in the call may leave the pair held by
-   holders that never took it: the pair is then never given back, and never
+   back. An asynchronous exception in the call may leave the record held by
+   holders that never took it: the record is then never given back, and never
    reused, as rig.mli allows of the memory of an interrupted call. *)
-let hold s span t p pair timer =
+let hold s span t p taken timer =
   let device = s.dev in
   let x =
     {
       device;
       value = Point.value p;
-      pair;
-      measured = device.counters <> [] && Array.length s.launches > 0;
+      record = taken;
       left = List.length t.ps + Bool.to_int (Option.is_some timer);
       settled = false;
     }
@@ -1521,9 +1515,9 @@ let hold s span t p pair timer =
   match t.ps with [] -> () | _ -> record s span t p x
 
 (* The taking of a submit of [s] with [buffers], timed where [timed] or a
-   profile is taken, which first gives back the device's owed pairs it can.
+   profile is taken, which first gives back the device's owed records it can.
    The last profile may stop between the two reads: the work is then untimed,
-   unless [timed], since no entry would give its time pair back. *)
+   unless [timed], since no entry would give its time record back. *)
 let taking s buffers timed =
   match s.span with
   | None -> untaken
@@ -1571,18 +1565,17 @@ let refuse_args s args r =
         "Rig.%s: %s runs at most %d threads per group; args.(%d) sets %dx%dx%d"
         fn name most j x y z
 
-(* Submits [s] with [buffers] and [args]. [submit_begin] takes a call, and
-   is the last step before the trap that gives it back, so in native code an
-   exception anywhere after it, such as one where the taking allocates,
-   leaves no call held. The values are copied into the call's blocks first,
-   and a refusal of them raises inside the trap. The C submit takes a time
-   pair in the call that hands the work over, so a pair the trap finds was
-   handed over with the work: the device may still write it, and it stays
-   with the device. The C submit reads [s]'s C form, and the stamps and
-   templates it names without a reference, with the runtime released: their
-   owners stay reachable until the submit ends. A submission with parts
-   times its value while a profile is taken, and for [timer]'s step
-   ([hold]). *)
+(* Submits [s] with [buffers] and [args]. [submit_begin] takes a call, and is
+   the last step before the trap that gives it back, so in native code an
+   exception anywhere after it, such as one where the taking allocates, leaves
+   no call held. The values are copied into the call's blocks first, and a
+   refusal of them raises inside the trap. The C submit takes a time record in
+   the call that hands the work over, so a record the trap finds was handed over
+   with the work: the device may still write it, and it stays with the device.
+   The C submit reads [s]'s C form, and the stamps and templates it names
+   without a reference, with the runtime released: their owners stay reachable
+   until the submit ends. A submission with parts times its value while a
+   profile is taken, and for [timer]'s step ([hold]). *)
 let submit_run ?timer s buffers args =
   let c = submit_begin s.c in
   let t = ref untaken in
@@ -1590,7 +1583,7 @@ let submit_run ?timer s buffers args =
     let r = call_args s.c c args in
     if r >= 0 then refuse_args s args r;
     t := taking s buffers (Option.is_some timer);
-    call_timed c (!t != untaken);
+    call_timed c (if !t == untaken then 0 else record_words s);
     (* The submission keeps its fixed and part-owned buffers, so they are live
        and no take writes them: only their devices may be lost. *)
     for i = 0 to Array.length s.fixed - 1 do
@@ -1599,10 +1592,10 @@ let submit_run ?timer s buffers args =
     go s c buffers 0
   with
   | p ->
-      let pair = call_pair c in
+      let taken = call_record c in
       submit_end c;
       (match s.span with
-      | Some span when !t != untaken -> hold s span !t p pair timer
+      | Some span when !t != untaken -> hold s span !t p taken timer
       | _ -> ());
       ignore (Sys.opaque_identity s.c);
       ignore (Sys.opaque_identity s.fixed);
@@ -1667,7 +1660,7 @@ module Timer = struct
     times
 end
 
-let time_pairs (d : device) = times_taken d.live.c
+let time_records (d : device) = times_taken d.live.c
 
 external submit_state : unit -> int = "caml_rig_submit_state" [@@noalloc]
 

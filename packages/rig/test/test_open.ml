@@ -153,15 +153,10 @@ let hang_refused =
   refuses ~sub:"hang bound" (P.make ~hang_ms:n ())
     (Printf.sprintf "open:hang %d" n)
 
-(* Rig_edge.facts: each counter has a value, and counters come with the driver's
-   measures, which Polled has none of. *)
+(* Rig_edge.facts: each counter has a value. *)
 let counters_refused =
-  cases ~id:snd "facts whose counters have no value or no measures raise"
-    [
-      ([ ("A", 0) ], "has 0 values");
-      ([ ("A", -1) ], "has -1 values");
-      ([ ("A", 1) ], "gives no measures");
-    ]
+  cases ~id:snd "facts whose counters have no value raise"
+    [ ([ ("A", 0) ], "has 0 values"); ([ ("A", -1) ], "has -1 values") ]
   @@ fun (counters, sub) ->
   refuses ~sub (P.make ~counters ()) ("open:counters " ^ sub)
 

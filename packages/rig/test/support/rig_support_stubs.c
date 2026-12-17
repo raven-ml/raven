@@ -226,12 +226,22 @@ struct launched {
   uint8_t *block;
 };
 
-/* A time pair a submit was given, the value it timed, and whether a settle
+/* A time record a submit was given, the value it timed, and whether a settle
    of that value returned. */
 struct timed {
   uint64_t *times;
   uint64_t v;
   int settled;
+};
+
+/* The measures of a run value's launches, which the driver writes into its
+   time record, [rows], once and later, as a driver does that reads them from
+   the device's memory: [n] words. */
+struct counted {
+  struct counted *next;
+  uint64_t *rows;
+  size_t n;
+  uint64_t words[];
 };
 
 /* What a device runs work with, from its make to its stop. */
@@ -243,7 +253,9 @@ struct polled_run {
   intnat grows; /* the most parts the queue grows to hold; 0 for none */
   uint64_t most_rows; /* the most copy rows a submission holds; 0 for any */
   int may_block;     /* a full queue's submit waits instead of [room] */
-  int untimed;       /* its work leaves its time pairs [0] */
+  int untimed;       /* its work leaves its times [0] */
+  int values;        /* the values its counters have in all */
+  struct counted *counted; /* run, its measures not written yet */
   int fail;          /* the next submit fails */
   int fail_commit;   /* the next commit of uncommitted values fails */
   int fail_settle;   /* the next settle fails */
@@ -254,7 +266,7 @@ struct polled_run {
   int nlast;   /* the waits of the last submit, the first [LAST] of them */
   struct rig_wait last[LAST];
   uint64_t *last_times; /* where the last submit's times go */
-  int ntimed, ctimed;   /* each time pair given, with its last value */
+  int ntimed, ctimed;   /* each time record given, with its last value */
   struct timed *timed;
   int ncopies; /* each copy part run, the first [LAST_COPIES] */
   struct rig_part copies[LAST_COPIES];
@@ -313,17 +325,16 @@ static rig_settle_fn polled_settle;
 static rig_trim_fn polled_trim;
 
 static const struct rig_driver polled_driver = {
-    polled_room, polled_submit, polled_commit, polled_settle, NULL,
-    polled_trim};
+    polled_room, polled_submit, polled_commit, polled_settle, polled_trim};
 
 /* The driver of a device made without a trim. */
 static const struct rig_driver polled_untrimmed = {
-    polled_room, polled_submit, polled_commit, polled_settle, NULL, NULL};
+    polled_room, polled_submit, polled_commit, polled_settle, NULL};
 
 /* What rig must not do, as Polled sees it: read or free twice a word of
    the driver's own after rig freed it, free a word in its array, hand a
-   queue a wait whose word rig gave back, or give a time pair to a value
-   before it settled the value the pair timed last. Each is recorded, the
+   queue a wait whose word rig gave back, or give a time record to a value
+   before it settled the value the record timed last. Each is recorded, the
    first BROKEN_KEPT in the order seen ([rig_test_polled_broken]); each but
    the last is raised as a Failure where the call that saw it returns to
    OCaml. */
@@ -405,6 +416,11 @@ static void free_run(struct polled_run *r) {
   }
   free(r->q);
   free(r->timed);
+  while (r->counted != NULL) {
+    struct counted *k = r->counted;
+    r->counted = k->next;
+    free(k);
+  }
   for (int i = 0; i < r->nlaunched; i++) free(r->launched[i].block);
   free(r);
 }
@@ -478,12 +494,22 @@ value rig_test_polled_grows(value v_p, value v_most) {
   return Val_unit;
 }
 
-/* Makes the device's work leave its time pairs [0], as a driver's that cannot
+/* Makes the device's work leave its times [0], as a driver's that cannot
    time it. */
 value rig_test_polled_untimed(value v_p) {
   struct polled *p = Polled_val(v_p);
   lock(&p->mu);
   p->run->untimed = 1;
+  unlock(&p->mu);
+  return Val_unit;
+}
+
+/* Makes the device measure counters of [v_values] values in all around each
+   launch of a timed value. */
+value rig_test_polled_counts(value v_p, value v_values) {
+  struct polled *p = Polled_val(v_p);
+  lock(&p->mu);
+  p->run->values = Int_val(v_values);
   unlock(&p->mu);
   return Val_unit;
 }
@@ -799,6 +825,47 @@ NOINLINE static void launch(struct polled_run *r, struct queued *s,
   keep_launch(r, b, (uint32_t)sizeof *b + part->launch.args.params);
 }
 
+/* Adds to [r] the measures of [s]'s launches before they run, none if memory
+   lacks, which leaves them unmeasured. [p]'s lock is held. */
+static struct counted *count(struct polled_run *r, const struct queued *s) {
+  size_t n = 0;
+  for (int i = 0; i < s->nparts; i++) n += s->parts[i].kind == RIG_LAUNCH;
+  n *= 3 + (size_t)r->values;
+  struct counted *k = calloc(1, sizeof *k + n * sizeof *k->words);
+  if (k == NULL) return NULL;
+  *k = (struct counted){r->counted, s->times + 2, n};
+  r->counted = k;
+  return k;
+}
+
+/* Runs the launch [part] of [s] between the reads of its counters into [row]:
+   the [j]th of their values, from 1, is [j] times the launch's groups. A
+   launch of one group is not measured: its row stays 0. */
+static void measure(struct polled_run *r, struct queued *s,
+                    const struct rig_part *part, uint64_t *row) {
+  const struct rig_block *b =
+      (const struct rig_block *)(s->blocks + part->launch.args.block);
+  uint64_t groups = (uint64_t)b->groups[0] * b->groups[1] * b->groups[2];
+  uint64_t start = rig_now_ns();
+  launch(r, s, part);
+  if (groups == 1) return;
+  row[0] = 1;
+  row[1] = start;
+  row[2] = rig_now_ns();
+  for (int j = 0; j < r->values; j++) row[3 + j] = (uint64_t)(j + 1) * groups;
+}
+
+/* Writes the measures of [r]'s values that ran where rig wants them. rig may
+   have freed the memory of a value settled before, and of no other. */
+static void write_counted(struct polled_run *r) {
+  while (r->counted != NULL) {
+    struct counted *k = r->counted;
+    r->counted = k->next;
+    memcpy(k->rows, k->words, k->n * sizeof *k->words);
+    free(k);
+  }
+}
+
 #if defined(__clang__)
 /* Queued fills can be loaded code without Clang's function-type metadata. */
 __attribute__((no_sanitize("function")))
@@ -806,6 +873,8 @@ __attribute__((no_sanitize("function")))
 static void run_one(struct polled *p, struct queued *s) {
   struct polled_run *r = p->run;
   if (s->times != NULL) s->times[0] = rig_now_ns();
+  struct counted *k = s->times != NULL && r->values > 0 ? count(r, s) : NULL;
+  uint64_t *row = k != NULL ? k->words : NULL;
   for (int i = 0; i < s->nparts; i++) {
     struct rig_part *part = &s->parts[i];
     if (part->kind == RIG_FILL) {
@@ -813,6 +882,9 @@ static void run_one(struct polled *p, struct queued *s) {
       part->fill.fn(NULL,
                     s->blocks + part->fill.args.block + sizeof(struct rig_block),
                     s->v);
+    } else if (part->kind == RIG_LAUNCH && row != NULL) {
+      measure(r, s, part, row);
+      row += 3 + r->values;
     } else if (part->kind == RIG_LAUNCH)
       launch(r, s, part);
     else if (part->kind == RIG_COPY) {
@@ -974,6 +1046,11 @@ static int polled_room(void *self, int nwaits, const struct rig_part *parts,
      reads the count after its submit returned. */
   atomic_store_explicit(&p->room_waits, nwaits, memory_order_relaxed);
   if (!scribble(scratch, n)) return RIG_NEVER;
+  if (r->values > 0) {
+    lock(&p->mu);
+    write_counted(r);
+    unlock(&p->mu);
+  }
   for (int i = 0; i < n; i++) {
     int kind = parts[i].kind;
     if (kind == RIG_LAUNCH ? !launches(&parts[i], args)
@@ -1054,10 +1131,10 @@ static int blocks(const struct rig_part *parts, int nparts, uint8_t *args,
   return 1;
 }
 
-/* Records that [r]'s value [v] was given the time pair [times], a breach if
-   the value the pair timed last has not settled. Is whether it found the
+/* Records that [r]'s value [v] was given the time record [times], a breach if
+   the value the record timed last has not settled. Is whether it found the
    memory for the record. */
-static int give_pair(struct polled_run *r, uint64_t *times, uint64_t v) {
+static int give_record(struct polled_run *r, uint64_t *times, uint64_t v) {
   for (int i = 0; i < r->ntimed; i++) {
     struct timed *t = &r->timed[i];
     if (t->times != times) continue;
@@ -1130,9 +1207,9 @@ static int polled_submit(void *self, uint64_t v, const struct rig_wait *waits,
   }
   if (r->nlast > 0) memcpy(r->last, waits, (size_t)r->nlast * sizeof *waits);
   r->last_times = times;
-  if (times != NULL && !give_pair(r, times, v)) {
+  if (times != NULL && !give_record(r, times, v)) {
     unlock(&p->mu);
-    *failure = "no memory for the time pairs";
+    *failure = "no memory for the time records";
     return RIG_FAILED;
   }
   struct rig_wait *ws = malloc((size_t)(nwaits + 1) * sizeof *waits);
@@ -1190,9 +1267,10 @@ static int polled_commit(void *self, uint64_t v, const char **failure) {
   return RIG_OK;
 }
 
-/* A settle writes nothing, since the queue's run writes a value's times
-   before its word shows it, and records [v] settled, or fails as
-   [rig_test_polled_fail_settle] asked. It waits while gated. */
+/* A settle writes the measures not written yet, and no times, since the
+   queue's run writes a value's times before its word shows it. It records [v]
+   settled, or fails as [rig_test_polled_fail_settle] asked. It waits while
+   gated. */
 static int polled_settle(void *self, uint64_t v, const char **failure) {
   struct polled *p = self;
   lock(&p->mu);
@@ -1202,6 +1280,7 @@ static int polled_settle(void *self, uint64_t v, const char **failure) {
   struct polled_run *r = p->run;
   int fail = r->fail_settle;
   r->fail_settle = 0;
+  if (!fail) write_counted(r);
   for (int i = 0; i < r->ntimed && !fail; i++)
     if (r->timed[i].v == v) r->timed[i].settled = 1;
   unlock(&p->mu);

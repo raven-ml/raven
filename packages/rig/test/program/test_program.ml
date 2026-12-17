@@ -3296,8 +3296,8 @@ let test_time_closed () =
     (fun () -> Domain.join timing);
   equal ~msg:"its loss" (option string) (Some "closed") (Rig.lost d)
 
-(* The pairs of times a device holds, against the pairs a time that raised left
-   owed: a time that raises gives its pairs back once their work is done, at the
+(* The time records a device holds, against those a time that raised left owed:
+   a time that raises gives its records back once their work is done, at the
    device's next timed submit, and a time that returns gives back its own.
    Polled runs a time's work when the time waits for it, and the work a raised
    time left at the next time's wait. *)
@@ -3305,13 +3305,13 @@ type owed = { mutable reached : int; mutable unreached : int }
 
 let timing = abstract "p" ~release:(fun (d, _) -> Rig.close d)
 
-let pairs_commands =
+let records_commands =
   [
     command "load"
       (Gen.unit @-> makes timing)
       (fun () -> { reached = 0; unreached = 0 })
       (fun () ->
-        let d, _ = polled "pairs" in
+        let d, _ = polled "records" in
         (d, load_ok (fill_and_copy d) [ d ]));
     command "time"
       (timing ^-> returns int)
@@ -3324,7 +3324,7 @@ let pairs_commands =
         Array.iteri
           (fun i t -> at_least ~msg:(strf "step %d's time" i) int ~than:0 t)
           times;
-        Rig.time_pairs d);
+        Rig.time_records d);
     command "time that raises"
       (timing ^-> returns int)
       (fun o ->
@@ -3334,9 +3334,9 @@ let pairs_commands =
       (fun (d, p) ->
         raises_match (Exn.invalid_arg ~sub:"a copy of 8 bytes from byte 64")
           (fun () -> G.time p (timed_frame ~at:size [||]));
-        equal ~msg:"no pair reused before a settle" (list string) []
+        equal ~msg:"no record reused before a settle" (list string) []
           (P.violations ());
-        Rig.time_pairs d);
+        Rig.time_records d);
   ]
 
 (* The most groups of a sized fill, and the most groups a core runs in a
@@ -3630,9 +3630,9 @@ let tests =
         test "a close while a time waits makes it raise the loss"
           test_time_closed;
         stateful ~steps:8
-          "a time gives back its pairs, and one that raised gives them back \
+          "a time gives back its records, and one that raised gives them back \
            once their work is done"
-          pairs_commands;
+          records_commands;
         stateful ~domains:2 ~steps:2 ~count:30
           "times on two domains each answer their own run's steps"
           shared_commands;

@@ -6,10 +6,9 @@
 /* Handing work to a device from C.
 
    A device's driver keeps its C state for one device, [self], whose first
-   member is a pointer to the driver's struct rig_driver: six functions
-   in the shapes rig_room_fn, rig_submit_fn, rig_commit_fn, rig_settle_fn,
-   rig_measures_fn and rig_trim_fn, which rig calls with [self] and the
-   structures below.
+   member is a pointer to the driver's struct rig_driver: five functions
+   in the shapes rig_room_fn, rig_submit_fn, rig_commit_fn, rig_settle_fn
+   and rig_trim_fn, which rig calls with [self] and the structures below.
    The section "The C functions" of rig_edge.mli states what each must do
    and how rig calls them. This header gives their C shapes and the layout
    of what they are handed. rig calls them without the OCaml runtime: they
@@ -185,7 +184,8 @@ typedef int rig_room_fn(void *self, int nwaits, const struct rig_part *parts,
    addresses it, for their refs. [times] is NULL unless rig times [v]'s
    work, for a profile or for a run's times; otherwise the driver stores at
    [times[0]] and [times[1]] the times of rig_now_ns at which [v]'s work
-   started and ended on the device.
+   started and ended on the device, and from [times[2]] on the measures of
+   its launches.
    A failure sets [*failure] to the driver's message, which must live as
    long as the device. */
 typedef int rig_submit_fn(void *self, uint64_t v, const struct rig_wait *waits,
@@ -205,13 +205,6 @@ typedef int rig_commit_fn(void *self, uint64_t v, const char **failure);
    times before the word shows [v] sets [settle] to NULL. */
 typedef int rig_settle_fn(void *self, uint64_t v, const char **failure);
 
-/* Writes into [out], zeroed, the measures of [v]'s launches, or with [out]
-   NULL frees what the driver kept of [v] (rig_edge.mli, The C functions:
-   [measures]). A failure sets [*failure] as a submission's. A driver whose
-   facts list no counters sets [measures] to NULL. */
-typedef int rig_measures_fn(void *self, uint64_t v, uint64_t *out,
-                            const char **failure);
-
 /* Gives back what the device's growths made (rig_edge.mli, The C
    functions: [trim]). With [trim] NULL, rig gives nothing back. */
 typedef void rig_trim_fn(void *self);
@@ -223,7 +216,6 @@ struct rig_driver {
   rig_submit_fn *submit;
   rig_commit_fn *commit;
   rig_settle_fn *settle;
-  rig_measures_fn *measures;
   rig_trim_fn *trim;
 };
 

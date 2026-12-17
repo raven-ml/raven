@@ -45,30 +45,36 @@ struct rig_entry {
   uint64_t w, u;
 };
 
-/* A device's time pairs for timed values, chunks of RIG_TIMES pairs that
-   never move, the indices of the free pairs, and the owed pairs, under
-   [mu]. A hand-over takes a pair for a value it times; its driver writes
-   the pair before the word shows the value, or before its settle of the
-   value returns. The read that settles the value and records its work
-   gives the pair back. A pair whose value no read settled is owed: the
-   device may still write it, so it returns only once the word shows its
-   value and the driver settled it ([Submission.give_owed]). A lost device
-   keeps its owed pairs: they live as long as the device, so a late write
-   from its work lands in them. [free] and [owed] each hold room for every
-   pair. */
-#define RIG_TIMES 256
+/* The memory of one timed value: [words] words at [at], which its driver
+   writes: its times, then its launches' measures. */
+struct rig_record {
+  uint64_t *at;
+  size_t words;
+};
 
-/* An owed pair, the value it timed, and whether a call that gives it back
-   took it. */
+/* An owed record's index, the value it timed, and whether a call that gives
+   it back took it. */
 struct rig_owed {
-  int pair, taken;
+  int record, taken;
   uint64_t v;
 };
 
+/* A device's time records, the indices of the free ones, and the owed ones,
+   under [mu], RIG_TIMES more of them where none is free. A hand-over takes
+   a record for a value it times; its driver writes it before the word shows
+   the value, or before its settle of the value returns. The read that
+   settles the value and records its work gives the record back. A record
+   whose value no read settled is owed: the device may still write it, so it
+   returns only once the word shows its value and the driver settled it
+   ([Submission.give_owed]). A lost device keeps its owed records: they live
+   as long as the device, so a late write from its work lands in them.
+   [free] and [owed] each hold room for every record. */
+#define RIG_TIMES 256
+
 struct rig_times {
   rig_mutex mu;
-  uint64_t (**chunks)[2];
-  int nchunks;
+  struct rig_record *records;
+  int nrecords;
   int *free;
   int nfree;
   struct rig_owed *owed;
@@ -448,9 +454,11 @@ struct rig_call {
      with each such copy's fields set from the submit's buffers. */
   struct rig_part *parts;
   int cparts;
-  /* Whether the submit times its value, and the device's time pair it took
-     at the hand-over, -1 for none. */
-  int timed, pair;
+  /* The words of the time record the submit asks for its value, 0 for an
+     untimed one, and the device's record it took at the hand-over, -1 for
+     none. */
+  size_t timed;
+  int record;
   /* The blocks of the submission it served last, which each submit writes
      from its values and the driver reads, [cargs] bytes made zero. Each
      byte is 0 but the header, the parameters up to [high] and the place of

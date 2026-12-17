@@ -145,7 +145,7 @@ static int host_submit(void *self, uint64_t v, const struct rig_wait *waits,
 }
 
 static const struct rig_driver host_driver = {host_room, host_submit, NULL,
-                                              NULL, NULL, NULL};
+                                              NULL, NULL};
 
 void *rig_host_state(void) {
   host.driver = &host_driver;
@@ -241,7 +241,7 @@ static int software_submit(void *self, uint64_t v,
 }
 
 static const struct rig_driver software_driver = {
-    software_room, software_submit, NULL, NULL, NULL, NULL};
+    software_room, software_submit, NULL, NULL, NULL};
 
 /* A new software device's state, whose word lies at [v_word]. */
 value caml_rig_software_new(value v_word) {

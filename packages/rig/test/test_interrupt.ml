@@ -662,7 +662,7 @@ let kept_run =
 
 (* Interrupts a profiled submit from its [n]-th allocation, then checks that the
    device stays usable and that the next profiled submit, once the device ran
-   its earlier work, takes no time pair before rig settled the value it timed
+   its earlier work, takes no time record before rig settled the value it timed
    last. Is whether the allocation was reached. *)
 let interrupt_timed n =
   let at = Printf.sprintf ", interrupted from allocation %d" n in
@@ -1980,7 +1980,7 @@ let () =
            @ [
                test
                  "an exception at any allocation of a profiled submit leaves \
-                  no time pair unsettled"
+                  no time record unsettled"
                  test_timed;
                test
                  "an exception at any allocation of a close of a machine's \

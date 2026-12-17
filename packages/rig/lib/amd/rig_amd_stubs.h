@@ -378,15 +378,12 @@ struct rig_amd_program {
 
 /* A measured value's launches, keyed by the value: where each launch's
    record and the value's tail word and drain lie in the segment, at their
-   host addresses, the drain's NULL for none; each launch's waves; and once
-   copied, for each launch, its status, 1 if measured, its start and end
-   on the host's clock and its values, as rig_edge.mli's [measures]
-   writes them. A value dropped before it was copied is freed once it
-   is. */
+   host addresses, the drain's NULL for none; each launch's waves; and
+   [rows], rig's memory for their measures (rig_edge.mli, The C functions:
+   [submit]). It goes once its records are copied into [rows]. */
 struct rig_amd_counted {
   uint64_t v;
   int n;
-  int copied, dropped;
   volatile uint8_t *tail, *drain;
   volatile uint8_t **at;
   uint64_t *waves;
@@ -408,9 +405,8 @@ struct rig_amd_counting {
      to [stale] is unmeasured */
   int marked;
   uint64_t stale;
-  /* in value order, those before [uncopied] copied */
-  struct rig_amd_counted **counted;
-  size_t ncounted, cap, uncopied;
+  struct rig_amd_counted **counted; /* not copied yet, in value order */
+  size_t ncounted, cap;
 };
 
 /* What a device runs work with, from its open to its stop. */

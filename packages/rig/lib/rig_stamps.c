@@ -1053,16 +1053,17 @@ value caml_rig_call_collect(value v_s, value v_c) {
   return Val_int(r->npoints);
 }
 
-/* Makes the call's submit time its value, iff [v_timed]. */
-value caml_rig_call_timed(value v_c, value v_timed) {
+/* Makes the call's submit time its value into a record of [v_words] words,
+   none for 0. */
+value caml_rig_call_timed(value v_c, value v_words) {
   struct rig_call *c = Call_val(v_c);
-  c->timed = Bool_val(v_timed);
-  c->pair = -1;
+  c->timed = (size_t)Long_val(v_words);
+  c->record = -1;
   return Val_unit;
 }
 
-/* The time pair the call's submit took, -1 for none. */
-value caml_rig_call_pair(value v_c) { return Val_int(Call_val(v_c)->pair); }
+/* The time record the call's submit took, -1 for none. */
+value caml_rig_call_record(value v_c) { return Val_int(Call_val(v_c)->record); }
 
 value caml_rig_call_point(value v_c, value v_i) {
   return Val_long((intnat)Call_val(v_c)->points[Int_val(v_i)]);

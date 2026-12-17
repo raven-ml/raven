@@ -596,8 +596,8 @@ static void device_finalize(value v) {
   pthread_cond_destroy(&d->cv);
   pthread_mutex_destroy(&d->times.mu);
   if (d->own_why) free(atomic_load(&d->lost));
-  for (int i = 0; i < d->times.nchunks; i++) free(d->times.chunks[i]);
-  free(d->times.chunks);
+  for (int i = 0; i < d->times.nrecords; i++) free(d->times.records[i].at);
+  free(d->times.records);
   free(d->times.free);
   free(d->times.owed);
   free(d->record);
@@ -667,13 +667,6 @@ value caml_rig_device_new(value v_index, value v_name, value v_may_block,
 value caml_rig_set_own(value v_d, value v_at) {
   Device_val(v_d)->own = (_Atomic uint64_t *)Long_val(v_at);
   return Val_unit;
-}
-
-/* Whether the driver behind the edge [v_edge] gives [measures]. */
-value caml_rig_edge_measures(value v_edge) {
-  void *self = (void *)Nativeint_val(v_edge);
-  const struct rig_driver *r = self == NULL ? NULL : rig_driver_of(self);
-  return Val_bool(r != NULL && r->measures != NULL);
 }
 
 /* An io device of index [v_index]: no queue and no word; its memory is its
@@ -1452,71 +1445,73 @@ static int record_waits(struct rig_device *d, struct rig_call *r) {
   return SUBMIT_OK;
 }
 
-/* Time pairs */
+/* Time records */
 
-static uint64_t *pair_at(struct rig_times *t, int k) {
-  return t->chunks[k / RIG_TIMES][k % RIG_TIMES];
-}
-
-/* A free pair of [t], zeroed, adding a chunk if none is free: its index,
-   or -1 if the host has no memory for one. */
-static int take_pair(struct rig_times *t) {
+/* A free record of [t], [words] zeroed words, adding RIG_TIMES of them if
+   none is free: its index, or -1 if the host has no memory for one. */
+static int take_record(struct rig_times *t, size_t words) {
   int k = -1;
   mutex_lock(&t->mu);
   if (t->nfree == 0) {
-    uint64_t(*chunk)[2] = calloc(RIG_TIMES, sizeof *chunk);
-    uint64_t(**chunks)[2] =
-        realloc(t->chunks, (size_t)(t->nchunks + 1) * sizeof *chunks);
-    int *free_ = realloc(t->free, (size_t)(t->nchunks + 1) * RIG_TIMES *
-                                      sizeof *free_);
-    struct rig_owed *owed = realloc(
-        t->owed, (size_t)(t->nchunks + 1) * RIG_TIMES * sizeof *owed);
-    if (chunks != NULL) t->chunks = chunks;
+    size_t n = (size_t)t->nrecords + RIG_TIMES;
+    struct rig_record *records = realloc(t->records, n * sizeof *records);
+    if (records != NULL) t->records = records;
+    int *free_ = realloc(t->free, n * sizeof *free_);
     if (free_ != NULL) t->free = free_;
+    struct rig_owed *owed = realloc(t->owed, n * sizeof *owed);
     if (owed != NULL) t->owed = owed;
-    if (chunk != NULL && chunks != NULL && free_ != NULL && owed != NULL) {
-      t->chunks[t->nchunks] = chunk;
-      for (int i = RIG_TIMES - 1; i >= 0; i--)
-        t->free[t->nfree++] = t->nchunks * RIG_TIMES + i;
-      t->nchunks++;
-    } else
-      free(chunk);
+    if (records != NULL && free_ != NULL && owed != NULL)
+      for (int i = 0; i < RIG_TIMES; i++) {
+        t->records[t->nrecords] = (struct rig_record){NULL, 0};
+        t->free[t->nfree++] = t->nrecords++;
+      }
   }
   if (t->nfree > 0) {
-    k = t->free[--t->nfree];
-    uint64_t *p = pair_at(t, k);
-    p[0] = p[1] = 0;
+    struct rig_record *r = &t->records[t->free[t->nfree - 1]];
+    if (r->words < words) {
+      uint64_t *at = realloc(r->at, words * sizeof *at);
+      if (at != NULL) *r = (struct rig_record){at, words};
+    }
+    if (r->words >= words) {
+      memset(r->at, 0, words * sizeof *r->at);
+      k = t->free[--t->nfree];
+    }
   }
   mutex_unlock(&t->mu);
   return k;
 }
 
-/* The pair [v_k] of the device [v_d], as [(start, stop)]. The value it
-   timed is reached, so its driver wrote it. */
-value caml_rig_times_read(value v_d, value v_k) {
-  CAMLparam2(v_d, v_k);
-  CAMLlocal1(v);
-  struct rig_times *t = &Device_val(v_d)->times;
-  mutex_lock(&t->mu);
-  uint64_t *p = pair_at(t, Int_val(v_k));
-  uint64_t start = p[0], stop = p[1];
-  mutex_unlock(&t->mu);
-  v = caml_alloc_tuple(2);
-  Store_field(v, 0, Val_long((intnat)start));
-  Store_field(v, 1, Val_long((intnat)stop));
-  CAMLreturn(v);
+/* Gives [t] back its record [k], which its driver writes no more, and the
+   host the memory of one with measures. [t]'s mutex is held. */
+static void put_record(struct rig_times *t, int k) {
+  struct rig_record *r = &t->records[k];
+  if (r->words > 2) {
+    free(r->at);
+    *r = (struct rig_record){NULL, 0};
+  }
+  t->free[t->nfree++] = k;
 }
 
-/* Gives back the pair [v_k] of the device [v_d]. */
+/* Word [v_i] of the record [v_k] of the device [v_d], whose value is
+   settled, so its driver wrote it. */
+value caml_rig_times_word(value v_d, value v_k, value v_i) {
+  struct rig_times *t = &Device_val(v_d)->times;
+  mutex_lock(&t->mu);
+  uint64_t w = t->records[Int_val(v_k)].at[Long_val(v_i)];
+  mutex_unlock(&t->mu);
+  return Val_long((intnat)w);
+}
+
+/* Gives back the record [v_k] of the device [v_d]. */
 value caml_rig_times_free(value v_d, value v_k) {
   struct rig_times *t = &Device_val(v_d)->times;
   mutex_lock(&t->mu);
-  t->free[t->nfree++] = Int_val(v_k);
+  put_record(t, Int_val(v_k));
   mutex_unlock(&t->mu);
   return Val_unit;
 }
 
-/* Owes the pair [v_k] of the device [v_d], which timed its value [v_v]
+/* Owes the record [v_k] of the device [v_d], which timed its value [v_v]
    and which no read settled. */
 value caml_rig_times_owe(value v_d, value v_k, value v_v) {
   struct rig_times *t = &Device_val(v_d)->times;
@@ -1528,10 +1523,10 @@ value caml_rig_times_owe(value v_d, value v_k, value v_v) {
   return Val_unit;
 }
 
-/* Takes a pair of the live device [v_d] that is owed, untaken, and whose
+/* Takes a record of the live device [v_d] that is owed, untaken, and whose
    value its word shows: that value, or 0 for none. Its caller settles the
-   value and gives the pair back, so no other call takes it too. One load
-   while no pair is owed. */
+   value and gives the record back, so no other call takes it too. One load
+   while no record is owed. */
 value caml_rig_times_due(value v_d) {
   struct rig_device *d = Device_val(v_d);
   struct rig_times *t = &d->times;
@@ -1552,7 +1547,7 @@ value caml_rig_times_due(value v_d) {
   return Val_long((intnat)v);
 }
 
-/* Gives back the owed pair of the value [v_v] of the device [v_d], which
+/* Gives back the owed record of the value [v_v] of the device [v_d], which
    [caml_rig_times_due] took. */
 value caml_rig_times_give(value v_d, value v_v) {
   struct rig_times *t = &Device_val(v_d)->times;
@@ -1561,7 +1556,7 @@ value caml_rig_times_give(value v_d, value v_v) {
   int n = atomic_load_explicit(&t->nowed, memory_order_relaxed);
   for (int i = 0; i < n; i++) {
     if (t->owed[i].v != v) continue;
-    t->free[t->nfree++] = t->owed[i].pair;
+    put_record(t, t->owed[i].record);
     t->owed[i] = t->owed[n - 1];
     atomic_store_explicit(&t->nowed, n - 1, memory_order_release);
     break;
@@ -1570,12 +1565,12 @@ value caml_rig_times_give(value v_d, value v_v) {
   return Val_unit;
 }
 
-/* The number of the device [v_d]'s pairs that are taken: given to a value
-   and not given back, the owed ones included. */
+/* The number of the device [v_d]'s time records that are taken: given to a
+   value and not given back, the owed ones included. */
 value caml_rig_times_taken(value v_d) {
   struct rig_times *t = &Device_val(v_d)->times;
   mutex_lock(&t->mu);
-  int n = t->nchunks * RIG_TIMES - t->nfree;
+  int n = t->nrecords - t->nfree;
   mutex_unlock(&t->mu);
   return Val_int(n);
 }
@@ -1606,8 +1601,8 @@ static int admit(struct rig_device *d, const struct rig_sub *s,
   }
   atomic_store_explicit(&d->line->submitted, v, memory_order_release);
   const char *why = NULL;
-  r->pair = r->timed ? take_pair(&d->times) : -1;
-  uint64_t *times = r->pair < 0 ? NULL : pair_at(&d->times, r->pair);
+  r->record = r->timed > 0 ? take_record(&d->times, r->timed) : -1;
+  uint64_t *times = r->record < 0 ? NULL : d->times.records[r->record].at;
   int a = d->driver.submit(d->self, v, r->waits, r->nwaits, parts,
                            s->nparts, s->scratch, args, r->addresses,
                            r->nslots, times, &why);
@@ -1759,41 +1754,5 @@ value caml_rig_settle(value v_d, value v_v) {
             : fail_locked(d, why != NULL ? why : "the driver's settle failed");
   }
   return Val_int(give_turn(d, released, r));
-}
-
-/* Measures */
-
-/* Has [d]'s driver write the measures of its value [v] into [out], or with
-   [out] NULL free them, under the turn ([rig_measures_fn]), as
-   caml_rig_settle has it settle. */
-static int measures(struct rig_device *d, uint64_t v, uint64_t *out) {
-  int released;
-  if (d->driver.measures == NULL) return SUBMIT_OK;
-  if (!lock_turn(d, &released)) return SUBMIT_BUSY;
-  int r = SUBMIT_LOST;
-  if (!is_lost(d)) {
-    const char *why = NULL;
-    begin_turn(d);
-    int a = d->driver.measures(d->self, v, out, &why);
-    end_turn(d);
-    r = a == RIG_OK ? SUBMIT_OK
-                    : fail_locked(d, why != NULL ? why
-                                                 : "the driver's measures failed");
-  }
-  return give_turn(d, released, r);
-}
-
-/* [v_out] is a zeroed Bigarray of 64-bit integers, whose data does not move
-   while the runtime is released. */
-value caml_rig_measures(value v_d, value v_v, value v_out) {
-  CAMLparam3(v_d, v_v, v_out);
-  uint64_t *out = (uint64_t *)Caml_ba_data_val(v_out);
-  CAMLreturn(Val_int(measures(Device_val(v_d), (uint64_t)Long_val(v_v), out)));
-}
-
-value caml_rig_measures_free(value v_d, value v_v) {
-  CAMLparam2(v_d, v_v);
-  CAMLreturn(
-      Val_int(measures(Device_val(v_d), (uint64_t)Long_val(v_v), NULL)));
 }
 

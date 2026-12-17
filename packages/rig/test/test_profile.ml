@@ -856,7 +856,7 @@ let test_close_interrupted () =
   equal ~msg:"its loss" (option string) None (Rig.lost d)
 
 (* The device's next timed submit, once the device ran the dropped work, takes
-   no time pair before rig settled the value it timed last. *)
+   no time record before rig settled the value it timed last. *)
 let test_break_in_take () =
   let d, p = P.open_ "profile:break-take" in
   let arg = B.create Rig.host B.paged_from in
@@ -879,10 +879,10 @@ let test_break_in_take () =
   equal ~msg:"breaches" (list string) [] (List.drop seen (P.violations ()));
   equal (list string) [ "fills" ] (named events)
 
-(* The device may still write the dropped work's time pair: a later timed
+(* The device may still write the dropped work's time record: a later timed
    submit's times land elsewhere, and its work lies within its profile. *)
-let test_stopped_keeps_pair () =
-  let d, p = P.open_ "profile:stopped-pair" in
+let test_stopped_keeps_record () =
+  let d, p = P.open_ "profile:stopped-record" in
   let arg = B.create Rig.host B.paged_from in
   let timed () = submit_parts ~buffers:[| arg |] d [| bump |] in
   raises Exit (fun () ->
@@ -907,8 +907,8 @@ let test_stopped_keeps_pair () =
   | spans -> failf "%d spans of the device" (List.length spans)
 
 (* Once the device ran the dropped work, a later timed submit takes its time
-   pair only after the driver settled the work's value, so the driver writes
-   that pair for one value at a time. *)
+   record only after the driver settled the work's value, so the driver writes
+   that record for one value at a time. *)
 let test_settled_before_reuse () =
   let d, p = P.open_ "profile:settled-reuse" in
   let arg = B.create Rig.host B.paged_from in
@@ -921,6 +921,109 @@ let test_settled_before_reuse () =
   ignore (P.run p);
   let (), events = Prof.take (fun () -> Rig.Point.wait (timed ())) in
   equal (list string) [ "fills" ] (named events);
+  equal ~msg:"breaches" (list string) [] (List.drop seen (P.violations ()))
+
+(* Counters *)
+
+(* What becomes of a submission's times: one profile, or two, one inside the
+   other, read them; a profile that raises before the work ran drops them; or a
+   timer reads them. *)
+type reader = Profile | Nested | Dropped | Timer
+
+let reader =
+  Gen.of_list
+    ~pp:(fun ppf r ->
+      Format.pp_print_string ppf
+        (match r with
+        | Profile -> "Profile"
+        | Nested -> "Nested"
+        | Dropped -> "Dropped"
+        | Timer -> "Timer"))
+    [ Profile; Nested; Dropped; Timer ]
+
+(* The measures in [events], each with its launch, and the launches that were
+   not measured. *)
+let measures events =
+  ( List.filter_map
+      (function
+        | Prof.Counters c -> Some (c.name, List.map snd c.counters) | _ -> None)
+      events,
+    List.fold_left
+      (fun n -> function Prof.Unmeasured u -> n + u.runs | _ -> n)
+      0 events )
+
+(* Submissions of launches, given by their groups, on one device with a counter
+   of two values and one of one. Each read finds the measures of its own
+   launches, in order, whatever the device still had to write for the values
+   before, and every time record is given back. *)
+let test_measures work =
+  cover "measures dropped before a read"
+    (match List.rev work with
+    | (_, Dropped) :: _ | [] -> false
+    | _ -> List.exists (fun (_, r) -> r = Dropped) work);
+  cover "a launch not measured, with one that is"
+    (List.exists (fun (gs, _) -> List.mem 1 gs && List.mem 2 gs) work);
+  let d, _ = P.open_ ~counters:[ ("A", 2); ("B", 1) ] "profile:measures" in
+  Fun.protect ~finally:(fun () -> Rig.close d) @@ fun () ->
+  let main = require_some (Rig.Image.resolve (functions d) "main") in
+  let seen = List.length (P.violations ()) in
+  let made groups =
+    let launch _ = Sub.launch main ~params:0 in
+    let values g = { one with groups = (g, 1, 1) } in
+    ( Sub.make d (Array.of_list (List.map launch groups)),
+      Array.of_list (List.map values groups) )
+  in
+  let submit groups =
+    let s, args = made groups in
+    Rig.submit s ~buffers:[||] ~args
+  in
+  let wait groups = Rig.Point.wait (submit groups) in
+  let check groups events =
+    let counted g = ("main", [ [| g; 2 * g |]; [| 3 * g |] ]) in
+    let measured, others = List.partition (fun g -> g > 1) groups in
+    equal
+      (pair (list (pair string (list (array int)))) int)
+      (List.map counted measured, List.length others)
+      (measures events);
+    let start, stop =
+      match device_spans d events with
+      | [ (_, _, start, stop) ] -> (start, stop)
+      | spans -> failf "%d spans of the device" (List.length spans)
+    in
+    List.iter
+      (function
+        | Prof.Counters c ->
+            at_least ~msg:"a launch's start" int ~than:start c.start;
+            at_least ~msg:"a launch's stop" int ~than:c.start c.stop;
+            at_most ~msg:"a launch's stop" int ~than:stop c.stop
+        | _ -> ())
+      events
+  in
+  let profiled groups =
+    let (), events = Prof.take (fun () -> wait groups) in
+    check groups events
+  in
+  List.iter
+    (fun (groups, reader) ->
+      match reader with
+      | Profile -> profiled groups
+      | Nested ->
+          let (), events = Prof.take (fun () -> profiled groups) in
+          check groups events
+      | Dropped ->
+          raises Exit (fun () ->
+              Prof.take (fun () ->
+                  ignore (submit groups);
+                  raise Exit))
+      | Timer ->
+          let t = Rig.Timer.make 1 and s, args = made groups in
+          ignore (Rig.Timer.submit t 0 s ~buffers:[||] ~args);
+          at_least ~msg:"the timer's time" int ~than:0 (Rig.Timer.read t).(0))
+    work;
+  (* The dropped work runs, and the next timed submit gives back its records. *)
+  wait [ 1 ];
+  profiled [ 2; 1; 3 ];
+  equal ~msg:"time records taken" int 0 (Rig.time_records d);
   equal ~msg:"breaches" (list string) [] (List.drop seen (P.violations ()))
 
 (* enabled *)
@@ -1272,14 +1375,22 @@ let tests =
           test_closed;
         test "a close interrupted in its reads leaves the rest to take"
           test_close_interrupted;
-        test "a Ctrl-C in take's wait gives back the work's time pair"
+        test "a Ctrl-C in take's wait gives back the work's time record"
           test_break_in_take;
         test
           "a profile that raised before its work ran leaves the work its time \
-           pair"
-          test_stopped_keeps_pair;
-        test "a time pair goes to another submit once its value settled"
+           record"
+          test_stopped_keeps_record;
+        test "a time record goes to another submit once its value settled"
           test_settled_before_reuse;
+      ];
+    group "Counters"
+      [
+        prop "each read finds its own launches' measures"
+          Gen.(
+            list ~size:(int_range 1 6)
+              (pair (list ~size:(int_range 1 7) (int_range 1 3)) reader))
+          test_measures;
       ];
     group "enabled"
       [

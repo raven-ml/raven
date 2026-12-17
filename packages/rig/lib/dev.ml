@@ -21,8 +21,6 @@ external c_io_new : int -> string -> int -> c = "caml_rig_io_new"
 external c_host_new : string -> c = "caml_rig_host_new"
 external c_slot_word : int -> nativeint = "caml_rig_slot_word"
 
-external c_edge_measures : nativeint -> bool = "caml_rig_edge_measures"
-[@@noalloc]
 (* Publishes a device's record and marks the slot its open took published,
    negating it, in one call: the open's end gives back only an unpublished
    slot. *)
@@ -32,12 +30,6 @@ external c_commit : c -> int = "caml_rig_commit"
 external c_settle : c -> int -> int = "caml_rig_settle"
 external c_trim : c -> int = "caml_rig_trim"
 external c_wait_room : c -> int = "caml_rig_wait_room"
-
-external c_measures :
-  c -> int -> (int64, Bigarray.int64_elt, Bigarray.c_layout) Bigarray.Array1.t -> int
-  = "caml_rig_measures"
-
-external c_measures_free : c -> int -> int = "caml_rig_measures_free"
 external c_done : int -> bool = "caml_rig_done" [@@noalloc]
 external c_lost : int -> bool = "caml_rig_lost" [@@noalloc]
 
@@ -855,14 +847,6 @@ let rec settle d v =
   let r = c_settle d.live.c v in
   if r = Answer.busy then settle d v else r = Answer.ok
 
-let rec measures d v out =
-  let r = c_measures d.live.c v out in
-  if r = Answer.busy then measures d v out else r = Answer.ok
-
-let rec forget_measures d v =
-  let r = c_measures_free d.live.c v in
-  if r = Answer.busy then forget_measures d v else r = Answer.ok
-
 (* The driver's retire, a counted call written out so that it allocates nothing.
    A fault loses [d], which the caller never sees, as at [give]; the loss of
    another exception passes it on. A child forked from the device's process
@@ -1382,15 +1366,6 @@ let driver_device (type a) (module D : Rig_edge.Driver with type t = a)
                       least 1"
           name counter n)
     f.counters;
-  (match (f.counters, c_edge_measures f.edge) with
-  | [], true ->
-      invalid_argf "Rig.open_: %s's driver gives measures but lists no counters"
-        name
-  | _ :: _, false ->
-      invalid_argf "Rig.open_: %s lists counters but its driver gives no \
-                    measures"
-        name
-  | [], false | _ :: _, true -> ());
   let queues = Array.of_list f.queues in
   Option.iter
     (fun i ->

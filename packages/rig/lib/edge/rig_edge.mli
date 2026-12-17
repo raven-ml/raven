@@ -18,13 +18,13 @@
 
     rig reads a device's {!type-facts} once, when the device opens. It then
     calls the driver's OCaml functions to allocate and map memory, to load code,
-    to grow its queues and to give back what they no longer use, and six C
+    to grow its queues and to give back what they no longer use, and five C
     functions of the driver to run work, read its times and shrink its queues
     ({!section-calls}). [room] returns whether a submission's parts fit the
     device's queues, [submit] places them on the queues as the work of the next
     value of the device's timeline, and [commit] lets that work run. [settle]
-    writes the times of work that ran, [measures] its counters, and [trim] gives
-    back what the queues grew into. A driver may leave [commit] and those three
+    writes the times and the measures of work that ran, and [trim] gives back
+    what the queues grew into. A driver may leave [commit], [settle] and [trim]
     [NULL].
 
     A device reports progress in its {e timeline word}, eight bytes of memory
@@ -205,10 +205,9 @@ type 'region facts = {
           and [None] where the driver does not know them. [n] must be at least
           [1]. *)
   counters : (string * int) list;
-      (** The counters the device measures around each launch of a value
-          that [submit] timed, each with how many values it has, at least
-          [1], in the order [measures] writes them ({!section-calls}). It is
-          [[]] iff the device measures none, whose [measures] is [NULL]. *)
+      (** The counters the device measures around each launch of a value that
+          [submit] timed, each with how many values it has, at least [1], in the
+          order of their measures ({!section-calls}). *)
   capability : capability;
       (** The ABI record, filled when the device opened. *)
   word : 'region;
@@ -254,101 +253,94 @@ type 'region facts = {
 
 (** {1:calls The C functions}
 
-    A driver's [struct rig_driver] holds six C functions, which rig calls with
+    A driver's [struct rig_driver] holds five C functions, which rig calls with
     the facts' [edge]. They return the constants of [rig_edge.h].
     {ul
-    {- [room] is given the parts and the number of waits the [submit]
-       after it is given. It returns [RIG_FITS] if the parts and the waits
-       fit the device's queues now, and [RIG_LATER] if they fit once one of
-       its values is reached. It returns [RIG_GROW] for parts and waits that
-       exceed the device's queues as they are but fit once they grow
-       ({!Driver.val-grow}), and [RIG_NEVER] for parts and waits that
-       exceed the device's empty queues however they grow, for parts that
-       name work it does not run or have kind [0], and for a launch whose
-       grid or group is empty or exceeds the device's or the function's
-       limits, or whose shared memory exceeds the function's.}
-    {- [submit] encodes the parts on the device's queues as the work of the
-       value it is given, after the waits it is given and the device's earlier
-       work. Its calls are given the values [b + 1], [b + 2], … in order,
-       where [b] is the value the word given to [make] holds when [make]
-       returns. Each part
-       names its queue, by its index in [queues], and the parts of other
-       queues it starts after ([struct rig_part] in [rig_edge.h]). When it
-       returns, all of the value's work is on the queues, though the device
-       may hold it until it is committed. It returns [RIG_COMMITTED] if every
-       value up to its own is committed, [RIG_OK] if its value is only
-       encoded, and [RIG_FAILED] if it failed, which loses the device. For a
-       value rig times, for a profile or for a run's times, it is given a
-       pair of times, where it must write when the value's work started and
-       ended on the device, on the host's clock ({!Rig_clock}), or leave
-       both [0] for work it cannot time. It writes them before the word shows
-       the value if [settle] is [NULL], and before [settle] of the value
-       returns otherwise. rig gives the pair to no other value until then.}
-    {- [commit] is given a value [v] no greater than the last value given to
-       [submit], and lets the work up to [v] run. Once that work has
-       completed, the device writes [v] or a later value into the word.
-       Committing a committed value must do nothing. It returns [RIG_OK], or
-       [RIG_FAILED], which loses the device.}
-    {- [settle] is given a value [v] that [submit] timed, once the word
-       shows [v], and must write [v]'s times if it has not. rig calls it
-       before it reads them, or before it gives their pair to another value.
-       It may call it more than once for a value, one call at a time, and a
-       later call finds the times written and leaves them. A value of a
-       device lost first may get no call. A driver whose device's work
-       writes the word, with no host code between the work's end and the
-       word, has the work stamp its start and end in the driver's own
-       memory, and converts the stamps to the host's clock in [settle], or
-       in a later [submit] once [v]'s work has completed. [settle] never
-       waits for the device's work. It may read a clock of the device, with
-       one call of the operating system or a read of the device's registers.
-       It returns [RIG_OK], or [RIG_FAILED] if it could not write the times,
-       such as for a stamp the work never wrote, which loses the device.
-       [settle] may be [NULL] for a driver that writes the times itself
-       before the word shows the value.
+     {- [room] is given the parts and the number of waits the [submit] after it
+        is given. It returns [RIG_FITS] if the parts and the waits fit the
+        device's queues now, and [RIG_LATER] if they fit once one of its values
+        is reached. It returns [RIG_GROW] for parts and waits that exceed the
+        device's queues as they are but fit once they grow ({!Driver.val-grow}),
+        and [RIG_NEVER] for parts and waits that exceed the device's empty
+        queues however they grow, for parts that name work it does not run or
+        have kind [0], and for a launch whose grid or group is empty or exceeds
+        the device's or the function's limits, or whose shared memory exceeds
+        the function's.
+     }
+     {- [submit] encodes the parts on the device's queues as the work of the
+        value it is given, after the waits it is given and the device's earlier
+        work. Its calls are given the values [b + 1], [b + 2], … in order, where
+        [b] is the value the word given to [make] holds when [make] returns.
+        Each part names its queue, by its index in [queues], and the parts of
+        other queues it starts after ([struct rig_part] in [rig_edge.h]). When
+        it returns, all of the value's work is on the queues, though the device
+        may hold it until it is committed. It returns [RIG_COMMITTED] if every
+        value up to its own is committed, [RIG_OK] if its value is only encoded,
+        and [RIG_FAILED] if it failed, which loses the device. For a value rig
+        times, for a profile or for a run's times, it is given a {e record} of
+        zeroes. Its first two words are the value's times: the driver must write
+        there when the value's work started and ended on the device, on the
+        host's clock ({!Rig_clock}), or leave both [0] for work it cannot time.
+        On a device with [counters], the measures of the value's launches
+        follow, in the order of its parts, a row of [3 + n] words each, with [n]
+        the sum of [counters]' values: a status, [1] if measured, its start and
+        its end on the host's clock, then each counter's values. The driver
+        leaves the row of a launch it did not measure [0]. It writes the record
+        before the word shows the value if [settle] is [NULL], and before
+        [settle] of the value returns otherwise, and never after.
+     }
+     {- [commit] is given a value [v] no greater than the last value given to
+        [submit], and lets the work up to [v] run. Once that work has completed,
+        the device writes [v] or a later value into the word. Committing a
+        committed value must do nothing. It returns [RIG_OK], or [RIG_FAILED],
+        which loses the device.
+     }
+     {- [settle] is given a value [v] that [submit] timed, once the word shows
+        [v], and must write [v]'s record if it has not. rig calls it before it
+        reads the record or uses its memory again. It may call it more than once
+        for a value, one call at a time, and a later call finds the record
+        written and leaves it. A value of a device lost first may get no call. A
+        driver whose device's work writes the word, with no host code between
+        the work's end and the word, has the work stamp its start and end in the
+        driver's own memory, and converts the stamps to the host's clock in
+        [settle], or in a later [submit] once [v]'s work has completed. [settle]
+        never waits for the device's work. It may read a clock of the device,
+        with one call of the operating system or a read of the device's
+        registers. It returns [RIG_OK], or [RIG_FAILED] if it could not write
+        the times, such as for a stamp the work never wrote, which loses the
+        device. [settle] may be [NULL] for a driver that writes the times itself
+        before the word shows the value.
 
-       A driver converts in value order, and never puts a value's start
-       before the end of the value converted before it, since a value's work
-       starts once every earlier value's work has completed ({e device
-       order}).}
-    {- [measures] is given a value [v] that [submit] timed and that has at
-       least one launch, and is [NULL] for a driver whose facts list no
-       [counters]. rig names no value without a launch, so a driver keeps
-       nothing for one. Given an [out] of zeroes, once the word shows [v],
-       it writes the measures of [v]'s launches, in the order of its
-       parts, one row of [3 + n] words each, with [n] the sum of
-       [counters]' values: a status, [1] if measured and [0] if not, its
-       start and its end on the host's clock, then each counter's values
-       in the order of [counters]. It writes nothing for a launch it did
-       not measure. Given [NULL], it frees what it kept of [v], at once or
-       once the word shows [v], and later calls do not name [v]. rig calls
-       it with an [out] at each read of [v]'s measures, and with [NULL]
-       once, after the last. It returns [RIG_OK], or [RIG_FAILED], which
-       loses the device.}
-    {- [trim] gives back what the device's growths made ({!Driver.val-grow}),
-       whether a [room] put it into the queues or not, so that the queues
-       hold what they held at the open, and a later [room] answers
-       [RIG_GROW] for parts that need a growth again. A driver may keep part
-       of its growth past [trim]; its interface states which part and for how
-       long. It may also give back other memory the driver keeps for the
-       device's work, as its interface states. Memory that work on the
-       queues still reads goes once that work completes, and [trim] never
-       waits for it; a driver that gives memory back from OCaml does it at
-       {!Driver.val-retire}, which rig calls after the [trim] of a
-       {!Rig.free_cache}. rig calls [trim] at a {!Rig.free_cache} of the
-       device, and from the second round of a reclamation for the device's
-       budget ({!Rig.section-reclaim}), with no [retire] after it. It
-       never calls it once the device is lost, nor while a submission is
-       between a [room] that answered [RIG_GROW] and the end of its submit,
-       so a growth that answered [Grown] stays for its [room]. [trim] may be
-       [NULL]: rig then gives back none of the driver's growth at a
-       {!Rig.free_cache}, and the driver's interface states how long its
-       growth stays.}}
+        A driver converts in value order, and never puts a value's start before
+        the end of the value converted before it, since a value's work starts
+        once every earlier value's work has completed ({e device order}).
+     }
+     {- [trim] gives back what the device's growths made ({!Driver.val-grow}),
+        whether a [room] put it into the queues or not, so that the queues hold
+        what they held at the open, and a later [room] answers [RIG_GROW] for
+        parts that need a growth again. A driver may keep part of its growth
+        past [trim]; its interface states which part and for how long. It may
+        also give back other memory the driver keeps for the device's work, as
+        its interface states. Memory that work on the queues still reads goes
+        once that work completes, and [trim] never waits for it; a driver that
+        gives memory back from OCaml does it at {!Driver.val-retire}, which rig
+        calls after the [trim] of a {!Rig.free_cache}. rig calls [trim] at a
+        {!Rig.free_cache} of the device, and from the second round of a
+        reclamation for the device's budget ({!Rig.section-reclaim}), with no
+        [retire] after it. It never calls it once the device is lost, nor while
+        a submission is between a [room] that answered [RIG_GROW] and the end of
+        its submit, so a growth that answered [Grown] stays for its [room].
+        [trim] may be [NULL]: rig then gives back none of the driver's growth at
+        a {!Rig.free_cache}, and the driver's interface states how long its
+        growth stays.
+     }
+    }
 
-    rig calls the six one at a time for each device, with [room] before each
+    rig calls the five one at a time for each device, with [room] before each
     [submit]. They must call no function of the OCaml runtime and read no OCaml
     value, since rig may call them with the runtime released. A [submit],
-    [commit], [settle] or [measures] that returns [RIG_FAILED] sets [*failure]
-    to the driver's message, which must live as long as the device.
+    [commit] or [settle] that returns [RIG_FAILED] sets [*failure] to the
+    driver's message, which must live as long as the device.
 
     Each submission holds [RIG_SCRATCH] bytes of {e scratch} for each of its
     parts, which rig hands to [room] and [submit] with the parts. Either may

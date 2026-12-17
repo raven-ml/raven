@@ -287,7 +287,7 @@ no_memory:
 }
 
 static const struct rig_driver proxy_driver = {proxy_room, proxy_submit, NULL,
-                                               NULL, NULL, NULL};
+                                               NULL, NULL};
 
 /* Stubs */
 

@@ -320,7 +320,7 @@ let keep =
       collect ();
       ignore (B.create d 0))
 
-(* A submission with a part under a profile: its hand-over takes a time pair,
+(* A submission with a part under a profile: its hand-over takes a time record,
    and the profile reads it once the value is reached. *)
 let profile =
   op "profile" (fun d ->
@@ -332,7 +332,7 @@ let profile =
                Rig.Point.wait (once ~buffers ~args:bumps s))))
 
 (* A submission with a part timed outside a profile: its hand-over takes a time
-   pair that the timer alone holds, and the timer's read settles it once the
+   record that the timer alone holds, and the timer's read settles it once the
    value is reached, or the timer gives it back where the submit raised. *)
 let time =
   op "time" (fun d ->

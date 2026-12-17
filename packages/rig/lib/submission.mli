@@ -66,11 +66,11 @@
     While a profile is being taken, a submit asks its driver for the times of
     its value and reads, from its buffers, the devices and bytes of each copy
     part. It leaves each profile an entry ({!Profile.pending}) that the
-    profile's {!Profile.take} reads once the value is reached: its [Work]
-    and a copy per copy part, with the driver's times, or, where the driver
-    wrote none, from the submit to that read. A submit of a {!Timer}'s step
-    asks for the times too, and the step and the entries share the value's
-    pair of times, which the last of them to end gives back. *)
+    profile's {!Profile.take} reads once the value is reached: its [Work] and a
+    copy per copy part, with the driver's times, or, where the driver wrote
+    none, from the submit to that read. A submit of a {!Timer}'s step asks for
+    the times too, and the step and the entries share the value's time record,
+    which the last of them to end gives back. *)
 
 open Def
 
@@ -158,8 +158,8 @@ module Timer : sig
   (** [drop t] is {!Rig.Timer.drop}[ t]. *)
 end
 
-val time_pairs : device -> int
-(** [time_pairs d] is {!Rig.time_pairs}[ d]. *)
+val time_records : device -> int
+(** [time_records d] is {!Rig.time_records}[ d]. *)
 
 val submit_state : unit -> int
 (** [submit_state ()] is {!Rig.submit_state}[ ()]. *)

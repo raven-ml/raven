@@ -9,6 +9,7 @@ external polled_new : int -> bool -> int -> polled = "rig_test_polled_new"
 external polled_edge : polled -> nativeint = "rig_test_polled_edge"
 external polled_grows : polled -> int -> unit = "rig_test_polled_grows"
 external polled_untimed : polled -> unit = "rig_test_polled_untimed"
+external polled_counts : polled -> int -> unit = "rig_test_polled_counts"
 external polled_untrimmed : polled -> unit = "rig_test_polled_untrimmed"
 
 external polled_limit_rows : polled -> int -> unit
@@ -369,7 +370,7 @@ module Driver = struct
       "Polled: a word was freed twice";
       "Polled: a wait read a mapping rig gave back";
       "Polled: rig freed a word in its array";
-      "Polled: a time pair went to a value before the one it timed settled";
+      "Polled: a time record went to a value before the one it timed settled";
     |]
 
   let broke what =
@@ -689,6 +690,7 @@ module Polled = struct
     Option.iter (polled_grows d.c) grows;
     if not trim then polled_untrimmed d.c;
     if not timed then polled_untimed d.c;
+    polled_counts d.c (List.fold_left (fun a (_, n) -> a + n) 0 counters);
     d
 
   let bind ?(start = 0) d ~word =
@@ -705,13 +707,13 @@ module Polled = struct
 
   let open_ ?capacity ?grows ?trim ?copies ?host_visible ?mapped ?addresses
       ?transport ?peers ?maps_host ?alignment ?granules ?cache_bytes
-      ?compute_units ?budget ?memory ?window ?may_block ?completion ?waits
-      ?answer ?runs ?lag ?timed ?hang_ms ?bus ?arch name =
+      ?compute_units ?counters ?budget ?memory ?window ?may_block ?completion
+      ?waits ?answer ?runs ?lag ?timed ?hang_ms ?bus ?arch name =
     let p =
       make ?capacity ?grows ?trim ?copies ?host_visible ?mapped ?addresses
         ?transport ?peers ?maps_host ?alignment ?granules ?cache_bytes
-        ?compute_units ?budget ?memory ?window ?may_block ?completion ?waits
-        ?answer ?runs ?lag ?timed ?hang_ms ?bus ?arch ()
+        ?compute_units ?counters ?budget ?memory ?window ?may_block ?completion
+        ?waits ?answer ?runs ?lag ?timed ?hang_ms ?bus ?arch ()
     in
     match Rig.open_ (opener name p) with
     | Ok d -> (d, p)

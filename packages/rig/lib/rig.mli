@@ -3011,8 +3011,8 @@ val ceiling_cycles : unit -> int
     cycle for the ceiling or joined one ({!section-reclaim}): domains due at
     once join one cycle, and each counts. *)
 
-val time_pairs : t -> int
-(** [time_pairs d] is the number of [d]'s pairs of times that are taken: given
+val time_records : t -> int
+(** [time_records d] is the number of [d]'s time records that are taken: given
     to a value its driver times and not given back. *)
 
 val submit_state : unit -> int
