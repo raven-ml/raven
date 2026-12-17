@@ -379,6 +379,10 @@ let concat =
             Nx_io.Npy.encode_concat Nx.int8 [| 0; -1 |] Seq.empty );
           ( "33 axes",
             Nx_io.Npy.encode_concat Nx.int8 (Array.make 33 1) Seq.empty );
+          ( "extents past 2^53",
+            Nx_io.Npy.encode_concat Nx.int8
+              [| 0; 1 lsl 27; 1 lsl 27 |]
+              Seq.empty );
         ]
         (fun (_, encode) -> invalid ~by (fun () -> unwritten encode));
       cases

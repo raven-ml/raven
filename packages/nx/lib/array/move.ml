@@ -17,7 +17,6 @@ let invalid_argf fmt = Format.kasprintf invalid_arg fmt
 
 (* [n] is the number of elements of [s]. *)
 let reshape s n s' =
-  Shape.check_rank "Move.Reshape" (Iarray.length s');
   let n' = Shape.numel "Move.Reshape" s' in
   if n <> n' then
     invalid_argf "Move.Reshape: %a has %d elements, %a has %d" Shape.pp s n
@@ -26,7 +25,6 @@ let reshape s n s' =
 
 let broadcast s s' =
   let r = Iarray.length s and r' = Iarray.length s' in
-  Shape.check_rank "Move.Broadcast" r';
   ignore (Shape.numel "Move.Broadcast" s');
   if r' < r then
     invalid_argf "Move.Broadcast: %a has fewer axes than %a" Shape.pp s'
@@ -45,7 +43,6 @@ let broadcast s s' =
    [Shape.max_rank], below an int's width. *)
 let permute s p =
   let r = Iarray.length s and r' = Iarray.length p in
-  Shape.check_rank "Move.Permute" r';
   let seen = ref 0 in
   for i = 0 to r' - 1 do
     let a = Iarray.get p i in
@@ -76,7 +73,10 @@ let permute s p =
     let a = Iarray.get p i in
     s'.(i) <- (if a < 0 then 1 else Iarray.get s a)
   done;
-  Shape.freeze s'
+  let s' = Shape.freeze s' in
+  (* [s'] holds [s]'s extents and 1s, so only its rank can be too large. *)
+  if r' > Shape.max_rank then ignore (Shape.numel "Move.Permute" s');
+  s'
 
 (* Whether element [count - 1] of [r] lies in an axis of extent [d], with
    [r.start] in it: [(count - 1)·|step|] is compared through a division, so no
@@ -114,7 +114,6 @@ let windows d (w : window) =
 
 let window s ws =
   let r = Iarray.length s and k = Iarray.length ws in
-  Shape.check_rank "Move.Window" (r + k);
   let s' = Array.init (r + k) (fun i -> if i < r then Iarray.get s i else 0) in
   Iarray.iteri
     (fun j (w : window) ->
@@ -140,7 +139,6 @@ let window s ws =
 (* An argument of more than [max_rank] axes has no layout, and [permute]'s bit
    set tells only that many axes apart: refuse it before any movement. *)
 let shape m s =
-  Shape.check_rank "Move.shape" (Iarray.length s);
   let n = Shape.numel "Move.shape" s in
   match m with
   | Reshape s' -> reshape s n s'

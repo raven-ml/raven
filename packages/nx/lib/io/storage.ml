@@ -37,15 +37,7 @@ let read b f = B.read (host b) Bigarray.int8_unsigned f
 (* Loading *)
 
 let check_shape s =
-  let bad why = Fail.malformedf "shape %s %s" (Fail.pp_shape s) why in
-  if Array.length s > L.max_rank then bad "has more than 32 axes";
-  let product n d =
-    if d < 0 then bad "has a negative extent"
-    else if d = 0 then n
-    else if d > L.max_numel / n then bad "has more than 2^53 elements"
-    else n * d
-  in
-  ignore (Array.fold_left product 1 s : int)
+  Option.iter Fail.malformed (L.refusal (Iarray.of_array s))
 
 (* The alignment of [dt]'s elements in bytes: one component's width for a
    complex dtype. *)

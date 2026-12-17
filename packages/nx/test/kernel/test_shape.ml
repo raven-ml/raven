@@ -123,7 +123,8 @@ let misfit = Error "a misfit"
 
 (* Whether a layout admits each of [shapes], as every shape Shape derives must
    be. *)
-let admits shapes = List.for_all (fun s -> L.fits (Iarray.of_array s)) shapes
+let admits shapes =
+  List.for_all (fun s -> L.refusal (Iarray.of_array s) = None) shapes
 
 (* Shape.padded *)
 

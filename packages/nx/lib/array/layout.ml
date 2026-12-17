@@ -21,7 +21,7 @@ type t = {
 
 let max_rank = Shape.max_rank
 let max_numel = Shape.max_numel
-let fits = Shape.fits
+let refusal = Shape.refusal
 let contiguous_flag = 1
 let distinct_flag = 2
 let empty_flag = 4
@@ -191,7 +191,6 @@ let finish fn shape strides offset =
    [contiguous] builds it without [finish]'s general checks. *)
 let contiguous shape =
   let r = Iarray.length shape in
-  Shape.check_rank "Layout.contiguous" r;
   let n = Shape.numel "Layout.contiguous" shape in
   let strides = Shape.zeros r in
   let run = ref 1 in
@@ -208,7 +207,6 @@ let contiguous shape =
 
 let v ?(offset = 0) ~strides s =
   let r = Iarray.length s in
-  Shape.check_rank "Layout.v" r;
   if Iarray.length strides <> r then
     invalid_argf "Layout.v: %d strides for %d axes" (Iarray.length strides) r;
   ignore (Shape.numel "Layout.v" s);
@@ -334,7 +332,6 @@ let bitcast ~from ~into l =
   if from = into then Some l
   else if into < from then begin
     let r = from / into in
-    Shape.check_rank fn (k + 1);
     let shape = Shape.zeros (k + 1) and strides = Shape.zeros (k + 1) in
     for i = 0 to k - 1 do
       shape.(i) <- unsafe_dim l i;

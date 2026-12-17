@@ -125,10 +125,8 @@ val pp_value : Format.formatter -> ('v, 's, 'd) t -> unit
     [float32 [2; 3]]. *)
 
 val check_shape : by:string -> int iarray -> unit
-(** [check_shape ~by s] raises [Invalid_argument] naming [by] and [s] unless
-    [s] is a layout's shape ({!Nx_array.Layout.fits}): where an extent is
-    negative, [s] has more than {!Nx_array.Layout.max_rank} axes, or its
-    extents other than [0] multiply past {!Nx_array.Layout.max_numel}. *)
+(** [check_shape ~by s] raises [Invalid_argument] naming [by], with
+    {!Nx_array.Layout.refusal}'s reason, unless [s] is a layout's shape. *)
 
 val check_value : by:string -> ('v, 's) dtype -> 'v -> unit
 (** [check_value ~by dt v] raises [Invalid_argument] naming [by], [v] and

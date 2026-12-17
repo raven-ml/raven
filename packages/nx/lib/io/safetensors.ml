@@ -339,8 +339,9 @@ let entry (name, j) =
     | [ s; e ] when 0 <= s && s <= e -> (s, e)
     | _ -> Fail.malformedf "%s: data_offsets is not a range" name
   in
-  (try Storage.check_shape shape
-   with Fail.Malformed m -> Fail.malformedf "%s: %s" name m);
+  Option.iter
+    (Fail.malformedf "%s: %s" name)
+    (Nx_array.Layout.refusal (Iarray.of_array shape));
   let numel = Array.fold_left ( * ) 1 shape in
   if numel * bits mod 8 <> 0 then
     Fail.malformedf "%s: its elements do not fill whole bytes" name;

@@ -69,12 +69,9 @@ module Npy = struct
     Npy.check ~by dt;
     let rank = Array.length shape in
     if rank = 0 then Fail.invalid_argf "%s: the shape has no axis" by;
-    if Array.exists (fun d -> d < 0) shape then
-      Fail.invalid_argf "%s: the shape %s has a negative extent" by
-        (Fail.pp_shape shape);
-    if rank > L.max_rank then
-      Fail.invalid_argf "%s: the shape has %d axes; an array has at most %d" by
-        rank L.max_rank;
+    Option.iter
+      (Fail.invalid_argf "%s: %s" by)
+      (L.refusal (Iarray.of_array shape));
     let cell = Array.sub shape 1 (rank - 1) in
     let fits b =
       let s = Nx.shape b in

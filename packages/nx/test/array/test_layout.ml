@@ -269,28 +269,44 @@ let law_contiguous s =
   equal (list int) (List.init n Fun.id) (positions l);
   satisfies ~claim:"canonical" layout canonical l
 
-(* [fits] is the test its interface states, and {!L.contiguous} takes exactly
-   the shapes it holds of. *)
-let law_fits (s, _, _) =
+(* [refusal] is [None] of the shapes its interface states, which {!L.contiguous}
+   takes, and the message {!L.contiguous} raises of any other. *)
+let law_refusal (s, _, _) =
   let natural = Iarray.for_all (fun d -> d >= 0) s in
   let expected = Iarray.length s <= L.max_rank && natural && numel s <> None in
   cover "a layout's shape" expected;
   cover "a negative extent" (not natural);
   cover "too many elements" (natural && numel s = None);
-  let taken =
-    match L.contiguous s with _ -> true | exception Invalid_argument _ -> false
+  let why = L.refusal s in
+  equal ~msg:"a layout's shape" bool expected (Option.is_none why);
+  let raised =
+    match L.contiguous s with
+    | _ -> None
+    | exception Invalid_argument m -> Some m
   in
-  let claim =
-    if expected then "fits, and contiguous takes it"
-    else "does not fit, and contiguous refuses it"
-  in
-  satisfies ~claim iints (fun _ -> L.fits s = expected && taken = expected) s
+  equal ~msg:"what contiguous raises" (option string)
+    (Option.map (( ^ ) "Layout.contiguous: ") why)
+    raised
 
 (* [n] copies of [x]. *)
 let make n x = Iarray.init n (Fun.const x)
 
+let refusal_texts =
+  let ones = String.concat "; " (List.init 33 (Fun.const "1")) in
+  [
+    ( ([| 2; -3 |] : int iarray),
+      "shape [2; -3] has a negative extent at axis 1" );
+    (make 33 1, "shape [" ^ ones ^ "] has 33 axes, more than 32");
+    ( [| 1 lsl 27; 1 lsl 27 |],
+      "shape [134217728; 134217728] has extents other than 0 that multiply \
+       past 9007199254740992" );
+  ]
+
+let test_refusal_text (s, why) =
+  equal (option string) (Some why) (L.refusal s)
+
 (* The most axes and one more. *)
-let fits_examples =
+let refusal_examples =
   List.map (fun r -> (make r 1, make r 0, 0)) [ L.max_rank; L.max_rank + 1 ]
 
 (* Calls a layout refuses, as data. *)
@@ -415,7 +431,8 @@ let test_no_allocation () =
   let l' = L.v ~offset:1 ~strides:[| 60; 20; 5; 1 |] [| 2; 3; 4; 5 |] in
   let zero = float 0.5 in
   let s : int iarray = [| 2; 3; 4; 5 |] in
-  equal ~msg:"fits" zero 0. (words (fun () -> Bool.to_int (L.fits s)));
+  equal ~msg:"refusal" zero 0.
+    (words (fun () -> Bool.to_int (Option.is_none (L.refusal s))));
   equal ~msg:"rank" zero 0. (words (fun () -> L.rank l));
   equal ~msg:"dim" zero 0. (words (fun () -> L.dim l 2));
   equal ~msg:"stride" zero 0. (words (fun () -> L.stride l 2));
@@ -893,8 +910,12 @@ let tests =
         test "a shape with no element takes other extents up to max_numel"
           test_no_element;
       ];
-    prop ~count:1000 ~examples:fits_examples
-      "fits is its test, and contiguous takes what it fits" v_args law_fits;
+    prop ~count:1000 ~examples:refusal_examples
+      "refusal is None of a layout's shapes, and why contiguous raises of \
+       others"
+      v_args law_refusal;
+    cases "refusal prints the shape and what is wrong with it" ~id:snd
+      refusal_texts test_refusal_text;
     prop
       "contiguous s places element k at position k in canonical form, and its \
        shape is s itself"
@@ -917,7 +938,9 @@ let tests =
           ~id:string_of_int
           [ -1; 2; min_int; max_int ]
           test_axis_refuses;
-        test "fits, queries, flags, equal and hash allocate nothing"
+        test
+          "refusal of a layout's shape, queries, flags, equal and hash \
+           allocate nothing"
           test_no_allocation;
       ];
     group "span"

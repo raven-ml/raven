@@ -12,19 +12,15 @@
 val max_rank : int
 (** {!Nx_array.Layout.max_rank}. *)
 
-val check_rank : string -> int -> unit
-(** [check_rank fn r] raises [Invalid_argument] if [r > max_rank]. *)
-
 val max_numel : int
 (** {!Nx_array.Layout.max_numel}. *)
 
 val numel : string -> int iarray -> int
 (** [numel fn s] is the product of [s]'s extents, [1] for no extent. Raises
-    [Invalid_argument] if an extent is negative or the product of the extents
-    other than [0] exceeds {!max_numel}. *)
+    [Invalid_argument] with its {!refusal} if [s] has one. *)
 
-val fits : int iarray -> bool
-(** {!Nx_array.Layout.fits}. *)
+val refusal : int iarray -> string option
+(** {!Nx_array.Layout.refusal}. *)
 
 val zeros : int -> int array
 (** [zeros r] is a fresh array of [r] zeros. *)

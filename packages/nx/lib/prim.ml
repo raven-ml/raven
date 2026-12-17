@@ -201,18 +201,10 @@ let refusal (type v s d) ~by (x : (v, s, d) t) why =
 
 let refuse ~by x why = invalid_arg (refusal ~by x why)
 
-(* Each refusal of [Layout.fits] in its own words: they are rare, so the cheap
-   predicate runs first. *)
 let check_shape ~by s =
-  if not (L.fits s) then begin
-    if Iarray.exists (fun d -> d < 0) s then
-      invalid_argf "%s: shape %a has a negative extent" by pp_ints s;
-    if Iarray.length s > L.max_rank then
-      invalid_argf "%s: shape %a has %d axes, more than %d" by pp_ints s
-        (Iarray.length s) L.max_rank;
-    invalid_argf "%s: the extents of shape %a other than 0 multiply past %d" by
-      pp_ints s L.max_numel
-  end
+  match L.refusal s with
+  | None -> ()
+  | Some why -> invalid_argf "%s: %s" by why
 
 (* The C-order layout of shape [s], as the kernels' rules and {!shape} give
    it. *)

@@ -572,8 +572,8 @@ val attention_refusal :
     it derives, a padded operand's and each destination's, is one a layout
     admits ({!Nx_array.Layout.max_numel}), and one past it is an [Error].
     An axis is checked against the rank it indexes, in \[[0], [rank]).
-    Operands' shapes are arrays' shapes, ones {!Nx_array.Layout.fits}
-    admits; for others the result is unspecified. *)
+    Operands' shapes are arrays' shapes, ones a layout admits; for others
+    the result is unspecified. *)
 module Shape : sig
   type t = int array
   (** The type for shapes. *)

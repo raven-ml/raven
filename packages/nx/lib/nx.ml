@@ -1010,7 +1010,7 @@ module Host = struct
     let by = "Nx.Host.wrap" in
     let n = Bigarray.Array1.dim b and s = Iarray.of_array s in
     let count = Iarray.fold_left ( * ) 1 s in
-    if not (Nx_array.Layout.fits s && count = n) then
+    if Option.is_some (Nx_array.Layout.refusal s) || count <> n then
       invalid_argf "%s: %a is no shape of %d elements" by (pp_s s) () n;
     let k : (a, e) Bigarray.kind = Bigarray.Array1.kind b in
     match D.of_bigarray_kind k with

@@ -426,7 +426,7 @@ let rebuild l at sref ~dt offset shape strides =
     fail l.ctx at "a view at no multiple of its elements' size";
   if Array.length shape <> Array.length strides then
     fail l.ctx at "a shape and strides of different lengths";
-  (try Storage.check_shape shape with Fail.Malformed m -> fail l.ctx at "%s" m);
+  Option.iter (fail l.ctx at "%s") (L.refusal (Iarray.of_array shape));
   if offset > max_int - (sref.first / w) then past ();
   let v = { sref; dt; offset = (sref.first / w) + offset; shape; strides } in
   let l' = try layout v with Invalid_argument _ -> past () in

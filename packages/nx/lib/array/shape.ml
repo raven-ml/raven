@@ -32,41 +32,50 @@ let zeros = function
    freezing it in place saves the copy, a call into the runtime's C. *)
 external freeze : int array -> int iarray = "%opaque"
 
-let check_rank fn r =
-  if r > max_rank then invalid_argf "%s: rank %d exceeds %d" fn r max_rank
-
-(* The product of [s]'s extents, or the first refusal its scan meets: [-1] at
-   a negative extent, [-2] where the extents other than 0 multiply past
-   [max_numel]. A shape with a zero extent has no element, but the product of
-   its other extents is bounded all the same: every product of a layout's
-   extents then fits, whichever of them a kernel multiplies. Each product is
-   formed only once it is known to fit. *)
+(* The product of [s]'s extents, or why no layout has the shape [s]: [-1] for
+   more than [max_rank] axes, [-2] for a negative extent, [-3] where the extents
+   other than 0 multiply past [max_numel], the first its scan meets. A shape
+   with a zero extent has no element, but the product of its other extents is
+   bounded all the same: every product of a layout's extents then fits,
+   whichever of them a kernel multiplies. Each product is formed only once it is
+   known to fit. *)
 let size s =
-  let r = Iarray.length s and n = ref 1 and zero = ref false and i = ref 0 in
-  while !i < r && !n > 0 do
-    let d = Iarray.unsafe_get s !i in
-    if d < 0 then n := -1
-    else if d = 0 then zero := true
-    (* Two factors below 2^26 multiply to at most max_numel: the division,
-       tens of cycles, runs only for larger ones. *)
-    else if !n lor d >= 1 lsl 26 && d > max_numel / !n then n := -2
-    else n := !n * d;
-    incr i
-  done;
-  if !n > 0 && !zero then 0 else !n
+  let r = Iarray.length s in
+  if r > max_rank then -1
+  else begin
+    let n = ref 1 and zero = ref false and i = ref 0 in
+    while !i < r && !n > 0 do
+      let d = Iarray.unsafe_get s !i in
+      if d < 0 then n := -2
+      else if d = 0 then zero := true
+      (* Two factors below 2^26 multiply to at most max_numel: the division,
+         tens of cycles, runs only for larger ones. *)
+      else if !n lor d >= 1 lsl 26 && d > max_numel / !n then n := -3
+      else n := !n * d;
+      incr i
+    done;
+    if !n > 0 && !zero then 0 else !n
+  end
+
+let refusal s =
+  match size s with
+  | -1 ->
+      Some
+        (Format.asprintf "shape %a has %d axes, more than %d" pp s
+           (Iarray.length s) max_rank)
+  | -2 ->
+      let i = ref 0 in
+      while Iarray.get s !i >= 0 do
+        incr i
+      done;
+      Some (Format.asprintf "shape %a has a negative extent at axis %d" pp s !i)
+  | -3 ->
+      Some
+        (Format.asprintf
+           "shape %a has extents other than 0 that multiply past %d" pp s
+           max_numel)
+  | _ -> None
 
 let numel fn s =
   let n = size s in
-  if n >= 0 then n
-  else if n = -2 then
-    invalid_argf "%s: the extents of %a other than 0 multiply past %d" fn pp s
-      max_numel
-  else
-    let i = ref 0 in
-    while Iarray.get s !i >= 0 do
-      incr i
-    done;
-    invalid_argf "%s: axis %d of %a is %d, below 0" fn !i pp s
-      (Iarray.get s !i)
-
-let fits s = Iarray.length s <= max_rank && size s >= 0
+  if n >= 0 then n else invalid_argf "%s: %s" fn (Option.get (refusal s))

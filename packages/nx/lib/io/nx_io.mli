@@ -438,11 +438,12 @@ module Npy : sig
       [encode_concat dt shape (List.to_seq shards) s] joins the files of
       [shards] into one, reading each page by page.
 
-      Raises [Invalid_argument] if npy does not store [dt] or [shape] has no
-      axis, a negative extent or more than 32 axes, before it writes; and, once
-      it has written the blocks before, if a block's shape does not fit or the
-      blocks' rows pass [shape.(0)] or end short of it. What forcing [blocks]
-      raises passes on as raised. *)
+      Raises [Invalid_argument] if npy does not store [dt], or [shape] has no
+      axis or is no array's shape (more than 32 axes, a negative extent, or
+      extents other than [0] multiplying past 2{^53}), before it writes; and,
+      once it has written the blocks before, if a block's shape does not fit or
+      the blocks' rows pass [shape.(0)] or end short of it. What forcing
+      [blocks] raises passes on as raised. *)
 end
 
 (** npz files. *)

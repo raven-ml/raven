@@ -35,16 +35,18 @@ val max_numel : int
     product of any of its extents, a position times a width of at most 128
     bits, and a sum of a few of these fit in an [int]. *)
 
-val fits : int iarray -> bool
-(** [fits s] is [true] iff [s] is a layout's shape: at most {!max_rank}
+val refusal : int iarray -> string option
+(** [refusal s] is [None] iff [s] is a layout's shape: at most {!max_rank}
     extents, none negative, and those other than [0] multiplying to at most
-    {!max_numel}. It allocates nothing. *)
+    {!max_numel}. Otherwise it is why not, with [s] printed, as
+    ["shape [2; -3] has a negative extent at axis 1"]. It allocates nothing
+    where it is [None]. *)
 
 val contiguous : int iarray -> t
 (** [contiguous s] is the layout of shape [s] in C order at offset 0: element
     [k] in C order is at position [k]. Its {!shape} is [s] itself.
 
-    Raises [Invalid_argument] unless {!fits}[ s]. *)
+    Raises [Invalid_argument] with the {!refusal} of [s] if it has one. *)
 
 val v : ?offset:int -> strides:int iarray -> int iarray -> t
 (** [v ~offset ~strides s] is the layout of shape [s] with [strides] and
