@@ -33,16 +33,29 @@
 <text x="255.935 261.989 264.646 270.832" y="134.321" font-family="hfe629be14440dfb02,'Inter',sans-serif" font-size="10" fill="#1a1a1a" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.83</text>
 </g>
 </g>
+<g opacity="0.6">
 <g data-id="[0,&quot;axis&quot;,&quot;x&quot;]">
-<path d="M35.236 95.283L346.578 95.283M36.386 95.283L36.386 98.783M113.081 95.283L113.081 98.783M189.776 95.283L189.776 98.783M266.472 95.283L266.472 98.783M343.167 95.283L343.167 98.783" fill="none" stroke="#1a1a1a" stroke-opacity="0.6" stroke-width="0.8" stroke-linejoin="round"/>
+<path d="M35.236 95.283L346.578 95.283" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linecap="square" stroke-linejoin="round"/>
+<path d="M36.386 95.283L36.386 98.783M113.081 95.283L113.081 98.783M189.776 95.283L189.776 98.783M266.472 95.283L266.472 98.783M343.167 95.283L343.167 98.783" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linejoin="round"/>
 </g>
 <g data-id="[0,&quot;axis&quot;,&quot;y&quot;]">
-<path d="M35.236 27.544L35.236 95.283M35.236 87.363L31.736 87.363M35.236 41.385L31.736 41.385" fill="none" stroke="#1a1a1a" stroke-opacity="0.6" stroke-width="0.8" stroke-linejoin="round"/>
+<path d="M35.236 27.544L35.236 95.283" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linecap="square" stroke-linejoin="round"/>
+<path d="M35.236 87.363L31.736 87.363M35.236 41.385L31.736 41.385" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linejoin="round"/>
+</g>
+<g data-id="[1,&quot;axis&quot;,&quot;x&quot;]">
+<path d="M35.236 201.011L346.578 201.011" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linecap="square" stroke-linejoin="round"/>
+<path d="M36.386 201.011L36.386 204.511M113.081 201.011L113.081 204.511M189.776 201.011L189.776 204.511M266.472 201.011L266.472 204.511M343.167 201.011L343.167 204.511" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linejoin="round"/>
+</g>
+<g data-id="[1,&quot;axis&quot;,&quot;y&quot;]">
+<path d="M35.236 133.272L35.236 201.011" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linecap="square" stroke-linejoin="round"/>
+<path d="M35.236 196.15L31.736 196.15M35.236 167.141L31.736 167.141M35.236 138.133L31.736 138.133" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linejoin="round"/>
+</g>
+</g>
+<g data-id="[0,&quot;axis&quot;,&quot;y&quot;]">
 <text x="18.311 23.76 25.575" y="90.637" font-family="hfe629be14440dfb02,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.1</text>
 <text x="25.575" y="44.659" font-family="hfe629be14440dfb02,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">1</text>
 </g>
 <g data-id="[1,&quot;axis&quot;,&quot;x&quot;]">
-<path d="M35.236 201.011L346.578 201.011M36.386 201.011L36.386 204.511M113.081 201.011L113.081 204.511M189.776 201.011L189.776 204.511M266.472 201.011L266.472 204.511M343.167 201.011L343.167 204.511" fill="none" stroke="#1a1a1a" stroke-opacity="0.6" stroke-width="0.8" stroke-linejoin="round"/>
 <text x="33.547" y="215.729" font-family="hfe629be14440dfb02,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0</text>
 <text x="107.573 112.912" y="215.729" font-family="hfe629be14440dfb02,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">50</text>
 <text x="182.268 185.929 191.607" y="215.729" font-family="hfe629be14440dfb02,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">100</text>
@@ -50,7 +63,6 @@
 <text x="334.745 340.234 345.911" y="215.729" font-family="hfe629be14440dfb02,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">200</text>
 </g>
 <g data-id="[1,&quot;axis&quot;,&quot;y&quot;]">
-<path d="M35.236 133.272L35.236 201.011M35.236 196.15L31.736 196.15M35.236 167.141L31.736 167.141M35.236 138.133L31.736 138.133" fill="none" stroke="#1a1a1a" stroke-opacity="0.6" stroke-width="0.8" stroke-linejoin="round"/>
 <text x="5.013 10.462 12.827 18.408 23.896" y="199.423" font-family="hfe629be14440dfb02,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.625</text>
 <text x="5.4 10.849 13.314 18.408 23.896" y="170.415" font-family="hfe629be14440dfb02,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.725</text>
 <text x="5 10.449 12.84 18.408 23.896" y="141.407" font-family="hfe629be14440dfb02,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.825</text>

@@ -1522,15 +1522,17 @@ module Theme : sig
       em square, or [1.5] em long for a legend of [stroke] colours or dash
       patterns, or as large as the largest circle of a legend of areas, [0.25]
       em from their labels, in rows [0.4] em apart, and colour bars [1] em wide;
-      axis lines, ticks and the outlines of marks [0.08] em wide, and grid lines
-      [0.06] em wide; lines and rules [0.15] em wide; dots of the area of a
-      circle [0.6] em across; [1] em between a legend and what it stands beside,
-      and added to the protrusions that meet a gap between grid cells; and a
-      margin of [0.5] em around the page.
+      axis lines, ticks and the outlines of marks [0.08] em wide, an axis line
+      running past the ends of its side by half that, so that two meet in a
+      whole corner, and grid lines [0.06] em wide; lines and rules [0.15] em
+      wide; dots of the area of a circle [0.6] em across; [1] em between a
+      legend and what it stands beside, and added to the protrusions that meet a
+      gap between grid cells; and a margin of [0.5] em around the page.
 
       Text and axes are in the ink, their lesser parts at a fraction of its
       opacity: tick and legend labels at [0.75], axis lines and ticks at [0.6],
-      and grid lines at [0.2]. Titles and facet headers take the ink whole.
+      one tone where they meet, and grid lines at [0.2]. Titles and facet
+      headers take the ink whole.
 
       {1:ranges Ranges}
 

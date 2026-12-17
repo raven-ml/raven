@@ -776,19 +776,15 @@ let readers cx s =
   in
   List.rev (List.fold_left add [] (by_order f.members))
 
-(* [paint cx notes g] is the picture of the guide [g] but its grid lines, tagged
-   with its id unless it is a figure title. *)
+(* [paint cx notes g] is the picture of the guide [g] but its lines and ticks,
+   tagged with its id unless it is a figure title. *)
 let paint cx notes (g : Guide.t) =
   let id = g.spec.id in
   let warn msg = notes := (id, msg) :: !notes in
   let element : Guide.element -> Picture.t = function
     | Text p -> Rows.glyphs (ink cx) p.at p.set
     | Label p -> Rows.glyphs (faded cx label_alpha) p.at p.set
-    | Rules l ->
-        Picture.stroke
-          (Stroke.v ~cap:`Butt (em cx Guide.rule_em))
-          (faded cx rule_alpha) (segments l)
-    | Grid_lines _ -> Picture.empty
+    | Line _ | Rules _ | Grid_lines _ -> Picture.empty
     | Bar { box; scale; vertical } -> (
         let colour = Read.colors cx.ctx scale in
         match Read.levels cx.ctx scale with
@@ -820,13 +816,35 @@ let paint cx notes (g : Guide.t) =
   | Title _ -> p
   | Axis _ | Legend _ | Frame -> tag_node id p
 
+(* [rules cx gs] is the axis lines and ticks of [gs], painted opaque and faded
+   as one, so that where two meet or overlap they show one tone. An axis line
+   runs on past its ends by half its width, so that two meet in a whole
+   corner. *)
+let rules cx gs =
+  let width = em cx Guide.rule_em and ink = ink cx in
+  let opaque = Color.with_alpha 1. ink in
+  let stroke cap l = Picture.stroke (Stroke.v ~cap width) opaque (segments l) in
+  let rule : Guide.element -> Picture.t option = function
+    | Line (p, q) -> Some (stroke `Square [ (p, q) ])
+    | Rules l -> Some (stroke `Butt l)
+    | Text _ | Label _ | Grid_lines _ | Bar _ | Swatch _ -> None
+  in
+  let of_guide (g : Guide.t) =
+    match List.filter_map rule g.elements with
+    | [] -> None
+    | ps -> Some (tag_node g.spec.id (Picture.group ps))
+  in
+  match List.filter_map of_guide gs with
+  | [] -> Picture.empty
+  | ps -> Picture.opacity (Color.alpha ink *. rule_alpha) (Picture.group ps)
+
 (* [lines cx g] is the grid lines of the guide [g], drawn under the marks. *)
 let lines cx (g : Guide.t) =
   let pen = Stroke.v ~cap:`Butt (em cx grid_em) in
   let line : Guide.element -> Picture.t option = function
     | Grid_lines l ->
         Some (Picture.stroke pen (faded cx grid_alpha) (segments l))
-    | Text _ | Label _ | Rules _ | Bar _ | Swatch _ -> None
+    | Text _ | Label _ | Line _ | Rules _ | Bar _ | Swatch _ -> None
   in
   match List.filter_map line g.elements with
   | [] -> Picture.empty
@@ -866,7 +884,8 @@ let afresh ~density l =
   let picture =
     Picture.group
       ((paper :: List.map (lines cx) guides)
-      @ beneath @ List.map fst drawn @ painted)
+      @ (rules cx under :: beneath)
+      @ List.map fst drawn @ (rules cx over :: painted))
   in
   let warnings =
     dedupe (Layout.warnings l @ List.concat_map snd drawn @ List.rev !notes)

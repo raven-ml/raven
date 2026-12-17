@@ -14,8 +14,17 @@
 <path d="M31.319 186.555L43.722 174.997L56.125 164.363L68.528 154.58L80.931 145.578L93.334 137.297L105.737 129.677L118.139 122.667L130.542 116.217L142.945 110.283L155.348 104.823L167.751 99.8L180.154 95.179L192.557 90.927L204.96 87.015L217.363 83.416L229.766 80.104L242.169 77.058L254.572 74.255L266.975 71.676L279.378 69.303L291.78 67.12L304.183 65.111L316.586 63.264" fill="none" stroke="#de7c09" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 </g>
+<g opacity="0.6">
 <g data-id="[&quot;axis&quot;,&quot;x&quot;]">
-<path d="M30.169 201.011L328.989 201.011M31.319 201.011L31.319 204.511M93.334 201.011L93.334 204.511M155.348 201.011L155.348 204.511M217.363 201.011L217.363 204.511M279.378 201.011L279.378 204.511" fill="none" stroke="#1a1a1a" stroke-opacity="0.6" stroke-width="0.8" stroke-linejoin="round"/>
+<path d="M30.169 201.011L328.989 201.011" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linecap="square" stroke-linejoin="round"/>
+<path d="M31.319 201.011L31.319 204.511M93.334 201.011L93.334 204.511M155.348 201.011L155.348 204.511M217.363 201.011L217.363 204.511M279.378 201.011L279.378 204.511" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linejoin="round"/>
+</g>
+<g data-id="[&quot;axis&quot;,&quot;y&quot;]">
+<path d="M30.169 27.544L30.169 201.011" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linecap="square" stroke-linejoin="round"/>
+<path d="M30.169 186.555L26.669 186.555M30.169 150.416L26.669 150.416M30.169 114.278L26.669 114.278M30.169 78.139L26.669 78.139M30.169 42L26.669 42" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linejoin="round"/>
+</g>
+</g>
+<g data-id="[&quot;axis&quot;,&quot;x&quot;]">
 <text x="28.48" y="215.729" font-family="hf1550b53fcb3deea2,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0</text>
 <text x="90.664" y="215.729" font-family="hf1550b53fcb3deea2,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">5</text>
 <text x="150.679 154.34" y="215.729" font-family="hf1550b53fcb3deea2,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">10</text>
@@ -23,7 +32,6 @@
 <text x="273.794 279.283" y="215.729" font-family="hf1550b53fcb3deea2,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">20</text>
 </g>
 <g data-id="[&quot;axis&quot;,&quot;y&quot;]">
-<path d="M30.169 27.544L30.169 201.011M30.169 186.555L26.669 186.555M30.169 150.416L26.669 150.416M30.169 114.278L26.669 114.278M30.169 78.139L26.669 78.139M30.169 42L26.669 42" fill="none" stroke="#1a1a1a" stroke-opacity="0.6" stroke-width="0.8" stroke-linejoin="round"/>
 <text x="5 10.449 12.813 18.491" y="189.829" font-family="hf1550b53fcb3deea2,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.00</text>
 <text x="5.299 10.748 13.341 18.83" y="153.69" font-family="hf1550b53fcb3deea2,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.25</text>
 <text x="5.237 10.687 13.152 18.491" y="117.552" font-family="hf1550b53fcb3deea2,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.50</text>

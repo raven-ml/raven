@@ -48,15 +48,31 @@
 <path d="M219.543 41.127L222.912 46.843L226.281 52.534L229.651 58.045L233.02 63.221L236.389 67.919L239.758 72.009L243.127 75.378L246.497 77.932L249.866 79.6L253.235 80.337L256.604 80.122L259.974 78.96L263.343 76.885L266.712 73.953L270.081 70.246L273.451 65.866L276.82 60.935L280.189 55.59L283.558 49.979L286.928 44.256L290.297 38.582L293.666 33.112L297.035 27.999L300.404 23.385L303.774 19.396L307.143 16.145L310.512 13.72L313.881 12.189L317.251 11.595L320.62 11.953L323.989 13.255L327.358 15.464L330.728 18.518L334.097 22.333L337.466 26.804L340.835 31.806L344.205 37.201L347.574 42.84L350.943 48.565" fill="none" stroke="#60a09b" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 </g>
 </g>
+<g opacity="0.6">
 <g data-id="[0,&quot;axis&quot;,&quot;x&quot;]">
-<path d="M20.615 184.666L189.871 184.666M21.765 184.666L21.765 188.166M77.417 184.666L77.417 188.166M133.069 184.666L133.069 188.166M188.721 184.666L188.721 188.166" fill="none" stroke="#1a1a1a" stroke-opacity="0.6" stroke-width="0.8" stroke-linejoin="round"/>
+<path d="M20.615 184.666L189.871 184.666" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linecap="square" stroke-linejoin="round"/>
+<path d="M21.765 184.666L21.765 188.166M77.417 184.666L77.417 188.166M133.069 184.666L133.069 188.166M188.721 184.666L188.721 188.166" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linejoin="round"/>
+</g>
+<g data-id="[0,&quot;axis&quot;,&quot;y&quot;]">
+<path d="M20.615 10.445L20.615 184.666" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linecap="square" stroke-linejoin="round"/>
+<path d="M20.615 183.541L17.115 183.541M20.615 158.977L17.115 158.977M20.615 134.412L17.115 134.412M20.615 109.848L17.115 109.848M20.615 85.283L17.115 85.283M20.615 60.719L17.115 60.719M20.615 36.154L17.115 36.154M20.615 11.59L17.115 11.59" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linejoin="round"/>
+</g>
+<g data-id="[1,&quot;axis&quot;,&quot;x&quot;]">
+<path d="M218.393 184.666L352.093 184.666" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linecap="square" stroke-linejoin="round"/>
+<path d="M219.543 184.666L219.543 188.166M263.343 184.666L263.343 188.166M307.143 184.666L307.143 188.166M350.943 184.666L350.943 188.166" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linejoin="round"/>
+</g>
+<g data-id="[1,&quot;axis&quot;,&quot;y&quot;]">
+<path d="M218.393 10.445L218.393 184.666" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linecap="square" stroke-linejoin="round"/>
+<path d="M218.393 183.551L214.893 183.551M218.393 149.159L214.893 149.159M218.393 114.766L214.893 114.766M218.393 80.373L214.893 80.373M218.393 45.98L214.893 45.98M218.393 11.587L214.893 11.587" fill="none" stroke="#1a1a1a" stroke-width="0.8" stroke-linejoin="round"/>
+</g>
+</g>
+<g data-id="[0,&quot;axis&quot;,&quot;x&quot;]">
 <text x="18.926" y="199.384" font-family="hf83f247d8183d941a,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0</text>
 <text x="74.673" y="199.384" font-family="hf83f247d8183d941a,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">2</text>
 <text x="130.162" y="199.384" font-family="hf83f247d8183d941a,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">4</text>
 <text x="185.93" y="199.384" font-family="hf83f247d8183d941a,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">6</text>
 </g>
 <g data-id="[0,&quot;axis&quot;,&quot;y&quot;]">
-<path d="M20.615 10.445L20.615 184.666M20.615 183.541L17.115 183.541M20.615 158.977L17.115 158.977M20.615 134.412L17.115 134.412M20.615 109.848L17.115 109.848M20.615 85.283L17.115 85.283M20.615 60.719L17.115 60.719M20.615 36.154L17.115 36.154M20.615 11.59L17.115 11.59" fill="none" stroke="#1a1a1a" stroke-opacity="0.6" stroke-width="0.8" stroke-linejoin="round"/>
 <text x="5 10.955" y="186.815" font-family="hf83f247d8183d941a,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">−1</text>
 <text x="8.938" y="162.251" font-family="hf83f247d8183d941a,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0</text>
 <text x="10.955" y="137.686" font-family="hf83f247d8183d941a,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">1</text>
@@ -67,14 +83,12 @@
 <text x="9.034" y="14.864" font-family="hf83f247d8183d941a,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">6</text>
 </g>
 <g data-id="[1,&quot;axis&quot;,&quot;x&quot;]">
-<path d="M218.393 184.666L352.093 184.666M219.543 184.666L219.543 188.166M263.343 184.666L263.343 188.166M307.143 184.666L307.143 188.166M350.943 184.666L350.943 188.166" fill="none" stroke="#1a1a1a" stroke-opacity="0.6" stroke-width="0.8" stroke-linejoin="round"/>
 <text x="216.704" y="199.384" font-family="hf83f247d8183d941a,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0</text>
 <text x="260.599" y="199.384" font-family="hf83f247d8183d941a,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">2</text>
 <text x="304.236" y="199.384" font-family="hf83f247d8183d941a,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">4</text>
 <text x="348.152" y="199.384" font-family="hf83f247d8183d941a,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">6</text>
 </g>
 <g data-id="[1,&quot;axis&quot;,&quot;y&quot;]">
-<path d="M218.393 10.445L218.393 184.666M218.393 183.551L214.893 183.551M218.393 149.159L214.893 149.159M218.393 114.766L214.893 114.766M218.393 80.373L214.893 80.373M218.393 45.98L214.893 45.98M218.393 11.587L214.893 11.587" fill="none" stroke="#1a1a1a" stroke-opacity="0.6" stroke-width="0.8" stroke-linejoin="round"/>
 <text x="202.778 208.732" y="186.825" font-family="hf83f247d8183d941a,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">−1</text>
 <text x="206.715" y="152.433" font-family="hf83f247d8183d941a,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0</text>
 <text x="208.732" y="118.04" font-family="hf83f247d8183d941a,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">1</text>

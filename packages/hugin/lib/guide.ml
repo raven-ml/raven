@@ -63,6 +63,7 @@ let down_box p =
 type element =
   | Text of placed
   | Label of placed
+  | Line of P2.t * P2.t
   | Rules of (P2.t * P2.t) list
   | Grid_lines of (P2.t * P2.t) list
   | Bar of { box : Box2.t; scale : int; vertical : bool }
@@ -83,6 +84,7 @@ let shift dx dy e =
   match e with
   | Text p -> Text { p with at = pt p.at }
   | Label p -> Label { p with at = pt p.at }
+  | Line (p, q) -> Line (pt p, pt q)
   | Rules l -> Rules (List.map seg l)
   | Grid_lines l -> Grid_lines (List.map seg l)
   | Bar b -> Bar { b with box = box b.box }
@@ -92,6 +94,7 @@ let shift dx dy e =
    grid lines lie in the data area. *)
 let boxes = function
   | Text p | Label p -> [ down_box p ]
+  | Line (p, q) -> [ Box2.of_pts p q ]
   | Rules l -> List.map (fun (p, q) -> Box2.of_pts p q) l
   | Grid_lines _ -> []
   | Bar { box; _ } | Swatch { box; _ } -> [ box ]
@@ -412,10 +415,7 @@ let axis cx g ~length ~rooms:(a, b) ~side:side_of ~wrap ~across ~labelled ~grid
     start +. along side (length -. a -. b) tk.position
   in
   let rule (tk : Ticks.tick) d = (pt side (at tk) 0., pt side (at tk) d) in
-  let rules =
-    (pt side 0. 0., pt side length 0.)
-    :: List.map (fun tk -> rule tk tick) t.major
-  in
+  let rules = List.map (fun tk -> rule tk tick) t.major in
   let lines =
     if grid then
       [ Grid_lines (List.map (fun tk -> rule tk (-.across)) t.major) ]
@@ -440,7 +440,8 @@ let axis cx g ~length ~rooms:(a, b) ~side:side_of ~wrap ~across ~labelled ~grid
   let label p = Label p in
   laid g length ~wrap ~least
     ~counted:(List.map label (labels @ ends side length labels))
-    ((Rules rules :: lines) @ List.map label kept)
+    ((Line (pt side 0. 0., pt side length 0.) :: Rules rules :: lines)
+    @ List.map label kept)
 
 let header cx g ~length ~wrap s cat title =
   let halign, valign = label_align g.side in
@@ -658,7 +659,7 @@ let lay cx g ~length ~rooms ~side ~across ~wrap ~span =
   | Frame ->
       (* The line an axis draws on the side, and nothing else. *)
       laid g length ~wrap ~least:0. ~counted:[]
-        [ Rules [ (pt g.side 0. 0., pt g.side length 0.) ] ]
+        [ Line (pt g.side 0. 0., pt g.side length 0.) ]
 
 let protrusion g =
   match g.bounds with
@@ -695,6 +696,7 @@ let flip h g =
   let element = function
     | Text p -> Text { p with at = pt p.at }
     | Label p -> Label { p with at = pt p.at }
+    | Line (p, q) -> Line (pt p, pt q)
     | Rules l -> Rules (List.map seg l)
     | Grid_lines l -> Grid_lines (List.map seg l)
     | Bar b -> Bar { b with box = box b.box }
@@ -794,6 +796,7 @@ let equal_segs =
 let equal_element e e' =
   match (e, e') with
   | Text p, Text p' | Label p, Label p' -> equal_placed p p'
+  | Line (p, q), Line (p', q') -> P2.equal p p' && P2.equal q q'
   | Rules l, Rules l' | Grid_lines l, Grid_lines l' -> equal_segs l l'
   | Bar b, Bar b' ->
       Box2.equal b.box b'.box && Int.equal b.scale b'.scale
@@ -803,7 +806,9 @@ let equal_element e e' =
       && Int.equal s.entry s'.entry
       && Int.equal s.entries s'.entries
       && Float.equal s.u s'.u
-  | (Text _ | Label _ | Rules _ | Grid_lines _ | Bar _ | Swatch _), _ -> false
+  | (Text _ | Label _ | Line _ | Rules _ | Grid_lines _ | Bar _ | Swatch _), _
+    ->
+      false
 
 (* Guides are compared in layouts of equal resolved figures, where their order
    determines their kinds. *)
@@ -831,6 +836,7 @@ let pp_placed ppf p =
 let pp_element ppf = function
   | Text p -> Format.fprintf ppf "text %a" pp_placed p
   | Label p -> Format.fprintf ppf "label %a" pp_placed p
+  | Line (p, q) -> Format.fprintf ppf "line %a" pp_box (Box2.of_pts p q)
   | Rules l -> Format.fprintf ppf "rules %d" (List.length l)
   | Grid_lines l -> Format.fprintf ppf "grid %d" (List.length l)
   | Bar { box; _ } -> Format.fprintf ppf "bar %a" pp_box box

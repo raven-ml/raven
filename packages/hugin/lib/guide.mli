@@ -58,7 +58,8 @@ val text_box : placed -> Box2.t
 type element =
   | Text of placed  (** A title or header, in ink. *)
   | Label of placed  (** A tick or legend label. *)
-  | Rules of (P2.t * P2.t) list  (** Axis lines and ticks. *)
+  | Line of P2.t * P2.t  (** The axis line of a side. *)
+  | Rules of (P2.t * P2.t) list  (** Ticks. *)
   | Grid_lines of (P2.t * P2.t) list  (** Drawn under the marks. *)
   | Bar of { box : Box2.t; scale : int; vertical : bool }
       (** A colour bar of the scale [scale], which runs up if [vertical]. *)

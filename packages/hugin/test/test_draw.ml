@@ -1666,14 +1666,22 @@ let path_segments p =
   in
   List.rev segs
 
-(* [strokes_on_page d] is each stroke [d] paints, with its pen, colour and the
-   segments of its path, in drawing order. *)
+(* [strokes_on_page d] is each stroke [d] paints, with its pen, its colour as
+   the groups around it fade it, and the segments of its path, in drawing
+   order. *)
 let strokes_on_page d =
-  collect
-    (function
-      | Picture.Stroke s -> Some (s.stroke, s.color, path_segments s.path)
-      | _ -> None)
-    d
+  let rec go fade acc (p : Picture.t) =
+    match p with
+    | Stroke s ->
+        let c = Color.with_alpha (fade *. Color.alpha s.color) s.color in
+        (s.stroke, c, path_segments s.path) :: acc
+    | Group ps -> List.fold_left (go fade) acc ps
+    | Opacity { opacity; picture } -> go (fade *. opacity) acc picture
+    | Tag { picture; _ } | Clip { picture; _ } | Transform { picture; _ } ->
+        go fade acc picture
+    | Stamp _ | Glyphs _ | Fill _ | Image _ | Empty -> acc
+  in
+  List.rev (go 1. [] (Renderable.picture (Drawing.renderable d)))
 
 (* [on_side box side seg] is [true] iff [seg] runs along the whole of [side] of
    [box], within a millionth of a point. *)
@@ -1767,6 +1775,37 @@ let frames =
           List.iter
             (equal (list width_colour) [ axis_line Theme.default ])
             lines);
+      cases "two lines of a panel meet in a whole corner of one tone" ~id:fst
+        [
+          ("a frame", (framed framed_dots, [ (0, 0); (0, 1); (1, 0); (1, 1) ]));
+          ("two axes", (framed_dots, [ (0, 0) ]));
+        ]
+        (fun (_, (f, corners)) ->
+          (* At 100 pixels a point, the line of 0.8 points covers 80. *)
+          let density = 100. and size = Size.panels 12. 10. in
+          let d = drawn ~density ~size f in
+          let px = Raster.render ~density (Drawing.renderable d) in
+          let h = Nx.dim 0 px and box = (panel ~size f).box in
+          let at (x, y) =
+            let row = h - 1 - Float.to_int (y *. density) in
+            Nx.to_array (Nx.get [ row; Float.to_int (x *. density) ] px)
+          in
+          let x i = if i = 0 then Box2.minx box else Box2.maxx box
+          and y j = if j = 0 then Box2.miny box else Box2.maxy box in
+          let tone = at (Box2.minx box, (y 0 +. y 1) /. 2.) in
+          List.iter
+            (fun (i, j) ->
+              List.iter
+                (fun (dx, dy) ->
+                  equal (array int) tone (at (x i +. dx, y j +. dy)))
+                [
+                  (0., 0.);
+                  (0.35, 0.35);
+                  (0.35, -0.35);
+                  (-0.35, 0.35);
+                  (-0.35, -0.35);
+                ])
+            corners);
       test "a frame takes the theme's ink" (fun () ->
           List.iter
             (equal (list width_colour) [ axis_line Theme.dark ])
@@ -3451,7 +3490,7 @@ let inked () =
     |> Hugin.title "T"
   in
   let d = drawn ~theme:(Theme.v ~ink ()) f in
-  let strokes = List.map (fun (_, c, _) -> c) (all_strokes d) in
+  let strokes = List.map (fun (_, c, _) -> c) (strokes_on_page d) in
   let titles, labels =
     List.partition (Color.equal ink)
       (collect (function Picture.Glyphs g -> Some g.color | _ -> None) d)

@@ -1452,7 +1452,7 @@ let span shown hull (g : Guide.spec) length =
               | Guide.Text p | Label p ->
                   let b = Guide.text_box p in
                   Some (P2.x o +. Box2.minx b, P2.x o +. Box2.maxx b)
-              | Rules _ | Grid_lines _ | Bar _ | Swatch _ -> None)
+              | Line _ | Rules _ | Grid_lines _ | Bar _ | Swatch _ -> None)
             g'.elements
       in
       match List.concat_map extent (List.filter serves shown) with
@@ -1589,7 +1589,7 @@ let check guides =
                 "the label %a has %s, which no face of the theme has" Text.pp
                 p.text chars )
             :: acc)
-    | Rules _ | Grid_lines _ | Bar _ | Swatch _ -> acc
+    | Line _ | Rules _ | Grid_lines _ | Bar _ | Swatch _ -> acc
   in
   let notes =
     List.fold_left
