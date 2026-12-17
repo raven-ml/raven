@@ -880,7 +880,8 @@ let contour_ =
   group "contour"
     [
       checks
-        "raises iff its shape, fill, x, y or facets place no field in one panel"
+        "raises iff its shape, fill, x, y, opacity or facets draw no field in \
+         one panel"
         [
           ("rank 1", refused (fun () -> contour ~fill:(num v) ()));
           ( "a constant fill",
@@ -902,6 +903,13 @@ let contour_ =
           ( "faceted along its columns",
             refused (fun () ->
                 contour ~fy:(strings [| "a"; "b"; "c" |]) ~fill:(num m) ()) );
+          ( "an opacity varying along the rows",
+            refused (fun () -> contour ~opacity:(index 0) ~fill:(num m) ()) );
+          ( "an opacity varying along the columns",
+            refused (fun () -> contour ~opacity:(dim 1) ~fill:(num m) ()) );
+          ( "an opacity per field",
+            made (fun () ->
+                contour ~opacity:(dim 0) ~fill:(num (f32 [| 4; 2; 3 |])) ()) );
           ( "on the axes of a field",
             made (fun () ->
                 contour

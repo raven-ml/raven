@@ -841,8 +841,8 @@ val contour :
 
     Raises [Invalid_argument] if the mark's shape has fewer than two axes, if
     [fill] is a constant, if [x] or [y] can vary along the axis it must not vary
-    along ({!varies}), or if [fx] or [fy] can vary along either axis of the
-    grid, which would put one field in several panels. *)
+    along ({!varies}), or if [opacity], [fx] or [fy], which hold one value per
+    field, can vary along either axis of the grid. *)
 
 (** {1:scales Scales}
 

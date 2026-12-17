@@ -1171,7 +1171,7 @@ let draw_contour rows =
   let xs = Option.get (Mark.get rows Role.x)
   and ys = Option.get (Mark.get rows Role.y) in
   let colour = Option.get (Mark.range rows Role.fill) in
-  let o = Option.value (first_value rows Role.opacity) ~default:1. in
+  let opacities = or_const rows Role.opacity 1. in
   let levels = Option.get (Mark.levels rows Role.fill) in
   let steps = Array.length levels - 1 in
   let colours =
@@ -1188,7 +1188,7 @@ let draw_contour rows =
      the steps from [k] up, faded as one: no step shows the paper through its
      shared edges. Steps of mixed alphas would show each other through the
      regions above them, so they are bands side by side. *)
-  let paint f =
+  let paint o f =
     let region k =
       let path =
         Pgon2.to_path (Field2.isoband ~lo:(lo k) ~hi:Float.infinity f)
@@ -1213,7 +1213,7 @@ let draw_contour rows =
     end
     else
       let z = Nx.create Nx.float64 [| n; m |] (Array.sub us first (n * m)) in
-      paint (Field2.v ~xs:cols ~ys:rows_y z)
+      paint opacities.(first) (Field2.v ~xs:cols ~ys:rows_y z)
   in
   Picture.group (List.init (Mark.length rows / (n * m)) field)
 
@@ -1254,6 +1254,8 @@ let contour ?x ?y ?opacity ?fx ?fy ~fill () =
   if can_vary x (-2) then err "contour" "x can vary along the rows of the grid";
   if can_vary y (-1) then
     err "contour" "y can vary along the columns of the grid";
+  if can_vary opacity (-2) || can_vary opacity (-1) then
+    err "contour" "opacity can vary along the grid";
   if can_vary fx (-2) || can_vary fx (-1) then
     err "contour" "fx can vary along the grid";
   if can_vary fy (-2) || can_vary fy (-1) then

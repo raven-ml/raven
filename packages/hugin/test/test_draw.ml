@@ -2827,6 +2827,23 @@ let contours =
           equal (list color) expected (colours mark_id);
           equal (list color) expected
             (colours (path [ Field "legend"; Field "color"; Field "num" ])));
+      test "each field is faded by its own opacity" (fun () ->
+          let scale = Scale.linear ~scheme:(paint_scheme Mixed_alphas) () in
+          let colours opacity shape =
+            let fill = num ~scale (Nx.broadcast_to shape grid34) in
+            List.map
+              (fun (_, c, _) -> c)
+              (fills mark_id (drawn (layer [ contour ~opacity ~fill () ])))
+          in
+          let opacity =
+            num
+              ~scale:(Scale.linear ~domain:(0., 1.) ())
+              (Nx.create Nx.float64 [| 2; 1; 1 |] [| 0.2; 0.8 |])
+          in
+          let alone o = colours (const o) [| 3; 4 |] in
+          equal (list color)
+            (alone 0.2 @ alone 0.8)
+            (colours opacity [| 2; 3; 4 |]));
       test "a missing sample cuts a hole" (fun () ->
           let field hole =
             Nx.init Nx.float64 [| 5; 5 |] (fun i ->
