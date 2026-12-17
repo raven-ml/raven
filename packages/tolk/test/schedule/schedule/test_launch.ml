@@ -317,8 +317,9 @@ let reducing_write =
 
 (* A member that reduces shares a launch of [name]'s target only with members
    whose workgroups have as many threads, so that each launch lowers without
-   refusal ({!Uniform.check}); on a target without workgroups, with every
-   member. *)
+   refusal ({!Uniform.check}); where a launch's members declare no workgroup
+   memory ({!Renderer.t.launch_locals}), as on Metal, with none; on a target
+   without workgroups, with every member. *)
 let reducing_members name p =
   reject_unsupported name p.dtype;
   cover "reducing pieces of two kernels"
@@ -338,8 +339,9 @@ let reducing_members name p =
   in
   let split = List.map (Realize.split_launch ren) (launches linear) in
   let joined = List.filter is_launch (List.concat split) in
-  cover "reducing members of two kernels in one launch"
-    (List.exists (fun l -> List.length (kernels l) > 1) joined);
+  if ren.launch_locals then
+    cover "reducing members of two kernels in one launch"
+      (List.exists (fun l -> List.length (kernels l) > 1) joined);
   let msg = Format.asprintf "a launch of %a" pp_program p in
   if not ren.has_local then
     List.iter
@@ -350,6 +352,10 @@ let reducing_members name p =
         in
         at_most int ~msg ~than:1 (List.length (List.filter reduces ls)))
       split
+  else if not ren.launch_locals then
+    equal (list int) ~msg
+      (List.map (fun _ -> 0) joined)
+      (List.map (fun l -> List.length (kernels l)) joined)
   else List.iter (fun l -> ignore (Codegen.linearize (Ops.nth l 0) ren)) joined
 
 (* The bits a program of elementwise integer pieces leaves in its buffer: each
