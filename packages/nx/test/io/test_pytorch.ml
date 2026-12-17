@@ -30,8 +30,7 @@ let rec equal_value (a : Pt.value) (b : Pt.value) =
       List.equal
         (fun (k, v) (k', v') -> equal_value k k' && equal_value v v')
         xs ys
-  | Shared (i, x), Shared (j, y) -> i = j && equal_value x y
-  | Tensor _, _ | _, Tensor _ | Shared _, _ | _, Shared _ -> false
+  | Tensor _, _ | _, Tensor _ -> false
   | _ -> a = b
 
 let rec pp_value ppf (v : Pt.value) =
@@ -61,8 +60,6 @@ let rec pp_value ppf (v : Pt.value) =
   | Tensor x -> pp_packed ppf x
   | Global g -> Format.fprintf ppf "<global %s>" g
   | Object o -> Format.fprintf ppf "<object %s>" o
-  | Shared (i, v) -> Format.fprintf ppf "#%d=%a" i pp_value v
-  | Ref i -> Format.fprintf ppf "#%d" i
 
 let value = Testable.make ~equal:equal_value ~pp:pp_value
 
@@ -119,16 +116,21 @@ type sizes =
 
 let zip64_field off = le 2 0x0001 ^ le 2 8 ^ le 8 off
 
-(* [zip entries] is a zip archive of [entries], each stored with its data at a
-   multiple of 64 bytes, padded by an extra field as torch pads them. [crc]
-   gives each entry's stated CRC-32 from its true one. *)
-let zip ?(crc = fun _ c -> c) ?(sizes = In_header) entries =
+(* [zip entries] is a zip archive of [entries], each stored, or [deflated], with
+   its data at a multiple of 64 bytes, padded by an extra field as torch pads
+   them. [crc] gives each entry's stated CRC-32 from its true one, and
+   [declared] the size of its bytes. *)
+let zip ?(crc = fun _ c -> c) ?(declared = fun _ n -> n) ?(sizes = In_header)
+    ?(deflated = false) entries =
+  let method_ = if deflated then 8 else 0 in
   let buf = Buffer.create 4096 in
   let central = Buffer.create 1024 in
   List.iter
     (fun (name, data) ->
       let off = Buffer.length buf in
       let c = crc name (Lz.Crc32.string data) in
+      let size = declared name (String.length data) in
+      let data = if deflated then Lz.Deflate.encode_string data else data in
       let n = String.length data in
       let zip64 =
         match sizes with In_descriptor d -> d.zip64 | In_header -> false
@@ -144,27 +146,26 @@ let zip ?(crc = fun _ c -> c) ?(sizes = In_header) entries =
           ^ le 2 (pad - 4)
           ^ String.make (pad - 4) '\000'
       in
-      let flags, local_crc, local_n, descriptor =
+      let stated = le 4 c ^ le 4 n ^ le 4 size in
+      let flags, local, descriptor =
         match sizes with
-        | In_header -> (0, c, n, "")
+        | In_header -> (0, stated, "")
         | In_descriptor { width; signed; _ } ->
             ( 0x0808,
-              0,
-              0,
+              String.make 12 '\000',
               (if signed then "PK\007\008" else "")
-              ^ le 4 c ^ le width n ^ le width n )
+              ^ le 4 c ^ le width n ^ le width size )
       in
-      let common c n =
-        le 2 20 ^ le 2 flags ^ le 2 0 ^ le 2 0 ^ le 2 0 ^ le 4 c ^ le 4 n
-        ^ le 4 n
+      let common stated =
+        le 2 20 ^ le 2 flags ^ le 2 method_ ^ le 2 0 ^ le 2 0 ^ stated
         ^ le 2 (String.length name)
       in
       Buffer.add_string buf
-        ("PK\003\004" ^ common local_crc local_n
+        ("PK\003\004" ^ common local
         ^ le 2 (String.length extra)
         ^ name ^ extra ^ data ^ descriptor);
       Buffer.add_string central
-        ("PK\001\002" ^ le 2 20 ^ common c n
+        ("PK\001\002" ^ le 2 20 ^ common stated
         ^ le 2 (String.length zip64_extra)
         ^ le 2 0 ^ le 2 0 ^ le 2 0 ^ le 4 0
         ^ le 4 (if zip64 then 0xffffffff else off)
@@ -181,8 +182,8 @@ let zip ?(crc = fun _ c -> c) ?(sizes = In_header) entries =
 
 (* [checkpoint p storages] is a torch zip of the pickle [p] and [storages], each
    a key and its bytes. *)
-let checkpoint ?crc ?sizes ?byteorder p storages =
-  zip ?crc ?sizes
+let checkpoint ?crc ?declared ?sizes ?deflated ?byteorder p storages =
+  zip ?crc ?declared ?sizes ?deflated
     (("archive/data.pkl", p)
      ::
      (match byteorder with
@@ -465,22 +466,32 @@ let torch_files =
           equal value (Object "torch.nn.modules.linear.Linear")
             (Nx_io_unix.load (fixture "pt_module.pt") Nx_io.Pytorch.decode
             |> Result.error_to_failure));
-      cases "a state dict loads, whatever lies beside it" ~id:Fun.id
-        [
-          "pt_beside_enum_key.pt";
-          "pt_beside_numpy_key.pt";
-          "pt_beside_path_key.pt";
-          "pt_beside_nan_key.pt";
-        ] (fun name ->
-          let ckpt =
-            Nx_io_unix.load (fixture name) Nx_io.Pytorch.decode
-            |> Result.error_to_failure
-          in
-          let state = Pt.tensors (Option.get (Pt.find [ "model" ] ckpt)) in
-          equal (list string) [ "weight" ] (Archive.names state);
-          equal value
-            (f32 [| 1; 4 |] [| 0.; 1.; 2.; 3. |])
-            (Tensor (find state "weight")));
+      (let model ckpt = Pt.tensors (Option.get (Pt.find [ "model" ] ckpt)) in
+       let weight = f32 [| 1; 4 |] [| 0.; 1.; 2.; 3. |] in
+       let load name =
+         Nx_io_unix.load (fixture name) Nx_io.Pytorch.decode
+         |> Result.error_to_failure
+       in
+       let scalar = Pt.Object "numpy._core.multiarray.scalar" in
+       let options = Pt.Dict [ (String "lr", Float 0.5) ] in
+       let key k = Pt.Dict [ (k, Int 1) ] in
+       cases "a state dict loads, whatever lies beside it"
+         ~id:(fun (name, _) -> name)
+         [
+           ("numpy_scalars", Pt.List [ scalar; scalar ]);
+           ("itself", Object "types.SimpleNamespace");
+           ("vars", List [ Object "argparse.Namespace"; options ]);
+           ("module", Object "torch.nn.modules.linear.Linear");
+           ("enum_key", key (Object "http.HTTPStatus"));
+           ("numpy_key", key scalar);
+           ("path_key", key (Object "pathlib._local.PurePosixPath"));
+           ("nan_key", key (Float (Int64.float_of_bits 0x7ff8000000000000L)));
+         ]
+         (fun (name, beside) ->
+           let ckpt = load ("pt_beside_" ^ name ^ ".pt") in
+           equal (list string) [ "weight" ] (Archive.names (model ckpt));
+           equal value weight (Tensor (find (model ckpt) "weight"));
+           equal value beside (field "beside" ckpt)));
       test "a storage whose CRC-32 does not match fails, mapped as it is"
         (fun () ->
           let s = read (fixture "pt_views.pt") in
@@ -579,19 +590,24 @@ let opcodes : (string * string * Pt.value) list =
     ("DICT", "(K\x01K\x02d", Dict [ (Int 1, Int 2) ]);
     ("EMPTY_SET, ADDITEMS", "\x8f(K\x01K\x02\x90", Set [ Int 1; Int 2 ]);
     ("FROZENSET", "(K\x01\x91", Set [ Int 1 ]);
-    ("BINPUT, BINGET", "]q\x00h\x00\x86", Tuple [ Shared (0, List []); Ref 0 ]);
+    ("BINPUT, BINGET", "]q\x00h\x00\x86", Tuple [ List []; List [] ]);
     ( "LONG_BINPUT, LONG_BINGET",
       "]r" ^ le 4 7 ^ "j" ^ le 4 7 ^ "\x86",
-      Tuple [ Shared (0, List []); Ref 0 ] );
-    ("MEMOIZE", "]\x94h\x00\x86", Tuple [ Shared (0, List []); Ref 0 ]);
+      Tuple [ List []; List [] ] );
+    ("MEMOIZE", "]\x94h\x00\x86", Tuple [ List []; List [] ]);
+    ("POP", "K\x01N0", Int 1);
+    ("POP_MARK", "K\x01(NN1", Int 1);
+    ("DUP", "K\x012\x86", Tuple [ Int 1; Int 1 ]);
     ("GLOBAL", global "torch" "float16", Global "torch.float16");
     ("STACK_GLOBAL", "\x8c\x05torch\x8c\x04bool\x93", Global "torch.bool");
-    ("REDUCE", global "argparse" "Namespace" ^ ")R", Object "argparse.Namespace");
-    ( "NEWOBJ",
-      global "argparse" "Namespace" ^ ")\x81",
-      Object "argparse.Namespace" );
+    ("REDUCE", global "m" "C" ^ ")R", Object "m.C");
+    ("NEWOBJ", global "m" "C" ^ ")\x81", Object "m.C");
     ("NEWOBJ_EX", global "m" "C" ^ ")}\x92", Object "m.C");
     ("BUILD", global "m" "C" ^ ")R}b", Object "m.C");
+    ("two BUILDs", global "m" "C" ^ ")R}b}b", Object "m.C");
+    ( "an object that holds itself",
+      global "m" "C" ^ ")\x81q\x00}" ^ str "parent" ^ "h\x00sb",
+      Object "m.C" );
     ( "keys Python's class compares, and NaN",
       "}(" ^ global "m" "C" ^ ")\x81NG\x7f\xf8" ^ le 6 0 ^ "Nu",
       Dict
@@ -620,34 +636,74 @@ let opcodes : (string * string * Pt.value) list =
 
 let refusals : (string * string * string) list =
   [
-    ("POP", "N0N", "POP");
-    ("POP_MARK", "(N1N", "POP_MARK");
-    ("DUP", "N2\x86", "DUP");
-    ("protocol 0's PUT", "]p0\n", "protocol-0");
-    ("protocol 0's FLOAT", "F1.5\n", "protocol-0");
-    ("protocol 0's PERSID", "P0\n", "protocol-0");
-    ("INST", "(im\nC\n", "INST");
-    ("OBJ", "(" ^ global "m" "C" ^ "o", "INST");
-    ("EXT1", "\x82\x01", "EXT1");
-    ("EXT2", "\x83\x01\x00", "EXT2");
-    ("EXT4", "\x84\x01\x00\x00\x00", "EXT4");
-    ("NEXT_BUFFER", "\x97", "NEXT_BUFFER");
+    ("protocol 0's PUT", "]p0\n", "opcode 0x70");
+    ("INST", "(im\nC\n", "opcode 0x69");
+    ("EXT1", "\x82\x01", "opcode 0x82");
+    ("NEXT_BUFFER", "\x97", "opcode 0x97");
     ("an INT with a leading zero", "I007\n", "decimal");
+    ("an INT of no digit", "I-\n", "decimal");
+    ("a LONG of a letter", "L1x\n", "decimal");
+    ("a line without its newline", "I1", "newline");
+    ("a length past the pickle's end", "\x8c\x05a", "ends inside");
+    ("a negative length", "\x8b" ^ le 4 0xffffffff, "ends inside");
+    ("a length past OCaml's int", "\x8e" ^ String.make 8 '\xff', "int");
     ("PROTO 6", "\x80\x06N", "protocol 6");
     ("a string that is not UTF-8", "\x8c\x01\xff", "UTF-8");
+    ("a surrogate cut short", "\x8c\x03\xed\xa0a", "UTF-8");
+    ("a Python 2 string that is not UTF-8", "U\x01\xff", "UTF-8");
+    ("a global's name that is not UTF-8", "c\xff\nC\n", "UTF-8");
+    ("a global named by an int", "K\x01K\x02\x93", "not strings");
     ("a memo entry never put", "h\x05", "memo");
+    ("a POP of nothing", "0N", "empty stack");
+    ("a POP of a MARK", "K\x01(0", "empty stack");
+    ("APPENDS without a MARK", "]K\x01e", "no MARK");
+    ("a key without its value", "}(K\x01u", "without its value");
+    ("an item of an int", "K\x01K\x02a", "items added");
+    ("an item of a dict", "}K\x01a", "items added");
+    ("an entry of a list", "]K\x01K\x02s", "entries added");
+    ("a state of a list", "]Nb", "a state");
     ("a MARK left at STOP", "(N", "MARK");
     ("two values at STOP", "NN", "2 values");
-    ("a list holding itself", "]q\x00h\x00a", "holds");
-    ("a second state", global "m" "C" ^ ")R}b}b", "second state");
+    ("a list holding itself", "]q\x00h\x00a", "holds itself");
+    ( "a set's list that grows after",
+      "]q\x00" ^ global "builtins" "set" ^ "(h\x00tRq\x010h\x00Na00h\x01",
+      "does not take" );
     ( "OrderedDict with arguments",
       global "collections" "OrderedDict" ^ "(K\x01tR",
       "does not take" );
+    ( "a long global written again and again",
+      str (String.make 600 'm') ^ "q\x00h\x00\x93",
+      "a global's name of more than 1024 bytes" );
+    ( "a storage's long key",
+      pid (String.make 1025 'k') 4,
+      "a storage's key of more than 1024 bytes" );
+    ( "_codecs.encode of one long string again and again",
+      global "_codecs" "encode" ^ "q\x00"
+      ^ str (String.make 1_000_000 'a')
+      ^ str "latin1" ^ "\x86q\x0100("
+      ^ String.concat "" (List.init 100 (fun _ -> "h\x00h\x01R"))
+      ^ "l",
+      "holds more than" );
     ( "_codecs.encode of a character latin-1 lacks",
       global "_codecs" "encode" ^ "(" ^ str "\xe6\x97\xa5" ^ str "latin1" ^ "tR",
-      "latin-1" );
+      "does not take" );
+    ("a set with a state", global "builtins" "set" ^ ")R}b", "does not take");
+    ( "a set with an entry",
+      global "builtins" "set" ^ ")RK\x01K\x02s",
+      "does not take" );
+    ("an OrderedDict with an item", odict ^ "K\x01a", "does not take");
+    ( "a complex of a string",
+      global "builtins" "complex" ^ "(" ^ str "1" ^ "K\x01tR",
+      "does not take" );
+    ("a call's arguments in a list", global "m" "C" ^ "]R", "not a tuple");
     ("a call of a value that is not callable", "K\x01)R", "callable");
+    ("an object of no class", "K\x01)\x81", "no class");
   ]
+
+(* [doubled d] is an empty tuple in a tuple that holds it twice, and so on [d]
+   times: 5 bytes a level, and 2^(d + 1) - 1 values. *)
+let doubled d =
+  ")q\x00" ^ String.concat "" (List.init d (fun _ -> "h\x00\x86q\x00"))
 
 let opcode_cases =
   group "opcodes"
@@ -663,8 +719,37 @@ let opcode_cases =
         ~id:(fun (n, _, _) -> n)
         refusals
         (fun (_, body, naming) -> refused ~naming (checkpoint (pickle body) []));
+      test "a pickle without its STOP is refused" (fun () ->
+          refused ~naming:"before its STOP" (checkpoint "\x80\x02N" []));
       test "bytes after STOP are refused" (fun () ->
           refused ~naming:"after its STOP" (checkpoint (pickle "N" ^ "N") []));
+      test
+        "a compressed pickle of 2^22 bytes loads, and one of a byte more is \
+         refused" (fun () ->
+          let bytes n = String.make n 'a' in
+          let pickled n = pickle ("B" ^ le 4 (n - 8) ^ bytes (n - 8)) in
+          let most = 1 lsl 22 in
+          equal value
+            (Bytes (bytes (most - 8)))
+            (load (checkpoint ~deflated:true (pickled most) []));
+          refused ~naming:"4194305 bytes, compressed"
+            (checkpoint ~deflated:true (pickled (most + 1)) []);
+          equal ~msg:"stored" value
+            (Bytes (bytes (most - 7)))
+            (load (checkpoint (pickled (most + 1)) [])));
+      cases "a compressed entry's declared size is held to" ~id:fst
+        [
+          ( "a pickle past its bound, its bytes unread",
+            ("data.pkl", (1 lsl 22) + 1, "4194305 bytes, compressed") );
+          ( "a byte order past its bound, its bytes unread",
+            ("byteorder", 7, "a byteorder of 7 bytes") );
+          ("a pickle of more bytes", ("data.pkl", 3, "invalid DEFLATE data"));
+        ]
+        (fun (_, (entry, size, naming)) ->
+          let declared name n = if name = "archive/" ^ entry then size else n in
+          refused ~naming
+            (checkpoint ~declared ~deflated:true ~byteorder:"little"
+               (pickle "N") []));
       test "a LONG4 of 10^6 bytes loads as its bytes" (fun () ->
           let b = String.make 999_999 '\x01' ^ "\x02" in
           equal value (Long b)
@@ -676,34 +761,43 @@ let opcode_cases =
           | v -> failf "%a" pp_value v);
           refused ~naming:"4300"
             (checkpoint (pickle ("L" ^ digits 4301 ^ "L\n")) []));
-      (* A recursion of frames of 16 bytes or more, the least on arm64, fills
-         the 8 MiB stack the dune rule sets at 524 288 levels, so 600 000
-         overflow any walk on arm64 that recurses once a level, and on x86_64
-         any whose frames take 16 bytes or more: one of 8 bytes, which holds
-         nothing across its call, passes at 600 000 as at 10^6. *)
-      test "a key nested 600 000 tuples deep loads, under an 8 MiB stack"
-        (fun () ->
-          let n = 600_000 in
-          let p = pickle ("})" ^ String.make n '\x85' ^ "Ns") in
-          let rec depth n = function
-            | Pt.Tuple [ t ] -> depth (n + 1) t
-            | Tuple [] -> n
-            | _ -> -1
+      test "a value 10 000 deep loads, and 10 001 deep is refused" (fun () ->
+          let nested n = pickle (")" ^ String.make (n - 1) '\x85') in
+          let rec depth = function
+            | Pt.Tuple [ t ] -> 1 + depth t
+            | Tuple [] -> 1
+            | v -> failf "%a" pp_value v
           in
-          match load_pickle p with
-          | Dict [ (k, Null) ] -> equal int n (depth 0 k)
-          | _ -> failf "not a dict of one key");
+          equal int 10_000 (depth (load_pickle (nested 10_000)));
+          refused ~naming:"nested deeper" (checkpoint (nested 10_001) []);
+          (* A list of a value 6 000 deep, then of one 5 999 above it. *)
+          let deeper = "h\x00" ^ String.make 5_999 '\x85' ^ "q\x00" in
+          refused ~naming:"nested deeper"
+            (checkpoint (pickle ("()q\x00" ^ deeper ^ deeper ^ "l")) []));
+      test "a value of 2^26 - 1 values loads, and one of twice that is refused"
+        (fun () ->
+          let rec depth = function
+            | Pt.Tuple [ a; b ] ->
+                equal ~msg:"one value" bool true (a == b);
+                1 + depth a
+            | _ -> 0
+          in
+          equal int 25 (depth (load_pickle (pickle (doubled 25))));
+          refused ~naming:"holds more than"
+            (checkpoint (pickle (doubled 26)) []));
     ]
-
-(* [doubled d] is a tuple holding the tuple below it twice, [d] levels deep over
-   [leaf]: 5 bytes a level, 2^d paths. *)
-let doubled ~leaf d =
-  leaf ^ "q\x00" ^ String.concat "" (List.init d (fun _ -> "h\x00\x86q\x00"))
 
 (* Tensors *)
 
 let tensor_cases =
   let p ?storages body = load_pickle ?storages (pickle body) in
+  (* A tensor of storage 0's 4 float32 elements. *)
+  let view ~shape ~strides offset =
+    let ints l = tuple (List.map int1 l) in
+    global "torch._utils" "_rebuild_tensor"
+    ^ tuple [ pid "0" 4; offset; ints shape; ints strides ]
+    ^ "R"
+  in
   group "tensors"
     [
       test "a tensor is a view of its storage" (fun () ->
@@ -721,7 +815,7 @@ let tensor_cases =
                         [ pid "1" 4; int1 0; int1 4 ^ "\x85"; int1 1 ^ "\x85" ]
                     ^ "b" );
                 ],
-              "BUILD" ) );
+              "does not take" ) );
           ( "a negative bit",
             ( dict
                 [
@@ -765,6 +859,55 @@ let tensor_cases =
                     ^ "R" );
                 ],
               "past" ) );
+          ( "a shape and strides of two lengths",
+            (view ~shape:[ 4 ] ~strides:[ 1; 1 ] (int1 0), "lengths") );
+          ( "a shape of 70 axes",
+            let ones = List.init 70 (fun _ -> 1) in
+            (view ~shape:ones ~strides:ones (int1 0), "axes") );
+          ( "a negative offset",
+            (view ~shape:[ 1 ] ~strides:[ 1 ] ("J" ^ le 4 0xffffffff), "natural")
+          );
+          ( "a storage of a negative length",
+            ( tuple
+                [
+                  str "storage";
+                  global "torch" "FloatStorage";
+                  str "0";
+                  str "cpu";
+                  "J" ^ le 4 0xffffffff;
+                ]
+              ^ "Q",
+              "no storage" ) );
+          ( "a storage class outside torch",
+            ( tuple
+                [
+                  str "storage";
+                  global "os" "FloatStorage";
+                  str "0";
+                  str "cpu";
+                  int1 4;
+                ]
+              ^ "Q",
+              "storage class" ) );
+          ( "a dtype that is a string",
+            ( global "torch._utils" "_rebuild_tensor_v3"
+              ^ tuple
+                  [
+                    pid ~cls:"UntypedStorage" "0" 16;
+                    int1 0;
+                    int1 4 ^ "\x85";
+                    int1 1 ^ "\x85";
+                    "\x89";
+                    odict;
+                    str "torch.float32";
+                  ]
+              ^ "R",
+              "not a torch.dtype" ) );
+          ( "a Parameter of no tensor",
+            ( global "torch._utils" "_rebuild_parameter"
+              ^ tuple [ "N"; "\x88"; odict ]
+              ^ "R",
+              "does not take" ) );
           ( "a storage class torch lacks",
             (dict [ (str "w", rebuild ~cls:"NoStorage" "0" 4) ], "storage class")
           );
@@ -786,9 +929,33 @@ let tensor_cases =
                     ^ "R" );
                 ],
               "dtype" ) );
+          ( "a key named with counts whose sum passes OCaml's int",
+            ( tuple
+                [
+                  rebuild "0" 4;
+                  tuple
+                    [
+                      str "storage";
+                      global "torch" "CharStorage";
+                      str "0";
+                      str "cpu";
+                      "\x8a\x08" ^ le 7 max_int ^ "\x3f";
+                    ]
+                  ^ "Q";
+                ],
+              "two dtypes or lengths" ) );
           ( "a key named with two dtypes",
             ( tuple [ rebuild "0" 4; rebuild ~cls:"IntStorage" "0" 4 ],
               "two dtypes" ) );
+          (* The first tensor may own the storage's memory. *)
+          ( "a storage read by more tensors than ids name it",
+            let args =
+              tuple [ pid "0" 4; int1 0; int1 4 ^ "\x85"; int1 1 ^ "\x85" ]
+            in
+            let call args = global "torch._utils" "_rebuild_tensor" ^ args in
+            ( dict
+                [ (str "a", call (args ^ "q\x05R")); (str "b", call "h\x05R") ],
+              "more tensors than its ids" ) );
           ( "a persistent id that names no storage",
             (tuple [ str "module" ] ^ "Q", "no storage") );
         ]
@@ -846,8 +1013,7 @@ let opaque_cases =
           let p proto = pickle ~proto (global m n) in
           equal value (Global py3) (load_pickle (p 2));
           equal value (Global (m ^ "." ^ n)) (load_pickle (p 3)));
-      test "a call given values nothing else reaches loads as its name"
-        (fun () ->
+      test "a call loads as its name, what it is given unread" (fun () ->
           equal value
             (Dict [ (String "o", Object "m.f") ])
             (load_pickle ~storages:four
@@ -859,8 +1025,7 @@ let opaque_cases =
                          ^ tuple [ "]" ^ rebuild "0" 4 ^ "a" ]
                          ^ "R" );
                      ]))));
-      cases "a value or storage given to one and reachable elsewhere is refused"
-        ~id:fst
+      cases "a value or storage given to one, held elsewhere too, loads" ~id:fst
         [
           ( "a list it is given, also a dict's value",
             dict
@@ -891,9 +1056,9 @@ let opaque_cases =
           );
         ]
         (fun (_, body) ->
-          refused ~naming:"reachable elsewhere"
-            (checkpoint (pickle body)
-               (four @ [ ("1", floats_bytes [ 0.; 0.; 0.; 0. ]) ])));
+          ignore
+            (load_pickle (pickle body)
+               ~storages:(four @ [ ("1", floats_bytes [ 0.; 0.; 0.; 0. ]) ])));
       test "a bare global loads as its name" (fun () ->
           equal value (Global "m.C") (load_pickle (pickle (global "m" "C"))));
     ]
@@ -945,8 +1110,6 @@ let naming =
             Dict [ (String "a.b", t); (String "a", Dict [ (String "b", t) ]) ]
           );
           ("a tensor at the root", t);
-          ( "a Ref to a shared value it does not hold",
-            Dict [ (String "b", Ref 0) ] );
         ]
         (fun (_, v) ->
           raises_match (Exn.failure ~sub:"Nx_io.Pytorch.tensors") (fun () ->
@@ -960,17 +1123,28 @@ let naming =
             (Failure
                "Nx_io.Pytorch.tensors: the value: a tensor with the empty name")
             (fun () -> ignore (Pt.tensors v)));
-      test "tensors refuses a shared value that holds a tensor" (fun () ->
+      test "names a tensor of a dict the file holds twice at both paths"
+        (fun () ->
+          let state = dict [ (str "w", rebuild "0" 4) ] in
           let v =
             load_pickle ~storages:four
-              (pickle (doubled ~leaf:(rebuild "0" 4) 40))
+              (pickle (dict [ (str "a", state ^ "q\x05"); (str "b", "h\x05") ]))
           in
-          raises_match (Exn.failure ~sub:"holds a tensor") (fun () ->
-              ignore (Pt.tensors v)));
-      test "tensors of a value that doubles 40 times, with no tensor, is empty"
+          equal (list string) [ "a.w"; "b.w" ] (names v));
+      test "names of 2^24 bytes in all load, and of one more are refused"
         (fun () ->
-          let v = load_pickle (pickle (doubled ~leaf:")" 40)) in
-          equal (list string) [] (Archive.names (Pt.tensors v)));
+          (* "a.kkk..." and "bcd" *)
+          let named n =
+            Pt.Dict
+              [
+                (String "a", Dict [ (String (String.make (n - 5) 'k'), t) ]);
+                (String "bcd", t);
+              ]
+          in
+          let most = 1 lsl 24 in
+          equal int 2 (List.length (names (named most)));
+          raises_match (Exn.failure ~sub:"names of more than 16777216 bytes")
+            (fun () -> ignore (Pt.tensors (named (most + 1)))));
       test "a whole module's tensors have no names" (fun () ->
           raises_match (Exn.failure ~sub:"torch.nn.modules.linear.Linear")
             (fun () ->
@@ -1044,17 +1218,6 @@ let laws =
             load_pickle (pickle ~proto:4 ("L" ^ decimal_of_twos b ^ "L\n"))
           in
           equal value long1 text);
-      test "a key that doubles 40 times loads in linear time, shared" (fun () ->
-          match load_pickle (pickle ("}" ^ doubled ~leaf:")" 40 ^ "Ns")) with
-          | Dict [ (Tuple [ Shared (0, _); Ref 0 ], Null) ] -> ()
-          | v -> failf "%a" pp_value v);
-      test "a shared list is Shared at its first path and a Ref after"
-        (fun () ->
-          equal value
-            (Dict
-               [ (String "a", Shared (0, List [ Int 1 ])); (String "b", Ref 0) ])
-            (load_pickle
-               (pickle (dict [ (str "a", "]q\x01K\x01a"); (str "b", "h\x01") ]))));
     ]
 
 let finding =
@@ -1081,6 +1244,15 @@ let finding =
           let v = Pt.Dict [ (Int 1, Int 2); (Bytes "a", Int 3) ] in
           equal found None (Pt.find [ "1" ] v);
           equal found None (Pt.find [ "a" ] v));
+      test "reads a dict the file holds twice, at both places" (fun () ->
+          (* {"dims": {"n": 3}, "config": the same dict} *)
+          let inner = "}q\x01(" ^ str "n" ^ int1 3 ^ "u" in
+          let v =
+            load_pickle
+              (pickle (dict [ (str "dims", inner); (str "config", "h\x01") ]))
+          in
+          equal found (Some (Int 3)) (Pt.find [ "dims"; "n" ] v);
+          equal found (Some (Int 3)) (Pt.find [ "config"; "n" ] v));
       test "of a key given twice, the last is read, as Python's" (fun () ->
           equal found (Some (Int 2))
             (Pt.find [ "a" ] (d [ ("a", Int 1); ("a", Int 2) ])));
@@ -1092,48 +1264,6 @@ let finding =
           refuses ~sub:"a: no such string, but a key that is an object" v
             [ "a" ];
           equal found (Some (Int 2)) (Pt.find [ "b" ] v));
-      test "reads a dict the file holds twice, at both places" (fun () ->
-          (* {"dims": {"n": 3}, "config": the same dict} *)
-          let inner = "}q\x01(" ^ str "n" ^ int1 3 ^ "u" in
-          let v =
-            load_pickle
-              (pickle (dict [ (str "dims", inner); (str "config", "h\x01") ]))
-          in
-          (match v with
-          | Dict [ (_, Shared _); (_, Ref _) ] -> ()
-          | v -> failf "not one Shared and one Ref: %a" pp_value v);
-          let n = d [ ("n", Int 3) ] in
-          equal found (Some (Int 3)) (Pt.find [ "dims"; "n" ] v);
-          equal found (Some (Int 3)) (Pt.find [ "config"; "n" ] v);
-          equal found (Some n) (Pt.find [ "dims" ] v);
-          equal found (Some n) (Pt.find [ "config" ] v);
-          equal found (Some n) (Pt.find [] (Shared (0, Shared (1, n)))));
-      test "reads a Ref past a value that doubles 40 times, in linear time"
-        (fun () ->
-          (* {"a": {"k": 1}, "t": 2^40 paths to (), "c": the dict at "a"}: a
-             search that expanded a Ref would take 2^40 steps over "t". *)
-          let d = "}q\x01(" ^ str "k" ^ int1 1 ^ "u" in
-          let v =
-            load_pickle
-              (pickle
-                 (dict
-                    [
-                      (str "a", d);
-                      (str "t", doubled ~leaf:")" 40);
-                      (str "c", "h\x01");
-                    ]))
-          in
-          equal found (Some (Int 1)) (Pt.find [ "c"; "k" ] v));
-      test "reads a Ref to a value shared as a key" (fun () ->
-          (* {(1,): None, "r": the key (1,)} *)
-          let key = "(" ^ int1 1 ^ "tq\x01" in
-          let v =
-            load_pickle (pickle (dict [ (key, "N"); (str "r", "h\x01") ]))
-          in
-          (match v with
-          | Dict [ (Shared _, Null); (_, Ref _) ] -> ()
-          | v -> failf "not a Shared key and a Ref: %a" pp_value v);
-          equal found (Some (Tuple [ Int 1 ])) (Pt.find [ "r" ] v));
       test "a step into a value that is not a dict raises naming the path"
         (fun () ->
           let v =
@@ -1147,10 +1277,6 @@ let finding =
             [ "args"; "dim" ];
           refuses ~sub:"layers.w: a list, not a dict" v [ "layers"; "w"; "0" ];
           refuses ~sub:"the value: a list, not a dict" (List []) [ "a" ]);
-      test "a Ref outside the value raises" (fun () ->
-          refuses ~sub:"b: a reference to shared value 0, outside the value"
-            (d [ ("b", Ref 0) ])
-            [ "b"; "k" ]);
     ]
 
 (* The legacy format, byte by byte: its magic number, version, system
@@ -1200,12 +1326,24 @@ let legacy_views =
                           (str "b", legacy_tensor ~view:(view "v1" 2 2) "0" 4 2);
                         ]))
                   [ "0" ] [ base ])));
-      cases "a view key that torch would read otherwise is refused" ~id:fst
+      test "a module's class loads as the class" (fun () ->
+          let class_ =
+            tuple
+              [
+                str "module"; global "m" "Net"; str "net.py"; str "class Net: 0";
+              ]
+            ^ "Q"
+          in
+          equal value
+            (Tuple [ Global "m.Net"; Object "m.Net" ])
+            (load (legacy (pickle (class_ ^ class_ ^ ")\x81\x86")) [] [])));
+      cases "a view past its storage is refused" ~id:fst
         [
-          ( "named again at another offset",
-            (view "v0" 0 2, view "v0" 2 2, "view \"v0\"") );
-          ("naming a storage", (view "v0" 0 2, view "0" 2 2, "storage's key"));
           ("past its storage", (view "v0" 0 2, view "v1" 3 2, "does not lie"));
+          ( "of a negative length",
+            ( view "v0" 0 2,
+              tuple [ str "v1"; int1 0; "J" ^ le 4 0xffffffff ],
+              "does not lie" ) );
         ]
         (fun (_, (a, b, naming)) ->
           refused ~naming
@@ -1217,6 +1355,52 @@ let legacy_views =
                        (str "b", legacy_tensor ~view:b "0" 4 2);
                      ]))
                [ "0" ] [ base ]));
+      (let value = pickle (legacy_tensor "0" 4 4) in
+       let whole = legacy value [ "0" ] [ base ] in
+       let edited a b =
+         let n = String.length a in
+         let rec find i =
+           if String.sub whole i n = a then i else find (i + 1)
+         in
+         let i = find 0 in
+         String.sub whole 0 i ^ b
+         ^ String.sub whole (i + n) (String.length whole - i - n)
+       in
+       cases "a legacy file that is not as torch writes it is refused" ~id:fst
+         [
+           ("another magic number", (edited "\xfc\x9c" "\xfc\x9d", "neither"));
+           ("another version", (edited "M\xe9\x03" "M\xe8\x03", "1001"));
+           ( "another element count",
+             (edited (le 8 4) (le 8 3), "3 elements, 4 for its persistent id")
+           );
+           ( "a storage listed twice",
+             (legacy value [ "0"; "0" ] [ base; base ], "listed twice") );
+           ( "a storage the value lacks",
+             (legacy value [ "0"; "1" ] [ base; base ], "does not name") );
+           ("a storage not listed", (legacy value [] [], "do not list"));
+           ( "a storage cut short",
+             ( String.sub whole 0 (String.length whole - 1),
+               "the file ends inside it" ) );
+           ("bytes after the last storage", (whole ^ "a", "after the last"));
+         ]
+         (fun (_, (s, naming)) -> refused ~naming s));
+      test "a view at no multiple of its dtype's bytes is refused" (fun () ->
+          let tensor =
+            global "torch._utils" "_rebuild_tensor_v3"
+            ^ tuple
+                [
+                  legacy_pid ~view:(view "v0" 1 2) "0" 4;
+                  int1 0;
+                  int1 1 ^ "\x85";
+                  int1 1 ^ "\x85";
+                  "\x89";
+                  odict;
+                  global "torch" "int64";
+                ]
+            ^ "R"
+          in
+          refused ~naming:"no multiple"
+            (legacy (pickle tensor) [ "0" ] [ base ]));
     ]
 
 (* Data descriptors *)

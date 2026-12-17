@@ -22,8 +22,6 @@ type value =
   | Tensor of Nx.host Nx.packed
   | Global of string
   | Object of string
-  | Shared of int * value
-  | Ref of int
 
 val tensors : value -> Nx.host Archive.t
 val find : string list -> value -> value option

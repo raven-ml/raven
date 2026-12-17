@@ -33,6 +33,10 @@ val find : in_file -> string -> entry option
 val name : entry -> string
 (** [name e] is [e]'s name. *)
 
+val size : entry -> int
+(** [size e] is the byte count the archive declares for [e]'s bytes, before any
+    is read. {!read} returns that many, or raises. *)
+
 (** The type for an entry's bytes: a view of the archive's bytes for a stored
     entry, and new host memory nothing else reads for a compressed one. *)
 type data = Stored of Rig.Buffer.t | Inflated of Rig.Buffer.t

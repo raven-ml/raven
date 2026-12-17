@@ -19,29 +19,32 @@ type value =
   | Global of string
   | Node of node
 
-and node = { id : int; at : int; kind : kind; mutable complete : bool }
+and node = { id : int; at : int; kind : kind; mutable changed : int }
 
 and kind =
   | Tuple of value array
-  | Frozenset of value array
-  | Bytearray of string
   | List of value Dynarray.t
-  | Dict of (value * value) Dynarray.t
   | Set of value Dynarray.t
-  | Persistent of value
+  | Dict of (value * value) Dynarray.t
+  | Bytearray of string
+  | Persistent of int
   | Call of call
+  | New of value
 
 and call = {
   fn : value;
-  args : value;
-  kwargs : value option;
-  new_ : bool;
-  mutable state : value option;
+  args : value array;
   items : value Dynarray.t;
   entries : (value * value) Dynarray.t;
+  mutable built : bool;
 }
 
-type decoded = { value : value; stop : int; nodes : int }
+type decoded = {
+  value : value;
+  stop : int;
+  nodes : int;
+  ids : (int * value) array;
+}
 
 (* The highest protocol, and the first that Python 3 reads without mapping
    Python 2's names (pickle.py, find_class). *)
@@ -51,6 +54,11 @@ let python3_protocol = 3
 (* Python 2's modules that Python 3 reads under other names
    (_compat_pickle.IMPORT_MAPPING), of those a load recognises. *)
 let python2_modules = [ ("__builtin__", "builtins"); ("copy_reg", "copyreg") ]
+
+(* The longest dotted name of a global, past any Python has: [STACK_GLOBAL]
+   writes one from two strings of the memo, so a few bytes could write a long
+   one again and again. *)
+let max_name = 1024
 
 (* Integers *)
 
@@ -144,6 +152,7 @@ type machine = {
   memo : (int, value) Hashtbl.t;
   mutable proto : int;
   mutable nodes : int;
+  pids : (int * value) Dynarray.t;
 }
 
 let fail m at fmt = Fail.malformedf ("byte %d: " ^^ fmt) (at - m.start)
@@ -178,22 +187,22 @@ let line m at =
   m.pos <- m.pos + 1;
   s
 
-let node m at kind =
-  let id = m.nodes in
-  m.nodes <- id + 1;
-  Node { id; at = at - m.start; kind; complete = false }
-
 let push m v = Dynarray.add_last m.stack v
 
-let pop m at =
-  let floor = match m.marks with k :: _ -> k | [] -> 0 in
-  if Dynarray.length m.stack <= floor then fail m at "an empty stack";
-  Dynarray.pop_last m.stack
+let make m at kind =
+  let at = at - m.start in
+  push m (Node { id = m.nodes; at; kind; changed = at });
+  m.nodes <- m.nodes + 1
 
 let top m at =
   let floor = match m.marks with k :: _ -> k | [] -> 0 in
   if Dynarray.length m.stack <= floor then fail m at "an empty stack";
   Dynarray.get_last m.stack
+
+let pop m at =
+  let v = top m at in
+  Dynarray.remove_last m.stack;
+  v
 
 (* [pop_mark m at] is the values above the last [MARK], which it removes with
    the mark. *)
@@ -201,101 +210,68 @@ let pop_mark m at =
   match m.marks with
   | [] -> fail m at "no MARK"
   | k :: rest ->
-      let n = Dynarray.length m.stack - k in
-      let items = Array.init n (fun i -> Dynarray.get m.stack (k + i)) in
+      let above i = Dynarray.get m.stack (k + i) in
+      let items = Array.init (Dynarray.length m.stack - k) above in
       Dynarray.truncate m.stack k;
       m.marks <- rest;
       items
-
-(* [hold v] marks [v] complete, as a value another holds. *)
-let hold = function Node n -> n.complete <- true | _ -> ()
 
 let pairs m at items =
   let n = Array.length items in
   if n mod 2 <> 0 then fail m at "a key without its value";
   Array.init (n / 2) (fun i -> (items.(2 * i), items.((2 * i) + 1)))
 
-(* [target m at ~what v] is the node an opcode at [at] adds [what] to, once the
-   values it adds are held: refused if another value holds it, which a cycle
-   needs. *)
-let target m at ~what v =
-  match v with
-  | Node n when n.complete ->
-      fail m at "%s added to a value another value holds" what
-  | Node n -> n
+(* [target m at what] is the kind of the node that the opcode at [at] adds
+   [what] to. *)
+let target m at what =
+  match top m at with
+  | Node n ->
+      n.changed <- at - m.start;
+      n.kind
   | _ -> fail m at "%s added to a value that takes none" what
 
-let append m at items =
-  Array.iter hold items;
-  let n = target m at ~what:"items" (top m at) in
-  match n.kind with
-  | List l | Call { items = l; _ } -> Array.iter (Dynarray.add_last l) items
+let add_items m at items =
+  match target m at "items" with
+  | List d | Set d | Call { items = d; _ } -> Dynarray.append_array d items
+  | New _ -> ()
   | _ -> fail m at "items added to a value that takes none"
 
-let set_items m at entries =
-  Array.iter
-    (fun (k, v) ->
-      hold k;
-      hold v)
-    entries;
-  let n = target m at ~what:"entries" (top m at) in
-  match n.kind with
-  | Dict d | Call { entries = d; _ } -> Array.iter (Dynarray.add_last d) entries
+let add_entries m at entries =
+  match target m at "entries" with
+  | Dict d | Call { entries = d; _ } -> Dynarray.append_array d entries
+  | New _ -> ()
   | _ -> fail m at "entries added to a value that takes none"
 
-let add_items m at items =
-  Array.iter hold items;
-  let n = target m at ~what:"items" (top m at) in
-  match n.kind with
-  | Set s | Call { items = s; _ } -> Array.iter (Dynarray.add_last s) items
-  | _ -> fail m at "items added to a value that takes none"
-
 let build m at =
-  let state = pop m at in
-  hold state;
-  let n = target m at ~what:"a state" (top m at) in
-  match n.kind with
-  | Call c when c.state = None -> c.state <- Some state
-  | Call _ -> fail m at "a second state"
+  match target m at "a state" with
+  | Call c -> c.built <- true
+  | New _ -> ()
   | _ -> fail m at "a state set on a value that takes none"
 
-let call m at ?kwargs ~new_ fn args =
-  hold fn;
-  hold args;
-  Option.iter hold kwargs;
-  (match args with
-  | Node { kind = Tuple _; _ } -> ()
-  | _ -> fail m at "a call's arguments are not a tuple");
-  node m at
-    (Call
-       {
-         fn;
-         args;
-         kwargs;
-         new_;
-         state = None;
-         items = Dynarray.create ();
-         entries = Dynarray.create ();
-       })
+let arguments m at =
+  match pop m at with
+  | Node { kind = Tuple a; _ } -> a
+  | _ -> fail m at "a call's arguments are not a tuple"
 
-let global m module_ name =
+let global m at module_ name =
+  if String.length module_ + String.length name > max_name then
+    fail m at "a global's name of more than %d bytes" max_name;
   let module_ =
     match List.assoc_opt module_ python2_modules with
     | Some renamed when m.proto < python3_protocol -> renamed
     | Some _ | None -> module_
   in
-  let name = module_ ^ "." ^ name in
-  Global name
+  push m (Global (module_ ^ "." ^ name))
 
 let unicode m at s =
   if not (utf8 s) then fail m at "a string that is not UTF-8";
-  String s
+  push m (String s)
 
 (* A Python 2 string, read as UTF-8 as [torch.load] reads it. *)
 let py2_string m at s =
   if not (String.is_valid_utf_8 s) then
     fail m at "a Python 2 string that is not UTF-8";
-  String s
+  push m (String s)
 
 let memo_get m at i =
   match Hashtbl.find_opt m.memo i with
@@ -304,18 +280,113 @@ let memo_get m at i =
 
 let memo_put m at i = Hashtbl.replace m.memo i (top m at)
 
-(* [refused] names the opcodes a load refuses, with why. *)
-let refused = function
-  | '0' -> Some "POP discards a value"
-  | '1' -> Some "POP_MARK discards values"
-  | '2' -> Some "DUP copies a value"
-  | 'F' | 'S' | 'V' | 'g' | 'p' | 'P' ->
-      Some "a protocol-0 text opcode other than INT and LONG"
-  | 'i' | 'o' -> Some "INST and OBJ build an object as its class decides"
-  | '\x82' | '\x83' | '\x84' ->
-      Some "EXT1, EXT2 and EXT4 index the writer's registry"
-  | '\x97' -> Some "NEXT_BUFFER's buffer lies outside the file"
-  | _ -> None
+let step m at = function
+  | '\x80' ->
+      m.proto <- u8 m at;
+      if m.proto > highest_protocol then
+        fail m at "protocol %d, past %d" m.proto highest_protocol
+  | '\x95' -> ignore (u64 m at)
+  (* The stack and the memo *)
+  | '(' -> m.marks <- Dynarray.length m.stack :: m.marks
+  | '0' -> ignore (pop m at)
+  | '1' -> ignore (pop_mark m at)
+  | '2' -> push m (top m at)
+  | 'h' -> memo_get m at (u8 m at)
+  | 'j' -> memo_get m at (u32 m at)
+  | 'q' -> memo_put m at (u8 m at)
+  | 'r' -> memo_put m at (u32 m at)
+  | '\x94' -> memo_put m at (Hashtbl.length m.memo)
+  (* Scalars *)
+  | 'N' -> push m Null
+  | '\x88' -> push m (Bool true)
+  | '\x89' -> push m (Bool false)
+  | 'I' -> (
+      match line m at with
+      | "00" -> push m (Bool false)
+      | "01" -> push m (Bool true)
+      | s -> push m (decimal (at - m.start) s))
+  | 'L' ->
+      let s = line m at in
+      let long = String.ends_with ~suffix:"L" s in
+      let digits = String.sub s 0 (String.length s - Bool.to_int long) in
+      push m (decimal (at - m.start) digits)
+  | 'K' -> push m (Int (u8 m at))
+  | 'M' -> push m (Int (u16 m at))
+  | 'J' -> push m (Int (i32 m at))
+  | '\x8a' -> push m (integer (take m at (u8 m at)))
+  | '\x8b' -> push m (integer (take m at (i32 m at)))
+  | 'G' ->
+      let bits = String.get_int64_be (take m at 8) 0 in
+      push m (Float (Int64.float_of_bits bits))
+  | 'X' -> unicode m at (take m at (u32 m at))
+  | '\x8c' -> unicode m at (take m at (u8 m at))
+  | '\x8d' -> unicode m at (take m at (u64 m at))
+  | 'T' -> py2_string m at (take m at (i32 m at))
+  | 'U' -> py2_string m at (take m at (u8 m at))
+  | 'B' -> push m (Bytes (take m at (u32 m at)))
+  | 'C' -> push m (Bytes (take m at (u8 m at)))
+  | '\x8e' -> push m (Bytes (take m at (u64 m at)))
+  | '\x96' -> make m at (Bytearray (take m at (u64 m at)))
+  | '\x98' -> ignore (top m at)
+  | 'c' ->
+      let module_ = line m at in
+      let name = line m at in
+      if not (String.is_valid_utf_8 module_ && String.is_valid_utf_8 name) then
+        fail m at "a global's name that is not UTF-8";
+      global m at module_ name
+  | '\x93' -> (
+      let name = pop m at in
+      match (pop m at, name) with
+      | String module_, String name -> global m at module_ name
+      | _ -> fail m at "STACK_GLOBAL of values that are not strings")
+  (* Containers *)
+  | ')' -> make m at (Tuple [||])
+  | '\x85' -> make m at (Tuple [| pop m at |])
+  | '\x86' ->
+      let b = pop m at in
+      let a = pop m at in
+      make m at (Tuple [| a; b |])
+  | '\x87' ->
+      let c = pop m at in
+      let b = pop m at in
+      let a = pop m at in
+      make m at (Tuple [| a; b; c |])
+  | 't' -> make m at (Tuple (pop_mark m at))
+  | ']' -> make m at (List (Dynarray.create ()))
+  | 'l' -> make m at (List (Dynarray.of_array (pop_mark m at)))
+  | '}' -> make m at (Dict (Dynarray.create ()))
+  | 'd' -> make m at (Dict (Dynarray.of_array (pairs m at (pop_mark m at))))
+  | '\x8f' -> make m at (Set (Dynarray.create ()))
+  | '\x91' -> make m at (Set (Dynarray.of_array (pop_mark m at)))
+  | 'a' ->
+      let v = pop m at in
+      add_items m at [| v |]
+  | 'e' | '\x90' -> add_items m at (pop_mark m at)
+  | 's' ->
+      let v = pop m at in
+      let k = pop m at in
+      add_entries m at [| (k, v) |]
+  | 'u' -> add_entries m at (pairs m at (pop_mark m at))
+  (* Calls *)
+  | 'R' ->
+      let args = arguments m at in
+      let fn = pop m at in
+      let items = Dynarray.create () and entries = Dynarray.create () in
+      make m at (Call { fn; args; items; entries; built = false })
+  | '\x81' ->
+      ignore (arguments m at);
+      make m at (New (pop m at))
+  | '\x92' ->
+      ignore (pop m at);
+      ignore (arguments m at);
+      make m at (New (pop m at))
+  | 'b' ->
+      ignore (pop m at);
+      build m at
+  | 'Q' ->
+      Dynarray.add_last m.pids (at - m.start, pop m at);
+      make m at (Persistent (Dynarray.length m.pids - 1))
+  | op -> fail m at "the opcode 0x%02x, which is not read" (Char.code op)
 
 let decode data ~pos =
   let m =
@@ -328,151 +399,25 @@ let decode data ~pos =
       memo = Hashtbl.create ~random:true 64;
       proto = 0;
       nodes = 0;
+      pids = Dynarray.create ();
     }
   in
-  let result = ref None in
-  while !result = None do
+  let rec run () =
     let at = m.pos in
     if at >= Array1.dim data then fail m at "the pickle ends before its STOP";
-    let op = Char.chr (u8 m at) in
-    (match refused op with Some why -> fail m at "%s" why | None -> ());
-    match op with
+    match Char.chr (u8 m at) with
     | '.' ->
         if m.marks <> [] then fail m at "a MARK left at STOP";
         if Dynarray.length m.stack <> 1 then
           fail m at "%d values at STOP" (Dynarray.length m.stack);
-        result := Some (Dynarray.get m.stack 0)
-    | '\x80' ->
-        let p = u8 m at in
-        if p > highest_protocol then
-          fail m at "protocol %d, past %d" p highest_protocol;
-        m.proto <- p
-    | '\x95' -> ignore (u64 m at)
-    | '(' -> m.marks <- Dynarray.length m.stack :: m.marks
-    | 'N' -> push m Null
-    | '\x88' -> push m (Bool true)
-    | '\x89' -> push m (Bool false)
-    | 'I' -> (
-        match line m at with
-        | "00" -> push m (Bool false)
-        | "01" -> push m (Bool true)
-        | s -> push m (decimal (at - m.start) s))
-    | 'L' ->
-        let s = line m at in
-        let long = String.ends_with ~suffix:"L" s in
-        let digits = String.sub s 0 (String.length s - Bool.to_int long) in
-        push m (decimal (at - m.start) digits)
-    | 'K' -> push m (Int (u8 m at))
-    | 'M' -> push m (Int (u16 m at))
-    | 'J' -> push m (Int (i32 m at))
-    | '\x8a' -> push m (integer (take m at (u8 m at)))
-    | '\x8b' -> push m (integer (take m at (i32 m at)))
-    | 'G' ->
-        let bits = String.get_int64_be (take m at 8) 0 in
-        push m (Float (Int64.float_of_bits bits))
-    | 'X' -> push m (unicode m at (take m at (u32 m at)))
-    | '\x8c' -> push m (unicode m at (take m at (u8 m at)))
-    | '\x8d' -> push m (unicode m at (take m at (u64 m at)))
-    | 'T' -> push m (py2_string m at (take m at (i32 m at)))
-    | 'U' -> push m (py2_string m at (take m at (u8 m at)))
-    | 'B' -> push m (Bytes (take m at (u32 m at)))
-    | 'C' -> push m (Bytes (take m at (u8 m at)))
-    | '\x8e' -> push m (Bytes (take m at (u64 m at)))
-    | '\x96' -> push m (node m at (Bytearray (take m at (u64 m at))))
-    | '\x98' -> (
-        match top m at with
-        | Bytes _ | Node { kind = Bytearray _; _ } -> ()
-        | _ -> fail m at "READONLY_BUFFER on a value that is no buffer")
-    | ')' -> push m (node m at (Tuple [||]))
-    | '\x85' ->
-        let a = pop m at in
-        hold a;
-        push m (node m at (Tuple [| a |]))
-    | '\x86' ->
-        let b = pop m at in
-        let a = pop m at in
-        hold a;
-        hold b;
-        push m (node m at (Tuple [| a; b |]))
-    | '\x87' ->
-        let c = pop m at in
-        let b = pop m at in
-        let a = pop m at in
-        hold a;
-        hold b;
-        hold c;
-        push m (node m at (Tuple [| a; b; c |]))
-    | 't' ->
-        let items = pop_mark m at in
-        Array.iter hold items;
-        push m (node m at (Tuple items))
-    | ']' -> push m (node m at (List (Dynarray.create ())))
-    | 'l' ->
-        let items = pop_mark m at in
-        Array.iter hold items;
-        push m (node m at (List (Dynarray.of_array items)))
-    | '}' -> push m (node m at (Dict (Dynarray.create ())))
-    | 'd' ->
-        let entries = pairs m at (pop_mark m at) in
-        Array.iter
-          (fun (k, v) ->
-            hold k;
-            hold v)
-          entries;
-        push m (node m at (Dict (Dynarray.of_array entries)))
-    | '\x8f' -> push m (node m at (Set (Dynarray.create ())))
-    | '\x91' ->
-        let items = pop_mark m at in
-        Array.iter hold items;
-        push m (node m at (Frozenset items))
-    | 'a' ->
-        let v = pop m at in
-        append m at [| v |]
-    | 'e' -> append m at (pop_mark m at)
-    | 's' ->
-        let v = pop m at in
-        let k = pop m at in
-        set_items m at [| (k, v) |]
-    | 'u' -> set_items m at (pairs m at (pop_mark m at))
-    | '\x90' -> add_items m at (pop_mark m at)
-    | 'c' ->
-        let module_ = line m at in
-        let name = line m at in
-        if not (String.is_valid_utf_8 module_ && String.is_valid_utf_8 name)
-        then fail m at "a global's name that is not UTF-8";
-        push m (global m module_ name)
-    | '\x93' -> (
-        let name = pop m at in
-        let module_ = pop m at in
-        match (module_, name) with
-        | String module_, String name -> push m (global m module_ name)
-        | _ -> fail m at "STACK_GLOBAL of values that are not strings")
-    | 'R' ->
-        let args = pop m at in
-        let fn = pop m at in
-        push m (call m at ~new_:false fn args)
-    | '\x81' ->
-        let args = pop m at in
-        let cls = pop m at in
-        push m (call m at ~new_:true cls args)
-    | '\x92' ->
-        let kwargs = pop m at in
-        let args = pop m at in
-        let cls = pop m at in
-        (match kwargs with
-        | Node { kind = Dict _; _ } -> ()
-        | _ -> fail m at "NEWOBJ_EX's keywords are not a dict");
-        push m (call m at ~kwargs ~new_:true cls args)
-    | 'b' -> build m at
-    | 'Q' ->
-        let pid = pop m at in
-        hold pid;
-        push m (node m at (Persistent pid))
-    | 'h' -> memo_get m at (u8 m at)
-    | 'j' -> memo_get m at (u32 m at)
-    | 'q' -> memo_put m at (u8 m at)
-    | 'r' -> memo_put m at (u32 m at)
-    | '\x94' -> memo_put m at (Hashtbl.length m.memo)
-    | op -> fail m at "the opcode 0x%02x, which is not read" (Char.code op)
-  done;
-  { value = Option.get !result; stop = m.pos; nodes = m.nodes }
+        {
+          value = Dynarray.get_last m.stack;
+          stop = m.pos;
+          nodes = m.nodes;
+          ids = Dynarray.to_array m.pids;
+        }
+    | op ->
+        step m at op;
+        run ()
+  in
+  run ()

@@ -59,6 +59,7 @@ import tempfile
 import zipfile
 import zlib
 from pathlib import Path, PurePosixPath
+from types import SimpleNamespace
 
 import numpy as np
 import torch
@@ -641,10 +642,16 @@ def pytorch_fixtures():
     torch.manual_seed(0)
     torch.save(torch.nn.Linear(2, 3), "pt_module.pt")
     # Values saved beside a module's state dict, none of which a reader of the
-    # weights needs: dict keys of other libraries.
+    # weights needs: objects and dict keys of other libraries, an object that
+    # holds itself, as an OmegaConf node holds its parent, options and the dict
+    # of them, and the module the state dict is of.
     module = torch.nn.Linear(4, 1, bias=False)
     module.weight.data = torch.arange(4, dtype=torch.float32).view(1, 4)
+    itself, args = SimpleNamespace(), ap.Namespace(lr=0.5)
+    itself.parent = itself
     for name, beside in {
+        "numpy_scalars": [np.float64(0.5), np.float64(0.25)],
+        "itself": itself, "vars": [args, vars(args)], "module": module,
         "enum_key": {http.HTTPStatus.OK: 1}, "numpy_key": {np.int64(3): 1},
         "path_key": {PurePosixPath("a"): 1}, "nan_key": {float("nan"): 1},
     }.items():

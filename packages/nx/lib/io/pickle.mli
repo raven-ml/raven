@@ -3,16 +3,13 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** Pickles decoded with their calls as data. [Nx_io.Pytorch.decode] states the
-    language accepted, and this module the machine's own rules.
+(** Pickles decoded with their calls as data. [Nx_io.Pytorch] states the opcodes
+    accepted.
 
     The decoded value is a graph of {e nodes}, each made by one opcode and
-    numbered from 0 in the order the opcodes run. A node is {e complete} once
-    another node holds it: an opcode that sets a state, items or entries on a
-    complete node is refused. So the graph is acyclic, and each call's
-    arguments, state, items and entries are the ones Python passes when it runs
-    the pickle. Nothing is ever called. Decoding takes time and memory linear in
-    the pickle's length, and recurses nowhere. *)
+    numbered from 0. As in Python, the graph may be cyclic, and a node a call is
+    given may gain items after the call. Nothing is ever called. Decoding takes
+    time and memory linear in the pickle's length, and recurses nowhere. *)
 
 type value =
   | Null
@@ -34,38 +31,36 @@ and node = private {
   id : int;
   at : int;  (** The byte of the opcode that made the node. *)
   kind : kind;
-  mutable complete : bool;
+  mutable changed : int;  (** The byte of the last opcode that added to it. *)
 }
 
 (** The kinds of nodes. A dict's entries keep their order, and a key given twice
-    twice. *)
+    is twice. *)
 and kind =
   | Tuple of value array
-  | Frozenset of value array
-  | Bytearray of string
   | List of value Dynarray.t
-  | Dict of (value * value) Dynarray.t
   | Set of value Dynarray.t
-  | Persistent of value  (** A persistent id, as [BINPERSID] gives it. *)
+  | Dict of (value * value) Dynarray.t
+  | Bytearray of string
+  | Persistent of int  (** The persistent id of this index in [ids]. *)
   | Call of call
+  | New of value  (** An object [NEWOBJ] or [NEWOBJ_EX] makes of a class. *)
 
 and call = private {
   fn : value;
-  args : value;
-  kwargs : value option;
-  new_ : bool;
-  mutable state : value option;
+  args : value array;
   items : value Dynarray.t;
   entries : (value * value) Dynarray.t;
+  mutable built : bool;  (** Whether [BUILD] gives the result a state. *)
 }
-(** The type for calls: [fn] applied to the tuple [args], then [state], [items]
-    and [entries] set on the result. A [NEWOBJ] is [new_] of its class [fn], and
-    a [NEWOBJ_EX] passes [kwargs] too. *)
+(** The type for calls: [fn] applied to [args], then [items] and [entries] added
+    to the result. *)
 
 type decoded = {
   value : value;
   stop : int;  (** The position after the pickle's [STOP]. *)
   nodes : int;  (** The number of nodes. *)
+  ids : (int * value) array;  (** The persistent ids, each with its byte. *)
 }
 
 val decode : Storage.bytes -> pos:int -> decoded
@@ -73,4 +68,4 @@ val decode : Storage.bytes -> pos:int -> decoded
     must not be changed.
 
     Raises {!Fail.Malformed} naming the byte, counted from [pos], if the pickle
-    is malformed or uses an opcode [Nx_io.Pytorch.decode] refuses. *)
+    is malformed or uses an opcode [Nx_io.Pytorch] refuses. *)

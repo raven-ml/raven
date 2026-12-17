@@ -392,6 +392,7 @@ let open_in file =
 let entries archive = archive.entries
 let find archive name = Hashtbl.find_opt archive.names name
 let name e = e.record.name
+let size e = e.record.uncompressed_size
 
 type data = Stored of Rig.Buffer.t | Inflated of Rig.Buffer.t
 

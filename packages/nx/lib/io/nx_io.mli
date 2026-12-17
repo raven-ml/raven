@@ -736,35 +736,38 @@ end
     stream of pickles, then the storages in the order their keys list them. A
     load recognises either by its contents, and refuses a TorchScript archive,
     which [torch.jit.load] reads, and the tar archive of PyTorch before 0.1.10.
+    PyTorch compresses no entry. An archive that was compressed later loads if
+    its [data.pkl] has at most 2{^ 22} bytes, or the file's length if greater.
 
     A pickle may use pickletools' opcodes of protocols 1 to 5. It may not use
-    [POP], [POP_MARK] and [DUP], which discard or copy a value, [EXT1], [EXT2]
-    and [EXT4], which index the writer's registry, [NEXT_BUFFER], whose buffer
-    lies outside the file, [INST], [OBJ], or protocol 0's text opcodes, which
-    PyTorch cannot read a tensor with either. [INT] and [LONG], which protocol 1
-    writes bools and large ints with, are read, up to the 4300 digits
+    [EXT1], [EXT2] and [EXT4], which index the writer's registry, [NEXT_BUFFER],
+    whose buffer lies outside the file, [INST], [OBJ], or protocol 0's text
+    opcodes, which PyTorch cannot read a tensor with either. [INT] and [LONG],
+    which protocol 1 writes bools and large ints with, are read, up to the 4300
+    digits
     {{:https://docs.python.org/3/library/stdtypes.html#int-max-str-digits}
-     Python reads}. A value may not gain a state, items or entries once
-    another holds it, so none is cyclic.
+     Python reads}.
 
     A decoder runs nothing. It reads a closed set of calls, the {e vocabulary},
-    as the values they build: [collections.OrderedDict] and [Counter] as dicts,
-    [builtins.set] and [frozenset] as sets, [complex], [_codecs.encode], [bytes]
-    and [bytearray], and [torch.Size] as a tuple; and
-    [torch._utils._rebuild_tensor], [_v2], [_v3] and [_rebuild_parameter] as
-    tensors, with empty [backward_hooks] and [metadata]. A call of the
-    vocabulary given anything else is refused. Any other call is an {e opaque}
-    value, {!Pytorch.Object}, which keeps its callable's name. Globals read as
-    Python 3 reads them, Python 2's [__builtin__] and [copy_reg] as [builtins]
-    and [copyreg].
+    as the values they build:
+    - [collections.OrderedDict] and [Counter] as dicts;
+    - [torch.Size] as a tuple, [builtins.set] and [frozenset] as sets, and
+      [complex], [bytes], [bytearray] and [_codecs.encode] as their values;
+    - [torch._utils._rebuild_tensor], [_v2], [_v3] and [_rebuild_parameter] as
+      tensors, with empty [backward_hooks] and [metadata].
 
-    {b What a decoder returns.} Each tensor is exactly what its call and storage
-    describe. Running an opaque call could change other values, as code that
-    replaced PyTorch's own functions would. A decoder assumes that such a call
-    builds a new object from what it is given and changes nothing else, no
-    global included, and refuses a file where it could change a value it was
-    not given: a dict, list, set, object, tensor or storage given to it, or
-    given as a state, must be reachable only through it.
+    It refuses a call of the vocabulary that is given anything else. Any other
+    call, such as a numpy scalar's, a config's or a module's, is an {e opaque}
+    value, {!Pytorch.Object}, which keeps its callable's name alone. What it is
+    given is not read, so an object there that holds itself does not refuse the
+    file. Globals read as Python 3 reads them, Python 2's [__builtin__] and
+    [copy_reg] as [builtins] and [copyreg].
+
+    Each value is what the file holds, as it was saved. Running an opaque call
+    could change it: a class may write a dict, list or tensor that it is given
+    and that the value also holds elsewhere, as PyTorch's optimizers add the
+    options a later version gained to their parameter groups. A decoder shows it
+    unchanged.
 
     {b Tensors.} A tensor is a view of its storage. A storage's persistent ids
     must state one dtype and its entry's length, unless it is empty. It decodes
@@ -796,9 +799,11 @@ end
     | None -> failwith "student.pt: no model"
     ]} *)
 module Pytorch : sig
-  (** The type for Python values. A value holds once each tuple, list, set or
-      dict that the file holds in two values, or twice in one, so a walk that
-      does not expand a {!Ref} takes time linear in the file's length. *)
+  (** The type for Python values. A value that the file holds in two places is
+      one value, held in both: a donation of a tensor held twice ends it in both
+      ({!Nx.donate}). Counted at each place that holds it, a value has at most
+      2{^ 26} values in it, or the pickle's length if greater, so a walk of one
+      ends soon, and it nests at most 10 000 deep, so a walk may recurse. *)
   type value =
     | Null  (** [None]. *)
     | Bool of bool
@@ -815,7 +820,9 @@ module Pytorch : sig
     | Bytes of string  (** A [bytes] or a [bytearray]. *)
     | Tuple of value list
     | List of value list
-    | Set of value list  (** A [set] or a [frozenset], in the file's order. *)
+    | Set of value list
+        (** A [set] or a [frozenset], in the file's order. An element given
+            twice, which Python never writes, is twice. *)
     | Dict of (value * value) list
         (** A dict, an [OrderedDict] or a [Counter], in insertion order. An
             [OrderedDict]'s attributes, such as a state dict's [_metadata], are
@@ -827,58 +834,41 @@ module Pytorch : sig
         (** A global no call applies, by its dotted name, as
             ["torch.float32"]. *)
     | Object of string
-        (** An opaque value, by the dotted name of the global its call
-            applies, as ["argparse.Namespace"], or of the call that made its
-            callable. An object the pickle's [NEWOBJ] makes is named by its
-            class. *)
-    | Shared of int * value
-        (** A tuple, list, set or dict that the file holds in two values, or
-            twice in one, where a depth-first walk of the value first meets
-            it, a dict's key before its value. The numbers count from 0 in
-            that order. *)
-    | Ref of int
-        (** The {!Shared} value of this number, at each later place that
-            holds it. *)
+        (** An opaque value, by the dotted name of the global its call applies,
+            as ["argparse.Namespace"], or of the call that made its callable. An
+            object the pickle's [NEWOBJ] makes is named by its class. *)
 
   val tensors : value -> Nx.host Archive.t
   (** [tensors v] is the archive of [v]'s tensors, each named by its path from
       [v]: a dict's string or [Int] key, or a list's or a tuple's index in
       decimal, joined by dots, as ["model.layers.0.weight"]. A tensor the file
-      shares is under each of its paths. Nothing is copied. It takes time
-      linear in [v]'s size, its {!Ref}s unexpanded, and in its names' total
-      length, which may be quadratic in the file's.
+      holds twice is under both its paths. Nothing is copied. It takes time
+      linear in [v]'s size and in its names' total length.
 
       Raises [Failure] naming the path:
-      - if [v] holds an {!Object}, whether or not its call was given a
-        tensor, since an [Object] keeps only its name: apply [tensors] to the
-        value that holds the weights, such as a state dict;
-      - if a {!Ref} refers to a {!Shared} that holds a tensor, which would
-        have two names, or to one [v] does not hold;
+      - if [v] holds an {!Object}, whether or not its call was given a tensor,
+        since an [Object] keeps only its name: apply [tensors] to the value that
+        holds the weights, such as a state dict;
       - if a tensor lies under a key that is not a string or an [Int], or in a
         set;
       - if two tensors have one name, as ["a.b"] for
         [{"a.b": x, "a": {"b": y}}], or a tensor has the empty name, as [v]
-        itself or one under the key [""] has. *)
+        itself or one under the key [""] has;
+      - if the names have more than 2{^ 24} bytes in all, where the message
+        names no path. *)
 
   val find : string list -> value -> value option
-  (** [find path v] is the value at [path] from [v], each step the value of
-      a dict's [String] key, as Python's [v[k1][k2]] reads it, or [None] if
-      a dict on the way has no such key. A {!Shared} value reads as the
-      value it holds, and a {!Ref} as the [Shared] value of its number in
-      [v], so the result is neither. [find [] v] is [v] so read. A value
-      found may hold [Ref]s to [Shared] values outside it, so a path is
-      read from the value the load returned, whole: [find (a @ b) v], not
-      [find b] of [find a v]. Only a
-      [String] key is a step: the keys [Int 1] and [Bytes "a"] are not the
-      steps ["1"] and ["a"]. It takes time linear in the dicts on the way,
-      and in [v]'s size, its [Ref]s unexpanded, for each [Ref] it meets.
+  (** [find path v] is the value at [path] from [v], each step the value of a
+      dict's [String] key, as Python's [v[k1][k2]] reads it, or [None] if a dict
+      on the way has no such key. [find [] v] is [Some v]. Only a [String] key
+      is a step: the keys [Int 1] and [Bytes "a"] are not the steps ["1"] and
+      ["a"]. It takes time linear in the dicts on the way.
 
       Raises [Failure] naming the path so far, as
       ["Nx_io.Pytorch.find: args: an object argparse.Namespace, not a dict"]:
       - if a step reaches a value that is not a dict;
       - if a dict has no such string but has a key that is an {!Object}, which
-        Python may find equal to it, as a numpy [str_] or an enum of strings;
-      - if a [Ref] refers to a [Shared] value [v] does not hold. *)
+        Python may find equal to it, as a numpy [str_] or an enum of strings. *)
 
   val decode : name:string -> Rig.Buffer.t -> (value, string) result
   (** [decode ~name b] is the value of the PyTorch checkpoint of bytes [b], as
@@ -886,15 +876,16 @@ module Pytorch : sig
 
       It is [Error] as {!section-errors} states, naming the entry and the
       pickle's byte where it applies, as
-      ["data.pkl: byte 1874: POP discards a value"]:
+      ["data.pkl: byte 1874: a tensor saved with backward hooks"]:
       - if the file is neither format, or is a TorchScript or tar archive;
-      - if a pickle is malformed, uses an opcode it may not or adds to a value
-        another holds;
-      - if a call of the vocabulary is given what it does not take, or a value
-        given to an opaque call or as a state is reachable elsewhere;
+      - if a pickle is malformed, is longer than {!Pytorch} states, uses an
+        opcode it may not, or names a global or a storage in more than 1024
+        bytes;
+      - if the value holds itself, or is larger or deeper than
+        {!Pytorch.type-value} states;
+      - if a call of the vocabulary is given what it does not take;
       - if a storage's ids, entry, length, dtype or byte order are not as
-        {!Pytorch} states, a legacy view's key names two views or a storage, or
-        a tensor's view reaches past its storage;
+        {!Pytorch} states, or a tensor's view reaches past its storage;
       - if a checksum does not match its entry. *)
 end
 

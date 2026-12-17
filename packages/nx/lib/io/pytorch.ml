@@ -7,18 +7,6 @@
   its pickle's vocabulary).
   ---------------------------------------------------------------------------*)
 
-(*= A load runs in passes over the pickle's nodes, each a loop with its own
-    stack, so none recurses:
-
-    decode       Pickle.decode     bytes -> nodes, calls as data
-    interpret    children first    each node's meaning
-    exclusivity  parents first     who may reach a mutable node
-    exposure     parents first     the nodes the value holds, and how often
-    first paths  depth first       where a shared value appears in full
-    storages     once each         mapped or read into memory
-    build        children first    the value returned
-*)
-
 module A = Nx_array
 module B = Rig.Buffer
 module D = Nx_array.Dtype
@@ -41,8 +29,6 @@ type value =
   | Tensor of Nx.host Nx.packed
   | Global of string
   | Object of string
-  | Shared of int * value
-  | Ref of int
 
 (* Dtypes *)
 
@@ -144,634 +130,64 @@ let fail ctx at fmt = Fail.malformedf ("%s: byte %d: " ^^ fmt) ctx at
 
 (* Storages *)
 
-(* A storage, by its key: the class and the count its first persistent id
-   states, the views over it the value returned holds, the widest alignment and
-   the components they read it at, and its memory once loaded. *)
+(* A storage, by its key: the dtype and the count its first persistent id
+   states, how many ids name it and how many tensors read it so far, its record
+   in the file, and its elements in memory of its own, in the host's byte
+   order. *)
 type storage = {
   key : string;
-  class_ : string;
+  dtype : dtype;
   numel : int;
-  mutable uses : int;
-  mutable align : int;
-  mutable parts : int list;
-  mutable token : int;
-  mutable memory : memory option;
+  mutable ids : int;
+  mutable views : int;
+  record : Zip.data Lazy.t;
+  own : B.t Lazy.t;
 }
 
-and memory = Mapped of B.t | Own of B.t
+(* A persistent id's storage: bytes [first] to [first + length] of its record,
+   as a legacy id's view of it names them, of [dtype]. *)
+type sref = { storage : storage; first : int; length : int; dtype : dtype }
 
-(* A persistent id's storage: bytes [first] to [first + length] of a key's
-   record, as a legacy id's view of another names them, at a class's dtype. *)
-type sref = { storage : storage; first : int; length : int; dtype : string }
+(* What a persistent id names. The legacy format also gives a module's class
+   one, which has its source beside it. *)
+type id = Storage of sref | Class of P.value
+
+type loader = {
+  ctx : string;
+  swap : bool;  (** Whether the storages are of the other byte order. *)
+  ids : id array;
+  nodes : progress array;  (** By their numbers. *)
+  mutable size : int;  (** The values read, one read twice counted twice. *)
+  max_size : int;
+  mutable deepest : int;  (** The depth reached in the value being read. *)
+}
+
+(* A value read has [size] values in it and nests [height] deep. *)
+and progress =
+  | Unread
+  | Reading
+  | Read of { value : value; size : int; height : int }
 
 let dtype_of ctx at name =
   match List.assoc_opt name dtypes with
   | Some d -> d
-  | None -> fail ctx at "the dtype torch.%s" name
+  | None -> fail ctx at "the dtype torch.%s, which is not known" name
 
-(* What a node means. *)
-type interp =
-  | Data  (** A tuple, list, dict, set, frozenset or bytearray, as it is. *)
-  | Storage_of of sref
-  | View of view
-  | Same of int  (** [_rebuild_parameter] of the tensor of a node. *)
-  | Odict
-  | Counter of P.value option
-  | Pyset of P.value option
-  | Complex_of of Complex.t
-  | Bytes_of of string
-  | Bytearray_of of string
-  | Size of P.value
-  | Opaque of string
-
-and view = {
-  sref : sref;
-  dt : dtype;
-  offset : int;  (** In elements, from the record's first byte. *)
-  shape : int array;
-  strides : int array;
-}
-
-(* Values of the pickle *)
-
-let children (n : P.node) f =
-  match n.kind with
-  | Tuple a | Frozenset a -> Array.iter f a
-  | Bytearray _ -> ()
-  | List d | Set d -> Dynarray.iter f d
-  | Dict d ->
-      Dynarray.iter
-        (fun (k, v) ->
-          f k;
-          f v)
-        d
-  | Persistent v -> f v
-  | Call c ->
-      f c.fn;
-      f c.args;
-      Option.iter f c.kwargs;
-      Option.iter f c.state;
-      Dynarray.iter f c.items;
-      Dynarray.iter
-        (fun (k, v) ->
-          f k;
-          f v)
-        c.entries
-
-(* [order root count] is the nodes reachable from [root], parents before
-   children: the reverse of a post-order, found with an explicit stack. *)
-let order root count =
-  let seen = Bytes.make count '\000' in
-  let post = Dynarray.create () in
-  let stack = Stack.create () in
-  (match root with P.Node n -> Stack.push (`Enter n) stack | _ -> ());
-  while not (Stack.is_empty stack) do
-    match Stack.pop stack with
-    | `Exit n -> Dynarray.add_last post n
-    | `Enter (n : P.node) ->
-        if Bytes.get seen n.id = '\000' then begin
-          Bytes.set seen n.id '\001';
-          Stack.push (`Exit n) stack;
-          children n (fun c ->
-              match c with
-              | P.Node c when Bytes.get seen c.id = '\000' ->
-                  Stack.push (`Enter c) stack
-              | _ -> ())
-        end
-  done;
-  let n = Dynarray.length post in
-  Array.init n (fun i -> Dynarray.get post (n - 1 - i))
-
-(* Interpretation *)
-
-type loader = {
-  ctx : string;
-  legacy : bool;
-  storages : (string, storage) Hashtbl.t;
-  views : (string, sref) Hashtbl.t;  (** A legacy id's views, by their key. *)
-  interp : interp array;
-}
-
-let interp_of l = function P.Node n -> Some l.interp.(n.id) | _ -> None
-let tuple = function P.Node { kind = Tuple a; _ } -> Some a | _ -> None
-
-let ints l at v =
-  let a =
-    match (tuple v, interp_of l v) with
-    | Some a, Some Data -> a
-    | _, Some (Size s) -> Option.get (tuple s)
-    | _ -> fail l.ctx at "a shape or strides that are no tuple"
-  in
-  Array.map
-    (function
-      | P.Int i when i >= 0 -> i
-      | _ -> fail l.ctx at "a shape or strides that are not natural numbers")
-    a
-
-(* The entries of a dict or an [OrderedDict], keys and values in turn. *)
-let entries l v =
-  let flat d =
-    Array.concat (List.map (fun (k, v) -> [| k; v |]) (Dynarray.to_list d))
-  in
-  match (v, interp_of l v) with
-  | P.Node { kind = Dict d; _ }, _ -> Some (flat d)
-  | P.Node { kind = Call c; _ }, Some Odict -> Some (flat c.entries)
-  | _ -> None
-
-(* An empty dict: what torch writes for a tensor's hooks and metadata. *)
-let empty l v =
-  match (v, interp_of l v) with
-  | P.Null, _ -> true
-  | P.Node { kind = Call c; _ }, Some Odict ->
-      Dynarray.length c.entries = 0 && Option.is_none c.state
-  | _ -> ( match entries l v with Some [||] -> true | _ -> false)
-
+(* [storage_class ctx at name] is the dtype of the storage class [name]. *)
 let storage_class ctx at name =
-  if List.mem name untyped then "uint8"
+  if List.mem name untyped then Nx (Any Uint8)
   else
     let class_ =
       match String.rindex_opt name '.' with
       | Some i when List.mem (String.sub name 0 i) [ "torch"; "torch.cuda" ] ->
           String.sub name (i + 1) (String.length name - i - 1)
-      | _ -> fail ctx at "the storage class %s" name
+      | _ -> fail ctx at "the storage class %s, which is not known" name
     in
     match List.assoc_opt class_ storage_classes with
-    | Some d -> d
-    | None -> fail ctx at "the storage class %s" name
+    | Some d -> dtype_of ctx at d
+    | None -> fail ctx at "the storage class %s, which is not known" name
 
-(* [storage l at ~class_ ~key ~numel] is the storage [key], whose ids must all
-   state one class and count unless it is empty, as torch's own save allows. The
-   count's bytes are checked to fit an [int] first. *)
-let storage l at ~class_ ~key ~numel =
-  let w = width (dtype_of l.ctx at class_) in
-  if Hashtbl.mem l.views key then
-    fail l.ctx at "storage %S, which a view's key also names" key;
-  match Hashtbl.find_opt l.storages key with
-  | None ->
-      let s =
-        {
-          key;
-          class_;
-          numel;
-          uses = 0;
-          align = 1;
-          parts = [];
-          token = min_int;
-          memory = None;
-        }
-      in
-      Hashtbl.add l.storages key s;
-      s
-  | Some s ->
-      let w' = width (dtype_of l.ctx at s.class_) in
-      if
-        (s.class_ <> class_ || s.numel <> numel)
-        && (s.numel * w' > 0 || numel * w > 0)
-      then fail l.ctx at "storage %S named with two dtypes or lengths" key;
-      s
-
-(* A persistent id: [("storage", class, key, location, numel)], and in the
-   legacy format after it [None] or a view [(key, offset, size)] of the storage,
-   in elements. torch reads a view key once and keeps what it first read under
-   it ([_legacy_load]), so a view key named again with another storage, offset,
-   size or dtype, or that names a storage, is refused: the two readings would
-   differ. *)
-let persistent l at pid =
-  let fields = match tuple pid with Some a -> a | None -> [||] in
-  let class_, key, numel, view =
-    match fields with
-    | [| P.String "storage"; P.Global c; P.String key; P.String _; P.Int n |]
-      when (not l.legacy) && n >= 0 ->
-        (c, key, n, P.Null)
-    | [| P.String "storage"; P.Global c; P.String key; P.String _; P.Int n; v |]
-      when l.legacy && n >= 0 ->
-        (c, key, n, v)
-    | _ -> fail l.ctx at "a persistent id that names no storage"
-  in
-  let class_ = storage_class l.ctx at class_ in
-  let w = width (dtype_of l.ctx at class_) in
-  if numel > max_int / w then
-    fail l.ctx at "a storage of more bytes than an int counts";
-  let s = storage l at ~class_ ~key ~numel in
-  match view with
-  | P.Null -> { storage = s; first = 0; length = numel * w; dtype = class_ }
-  | v -> (
-      match tuple v with
-      | Some [| P.String view; P.Int offset; P.Int size |]
-        when offset >= 0 && size >= 0 && offset <= numel
-             && size <= numel - offset -> (
-          let r =
-            {
-              storage = s;
-              first = offset * w;
-              length = size * w;
-              dtype = class_;
-            }
-          in
-          if Hashtbl.mem l.storages view then
-            fail l.ctx at "view %S, which a storage's key also names" view;
-          match Hashtbl.find_opt l.views view with
-          | None ->
-              Hashtbl.add l.views view r;
-              r
-          | Some r' ->
-              if
-                r'.storage != s || r'.first <> r.first || r'.length <> r.length
-                || r'.dtype <> r.dtype
-              then
-                fail l.ctx at
-                  "view %S named with another storage, offset, size or dtype"
-                  view;
-              r')
-      | _ -> fail l.ctx at "a storage view that does not lie in its storage")
-
-(* [layout v] is [v]'s layout over its storage's record. A dtype nx lacks reads
-   its elements' bytes, so positions, strides and shape gain a factor or an axis
-   of its width, each checked to fit an [int].
-
-   Raises [Invalid_argument] if they do not, or as [Layout.v] does. *)
-let layout (v : view) =
-  let shape, strides, offset =
-    match v.dt with
-    | Nx _ | Raw { bytes = 1; _ } -> (v.shape, v.strides, v.offset)
-    | Raw { bytes = k; _ } ->
-        let scale x = if x > max_int / k then invalid_arg "scale" else x * k in
-        ( Array.append v.shape [| k |],
-          Array.append (Array.map scale v.strides) [| 1 |],
-          scale v.offset )
-  in
-  L.v ~offset ~strides:(Iarray.of_array strides) (Iarray.of_array shape)
-
-(* [rebuild l at sref ~dt offset size stride] is the view a rebuild call makes,
-   checked to lie in its storage. *)
-let rebuild l at sref ~dt offset shape strides =
-  let w = width dt in
-  let past () = fail l.ctx at "a view that reaches past its storage" in
-  if sref.first mod w <> 0 then
-    fail l.ctx at "a view at no multiple of its elements' size";
-  if Array.length shape <> Array.length strides then
-    fail l.ctx at "a shape and strides of different lengths";
-  Option.iter (fail l.ctx at "%s") (L.refusal (Iarray.of_array shape));
-  if offset > max_int - (sref.first / w) then past ();
-  let v = { sref; dt; offset = (sref.first / w) + offset; shape; strides } in
-  let l' = try layout v with Invalid_argument _ -> past () in
-  (* The layout counts positions in elements, of a byte for a dtype nx lacks. *)
-  let size = match dt with Nx _ -> w | Raw _ -> 1 in
-  let _, hi = L.span l' in
-  if hi > (sref.first + sref.length) / size then past ();
-  v
-
-let latin1 ctx at s =
-  let b = Buffer.create (String.length s) in
-  let rec go i =
-    if i < String.length s then begin
-      let d = String.get_utf_8_uchar s i in
-      let u = Uchar.to_int (Uchar.utf_decode_uchar d) in
-      if (not (Uchar.utf_decode_is_valid d)) || u > 0xff then
-        fail ctx at "a string latin-1 does not encode";
-      Buffer.add_char b (Char.chr u);
-      go (i + Uchar.utf_decode_length d)
-    end
-  in
-  go 0;
-  Buffer.contents b
-
-let latin1_names = [ "latin1"; "latin-1" ]
-
-(* The rebuild calls' arguments: storage, offset, size and stride; then for v2
-   [requires_grad] and hooks, for v3 a dtype too, and optional metadata. *)
-let tensor_call l at name args =
-  let storage_of v =
-    match (v, interp_of l v) with
-    | P.Node _, Some (Storage_of s) -> s
-    | _ -> fail l.ctx at "%s of a value that is no storage" name
-  in
-  let offset = function
-    | P.Int i when i >= 0 -> i
-    | _ -> fail l.ctx at "a storage offset that is not a natural number"
-  in
-  let flag = function
-    | P.Bool _ -> ()
-    | _ -> fail l.ctx at "a requires_grad that is no bool"
-  in
-  let hooks v =
-    if not (empty l v) then fail l.ctx at "a tensor saved with backward hooks"
-  in
-  let metadata v =
-    if not (empty l v) then
-      fail l.ctx at "a tensor's metadata, such as its conjugate or negative bit"
-  in
-  let view s off size stride ~dt =
-    View (rebuild l at s ~dt (offset off) (ints l at size) (ints l at stride))
-  in
-  let class_dt s = dtype_of l.ctx at s.dtype in
-  match (name, args) with
-  | "_rebuild_tensor", [| s; off; size; stride |] ->
-      let s = storage_of s in
-      view s off size stride ~dt:(class_dt s)
-  | "_rebuild_tensor_v2", [| s; off; size; stride; rg; h |] ->
-      flag rg;
-      hooks h;
-      let s = storage_of s in
-      view s off size stride ~dt:(class_dt s)
-  | "_rebuild_tensor_v2", [| s; off; size; stride; rg; h; m |] ->
-      flag rg;
-      hooks h;
-      metadata m;
-      let s = storage_of s in
-      view s off size stride ~dt:(class_dt s)
-  | ( "_rebuild_tensor_v3",
-      ( [| s; off; size; stride; rg; h; dt |]
-      | [| s; off; size; stride; rg; h; dt; _ |] ) ) ->
-      flag rg;
-      hooks h;
-      if Array.length args = 8 then metadata args.(7);
-      let dt =
-        match dt with
-        | P.Global g when String.starts_with ~prefix:"torch." g ->
-            dtype_of l.ctx at (String.sub g 6 (String.length g - 6))
-        | _ -> fail l.ctx at "a dtype that is no global"
-      in
-      view (storage_of s) off size stride ~dt
-  | "_rebuild_parameter", [| data; rg; h |] -> (
-      flag rg;
-      hooks h;
-      match (data, interp_of l data) with
-      | P.Node d, Some (View _ | Same _) -> Same d.id
-      | _ -> fail l.ctx at "a Parameter of a value that is no tensor")
-  | _ -> fail l.ctx at "torch._utils.%s with arguments it does not take" name
-
-let rebuilds =
-  [
-    "torch._utils._rebuild_tensor";
-    "torch._utils._rebuild_tensor_v2";
-    "torch._utils._rebuild_tensor_v3";
-    "torch._utils._rebuild_parameter";
-  ]
-
-(* [call l at c] is what the call [c] means: a value of the vocabulary, refused
-   if it has an argument, a state, items or entries its global does not take, or
-   an opaque value. *)
-let call l at (c : P.call) =
-  let args = Option.get (tuple c.args) in
-  let bare () =
-    Option.is_none c.state
-    && Dynarray.length c.items = 0
-    && Dynarray.length c.entries = 0
-    && Option.is_none c.kwargs
-  in
-  let wrong g = fail l.ctx at "%s with what it does not take" g in
-  (* Bytes, as a pickle holds them or as protocol 2's [_codecs.encode] spells
-     them. *)
-  let bytes = function
-    | P.Bytes b -> Some b
-    | v -> ( match interp_of l v with Some (Bytes_of b) -> Some b | _ -> None)
-  in
-  let name_of = function
-    | P.Global g -> g
-    | P.Node _ as v -> (
-        match interp_of l v with
-        | Some (Opaque name) -> name
-        | _ -> fail l.ctx at "a call of a value that is not callable")
-    | _ -> fail l.ctx at "a call of a value that is not callable"
-  in
-  if c.new_ then Opaque (name_of c.fn)
-  else
-    match c.fn with
-    | P.Global ("collections.OrderedDict" as g) ->
-        let state_ok =
-          match c.state with None -> true | Some v -> entries l v <> None
-        in
-        if
-          Array.length args > 0
-          || Dynarray.length c.items > 0
-          || (not state_ok) || Option.is_some c.kwargs
-        then wrong g;
-        Odict
-    | P.Global ("collections.Counter" as g) -> (
-        if not (bare ()) then wrong g;
-        match args with
-        | [||] -> Counter None
-        | [| d |] when entries l d <> None -> Counter (Some d)
-        | _ -> wrong g)
-    | P.Global (("builtins.set" | "builtins.frozenset") as g) -> (
-        if not (bare ()) then wrong g;
-        match args with
-        | [||] -> Pyset None
-        | [| P.Node { kind = List _ | Tuple _; _ } as v |] -> Pyset (Some v)
-        | _ -> wrong g)
-    | P.Global ("builtins.complex" as g) -> (
-        let number = function
-          | P.Int i -> Float.of_int i
-          | P.Float f -> f
-          | _ -> wrong g
-        in
-        if not (bare ()) then wrong g;
-        match args with
-        | [| re; im |] -> Complex_of { re = number re; im = number im }
-        | _ -> wrong g)
-    | P.Global ("_codecs.encode" as g) -> (
-        if not (bare ()) then wrong g;
-        match args with
-        | [| P.String s; P.String e |] when List.mem e latin1_names ->
-            Bytes_of (latin1 l.ctx at s)
-        | _ -> wrong g)
-    | P.Global ("builtins.bytes" as g) -> (
-        if not (bare ()) then wrong g;
-        match args with
-        | [||] -> Bytes_of ""
-        | [| b |] when bytes b <> None -> Bytes_of (Option.get (bytes b))
-        | _ -> wrong g)
-    | P.Global ("builtins.bytearray" as g) -> (
-        if not (bare ()) then wrong g;
-        match args with
-        | [||] -> Bytearray_of ""
-        | [| b |] when bytes b <> None -> Bytearray_of (Option.get (bytes b))
-        | [| P.String s; P.String e |] when List.mem e latin1_names ->
-            Bytearray_of (latin1 l.ctx at s)
-        | _ -> wrong g)
-    | P.Global ("torch.Size" as g) -> (
-        if not (bare ()) then wrong g;
-        match args with
-        | [| v |] when tuple v <> None ->
-            ignore (ints l at v);
-            Size v
-        | _ -> wrong g)
-    | P.Global g when List.mem g rebuilds ->
-        let name = String.sub g 13 (String.length g - 13) in
-        if Option.is_some c.state then
-          fail l.ctx at "a tensor that BUILD gives a state";
-        if not (bare ()) then wrong g;
-        tensor_call l at name args
-    | fn -> Opaque (name_of fn)
-
-let interpret l (n : P.node) =
-  match n.kind with
-  | Tuple _ | Frozenset _ | Bytearray _ | List _ | Dict _ | Set _ -> Data
-  | Persistent pid -> Storage_of (persistent l n.at pid)
-  | Call c -> call l n.at c
-
-(* Exclusivity *)
-
-(* Whether a node's value is one a call could change: a dict, list, set,
-   bytearray, object, tensor or storage. *)
-let mutable_ (n : P.node) = function
-  | Data -> ( match n.kind with Tuple _ | Frozenset _ -> false | _ -> true)
-  | Complex_of _ | Bytes_of _ | Size _ -> false
-  | Storage_of _ | View _ | Same _ | Odict | Counter _ | Pyset _
-  | Bytearray_of _ | Opaque _ ->
-      true
-
-(* Every node reachable from what a call outside the vocabulary, or a state, is
-   given must be reachable only through it, where it reaches a mutable value. A
-   node's token names the innermost such call it lies under: the tokens of its
-   parents' edges must agree. Parents come first, so each node's token is final
-   when its children's are set. *)
-let exclusive l (order : P.node array) count =
-  let live = Bytes.make count '\000' in
-  for i = Array.length order - 1 downto 0 do
-    let n = order.(i) in
-    let alive = ref (mutable_ n l.interp.(n.id)) in
-    children n (function
-      | P.Node c when Bytes.get live c.id = '\001' -> alive := true
-      | _ -> ());
-    if !alive then Bytes.set live n.id '\001'
-  done;
-  let unset = min_int and none = -1 in
-  let token = Array.make count unset in
-  let by_id = Array.make count None in
-  Array.iter (fun (n : P.node) -> by_id.(n.id) <- Some n) order;
-  let name t =
-    match by_id.(t) with
-    | Some n -> (
-        match l.interp.(n.id) with Opaque name -> name | _ -> "a state")
-    | None -> "a call"
-  in
-  let given at t t' =
-    let t = if t >= 0 then t else t' in
-    fail l.ctx at "a value given to %s is reachable elsewhere" (name t)
-  in
-  if Array.length order > 0 then token.(order.(0).id) <- none;
-  Array.iter
-    (fun (n : P.node) ->
-      let own = token.(n.id) in
-      let edge child =
-        match (l.interp.(n.id), n.kind) with
-        | Opaque _, _ -> n.id
-        | Odict, Call { state = Some (P.Node s); _ } when s == child -> n.id
-        | _ -> own
-      in
-      children n (fun c ->
-          match c with
-          | P.Node c when Bytes.get live c.id = '\001' ->
-              let t = edge c in
-              if token.(c.id) = unset then token.(c.id) <- t
-              else if token.(c.id) <> t then given c.at t token.(c.id)
-          | _ -> ());
-      match l.interp.(n.id) with
-      | Storage_of { storage = s; _ } ->
-          if s.token = unset then s.token <- own
-          else if s.token <> own then given n.at own s.token
-      | _ -> ())
-    order
-
-(* Exposure *)
-
-(* [kids l n] is the value's children of a node, in the order the value holds
-   them, keys and values in turn for a dict. *)
-let kids l (n : P.node) =
-  let of_list = function
-    | P.Node { kind = Tuple a; _ } -> a
-    | P.Node { kind = List d; _ } -> Dynarray.to_array d
-    | _ -> [||]
-  in
-  match (l.interp.(n.id), n.kind) with
-  | Data, (Tuple a | Frozenset a) -> a
-  | Data, (List d | Set d) -> Dynarray.to_array d
-  | Data, Dict _ | Odict, _ -> Option.get (entries l (P.Node n))
-  | Counter (Some d), _ -> Option.get (entries l d)
-  | Pyset (Some v), _ | Size v, _ -> of_list v
-  | _ -> [||]
-
-(* Whether a node's value is a container: a tuple, list, set or dict. *)
-let container l (n : P.node) =
-  match (l.interp.(n.id), n.kind) with
-  | Data, Bytearray _ -> false
-  | (Data | Odict | Counter _ | Pyset _ | Size _), _ -> true
-  | _ -> false
-
-(* [expose l order count] is, for each node the value holds, its children, and
-   the number of its parents' edges. A storage counts the views and values over
-   it, and the alignment and components they read it at. *)
-let expose l (order : P.node array) count =
-  let held = Array.make count None in
-  let parents = Array.make count 0 in
-  if Array.length order > 0 then held.(order.(0).id) <- Some (kids l order.(0));
-  let use s dt =
-    s.uses <- s.uses + 1;
-    s.align <- Int.max s.align (alignment dt);
-    if not (List.mem (part dt) s.parts) then s.parts <- part dt :: s.parts
-  in
-  let hold (n : P.node) =
-    if Option.is_none held.(n.id) then held.(n.id) <- Some (kids l n)
-  in
-  Array.iter
-    (fun (n : P.node) ->
-      match held.(n.id) with
-      | None -> ()
-      | Some ks -> (
-          Array.iter
-            (function
-              | P.Node c ->
-                  parents.(c.id) <- parents.(c.id) + 1;
-                  hold c
-              | _ -> ())
-            ks;
-          match l.interp.(n.id) with
-          | Storage_of r -> use r.storage (dtype_of l.ctx n.at r.dtype)
-          | View v -> use v.sref.storage v.dt
-          | Same d -> held.(d) <- Some [||]
-          | _ -> ()))
-    order;
-  (held, parents)
-
-(* [first_paths l root held parents count] numbers each container that two edges
-   reach, in the order a depth-first walk of the value meets it, and gives the
-   edge, a parent and a child's index, where the walk first meets it: there it
-   is [Shared], and elsewhere a [Ref]. *)
-let first_paths l root held parents count =
-  let shared = Array.make count (-1) in
-  let first = Array.make count (-1, -1) in
-  let seen = Bytes.make count '\000' in
-  let next = ref 0 in
-  let stack = Stack.create () in
-  (match root with
-  | P.Node n ->
-      Bytes.set seen n.id '\001';
-      Stack.push (n, ref 0) stack
-  | _ -> ());
-  while not (Stack.is_empty stack) do
-    let n, i = Stack.top stack in
-    let ks = Option.value ~default:[||] held.(n.id) in
-    if !i >= Array.length ks then ignore (Stack.pop stack)
-    else begin
-      let k = !i in
-      incr i;
-      match ks.(k) with
-      | P.Node c when Bytes.get seen c.id = '\000' ->
-          Bytes.set seen c.id '\001';
-          if parents.(c.id) >= 2 && container l c then begin
-            shared.(c.id) <- !next;
-            incr next;
-            first.(c.id) <- (n.id, k)
-          end;
-          Stack.push (c, ref 0) stack
-      | _ -> ()
-    end
-  done;
-  (shared, first)
-
-(* Storages' memory *)
+let bytes_of = function Zip.Stored b | Zip.Inflated b -> b
 
 (* [own ~part src] is a copy of [src] in new host memory, with the bytes of each
    [part]-byte component reversed when [part] exceeds one: the elements in the
@@ -783,158 +199,363 @@ let own ~part src =
   else
     Storage.read src (fun s ->
         B.write dst Bigarray.int8_unsigned (fun d ->
-            for i = 0 to (n / part) - 1 do
-              for j = 0 to part - 1 do
-                Bigarray.Array1.unsafe_set d
-                  ((i * part) + j)
-                  (Bigarray.Array1.unsafe_get s ((i * part) + part - 1 - j))
-              done
+            for i = 0 to (n / part * part) - 1 do
+              let mirror = i - (i mod part) + (part - 1 - (i mod part)) in
+              Bigarray.Array1.unsafe_set d i
+                (Bigarray.Array1.unsafe_get s mirror)
             done));
   dst
 
-(* [load_storage l ~swap s data] gives [s] its memory from its record [data]:
-   mapped where the record is stored, in the host's byte order and aligned for
-   every view of it, and read once into memory of its own otherwise. *)
-let load_storage l ~swap s (data : Zip.data) =
-  let class_ = dtype_of l.ctx 0 s.class_ in
-  let b = match data with Zip.Stored b | Zip.Inflated b -> b in
-  if B.length b <> s.numel * width class_ then
-    Fail.malformedf "storage %S: %d bytes, %d for its persistent id" s.key
-      (B.length b)
-      (s.numel * width class_);
+(* The longest key of a storage: torch's are numbers. An id may state a long one
+   in a few bytes, and each is looked up. *)
+let max_key = 1024
+
+(* [storages ~ctx ~legacy ~swap record ids] is the storages by their keys and
+   what each persistent id names. An id is [("storage", class, key, location,
+   numel)], and in the legacy format has after it [None] or a view [(key,
+   offset, size)] of the storage, in elements. The ids of a storage must all
+   state one class and count unless it is empty, as torch's own save allows. *)
+let storages ~ctx ~legacy ~swap record ids =
+  let table = Hashtbl.create ~random:true 64 in
+  let storage at key dtype numel =
+    let width = width dtype in
+    if String.length key > max_key then
+      fail ctx at "a storage's key of more than %d bytes" max_key;
+    if numel > max_int / width then
+      fail ctx at "a storage of more bytes than an int counts";
+    let new_storage () =
+      let record =
+        lazy
+          (let data = record key in
+           let length = B.length (bytes_of data) in
+           if length <> numel * width then
+             Fail.malformedf "storage %S: %d bytes, %d for its persistent id"
+               key length (numel * width);
+           data)
+      in
+      let part = if swap then part dtype else 1 in
+      let own = lazy (own ~part (bytes_of (Lazy.force record))) in
+      { key; dtype; numel; ids = 0; views = 0; record; own }
+    in
+    let s =
+      match Hashtbl.find_opt table key with
+      | Some s -> s
+      | None ->
+          let s = new_storage () in
+          Hashtbl.add table key s;
+          s
+    in
+    if s.numel <> numel || (s.dtype <> dtype && numel > 0) then
+      fail ctx at "storage %S named with two dtypes or lengths" key;
+    s.ids <- s.ids + 1;
+    (s, width)
+  in
+  let storage_of at id =
+    let class_, key, numel, view =
+      match id with
+      | P.Node { kind = Tuple a; _ } -> (
+          match (a, legacy) with
+          | [| String "storage"; Global c; String k; String _; Int n |], false
+            when n >= 0 ->
+              (c, k, n, P.Null)
+          | [| String "storage"; Global c; String k; String _; Int n; v |], true
+            when n >= 0 ->
+              (c, k, n, v)
+          | _ -> fail ctx at "a persistent id that names no storage")
+      | _ -> fail ctx at "a persistent id that names no storage"
+    in
+    let dtype = storage_class ctx at class_ in
+    let storage, width = storage at key dtype numel in
+    match view with
+    | Null -> { storage; first = 0; length = numel * width; dtype }
+    | Node { kind = Tuple [| String _; Int offset; Int size |]; _ }
+      when offset >= 0 && size >= 0 && offset <= numel && size <= numel - offset
+      ->
+        { storage; first = offset * width; length = size * width; dtype }
+    | _ -> fail ctx at "a storage view that does not lie in its storage"
+  in
+  let id (at, id) =
+    match id with
+    | P.Node { kind = Tuple [| String "module"; class_; _; _ |]; _ } when legacy
+      ->
+        Class class_
+    | _ -> Storage (storage_of at id)
+  in
+  (table, Array.map id ids)
+
+(* Tensors *)
+
+(* [view l at r dt ~offset ~shape ~strides] is the tensor of [dt] elements laid
+   out over the storage [r], [offset] and [strides] in elements. A dtype nx
+   lacks reads its elements' bytes, so positions, strides and shape gain a
+   factor or an axis of its width. *)
+let view l at r dt ~offset ~shape ~strides =
+  let w = width dt and s = r.storage in
+  let past () = fail l.ctx at "a view that reaches past its storage" in
+  if r.first mod w <> 0 then
+    fail l.ctx at "a view at no multiple of its elements' size";
+  if List.length shape <> List.length strides then
+    fail l.ctx at "a shape and strides of different lengths";
+  let scale k x = if x > max_int / k then past () else x * k in
+  let any, size, shape, strides, offset =
+    match dt with
+    | Nx any -> (any, w, shape, strides, offset)
+    | Raw { bytes = 1; _ } -> (D.Any D.Uint8, 1, shape, strides, offset)
+    | Raw { bytes = k; _ } ->
+        ( D.Any D.Uint8,
+          1,
+          shape @ [ k ],
+          List.map (scale k) strides @ [ 1 ],
+          scale k offset )
+  in
+  let shape = Iarray.of_list shape in
+  Option.iter (fail l.ctx at "%s") (L.refusal shape);
+  let first = r.first / size in
+  if offset > max_int - first then past ();
+  let layout =
+    try L.v ~offset:(first + offset) ~strides:(Iarray.of_list strides) shape
+    with Invalid_argument _ -> past ()
+  in
+  if snd (L.span layout) > (r.first + r.length) / size then past ();
+  (* One tensor owns the memory of its storage, which its donation may write;
+     several share it, and theirs write new memory. A storage has an id a
+     tensor, as torch writes them. *)
+  if s.views = s.ids then
+    fail l.ctx at "storage %S read by more tensors than its ids" s.key;
+  s.views <- s.views + 1;
   let mapped =
-    match data with
-    | Zip.Stored _ when not swap -> Storage.mapped b s.align
+    match Lazy.force s.record with
+    | Zip.Stored b when not l.swap -> Storage.mapped b (alignment dt)
     | Zip.Stored _ | Zip.Inflated _ -> None
   in
-  let memory =
-    match mapped with
-    | Some h -> Mapped h
-    | None ->
-        if not swap then Own (own ~part:1 b)
-        else if List.for_all (( = ) (part class_)) s.parts then
-          Own (own ~part:(part class_) b)
-        else
-          Fail.malformedf
-            "storage %S of another byte order than the host's, read at a dtype \
-             whose bytes the file does not order"
-            s.key
-  in
-  s.memory <- Some memory
-
-let tensor (v : view) =
-  let s = v.sref.storage in
-  let layout = layout v in
-  let (D.Any dt as any) =
-    match v.dt with Nx d -> d | Raw _ -> D.Any D.Uint8
-  in
-  match Option.get s.memory with
-  | Mapped b -> Storage.value ~big:Sys.big_endian b any layout
-  | Own b ->
-      let a = A.v dt layout b in
-      (* One view owns the memory, which its donation may write; several share
-         it, and theirs write new memory. *)
-      if s.uses = 1 then Nx.P (Nx.Repr.unsafe_of_array Nx.Host.v a)
+  match (mapped, any) with
+  | Some b, _ -> Storage.value ~big:Sys.big_endian b any layout
+  | None, D.Any nx ->
+      if l.swap && part dt <> part s.dtype then
+        fail l.ctx at
+          "storage %S of another byte order than the host's, read at a dtype \
+           whose bytes the file does not order"
+          s.key;
+      let a = A.v nx layout (Lazy.force s.own) in
+      if s.ids = 1 then Nx.P (Nx.Repr.unsafe_of_array Nx.Host.v a)
       else Nx.P (Nx.Repr.of_array Nx.Host.v a)
 
-(* A storage held as a value: a vector of its elements. *)
-let storage_value ctx at (r : sref) =
-  let dt = dtype_of ctx at r.dtype in
-  let n = r.length / width dt in
-  tensor
-    {
-      sref = r;
-      dt;
-      offset = r.first / width dt;
-      shape = [| n |];
-      strides = [| 1 |];
-    }
+(* [rebuild l at g r args] is the tensor of [torch._utils]'s call [g] over the
+   storage [r], given after it [args]: offset, size and stride; then for v2
+   [requires_grad] and hooks, for v3 a dtype too, and optional metadata. *)
+let rebuild l at g r args =
+  let named = function
+    | Global g when String.starts_with ~prefix:"torch." g ->
+        dtype_of l.ctx at (String.sub g 6 (String.length g - 6))
+    | _ -> fail l.ctx at "a dtype that is not a torch.dtype"
+  in
+  let offset, shape, strides, hooks, dt, metadata =
+    match (g, args) with
+    | "torch._utils._rebuild_tensor", [ o; Tuple s; Tuple t ] ->
+        (o, s, t, Null, r.dtype, Null)
+    | "torch._utils._rebuild_tensor_v2", [ o; Tuple s; Tuple t; Bool _; h ] ->
+        (o, s, t, h, r.dtype, Null)
+    | "torch._utils._rebuild_tensor_v2", [ o; Tuple s; Tuple t; Bool _; h; m ]
+      ->
+        (o, s, t, h, r.dtype, m)
+    | "torch._utils._rebuild_tensor_v3", [ o; Tuple s; Tuple t; Bool _; h; dt ]
+      ->
+        (o, s, t, h, named dt, Null)
+    | ( "torch._utils._rebuild_tensor_v3",
+        [ o; Tuple s; Tuple t; Bool _; h; dt; m ] ) ->
+        (o, s, t, h, named dt, m)
+    | _ -> fail l.ctx at "%s with arguments it does not take" g
+  in
+  let natural = function
+    | Int i when i >= 0 -> i
+    | _ -> fail l.ctx at "an offset, shape or stride that is no natural number"
+  in
+  let empty = function Null | Dict [] -> true | _ -> false in
+  if not (empty hooks) then fail l.ctx at "a tensor saved with backward hooks";
+  if not (empty metadata) then
+    fail l.ctx at "a tensor's metadata, such as its conjugate or negative bit";
+  view l at r dt ~offset:(natural offset) ~shape:(List.map natural shape)
+    ~strides:(List.map natural strides)
 
-(* Building *)
+(* Values *)
 
-let scalar = function
-  | P.Null -> Null
-  | P.Bool b -> Bool b
-  | P.Int i -> Int i
-  | P.Long s -> Long s
-  | P.Float f -> Float f
-  | P.String s -> String s
-  | P.Bytes s -> Bytes s
-  | P.Global g -> Global g
-  | P.Node _ -> assert false
+(* [latin1 s] is the bytes whose latin-1 is the UTF-8 [s], if any. *)
+let latin1 s =
+  let b = Buffer.create (String.length s) in
+  let rec go i =
+    if i = String.length s then Some (Buffer.contents b)
+    else
+      let d = String.get_utf_8_uchar s i in
+      let u = Uchar.to_int (Uchar.utf_decode_uchar d) in
+      if u > 0xff then None
+      else begin
+        Buffer.add_uint8 b u;
+        go (i + Uchar.utf_decode_length d)
+      end
+  in
+  go 0
 
-(* [values l order count held shared first] is each held node's value, children
-   first: a container two edges reach is [Shared] at the edge where a
-   depth-first walk first meets it and a [Ref] at the others. *)
-let values l (order : P.node array) count held shared first =
-  let values = Array.make count Null in
-  for i = Array.length order - 1 downto 0 do
-    let n = order.(i) in
-    match held.(n.id) with
-    | None -> ()
-    | Some ks ->
-        let edge j = function
-          | P.Node c when shared.(c.id) >= 0 ->
-              if first.(c.id) = (n.id, j) then
-                Shared (shared.(c.id), values.(c.id))
-              else Ref shared.(c.id)
-          | P.Node c -> values.(c.id)
-          | v -> scalar v
-        in
-        let all () = Array.to_list (Array.mapi edge ks) in
-        let pairs () =
-          List.init
-            (Array.length ks / 2)
-            (fun j ->
-              (edge (2 * j) ks.(2 * j), edge ((2 * j) + 1) ks.((2 * j) + 1)))
-        in
-        values.(n.id) <-
-          (match (l.interp.(n.id), n.kind) with
-          | Data, Tuple _ -> Tuple (all ())
-          | Data, (Frozenset _ | Set _) -> Set (all ())
-          | Data, Bytearray s -> Bytes s
-          | Data, List _ -> List (all ())
-          | Data, Dict _ -> Dict (pairs ())
-          | Data, (Persistent _ | Call _) -> assert false
-          | Storage_of r, _ -> Tensor (storage_value l.ctx n.at r)
-          | View view, _ -> Tensor (tensor view)
-          | Same d, _ -> values.(d)
-          | (Odict | Counter _), _ -> Dict (pairs ())
-          | Pyset _, _ -> Set (all ())
-          | Size _, _ -> Tuple (all ())
-          | Complex_of c, _ -> Complex c
-          | (Bytes_of s | Bytearray_of s), _ -> Bytes s
-          | Opaque name, _ -> Object name)
-  done;
-  values
+(* The deepest value a load reads, so that a walk of one may recurse. And the
+   values one may hold, counted at each place that holds them, past the pickle's
+   length: a value that holds another twice, which holds another twice, doubles
+   with each few bytes. The second is what a walk counts in a second or two. *)
+let max_depth = 10_000
+let max_shared = 1 lsl 26
 
-(* [value l ~records ~swap d] is the value of the decoded pickle [d], whose
-   storages [records] gives. *)
-let value l ~records ~swap (d : P.decoded) =
-  match d.value with
-  | P.Node root ->
-      let order = order d.value d.nodes in
-      for i = Array.length order - 1 downto 0 do
-        let n = order.(i) in
-        l.interp.(n.id) <- interpret l n
-      done;
-      exclusive l order d.nodes;
-      let held, parents = expose l order d.nodes in
-      let shared, first = first_paths l d.value held parents d.nodes in
-      Hashtbl.iter
-        (fun _ s -> if s.uses > 0 then load_storage l ~swap s (records s.key))
-        l.storages;
-      (values l order d.nodes held shared first).(root.id)
-  | s -> scalar s
+let grow l at n =
+  l.size <- l.size + n;
+  if l.size > l.max_size then
+    fail l.ctx at "a value that holds more than %d values" l.max_size
 
-let loader ~ctx ~legacy (d : P.decoded) =
-  {
-    ctx;
-    legacy;
-    storages = Hashtbl.create ~random:true 64;
-    views = Hashtbl.create ~random:true 8;
-    interp = Array.make d.nodes Data;
-  }
+let reach l at depth =
+  if depth > max_depth then
+    fail l.ctx at "a value nested deeper than %d values" max_depth;
+  l.deepest <- Int.max l.deepest depth
+
+(* The calls a load reads as the values they build. *)
+let vocabulary =
+  [
+    "collections.OrderedDict";
+    "collections.Counter";
+    "builtins.set";
+    "builtins.frozenset";
+    "builtins.complex";
+    "builtins.bytes";
+    "builtins.bytearray";
+    "_codecs.encode";
+    "torch.Size";
+    "torch._utils._rebuild_tensor";
+    "torch._utils._rebuild_tensor_v2";
+    "torch._utils._rebuild_tensor_v3";
+    "torch._utils._rebuild_parameter";
+  ]
+
+(* [value l ~depth ~at v] is the value of [v], which the node made at byte [at]
+   holds. Each node is read once, from the pickle's value down, so a part that
+   only opaque calls are given is never read. *)
+let rec value l ~depth ~at (v : P.value) =
+  match v with
+  | Node n -> (
+      match l.nodes.(n.id) with
+      | Read r ->
+          grow l at r.size;
+          reach l at (depth + r.height);
+          r.value
+      | Reading -> fail l.ctx at "a value that holds itself"
+      | Unread ->
+          let size = l.size and deepest = l.deepest in
+          l.nodes.(n.id) <- Reading;
+          grow l at 1;
+          l.deepest <- 0;
+          reach l at depth;
+          let value = node l ~depth:(depth + 1) n in
+          let size = l.size - size and height = l.deepest - depth in
+          l.nodes.(n.id) <- Read { value; size; height };
+          l.deepest <- Int.max deepest l.deepest;
+          value)
+  | scalar -> (
+      grow l at 1;
+      match scalar with
+      | Null -> Null
+      | Bool b -> Bool b
+      | Int i -> Int i
+      | Long s -> Long s
+      | Float f -> Float f
+      | String s -> String s
+      | Bytes s -> Bytes s
+      | Global g -> Global g
+      | Node _ -> assert false)
+
+and node l ~depth (n : P.node) =
+  let value = value l ~depth ~at:n.at in
+  let values d = List.map value (Dynarray.to_list d) in
+  let entries d =
+    let entry (k, v) =
+      let k = value k in
+      (k, value v)
+    in
+    Dict (List.map entry (Dynarray.to_list d))
+  in
+  match n.kind with
+  | Tuple a -> Tuple (List.map value (Array.to_list a))
+  | List d -> List (values d)
+  | Set d -> Set (values d)
+  | Dict d -> entries d
+  | Bytearray s -> Bytes s
+  | Persistent i -> (
+      match l.ids.(i) with
+      | Class class_ -> value class_
+      | Storage r ->
+          let shape = [ r.length / width r.dtype ] in
+          Tensor (view l n.at r r.dtype ~offset:0 ~shape ~strides:[ 1 ]))
+  | New class_ -> (
+      match value class_ with
+      | Global g | Object g -> Object g
+      | _ -> fail l.ctx n.at "an object of a value that is no class")
+  | Call c -> (
+      match value c.fn with
+      | Global g when List.mem g vocabulary -> call l n c g value entries
+      | Global g | Object g -> Object g
+      | _ -> fail l.ctx n.at "a call of a value that is not callable")
+
+(* [call l n c g value entries] is what the call [c] of the vocabulary's [g]
+   builds, refused if it has an argument, a state, items or entries [g] does not
+   take. Python gives a call its arguments as they are then, so one that gains
+   items later is refused. *)
+and call l n c g value entries =
+  let refuse () =
+    fail l.ctx n.at "%s with arguments, items or a state it does not take" g
+  in
+  let held = Dynarray.length c.entries > 0 || c.built in
+  if Dynarray.length c.items > 0 then refuse ();
+  if held && g <> "collections.OrderedDict" then refuse ();
+  let finished = function
+    | P.Node a when a.changed > n.at -> refuse ()
+    | _ -> ()
+  in
+  Array.iter finished c.args;
+  match (g, Array.to_list c.args) with
+  | ( ( "torch._utils._rebuild_tensor" | "torch._utils._rebuild_tensor_v2"
+      | "torch._utils._rebuild_tensor_v3" ),
+      Node { kind = Persistent i; _ } :: args ) -> (
+      match l.ids.(i) with
+      | Storage r -> Tensor (rebuild l n.at g r (List.map value args))
+      | Class _ -> refuse ())
+  | _, args -> (
+      match (g, List.map value args) with
+      | "collections.OrderedDict", [] -> entries c.entries
+      | "collections.Counter", [] -> Dict []
+      | "collections.Counter", [ Dict d ] -> Dict d
+      | ("builtins.set" | "builtins.frozenset"), [] -> Set []
+      | ("builtins.set" | "builtins.frozenset"), [ (List xs | Tuple xs) ] ->
+          Set xs
+      | "builtins.complex", [ re; im ] ->
+          let part = function
+            | Int i -> Float.of_int i
+            | Float f -> f
+            | _ -> refuse ()
+          in
+          Complex { re = part re; im = part im }
+      | ("builtins.bytes" | "builtins.bytearray"), [] -> Bytes ""
+      | ("builtins.bytes" | "builtins.bytearray"), [ Bytes b ] -> Bytes b
+      | ( ("_codecs.encode" | "builtins.bytearray"),
+          [ String s; String ("latin1" | "latin-1") ] ) -> (
+          (* Each call copies [s], which the pickle may hold once. *)
+          grow l n.at (String.length s);
+          match latin1 s with Some b -> Bytes b | None -> refuse ())
+      | "torch.Size", [ Tuple shape ] -> Tuple shape
+      | ( "torch._utils._rebuild_parameter",
+          [ Tensor x; Bool _; (Null | Dict []) ] ) ->
+          Tensor x
+      | _ -> refuse ())
+
+(* [read ~ctx ~swap ids ~length d] is the value of the decoded pickle [d] of at
+   most [length] bytes, whose persistent ids are [ids]. *)
+let read ~ctx ~swap ids ~length (d : P.decoded) =
+  let nodes = Array.make d.nodes Unread in
+  let max_size = Int.max max_shared length in
+  let l = { ctx; swap; ids; nodes; size = 0; max_size; deepest = 0 } in
+  value l ~depth:1 ~at:0 d.value
 
 (* Containers *)
 
@@ -944,6 +565,13 @@ let zip_signature = "PK\003\004"
    and its version ([torch/serialization.py]). *)
 let magic = "\x6c\xfc\x9c\x46\xf9\x20\x6a\xa8\x50\x19"
 let legacy_version = 1001
+
+(* The most bytes of a pickle that is longer than its file, so compressed in it.
+   torch compresses nothing, and beside its weights a checkpoint that was
+   compressed later is longer than its pickle. DEFLATE could state a pickle of a
+   thousand times the file, and a byte of one, such as an empty list, can take
+   two hundred in memory. *)
+let max_compressed = 1 lsl 22
 
 (* A tar archive's [ustar] mark, at byte 257 of its first header. *)
 let tar_mark = "ustar"
@@ -968,29 +596,39 @@ let load_zip file =
   let find name = Zip.find zip (prefix ^ name) in
   if Option.is_some (find "constants.pkl") then
     Fail.malformed "a TorchScript archive, which torch.jit.load reads";
-  let read name =
+  let entry name =
     match find name with
-    | Some e -> Zip.read zip e
+    | Some e -> e
     | None -> Fail.malformedf "no %s entry" (prefix ^ name)
   in
-  let bytes = function Zip.Stored b | Zip.Inflated b -> b in
   let swap =
     match find "byteorder" with
     | None -> Sys.big_endian
+    | Some e when Zip.size e > String.length "little" ->
+        Fail.malformedf "a byteorder of %d bytes" (Zip.size e)
     | Some e -> (
-        let b = bytes (Zip.read zip e) in
+        let b = bytes_of (Zip.read zip e) in
         match Storage.string b ~pos:0 (B.length b) with
         | "little" -> Sys.big_endian
         | "big" -> not Sys.big_endian
         | s -> Fail.malformedf "the byte order %S" s)
   in
-  let pickle = bytes (read "data.pkl") in
-  let d = decode ~ctx:"data.pkl" pickle ~pos:0 in
-  if d.stop <> B.length pickle then
+  let ctx = "data.pkl" in
+  let pickle = entry ctx in
+  let length = Zip.size pickle in
+  if length > Int.max max_compressed (B.length file) then
+    Fail.malformedf "%s: %d bytes, compressed in a file of %d: more than %d" ctx
+      length (B.length file) max_compressed;
+  let d = decode ~ctx (bytes_of (Zip.read zip pickle)) ~pos:0 in
+  if d.stop <> length then
     Fail.malformedf "data.pkl: byte %d: bytes after its STOP" d.stop;
-  let l = loader ~ctx:"data.pkl" ~legacy:false d in
-  value l ~records:(fun key -> read ("data/" ^ key)) ~swap d
+  let record key = Zip.read zip (entry ("data/" ^ key)) in
+  let _, ids = storages ~ctx ~legacy:false ~swap record d.ids in
+  read ~ctx ~swap ids ~length d
 
+(* A legacy file is five pickles, then the storages in the order of their keys,
+   the fifth's list: each its element count as a little-endian int64, then its
+   elements, little-endian. *)
 let load_legacy file =
   let pages = Storage.host file in
   let next pos what =
@@ -998,66 +636,55 @@ let load_legacy file =
     (d, d.stop)
   in
   let m, pos = next 0 "magic number" in
-  (match m.value with
-  | P.Long b when b = magic -> ()
-  | _ -> Fail.malformed "neither a zip archive nor PyTorch's legacy format");
+  if m.value <> Long magic then
+    Fail.malformed "neither a zip archive nor PyTorch's legacy format";
   let v, pos = next pos "version" in
-  if v.value <> P.Int legacy_version then
+  if v.value <> Int legacy_version then
     Fail.malformed "a legacy format version other than 1001";
   let _, pos = next pos "system information" in
+  let start = pos in
   let d, pos = next pos "value" in
+  let length = pos - start in
   let keys, pos = next pos "storage keys" in
   let keys =
     match keys.value with
-    | P.Node { kind = List ks; _ } ->
-        List.map
-          (function
-            | P.String k -> k
-            | _ -> Fail.malformed "a storage key that is no string")
-          (Dynarray.to_list ks)
+    | Node { kind = List keys; _ } -> Dynarray.to_list keys
     | _ -> Fail.malformed "storage keys that are no list"
   in
-  let l = loader ~ctx:"the value's pickle" ~legacy:true d in
-  (* The storages follow in the keys' order, each its element count as a
-     little-endian int64 then its elements, little-endian. Their lengths are
-     their persistent ids', known once the value's pickle is read. *)
-  let records =
-    lazy
-      (let records = Hashtbl.create ~random:true 64 in
-       let stop =
-         List.fold_left
-           (fun pos key ->
-             let s =
-               match Hashtbl.find_opt l.storages key with
-               | Some s -> s
-               | None ->
-                   Fail.malformedf "storage %S, which the value names not" key
-             in
-             if Hashtbl.mem records key then
-               Fail.malformedf "storage %S listed twice" key;
-             let count = String.get_int64_le (Storage.string pages ~pos 8) 0 in
-             if count <> Int64.of_int s.numel then
-               Fail.malformedf
-                 "storage %S: %Ld elements, %d for its persistent id" key count
-                 s.numel;
-             let length = s.numel * width (dtype_of l.ctx 0 s.class_) in
-             if length > B.length pages - pos - 8 then
-               Fail.malformedf "storage %S: the file ends inside it" key;
-             Hashtbl.add records key (B.view pages ~first:(pos + 8) ~length);
-             pos + 8 + length)
-           pos keys
-       in
-       if stop <> B.length pages then
-         Fail.malformedf "byte %d: bytes after the last storage" stop;
-       records)
-  in
+  let ctx = "the value's pickle" and swap = Sys.big_endian in
+  let records = Hashtbl.create ~random:true 64 in
   let record key =
-    match Hashtbl.find_opt (Lazy.force records) key with
+    match Hashtbl.find_opt records key with
     | Some b -> Zip.Stored b
     | None ->
         Fail.malformedf "storage %S, which the storage keys do not list" key
   in
-  value l ~records:record ~swap:Sys.big_endian d
+  let storages, ids = storages ~ctx ~legacy:true ~swap record d.ids in
+  let add pos = function
+    | P.String key ->
+        let s =
+          match Hashtbl.find_opt storages key with
+          | Some s -> s
+          | None ->
+              Fail.malformedf "storage %S, which the value does not name" key
+        in
+        if Hashtbl.mem records key then
+          Fail.malformedf "storage %S listed twice" key;
+        let count = String.get_int64_le (Storage.string pages ~pos 8) 0 in
+        if count <> Int64.of_int s.numel then
+          Fail.malformedf "storage %S: %Ld elements, %d for its persistent id"
+            key count s.numel;
+        let length = s.numel * width s.dtype in
+        if length > B.length pages - pos - 8 then
+          Fail.malformedf "storage %S: the file ends inside it" key;
+        Hashtbl.add records key (B.view pages ~first:(pos + 8) ~length);
+        pos + 8 + length
+    | _ -> Fail.malformed "a storage key that is no string"
+  in
+  let stop = List.fold_left add pos keys in
+  if stop <> B.length pages then
+    Fail.malformedf "byte %d: bytes after the last storage" stop;
+  read ~ctx ~swap ids ~length d
 
 let load file =
   let length = B.length file in
@@ -1069,118 +696,67 @@ let load file =
   then Fail.malformed "the tar archive of PyTorch before 0.1.10"
   else load_legacy file
 
-(* Naming tensors *)
+(* Reading a value *)
 
-(* [tensors v] walks [v] with an explicit stack, depth first, as [build] laid
-   out [Shared] and [Ref]. A path is its components in reverse, or [None] under
-   a key that names nothing or in a set. Each [Shared] records, once walked,
-   whether it holds a tensor, which a later [Ref] to it may not. *)
+let path_name = function
+  | [] | [ "" ] -> "the value"
+  | path -> String.concat "." (List.rev path)
+
+(* The most bytes of a value's tensors' names, past any checkpoint's: a name is
+   its path's keys, so a deep tensor under one long key, or one tensor in many
+   places, has names far longer than the file. *)
+let max_names = 1 lsl 24
+
+(* [tensors v] walks [v] with each value's path, its components in reverse, or
+   [None] under a key that names nothing or in a set. *)
 let tensors v =
-  let name path = String.concat "." (List.rev path) in
   let fail path fmt =
-    let at =
-      match Option.map name path with
-      | None | Some "" -> "the value"
-      | Some n -> n
-    in
+    let at = path_name (Option.value ~default:[] path) in
     Fail.failf ("Nx_io.Pytorch.tensors: %s: " ^^ fmt) at
   in
-  let stack = Stack.create () in
-  Stack.push (`Walk (Some [], v)) stack;
-  let arrays = ref [] and names = Hashtbl.create 64 in
-  let found = ref 0 in
-  let holds = Hashtbl.create 16 in
-  let under path c = Option.map (List.cons c) path in
-  while not (Stack.is_empty stack) do
-    match Stack.pop stack with
-    | `Close (id, before) -> Hashtbl.replace holds id (!found > before)
-    | `Walk (path, v) -> (
-        match v with
-        | Tensor x -> (
-            incr found;
-            match path with
-            | None ->
-                fail path "a tensor under a key that names nothing, or in a set"
-            | Some p ->
-                let n = name p in
-                if n = "" then fail path "a tensor with the empty name";
-                if Hashtbl.mem names n then
-                  fail path "two tensors have this name";
-                Hashtbl.add names n ();
-                arrays := (n, x) :: !arrays)
-        | Object o ->
-            fail path "%s, an object, whose call may have been given a tensor" o
-        | Shared (id, x) ->
-            Stack.push (`Close (id, !found)) stack;
-            Stack.push (`Walk (path, x)) stack
-        | Ref id -> (
-            match Hashtbl.find_opt holds id with
-            | Some false -> ()
-            | Some true ->
-                fail path "a reference to shared value %d, which holds a tensor"
-                  id
-            | None ->
-                fail path "a reference to shared value %d, outside the value" id
-            )
-        | Dict kvs ->
-            List.iter
-              (fun (k, x) ->
-                let c =
-                  match k with
-                  | String s -> under path s
-                  | Int i -> under path (string_of_int i)
-                  | _ -> None
-                in
-                Stack.push (`Walk (c, x)) stack;
-                Stack.push (`Walk (None, k)) stack)
-              (List.rev kvs)
-        | List xs | Tuple xs ->
-            let n = List.length xs in
-            List.iteri
-              (fun i x ->
-                let c = under path (string_of_int (n - 1 - i)) in
-                Stack.push (`Walk (c, x)) stack)
-              (List.rev xs)
-        | Set xs ->
-            List.iter
-              (fun x -> Stack.push (`Walk (None, x)) stack)
-              (List.rev xs)
-        | Null | Bool _ | Int _ | Long _ | Float _ | Complex _ | String _
-        | Bytes _ | Global _ ->
-            ())
-  done;
-  Archive.of_list !arrays
-
-(* Reading by path *)
-
-(* [shared v id] is the value of [v]'s [Shared (id, _)], found by a depth-first
-   walk that leaves [Ref]s unexpanded, so linear in [v]'s size. *)
-let shared v id =
-  let stack = Stack.create () in
-  Stack.push v stack;
-  let rec next () =
-    match Stack.pop_opt stack with
-    | None -> None
-    | Some (Shared (i, x)) when i = id -> Some x
-    | Some (Shared (_, x)) ->
-        Stack.push x stack;
-        next ()
-    | Some (Tuple xs | List xs | Set xs) ->
-        List.iter (fun x -> Stack.push x stack) xs;
-        next ()
-    | Some (Dict kvs) ->
-        List.iter
-          (fun (k, x) ->
-            Stack.push k stack;
-            Stack.push x stack)
-          kvs;
-        next ()
-    | Some
-        ( Null | Bool _ | Int _ | Long _ | Float _ | Complex _ | String _
-        | Bytes _ | Tensor _ | Global _ | Object _ | Ref _ ) ->
-        next ()
+  let names = Hashtbl.create ~random:true 64 in
+  let length = ref 0 in
+  let rec walk path acc v =
+    let under c = Option.map (List.cons c) path in
+    let item (i, acc) x = (i + 1, walk (under (string_of_int i)) acc x) in
+    let entry acc (k, x) =
+      let path =
+        match k with
+        | String s -> under s
+        | Int i -> under (string_of_int i)
+        | _ -> None
+      in
+      walk path (walk None acc k) x
+    in
+    match v with
+    | Tensor x -> (
+        match path with
+        | None ->
+            fail path "a tensor under a key that names nothing, or in a set"
+        | Some ([] | [ "" ]) -> fail path "a tensor with the empty name"
+        | Some p ->
+            (* A dot lies between two keys. *)
+            let add n k = n + String.length k + 1 in
+            length := List.fold_left add (!length - 1) p;
+            if !length > max_names then
+              Fail.failf
+                "Nx_io.Pytorch.tensors: names of more than %d bytes in all"
+                max_names;
+            let name = path_name p in
+            if Hashtbl.mem names name then
+              fail path "two tensors have this name";
+            Hashtbl.add names name ();
+            (name, x) :: acc)
+    | Object o ->
+        fail path "%s, an object, whose call may have been given a tensor" o
+    | Dict kvs -> List.fold_left entry acc kvs
+    | List xs | Tuple xs -> snd (List.fold_left item (0, acc) xs)
+    | Set xs -> List.fold_left (walk None) acc xs
+    | Null | Bool _ | Int _ | Long _ | Float _ | Complex _ | String _ | Bytes _
+    | Global _ ->
+        acc
   in
-  next ()
+  Archive.of_list (walk (Some []) [] v)
 
 let kind = function
   | Null -> "None"
@@ -1197,44 +773,33 @@ let kind = function
   | Tensor _ -> "a tensor"
   | Global g -> "the global " ^ g
   | Object o -> "an object " ^ o
-  | Shared _ | Ref _ -> "a shared value"
 
-let find path root =
-  let fail seen fmt =
-    Fail.failf
-      ("Nx_io.Pytorch.find: %s: " ^^ fmt)
-      (match seen with [] -> "the value" | p -> String.concat "." (List.rev p))
-  in
-  (* [plain seen v] is [v] read through [Shared] and [Ref]. *)
-  let rec plain seen = function
-    | Shared (_, x) -> plain seen x
-    | Ref id -> (
-        match shared root id with
-        | Some x -> plain seen x
-        | None ->
-            fail seen "a reference to shared value %d, outside the value" id)
-    | v -> v
-  in
+(* Of a key given twice Python keeps the last value. An object may equal a
+   string, as numpy's [str_] and an enum of strings do. *)
+let find path v =
   let rec go seen v = function
     | [] -> Some v
     | k :: rest -> (
         match v with
         | Dict kvs -> (
-            (* Of a key given twice Python keeps the last value. *)
-            let value = function String s, x when s = k -> Some x | _ -> None in
-            (* An object may equal a string, as numpy's [str_] and an enum of
-               strings do. *)
+            let value = function
+              | String s, x when s = k -> Some x
+              | _ -> None
+            in
             let object_key = function Object o, _ -> Some o | _ -> None in
             match List.find_map value (List.rev kvs) with
-            | Some x -> go (k :: seen) (plain (k :: seen) x) rest
+            | Some x -> go (k :: seen) x rest
             | None -> (
                 match List.find_map object_key kvs with
                 | None -> None
                 | Some o ->
-                    fail (k :: seen)
-                      "no such string, but a key that is an object %s, which \
-                       may equal it"
+                    Fail.failf
+                      "Nx_io.Pytorch.find: %s: no such string, but a key that \
+                       is an object %s, which may equal it"
+                      (path_name (k :: seen))
                       o))
-        | v -> fail seen "%s, not a dict" (kind v))
+        | v ->
+            Fail.failf "Nx_io.Pytorch.find: %s: %s, not a dict" (path_name seen)
+              (kind v))
   in
-  go [] (plain [] root) path
+  go [] v path
