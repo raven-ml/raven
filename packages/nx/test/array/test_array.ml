@@ -521,9 +521,7 @@ let test_off_host_refuses () =
   let fails f = raises_match (Exn.invalid_arg ~sub:"host") f in
   fails (fun () -> A.get a [| 0 |]);
   fails (fun () -> A.set a [| 0 |] 0.);
-  fails (fun () -> A.to_array a);
-  raises_match (Exn.invalid_arg ~sub:"Nx_array.bigarray") (fun () ->
-      A.bigarray a)
+  fails (fun () -> A.to_array a)
 
 let test_dead_access () =
   let a = floats32 [| 2 |] [| 1.; 2. |] in
@@ -541,12 +539,6 @@ let test_dead_access () =
   fails (fun () -> A.to_array a);
   fails (fun () -> A.bitcast D.Uint32 a);
   fails (fun () -> A.bitcast D.Uint8 a)
-
-let test_dead_bigarray () =
-  let a = A.to_device (S.off_host ()) (floats32 [| 2 |] [| 1.; 2. |]) in
-  kill (A.buffer a);
-  raises_match (Exn.invalid_arg ~sub:"dead") (fun () ->
-      A.bigarray a)
 
 let test_dead_empty () =
   let b = B.create Rig.host 16 in
@@ -1681,29 +1673,6 @@ let test_to_device_io_views () =
 
 (* Bigarrays *)
 
-let test_bigarray () =
-  let a = floats32 [| 2; 3 |] [| 0.; 1.; 2.; 3.; 4.; 5. |] in
-  let g = A.bigarray a in
-  equal int 6 (Bigarray.Array1.dim g);
-  g.{5} <- 9.;
-  equal (values f32) [| 9. |] [| A.get a [| 1; 2 |] |];
-  let t = Option.get (A.move (M.Permute [| 1; 0 |]) a) in
-  raises_match (Exn.invalid_arg ~sub:"not C-contiguous") (fun () ->
-      A.bigarray t);
-  let row =
-    Option.get
-      (A.move
-         (M.Slice
-            [|
-              { start = 1; count = 1; step = 1 };
-              { start = 0; count = 3; step = 1 };
-            |])
-         a)
-  in
-  let g = A.bigarray row in
-  equal float_exact 9. g.{2};
-  claimed ~msg:"never taken after bigarray" (A.buffer a)
-
 (* Bigarray's kind for a dtype, where Bigarray has the format. *)
 let kind : type v s. (v, s) D.t -> (v, s) Bigarray.kind option = function
   | D.Float64 -> Some Bigarray.float64
@@ -1722,57 +1691,11 @@ let kind : type v s. (v, s) D.t -> (v, s) Bigarray.kind option = function
 (* The elements of a bigarray. *)
 let elements g = Array.init (Bigarray.Array1.dim g) (fun i -> g.{i})
 
-(* [bigarray] of a host array holds its elements in C order if the array is
-   C-contiguous and of a dtype Bigarray has a kind for, and raises naming itself
-   otherwise. *)
-let law_bigarray (Case (a, m)) =
-  let check : type v s. (v, s) A.t -> unit =
-   fun a ->
-    let l = A.layout a in
-    let has_kind = Option.is_some (kind (A.dtype a)) in
-    let fits = L.is_contiguous l in
-    cover "no kind" (not has_kind);
-    cover "raises" (has_kind && not fits);
-    cover "a bigarray" (has_kind && fits);
-    match kind (A.dtype a) with
-    | None ->
-        raises_match (Exn.invalid_arg ~sub:"Nx_array.bigarray") (fun () ->
-            A.bigarray a)
-    | Some _ when not fits ->
-        raises_match (Exn.invalid_arg ~sub:"Nx_array.bigarray") (fun () ->
-            A.bigarray a)
-    | Some _ ->
-        equal (values (A.dtype a)) (A.to_array a) (elements (A.bigarray a))
-  in
-  match Option.bind m (fun m -> A.move m a) with
-  | Some b -> check b
-  | None -> check a
-
 let test_of_bigarray_misaligned () =
   raises_match Exn.invalid_arg (fun () ->
       A.of_bigarray D.Int16 (S.int16_at 1 4));
   let a = A.of_bigarray D.Int16 (S.int16_at 2 4) in
   equal iints [| 4 |] (L.shape (A.layout a))
-
-(* An array of more axes than a Bigarray has. *)
-let test_bigarray_rank () =
-  let a = A.of_array D.Uint8 (Iarray.init L.max_rank (Fun.const 1)) [| 7 |] in
-  equal (array int) [| 7 |] (elements (A.bigarray a))
-
-(* [bigarray] waits for the work on its array's memory: a Late device's store
-   into a host array it borrowed, pending until a wait sleeps on the device. A
-   host buffer of [paged_from] bytes starts on a page, which the Late device
-   maps: 64 KiB, and 256 KiB on 64 KiB pages. *)
-let test_wait_bigarray () =
-  let d, _ = late () in
-  let a = A.create Rig.host f32 [| Rig.Buffer.paged_from / 4 |] in
-  pending (Option.get (A.borrow d a)) [| 3.; 4. |];
-  satisfies ~claim:"pending: signaled below submitted" (pair int int)
-    (fun (signaled, submitted) -> signaled < submitted)
-    (Rig.signaled d, Rig.submitted d);
-  let g = A.bigarray a in
-  equal (values f32) [| 3.; 4. |]
-    (Array.init 2 (fun i -> g.{i}))
 
 let test_of_bigarray () =
   let g =
@@ -1788,10 +1711,9 @@ let test_of_bigarray () =
 
 (* Scoped reads *)
 
-let read_fails ?msg substring f =
+let read_fails ?msg ?(by = "Nx_array.read") substring f =
   raises_match ?msg
-    (fun e ->
-      Exn.invalid_arg ~sub:"Nx_array.read" e && Exn.invalid_arg ~sub:substring e)
+    (fun e -> Exn.invalid_arg ~sub:by e && Exn.invalid_arg ~sub:substring e)
     f
 
 (* [read] passes a bigarray of a C-contiguous array's elements in C order, on the
@@ -1910,7 +1832,7 @@ let test_read_claim () =
 
 let test_read_refuses () =
   let off = A.to_device (S.off_host ()) (floats32 [| 2 |] [| 1.; 2. |]) in
-  read_fails ~msg:"off the host" "host" (fun () ->
+  read_fails ~msg:"off the host" ~by:"Rig.Buffer.read" "host" (fun () ->
       A.read off ignore);
   let dead = floats32 [| 2 |] [| 1.; 2. |] in
   kill (A.buffer dead);
@@ -1928,6 +1850,11 @@ let test_write_empty () =
   equal ~msg:"on the host" int 0 (length Rig.host);
   equal ~msg:"off the host" int 0 (length (S.off_host ()))
 
+(* An array of more axes than a Bigarray has. *)
+let test_read_rank () =
+  let a = A.of_array D.Uint8 (Iarray.init L.max_rank (Fun.const 1)) [| 7 |] in
+  equal (array int) [| 7 |] (A.read a elements)
+
 let test_wait_read () =
   let d, _ = late () in
   let a = on_late d [| 0.; 0. |] in
@@ -1935,6 +1862,23 @@ let test_wait_read () =
   equal (values f32) [| 3.; 4. |]
     (A.read a elements);
   released (A.buffer a)
+
+(* A Late device's store into a host array it borrowed, pending until a wait
+   sleeps on the device. A host buffer of [paged_from] bytes starts on a page,
+   which the Late device maps: 64 KiB, and 256 KiB on 64 KiB pages. *)
+let borrowed_by_late () =
+  let d, l = late () in
+  let a = A.create Rig.host f32 [| Rig.Buffer.paged_from / 4 |] in
+  pending (Option.get (A.borrow d a)) [| 3.; 4. |];
+  (a, d, l)
+
+let test_wait_read_borrowed () =
+  let a, d, _ = borrowed_by_late () in
+  satisfies ~claim:"pending: signaled below submitted" (pair int int)
+    (fun (signaled, submitted) -> signaled < submitted)
+    (Rig.signaled d, Rig.submitted d);
+  equal (values f32) [| 3.; 4. |]
+    (A.read a (fun g -> Array.init 2 (fun i -> g.{i})))
 
 (* Calls over an array of a lost device: its work faulted, or the device
    closed. *)
@@ -1956,21 +1900,15 @@ let closed () =
 let test_read_lost () =
   let read x = A.read x (fun _ -> fail "read ran its function") in
   raises_match ~msg:"faulted work" lost (fun () -> read (faulted ()));
-  raises_match ~msg:"a closed device" lost (fun () -> read (closed ()))
+  raises_match ~msg:"a closed device" lost (fun () -> read (closed ()));
+  let a, _, l = borrowed_by_late () in
+  S.Late.fault l "gone";
+  raises_match ~msg:"a borrower's faulted work" lost (fun () -> read a)
 
 let test_write_lost () =
   let write x = A.write x (fun _ -> fail "write ran its function") in
   raises_match ~msg:"faulted work" lost (fun () -> write (faulted ()));
   raises_match ~msg:"a closed device" lost (fun () -> write (closed ()))
-
-(* A host array a Late device borrowed and has pending work on, which faults:
-   bigarray's wait raises Lost. *)
-let test_bigarray_lost () =
-  let d, l = late () in
-  let a = A.create Rig.host f32 [| Rig.Buffer.paged_from / 4 |] in
-  pending (Option.get (A.borrow d a)) [| 3.; 4. |];
-  S.Late.fault l "gone";
-  raises_match lost (fun () -> A.bigarray a)
 
 (* get and to_array read after the work on their array, and raise Lost where
    that work's device is lost. *)
@@ -2006,8 +1944,8 @@ let test_write_read_only () =
   let a = read_only (floats32 [| 2 |] [| 1.; 2. |]) in
   raises_match
     (fun e ->
-      Exn.invalid_arg ~sub:"Nx_array.write" e
-      && Exn.invalid_arg ~sub:"read-only" e)
+      Exn.invalid_arg ~sub:"Rig.Buffer.write" e
+      && Exn.invalid_arg ~sub:"admits only reads" e)
     (fun () -> A.write a ignore)
 
 (* A float array of to_array is a flat float array, where the compiler has
@@ -2018,11 +1956,6 @@ let test_flat_floats () =
   satisfies ~claim:"a flat float array" pass
     (fun xs -> Obj.tag (Obj.repr xs) = Obj.double_array_tag)
     (A.to_array (floats32 [| 3 |] [| 1.; 2.; 3. |]))
-
-let test_bigarray_off_rig_host () =
-  let a = A.to_device (Lazy.force memory) (floats32 [| 2 |] [| 1.; 2. |]) in
-  raises_match (Exn.invalid_arg ~sub:"Nx_array.bigarray") (fun () ->
-      A.bigarray a)
 
 let tests =
   [
@@ -2184,19 +2117,6 @@ let tests =
         test "refuses a dead buffer" test_borrow_dead;
         test "raises Lost for a lost device" test_borrow_lost;
       ];
-    group "bigarray"
-      [
-        test "shares a contiguous host array's bytes, never taken after"
-          test_bigarray;
-        test "waits for the work on its array's memory" test_wait_bigarray;
-        prop ~count:500 "views a C-contiguous host array and raises otherwise"
-          case law_bigarray;
-        test "refuses an array off Rig.host" test_bigarray_off_rig_host;
-        test "takes an array of any rank" test_bigarray_rank;
-        test "refuses a dead buffer off the host" test_dead_bigarray;
-        test "raises Lost for memory a lost device's work must precede"
-          test_bigarray_lost;
-      ];
     group "read"
       [
         prop ~count:300 "passes a C-contiguous host-addressed array's bytes"
@@ -2205,7 +2125,9 @@ let tests =
         test "refuses what it cannot pass" test_read_refuses;
         test "passes an array with no element, whatever its memory"
           test_read_empty;
+        test "takes an array of any rank" test_read_rank;
         test "waits for the work on its array" test_wait_read;
+        test "waits for a borrower's work on its array" test_wait_read_borrowed;
         test "raises Lost before its function runs" test_read_lost;
       ];
     group "write"

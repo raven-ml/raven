@@ -503,16 +503,23 @@ module Repr = struct
   let layouts = Repr.layouts
 
   (* A read's array: [Check.on_host] shares no memory, so the value's next
-     donation may still write into it once [f] returns. Until then a read
-     claim holds the memory, so a donation meanwhile computes into fresh
+     donation may still write into it once [f] returns. Until then the door's
+     read claim holds the memory, so a donation meanwhile computes into fresh
      memory, and [x] stays reachable, so its memory is not collected under
      [f]. The claim refuses only memory a donation of [x] on another domain
      took since the read, so its refusal is [x]'s death and names [by]. *)
   let read ~by x f =
-    let a = read ~by x in
-    let r = Nx_array.reading by a (fun () -> f a) in
-    ignore (Sys.opaque_identity x);
-    r
+    let a = read ~by x and r = ref None in
+    match
+      Nx_array.door ~written:[||]
+        ~read:[| Nx_array.Any a |]
+        (fun a -> r := Some (f a))
+        a
+    with
+    | Nx_array.Done ->
+        ignore (Sys.opaque_identity x);
+        Option.get !r
+    | refusal -> Nx_array.refused by refusal [ Nx_array.Any a ]
 end
 
 let to_array x = Nx_array.to_array (read ~by:"Nx.to_array" x)

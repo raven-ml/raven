@@ -103,23 +103,6 @@ let door ~written ~read f x =
           Printexc.raise_with_backtrace e (Printexc.get_raw_backtrace ()))
   | refusal -> refusal
 
-(* Holds a read claim on [a]'s memory while [f ()] runs: no donation writes
-   it meanwhile. A copy under it orders itself after [a]'s work, and a load
-   waits for that work first. The claim is taken as [door] takes it, inline,
-   so that [f]'s result needs no cell. *)
-let reading fn a f =
-  let operands : any iarray = [| Any a |] in
-  match admit [||] operands with
-  | Done -> (
-      match f () with
-      | r ->
-          release [||] operands;
-          r
-      | exception e ->
-          release [||] operands;
-          Printexc.raise_with_backtrace e (Printexc.get_raw_backtrace ()))
-  | refusal -> refused fn refusal [ Any a ]
-
 (* Making arrays *)
 
 external host_address : Buffer.t -> (int[@untagged])
@@ -269,16 +252,14 @@ let checked fn dt x =
     invalid_argf "%s: %a is outside %a's range [%a, %a]" fn pp x Dtype.pp dt pp
       (Dtype.min_value dt) pp (Dtype.max_value dt)
 
-(* Under the door's read claim, which names this function in a refusal, the
-   element is loaded once the work a read must follow is done. Boxing it
-   allocates under the claim, which the door releases if that raises. *)
+(* The element is loaded under rig's read claim, once the work a read must
+   follow is done. Boxing it allocates under the claim, which rig releases if
+   that raises. *)
 let get a idx =
   let fn = "Nx_array.get" in
   let p = position fn a idx in
-  reading fn a (fun () ->
-      if host_address a.buffer < 0 then refused fn Off_host [ Any a ];
-      Buffer.wait a.buffer Rig.Read;
-      load a p)
+  live fn a.buffer;
+  Buffer.read a.buffer Bigarray.int8_unsigned (fun _ -> load a p)
 
 let set a idx x =
   let fn = "Nx_array.set" in
@@ -697,62 +678,19 @@ let kind (type v s) fn (a : (v, s) t) : (v, s) Bigarray.kind =
   | Some k -> k
   | None -> invalid_argf "%s: %a has no Bigarray kind" fn Dtype.pp a.dtype
 
-let bigarray a =
-  let fn = "Nx_array.bigarray" in
+let read a f =
+  let fn = "Nx_array.read" in
   live fn a.buffer;
   check_contiguous fn a.layout;
   let k = kind fn a in
-  let d = device a in
-  if not (Rig.equal d Rig.host) then
-    invalid_argf "%s: the array is on %a, and a bigarray needs Rig.host's memory"
-      fn Rig.pp d;
-  Buffer.export (bigarray_bytes k a) k
-
-(* [read] and [write] take the door's claims as [door] does, inline, so that a
-   call allocates no closure or cell for its result; a refusal names the
-   function. Under the claims, rig's read or write waits and passes the bytes.
-   An array with no element has no byte to address, so it is passed wherever
-   its memory lies, as rig's read does. *)
-
-let read a f =
-  let fn = "Nx_array.read" in
-  check_contiguous fn a.layout;
-  let k = kind fn a in
-  let operands : any iarray = [| Any a |] in
-  match admit [||] operands with
-  | Done -> (
-      match
-        if Layout.numel a.layout > 0 && host_address a.buffer < 0 then
-          refused fn Off_host [ Any a ];
-        Buffer.read (bigarray_bytes k a) k f
-      with
-      | r ->
-          release [||] operands;
-          r
-      | exception e ->
-          release [||] operands;
-          Printexc.raise_with_backtrace e (Printexc.get_raw_backtrace ()))
-  | refusal -> refused fn refusal [ Any a ]
+  Buffer.read (bigarray_bytes k a) k f
 
 let write a f =
   let fn = "Nx_array.write" in
+  live fn a.buffer;
   check_contiguous fn a.layout;
   let k = kind fn a in
-  let operands : any iarray = [| Any a |] in
-  match admit operands [||] with
-  | Done -> (
-      match
-        if Layout.numel a.layout > 0 && host_address a.buffer < 0 then
-          refused fn Off_host [ Any a ];
-        Buffer.write (bigarray_bytes k a) k f
-      with
-      | r ->
-          release operands [||];
-          r
-      | exception e ->
-          release operands [||];
-          Printexc.raise_with_backtrace e (Printexc.get_raw_backtrace ()))
-  | refusal -> refused fn refusal [ Any a ]
+  Buffer.write (bigarray_bytes k a) k f
 
 let of_bigarray dt g =
   let dims = Bigarray.Genarray.dims g in

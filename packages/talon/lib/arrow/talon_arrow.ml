@@ -80,7 +80,7 @@ let next_node c =
 
 let fresh n =
   let a = Nx_array.host Nx.uint8 [| n |] in
-  (a, Nx_array.bigarray a)
+  (a, Rig.Buffer.export (Nx_array.buffer a) Bigarray.int8_unsigned)
 
 (* A Zstandard block regenerates at most 128 KiB (RFC 8878, Block_Maximum_Size)
    from at least four bytes, and LZ4's length bytes add at most 255 each, so a

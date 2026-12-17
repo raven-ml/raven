@@ -232,68 +232,45 @@ val borrow : Rig.t -> ('v, 's) t -> ('v, 's) t option
 
 (** {1:bigarrays Bigarrays}
 
-    {!bigarray}, {!read}, {!write} and {!of_bigarray} share bytes with the
-    value they take, without a copy. The bigarray that {!bigarray}, {!read}
-    and {!write} give holds the elements of the array [a] they take in C order
-    of indices, whatever [a]'s shape, and is of the kind [a]'s dtype stores
-    ({!Dtype.to_bigarray_kind}), which its type fixes. They raise
-    [Invalid_argument] unless [a] is C-contiguous ({!Layout.is_contiguous}),
-    if [a]'s dtype has no Bigarray kind, and if [a]'s buffer is dead. They
-    raise {!Rig.Lost} as {!Rig.Buffer.wait} does. *)
+    {!read}, {!write} and {!of_bigarray} share bytes with the value they take,
+    without a copy. The bigarray that {!read} and {!write} give holds the
+    elements of the array [a] they take in C order of indices, whatever [a]'s
+    shape, and is of the kind [a]'s dtype stores ({!Dtype.to_bigarray_kind}),
+    which its type fixes. An [a] with no element gives an empty one, whatever
+    its memory. A format Bigarray lacks is bitcast first to one of its width
+    ({!bitcast}).
 
-val bigarray : ('v, 's) t -> ('v, 's, Bigarray.c_layout) Bigarray.Array1.t
-(** [bigarray a] is [a]'s elements as a bigarray over [a]'s own bytes. Writes
-    through it write [a], and are allowed only if [a]'s memory admits them
-    ({!Rig.Buffer.val-access}). It waits once for the work on [a]'s memory, and
-    from then on that memory is never taken ({!Rig.Buffer.export}). Access
-    through the bigarray follows later device work only after
-    {!Rig.Buffer.wait}. A format Bigarray lacks is bitcast first to one of its
-    width ({!bitcast}).
+    They are {!Rig.Buffer.val-read} and {!Rig.Buffer.val-write} of [a]'s bytes:
+    they claim [a]'s memory, wait for the device work the access must follow,
+    and end the claim when the function they apply returns or raises. The memory
+    stays inside the claims, so a donation can take it from then on
+    ({!Rig.Buffer.take}), which {!Rig.Buffer.export}, for a bigarray that
+    outlives the call, prevents for good. So the function must not keep the
+    bigarray: a donation or {!Rig.Buffer.free} can then give the memory to
+    another array. The claim orders it only against donations: the program must
+    order it against work another domain submits meanwhile.
 
-    Reads and writes through the bigarray are Bigarray's: an [int] out of range
-    keeps its low bits, and a [float] stored into a [Float16] bigarray is
-    rounded through binary32 first, so it can differ from {!Dtype.of_float} by
-    one unit in the last place.
-
-    Raises [Invalid_argument] naming [Nx_array.bigarray], and unless [a] is
-    on {!Rig.host}. *)
+    They raise [Invalid_argument], naming themselves, unless [a] is
+    C-contiguous ({!Layout.is_contiguous}), if [a]'s dtype has no Bigarray kind,
+    and if [a]'s buffer is dead, and what the rig function raises: for memory
+    the host does not address, and {!Rig.Lost}. *)
 
 val read :
   ('v, 's) t -> (('v, 's, Bigarray.c_layout) Bigarray.Array1.t -> 'a) -> 'a
 (** [read a f] is [f b], where [b] is [a]'s elements as a bigarray over [a]'s
-    own bytes; an [a] with no element gives an empty [b], whatever its memory.
-    It claims [a]'s memory for reading, waits for the device work a read must
-    follow ({!Rig.Buffer.wait}), and ends the claim when [f] returns or raises.
-    The memory stays inside the claims, so a donation can take it once [f]
-    returns ({!Rig.Buffer.take}), which {!bigarray} prevents for good.
-
-    [f] must not write through [b], since work that reads the memory may still
-    run, and must not keep [b] after it returns, since a donation or
-    {!Rig.Buffer.free} can then give the memory to another array. The claim
-    orders [b] only against donations. The program must order [b] against
-    work another domain submits while [f] runs.
-
-    Raises [Invalid_argument] naming [Nx_array.read], and if [a] has an
-    element and the host does not address its memory. *)
+    own bytes. [f] must not write through [b], since work that reads the memory
+    may still run. *)
 
 val write :
   ('v, 's) t -> (('v, 's, Bigarray.c_layout) Bigarray.Array1.t -> 'a) -> 'a
 (** [write a f] is [f b], where [b] is [a]'s elements as a bigarray over [a]'s
-    own bytes: what [f] stores through [b] is [a]'s elements. An [a] with no
-    element gives an empty [b], whatever its memory. It claims [a]'s memory for
-    writing, waits for the device work a write must follow
-    ({!Rig.Buffer.wait}), and ends the claim when [f] returns or raises, as
-    {!read} does.
+    own bytes: what [f] stores through [b] is [a]'s elements. Stores are
+    Bigarray's: an [int] out of range keeps its low bits, and a [float] stored
+    into a [Float16] bigarray is rounded through binary32 first, so it can
+    differ from {!Dtype.of_float} by one unit in the last place.
 
-    [f] must not keep [b] after it returns, since a donation or
-    {!Rig.Buffer.free} can then give the memory to another array. The program
-    must order [b] against work another domain submits while [f] runs.
-
-    Stores through [b] are Bigarray's, as {!bigarray} says.
-
-    Raises [Invalid_argument] naming [Nx_array.write], and if [a]'s memory
-    admits no write ({!Rig.Buffer.val-access}), and if [a] has an element and
-    the host does not address its memory. *)
+    Raises [Invalid_argument] as {!Rig.Buffer.val-write} does if [a]'s memory
+    admits no write ({!Rig.Buffer.val-access}). *)
 
 val of_bigarray :
   ('v, 's) Dtype.t ->
@@ -365,27 +342,14 @@ val door :
     without running [f] or holding a claim, [Dead_buffer] for an array, or
     [Read_only], [Repeated_elements] or [Overlapping] for a written one.
 
-    [f] must touch the arrays' elements only through work it submits with
-    {!Rig.submit}, naming each array of [written] in its writes and each of
-    [read] in its reads or writes. The door allocates nothing.
+    [f] must touch the arrays' elements only through calls that wait for the
+    work before them, as {!read}, and work it submits with {!Rig.submit},
+    naming each array of [written] in its writes and each of [read] in its
+    reads or writes. The door allocates nothing.
 
     Raises {!Rig.Lost}, without running [f] or holding a claim, if an array's
     memory is a lost device's or must follow work a lost device did not
     finish, and as [f]'s exception for a device lost while [f] runs. *)
-
-(**/**)
-
-val reading : string -> ('v, 's) t -> (unit -> 'a) -> 'a
-(** [reading fn a f] is [f ()] under a read claim on [a]'s memory, which ends
-    when [f] returns or raises: no donation takes the memory meanwhile
-    ({!Rig.section-claims}). It waits for no device work: [f] must read [a]'s
-    elements only through calls that wait for the work a read must follow, as
-    {!read} and {!Rig.Buffer.read} do.
-
-    Raises [Invalid_argument] naming [fn], as {!refused} does, if [a]'s buffer
-    is dead, and {!Rig.Lost} as {!door} does. *)
-
-(**/**)
 
 val refused : string -> answer -> any list -> 'a
 (** [refused name r operands] raises [Invalid_argument] for the refusal [r]

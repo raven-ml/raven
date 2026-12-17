@@ -5,8 +5,6 @@
 # host: fudge · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.1 · 64-bit · release
 
-access/bigarray-f32-1M	alloc_words	exact	21
-access/bigarray-f32-1M	wall_time	batch=65536	n=20	7.549e-08	7.458e-08 7.460e-08 7.463e-08 7.496e-08 7.497e-08 7.501e-08 7.501e-08 7.511e-08 7.519e-08 7.527e-08 7.571e-08 7.612e-08 7.622e-08 7.641e-08 7.758e-08 7.761e-08 7.772e-08 7.784e-08 7.789e-08 7.881e-08
 access/copy-2x2-windows-32x16x26x26	alloc_words	exact	49
 access/copy-2x2-windows-32x16x26x26	wall_time	batch=8	n=20	3.664e-04	3.489e-04 3.495e-04 3.523e-04 3.540e-04 3.560e-04 3.570e-04 3.575e-04 3.599e-04 3.642e-04 3.664e-04 3.664e-04 3.672e-04 3.674e-04 3.675e-04 3.683e-04 3.684e-04 3.693e-04 3.711e-04 3.735e-04 3.763e-04
 access/copy-bit-transposed-1024x1024	alloc_words	exact	45
@@ -265,8 +263,6 @@ placement/to_device-transposed-512x512	wall_time	batch=256	n=20	3.377e-05	3.292e
 # forced: blessed kinds/exp-f32-1M kinds/exp2-f32-1M kinds/expm1-f32-1M kinds/log-f32-1M kinds/log2-f32-1M kinds/log1p-f32-1M kinds/sin-f32-1M kinds/cos-f32-1M kinds/tan-f32-1M kinds/asin-f32-1M kinds/acos-f32-1M kinds/atan-f32-1M kinds/sinh-f32-1M kinds/cosh-f32-1M kinds/tanh-f32-1M kinds/erf-f32-1M kinds/pow-f32-1M kinds/atan2-f32-1M kinds/exp-f64-1M kinds/exp2-f64-1M kinds/expm1-f64-1M kinds/log-f64-1M kinds/log2-f64-1M kinds/log1p-f64-1M kinds/sin-f64-1M kinds/cos-f64-1M kinds/tan-f64-1M kinds/asin-f64-1M kinds/acos-f64-1M kinds/atan-f64-1M kinds/sinh-f64-1M kinds/cosh-f64-1M kinds/tanh-f64-1M kinds/erf-f64-1M kinds/pow-f64-1M kinds/atan2-f64-1M under load 14.6 on 10 cores
 # forced: blessed kinds/sin-f32-1M kinds/cos-f32-1M under load 10.0 on 10 cores
 
-access/bigarray-f32-1M	alloc_words	exact	23
-access/bigarray-f32-1M	wall_time	batch=65536	n=20	9.191e-08	8.921e-08 8.928e-08 9.041e-08 9.058e-08 9.065e-08 9.091e-08 9.174e-08 9.178e-08 9.189e-08 9.189e-08 9.192e-08 9.205e-08 9.208e-08 9.236e-08 9.251e-08 9.254e-08 9.271e-08 9.282e-08 9.287e-08 9.328e-08
 access/copy-2x2-windows-32x16x26x26	alloc_words	exact	69
 access/copy-2x2-windows-32x16x26x26	wall_time	batch=32	n=20	1.680e-04	1.641e-04 1.646e-04 1.665e-04 1.665e-04 1.668e-04 1.672e-04 1.676e-04 1.676e-04 1.680e-04 1.680e-04 1.681e-04 1.685e-04 1.688e-04 1.691e-04 1.694e-04 1.695e-04 1.707e-04 1.711e-04 1.724e-04 1.804e-04
 access/copy-bit-transposed-1024x1024	alloc_words	exact	57
@@ -516,8 +512,6 @@ placement/to_device-transposed-512x512	wall_time	batch=128	n=20	3.944e-05	3.902e
 # host: mochi · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
 
-access/bigarray-f32-1M	alloc_words	exact	7
-access/bigarray-f32-1M	wall_time	batch=131072	n=20	5.926e-08	5.814e-08 5.887e-08 5.898e-08 5.903e-08 5.904e-08 5.908e-08 5.913e-08 5.914e-08 5.922e-08 5.925e-08 5.927e-08 5.932e-08 5.946e-08 5.947e-08 5.949e-08 5.964e-08 5.968e-08 5.968e-08 5.969e-08 6.041e-08
 access/copy-2x2-windows-32x16x26x26	alloc_words	exact	50
 access/copy-2x2-windows-32x16x26x26	wall_time	batch=8	n=20	3.327e-04	3.282e-04 3.295e-04 3.296e-04 3.297e-04 3.304e-04 3.310e-04 3.321e-04 3.321e-04 3.323e-04 3.327e-04 3.327e-04 3.336e-04 3.341e-04 3.345e-04 3.351e-04 3.409e-04 3.460e-04 3.464e-04 3.484e-04 3.493e-04
 access/copy-bit-transposed-1024x1024	alloc_words	exact	46
@@ -540,10 +534,10 @@ access/floor-float-array-1M	alloc_words	exact	1048577
 access/floor-float-array-1M	wall_time	batch=128	n=20	3.659e-05	3.493e-05 3.512e-05 3.539e-05 3.571e-05 3.602e-05 3.607e-05 3.625e-05 3.632e-05 3.647e-05 3.657e-05 3.660e-05 3.664e-05 3.664e-05 3.683e-05 3.694e-05 3.727e-05 3.728e-05 3.740e-05 3.757e-05 3.772e-05
 access/floor-int32-array-1M	alloc_words	exact	4194305
 access/floor-int32-array-1M	wall_time	batch=1	n=20	1.812e-02	1.656e-02 1.753e-02 1.767e-02 1.775e-02 1.782e-02 1.783e-02 1.793e-02 1.796e-02 1.803e-02 1.807e-02 1.817e-02 1.817e-02 1.817e-02 1.818e-02 1.823e-02 1.824e-02 1.827e-02 1.833e-02 1.834e-02 1.906e-02
-access/get-f32-4	alloc_words	exact	10
-access/get-f32-4	wall_time	batch=131072	n=20	4.913e-08	4.822e-08 4.826e-08 4.848e-08 4.853e-08 4.857e-08 4.866e-08 4.893e-08 4.894e-08 4.904e-08 4.910e-08 4.916e-08 4.918e-08 4.942e-08 4.949e-08 4.956e-08 4.964e-08 4.995e-08 5.025e-08 5.039e-08 5.236e-08
-access/get-i4-4	alloc_words	exact	8
-access/get-i4-4	wall_time	batch=131072	n=20	4.800e-08	4.713e-08 4.748e-08 4.751e-08 4.754e-08 4.758e-08 4.779e-08 4.782e-08 4.792e-08 4.795e-08 4.797e-08 4.802e-08 4.807e-08 4.812e-08 4.818e-08 4.829e-08 4.831e-08 4.839e-08 4.856e-08 4.869e-08 4.933e-08
+access/get-f32-4	alloc_words	exact	14
+access/get-f32-4	wall_time	batch=131072	n=20	5.548e-08	5.516e-08 5.518e-08 5.531e-08 5.536e-08 5.537e-08 5.541e-08 5.542e-08 5.542e-08 5.543e-08 5.544e-08 5.552e-08 5.557e-08 5.557e-08 5.558e-08 5.558e-08 5.564e-08 5.568e-08 5.572e-08 5.573e-08 5.582e-08
+access/get-i4-4	alloc_words	exact	12
+access/get-i4-4	wall_time	batch=131072	n=20	5.500e-08	5.479e-08 5.479e-08 5.481e-08 5.488e-08 5.490e-08 5.492e-08 5.493e-08 5.495e-08 5.497e-08 5.498e-08 5.503e-08 5.503e-08 5.507e-08 5.508e-08 5.509e-08 5.517e-08 5.519e-08 5.529e-08 5.583e-08 5.586e-08
 access/of_array-bf16-1M	alloc_words	exact	45
 access/of_array-bf16-1M	wall_time	batch=4	n=20	7.865e-04	7.844e-04 7.849e-04 7.852e-04 7.855e-04 7.861e-04 7.863e-04 7.863e-04 7.864e-04 7.864e-04 7.865e-04 7.865e-04 7.869e-04 7.871e-04 7.878e-04 7.887e-04 7.900e-04 7.903e-04 7.995e-04 8.067e-04 8.090e-04
 access/of_array-e4m3fn-1M	alloc_words	exact	45
@@ -756,11 +750,11 @@ move/shape-permute-4	alloc_words	exact	5
 move/shape-permute-4	wall_time	batch=262144	n=20	1.761e-08	1.757e-08 1.758e-08 1.759e-08 1.759e-08 1.759e-08 1.760e-08 1.761e-08 1.761e-08 1.761e-08 1.761e-08 1.761e-08 1.761e-08 1.762e-08 1.763e-08 1.765e-08 1.765e-08 1.766e-08 1.766e-08 1.766e-08 1.766e-08
 move/shape-reshape-4	alloc_words	exact	0
 move/shape-reshape-4	wall_time	batch=524288	n=20	1.368e-08	1.366e-08 1.366e-08 1.367e-08 1.367e-08 1.367e-08 1.367e-08 1.368e-08 1.368e-08 1.368e-08 1.368e-08 1.368e-08 1.368e-08 1.368e-08 1.369e-08 1.369e-08 1.369e-08 1.369e-08 1.370e-08 1.371e-08 1.372e-08
-placement/to_device-column-1024x1024	alloc_words	exact	190
-placement/to_device-column-1024x1024	wall_time	batch=4096	n=20	2.929e-06	2.912e-06 2.921e-06 2.923e-06 2.925e-06 2.925e-06 2.926e-06 2.926e-06 2.927e-06 2.928e-06 2.928e-06 2.930e-06 2.931e-06 2.931e-06 2.931e-06 2.932e-06 2.932e-06 2.932e-06 2.932e-06 2.932e-06 2.932e-06
-placement/to_device-f32-1	alloc_words	exact	68
-placement/to_device-f32-1	wall_time	batch=32768	n=20	2.140e-07	2.127e-07 2.128e-07 2.131e-07 2.131e-07 2.133e-07 2.133e-07 2.133e-07 2.136e-07 2.136e-07 2.139e-07 2.141e-07 2.142e-07 2.142e-07 2.143e-07 2.147e-07 2.147e-07 2.150e-07 2.154e-07 2.157e-07 2.170e-07
-placement/to_device-f32-1M	alloc_words	exact	68
-placement/to_device-f32-1M	wall_time	batch=64	n=20	1.879e-04	1.865e-04 1.867e-04 1.868e-04 1.869e-04 1.870e-04 1.870e-04 1.870e-04 1.873e-04 1.874e-04 1.878e-04 1.881e-04 1.883e-04 1.885e-04 1.885e-04 1.886e-04 1.887e-04 1.888e-04 1.891e-04 1.891e-04 1.910e-04
-placement/to_device-transposed-512x512	alloc_words	exact	68
-placement/to_device-transposed-512x512	wall_time	batch=256	n=20	2.770e-05	2.736e-05 2.745e-05 2.745e-05 2.750e-05 2.750e-05 2.751e-05 2.753e-05 2.754e-05 2.759e-05 2.769e-05 2.771e-05 2.775e-05 2.775e-05 2.780e-05 2.784e-05 2.790e-05 2.790e-05 2.797e-05 2.797e-05 2.804e-05
+placement/to_device-column-1024x1024	alloc_words	exact	191
+placement/to_device-column-1024x1024	wall_time	batch=4096	n=20	2.880e-06	2.872e-06 2.873e-06 2.873e-06 2.875e-06 2.876e-06 2.877e-06 2.878e-06 2.878e-06 2.880e-06 2.880e-06 2.880e-06 2.881e-06 2.882e-06 2.882e-06 2.883e-06 2.883e-06 2.884e-06 2.886e-06 2.886e-06 2.892e-06
+placement/to_device-f32-1	alloc_words	exact	65
+placement/to_device-f32-1	wall_time	batch=32768	n=20	1.370e-07	1.367e-07 1.368e-07 1.368e-07 1.369e-07 1.369e-07 1.369e-07 1.369e-07 1.370e-07 1.370e-07 1.370e-07 1.370e-07 1.371e-07 1.371e-07 1.372e-07 1.373e-07 1.380e-07 1.381e-07 1.383e-07 1.383e-07 1.389e-07
+placement/to_device-f32-1M	alloc_words	exact	65
+placement/to_device-f32-1M	wall_time	batch=64	n=20	1.875e-04	1.860e-04 1.860e-04 1.863e-04 1.864e-04 1.865e-04 1.868e-04 1.870e-04 1.871e-04 1.872e-04 1.874e-04 1.875e-04 1.876e-04 1.876e-04 1.877e-04 1.879e-04 1.881e-04 1.882e-04 1.885e-04 1.891e-04 2.149e-04
+placement/to_device-transposed-512x512	alloc_words	exact	65
+placement/to_device-transposed-512x512	wall_time	batch=256	n=20	2.810e-05	2.776e-05 2.781e-05 2.781e-05 2.782e-05 2.785e-05 2.796e-05 2.801e-05 2.807e-05 2.809e-05 2.810e-05 2.811e-05 2.813e-05 2.814e-05 2.815e-05 2.815e-05 2.816e-05 2.818e-05 2.818e-05 2.822e-05 4.612e-05

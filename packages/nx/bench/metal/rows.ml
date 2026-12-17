@@ -1995,21 +1995,20 @@ let check_bound name (x : (Complex.t, D.complex32_elt) A.t) y ~axis ~lines ~n =
   (* Each array's parts as floats, read through a bigarray: as arrays of
      Complex.t, the three of 2^24 points took 1.8 s to make. *)
   let module B = Bigarray.Array1 in
-  let parts (type s) (d : (float, s) D.t) a =
-    A.bigarray (Option.get (A.bitcast d a))
-  in
+  let parts k a = Rig.Buffer.export (A.buffer a) k in
   let host a = A.copy (A.to_device Rig.host a) in
-  let xs = parts D.Float32 (host x) and ys = parts D.Float32 (host y) in
+  let xs = parts Bigarray.float32 (host x)
+  and ys = parts Bigarray.float32 (host y) in
   let shape = A.Layout.shape (A.layout x) in
   let wide = A.create Rig.host D.Complex128 shape in
-  let ws = parts D.Float64 wide in
+  let ws = parts Bigarray.float64 wide in
   for i = 0 to B.dim ws - 1 do
     B.unsafe_set ws i (B.unsafe_get xs i)
   done;
   let exact = A.create Rig.host D.Complex128 shape in
   done_ (name ^ " on nx.cpu")
     (Nx_cpu.c2c Forward ~axes:(Iarray.of_list [ axis ]) ~dst:exact wide);
-  let es = parts D.Float64 exact in
+  let es = parts Bigarray.float64 exact in
   let fn = float n in
   let module F = Nx_metal.Fft in
   let factor, c =
