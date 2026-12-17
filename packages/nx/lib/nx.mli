@@ -954,15 +954,22 @@ val of_bigarray :
 
 (** {1:reads Reads}
 
-    A read gives a value's elements to OCaml. It works at every brand: it is a
-    {{!section-waiting}wait} on the value's set, which may raise a failed check,
-    then copies the value's elements to the host and leaves every placement as
-    it was. On a device whose memory the host does not address, the copy runs on
-    the device after all work submitted there before the read, so a read also
-    waits for that work: a read of step [s - 1]'s result after step [s] is
-    submitted waits for step [s]. A partial value's elements are its terms'
-    sums, so a read closes it as {!place} does. A read reaches no
-    interpretation.
+    A read gives a value's elements to OCaml. It works at every brand: it copies
+    the value's elements to the host, leaves every placement as it was, and is a
+    {{!section-waiting}wait} on the value's set, which may raise a failed check.
+    A partial value's elements are its terms' sums, so a read closes it as
+    {!place} does. A read reaches no interpretation.
+
+    On a device whose memory the host does not address, the device runs the copy
+    after all work submitted there before the read, so a read also waits for
+    that work: a read of step [s - 1]'s result after step [s] is submitted waits
+    for step [s]. A loop that reads a result of each step therefore submits a
+    step, does the host's work for the next, then reads that step's result. Work
+    that another domain submits on a device once its copy is submitted runs
+    after that copy. A value cut across devices is copied from one device after
+    another, so such work may run on a later device before that device's copy.
+    A large copy is submitted in pieces ({!Rig.Buffer.section-copying}), and
+    such work may run between two of them.
 
     Each raises [Invalid_argument] naming itself for a dead value, and for a
     traced one, as [Nx.item: the value is traced by Rune.jit], or as
