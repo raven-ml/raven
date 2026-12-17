@@ -26,6 +26,7 @@ let max_agent = 0xFFFF_FFFF
 
 (* The time an end waits for each answer. *)
 let answer_s = 10.0
+let answer_ns = Float.to_int (answer_s *. 1e9)
 
 (* The most bytes of a refusal's reason: a reason is a sentence. *)
 let max_why = 4096
@@ -136,8 +137,9 @@ let ready fds dir s =
    handshake's [Error], with its cause. *)
 exception Stop of string
 
-(* An answer is due by [until], on the clock of [Unix.gettimeofday]. *)
-let due () = Unix.gettimeofday () +. answer_s
+(* An answer is due by [until], in nanoseconds on the clock of
+   [Rig_edge_primitive.now]. *)
+let due () = Rig_edge_primitive.now () + answer_ns
 
 (* Past [until], it still reads what the socket holds: a process stalled past
    the deadline finds there an answer that came in time. *)
@@ -145,10 +147,10 @@ let recv until fd n =
   let b = Bytes.create n in
   let rec go off =
     if off < n then begin
-      let left = Float.max 0. (until -. Unix.gettimeofday ()) in
-      match ready [ fd ] `Read left with
+      let left = Int.max 0 (until - Rig_edge_primitive.now ()) in
+      match ready [ fd ] `Read (Float.of_int left /. 1e9) with
       | exception Unix.Unix_error (Unix.EINTR, _, _) -> go off
-      | None when left = 0. ->
+      | None when left = 0 ->
           raise (Stop (strf "no answer within %.0f s" answer_s))
       | None -> go off
       | Some _ -> (

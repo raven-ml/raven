@@ -24,7 +24,14 @@ let exit_s silence = 1.5 *. silence
    timeout. *)
 let retry_s = 5.
 let key_bytes = 32
-let after s = Unix.gettimeofday () +. s
+
+(* The time [s] seconds from now on [Rig.Profile.now]'s clock, or [max_int],
+   never, past an int's range, as 1.5 times a silence bound of 9e9 s is. *)
+let after s =
+  let now = Rig.Profile.now () in
+  let left = max_int - now and ns = s *. 1e9 in
+  if ns >= Float.of_int left then max_int
+  else now + Int.min left (Float.to_int ns)
 
 (* Machines *)
 
@@ -312,7 +319,7 @@ let rec step ?until a =
 (* Steps until [f a], or until [until]. *)
 and wait ?until a f =
   let late () =
-    Option.fold ~none:false ~some:(fun t -> Unix.gettimeofday () >= t) until
+    Option.fold ~none:false ~some:(fun t -> Rig.Profile.now () >= t) until
   in
   if not (f a || late ()) then begin
     step ?until a;

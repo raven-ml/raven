@@ -18,7 +18,8 @@ external missed : unit -> bool = "gap_missed"
    symbol gap.c doesn't define, returns there with no signal sent. *)
 let bound_s = 5.
 
-let wait () = Proc.wait ~until:(Unix.gettimeofday () +. bound_s) []
+let wait () =
+  Proc.wait ~until:(Rig.Profile.now () + Float.to_int (bound_s *. 1e9)) []
 
 (* [child], if any, is still running when no signal came. *)
 let woke ?child what =

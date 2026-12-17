@@ -320,7 +320,7 @@ let join job ~silence agents ms =
     Agent.change ended
   in
   let threads = List.mapi (fun i m -> Agent.spawn (ask i) m) ms in
-  let until = Unix.gettimeofday () +. join_answer_s in
+  let until = Rig_edge_primitive.now () + Float.to_int (join_answer_s *. 1e9) in
   let rec wait () =
     let n = Agent.count ended in
     let unanswered =
@@ -328,7 +328,7 @@ let join job ~silence agents ms =
     in
     match unanswered with
     | [] -> ()
-    | m :: _ when Unix.gettimeofday () >= until ->
+    | m :: _ when Rig_edge_primitive.now () >= until ->
         Link.fail job
           (strf "%s: no answer to its join within %.0f s" m.name join_answer_s)
     | _ ->

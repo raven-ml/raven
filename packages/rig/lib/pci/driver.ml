@@ -523,12 +523,12 @@ let kernel_holds g files bus ~bound =
 let poll_s = 0.1
 
 let let_go g files bus nodes ~bound =
-  let deadline = Unix.gettimeofday () +. (float g.teardown_ms /. 1000.) in
+  let deadline = Rig_edge_primitive.now () + (g.teardown_ms * 1_000_000) in
   let rec go () =
     refuse_held files bus nodes;
     match kernel_holds g files bus ~bound with
     | None -> ()
-    | Some why when Unix.gettimeofday () >= deadline ->
+    | Some why when Rig_edge_primitive.now () >= deadline ->
         Fail.fail "%s after %d ms: %s" bus g.teardown_ms why
     | Some _ ->
         Machine.nap poll_s;

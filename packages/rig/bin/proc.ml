@@ -92,7 +92,7 @@ let wait ?until rs =
   let timeout =
     match until with
     | None -> -1.
-    | Some t -> Float.max 0. (t -. Unix.gettimeofday ())
+    | Some t -> Float.of_int (Int.max 0 (t - Rig.Profile.now ())) /. 1e9
   in
   (try ignore (Rig_remote_proxy.Wire.ready (fst wake :: fds) `Read timeout)
    with Unix.Unix_error (Unix.EINTR, _, _) -> ());

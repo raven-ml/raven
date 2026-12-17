@@ -215,10 +215,10 @@ let dial_tcp ~s host port =
   match resolve host port with
   | Error _ as e -> e
   | Ok addr -> (
-      let until = Unix.gettimeofday () +. s in
+      let until = Rig_edge_primitive.now () + Float.to_int (s *. 1e9) in
       let rec finish fd =
-        let left = Float.max 0. (until -. Unix.gettimeofday ()) in
-        match Wire.ready [ fd ] `Write left with
+        let left = Int.max 0 (until - Rig_edge_primitive.now ()) in
+        match Wire.ready [ fd ] `Write (Float.of_int left /. 1e9) with
         | exception Unix.Unix_error (Unix.EINTR, _, _) -> finish fd
         | None -> Error (strf "no answer within %.0f s" s)
         | Some _ -> (
@@ -824,13 +824,13 @@ let join s agents =
   let a = s.agent in
   if s.self > List.length agents then
     raise (Refused (strf "the job has no agent %d" s.self));
-  let until = Unix.gettimeofday () +. join_s in
+  let until = Rig_edge_primitive.now () + Float.to_int (join_s *. 1e9) in
   let late name = strf "%s: no answer within %.0f s" name join_s in
   let dial j ({ name; host; port } : Wire.agent) =
-    let left = until -. Unix.gettimeofday () in
-    if left <= 0. then Error (late name)
+    let left = until - Rig_edge_primitive.now () in
+    if left <= 0 then Error (late name)
     else
-      match dial_tcp ~s:left host port with
+      match dial_tcp ~s:(Float.of_int left /. 1e9) host port with
       | Error why -> Error (strf "%s: %s" name why)
       | Ok fd -> (
           match
@@ -840,7 +840,7 @@ let join s agents =
           | Error why ->
               Unix.close fd;
               Error (strf "%s: %s" name why)
-          | Ok () when Unix.gettimeofday () > until ->
+          | Ok () when Rig_edge_primitive.now () > until ->
               Unix.close fd;
               Error (late name)
           | Ok () -> Ok (j, name, fd))
@@ -927,7 +927,7 @@ let join s agents =
   in
   let rec await_before () =
     let n = unaccepted () in
-    if n >= 0 && Unix.gettimeofday () < until then begin
+    if n >= 0 && Rig_edge_primitive.now () < until then begin
       unblocked (await a.changes) n;
       await_before ()
     end

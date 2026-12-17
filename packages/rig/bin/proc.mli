@@ -60,10 +60,10 @@ val signals : int list -> unit
     ignored when the process started stays ignored, except SIGCHLD: a launcher
     must see its children end. *)
 
-val wait : ?until:float -> Line.reader list -> unit
+val wait : ?until:int -> Line.reader list -> unit
 (** [wait ~until rs] returns once a reader of [rs] has bytes or its end, a
-    signal of {!val-signals} came, or the time is [until] (defaults to
-    never). *)
+    signal of {!val-signals} came, or the time is [until] on [Rig.Profile.now]'s
+    clock (defaults to never). *)
 
 val interrupted : unit -> int option
 (** [interrupted ()] is the first interrupt the process got, at the first call
