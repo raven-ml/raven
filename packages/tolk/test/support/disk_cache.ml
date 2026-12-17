@@ -1,57 +1,25 @@
-let role = "TOLK_TEST_ROLE"
-
 let play parts =
-  match Sys.getenv_opt role with
-  | None -> ()
-  | Some part -> (
-      match List.assoc_opt part parts with
-      | Some f ->
-          f ();
-          exit 0
-      | None -> failwith ("unknown part " ^ part))
+  Child.play (function
+    | [ part ] -> (
+        match List.assoc_opt part parts with
+        | Some f -> f ()
+        | None -> failwith ("unknown part " ^ part))
+    | _ -> failwith "expected one disk cache part")
 
 let fresh () = Windtrap.temp_dir ~prefix:"disk_cache" ()
 
-type child = int * string * string
-
-(* The suite's own executable, absolute, since a test may change the working
-   directory: where the runtime cannot name the running program, as on FreeBSD,
-   [Sys.executable_name] is the command's name, as in [./test_compiler_cpu.exe],
-   relative to the directory the suite started in. *)
-let executable =
-  if Filename.is_relative Sys.executable_name then
-    Filename.concat (Sys.getcwd ()) Sys.executable_name
-  else Sys.executable_name
+type child = Child.t
 
 let start ?(env = []) ~cachedb part =
-  let set = (role, part) :: ("CACHEDB", cachedb) :: env in
-  let unchanged binding =
-    match String.index_opt binding '=' with
-    | Some i -> not (List.mem_assoc (String.sub binding 0 i) set)
-    | None -> true
+  let env =
+    List.map (fun (k, v) -> (k, Some v)) (("CACHEDB", cachedb) :: env)
   in
-  let environment =
-    Array.of_list
-      (List.map (fun (k, v) -> k ^ "=" ^ v) set
-      @ List.filter unchanged (Array.to_list (Unix.environment ())))
-  in
-  let out = Windtrap.temp_file ~suffix:".out" ()
-  and err = Windtrap.temp_file ~suffix:".err" () in
-  let fd file = Unix.openfile file [ Unix.O_WRONLY ] 0 in
-  let out_fd = fd out and err_fd = fd err in
-  let pid =
-    Unix.create_process_env executable [| executable |] environment Unix.stdin
-      out_fd err_fd
-  in
-  Unix.close out_fd;
-  Unix.close err_fd;
-  (pid, out, err)
+  Child.start ~env [ part ]
 
-let finish (pid, out, err) =
-  let _, status = Unix.waitpid [] pid in
-  (* in text mode: on Windows a child's lines end in CRLF *)
-  let read file = In_channel.with_open_text file In_channel.input_all in
-  match status with Unix.WEXITED 0 -> Ok (read out) | _ -> Error (read err)
+let finish child =
+  match Child.finish child with
+  | Unix.WEXITED 0, out -> Ok out
+  | _, err -> Error err
 
 let child ?env ~cachedb part = finish (start ?env ~cachedb part)
 

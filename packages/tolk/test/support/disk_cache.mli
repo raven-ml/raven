@@ -1,14 +1,14 @@
 (** Processes over the disk cache, and damage to its entries.
 
-    A suite plays a part in a child: it starts again with the environment
-    variable [TOLK_TEST_ROLE] naming the part, in the cache directory [CACHEDB]
-    that the test chooses, and {!play} runs the part instead of the suite. *)
+    A suite plays a part in a child. It starts again with the cache directory
+    [CACHEDB] that the test chooses, and {!play} runs the part instead of the
+    suite. *)
 
 val play : (string * (unit -> unit)) list -> unit
-(** [play parts] runs the part [TOLK_TEST_ROLE] names among [parts] and exits,
-    if it names one. It returns if [TOLK_TEST_ROLE] is unset.
+(** [play parts] runs the part named by {!start} among [parts] and exits. It
+    returns in the parent.
 
-    Raises [Failure] if [TOLK_TEST_ROLE] names no part of [parts]. *)
+    Raises [Failure] if the part is unknown. *)
 
 val fresh : unit -> string
 (** [fresh ()] is an empty cache directory, removed when the test ends. *)

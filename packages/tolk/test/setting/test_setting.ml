@@ -87,68 +87,13 @@ let defaults =
     D (Setting.dbgtv, string, "");
   ]
 
-(* Children
-
-   What a program reads when it starts is observed in a child: this suite
-   started again with [role] set, which plays that role and exits. *)
-
-let role = "TOLK_TEST_SETTING_ROLE"
-
-type ended = { status : Unix.process_status; out : string; err : string }
-
-let child env =
-  let unchanged binding =
-    match String.index_opt binding '=' with
-    | Some i -> not (List.mem_assoc (String.sub binding 0 i) env)
-    | None -> true
-  in
-  let set =
-    List.filter_map
-      (fun (k, v) -> Option.map (fun v -> k ^ "=" ^ v) v)
-      ((role, Some "values") :: env)
-  in
-  let environment =
-    Array.of_list
-      (set @ List.filter unchanged (Array.to_list (Unix.environment ())))
-  in
-  let out = temp_file () and err = temp_file () in
-  let fd file = Unix.openfile file [ Unix.O_WRONLY ] 0 in
-  let out_fd = fd out and err_fd = fd err in
-  let argv = [| Sys.executable_name |] in
-  let pid =
-    Unix.create_process_env Sys.executable_name argv environment Unix.stdin
-      out_fd err_fd
-  in
-  Unix.close out_fd;
-  Unix.close err_fd;
-  let _, status = Unix.waitpid [] pid in
-  (* in text mode: on Windows a child's lines end in CRLF *)
-  let read file = In_channel.with_open_text file In_channel.input_all in
-  { status; out = read out; err = read err }
-
-let status =
-  Testable.make
-    ~pp:(fun ppf s ->
-      match s with
-      | Unix.WEXITED n -> Format.fprintf ppf "exited %d" n
-      | Unix.WSIGNALED n -> Format.fprintf ppf "killed by signal %d" n
-      | Unix.WSTOPPED n -> Format.fprintf ppf "stopped by signal %d" n)
-    ~equal:( = )
+(* Startup *)
 
 (* The library settings' values a child started with [env] holds, each as
    [defaults] prints it, and [PARALLEL]'s. *)
 let values_at_start env =
-  let ended = child env in
-  equal ~msg:ended.err status (Unix.WEXITED 0) ended.status;
-  let entry line =
-    match String.index_opt line '\t' with
-    | Some i ->
-        Some
-          ( String.sub line 0 i,
-            String.sub line (i + 1) (String.length line - i - 1) )
-    | None -> None
-  in
-  List.filter_map entry (String.split_on_char '\n' ended.out)
+  let out = Child.output ~env [] in
+  List.filter_map (String.split_first ~sep:"\t") (String.split_on_char '\n' out)
 
 let read_at_start env expected =
   let read = values_at_start env in
@@ -160,10 +105,10 @@ let read_at_start env expected =
 (* A program that raises at start-up exits 2, as OCaml's runtime does on an
    uncaught exception. *)
 let fails_at_start ~sub env =
-  let ended = child env in
-  equal status (Unix.WEXITED 2) ended.status;
-  contains ~sub:"Invalid_argument" ended.err;
-  contains ~sub ended.err
+  let status, err = Child.finish (Child.start ~env []) in
+  equal ~msg:err Child.status (Unix.WEXITED 2) status;
+  contains ~sub:"Invalid_argument" err;
+  contains ~sub err
 
 (* The values of a child started with every library variable unset. *)
 let at_defaults =
@@ -958,26 +903,23 @@ let library_settings =
     ]
 
 let () =
-  match Sys.getenv_opt role with
-  | Some "values" ->
+  Child.play (fun _ ->
       List.iter (fun d -> Printf.printf "%s\t%s\n" (key d) (current d)) defaults;
-      Printf.printf "PARALLEL\t%d\n" (value Setting.parallel)
-  | Some r -> failwith ("unknown role " ^ r)
-  | None ->
-      exit
-        (run "Tolk.Setting"
-           [
-             environment;
-             initial_value;
-             constructors;
-             int_;
-             bool_;
-             float_;
-             string_;
-             int_option;
-             key_;
-             contexts;
-             shaping_under;
-             shaping_;
-             library_settings;
-           ])
+      Printf.printf "PARALLEL\t%d\n" (value Setting.parallel));
+  exit
+    (run "Tolk.Setting"
+       [
+         environment;
+         initial_value;
+         constructors;
+         int_;
+         bool_;
+         float_;
+         string_;
+         int_option;
+         key_;
+         contexts;
+         shaping_under;
+         shaping_;
+         library_settings;
+       ])

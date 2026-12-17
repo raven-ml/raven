@@ -46,108 +46,39 @@ let gen_text =
   Gen.map utf_8 (Gen.list Gen.uchar)
   |> Gen.with_pp (fun ppf s -> Format.fprintf ppf "%S" s)
 
-(* Processes
+(* Processes *)
 
-   What a process reads when it starts is observed in a child: this suite,
-   started again with [role] set, plays that role and exits. *)
-
-let role = "TOLK_TEST_HELPERS_ROLE"
 let printed = function Some v -> v | None -> "<none>"
 let of_printed = function "<none>" -> None | v -> Some v
 
 let play = function
-  | "cache" -> Printf.printf "cache_dir=%s\ncachedb=%s\n" cache_dir cachedb
-  | "put" -> Diskcache.put ~table:Sys.argv.(1) Sys.argv.(2) Sys.argv.(3)
-  | "get" ->
-      print_string (printed (Diskcache.get ~table:Sys.argv.(1) Sys.argv.(2)))
-  | "put then get" ->
-      let table = Sys.argv.(1) in
-      Diskcache.put ~table Sys.argv.(2) Sys.argv.(2);
-      print_string (printed (Diskcache.get ~table Sys.argv.(3)))
-  | "get, put, get" ->
-      let table = Sys.argv.(1) and key = Sys.argv.(2) in
+  | [ "cache" ] -> Printf.printf "cache_dir=%s\ncachedb=%s\n" cache_dir cachedb
+  | [ "put"; table; key; value ] -> Diskcache.put ~table key value
+  | [ "get"; table; key ] -> print_string (printed (Diskcache.get ~table key))
+  | [ "put then get"; table; key; other ] ->
+      Diskcache.put ~table key key;
+      print_string (printed (Diskcache.get ~table other))
+  | [ "get, put, get"; table; key; value ] ->
       let first = Diskcache.get ~table key in
-      Diskcache.put ~table key Sys.argv.(3);
+      Diskcache.put ~table key value;
       let second = Diskcache.get ~table key in
       Printf.printf "%s\n%s" (printed first) (printed second)
-  | "put and get after a clear" ->
-      let table = Sys.argv.(1) in
+  | [ "put and get after a clear"; table ] ->
       Diskcache.put ~table "k" "v";
       Diskcache.clear ();
       (match Diskcache.put ~table "k" "v" with
       | () -> print_endline "put"
       | exception Sys_error _ -> print_endline "Sys_error");
       print_string (printed (Diskcache.get ~table "k"))
-  | "system" -> print_string (system "cat")
-  | role -> failwith ("unknown role " ^ role)
-
-type ended = { status : Unix.process_status; out : string; err : string }
-
-(* [start ~env ~stdin part args] starts playing [part] with [args], reading the
-   file [stdin] if given, in an environment where each [(name, Some v)] of [env]
-   is set and each [(name, None)] unset. *)
-let start ?(env = []) ?stdin part args =
-  let unchanged binding =
-    match String.index_opt binding '=' with
-    | Some i -> not (List.mem_assoc (String.sub binding 0 i) env)
-    | None -> true
-  in
-  let set =
-    List.filter_map
-      (fun (k, v) -> Option.map (fun v -> k ^ "=" ^ v) v)
-      ((role, Some part) :: env)
-  in
-  let environment =
-    Array.of_list
-      (set @ List.filter unchanged (Array.to_list (Unix.environment ())))
-  in
-  let out = temp_file () and err = temp_file () in
-  let fd flags file = Unix.openfile file flags 0 in
-  let out_fd = fd [ O_WRONLY ] out and err_fd = fd [ O_WRONLY ] err in
-  let in_fd = Option.map (fd [ O_RDONLY ]) stdin in
-  let argv = Array.of_list (Sys.executable_name :: args) in
-  let pid =
-    Unix.create_process_env Sys.executable_name argv environment
-      (Option.value in_fd ~default:Unix.stdin)
-      out_fd err_fd
-  in
-  List.iter Unix.close (out_fd :: err_fd :: Option.to_list in_fd);
-  (pid, out, err)
-
-let finish (pid, out, err) =
-  let _, status = Unix.waitpid [] pid in
-  (* in text mode: on Windows a child's lines end in CRLF *)
-  let read file = In_channel.with_open_text file In_channel.input_all in
-  { status; out = read out; err = read err }
-
-let child ?env ?stdin part args = finish (start ?env ?stdin part args)
-
-let status =
-  Testable.make
-    ~pp:(fun ppf s ->
-      match s with
-      | Unix.WEXITED n -> Format.fprintf ppf "exited %d" n
-      | Unix.WSIGNALED n -> Format.fprintf ppf "killed by signal %d" n
-      | Unix.WSTOPPED n -> Format.fprintf ppf "stopped by signal %d" n)
-    ~equal:( = )
-
-let succeeds ended =
-  equal ~msg:ended.err status (Unix.WEXITED 0) ended.status;
-  ended.out
+  | [ "system" ] -> print_string (system "cat")
+  | args -> failwith ("unknown child arguments: " ^ String.concat " " args)
 
 (* Asserts that a child started in [env] reads the values [expected]. *)
 let read_at_start env expected =
-  let binding line =
-    match String.index_opt line '=' with
-    | Some i ->
-        Some
-          ( String.sub line 0 i,
-            String.sub line (i + 1) (String.length line - i - 1) )
-    | None -> None
-  in
   let read =
-    List.filter_map binding
-      (String.split_on_char '\n' (succeeds (child ~env "cache" [])))
+    List.filter_map
+      (String.split_first ~sep:"=")
+      (String.split_on_char '\n' (Child.output ~env [ "cache" ]))
   in
   equal
     (list (pair string (option string)))
@@ -758,10 +689,9 @@ let put_under_cachedb length =
   if room < 1 then
     skip ~reason:("the temporary directory is too deep: " ^ root) ();
   let cachedb = Filename.concat root (String.make room 'd') in
-  succeeds
-    (child
-       ~env:[ ("CACHEDB", Some cachedb) ]
-       "put and get after a clear" [ "t" ])
+  Child.output
+    ~env:[ ("CACHEDB", Some cachedb) ]
+    [ "put and get after a clear"; "t" ]
 
 let cachedb_group =
   group "cachedb"
@@ -944,7 +874,7 @@ let put_get_on_a_domain ~table ~left =
          Diskcache.get ~table left))
 
 let put_get_in_a_process ~table ~left =
-  of_printed (succeeds (child "put then get" [ table; "new"; left ]))
+  of_printed (Child.output [ "put then get"; table; "new"; left ])
 
 (* A put of [a] at a key that holds [o] is held once its write has begun: a file
    other than the entry's is in the table's directory, or the entry's file has
@@ -985,8 +915,7 @@ let get_put_get_on_a_domain ~table =
 
 let get_put_get_in_a_process ~table =
   match
-    String.split_on_char '\n'
-      (succeeds (child "get, put, get" [ table; "k"; b ]))
+    String.split_on_char '\n' (Child.output [ "get, put, get"; table; "k"; b ])
   with
   | [ first; second ] -> (of_printed first, of_printed second)
   | lines -> failf "the child printed %d lines" (List.length lines)
@@ -1269,7 +1198,7 @@ let processes_share_the_bound () =
       Diskcache.put ~table "a" entry_value;
       check "a";
       let env = [ ("CACHESIZE", Some (string_of_int limit)) ] in
-      ignore (succeeds (child ~env "put" [ table; "b"; entry_value ]));
+      ignore (Child.output ~env [ "put"; table; "b"; entry_value ]);
       check "b";
       Diskcache.put ~table "c" entry_value;
       check "c")
@@ -1412,12 +1341,12 @@ let diskcache =
               equal (option string) (Some v) (Diskcache.get ~table "k"));
           cache_test "an entry put by another process reads back" (fun () ->
               let table = fresh_table () in
-              ignore (succeeds (child "put" [ table; "k"; "remote" ]));
+              ignore (Child.output [ "put"; table; "k"; "remote" ]);
               equal (option string) (Some "remote") (Diskcache.get ~table "k"));
           cache_test "another process reads an entry put back" (fun () ->
               let table = fresh_table () in
               Diskcache.put ~table "k" "getme";
-              equal string "getme" (succeeds (child "get" [ table; "k" ])));
+              equal string "getme" (Child.output [ "get"; table; "k" ]));
           cache_test
             "while a put writes, another domain reads whole entries, and the \
              last writer wins" (fun () -> put_held get_put_get_on_a_domain);
@@ -1553,7 +1482,7 @@ let programs =
       test "system without input gives the process's standard input" (fun () ->
           let input = temp_file () in
           write input "abc";
-          equal string "abc" (succeeds (child ~stdin:input "system" [])));
+          equal string "abc" (Child.output ~stdin:input [ "system" ]));
       test "system is standard output and standard error, stripped" (fun () ->
           equal string "out\nerr"
             (system ~input:"echo; echo out; echo err 1>&2; echo" "sh"));
@@ -1625,14 +1554,7 @@ let script text =
   write file text;
   file
 
-let pp_run ppf = function
-  | Ok (Some (Unix.WEXITED n)) -> Format.fprintf ppf "Ok (Some (WEXITED %d))" n
-  | Ok (Some (WSIGNALED n)) -> Format.fprintf ppf "Ok (Some (WSIGNALED %d))" n
-  | Ok (Some (WSTOPPED n)) -> Format.fprintf ppf "Ok (Some (WSTOPPED %d))" n
-  | Ok None -> Format.pp_print_string ppf "Ok None"
-  | Error e -> Format.fprintf ppf "Error %S" e
-
-let run_w = Testable.make ~pp:pp_run ~equal:( = )
+let run_w = result (option Child.status) string
 
 (* A shell started from a thread that blocks SIGTERM, as a domain Worker spawns
    does, sends itself SIGTERM: it ends by it unless it started with the signal
@@ -1721,7 +1643,7 @@ let run_program_group =
           let out = temp_file () in
           contains ~sub:"tolk-no-such-program"
             (require_error
-               ~pp:(Testable.pp (option status))
+               ~pp:(Testable.pp (option Child.status))
                (run_program ~stdout:out ~stderr:out "tolk-no-such-program" [])));
       test "raises Unix_error when a file cannot be opened" (fun () ->
           let out = temp_file () in
@@ -1843,21 +1765,19 @@ let memo_group =
     ]
 
 let () =
-  match Sys.getenv_opt role with
-  | Some r -> play r
-  | None ->
-      exit
-        (run "Tolk.Helpers"
-           [
-             targets;
-             integers;
-             terminal_text;
-             cache_dir_group;
-             safe_dir_group;
-             open_owned_group;
-             cachedb_group;
-             diskcache;
-             programs;
-             run_program_group;
-             memo_group;
-           ])
+  Child.play play;
+  exit
+    (run "Tolk.Helpers"
+       [
+         targets;
+         integers;
+         terminal_text;
+         cache_dir_group;
+         safe_dir_group;
+         open_owned_group;
+         cachedb_group;
+         diskcache;
+         programs;
+         run_program_group;
+         memo_group;
+       ])
