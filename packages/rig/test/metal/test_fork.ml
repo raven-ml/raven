@@ -3,12 +3,10 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* A child forked before the process opened Metal prepares a function and
-   enters it, and Metal answers there, as in a bench's worker. A forked
-   child cannot reach Metal's compiler service, so the pipeline must be in
-   Metal's cache: a fresh process, run as [--warm], compiles it first,
-   whatever the cache held. Two children, each its own open. Its own suite:
-   a process that ran a domain cannot fork. *)
+(* Two forked children each open Metal and enter a function, as a bench's worker
+   does. A child cannot reach Metal's compiler service, so a fresh process runs
+   [--warm] to cache the pipeline first. This suite runs alone to keep Metal
+   unopened in the process that forks. *)
 
 open Windtrap
 module S = Rig_metal_support

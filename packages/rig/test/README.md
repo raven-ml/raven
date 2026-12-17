@@ -30,12 +30,14 @@ contract for every verb below.
 - A test waits on its helpers' signals (`Rig_support.await`), never a fixed
   sleep. Where a correct library gives none, it samples a short window and
   its name says "(sampled)".
-- A failure path that needs a limit (files, address space, processes) sets
-  it on a forked child alone; no test exhausts a shared resource. A test that
-  forks may share a suite whose module initialisation spawns no domain,
-  since windtrap retires the worker after each test that spawns one. Under
-  `--in-process`, where one process runs every test, a fork after such a
-  test raises.
+- No test exhausts a shared resource. A failure path that needs a limit sets
+  it on a forked child alone. Use `Rig_support.in_child` for line reports. A test
+  that forks inside a callback calls `Rig_support.needs_fork` before the
+  fork and reads the lines with `Rig_support.after_fork`.
+- A test that forks can share a suite with tests that spawn domains.
+  Windtrap retires a worker after a test spawns a domain. Keep module
+  initialisation free of domains and fork before spawning any in the test
+  itself. `--in-process` runs one selected test.
 - Fixing a bug: write the test, watch it fail, then fix. A bug not yet fixed
   lands as an `xfail` stating the wrong behaviour.
 
