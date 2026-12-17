@@ -1150,13 +1150,6 @@ let fft_rule (type d r) env (f : (d, r) Prim.fft) (V w) =
         let y = Nx.conjugate y in
         env.give x (fresh (V (Nx.mul y (bins ~axis:(last axes) y n 2.))))
 
-(* Complex values and their parts' pairs: bitcasts between them are linear. *)
-let same_coordinates (D.Any a) (D.Any b) =
-  match (a, b) with
-  | D.Complex64, D.Float32 | D.Float32, D.Complex64 -> true
-  | D.Complex128, D.Float64 | D.Float64, D.Complex128 -> true
-  | _ -> false
-
 (* The rules *)
 
 let rule (type r) env (op : r Prim.t) (cts : int -> value option) =
@@ -1273,7 +1266,8 @@ let rule (type r) env (op : r Prim.t) (cts : int -> value option) =
   | Bitcast (dt, x) ->
       first (fun (V w) ->
           if env.lin x then begin
-            if not (same_coordinates (D.Any dt) (D.Any (Nx.dtype x))) then
+            if not (Scalar.same_coordinates (D.Any dt) (D.Any (Nx.dtype x)))
+            then
               nonlinear env "a bitcast";
             (* A complex number's pairing with its parts' is [Re (u z) = u_re
                z_re - u_im z_im], so each bitcast's transpose conjugates. *)

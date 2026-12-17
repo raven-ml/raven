@@ -864,13 +864,6 @@ let scatter_extreme (type v s d) i ~by ~unique ~axis
   let sum = add (Nx.where won tu (zero tu)) (Nx.where kept ti (zero ti)) in
   dual i ~fresh:true y (Nx.cast dt (Nx.div sum count))
 
-(* Complex values and their parts' pairs: bitcasts between them are linear. *)
-let same_coordinates (D.Any a) (D.Any b) =
-  match (a, b) with
-  | D.Complex64, D.Float32 | D.Float32, D.Complex64 -> true
-  | D.Complex128, D.Float64 | D.Float64, D.Complex128 -> true
-  | _ -> false
-
 (* A factorisation's or a triangular solve's dual results: the routine on the
    primal, and its tangents from the factors. A routine that gives values alone
    takes its vectors from the routine that gives both. *)
@@ -1054,7 +1047,7 @@ let rule (type r) name i ~by (op : r Prim.t) : r =
   | Copy x -> both ~fresh:true (fun x -> Prim.eval ~by (Copy x)) x
   | Move (mv, x) -> both ~fresh:false (fun x -> Prim.eval ~by (Move (mv, x))) x
   | Bitcast (dt, x) ->
-      if same_coordinates (D.Any dt) (D.Any (Nx.dtype x)) then
+      if Scalar.same_coordinates (D.Any dt) (D.Any (Nx.dtype x)) then
         both ~fresh:false (fun x -> Prim.eval ~by (Bitcast (dt, x))) x
       else Prim.eval ~by (Bitcast (dt, primal i x))
   | Place (q, x) -> (

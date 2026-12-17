@@ -75,6 +75,11 @@ val finish : t -> outs:int array -> P.t
 val tangible : D.any -> bool
 (** [tangible dt] is [true] iff [dt] is a float or complex dtype. *)
 
+val same_coordinates : D.any -> D.any -> bool
+(** [same_coordinates a b] is [true] iff one of [a] and [b] is a complex dtype
+    and the other that of its parts, so that a bitcast between them is
+    linear. *)
+
 val identity : D.any -> P.t
 (** [identity dt] is the program whose one output is its one operand, of
     [dt] ({!Nx_kernel.Prog.is_identity}), as nx's reductions of one array

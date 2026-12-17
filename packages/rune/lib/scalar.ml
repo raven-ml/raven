@@ -95,6 +95,15 @@ let part (D.Any dt) =
       D.Any f
   | _ -> invalid_arg "Scalar.part"
 
+let same_coordinates a b =
+  let parts a (D.Any f) =
+    is_complex a
+    &&
+    let (D.Any p) = part a in
+    D.equal p f
+  in
+  parts a b || parts b a
+
 (* [1 - x²] as [(1 - x) (1 + x)], exact where [x²] rounds near [|x| = 1]. *)
 let one_minus_square b x =
   let one = const b b.dts.(x) 1. in
