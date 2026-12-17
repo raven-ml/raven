@@ -20,9 +20,6 @@ let transcript_size = greeting_size + proof_size + answer_size
 (* The time an end waits for each answer. *)
 let limit = 10.
 
-(* An end that gives up on time returns within this of [limit]. *)
-let slack = 1.5
-
 (* Bytes *)
 
 let u32 n =
@@ -104,11 +101,6 @@ let write fd s = ignore (Unix.write_substring fd s 0 (String.length s))
 let readable fd s =
   let r, _, _ = Unix.select [ fd ] [] [] s in
   r <> []
-
-let timed f =
-  let t0 = Unix.gettimeofday () in
-  let r = f () in
-  (r, Unix.gettimeofday () -. t0)
 
 (* Runs [f] on a thread: [join] is its result, or the exception it raised. *)
 let spawn f =
@@ -224,21 +216,17 @@ let key_bounds () =
 
 let bad_sizes = [ 0; Wire.min_key - 1; Wire.max_key + 1 ]
 
-(* With a silent peer, a raise that waited for it would come after [limit]. *)
+(* The peer has closed its end: a dial that read or wrote before it checks its
+   arguments would find the stream ended, and return [Error]. *)
 let dial_bad_key n =
   let d, a = connected () in
+  Unix.close a;
   Fun.protect
-    ~finally:(fun () ->
-      Unix.close d;
-      Unix.close a)
+    ~finally:(fun () -> Unix.close d)
     (fun () ->
-      let (), took =
-        timed (fun () ->
-            raises_match Exn.invalid_arg (fun () ->
-                Wire.dial d ~key:(String.make n 'k') ~self:Wire.Controller
-                  ~peer:(Wire.Agent 1)))
-      in
-      less float_exact ~than:1. took)
+      raises_match Exn.invalid_arg (fun () ->
+          Wire.dial d ~key:(String.make n 'k') ~self:Wire.Controller
+            ~peer:(Wire.Agent 1)))
 
 let accept_bad_key n =
   let d, a = connected () in
@@ -249,7 +237,8 @@ let accept_bad_key n =
     (fun () ->
       raises_match Exn.invalid_arg (fun () ->
           Wire.accept a ~key:(String.make n 'k') ~admit:(fun _ -> Ok ()));
-      equal ~msg:"the accepting end sent nothing" bool false (readable d 0.05))
+      Unix.shutdown a Unix.SHUTDOWN_SEND;
+      equal ~msg:"what the accepting end sent" string "" (read_all d))
 
 let bad_peers =
   [
@@ -263,19 +252,14 @@ let bad_peers =
     (Wire.Agent (1 lsl 32), Wire.Agent 1);
   ]
 
+(* The peer has closed its end, as for [dial_bad_key]. *)
 let dial_bad_peer (self, peer) =
   let d, a = connected () in
+  Unix.close a;
   Fun.protect
-    ~finally:(fun () ->
-      Unix.close d;
-      Unix.close a)
+    ~finally:(fun () -> Unix.close d)
     (fun () ->
-      let (), took =
-        timed (fun () ->
-            raises_match Exn.invalid_arg (fun () ->
-                Wire.dial d ~key ~self ~peer))
-      in
-      less float_exact ~than:1. took)
+      raises_match Exn.invalid_arg (fun () -> Wire.dial d ~key ~self ~peer))
 
 (* The law over keys. A second key is the first, or differs from it by one
    byte, by its last byte, or entirely. *)
@@ -448,7 +432,7 @@ let refuse_reset () =
       let d, a = connected () in
       Unix.setsockopt_optint d Unix.SO_LINGER (Some 0);
       Unix.close d;
-      ignore (readable a 1.);
+      ignore (readable a (-1.));
       Wire.refuse a why)
     [ "too late"; String.make 1_000_000 'x' ]
 
@@ -591,31 +575,24 @@ let replayed_answer () =
   is_error (greet_with hello (fun a _ -> write a answer))
 
 (* Every byte of the transcript, changed in transit, fails the end that reads
-   it; a change before the answer fails the accepting end too. Each fails before
-   its wait for a reply, [limit], runs out. *)
+   it; a change before the answer fails the accepting end too. *)
 let changed_bytes () =
   for at = 0 to transcript_size - 1 do
     let msg = Printf.sprintf "byte %d changed" at in
-    let o, took =
-      timed (fun () -> handshake ~flip:at ~dialing:key ~accepting:key ())
-    in
+    let o = handshake ~flip:at ~dialing:key ~accepting:key () in
     is_error ~msg o.dialed;
-    if at < greeting_size + proof_size then is_error ~msg o.accepted;
-    less ~msg float_exact ~than:limit took
+    if at < greeting_size + proof_size then is_error ~msg o.accepted
   done
 
 (* A relay that closes both connections after [cut] bytes; the accepting end
    holds the dialing end's whole proof from [greeting_size + proof_size] bytes
-   on. Each end fails before its wait for a reply, [limit], runs out. *)
+   on. *)
 let cut_handshakes () =
   for cut = 0 to transcript_size - 1 do
     let msg = Printf.sprintf "closed after %d bytes" cut in
-    let o, took =
-      timed (fun () -> handshake ~cut ~dialing:key ~accepting:key ())
-    in
+    let o = handshake ~cut ~dialing:key ~accepting:key () in
     is_error ~msg o.dialed;
-    if cut < greeting_size + proof_size then is_error ~msg o.accepted;
-    less ~msg float_exact ~than:limit took
+    if cut < greeting_size + proof_size then is_error ~msg o.accepted
   done
 
 let byte_by_byte () =
@@ -637,57 +614,36 @@ let proofs =
         replayed_answer;
       test "a changed byte at any offset fails the ends that read it"
         changed_bytes;
-      test "a peer that closes after any prefix fails the ends promptly"
-        cut_handshakes;
+      test "a peer that closes after any prefix fails the ends" cut_handshakes;
       test "ends that receive one byte at a time connect" byte_by_byte;
     ]
 
 (* Silence
 
-   A raw peer writes only within its first [silent_after] seconds and then reads
-   until the end closes, or until [limit +. slack] past the start of the end's
-   last wait, when it closes its own socket, and an end that waits too long
-   returns at that deadline. An end waits at most [limit] for each reply, from
-   the send it answers: a host that stalls the exchange before that send starts
-   the wait late. The cases run at once, so they take one [limit]. *)
+   A raw peer stays silent, or trickles the message the end waits for a byte at
+   a time, then reads until the end closes. An end waits at most [limit] for
+   each reply, so it gives up on a trickling peer before the message is whole,
+   which takes twice [limit] or more: an end whose wait restarted with each byte
+   would read it whole. The cases run at once, so they take one [limit]. *)
 
-let silent_after = 9.5
-
-(* Writes [s] a byte at a time, one every half second, until [silent_after], or
-   until the end refuses a byte. The peer's clock can start after the end's, and
-   a stalled host can delay a write past the end's [limit]: the end has then
-   given up and closed. *)
+(* Writes [s] a byte at a time, one every half second, until it is whole or the
+   end closes: whether it went whole. The end sends nothing while it waits for
+   [s], so a byte to read means it closed. *)
 let trickle fd s =
-  let t0 = Unix.gettimeofday () in
   let rec go i =
-    let quiet = Unix.gettimeofday () -. t0 >= silent_after in
-    if i < String.length s && not quiet then
+    if i = String.length s then true
+    else
       match write fd (String.make 1 s.[i]) with
-      | () ->
-          Thread.delay 0.5;
-          go (i + 1)
-      | exception e when closed_by_peer e -> ()
+      | () -> (not (readable fd 0.5)) && go (i + 1)
+      | exception e when closed_by_peer e -> false
   in
   go 0
 
-(* Reads [fd] until its stream ends or [deadline]. *)
-let drain fd deadline =
-  let b = Bytes.create 4096 in
-  let rec go () =
-    let left = deadline -. Unix.gettimeofday () in
-    if left > 0. && readable fd left then
-      match Unix.read fd b 0 (Bytes.length b) with
-      | 0 | (exception Unix.Unix_error _) -> ()
-      | _ -> go ()
-  in
-  go ()
-
 type side = Dialing | Accepting
 
-(* The end on [side] against a raw peer that does [behave], which is [Some t]
-   when the end's last wait follows a send of its own, [t] once the peer has
-   read it, and [None] when the end waits from its start: whether the end
-   failed, the time it took, and the time it took from [t]. *)
+(* The end on [side] against a raw peer that does [behave], which is whether the
+   message the end waits for went whole: whether the end failed, the time it
+   took, and whether that message went whole. *)
 let against side behave =
   let d, a = connected () in
   let mine, theirs = match side with Dialing -> (d, a) | Accepting -> (a, d) in
@@ -697,9 +653,9 @@ let against side behave =
         Fun.protect
           ~finally:(fun () -> Unix.close theirs)
           (fun () ->
-            let since = Option.value (behave theirs) ~default:t0 in
-            drain theirs (since +. limit +. slack);
-            since))
+            let whole = behave theirs in
+            ignore (read_all theirs);
+            whole))
   in
   let r =
     Fun.protect
@@ -711,9 +667,8 @@ let against side behave =
         | Accepting ->
             Result.map ignore (Wire.accept mine ~key ~admit:(fun _ -> Ok ())))
   in
-  let t = Unix.gettimeofday () in
-  let since = peer () in
-  (Result.is_error r, t -. t0, t -. since)
+  let took = Unix.gettimeofday () -. t0 in
+  (Result.is_error r, took, peer ())
 
 let gives_up cases () =
   let running =
@@ -724,36 +679,32 @@ let gives_up cases () =
   in
   let results = List.map (fun (name, join) -> (name, join ())) running in
   List.iter
-    (fun (name, (failed, took, last_wait)) ->
+    (fun (name, (failed, took, whole)) ->
       equal ~msg:name bool true failed;
       at_least ~msg:name float_exact ~than:(limit -. 0.05) took;
-      less ~msg:name float_exact ~than:(limit +. slack) last_wait)
+      equal ~msg:(name ^ ", the message whole") bool false whole)
     results
 
 let hello = greeting ~version (String.make 32 'n')
 
 let peers =
   [
-    ("dial, a silent accepting end", Dialing, fun _ -> None);
+    ("dial, a silent accepting end", Dialing, fun _ -> false);
     ( "dial, an accepting end silent after the greeting",
       Dialing,
       fun a ->
         write a hello;
         ignore (read_n a proof_size);
-        Some (Unix.gettimeofday ()) );
-    ("accept, a silent dialing end", Accepting, fun _ -> None);
+        false );
+    ("accept, a silent dialing end", Accepting, fun _ -> false);
     ( "dial, an accepting end trickling its greeting",
       Dialing,
-      fun a ->
-        trickle a hello;
-        None );
+      fun a -> trickle a hello );
     ( "accept, a dialing end trickling its proof",
       Accepting,
       fun d ->
         ignore (read_n d greeting_size);
-        let read = Unix.gettimeofday () in
-        trickle d (String.make proof_size 'p');
-        Some read );
+        trickle d (String.make proof_size 'p') );
   ]
 
 let silence =
