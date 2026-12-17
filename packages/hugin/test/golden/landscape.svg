@@ -56,10 +56,10 @@
 </g>
 <g data-id="[&quot;legend&quot;,&quot;color&quot;,&quot;num&quot;]">
 <text x="325.469 327.891 333.887 339.166" y="14.688" font-family="hf55f3ad31534b4c01,'Inter',sans-serif" font-size="10" fill="#1a1a1a" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">loss</text>
-<path d="M325.469 218.11L335.469 218.11L335.469 25.044L325.469 25.044Z" fill="#481c6e"/>
-<path d="M325.469 189.051L335.469 189.051L335.469 25.044L325.469 25.044Z" fill="#3b518b"/>
-<path d="M325.469 150.637L335.469 150.637L335.469 25.044L325.469 25.044Z" fill="#277e8e"/>
-<path d="M325.469 121.577L335.469 121.577L335.469 25.044L325.469 25.044Z" fill="#1fa287"/>
+<path d="M325.469 218.11L335.469 218.11L335.469 150.637L325.469 150.637Z" fill="#481c6e"/>
+<path d="M325.469 189.051L335.469 189.051L335.469 121.577L325.469 121.577Z" fill="#3b518b"/>
+<path d="M325.469 150.637L335.469 150.637L335.469 92.518L325.469 92.518Z" fill="#277e8e"/>
+<path d="M325.469 121.577L335.469 121.577L335.469 54.104L325.469 54.104Z" fill="#1fa287"/>
 <path d="M325.469 92.518L335.469 92.518L335.469 25.044L325.469 25.044Z" fill="#5ec962"/>
 <path d="M325.469 54.104L335.469 54.104L335.469 25.044L325.469 25.044Z" fill="#cde11d"/>
 <text x="341.469 346.918 348.733" y="221.384" font-family="hf55f3ad31534b4c01,'Inter',sans-serif" font-size="9" fill="#1a1a1a" fill-opacity="0.75" style="font-variant-ligatures:none;font-kerning:none;font-feature-settings:'liga' 0,'clig' 0,'calt' 0,'rlig' 0,'kern' 0,'ccmp' 0,'locl' 0,'mark' 0,'mkmk' 0" xml:space="preserve">0.1</text>

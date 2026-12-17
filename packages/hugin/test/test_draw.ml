@@ -3464,8 +3464,9 @@ let scales =
 let guides =
   group "guides"
     [
-      test "a stepped colour bar paints each step from its level to the top"
-        (fun () ->
+      test
+        "a stepped colour bar paints each step from its level to the end of \
+         the next" (fun () ->
           let m, seen =
             probe
               [ Mark.bind Role.fill (num ~scale:stepped (f64 [| 5. |])) ]
@@ -3490,12 +3491,13 @@ let guides =
                  Scheme.color scheme ((levels.(k) +. levels.(k + 1)) /. 2.)))
             (List.map fst fills);
           match List.map snd fills with
-          | bar :: _ as boxes ->
+          | first :: _ as boxes ->
+              let bar = List.fold_left Box2.union first boxes in
               equal
                 (list (pair near near))
                 (List.init n (fun k ->
-                     ( Box2.miny bar +. (levels.(k) *. Box2.h bar),
-                       (1. -. levels.(k)) *. Box2.h bar )))
+                     let a = levels.(k) and b = levels.(Int.min n (k + 2)) in
+                     (Box2.miny bar +. (a *. Box2.h bar), (b -. a) *. Box2.h bar)))
                 (List.map (fun b -> (Box2.miny b, Box2.h b)) boxes)
           | [] -> fail "no steps");
     ]

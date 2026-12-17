@@ -745,20 +745,23 @@ let segments pairs =
 let bar_steps = 256
 
 (* [stepped box ~vertical colour levels] is a colour bar in [box] that steps at
-   [levels]. Each step is painted from its start to the bar's far end, over the
-   steps before it, so that no seam shows the paper between two steps. *)
+   [levels]. Each step is painted from its start to the end of the next, under
+   that next step, so that no seam shows the paper between two steps. A step
+   painted to the bar's far end would also do, but would harden the bar's sides
+   wherever more steps end on them. *)
 let stepped box ~vertical colour levels =
   let x = Box2.minx box and y = Box2.miny box in
   let w = Box2.w box and h = Box2.h box in
+  let n = Array.length levels - 1 in
   let step k =
-    let a = levels.(k) in
+    let a = levels.(k) and b = levels.(Int.min n (k + 2)) in
     let rest =
-      if vertical then Box2.v x (y +. (a *. h)) w ((1. -. a) *. h)
-      else Box2.v (x +. (a *. w)) y ((1. -. a) *. w) h
+      if vertical then Box2.v x (y +. (a *. h)) w ((b -. a) *. h)
+      else Box2.v (x +. (a *. w)) y ((b -. a) *. w) h
     in
     Picture.fill (colour ((a +. levels.(k + 1)) /. 2.)) (Path.rect rest)
   in
-  Picture.group (List.init (Array.length levels - 1) step)
+  Picture.group (List.init n step)
 
 (* [keyers cx s entry] is each mark that draws the key of [entry] in the legend
    of the scale [s], with the indices of its bindings that read [s], in the
