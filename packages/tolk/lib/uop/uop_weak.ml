@@ -8,8 +8,13 @@
 open Ops
 open Shape
 
-(* Only a constant has no width: an expression whose bounds no 64-bit integer
-   holds, one value among them, commits at Int64 and wraps there. *)
+(* Widths *)
+
+(* [committed u] is [commit_dtype u] with Int32 as the default integer, but an
+   expression whose bounds no 64-bit integer holds, bounds of one value
+   included, commits at Int64 and wraps there: bounds read a weak operand
+   wrapped at a committed operation's width, so an expression can be one such
+   value. Only such a constant raises. *)
 let committed u =
   if (not (is_const u)) && Dtype.equal (dtype u) Dtype.Weak_int && fits_no_int u
   then Dtype.Int64
@@ -22,24 +27,39 @@ let reads_sign =
 
 (* [machine_width u operands] is the 64-bit integer type the integer node [u]
    computes at where its widths meet only at a float, as a 64-bit unsigned and a
-   signed integer do. A node whose bits do not read its operands' signedness
-   computes at the 64-bit type of its own width's signedness, which keeps its
-   bits and its value. One that reads it, a comparison, a maximum, a division, a
-   remainder or a right shift, computes at the 64-bit type that holds every one
-   of [operands], and at Int64 where none does, its operands past it
-   wrapping. *)
+   signed integer do. A node that reads its operands' signedness, a comparison,
+   a maximum, a division, a remainder or a right shift, computes at Uint64 where
+   Uint64 holds every one of [operands] and Int64 does not, and at Int64
+   otherwise, its operands past it wrapping. Any other node computes at the
+   64-bit type of its own width's signedness, which keeps its bits and its
+   value. *)
 let machine_width u operands =
   let holds dt = List.for_all (fun s -> not (overflows s dt)) operands in
-  if Op.Set.mem (op u) reads_sign then
-    if holds Dtype.Int64 then Dtype.Int64
-    else if holds Dtype.Uint64 then Dtype.Uint64
-    else Dtype.Int64
-  else if Dtype.equal (committed u) Dtype.Uint64 then Dtype.Uint64
-  else Dtype.Int64
+  let unsigned =
+    if Op.Set.mem (op u) reads_sign then
+      holds Dtype.Uint64 && not (holds Dtype.Int64)
+    else Dtype.equal (committed u) Dtype.Uint64
+  in
+  if unsigned then Dtype.Uint64 else Dtype.Int64
+
+(* [in_integers u operands widths dt] is [dt], the type [u] computes at, unless
+   [dt] is a float and none of [widths], the types [u] meets, is one. It is then
+   [machine_width u operands], since an integer node never computes in a
+   float. *)
+let in_integers u operands widths dt =
+  if Dtype.is_float dt && not (List.exists Dtype.is_float widths) then
+    machine_width u operands
+  else dt
 
 (* The sources of [u] that are values: a shift's count and a power's exponent
    are numbers. *)
 let values u = List.filteri (fun i _ -> not (is_number u i)) (src u)
+
+(* [derived_dtype u src] is the committed type [u] commits its sources [src] at,
+   their meet, if [u] derives a committed type from them. *)
+let derived_dtype u src = Option.map fst (derived_dtypes u src)
+
+(* Committing at a peer or a cast *)
 
 (* The decompositions and float emulation commit bare constants at a type
    another source already states. *)
@@ -51,11 +71,11 @@ let commit_weak_consts u = function
 
 (* [count_at s dt] is the weak shift count [s] made to fit [dt], its shift's
    type, with the value it has as a number of bits. A count at or past [dt]'s
-   width shifts every bit out, whatever its value: a literal one, or an
-   expression that is always one, saturates at the width, which [dt] holds, and
-   a weak expression that [dt] cannot hold saturates at its own committed type.
-   One no machine integer holds, and that may be below the width, is refused:
-   wrapped, it would shift by the wrong number. *)
+   width shifts every bit out, whatever its value, so a literal at or past it is
+   the width. An expression [dt] holds stays as it is. Of the others, one whose
+   bounds are all at or past the width is the width, one that no machine integer
+   holds is refused, since wrapped it would shift by the wrong number, and the
+   rest saturate at the width in their own committed type. *)
 let count_at s dt =
   let width = Bigint.of_int (Dtype.bitsize dt) in
   if is_const s then
@@ -74,7 +94,7 @@ let count_at s dt =
 let commit_srcs_at u dt =
   (* A constant stays bare where the node derives its type from a committed
      sibling. *)
-  let bare = Option.is_some (derived_dtypes u (src u)) in
+  let bare = Option.is_some (derived_dtype u (src u)) in
   let commit i s =
     (* An exponent has no width to saturate at: it stays weak, whole. *)
     if (not (weak s)) || (op u = Op.Pow && is_number u i) then s
@@ -92,21 +112,20 @@ let commit_weak_srcs u =
     let dt = Dtype.least_upper (List.map dtype (src u)) in
     if is_weak dt then None else commit_srcs_at u dt
 
-(* A committed cast over a weak node states the width the value will live at.
-   That width is a floor, never a narrowing. *)
+(* A committed cast over a weak node states the width the value will live at, as
+   a floor. *)
 let cast_weak_srcs c u =
   (* Only within the kind: an integer cast of a weak float node converts the
      value, and says nothing of the node's width. *)
   if weak c || not (Dtype.equal (Dtype.weak (dtype c)) (dtype u)) then None
   else
-    (* Every weak source commits at the one width: the node's own bounds and
-       each source's, none of them narrowed. A shift's count and a power's
-       exponent are no values at that width. *)
-    let srcs =
-      List.map committed
-        (List.filteri (fun i s -> weak s && not (is_number u i)) (src u))
+    (* The node's bounds and each weak source's join the floor, since an
+       intermediate can need more bits than the cast's result. A shift's count
+       and a power's exponent are numbers ([values]) and stay out of it. *)
+    let weak_values =
+      List.filteri (fun i s -> weak s && not (is_number u i)) (src u)
     in
-    let widths = committed u :: srcs in
+    let widths = committed u :: List.map committed weak_values in
     let dt = Dtype.least_upper (dtype c :: widths) in
     (* An integer cast never computes in a float. *)
     let dt =
@@ -147,9 +166,11 @@ let pm_commit_weak =
           (fun m -> cast_weak_srcs (m "c") (m "u"));
       ]))
 
-(* Consumers absorb the weak cast off their sources and default the constants
-   they cannot derive; the operations that produce a type settle here. A weak
-   float unary must resolve before the transcendental decomposition. *)
+(* Lowering to defaults *)
+
+(* The operations that resolve whole at one type once their weak sources are
+   lowered. A weak float unary must resolve before the transcendental
+   decomposition. *)
 let lower_weak_ops =
   Op.Set.(
     union (union binary unary)
@@ -165,53 +186,46 @@ let absorb_weak_src s =
       cast x (committed s)
     else x
 
-(* [in_integers u operands widths dt] is [dt], the type [u] meets its
-   [operands], of types [widths], at; where none is a float, [u] never computes
-   in one ({!machine_width}). *)
-let in_integers u operands widths dt =
-  if Dtype.is_float dt && not (List.exists Dtype.is_float widths) then
-    machine_width u operands
-  else dt
+(* [resolve u src] is [u] computed at one committed type over its lowered
+   sources [src], none a weak expression, and cast back to its own type. A
+   binary node widens from its own bounds too; a derivable constant stays weak,
+   its type given by its peers. *)
+let resolve u src =
+  (* A Where's condition is a boolean, never part of the width. *)
+  let start = if op u = Op.Where then 1 else 0 in
+  let operands = List.drop start src in
+  let dt =
+    if Op.Set.mem (op u) Op.Set.binary then
+      let widths = committed u :: List.map dtype src in
+      in_integers u (values u) widths (Dtype.least_upper widths)
+    else if op u = Op.Where || op u = Op.Stack then
+      let widths = List.map dtype operands in
+      in_integers u operands widths (dtype_of (op u) src (arg u))
+    else dtype_of (op u) src (arg u)
+  in
+  let dt = Dtype.strong dt in
+  let commit s = if is_invalid (base s) || weak s then s else ccast s dt in
+  let src = List.take start src @ List.map commit operands in
+  cast (replace ~src u) (dtype u)
 
+(* A consumer absorbs the weak casts off its sources and gives its constants
+   their default where it derives no committed type from its sources. Once no
+   source is a weak expression, a node of [lower_weak_ops] resolves. *)
 let lower_weak_node u =
-  (* A committed constant, not a consumer. *)
+  (* A cast of a constant is a constant. *)
   if op u = Op.Cast && is_const (nth u 0) then None
   else
     let src = List.map absorb_weak_src (Ops.src u) in
+    let default s = if is_const s && weak s then ccast s (committed s) else s in
     let src =
-      if Option.is_some (derived_dtypes u src) then src
-      else
-        List.map
-          (fun s -> if is_const s && weak s then ccast s (committed s) else s)
-          src
+      if Option.is_some (derived_dtype u src) then src else List.map default src
     in
+    let weak_expr s = weak s && not (is_const s) in
     if unchanged src u then None
-    else
-      (* A Where's condition is a boolean, never part of the width. *)
-      let start = if op u = Op.Where then 1 else 0 in
-      let operands = List.drop start src in
-      if
-        (not (Op.Set.mem (op u) lower_weak_ops))
-        || List.exists (fun s -> weak s && not (is_const s)) src
-      then Some (replace ~src u)
-      else
-        (* Resolve whole once every weak expression is lowered: a binary node
-           widens from its own bounds too, and derivable constants wait. *)
-        let dt =
-          if Op.Set.mem (op u) Op.Set.binary then
-            let widths = committed u :: List.map dtype src in
-            in_integers u (values u) widths (Dtype.least_upper widths)
-          else if op u = Op.Where || op u = Op.Stack then
-            let widths = List.map dtype operands in
-            in_integers u operands widths (dtype_of (op u) src (arg u))
-          else dtype_of (op u) src (arg u)
-        in
-        let dt = Dtype.strong dt in
-        let commit s =
-          if is_invalid (base s) || weak s then s else ccast s dt
-        in
-        let src = List.take start src @ List.map commit operands in
-        Some (cast (replace ~src u) (dtype u))
+    else if
+      (not (Op.Set.mem (op u) lower_weak_ops)) || List.exists weak_expr src
+    then Some (replace ~src u)
+    else Some (resolve u src)
 
 let pm_lower_weak =
   Pattern_matcher.(
@@ -265,17 +279,15 @@ let pm_lower_weak =
           (fun m -> lower_weak_node (m "u"));
       ]))
 
-(* Commit every remaining bare constant, keyed on the consumer: being bare is a
-   property of the edge. *)
+(* Casting constants *)
+
+(* Commit every remaining bare constant, keyed on the consumer, since being bare
+   is a property of the edge. *)
 let cast_consts u =
-  (* A committed constant's literal is its value, not an edge. *)
+  (* A committed constant's literal is its value. *)
   if op u = Op.Cast then None
   else
-    let u =
-      match derived_dtypes u (src u) with
-      | Some (meet, _) -> commit_weak_consts u (Some meet)
-      | None -> u
-    in
+    let u = commit_weak_consts u (derived_dtype u (src u)) in
     (* [cconst] keeps the cast even for a boolean, where [const] folds it.
        Invalid never commits. *)
     let commit s =

@@ -12,13 +12,13 @@
     arithmetic start weak and take the width of what they meet. Before a kernel
     is rendered, every weak node gets a width, decided in this order:
 
-    - by a {b peer}: an operation whose sources mix weak and committed types
+    - by a {e peer}: an operation whose sources mix weak and committed types
       commits the weak ones at their least upper type, and a store commits its
       value at its destination's type ({!pm_commit_weak});
-    - by a {b cast}: a cast to a committed type over a weak expression of the
+    - by a {e cast}: a cast to a committed type over a weak expression of the
       same kind states the width the expression computes at, widened to what its
       bounds and its sources' bounds need, never narrowed ({!pm_commit_weak});
-    - by {b default}, for the rest ({!pm_lower_weak}): a weak float takes
+    - by {e default}, for the rest ({!pm_lower_weak}): a weak float takes
       {!Dtype.default_float}, and a weak integer the first of {!Dtype.Int32},
       {!Dtype.Int64} and {!Dtype.Uint64} that holds its bounds
       ({!Ops.commit_dtype}); an expression whose bounds none holds, one value
