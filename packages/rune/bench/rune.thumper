@@ -320,12 +320,12 @@ JitLoops/scan-two-carries-1024x1024-8-trips	alloc_words	exact	913
 JitLoops/switch-4-branches-pairs-1024x1024	alloc_words	exact	1487
 JitLoops/vmap-newton-256-lanes-replay	alloc_words	exact	968
 JitLoops/vmap-newton-256-lanes-replay	wall_time	batch=512	n=20	1.189e-05	1.076e-05 1.126e-05 1.130e-05 1.131e-05 1.139e-05 1.140e-05 1.163e-05 1.167e-05 1.188e-05 1.189e-05 1.189e-05 1.199e-05 1.199e-05 1.207e-05 1.208e-05 1.208e-05 1.210e-05 1.212e-05 1.216e-05 1.219e-05
-Loops/scan-100x100	alloc_words	exact	840635
-Loops/scan-100x100	wall_time	batch=1	n=20	2.739e-03	2.702e-03 2.704e-03 2.708e-03 2.709e-03 2.710e-03 2.712e-03 2.722e-03 2.729e-03 2.738e-03 2.739e-03 2.739e-03 2.748e-03 2.801e-03 2.802e-03 2.815e-03 2.815e-03 2.830e-03 2.852e-03 2.945e-03 2.948e-03
+Loops/scan-100x100	alloc_words	exact	860559
+Loops/scan-100x100	wall_time	batch=1	n=20	3.096e-03	3.047e-03 3.048e-03 3.064e-03 3.066e-03 3.070e-03 3.072e-03 3.074e-03 3.076e-03 3.089e-03 3.092e-03 3.099e-03 3.107e-03 3.114e-03 3.118e-03 3.122e-03 3.130e-03 3.141e-03 3.167e-03 3.169e-03 3.250e-03
 Loops/scan-grad-100x100	alloc_words	exact	4024505
 Loops/scan-grad-100x100	wall_time	batch=1	n=20	1.479e-02	1.408e-02 1.422e-02 1.437e-02 1.451e-02 1.456e-02 1.464e-02 1.468e-02 1.473e-02 1.473e-02 1.479e-02 1.480e-02 1.489e-02 1.495e-02 1.495e-02 1.498e-02 1.504e-02 1.508e-02 1.520e-02 1.520e-02 1.527e-02
-Loops/scan-jvp-100x100	alloc_words	exact	1892832
-Loops/scan-jvp-100x100	wall_time	batch=1	n=20	7.588e-03	7.499e-03 7.501e-03 7.512e-03 7.515e-03 7.515e-03 7.532e-03 7.533e-03 7.539e-03 7.547e-03 7.580e-03 7.595e-03 7.601e-03 7.602e-03 7.604e-03 7.647e-03 7.660e-03 7.660e-03 7.665e-03 7.681e-03 7.708e-03
+Loops/scan-jvp-100x100	alloc_words	exact	1922719
+Loops/scan-jvp-100x100	wall_time	batch=1	n=20	7.442e-03	7.305e-03 7.346e-03 7.377e-03 7.380e-03 7.388e-03 7.388e-03 7.396e-03 7.397e-03 7.417e-03 7.427e-03 7.456e-03 7.457e-03 7.480e-03 7.482e-03 7.487e-03 7.534e-03 7.552e-03 7.573e-03 7.588e-03 7.704e-03
 Loops/vmap-newton-256-lanes-eager	alloc_words	exact	44103
 Loops/vmap-newton-256-lanes-eager	wall_time	batch=32	n=20	1.661e-04	1.641e-04 1.642e-04 1.648e-04 1.648e-04 1.654e-04 1.655e-04 1.656e-04 1.658e-04 1.658e-04 1.660e-04 1.663e-04 1.664e-04 1.665e-04 1.667e-04 1.700e-04 1.701e-04 1.720e-04 1.724e-04 1.733e-04 1.756e-04
 Maps/vmap-scan-capture-64-lanes	alloc_words	exact	1080
