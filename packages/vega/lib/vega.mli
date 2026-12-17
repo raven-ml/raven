@@ -243,6 +243,15 @@ val clip_by_value : ('p, 'd) Nx.Ptree.t -> max:float -> 'p -> 'p
     itself: a step whose gradients overflowed (hold a NaN or an infinity) is
     skipped and the scale backs off; long runs of finite steps grow it back.
 
+    An overflow is seen only as an infinity or a NaN. [float8_e4m3fn] and
+    [float4_e2m1fn] have no infinity: {!Nx.cast} and every operation store a
+    value past their range as the largest they hold, and a gradient computed
+    from it is finite and wrong. So no value between the loss and the gradients
+    may have such a dtype. {!Loss_scale.scale} raises on a loss that has one,
+    and nothing sees the values after it: an objective that casts its weights to
+    [float8_e4m3fn] and computes with them must be differentiated without a
+    scale.
+
     {!Loss_scale.step} wraps one optimizer step, here Adam's over the parameters
     and its state, with a scale made where the parameters lie
     ([Vega.Loss_scale.dynamic Nx.Host.on] on the host):
@@ -285,7 +294,9 @@ module Loss_scale : sig
 
   val scale : 'd t -> (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
   (** [scale ls x] is [x] times the current scale, at [x]'s dtype. Apply it to
-      the loss, inside the differentiated objective. *)
+      the loss, inside the differentiated objective.
+
+      Raises [Invalid_argument] if [x]'s dtype has no infinities. *)
 
   val step :
     ?growth_interval:int ->
@@ -304,9 +315,10 @@ module Loss_scale : sig
       optimizer state, has structure [s].
 
       [step] divides every float or complex leaf of [grads] by the current
-      scale, a float16 or bfloat16 leaf at float32 and rounded back to its
-      dtype, any other at its own dtype, and checks that every element of the
-      result is finite. A leaf that is neither float nor complex passes through.
+      scale, a float leaf narrower than float32 at float32 and rounded back to
+      its dtype, any other at its own dtype, and checks that every element of
+      the result is finite. A leaf that is neither float nor complex passes
+      through.
       - If it is, the step is [update grads'] for the divided gradients
         [grads']. A {!dynamic} scale counts the finite step; once its count of
         consecutive finite steps, this one included, is at least

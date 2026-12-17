@@ -209,22 +209,37 @@ let test_skipped bad =
   in
   equal (list (array float_exact)) (leaves warm) (leaves got)
 
-(* A float16 or bfloat16 gradient is divided at float32, so a scale beyond the
-   leaf's range still divides: [2^16], infinite at float16, takes a gradient of
-   [1024] to [2^-6]. An integer leaf passes through. *)
+(* A gradient narrower than float32 is divided at float32, so a scale beyond the
+   leaf's range still divides: [2^16], infinite at float16 and float8_e5m2,
+   takes a gradient of [1024] to [2^-6]. An integer leaf passes through. *)
 let test_unscales_at_float32 () =
-  let p = Nx.Ptree.(triple tensor tensor tensor) in
+  let p = Nx.Ptree.(pair (pair tensor tensor) (pair tensor tensor)) in
   let grads =
-    ( Nx.scalar Nx.float16 1024.0,
-      Nx.scalar Nx.bfloat16 1024.0,
-      Nx.create Nx.int32 [| 2 |] [| 7l; -9l |] )
+    ( (Nx.scalar Nx.float16 1024.0, Nx.scalar Nx.bfloat16 1024.0),
+      (Nx.scalar Nx.float8_e5m2 1024.0, Nx.create Nx.int32 [| 2 |] [| 7l; -9l |])
+    )
   in
-  let (h, b, i), _ =
+  let ((h, b), (e, i)), _ =
     Ls.step p p (Ls.dynamic ~init:65536.0 Nx.Host.on) ~grads Fun.id grads
   in
   equal ~msg:"float16" float_exact 0x1p-6 (Nx.item [] (Nx.cast Nx.float64 h));
   equal ~msg:"bfloat16" float_exact 0x1p-6 (Nx.item [] (Nx.cast Nx.float64 b));
+  equal ~msg:"float8_e5m2" float_exact 0x1p-6
+    (Nx.item [] (Nx.cast Nx.float64 e));
   equal ~msg:"int32" (array int32) [| 7l; -9l |] (Nx.to_array i)
+
+let scale_refuses =
+  cases "raises on a loss of a dtype without infinities"
+    ~id:(fun (Nx.Dtype.Any_float dt) -> Nx.Dtype.name dt)
+    Nx.Dtype.[ Any_float Float8_e4m3fn; Any_float Float4_e2m1fn ]
+    (fun (Nx.Dtype.Any_float dt) ->
+      raises
+        (Invalid_argument
+           (Printf.sprintf
+              "Vega.Loss_scale.scale: expected a loss whose dtype has \
+               infinities, got %s"
+              (Nx.Dtype.name dt)))
+        (fun () -> Ls.scale (Ls.static Nx.Host.on 1.0) (Nx.scalar dt 1.0)))
 
 let test_default_interval () =
   let at good_steps =
@@ -289,6 +304,7 @@ let tests =
             (* 2 * 2^15 exceeds float16's largest finite value, 65504. *)
             equal float_exact Float.infinity
               (Nx.item [] (Ls.scale ls (Nx.scalar Nx.float16 2.0))));
+        scale_refuses;
       ];
     group "step"
       [

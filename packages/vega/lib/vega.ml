@@ -442,17 +442,26 @@ module Loss_scale = struct
     let good_steps = field c "good_steps" tensor good_steps in
     { scale; good_steps }
 
-  let scale t x = Nx.mul x (Nx.cast (Nx.dtype x) t.scale)
+  (* A scaled loss past the range of a dtype without infinities would be stored
+     as the largest value it holds, and the gradients be wrong with nothing to
+     see. *)
+  let scale t x =
+    let dt = Nx.dtype x in
+    if not (Nx.Dtype.float_format dt).infinities then
+      invalid_argf
+        "Vega.Loss_scale.scale: expected a loss whose dtype has infinities, \
+         got %s"
+        (Nx.Dtype.name dt);
+    Nx.mul x (Nx.cast dt t.scale)
 
-  (* A half-precision gradient divides at float32: the scale, [2^16] after one
-     growth from the default, is infinite at float16, which would take every
-     gradient to zero and count the step as finite. *)
+  (* A gradient narrower than float32 divides at float32: the scale, [2^16]
+     after one growth from the default, is infinite at float16 and float8_e5m2,
+     which would take every gradient to zero and count the step as finite. *)
   let unscaled (type a b d) scale (g : (a, b, d) Nx.t) : (a, b, d) Nx.t =
     let dt = Nx.dtype g in
     match (Nx.Dtype.kind dt, dt) with
-    | Float, (Float16 | Bfloat16) ->
-        Nx.cast dt (Nx.div (Nx.cast Nx.float32 g) scale)
-    | (Float | Complex), _ -> Nx.div g (Nx.cast dt scale)
+    | Float, (Float32 | Float64) | Complex, _ -> Nx.div g (Nx.cast dt scale)
+    | Float, _ -> Nx.cast dt (Nx.div (Nx.cast Nx.float32 g) scale)
     | (Signed | Unsigned | Boolean), _ -> g
 
   let unscale p t grads = Nx.Ptree.map p (fun _ g -> unscaled t.scale g) grads
