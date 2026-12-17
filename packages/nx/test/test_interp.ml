@@ -1065,7 +1065,7 @@ let counted_cases () =
         ( "check",
           Check
             {
-              ok = Nx.less x x;
+              ok = Nx.less_equal x x;
               data = [];
               fail = (fun _ () -> Exit);
               lanes = 0;
