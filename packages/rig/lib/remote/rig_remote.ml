@@ -301,9 +301,11 @@ let join_answer_s = Agent.join_s +. 1.
 (* Joins every agent at once, each named as [ms] names it: each waits for the
    ones before it to connect. The first refusal fails the job, which ends the
    other requests, and so does an agent that does not answer within
-   [join_answer_s]. Each request counts a change as it ends, answered or
-   failed, and the wait reads the count before the answers, so a request
-   that ends after the read ends the wait. *)
+   [join_answer_s]. Each request counts a change as it ends, answered or failed,
+   and the wait reads the count before the answers, so a request that ends after
+   the read ends the wait. It reads the clock before the answers too, so an
+   answer stored by the time it reads the clock is taken, however late it reads
+   the answers. *)
 let join job ~silence agents ms =
   (* A valid silence's nanoseconds are a float below 2^62, which an int holds
      exactly. *)
@@ -325,12 +327,13 @@ let join job ~silence agents ms =
   let until = Rig_edge_primitive.now () + Float.to_int (join_answer_s *. 1e9) in
   let rec wait () =
     let n = Agent.count ended in
+    let late = Rig_edge_primitive.now () >= until in
     let unanswered =
       List.filteri (fun i _ -> Option.is_none (Atomic.get answers.(i))) ms
     in
     match unanswered with
     | [] -> ()
-    | m :: _ when Rig_edge_primitive.now () >= until ->
+    | m :: _ when late ->
         Link.fail job
           (strf "%s: no answer to its join within %.0f s" m.name join_answer_s)
     | _ ->
