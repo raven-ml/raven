@@ -108,9 +108,6 @@ let at (type d) (set : d set) c : d Nx.Placement.t =
 (* A law over the set of [n] devices. *)
 type law = { law : 'd. 'd set -> unit }
 
-(* A function over the set of [n] devices, as a law is. *)
-type 'r of_set = { at_set : 'd. 'd set -> 'r }
-
 let one = set One.v
 let two = set Two.v
 let three = set Three.v
@@ -119,13 +116,6 @@ let host = set Nx.Host.v
 
 let over n { law } =
   match n with 1 -> law one | 2 -> law two | 3 -> law three | _ -> law four
-
-let over_set n { at_set } =
-  match n with
-  | 1 -> at_set one
-  | 2 -> at_set two
-  | 3 -> at_set three
-  | _ -> at_set four
 
 (* A value of [shape] on the host, of elements in [-1, 1] that depend on [seed]
    and their index. *)
@@ -570,8 +560,8 @@ let quant_covers c =
   cover "one row of x by a weight whole on each device"
     (one_row && c.lies = Whole)
 
-(* [c]'s product on [set]: its eager result read ({!read}), the call of the
-   compiled one, and the float64 reference and its distance. *)
+(* Each call reads back the compiled product alongside its eager result and the
+   reference's value and error bound. *)
 let quant_call set c =
   let (X dt) = c.input in
   let k = c.blocks * Quants.block_values c.format in
@@ -588,13 +578,14 @@ let quant_call set c =
   let xp = Nx.place (at set x_at) x in
   let f x = Nx_quant.apply wp x in
   let exact, side = Quants.reference x w in
-  ( read (f xp),
-    Batch.call T.tensor xp T.tensor f read,
-    (Nx.to_array exact, Nx.to_array side) )
+  let eager = read (f xp)
+  and reference = (Nx.to_array exact, Nx.to_array side) in
+  Batch.call T.tensor xp T.tensor f (fun y -> (eager, read y, reference))
 
 (* Eager and compiled are each within the reference's distance of it, and within
    twice that of each other. *)
-let quant_check (eager, jit, (exact, side)) =
+let quant_check _ result =
+  let eager, jit, (exact, side) = result () in
   let near msg (_, v) =
     Array.iteri
       (fun i e ->
@@ -609,48 +600,18 @@ let quant_check (eager, jit, (exact, side)) =
   near "compiled" jit;
   within_read ~bound:(Array.map (fun b -> 2. *. b) side) eager jit
 
-(* The examples over each set compile eight to a program ({!Batch}), the checks'
-   data kept by example. *)
-let quant_data = ref []
-
-let quant_tables =
-  List.map
-    (fun n ->
-      let rows = List.filter (fun c -> c.qn = n) quant_examples in
-      let table =
-        lazy
-          (over_set n
-             {
-               at_set =
-                 (fun set ->
-                   Batch.table ~per:8
-                     (fun c ->
-                       let eager, call, reference = quant_call set c in
-                       quant_data := (c, (eager, reference)) :: !quant_data;
-                       call)
-                     rows);
-             })
-      in
-      (n, table))
-    [ 2; 3; 4 ]
-
-let quant_product c =
-  Compiled.here ();
-  quant_covers c;
-  match List.assq_opt c (Lazy.force (List.assoc c.qn quant_tables)) with
-  | Some jit ->
-      let jit = jit () in
-      let eager, reference = List.assq c !quant_data in
-      quant_check (eager, jit, reference)
-  | None ->
-      over_set c.qn
-        {
-          at_set =
-            (fun set ->
-              let eager, call, reference = quant_call set c in
-              let jit = List.hd (Batch.run [ call ]) in
-              quant_check (eager, jit, reference));
-        }
+(* Each program holds up to eight products on one set of devices. *)
+let quant_product =
+  let law set =
+    let n = List.length (Nx.Devices.to_list set.s) in
+    let rows = List.filter (fun c -> c.qn = n) quant_examples in
+    (n, Batch.law ~per:8 (quant_call set) rows quant_check)
+  in
+  let laws = [ law two; law three; law four ] in
+  fun c ->
+    Compiled.here ();
+    quant_covers c;
+    List.assoc c.qn laws c
 
 (* A broadcast of a vector against a batch cut across the devices, and its sum,
    as a bias and a loss read them. *)
@@ -1583,59 +1544,36 @@ let assembly (type v s d) (set : d set) (dt : (v, s) Nx.dtype) of_real
          pieces = List.mapi piece regions;
        })
 
-(* Each assembly at float32, complex64 and int4, over two devices: the call of
-   the program that assembles it from a value cut across them, and the codes
-   eager computation gives. *)
-type assembled_dtype = Real | Complex | Sub_byte
-
-let dtype_name = function
-  | Real -> "float32"
-  | Complex -> "complex64"
-  | Sub_byte -> "int4"
-
-let assembly_call (shape, regions, dt) =
-  let set = two in
-  let x = Nx.place (at set (Split 0)) (value [| 24 |]) in
-  let call f =
-    (Batch.call T.tensor x T.tensor f codes, outcome (fun () -> codes (f x)))
-  in
-  match dt with
-  | Real -> call (assembly set f32 Fun.id (-0.) shape regions)
-  | Complex ->
-      let c64 y = Nx.complex Nx.complex64 ~re:y ~im:(Nx.neg y) in
-      call
-        (assembly set Nx.complex64 c64
-           { Complex.re = 7.; im = -0. }
-           shape regions)
-  | Sub_byte ->
-      let int4 y = Nx.cast Nx.int4 (Nx.mul_s y 3.) in
-      call (assembly set Nx.int4 int4 (-5) shape regions)
-
+(* Eager and compiled assembly on the same input values. The eager outcome must
+   be available even when the compiled call raises. *)
 let assembly_rows =
-  List.concat_map
-    (fun (name, shape, regions) ->
-      List.map
-        (fun dt -> (name ^ ", " ^ dtype_name dt, (shape, regions, dt)))
-        [ Real; Complex; Sub_byte ])
-    assemblies
-
-(* The rows' eager codes, made with their calls, by row. *)
-let assembly_eager = Hashtbl.create 40
-
-(* The rows compile twelve to a program ({!Batch}). *)
-let assembly_results =
+  let input () = Nx.place (at two (Split 0)) (value [| 24 |]) in
+  let rows (name, shape, regions) =
+    let row dt convert fill =
+      let f = assembly two dt convert fill shape regions in
+      let call () = Batch.call T.tensor (input ()) T.tensor f codes in
+      let eager () =
+        let x = input () in
+        outcome (fun () -> codes (f x))
+      in
+      (name ^ ", " ^ Nx.Dtype.name dt, call, eager)
+    in
+    let c64 y = Nx.complex Nx.complex64 ~re:y ~im:(Nx.neg y) in
+    let int4 y = Nx.cast Nx.int4 (Nx.mul_s y 3.) in
+    [
+      row f32 Fun.id (-0.);
+      row Nx.complex64 c64 { Complex.re = 7.; im = -0. };
+      row Nx.int4 int4 (-5);
+    ]
+  in
   Batch.table ~per:12
-    (fun (id, row) ->
-      let call, eager = assembly_call row in
-      Hashtbl.replace assembly_eager id eager;
-      call)
-    assembly_rows
+    (fun (_, call, _) -> call ())
+    (List.concat_map rows assemblies)
 
-let assembled ((id, _) as row) =
+let assembled ((_, _, eager), compiled) =
   Compiled.here ();
-  let compiled = List.assq row assembly_results in
-  let jit = outcome compiled in
-  equal (outcome_t codes_t) (Hashtbl.find assembly_eager id) jit
+  let expected = eager () in
+  equal (outcome_t codes_t) expected (outcome compiled)
 
 (* The bytes [run] copies between devices. *)
 let copied run =
@@ -3562,7 +3500,8 @@ let () =
              test "constants placed whole on each device copy once" (fun () ->
                  Compiled.here ();
                  over 2 { law = placed_constants });
-             Windtrap.cases ~id:fst
+             Windtrap.cases
+               ~id:(fun ((name, _, _), _) -> name)
                "an assembly on one device gives eager's bits" assembly_rows
                assembled;
              test "crossed assemblies of computed pieces give eager's bits"
