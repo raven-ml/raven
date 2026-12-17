@@ -57,7 +57,7 @@ let spline =
     id = "spline-100-eval-1k";
     f = (fun y -> Piecewise.eval (Piecewise.cubic `Natural knots y) points);
     x = (fun () -> Nx.sin knots);
-    rows = [ Eager; Compiled; Grad ];
+    rows = all;
   }
 
 (* A bicubic spline on a 16 × 16 grid, evaluated at 10³ points. *)
@@ -96,7 +96,7 @@ let march =
           (Ode.march state Ode.tsit5 ~steps:10 pendulum ~at:times
              (q0, Nx.zeros_like q0)));
     x = starts;
-    rows = [ Eager; Compiled; Grad ];
+    rows = all;
   }
 
 (* The same pendulums by yoshida4. *)
@@ -179,7 +179,7 @@ let adaptive =
           (Quad.adaptive (Quad.Rule.kronrod 7) ~tol:(Tol.rel 1e-8) ~budget:32
              (singular theta) (unit theta)));
     x = thetas;
-    rows = [ Eager; Compiled; Grad ];
+    rows = all;
   }
 
 let tanh_sinh =
@@ -190,7 +190,7 @@ let tanh_sinh =
         Solution.get
           (Quad.tanh_sinh ~tol:(Tol.rel 1e-12) (singular theta) (unit theta)));
     x = thetas;
-    rows = [ Eager; Compiled; Grad ];
+    rows = all;
   }
 
 (* ∫ e^(θ (x + y + z)) over [0, 1]³ for 4 values of θ. *)
@@ -209,7 +209,7 @@ let cubature =
     id = "quad-cubature-3d-4";
     f = (fun theta -> Solution.get (boxes ~tol:(Tol.rel 1e-7) ~budget:64 theta));
     x = (fun () -> Nx.linspace f64 (-1.) 1. 4);
-    rows = [ Eager; Compiled; Grad ];
+    rows = all;
   }
 
 (* The same integrals to a tolerance no rule meets, so that each splits into its
@@ -747,10 +747,38 @@ let checked f x =
 
 let compiled f x = checked (Rune.jit' f) x
 
-let timed (f, x) = ignore (f x)
+(* A case pairs the benchmark with the work that fills its disk cache. A
+   compiled setup already runs the first call in [checked]. *)
+let eager setup f =
+  (Thumper.bench_with_setup ~setup "eager" (fun x -> ignore (f x)), fun () -> ())
+
+let staged name setup =
+  let timed (f, x) = ignore (f x) in
+  (Thumper.bench_with_setup ~setup name timed, fun () -> ignore (setup ()))
+
+let warm cases = List.iter (fun (_, prepare) -> prepare ()) cases
+
+let group name cases =
+  (Thumper.group name (List.map fst cases), fun () -> warm cases)
+
+let row w = function
+  | Eager -> eager w.x w.f
+  | Compiled -> staged "compiled" (fun () -> compiled w.f (w.x ()))
+  | Grad ->
+      staged "grad" (fun () ->
+          compiled (Rune.grad' (fun x -> Nx.sum (w.f x))) (w.x ()))
+
+let rows w = group w.id (List.map (row w) w.rows)
 
 (* A random source is an argument of a compiled call: a Brownian path for a
    stochastic march, a key for quasi-Monte Carlo. *)
+let random_source name input f signature =
+  group name
+    [
+      eager input f;
+      staged "compiled" (fun () -> checked (Rune.jit signature f) (input ()));
+    ]
+
 let gbm w =
   Sde.march Nx.Ptree.tensor Sde.euler_maruyama ~steps:16
     ~drift:(fun _ x -> Nx.mul_s x 0.5)
@@ -763,19 +791,8 @@ let sde () =
   let path () =
     Sde.Brownian.v (Nx.Rng.key 7) f64 ~shape:[| 100 |] ~t0:0. ~t1:1. ~depth:8
   in
-  Thumper.group "sde-euler-maruyama-100"
-    [
-      Thumper.bench_with_setup ~setup:path "eager" (fun w -> ignore (gbm w));
-      Thumper.bench_with_setup
-        ~setup:(fun () ->
-          let f =
-            Rune.jit
-              Nx.Ptree.(Nx.Ptree.v Sde.Brownian.walk @-> returns tensor)
-              gbm
-          in
-          checked f (path ()))
-        "compiled" timed;
-    ]
+  random_source "sde-euler-maruyama-100" path gbm
+    Nx.Ptree.(Nx.Ptree.v Sde.Brownian.walk @-> returns tensor)
 
 let mean_exp key =
   Solution.best
@@ -785,36 +802,8 @@ let mean_exp key =
 
 let qmc () =
   let key () = Nx.Rng.key 7 in
-  Thumper.group "quad-qmc-8d"
-    [
-      Thumper.bench_with_setup ~setup:key "eager" (fun k -> ignore (mean_exp k));
-      Thumper.bench_with_setup
-        ~setup:(fun () ->
-          let f =
-            Rune.jit Nx.Ptree.(Nx.Rng.ptree @-> returns tensor) mean_exp
-          in
-          checked f (key ()))
-        "compiled" timed;
-    ]
-
-let row w = function
-  | Eager ->
-      [ Thumper.bench_with_setup ~setup:w.x "eager" (fun x -> ignore (w.f x)) ]
-  | Compiled ->
-      [
-        Thumper.bench_with_setup
-          ~setup:(fun () -> compiled w.f (w.x ()))
-          "compiled" timed;
-      ]
-  | Grad ->
-      [
-        Thumper.bench_with_setup
-          ~setup:(fun () ->
-            compiled (Rune.grad' (fun x -> Nx.sum (w.f x))) (w.x ()))
-          "grad" timed;
-      ]
-
-let rows w = Thumper.group w.id (List.concat_map (row w) w.rows)
+  random_source "quad-qmc-8d" key mean_exp
+    Nx.Ptree.(Nx.Rng.ptree @-> returns tensor)
 
 (* The wall time of a workload's first compiled call, in milliseconds. *)
 let cold id =
@@ -830,13 +819,7 @@ let config = Thumper.Config.(default |> deadline 60.)
 let () =
   match Array.to_list Sys.argv with
   | [ _; "--cold"; id ] -> cold id
-  | [ _; "--warm" ] ->
-      (* Each case once, in as few calls as a trial takes: what the setups
-         compile lands in tolk's disk cache, which a measurement then reads. *)
-      ignore
-        (Thumper.measure
-           ~config:Thumper.Config.(config |> samples 3 |> warmup 0.)
-           (suite ()))
+  | [ _; "--warm" ] -> warm (suite ())
   | _ ->
       Thumper.run "jera" ~config
         ~budgets:
@@ -844,5 +827,5 @@ let () =
             Thumper.Budget.no_slower_than 0.05;
             Thumper.Budget.no_more_alloc_than 0.01;
           ]
-        (suite ())
+        (List.map fst (suite ()))
       |> exit

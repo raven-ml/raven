@@ -3,9 +3,8 @@
  (libraries jera rune nx thumper unix))
 
 ; Not attached to runtest on purpose: run with `dune build @bench`, or run the
-; built exe directly. [--warm] fills tolk's disk cache with what the cases
-; compile, so the compiled rows compile nothing while measured; the cold rows
-; compile in a fresh process with the cache off.
+; built exe directly. [--warm] runs each compiled setup once to fill tolk's
+; disk cache before the measurement workers start.
 
 (rule
  (alias bench)
