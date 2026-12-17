@@ -167,8 +167,8 @@ type device = {
       (** The closes of this machine's host under way: each adds one under
           the table's lock and takes it back with one atomic step. *)
   mutable locals : local list; [@atomic]
-      (** Its values of {!Rig.Local} keys, replaced whole under {!Dev}'s
-          lock of values and read without it. *)
+      (** Its values of {!Rig.Local} keys, replaced whole under its lock
+          and read without it. *)
   base : int;
       (** The value its timeline started after, which its slot's word held
           when it opened: its points' values lie above it, and those of the

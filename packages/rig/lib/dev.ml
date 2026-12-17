@@ -428,12 +428,11 @@ let rec machine_name = function
 (* A key's value on a device lies in the device's [locals], under the key's
    id, so a later device of its slot starts with none and an init that runs
    past its device's stop finds no other device's value. [locals] is replaced
-   whole under [locals_lock], so a get that finds its value reads it without
-   the lock. A store on a lost device keeps nothing and raises, and the stop
-   empties [locals] after the loss, so no value outlives the stop. *)
+   whole under the device's lock, so a get that finds its value reads it
+   without the lock. A store on a lost device keeps nothing and raises, and the
+   stop empties [locals] after the loss, so no value outlives the stop. *)
 type 'a key = { init : device -> 'a; id : 'a Type.Id.t }
 
-let locals_lock = Lock.create ()
 let new_key init = { init; id = Type.Id.make () }
 
 let rec find : type a. a key -> local list -> a option =
@@ -455,7 +454,7 @@ let store_locked (k, d, v) =
       Some v
 
 let store k d v =
-  match Lock.protect locals_lock store_locked (k, d, v) with
+  match protect d store_locked (k, d, v) with
   | Some v -> v
   | None -> raise_lost d
 
@@ -476,7 +475,7 @@ let local k d =
   value_in k d d.locals
 
 let drop_locked d = d.locals <- []
-let drop_values d = Lock.protect locals_lock drop_locked d
+let drop_values d = protect d drop_locked d
 
 (* The table of names *)
 
