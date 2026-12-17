@@ -38,13 +38,6 @@ let remote ?bus ?granules ?alignment ?cache_bytes ?compute_units machine name =
 (* [answers f rows] is [(what, f d)] for each device [(what, d)] of [rows]. *)
 let answers f rows = List.map (fun (what, d) -> (what, f d)) rows
 
-(* The operating system's name, as [uname -s] prints it. *)
-let os () =
-  let ic = Unix.open_process_args_in "uname" [| "uname"; "-s" |] in
-  let name = input_line ic in
-  ignore (Unix.close_process_in ic);
-  name
-
 (* [refuses ~sub driver p name] opens [p] as [name] with [driver]: the open
    raises [Invalid_argument] naming [sub], [p], handed to rig and held by no
    device, is stopped once, and the name stays free. *)
@@ -1505,7 +1498,11 @@ let test_host_cache () =
   in
   let states =
     Sys.os_type = "Unix"
-    && match os () with "Darwin" -> true | "Linux" -> stated 0 | _ -> false
+    &&
+    match Support.system with
+    | Macos -> true
+    | Linux -> stated 0
+    | Other -> false
   in
   match Rig.cache_bytes Rig.host with
   | Some n -> greater int ~msg:"the host's cache" ~than:0 n

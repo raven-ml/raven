@@ -880,6 +880,11 @@ end
 
 (* Census *)
 
+type system = Linux | Macos | Other
+
+external system : unit -> system = "rig_test_system" [@@noalloc]
+
+let system = system ()
 let heap_bytes () = match heap_bytes () with -1 -> None | n -> Some n
 
 (* Whether /dev/fd lists this process's descriptors: Windows has none, and

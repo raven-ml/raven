@@ -254,12 +254,7 @@ let many_waiting () =
 (* Whether the system keeps a connection queued when accept finds no descriptor
    for it: Linux and FreeBSD take the descriptor before they take the
    connection; macOS takes the connection first, then closes it. *)
-let keeps_queued =
-  lazy
-    (let ic = Unix.open_process_args_in "uname" [| "uname"; "-s" |] in
-     let os = input_line ic in
-     ignore (Unix.close_process_in ic);
-     os <> "Darwin")
+let keeps_queued = Rig_support.system <> Macos
 
 (* How long the test leaves an agent with no descriptor where the system keeps
    the connection queued. Nothing outside the agent shows that its accept ran:
@@ -304,7 +299,7 @@ let crowded () =
   let first = ref None in
   let t = Thread.create (fun () -> first := Some (join ())) () in
   let j =
-    if Lazy.force keeps_queued then begin
+    if keeps_queued then begin
       Thread.delay tried_s;
       equal ~msg:"the connect waits while the agent is full" bool true
         (!first = None);

@@ -212,12 +212,6 @@ let test_same () =
    whole cache where the system does not say which. macOS counts a perflevel's
    processors sharing an L2, two a core with Hyper-Threading. *)
 
-let os () =
-  let ic = Unix.open_process_args_in "uname" [| "uname"; "-s" |] in
-  let name = input_line ic in
-  ignore (Unix.close_process_in ic);
-  name
-
 let sysctl name =
   let ic = Unix.open_process_args_in "sysctl" [| "sysctl"; "-n"; name |] in
   let v = In_channel.input_all ic in
@@ -308,7 +302,10 @@ let test_stated () =
   let stated =
     if Sys.os_type <> "Unix" then skip ~reason:"states its caches in records" ()
     else
-      match os () with "Linux" -> linux () | "Darwin" -> macos () | _ -> (0, 0)
+      match Rig_support.system with
+      | Linux -> linux ()
+      | Macos -> macos ()
+      | Other -> (0, 0)
   in
   equal (pair int int) stated (R.cache_bytes L1d, R.cache_bytes L2)
 

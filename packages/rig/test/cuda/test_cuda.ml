@@ -83,22 +83,6 @@ let print_unloadable () =
   | Ok _ -> print_string "opened"
   | Error why -> print_string why
 
-(* The platform's names of the CUDA library, and the variable that puts a
-   directory first on the library search path: an empty file of each name
-   there is found first and does not load. Linux's loader ends a search at a
-   file it finds that is no ELF object; macOS's goes on, and finds no other
-   CUDA library. *)
-let search () =
-  if Sys.win32 then None
-  else
-    let ic = Unix.open_process_args_in "uname" [| "uname"; "-s" |] in
-    let os = input_line ic in
-    ignore (Unix.close_process_in ic);
-    match os with
-    | "Linux" -> Some ([ "libcuda.so.1"; "libcuda.so" ], "LD_LIBRARY_PATH")
-    | "Darwin" -> Some ([ "libcuda.dylib" ], "DYLD_LIBRARY_PATH")
-    | _ -> None
-
 (* The process's environment, [var] set to [v]. *)
 let with_var var v =
   Unix.environment ()
@@ -126,14 +110,14 @@ let child arg env =
    library. *)
 let test_unloadable () =
   let names, var =
-    match search () with
-    | Some s -> s
-    | None ->
-        skip
-          ~reason:
-            "Windows searches its system directory, which holds nvcuda.dll, \
-             before PATH"
-          ()
+    (* Linux stops at the empty library. macOS keeps looking, but has no other
+       CUDA library to find. *)
+    match Rig_support.system with
+    | Linux -> ([ "libcuda.so.1"; "libcuda.so" ], "LD_LIBRARY_PATH")
+    | Macos -> ([ "libcuda.dylib" ], "DYLD_LIBRARY_PATH")
+    | Other when Sys.win32 ->
+        skip ~reason:"Windows searches its system directory before PATH" ()
+    | Other -> skip ~reason:"unknown CUDA library search path" ()
   in
   let dir = Filename.temp_dir "rig-cuda" "" in
   List.iter

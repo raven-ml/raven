@@ -352,13 +352,6 @@ let ended args =
   | WSIGNALED n -> "killed by " ^ Sys.signal_to_string n
   | _ -> failf "the child %s failed: %s" (String.concat " " args) out
 
-(* [os ()] is the operating system's name, as [uname -s] prints it. *)
-let os () =
-  let ic = Unix.open_process_args_in "uname" [| "uname"; "-s" |] in
-  let name = input_line ic in
-  ignore (Unix.close_process_in ic);
-  name
-
 (* Generators *)
 
 let page_edges = [ 0; 1; 2; 4095; 4096; 4097; 16383; 16384; 16385 ]
@@ -1422,15 +1415,15 @@ let test_truncated_borrow kind =
 let test_truncated_pages kind =
   if Sys.win32 then skip ~reason:"no truncation of a mapped file" ();
   let expected =
-    match (os (), kind) with
-    | "Linux", _ | "Darwin", Created -> "killed by SIGBUS"
-    | "Darwin", Opened when Lazy.force identified -> "read the bytes it held"
-    | "Darwin", Opened ->
+    match (Rig_support.system, kind) with
+    | Linux, _ | Macos, Created -> "killed by SIGBUS"
+    | Macos, Opened when Lazy.force identified -> "read the bytes it held"
+    | Macos, Opened ->
         skip
           ~reason:
             "a file system other than APFS and HFS+ leaves the read unspecified"
           ()
-    | name, _ -> skip ~reason:(name ^ " leaves the read unspecified") ()
+    | Other, _ -> skip ~reason:"the system leaves the read unspecified" ()
   in
   let path = new_path () in
   removing [ path ] @@ fun () ->

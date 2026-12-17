@@ -532,6 +532,11 @@ val move : dst:int -> src:int -> int -> unit
 (** [move ~dst ~src n] copies the [n] bytes at host address [src] to host
     address [dst]. *)
 
+type system = Linux | Macos | Other
+
+val system : system
+(** [system] is the system the tests were built for. *)
+
 val heap_bytes : unit -> int option
 (** [heap_bytes ()] is the bytes the C heap holds allocated, as its allocator
     counts them, or [None] where it does not say. On macOS it adds up the chunks

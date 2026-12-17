@@ -2143,6 +2143,18 @@ value rig_test_gcc_asan(value unit) {
 #endif
 }
 
+/* Rig_support.system, in constructor order. */
+value rig_test_system(value unit) {
+  (void)unit;
+#if defined(__linux__)
+  return Val_int(0);
+#elif defined(__APPLE__)
+  return Val_int(1);
+#else
+  return Val_int(2);
+#endif
+}
+
 /* Descriptors */
 
 #if !defined(_WIN32)
