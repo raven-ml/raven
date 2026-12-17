@@ -1304,11 +1304,17 @@ val share : (string * sharing) list -> t -> t
     that its [fx] or [fy] reads, since that scale makes the panels. *)
 
 val title : ?align:Text.Layout.halign -> string -> t -> t
-(** [title ~align s f] is [f] with the title [s] above it, set bold in the
-    theme's faces at [1.2] em ({!Theme.section-lengths}). [align] aligns it with
-    the data areas of [f]: [`Left], the default, with their left edge, [`Center]
-    on their middle and [`Right] with their right edge. Titles nest:
-    [title a (title b f)] draws [a] above [b]. *)
+(** [title ~align s f] is [f] with the title [s] above it. The title of the
+    whole figure is set bold at [1.2] em, and that of some cells of a {!grid} as
+    the titles of axes are, regular at [1] em ({!Theme.section-lengths}).
+    [align] aligns it with the data areas of [f]: [`Left], the default, with
+    their left edge, [`Center] on their middle and [`Right] with their right
+    edge. Titles nest: [title a (title b f)] draws [a] above [b].
+
+    Over a group of cells, a title on the left reads as that of the first cell.
+    [~align:`Center], or a bold one, [title' Text.(bold (v s))], tells it apart.
+    A figure in a grid beside a {!legend} alone is a cell too: title the grid to
+    title the whole. *)
 
 val title' : ?align:Text.Layout.halign -> Text.t -> t -> t
 (** [title' ~align t f] is {!title} with the rich text [t]: [title s f] is
@@ -1629,13 +1635,13 @@ module Theme : sig
 
       Every other length a figure needs is a multiple of the base size, so a
       theme of size [8.] sets a figure for a paper column: tick labels, legend
-      entries and facet headers at [0.9] em, the titles of channels at [1] em,
-      and the titles of figures at [1.2] em in bold; ticks [0.35] em long, or
-      [0.2] em without a label, and [0.25] em from their labels, facet headers
-      [0.25] em from their panels, the labels of one axis or legend at least
-      [0.5] em apart, and titles [0.5] em from what they title; ticks aiming to
-      lie [5] em apart on x axes and colour bars and [3.5] em apart on y axes,
-      fewer if their labels would fill more than half the axis
+      entries and facet headers at [0.9] em, titles at [1] em, and the title of
+      the whole figure at [1.2] em in bold; ticks [0.35] em long, or [0.2] em
+      without a label, and [0.25] em from their labels, facet headers [0.25] em
+      from their panels, the labels of one axis or legend at least [0.5] em
+      apart, and titles [0.5] em from what they title; ticks aiming to lie [5]
+      em apart on x axes and colour bars and [3.5] em apart on y axes, fewer if
+      their labels would fill more than half the axis
       ({!Hugin_kit.Ticks.choose}); legend swatches [0.8] em square, or [1.5] em
       long for a legend that a [stroke], [dash] or [width] channel reads, or as
       large as the largest circle of a legend of areas, [0.25] em from their

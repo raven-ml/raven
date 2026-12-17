@@ -1851,6 +1851,28 @@ let title_group =
           let set = setting ~bold:true ~size:(1.2 *. em) "Tg" in
           let first = Text.Layout.fold (fun acc _ _ r -> r :: acc) [] set in
           equal (list run_t) first [ (text l "Tg").run ]);
+      cases "a title over a cell of several is set as a channel's, at 1 em"
+        ~id:fst
+        [
+          ("a panel", plain ramp);
+          ("facets", in_facets ramp);
+          ("a grid", grid [ [ plain ramp; plain ramp ] ]);
+        ]
+        (fun (_, f) ->
+          let l =
+            lay (Size.panels 50. 40.) (grid [ [ title "Tg" f; plain ramp ] ])
+          in
+          let first =
+            Text.Layout.fold
+              (fun acc _ _ r -> r :: acc)
+              [] (setting ~size:em "Tg")
+          in
+          equal (list run_t) first [ (text l "Tg").run ]);
+      test "a title over the only cell of a grid is the whole figure's"
+        (fun () ->
+          let f = title "Tg" (plain ramp) in
+          equal run_t (text (lay (Size.panels 50. 40.) f) "Tg").run
+            (text (lay (Size.panels 50. 40.) (grid [ [ f ] ])) "Tg").run);
       test "a cell's title stands half an em above it, whatever the next holds"
         (fun () ->
           let facets = in_facets ramp in

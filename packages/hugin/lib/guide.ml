@@ -16,7 +16,7 @@ open Resolved
 (* Derived lengths, in em *)
 
 let label_em = 0.9 (* Tick labels, legend entries and facet headers. *)
-let head_em = 1.2 (* Figure titles, in bold. *)
+let head_em = 1.2 (* The title of the whole figure, in bold. *)
 let tick_em = 0.35
 let minor_em = 0.2 (* The ticks between the labelled ones. *)
 let pad_em = 0.25 (* From ticks, panels and swatches to their texts. *)
@@ -126,7 +126,7 @@ type axis_part =
 type kind =
   | Axis of { guide : guide; scale : int; part : axis_part }
   | Legend of { guide : guide; scale : int }
-  | Title of { align : Text.Layout.halign; text : Text.t }
+  | Title of { align : Text.Layout.halign; text : Text.t; whole : bool }
   | Frame
 
 let legend_tier = 4
@@ -646,8 +646,9 @@ let lay cx g ~length ~rooms ~side ~across ~wrap =
   in
   match g.kind with
   | Title { text; _ } when Text.equal text no_text -> empty
-  | Title { align; text } ->
-      title cx g ~length ~wrap align head_em (Text.bold text)
+  | Title { align; text; whole } ->
+      if whole then title cx g ~length ~wrap align head_em (Text.bold text)
+      else title cx g ~length ~wrap align 1. text
   | Axis { guide = { show = false; _ }; _ }
   | Legend { guide = { show = false; _ }; _ } ->
       empty

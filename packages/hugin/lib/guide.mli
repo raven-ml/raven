@@ -98,7 +98,8 @@ type kind =
       (** A part of the axis of the position or facet scale [scale], its index
           in the resolved figure's scales. *)
   | Legend of { guide : Figure.guide; scale : int }
-  | Title of { align : Text.Layout.halign; text : Text.t }
+  | Title of { align : Text.Layout.halign; text : Text.t; whole : bool }
+      (** A figure title, of the [whole] figure or of some of its cells. *)
   | Frame  (** The axis line of a side of a panel that shows no axis. *)
 
 val unmapped : Text.Layout.t -> string option

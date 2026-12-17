@@ -576,13 +576,14 @@ let content (r : Resolved.t) asks scales pid c =
 
 let weights n = function None -> Array.make n 1. | Some ws -> Array.of_list ws
 
-(* [of_shaped r asks scales id s] is the node of [s], titled by its figure
-   titles, the innermost first. *)
-let rec of_shaped r asks scales id s =
+(* [of_shaped ~whole r asks scales id s] is the node of [s], titled by its figure
+   titles, the innermost first. [whole] is whether [s] is the whole figure, or
+   its only cell. *)
+let rec of_shaped ~whole r asks scales id s =
   let titles =
     List.rev_map
       (fun (align, text) ->
-        { Guide.id; side = `Top; kind = Title { align; text } })
+        { Guide.id; side = `Top; kind = Title { align; text; whole } })
       s.titles
   in
   match s.body with
@@ -592,8 +593,9 @@ let rec of_shaped r asks scales id s =
       | Grid g -> Grid { g with guides = List.map (fun t -> (all g, t)) titles }
       )
   | Arr a ->
+      let whole = whole && List.compare_length_with a.cells 1 = 0 in
       let cell (c : Arrange.cell) =
-        let node = of_shaped r asks scales c.cid c.s in
+        let node = of_shaped ~whole r asks scales c.cid c.s in
         { r0 = c.row; c0 = c.col; nr = c.rows; nc = c.cols; node }
       in
       let widths = weights a.ncols a.widths in
@@ -820,7 +822,9 @@ let rec titled scales node =
    categories. A written one is kept. *)
 let build (r : Resolved.t) asks scales =
   let root =
-    let node = of_shaped r asks scales Nx.Ptree.Path.root r.shaped in
+    let node =
+      of_shaped ~whole:true r asks scales Nx.Ptree.Path.root r.shaped
+    in
     let one = [| 1. |] in
     Grid
       {
