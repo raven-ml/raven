@@ -137,19 +137,24 @@ let test_past_every_slot () =
     (fun () -> Rig.Point.wait p);
   equal ~msg:"a lost point's device" (option device) None (Rig.Point.device p)
 
-(* A child opens software devices and keeps them until an open is [Error], which
-   comes within [slots] + 1 opens, as other devices of the process may hold
-   slots too. Once one of them closed and its slot passed on, an open succeeds.
-   The child holds every slot, which no other test sees. *)
+(* Opens software devices and keeps them until an open is [Error], which comes
+   within [slots] + 1 opens, as other devices of the process may hold slots too:
+   the devices and that open's answer. Run in a child, which alone then holds
+   every slot of its own. *)
+let fill () =
+  let rec go held n =
+    match Rig.software (Printf.sprintf "limit:held-%d" n) with
+    | Ok d when n <= slots -> go (d :: held) (n + 1)
+    | r -> (held, r)
+  in
+  go [] 1
+
+(* Once one of the devices that hold every slot closed and its slot passed on,
+   an open succeeds. *)
 let test_every_slot_held () =
   let lines, ended =
     in_child (fun () ->
-        let rec fill held n =
-          match Rig.software (Printf.sprintf "limit:held-%d" n) with
-          | Ok d when n <= slots -> fill (d :: held) (n + 1)
-          | r -> (held, r)
-        in
-        let held, refused = fill [] 1 in
+        let held, refused = fill () in
         Rig.close (List.hd held);
         released ();
         [ answer refused; answer (Rig.software "limit:held-after") ])
@@ -157,6 +162,29 @@ let test_every_slot_held () =
   equal ~msg:"the child"
     (pair (list string) bool)
     ([ "Error"; "Ok limit:held-after" ], true)
+    (lines, ended = Unix.WEXITED 0)
+
+let[@inline never] [@local never] hold_memory d held =
+  held := Some (Rig.Buffer.create d 64)
+
+(* Every slot is held, one by a closed device with memory: an open is [Error]
+   while the memory is reachable, and once the program dropped it, an open
+   collects it and takes the slot, with no other call to rig in between. *)
+let test_dropped_memory_slot () =
+  let lines, ended =
+    in_child (fun () ->
+        let held, refused = fill () in
+        let d = List.hd held and memory = ref None in
+        hold_memory d memory;
+        Rig.close d;
+        let reachable = answer (Rig.software "limit:memory-reachable") in
+        ignore (Sys.opaque_identity !memory);
+        memory := None;
+        [ answer refused; reachable; answer (Rig.software "limit:dropped") ])
+  in
+  equal ~msg:"the child"
+    (pair (list string) bool)
+    ([ "Error"; "Error"; "Ok limit:dropped" ], true)
     (lines, ended = Unix.WEXITED 0)
 
 (* A device that closed keeps nothing once its slot passes on: its line is
@@ -228,6 +256,8 @@ let () =
              test "a process opens devices past every slot" test_past_every_slot;
              test "an open while every slot is held is Error"
                test_every_slot_held;
+             test "an open while every slot is held returns dropped memory"
+               test_dropped_memory_slot;
              test "a closed device keeps nothing once its slot passes on"
                test_closed_keeps_nothing;
              test "a device lost with work queued keeps its record alone"

@@ -110,7 +110,9 @@ val host : t
     device is lost and its driver's stop ({!Rig_edge.Driver.val-stop}) has
     not returned, when the machine's host ({!section-machines}) is lost or
     closed, and while 65,535 devices hold every device slot. For a lost or
-    closed host, [why] is what that host's {!Lost} prints.
+    closed host, [why] is what that host's {!Lost} prints. An open that finds
+    every slot held first runs a collection and returns the memory collected
+    on every device ({!section-reclaim}), then takes a slot that this freed.
 
     A device holds a slot of the process's 65,535, a bound that comes from a
     point fitting an OCaml int ({!Point}). It holds its slot while it is
