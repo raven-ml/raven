@@ -486,14 +486,6 @@ let walk s t outer f =
     end
   done
 
-(* Calls [f ps pt n] for each run of [n] elements consecutive at position [ps]
-   of [s] and [pt] of [t], layouts of one shape. Runs follow [t]'s stride order,
-   so a transposed view's runs into its packed layout are as long as its rows in
-   memory. *)
-let iter_runs s t f =
-  let outer, n = runs s t in
-  walk s t outer (fun ps pt -> f ps pt n)
-
 (* The boxes that copy the runs of [s] into those of [t] ([runs]), of elements
    of [eb] bytes, at byte offsets from positions [s0] of [s] and [t0] of [t].
    The runs along the innermost outer axis are one box's rows where both
@@ -547,46 +539,22 @@ let first_of_broadcast a =
   | Some a -> a
   | None -> assert false
 
-(* The host gathers [a]'s runs into [h], on memory it addresses, each run
-   brought into one host scratch by [Buffer.copy] where the host does not
-   address [a]'s memory. *)
-let gather_runs fn a h =
-  let bits = Dtype.bits a.dtype in
-  let covering ps n =
-    (ps * bits / 8, ((((ps + n) * bits) + 7) / 8) - (ps * bits / 8))
-  in
-  let scratch = ref None in
-  iter_runs a.layout h.layout (fun ps pt n ->
-      let first, length = covering ps n in
-      let s =
-        match !scratch with
-        | Some s -> s
-        | None ->
-            (* A run of [n] elements covers at most one byte more than they
-               fill. *)
-            let s = Buffer.create Rig.host (Dtype.bytes a.dtype n + 1) in
-            scratch := Some s;
-            s
-      in
-      let run = Buffer.view s ~first:0 ~length in
-      Buffer.copy ~src:(Buffer.view a.buffer ~first ~length) ~dst:run;
-      let src =
-        {
-          a with
-          layout =
-            Layout.v ~offset:(ps - (8 * first / bits)) ~strides:[| 1 |] [| n |];
-          buffer = run;
-        }
-      and dst =
-        { h with layout = Layout.v ~offset:pt ~strides:[| 1 |] [| n |] }
-      in
-      blit fn ~src ~dst)
-
 (* The bytes [a]'s layout spans, as a view of its buffer. *)
 let span_bytes a =
   let bits = Dtype.bits a.dtype and lo, hi = Layout.span a.layout in
   let first = lo * bits / 8 and last = ((hi * bits) + 7) / 8 in
   Buffer.view a.buffer ~first ~length:(last - first)
+
+(* [a] over a copy on [d] of the bytes it spans, its layout shifted to them. *)
+let copy_span d a =
+  let l = a.layout and bits = Dtype.bits a.dtype in
+  let src = span_bytes a in
+  let buffer = Buffer.create d (Buffer.length src) in
+  if Buffer.length src > 0 then copy_bytes ~src ~dst:buffer;
+  let first = fst (Layout.span l) * bits / 8 in
+  let offset = Layout.offset l - (8 * first / bits) in
+  let layout = Layout.v ~offset ~strides:(Layout.strides l) (Layout.shape l) in
+  v a.dtype layout buffer
 
 (* Copies [src]'s elements, of a byte or more, into [dst], of the same shape,
    whose bytes they share none of, where a device copies: one
@@ -600,16 +568,16 @@ let copy_runs src dst =
        (boxes src.layout s0 dst.layout t0 eb)
       : Rig.Point.t)
 
-(* The host blits where it addresses both arrays' memory. Otherwise a device
-   that computes and that the host does not address copies its source's runs
-   ([copy_runs]); the host gathers them from other memory, and of a sub-byte
-   array, whose runs a byte copy cannot cut. Each gathers into the
-   destination where it reaches it, otherwise into a buffer laid out in the
-   destination's stride order on its side, which a device copies from, unless
-   the runs between the two arrays are already as long. A device's runs go
-   into memory the host addresses in one copy, which rig gathers through its
-   staging memory: a packing on the device would queue behind the device's
-   later work, which the read would then wait for. *)
+(* The host blits where it addresses both arrays' memory, and from a copy of
+   [src]'s span where the elements are narrower than a byte, whose runs a byte
+   copy cannot cut. Otherwise a device or an io library copies [src]'s runs
+   ([copy_runs]): into [dst] where the host addresses it or [src]'s device
+   computes and holds it, and elsewhere through a buffer laid out in [dst]'s
+   stride order on [src]'s side, which a device copies from, unless the runs
+   between the two arrays are already as long. A device's runs go into memory
+   the host addresses in one copy, which rig gathers through its staging
+   memory: a packing on the device would queue behind the device's later work,
+   which the read would then wait for. *)
 let transfer_by fn ~src ~dst =
   live fn src.buffer;
   live fn dst.buffer;
@@ -622,29 +590,23 @@ let transfer_by fn ~src ~dst =
     refused fn Off_host [ Any dst; Any src ];
   if hosted src.buffer && hosted dst.buffer then blit fn ~src ~dst
   else begin
-    let packs =
-      bits >= 8 && (not (hosted src.buffer)) && Rig.computes (device src)
-    in
-    let gather t =
-      if packs then copy_runs src t
-      else if hosted src.buffer then blit fn ~src ~dst:t
-      else gather_runs fn src t
-    in
-    let direct =
-      hosted dst.buffer || (packs && Rig.equal (device src) (device dst))
-    in
+    let on_device = (not (hosted src.buffer)) && Rig.computes (device src) in
     let move () =
-      if direct then gather dst
+      if bits < 8 then blit fn ~src:(copy_span Rig.host src) ~dst
+      else if
+        hosted dst.buffer || (on_device && Rig.equal (device src) (device dst))
+      then copy_runs src dst
       else
         let l = packed dst.layout in
         if snd (runs src.layout dst.layout) >= snd (runs l dst.layout) then
           copy_runs src dst
         else begin
-          let side = if packs then device src else Rig.host in
+          let side = if on_device then device src else Rig.host in
           let n = Layout.numel dst.layout in
           let buffer = Buffer.create side (Dtype.bytes dst.dtype n) in
           let stage = { dst with layout = l; buffer } in
-          gather stage;
+          if hosted src.buffer then blit fn ~src ~dst:stage
+          else copy_runs src stage;
           copy_runs stage dst
         end
     in
@@ -688,17 +650,6 @@ let move_packed d a =
     ~dst:(first_of_broadcast into);
   if into != dst then copy_bytes ~src:into.buffer ~dst:dst.buffer;
   dst
-
-(* [a] over a copy on [d] of the bytes it spans, its layout shifted to them. *)
-let copy_span d a =
-  let l = a.layout and bits = Dtype.bits a.dtype in
-  let src = span_bytes a in
-  let buffer = Buffer.create d (Buffer.length src) in
-  if Buffer.length src > 0 then copy_bytes ~src ~dst:buffer;
-  let first = fst (Layout.span l) * bits / 8 in
-  let offset = Layout.offset l - (8 * first / bits) in
-  let layout = Layout.v ~offset ~strides:(Layout.strides l) (Layout.shape l) in
-  v a.dtype layout buffer
 
 (* Whether [a]'s elements go as the bytes they span. Those are no more than the
    elements', as for whole rows, a transpose or an overlapping window. A byte
