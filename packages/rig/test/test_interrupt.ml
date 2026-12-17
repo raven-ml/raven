@@ -465,10 +465,11 @@ let staged_call =
     let on_d = B.create d staged_bytes in
     match op.name with
     | "copy into" -> [ filled staged_bytes; on_d ]
-    | "copy out of" ->
+    | "copy out of" | "copy out by the driver" ->
         B.copy ~src:(filled staged_bytes) ~dst:on_d;
         [ on_d; B.create Rig.host staged_bytes ]
-    | _ -> [ on_d ]
+    | "fill" -> [ on_d ]
+    | name -> invalid_arg ("staged_call: " ^ name)
   in
   let ready _ _ = function
     | [ src; dst ] -> fun () -> B.copy ~src ~dst
