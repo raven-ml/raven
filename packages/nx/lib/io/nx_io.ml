@@ -281,6 +281,7 @@ end
 
 module Hdf5 = struct
   include Hdf5
+  include Hdf5_write
 
   let decode ~name b = read (Partial.whole ~name b)
   let decode_partial p = read (Partial.part p)

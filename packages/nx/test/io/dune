@@ -74,6 +74,27 @@
    "l=1M,%{env:OCAMLRUNPARAM=}"
    (run %{test}))))
 
+; written/hdf5.h5 is the file written.exe writes, which runtest holds byte
+; for byte: a change to what Nx_io.Hdf5.encode writes fails here until it is
+; promoted, and gen/check_written.py checks that libhdf5 reads, appends to and
+; rewrites the promoted file as the tree written.ml states.
+
+(executable
+ (name written)
+ (modules written)
+ (libraries nx nx_io))
+
+(rule
+ (with-stdout-to
+  hdf5.h5
+  (run ./written.exe)))
+
+(rule
+ (alias runtest)
+ (package nx)
+ (action
+  (cmp written/hdf5.h5 hdf5.h5)))
+
 ; Opens this machine's first GPU in a child: ../dune's rule of GPU suites runs
 ; it.
 

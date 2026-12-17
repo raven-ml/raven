@@ -19,6 +19,7 @@
   partial
   tiff
   hdf5
+  hdf5_write
   wav
   flac
   audio)

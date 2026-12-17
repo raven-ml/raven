@@ -1496,6 +1496,388 @@ let loads =
               Nx_io_unix.load path Nx_io.Hdf5.decode));
     ]
 
+(* Writing *)
+
+(* A tree to write: each dataset its drawn case, which states what the law
+   covers, and its chunks. *)
+type tree = Dataset of case * int array option | Group of node list
+
+and node = {
+  name : string;
+  tree : tree;
+  attributes : (string * Nx.host H.attribute) list;
+}
+
+let written_dtypes = D.Any D.Bfloat16 :: npy_dtypes
+let member_names = [ "a"; "b"; "x y"; "m.0"; "é"; "日本" ]
+let attribute_names = [ "units"; "scale"; "ν" ]
+
+(* Up to [n] of [names], each once, in a drawn order. *)
+let some_of n names =
+  let open Gen in
+  let* sub = subsequence names in
+  let+ order = permutation sub in
+  List.filteri (fun i _ -> i < n) order
+
+(* The values of [gs], drawn in turn. *)
+let rec all = function
+  | [] -> Gen.constant []
+  | g :: gs ->
+      let open Gen in
+      let* x = g in
+      let+ xs = all gs in
+      x :: xs
+
+let attribute =
+  let open Gen in
+  frequency
+    [
+      ( 2,
+        map (fun c -> H.Array (value c)) (drawn_cases ~rank:2 written_dtypes) );
+      (1, map (fun s -> H.String s) (of_list [ ""; "Jy"; "é unit" ]));
+    ]
+
+let attribute_lists =
+  let open Gen in
+  let* names = some_of 2 attribute_names in
+  all (List.map (fun n -> map (fun a -> (n, a)) attribute) names)
+
+(* Chunks for an array of [shape], where it can have them. *)
+let chunk shape =
+  let open Gen in
+  let extents = Array.to_list (Array.map (fun n -> int_range 1 n) shape) in
+  if shape = [||] || Array.mem 0 shape then constant None
+  else
+    frequency
+      [
+        (1, constant None);
+        (2, map (fun c -> Some (Array.of_list c)) (all extents));
+      ]
+
+let rec tree depth =
+  let open Gen in
+  let dataset =
+    let* c = drawn_cases ~rank:3 written_dtypes in
+    let (Nx.P x) = value c in
+    let+ chunk = chunk (Nx.shape x) in
+    Dataset (c, chunk)
+  in
+  let group =
+    let* names = some_of 3 member_names in
+    let node name =
+      let* tree = tree (depth - 1) in
+      let+ attributes = attribute_lists in
+      { name; tree; attributes }
+    in
+    let+ nodes = all (List.map node names) in
+    Group nodes
+  in
+  if depth = 0 then dataset else frequency [ (1, dataset); (1, group) ]
+
+let rec pp_tree ppf = function
+  | Dataset (Case (dt, s, _, view), chunk) ->
+      Format.fprintf ppf "%a %a %a" D.pp dt pp_shape s pp_view view;
+      Option.iter (Format.fprintf ppf " in chunks %a" pp_shape) chunk
+  | Group nodes ->
+      let pp_node ppf n = Format.fprintf ppf "%s: %a" n.name pp_tree n.tree in
+      Format.fprintf ppf "{%a}"
+        (Format.pp_print_list
+           ~pp_sep:(fun ppf () -> Format.pp_print_string ppf "; ")
+           pp_node)
+        nodes
+
+(* A root's members and attributes. *)
+let roots =
+  let open Gen in
+  let* t = tree 2 in
+  let* attributes = attribute_lists in
+  match t with
+  | Group nodes -> constant (nodes, attributes)
+  | Dataset _ ->
+      let+ name = of_list member_names in
+      ([ { name; tree = t; attributes = [] } ], attributes)
+
+let roots = Gen.with_pp (fun ppf (nodes, _) -> pp_tree ppf (Group nodes)) roots
+
+let rec members nodes =
+  let node n =
+    match n.tree with
+    | Dataset (c, chunk) ->
+        let (Nx.P x) = value c in
+        H.dataset ?chunk ~attributes:n.attributes x
+    | Group nodes -> H.group ~attributes:n.attributes (members nodes)
+  in
+  List.map (fun n -> (n.name, node n)) nodes
+
+(* An attribute as {!H.attribute} reads it: an array as itself, a string as
+   its bytes, the empty one's as one NUL. *)
+let read_back = function
+  | H.Array (Nx.P x) -> Nx.P (Nx.copy x)
+  | H.String s ->
+      let s = if s = "" then "\000" else s in
+      Nx.P
+        (Nx.create Nx.uint8
+           [| String.length s |]
+           (Array.init (String.length s) (fun i -> Char.code s.[i])))
+
+(* The groups, each a path and attributes, and the datasets, each a path,
+   attributes and a node's tree, of the tree [t] at [path]. *)
+let rec objects ~path ~attributes t (gs, ds) =
+  match t with
+  | Group nodes ->
+      let under n = if path = "/" then "/" ^ n else path ^ "/" ^ n in
+      List.fold_left
+        (fun acc n ->
+          objects ~path:(under n.name) ~attributes:n.attributes n.tree acc)
+        ((path, attributes) :: gs, ds)
+        nodes
+  | Dataset _ -> (gs, (path, attributes, t) :: ds)
+
+let same_attributes path names_of attribute expected =
+  equal (list string) ~msg:path (List.map fst expected)
+    (names_of () |> Result.error_to_failure);
+  List.iter
+    (fun (n, a) ->
+      equal packed ~msg:n (read_back a)
+        (attribute n |> Result.error_to_failure))
+    expected
+
+(* [l] in the order of its elements' paths, [path] of each. *)
+let in_order path l =
+  let key x = String.split_on_char '/' (path x) in
+  List.sort (fun a b -> compare (key a) (key b)) l
+
+let round_trip =
+  prop "a tree saved loads as itself" roots (fun (nodes, attributes) ->
+      let gs, ds = objects ~path:"/" ~attributes (Group nodes) ([], []) in
+      let gs = in_order fst gs and ds = in_order (fun (p, _, _) -> p) ds in
+      let chunked = function Dataset (_, c) -> c <> None | Group _ -> false in
+      List.iter (function _, _, Dataset (c, _) -> covers c | _ -> ()) ds;
+      cover "a chunked dataset" (List.exists (fun (_, _, t) -> chunked t) ds);
+      cover "a group in a group" (List.length gs > 2);
+      cover "a group's attribute" (List.exists (fun (_, a) -> a <> []) gs);
+      cover "a dataset's attribute"
+        (List.exists (fun (_, a, _) -> a <> []) ds);
+      let path = saved ".h5" (H.encode ~attributes) (members nodes) in
+      let read_gs, read_ds =
+        Nx_io_unix.load path H.decode |> Result.error_to_failure
+      in
+      equal (list string) ~msg:"groups" (List.map fst gs)
+        (List.map H.Group.path read_gs);
+      equal (list string) ~msg:"datasets"
+        (List.map (fun (p, _, _) -> p) ds)
+        (List.map H.path read_ds);
+      List.iter2
+        (fun (p, attributes) g ->
+          same_attributes p
+            (fun () -> H.Group.attributes g)
+            (H.Group.attribute g) attributes)
+        gs read_gs;
+      List.iter2
+        (fun (p, attributes, t) d ->
+          same_attributes p
+            (fun () -> H.attributes d)
+            (H.attribute d) attributes;
+          match t with
+          | Dataset (c, chunk) ->
+              let (Nx.P x) = value c in
+              equal packed ~msg:p (Nx.P (Nx.copy x))
+                (H.values d |> Result.error_to_failure);
+              equal (option (array int)) ~msg:p chunk
+                (H.chunk d |> Result.error_to_failure)
+          | Group _ -> ())
+        ds read_ds)
+
+let refusals =
+  let x = Nx.zeros Nx.float32 [| 2; 3 |] in
+  let d = H.dataset x in
+  let at path m = Printf.sprintf "Nx_io.Hdf5.encode: %s: %s" path m in
+  let root m = at "/" m and w m = at "/w" m in
+  let string s = [ ("u", H.String s) ] in
+  [
+    ("an empty name", ([ ("", d) ], [], root "the member \"\" is empty"));
+    ("the name .", ([ (".", d) ], [], root "the member \".\" is ."));
+    ( "a / in a name",
+      ([ ("a/b", d) ], [], root "the member \"a/b\" holds a /") );
+    ( "a name not UTF-8",
+      ([ ("\xff", d) ], [], root "the member \"\\255\" is not UTF-8") );
+    ( "a NUL in a name",
+      ([ ("a\000", d) ], [], root "the member \"a\\000\" holds a NUL byte") );
+    ( "two members of one name",
+      ( [ ("a", d); ("b", d); ("a", d) ],
+        [],
+        root "two members are named \"a\"" ) );
+    ( "a member's name in a group",
+      ([ ("g", H.group [ ("", d) ]) ], [], at "/g" "the member \"\" is empty")
+    );
+    ( "an empty attribute name",
+      ( [ ("x", H.dataset ~attributes:[ ("", H.String "u") ] x) ],
+        [],
+        at "/x" "the attribute \"\" is empty" ) );
+    ( "two attributes of one name",
+      ([], string "a" @ string "b", root "two attributes are named \"u\"") );
+    ( "a NUL in a string",
+      ( [],
+        string "J\000y",
+        root "the attribute \"u\"'s string holds a NUL byte" ) );
+    ( "a string not UTF-8",
+      ([], string "\xff", root "the attribute \"u\"'s string is not UTF-8") );
+    ( "a dtype HDF5 lacks",
+      ( [ ("w", H.dataset (Nx.zeros Nx.int4 [| 2 |])) ],
+        [],
+        w "HDF5 has no int4" ) );
+    ( "an attribute of a dtype HDF5 lacks",
+      ( [],
+        [ ("u", H.Array (Nx.P (Nx.zeros Nx.float8_e4m3fn [| 2 |]))) ],
+        root "HDF5 has no float8_e4m3fn" ) );
+    ( "chunks of another rank",
+      ( [ ("w", H.dataset ~chunk:[| 2 |] x) ],
+        [],
+        w "chunks of shape [2] for an array of shape [2; 3]" ) );
+    ( "chunks past an extent",
+      ( [ ("w", H.dataset ~chunk:[| 2; 4 |] x) ],
+        [],
+        w "chunks of shape [2; 4] for an array of shape [2; 3]" ) );
+    ( "chunks of no element",
+      ( [ ("w", H.dataset ~chunk:[| 0; 3 |] x) ],
+        [],
+        w "chunks of shape [0; 3] for an array of shape [2; 3]" ) );
+    ( "a chunked scalar",
+      ( [ ("w", H.dataset ~chunk:[||] (Nx.scalar Nx.float32 1.)) ],
+        [],
+        w "chunks of shape [] for an array of shape []" ) );
+    ( "a chunked array of no element",
+      ( [ ("w", H.dataset ~chunk:[| 1; 1 |] (Nx.zeros Nx.int8 [| 0; 2 |])) ],
+        [],
+        w "chunks of shape [1; 1] for an array of shape [0; 2]" ) );
+    (* A broadcast view: 2^32 bytes it does not hold. *)
+    ( "chunks of 2^32 bytes",
+      ( [
+          ( "w",
+            H.dataset ~chunk:[| 65536; 65536 |]
+              (Nx.broadcast_to [| 65536; 65536 |] (Nx.scalar Nx.uint8 0)) );
+        ],
+        [],
+        w "chunks of 4294967296 bytes; HDF5 stores at most 4294967295" ) );
+    ( "an attribute past a message's size",
+      ( [],
+        [ ("table", H.Array (Nx.P (Nx.zeros Nx.uint8 [| 70000 |]))) ],
+        root
+          "the attribute \"table\" takes 70048 bytes, over the 65528 of a \
+           message; store it as a dataset" ) );
+    (* 65487 bytes of int8 make a message of 65535 bytes, past the 65528 a
+       message's size counts with its padding. *)
+    ( "an attribute past a message's padded size",
+      ( [],
+        [ ("a", H.Array (Nx.P (Nx.zeros Nx.int8 [| 65487 |]))) ],
+        root
+          "the attribute \"a\" takes 65535 bytes, over the 65528 of a \
+           message; store it as a dataset" ) );
+    ( "more attributes than a header's messages",
+      ( [],
+        List.init 65535 (fun i -> (string_of_int i, H.String "")),
+        root "65535 attributes, over the 65534 an object header holds" ) );
+    ( "more attributes than a chunked dataset's header holds",
+      ( [
+          ( "w",
+            H.dataset ~chunk:[| 1; 3 |]
+              ~attributes:
+                (List.init 65531 (fun i -> (string_of_int i, H.String "")))
+              x );
+        ],
+        [],
+        w "65531 attributes, over the 65530 an object header holds" ) );
+  ]
+
+(* Whether [s] holds [part]. *)
+let holds s part =
+  let n = String.length part in
+  let rec from i =
+    i + n <= String.length s && (String.sub s i n = part || from (i + 1))
+  in
+  from 0
+
+(* [n] bytes of noise, which deflate does not shrink. *)
+let noise n =
+  let s = Random.State.make [| n |] in
+  Nx.create Nx.uint8 [| n |] (Array.init n (fun _ -> Random.State.int s 256))
+
+let writes =
+  group "Hdf5.encode"
+    [
+      round_trip;
+      cases "a tree it cannot write is refused before it writes" ~id:fst
+        refusals (fun (_, (members, attributes, m)) ->
+          raises (Invalid_argument m) (fun () ->
+              unwritten (H.encode ~attributes members)));
+      (* 300 links fill 38 symbol table nodes, past the 32 children of a
+         B-tree node, and 1000 elements in chunks of 3 make 334 chunks, past
+         the 64 of a chunk B-tree's node: both trees have two levels. *)
+      test "a group of 300 members and a dataset of 334 chunks load as written"
+        (fun () ->
+          let m i = Nx.arange Nx.int32 0 (i + 1) 1 in
+          let name i = Printf.sprintf "m%03d" i in
+          let long = Nx.arange Nx.int16 0 1000 1 in
+          let members = List.init 300 (fun i -> (name i, H.dataset (m i))) in
+          let ds =
+            Nx_io_unix.load
+              (saved ".h5" H.encode
+                 [
+                   ("g", H.group members);
+                   ("long", H.dataset ~chunk:[| 3 |] long);
+                 ])
+              H.decode
+            |> Result.error_to_failure |> snd
+          in
+          equal int ~msg:"datasets" 301 (List.length ds);
+          for i = 0 to 299 do
+            equal packed (Nx.P (m i))
+              (H.values (find ds ("/g/" ^ name i)) |> Result.error_to_failure)
+          done;
+          equal packed (Nx.P long)
+            (H.values (find ds "/long") |> Result.error_to_failure));
+      test "a chunk deflate does not shrink lies in the file as it is"
+        (fun () ->
+          let x = noise 4096 in
+          let file =
+            Nx_io.to_string (H.encode [ ("x", H.dataset ~chunk:[| 4096 |] x) ])
+          in
+          let chunk =
+            String.of_seq (Seq.map Char.chr (Array.to_seq (bytes x)))
+          in
+          is_true ~msg:"the chunk's bytes in the file" (holds file chunk));
+      (* 65480 bytes of int8 make a message of 65528 bytes, the most a
+         message's size counts. *)
+      test "an attribute of the most bytes a message holds loads as written"
+        (fun () ->
+          let a = Nx.P (Nx.full Nx.int8 [| 65480 |] 7) in
+          let ds =
+            Nx_io_unix.load
+              (saved ".h5" H.encode
+                 [
+                   ( "x",
+                     H.dataset ~attributes:[ ("a", H.Array a) ]
+                       (Nx.zeros Nx.int8 [| 3 |]) );
+                 ])
+              H.decode
+            |> Result.error_to_failure |> snd
+          in
+          equal packed a
+            (H.attribute (find ds "/x") "a" |> Result.error_to_failure));
+      test "a contiguous dataset loads over the file's pages" (fun () ->
+          let x = Nx.create Nx.float64 [| 3 |] [| 1.5; -0.; Float.nan |] in
+          let ds =
+            Nx_io_unix.load
+              (saved ".h5"
+                 (H.encode ~attributes:[ ("u", H.String "odd") ])
+                 [ ("a", H.dataset (noise 3)); ("x", H.dataset x) ])
+              H.decode
+            |> Result.error_to_failure |> snd
+          in
+          equal memory Over_file
+            (memory_of (H.values (find ds "/x") |> Result.error_to_failure)));
+    ]
+
 let decodes =
   group "Hdf5.decode_partial"
     [ agreement; values_agree; first_failure; monotone ]
@@ -1513,4 +1895,5 @@ let () =
          group_attributes;
          loads;
          decodes;
+         writes;
        ])
