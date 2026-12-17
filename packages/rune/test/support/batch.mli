@@ -39,8 +39,9 @@ val run : ('r, 'd) call list -> 'r list
     skips the running test instead. *)
 
 val results : ('r, 'd) call list -> (unit -> 'r) list
-(** [results calls] is {!run}'s results as thunks, each raising what the trace
-    or the program raised, if either did. It fails as {!run} does. *)
+(** [results calls] runs the program now and returns a thunk for each result. If
+    the trace or program raises, every thunk raises its exception. A reader that
+    raises does so during [results]. It fails as {!run} does. *)
 
 val table :
   per:int -> ('a -> ('r, 'd) call) -> 'a list -> ('a * (unit -> 'r)) list
@@ -84,14 +85,9 @@ val checks : 'd check list -> unit
     Fails and skips as {!run} does. *)
 
 val each :
-  ?alone:('a -> bool) ->
-  ('a -> ('r, 'd) call) ->
-  ('a -> (unit -> 'r) -> unit) ->
-  'a list ->
-  unit
-(** [each ~alone call k cases] is {!checks} of each case's
-    [check ~alone:(alone c) (call c) (k c)]. [alone] defaults to
-    [fun _ -> false]. *)
+  ('a -> ('r, 'd) call) -> ('a -> (unit -> 'r) -> unit) -> 'a list -> unit
+(** [each call k cases] is {!checks} of [check (call c) (k c)] for each [c] of
+    [cases]. *)
 
 val drawn : int -> 'a Windtrap.Gen.t -> 'a list Windtrap.Gen.t
 (** [drawn n gen] draws [n] values of [gen], for a law that checks them in one
@@ -100,4 +96,6 @@ val drawn : int -> 'a Windtrap.Gen.t -> 'a list Windtrap.Gen.t
 
 val chunks : int -> 'a list -> 'a list list
 (** [chunks n xs] is [xs] in order, cut into lists of [n], the last of the rest.
-    It gives a property's examples to a law over lists. *)
+    It gives a property's examples to a law over lists.
+
+    Raises [Invalid_argument] if [n < 1]. *)

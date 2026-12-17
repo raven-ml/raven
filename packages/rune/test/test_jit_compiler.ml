@@ -17,13 +17,6 @@ open Witness
 
 let f64 = Nx.float64
 
-let has_infix ~affix s =
-  let n = String.length affix in
-  let rec at i =
-    i + n <= String.length s && (String.sub s i n = affix || at (i + 1))
-  in
-  at 0
-
 (* Evaluated *)
 
 type unlowered =
@@ -122,7 +115,7 @@ let without_clang () =
   raises_match
     (function
       | Tolk.Renderer.Compiler.Compile_error m ->
-          has_infix ~affix:missing_clang m
+          String.includes ~affix:missing_clang m
       | _ -> false)
     (fun () -> Rune.jit' double (host_x ()))
 
@@ -161,7 +154,8 @@ let broken_nvrtc () =
   let _, s = on_nvidia () in
   raises_match
     (function
-      | Tolk.Renderer.Compiler.Compile_error m -> has_infix ~affix:"nvrtc" m
+      | Tolk.Renderer.Compiler.Compile_error m ->
+          String.includes ~affix:"nvrtc" m
       | _ -> false)
     (gpu_call s)
 

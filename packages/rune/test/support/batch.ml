@@ -27,16 +27,7 @@ let rec joined = function
   | [ c ] -> c
   | cs ->
       let half = List.length cs / 2 in
-      let left = List.filteri (fun i _ -> i < half) cs in
-      let right = List.filteri (fun i _ -> i >= half) cs in
-      join (joined left) (joined right)
-
-let has_infix ~affix s =
-  let n = String.length affix in
-  let rec at i =
-    i + n <= String.length s && (String.sub s i n = affix || at (i + 1))
-  in
-  at 0
+      join (joined (List.take half cs)) (joined (List.drop half cs))
 
 (* The joined calls' results read, or what their trace or program raised. *)
 let compile calls =
@@ -54,7 +45,7 @@ let compile calls =
   let evaluated = Rune.evaluations () > before in
   (match (y, Tolk_engine.compiles Rig.host) with
   | Error (Tolk.Renderer.Compiler.Compile_error msg), Error reason
-    when has_infix ~affix:reason msg ->
+    when String.includes ~affix:reason msg ->
       Windtrap.skip ~reason ()
   | _, Error reason when evaluated -> Windtrap.skip ~reason ()
   | _, (Ok () | Error _) -> ());
@@ -72,20 +63,20 @@ let results = function
       | Ok rs -> List.map (fun r () -> r) rs
       | Error e -> List.map (fun _ () -> raise e) calls)
 
-let table ~per call rows =
-  if per < 1 then invalid_arg "Batch.table: per < 1";
-  let n = List.length rows in
-  let programs =
-    Array.init
-      ((n + per - 1) / per)
-      (fun k ->
-        lazy
-          (let mine = List.filteri (fun i _ -> i / per = k) rows in
-           Array.of_list (run (List.map call mine))))
+let chunks n xs =
+  if n < 1 then invalid_arg "Batch.chunks: n < 1";
+  let[@tail_mod_cons] rec split = function
+    | [] -> []
+    | xs -> List.take n xs :: split (List.drop n xs)
   in
-  List.mapi
-    (fun i row -> (row, fun () -> (Lazy.force programs.(i / per)).(i mod per)))
-    rows
+  split xs
+
+let table ~per call rows =
+  let group rows =
+    let results = lazy (Array.of_list (run (List.map call rows))) in
+    List.mapi (fun i row -> (row, fun () -> (Lazy.force results).(i))) rows
+  in
+  List.concat_map group (chunks per rows)
 
 let law ~per call examples check =
   let kept = table ~per call examples in
@@ -116,13 +107,6 @@ let checks cs =
   checked joint;
   List.iter (fun c -> checked [ c ]) alone
 
-let each ?(alone = fun _ -> false) call k cs =
-  checks (List.map (fun c -> check ~alone:(alone c) (call c) (k c)) cs)
+let each call k cs = checks (List.map (fun c -> check (call c) (k c)) cs)
 
 let drawn n gen = Windtrap.Gen.list ~size:(Windtrap.Gen.constant n) gen
-
-let rec chunks n = function
-  | [] -> []
-  | xs ->
-      let mine = List.filteri (fun i _ -> i < n) xs in
-      mine :: chunks n (List.filteri (fun i _ -> i >= n) xs)
