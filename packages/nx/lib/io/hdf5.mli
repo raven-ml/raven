@@ -10,15 +10,20 @@
 
 type 'e t
 
-module Group : sig
-  type t
+type 'd attribute =
+  | Array : ('v, 's, 'd) Nx.t -> 'd attribute
+  | String : string -> 'd attribute
+  | Strings : { shape : int array; strings : string array } -> 'd attribute
 
-  val path : t -> string
-  val attributes : t -> (string list, string) result
-  val attribute : t -> string -> (Nx.host Nx.packed, string) result
+module Group : sig
+  type 'e t
+
+  val path : _ t -> string
+  val attributes : _ t -> (string list, string) result
+  val attribute : 'e t -> string -> (Nx.host attribute, 'e) result
 end
 
-val read : 'e Partial.source -> (Group.t list * 'e t list, 'e) result
+val read : 'e Partial.source -> ('e Group.t list * 'e t list, 'e) result
 (** [read s] is as {!Nx_io.Hdf5.decode} and {!Nx_io.Hdf5.decode_partial} state.
 *)
 
@@ -26,7 +31,7 @@ val path : _ t -> string
 val shape : _ t -> (int array, string) result
 val chunk : _ t -> (int array option, string) result
 val attributes : _ t -> (string list, string) result
-val attribute : _ t -> string -> (Nx.host Nx.packed, string) result
+val attribute : 'e t -> string -> (Nx.host attribute, 'e) result
 val values : 'e t -> (Nx.host Nx.packed, 'e) result
 
 val lookup3 : ?init:int -> string -> int
@@ -39,5 +44,5 @@ val rows :
   'e t -> row:int array -> rows:int array -> (Nx.host Nx.packed, 'e) result
 (** As {!Nx_io.Hdf5.rows}. *)
 
-val strings : _ t -> Nx.host Nx.packed -> (string array, string) result
+val strings : 'e t -> Nx.host Nx.packed -> (string array, 'e) result
 (** As {!Nx_io.Hdf5.strings}. *)

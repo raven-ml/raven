@@ -310,6 +310,30 @@ let check_ranges ~held n rs =
       : int)
 
 let hold held rs = List.iter (fun (at, n) -> Array.fill held at n true) rs
+
+(* [call p], then [call] of [p] given the ranges each call names, until one
+   names none, its outcome then and the partial file: each call's ranges are
+   bytes of [whole] that [held] lacks, and a second call names them again.
+   [rounds] counts the calls. *)
+let settle ~rounds ~held whole p call =
+  let n = String.length whole in
+  let rec loop p =
+    incr rounds;
+    if !rounds > n + 2 then failf "%d rounds for %d bytes" !rounds n;
+    match call p with
+    | Lacks rs ->
+        check_ranges ~held n rs;
+        (match call p with
+        | Lacks again ->
+            equal ~msg:"the ranges of a second call"
+              (list (pair int int))
+              rs again
+        | _ -> failf "a second call lacked no byte");
+        hold held rs;
+        loop (fill whole p rs)
+    | o -> (o, p)
+  in
+  loop p
 let decode_of p = outcome "part" (fun () -> Nx_io.Hdf5.decode_partial p)
 let raised = function Raised _ -> true | _ -> false
 
@@ -330,25 +354,10 @@ let agreement =
   prop ~count:200 ~examples:[ raising ]
     "a partial file reads as its whole file, once it holds the ranges it names"
     drawn (fun d ->
-      let n = String.length d.whole and held = Array.copy d.held in
+      let held = Array.copy d.held in
       let loaded, window = whole_of d in
       let rounds = ref 0 in
-      let rec loop p call =
-        incr rounds;
-        if !rounds > n + 2 then failf "%d rounds for %d bytes" !rounds n;
-        match call p with
-        | Lacks rs ->
-            check_ranges ~held n rs;
-            (match call p with
-            | Lacks again ->
-                equal ~msg:"the ranges of a second call"
-                  (list (pair int int))
-                  rs again
-            | _ -> failf "a second call lacked no byte");
-            hold held rs;
-            loop (fill d.whole p rs) call
-        | o -> (o, p)
-      in
+      let loop p call = settle ~rounds ~held d.whole p call in
       let o, p = loop (partial d.whole d.held) decode_of in
       cover "nothing held at first" (Array.for_all not d.held);
       cover "raised" (raised o);
@@ -575,14 +584,16 @@ let patched file at s =
   Bytes.blit_string s 0 b at (String.length s);
   Io_support.file (Bytes.to_string b)
 
+(* The positions of [part] in [s]. *)
+let positions s part =
+  let n = String.length part in
+  List.filter
+    (fun i -> String.sub s i n = part)
+    (List.init (String.length s - n + 1) Fun.id)
+
 (* The only place [file] holds the bytes [s]. *)
 let only file s =
-  let whole = read (fixture file) in
-  match
-    List.filter
-      (fun i -> String.sub whole i (String.length s) = s)
-      (List.init (String.length whole - String.length s + 1) Fun.id)
-  with
+  match positions (read (fixture file)) s with
   | [ at ] -> at
   | ats -> failf "%d places hold the bytes" (List.length ats)
 
@@ -876,6 +887,10 @@ let rows_cases =
 
 (* Strings *)
 
+(* /nullpad's datatype message (FMT3, IV.A.2.d): version 1 and class 3, null
+   padding in ASCII, then a size of 8. *)
+let nullpad_type = "\x13\x01\x00\x00\x08\x00\x00\x00"
+
 let strings_cases =
   let file = "hdf5_strings.h5" in
   group "Hdf5.strings"
@@ -919,23 +934,8 @@ let strings_cases =
               |> Result.error_to_failure));
       cases "a padding the format reserves is refused by strings alone"
         ~id:string_of_int [ 3; 9; 15 ] (fun pad ->
-          let whole = read (fixture file) in
-          (* /nullpad's datatype message (FMT3, IV.A.2.d): version 1 and class
-             3, null padding in ASCII, then a size of 8. *)
-          let message = "\x13\x01\x00\x00\x08\x00\x00\x00" in
-          let at =
-            List.filter
-              (fun i -> String.sub whole i 8 = message)
-              (List.init (String.length whole - 7) Fun.id)
-          in
-          let at =
-            match at with
-            | [ at ] -> at
-            | ats -> failf "%d such messages" (List.length ats)
-          in
-          let b = Bytes.of_string whole in
-          Bytes.set b (at + 1) (Char.chr pad);
-          let path = Io_support.file (Bytes.to_string b) in
+          let at = only file nullpad_type in
+          let path = patched file (at + 1) (String.make 1 (Char.chr pad)) in
           let d =
             find
               (snd
@@ -949,6 +949,12 @@ let strings_cases =
             x;
           fails ~path ~naming:(Printf.sprintf "/nullpad: string padding %d" pad)
             (fun () -> H.strings d x));
+      test "a string of no byte is refused" (fun () ->
+          let at = only file nullpad_type in
+          let path = patched file (at + 4) (le_bytes 4 0) in
+          let ds = Nx_io_unix.load path H.decode |> Result.error_to_failure in
+          fails ~path ~naming:"/nullpad: datatype: a type of no byte"
+            (fun () -> H.values (find (snd ds) "/nullpad")));
       test "bytes of another dtype or last extent are refused" (fun () ->
           let d = dataset file "/nullpad" in
           invalid ~by:"Nx_io.Hdf5.strings" (fun () ->
@@ -964,6 +970,26 @@ let strings_cases =
 
 (* The dataset whose attributes the fixture states. *)
 let f8 () = dataset "hdf5_types.h5" "/f8"
+
+(* Attribute values compare as their arrays do, or as their strings and
+   shapes. *)
+let attribute_value : Nx.host H.attribute testable =
+  let pp ppf = function
+    | H.Array x -> pp_packed ppf (Nx.P x)
+    | H.String s -> Format.fprintf ppf "String %S" s
+    | H.Strings { shape; strings } ->
+        let quoted = Array.to_list (Array.map (Printf.sprintf "%S") strings) in
+        Format.fprintf ppf "Strings %a [%s]" pp_shape shape
+          (String.concat "; " quoted)
+  in
+  let equal a b =
+    match (a, b) with
+    | H.Array x, H.Array y -> same_value (Nx.P x) (Nx.P y)
+    | H.String s, H.String t -> s = t
+    | H.Strings a, H.Strings b -> a.shape = b.shape && a.strings = b.strings
+    | _ -> false
+  in
+  Testable.make ~pp ~equal
 
 let shape_chunk =
   group "Hdf5.shape and chunk"
@@ -1012,30 +1038,25 @@ let attributes =
           equal (list string)
             [ "scale"; "bands"; "unit"; "name"; "λ" ]
             (H.attributes (f8 ()) |> Result.error_to_failure));
-      test "an attribute's value is at its datatype's dtype" (fun () ->
-          equal packed
-            (Nx.P (Nx.scalar Nx.float64 0.25))
-            (H.attribute (f8 ()) "scale" |> Result.error_to_failure);
-          equal packed
-            (Nx.P (Nx.create Nx.int32 [| 4 |] [| 3l; 1l; 4l; 1l |]))
-            (H.attribute (f8 ()) "bands" |> Result.error_to_failure);
-          equal packed
-            (Nx.P (Nx.create Nx.uint8 [| 3 |] [| 110; 74; 121 |]))
-            (H.attribute (f8 ()) "unit" |> Result.error_to_failure);
-          equal packed
-            (Nx.P (Nx.scalar Nx.float32 1.5))
-            (H.attribute (f8 ()) "λ" |> Result.error_to_failure));
+      test "an attribute's value is at its datatype's dtype, or its string"
+        (fun () ->
+          let is name a =
+            equal attribute_value ~msg:name a
+              (H.attribute (f8 ()) name |> Result.error_to_failure)
+          in
+          is "scale" (H.Array (Nx.scalar Nx.float64 0.25));
+          is "bands"
+            (H.Array (Nx.create Nx.int32 [| 4 |] [| 3l; 1l; 4l; 1l |]));
+          is "unit" (H.String "nJy");
+          is "name" (H.String "flux");
+          is "λ" (H.Array (Nx.scalar Nx.float32 1.5)));
       test "a UTF-8 name, in an attribute message of version 3" (fun () ->
           let i1 = dataset "hdf5_types.h5" "/i1" in
           equal (list string) [ "ν" ]
             (H.attributes i1 |> Result.error_to_failure);
-          equal packed
-            (Nx.P (Nx.scalar Nx.int32 7l))
+          equal attribute_value
+            (H.Array (Nx.scalar Nx.int32 7l))
             (H.attribute i1 "ν" |> Result.error_to_failure));
-      test "a variable-length string is refused at its call" (fun () ->
-          fails ~path:(fixture "hdf5_types.h5")
-            ~naming:"/f8: name: datatype: variable-length, a string" (fun () ->
-              H.attribute (f8 ()) "name"));
       test "an attribute it lacks raises, naming it" (fun () ->
           fails ~path:(fixture "hdf5_types.h5")
             ~naming:"/f8: no attribute named \"nope\"" (fun () ->
@@ -1044,6 +1065,388 @@ let attributes =
         (fun () ->
           fails ~path:(fixture "hdf5_dense_attrs.h5") ~naming:"/attrs"
             (fun () -> H.attributes (dataset "hdf5_dense_attrs.h5" "/attrs")));
+    ]
+
+(* Variable-length strings *)
+
+let vlen = "hdf5_vlen.h5"
+let vlen_whole = read (fixture vlen)
+
+(* The address and size of each global heap collection of [s], whose header
+   starts with "GCOL" and version 1. *)
+let collections s =
+  List.map
+    (fun at -> (at, Int64.to_int (String.get_int64_le s (at + 8))))
+    (positions s "GCOL\001")
+
+(* Elements of variable-length strings, each a length and a heap ID: a
+   collection's address and an object's index. *)
+let elements es =
+  let b = Bytes.create (16 * List.length es) in
+  List.iteri
+    (fun i (n, at, k) ->
+      Bytes.set_int32_le b (16 * i) (Int32.of_int n);
+      Bytes.set_int64_le b ((16 * i) + 4) (Int64.of_int at);
+      Bytes.set_int32_le b ((16 * i) + 12) (Int32.of_int k))
+    es;
+  Nx.P
+    (Nx.create Nx.uint8
+       [| List.length es; 16 |]
+       (Array.init (Bytes.length b) (fun i -> Char.code (Bytes.get b i))))
+
+(* /names's "flux" object: the offset of its header, 16 bytes before its
+   data, and its index. *)
+let flux =
+  let at = only vlen "flux" - 16 in
+  (at, String.get_uint16_le vlen_whole at)
+
+(* The collection of size 0 that /decoy's bytes are. *)
+let decoy =
+  match List.filter (fun (_, n) -> n = 0) (collections vlen_whole) with
+  | [ (at, _) ] -> at
+  | _ -> failf "no decoy"
+
+(* /many's string [i]. *)
+let many i =
+  String.concat "" (List.init (1 + (i mod 7)) (fun _ -> Printf.sprintf "s%d" i))
+
+let big = String.concat "" (List.init 2000 (Printf.sprintf "%05d"))
+
+(* What the tests read of hdf5_vlen.h5: a dataset's strings, as strings of
+   rank 1, or an attribute of a dataset or a group. Of a damaged file that
+   lacks the object, it is [None]. *)
+type vlen_read =
+  | Dataset_strings of string
+  | Dataset_attribute of string * string
+  | Group_attribute of string * string
+
+let vlen_reads =
+  [
+    Dataset_strings "/names";
+    Dataset_strings "/ascii";
+    Dataset_strings "/chunked";
+    Dataset_strings "/filled";
+    Dataset_strings "/many";
+    Dataset_strings "/big";
+    Dataset_strings "/array";
+    Dataset_attribute ("/names", "unit");
+    Group_attribute ("/", "units");
+    Group_attribute ("/", "bands");
+    Group_attribute ("/", "grid");
+    Group_attribute ("/", "codes");
+    Group_attribute ("/", "pairs");
+    Group_attribute ("/g", "title");
+  ]
+
+let vlen_read (gs, ds) r =
+  let some r = Result.map Option.some r in
+  match r with
+  | Dataset_strings path -> (
+      match List.find_opt (fun d -> H.path d = path) ds with
+      | None -> Ok None
+      | Some d ->
+          Result.bind (H.values d) (H.strings d)
+          |> Result.map (fun strings ->
+                 let shape = [| Array.length strings |] in
+                 Some (H.Strings { shape; strings })))
+  | Dataset_attribute (path, name) -> (
+      match List.find_opt (fun d -> H.path d = path) ds with
+      | None -> Ok None
+      | Some d -> some (H.attribute d name))
+  | Group_attribute (path, name) -> (
+      match List.find_opt (fun g -> H.Group.path g = path) gs with
+      | None -> Ok None
+      | Some g -> some (H.Group.attribute g name))
+
+(* hdf5_vlen.h5, maybe with a byte flipped, in its collections or anywhere;
+   the bytes held, none or all but a few holes; a read. *)
+let vlen_drawn =
+  let open Gen in
+  let n = String.length vlen_whole in
+  let heaps =
+    List.filter (fun (_, size) -> size > 0) (collections vlen_whole)
+  in
+  let* flip =
+    frequency
+      [
+        (3, constant None);
+        (1, map Option.some (int_range 0 (n - 1)));
+        ( 2,
+          let* at, size = of_list heaps in
+          map Option.some (int_range at (at + Int.min size 4096 - 1)) );
+      ]
+  in
+  let whole =
+    match flip with None -> vlen_whole | Some i -> flip_byte vlen_whole i
+  in
+  let* held =
+    frequency
+      [
+        (1, constant (Array.make n false));
+        ( 3,
+          let range =
+            let* at = int_range 0 (n - 1) in
+            let+ len = int_range 1 (n / 8) in
+            (at, Int.min len (n - at))
+          in
+          let+ holes = list ~size:(int_range 0 4) range in
+          let held = Array.make n true in
+          List.iter (fun (at, len) -> Array.fill held at len false) holes;
+          held );
+      ]
+  in
+  let+ r = of_list vlen_reads in
+  (whole, held, r)
+
+let vlen_agreement =
+  prop ~count:200
+    "strings and attributes of a partial file read as its whole file's, \
+     once it holds the ranges they name"
+    vlen_drawn (fun (whole, held, r) ->
+      let path = Io_support.file whole in
+      let expected =
+        outcome path (fun () ->
+            of_whole
+              (Result.bind (Nx_io_unix.load path H.decode) (fun o ->
+                   vlen_read o r)))
+      in
+      let held = Array.copy held in
+      let rounds = ref 0 in
+      let read p =
+        outcome "part" (fun () ->
+            Result.bind (H.decode_partial p) (fun o -> vlen_read o r))
+      in
+      let _, p = settle ~rounds ~held whole (partial whole held) decode_of in
+      let decoded = !rounds in
+      let o, _ = settle ~rounds ~held whole p read in
+      cover "raised" (raised o);
+      cover "a read that lacked bytes past the structures"
+        (!rounds > decoded + 1);
+      equal (outcomes (option attribute_value)) expected o)
+
+let strings_outcome = outcomes (array string)
+
+let vlen_strings =
+  group "Hdf5.strings of variable-length strings"
+    [
+      cases "each is the bytes its length states, from its heap object"
+        ~id:fst
+        [
+          ("/names", [| "a"; "bé"; ""; "flux" |]);
+          ("/ascii", [| "x"; "yz" |]);
+          ( "/chunked",
+            [|
+              "r0c0"; "r0c1"; "r1c0"; "r1c1"; ""; ""; ""; ""; "r4c0"; "";
+              "r5c0"; "r5c1";
+            |] );
+          ("/filled", [| "a"; "none"; "none"; "none"; "none" |]);
+          ("/many", Array.init 3000 many);
+          ("/big", [| "first"; big |]);
+          ("/array", [| "a"; "bc"; ""; "déf" |]);
+        ]
+        (fun (path, expected) ->
+          let d = dataset vlen path in
+          equal (array string) expected
+            (Result.bind (H.values d) (H.strings d)
+            |> Result.error_to_failure));
+      test "in a file of 4-byte lengths and addresses" (fun () ->
+          let d = dataset "hdf5_vlen_sizes.h5" "/names" in
+          let (Nx.P x) = H.values d |> Result.error_to_failure in
+          equal (array int) [| 3; 12 |] (Nx.shape x);
+          equal (array string) [| "a"; "bé"; "" |]
+            (H.strings d (Nx.P x) |> Result.error_to_failure));
+      test "elements that name one object share one string" (fun () ->
+          let d = dataset vlen "/filled" in
+          let s =
+            Result.bind (H.values d) (H.strings d) |> Result.error_to_failure
+          in
+          equal bool true (s.(2) == s.(3)));
+      test "the strings of rows" (fun () ->
+          let d = dataset vlen "/many" in
+          match H.rows d ~row:[| 2990 |] ~rows:[| 10 |] with
+          | Ok x ->
+              equal (array string)
+                (Array.init 10 (fun i -> many (2990 + i)))
+                (H.strings d x |> Result.error_to_failure)
+          | Error _ -> failf "a whole file lacked bytes");
+      test "attributes of strings, of every shape and both lengths" (fun () ->
+          let g path =
+            List.find (fun g -> H.Group.path g = path) (groups vlen)
+          in
+          let is g name a =
+            equal attribute_value ~msg:name a
+              (H.Group.attribute g name |> Result.error_to_failure)
+          in
+          let strings shape strings = H.Strings { shape; strings } in
+          is (g "/") "units" (H.String "Jy");
+          is (g "/") "bands" (strings [| 3 |] [| "g"; "r"; "é" |]);
+          is (g "/") "grid" (strings [| 2; 2 |] [| "a"; ""; "bc"; "d" |]);
+          is (g "/") "codes" (strings [| 2 |] [| "ab"; "c" |]);
+          is (g "/") "pairs"
+            (strings [| 3; 2 |] [| "a"; "bc"; ""; "d"; "e"; "f" |]);
+          is (g "/g") "title" (H.String "λ survey");
+          equal attribute_value (H.String "count")
+            (H.attribute (dataset vlen "/names") "unit"
+            |> Result.error_to_failure));
+      (* hdf5_vlen_sizes.h5's one datatype message of a variable-length
+         string (FMT3, IV.A.2.d): version 1 and class 9, a null-terminated
+         string in UTF-8, then its size, of a 4-byte address. *)
+      cases "a datatype of a variable-length string the reader lacks is refused"
+        ~id:(fun (name, _, _, _) -> name)
+        [
+          ( "of another size than a length and heap ID",
+            4,
+            le_bytes 4 16,
+            "a variable-length string of 16 bytes, not the 12 of its length \
+             and heap ID" );
+          ( "of a reserved type",
+            1,
+            "\x02",
+            "variable-length, of type 2, which the format reserves" );
+          (* The base's size, bit offset and precision. *)
+          ( "of characters of 2 bytes",
+            12,
+            le_bytes 4 2 ^ le_bytes 2 0 ^ le_bytes 2 16,
+            "a variable-length string of characters of 2 bytes" );
+        ]
+        (fun (_, off, bytes, why) ->
+          let file = "hdf5_vlen_sizes.h5" in
+          let at = only file "\x19\x01\x01\x00\x0c\x00\x00\x00" in
+          let path = patched file (at + off) bytes in
+          let ds = Nx_io_unix.load path H.decode |> Result.error_to_failure in
+          fails ~path ~naming:("/names: datatype: " ^ why) (fun () ->
+              H.values (find (snd ds) "/names")));
+      test "a chunk that applies a shuffle of no element size is refused"
+        (fun () ->
+          fails ~path:(fixture vlen)
+            ~naming:"filter 2 (shuffle): applied, stating no element size"
+            (fun () -> H.values (dataset vlen "/unmasked")));
+      (let heap = fst (List.hd (collections vlen_whole)) in
+       let obj, k = flux in
+       let collection m =
+         Printf.sprintf "/names: the global heap collection at byte %d: %s"
+           heap m
+       in
+       let string3 m =
+         Printf.sprintf
+           "/names: string 3: the global heap collection at byte %d: %s" heap m
+       in
+       cases "a damaged collection is an error naming it"
+         ~id:(fun (name, _, _, _) -> name)
+         [
+           ( "a signature not GCOL",
+             heap + 3,
+             "X",
+             collection "no signature GCOL" );
+           ( "a version not 1",
+             heap + 4,
+             "\002",
+             collection "version 2; read is 1" );
+           ( "a size past the file's end",
+             heap + 8,
+             le_bytes 8 (1 lsl 40),
+             collection
+               (Printf.sprintf "of %d bytes, from byte %d of a file of %d"
+                  (1 lsl 40) heap
+                  (String.length vlen_whole)) );
+           ( "no object of the string's index",
+             obj,
+             le_bytes 2 999,
+             string3 (Printf.sprintf "no object %d" k) );
+           ( "an object of another size than its string",
+             obj + 8,
+             le_bytes 8 5,
+             string3
+               (Printf.sprintf "object %d of 5 bytes for a string of 4" k) );
+           ( "an object past its collection's end",
+             obj + 8,
+             le_bytes 8 5000,
+             collection
+               (Printf.sprintf
+                  "object %d of 5000 bytes ends past the collection's 4096" k)
+           );
+           ( "two objects of one index",
+             obj,
+             le_bytes 2 1,
+             collection "two objects of index 1" );
+         ]
+         (fun (_, at, bytes, naming) ->
+           let path = patched vlen at bytes in
+           let ds = Nx_io_unix.load path H.decode |> Result.error_to_failure in
+           let d = find (snd ds) "/names" in
+           fails ~path ~naming (fun () ->
+               Result.bind (H.values d) (H.strings d))));
+      test "a heap ID of no collection, or of one of no object, is an error"
+        (fun () ->
+          let d = dataset vlen "/names" in
+          let naming m f = fails ~path:(fixture vlen) ~naming:m f in
+          naming "/names: string 0: 3 bytes at the null heap ID" (fun () ->
+              H.strings d (elements [ (3, 0, 1) ]));
+          naming "/names: string 0: 3 bytes at the undefined address"
+            (fun () -> H.strings d (elements [ (3, -1, 1) ]));
+          naming
+            (Printf.sprintf
+               "/names: the global heap collection at byte %d: past the \
+                file's end"
+               (1 lsl 40))
+            (fun () -> H.strings d (elements [ (3, 1 lsl 40, 1) ]));
+          naming
+            (Printf.sprintf
+               "/names: the global heap collection at byte %d: of 0 bytes"
+               decoy)
+            (fun () -> H.strings d (elements [ (1, decoy, 1) ])));
+      test "a string of length 0 is empty, whatever its heap ID" (fun () ->
+          equal (array string) [| ""; "" |]
+            (H.strings (dataset vlen "/names")
+               (elements [ (0, 0, 0); (0, 1 lsl 40, 7) ])
+            |> Result.error_to_failure));
+      (* /decoy's bytes are a collection's header, of a size to the file's
+         end: with the file's three collections, more bytes than it holds. *)
+      test "collections of more bytes in all than the file holds" (fun () ->
+          let n = String.length vlen_whole in
+          let path = patched vlen (decoy + 8) (le_bytes 8 (n - decoy)) in
+          let ds = Nx_io_unix.load path H.decode |> Result.error_to_failure in
+          let real = List.filter (fun (at, _) -> at <> decoy) in
+          let ids =
+            List.map (fun (at, _) -> (1, at, 1)) (real (collections vlen_whole))
+          in
+          fails ~path
+            ~naming:
+              (Printf.sprintf
+                 "/names: the global heap collection at byte %d: the file's \
+                  structures take more than its %d bytes"
+                 decoy n)
+            (fun () ->
+              H.strings (find (snd ds) "/names")
+                (elements (ids @ [ (1, decoy, 1) ]))));
+      (* /big's long string lies in a collection of 65536 bytes. *)
+      test "a collection is read whole: its smallest size, then the rest"
+        (fun () ->
+          let d = dataset vlen "/big" in
+          let x = H.values d |> Result.error_to_failure in
+          let x = Nx.to_array (Nx.reshape [| 32 |] (Nx.unpack Nx.uint8 x)) in
+          let at =
+            let b = Bytes.init 8 (fun i -> Char.chr x.(16 + 4 + i)) in
+            Int64.to_int (Bytes.get_int64_le b 0)
+          in
+          let size = List.assoc at (collections vlen_whole) in
+          let held =
+            Array.init (String.length vlen_whole) (fun i ->
+                i < at || i >= at + size)
+          in
+          let read p =
+            outcome "part" (fun () ->
+                Result.bind (H.decode_partial p) (fun (_, ds) ->
+                    let d = find ds "/big" in
+                    Result.bind (H.values d) (H.strings d)))
+          in
+          let p = partial vlen_whole held in
+          equal strings_outcome (Lacks [ (at, 4096) ]) (read p);
+          let p = fill vlen_whole p [ (at, 4096) ] in
+          equal strings_outcome (Lacks [ (at + 4096, size - 4096) ]) (read p);
+          let p = fill vlen_whole p [ (at + 4096, size - 4096) ] in
+          equal strings_outcome (Done [| "first"; big |]) (read p));
+      vlen_agreement;
     ]
 
 let values =
@@ -1098,7 +1501,6 @@ let values =
                "/scaleoffset";
                "/two_compressors";
                "/vlen_ints";
-               "/vlen_string";
              ]
              (List.map H.path (load file));
            equal packed
@@ -1108,7 +1510,6 @@ let values =
        cases "each names its path and the feature"
          ~id:(fun (p, _) -> p)
          [
-           ("/vlen_string", "/vlen_string: datatype: variable-length, a string");
            ("/vlen_ints", "/vlen_ints: datatype: variable-length, a sequence");
            ("/reference", "/reference: datatype: a reference");
            ("/committed", "/committed: a committed datatype");
@@ -1393,15 +1794,14 @@ let group_attributes =
            in
            equal (list string) [ "title" ]
              (H.Group.attributes (g "/") |> Result.error_to_failure);
-           equal packed
-             (Nx.P (Nx.create Nx.uint8 [| 5 |] [| 114; 97; 118; 101; 110 |]))
+           equal attribute_value (H.String "raven")
              (H.Group.attribute (g "/") "title" |> Result.error_to_failure);
-           equal packed
-             (Nx.P (Nx.scalar Nx.int32 3l))
+           equal attribute_value
+             (H.Array (Nx.scalar Nx.int32 3l))
              (H.Group.attribute (g "/a") "n" |> Result.error_to_failure);
            (* A group of a version-2 header, with link messages. *)
-           equal packed
-             (Nx.P (Nx.scalar Nx.int16 (-4)))
+           equal attribute_value
+             (H.Array (Nx.scalar Nx.int16 (-4)))
              (H.Group.attribute (g "/ordered") "k" |> Result.error_to_failure)));
     ]
 
@@ -1529,6 +1929,7 @@ let rec all = function
       x :: xs
 
 let attribute =
+  let words = [ ""; "Jy"; "é unit" ] in
   let open Gen in
   frequency
     [
@@ -1538,7 +1939,12 @@ let attribute =
             let (Nx.P x) = value c in
             H.Array x)
           (drawn_cases ~rank:2 written_dtypes) );
-      (1, map (fun s -> H.String s) (of_list [ ""; "Jy"; "é unit" ]));
+      (1, map (fun s -> H.String s) (of_list words));
+      ( 1,
+        let* shape = of_list [ [| 0 |]; [| 1 |]; [| 3 |]; [| 2; 2 |] ] in
+        let n = Array.fold_left ( * ) 1 shape in
+        let+ strings = all (List.init n (fun _ -> of_list words)) in
+        H.Strings { shape; strings = Array.of_list strings } );
     ]
 
 let attribute_lists =
@@ -1613,17 +2019,6 @@ let rec members nodes =
   in
   List.map (fun n -> (n.name, node n)) nodes
 
-(* An attribute as {!H.attribute} reads it: an array as itself, a string as
-   its bytes, the empty one's as one NUL. *)
-let read_back = function
-  | H.Array x -> Nx.P (Nx.copy x)
-  | H.String s ->
-      let s = if s = "" then "\000" else s in
-      Nx.P
-        (Nx.create Nx.uint8
-           [| String.length s |]
-           (Array.init (String.length s) (fun i -> Char.code s.[i])))
-
 (* The groups, each a path and attributes, and the datasets, each a path,
    attributes and a node's tree, of the tree [t] at [path]. *)
 let rec objects ~path ~attributes t (gs, ds) =
@@ -1642,8 +2037,7 @@ let same_attributes path names_of attribute expected =
     (names_of () |> Result.error_to_failure);
   List.iter
     (fun (n, a) ->
-      equal packed ~msg:n (read_back a)
-        (attribute n |> Result.error_to_failure))
+      equal attribute_value ~msg:n a (attribute n |> Result.error_to_failure))
     expected
 
 (* [l] in the order of its elements' paths, [path] of each. *)
@@ -1698,6 +2092,7 @@ let refusals =
   let at path m = Printf.sprintf "Nx_io.Hdf5.encode: %s: %s" path m in
   let root m = at "/" m and w m = at "/w" m in
   let string s = [ ("u", H.String s) ] in
+  let strings shape strings = [ ("u", H.Strings { shape; strings }) ] in
   [
     ("an empty name", ([ ("", d) ], [], root "the member \"\" is empty"));
     ("the name .", ([ (".", d) ], [], root "the member \".\" is ."));
@@ -1726,6 +2121,26 @@ let refusals =
         root "the attribute \"u\"'s string holds a NUL byte" ) );
     ( "a string not UTF-8",
       ([], string "\xff", root "the attribute \"u\"'s string is not UTF-8") );
+    ( "strings of a scalar's shape",
+      ( [],
+        strings [||] [| "a" |],
+        root
+          "the attribute \"u\": strings of shape []; a scalar string is a \
+           String" ) );
+    ( "strings fewer than their shape holds",
+      ( [],
+        strings [| 2; 2 |] [| "a"; "b"; "c" |],
+        root "the attribute \"u\": 3 strings for shape [2; 2]" ) );
+    ( "strings of a negative extent",
+      ( [],
+        strings [| -1; -1 |] [| "a" |],
+        root
+          "the attribute \"u\": shape [-1; -1] has a negative extent at axis \
+           0" ) );
+    ( "a NUL in one of strings",
+      ( [],
+        strings [| 2 |] [| "a"; "b\000" |],
+        root "the attribute \"u\"'s string 1 holds a NUL byte" ) );
     ( "a dtype HDF5 lacks",
       ( [ ("w", H.dataset (Nx.zeros Nx.int4 [| 2 |])) ],
         [],
@@ -1856,7 +2271,7 @@ let writes =
               H.decode
             |> Result.error_to_failure |> snd
           in
-          equal packed (Nx.P a)
+          equal attribute_value (H.Array a)
             (H.attribute (find ds "/x") "a" |> Result.error_to_failure));
       test "a contiguous dataset loads over the file's pages" (fun () ->
           let x = Nx.create Nx.float64 [| 3 |] [| 1.5; -0.; Float.nan |] in
@@ -1886,6 +2301,7 @@ let () =
          window;
          rows;
          strings_cases;
+         vlen_strings;
          group_attributes;
          loads;
          decodes;

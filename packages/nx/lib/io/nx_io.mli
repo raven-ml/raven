@@ -84,8 +84,10 @@
     {!Tiff.window} block until they have read their IFD's chunks, from the bytes
     {!Tiff.decode} read or the partial file {!Tiff.decode_partial} read,
     {!Hdf5.values}, {!Hdf5.window} and {!Hdf5.rows} until they have read their
-    dataset's B-tree nodes and chunks, from the bytes {!Hdf5.decode} read or the
-    partial file {!Hdf5.decode_partial} read, and {!Audio.samples},
+    dataset's B-tree nodes and chunks, and {!Hdf5.strings} and the attribute
+    readers until they have read the global heap collections their strings lie
+    in, from the bytes {!Hdf5.decode} read or the partial file
+    {!Hdf5.decode_partial} read, and {!Audio.samples},
     {!Audio.window} and each block of {!Audio.blocks} until they have read their
     samples. An encoder blocks until the value's set has computed it and its
     sink has taken the file's bytes. Domains may decode one buffer concurrently.
@@ -283,7 +285,8 @@ val to_string : (sink -> unit) -> string
     such as a remote file read by byte ranges: the file's length, and its bytes
     at some of its offsets. The {e partial readers}, {!Tiff.decode_partial} and
     {!Hdf5.decode_partial}, and {!Tiff.samples}, {!Tiff.window}, {!Hdf5.values},
-    {!Hdf5.window} and {!Hdf5.rows} of the IFDs and datasets these return, read
+    {!Hdf5.window}, {!Hdf5.rows}, {!Hdf5.strings}, {!Hdf5.attribute} and
+    {!Hdf5.Group.attribute} of the IFDs, datasets and groups these return, read
     only the bytes a partial file holds, and return the bytes it lacks as
     [Error (`Missing rs)], [rs] the {e ranges}: [(offset, length)] pairs sorted
     by offset, disjoint, merged where they touch, and never empty, the same list
@@ -1309,8 +1312,13 @@ end
       [FALSE = 0] and [TRUE = 1] over a one-byte integer or bitfield, as [bool];
     - an array, as its base type with the array's axes after the dataset's;
     - a fixed-length string, an opaque type or a compound type, as its bytes at
-      [uint8] with a last axis of its size, padding included. {!Hdf5.strings}
-      cuts a fixed-length string's bytes to the string.
+      [uint8] with a last axis of its size, padding included;
+    - a variable-length string, as its element's bytes at [uint8] with a last
+      axis of 8 bytes more than the file's addresses take, 16 where they take
+      8, libhdf5's default: the string's length in 4 bytes, then its
+      {e heap ID}, the address of a {e global heap collection} (FMT3, III.E)
+      elsewhere in the file and the index there of the object that holds the
+      string's bytes;
 
     in either byte order. Its filters may be deflate (1, a zlib stream a chunk),
     shuffle (2), Fletcher-32 (3), whose checksum is checked, and LZF (32000,
@@ -1319,9 +1327,20 @@ end
     fails on, which LZF does on a chunk it cannot shrink. An element never
     written, in a chunk or a contiguous block never stored, reads as the
     dataset's fill value, or zero bytes without one. A dataset of any other
-    datatype, such as a variable-length string or a reference, layout or filter
-    is [Error] when it is read, naming its path and the feature, and the file's
-    other datasets still read.
+    datatype, such as a variable-length sequence or a reference, layout or
+    filter is [Error] when it is read, naming its path and the feature, and the
+    file's other datasets still read.
+
+    {b Strings.} nx has no string dtype: {!Hdf5.strings} reads the strings of
+    a fixed-length or variable-length string's bytes. A fixed-length string
+    is cut as its datatype states its padding: at its first NUL for
+    null-terminated strings, without trailing NULs for null-padded ones, and
+    without trailing spaces for space-padded ones. A variable-length string
+    is the bytes its length states, from the object its heap ID names, uncut
+    whatever padding its datatype states; of length 0 it is [""] and reads no
+    heap; one never written reads as the dataset's fill value, [""] without
+    one. Bytes are returned as stored, whether the datatype names ASCII or
+    UTF-8.
 
     {!Hdf5.encode} writes a tree in the form libhdf5 writes by default:
     superblock 0, version-1 object headers and groups as symbol tables. A
@@ -1333,8 +1352,9 @@ end
     h5py's enumeration of [FALSE] and [TRUE]; bfloat16 as the floating point of
     its layout, which h5py reads as float32; and complex as HDF5's complex
     class, which libhdf5 reads from version 2.0 and an earlier libhdf5 refuses,
-    where h5py writes a compound of two floats. An attribute is an array, or a
-    string of UTF-8 written as a fixed-length string, which h5py reads as bytes.
+    where h5py writes a compound of two floats. An attribute is an array, or
+    strings of UTF-8 written as fixed-length strings, null-padded to the
+    longest, which h5py reads as bytes.
     The file holds no time, so a tree's file is the same bytes each time. Not
     written are compound, string and other datatypes as datasets, links other
     than one hard link to each object, and the dimension scales of netCDF-4. *)
@@ -1342,9 +1362,11 @@ end
 (** HDF5 datasets. *)
 module Hdf5 : sig
   type 'e t
-  (** The type for one dataset of an HDF5 file, whose elements' reads have
-      errors ['e]: a message for one {!decode} returned, a {!Partial.error} for
-      one {!decode_partial} returned. It keeps the bytes it was read from: the
+  (** The type for one dataset of an HDF5 file, whose reads of bytes past its
+      header have errors ['e]: a message for one {!decode} returned, a
+      {!Partial.error} for one {!decode_partial} returned; the reads of its
+      header alone, {!shape}, {!chunk} and {!attributes}, have messages. It
+      keeps the bytes it was read from: the
       buffer {!decode} read, as a mapped value does, and
       {b its bytes must not change while the dataset is reachable}; or a partial
       file ({!section-partial}), which never changes. *)
@@ -1367,6 +1389,18 @@ module Hdf5 : sig
       It is [Error] as {!values} does for a dataspace, datatype or layout it
       does not read. *)
 
+  type 'd attribute =
+    | Array : ('v, 's, 'd) Nx.t -> 'd attribute
+        (** An array, of a dtype a dataset takes. *)
+    | String : string -> 'd attribute
+        (** A string. *)
+    | Strings : { shape : int array; strings : string array } -> 'd attribute
+        (** Strings of [shape], of rank 1 or more, in C order. *)
+  (** The type for attribute values on the set ['d]: what {!encode} writes
+      and, on the host, what {!attribute} reads. {!attribute} returns a
+      string's bytes as stored, and {!encode} takes UTF-8 without a NUL
+      byte, so it writes back a value read where its strings are such. *)
+
   val attributes : 'e t -> (string list, string) result
   (** [attributes d] is the names of [d]'s attributes, in the order its
       header holds them.
@@ -1374,12 +1408,21 @@ module Hdf5 : sig
       It is [Error] naming [d]'s path for attributes stored outside its header,
       in a fractal heap. *)
 
-  val attribute : 'e t -> string -> (Nx.host Nx.packed, string) result
-  (** [attribute d name] is the value of [d]'s attribute [name], at its
-      datatype's dtype as for {!values}, in memory of its own.
+  val attribute : 'e t -> string -> (Nx.host attribute, 'e) result
+  (** [attribute d name] is the value of [d]'s attribute [name], in memory of
+      its own. Of a string datatype, fixed-length or variable-length, or an
+      array of one, it is a {!String} where the attribute is scalar and its
+      datatype no array, and {!Strings} otherwise, of the attribute's shape
+      followed by the array's axes, each string as {!strings} reads it. Of
+      any other datatype it is an {!Array} at its datatype's dtype, as for
+      {!values}.
+
+      It reads [d]'s header, which holds the attribute, and the global heap
+      collections its variable-length strings lie in, as {!strings} does.
 
       It is [Error] naming [d]'s path and [name] if [d] has no attribute [name],
-      or for a datatype or dataspace {!section-hdf5} does not read. *)
+      for a datatype or dataspace {!section-hdf5} does not read, and as
+      {!strings} is for its strings. *)
 
   val values : 'e t -> (Nx.host Nx.packed, 'e) result
   (** [values d] is [d]'s array, of {!shape} followed by its datatype's axes.
@@ -1442,40 +1485,52 @@ module Hdf5 : sig
       2{^ 53} elements, having read nothing. It is [Error] as {!values} is, for
       each chunk a window covers. *)
 
-  val strings : 'e t -> Nx.host Nx.packed -> (string array, string) result
-  (** [strings d x] is the fixed-length strings of [x], bytes read from [d]
-      by {!values}, {!window} or {!rows}: one string per element of [x]
-      without its last axis, in C order. Each is cut as [d]'s datatype
-      states its padding: at its first NUL for null-terminated strings,
-      without trailing NULs for null-padded ones, and without trailing
-      spaces for space-padded ones. The bytes are returned as stored,
-      whether the datatype names ASCII or UTF-8.
+  val strings : 'e t -> Nx.host Nx.packed -> (string array, 'e) result
+  (** [strings d x] is the strings of [x], bytes read from [d] by {!values},
+      {!window} or {!rows}: one string per element of [x] without its last
+      axis, in C order, as {!section-hdf5} states. Elements that name one
+      heap object share one string. It reads each global heap collection the
+      variable-length strings of [x] name once, whole: for a partial file it
+      is [Error (`Missing rs)], [rs] the ranges it lacks of the 4096 bytes
+      from each collection's start that the format's smallest collection
+      takes, or up to the file's end, or of the rest of a larger one.
 
       Raises [Invalid_argument] if [d]'s elements, or an array datatype's base,
-      are not fixed-length strings, or if [x] is not [uint8] with a last extent
-      of their size. It is [Error] as {!values} does for a datatype it does not
-      read, and for a padding the format reserves. *)
+      are not strings, or if [x] is not [uint8] with a last extent of their
+      size, having read nothing. It is [Error] as {!values} does for a datatype
+      it does not read, for a padding the format reserves, for global heap
+      collections that break the format or take more bytes in all than the
+      file holds, and, naming the string by its index, for a string of bytes
+      at the null heap ID, which libhdf5 reads as a null string, or at the
+      undefined address, one whose ID names no object of its collection, or
+      one whose object is not of its length, as
+      in ["f.h5: /names: string 3: the global heap collection at byte 4096: no
+       object 7"]. *)
 
   (** Groups. *)
   module Group : sig
-    type t
-    (** The type for one group of an HDF5 file, which keeps the bytes it was
-        read from as a dataset does. *)
+    type 'e t
+    (** The type for one group of an HDF5 file, whose {!attribute} reads have
+        errors ['e] as a dataset's do; {!path} and {!attributes} read its
+        header alone. It keeps the bytes it was read from as a dataset does.
+    *)
 
-    val path : t -> string
+    val path : 'e t -> string
     (** [path g] is the least of [g]'s paths, ["/"] for the root. *)
 
-    val attributes : t -> (string list, string) result
+    val attributes : 'e t -> (string list, string) result
     (** [attributes g] is the names of [g]'s attributes, as
         {!Hdf5.attributes} states for a dataset's. *)
 
-    val attribute : t -> string -> (Nx.host Nx.packed, string) result
+    val attribute : 'e t -> string -> (Nx.host attribute, 'e) result
     (** [attribute g name] is the value of [g]'s attribute [name], as
         {!Hdf5.attribute} states for a dataset's. *)
   end
 
   val decode :
-    name:string -> Rig.Buffer.t -> (Group.t list * string t list, string) result
+    name:string ->
+    Rig.Buffer.t ->
+    (string Group.t list * string t list, string) result
   (** [decode ~name b] is the groups and the datasets of the HDF5 file of bytes
       [b], each in the order of their paths, the root group first. It reads the
       superblock, the groups and each object's header, and no element.
@@ -1487,26 +1542,22 @@ module Hdf5 : sig
       take more bytes in all than the file holds. *)
 
   val decode_partial :
-    Partial.t -> (Group.t list * Partial.error t list, Partial.error) result
+    Partial.t ->
+    ( Partial.error Group.t list * Partial.error t list,
+      Partial.error )
+    result
   (** [decode_partial p] is [Ok (gs, ds)], the groups and datasets {!decode}
       reads from the whole file [p] holds part of, or [Error (`Missing rs)],
       [rs] the ranges ({!section-partial}) [p] lacks of the structures it reads
       next: the superblock, the groups' B-tree nodes, symbol table nodes and
       local heaps, and the object headers. It reads no element. Each group and
-      dataset keeps [p], from which {!Hdf5.window}, {!Hdf5.rows} and
-      {!Hdf5.values} read.
+      dataset keeps [p], from which {!Hdf5.window}, {!Hdf5.rows},
+      {!Hdf5.values}, {!Hdf5.strings} and the attribute readers read.
 
       It is [Error (`Malformed msg)], [msg] starting with [p]'s name, where
       {!decode} is [Error msg]. *)
 
   (** {2:writing Writing} *)
-
-  type 'd attribute =
-    | Array : ('v, 's, 'd) Nx.t -> 'd attribute
-        (** An array, of a dtype a dataset takes. *)
-    | String : string -> 'd attribute
-        (** A string of UTF-8 without a NUL byte. *)
-  (** The type for attribute values on the set ['d]. *)
 
   type 'd node
   (** The type for objects to write: a dataset or a group, each with its
@@ -1540,8 +1591,7 @@ module Hdf5 : sig
       group named [n] in the root lies at path ["/n"], and one named [m] in a
       group at path [p] at [p ^ "/" ^ m]. {!decode} reads it back as the
       groups and datasets of the tree, each dataset {!values} as written and
-      each attribute as given, a string's as its bytes at [uint8], in shape
-      [[|n|]] for a string of [n] bytes and [[|1|]] for the empty one.
+      each attribute {!attribute} as given.
 
       It reads a chunked dataset's value and the attributes' before it
       writes, to compress the chunks, which it holds until written, and a
@@ -1555,6 +1605,9 @@ module Hdf5 : sig
       - if an attribute's name is empty, not UTF-8 or holds a NUL byte, two
         attributes of an object have one name, or a string is not UTF-8 or
         holds a NUL byte;
+      - if a {!Strings}'s shape is [[||]], has more than 32 axes, a negative
+        extent or extents other than 0 that multiply past 2{^53}, or holds
+        other than its strings' number of elements;
       - if HDF5 does not store a dataset's or an attribute's dtype here, as
         in ["Nx_io.Hdf5.encode: /w: HDF5 has no int4"];
       - if a group has more than 65534 attributes, a contiguous dataset more

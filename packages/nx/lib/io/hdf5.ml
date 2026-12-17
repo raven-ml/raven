@@ -579,27 +579,33 @@ let read ({ file; run } as source : _ Partial.source) =
   run @@ fun () ->
   let form = { offsets = 8; lengths = 8 } in
   let groups, datasets = objects { file; form; taken = ref 0 } in
-  (groups, List.map (fun header -> { header; source }) datasets)
+  let of_header header = { header; source } in
+  (List.map of_header groups, List.map of_header datasets)
 
 (* Datatypes (FMT3, IV.A.2.d) *)
 
+(* A string's datatype: fixed-length, of the padding type it states, raw,
+   as {!strings} refuses a reserved one where {!values} reads its bytes; or
+   variable-length, its element the string's length and heap ID. *)
+type text = Fixed of int | Variable
+
 (* How an element lies in the file: as [trailing] elements of [dt], in C order,
    big-endian when [big]. An element of a datatype nx lacks is its bytes: [dt]
-   is uint8 and [trailing] its size. A fixed-length string, or an array of them,
-   has the padding type its datatype states in [pad]. *)
+   is uint8 and [trailing] its size. A string, or an array of them, has its
+   datatype in [text]. *)
 type element = {
   dt : D.any;
   trailing : int list;
   big : bool;
   bytes : int;
-  pad : int option;
+  text : text option;
 }
 
 let refuse fmt =
   Printf.ksprintf (fun m -> Fail.malformed ("datatype: " ^ m)) fmt
 
 let as_bytes n =
-  { dt = D.Any D.Uint8; trailing = [ n ]; big = false; bytes = n; pad = None }
+  { dt = D.Any D.Uint8; trailing = [ n ]; big = false; bytes = n; text = None }
 
 (* The integers of [n] bytes, signed or not. *)
 let integer ~signed n =
@@ -653,8 +659,9 @@ let boolean s ~version ~members p (base : element) =
   let vs = List.init members (fun k -> byte s (q + k)) in
   List.sort compare (List.combine ns vs) = [ ("FALSE", 0); ("TRUE", 1) ]
 
-(* The element the datatype message [s] from [i] describes. *)
-let rec element s i =
+(* The element the datatype message [s] from [i] describes, in a file of form
+   [f]. *)
+let rec element f s i =
   need s i 8 "a datatype message";
   let cls = byte s i land 0xf and version = byte s i lsr 4 in
   let bits = byte s (i + 1) lor (byte s (i + 2) lsl 8) in
@@ -663,7 +670,7 @@ let rec element s i =
   let p = i + 8 in
   (* Bit 0 is the byte order, set for big-endian. *)
   let big = bits land 1 = 1 in
-  let whole dt = { dt; trailing = []; big; bytes = n; pad = None } in
+  let whole dt = { dt; trailing = []; big; bytes = n; text = None } in
   match cls with
   | 0 | 4 ->
       need s p 4 "a datatype message";
@@ -692,14 +699,14 @@ let rec element s i =
                   bfloat16, binary32 and binary64" n)
   | 3 ->
       (* Bits 0 to 3 are the padding type, 4 to 7 the character set. *)
-      { (as_bytes n) with pad = Some (bits land 0xf) }
+      { (as_bytes n) with text = Some (Fixed (bits land 0xf)) }
   | 5 | 6 -> as_bytes n
   | 8 ->
-      let e = element s p in
+      let e = element f s p in
       if e.bytes <> n then
         refuse "an enumeration of %d bytes over %d" n e.bytes;
       if boolean s ~version ~members:bits p e then { e with dt = D.Any D.Bool }
-      else e
+      else { e with text = None }
   | 10 ->
       if version < 2 then refuse "an array datatype of version %d" version;
       need s p 1 "a datatype message";
@@ -710,12 +717,18 @@ let rec element s i =
       in
       need s dims (4 * rank) "a datatype message";
       let dims = List.init rank (fun k -> u32 s (dims + (4 * k))) in
-      let e = element s base in
-      if List.fold_left ( * ) e.bytes dims <> n then
+      let e = element f s base in
+      (* The product of the axes and the element's size, where it fits. *)
+      let fits =
+        List.fold_left
+          (fun m d -> if m < 0 || d = 0 || m > n / d then -1 else m * d)
+          e.bytes dims
+      in
+      if fits <> n then
         refuse "an array of %d bytes over elements of %d" n e.bytes;
       { e with trailing = dims @ e.trailing; bytes = n }
   | 11 -> (
-      let e = element s p in
+      let e = element f s p in
       let rectangular = bits land 7 = 1 in
       match e.dt with
       | D.Any D.Float32 when rectangular && n = 8 ->
@@ -730,8 +743,22 @@ let rec element s i =
   | 2 -> refuse "the time class"
   | 7 -> refuse "a reference"
   | 9 ->
-      refuse "variable-length, %s"
-        (if bits land 0xf = 1 then "a string" else "a sequence")
+      (* Bits 0 to 3 are the type, 1 for a string; its characters, of one
+         byte each, are its properties, a base type. In the file its
+         element is the string's length in 4 bytes, then its heap ID: the
+         address of a global heap collection and an object's index in 4. *)
+      (match bits land 0xf with
+      | 0 -> refuse "variable-length, a sequence"
+      | 1 -> ()
+      | k -> refuse "variable-length, of type %d, which the format reserves" k);
+      let base = element f s p in
+      if base.bytes <> 1 then
+        refuse "a variable-length string of characters of %d bytes" base.bytes;
+      let id = 8 + f.offsets in
+      if n <> id then
+        refuse "a variable-length string of %d bytes, not the %d of its \
+                length and heap ID" n id;
+      { (as_bytes n) with text = Some Variable }
   | c -> refuse "class %d" c
 
 (* Dataspaces (FMT3, IV.A.2.b) *)
@@ -759,7 +786,10 @@ type storage =
   | Contiguous of int option
   | Chunked of int option * int array
 
-type filter = Deflate | Shuffle of int | Fletcher | Lzf
+(* A shuffle states its elements' size, but libhdf5 stores none for some
+   datatypes, variable-length strings among them: it cannot run it, and
+   skips it in each chunk, as an optional filter. *)
+type filter = Deflate | Shuffle of int option | Fletcher | Lzf
 
 type plan = {
   shape : int array;
@@ -876,7 +906,8 @@ let filters (t : header) =
           let filter =
             match (id, cd) with
             | 1, _ -> Deflate
-            | 2, [ e ] when e > 0 -> Shuffle e
+            | 2, [ e ] when e > 0 -> Shuffle (Some e)
+            | 2, [] -> Shuffle None
             | 3, _ -> Fletcher
             | 32000, _ -> Lzf
             | 2, [ e ] ->
@@ -921,7 +952,7 @@ let fill (t : header) ~bytes =
 
 let plan (t : header) =
   let shape = dataspace t.form (required t dataspace_kind "dataspace") in
-  let e = element (required t datatype_kind "datatype") 0 in
+  let e = element t.form (required t datatype_kind "datatype") 0 in
   if List.exists (fun m -> m.kind = external_kind) t.messages then
     Fail.malformed "storage in external files";
   List.iter
@@ -948,7 +979,7 @@ let chunk (t : header) =
   Fail.file (Partial.name t.file) @@ fun () ->
   Fail.file t.path @@ fun () ->
   let shape = dataspace t.form (required t dataspace_kind "dataspace") in
-  let e = element (required t datatype_kind "datatype") 0 in
+  let e = element t.form (required t datatype_kind "datatype") 0 in
   match storage t ~shape ~elt:e.bytes with
   | Chunked (_, dims) -> Some dims
   | Compact _ | Contiguous _ -> None
@@ -1065,7 +1096,8 @@ let unfilter ~filters ~mask ~bytes src stored =
               if !stored <> c && !stored <> reversed c then
                 fail "the checksum does not match the data";
               (src, n - 4)
-          | Shuffle e -> (unshuffle e src n, n)
+          | Shuffle (Some e) -> (unshuffle e src n, n)
+          | Shuffle None -> fail "applied, stating no element size"
           | Deflate | Lzf -> (
               let dst = create size in
               let decode =
@@ -1489,8 +1521,9 @@ let values { header = t; source } =
       let start = Array.make (Array.length p.shape) 0 in
       read_boxes t p ~dims:p.shape [ { start; shape = p.shape; out = 0 } ]
 
-(* Strings (FMT3, IV.A.2.d, class 3): the padding types. *)
+(* Strings (FMT3, IV.A.2.d, classes 3 and 9) *)
 
+(* The padding types of a fixed-length string. *)
 let null_terminated = 0
 let null_padded = 1
 let space_padded = 2
@@ -1503,51 +1536,138 @@ let trim c s =
   done;
   String.sub s 0 !n
 
-let strings (t : header) (Nx.P x) =
-  let by = "Nx_io.Hdf5.strings" in
-  let e, pad =
-    Fail.file (Partial.name t.file) @@ fun () ->
-    Fail.file t.path @@ fun () ->
-    let e = element (required t datatype_kind "datatype") 0 in
-    match e.pad with
-    | Some p when p > space_padded ->
-        Fail.malformedf "string padding %d, which the format reserves" p
-    | pad -> (e, pad)
+let pad8 n = (n + 7) land lnot 7
+
+(* A global heap collection's first bytes, which a reader takes first: the
+   size libhdf5 gives a collection at least (H5HG_MINSIZE), FMT3's default
+   and minimum (III.E). *)
+let smallest_collection = 4096
+
+(* The global heap collection (FMT3, III.E) at [at], its bytes taken in
+   [r]: each object's bytes, by index. libhdf5 pads the collection's header
+   and each object's to 8 bytes (H5HG_SIZEOF_HDR, H5HG_SIZEOF_OBJHDR), 16
+   for lengths of 2, 4 or 8 bytes, which FMT3 does not state. *)
+let collection (r : reader) at =
+  Fail.file (Printf.sprintf "the global heap collection at byte %d" at)
+  @@ fun () ->
+  let f = r.form and length = Partial.length r.file in
+  let head = pad8 (8 + f.lengths) in
+  if at > length - head then Fail.malformed "past the file's end";
+  Partial.need r.file ~pos:at (Int.min smallest_collection (length - at));
+  let s = get r ~pos:at head in
+  if String.sub s 0 4 <> "GCOL" then Fail.malformed "no signature GCOL";
+  if byte s 4 <> 1 then Fail.malformedf "version %d; read is 1" (byte s 4);
+  let n = size f s 8 in
+  if n < head || n > length - at then
+    Fail.malformedf "of %d bytes, from byte %d of a file of %d" n at length;
+  take r n;
+  let s = get r ~pos:at n in
+  let objects = Hashtbl.create 16 in
+  (* Each object: its index, its reference count, 4 bytes reserved, its size
+     and its data, padded to 8 bytes. Index 0, the free space, ends them, as
+     do fewer bytes than an object's header. *)
+  let rec walk i =
+    if i <= n - head && u16 s i <> 0 then begin
+      let index = u16 s i and k = size f s (i + 8) and data = i + head in
+      if k > n - data then
+        Fail.malformedf "object %d of %d bytes ends past the collection's %d"
+          index k n;
+      if Hashtbl.mem objects index then
+        Fail.malformedf "two objects of index %d" index;
+      Hashtbl.add objects index (String.sub s data k);
+      walk (data + pad8 k)
+    end
   in
-  let pad, size =
-    match (pad, List.rev e.trailing) with
-    | Some pad, size :: _ -> (pad, size)
-    | _ -> Fail.invalid_argf "%s: %s holds no fixed-length strings" by t.path
+  walk head;
+  objects
+
+(* The [count] strings of datatype [text] whose elements, [width] bytes
+   each, [b] holds in order, of the header [t]'s file. A fixed-length string
+   is cut as its padding states. A variable-length string is the bytes its
+   length states, the object its heap ID names, which the elements that name
+   it share; of length 0, it is [""] and reads no heap. Each collection is
+   read once, all those the strings lack in one round. *)
+let strings_of (t : header) text ~width b count =
+  match text with
+  | Fixed pad ->
+      if pad > space_padded then
+        Fail.malformedf "string padding %d, which the format reserves" pad;
+      let cut s =
+        if pad = null_terminated then
+          match String.index_opt s '\000' with
+          | Some i -> String.sub s 0 i
+          | None -> s
+        else if pad = null_padded then trim '\000' s
+        else trim ' ' s
+      in
+      Array.init count (fun i -> cut (String.sub b (i * width) width))
+  | Variable ->
+      let f = t.form in
+      let id i =
+        let at = i * width in
+        (u32 b at, address f b (at + 4), u32 b (at + 4 + f.offsets))
+      in
+      let r = { file = t.file; form = f; taken = ref 0 } in
+      let heaps = Hashtbl.create 8 in
+      (* A collection the file lacks is kept too, so a round tries each
+         once; [gather] stops where one lacks bytes. *)
+      Partial.gather (fun lacks ->
+          for i = 0 to count - 1 do
+            match id i with
+            | n, Some at, _ when n > 0 && at > 0 && not (Hashtbl.mem heaps at)
+              ->
+                Hashtbl.replace heaps at
+                  (Partial.attempt lacks (fun () -> collection r at))
+            | _ -> ()
+          done);
+      Array.init count (fun i ->
+          Fail.file (Printf.sprintf "string %d" i) @@ fun () ->
+          match id i with
+          | 0, _, _ -> ""
+          | n, None, _ -> Fail.malformedf "%d bytes at the undefined address" n
+          | n, Some 0, _ -> Fail.malformedf "%d bytes at the null heap ID" n
+          | n, Some at, k -> (
+              match Hashtbl.find_opt (Option.get (Hashtbl.find heaps at)) k with
+              | None ->
+                  Fail.malformedf
+                    "the global heap collection at byte %d: no object %d" at k
+              | Some o when String.length o <> n ->
+                  Fail.malformedf
+                    "the global heap collection at byte %d: object %d of %d \
+                     bytes for a string of %d"
+                    at k (String.length o) n
+              | Some o -> o))
+
+let strings { header = t; source } (Nx.P x) =
+  let by = "Nx_io.Hdf5.strings" in
+  source.run @@ fun () ->
+  Fail.file t.path @@ fun () ->
+  let e = element t.form (required t datatype_kind "datatype") 0 in
+  let text, width =
+    match (e.text, List.rev e.trailing) with
+    | Some text, width :: _ -> (text, width)
+    | _ -> Fail.invalid_argf "%s: %s holds no strings" by t.path
   in
   let dims = Nx.shape x in
   let r = Array.length dims in
-  let x : (int, int8_unsigned_elt, Nx.host) Nx.t =
-    match D.equal_witness (Nx.dtype x) D.Uint8 with
-    | Some Type.Equal when r > 0 && dims.(r - 1) = size -> x
-    | _ ->
-        Fail.invalid_argf
-          "%s: %s: %s of shape %s, uint8 with a last extent of %d expected" by
-          t.path
-          (D.name (Nx.dtype x))
-          (Fail.pp_shape dims) size
+  (match D.equal_witness (Nx.dtype x) D.Uint8 with
+  | Some Type.Equal when r > 0 && dims.(r - 1) = width -> ()
+  | _ ->
+      Fail.invalid_argf
+        "%s: %s: %s of shape %s, uint8 with a last extent of %d expected" by
+        t.path
+        (D.name (Nx.dtype x))
+        (Fail.pp_shape dims) width);
+  let b =
+    Storage.with_bytes ~by x (fun b ->
+        String.init (Array1.dim b) (fun i -> Char.unsafe_chr b.{i}))
   in
-  let all = Nx.to_array x in
-  let cut s =
-    if pad = null_terminated then
-      match String.index_opt s '\000' with
-      | Some i -> String.sub s 0 i
-      | None -> s
-    else if pad = null_padded then trim '\000' s
-    else trim ' ' s
-  in
-  Array.init (Array.length all / size) (fun i ->
-      cut (String.init size (fun k -> Char.chr all.((i * size) + k))))
+  let count = Array.fold_left ( * ) 1 (Array.sub dims 0 (r - 1)) in
+  strings_of t text ~width b count
 
 (* Attributes (FMT3, IV.A.2.m), versions 1 to 3. libhdf5 writes version 3
    for a name whose encoding is UTF-8, which differs from version 2 by
    that encoding's byte. *)
-
-let pad8 n = (n + 7) land lnot 7
 
 (* An attribute message: its name [key], whether its datatype or
    dataspace is shared, its datatype, its dataspace, and its data from
@@ -1610,41 +1730,58 @@ let attributes (t : header) =
   Fail.file (Partial.name t.file) @@ fun () ->
   Fail.file t.path @@ fun () -> List.map (fun (a, _) -> a.key) (attrs t)
 
-let attribute (t : header) name =
-  Fail.file (Partial.name t.file) @@ fun () ->
+type 'd attribute =
+  | Array : ('v, 's, 'd) Nx.t -> 'd attribute
+  | String : string -> 'd attribute
+  | Strings : { shape : int array; strings : string array } -> 'd attribute
+
+let attribute { header = t; source } name =
+  source.run @@ fun () ->
   Fail.file t.path @@ fun () ->
   match List.find_opt (fun (a, _) -> a.key = name) (attrs t) with
   | None -> Fail.malformedf "no attribute named %S" name
-  | Some (a, data) ->
+  | Some (a, data) -> (
       Fail.file name @@ fun () ->
       if a.shared then Fail.malformed "a shared datatype or dataspace";
-      let e = element a.dt 0 in
+      let e = element t.form a.dt 0 in
       let shape = dataspace t.form a.ds in
-      let n = Array.fold_left ( * ) e.bytes shape in
+      (* [dataspace] bounds the elements, and the message their bytes. *)
+      let k = Array.fold_left ( * ) 1 shape in
+      if k > (String.length data - a.at) / e.bytes then
+        Fail.malformed "an attribute's data ends inside its fields";
+      let n = k * e.bytes in
       need data a.at n "an attribute's data";
-      let buf = B.create Rig.host n in
-      if n > 0 then
-        B.write buf int8_unsigned (fun dst ->
-            for i = 0 to n - 1 do
-              Array1.unsafe_set dst i (Char.code data.[a.at + i])
-            done);
-      output e shape buf
+      match (e.text, List.rev e.trailing) with
+      | Some text, width :: axes ->
+          let shape = Array.append shape (Array.of_list (List.rev axes)) in
+          let count = Array.fold_left ( * ) 1 shape in
+          let b = String.sub data a.at n in
+          let strings = strings_of t text ~width b count in
+          if shape = [||] then String strings.(0)
+          else Strings { shape; strings }
+      | _ ->
+          let buf = B.create Rig.host n in
+          if n > 0 then
+            B.write buf int8_unsigned (fun dst ->
+                for i = 0 to n - 1 do
+                  Array1.unsafe_set dst i (Char.code data.[a.at + i])
+                done);
+          let (Nx.P x) = output e shape buf in
+          Array x)
 
-(* Results: the reads of a header above raise [Fail.Malformed], which each
-   public read returns as an error. *)
-
-module Group = struct
-  type t = header
-
-  let path (g : t) = g.path
-  let attributes g = Fail.result (fun () -> attributes g)
-  let attribute g name = Fail.result (fun () -> attribute g name)
-end
+(* Results: the reads of a header alone raise [Fail.Malformed], which each
+   returns as an error; the others run in their source. *)
 
 let shape t = Fail.result (fun () -> shape t.header)
 let chunk t = Fail.result (fun () -> chunk t.header)
-let attributes t = Group.attributes t.header
-let attribute t name = Group.attribute t.header name
-let strings t x = Fail.result (fun () -> strings t.header x)
+let attributes t = Fail.result (fun () -> attributes t.header)
+
+module Group = struct
+  type nonrec 'e t = 'e t
+
+  let path = path
+  let attributes = attributes
+  let attribute = attribute
+end
 
 let lookup3 ?(init = 0) s = hash ~init s (String.length s)

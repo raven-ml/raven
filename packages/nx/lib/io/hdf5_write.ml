@@ -20,9 +20,10 @@ open Bigarray
 
 let by = "Nx_io.Hdf5.encode"
 
-type 'd attribute =
+type 'd attribute = 'd Hdf5.attribute =
   | Array : ('v, 's, 'd) Nx.t -> 'd attribute
   | String : string -> 'd attribute
+  | Strings : { shape : int array; strings : string array } -> 'd attribute
 
 type 'd node =
   | Dataset of {
@@ -253,17 +254,45 @@ let attribute_messages ~path attributes =
   ignore (named ~path ~link:false "attribute" attributes);
   List.map
     (fun (name, a) ->
+      (* [strings] of [shape] as fixed-length strings null-padded to the
+         longest, of a byte at least: HDF5 has no string of no byte. [what i]
+         names string [i] in an error. *)
+      let fixed ~what shape strings =
+        Array.iteri
+          (fun i s ->
+            match unstorable s with
+            | Some why ->
+                Fail.invalid_argf "%s: %s: the attribute %S's %s %s" by path
+                  name (what i) why
+            | None -> ())
+          strings;
+        let width =
+          Array.fold_left (fun w s -> Int.max w (String.length s)) 1 strings
+        in
+        let padded s = s ^ String.make (width - String.length s) '\000' in
+        let data () =
+          String.concat "" (Array.to_list (Array.map padded strings))
+        in
+        (string_type width, shape, width * Array.length strings, data)
+      in
       let datatype, shape, n, data =
         match a with
-        | String s ->
-            (match unstorable s with
-            | Some why ->
-                Fail.invalid_argf "%s: %s: the attribute %S's string %s" by
-                  path name why
-            | None -> ());
-            (* HDF5 has no string of no byte: the empty one is a NUL. *)
-            let s = if s = "" then "\000" else s in
-            (string_type (String.length s), [||], String.length s, fun () -> s)
+        | String s -> fixed ~what:(fun _ -> "string") [||] [| s |]
+        | Strings { shape; strings } ->
+            if shape = [||] then
+              Fail.invalid_argf
+                "%s: %s: the attribute %S: strings of shape []; a scalar \
+                 string is a String"
+                by path name;
+            Option.iter
+              (Fail.invalid_argf "%s: %s: the attribute %S: %s" by path name)
+              (Nx_array.Layout.refusal (Iarray.of_array shape));
+            let k = Array.length strings in
+            if Array.fold_left ( * ) 1 shape <> k then
+              Fail.invalid_argf
+                "%s: %s: the attribute %S: %d strings for shape %s" by path
+                name k (Fail.pp_shape shape);
+            fixed ~what:(Printf.sprintf "string %d") shape strings
         | Array x ->
             let data () =
               Storage.with_bytes ~by x (fun b ->

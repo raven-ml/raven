@@ -5,22 +5,21 @@
 
 (** Writing HDF5 files. {!Nx_io.Hdf5.encode} documents it. *)
 
-type 'd attribute =
-  | Array : ('v, 's, 'd) Nx.t -> 'd attribute
-  | String : string -> 'd attribute
 type 'd node
 
 val dataset :
   ?chunk:int array ->
-  ?attributes:(string * 'd attribute) list ->
+  ?attributes:(string * 'd Hdf5.attribute) list ->
   ('v, 's, 'd) Nx.t ->
   'd node
 
 val group :
-  ?attributes:(string * 'd attribute) list -> (string * 'd node) list -> 'd node
+  ?attributes:(string * 'd Hdf5.attribute) list ->
+  (string * 'd node) list ->
+  'd node
 
 val encode :
-  ?attributes:(string * 'd attribute) list ->
+  ?attributes:(string * 'd Hdf5.attribute) list ->
   (string * 'd node) list ->
   Sink.t ->
   unit

@@ -1017,7 +1017,6 @@ def hdf5_fixtures():
     import shutil
     with h5py.File("hdf5_refused.h5", "w") as f:
         f["ok"] = np.arange(3, dtype="<f4")
-        f["vlen_string"] = ["a", "bc"]
         f.create_dataset("vlen_ints", data=np.array([np.arange(2), np.arange(3)], dtype=object),
                          dtype=h5py.vlen_dtype("<i4"))
         f["reference"] = np.array([f["ok"].ref], dtype=h5py.ref_dtype)
@@ -1125,6 +1124,54 @@ def hdf5_fixtures():
     with h5py.File("hdf5_strings.h5") as f:
         expected("hdf5_strings", f)
         chunk_ranges("hdf5_strings", f)
+
+    # Variable-length strings, as h5py writes a str: each element a length
+    # and a heap ID, the strings in global heap collections. /many's take
+    # several collections, and /big's one string a collection larger than
+    # the smallest; one chunk of /chunked is never written, and /filled's
+    # unwritten elements are its fill value. libhdf5 skips /chunked's
+    # shuffle in each chunk, which it cannot run on these elements; a chunk
+    # of /unmasked claims to apply it. /decoy holds a collection's first 16
+    # bytes, which a test points at. hdf5_vlen_sizes.h5's lengths and
+    # addresses take 4 bytes.
+    with h5py.File("hdf5_vlen.h5", "w") as f:
+        f.attrs["units"] = "Jy"
+        f.attrs["bands"] = ["g", "r", "é"]
+        f.attrs["grid"] = np.array([["a", ""], ["bc", "d"]], dtype=h5py.string_dtype())
+        f.attrs["codes"] = np.array([b"ab", b"c"], dtype="S4")
+        f.attrs.create("pairs", shape=(3, 2), dtype=np.dtype((h5py.string_dtype(), (2,))),
+                       data=np.array([["a", "bc"], ["", "d"], ["e", "f"]], dtype=object))
+        f.create_group("g").attrs["title"] = "λ survey"
+        f["names"] = ["a", "bé", "", "flux"]
+        f["names"].attrs["unit"] = "count"
+        f.create_dataset("ascii", data=[b"x", b"yz"], dtype=h5py.string_dtype("ascii"))
+        chunked = f.create_dataset("chunked", shape=(6, 2), dtype=h5py.string_dtype(),
+                                   chunks=(2, 2), compression="gzip", shuffle=True)
+        chunked[0:2] = [["r0c0", "r0c1"], ["r1c0", "r1c1"]]
+        chunked[4:6] = [["r4c0", ""], ["r5c0", "r5c1"]]
+        f.create_dataset("filled", shape=(5,), chunks=(2,), dtype=h5py.string_dtype(),
+                         fillvalue="none")[0] = "a"
+        unmasked = f.create_dataset("unmasked", shape=(2,), chunks=(2,),
+                                    dtype=h5py.string_dtype(), shuffle=True)
+        unmasked.id.write_direct_chunk((0,), bytes(32), filter_mask=0)
+        f["many"] = ["s%d" % i * (1 + i % 7) for i in range(3000)]
+        f["big"] = ["first", "".join("%05d" % i for i in range(2000))]
+        array = f.create_dataset("array", shape=(2,),
+                                 dtype=np.dtype((h5py.string_dtype(), (2,))))
+        array[0] = np.array(["a", "bc"], dtype=object)
+        array[1] = np.array(["", "déf"], dtype=object)
+        f["decoy"] = np.frombuffer(b"GCOL\x01\x00\x00\x00" + struct.pack("<Q", 0),
+                                   dtype="u1")
+    with h5py.File("hdf5_vlen.h5") as f:
+        assert f["names"].id.get_type().is_variable_str()
+        assert f.attrs.get_id("pairs").shape == (3,)
+    fcpl = h5py.h5p.create(h5py.h5p.FILE_CREATE)
+    fcpl.set_sizes(4, 4)
+    fcpl.set_obj_track_times(False)
+    fapl = h5py.h5p.create(h5py.h5p.FILE_ACCESS)
+    fapl.set_libver_bounds(h5py.h5f.LIBVER_EARLIEST, h5py.h5f.LIBVER_LATEST)
+    with h5py.File(h5py.h5f.create(b"hdf5_vlen_sizes.h5", fcpl=fcpl, fapl=fapl)) as f:
+        f["names"] = ["a", "bé", ""]
 
     # A dataset of 2^53 elements, as many as an array may hold, never
     # written, so windows of its rows pass that bound with no byte read.
