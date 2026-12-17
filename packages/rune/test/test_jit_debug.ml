@@ -80,12 +80,13 @@ let searches () =
    program prints each move between devices: the two that gather a cut argument
    whole on each device, and the stop of an iterate, which lies on another
    device than the program's, its first argument's, and moves there before each
-   trip. *)
+   trip. A function that calls a root retraces once for its calls inside a
+   differentiation (rune.mli's Keys). *)
 let declines () =
   Rune_support.Compiled.here ();
   expect
     (reported "declines.exe"
-       ~subs:[ "values"; "uncompiled"; "moves"; "copied" ])
+       ~subs:[ "values"; "uncompiled"; "moves"; "copied"; "retrace: the" ])
   @@ __POS_OF__
        {|
     a donated argument in memory of its own: compiled, eager's values
@@ -115,6 +116,9 @@ let declines () =
     a check inside an iterate's stop: evaluated, eager's values
     rune.jit: Rune.iterate' moves its stop, 1 byte, from declines-0 to declines-1 each trip
     an iterate whose stop lies on another device: compiled, eager's values
+    a root: compiled, eager's values
+    rune.jit: retrace: the call is inside or outside a differentiation
+    a root differentiated: compiled, eager's values
   |}
 
 let () =
@@ -122,5 +126,6 @@ let () =
     (run "Rune.jit's debug reports"
        [
          test "a search reports the width of each kernel it searches" searches;
-         test "a program reports its copies, declines and moves" declines;
+         test "a program reports its copies, declines, moves and retraces"
+           declines;
        ])

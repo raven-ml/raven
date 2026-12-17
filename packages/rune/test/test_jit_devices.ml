@@ -3098,6 +3098,25 @@ let remats set c =
     (outcome (fun () -> d x x))
     (compiled_as set (form_key "remat's gradient" c) d x x)
 
+(* A root is its solution, and one stated to be a computation's result has the
+   computation's gradient. *)
+let states set c =
+  cover_windows c;
+  let x = Nx.place (at set c.x) (value ~seed:c.seed c.shape) in
+  let f x _ =
+    Rune.root T.tensor
+      ~linear_solve:(fun _ b -> b)
+      ~residual:(fun y -> Nx.sub y (Nx.mul x x))
+      (fun () -> Nx.neg x)
+  in
+  exact_compare
+    (outcome (fun () -> f x x))
+    (compiled_as set (form_key "a root" c) f x x);
+  let d x y = Rune.grad' (fun x -> Nx.sum (f x y)) x in
+  exact_compare
+    (outcome (fun () -> d x x))
+    (compiled_as set (form_key "a root's gradient" c) d x x)
+
 (* A call of a compiled function and a custom transpose's application inside
    a compiled function run as eagerly. *)
 let calls set c =
@@ -3965,6 +3984,10 @@ let () =
                "a remat's value and gradient are eager's bits" cases (fun c ->
                  Compiled.here ();
                  over c.n { law = (fun set -> remats set c) });
+             prop ~count:10 ~examples:forms
+               "a root and its gradient are eager's bits" cases (fun c ->
+                 Compiled.here ();
+                 over c.n { law = (fun set -> states set c) });
              prop ~count:10 ~examples:forms "additions to a total" cases
                (fun c ->
                  Compiled.here ();

@@ -2348,10 +2348,7 @@ and construct st cs env c base =
   | Solve { system; transposed; b; data; captures; _ } ->
       (* The linear solve's program, its operator applications calls of [J]
          or [Jᵀ], its additions dropped: the default's. *)
-      let body ~transposed:t ~lanes =
-        system.operator ~transposed:(t <> transposed) ~lanes
-      in
-      let p = Program.fill system.solve ~id:system.id body in
+      let p = Program.solving system ~transposed in
       let out =
         threaded st cs env p (Array.concat [ b; data; captures ]) [||]
       in

@@ -1044,36 +1044,18 @@ let rec transposes id (p : Program.t) =
       | Do { c; _ } -> List.exists (transposes id) (Program.carried c))
     p.eqns
 
-let root_named name ?linear_solve x ~residual solve =
-  (* The solution, of [solve]'s code with no derivative: every operation staged,
-     so that it computes on its captures detached. *)
-  let like = ref None in
-  let sprog, scaps =
-    Trace.trace ~entry:true Staged ~name [||] (fun _ ->
-        let y = solve () in
-        like := Some y;
-        values ~by:name x y)
-  in
-  let y0 = Option.get !like in
-  (* The space the operators act on: the solution's arrays, contiguous. *)
-  let y_like = y0 in
-  let scaps = Array.map (fun (V c) -> V (detach c)) scaps in
-  let forms =
-    Array.map
-      (fun v ->
-        let (F f) = form v in
-        let shape = Nx_array.Layout.shape f.layout in
-        F { f with layout = Nx_array.Layout.contiguous shape })
-      (values ~by:name x y_like)
-  in
+(* [solution], of [forms] and structured as [like], stated to be a zero of
+   [residual]. *)
+let stated name ?linear_solve x ~like forms ~solution residual =
   let nx = Array.length forms in
-  let point vs = rebuild x ~like:y_like vs in
+  let point vs = rebuild x ~like vs in
   (* The residual, whose values from outside are what the root depends on. *)
   let residual_p, theta =
     Trace.trace ~entry:true Body ~name forms (fun vs ->
         (* The residual and the linear solve compute derivatives alone, which
            offer nothing. *)
         Program.silenced @@ fun () ->
+        Program.differentiating @@ fun () ->
         let r = residual (point vs) in
         same_leaves name x ~this:"in the residual's result" r
           ~that:"in the solution" (point vs);
@@ -1190,13 +1172,40 @@ let root_named name ?linear_solve x ~residual solve =
       solve = solve_p;
     }
   in
+  run (Root { name; system; solution; theta; captures = lcaps })
+
+let root_named name ?linear_solve x ~residual solve =
+  (* The solution, of [solve]'s code with no derivative: every operation staged,
+     so that it computes on its captures detached. *)
+  let like = ref None in
+  let sprog, scaps =
+    Trace.trace ~entry:true Staged ~name [||] (fun _ ->
+        let y = solve () in
+        like := Some y;
+        values ~by:name x y)
+  in
+  let y0 = Option.get !like in
+  (* The space the operators act on: the solution's arrays, contiguous. *)
+  let scaps = Array.map (fun (V c) -> V (detach c)) scaps in
+  let forms =
+    Array.map
+      (fun v ->
+        let (F f) = form v in
+        let shape = Nx_array.Layout.shape f.layout in
+        F { f with layout = Nx_array.Layout.contiguous shape })
+      (values ~by:name x y0)
+  in
   let solution =
     Array.map2
       (fun (F f) v -> V (Program.cast_at f v))
       forms
       (Program.threaded sprog (fun totals -> Program.eval ~totals sprog scaps))
   in
-  let ys = run (Root { name; system; solution; theta; captures = lcaps }) in
+  let ys =
+    if Program.differentiated () then
+      stated name ?linear_solve x ~like:y0 forms ~solution residual
+    else solution
+  in
   rebuild x ~like:y0 ys
 
 let root ?linear_solve x ~residual solve =

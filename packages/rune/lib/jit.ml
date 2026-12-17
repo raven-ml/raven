@@ -143,6 +143,7 @@ type 'y entry = {
   lanes : int list;
   asked : probe list;
   probes : (int * bool) list;
+  differentiated : bool option;
 }
 
 (* A map's lanes, [-1] for none. *)
@@ -171,7 +172,13 @@ let rec same_opened ps os =
 (* Whether the call answers each question [e]'s trace asked as the trace was
    answered, so that [e]'s program is the call's: its trace would ask the same
    questions in the same order. *)
-let current e = same_lanes e.axes e.lanes && same_opened e.asked e.probes
+let current e =
+  same_lanes e.axes e.lanes
+  && same_opened e.asked e.probes
+  &&
+  match e.differentiated with
+  | Some d -> Program.differentiated () = d
+  | None -> true
 
 (* [xs] then each of [ys] that [same] finds in none before it, in order. *)
 let union same xs ys =
@@ -230,18 +237,6 @@ let stand_ins leaves = Array.of_list (List.map stand_in leaves)
    offered. *)
 
 exception Kept
-
-(* Whether [p] or a program it carries checks: by a [Check], or by a stopped
-   scan's [length] or a switch's index, which the call's check holds too. *)
-let rec checks (p : Program.t) =
-  Array.exists
-    (function
-      | Program.Op { op = Nx.Prim.Check _; _ } -> true
-      | Op _ -> false
-      | Do { c = Program.Scan { stop = Some _; _ } | Program.Switch _; _ } ->
-          true
-      | Do { c; _ } -> List.exists checks (Program.carried c))
-    p.eqns
 
 (* An emission's arrays, its mask last. *)
 let arrays (Program.Emission e) =
@@ -380,7 +375,7 @@ let on_host (body : Program.t) forms =
 (* [body] over arguments of [forms] with its emissions as outputs, or [None]
    where it is to be evaluated. *)
 let offered name (body : Program.t) forms =
-  if (not body.emits) || (checks body && on_host body forms) then None
+  if (not body.emits) || (Program.checks body && on_host body forms) then None
   else
     let na = Array.length body.adds in
     match
@@ -484,16 +479,24 @@ let find ?(totals = [||]) t leaves skeleton ~paths trace =
     (* Each question the trace asked, once, in the order first asked. *)
     let maps =
       List.filter_map
-        (function Program.Bound_asked (a, n) -> Some (a, n) | Asked _ -> None)
+        (function
+          | Program.Bound_asked (a, n) -> Some (a, n)
+          | Asked _ | Differentiated_asked _ -> None)
         asked
       |> union (fun (a, _) (b, _) -> Program.same_axis a b) []
     in
     let probed =
       List.filter_map
         (function
-          | Program.Asked (p, o) -> Some (Probe p, o) | Bound_asked _ -> None)
+          | Program.Asked (p, o) -> Some (Probe p, o)
+          | Bound_asked _ | Differentiated_asked _ -> None)
         asked
       |> union (fun (p, _) (q, _) -> probe_id p = probe_id q) []
+    in
+    let differentiated =
+      List.find_map
+        (function Program.Differentiated_asked d -> Some d | _ -> None)
+        asked
     in
     let compile = compiled ~beam:t.beam ~parallel:t.parallel t.name in
     let site = Program.site ~name:t.name ~compile body forms in
@@ -513,6 +516,7 @@ let find ?(totals = [||]) t leaves skeleton ~paths trace =
       lanes = List.map answer axes;
       asked = List.map fst probed;
       probes = List.map (fun (p, o) -> (probe_id p, o)) probed;
+      differentiated;
     }
   in
   let previous = Atomic.get t.last in
@@ -536,7 +540,11 @@ let find ?(totals = [||]) t leaves skeleton ~paths trace =
                 previous
           | _ when List.for_all (fun e -> lanes e.axes <> e.lanes) es ->
               report "retrace: a map around the call differs"
-          | _ -> report "retrace: a probe's collect is open or closed"
+          | _ when List.for_all (fun e -> not (same_opened e.asked e.probes)) es
+            ->
+              report "retrace: a probe's collect is open or closed"
+          | _ ->
+              report "retrace: the call is inside or outside a differentiation"
         in
         let made () =
           let e = make () in

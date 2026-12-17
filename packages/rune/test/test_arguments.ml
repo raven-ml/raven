@@ -229,8 +229,13 @@ let results =
     entry "Rune.cond" x (fun b -> Rune.cond T.tensor yes (fun () -> b) else_);
     entry "Rune.root" ~at:"the solve" x (fun b ->
         Rune.root T.tensor ~residual:Nx.neg (fun () -> b));
-    entry "Rune.root" ~at:"the residual" x (fun b ->
-        Rune.root T.tensor ~residual:(fun _ -> b) (fun () -> Nx.zeros_like x));
+    entry "Rune.root" ~at:"the residual, under Rune.jvp'" x (fun b ->
+        Rune.jvp'
+          (fun _ ->
+            Rune.root T.tensor
+              ~residual:(fun _ -> b)
+              (fun () -> Nx.zeros_like x))
+          x x);
     entry "Rune.callback" x (fun b ->
         Rune.callback of_one ~like:x (fun _ -> b) x);
     entry "Rune.remat" x (fun b -> Rune.remat of_one (fun _ -> b) x);
@@ -295,11 +300,14 @@ let handed_back =
     entry "Rune.linear_transpose" ~at:"the transpose" x (fun b ->
         Rune.linear_transpose T.tensor T.tensor Nx.neg x b);
     entry "Rune.vjp'" ~at:"the pullback" x (fun b -> snd (Rune.vjp' Nx.neg x) b);
-    entry "Rune.root" ~at:"the operator" x (fun b ->
-        Rune.root T.tensor
-          ~linear_solve:(fun op _ -> op b)
-          ~residual:Nx.neg
-          (fun () -> Nx.zeros_like x));
+    entry "Rune.root" ~at:"the operator, under Rune.jvp'" x (fun b ->
+        Rune.jvp'
+          (fun _ ->
+            Rune.root T.tensor
+              ~linear_solve:(fun op _ -> op b)
+              ~residual:Nx.neg
+              (fun () -> Nx.zeros_like x))
+          x x);
   ]
 
 let rows_of entries =

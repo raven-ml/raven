@@ -185,6 +185,12 @@ ok
 differences agree. The derivative is taken at the returned point; the
 solve's own operations have none (the Roots section).
 
+An adaptive method also knows more than its result once it is done: an integral
+is a fixed rule over the partition found. Such a value is the root of
+`y - f ()`, `f` the computation the search settled on and `fun _ b -> b` its
+linear solve, and has the derivative of `f ()`. A residual runs only inside a
+differentiation, so a call outside one pays for the search alone.
+
 ## Rematerialization
 
 Reverse mode keeps the values a step's tangent operations read, a value read

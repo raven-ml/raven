@@ -404,8 +404,9 @@ New:
   derivatives in both modes and a map under `vmap`. An eager `scan` over small
   arrays costs more per operation than its steps written out, and `jit`
   removes the difference.
-- `Rune.root` differentiates a solver's result through its residual, and
-  `remat` computes a function again in the backward pass.
+- `Rune.root` differentiates a solver's result through its residual, which
+  runs only inside a differentiation, and `remat` computes a function again in
+  the backward pass.
 - Every nx operation has a derivative, factorisations and special functions
   included, except the complete factors of a tall `Nx.qr` or a non-square
   `Nx.svd` and a block scale of `Nx.contract` that depends on the parameters.

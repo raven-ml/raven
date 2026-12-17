@@ -2307,6 +2307,7 @@ and run :
   let answer (type a) (e : a Effect.t) : a option =
     match (e, !owner) with
     | Program.Within, _ -> Some true
+    | Program.Differentiated, _ -> Some true
     | Program.Construct { c = Some c }, Some i
       when List.exists (owned i) (Program.operands c) ->
         Some (answer ~name ~tape i c)

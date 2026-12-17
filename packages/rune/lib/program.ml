@@ -145,6 +145,7 @@ let same_probe (Probe p) (Probe q) = Type.Id.provably_equal p.id q.id
 type asked =
   | Asked : 'a probe * bool -> asked
   | Bound_asked : axis * int option -> asked
+  | Differentiated_asked : bool -> asked
 
 let sites = Atomic.make 0
 let fresh_site () = Atomic.fetch_and_add sites 1
@@ -607,15 +608,6 @@ let calls = function
 
 let custom = function Custom _ | Linear _ -> true | _ -> false
 
-(* Whether [p] or a program it carries checks. *)
-let rec checks (p : t) =
-  Array.exists
-    (function
-      | Op { op = Nx.Prim.Check _; _ } -> true
-      | Op _ -> false
-      | Do { c; _ } -> List.exists checks (carried_by c))
-    p.eqns
-
 (* A site of [body] with the compiling of [s], no compiled form and no derived
    program. *)
 let bare s body =
@@ -1050,11 +1042,17 @@ let replace t f x = Effect.perform (Replace (t, f, x))
 
 type _ Effect.t += Open : 'a probe -> bool Effect.t
 type _ Effect.t += Within : bool Effect.t
+type _ Effect.t += Differentiated : bool Effect.t
 
 let within () =
   match Effect.perform Within with
   | b -> b
   | exception Effect.Unhandled Within -> false
+
+let differentiated () =
+  match Effect.perform Differentiated with
+  | b -> b
+  | exception Effect.Unhandled Differentiated -> false
 
 let opened p =
   match Effect.perform (Open p) with
@@ -1141,6 +1139,7 @@ let guarded f =
     | Running _ -> Some None
     | Construct { c = Some (Add _ | Emit _) } -> Some [||]
     | Within -> Some false
+    | Differentiated -> Some false
     | Staging -> Some false
     | Keeping -> Some None
     | Bound _ -> Some None
@@ -1520,10 +1519,7 @@ and default = function
          returned"
   | Root { solution; _ } -> solution
   | Solve { system; transposed; b; data; captures; _ } ->
-      let body ~transposed:t ~lanes =
-        system.operator ~transposed:(t <> transposed) ~lanes
-      in
-      let p = fill system.solve ~id:system.id body in
+      let p = solving system ~transposed in
       slice (eval p (Array.concat [ b; data; captures ])) 0 (Array.length b)
   | Attention_linear { spec; transposed; data; args } ->
       attention_linear spec ~transposed data args
@@ -1554,6 +1550,30 @@ and fill (p : t) ~id body =
   in
   let eqns = Array.map eqn p.eqns in
   remade ~eqns ~emits:(Array.exists emitting eqns) p
+
+and solving system ~transposed =
+  fill system.solve ~id:system.id (fun ~transposed:t ~lanes ->
+      system.operator ~transposed:(t <> transposed) ~lanes)
+
+(* The programs evaluating [c] runs: a linear construct's transpose and a custom
+   rule's derivative run only in a backward pass, and the evaluation of a root
+   reads its solution alone. *)
+and programs_run = function
+  | Linear { apply; _ } -> Option.to_list apply
+  | Custom { primal; _ } -> [ primal ]
+  | Root _ -> []
+  | Solve { system; transposed; _ } -> [ solving system ~transposed ]
+  | c -> carried c
+
+(* Whether a run of [eq] checks: by a [Check], or by a stopped scan's [length]
+   or a switch's index, which the run's check holds too. *)
+and checking = function
+  | Op { op = Nx.Prim.Check _; _ } -> true
+  | Op _ -> false
+  | Do { c = Scan { stop = Some _; _ } | Switch _; _ } -> true
+  | Do { c; _ } -> List.exists checks (programs_run c)
+
+and checks (p : t) = Array.exists checking p.eqns
 
 (* A site of [body] that evaluates it, as each program derived from it. *)
 and evaluated ~name body =
@@ -2264,15 +2284,10 @@ let construct_results (p : t) i base =
 
 (* Replays *)
 
-(* Whether evaluating [c] runs a callback: a linear construct's transpose and a
-   custom rule's derivative run only in a backward pass, and a root's
-   evaluation reads its solution alone. *)
+(* Whether evaluating [c] runs a callback. *)
 let rec runs = function
   | Callback _ -> true
-  | Linear { apply; _ } -> List.exists runs_in (Option.to_list apply)
-  | Custom { primal; _ } -> runs_in primal
-  | Root _ -> false
-  | c -> List.exists runs_in (carried_by c)
+  | c -> List.exists runs_in (programs_run c)
 
 and runs_in p =
   Array.exists (function Do { c; _ } -> runs c | Op _ -> false) p.eqns
@@ -2726,6 +2741,12 @@ let pp ppf p =
     (fun k v -> Format.fprintf ppf "c%d : %a@\n" k pp_form (form v))
     names.constants;
   pp_program names ~indent:0 ppf p
+
+let differentiating f =
+  let answer (type a) (e : a Effect.t) : a option =
+    match e with Differentiated -> Some true | _ -> None
+  in
+  handle { answer } f ()
 
 (* Probes silenced *)
 

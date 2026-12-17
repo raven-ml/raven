@@ -568,6 +568,15 @@ let rec cut ~kind ~checked ~(home : Rig.t) ~name (p : Program.t) forms =
                   bind := base;
                   Nx.Prim.iter_results store op r)
           | Do { c = Detach x; base } -> env.(base) <- Some (V (lookup x))
+          (* A run computes no derivative: a root is its solution. *)
+          | Do { c = Root { solution; _ }; base } ->
+              bound base (operands solution)
+          | Do { c = Solve { system; transposed; b; data; captures; _ }; base }
+            ->
+              bound base
+                (inlined
+                   (Program.solving system ~transposed)
+                   (operands (Array.concat [ b; data; captures ])))
           | Do { c = (Scan _ | Remat _ | Switch _) as c; base } ->
               let c = Program.map_operands { f = lookup } c in
               Array.iteri

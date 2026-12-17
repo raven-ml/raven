@@ -174,4 +174,15 @@ let () =
   in
   report "an iterate whose stop lies on another device"
     ~eager:(fun () -> stopped (s ()) (x ()))
-    (fun () -> snd (h (s ()) (x ())))
+    (fun () -> snd (h (s ()) (x ())));
+  (* A root's program outside a differentiation holds its solution alone. *)
+  let root a =
+    Rune.root Nx.Ptree.tensor
+      ~residual:(fun x -> Nx.sub (Nx.mul x x) a)
+      (fun () -> Nx.sqrt a)
+  in
+  let r = Rune.jit' root and a = Nx.scalar Nx.float32 4. in
+  report "a root" ~eager:(fun () -> root a) (fun () -> r a);
+  report "a root differentiated"
+    ~eager:(fun () -> Rune.grad' root a)
+    (fun () -> Rune.grad' r a)

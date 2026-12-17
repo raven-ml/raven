@@ -145,6 +145,8 @@ type asked =
   | Bound_asked : axis * int option -> asked
       (** A map's name a trace asked about, and the lanes of the map of that
           name around it, if one was. *)
+  | Differentiated_asked : bool -> asked
+      (** The answer to {!Differentiated} a trace got. *)
 
 (** {1:programs Programs}
 
@@ -358,8 +360,8 @@ and construct =
       -> construct
       (** An abstract linear operator, as a linear solve is traced against,
           applied to [args], one value per array of the space it acts on. A
-          program holding one must be filled ({!fill}) before it is evaluated.
-          Its default raises [Invalid_argument]. *)
+          program holding one must be filled ({!solving}) before it is
+          evaluated. Its default raises [Invalid_argument]. *)
   | Root : {
       name : string;  (** The entry point, in messages. *)
       system : system;
@@ -389,7 +391,7 @@ and construct =
       -> construct
       (** The [v] with [J v = b], or [Jᵀ v = b] where [transposed], where [J] is
           the residual's derivative along the solution at [data]. It is the
-          system's linear solve with its operator filled ({!fill}) by [J] or
+          system's linear solve with its operator filled ({!solving}) by [J] or
           [Jᵀ], and is linear in [b]. Its default fills the operator and
           evaluates the linear solve. *)
   | Attention_linear : {
@@ -418,7 +420,7 @@ and system = {
   operator :
     transposed:bool -> lanes:(int * bool array) list -> t * value array;
       (** The programs of [J] and [Jᵀ] at one lane, over the maps an operator
-          lies under ({!fill}). *)
+          lies under ({!solving}). *)
   residual : t;  (** Over the solution then [theta]. *)
   jacobian : t;  (** [J v], over [v], the solution then [theta]. *)
   transpose : name:string -> t;
@@ -574,6 +576,11 @@ val calls : construct -> bool
 val holds : (construct -> bool) -> t -> bool
 (** [holds pred p] is [true] iff [pred] holds for a construct of [p] or of a
     program it carries. *)
+
+val checks : t -> bool
+(** [checks p] is [true] iff a run of [p] checks: by a {!Nx.Prim.Check}, or by a
+    stopped {!Scan}'s [length] or a {!Switch}'s index, which the run's check
+    holds too, in [p] or in a program its evaluation runs. *)
 
 val select : t -> outputs:int array -> t
 (** [select p ~outputs] is [p] with its outputs [outputs], in order, then its
@@ -936,6 +943,20 @@ val gathering : ?lanes:bool -> (unit -> 'a) -> 'a
     sites first emitted, as {!perform} does. With [lanes], a map's: the first
     axis of each, the map's lanes, is merged with the next. *)
 
+type _ Effect.t +=
+  | Differentiated : bool Effect.t
+        (** Answered [true] by every differentiation and by a tape, which
+            transposes what it records; a map passes it on, and a tracer passes
+            it on and records the answer. *)
+
+val differentiated : unit -> bool
+(** [differentiated ()] is the answer to {!Differentiated}, [false] with none
+    around: whether a derivative of a construct performed here may be taken. *)
+
+val differentiating : (unit -> 'a) -> 'a
+(** [differentiating f] is [f ()] with {!Differentiated} answered [true] inside
+    it, for a program whose derivative is taken once it is traced. *)
+
 val silenced : (unit -> 'a) -> 'a
 (** [silenced f] is [f ()] with every emission inside it dropped, every probe
     closed ({!Open}), and every construct that leaves it, answered by a handler
@@ -1031,15 +1052,10 @@ val unite : (t * value array) array -> params:int -> t array * value array
     those parameters then [captures], the captures of them all with each value
     once. *)
 
-val fill :
-  t ->
-  id:int ->
-  (transposed:bool -> lanes:(int * bool array) list -> t * value array) ->
-  t
-(** [fill p ~id body] is [p] with each application of the operator [id], in [p]
-    and the programs its constructs carry, replaced by a call of [q] over the
-    application's arguments, its data, then [captures], where
-    [(q, captures) = body ~transposed ~lanes]. *)
+val solving : system -> transposed:bool -> t
+(** [solving s ~transposed] is the program that solves [s], or its transpose:
+    [s.solve] with each application of its operator, in it and in the programs
+    its constructs carry, a call of the program of [J] or [Jᵀ] it applies. *)
 
 val count : value -> int
 (** [count v] is the value of [v], a 0-d [int32]. *)

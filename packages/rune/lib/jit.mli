@@ -22,9 +22,10 @@
     With [RUNE_JIT_DEBUG] a nonzero integer in the environment
     ({!Compile.report}), a call reports each retrace, with the first difference
     between its key and that of the latest call that returned, on any domain, or
-    the line [a map around the call differs] or
-    [a probe's collect is open or closed], and, the first time, why its program
-    evaluates uncompiled. *)
+    the line [a map around the call differs],
+    [a probe's collect is open or closed] or
+    [the call is inside or outside a differentiation], and, the first time, why
+    its program evaluates uncompiled. *)
 
 type probe =
   | Probe : 'a Program.probe -> probe  (** A probe a trace asked about. *)
@@ -48,6 +49,9 @@ type 'y entry = {
   probes : (int * bool) list;
       (** The number of each probe of [asked] and whether a collect of it was
           open. *)
+  differentiated : bool option;
+      (** Whether a differentiation was around the trace, where it asked
+          ({!Program.Differentiated}). *)
 }
 (** The type for a key's program. *)
 

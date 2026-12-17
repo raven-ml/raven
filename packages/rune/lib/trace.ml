@@ -41,8 +41,9 @@ type state = {
   hints : addition array;
       (** Where a total's running value in lies, where the caller knows. *)
   mutable asked : Program.asked list;
-      (** Each probe a site asked about, whether a collect of it was open, and
-          each map the trace asked about, with its lanes, newest first. *)
+      (** Each probe a site asked about, whether a collect of it was open, each
+          map the trace asked about, with its lanes, and whether a
+          differentiation was around each root, newest first. *)
 }
 
 let fresh st i form =
@@ -1518,6 +1519,11 @@ and trace_in ?(totals = [||]) ?asked ?(constants = Inherit) kind ~name inputs f
   let answer (type a) (e : a Effect.t) : a option =
     match (e, !owner) with
     | Within, _ -> Some true
+    | Differentiated, _ ->
+        (* A tape's program is transposed, so a root in it needs its system. *)
+        let d = st.kind = Tape || Program.differentiated () in
+        st.asked <- Differentiated_asked d :: st.asked;
+        Some d
     | Bound a, _ ->
         (* The lanes of a map around the trace, which a jit's key records,
            [None] included. *)

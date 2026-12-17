@@ -116,9 +116,9 @@
     including the fibers of a scheduler the function installs while they run on
     its domain. It is not around a systhread or a domain the function starts,
     nor around a fiber such a scheduler resumes on another domain: there
-    {!lanes} and {!lane_index} raise, {!lane_count} is [None], and an addition
-    to a {{!section-totals}total} and an emission to a {{!section-probes}probe}
-    are dropped. *)
+    {!lanes} and {!lane_index} raise, {!lane_count} is [None], an addition to a
+    {{!section-totals}total} and an emission to a {{!section-probes}probe} are
+    dropped, and a {!root} has no derivative: it is what its [solve] returns. *)
 
 (** {1:errors Errors}
 
@@ -1354,16 +1354,22 @@ val cond :
     vanishes there. [solve] has no derivative: a tracked value it reads is its
     value alone.
 
-    [solve], [residual] and [linear_solve] are traced at the call: {!Nx.item} of
-    a value [residual] or [linear_solve] computes from its argument raises.
-    [solve] stages every operation it applies ({!section-tracing}), over the
-    values it captures detached, so {!Nx.item} inside it of a value a
-    transformation around tracks raises. A {!custom_jvp} in [residual] whose
-    tangent map is not linear in its tangents raises, naming the entry point,
-    only when reverse mode transposes the root's derivative: in {!grad}, as a
-    {!vjp} pullback is applied, or at the call when [linear_solve] transposes
-    [op]. That holds for an {!iterate} in the tangent map whose stop reads a
-    tangent too.
+    [solve] is traced at the call and stages every operation it applies
+    ({!section-tracing}), over the values it captures detached, so {!Nx.item}
+    inside it of a value a transformation around tracks raises.
+
+    {b Work for the derivative.} Where no differentiation is around the call,
+    the root is [solve ()], with no derivative: neither [residual] nor
+    [linear_solve] runs, so work only the derivative needs goes in them. That is
+    so where a differentiation's extent does not reach ({!section-tracing}), and
+    in a {!callback}'s function, whatever tracked value [residual] captures.
+    Inside a differentiation, whatever values it tracks, or {!linear_transpose},
+    both are traced at the call, and {!Nx.item} of a value they compute from
+    their argument raises. A {!custom_jvp} in [residual] whose tangent map is
+    not linear in its tangents raises, naming the entry point, only when reverse
+    mode transposes the root's derivative: in {!grad}, as a {!vjp} pullback is
+    applied, or at the call when [linear_solve] transposes [op]. That holds for
+    an {!iterate} in the tangent map whose stop reads a tangent too.
 
     {b Linear solves.} [linear_solve op b] returns a [v] with [op v = b] for the
     linear [op]. It is traced once, against an abstract [op], which a derivative
@@ -1413,8 +1419,34 @@ val root :
             a)
     ]}
 
-    Raises [Invalid_argument] at the call if [residual]'s result differs from
-    the solution, naming the first path where they differ, as in
+    A value found by a search may be known by a computation instead of an
+    equation: an integral is a fixed rule over the partition the search settled
+    on. Such a [y] is the zero of [y - f ()], whose [J] is the identity. Its
+    derivative is [f ()]'s, and a call without one costs the search alone:
+
+    {[
+    (* ∫ x^a over [0, 1] by the midpoint rule, its size searched *)
+    let integral a =
+      let rule n =
+        let x = Nx.div_s (Nx.add_s (Nx.arange_f Nx.float64 0. n 1.) 0.5) n in
+        Nx.mean (Nx.pow x a)
+      in
+      let rec search n =
+        let y = Rune.detach (rule n) in
+        let finer = Rune.detach (rule (2. *. n)) in
+        if Float.abs (Nx.item [] (Nx.sub y finer)) < 1e-6 then (n, y)
+        else search (2. *. n)
+      in
+      let n, y = search 16. in
+      Rune.root Nx.Ptree.tensor
+        ~linear_solve:(fun _ b -> b)
+        ~residual:(fun y -> Nx.sub y (rule n))
+        (fun () -> y)
+    ]}
+
+    Inside a differentiation, raises [Invalid_argument] at the call if
+    [residual]'s result differs from the solution, naming the first path where
+    they differ, as in
     ["Rune.root: 0: shape [3] in the residual's result, [4] in the solution"];
     without [linear_solve], if [x]'s arrays differ in dtype; if [residual] reads
     the {!lanes} of a map from a value it computes from its argument, which
@@ -1456,7 +1488,7 @@ val root :
       custom rule, once per run of the rule's function and of its derivative, a
       pullback's on the cotangents too;
     - in a {!root}'s [solve], as the code around the root does, and in its
-      [linear_solve], once per run a derivative makes;
+      [linear_solve], once per run a derivative makes ({!section-roots});
     - in a {!val-remat}, as {!val-remat} states;
     - under {!val-jit}, once per call of the compiled function, never at a trace or
       a compile ({!section-evaluated});
@@ -1564,7 +1596,8 @@ val jit :
       that none is;
     - the placement of the running value of each {!Total} [f] adds to, where a
       call finds it elsewhere than the key's first trace did;
-    - whether a {!Probe.collect} of each probe [f] emitted to is open.
+    - whether a {!Probe.collect} of each probe [f] emitted to is open;
+    - where [f] calls a {!root}, whether a differentiation is around the call.
 
     Whether an argument is donated is not part of the key. A call retraces
     exactly when its key is new to [jit s f], over stand-ins in C order, so

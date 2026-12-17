@@ -606,6 +606,9 @@ let contract_tests =
 let escaped =
   "Rune.root: linear_solve's operator was applied after linear_solve returned"
 
+(* A root checks its residual and its linear solve inside a differentiation. *)
+let differentiated f x = snd (Rune.jvp' f x (Nx.ones_like x))
+
 let refusal_cases =
   List.concat_map
     (fun (context, run) ->
@@ -638,32 +641,38 @@ let refusal_cases =
             (Invalid_argument
                "Rune.root: the residual reads the lanes of a map, which joins \
                 the lanes' systems") (fun () ->
-              Rune.vmap' ~axis:a
-                (fun th ->
-                  Rune.root one
-                    ~residual:(fun x ->
-                      Nx.sub (Nx.mul_s x 2.) (Nx.sum (Rune.lanes a x)))
-                    (fun () -> th))
+              differentiated
+                (Rune.vmap' ~axis:a (fun th ->
+                     Rune.root one
+                       ~residual:(fun x ->
+                         Nx.sub (Nx.mul_s x 2.) (Nx.sum (Rune.lanes a x)))
+                       (fun () -> th)))
                 (vec [| 0.3; -1.1 |])) );
       ( "a read of the residual's argument",
         fun () ->
           raises_match
             (Exn.invalid_arg ~sub:"Nx.item: the value is traced by Rune.root")
             (fun () ->
-              Rune.root one
-                ~residual:(fun x ->
-                  if Nx.item [ 0 ] x > 0. then Nx.sub x (vec [| 1. |]) else x)
-                (fun () -> vec [| 1. |])) );
+              differentiated
+                (fun a ->
+                  Rune.root one
+                    ~residual:(fun x ->
+                      if Nx.item [ 0 ] x > 0. then Nx.sub x a else x)
+                    (fun () -> a))
+                (vec [| 1. |])) );
       ( "a read of the linear solve's argument",
         fun () ->
           raises_match
             (Exn.invalid_arg ~sub:"Nx.item: the value is traced by Rune.root")
             (fun () ->
-              Rune.root one
-                ~linear_solve:(fun op b ->
-                  if Nx.item [ 0 ] b > 0. then b else op b)
-                ~residual:(fun x -> Nx.sub x (vec [| 1. |]))
-                (fun () -> vec [| 1. |])) );
+              differentiated
+                (fun a ->
+                  Rune.root one
+                    ~linear_solve:(fun op b ->
+                      if Nx.item [ 0 ] b > 0. then b else op b)
+                    ~residual:(fun x -> Nx.sub x a)
+                    (fun () -> a))
+                (vec [| 1. |])) );
     ]
 
 let refusal_tests =
@@ -915,7 +924,7 @@ let stated_tests =
             (Nx.solve (Rune.jacrev' op b) (Nx.reshape [| 1; 1 |] b))
         in
         raises ~msg:"a linear solve by reverse mode" (refused "Rune.root" "Exp")
-          (fun () -> root ~linear_solve:by_jacrev Nx.exp a));
+          (fun () -> differentiated (root ~linear_solve:by_jacrev Nx.exp) a));
     test "the default solve refuses leaves of two dtypes" (fun () ->
         raises_match (Exn.invalid_arg ~sub:"Rune.root") (fun () ->
             Rune.grad'
@@ -1260,7 +1269,7 @@ let loop_tests =
         raises_match
           (Exn.invalid_arg
              ~sub:"Rune.lanes: the lanes of the map are held apart") (fun () ->
-            Rune.vmap' ~axis:a f (vec [| 0.; 1. |])));
+            differentiated (Rune.vmap' ~axis:a f) (vec [| 0.; 1. |])));
     test "a held lane's linear solve runs no callback" (fun () ->
         (* A callback runs once per lane that runs: lane 1, held in the root,
            adds none to lane 0's. *)
@@ -1296,6 +1305,37 @@ let loop_tests =
         let alone = count (vec [| 0. |]) in
         at_least int ~than:1 alone;
         equal int alone (count (vec [| 0.; 1. |])));
+    test "a check only the transposed solve runs fails as it does eagerly"
+      (fun () ->
+        Rune_support.Compiled.here ();
+        (* [3 x = a], its [3 x] transposed by a rule that checks: the gradient's
+           solve alone applies the rule, and fails after the emission. *)
+        let probe = Rune.Probe.make one in
+        let tripled =
+          Rune.custom_transpose one one
+            (fun v -> Nx.mul_s v 3.)
+            ~transpose:(fun w ->
+              Nx.check one (Nx.less_s w (-100.)) w (fun _ _ -> Exit);
+              Nx.mul_s w 3.)
+        in
+        let f a =
+          Rune.Probe.emit probe a;
+          Rune.root one
+            ~residual:(fun x -> Nx.sub (tripled x) a)
+            (fun () -> Nx.div_s (Rune.detach a) 3.)
+        in
+        let offers g =
+          let y, offers =
+            Rune.Probe.collect probe (fun () -> Nx.item [] (g (scalar 4.)))
+          in
+          (match y with
+          | Error (Exit, _) -> ()
+          | Error (e, _) -> raise e
+          | Ok y -> failf "the solve gave %g" y);
+          List.length offers
+        in
+        equal ~msg:"eager" int 1 (offers (Rune.grad' f));
+        equal ~msg:"compiled" int 1 (offers (Rune.jit' (Rune.grad' f))));
     test "a held lane's linear solve passes its checks" (fun () ->
         Rune_support.Compiled.here ();
         (* The solve checks its right-hand side is not zero. Lane 0's is its
@@ -1544,6 +1584,316 @@ let compiled_tests =
         equal ~msg:"b" (close ()) gb' gb);
   ]
 
+(* Values stated to be a computation's, the trusted side that computation
+   differentiated as plain code. *)
+
+(* Bit-equal tensors, NaN equal to NaN. *)
+let exact () =
+  Testable.make
+    ~pp:(fun ppf x -> Nx.pp ppf x)
+    ~equal:(fun x y ->
+      Nx.shape x = Nx.shape y
+      && Array.for_all2 Float.equal (Nx.to_array x) (Nx.to_array y))
+
+let near () =
+  Testable.make
+    ~pp:(fun ppf x -> Nx.pp ppf x)
+    ~equal:(fun x y ->
+      let same a b = Float.abs (a -. b) <= 1e-12 *. (1. +. Float.abs a) in
+      Nx.shape x = Nx.shape y
+      && Array.for_all2 same (Nx.to_array x) (Nx.to_array y))
+
+(* [v] stated to be what [f ()] computes: the root of [v - f ()]. *)
+let computed s v f =
+  Rune.root s
+    ~linear_solve:(fun _ b -> b)
+    ~residual:(fun y -> Nx.Ptree.map2 s (fun _ y x -> Nx.sub y x) y (f ()))
+    (fun () -> v)
+
+(* A computation, and a value that it does not compute. *)
+let wave a = Nx.mul (Nx.sin a) (Nx.exp (Nx.mul_s a 0.5))
+let found a = Nx.full_like a 7.
+let stated a = computed one (found a) (fun () -> wave a)
+
+let points =
+  Gen.(
+    map
+      (fun l -> vec (Array.of_list l))
+      (list ~size:(int_range 0 4) (float_range (-2.) 2.)))
+
+let direction a = Nx.cos (Nx.mul_s a 3.)
+
+(* A host function that counts its executions. *)
+let counted () =
+  let runs = ref 0 in
+  let f x =
+    Rune.callback
+      Nx.Ptree.(tensor @-> returns tensor)
+      ~like:x
+      (fun x ->
+        incr runs;
+        x)
+      x
+  in
+  (runs, f)
+
+let computed_values =
+  [
+    prop "the result is the value, under every transformation" points (fun a ->
+        let v = found a in
+        equal (exact ()) v (stated a);
+        equal (exact ()) v (fst (Rune.jvp' stated a (direction a)));
+        equal (exact ()) v (Rune.vmap' stated a);
+        Rune_support.Compiled.here ();
+        equal (exact ()) v (Rune.jit' stated a));
+    test "a NaN value stays, with the computation's derivative" (fun () ->
+        let a = vec [| 0.5; 1. |] in
+        let f a = computed one (Nx.full_like a Float.nan) (fun () -> wave a) in
+        let y, dy = Rune.jvp' f a (direction a) in
+        equal (exact ()) (Nx.full_like a Float.nan) y;
+        equal (near ()) (snd (Rune.jvp' wave a (direction a))) dy);
+    test "nothing runs the computation without a differentiation" (fun () ->
+        let a = vec [| 0.5; 1. |] in
+        let runs, host = counted () in
+        let f a = computed one (found a) (fun () -> host (wave a)) in
+        ignore (f a);
+        ignore (Rune.vmap' f a);
+        equal Testable.int 0 !runs;
+        Rune_support.Compiled.here ();
+        ignore (Rune.jit' f a);
+        equal Testable.int 0 !runs);
+    test "nothing runs an equation or its linear solve without a derivative"
+      (fun () ->
+        let a = vec [| 4.; 9. |] in
+        let runs, host = counted () in
+        let f c a =
+          Rune.root one
+            ~linear_solve:(fun op b ->
+              Nx.div (Nx.mul b (host (Nx.exp c))) (op (host (Nx.exp c))))
+            ~residual:(fun x ->
+              Nx.sub (Nx.mul x x) (Nx.mul a (host (Nx.ones_like c))))
+            (fun () -> Nx.sqrt a)
+        in
+        let c = vec [| 0.; 1. |] in
+        equal (exact ()) (Nx.sqrt a) (f c a);
+        equal (exact ()) (Nx.sqrt a) (Rune.vmap' (f (Nx.scalar f64 1.)) a);
+        equal Testable.int 0 !runs;
+        equal (near ())
+          (Nx.recip (Nx.mul_s (Nx.sqrt a) 2.))
+          (Rune.grad' (fun a -> Nx.sum (f c a)) a);
+        greater Testable.int ~than:0 !runs;
+        Rune_support.Compiled.here ();
+        runs := 0;
+        equal (exact ()) (Nx.sqrt a) (Rune.jit' (f c) a);
+        equal Testable.int 0 !runs);
+    test "a residual may read what its captures compute" (fun () ->
+        let scaled a =
+          computed one (found a) (fun () ->
+              Nx.mul_s a (Nx.item [] (Nx.sum (Nx.ones f64 [| 3 |]))))
+        in
+        let a = vec [| 0.5; 1. |] in
+        equal (exact ()) (found a) (scaled a);
+        equal (near ())
+          (vec [| 3.; 3. |])
+          (Rune.grad' (fun a -> Nx.sum (scaled a)) a));
+    test "one compiled function serves calls in and out of a differentiation"
+      (fun () ->
+        Rune_support.Compiled.here ();
+        let a = vec [| 0.5; 1. |] in
+        let expected = Rune.grad' (fun a -> Nx.sum (wave a)) a in
+        let check f =
+          let value () = equal (exact ()) (found a) (f a)
+          and derivative () =
+            equal (near ()) expected (Rune.grad' (fun a -> Nx.sum (f a)) a)
+          in
+          value ();
+          derivative ();
+          value ();
+          derivative ()
+        in
+        check (Rune.jit' stated);
+        check (Rune.jit' (fun a -> Rune.jit' stated a));
+        check (Rune.jit' (Rune.vmap' stated)));
+    test "a transpose refuses a root of its argument" (fun () ->
+        (* The root's solve reads nothing of [v], so the residual alone says
+           that the result depends on it. *)
+        let y = vec [| 0.5; 1. |] in
+        let known v = Nx.add v (computed one y (fun () -> Nx.mul_s v 2.)) in
+        raises_match (Exn.invalid_arg ~sub:"Rune.linear_transpose") (fun () ->
+            Rune.linear_transpose one one known y y));
+    test "a tracked value only the linear solve reads has no derivative"
+      (fun () ->
+        (* [x² = 0] at 0: a derivative would divide by [J = 0]. *)
+        let f c =
+          Rune.root one
+            ~linear_solve:(fun op b -> Nx.div (Nx.mul b c) (op c))
+            ~residual:(fun x -> Nx.mul x x)
+            (fun () -> Nx.zeros_like c)
+        in
+        let c = vec [| 1.; 2. |] in
+        equal (exact ()) (Nx.zeros_like c) (snd (Rune.jvp' f c c));
+        equal (exact ()) (Nx.zeros_like c)
+          (Rune.grad' (fun c -> Nx.sum (f c)) c));
+  ]
+
+let sum f a = Nx.sum (f a)
+
+let computed_derivatives =
+  [
+    prop "jvp and grad are the computation's" points (fun a ->
+        let v = direction a in
+        equal (near ()) (snd (Rune.jvp' wave a v)) (snd (Rune.jvp' stated a v));
+        equal (near ()) (Rune.grad' (sum wave) a) (Rune.grad' (sum stated) a));
+    prop "so are their compiled calls" points (fun a ->
+        Rune_support.Compiled.here ();
+        equal (near ())
+          (Rune.grad' (sum wave) a)
+          (Rune.jit' (Rune.grad' (sum stated)) a));
+    prop "second order" points (fun a ->
+        let hvp f a =
+          Rune.grad'
+            (fun a -> Nx.sum (Nx.mul (Rune.grad' (sum f) a) (direction a)))
+            a
+        in
+        let fwd f a = snd (Rune.jvp' (Rune.grad' (sum f)) a (direction a)) in
+        equal (near ()) (hvp wave a) (hvp stated a);
+        equal (near ()) (fwd wave a) (fwd stated a));
+    test "second order through a custom_vjp, forward over reverse" (fun () ->
+        let square =
+          Rune.custom_vjp one one (fun x ->
+              (Nx.mul x x, fun g -> Nx.mul g (Nx.mul_s x 2.)))
+        in
+        let f a = Nx.sum (computed one (found a) (fun () -> square a)) in
+        let a = vec [| 0.5; 1. |] in
+        equal (near ())
+          (vec [| 2.; 2. |])
+          (snd (Rune.jvp' (Rune.grad' f) a (Nx.ones_like a))));
+    test "a computed value in a residual" (fun () ->
+        (* x = wave a, through a root whose residual states it. *)
+        let f a =
+          Rune.root one
+            ~residual:(fun x ->
+              Nx.sub x (computed one (wave (Rune.detach a)) (fun () -> wave a)))
+            (fun () -> wave a)
+        and g a =
+          Rune.root one
+            ~residual:(fun x ->
+              let y = computed one (Nx.mul x x) (fun () -> Nx.mul x x) in
+              Nx.sub y a)
+            (fun () -> Nx.sqrt a)
+        in
+        let a = vec [| 0.5; 1. |] in
+        equal (near ()) (Rune.grad' (sum wave) a) (Rune.grad' (sum f) a);
+        equal (near ()) (Rune.grad' (sum Nx.sqrt) a) (Rune.grad' (sum g) a));
+    test "what no step changes runs once in a loop's derivative" (fun () ->
+        let runs, host = counted () in
+        let w = vec [| 1.; 2. |] in
+        let march a =
+          let step c x =
+            let y =
+              computed one (Nx.mul c x) (fun () -> Nx.mul (Nx.mul c x) (host w))
+            in
+            (y, c)
+          in
+          Nx.sum (fst (Rune.scan' step ~init:a (Nx.ones f64 [| 5; 2 |])))
+        in
+        ignore (Rune.grad' march (vec [| 0.5; 1. |]));
+        equal Testable.int 1 !runs);
+    test "a complex computation" (fun () ->
+        let z =
+          Nx.complex Nx.complex128
+            ~re:(vec [| 0.3; -1. |])
+            ~im:(vec [| 0.8; 0.2 |])
+        in
+        let f z = Nx.mul z (Nx.exp z) in
+        let g f = Rune.grad one (fun z -> Nx.sum (Nx.real f64 (f z))) z in
+        let d =
+          Nx.sub (g f)
+            (g (fun z -> computed one (Nx.ones_like z) (fun () -> f z)))
+        in
+        equal (near ()) (vec [| 0.; 0. |]) (Nx.abs (Nx.real f64 d));
+        equal (near ()) (vec [| 0.; 0. |]) (Nx.abs (Nx.imag f64 d)));
+    test "the value's own dependence has no derivative" (fun () ->
+        let a = vec [| 0.5; 1. |] in
+        let f a = computed one (Nx.mul a a) (fun () -> Nx.mul_s a 3.) in
+        equal (near ()) (vec [| 3.; 3. |]) (Rune.grad' (sum f) a));
+    test "a structure's leaf the computation does not track" (fun () ->
+        let a = vec [| 0.5; 1. |] in
+        let f a =
+          computed pair
+            (found a, Nx.zeros_like a)
+            (fun () -> (wave a, vec [| 1.; 2. |]))
+        in
+        let _, (dx, dy) = Rune.jvp one pair f a (direction a) in
+        equal (near ()) (snd (Rune.jvp' wave a (direction a))) dx;
+        equal (exact ()) (vec [| 0.; 0. |]) dy);
+  ]
+
+let computed_composed =
+  let a = vec [| 0.5; -1.2; 2. |] in
+  let lanes f a = Nx.sum (Rune.vmap' f a) in
+  [
+    test "a map's lanes each take their own derivative" (fun () ->
+        equal (near ()) (Rune.grad' (sum wave) a) (Rune.grad' (lanes stated) a);
+        equal (near ())
+          (Rune.grad' (sum wave) a)
+          (Rune.vmap' (Rune.grad' (sum stated)) a));
+    test "lanes of the value alone, or of the computation alone" (fun () ->
+        let b = Nx.scalar f64 0.7 in
+        let d f = Rune.grad' (fun b -> Nx.sum (Rune.vmap' (f b) a)) b in
+        let g b x = Nx.mul (Nx.sin b) (Nx.mul x x) in
+        equal (near ())
+          (Nx.mul_s (Rune.grad' Nx.sin b) 3.)
+          (d (fun b x -> computed one x (fun () -> Nx.sin b)));
+        equal (near ()) (d g)
+          (d (fun b x -> computed one (Nx.scalar f64 1.) (fun () -> g b x))));
+    test "in a loop's step, eager and compiled" (fun () ->
+        let march step a =
+          fst (Rune.scan' (fun c x -> (step c x, c)) ~init:(Nx.sum a) a)
+        in
+        let plain c x = Nx.sin (Nx.mul c x) in
+        let restated c x =
+          computed one (Rune.detach (plain c x)) (fun () -> plain c x)
+        in
+        let expected = Rune.grad' (march plain) a in
+        equal (near ()) expected (Rune.grad' (march restated) a);
+        Rune_support.Compiled.here ();
+        equal (near ()) expected (Rune.jit' (Rune.grad' (march restated)) a));
+    test "a check in the computation does not keep a call from compiling"
+      (fun () ->
+        Rune_support.Compiled.here ();
+        let probe = Rune.Probe.make one in
+        let f =
+          Rune.jit' (fun a ->
+              Rune.Probe.emit probe a;
+              computed one (found a) (fun () ->
+                  Rune.cond'
+                    (Nx.greater_s (Nx.sum a) 0.)
+                    (fun () -> wave a)
+                    (fun () -> Nx.neg (wave a))))
+        in
+        let a = vec [| 0.5; 1. |] in
+        let before = Rune.evaluations () in
+        let y, offers = Rune.Probe.collect probe (fun () -> f a) in
+        equal (exact ()) (found a) (Result.get_ok y);
+        equal Testable.int 1 (List.length offers);
+        equal Testable.int before (Rune.evaluations ()));
+    test "additions and emissions of the computation are dropped" (fun () ->
+        let total = Rune.Total.make () in
+        let f a =
+          computed one (found a) (fun () ->
+              Rune.Total.add total (Nx.sum a);
+              wave a)
+        in
+        let count g =
+          snd (Rune.Total.collect total ~init:(Nx.scalar f64 0.) g)
+        in
+        let zero = Nx.scalar f64 0. in
+        equal (exact ()) zero (count (fun () -> f a));
+        equal (exact ()) zero (count (fun () -> Rune.jvp' f a (direction a)));
+        equal (exact ()) zero (count (fun () -> Rune.grad' (sum f) a)));
+  ]
+
 let () =
   exit
     (run "rune root"
@@ -1551,6 +1901,9 @@ let () =
          group "derivatives" (derivative_tests @ second_order_tests);
          group "where the derivative is stated" stated_tests;
          group "complex residuals" complex_tests;
+         group "computed values" computed_values;
+         group "computed values' derivatives" computed_derivatives;
+         group "computed values, composed" computed_composed;
          group "reading" reading_tests;
          group "mapped linear solves"
            (mapped_props @ second_order_props @ mapped_tests);
