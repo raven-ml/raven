@@ -365,6 +365,14 @@ let pairs =
           on_fill (map_range (Color.with_alpha alpha) (num v))
         in
         (f (), f ()) );
+    ( "one channel unkeyed twice",
+      true,
+      fun () ->
+        let f () = on_fill (unkeyed (num v)) in
+        (f (), f ()) );
+    ( "a channel and the same unkeyed",
+      false,
+      fun () -> (on_fill (num v), on_fill (unkeyed (num v))) );
     ( "a tensor and its copy",
       false,
       fun () -> (on_x (num v), on_x (num (Nx.copy v))) );

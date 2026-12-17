@@ -595,6 +595,86 @@ let map_ranges =
                  ())
           in
           equal (list id) [] (legends d));
+      test "the bar of a legend written for it shows the mapped colours"
+        (fun () ->
+          let z = f64 [| 1.; 2. |]
+          and invert c = Color.(v (1. -. r c) (1. -. g c) (1. -. b c)) in
+          let bar fill =
+            let f = dot ~x:(num z) ~y:(num z) ~fill () in
+            match images (drawn (layer [ f; legend "color" ])) with
+            | [ (_, px) ] -> Nx.slice [ A; A; R (0, 3) ] px
+            | l -> failf "%d images" (List.length l)
+          in
+          let plain = bar (num z) and mapped = bar (map_range invert (num z)) in
+          within_one ~msg:"mapped"
+            (Nx.sub (Nx.full_like plain 255) plain)
+            mapped;
+          within_one ~msg:"unkeyed" plain (bar (unkeyed (num z))));
+    ]
+
+let unkeyed_group =
+  let run () = strings [| "a"; "b" |] in
+  let x = num (f64 [| 1.; 2. |]) in
+  let keyed name bindings keys =
+    Mark.v ~name
+      ~swatch:(fun r ->
+        keys := ((Mark.index r).(0), name) :: !keys;
+        Picture.empty)
+      (Mark.bind Role.x x :: bindings)
+      (fun _ -> Picture.empty)
+  in
+  let keys marks guides =
+    let keys = ref [] in
+    ignore (drawn (layer (List.map (fun m -> m keys) marks @ guides)));
+    List.rev !keys
+  in
+  let line = keyed "line" [ Mark.bind Role.stroke (run ()) ]
+  and dots = keyed "dots" [ Mark.bind Role.fill (unkeyed (run ())) ] in
+  group "unkeyed"
+    [
+      cases "the keys of a legend are drawn by"
+        ~id:(fun (name, _, _, _) -> name)
+        [
+          ( "the keyed mark beside an unkeyed one",
+            [ line; dots ],
+            [],
+            [ (0, "line"); (1, "line") ] );
+          ("no mark if all are unkeyed", [ dots ], [], []);
+          ( "the unkeyed marks of a written legend",
+            [ dots ],
+            [ legend "color" ],
+            [ (0, "dots"); (1, "dots") ] );
+        ]
+        (fun (_, marks, guides, expected) ->
+          equal (list (pair int string)) expected (keys marks guides));
+      test "an unkeyed channel draws and fits as the channel does" (fun () ->
+          let f fill =
+            layer [ dot ~x ~y:x ~fill (); legend ~show:false "color" ]
+          in
+          equal drawing (drawn (f (run ()))) (drawn (f (unkeyed (run ())))));
+      test "an unkeyed outline leaves the keys of a fill square" (fun () ->
+          let widths stroke =
+            let seen = ref [] in
+            let m =
+              Mark.v ~name:"dots"
+                ~swatch:(fun r ->
+                  let p = Mark.projection r in
+                  seen :=
+                    (P2.x (Coord.point p 1. 0.) -. P2.x (Coord.point p 0. 0.))
+                    :: !seen;
+                  Picture.empty)
+                [
+                  Mark.bind Role.x x;
+                  Mark.bind Role.fill (run ());
+                  Mark.bind Role.stroke stroke;
+                ]
+                (fun _ -> Picture.empty)
+            in
+            ignore (drawn m);
+            !seen
+          in
+          equal (list near) [ 15.; 15. ] (widths (run ()));
+          equal (list near) [ 8.; 8. ] (widths (unkeyed (run ()))));
     ]
 
 (* varies *)
@@ -721,6 +801,7 @@ let channels =
           index_law;
       ];
     map_ranges;
+    unkeyed_group;
     group "varies"
       [
         prop "varies is whether rows differ along an axis" gen_channel

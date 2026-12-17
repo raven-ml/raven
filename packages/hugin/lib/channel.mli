@@ -91,6 +91,10 @@ val constant : ('d, 'r) t -> 'r option
 val mapping : ('d, 'r) t -> 'r -> 'r
 (** [mapping c] is the composition of the {!map_range} functions of [c]. *)
 
+val keyed : ('d, 'r) t -> bool
+(** [keyed c] is [true] iff [c] holds data and no {!map_range}, {!unkeyed}
+    included, made it: its mark draws keys in the legend of its scale. *)
+
 val edges_axis : ('d, 'r) t -> int option
 (** [edges_axis c] is [Some k] if [c] is [Edges (k, _)] under its maps. *)
 
@@ -151,6 +155,7 @@ val dim :
 val index : ?scale:float Scale.t -> ?title:string -> int -> (float, 'r) t
 val const : 'r -> ('d, 'r) t
 val map_range : ('r -> 'r) -> ('d, 'r) t -> ('d, 'r) t
+val unkeyed : ('d, 'r) t -> ('d, 'r) t
 val edges : ?axis:int -> ('d, 'r) t -> ('d, 'r) t
 
 (** {1:shapes Shapes} *)

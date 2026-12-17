@@ -754,6 +754,9 @@ let build (r : Resolved.t) asks scales =
     let readers =
       List.filter (fun m -> Role.shown_on m.m_use = Some `Legend) f.members
     in
+    let readers =
+      if f.legend then List.filter (fun m -> m.m_keyed) readers else readers
+    in
     let pids =
       match panel_of f.key with
       | Some p -> [ p ]

@@ -762,8 +762,9 @@ let stepped box ~vertical colour levels =
 
 (* [keyers cx s entry] is each mark that draws the key of [entry] in the legend
    of the scale [s], with the indices of its bindings that read [s], in the
-   order of the figure: the marks with a row the entry stands for, one of its
-   category or any on a continuous scale, or every mark if none has one. *)
+   order of the figure: of the marks with a keyed channel, or of all if none has
+   one, those with a row the entry stands for, one of its category or any on a
+   continuous scale, or every one if none has such a row. *)
 let keyers cx s entry =
   let (F f) = cx.ctx.scales.(s) in
   let readers =
@@ -776,7 +777,8 @@ let keyers cx s entry =
     | Channel.Categories -> List.mem entry m.m_entries
     | Channel.Quantities | Channel.Instants -> Option.is_some m.m_hull
   in
-  let marks = match List.filter holds readers with [] -> readers | l -> l in
+  let prefer test l = match List.filter test l with [] -> l | l -> l in
+  let marks = prefer (fun m -> m.m_keyed) readers |> prefer holds in
   let same m m' = Nx.Ptree.Path.equal m.m_occ.mid m'.m_occ.mid in
   let once acc m = if List.exists (same m) acc then acc else m :: acc in
   let reading m =
@@ -785,6 +787,25 @@ let keyers cx s entry =
       readers
   in
   List.fold_left once [] marks |> List.rev_map (fun m -> (m.m_occ, reading m))
+
+(* [tint cx s] is what the colour bar of the scale [s] does to its colours:
+   nothing, unless only channels under [map_range] read [s], whose function it
+   then shows. *)
+let tint cx s =
+  let (F f) = cx.ctx.scales.(s) in
+  let mapping (Figure.B { role; ch; _ }) =
+    let colours : type d r.
+        (d, r) Role.t -> (d, r) Channel.t -> (Color.t -> Color.t) option =
+     fun role ch ->
+      match role.range with Colors -> Some (Channel.mapping ch) | _ -> None
+    in
+    colours role ch
+  in
+  let of_mark (occ, is) =
+    List.find_map (fun i -> mapping (List.nth occ.mark.bindings i)) is
+  in
+  if f.legend then Fun.id
+  else Option.value ~default:Fun.id (List.find_map of_mark (keyers cx s 0))
 
 (* [paint cx notes g] is the picture of the guide [g] but its lines and ticks,
    tagged with its id unless it is a figure title. *)
@@ -796,7 +817,8 @@ let paint cx notes (g : Guide.t) =
     | Label p -> Rows.glyphs (faded cx label_alpha) p.at p.set
     | Line _ | Rules _ | Grid_lines _ -> Picture.empty
     | Bar { box; scale; vertical } -> (
-        let colour = Read.colors cx.ctx scale in
+        let tint = tint cx scale in
+        let colour u = tint (Read.colors cx.ctx scale u) in
         match Read.levels cx.ctx scale with
         | Some levels -> stepped box ~vertical colour levels
         | None ->

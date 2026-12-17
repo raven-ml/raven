@@ -139,6 +139,10 @@ let rec mapping : type d r. (d, r) t -> r -> r = function
   | Edges (_, c) -> mapping c
   | Const _ | Data _ -> Fun.id
 
+let keyed : type d r. (d, r) t -> bool = function
+  | Data _ | Edges _ -> true
+  | Const _ | Map _ -> false
+
 let rec edges_axis : type d r. (d, r) t -> int option = function
   | Edges (a, _) -> Some a
   | Map (_, c) -> edges_axis c
@@ -241,6 +245,10 @@ let dim ?scale ?valid ?title ?labels axis =
 let index ?scale ?title axis = Data { lift = Index axis; spec = scale; title }
 let const v = Const v
 let map_range f c = Map (f, c)
+
+(* One function, so that two channels it makes of one are equal. *)
+let same v = v
+let unkeyed c = map_range same c
 let edges ?(axis = -1) c = Edges (axis, c)
 
 let axis_of shape k =

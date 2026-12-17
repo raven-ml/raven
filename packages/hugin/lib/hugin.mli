@@ -461,7 +461,15 @@ val map_range : ('r -> 'r) -> ('d, 'r) channel -> ('d, 'r) channel
     [~fill:(map_range Color.contrast recall)] paints text that reads on the
     colour [recall] gives its cell. Missing values are not given to [f]: they
     paint their scale's unknown colour. [c] still contributes to its scale's
-    domain, and a scale read only through [map_range] yields no legend. *)
+    domain, but its mark draws no key for it ({!section-guides}), and a scale
+    read only through [map_range] yields no legend unless a {!legend} is written
+    for it, whose colour bar shows the colours [f] gives. *)
+
+val unkeyed : ('d, 'r) channel -> ('d, 'r) channel
+(** [unkeyed c] is [map_range Fun.id c]: it draws as [c] does and contributes to
+    its scale's domain, and its mark draws no key for it. In
+    [layer [ line ~y ~stroke:run (); dot ~x ~y ~fill:(unkeyed run) () ]] the
+    keys of [run] are lines. *)
 
 val kind : ('d, 'r) channel -> 'd Scale.kind option
 (** [kind c] is the kind of the scale that reads the data of [c], or [None] if
@@ -916,28 +924,35 @@ val contour :
     scales if it has axes ({!Coord.cartesian}), an explicit {!axis} taking the
     place of the one it draws, and the axes of the facet scales are the panels'
     headers. Every scale that a role other than a position or a facet reads,
-    other than only through {!map_range}, yields one legend at its scope unless
-    the scope holds an explicit {!legend} for it: a colour bar for a continuous
-    colour scale, stepped at the levels of a stepped scale ({!Scale.linear}),
-    and otherwise one entry per guide value. An entry's key is drawn by the
-    swatch ({!Mark.v}) of each mark that reads the scale and has a row for the
-    entry, one of its category or any row on a continuous scale, dropped rows
-    ({!section-missing}) not counting, or of every mark if none has one: in
-    [layer [ dot ~x ~y ~fill:(strings data) (); line ~y:fit ~stroke:(strings
-     run) () ]], with ["data"] in [data] and ["fit"] in [run], a dot keys
-    ["data"] and a line ["fit"]. The entries are every category of a categorical
-    scale, and about four values of a continuous one: unless its ticks are set
-    or another of its guides needs fewer, the major ticks
-    {!Hugin_kit.Ticks.choose} gives a guide nine labels long with no least
-    spacing, none of which a role of area draws with an area of [0.]. A
-    categorical scale yields no legend when each channel that reads it has the
-    data of a position channel of its mark whose axis is shown in the channel's
-    panels: that axis names the categories already, so bars coloured by their
-    own x category have no legend. A guide is titled by the distinct titles that
-    its explicit axes ({!axis}, one per panel it serves) or legend ({!legend})
-    set, or if they set none, by those of the channels that read its scale, in
-    the order the figure is written, separated by commas, and is untitled if
-    there are none. These rules are defaults ({!section-merging}).
+    other than only through {!map_range} or {!unkeyed}, yields one legend at its
+    scope unless the scope holds an explicit {!legend} for it. A categorical
+    scale yields none when each channel that reads it has the data of a position
+    channel of its mark whose axis is shown in the channel's panels: that axis
+    names the categories already, so bars coloured by their own x category have
+    no legend.
+
+    The legend of a continuous colour scale is a colour bar, stepped at the
+    levels of a stepped scale ({!Scale.linear}). Any other has entries: every
+    category of a categorical scale, and about four values of a continuous one:
+    unless its ticks are set or another of its guides needs fewer, the major
+    ticks {!Hugin_kit.Ticks.choose} gives a guide nine labels long with no least
+    spacing, none of which a role of area draws with an area of [0.].
+
+    The key of an entry is drawn by the swatches ({!Mark.v}) of the marks that
+    read the scale, those that read it only through {!map_range} or {!unkeyed}
+    left out unless every mark does. The key of a category is drawn by those
+    with a row of it, and the key of a value by those with any row, a dropped
+    row ({!section-missing}) not counting; where none has such a row, they all
+    draw it. So where dots of ["data"] and a line of ["fit"] share a colour
+    scale, a dot keys ["data"] and a line ["fit"]. A key shows its mark's own
+    paint, which may be hard to see on the paper: a white line over a dark field
+    has a white key.
+
+    A guide is titled by the distinct titles that its explicit axes ({!axis},
+    one per panel it serves) or legend ({!legend}) set, or if they set none, by
+    those of the channels that read its scale, in the order the figure is
+    written, separated by commas, and is untitled if there are none. These rules
+    are defaults ({!section-merging}).
 
     A guide serving several panels stands beside the smallest panel or grid
     holding them. An axis shared by the panels of a column, for x, or of a row,

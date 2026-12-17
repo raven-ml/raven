@@ -35,23 +35,13 @@ type 'd member = {
   m_use : Role.use;
   m_d : 'd data;
   m_imply : 'd Scale.t option;
+  m_keyed : bool;
   m_hull : ('d * 'd) option;
   m_entries : int list;
 }
 
 type reading =
-  | R : {
-      m : 'd member;
-      kind : 'd kind;
-      mapped : bool;
-      name : string;
-      key : key;
-    }
-      -> reading
-
-let is_map : type d r. (d, r) Channel.t -> bool = function
-  | Map _ -> true
-  | Const _ | Data _ | Edges _ -> false
+  | R : { m : 'd member; kind : 'd kind; name : string; key : key } -> reading
 
 let readings_of pid occ =
   let env = { shares = occ.shares; pending = []; cell = pid } in
@@ -86,11 +76,11 @@ let readings_of pid occ =
                        m_use = b.role.use;
                        m_d = d;
                        m_imply = b.imply;
+                       m_keyed = Channel.keyed b.ch;
                        m_hull = None;
                        m_entries = [];
                      };
                    kind = kind d.lift;
-                   mapped = is_map b.ch;
                    name;
                    key;
                  };
@@ -105,14 +95,14 @@ type group =
       kind : 'd kind;
       members : 'd member list; (* In figure order. *)
       legend : bool;
-          (* A role other than a position or facet reads it without
-             map_range. *)
+          (* A keyed channel reads it through a role other than a position or
+             facet. *)
     }
       -> group
 
 let group readings =
   let add groups (R r) =
-    let legend = Role.shown_on r.m.m_use = Some `Legend && not r.mapped in
+    let legend = Role.shown_on r.m.m_use = Some `Legend && r.m.m_keyed in
     let rec go = function
       | [] ->
           [
@@ -831,12 +821,16 @@ let colour_bar (F f) =
          | _ -> false)
        f.members
 
+(* [listed s] is [true] iff a role with a legend reads [s]. *)
+let listed (F f) =
+  List.exists (fun m -> Role.shown_on m.m_use = Some `Legend) f.members
+
 let check_legends shaped scales =
   let legends = legends shaped in
   List.iter
     (fun (id, (l : guide), key) ->
       let stands (F f) =
-        String.equal f.name l.scale && equal_key f.key key && f.legend
+        String.equal f.name l.scale && equal_key f.key key && listed (F f)
       in
       if not (List.exists stands scales) then
         err "resolve"

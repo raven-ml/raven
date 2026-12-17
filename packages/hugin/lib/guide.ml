@@ -305,11 +305,13 @@ let sized (F f) =
       | Role.Encoding _ | Position _ | Facet _ | Value -> false)
     f.members
 
-(* [stroked s] is [true] iff a channel of [s] is one of a line: its swatches are
-   long enough to show one. *)
+(* [stroked s] is [true] iff a channel the keys of [s] show is one of a line:
+   its swatches are long enough to show one. *)
 let stroked (F f) =
   let line = [ Role.stroke.name; Role.dash.name; Role.width.name ] in
-  List.exists (fun m -> List.mem m.m_role line) f.members
+  List.exists
+    (fun m -> (m.m_keyed || not f.legend) && List.mem m.m_role line)
+    f.members
 
 (* The frame of a side *)
 
