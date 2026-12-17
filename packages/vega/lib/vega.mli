@@ -176,11 +176,16 @@
     one spacing. No two stores read one word of draws, so a compiled step
     computes each store's draws where it stores.
 
-    Float16 cannot hold an average of squared gradients: below its least
-    subnormal, [2^-24], the average is zero, and the steps that keep one divide
-    by its root. {!adam_step}, {!adamw_step}, {!radam_step}, {!lamb_step},
-    {!rmsprop_step}, {!adagrad_step}, {!adan_step} and {!adafactor_step}
-    raise [Invalid_argument] on a float16 leaf. Bfloat16 has float32's range.
+    A step raises [Invalid_argument] on a parameter of 8 or 4 bits. Stored
+    rounded to nearest, it would lose every update below half a spacing, and
+    training would stop with nothing to show it. A frozen one, such as a
+    quantised base under trained adapters, is left out of the structure the step
+    takes ({!section-parts}). Float16 cannot hold an average of squared
+    gradients: below its least subnormal, [2^-24], the average is zero, and the
+    steps that keep one divide by its root. {!adam_step}, {!adamw_step},
+    {!radam_step}, {!lamb_step}, {!rmsprop_step}, {!adagrad_step}, {!adan_step}
+    and {!adafactor_step} raise on a float16 leaf too. Bfloat16 has float32's
+    range.
 
     To follow the float32 trajectory, keep the parameters at float32 and cast
     them to the compute dtype inside the objective: [Rune.grad] then returns

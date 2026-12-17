@@ -437,6 +437,29 @@ let test_lbfgs_checks_the_state_dtypes () =
   rejects "s" Nx.float32 { st with s = recast Nx.float32 st.s };
   rejects "y" Nx.float32 { st with y = recast Nx.float32 st.y }
 
+(* The second of two leaves is narrow. *)
+let narrow_parameters =
+  cases "every step refuses a parameter of 8 or 4 bits"
+    ~id:(fun (Nx.Dtype.Any_float dt) -> Nx.Dtype.name dt)
+    Nx.Dtype.
+      [
+        Any_float Float8_e5m2; Any_float Float8_e4m3fn; Any_float Float4_e2m1fn;
+      ]
+    (fun (Nx.Dtype.Any_float dt) ->
+      let p = Nx.Ptree.(pair tensor tensor) in
+      let x = (Nx.ones Nx.float32 [| 2; 3 |], Nx.ones dt [| 2; 3 |]) in
+      let dtype = Nx.Dtype.name dt in
+      List.iter
+        (fun step ->
+          raises ~msg:step.name
+            (Invalid_argument
+               (Printf.sprintf
+                  "%s: 1: cannot step a %s parameter; keep it at bfloat16 or \
+                   float32 and cast it to %s inside the objective"
+                  step.fn dtype dtype))
+            (fun () -> step.run 1 p x x))
+        steps)
+
 (* A skeleton mismatch raises before any leaf is stepped: the step asks a leaf's
    rule as it steps it, and asks none. *)
 let test_raises_before_stepping () =
@@ -1713,6 +1736,7 @@ let () =
                ];
              group "non-parameter leaves"
                [ non_parameter_leaves; shorter_batch ];
+             group "narrow parameters" [ narrow_parameters ];
              group "purity" [ arguments_unchanged ];
              group "inits" [ inits_are_zero ];
              group "complex leaves"

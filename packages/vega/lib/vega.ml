@@ -216,18 +216,33 @@ let dtype : type w. w wide -> (float, w) Nx.dtype = function
   | F32 -> Nx.float32
   | F64 -> Nx.float64
 
-(* A float16 leaf cannot hold an average of squared gradients: about
-   [(1 - b2) g^2] after Adam's first step, it is below float16's least
-   subnormal, [2^-24], for [|g|] under about [8e-3], and stores zero, where the
-   step divides by its root. Rounding stochastically keeps it unbiased but
-   mostly zero, which [1 / sqrt] does not average away (Li et al., "Memory
-   Efficient Optimizers with 4-bit States", NeurIPS 2023, §4.1, the
-   zero-point problem). Bfloat16 has float32's range. *)
-let refuse_float16 fn path =
-  invalid_argf
-    "%s: %s: float16 cannot hold the average of squared gradients; use \
-     bfloat16 parameters, or float32 ones cast to float16 inside the objective"
-    fn (describe path)
+(* Whether a step takes a parameter of dtype [dt]. An 8- or 4-bit store rounds
+   to nearest, which loses every update below half a spacing, an eighth of a
+   float8_e5m2 parameter at worst: training stops and nothing shows it.
+
+   A float16 leaf cannot hold an average of squared gradients: about [(1 - b2)
+   g^2] after Adam's first step, it is below float16's least subnormal, [2^-24],
+   for [|g|] under about [8e-3], and stores zero, where the step divides by its
+   root. Rounding stochastically keeps it unbiased but mostly zero, which [1 /
+   sqrt] does not average away (Li et al., "Memory Efficient Optimizers with
+   4-bit States", NeurIPS 2023, §4.1, the zero-point problem). Bfloat16 has
+   float32's range. *)
+let steps (type b) ~squared (dt : (float, b) Nx.dtype) =
+  match dt with
+  | Bfloat16 | Float32 | Float64 -> true
+  | Float16 -> not squared
+  | Float8_e5m2 | Float8_e4m3fn | Float4_e2m1fn -> false
+
+let check_dtype (type a b d) fn ~squared path (x : (a, b, d) Nx.t) =
+  let dt = Nx.dtype x in
+  match Nx.Dtype.kind dt with
+  | Float when not (steps ~squared dt) ->
+      let name = Nx.Dtype.name dt in
+      invalid_argf
+        "%s: %s: cannot step a %s parameter; keep it at bfloat16 or float32 \
+         and cast it to %s inside the objective"
+        fn (describe path) name name
+  | Float | Complex | Signed | Unsigned | Boolean -> ()
 
 (* [leafwise fn p ~counter ~params ~grads parts ~f] steps [params] leaf by leaf.
    [parts] are the state's values of the parameters' skeleton, each with its
@@ -238,10 +253,10 @@ let refuse_float16 fn path =
    at the leaf's dtype, a half one with draws keyed by [counter]. [leaf] is read
    for its shape and dtype alone: a step asks its rules with them ([asks]). A
    part [f] returns as it took it, or as the gradient, is the input itself, with
-   nothing drawn. With [squared], the parts average squared gradients and a
-   float16 leaf raises. At a leaf of shape [shape], where the parts have the
-   shapes [held], they must have the shapes [shapes shape held], by default
-   [shape] each.
+   nothing drawn. With [squared], the parts average squared gradients. A leaf
+   whose dtype the step does not take raises ([check_dtype]). At a leaf of shape
+   [shape], where the parts have the shapes [held], they must have the shapes
+   [shapes shape held], by default [shape] each.
 
    A complex leaf steps as its real and imaginary parts, two real coordinates
    per element, stacked along a new first axis: [f] sees the leaf of real
@@ -271,9 +286,6 @@ let leafwise ?(squared = false)
   let parts' = Array.map (fun _ -> ref []) parts in
   let base = base counter in
   let real (type b w) path (w : w wide) (x : (float, b, _) Nx.t) g s =
-    (match Nx.dtype x with
-    | Float16 when squared -> refuse_float16 fn path
-    | _ -> ());
     let wide = dtype w in
     let g' = Nx.cast wide g and s' = Array.map (Nx.cast wide) s in
     let x', t = f path x w (Nx.cast wide x) g' s' in
@@ -308,6 +320,7 @@ let leafwise ?(squared = false)
     | (Signed | Unsigned | Boolean), _ -> (x, s)
   in
   let update path x =
+    check_dtype fn ~squared path x;
     let g = take fn "the gradients" path x grads in
     let s = Array.map (fun (name, rest) -> take fn name path x rest) leaves in
     if updates x then begin
@@ -1437,6 +1450,7 @@ let lbfgs_step p ~lr grads st =
   in
   Nx.Ptree.fold p
     (fun path x () ->
+      check_dtype fn ~squared:false path x;
       let check shape (name, rest) =
         check_shape fn name path shape (take fn name path x rest)
       in

@@ -882,9 +882,8 @@ let float16_refused =
       raises
         (Invalid_argument
            (name
-          ^ ": the root: float16 cannot hold the average of squared \
-             gradients; use bfloat16 parameters, or float32 ones cast to \
-             float16 inside the objective"))
+          ^ ": the root: cannot step a float16 parameter; keep it at bfloat16 \
+             or float32 and cast it to float16 inside the objective"))
         (fun () -> step (Nx.ones Nx.float16 [| 3 |])))
 
 (* The rate is 0.1, and LARS's trust coefficient 1, so that a move exceeds

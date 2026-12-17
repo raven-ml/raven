@@ -610,10 +610,12 @@ Ported one for one, these behave differently:
   becomes `0.8999999985098839`, where alpha3 gave `0.9`. A rate exact at
   float64 is
   `let r = Nx.scalar Nx.float64 0.1 in fun t -> Nx.place (Nx.beside t) r`.
-- `adam_step`, `adamw_step`, `rmsprop_step` and `adagrad_step` raise
-  `Invalid_argument` on a float16 parameter. alpha3 stepped it at float16, where
-  `eps` rounds to zero and an element whose squared gradients underflow becomes
-  NaN or infinite. Keep the parameters at float32 and cast them in the loss.
+- Every step raises `Invalid_argument` on a float8 parameter, where alpha3
+  rounded updates below half a spacing away. `adam_step`, `adamw_step`,
+  `rmsprop_step` and `adagrad_step` raise on a float16 one too. alpha3 stepped
+  it at float16, where `eps` rounds to zero and an element whose squared
+  gradients underflow becomes NaN or infinite. Keep the parameters at float32
+  and cast them in the loss.
 - A step raises `Invalid_argument` on a gradient of another shape than its
   parameter, naming the parameter's path. alpha3 broadcast one against the
   other, so a gradient of shape `[4; 2; 3]` turned a parameter of shape
