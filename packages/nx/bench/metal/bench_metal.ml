@@ -77,7 +77,7 @@ let fresh_device () =
   Gc.full_major ();
   device ()
 
-let seconds () = float (Rig.Profile.now ()) *. 1e-9
+let seconds () = float (Rig_clock.now ()) *. 1e-9
 
 (* An idle GPU takes about 1.2 s of work to reach its clock on an M1 Max, and a
    timed run starts idle: a row timed before then reads high (a 5.5 ms call read
@@ -225,8 +225,8 @@ let launches patterns =
 
 (* This process's first calls, of zeroed operands that no kernel wrote. *)
 let first () =
-  let ms t = float (Rig.Profile.now () - t) /. 1e6 in
-  let t = Rig.Profile.now () in
+  let ms t = float (Rig_clock.now () - t) /. 1e6 in
+  let t = Rig_clock.now () in
   let g = device () in
   Printf.printf "open: %.1f ms\n%!" (ms t);
   let timed what dt =
@@ -241,7 +241,7 @@ let first () =
     in
     let sa, sb, sy = Rows.shapes c in
     let a = zeros sa and b = zeros sb and dst = zeros sy in
-    let t = Rig.Profile.now () in
+    let t = Rig_clock.now () in
     Rows.done_ what (Rows.contract_on (module Nx_metal) c dst a b);
     Rows.wait_all [ dst ] ();
     Printf.printf "%s: %.1f ms\n%!" what (ms t)
@@ -254,7 +254,7 @@ let first () =
   let scan what name =
     let r = List.find (fun (r : Rows.row) -> r.name = name) Rows.all in
     let p = r.make ~check:false g in
-    let t = Rig.Profile.now () in
+    let t = Rig_clock.now () in
     calls p.run p.wait ~count:1;
     Printf.printf "%s: %.1f ms\n%!" what (ms t)
   in

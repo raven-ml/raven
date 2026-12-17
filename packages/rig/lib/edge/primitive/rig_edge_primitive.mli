@@ -3,9 +3,9 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** The OCaml primitives of [rig_edge.h]: the host's clock and page size,
-    rig's array of timeline words, the count of the locks a thread holds
-    and its signal mask, which rig, its drivers and their C share.
+(** The OCaml primitives of [rig_edge.h]: the host's page size, rig's array of
+    timeline words, the count of the locks a thread holds and its signal mask,
+    which rig, its drivers and their C share.
 
     Each value calls the C function of [rig_edge.h] it names, declared once
     with the attributes that function allows. A library calls these and
@@ -20,20 +20,6 @@
     a driver counts a lock and when it blocks signals. *)
 
 (** {1:host Host and words} *)
-
-external now : unit -> (int[@untagged])
-  = "caml_rig_edge_now_byte" "caml_rig_edge_now"
-[@@noalloc]
-(** [now ()] is the host's clock ([rig_now_ns]): nanoseconds of the system's
-    monotonic clock from an unspecified start, so only differences and
-    comparisons of its values mean anything. Whether time the system sleeps
-    counts depends on the system. It does not count on Linux and macOS. It
-    counts on Windows and OpenBSD, where a deadline may pass during a sleep. On
-    a system without a monotonic clock, [now ()] is the time of day, which a
-    step of the wall clock moves, backwards included.
-
-    It is the clock of [Rig.Profile.now], and a driver writes a value's times
-    and measures its waits on it ({!Rig_edge.section-calls}). *)
 
 external page_bytes : unit -> (int[@untagged])
   = "caml_rig_edge_page_bytes_byte" "caml_rig_edge_page_bytes"

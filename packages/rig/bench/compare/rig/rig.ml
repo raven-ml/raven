@@ -101,7 +101,7 @@ let first device driver path =
   let a = floats device 41. and b = floats device 1. in
   let out = floats device nan in
   Point.wait (adder device driver image a b out ());
-  let completed = Profile.now () in
+  let completed = Rig_clock.now () in
   check out 42.;
   completed
 
@@ -116,7 +116,7 @@ let fit device driver path =
 (* The timer covers opening each file, allocating its device buffer and the
    completed copy; the check reads every byte back after it. *)
 let load device paths =
-  let started = Profile.now () in
+  let started = Rig_clock.now () in
   let loaded =
     List.map (fun path ->
         let source = Rig_disk.buffer (get (Rig_disk.of_file path)) in
@@ -125,7 +125,7 @@ let load device paths =
         (source, destination))
       paths
   in
-  let elapsed = Profile.now () - started in
+  let elapsed = Rig_clock.now () - started in
   let chunk = 4 * 1024 * 1024 in
   let expected = Buffer.create host chunk and actual = Buffer.create host chunk in
   List.iter (fun (source, destination) ->
@@ -159,12 +159,12 @@ let add device driver calls path =
     fill a 41.;
     fill out nan;
     Unix.sleepf idle;
-    let started = Profile.now () in
+    let started = Rig_clock.now () in
     for i = 0 to calls - 1 do
       let point = if i mod 2 = 0 then forward () else backward () in
       if i = calls - 1 then Point.wait point
     done;
-    let elapsed = Profile.now () - started in
+    let elapsed = Rig_clock.now () - started in
     check (if calls mod 2 = 0 then a else out) (float_of_int (41 + calls));
     elapsed
   in

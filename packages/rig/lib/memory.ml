@@ -396,7 +396,7 @@ let note d =
   if Profile.enabled () then
     Profile.record
       (Allocation
-         { device = d; time = Profile.now (); allocated = allocated d })
+         { device = d; time = Rig_clock.now (); allocated = allocated d })
 
 (* Driver calls *)
 

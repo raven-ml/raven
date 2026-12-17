@@ -62,8 +62,8 @@ val signals : int list -> unit
 
 val wait : ?until:int -> Line.reader list -> unit
 (** [wait ~until rs] returns once a reader of [rs] has bytes or its end, a
-    signal of {!val-signals} came, or the time is [until] on [Rig.Profile.now]'s
-    clock (defaults to never). *)
+    signal of {!val-signals} came, or the time is [until], a time of
+    {!Rig_clock} (defaults to never). *)
 
 val interrupted : unit -> int option
 (** [interrupted ()] is the first interrupt the process got, at the first call

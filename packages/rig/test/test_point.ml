@@ -190,7 +190,7 @@ let sleep_starts p =
   let starts = ref [] in
   let rec hook () =
     P.before p "sleep" (fun () ->
-        starts := Rig.Profile.now () :: !starts;
+        starts := Rig_clock.now () :: !starts;
         hook ())
   in
   hook ();
@@ -206,9 +206,9 @@ let wait_for_late ns =
   let pt = submit (empty d) in
   P.stall p max_int;
   let starts = sleep_starts p in
-  let t0 = Rig.Profile.now () in
+  let t0 = Rig_clock.now () in
   let answer = Rig.Point.wait_for ~ns pt in
-  let waited = Rig.Profile.now () - t0 in
+  let waited = Rig_clock.now () - t0 in
   let late = List.filter (fun t -> t >= t0 + ns) !starts in
   equal ~msg:"the answer" reach false answer;
   at_least ~msg:"the wait, in ns" int ~than:ns waited;
@@ -242,9 +242,9 @@ let test_wait_for_unbounded (ns, stalls) =
   let d, p = P.open_ (fresh "unbounded") in
   let pt = submit (empty d) in
   P.stall p stalls;
-  let t0 = Rig.Profile.now () in
+  let t0 = Rig_clock.now () in
   let answer = Rig.Point.wait_for ~ns pt in
-  let waited = Rig.Profile.now () - t0 in
+  let waited = Rig_clock.now () - t0 in
   equal ~msg:"the answer" reach true answer;
   at_least ~msg:"the wait, in ns" int ~than:(stalls * still_ns) waited;
   equal ~msg:"sleeps" int (stalls + 1) (P.sleeps p);

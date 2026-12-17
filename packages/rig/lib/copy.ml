@@ -38,7 +38,7 @@ let asking () = if Profile.enabled () then Profile.active () else []
 
 (* The host clock when a copy recorded in [ps] is asked, and [0] for one that
    no profile records. *)
-let asked ps = match ps with [] -> 0 | _ -> Profile.now ()
+let asked ps = match ps with [] -> 0 | _ -> Rig_clock.now ()
 
 (* Records in [ps] the host's transfer of [bytes] from [src] to [dst] asked at
    [start], which it sees done now, between the devices their memory counts
@@ -55,7 +55,7 @@ let record ps src dst bytes start =
              bytes;
              point = None;
              start;
-             stop = Profile.now ();
+             stop = Rig_clock.now ();
            })
 
 (* Boxes *)

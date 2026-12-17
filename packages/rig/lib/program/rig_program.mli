@@ -406,12 +406,10 @@ val time : loaded -> frame -> int array
     timed, and returns once that work is done. It is, for each of [p]'s steps in
     step order, the time in nanoseconds its device took for the step's work:
     from when the device started the work of the step's submission to when it
-    ended it, on the host's clock ({!Rig.Profile.now}), as exact as the device's
-    driver correlates the device's clock with the host's, which its interface
-    states. A step whose device did not time its work, as its driver's interface
-    states, has [-1]. A step with no work to time, a [Move], a [Send] or a
-    [Submit] whose submission has no parts, has [0], and a timed step may have
-    [0] too.
+    ended it, as exact as the device's driver states in its interface. A step
+    whose device did not time its work, as that interface states, has [-1]. A
+    step with no work to time, a [Move], a [Send] or a [Submit] whose submission
+    has no parts, has [0], and a timed step may have [0] too.
 
     Only the submits of the run's steps are timed, so other runs and domains
     pay nothing for it. Timing costs each device what its driver's interface

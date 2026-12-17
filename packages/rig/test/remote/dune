@@ -43,6 +43,7 @@
   (glob_files ../fixtures/*.o))
  (libraries
   rig
+  rig_clock
   rig_edge
   rig_remote
   rig_remote_proxy

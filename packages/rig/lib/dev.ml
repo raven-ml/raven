@@ -756,7 +756,7 @@ let failure () =
 let bounded (d : device) w ~still_ms hang =
   let w = Int.max w (word d) in
   let l = d.live in
-  let now = Rig_edge_primitive.now () and p = l.progress in
+  let now = Rig_clock.now () and p = l.progress in
   let idle = committed d <= w || c_waits_in_queue l.c in
   if idle || p.idle || p.seen <> w then begin
     l.progress <- { seen = w; idle; since = now };
@@ -868,8 +868,8 @@ let[@poll error] restart (l : live) seen m now =
     true
   end
 
-(* How long, in whole ms, [d]'s word has stood at [w] as of [now], in ns on
-   [Rig_edge_primitive.now]'s clock, by [d]'s still clock. The clock runs in
+(* How long, in whole ms, [d]'s word has stood at [w] as of [now], a time
+   of [Rig_clock], by [d]'s still clock. The clock runs in
    ns, so it reads [still_ms] only once that much time has passed. A read
    above the clock's restarts it: the word moved, or work came to a device
    whose word had reached all its work. A read at or below it, the same
@@ -904,7 +904,7 @@ let look_at_producers d =
       if not (is_lost p) then
         try
           let w = word p in
-          if observe p w (Rig_edge_primitive.now ()) >= still_ms then
+          if observe p w (Rig_clock.now ()) >= still_ms then
             sleep p ~seen:w ~still_ms:0
         with Lost _ -> ())
     (c_producers d.live.c)
@@ -912,14 +912,14 @@ let look_at_producers d =
 (* Reads [d]'s word until it reaches [v] or the clock [until]: the word. *)
 let rec spin_held (d : device) v until =
   let w = slot_word d in
-  if w >= v || Rig_edge_primitive.now () >= until then w
+  if w >= v || Rig_clock.now () >= until then w
   else begin
     Domain.cpu_relax ();
     spin_held d v until
   end
 
 (* Waits for [d]'s value [v] until the word reads it, [d] is lost, or the
-   clock passes [until], in ns on [Rig_edge_primitive.now]'s clock: whether
+   clock passes [until], a time of [Rig_clock]: whether
    it ended before [until]. Until [v] is committed, each round commits [d]'s
    work unless another holds [d]'s turn throughout the still interval, such
    as a submit blocked in its driver, whose earlier work runs without another
@@ -934,14 +934,14 @@ let rec wait_from d v until =
   let w = word d in
   if is_lost d then true
   else if w >= v then begin
-    ignore (observe d w (Rig_edge_primitive.now ()) : int);
+    ignore (observe d w (Rig_clock.now ()) : int);
     true
   end
   else begin
     if committed d < v then ignore (commit_once d : bool);
-    let still = observe d w (Rig_edge_primitive.now ()) in
+    let still = observe d w (Rig_clock.now ()) in
     if still >= still_ms then look_at_producers d;
-    let left = until - Rig_edge_primitive.now () in
+    let left = until - Rig_clock.now () in
     if left <= 0 then false
     else begin
       let ms = Int.min still_ms (((left - 1) / 1_000_000) + 1) in
@@ -951,7 +951,7 @@ let rec wait_from d v until =
       | Store when l.own || still >= still_ms ->
           sleep d ~seen:w ~still_ms:ms
       | Store ->
-          let held = Int.min until (Rig_edge_primitive.now () + held_ns) in
+          let held = Int.min until (Rig_clock.now () + held_ns) in
           if spin_held d v held < v then
             ignore (c_spin l.c v (Int.min (still_ms - still) ms)));
       wait_from d v until

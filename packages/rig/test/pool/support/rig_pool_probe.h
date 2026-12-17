@@ -13,7 +13,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#include "rig_edge.h"
+#include "rig_clock.h"
 
 /* The nanoseconds a probe body waits for another call, which rig_pool.h
    forbids, before it gives up: half the test's limit, WINDTRAP_TIMEOUT

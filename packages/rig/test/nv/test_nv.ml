@@ -1289,12 +1289,12 @@ let chain_release () =
   let e =
     S.chained l k (copies @ [ ("empty", 1, []) ]) ~release:(address word, 7)
   in
-  let t0 = Rig.Profile.now () in
+  let t0 = Rig_clock.now () in
   let p = S.submit t [| S.words e |] in
   while H.get64 (host word) <> 7 do
     Domain.cpu_relax ()
   done;
-  let waited = Rig.Profile.now () - t0 in
+  let waited = Rig_clock.now () - t0 in
   List.iteri
     (fun i d ->
       equal int ~msg:(strf "copy %d's first byte that differs" i) (-1)
@@ -2249,8 +2249,8 @@ let locals_growth_held () =
   in
   (* 20 ms, watched here rather than by [still], so that both domains end before
      any check fails. *)
-  let t0 = Rig.Profile.now () in
-  while Rig.Profile.now () - t0 < 20_000_000 && not (Atomic.get ended) do
+  let t0 = Rig_clock.now () in
+  while Rig_clock.now () - t0 < 20_000_000 && not (Atomic.get ended) do
     Domain.cpu_relax ()
   done;
   let ended_early = Atomic.get ended in
@@ -3834,9 +3834,9 @@ let busy_after_work () =
   if S.path () <> Some Kernel then
     skip ~reason:"no GPU that NVIDIA's kernel driver holds" ();
   S.with_ @@ fun t ->
-  let submitted = Rig.Profile.now () in
+  let submitted = Rig_clock.now () in
   Rig.Point.wait (S.submit_work t [ S.spin t ~ns:busy_ns ]);
-  let window = Float.of_int (Rig.Profile.now () - submitted) /. 1e9 in
+  let window = Float.of_int (Rig_clock.now () - submitted) /. 1e9 in
   let u =
     require_ok ~pp:Format.pp_print_string (Rig_nv_nvidia.usage ~window 0)
   in

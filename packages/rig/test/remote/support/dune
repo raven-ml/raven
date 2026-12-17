@@ -23,7 +23,7 @@
 (executables
  (names controller launched)
  (modules controller launched)
- (libraries rig rig_remote rig_support unix))
+ (libraries rig rig_clock rig_remote rig_support unix))
 
 (executable
  (name two)

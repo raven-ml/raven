@@ -1022,7 +1022,7 @@ let device_order (module G : Gpu) () =
    the first queue, alone, and before or after a copy beside it; and a copy
    alone. *)
 let spans (module G : Gpu) () =
-  let opened = Rig.Profile.now () in
+  let opened = Rig_clock.now () in
   G.with_ @@ fun t ->
   let f = G.D.facts t.g in
   let late = 20_000_000 and n = 4096 in
@@ -1043,11 +1043,11 @@ let spans (module G : Gpu) () =
   in
   let span (what, lasts, ws) =
     let ws = ws () in
-    let t0 = Rig.Profile.now () in
+    let t0 = Rig_clock.now () in
     let (), events =
       Rig.Profile.take (fun () -> Rig.Point.wait (submit t.d ws ~uses))
     in
-    let t1 = Rig.Profile.now () in
+    let t1 = Rig_clock.now () in
     let spans =
       List.filter_map
         (function
@@ -1074,9 +1074,9 @@ let spans (module G : Gpu) () =
    the wait, up to the error [clock_error] states for a device [opened] then,
    and lasts at least [lasts]. *)
 let within d ~opened ~lasts clock_error what submit =
-  let t0 = Rig.Profile.now () in
+  let t0 = Rig_clock.now () in
   let (), events = Rig.Profile.take (fun () -> Rig.Point.wait (submit ())) in
-  let t1 = Rig.Profile.now () in
+  let t1 = Rig_clock.now () in
   match
     List.filter_map
       (function
@@ -1107,7 +1107,7 @@ let spin_ns = 100_000
    with time, 1.2 s later, as the clock drifts; and once [G.age] makes the
    device measure its clock again, at the new measure and right after. *)
 let spans_after_measure (module G : Gpu) () =
-  let opened = Rig.Profile.now () in
+  let opened = Rig_clock.now () in
   G.with_ @@ fun t ->
   let s, buffers, args = Rig_gpu_support.prepare t.d [ G.spin t ~ns:spin_ns ] in
   let within = within t.d ~opened ~lasts:spin_ns G.clock_error in
@@ -1131,7 +1131,7 @@ let spans_after_measure (module G : Gpu) () =
    submissions profiled after it each lie within their profile's window, up
    to the error the driver states. *)
 let spans_after_stop (module G : Gpu) () =
-  let opened = Rig.Profile.now () in
+  let opened = Rig_clock.now () in
   G.with_ @@ fun t ->
   let n = 64 in
   let src = filled ~memory:(both t.d) t.d (pattern n 5) in
@@ -1900,14 +1900,14 @@ let long_work (module G : Gpu) () =
   let ns = 1_000_000_000 in
   let p = G.spin t ~ns in
   Rig.Point.wait (empty_point t.d);
-  let start = Rig.Profile.now () in
+  let start = Rig_clock.now () in
   let done_ = submit t.d [ p ] ~uses:[] in
   let v = Rig.Point.value done_ in
   let cpu = Sys.time () in
   for _ = 1 to 10 do
     G.D.sleep t.g ~seen:(v - 1) ~still_ms:50;
     let word = G.signaled t.g in
-    if Rig.Profile.now () - start < ns then
+    if Rig_clock.now () - start < ns then
       equal int ~msg:"the word while the work runs" (v - 1) word
   done;
   less float_exact ~msg:"CPU seconds of 10 sleeps of 50 ms" ~than:0.25
@@ -2078,14 +2078,14 @@ let given_up (module G : Gpu) () =
   let loser =
     Domain.spawn (fun () ->
         Unix.sleepf 0.1;
-        let at = Rig.Profile.now () in
+        let at = Rig_clock.now () in
         Rig.lose t.d why;
         at)
   in
   let raised =
     match Rig.Point.wait p with
     | () -> None
-    | exception Rig.Lost (_, w) -> Some (w, Rig.Profile.now ())
+    | exception Rig.Lost (_, w) -> Some (w, Rig_clock.now ())
   in
   let lost_at = Domain.join loser in
   (match raised with
@@ -2118,13 +2118,13 @@ let holds (module G : Gpu) (t : G.t) point ~after go =
   let early = Atomic.make None in
   let sampler =
     Domain.spawn (fun () ->
-        let t0 = Rig.Profile.now () in
+        let t0 = Rig_clock.now () in
         let started = ref false in
         while not (Atomic.get finished) do
           let x = read () in
           if Rig.signaled pd < vp && x <> old then
             Atomic.set early (Some "the work ran before the producer's value");
-          if (not !started) && Rig.Profile.now () - t0 > 20_000_000 then begin
+          if (not !started) && Rig_clock.now () - t0 > 20_000_000 then begin
             started := true;
             go ()
           end;

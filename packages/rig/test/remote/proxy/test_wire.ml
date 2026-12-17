@@ -649,7 +649,7 @@ type side = Dialing | Accepting
 let against side behave =
   let d, a = connected () in
   let mine, theirs = match side with Dialing -> (d, a) | Accepting -> (a, d) in
-  let t0 = Rig_edge_primitive.now () in
+  let t0 = Rig_clock.now () in
   let peer =
     spawn (fun () ->
         Fun.protect
@@ -669,7 +669,7 @@ let against side behave =
         | Accepting ->
             Result.map ignore (Wire.accept mine ~key ~admit:(fun _ -> Ok ())))
   in
-  let took = Float.of_int (Rig_edge_primitive.now () - t0) /. 1e9 in
+  let took = Float.of_int (Rig_clock.now () - t0) /. 1e9 in
   (Result.is_error r, took, peer ())
 
 let gives_up cases () =
@@ -709,8 +709,8 @@ let peers =
         trickle d (String.make proof_size 'p') );
   ]
 
-(* [within] seconds from now on [Rig_edge_primitive.now]'s clock. *)
-let after within = Rig_edge_primitive.now () + Float.to_int (within *. 1e9)
+(* The time of [Rig_clock] [within] seconds from now. *)
+let after within = Rig_clock.now () + Float.to_int (within *. 1e9)
 
 (* The dialing end's thread is held [hold] seconds, past its wait for the
    answer, which the accepting end sends meanwhile, as a stalled process is: the
@@ -758,12 +758,12 @@ let until_bounds () =
   Fun.protect
     ~finally:(fun () -> List.iter Unix.close [ d; a ])
     (fun () ->
-      let t0 = Rig_edge_primitive.now () in
+      let t0 = Rig_clock.now () in
       let r =
         Wire.dial ~until:(after within) d ~key ~self:Wire.Controller
           ~peer:(Wire.Agent 1)
       in
-      let took = Float.of_int (Rig_edge_primitive.now () - t0) /. 1e9 in
+      let took = Float.of_int (Rig_clock.now () - t0) /. 1e9 in
       is_error r;
       at_least ~msg:"seconds the dial took" float_exact ~than:within took;
       less ~msg:"seconds the dial took" float_exact ~than:(within +. late) took)

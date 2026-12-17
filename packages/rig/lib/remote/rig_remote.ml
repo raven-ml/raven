@@ -324,10 +324,10 @@ let join job ~silence agents ms =
     Agent.change ended
   in
   let threads = List.mapi (fun i m -> Agent.spawn (ask i) m) ms in
-  let until = Rig_edge_primitive.now () + Float.to_int (join_answer_s *. 1e9) in
+  let until = Rig_clock.now () + Float.to_int (join_answer_s *. 1e9) in
   let rec wait () =
     let n = Agent.count ended in
-    let late = Rig_edge_primitive.now () >= until in
+    let late = Rig_clock.now () >= until in
     let unanswered =
       List.filteri (fun i _ -> Option.is_none (Atomic.get answers.(i))) ms
     in

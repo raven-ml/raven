@@ -1,0 +1,12 @@
+; rig's time base: the host's clock, for OCaml (rig_clock.mli) and for C
+; (rig_clock.h).
+
+(library
+ (name rig_clock)
+ (public_name rig.clock)
+ (install_c_headers rig_clock)
+ (foreign_stubs
+  (language c)
+  (names rig_clock_stubs)
+  (flags
+   (:standard -DRIG_CLOCK_EXTERN=extern))))

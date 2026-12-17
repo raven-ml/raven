@@ -1097,15 +1097,15 @@ let registry_is_the_process () =
 let spin_ns = 100_000
 
 let spans_after_measure () =
-  let opened = Rig.Profile.now () in
+  let opened = Rig_clock.now () in
   S.with_ @@ fun t ->
   let within what =
-    let t0 = Rig.Profile.now () in
+    let t0 = Rig_clock.now () in
     let (), events =
       Rig.Profile.take (fun () ->
           Rig.Point.wait (S.submit_work t [ S.spin t ~ns:spin_ns ]))
     in
-    let t1 = Rig.Profile.now () in
+    let t1 = Rig_clock.now () in
     let error = S.clock_error ~since:(t1 - opened) in
     match
       List.filter_map

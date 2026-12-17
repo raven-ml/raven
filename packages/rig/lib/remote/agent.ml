@@ -215,9 +215,9 @@ let dial_tcp ~s host port =
   match resolve host port with
   | Error _ as e -> e
   | Ok addr -> (
-      let until = Rig_edge_primitive.now () + Float.to_int (s *. 1e9) in
+      let until = Rig_clock.now () + Float.to_int (s *. 1e9) in
       let rec finish fd =
-        let left = Int.max 0 (until - Rig_edge_primitive.now ()) in
+        let left = Int.max 0 (until - Rig_clock.now ()) in
         match Wire.ready [ fd ] `Write (Float.of_int left /. 1e9) with
         | exception Unix.Unix_error (Unix.EINTR, _, _) -> finish fd
         | None -> Error (strf "no answer within %.0f s" s)
@@ -825,10 +825,10 @@ let join s agents =
   let a = s.agent in
   if s.self > List.length agents then
     raise (Refused (strf "the job has no agent %d" s.self));
-  let until = Rig_edge_primitive.now () + Float.to_int (join_s *. 1e9) in
+  let until = Rig_clock.now () + Float.to_int (join_s *. 1e9) in
   let late name = strf "%s: no answer within %.0f s" name join_s in
   let dial j ({ name; host; port } : Wire.agent) =
-    let left = until - Rig_edge_primitive.now () in
+    let left = until - Rig_clock.now () in
     if left <= 0 then Error (late name)
     else
       match dial_tcp ~s:(Float.of_int left /. 1e9) host port with
@@ -925,7 +925,7 @@ let join s agents =
   in
   let rec await_before () =
     let n = unaccepted () in
-    if n >= 0 && Rig_edge_primitive.now () < until then begin
+    if n >= 0 && Rig_clock.now () < until then begin
       unblocked (await a.changes) n;
       await_before ()
     end

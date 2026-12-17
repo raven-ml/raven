@@ -39,9 +39,9 @@ val set_object : engine -> int -> Template.t
     {!Qmd.type-release}) also writes a stamp into the 8 bytes at [addr + 8], and
     its [addr] must be 16-byte aligned. The stamp is the GPU's timer in
     nanoseconds, an unsigned 64-bit integer in little-endian order. The timer is
-    a clock of the GPU: a reader converts its times to the host clock
-    ([CLOCK_MONOTONIC]) by the offset between the two, measured with a stamp the
-    GPU writes between two readings of the host clock. *)
+    a clock of the GPU: a reader converts its times to the host's clock
+    ([Rig_clock]) by the offset between the two, measured with a stamp the GPU
+    writes between two readings of the host's clock. *)
 
 val acquire : Template.operand -> Template.operand -> Template.t
 (** [acquire addr v] stops the channel until the semaphore [w] at [addr] is at

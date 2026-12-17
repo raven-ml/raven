@@ -19,15 +19,6 @@
 
 /* Host and words */
 
-intnat caml_rig_edge_now(value unit) {
-  (void)unit;
-  return (intnat)rig_now_ns();
-}
-
-value caml_rig_edge_now_byte(value unit) {
-  return Val_long(caml_rig_edge_now(unit));
-}
-
 intnat caml_rig_edge_page_bytes(value unit) {
   (void)unit;
   return (intnat)rig_page_bytes();

@@ -20,6 +20,7 @@
 #define CAML_NAME_SPACE
 #include <caml/misc.h>
 
+#include "rig_clock.h"
 #include "rig_edge.h"
 
 #define NS_PER_S UINT64_C(1000000000)

@@ -200,8 +200,8 @@ let fall d n =
   before.free - held.free
 
 let still ?msg w x f ~ms =
-  let t0 = Rig.Profile.now () in
-  while Rig.Profile.now () - t0 < ms * 1_000_000 do
+  let t0 = Rig_clock.now () in
+  while Rig_clock.now () - t0 < ms * 1_000_000 do
     equal ?msg w x (f ())
   done
 

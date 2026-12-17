@@ -400,7 +400,7 @@ let train (type d) ~(params_at : d Nx.Placement.t)
       let i = (p / size) + 1 in
       if i = timed then begin
         start := Unix.gettimeofday ();
-        from := Rig.Profile.now ()
+        from := Rig_clock.now ()
       end;
       let loss, state = step w (key_at i) (Nx.Ptree.donate s state) in
       if !loss_first then report i loss;

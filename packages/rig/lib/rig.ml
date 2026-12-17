@@ -76,15 +76,10 @@ module Point = struct
 
   let reached = Dev.reached_point
 
-  (* [now + ns] saturates: an [ns] near [max_int] would wrap and answer at
-     once. *)
   let wait_for ~ns p =
     Dev.check_held "Point.wait_for";
     if ns <= 0 then Dev.reached_point p
-    else
-      let now = Rig_edge_primitive.now () in
-      let until = if ns > max_int - now then max_int else now + ns in
-      Dev.wait_point_by 0 true p until
+    else Dev.wait_point_by 0 true p (Rig_clock.after ns)
 
   (* A device's base is a value of its slot's earlier devices, which may be a
      lost device's dropped point: with nothing submitted since, the point is

@@ -2085,10 +2085,10 @@ let nap () =
 let sleep (T d) ~seen ~still_ms =
   if read_word d.self = seen then begin
     (live d).path.check ();
-    let until = Rig_edge_primitive.now () + (still_ms * 1_000_000) in
+    let until = Rig_clock.now () + (still_ms * 1_000_000) in
     let more = ref true in
     while !more && read_word d.self = seen && not (notified d) do
-      if Rig_edge_primitive.now () >= until then more := false else nap ()
+      if Rig_clock.now () >= until then more := false else nap ()
     done;
     if notified d then check_faults d
   end

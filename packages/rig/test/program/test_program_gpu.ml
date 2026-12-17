@@ -144,7 +144,7 @@ let same_bytes (module Gpu : Gpu) () =
    times sections of rig_cuda.mli, rig_nv.mli, rig_metal.mli and rig_amd.mli
    state, so no time is [-1]. *)
 let timed (module Gpu : Gpu) () =
-  let opened = Rig.Profile.now () in
+  let opened = Rig_clock.now () in
   Gpu.with_ @@ fun t ->
   let d = t.d in
   let binary = launches (module Gpu) in
@@ -153,9 +153,9 @@ let timed (module Gpu : Gpu) () =
   in
   let time () =
     let inputs = Array.init 2 (fun _ -> B.create d (4 * words)) in
-    let t0 = Rig.Profile.now () in
+    let t0 = Rig_clock.now () in
     let times = G.time p { inputs; ints = [||] } in
-    let t1 = Rig.Profile.now () in
+    let t1 = Rig_clock.now () in
     let error = Gpu.clock_error ~since:(t1 - opened) in
     equal int ~msg:"one per step" 1 (Array.length times);
     at_least int ~msg:"the step's time" ~than:0 times.(0);

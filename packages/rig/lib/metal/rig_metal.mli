@@ -323,7 +323,8 @@ val capability : t -> Rig_metal_abi.t
     buffer, runs the value's work in command buffers of its own and commits
     them immediately. The value's times are the first one's [GPUStartTime]
     and the last one's [GPUEndTime]. Timing therefore costs the device its
-    batching. *)
+    batching. Both times are on the host's clock ({!Rig_clock}) already, so
+    nothing is converted. *)
 
 (** {1:memory Memory}
 

@@ -17,6 +17,7 @@
 #include <caml/mlvalues.h>
 #include <caml/threads.h>
 
+#include "rig_clock.h"
 #include "rig_edge.h"
 
 struct waiter {

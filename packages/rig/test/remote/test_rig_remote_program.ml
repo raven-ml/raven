@@ -114,9 +114,9 @@ let times () =
   let h = List.hd (Rig_remote.hosts j) in
   let p, frame = timed_on h in
   let f = frame () in
-  let t0 = Rig.Profile.now () in
+  let t0 = Rig_clock.now () in
   let times = G.time p f in
-  window_law times (Rig.Profile.now () - t0);
+  window_law times (Rig_clock.now () - t0);
   equal ~msg:"the inputs" (pair string string) expected (inputs_of f);
   let ds = with_host (Array.of_list (polled h)) in
   let looped =

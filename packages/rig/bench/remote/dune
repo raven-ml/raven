@@ -32,4 +32,4 @@
 (executable
  (name lan)
  (modules lan)
- (libraries rig rig_remote rig_remote_bench unix))
+ (libraries rig rig_clock rig_remote rig_remote_bench unix))

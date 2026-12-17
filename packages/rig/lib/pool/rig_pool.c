@@ -45,7 +45,7 @@
 
 #include "rig_pool.h"
 
-#include "rig_edge.h"
+#include "rig_clock.h"
 
 #include <limits.h>
 #include <stdarg.h>

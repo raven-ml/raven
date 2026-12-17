@@ -2003,9 +2003,9 @@ let held_sleep () =
   let worker =
     Domain.spawn (fun () ->
         Atomic.set sleeper (Some (Domain.self ()));
-        let t0 = Rig.Profile.now () in
+        let t0 = Rig_clock.now () in
         A.sleep t.g ~seen ~still_ms:5_000;
-        (Rig.Profile.now () - t0) / 1_000_000)
+        (Rig_clock.now () - t0) / 1_000_000)
   in
   while not (Atomic.get held) do
     Domain.cpu_relax ()
@@ -2054,12 +2054,12 @@ let code =
           let flag = buffer ~memory:Pinned t 8 in
           put flag (le64 0);
           let v = Rig.Point.value (S.submit_work t [ spin t p flag 2_000 ]) in
-          let t0 = Rig.Profile.now () in
+          let t0 = Rig_clock.now () in
           while S.signaled t.g < v do
             A.sleep t.g ~seen:(S.signaled t.g) ~still_ms:5_000
           done;
           less int ~msg:"ms asleep" ~than:1_000
-            ((Rig.Profile.now () - t0) / 1_000_000));
+            ((Rig_clock.now () - t0) / 1_000_000));
       test
         "a release wakes a sleep that waits once another domain's sleep read \
          its interrupt"
@@ -3435,13 +3435,13 @@ let busy n =
       let v = launch_args ~groups:(8192, 1, 1) ~threads:(threads, 1, 1) 8 in
       Bytes.set_int32_le v.Sub.params 0 20_000l;
       let submit s = Rig.submit s ~buffers:[||] ~args:[| v |] in
-      let deadline = Rig.Profile.now () + Float.to_int (busy_seconds *. 1e9) in
+      let deadline = Rig_clock.now () + Float.to_int (busy_seconds *. 1e9) in
       let first = List.map submit subs in
       let second = List.map submit subs in
       List.iter Rig.Point.wait first;
       print_endline "busy";
       let rec go prev =
-        if !stop || Rig.Profile.now () > deadline then
+        if !stop || Rig_clock.now () > deadline then
           List.iter Rig.Point.wait prev
         else begin
           let next = List.map submit subs in
@@ -3457,10 +3457,10 @@ let reap_seconds = 5.
 
 let reap child =
   (try Unix.kill child Sys.sigterm with Unix.Unix_error _ -> ());
-  let deadline = Rig.Profile.now () + Float.to_int (reap_seconds *. 1e9) in
+  let deadline = Rig_clock.now () + Float.to_int (reap_seconds *. 1e9) in
   let rec go () =
     match Unix.waitpid [ WNOHANG ] child with
-    | 0, _ when Rig.Profile.now () < deadline ->
+    | 0, _ when Rig_clock.now () < deadline ->
         Unix.sleepf 0.01;
         go ()
     | 0, _ ->
@@ -3846,9 +3846,9 @@ let newcomer work =
   | exception End_of_file -> ()
   | line when line <> "go" -> ()
   | _ ->
-      let before = Prof.now () in
+      let before = Rig_clock.now () in
       S.with_ @@ fun t ->
-      print_endline (strf "opened %d %d" before (Prof.now ()));
+      print_endline (strf "opened %d %d" before (Rig_clock.now ()));
       let p = image ~of_:counts_code t in
       let start, stop = work t p in
       print_endline (strf "done %d %d" start stop);
@@ -4319,7 +4319,7 @@ let () =
   end;
   if Array.length Sys.argv = 2 && Sys.argv.(1) = newcomer_child then begin
     newcomer (fun t p ->
-        let at = Prof.now () in
+        let at = Rig_clock.now () in
         ignore (submit_valu t p [ (256, 6_000_000) ]);
         (at, at));
     exit 0

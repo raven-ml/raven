@@ -71,9 +71,9 @@ let timed () =
   in
   let slots = Engine.slots s in
   let before = Rig.submitted h in
-  let t0 = Rig.Profile.now () in
+  let t0 = Rig_clock.now () in
   let t = Engine.time ~vars:[ ("n", 3) ] s slots in
-  let window = Float.of_int (Rig.Profile.now () - t0) *. 1e-9 in
+  let window = Float.of_int (Rig_clock.now () - t0) *. 1e-9 in
   greater ~msg:"the time" float_exact ~than:0. t;
   at_most ~msg:"the time" float_exact ~than:window t;
   equal ~msg:"its submits" int (before + 1) (Rig.submitted h)

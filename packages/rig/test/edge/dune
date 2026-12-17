@@ -4,7 +4,7 @@
 (library
  (name rig_edge_wait_probe)
  (modules)
- (libraries rig_edge)
+ (libraries rig_clock rig_edge)
  (foreign_stubs
   (language c)
   (names test_edge_stubs)))

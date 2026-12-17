@@ -4,6 +4,7 @@
  (private_modules agent)
  (libraries
   rig
+  rig_clock
   rig_edge
   rig_edge_primitive
   rig_program

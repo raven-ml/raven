@@ -477,7 +477,7 @@ let test_reused_after_loss () =
 (* Hangs *)
 
 let hang_ms = 100
-let ms_since t0 = (Rig.Profile.now () - t0) / 1_000_000
+let ms_since t0 = (Rig_clock.now () - t0) / 1_000_000
 
 let waited_for ~ns pt =
   if Rig.Point.wait_for ~ns pt then "reached" else "not reached"
@@ -583,7 +583,7 @@ let test_hang () =
   let d, p = P.open_ ~hang_ms "loss:hang" in
   let pt = submit (empty d) in
   P.stall p max_int;
-  let t0 = Rig.Profile.now () in
+  let t0 = Rig_clock.now () in
   raises_match (lost d) (fun () -> Rig.Point.wait pt);
   let waited = ms_since t0 in
   let why = Printf.sprintf "no progress for %d ms" hang_ms in
@@ -600,7 +600,7 @@ let test_hang_unwatched () =
   P.stall p max_int;
   Thread.delay (3. *. Float.of_int hang_ms /. 1000.);
   equal (option string) ~msg:"unwatched" None (Rig.lost d);
-  let t0 = Rig.Profile.now () in
+  let t0 = Rig_clock.now () in
   raises_match (lost d) (fun () -> Rig.Point.wait pt);
   at_least ~msg:"the wait, in ms" int ~than:hang_ms (ms_since t0)
 
@@ -620,7 +620,7 @@ let test_hang_moving () =
             move rest)
   in
   move points;
-  let t0 = Rig.Profile.now () in
+  let t0 = Rig_clock.now () in
   Rig.Point.wait (List.nth points 4);
   let waited = ms_since t0 in
   equal (option string) None (Rig.lost d);
@@ -656,7 +656,7 @@ let test_hang_in_queue () =
   let _, reads = link producer consumer in
   let b = submit reads in
   P.stall pc 2;
-  let t0 = Rig.Profile.now () in
+  let t0 = Rig_clock.now () in
   Rig.Point.wait b;
   let waited = ms_since t0 in
   equal (option string) None (Rig.lost consumer);
@@ -717,7 +717,7 @@ let test_hang_two_waiters () =
   let d, p = P.open_ ~hang_ms (fresh "hang-two-waiters") in
   let pt = submit (empty d) in
   P.stall p max_int;
-  let t0 = Rig.Profile.now () in
+  let t0 = Rig_clock.now () in
   let wait () =
     match Rig.Point.wait pt with
     | () -> Error "returned"

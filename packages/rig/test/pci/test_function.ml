@@ -2006,14 +2006,14 @@ let test_full_time () =
   List.iter
     (fun us ->
       for _ = 1 to 10 do
-        let t0 = Rig_edge_primitive.now () in
+        let t0 = Rig_clock.now () in
         ignore
           (Function.wait (waiter ()) ~us "the fence" (fun () -> false)
             : (unit, string) result);
         at_least
           ~msg:(strf "ns waited for %d us" us)
           int ~than:(us * 1000)
-          (Rig_edge_primitive.now () - t0)
+          (Rig_clock.now () - t0)
       done)
     [ 50; 2000 ]
 

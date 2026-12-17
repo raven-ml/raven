@@ -153,7 +153,7 @@ end
 val still :
   ?msg:string -> 'a Windtrap.testable -> 'a -> (unit -> 'a) -> ms:int -> unit
 (** [still w x f ~ms] reads [f ()] for [ms] milliseconds of the monotonic clock
-    ({!Rig.Profile.now}), the clock a device's hang bound counts, and fails the
+    ({!Rig_clock.now}), the clock a device's hang bound counts, and fails the
     test if a read is ever other than [x] under [w]. *)
 
 (** {1:gpu A GPU} *)

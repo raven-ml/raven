@@ -137,9 +137,9 @@ let ready fds dir s =
    handshake's [Error], with its cause. *)
 exception Stop of string
 
-(* An answer is due within [answer_s], and by [until] at the latest: a time in
-   nanoseconds on the clock of [Rig_edge_primitive.now]. *)
-let due until = Int.min until (Rig_edge_primitive.now () + answer_ns)
+(* An answer is due within [answer_s], and by [until] at the latest, a time of
+   [Rig_clock]. *)
+let due until = Int.min until (Rig_clock.now () + answer_ns)
 
 (* Past [until], it still reads what the socket holds: a process stalled past
    the deadline finds there an answer that came in time. *)
@@ -147,7 +147,7 @@ let recv until fd n =
   let b = Bytes.create n in
   let rec go off =
     if off < n then begin
-      let left = Int.max 0 (until - Rig_edge_primitive.now ()) in
+      let left = Int.max 0 (until - Rig_clock.now ()) in
       match ready [ fd ] `Read (Float.of_int left /. 1e9) with
       | exception Unix.Unix_error (Unix.EINTR, _, _) -> go off
       | None when left = 0 ->

@@ -3,6 +3,7 @@
  (modules bench_metal)
  (libraries
   rig
+  rig_clock
   rig_edge
   rig_gpu_support
   rig_metal

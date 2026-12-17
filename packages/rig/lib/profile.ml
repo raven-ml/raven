@@ -69,8 +69,6 @@ and pending = {
   drop : unit -> unit;
 }
 
-let now = Rig_edge_primitive.now
-
 let profiles : t list Atomic.t = Atomic.make []
 let numbers = Atomic.make 0
 let active () = Atomic.get profiles
@@ -304,9 +302,9 @@ let span name f =
   | [] -> f ()
   | ps ->
       let lane = strf "domain %d" (Domain.self () :> int) in
-      let start = Rig_edge_primitive.now () in
+      let start = Rig_clock.now () in
       let finish () =
-        let stop = Rig_edge_primitive.now () in
+        let stop = Rig_clock.now () in
         add ps (Span { device = Dev.host; lane; name; start; stop })
       in
       Fun.protect ~finally:finish f

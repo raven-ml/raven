@@ -3,12 +3,7 @@
 
 (executable
  (name rig)
- (libraries
-  unix
-  rig
-  rig.disk
-  rig.gpus
-  rig.metal.abi)
+ (libraries unix rig rig.clock rig.disk rig.gpus rig.metal.abi)
  (foreign_stubs
   (language c)
   (names metal)

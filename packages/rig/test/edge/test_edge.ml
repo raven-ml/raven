@@ -4,7 +4,7 @@
   ---------------------------------------------------------------------------*)
 
 (* rig_edge.h's host facts, as Rig_edge_primitive and C callers reach them: the
-   clock, the page size, the timed wait and the signal mask. *)
+   page size, the timed wait and the signal mask. *)
 
 open Windtrap
 module P = Rig_edge_primitive
@@ -14,25 +14,6 @@ module P = Rig_edge_primitive
    broadcasting once the wait waits if [broadcast]: whether the flag was set,
    and the clock as the wait ended minus its deadline. *)
 external wait : int -> bool -> bool * int = "edge_test_wait"
-
-(* Clock *)
-
-let reads_in_order =
-  prop "reads in sequence never decrease" (Gen.int_range 2 1000) (fun n ->
-      let last = ref (P.now ()) in
-      for i = 2 to n do
-        let t = P.now () in
-        at_least ~msg:(Printf.sprintf "read %d" i) int ~than:!last t;
-        last := t
-      done)
-
-let reads_across_domains =
-  test "a read after another domain's read is not below it" (fun () ->
-      let before = P.now () in
-      let there = Domain.join (Domain.spawn P.now) in
-      let after = P.now () in
-      at_least ~msg:"the domain's read" int ~than:before there;
-      at_least ~msg:"the read after the join" int ~than:there after)
 
 (* Page size *)
 
@@ -107,7 +88,6 @@ let () =
   exit
     (run "rig.edge"
        [
-         group "clock" [ reads_in_order; reads_across_domains ];
          group "page" [ page_is_a_power_of_two ];
          group "wait"
            [ unsignalled_wait_ends_at_its_deadline; broadcast_ends_wait ];

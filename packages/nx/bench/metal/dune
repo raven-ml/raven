@@ -21,6 +21,7 @@
   nx
   nx_quant
   rig
+  rig.clock
   rig.metal
   thumper
   unix))

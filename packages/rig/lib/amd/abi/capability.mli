@@ -14,9 +14,9 @@
 
     {b Times.} The GPU writes times (the stamps its queues write, the
     markers of a {!Thread_trace}) as counts of its clock, which runs at
-    {!field-clock_hz}. A reader converts them to the
-    host clock ([CLOCK_MONOTONIC]) by that frequency and an offset, measured
-    with a time the GPU writes between two readings of the host clock. *)
+    {!field-clock_hz}. A reader converts them to the host's clock ([Rig_clock])
+    by that frequency and an offset, measured with a time the GPU writes between
+    two readings of the host's clock. *)
 
 (** The type for the packets a device's compute queue reads. *)
 type compute =

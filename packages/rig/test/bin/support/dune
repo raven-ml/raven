@@ -23,7 +23,7 @@
  (foreign_stubs
   (language c)
   (names gap))
- (libraries rig rig_bin unix))
+ (libraries rig_bin rig_clock unix))
 
 (executable
  (name high)

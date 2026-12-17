@@ -1476,10 +1476,10 @@ let with_controller ?(n = 2) mode f =
 let end_bound = 5.
 
 let ends_in_bound agents =
-  let t0 = Rig.Profile.now () in
+  let t0 = Rig_clock.now () in
   let ends = List.map finish agents in
   less ~msg:"seconds for the agents to end" float_exact ~than:end_bound
-    (Float.of_int (Rig.Profile.now () - t0) /. 1e9);
+    (Float.of_int (Rig_clock.now () - t0) /. 1e9);
   ends
 
 (* The controller's process exits without a close: it closes its job at exit,

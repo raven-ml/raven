@@ -17,6 +17,7 @@
 #include <caml/mlvalues.h>
 
 #include "rig.h"
+#include "rig_clock.h"
 #include "rig_pool.h"
 #include "rig_stubs.h"
 

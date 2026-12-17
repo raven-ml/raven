@@ -70,8 +70,8 @@ let unjoined () =
     ~finally:(fun () -> List.iter kill [ a1; a2 ])
     (fun () ->
       let r = ref None in
-      let t0 = Rig.Profile.now () in
-      let since () = Float.of_int (Rig.Profile.now () - t0) /. 1e9 in
+      let t0 = Rig_clock.now () in
+      let since () = Float.of_int (Rig_clock.now () - t0) /. 1e9 in
       let t =
         Thread.create
           (fun () ->
@@ -260,7 +260,7 @@ let dialer_held () =
   let a1 = start file and a2 = start file in
   Fun.protect ~finally:(fun () -> List.iter kill [ a1; a2 ]) @@ fun () ->
   let proved = Atomic.make None and answer = gate () in
-  let mark () = Atomic.set proved (Some (Rig.Profile.now ())) in
+  let mark () = Atomic.set proved (Some (Rig_clock.now ())) in
   let held_dial =
     ( copy ~at:proof_size ~f:mark,
       copy ~at:greeting_size ~f:(fun () -> pass answer) )
@@ -289,7 +289,7 @@ let dialer_held () =
   let past =
     Option.get (Atomic.get proved) + Float.to_int ((answer_bound +. 1.) *. 1e9)
   in
-  while Rig.Profile.now () <= past do
+  while Rig_clock.now () <= past do
     Thread.delay 0.01
   done;
   Unix.kill a1.pid Sys.sigcont;

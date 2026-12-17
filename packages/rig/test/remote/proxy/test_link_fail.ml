@@ -38,7 +38,7 @@ let bound = 1.25
 let severed_bound = 3600.
 
 (* The link's clock, rig's monotonic one, in seconds. *)
-let seconds () = Float.of_int (Rig_edge_primitive.now ()) /. 1e9
+let seconds () = Float.of_int (Rig_clock.now ()) /. 1e9
 
 (* The seconds without a byte that end a read of what a held sender's stream
    holds. The link sent those bytes before the hold, and the system moves them

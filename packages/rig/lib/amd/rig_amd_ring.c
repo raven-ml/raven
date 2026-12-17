@@ -38,6 +38,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "rig_clock.h"
 #include "rig_amd_stubs.h"
 
 /* The alignment of launch arguments and AQL indirect buffers. */

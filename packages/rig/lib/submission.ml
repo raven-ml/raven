@@ -1480,7 +1480,7 @@ let counters s prof v work =
            })
   done;
   if !unmeasured > 0 then
-    let time = match work with Some (_, b) -> b | None -> Profile.now () in
+    let time = match work with Some (_, b) -> b | None -> Rig_clock.now () in
     Profile.add [ prof ] (Unmeasured { device; time; runs = !unmeasured })
 
 (* Leaves to each profile of [t.ps] an entry that reads into it the work of
@@ -1494,7 +1494,7 @@ let counters s prof v work =
 let record s (lane, name) { ps; moves; asked } p x =
   let device = s.dev in
   let here = Dev.same_machine device Dev.host in
-  let seen = if Dev.is_done p then Profile.now () else -1 in
+  let seen = if Dev.is_done p then Rig_clock.now () else -1 in
   let read prof =
     let copies start stop =
       Array.iter
@@ -1506,7 +1506,7 @@ let record s (lane, name) { ps; moves; asked } p x =
     let times = read_timed x in
     match if here then times else (0, 0) with
     | 0, 0 ->
-        copies asked (if seen >= 0 then seen else Profile.now ());
+        copies asked (if seen >= 0 then seen else Rig_clock.now ());
         if x.measured then counters s prof x.value None
     | start, stop ->
         Profile.add [ prof ]
@@ -1556,7 +1556,7 @@ let taking s buffers timed =
       | ps ->
           give_owed s.dev;
           let moves = match ps with [] -> [||] | _ -> moves_of s buffers in
-          { ps; moves; asked = Profile.now () })
+          { ps; moves; asked = Rig_clock.now () })
 
 external submit_begin : c -> int = "caml_rig_submit_begin"
 external submit_end : call -> unit = "caml_rig_submit_end" [@@noalloc]

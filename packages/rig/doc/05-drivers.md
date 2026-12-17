@@ -12,8 +12,9 @@ its stop never overlaps.
 
 A driver is a library that links `rig.edge` and `rig.edge.primitive` and never
 `rig`, as the preamble of [`rig_edge.mli`](../lib/edge/rig_edge.mli) states.
-Through `rig.edge.primitive` its OCaml reads the host's clock and the timeline
-words, counts its locks and blocks signals. It allocates a device's memory,
+Its OCaml reads the host's clock through `rig.clock`. Through
+`rig.edge.primitive` it reads the timeline words, counts its locks and blocks
+signals. It allocates a device's memory,
 loads code on it, and places work on its queues. rig reads the
 device's facts once, when it opens, and calls eight C functions of the
 driver to run work, read its times, shrink its queues and copy out of the

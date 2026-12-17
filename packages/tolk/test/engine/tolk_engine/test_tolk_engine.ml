@@ -4373,9 +4373,9 @@ let refuses_a_loop limit () =
    around the call. *)
 let within_the_call name =
   let s, slots = timed name in
-  let t0 = Rig.Profile.now () in
+  let t0 = Rig_clock.now () in
   let t = Engine.time ~vars:n_bound s slots in
-  let window = Float.of_int (Rig.Profile.now () - t0) *. 1e-9 in
+  let window = Float.of_int (Rig_clock.now () - t0) *. 1e-9 in
   greater float_exact ~than:0. t;
   at_most float_exact ~msg:"the call's window" ~than:window t
 

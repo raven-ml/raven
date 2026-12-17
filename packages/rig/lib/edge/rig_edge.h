@@ -301,15 +301,9 @@ RIG_EDGE_EXTERN _Atomic uint64_t *rig_words(void);
 
 /* Host
 
-   rig_now_ns () is the host's clock in nanoseconds, which OCaml reads
-   through Rig_edge_primitive.now (rig_edge_primitive.mli states what it
-   counts). It reads CLOCK_MONOTONIC on Linux and the BSDs,
-   QueryPerformanceCounter on Windows, mach time (CLOCK_UPTIME_RAW), the
-   time base of Metal's command buffer times, on macOS, and gettimeofday on
-   a system with no monotonic clock. */
-RIG_EDGE_EXTERN uint64_t rig_now_ns(void);
+   Every time here is on the host's clock, which rig_clock.h declares.
 
-/* rig_page_bytes () is the host's page size in bytes. OCaml reads it
+   rig_page_bytes () is the host's page size in bytes. OCaml reads it
    through Rig_edge_primitive.page_bytes. */
 RIG_EDGE_EXTERN size_t rig_page_bytes(void);
 

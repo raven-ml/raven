@@ -104,8 +104,8 @@ type backing =
   | Kept of keep
 
 (** The type for the word as a wait under a hang bound last saw it: its
-    value, whether the device was idle then, and since when, in nanoseconds
-    of [Rig_edge_primitive.now]'s clock. *)
+    value, whether the device was idle then, and since when, a time of
+    [Rig_clock]. *)
 type progress = { seen : int; idle : bool; since : int }
 
 type c
@@ -195,10 +195,9 @@ and live = {
           committed above it then, [2 w] if not, [-1] before the first read.
           It only rises, written without the lock. *)
   mutable since : int; [@atomic]
-      (** When [seen] last rose, in nanoseconds of [Rig_edge_primitive.now]'s
-          clock, written without the lock. It only rises. It is stored after
-          [seen], so for a moment it may still be the time of the rise
-          before. *)
+      (** When [seen] last rose, a time of [Rig_clock], written without the
+          lock. It only rises. It is stored after [seen], so for a moment it
+          may still be the time of the rise before. *)
   word : int;  (** Its word's host address, [0] for an io device. *)
   own : bool;
       (** Whether its word is its driver's own, outside rig's array. *)

@@ -29,6 +29,7 @@
 #include <caml/threads.h>
 
 #include "rig.h"
+#include "rig_clock.h"
 #include "rig_stubs.h"
 
 /* How long a waiter for a turn or a lock blocks before it returns to OCaml,

@@ -21,6 +21,7 @@
   (names proc_stubs))
  (libraries
   rig
+  rig.clock
   rig.gpus
   rig.remote
   rig.remote.proxy

@@ -34,7 +34,7 @@ let patience = 60.
 let rec failed j t0 =
   match Rig_remote.failed j with
   | Some _ -> ()
-  | None when Float.of_int (Rig.Profile.now () - t0) /. 1e9 > patience -> exit 3
+  | None when Float.of_int (Rig_clock.now () - t0) /. 1e9 > patience -> exit 3
   | None ->
       Unix.sleepf 0.01;
       failed j t0
@@ -62,7 +62,7 @@ let run mode j =
   match mode with
   | "close" -> Rig_remote.close j
   | "exit" -> ()
-  | "watch" -> failed j (Rig.Profile.now ())
+  | "watch" -> failed j (Rig_clock.now ())
   | "fork" -> (
       match Unix.fork () with
       | 0 -> exit 0

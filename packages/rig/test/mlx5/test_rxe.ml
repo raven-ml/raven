@@ -145,10 +145,10 @@ let refusals =
 let events =
   test "a wait with no event takes its time" (fun () ->
       let p, _ = opened () in
-      let start = Rig_edge_primitive.now () in
+      let start = Rig_clock.now () in
       equal int 0 (List.length (p.wait 50));
       at_least ~msg:"seconds waited" float_exact ~than:0.05
-        (Float.of_int (Rig_edge_primitive.now () - start) /. 1e9);
+        (Float.of_int (Rig_clock.now () - start) /. 1e9);
       p.close ())
 
 (* The descriptors this process holds on verbs files. *)

@@ -5,6 +5,7 @@
  (locks %{workspace_root}/gpu)
  (libraries
   rig
+  rig_clock
   rig_edge
   rig_edge_primitive
   rig_gpu_support

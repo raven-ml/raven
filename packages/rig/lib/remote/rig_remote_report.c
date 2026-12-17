@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "rig_clock.h"
 #include "rig_edge.h"
 #include "rig_remote_proxy_stubs.h"
 

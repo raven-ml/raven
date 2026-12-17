@@ -17,7 +17,7 @@ let rec watch j t0 =
   | Some why ->
       Printf.printf "failed: %s\n%!" why;
       exit 2
-  | None when Float.of_int (Rig.Profile.now () - t0) /. 1e9 > patience -> exit 1
+  | None when Float.of_int (Rig_clock.now () - t0) /. 1e9 > patience -> exit 1
   | None ->
       Unix.sleepf 0.01;
       watch j t0
@@ -41,5 +41,5 @@ let () =
   | Ok j ->
       print_endline "connected";
       if Sys.argv.(2) = "wait" then Unix.sleepf patience;
-      if Sys.argv.(2) = "watch" then watch j (Rig.Profile.now ());
+      if Sys.argv.(2) = "watch" then watch j (Rig_clock.now ());
       exit 0

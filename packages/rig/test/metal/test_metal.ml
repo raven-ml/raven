@@ -1764,7 +1764,7 @@ let spans_in_order n =
       |]
   in
   let args = [| launch_args 8; launch_args 8 |] in
-  let before = Rig.Profile.now () in
+  let before = Rig_clock.now () in
   let (), events =
     Rig.Profile.take (fun () ->
         for _ = 1 to n do
@@ -1772,7 +1772,7 @@ let spans_in_order n =
         done;
         B.wait out Read)
   in
-  let after = Rig.Profile.now () in
+  let after = Rig_clock.now () in
   let spans =
     List.filter_map
       (function

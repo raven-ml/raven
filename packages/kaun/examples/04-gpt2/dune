@@ -27,6 +27,7 @@
   jsont.bytesrw
   nx
   rig
+  rig.clock
   rig.gpus
   nx.array
   nx.io

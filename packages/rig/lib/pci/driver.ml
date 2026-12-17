@@ -525,10 +525,10 @@ let kernel_holds g files bus ~bound =
 let poll_s = 0.1
 
 let let_go g files bus nodes ~bound =
-  let deadline = Rig_edge_primitive.now () + (g.teardown_ms * 1_000_000) in
+  let deadline = Rig_clock.now () + (g.teardown_ms * 1_000_000) in
   let rec go () =
     refuse_held files bus nodes;
-    let late = Rig_edge_primitive.now () >= deadline in
+    let late = Rig_clock.now () >= deadline in
     match kernel_holds g files bus ~bound with
     | None -> ()
     | Some why when late -> Fail.fail "%s after %d ms: %s" bus g.teardown_ms why

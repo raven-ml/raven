@@ -54,6 +54,7 @@
 #endif
 #endif
 
+#include "rig_edge.h"
 #include "rig_pool.h"
 #include "rig_pool_probe.h"
 

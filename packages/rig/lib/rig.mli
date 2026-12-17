@@ -2787,14 +2787,14 @@ end
     time, a submit or a copy, is recorded in the profiles being taken when
     it is asked that are still taken when it is recorded, and in none
     started after it was asked.
-    Every time is on the host clock ({!Profile.now}). When no profile is
+    Every time is on the host's clock ({!Rig_clock}). When no profile is
     being taken, recording costs one atomic read and allocates nothing.
     Taking a profile may slow the submits of a device whose driver times its
     work, as the driver's interface states. *)
 module Profile : sig
   type device := t
 
-  (** The type for profile events. Times are nanoseconds of the host clock.
+  (** The type for profile events. Times are in nanoseconds.
       rig records a submission's work, spans, allocations, loads and copies.
       A device whose driver measures its launches' counters records
       [Counters] and [Unmeasured] events, as its driver's interface states.
@@ -2823,10 +2823,8 @@ module Profile : sig
             submit to their conversion, by more than the driver states. A
             device of another machine ({!host_of}) records none.
 
-            Its driver converts the device's clock to the host's through
-            measures of one against the other. A time's error is the
-            deviation of the measures it was converted with, as each driver
-            states, plus the error of extrapolating since the latest. *)
+            The driver's interface states how exact the times are
+            ({!Rig_clock}). *)
     | Span of {
         device : device;
         lane : string;  (** Its track within the device. *)
@@ -2918,16 +2916,12 @@ module Profile : sig
   val enabled : unit -> bool
   (** [enabled ()] is [true] iff some profile is being taken. *)
 
-  val now : unit -> int
-  (** [now ()] is the host clock, in nanoseconds from an unspecified start.
-      {!Rig_edge_primitive.now} states what it counts. *)
-
   val record : event -> unit
   (** [record e] adds [e] to each profile being taken when it is called, so
       {!take} returns it among rig's own events, in time order. It records
       nothing while no profile is being taken, so counters a library reads after
       [take] has returned join no profile, even one of the work they count. The
-      times of [e] must be on the clock of {!now}. *)
+      times of [e] must be on the host's clock ({!Rig_clock}). *)
 
   val span : string -> (unit -> 'a) -> 'a
   (** [span name f] is [f ()], recorded as a span named [name] on the calling

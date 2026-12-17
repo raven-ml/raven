@@ -957,12 +957,11 @@ let nap () =
       reraise e
 
 let sleep g ~seen ~still_ms =
-  let until = Rig_edge_primitive.now () + (still_ms * 1_000_000) in
+  let until = Rig_clock.now () + (still_ms * 1_000_000) in
   let status = ref 0 and more = ref true in
   while !more && read_word g.self = seen do
     status := failed g.self;
-    if !status <> 0 || Rig_edge_primitive.now () >= until then more := false
-    else nap ()
+    if !status <> 0 || Rig_clock.now () >= until then more := false else nap ()
   done;
   if !status <> 0 then fault "the GPU's work failed" !status
 

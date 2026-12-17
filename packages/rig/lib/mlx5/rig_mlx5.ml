@@ -1024,14 +1024,14 @@ let wait nic ~ms =
      on until one of the NIC's, or the end of its time. The path keeps the
      events until [reported], the last step before the return, so an
      exception anywhere before leaves them to the next wait. *)
-  let now = Rig_edge_primitive.now () in
+  let now = Rig_clock.now () in
   (* [now] plus [ms] saturates: an [ms] near [max_int] would wrap and end the
      wait at once. *)
   let deadline =
     if ms > (max_int - now) / 1_000_000 then max_int else now + (ms * 1_000_000)
   in
   let rec go () =
-    let left = deadline - Rig_edge_primitive.now () in
+    let left = deadline - Rig_clock.now () in
     let left = if left <= 0 then 0 else ((left - 1) / 1_000_000) + 1 in
     match List.filter_map event (nic.path.wait left) with
     | [] when left > 0 ->

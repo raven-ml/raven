@@ -129,9 +129,6 @@ val enabled : unit -> bool
     open. Recorders test it first, so a program that takes no profile builds
     no event. *)
 
-val now : unit -> int
-(** [now ()] is {!Rig.Profile.now}[ ()]. *)
-
 val record : event -> unit
 (** [record e] is {!Rig.Profile.record}[ e], [add (active ()) e]. *)
 

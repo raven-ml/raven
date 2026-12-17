@@ -13,6 +13,7 @@
   tolk_run
   tolk_gpus
   rig
+  rig.clock
   rig.disk)
  (deps
   (glob_files ../../schedule/schedule/*.golden)
@@ -51,7 +52,15 @@
  (modules test_tolk_engine_remote)
  (package tolk)
  (deps support/agent.exe)
- (libraries windtrap tolk tolk.engine tolk_run rig rig_remote rig_remote_job))
+ (libraries
+  windtrap
+  tolk
+  tolk.engine
+  tolk_run
+  rig
+  rig.clock
+  rig_remote
+  rig_remote_job))
 
 ; A later process's compile over a warm disk cache: each part is a process of
 ; its own, over a cache directory of its own.

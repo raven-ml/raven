@@ -220,8 +220,8 @@ let launch_rows =
       submit t s
     done;
     Rig.Point.wait first;
-    let until = Rig.Profile.now () + host_ns in
-    while Rig.Profile.now () < until do
+    let until = Rig_clock.now () + host_ns in
+    while Rig_clock.now () < until do
       ()
     done;
     wait t

@@ -18,8 +18,15 @@
  (package rig)
  (names test_function test_driver)
  (modules test_function test_driver)
- (libraries rig_edge_primitive rig_pci rig_pci_support rig_support
-  threads.posix unix windtrap))
+ (libraries
+  rig_clock
+  rig_edge_primitive
+  rig_pci
+  rig_pci_support
+  rig_support
+  threads.posix
+  unix
+  windtrap))
 
 ; test_function_here takes this machine's GPUs and huge pages.
 

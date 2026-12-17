@@ -4,6 +4,7 @@
  (modules test_program)
  (libraries
   rig
+  rig_clock
   rig_disk
   rig_edge_primitive
   rig_program
@@ -24,6 +25,7 @@
  (locks %{workspace_root}/gpu)
  (libraries
   rig
+  rig_clock
   rig_program
   rig_gpu_support
   rig_metal_support

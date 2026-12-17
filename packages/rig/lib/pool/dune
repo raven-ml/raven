@@ -8,7 +8,7 @@
  (modules rig_pool)
  (library_flags
   (:standard -linkall))
- (libraries rig_edge)
+ (libraries rig_clock)
  (install_c_headers rig_pool)
  (foreign_stubs
   (language c)

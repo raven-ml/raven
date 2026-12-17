@@ -157,9 +157,8 @@ type t = {
           [NULL], the time it ended at [end]. The command buffer may hold
           commands of earlier work before the fill's, and its times cover them
           too. Both are written before [v] is reached. Times are nanoseconds
-          of the host clock ([CLOCK_UPTIME_RAW], the clock of Metal's
-          [GPUStartTime]), as unsigned 64-bit integers in the host's byte
-          order.
+          of the host's clock ([Rig_clock]), as unsigned 64-bit integers in the
+          host's byte order.
 
           [split] returns [0], or a nonzero failure if Metal cannot make a new
           command buffer ([commandBuffer] returns [nil]) or an encoder for it

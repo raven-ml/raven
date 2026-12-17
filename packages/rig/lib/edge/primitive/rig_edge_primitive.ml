@@ -3,10 +3,6 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-external now : unit -> (int[@untagged])
-  = "caml_rig_edge_now_byte" "caml_rig_edge_now"
-[@@noalloc]
-
 external page_bytes : unit -> (int[@untagged])
   = "caml_rig_edge_page_bytes_byte" "caml_rig_edge_page_bytes"
 [@@noalloc]

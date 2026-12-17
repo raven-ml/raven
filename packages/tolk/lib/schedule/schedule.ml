@@ -1149,7 +1149,7 @@ let lower_sink_to_linear ~cores ~scope call =
   match (op fn, arg fn) with
   | Op.Sink, Kernel _ -> None
   | Op.Sink, _ when precompile ->
-      let start = Rig_edge_primitive.now () in
+      let start = Rig_clock.now () in
       let numbering = numbered fn in
       let cache_key =
         Digest.BLAKE256.string (schedule_key ~scope ~cores numbering.key)
@@ -1186,7 +1186,7 @@ let lower_sink_to_linear ~cores ~scope call =
       let n = List.length (src linear) and debug = setting Setting.debug in
       if (debug >= 1 && n > 1) || debug >= 3 then
         Format.printf "scheduled %5d kernels in %8.2f ms | %s %s@." n
-          (Float.of_int (Rig_edge_primitive.now () - start) *. 1e-6)
+          (Float.of_int (Rig_clock.now () - start) *. 1e-6)
           (if !made then "CACHE MISS" else " cache hit")
           (String.sub (Digest.BLAKE256.to_hex cache_key) 0 8);
       let linear = numbering.restore linear in

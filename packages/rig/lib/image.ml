@@ -128,7 +128,7 @@ let load d binary =
   | Ok (loaded, itoken) ->
       let image = { idev = d; loaded; itoken } in
       if Profile.enabled () then
-        Profile.record (Load { image; binary; time = Profile.now () });
+        Profile.record (Load { image; binary; time = Rig_clock.now () });
       Ok image
 
 let links d =

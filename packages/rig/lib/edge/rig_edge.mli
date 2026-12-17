@@ -10,11 +10,11 @@
     queues. A vendor library implements {!Driver} and supplies an {!opener},
     which a program passes to [Rig.open_]. The driver, and its ABI library
     that declares the record its compiled code reads ({!type-capability}),
-    link this library and never [rig]. Their OCaml reads the host's clock,
-    its page size and the timeline words, counts its locks and blocks
-    signals through [rig.edge.primitive]. A library of memory that the
-    host reads and writes through calls, such as files, implements {!Io}
-    instead.
+    link this library and never [rig]. Their OCaml reads the host's clock
+    through {!Rig_clock}. It reads the host's page size and the timeline
+    words, counts its locks and blocks signals through
+    [rig.edge.primitive]. A library of memory that the host reads and
+    writes through calls, such as files, implements {!Io} instead.
 
     rig reads a device's {!type-facts} once, when the device opens. It then
     calls the driver's OCaml functions to allocate and map memory, to load code,
@@ -287,11 +287,10 @@ type 'region facts = {
        encoded, and [RIG_FAILED] if it failed, which loses the device. For a
        value rig times, for a profile or for a run's times, it is given a
        pair of times, where it must write when the value's work started and
-       ended on the device, on the host's clock ([rig_now_ns] in
-       [rig_edge.h]), or leave both [0] for work it cannot time. It writes
-       them before the word shows the value if [settle] is [NULL], and before
-       [settle] of the value returns otherwise. rig gives the pair to no other
-       value until then.}
+       ended on the device, on the host's clock ({!Rig_clock}), or leave
+       both [0] for work it cannot time. It writes them before the word shows
+       the value if [settle] is [NULL], and before [settle] of the value
+       returns otherwise. rig gives the pair to no other value until then.}
     {- [commit] is given a value [v] no greater than the last value given to
        [submit], and lets the work up to [v] run. Once that work has
        completed, the device writes [v] or a later value into the word.
@@ -314,11 +313,10 @@ type 'region facts = {
        [settle] may be [NULL] for a driver that writes the times itself
        before the word shows the value.
 
-       The times are as exact as the driver's correlation of the device's
-       clock with the host's, which its interface states. A driver converts
-       in value order, and never puts a value's start before the end of the
-       value converted before it, since a value's work starts once every
-       earlier value's work has completed ({e device order}).}
+       A driver converts in value order, and never puts a value's start
+       before the end of the value converted before it, since a value's work
+       starts once every earlier value's work has completed ({e device
+       order}).}
     {- [measures] is given a value [v] that [submit] timed and that has at
        least one launch, and is [NULL] for a driver whose facts list no
        [counters]. rig names no value without a launch, so a driver keeps

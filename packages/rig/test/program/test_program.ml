@@ -624,9 +624,9 @@ let ends_law c =
 let times_law c =
   let _, p, frame = loaded c in
   let f = frame () in
-  let t0 = Rig.Profile.now () in
+  let t0 = Rig_clock.now () in
   let times = G.time p f in
-  let window = Rig.Profile.now () - t0 in
+  let window = Rig_clock.now () - t0 in
   let ops = Array.of_list c.ops in
   let steps = List.init (Array.length ops) Fun.id in
   equal ~msg:"one per step" int (Array.length ops) (Array.length times);
@@ -3352,9 +3352,9 @@ let shared_time ~least = function
       at_most ~msg:"the times together" int ~than:window (times.(0) + times.(1))
 
 let time_fill groups p =
-  let t0 = Rig.Profile.now () in
+  let t0 = Rig_clock.now () in
   let times = G.time p (timed_frame ~at:groups [||]) in
-  (times, Rig.Profile.now () - t0)
+  (times, Rig_clock.now () - t0)
 
 let shared_commands =
   [

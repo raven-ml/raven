@@ -232,8 +232,8 @@ let sends =
           M.Qp.post a
             { op = Send { src = M.Region.local s 0 32 }; signal = true };
           M.Qp.ring a;
-          let deadline = Rig_edge_primitive.now () + 100_000_000 in
-          while Rig_edge_primitive.now () < deadline do
+          let deadline = Rig_clock.now () + 100_000_000 in
+          while Rig_clock.now () < deadline do
             match M.Cq.poll cq with
             | None -> ()
             | Some c ->
@@ -646,10 +646,10 @@ let kept =
 let events =
   test "wait with no event waits its whole time" (fun () ->
       let nic = nic () in
-      let start = Rig_edge_primitive.now () in
+      let start = Rig_clock.now () in
       equal int 0 (List.length (M.wait nic ~ms:50));
       at_least ~msg:"seconds waited" float_exact ~than:0.05
-        (Float.of_int (Rig_edge_primitive.now () - start) /. 1e9);
+        (Float.of_int (Rig_clock.now () - start) /. 1e9);
       M.close nic)
 
 (* A wait that takes a completion's event is walked: its [n]-th allocation and

@@ -893,9 +893,9 @@ let gpu_time ?(n = 3) run wait =
       run ()
     done;
     wait ();
-    if Rig.Profile.now () < until then warm until
+    if Rig_clock.now () < until then warm until
   in
-  warm (Rig.Profile.now () + warm_up);
+  warm (Rig_clock.now () + warm_up);
   Float.of_int
     (List.fold_left Int.min max_int
        (List.init n (fun _ -> submission run wait)))

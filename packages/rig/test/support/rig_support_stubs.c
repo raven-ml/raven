@@ -84,6 +84,7 @@ size_t __sanitizer_get_current_allocated_bytes(void);
 #endif
 
 #include "rig.h"
+#include "rig_clock.h"
 #include "rig_edge.h"
 
 /* Locks, conditions and aligned memory, on Windows and on POSIX. */

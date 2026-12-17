@@ -1,20 +1,20 @@
 ; What a driver is to rig: the C structures and codes by which a caller
 ; hands work to a driver (rig_edge.h), the OCaml facts and signature a
 ; driver matches (rig_edge.mli), and what they share: the timeline words,
-; the count of the locks a thread holds, and the host's clock, page size,
-; timed waits, signal masks and linked code, each in a file of its own.
+; the count of the locks a thread holds, and the host's page size, timed
+; waits, signal masks and linked code, each in a file of its own.
 
 (library
  (name rig_edge)
  (public_name rig.edge)
  (modules rig_edge)
  (modules_without_implementation rig_edge)
+ (libraries rig_clock)
  (install_c_headers rig_edge)
  (foreign_stubs
   (language c)
   (names
    rig_edge_stubs
-   rig_edge_clock
    rig_edge_page
    rig_edge_wait
    rig_edge_signal

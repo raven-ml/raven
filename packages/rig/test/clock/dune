@@ -1,0 +1,16 @@
+; The clock's C caller, a library so that its object links before rig.clock's
+; archive.
+
+(library
+ (name rig_clock_probe)
+ (modules)
+ (libraries rig_clock)
+ (foreign_stubs
+  (language c)
+  (names test_clock_stubs)))
+
+(test
+ (package rig)
+ (name test_clock)
+ (modules test_clock)
+ (libraries rig_clock rig_clock_probe windtrap))

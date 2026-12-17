@@ -268,7 +268,7 @@ let test_work () =
       ~refs:[| Sub.write 0 ~at:0; Sub.read 0 ~at:8 |]
       image "copy" ~params:24
   in
-  let before = Prof.now () and submitted = ref None in
+  let before = Rig_clock.now () and submitted = ref None in
   let (), events =
     Prof.take (fun () ->
         let p =
@@ -278,7 +278,7 @@ let test_work () =
         submitted := Some p;
         Rig.Point.wait p)
   in
-  let after = Prof.now () in
+  let after = Rig_clock.now () in
   equal ~msg:"the submit's point" (list point)
     [ require_some !submitted ]
     (work_points d events);
@@ -526,7 +526,7 @@ let test_staged_span () =
     Domain.spawn (fun () ->
         Support.await "the copy waiting on the device" (fun () ->
             P.sleepers pd = 1);
-        let opened = Prof.now () in
+        let opened = Rig_clock.now () in
         P.open_gate pd;
         opened)
   in
@@ -545,16 +545,16 @@ let test_copy_parts () =
   let buffers =
     [| borrowed m 64; B.create m 64; B.create m 32; B.create m 32 |]
   in
-  let before = Prof.now () in
+  let before = Rig_clock.now () in
   let asked = ref 0 and submitted = ref None in
   let (), events =
     Prof.take (fun () ->
         let p = submit ~buffers (Sub.make m copy_parts) in
-        asked := Prof.now ();
+        asked := Rig_clock.now ();
         submitted := Some p;
         Rig.Point.wait p)
   in
-  let after = Prof.now () in
+  let after = Rig_clock.now () in
   equal ~msg:"the submission's point"
     (list (option point))
     [ !submitted; !submitted ] (copy_points events);
@@ -611,7 +611,7 @@ let test_fill () =
 (* Counters events recorded in the drawn order, each [(start, length)] from one
    origin, named by their place in that order. *)
 let test_order drawn =
-  let origin = Prof.now () in
+  let origin = Rig_clock.now () in
   let named =
     List.mapi (fun i (start, length) -> (string_of_int i, start, length)) drawn
   in
@@ -890,7 +890,7 @@ let test_stopped_keeps_pair () =
           ignore (timed ());
           raise Exit));
   let dropped = P.last_times p in
-  let before = Prof.now () in
+  let before = Rig_clock.now () in
   let (), events =
     Prof.take (fun () ->
         let pt = timed () in
@@ -898,7 +898,7 @@ let test_stopped_keeps_pair () =
           (P.last_times p);
         Rig.Point.wait pt)
   in
-  let after = Prof.now () in
+  let after = Rig_clock.now () in
   match device_spans d events with
   | [ (_, _, start, stop) ] ->
       at_least ~msg:"the start" int ~than:before start;
@@ -957,15 +957,6 @@ let test_enabled () =
       ("after them", taking ());
     ]
 
-(* now *)
-
-let test_now () =
-  let first = Prof.now () in
-  let second = Domain.join (Domain.spawn Prof.now) in
-  let third = Prof.now () in
-  at_least ~msg:"another domain's, after" int ~than:first second;
-  at_least ~msg:"this domain's, after" int ~than:second third
-
 (* record *)
 
 (* Both of two nested profiles, the outer one alone before and after the inner,
@@ -978,7 +969,7 @@ let test_record () =
   Prof.record (counters d 0);
   let (now, ((), inner)), outer =
     Prof.take (fun () ->
-        let now = Prof.now () in
+        let now = Rig_clock.now () in
         Prof.record (counters d (now + 1));
         let r = Prof.take (fun () -> Prof.record (counters d (now + 2))) in
         Prof.record (counters d (now + 3));
@@ -996,10 +987,10 @@ let test_record_order () =
   let (), events =
     Prof.take (fun () ->
         (* Each span lies within [first, last], whatever the load. *)
-        let first = Prof.now () in
+        let first = Rig_clock.now () in
         Prof.span "before" ignore;
         Prof.span "after" ignore;
-        let last = Prof.now () in
+        let last = Rig_clock.now () in
         Prof.record (counters d (last + 1));
         Prof.record (counters d (first - 1)))
   in
@@ -1294,7 +1285,6 @@ let tests =
       [
         test "enabled holds while a profile is taken on any domain" test_enabled;
       ];
-    group "now" [ test "now never decreases, across domains" test_now ];
     group "record"
       [
         test

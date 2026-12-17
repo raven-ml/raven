@@ -35,6 +35,7 @@ CAMLnoret CAMLextern void caml_unix_error(int errcode, const char *cmdname,
                                          value arg);
 #endif
 
+#include "rig_clock.h"
 #include "rig_nv.h"
 
 #define PTR(v) ((void *)Long_val(v))

@@ -10,6 +10,7 @@
 
 #include <stdio.h>
 
+#include "rig_clock.h"
 #include "rig_edge.h"
 
 enum { taken, done, failed };

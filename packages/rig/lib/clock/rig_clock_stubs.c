@@ -3,7 +3,7 @@
    SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*/
 
-/* The host's clock, rig_now_ns. */
+/* rig's time base, rig_now_ns. */
 
 /* -std=c11 hides POSIX's names in glibc's headers: _DEFAULT_SOURCE asks
    for them. */
@@ -14,8 +14,9 @@
 
 #define CAML_NAME_SPACE
 #include <caml/misc.h>
+#include <caml/mlvalues.h>
 
-#include "rig_edge.h"
+#include "rig_clock.h"
 
 #define NS_PER_S UINT64_C(1000000000)
 
@@ -63,3 +64,14 @@ uint64_t rig_now_ns(void) {
 }
 
 #endif
+
+/* Rig_clock.now */
+
+intnat caml_rig_clock_now(value unit) {
+  (void)unit;
+  return (intnat)rig_now_ns();
+}
+
+value caml_rig_clock_now_byte(value unit) {
+  return Val_long(caml_rig_clock_now(unit));
+}

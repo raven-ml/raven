@@ -29,6 +29,7 @@
 #include <caml/mlvalues.h>
 #include <caml/signals.h>
 
+#include "rig_clock.h"
 #include "rig_metal.h"
 
 /* Why open fails, as rig_metal.ml reads it from a negative address. */

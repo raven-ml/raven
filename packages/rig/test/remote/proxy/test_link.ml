@@ -142,9 +142,9 @@ let readable fd s =
   r <> []
 
 let timed f =
-  let t0 = Rig_edge_primitive.now () in
+  let t0 = Rig_clock.now () in
   let r = f () in
-  (r, Float.of_int (Rig_edge_primitive.now () - t0) /. 1e9)
+  (r, Float.of_int (Rig_clock.now () - t0) /. 1e9)
 
 (* Runs [f] on a thread: [join] is its result, or the exception it raised. *)
 let spawn f =

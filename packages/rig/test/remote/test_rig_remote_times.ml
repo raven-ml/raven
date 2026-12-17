@@ -99,9 +99,9 @@ let time_with groups (p, pool) =
   ignore (B.submit_fill x '\000' : Rig.Point.t);
   ignore (B.submit_fill c '\000' : Rig.Point.t);
   let f = { G.inputs = [| x; c |]; ints = [| groups; 0 |] } in
-  let t0 = Rig.Profile.now () in
+  let t0 = Rig_clock.now () in
   let times = G.time p f in
-  let window = Rig.Profile.now () - t0 in
+  let window = Rig_clock.now () - t0 in
   (times, window, read_pair x c)
 
 let timed_commands =

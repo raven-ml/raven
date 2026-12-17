@@ -69,6 +69,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "rig_clock.h"
 #include "rig_nv_stubs.h"
 
 static int other(int q) { return q == COMPUTE ? COPY : COMPUTE; }

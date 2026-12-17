@@ -39,6 +39,7 @@
 #include <caml/mlvalues.h>
 #include <caml/signals.h>
 
+#include "rig_clock.h"
 #include "rig_cuda.h"
 
 /* The platform */
