@@ -3,38 +3,17 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* What RUNE_JIT_DEBUG prints, read from search.exe and declines.exe, each run
-   as a process of its own, since the setting is read once per process. *)
+(* Run with RUNE_JIT_DEBUG=1. Only the reports the interface promises matter,
+   alongside the calls' outcomes. *)
 
 open Windtrap
 
-(* The lines of what [exe] prints on its standard output and standard error, run
-   with RUNE_JIT_DEBUG=1 and a fresh disk cache, that hold one of [subs]. *)
-let reported exe ~subs =
-  let out = temp_file () in
-  let cache = Filename.concat (temp_dir ()) "cache" in
-  let fd = Unix.openfile out [ Unix.O_WRONLY; O_TRUNC ] 0o600 in
-  let env =
-    Array.append
-      [| "RUNE_JIT_DEBUG=1"; "CACHEDB=" ^ cache |]
-      (Unix.environment ())
-  in
-  let exe = Filename.concat (Sys.getcwd ()) exe in
-  let pid = Unix.create_process_env exe [| exe |] env Unix.stdin fd fd in
-  Unix.close fd;
-  (match snd (Unix.waitpid [] pid) with
-  | Unix.WEXITED 0 -> ()
-  | Unix.WEXITED n -> failf "%s exited %d" exe n
-  | Unix.WSIGNALED n | Unix.WSTOPPED n -> failf "%s ended by signal %d" exe n);
-  let holds line sub =
-    let n = String.length sub in
-    let rec at i =
-      i + n <= String.length line && (String.sub line i n = sub || at (i + 1))
-    in
-    at 0
-  in
-  In_channel.with_open_bin out In_channel.input_lines
-  |> List.filter (fun line -> List.exists (holds line) subs)
+let reported run ~subs =
+  Rune_support.Compiled.here ();
+  run ();
+  String.split_on_char '\n' (output ())
+  |> List.filter (fun line ->
+      List.exists (fun affix -> String.includes ~affix line) subs)
   |> String.concat "\n"
 
 (* Each kernel a search optimises prints the width it searches at, the
@@ -47,8 +26,7 @@ let reported exe ~subs =
    piece. The pieces run as one launch, which rune.mli does not state: the case
    stays because a search once skipped a launch's kernels. *)
 let searches () =
-  Rune_support.Compiled.here ();
-  expect (reported "search.exe" ~subs:[ "searched a kernel" ])
+  expect (reported Search.run ~subs:[ "searched a kernel" ])
   @@ __POS_OF__
        {|
     rune.jit: searched a kernel at width 1
@@ -83,9 +61,8 @@ let searches () =
    trip. A function that calls a root retraces once for its calls inside a
    differentiation (rune.mli's Keys). *)
 let declines () =
-  Rune_support.Compiled.here ();
   expect
-    (reported "declines.exe"
+    (reported Declines.run
        ~subs:[ "values"; "uncompiled"; "moves"; "copied"; "retrace: the" ])
   @@ __POS_OF__
        {|

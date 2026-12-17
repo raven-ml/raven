@@ -3,11 +3,10 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* Calls on the host and over two software devices, whose outcomes the cram test
-   reads: for each, whether its program compiled or ran evaluated
-   (Rune.evaluations), and whether it gave eager's values. With RUNE_JIT_DEBUG
-   set, rune prints each donated argument a call copies, why a declined program
-   evaluates and each move between devices. *)
+(* For each call on the host or two software devices, report whether its program
+   compiled or ran evaluated (Rune.evaluations), and whether it gave eager's
+   values. With RUNE_JIT_DEBUG set, rune prints each donated argument a call
+   copies, why a declined program evaluates and each move between devices. *)
 
 let report what ~eager compiled =
   let before = Rune.evaluations () in
@@ -18,7 +17,7 @@ let report what ~eager compiled =
   in
   Printf.printf "%s: %s, %s\n%!" what how values
 
-let () =
+let run () =
   let ds =
     List.init 2 (fun k ->
         Result.get_ok (Rig.software (Printf.sprintf "declines-%d" k)))

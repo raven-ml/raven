@@ -281,22 +281,16 @@
   tolk.engine
   windtrap))
 
-; What RUNE_JIT_DEBUG prints of the searches and declines of search.exe and
-; declines.exe, each run as a process of its own by test_jit_debug.
-
-(executable
- (name search)
- (modules search)
- (libraries nx rune tolk))
-
-(executable
- (name declines)
- (modules declines)
- (libraries nx rig rune))
+; Rune reads RUNE_JIT_DEBUG at startup, before Windtrap runs the tests.
+; Rerun with RUNE_JIT_DEBUG=1 CACHEDB=cache and capture enabled.
 
 (test
  (package rune)
  (name test_jit_debug)
- (modules test_jit_debug)
- (deps search.exe declines.exe)
- (libraries rune_support unix windtrap))
+ (modules test_jit_debug search declines)
+ (libraries nx rig rune rune_support tolk windtrap)
+ (action
+  (setenv
+   RUNE_JIT_DEBUG
+   1
+   (run %{test}))))
