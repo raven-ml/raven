@@ -707,12 +707,17 @@ let peers =
         trickle d (String.make proof_size 'p') );
   ]
 
-(* The dialing end's thread is held past its wait for the answer, which the
-   accepting end sends meanwhile, as a stalled process is: the answer is in its
-   socket when the end looks again, and it reads it. [admit] runs before the
-   answer is sent, so the hold lands at an allocation of the end's after its
-   wait began and before it read the whole answer. *)
-let held_past_wait () =
+(* [within] seconds from now on [Rig_edge_primitive.now]'s clock. *)
+let after within = Rig_edge_primitive.now () + Float.to_int (within *. 1e9)
+
+(* The dialing end's thread is held [hold] seconds, past its wait for the
+   answer, which the accepting end sends meanwhile, as a stalled process is: the
+   answer is in its socket when the end looks again, and it reads it. [admit]
+   runs before the answer is sent, so the hold lands at an allocation of the
+   end's after its wait began and before it read the whole answer. The dial is
+   given [until], when [within] is given, [within] seconds from its start. *)
+let held_past ?within hold () =
+  let until = Option.map after within in
   let d, a = connected () in
   let answering = Atomic.make false in
   let admit _ =
@@ -732,15 +737,33 @@ let held_past_wait () =
       (fun () ->
         Rig_support.interrupted ~stacks:false
           ~from:(fun _ -> Atomic.get answering)
-          ~landing:(Call (fun () -> Thread.delay (limit +. 0.5)))
+          ~landing:(Call (fun () -> Thread.delay hold))
           1
           (fun () ->
             dialed_r :=
-              Wire.dial d ~key ~self:Wire.Controller ~peer:(Wire.Agent 1)))
+              Wire.dial ?until d ~key ~self:Wire.Controller ~peer:(Wire.Agent 1)))
   in
   equal ~msg:"the end was held" bool true held;
   equal accepted (Ok (Wire.Controller, Wire.Agent 1)) (accepted_r ());
   equal dialed (Ok ()) !dialed_r
+
+(* A dial given [until] gives up on a silent accepting end once [until] has
+   passed, long before [limit]. *)
+let until_bounds () =
+  let within = 0.3 in
+  let d, a = connected () in
+  Fun.protect
+    ~finally:(fun () -> List.iter Unix.close [ d; a ])
+    (fun () ->
+      let t0 = Rig_edge_primitive.now () in
+      let r =
+        Wire.dial ~until:(after within) d ~key ~self:Wire.Controller
+          ~peer:(Wire.Agent 1)
+      in
+      let took = Float.of_int (Rig_edge_primitive.now () - t0) /. 1e9 in
+      is_error r;
+      at_least ~msg:"seconds the dial took" float_exact ~than:within took;
+      less ~msg:"seconds the dial took" float_exact ~than:limit took)
 
 let silence =
   group "silence"
@@ -750,7 +773,11 @@ let silence =
            (gives_up peers);
       slow
       @@ test "an end held past its wait reads an answer that came meanwhile"
-           held_past_wait;
+           (held_past (limit +. 0.5));
+      test "a dial gives up on a silent peer once its until has passed"
+        until_bounds;
+      test "a dial held past its until reads an answer that came meanwhile"
+        (held_past ~within:1. 1.5);
     ]
 
 let () =

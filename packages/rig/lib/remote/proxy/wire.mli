@@ -121,14 +121,18 @@ type process =
   | Agent of int  (** Agent [i], from [1]. *)
 
 val dial :
+  ?until:int ->
   Unix.file_descr ->
   key:string ->
   self:process ->
   peer:process ->
   (unit, string) result
-(** [dial fd ~key ~self ~peer] runs the dialing end's handshake on the connected
-    socket [fd], as [self], to [peer]. It waits at most 10 seconds for each
-    reply.
+(** [dial ~until fd ~key ~self ~peer] runs the dialing end's handshake on the
+    connected socket [fd], as [self], to [peer]. It waits at most 10 seconds for
+    each reply and, given [until], a time in nanoseconds on
+    {!Rig_edge_primitive.now}'s clock, never past it. Once a wait has passed, it
+    still takes a reply the socket holds, so an end that stalls past the wait
+    keeps an answer that came meanwhile.
 
     [Error why] if the accepting end refuses, before the proofs or after
     them, [why] its reason; speaks another version, [why] naming both; is not

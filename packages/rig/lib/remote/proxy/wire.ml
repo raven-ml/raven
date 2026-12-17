@@ -137,9 +137,9 @@ let ready fds dir s =
    handshake's [Error], with its cause. *)
 exception Stop of string
 
-(* An answer is due by [until], in nanoseconds on the clock of
-   [Rig_edge_primitive.now]. *)
-let due () = Rig_edge_primitive.now () + answer_ns
+(* An answer is due within [answer_s], and by [until] at the latest: a time in
+   nanoseconds on the clock of [Rig_edge_primitive.now]. *)
+let due until = Int.min until (Rig_edge_primitive.now () + answer_ns)
 
 (* Past [until], it still reads what the socket holds: a process stalled past
    the deadline finds there an answer that came in time. *)
@@ -221,7 +221,7 @@ let greeting until fd =
   | 1 -> Error (recv_string until fd)
   | _ -> raise (Stop err_malformed)
 
-let dial fd ~key ~self ~peer =
+let dial ?(until = max_int) fd ~key ~self ~peer =
   check_key "dial" key;
   check_agent self;
   check_agent peer;
@@ -230,7 +230,7 @@ let dial fd ~key ~self ~peer =
   if peer = self then
     invalid_arg "Rig_remote_proxy.Wire.dial: the peer is this process";
   guarded fd @@ fun () ->
-  let* accepting_nonce = greeting (due ()) fd in
+  let* accepting_nonce = greeting (due until) fd in
   let dialing_nonce = nonce () in
   let p label =
     proof key label ~dialing:self ~accepting:peer ~dialing_nonce
@@ -244,11 +244,11 @@ let dial fd ~key ~self ~peer =
          u32 (process_code peer);
          p dialing_label;
        ]);
-  let until = due () in
-  match recv_u8 until fd with
-  | 1 -> Error (recv_string until fd)
+  let by = due until in
+  match recv_u8 by fd with
+  | 1 -> Error (recv_string by fd)
   | 0 ->
-      if same (recv until fd proof_bytes) (p accepting_label) then Ok ()
+      if same (recv by fd proof_bytes) (p accepting_label) then Ok ()
       else Error "the peer does not know the job's key"
   | _ -> raise (Stop err_malformed)
 
@@ -259,7 +259,7 @@ let accept fd ~key ~admit =
   guarded fd @@ fun () ->
   let accepting_nonce = nonce () in
   send fd (String.concat "" [ magic; u32 version; "\000"; accepting_nonce ]);
-  let until = due () in
+  let until = due max_int in
   let dialing_nonce = recv until fd nonce_bytes in
   let dialing = process_of_code (recv_u32 until fd) in
   let accepting = process_of_code (recv_u32 until fd) in

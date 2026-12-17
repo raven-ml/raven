@@ -816,10 +816,11 @@ let close_dialled d =
   match d.dialled with Ok (_, _, fd) -> close_quietly fd | Error _ -> ()
 
 (* Connects to the job's agents after this one, each on a thread of its own,
-   then makes links of the connections of those before it, all within
-   [join_s]: a join takes as long as its slowest connection, whatever the
-   job's size. Each link is named after its agent's machine, as the
-   controller names it in [agents]. *)
+   then makes links of the connections of those before it, all within [join_s]:
+   a join takes as long as its slowest connection, whatever the job's size. A
+   dial's handshake ends by the join's deadline, which [Wire.dial] judges by
+   when an answer came, however late the dial's thread reads it. Each link is
+   named after its agent's machine, as the controller names it in [agents]. *)
 let join s agents =
   let a = s.agent in
   if s.self > List.length agents then
@@ -834,15 +835,12 @@ let join s agents =
       | Error why -> Error (strf "%s: %s" name why)
       | Ok fd -> (
           match
-            Wire.dial fd ~key:a.key ~self:(Wire.Agent s.self)
+            Wire.dial ~until fd ~key:a.key ~self:(Wire.Agent s.self)
               ~peer:(Wire.Agent j)
           with
           | Error why ->
               Unix.close fd;
               Error (strf "%s: %s" name why)
-          | Ok () when Rig_edge_primitive.now () > until ->
-              Unix.close fd;
-              Error (late name)
           | Ok () -> Ok (j, name, fd))
   in
   (* Each dial runs on a thread of its own, its exception raised again on this
