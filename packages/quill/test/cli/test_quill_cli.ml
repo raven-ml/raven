@@ -369,23 +369,25 @@ let descriptors = group "descriptors" [ probe_sees; channels ]
 
 let quill = Filename.concat (Sys.getcwd ()) "../../bin/quill/main.bc.exe"
 let grace = 2.
+let read_file path = In_channel.with_open_bin path In_channel.input_all
 
 (* Code for a cell that writes the runner's pid to the file [pid] of the
    notebook's directory: the shell [Sys.command] starts is the runner's
    child. *)
 let write_pid =
-  "ignore (Sys.command \"echo $PPID > pid.tmp && mv pid.tmp pid\")"
+  if Sys.win32 then "()"
+  else
+    {|ignore (Sys.command "echo $PPID > pid.tmp"); Sys.rename "pid.tmp" "pid"|}
 
-(* [start source] starts [quill run] on a notebook of the one cell [source] in a
-   fresh directory, and is that directory and quill's pid. *)
-let start source =
+(* [start out source] starts [quill run] on a notebook of one cell in a fresh
+   directory, sending both output streams to [out]. *)
+let start out source =
   let dir = temp_dir () in
   let nb = Filename.concat dir file in
   Out_channel.with_open_bin nb (fun oc ->
       output_string oc (notebook [ source ]));
   let pid =
-    Unix.create_process quill [| quill; "run"; nb |] Unix.stdin Unix.stderr
-      Unix.stderr
+    Unix.create_process quill [| quill; "run"; nb |] Unix.stdin out out
   in
   (dir, pid)
 
@@ -393,19 +395,12 @@ let start source =
    the exit status and the seconds the run took. *)
 let quill_run source =
   let started = Unix.gettimeofday () in
-  let dir, pid = start source in
+  let dir, pid = start Unix.stderr source in
   let _, status = Unix.waitpid [] pid in
   (dir, status, Unix.gettimeofday () -. started)
 
-(* [runner dir] is the pid a cell wrote with [write_pid], once written. *)
-let rec runner dir =
-  let path = Filename.concat dir "pid" in
-  if Sys.file_exists path then
-    int_of_string
-      (String.trim (In_channel.with_open_bin path In_channel.input_all))
-  else (
-    Unix.sleepf 0.01;
-    runner dir)
+let runner dir =
+  int_of_string (String.trim (read_file (Filename.concat dir "pid")))
 
 (* [gone pid] is [true] when no process has the pid [pid]. *)
 let gone pid =
@@ -459,44 +454,68 @@ let stuck_killed =
      period. *)
   less float_exact ~than:(grace +. 10.) took
 
-(* A terminal's Ctrl-C reaches quill and the runner, whose cell may ignore
-   it. *)
-let stopped_at_once =
-  cases "A runner is killed at once when quill is told to stop" ~id:fst
-    [
-      ("interrupted", [ `Quill Sys.sigint; `Runner Sys.sigint ]);
-      ("terminated", [ `Quill Sys.sigterm ]);
-      ("hung up", [ `Quill Sys.sighup ]);
-    ]
-  @@ fun (_, signals) ->
+(* Both the looping cell and the at_exit handler publish the runner's pid. If
+   quill exits before that, report its error instead of waiting for a pid. *)
+let stop source target =
   posix ();
+  let log = temp_file () in
   let dir, pid =
-    start
-      ("let () = Sys.set_signal Sys.sigint Signal_ignore; " ^ write_pid
-     ^ "; while true do () done\n")
+    Out_channel.with_open_bin log (fun oc ->
+        start (Unix.descr_of_out_channel oc) source)
   in
-  let r = runner dir in
+  let rec wait () =
+    if Sys.file_exists (Filename.concat dir "pid") then runner dir
+    else
+      match Unix.waitpid [ WNOHANG ] pid with
+      | 0, _ ->
+          Unix.sleepf 0.01;
+          wait ()
+      | _ ->
+          failf "quill stopped before the runner wrote its pid\n%s"
+            (read_file log)
+  in
+  let r = wait () in
+  Fun.protect ~finally:(fun () -> if not (gone r) then Unix.kill r Sys.sigkill)
+  @@ fun () ->
+  let signal =
+    match target with
+    | `Quill s -> s
+    | `Terminal ->
+        (* A terminal's Ctrl-C reaches both. Signal the runner first, while
+           quill cannot yet have killed it. *)
+        Unix.kill r Sys.sigint;
+        Sys.sigint
+  in
   let signalled = Unix.gettimeofday () in
-  List.iter
-    (function `Quill s -> Unix.kill pid s | `Runner s -> Unix.kill r s)
-    signals;
+  Unix.kill pid signal;
   let _, ended = Unix.waitpid [] pid in
   let took = Unix.gettimeofday () -. signalled in
   equal status (WEXITED interrupted) ended;
   equal ~msg:"the runner is gone" bool true (gone r);
-  less float_exact ~than:grace took
+  less float_exact ~than:grace took;
+  equal ~msg:"command output" string "" (read_file log);
+  equal ~msg:"notebook" string (notebook [ source ])
+    (read_file (Filename.concat dir file))
+
+let stopped_at_once =
+  cases "A runner is killed at once when quill is told to stop" ~id:fst
+    [
+      ("interrupted", `Quill Sys.sigint);
+      ("terminated", `Quill Sys.sigterm);
+      ("hung up", `Quill Sys.sighup);
+      ("terminal Ctrl-C", `Terminal);
+    ]
+  @@ fun (_, target) ->
+  let setup =
+    match target with
+    | `Quill _ -> ""
+    | `Terminal -> "Sys.set_signal Sys.sigint Signal_ignore; "
+  in
+  stop ("let () = " ^ setup ^ write_pid ^ "; while true do () done\n") target
 
 let stopped_in_grace =
   test "A runner is killed when quill is told to stop in the grace period"
-  @@ fun () ->
-  posix ();
-  let dir, pid = start stuck in
-  (* The pid is written once the runner exits, in the grace period. *)
-  let r = runner dir in
-  Unix.kill pid Sys.sigterm;
-  let _, ended = Unix.waitpid [] pid in
-  equal status (WEXITED interrupted) ended;
-  equal ~msg:"the runner is gone" bool true (gone r)
+  @@ fun () -> stop stuck (`Quill Sys.sigterm)
 
 let shutdown =
   group "shutdown"
@@ -521,8 +540,6 @@ let tree files =
       Out_channel.with_open_bin path (fun oc -> output_string oc bytes))
     files;
   dir
-
-let read_file path = In_channel.with_open_bin path In_channel.input_all
 
 let site_error =
   require_error ~pp:(fun ppf n -> Format.fprintf ppf "%d pages" n)
