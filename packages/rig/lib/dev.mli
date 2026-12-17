@@ -178,15 +178,18 @@ val drop_values : device -> unit
     run until then, so only then are its memory and objects given back. Its
     word, records and line stay for the process.
 
-    A forked child makes every lock anew ({!Lock}). A device whose work is
-    the parent's is Orphaned: each driver's device the child inherited,
-    lost with the reason ["forked"] unless it was lost already, and each io
-    device whose stop had not returned at the fork ({!Rig.section-stops}).
-    An Orphaned device's stop never runs, its word is never read, and its
-    objects are forgotten without a call. Every other io device keeps its
-    state. The child forgets the counted calls its thread was inside at the
-    fork, on every device: their ends, as the thread returns from them,
-    end nothing. *)
+    A forked child makes every lock anew ({!Lock}). A device whose work is the
+    parent's is Orphaned: each driver's device the child inherited, lost with
+    the reason ["forked"] unless it was lost already, and each io device whose
+    stop had not returned at the fork ({!Rig.section-stops}). An Orphaned
+    device's stop never runs, its word is never read, and its objects are
+    forgotten without a call. Every other io device keeps its state. The child
+    forgets the counted calls its thread was inside at the fork, on every
+    device: their ends, as the thread returns from them, end nothing. An open
+    that another thread of the parent was running at the fork has ended in the
+    child, whose next open or close of a machine's host gives back what it held:
+    its name and its slot, or its name alone if it had published its device. One
+    that the forking thread was running goes on. *)
 
 val is_lost : device -> bool
 (** [is_lost d] is [true] iff [d] is lost. It is [false] for the host

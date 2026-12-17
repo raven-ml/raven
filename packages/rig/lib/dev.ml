@@ -504,6 +504,12 @@ external c_give : int Atomic.t -> unit = "caml_rig_give"
 (* The calling thread's number, which no other thread of the process has. *)
 external c_thread : unit -> int = "caml_rig_thread" [@@noalloc]
 
+(* Whether a thread's number is one of this process's threads, as every number
+   is but, in a forked child, those of the parent's other threads; and the forks
+   between rig's start and this process. *)
+external c_thread_here : int -> bool = "caml_rig_thread_here" [@@noalloc]
+external c_forks : unit -> int = "caml_rig_forks" [@@noalloc]
+
 (* Drains every device ({!Memory.drain_all}), which may free slots. *)
 let drain_all : (unit -> unit) ref = ref ignore
 
@@ -526,6 +532,10 @@ let opens = Atomic.make 1
    there are some: a table of thousands of open devices costs every open a
    walk of it otherwise. *)
 let interrupted = Atomic.make 0
+
+(* [c_forks] as it stood when the opens that a fork left to no thread were last
+   ended, under the table's lock ([end_interrupted]). *)
+let forks_ended = ref 0
 
 (* Under the table's lock: removes [d]'s names, so an open of them makes a new
    device. A stop removes them, so the table holds the devices whose stop has
@@ -1099,20 +1109,40 @@ let end_open (r, result) =
       table := Names.remove r.k !table);
   Lock.broadcast table_lock
 
-(* Under the table's lock: ends the opens an exception ended, as they stand:
-   a device one published stays open under its name, and otherwise its name
-   is free. An open counts itself after it marks itself ended, so the walk
-   after a read of the count sees every open the count held. The count goes
-   down by what it read only once those are ended, so that an exception
-   before leaves them to the next call. *)
+(* Under the table's lock: ends the opens an exception ended, as they stand: a
+   device one published stays open under its name, and otherwise its name is
+   free. An open counts itself after it marks itself ended, so the walk after a
+   read of the count sees every open the count held. The count goes down by what
+   it read only once those are ended, so that an exception before leaves them to
+   the next call.
+
+   In a forked child, the first call also ends the opens that the parent's other
+   threads were running: no thread of the child runs them, so nothing else ends
+   them. Each ends as it stood at the fork, whatever step it was at.
+
+   One that had published no device, its opener perhaps still running, frees its
+   name, its machine's and its slot. The handle its opener was making is the
+   parent's, which no device of the child holds. The slot's word is the child's
+   copy, which the parent's device does not write.
+
+   One that had published its device gives it its name, and its machine's if it
+   is a host. A driver's device is Orphaned, so an open of the name makes
+   another, but on its machine, whose one host is lost. An io device is live in
+   the child, as any it inherits.
+
+   One that the forking thread runs goes on in the child, which keeps that
+   thread, and is left to it. *)
 let end_interrupted () =
-  let n = Atomic.get interrupted in
-  if n > 0 then begin
+  let n = Atomic.get interrupted and forks = c_forks () in
+  if n > 0 || !forks_ended <> forks then begin
     let ended _ slot rs =
-      match slot with Opening r when r.ended -> r :: rs | _ -> rs
+      match slot with
+      | Opening r when r.ended || not (c_thread_here r.thread) -> r :: rs
+      | Opening _ | Open _ -> rs
     in
     List.iter (fun r -> end_open (r, made r)) (Names.fold ended !table []);
-    ignore (Atomic.fetch_and_add interrupted (-n))
+    ignore (Atomic.fetch_and_add interrupted (-n));
+    forks_ended := forks
   end
 
 (* A machine has one host, open or opening. *)

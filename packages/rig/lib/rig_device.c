@@ -334,6 +334,46 @@ static struct rig_lock *locks;
 
 static rig_mutex locks_mu = PTHREAD_MUTEX_INITIALIZER;
 
+/* Threads */
+
+/* A number for the calling thread that no other thread of the process
+   has, given at its first call: at least 1. An open records its thread's,
+   so that a call on that thread that would wait for the open, from its
+   opener or a callback inside it, raises instead. */
+static _Atomic intptr_t threads_numbered;
+static _Thread_local intptr_t thread_number;
+
+/* In a forked child, the number of its thread that forked, 0 for one that had
+   none, and the last number given before the fork; and the forks since rig
+   started, this process's and its parents' up to it. Only the child's handler
+   writes them, while its process has one thread. */
+static intptr_t forking_thread, numbered_at_fork;
+static intnat forks;
+
+static intptr_t rig_thread_number(void) {
+  if (thread_number == 0)
+    thread_number = atomic_fetch_add(&threads_numbered, 1) + 1;
+  return thread_number;
+}
+
+value caml_rig_thread(value unit) {
+  (void)unit;
+  return Val_long(rig_thread_number());
+}
+
+/* Whether the thread numbered [v_t] is one of this process's, running or
+   ended: a forked child keeps of its parent's threads only the one that
+   forked. */
+value caml_rig_thread_here(value v_t) {
+  intnat t = Long_val(v_t);
+  return Val_bool(t == forking_thread || t > numbered_at_fork);
+}
+
+value caml_rig_forks(value unit) {
+  (void)unit;
+  return Val_long(forks);
+}
+
 /* The process's loss facts: the first failure, 0 for none, a device's index
    for its loss, -1 for [fail]'s; and [fail]'s reason. */
 static _Atomic int first;
@@ -375,7 +415,10 @@ static char no_memory_why[] = "out of memory";
    whole, and its one thread, which took them, gives them back. The other
    locks are made anew, since a thread of the parent may have held them.
    Each device is made anew and its calls in flight
-   forgotten. A driver's device the child inherits is orphaned, lost with
+   forgotten. The child has none of the parent's other threads, so the opens
+   they were running are ended by the child's next open, or close of a
+   machine's host ([Dev.end_interrupted]). A driver's device the child
+   inherits is orphaned, lost with
    the reason "forked" unless it was lost: freeing would call a driver, and
    a word may be a page the child shares with its parent, or does not map.
    An io device's memory is its io libraries' regions, and each library
@@ -408,6 +451,9 @@ void rig_forked_child(void) {
   }
   forgotten_here += counted_here;
   counted_here = 0;
+  forking_thread = thread_number;
+  numbered_at_fork = atomic_load(&threads_numbered);
+  forks++;
   int n = atomic_load(&top);
   for (int i = 0; i <= n; i++) {
     struct rig_line *l = line_of(i);
@@ -649,26 +695,6 @@ static void put(struct rig_device *d) {
   if (d->index > 0) set_running(d->index, 1);
 }
 
-/* Threads */
-
-/* A number for the calling thread that no other thread of the process
-   has, given at its first call: at least 1. An open records its thread's,
-   so that a call on that thread that would wait for the open, from its
-   opener or a callback inside it, raises instead. */
-static _Atomic intptr_t threads_numbered;
-static _Thread_local intptr_t thread_number;
-
-static intptr_t rig_thread_number(void) {
-  if (thread_number == 0)
-    thread_number = atomic_fetch_add(&threads_numbered, 1) + 1;
-  return thread_number;
-}
-
-value caml_rig_thread(value unit) {
-  (void)unit;
-  return Val_long(rig_thread_number());
-}
-
 /* Slots */
 
 /* An open's slot, an [int Atomic.t] (dev.ml's [request]): a take and a
@@ -677,15 +703,29 @@ value caml_rig_thread(value unit) {
    an immediate, which a plain store writes. */
 #define Slot_field(v) (*(_Atomic value *)&Field(v, 0))
 
+/* Takes [table_mu] from a stub holding the domain lock, which the stub holds
+   from then on: while another thread has the mutex, this one waits for it with
+   the domain lock released, lets it go and tries again. A fork takes the domain
+   lock, so none lands between a slot's move and its record in OCaml, and a
+   forked child finds each slot either free or in an open's record. */
+static void take_table(void) {
+  while (!mutex_try(&table_mu)) {
+    caml_enter_blocking_section_no_pending();
+    mutex_lock(&table_mu);
+    mutex_unlock(&table_mu);
+    caml_leave_blocking_section();
+  }
+}
+
 /* Takes a slot for an open: the last freed one, or one no device has taken;
    stores it in [v_a] and answers it, or 0 if every slot is held. */
 value caml_rig_take(value v_a) {
   CAMLparam1(v_a);
-  int released = take_mutex(&table_mu), i = 0;
+  int i = 0;
+  take_table();
   if (nfree > 0) i = free_slots[--nfree];
   else if (fresh < RIG_SLOTS) i = fresh++;
   mutex_unlock(&table_mu);
-  if (released) caml_leave_blocking_section();
   atomic_store(&Slot_field(v_a), Val_int(i));
   CAMLreturn(Val_int(i));
 }
@@ -702,13 +742,10 @@ static void push(int i) { free_slots[nfree++] = i; }
    it, stays with its device. */
 value caml_rig_give(value v_a) {
   CAMLparam1(v_a);
+  take_table();
   int i = Int_val(atomic_exchange(&Slot_field(v_a), Val_int(0)));
-  if (i > 0) {
-    int released = take_mutex(&table_mu);
-    push(i);
-    mutex_unlock(&table_mu);
-    if (released) caml_leave_blocking_section();
-  }
+  if (i > 0) push(i);
+  mutex_unlock(&table_mu);
   CAMLreturn(Val_unit);
 }
 
