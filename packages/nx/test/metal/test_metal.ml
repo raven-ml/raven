@@ -23499,9 +23499,17 @@ let () =
              prop ~count:20
                ~examples:
                  (* The classes of the most nodes of each kind, a block the
-                    budget cuts below 16 tiles, and launches that hold less than
-                    a wave. *)
+                    budget cuts below 16 tiles, launches that hold less than a
+                    wave, and each rank the law covers, which 20 draws can
+                    miss. *)
                  [
+                   {
+                     gc = long_class "a float32 sum from a carry";
+                     grank = 20;
+                     gslices = 18;
+                     gholds = 576;
+                     gstep = true;
+                   };
                    {
                      gc = long_class "an Arg of complex64";
                      grank = 32;
