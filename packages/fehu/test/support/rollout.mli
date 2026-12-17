@@ -63,8 +63,10 @@ val compiled :
   ('s, 'o, Nx.host) Fehu.Lane.t ->
   ('s, 'o, Nx.host) Fehu.Lane.t
   * ('o, ('v, 'k, Nx.host) Nx.t, Nx.host) Fehu.Transition.t
-(** [compiled env policy ~steps] is [Rune.jit] of [rows env policy ~steps].
-    Bind it once at top level: each call of [compiled] is a new jit. *)
+(** [compiled env policy ~steps] is [Rune.jit] of [rows env policy ~steps]. Each
+    call skips the running test first where the host's programs cannot compile
+    ({!Compiled.here}). Bind it once at top level: each call of [compiled] is a
+    new jit. *)
 
 val lane : ('r, Nx.host) Nx.Ptree.t -> int -> 'r -> 'r
 (** [lane desc i rows] is lane [i]'s rows of [[T; N; …]] rows, as a batch of

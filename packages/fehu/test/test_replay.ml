@@ -301,6 +301,7 @@ let compiled_is_eager ((first, more), seed) =
   let r = List.fold_left add_ring (empty_ring 5 2) (first :: more) in
   cover "the ring wrapped" (r.written > 5);
   let key = Nx.Rng.key seed in
+  Compiled.here ();
   equal
     (Witness.tree Nx.Ptree.(pair tensor desc))
     (draw_and_take key r.ring)

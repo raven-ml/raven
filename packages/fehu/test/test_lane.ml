@@ -190,6 +190,7 @@ let a_lane =
     [
       model;
       test "carries its limit into a jit key" (fun () ->
+          Compiled.here ();
           let last limit = first_last (Lane.start ?limit still key) in
           equal (list bool) [ true; false; false; true ]
             (List.map

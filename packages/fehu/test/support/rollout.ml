@@ -40,9 +40,14 @@ let rows env policy ~steps lanes =
 
 let compiled env policy ~steps =
   let lane = Fehu.Lane.ptree env in
-  Rune.jit
-    Nx.Ptree.(lane @-> returns (pair lane (transitions env)))
-    (rows env policy ~steps)
+  let f =
+    Rune.jit
+      Nx.Ptree.(lane @-> returns (pair lane (transitions env)))
+      (rows env policy ~steps)
+  in
+  fun lanes ->
+    Compiled.here ();
+    f lanes
 
 let lane desc i rows =
   let at = Nx.create Nx.int64 [| 1 |] [| Int64.of_int i |] in
