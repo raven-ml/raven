@@ -403,6 +403,12 @@ let loop_group =
             (triple dtype (list int) op)
             (Void, [ 2 ], Op.Noop)
             (Ops.dtype l, Ops.axis_id l, Ops.op (Ops.nth l 0)));
+      test "is a Loop over a no-op ordered after [deps]" (fun () ->
+          let e = Ops.sink [] in
+          let l = Ops.loop ~deps:[ e ] 2 in
+          equal (pair axis_type uops)
+            (Loop, [ Ops.after (Ops.v Op.Noop) [ e ] ])
+            (Ops.axis_type l, Ops.src l));
     ]
 
 let wmma_group =
@@ -640,6 +646,8 @@ let has_buffer_identity_group =
                 Shape.permute (Shape.reshape p (ints [ 2; 2 ])) [ 1; 0 ] );
               ("an After", Ops.after p [ Ops.sink [] ]);
               ("a stage", Ops.stage p []);
+              ("a variable", var "v" 0 8);
+              ("a bound variable", Shape.bind (var "v" 0 8) (i 4));
             ]
           in
           equal
@@ -1453,17 +1461,18 @@ let usum_group =
       golden_graph
         "build each sum and product as sums_and_products.golden states"
         "sums_and_products.golden" Goldens.sums_and_products;
-      cases
-        "are the sum and product, or disjunction and conjunction of booleans"
+      cases "are the sum, product and bitwise and, of booleans too"
         ~id:(fun (w, _, _) -> w)
         Ops.
           [
             ("a sum", usum a [ b; b ], add (add a b) b);
             ("a product", uprod a [ b; b ], mul (mul a b) b);
-            ("a sum of booleans", usum p [ q ], bitwise_or p q);
-            ("a product of booleans", uprod p [ q ], bitwise_and p q);
+            ("a sum of booleans", usum p [ q ], add p q);
+            ("a product of booleans", uprod p [ q ], mul p q);
+            ("a conjunction", uand p [ q; q ], bitwise_and (bitwise_and p q) q);
             ("a sum of one", usum a [], a);
             ("a product of one", uprod a [], a);
+            ("an and of one", uand a [], a);
           ]
         (fun (_, u, expected) -> equal uop expected u);
     ]

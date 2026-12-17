@@ -175,7 +175,7 @@ def exec_alu_values():
 # Bounds
 
 RANGES = [(0, 0), (3, 3), (-3, -3), (0, 10), (10, 20), (-20, -10), (-7, 7), (1, 10), (3, 5), (-5, -3)]
-BOUND_OPS = [Ops.ADD, Ops.SUB, Ops.MUL, Ops.TRUNCDIV, Ops.TRUNCMOD, Ops.DIV, Ops.MOD, Ops.MAX, Ops.AND, Ops.XOR,
+BOUND_OPS = [Ops.ADD, Ops.SUB, Ops.MUL, Ops.TRUNCDIV, Ops.TRUNCMOD, Ops.DIV, Ops.MOD, Ops.MAX, Ops.AND, Ops.OR, Ops.XOR,
              Ops.CMPLT, Ops.CMPNE, Ops.CMPEQ]
 
 
@@ -204,7 +204,7 @@ def binary_bounds():
         row(Ops.AND, dt, (-100, 100), (-1, -1))
     # null/test_uop_vmin_vmax.py::test_vmin_vmax_xor_nonneg: non-negative operands of a fixed width
     row(Ops.XOR, dtypes.uint8, (0, 200), (0, 3))
-    for op in (Ops.OR, Ops.AND, Ops.CMPNE, Ops.CMPLT, Ops.XOR):
+    for op in (Ops.OR, Ops.AND, Ops.CMPNE, Ops.CMPLT, Ops.XOR, Ops.ADD, Ops.MUL):
         for a in [(False, False), (False, True), (True, True)]:
             for b in [(False, False), (False, True), (True, True)]: row(op, dtypes.bool, a, b)
     # runtime/test_dtype.py::TestFp8sConversions::test_nan_compare: bounds never prove a float comparison true, a NaN comparing false

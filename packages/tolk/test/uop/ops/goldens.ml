@@ -224,7 +224,7 @@ let bitcasts () =
 
 let kernel_nodes () =
   let buf = param [ 16 ] 0 Float32 in
-  let r = range ~axis_type:Weak (Int 16) [ 0 ] in
+  let r = range (Int 16) [ 0 ] in
   let red = reduce (load (index buf [ r ]) []) Op.Add [ r ] in
   let gidx = special (Int 4) "gidx0" in
   let st =
@@ -252,7 +252,7 @@ let kernel_nodes () =
     ]
 
 let validity () =
-  let r = range ~axis_type:Weak (Int 10) [ 0 ] in
+  let r = range (Int 10) [ 0 ] in
   let v = valid r O.(r < int 5) in
   sink
     [
@@ -267,7 +267,7 @@ let validity () =
     ]
 
 let sets () =
-  let p = param [ 4 ] 0 Float32 and r = range ~axis_type:Weak (Int 4) [ 0 ] in
+  let p = param [ 4 ] 0 Float32 and r = range (Int 4) [ 0 ] in
   let q = reshape p (ints [ 2; 2 ]) in
   let idx = index p [ r ] in
   sink

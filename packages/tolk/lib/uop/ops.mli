@@ -69,8 +69,7 @@ module Axis_type : sig
             one no trip writes: a value carried from trip to trip, as an
             accumulator or a counter, needs a {!Loop}, as does workgroup
             memory used again from trip to trip. A weak range whose bound
-            reads memory or another range, or that has none ({!val-loop}),
-            runs its trips in turn.
+            reads memory or another range runs its trips in turn.
 
             A store that names fewer cells of global or workgroup memory than
             it has points along its weak ranges, each alone or all together,
@@ -679,16 +678,16 @@ val vmax : t -> Dtype.value
     above [vmax u].
 
     Bounds follow interval arithmetic through the integer operations, the
-    less-than and equality comparisons, selections, casts and loads from
-    constant tables, a gated load's alternative included; elsewhere they are the
-    bounds of [u]'s type. A constant is its own bounds, but a NaN, which no
-    bounds hold, and [`Invalid], which has no value, have their type's. A
-    stack's bounds span its elements', its [`Invalid] ones left out. A committed
-    integer wraps at its width, and so does a weak integer operand of an
-    operation on one ({!operand_bounds}): an interval that leaves its type is
-    one value wrapped, or the type's bounds. A table holding a NaN has its
-    type's bounds. A comparison of floats is never bounded to [true]: a NaN
-    compares false.
+    less-than and equality comparisons, selections, casts and the ungated loads
+    from constant tables whose coordinates are all valid; a pad, and a read at a
+    masked coordinate, take in [0]; elsewhere they are the bounds of [u]'s type.
+    A constant is its own bounds, but a NaN, which no bounds hold, and
+    [`Invalid], which has no value, have their type's. A stack's bounds span its
+    elements', its [`Invalid] ones left out. A committed integer wraps at its
+    width, and so does a weak integer operand of an operation on one
+    ({!operand_bounds}): an interval that leaves its type is one value wrapped,
+    or the type's bounds. A table holding a NaN has its type's bounds. A
+    comparison of floats is never bounded to [true]: a NaN compares false.
 
     A sum, difference or product of committed floats with finite bounds has
     bounds that hold every rounded result and lie within the exact interval of
@@ -979,18 +978,18 @@ val without_after : t -> t
 val barrier : t -> t list -> t
 (** [barrier u rest] is the {!Op.Barrier} of [u] and [rest]. *)
 
-val range : axis_type:Axis_type.t -> ?dtype:Dtype.t -> sint -> int list -> t
+val range : ?axis_type:Axis_type.t -> ?dtype:Dtype.t -> sint -> int list -> t
 (** [range ~axis_type ~dtype end_ axis_id] is the loop variable counting from
     [0] to [end_], excluded, of type [dtype] (default {!Dtype.Weak_int}) and
-    role [axis_type], which has no default: a {!Axis_type.Weak} range promises
-    that its trips are independent, and a {!Axis_type.Loop} runs them in turn.
-    A loop ordered after effects has its bound ordered after them
+    role [axis_type] (default {!Axis_type.Loop}). A {!Axis_type.Loop} range runs
+    its trips in turn, and a {!Axis_type.Weak} range promises that they are
+    independent. A loop ordered after effects has its bound ordered after them
     ({!after}). *)
 
-val loop : int -> t
-(** [loop axis] is the unbounded loop of identity [[axis]], which a backedge
-    ({!Op.Backedge}) repeats. It runs its trips in turn, whatever its type, and
-    is no optimisation's axis. *)
+val loop : ?deps:t list -> int -> t
+(** [loop ~deps axis] is the unbounded {!Axis_type.Loop} of identity [[axis]],
+    which a backedge ({!Op.Backedge}) repeats, ordered after [deps] (default
+    [[]]). Optimisations skip it. *)
 
 val special : sint -> string -> t
 (** [special end_ name] is the hardware index [name], bounded by [end_]. *)
@@ -1093,7 +1092,8 @@ val is_virtual : t -> bool
 
 val has_buffer_identity : ?after_ok:bool -> t -> bool
 (** [has_buffer_identity ~after_ok u] is [true] iff [u] names storage, through
-    reshapes and, if [after_ok], an {!Op.After}. *)
+    reshapes and, if [after_ok], an {!Op.After}: a definition of global, local
+    or register memory. *)
 
 val needs_storage : t -> bool
 (** [needs_storage u] is [true] iff realizing [u] allocates. *)
@@ -1389,11 +1389,13 @@ val contiguous : t -> t
     weak, already staged, placed nowhere, or storage. *)
 
 val usum : t -> t list -> t
-(** [usum x ys] is the sum of [x :: ys], or their disjunction if [x] is boolean.
-*)
+(** [usum x ys] is the sum of [x :: ys]. *)
 
 val uprod : t -> t list -> t
-(** [uprod x ys] is the product of [x :: ys], or their conjunction if [x] is
+(** [uprod x ys] is the product of [x :: ys]. *)
+
+val uand : t -> t list -> t
+(** [uand x ys] is the bitwise and of [x :: ys], their conjunction if they are
     boolean. *)
 
 (** {1:patterns Patterns} *)

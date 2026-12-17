@@ -154,8 +154,7 @@ let reductions () =
     ]
 
 let constants_like () =
-  let p = param [ 2; 3 ] 0 Float32
-  and r = range ~axis_type:Weak (Int 4) [ 0 ] in
+  let p = param [ 2; 3 ] 0 Float32 and r = range (Int 4) [ 0 ] in
   sink
     [
       const_like p (i 0);
@@ -204,7 +203,7 @@ let storage_like () =
     ]
 
 let calls () =
-  let r = range ~axis_type:Weak (Int 4) [ 0 ] in
+  let r = range (Int 4) [ 0 ] in
   let idx = index (param [ 4 ] 0 Float32) [ r ] in
   let body = sink [ end_ (store idx (const_like idx (f 1.))) [ r ] ] in
   let a = param ~device:"CPU" [ 4 ] 0 Float32 in
@@ -221,7 +220,7 @@ let custom_kernels () =
   let b = param ~device:"CPU" [ 4 ] 1 Float32 in
   let copy = function
     | [ x; y ] ->
-        let r = range ~axis_type:Weak (Int 4) [ 0 ] in
+        let r = range (Int 4) [ 0 ] in
         sink [ end_ (store (index x [ r ]) (load (index y [ r ]) [])) [ r ] ]
     | _ -> invalid_arg "copy takes two placeholders"
   in

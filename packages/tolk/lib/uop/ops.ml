@@ -2259,6 +2259,24 @@ let float ?dtype x = const ?dtype (`Float x)
 let bool ?dtype b = const ?dtype (`Bool b)
 let invalid = const `Invalid
 
+(* Validity *)
+
+let get_idx_scalar u =
+  match (u.op, u.src) with
+  | Op.Where, [ _; x; y ] when is_invalid y -> x
+  | _ -> u
+
+let rec get_idx u =
+  if u.op = Op.Stack then v Op.Stack ~src:(List.map get_idx u.src)
+  else get_idx_scalar u
+
+let rec get_valid u =
+  if u.op = Op.Stack then v Op.Stack ~src:(List.map get_valid u.src)
+  else
+    match (u.op, u.src) with
+    | Op.Where, [ c; _; y ] when is_invalid y -> c
+    | _ -> const (`Bool (not (is_invalid u)))
+
 (* Bounds *)
 
 let rec buf_uop u =
@@ -2362,6 +2380,11 @@ let rounded dt ((lo, hi) as b : Dtype.value * Dtype.value) =
    [Bigint.shift_right] reads from any [int]. *)
 let shift_count z = if Bigint.fits_int z then Bigint.to_int z else Int.max_int
 
+(* A read at a coordinate whose validity is not the constant [true] may read
+   0. *)
+let masked_read i =
+  List.exists (fun c -> get_valid c != bool true) (List.tl i.src)
+
 (* The most bits a left shift of no width computes exactly: past them it has no
    value, which keeps a count from allocating more than memory holds. *)
 let max_exact_shift = 0x100_0000
@@ -2421,28 +2444,30 @@ and compute_min_max u : Dtype.value * Dtype.value =
       | Op.Stack, _ when not (List.is_empty u.src) ->
           let bs = List.map bounds u.src in
           (fst (extremes (List.map fst bs)), snd (extremes (List.map snd bs)))
-      | Op.Load, _ when (buf_uop (src0 ())).op = Op.Binary -> (
-          match (buf_uop (src0 ())).arg with
-          | Bytes b ->
-              let values = table_values dt b in
-              let is_nan = function `Float x -> Float.is_nan x | _ -> false in
-              (* a gated load reads its alternative where its gate fails *)
-              let alt =
-                match u.src with
-                | [ _; alt; _ ] ->
-                    let lo, hi = bounds alt in
-                    [ lo; hi ]
-                | _ -> []
-              in
-              if List.exists is_nan values then unbounded dt
-              else extremes (values @ alt)
-          | _ -> invalid_arg "a constant table needs bytes")
+      (* an ungated load from a constant table, every coordinate valid, is one
+         of its values *)
+      | Op.Load, _ -> (
+          match u.src with
+          | [ i ] when i.op = Op.Index && not (masked_read i) -> (
+              match buf_uop i with
+              | { op = Op.Binary; arg = Bytes b; _ } ->
+                  let values = table_values dt b in
+                  let is_nan = function
+                    | `Float x -> Float.is_nan x
+                    | _ -> false
+                  in
+                  if List.exists is_nan values then unbounded dt
+                  else extremes values
+              | { op = Op.Binary; _ } ->
+                  invalid_arg "a constant table needs bytes"
+              | _ -> unbounded dt)
+          | _ -> unbounded dt)
       | Op.Const, Const ((`Bool _ | `Int _) as c) -> (c, c)
       | Op.Const, Const (`Float x) when not (Float.is_nan x) ->
           (`Float x, `Float x)
-      | Op.Pad, _ ->
-          let lo, hi = bounds (src0 ()) in
-          (Value.min lo (`Int Bigint.zero), Value.max hi (`Int Bigint.zero))
+      (* a pad adds zeros, as does a read at a masked coordinate *)
+      | Op.Pad, _ -> with_zero (bounds (src0 ()))
+      | Op.Index, _ when masked_read u -> with_zero (bounds (src0 ()))
       | ( Op.Index | Op.Stage | Op.After | Op.Detach | Op.Copy
         | Op.Contiguous_backward ),
         _ ->
@@ -2461,6 +2486,9 @@ and compute_min_max u : Dtype.value * Dtype.value =
           | Some b -> b
           | None -> unbounded dt)
       | _ -> unbounded dt)
+
+and with_zero (lo, hi) =
+  (Value.min lo (`Int Bigint.zero), Value.max hi (`Int Bigint.zero))
 
 (* Where a float comparison [a < b] holds, neither operand is NaN, [a] is below
    [b]'s greatest value and [b] above [a]'s least: [selected c (lo, hi) t] is
@@ -2568,6 +2596,11 @@ and binary_bounds u (s0_min, s0_max) (s1_min, s1_max) =
          [ f s0_min s1_min; f s0_min s1_max; f s0_max s1_min; f s0_max s1_max ])
   in
   match u.op with
+  (* a sum of booleans is their disjunction *)
+  | (Op.Add | Op.Or) when Dtype.equal u.dtype Dtype.Bool ->
+      Some
+        ( (if Value.to_bool s0_min then s0_min else s1_min),
+          if Value.to_bool s0_max then s0_max else s1_max )
   | Op.Add -> Some (add s0_min s1_min, add s0_max s1_max)
   | Op.Sub -> Some (sub s0_min s1_max, sub s0_max s1_min)
   | Op.And
@@ -2629,9 +2662,10 @@ and binary_bounds u (s0_min, s0_max) (s1_min, s1_max) =
          && equal s1_max (`Int Bigint.minus_one)
          && ints [ s0_min; s0_max ] ->
       Some (`Int (Bigint.lognot (z s0_max)), `Int (Bigint.lognot (z s0_min)))
-  | Op.Xor
-    when Dtype.is_int u.dtype && ints [ s0_max; s1_max ] && le zero s0_min
-         && le zero s1_min ->
+  | (Op.Or | Op.Xor)
+    when Dtype.is_int u.dtype
+         && ints [ s0_max; s1_max ]
+         && le zero s0_min && le zero s1_min ->
       let n = Bigint.numbits (z (Value.max s0_max s1_max)) in
       Some (zero, `Int (Bigint.pred (Bigint.shift_left Bigint.one n)))
   | Op.Max -> Some (Value.max s0_min s1_min, Value.max s0_max s1_max)
@@ -2646,10 +2680,6 @@ and binary_bounds u (s0_min, s0_max) (s1_min, s1_max) =
             (equal s0_min s0_max && equal s0_max s1_min && equal s1_min s1_max
            && not float_operands),
           `Bool (not (lt s0_max s1_min || lt s1_max s0_min)) )
-  | Op.Or when Dtype.equal u.dtype Dtype.Bool ->
-      Some
-        ( (if Value.to_bool s0_min then s0_min else s1_min),
-          if Value.to_bool s0_max then s0_max else s1_max )
   | Op.And when Dtype.equal u.dtype Dtype.Bool ->
       Some
         ( (if Value.to_bool s0_min then s1_min else s0_min),
@@ -2867,13 +2897,11 @@ let rec without_after u =
 let barrier u rest = v Op.Barrier ~src:(u :: rest)
 let cconst dt c = v Op.Cast ~src:[ const c ] ~arg:(Dtype dt)
 
-let range ~axis_type ?(dtype = Dtype.Weak_int) end_ axis_id =
+let range ?(axis_type = Axis_type.Loop) ?(dtype = Dtype.Weak_int) end_ axis_id =
   v Op.Range ~src:[ sint_to_uop ~dtype end_ ] ~arg:(Range { axis_id; axis_type })
 
-let loop axis =
-  v Op.Range
-    ~src:[ v Op.Noop ]
-    ~arg:(Range { axis_id = [ axis ]; axis_type = Weak })
+let loop ?(deps = []) axis =
+  range ~dtype:Void (Sym (after (v Op.Noop) deps)) [ axis ]
 
 let special end_ name =
   v Op.Special ~src:[ sint_to_uop end_ ] ~arg:(String name)
@@ -2888,22 +2916,6 @@ let reduce u op ranges =
 let stage ?opts u ranges =
   v Op.Stage ~src:(u :: ranges)
     ~arg:(match opts with Some o -> Stage o | None -> No_arg)
-
-let get_idx_scalar u =
-  match (u.op, u.src) with
-  | Op.Where, [ _; x; y ] when is_invalid y -> x
-  | _ -> u
-
-let rec get_idx u =
-  if u.op = Op.Stack then v Op.Stack ~src:(List.map get_idx u.src)
-  else get_idx_scalar u
-
-let rec get_valid u =
-  if u.op = Op.Stack then v Op.Stack ~src:(List.map get_valid u.src)
-  else
-    match (u.op, u.src) with
-    | Op.Where, [ c; _; y ] when is_invalid y -> c
-    | _ -> const (`Bool (not (is_invalid u)))
 
 (* Devices *)
 
@@ -3000,7 +3012,7 @@ let rec has_buffer_identity ?(after_ok = false) u =
   match u.op with
   | Op.Reshape -> has_buffer_identity ~after_ok (first u.op u.src)
   | Op.After when after_ok -> has_buffer_identity ~after_ok (first u.op u.src)
-  | op -> Op.Set.mem op Op.Set.defines
+  | op -> Op.Set.mem op Op.Set.defines && addrspace u <> Some Dtype.Alu
 
 (* Movement *)
 
@@ -3061,15 +3073,9 @@ let contiguous x =
   then x
   else v Op.Stage ~src:[ x ]
 
-let usum x ys =
-  List.fold_left
-    (if Dtype.equal x.dtype Dtype.Bool then bitwise_or else add)
-    x ys
-
-let uprod x ys =
-  List.fold_left
-    (if Dtype.equal x.dtype Dtype.Bool then bitwise_and else mul)
-    x ys
+let usum x ys = List.fold_left add x ys
+let uprod x ys = List.fold_left mul x ys
+let uand x ys = List.fold_left bitwise_and x ys
 
 (* Devices *)
 
@@ -3837,7 +3843,7 @@ module Upat = struct
   let named name p =
     make
       ?ops:(Option.map Op.Set.to_list p.ops)
-      ?dtypes:p.dtypes ?in_src:p.in_src
+      ?dtypes:p.dtypes ?in_src:p.in_src ~is_any:p.is_any
       ~allow_any_len:(not p.strict_length) ?arg:p.p_arg ~name
       ?early_reject:p.custom_early_reject ()
 
@@ -3967,7 +3973,9 @@ module Upat = struct
       if p.unique || p.nameless then [ p ]
       else if p.is_any then
         match p.p_src with
-        | Some (Tuples [ choices ]) -> check (List.concat_map alts choices)
+        | Some (Tuples [ choices ]) when Option.is_none p.p_name ->
+            check (List.concat_map alts choices)
+        | Some (Tuples [ _ ]) -> raise_notrace Too_many
         | _ -> []
       else
         match p.p_src with
@@ -4381,16 +4389,16 @@ module Upat = struct
       | None -> { first = (fun u store k -> bind u store k) }
       | Some t ->
           { first = (fun u store k -> if t u then bind u store k else None) }
-    else if p.is_any then
-      match p.p_src with
-      | Some (Tuples [ choices ]) ->
-          let choices = List.map (general ~root:false) choices in
-          { first = (fun u store k -> first_of choices u store k) }
-      | _ -> { first = (fun _ _ _ -> None) }
     else
-      let t = node_test (op_test ~root p) (fields_test p) (length_test p) in
+      (* an any binds its name, then matches the node by a choice *)
+      let lengths = if p.is_any then None else length_test p in
+      let t = node_test (op_test ~root p) (fields_test p) lengths in
       let srcs =
         match p.p_src with
+        | Some (Tuples [ choices ]) when p.is_any ->
+            let choices = List.map (general ~root:false) choices in
+            { first = (fun u store k -> first_of choices u store k) }
+        | _ when p.is_any -> { first = (fun _ _ _ -> None) }
         | Some (Tuples tuples) ->
             let tuples = List.map (List.map (general ~root:false)) tuples in
             { first = (fun u store k -> first_tuple tuples u.src store k) }

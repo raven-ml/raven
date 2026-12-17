@@ -1,8 +1,8 @@
-# tolk D160 golden=cda40b861b8fa9d137862d6056cb212a
+# tolk D160 golden=1c70262a3e87057a8865b03f924cdae0
 0 Ops.CONST dtypes.weakint [] 4
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
 2 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
-3 Ops.RANGE dtypes.weakint [0] (AxisType.WEAK, 0)
+3 Ops.RANGE dtypes.weakint [0] (AxisType.LOOP, 0)
 4 Ops.INDEX dtypes.f32 [2, 3]
 5 Ops.PARAM dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32)
 6 Ops.INDEX dtypes.f32 [5, 3]

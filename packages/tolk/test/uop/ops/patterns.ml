@@ -24,9 +24,10 @@ let add x y = Ops.v ~src:[ x; y ] Op.Add
    Patterns drawn as data, built with Upat's constructors, and matched by a
    matcher that tries every way in turn: each alternative of an [any], each
    ordering of a permutation, each naming of a source before the next. A part
-   that names nothing gives one naming. *)
+   that names nothing gives one naming. An [any] may name the node its
+   alternatives match. *)
 
-type pat = Node of node_pat | Any of pat list
+type pat = Node of node_pat | Any of string option * pat list
 
 and node_pat = {
   ops : Op.t list option;
@@ -42,7 +43,8 @@ and srcs = Leaf | Fixed of pat list | Perm of pat list | Each of pat
 let const_arg n = Ops.Const (i n)
 
 let rec built = function
-  | Any ps -> P.any (List.map built ps)
+  | Any (None, ps) -> P.any (List.map built ps)
+  | Any (Some n, ps) -> P.named n (P.any (List.map built ps))
   | Node n ->
       let src, perm, each =
         match n.srcs with
@@ -58,7 +60,10 @@ let rec built = function
         ?name:n.name ()
 
 let rec pp_pat ppf = function
-  | Any ps -> Format.fprintf ppf "any [%a]" pp_pats ps
+  | Any (name, ps) ->
+      Format.fprintf ppf "any%s [%a]"
+        (Option.fold ~none:"" ~some:(( ^ ) ":") name)
+        pp_pats ps
   | Node n -> (
       let pp_opt pp ppf = function
         | None -> Format.pp_print_string ppf "_"
@@ -91,7 +96,7 @@ and pp_pats ppf ps =
     pp_pat ppf ps
 
 let rec names = function
-  | Any ps -> List.concat_map names ps
+  | Any (name, ps) -> Option.to_list name @ List.concat_map names ps
   | Node n -> (
       Option.to_list n.name
       @
@@ -143,7 +148,10 @@ let rec namings p u store =
 
 and ways p u store =
   match p with
-  | Any ps -> List.concat_map (fun p -> namings p u store) ps
+  | Any (name, ps) -> (
+      match bind name u store with
+      | None -> []
+      | Some store -> List.concat_map (fun p -> namings p u store) ps)
   | Node n -> (
       if not (fits n u) then []
       else
@@ -259,8 +267,9 @@ let rec pat_gen ~root depth =
         ]
     in
     let any =
-      let+ ps = list ~size:(int_range 1 3) sub in
-      Any ps
+      let+ name = of_list [ None; None; Some "x" ]
+      and+ ps = list ~size:(int_range 1 3) sub in
+      Any (name, ps)
     in
     if root then node srcs else frequency [ (4, node srcs); (1, any) ]
 
@@ -321,8 +330,10 @@ let rec derived ~root depth u =
       [
         (6, node);
         ( 1,
-          let+ p = node and+ q = pat_gen ~root:false 1 in
-          Any [ q; p ] );
+          let+ p = node
+          and+ q = pat_gen ~root:false 1
+          and+ name = of_list [ None; None; Some "x" ] in
+          Any (name, [ q; p ]) );
         (1, pat_gen ~root:false 1);
       ]
 
@@ -342,7 +353,7 @@ let case_gen =
     (frequency [ (1, random); (3, matching) ])
 
 let rec repeats_names_in_ways = function
-  | Any ps -> List.exists repeats_names_in_ways ps
+  | Any (_, ps) -> List.exists repeats_names_in_ways ps
   | Node n -> (
       match n.srcs with
       | Leaf -> false
@@ -358,8 +369,18 @@ and several_ways = function
       | Fixed ps -> List.exists several_ways ps
       | Each q -> several_ways q)
 
+let rec names_an_any = function
+  | Any (Some _, _) -> true
+  | Any (None, ps) -> List.exists names_an_any ps
+  | Node n -> (
+      match n.srcs with
+      | Leaf -> false
+      | Fixed ps | Perm ps -> List.exists names_an_any ps
+      | Each q -> names_an_any q)
+
 let cover_case p expected =
   cover "no naming" (expected = []);
+  cover "a named any that matches" (expected <> [] && names_an_any p);
   cover "several namings" (List.length expected > 1);
   cover "a name used twice"
     (expected <> [] && List.length (names p) > List.length (distinct_names p));
@@ -411,7 +432,9 @@ let reference_examples =
       ()
   in
   let orderings =
-    n ~ops:[ Op.Stack ] ~srcs:(Perm [ Any [ x; y ]; Any [ y; z ]; z ]) ()
+    n ~ops:[ Op.Stack ]
+      ~srcs:(Perm [ Any (None, [ x; y ]); Any (None, [ y; z ]); z ])
+      ()
   in
   [
     (first_later, stack [ add a c0; add b c1 ]);

@@ -751,14 +751,26 @@ let bounds_group =
           equal bounds_of
             (`Int (Bigint.of_int32 Int32.min_int), i 2)
             (bounds i32));
-      test "of a gated load of a constant table take in its alternative"
-        (fun () ->
+      test
+        "of a load of a constant table are its values only where it is ungated \
+         and its coordinates valid" (fun () ->
           let table = Ops.v Op.Binary ~arg:(Ops.Bytes "\002\003\005") in
-          let at = Ops.index table [ weak_var "t" 0 2 ] in
-          let alt n = Ops.int ~dtype:Uint8 n in
+          let t = weak_var "t" 0 2 in
+          let at = Ops.index table [ t ] in
+          let masked = Ops.index table [ Ops.where cond t Ops.invalid ] in
           equal bounds_of (i 2, i 5) (bounds (Ops.load at []));
-          equal bounds_of (i 0, i 5) (bounds (Ops.load at [ alt 0; cond ]));
-          equal bounds_of (i 2, i 9) (bounds (Ops.load at [ alt 9; cond ])));
+          equal bounds_of
+            (i 0, i 255)
+            (bounds (Ops.load at [ Ops.int ~dtype:Uint8 3; cond ]));
+          equal bounds_of (i 0, i 255) (bounds (Ops.load masked [])));
+      test "of a read at a masked coordinate take in 0" (fun () ->
+          let values = Ops.v Op.Stack ~src:[ Ops.int 3; Ops.int 5 ] in
+          let at c = Ops.index values [ c ] in
+          let t = weak_var "t" 0 2 in
+          equal bounds_of (i 3, i 5) (bounds (at t));
+          equal bounds_of
+            (i 0, i 5)
+            (bounds (at (Ops.where cond t Ops.invalid))));
     ]
 
 (* operand_bounds *)

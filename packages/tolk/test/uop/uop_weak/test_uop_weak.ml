@@ -666,7 +666,7 @@ let lowered_type n =
        (Ops.src (rewrite Uop_weak.pm_lower_weak (Ops.sink [ Ops.const (z n) ]))))
 
 let pm_lower_weak =
-  let range = Ops.range ~axis_type:Weak (Int 16) [ 0 ] in
+  let range = Ops.range (Int 16) [ 0 ] in
   let gated_index size hi =
     let idx = Ops.variable ~dtype:Int64 "i" (i 0) (`Int hi) in
     Ops.index

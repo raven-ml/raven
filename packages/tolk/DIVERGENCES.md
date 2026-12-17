@@ -3517,22 +3517,13 @@ A selection moved into a converted gated load only when the load's type held
 its other value. `Gater.move_where_load` moves it only into a load of the
 selection's own type, as `codegen/late/gater.py` `move_where_load` does.
 
-## D128. A committed float operation reads a weak float operand rounded
+## D128. Withdrawn
 
-- **tinygrad:** `uop/ops.py` `UOp._min_max`, which bounds a weak float operand
-  of a committed float operation by its value as written.
-- **tolk:** `Ops.rounded` and `Ops.operand_bounds`.
-- **Differs:** a committed float operation bounds a weak float operand rounded
-  to its own type, as compiled code computes it. A bound that rounds to NaN,
-  past a type without infinities, leaves the type's bounds.
-- **Reason:** (b). rune's `Nx.pad ~value:5e-324` of a float32 tensor compiled
-  to `where c x 5e-324`, bounded away from 0, so `== 0` folded to false where
-  eager compares 0 with 0.
-- **Pinned by:** the Ops suite (`test/uop/ops`): `vmin and vmax › of a
-  committed float selection hold a weak constant at its type, where it may
-  round to zero`.
-  On rune: missing (the old rune's `a compiled program › computes eager's
-  bits`, whose examples held the pad, went with its rewrite).
+A committed float operation read a weak float operand rounded to its type.
+Withdrawn: `uop/ops.py` `UOp._min_max` rounds a comparison's operands at
+their promoted type, and a selection and a float cast at their type
+(f5af72b7c), as tolk does. A float sum, difference or product has its
+type's bounds in tinygrad (D74).
 
 ## D129. Withdrawn
 
@@ -7784,8 +7775,9 @@ rule, its reason and its pins.
 
 ## D333. A weak range is its builder's promise, refused where a store breaks it
 
-- **tinygrad:** `uop/ops.py` `AxisType` (whose `WEAK` states nothing of
-  its trips' independence); `codegen/opt/postrange.py` `apply_opts` (which
+- **tinygrad:** `uop/ops.py` `AxisType` (whose `WEAK` trips may run in
+  parallel or be upcast, and `LOOP` ones run in order, with nothing said of
+  the stores that allow it); `codegen/opt/postrange.py` `apply_opts` (which
   optimises a kernel whatever its stores) and `shift_to` (which splits a
   range whatever its bound reads, by any amount that divides it).
 - **tolk:** `Ops.Axis_type.Weak`, which states the promise;
@@ -7944,22 +7936,10 @@ assembly's maker states.
   and along `M` on Metal, which pass `lane_bound`, comes when a register no
   longer fixes a kernel's threads (`Postrange.fixes_threads`).
 
-## D341. A range states its axis type
+## D341. Withdrawn
 
-- **tinygrad:** `uop/ops.py` `UOp.range` (whose `axis_type` defaults to
-  `AxisType.WEAK`).
-- **tolk:** `Ops.range`.
-- **Differs:** `Ops.range` takes `~axis_type` with no default, so each
-  builder states whether a range's trips are independent (`Weak`, D333) or
-  run in turn (`Loop`). tinygrad makes a range weak where its builder names
-  no type.
-- **Reason:** (e): a default promises independence that the builder never
-  stated. At the pinned commit `C[0] += 1`, read through `After (C, [r])`
-  over an untyped `r < 8` upcast by 4, counts 2 for 8; tinygrad's kernels
-  `slice_sum` and `simple_qkv` carry a register across untyped ranges,
-  which tinygrad's own tests type `LOOP` from `78d482262`.
-- **Pinned by:** the type of `Ops.range`: a call without `~axis_type` does
-  not compile.
+`Ops.range` took its axis type with no default. Withdrawn: `uop/ops.py`
+`UOp.range` defaults to `AxisType.LOOP`, as `Ops.range` now does.
 
 ## D342. An integer operation is defined where C leaves it undefined
 
@@ -8488,7 +8468,7 @@ reason and its pins.
   and stays a bare weak literal, so patterns still match it. A comparison reads
   it at the operands' meet, another binary or ternary operation at its own type,
   a cast at its target. A shift's count and a power's exponent are numbers
-  (D346, D403), and floats are untouched (D128). So `-1` under a `uint32`
+  (D346, D403), and floats are untouched. So `-1` under a `uint32`
   operation is `4294967295` in the graph, and a golden whose literal was
   written past its width differs from tinygrad's in that spelling.
 - **Reason:** (e): each rule that read a literal as written computed a wrong

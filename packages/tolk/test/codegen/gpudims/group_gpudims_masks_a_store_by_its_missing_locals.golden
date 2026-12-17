@@ -20,7 +20,7 @@
 19 Ops.CMPEQ dtypes.bool [17, 18]
 20 Ops.RANGE dtypes.weakint [8] (AxisType.LOCAL, 1)
 21 Ops.CMPEQ dtypes.bool [20, 18]
-22 Ops.AND dtypes.bool [19, 21]
+22 Ops.MUL dtypes.bool [19, 21]
 23 Ops.CONST dtypes.bool [] Invalid
 24 Ops.WHERE dtypes.weakint [22, 3, 23]
 25 Ops.INDEX dtypes.f32 [1, 24]

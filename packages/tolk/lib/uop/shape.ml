@@ -1817,7 +1817,7 @@ let const_v u (v : V.t) = const_like u (v :> Dtype.const)
 let sum_of = function u :: us -> usum u us | [] -> invalid_arg "empty sum"
 
 let conj = function
-  | u :: us -> uprod u us
+  | u :: us -> uand u us
   | [] -> invalid_arg "empty conjunction"
 
 (* A NaN or an infinity has no value in an integer type: a rule that would
@@ -2039,10 +2039,14 @@ let lift_reduce_gate red cond x i =
       let keep, lift = List.partition in_reduce (split_uop cond Op.And) in
       let identity () = const_like x (identity_element rop (dtype red)) in
       let inner =
-        match keep with [] -> x | _ -> where (conj keep) x (identity ())
+        match keep with
+        | [] -> x
+        | k :: ks -> where (uprod k ks) x (identity ())
       in
       let ret = replace red ~src:(inner :: ranges) in
-      match lift with [] -> Some ret | _ -> Some (where (conj lift) ret i))
+      match lift with
+      | [] -> Some ret
+      | l :: ls -> Some (where (uprod l ls) ret i))
   | _ -> None
 
 let unary_or_cast = Op.Set.union Op.Set.unary (ops [ Op.Cast; Op.Bitcast ])

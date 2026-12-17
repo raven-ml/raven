@@ -306,7 +306,7 @@ let simplify_valid =
       test "simplifies a clause knowing a tighter one, ordered first, holds"
         (fun () ->
           equal some
-            (Some (Ops.uprod Ops.O.(a < int 3) [ Ops.bool true ]))
+            (Some (Ops.uand Ops.O.(a < int 3) [ Ops.bool true ]))
             (Symbolic.simplify_valid Ops.O.((a < int 5) land (a < int 3))));
       test "removes duplicate clauses" (fun () ->
           let c = Ops.O.(a < int 5) in
@@ -315,7 +315,7 @@ let simplify_valid =
           let x = var "x" 0 100 and y = var "y" 0 1 in
           let valid = Ops.O.((x + y < int 3) land (x < int 2)) in
           equal some
-            (Some (Ops.uprod Ops.O.(x < int 2) [ Ops.bool true ]))
+            (Some (Ops.uand Ops.O.(x < int 2) [ Ops.bool true ]))
             (Symbolic.simplify_valid valid));
       test "is None if only the order of the clauses changes" (fun () ->
           equal some None
@@ -324,7 +324,7 @@ let simplify_valid =
           let r = Ops.range ~axis_type:Weak (Int 2) [ 0 ] in
           let first = Ops.O.(r < int 1)
           and second = Ops.O.(((r * int 5) + int 1) % int 6 < int 5) in
-          let expected = Some (Ops.uprod first [ Ops.bool true ]) in
+          let expected = Some (Ops.uand first [ Ops.bool true ]) in
           equal some expected
             (Symbolic.simplify_valid Ops.O.(second land first));
           equal some expected
@@ -343,7 +343,7 @@ let simplify_valid_pm =
     [
       test "simplifies a conjunction with simplify_valid" (fun () ->
           equal uop
-            (Ops.uprod Ops.O.(a < int 3) [ Ops.bool true ])
+            (Ops.uand Ops.O.(a < int 3) [ Ops.bool true ])
             (rewrite Ops.O.((a < int 5) land (a < int 3))));
       test "simplifies a gate's weak integer value knowing its condition holds"
         (fun () ->
