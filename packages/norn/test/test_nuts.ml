@@ -852,8 +852,10 @@ let warmup =
             [| 1.; 1. |]
             (column 2 (variances s)));
       (* A float32 chain whose density is finite at its start alone rejects
-         every move: its draws and scores do not vary, so each window keeps
-         the scale warmup began with, where the fit gave 1. *)
+         every move: its draws and scores do not vary, so each window keeps the
+         scale warmup began with, where the fit gave 1. The step-size search
+         shrinks the step until a leapfrog step rounds back to the start, where
+         a trajectory never turns, so the trees stop at depth 2. *)
       cases "a chain that cannot move keeps its scale" ~id:fst
         [ ("diagonal", 0); ("low rank", 2) ]
         (fun (_, rank) ->
@@ -875,7 +877,8 @@ let warmup =
             Nx.copy (Nx.broadcast_to [| 2; 3 |] (Nx.unsqueeze ~axes:[ 0 ] c))
           in
           let s =
-            N.warmup t lp (Nx.Rng.key 5) ~steps:40 (N.init t ~geometry lp x)
+            N.warmup t lp (Nx.Rng.key 5) ~steps:40
+              (N.init t ~max_depth:2 ~geometry lp x)
           in
           let flat v = floats (Nx.cast Nx.float64 (Nx.flatten v)) in
           equal (array float_exact)
