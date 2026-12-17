@@ -81,14 +81,13 @@ let unjoined () =
                    [ address a1; address a2 ]))
           ()
       in
-      while !r = None && since () < answer_bound +. 1. do
+      while !r = None && since () < join_answer_s do
         Thread.delay 0.05
       done;
       let took = since () in
       if !r = None then kill a2;
       Thread.join t;
-      less ~msg:"seconds connect took" float_exact ~than:(answer_bound +. 1.)
-        took;
+      less ~msg:"seconds connect took" float_exact ~than:join_answer_s took;
       match Option.get !r with
       | Ok j ->
           Rig_remote.close j;
