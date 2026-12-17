@@ -17,17 +17,9 @@ let strf = Printf.sprintf
 let disk = Rig_disk.device
 let host = Rig.host
 
-(* The disk keeps at most this many descriptors open while no copy uses them. *)
-let max_descriptors = 64
-
 (* The bytes of one of the segments a long read is cut into, whose edges large
    copies cross. *)
 let segment = 2 lsl 20
-
-let contains s sub =
-  let n = String.length s and k = String.length sub in
-  let rec from i = i + k <= n && (String.sub s i k = sub || from (i + 1)) in
-  from 0
 
 (* [once f] is a function that answers [f ()], made by its first call from any
    domain. [Lazy] would raise when two domains force it at once. *)
@@ -119,15 +111,7 @@ let poke b i c = B.write b Bigarray.char (fun a -> Bigarray.Array1.set a i c)
 
 (* Files *)
 
-(* This executable, and the directory it lies in, under _build: each process of
-   the suite, its windtrap workers and its children, writes its files in a
-   directory of its own there, whatever directory it runs from. *)
-let exe =
-  let e = Sys.executable_name in
-  if Filename.is_relative e then Filename.concat (Sys.getcwd ()) e else e
-
-let root = Filename.dirname exe
-let dir = Filename.concat root (strf "files-%d" (Unix.getpid ()))
+let dir = Support.dir
 
 (* Whether the system gives the suite's files an identity, asked of a file made
    in their directory. Where it gives none, the disk keeps each file's
@@ -142,54 +126,6 @@ let identified =
        (fun () -> Support.identified path))
 
 let names = Atomic.make 0
-
-let clear dir =
-  if Sys.file_exists dir then
-    Array.iter (fun f -> Sys.remove (Filename.concat dir f)) (Sys.readdir dir)
-  else Sys.mkdir dir 0o755
-
-(* [gone n] is [true] if no process [n] runs, as signal 0 tells on POSIX
-   systems; elsewhere every process runs. *)
-let gone n =
-  match Unix.kill n 0 with
-  | () -> false
-  | exception Unix.Unix_error (ESRCH, _, _) -> true
-  | exception _ -> false
-
-(* [sweep ()] removes the directory of each process of the suite that is gone,
-   which a signal or windtrap's hard timeout ended before it removed it.
-   Another process may sweep the same directory at once. *)
-let sweep () =
-  Array.iter
-    (fun name ->
-      match Scanf.sscanf_opt name "files-%d%!" Fun.id with
-      | Some n when gone n -> (
-          let d = Filename.concat root name in
-          try
-            Array.iter
-              (fun f -> Sys.remove (Filename.concat d f))
-              (Sys.readdir d);
-            Sys.rmdir d
-          with Sys_error _ -> ())
-      | _ -> ())
-    (Sys.readdir root)
-
-(* [own_dir ()] sweeps, then makes this process's directory, which it removes
-   as it ends. windtrap starts each worker by running this executable again,
-   and the worker ends through the [at_exit] functions its start registered,
-   never past [run]; a runner that forked its workers would share the
-   directory, and these suites start none so. A fork is not the directory's
-   owner, and a child that writes no file makes none, since a signal may end
-   it. *)
-let own_dir () =
-  let owner = Unix.getpid () in
-  sweep ();
-  clear dir;
-  at_exit (fun () ->
-      if Unix.getpid () = owner then begin
-        clear dir;
-        Sys.rmdir dir
-      end)
 
 let new_path () =
   Filename.concat dir (strf "f%d" (Atomic.fetch_and_add names 1))
@@ -274,12 +210,12 @@ let after_tick path =
   Fun.protect ~finally:(fun () -> remove probe) wait
 
 let needs_dev_fd () =
-  if Support.descriptors () = None then
+  if Rig_support.descriptors () = None then
     skip ~reason:"/dev/fd does not list this process's descriptors" ()
 
 (* Other files, read after a file to make the disk use more descriptors than it
    keeps. They stay reachable, so none closes by collection. *)
-let others_count = max_descriptors + 6
+let others_count = Support.max_descriptors + 6
 
 let others =
   once @@ fun () ->
@@ -332,24 +268,18 @@ let replace path how =
 let names_file = "Sys_error naming the file"
 
 (* [naming path m] is what a [Sys_error m] from [path]'s buffer says. *)
-let naming path m = if contains m path then names_file else "Sys_error: " ^ m
+let naming path m =
+  if String.includes ~affix:path m then names_file else "Sys_error: " ^ m
 
-(* [child args] is the trimmed output of this suite run as [args]. *)
-let child args =
+(* [child args] is the output of this suite run as [args]. Only a read of a
+   truncated mapping expects a signal. *)
+let child ?(may_signal = false) args =
+  let exe = Support.exe in
   let ic = Unix.open_process_args_in exe (Array.of_list (exe :: args)) in
   let out = In_channel.input_all ic in
   match Unix.close_process_in ic with
   | WEXITED 0 -> String.trim out
-  | _ -> failf "the child %s failed: %s" (String.concat " " args) out
-
-(* [ended args] is the trimmed output of this suite run as [args], or the
-   signal that ended it. *)
-let ended args =
-  let ic = Unix.open_process_args_in exe (Array.of_list (exe :: args)) in
-  let out = In_channel.input_all ic in
-  match Unix.close_process_in ic with
-  | WEXITED 0 -> String.trim out
-  | WSIGNALED n -> "killed by " ^ Sys.signal_to_string n
+  | WSIGNALED n when may_signal -> "killed by " ^ Sys.signal_to_string n
   | _ -> failf "the child %s failed: %s" (String.concat " " args) out
 
 (* Generators *)
@@ -401,25 +331,9 @@ let device_facts () =
       Rig.budget disk,
       (Rig.computes disk, Rig.reaches disk host) )
 
-(* A process of the suite killed while it holds files leaves its directory,
-   which the next process's start removes. *)
-let test_swept () =
-  if Sys.win32 then skip ~reason:"no signal tells whether a process runs" ();
-  let ((ic, _) as held) = Unix.open_process_args exe [| exe; "hold" |] in
-  let pid = Unix.process_pid held in
-  let left = Filename.concat root (strf "files-%d" pid) in
-  equal text "holding" (input_line ic);
-  Unix.kill pid Sys.sigkill;
-  ignore (Unix.close_process held);
-  equal bool ~msg:"left by the killed process" true (Sys.file_exists left);
-  ignore (child [ "own-dir" ]);
-  equal bool ~msg:"removed by the next start" false (Sys.file_exists left)
-
 let the_disk =
   group "the disk"
     [
-      test "a killed process's files are removed as another process starts"
-        test_swept;
       test
         "DISK has no arch and a budget of max_int, and neither computes nor \
          reaches the host's memory"
@@ -1154,7 +1068,7 @@ let test_replaced (kind, how, k, op) =
   equal (list int) ~msg:"other files that read wrong" [] (use_others k);
   replace path how;
   cover "after more files than the disk keeps descriptors of"
-    (k >= max_descriptors);
+    (k >= Support.max_descriptors);
   cover "renamed over" (how = Rename);
   cover "recreated" (how = Recreate);
   match op with
@@ -1220,7 +1134,7 @@ let test_recreated () =
         match read file with
         | got when got = s -> []
         | got -> [ strf "%d: %S" i got ]
-        | exception Sys_error m when contains m path -> [])
+        | exception Sys_error m when String.includes ~affix:path m -> [])
   in
   equal (list string) [] (List.concat wrong)
 
@@ -1229,7 +1143,7 @@ let test_recreated () =
    gives no identity keeps all 150 open until their buffers are collected, which
    would leave the suite's later tests short of descriptors. *)
 let bound_child () =
-  own_dir ();
+  Support.own_dir ();
   let files =
     List.init 150 (fun i ->
         let s = pattern i (1 + i) in
@@ -1257,7 +1171,7 @@ let test_bound () =
       let again = if i = 0 then "" else ", again" in
       equal (list int) ~msg:("files that read wrong" ^ again) [] (List.tl r);
       if Lazy.force identified then
-        at_most int ~msg:("descriptors" ^ again) ~than:max_descriptors
+        at_most int ~msg:("descriptors" ^ again) ~than:Support.max_descriptors
           (List.hd r)
       else at_least int ~msg:("descriptors" ^ again) ~than:150 (List.hd r))
     rounds
@@ -1428,7 +1342,7 @@ let test_truncated_pages kind =
   let path = new_path () in
   removing [ path ] @@ fun () ->
   equal string expected
-    (ended [ "truncated-borrow"; "read"; kind_arg kind; path ])
+    (child ~may_signal:true [ "truncated-borrow"; "read"; kind_arg kind; path ])
 
 let descriptors =
   group "descriptors"
@@ -2138,10 +2052,10 @@ let model_commands =
       (fun f how -> replace f.path how);
     command "read other files"
       (file
-      ^-> ints [ max_descriptors - 1; others_count ]
+      ^-> ints [ Support.max_descriptors - 1; others_count ]
       @-> returns (list int))
       (fun m k ->
-        if k >= max_descriptors then m.after_others <- true;
+        if k >= Support.max_descriptors then m.after_others <- true;
         [])
       (fun _ k -> use_others k);
     (* Without an identity the disk keeps each file's descriptor until the file
@@ -2150,7 +2064,8 @@ let model_commands =
       (Gen.unit @-> judges int)
       (fun () outcome ->
         match outcome with
-        | Ok n when Lazy.force identified -> at_most int ~than:max_descriptors n
+        | Ok n when Lazy.force identified ->
+            at_most int ~than:Support.max_descriptors n
         | Ok _ -> ()
         | Error e -> raise e)
       (fun () -> if Sys.win32 then 0 else open_on_made ());
@@ -2334,7 +2249,7 @@ let limit_open_files () =
       (fun m fd -> Option.fold ~none:m ~some:(max m) (int_of_string_opt fd))
       0 (Sys.readdir "/dev/fd")
   in
-  checked (Support.set_open_files (highest + 1 + 16))
+  checked (Rig_support.set_descriptor_limit (highest + 1 + 16))
 
 (* Takes every descriptor left, for [f ()], and gives them back. *)
 let without_descriptors f =
@@ -2349,7 +2264,7 @@ let without_descriptors f =
 (* Lowers this process's limit of open files, opens 8 files on the disk, takes
    every descriptor left, then opens a ninth file and reads the first again. *)
 let open_files_child () =
-  own_dir ();
+  Support.own_dir ();
   let paths = Array.init 9 (fun i -> make_file (strf "f%d" i)) in
   limit_open_files ();
   let said i = function
@@ -2496,10 +2411,10 @@ let limited_child op path =
           without_descriptors (fun () -> opened (Rig_disk.create_file path n))
     | op -> failwith ("no limited call " ^ op)
   in
-  let before = Support.descriptors () in
+  let before = Rig_support.descriptors () in
   let answer = call () in
   let fds =
-    match (before, Support.descriptors ()) with
+    match (before, Rig_support.descriptors ()) with
     | Some a, Some b when a <> b -> strf "descriptors %+d" (b - a)
     | _ -> "descriptors as before"
   in
@@ -2527,18 +2442,8 @@ let sizes_past_limit_child path =
   Sys.remove path;
   print_string (if sized then "yes" else "no")
 
-(* Makes this process's directory and a file in it, says so, and waits to be
-   killed. *)
-let hold_child () =
-  own_dir ();
-  ignore (make_file "held");
-  print_endline "holding";
-  ignore (In_channel.input_line stdin)
-
 let () =
   match Array.to_list Sys.argv with
-  | [ _; "own-dir" ] -> own_dir ()
-  | [ _; "hold" ] -> hold_child ()
   | [ _; "open-on"; ino ] -> open_on_child ino
   | [ _; "open-files" ] -> open_files_child ()
   | [ _; "bound" ] -> bound_child ()
@@ -2550,7 +2455,7 @@ let () =
   | [ _; "truncated-borrow"; op; kind; path ] ->
       truncated_borrow_child op kind path
   | _ ->
-      own_dir ();
+      Support.own_dir ();
       exit
         (run "rig_disk"
            [

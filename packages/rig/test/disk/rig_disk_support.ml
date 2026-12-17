@@ -3,7 +3,6 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-external set_open_files : int -> int = "rig_disk_test_set_open_files"
 external set_file_size : int -> int = "rig_disk_test_set_file_size"
 external drop_pages : string -> int = "rig_disk_test_drop_pages"
 external identified : string -> bool = "rig_disk_test_identified"
@@ -16,20 +15,43 @@ external hold_pool : unit -> unit = "rig_disk_test_hold_pool"
 external pool_held : unit -> bool = "rig_disk_test_pool_held"
 external release_pool : unit -> unit = "rig_disk_test_release_pool"
 
-(* Whether /dev/fd lists this process's descriptors: Windows has none, and
-   FreeBSD's lists 0, 1 and 2 alone unless fdescfs is mounted on it. Read once,
-   at start: it is the system's, and a lazy value forced from two domains at
-   once raises. *)
-let lists_descriptors =
-  (not Sys.win32)
-  &&
-  let listed () = Array.length (Sys.readdir "/dev/fd") in
-  let before = listed () in
-  let fd = Unix.openfile "/dev/null" [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
-  Fun.protect
-    ~finally:(fun () -> Unix.close fd)
-    (fun () -> listed () = before + 1)
+let max_descriptors = 64
 
-let descriptors () =
-  if lists_descriptors then Some (Array.length (Sys.readdir "/dev/fd"))
-  else None
+let exe =
+  let e = Sys.executable_name in
+  if Filename.is_relative e then Filename.concat (Sys.getcwd ()) e else e
+
+let root = Filename.dirname exe
+let owner = Unix.getpid ()
+let dir = Filename.concat root (Printf.sprintf "files-%d" owner)
+
+let clear d =
+  Array.iter (fun f -> Sys.remove (Filename.concat d f)) (Sys.readdir d)
+
+(* Only ESRCH proves that a directory's owner is gone. *)
+let gone pid =
+  match Unix.kill pid 0 with
+  | () -> false
+  | exception Unix.Unix_error (ESRCH, _, _) -> true
+  | exception _ -> false
+
+(* A signal or timeout can leave a worker's files behind. Two workers can try to
+   remove the same directory at once. *)
+let sweep name =
+  match Scanf.sscanf_opt name "files-%d%!" Fun.id with
+  | Some pid when gone pid -> (
+      let d = Filename.concat root name in
+      try
+        clear d;
+        Sys.rmdir d
+      with Sys_error _ -> ())
+  | _ -> ()
+
+let own_dir () =
+  Array.iter sweep (Sys.readdir root);
+  if Sys.file_exists dir then clear dir else Sys.mkdir dir 0o755;
+  at_exit (fun () ->
+      if Unix.getpid () = owner then begin
+        clear dir;
+        Sys.rmdir dir
+      end)

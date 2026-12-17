@@ -547,7 +547,7 @@ val heap_bytes : unit -> int option
 
 val descriptors : unit -> int option
 (** [descriptors ()] is the number of file descriptors the process holds open,
-    or [None] on Windows. *)
+    or [None] where [/dev/fd] does not list them. *)
 
 val needs_fork : unit -> unit
 (** [needs_fork ()] skips the running test on Windows, which has no fork, and

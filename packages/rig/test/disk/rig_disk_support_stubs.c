@@ -48,21 +48,6 @@ value rig_disk_test_fault_reads(value v_armed, value v_wait) {
   return Val_unit;
 }
 
-/* [set_open_files n] sets this process's soft limit of open files to [n]: 0,
-   the errno, or -1 on Windows, which has no such limit. Keeps the runtime:
-   setrlimit does not block. */
-value rig_disk_test_set_open_files(value v_n) {
-#ifdef _WIN32
-  (void)v_n;
-  return Val_int(-1);
-#else
-  struct rlimit l;
-  if (getrlimit(RLIMIT_NOFILE, &l) != 0) return Val_int(errno);
-  l.rlim_cur = (rlim_t)Long_val(v_n);
-  return Val_int(setrlimit(RLIMIT_NOFILE, &l) == 0 ? 0 : errno);
-#endif
-}
-
 /* [set_file_size n] sets this process's soft limit of a file's size to [n]
    bytes and ignores SIGXFSZ, so growing a file past it fails with EFBIG: 0,
    the errno, or -1 on Windows, which has no such limit. Keeps the runtime:

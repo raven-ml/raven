@@ -5,10 +5,6 @@
 
 (** What the disk's suites ask of the system. *)
 
-val set_open_files : int -> int
-(** [set_open_files n] sets this process's soft limit of open files to [n]: [0],
-    the errno, or [-1] on Windows, which has no such limit. *)
-
 val set_file_size : int -> int
 (** [set_file_size n] sets this process's soft limit of a file's size to [n]
     bytes and ignores [SIGXFSZ], so growing a file past it fails with [EFBIG]:
@@ -50,6 +46,16 @@ val pool_held : unit -> bool
 val release_pool : unit -> unit
 (** [release_pool ()] ends {!hold_pool}'s job. *)
 
-val descriptors : unit -> int option
-(** [descriptors ()] is the number of file descriptors the process holds open,
-    or [None] on Windows. *)
+val max_descriptors : int
+(** [max_descriptors] bounds idle descriptors for files the disk can reopen. *)
+
+val exe : string
+(** [exe] is the absolute path of this suite's executable. *)
+
+val dir : string
+(** [dir] is this worker's directory beside {!exe}. *)
+
+val own_dir : unit -> unit
+(** [own_dir ()] removes files left by dead workers and makes {!dir}. Each
+    process that writes its own files calls this once at startup. Only the owner
+    removes the directory at exit, so a fork can use it too. *)
