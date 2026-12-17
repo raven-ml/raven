@@ -794,6 +794,36 @@ let test_send () =
     [ (3, 42) ]
     !seen
 
+(* A rail named by both memory and a send has one end for the whole program. The
+   lookup may see another end the next time it runs. *)
+let test_rail_lookup () =
+  let d, _ = polled "rail-lookup" in
+  let first, seen = recording_end () and later, _ = recording_end () in
+  let calls = ref 0 in
+  let[@inline never] [@local never] load () =
+    let rails id =
+      incr calls;
+      if !calls = 1 then first id else later id
+    in
+    let weak = Weak.create 1 in
+    Weak.set weak 0 (Some rails);
+    let p =
+      require_ok ~pp:Format.pp_print_string
+        (G.load ~rails (send_program d) [| d |])
+    in
+    (p, weak)
+  in
+  let p, weak = load () in
+  Gc.full_major ();
+  Gc.full_major ();
+  equal ~msg:"the program keeps the lookup" bool false (Weak.check weak 0);
+  ignore (G.run p { inputs = [||]; ints = [| 1 |] });
+  equal ~msg:"the first end sends the bytes written"
+    (list (pair int int))
+    [ (1, 42) ]
+    !seen;
+  equal ~msg:"lookups of rail 7" int 1 !calls
+
 (* A count below 1 is refused at load where it is constant, and at the run where
    it is not, before the end's ready function. *)
 let test_send_count () =
@@ -3396,6 +3426,7 @@ let tests =
         test "a send follows another program's write of the outbound area"
           test_send_other;
         test "two Rail entries of one area are one memory" test_rail_entries;
+        test "load asks once per rail and keeps only the end" test_rail_lookup;
         test
           "a send's count below 1 raises at load where it is constant, and at \
            the run before ready otherwise"

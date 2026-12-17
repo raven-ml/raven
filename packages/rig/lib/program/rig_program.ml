@@ -1005,6 +1005,13 @@ let launches (t : t) =
   Iarray.iter step t.steps;
   Array.of_list (List.rev !acc)
 
+(* Every submission keeps the functions and rail ends its work may use until the
+   work is done. *)
+type kept = {
+  funcs : (int * string, Rig.Image.func) Hashtbl.t;
+  ends : (int, Rig_remote_abi.end_) Hashtbl.t;
+}
+
 (* A program loaded on this machine. *)
 type here = {
   t : t;
@@ -1024,15 +1031,7 @@ type here = {
       (* By memory, copy and device: host memory a move's device did not
          borrow, which its moves stage. *)
   mutable images : Rig.Image.t array; (* Empty until they load. *)
-  funcs : (int * string, Rig.Image.func) Hashtbl.t;
-      (* By image and name: the functions resolved so far. *)
-  rails : int -> Rig_remote_abi.end_ option;
-  kept :
-    (int * string, Rig.Image.func) Hashtbl.t
-    * Rig_remote_abi.end_ list Stdlib.ref;
-      (* What every submission keeps until its work is done: the functions,
-         and the rail ends [rails] gave, whose memory its work may use on any
-         device. *)
+  kept : kept;
   mutable steps : lstep array;
   flag : bytes; (* The byte a loop's flag is read into. *)
   ran : bool array; (* By device: whether the run submitted there. *)
@@ -1047,12 +1046,6 @@ type here = {
   lock : Mutex.t;
   mutable runs : int;
 }
-
-(* This machine's end of the rail [id]. *)
-let rail_end rails id =
-  match rails id with
-  | Some e -> e
-  | None -> broken "no rail %d on this machine" id
 
 let rail_area (e : Rig_remote_abi.end_) = function
   | Outbound -> e.outbound
@@ -1116,13 +1109,13 @@ let view p k d (v : view) =
 
 (* Image [image]'s function [name], resolved at its first need. *)
 let func p image name =
-  match Hashtbl.find_opt p.funcs (image, name) with
+  match Hashtbl.find_opt p.kept.funcs (image, name) with
   | Some fn -> fn
   | None -> (
       let i = p.images.(image) in
       match Rig.Image.resolve i name with
       | Some fn ->
-          Hashtbl.replace p.funcs (image, name) fn;
+          Hashtbl.replace p.kept.funcs (image, name) fn;
           fn
       | None ->
           refuse "%s: image %d has no function %S"
@@ -1329,7 +1322,7 @@ let rec lstep p i = function
       let body = Array.map (lstep p i) (Iarray.to_array body) in
       Lloop { trips; trip; flag; body }
   | Send { rail; count } ->
-      let e = rail_end p.rails rail in
+      let e = Hashtbl.find p.kept.ends rail in
       Lsend { end_ = e; outbound = rail_buffer e Outbound; count }
 
 (* A device borrows host memory that starts on a page, as a host buffer of
@@ -1359,13 +1352,13 @@ let memory_bytes (t : t) d m bytes =
   else bytes
 
 (* Memory [m] of [t]: a view of its {!memory_bytes}. *)
-let make_memory (t : t) devices rails m = function
+let make_memory (t : t) devices ends m = function
   | Alloc { device; kind; bytes; _ } ->
       let d = devices.(device) in
       let n = memory_bytes t d m bytes in
       if n = bytes then [| B.create ~memory:kind d bytes |]
       else [| B.view (B.create ~memory:kind d n) ~first:0 ~length:bytes |]
-  | Rail { rail; area } -> [| rail_buffer (rail_end rails rail) area |]
+  | Rail { rail; area } -> [| rail_buffer (Hashtbl.find ends rail) area |]
 
 let load_image p (im : image) =
   match Rig.Image.load p.devices.(im.device) im.binary with
@@ -1440,25 +1433,30 @@ let check_kinds t devices =
     t.memory
 
 let load_here ~rails t devices =
-  (* Every end [rails] gives is kept with the images: a rail ends once its end
-     is unreachable. *)
-  let ends = ref [] in
-  let rails id =
-    let e = rails id in
-    Option.iter (fun e -> ends := e :: !ends) e;
-    e
+  (* Resolve each id during validation so that the area checked, the bytes
+     written and the send all belong to the same end. *)
+  let ends = Hashtbl.create 8 in
+  let resolve id =
+    match Hashtbl.find_opt ends id with
+    | Some e -> e
+    | None -> (
+        match rails id with
+        | None -> broken "no rail %d on this machine" id
+        | Some e ->
+            Hashtbl.add ends id e;
+            e)
   in
   let size = function
     | Alloc { bytes; _ } -> Some bytes
     | Rail { rail; area } ->
-        Some (Bigarray.Array1.dim (rail_area (rail_end rails rail) area))
+        Some (Bigarray.Array1.dim (rail_area (resolve rail) area))
   in
   check t (Iarray.to_array (Iarray.map size t.memory)) devices;
   (* A send's rail is checked before load makes anything, as Rail memory's. *)
   let rec sends steps =
     Iarray.iter
       (function
-        | Send { rail; _ } -> ignore (rail_end rails rail)
+        | Send { rail; _ } -> ignore (resolve rail)
         | Loop { body; _ } -> sends body
         | Submit _ | Move _ -> ())
       steps
@@ -1468,7 +1466,7 @@ let load_here ~rails t devices =
   let ints = Array.init 2 (fun _ -> make_ints t) in
   let mem =
     Array.append
-      (Iarray.to_array (Iarray.mapi (make_memory t devices rails) t.memory))
+      (Iarray.to_array (Iarray.mapi (make_memory t devices ends) t.memory))
       [| ints |]
   in
   let pairs = Iarray.length t.inputs * Array.length devices in
@@ -1484,9 +1482,7 @@ let load_here ~rails t devices =
       borrows = Hashtbl.create 8;
       unborrowed = Hashtbl.create 8;
       images = [||];
-      funcs;
-      rails;
-      kept = (funcs, ends);
+      kept = { funcs; ends };
       steps = [||];
       flag = Bytes.create 1;
       ran = Array.make (Array.length devices) false;

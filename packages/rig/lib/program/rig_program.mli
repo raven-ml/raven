@@ -293,13 +293,17 @@ val load :
   Rig.t iarray ->
   (loaded, string) result
 (** [load ~rails t devices] is [t] loaded on [devices], all of one machine
-    ({!Rig.host_of}). Device [i] of [t] is [devices.(i)]. [rails id] is this
-    machine's end of the rail [id] ({!Rig_remote_abi.type-rail}), and
-    defaults to none. It loads the images and writes each [Alloc] memory's
-    [init] last. A [Submit] step's submission borrows the memory the step
-    names on its device, and its launches' values hold the parameters and
-    geometry whose values are constant. On another machine, [load] checks
-    [t] here and loads it through the agent ({!section-machines}).
+    ({!Rig.host_of}). Device [i] of [t] is [devices.(i)]. On this machine [load]
+    calls [rails id] at most once for each rail [id] that [t] names. [Some e]
+    gives this machine's end [e] ({!type:Rig_remote_abi.end_}) for every [Rail]
+    and [Send] of that id. [None] (the default) means the rail is missing.
+    [load] lets go of [rails] before returning.
+
+    [load] loads the images and writes each [Alloc] memory's [init] last. A
+    [Submit] step's submission borrows the memory the step names on its device,
+    and its launches' values hold the parameters and geometry whose values are
+    constant. On another machine, [load] checks [t] here and loads it through
+    the agent ({!section-machines}).
 
     [Error why] only for what a device refuses:
     {ul
