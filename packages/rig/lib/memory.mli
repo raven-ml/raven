@@ -18,9 +18,9 @@
 
     This module implements {!Rig.section-reclaim}. The life of a device's
     allocation goes like this:
-    + {!alloc} drains the device, makes the lifetime's token, then takes
-      the memory into the token's record from its cache, or from its driver
-      within its budget, or reclaims ({!reclaiming}).
+    + {!alloc} drains the device, makes the lifetime's token, then takes the
+      memory into the token's record from its cache, or from its driver within
+      its budget, or runs the out-of-memory ladder ({!section-allocation}).
     + {!alloc} wraps the entry in the new lifetime, with that token, and the
       owner's memory record over it.
     + A borrow on another device maps it, or shares the device's mapping
@@ -31,19 +31,19 @@
       its device is live and holds no more than its budget, every point of
       its stamps has settled, and no bigarray reads it. Otherwise it waits
       on the device's retiring list, which each later drain judges again.
-    + {!free_entry} releases each mapping once its mapper's work submitted
-      until then is done, then gives the region back to its driver and its
-      bytes to the budget.
+    + The entry's free releases each mapping once its mapper's work submitted
+      until then is done. The last release, among them the free's own, gives the
+      region back to its driver and its bytes to the budget.
 
     Any domain may call any function. A device's lock guards its cache and
     lists. No driver call runs under it.
 
-    Every object goes back to its driver through {!Dev.give}. What a device
-    lost and not yet Stopped would give back waits on its pending list
-    ([pending] in {!Def.live}) until it is Stopped. A device's collected
-    memory moves in a drain of that device: its own calls', its stop's, or
-    a round of the ladder's ({!reclaiming}), which drains every device.
-    {!Rig.section-reclaim} states the model a caller sees.
+    Every object goes back to its driver through {!Dev.give}. What a device lost
+    and not yet Stopped would give back waits on its pending list ([pending] in
+    {!Def.live}) until it is Stopped. A device's collected memory moves in a
+    drain of that device: its own calls', its stop's, or a round of the
+    ladder's, which drains every device. {!Rig.section-reclaim} states the model
+    a caller sees.
 
     Every driver's call that makes memory or code finds its record made: an
     allocation's entry in its token or its image, and a mapping in its memory's
@@ -58,36 +58,21 @@
 
 open Def
 
-val page : int
-(** [page] is the host's page size, in bytes. *)
-
 val aligned_from : int
 (** [aligned_from] is the least size of a host buffer that starts on a page
     ([Rig.Buffer.paged_from]): 64 KiB, or four pages where those are more. *)
 
 (** {1:stamps Stamps}
 
-    Stamps are the address of a C record ([struct rig_stamps] in
-    [rig_stubs.h]) as an int, [0] for none. They hold, per device, the
-    point of the allocation's last write, of its last use and of its last
-    unordered use, which no access follows and the allocation's
-    return waits for. A device's words pass to another device once its stop
-    was claimed and their points are done, so the words, and a walk's cost,
-    follow the devices whose work on the allocation may still matter. They
-    count references: the entry that owns them holds one, and the
-    last {!stamps_unref} frees them. Nothing checks a use after that. The
-    stubs never block or release the runtime. *)
-
-val stamps_new : unit -> int
-(** [stamps_new ()] is new empty stamps with one reference. Raises
-    [Stdlib.Out_of_memory] if the C heap has no room for them. *)
-
-val stamps_ref : int -> unit
-(** [stamps_ref st] adds a reference to [st]. *)
-
-val stamps_unref : int -> unit
-(** [stamps_unref st] drops a reference to [st], and frees [st] with the
-    last. *)
+    Stamps are the address of a C record ([struct rig_stamps] in [rig_stubs.h])
+    as an int, [0] for none. They hold, per device, the point of the
+    allocation's last write, of its last use and of its last unordered use,
+    which no access follows and the allocation's return waits for. A device's
+    words pass to another device once its stop was claimed and their points are
+    done, so the words, and a walk's cost, follow the devices whose work on the
+    allocation may still matter. They count references, of which the entry that
+    owns them holds one: the last to go frees them, and nothing checks a use
+    after that. The stubs never block or release the runtime. *)
 
 val wait_points : memory -> unit
 (** [wait_points m] is {!Dev.wait_point} of each device's last use of [m]'s
@@ -191,10 +176,6 @@ val locate : region -> Rig_edge.location
 (** [locate r] is where [r] lies, as its driver states it. Raises
     [Invalid_argument] if [r]'s driver did not make it. *)
 
-val made : region -> bool
-(** [made r] is [true] iff the driver's call that makes [r] returned it into
-    its record. *)
-
 val allocated : device -> int
 (** [allocated d] is {!Rig.allocated}[ d]. *)
 
@@ -208,9 +189,6 @@ val account : alloc -> device
 (** [account a] is the device in whose {!allocated} count [a]'s memory lies,
     or [a]'s owner for memory that counts in none, as a profile's copy names
     it ({!Rig.Profile.event}). *)
-
-val note : device -> unit
-(** [note d] records [d]'s allocated bytes in the profiles being taken. *)
 
 val ensure_entry : alloc -> unit
 (** [ensure_entry a] gives [a], host memory with {!no_entry}, an entry with
@@ -245,12 +223,12 @@ val stored : alloc -> ('a -> 'b) -> 'a -> 'b
     the claims reaches the memory: the bigarray {!Rig.Buffer.of_bigarray} was
     given, an io library's region, which is the only memory that admits only
     reads, an array {!Rig.Buffer.export} made, or a value {!Rig.Buffer.share}
-    marked. The read claims count in steps of {!one_claim} from bit 1, and the
-    holds of {!Rig.Buffer.val-keep} in steps of {!one_hold} from bit 32. A take
-    or a free ({!Rig.Buffer.take}, {!Rig.Buffer.free}) turns only the word 0
-    into -1, for one C call that checks its buffers, raises their generations
-    and gives each word back 0; a claim, hold or mark that meets -1 waits the
-    call out. {!make} sets the bit. *)
+    marked. The read claims count from bit 1, and the holds of
+    {!Rig.Buffer.val-keep} from bit 32. A take or a free ({!Rig.Buffer.take},
+    {!Rig.Buffer.free}) turns only the word 0 into -1, for one C call that
+    checks its buffers, raises their generations and gives each word back 0; a
+    claim, hold or mark that meets -1 waits the call out. {!make} sets the bit.
+*)
 
 val outside : int
 (** [outside] is bit 0, set for memory outside the claims. *)
@@ -259,12 +237,6 @@ val admits : int -> access
 (** [admits g] is what the buffers of the generation [g] admit: [Read] iff
     [g] is odd. The first generation of memory that admits only reads is 1,
     others' 0, and a take or a free raises it by 2. *)
-
-val one_claim : int
-(** [one_claim] is the step of one read claim. *)
-
-val one_hold : int
-(** [one_hold] is the step of one hold. *)
 
 val hold_token : holds -> token
 (** [hold_token h] is a token that puts [h] on the list of holds once
@@ -314,11 +286,11 @@ val mark_reached : entry -> unit
     A borrow of an allocation on a device is a memory record of that device over
     the allocation's lifetime. Where the device needs a mapping, the first
     borrow makes it and later ones share it. The mapping is released when the
-    entry is freed ({!free_entry}) or once the device is Stopped ({!drain}),
-    whichever comes first, and the entry goes back to its driver after its last
-    mapping is released. A device's mapping of rig's array, which its queue
-    waits on, is released once the device is Stopped. A device that does not
-    reach the array waits on a word through a borrow of it ({!word_memory}). *)
+    entry is freed or once the device is Stopped ({!drain}), whichever comes
+    first, and the entry goes back to its driver after its last mapping is
+    released. A device's mapping of rig's array, which its queue waits on, is
+    released once the device is Stopped. A device that does not reach the array
+    waits on a word through a borrow of it ({!word_memory}). *)
 
 (** {1:leases Leases}
 
@@ -393,67 +365,45 @@ val of_io : device -> io_region -> access:access -> int -> memory
 
 (** {1:allocation Allocation and drains}
 
-    An allocation that its budget or its driver refuses enters the out-of-memory
-    ladder ({!reclaiming}), whose rounds {!Rig.section-reclaim} states. A round
-    frees, on each device that is live or Stopped, the cached memory that counts
-    in the refusing budget, and for the host's budget the host's kept buffers.
-    From the second round every device then drains and its free staging halves
-    return, as {!Rig.Buffer.free} returns memory. The second round runs a full
-    major collection and drains every device again, and so does a later round
-    once rig let go of a value that may hold memory, or a finaliser ran, since
-    the ladder's last collection began. Each round ends with a wait for the
-    points that the stamps of the budget's retiring memory hold, on whichever
-    device, and for the values its pending releases wait for, as far as the
-    allocation needs that memory, and a drain of every device. The last round
-    then frees the cached memory again. *)
+    An allocation that its budget or its driver refuses enters the
+    {e out-of-memory ladder}, whose rounds {!Rig.section-reclaim} states. A
+    round moves, on each device that is live or Stopped, the cached memory that
+    counts in the refusing budget among the device's frees, and for the host's
+    budget frees the host's kept buffers. From the second round every device
+    then drains and its free staging halves return, as {!Rig.Buffer.free}
+    returns memory. The second round runs a full major collection and drains
+    every device again, and so does a later round once rig let go of a value
+    that may hold memory, or a finaliser ran, since the ladder's last collection
+    began. Each round ends with a wait for the points that the stamps of the
+    budget's retiring memory hold, on whichever device, and for the values its
+    frees and pending releases wait for, as far as the allocation needs that
+    memory, and a drain of every device. The last round then moves the cached
+    memory again, and waits and drains once more. *)
 
 val drain : device -> unit
-(** [drain d] releases the collected holds ({!hold_token}) and drains each
-    device whose stop returned and that a release reached since, on its release
-    list or among its pending releases, since no call on such a device is due.
-    It then moves [d]'s collected memory whose points are settled to its cache
-    or among its frees, with a Stopped device's cache, gives back a Stopped
-    device's mappings of other devices' memory, and runs the frees and the
-    pending releases whose value [d] reached, which let go of the values that
-    [d]'s collected submissions kept. The free of memory no device maps
-    allocates nothing of rig's own. On an orphaned device it only routes [d]'s
-    release list and lets go of the kept values pending on it, since its frees
-    would call its parent's driver. Last it lets go of the timeline words of the
+(** [drain d] returns what was collected on [d]. It releases the collected holds
+    ({!hold_token}) and drains each device whose stop returned and that a
+    release reached since, on its release list or among its pending releases,
+    since no call on such a device is due. Then it moves [d]'s collected memory
+    whose points are settled to its cache or among its frees, and runs the frees
+    and the pending releases whose value [d] reached. The free of memory no
+    device maps allocates nothing of rig's own. A Stopped [d] also gives back
+    its cache and its mappings of other devices' memory. An orphaned [d] only
+    routes its release list and lets go of kept values, since its frees would
+    call its parent's driver. Last it lets go of the timeline words of the
     devices that left their slots since, where a word is its driver's own, and
-    drains the devices that map them. It may raise the exceptions of a driver's
-    free, of [d] or of another device it drains; a drain of the other devices
-    that raises leaves them to the next drain. *)
+    drains the devices that map them.
+
+    Raises what a driver's free raises, of [d] or of a device it drains: the
+    next drain goes on from there. *)
 
 val on_drain : (unit -> unit) -> unit
 (** [on_drain f] makes the next {!drain} that has anything to do call [f ()]
     once, before its first step. [f] is unset before it runs. For rig's tests
     ({!Rig.on_drain}). *)
 
-val reclaiming :
-  device -> pool:device -> need:int -> int -> (unit -> 'a option) -> 'a
-(** [reclaiming d ~pool ~need n f] is the first [Some] result of [f], a try at
-    [n] bytes of [d], after each round of the ladder, once a try has returned
-    [None]. [pool] is the device whose budget refused: the host for memory the
-    host's budget counts, [d] otherwise. [need] is the bytes the memory counts
-    in that budget, or [0] where its driver refused it and not the budget. A
-    caller tries first and enters the ladder on a refusal, so a try that
-    succeeds builds no closure. Raises {!Dev.Out_of_memory}[ (d, n)] when [f]
-    returns [None] after the last round. *)
-
 val room : device -> int
 (** [room d] is the bytes left in [d]'s budget, [0] if it holds more. *)
-
-val free_entry : entry -> Dev.given
-(** [free_entry e] gives [e]'s region back to its driver, and its bytes to
-    their keeper, once no other device maps its allocation. Each mapping is
-    released once its mapper's work submitted until now is done, and the
-    last release gives [e] back. A release that does not go back waits
-    among its device's pending releases. *)
-
-val unload : device -> loaded -> unit
-(** [unload d i] releases what [d]'s driver made for [i] ({!Dev.give}), then
-    gives back [i]'s code memory. Both wait among [d]'s pending releases, as
-    one, until [d] is Stopped if it is lost and not Stopped. *)
 
 val never_collected : int
 (** [never_collected] is the [~seen] of a ladder's first ask
@@ -464,7 +414,7 @@ val grow_queues :
 (** [grow_queues d ~round ~lacked ~seen] grows [d]'s queues for the parts its
     driver's room answered [RIG_GROW] for on this thread, a counted call
     ({!Rig_edge.Driver.grow}), as ask [round] of a submission's ladder
-    ({!reclaiming}), [1] for its first, after the driver last lacked
+    ({!section-allocation}), [1] for its first, after the driver last lacked
     [lacked] bytes, [0] for none. [seen] stands for the ladder's last
     collection, {!never_collected} before its first. It is the round, the
     lacked bytes and the [seen] of the submission's next ask: [round + 1]
@@ -489,14 +439,14 @@ val kernel_entry : image -> string -> Rig_edge.entry option
     for inside that prepare's count. It keeps [i] reachable until the driver
     returns, since [i]'s collection unloads the image. A driver with no
     memory for [f] is asked again after each round of the ladder
-    ({!reclaiming}). Raises {!Dev.Out_of_memory} if it still has none after
-    the last. *)
+    ({!section-allocation}). Raises {!Dev.Out_of_memory} if it still has none
+    after the last. *)
 
 val alloc : device -> Rig_edge.memory -> int -> memory
 (** [alloc d kind n] is the owner's memory record of a new lifetime of a new
     entry of [n] bytes of [d]'s memory of [kind], with its token. It drains [d],
     then takes the memory from [d]'s cache or from its driver within the budget
-    the memory counts in, and on a refusal runs {!reclaiming}. Each try returns
+    the memory counts in, and on a refusal runs the ladder. Each try returns
     what every device's cache held through an epoch that ended
     ({!section-epochs}) after it looks in [d]'s cache and before it asks the
     driver. Memory from the driver is recorded in its token before the driver is
@@ -534,14 +484,13 @@ val ceiling_cycles : unit -> int
     A cached entry costs the collector its records' marking at every major
     cycle, so a device's cache returns what no allocation took over an {e epoch}
     of major cycles. The first allocation once an epoch has ended takes the end,
-    alone among the process's calls, and returns on every device that is live or
-    Stopped, of each key of its cache, the entries the key held through the
-    epoch, the oldest first, as {!free_cache} returns them: freed once the
-    device's work handed until then is done, and deferred otherwise. A key's
-    mark then restarts. An entry so returns one to two epochs after it entered
-    the cache, while an allocation runs at every cycle. Only allocations end
-    epochs: cycles advance mostly through allocation, and a program that submits
-    without allocating keeps its cache until {!free_cache}. *)
+    alone among the process's calls, and returns, on every device that is live
+    or Stopped, the entries that each key of its cache held through the epoch,
+    as {!free_cache} returns them. An entry so returns one to two epochs after
+    it entered the cache, while an allocation runs at every cycle. Only
+    allocations end epochs: cycles advance mostly through allocation, and a
+    program that submits without allocating keeps its cache until {!free_cache}.
+*)
 
 val set_epoch : int -> int
 (** [set_epoch n] makes an epoch [n] major cycles, the running one ending within

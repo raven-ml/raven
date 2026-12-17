@@ -7,10 +7,9 @@
     {!Rig.section-claims} states.
 
     Each lifetime of an allocation has one claim, in its {!Def.alloc}, which
-    every memory record over it shares: a claim word
-    ({!Memory.section-claims}), a generation, and the reason of the last
-    take or free. A read claim adds {!Memory.one_claim} to the word by
-    compare-and-set, and a keep's hold {!Memory.one_hold}.
+    every memory record over it shares: a claim word ({!Memory.section-claims}),
+    a generation, and the reason of the last take or free. A read claim and a
+    keep's hold each add one to their count in the word by compare-and-set.
 
     {!take} makes its checks and its effects in one C step. It turns the
     word of each buffer's memory from 0, no claim, hold or bit, into -1,
@@ -27,12 +26,12 @@
     word the step gave back, or a later one, so its check sees the new
     generation.
 
-    A keep ({!val-keep}) adds {!Memory.one_hold} to each word, then checks its
-    buffer live, so either a take finds the hold and answers [None], or the
-    keep finds the buffer dead and raises. A release ({!release}) clears
-    each hold's mark in its record and takes {!Memory.one_hold} off the word
-    in one C step, so each hold ends once, whichever release, on any
-    domain, or drain after the keep's collection comes first.
+    A keep ({!val-keep}) adds a hold to each word, then checks its buffer live,
+    so either a take finds the hold and answers [None], or the keep finds the
+    buffer dead and raises. A release ({!release}) clears each hold's mark in
+    its record and takes it off the word in one C step, so each hold ends once,
+    whichever release, on any domain, or drain after the keep's collection comes
+    first.
 
     {!Submission.submit} takes read claims of its own, with
     {!Memory.claim_add}, on the buffers of a run, and releases them once the

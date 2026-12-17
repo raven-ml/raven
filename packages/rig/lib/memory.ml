@@ -295,7 +295,6 @@ let admits g : access = if g land 1 = 1 then Read else Read_write
 let first_generation (e : entry) = if e.access = Read then 1 else 0
 
 let one_claim = 2
-let one_hold = 1 lsl 32
 
 external claim_retry : buffer -> unit = "caml_rig_claim_add" [@@noalloc]
 
@@ -1441,16 +1440,12 @@ let due_of x = Dev.protect (fst x) take_due x
 let run_one ((d : device), _) p =
   match run_pending d p with Given -> true | Later -> false
 
-(* Unloads [d]'s image [l] now, then gives back its code memory, or does both
-   later ([waits]). *)
-let unload d l = ignore (run_pending d (Unload l) : Dev.given)
-
-(* Runs [d]'s pending releases up to the value [w], one at a time, each
-   taken and run with the thread's signals blocked ([Dev.batch]): an
-   asynchronous exception the mask holds off lands between two. A release
-   that does not go back ends the walk: it waits for [d]'s stop, as does the
-   rest, since [d] was lost after [w] was read. It may be due at [w] again,
-   and the walk would then take it back forever. *)
+(* Runs [d]'s pending releases up to the value [w], one at a time, each taken
+   and run with the thread's signals blocked ([Dev.batch]): an asynchronous
+   exception the mask holds off lands between two. A release that does not go
+   back ends the walk: it waits for [d]'s stop, as does the rest, since [d] was
+   lost after [w] was read. It may be due at [w] again, and the walk would then
+   take it back forever. *)
 let run_due d w = Dev.batch due_of run_one (d, w) ~stop:no_pending
 
 (* Takes the oldest of [l]'s frees, in one step. *)

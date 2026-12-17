@@ -706,10 +706,6 @@ static void cycle_ended(void) {
             atomic_load_explicit(&cycles_seen.v, memory_order_relaxed));
 }
 
-/* The end of each major slice, in whichever domain runs it, sees whether a
-   major cycle ended since it last looked, and runs [cycle_ended] once if so.
-   It runs C only, and the cache's lock it takes is never held across a poll
-   point. */
 /* The number of major cycles ended, which the runtime declares only to
    itself. */
 CAMLextern uintnat caml_major_cycles_completed;
@@ -734,6 +730,10 @@ static void chain(_Atomic caml_timing_hook *hook,
   while (!atomic_compare_exchange_weak(hook, &old, mine));
 }
 
+/* The end of each major slice, in whichever domain runs it, sees whether a
+   major cycle ended since it last looked, and runs [cycle_ended] once if so.
+   It runs C only, and the cache's lock it takes is never held across a poll
+   point. */
 static void see_cycles(void) {
   uintnat ended = caml_major_cycles_completed;
   uintnat seen = atomic_load_explicit(&cycles_seen.v, memory_order_relaxed);
