@@ -40,7 +40,6 @@ module Polled : sig
     ?grows:int ->
     ?trim:bool ->
     ?copies:bool ->
-    ?copies_out:bool ->
     ?host_visible:bool ->
     ?mapped:bool ->
     ?addresses:bool ->
@@ -76,28 +75,23 @@ module Polled : sig
       submission whose [room] answered so on the calling thread, up to [grows]
       parts. For more, and where it refuses ({!fail_at}), [grow] answers
       [Short 4096]. Its [trim] makes the queue hold [capacity] parts again.
-      Without [copies] (defaults to [true]) it lists no copy queue. With
-      [copies_out] (defaults to [false]) its driver has a [copy_out] and a
-      [copy_out_wait] ({!Rig_edge.section-calls}): the start keeps the parts, a
-      fallible call ({!fail_at}), and the wait copies them on its thread, as
-      memory the host addresses, unless a failure began since. A stop while a
-      copy out runs aborts the process. Its compute queue takes words, and does
-      nothing for them. Without [host_visible] (defaults to [true]) the host
-      does not address its [Device] memory. Without [addresses] (defaults to
-      [true]) its [Device] memory has no address: its work names it by handle
-      alone. Without [mapped] (defaults to [true]) it makes no [Mapped] memory;
-      with it, its [Mapped] memory is host memory, its window, and its [flush]
-      logs ["flush"] ({!log}). With [transport] (defaults to [false]) it keeps a
-      word of its own, allocated as [bind] gives it and freed as rig frees it,
-      as a device whose work cannot write host memory it did not make. Its
-      [host_addresses] fact holds with [host_visible] and without [transport].
-      Without [peers] (defaults to [true]) it maps no memory of another
-      device, and without [maps_host] (defaults to [true]) no host memory. Its
-      facts state [alignment] (defaults to [4096]), and its
-      regions start on a page, which may break a larger [alignment]. They state
-      [granules] (defaults to [[(0, 4)]]) as given. They state [cache_bytes],
-      [compute_units] and [counters] (each defaults to none) as given,
-      unchecked, though its [measures] is [NULL]. Its budget is
+      Without [copies] (defaults to [true]) it lists no copy queue. Its compute
+      queue takes words, and does nothing for them. Without [host_visible]
+      (defaults to [true]) the host does not address its [Device] memory.
+      Without [addresses] (defaults to [true]) its [Device] memory has no
+      address: its work names it by handle alone. Without [mapped] (defaults to
+      [true]) it makes no [Mapped] memory; with it, its [Mapped] memory is host
+      memory, its window, and its [flush] logs ["flush"] ({!log}). With
+      [transport] (defaults to [false]) it keeps a word of its own, allocated as
+      [bind] gives it and freed as rig frees it, as a device whose work cannot
+      write host memory it did not make. Its [host_addresses] fact holds with
+      [host_visible] and without [transport]. Without [peers] (defaults to
+      [true]) it maps no memory of another device, and without [maps_host]
+      (defaults to [true]) no host memory. Its facts state [alignment] (defaults
+      to [4096]), and its regions start on a page, which may break a larger
+      [alignment]. They state [granules] (defaults to [[(0, 4)]]) as given. They
+      state [cache_bytes], [compute_units] and [counters] (each defaults to
+      none) as given, unchecked, though its [measures] is [NULL]. Its budget is
       [budget] (defaults to 1 GiB); it holds at most [memory] bytes of [Device]
       memory and [window] bytes of [Mapped] memory (default to [max_int]);
       [Pinned] memory is unbounded. Its [capacity] is [None] for an unbounded
@@ -150,7 +144,6 @@ module Polled : sig
     ?grows:int ->
     ?trim:bool ->
     ?copies:bool ->
-    ?copies_out:bool ->
     ?host_visible:bool ->
     ?mapped:bool ->
     ?addresses:bool ->
@@ -344,29 +337,6 @@ module Polled : sig
   val copies : t -> copy list
   (** [copies d] is each copy part [d] ran, including empty ones, the first
       64, in the order run. *)
-
-  val copies_out : t -> copy list list
-  (** [copies_out d] is the parts of each call of [d]'s [copy_out], oldest
-      first: the first 64 parts in all. *)
-
-  val interrupt_out : t -> unit
-  (** [interrupt_out d] makes [d]'s next [copy_out] raise SIGINT in its thread
-      once it started its copy. *)
-
-  val outs_most : t -> int
-  (** [outs_most d] is the most copies out [d] held started and not waited for
-      at once. *)
-
-  val gate_out : t -> unit
-  (** [gate_out d] makes [d]'s [copy_out_wait] block until {!open_out}, its copy
-      unwritten. *)
-
-  val open_out : t -> unit
-  (** [open_out d] lets [d]'s blocked [copy_out_wait] calls go on. *)
-
-  val out_waiters : t -> int
-  (** [out_waiters d] is the number of [d]'s [copy_out_wait] calls under way,
-      those blocked at the gate included. *)
 
   val blocked : t -> int
   (** [blocked d] is the number of submits waiting for room in [d]'s [may_block]

@@ -3,10 +3,9 @@
 This page traces one submission from `Rig.submit` through a driver to the
 hardware and back. What a driver must do, and what rig guarantees it, is in
 [`rig_edge.mli`](../lib/edge/rig_edge.mli): the facts a device declares, its
-timeline word and how the word advances, the eight C functions `room`,
-`submit`, `commit`, `settle`, `measures`, `trim`, `copy_out` and
-`copy_out_wait` with the properties a driver keeps, and the counted calls that
-its stop never overlaps.
+timeline word and how the word advances, the six C functions `room`,
+`submit`, `commit`, `settle`, `measures` and `trim` with the properties a
+driver keeps, and the counted calls that its stop never overlaps.
 
 ## The shape of a driver
 
@@ -16,10 +15,10 @@ Its OCaml reads the host's clock through `rig.clock`. Through
 `rig.edge.primitive` it reads the timeline words, counts its locks and blocks
 signals. It allocates a device's memory,
 loads code on it, and places work on its queues. rig reads the
-device's facts once, when it opens, and calls eight C functions of the
-driver to run work, read its times, shrink its queues and copy out of the
-device beside them, with the OCaml runtime released. Below, `submit` alone
-names the driver's C function, and `Rig.submit` the OCaml call.
+device's facts once, when it opens, and calls six C functions of the driver to
+run work, read its times and shrink its queues, with the OCaml runtime
+released. Below, `submit` alone names the driver's C function, and `Rig.submit`
+the OCaml call.
 
 The device reports progress in its timeline word, which only the driver writes.
 A store on a queue writes it, or the host writes it from a handler. A wait

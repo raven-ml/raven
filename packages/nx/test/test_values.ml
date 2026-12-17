@@ -147,31 +147,15 @@ let reads =
               Nx.Host.read (Nx.ones f32 [| 2 |]) (fun _ -> raise Exit)));
     ]
 
-(* Reads beside later work *)
+(* Reads off a device *)
 
-module Polled = Rig_support.Polled
+(* A device whose memory the host does not address, so that a read copies out of
+   it on its queue, which runs only when a wait sleeps on it. *)
+let hidden_device, _ =
+  Rig_support.Polled.open_ ~capacity:(1 lsl 16) ~host_visible:false
+    "nx-values-hidden"
 
-(* A device whose memory the host does not address and whose driver copies out
-   of it beside its queue, which runs only when a wait sleeps on it. *)
-let out_device, _ =
-  Polled.open_ ~capacity:(1 lsl 16) ~host_visible:false ~copies_out:true
-    ~waits_on:[ `Host ] "nx-values-out"
-
-module Out = (val Nx.devices [ out_device ])
-
-let producers = Atomic.make 0
-let submit s = Rig.submit s ~buffers:[||] ~args:[||]
-
-(* Work submitted on [out_device] after the work before it, which waits for a
-   producer's value whose queue nothing runs: its point and the producer. *)
-let gated () =
-  let name =
-    Printf.sprintf "nx-values-producer-%d" (Atomic.fetch_and_add producers 1)
-  in
-  let producer, q = Polled.open_ name in
-  let m = Rig_support.shared () in
-  ignore (submit (Rig_support.fixing producer [ (m, Rig.Read_write) ]));
-  (submit (Rig_support.fixing out_device [ (m, Rig.Read) ]), producer, q)
+module Hidden = (val Nx.devices [ hidden_device ])
 
 type read = To_array | Item | Place_host
 
@@ -193,7 +177,7 @@ let narrow_bits =
   let u = A.of_array D.Uint8 (Iarray.of_array [| k |]) bytes in
   Nx_support.Bits (Option.get (A.bitcast dt u))
 
-let beside_case =
+let off_case =
   Gen.(
     pair
       (frequency [ (6, Nx_support.bits); (1, narrow_bits) ])
@@ -218,11 +202,10 @@ let read_bytes (type v s d) read (dt : (v, s) D.t) (x : (v, s, d) Nx.t) =
         (Option.get (Nx.Repr.array ~by:"test" (Nx.place Nx.Host.on x)))
 
 (* A read of a value on a device returns what the same read of the value on the
-   host returns, with work submitted on the device after the value's, gated on a
-   producer nothing runs, unreached: it waits for the value's work alone,
-   whatever its dtype and layout. The value lies in the device's memory in the
-   layout of its host array, so a strided or broadcast layout is read as one. *)
-let law_beside (Nx_support.Bits a, read) =
+   host returns, whatever its dtype and layout. The value lies in the device's
+   memory in the layout of its host array, so a strided or broadcast layout is
+   read as one. *)
+let law_off (Nx_support.Bits a, read) =
   let dt = A.dtype a and layout = A.layout a in
   let n = L.numel layout in
   assume (read <> Item || (n > 0 && D.bits dt >= 8));
@@ -232,29 +215,21 @@ let law_beside (Nx_support.Bits a, read) =
   cover "a dtype narrower than a byte" (D.bits dt < 8);
   let b = A.buffer a in
   let bytes = Rig.Buffer.length b in
-  let on_device = Rig.Buffer.create out_device bytes in
+  let on_device = Rig.Buffer.create hidden_device bytes in
   ignore
     (Rig.Buffer.submit_copy ~src:b ~dst:on_device [| Rig.Buffer.row bytes |]
       : Rig.Point.t);
-  let x = Nx.Repr.of_array Out.v (A.v dt layout on_device) in
-  let later, producer, q = gated () in
-  equal bool ~msg:"the later work reached before the read" false
-    (Rig.Point.reached later);
-  let got = read_bytes read dt x in
-  let reached = Rig.Point.reached later in
-  ignore (Polled.run q);
-  Rig.Point.wait later;
-  Rig.close producer;
-  equal bool ~msg:"the later work reached at the return" false reached;
+  let x = Nx.Repr.of_array Hidden.v (A.v dt layout on_device) in
   equal (array int) ~msg:"the elements' bytes"
     (read_bytes read dt (Nx.Repr.of_array Nx.Host.v a))
-    got
+    (read_bytes read dt x)
 
-let beside =
-  group "reads beside later work"
+let off_device =
+  group "reads off a device"
     [
-      prop ~count:200 "a read waits for its value's work and no later work"
-        beside_case law_beside;
+      prop ~count:200
+        "a read returns the elements the same read gives on the host" off_case
+        law_off;
     ]
 
 (* Errors *)
@@ -492,4 +467,4 @@ let repr =
               refuses ~by:"Nx.Repr.layouts" (fun () -> Nx.Repr.layouts t)));
     ]
 
-let () = exit (run "nx values" [ values; reads; beside; errors; repr ])
+let () = exit (run "nx values" [ values; reads; off_device; errors; repr ])

@@ -556,9 +556,8 @@ let copy_runs src dst =
    computes and holds it, and elsewhere through a buffer laid out in [dst]'s
    stride order on [src]'s side, which a device copies from, unless the runs
    between the two arrays are already as long. A device's runs go into memory
-   the host addresses in one copy, which rig gathers through its staging
-   memory: a packing on the device would queue behind the device's later work,
-   which the read would then wait for. *)
+   the host addresses in one copy, which rig gathers through its staging memory:
+   a packing on the device would take memory there and a second copy. *)
 let transfer_by fn ~src ~dst =
   live fn src.buffer;
   live fn dst.buffer;
