@@ -82,6 +82,8 @@ let accepts (_, text, clusters) =
 (* Each invalid call and a part of its message. *)
 let rejected =
   let g2 = [| 1; 1 |] and x2 = [| 0.; 0. |] in
+  let count = Font.glyph_count font in
+  let past g = Printf.sprintf "glyph %d not in [0, %d]" g (count - 1) in
   let v ?ys ?clusters ?(size = 10.) ?(glyphs = g2) ?(xs = x2) text () =
     ignore (Run.v ?ys ?clusters ~font ~size ~text ~glyphs ~xs ())
   in
@@ -91,10 +93,8 @@ let rejected =
     ( "clusters of another length",
       v ~clusters:[| 0 |] "ab",
       "2 glyphs but 1 clusters" );
-    ("a negative glyph", v ~glyphs:[| -1; 1 |] "ab", "glyph -1 not in [0, 729]");
-    ( "a glyph past the font",
-      v ~glyphs:[| 1; 730 |] "ab",
-      "glyph 730 not in [0, 729]" );
+    ("a negative glyph", v ~glyphs:[| -1; 1 |] "ab", past (-1));
+    ("a glyph past the font", v ~glyphs:[| 1; count |] "ab", past count);
     ("a negative size", v ~size:(-1.) "ab", "invalid size");
     ("a NaN size", v ~size:Float.nan "ab", "invalid size");
     ("an infinite size", v ~size:infinity "ab", "invalid size");

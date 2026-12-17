@@ -4,8 +4,8 @@
  (package hugin)
  (libraries hugin.gg hugin.font hugin_test_build windtrap)
  (deps
-  ../../lib/font/fonts/Inter-Regular.ttf
-  ../../lib/font/fonts/Inter-Bold.ttf
+  (glob_files ../../lib/font/fonts/*.ttf)
+  (glob_files ../../lib/font/fonts/*.otf)
   golden/cmap.expected
   golden/kerning.expected
   golden/cff.otf

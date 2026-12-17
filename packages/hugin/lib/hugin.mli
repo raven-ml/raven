@@ -1426,8 +1426,10 @@ module Theme : sig
       - [fonts], the faces text is set in, as {!Text.Layout.v} sets it: the
         first is the plain face, weight and slant select among them, and the
         others are fallbacks for the characters it lacks
-        ({!Text.Layout.section-faces}). Defaults to
-        [[ Font.regular; Font.bold ]].
+        ({!Text.Layout.section-faces}). Defaults to the bundled faces
+        [Font.[ regular; bold; italic; bold_italic; math ]]. A face of your own
+        put before them, as in [~fonts:(mine :: fonts default)], sets the text
+        and leaves them the characters it lacks.
       - [palette], the scheme of band scales that set none. Defaults to the
         {!Scheme.palette} of [#4e79a7], [#de7c09], [#e15759], [#60a09b],
         [#418837], [#b29100], [#9f6b92], [#d87984], [#936c56] and [#9d938e]:

@@ -605,9 +605,9 @@ let validate_glyphs glyphs n =
     check_work !steps (String.length glyphs.glyf.s)
   done
 
-(* Fonts *)
+(* Faces: what a font's bytes decode to *)
 
-type t = {
+type face = {
   data : string;
   upem : float;
   glyph_count : int;
@@ -1016,39 +1016,11 @@ let decode s =
   in
   { f with cap_height = height 88 'H' ascent; x_height = height 86 'x' 0.5 }
 
-let of_string s =
-  match decode s with f -> Ok f | exception Decode_error e -> Error e
-
-let of_file path =
-  match In_channel.with_open_bin path In_channel.input_all with
-  | s -> of_string s
-  | exception Sys_error msg -> Error (Io msg)
-
-let bundled s =
-  match of_string s with
-  | Ok f -> f
-  | Error e -> Format.kasprintf failwith "Font: bundled face: %a" pp_error e
-
-let regular = bundled Font_data.inter_regular
-let bold = bundled Font_data.inter_bold
-
 (* Identity *)
 
-let bytes f = f.data
 let outlines f = match f.outlines with Glyf _ -> `Truetype | Cff _ -> `Cff
-let equal f f' = f == f' || String.equal f.data f'.data
-let compare f f' = if f == f' then 0 else String.compare f.data f'.data
 let family f = f.family
 let postscript_name f = f.postscript_name
-let weight f = f.weight
-let slant f = f.slant
-
-let pp ppf f =
-  Format.fprintf ppf "@[<1>(font %a@ %d@ %s)@]" Literal.pp f.family f.weight
-    (match f.slant with
-    | `Normal -> "normal"
-    | `Italic -> "italic"
-    | `Oblique -> "oblique")
 
 (* Metrics *)
 
@@ -1377,3 +1349,80 @@ let subset f gs =
   in
   font_file version
     (List.sort (fun (a, _) (b, _) -> String.compare a b) (copied @ tables))
+
+(* Fonts
+
+   A font is its bytes, the weight and slant that text layout ranks it by, and
+   its face, decoded when a query first needs it. Two domains that need it at
+   once may both decode it, to equal faces, and the first one set is kept. *)
+
+type t = {
+  data : string;
+  weight : int;
+  slant : slant;
+  cell : face option Atomic.t;
+}
+
+let font data (face : face) =
+  {
+    data;
+    weight = face.weight;
+    slant = face.slant;
+    cell = Atomic.make (Some face);
+  }
+
+let of_string s =
+  match decode s with
+  | face -> Ok (font s face)
+  | exception Decode_error e -> Error e
+
+let of_file path =
+  match In_channel.with_open_bin path In_channel.input_all with
+  | s -> of_string s
+  | exception Sys_error msg -> Error (Io msg)
+
+let face f =
+  match Atomic.get f.cell with
+  | Some face -> face
+  | None ->
+      ignore (Atomic.compare_and_set f.cell None (Some (decode f.data)) : bool);
+      Option.get (Atomic.get f.cell)
+
+let bundled data weight slant = { data; weight; slant; cell = Atomic.make None }
+let regular = bundled Font_data.inter_regular 400 `Normal
+let bold = bundled Font_data.inter_bold 700 `Normal
+let italic = bundled Font_data.inter_italic 400 `Italic
+let bold_italic = bundled Font_data.inter_bold_italic 700 `Italic
+let math = bundled Font_data.noto_sans_math 400 `Normal
+let bytes (f : t) = f.data
+let equal (f : t) (f' : t) = f == f' || String.equal f.data f'.data
+
+let compare (f : t) (f' : t) =
+  if f == f' then 0 else String.compare f.data f'.data
+
+let weight (f : t) = f.weight
+let slant (f : t) = f.slant
+let outlines f = outlines (face f)
+let family f = family (face f)
+let postscript_name f = postscript_name (face f)
+let ascent f = ascent (face f)
+let descent f = descent (face f)
+let line_gap f = line_gap (face f)
+let cap_height f = cap_height (face f)
+let x_height f = x_height (face f)
+let italic_angle f = italic_angle (face f)
+let bounds f = bounds (face f)
+let glyph_count f = glyph_count (face f)
+let glyph f u = glyph (face f) u
+let advance f g = advance (face f) g
+let kerning f g g' = kerning (face f) g g'
+let outline f g = outline (face f) g
+let ink f g = ink (face f) g
+let subset f gs = subset (face f) gs
+
+let pp ppf f =
+  Format.fprintf ppf "@[<1>(font %a@ %d@ %s)@]" Literal.pp (family f) f.weight
+    (match f.slant with
+    | `Normal -> "normal"
+    | `Italic -> "italic"
+    | `Oblique -> "oblique")

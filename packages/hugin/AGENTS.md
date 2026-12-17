@@ -2,7 +2,7 @@
 
 Figures from nx tensors. A figure is an immutable value: marks read tensors
 through channels, scales place values, axes and legends follow from scales.
-It renders to PNG, SVG and PDF with a bundled font.
+It renders to PNG, SVG and PDF with bundled fonts.
 
 - hugin depends on nx and its own sub-libraries only; never on talon.
 - A figure's SVG and PDF are the same bytes on every system. Floats are

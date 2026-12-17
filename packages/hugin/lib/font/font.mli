@@ -7,10 +7,9 @@
 
     A font is one face of an OpenType file with TrueType, CFF or CFF2 outlines,
     decoded once: its character map, glyph advances, pair kerning, vertical
-    metrics, glyph outlines and their ink boxes. Two faces of
-    {{:https://rsms.me/inter/}Inter} are bundled, {!regular} and {!bold}, so
-    output is the same on every machine without system fonts; other faces load
-    from a file's bytes with {!of_string} or {!of_file}.
+    metrics, glyph outlines and their ink boxes. Five faces are bundled
+    ({!section-bundled}), so output is the same on every machine without system
+    fonts; other faces load from a file's bytes with {!of_string} or {!of_file}.
 
     Fonts are immutable values. Every function of this module is pure, none
     fails on account of a font's data once {!of_string} returned it, and fonts
@@ -42,20 +41,42 @@ type slant = [ `Normal | `Italic | `Oblique ]
 
 (** {1:bundled Bundled faces}
 
-    Inter is distributed under the SIL Open Font License 1.1. Each bundled face
-    carries Inter's copyright, trademark and licence notices in its [name]
-    table, and hugin installs the licence's text with its documentation as
-    [LICENSE-Inter.txt]. A program linked with hugin carries the faces, so a
-    distribution of the program ships that file with it. The bundled faces are
-    subsets covering Latin and Greek letters, digits, punctuation, arrows and
-    common mathematical symbols, without Cyrillic or CJK. Their digits are
-    tabular: the ten share one advance, so numbers set in a column align. *)
+    Five faces are bundled: {{:https://rsms.me/inter/}Inter} in four styles and
+    {{:https://notofonts.github.io/}Noto Sans Math}, under the SIL Open Font
+    License 1.1. Each carries its copyright, trademark and licence notices in
+    its [name] table, and hugin installs the licences' texts with its
+    documentation as [LICENSE-Inter.txt] and [LICENSE-NotoSansMath.txt]. A
+    program linked with hugin carries the faces, so a distribution of the
+    program ships those files with it.
+
+    The Inter faces draw Latin and Greek letters, digits, punctuation, combining
+    marks and common symbols, the same characters in each style. {!math} draws
+    mathematical notation that Inter lacks. No bundled face has Cyrillic or CJK.
+    Glyph [0] of each is a visible placeholder, and their combining marks
+    advance by [0.].
+
+    A bundled face is decoded when a query first needs it. {!bytes}, {!equal},
+    {!compare}, {!weight} and {!val-slant} decode nothing. *)
 
 val regular : t
 (** [regular] is Inter Regular, weight 400. *)
 
 val bold : t
 (** [bold] is Inter Bold, weight 700. *)
+
+val italic : t
+(** [italic] is Inter Italic, weight 400. *)
+
+val bold_italic : t
+(** [bold_italic] is Inter Bold Italic, weight 700. *)
+
+val math : t
+(** [math] is Noto Sans Math Regular, weight 400. It draws the whole of
+    Unicode's blocks Arrows, Mathematical Operators, Geometric Shapes,
+    Miscellaneous Mathematical Symbols-A and -B, Supplemental Arrows-A and -B,
+    Supplemental Mathematical Operators and Mathematical Alphanumeric Symbols,
+    and most Letterlike Symbols, such as [ℝ]. It has one weight and no slant, so
+    in bold or italic text its symbols are regular and upright. *)
 
 (** {1:loading Loading} *)
 

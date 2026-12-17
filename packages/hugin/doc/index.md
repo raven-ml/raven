@@ -2,8 +2,8 @@
 
 Hugin draws figures from nx tensors. A figure is an immutable value: marks
 read tensors through channels, scales place the values, and axes and legends
-follow from the scales. Figures render to PNG, SVG and PDF with a bundled
-font, and a figure renders to the same bytes every time.
+follow from the scales. Figures render to PNG, SVG and PDF with bundled
+fonts, and a figure renders to the same bytes every time.
 
 ## Quick start
 
@@ -71,7 +71,7 @@ as a category, so each run gets its own colour and the legend lists the runs.
 | `hugin.kit` | `Hugin_kit` | Scales, ticks, number and time formats, colour schemes, symbols, curves, statistics |
 | `hugin.gg` | `Hugin_gg` | Points, boxes, affine maps, paths, strokes, colours |
 | `hugin.gg.kit` | `Hugin_gg_kit` | Polygons, and the isolines and isobands of sampled fields |
-| `hugin.font` | `Hugin_font` | OpenType fonts, the bundled Inter faces, glyph runs |
+| `hugin.font` | `Hugin_font` | OpenType fonts, the bundled faces, glyph runs |
 | `hugin.text` | `Hugin_text` | Rich text and its layout |
 | `hugin.vg` | `Hugin_vg` | Pictures and renderables |
 | `hugin.vg.raster` | `Hugin_vg_raster` | Rendering to pixels and PNG |

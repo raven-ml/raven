@@ -576,10 +576,11 @@ New:
   its first, last, lowest and highest row. A `dot` mark of more than 20,000
   rows in a panel is painted as one image, in SVG and PDF too.
 - `hugin.vg.raster`, `hugin.vg.svg` and `hugin.vg.pdf` render pictures, and SVG
-  and PDF keep text as text. The bundled Inter faces cover Latin and Greek,
-  without Cyrillic or CJK. A title or tick label holding a character no face
-  has raises `Invalid_argument`, and a category label draws it as `.notdef`
-  with a warning. `Font.of_file` loads another face for `Theme.v ~fonts`.
+  and PDF keep text as text. The bundled faces, Inter in four styles and Noto
+  Sans Math, cover Latin, Greek and mathematical notation, without Cyrillic or
+  CJK. A title or tick label holding a character no face has raises
+  `Invalid_argument`, and a category label draws it as a box with a warning.
+  `Font.of_file` loads another face for `Theme.v ~fonts`.
 - `Hugin.pp_with ~id` replaces the earlier display of `id` in a notebook cell,
   so a figure printed in a loop redraws in place. `resolve`, `layout` and
   `draw`, the stages `save` runs, each reuse their previous output (`?prev`).

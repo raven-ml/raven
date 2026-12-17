@@ -1,24 +1,26 @@
 # /// script
 # dependencies = ["fonttools==4.69.1"]
 # ///
-"""Cuts the bundled faces from Inter 4.1.
+"""Cuts the bundled faces from Inter 4.1 and Noto Sans Math 3.000.
 
-Each face is a subset of the release's face of the same name: Latin, Greek,
-punctuation, currency, letterlike and mathematical symbols, arrows and
-shapes, without hinting or a GSUB table, with its kerning. It keeps the name
-records that name the face (1 to 6) and those the SIL Open Font License asks
-every copy to carry: the copyright (0), the trademark (7), the licence notice
-(13) and its URL (14).
+The Inter faces keep Latin, Greek, combining marks, punctuation, currency,
+letterlike and mathematical symbols, arrows and shapes; Noto Sans Math keeps
+every character it maps. Each face keeps its kerning, and loses its hinting
+and its GSUB and MATH tables. It keeps the name records that name the face (1
+to 6) and those the SIL Open Font License asks every copy to carry: the
+copyright (0), the trademark (7), the licence notice (13) and its URL (14).
 
-Without GSUB a renderer cannot ask for the `tnum` feature, so the script
-copies the glyphs that `tnum` substitutes for the digits from the release
-into each face and points the digits' cmap entries at them, so every digit
-has one advance and numbers align in columns.
+Glyphs are ordered by code point, so the characters of one text have near ids
+and a figure's subset of the face compresses well. Combining marks advance by
+0: a browser moves a mark that has an advance back by it.
 
 Usage, from the repository root, with Inter 4.1's release unpacked
-(https://github.com/rsms/inter/releases/tag/v4.1):
+(https://github.com/rsms/inter/releases/tag/v4.1) and the unhinted OpenType
+file of Noto Sans Math 3.000's
+(https://github.com/notofonts/math/releases/tag/NotoSansMath-v3.000):
 
-    uv run packages/hugin/lib/font/fonts/cut.py <release>/extras/ttf
+    uv run packages/hugin/lib/font/fonts/cut.py \\
+        <inter>/extras/ttf <noto>/NotoSansMath/unhinted/otf
 
 It writes the faces beside the script, and refuses release files or a
 fontTools other than those the faces were cut from.
@@ -32,114 +34,96 @@ import sys
 import fontTools
 from fontTools import subset
 from fontTools.ttLib import TTFont
-from fontTools.ttLib.tables import ttProgram
+from fontTools.ttLib.reorderGlyphs import reorderGlyphs
 
 # The faces' bytes depend on fontTools and on the release files.
 FONTTOOLS = "4.69.1"
-RELEASE = {
+INTER = {
     "Inter-Regular.ttf":
         "40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82",
     "Inter-Bold.ttf":
         "288316099b1e0a47a4716d159098005eef7c0066921f34e3200393dbdb01947f",
+    "Inter-Italic.ttf":
+        "bbc051dd204b5019a1aa0bc0ae2aa8a05ab13e7a3f979fa357631dc7feb6833a",
+    "Inter-BoldItalic.ttf":
+        "948405a16cdc62701da5f4005ed068ca5f4d27061d98f7974ccfc37831d9581d",
+}
+NOTO_SANS_MATH = {
+    "NotoSansMath-Regular.otf":
+        "a3a3904ede36039d4ba8177ec0aa9cf90653e7c7927d74d766bf31ea26e2a7c1",
 }
 
-UNICODES = (
-    "U+0000-017F,U+0370-03FF,U+2000-209F,U+20A0-20CF,U+2100-214F,"
-    "U+2190-22FF,U+25A0-26FF"
+INTER_UNICODES = (
+    "U+0000-017F,U+0300-036F,U+0370-03FF,U+2000-209F,U+20A0-20FF,"
+    "U+2100-214F,U+2190-22FF,U+25A0-26FF"
 )
+# Unicode's blocks of combining marks.
+MARKS = [
+    range(0x0300, 0x0370),
+    range(0x1AB0, 0x1B00),
+    range(0x1DC0, 0x1E00),
+    range(0x20D0, 0x2100),
+    range(0xFE20, 0xFE30),
+]
 NAME_IDS = [0, 1, 2, 3, 4, 5, 6, 7, 13, 14]
-DIGITS = range(0x30, 0x3A)
 
 
-def single_substitutions(font, tag):
-    """The glyph substitutions of the single-substitution lookups of `tag`."""
-    gsub = font["GSUB"].table
-    lookups = set()
-    for record in gsub.FeatureList.FeatureRecord:
-        if record.FeatureTag == tag:
-            lookups.update(record.Feature.LookupListIndex)
-    mapping = {}
-    for i in sorted(lookups):
-        for sub in gsub.LookupList.Lookup[i].SubTable:
-            if sub.LookupType == 7:
-                sub = sub.ExtSubTable
-            if sub.LookupType != 1:
-                sys.exit(f"{tag} lookup {i} is not a single substitution")
-            mapping.update(sub.mapping)
-    return mapping
-
-
-def copy_glyph(release, face, name):
-    """Copies the glyph `name` and its metrics from `release` into `face`."""
-    glyph = release["glyf"][name]
-    glyph.expand(release["glyf"])
-    if glyph.isComposite():
-        for component in glyph.components:
-            if component.glyphName not in face["glyf"]:
-                sys.exit(f"{name} uses {component.glyphName}, not in the face")
-    if hasattr(glyph, "program"):
-        # The faces carry no hinting.
-        glyph.program = ttProgram.Program()
-        glyph.program.fromBytecode(b"")
-    order = face.getGlyphOrder()
-    if name not in order:
-        face.setGlyphOrder(order + [name])
-    face["glyf"][name] = glyph
-    face["hmtx"][name] = release["hmtx"][name]
-
-
-def tabular(release, face):
-    """Points the digits of `face` at the `tnum` glyphs of `release`."""
-    tnum = single_substitutions(release, "tnum")
-    best = release.getBestCmap()
-    digits = {c: tnum[best[c]] for c in DIGITS}
-    for name in digits.values():
-        copy_glyph(release, face, name)
-    classes = face["GDEF"].table.GlyphClassDef
-    for c, name in digits.items():
-        if classes is not None:
-            classes.classDefs[name] = classes.classDefs.get(best[c], 1)
-        for table in face["cmap"].tables:
-            if table.isUnicode() and c in table.cmap:
-                table.cmap[c] = name
-
-
-def cut(path):
-    """The bytes of the face cut from the release file `path`."""
-    with open(path, "rb") as f:
-        digest = hashlib.sha256(f.read()).hexdigest()
-    if digest != RELEASE[os.path.basename(path)]:
-        sys.exit(f"{path} is not Inter 4.1's file")
+def cut(data, unicodes):
+    """The cut of the face `data` to `unicodes`, or to all it maps if None."""
     options = subset.Options()
     options.hinting = False
     options.layout_features = ["kern"]
-    options.drop_tables += ["GSUB"]
+    options.drop_tables += ["GSUB", "MATH"]
     options.name_IDs = NAME_IDS
-    font = subset.load_font(path, options)
+    options.notdef_outline = True
+    font = subset.load_font(io.BytesIO(data), options)
+    if unicodes is None:
+        unicodes = list(font.getBestCmap())
     subsetter = subset.Subsetter(options)
-    subsetter.populate(unicodes=subset.parse_unicodes(UNICODES))
+    subsetter.populate(unicodes=unicodes)
     subsetter.subset(font)
-    subsetted = io.BytesIO()
-    subset.save_font(font, subsetted, options)
-    subsetted.seek(0)
-    # The face keeps the full font's head box and maxima.
-    face = TTFont(subsetted, recalcBBoxes=False, recalcTimestamp=False)
-    tabular(TTFont(path), face)
+
+    for code, glyph in font.getBestCmap().items():
+        if any(code in block for block in MARKS):
+            _, bearing = font["hmtx"][glyph]
+            font["hmtx"][glyph] = (0, bearing)
+
+    # Saving drops the glyphs' names, so the order is that of the saved face.
+    saved = io.BytesIO()
+    subset.save_font(font, saved, options)
+    saved.seek(0)
+    font = TTFont(saved, recalcBBoxes=False, recalcTimestamp=False)
+    cmap = font.getBestCmap()
+    glyphs = font.getGlyphOrder()
+    by_code = [cmap[code] for code in sorted(cmap)]
+    reorderGlyphs(font, list(dict.fromkeys(glyphs[:1] + by_code + glyphs)))
     out = io.BytesIO()
-    face.save(out)
+    font.save(out)
     return out.getvalue()
 
 
-def main():
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
-    if fontTools.version != FONTTOOLS:
-        sys.exit(f"needs fontTools {FONTTOOLS}, found {fontTools.version}")
+def cut_release(release, files, unicodes):
     here = os.path.dirname(os.path.abspath(__file__))
-    for name in RELEASE:
-        face = cut(os.path.join(sys.argv[1], name))
+    for name, sha256 in files.items():
+        path = os.path.join(release, name)
+        with open(path, "rb") as f:
+            data = f.read()
+        if hashlib.sha256(data).hexdigest() != sha256:
+            sys.exit(f"{path} is not the release's file")
+        face = cut(data, unicodes)
         with open(os.path.join(here, name), "wb") as f:
             f.write(face)
+        print(name, len(face), "bytes")
+
+
+def main():
+    if len(sys.argv) != 3:
+        sys.exit("usage: cut.py <inter's ttf directory> <noto's otf directory>")
+    if fontTools.version != FONTTOOLS:
+        sys.exit(f"needs fontTools {FONTTOOLS}, not {fontTools.version}")
+    _, inter, noto = sys.argv
+    cut_release(inter, INTER, subset.parse_unicodes(INTER_UNICODES))
+    cut_release(noto, NOTO_SANS_MATH, None)
 
 
 if __name__ == "__main__":

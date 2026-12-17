@@ -481,6 +481,7 @@
 (package
  (name hugin)
  (dir packages/hugin)
+ (license "ISC AND OFL-1.1")
  (synopsis "Declarative plotting and visualization for OCaml")
  (description "Composable, beautiful-by-default plotting built on Nx.")
  (depends

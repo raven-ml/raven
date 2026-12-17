@@ -18,7 +18,7 @@ Add the library to your `dune` file:
  (libraries hugin))
 ```
 
-Hugin needs no system library: it draws text with its bundled Inter faces
+Hugin needs no system library: it draws text with its bundled faces
 and writes PNG, SVG and PDF itself.
 
 ## A first figure

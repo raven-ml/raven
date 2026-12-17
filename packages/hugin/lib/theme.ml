@@ -43,8 +43,10 @@ let light_palette =
        |])
 
 let v ?(ink = Color.gray 0.1) ?(paper = Color.white) ?accent ?(size = 10.)
-    ?(fonts = [ Font.regular; Font.bold ]) ?(palette = light_palette)
-    ?(scheme = Scheme.viridis) ?(locale = Locale.default) () =
+    ?(fonts =
+      [ Font.regular; Font.bold; Font.italic; Font.bold_italic; Font.math ])
+    ?(palette = light_palette) ?(scheme = Scheme.viridis)
+    ?(locale = Locale.default) () =
   if not (is_pos size) then
     err "Theme.v" "size %a is not finite and positive" Float_print.pp size;
   (match fonts with [] -> err "Theme.v" "fonts is empty" | _ :: _ -> ());

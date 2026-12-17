@@ -1394,7 +1394,9 @@ let theme_ =
           equal color Color.white (Theme.paper th);
           equal color (first Scheme.tableau10) (Theme.accent th);
           equal float_exact 10. (Theme.size th);
-          equal (list font) [ Font.regular; Font.bold ] (Theme.fonts th);
+          equal (list font)
+            Font.[ regular; bold; italic; bold_italic; math ]
+            (Theme.fonts th);
           equal scheme light_palette (Theme.palette th);
           equal scheme Scheme.viridis (Theme.scheme th);
           equal locale Locale.default (Theme.locale th);

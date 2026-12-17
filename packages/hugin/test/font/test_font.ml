@@ -45,8 +45,7 @@ let decoded data =
   | Ok f -> f
   | Error e -> failf "%a" Font.pp_error e
 
-(* The bundled faces decoded inside the tests: [Font.regular] and [Font.bold]
-   are decoded when the library initialises, out of the tests' sight. *)
+(* Two of the bundled faces, decoded anew by each test that calls them. *)
 let regular () = decoded regular_ttf
 let bold () = decoded bold_ttf
 let glyph f c = Font.glyph f (Uchar.of_int c)
@@ -114,50 +113,159 @@ let names data =
       ( get_u16 data (r + 6),
         text (strings + get_u16 data (r + 10)) (get_u16 data (r + 8)) ))
 
-(* Inter 4.1's copyright (0), trademark (7), licence (13) and licence URL (14)
-   records, which the SIL Open Font License asks every copy to carry. *)
-let notices =
+(* The copyright (0), trademark (7), licence (13) and licence URL (14) records
+   of Inter 4.1 and Noto Sans Math 3.000, which the SIL Open Font License asks
+   every copy to carry. *)
+let notices ~copyright ~trademark ~url =
   [
-    (0, "Copyright 2016 The Inter Project Authors");
-    (7, "Inter UI and Inter is a trademark of rsms.");
+    (0, copyright);
+    (7, trademark);
     ( 13,
       "This Font Software is licensed under the SIL Open Font License, Version \
-       1.1. This license is available with a FAQ at: \
-       http://scripts.sil.org/OFL" );
-    (14, "http://scripts.sil.org/OFL");
+       1.1. This license is available with a FAQ at: " ^ url );
+    (14, url);
   ]
+
+let inter_notices =
+  notices ~copyright:"Copyright 2016 The Inter Project Authors"
+    ~trademark:"Inter UI and Inter is a trademark of rsms."
+    ~url:"http://scripts.sil.org/OFL"
+
+let noto_notices =
+  notices ~copyright:"Copyright 2022 Google LLC. All Rights Reserved."
+    ~trademark:"Noto is a trademark of Google Inc."
+    ~url:"https://scripts.sil.org/OFL"
+
+(* The name, face, file, family, PostScript name, weight and slant of each
+   bundled face, with its notices. *)
+let bundled_faces =
+  let inter name f file weight slant =
+    (name, f, file ^ ".ttf", "Inter", file, weight, slant, inter_notices)
+  in
+  [
+    inter "regular" Font.regular "Inter-Regular" 400 `Normal;
+    inter "bold" Font.bold "Inter-Bold" 700 `Normal;
+    inter "italic" Font.italic "Inter-Italic" 400 `Italic;
+    inter "bold_italic" Font.bold_italic "Inter-BoldItalic" 700 `Italic;
+    ( "math",
+      Font.math,
+      "NotoSansMath-Regular.otf",
+      "Noto Sans Math",
+      "NotoSansMath-Regular",
+      400,
+      `Normal,
+      noto_notices );
+  ]
+
+(* The blocks of Unicode 16.0 that [Font.math] draws whole, less the characters
+   each leaves unassigned. *)
+let math_blocks =
+  [
+    ("Arrows", 0x2190, 0x21FF);
+    ("Mathematical Operators", 0x2200, 0x22FF);
+    ("Geometric Shapes", 0x25A0, 0x25FF);
+    ("Miscellaneous Mathematical Symbols-A", 0x27C0, 0x27EF);
+    ("Supplemental Arrows-A", 0x27F0, 0x27FF);
+    ("Supplemental Arrows-B", 0x2900, 0x297F);
+    ("Miscellaneous Mathematical Symbols-B", 0x2980, 0x29FF);
+    ("Supplemental Mathematical Operators", 0x2A00, 0x2AFF);
+    ("Mathematical Alphanumeric Symbols", 0x1D400, 0x1D7FF);
+  ]
+
+let unassigned =
+  [
+    0x1D455;
+    0x1D49D;
+    0x1D4A0;
+    0x1D4A1;
+    0x1D4A3;
+    0x1D4A4;
+    0x1D4A7;
+    0x1D4A8;
+    0x1D4AD;
+    0x1D4BA;
+    0x1D4BC;
+    0x1D4C4;
+    0x1D506;
+    0x1D50B;
+    0x1D50C;
+    0x1D515;
+    0x1D51D;
+    0x1D53A;
+    0x1D53F;
+    0x1D545;
+    0x1D547;
+    0x1D548;
+    0x1D549;
+    0x1D551;
+    0x1D6A6;
+    0x1D6A7;
+    0x1D7CC;
+    0x1D7CD;
+  ]
+
+let chars lo hi =
+  List.filter
+    (fun c -> not (List.mem c unassigned))
+    (List.init (hi - lo + 1) (fun i -> lo + i))
+
+let face_cases what f =
+  cases what ~id:(fun (name, _, _, _, _, _, _, _) -> name) bundled_faces f
 
 let bundled =
   group "bundled faces"
     [
-      cases "are Inter"
-        ~id:(fun (n, _, _, _) -> n)
-        [
-          ("regular", Font.regular, "Inter-Regular", 400);
-          ("bold", Font.bold, "Inter-Bold", 700);
-        ]
-        (fun (_, f, ps, weight) ->
-          equal string "Inter" (Font.family f);
+      face_cases "name their family, style and weight"
+        (fun (_, f, file, family, ps, weight, slant, _) ->
+          equal string family (Font.family f);
           equal string ps (Font.postscript_name f);
-          equal int weight (Font.weight f);
-          equal slant_t `Normal (Font.slant f));
-      cases "share one advance among the ten digits" ~id:fst
-        [ ("regular", Font.regular); ("bold", Font.bold) ]
-        (fun (_, f) ->
-          let advance c = Font.advance f (glyph f (Char.code c)) in
-          String.iter
-            (fun c ->
-              equal ~msg:(String.make 1 c) float_exact (advance '0') (advance c))
-            "123456789");
-      cases "carry Inter's copyright, trademark and licence notices" ~id:fst
-        [ ("regular", Font.regular); ("bold", Font.bold) ]
-        (fun (_, f) ->
+          (* A bundled face states its weight and slant before it is decoded. *)
+          let decoded = decoded (read ("../../lib/font/fonts/" ^ file)) in
+          List.iter
+            (fun f ->
+              equal int weight (Font.weight f);
+              equal slant_t slant (Font.slant f))
+            [ f; decoded ]);
+      face_cases "carry their copyright, trademark and licence notices"
+        (fun (_, f, _, _, _, _, _, notices) ->
           let names = names (Font.bytes f) in
           List.iter
             (fun (id, notice) ->
               equal ~msg:(string_of_int id) (option string) (Some notice)
                 (List.assoc_opt id names))
             notices);
+      face_cases "draw glyph 0" (fun (_, f, _, _, _, _, _, _) ->
+          is_some (Font.ink f 0));
+      face_cases "advance by 0 for a combining mark"
+        (fun (_, f, _, _, _, _, _, _) ->
+          List.iter
+            (fun c ->
+              match glyph f c with
+              | 0 -> ()
+              | g ->
+                  equal
+                    ~msg:(Printf.sprintf "U+%04X" c)
+                    float_exact 0. (Font.advance f g))
+            (chars 0x0300 0x036F @ chars 0x20D0 0x20F0));
+      cases "draw the characters Inter Regular draws" ~id:fst
+        [
+          ("bold", Font.bold);
+          ("italic", Font.italic);
+          ("bold_italic", Font.bold_italic);
+        ]
+        (fun (_, f) ->
+          let drawn f =
+            List.filter
+              (fun c -> glyph f c <> 0)
+              (chars 0x0000 0xD7FF @ chars 0xE000 0xFFFF)
+          in
+          equal (list int) (drawn Font.regular) (drawn f));
+      cases "draw the whole of"
+        ~id:(fun (name, _, _) -> name)
+        math_blocks
+        (fun (_, lo, hi) ->
+          equal (list int) []
+            (List.filter (fun c -> glyph Font.math c = 0) (chars lo hi)));
     ]
 
 (* Loading *)
@@ -1089,8 +1197,12 @@ let identity =
       group "bytes"
         [
           test "of a bundled face is the file it embeds" (fun () ->
-              equal string regular_ttf (Font.bytes Font.regular);
-              equal string bold_ttf (Font.bytes Font.bold));
+              List.iter
+                (fun (name, f, file, _, _, _, _, _) ->
+                  equal ~msg:name string
+                    (read ("../../lib/font/fonts/" ^ file))
+                    (Font.bytes f))
+                bundled_faces);
           test "of a font from of_string is the string decoded" (fun () ->
               let data = tiny_file [ ""; simple [ square ] ] in
               equal string data (Font.bytes (decoded data)));
@@ -2246,9 +2358,9 @@ let outline =
             L 0.5625 0.413086 L 0.5625 0.727539 L 0.655273 0.727539 L 0.655273 0
             L 0.5625 0 L 0.5625 0.331055 L 0.180664 0.331055 L 0.180664 0 Z
             |});
-      cases "is empty for a glyph without ink," ~id:fst
-        [ (".notdef", 0); ("space", glyph Font.regular 0x20) ]
-        (fun (_, g) -> equal path_t Path.empty (Font.outline (regular ()) g));
+      test "is empty for a space" (fun () ->
+          let f = regular () in
+          equal path_t Path.empty (Font.outline f (glyph f 0x20)));
     ]
 
 (* Ink boxes read with fontTools, in font units, y up. *)
@@ -2282,9 +2394,9 @@ let ink =
         ]
         (fun (_, g, box) ->
           equal (option box_t) box (Font.ink (tiny [ ""; g ]) 1));
-      cases "is None for a glyph without ink," ~id:fst
-        [ (".notdef", 0); ("space", glyph Font.regular 0x20) ]
-        (fun (_, g) -> is_none ~pp:pp_box (Font.ink (regular ()) g));
+      test "is None for a space" (fun () ->
+          let f = regular () in
+          is_none ~pp:pp_box (Font.ink f (glyph f 0x20)));
     ]
 
 let glyph_range =
@@ -2315,9 +2427,13 @@ let glyphs =
             (fun () -> f Font.regular (last + 1)));
       group "glyph_count"
         [
-          cases "is maxp's, as fontTools reads it, for" ~id:fst
-            [ ("regular", regular_ttf); ("bold", bold_ttf) ]
-            (fun (_, data) -> equal int 730 (Font.glyph_count (decoded data)));
+          cases "is maxp's, as fontTools reads it, for"
+            ~id:(fun (n, _, _) -> n)
+            [
+              ("Inter Regular", Font.regular, 786);
+              ("Noto Sans Math", Font.math, 2572);
+            ]
+            (fun (_, f, n) -> equal int n (Font.glyph_count f));
         ];
       character_map;
       advance;

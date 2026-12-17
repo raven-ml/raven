@@ -10,7 +10,9 @@
 
 (rule
  (target font_data.ml)
- (deps fonts/Inter-Regular.ttf fonts/Inter-Bold.ttf)
+ (deps
+  (glob_files fonts/*.ttf)
+  (glob_files fonts/*.otf))
  (action
   (with-stdout-to
    %{target}
@@ -19,7 +21,13 @@
     inter_regular
     fonts/Inter-Regular.ttf
     inter_bold
-    fonts/Inter-Bold.ttf))))
+    fonts/Inter-Bold.ttf
+    inter_italic
+    fonts/Inter-Italic.ttf
+    inter_bold_italic
+    fonts/Inter-BoldItalic.ttf
+    noto_sans_math
+    fonts/NotoSansMath-Regular.otf))))
 
 ; The SIL Open Font License asks every copy of the bundled faces to come with
 ; the licence's text: the installed package holds it.
@@ -28,4 +36,5 @@
  (section doc)
  (package hugin)
  (files
-  (fonts/LICENSE.txt as LICENSE-Inter.txt)))
+  (fonts/LICENSE.txt as LICENSE-Inter.txt)
+  (fonts/LICENSE-NotoSansMath.txt as LICENSE-NotoSansMath.txt)))

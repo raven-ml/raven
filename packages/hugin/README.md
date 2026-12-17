@@ -5,7 +5,7 @@ Figures from nx tensors, for OCaml.
 Hugin is part of the Raven ecosystem. A figure is an immutable value: marks
 read tensors through channels, scales place their values, and axes and
 legends follow from the scales. Figures compose into layers, grids and
-facets, and render to PNG, SVG and PDF with a bundled font.
+facets, and render to PNG, SVG and PDF with bundled fonts.
 
 ## Features
 
