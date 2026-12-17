@@ -89,7 +89,23 @@ let tree =
 let () =
   Out_channel.set_binary_mode stdout true;
   H.encode
-    ~attributes:[ ("title", H.String "written by nx.io") ]
+    ~attributes:
+      [
+        (* A string of a collection's 65536 bytes, which with its headers
+           outgrows one: a collection of its own. *)
+        ("long", H.String (String.make 65536 'x'));
+        ("title", H.String "written by nx.io");
+        ("bands", H.Strings { shape = [| 3 |]; strings = [| "g"; "r"; "é" |] });
+        (* Strings past a collection's 65536 bytes, whose last ones and the
+           other objects' strings go into a collection of the fewest 4096
+           bytes, the rest its free space. *)
+        ( "words",
+          H.Strings
+            {
+              shape = [| 2800 |];
+              strings = Array.init 2800 (Printf.sprintf "w%d");
+            } );
+      ]
     tree
     (fun b -> Out_channel.output_bigarray stdout b 0 (Bigarray.Array1.dim b));
   Out_channel.flush stdout

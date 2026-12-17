@@ -1353,8 +1353,9 @@ end
     its layout, which h5py reads as float32; and complex as HDF5's complex
     class, which libhdf5 reads from version 2.0 and an earlier libhdf5 refuses,
     where h5py writes a compound of two floats. An attribute is an array, or
-    strings of UTF-8 written as fixed-length strings, null-padded to the
-    longest, which h5py reads as bytes.
+    strings of UTF-8 written as variable-length strings, as h5py writes a
+    [str] and reads one back, each string an object of its own in a global
+    heap collection.
     The file holds no time, so a tree's file is the same bytes each time. Not
     written are compound, string and other datatypes as datasets, links other
     than one hard link to each object, and the dimension scales of netCDF-4. *)
@@ -1603,8 +1604,8 @@ module Hdf5 : sig
       - if a member's name is empty, ["."], not UTF-8, or holds a [/] or a
         NUL byte, or two members of a group have one name;
       - if an attribute's name is empty, not UTF-8 or holds a NUL byte, two
-        attributes of an object have one name, or a string is not UTF-8 or
-        holds a NUL byte;
+        attributes of an object have one name, or a string is not UTF-8,
+        holds a NUL byte or takes 2{^32} bytes or more;
       - if a {!Strings}'s shape is [[||]], has more than 32 axes, a negative
         extent or extents other than 0 that multiply past 2{^53}, or holds
         other than its strings' number of elements;
@@ -1617,9 +1618,10 @@ module Hdf5 : sig
         [[1, n]], [n] the dataset's extent, as for a scalar dataset or an
         axis of no element, or its chunks hold [2{^32}] bytes or more;
       - if an attribute takes more than the 65528 bytes of a message in an
-        object header, as in ["Nx_io.Hdf5.encode: /: the attribute \"table\"
-        takes 80048 bytes, over the 65528 of a message; store it as a
-        dataset"]. *)
+        object header, an array its elements' bytes and strings 16 bytes
+        each, their bytes in the global heap, as in ["Nx_io.Hdf5.encode: /:
+        the attribute \"table\" takes 80048 bytes, over the 65528 of a
+        message; store it as a dataset"]. *)
 
   (**/**)
 

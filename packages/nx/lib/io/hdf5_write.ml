@@ -7,7 +7,8 @@
    superblock 0, version-1 object headers, groups as symbol tables, datasets
    contiguous or chunked over a version-1 B-tree.
 
-   The file is laid out after the superblock in post-order: an object's
+   The file is laid out after the superblock in post-order: the global heap
+   collections that hold the attributes' strings, then for each object its
    members or data, then its structures, then its header. Every piece thus
    follows the pieces it names but a B-tree node's right sibling, whose
    address is known since a level's nodes lie side by side, and is rendered
@@ -67,7 +68,9 @@ let group_k = 16
 let chunk_k = 32
 
 (* The most bytes of a message in a version-1 object header: its size, a
-   16-bit count, counts its padding to a multiple of 8. *)
+   16-bit count, counts its padding to a multiple of 8. h5py cannot rewrite
+   an attribute of a whole message in place, as its own form of the same
+   value adds its dataspace's maximum extents. *)
 let max_message = 0xfff8
 
 (* The most messages of a version-1 object header, a 16-bit count. *)
@@ -149,13 +152,16 @@ let datatype ~path (type v s) (dt : (v, s) D.t) =
   | D.Bit ->
       Fail.invalid_argf "%s: %s: HDF5 has no %s" by path (D.name dt)
 
-(* A fixed-length string of [n] bytes of UTF-8, padded with NULs. *)
-let string_type n =
+(* A variable-length string of UTF-8, null-terminated, as h5py writes a
+   str: its element a length and a heap ID, 16 bytes, over unsigned bytes. *)
+let string_type =
   bytes (fun b ->
-      u8 b 0x13;
-      u8 b 0x11;
-      u16 b 0;
-      u32 b n)
+      u8 b 0x19;
+      u8 b 0x01;
+      u8 b 0x01;
+      u8 b 0;
+      u32 b 16;
+      fixed b ~signed:false 1)
 
 (* A dataspace (FMT3, IV.A.2.b) of version 1, a scalar's of rank 0. *)
 let dataspace shape =
@@ -247,37 +253,39 @@ let object_header ~path own attributes =
           padded b)
         messages)
 
-(* The attribute messages (FMT3, IV.A.2.m) of version 1 of [attributes]: a
-   message's name, datatype and dataspace, then its data, read once the
-   message's size is known to fit. *)
-let attribute_messages ~path attributes =
+(* The attribute messages (FMT3, IV.A.2.m) of version 1 of [attributes] of
+   the object at [path]: a message's name, datatype and dataspace, then its
+   data, read once the message's size is known to fit. [elements] gives a
+   string attribute's elements, by path and name. *)
+let attribute_messages ~elements ~path attributes =
   ignore (named ~path ~link:false "attribute" attributes);
   List.map
     (fun (name, a) ->
-      (* [strings] of [shape] as fixed-length strings null-padded to the
-         longest, of a byte at least: HDF5 has no string of no byte. [what i]
-         names string [i] in an error. *)
-      let fixed ~what shape strings =
+      (* [strings] of [shape], their elements those [elements] gives the
+         attribute. [what i] names string [i] in an error. *)
+      let text ~what shape strings =
         Array.iteri
           (fun i s ->
-            match unstorable s with
+            let why =
+              if String.length s > 0xffff_ffff then
+                Some
+                  (Printf.sprintf
+                     "takes %d bytes, over the %d its element counts"
+                     (String.length s) 0xffff_ffff)
+              else unstorable s
+            in
+            match why with
             | Some why ->
                 Fail.invalid_argf "%s: %s: the attribute %S's %s %s" by path
                   name (what i) why
             | None -> ())
           strings;
-        let width =
-          Array.fold_left (fun w s -> Int.max w (String.length s)) 1 strings
-        in
-        let padded s = s ^ String.make (width - String.length s) '\000' in
-        let data () =
-          String.concat "" (Array.to_list (Array.map padded strings))
-        in
-        (string_type width, shape, width * Array.length strings, data)
+        let data = Hashtbl.find elements (path, name) in
+        (string_type, shape, String.length data, fun () -> data)
       in
       let datatype, shape, n, data =
         match a with
-        | String s -> fixed ~what:(fun _ -> "string") [||] [| s |]
+        | String s -> text ~what:(fun _ -> "string") [||] [| s |]
         | Strings { shape; strings } ->
             if shape = [||] then
               Fail.invalid_argf
@@ -292,7 +300,7 @@ let attribute_messages ~path attributes =
               Fail.invalid_argf
                 "%s: %s: the attribute %S: %d strings for shape %s" by path
                 name k (Fail.pp_shape shape);
-            fixed ~what:(Printf.sprintf "string %d") shape strings
+            text ~what:(Printf.sprintf "string %d") shape strings
         | Array x ->
             let data () =
               Storage.with_bytes ~by x (fun b ->
@@ -320,8 +328,12 @@ let attribute_messages ~path attributes =
       if size > max_message then
         Fail.invalid_argf
           "%s: %s: the attribute %S takes %d bytes, over the %d of a message; \
-           store it as a dataset"
-          by path name size max_message;
+           %s"
+          by path name size max_message
+          (match a with
+          | Array _ -> "store it as a dataset"
+          | String _ -> "shorten its name"
+          | Strings _ -> "split it across attributes");
       (attribute_kind, head ^ data ()))
     attributes
 
@@ -504,17 +516,101 @@ let fill allocation =
       u8 b 1;
       u32 b 0)
 
-(* [plan f ~path node] lays out [node]'s members or data, then its
+(* The global heap (FMT3, III.E) *)
+
+(* The most bytes libhdf5 gives a collection it grows (H5HG_MAXSIZE), and
+   the fewest (H5HG_MINSIZE), which FMT3 states. *)
+let largest_collection = 65536
+let smallest_collection = 4096
+
+(* [global_heap f tree] lays out global heap collections that hold the
+   strings of [tree]'s attributes, one object each, as libhdf5 does, which
+   frees an attribute's objects as it deletes or rewrites it; and is each
+   string attribute's elements, by its object's path and its name: a
+   string's length, then its heap ID, the address of its collection and its
+   object's index. Collections lie side by side, so the one a string goes
+   into starts at the file's end. A collection takes objects while they fit
+   in [largest_collection] bytes, which keeps an index within its 16 bits, a
+   longer string one of its own, and takes at least [smallest_collection]
+   bytes, its free space the object of index 0, its size counting its own
+   header. *)
+let global_heap f tree =
+  let elements = Hashtbl.create 16 in
+  let objects = ref [] and used = ref 16 and count = ref 0 in
+  let close () =
+    if !count > 0 then begin
+      let size = Int.max smallest_collection !used in
+      ignore
+        (emit f
+           (bytes (fun b ->
+                Buffer.add_string b "GCOL";
+                u8 b 1;
+                zeros b 3;
+                u64 b size;
+                List.iteri
+                  (fun i s ->
+                    u16 b (i + 1);
+                    u16 b 0;
+                    u32 b 0;
+                    u64 b (String.length s);
+                    Buffer.add_string b s;
+                    padded b)
+                  (List.rev !objects);
+                let free = size - !used in
+                if free >= 16 then begin
+                  zeros b 8;
+                  u64 b free
+                end;
+                zeros b (size - Buffer.length b))));
+      objects := [];
+      used := 16;
+      count := 0
+    end
+  in
+  let place b s =
+    let n = 16 + pad8 (String.length s) in
+    if !used + n > largest_collection then close ();
+    objects := s :: !objects;
+    used := !used + n;
+    incr count;
+    u32 b (String.length s);
+    u64 b f.eof;
+    u32 b !count
+  in
+  let rec walk ~path node =
+    let attributes, members =
+      match node with
+      | Group { members; attributes } -> (attributes, members)
+      | Dataset { attributes; _ } -> (attributes, [])
+    in
+    List.iter
+      (fun (name, a) ->
+        let add strings =
+          Hashtbl.replace elements (path, name)
+            (bytes (fun b -> Array.iter (place b) strings))
+        in
+        match a with
+        | String s -> add [| s |]
+        | Strings { strings; _ } -> add strings
+        | Array _ -> ())
+      attributes;
+    List.iter (fun (n, m) -> walk ~path:(child path n) m) members
+  in
+  walk ~path:"/" tree;
+  close ();
+  elements
+
+(* [plan f ~elements ~path node] lays out [node]'s members or data, then its
    structures, then its header, and is the header's address and, for a
    group, its B-tree's and heap's. *)
-let rec plan f ~path = function
+let rec plan f ~elements ~path = function
   | Group { members; attributes } ->
       let members = Array.of_list (named ~path ~link:true "member" members) in
       let m = Array.length members in
       let headers =
         Array.init m (fun i ->
             let n, node = members.(i) in
-            plan f ~path:(child path n) node)
+            plan f ~elements ~path:(child path n) node)
       in
       (* The local heap, its data after its prefix: the empty name at 0,
          then each member's, NUL-terminated and padded to 8 bytes. *)
@@ -574,7 +670,7 @@ let rec plan f ~path = function
       let header =
         object_header ~path
           [ (symbol_table_kind, table) ]
-          (attribute_messages ~path attributes)
+          (attribute_messages ~elements ~path attributes)
       in
       (emit f header, Some (tree, heap))
   | Dataset { value = Nx.P x as value; chunk; attributes } ->
@@ -646,7 +742,7 @@ let rec plan f ~path = function
             ]
       in
       let header =
-        object_header ~path own (attribute_messages ~path attributes)
+        object_header ~path own (attribute_messages ~elements ~path attributes)
       in
       (emit f header, None)
 
@@ -692,6 +788,8 @@ let write sink p =
 
 let encode ?(attributes = []) members sink =
   let f = { eof = superblock_size; pieces = [] } in
-  let root = plan f ~path:"/" (Group { members; attributes }) in
+  let tree = Group { members; attributes } in
+  let elements = global_heap f tree in
+  let root = plan f ~elements ~path:"/" tree in
   let superblock = Meta (superblock ~eof:f.eof root) in
   List.iter (write sink) (superblock :: List.rev f.pieces)

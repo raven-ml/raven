@@ -591,11 +591,14 @@ let positions s part =
     (fun i -> String.sub s i n = part)
     (List.init (String.length s - n + 1) Fun.id)
 
-(* The only place [file] holds the bytes [s]. *)
-let only file s =
-  match positions (read (fixture file)) s with
+(* The only place [whole] holds the bytes [s]. *)
+let only_in whole s =
+  match positions whole s with
   | [ at ] -> at
   | ats -> failf "%d places hold the bytes" (List.length ats)
+
+(* The only place the fixture [file] holds the bytes [s]. *)
+let only file s = only_in (read (fixture file)) s
 
 (* Rows *)
 
@@ -2182,6 +2185,14 @@ let refusals =
         root
           "the attribute \"a\" takes 65535 bytes, over the 65528 of a \
            message; store it as a dataset" ) );
+    (* 4093 strings, an element of 16 bytes each, make a message of 65544
+       bytes. *)
+    ( "strings past a message's padded size",
+      ( [],
+        strings [| 4093 |] (Array.make 4093 ""),
+        root
+          "the attribute \"u\" takes 65544 bytes, over the 65528 of a \
+           message; split it across attributes" ) );
     ( "more attributes than a header's messages",
       ( [],
         List.init 65535 (fun i -> (string_of_int i, H.String "")),
@@ -2273,6 +2284,45 @@ let writes =
           in
           equal attribute_value (H.Array a)
             (H.attribute (find ds "/x") "a" |> Result.error_to_failure));
+      (* A string of [n] bytes leaves [free] of a collection's 4096: 8, fewer
+         than the free space's header, are zeros, and 16 its header of index
+         0 and size 16, its own. *)
+      cases "a collection's free space is its object 0, but a tail of 8 bytes"
+        ~id:(fun (n, _) -> string_of_int n)
+        [
+          (4056, String.make 8 '\000');
+          (4048, String.make 8 '\000' ^ le_bytes 8 16);
+        ]
+        (fun (n, tail) ->
+          let a = H.String (String.make n 'x') in
+          let path = saved ".h5" (H.encode ~attributes:[ ("a", a) ]) [] in
+          let whole = read path in
+          let at = only_in whole "GCOL\001" in
+          let k = String.length tail in
+          equal string tail (String.sub whole (at + 4096 - k) k);
+          let gs, _ =
+            Nx_io_unix.load path H.decode |> Result.error_to_failure
+          in
+          equal attribute_value a
+            (H.Group.attribute (List.hd gs) "a" |> Result.error_to_failure));
+      (* 3000 strings take more than a collection's 65536 bytes. *)
+      test "strings of several global heap collections load as written"
+        (fun () ->
+          let a =
+            H.Strings
+              {
+                shape = [| 3; 1000 |];
+                strings = Array.init 3000 (Printf.sprintf "w%d");
+              }
+          in
+          let path = saved ".h5" (H.encode ~attributes:[ ("a", a) ]) [] in
+          let whole = read path in
+          equal int 2 (List.length (positions whole "GCOL\001"));
+          let gs, _ =
+            Nx_io_unix.load path H.decode |> Result.error_to_failure
+          in
+          equal attribute_value a
+            (H.Group.attribute (List.hd gs) "a" |> Result.error_to_failure));
       test "a contiguous dataset loads over the file's pages" (fun () ->
           let x = Nx.create Nx.float64 [| 3 |] [| 1.5; -0.; Float.nan |] in
           let ds =

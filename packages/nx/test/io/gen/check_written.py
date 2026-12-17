@@ -7,9 +7,10 @@
 
 written/hdf5.h5 is what ../written.ml writes, which dune's runtest holds byte
 for byte. h5py 3.16, on libhdf5 2.0, reads every value and attribute of it as
-written.ml states them, then appends to a copy, rewrites some of its values
-and deletes a link, and reads the copy back: libhdf5 takes the file's B-trees,
-heaps and free space as its own.
+written.ml states them, its strings as str, then appends to a copy, rewrites
+some of its values and attributes and deletes a link and an attribute, and
+reads the copy back: libhdf5 takes the file's B-trees, heaps, global heap
+collections and free space as its own.
 
 Usage:
     uv run packages/nx/test/io/gen/check_written.py
@@ -65,7 +66,7 @@ def check(f):
     same("bool", f["types/bool"][...], np.array([True, False, True]))
     scalar = f["scalar"]
     same("scalar", scalar[()], np.float64(3.25))
-    same("scalar's units", scalar.attrs["units"], np.bytes_(b"Jy"))
+    same("scalar's units", scalar.attrs["units"], "Jy")
     same("scalar's scale", scalar.attrs["scale"],
          np.array([0.5, 2.0], np.float32))
     same("empty", f["empty"][...], np.zeros((0, 4), np.float32))
@@ -82,11 +83,15 @@ def check(f):
          np.array([f"m{i:03d}" for i in range(300)]))
     for i in range(300):
         same(f"many/m{i:03d}", many[f"m{i:03d}"][()], np.int32(i))
-    same("nested's empty", f["nested"].attrs["empty"], np.bytes_(b""))
+    same("nested's empty", f["nested"].attrs["empty"], "")
     leaf = f["nested/é/日本"]
     same("nested/é/日本", leaf[...], np.array([1.0, 2.0]))
     same("nested/é/日本's ν", leaf.attrs["ν"], np.int32(7))
-    same("title", f.attrs["title"], np.bytes_(b"written by nx.io"))
+    same("title", f.attrs["title"], "written by nx.io")
+    same("bands", f.attrs["bands"], np.array(["g", "r", "é"], dtype=object))
+    same("words", f.attrs["words"],
+         np.array([f"w{i}" for i in range(2800)], dtype=object))
+    same("long", f.attrs["long"], "x" * 65536)
     # The default fill, which libhdf5 defines as zeros.
     for name in ["types/float32", "cube", "empty"]:
         same(f"{name}'s fill value", f[name].fillvalue,
@@ -101,6 +106,9 @@ def rewrite(f):
     f["long"][100:900] = -np.arange(800, dtype=np.int16)
     f["cube"][:, 0, 0] = 99
     f.attrs["added"] = 3
+    f["scalar"].attrs["units"] = "mJy"
+    del f.attrs["title"]
+    f.attrs["note"] = "appended"
 
 
 def check_rewritten(f):
@@ -117,6 +125,14 @@ def check_rewritten(f):
     same("cube", f["cube"][...], cube)
     same("nested/é/added", f["nested/é/added"][...], np.ones(3))
     same("added", f.attrs["added"], np.int64(3))
+    same("scalar's units", f["scalar"].attrs["units"], "mJy")
+    same("title", "title" in f.attrs, False)
+    same("note", f.attrs["note"], "appended")
+    same("nested's empty", f["nested"].attrs["empty"], "")
+    same("bands", f.attrs["bands"], np.array(["g", "r", "é"], dtype=object))
+    same("words", f.attrs["words"],
+         np.array([f"w{i}" for i in range(2800)], dtype=object))
+    same("long", f.attrs["long"], "x" * 65536)
 
 
 def main():
