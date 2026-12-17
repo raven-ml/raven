@@ -908,19 +908,26 @@ let test_complex_mul =
       at_most float_exact ~than:2. ~msg:"c64"
         (normwise 0x1p-24 (c64_call "mul" [ a; b ]) (exact_mul a b)))
 
-(* A result with a NaN part, or a reference with one, is past every complex
-   bound. *)
-let test_normwise_nan =
+(* A NaN or an infinite part, in the result or the reference, is past every
+   complex bound, as is a result other than zero where the reference is zero.
+   A zero result there has no error. *)
+let test_normwise =
   let want = exact_mul (1.5, -0.25) (0.75, 2.) in
-  cases "a NaN part is past every normwise bound"
-    ~id:(fun (g, _) -> strf "%h %h" (fst g) (snd g))
+  let zero = ((0., 0.), (0., 0.)) in
+  cases "the normwise error where it is no quotient of numbers"
+    ~id:(fun ((re, im), ((zr, _), (zi, _)), _) ->
+      strf "%h %h for %h %h" re im zr zi)
     [
-      ((nan, nan), want);
-      ((nan, 1.625), want);
-      ((1.625, nan), want);
-      ((1.625, 2.8125), ((nan, 0.), (2.8125, 0.)));
+      ((nan, nan), want, inf);
+      ((nan, 1.625), want, inf);
+      ((1.625, nan), want, inf);
+      ((1.625, 2.8125), ((nan, 0.), (2.8125, 0.)), inf);
+      ((inf, 2.8125), want, inf);
+      ((1.625, ninf), want, inf);
+      ((0x1p-1074, 0.), zero, inf);
+      ((0., -0.), zero, 0.);
     ]
-    (fun (g, want) -> equal float_exact inf (normwise 0x1p-53 g want))
+    (fun (g, want, e) -> equal float_exact e (normwise 0x1p-53 g want))
 
 let test_complex_fdiv =
   prop "fdiv is within 4u" ~count:20000
@@ -2015,7 +2022,7 @@ let () =
             ([
                test_complex_parts;
                test_complex_mul;
-               test_normwise_nan;
+               test_normwise;
                test_complex_fdiv;
              ]
             @ test_complex_subnormal
