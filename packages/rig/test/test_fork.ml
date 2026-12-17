@@ -912,6 +912,29 @@ let test_fork_in_close () =
   equal (list string) [ "live"; "driver calls: " ] lines;
   equal ~msg:"the regions left in the parent" (list int) [] (P.outstanding p)
 
+(* The closing thread forks inside its device's stop: the child returns from the
+   stop too, and calls the parent's driver for none of the memory left. *)
+let test_fork_in_stop () =
+  Support.needs_fork ();
+  let d, p = P.open_ "fork:in-stop" in
+  ignore (dropped d 4096 : int);
+  Gc.full_major ();
+  ignore (B.create d 0);
+  let pipe = Unix.pipe () in
+  let pid = ref (-1) and calls = ref 0 in
+  P.before p "stop" (fun () ->
+      calls := List.length (P.log p);
+      pid := Unix.fork ());
+  Rig.close d;
+  let lines =
+    Support.after_fork pipe !pid (fun () ->
+        Rig.close d;
+        let since = List.filteri (fun i _ -> i >= !calls) (P.log p) in
+        [ "driver calls: " ^ String.concat " " since ])
+  in
+  equal (list string) [ "driver calls: " ] lines;
+  equal ~msg:"the regions left in the parent" (list int) [] (P.outstanding p)
+
 let tests =
   [
     group "forks"
@@ -965,6 +988,8 @@ let tests =
           test_close_held;
         test "a forked child opens a name whose close was freeing memory"
           test_fork_in_close;
+        test "a child forked inside its parent's stop calls no driver"
+          test_fork_in_stop;
       ];
   ]
 

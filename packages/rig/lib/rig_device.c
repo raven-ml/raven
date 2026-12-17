@@ -1178,13 +1178,20 @@ value caml_rig_claim_own(value v_d) {
   return Val_bool(claimed);
 }
 
+/* Ends this thread's stop of [d] in the state [s]. A child forked inside the
+   stop returns from it too: there [d] stays ORPHANED, its driver the parent's
+   to call. The mutex is held. */
+static void end_stop(struct rig_device *d, int s) {
+  if (state(d) == RIG_STOPPING) atomic_store(&d->line->state, s);
+}
+
 /* Owes [d]'s stop again, which its claimant gave up before it called the
    driver's stop. */
 value caml_rig_unclaim(value v_d) {
   struct rig_device *d = Device_val(v_d);
   stopping_here--;
   int released = take(d);
-  atomic_store(&d->line->state, RIG_OWED);
+  end_stop(d, RIG_OWED);
   give(d, released);
   return Val_unit;
 }
@@ -1196,7 +1203,7 @@ value caml_rig_stopped(value v_d) {
   struct rig_device *d = Device_val(v_d);
   stopping_here--;
   int released = take(d);
-  atomic_store(&d->line->state, RIG_ENDED);
+  end_stop(d, RIG_ENDED);
   set_running(d->index, 0);
   rig_release_ended(&d->release);
   cv_broadcast(d);
