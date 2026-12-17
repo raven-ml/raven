@@ -305,15 +305,11 @@ let sized (F f) =
       | Role.Encoding _ | Position _ | Facet _ | Value -> false)
     f.members
 
-(* [stroked s] is [true] iff every channel the legend of [s] shows is a [stroke]
-   or a [dash], which lines and rules draw: its swatches are line swatches. *)
+(* [stroked s] is [true] iff a channel of [s] is one of a line: its swatches are
+   long enough to show one. *)
 let stroked (F f) =
-  List.for_all
-    (fun m ->
-      Role.shown_on m.m_use <> Some `Legend
-      || String.equal m.m_role Role.stroke.name
-      || String.equal m.m_role Role.dash.name)
-    f.members
+  let line = [ Role.stroke.name; Role.dash.name; Role.width.name ] in
+  List.exists (fun m -> List.mem m.m_role line) f.members
 
 (* The frame of a side *)
 

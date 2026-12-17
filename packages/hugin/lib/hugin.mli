@@ -1523,15 +1523,16 @@ module Theme : sig
       em from what they title; ticks aiming to lie [5] em apart on x axes and
       colour bars and [3.5] em apart on y axes, fewer if their labels would fill
       more than half the axis ({!Hugin_kit.Ticks.choose}); legend swatches [0.8]
-      em square, or [1.5] em long for a legend of [stroke] colours or dash
-      patterns, or as large as the largest circle of a legend of areas, [0.25]
-      em from their labels, in rows [0.4] em apart, and colour bars [1] em wide;
-      axis lines, ticks and the outlines of marks [0.08] em wide, an axis line
-      running past the ends of its side by half that, so that two meet in a
-      whole corner, and grid lines [0.06] em wide; lines and rules [0.15] em
-      wide; dots of the area of a circle [0.6] em across; [1] em between a
-      legend and what it stands beside, and added to the protrusions that meet a
-      gap between grid cells; and a margin of [0.5] em around the page.
+      em square, or [1.5] em long for a legend that a [stroke], [dash] or
+      [width] channel reads, or as large as the largest circle of a legend of
+      areas, [0.25] em from their labels, in rows [0.4] em apart, and colour
+      bars [1] em wide; axis lines, ticks and the outlines of marks [0.08] em
+      wide, an axis line running past the ends of its side by half that, so that
+      two meet in a whole corner, and grid lines [0.06] em wide; lines and rules
+      [0.15] em wide; dots of the area of a circle [0.6] em across; [1] em
+      between a legend and what it stands beside, and added to the protrusions
+      that meet a gap between grid cells; and a margin of [0.5] em around the
+      page.
 
       Text and axes are in the ink, their lesser parts at a fraction of its
       opacity: tick and legend labels at [0.75], axis lines and ticks at [0.6],
@@ -1984,7 +1985,11 @@ module Mark : sig
         its extents span the box ({!extent}). For the entry [k] of a legend of
         [n] entries, the rows have the shape [[|n|]], the index [[|k|]] and the
         legend's id ({!Hugin.section-ids}), with which {!draw} tags the swatch.
-        Unset, it is [draw].
+        Unset, the roles of the row give it: a symbol, as {!dot} draws, if it
+        binds [symbol] or [size], else a box, as {!rect} draws, if it binds
+        [fill], else a segment across the box, as {!rule} draws. [draw] is not
+        called, so a mark whose picture needs its own roles has keys all the
+        same.
       - [reach], how far, in points, the ink of a row reaches beyond its
         positions and extents on any side, for the rooms of its panels
         ({!Hugin.section-panels}). {!layout} calls it for each symbol of the

@@ -805,7 +805,7 @@ let paint cx notes (g : Guide.t) =
               ~reads:(fun i -> List.mem i is)
               ~n:entries ~k:entry u
           in
-          Option.value occ.mark.swatch ~default:occ.mark.draw rows
+          Option.value occ.mark.swatch ~default:Marks.key rows
         in
         Picture.tag
           { Picture.id; rows = Picture.Rows [| entry |] }

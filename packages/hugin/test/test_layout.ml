@@ -1844,15 +1844,25 @@ let legend_group =
             | _ -> []
           in
           equal (list close) (List.init 3 (fun _ -> 0.4 *. em)) (gaps bs));
-      test "a legend of stroke colours has line swatches 1.5 em long" (fun () ->
-          let cats = strings [| "a"; "b" |] in
-          let _, entries =
-            swatches (Size.panels 80. 60.) [ Mark.bind Role.stroke cats ] ignore
-          in
-          equal
-            (list (pair close close))
-            [ (1.5 *. em, 0.8 *. em); (1.5 *. em, 0.8 *. em) ]
-            (List.map (fun (b, ()) -> (Box2.w b, Box2.h b)) entries));
+      cases "swatches are 1.5 em long in a legend of" ~id:fst
+        (let cats () = strings [| "a"; "b" |] in
+         [
+           ("stroke colours", [ Mark.bind Role.stroke (cats ()) ]);
+           ("dash patterns", [ Mark.bind Role.dash (cats ()) ]);
+           ("widths", [ Mark.bind Role.width (num (f64 [| 1.; 2. |])) ]);
+           ( "stroke and fill colours",
+             [ Mark.bind Role.stroke (cats ()); Mark.bind Role.fill (cats ()) ]
+           );
+         ])
+        (fun (_, bindings) ->
+          let _, entries = swatches (Size.panels 80. 60.) bindings ignore in
+          greater int ~than:1 (List.length entries);
+          List.iter
+            (fun (b, ()) ->
+              equal (pair close close)
+                (1.5 *. em, 0.8 *. em)
+                (Box2.w b, Box2.h b))
+            entries);
       cases "a legend holds its title on the" ~id:fst
         (List.concat_map
            (fun (name, side) ->

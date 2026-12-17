@@ -372,7 +372,7 @@ let reach_dot rows =
   else far rows (Symbol.path paint area symbol) +. half_outline rows
 
 let dot ?fill ?stroke ?opacity ?size ?symbol ?angle ?fx ?fy ~x ~y () =
-  make "dot" ~reduce:Mark.raster ~reach:reach_dot
+  make "dot" ~reduce:Mark.raster ~swatch:draw_dot ~reach:reach_dot
     ([
        Some (on Role.x x);
        Some (on Role.y y);
@@ -779,7 +779,7 @@ let rect ?x ?x2 ?y ?y2 ?fill ?stroke ?opacity ?stack ?fx ?fy () =
     | Some _, _, _ ->
         err "rect" "stack is given and not exactly one of x and y is a length"
   in
-  make "rect" ~reduce:Mark.cells ~reach:half_outline
+  make "rect" ~reduce:Mark.cells ~swatch:draw_rect ~reach:half_outline
     ([
        position Role.x ?band:(bars y) ?stack:sx ~alone:(alone x x2) x;
        opt Role.x2 x2;
@@ -864,6 +864,13 @@ let rule ?x ?x2 ?y ?y2 ?stroke ?width ?dash ?opacity ?fx ?fy () =
       ]
     @ facets fx fy)
     draw_rule
+
+(* The key of a mark that gives no swatch, from the roles its row binds. *)
+let key rows =
+  let binds role = Option.is_some (Mark.get rows role) in
+  if binds Role.symbol || binds Role.size then draw_dot rows
+  else if binds Role.fill then draw_rect rows
+  else draw_rule rows
 
 (* Lines of equations *)
 

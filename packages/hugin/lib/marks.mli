@@ -119,3 +119,8 @@ val contour :
   fill:(float, Color.t) channel ->
   unit ->
   t
+
+val key : Mark.rows -> Picture.t
+(** [key rows] is the key of a mark that gives no swatch: the symbol {!dot}
+    draws if it binds [symbol] or [size], else the box {!rect} draws if it binds
+    [fill], else the segment {!rule} draws. *)

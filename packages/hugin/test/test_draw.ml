@@ -308,6 +308,7 @@ let color = Testable.make ~pp:Color.pp ~equal:Color.equal
 let dash = Testable.make ~pp:Dash.pp ~equal:Dash.equal
 let text_t = Testable.make ~pp:Text.pp ~equal:Text.equal
 let drawing = Testable.make ~pp:Drawing.pp ~equal:Drawing.equal
+let picture_t = Testable.make ~pp:Picture.pp ~equal:Picture.equal
 let id = Testable.make ~pp:Nx.Ptree.Path.pp ~equal:Nx.Ptree.Path.equal
 let fscale = Testable.make ~pp:Scale.pp ~equal:Scale.equal
 let stroke_t = Testable.make ~pp:Stroke.pp ~equal:Stroke.equal
@@ -5625,6 +5626,48 @@ let marks_v =
             (list (triple (array int) (array int) id))
             (List.init 3 (fun k -> ([| 3 |], [| k |], legend)))
             (List.rev !swatches));
+      cases "a mark without a swatch is keyed by"
+        ~id:(fun (name, _, _) -> name)
+        (let cats () = strings [| "a"; "b" |] in
+         let x = num (f64 [| 1.; 2. |]) and y = num (f64 [| 3.; 5. |]) in
+         [
+           ( "a dot if it binds a symbol",
+             [ Mark.bind Role.symbol (cats ()) ],
+             dot ~x ~y ~symbol:(cats ()) () );
+           ( "a dot if it binds a size",
+             [ Mark.bind Role.size x ],
+             dot ~x ~y ~size:x () );
+           ( "a box if it binds a fill",
+             [
+               Mark.bind Role.fill (cats ());
+               Mark.bind Role.stroke (const Color.red);
+             ],
+             rect ~x ~y ~fill:(cats ()) ~stroke:(const Color.red) () );
+           ( "a segment if it binds a stroke",
+             [ Mark.bind Role.stroke (cats ()) ],
+             rule ~x ~stroke:(cats ()) () );
+           ( "a segment if it binds a dash",
+             [ Mark.bind Role.dash (cats ()) ],
+             rule ~x ~dash:(cats ()) () );
+           ( "a segment if it binds a width",
+             [ Mark.bind Role.width x ],
+             rule ~x ~width:x () );
+         ])
+        (fun (_, bindings, like) ->
+          let keys f =
+            collect
+              (function
+                | Picture.Tag { tag = { id; rows = Rows [| _ |] }; picture }
+                  when List.mem (Nx.Ptree.Path.Field "legend")
+                         (Nx.Ptree.Path.segments id) ->
+                    Some picture
+                | _ -> None)
+              (drawn (coord (Coord.cartesian ~axes:false ()) f))
+          in
+          let mine = Mark.v ~name:"mine" bindings (fun _ -> Picture.empty) in
+          let expected = keys like in
+          greater int ~than:1 (List.length expected);
+          equal (list picture_t) expected (keys mine));
       cases
         "a swatch's colour bound to other data is the ink at half its opacity, \
          a constant keeps its own"
