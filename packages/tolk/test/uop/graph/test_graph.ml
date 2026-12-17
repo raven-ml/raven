@@ -264,7 +264,7 @@ let takes_numbers (slot, axes) =
       ~arg:(Param (Ops.param_arg ~slot:(next + slot) ~device:"CPU" Float32))
       Buffer
   in
-  let r = Ops.range ~axis_type:Loop (Int 3) axis_id in
+  let r = Ops.range (Int 3) axis_id in
   ignore
     (Graph.of_string (Graph.to_string (Ops.sink [ Ops.index buffer [ r ] ])));
   greater Windtrap.int
@@ -457,7 +457,7 @@ let classify_damage d =
 (* The graphs damaged: every kind, and a buffer indexed by a range, whose slot
    and axis are numbers the reading takes. *)
 let damageable =
-  let r = Ops.range ~axis_type:Loop (Int 3) [ 2; 1 ] in
+  let r = Ops.range (Int 3) [ 2; 1 ] in
   Ops.sink [ Ops.index buffer [ r ] ] :: kinds
 
 (* A damaged graph, drawn with the damage: a slot is damaged in a graph that has

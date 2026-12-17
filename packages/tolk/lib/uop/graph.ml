@@ -68,6 +68,14 @@ let add_quoted b s =
   String.iter escape s;
   Buffer.add_char b '"'
 
+(* Writes each of [l] to [b] with [add], separated by commas. *)
+let add_list b add l =
+  List.iteri
+    (fun i x ->
+      if i > 0 then Buffer.add_string b ", ";
+      add x)
+    l
+
 (* Writes [v] to [b], each node as its index. *)
 let rec add_value b index = function
   | None_ -> Buffer.add_string b "None"
@@ -97,22 +105,17 @@ let rec add_value b index = function
       Buffer.add_string b ",)"
   | Tuple l ->
       Buffer.add_char b '(';
-      List.iteri
-        (fun i v ->
-          if i > 0 then Buffer.add_string b ", ";
-          add_value b index v)
-        l;
+      add_list b (add_value b index) l;
       Buffer.add_char b ')'
   | Record (n, fields) ->
+      let add_field (k, v) =
+        Buffer.add_string b k;
+        Buffer.add_char b '=';
+        add_value b index v
+      in
       Buffer.add_string b n;
       Buffer.add_char b '(';
-      List.iteri
-        (fun i (k, v) ->
-          if i > 0 then Buffer.add_string b ", ";
-          Buffer.add_string b k;
-          Buffer.add_char b '=';
-          add_value b index v)
-        fields;
+      add_list b add_field fields;
       Buffer.add_char b ')'
 
 (* Parsing *)
@@ -138,21 +141,26 @@ let expect c s =
   if at c s then c.pos <- c.pos + String.length s
   else fail "expected %S at column %d" s (c.pos + 1)
 
+(* The characters at the cursor that [ok] accepts. [ok] rejects ['\000'], which
+   [peek] gives past the end. *)
 let take_while c ok =
   let start = c.pos in
-  while c.pos < c.stop && ok (String.unsafe_get c.text c.pos) do
+  while ok (peek c) do
     advance c
   done;
   String.sub c.text start (c.pos - start)
+
+let is_digit = function '0' .. '9' -> true | _ -> false
 
 let is_ident = function
   | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true
   | _ -> false
 
-(* The natural number written at the cursor in decimal. *)
+(* The natural number written at the cursor in decimal, of at most 18 digits,
+   which an [int] holds. *)
 let natural c =
   let start = c.pos and n = ref 0 in
-  while c.pos < c.stop && match peek c with '0' .. '9' -> true | _ -> false do
+  while is_digit (peek c) do
     n := (!n * 10) + Char.code (peek c) - Char.code '0';
     advance c
   done;
@@ -160,6 +168,7 @@ let natural c =
     fail "expected a number at column %d" (start + 1);
   !n
 
+(* The string written at the cursor between quotes, its escapes undone. *)
 let string c =
   expect c "\"";
   let b = Buffer.create 16 in
@@ -191,6 +200,8 @@ let string c =
   loop ();
   Buffer.contents b
 
+(* The number written at the cursor: a float if it holds a point, an exponent,
+   [inf] or [nan], else an integer of any size. *)
 let number c =
   let sign =
     if peek c = '-' then (
@@ -219,23 +230,23 @@ let number c =
     | z -> Int z
     | exception Invalid_argument _ -> fail "bad number %s" text
 
-(* [items c item] reads the items of a parenthesised list, after its opening
-   parenthesis, up to and including its closing one. *)
-let rec items c item =
-  if peek c = ')' then (
+(* [items ~close c item] reads the items of a list separated by commas, after
+   its opening bracket, up to and including [close]. *)
+let rec items ~close c item =
+  if peek c = close then (
     advance c;
     [])
   else
     let x = item c in
     match peek c with
-    | ')' ->
+    | ch when ch = close ->
         advance c;
         [ x ]
     | ',' ->
         advance c;
         if peek c = ' ' then advance c;
-        x :: items c item
-    | _ -> fail "expected ',' or ')' at column %d" (c.pos + 1)
+        x :: items ~close c item
+    | _ -> fail "expected ',' or '%c' at column %d" close (c.pos + 1)
 
 let rec parse nodes c =
   match peek c with
@@ -245,7 +256,7 @@ let rec parse nodes c =
       Node (nodes (natural c))
   | '(' ->
       advance c;
-      Tuple (items c (parse nodes))
+      Tuple (items ~close:')' c (parse nodes))
   | '-' | '0' .. '9' -> number c
   | 'b' when at c "b\"" ->
       advance c;
@@ -273,7 +284,7 @@ let rec parse nodes c =
             expect c "=";
             (k, parse nodes c)
           in
-          Record (id, items c field)
+          Record (id, items ~close:')' c field)
       | _ -> fail "unknown name %s" id)
   | _ -> fail "expected a value at column %d" (c.pos + 1)
 
@@ -340,6 +351,11 @@ let triple c0 c1 c2 =
 let option c =
   let read = function None_ -> None | v -> Some (c.read v) in
   { write = (function None -> None_ | Some x -> c.write x); read }
+
+(* [map c ~into ~from] writes [x] as [c] writes [from x], and reads [into] of
+   what [c] reads. *)
+let map c ~into ~from =
+  { write = (fun x -> c.write (from x)); read = (fun v -> into (c.read v)) }
 
 (* A name written after its prefix, such as [dtypes.f16], [name] giving the
    part after it, and read back with [of_string]. *)
@@ -504,12 +520,12 @@ let param_arg : Ops.param_arg codec =
 let opt : Opt.t codec =
   let ints = list int in
   let target =
-    let write : Opt.target -> Ops.Axis_type.t = function
+    let from : Opt.target -> Ops.Axis_type.t = function
       | Global -> Global
       | Upcast -> Upcast
       | Local -> Local
     in
-    let read : Ops.Axis_type.t -> Opt.target = function
+    let into : Ops.Axis_type.t -> Opt.target = function
       | Global -> Global
       | Upcast -> Upcast
       | Local -> Local
@@ -517,10 +533,7 @@ let opt : Opt.t codec =
           fail "a split cannot make an axis of type %s"
             (Format.asprintf "%a" Ops.Axis_type.pp t)
     in
-    {
-      write = (fun t -> axis_type.write (write t));
-      read = (fun v -> read (axis_type.read v));
-    }
+    map axis_type ~into ~from
   in
   let write (o : Opt.t) =
     let name, axis, arg =
@@ -540,6 +553,9 @@ let opt : Opt.t codec =
           ("op", Name ("OptOps", name)); ("axis", int.write axis); ("arg", arg);
         ] )
   in
+  let split_opt axis amount t top : Opt.t =
+    Split { axis; amount = int.read amount; target = target.read t; top }
+  in
   let read v : Opt.t =
     match v with
     | Record
@@ -555,22 +571,9 @@ let opt : Opt.t codec =
                 tc_opt = int.read o;
                 use_tc = int.read u;
               }
-        | "SPLIT", Tuple [ amount; t ] ->
-            Split
-              {
-                axis;
-                amount = int.read amount;
-                target = target.read t;
-                top = false;
-              }
+        | "SPLIT", Tuple [ amount; t ] -> split_opt axis amount t false
         | "SPLIT", Tuple [ amount; t; top ] ->
-            Split
-              {
-                axis;
-                amount = int.read amount;
-                target = target.read t;
-                top = bool.read top;
-              }
+            split_opt axis amount t (bool.read top)
         | "PADTO", amount -> Padto { axis; amount = int.read amount }
         | "SWAP", other -> Swap { axis; with_axis = int.read other }
         | _ -> expected "an optimisation" v)
@@ -587,14 +590,15 @@ let estimates : Ops.estimates codec =
   |> field "mem" ~default:(Ops.Int 0) sint (get (fun e -> e.mem))
   |> finish
 
+(* A split kernel's range is written as its iterations and bounds. *)
+let split : Ops.split codec =
+  map (triple sint int int)
+    ~into:(fun (iterations, lo, hi) : Ops.split -> { iterations; lo; hi })
+    ~from:(fun (s : Ops.split) -> (s.iterations, s.lo, s.hi))
+
 let kernel_info : Ops.kernel_info codec =
   let make name applied_opts opts_to_apply estimates beam optimized kernel split
       row : Ops.kernel_info =
-    let split =
-      Option.map
-        (fun (iterations, lo, hi) : Ops.split -> { iterations; lo; hi })
-        split
-    in
     {
       name;
       applied_opts;
@@ -619,12 +623,7 @@ let kernel_info : Ops.kernel_info codec =
   |> field "beam" ~default:0 int (get (fun k -> k.beam))
   |> field "optimized" ~default:false bool (get (fun k -> k.optimized))
   |> field "kernel" ~default:true bool (get (fun k -> k.kernel))
-  |> field "split" ~default:None
-       (option (triple sint int int))
-       (get (fun k ->
-            Option.map
-              (fun (s : Ops.split) -> (s.iterations, s.lo, s.hi))
-              k.split))
+  |> field "split" ~default:None (option split) (get (fun k -> k.split))
   |> field "row" ~default:false bool (get (fun k -> k.row))
   |> finish
 
@@ -648,8 +647,7 @@ let program_info : Ops.program_info codec =
     { global_size; local_size; params; globals; outs; ins; target }
   in
   let get (f : Ops.program_info -> _) = f in
-  let size = [ Ops.Int 1; Int 1; Int 1 ]
-  and no_target = target.read (Record ("Target", [])) in
+  let size = [ Ops.Int 1; Int 1; Int 1 ] in
   record "ProgramInfo" make
   |> field "global_size" ~default:size (list sint)
        (get (fun p -> p.global_size))
@@ -658,32 +656,33 @@ let program_info : Ops.program_info codec =
   |> field "globals" ~default:[] (list int) (get (fun p -> p.globals))
   |> field "outs" ~default:[] (list int) (get (fun p -> p.outs))
   |> field "ins" ~default:[] (list int) (get (fun p -> p.ins))
-  |> field "target" ~default:no_target target (get (fun p -> p.target))
+  |> field "target" ~default:Helpers.Target.empty target
+       (get (fun p -> p.target))
   |> finish
 
 let stage_opts : Ops.stage_opts codec =
   let make device addrspace removable broadcast argument : Ops.stage_opts =
     let keep : Ops.keep =
-      if argument && (removable || broadcast) then
-        fail "an argument's stage is neither removable nor broadcast"
-      else if argument then Argument
-      else if broadcast && not removable then
-        fail "a broadcast stage is removable"
-      else if not removable then Whole
-      else if broadcast then Broadcast
-      else Removable
+      match (argument, removable, broadcast) with
+      | true, false, false -> Argument
+      | true, _, _ ->
+          fail "an argument's stage is neither removable nor broadcast"
+      | false, false, false -> Whole
+      | false, false, true -> fail "a broadcast stage is removable"
+      | false, true, true -> Broadcast
+      | false, true, false -> Removable
     in
     { device; addrspace; keep }
   in
   let get (f : Ops.stage_opts -> _) = f in
   record "StageOpts" make
-  |> field "device" (option device) (get (fun b -> b.device))
+  |> field "device" (option device) (get (fun s -> s.device))
   |> field "addrspace" ~default:Dtype.Global addr_space
-       (get (fun b -> b.addrspace))
+       (get (fun s -> s.addrspace))
   |> field "removable" ~default:false bool
-       (get (fun b -> b.keep = Removable || b.keep = Broadcast))
-  |> field "broadcast" ~default:false bool (get (fun b -> b.keep = Broadcast))
-  |> field "argument" ~default:false bool (get (fun b -> b.keep = Argument))
+       (get (fun s -> s.keep = Removable || s.keep = Broadcast))
+  |> field "broadcast" ~default:false bool (get (fun s -> s.keep = Broadcast))
+  |> field "argument" ~default:false bool (get (fun s -> s.keep = Argument))
   |> finish
 
 (* A call that precompiles its backward pass differentiates, which tolk does
@@ -753,7 +752,7 @@ let arg_value : Ops.arg -> value option = function
   | Device d -> Some (device.write d)
   | String s -> Some (str.write s)
   | Bytes s -> Some (bytes.write s)
-  | Stage b -> Some (stage_opts.write b)
+  | Stage s -> Some (stage_opts.write s)
   | Kernel k -> Some (kernel_info.write k)
   | Program p -> Some (program_info.write p)
   | Native n -> Some (native.write n)
@@ -826,19 +825,15 @@ let to_string sink =
   let index, order = toposort sink in
   let index = Ops.Tbl.find index in
   let b = Buffer.create 4096 in
-  let int i = Buffer.add_string b (string_of_int i) in
+  let add_index u = Buffer.add_string b (string_of_int (index u)) in
   let line u =
-    int (index u);
+    add_index u;
     Buffer.add_char b ' ';
     add_value b index (op.write (Ops.op u));
     Buffer.add_char b ' ';
     add_value b index (dtype.write (Ops.dtype u));
     Buffer.add_string b " [";
-    List.iteri
-      (fun i v ->
-        if i > 0 then Buffer.add_string b ", ";
-        int (index v))
-      (Ops.src u);
+    add_list b add_index (Ops.src u);
     Buffer.add_char b ']';
     Option.iter
       (fun v ->
@@ -850,6 +845,8 @@ let to_string sink =
   List.iter line order;
   Buffer.contents b
 
+(* The node of line [i], read at [c], where [nodes] gives the node of an
+   earlier line by its index. *)
 let node_line nodes i c =
   let word codec =
     let v = codec.read (parse nodes c) in
@@ -862,18 +859,7 @@ let node_line nodes i c =
   let o = word op in
   let written = word dtype in
   expect c "[";
-  let rec srcs () =
-    let s = nodes (natural c) in
-    match peek c with
-    | ']' -> [ s ]
-    | ',' ->
-        advance c;
-        if peek c = ' ' then advance c;
-        s :: srcs ()
-    | _ -> fail "expected ',' or ']' at column %d" (c.pos + 1)
-  in
-  let src = if peek c = ']' then [] else srcs () in
-  expect c "]";
+  let src = items ~close:']' c (fun c -> nodes (natural c)) in
   let arg =
     if c.pos < c.stop then (
       expect c " ";
@@ -906,15 +892,16 @@ let lines text =
 let of_string text =
   let lines = lines text in
   if lines = [] then failwith "the graph has no node";
-  let nodes = Array.make (List.length lines) None in
-  let node_at i j =
-    if j >= 0 && j < i then Option.get nodes.(j)
+  (* The nodes read so far: line [i] may name only these. *)
+  let nodes = Dynarray.create () in
+  let node j =
+    if j < Dynarray.length nodes then Dynarray.get nodes j
     else fail "node %d is not an earlier line" j
   in
   List.iteri
     (fun i c ->
-      match node_line (node_at i) i c with
-      | u -> nodes.(i) <- Some u
+      match node_line node i c with
+      | u -> Dynarray.add_last nodes u
       | exception (Failure e | Invalid_argument e) -> fail "node %d: %s" i e)
     lines;
   (* The graph's numbers are taken: a number {!Ops.unique_num} hands out later
@@ -926,15 +913,15 @@ let of_string text =
     if n = max_int then fail "node %d: slot or axis %d leaves no number" i n;
     taken := max !taken n
   in
-  Array.iteri
+  Dynarray.iteri
     (fun i u ->
-      match Ops.arg (Option.get u) with
+      match Ops.arg u with
       | Param p -> take i p.slot
       | Range r -> List.iter (take i) r.axis_id
       | _ -> ())
     nodes;
   Ops.take_unique !taken;
-  Option.get nodes.(Array.length nodes - 1)
+  Dynarray.get_last nodes
 
 (* Disk *)
 
