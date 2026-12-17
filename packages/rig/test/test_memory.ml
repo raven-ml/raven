@@ -2110,10 +2110,13 @@ let spread_law (share, domains, words) =
    drops young buffers and allocates OCaml between them, whose minor collections
    can start a marking early in an interval, the case in which a buffer waits
    three cycles. The device is a software device or the host. Each case holds
-   live memory of eight floors, as the garbage law's do, and drops buffers of a
-   share of the bound over 24 bounds of churn on each domain. *)
+   live memory of four floors, whose share, 1.17 floors at the default
+   [custom_major_ratio], sets the bound, and drops buffers of a share of the
+   bound over 24 bounds of churn on each domain: below the bound, where the
+   bound sets the amount, and at or past it, where the buffer does. A case's
+   bytes grow with the floor, half the host's last-level cache. *)
 let ceiling_device = lazy (Result.get_ok (Rig.software "memory:ceiling"))
-let ceiling_shares = [| 0.125; 0.5; 1.; 2. |]
+let ceiling_shares = [| 0.125; 1.; 2. |]
 
 let ceiling_cases =
   Gen.with_pp
@@ -2164,7 +2167,7 @@ let ceiling_law (k, domains, share, host) =
   cover ~share:0.2 "host buffers" host;
   let d = if host then Rig.host else Lazy.force ceiling_device in
   let cache = Option.value (Rig.cache_bytes Rig.host) ~default:0 in
-  let live = 8 * Int.max (cache / 2) (4 * kib * kib) in
+  let live = 4 * Int.max (cache / 2) (4 * kib * kib) in
   let held = B.create d live in
   let n = kib * Int.max 1 (int_of_float (share *. pace_bound live) / kib) in
   let calls = int_of_float (24. /. share) in
