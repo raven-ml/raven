@@ -419,7 +419,7 @@ let integrate r o =
 module W = Nx.Ptree.Walk
 
 let walk c o =
-  let grid = W.field c "grid" (W.structure (Grid.ptree ())) o.grid in
+  let grid = W.field c "grid" Grid.walk o.grid in
   let data = W.field c "data" Transform.quantity o.data in
   let variance =
     W.field c "variance" (W.option Transform.quantity) o.variance
@@ -427,6 +427,3 @@ let walk c o =
   let valid = W.field c "valid" (W.option W.tensor) o.valid in
   let area = W.field c "area" (W.option Transform.quantity) o.area in
   { grid; data; variance; valid; area }
-
-
-let ptree () = Nx.Ptree.v walk

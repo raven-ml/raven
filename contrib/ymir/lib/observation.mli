@@ -39,4 +39,5 @@ type ('e, 'd) integral = {
 (** {!Ymir.Observation.integral}. *)
 
 val integrate : ('w, 'e, 'd) Region.t -> ('w, 'e, 'd) t -> ('e, 'd) integral
-val ptree : unit -> (('w, 'e, 'd) t, 'd) Nx.Ptree.t
+val walk :
+  ('p, 'q, 'd, 'd) Nx.Ptree.Walk.cursor -> ('w, 'e, 'd) t -> ('w, 'e, 'd) t

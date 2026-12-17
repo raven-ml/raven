@@ -292,7 +292,7 @@ let inverses =
     [
       test "inverse (inverse t) has t's stages" (fun () ->
           let t = fits (List.hd Reference.wcs) in
-          let s = Nx.Ptree.visits (Transform.ptree ()) in
+          let s = Nx.Ptree.visits (Nx.Ptree.v Transform.walk) in
           let pp = Format.asprintf "%a" in
           equal string (pp Transform.pp t)
             (pp Transform.pp Transform.(inverse (inverse t)));
@@ -686,7 +686,7 @@ let structure =
     [
       test "a FITS chain's visits" (fun () ->
           let t = fits (List.hd Reference.wcs) in
-          let visits = Nx.Ptree.visits (Transform.ptree ()) t in
+          let visits = Nx.Ptree.visits (Nx.Ptree.v Transform.walk) t in
           expect
             (String.concat "\n"
                (List.map (Format.asprintf "%a" Nx.Ptree.pp_visit) visits))

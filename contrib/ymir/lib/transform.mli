@@ -160,7 +160,8 @@ val inverse : ('a, 'b, 'd) t -> ('b, 'a, 'd) t
 val apply : ('a, 'b, 'd) t -> 'a -> 'b
 val covers : ('a, 'b, 'd) t -> 'a -> 'd Nx.bool_t option
 val pp : Format.formatter -> ('a, 'b, 'd) t -> unit
-val ptree : unit -> (('a, 'b, 'd) t, 'd) Nx.Ptree.t
+val walk :
+  ('p, 'q, 'd, 'd) Nx.Ptree.Walk.cursor -> ('a, 'b, 'd) t -> ('a, 'b, 'd) t
 
 (** {1:cells Runs over cells} *)
 
@@ -212,7 +213,7 @@ val run_cells :
     size. *)
 
 val cores : ('a, 'b, 'd) t -> int list
-(** [cores t] is, for each tensor that [t]'s {!ptree} visits, in walk order,
+(** [cores t] is, for each tensor that {!walk} visits in [t], in walk order,
     the number of its trailing axes that are not batch axes. *)
 
 val expand_tensor : int -> int -> ('a, 'b, 'd) Nx.t -> ('a, 'b, 'd) Nx.t

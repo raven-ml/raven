@@ -328,9 +328,6 @@ module Time : sig
       tensors of a fixed type. {!Nx.Ptree.cast} keeps them, {!Nx.Ptree.place}
       moves them, and {!Nx.Ptree.map} and rune's transformations treat them
       as any tensor. *)
-
-  val ptree : unit -> (('s, 'd) t, 'd) Nx.Ptree.t
-  (** [ptree ()] is [Nx.Ptree.v walk], the structure of times. *)
 end
 
 (** {1:earth The Earth} *)
@@ -454,9 +451,6 @@ module Earth : sig
   (** [walk c e] walks [e]: its TT instants at field ["tt"] as {!Time.walk}
       walks them, then UT1's days at ["ut1_day"] and seconds at
       ["ut1_second"], as tensors of a fixed type. *)
-
-  val ptree : unit -> ('d t, 'd) Nx.Ptree.t
-  (** [ptree ()] is [Nx.Ptree.v walk], the structure of orientations. *)
 end
 
 (** {1:frames Frames and directions} *)
@@ -636,11 +630,11 @@ end
     the derivative of [lon] grows as 1/ρ, ρ the distance from the axis.
 
     Every angle in or out is a float64 quantity. Indexing and reshaping go
-    through {!Direction.ptree}:
+    through {!Direction.walk}:
 
     {[
     let near =
-      Nx.Ptree.map (Direction.ptree ())
+      Nx.Ptree.map (Nx.Ptree.v Direction.walk)
         (fun _ x -> Nx.take ~axis:0 indices x)
         stars
     ]} *)
@@ -732,9 +726,6 @@ module Direction : sig
       vectors as a tensor of a fixed type, at [c]'s path. {!Nx.Ptree.cast}
       keeps them float64, {!Nx.Ptree.place} moves them, and {!Nx.Ptree.map}
       and rune's transformations treat them as any tensor. *)
-
-  val ptree : unit -> (('f, 'd) t, 'd) Nx.Ptree.t
-  (** [ptree ()] is [Nx.Ptree.v walk], the structure of directions. *)
 
   (** {2:matching Cross-matching}
 
@@ -1226,12 +1217,14 @@ module Transform : sig
   val pp : Format.formatter -> ('a, 'b, 'd) t -> unit
   (** [pp] formats a transform's stages. *)
 
-  val ptree : unit -> (('a, 'b, 'd) t, 'd) Nx.Ptree.t
-  (** [ptree ()] is the structure of transforms: the number of stages, then each
-      stage at its index, reporting its family, its sense and its static data
-      (permutation, origin, code, frame, stated terms, split components) and
-      walking its parameters, a [both] stage's two transforms in turn. No
-      float is static. *)
+  val walk :
+    ('p, 'q, 'd, 'd) Nx.Ptree.Walk.cursor -> ('a, 'b, 'd) t -> ('a, 'b, 'd) t
+  (** [walk c t] walks [t]: the number of stages as an integer at [c]'s path,
+      then each stage at its index. A stage reports its family, its sense and
+      its static data (permutation, origin, code, frames, units, stated terms,
+      split components, whether a {!sip} has a seed), and walks each parameter
+      at its field as a tensor of a fixed type. A [both] stage walks its two
+      transforms at fields ["first"] and ["second"]. No float is static. *)
 end
 
 (** Cells seen through a transform.
@@ -1374,9 +1367,14 @@ module Grid : sig
   val second : ('a * 'b, 'e, 'd) t -> ('b, 'e, 'd) t
   (** [second g] is {!first} for the second side. *)
 
-  val ptree : unit -> (('w, 'e, 'd) t, 'd) Nx.Ptree.t
-  (** [ptree ()] is the structure of grids: the kind, the base and window shapes
-      and the dtype as static data, then the start and the transform. *)
+  val walk :
+    ('p, 'q, 'd, 'd) Nx.Ptree.Walk.cursor -> ('w, 'e, 'd) t -> ('w, 'e, 'd) t
+  (** [walk c g] walks [g]: the kind as one case at [c]'s path, the base and
+      window shapes as integers at fields ["base"] and ["shape"], the dtype as
+      one case at [c]'s path and, at ["measured"], the number of the transform's
+      stages up to the world [g]'s measures are taken in, then the start at
+      ["start"] as a tensor of a fixed type and the transform at ["transform"]
+      as {!Transform.walk} walks it. *)
 end
 
 (** Planar shapes placed on a grid's world.
@@ -1469,9 +1467,15 @@ module Region : sig
       it. Raises [Invalid_argument] if the grid has three or more axes, or one
       axis and the region is an ellipse or a polygon. *)
 
-  val ptree : unit -> (('w, 'e, 'd) t, 'd) Nx.Ptree.t
-  (** [ptree ()] is the structure of regions: the shape's kind, its sizes and
-      its placement. *)
+  val walk :
+    ('p, 'q, 'd, 'd) Nx.Ptree.Walk.cursor -> ('w, 'e, 'd) t -> ('w, 'e, 'd) t
+  (** [walk c r] walks [r]: the shape's kind as one case at [c]'s path, then its
+      sizes at their fields, or a polygon's dtype as one case at [c]'s path and
+      its vertices at ["vertices"], as tensors of a fixed type, and the
+      placement at ["placement"] as {!Transform.walk} walks it. Sizes, and
+      vertices in a plane, report their units as cases; vertices on the sky are
+      walked as {!Direction.walk} walks them, and those of a pair of worlds at
+      ["first"] and ["second"]. *)
 end
 
 (** Measured samples on a grid.
@@ -1614,9 +1618,13 @@ module Observation : sig
        window at sample (0, 51); take a larger ~shape"]. Raises as
       {!Region.weights} does. *)
 
-  val ptree : unit -> (('w, 'e, 'd) t, 'd) Nx.Ptree.t
-  (** [ptree ()] is the structure of observations: the grid, then the data,
-      variance, validity and area, each present or not. *)
+  val walk :
+    ('p, 'q, 'd, 'd) Nx.Ptree.Walk.cursor -> ('w, 'e, 'd) t -> ('w, 'e, 'd) t
+  (** [walk c o] walks [o]: the grid at field ["grid"] as {!Grid.walk} walks it,
+      then the data at ["data"] and, each present or not, the variance at
+      ["variance"], the validity at ["valid"] and the area at ["area"], as
+      tensors of a fixed type. The data, variance and area report their units
+      as cases. *)
 end
 
 (** {1:cosmology Cosmology} *)

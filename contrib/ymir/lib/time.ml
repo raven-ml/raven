@@ -520,5 +520,3 @@ let walk c t =
   let day = field c "day" tensor t.day in
   let second = field c "second" tensor t.second in
   { scale = t.scale; day; second }
-
-let ptree () = Nx.Ptree.v walk

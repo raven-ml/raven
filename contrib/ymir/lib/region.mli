@@ -30,7 +30,8 @@ val polygon :
   (float, 'e) Nx.dtype -> ('w, 'd Transform.plane, 'd) Transform.t -> 'w -> ('w, 'e, 'd) t
 
 val weights : ('w, 'e, 'd) t -> ('w, 'e, 'd) Grid.t -> (float, 'e, 'd) Nx.t
-val ptree : unit -> (('w, 'e, 'd) t, 'd) Nx.Ptree.t
+val walk :
+  ('p, 'q, 'd, 'd) Nx.Ptree.Walk.cursor -> ('w, 'e, 'd) t -> ('w, 'e, 'd) t
 
 val overlap : ('w, 'e, 'd) t -> ('w, 'e, 'd) Grid.t -> ('e, 'd) Overlap.t * (float, 'e, 'd) Nx.t
 (** [overlap r g] is the overlap of each of [g]'s cells with [r],

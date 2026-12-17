@@ -781,7 +781,7 @@ let separations c =
   else
     let (F f) = c.frame in
     let shape s d =
-      Nx.Ptree.map (Direction.ptree ()) (fun _ x -> Nx.reshape s x) d
+      Nx.Ptree.map (Nx.Ptree.v Direction.walk) (fun _ x -> Nx.reshape s x) d
     in
     let a = shape [| na; 1; 3 |] (rows_of f c.a) in
     let b = shape [| 1; nb; 3 |] (rows_of f c.b) in
@@ -932,7 +932,7 @@ let crossmatch =
         (fun () ->
           let d = lonlat 1. 0.2 in
           let one =
-            Nx.Ptree.map (Direction.ptree ())
+            Nx.Ptree.map (Nx.Ptree.v Direction.walk)
               (fun _ x -> Nx.reshape [| 1; 3 |] x)
               d
           in
@@ -1070,7 +1070,7 @@ let structure =
           let d = Direction.rotate Frame.galactic (lonlat 1. 0.2) in
           List.iter
             (fun v -> Format.printf "%a@." Nx.Ptree.pp_visit v)
-            (Nx.Ptree.visits (Direction.ptree ()) d);
+            (Nx.Ptree.visits (Nx.Ptree.v Direction.walk) d);
           expect (output ())
           @@ __POS_OF__
                {|

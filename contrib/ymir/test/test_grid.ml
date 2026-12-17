@@ -255,7 +255,7 @@ let around =
             Grid.centres (Grid.window ~start:(start 17 81) ~shape:[| 1; 1 |] g)
           in
           let x =
-            Nx.Ptree.map (Direction.ptree ())
+            Nx.Ptree.map (Nx.Ptree.v Direction.walk)
               (fun _ v -> Nx.reshape [| 3 |] v)
               x
           in
@@ -337,7 +337,7 @@ let structure =
             (String.concat "\n"
                (List.map
                   (Format.asprintf "%a" Nx.Ptree.pp_visit)
-                  (Nx.Ptree.visits (Grid.ptree ()) g)))
+                  (Nx.Ptree.visits (Nx.Ptree.v Grid.walk) g)))
           @@ __POS_OF__
                {|
             the root: case "pixels"

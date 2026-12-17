@@ -32,7 +32,6 @@ val barycentric :
   'd tensor Ymir_units.Quantity.t * 'd tensor Ymir_units.Quantity.t
 
 val walk : ('a, 'b, 'd, 'e) Nx.Ptree.Walk.cursor -> 'd t -> 'e t
-val ptree : unit -> ('d t, 'd) Nx.Ptree.t
 
 (** {1:frames For the frames of date} *)
 

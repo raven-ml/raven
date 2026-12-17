@@ -1040,9 +1040,6 @@ and walk : type a b d. ('x, 'y, d, d) W.cursor -> (a, b, d) t -> (a, b, d) t =
   ignore (W.int c (length t));
   stages 0 t
 
-
-let ptree () = Nx.Ptree.v walk
-
 (* Geometry on cells
 
    Grids and regions map cell corners with [cells] axes of cells after the

@@ -50,7 +50,6 @@ val reciprocal :
   * (float, Nx.float64_elt, Nx.host) Nx.t Ymir_units.Quantity.t
 
 val walk : ('a, 'b, 'd, 'e) Nx.Ptree.Walk.cursor -> ('f, 'd) t -> ('f, 'e) t
-val ptree : unit -> (('f, 'd) t, 'd) Nx.Ptree.t
 
 (** {1:vectors Vectors} *)
 

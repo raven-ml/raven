@@ -532,7 +532,7 @@ let failures =
       test "convert refuses an infinite vector" (fun () ->
           raises_match (Exn.invalid_arg ~sub:"is infinite") (fun () ->
               let d =
-                Nx.Ptree.map (Direction.ptree ())
+                Nx.Ptree.map (Nx.Ptree.v Direction.walk)
                   (fun _ x ->
                     Nx.mul x (Nx.cast (Nx.dtype x) (scalar Float.infinity)))
                   (icrs [| 1.; 0.; 0. |])
@@ -544,7 +544,7 @@ let failures =
       test "visits" (fun () ->
           List.iter
             (fun v -> Format.printf "%a@." Nx.Ptree.pp_visit v)
-            (Nx.Ptree.visits (Earth.ptree ()) (at_mjd 60000));
+            (Nx.Ptree.visits (Nx.Ptree.v Earth.walk) (at_mjd 60000));
           expect (output ())
           @@ __POS_OF__
                {|

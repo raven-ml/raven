@@ -31,7 +31,7 @@ let in_radians q = Quantity.value Unit.radian q
 (* [raw f v] is the direction of frame [f] whose vectors are [v] itself, as
    [Nx.Ptree.map] builds one: no constructor normalises it. *)
 let raw f v =
-  Nx.Ptree.map (Direction.ptree ())
+  Nx.Ptree.map (Nx.Ptree.v Direction.walk)
     (fun _ x -> Nx.cast (Nx.dtype x) v)
     (Direction.of_xyz f (vector 1. 0. 0.))
 

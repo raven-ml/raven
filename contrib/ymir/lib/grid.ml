@@ -400,13 +400,8 @@ let walk c g =
   W.case c (Format.asprintf "%a" Nx.pp_dtype g.dtype);
   let measured = W.field c "measured" W.int g.measured in
   let start = W.field c "start" W.tensor g.start in
-  let transform =
-    W.field c "transform" (W.structure (Transform.ptree ())) g.transform
-  in
+  let transform = W.field c "transform" Transform.walk g.transform in
   { g with base; shape; start; transform; measured }
-
-
-let ptree () = Nx.Ptree.v walk
 
 (* Agreement
 
@@ -421,7 +416,7 @@ let cores g = 1 :: Transform.cores g.transform
 let paths g =
   List.filter_map
     (function Nx.Ptree.Leaf p -> Some p | Nx.Ptree.Report _ -> None)
-    (Nx.Ptree.visits (ptree ()) g)
+    (Nx.Ptree.visits (Nx.Ptree.v walk) g)
 
 (* [same a b] is where the leaves [a] and [b] hold the same number. *)
 let same (Nx.P a) (Nx.P b) =
@@ -433,8 +428,8 @@ let same (Nx.P a) (Nx.P b) =
 (* [compare a b] is [Error d] naming the first static difference, or each
    leaf's elementwise agreement with its path, its core and both sides. *)
 let compare a b =
-  let la, ka = Nx.Ptree.flatten (ptree ()) a
-  and lb, kb = Nx.Ptree.flatten (ptree ()) b in
+  let la, ka = Nx.Ptree.flatten (Nx.Ptree.v walk) a
+  and lb, kb = Nx.Ptree.flatten (Nx.Ptree.v walk) b in
   match
     Nx.Ptree.Skeleton.diff ~this:"in the first" ka ~that:"in the second" kb
   with

@@ -521,8 +521,6 @@ let walk c e =
   let ut1_second = field c "ut1_second" tensor e.ut1_second in
   { tt; ut1_day; ut1_second }
 
-let ptree () = Nx.Ptree.v walk
-
 (* The ephemeris, as quantities *)
 
 let au = Unit.astronomical_unit

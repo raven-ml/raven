@@ -52,7 +52,8 @@ val map_world : ('w, 'v, 'd) Transform.t -> ('w, 'e, 'd) t -> ('v, 'e, 'd) t
 val agree : ('w, 'e, 'd) t -> ('w, 'e, 'd) t -> 'd Nx.bool_t
 val window : start:'d Nx.int64_t -> shape:int array -> ('w, 'e, 'd) t -> ('w, 'e, 'd) t
 val around : 'w -> shape:int array -> ('w, 'e, 'd) t -> ('w, 'e, 'd) t
-val ptree : unit -> (('w, 'e, 'd) t, 'd) Nx.Ptree.t
+val walk :
+  ('p, 'q, 'd, 'd) Nx.Ptree.Walk.cursor -> ('w, 'e, 'd) t -> ('w, 'e, 'd) t
 val first : ('a * 'b, 'e, 'd) t -> ('a, 'e, 'd) t
 val second : ('a * 'b, 'e, 'd) t -> ('b, 'e, 'd) t
 

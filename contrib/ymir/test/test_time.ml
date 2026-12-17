@@ -669,7 +669,7 @@ let structure =
       test "visits" (fun () ->
           List.iter
             (fun v -> Format.printf "%a@." Nx.Ptree.pp_visit v)
-            (Nx.Ptree.visits (Time.ptree ()) (at Time.tdb 1 2.));
+            (Nx.Ptree.visits (Nx.Ptree.v Time.walk) (at Time.tdb 1 2.));
           expect (output ())
           @@ __POS_OF__
                {|

@@ -82,4 +82,3 @@ val carry :
     off it are exact, so the seconds round once. A NaN sum keeps day [d]. *)
 
 val walk : ('a, 'b, 'd, 'e) Nx.Ptree.Walk.cursor -> ('s, 'd) t -> ('s, 'e) t
-val ptree : unit -> (('s, 'd) t, 'd) Nx.Ptree.t

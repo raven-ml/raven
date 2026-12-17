@@ -524,9 +524,6 @@ let convert : type f g d. d Earth.t -> g Frame.t -> (f, d) t -> (g, d) t =
 
 (* Structure *)
 
-
 let walk c d =
   let frame = Frame.walk c d.frame in
   { frame; xyz = Nx.Ptree.Walk.tensor c d.xyz }
-
-let ptree () = Nx.Ptree.v walk

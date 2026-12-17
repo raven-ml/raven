@@ -385,7 +385,7 @@ let rec walk_points : type w d.
  fun e c x ->
   match e with
   | Transform.Planar -> Transform.quantity c x
-  | Transform.Sky _ -> W.structure (Direction.ptree ()) c x
+  | Transform.Sky _ -> Direction.walk c x
   | Transform.Both (a, b) ->
       let x, y = x in
       ( W.field c "first" (walk_points a) x,
@@ -414,10 +414,5 @@ let walk (type w e d) c ({ shape; placement } : (w, e, d) t) : (w, e, d) t =
         let vertices = W.field c "vertices" (walk_points world) vertices in
         Polygon { dtype; vertices; world }
   in
-  let placement =
-    W.field c "placement" (W.structure (Transform.ptree ())) placement
-  in
+  let placement = W.field c "placement" Transform.walk placement in
   { shape; placement }
-
-
-let ptree () = Nx.Ptree.v walk

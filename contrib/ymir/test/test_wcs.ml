@@ -58,7 +58,7 @@ let write ?alt ?window t h = ok (Wcs.write ?alt ?window t (keywords h))
 (* [stages t] is [t]'s skeleton and each leaf's bits: equal for equal stages,
    leaf for leaf. *)
 let stages t =
-  let leaves, skeleton = Nx.Ptree.flatten (Transform.ptree ()) t in
+  let leaves, skeleton = Nx.Ptree.flatten (Nx.Ptree.v Transform.walk) t in
   ( skeleton,
     List.map
       (fun (Nx.P x) ->
@@ -337,7 +337,7 @@ let errors =
                  axes [| 1; 0 |] ~origin:1 >> inverse (shift r) >> shift r >> t));
           equal string "Wcs.write: FITS cannot spell CRPIX1 = nan"
             (write
-               (Nx.Ptree.map (Transform.ptree ())
+               (Nx.Ptree.map (Nx.Ptree.v Transform.walk)
                   (fun _ x ->
                     Nx.mul x (Nx.cast (Nx.dtype x) (scalar Float.nan)))
                   t)));

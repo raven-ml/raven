@@ -170,7 +170,7 @@ let windows =
                  ~shape:[| 1; 1 |] g)
           in
           let corner =
-            Nx.Ptree.map (Direction.ptree ())
+            Nx.Ptree.map (Nx.Ptree.v Direction.walk)
               (fun _ v -> Nx.reshape [| 3 |] v)
               corner
           in
@@ -399,7 +399,7 @@ let gradients =
           let p = Nx.create f64 [| 3 |] [| 0.03; -0.02; 0.45 |] in
           let c =
             Rune.jit
-              Nx.Ptree.(Observation.ptree () @-> tensor @-> returns tensor)
+              Nx.Ptree.(v Observation.walk @-> tensor @-> returns tensor)
               f
           in
           (* Compiled trigonometry rounds differently; on these images an ulp of

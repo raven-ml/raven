@@ -19,7 +19,7 @@ let icrs v = Direction.of_xyz Frame.icrs v
 
 (* [raw v] is the rows of [v] as a direction, unnormalised. *)
 let raw v =
-  Nx.Ptree.map (Direction.ptree ())
+  Nx.Ptree.map (Nx.Ptree.v Direction.walk)
     (fun _ x -> Nx.cast (Nx.dtype x) v)
     (icrs (Nx.create Nx.float64 [| 3 |] [| 1.; 0.; 0. |]))
 

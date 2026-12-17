@@ -229,7 +229,7 @@ let () =
       let g, eager = time (fun () -> Nx.to_array (Nx.cast f64 (grad s32 p))) in
       let compiled =
         Rune.jit
-          Nx.Ptree.(Observation.ptree () @-> tensor @-> returns tensor)
+          Nx.Ptree.(v Observation.walk @-> tensor @-> returns tensor)
           grad
       in
       let gc, first =

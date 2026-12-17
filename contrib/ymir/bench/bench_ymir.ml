@@ -25,7 +25,7 @@ let directions ?(count = n) seed () =
     (Direction.lonlat Frame.icrs ~lon:(radians lon) ~lat:(radians lat))
 
 let icrs v =
-  Nx.Ptree.map (Direction.ptree ())
+  Nx.Ptree.map (Nx.Ptree.v Direction.walk)
     (fun _ x -> Nx.cast (Nx.dtype x) v)
     (Direction.of_xyz Frame.icrs (Nx.create f64 [| 3 |] [| 1.; 0.; 0. |]))
 
@@ -452,7 +452,7 @@ let compiled_grad () =
   let f =
     Rune.jit
       Nx.Ptree.(
-        Observation.ptree () @-> tensor @-> returns (pair tensor tensor))
+        v Observation.walk @-> tensor @-> returns (pair tensor tensor))
       aperture_grad
   in
   let s, p = aperture_inputs () in
