@@ -340,7 +340,11 @@ end
     the rate's function, as [r] is, is data of a compiled step, so runs that
     differ in it share one program; one made inside it, such as
     [Nx.scalar_at (Nx.placement step) Nx.float64 0.1], is a constant of the
-    program. *)
+    program.
+
+    Every step raises [Invalid_argument] naming itself if its state's counter,
+    L-BFGS's [newest] or a rate is not a scalar, for example
+    ["Vega.adam_step: expected a scalar lr, got shape [2; 1]"]. *)
 
 val rate : float -> 'd Schedule.t
 (** [rate v] is the schedule that always returns [v], which serves any

@@ -490,19 +490,32 @@ let rate v =
 
 (* Shared arithmetic of the steps *)
 
+(* [scalar fn name x] is [x], and raises unless [x] is a scalar: the arithmetic
+   would broadcast the parameters to another shape. *)
+let scalar fn name x =
+  if Nx.ndim x <> 0 then
+    invalid_arg
+      (Format.asprintf "%s: expected a scalar %s, got shape %a" fn name
+         Nx.pp_shape (Nx.shape x));
+  x
+
+(* [rate_at fn name r step] is the rate [r], the argument [name], at the counter
+   [step]. *)
+let rate_at fn name r step = scalar fn name (r (scalar fn "step" step))
+
 (* [zeros p x] is [x] with every tensor zeroed. *)
 let zeros p x = Nx.Ptree.map p (fun _ t -> Nx.zeros_like t) x
 
 (* [descend ~lr x d] is [x - lr * d], the rate cast to [x]'s dtype. *)
 let descend ~lr x d = Nx.sub x (Nx.mul d (Nx.cast (Nx.dtype x) lr))
 
-(* [decay_at ~default weight_decay counter] is the weight decay at the
+(* [decay_at fn ~default weight_decay counter] is the weight decay at the
    counter, [rate default] when the step was given none, at each compute
    dtype. *)
-let decay_at ~default weight_decay counter =
+let decay_at fn ~default weight_decay counter =
   match weight_decay with
   | Some wd ->
-      let r = wd counter in
+      let r = rate_at fn "weight_decay" wd counter in
       counted (fun dt -> Nx.cast dt r)
   | None ->
       let r = rate default counter in
@@ -553,7 +566,7 @@ let sgd_init p params = velocity_init "Vega.sgd_init" p params
 
 let sgd_step p ~lr ?(momentum = 0.0) st ~params ~grads =
   let fn = "Vega.sgd_step" in
-  let lr = lr st.step in
+  let lr = rate_at fn "lr" lr st.step in
   validate_unit_interval fn "momentum" momentum;
   let step = Nx.add_s st.step 1l in
   if momentum = 0.0 then
@@ -583,8 +596,8 @@ let lars_init p params = velocity_init "Vega.lars_init" p params
 let lars_step p ~lr ?(momentum = 0.9) ?(trust_coefficient = 0.001)
     ?weight_decay ?decays ?adapts ?(nesterov = false) st ~params ~grads =
   let fn = "Vega.lars_step" in
-  let lr = lr st.step in
-  let wd = decay_at ~default:0.01 weight_decay st.step in
+  let lr = rate_at fn "lr" lr st.step in
+  let wd = decay_at fn ~default:0.01 weight_decay st.step in
   validate_unit_interval fn "momentum" momentum;
   validate_positive_finite fn "trust_coefficient" trust_coefficient;
   let f path leaf w x g s =
@@ -787,8 +800,8 @@ let muon_init p params = velocity_init "Vega.muon_init" p params
 let muon_step p ~lr ?(momentum = 0.95) ?weight_decay ?decays ?stacks
     ?(nesterov = true) st ~params ~grads =
   let fn = "Vega.muon_step" in
-  let lr = lr st.step in
-  let wd = decay_at ~default:0.01 weight_decay st.step in
+  let lr = rate_at fn "lr" lr st.step in
+  let wd = decay_at fn ~default:0.01 weight_decay st.step in
   validate_unit_interval fn "momentum" momentum;
   let f path leaf w x g s =
     let shape = Nx.shape leaf in
@@ -894,7 +907,7 @@ let adam_direction ~eps mu_hat nu_hat =
 
 let adam_step p ~lr ?(b1 = 0.9) ?(b2 = 0.999) ?(eps = 1e-8) st ~params ~grads =
   let fn = "Vega.adam_step" in
-  let lr = lr st.step in
+  let lr = rate_at fn "lr" lr st.step in
   validate_adam fn ~b1 ~b2 ~eps;
   let apply _ _ _ x mu_hat nu_hat =
     descend ~lr x (adam_direction ~eps mu_hat nu_hat)
@@ -906,8 +919,8 @@ let adamw_init p params = moments_init "Vega.adamw_init" p params
 let adamw_step p ~lr ?(b1 = 0.9) ?(b2 = 0.999) ?(eps = 1e-8) ?weight_decay
     ?decays st ~params ~grads =
   let fn = "Vega.adamw_step" in
-  let lr = lr st.step in
-  let wd = decay_at ~default:0.01 weight_decay st.step in
+  let lr = rate_at fn "lr" lr st.step in
+  let wd = decay_at fn ~default:0.01 weight_decay st.step in
   validate_adam fn ~b1 ~b2 ~eps;
   let apply path leaf w x mu_hat nu_hat =
     let decays = asks decays path leaf in
@@ -937,7 +950,7 @@ let radam_switch b2 =
 
 let radam_step p ~lr ?(b1 = 0.9) ?(b2 = 0.999) ?(eps = 1e-8) st ~params ~grads =
   let fn = "Vega.radam_step" in
-  let lr = lr st.step in
+  let lr = rate_at fn "lr" lr st.step in
   validate_adam fn ~b1 ~b2 ~eps;
   let rho_inf = (2.0 /. (1.0 -. b2)) -. 1.0 in
   let step = Nx.add_s st.step 1l in
@@ -967,8 +980,8 @@ let lamb_init p params = moments_init "Vega.lamb_init" p params
 let lamb_step p ~lr ?(b1 = 0.9) ?(b2 = 0.999) ?(eps = 1e-8) ?weight_decay
     ?decays ?adapts st ~params ~grads =
   let fn = "Vega.lamb_step" in
-  let lr = lr st.step in
-  let wd = decay_at ~default:0.01 weight_decay st.step in
+  let lr = rate_at fn "lr" lr st.step in
+  let wd = decay_at fn ~default:0.01 weight_decay st.step in
   validate_adam fn ~b1 ~b2 ~eps;
   let apply path leaf w x mu_hat nu_hat =
     let decays = asks decays path leaf in
@@ -1007,7 +1020,7 @@ let rmsprop_init p params =
 let rmsprop_step p ~lr ?(decay = 0.9) ?(eps = 1e-8) ?(momentum = 0.0) st ~params
     ~grads =
   let fn = "Vega.rmsprop_step" in
-  let lr = lr st.step in
+  let lr = rate_at fn "lr" lr st.step in
   validate_unit_interval fn "decay" decay;
   validate_positive fn "eps" eps;
   validate_unit_interval fn "momentum" momentum;
@@ -1049,7 +1062,7 @@ let adagrad_init p params =
 
 let adagrad_step p ~lr ?(eps = 1e-8) st ~params ~grads =
   let fn = "Vega.adagrad_step" in
-  let lr = lr st.step in
+  let lr = rate_at fn "lr" lr st.step in
   validate_positive fn "eps" eps;
   let f _ _ _ x g s =
     let s = Nx.add s.(0) (Nx.mul g g) in
@@ -1099,8 +1112,8 @@ let adan_init p params =
 let adan_step p ~lr ?(b1 = 0.98) ?(b2 = 0.92) ?(b3 = 0.99) ?(eps = 1e-8)
     ?weight_decay ?decays st ~params ~grads =
   let fn = "Vega.adan_step" in
-  let lr = lr st.step in
-  let wd = decay_at ~default:0.02 weight_decay st.step in
+  let lr = rate_at fn "lr" lr st.step in
+  let wd = decay_at fn ~default:0.02 weight_decay st.step in
   validate_unit_interval fn "b1" b1;
   validate_unit_interval fn "b2" b2;
   validate_unit_interval fn "b3" b3;
@@ -1159,7 +1172,7 @@ let lion_init p params =
 
 let lion_step p ~lr ?(b1 = 0.9) ?(b2 = 0.99) st ~params ~grads =
   let fn = "Vega.lion_step" in
-  let lr = lr st.step in
+  let lr = rate_at fn "lr" lr st.step in
   validate_unit_interval fn "b1" b1;
   validate_unit_interval fn "b2" b2;
   let f _ _ _ x g s =
@@ -1244,7 +1257,7 @@ let normal_eps fn path dt eps =
 let adafactor_step p ~lr ?(decay_rate = 0.8) ?(eps = 1e-30)
     ?(clipping_threshold = 1.0) st ~params ~grads =
   let fn = "Vega.adafactor_step" in
-  let lr = lr st.step in
+  let lr = rate_at fn "lr" lr st.step in
   validate_positive fn "decay_rate" decay_rate;
   validate_positive fn "eps" eps;
   validate_positive fn "clipping_threshold" clipping_threshold;
@@ -1406,7 +1419,7 @@ let leaves () =
    float leaf shares, so the step traces under jit. *)
 let lbfgs_step p ~lr grads st =
   let fn = "Vega.lbfgs_step" in
-  let lr = lr st.step in
+  let lr = rate_at fn "lr" lr st.step in
   (* Every value has the parameters' skeleton, dtypes and shapes, behind the
      history's axis in [s] and [y], checked before the leaves are widened, which
      would hide a part of another dtype. The history holds every leaf, so the
@@ -1449,7 +1462,7 @@ let lbfgs_step p ~lr grads st =
   in
   let g = conjugate grads in
   let diff = difference g (conjugate st.grads) in
-  let newest = st.newest in
+  let newest = scalar fn "newest" st.newest in
   let order = newest_first newest history in
   let pairs x =
     Nx.Ptree.map flat (fun _ m -> Nx.take ~axis:0 order m) (wide x)

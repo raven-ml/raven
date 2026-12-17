@@ -36,9 +36,9 @@ type 's ran = {
   final : Nx.host Nx.packed list;
 }
 
-(* Every step, by its call, with its function's and its init's names: [run n p x
-   g] steps [n] times from the step's initial state over the parameters [x], or
-   over [from], each time at the gradient [g]. *)
+(* Every step at the rate [lr], by its call, with its function's and its init's
+   names: [run n p x g] steps [n] times from the step's initial state over the
+   parameters [x], or over [from], each time at the gradient [g]. *)
 type step = {
   name : string;
   fn : string;
@@ -63,8 +63,7 @@ let stepping ?from init state step n p x g =
     final = arrays (state p) st';
   }
 
-let steps =
-  let lr = Vega.rate 0.01 in
+let steps_at lr =
   [
     {
       name = "sgd_step";
@@ -217,6 +216,8 @@ let steps =
             n p);
     };
   ]
+
+let steps = steps_at (Vega.rate 0.01)
 
 (* A float32 matrix and an [int32] counter. *)
 let with_counter =
@@ -935,6 +936,73 @@ let rate_is_constant =
       equal float_exact
         (Int32.float_of_bits (Int32.bits_of_float v))
         (Vega.Schedule.eval (Vega.rate v) c))
+
+(* A rate of shape [[4; 1; 1]] would broadcast the parameters to [[4; 2; 3]]. *)
+let stack _ = Nx.full Nx.float32 [| 4; 1; 1 |] 0.1
+
+let scalar_lr =
+  cases "every step refuses a learning rate that is not a scalar"
+    ~id:(fun s -> s.name)
+    (steps_at stack)
+    (fun step ->
+      let m = Nx.ones Nx.float32 [| 2; 3 |] in
+      raises
+        (Invalid_argument
+           (step.fn ^ ": expected a scalar lr, got shape [4; 1; 1]"))
+        (fun () -> step.run 1 Nx.Ptree.tensor m m))
+
+let scalar_weight_decay =
+  let p = Nx.Ptree.tensor and lr = Vega.rate 0.1 in
+  let m = Nx.ones Nx.float32 [| 2; 3 |] in
+  cases "a step that decays refuses a weight decay that is not a scalar" ~id:fst
+    [
+      ( "Vega.lars_step",
+        fun () ->
+          ignore
+            (Vega.lars_step p ~lr ~weight_decay:stack (Vega.lars_init p m)
+               ~params:m ~grads:m) );
+      ( "Vega.muon_step",
+        fun () ->
+          ignore
+            (Vega.muon_step p ~lr ~weight_decay:stack (Vega.muon_init p m)
+               ~params:m ~grads:m) );
+      ( "Vega.adamw_step",
+        fun () ->
+          ignore
+            (Vega.adamw_step p ~lr ~weight_decay:stack (Vega.adamw_init p m)
+               ~params:m ~grads:m) );
+      ( "Vega.lamb_step",
+        fun () ->
+          ignore
+            (Vega.lamb_step p ~lr ~weight_decay:stack (Vega.lamb_init p m)
+               ~params:m ~grads:m) );
+      ( "Vega.adan_step",
+        fun () ->
+          ignore
+            (Vega.adan_step p ~lr ~weight_decay:stack (Vega.adan_init p m)
+               ~params:m ~grads:m) );
+    ]
+    (fun (fn, step) ->
+      raises
+        (Invalid_argument
+           (fn ^ ": expected a scalar weight_decay, got shape [4; 1; 1]"))
+        step)
+
+let test_scalar_counters () =
+  let p = Nx.Ptree.tensor and lr = Vega.rate 0.1 in
+  let m = Nx.ones Nx.float32 [| 2; 3 |] in
+  raises
+    (Invalid_argument
+       "Vega.adam_step: expected a scalar step, got shape [4; 1; 1]") (fun () ->
+      let step = Nx.zeros Nx.int32 [| 4; 1; 1 |] in
+      let st = { (Vega.adam_init p m) with step } in
+      Vega.adam_step p ~lr st ~params:m ~grads:m);
+  raises
+    (Invalid_argument "Vega.lbfgs_step: expected a scalar newest, got shape [1]")
+    (fun () ->
+      let newest = Nx.zeros Nx.int64 [| 1 |] in
+      let st = { (Vega.lbfgs_init p m) with newest } in
+      Vega.lbfgs_step p ~lr m st)
 
 let test_rate_refuses () =
   raises (Invalid_argument "Vega.rate: expected v >= 0.0, got -0.1") (fun () ->
@@ -1684,6 +1752,10 @@ let () =
          group "rates"
            [
              rate_is_constant;
+             scalar_lr;
+             scalar_weight_decay;
+             test "a step refuses a counter that is not a scalar"
+               test_scalar_counters;
              test "Vega.rate refuses a negative or NaN number" test_rate_refuses;
              test "a step casts its rate to the leaf's dtype" test_rate_cast;
            ];
