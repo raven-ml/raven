@@ -66,19 +66,39 @@ static int proxy_room(void *self, int nwaits, const struct rig_part *parts,
   return later ? RIG_LATER : RIG_FITS;
 }
 
-/* Whether the work a hand-over follows is done here: its waits on proxies
-   of its link, and its device's last value that copies into this process's
-   memory. Holds the link's lock. */
-static int followed(struct rig_remote_dev *d, const struct rig_wait *waits,
-                    int nwaits) {
-  struct rig_remote_link *l = d->link;
-  if (atomic_load(d->word) < d->written) return 0;
-  for (int i = 0; i < nwaits; i++) {
-    uint64_t id = waits[i].at;
-    struct rig_remote_dev *p = id < l->ndevs ? l->devs[id] : NULL;
-    if (p != NULL && atomic_load(p->word) < waits[i].value) return 0;
+/* Whether a copy of the link into this process's memory has bytes to come
+   between [at] and [end]. Holds the link's lock. */
+static int lands(const struct rig_remote_link *l, const unsigned char *at,
+                 const unsigned char *end) {
+  for (size_t i = 0; i < l->ndevs; i++) {
+    if (l->devs[i] == NULL) continue;
+    for (const struct rig_remote_local *c = l->devs[i]->locals; c != NULL;
+         c = c->next)
+      if (c->rows > 0 && c->at < end &&
+          at < c->at + (c->rows - 1) * c->pitch + c->width)
+        return 1;
   }
-  return 1;
+  return 0;
+}
+
+/* Whether the bytes that the parts copy from this process's memory are still
+   to come there. Only the link's own copies can bring them: rig waits for any
+   other work before the hand-over. The agent orders everything else the
+   hand-over follows. Holds the link's lock. */
+static int unread(const struct rig_remote_link *l, const struct rig_part *parts,
+                  int nparts) {
+  for (int i = 0; i < nparts; i++) {
+    const struct rig_part *p = &parts[i];
+    if (p->kind != RIG_COPY || p->copy.fill || p->copy.local != RIG_LOCAL_SRC ||
+        p->copy.rows == 0)
+      continue;
+    const unsigned char *at =
+        (const unsigned char *)(uintptr_t)p->copy.src + p->copy.src_offset;
+    if (lands(l, at,
+              at + (p->copy.rows - 1) * p->copy.src_pitch + p->copy.width))
+      return 1;
+  }
+  return 0;
 }
 
 static unsigned char *put_u32(unsigned char *b, uint32_t v) {
@@ -102,13 +122,15 @@ static unsigned char *put_side(unsigned char *b, int local, uint64_t id,
 }
 
 /* The hand-over: the frame wire.mli lays out, then the bytes of its copies
-   from this process's memory, read in place once the work they follow is
-   done. It returns once the frame is sent. */
+   from this process's memory, read in place once no copy of the link is
+   still to write them. It returns once the frame is sent. */
 static int proxy_submit(void *self, uint64_t v, const struct rig_wait *waits,
                         int nwaits, const struct rig_part *parts, int nparts,
                         void *scratch, uint8_t *args,
                         const uint64_t *slots, int nslots, uint64_t *times,
                         const char **failure) {
+  (void)waits;
+  (void)nwaits;
   (void)scratch;
   (void)times;
   (void)args;
@@ -167,7 +189,7 @@ static int proxy_submit(void *self, uint64_t v, const struct rig_wait *waits,
 
   if (nreads > 0) {
     pthread_mutex_lock(&l->mu);
-    while (!atomic_load(&l->failed) && !followed(d, waits, nwaits))
+    while (!atomic_load(&l->failed) && l->receiving && unread(l, parts, nparts))
       pthread_cond_wait(&l->cv, &l->mu);
     pthread_mutex_unlock(&l->mu);
   }
@@ -203,7 +225,7 @@ static int proxy_submit(void *self, uint64_t v, const struct rig_wait *waits,
   }
   /* A copy from this process's memory sends its rows one after another:
      where they lie, if they lie end to end, and otherwise packed into
-     [packed], once the work they follow is done. */
+     [packed]. */
   int j = 0;
   unsigned char *pack = packed;
   for (int i = 0; i < nparts; i++) {
@@ -232,7 +254,6 @@ static int proxy_submit(void *self, uint64_t v, const struct rig_wait *waits,
     else
       d->locals = locals;
     d->locals_last = locals_last;
-    d->written = v;
   }
   f->next = NULL;
   f->value = v;
@@ -288,7 +309,7 @@ value caml_rig_remote_proxy_make(value link, value id, value word) {
   d->link = Link_c(link);
   d->id = (uint64_t)Long_val(id);
   d->word = (_Atomic uint64_t *)Nativeint_val(word);
-  d->handed = d->written = d->first = atomic_load(d->word);
+  d->handed = d->first = atomic_load(d->word);
   /* Boxed before the registration, so that nothing comes after it. */
   value vd = caml_copy_nativeint((intnat)d);
   int r = rig_remote_add_dev(d);

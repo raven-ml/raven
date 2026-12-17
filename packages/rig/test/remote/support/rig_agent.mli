@@ -25,23 +25,28 @@ val main : unit -> unit
     serves, takes lines on stdin: "fill" opens descriptors until the system
     refuses one, then prints "full"; "free" closes them, then prints "freed". In
     mode "high" it holds 1100 descriptors before it listens, its limit raised to
-    4096, so that every socket it makes has a number past 1100. In mode "held"
-    it is reached through a relay, whose port it prints, that passes the first
-    connection, the controller's, at once, and holds each later one, an agent's
-    dial, until a line comes on stdin: it prints "dialled" as it takes each, so
-    the dials in flight at once can be counted. It exits once the relay has
-    passed every byte both ways, the agent's close included.
+    4096, so that every socket it makes has a number past 1100. In mode "gated"
+    it takes lines on stdin while it serves, each on GATED's device, which must
+    be open: "gate" gates its sleeps, then prints "gated"; "asleep" waits until
+    a sleep is blocked at the gate, then prints "asleep"; "open" opens the gate,
+    then prints "opened". In mode "held" it is reached through a relay, whose
+    port it prints, that passes the first connection, the controller's, at once,
+    and holds each later one, an agent's dial, until a line comes on stdin: it
+    prints "dialled" as it takes each, so the dials in flight at once can be
+    counted. It exits once the relay has passed every byte both ways, the
+    agent's close included.
 
-    It serves fourteen kinds. "MEM" is two software devices. "POLLED" is two
+    It serves fifteen kinds. "MEM" is two software devices. "POLLED" is two
     Polled devices, which launch Polled's host functions. "TIGHT" is a Polled
     device whose queue holds 3 parts. "DISK" is the io device of files. "HIDDEN"
-    is a Polled device whose [Device] memory the host does not address.
-    "MAPLESS" is a Polled device that maps no host memory. "UNTIMED" is a Polled
-    device that times no work. "BOUNDED" is a Polled device of 2{^ 20} bytes of
-    [Device] memory, its budget, which reports its capacity. "FAULTY" is a
-    device whose next fallible call faults with "the agent's device faulted",
-    which loses it. "METAL" is the machine's Metal GPU, an error off a Mac or
-    without one. "NONE" is an opener that fails with "no such hardware".
-    "COLLECT" runs a full major collection and opens no device. "RAISE" is an
-    opener that raises [Failure "the opener raised"]. "LOUD" prints "opening
-    LOUD" and opens no device. *)
+    is a Polled device whose [Device] memory the host does not address. "GATED"
+    is such a device, which mode "gated" gates. "MAPLESS" is a Polled device
+    that maps no host memory. "UNTIMED" is a Polled device that times no work.
+    "BOUNDED" is a Polled device of 2{^ 20} bytes of [Device] memory, its
+    budget, which reports its capacity. "FAULTY" is a device whose next fallible
+    call faults with "the agent's device faulted", which loses it. "METAL" is
+    the machine's Metal GPU, an error off a Mac or without one. "NONE" is an
+    opener that fails with "no such hardware". "COLLECT" runs a full major
+    collection and opens no device. "RAISE" is an opener that raises
+    [Failure "the opener raised"]. "LOUD" prints "opening LOUD" and opens no
+    device. *)

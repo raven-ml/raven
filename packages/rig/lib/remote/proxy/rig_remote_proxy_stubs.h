@@ -230,7 +230,6 @@ struct rig_remote_dev {
   uint64_t handed;       /* the last value handed over */
   uint64_t first;        /* [handed] at its make: while [handed] is still
                             it, no frame or wait names the proxy's values */
-  uint64_t written;      /* the last value that copies into local memory */
   uint64_t flying;       /* bytes of [flights] */
   int stopped; /* its stop ran: the word takes [handed] once no copy's
                   bytes may land */

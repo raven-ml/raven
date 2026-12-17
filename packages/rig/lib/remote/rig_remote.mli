@@ -105,19 +105,20 @@ val read_key : string -> (key, string) result
       value.
 
     So work submitted to a machine follows, on that machine, all the work
-    submitted to it before, whichever of its devices runs it. rig orders
-    work and host access by the memory they use across machines as on one
-    ({!Rig}), and a proxy reports a copy into this process's memory reached
-    once its bytes are there. A wait between two devices of one machine
-    costs the controller nothing unless the submission copies from this
-    process's memory.
+    submitted to it before, whichever of its devices runs it. rig orders work
+    and host access by the memory they use across machines as on one ({!Rig}),
+    and a proxy reports a copy into this process's memory reached once its bytes
+    are there. A wait between two devices of one machine costs the controller
+    nothing unless the submission copies bytes from this process's memory that
+    the other device's work writes there.
 
-    A submit returns once its message is sent. It blocks while the
-    connection sends an earlier message, while its device has more than
-    64 MiB of work not yet reported reached, and, before a copy from this
-    process's memory, until the work that copy follows is done. Making a
-    buffer, borrowing one and opening devices each take a round trip to the
-    agent.
+    A submit returns once its message is sent. It blocks while the connection
+    sends an earlier message, while its device has more than 64 MiB of work not
+    yet reported reached, and, before a copy from this process's memory, until
+    the bytes that work it follows writes there have come. Work on the machine
+    that uses the copy's destination does not hold it, such as a run that reads
+    an input the copy replaces. Making a buffer, borrowing one and opening
+    devices each take a round trip to the agent.
 
     A rail carries its bytes over TCP, on the job's connection between its
     two machines' processes. {!Rig.Buffer.copy} between devices of two other

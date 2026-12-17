@@ -120,14 +120,15 @@ val capability : t -> Rig_remote_abi.t
     parts, copies with their sides' handles and offsets, words with their words.
     It sends after the message the link is sending, and returns once its message
     is sent, so it also waits for the peer to take its bytes. Before a
-    submission with a copy from this process's memory, it waits until the work
-    the submission follows is done here: the timeline word of each proxy it
-    waits on reaches the wait's value, and [d]'s own word the last of [d]'s
-    values with a copy into this process's memory. It then sends the copies'
-    bytes from that memory, so the bytes they copy are final, and holds the
-    submitting thread while they cross the link: in place where a copy's rows
-    lie end to end, and otherwise packed into memory of its own, which it
-    allocates for the call.
+    submission with a copy from this process's memory, it waits until the bytes
+    of every copy of the link, of any of its proxies, that writes between the
+    first and the last byte the copy reads have come. It waits for no other work
+    the submission follows: the agent runs it before, and rig waits for work
+    outside the link before it calls [submit]. It then sends the copies' bytes
+    from that memory, so the bytes they copy are final, and holds the submitting
+    thread while they cross the link: in place where a copy's rows lie end to
+    end, and otherwise packed into memory of its own, which it allocates for the
+    call.
 
     [submit] returns [RIG_COMMITTED] once its message is sent. It returns
     [RIG_FAILED] with the job's root cause if the job has failed, with
@@ -145,11 +146,11 @@ val capability : t -> Rig_remote_abi.t
     and the agent releases it once the work submitted before no longer needs
     it. It does nothing for a word.
 
-    {!locate} of memory is the object's id as its [handle], which [submit]
-    sends as a copy's side, with no [address] and no [host]. Of a word it is
-    [Some i] as its [address], [i] the id of the word's device on the agent,
-    which a wait's [at] carries and [submit] sends as the device to wait on;
-    the word's host address as its [host]; and [0n] as its [handle].
+    {!locate} of memory is the object's id as its [handle], which [submit] sends
+    as a copy's side, with no [address] and no [host]. Of a word it is [Some i]
+    as its [address], [i] the id of the word's device on the agent, which a
+    wait's [at] carries and the agent's order makes needless to send; the word's
+    host address as its [host]; and [0n] as its [handle].
 
     {!peer}[ d d'] is [true] iff [d] and [d'] are proxies of one link and the
     agent's device of [d] reaches the own memory of [d']'s, as the account

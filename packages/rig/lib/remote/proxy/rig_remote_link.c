@@ -1054,6 +1054,8 @@ static int recv_bytes(struct rig_remote_link *l, uint64_t n, struct reader *rd) 
   d->locals = c->next;
   if (d->locals == NULL) d->locals_last = NULL;
   rig_remote_settle(d);
+  /* A hand-over that reads these bytes may wait for them. */
+  pthread_cond_broadcast(&l->cv);
   pthread_mutex_unlock(&l->mu);
   free(c);
   return r;

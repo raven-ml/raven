@@ -99,6 +99,58 @@ let empty_input () =
   same ~msg:"on the agent" (runs (Array.of_list (polled h)));
   equal ~msg:"the job's failure" (option string) None (Rig_remote.failed j)
 
+(* Uploads *)
+
+let gated_device h =
+  List.hd (require_ok ~pp:Format.pp_print_string (Rig_remote.devices h "GATED"))
+
+(* Holds the agent's order at the gate, with a fill of a GATED buffer. *)
+let hold_order held tell =
+  tell "gate" "gated";
+  ignore (Rig.Buffer.submit_fill held 'g');
+  tell "asleep" "asleep"
+
+let start_copy src dst =
+  let n = Rig.Buffer.length src in
+  ignore
+    (Rig.Buffer.submit_copy ~src ~dst
+       [|
+         {
+           Rig.Buffer.src_offset = 0;
+           dst_offset = 0;
+           width = n;
+           rows = 1;
+           src_pitch = n;
+           dst_pitch = n;
+         };
+       |])
+
+(* A copy from this process's memory returns while work it follows on the
+   machine is held: the work of another device on its destination, and a copy of
+   its own device into other bytes of the memory it reads. One that reads bytes
+   a held copy writes here sends those bytes. *)
+let upload () =
+  with_gated @@ fun j tell ->
+  let h = List.hd (Rig_remote.hosts j) in
+  let ds = Array.of_list (polled h) in
+  let x = far_of_string ds.(0) (String.make 8 'x') in
+  let y = Rig.Buffer.create ds.(0) 8 and z = Rig.Buffer.create ds.(0) 8 in
+  let y' = require_some (Rig.Buffer.borrow ds.(1) y) in
+  let here = Rig.Buffer.of_string (String.make 8 '-' ^ String.make 8 'u') in
+  let part first = Rig.Buffer.view here ~first ~length:8 in
+  let held = Rig.Buffer.create (gated_device h) 8 in
+  hold_order held tell;
+  ignore (Rig.Buffer.submit_fill y' 'f');
+  start_copy x (part 0);
+  start_copy (part 8) y;
+  let reached = Rig.Buffer.reached y Read in
+  let follows = Thread.create (fun () -> start_copy (part 0) z) () in
+  tell "open" "opened";
+  Thread.join follows;
+  equal ~msg:"reached while the order is held" bool false reached;
+  equal ~msg:"over the fill" string (String.make 8 'u') (read y);
+  equal ~msg:"through this process" string (String.make 8 'x') (read z)
+
 (* A run's answer is the host's point, reached once the run's work there is
    done. *)
 let host_point () =
@@ -521,6 +573,70 @@ let loaded_rail_ends () =
       String.get_int64_le (read arrived) 0 >= 1L);
   equal ~msg:"the received word" string (le64 42) (read bytes)
 
+(* Two machines' runs that wait for each other's bytes end though a copy from
+   this process's memory lies between them: the first machine's run waits for
+   the word the second's sends, its output is copied here and its next input
+   from here, all before the second's run is submitted. *)
+let crossed_runs () =
+  with_job ~n:2 @@ fun j _ ->
+  let hs = Array.of_list (Rig_remote.hosts j) in
+  let receiver = hs.(0) and sender = hs.(1) in
+  let rail =
+    require_ok ~pp:Format.pp_print_string
+      ((host_record sender).rail
+         (Some (host_record receiver))
+         ~send:[| { Rig_remote_abi.src = 0; dst = 0; length = 16 } |]
+         ~receive:[||])
+  in
+  (* test/fixtures' [waiting] spins until the inbound area's first word is set,
+     for longer than the test takes, so that a run the sender's never reaches
+     ends and leaves 0 in input 0. *)
+  let receiving =
+    {
+      G.devices = [| Rig.arch receiver |];
+      memory = [| G.Rail { rail = rail.id; area = Inbound } |];
+      images = [| host_image 0 "waiting" |];
+      inputs = [| { G.device = 0; bytes = 8 }; { G.device = 0; bytes = 8 } |];
+      ints = 0;
+      steps =
+        [|
+          G.Submit
+            {
+              device = 0;
+              slots = [| G.Memory { memory = 0; offset = 0; length = 16 } |];
+              parts =
+                [|
+                  launch ~image:0 ~groups:(fixed 1) "waiting"
+                    (le64 0 ^ le64 (1 lsl 36))
+                    [| ref_ Write 0 0 |];
+                |];
+            };
+          G.Move
+            {
+              src = G.Memory { memory = 0; offset = 0; length = 8 };
+              src_offset = fixed 0;
+              dst = G.Input 0;
+              dst_offset = fixed 0;
+              length = 8;
+            };
+        |];
+    }
+  in
+  let load t h = require_ok ~pp:Format.pp_print_string (G.load t [| h |]) in
+  let receive = load receiving receiver in
+  let send = load (rail_sender sender rail.id) sender in
+  let out = far_of_string receiver (le64 0) in
+  let next = far_of_string receiver (le64 0) in
+  let here = Rig.Buffer.of_string (le64 0) in
+  ignore (G.run receive { inputs = [| out; next |]; ints = [||] });
+  start_copy out here;
+  start_copy (Rig.Buffer.of_string (le64 7)) next;
+  ignore (G.run send { inputs = [||]; ints = [| 42 |] });
+  Rig.Buffer.wait here Read;
+  equal ~msg:"the word the second sent" string (le64 42) (read_host here);
+  equal ~msg:"the next input" string (le64 7) (read next);
+  ignore (Sys.opaque_identity rail)
+
 (* An end that nothing reaches has no reader: a transfer that arrives at it is
    discarded, and the job goes on. Here the agent's program keeps its end and
    sends after this process's end was collected. Once the agent reads its [sent]
@@ -770,6 +886,14 @@ let () =
            same_bytes;
          test "a run on an agent takes an input of no bytes, as one here"
            empty_input;
+         test
+           "a copy from this process's memory waits only for copies into the \
+            bytes it reads"
+           upload;
+         test
+           "runs that wait for each other's bytes end with a copy from this \
+            process between them"
+           crossed_runs;
          test "a run on an agent is a point of its machine's host" host_point;
          test
            "a time on an agent has each step's duration there, and refuses a \

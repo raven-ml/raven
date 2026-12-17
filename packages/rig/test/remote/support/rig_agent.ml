@@ -77,6 +77,49 @@ let hidden () =
   opened := d :: !opened;
   Ok [ d ]
 
+(* GATED's Polled device, for mode "gated"'s commands. The host does not address
+   its memory, so a fill of it runs on its queue and sleeps. *)
+let gated_dev = Atomic.make None
+
+let gated () =
+  let d, p = Rig_support.Polled.open_ ~host_visible:false "GATED:0" in
+  Atomic.set gated_dev (Some p);
+  opened := d :: !opened;
+  Ok [ d ]
+
+(* Runs the commands of mode "gated" from stdin until its end, each on GATED's
+   device, which must be open. *)
+let gating () =
+  let module P = Rig_support.Polled in
+  let dev () =
+    match Atomic.get gated_dev with
+    | Some p -> p
+    | None -> fail "GATED is not open"
+  in
+  let rec asleep p =
+    if P.sleepers p = 0 then begin
+      Thread.delay 0.001;
+      asleep p
+    end
+  in
+  let rec take () =
+    match In_channel.input_line stdin with
+    | Some "gate" ->
+        P.gate (dev ());
+        print_endline "gated";
+        take ()
+    | Some "asleep" ->
+        asleep (dev ());
+        print_endline "asleep";
+        take ()
+    | Some "open" ->
+        P.open_gate (dev ());
+        print_endline "opened";
+        take ()
+    | Some _ | None -> ()
+  in
+  take ()
+
 let mapless () =
   let d, _ = Rig_support.Polled.open_ ~maps_host:false "MAPLESS:0" in
   opened := d :: !opened;
@@ -119,6 +162,7 @@ let kinds =
     ("DISK", fun () -> Ok [ Rig_disk.device ]);
     ("FAULTY", faulty);
     ("HIDDEN", hidden);
+    ("GATED", gated);
     ("MAPLESS", mapless);
     ("UNTIMED", untimed);
     ("BOUNDED", bounded);
@@ -279,6 +323,7 @@ let main () =
         | Ok a -> (a, relayed (Rig_remote.port a))
     in
     if mode = "crowded" then ignore (Thread.create crowding ());
+    if mode = "gated" then ignore (Thread.create gating ());
     let helper =
       if mode <> "helper" then None
       else
