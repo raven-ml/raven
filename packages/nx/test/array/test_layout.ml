@@ -444,8 +444,7 @@ let test_no_allocation () =
     (words (fun () -> Bool.to_int (L.is_contiguous l)));
   equal ~msg:"is_distinct" zero 0.
     (words (fun () -> Bool.to_int (L.is_distinct l)));
-  equal ~msg:"equal" zero 0. (words (fun () -> Bool.to_int (L.equal l l')));
-  equal ~msg:"hash" zero 0. (words (fun () -> L.hash l))
+  equal ~msg:"equal" zero 0. (words (fun () -> Bool.to_int (L.equal l l')))
 
 (* Movements *)
 
@@ -686,10 +685,6 @@ let law_equal (a, b) =
 
 let law_equivalence pair = Law.equivalence layout pair
 
-let law_hash (a, b) =
-  cover "equal" (L.equal a b);
-  if L.equal a b then equal int (L.hash a) (L.hash b)
-
 (* [v] on [l]'s own fields, with every extent-1 stride respelled. *)
 let respell l =
   let s = L.shape l in
@@ -698,9 +693,7 @@ let respell l =
   in
   L.v ~offset:(L.offset l) ~strides s
 
-let law_respelled l =
-  equal layout l (respell l);
-  equal int (L.hash l) (L.hash (respell l))
+let law_respelled l = equal layout l (respell l)
 
 let other_shapes =
   [
@@ -939,8 +932,8 @@ let tests =
           [ -1; 2; min_int; max_int ]
           test_axis_refuses;
         test
-          "refusal of a layout's shape, queries, flags, equal and hash \
-           allocate nothing"
+          "refusal of a layout's shape, queries, flags and equal allocate \
+           nothing"
           test_no_allocation;
       ];
     group "span"
@@ -1003,7 +996,6 @@ let tests =
           "v of a layout's fields is the layout, whatever its extent-1 strides"
           any_layout law_respelled;
       ];
-    prop "equal layouts hash alike" similar law_hash;
     test "pp shows shape, strides and offset" test_pp;
   ]
 

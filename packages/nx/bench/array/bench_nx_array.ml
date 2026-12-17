@@ -221,8 +221,6 @@ let layout_rows =
       row "equal-4"
         (fun () -> (L.contiguous rank4, L.contiguous rank4))
         (fun (a, b) -> L.equal a b);
-      Thumper.bench ~budgets:no_alloc "hash-4" (fun () ->
-          L.hash (Thumper.black_box l));
       Thumper.bench ~budgets:no_alloc "dim-4" (fun () ->
           let l = Thumper.black_box l in
           L.dim l 0 + L.dim l 1 + L.dim l 2 + L.dim l 3 + L.rank l);

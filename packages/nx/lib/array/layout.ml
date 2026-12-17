@@ -73,15 +73,6 @@ let equal l l' =
      && ints_equal l.shape l'.shape
      && ints_equal l.strides l'.strides
 
-(* The fields [equal] compares, mixed into one int: no tuple to hash. *)
-let hash l =
-  let h = ref l.offset in
-  for i = 0 to rank l - 1 do
-    h := (!h * 31) + unsafe_dim l i;
-    h := (!h * 31) + unsafe_stride l i
-  done;
-  Hashtbl.hash !h
-
 (* Building *)
 
 let negative fn = invalid_argf "%s: the layout reaches a negative position" fn

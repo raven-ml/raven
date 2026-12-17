@@ -147,9 +147,5 @@ val equal : t -> t -> bool
     offset: by the canonical form, iff they have one shape and map every index
     to the same position. It allocates nothing. *)
 
-val hash : t -> int
-(** [hash l] is a hash of [l] such that [equal l l'] implies [hash l = hash l'].
-    It allocates nothing. *)
-
 val pp : Format.formatter -> t -> unit
 (** [pp] formats a layout's shape, strides and offset. *)
