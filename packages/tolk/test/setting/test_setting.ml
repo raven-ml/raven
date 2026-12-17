@@ -96,9 +96,7 @@ let role = "TOLK_TEST_SETTING_ROLE"
 
 type ended = { status : Unix.process_status; out : string; err : string }
 
-(* [child ~env part args] plays [part] with [args] in an environment where each
-   [(name, Some v)] of [env] is set and each [(name, None)] unset. *)
-let child ?(env = []) part args =
+let child env =
   let unchanged binding =
     match String.index_opt binding '=' with
     | Some i -> not (List.mem_assoc (String.sub binding 0 i) env)
@@ -107,7 +105,7 @@ let child ?(env = []) part args =
   let set =
     List.filter_map
       (fun (k, v) -> Option.map (fun v -> k ^ "=" ^ v) v)
-      ((role, Some part) :: env)
+      ((role, Some "values") :: env)
   in
   let environment =
     Array.of_list
@@ -116,7 +114,7 @@ let child ?(env = []) part args =
   let out = temp_file () and err = temp_file () in
   let fd file = Unix.openfile file [ Unix.O_WRONLY ] 0 in
   let out_fd = fd out and err_fd = fd err in
-  let argv = Array.of_list (Sys.executable_name :: args) in
+  let argv = [| Sys.executable_name |] in
   let pid =
     Unix.create_process_env Sys.executable_name argv environment Unix.stdin
       out_fd err_fd
@@ -140,7 +138,7 @@ let status =
 (* The library settings' values a child started with [env] holds, each as
    [defaults] prints it, and [PARALLEL]'s. *)
 let values_at_start env =
-  let ended = child ~env "values" [] in
+  let ended = child env in
   equal ~msg:ended.err status (Unix.WEXITED 0) ended.status;
   let entry line =
     match String.index_opt line '\t' with
@@ -162,7 +160,7 @@ let read_at_start env expected =
 (* A program that raises at start-up exits 2, as OCaml's runtime does on an
    uncaught exception. *)
 let fails_at_start ~sub env =
-  let ended = child ~env "values" [] in
+  let ended = child env in
   equal status (Unix.WEXITED 2) ended.status;
   contains ~sub:"Invalid_argument" ended.err;
   contains ~sub ended.err
@@ -172,40 +170,6 @@ let at_defaults =
   lazy
     (values_at_start
        (("PARALLEL", None) :: List.map (fun d -> (key d, None)) defaults))
-
-(* Settings of each kind, declared from a variable by name, each value shown as
-   the golden writes it. *)
-let kinds =
-  [
-    ("int", fun key -> string_of_int (Setting.value (int_setting key)));
-    ( "float",
-      fun key ->
-        Format.asprintf "%a" Dtype.pp_const
-          (`Float (Setting.value (float_setting key))) );
-    ("string", fun key -> Setting.value (Setting.string ~reach:Process key "d"));
-    ( "int_option",
-      fun key ->
-        match Setting.value (Setting.int_option ~reach:Process key) with
-        | Some n -> string_of_int n
-        | None -> "None" );
-  ]
-
-let empty = "TOLK_TEST_EMPTY_VARIABLE"
-
-(* [read_empty kind] is the value a [kind] setting reads from an empty variable,
-   shown. The variable is bound in a child's environment, since on Windows a
-   process that sets a variable to the empty string unbinds it. *)
-let read_empty kind =
-  let ended = child ~env:[ (empty, Some "") ] "declare" [ kind ] in
-  if ended.status = Unix.WEXITED 0 then ended.out
-  else failwith ("the child failed: " ^ ended.err)
-
-let play = function
-  | "values" ->
-      List.iter (fun d -> Printf.printf "%s\t%s\n" (key d) (current d)) defaults;
-      Printf.printf "PARALLEL\t%d\n" (value Setting.parallel)
-  | "declare" -> print_string (List.assoc Sys.argv.(1) kinds empty)
-  | role -> failwith ("unknown role " ^ role)
 
 (* The environment *)
 
@@ -296,15 +260,13 @@ let raised cell =
 (* Goldens hold arbitrary text as OCaml string literals. *)
 let literal cell = Scanf.sscanf cell "%S%!" Fun.id
 
-(* [reads ~kind make w of_cell column cell] checks the row [cell] of env.golden:
-   a setting made by [make] from a variable holding the row's input holds the
+(* [reads make w of_cell column cell] checks the row [cell] of env.golden: a
+   setting made by [make] from a variable holding the row's input holds the
    value of [column], or refuses the input where the golden raised. *)
-let reads ~kind make w of_cell column cell =
+let reads make w of_cell column cell =
   let input = literal (cell "input") and expected = cell column in
-  match (input, raised expected) with
-  | "", _ -> equal string expected (read_empty kind)
-  | _, true -> refuses (fun () -> declared_with (Some input) make)
-  | _, false -> equal w (of_cell expected) (declared_with (Some input) make)
+  if raised expected then refuses (fun () -> declared_with (Some input) make)
+  else equal (w input) (of_cell expected) (declared_with (Some input) make)
 
 (* An empty variable reads as unset, where tinygrad's reads [""] and raises for
    a number. *)
@@ -316,7 +278,7 @@ let int_ =
       group "reads a variable as its golden states"
         [
           Golden.cases ~differs "env.golden"
-            (reads ~kind:"int" int_setting int int_of_string "int");
+            (reads int_setting (Fun.const int) int_of_string "int");
         ];
       test "starts from its default when its variable is unset" (fun () ->
           equal int 5
@@ -357,13 +319,14 @@ let bool_ =
 (* The float a decimal reads as: the nearest, but on Windows, whose C library
    may read a decimal that no float equals as a neighbour of the nearest, that
    or a neighbour. *)
-let as_read =
+let as_read input =
   let near x y =
     Float.equal x y
     || Float.equal (Float.succ x) y
     || Float.equal (Float.pred x) y
   in
-  if Sys.win32 then Testable.make ~pp:(Testable.pp float_exact) ~equal:near
+  if Sys.win32 && input <> "" then
+    Testable.make ~pp:(Testable.pp float_exact) ~equal:near
   else float_exact
 
 let float_ =
@@ -372,7 +335,7 @@ let float_ =
       group "reads a variable as its golden states"
         [
           Golden.cases ~differs "env.golden"
-            (reads ~kind:"float" float_setting as_read float_of_string "float");
+            (reads float_setting as_read float_of_string "float");
         ];
       cases "reads a decimal that a float equals as that float"
         ~id:(fun (input, _) -> Printf.sprintf "%S" input)
@@ -401,7 +364,7 @@ let string_ =
       test "is its variable as written" (fun () ->
           equal string " x " (declared_with (Some " x ") word));
       test "starts from its default when its variable is empty" (fun () ->
-          equal string "d" (read_empty "string"));
+          equal string "d" (declared_with (Some "") word));
       test "starts from its default when its variable is unset" (fun () ->
           equal string "d" (declared_with None word));
     ]
@@ -415,7 +378,7 @@ let int_option =
       test "is None for an unset variable" (fun () ->
           equal (option int) None (declared_with None opt));
       test "is None for an empty variable" (fun () ->
-          equal string "None" (read_empty "int_option"));
+          equal (option int) None (declared_with (Some "") opt));
     ]
 
 let key_ =
@@ -935,6 +898,10 @@ let library_settings =
           equal (option string)
             (Some (shown d))
             (List.assoc_opt (key d) (Lazy.force at_defaults)));
+      (* On Windows setting a variable to "" unbinds it. Pass actual empty
+         bindings in the child's initial environment. *)
+      test "hold their defaults when their variables are empty" (fun () ->
+          read_at_start (List.map (fun d -> (key d, Some "")) defaults) defaults);
       test
         "parallel is between 1 and the domains the runtime recommends when \
          PARALLEL is unset" (fun () ->
@@ -992,7 +959,10 @@ let library_settings =
 
 let () =
   match Sys.getenv_opt role with
-  | Some r -> play r
+  | Some "values" ->
+      List.iter (fun d -> Printf.printf "%s\t%s\n" (key d) (current d)) defaults;
+      Printf.printf "PARALLEL\t%d\n" (value Setting.parallel)
+  | Some r -> failwith ("unknown role " ^ r)
   | None ->
       exit
         (run "Tolk.Setting"
