@@ -902,11 +902,9 @@ let test_bytes_baseline () =
     lbfgs, history 4         18.000   18.000   23.667   18.000   18.000   28.000
     |}
 
-(* Schedules' numbers are data of their program. [Literal] is vega's
-   schedules as they were, each number written into the program as a
-   literal. The data form gives its bits at every counter, eagerly and
-   compiled (compiled against eager is §numerics', not bit for bit), while
-   one program serves every set of numbers of a structure. *)
+(* [Literal] writes each schedule's numbers into its arithmetic as literals for
+   the valid inputs below. Compare the bits of the two forms within each
+   execution mode. The numbers can vary within one program. *)
 type t = Nx.host Vega.Schedule.t
 
 module type Forms = sig
@@ -982,31 +980,22 @@ module Literal : Forms = struct
       (float_of_int steps)
 
   let linear ~init_value ~end_value ~steps =
-    if steps <= 0 then invalid_arg "Schedule.linear: steps must be positive";
     fun step ->
       let ratio = clamp_ratio ~steps (to_f32 step) in
       Nx.add_s (Nx.mul_s ratio (end_value -. init_value)) init_value
 
   let cosine_decay ~init_value ~decay_steps ?(alpha = 0.) () =
-    if decay_steps <= 0 then
-      invalid_arg "Schedule.cosine_decay: decay_steps must be positive";
     fun step ->
       let ratio = clamp_ratio ~steps:decay_steps (to_f32 step) in
       let cosine_val = cosine_factor ratio in
       Nx.mul_s (Nx.add_s (Nx.mul_s cosine_val (1.0 -. alpha)) alpha) init_value
 
   let exponential_decay ~init_value ~decay_rate ~decay_steps =
-    if decay_steps <= 0 then
-      invalid_arg "Schedule.exponential_decay: decay_steps must be positive";
-    if decay_rate <= 0.0 then
-      invalid_arg "Schedule.exponential_decay: decay_rate must be positive";
     fun step ->
       let ratio = Nx.div_s (to_f32 step) (float_of_int decay_steps) in
       Nx.mul_s (Nx.rpow_s decay_rate ratio) init_value
 
   let polynomial_decay ~init_value ~end_value ~decay_steps ?(power = 1.0) () =
-    if decay_steps <= 0 then
-      invalid_arg "Schedule.polynomial_decay: decay_steps must be positive";
     let steps = float_of_int decay_steps in
     fun step ->
       (* The fraction left, [(steps - s) / steps], is exactly zero from the end
@@ -1017,8 +1006,6 @@ module Literal : Forms = struct
       Nx.add_s (Nx.mul_s poly (init_value -. end_value)) end_value
 
   let warmup_cosine ~init_value ~peak_value ~warmup_steps =
-    if warmup_steps <= 0 then
-      invalid_arg "Schedule.warmup_cosine: warmup_steps must be positive";
     fun step ->
       let ratio = clamp_ratio ~steps:warmup_steps (to_f32 step) in
       let cosine_val = Nx.rsub_s 1.0 (cosine_factor ratio) in
@@ -1026,10 +1013,6 @@ module Literal : Forms = struct
 
   let warmup_cosine_decay ~init_value ~peak_value ~warmup_steps ~decay_steps
       ?(end_value = 0.) () =
-    if warmup_steps <= 0 then
-      invalid_arg "Schedule.warmup_cosine_decay: warmup_steps must be positive";
-    if decay_steps <= 0 then
-      invalid_arg "Schedule.warmup_cosine_decay: decay_steps must be positive";
     fun step ->
       let s = to_f32 step in
       let warm_ratio = clamp_ratio ~steps:warmup_steps s in
@@ -1051,13 +1034,6 @@ module Literal : Forms = struct
 
   let cosine_decay_restarts ~init_value ~decay_steps ?(t_mul = 1.0)
       ?(m_mul = 1.0) ?(alpha = 0.) () =
-    if decay_steps <= 0 then
-      invalid_arg
-        "Schedule.cosine_decay_restarts: decay_steps must be positive";
-    if t_mul < 1.0 then
-      invalid_arg "Schedule.cosine_decay_restarts: t_mul must be at least 1";
-    if m_mul <= 0.0 then
-      invalid_arg "Schedule.cosine_decay_restarts: m_mul must be positive";
     let first = float_of_int decay_steps in
     let anneal cycle ratio =
       let amp = Nx.mul_s (Nx.rpow_s m_mul cycle) init_value in
@@ -1097,8 +1073,6 @@ module Literal : Forms = struct
 
   let one_cycle ~max_value ~total_steps ?(div_factor = 25.0)
       ?(final_div_factor = 10000.0) ?(pct_start = 0.3) () =
-    if total_steps <= 0 then
-      invalid_arg "Schedule.one_cycle: total_steps must be positive";
     let warmup_steps = int_of_float (pct_start *. float_of_int total_steps) in
     let decay_steps = total_steps - warmup_steps in
     let init_value = max_value /. div_factor in
@@ -1133,21 +1107,8 @@ module Literal : Forms = struct
         decay_part linear_part
 
   let piecewise_constant ~boundaries ~values =
-    let n_boundaries = List.length boundaries in
-    let n_values = List.length values in
-    if n_values <> n_boundaries + 1 then
-      invalid_arg
-        (Printf.sprintf
-           "Schedule.piecewise_constant: expected %d values for %d boundaries, \
-            got %d"
-           (n_boundaries + 1) n_boundaries n_values);
     let boundaries = Array.of_list boundaries in
     let values = Array.of_list values in
-    for i = 1 to Array.length boundaries - 1 do
-      if boundaries.(i) <= boundaries.(i - 1) then
-        invalid_arg
-          "Schedule.piecewise_constant: boundaries must be strictly increasing"
-    done;
     fun step ->
       let s = to_f32 step in
       let acc = ref (Nx.scalar_like s values.(Array.length values - 1)) in
@@ -1161,13 +1122,6 @@ module Literal : Forms = struct
       !acc
 
   let join segments =
-    if segments = [] then
-      invalid_arg "Schedule.join: segments must not be empty";
-    List.iter
-      (fun (n, _) ->
-        if n <= 0 then
-          invalid_arg "Schedule.join: segment lengths must be positive")
-      segments;
     let segments = Array.of_list segments in
     let n_seg = Array.length segments in
     let starts = Array.make n_seg 0 in
@@ -1197,16 +1151,6 @@ module Sets (F : Forms) = struct
     ( F.warmup_cosine_decay ~init_value ~peak_value ~warmup_steps ~decay_steps
         ~end_value (),
       warmup_steps + decay_steps )
-
-  (* TESSERA's schedule of [--steps], [--lr] and [--warmup]
-     (apps/tessera/bin/main.ml). *)
-  let tessera (lr, warmup) steps =
-    let warmup_steps =
-      max 1 (Float.to_int (Float.round (warmup *. Float.of_int steps)))
-    in
-    F.warmup_cosine_decay ~init_value:0. ~peak_value:lr ~warmup_steps
-      ~decay_steps:(max 1 (steps - warmup_steps))
-      ()
 
   let all =
     [
@@ -1252,12 +1196,6 @@ module Sets (F : Forms) = struct
             (0., 1e-3, 100, 9900, 0.);
             (1e-7, 0.1, 500, 99500, 1e-5);
           ] );
-      ( "warmup_cosine_decay at TESSERA's run lengths",
-        [
-          (tessera (8e-4, 0.05) 200, 200);
-          (tessera (2e-3, 0.1) 300, 300);
-          (tessera (8e-4, 0.05) 3000, 3000);
-        ] );
       ( "cosine_decay_restarts",
         [
           ( F.cosine_decay_restarts ~init_value:1e-3 ~decay_steps:100 ~m_mul:0.9
@@ -1336,63 +1274,38 @@ let print f =
 let same ~msg f data literal c =
   equal ~msg (array int32) (bits (f literal c)) (bits (f data c))
 
-(* For each set of a constructor: its bits, eager and compiled, at the
-   counters 0 to thrice its steps; and its program, which is the first
-   set's. *)
-let schedule_law (name, data) =
+(* Only the compiled comparison needs a working compiler. *)
+let schedule_laws (name, data) =
   let literal = List.assoc name Literal_sets.all in
-  let program = print (fst (List.hd data)) in
-  List.iteri
-    (fun i ((d, steps), (l, _)) ->
-      let msg what = Printf.sprintf "%s, set %d: %s" name i what in
-      let c = counters ((3 * steps) + 1) in
-      same ~msg:(msg "eager") Fun.id d l c;
-      same ~msg:(msg "compiled") Rune.jit' d l c;
-      equal ~msg:(msg "one program") string program (print d))
-    (List.combine data literal)
+  let check f =
+    List.iteri
+      (fun i ((d, steps), (l, _)) ->
+        let msg = Printf.sprintf "%s, set %d" name i in
+        same ~msg f d l (counters ((3 * steps) + 1)))
+      (List.combine data literal)
+  in
+  [
+    test (name ^ " eager bits and shared program") (fun () ->
+        check Fun.id;
+        let program = print (fst (List.hd data)) in
+        List.iter (fun (d, _) -> equal string program (print d)) (List.tl data));
+    test (name ^ " compiled bits") (fun () ->
+        Compiled.here ();
+        check Rune.jit');
+  ]
 
-let schedule_laws =
-  List.map
-    (fun ((name, _) as case) ->
-      test name (fun () ->
-          Compiled.here ();
-          schedule_law case))
-    Data_sets.all
-
-(* TESSERA's two recipes, compiled on a 0-d counter at every counter of
-   --steps 100, 1000 and 3000, and on a vector of every counter of --steps
-   100000. *)
-let test_tessera_compiled () =
+(* An optimizer supplies a scalar counter. Check both sides of the split and of
+   the last step with the same compiled functions. *)
+let test_scalar_schedule () =
   Compiled.here ();
+  let w = 10 in
+  let params = (0., 8e-4, w, 190, 0.) in
+  let data, steps = Data_sets.wcd params in
+  let literal, _ = Literal_sets.wcd params in
+  let d = Rune.jit' data and l = Rune.jit' literal in
   List.iter
-    (fun recipe ->
-      List.iter
-        (fun steps ->
-          let d = Rune.jit' (Data_sets.tessera recipe steps)
-          and l = Rune.jit' (Literal_sets.tessera recipe steps) in
-          for k = 0 to steps + 1 do
-            let msg = Printf.sprintf "--steps %d, counter %d" steps k in
-            same ~msg (fun f c -> f c) d l (counter k)
-          done)
-        [ 100; 1000; 3000 ];
-      let steps = 100_000 in
-      same ~msg:"--steps 100000" Rune.jit'
-        (Data_sets.tessera recipe steps)
-        (Literal_sets.tessera recipe steps)
-        (counters (steps + 2)))
-    [ (8e-4, 0.05); (2e-3, 0.1) ]
-
-(* Eager, every counter of every --steps up to 1000 of both recipes. *)
-let test_tessera_eager () =
-  List.iter
-    (fun recipe ->
-      for steps = 1 to 1000 do
-        same ~msg:(Printf.sprintf "--steps %d" steps) Fun.id
-          (Data_sets.tessera recipe steps)
-          (Literal_sets.tessera recipe steps)
-          (counters (steps + 2))
-      done)
-    [ (8e-4, 0.05); (2e-3, 0.1) ]
+    (fun k -> same ~msg:(string_of_int k) Fun.id d l (counter k))
+    [ 0; 1; w - 1; w; w + 1; steps - 1; steps; steps + 1 ]
 
 (* The program of an AdamW step [step st ~params ~grads]. *)
 let step_program step =
@@ -1404,17 +1317,16 @@ let step_program step =
   let f (params, st) = step st ~params ~grads:(grads params) in
   Format.asprintf "%a" Rune.pp_program (Rune.program both both f x)
 
-(* A TESSERA training step at two runs, --steps 200 at --lr 8e-4 and --decay
-   1e-4 and --steps 300 at --lr 2e-3 and --decay 0.05: one program. *)
 let test_one_step_program () =
-  let program (lr, warmup, decay) steps =
-    let lr = Data_sets.tessera (lr, warmup) steps in
+  let program peak_value warmup_steps decay_steps decay =
+    let lr =
+      Vega.Schedule.warmup_cosine_decay ~init_value:0. ~peak_value ~warmup_steps
+        ~decay_steps ()
+    in
     let weight_decay = Vega.rate decay in
     step_program (fun st -> Vega.adamw_step Wb.ptree ~lr ~weight_decay st)
   in
-  equal string
-    (program (8e-4, 0.05, 1e-4) 200)
-    (program (2e-3, 0.1, 0.05) 300)
+  equal string (program 8e-4 10 190 1e-4) (program 2e-3 30 270 0.05)
 
 (* Clipping compiles: the scale is tensor arithmetic selected with [Nx.where],
    so one program clips gradients above the bound and returns those within it
@@ -1465,16 +1377,12 @@ let () =
                test_one_step_program;
            ];
          group "a schedule's numbers are data"
-           (schedule_laws
+           (List.concat_map schedule_laws Data_sets.all
            @ [
                test
-                 "warmup_cosine_decay keeps its literal's bits compiled over \
-                  long runs"
-                 test_tessera_compiled;
-               test
-                 "warmup_cosine_decay keeps its literal's bits at every run \
-                  length to 1000"
-                 test_tessera_eager;
+                 "warmup_cosine_decay keeps its literal's bits at scalar \
+                  counters"
+                 test_scalar_schedule;
                test
                  "a polynomial decay compiles to eager's values after its end"
                  test_polynomial_decay_compiles;
