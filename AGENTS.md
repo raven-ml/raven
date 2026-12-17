@@ -245,6 +245,12 @@ fixed or answered with a reason. A design finding means redesigning before
 landing. An author rejects a finding only after reading the whole function,
 its callers and its history, and gives that evidence.
 
+## Landing
+
+Before landing on main, read main's latest CI run
+(`gh run list -R raven-ml/raven --branch main --limit 1`). While it is red,
+land only a fix of its failure or a revert of the commit that caused it.
+
 ## Commits
 
 - Subject: `type(scope): Imperative summary` (`feat`, `fix`, `perf`,
@@ -263,3 +269,7 @@ own), under the unreleased version, at the top of its `### Package` section.
 Lead with what changed for the user, say why when a fix isn't obvious, name the
 functions or types, and keep it to 1–3 lines with backticks for identifiers.
 No entries for internal refactors, style or test-only changes.
+
+An entry describes a change since the last release. A change to something the
+last release didn't have gets no entry; if it makes an entry wrong, edit that
+entry.
