@@ -434,28 +434,53 @@ let ignorable_edges =
 (* A face that draws every edge with ink. *)
 let edges_face = lazy (face (0x61 :: List.map fst ignorable_edges))
 
+(* The characters of the text of [t]. *)
+let rec chars = function
+  | Str s -> decode s
+  | Cat ts -> List.concat_map chars ts
+  | Style (_, t) -> chars t
+
+let first t = List.nth_opt (chars t) 0
+let is_combining c = 0x300 <= c && c <= 0x36F
+
 (* [t] with default ignorable characters inserted around every string and
-   between its characters. *)
-let rec hide = function
-  | Str s ->
-      let rec chars i acc =
-        if i >= String.length s then List.rev acc
-        else
-          let n = Uchar.utf_decode_length (String.get_utf_8_uchar s i) in
-          chars (i + n) (String.sub s i n :: acc)
-      in
-      Cat
-        [
-          Str "\u{200B}";
-          Str (String.concat "\u{2060}" (chars 0 []));
-          Str "\u{FE0F}";
-        ]
-  | Cat ts -> Cat (Str "\u{E0001}" :: List.map hide ts)
-  | Style (st, t) -> Style (st, hide t)
+   between its characters, except before a mark, which one would keep from its
+   base. [next] is the character after [t]. *)
+let hide t =
+  let before c ig = if Option.exists is_combining c then "" else ig in
+  let rec hide next = function
+    | Str s ->
+        let cs = decode s in
+        let inner =
+          List.mapi
+            (fun i c ->
+              (if i > 0 then before (Some c) "\u{2060}" else "") ^ enc [ c ])
+            cs
+        in
+        Cat
+          [
+            Str (before (first (Str s)) "\u{200B}");
+            Str (String.concat "" inner);
+            Str (before next "\u{FE0F}");
+          ]
+    | Cat ts ->
+        let rec children = function
+          | [] -> []
+          | t :: rest ->
+              let next =
+                Option.fold ~none:next ~some:Option.some (first (Cat rest))
+              in
+              hide next t :: children rest
+        in
+        Cat (Str (before (first (Cat ts)) "\u{E0001}") :: children ts)
+    | Style (st, t) -> Style (st, hide next t)
+  in
+  hide None t
 
 (* Texts where a hidden character sits where it could change the layout: in a
    kerned pair, after a space that hangs, among leading spaces, between CR and
-   LF, and alone. *)
+   LF, and alone; each but the empty one also with a mark, which sets its span
+   through the normalization of marks. *)
 let hidden_examples =
   [
     (Str "AV", 60.);
@@ -463,6 +488,10 @@ let hidden_examples =
     (Str "  x y", 0.);
     (Str "a\r\nb", 60.);
     (Str "", 60.);
+    (Str "AV\u{0302}", 60.);
+    (Str "x\u{0302} ", 60.);
+    (Str "  x\u{0302} y", 0.);
+    (Str "a\u{0302}\r\nb", 60.);
   ]
 
 let ignorables =
@@ -493,6 +522,7 @@ let ignorables =
         "a text sets as it would without its default ignorables"
         (Gen.pair (gen_tree ()) (Gen.float_range 0. 60.))
         (fun (t, width) ->
+          cover "a span with marks" (List.exists is_combining (chars t));
           Law.ignores tree_w layout_w (fun t -> lay ~width (text t)) hide t);
     ]
 
@@ -1260,6 +1290,22 @@ let marks =
         (fun (_, s, expected) ->
           let l = lay ~fonts:[ face [ 0x65; 0x301 ] ] (Text.v s) in
           equal (list close) expected (xs l));
+      (* U+034F COMBINING GRAPHEME JOINER is drawn with no glyph and stops a
+         mark after it from composing with, or being reordered before, the
+         characters before it. *)
+      cases "stay apart across a grapheme joiner" ~id:fst
+        [
+          ("A\u{030A}", [ "\u{00C5}" ]);
+          ("A\u{034F}\u{030A}", [ "A"; "\u{030A}" ]);
+          ("x\u{0302}\u{0323}", [ "x"; "\u{0323}"; "\u{0302}" ]);
+          ("x\u{0302}\u{034F}\u{0323}", [ "x"; "\u{0302}"; "\u{0323}" ]);
+        ]
+        (fun (s, expected) ->
+          equal (list string) expected (texts (lay ~fonts:bundled (Text.v s))));
+      test "stand on their base across a default ignorable" (fun () ->
+          equal layout_w
+            (lay ~fonts:bundled (Text.v "x\u{0302}"))
+            (lay ~fonts:bundled (Text.v "x\u{034F}\u{0302}")));
       cases "compose with their base where a face has the composite"
         ~id:(fun (name, _, _, _) -> name)
         [

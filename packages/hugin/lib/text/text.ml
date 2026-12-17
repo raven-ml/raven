@@ -499,9 +499,9 @@ module Layout = struct
         else set st s e u;
         after_cr := c = 0x0D
       in
-      (* [each f i] is [f] on each character of [chars] from [i] that is not
-         default ignorable. *)
-      let rec each f i =
+      (* [each ~ignorables f i] is [f] on each character of [chars] from [i],
+         default ignorable ones only if [ignorables]. *)
+      let rec each ~ignorables f i =
         if i < String.length chars then begin
           let d = String.get_utf_8_uchar chars i in
           let u = Uchar.utf_decode_uchar d in
@@ -510,8 +510,9 @@ module Layout = struct
               err "size %s of U+%04X is not finite and positive" (Float_print.g s)
                 (Uchar.to_int u);
             f u
-          end;
-          each f (i + Uchar.utf_decode_length d)
+          end
+          else if ignorables then f u;
+          each ~ignorables f (i + Uchar.utf_decode_length d)
         end
       in
       let rec marked i =
@@ -523,11 +524,16 @@ module Layout = struct
       in
       (* Only marks reorder or compose characters, and [set] decomposes a
          character no face has, so a span without a mark is set as decoded. *)
-      if not (marked 0) then each add 0
+      if not (marked 0) then each ~ignorables:false add 0
       else begin
+        (* Default ignorables stay until marks are normalized: they are of class
+           0, so U+034F COMBINING GRAPHEME JOINER keeps marks after it from
+           composing with or moving before the characters before it. *)
         let us = Dynarray.create () in
-        each (Dynarray.add_last us) 0;
-        Array.iter add (normalize ~has (Dynarray.to_array us))
+        each ~ignorables:true (Dynarray.add_last us) 0;
+        Array.iter
+          (fun u -> if not (is_default_ignorable u) then add u)
+          (normalize ~has (Dynarray.to_array us))
       end
     in
     List.iter span text;

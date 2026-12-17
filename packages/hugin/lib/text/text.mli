@@ -115,7 +115,10 @@ module Layout : sig
       character no face has is drawn with glyph [0] of the best-ranked face and
       listed by {!missing}. A default ignorable character (the Unicode 16.0
       [Default_Ignorable_Code_Point] property) is ignored: it is drawn with no
-      glyph and the text is set as if it were absent.
+      glyph and the text is set as if it were absent, except that a mark after
+      it neither composes with nor moves before the characters before it
+      ({!section-marks}): U+034F COMBINING GRAPHEME JOINER is there to keep
+      marks apart.
 
       Faces are not synthesized and characters are not shaped: each is drawn
       with the one glyph its face maps it to, left to right in text order. A
