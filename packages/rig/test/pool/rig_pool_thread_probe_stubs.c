@@ -224,7 +224,8 @@ static int64_t thread_count(void) { return -1; }
 #endif
 
 /* The process's threads before any job, after a job of one thread, after the
-   first job of two, and after jobs of every core. */
+   first job of two, and after jobs of every core, cut into as many chunks: a
+   job runs on no more threads than it has chunks. */
 static void child_threads(int64_t *v) {
   int cores = rig_pool_cores();
   v[0] = thread_count();
@@ -232,8 +233,8 @@ static void child_threads(int64_t *v) {
   v[1] = thread_count();
   run_job(2, 1000, 10, nothing, NULL);
   v[2] = thread_count();
-  run_job(cores, 1000, 100, nothing, NULL);
-  run_job(cores, 1000, 100, nothing, NULL);
+  run_job(cores, 10 * (int64_t)cores, cores, nothing, NULL);
+  run_job(cores, 10 * (int64_t)cores, cores, nothing, NULL);
   v[3] = thread_count();
 }
 
@@ -255,7 +256,9 @@ static void child_grown(int64_t *v) {
   v[4] = thread_count();
 }
 
-#define CHILD_UNITS 1000
+/* The units of the jobs that count them: at least the CPUs Linux runs on
+   (NR_CPUS is at most 8192), so that a job of a chunk per core has them. */
+#define CHILD_UNITS 8192
 
 static _Atomic int child_units[CHILD_UNITS];
 
@@ -298,10 +301,11 @@ static int64_t units_cleared(void) {
   return n;
 }
 
-/* [units_not_once ()] runs a job on every core and is the units it did not
-   run once, which it then clears. */
+/* [units_not_once ()] runs a job on every core, of a chunk per core, and is
+   the units it did not run once, which it then clears. */
 static int64_t units_not_once(void) {
-  run_job(rig_pool_cores(), CHILD_UNITS, 37, count_alone, NULL);
+  int cores = rig_pool_cores();
+  run_job(cores, CHILD_UNITS, cores, count_alone, NULL);
   return units_cleared();
 }
 
