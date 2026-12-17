@@ -1274,17 +1274,7 @@ let start_call ~gpu ?columns name ~bases:((bx, bd) as bases) =
   if not (line bx && line bd) then invalid_arg (name ^ ": bases");
   start ~gpu ?columns ~bases name
 
-let line_offset b =
-  if Rig.Buffer.aligned b ~at:0 Plan.line then 0
-  else begin
-    (* The bytes [x] that bring the first byte onto a line, a bit at a time. *)
-    let x = ref 0 and n = ref 2 in
-    while !n <= Plan.line do
-      if not (Rig.Buffer.aligned b ~at:!x !n) then x := !x + (!n / 2);
-      n := 2 * !n
-    done;
-    (Plan.line - !x) mod Plan.line
-  end
+let line_offset b = Rig.Buffer.phase b Plan.line
 
 let plan_c2c ~columns ~gpu ~bases ~axes x ~dst =
   let name = "Fft.c2c" in

@@ -201,10 +201,8 @@ let axpy_on_host prg =
 (* A view of [n] bytes of [b] whose first byte lies [phase] bytes past a
    16-byte boundary. *)
 let view_at_phase b phase n =
-  let rec first j =
-    if Buffer.aligned b ~at:(j - phase) 16 then j else first (j + 1)
-  in
-  Buffer.view b ~first:(first 0) ~length:n
+  let first = (phase - Buffer.phase b 16 + 16) mod 16 in
+  Buffer.view b ~first ~length:n
 
 (* [n] bytes of a buffer of [d] whose first byte lies [phase] bytes past a
    16-byte boundary, holding [bytes] where given. *)

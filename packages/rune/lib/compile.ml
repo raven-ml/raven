@@ -74,18 +74,6 @@ let run_bytes (type v s) (dt : (v, s) D.t) l =
   let first = start * D.bits dt / 8 in
   (first, D.bytes dt (start + n) - first)
 
-(* The bytes by which byte [first] of [b] lies past 16 bytes of memory:
-   [first]'s own where [b] starts on 16 bytes, as memory Nx makes does, and else
-   found a bit at a time from the lowest. *)
-let phase b first =
-  let rec find p k =
-    if k >= alignment then p
-    else if Rig.Buffer.aligned b ~at:(first - p) (2 * k) then find p (2 * k)
-    else find (p + k) (2 * k)
-  in
-  if Rig.Buffer.aligned b ~at:0 alignment then first land (alignment - 1)
-  else find 0 1
-
 (* Where a run starts: [phase] bytes past a multiple of [align]
    ({!Tolk.Ops.type-param_arg}). Each is a value of [every_start], the one at
    index [align - 1 + phase], so that a call makes none. *)
@@ -103,7 +91,9 @@ let start ~align ~phase = every_start.(align - 1 + phase)
 let aligned = start ~align:alignment ~phase:0
 
 (* The start of a run whose first byte is byte [first] of [b]. *)
-let start_at b first = start ~align:alignment ~phase:(phase b first)
+let start_at b first =
+  let phase = (Rig.Buffer.phase b alignment + first) land (alignment - 1) in
+  start ~align:alignment ~phase
 
 (* The start of a run of [l] in memory that starts on 16 bytes. *)
 let start_in (type v s) (dt : (v, s) D.t) l =

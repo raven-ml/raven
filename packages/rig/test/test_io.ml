@@ -1082,12 +1082,12 @@ let test_words_read_only () =
   ignore (submit (using Read) ~buffers:[| m |]);
   ignore (P.run p)
 
-(* aligned *)
+(* phase *)
 
-let test_aligned () =
+let test_phase () =
   let io, t = open_pages () in
   let m = create io t 8 in
-  raises_match Exn.invalid_arg (fun () -> B.aligned m ~at:0 8)
+  raises_match Exn.invalid_arg (fun () -> B.phase m 8)
 
 (* handle *)
 
@@ -1255,7 +1255,7 @@ let tests =
         test "words that write memory admitting only reads are refused"
           test_words_read_only;
       ];
-    group "aligned" [ test "io memory has no driver address" test_aligned ];
+    group "phase" [ test "io memory has no driver address" test_phase ];
     group "handle" [ test "io memory has no driver object" test_handle ];
     group "Image.load" [ test "an io device loads no code" test_load ];
   ]

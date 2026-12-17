@@ -25,16 +25,7 @@ type t = {
   overlaps : bool array;
 }
 
-(* The address of [b]'s first byte modulo 32, a bit at a time: where it is [r]
-   modulo [n], it is [r] modulo [2 n] if [b]'s byte [2 n - r] lies on [2 n], and
-   [r + n] otherwise. *)
-let rec residue_from b r n =
-  if n = 32 then r
-  else
-    let on = Rig.Buffer.aligned b ~at:((2 * n) - r) (2 * n) in
-    residue_from b (if on then r else r + n) (2 * n)
-
-let residue b = residue_from b (if Rig.Buffer.aligned b ~at:0 2 then 0 else 1) 2
+let residue b = Rig.Buffer.phase b 32
 
 let operand (type v s) (x : (v, s) A.t) buffer pad =
   let b = A.buffer x in

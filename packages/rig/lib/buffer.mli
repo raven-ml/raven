@@ -206,8 +206,8 @@ val address : string -> t -> int
     addresses it. Raises [Invalid_argument], naming [fn], if [b] is dead, an
     io device's, or named by handle only. *)
 
-val aligned : t -> at:int -> int -> bool
-(** [aligned b ~at n] is {!Rig.Buffer.aligned}[ b ~at n]. *)
+val phase : t -> int -> int
+(** [phase b n] is {!Rig.Buffer.phase}[ b n]. *)
 
 val dma : t -> fn:string -> (dma, string) result
 (** [dma b ~fn] is {!Rig.Buffer.dma}[ b ~fn]. *)

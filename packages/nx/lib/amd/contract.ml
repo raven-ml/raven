@@ -741,7 +741,7 @@ let write_operand b w at (v : view) ~rows ~flags refs =
 let aligned16 (v : view) =
   match v.where with
   | Work -> v.at mod 16 = 0
-  | Own x -> Rig.Buffer.aligned x ~at:v.at 16
+  | Own x -> (Rig.Buffer.phase x 16 + v.at) mod 16 = 0
 
 (* Whether rows along [v]'s contiguous axis load as 16-byte vectors into a
    tile of [rows]: k contiguous, or the free axis and the tile whole

@@ -48,15 +48,15 @@ val residue : Rig.Buffer.t -> int
 (** [residue b] is the address of [b]'s first byte in the addresses of its
     device's work, modulo 32, as {!operand}'s [residue] holds it.
 
-    Raises [Invalid_argument] if [b] is dead, as {!Rig.Buffer.aligned} does. *)
+    Raises [Invalid_argument] if [b] is dead, as {!Rig.Buffer.phase} does. *)
 
 val v :
   ?carry:Nx_array.any -> dsts:Nx_array.any iarray -> Nx_kernel.load iarray -> t
 (** [v ~carry ~dsts loads] is the facts of a call of [dsts], [loads] and
     [carry].
 
-    Raises [Invalid_argument] if a buffer is dead, as {!Rig.Buffer.aligned}
-    does: the door refuses dead buffers first. *)
+    Raises [Invalid_argument] if a buffer is dead, as {!Rig.Buffer.phase} does:
+    the door refuses dead buffers first. *)
 
 val key : t -> int array
 (** [key t] is every fact of [t], as ints: two calls' facts are equal if and

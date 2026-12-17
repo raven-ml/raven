@@ -475,7 +475,7 @@ let line_case =
 let line_law (m, n) =
   cover "create" (m = Create);
   cover "of_string" (m = Of_string);
-  equal ~msg:"aligned on 128" bool true (B.aligned (host_buffer m n) ~at:0 128)
+  equal ~msg:"on 128" int 0 (B.phase (host_buffer m n) 128)
 
 (* A host buffer of paged_from bytes or more starts on a page. *)
 let page_case =
@@ -487,8 +487,7 @@ let page_case =
 let page_law (m, n) =
   cover "create" (m = Create);
   cover "of_string" (m = Of_string);
-  equal ~msg:"aligned on a page" bool true
-    (B.aligned (host_buffer m n) ~at:0 page)
+  equal ~msg:"on a page" int 0 (B.phase (host_buffer m n) page)
 
 (* An empty buffer allocates nothing: its driver is asked for nothing, and the
    work of its device addresses it at 0. *)
@@ -1811,7 +1810,7 @@ let dead_calls =
       fun h _ other ->
         ignore (B.submit_copy ~src:h ~dst:other [| B.row 8 |] : Rig.Point.t) );
     ("submit_fill", fun h _ _ -> ignore (B.submit_fill h 'f' : Rig.Point.t));
-    ("aligned", fun h _ _ -> ignore (B.aligned h ~at:0 8));
+    ("phase", fun h _ _ -> ignore (B.phase h 8));
     ("handle", fun _ m _ -> ignore (B.handle m));
     ("view", fun h _ _ -> ignore (B.view h ~first:0 ~length:8));
     ("wait", fun h _ _ -> B.wait h Rig.Read);
@@ -2345,69 +2344,81 @@ let test_export_keeps () =
       equal ~msg:(Printf.sprintf "%d bytes" n) char 'v' view.{n - 1})
     [ 16; 1 lsl 17 ]
 
-(* aligned *)
+(* phase *)
 
-(* An address [at] bytes past a view, inside it or outside it, of host memory or
-   of memory named by handle alone, for [n = 2^k]. *)
-type aligned_case = { handle_only : bool; first : int; at : int; k : int }
+(* A view of host memory, of memory named by handle alone or of a borrow of host
+   memory on a device, or memory of no bytes, and [n = 2^k]. *)
+type memory = Host | Handle_only | Borrowed | Empty
+type phase_case = { memory : memory; first : int; k : int }
 
-let aligned_case =
+let phase_case =
   let open Gen in
-  let+ handle_only = bool
+  let+ memory = of_list [ Host; Handle_only; Borrowed; Empty ]
   and+ first = int_range 0 4096
-  and+ at = int_range (-4096) 12288
-  and+ k = frequency [ (3, int_range 0 12); (1, int_range 13 20) ] in
-  { handle_only; first; at; k }
+  and+ k = frequency [ (1, int_range 0 12); (1, int_range 13 20) ] in
+  { memory; first; k }
 
-let aligned_case =
+let phase_case =
   Gen.with_pp
     (fun ppf c ->
-      Format.fprintf ppf "%s, view from %d, byte %d, 2^%d"
-        (if c.handle_only then "memory named by handle" else "host memory")
-        c.first c.at c.k)
-    aligned_case
+      Format.fprintf ppf "%s, view from %d, 2^%d"
+        (match c.memory with
+        | Host -> "host memory"
+        | Handle_only -> "memory named by handle"
+        | Borrowed -> "a borrow of host memory"
+        | Empty -> "memory of no bytes")
+        c.first c.k)
+    phase_case
 
 let handle_only =
   lazy
-    (fst (P.open_ ~host_visible:false ~addresses:false "buffer:aligned-handle"))
+    (fst (P.open_ ~host_visible:false ~addresses:false "buffer:phase-handle"))
 
-(* [aligned] is arithmetic on the address: host memory's own, and for memory
+(* It maps host memory at the host's address. *)
+let borrower = lazy (fst (P.open_ "buffer:phase-borrow"))
+
+(* [phase] is the address modulo [n]: host memory's own, which a device that
+   maps it at that address shares, [0] for memory of no bytes, and for memory
    named by handle alone its offset in an allocation that starts on its device's
    alignment, past which it raises. *)
-let aligned_law c =
+let phase_law c =
   let n = 1 lsl c.k in
-  let v, address, limit =
-    if c.handle_only then
-      let d = Lazy.force handle_only in
-      let v = B.view (B.create d (4096 + 8192)) ~first:c.first ~length:8192 in
-      (v, B.offset v, Rig.alignment d)
-    else
-      let v =
-        B.view (B.create Rig.host B.paged_from) ~first:c.first ~length:8192
-      in
-      (v, Support.at v, max_int)
+  let host () =
+    B.view (B.create Rig.host B.paged_from) ~first:c.first ~length:8192
   in
-  let want = if n > limit then None else Some ((address + c.at) mod n = 0) in
-  cover "host memory" (not c.handle_only);
-  cover "memory named by handle" c.handle_only;
-  cover "aligned" (want = Some true);
-  cover "not aligned" (want = Some false);
+  let v, want =
+    match c.memory with
+    | Host ->
+        let v = host () in
+        (v, Some (Support.at v land (n - 1)))
+    | Borrowed ->
+        let v = require_some (B.borrow (Lazy.force borrower) (host ())) in
+        (v, Some (Support.at v land (n - 1)))
+    | Empty -> (B.create (Lazy.force handle_only) 0, Some 0)
+    | Handle_only ->
+        let d = Lazy.force handle_only in
+        let v = B.view (B.create d (4096 + 8192)) ~first:c.first ~length:8192 in
+        (v, if n > Rig.alignment d then None else Some (B.offset v land (n - 1)))
+  in
+  cover "host memory" (c.memory = Host);
+  cover "memory named by handle" (c.memory = Handle_only);
+  cover "a borrow" (c.memory = Borrowed);
+  cover "memory of no bytes" (c.memory = Empty);
+  cover "on a multiple" (want = Some 0);
+  cover "past a multiple" (Option.fold ~none:false ~some:(( <> ) 0) want);
   cover "past the alignment of memory named by handle" (want = None);
-  cover "outside the view" (c.at < 0 || c.at >= 8192);
   let got =
-    match B.aligned v ~at:c.at n with
-    | a -> Some a
-    | exception Invalid_argument _ -> None
+    match B.phase v n with p -> Some p | exception Invalid_argument _ -> None
   in
-  equal ~msg:"aligned, or refused" (option bool) want got
+  equal ~msg:"phase, or refused" (option int) want got
 
-let test_aligned_refused () =
+let test_phase_refused () =
   let b = B.create Rig.host 8 in
-  raises_match ~msg:"0" Exn.invalid_arg (fun () -> B.aligned b ~at:0 0);
-  raises_match ~msg:"3" Exn.invalid_arg (fun () -> B.aligned b ~at:0 3);
-  raises_match ~msg:"-4" Exn.invalid_arg (fun () -> B.aligned b ~at:0 (-4));
+  raises_match ~msg:"0" Exn.invalid_arg (fun () -> B.phase b 0);
+  raises_match ~msg:"3" Exn.invalid_arg (fun () -> B.phase b 3);
+  raises_match ~msg:"-4" Exn.invalid_arg (fun () -> B.phase b (-4));
   raises_match ~msg:"io memory" Exn.invalid_arg (fun () ->
-      B.aligned (Support.io_buffer (Support.io "buffer:aligned-io") 8) ~at:0 16)
+      B.phase (Support.io_buffer (Support.io "buffer:phase-io") 8) 16)
 
 (* offset *)
 
@@ -2830,15 +2841,13 @@ let () =
                "an exported array keeps its memory once its buffer is collected"
                test_export_keeps;
            ];
-         group "aligned"
+         group "phase"
            [
-             prop ~count:200
-               "an address is aligned to a power of two, in or out of the \
-                buffer"
-               aligned_case aligned_law;
+             prop ~count:200 "a buffer's phase is its address modulo n"
+               phase_case phase_law;
              test
-               "aligned refuses what is no positive power of two, and io memory"
-               test_aligned_refused;
+               "phase refuses what is no positive power of two, and io memory"
+               test_phase_refused;
            ];
          group "offset"
            [

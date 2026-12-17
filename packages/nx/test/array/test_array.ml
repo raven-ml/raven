@@ -165,7 +165,7 @@ let parts =
 let law_v (D.Any dt, l, first, length) =
   let b = B.view (B.create Rig.host (first + length)) ~first ~length in
   let within = reach_bytes (D.bits dt) (snd (L.span l)) <= length in
-  let aligned = B.aligned b ~at:0 (alignment (D.Any dt)) in
+  let aligned = B.phase b (alignment (D.Any dt)) = 0 in
   let empty = L.numel l = 0 in
   cover "no element" empty;
   cover "past the bytes" ((not empty) && not within);
@@ -392,9 +392,7 @@ let law_bitcast (D.Any src, D.Any dst, l, first) =
     | l' -> Ok l'
     | exception Invalid_argument _ -> Error ()
   in
-  let aligned l' =
-    L.numel l' = 0 || B.aligned b ~at:0 (alignment (D.Any dst))
-  in
+  let aligned l' = L.numel l' = 0 || B.phase b (alignment (D.Any dst)) = 0 in
   let view = match expected with Ok (Some l') -> aligned l' | _ -> false in
   cover "equal widths" (from = into);
   cover "narrowing" (view && from > into);

@@ -156,17 +156,9 @@ let bytes u = Shape.max_numel u * Dtype.itemsize (Ops.dtype u)
 let start u =
   match Ops.arg u with Ops.Param p -> (p.align, p.phase) | _ -> (1, 0)
 
-(* The bytes by which [buf]'s first byte lies past a multiple of [align]. *)
-let phase buf align =
-  let rec find j =
-    if Rig.Buffer.aligned buf ~at:(-j) align then j else find (j + 1)
-  in
-  find 0
-
 (* Whether [buf] starts where storage of alignment [align] and phase [p]
    does. *)
-let starts_at buf (align, p) =
-  align = 1 || Rig.Buffer.aligned buf ~at:(-p) align
+let starts_at buf (align, p) = align = 1 || Rig.Buffer.phase buf align = p
 
 (* [n] bytes of [d] that start where storage of alignment [align] and phase [p]
    does: a buffer of its own where [d] starts one there ([Rig.alignment]), and
@@ -181,7 +173,7 @@ let made_at d n ((align, p) as start) =
     (buf, buf)
   else
     let buf = Rig.Buffer.create d m in
-    let first = (p - phase buf align + align) mod align in
+    let first = (p - Rig.Buffer.phase buf align + align) mod align in
     (buf, Rig.Buffer.view buf ~first ~length:n)
 
 let create_at d n start = snd (made_at d n start)
@@ -859,7 +851,8 @@ let note_start b (l : located) =
           fail b.fn
             "a bound buffer of %s starts %d bytes past a multiple of %d, not %d"
             (Rig.name (Rig.Buffer.device buf))
-            (phase buf align) align p
+            (Rig.Buffer.phase buf align)
+            align p
       | Bound _ -> ())
 
 (* The label of a launch of the program [prg], whose kernel is named [name]:
@@ -1373,7 +1366,8 @@ let rec check_starts fn slots = function
           "slot %d's buffer of %s starts %d bytes past a multiple of %d, not %d"
           slot
           (Rig.name (Rig.Buffer.device buf))
-          (phase buf align) align p
+          (Rig.Buffer.phase buf align)
+          align p
       end;
       check_starts fn slots rest
 

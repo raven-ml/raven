@@ -584,11 +584,7 @@ let inc_phased =
 let past_boundary values =
   let n = 4 * Array.length values in
   let b = Rig.Buffer.create Rig.host (n + 15) in
-  let first =
-    List.find
-      (fun j -> Rig.Buffer.aligned b ~at:(j - 4) 16)
-      (List.init 16 Fun.id)
-  in
+  let first = (4 - Rig.Buffer.phase b 16 + 16) mod 16 in
   let v = Rig.Buffer.view b ~first ~length:n in
   Rig.Buffer.copy ~src:(Run.buffer Rig.host Float32 values) ~dst:v;
   v

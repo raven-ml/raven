@@ -190,7 +190,7 @@ val run : ?vars:(string * int) list -> t -> Rig.Buffer.t option array -> unit
     A kernel's vector accesses are aligned to their width only where each buffer
     it accesses starts at its parameter's phase: its first byte lies the
     parameter's [phase] bytes past a multiple of its [align]
-    ({!Tolk.Ops.type-param_arg}), as {!Rig.Buffer.aligned} tells. [run] checks
+    ({!Tolk.Ops.type-param_arg}), as {!Rig.Buffer.phase} tells. [run] checks
     this of each buffer a kernel of [s] accesses, before any work runs. A copy
     moves bytes wherever they start, so a buffer that only copies access may
     start anywhere.

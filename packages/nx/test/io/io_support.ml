@@ -222,11 +222,10 @@ let placed ~address ~offset s =
   let n = String.length s and line = 16 in
   let a = Bigarray.(Array1.create int8_unsigned c_layout (offset + n + line)) in
   let whole = Rig.Buffer.of_bigarray a in
-  let rec start first =
-    if Rig.Buffer.aligned whole ~at:(first + offset - address) line then first
-    else start (first + 1)
+  let first =
+    (address - offset - Rig.Buffer.phase whole line) land (line - 1)
   in
-  let a = Bigarray.Array1.sub a (start 0) (offset + n) in
+  let a = Bigarray.Array1.sub a first (offset + n) in
   String.iteri (fun i c -> a.{offset + i} <- Char.code c) s;
   Rig.Buffer.view (Rig.Buffer.of_bigarray a) ~first:offset ~length:n
 

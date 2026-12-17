@@ -47,8 +47,8 @@ val mapped : Rig.Buffer.t -> int -> Rig.Buffer.t option
 (** [mapped b k] is [Some h], [h] the host's borrow of [b]
     ({!Rig.Buffer.borrow}), iff the host borrows [b] and [h] starts on a
     multiple of [k] bytes both in its memory ({!Rig.Buffer.offset}) and as an
-    address ({!Rig.Buffer.aligned}), as {!Nx_array.v} requires of host memory.
-    [k] is a power of two.
+    address ({!Rig.Buffer.phase}), as {!Nx_array.v} requires of host memory. [k]
+    is a power of two.
 
     Raises as {!Rig.Buffer.borrow} does. *)
 

@@ -475,12 +475,11 @@ val c2c :
 *)
 
 val line_offset : Rig.Buffer.t -> int
-(** [line_offset b] is the byte of a {!Plan.line} at which [b]'s first byte
-    lies, in the addresses of its device's work ({!Rig.Buffer.aligned}): [0]
-    after one test where it lies on a line, as a created buffer does, else from
-    seven, one a bit.
+(** [line_offset b] is {!Rig.Buffer.phase}[ b Plan.line], the byte of a
+    {!Plan.line} at which [b]'s first byte lies in the addresses of its device's
+    work.
 
-    Raises as {!Rig.Buffer.aligned} does. *)
+    Raises as {!Rig.Buffer.phase} does. *)
 
 val r2c :
   gpu:Plan.gpu ->

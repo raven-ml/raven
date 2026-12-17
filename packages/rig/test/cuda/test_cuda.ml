@@ -384,7 +384,7 @@ let gpu_fn d =
 let export_law d ~fn memory n =
   let module Dmabuf = Rig_gpu_support.Dmabuf in
   let b = B.create ~memory d n in
-  let on_pages = B.aligned b ~at:0 H.page && n mod H.page = 0 in
+  let on_pages = B.phase b H.page = 0 && n mod H.page = 0 in
   match B.dma b ~fn with
   | Error why when Rig_gpu_support.has ~sub:"_DMA_BUF_SUPPORTED is false" why ->
       skip ~reason:why ()

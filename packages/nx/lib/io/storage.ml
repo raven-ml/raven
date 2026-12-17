@@ -50,7 +50,7 @@ let alignment (type v s) (dt : (v, s) D.t) =
    offset into it and the address are checked apart. *)
 let mapped b k =
   match B.borrow Rig.host b with
-  | Some h when B.offset h mod k = 0 && B.aligned h ~at:0 k -> Some h
+  | Some h when B.offset h mod k = 0 && B.phase h k = 0 -> Some h
   | Some _ | None -> None
 
 (* Each element's bytes are a last axis of [w], split into components of [k]

@@ -1977,17 +1977,14 @@ module Buffer : sig
       Memory is {e handle-only} when its driver names it by a handle and
       gives it no address ({!Rig_edge.location}). *)
 
-  val aligned : t -> at:int -> int -> bool
-  (** [aligned b ~at n] is [true] iff the address [at] bytes past [b]'s first
-      byte, in the addresses of [b]'s device's work, is a multiple of [n], for
-      [n] a power of two. It is arithmetic on the address, defined for every
-      [at], in [b]'s bytes or outside them. Handle-only memory has no address
-      here, and its allocation starts on the {!alignment} of the device whose
-      memory it is, so [aligned] answers for an [n] up to that alignment from
-      [b]'s {!offset} in it. A borrow of it answers as its memory does: a
-      device maps another's memory by pages, and no device's alignment
-      exceeds a page, so the mapping keeps the allocation's offsets modulo
-      that alignment.
+  val phase : t -> int -> int
+  (** [phase b n] is the address of [b]'s first byte, in the addresses of [b]'s
+      device's work, modulo [n], for [n] a power of two. [b] starts on a
+      multiple of [n] iff it is [0]. Handle-only memory has no address here. Its
+      allocation starts on the {!alignment} of the device whose memory it is, so
+      for an [n] up to that alignment [phase] answers from [b]'s {!offset}. A
+      borrow of it answers as its memory does, since a device maps another's
+      memory by pages and no device's alignment exceeds a page.
 
       Raises [Invalid_argument] if [b] is dead or an io device's memory, if
       [n] is not a positive power of two, or if [b] is handle-only and [n]

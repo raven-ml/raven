@@ -1378,7 +1378,7 @@ let test_aligned () =
             List.filter_map
               (fun n ->
                 let b = B.create ~memory d n in
-                if B.aligned b ~at:0 (Rig.alignment d) then None
+                if B.phase b (Rig.alignment d) = 0 then None
                 else Some (Printf.sprintf "%s, %d bytes" (Rig.name d) n))
               sizes)
           kinds)

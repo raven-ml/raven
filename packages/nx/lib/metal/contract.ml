@@ -1978,7 +1978,7 @@ type place =
 let words_of (A.Any x as ax) ~bit strides =
   let bits = dtype_bits ax in
   bit mod 8 = 0
-  && Rig.Buffer.aligned (A.buffer x) ~at:(bit / 8) 4
+  && (Rig.Buffer.phase (A.buffer x) 4 + (bit / 8)) mod 4 = 0
   && List.for_all (fun s -> s * bits mod 32 = 0) strides
 
 type loading = {
@@ -2716,13 +2716,13 @@ let vector_form (key : Vector.key) ~k ~(wv : view) ~sj ~blocks:(bl, bs) ~rk wbuf
         | E2m1_by_exponent -> 1
       in
       let starts n =
-        Rig.Buffer.aligned wb ~at:wv.at n
+        (Rig.Buffer.phase wb n + wv.at) mod n = 0
         && List.for_all
              (fun s -> s * half / 2 mod n = 0)
              [ wv.major; wv.batch; sj; (if bl > 0 then bs else 0) ]
       in
       let rows =
-        Rig.Buffer.aligned ab ~at:ov.at 16
+        (Rig.Buffer.phase ab 16 + ov.at) mod 16 = 0
         && ov.major * abytes mod 16 = 0
         && ov.batch * abytes mod 16 = 0
       in
