@@ -25,7 +25,10 @@ type ('f, 'd) averaging = {
 (** The state of dual averaging (Nesterov 2009; Hoffman and Gelman 2014) of log
     step sizes, of any shape. *)
 
-val averaging_ptree : unit -> (('f, 'd) averaging, 'd) Nx.Ptree.t
+val walk_averaging :
+  ('a, 'b, 'd, 'e) Nx.Ptree.Walk.cursor ->
+  ('f, 'd) averaging ->
+  ('f, 'e) averaging
 
 val restart : (float, 'f, 'd) Nx.t -> ('f, 'd) averaging
 (** [restart eps] averages anew from the step sizes [eps]. *)

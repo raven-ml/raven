@@ -7,13 +7,13 @@ type ('u, 'f, 'd) t = { values : 'u; log_weights : (float, 'f, 'd) Nx.t }
 type ('u, 'f, 'd) weighted = ('u, 'f, 'd) t
 
 let ptree (type u f) (u : (u, 'd) Nx.Ptree.t) : ((u, f, 'd) t, 'd) Nx.Ptree.t =
-  let walk c (w : (u, f, 'd) weighted) : (u, f, 'd) weighted =
-    let open Nx.Ptree.Walk in
-    let values = field c "values" (structure u) w.values in
-    let log_weights = field c "log_weights" tensor w.log_weights in
-    { values; log_weights }
-  in
-  Nx.Ptree.v walk
+  Nx.Ptree.(
+    record (fun (r : ((u, f, 'd) weighted, _) parts) ->
+        let values = part r "values" u (fun w -> w.values) in
+        let log_weights =
+          part r "log_weights" tensor (fun w -> w.log_weights)
+        in
+        { values; log_weights }))
 
 let ess w =
   let l = w.log_weights in

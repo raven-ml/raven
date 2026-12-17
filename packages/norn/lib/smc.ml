@@ -26,43 +26,43 @@ type ('u, 'f, 'd) state = {
 
 type ('u, 'f, 'd) smc = ('u, 'f, 'd) state
 
+let walk_move c move =
+  P.Walk.case c (match move with Hmc -> "hmc" | Slice -> "slice");
+  move
+
 let ptree (type u f) (u : (u, 'd) P.t) : ((u, f, 'd) state, 'd) P.t =
-  let walk c (s : (u, f, 'd) smc) : (u, f, 'd) smc =
-    let open P.Walk in
-    let particles = field c "particles" (structure u) s.particles in
-    let prior = field c "prior" tensor s.prior in
-    let likelihood = field c "likelihood" tensor s.likelihood in
-    let beta = field c "beta" tensor s.beta in
-    let log_evidence = field c "log_evidence" tensor s.log_evidence in
-    let variance = field c "variance" tensor s.variance in
-    let steps = field c "steps" tensor s.steps in
-    let step_size = field c "step_size" tensor s.step_size in
-    let length = field c "length" tensor s.length in
-    let length_moment = field c "length_moment" tensor s.length_moment in
-    let resampled = field c "resampled" int s.resampled in
-    let move =
-      match
-        field c "move" int (match s.move with Hmc -> 0 | Slice -> 1)
-      with
-      | 0 -> Hmc
-      | _ -> Slice
-    in
-    {
-      particles;
-      prior;
-      likelihood;
-      beta;
-      log_evidence;
-      variance;
-      steps;
-      step_size;
-      length;
-      length_moment;
-      resampled;
-      move;
-    }
-  in
-  P.v walk
+  P.(
+    record (fun (r : ((u, f, 'd) smc, _) parts) ->
+        let particles = part r "particles" u (fun s -> s.particles) in
+        let prior = part r "prior" tensor (fun s -> s.prior) in
+        let likelihood = part r "likelihood" tensor (fun s -> s.likelihood) in
+        let beta = part r "beta" tensor (fun s -> s.beta) in
+        let log_evidence =
+          part r "log_evidence" tensor (fun s -> s.log_evidence)
+        in
+        let variance = part r "variance" tensor (fun s -> s.variance) in
+        let steps = part r "steps" tensor (fun s -> s.steps) in
+        let step_size = part r "step_size" tensor (fun s -> s.step_size) in
+        let length = part r "length" tensor (fun s -> s.length) in
+        let length_moment =
+          part r "length_moment" tensor (fun s -> s.length_moment)
+        in
+        let resampled = part r "resampled" int (fun s -> s.resampled) in
+        let move = part r "move" (v walk_move) (fun s -> s.move) in
+        {
+          particles;
+          prior;
+          likelihood;
+          beta;
+          log_evidence;
+          variance;
+          steps;
+          step_size;
+          length;
+          length_moment;
+          resampled;
+          move;
+        }))
 
 (* Temperatures *)
 
@@ -228,7 +228,7 @@ let hamiltonian_moves context u ~prior ~likelihood keys g moves tempered x0
   in
   let (_, chees), (xs, alphas) =
     Rune.scan
-      P.(pair (pair u (pair tensor u)) (Hamiltonian.chees_ptree ()))
+      P.(pair (pair u (pair tensor u)) (v Hamiltonian.walk_chees))
       P.tensor
       P.(pair u tensor)
       move

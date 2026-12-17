@@ -10,13 +10,11 @@ let invalid_argf = Rows.invalid_argf
 type ('f, 'd) stats = { lp : (float, 'f, 'd) Nx.t; acceptance : (float, 'f, 'd) Nx.t }
 
 let stats (type f) (_ : (float, f) Nx.dtype) : ((f, 'd) stats, 'd) P.t =
-  let walk c (s : (f, 'd) stats) : (f, 'd) stats =
-    let open P.Walk in
-    let lp = field c "lp" tensor s.lp in
-    let acceptance = field c "acceptance" tensor s.acceptance in
-    { lp; acceptance }
-  in
-  P.v walk
+  P.(
+    record (fun (r : ((f, 'd) stats, _) parts) ->
+        let lp = part r "lp" tensor (fun s -> s.lp) in
+        let acceptance = part r "acceptance" tensor (fun s -> s.acceptance) in
+        { lp; acceptance }))
 
 type ('u, 'f, 'd) state = {
   position : 'u;
@@ -29,16 +27,14 @@ type ('u, 'f, 'd) state = {
 type ('u, 'f, 'd) ensemble = ('u, 'f, 'd) state
 
 let ptree (type u f) (u : (u, 'd) P.t) : ((u, f, 'd) state, 'd) P.t =
-  let walk c (s : (u, f, 'd) ensemble) : (u, f, 'd) ensemble =
-    let open P.Walk in
-    let position = field c "position" (structure u) s.position in
-    let lp = field c "lp" tensor s.lp in
-    let stats = field c "stats" (structure (stats (Nx.dtype s.lp))) s.stats in
-    let draw = field c "draw" tensor s.draw in
-    let ensembles = field c "ensembles" int s.ensembles in
-    { position; lp; stats; draw; ensembles }
-  in
-  P.v walk
+  P.(
+    record (fun (r : ((u, f, 'd) ensemble, _) parts) ->
+        let position = part r "position" u (fun s -> s.position) in
+        let lp = part r "lp" tensor (fun s -> s.lp) in
+        let stats = part r "stats" (stats (Nx.dtype lp)) (fun s -> s.stats) in
+        let draw = part r "draw" tensor (fun s -> s.draw) in
+        let ensembles = part r "ensembles" int (fun s -> s.ensembles) in
+        { position; lp; stats; draw; ensembles }))
 
 (* Groups
 

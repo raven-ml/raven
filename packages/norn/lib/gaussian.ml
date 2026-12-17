@@ -443,15 +443,13 @@ let variance u g =
     g.scale g.directions
 
 let ptree (type u f) (u : (u, 'd) Nx.Ptree.t) : ((u, f, 'd) t, 'd) Nx.Ptree.t =
-  let walk c (g : (u, f, 'd) gaussian) : (u, f, 'd) gaussian =
-    let open Nx.Ptree.Walk in
-    let mean = field c "mean" (structure u) g.mean in
-    let scale = field c "scale" (structure u) g.scale in
-    let directions = field c "directions" (structure u) g.directions in
-    let variances = field c "variances" tensor g.variances in
-    { mean; scale; directions; variances }
-  in
-  Nx.Ptree.v walk
+  Nx.Ptree.(
+    record (fun (r : ((u, f, 'd) gaussian, _) parts) ->
+        let mean = part r "mean" u (fun g -> g.mean) in
+        let scale = part r "scale" u (fun g -> g.scale) in
+        let directions = part r "directions" u (fun g -> g.directions) in
+        let variances = part r "variances" tensor (fun g -> g.variances) in
+        { mean; scale; directions; variances }))
 
 let pp u ppf g =
   one "Norn.Gaussian.pp" g;

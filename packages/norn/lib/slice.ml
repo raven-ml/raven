@@ -59,51 +59,52 @@ type ('u, 'f, 'a, 'd) walk = {
 }
 
 
-let walk_ptree (type u f a) (u : (u, 'd) P.t) (a : (a, 'd) P.t) : ((u, f, a, 'd) walk, 'd) P.t =
-  let walk c (w : (u, f, a, 'd) walk) : (u, f, a, 'd) walk =
-    let open P.Walk in
-    let last = field c "last" (structure u) w.last in
-    let x = field c "x" (structure u) w.x in
-    let lp = field c "lp" tensor w.lp in
-    let aux = field c "aux" (structure a) w.aux in
-    let lo = field c "lo" tensor w.lo in
-    let hi = field c "hi" tensor w.hi in
-    let left = field c "left" tensor w.left in
-    let home = field c "home" tensor w.home in
-    let doublings = field c "doublings" tensor w.doublings in
-    let in_lo = field c "in_lo" tensor w.in_lo in
-    let in_hi = field c "in_hi" tensor w.in_hi in
-    let inner = field c "inner" tensor w.inner in
-    let outer = field c "outer" tensor w.outer in
-    let candidate = field c "candidate" tensor w.candidate in
-    let check_lo = field c "check_lo" tensor w.check_lo in
-    let levels = field c "levels" tensor w.levels in
-    let phase = field c "phase" tensor w.phase in
-    let evaluations = field c "evaluations" tensor w.evaluations in
-    let trip = field c "trip" tensor w.trip in
-    {
-      last;
-      x;
-      lp;
-      aux;
-      lo;
-      hi;
-      left;
-      home;
-      doublings;
-      in_lo;
-      in_hi;
-      inner;
-      outer;
-      candidate;
-      check_lo;
-      levels;
-      phase;
-      evaluations;
-      trip;
-    }
-  in
-  P.v walk
+let walk_ptree (type u f a) (u : (u, 'd) P.t) (a : (a, 'd) P.t) :
+    ((u, f, a, 'd) walk, 'd) P.t =
+  P.(
+    record (fun (r : ((u, f, a, 'd) walk, _) parts) ->
+        let last = part r "last" u (fun w -> w.last) in
+        let x = part r "x" u (fun w -> w.x) in
+        let lp = part r "lp" tensor (fun w -> w.lp) in
+        let aux = part r "aux" a (fun w -> w.aux) in
+        let lo = part r "lo" tensor (fun w -> w.lo) in
+        let hi = part r "hi" tensor (fun w -> w.hi) in
+        let left = part r "left" tensor (fun w -> w.left) in
+        let home = part r "home" tensor (fun w -> w.home) in
+        let doublings = part r "doublings" tensor (fun w -> w.doublings) in
+        let in_lo = part r "in_lo" tensor (fun w -> w.in_lo) in
+        let in_hi = part r "in_hi" tensor (fun w -> w.in_hi) in
+        let inner = part r "inner" tensor (fun w -> w.inner) in
+        let outer = part r "outer" tensor (fun w -> w.outer) in
+        let candidate = part r "candidate" tensor (fun w -> w.candidate) in
+        let check_lo = part r "check_lo" tensor (fun w -> w.check_lo) in
+        let levels = part r "levels" tensor (fun w -> w.levels) in
+        let phase = part r "phase" tensor (fun w -> w.phase) in
+        let evaluations =
+          part r "evaluations" tensor (fun w -> w.evaluations)
+        in
+        let trip = part r "trip" tensor (fun w -> w.trip) in
+        {
+          last;
+          x;
+          lp;
+          aux;
+          lo;
+          hi;
+          left;
+          home;
+          doublings;
+          in_lo;
+          in_hi;
+          inner;
+          outer;
+          candidate;
+          check_lo;
+          levels;
+          phase;
+          evaluations;
+          trip;
+        }))
 
 (* [bit_length v] is the bit length of each element of [v], integers in [[0;
    2^bits)], which [v]'s dtype holds exactly: the exponent field of [v]'s bits

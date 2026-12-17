@@ -52,17 +52,13 @@ type ('f, 'd) averaging = {
   count : (float, 'f, 'd) Nx.t; (* steps since the last restart *)
 }
 
-
-let averaging_ptree (type f) () : ((f, 'd) averaging, 'd) P.t =
-  let walk c (a : (f, 'd) averaging) : (f, 'd) averaging =
-    let open P.Walk in
-    let mu = field c "mu" tensor a.mu in
-    let s_bar = field c "s_bar" tensor a.s_bar in
-    let x_bar = field c "x_bar" tensor a.x_bar in
-    let count = field c "count" tensor a.count in
-    { mu; s_bar; x_bar; count }
-  in
-  P.v walk
+let walk_averaging c (a : _ averaging) : _ averaging =
+  let open P.Walk in
+  let mu = field c "mu" tensor a.mu in
+  let s_bar = field c "s_bar" tensor a.s_bar in
+  let x_bar = field c "x_bar" tensor a.x_bar in
+  let count = field c "count" tensor a.count in
+  { mu; s_bar; x_bar; count }
 
 let restart eps =
   {
@@ -107,20 +103,18 @@ type ('u, 'd) window = {
 
 
 let window_ptree (type u) (u : (u, 'd) P.t) : ((u, 'd) window, 'd) P.t =
-  let walk c (w : (u, 'd) window) : (u, 'd) window =
-    let open P.Walk in
-    let n = field c "n" tensor w.n in
-    let shift = field c "shift" (structure u) w.shift in
-    let gshift = field c "gshift" (structure u) w.gshift in
-    let sx = field c "sx" (structure u) w.sx in
-    let sxx = field c "sxx" (structure u) w.sxx in
-    let sg = field c "sg" (structure u) w.sg in
-    let sgg = field c "sgg" (structure u) w.sgg in
-    let xs = field c "xs" (structure u) w.xs in
-    let gs = field c "gs" (structure u) w.gs in
-    { n; shift; gshift; sx; sxx; sg; sgg; xs; gs }
-  in
-  P.v walk
+  P.(
+    record (fun (r : ((u, 'd) window, _) parts) ->
+        let n = part r "n" tensor (fun w -> w.n) in
+        let shift = part r "shift" u (fun w -> w.shift) in
+        let gshift = part r "gshift" u (fun w -> w.gshift) in
+        let sx = part r "sx" u (fun w -> w.sx) in
+        let sxx = part r "sxx" u (fun w -> w.sxx) in
+        let sg = part r "sg" u (fun w -> w.sg) in
+        let sgg = part r "sgg" u (fun w -> w.sgg) in
+        let xs = part r "xs" u (fun w -> w.xs) in
+        let gs = part r "gs" u (fun w -> w.gs) in
+        { n; shift; gshift; sx; sxx; sg; sgg; xs; gs }))
 
 let empty u ~buffer x g =
   let buffers =

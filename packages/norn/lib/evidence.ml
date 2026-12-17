@@ -86,32 +86,34 @@ let sample z =
 
 let ptree (type u f) (u : (u, 'd) Nx.Ptree.t) : ((u, f, 'd) t, 'd) Nx.Ptree.t =
   let w = Weighted.ptree u in
-  let walk c (z : (u, f, 'd) evidence) : (u, f, 'd) evidence =
-    let open Nx.Ptree.Walk in
-    let sample = field c "sample" (structure w) z.sample in
-    let log_evidence = field c "log_evidence" tensor z.log_evidence in
-    let error = field c "error" tensor z.error in
-    let information = field c "information" tensor z.information in
-    let stop = field c "stop" tensor z.stop in
-    let reached = field c "reached" tensor z.reached in
-    let replicates = field c "replicates" tensor z.replicates in
-    let groups = field c "groups" tensor z.groups in
-    let group_count = field c "group_count" int z.group_count in
-    let effective = field c "effective" tensor z.effective in
-    {
-      sample;
-      log_evidence;
-      error;
-      information;
-      stop;
-      reached;
-      replicates;
-      groups;
-      group_count;
-      effective;
-    }
-  in
-  Nx.Ptree.v walk
+  Nx.Ptree.(
+    record (fun (r : ((u, f, 'd) evidence, _) parts) ->
+        let sample = part r "sample" w (fun z -> z.sample) in
+        let log_evidence =
+          part r "log_evidence" tensor (fun z -> z.log_evidence)
+        in
+        let error = part r "error" tensor (fun z -> z.error) in
+        let information =
+          part r "information" tensor (fun z -> z.information)
+        in
+        let stop = part r "stop" tensor (fun z -> z.stop) in
+        let reached = part r "reached" tensor (fun z -> z.reached) in
+        let replicates = part r "replicates" tensor (fun z -> z.replicates) in
+        let groups = part r "groups" tensor (fun z -> z.groups) in
+        let group_count = part r "group_count" int (fun z -> z.group_count) in
+        let effective = part r "effective" tensor (fun z -> z.effective) in
+        {
+          sample;
+          log_evidence;
+          error;
+          information;
+          stop;
+          reached;
+          replicates;
+          groups;
+          group_count;
+          effective;
+        }))
 
 (* Expectations
 

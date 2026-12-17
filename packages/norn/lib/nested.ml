@@ -31,50 +31,52 @@ type ('u, 'f, 'd) state = {
 type ('u, 'f, 'd) nested = ('u, 'f, 'd) state
 
 let ptree (type u f) (u : (u, 'd) P.t) : ((u, f, 'd) state, 'd) P.t =
-  let walk c (s : (u, f, 'd) nested) : (u, f, 'd) nested =
-    let open P.Walk in
-    let live = field c "live" (structure u) s.live in
-    let prior = field c "prior" tensor s.prior in
-    let likelihood = field c "likelihood" tensor s.likelihood in
-    let rank = field c "rank" tensor s.rank in
-    let lineage = field c "lineage" tensor s.lineage in
-    let born = field c "born" tensor s.born in
-    let dead = field c "dead" (structure u) s.dead in
-    let dead_likelihood =
-      field c "dead_likelihood" tensor s.dead_likelihood
-    in
-    let shrinkage = field c "shrinkage" tensor s.shrinkage in
-    let dead_lineage = field c "dead_lineage" tensor s.dead_lineage in
-    let dead_born = field c "dead_born" tensor s.dead_born in
-    let deaths = field c "deaths" tensor s.deaths in
-    let log_volume = field c "log_volume" tensor s.log_volume in
-    let log_evidence = field c "log_evidence" tensor s.log_evidence in
-    let steps = field c "steps" tensor s.steps in
-    let tolerance = field c "tolerance" tensor s.tolerance in
-    let batch = field c "batch" int s.batch in
-    let budget = field c "budget" int s.budget in
-    {
-      live;
-      prior;
-      likelihood;
-      rank;
-      lineage;
-      born;
-      dead;
-      dead_likelihood;
-      shrinkage;
-      dead_lineage;
-      dead_born;
-      deaths;
-      log_volume;
-      log_evidence;
-      steps;
-      tolerance;
-      batch;
-      budget;
-    }
-  in
-  P.v walk
+  P.(
+    record (fun (r : ((u, f, 'd) nested, _) parts) ->
+        let live = part r "live" u (fun s -> s.live) in
+        let prior = part r "prior" tensor (fun s -> s.prior) in
+        let likelihood = part r "likelihood" tensor (fun s -> s.likelihood) in
+        let rank = part r "rank" tensor (fun s -> s.rank) in
+        let lineage = part r "lineage" tensor (fun s -> s.lineage) in
+        let born = part r "born" tensor (fun s -> s.born) in
+        let dead = part r "dead" u (fun s -> s.dead) in
+        let dead_likelihood =
+          part r "dead_likelihood" tensor (fun s -> s.dead_likelihood)
+        in
+        let shrinkage = part r "shrinkage" tensor (fun s -> s.shrinkage) in
+        let dead_lineage =
+          part r "dead_lineage" tensor (fun s -> s.dead_lineage)
+        in
+        let dead_born = part r "dead_born" tensor (fun s -> s.dead_born) in
+        let deaths = part r "deaths" tensor (fun s -> s.deaths) in
+        let log_volume = part r "log_volume" tensor (fun s -> s.log_volume) in
+        let log_evidence =
+          part r "log_evidence" tensor (fun s -> s.log_evidence)
+        in
+        let steps = part r "steps" tensor (fun s -> s.steps) in
+        let tolerance = part r "tolerance" tensor (fun s -> s.tolerance) in
+        let batch = part r "batch" int (fun s -> s.batch) in
+        let budget = part r "budget" int (fun s -> s.budget) in
+        {
+          live;
+          prior;
+          likelihood;
+          rank;
+          lineage;
+          born;
+          dead;
+          dead_likelihood;
+          shrinkage;
+          dead_lineage;
+          dead_born;
+          deaths;
+          log_volume;
+          log_evidence;
+          steps;
+          tolerance;
+          batch;
+          budget;
+        }))
 
 (* [logaddexp a b] is [log (exp a + exp b)], [-inf] where both are. *)
 let logaddexp a b =

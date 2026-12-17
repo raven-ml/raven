@@ -162,7 +162,8 @@ type ('f, 'd) chees = {
 }
 (** The type for the search's state, every field a scalar. *)
 
-val chees_ptree : unit -> (('f, 'd) chees, 'd) Nx.Ptree.t
+val walk_chees :
+  ('a, 'b, 'd, 'e) Nx.Ptree.Walk.cursor -> ('f, 'd) chees -> ('f, 'e) chees
 
 val chees_gradient : ('u, 'f, 'd) transition -> (float, 'f, 'd) Nx.t
 (** [chees_gradient t] is the acceptance-weighted mean over chains of the

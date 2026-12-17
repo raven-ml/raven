@@ -25,22 +25,20 @@ type ('f, 'd) stats = ('f, 'd) Stats.t
 
 let ptree (type u f) (u : (u, 'd) P.t) : ((u, f, 'd) state, 'd) P.t =
   let g = Gaussian.ptree u in
-  let walk c (s : (u, f, 'd) hmc) : (u, f, 'd) hmc =
-    let open P.Walk in
-    let position = field c "position" (structure u) s.position in
-    let lp = field c "lp" tensor s.lp in
-    let grad = field c "grad" (structure u) s.grad in
-    let step_size = field c "step_size" tensor s.step_size in
-    let length = field c "length" tensor s.length in
-    let geometry = field c "geometry" (structure g) s.geometry in
-    let stats =
-      field c "stats" (structure (Stats.ptree (Nx.dtype s.lp))) s.stats
-    in
-    let draw = field c "draw" tensor s.draw in
-    let accept = field c "accept" tensor s.accept in
-    { position; lp; grad; step_size; length; geometry; stats; draw; accept }
-  in
-  P.v walk
+  P.(
+    record (fun (r : ((u, f, 'd) hmc, _) parts) ->
+        let position = part r "position" u (fun s -> s.position) in
+        let lp = part r "lp" tensor (fun s -> s.lp) in
+        let grad = part r "grad" u (fun s -> s.grad) in
+        let step_size = part r "step_size" tensor (fun s -> s.step_size) in
+        let length = part r "length" tensor (fun s -> s.length) in
+        let geometry = part r "geometry" g (fun s -> s.geometry) in
+        let stats =
+          part r "stats" (Stats.ptree (Nx.dtype lp)) (fun s -> s.stats)
+        in
+        let draw = part r "draw" tensor (fun s -> s.draw) in
+        let accept = part r "accept" tensor (fun s -> s.accept) in
+        { position; lp; grad; step_size; length; geometry; stats; draw; accept }))
 
 let stats = Stats.ptree
 
@@ -178,19 +176,17 @@ type ('u, 'f, 'd) adapt = {
 
 let adapt_ptree (type u f) (u : (u, 'd) P.t) : ((u, f, 'd) adapt, 'd) P.t =
   let sp = ptree u in
-  let walk c (a : (u, f, 'd) adapt) : (u, f, 'd) adapt =
-    let open P.Walk in
-    let st = field c "st" (structure sp) a.st in
-    let averaging =
-      field c "averaging" (structure (Adapt.averaging_ptree ())) a.averaging
-    in
-    let chees = field c "chees" (structure (H.chees_ptree ())) a.chees in
-    let window =
-      field c "window" (structure (Adapt.window_ptree u)) a.window
-    in
-    { st; averaging; chees; window }
-  in
-  P.v walk
+  P.(
+    record (fun (r : ((u, f, 'd) adapt, _) parts) ->
+        let st = part r "st" sp (fun a -> a.st) in
+        let averaging =
+          part r "averaging" (v Adapt.walk_averaging) (fun a -> a.averaging)
+        in
+        let chees = part r "chees" (v H.walk_chees) (fun a -> a.chees) in
+        let window =
+          part r "window" (Adapt.window_ptree u) (fun a -> a.window)
+        in
+        { st; averaging; chees; window }))
 
 (* [log_harmonic_mean d] is the log of the chains' harmonic mean acceptance of
    log acceptance ratios [d]. *)
@@ -287,7 +283,7 @@ let warmup (type f) u lp k ~steps (s : (_, f, 'd) state) =
         { refitted with step_size = Nx.where refit eps a.st.step_size }
       in
       let averaging =
-        P.map2 (Adapt.averaging_ptree ())
+        P.map2 (P.v Adapt.walk_averaging)
           (fun _ r o -> Nx.where refit r o)
           (Adapt.restart st.step_size)
           a.averaging

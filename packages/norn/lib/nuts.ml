@@ -24,32 +24,30 @@ type ('u, 'f, 'd) nuts = ('u, 'f, 'd) state
 
 let ptree (type u f) (u : (u, 'd) P.t) : ((u, f, 'd) state, 'd) P.t =
   let g = Gaussian.ptree u in
-  let walk c (s : (u, f, 'd) nuts) : (u, f, 'd) nuts =
-    let open P.Walk in
-    let position = field c "position" (structure u) s.position in
-    let lp = field c "lp" tensor s.lp in
-    let grad = field c "grad" (structure u) s.grad in
-    let step_size = field c "step_size" tensor s.step_size in
-    let geometry = field c "geometry" (structure g) s.geometry in
-    let stats =
-      field c "stats" (structure (Stats.ptree (Nx.dtype s.lp))) s.stats
-    in
-    let draw = field c "draw" tensor s.draw in
-    let accept = field c "accept" tensor s.accept in
-    let max_depth = field c "max_depth" int s.max_depth in
-    {
-      position;
-      lp;
-      grad;
-      step_size;
-      geometry;
-      stats;
-      draw;
-      accept;
-      max_depth;
-    }
-  in
-  P.v walk
+  P.(
+    record (fun (r : ((u, f, 'd) nuts, _) parts) ->
+        let position = part r "position" u (fun s -> s.position) in
+        let lp = part r "lp" tensor (fun s -> s.lp) in
+        let grad = part r "grad" u (fun s -> s.grad) in
+        let step_size = part r "step_size" tensor (fun s -> s.step_size) in
+        let geometry = part r "geometry" g (fun s -> s.geometry) in
+        let stats =
+          part r "stats" (Stats.ptree (Nx.dtype lp)) (fun s -> s.stats)
+        in
+        let draw = part r "draw" tensor (fun s -> s.draw) in
+        let accept = part r "accept" tensor (fun s -> s.accept) in
+        let max_depth = part r "max_depth" int (fun s -> s.max_depth) in
+        {
+          position;
+          lp;
+          grad;
+          step_size;
+          geometry;
+          stats;
+          draw;
+          accept;
+          max_depth;
+        }))
 
 let stats = Stats.ptree
 
@@ -148,59 +146,55 @@ type ('f, 'd) tree = {
 
 let node_ptree (type f) () : ((f, 'd) node, 'd) P.t =
   let point = H.point_ptree P.tensor in
-  let walk c (s : (f, 'd) node) : (f, 'd) node =
-    let open P.Walk in
-    let first = field c "first" tensor s.first in
-    let last = field c "last" tensor s.last in
-    let rho = field c "rho" tensor s.rho in
-    let weight = field c "weight" tensor s.weight in
-    let prop = field c "prop" (structure point) s.prop in
-    { first; last; rho; weight; prop }
-  in
-  P.v walk
+  P.(
+    record (fun (r : ((f, 'd) node, _) parts) ->
+        let first = part r "first" tensor (fun s -> s.first) in
+        let last = part r "last" tensor (fun s -> s.last) in
+        let rho = part r "rho" tensor (fun s -> s.rho) in
+        let weight = part r "weight" tensor (fun s -> s.weight) in
+        let prop = part r "prop" point (fun s -> s.prop) in
+        { first; last; rho; weight; prop }))
 
 let tree_ptree (type f) () : ((f, 'd) tree, 'd) P.t =
   let point = H.point_ptree P.tensor and node = node_ptree () in
-  let walk c (s : (f, 'd) tree) : (f, 'd) tree =
-    let open P.Walk in
-    let back = field c "back" (structure point) s.back in
-    let front = field c "front" (structure point) s.front in
-    let cursor = field c "cursor" (structure point) s.cursor in
-    let sample = field c "sample" (structure point) s.sample in
-    let sum = field c "sum" tensor s.sum in
-    let total = field c "total" tensor s.total in
-    let slots = field c "slots" (structure node) s.slots in
-    let forward = field c "forward" tensor s.forward in
-    let running = field c "running" tensor s.running in
-    let diverging = field c "diverging" tensor s.diverging in
-    let saturated = field c "saturated" tensor s.saturated in
-    let depth = field c "depth" tensor s.depth in
-    let steps = field c "steps" tensor s.steps in
-    let accepted = field c "accepted" tensor s.accepted in
-    let doubling = field c "doubling" tensor s.doubling in
-    let leaf = field c "leaf" tensor s.leaf in
-    let size = field c "size" tensor s.size in
-    {
-      back;
-      front;
-      cursor;
-      sample;
-      sum;
-      total;
-      slots;
-      forward;
-      running;
-      diverging;
-      saturated;
-      depth;
-      steps;
-      accepted;
-      doubling;
-      leaf;
-      size;
-    }
-  in
-  P.v walk
+  P.(
+    record (fun (r : ((f, 'd) tree, _) parts) ->
+        let back = part r "back" point (fun s -> s.back) in
+        let front = part r "front" point (fun s -> s.front) in
+        let cursor = part r "cursor" point (fun s -> s.cursor) in
+        let sample = part r "sample" point (fun s -> s.sample) in
+        let sum = part r "sum" tensor (fun s -> s.sum) in
+        let total = part r "total" tensor (fun s -> s.total) in
+        let slots = part r "slots" node (fun s -> s.slots) in
+        let forward = part r "forward" tensor (fun s -> s.forward) in
+        let running = part r "running" tensor (fun s -> s.running) in
+        let diverging = part r "diverging" tensor (fun s -> s.diverging) in
+        let saturated = part r "saturated" tensor (fun s -> s.saturated) in
+        let depth = part r "depth" tensor (fun s -> s.depth) in
+        let steps = part r "steps" tensor (fun s -> s.steps) in
+        let accepted = part r "accepted" tensor (fun s -> s.accepted) in
+        let doubling = part r "doubling" tensor (fun s -> s.doubling) in
+        let leaf = part r "leaf" tensor (fun s -> s.leaf) in
+        let size = part r "size" tensor (fun s -> s.size) in
+        {
+          back;
+          front;
+          cursor;
+          sample;
+          sum;
+          total;
+          slots;
+          forward;
+          running;
+          diverging;
+          saturated;
+          depth;
+          steps;
+          accepted;
+          doubling;
+          leaf;
+          size;
+        }))
 
 (* What a doubling's last leaf changes: the trajectory with the subtree merged
    in, and whether each chain stops or saturates. *)
@@ -217,19 +211,26 @@ type ('f, 'd) ends = {
 
 let ends_ptree (type f) () : ((f, 'd) ends, 'd) P.t =
   let point = H.point_ptree P.tensor in
-  let walk c (e : (f, 'd) ends) : (f, 'd) ends =
-    let open P.Walk in
-    let back_end = field c "back_end" (structure point) e.back_end in
-    let front_end = field c "front_end" (structure point) e.front_end in
-    let chosen = field c "chosen" (structure point) e.chosen in
-    let summed = field c "summed" tensor e.summed in
-    let weighed = field c "weighed" tensor e.weighed in
-    let deeper = field c "deeper" tensor e.deeper in
-    let stop = field c "stop" tensor e.stop in
-    let saturates = field c "saturates" tensor e.saturates in
-    { back_end; front_end; chosen; summed; weighed; deeper; stop; saturates }
-  in
-  P.v walk
+  P.(
+    record (fun (r : ((f, 'd) ends, _) parts) ->
+        let back_end = part r "back_end" point (fun e -> e.back_end) in
+        let front_end = part r "front_end" point (fun e -> e.front_end) in
+        let chosen = part r "chosen" point (fun e -> e.chosen) in
+        let summed = part r "summed" tensor (fun e -> e.summed) in
+        let weighed = part r "weighed" tensor (fun e -> e.weighed) in
+        let deeper = part r "deeper" tensor (fun e -> e.deeper) in
+        let stop = part r "stop" tensor (fun e -> e.stop) in
+        let saturates = part r "saturates" tensor (fun e -> e.saturates) in
+        {
+          back_end;
+          front_end;
+          chosen;
+          summed;
+          weighed;
+          deeper;
+          stop;
+          saturates;
+        }))
 
 (* [mask m x] is the mask [m] over [x]'s shape, [m]'s axes leading [x]'s: a
    [where] of operands of one shape moves none of them. *)
@@ -685,18 +686,16 @@ type ('u, 'f, 'd) adapt = {
 
 let adapt_ptree (type u f) (u : (u, 'd) P.t) : ((u, f, 'd) adapt, 'd) P.t =
   let sp = ptree u in
-  let walk c (a : (u, f, 'd) adapt) : (u, f, 'd) adapt =
-    let open P.Walk in
-    let st = field c "st" (structure sp) a.st in
-    let averaging =
-      field c "averaging" (structure (Adapt.averaging_ptree ())) a.averaging
-    in
-    let window =
-      field c "window" (structure (Adapt.window_ptree u)) a.window
-    in
-    { st; averaging; window }
-  in
-  P.v walk
+  P.(
+    record (fun (r : ((u, f, 'd) adapt, _) parts) ->
+        let st = part r "st" sp (fun a -> a.st) in
+        let averaging =
+          part r "averaging" (v Adapt.walk_averaging) (fun a -> a.averaging)
+        in
+        let window =
+          part r "window" (Adapt.window_ptree u) (fun a -> a.window)
+        in
+        { st; averaging; window }))
 
 (* [init_step_size u lp k s] is each chain's step size doubled or halved, from
    [s.step_size], until one leapfrog step from its position with a fresh
@@ -774,7 +773,7 @@ let warmup u lp k ~steps (s : (_, _, 'd) state) =
       let st = { refitted with step_size = eps } in
       let restarted = Adapt.restart st.step_size in
       let averaging =
-        P.map2 (Adapt.averaging_ptree ())
+        P.map2 (P.v Adapt.walk_averaging)
           (fun _ r o -> Nx.where refit r o)
           restarted a.averaging
       in

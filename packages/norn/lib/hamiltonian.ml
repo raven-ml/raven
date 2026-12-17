@@ -8,15 +8,13 @@ module P = Nx.Ptree
 type ('u, 'f, 'd) point = { z : 'u; p : 'u; g : 'u; lp : (float, 'f, 'd) Nx.t }
 
 let point_ptree (type u f) (u : (u, 'd) P.t) : ((u, f, 'd) point, 'd) P.t =
-  let walk c (s : (u, f, 'd) point) : (u, f, 'd) point =
-    let open P.Walk in
-    let z = field c "z" (structure u) s.z in
-    let p = field c "p" (structure u) s.p in
-    let g = field c "g" (structure u) s.g in
-    let lp = field c "lp" tensor s.lp in
-    { z; p; g; lp }
-  in
-  P.v walk
+  P.(
+    record (fun (r : ((u, f, 'd) point, _) parts) ->
+        let z = part r "z" u (fun s -> s.z) in
+        let p = part r "p" u (fun s -> s.p) in
+        let g = part r "g" u (fun s -> s.g) in
+        let lp = part r "lp" tensor (fun s -> s.lp) in
+        { z; p; g; lp }))
 
 let choose_point u mask a b =
   {
@@ -150,16 +148,14 @@ type ('u, 'f, 'd) trip = {
 
 let trip_ptree (type u f) (u : (u, 'd) P.t) : ((u, f, 'd) trip, 'd) P.t =
   let point = point_ptree u in
-  let walk c (t : (u, f, 'd) trip) : (u, f, 'd) trip =
-    let open P.Walk in
-    let at = field c "at" (structure point) t.at in
-    let running = field c "running" tensor t.running in
-    let diverging = field c "diverging" tensor t.diverging in
-    let steps = field c "steps" tensor t.steps in
-    let trip = field c "trip" tensor t.trip in
-    { at; running; diverging; steps; trip }
-  in
-  P.v walk
+  P.(
+    record (fun (r : ((u, f, 'd) trip, _) parts) ->
+        let at = part r "at" point (fun t -> t.at) in
+        let running = part r "running" tensor (fun t -> t.running) in
+        let diverging = part r "diverging" tensor (fun t -> t.diverging) in
+        let steps = part r "steps" tensor (fun t -> t.steps) in
+        let trip = part r "trip" tensor (fun t -> t.trip) in
+        { at; running; diverging; steps; trip }))
 
 type ('u, 'f, 'd) transition = {
   position : 'u;
@@ -279,17 +275,13 @@ type ('f, 'd) chees = {
   count : (float, 'f, 'd) Nx.t;
 }
 
-
-let chees_ptree (type f) () : ((f, 'd) chees, 'd) P.t =
-  let walk c (a : (f, 'd) chees) : (f, 'd) chees =
-    let open P.Walk in
-    let log_length = field c "log_length" tensor a.log_length in
-    let second = field c "second" tensor a.second in
-    let bar = field c "bar" tensor a.bar in
-    let count = field c "count" tensor a.count in
-    { log_length; second; bar; count }
-  in
-  P.v walk
+let walk_chees c (a : _ chees) : _ chees =
+  let open P.Walk in
+  let log_length = field c "log_length" tensor a.log_length in
+  let second = field c "second" tensor a.second in
+  let bar = field c "bar" tensor a.bar in
+  let count = field c "count" tensor a.count in
+  { log_length; second; bar; count }
 
 (* [centre w x] is the rows [x] less their mean over chains weighted by [w]. *)
 let centre w x =
