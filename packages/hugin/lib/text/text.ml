@@ -581,11 +581,20 @@ module Layout = struct
     Array.iteri
       (fun l { first; last; _ } ->
         for i = first to last - 1 do
-          let { face; s; e; base; _ } = items.(i) in
+          let { face; glyph; s; e; base; _ } = items.(i) in
+          let f = faces.(face) in
+          let reach up down =
+            ascent.(l) <- Float.max ascent.(l) ((up *. s) +. e);
+            descent.(l) <- Float.max descent.(l) ((down *. s) -. e)
+          in
+          (* Every glyph reaches as far as its ink, and one other than a mark
+             also as far as its face's metrics: a mark's would make the line of
+             every raised accent taller. *)
+          Option.iter
+            (fun b -> reach (Box2.maxy b) (0. -. Box2.miny b))
+            (Font.ink f glyph);
           if base < 0 then begin
-            let f = faces.(face) in
-            ascent.(l) <- Float.max ascent.(l) ((Font.ascent f *. s) +. e);
-            descent.(l) <- Float.max descent.(l) ((Font.descent f *. s) -. e);
+            reach (Font.ascent f) (Font.descent f);
             if l = 0 && e = 0. then cap_size := Float.max !cap_size s
           end
         done)

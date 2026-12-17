@@ -158,13 +158,16 @@ module Layout : sig
       follow each other, in either order, both start where the glyph before them
       ends, and the line goes on from the end of the longer.
 
-      A glyph of face [f] reaches [Font.ascent f *. s +. e] above the line's
-      baseline and [Font.descent f *. s -. e] below it. A line's {e ascent} and
-      {e descent} are the greatest of these over its glyphs and of
-      [Font.ascent p *. size] and [Font.descent p *. size]. Its {e cap height}
-      is [Font.cap_height p *. s] for the greatest size [s] of its glyphs with
-      [e = 0.], or [Font.cap_height p *. size] if there is none. Each next
-      line's baseline lies below the previous one by the previous descent,
+      A glyph of face [f] reaches above the line's baseline the greater of
+      [Font.ascent f *. s +. e] and the top of its ink, and below it the greater
+      of [Font.descent f *. s -. e] and the depth of its ink: Inter's Å passes
+      its face's ascent. A mark with a base ({!section-marks}) reaches as far as
+      its ink alone. A line's {e ascent} and {e descent} are the greatest of
+      these over its glyphs and of [Font.ascent p *. size] and
+      [Font.descent p *. size]. Its {e cap height} is [Font.cap_height p *. s]
+      for the greatest size [s] of its glyphs with [e = 0.], or
+      [Font.cap_height p *. size] if there is none. Each next line's baseline
+      lies below the previous one by the previous descent,
       [Font.line_gap p *. size] and its own ascent.
 
       {1:marks Marks}
@@ -180,9 +183,11 @@ module Layout : sig
 
       A mark with a base is drawn with the glyph of its own best-ranked face, at
       its base's size and in its scripts, in a run of its own: [v "x\u{0302}"]
-      is x̂. It moves no other glyph. The characters around it advance and kern
-      as neighbours, and it adds nothing to its line's width, ascent, descent or
-      cap height, so it counts toward {!ink} alone.
+      is x̂. It moves no other glyph along its line: the characters around it
+      advance and kern as neighbours, and it adds nothing to its line's width or
+      cap height. It adds to its line's ascent and descent only as far as its
+      ink passes them ({!section-placing}), as a stack of marks over a capital
+      can.
 
       The mark is placed from the ink boxes ({!Hugin_font.Font.ink}) of its
       glyph and its base's, in em. Let [top] and [depth] be how far the ink of
