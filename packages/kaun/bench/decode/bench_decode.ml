@@ -558,18 +558,17 @@ let q4_k_row ~n at =
     incr turn;
     Nx.sync (f w x)
 
-(* A product made at a placement of any set: its one call, waited for. *)
-type product = { at : 'd. 'd Nx.Placement.t -> unit -> unit }
+(* Set up an operation at a placement of any device set. *)
+type operation = { at : 'd. 'd Nx.Placement.t -> unit -> unit }
 
-(* A case of [product] on the set [devices ()] mints, over the devices it opens.
-   A GPU's set has no kernels, so its products are compiled. *)
-let on devices name product =
+(* Each GPU setup mints a fresh set without eager kernels. *)
+let on devices name op =
   {
     name;
     setup =
       (fun () ->
         let module D = (val devices () : Nx.Devices) in
-        product.at D.on);
+        op.at D.on);
   }
 
 let routed_on devices ~run ~tokens suffix =
@@ -648,26 +647,8 @@ let gpu_many =
   @ [ (Mxfp4, 64, Float32) ]
   @ List.map (fun n -> (Q8_0, n, Bfloat16)) [ 7; 8; 12; 14; 16; 17; 32 ]
 
-(* The GPU: CUDA's first, else AMD's first. *)
-let gpu =
-  lazy
-    (match Rig_gpus.open_ "CUDA" with
-    | Ok d -> d
-    | Error _ -> get_ok (Rig_gpus.open_ "AMD"))
-
-(* Whether a [vendor] GPU opens, asked of a forked child: the workers forked
-   to isolate the cases open it as that child did. *)
-let opens vendor = Result.is_ok (Rig_gpus.opens vendor)
-
-(* Metal's cases where its device opens, asked of a forked child too. *)
-let metal () =
-  if opens "metal" then
-    [
-      ( "metal",
-        products ~tokens:[ 1; 512 ] ~n:16384 ~many:gpu_many (fun () ->
-            Nx.devices [ get_ok (Rig_gpus.open_ "METAL") ]) );
-    ]
-  else []
+let gpu_products devices =
+  products ~tokens:[ 1; 512 ] ~n:16384 ~many:gpu_many devices
 
 let q4_k devices =
   [
@@ -687,19 +668,7 @@ let q4_k devices =
     q4_k_prompt_on devices ~tokens:512 ~n:2048 ~k:512 "down";
   ]
 
-let quant () =
-  let devices () = Nx.devices [ Lazy.force gpu ] in
-  let gpu =
-    match List.find_opt opens [ "cuda"; "amd" ] with
-    | None -> []
-    | Some vendor ->
-        [
-          ( vendor,
-            products ~tokens:[ 1; 512 ] ~n:16384 ~many:gpu_many devices
-            @ q4_k devices );
-        ]
-  in
-  (("host", host) :: metal ()) @ gpu
+let quant devices = gpu_products devices @ q4_k devices
 
 (* A tensor-parallel feed-forward over four software devices, compiled: the
    gate and up projections cut along their outputs, the down projection
@@ -811,10 +780,8 @@ let experts_layer =
    every pair of a tile that runs also compares its key with the query's
    position less the reach: at [max_int], a reach that hides nothing, that is
    what the comparison costs over a mask without one. *)
-let prefill ?reach ~hq ~n () =
-  let setup () =
-    let module D = (val Nx.devices [ Lazy.force gpu ]) in
-    let at = D.on in
+let prefill ?reach ~hq ~n devices =
+  let setup at =
     let draw seed shape =
       Nx.place at
         (Nx.cast Nx.bfloat16
@@ -839,26 +806,18 @@ let prefill ?reach ~hq ~n () =
     lowered "prefill attention" call;
     call
   in
-  {
-    name =
-      Printf.sprintf "prefill attention, %d/8 heads, %d tokens%s" hq n
-        (if reach = None then "" else ", widest reach");
-    setup;
-  }
+  on devices
+    (Printf.sprintf "prefill attention, %d/8 heads, %d tokens%s" hq n
+       (if reach = None then "" else ", widest reach"))
+    { at = setup }
 
-let prefills () =
-  match List.find_opt opens [ "cuda"; "amd" ] with
-  | None -> []
-  | Some vendor ->
-      [
-        ( vendor,
-          [
-            prefill ~hq:8 ~n:2048 ();
-            prefill ~hq:8 ~n:4096 ();
-            prefill ~reach:max_int ~hq:8 ~n:4096 ();
-            prefill ~hq:64 ~n:512 ();
-          ] );
-      ]
+let prefills devices =
+  [
+    prefill ~hq:8 ~n:2048 devices;
+    prefill ~hq:8 ~n:4096 devices;
+    prefill ~reach:max_int ~hq:8 ~n:4096 devices;
+    prefill ~hq:64 ~n:512 devices;
+  ]
 
 (* The decode step on the GPU at position 128, over a narrow table and a wide
    one. 65536 columns is the narrowest width at which a step that reads past
@@ -867,23 +826,13 @@ let prefills () =
    columns, 1.53 and 1.56 ms. *)
 let widths = [ 256; 65536 ]
 
-let gpt2_gpu () =
-  match List.find_opt opens [ "cuda"; "amd" ] with
-  | None -> []
-  | Some vendor ->
-      [
-        ( vendor,
-          List.map
-            (fun width ->
-              {
-                name = Printf.sprintf "decode step at 128, width %d" width;
-                setup =
-                  (fun () ->
-                    let module D = (val Nx.devices [ Lazy.force gpu ]) in
-                    decoder D.on ~slots:4096 ~width ~at:128);
-              })
-            widths );
-      ]
+let gpt2_gpu devices =
+  List.map
+    (fun width ->
+      on devices
+        (Printf.sprintf "decode step at 128, width %d" width)
+        { at = (fun at -> decoder at ~slots:4096 ~width ~at:128) })
+    widths
 
 (* One token through 8 Gated DeltaNet layers on the GPU, compiled in one
    program: each layer's state, 2 value heads for each of 16 key heads, 128 by
@@ -965,75 +914,67 @@ let delta_rule at =
   lowered "delta rule" call;
   call
 
-let delta_rules () =
-  match List.find_opt opens [ "cuda"; "amd" ] with
-  | None -> []
-  | Some vendor ->
-      [
-        ( vendor,
-          [
-            {
-              name = "one token, 8 layers of 32 heads 128, in pools";
-              setup =
-                (fun () ->
-                  let module D = (val Nx.devices [ Lazy.force gpu ]) in
-                  delta_rule D.on);
-            };
-          ] );
-      ]
+let delta_rules devices =
+  [
+    on devices "one token, 8 layers of 32 heads 128, in pools"
+      { at = delta_rule };
+  ]
 
 (* A GPU case times its calls only. A dropped GPU result returns to rig's cache
    once a major cycle finalises it, so whether a call's result takes cached
    memory or new memory from the driver, and the words that cost, follows the
    collection's phase. rig's bench counts a create that hits the cache and one
    that misses it exactly. *)
-let gpu_metrics = [ Thumper.Metric.wall_time ]
+let gpu_metrics = Some [ Thumper.Metric.wall_time ]
+
+(* Probe in children before any setup starts a driver or spawns a domain. Every
+   group opens the device it was named for, in the worker. *)
+let groups () =
+  let opens vendor = Result.is_ok (Rig_gpus.opens vendor) in
+  let gpu =
+    Option.map
+      (fun vendor ->
+        let device = lazy (get_ok (Rig_gpus.open_ vendor)) in
+        (vendor, fun () -> Nx.devices [ Lazy.force device ]))
+      (List.find_opt opens [ "cuda"; "amd" ])
+  in
+  let on_gpu name cases =
+    match gpu with
+    | None -> []
+    | Some (vendor, devices) ->
+        [ (name ^ "/" ^ vendor, gpu_metrics, cases devices) ]
+  in
+  let metal =
+    if opens "metal" then
+      let devices () = Nx.devices [ get_ok (Rig_gpus.open_ "metal") ] in
+      [ ("Quant/metal", gpu_metrics, gpu_products devices) ]
+    else []
+  in
+  [ ("Gpt2", None, gpt2) ]
+  @ on_gpu "Gpt2" gpt2_gpu
+  @ [ ("Parallel", None, parallel @ experts_layer); ("Quant/host", None, host) ]
+  @ metal @ on_gpu "Quant" quant
+  @ on_gpu "Attention" prefills
+  @ on_gpu "DeltaRule" delta_rules
 
 let bench c =
   Thumper.bench_with_setup ~setup:c.setup c.name (fun call -> call ())
 
 let () =
+  let groups = groups () in
   match Array.to_list Sys.argv with
   | [ _; "--warm" ] ->
       List.iter
-        (fun c -> c.setup () ())
-        (gpt2
-        @ List.concat_map snd (gpt2_gpu ())
-        @ parallel @ experts_layer
-        @ List.concat_map snd (quant ())
-        @ List.concat_map snd (prefills ())
-        @ List.concat_map snd (delta_rules ()))
+        (fun (_, _, cases) -> List.iter (fun c -> c.setup () ()) cases)
+        groups
   | _ ->
       (* The eager routed product takes over half a second a call, so its trial
          outlasts the default deadline. *)
       Thumper.run "kaun_decode"
         ~config:Thumper.Config.(default |> deadline 120.)
         ~budgets:[ Thumper.Budget.no_slower_than 0.05 ]
-        [
-          Thumper.group "Gpt2"
-            (List.map bench gpt2
-            @ List.map
-                (fun (name, cases) ->
-                  Thumper.group ~metrics:gpu_metrics name (List.map bench cases))
-                (gpt2_gpu ()));
-          Thumper.group "Parallel" (List.map bench (parallel @ experts_layer));
-          Thumper.group "Quant"
-            (List.map
-               (fun (name, cases) ->
-                 let metrics =
-                   if name = "host" then None else Some gpu_metrics
-                 in
-                 Thumper.group ?metrics name (List.map bench cases))
-               (quant ()));
-          Thumper.group "Attention"
-            (List.map
-               (fun (name, cases) ->
-                 Thumper.group ~metrics:gpu_metrics name (List.map bench cases))
-               (prefills ()));
-          Thumper.group "DeltaRule"
-            (List.map
-               (fun (name, cases) ->
-                 Thumper.group ~metrics:gpu_metrics name (List.map bench cases))
-               (delta_rules ()));
-        ]
+        (List.map
+           (fun (name, metrics, cases) ->
+             Thumper.group ?metrics name (List.map bench cases))
+           groups)
       |> exit
