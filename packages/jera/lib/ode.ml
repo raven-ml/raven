@@ -669,46 +669,46 @@ type ('y, 't, 'm, 'd) search = {
 }
 
 let search_ptree y tree =
-  Nx.Ptree.v (fun c s ->
-      let open Nx.Ptree.Walk in
-      let v = field c "v" (structure y) s.v in
-      let k = field c "k" (structure y) s.k in
-      let ys = field c "ys" (structure y) s.ys in
-      let errs = field c "errs" (structure y) s.errs in
-      let acc = field c "acc" (structure y) s.acc in
-      let interval = field c "interval" tensor s.interval in
-      let sigma = field c "sigma" tensor s.sigma in
-      let h = field c "h" tensor s.h in
-      let prev = field c "prev" tensor s.prev in
-      let rejected = field c "rejected" tensor s.rejected in
-      let unfinite = field c "unfinite" tensor s.unfinite in
-      let ends = field c "ends" tensor s.ends in
-      let counts = field c "counts" tensor s.counts in
-      let accepted = field c "accepted" tensor s.accepted in
-      let attempts = field c "attempts" tensor s.attempts in
-      let evals = field c "evals" tensor s.evals in
-      let status = field c "status" tensor s.status in
-      let memory = field c "memory" (structure tree) s.memory in
-      {
-        v;
-        k;
-        ys;
-        errs;
-        acc;
-        interval;
-        sigma;
-        h;
-        prev;
-        rejected;
-        unfinite;
-        ends;
-        counts;
-        accepted;
-        attempts;
-        evals;
-        status;
-        memory;
-      })
+  Nx.Ptree.(
+    record (fun r ->
+        let v = part r "v" y (fun s -> s.v) in
+        let k = part r "k" y (fun s -> s.k) in
+        let ys = part r "ys" y (fun s -> s.ys) in
+        let errs = part r "errs" y (fun s -> s.errs) in
+        let acc = part r "acc" y (fun s -> s.acc) in
+        let interval = part r "interval" tensor (fun s -> s.interval) in
+        let sigma = part r "sigma" tensor (fun s -> s.sigma) in
+        let h = part r "h" tensor (fun s -> s.h) in
+        let prev = part r "prev" tensor (fun s -> s.prev) in
+        let rejected = part r "rejected" tensor (fun s -> s.rejected) in
+        let unfinite = part r "unfinite" tensor (fun s -> s.unfinite) in
+        let ends = part r "ends" tensor (fun s -> s.ends) in
+        let counts = part r "counts" tensor (fun s -> s.counts) in
+        let accepted = part r "accepted" tensor (fun s -> s.accepted) in
+        let attempts = part r "attempts" tensor (fun s -> s.attempts) in
+        let evals = part r "evals" tensor (fun s -> s.evals) in
+        let status = part r "status" tensor (fun s -> s.status) in
+        let memory = part r "memory" tree (fun s -> s.memory) in
+        {
+          v;
+          k;
+          ys;
+          errs;
+          acc;
+          interval;
+          sigma;
+          h;
+          prev;
+          rejected;
+          unfinite;
+          ends;
+          counts;
+          accepted;
+          attempts;
+          evals;
+          status;
+          memory;
+        }))
 
 let scalar_at t i =
   Nx.reshape [||] (Nx.take (Nx.reshape [| 1 |] (Nx.cast Nx.int64 i)) t)

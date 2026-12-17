@@ -93,17 +93,19 @@ let worst p ~point =
 
 let refine s ~at ~budget ~lanes ~dims ~cost ~evaluate ~point ~verdict =
   let tree () =
-    Nx.Ptree.v (fun c p ->
-        let open Nx.Ptree.Walk in
-        let level = field c "level" tensor p.level in
-        let index = field c "index" tensor p.index in
-        let axis = field c "axis" tensor p.axis in
-        let data = field c "data" (structure s) p.data in
-        let error = field c "error" tensor p.error in
-        let used = field c "used" tensor p.used in
-        let status = field c "status" tensor p.status in
-        let evaluations = field c "evaluations" tensor p.evaluations in
-        { level; index; axis; data; error; used; status; evaluations })
+    Nx.Ptree.(
+      record (fun r ->
+          let level = part r "level" tensor (fun p -> p.level) in
+          let index = part r "index" tensor (fun p -> p.index) in
+          let axis = part r "axis" tensor (fun p -> p.axis) in
+          let data = part r "data" s (fun p -> p.data) in
+          let error = part r "error" tensor (fun p -> p.error) in
+          let used = part r "used" tensor (fun p -> p.used) in
+          let status = part r "status" tensor (fun p -> p.status) in
+          let evaluations =
+            part r "evaluations" tensor (fun p -> p.evaluations)
+          in
+          { level; index; axis; data; error; used; status; evaluations }))
   in
   let slot = slots ~at ~budget ~lanes in
   let not_finite p = Nx.equal_s p.status (Solution.code Not_finite) in

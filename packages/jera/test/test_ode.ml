@@ -1687,15 +1687,8 @@ let event =
         raises_match (Exn.failure ~sub:"[1]") (fun () -> Solution.get s));
     test "a compiled function returns the answer as a triple" (fun () ->
         Compiled.here ();
-        let answer =
-          Solution.ptree
-            (Nx.Ptree.v (fun c (t, y, i) ->
-                 let open Nx.Ptree.Walk in
-                 let t = index c 0 tensor t in
-                 let y = index c 1 (structure pair) y in
-                 let i = index c 2 tensor i in
-                 (t, y, i)))
-        in
+        let tensor = Nx.Ptree.tensor in
+        let answer = Solution.ptree (Nx.Ptree.triple tensor pair tensor) in
         let t, _, i =
           Solution.get
             (Rune.jit

@@ -1853,13 +1853,7 @@ module Ode : sig
       the state's:
 
       {[
-      Solution.ptree
-        (Nx.Ptree.v (fun c (t, y, i) ->
-             let open Nx.Ptree.Walk in
-             let t = index c 0 tensor t in
-             let y = index c 1 (structure s) y in
-             let i = index c 2 tensor i in
-             (t, y, i)))
+      Solution.ptree Nx.Ptree.(triple tensor s tensor)
       ]}
 
       Raises [Invalid_argument] if [budget < 1], if [t0] or [t1] is not a
