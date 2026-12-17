@@ -321,8 +321,9 @@ A codegen pass's input is recorded where the pipeline hands it over:
 `"linearize"`.
 
 A golden's file is its body and a final newline. The tinygrad commit the
-goldens come from is `TINYGRAD` in `gen/generate.py`, which `gen/manifest`
-records on its first line.
+goldens come from is `TINYGRAD` in `gen/generate.py`. `gen/manifest` records
+it on its first line, and below it, as `# tinygrad COMMIT MODULE`, the commit
+of each module regenerated alone since `TINYGRAD` last moved.
 
 `gen/generate.py` runs each generator in a fresh interpreter, with a scrubbed
 environment, and makes each golden in a process forked from it, so that no
@@ -347,7 +348,10 @@ at test time. To regenerate:
 
 To move to another tinygrad commit, check it out in `_tinygrad_next`, change
 `TINYGRAD` in `gen/generate.py`, and regenerate: the diff shows what moved. A
-golden tolk no longer matches is a port bug or a divergence to record.
+golden tolk no longer matches is a port bug or a divergence to record. A run
+of some modules records the new commit for them alone, so the goldens can move
+module by module, each checkable with `--check MODULE`; a run of all of them
+leaves one commit on the manifest's first line.
 
 ### Tolk's own output
 

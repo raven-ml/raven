@@ -12,10 +12,14 @@ output of unmodified tinygrad, with stand-ins only for what a GPU renderer's
 compiler needs from the machine, and for the host's C library: tinygrad folds a
 sine, a logarithm and the powers with it, and each C library rounds them
 differently, so the child computes those folds correctly rounded with mpmath.
-Three goldens depend on the bits of these folds. Moving TINYGRAD means
-regenerating them all.
+Three goldens depend on the bits of these folds.
 MODULE, such as `dtype` or `uop/op`, limits the run to those generators; by
 default all run.
+
+The manifest lists every golden under the tinygrad commit they come from. A run
+of some modules records TINYGRAD for those modules alone, so that after a move
+of TINYGRAD the goldens can be regenerated, and checked, module by module; a
+run of all of them records TINYGRAD for all.
 
 The script pins CPython 3.12, whose `struct` packs a float beyond float32's
 range as an infinity, which tinygrad's `bitcast` inherits; 3.13.16 raises
@@ -40,13 +44,15 @@ import subprocess
 import sys
 import tempfile
 
-TINYGRAD = "c22edff14c79310a9b2df62a78819cf77c8289fa"
+TINYGRAD = "57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61"
 
 HERE = Path(__file__).resolve().parent
 TEST = HERE.parent
 MANIFEST = HERE / "manifest"
-# The manifest's first line, naming the commit its goldens come from.
-HEADER = f"# tinygrad {TINYGRAD}\n"
+# A manifest line `# tinygrad COMMIT` names the commit of the goldens, and
+# `# tinygrad COMMIT MODULE` the commit of a module's goldens where it is
+# another. Every other line is a golden's path under test/.
+PREFIX = "# tinygrad "
 
 # The child runs the generator, then makes each golden in a process of its own,
 # forked from the generator's, so that no golden sees the state another left in
@@ -186,10 +192,11 @@ def generators(modules):
 
 def child_env(tinygrad):
     env = {key: os.environ[key] for key in ("PATH", "HOME", "TMPDIR", "LANG") if key in os.environ}
-    # Scrub everything tinygrad reads (DEBUG, DEV, BEAM, ...) and fix string
-    # hashing, so that a golden depends on tinygrad alone.
+    # Scrub everything tinygrad reads (DEBUG, DEV, BEAM, ...), keep it off the
+    # schedules earlier runs left on disk, and fix string hashing, so that a
+    # golden depends on tinygrad alone.
     env.update(PYTHONPATH=os.pathsep.join([str(tinygrad), str(HERE)]), PYTHONHASHSEED="0",
-               PYTHONDONTWRITEBYTECODE="1", NO_COLOR="1")
+               CACHELEVEL="0", PYTHONDONTWRITEBYTECODE="1", NO_COLOR="1")
     return env
 
 
@@ -223,6 +230,26 @@ def run(module, generator, tinygrad):
     return files, declared["refused"]
 
 
+def parse(manifest):
+    """The commit of each module's goldens, the default one under None, and
+    the goldens' paths."""
+    commits, paths = {}, set()
+    for line in manifest.splitlines():
+        if line.startswith(PREFIX):
+            commit, *module = line.removeprefix(PREFIX).split()
+            commits[module[0] if module else None] = commit
+        else:
+            paths.add(line)
+    return commits, paths
+
+
+def listing(commits, paths):
+    default = commits[None]
+    moved = sorted((module, commit) for module, commit in commits.items() if module and commit != default)
+    lines = [PREFIX + default] + [f"{PREFIX}{commit} {module}" for module, commit in moved]
+    return "".join(f"{line}\n" for line in lines + sorted(paths))
+
+
 def read(path):
     return path.read_text(encoding="utf-8") if path.is_file() else None
 
@@ -241,9 +268,12 @@ def main():
     tinygrad = (args.tinygrad or default_tinygrad()).resolve()
     check_checkout(tinygrad)
     selected = generators(args.modules)
-    manifest = read(MANIFEST) or HEADER
-    if args.modules and not manifest.startswith(HEADER):
-        sys.exit("the goldens are from another tinygrad commit: regenerate them all")
+    manifest = read(MANIFEST) or PREFIX + TINYGRAD + "\n"
+    commits, recorded = parse(manifest)
+    if args.modules:
+        commits.update({module: TINYGRAD for module in selected})
+    else:
+        commits = {None: TINYGRAD}
     goldens = {}
     self_test(tinygrad)
     for module, generator in selected.items():
@@ -253,12 +283,11 @@ def main():
             print(f"refused {module} {name}: {reason}")
     # A golden belongs to the generator of its directory. A full run owns every
     # golden, including those of a generator that no longer exists.
-    recorded = set(manifest.splitlines()[1:])
     removed = sorted(path for path in recorded if path not in goldens
                      and (not args.modules or Path(path).parent.as_posix() in selected))
     kept = recorded - set(removed)
     files = {path: body for path, body in goldens.items() if read(TEST / path) != body}
-    listed = HEADER + "".join(f"{path}\n" for path in sorted(kept | set(goldens)))
+    listed = listing(commits, kept | set(goldens))
     if args.check:
         for path, body in files.items():
             before = read(TEST / path) or ""
