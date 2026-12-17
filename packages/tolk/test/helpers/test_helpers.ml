@@ -85,13 +85,7 @@ let read_at_start env expected =
     (List.map (fun (k, v) -> (k, Some v)) expected)
     (List.map (fun (k, _) -> (k, List.assoc_opt k read)) expected)
 
-let macos () =
-  (not Sys.win32)
-  &&
-  let uname = Unix.open_process_args_in "uname" [| "uname"; "-s" |] in
-  Fun.protect
-    ~finally:(fun () -> ignore (Unix.close_process_in uname))
-    (fun () -> String.equal "Darwin" (String.trim (In_channel.input_all uname)))
+let macos = Platform.system = "macosx"
 
 (* [path dir names] is [names] joined under [dir] by the system's separator. *)
 let path dir names = List.fold_left Filename.concat dir names
@@ -544,7 +538,7 @@ let cache_dir_group =
          USERPROFILE on Windows and HOME elsewhere" (fun () ->
           let home = if Sys.win32 then "/profile" else "/home" in
           let caches =
-            if macos () then [ "Library"; "Caches" ] else [ ".cache" ]
+            if macos then [ "Library"; "Caches" ] else [ ".cache" ]
           in
           read_at_start
             [
@@ -1517,7 +1511,7 @@ let programs =
           raises_match (Exn.failure ~sub:"objdump") (fun () ->
               cpu_objdump "not an object"));
       test "find_llvm_objdump fails without llvm-objdump" (fun () ->
-          if macos () then skip ~reason:"Homebrew's path is the answer" ();
+          if macos then skip ~reason:"Homebrew's path is the answer" ();
           if Sys.file_exists "/opt/rocm/llvm/bin/llvm-objdump" then
             skip ~reason:"ROCm's llvm-objdump is installed" ();
           setenv "PATH" (Some (temp_dir ()));

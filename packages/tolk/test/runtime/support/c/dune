@@ -5,10 +5,3 @@
  (deps
   (glob_files *.golden)
   (glob_files *.tolk)))
-
-; The system the suite runs on, whose library search it checks.
-
-(rule
- (target platform.ml)
- (action
-  (write-file %{target} "let system = \"%{ocaml-config:system}\"\n")))

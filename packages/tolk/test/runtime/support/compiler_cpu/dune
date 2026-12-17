@@ -32,12 +32,3 @@
       CC
       ./clang_slp
       (run %{test} --tag slp-clang)))))))
-
-; The system and machine the suite runs on, whose processor it compiles for.
-
-(rule
- (target platform.ml)
- (action
-  (write-file
-   %{target}
-   "let system = \"%{ocaml-config:system}\"\nlet architecture = \"%{ocaml-config:architecture}\"\n")))

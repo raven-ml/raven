@@ -1,9 +1,16 @@
 (library
  (name tolk_test)
  (modules golden dtypes interpreter kernel_graphs tensors uops kernel_opts
-  child disk_cache args cores clang workers)
+  child disk_cache args cores clang workers platform)
  (wrapped false)
  (libraries windtrap tolk tolk.engine rig unix))
+
+(rule
+ (target platform.ml)
+ (action
+  (write-file
+   %{target}
+   "let system = \"%{ocaml-config:system}\"\nlet architecture = \"%{ocaml-config:architecture}\"\n")))
 
 ; Running kernels and schedules on rig's host and software devices through the
 ; engine.
