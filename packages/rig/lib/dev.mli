@@ -11,15 +11,14 @@
     whose word, in rig's array, lives for the process. The OCaml record
     ({!Def.device}) holds its facts, and its {!Def.live} its memory lists and
     what only its work needs. The C record ([struct rig_device]) holds its
-    reason, its counted calls, its turn and the waits its queues hold on
-    other devices. Its stop releases what the device needs only to run work.
-    Once it has stopped and nothing of it remains to give back, its slot
-    goes to a later device ({!free_slot}), whose timeline goes on from the
-    slot's word ({!Def.device.base}), and an earlier device's points are
-    answered from the slot's line. This module
-    implements {!Rig}'s opening and closing
-    ({!Rig.section-devices}), waits on a timeline ({!Rig.section-timeline})
-    and loss ({!Rig.section-loss}).
+    reason, its counted calls, its turn and the waits its queues hold on other
+    devices. Its stop releases what the device needs only to run work. Once it
+    has stopped and nothing of it remains to give back, its slot goes to a later
+    device ({!section-owed}), whose timeline goes on from the slot's word
+    ({!Def.device.base}), and an earlier device's points are answered from the
+    slot's line. This module implements {!Rig}'s opening and closing
+    ({!Rig.section-devices}), waits on a timeline ({!Rig.section-timeline}) and
+    loss ({!Rig.section-loss}).
 
     Any domain may call any function. A device's lock ({!protect}) guards the
     mutable fields of its {!Def.live}. No driver call and no wait runs under
@@ -226,18 +225,43 @@ val stopped : device -> bool
     last submitted value, so no work of [d] runs and its objects may be
     given back. *)
 
-val free_slot : device -> bool
-(** [free_slot d] frees [d]'s slot if [d] is Stopped and nothing of it
-    remains to give back: no token of its release list that its drains have
-    not routed, nothing in its cache or among its retiring memory, and no
-    release waiting for a value. [d] must not be the process's first
-    {!failure}, which
-    keeps its slot. A [d] lost before it reached every value it was given
-    leaves those values on the slot's line as a range that holds [d], so
-    its dropped points raise its loss for good. It is whether this call
-    freed the slot, [false] for a slot freed before. A later open takes the
-    slot: [d] answers from then on as it stood, and its points from the
-    slot's line. *)
+(** {1:owed What a device owes}
+
+    A device counts each object it owes its driver, from the object's making
+    until the driver's call that gives it back returned or raised, and itself
+    until it has stopped. Its slot is freed at zero, by the call that took the
+    last one away, on whichever domain. The count rises only from a positive
+    one, so zero is final: an object made then is refused ({!Memory}).
+
+    An object counts once, wherever rig holds it. These count: a token from its
+    making; what a drain routed it to, in the device's cache, among its retiring
+    memory or its pending releases, or in a drain's hand between two of those;
+    an image's code memory; and the device's mappings of other devices' memory
+    and words. The release of one that a driver's call gave back ends its count
+    ({!give}); of one that no driver holds, {!gave}. *)
+
+val paid : device -> unit
+(** [paid d] counts one object less. At zero it frees [d]'s slot: [d] answers
+    from then on as it stood, a later open takes the slot, and [d] lets go of
+    its word ({!word_unmapped}). It runs no OCaml code before the slot is free.
+*)
+
+val vacate : device -> unit
+(** [vacate d] gives up [d]'s own count, once, if [d] is Stopped, as {!paid}
+    does. The process's first {!failure} keeps it, and with it its slot. A [d]
+    lost before it reached every value it was given leaves those values on the
+    slot's line as a range that holds [d], so its dropped points raise its loss
+    for good. The caller holds [d]'s lock, under which a [d] whose stop has not
+    returned thus still counts itself. *)
+
+val unmapped : device list Atomic.t
+(** [unmapped] holds the devices whose words of their drivers' own lost their
+    last mapping, which the next drain gives back ({!Memory.section-words}). *)
+
+val word_unmapped : device -> unit
+(** [word_unmapped p] takes one off the count of [p]'s word's mappings
+    ([word_unmaps] of {!Def.live}), and at [0], if the word is its driver's own,
+    leaves it to the next drain in {!unmapped}. *)
 
 val answered : (device -> unit) ref
 (** [answered] is called with each device whose stop returned, by every {!close}
@@ -297,16 +321,24 @@ val batch : ('a -> 'b) -> ('a -> 'b -> bool) -> 'a -> stop:'b -> unit
 type given = Given | Later
 
 val give : device -> scope -> ('a -> 'b -> unit) -> 'a -> 'b -> given
-(** [give d scope f x y] gives an object back to [d]'s driver through
-    [f x y]. It is [Later], without calling [f], if [d] is lost and not yet
-    Stopped. On a live device it is a counted call under [scope], as for
-    {!counted}, but a fault of [f] is not raised. On a Stopped device it is
-    uncounted, and drops a fault or a [Sys_error] of [f]. An Orphaned
-    device's objects are forgotten: [give] is [Given] without calling [f].
-    [give] allocates nothing.
+(** [give d scope f x y] gives an object back to [d]'s driver through [f x y].
+    It is [Later], without calling [f], if [d] is lost and not yet Stopped. On a
+    live device it is a counted call under [scope], as for {!counted}, but a
+    fault of [f] is not raised. On a Stopped device it is uncounted, and drops a
+    fault or a [Sys_error] of [f]. An Orphaned device's objects are forgotten:
+    [give] is [Given] without calling [f]. The object no longer counts among
+    what [d] owes ({!section-owed}) once it is [Given] or [f]'s exception
+    passed. [give] allocates nothing.
 
     On [Later] the caller puts the object back where the drain after [d]'s
     stop finds it, ahead of what waits behind it. *)
+
+val give_uncounted : device -> scope -> ('a -> 'b -> unit) -> 'a -> 'b -> given
+(** [give_uncounted] is {!give} for an object [d] does not count: its word. *)
+
+val gave : device -> given
+(** [gave d] is [Given], having counted one of [d]'s objects gone ({!paid}) that
+    no driver's call gives back. *)
 
 val check_close : device -> unit
 (** [check_close d] raises the [Invalid_argument] that {!Rig.close}[ d]
@@ -436,10 +468,10 @@ val wait_point_by : int -> bool -> int -> int -> bool
     spins at most the time left. *)
 
 val is_done : int -> bool
-(** [is_done p] is [true] iff [p] is done. It reads the device's {!word}, so
-    it calls no driver and never raises, and it commits nothing. A point of
-    a device that gave its slot to a later one is done unless that device's
-    loss dropped it ({!free_slot}). It allocates nothing. *)
+(** [is_done p] is [true] iff [p] is done. It reads the device's {!word}, so it
+    calls no driver and never raises, and it commits nothing. A point of a
+    device that gave its slot to a later one is done unless that device's loss
+    dropped it ({!vacate}). It allocates nothing. *)
 
 val reached_point : int -> bool
 (** [reached_point p] is {!Rig.Point.reached}: {!is_done}[ p], after a commit

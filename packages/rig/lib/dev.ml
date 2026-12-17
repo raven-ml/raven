@@ -83,7 +83,12 @@ external c_raised : c -> exn -> Obj.Extension_constructor.t -> scope -> bool
 external c_faulted : c -> bool = "caml_rig_faulted" [@@noalloc]
 external c_stopped : c -> unit = "caml_rig_stopped"
 external c_await_stop : c -> int -> bool = "caml_rig_await_stop"
-external c_free : c -> device -> bool = "caml_rig_free"
+
+(* What a device owes its driver ([rig_stubs.h]'s [struct release_list]): one
+   object less, which frees the slot at zero, and its own count, given up. Each
+   answers whether it freed the slot. *)
+external c_paid : c -> bool = "caml_rig_paid"
+external c_vacate : c -> device -> bool = "caml_rig_vacate"
 external c_next_value : c -> int = "caml_rig_next_value"
 external c_claim_own : c -> bool = "caml_rig_claim_own"
 external c_unclaim : c -> unit = "caml_rig_unclaim"
@@ -555,19 +560,32 @@ let stop_returned (d : device) = state d >= ended_state
 let stopped (d : device) =
   state d = ended_state && word d >= submitted d
 
-(* Frees [d]'s slot once [d] has stopped and nothing of it remains to give
-   back: no token its drains have not routed, nothing in its cache or among
-   its retiring memory, and no release waiting for a value.
-   [caml_rig_free] checks the rest.
-   Its record then answers as it stood, and a later device takes the slot,
-   continuing its timeline. Whether this call freed it. *)
-let free_slot d =
-  let l = d.live in
-  d.index > 0 && stopped d
-  && l.cached = 0
-  && l.nretiring = 0
-  && fst l.pending == []
-  && c_free l.c d
+(* What a device owes *)
+
+(* The devices whose words of their drivers' own lost their last mapping, which
+   the next drain gives back: a submit gives back mappings of words, and must
+   not wait for a free, which CUDA's does for the GPU's running work. A device
+   enters once, after its slot was freed, and a drain that raises nothing
+   empties the list. *)
+let unmapped : device list Atomic.t = Atomic.make []
+
+let rec push_unmapped p =
+  let l = Atomic.get unmapped in
+  if not (Atomic.compare_and_set unmapped l (p :: l)) then push_unmapped p
+
+let word_unmapped p =
+  if
+    Atomic.Loc.fetch_and_add [%atomic.loc p.live.word_unmaps] (-1) = 1
+    && p.live.own
+  then push_unmapped p
+
+(* The call that frees [d]'s slot lets go of its word. *)
+let paid (d : device) = if c_paid d.live.c then word_unmapped d
+
+(* [stopped] raises the slot's word to a word of the driver's own, which the C
+   call then reads. *)
+let vacate (d : device) =
+  if stopped d && c_vacate d.live.c d then word_unmapped d
 
 (* Runs [d]'s stop if it is owed and no counted call runs on [d]. Only a close
    and an open of [d]'s name call it ([end_lost]), outside the calls that lost
@@ -721,7 +739,7 @@ type given = Given | Later
    is still in the caller's hand, which puts it back where the drain after
    [d]'s stop finds it, ahead of what waits behind it, such as an image's
    code memory behind its unload. *)
-let give d scope f x y =
+let give_uncounted d scope f x y =
   if orphaned d then Given
   else if stopped d then begin
     Rig_edge_primitive.mask ();
@@ -749,6 +767,21 @@ let give d scope f x y =
         raised d scope e;
         Given
   end
+
+let gave d =
+  paid d;
+  Given
+
+(* The driver had its call, so an exception from it counts the object gone too,
+   before it passes on, with nothing allocated first. Nothing polls between the
+   call's return and the count, so no signal's exception lands there. *)
+let give d scope f x y =
+  match give_uncounted d scope f x y with
+  | Given -> gave d
+  | Later -> Later
+  | exception e ->
+      paid d;
+      reraise e
 
 (* A fail runs no stop: each device's runs at its close. *)
 let fail why = ignore (c_fail why : bool)

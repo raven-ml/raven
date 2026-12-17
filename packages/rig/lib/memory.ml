@@ -25,7 +25,11 @@ external stamps_next : int -> int = "caml_rig_stamps_next" [@@noalloc]
    reads after the words. *)
 external stamps_folded : int -> int = "caml_rig_stamps_folded"
 [@@noalloc]
-external stamps_clear : int -> unit = "caml_rig_stamps_clear" [@@noalloc]
+
+(* Clears the stamps of a cached entry that a buffer takes, and counts one
+   object less on the release list given, where a token of it, which counts
+   already, takes the entry: 0 where none does. *)
+external stamps_reuse : int -> int -> unit = "caml_rig_stamps_reuse" [@@noalloc]
 external stamps_uses : unit -> int = "caml_rig_stamps_uses"
 
 (* The number of use words, of write words and of keep words in a chunk of
@@ -142,20 +146,27 @@ let reached st = all_from Dev.settled st 0 && all_kept Dev.settled st 0
 
 (* Tokens and release lists *)
 
-(* A token on a release list, or [no_token] if the list is closed: its
-   device's slot was freed, or is being freed. *)
+(* A token on a release list, or [no_token] if the list's count is zero: its
+   device's slot was freed. *)
 external token : int -> released -> int -> int -> int -> token
   = "caml_rig_token"
 
 external no_token : unit -> token = "%identity"
 
 (* Under the device's lock: the node at the front of a list's hand, which a
-   drain routes next, taking the list into the hand when it is empty, or [0]
-   for none; and the front node's free, once its record is routed, which
-   counts it routed: a device's slot frees once every token of its list is
-   ({!Dev.free_slot}). A node keeps its record reachable until then. *)
+   drain routes next, taking the list into the hand when it is empty, or [0] for
+   none; and the front node's free, once its record is routed. The token's count
+   is then its record's, for the route to pass on or to take away ({!Dev.paid}).
+   A node keeps its record reachable until then. *)
 external release_front : int -> int = "caml_rig_release_front" [@@noalloc]
 external release_pop : int -> unit = "caml_rig_release_pop" [@@noalloc]
+
+(* Counts one object more among what a list's device owes ({!Dev.section-owed}),
+   unless it left its slot: whether it did. *)
+external owe : int -> bool = "caml_rig_owe" [@@noalloc]
+
+(* Counts one object less on a list that counts others. *)
+external owe_less : int -> unit = "caml_rig_owe_less" [@@noalloc]
 external node_record : int -> released = "caml_rig_node_record" [@@noalloc]
 external released_any : int -> bool = "caml_rig_released_any" [@@noalloc]
 
@@ -403,8 +414,8 @@ let note d =
 type memory_kind = Rig_edge.memory = Device | Pinned | Mapped
 
 (* Gives back a region [d] allocated or mapped, an io region or an image
-   ([Dev.give]). A record whose driver's call made nothing gives back
-   nothing. *)
+   ([Dev.give]), and counts it gone. A record whose driver's call made nothing
+   gives back nothing and counts nothing. *)
 let free_region d (Region { m; h; r; mapped; _ }) =
   match (r, mapped) with
   | None, (Never | No_room) -> Dev.Given
@@ -430,8 +441,8 @@ let unload_now d = function
       | Some i ->
           let module D = (val l.m) in
           Dev.give d Dev.Any D.unload l.h i
-      | None -> Dev.Given)
-  | Linked _ -> Dev.Given
+      | None -> Dev.gave d)
+  | Linked _ -> Dev.gave d
 
 (* The budget memory of [kind] on [d] counts in. Pinned memory is [d]'s own
    where the host addresses [d]'s memory, and host memory elsewhere. *)
@@ -551,7 +562,14 @@ let append_pending (d, p) =
   let l = d.live in
   l.pending <- insert l.pending (Dev.submitted d) p
 
-let defer d p = Dev.protect d append_pending (d, p)
+(* A release may reach a device whose stop returned after that stop's drain: a
+   drain took it while the device was live, and the loss then refused its
+   driver's call. No call on the device is due, so the next drain of any device
+   drains it. The stop's return is read after the release is stored: a stop that
+   returns later has its drain to come, which finds the release. *)
+let defer d p =
+  Dev.protect d append_pending (d, p);
+  if Dev.stop_returned d then ended_rearm ()
 
 (* No release: what a take of releases is when it finds none. *)
 let no_pending = Free no_entry
@@ -668,47 +686,32 @@ let rec hold_word l q p =
   let n = Atomic.Loc.get [%atomic.loc p.live.word_unmaps] in
   n > 0 && (record_held l q p n || hold_word l q p)
 
-(* The devices whose words of their drivers' own lost their last mapping,
-   which the next drain gives back: a submit gives back mappings of words,
-   and must not wait for a free, which CUDA's does for the GPU's running
-   work. A device enters once, after its slot was freed, and a drain that
-   raises nothing empties the list. *)
-let unmapped : device list Atomic.t = Atomic.make []
-
-let rec push_unmapped p =
-  let l = Atomic.get unmapped in
-  if not (Atomic.compare_and_set unmapped l (p :: l)) then push_unmapped p
-
-let word_unmapped p =
-  if
-    Atomic.Loc.fetch_and_add [%atomic.loc p.live.word_unmaps] (-1) = 1
-    && p.live.own
-  then push_unmapped p
-
-(* Takes the first device off [unmapped]: the list it headed, or [] once
+(* Takes the first device off {!Dev.unmapped}: the list it headed, or [] once
    the list is empty. *)
 let rec take_unmapped () =
-  match Atomic.get unmapped with
+  match Atomic.get Dev.unmapped with
   | [] -> []
   | _ :: rest as l ->
-      if Atomic.compare_and_set unmapped l rest then l else take_unmapped ()
+      if Atomic.compare_and_set Dev.unmapped l rest then l else take_unmapped ()
 
 let give_word () = function
   | p :: _ ->
       (match p.live.word_region with
-      | Some r -> ignore (free_region p r : Dev.given)
-      | None -> ());
+      | Some (Region { m; h; r = Some r; _ }) ->
+          let module D = (val m) in
+          ignore (Dev.give_uncounted p Dev.Any D.free h r : Dev.given)
+      | Some (Region { r = None; _ }) | None -> ());
       true
   | [] -> true
 
-(* Gives back the unmapped words one at a time, each taken and freed with
-   the thread's signals blocked ([Dev.batch]). A device whose slot was freed
-   has stopped, so [Dev.give] calls its driver at once. A word is taken off
-   the list before its free, so a free that raises reaches the drain's
-   caller and the word is not freed again ({!Rig_edge.Driver}); the rest
-   wait for the next drain. *)
+(* Gives back the unmapped words one at a time, each taken and freed with the
+   thread's signals blocked ([Dev.batch]). A device whose slot was freed has
+   stopped, so its driver is called at once, and its word is no object it
+   counts. A word is taken off the list before its free, so a free that raises
+   reaches the drain's caller and the word is not freed again
+   ({!Rig_edge.Driver}); the rest wait for the next drain. *)
 let give_words () =
-  if Atomic.get unmapped != [] then
+  if Atomic.get Dev.unmapped != [] then
     Dev.batch take_unmapped give_word () ~stop:[]
 
 (* A mapping of a word whose pair is not decided waits among its device's
@@ -762,11 +765,11 @@ external reraise : exn -> 'a = "%reraise"
 let unmap_word d ((r, p) as m) : Dev.given =
   match free_region d r with
   | Given ->
-      word_unmapped p;
+      Dev.word_unmapped p;
       Given
   | Later -> waits d (Unmap_word m) Later
   | exception e ->
-      word_unmapped p;
+      Dev.word_unmapped p;
       reraise e
 
 let word_map_of x = Dev.protect (fst x) take_word_map x
@@ -791,12 +794,14 @@ let give_back (e : entry) : Dev.given =
   let d = e.owner in
   let given =
     match e.backing with
-    | Driver_memory { region; _ } -> free_region d region
+    | Driver_memory { region; _ } ->
+        (* An entry counts from its record on, made or not. *)
+        if made region then free_region d region else Dev.gave d
     | Io_memory region -> free_io d region
     | Kept keep ->
         end_keep keep;
         let_go ();
-        Dev.Given
+        Dev.gave d
   in
   match given with
   | Given ->
@@ -889,18 +894,27 @@ let end_hold_locked ((e : entry), mp) =
     end
   end
 
-(* Ends a hold of [d]'s mapping [mp] of [e], once [d] ran the work submitted
-   before the lease ended, and gives the mapping back after the last
-   ([give]). *)
-let end_hold d w mp : Dev.given =
+(* The entry of the lease's mapping [mp] if the hold ended was the last, taken
+   out of its device's table. *)
+let last_hold d w mp =
   match Weak.get w 0 with
-  | None -> Given
-  | Some (e : entry) ->
-      if Dev.protect e.owner end_hold_locked (e, mp) then begin
-        Dev.protect d forget_note (d, mp.id);
-        give d mp.map e
-      end
-      else Given
+  | Some (e : entry) when Dev.protect e.owner end_hold_locked (e, mp) ->
+      Dev.protect d forget_note (d, mp.id);
+      Some e
+  | Some _ | None -> None
+
+(* Ends a hold of [d]'s mapping [mp] of [e], once [d] ran the work submitted
+   before the lease ended, and gives the mapping back after the last ([give]).
+   The hold counts apart from the mapping, which may wait. *)
+let end_hold d w mp : Dev.given =
+  match last_hold d w mp with
+  | None -> Dev.gave d
+  | Some e ->
+      Dev.paid d;
+      give d mp.map e
+  | exception e ->
+      Dev.paid d;
+      reraise e
 
 let key n kind =
   let k = match kind with Device -> 0 | Pinned -> 1 | Mapped -> 2 in
@@ -1038,7 +1052,15 @@ let retire_entry (e : entry) =
   end;
   retire l e n
 
-let to_cache (e : entry) = Dev.protect e.owner cache e
+(* Under [e]'s owner's lock: puts an image's code memory in the cache unless the
+   owner is lost, whose drain may have emptied its cache already: whether it
+   did. *)
+let cache_code (e : entry) =
+  (not (Dev.is_lost e.owner))
+  && begin
+    cache e;
+    true
+  end
 
 (* Whether [d] holds more than its budget in the memory that [e]'s counts in:
    [e] then returns to the driver, so a later allocation the budget refuses
@@ -1064,22 +1086,38 @@ let cacheable d (e : entry) =
   && (not (viewed e))
   && not (over_budget d e)
 
-(* Under [d]'s lock: routes the record at the front of [d]'s hand to its
-   home and pops it: whether there was one. *)
+(* Under [d]'s lock: routes the record at the front of [d]'s hand to its home
+   and pops it: whether there was one. The record's home takes over the token's
+   count, and a record without one gives it up. *)
 let route_one d =
   let l = d.live in
   let n = release_front l.release in
   n <> 0
   && begin
-    (match node_record n with
-    | Memory r when !r == no_entry -> ()
-    | Memory r when cacheable d !r -> cache !r
-    | Memory r -> retire_entry !r
-    | Image loaded -> append_pending (d, Unload loaded)
-    | Release h -> append_pending (d, Let_go h)
-    | Stamps st -> stamps_unref st
-    | Unborrow (w, mp) -> append_pending (d, Unhold (w, mp)));
+    let homed =
+      match node_record n with
+      | Memory r when !r == no_entry -> false
+      | Memory r when cacheable d !r ->
+          cache !r;
+          true
+      | Memory r ->
+          retire_entry !r;
+          true
+      | Image loaded ->
+          append_pending (d, Unload loaded);
+          true
+      | Release h ->
+          append_pending (d, Let_go h);
+          true
+      | Stamps st ->
+          stamps_unref st;
+          false
+      | Unborrow (w, mp) ->
+          append_pending (d, Unhold (w, mp));
+          true
+    in
     release_pop l.release;
+    if not homed then Dev.paid d;
     true
   end
 
@@ -1198,9 +1236,6 @@ let take_free_halves l =
       | Some _ | None -> bs)
     [] l.halves
 
-(* Whether a half of [l] has a buffer, which keeps [l]'s device's slot. *)
-let has_halves l = Array.exists (fun (h : half) -> h.buffer <> None) l.halves
-
 (* Returns [b], a staging half's buffer that its half no longer holds, as
    [Rig.Buffer.free] returns memory: [b] is dead, and its memory goes back once
    the work that uses it is done, through its device's retiring memory, so a leg
@@ -1225,6 +1260,7 @@ let release_hold () =
   && begin
     unhold_all (hold_record n);
     release_pop hold_list;
+    owe_less hold_list;
     true
   end
 
@@ -1457,17 +1493,16 @@ let run_pending d : pending -> Dev.given = function
           let_go ();
           match loaded with
           | Loaded { code; _ } when !code == no_entry -> Given
-          | Loaded { code; _ }
-            when Dev.is_lost d || uncached !code || over_budget d !code ->
+          | Loaded { code; _ } when uncached !code || over_budget d !code ->
               free_entry !code
           | Loaded { code; _ } ->
-              to_cache !code;
-              Given
+              if Dev.protect !code.owner cache_code !code then Given
+              else free_entry !code
           | Linked _ -> Given))
   | Unmap_word m -> unmap_word d m
   | Let_go _ ->
       let_go ();
-      Given
+      Dev.gave d
   | Unhold (w, mp) -> end_hold d w mp
 
 (* A walk of a Stopped device's mappings ([give_maps]): the device, and the
@@ -1669,19 +1704,6 @@ let idle l =
   && fst l.pending == []
   && not (released_any l.release)
 
-let kept_locked l =
-  l.cached > 0
-  || fst l.pending != []
-  || not (Int_map.is_empty l.mapped)
-  || first_mapped l.pairs 0 >= 0
-  || has_halves l
-
-(* Whether the lost [d] keeps what returns once it is Stopped: its cache,
-   its mappings and its pending releases. Read under the lock: a pair's
-   mapping that a decision retires is in the cell or among the pending
-   releases. *)
-let kept d = Dev.protect d kept_locked d.live
-
 (* The hook the next drain with work calls first, for rig's tests
    ({!Rig.on_drain}). *)
 let draining : (unit -> unit) option Atomic.t = Atomic.make None
@@ -1691,13 +1713,12 @@ let on_drain f = Atomic.set draining (Some f)
 (* Calls the hook once, unset first, so a drain inside it runs without it. *)
 let run_hook () = Option.iter (fun f -> f ()) (Atomic.exchange draining None)
 
-(* A lost device's memory returns once it has stopped. A device whose stop
-   returned frees its slot once its last memory and mapping went back and
-   its last kept value went, then lets go of its word. Every drain gives
-   back the words that lost their last mapping, and first releases the holds
-   collected and drains the devices whose stop returned and whose list took
-   records: no call on them is due, as a program makes none on a device it
-   closed. *)
+(* A lost device's memory returns once it has stopped, when it also gives up its
+   own count: its slot is free once it owes nothing more ({!Dev.paid}). Every
+   drain gives back the words that lost their last mapping, and first releases
+   the holds collected and drains the devices whose stop returned and that have
+   something to drain: no call on them is due, as a program makes none on a
+   device it closed. *)
 let rec drain d = if has_work d then drain_steps d
 
 (* Whether [drain d] has anything to do: every condition its steps act on,
@@ -1709,7 +1730,7 @@ and has_work d =
   lists_due hold_list l.release
   || l.nretiring <> 0
   || fst l.pending != []
-  || Atomic.get unmapped != []
+  || Atomic.get Dev.unmapped != []
   || not (Dev.is_live d)
 
 and drain_steps d =
@@ -1719,14 +1740,12 @@ and drain_steps d =
   if Dev.orphaned d then forget d
   else begin
     if Dev.is_lost d && Dev.stopped d then release_staging d;
-    if (not (idle d.live)) || (Dev.is_lost d && kept d) then drain_own d;
-    if Dev.stop_returned d && (not (kept d)) && Dev.free_slot d then
-      word_unmapped d;
+    if Dev.is_lost d || not (idle d.live) then drain_own d;
+    if Dev.stop_returned d then Dev.protect d Dev.vacate d;
     give_words ()
   end
 
-and drain_ended d =
-  if Dev.stop_returned d && released_any d.live.release then drain d
+and drain_ended d = if Dev.stop_returned d && not (idle d.live) then drain d
 
 (* The request was taken before the walk, so a drain that raises, at an
    allocation's asynchronous exception or a driver's free, asks again for
@@ -1746,29 +1765,32 @@ let () = Dev.answered := drain
    cache into [r], in one step, so an exception leaves [e] in one of the two.
    The key then holds [n] entries. Every old use has settled, so [e]'s stamps
    are cleared: the new buffer has no dependencies on its memory's previous
-   lifetime, an unordered use included. *)
-let[@poll error] unput_into l (c : cached) n w (e : entry) r =
+   lifetime, an unordered use included. The token that takes [e], on the list
+   [by], counts it from then on; [by] is 0 for an image's code, which counts
+   itself. *)
+let[@poll error] unput_into l (c : cached) n w (e : entry) r by =
   c.entries.(place c n) <- no_entry;
   c.n <- n;
   l.cached <- l.cached - w;
-  stamps_clear e.stamps;
+  stamps_reuse e.stamps by;
   r := e
 
 (* Under [l]'s lock: the latest entry of the key [k] taken out of the cache
    into [r] ([unput_into]), or [no_entry]. *)
-let take_cached_key (l, k, r) =
+let take_cached_key (l, k, r, by) =
   match Int_map.find k l.cache with
   | c when c.n = 0 -> no_entry
   | c ->
       let n = c.n - 1 in
       let e = c.entries.(place c n) in
-      unput_into l c n e.room e r;
+      unput_into l c n e.room e r by;
       e
   | exception Not_found -> no_entry
 
-let take_cached d kind n r =
+let take_cached d kind n (r, t) =
   let l = d.live in
-  Lock.protect l.lock take_cached_key (l, key n kind, r)
+  let by = if t == no_token then 0 else l.release in
+  Lock.protect l.lock take_cached_key (l, key n kind, r, by)
 
 (* Epochs
 
@@ -2251,11 +2273,23 @@ let slot d kind n = function
       (r, try_token d kind n r)
   | Code r -> (r, no_token)
 
-(* Links [t] and takes [e], an image's code that its driver made no memory
-   for, out of [r] with its stamps, in one step. *)
+(* Records in [r] the new entry [e], which counts among what [d] owes by its
+   token [t], or by itself as an image's code, in one step: whether it did. The
+   count refuses an image's code once [d] left its slot. *)
+let[@poll error] record_new d r t (e : entry) =
+  (t != no_token || owe d.live.release)
+  && begin
+    r := e;
+    true
+  end
+
+(* Links [t] and takes [e], an image's code that its driver made no memory for,
+   out of [r] with its stamps and its count, in one step. The image's own count
+   remains. *)
 let[@poll error] let_go_unmade r t (e : entry) =
   token_link t;
   r := no_entry;
+  owe_less e.owner.live.release;
   if e.stamps <> 0 then stamps_unref e.stamps
 
 (* Lets go of what a try recorded in [r] with [t] and returns to nobody: [t]
@@ -2294,7 +2328,7 @@ let of_entry d (e : entry) t =
    exception then leaves both to the entry's free. The take of the room and
    the host's count of made memory are each marked by the store after them,
    with nothing that polls between, for the handler. *)
-let new_counted d kind n ((r, _) as s) =
+let new_counted d kind n ((r, t) as s) =
   let budget = budget_of d kind in
   let room = ref 0 and taken = ref false and counted = ref false in
   if Dev.is_host d then no_entry
@@ -2315,7 +2349,10 @@ let new_counted d kind n ((r, _) as s) =
       if not !taken then no_entry
       else begin
         let e = fresh_entry d kind n ~room:!room in
-        r := e;
+        if not (record_new d r t e) then begin
+          drop_stamps e;
+          Dev.raise_lost d
+        end;
         make_memory d e;
         if budget = Host_budget && made_memory e then begin
           heap_made !room;
@@ -2349,8 +2386,8 @@ let new_counted d kind n ((r, _) as s) =
    the driver, so the memory returned makes room. A try that takes none lets go
    of its record, as one does whose return of idle memory raises. *)
 let try_entry d kind n home () =
-  let ((r, t) as s) = slot d kind n home in
-  let e = take_cached d kind n r in
+  let ((_, t) as s) = slot d kind n home in
+  let e = take_cached d kind n s in
   (match return_idle () with
   | () -> ()
   | exception x ->
@@ -2587,12 +2624,21 @@ type making = { region : region; make : unit -> unit }
 let refusal (Region { mapped; _ }) : _ Rig_edge.mapping =
   match mapped with No_room -> No_room | Maps _ | Never -> Never
 
+(* Stores the driver's [answer] in the record [c] of a mapping of [d]'s, and
+   counts a mapping made among what [d] owes, in one step. [d] counts itself
+   still: the counted call holds its stop off. *)
+let[@poll error] answered d (c : (_, _, _) cell) answer =
+  (match answer with
+  | Rig_edge.Maps _ -> ignore (owe d.live.release : bool)
+  | No_room | Never -> ());
+  c.mapped <- answer
+
 let host_making d p n =
   match d.kind with
   | Driver { m; h; rid } when d.maps_host ->
       let module D = (val m) in
       let c = { m; h; rid; r = None; mapped = Never } in
-      let map () = c.mapped <- D.map_host h p n in
+      let map () = answered d c (D.map_host h p n) in
       Some { region = Region c; make = Dev.counted d Dev.Any map }
   | Driver _ | Host | Io -> None
 
@@ -2606,7 +2652,7 @@ let peer_making d (Region { m = om; h = oh; r; rid; _ }) =
       match Type.Id.provably_equal D.key O.key with
       | Some Type.Equal ->
           let c = { m = om; h; rid; r = None; mapped = Never } in
-          let map () = c.mapped <- O.map_peer h oh r in
+          let map () = answered d c (O.map_peer h oh r) in
           Some { region = Region c; make = Dev.counted d Dev.Any map }
       | None -> None)
   | (Driver _ | Host | Io), _ -> None

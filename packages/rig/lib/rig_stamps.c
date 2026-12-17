@@ -224,8 +224,14 @@ value caml_rig_stamps_next(value v_c) {
    points settled before it entered the cache. No live buffer reads or
    writes these stamps. A wait that began on a buffer a free then killed may
    still read them (Memory.release_early); the words are atomic, so it reads
-   points of this use or the next, and only waits longer. */
-value caml_rig_stamps_clear(value v_s) {
+   points of this use or the next, and only waits longer.
+
+   Where a token of the device's list [v_list] takes the memory, the token's
+   count is the memory's from then on, and the cached one's goes; [v_list] is 0
+   where none does. */
+value caml_rig_stamps_reuse(value v_s, value v_list) {
+  if (Long_val(v_list) != 0)
+    rig_owe_less((struct release_list *)Long_val(v_list));
   struct rig_stamps *s = Stamps_val(v_s);
   atomic_store(&s->lost_write, 0);
   for (; s != NULL; s = atomic_load(&s->next))

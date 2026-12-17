@@ -110,8 +110,8 @@ static char *copy_string(const char *s) {
 /* The table of devices
 
    A device's record lives at its index from its publication until its slot
-   is freed, once the device has stopped and nothing of it remains to give
-   back ([caml_rig_free]). A line lives for the process. Code that walks the
+   is freed, once the device has stopped and owes nothing
+   ([caml_rig_paid]). A line lives for the process. Code that walks the
    records holds [table_mu], so the fork handler finds the table whole, and
    holds no runtime lock meanwhile. Code that asks a point's slot for its
    timeline reads its line. */
@@ -265,7 +265,7 @@ int rig_point_lost_rest(uint64_t p) {
 /* Whether the device of the lost point [p] has stopped: the slot's device
    once its stop returned and its word reads its last submitted value, or an
    earlier device of its slot, whose slot passed on only once it had stopped
-   ([free_locked]). A device a forked child inherited never stops there.
+   ([free_slot]). A device a forked child inherited never stops there.
 
    The base is read last. A later device's record stores its base before its
    submitted value, and its [put] stores RIG_LIVE after both, each with
@@ -583,10 +583,10 @@ value caml_rig_lock_broadcast(value v_l) {
 /* A record goes with its block, unless its slot still holds it: a
    published record stays until its slot is freed, and its block lives as
    long as rig's table of devices holds it. A record that no open published,
-   as when an exception ended its open, goes with its block. A freed
-   record's tokens have all been routed and its list takes no more, so no
-   token points into it; a record whose list still counts one stays, which
-   leaks it rather than let the token's finaliser write freed memory. */
+   as when an exception ended its open, goes with its block. A record whose
+   count is zero, as before its publication and once its slot is freed, has no
+   token that points into it; one that still counts something stays, which
+   leaks it rather than let a token's finaliser write freed memory. */
 static void device_finalize(value v) {
   struct rig_device *d = Device_val(v);
   if (atomic_load_explicit(&devices[d->index], memory_order_acquire) == d ||
@@ -686,7 +686,9 @@ value caml_rig_io_new(value v_index, value v_name, value v_opened) {
   CAMLreturn(v);
 }
 
+/* Publishes [d], which from then on counts itself among what it owes. */
 static void put(struct rig_device *d) {
+  atomic_store(&d->release.count, 1);
   atomic_store_explicit(&d->line->state, RIG_LIVE, memory_order_release);
   atomic_store(&devices[d->index], d);
   int t = atomic_load(&top);
@@ -749,40 +751,21 @@ value caml_rig_give(value v_a) {
   CAMLreturn(Val_unit);
 }
 
-/* Frees the slot of [d] if [d] has stopped: its stop returned and its word
-   shows its last value, so nothing of it writes the word again (the stop's
-   obligation, [Rig_edge.Driver.stop]); its release list has routed every
-   token; and it is not the process's first failure, which [Rig.failure]
-   names by its slot. The caller saw the rest of its memory given back. A
-   device lost before it reached every value it was given leaves those
-   values on the slot as the range [r], which the caller made and which then
-   holds the device: [*used] says so. The range is published before the slot
-   is given back. The record keeps final copies of its line and answers from
-   them from then on; the slot goes to a later device, whose timeline goes
-   on from the word, unless the word passed RETIRED. Answers whether it
-   freed the slot: 0 for a slot freed before, so that one call alone answers
-   1. Under [table_mu] and [d]'s mutex. */
-static int free_locked(struct rig_device *d, struct rig_range *r, int *used) {
-  if (atomic_load(&devices[d->index]) != d) return 0;
+/* Frees the slot of [d], whose count reached zero: it has stopped, so nothing
+   of it writes the word again (the stop's obligation, [Rig_edge.Driver.stop]),
+   and its driver holds nothing of it. The values it lost stay on the slot as
+   its range, published before the slot is given back. The record keeps final
+   copies of its line and answers from them from then on; the slot goes to a
+   later device, whose timeline goes on from the word, unless the word passed
+   RETIRED. Under [table_mu] and [d]'s mutex. */
+static void free_slot(struct rig_device *d) {
   struct rig_line *l = d->line;
-  uint64_t w = line_word(l), v = atomic_load(&l->submitted);
-  uint64_t reached = atomic_load_explicit(&l->reached, memory_order_acquire);
-  if (d->index <= 0 || line_state(l) != RIG_ENDED || w < v ||
-      atomic_load(&first) == d->index || (reached < v && r == NULL))
-    return 0;
-  /* A token made from here on is refused, and one made before is seen. */
-  atomic_store(&d->release.closed, 1);
-  if (atomic_load(&d->release.count) != 0) {
-    atomic_store(&d->release.closed, 0);
-    return 0;
-  }
-  if (reached < v) {
-    r->lo = reached;
-    r->hi = v;
+  struct rig_range *r = d->range;
+  uint64_t w = line_word(l);
+  if (r != NULL) {
     r->next = atomic_load(&l->ranges);
     atomic_store_explicit(&l->ranges, r, memory_order_release);
-    atomic_store_explicit(&l->lost_top, v, memory_order_release);
-    *used = 1;
+    atomic_store_explicit(&l->lost_top, r->hi, memory_order_release);
   }
   d->final = w;
   /* The line names no open until the next device's record: the record
@@ -790,38 +773,61 @@ static int free_locked(struct rig_device *d, struct rig_range *r, int *used) {
   atomic_store_explicit(&l->owner, -1, memory_order_release);
   atomic_store(&devices[d->index], NULL);
   if (w <= RETIRED) push(d->index);
-  return 1;
 }
 
-/* Frees the slot of [v_d], the C record of the device [v_dev]
-   ([free_locked]). The range a lost device may leave is made first, with
-   the runtime, which its root needs, and given back if the free left
-   none. */
-value caml_rig_free(value v_d, value v_dev) {
+/* Counts one object less on [d], and frees its slot at zero: whether it did.
+   The count reaches zero once, since it never rises from it, and only under
+   [table_mu] with the domain lock held ([take_table]), so a forked child finds
+   the slot held or free. Only an ended device's count reaches zero: its own
+   goes last ([caml_rig_vacate]), and an orphan keeps it, as its slot is its
+   parent's. */
+static int paid(struct rig_device *d) {
+  intnat n = atomic_load(&d->release.count);
+  while (n > 1)
+    if (atomic_compare_exchange_weak(&d->release.count, &n, n - 1)) return 0;
+  take_table();
+  int last = atomic_fetch_sub(&d->release.count, 1) == 1;
+  if (last) {
+    mu_lock(d);
+    free_slot(d);
+    mu_unlock(d);
+  }
+  mutex_unlock(&table_mu);
+  return last;
+}
+
+value caml_rig_paid(value v_d) {
+  CAMLparam1(v_d);
+  CAMLreturn(Val_bool(paid(Device_val(v_d))));
+}
+
+/* Gives up the own count of [v_d], the C record of the device [v_dev], once:
+   if its stop returned and its word shows its last value, and it is not the
+   process's first failure, which [Rig.failure] names by its slot. A device lost
+   before it reached every value it was given leaves those values on its slot as
+   a range, which holds the device. The range is made first, so that the slot's
+   free needs no memory; without memory for it, the next call tries again.
+   Answers whether the slot was freed. Under the device's lock. */
+value caml_rig_vacate(value v_d, value v_dev) {
   CAMLparam2(v_d, v_dev);
   struct rig_device *d = Device_val(v_d);
-  struct rig_range *r = NULL;
-  if (atomic_load(&devices[d->index]) == d &&
-      atomic_load(&d->line->reached) < atomic_load(&d->line->submitted)) {
-    r = malloc(sizeof *r);
-    if (r != NULL) {
-      r->device = v_dev;
-      caml_register_generational_global_root(&r->device);
-    }
+  struct rig_line *l = d->line;
+  if (d->left || d->index <= 0 || state(d) != RIG_ENDED ||
+      atomic_load(&first) == d->index)
+    CAMLreturn(Val_false);
+  uint64_t v = atomic_load(&l->submitted), reached = atomic_load(&l->reached);
+  if (line_word(l) < v) CAMLreturn(Val_false);
+  if (reached < v) {
+    struct rig_range *r = malloc(sizeof *r);
+    if (r == NULL) CAMLreturn(Val_false);
+    r->lo = reached;
+    r->hi = v;
+    r->device = v_dev;
+    caml_register_generational_global_root(&r->device);
+    d->range = r;
   }
-  int used = 0;
-  caml_enter_blocking_section_no_pending();
-  mutex_lock(&table_mu);
-  mu_lock(d);
-  int freed = free_locked(d, r, &used);
-  mu_unlock(d);
-  mutex_unlock(&table_mu);
-  caml_leave_blocking_section();
-  if (r != NULL && !used) {
-    caml_remove_generational_global_root(&r->device);
-    free(r);
-  }
-  CAMLreturn(Val_bool(freed));
+  d->left = 1;
+  CAMLreturn(Val_bool(paid(d)));
 }
 
 /* One past [v_d]'s last value, read under its mutex, which every submit
@@ -890,7 +896,7 @@ value caml_rig_base(value v_d) {
 
 /* Raises the slot's word of [d] to the word of its driver's own, if it has
    one, while the record owns its line: rig frees that word only after the
-   free of the slot, which takes the mutex too ([free_locked]), so no read
+   free of the slot, which takes the mutex too ([free_slot]), so no read
    meets a freed word. A device a forked child inherited is not read: its
    word may be a page the child shares with its parent, or does not map.
    The mutex is held. */

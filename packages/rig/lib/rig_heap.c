@@ -54,9 +54,9 @@
    records one at a time from the list's hand, which it refills from the
    list, under the device's lock: a record leaves the hand in the section
    that stores it in its home, so an exception never drops one. A device's
-   list lies in its C record, and counts the tokens made for it whose
-   records its drains have not yet routed: the device keeps its slot, and so
-   its record, while one remains. */
+   list lies in its C record, and counts what the device owes its driver, its
+   tokens included: the device keeps its slot, and so its record, while it owes
+   something ([struct release_list]). */
 
 struct release_node {
   struct release_node *next;
@@ -72,11 +72,13 @@ struct token {
   uintnat seen;
 };
 
-/* A new, empty release list of no device, never freed. */
+/* A new, empty release list of no device, never freed: its count starts at one,
+   which nothing gives up. */
 value caml_rig_release_list(value unit) {
   (void)unit;
   struct release_list *l = calloc(1, sizeof *l);
   if (l == NULL) caml_raise_out_of_memory();
+  atomic_store(&l->count, 1);
   return Val_long((intnat)l);
 }
 
@@ -390,8 +392,8 @@ value caml_rig_release_complete(value v_list, value v_mem, value v_room,
 /* A token that puts [v_record] on the list [v_list] once it is collected,
    and paces the collector by the [v_mem] bytes it holds, out of [v_room] its
    device has left, with [v_live] for memory the host shares ([pace]); or
-   [()] if the list is closed. The node is made here, so that the finaliser
-   allocates nothing. */
+   [()] if the list's count is zero. The node is made here, so that the
+   finaliser allocates nothing. */
 value caml_rig_token(value v_list, value v_record, value v_mem,
                              value v_room, value v_live) {
   CAMLparam5(v_list, v_record, v_mem, v_room, v_live);
@@ -411,9 +413,7 @@ value caml_rig_token(value v_list, value v_record, value v_mem,
   t->seen = 0;
   struct release_node *n = malloc(sizeof *n);
   if (n == NULL) caml_raise_out_of_memory();
-  atomic_fetch_add(&l->count, 1);
-  if (atomic_load(&l->closed)) {
-    atomic_fetch_sub(&l->count, 1);
+  if (!rig_owe(l)) {
     free(n);
     CAMLreturn(Val_unit);
   }
@@ -455,8 +455,8 @@ value caml_rig_node_record(value v_n) {
   return ((struct release_node *)Long_val(v_n))->record;
 }
 
-/* Frees the node at the front of the hand of the list [v_list], whose
-   record was routed, and counts it routed. Under the device's lock. */
+/* Frees the node at the front of the hand of the list [v_list], whose record
+   was routed: its count is its new home's. Under the device's lock. */
 value caml_rig_release_pop(value v_list) {
   struct release_list *rl = (struct release_list *)Long_val(v_list);
   struct release_node *n =
@@ -464,7 +464,18 @@ value caml_rig_release_pop(value v_list) {
   atomic_store_explicit(&rl->hand, n->next, memory_order_relaxed);
   caml_remove_generational_global_root(&n->record);
   free(n);
-  atomic_fetch_sub_explicit(&rl->count, 1, memory_order_release);
+  return Val_unit;
+}
+
+/* Counts one more object on the list [v_list], unless its count is zero:
+   whether it did. */
+value caml_rig_owe(value v_list) {
+  return Val_bool(rig_owe((struct release_list *)Long_val(v_list)));
+}
+
+/* Counts one object less on the list [v_list], whose count stays positive. */
+value caml_rig_owe_less(value v_list) {
+  rig_owe_less((struct release_list *)Long_val(v_list));
   return Val_unit;
 }
 

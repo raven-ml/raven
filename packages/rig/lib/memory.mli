@@ -138,14 +138,15 @@ val ba_address : ('a, 'b, 'c) Bigarray.Array1.t -> int
 (** [ba_address a] is the address of [a]'s first byte. *)
 
 val token : int -> released -> int -> int -> int -> token
-(** [token list record bytes room live] puts [record] on the release list
-    [list] once collected, in whichever domain sweeps it, pacing the
-    collector by [bytes] out of [room] ([live] for memory the host shares,
-    [-1] otherwise). [record] must not reach the token, which would then
-    never be collected. It is [no_token], putting nothing anywhere, if the
-    list is a device's whose slot was freed or is being freed: a token on it
-    could outlive the device's record. Raises [Stdlib.Out_of_memory] if the C
-    heap has no room for it. *)
+(** [token list record bytes room live] puts [record] on the release list [list]
+    once collected, in whichever domain sweeps it, pacing the collector by
+    [bytes] out of [room] ([live] for memory the host shares, [-1] otherwise).
+    [record] must not reach the token, which would then never be collected. The
+    token counts among what the list's device owes ({!Dev.section-owed}), and
+    the count passes to the record's home once a drain routed it. It is
+    [no_token], putting nothing anywhere, if the list is a device's whose slot
+    was freed: a token on it could outlive the device's record. Raises
+    [Stdlib.Out_of_memory] if the C heap has no room for it. *)
 
 val no_token : token
 (** [no_token] is no token: one that puts nothing on any list. *)
@@ -345,15 +346,10 @@ val undecided : pair
 (** [undecided] is the pair of no device: its [occupant] is [-1], it waits
     on the host and holds no mapping. *)
 
-val word_unmapped : device -> unit
-(** [word_unmapped p] takes one off [p]'s count, and at [0], if [p]'s word
-    is its driver's own, leaves the word to the next drain. It calls no
-    driver. *)
-
 val unmap_word : device -> region * device -> Dev.given
-(** [unmap_word d (r, p)] gives back [d]'s mapping [r] of [p]'s word now,
-    then {!word_unmapped}[ p], or later among [d]'s pending releases, once
-    [d] stopped. It is what {!Dev.give} answered. *)
+(** [unmap_word d (r, p)] gives back [d]'s mapping [r] of [p]'s word now, then
+    {!Dev.word_unmapped}[ p], or later among [d]'s pending releases, once [d]
+    stopped. It is what {!Dev.give} answered. *)
 
 val record_word : device -> region * device -> bool
 (** [record_word d (r, p)] records [d]'s mapping [r] of [p]'s word, about to
@@ -379,10 +375,10 @@ val settled_words :
     for the call and for the store of the result. *)
 
 val give_retired : device -> unit
-(** [give_retired d] gives back [d]'s retired mappings whose value [d]
-    reached, up to the first that does not go back, and leaves its other
-    pending releases. It frees no memory, and leaves a word that loses its
-    last mapping to the next drain ({!word_unmapped}). *)
+(** [give_retired d] gives back [d]'s retired mappings whose value [d] reached,
+    up to the first that does not go back, and leaves its other pending
+    releases. It frees no memory, and leaves a word that loses its last mapping
+    to the next drain ({!Dev.word_unmapped}). *)
 
 (** {1:leases Leases}
 
@@ -463,17 +459,17 @@ val of_io : device -> io_region -> access:access -> int -> memory
 
 val drain : device -> unit
 (** [drain d] releases the collected holds ({!hold_token}) and drains each
-    device whose stop returned and whose release list took records, since
-    no call on such a device is due. It then moves [d]'s
-    collected memory whose points are settled to its cache or its driver,
-    returns a Stopped device's cache and gives back its mappings of other
-    devices' memory and words, and runs the pending releases whose value [d]
-    reached, which let go of the values that [d]'s collected submissions
-    kept. On an orphaned device it only routes [d]'s release list and lets
-    go of the kept values pending on it, since its frees would call its
-    parent's driver. It may raise the exceptions of a driver's
-    free, of [d] or of another device it drains; a drain of the other
-    devices that raises leaves them to the next drain. *)
+    device whose stop returned and that a release reached since, on its release
+    list or among its pending releases, since no call on such a device is due.
+    It then moves [d]'s collected memory whose points are settled to its cache
+    or its driver, returns a Stopped device's cache and gives back its mappings
+    of other devices' memory and words, and runs the pending releases whose
+    value [d] reached, which let go of the values that [d]'s collected
+    submissions kept. On an orphaned device it only routes [d]'s release list
+    and lets go of the kept values pending on it, since its frees would call its
+    parent's driver. It may raise the exceptions of a driver's free, of [d] or
+    of another device it drains; a drain of the other devices that raises leaves
+    them to the next drain. *)
 
 val on_drain : (unit -> unit) -> unit
 (** [on_drain f] makes the next {!drain} that has anything to do call [f ()]

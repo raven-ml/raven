@@ -117,26 +117,26 @@ val host : t
     ({!section-reclaim}), then takes a slot that this freed.
 
     A device holds a slot of the process's 65,535, a bound that comes from a
-    point fitting an OCaml int ({!Point}). It holds its slot while it is
-    open, while memory of it or a value its submissions keep remains to
-    return, and while it is lost and has not stopped ({!section-stops}). A
-    device that never stops, the process's first {!failure}, and a device
-    whose timeline passed 2{^ 46} hold theirs for the rest of the process. A
-    device that opens takes a free slot, and its values go on past every
-    value the slot's earlier devices were given, so the number of opens a
-    process makes has no bound. Each open still costs what its driver keeps
-    for the process, as the driver's documentation states. The GPU drivers
-    keep a few dozen bytes of C state per open. A device whose queue waits
-    on another device's word through a mapping keeps one such mapping for
-    each slot it waits on, of the slot's device it waited on last. One of an
-    earlier device of that slot goes back at the first of three calls after
-    the device's queue has passed the waits that read it. These are the
-    device's next submit whose queue waits on a later device of a slot it
-    waited on, a call that moves its collected memory ({!section-reclaim}),
-    and its stop. A device whose driver declares [maps_host]
-    ({!Rig_edge.type-facts}) reads instead, through one mapping made at its
-    first such wait and kept until it stops, the word of every device whose
-    word is the one rig gave at its open ({!Rig_edge.type-opener}). A
+    point fitting an OCaml int ({!Point}). It holds its slot while it is open,
+    while memory of it or a value its submissions keep remains to return, and
+    while it is lost and has not stopped ({!section-stops}). A device that never
+    stops, the process's first {!failure}, a device whose timeline passed
+    2{^ 46} and one whose memory an asynchronous exception leaked
+    ({!section-errors}) hold theirs for the rest of the process. A device that
+    opens takes a free slot, and its values go on past every value the slot's
+    earlier devices were given, so the number of opens a process makes has no
+    bound. Each open still costs what its driver keeps for the process, as the
+    driver's documentation states. The GPU drivers keep a few dozen bytes of C
+    state per open. A device whose queue waits on another device's word through
+    a mapping keeps one such mapping for each slot it waits on, of the slot's
+    device it waited on last. One of an earlier device of that slot goes back at
+    the first of three calls after the device's queue has passed the waits that
+    read it. These are the device's next submit whose queue waits on a later
+    device of a slot it waited on, a call that moves its collected memory
+    ({!section-reclaim}), and its stop. A device whose driver declares
+    [maps_host] ({!Rig_edge.type-facts}) reads instead, through one mapping made
+    at its first such wait and kept until it stops, the word of every device
+    whose word is the one rig gave at its open ({!Rig_edge.type-opener}). A
     timeline word of a device's own goes back at the first call that moves
     collected memory after the device has left its slot and no other device
     maps it. A device lost before it reached every value it was given leaves
@@ -876,17 +876,17 @@ val word : int
 
     An {e asynchronous} exception is one the runtime raises where the call
     allocates OCaml values or polls, such as [Sys.Break],
-    [Stdlib.Out_of_memory], or an exception from a signal handler, a
-    finaliser or a [Gc.Memprof] callback, or where a function of the call
-    starts, as [Stack_overflow] is. It may leak the memory of the call it
-    interrupts, and a region the call was moving to the cache or the driver
-    ({!section-reclaim}), but none that a driver's call made for it, nor
-    memory an allocation took from the cache to reuse: an exception once the
-    driver's call returned leaves it to return as it would have, once
-    unreachable or at the device's stop, and loses no device. One that
-    interrupts a driver's stop ({!section-stops}) may
-    leave that device never stopped, holding its memory and its slot for
-    the rest of the process.
+    [Stdlib.Out_of_memory], or an exception from a signal handler, a finaliser
+    or a [Gc.Memprof] callback, or where a function of the call starts, as
+    [Stack_overflow] is. It may leak the memory of the call it interrupts, and a
+    region the call was moving to the cache or the driver ({!section-reclaim}),
+    but none that a driver's call made for it, nor memory an allocation took
+    from the cache to reuse: an exception once the driver's call returned leaves
+    it to return as it would have, once unreachable or at the device's stop, and
+    loses no device. A device whose memory such an exception leaked keeps its
+    slot ({!section-opening}) for the rest of the process. One that interrupts a
+    driver's stop ({!section-stops}) may leave that device never stopped,
+    holding its memory and its slot for the rest of the process.
 
     rig blocks every signal on the calling thread, but those a fault raises
     ([SIGSEGV], [SIGBUS], [SIGFPE], [SIGILL], [SIGTRAP], [SIGABRT] and

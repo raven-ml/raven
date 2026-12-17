@@ -518,27 +518,39 @@ let held_once op call =
    checks too that a live device holds what such a device held ([opened_for]),
    once what the call made has settled: an asynchronous exception may leak the
    memory of the call it interrupts, but none that a driver made for it, nor
-   memory taken from the cache, and the buffers the caller keeps free. Is
-   whether the run reached that poll point. *)
+   memory taken from the cache, and the buffers the caller keeps free. Is the
+   device, whether it had run [op] once and whether the run reached that poll
+   point. *)
+let[@inline never] run_polled start op call ~used n =
+  let name, d, p, bs, before = opened_for start op call ~used in
+  let mask = blocked () in
+  let reached = polled n call op d bs in
+  equal ~msg:"the thread's mask" (list int) mask (blocked ());
+  (match before with
+  | Some before when Rig.lost d = None ->
+      equal ~msg:"what the device and the host hold"
+        (triple int int (list int))
+        before (census d p);
+      (* No claim of the call outlives it. *)
+      List.iter
+        (fun b -> equal ~msg:"a buffer of the call" string "freed" (freed b))
+        bs
+  | _ -> ());
+  consistent op name d p;
+  (d, before <> None, reached)
+
+(* [run_polled] in a child, which then checks that the closed device, which then
+   owes nothing, left its slot. Its call's buffers, which the caller kept, are
+   unreachable once [run_polled] returned. *)
 let interrupt_polls start op call ~used n =
   let at = Printf.sprintf ", interrupted from poll point %d" n in
   in_child at (fun () ->
-      let name, d, p, bs, before = opened_for start op call ~used in
-      let mask = blocked () in
-      let reached = polled n call op d bs in
-      equal ~msg:"the thread's mask" (list int) mask (blocked ());
-      (match before with
-      | Some before when Rig.lost d = None ->
-          equal ~msg:"what the device and the host hold"
-            (triple int int (list int))
-            before (census d p);
-          (* No claim of the call outlives it. *)
-          List.iter
-            (fun b ->
-              equal ~msg:"a buffer of the call" string "freed" (freed b))
-            bs
-      | _ -> ());
-      consistent op name d p;
+      let d, ran, reached = run_polled start op call ~used n in
+      if ran then begin
+        settle d;
+        equal ~msg:"the closed device holds its slot" bool false
+          (List.exists (Rig.equal d) (Rig.devices ()))
+      end;
       reached)
 
 (* Where a walk lands: at each allocation of the operation, or at the first
@@ -1404,7 +1416,11 @@ let made m ~from ~landing n =
         (fun (d, p) ->
           equal
             ~msg:(Rig.name d ^ " holds")
-            (list int) [ 0; 0; 0; 0; 0 ] (held p))
+            (list int) [ 0; 0; 0; 0; 0 ] (held p);
+          equal
+            ~msg:(Rig.name d ^ " holds its slot")
+            bool false
+            (List.exists (Rig.equal d) (Rig.devices ())))
         devices;
       reached)
 

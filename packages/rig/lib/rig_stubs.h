@@ -141,14 +141,15 @@ static inline int rig_point_lost(uint64_t p) {
 /* A list of release records ([rig_heap.c]): those of a device lie in its
    record. [head] takes the records of collected tokens; [hand] holds those
    a drain took from it and has not routed, which only a holder of the
-   device's lock changes. [count] counts the tokens made for the list whose
-   records its drains have not yet routed: a device's slot frees at none.
-   [closed] says that the list takes no more tokens, as its device's slot
-   is being freed: a token counts itself before it reads [closed], and the
-   free closes the list before it reads [count], so one of the two sees the
-   other. [ended] says that the device's stop returned, or that a fork
-   orphaned it: no call on the device is due, so a token linked from then
-   on asks a drain of any device to drain it.
+   device's lock changes. [count] counts the objects the device owes its
+   driver, each from its making until the driver's call that gives it back
+   returned (dev.mli's "What a device owes"), and one more for the device
+   itself, from its publication until it has stopped. A token is such an object
+   from its making. The count rises only from a positive one, so at zero no
+   token points into the list and the list takes none, and the device's slot is
+   freed ([caml_rig_paid]). [ended] says that the device's stop returned, or
+   that a fork orphaned it: no call on the device is due, so a token linked from
+   then on asks a drain of any device to drain it.
 
    The rest paces the collector and its ceiling ([rig_heap.c]'s "Pacing
    the collector").
@@ -162,7 +163,6 @@ struct release_list {
   _Atomic(struct release_node *) head;
   _Atomic(struct release_node *) hand;
   _Atomic intnat count;
-  _Atomic int closed;
   _Atomic int ended;
   _Atomic uintnat seen;
   _Atomic intnat born[3];
@@ -172,6 +172,19 @@ struct release_list {
    it, and asks the next drain of any device to drain the devices whose
    stop returned ([rig_heap.c]). */
 void rig_release_ended(struct release_list *l);
+
+/* Counts one more object on [l], unless the count is zero: whether it did. */
+static inline int rig_owe(struct release_list *l) {
+  intnat n = atomic_load(&l->count);
+  while (n > 0)
+    if (atomic_compare_exchange_weak(&l->count, &n, n + 1)) return 1;
+  return 0;
+}
+
+/* Counts one object less on [l], which holds more: the count stays positive. */
+static inline void rig_owe_less(struct release_list *l) {
+  atomic_fetch_sub(&l->count, 1);
+}
 
 /* A device's record, which lives as long as the program holds the device.
    The mutex guards [turn], [inside], the record of waits, the moves of the
@@ -198,6 +211,8 @@ struct rig_device {
   int faulted; /* lost for a fault of a counted call, set with [lost] */
   int turn;   /* a May_block submission is between room and hand-over */
   int inside; /* counted calls in flight, the turn holder included */
+  int left;   /* it gave up its own count, having stopped */
+  struct rig_range *range; /* the values it lost, for its slot's line */
   struct rig_entry *record;
   int nrecord, crecord;
   struct rig_times times;

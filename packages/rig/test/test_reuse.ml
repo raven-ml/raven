@@ -185,6 +185,75 @@ let test_slot_memory () =
   released d;
   Rig.close (taker pt "reuse:slot-memory-last")
 
+let[@inline never] [@local never] load_dropped d =
+  match Rig.Image.load d "functions" with
+  | Ok image -> ignore (Sys.opaque_identity image)
+  | Error why -> fail why
+
+(* Whether [d] holds a slot. *)
+let holds_slot d = List.exists (Rig.equal d) (Rig.devices ())
+
+(* Two domains: a drain of [d] unloads the first of two collected images while
+   the other closes [d], whose loss keeps the second for after the stop. The
+   drain is held at the [n]-th allocation that follows, among those outside a
+   driver's call and rig's locks, where nothing of rig waits for it, and the
+   driver's stop until then; the hold lasts until the close returned. Between
+   them the close thus finds the second image wherever the drain has it: in a
+   list, or in its hand. The slot stays [d]'s while the image is loaded, and a
+   drain of another device then unloads it and frees the slot. Is whether the
+   drain was held, and whether the close left the image loaded. *)
+let closed_beside_drain n =
+  let d, p = P.open_ (Printf.sprintf "reuse:closed-beside-drain-%d" n) in
+  load_dropped d;
+  load_dropped d;
+  Gc.full_major ();
+  let unloading = Atomic.make false and unloaded = Atomic.make false in
+  let held = Atomic.make false and drained = Atomic.make false in
+  let closed = Atomic.make false in
+  P.before p "unload" (fun () ->
+      Atomic.set unloading true;
+      Support.await "the close's loss" (fun () -> Rig.lost d <> None);
+      Atomic.set unloaded true);
+  P.before p "stop" (fun () ->
+      Support.await "the drain's hold, or its end" (fun () ->
+          Atomic.get held || Atomic.get drained));
+  let hold () =
+    Atomic.set held true;
+    Support.await "the close" (fun () -> Atomic.get closed)
+  in
+  let between _ =
+    Atomic.get unloaded
+    && Support.counted () = 0
+    && Rig_edge_primitive.holds () = 0
+  in
+  let drain () =
+    Fun.protect ~finally:(fun () -> Atomic.set drained true) @@ fun () ->
+    Support.interrupted ~stacks:false ~from:between ~landing:(Call hold) n
+      (fun () -> Rig.free_cache d)
+  in
+  let drainer = Domain.spawn drain in
+  Support.await "the first unload" (fun () -> Atomic.get unloading);
+  Rig.close d;
+  let left = P.images p in
+  equal ~msg:"holds its slot, with an image loaded" bool true
+    (left = 0 || holds_slot d);
+  Atomic.set closed true;
+  let reached = Domain.join drainer in
+  Rig.free_cache Rig.host;
+  equal ~msg:"its images, and whether it holds its slot" (pair int bool)
+    (0, false)
+    (P.images p, holds_slot d);
+  (reached, left > 0)
+
+let test_closed_beside_drain () =
+  let rec walk n kept =
+    let reached, left = closed_beside_drain n in
+    let kept = if left then kept + 1 else kept in
+    if reached then walk (n + 1) kept else kept
+  in
+  greater ~msg:"closes that left an image in the drain's hand" int ~than:0
+    (walk 1 0)
+
 (* The failed hand-over loses the device, whose stop its close runs. *)
 let test_slot_unstopped () =
   first_failure ();
@@ -1300,6 +1369,10 @@ let () =
                test_slot_lost;
              test "a closed device holds its slot while its memory remains"
                test_slot_memory;
+             test
+               "a device closed beside its drain holds its slot until the \
+                drain's last release"
+               test_closed_beside_drain;
              test "a lost device holds its slot until its stop"
                test_slot_unstopped;
              test
