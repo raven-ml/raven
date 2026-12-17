@@ -61,6 +61,7 @@ type t =
       rows : t list list;
       widths : float list option;
       heights : float list option;
+      gap : float;
     }
   | Span of { rows : int; cols : int; f : t }
   | Share of (string * sharing) list * t
@@ -198,6 +199,7 @@ let rec equal f g =
       List.equal (List.equal equal) a.rows b.rows
       && Option.equal (List.equal Float.equal) a.widths b.widths
       && Option.equal (List.equal Float.equal) a.heights b.heights
+      && Float.equal a.gap b.gap
   | Span a, Span b -> a.rows = b.rows && a.cols = b.cols && equal a.f b.f
   | Share (p, f), Share (p', g) ->
       List.equal
@@ -503,10 +505,12 @@ let check_weights fn = function
             err fn "the weight %a is not finite and positive" Float_print.pp w)
         ws
 
-let grid ?widths ?heights rows =
+let grid ?widths ?heights ?(gap = 1.) rows =
   check_weights "grid" widths;
   check_weights "grid" heights;
-  Grid { rows; widths; heights }
+  if not (Float.is_finite gap && gap >= 0.) then
+    err "grid" "the gap %a is not finite and at least 0" Float_print.pp gap;
+  Grid { rows; widths; heights; gap }
 
 let span ?(rows = 1) ?(cols = 1) f =
   if rows < 1 || cols < 1 then err "span" "%d × %d is less than 1 × 1" rows cols;

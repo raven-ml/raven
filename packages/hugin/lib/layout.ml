@@ -256,6 +256,7 @@ and 'g grid = {
   id : id;
   widths : float array; (* The weights of its tracks. *)
   heights : float array;
+  gap : float; (* In em. *)
   facets : bool; (* Its cells are the panels of one cell's facets. *)
   cells : 'g cell list;
   guides : (int list * 'g) list;
@@ -567,6 +568,7 @@ let content (r : Resolved.t) asks scales pid c =
           id = pid;
           widths;
           heights;
+          gap = 1.;
           facets = true;
           cells = List.map cell ps;
           guides = [];
@@ -603,6 +605,7 @@ let rec of_shaped r asks scales id s =
           id;
           widths;
           heights;
+          gap = a.gap;
           facets = false;
           cells;
           guides = List.map (fun t -> (block, t)) titles;
@@ -824,6 +827,7 @@ let build (r : Resolved.t) asks scales =
         id = Nx.Ptree.Path.root;
         widths = one;
         heights = one;
+        gap = 0.;
         facets = false;
         cells = [ { r0 = 0; c0 = 0; nr = 1; nc = 1; node } ];
         guides = [];
@@ -1421,11 +1425,16 @@ and measure em (uw, uh) g b =
     List.map2 (fun c b -> (c, natural em (uw, uh) c.node b)) g.cells b.inner
   in
   let nc = Array.length g.widths and nr = Array.length g.heights in
+  (* Where guides of both neighbours meet, their labels stay apart. A guide as
+     long as its side may reach past it by a rounding. *)
   let gaps n before after =
+    let gap a b =
+      let meet = Float.min a b > em *. 1e-6 in
+      a +. b +. (em *. if meet then Float.max g.gap Guide.clear_em else g.gap)
+    in
     Array.init
       (max 0 (n - 1))
-      (fun j ->
-        protrudes before.(j) +. protrudes after.(j + 1) +. (em *. Guide.gap_em))
+      (fun j -> gap (protrudes before.(j)) (protrudes after.(j + 1)))
   in
   let cgaps = gaps nc b.rights b.lefts and rgaps = gaps nr b.bottoms b.tops in
   let aspects =

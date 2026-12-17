@@ -398,6 +398,7 @@ type case = {
   titles : (string * string * string) option;
       (* The titles of y and fx, and of the figure. *)
   align : Text.Layout.halign;
+  gap : float; (* Between cells. *)
   size : [ `Figure of float * float | `Panels of float * float | `Near of float ];
       (* A size, or a factor of the figure's least size. *)
 }
@@ -417,6 +418,7 @@ let base =
     top = false;
     titles = None;
     align = `Center;
+    gap = 1.;
     size = `Panels (50., 50.);
   }
 
@@ -439,7 +441,7 @@ let pp_case ppf c =
     | Legend_alone -> Format.pp_print_string ppf "a legend"
   in
   let semi ppf () = Format.pp_print_string ppf "; " in
-  Format.fprintf ppf "%d × %d, exponents [%a]%a%s%s%s%s%s%s, %a" c.rows c.cols
+  Format.fprintf ppf "%d × %d, exponents [%a]%a%s%s%s%s%s%s%s, %a" c.rows c.cols
     (Format.pp_print_list ~pp_sep:semi (fun ppf (a, b) ->
          Format.fprintf ppf "(%d, %d)" a b))
     c.exps
@@ -462,6 +464,7 @@ let pp_case ppf c =
     | None -> ""
     | Some (y, f, t) ->
         Printf.sprintf ", titled %S %S %S %s" y f t (align c.align))
+    (if c.gap = 1. then "" else Printf.sprintf ", %g em apart" c.gap)
     (fun ppf -> function
       | `Figure (w, h) -> Format.fprintf ppf "figure %g × %g" w h
       | `Panels (w, h) -> Format.fprintf ppf "panels %g × %g" w h
@@ -523,6 +526,7 @@ let gen_case_of size =
             top;
             titles;
             align;
+            gap = 1.;
             size;
           })
         (Gen.triple
@@ -538,7 +542,8 @@ let gen_case_of size =
 let gen_case =
   gen_case_of (Gen.one_of [ Gen.one_of [ gen_figure; gen_panels ]; gen_near ])
 
-(* [gen_mixed] draws the cases of [gen_case] with cells of every form. *)
+(* [gen_mixed] draws the cases of [gen_case] with cells of every form, a gap
+   apart or none. *)
 let gen_mixed =
   let form =
     Gen.frequency
@@ -554,8 +559,10 @@ let gen_mixed =
   in
   Gen.bind gen_case (fun c ->
       Gen.map
-        (fun forms -> { c with forms = Marks :: forms })
-        (Gen.list ~size:(Gen.constant ((c.rows * c.cols) - 1)) form))
+        (fun (forms, gap) -> { c with forms = Marks :: forms; gap })
+        (Gen.pair
+           (Gen.list ~size:(Gen.constant ((c.rows * c.cols) - 1)) form)
+           (Gen.of_list [ 1.; 0. ])))
   |> Gen.with_pp pp_case
 
 (* [gen_long] draws the cases of [gen_mixed] whose panels have an aspect, near
@@ -624,7 +631,7 @@ let figure_of c =
         let row, rest = take c.cols cells in
         row :: rows rest
   in
-  let g = grid (rows (List.mapi cell c.exps)) in
+  let g = grid ~gap:c.gap (rows (List.mapi cell c.exps)) in
   let alone = List.mem Legend_alone c.forms && c.colour <> No_colour in
   let g =
     share
@@ -2895,6 +2902,39 @@ let layout_group =
           match boxes (lay (Size.panels 50. 50.) (grid [ [ bare; bare ] ])) with
           | [ a; b ] -> equal close em (Box2.minx b -. Box2.maxx a)
           | bs -> failf "%d panels" (List.length bs));
+      cases "a gap that nothing protrudes into is as many em as asked:"
+        ~id:(Printf.sprintf "%g") [ 0.; 0.25; 3. ] (fun gap ->
+          let f = grid ~gap [ [ bare; bare ]; [ bare; bare ] ] in
+          match boxes (lay (Size.panels 50. 50.) f) with
+          | [ a; b; c; _ ] ->
+              equal close (gap *. em) (Box2.minx b -. Box2.maxx a);
+              equal close (gap *. em) (Box2.miny a -. Box2.maxy c)
+          | bs -> failf "%d panels" (List.length bs));
+      cases "with no gap, the labels of neighbours stay half an em apart"
+        ~id:fst
+        [ ("side by side", "y"); ("one above the other", "x") ]
+        (fun (_, hidden) ->
+          let whole = Scale.linear ~domain:(0., 100.) () in
+          let ends = num ~scale:whole (f64 [| 0.; 100. |]) in
+          let cell =
+            layer [ line ~x:ends ~y:ends (); axis ~show:false hidden ]
+          in
+          let row = hidden = "y" in
+          let f =
+            grid ~gap:0.
+              (if row then [ [ cell; cell ] ] else [ [ cell ]; [ cell ] ])
+          in
+          let l = lay (Size.panels 60. 60.) f in
+          let hull id =
+            match List.map set_box (labels l id) with
+            | [] -> failf "%s has no label" id
+            | b :: bs -> List.fold_left Box2.union b bs
+          in
+          at_least float_exact
+            ~than:((0.5 *. em) -. 1e-9)
+            (if row then
+               Box2.minx (hull "1.axis.x") -. Box2.maxx (hull "0.axis.x")
+             else Box2.miny (hull "0.axis.y") -. Box2.maxy (hull "1.axis.y")));
       test "a gap holds the protrusions that meet it plus one em" (fun () ->
           let cell = layer [ plain ramp; axis ~show:false "x" ] in
           match boxes (lay (Size.panels 50. 50.) (grid [ [ cell; cell ] ])) with

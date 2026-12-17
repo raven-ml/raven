@@ -1233,13 +1233,14 @@ val layer : t list -> t
     broadcast, or broadcast to no cells while a child has some, since that child
     would be drawn nowhere: [layer [ a; grid [] ]] raises. *)
 
-val grid : ?widths:float list -> ?heights:float list -> t list list -> t
-(** [grid rows] arranges figures in a grid of rows, from the top, of cells, from
-    the left: [grid [ [ a; b ] ]] puts [a] left of [b], and
-    [grid [ [ a ]; [ b ] ]] puts [a] above [b]. A cell covers one row and one
-    column unless it is a {!span}, and is placed in the first column of its row
-    that no cell of a row above covers. Data areas align: the data areas of a
-    column share their left and right edges and those of a row their top and
+val grid :
+  ?widths:float list -> ?heights:float list -> ?gap:float -> t list list -> t
+(** [grid ~widths ~heights ~gap rows] arranges figures in a grid of rows, from
+    the top, of cells, from the left: [grid [ [ a; b ] ]] puts [a] left of [b],
+    and [grid [ [ a ]; [ b ] ]] puts [a] above [b]. A cell covers one row and
+    one column unless it is a {!span}, and is placed in the first column of its
+    row that no cell of a row above covers. Data areas align: the data areas of
+    a column share their left and right edges and those of a row their top and
     bottom edges, the gaps between cells absorbing what each cell's ticks and
     labels protrude ({!layout}). The position and facet scales of each cell are
     its own unless a {!share} says otherwise.
@@ -1254,11 +1255,17 @@ val grid : ?widths:float list -> ?heights:float list -> t list list -> t
     of 4 × 16 side by side both fill their row under [grid ~widths:[ 1.; 4. ]].
     [grid []] draws nothing.
 
-    Raises [Invalid_argument] if a weight is not finite and positive. {!resolve}
-    raises [Invalid_argument] if the rows cover different numbers of columns, if
-    a span reaches past the last row or covers a column of a row that a span of
-    a row above covers, or if [widths] or [heights] differs in length from the
-    number of columns or rows. *)
+    [gap] is the room between neighbouring cells beyond what their guides
+    protrude, in em of the theme's base size, [1.] by default. With [~gap:0.]
+    panels with no guide between them touch, and where guides of two neighbours
+    meet, they stay [0.5] em apart.
+
+    Raises [Invalid_argument] if a weight is not finite and positive, or if
+    [gap] is not finite or is negative. {!resolve} raises [Invalid_argument] if
+    the rows cover different numbers of columns, if a span reaches past the last
+    row or covers a column of a row that a span of a row above covers, or if
+    [widths] or [heights] differs in length from the number of columns or rows.
+*)
 
 val span : ?rows:int -> ?cols:int -> t -> t
 (** [span ~rows ~cols f] is [f] as a grid cell that covers [rows] rows and
@@ -1637,8 +1644,9 @@ module Theme : sig
       the ends of its side by half that, so that two meet in a whole corner, and
       grid lines [0.06] em wide; lines and rules [0.15] em wide; dots of the
       area of a circle [0.6] em across; [1] em between a legend and what it
-      stands beside, and added to the protrusions that meet a gap between grid
-      cells; and a margin of [0.5] em around the page.
+      stands beside, and between the panels of a mark's facets beyond what they
+      protrude, as {!val-grid} adds between cells; and a margin of [0.5] em
+      around the page.
 
       Text and axes are in the ink, their lesser parts at a fraction of its
       opacity: tick and legend labels at [0.75], axis lines and ticks at [0.6],
@@ -2319,16 +2327,16 @@ val layout :
     each with a pad on both sides, as its least width and height.
 
     Each grid makes each gap the largest protrusions that meet it from either
-    side plus the theme's gap ({!Theme.section-lengths}), and shares the length
-    left among its tracks by weight: each takes its weight's share, or what it
-    needs if that is more, the others sharing the rest; a row holding a panel
-    with an aspect takes its height from its column's width, and what no track
-    takes is split evenly about the tracks. A panel with an aspect that its cell
-    cannot hold is drawn in the largest box of its aspect, centred in its cell,
-    however far the aspect lies from the cell's: one that leaves a domain's
-    image no width or no height, within the rounding of its place on the page,
-    gives a warning about the panel. Panels with an aspect too tall for a
-    {!Size.figure} shrink by one factor however tall they are.
+    side plus its gap ({!val-grid}), and shares the length left among its tracks
+    by weight: each takes its weight's share, or what it needs if that is more,
+    the others sharing the rest; a row holding a panel with an aspect takes its
+    height from its column's width, and what no track takes is split evenly
+    about the tracks. A panel with an aspect that its cell cannot hold is drawn
+    in the largest box of its aspect, centred in its cell, however far the
+    aspect lies from the cell's: one that leaves a domain's image no width or no
+    height, within the rounding of its place on the page, gives a warning about
+    the panel. Panels with an aspect too tall for a {!Size.figure} shrink by one
+    factor however tall they are.
 
     With [prev], the measurements of labels of equal text in an equal theme are
     reused and the grid is solved again: the result is {!Layout.equal} to

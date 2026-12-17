@@ -373,6 +373,11 @@ let pairs =
     ( "a channel and the same unkeyed",
       false,
       fun () -> (on_fill (num v), on_fill (unkeyed (num v))) );
+    ( "two grids of two gaps",
+      false,
+      fun () ->
+        let f = layer [] in
+        (grid [ [ f; f ] ], grid ~gap:0.5 [ [ f; f ] ]) );
     ( "a tensor and its copy",
       false,
       fun () -> (on_x (num v), on_x (num (Nx.copy v))) );
@@ -959,6 +964,17 @@ let grid_ =
             refused (fun () -> grid ~widths:[ Float.infinity ] [ [ a ] ]) );
           ( "the least positive width",
             made (fun () -> grid ~widths:[ Float.min_float ] [ [ a ] ]) );
+        ];
+      checks "raises iff the gap is not finite or is negative"
+        [
+          ("a gap of zero", made (fun () -> grid ~gap:0. [ [ a; a ] ]));
+          ( "the largest float",
+            made (fun () -> grid ~gap:Float.max_float [ [ a; a ] ]) );
+          ( "a negative gap",
+            refused (fun () -> grid ~gap:(-.Float.min_float) [ [ a ] ]) );
+          ("a nan gap", refused (fun () -> grid ~gap:Float.nan [ [ a ] ]));
+          ( "an infinite gap",
+            refused (fun () -> grid ~gap:Float.infinity [ [ a ] ]) );
         ];
     ]
 

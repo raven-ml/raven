@@ -25,6 +25,9 @@ val pad_em : float
 (** [pad_em] is the pad, in em, between ticks, panels and swatches and their
     texts, and between an inside legend and the edges of its corner. *)
 
+val clear_em : float
+(** [clear_em] is the least distance, in em, between two labels. *)
+
 val rule_em : float
 (** [rule_em] is the width, in em, of axis lines and ticks. *)
 

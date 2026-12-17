@@ -99,6 +99,7 @@ type t =
       rows : t list list;
       widths : float list option;
       heights : float list option;
+      gap : float;
     }
   | Span of { rows : int; cols : int; f : t }
   | Share of (string * sharing) list * t
@@ -122,7 +123,10 @@ val equal_halign : Text.Layout.halign -> Text.Layout.halign -> bool
 (** {1:composing Composing} *)
 
 val layer : t list -> t
-val grid : ?widths:float list -> ?heights:float list -> t list list -> t
+
+val grid :
+  ?widths:float list -> ?heights:float list -> ?gap:float -> t list list -> t
+
 val span : ?rows:int -> ?cols:int -> t -> t
 val share : (string * sharing) list -> t -> t
 val title : ?align:Text.Layout.halign -> string -> t -> t

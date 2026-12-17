@@ -66,6 +66,7 @@ and arr = {
   cells : cell list;
   widths : float list option;
   heights : float list option;
+  gap : float;
 }
 
 and cell = {

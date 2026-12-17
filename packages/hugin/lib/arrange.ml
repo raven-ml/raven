@@ -70,6 +70,7 @@ and arr = {
   cells : cell list;
   widths : float list option;
   heights : float list option;
+  gap : float;
 }
 
 and cell = {
@@ -402,6 +403,7 @@ and broadcast lid shares children arrs first =
     cells;
     widths = (if same then template.widths else None);
     heights = (if same then template.heights else None);
+    gap = template.gap;
   }
 
 (* [walk st env ~in_cell id f] is the forced [f] of id [id] arranged in [env];
@@ -460,9 +462,9 @@ let rec walk st (env : env) ~in_cell id f =
            (children st id fs))
   | Grid g ->
       record ();
-      walk_grid st env id g.rows g.widths g.heights
+      walk_grid st env id g.rows g.widths g.heights g.gap
 
-and walk_grid st (env : env) id rows widths heights =
+and walk_grid st (env : env) id rows widths heights gap =
   let nrows = List.length rows in
   let covered = Hashtbl.create 16 in
   let cells = ref [] in
@@ -529,7 +531,16 @@ and walk_grid st (env : env) id rows widths heights =
   {
     titles = [];
     body =
-      Arr { aid = id; nrows; ncols; cells = List.rev !cells; widths; heights };
+      Arr
+        {
+          aid = id;
+          nrows;
+          ncols;
+          cells = List.rev !cells;
+          widths;
+          heights;
+          gap;
+        };
   }
 
 type t = { shaped : shaped; order : id list; reads : read list }
