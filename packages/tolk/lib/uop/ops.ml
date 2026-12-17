@@ -2284,7 +2284,7 @@ let rec buf_uop u =
   | op when Op.Set.mem op Op.Set.defines -> u
   | _ ->
       let b = base u in
-      if b.op = Op.After then base (buf_uop (first b.op b.src))
+      if b.op = Op.After then buf_uop (first b.op b.src)
       else
         let rec down s =
           match s.src with
@@ -2373,9 +2373,6 @@ let rounded dt ((lo, hi) as b : Dtype.value * Dtype.value) =
       | _ -> unbounded dt)
   | _ -> b
 
-(* Bounds read only the sources their rule needs, so they recurse rather than
-   fill the whole graph below. A node's bounds, and those of an operand an
-   operation commits to its type, are at their width. *)
 (* A count no [int] holds is past the bits of every value, which
    [Bigint.shift_right] reads from any [int]. *)
 let shift_count z = if Bigint.fits_int z then Bigint.to_int z else Int.max_int
@@ -2385,10 +2382,16 @@ let shift_count z = if Bigint.fits_int z then Bigint.to_int z else Int.max_int
 let masked_read i =
   List.exists (fun c -> get_valid c != bool true) (List.tl i.src)
 
+let with_zero (lo, hi) =
+  (Value.min lo (`Int Bigint.zero), Value.max hi (`Int Bigint.zero))
+
 (* The most bits a left shift of no width computes exactly: past them it has no
    value, which keeps a count from allocating more than memory holds. *)
 let max_exact_shift = 0x100_0000
 
+(* Bounds read only the sources their rule needs, so they recurse rather than
+   fill the whole graph below. A node's bounds, and those of an operand an
+   operation commits to its type, are at their width. *)
 let rec min_max u =
   let b = u.memos.min_max_memo in
   if b != unset_bounds then b
@@ -2486,9 +2489,6 @@ and compute_min_max u : Dtype.value * Dtype.value =
           | Some b -> b
           | None -> unbounded dt)
       | _ -> unbounded dt)
-
-and with_zero (lo, hi) =
-  (Value.min lo (`Int Bigint.zero), Value.max hi (`Int Bigint.zero))
 
 (* Where a float comparison [a < b] holds, neither operand is NaN, [a] is below
    [b]'s greatest value and [b] above [a]'s least: [selected c (lo, hi) t] is
@@ -2953,7 +2953,7 @@ and compute_addrspace u =
       Some p.addrspace
   | (Op.Special | Op.Range | Op.Const), _ | Op.Load, _ -> Some Dtype.Alu
   | Op.Binary, _ -> Some Dtype.Global
-  | (Op.Index | Op.Cast | Op.After | Op.Reduce | Op.Store | Op.End), _ ->
+  | (Op.Index | Op.Cast | Op.After | Op.Reduce | Op.End), _ ->
       addrspace (first u.op u.src)
   | op, _ when Op.Set.mem op Op.Set.movement -> addrspace (first u.op u.src)
   | op, _
@@ -3713,12 +3713,9 @@ module Upat = struct
     dtypes : Dtype.t list option;
     p_arg : arg option;
     p_name : string option;
-    in_src : in_src option;
-    is_any : bool;
     p_src : srcs option;
     strict_length : bool;
     required_len : int;
-    custom_early_reject : Op.t list option;
     early_reject : Op.t list;
     cached : bool;
         (* Variables are memoised by their arguments: equal variables are one
@@ -3727,8 +3724,10 @@ module Upat = struct
     nameless : bool;  (* Names no node: a match is a test. *)
   }
 
-  and in_src = Fixed of t list | Perm of t list | Each of t
-  and srcs = Tuples of t list list | Repeat of t
+  (* A pattern's sources as given: in order, in any order, each matching one
+     pattern; or, for an any, the patterns the node itself matches one of. *)
+  and in_src = Fixed of t list | Perm of t list | Each of t | Any of t list
+  and srcs = Tuples of t list list | Repeat of t | Choices of t list
 
   let rec permutations = function
     | [] -> [ [] ]
@@ -3749,8 +3748,8 @@ module Upat = struct
        && Option.equal (List.equal Dtype.equal) p.dtypes q.dtypes
        && Option.equal equal_arg p.p_arg q.p_arg
 
-  let make ?ops ?dtypes ?in_src ?(is_any = false) ?(allow_any_len = false) ?arg
-      ?name ?early_reject ?(cached = false) () =
+  let make ?ops ?dtypes ?in_src ?(allow_any_len = false) ?arg ?name
+      ?early_reject ?(cached = false) () =
     let p_src =
       match in_src with
       | None -> None
@@ -3759,11 +3758,12 @@ module Upat = struct
           Some
             (Tuples (if Helpers.all_same same l then [ l ] else permutations l))
       | Some (Each p) -> Some (Repeat p)
+      | Some (Any l) -> Some (Choices l)
     in
     let strict_length, required_len =
       match in_src with
       | Some (Fixed l | Perm l) -> (not allow_any_len, List.length l)
-      | Some (Each _) | None -> (false, 0)
+      | Some (Each _ | Any _) | None -> (false, 0)
     in
     let early =
       match early_reject with
@@ -3773,7 +3773,7 @@ module Upat = struct
             match in_src with
             | Some (Each p) -> [ p ]
             | None -> []
-            | Some (Fixed l | Perm l) -> l
+            | Some (Fixed l | Perm l | Any l) -> l
           in
           List.fold_left
             (fun acc p ->
@@ -3787,28 +3787,25 @@ module Upat = struct
       dtypes;
       p_arg = arg;
       p_name = name;
-      in_src;
-      is_any;
       p_src;
       strict_length;
       required_len;
-      custom_early_reject = early_reject;
       early_reject = early;
       cached;
       unique =
-        (not is_any)
-        && (match p_src with
-           | None -> true
-           | Some (Tuples [ tuple ]) -> List.for_all (fun q -> q.unique) tuple
-           | Some (Repeat q) -> q.unique
-           | Some (Tuples _) -> false);
+        (match p_src with
+        | None -> true
+        | Some (Tuples [ tuple ]) -> List.for_all (fun q -> q.unique) tuple
+        | Some (Repeat q) -> q.unique
+        | Some (Tuples _ | Choices _) -> false);
       nameless =
-        Option.is_none name
+        (Option.is_none name
         &&
         match in_src with
         | None -> true
-        | Some (Fixed l | Perm l) -> List.for_all (fun q -> q.nameless) l
-        | Some (Each q) -> q.nameless;
+        | Some (Fixed l | Perm l | Any l) ->
+            List.for_all (fun q -> q.nameless) l
+        | Some (Each q) -> q.nameless);
     }
 
   let only ~src ~perm ~each =
@@ -3838,14 +3835,11 @@ module Upat = struct
       ~name ~cached:true ()
 
   let const ?dtype c = make ~ops:[ Op.Const ] ?dtypes:dtype ~arg:(Const c) ()
-  let any ps = make ~in_src:(Fixed ps) ~is_any:true ()
+  let any ps = make ~in_src:(Any ps) ()
 
+  (* A named pattern is a new one, never a memoised variable. *)
   let named name p =
-    make
-      ?ops:(Option.map Op.Set.to_list p.ops)
-      ?dtypes:p.dtypes ?in_src:p.in_src ~is_any:p.is_any
-      ~allow_any_len:(not p.strict_length) ?arg:p.p_arg ~name
-      ?early_reject:p.custom_early_reject ()
+    { p with p_name = Some name; nameless = false; cached = false }
 
   let dtype p = match p.dtypes with Some (dt :: _) -> dt | _ -> Dtype.Void
 
@@ -3971,14 +3965,13 @@ module Upat = struct
     let check l = if List.length l > limit then raise_notrace Too_many else l in
     let rec alts p =
       if p.unique || p.nameless then [ p ]
-      else if p.is_any then
-        match p.p_src with
-        | Some (Tuples [ choices ]) when Option.is_none p.p_name ->
-            check (List.concat_map alts choices)
-        | Some (Tuples [ _ ]) -> raise_notrace Too_many
-        | _ -> []
       else
         match p.p_src with
+        | Some (Choices choices) when Option.is_none p.p_name ->
+            check (List.concat_map alts choices)
+        (* a named any names the node itself, which none of its choices'
+           alternatives can carry *)
+        | Some (Choices _) -> raise_notrace Too_many
         | Some (Tuples tuples) ->
             check
               (List.concat_map
@@ -4120,27 +4113,20 @@ module Upat = struct
     | [ Some t; Some t' ] -> Some (fun u -> t u || t' u)
     | ts -> Some (any_holds (List.filter_map Fun.id ts))
 
-  (* The test of the sources of [p]'s nodes: each tuple in turn, or each source
-     by one pattern. *)
-  let rec sources_test p =
+  (* Whether a node matches [p], names aside: its own fields, then its sources
+     by each tuple in turn or each by one pattern; an any's node by a choice. *)
+  let rec test ~root p : test =
+    let node = node_test (op_test ~root p) (fields_test p) in
     let strict = p.strict_length in
     match p.p_src with
-    | None -> None
+    | None -> node None
     | Some (Tuples [ tuple ]) ->
-        tuple_test ~strict (List.map (test ~root:false) tuple)
+        node (tuple_test ~strict (List.map (test ~root:false) tuple))
     | Some (Tuples tuples) ->
         let tuple t = tuple_test ~strict (List.map (test ~root:false) t) in
-        any_test (List.map tuple tuples)
-    | Some (Repeat q) -> Option.map List.for_all (test ~root:false q)
-
-  (* Whether a node matches [p], names aside. *)
-  and test ~root p : test =
-    if p.is_any then
-      match p.p_src with
-      | Some (Tuples [ choices ]) ->
-          any_test (List.map (test ~root:false) choices)
-      | _ -> Some (fun _ -> false)
-    else node_test (op_test ~root p) (fields_test p) (sources_test p)
+        node (any_test (List.map tuple tuples))
+    | Some (Repeat q) -> node (Option.map List.for_all (test ~root:false q))
+    | Some (Choices choices) -> any_test (List.map (test ~root:false) choices)
 
   (* Names
 
@@ -4280,7 +4266,7 @@ module Upat = struct
           ( node (Some srcs),
             own
             @ List.map (fun (n, path) -> (n, First_with :: path)) occurrences )
-      | Some (Tuples _) -> assert false
+      | Some (Tuples _ | Choices _) -> assert false
 
   (* The node [occurrences] names [name] in [u]. *)
   let rec find_name occurrences u name =
@@ -4390,15 +4376,13 @@ module Upat = struct
       | Some t ->
           { first = (fun u store k -> if t u then bind u store k else None) }
     else
-      (* an any binds its name, then matches the node by a choice *)
-      let lengths = if p.is_any then None else length_test p in
-      let t = node_test (op_test ~root p) (fields_test p) lengths in
+      let t = node_test (op_test ~root p) (fields_test p) (length_test p) in
       let srcs =
         match p.p_src with
-        | Some (Tuples [ choices ]) when p.is_any ->
+        (* an any binds its name, then matches the node by a choice *)
+        | Some (Choices choices) ->
             let choices = List.map (general ~root:false) choices in
             { first = (fun u store k -> first_of choices u store k) }
-        | _ when p.is_any -> { first = (fun _ _ _ -> None) }
         | Some (Tuples tuples) ->
             let tuples = List.map (List.map (general ~root:false)) tuples in
             { first = (fun u store k -> first_tuple tuples u.src store k) }
