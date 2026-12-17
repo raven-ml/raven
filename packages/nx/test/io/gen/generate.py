@@ -46,6 +46,7 @@ Usage:
 
 import argparse
 import filecmp
+import http
 import io
 import os
 import pickle
@@ -57,7 +58,7 @@ import sys
 import tempfile
 import zipfile
 import zlib
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import numpy as np
 import torch
@@ -639,6 +640,16 @@ def pytorch_fixtures():
     # A whole module, its tensors inside its object.
     torch.manual_seed(0)
     torch.save(torch.nn.Linear(2, 3), "pt_module.pt")
+    # Values saved beside a module's state dict, none of which a reader of the
+    # weights needs: dict keys of other libraries.
+    module = torch.nn.Linear(4, 1, bias=False)
+    module.weight.data = torch.arange(4, dtype=torch.float32).view(1, 4)
+    for name, beside in {
+        "enum_key": {http.HTTPStatus.OK: 1}, "numpy_key": {np.int64(3): 1},
+        "path_key": {PurePosixPath("a"): 1}, "nan_key": {float("nan"): 1},
+    }.items():
+        torch.save({"model": module.state_dict(), "beside": beside},
+                   f"pt_beside_{name}.pt")
     # A tensor saved with its conjugate bit set.
     torch.save({"c": torch.tensor([1 + 2j], dtype=torch.complex64).conj()},
                "pt_conj.pt")

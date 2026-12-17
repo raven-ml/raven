@@ -798,10 +798,7 @@ end
 module Pytorch : sig
   (** The type for Python values. A value holds once each tuple, list, set or
       dict that the file holds in two values, or twice in one, so a walk that
-      does not expand a {!Ref} takes time linear in the file's length. A
-      dict's keys and a set's elements are [Null], bools, numbers, strings,
-      bytes, globals and tuples of these, pairwise unequal as Python compares
-      them, so [1], [1.0], [True] and [1+0j] are one key. *)
+      does not expand a {!Ref} takes time linear in the file's length. *)
   type value =
     | Null  (** [None]. *)
     | Bool of bool
@@ -821,8 +818,10 @@ module Pytorch : sig
     | Set of value list  (** A [set] or a [frozenset], in the file's order. *)
     | Dict of (value * value) list
         (** A dict, an [OrderedDict] or a [Counter], in insertion order. An
-            [OrderedDict]'s attributes, such as a state dict's [_metadata],
-            are not kept. *)
+            [OrderedDict]'s attributes, such as a state dict's [_metadata], are
+            not kept. The keys are as the file holds them: one given twice,
+            which Python never writes and whose last value it reads, is twice.
+        *)
     | Tensor of Nx.host Nx.packed
     | Global of string
         (** A global no call applies, by its dotted name, as
@@ -877,6 +876,8 @@ module Pytorch : sig
       Raises [Failure] naming the path so far, as
       ["Nx_io.Pytorch.find: args: an object argparse.Namespace, not a dict"]:
       - if a step reaches a value that is not a dict;
+      - if a dict has no such string but has a key that is an {!Object}, which
+        Python may find equal to it, as a numpy [str_] or an enum of strings;
       - if a [Ref] refers to a [Shared] value [v] does not hold. *)
 
   val decode : name:string -> Rig.Buffer.t -> (value, string) result
@@ -887,9 +888,8 @@ module Pytorch : sig
       pickle's byte where it applies, as
       ["data.pkl: byte 1874: POP discards a value"]:
       - if the file is neither format, or is a TorchScript or tar archive;
-      - if a pickle is malformed, uses an opcode it may not, adds to a value
-        another holds, or holds a key that {!Pytorch.type-value} does not admit
-        or that equals another;
+      - if a pickle is malformed, uses an opcode it may not or adds to a value
+        another holds;
       - if a call of the vocabulary is given what it does not take, or a value
         given to an opaque call or as a state is reachable elsewhere;
       - if a storage's ids, entry, length, dtype or byte order are not as

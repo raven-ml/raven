@@ -465,6 +465,22 @@ let torch_files =
           equal value (Object "torch.nn.modules.linear.Linear")
             (Nx_io_unix.load (fixture "pt_module.pt") Nx_io.Pytorch.decode
             |> Result.error_to_failure));
+      cases "a state dict loads, whatever lies beside it" ~id:Fun.id
+        [
+          "pt_beside_enum_key.pt";
+          "pt_beside_numpy_key.pt";
+          "pt_beside_path_key.pt";
+          "pt_beside_nan_key.pt";
+        ] (fun name ->
+          let ckpt =
+            Nx_io_unix.load (fixture name) Nx_io.Pytorch.decode
+            |> Result.error_to_failure
+          in
+          let state = Pt.tensors (Option.get (Pt.find [ "model" ] ckpt)) in
+          equal (list string) [ "weight" ] (Archive.names state);
+          equal value
+            (f32 [| 1; 4 |] [| 0.; 1.; 2.; 3. |])
+            (Tensor (find state "weight")));
       test "a storage whose CRC-32 does not match fails, mapped as it is"
         (fun () ->
           let s = read (fixture "pt_views.pt") in
@@ -576,6 +592,16 @@ let opcodes : (string * string * Pt.value) list =
       Object "argparse.Namespace" );
     ("NEWOBJ_EX", global "m" "C" ^ ")}\x92", Object "m.C");
     ("BUILD", global "m" "C" ^ ")R}b", Object "m.C");
+    ( "keys Python's class compares, and NaN",
+      "}(" ^ global "m" "C" ^ ")\x81NG\x7f\xf8" ^ le 6 0 ^ "Nu",
+      Dict
+        [
+          (Object "m.C", Null);
+          (Float (Int64.float_of_bits 0x7ff8000000000000L), Null);
+        ] );
+    ( "a key given twice",
+      "}(K\x01N\x88Nu",
+      Dict [ (Int 1, Null); (Bool true, Null) ] );
     ("FRAME", "\x95" ^ le 8 2 ^ "K\x01", Int 1);
     ( "OrderedDict, its attributes dropped",
       odict ^ "K\x01K\x02s}(" ^ str "_metadata" ^ "}ub",
@@ -615,15 +641,6 @@ let refusals : (string * string * string) list =
     ("two values at STOP", "NN", "2 values");
     ("a list holding itself", "]q\x00h\x00a", "holds");
     ("a second state", global "m" "C" ^ ")R}b}b", "second state");
-    ("a key given twice, 1 and True", "}(K\x01N\x88Nu", "twice");
-    ( "a key 1 and 1+0j",
-      "}(K\x01N" ^ global "__builtin__" "complex" ^ "(K\x01K\x00tRNu",
-      "twice" );
-    ("a NaN key", "}(G\x7f\xf8" ^ le 6 0 ^ "Nu", "NaN");
-    ("a list as a key", "}(]Nu", "equality");
-    ( "a set element given twice",
-      global "__builtin__" "set" ^ "((K\x01G\x3f\xf0" ^ le 6 0 ^ "ltR",
-      "twice" );
     ( "OrderedDict with arguments",
       global "collections" "OrderedDict" ^ "(K\x01tR",
       "does not take" );
@@ -664,9 +681,7 @@ let opcode_cases =
          the 8 MiB stack the dune rule sets at 524 288 levels, so 600 000
          overflow any walk on arm64 that recurses once a level, and on x86_64
          any whose frames take 16 bytes or more: one of 8 bytes, which holds
-         nothing across its call, passes at 600 000 as at 10^6. The test takes
-         about 0.55 s, nx.io's own cost: the decoder's keys pass interns each
-         tuple node's key, about 175 words a level in all. *)
+         nothing across its call, passes at 600 000 as at 10^6. *)
       test "a key nested 600 000 tuples deep loads, under an 8 MiB stack"
         (fun () ->
           let n = 600_000 in
@@ -685,44 +700,6 @@ let opcode_cases =
    [leaf]: 5 bytes a level, 2^d paths. *)
 let doubled ~leaf d =
   leaf ^ "q\x00" ^ String.concat "" (List.init d (fun _ -> "h\x00\x86q\x00"))
-
-(* [dict_of_tuples keys] is a dict whose keys are tuples of ints below 3001,
-   [keys] then [(0, 1, ..., 3000)], each of value [None]. *)
-let dict_of_tuples keys =
-  let int i = "M" ^ le 2 i in
-  let tuple t = "(" ^ String.concat "" (List.map int t) ^ "t" in
-  pickle
-    ("}("
-    ^ String.concat "" (List.map (fun t -> tuple t ^ "N") keys)
-    ^ tuple (List.init 3001 Fun.id)
-    ^ "Nu")
-
-(* [colliding n] is [n] distinct 4-tuples [(a, b, c, d)] with [29791 a + 961 b +
-   31 c + d] constant. The keys of a load number the ints 0 to 3000 in that
-   order when the dict ends with [(0, ..., 3000)], so these tuples all collide
-   under a hash that folds [h * 31 + x], as nx.io's did. *)
-let colliding n =
-  let target = 1000 * 29791 in
-  let out = ref [] and count = ref 0 in
-  (try
-     for a = 1000 downto 0 do
-       for b = 0 to 3000 do
-         (* The [c] whose [d] lies in 0 to 3000. *)
-         let rest = target - (a * 29791) - (b * 961) in
-         for
-           c = Int.max 0 ((rest - 3000 + 30) / 31) to Int.min 3000 (rest / 31)
-         do
-           let d = rest - (c * 31) in
-           if d >= 0 && d <= 3000 then begin
-             out := [ a; b; c; d ] :: !out;
-             incr count;
-             if !count = n then raise Exit
-           end
-         done
-       done
-     done
-   with Exit -> ());
-  !out
 
 (* Tensors *)
 
@@ -1037,10 +1014,8 @@ let decimal_of_twos b =
   in
   if d = "" then "0" else if negative then "-" ^ d else d
 
-(* Byte strings that reach [int]'s bounds and their neighbours, and lengths 0, 8
-   and 9. *)
-(* Byte strings at [int]'s bounds and their neighbours, and of lengths 0, 8
-   and 9, which the law runs on as examples, so every seed reaches them. *)
+(* Byte strings at [int]'s bounds and their neighbours, and of lengths 0, 8 and
+   9, which the law runs on as examples, so every seed reaches them. *)
 let bounds =
   [
     "";
@@ -1053,46 +1028,6 @@ let bounds =
   ]
 
 let twos_bytes = Gen.string_of ~size:(Gen.int_range 0 12) Gen.char
-
-(* The forms of one integer a key may take: an int, a float, a complex and a
-   bool, where Python's value is that integer. *)
-type form = As_int | As_float | As_complex | As_bool
-
-(* Integers by their two's complement, with the float that is exactly each one,
-   if any. *)
-let integers =
-  [
-    ("0", le 1 0, Some 0.);
-    ("1", le 1 1, Some 1.);
-    ("-1", "\xff", Some (-1.));
-    ("2^53", le 7 0x20000000000000, Some 0x1p53);
-    ("2^53+1", le 7 0x20000000000001, None);
-    ("-(2^53+1)", le 7 0xdfffffffffffff ^ "\xff", None);
-    ("max_int", le 7 0xffffffffffffff ^ "\x3f", None);
-    ("min_int, -2^62", le 7 0 ^ "\xc0", Some (-0x1p62));
-    ("2^62", le 7 0 ^ "\x40", Some 0x1p62);
-    ("-2^62-1", le 7 0xffffffffffffff ^ "\xbf", None);
-    ("2^64", le 8 0 ^ "\x01", Some 0x1p64);
-  ]
-
-let key_of (name, bytes, exact) form =
-  let long = "\x8a" ^ le 1 (String.length bytes) ^ bytes in
-  let float f =
-    "G"
-    ^ String.init 8 (fun i ->
-        Char.chr
-          (Int64.to_int
-             (Int64.shift_right_logical (Int64.bits_of_float f) (8 * (7 - i)))
-          land 0xff))
-  in
-  match (form, exact) with
-  | As_int, _ -> Some long
-  | As_float, Some f -> Some (float f)
-  | As_complex, Some f ->
-      Some (global "builtins" "complex" ^ "(" ^ float f ^ "G" ^ le 8 0 ^ "tR")
-  | As_bool, _ when name = "0" -> Some "\x89"
-  | As_bool, _ when name = "1" -> Some "\x88"
-  | _ -> None
 
 let laws =
   group "Pytorch.value"
@@ -1110,49 +1045,6 @@ let laws =
             load_pickle (pickle ~proto:4 ("L" ^ decimal_of_twos b ^ "L\n"))
           in
           equal value long1 text);
-      prop "keys that are one integer in Python are one key, and others two"
-        (let open Gen in
-         let boundary = List.filteri (fun i _ -> i = 7 || i = 8) integers in
-         let integer =
-           frequency [ (3, of_list boundary); (2, of_list integers) ]
-         in
-         let keyed x =
-           let forms = [ As_int; As_float; As_complex; As_bool ] in
-           of_list
-             (List.filter_map
-                (fun f -> Option.map (fun k -> (f, k)) (key_of x f))
-                forms)
-         in
-         let* x = integer in
-         let* same = bool in
-         let* y = if same then constant x else integer in
-         let* fk = keyed x in
-         let+ gk = keyed y in
-         ((x, fk), (y, gk)))
-        (fun (((a, _, _), (f, k)), ((b, _, _), (g, k'))) ->
-          cover "one integer in two forms" (a = b && f <> g);
-          cover "two integers" (a <> b);
-          cover "-2^62 or 2^62 in two forms"
-            ((a = "min_int, -2^62" || a = "2^62") && b = a && f <> g);
-          let s = checkpoint (pickle ("}(" ^ k ^ "N" ^ k' ^ "Nu")) [] in
-          if a = b then refused ~naming:"twice" s else ignore (load s));
-      (* Under a hash that folds [h * 31 + x], as nx.io's did, these keys share
-         one bucket and a load compares them pairwise, 2 10^10 comparisons, past
-         the test's limit on any machine: the test fails by its timeout. nx.io
-         hashes each key under a seed a file cannot choose. *)
-      test "200 000 keys a file makes collide load" (fun () ->
-          let n = 200_000 in
-          let crafted = colliding n in
-          equal ~msg:"distinct crafted keys" int n
-            (List.length (List.sort_uniq compare crafted));
-          match
-            Nx_io_unix.load
-              (file ~suffix:".pt" (checkpoint (dict_of_tuples crafted) []))
-              Nx_io.Pytorch.decode
-            |> Result.error_to_failure
-          with
-          | Dict kv -> equal int (n + 1) (List.length kv)
-          | v -> failf "%a" pp_value v);
       test "a key that doubles 40 times loads in linear time, shared" (fun () ->
           match load_pickle (pickle ("}" ^ doubled ~leaf:")" 40 ^ "Ns")) with
           | Dict [ (Tuple [ Shared (0, _); Ref 0 ], Null) ] -> ()
@@ -1190,6 +1082,17 @@ let finding =
           let v = Pt.Dict [ (Int 1, Int 2); (Bytes "a", Int 3) ] in
           equal found None (Pt.find [ "1" ] v);
           equal found None (Pt.find [ "a" ] v));
+      test "of a key given twice, the last is read, as Python's" (fun () ->
+          equal found (Some (Int 2))
+            (Pt.find [ "a" ] (d [ ("a", Int 1); ("a", Int 2) ])));
+      test "a key that is an object, and may equal the string, is refused"
+        (fun () ->
+          let v =
+            Pt.Dict [ (Object "numpy.str_", Int 1); (String "b", Int 2) ]
+          in
+          refuses ~sub:"a: no such string, but a key that is an object" v
+            [ "a" ];
+          equal found (Some (Int 2)) (Pt.find [ "b" ] v));
       test "reads a dict the file holds twice, at both places" (fun () ->
           (* {"dims": {"n": 3}, "config": the same dict} *)
           let inner = "}q\x01(" ^ str "n" ^ int1 3 ^ "u" in

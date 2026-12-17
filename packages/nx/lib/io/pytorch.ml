@@ -11,7 +11,7 @@
     stack, so none recurses:
 
     decode       Pickle.decode     bytes -> nodes, calls as data
-    interpret    children first    each node's meaning and key
+    interpret    children first    each node's meaning
     exclusivity  parents first     who may reach a mutable node
     exposure     parents first     the nodes the value holds, and how often
     first paths  depth first       where a shared value appears in full
@@ -193,7 +193,6 @@ and view = {
 }
 
 (* Values of the pickle *)
-(* Values of the pickle *)
 
 let children (n : P.node) f =
   match n.kind with
@@ -248,7 +247,6 @@ let order root count =
 type loader = {
   ctx : string;
   legacy : bool;
-  decoded : P.decoded;
   storages : (string, storage) Hashtbl.t;
   views : (string, sref) Hashtbl.t;  (** A legacy id's views, by their key. *)
   interp : interp array;
@@ -342,23 +340,10 @@ let persistent l at pid =
   let fields = match tuple pid with Some a -> a | None -> [||] in
   let class_, key, numel, view =
     match fields with
-    | [|
-     P.String ("storage", _);
-     P.Global (c, _);
-     P.String (key, _);
-     P.String _;
-     P.Int n;
-    |]
+    | [| P.String "storage"; P.Global c; P.String key; P.String _; P.Int n |]
       when (not l.legacy) && n >= 0 ->
         (c, key, n, P.Null)
-    | [|
-     P.String ("storage", _);
-     P.Global (c, _);
-     P.String (key, _);
-     P.String _;
-     P.Int n;
-     v;
-    |]
+    | [| P.String "storage"; P.Global c; P.String key; P.String _; P.Int n; v |]
       when l.legacy && n >= 0 ->
         (c, key, n, v)
     | _ -> fail l.ctx at "a persistent id that names no storage"
@@ -372,7 +357,7 @@ let persistent l at pid =
   | P.Null -> { storage = s; first = 0; length = numel * w; dtype = class_ }
   | v -> (
       match tuple v with
-      | Some [| P.String (view, _); P.Int offset; P.Int size |]
+      | Some [| P.String view; P.Int offset; P.Int size |]
         when offset >= 0 && size >= 0 && offset <= numel
              && size <= numel - offset -> (
           let r =
@@ -503,7 +488,7 @@ let tensor_call l at name args =
       if Array.length args = 8 then metadata args.(7);
       let dt =
         match dt with
-        | P.Global (g, _) when String.starts_with ~prefix:"torch." g ->
+        | P.Global g when String.starts_with ~prefix:"torch." g ->
             dtype_of l.ctx at (String.sub g 6 (String.length g - 6))
         | _ -> fail l.ctx at "a dtype that is no global"
       in
@@ -539,11 +524,11 @@ let call l at (c : P.call) =
   (* Bytes, as a pickle holds them or as protocol 2's [_codecs.encode] spells
      them. *)
   let bytes = function
-    | P.Bytes (b, _) -> Some b
+    | P.Bytes b -> Some b
     | v -> ( match interp_of l v with Some (Bytes_of b) -> Some b | _ -> None)
   in
   let name_of = function
-    | P.Global (g, _) -> g
+    | P.Global g -> g
     | P.Node _ as v -> (
         match interp_of l v with
         | Some (Opaque name) -> name
@@ -553,7 +538,7 @@ let call l at (c : P.call) =
   if c.new_ then Opaque (name_of c.fn)
   else
     match c.fn with
-    | P.Global (("collections.OrderedDict" as g), _) ->
+    | P.Global ("collections.OrderedDict" as g) ->
         let state_ok =
           match c.state with None -> true | Some v -> entries l v <> None
         in
@@ -563,19 +548,19 @@ let call l at (c : P.call) =
           || (not state_ok) || Option.is_some c.kwargs
         then wrong g;
         Odict
-    | P.Global (("collections.Counter" as g), _) -> (
+    | P.Global ("collections.Counter" as g) -> (
         if not (bare ()) then wrong g;
         match args with
         | [||] -> Counter None
         | [| d |] when entries l d <> None -> Counter (Some d)
         | _ -> wrong g)
-    | P.Global ((("builtins.set" | "builtins.frozenset") as g), _) -> (
+    | P.Global (("builtins.set" | "builtins.frozenset") as g) -> (
         if not (bare ()) then wrong g;
         match args with
         | [||] -> Pyset None
         | [| P.Node { kind = List _ | Tuple _; _ } as v |] -> Pyset (Some v)
         | _ -> wrong g)
-    | P.Global (("builtins.complex" as g), _) -> (
+    | P.Global ("builtins.complex" as g) -> (
         let number = function
           | P.Int i -> Float.of_int i
           | P.Float f -> f
@@ -585,34 +570,34 @@ let call l at (c : P.call) =
         match args with
         | [| re; im |] -> Complex_of { re = number re; im = number im }
         | _ -> wrong g)
-    | P.Global (("_codecs.encode" as g), _) -> (
+    | P.Global ("_codecs.encode" as g) -> (
         if not (bare ()) then wrong g;
         match args with
-        | [| P.String (s, _); P.String (e, _) |] when List.mem e latin1_names ->
+        | [| P.String s; P.String e |] when List.mem e latin1_names ->
             Bytes_of (latin1 l.ctx at s)
         | _ -> wrong g)
-    | P.Global (("builtins.bytes" as g), _) -> (
+    | P.Global ("builtins.bytes" as g) -> (
         if not (bare ()) then wrong g;
         match args with
         | [||] -> Bytes_of ""
         | [| b |] when bytes b <> None -> Bytes_of (Option.get (bytes b))
         | _ -> wrong g)
-    | P.Global (("builtins.bytearray" as g), _) -> (
+    | P.Global ("builtins.bytearray" as g) -> (
         if not (bare ()) then wrong g;
         match args with
         | [||] -> Bytearray_of ""
         | [| b |] when bytes b <> None -> Bytearray_of (Option.get (bytes b))
-        | [| P.String (s, _); P.String (e, _) |] when List.mem e latin1_names ->
+        | [| P.String s; P.String e |] when List.mem e latin1_names ->
             Bytearray_of (latin1 l.ctx at s)
         | _ -> wrong g)
-    | P.Global (("torch.Size" as g), _) -> (
+    | P.Global ("torch.Size" as g) -> (
         if not (bare ()) then wrong g;
         match args with
         | [| v |] when tuple v <> None ->
             ignore (ints l at v);
             Size v
         | _ -> wrong g)
-    | P.Global (g, _) when List.mem g rebuilds ->
+    | P.Global g when List.mem g rebuilds ->
         let name = String.sub g 13 (String.length g - 13) in
         if Option.is_some c.state then
           fail l.ctx at "a tensor that BUILD gives a state";
@@ -690,109 +675,10 @@ let exclusive l (order : P.node array) count =
       | _ -> ())
     order
 
-(* Keys *)
+(* Exposure *)
 
-(* A key as Python compares it, as ints: numbers by value, so [True], [1], [1.0]
-   and [1+0j] are one key, and strings, bytes, large integers and globals by
-   atom. A tuple is its elements' key numbers, so each key is built once, in
-   constant time per element. *)
-module Key = Hashtbl.MakeSeeded (struct
-  type t = int array
-
-  let equal a b = Array.length a = Array.length b && Array.for_all2 ( = ) a b
-
-  (* Each element is mixed under the seed, which a table made with [~random]
-     draws: a file that chooses its keys cannot choose their hashes, as it could
-     a linear fold's. *)
-  let seeded_hash seed a =
-    Array.fold_left (fun h x -> Hashtbl.seeded_hash seed (h, x)) seed a
-end)
-
-(* Key numbers that are not keys: a value Python's class compares, and NaN,
-   which equals nothing. *)
-let unhashable = -1
-let nan_key = -2
-let bits f = Int64.bits_of_float (f +. 0.)
-let lo f = Int64.to_int (Int64.logand (bits f) 0xffffffffL)
-let hi f = Int64.to_int (Int64.shift_right_logical (bits f) 32)
-
-(* [exact f] is the two's complement, little-endian, of the integral float [f]:
-   its 53-bit significand shifted by its exponent. *)
-let exact f =
-  let m, e = Float.frexp (Float.abs f) in
-  let m = Int64.of_float (Float.ldexp m 53) and e = e - 53 in
-  let b = Bytes.make (((53 + e) / 8) + 2) '\000' in
-  for i = 0 to 52 do
-    if Int64.logand (Int64.shift_right_logical m i) 1L = 1L then
-      let k = i + e in
-      Bytes.set b (k / 8)
-        (Char.chr (Char.code (Bytes.get b (k / 8)) lor (1 lsl (k mod 8))))
-  done;
-  if f < 0. then begin
-    let carry = ref 1 in
-    for i = 0 to Bytes.length b - 1 do
-      let v = (lnot (Char.code (Bytes.get b i)) land 0xff) + !carry in
-      Bytes.set b i (Char.chr (v land 0xff));
-      carry := v lsr 8
-    done
-  end;
-  Bytes.to_string b
-
-type keys = { table : int Key.t; atom : char -> string -> int }
-
-let intern ks k =
-  match Key.find_opt ks.table k with
-  | Some i -> i
-  | None ->
-      let i = Key.length ks.table in
-      Key.add ks.table k i;
-      i
-
-let number ks f =
-  if Float.is_nan f then nan_key
-  else if Float.is_integer f then
-    if f >= -0x1p62 && f < 0x1p62 then intern ks [| 1; Float.to_int f |]
-    else
-      match P.integer (exact f) with
-      | Ok i -> intern ks [| 1; i |]
-      | Error b -> intern ks [| 4; ks.atom 'L' b |]
-  else intern ks [| 2; lo f; hi f |]
-
-let scalar_key ks = function
-  | P.Null -> intern ks [| 0 |]
-  | P.Bool b -> intern ks [| 1; Bool.to_int b |]
-  | P.Int i -> intern ks [| 1; i |]
-  | P.Float f -> number ks f
-  | P.Long (_, a) | P.String (_, a) | P.Bytes (_, a) | P.Global (_, a) ->
-      intern ks [| 4; a |]
-  | P.Node _ -> unhashable
-
-(* [keys l order] is each node's key number, children first. *)
-let keys l (order : P.node array) count =
-  let ks = { table = Key.create ~random:true 64; atom = P.atom l.decoded } in
-  let kid = Array.make count unhashable in
-  let of_value = function P.Node n -> kid.(n.id) | v -> scalar_key ks v in
-  for i = Array.length order - 1 downto 0 do
-    let n = order.(i) in
-    kid.(n.id) <-
-      (match (l.interp.(n.id), n.kind) with
-      | Data, Tuple a ->
-          let ids = Array.map of_value a in
-          if Array.exists (fun k -> k = nan_key) ids then nan_key
-          else if Array.exists (fun k -> k < 0) ids then unhashable
-          else intern ks (Array.append [| 5 |] ids)
-      | Size v, _ -> of_value v
-      | Complex_of { re; im }, _ ->
-          if Float.is_nan re || Float.is_nan im then nan_key
-          else if im = 0. then number ks re
-          else intern ks [| 3; lo re; hi re; lo im; hi im |]
-      | Bytes_of s, _ -> intern ks [| 4; ks.atom 'B' s |]
-      | _ -> unhashable)
-  done;
-  of_value
-
-(* Exposure: the value's children of a node, in the order the value holds them,
-   keys and values in turn for a dict. *)
+(* [kids l n] is the value's children of a node, in the order the value holds
+   them, keys and values in turn for a dict. *)
 let kids l (n : P.node) =
   let of_list = function
     | P.Node { kind = Tuple a; _ } -> a
@@ -970,32 +856,17 @@ let scalar = function
   | P.Null -> Null
   | P.Bool b -> Bool b
   | P.Int i -> Int i
-  | P.Long (s, _) -> Long s
+  | P.Long s -> Long s
   | P.Float f -> Float f
-  | P.String (s, _) -> String s
-  | P.Bytes (s, _) -> Bytes s
-  | P.Global (g, _) -> Global g
+  | P.String s -> String s
+  | P.Bytes s -> Bytes s
+  | P.Global g -> Global g
   | P.Node _ -> assert false
 
-let distinct l at key items =
-  let seen = Hashtbl.create ~random:true (Array.length items) in
-  Array.iter
-    (fun k ->
-      match key k with
-      | k when k = nan_key -> fail l.ctx at "a NaN key, which no key equals"
-      | k when k < 0 ->
-          fail l.ctx at
-            "a key or set element whose equality Python's class decides"
-      | k ->
-          if Hashtbl.mem seen k then
-            fail l.ctx at "a key or set element given twice";
-          Hashtbl.add seen k ())
-    items
-
-(* [values l order count held shared first key] is each held node's value,
-   children first: a container two edges reach is [Shared] at the edge where a
+(* [values l order count held shared first] is each held node's value, children
+   first: a container two edges reach is [Shared] at the edge where a
    depth-first walk first meets it and a [Ref] at the others. *)
-let values l (order : P.node array) count held shared first key =
+let values l (order : P.node array) count held shared first =
   let values = Array.make count Null in
   for i = Array.length order - 1 downto 0 do
     let n = order.(i) in
@@ -1017,28 +888,19 @@ let values l (order : P.node array) count held shared first key =
             (fun j ->
               (edge (2 * j) ks.(2 * j), edge ((2 * j) + 1) ks.((2 * j) + 1)))
         in
-        let dict () =
-          distinct l n.at key
-            (Array.init (Array.length ks / 2) (fun j -> ks.(2 * j)));
-          Dict (pairs ())
-        in
-        let set () =
-          distinct l n.at key ks;
-          Set (all ())
-        in
         values.(n.id) <-
           (match (l.interp.(n.id), n.kind) with
           | Data, Tuple _ -> Tuple (all ())
-          | Data, (Frozenset _ | Set _) -> set ()
+          | Data, (Frozenset _ | Set _) -> Set (all ())
           | Data, Bytearray s -> Bytes s
           | Data, List _ -> List (all ())
-          | Data, Dict _ -> dict ()
+          | Data, Dict _ -> Dict (pairs ())
           | Data, (Persistent _ | Call _) -> assert false
           | Storage_of r, _ -> Tensor (storage_value l.ctx n.at r)
           | View view, _ -> Tensor (tensor view)
           | Same d, _ -> values.(d)
-          | (Odict | Counter _), _ -> dict ()
-          | Pyset _, _ -> set ()
+          | (Odict | Counter _), _ -> Dict (pairs ())
+          | Pyset _, _ -> Set (all ())
           | Size _, _ -> Tuple (all ())
           | Complex_of c, _ -> Complex c
           | (Bytes_of s | Bytearray_of s), _ -> Bytes s
@@ -1057,20 +919,18 @@ let value l ~records ~swap (d : P.decoded) =
         l.interp.(n.id) <- interpret l n
       done;
       exclusive l order d.nodes;
-      let key = keys l order d.nodes in
       let held, parents = expose l order d.nodes in
       let shared, first = first_paths l d.value held parents d.nodes in
       Hashtbl.iter
         (fun _ s -> if s.uses > 0 then load_storage l ~swap s (records s.key))
         l.storages;
-      (values l order d.nodes held shared first key).(root.id)
+      (values l order d.nodes held shared first).(root.id)
   | s -> scalar s
 
 let loader ~ctx ~legacy (d : P.decoded) =
   {
     ctx;
     legacy;
-    decoded = d;
     storages = Hashtbl.create ~random:true 64;
     views = Hashtbl.create ~random:true 8;
     interp = Array.make d.nodes Data;
@@ -1139,7 +999,7 @@ let load_legacy file =
   in
   let m, pos = next 0 "magic number" in
   (match m.value with
-  | P.Long (b, _) when b = magic -> ()
+  | P.Long b when b = magic -> ()
   | _ -> Fail.malformed "neither a zip archive nor PyTorch's legacy format");
   let v, pos = next pos "version" in
   if v.value <> P.Int legacy_version then
@@ -1152,7 +1012,7 @@ let load_legacy file =
     | P.Node { kind = List ks; _ } ->
         List.map
           (function
-            | P.String (k, _) -> k
+            | P.String k -> k
             | _ -> Fail.malformed "a storage key that is no string")
           (Dynarray.to_list ks)
     | _ -> Fail.malformed "storage keys that are no list"
@@ -1360,10 +1220,21 @@ let find path root =
     | k :: rest -> (
         match v with
         | Dict kvs -> (
+            (* Of a key given twice Python keeps the last value. *)
             let value = function String s, x when s = k -> Some x | _ -> None in
-            match List.find_map value kvs with
-            | None -> None
-            | Some x -> go (k :: seen) (plain (k :: seen) x) rest)
+            (* An object may equal a string, as numpy's [str_] and an enum of
+               strings do. *)
+            let object_key = function Object o, _ -> Some o | _ -> None in
+            match List.find_map value (List.rev kvs) with
+            | Some x -> go (k :: seen) (plain (k :: seen) x) rest
+            | None -> (
+                match List.find_map object_key kvs with
+                | None -> None
+                | Some o ->
+                    fail (k :: seen)
+                      "no such string, but a key that is an object %s, which \
+                       may equal it"
+                      o))
         | v -> fail seen "%s, not a dict" (kind v))
   in
   go [] (plain [] root) path

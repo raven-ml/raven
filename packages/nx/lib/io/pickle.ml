@@ -15,11 +15,11 @@ type value =
   | Null
   | Bool of bool
   | Int of int
-  | Long of string * int
+  | Long of string
   | Float of float
-  | String of string * int
-  | Bytes of string * int
-  | Global of string * int
+  | String of string
+  | Bytes of string
+  | Global of string
   | Node of node
 
 and node = { id : int; at : int; kind : kind; mutable complete : bool }
@@ -44,12 +44,7 @@ and call = {
   entries : (value * value) Dynarray.t;
 }
 
-type decoded = {
-  value : value;
-  stop : int;
-  nodes : int;
-  atoms : (string, int) Hashtbl.t;
-}
+type decoded = { value : value; stop : int; nodes : int }
 
 (* The highest protocol, and the first that Python 3 reads without mapping
    Python 2's names (pickle.py, find_class). *)
@@ -205,24 +200,9 @@ type machine = {
   memo : (int, value) Hashtbl.t;
   mutable proto : int;
   mutable nodes : int;
-  atoms : (string, int) Hashtbl.t;
 }
 
-(* [atom atoms tag s] numbers the string [s] of kind [tag]: equal numbers are
-   equal strings of one kind. *)
-let atom atoms tag s =
-  let k = String.make 1 tag ^ s in
-  match Hashtbl.find_opt atoms k with
-  | Some i -> i
-  | None ->
-      let i = Hashtbl.length atoms in
-      Hashtbl.add atoms k i;
-      i
-
-let int_value m = function
-  | Ok i -> Int i
-  | Error b -> Long (b, atom m.atoms 'L' b)
-
+let int_value = function Ok i -> Int i | Error b -> Long b
 let fail m at fmt = Fail.malformedf ("byte %d: " ^^ fmt) (at - m.start)
 
 (* [take m at n] is the position of the next [n] bytes of the opcode at [at],
@@ -384,19 +364,17 @@ let global m module_ name =
     | Some _ | None -> module_
   in
   let name = module_ ^ "." ^ name in
-  Global (name, atom m.atoms 'G' name)
+  Global name
 
 let unicode m at s =
   if not (utf8_surrogates s) then fail m at "a string that is not UTF-8";
-  String (s, atom m.atoms 'S' s)
+  String s
 
 (* A Python 2 string, read as UTF-8 as [torch.load] reads it. *)
 let py2_string m at s =
   if not (String.is_valid_utf_8 s) then
     fail m at "a Python 2 string that is not UTF-8";
-  String (s, atom m.atoms 'S' s)
-
-let bytes m b = Bytes (b, atom m.atoms 'B' b)
+  String s
 
 let memo_get m at i =
   match Hashtbl.find_opt m.memo i with
@@ -430,7 +408,6 @@ let decode data ~pos =
       memo = Hashtbl.create ~random:true 64;
       proto = 0;
       nodes = 0;
-      atoms = Hashtbl.create ~random:true 64;
     }
   in
   let result = ref None in
@@ -463,7 +440,7 @@ let decode data ~pos =
         match line m at with
         | "00" -> push m (Bool false)
         | "01" -> push m (Bool true)
-        | s -> push m (int_value m (decimal (at - m.start) s)))
+        | s -> push m (int_value (decimal (at - m.start) s)))
     | 'L' ->
         let s = line m at in
         let s =
@@ -471,17 +448,17 @@ let decode data ~pos =
             String.sub s 0 (String.length s - 1)
           else s
         in
-        push m (int_value m (decimal (at - m.start) s))
+        push m (int_value (decimal (at - m.start) s))
     | 'K' -> push m (Int (le m at 1))
     | 'M' -> push m (Int (le m at 2))
     | 'J' -> push m (Int (le32_signed m at))
     | '\x8a' ->
         let n = le m at 1 in
-        push m (int_value m (integer (sub m (take m at n) n)))
+        push m (int_value (integer (sub m (take m at n) n)))
     | '\x8b' ->
         let n = le32_signed m at in
         if n < 0 then fail m at "a negative length";
-        push m (int_value m (integer (sub m (take m at n) n)))
+        push m (int_value (integer (sub m (take m at n) n)))
     | 'G' ->
         let p = take m at 8 in
         let bits = ref 0L in
@@ -508,13 +485,13 @@ let decode data ~pos =
         push m (py2_string m at (sub m (take m at n) n))
     | 'B' ->
         let n = le m at 4 in
-        push m (bytes m (sub m (take m at n) n))
+        push m (Bytes (sub m (take m at n) n))
     | 'C' ->
         let n = le m at 1 in
-        push m (bytes m (sub m (take m at n) n))
+        push m (Bytes (sub m (take m at n) n))
     | '\x8e' ->
         let n = le64 m at in
-        push m (bytes m (sub m (take m at n) n))
+        push m (Bytes (sub m (take m at n) n))
     | '\x96' ->
         let n = le64 m at in
         push m (node m at (Bytearray (sub m (take m at n) n)))
@@ -584,8 +561,7 @@ let decode data ~pos =
         let name = pop m at in
         let module_ = pop m at in
         match (module_, name) with
-        | String (module_, _), String (name, _) ->
-            push m (global m module_ name)
+        | String module_, String name -> push m (global m module_ name)
         | _ -> fail m at "STACK_GLOBAL of values that are not strings")
     | 'R' ->
         let args = pop m at in
@@ -615,6 +591,4 @@ let decode data ~pos =
     | '\x94' -> memo_put m at (Hashtbl.length m.memo)
     | op -> fail m at "the opcode 0x%02x" (Char.code op)
   done;
-  { value = Option.get !result; stop = m.pos; nodes = m.nodes; atoms = m.atoms }
-
-let atom (d : decoded) tag s = atom d.atoms tag s
+  { value = Option.get !result; stop = m.pos; nodes = m.nodes }
