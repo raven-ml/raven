@@ -16,6 +16,11 @@ let ramp = f64 [| 1.; 2.; 3.; 4. |]
 let plain ?fill ?y x =
   dot ?fill ~x:(num x) ~y:(num (Option.value y ~default:x)) ()
 
+(* [plain x] in two facet panels, their headers titled by [title]. *)
+let in_facets ?title x =
+  let two = strings ?title [| "a"; "b"; "a"; "b" |] in
+  dot ~x:(num x) ~y:(num x) ~fx:two ()
+
 (* A panel whose axes are hidden, so that nothing protrudes from it. *)
 let bare = layer [ plain ramp; axis ~show:false "x"; axis ~show:false "y" ]
 
@@ -57,8 +62,8 @@ let title_gap = 0.5 *. em
 let close = float 1e-9
 
 (* [setting ~bold ~size s] is [s] set at [size] in the default theme's faces,
-   bold if [bold], as layout sets labels (0.9 em), the titles of channels (1 em)
-   and those of figures (bold, 1.2 em). *)
+   bold if [bold], as layout sets labels (0.9 em), titles (1 em) and the title
+   of the whole figure (bold, 1.2 em). *)
 let setting ?(bold = false) ~size s =
   let t = Text.v s in
   Text.Layout.v
@@ -145,6 +150,7 @@ type text = {
   color : Color.t;
   at : P2.t; (* The run's origin, on its baseline. *)
   ink : Box2.t;
+  turned : bool; (* Whether it reads from bottom to top. *)
 }
 
 let picture l = Renderable.picture (Drawing.renderable (draw ~density:1. l))
@@ -153,18 +159,26 @@ let segments id = String.split_on_char '.' id
 
 (* [texts l] is every run with ink that [l] draws, in drawing order. *)
 let texts l =
-  let rec go id acc (p : Picture.t) =
+  let rec go id turn acc (p : Picture.t) =
     match p with
     | Glyphs { color; at; run } -> (
-        match Picture.bounds p with
-        | Some ink -> { id; run; color; at; ink } :: acc
+        let placed, at, turned =
+          match turn with
+          | None -> (p, at, false)
+          | Some m -> (Picture.transform m p, P2.transform m at, true)
+        in
+        match Picture.bounds placed with
+        | Some ink -> { id; run; color; at; ink; turned } :: acc
         | None -> acc)
-    | Group ps -> List.fold_left (go id) acc ps
-    | Tag { tag; picture } -> go (id_of tag) acc picture
-    | Clip { picture; _ } | Opacity { picture; _ } -> go id acc picture
+    | Group ps -> List.fold_left (go id turn) acc ps
+    | Tag { tag; picture } -> go (id_of tag) turn acc picture
+    | Clip { picture; _ } | Opacity { picture; _ } -> go id turn acc picture
+    | Transform { m; picture }
+      when List.exists (fun s -> s = "axis" || s = "legend") (segments id) ->
+        go id (Some m) acc picture
     | Transform _ | Stamp _ | Empty | Fill _ | Stroke _ | Image _ -> acc
   in
-  List.rev (go "" [] (picture l))
+  List.rev (go "" None [] (picture l))
 
 let words ts = List.map (fun t -> Run.text t.run) ts
 
@@ -205,8 +219,9 @@ let text l s =
    at its origin. *)
 let set_box ?bold t =
   let set = setting ?bold ~size:(Run.size t.run) (Run.text t.run) in
+  let turn = if t.turned then Affine.rotate (Float.pi /. 2.) else Affine.id in
   Box2.transform
-    (Affine.translate (P2.x t.at) (P2.y t.at))
+    Affine.(translate (P2.x t.at) (P2.y t.at) * turn)
     (Text.Layout.box set)
 
 let is_legend (tag : Picture.tag) =
@@ -275,10 +290,12 @@ let guides l =
 let legends l =
   List.filter (fun id -> List.mem "legend" (segments id)) (guides l)
 
-(* [apart l] states the layout's invariant: the data areas of [l] lie on its
-   page, and no text's set box or legend key of [l] overlaps another, a data
-   area or the page's edge, to the rounding of [close]. *)
-let apart l =
+(* [apart ~hosts l] states the layout's invariant: the data areas of [l] lie on
+   its page, and no text's set box or legend key of [l] overlaps another, a data
+   area or the page's edge, to the rounding of [close]. Of the panels [hosts],
+   which hold a legend and no mark, the data area overlaps none that it does not
+   hold whole. *)
+let apart ?(hosts = []) l =
   let w, h = Layout.size l in
   let on_page ~msg b =
     satisfies ~msg ~claim:"within the page" box_t (within (Box2.v 0. 0. w h)) b
@@ -291,7 +308,10 @@ let apart l =
   in
   let meet a b =
     match Box2.inter a b with
-    | Some i -> Box2.w i > 1e-9 && Box2.h i > 1e-9
+    | Some i ->
+        (* Coordinates of a page of any size, to their rounding. *)
+        let tol = Float.max 1e-9 (16. *. Float.epsilon *. Float.max w h) in
+        Box2.w i > tol && Box2.h i > tol
     | None -> false
   in
   List.iteri
@@ -303,10 +323,11 @@ let apart l =
             failf "%S %a and %S %a overlap" s Box2.pp a s' Box2.pp b)
         inks;
       List.iter
-        (fun d ->
-          if meet a d then
-            failf "%S %a overlaps the data area %a" s Box2.pp a Box2.pp d)
-        (boxes l))
+        (fun (p : Layout.panel) ->
+          let id = Nx.Ptree.Path.to_string p.id in
+          if meet a p.box && not (List.mem id hosts && within p.box a) then
+            failf "%S %a overlaps the data area %a" s Box2.pp a Box2.pp p.box)
+        (Layout.panels l))
     inks
 
 (* [lays_out_named size f] states that [f] is too small for [size] and names a
@@ -354,10 +375,20 @@ let fill_swatches n =
 
 type colour = No_colour | Categories | Quantities
 
+(* What a cell holds. *)
+type form =
+  | Marks
+  | Titled of string (* Marks under a title of their own. *)
+  | Image of int * int (* Pixels of that many rows and columns. *)
+  | Legend_alone (* The colour legend and no mark, if there is a colour. *)
+
 type case = {
   rows : int;
   cols : int;
   exps : (int * int) list; (* Per cell, the magnitudes of x and y. *)
+  forms : form list;
+      (* Per cell, [Marks] where the list ends. The first holds marks, whose
+         colours a legend alone shows. *)
   colour : colour;
   side : side; (* The colour legend's. *)
   facets : bool;
@@ -377,6 +408,7 @@ let base =
     rows = 1;
     cols = 1;
     exps = [ (0, 0) ];
+    forms = [];
     colour = No_colour;
     side = `Right;
     facets = false;
@@ -400,11 +432,24 @@ let pp_case ppf c =
     | `Center -> "centre"
     | `Right -> "right"
   in
-  Format.fprintf ppf "%d × %d, exponents [%a]%s%s%s%s%s%s, %a" c.rows c.cols
-    (Format.pp_print_list
-       ~pp_sep:(fun ppf () -> Format.pp_print_string ppf "; ")
-       (fun ppf (a, b) -> Format.fprintf ppf "(%d, %d)" a b))
+  let form ppf = function
+    | Marks -> Format.pp_print_string ppf "marks"
+    | Titled t -> Format.fprintf ppf "marks titled %S" t
+    | Image (h, w) -> Format.fprintf ppf "an image of %d × %d" h w
+    | Legend_alone -> Format.pp_print_string ppf "a legend"
+  in
+  let semi ppf () = Format.pp_print_string ppf "; " in
+  Format.fprintf ppf "%d × %d, exponents [%a]%a%s%s%s%s%s%s, %a" c.rows c.cols
+    (Format.pp_print_list ~pp_sep:semi (fun ppf (a, b) ->
+         Format.fprintf ppf "(%d, %d)" a b))
     c.exps
+    (fun ppf -> function
+      | [] -> ()
+      | fs ->
+          Format.fprintf ppf ", holding [%a]"
+            (Format.pp_print_list ~pp_sep:semi form)
+            fs)
+    c.forms
     (match c.colour with
     | No_colour -> ""
     | Categories -> ", categories on the " ^ side c.side
@@ -469,6 +514,7 @@ let gen_case_of size =
             rows;
             cols;
             exps;
+            forms = [];
             colour;
             side;
             facets;
@@ -492,8 +538,28 @@ let gen_case_of size =
 let gen_case =
   gen_case_of (Gen.one_of [ Gen.one_of [ gen_figure; gen_panels ]; gen_near ])
 
+(* [gen_mixed] draws the cases of [gen_case] with cells of every form. *)
+let gen_mixed =
+  let form =
+    Gen.frequency
+      [
+        (3, Gen.constant Marks);
+        (2, Gen.map (fun t -> Titled t) (Gen.of_list title_pool));
+        ( 3,
+          Gen.map
+            (fun (h, w) -> Image (h, w))
+            (Gen.pair (Gen.int_range 1 4) (Gen.int_range 1 4)) );
+        (1, Gen.constant Legend_alone);
+      ]
+  in
+  Gen.bind gen_case (fun c ->
+      Gen.map
+        (fun forms -> { c with forms = Marks :: forms })
+        (Gen.list ~size:(Gen.constant ((c.rows * c.cols) - 1)) form))
+  |> Gen.with_pp pp_case
+
 let figure_of c =
-  let cell (a, b) =
+  let marks (a, b) =
     let x = f64 [| -.(10. ** Float.of_int a); 10. ** Float.of_int b |] in
     let y = f64 [| 0.; 10. ** Float.of_int b |] in
     let title pick = Option.map pick c.titles in
@@ -517,6 +583,16 @@ let figure_of c =
     let cell = layer (mark :: guides) in
     if c.aspect then coord (Coord.cartesian ~aspect:1. ()) cell else cell
   in
+  let cell i exps =
+    match Option.value (List.nth_opt c.forms i) ~default:Marks with
+    | Marks -> marks exps
+    | Titled t -> title ~align:c.align t (marks exps)
+    | Image (h, w) -> image (Nx.zeros Nx.float32 [| h; w; 3 |])
+    | Legend_alone -> (
+        match c.colour with
+        | No_colour -> layer []
+        | Categories | Quantities -> legend "color")
+  in
   let rec rows = function
     | [] -> []
     | cells ->
@@ -532,8 +608,14 @@ let figure_of c =
         let row, rest = take c.cols cells in
         row :: rows rest
   in
-  let g = grid (rows (List.map cell c.exps)) in
-  let g = if c.shared then share [ ("x", `Shared) ] g else g in
+  let g = grid (rows (List.mapi cell c.exps)) in
+  let alone = List.mem Legend_alone c.forms && c.colour <> No_colour in
+  let g =
+    share
+      ((if c.shared then [ ("x", `Shared) ] else [])
+      @ if alone then [ ("color", `Shared) ] else [])
+      g
+  in
   match c.titles with None -> g | Some (_, _, t) -> title ~align:c.align t g
 
 (* [page_of c] is the page size [c] fixes, if it fixes one: a factor of a least
@@ -586,6 +668,34 @@ let wider l ts =
       && List.mem "axis" (segments t.id)
       && Box2.w (set_box t) > Box2.w hull)
     ts
+
+(* [longer c l] is [true] iff a cell of [c] has a title wider than its one panel
+   in [l]. *)
+let longer c l =
+  let wide i form =
+    let is_cell (p : Layout.panel) =
+      String.equal (Nx.Ptree.Path.to_string p.id) (string_of_int i)
+    in
+    match (form, List.find_opt is_cell (Layout.panels l)) with
+    | Titled t, Some p ->
+        let set = setting ~bold:true ~size:(1.2 *. em) t in
+        Box2.w (Text.Layout.box set) > Box2.w p.box
+    | _ -> false
+  in
+  List.exists Fun.id (List.mapi wide c.forms)
+
+(* [two_aspects c] is [true] iff two neighbours in a row of [c] are images of
+   two aspects. *)
+let two_aspects c =
+  let form i = Option.value (List.nth_opt c.forms i) ~default:Marks in
+  List.exists
+    (fun i ->
+      i mod c.cols < c.cols - 1
+      &&
+      match (form i, form (i + 1)) with
+      | Image (h, w), Image (h', w') -> h * w' <> h' * w
+      | _ -> false)
+    (List.init (c.rows * c.cols) Fun.id)
 
 (* Conventions *)
 
@@ -813,17 +923,6 @@ let loss_y ?side () =
        ()
     :: Option.to_list (Option.map (fun side -> axis ~side "y") side))
 
-(* A y title on the right, beside a legend on that side. *)
-let beside_legend ?(side = `Right) () =
-  layer
-    [
-      dot ~x:(num ramp) ~y:(num ~title:"loss" ramp)
-        ~fill:(strings ~title:"optimiser" [| "a"; "b"; "a"; "b" |])
-        ();
-      axis ~side "y";
-      legend ~side "color";
-    ]
-
 (* Facets headed by the categories and titles of their rows, and of their
    columns on the left. *)
 let row_headed =
@@ -1037,53 +1136,19 @@ let guides_group =
           let b = set_box (text l "time") in
           equal close (P2.x (Box2.mid hull)) (P2.x (Box2.mid b));
           less float_exact ~than:(Box2.miny hull) (Box2.maxy b));
-      test "a y title stands half an em above its tick labels at the side's end"
-        (fun () ->
-          (* The top label is centred on the domain's end, the room of the dots
-             below the panel's top. *)
-          let l = lay (Size.panels 80. 60.) (loss_y ()) in
-          let (p : Layout.panel) = List.hd (Layout.panels l) in
-          let top =
-            List.fold_left
-              (fun m t -> Float.max m (Box2.maxy (set_box t)))
-              neg_infinity (labels l "axis.y")
-          in
-          let room = Box2.maxy p.box -. Box2.maxy p.domain in
-          greater float_exact ~than:0. room;
-          equal close (title_gap +. room)
-            (Box2.miny (set_box (text l "loss")) -. top));
-      cases "a y title is left-aligned with its tick labels on the" ~id:fst
+      cases "a y title stands half an em beyond its labels, centred, on the"
+        ~id:fst
         [ ("left", `Left); ("right", `Right) ]
         (fun (_, side) ->
           let l = lay (Size.panels 80. 60.) (loss_y ~side ()) in
-          let left =
-            List.fold_left
-              (fun m t -> Float.min m (Box2.minx (set_box t)))
-              infinity (labels l "axis.y")
-          in
-          equal close left (Box2.minx (set_box (text l "loss"))));
-      test "beside a legend, a y title stands half an em beyond its labels"
-        (fun () ->
-          let l = lay (Size.panels 80. 60.) (beside_legend ()) in
-          let right =
-            List.fold_left
-              (fun m t -> Float.max m (Box2.maxx (set_box t)))
-              neg_infinity (labels l "axis.y")
-          in
-          equal close title_gap (Box2.minx (set_box (text l "loss")) -. right));
-      test "beside a legend, a y title is centred along its axis" (fun () ->
-          let l = lay (Size.panels 80. 60.) (beside_legend ()) in
-          equal close
-            (P2.y (Box2.mid (List.hd (boxes l))))
-            (P2.y (Box2.mid (set_box (text l "loss")))));
-      cases "a y title shares no line with a legend's title on the" ~id:fst
-        [ ("left", `Left); ("right", `Right) ]
-        (fun (_, side) ->
-          let l = lay (Size.panels 80. 60.) (beside_legend ~side ()) in
-          less float_exact
-            ~msg:"the y title's top, below the legend title's bottom"
-            ~than:(Box2.miny (set_box (text l "optimiser")))
-            (Box2.maxy (set_box (text l "loss"))));
+          let b = set_box (text l "loss") in
+          let labels = List.map set_box (labels l "axis.y") in
+          let hull = List.fold_left Box2.union (List.hd labels) labels in
+          equal close title_gap
+            (match side with
+            | `Left -> Box2.minx hull -. Box2.maxx b
+            | _ -> Box2.minx b -. Box2.maxx hull);
+          equal close (P2.y (Box2.mid (List.hd (boxes l)))) (P2.y (Box2.mid b)));
       test "no text is turned: headers beside a row read upright" (fun () ->
           let f =
             dot ~x:(num ramp) ~y:(num ramp)
@@ -1132,6 +1197,30 @@ let guides_group =
         ]
         (fun (_, f, expected) ->
           equal (list string) expected
+            (guide_titles (lay (Size.panels 40. 30.) f)));
+      cases "neighbours that label one scale are titled once:"
+        ~id:(fun (n, _, _) -> n)
+        (let cell s =
+           let x = num ~scale:(Scale.linear ~name:s ()) ~title:s ramp in
+           dot ~x ~y:(const 0.5) ()
+         in
+         let share = share [ ("p", `Shared) ] in
+         let p = cell "p" and q = cell "q" and e = layer [] in
+         [
+           ("a row", share (grid [ [ p; p; p ] ]), [ "p" ]);
+           ("an empty cell between", share (grid [ [ p; e; p ] ]), [ "p"; "p" ]);
+           ( "another scale between",
+             share (grid [ [ p; q; p ] ]),
+             [ "p"; "p"; "q" ] );
+           ("a corner", share (grid [ [ p; e ]; [ p; q ] ]), [ "p"; "q" ]);
+           ( "two rows that end in one scale",
+             share (grid [ [ e; e; p ]; [ p; q; e ] ]),
+             [ "p"; "p"; "q" ] );
+         ])
+        (fun (_, f, expected) ->
+          equal
+            (slist string String.compare)
+            expected
             (guide_titles (lay (Size.panels 40. 30.) f)));
       test "a header on the right with an empty title reads its category"
         (fun () ->
@@ -1519,7 +1608,8 @@ let spines c =
   (* A cell's facet panels are a grid of their own, side by side. A panel with
      an aspect is centred in its cell, and the aspects of cells differ. *)
   let f = if c.facets then 2 else 1 in
-  let bs = Array.of_list (boxes (laid c)) in
+  let l = laid c in
+  let bs = Array.of_list (boxes l) in
   equal int (c.rows * c.cols * f) (Array.length bs);
   (* Panel sizes are least data areas, and an aspect sets the height. *)
   (match c.size with
@@ -1533,8 +1623,11 @@ let spines c =
   | `Figure _ | `Near _ -> ());
   let at r q j = bs.((((r * c.cols) + q) * f) + j) in
   (* The edges a facet grid places and the middles of panels with an aspect are
-     sums of lengths, some huge, so they agree up to rounding. *)
-  let near = float_rel ~rel:1e-12 ~abs:1e-9 in
+     sums of lengths, some huge, so they agree up to the rounding of the page's
+     size. *)
+  let w, h = Layout.size l in
+  let abs = Float.max 1e-9 (16. *. Float.epsilon *. Float.max w h) in
+  let near = float_rel ~rel:1e-12 ~abs in
   let edge = if c.facets then near else float_exact in
   let hull r q = Box2.union (at r q 0) (at r q (f - 1)) in
   for r = 0 to c.rows - 1 do
@@ -1633,6 +1726,14 @@ let title_group =
           let set = setting ~bold:true ~size:(1.2 *. em) "Tg" in
           let first = Text.Layout.fold (fun acc _ _ r -> r :: acc) [] set in
           equal (list run_t) first [ (text l "Tg").run ]);
+      test "a cell's title stands half an em above it, whatever the next holds"
+        (fun () ->
+          let facets = in_facets ramp in
+          let l =
+            lay (Size.panels 50. 40.) (grid [ [ title "T" bare; facets ] ])
+          in
+          equal close title_gap
+            (Box2.miny (set_box (text l "T")) -. Box2.maxy (List.hd (boxes l))));
       test "titles nest, the outer above the inner" (fun () ->
           let l =
             lay (Size.panels 50. 40.)
@@ -1952,6 +2053,167 @@ let legend_group =
 
 (* Sizes and themes *)
 
+(* A row of two images of two aspects, with the axes that [image] leaves out and
+   an x title each. *)
+let two_shapes =
+  let shown (h, w) t =
+    layer
+      [
+        image (Nx.zeros Nx.float32 [| h; w; 3 |]);
+        axis ~title:t "x";
+        axis ~title:("rows of " ^ t) "y";
+      ]
+    |> title t
+  in
+  grid [ [ shown (4, 1) "tall"; shown (1, 4) "wide" ] ]
+
+(* Two images whose colours one scale gives, with the legends [on] layers with
+   each and the cells [more] after them. *)
+let two_fields ?(more = []) on =
+  let field k = layer (plain ~fill:(num ramp) ramp :: on k) in
+  grid [ field 0 :: field 1 :: more ] |> share [ ("color", `Shared) ]
+
+(* [bottom l s] and [top l s] are the edges of the set box of the one run
+   [s]. *)
+let bottom l s = Box2.miny (set_box (text l s))
+let top l s = Box2.maxy (set_box (text l s))
+
+let placement_group =
+  group "Where guides stand"
+    [
+      test "the x titles of a row line up past panels of two heights" (fun () ->
+          let l = lay (Size.figure 500. 300.) two_shapes in
+          let names = [ "tall"; "wide" ] in
+          let at_bottom s =
+            List.filter (fun t -> Run.text t.run = s) (texts l)
+            |> List.map (fun t -> P2.y t.at)
+            |> List.fold_left Float.min infinity
+          in
+          (match List.map at_bottom names with
+          | [ a; b ] -> equal close a b
+          | _ -> assert false);
+          match List.map Box2.h (boxes l) with
+          | [ tall; wide ] -> greater float_exact ~than:(2. *. wide) tall
+          | _ -> fail "two panels");
+      test "the axes of a panel lower than its row stand on the panel"
+        (fun () ->
+          let l = lay (Size.figure 500. 300.) two_shapes in
+          let wide = List.nth (boxes l) 1 in
+          greater int ~than:1 (List.length (labels l "1.axis.x"));
+          List.iter
+            (fun t ->
+              equal close
+                (Box2.miny wide -. tick -. pad)
+                (Box2.maxy (set_box t)))
+            (labels l "1.axis.x"));
+      test "the titles of a row line up though one of them clears a corner"
+        (fun () ->
+          (* The y title of the first panel is longer than it, and so is the
+             figure title over it, which clears it. *)
+          let tall = "a y title longer than its panel" in
+          let first =
+            dot ~x:(num ramp) ~y:(num ~title:tall ramp) ()
+            |> title "a title longer than its panel"
+          in
+          let l =
+            lay (Size.panels 60. 60.) (grid [ [ first; title "b" bare ] ])
+          in
+          let panel = List.hd (boxes l) in
+          let reach = top l tall -. Box2.maxy panel in
+          greater float_exact ~than:(2. *. title_gap) reach;
+          equal close
+            (Box2.maxy panel +. reach +. title_gap)
+            (bottom l "a title longer than its panel");
+          equal close
+            (P2.y (text l "a title longer than its panel").at)
+            (P2.y (text l "b").at));
+      test "a title shorter than its panel clears no corner" (fun () ->
+          let f =
+            dot ~x:(num ramp) ~y:(num ~title:"a y title over its panel" ramp) ()
+            |> title ~align:`Right "T"
+          in
+          let l = lay (Size.panels 60. 60.) f in
+          equal close title_gap (bottom l "T" -. Box2.maxy (List.hd (boxes l))));
+      test "a legend written in each of two cells stands beside each" (fun () ->
+          let l =
+            lay (Size.panels 60. 60.) (two_fields (fun _ -> [ legend "color" ]))
+          in
+          equal (list string)
+            [ "0.legend.color.num"; "1.legend.color.num" ]
+            (legends l);
+          List.iteri
+            (fun i panel ->
+              let bar = ink l (Printf.sprintf "%d.legend.color.num" i) in
+              let gap = Box2.minx bar -. Box2.maxx panel in
+              equal (float 1e-6) em gap)
+            (boxes l));
+      test "a legend written in one cell of two stands there alone" (fun () ->
+          let l =
+            lay (Size.panels 60. 60.)
+              (two_fields (fun k -> if k = 0 then [ legend "color" ] else []))
+          in
+          equal (list string) [ "0.legend.color.num" ] (legends l));
+      test "a legend alone in a cell lies at the cell's top left" (fun () ->
+          let more = [ legend ~title:"t" "color" ] in
+          let l = lay (Size.panels 60. 120.) (two_fields ~more (fun _ -> [])) in
+          equal (list string) [ "2.legend.color.num" ] (legends l);
+          let cell = List.nth (boxes l) 2 and bar = List.hd (keys l) in
+          equal close (Box2.minx cell +. pad) (Box2.minx bar);
+          satisfies ~claim:"within its cell" box_t (within cell)
+            (ink l "2.legend.color.num"));
+      cases "two legends on one side follow one another" ~id:fst
+        [ ("where it is long enough", 200.); ("a band further out", 30.) ]
+        (fun (_, height) ->
+          let f =
+            dot ~x:(num ramp) ~y:(num ramp)
+              ~fill:(strings ~title:"one" [| "a"; "b"; "a"; "b" |])
+              ~symbol:(strings ~title:"two" [| "p"; "q"; "r"; "p" |])
+              ()
+          in
+          let l = lay (Size.panels 60. height) f in
+          let one = text l "one" and two = text l "two" in
+          if height > 100. then begin
+            equal close (P2.x one.at) (P2.x two.at);
+            at_least float_exact ~than:em
+              (Box2.miny (ink l "legend.color.cat")
+              -. Box2.maxy (ink l "legend.symbol.cat"))
+          end
+          else begin
+            equal close (P2.y one.at) (P2.y two.at);
+            greater float_exact ~than:(P2.x one.at) (P2.x two.at)
+          end);
+      test "legends inside one place lie one under the other" (fun () ->
+          let place = `Inside `Top_left in
+          let f =
+            layer
+              [
+                dot ~x:(num ramp) ~y:(num ramp)
+                  ~fill:(strings [| "a"; "b"; "a"; "b" |])
+                  ~symbol:(strings [| "p"; "q"; "r"; "p" |])
+                  ();
+                legend ~side:place "color";
+                legend ~side:place "symbol";
+              ]
+          in
+          let l = lay (Size.panels 60. 60.) f in
+          at_least float_exact ~than:em
+            (Box2.miny (ink l "legend.color.cat")
+            -. Box2.maxy (ink l "legend.symbol.cat")));
+      test "the title of a colour bar is centred beyond its labels, turned"
+        (fun () ->
+          let l =
+            lay (Size.panels 60. 100.) (plain ~fill:(num ~title:"z" ramp) ramp)
+          in
+          let t = text l "z" and panel = List.hd (boxes l) in
+          let labels = List.map set_box (labels l "legend.color.num") in
+          let right =
+            List.fold_left (fun m b -> Float.max m (Box2.maxx b)) 0. labels
+          in
+          equal bool true t.turned;
+          equal close title_gap (Box2.minx (set_box t) -. right);
+          equal close (P2.y (Box2.mid panel)) (P2.y (Box2.mid (set_box t))));
+    ]
+
 let size_group =
   group "Size"
     [
@@ -2184,10 +2446,49 @@ let no_overlap =
         titles = Some ("a very very long title for a scale here", "a", "a");
         size = `Panels (20., 20.);
       };
+      (* Cells of every form, in rows and columns with marks. *)
+      {
+        base with
+        rows = 2;
+        cols = 3;
+        exps = List.init 6 (fun _ -> (0, 0));
+        forms =
+          [
+            Marks;
+            Image (1, 3);
+            Image (3, 2);
+            Titled "a much longer axis title";
+            Legend_alone;
+            Marks;
+          ];
+        colour = Categories;
+        titles = Some ("a much longer axis title", "a", "two\nlines");
+        size = `Figure (500., 300.);
+      };
+      (* A wider column makes the square panel taller and the one under it
+         shorter than the title beside it. *)
+      {
+        base with
+        rows = 3;
+        cols = 3;
+        exps = List.init 9 (fun i -> if i = 7 then (0, 6) else (0, 0));
+        forms =
+          [
+            Marks;
+            Marks;
+            Legend_alone;
+            Marks;
+            Titled "a much longer axis title";
+            Image (1, 1);
+          ];
+        colour = Categories;
+        titles = Some ("two\nlines", "a", "a much longer axis title");
+        size = `Near 1.2;
+      };
     ]
   in
-  prop "no text overlaps another, a data area or the page's edge" ~count:150
-    ~examples gen_case (fun c ->
+  prop "no text overlaps another, a data area or the page's edge" ~count:300
+    ~examples gen_mixed (fun c ->
       cover "titled facets" (c.facets && Option.is_some c.titles);
       cover "legend" (c.colour <> No_colour);
       cover "near its least size"
@@ -2195,8 +2496,16 @@ let no_overlap =
       let l = laid c in
       let ts = texts l in
       cover "titles part" (titles_part ts);
+      let hosts =
+        List.mapi (fun i form -> (string_of_int i, form)) c.forms
+        |> List.filter (fun (_, form) -> form = Legend_alone)
+        |> List.map fst
+      in
       cover "a title wider than the data areas" (wider l ts);
-      apart l)
+      cover "a title longer than its panel" (longer c l);
+      cover "images of two aspects side by side" (two_aspects c);
+      cover "a legend alone in its cell" (c.colour <> No_colour && hosts <> []);
+      apart ~hosts l)
 
 (* A facet grid with titles on y, fx and fy. *)
 let titled_facets =
@@ -2214,6 +2523,32 @@ let crowded_figures =
         ~y:(num ~title:"a y title long enough to reach the middle" ramp)
         ~fx:(strings ~title:"head" [| "a"; "b"; "a"; "b" |])
         (),
+      Size.panels 60. 40. );
+    ( "titles over cells, one under a title of axes on top",
+      (let p =
+         layer
+           [
+             dot
+               ~x:(num ~scale:(Scale.linear ~name:"u" ()) ~title:"above" ramp)
+               ~y:(num ramp) ();
+             axis ~side:`Top "u";
+           ]
+       in
+       grid
+         [
+           [ title "first" p; title "second, the longer" p ];
+           [
+             title "third"
+               (layer
+                  [
+                    plain ~fill:(strings [| "a"; "b"; "a"; "b" |]) ramp;
+                    legend ~side:`Top "color";
+                  ]);
+             title "fourth" (in_facets ~title:"head" ramp);
+           ];
+         ]
+       |> share [ ("u", `Shared) ]
+       |> title "whole"),
       Size.panels 60. 40. );
     ( "a centred title beside a left legend",
       layer
@@ -2452,8 +2787,6 @@ let layout_group =
       test "a left axis protrudes by its tick, a pad and its widest label"
         (fun () ->
           equal close (margin +. tick +. pad +. label_w "bb") (left_edge None));
-      test "a y title adds nothing to its axis' protrusion" (fun () ->
-          equal close (left_edge None) (left_edge (Some "name")));
       equal_shares;
       pinned_share;
       test "an aspect row takes its height from its aspect alone" (fun () ->
@@ -2484,38 +2817,6 @@ let layout_group =
           let panel = List.hd (boxes l) and b = set_box (text l cat) in
           at_least float_exact ~than:(Box2.miny panel -. 1e-9) (Box2.miny b);
           at_most float_exact ~than:(Box2.maxy panel +. 1e-9) (Box2.maxy b));
-      test "a facet grid's y and fx titles share a line" (fun () ->
-          let l = lay (Size.panels 80. 60.) titled_facets in
-          equal close (P2.y (text l "y").at) (P2.y (text l "head").at));
-      prop "titles sharing a line stand an em apart" ~count:0
-        ~examples:(List.init 12 (fun k -> "a head" ^ String.make k 'W'))
-        (Gen.constant "a head")
-        (fun head ->
-          let f =
-            dot ~x:(num ramp)
-              ~y:(num ~title:"a y title" ramp)
-              ~fx:(strings ~title:head [| "a"; "b"; "a"; "b" |])
-              ()
-          in
-          let l = lay (Size.panels 60. 40.) f in
-          let y = text l "a y title" and h = text l head in
-          let one_line = Float.abs (P2.y y.at -. P2.y h.at) < 1e-9 in
-          cover "on one line" one_line;
-          if one_line then
-            at_least float_exact ~than:(em -. 1e-9)
-              (Box2.minx (set_box h) -. Box2.maxx (set_box y)));
-      test "a long y title moves above the facet title" (fun () ->
-          let f =
-            dot ~x:(num ramp)
-              ~y:(num ~title:"a y title long enough to reach the middle" ramp)
-              ~fx:(strings ~title:"head" [| "a"; "b"; "a"; "b" |])
-              ()
-          in
-          let l = lay (Size.panels 60. 40.) f in
-          at_least float_exact
-            ~than:(Box2.maxy (set_box (text l "head")))
-            (Box2.miny
-               (set_box (text l "a y title long enough to reach the middle"))));
       prop "thinning keeps labels apart and drops only those that meet one"
         ~examples:[ [| 0.; 0.1; 0.2; 0.3; 5.; 10.; 10. |] ]
         gen_tick_values thinning_law;
@@ -2609,6 +2910,7 @@ let () =
          title_group;
          axis_group;
          legend_group;
+         placement_group;
          size_group;
          theme_group;
          layout_module;

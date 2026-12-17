@@ -56,6 +56,9 @@ val colour_bar : fitted -> bool
 (** [colour_bar s] is [true] iff the legend of [s] is a colour bar: [s] is
     continuous and a colour role reads it. *)
 
+val listed : fitted -> bool
+(** [listed s] is [true] iff a role with a legend reads [s]. *)
+
 val category_names : string Scale.t -> string list
 (** [category_names s] is the names of the categories of the domain of [s]. *)
 

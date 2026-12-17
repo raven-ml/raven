@@ -19,8 +19,7 @@ module Text := Hugin_text.Text
 module Ticks := Hugin_kit.Ticks
 
 val gap_em : float
-(** [gap_em] is the gap, in em, between grid cells and between a legend and what
-    it stands beside. *)
+(** [gap_em] is the gap, in em, between a legend and what it stands beside. *)
 
 val pad_em : float
 (** [pad_em] is the pad, in em, between ticks, panels and swatches and their
@@ -47,8 +46,15 @@ val longest : ('a -> float) -> 'a list -> float
 
 (** {1:elements Elements} *)
 
-type placed = { text : Text.t; set : Text.Layout.t; at : P2.t; data : bool }
-(** A text set with its anchor at [at]. [data] tells category labels, drawn
+type placed = {
+  text : Text.t;
+  set : Text.Layout.t;
+  at : P2.t;
+  data : bool;
+  turned : bool;
+}
+(** A text set with its anchor at [at], turned a quarter turn about it, to read
+    from bottom to top, if [turned]. [data] tells category labels, drawn
     whatever glyphs they lack, from figure text, which must have every glyph. *)
 
 val text_box : placed -> Box2.t
@@ -78,12 +84,11 @@ type axis_part =
       (** The axis proper; unlabelled where the next panel on its side labels
           it. *)
   | Header of { cat : int; title : Text.t list option }
-      (** A facet header, its category's index. With [title], the header reads
-          its scale's title before its category, with the titles its explicit
-          axes set. *)
-  | Scale_title of { side : Figure.side; titles : Text.t list }
-      (** The title of the axes or headers on that side of the panels it serves,
-          with the titles their explicit axes set. *)
+      (** A facet header, its category's index, read after the scale's title if
+          [title] has the titles its explicit axes set. *)
+  | Scale_title of { headers : bool; titles : Text.t list }
+      (** The title of axes or of headers, with the titles their explicit axes
+          set. *)
 
 type kind =
   | Axis of { guide : Figure.guide; scale : int; part : axis_part }
@@ -101,11 +106,17 @@ val check_mapped : Common.id -> Text.t -> Text.Layout.t -> unit
 (** [check_mapped id t l] raises [Invalid_argument], as [layout] of the guide
     [id], if a character of the figure text [t], set as [l], is in no face. *)
 
-type tier = Proper | Headers | Scale_titles | Legends | Figure_titles
 
-val tier : kind -> tier
-(** [tier k] is the tier of a guide of kind [k]: its rank outward from the side,
-    the axis proper innermost. *)
+val tier : kind -> int
+(** [tier k] is the tier of a guide of kind [k], from [0] outward: axes and
+    frames, the titles of axes, headers, the titles of headers, legends, figure
+    titles. *)
+
+val legend_tier : int
+(** [legend_tier] is the tier of legends. *)
+
+val tiers : int
+(** [tiers] is the number of tiers. *)
 
 type spec = { id : Common.id; side : Figure.side; kind : kind }
 
@@ -142,6 +153,9 @@ val choose : cx -> (spec * float) list -> Ticks.t array
     scale, a categorical legend and an axis of names, whose side then needs
     their room as its [least]. Labels are in the scale's notation. *)
 
+val has_bar : cx -> int -> bool
+(** [has_bar cx s] is whether the legend of the scale [s] is a colour bar. *)
+
 val lay :
   cx ->
   spec ->
@@ -150,19 +164,25 @@ val lay :
   side:(float -> float) ->
   across:float ->
   wrap:float ->
-  span:float * float ->
   t
-(** [lay cx g ~length ~rooms ~side ~across ~wrap ~span] is [g] laid out along a
-    side [length] long of a data hull [across] deep, with the ticks of [cx]. An
+(** [lay cx g ~length ~rooms ~side ~across ~wrap] is [g] laid out along a side
+    [length] long of a data hull [across] deep, with the ticks of [cx]. An
     axis's ticks lie along the side less [rooms], the lengths kept at its low
     and high ends, and [side d] is the least length of a side whose ticks lie
     along [d] points. A horizontal legend sets as many entries per row as fit in
-    [wrap]; a title aligns to [span], an interval along the side's line. A
-    hidden guide draws nothing. *)
+    [wrap]. A hidden guide draws nothing. *)
 
 val protrusion : t -> sides
 (** [protrusion g] is the depth of [g] on its side and its reach past the ends
     on the adjacent sides, from its bounds. *)
+
+val is_bar : t -> bool
+(** [is_bar g] is whether [g] draws a colour bar. *)
+
+val title_runs_past : t -> bool
+(** [title_runs_past g] is whether the title [g] is, or that of the colour bar
+    it is, reaches past an end of its side. Every other text of a guide is held
+    by a side of [g.least]. *)
 
 val move : P2.t -> t -> t
 (** [move p g] is [g] with its frame's origin at [p]. *)

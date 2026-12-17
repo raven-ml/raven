@@ -24,7 +24,7 @@ let rule_em = 0.08 (* Axis lines and ticks. *)
 let inside_bar_em = 8.
 let clear_em = 0.5 (* Between the labels of one axis or legend. *)
 let title_gap_em = 0.5 (* Between a title and what it titles. *)
-let gap_em = 1.
+let gap_em = 1. (* Between a legend and what it stands beside. *)
 let swatch_em = 0.8 (* Square swatches, and the height of line swatches. *)
 let line_em = 1.5 (* The length of line swatches. *)
 let row_gap_em = 0.4 (* Between the swatches of legend rows. *)
@@ -43,10 +43,22 @@ let no_sides = { left = 0.; right = 0.; top = 0.; bottom = 0. }
 
 (* Elements *)
 
-type placed = { text : Text.t; set : Text.Layout.t; at : P2.t; data : bool }
+type placed = {
+  text : Text.t;
+  set : Text.Layout.t;
+  at : P2.t;
+  data : bool;
+  turned : bool; (* A quarter turn about [at], to read from bottom to top. *)
+}
+
+(* [set_box p] is the box of [p] about its anchor, y up. *)
+let set_box p =
+  let b = Text.Layout.box p.set in
+  if p.turned then Box2.v (-.Box2.maxy b) (Box2.minx b) (Box2.h b) (Box2.w b)
+  else b
 
 let text_box p =
-  let b = Text.Layout.box p.set in
+  let b = set_box p in
   Box2.v
     (P2.x p.at +. Box2.minx b)
     (P2.y p.at +. Box2.miny b)
@@ -55,7 +67,7 @@ let text_box p =
 (* [down_box p] is the box of [p] where guides are laid out, from the top of the
    page with y down: a text's layout has y up. *)
 let down_box p =
-  let b = Text.Layout.box p.set in
+  let b = set_box p in
   Box2.v
     (P2.x p.at +. Box2.minx b)
     (P2.y p.at -. Box2.maxy b)
@@ -109,7 +121,7 @@ let hull = function
 type axis_part =
   | Ticks of { labelled : bool }
   | Header of { cat : int; title : Text.t list option }
-  | Scale_title of { side : side; titles : Text.t list }
+  | Scale_title of { headers : bool; titles : Text.t list }
 
 type kind =
   | Axis of { guide : guide; scale : int; part : axis_part }
@@ -117,14 +129,16 @@ type kind =
   | Title of { align : Text.Layout.halign; text : Text.t }
   | Frame
 
-type tier = Proper | Headers | Scale_titles | Legends | Figure_titles
+let legend_tier = 4
+let tiers = 6
 
 let tier = function
-  | Axis { part = Ticks _; _ } | Frame -> Proper
-  | Axis { part = Header _; _ } -> Headers
-  | Axis { part = Scale_title _; _ } -> Scale_titles
-  | Legend _ -> Legends
-  | Title _ -> Figure_titles
+  | Axis { part = Ticks _; _ } | Frame -> 0
+  | Axis { part = Scale_title { headers = false; _ }; _ } -> 1
+  | Axis { part = Header _; _ } -> 2
+  | Axis { part = Scale_title { headers = true; _ }; _ } -> 3
+  | Legend _ -> legend_tier
+  | Title _ -> 5
 
 type spec = { id : id; side : side; kind : kind }
 
@@ -208,8 +222,8 @@ let set cx ?(halign = `Left) ?(valign = `Baseline) k text =
       cx.measures := Measures.add key l !(cx.measures);
       l
 
-let place cx ?halign ?valign ~data k text at =
-  { text; set = set cx ?halign ?valign k text; at; data }
+let place cx ?halign ?valign ?(turned = false) ~data k text at =
+  { text; set = set cx ?halign ?valign k text; at; data; turned }
 
 let width l = Box2.w (Text.Layout.box l)
 let height l = Box2.h (Text.Layout.box l)
@@ -325,12 +339,6 @@ let uneven (F f) =
       | Log _ | Pow _ | Symlog _ | Custom _ -> true)
   | Channel.Quantities | Channel.Instants | Channel.Categories -> false
 
-(* [rules cx s t rule] is the ticks [t] of the scale [s], [rule d u] being the
-   segment of a tick [d] long at the position [u]. *)
-let rules cx s (t : Ticks.t) rule =
-  List.map (fun (tk : Ticks.tick) -> rule (em cx tick_em) tk.position) t.major
-  @ if uneven s then List.map (rule (em cx minor_em)) t.minor else []
-
 (* The frame of a side *)
 
 let horizontal (side : side) =
@@ -421,44 +429,52 @@ let laid g length ~wrap ~least ~counted elements =
 
 (* Laying out *)
 
+(* [scaled cx side ~off ~at s ~labelled t] is the ticks [t] of the scale [s],
+   [off] beyond [side], and their labels if [labelled]. The position [u] lies at
+   [at u] along the side. *)
+let scaled cx side ~off ~at s ~labelled (t : Ticks.t) =
+  let tick = em cx tick_em in
+  let rule d u = (pt side (at u) off, pt side (at u) (off +. d)) in
+  let rules =
+    List.map (fun (tk : Ticks.tick) -> rule tick tk.position) t.major
+    @ if uneven s then List.map (rule (em cx minor_em)) t.minor else []
+  in
+  let halign, valign = label_align side in
+  let d = off +. tick +. em cx pad_em in
+  let label (tk : Ticks.tick) =
+    place cx ~halign ~valign ~data:(categorical s) label_em (tick_text tk)
+      (pt side (at tk.position) d)
+  in
+  (Rules rules, if labelled then List.map label t.major else [])
+
+let label p = Label p
+
 let axis cx g ~length ~rooms:(a, b) ~side:side_of ~wrap ~across ~labelled ~grid
     s (t : Ticks.t) =
-  let side = g.side and tick = em cx tick_em in
+  let side = g.side in
   (* The domain spans the side less its rooms, the room [a] at its low end: the
      left of a horizontal side, the bottom of a vertical one. *)
   let at u =
     let start = if horizontal side then a else b in
     start +. along side (length -. a -. b) u
   in
-  let rule d u = (pt side (at u) 0., pt side (at u) d) in
+  let rules, labels = scaled cx side ~off:0. ~at s ~labelled t in
   let lines =
     if grid then
-      let line (tk : Ticks.tick) = rule (-.across) tk.position in
+      let line (tk : Ticks.tick) =
+        (pt side (at tk.position) 0., pt side (at tk.position) (-.across))
+      in
       [ Grid_lines (List.map line t.major) ]
     else []
-  in
-  let labels =
-    if not labelled then []
-    else
-      let halign, valign = label_align side in
-      let d = tick +. em cx pad_em in
-      List.map
-        (fun (tk : Ticks.tick) ->
-          place cx ~halign ~valign ~data:(categorical s) label_em (tick_text tk)
-            (pt side (at tk.position) d))
-        t.major
   in
   (* An axis of names keeps every label, and its side needs the room they take
      rather than dropping any. *)
   let named = named s in
   let kept = if named then labels else thin cx side labels in
   let least = if named then side_of (room cx side t.major labels) else 0. in
-  let label p = Label p in
   laid g length ~wrap ~least
     ~counted:(List.map label (labels @ ends side length labels))
-    (Line (pt side 0. 0., pt side length 0.)
-     :: Rules (rules cx s t rule)
-     :: lines
+    ((Line (pt side 0. 0., pt side length 0.) :: rules :: lines)
     @ List.map label kept)
 
 let header cx g ~length ~wrap s cat title =
@@ -480,68 +496,57 @@ let header cx g ~length ~wrap s cat title =
   laid g length ~wrap ~counted:[] [ Text p ]
     ~least:(if horizontal g.side then Box2.w b else Box2.h b)
 
-(* [title cx g ~length ~wrap ~span align k text] sets [text] at [k] em, a gap
-   beyond the side, aligned with [span]. A title centred or aligned with the end
-   stays within the side and needs its length; one aligned with a start within
-   the side needs the length from there; one starting past the end reaches past
-   it by what anchors it there. So no title reaches further at another
-   length. *)
-let title cx g ~length ~wrap ~span:(s0, s1) align k text =
-  let along l = if horizontal g.side then width l else height l in
-  let w = along (set cx ~halign:align k text) in
-  let a, least =
-    match align with
-    | `Left when s0 >= length -> (s0, 0.)
-    | `Left -> (s0, Float.max 0. (s0 +. w))
-    | `Center ->
-        let mid = (s0 +. s1) /. 2. in
-        (Float.min (length -. (w /. 2.)) (Float.max (w /. 2.) mid), w)
-    | `Right -> (Float.min length s1, w)
+(* [titled cx side ~length ~off align k text] is [text] set at [k] em [off]
+   beyond [side], reading along it, from bottom to top on the left and right.
+   One longer than the side runs past its ends: a side long enough to hold it
+   would make a panel of a fixed aspect as much wider. *)
+let titled cx side ~length ~off align k text =
+  let a =
+    match align with `Left -> 0. | `Center -> length /. 2. | `Right -> length
   in
-  let h, valign = label_align g.side in
-  let halign = if horizontal g.side then align else h in
-  let p =
-    place cx ~halign ~valign ~data:false k text
-      (pt g.side a (em cx title_gap_em))
+  let turned = not (horizontal side) in
+  let valign =
+    match side with `Top | `Left -> `Bottom | `Bottom | `Right -> `Top
   in
-  laid g length ~wrap ~least ~counted:[] [ Text p ]
+  place cx ~halign:align ~valign ~turned ~data:false k text (pt side a off)
 
-(* A legend is set as a block, its title first, with its top-left corner at the
-   origin and its swatches or bar along the side from the origin; the block then
-   moves a gap beyond the side. A vertical legend's title goes above the side's
-   start. *)
+let title cx g ~length ~wrap align k text =
+  let p = titled cx g.side ~length ~off:(em cx title_gap_em) align k text in
+  laid g length ~wrap ~least:0. ~counted:[] [ Text p ]
 
-(* [bar_body cx g ~length ~top s scale t] is the colour bar of a legend, its
-   ticks, its labels and those it shows, [top] below the block's top. *)
-let bar_body cx g ~length ~top s scale (t : Ticks.t) =
-  let vertical = not (horizontal g.side) in
-  let pad = em cx pad_em and tick = em cx tick_em and bw = em cx bar_em in
-  (* Ticks and labels beyond the bar's far edge, as beyond a side. *)
-  let at u = along g.side length u in
-  let beyond a d = if vertical then P2.v d a else P2.v a (top +. d) in
-  let halign, valign = label_align (if vertical then `Right else `Bottom) in
-  let labels =
-    List.map
-      (fun (tk : Ticks.tick) ->
-        place cx ~halign ~valign ~data:(categorical s) label_em (tick_text tk)
-          (beyond (at tk.position) (bw +. tick +. pad)))
-      t.major
+(* A colour bar is an axis beyond a strip of its scale's colours. *)
+let colour_bar cx g ~length ~wrap ~title scale (t : Ticks.t) =
+  let side = g.side and gap = em cx gap_em in
+  let off = gap +. em cx bar_em in
+  let s = cx.scales.(scale) in
+  let rules, labels =
+    scaled cx side ~off ~at:(along side length) s ~labelled:true t
   in
-  let rule d u = (beyond (at u) bw, beyond (at u) (bw +. d)) in
-  let box =
-    if vertical then Box2.v 0. 0. bw length else Box2.v 0. top length bw
+  let box = Box2.of_pts (pt side 0. gap) (pt side length off) in
+  let bar = Bar { box; scale; vertical = not (horizontal side) } in
+  let deep p =
+    if horizontal side then Box2.h (text_box p) else Box2.w (text_box p)
   in
-  ( [ Bar { box; scale; vertical }; Rules (rules cx s t rule) ],
-    labels @ ends (if vertical then `Left else `Top) length labels,
-    thin cx (if vertical then `Left else `Top) labels,
-    0. )
+  let beyond =
+    off
+    +. em cx (tick_em +. pad_em)
+    +. longest deep labels +. em cx title_gap_em
+  in
+  let text t = Text (titled cx side ~length ~off:beyond `Center 1. t) in
+  let title = Option.to_list (Option.map text title) in
+  laid g length ~wrap ~least:0.
+    ~counted:(List.map label (labels @ ends side length labels))
+    ((bar :: rules :: title) @ List.map label (thin cx side labels))
 
-(* [entries_body cx g ~ncol ~wrap ~top s scale t] is the swatches of a legend,
-   its labels, and the length of its side it needs: in rows of columns as wide
-   as the widest entry, filled row by row, [ncol] of them if given, else one if
+(* A legend of entries is set as a block, its title first, with its top-left
+   corner at the origin; the block then moves a gap beyond the side. *)
+
+(* [entries cx g ~ncol ~wrap ~top s scale t] is the swatches of a legend, its
+   labels, and the length of its side it needs: in rows of columns as wide as
+   the widest entry, filled row by row, [ncol] of them if given, else one if
    vertical and as many as fit in [wrap] if horizontal. A legend of areas leaves
    out an entry of area 0, and its swatches hold the circle of the largest. *)
-let entries_body cx g ~ncol ~wrap ~top s scale (t : Ticks.t) =
+let entries cx g ~ncol ~wrap ~top s scale (t : Ticks.t) =
   let area =
     Read.area
       { Read.theme = cx.theme; scales = cx.scales; frozen = cx.ticks }
@@ -580,74 +585,63 @@ let entries_body cx g ~ncol ~wrap ~top s scale (t : Ticks.t) =
     )
   in
   let entries = List.mapi one major in
-  let labels = List.map snd entries in
   let rows = (n + per - 1) / per in
   let least =
-    if not (horizontal g.side) then float rows *. row
+    if not (horizontal g.side) then top +. (float rows *. row)
     else if Option.is_some ncol then (float per *. col) -. em cx clear_em
     else entry
   in
-  (List.map fst entries, labels, labels, least)
+  (List.map fst entries, List.map snd entries, least)
 
 let legend cx g ~length ~wrap ~ncol ~titles scale (t : Ticks.t) =
-  let s = cx.scales.(scale) and vertical = not (horizontal g.side) in
-  let pad = em cx pad_em in
-  let reach =
-    if not (bar s) then 0.
-    else
-      longest (fun tk -> height (set cx label_em (tick_text tk))) t.major /. 2.
-  in
-  let title =
-    Option.map
-      (fun text ->
-        if vertical then
-          place cx ~valign:`Bottom ~data:false 1. text
-            (P2.v 0. (-.(pad +. reach)))
-        else place cx ~valign:`Top ~data:false 1. text (P2.v 0. 0.))
-      (guide_title s titles t.note)
-  in
-  let top =
-    match title with
-    | Some p when not vertical -> Box2.h (text_box p) +. pad
-    | _ -> 0.
-  in
-  let body, counted, shown, least =
-    if bar s then bar_body cx g ~length ~top s scale t
-    else entries_body cx g ~ncol ~wrap ~top s scale t
-  in
-  let title_w =
-    Option.fold ~none:0. ~some:(fun p -> Box2.w (text_box p)) title
-  in
-  let least = if vertical then least else Float.max title_w least in
-  let elements =
-    Option.fold ~none:[] ~some:(fun p -> [ Text p ]) title
-    @ body
-    @ List.map (fun p -> Label p) shown
-  in
-  let counted = List.map (fun p -> Label p) counted in
-  match hull (List.concat_map boxes (counted @ elements)) with
-  | None -> laid g length ~wrap ~least:0. ~counted:[] []
-  | Some block ->
-      let gap = em cx gap_em in
-      let dx, dy =
-        match g.side with
-        | `Right -> (gap, 0.)
-        | `Left -> (-.(gap +. Box2.maxx block), 0.)
-        | `Bottom -> (0., gap)
-        | `Top -> (0., -.(gap +. Box2.maxy block))
-      in
-      laid g length ~wrap ~least
-        ~counted:(List.map (shift dx dy) counted)
-        (List.map (shift dx dy) elements)
+  let s = cx.scales.(scale) in
+  let title = guide_title s titles t.note in
+  if bar s then colour_bar cx g ~length ~wrap ~title scale t
+  else
+    let title =
+      Option.map
+        (fun text -> place cx ~valign:`Top ~data:false 1. text (P2.v 0. 0.))
+        title
+    in
+    let top =
+      Option.fold ~none:0.
+        ~some:(fun p -> Box2.h (text_box p) +. em cx pad_em)
+        title
+    in
+    let swatches, labels, least = entries cx g ~ncol ~wrap ~top s scale t in
+    let least =
+      if not (horizontal g.side) then least
+      else
+        Float.max least
+          (Option.fold ~none:0. ~some:(fun p -> Box2.w (text_box p)) title)
+    in
+    let elements =
+      Option.fold ~none:[] ~some:(fun p -> [ Text p ]) title
+      @ swatches @ List.map label labels
+    in
+    match hull (List.concat_map boxes elements) with
+    | None -> laid g length ~wrap ~least:0. ~counted:[] []
+    | Some block ->
+        let gap = em cx gap_em in
+        let dx, dy =
+          match g.side with
+          | `Right -> (gap, 0.)
+          | `Left -> (-.(gap +. Box2.maxx block), 0.)
+          | `Bottom -> (0., gap)
+          | `Top -> (0., -.(gap +. Box2.maxy block))
+        in
+        laid g length ~wrap ~least ~counted:[] (List.map (shift dx dy) elements)
 
-let lay cx g ~length ~rooms ~side ~across ~wrap ~span =
+let has_bar cx scale = bar cx.scales.(scale)
+
+let lay cx g ~length ~rooms ~side ~across ~wrap =
   let empty =
     { spec = g; length; bounds = None; least = 0.; wrap; elements = [] }
   in
   match g.kind with
   | Title { text; _ } when Text.equal text no_text -> empty
   | Title { align; text } ->
-      title cx g ~length ~wrap ~span align head_em (Text.bold text)
+      title cx g ~length ~wrap align head_em (Text.bold text)
   | Axis { guide = { show = false; _ }; _ }
   | Legend { guide = { show = false; _ }; _ } ->
       empty
@@ -657,15 +651,11 @@ let lay cx g ~length ~rooms ~side ~across ~wrap ~span =
         cx.scales.(scale) cx.ticks.(scale)
   | Axis { scale; part = Header { cat; title }; _ } ->
       header cx g ~length ~wrap cx.scales.(scale) cat title
-  | Axis { scale; part = Scale_title { side = axis; titles }; _ } -> (
+  | Axis { scale; part = Scale_title { titles; _ }; _ } -> (
       let s = cx.scales.(scale) in
       match guide_title s titles cx.ticks.(scale).note with
       | None -> empty
-      | Some text ->
-          (* Along its axis a title is centred; above a vertical one it starts
-             at its labels. *)
-          let align = if equal_side g.side axis then `Center else `Left in
-          title cx g ~length ~wrap ~span align 1. text)
+      | Some text -> title cx g ~length ~wrap `Center 1. text)
   | Legend { guide; scale } ->
       let titles = Option.to_list guide.title in
       legend cx g ~length ~wrap ~ncol:guide.ncol ~titles scale
@@ -692,6 +682,25 @@ let protrusion g =
       | `Right -> { across with right = pos (Box2.maxx b) }
       | `Top -> { along with top = pos (-.Box2.miny b) }
       | `Bottom -> { along with bottom = pos (Box2.maxy b) })
+
+let is_bar g = List.exists (function Bar _ -> true | _ -> false) g.elements
+
+let title_runs_past g =
+  let runs_past = function
+    | Text p ->
+        let b = down_box p in
+        let lo, hi =
+          if horizontal g.spec.side then (Box2.minx b, Box2.maxx b)
+          else (Box2.miny b, Box2.maxy b)
+        in
+        lo < 0. || hi > g.length
+    | Label _ | Line _ | Rules _ | Grid_lines _ | Bar _ | Swatch _ -> false
+  in
+  match g.spec.kind with
+  | Title _ | Axis { part = Scale_title _; _ } ->
+      List.exists runs_past g.elements
+  | Legend _ -> is_bar g && List.exists runs_past g.elements
+  | Axis _ | Frame -> false
 
 let move p g =
   let dx = P2.x p and dy = P2.y p in
@@ -803,6 +812,7 @@ let equal_placed p p' =
   Text.equal p.text p'.text
   && Text.Layout.equal p.set p'.set
   && P2.equal p.at p'.at && Bool.equal p.data p'.data
+  && Bool.equal p.turned p'.turned
 
 let equal_segs =
   List.equal (fun (p, q) (p', q') -> P2.equal p p' && P2.equal q q')
@@ -845,7 +855,9 @@ let pp_placed ppf p =
   let line = Format.formatter_of_buffer b in
   Format.pp_set_geometry line ~max_indent:999_999 ~margin:1_000_000;
   Format.fprintf line "%a@?" Text.pp p.text;
-  Format.fprintf ppf "%s %a" (Buffer.contents b) pp_box (text_box p)
+  Format.fprintf ppf "%s%s %a" (Buffer.contents b)
+    (if p.turned then " turned" else "")
+    pp_box (text_box p)
 
 let pp_element ppf = function
   | Text p -> Format.fprintf ppf "text %a" pp_placed p

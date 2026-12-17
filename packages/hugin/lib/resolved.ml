@@ -852,18 +852,28 @@ let check_legends shaped scales =
       if Option.is_some l.ncol && bars <> [] then
         err "resolve"
           "the legend %a of %S is a colour bar, which has no columns" pp_id id
-          l.scale;
-      List.iter
-        (fun (id', (l' : guide), key') ->
+          l.scale)
+    legends;
+  (* Each cell shows one legend of a scale. *)
+  let rec alike = function
+    | [] -> ()
+    | (id, (l : guide), key) :: rest ->
+        let other (id', (l' : guide), key') =
           if
             String.equal l.scale l'.scale
             && equal_key key key'
             && not (equal_guide l l')
           then
             err "resolve" "%a and %a are two different legends for %S" pp_id id
-              pp_id id' l.scale)
-        legends)
-    legends
+              pp_id id' l.scale
+        in
+        List.iter other rest;
+        alike rest
+  in
+  let of_cell (_, (c : content)) =
+    alike (List.filter (fun (_, g, _) -> not (is_axis g)) c.guides)
+  in
+  List.iter of_cell (Arrange.panels shaped)
 
 let dedupe ws =
   let seen (id, s) =

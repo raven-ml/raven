@@ -796,9 +796,16 @@ let keyers cx s entry =
 let paint cx notes (g : Guide.t) =
   let id = g.spec.id in
   let warn msg = notes := (id, msg) :: !notes in
+  let glyphs colour (p : Guide.placed) =
+    if p.turned then
+      Picture.transform
+        Affine.(translate (P2.x p.at) (P2.y p.at) * rotate (Float.pi /. 2.))
+        (Rows.glyphs colour (P2.v 0. 0.) p.set)
+    else Rows.glyphs colour p.at p.set
+  in
   let element : Guide.element -> Picture.t = function
-    | Text p -> Rows.glyphs (ink cx) p.at p.set
-    | Label p -> Rows.glyphs (faded cx label_alpha) p.at p.set
+    | Text p -> glyphs (ink cx) p
+    | Label p -> glyphs (faded cx label_alpha) p
     | Line _ | Rules _ | Grid_lines _ -> Picture.empty
     | Bar { box; scale; vertical } -> (
         let (F { tint; _ }) = cx.ctx.scales.(scale) in

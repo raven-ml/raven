@@ -1020,21 +1020,24 @@ val isoline :
     written, separated by commas, and is untitled if there are none. These rules
     are defaults ({!section-merging}).
 
-    A guide serving several panels stands beside the smallest panel or grid
-    holding them. An axis shared by the panels of a column, for x, or of a row,
-    for y, is labelled on the outer panels and titled once. An x title is
-    centred below the panels it titles. A y title is horizontal, set above its
-    axis and left-aligned with its tick labels, or, where a legend stands on the
-    axis's side, beyond its tick labels and centred along the axis, so that it
-    stands on no line with the legend's title. Facet headers are upright on
-    every side: an [fx] header is centred above its column, and an [fy] header
-    reads beside its row. The title of headers on the top or bottom is centred
-    beyond them, as an x title is; a header on the left or right reads its
-    scale's title before its category, as [layer 0] for the title [layer], so
-    that no title stands above a column of headers, beside a legend's. A legend
-    stands beside the smallest panel or grid holding every panel that a channel
-    reading its scale lies in, and a colour bar is as long as that panel or
-    grid. No text is turned.
+    A guide stands on a side of a panel, or of neighbouring cells of a grid, and
+    lies along the hull of their data areas. An axis shared by the panels of a
+    column, for x, or of a row, for y, is labelled on the outer panels. Cells
+    that follow one another along an edge and label one scale there are titled
+    once, along them all, the panels of a mark's facets counting as one cell. A
+    legend stands beside the smallest panel or grid holding every panel that a
+    channel reading its scale lies in, or where its {!legend} is written.
+
+    From its data areas outward, a side has axes, their titles, headers, the
+    titles of headers, legends, then the titles of figures. The titles of axes,
+    of headers and of colour bars are centred along what they title, and on the
+    left and right read from bottom to top: there a short word reads best, since
+    a lone letter such as [z] is taken for another once turned. Every other text
+    is upright. An [fx] header is centred above its column, and an [fy] header
+    reads beside its row. A header on the left or right reads its scale's title
+    before its category, as [layer 0] for the title [layer]. The legends on one
+    side follow one another from its top or its left. A colour bar is as long as
+    its side, and has the ticks, labels and title of an axis.
 
     The ticks of {!Hugin_kit.Ticks.section-minor} are drawn, short and without
     labels, on an axis or colour bar whose transform is not linear, unless its
@@ -1400,10 +1403,16 @@ val legend :
   t
 (** [legend ~side ~ncol ~show ~title name] is the legend of the scales named
     [name] in the scope of the figures it is layered with, in place of the one
-    generated for each ({!section-guides}), placed on [side] of the panels that
-    read the scales, [`Right] by default, drawn iff [show], [true] by default,
-    and titled [title] in place of the titles of the scales' channels, by
-    default none: [legend ~title:"seed" "color"]. It draws nothing itself.
+    generated for each ({!section-guides}), placed on [side] of those figures,
+    [`Right] by default, drawn iff [show], [true] by default, and titled [title]
+    in place of the titles of the scales' channels, by default none:
+    [legend ~title:"seed" "color"].
+
+    A cell of a {!grid} may hold a legend and no mark. The legend then lies in
+    the cell, [`Inside `Top_left] by default, and the cell's tracks are as large
+    as it needs: [span ~cols:2 (legend "color")] gives it the width of two
+    columns. A scale that cells share may have a legend in each of several, such
+    as a colour bar beside each of two images.
 
     A legend of entries sets them in rows filled from the left: one entry a row
     beside the panels and inside them, and as many as fit the side above or
@@ -1413,22 +1422,23 @@ val legend :
 
     With [`Inside p], the legend lies at the place [p] of the data area of a
     panel of those panels, [0.25] em from each edge [p] names and centred
-    between the others, its colour bar [8] em long: [`Top_right] in the
-    top-right corner, [`Top] in the middle of the top edge and [`Center] in the
-    middle. In a grid of panels, the panel is, among those of the rows nearest
-    that place, the nearest in the columns, the earlier in reading order of two
-    as near: the top-right panel of a grid of facets for [`Top_right], a panel
-    of its middle row for [`Left], and in a grid whose last row is short, the
-    last panel of that row for [`Bottom_right]. It takes no tier and protrudes
-    nowhere ({!layout}): that panel must be as large as the legend and its pads,
-    so under {!Size.panels} its tracks grow to hold it, and a {!Size.figure} too
-    small for it raises in {!layout}. It is drawn under the marks, with the grid
-    lines. No place is chosen for being empty:
+    between the others, under the legends already there, its colour bar [8] em
+    long: [`Top_right] in the top-right corner, [`Top] in the middle of the top
+    edge and [`Center] in the middle. In a grid of panels, the panel is, among
+    those of the rows nearest that place, the nearest in the columns, the
+    earlier in reading order of two as near: the top-right panel of a grid of
+    facets for [`Top_right], a panel of its middle row for [`Left], and in a
+    grid whose last row is short, the last panel of that row for
+    [`Bottom_right]. It takes no step and protrudes nowhere ({!layout}): that
+    panel must be as large as the legend and its pads, so under {!Size.panels}
+    its tracks grow to hold it, and a {!Size.figure} too small for it raises in
+    {!layout}. It is drawn under the marks, with the grid lines. No place is
+    chosen for being empty:
     [layer [ f; legend ~side:(`Inside `Top_right) "color" ]].
 
     Raises [Invalid_argument] if [ncol] is less than [1]. {!resolve} raises
     [Invalid_argument] if [name] names no scale with a legend in that scope, if
-    the scope holds two different legends for one scale, or if [ncol] is given
+    one cell holds two different legends for one scale, or if [ncol] is given
     for a colour bar. *)
 
 val legend' :
@@ -2281,21 +2291,26 @@ val layout :
     clears the last one it kept, and drops the others.
 
     Panels and grids are nodes, and only their data areas take tracks. Axes,
-    headers, legends and titles are guides on a side of a node
-    ({!section-guides}), stacked outward from the side in tiers: axes, then
-    headers, the titles of axes and headers, legends, and the titles of figures.
-    A tier is one band as deep as its deepest guide, which guides share when
-    they lie the theme's gap ({!Theme.section-lengths}) apart along the side;
-    one that comes nearer an earlier one moves out to a band of its own. Bands,
-    and the rows that legend entries above or below their panels wrap into, are
-    decided at the shortest lengths the figure can take. A tier reaching past an
-    end of the side clears what the tiers below it on the adjacent side reach
-    there. A node protrudes beyond its data areas by its boundary cells'
-    protrusions, then by its bands, or by what its guides reach past the ends of
-    the adjacent sides if that is more. Titles, headers and legends need their
-    side to be as long as they are. Inside legends are no tier: the panel at
-    their place needs their width and height, each with a pad on both sides, as
-    its least width and height.
+    headers, legends and titles are guides on a side of a node or of some cells
+    of a grid ({!section-guides}). The guides on one edge of a row or column
+    stack outward in steps, in the order given there, each as deep as its
+    deepest guide, and the steps of a grid follow those of its cells. Axes stand
+    on their panel. The titles of axes, the headers and their titles line up
+    along the edge, from its outermost data area. A legend or a figure title
+    stands past what its own panel or grid has on that side. Titles of figures
+    share a band where they lie the theme's gap ({!Theme.section-lengths})
+    apart, and the legends of a side where the side is long enough for them one
+    after another; another starts a band further out. Bands, and the rows that
+    legend entries above or below their panels wrap into, are decided at the
+    shortest lengths the figure can take.
+
+    Headers and legends need their side to be as long as they are. A title asks
+    no length of its side: one longer than it runs past its ends, where the
+    figure keeps room for it. Where it would meet a guide of the adjacent side,
+    the one above or below the panel stands further out, and so do the figure
+    titles of its row with it. Inside legends take no step: the panel at their
+    place needs their width and height, each with a pad on both sides, as its
+    least width and height.
 
     Each grid makes each gap the largest protrusions that meet it from either
     side plus the theme's gap ({!Theme.section-lengths}), and shares the length
