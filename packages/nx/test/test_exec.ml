@@ -878,7 +878,7 @@ let effectless f =
 (* [budget most f]: one call of [f] allocates at most [most] minor words, the
    words it allocated when the budget was set. The count depends on the compiler
    as well as the call: flambda inlines some allocations away. *)
-let budget most f = at_most (float 0.5) ~than:most (words f)
+let budget ?msg most f = at_most ?msg (float 0.5) ~than:most (words f)
 
 let results =
   group "results"
@@ -909,11 +909,10 @@ let allocation =
                (after (fun () -> Nx.add_s a 2.))
                (after (fun () -> Nx.mul_s a 1.)))
           @@ __POS_OF__ {| 70 70 70 words |});
-      test "the words of plain calls on host values" (fun () ->
-          (* What each call allocates where no operand is traced and no
-             interpretation is live. Dispatch asks only a traced operand for its
-             owner, so a change to what it asks an owner leaves these as they
-             are. *)
+      test "plain calls on host values stay within their budgets" (fun () ->
+          (* Each call where no operand is traced and no interpretation is
+             live. Dispatch asks only a traced operand for its owner, so a
+             change to what it asks an owner leaves these as they are. *)
           let module Layer = struct
             type ('a, _) t = { w : 'a; b : 'a option }
 
@@ -930,39 +929,21 @@ let allocation =
           let p = Nx.Pattern.v "i k, k j -> i j | k" in
           let layer = Nx.Ptree.instantiate (module Layer) in
           let params = { Layer.w = a; b = Some bias } in
-          let row name f = Printf.sprintf "%s %.0f" name (words f) in
-          expect
-            (String.concat "\n"
-               [
-                 row "add [1]" (fun () -> Nx.add one one);
-                 row "add [4; 4]" (fun () -> Nx.add a a);
-                 row "matmul" (fun () -> Nx.matmul a a);
-                 row "contract" (fun () -> Nx.contract Nx.float32 p a a);
-                 row "contract from init" (fun () ->
-                     Nx.contract Nx.float32 ~init:bias p a a);
-                 row "cast" (fun () -> Nx.cast Nx.float64 a);
-                 row "transpose" (fun () -> Nx.transpose a);
-                 row "take" (fun () -> Nx.take ~axis:0 ids a);
-                 row "Ptree.map" (fun () ->
-                     Nx.Ptree.map layer (fun _ x -> x) params);
-                 row "Ptree.flatten" (fun () -> Nx.Ptree.flatten layer params);
-                 row "Ptree.cast" (fun () ->
-                     Nx.Ptree.cast (module Layer) Nx.float64 params);
-               ])
-          @@ __POS_OF__
-               {|
-                 add [1] 52
-                 add [4; 4] 52
-                 matmul 157
-                 contract 179
-                 contract from init 238
-                 cast 56
-                 transpose 37
-                 take 156
-                 Ptree.map 37
-                 Ptree.flatten 94
-                 Ptree.cast 214
-               |});
+          budget ~msg:"add [1]" 52. (fun () -> Nx.add one one);
+          budget ~msg:"add [4; 4]" 52. (fun () -> Nx.add a a);
+          budget ~msg:"matmul" 157. (fun () -> Nx.matmul a a);
+          budget ~msg:"contract" 179. (fun () -> Nx.contract Nx.float32 p a a);
+          budget ~msg:"contract from init" 238. (fun () ->
+              Nx.contract Nx.float32 ~init:bias p a a);
+          budget ~msg:"cast" 56. (fun () -> Nx.cast Nx.float64 a);
+          budget ~msg:"transpose" 37. (fun () -> Nx.transpose a);
+          budget ~msg:"take" 156. (fun () -> Nx.take ~axis:0 ids a);
+          budget ~msg:"Ptree.map" 37. (fun () ->
+              Nx.Ptree.map layer (fun _ x -> x) params);
+          budget ~msg:"Ptree.flatten" 94. (fun () ->
+              Nx.Ptree.flatten layer params);
+          budget ~msg:"Ptree.cast" 214. (fun () ->
+              Nx.Ptree.cast (module Layer) Nx.float64 params));
       test "an add of host values performs no effect" (fun () ->
           let a = on_host Plain D.Float32 [| 3 |] [| 1.; 2.; 3. |] in
           equal (array bits) [| 2.; 4.; 6. |]
