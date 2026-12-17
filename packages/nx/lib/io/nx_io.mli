@@ -741,8 +741,8 @@ end
     [POP], [POP_MARK] and [DUP], which discard or copy a value, [EXT1], [EXT2]
     and [EXT4], which index the writer's registry, [NEXT_BUFFER], whose buffer
     lies outside the file, [INST], [OBJ], or protocol 0's text opcodes, which
-    PyTorch cannot read a tensor with either. [INT] and [LONG], which protocol
-    1 writes bools and large ints with, are read, [LONG] up to the 4300 digits
+    PyTorch cannot read a tensor with either. [INT] and [LONG], which protocol 1
+    writes bools and large ints with, are read, up to the 4300 digits
     {{:https://docs.python.org/3/library/stdtypes.html#int-max-str-digits}
      Python reads}. A value may not gain a state, items or entries once
     another holds it, so none is cyclic.

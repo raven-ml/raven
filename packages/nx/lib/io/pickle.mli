@@ -14,9 +14,6 @@
     the pickle. Nothing is ever called. Decoding takes time and memory linear in
     the pickle's length, and recurses nowhere. *)
 
-type bytes =
-  (int, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t
-
 type value =
   | Null
   | Bool of bool
@@ -71,7 +68,7 @@ type decoded = {
   nodes : int;  (** The number of nodes. *)
 }
 
-val decode : bytes -> pos:int -> decoded
+val decode : Storage.bytes -> pos:int -> decoded
 (** [decode b ~pos] is the pickle at [pos] in [b]. The [Dynarray]s of its nodes
     must not be changed.
 

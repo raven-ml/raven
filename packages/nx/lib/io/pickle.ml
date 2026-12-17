@@ -3,13 +3,10 @@
   SPDX-License-Identifier: ISC
 
   Python's unpickling machine, as CPython's Lib/pickletools.py documents its
-  opcodes, run with each call kept as data. Framing follows PEP 3154: no opcode
-  straddles a frame's end.
+  opcodes, run with each call kept as data.
   ---------------------------------------------------------------------------*)
 
 open Bigarray
-
-type bytes = (int, int8_unsigned_elt, c_layout) Array1.t
 
 type value =
   | Null
@@ -57,144 +54,91 @@ let python2_modules = [ ("__builtin__", "builtins"); ("copy_reg", "copyreg") ]
 
 (* Integers *)
 
+(* [integer s] is the integer whose two's complement, little-endian, is [s], as
+   LONG1 and LONG4 hold it. *)
+let integer s =
+  let byte i = Char.code s.[i] in
+  let negative n = n > 0 && byte (n - 1) >= 0x80 in
+  (* A last byte that only extends the sign of the one before is redundant. *)
+  let rec fewest n =
+    if n >= 2 && byte (n - 1) = if negative (n - 1) then 0xff else 0 then
+      fewest (n - 1)
+    else n
+  in
+  let n = fewest (String.length s) in
+  let long = String.sub s 0 n in
+  if n > 8 then Long long
+  else
+    let sign = if negative n then '\xff' else '\000' in
+    let v = String.get_int64_le (long ^ String.make (8 - n) sign) 0 in
+    let i = Int64.to_int v in
+    if Int64.equal (Int64.of_int i) v then Int i else Long long
+
 (* CPython's bound on the decimal digits of an int it reads from text, its
    [sys.int_info.default_max_str_digits]: [int (s, 0)] refuses more. *)
 let max_str_digits = 4300
 
-(* [integer s] is the integer whose two's complement, little-endian, is [s], as
-   LONG1 and LONG4 hold it: [Ok i] within [int]'s range, and [Error b]
-   otherwise, [b] the fewest bytes that hold it. *)
-let integer s =
-  let byte i = Char.code s.[i] in
-  let n = ref (String.length s) in
-  (* A last byte that only extends the sign of the one before is redundant. *)
-  while
-    !n >= 2
-    && ((byte (!n - 1) = 0 && byte (!n - 2) land 0x80 = 0)
-       || (byte (!n - 1) = 0xff && byte (!n - 2) land 0x80 <> 0))
-  do
-    decr n
-  done;
-  let n = !n in
-  if n > 8 then Error (String.sub s 0 n)
-  else
-    let v = ref (if n > 0 && byte (n - 1) land 0x80 <> 0 then -1L else 0L) in
-    for i = n - 1 downto 0 do
-      v := Int64.logor (Int64.shift_left !v 8) (Int64.of_int (byte i))
-    done;
-    if
-      Int64.compare !v (Int64.of_int min_int) >= 0
-      && Int64.compare !v (Int64.of_int max_int) <= 0
-    then Ok (Int64.to_int !v)
-    else Error (String.sub s 0 n)
-
-(* [decimal at s] is the integer of the decimal [s], as {!integer} gives it: an
-   optional [-], then at most [max_str_digits] digits with no leading zero but
-   in zero itself, as Python's [int (s, 0)] reads INT's and LONG's text. The
-   magnitude is built in 24-bit limbs, nine digits a step: each step multiplies
-   the limbs reached so far by 10^9 and adds the digits. *)
+(* [decimal at s] is the integer of the decimal [s]: an optional [-], then at
+   most [max_str_digits] digits with no leading zero but in zero itself, as
+   Python's [int (s, 0)] reads INT's and LONG's text. *)
 let decimal at s =
-  let n = String.length s in
-  let first = if n > 0 && s.[0] = '-' then 1 else 0 in
-  let digit c = c >= '0' && c <= '9' in
-  let digits = String.sub s first (n - first) in
-  let zero = String.for_all (Char.equal '0') digits in
+  let negative = String.starts_with ~prefix:"-" s in
+  let first = Bool.to_int negative in
+  let count = String.length s - first in
+  let digits = String.sub s first count in
   if
-    digits = ""
-    || (not (String.for_all digit digits))
-    || (digits.[0] = '0' && not zero)
+    count = 0
+    || (not (String.for_all (fun c -> c >= '0' && c <= '9') digits))
+    || (digits.[0] = '0' && not (String.for_all (Char.equal '0') digits))
   then Fail.malformedf "byte %d: %S is not a decimal integer" at s;
-  let count = String.length digits in
   if count > max_str_digits then
     Fail.malformedf "byte %d: an integer of more than %d decimal digits" at
       max_str_digits;
-  match int_of_string_opt s with
-  | Some i -> Ok i
-  | None ->
-      (* A digit holds under 3.33 bits: [count / 7 + 1] limbs of 24 bits hold
-         the magnitude. A limb times 10^9 plus a carry stays under 2^54. *)
-      let limbs = Array.make ((count / 7) + 2) 0 in
-      let live = ref 0 in
-      let pos = ref 0 in
-      while !pos < count do
-        let k = Int.min 9 (count - !pos) in
-        let scale = ref 1 and chunk = ref 0 in
-        for i = !pos to !pos + k - 1 do
-          scale := !scale * 10;
-          chunk := (!chunk * 10) + (Char.code digits.[i] - Char.code '0')
-        done;
-        pos := !pos + k;
-        let carry = ref !chunk in
-        for i = 0 to !live - 1 do
-          let v = (limbs.(i) * !scale) + !carry in
-          limbs.(i) <- v land 0xffffff;
-          carry := v lsr 24
-        done;
-        while !carry > 0 do
-          limbs.(!live) <- !carry land 0xffffff;
-          carry := !carry lsr 24;
-          incr live
-        done
+  (* The two's complement, in 32 bits for each nine digits and 32 more for the
+     rest and the sign: nine digits a step, each multiplies it by their power of
+     ten and adds them, or subtracts them below zero. A product fits an int. *)
+  let words = (count / 9) + 1 in
+  let twos = Bytes.make (4 * words) '\000' in
+  let rec add pos =
+    if pos < count then begin
+      let n = Int.min 9 (count - pos) in
+      let scale = int_of_string ("1" ^ String.make n '0') in
+      let step = int_of_string (String.sub digits pos n) in
+      let carry = ref (if negative then -step else step) in
+      for i = 0 to words - 1 do
+        let word = Int32.to_int (Bytes.get_int32_le twos (4 * i)) in
+        let v = (word land 0xffff_ffff * scale) + !carry in
+        Bytes.set_int32_le twos (4 * i) (Int32.of_int v);
+        carry := v asr 32
       done;
-      (* The magnitude's bytes, little-endian, then a byte of room for the sign
-         of its two's complement. *)
-      let mag = Bytes.make ((3 * !live) + 1) '\000' in
-      for i = 0 to (3 * !live) - 1 do
-        Bytes.set mag i
-          (Char.chr ((limbs.(i / 3) lsr (8 * (i mod 3))) land 0xff))
-      done;
-      if first = 1 then begin
-        let carry = ref 1 in
-        for i = 0 to Bytes.length mag - 1 do
-          let v = (lnot (Char.code (Bytes.get mag i)) land 0xff) + !carry in
-          Bytes.set mag i (Char.chr (v land 0xff));
-          carry := v lsr 8
-        done
-      end;
-      integer (Bytes.to_string mag)
+      add (pos + n)
+    end
+  in
+  add 0;
+  integer (Bytes.unsafe_to_string twos)
 
 (* Strings *)
 
-let continuation c = c land 0xc0 = 0x80
-
-(* [utf8_surrogates s] is whether [s] is UTF-8 in which the encodings of
-   surrogate code points may occur, as Python's [surrogatepass] writes a lone
-   one. *)
-let utf8_surrogates s =
-  let n = String.length s in
-  let byte i = if i < n then Char.code s.[i] else 0 in
+(* [utf8 s] is whether [s] is UTF-8 in which the encodings of surrogate code
+   points may occur, as Python's [surrogatepass] writes a lone one: the byte ed,
+   then two continuation bytes. *)
+let utf8 s =
+  let continues i = i < String.length s && Char.code s.[i] land 0xc0 = 0x80 in
   let rec go i =
-    if i >= n then true
-    else
-      let c = byte i in
-      if c < 0x80 then go (i + 1)
-      else if c < 0xc2 then false
-      else if c < 0xe0 then continuation (byte (i + 1)) && go (i + 2)
-      else if c < 0xf0 then
-        let b1 = byte (i + 1) in
-        continuation b1
-        && (c <> 0xe0 || b1 >= 0xa0)
-        && continuation (byte (i + 2))
-        && go (i + 3)
-      else if c < 0xf5 then
-        let b1 = byte (i + 1) in
-        continuation b1
-        && (c <> 0xf0 || b1 >= 0x90)
-        && (c <> 0xf4 || b1 < 0x90)
-        && continuation (byte (i + 2))
-        && continuation (byte (i + 3))
-        && go (i + 4)
-      else false
+    i >= String.length s
+    ||
+    let d = String.get_utf_8_uchar s i in
+    if Uchar.utf_decode_is_valid d then go (i + Uchar.utf_decode_length d)
+    else s.[i] = '\xed' && continues (i + 1) && continues (i + 2) && go (i + 3)
   in
   go 0
 
 (* The machine *)
 
 type machine = {
-  data : bytes;
+  data : Storage.bytes;
   start : int;
   mutable pos : int;
-  mutable frame_end : int;  (** [-1] outside a frame. *)
   stack : value Dynarray.t;
   mutable marks : int list;  (** The stack's lengths at each [MARK]. *)
   memo : (int, value) Hashtbl.t;
@@ -202,59 +146,36 @@ type machine = {
   mutable nodes : int;
 }
 
-let int_value = function Ok i -> Int i | Error b -> Long b
 let fail m at fmt = Fail.malformedf ("byte %d: " ^^ fmt) (at - m.start)
 
-(* [take m at n] is the position of the next [n] bytes of the opcode at [at],
-   which it consumes. *)
+(* [take m at n] is the next [n] bytes of the opcode at [at]. *)
 let take m at n =
-  let limit = if m.frame_end >= 0 then m.frame_end else Array1.dim m.data in
-  if n < 0 || n > limit - m.pos then
-    if m.frame_end >= 0 then fail m at "an opcode across its frame's end"
-    else fail m at "the pickle ends inside an opcode";
+  if n < 0 || n > Array1.dim m.data - m.pos then
+    fail m at "the pickle ends inside an opcode";
   let p = m.pos in
   m.pos <- p + n;
-  p
+  String.init n (fun i -> Char.unsafe_chr m.data.{p + i})
 
-let sub m p n = String.init n (fun i -> Char.unsafe_chr m.data.{p + i})
-let u8 m at = m.data.{take m at 1}
-
-(* [le m at n] is the [n]-byte little-endian unsigned integer of the opcode at
-   [at], [n] at most 7. *)
-let le m at n =
-  let p = take m at n in
-  let v = ref 0 in
-  for i = n - 1 downto 0 do
-    v := (!v lsl 8) lor m.data.{p + i}
-  done;
-  !v
-
-let le32_signed m at =
-  let v = le m at 4 in
-  if v land 0x8000_0000 <> 0 then v - 0x1_0000_0000 else v
+let u8 m at = Char.code (take m at 1).[0]
+let u16 m at = String.get_uint16_le (take m at 2) 0
+let i32 m at = Int32.to_int (String.get_int32_le (take m at 4) 0)
+let u32 m at = i32 m at land 0xffff_ffff
 
 (* An 8-byte length, which a pickle states unsigned. *)
-let le64 m at =
-  let p = take m at 8 in
-  if m.data.{p + 7} land 0x80 <> 0 then fail m at "a length beyond 2^63";
-  let v = ref 0L in
-  for i = 7 downto 0 do
-    v := Int64.logor (Int64.shift_left !v 8) (Int64.of_int m.data.{p + i})
-  done;
-  if Int64.compare !v (Int64.of_int max_int) > 0 then
-    fail m at "a length beyond OCaml's int";
-  Int64.to_int !v
+let u64 m at =
+  let n = String.get_int64_le (take m at 8) 0 in
+  match Int64.unsigned_to_int n with
+  | Some n -> n
+  | None -> fail m at "a length beyond OCaml's int"
 
 let line m at =
-  let limit = if m.frame_end >= 0 then m.frame_end else Array1.dim m.data in
-  let rec find i =
-    if i >= limit then fail m at "a line without its newline"
+  let rec ends i =
+    if i >= Array1.dim m.data then fail m at "a line without its newline"
     else if m.data.{i} = Char.code '\n' then i
-    else find (i + 1)
+    else ends (i + 1)
   in
-  let e = find m.pos in
-  let s = sub m m.pos (e - m.pos) in
-  m.pos <- e + 1;
+  let s = take m at (ends m.pos - m.pos) in
+  m.pos <- m.pos + 1;
   s
 
 let node m at kind =
@@ -367,7 +288,7 @@ let global m module_ name =
   Global name
 
 let unicode m at s =
-  if not (utf8_surrogates s) then fail m at "a string that is not UTF-8";
+  if not (utf8 s) then fail m at "a string that is not UTF-8";
   String s
 
 (* A Python 2 string, read as UTF-8 as [torch.load] reads it. *)
@@ -402,7 +323,6 @@ let decode data ~pos =
       data;
       start = pos;
       pos;
-      frame_end = -1;
       stack = Dynarray.create ();
       marks = [];
       memo = Hashtbl.create ~random:true 64;
@@ -412,7 +332,6 @@ let decode data ~pos =
   in
   let result = ref None in
   while !result = None do
-    if m.frame_end >= 0 && m.pos = m.frame_end then m.frame_end <- -1;
     let at = m.pos in
     if at >= Array1.dim data then fail m at "the pickle ends before its STOP";
     let op = Char.chr (u8 m at) in
@@ -425,13 +344,10 @@ let decode data ~pos =
         result := Some (Dynarray.get m.stack 0)
     | '\x80' ->
         let p = u8 m at in
-        if p > highest_protocol then fail m at "protocol %d" p;
+        if p > highest_protocol then
+          fail m at "protocol %d, past %d" p highest_protocol;
         m.proto <- p
-    | '\x95' ->
-        let n = le64 m at in
-        if m.frame_end >= 0 then fail m at "a frame inside a frame";
-        if n > Array1.dim data - m.pos then fail m at "a frame past the end";
-        m.frame_end <- m.pos + n
+    | '\x95' -> ignore (u64 m at)
     | '(' -> m.marks <- Dynarray.length m.stack :: m.marks
     | 'N' -> push m Null
     | '\x88' -> push m (Bool true)
@@ -440,61 +356,29 @@ let decode data ~pos =
         match line m at with
         | "00" -> push m (Bool false)
         | "01" -> push m (Bool true)
-        | s -> push m (int_value (decimal (at - m.start) s)))
+        | s -> push m (decimal (at - m.start) s))
     | 'L' ->
         let s = line m at in
-        let s =
-          if String.ends_with ~suffix:"L" s then
-            String.sub s 0 (String.length s - 1)
-          else s
-        in
-        push m (int_value (decimal (at - m.start) s))
-    | 'K' -> push m (Int (le m at 1))
-    | 'M' -> push m (Int (le m at 2))
-    | 'J' -> push m (Int (le32_signed m at))
-    | '\x8a' ->
-        let n = le m at 1 in
-        push m (int_value (integer (sub m (take m at n) n)))
-    | '\x8b' ->
-        let n = le32_signed m at in
-        if n < 0 then fail m at "a negative length";
-        push m (int_value (integer (sub m (take m at n) n)))
+        let long = String.ends_with ~suffix:"L" s in
+        let digits = String.sub s 0 (String.length s - Bool.to_int long) in
+        push m (decimal (at - m.start) digits)
+    | 'K' -> push m (Int (u8 m at))
+    | 'M' -> push m (Int (u16 m at))
+    | 'J' -> push m (Int (i32 m at))
+    | '\x8a' -> push m (integer (take m at (u8 m at)))
+    | '\x8b' -> push m (integer (take m at (i32 m at)))
     | 'G' ->
-        let p = take m at 8 in
-        let bits = ref 0L in
-        for i = 0 to 7 do
-          bits :=
-            Int64.logor (Int64.shift_left !bits 8) (Int64.of_int data.{p + i})
-        done;
-        push m (Float (Int64.float_of_bits !bits))
-    | 'X' ->
-        let n = le m at 4 in
-        push m (unicode m at (sub m (take m at n) n))
-    | '\x8c' ->
-        let n = le m at 1 in
-        push m (unicode m at (sub m (take m at n) n))
-    | '\x8d' ->
-        let n = le64 m at in
-        push m (unicode m at (sub m (take m at n) n))
-    | 'T' ->
-        let n = le32_signed m at in
-        if n < 0 then fail m at "a negative length";
-        push m (py2_string m at (sub m (take m at n) n))
-    | 'U' ->
-        let n = le m at 1 in
-        push m (py2_string m at (sub m (take m at n) n))
-    | 'B' ->
-        let n = le m at 4 in
-        push m (Bytes (sub m (take m at n) n))
-    | 'C' ->
-        let n = le m at 1 in
-        push m (Bytes (sub m (take m at n) n))
-    | '\x8e' ->
-        let n = le64 m at in
-        push m (Bytes (sub m (take m at n) n))
-    | '\x96' ->
-        let n = le64 m at in
-        push m (node m at (Bytearray (sub m (take m at n) n)))
+        let bits = String.get_int64_be (take m at 8) 0 in
+        push m (Float (Int64.float_of_bits bits))
+    | 'X' -> push m (unicode m at (take m at (u32 m at)))
+    | '\x8c' -> push m (unicode m at (take m at (u8 m at)))
+    | '\x8d' -> push m (unicode m at (take m at (u64 m at)))
+    | 'T' -> push m (py2_string m at (take m at (i32 m at)))
+    | 'U' -> push m (py2_string m at (take m at (u8 m at)))
+    | 'B' -> push m (Bytes (take m at (u32 m at)))
+    | 'C' -> push m (Bytes (take m at (u8 m at)))
+    | '\x8e' -> push m (Bytes (take m at (u64 m at)))
+    | '\x96' -> push m (node m at (Bytearray (take m at (u64 m at))))
     | '\x98' -> (
         match top m at with
         | Bytes _ | Node { kind = Bytearray _; _ } -> ()
@@ -584,11 +468,11 @@ let decode data ~pos =
         let pid = pop m at in
         hold pid;
         push m (node m at (Persistent pid))
-    | 'h' -> memo_get m at (le m at 1)
-    | 'j' -> memo_get m at (le m at 4)
-    | 'q' -> memo_put m at (le m at 1)
-    | 'r' -> memo_put m at (le m at 4)
+    | 'h' -> memo_get m at (u8 m at)
+    | 'j' -> memo_get m at (u32 m at)
+    | 'q' -> memo_put m at (u8 m at)
+    | 'r' -> memo_put m at (u32 m at)
     | '\x94' -> memo_put m at (Hashtbl.length m.memo)
-    | op -> fail m at "the opcode 0x%02x" (Char.code op)
+    | op -> fail m at "the opcode 0x%02x, which is not read" (Char.code op)
   done;
   { value = Option.get !result; stop = m.pos; nodes = m.nodes }

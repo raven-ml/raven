@@ -634,7 +634,6 @@ let refusals : (string * string * string) list =
     ("NEXT_BUFFER", "\x97", "NEXT_BUFFER");
     ("an INT with a leading zero", "I007\n", "decimal");
     ("PROTO 6", "\x80\x06N", "protocol 6");
-    ("an opcode across its frame's end", "\x95" ^ le 8 1 ^ "K\x01", "frame");
     ("a string that is not UTF-8", "\x8c\x01\xff", "UTF-8");
     ("a memo entry never put", "h\x05", "memo");
     ("a MARK left at STOP", "(N", "MARK");
