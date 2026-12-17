@@ -231,7 +231,6 @@ external call_side : call -> int -> buffer -> bool -> bool -> unit
 external call_point : call -> int -> int = "caml_rig_call_point" [@@noalloc]
 
 external call_wait : call -> int -> int -> int -> unit = "caml_rig_call_wait"
-external call_check : call -> unit = "caml_rig_call_check" [@@noalloc]
 external call_value : call -> int = "caml_rig_call_value" [@@noalloc]
 
 external call_no_room_at : call -> int = "caml_rig_call_no_room_at"
@@ -1086,40 +1085,19 @@ let host_wait = -1
    budget. *)
 let word_array =
   let start, bytes = Rig_edge_primitive.words () in
-  Memory.make ~host:start ~address:start Dev.host
-    (Memory.entry ~room:0 Dev.host (Kept Nothing) bytes 0)
+  Memory.whole_of
+    (Memory.make ~host:start ~address:start Dev.host
+       (Memory.entry ~room:0 Dev.host (Kept Nothing) bytes 0))
 
-(* How [d], a device of [p]'s driver, waits in its queue for [p]'s word where
-   it does not reach rig's array: through its driver's mapping of [p]'s word
-   region [r], which counts among [p]'s word unmaps. The mapping is recorded
-   with that count among [d]'s pending releases before the driver's call
-   that makes it ([Memory.record_word]), until its pair takes it or, after an
-   exception, [d]'s stop gives it back. A [p] whose unmaps ended has stopped
-   and its points are done: [d] waits on the host, as it does where its
-   driver maps none or the mapping has no address. *)
-let map_word d p r =
-  match Memory.peer_making d r with
-  | None -> (host_wait, None)
-  | Some { region; make; _ } -> (
-      let m = (region, p) in
-      if not (Memory.record_word d m) then (host_wait, None)
-      else begin
-        make ();
-        let at =
-          if Memory.made region then (Memory.locate region).address else None
-        in
-        match at with
-        | Some at -> (at, Some m)
-        | None ->
-            Memory.drop_word d m;
-            (host_wait, None)
-      end)
+(* The pair of no device, which waits on the host. *)
+let undecided = { occupant = -1; way = host_wait; through = None }
 
-(* How [d] waits for [p]'s values, decided once per pair: [host_wait], or for a
-   queue that waits in it, the address of [p]'s word as [d] maps it: inside
-   [d]'s one mapping of rig's array, which rig keeps until [d] is Stopped, or,
-   for a device of [p]'s driver that maps no host memory, a mapping of [p]'s
-   word region, which comes with the way. *)
+(* How [d] waits for [p]'s values, decided once per pair: on the host, or, for a
+   queue that waits in it, through [d]'s reach of [p]'s word: in [d]'s one
+   mapping of rig's array, which rig keeps until [d] is Stopped, or, where [p]'s
+   word or [d]'s memory lies elsewhere, a borrow of the word by a device of the
+   same driver, which keeps the word while it lasts. A [p] that left its slot
+   has stopped and its points are done. *)
 let decide d p =
   let l = d.live and pl = p.live in
   let waits =
@@ -1127,90 +1105,51 @@ let decide d p =
     | Rig_edge.Store -> l.waits.stores
     | Host -> l.waits.hosts
   in
-  if (not waits) || not (Dev.same_machine p d) then (host_wait, None)
-  else if d.maps_host && not pl.own then
-    match Memory.reach_kept d word_array with
-    | Some m when m.address >= 0 ->
-        (m.address + (pl.word - word_array.host), None)
-    | Some _ | None -> (host_wait, None)
-  else
-    match pl.word_region with
-    | Some r when d.key = p.key -> map_word d p r
-    | _ -> (host_wait, None)
+  let through, at =
+    if (not waits) || not (Dev.same_machine p d) then (None, 0)
+    else if d.maps_host && not pl.own then
+      (Memory.reach_kept d word_array, pl.word - word_array.mem.host)
+    else if d.key = p.key then
+      (Option.bind (Memory.word_memory p) (Memory.reach_word d), 0)
+    else (None, 0)
+  in
+  match through with
+  | Some b when b.mem.address >= 0 ->
+      { occupant = p.opened; way = b.mem.address + at; through }
+  | Some _ | None -> { undecided with occupant = p.opened }
 
-let known_pair pairs i =
-  if i < Array.length pairs then pairs.(i) else Memory.undecided
+let known_pair pairs i = if i < Array.length pairs then pairs.(i) else undecided
 
 (* Grows [l.pairs] by replacement to hold the index [i]. *)
 let grow l i =
   let n = Int.max (i + 1) (2 * Array.length l.pairs) in
-  let a = Array.make n Memory.undecided in
+  let a = Array.make n undecided in
   Array.blit l.pairs 0 a 0 (Array.length l.pairs);
   l.pairs <- a
 
-type decided = Decided of pair | Replaced of pair | Taken of pair
-
-(* Stores [d]'s pending releases [q] and the pair [cell] at [i], in one
-   step: an exception finds a mapping in one of the two. *)
-let[@poll error] store_pair l q i cell =
-  l.pending <- q;
-  l.pairs.(i) <- cell
-
-(* Sets [d]'s pair of [p] to [way] with its mapping [map], unless a decision
-   for [p] or a later device of its slot came first, or [d]'s stop returned,
-   after which its drain owns its pairs and pending releases: then the pair
-   to use, and the caller gives [map] back. [map] moves from [d]'s pending
-   releases into the cell. A pair decided for an earlier device of the slot
-   is replaced, and its mapping goes among [d]'s pending releases at the
-   value after every submit that may wait through it ({!Dev.next_value}), in
-   the same step, so that a drain finds each mapping in the cell or among
-   them. *)
-let set_pair (d, (p : device), way, map) =
-  let l = d.live and i = p.index in
-  let known = known_pair l.pairs i in
-  if known.occupant = p.opened then Taken known
-  else if known.occupant > p.opened || Dev.stop_returned d then
-    Taken Memory.undecided
-  else begin
-    let cell = { occupant = p.opened; way; word_map = map } in
-    let decided = if known.occupant >= 0 then Replaced cell else Decided cell in
+(* Keeps [cell] as [d]'s pair of the slot [i], unless a pair of its device or a
+   later one of the slot came first, or [d]'s stop returned, whose drain took
+   its pairs. *)
+let set_pair (d, i, cell) =
+  let l = d.live in
+  if
+    (known_pair l.pairs i).occupant < cell.occupant && not (Dev.stop_returned d)
+  then begin
     if i >= Array.length l.pairs then grow l i;
-    store_pair l (Memory.settled_words d map known.word_map) i cell;
-    decided
+    l.pairs.(i) <- cell
   end
 
 (* [l.pairs] is replaced whole under [d]'s lock and its cells are immutable
    pairs, so a read takes no lock. A pair decided for another device of [p]'s
-   slot, or a stale undecided one, decides it again: the decision that comes
-   second gives its mapping back. A decision for an earlier device of the
-   slot comes from a submit whose point's device has since stopped: its wait
-   on the host returns at once. A replacement gives back [d]'s retired
-   mappings that are due, so a device that only submits gives back the ones
-   it replaced. It frees no memory, since CUDA's frees of memory wait for
-   every kernel running on the GPU: a word that loses its last mapping goes
-   back at the next drain. A mapping's free waits for no work: CUDA's does
-   nothing, and NV's and AMD's unmap at once. Is the pair to wait by. *)
+   slot decides it again. *)
 let pair d (p : device) =
   let known = known_pair d.live.pairs p.index in
   if known.occupant = p.opened then known
-  else
-    let way, map = decide d p in
-    match Lock.protect d.live.lock set_pair (d, p, way, map) with
-    | Taken first ->
-        Option.iter (Memory.drop_word d) map;
-        first
-    | Decided cell -> cell
-    | Replaced cell ->
-        Memory.give_retired d;
-        cell
-
-(* The way the submit of the call [c] on [d] waits for [p]'s values in its
-   queue. A way through a mapping that [d] may give back makes the submit
-   check its waits ({!Dev.next_value}). *)
-let way_of d c (p : device) =
-  let w = pair d p in
-  if Option.is_some w.word_map then call_check c;
-  w.way
+  else begin
+    let cell = decide d p in
+    Dev.protect d set_pair (d, p.index, cell);
+    cell
+  end
 
 (* Submit *)
 
@@ -1273,30 +1212,34 @@ let name_one s c use k b =
 
 (* Waits on the host for the foreign points [s]'s device cannot wait for in its
    queue, and adds the others to the call's waits after committing their
-   producers' work. *)
-let rec wait_points s c n i =
-  if i = n then ()
+   producers' work. Is [held] with the pairs whose borrows those waits read
+   through, which the caller keeps until the hand-over returned. *)
+let rec wait_points s c n i held =
+  if i = n then held
   else
     let p = call_point c i in
-    if Dev.is_done p then wait_points s c n (i + 1)
+    if Dev.is_done p then wait_points s c n (i + 1) held
     else
       let producer = Dev.of_index (Point.index p) and v = Point.value p in
       if Dev.is_lost producer || not (Dev.owns producer p) then begin
         Dev.check p;
-        wait_points s c n (i + 1)
+        wait_points s c n (i + 1) held
       end
       else
-        let way = way_of s.dev c producer in
-        if way = host_wait then begin
+        let pair = pair s.dev producer in
+        if pair.way = host_wait then begin
           (* The producer may have stopped since: a point it reached is
              done. *)
           Dev.wait_point 0 true p;
-          wait_points s c n (i + 1)
+          wait_points s c n (i + 1) held
         end
         else begin
           Dev.commit producer v;
-          call_wait c producer.index way v;
+          call_wait c producer.index pair.way v;
           wait_points s c n (i + 1)
+            (match pair.through with
+            | Some { mem = { lease = Lease _; _ }; _ } -> pair :: held
+            | Some _ | None -> held)
         end
 
 exception Never of string
@@ -1345,8 +1288,10 @@ let release_frame m b0 b1 b2 b3 =
 let rec go s c buffers k =
   let n = Array.length s.uses in
   if k >= n then begin
-    wait_points s c (call_collect s.c c) 0;
-    hand_over s c 1 0 Memory.never_collected
+    let held = wait_points s c (call_collect s.c c) 0 [] in
+    let p = hand_over s c 1 0 Memory.never_collected in
+    ignore (Sys.opaque_identity held);
+    p
   end
   else
     let m = min 4 (n - k) in

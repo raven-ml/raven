@@ -127,21 +127,16 @@ val host : t
     earlier devices were given, so the number of opens a process makes has no
     bound. Each open still costs what its driver keeps for the process, as the
     driver's documentation states. The GPU drivers keep a few dozen bytes of C
-    state per open. A device whose queue waits on another device's word through
-    a mapping keeps one such mapping for each slot it waits on, of the slot's
-    device it waited on last. One of an earlier device of that slot goes back at
-    the first of three calls after the device's queue has passed the waits that
-    read it. These are the device's next submit whose queue waits on a later
-    device of a slot it waited on, a call that moves its collected memory
-    ({!section-reclaim}), and its stop. A device whose driver declares
-    [maps_host] ({!Rig_edge.type-facts}) reads instead, through one mapping made
-    at its first such wait and kept until it stops, the word of every device
-    whose word is the one rig gave at its open ({!Rig_edge.type-opener}). A
-    timeline word of a device's own goes back at the first call that moves
-    collected memory after the device has left its slot and no other device
-    maps it. A device lost before it reached every value it was given leaves
-    its slot too, and keeps its record for the rest of the process, which its
-    dropped points raise {!Lost} with.
+    state per open. A device whose driver declares [maps_host]
+    ({!Rig_edge.type-facts}) reads the words its queue waits on through one
+    mapping, made at its first such wait and kept until it stops. Another
+    device, or a wait on a word of its driver's own ({!Rig_edge.type-opener}),
+    takes a borrow of the word instead, and keeps one for each slot it waits on,
+    of the slot's device it waited on last. A word of a driver's own goes back
+    once its device has left its slot and those borrows are collected, as other
+    memory does ({!section-reclaim}). A device lost before it reached every
+    value it was given leaves its slot too, and keeps its record for the rest of
+    the process, which its dropped points raise {!Lost} with.
 
     An exception raised inside an open, by the opener's [make] or
     asynchronously ({!section-errors}), is raised again. The name is then
@@ -1034,16 +1029,18 @@ val failure : unit -> string option
     submitted on the device before the first such call after the collection is
     done, also when they then raise {!Lost}. {!free_cache} moves memory on its
     device, reclamation on every device, and a {!close}, and an open of a lost
-    device's name, on the device they end. Each of these moves first releases
-    the keeps collected on any device ({!Buffer.val-keep}), and moves the memory
-    and lets go of the kept values collected on any device whose stop returned,
-    such as a closed one. Moving collected memory whose work is done into its
-    device's cache allocates nothing of rig's own on the OCaml heap, unless the
-    cache comes to hold more entries of one size than it has held since it last
-    held none of that size. Memory collected while a domain blocks returns
-    through other domains' calls. A device reports its values up to [k] values
-    late ({!section-timeline}), and memory and kept values return by what it
-    reports.
+    device's name, on the device they end. The first of these moves after a
+    device left its slot also moves memory on the devices that map its timeline
+    word, where that is a word of its driver's own. Each of these moves first
+    releases the keeps collected on any device ({!Buffer.val-keep}), and moves
+    the memory and lets go of the kept values collected on any device whose stop
+    returned, such as a closed one. Moving collected memory whose work is done
+    into its device's cache allocates nothing of rig's own on the OCaml heap,
+    unless the cache comes to hold more entries of one size than it has held
+    since it last held none of that size. Memory collected while a domain blocks
+    returns through other domains' calls. A device reports its values up to [k]
+    values late ({!section-timeline}), and memory and kept values return by what
+    it reports.
 
     A device's {e budget} is the most bytes it holds at one time of the
     memory that counts in it: its live buffers, its loaded images' code and

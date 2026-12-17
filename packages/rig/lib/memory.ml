@@ -380,6 +380,11 @@ let make ?(keep = Nothing) ?(host = -1) ?(address = -1) ?(handle = 0n) dev
   in
   { dev; host; address; handle; alloc; lease = Unleased }
 
+(* The buffer over all of [mem]. *)
+let whole_of mem =
+  let a = mem.alloc in
+  { mem; offset = 0; length = a.size; generation = a.generation }
+
 let memory_of ~lease alloc dev ~host ~address ~handle =
   { dev; host; address; handle; alloc; lease }
 
@@ -422,6 +427,20 @@ let free_region d (Region { m; h; r; mapped; _ }) =
   | Some r, _ | None, Maps r ->
       let module D = (val m) in
       Dev.give d Dev.Any D.free h r
+
+(* Whether [r] is [d]'s timeline word, which [d] does not count among what it
+   owes ({!Dev.section-owed}). *)
+let is_word d r =
+  match d.live.word_region with Some w -> w == r | None -> false
+
+(* Gives back [d]'s word, its driver's own, once [d] left its slot: [d] has
+   stopped, so its driver is called at once, and the word counts nothing. *)
+let free_word d (Region { m; h; r; _ }) =
+  match r with
+  | Some r ->
+      let module D = (val m) in
+      Dev.give_uncounted d Dev.Any D.free h r
+  | None -> Dev.Given
 
 (* [give] calls [Fun.id I.free r], which is [I.free r], with no closure. *)
 let free_io d (Io_region (m, r)) =
@@ -538,31 +557,14 @@ let refuse_room d budget room =
 
 (* Releases *)
 
-(* The queue [q] of releases with [p] at the value [v], after the releases
-   of [v] or less. A release at the end, as one at the submitted value
-   nearly always is, takes a cons. One before others, such as a release at
-   the submitted value after an unmap of a word at the next value
-   ([retire_locked]), rebuilds the queue. *)
-let insert (front, back) v p =
-  let rec last = function
-    | [ (v, _) ] -> v
-    | _ :: rest -> last rest
-    | [] -> min_int
-  in
-  let latest = match back with (v, _) :: _ -> v | [] -> last front in
-  if front == [] then ([ (v, p) ], [])
-  else if v >= latest then (front, (v, p) :: back)
-  else
-    let before, after =
-      List.partition (fun (v', _) -> v' <= v) (front @ List.rev back)
-    in
-    (before @ ((v, p) :: after), [])
-
 (* Puts [p] after the work that may use it without naming it. Reading the
    submitted value under the lock keeps the queue's values ordered. *)
 let append_pending (d, p) =
-  let l = d.live in
-  l.pending <- insert l.pending (Dev.submitted d) p
+  let l = d.live and v = Dev.submitted d in
+  l.pending <-
+    (match l.pending with
+    | [], _ -> ([ (v, p) ], [])
+    | front, back -> (front, (v, p) :: back))
 
 (* A release may reach a device whose stop returned after that stop's drain: a
    drain took it while the device was live, and the loss then refused its
@@ -670,120 +672,7 @@ let make_memory d (e : entry) =
 
 let drop_stamps (e : entry) = if e.stamps <> 0 then stamps_unref e.stamps
 
-(* Words *)
-
-(* Takes one of [p]'s [n] word unmaps for a mapping about to be made and
-   stores [q] as [l]'s pending releases, in one step: whether no other
-   change of the count came first. *)
-let[@poll error] record_held l q p n =
-  Atomic.Loc.compare_and_set [%atomic.loc p.live.word_unmaps] n (n + 1)
-  && begin
-    l.pending <- q;
-    true
-  end
-
-(* [record_held] until it takes an unmap: false once [p]'s slot is freed and
-   no mapping is left, when its points are done and its word may be gone. *)
-let rec hold_word l q p =
-  let n = Atomic.Loc.get [%atomic.loc p.live.word_unmaps] in
-  n > 0 && (record_held l q p n || hold_word l q p)
-
-(* Takes the first device off {!Dev.unmapped}: the list it headed, or [] once
-   the list is empty. *)
-let rec take_unmapped () =
-  match Atomic.get Dev.unmapped with
-  | [] -> []
-  | _ :: rest as l ->
-      if Atomic.compare_and_set Dev.unmapped l rest then l else take_unmapped ()
-
-let give_word () = function
-  | p :: _ ->
-      (match p.live.word_region with
-      | Some (Region { m; h; r = Some r; _ }) ->
-          let module D = (val m) in
-          ignore (Dev.give_uncounted p Dev.Any D.free h r : Dev.given)
-      | Some (Region { r = None; _ }) | None -> ());
-      true
-  | [] -> true
-
-(* Gives back the unmapped words one at a time, each taken and freed with the
-   thread's signals blocked ([Dev.batch]). A device whose slot was freed has
-   stopped, so its driver is called at once, and its word is no object it
-   counts. A word is taken off the list before its free, so a free that raises
-   reaches the drain's caller and the word is not freed again
-   ({!Rig_edge.Driver}); the rest wait for the next drain. *)
-let give_words () =
-  if Atomic.get Dev.unmapped != [] then
-    Dev.batch take_unmapped give_word () ~stop:[]
-
-(* A mapping of a word whose pair is not decided waits among its device's
-   pending releases at [at_stop], which only its stop's drain reaches. *)
-let at_stop = max_int
-
-(* Under [d]'s lock: records [m], [d]'s mapping of [p]'s word about to be
-   made, among [d]'s pending releases until its stop, with one of [p]'s word
-   unmaps, unless [p]'s unmaps ended: whether it recorded it. The queue is
-   made first, and the unmap's count and the store that records it are one
-   step. Raises [Lost] once [d]'s stop returned, as its drain may have given
-   back its pending releases. *)
-let record_word_locked (d, ((_, p) as m)) =
-  let l = d.live in
-  if Dev.stop_returned d then Dev.raise_lost d;
-  hold_word l (insert l.pending at_stop (Unmap_word m)) p
-
-let record_word d m = Dev.protect d record_word_locked (d, m)
-
-(* The queue [q] without the release [Unmap_word m]. *)
-let without (front, back) m =
-  let other = function _, Unmap_word m' -> m' != m | _ -> true in
-  (List.filter other front, List.filter other back)
-
-(* Under [d]'s lock: takes [m] out of [d]'s pending releases, whether it was
-   there. *)
-let take_word_map ((d : device), m) =
-  let l = d.live in
-  let front, back = l.pending in
-  let there = function _, Unmap_word m' -> m' == m | _ -> false in
-  (List.exists there front || List.exists there back)
-  && begin
-    let front, back = without l.pending m in
-    l.pending <- (if front == [] then (List.rev back, []) else (front, back));
-    true
-  end
-
-let settled_words d made retired =
-  let l = d.live in
-  let q = match made with Some m -> without l.pending m | None -> l.pending in
-  let q = if fst q == [] then (List.rev (snd q), []) else q in
-  match retired with
-  | Some r -> insert q (Dev.next_value d) (Unmap_word r)
-  | None -> q
-
 external reraise : exn -> 'a = "%reraise"
-
-(* Gives back [d]'s mapping [r] of [p]'s word now, or later ([waits]). A
-   free that raises is not run again ([Dev.give]), so [p]'s count drops
-   before the exception passes on, with nothing allocated first. *)
-let unmap_word d ((r, p) as m) : Dev.given =
-  match free_region d r with
-  | Given ->
-      Dev.word_unmapped p;
-      Given
-  | Later -> waits d (Unmap_word m) Later
-  | exception e ->
-      Dev.word_unmapped p;
-      reraise e
-
-let word_map_of x = Dev.protect (fst x) take_word_map x
-
-let unmap_taken (d, m) (_ : bool) =
-  ignore (unmap_word d m : Dev.given);
-  false
-
-(* Gives back [d]'s mapping [m] of a word that [record_word] recorded, if
-   [d]'s stop's drain did not take it first, taken and given back with the
-   thread's signals blocked ([Dev.batch]). *)
-let drop_word d m = Dev.batch word_map_of unmap_taken (d, m) ~stop:false
 
 (* Returns the host memory [keep] to the host's heap now, where its collection
    would: a view that outlives it holds the bytes until its own. The caller's
@@ -796,6 +685,7 @@ let give_back (e : entry) : Dev.given =
   let d = e.owner in
   let given =
     match e.backing with
+    | Driver_memory { region; _ } when is_word d region -> free_word d region
     | Driver_memory { region; _ } ->
         (* An entry counts from its record on, made or not. *)
         if made region then free_region d region else Dev.gave d
@@ -814,30 +704,82 @@ let give_back (e : entry) : Dev.given =
       Given
   | Later -> waits d (Give e) Later
 
-(* Releases the mapping [mp] now if its mapper ran all the work submitted so
-   far, which is then all that could use it, and is [Later] if not. An
-   orphaned device maps its parent's copy of the memory, never the child's:
-   the child is done with it without calling its driver. *)
-let unmap_now mp : Dev.given =
-  let d = mp.on in
-  let v = Dev.submitted d in
-  if Dev.orphaned d then Given
-  else if (Dev.is_lost d && not (Dev.stopped d)) || Dev.word d < v then Later
-  else free_region d mp.map
+(* The value up to which [d]'s releases are due: [d]'s word, none while it is
+   lost and not Stopped, and all once it is Stopped, since it runs nothing, also
+   no submit it never gave a value. *)
+let due_at d =
+  if not (Dev.is_lost d) then Dev.word d
+  else if Dev.stopped d then max_int
+  else -1
 
 (* Notes one of [e]'s unmaps done, and gives [e] back after the last. *)
 let entry_unmapped (e : entry) : Dev.given =
   if Atomic.Loc.fetch_and_add [%atomic.loc e.unmaps] (-1) = 1 then give_back e
   else Given
 
-(* Gives back [d]'s mapping [r] of [e] now, or later ([waits]). Memory counts
-   its mappings and goes back to its driver at the last unmap: until then a
-   mapper's driver may still name its pages, and a driver that maps host
-   memory by its address would hand them to new memory at that address. *)
+(* Timeline words as memory *)
+
+(* Under [p]'s lock: [p]'s word as [p]'s memory, made at the first use. Its
+   budget counts none of it. *)
+let word_memory_locked p =
+  let l = p.live in
+  match (l.word_memory, l.word_region) with
+  | None, Some region ->
+      let at = locate region in
+      let e =
+        entry ~room:0 p
+          (Driver_memory { memory = Pinned; region; location = at })
+          8 0
+      in
+      let mem = make ?host:at.host ?address:at.address ~handle:at.handle p e in
+      l.word_memory <- Some (whole_of mem);
+      l.word_memory
+  | made, _ -> made
+
+let word_memory p = Dev.protect p word_memory_locked p
+
+(* Takes the first device off {!Dev.leaving}: the list it headed, or [] once the
+   list is empty. *)
+let rec take_leaving () =
+  match Atomic.get Dev.leaving with
+  | [] -> []
+  | _ :: rest as l ->
+      if Atomic.compare_and_set Dev.leaving l rest then l else take_leaving ()
+
+(* Takes a device that left its slot off {!Dev.leaving} and drops the unmap that
+   kept its word, its driver's own, while it held the slot: the word goes back
+   now, or at its last mapping's. No read meets a freed word: rig reads it only
+   while its device holds the slot ({!Dev.word}), and a mapping is added under
+   the device's lock, which this takes after the slot is free, only while it
+   holds the slot ([add_map]). Is the mappings left of the word. The caller
+   blocks the thread's signals: a device enters the list once, so an exception
+   between the take and the drop would keep the word for good. A free that
+   raises reaches the drain's caller, and the word is not freed again. *)
+let let_go_next () =
+  match take_leaving () with
+  | p :: _ -> (
+      match word_memory p with
+      | Some b ->
+          let e = b.mem.alloc.entry in
+          ignore (entry_unmapped e : Dev.given);
+          e.maps
+      | None -> [])
+  | [] -> []
+
+(* Gives back [d]'s mapping [r] of [e] now, or later ([waits]): the answer is of
+   the mapping, and [e] waits on its owner's queue if it must. Memory counts its
+   mappings and goes back to its driver at the last unmap: until then a mapper's
+   driver may still name its pages, and a driver that maps host memory by its
+   address would hand them to new memory at that address. A free that raises is
+   not run again, and counts as an unmap. *)
 let give d r e : Dev.given =
   match free_region d r with
   | Given -> entry_unmapped e
   | Later -> waits d (Unmap (r, e)) Later
+  | exception x ->
+      let bt = Printexc.get_raw_backtrace () in
+      ignore (entry_unmapped e : Dev.given);
+      Printexc.raise_with_backtrace x bt
 
 (* The keys of mappings in their devices' tables. *)
 let map_ids = Atomic.make 0
@@ -855,11 +797,14 @@ let forget_note (d, id) =
 let rec release_maps (e : entry) = function
   | [] -> ()
   | mp :: maps ->
-      (match unmap_now mp with
-      | Given -> ignore (entry_unmapped e : Dev.given)
-      | Later ->
-          ignore (waits mp.on (Unmap (mp.map, e)) Later : Dev.given));
-      Dev.protect mp.on forget_note (mp.on, mp.id);
+      let d = mp.on in
+      (* An orphaned device maps its parent's copy of the memory, never the
+         child's: the child is done with it without calling its driver. *)
+      let v = Dev.submitted d in
+      if Dev.orphaned d then ignore (entry_unmapped e : Dev.given)
+      else if due_at d < v then defer d (Unmap (mp.map, e))
+      else ignore (give d mp.map e : Dev.given);
+      Dev.protect d forget_note (d, mp.id);
       release_maps e maps
 
 (* A mapping belongs to whichever call takes it out of [e.maps] under the
@@ -881,20 +826,35 @@ let free_entry (e : entry) =
   release_maps e maps;
   entry_unmapped e
 
-(* Under [e]'s owner's lock: ends a hold of [mp], and takes [mp] out of [e]'s
-   mappings once no lease holds it and rig does not keep it: whether it took
-   it. A mapping that [e]'s free or its device's stop took is [e]'s no
+(* Under [e]'s owner's lock: takes [mp] out of [e]'s mappings: whether it was
+   there. A mapping that [e]'s free or its device's stop took is [e]'s no
    more. *)
-let end_hold_locked ((e : entry), mp) =
+let take_back ((e : entry), mp) =
   List.memq mp e.maps
   && begin
-    mp.holds <- mp.holds - 1;
-    mp.holds = 0 && (not mp.kept)
-    && begin
-      e.maps <- List.filter (fun mp' -> mp' != mp) e.maps;
-      true
-    end
+    e.maps <- List.filter (fun mp' -> mp' != mp) e.maps;
+    true
   end
+
+(* Takes [d]'s mapping [mp] of [e] out of [d]'s table, then out of [e], and
+   gives it back if [e] still held it: a refused mapping, one that lost the
+   race, or a Stopped [d]'s. A mapping still in [e] goes with [e]'s free; a note
+   left behind would keep host memory's bytes from the collector until [d]'s
+   stop. The thread's signals are blocked: between the take out of [e] and the
+   give, an exception would keep [e]'s memory from its driver for good, by [e]'s
+   count of mappings. *)
+let drop_map d (e : entry) mp =
+  Dev.masked @@ fun () ->
+  Dev.protect d forget_note (d, mp.id);
+  if Dev.protect e.owner take_back (e, mp) then
+    ignore (give d mp.map e : Dev.given)
+
+(* Under [e]'s owner's lock: ends a hold of [mp], and takes [mp] out of [e]'s
+   mappings once no lease holds it and rig does not keep it: whether it took
+   it. *)
+let end_hold_locked ((e : entry), mp) =
+  mp.holds <- mp.holds - 1;
+  mp.holds = 0 && (not mp.kept) && take_back (e, mp)
 
 (* The entry of the lease's mapping [mp], which the hold ended took out of its
    mappings if it was the last, or [no_entry]. *)
@@ -1507,88 +1467,32 @@ let run_pending d : pending -> Dev.given = function
               if Dev.protect !code.owner cache_code !code then Given
               else free_entry !code
           | Linked _ -> Given))
-  | Unmap_word m -> unmap_word d m
   | Let_go _ ->
       let_go ();
       Dev.gave d
   | Unhold (w, mp) -> end_hold d w mp
 
-(* A walk of a Stopped device's mappings ([give_maps]): the device, and the
-   keys of the entries it maps that the walk has yet to take. *)
-type mappings = { by : device; mutable ids : int list }
+(* Under [d]'s lock: takes [d]'s pairs. *)
+let take_pairs l =
+  let pairs = l.pairs in
+  l.pairs <- [||];
+  pairs
 
-let undecided = { occupant = -1; way = -1; word_map = None }
+(* Ends the leases that the Stopped [d]'s pairs hold of other devices' words, as
+   their collection would. *)
+let end_pairs d =
+  if Array.length d.live.pairs > 0 then
+    Array.iter
+      (function
+        | { through = Some { mem = { lease = Lease l; _ }; _ }; _ } ->
+            token_link l.lease_token
+        | _ -> ())
+      (Dev.protect d take_pairs d.live)
 
-(* The first of [pairs] from [i] that holds a mapping, or [-1]. *)
-let rec first_mapped pairs i =
-  if i >= Array.length pairs then -1
-  else if Option.is_some (Array.unsafe_get pairs i).word_map then i
-  else first_mapped pairs (i + 1)
-
-(* Under [x.by]'s lock: takes the mapping of its first pair that holds one,
-   as a release, emptying its cell, or empties its pairs after the last and
-   is [no_pending]. *)
-let pop_pair_map x =
-  let l = x.by.live in
-  match first_mapped l.pairs 0 with
-  | -1 ->
-      l.pairs <- [||];
-      no_pending
-  | i ->
-      let p = Unmap_word (Option.get l.pairs.(i).word_map) in
-      l.pairs.(i) <- undecided;
-      p
-
-let mapped_ids l = Int_map.fold (fun id _ ids -> id :: ids) l.mapped []
-
-(* Takes the entry [id] out of those [d] maps, with [d]'s mapping of it, if
-   it is there. *)
-let pop_mapped (d, id) =
-  match Int_map.find_opt id d.live.mapped with
-  | Some _ as found ->
-      forget_note (d, id);
-      found
-  | None -> None
-
-(* Takes [mp] back out of [e]'s mappings: whether it was there. *)
-let take_back ((e : entry), mp) =
-  List.memq mp e.maps
-  && begin
-    e.maps <- List.filter (fun mp' -> mp' != mp) e.maps;
-    true
-  end
-
-(* The mapping of the first entry of [x.ids] that [x.by] still maps and
-   whose mapping the entry still holds, taken out of both, as a release, or
-   [no_pending]. The release is made before the entry's take. *)
-let rec take_mapped x =
-  match x.ids with
-  | [] -> no_pending
-  | id :: rest -> (
-      x.ids <- rest;
-      match Dev.protect x.by pop_mapped (x.by, id) with
-      | Some ((e, mp) as taken) ->
-          let p = Unmap (mp.map, e) in
-          if Dev.protect e.owner take_back taken then p else take_mapped x
-      | None -> take_mapped x)
-
-let pairs_of x = Dev.protect x.by pop_pair_map x
-
-let give_mapping x p =
-  ignore (run_pending x.by p : Dev.given);
-  true
-
-(* Gives back the Stopped [d]'s mappings of words and of memory that
-   outlives it, one at a time, each taken and given back with the thread's
-   signals blocked ([Dev.batch]): an asynchronous exception the mask holds
-   off lands between two, and the next drain finds the rest. A Stopped
-   device's pairs change no more ({!Submission}), so the walk over them
-   ends. *)
+(* Gives back the Stopped [d]'s mappings of memory that outlives it. *)
 let give_maps d =
-  let x = { by = d; ids = [] } in
-  Dev.batch pairs_of give_mapping x ~stop:no_pending;
-  x.ids <- Dev.protect d mapped_ids d.live;
-  Dev.batch take_mapped give_mapping x ~stop:no_pending
+  let mapped l = Int_map.fold (fun _ m ms -> m :: ms) l.mapped [] in
+  List.iter (fun (e, mp) -> drop_map d e mp) (Dev.protect d mapped d.live)
 
 (* Moves what became due: retiring memory no bigarray reads and whose uses
    are reached enters the cache, or is freed if [d] is lost and counts as
@@ -1615,46 +1519,12 @@ let take_due ((d : device), w) =
       p
   | _ -> no_pending
 
-(* The value up to which [d]'s releases are due: [d]'s word, none while it
-   is lost and not Stopped, and all once it is Stopped, since it runs
-   nothing, also no submit it never gave a value. *)
-let due_at d =
-  if not (Dev.is_lost d) then Dev.word d
-  else if Dev.stopped d then max_int
-  else -1
-
-(* Under [d]'s lock: takes the first of [d]'s retired mappings among its
-   pending releases whose value [w] reached, and leaves the others in
-   order, or is [no_pending]. *)
-let take_word ((d : device), w) =
-  let l = d.live in
-  let front, back = l.pending in
-  let rec take before = function
-    | (v, _) :: _ when v > w -> no_pending
-    | (_, (Unmap_word _ as p)) :: rest ->
-        l.pending <- (List.rev_append before rest, []);
-        p
-    | release :: rest -> take (release :: before) rest
-    | [] -> no_pending
-  in
-  take [] (if back == [] then front else front @ List.rev back)
-
 let due_of x = Dev.protect (fst x) take_due x
-let word_of x = Dev.protect (fst x) take_word x
 
 (* Runs [d]'s release [p]: whether it went back, so that a walk of [d]'s
    releases goes on. *)
 let run_one ((d : device), _) p =
   match run_pending d p with Given -> true | Later -> false
-
-(* Gives back [d]'s retired mappings of words whose waits its queue passed,
-   one at a time, as [run_due] runs releases, and runs none of its other
-   releases. A mapping that does not go back ends the walk: it waits again,
-   since [d] was lost after [w] was read and nothing more of it goes back
-   until its stop. *)
-let give_retired d =
-  if fst d.live.pending != [] then
-    Dev.batch word_of run_one (d, due_at d) ~stop:no_pending
 
 (* Unloads [d]'s image [l] now, then gives back its code memory, or does both
    later ([waits]). *)
@@ -1723,10 +1593,12 @@ let run_hook () = Option.iter (fun f -> f ()) (Atomic.exchange draining None)
 
 (* A lost device's memory returns once it has stopped, when it also gives up its
    own count: its slot is free once it owes nothing more ({!Dev.paid}). Every
-   drain gives back the words that lost their last mapping, and first releases
-   the holds collected and drains the devices whose stop returned and that have
-   something to drain: no call on them is due, as a program makes none on a
-   device it closed. *)
+   drain first releases the holds collected and drains the devices whose stop
+   returned and that have something to drain: no call on them is due, as a
+   program makes none on a device it closed. It ends by letting go of the words
+   of the devices that left their slots, and drains the devices that map them:
+   one that only submits has no other call that gives back its mappings of the
+   words of the slot's earlier devices. *)
 let rec drain d = if has_work d then drain_steps d
 
 (* Whether [drain d] has anything to do: every condition its steps act on,
@@ -1738,7 +1610,7 @@ and has_work d =
   lists_due hold_list l.release
   || l.nretiring <> 0
   || fst l.pending != []
-  || Atomic.get Dev.unmapped != []
+  || Atomic.get Dev.leaving != []
   || not (Dev.is_live d)
 
 and drain_steps d =
@@ -1747,11 +1619,29 @@ and drain_steps d =
   if ended_linked () then drain_every_ended ();
   if Dev.orphaned d then forget d
   else begin
-    if Dev.is_lost d && Dev.stopped d then release_staging d;
+    if Dev.is_lost d && Dev.stopped d then begin
+      release_staging d;
+      end_pairs d
+    end;
     if Dev.is_lost d || not (idle d.live) then drain_own d;
     if Dev.stop_returned d then Dev.protect d Dev.vacate d;
-    give_words ()
+    let_go_words ()
   end
+
+(* Lets go of the word of each device on {!Dev.leaving}, one at a time, then
+   drains the devices that map it. *)
+and let_go_words () =
+  if Atomic.get Dev.leaving != [] then begin
+    drain_mappers (Dev.masked let_go_next);
+    let_go_words ()
+  end
+
+(* A function of its own, so a close builds no closure. *)
+and drain_mappers = function
+  | [] -> ()
+  | mp :: maps ->
+      drain mp.on;
+      drain_mappers maps
 
 and drain_ended d = if Dev.stop_returned d && not (idle d.live) then drain d
 
@@ -1900,11 +1790,12 @@ let rounds = 4
 
 (* Whether the bytes [e] gives back count in the budget of [pool], the host or a
    device: its own memory's, or those of the host's bigarray it keeps, which a
-   device borrowed. *)
+   device borrowed. A timeline word holds no room. *)
 let charged pool (e : entry) =
   match (entry_budget e, e.backing) with
-  | Device_budget, _ -> e.owner == pool
-  | Host_budget, _ | No_budget, Kept (Heap _) -> Dev.is_host pool
+  | Device_budget, _ -> e.room > 0 && e.owner == pool
+  | Host_budget, _ -> e.room > 0 && Dev.is_host pool
+  | No_budget, Kept (Heap _) -> Dev.is_host pool
   | No_budget, _ -> false
 
 (* What devices hold of the memory charged to a budget: the bytes they cache,
@@ -1939,7 +1830,7 @@ let held_by ((d : device), pool, held) =
     match p with
     | Free e | Give e | Unmap (_, e) -> add back e points
     | Unload (Loaded { code; _ }) -> add back !code points
-    | Unload (Linked _) | Unmap_word _ | Let_go _ | Unhold _ -> back
+    | Unload (Linked _) | Let_go _ | Unhold _ -> back
   in
   let retiring back e =
     if viewed e || not (charged pool e) then back
@@ -2579,19 +2470,36 @@ let[@poll error] counted_map (e : entry) maps =
   ignore (Atomic.Loc.fetch_and_add [%atomic.loc e.unmaps] 1 : int);
   e.maps <- maps
 
-(* Counts [mp] in [e] and adds it to [e]'s mappings. The list is made
-   first. *)
-let add_map ((e : entry), mp) = counted_map e (mp :: e.maps)
-
-(* Notes [mp], [d]'s mapping of [e], among [d]'s, unless [d]'s stop returned,
-   whose drains may have given back its mappings already: whether it noted
-   it. *)
-let note_mapped (d, (e : entry), mp) =
-  (not (Dev.stop_returned d))
+(* Counts [mp] in [e] and adds it to [e]'s mappings, unless [e]'s owner left its
+   slot, after which its own word may be gone: whether it added it. Other memory
+   keeps its owner's slot. The list is made first. *)
+let add_map ((e : entry), mp) =
+  (not (Dev.left e.owner))
   && begin
-    d.live.mapped <- Int_map.add mp.id (e, mp) d.live.mapped;
+    counted_map e (mp :: e.maps);
     true
   end
+
+(* Notes [mp], [d]'s mapping of [e], among [d]'s. Raises [Lost] once [d]'s stop
+   returned, whose drains may have given back its mappings already. *)
+let note_mapped (d, (e : entry), mp) =
+  if Dev.stop_returned d then Dev.raise_lost d;
+  d.live.mapped <- Int_map.add mp.id (e, mp) d.live.mapped
+
+(* Records [mp], [d]'s mapping of [e] about to be made, in [e] and on [d]:
+   whether [e] takes one ([add_map]). The thread's signals are blocked: a
+   timeline word goes back once its mappings have, so one recorded in [e] alone,
+   which no stop finds, would keep the word for good. *)
+let record_map d (e : entry) mp =
+  Dev.masked @@ fun () ->
+  Dev.protect e.owner add_map (e, mp)
+  &&
+  match Dev.protect d note_mapped (d, e, mp) with
+  | () -> true
+  | exception x ->
+      let bt = Printexc.get_raw_backtrace () in
+      drop_map d e mp;
+      Printexc.raise_with_backtrace x bt
 
 (* What became of a mapping once made: located, beaten by another mapping
    of its device, which it then gives back, or taken out of its memory's
@@ -2677,34 +2585,14 @@ let peer_memory d (a : alloc) =
   | Driver _ -> a.owner.key = d.key
   | Host | Io -> false
 
-(* Takes [d]'s note of [mp] out of [d]'s table, then [mp] out of [e]'s
-   mappings, as a drain takes them ([take_mapped]): whether [e] still held
-   it. A mapping still in [e] goes with [e]'s free; a note left behind would
-   keep host memory's bytes from the collector until [d]'s stop. *)
-let back_of (d, (e : entry), mp) =
-  Dev.protect d forget_note (d, mp.id);
-  Dev.protect e.owner take_back (e, mp)
-
-let give_map (d, e, mp) (_ : bool) =
-  ignore (give d mp.map e : Dev.given);
-  false
-
-(* Takes [d]'s mapping [mp] of [e] out of [d] and [e], and gives it back if
-   [e] still held it: a refused mapping, or one that lost the race. The takes
-   and the give run with the thread's signals blocked ([Dev.batch]): between
-   the take out of [e] and the give, an exception would keep [e]'s memory
-   from its driver for good, by [e]'s count of mappings. *)
-let drop_map d e mp = Dev.batch back_of give_map (d, e, mp) ~stop:false
-
 (* [d]'s new mapping of the allocation [a], whose host address is [host] or
    [-1], taken for [how], or the driver's refusal. It is recorded before the
-   driver's call that makes it: counted in the memory and added to its
-   mappings, which the memory's free gives back, then noted on [d] unless
-   [d]'s stop returned, which [d]'s drain once it is Stopped gives back. An
-   exception from then on leaves it to those. Once made it is located, and
-   serves borrows, unless [d]'s stop's drain gave it back meanwhile, which
-   loses [d]; of two that [d] made at once, the one located second is given
-   back. *)
+   driver's call that makes it ([record_map]): the memory's free gives it back,
+   or [d]'s drain once [d] is Stopped. An exception takes the records back if
+   the call made nothing, as one a loss refused, and otherwise leaves the
+   mapping to those. Once made it is located, and serves borrows, unless [d]'s
+   stop's drain gave it back meanwhile, which loses [d]; of two that [d] made at
+   once, the one located second is given back. *)
 let map_new d (a : alloc) host how : mapping Rig_edge.mapping =
   let e = a.entry in
   (* Memory of a device of [d]'s driver maps as a peer's; other memory the
@@ -2729,31 +2617,22 @@ let map_new d (a : alloc) host how : mapping Rig_edge.mapping =
           kept = false;
         }
       in
-      Dev.protect a.owner add_map (e, mp);
-      if not (Dev.protect d note_mapped (d, e, mp)) then begin
-        drop_map d e mp;
-        Dev.raise_lost d
-      end;
-      (match make () with
-      | () -> ()
+      match if record_map d e mp then make () with
       | exception x ->
-          (* A call that made nothing, such as one a loss refused, takes its
-             record back now. *)
           let bt = Printexc.get_raw_backtrace () in
           if not (made region) then drop_map d e mp;
-          Printexc.raise_with_backtrace x bt);
-      if not (made region) then begin
-        drop_map d e mp;
-        refusal region
-      end
-      else
-        let l = locate region in
-        match Dev.protect a.owner settle_map (e, mp, l, how) with
-        | Located -> Maps mp
-        | Beaten other ->
-            drop_map d e mp;
-            Maps other
-        | Taken -> Dev.raise_lost d)
+          Printexc.raise_with_backtrace x bt
+      | () when not (made region) ->
+          drop_map d e mp;
+          refusal region
+      | () -> (
+          let l = locate region in
+          match Dev.protect a.owner settle_map (e, mp, l, how) with
+          | Located -> Maps mp
+          | Beaten other ->
+              drop_map d e mp;
+              Maps other
+          | Taken -> Dev.raise_lost d))
 
 (* [d]'s mapping of the allocation [a], whose host address is [host] or [-1],
    taken for [how]: the one [d] has, which every lease and keep of the
@@ -2907,75 +2786,57 @@ let rec mapped d (a : alloc) host how ~ladder ~retried =
       if Dev.is_lost d then Dev.raise_lost d;
       mapped d a host how ~ladder ~retried:true
 
-(* It builds the buffer itself, so a borrow allocates no option of its
-   memory record. *)
-let borrow d b =
-  let m = b.mem and at = b.offset and n = b.length in
+(* [b] as [d] reaches it with no mapping, over [a], taken for [how]. *)
+let unmapped how (b : buffer) a d ~host ~address ~handle =
+  let lease =
+    match how with Hold -> lease b.offset b.length | Keep -> Unleased
+  in
+  Some { b with mem = memory_of ~lease a d ~host ~address ~handle }
+
+(* [b] as [d] reaches its allocation. Through a mapping it is taken for [how],
+   and a [Hold] comes with a lease of [b]'s bytes where another device owns
+   them. [None] where [d] cannot map it, or its driver refuses. *)
+let reached d (b : buffer) how ~ladder =
+  let m = b.mem in
   let a = m.alloc in
   if empty_io d a then
-    let addr = ba_address empty in
-    let lease = lease at n in
-    Some
-      { b with mem = memory_of ~lease a d ~host:addr ~address:addr ~handle:0n }
+    let at = ba_address empty in
+    unmapped how b a d ~host:at ~address:at ~handle:0n
   else
     let host = host_of a in
     match reach d a host with
     | Cannot -> None
     | Itself -> if m.dev == d then Some b else Some { b with mem = owned a }
-    | At_host ->
-        let lease = lease at n in
-        Some
-          { b with mem = memory_of ~lease a d ~host ~address:host ~handle:0n }
+    | At_host -> unmapped how b a d ~host ~address:host ~handle:0n
     | Addressed ->
-        let lease = lease at n and handle = Nativeint.of_int host in
-        Some { b with mem = memory_of ~lease a d ~host ~address:host ~handle }
-    | Empty ->
-        let lease = lease at n in
-        Some { b with mem = memory_of ~lease a d ~host ~address:0 ~handle:0n }
+        unmapped how b a d ~host ~address:host ~handle:(Nativeint.of_int host)
+    | Empty -> unmapped how b a d ~host ~address:0 ~handle:0n
     | Map -> (
         if a.entry == no_entry then ensure_entry a;
         (* A borrow of host memory keeps its host address: it is host memory,
            which the host copies. *)
-        match mapped d a host Hold ~ladder:true ~retried:false with
+        match mapped d a host how ~ladder ~retried:false with
         | None -> None
         | Some mp ->
-            let lease = mapped_lease d a mp at n in
+            let lease =
+              match how with
+              | Hold -> mapped_lease d a mp b.offset b.length
+              | Keep -> Unleased
+            in
             Some
               {
                 b with
                 mem = memory_of ~lease a d ~host ~address:mp.at ~handle:mp.by;
               })
 
-(* [d]'s reach of [m]'s allocation through a mapping rig keeps until the
-   memory returns, made if [d] has none: [None] where [d] cannot map it, or
-   its driver refuses, with the ladder's raise for room if [ladder]. *)
-let kept_reach d m ~ladder =
-  let a = m.alloc in
-  let host = host_of a in
-  match reach d a host with
-  | Cannot -> None
-  | Itself -> Some (if m.dev == d then m else owned a)
-  | At_host ->
-      Some (memory_of ~lease:Unleased a d ~host ~address:host ~handle:0n)
-  | Addressed ->
-      let handle = Nativeint.of_int host in
-      Some (memory_of ~lease:Unleased a d ~host ~address:host ~handle)
-  | Empty -> Some (memory_of ~lease:Unleased a d ~host ~address:0 ~handle:0n)
-  | Map -> (
-      if a.entry == no_entry then ensure_entry a;
-      match mapped d a host Keep ~ladder ~retried:false with
-      | None -> None
-      | Some mp ->
-          Some
-            (memory_of ~lease:Unleased a d ~host ~address:mp.at ~handle:mp.by))
-
+let borrow d b = reached d b Hold ~ladder:true
+let reach_word d b = reached d b Hold ~ladder:false
+let reach_kept d b = reached d b Keep ~ladder:false
+let staging d b = reached d b Keep ~ladder:true
 let end_lease t = token_link t
 
-let reach_kept d m = kept_reach d m ~ladder:false
-let staging d m = kept_reach d m ~ladder:true
-
-(* Whether the host pages [a]'s memory: the host's own, and a memory
-   device's, which it allocates from the host's. *)
+(* Whether the host pages [a]'s memory: the host's own, and a memory device's,
+   which it allocates from the host's. *)
 let paged (a : alloc) = Dev.is_host a.owner || a.owner.software
 
 (* Asks an io library to read ahead the bytes that a borrow on [d], a device

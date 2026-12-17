@@ -1675,17 +1675,24 @@ let[@inline never] leave_busy d =
 let[@inline never] drop d n = ignore (Sys.opaque_identity (B.create d n))
 
 (* Opens [name] as a device that holds what its stop's drain gives back, then
-   loses it to a fault: memory retiring behind work it has not run, a free
-   deferred until that work is done, memory in its cache, its mapping of a
-   producer's word, its mapping of a peer's memory that a borrow keeps, and one
-   whose borrow was collected. Is the device, its driver and the borrow it
-   keeps. *)
+   loses it to a fault: a word of its own, memory retiring behind work it has
+   not run, a free deferred until that work is done, memory in its cache, its
+   mapping of a producer's word, its mapping of a peer's memory that a borrow
+   keeps, and one whose borrow was collected. The process's first failure holds
+   its slot, and so its word, for good: one comes first. Is the device, its
+   driver and the only reference to the borrow it keeps. *)
 let lost_holding name =
+  if Rig.failure () = None then begin
+    let first, _ = P.open_ (fresh "first-failure") in
+    Rig.lose first "the process's first failure"
+  end;
   let producer, _ = P.open_ (fresh "producer") in
-  let d, p = P.open_ ~maps_host:false ~waits_on:[ `Host ] name in
+  let d, p =
+    P.open_ ~transport:true ~maps_host:false ~waits_on:[ `Host ] name
+  in
   let reads = linked producer d in
   Rig.Point.wait (once reads);
-  let kept = B.borrow d (B.create (peer ()) 64) in
+  let kept = ref (B.borrow d (B.create (peer ()) 64)) in
   ignore (Sys.opaque_identity (B.borrow d (B.create (peer ()) 64)));
   leave_busy d;
   drop d 64;
@@ -1705,7 +1712,8 @@ let lost_holding name =
    [n]-th poll point. Then the thread's mask is as before, a close ends the
    device, whose stop ran once, and once what it held has settled its driver
    holds nothing: neither its stop nor its drain left the stop claimed or leaked
-   what the device held. Is whether the run reached that poll point. *)
+   what the device held. Once its borrow is collected too, which kept its slot,
+   its word went back once. Is whether the run reached that poll point. *)
 let interrupt_stop how n =
   let at = Printf.sprintf ", interrupted from poll point %d" n in
   in_child at (fun () ->
@@ -1724,7 +1732,9 @@ let interrupt_stop how n =
       equal ~msg:"stops" int 1 (P.stops p);
       settle d;
       equal ~msg:"what its driver holds" (list int) [ 0; 0; 0; 0; 0 ] (held p);
-      ignore (Sys.opaque_identity kept);
+      kept := None;
+      settle d;
+      equal ~msg:"its word's frees" int 1 (P.word_frees p);
       reached)
 
 (* A producer opened in the slot of [last], closed first, with its driver, and
@@ -1750,11 +1760,10 @@ let take_once r =
 
 (* Runs a submit on a device whose queue waited on two producers of one slot,
    then a drain, interrupted from its [n]-th poll point. The device's last
-   submit before, on the second producer, replaced the slot's pair, and retired
-   its mapping of the first producer's word among its releases, which that
-   submit's end made due; the call's submit, on a third producer of the slot,
-   replaces the pair again, gives that mapping back, and retires the second's,
-   which the drain gives back. A mapping that the call made may return at the
+   submit before, on the second producer, replaced the slot's pair, whose borrow
+   of the first producer's word a collection ended; the call's submit, on a
+   third producer of the slot, replaces the pair again, and the drain gives the
+   first producer's mapping back. A mapping that the call made may return at the
    device's stop instead ({!Rig.section-errors}), so the checks follow the close
    of the device and of the producers: the thread's mask is as before, and once
    what they held has settled their drivers hold nothing, a mapping of a
@@ -1840,12 +1849,12 @@ let refusals () =
 
 (* Runs a submit on a device whose driver never maps a producer's word, waiting
    on a new producer's value, interrupted from its [n]-th poll point. rig
-   records the mapping among the device's releases, with one of the producer's
-   word unmaps, before the driver's call, and drops both once the driver
-   refused: the submit waits on the host. Then the thread's mask is as before,
-   and once the device and the producer closed and what they held settled, the
-   producer's word went back once: no unmap of it outlived them. Is whether the
-   run reached that poll point. *)
+   records the mapping in the word's memory and on the device before the
+   driver's call, and takes both back once the driver refused: the submit waits
+   on the host. Then the thread's mask is as before, and once the device and the
+   producer closed and what they held settled, the producer's word went back
+   once: no unmap of it outlived them. Is whether the run reached that poll
+   point. *)
 let interrupt_unmapped n =
   let at = Printf.sprintf ", interrupted from poll point %d" n in
   in_child at (fun () ->

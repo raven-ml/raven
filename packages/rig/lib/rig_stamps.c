@@ -766,7 +766,7 @@ value caml_rig_submit_begin(value v_s) {
 value caml_rig_submit_end(value v_c) {
   struct rig_call *c = Call_val(v_c);
   for (int k = 0; k < c->nslots; k++) c->slots[k].stamps = NULL;
-  c->npoints = c->nwaits = c->checks = 0;
+  c->npoints = c->nwaits = 0;
   atomic_store_explicit(&c->grows, NULL, memory_order_release);
   call_give(c);
   return Val_unit;
@@ -1043,7 +1043,7 @@ value caml_rig_call_collect(value v_s, value v_c) {
   if (s->nslotted > 0) set_copies(s, r);
   for (int k = 0; k < s->ncodes; k++)
     memcpy(args + s->codes[k].at, &s->codes[k].code, sizeof(uint64_t));
-  r->npoints = r->nwaits = r->checks = 0;
+  r->npoints = r->nwaits = 0;
   for (int k = 0; k < s->nfixed; k++)
     r->fixed[k] =
         add_memory(r, own, base, s->fixed[k].stamps, s->fixed[k].use);
@@ -1087,13 +1087,6 @@ value caml_rig_call_wait(value v_c, value v_producer, value v_at,
                                           (uint64_t)Long_val(v_value)};
   r->producers[r->nwaits] = Int_val(v_producer);
   r->nwaits++;
-  return Val_unit;
-}
-
-/* Notes that a wait of the call reads a word through a mapping its device
-   may give back, which its submit then checks ([record_waits]). */
-value caml_rig_call_check(value v_c) {
-  Call_val(v_c)->checks = 1;
   return Val_unit;
 }
 

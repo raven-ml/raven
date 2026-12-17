@@ -21,13 +21,12 @@
     loss ({!Rig.section-loss}).
 
     Any domain may call any function. A device's lock ({!protect}) guards the
-    mutable fields of its {!Def.live}. No driver call and no wait runs under
-    it but a lost device's read of a word of its driver's own ({!stopped})
-    and a read of its next value ({!next_value}), which waits for its C
-    mutex alone, and it is not reentrant. The host is never lost. The life
-    of a device from its loss to its stop, and what a fork does, are in
-    {!section-loss}. {!Rig.section-timeline} and {!Rig.section-loss} state
-    what timelines and a loss mean to a caller. *)
+    mutable fields of its {!Def.live}. No driver call and no wait runs under it
+    but a lost device's read of a word of its driver's own ({!stopped}), and it
+    is not reentrant. The host is never lost. The life of a device from its loss
+    to its stop, and what a fork does, are in {!section-loss}.
+    {!Rig.section-timeline} and {!Rig.section-loss} state what timelines and a
+    loss mean to a caller. *)
 
 open Def
 
@@ -242,9 +241,9 @@ val stopped : device -> bool
 
 val paid : device -> unit
 (** [paid d] counts one object less. At zero it frees [d]'s slot: [d] answers
-    from then on as it stood, a later open takes the slot, and [d] lets go of
-    its word ({!word_unmapped}). It runs no OCaml code before the slot is free.
-*)
+    from then on as it stood, a later open takes the slot, and the next drain
+    lets go of [d]'s word ({!leaving}). It runs no OCaml code before the slot is
+    free. *)
 
 val vacate : device -> unit
 (** [vacate d] gives up [d]'s own count, once, if [d] is Stopped, as {!paid}
@@ -254,14 +253,10 @@ val vacate : device -> unit
     for good. The caller holds [d]'s lock, under which a [d] whose stop has not
     returned thus still counts itself. *)
 
-val unmapped : device list Atomic.t
-(** [unmapped] holds the devices whose words of their drivers' own lost their
-    last mapping, which the next drain gives back ({!Memory.section-words}). *)
-
-val word_unmapped : device -> unit
-(** [word_unmapped p] takes one off the count of [p]'s word's mappings
-    ([word_unmaps] of {!Def.live}), and at [0], if the word is its driver's own,
-    leaves it to the next drain in {!unmapped}. *)
+val leaving : device list Atomic.t
+(** [leaving] holds the devices that left their slots and whose timeline words
+    are their drivers' own, whose words the next drain lets go of
+    ({!Memory.drain}). *)
 
 val answered : (device -> unit) ref
 (** [answered] is called with each device whose stop returned, by every {!close}
@@ -376,11 +371,8 @@ val still_ms : int
 val submitted : device -> int
 (** [submitted d] is {!Rig.submitted}[ d]. *)
 
-val next_value : device -> int
-(** [next_value d] is one past [d]'s last submitted value, read under [d]'s
-    C mutex, under which every submit checks its waits: every submit whose
-    check came before has a value at most this one. A device whose slot
-    passed on answers one past its final value. *)
+val left : device -> bool
+(** [left d] is whether [d] left its slot ({!section-owed}). *)
 
 val committed : device -> int
 (** [committed d] is the last value of [d] known committed, by {!commit} or

@@ -46,16 +46,15 @@
     {!Rig.section-reclaim} states the model a caller sees.
 
     Every driver's call that makes memory or code finds its record made: an
-    allocation's entry in its token or its image, a mapping in its memory's
-    list and its device's table, a mapping of a word among its device's
-    mappings or pending releases. So does a take of memory from the cache.
-    The call stores the driver's answer in the record as it is, allocating
-    nothing, before its count ends ({!Def.cell}), but the image a [Place]'s
-    function lays, which it wraps in an option inside the count
-    ({!Def.loading}). An asynchronous exception once the call
-    returned, such as the [Sys.Break] of a signal that came during the call,
-    leaves what the driver made where the frees that give it back find it. A
-    free skips a record whose call made nothing. *)
+    allocation's entry in its token or its image, and a mapping in its memory's
+    list and its device's table. So does a take of memory from the cache. The
+    call stores the driver's answer in the record as it is, allocating nothing,
+    before its count ends ({!Def.cell}), but the image a [Place]'s function
+    lays, which it wraps in an option inside the count ({!Def.loading}). An
+    asynchronous exception once the call returned, such as the [Sys.Break] of a
+    signal that came during the call, leaves what the driver made where the
+    frees that give it back find it. A free skips a record whose call made
+    nothing. *)
 
 open Def
 
@@ -185,6 +184,9 @@ val whole : int -> int
 (** [whole n] is [n] rounded up to a multiple of {!word}: the bytes rig asks
     a driver for, and counts in the host's budget, for [n] bytes. *)
 
+val whole_of : memory -> buffer
+(** [whole_of m] is the buffer over all of [m]. *)
+
 val locate : region -> Rig_edge.location
 (** [locate r] is where [r] lies, as its driver states it. Raises
     [Invalid_argument] if [r]'s driver did not make it. *)
@@ -309,76 +311,14 @@ val mark_reached : entry -> unit
 
 (** {1:borrows Mappings and borrows}
 
-    A borrow of an allocation on a device is a memory record of that device
-    over the allocation's lifetime. Where the device needs a mapping, the
-    first borrow makes it and later ones share it. The mapping is released
-    when the entry is freed ({!free_entry}) or once the device is Stopped
-    ({!drain}), whichever comes first, and the entry goes back to its driver
-    after its last mapping is released. A device's mapping of rig's array,
-    which its queue waits on, is released once the device is Stopped, and
-    its mapping of another device's word once its queue passed the waits
-    that may read it ({!section-words}). *)
-
-type making = { region : region; make : unit -> unit }
-(** The type for a mapping about to be made: its record, not yet {!made},
-    and the counted call that makes it. The caller keeps [region] where the
-    frees that give it back find it, then calls [make], which stores the
-    driver's answer in it before its count ends. *)
-
-val peer_making : device -> region -> making option
-(** [peer_making d r] makes [d]'s mapping of [r], a region of another device
-    of [d]'s driver, or is [None] for another driver's region. *)
-
-(** {2:words Mappings of words}
-
-    A device counts the mappings of its word that other devices hold, in
-    their pairs ({!Def.live.pairs}) or among their pending releases
-    ([Unmap_word] of {!Def.pending}), plus one until its slot is freed
-    ({!Def.live.word_unmaps}). A mapping waits among the pending releases
-    from before the driver's call that makes it until its pair is decided,
-    due only at its device's stop, and as a {e retired} mapping once a later
-    pair replaced it. A word of its driver's own goes back to the
-    driver at the first drain ({!drain}) after the count reached [0], when
-    no queue can wait on it: a submit gives back mappings of words, and must
-    not wait for a driver's free. *)
-
-val undecided : pair
-(** [undecided] is the pair of no device: its [occupant] is [-1], it waits
-    on the host and holds no mapping. *)
-
-val unmap_word : device -> region * device -> Dev.given
-(** [unmap_word d (r, p)] gives back [d]'s mapping [r] of [p]'s word now, then
-    {!Dev.word_unmapped}[ p], or later among [d]'s pending releases, once [d]
-    stopped. It is what {!Dev.give} answered. *)
-
-val record_word : device -> region * device -> bool
-(** [record_word d (r, p)] records [d]'s mapping [r] of [p]'s word, about to
-    be made, among [d]'s pending releases until [d]'s stop, with one of
-    [p]'s word unmaps, in one step, and is [false], recording nothing, once
-    [p]'s count reached [0]: [p] has stopped and its points are done.
-    Raises {!Dev.Lost} if [d]'s stop returned. *)
-
-val drop_word : device -> region * device -> unit
-(** [drop_word d m] takes the mapping [m] that {!record_word} recorded out
-    of [d]'s pending releases and gives it back ({!unmap_word}), unless
-    [d]'s stop's drain took it first. *)
-
-val settled_words :
-  device ->
-  (region * device) option ->
-  (region * device) option ->
-  (int * pending) list * (int * pending) list
-(** [settled_words d made retired] is [d]'s pending releases without
-    [made], if any, a mapping {!record_word} recorded, and with [retired],
-    if any, at {!Dev.next_value}[ d]: [retired] goes back once [d]'s queue
-    ran every submit that may wait through it. The caller holds [d]'s lock
-    for the call and for the store of the result. *)
-
-val give_retired : device -> unit
-(** [give_retired d] gives back [d]'s retired mappings whose value [d] reached,
-    up to the first that does not go back, and leaves its other pending
-    releases. It frees no memory, and leaves a word that loses its last mapping
-    to the next drain ({!Dev.word_unmapped}). *)
+    A borrow of an allocation on a device is a memory record of that device over
+    the allocation's lifetime. Where the device needs a mapping, the first
+    borrow makes it and later ones share it. The mapping is released when the
+    entry is freed ({!free_entry}) or once the device is Stopped ({!drain}),
+    whichever comes first, and the entry goes back to its driver after its last
+    mapping is released. A device's mapping of rig's array, which its queue
+    waits on, is released once the device is Stopped. A device that does not
+    reach the array waits on a word through a borrow of it ({!word_memory}). *)
 
 (** {1:leases Leases}
 
@@ -414,17 +354,27 @@ val borrow : device -> buffer -> buffer option
     driver still has no room. An io allocation borrows through its pages,
     and raises what asking for them raises. *)
 
-val reach_kept : device -> memory -> memory option
-(** [reach_kept d m] is [d]'s reach of [m]'s allocation, for a copy or a wait
+val word_memory : device -> buffer option
+(** [word_memory p] is [p]'s timeline word as [p]'s memory, or [None] for the
+    host and an io device. Once [p] left its slot it takes no new mapping, and a
+    word of its driver's own goes back with the last one. *)
+
+val reach_word : device -> buffer -> buffer option
+(** [reach_word d w] is [borrow] of all of [w], the {!word_memory} of another
+    device of [d]'s driver, but returns no memory where the driver has no room:
+    [None] then, where [d] cannot map it, and once that device left its slot. *)
+
+val reach_kept : device -> buffer -> buffer option
+(** [reach_kept d b] is [b] as [d] reaches its allocation, for a copy or a wait
     on rig's array of words, through [d]'s mapping, made if [d] has none and
     kept until the memory returns or [d] is Stopped, or as [borrow] reaches
     it with no mapping, with no lease. [None] where [d] cannot map it or its
     driver refuses. *)
 
-val staging : device -> memory -> memory option
-(** [staging d m] is {!reach_kept}[ d m] for [m], staging memory, whose
-    mapping on [d] returns memory as {!borrow} does when the driver has no
-    room. Raises {!Dev.Out_of_memory} if it still has none. *)
+val staging : device -> buffer -> buffer option
+(** [staging d b] is {!reach_kept}[ d b] for [b], staging memory, whose mapping
+    on [d] returns memory as {!borrow} does when the driver has no room. Raises
+    {!Dev.Out_of_memory} if it still has none. *)
 
 val paged : alloc -> bool
 (** [paged a] is whether the host pages [a]'s memory. It pages its own and a
@@ -462,14 +412,16 @@ val drain : device -> unit
     device whose stop returned and that a release reached since, on its release
     list or among its pending releases, since no call on such a device is due.
     It then moves [d]'s collected memory whose points are settled to its cache
-    or its driver, returns a Stopped device's cache and gives back its mappings
-    of other devices' memory and words, and runs the pending releases whose
-    value [d] reached, which let go of the values that [d]'s collected
-    submissions kept. On an orphaned device it only routes [d]'s release list
-    and lets go of the kept values pending on it, since its frees would call its
-    parent's driver. It may raise the exceptions of a driver's free, of [d] or
-    of another device it drains; a drain of the other devices that raises leaves
-    them to the next drain. *)
+    or among its pending releases, with a Stopped device's cache, gives back a
+    Stopped device's mappings of other devices' memory, and runs the pending
+    releases whose value [d] reached, which free memory and let go of the values
+    that [d]'s collected submissions kept. On an orphaned device it only routes
+    [d]'s release list and lets go of the kept values pending on it, since its
+    frees would call its parent's driver. Last it lets go of the timeline words
+    of the devices that left their slots since, where a word is its driver's
+    own, and drains the devices that map them. It may raise the exceptions of a
+    driver's free, of [d] or of another device it drains; a drain of the other
+    devices that raises leaves them to the next drain. *)
 
 val on_drain : (unit -> unit) -> unit
 (** [on_drain f] makes the next {!drain} that has anything to do call [f ()]

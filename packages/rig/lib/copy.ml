@@ -109,12 +109,10 @@ let fitting fn ~src ~dst boxes =
   if !empty = 0 then boxes
   else Array.of_list (List.filter has_bytes (Array.to_list boxes))
 
-(* The bytes of [b] from [at], [n] of them, as memory [m] holds them, [m]
-   being [b]'s memory or a borrow of it: [b] itself when they are all of it
-   in its own memory. *)
-let sub b m at n =
-  if m == b.mem && at = 0 && n = Buffer.length b then b
-  else { b with mem = m; offset = b.offset + at; length = n }
+(* The [n] bytes of [b] from [at]: [b] itself when they are all of it. *)
+let sub b at n =
+  if at = 0 && n = Buffer.length b then b
+  else { b with offset = b.offset + at; length = n }
 
 (* Transfers *)
 
@@ -307,25 +305,25 @@ let on_host_run fn ~into_half transfer src s dst t n =
   record ps src dst n start;
   on_host_done
 
-(* [m] as [d]'s copy engine takes it, or [None] for a copy through staging
+(* [b] as [d]'s copy engine takes it, or [None] for a copy through staging
    memory. A device of another machine takes this process's memory as it is, its
    driver carrying the bytes. Another device takes memory on it, its own or a
    borrow on it, and memory the host does not page, which it maps for copies
    until the memory returns. Memory the host pages it takes only through a
    borrow the copy names, so a copy locks none of it. *)
-let mine d m =
-  if (not (Dev.same_machine d Dev.host)) && local m then Some m
-  else if m.dev == d then Some m
-  else if Memory.paged m.alloc then None
-  else Memory.reach_kept d m
+let mine d b =
+  if (not (Dev.same_machine d Dev.host)) && local b.mem then Some b
+  else if b.mem.dev == d then Some b
+  else if Memory.paged b.mem.alloc then None
+  else Memory.reach_kept d b
 
 (* A copy of the run of [n] bytes from byte [s] of [src] to byte [t] of [dst] on
    [d]'s copy engine, which maps both, as [d]'s cached copy of one run. Its
    submit records it. *)
 let on_queue_run d src s dst t n =
-  match (d.live.copy_engine, mine d src.mem, mine d dst.mem) with
-  | Some _, Some sm, Some tm ->
-      Some (Submission.run_copy d ~src:(sub src sm s n) ~dst:(sub dst tm t n))
+  match (d.live.copy_engine, mine d src, mine d dst) with
+  | Some _, Some src, Some dst ->
+      Some (Submission.run_copy d ~src:(sub src s n) ~dst:(sub dst t n))
   | _ -> None
 
 (* [boxes] on [d]'s copy engine as one submission, or, where [d]'s driver takes
@@ -366,10 +364,8 @@ let on_queue d src dst boxes =
   | [| x |] when one_run x ->
       on_queue_run d src x.src_offset dst x.dst_offset (box_bytes x)
   | _ -> (
-      match (d.live.copy_engine, mine d src.mem, mine d dst.mem) with
-      | Some _, Some s, Some t ->
-          let src = { src with mem = s } and dst = { dst with mem = t } in
-          Some (run_boxes d src dst boxes)
+      match (d.live.copy_engine, mine d src, mine d dst) with
+      | Some _, Some src, Some dst -> Some (run_boxes d src dst boxes)
       | _ -> None)
 
 (* The device whose copy engine runs a transfer to or from [b]: [b]'s
@@ -665,8 +661,8 @@ let ready h =
    memory [d] cannot give ([Memory.staging]); a device's is no copy between
    the two. *)
 let half_on fn stage d b =
-  match Memory.staging d b.mem with
-  | Some m -> { b with mem = m }
+  match Memory.staging d b with
+  | Some b -> b
   | None when Dev.is_host stage -> raise (Dev.Out_of_memory (d, b.length))
   | None ->
       invalid_argf "Rig.%s: no device copies between %s and %s" fn d.name
@@ -1100,9 +1096,9 @@ let submit_copy ~src ~dst boxes =
    [d]'s cached copy of one run, or through staging memory where [d] does not
    map both sides. *)
 let queued_run fn d src dst n =
-  match (d.live.copy_engine, mine d src.mem, mine d dst.mem) with
-  | Some _, Some s, Some t ->
-      Submission.run_copy d ~src:(sub src s 0 n) ~dst:(sub dst t 0 n)
+  match (d.live.copy_engine, mine d src, mine d dst) with
+  | Some _, Some src, Some dst ->
+      Submission.run_copy d ~src:(sub src 0 n) ~dst:(sub dst 0 n)
   | _ -> undirected fn src dst [| row n |]
 
 (* [copy] under its claims, through its wait. The host's copy of one run builds
@@ -1275,9 +1271,8 @@ let fill_io fn b c =
    ([runner]), reading no memory: the fill's point. *)
 let fill_on_engine fn b c =
   let d = runner b in
-  match (d.live.copy_engine, mine d b.mem) with
-  | Some _, Some m when not (Dev.is_io d) ->
-      Submission.run_set d ~dst:{ b with mem = m } c
+  match (d.live.copy_engine, mine d b) with
+  | Some _, Some dst when not (Dev.is_io d) -> Submission.run_set d ~dst c
   | _ -> invalid_argf "Rig.%s: no device sets the bytes of %s" fn b.mem.dev.name
 
 (* A fill of [b], which the host does not move, under a read claim on it: the io

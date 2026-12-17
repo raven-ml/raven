@@ -89,7 +89,6 @@ external c_await_stop : c -> int -> bool = "caml_rig_await_stop"
    answers whether it freed the slot. *)
 external c_paid : c -> bool = "caml_rig_paid"
 external c_vacate : c -> device -> bool = "caml_rig_vacate"
-external c_next_value : c -> int = "caml_rig_next_value"
 external c_claim_own : c -> bool = "caml_rig_claim_own"
 external c_unclaim : c -> unit = "caml_rig_unclaim"
 external c_fail : string -> bool = "caml_rig_fail"
@@ -194,7 +193,7 @@ let make_device ~index ~name ~machine ~kind ~c ~arch ~bus ~queues ~copy_engine
       word;
       own;
       word_region;
-      word_unmaps = 1;
+      word_memory = None;
       fault;
       release = c_release c;
       lock = Lock.create ();
@@ -339,10 +338,8 @@ let word d =
 
 let committed d = c_committed d.live.c
 
-(* One past [d]'s last value, read under its C mutex: a value that every
-   submit whose waits were checked before it took, or will take ([+ 1] covers
-   the submit between its check and its value). *)
-let next_value d = c_next_value d.live.c
+(* Whether [d]'s slot passed on, or is free. *)
+let left (d : device) = d.index > 0 && c_word d.index d.opened < 0
 
 (* Locks *)
 
@@ -562,30 +559,23 @@ let stopped (d : device) =
 
 (* What a device owes *)
 
-(* The devices whose words of their drivers' own lost their last mapping, which
-   the next drain gives back: a submit gives back mappings of words, and must
-   not wait for a free, which CUDA's does for the GPU's running work. A device
-   enters once, after its slot was freed, and a drain that raises nothing
-   empties the list. *)
-let unmapped : device list Atomic.t = Atomic.make []
+(* The devices that left their slots and whose words are their drivers' own,
+   which the next drain lets go of: the call that frees a slot may be a
+   submit's, which must not wait for a free, as CUDA's waits for the GPU's
+   running work. A device enters once, when its slot is freed. *)
+let leaving : device list Atomic.t = Atomic.make []
 
-let rec push_unmapped p =
-  let l = Atomic.get unmapped in
-  if not (Atomic.compare_and_set unmapped l (p :: l)) then push_unmapped p
+let rec push_leaving p =
+  let l = Atomic.get leaving in
+  if not (Atomic.compare_and_set leaving l (p :: l)) then push_leaving p
 
-let word_unmapped p =
-  if
-    Atomic.Loc.fetch_and_add [%atomic.loc p.live.word_unmaps] (-1) = 1
-    && p.live.own
-  then push_unmapped p
-
-(* The call that frees [d]'s slot lets go of its word. *)
-let paid (d : device) = if c_paid d.live.c then word_unmapped d
+(* The call that frees [d]'s slot hands its word to the next drain. *)
+let paid (d : device) = if c_paid d.live.c && d.live.own then push_leaving d
 
 (* [stopped] raises the slot's word to a word of the driver's own, which the C
    call then reads. *)
 let vacate (d : device) =
-  if stopped d && c_vacate d.live.c d then word_unmapped d
+  if stopped d && c_vacate d.live.c d && d.live.own then push_leaving d
 
 (* Runs [d]'s stop if it is owed and no counted call runs on [d]. Only a close
    and an open of [d]'s name call it ([end_lost]), outside the calls that lost

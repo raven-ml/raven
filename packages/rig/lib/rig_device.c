@@ -830,21 +830,6 @@ value caml_rig_vacate(value v_d, value v_dev) {
   CAMLreturn(Val_bool(paid(d)));
 }
 
-/* One past [v_d]'s last value, read under its mutex, which every submit
-   checks its waits under ([record_waits]). At most one submit is between
-   that check and storing its value ([begin_turn]), and that value is at
-   most this one. A record whose slot passed on answers past its final
-   value. */
-value caml_rig_next_value(value v_d) {
-  struct rig_device *d = Device_val(v_d);
-  caml_enter_blocking_section_no_pending();
-  mu_lock(d);
-  uint64_t v = (owner(d) ? atomic_load(&d->line->submitted) : d->final) + 1;
-  mu_unlock(d);
-  caml_leave_blocking_section();
-  return Val_long((intnat)v);
-}
-
 /* The host's record, of index 0: never lost, with its driver, whose work
    runs at its hand-over and may take long. */
 value caml_rig_host_new(value v_name) {
@@ -1433,13 +1418,9 @@ static void drop_reached(struct rig_device *d) {
 /* Records the call [r]'s in-queue waits in [d]'s record, for spread, after
    dropping the entries [d]'s word shows reached ([drop_reached]), and
    refuses a wait for a point a lost device did not reach, of the slot's
-   device or an earlier one: [r]'s [producer] is then that point. A call
-   whose waits read words through mappings [d] may give back drops a wait
-   for a point already done, so the driver never reads its word: that word,
-   or [d]'s mapping of it, may be given back once [d] passed its next value
-   ([caml_rig_next_value]). The record grows here, to twice its entries,
-   and shrinks at a trim ([trim_record]): SUBMIT_NO_MEMORY if the host has
-   no memory for it. The mutex is held. */
+   device or an earlier one: [r]'s [producer] is then that point. The record
+   grows here, to twice its entries, and shrinks at a trim ([trim_record]):
+   SUBMIT_NO_MEMORY if the host has no memory for it. The mutex is held. */
 static int record_waits(struct rig_device *d, struct rig_call *r) {
   /* Nothing to drop or record reads no word: the device writes its line,
      so a read is a cache miss on every submit. */
@@ -1453,7 +1434,6 @@ static int record_waits(struct rig_device *d, struct rig_call *r) {
       r->producer = p;
       return SUBMIT_PRODUCER_LOST;
     }
-    if (r->checks && rig_point_done(p)) continue;
     r->producers[n] = r->producers[j];
     r->waits[n++] = r->waits[j];
   }

@@ -948,9 +948,8 @@ let gave_back c ps =
 
 (* A consumer that waits in its queue on a slot whose devices keep reopening
    keeps a mapping of the word of the device it waits on now. One of an earlier
-   device goes back once its queue passed the waits that read it, at its next
-   wait on a later device of any slot or at a call that moves its collected
-   memory, also while its queue lags. *)
+   device is collected, and goes back at a call that moves its collected memory,
+   once its queue ran the work submitted by then. *)
 let test_mappings_released () =
   let consumer, c = P.open_ ~waits_on:[ `Host ] "reuse:released-consumer" in
   let name = "reuse:released-producer" in
@@ -977,6 +976,7 @@ let test_mappings_released () =
   Rig.Point.wait w1;
   let p2, w2 = wait_on () in
   Rig.Point.wait w2;
+  Gc.full_major ();
   Rig.free_cache consumer;
   equal ~msg:"at a call that moves memory" (list string) [ "first" ]
     (gave_back c [ ("first", p1); ("second", p2) ]);
@@ -1007,51 +1007,62 @@ let[@inline never] [@local never] cache_used d =
   let s = Sub.make d [| Support.touching [| Sub.write |] |] in
   Rig.Point.wait (submit ~args:one s ~buffers:[| b |])
 
-(* A submit frees no memory, since a free may wait for the GPU's work: memory
-   its device released, and a word whose last mapping went back, go back at the
-   next call that moves memory. *)
+(* A submit frees no memory and gives back no mapping, since either may wait for
+   the GPU's work: memory its device released, and the mapping of a word that
+   its pair no longer holds, go back at the next call that moves memory. The
+   free of the slot of a device it waited on is one, so a device that only
+   submits keeps no mapping for each device it waited on. *)
 let test_submit_frees () =
   let consumer, c = P.open_ ~waits_on:[ `Host ] "reuse:frees-consumer" in
   let name = "reuse:frees-producer" in
-  let wait_on () =
-    let d, p = P.open_ ~transport:true name in
+  let wait_on d p =
     let _, reads = link d consumer (Support.shared ()) in
     let w = submit reads in
     ignore (P.run p);
-    Rig.Point.wait w;
-    (d, p)
+    Rig.Point.wait w
   in
-  let d1, p1 = wait_on () in
+  let close d =
+    Gc.full_major ();
+    Rig.close d;
+    Gc.full_major ();
+    Rig.free_cache d
+  in
+  let d1, p1 = P.open_ ~transport:true name in
+  wait_on d1 p1;
+  close d1;
+  let d2, p2 = P.open_ ~transport:true name in
+  wait_on d2 p2;
+  equal ~msg:"mappings given back while the second holds its slot" (list string)
+    []
+    (gave_back c [ ("first", p1); ("second", p2) ]);
+  close d2;
+  equal ~msg:"once the second left its slot" (list string) [ "first" ]
+    (gave_back c [ ("first", p1); ("second", p2) ]);
+  equal ~msg:"the first device's word frees by then" int 1 (P.word_frees p1);
+  let d3, p3 = P.open_ ~transport:true name in
   cache_used consumer;
   Gc.full_major ();
   let kept = B.create consumer 128 in
-  (* The cached memory's free waits for a value the queue reaches after the free
-     was asked. *)
+  wait_on d3 p3;
+  Gc.full_major ();
+  (* The cached memory's free and the second's mapping wait for a value the
+     queue reaches after they were asked for. *)
   ignore (submit (empty consumer) : Rig.Point.t);
   Rig.free_cache consumer;
   ignore (P.run c);
-  Rig.close d1;
-  Rig.free_cache d1;
   let frees_since n = List.filter (( = ) "free") (List.drop n (P.log c)) in
   let calls = List.length (P.log c) in
-  let d2, _ = wait_on () in
-  Rig.close d2;
-  Gc.full_major ();
-  Rig.free_cache d2;
-  let d3, _ = wait_on () in
-  equal ~msg:"the consumer's frees in the submits" (list string) []
+  wait_on d3 p3;
+  equal ~msg:"the consumer's frees in a submit" (list string) []
     (frees_since calls);
-  equal ~msg:"mappings given back at the wait on the third" (list string)
-    [ "first" ]
-    (gave_back c [ ("first", p1) ]);
-  equal ~msg:"the first device's word frees after that submit" int 0
-    (P.word_frees p1);
-  let calls = List.length (P.log c) in
+  equal ~msg:"mappings given back in it" (list string) []
+    (gave_back c [ ("second", p2) ]);
   Rig.free_cache consumer;
-  equal ~msg:"the first device's word frees at the next drain" int 1
-    (P.word_frees p1);
   equal ~msg:"the consumer's frees at the next drain" (list string) [ "free" ]
     (frees_since calls);
+  equal ~msg:"mappings given back at it" (list string) [ "second" ]
+    (gave_back c [ ("second", p2) ]);
+  equal ~msg:"the second device's word frees at it" int 1 (P.word_frees p2);
   Rig.close d3;
   Rig.close consumer;
   ignore (Sys.opaque_identity kept);
@@ -1138,8 +1149,8 @@ let test_replaced_in_turn () =
     (List.map P.word_frees [ p1; p2; pz ]);
   no_violations ()
 
-(* The waits on the slots' later devices replace both pairs, which retires both
-   mappings at that submit's value. Each producer's word goes back once. *)
+(* The waits on the slots' later devices replace both pairs, whose mappings are
+   then collected. Each producer's word goes back once. *)
 let test_retired_unmap_raises () =
   let consumer, c = P.open_ ~waits_on:[ `Host ] "reuse:retired-consumer" in
   let produce name =
@@ -1163,6 +1174,7 @@ let test_retired_unmap_raises () =
   let ((a', _, _) as later_a) = produce "reuse:retired-a" in
   let ((b', _, _) as later_b) = produce "reuse:retired-b" in
   wait_on later_a later_b;
+  Gc.full_major ();
   P.before c "unmap" (fun () -> raise Exit);
   raises Exit (fun () -> Rig.free_cache consumer);
   Rig.close a';

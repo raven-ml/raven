@@ -202,11 +202,8 @@ and live = {
   own : bool;
       (** Whether its word is its driver's own, outside rig's array. *)
   word_region : region option;  (** The region its word lies in. *)
-  mutable word_unmaps : int; [@atomic]
-      (** Other devices' mappings of its word not given back, plus one until
-          its slot is freed. A word of its driver's own goes back to its
-          driver at the first drain after [0] ({!Memory.section-words}).
-          Raised only from a positive count. *)
+  mutable word_memory : buffer option;
+      (** Its word as its memory ({!Memory.word_memory}), once asked. *)
   fault : Obj.Extension_constructor.t;
       (** The constructor of its driver's [Fault], and of one that nothing
           raises for the host and an io device. *)
@@ -234,15 +231,13 @@ and live = {
   mutable pending : (int * pending) list * (int * pending) list; [@atomic]
       (** Releases, each with the value of it it waits for, by nondecreasing
           value, replaced whole under the lock: the front in order, the back
-          reversed, and the front empty only when both are. A mapping of a
-          word whose pair is not decided waits at [max_int], which only the
-          device's stop reaches. *)
+          reversed, and the front empty only when both are. *)
   mutable pairs : pair array;
       (** By producer index, how its queues wait for the values of the slot's
-          device it was decided for. A cell holds an immutable pair, so a
-          read without the lock sees its fields together. Grown by
-          replacement, written under the lock, and read without it. Emptied,
-          its mappings given back, once the device is Stopped. *)
+          device it was decided for. A cell holds an immutable pair, so a read
+          without the lock sees its fields together. Grown by replacement,
+          written under the lock, and read without it. Emptied once the device
+          is Stopped. *)
   mutable mapped : (entry * mapping) Map.Make(Int).t;
       (** Its mappings of entries, by their [id], each with the entry it
           maps, under the lock: a mapping goes back with the entry, or once
@@ -254,16 +249,12 @@ and live = {
       (** The laps its halves started so far, under the lock. *)
 }
 
-(** The type for how a device's queues wait for the values of a producer
-    slot's device [occupant] (its [opened]): [way] is [-1] on the host,
-    otherwise the producer's word's address as the waiting device maps it;
-    [word_map] is the waiting device's mapping of the producer's word, with
-    that producer, whose [word_unmaps] counts it. *)
-and pair = {
-  occupant : int;
-  way : int;
-  word_map : (region * device) option;
-}
+and pair = { occupant : int; way : int; through : buffer option }
+(** The type for how a device's queues wait for the values of a producer slot's
+    device [occupant] (its [opened]): [way] is [-1] on the host, otherwise the
+    producer's word's address as the waiting device maps it, through [through]:
+    its one mapping of rig's array, or a borrow of the word, whose lease ends
+    once no pair and no submit holds it. *)
 
 (** The type for a device's machine: this process's, another one of which
     the device is the host, by the name {!Rig.open_host} gave it, or the
@@ -356,10 +347,6 @@ and pending =
       (** A mapping, and the memory it maps, given back after its last
           unmap. *)
   | Unload of loaded
-  | Unmap_word of (region * device)
-      (** A mapping of the word of a slot's earlier device, which a pair of a
-          later device replaced, given back after every submit that may wait
-          through it ({!Dev.next_value}). *)
   | Let_go of held
       (** A value a collected submission kept: dropped, it is let go. *)
   | Unhold of entry Weak.t * mapping
