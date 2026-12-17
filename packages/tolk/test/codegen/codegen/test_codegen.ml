@@ -1212,13 +1212,7 @@ let remakes_after_raise () =
     let k = List.nth ks 3 in
     Uops.binary_of (Codegen.compile (Codegen.linearize k clang) clang)
   in
-  let holds src =
-    let n = String.length rejected in
-    let rec at i =
-      i + n <= String.length src && (String.sub src i n = rejected || at (i + 1))
-    in
-    at 0
-  in
+  let holds = String.includes ~affix:rejected in
   let refuse = Atomic.make true in
   let compiler =
     Renderer.Compiler.v (fun src ->
@@ -1862,11 +1856,9 @@ let named_args =
   {|ParamArg(slot=0, dtype=dtypes.u8, name="args", device="CPU")|}
 
 let name_device text =
-  let n = String.length args in
-  let rec at i = if String.sub text i n = args then i else at (i + 1) in
-  let i = at 0 in
-  String.sub text 0 i ^ named_args
-  ^ String.sub text (i + n) (String.length text - i - n)
+  match String.split_first ~sep:args text with
+  | Some (before, after) -> before ^ named_args ^ after
+  | None -> failwith "no packed arguments in the program graph"
 
 (* Replaces the entry of add_clang's program for [kept] with its program naming
    a device, and prints it. *)
@@ -3156,18 +3148,11 @@ let on_cuda () =
       | r -> (d, r)
       | exception Failure why -> skip ~reason:why ())
 
-let says s m =
-  let n = String.length s in
-  let rec at i =
-    i + n <= String.length m && (String.sub m i n = s || at (i + 1))
-  in
-  at 0
-
 let compiled_for r k =
   match Codegen.to_program k r with
   | prg -> prg
   | exception Renderer.Compiler.Compile_error m
-    when says "cannot open source file" m ->
+    when String.includes ~affix:"cannot open source file" m ->
       skip ~reason:("a header is missing, set CUDA_PATH: " ^ m) ()
 
 (* Integers from -2 to 2: each product and every sum of at most 64 of them is
@@ -4882,7 +4867,7 @@ let gated_programs device dt =
      with
      | () -> ()
      | exception Renderer.Compiler.Compile_error m
-       when says "cannot open source file" m ->
+       when String.includes ~affix:"cannot open source file" m ->
          skip ~reason:("a header is missing, set CUDA_PATH: " ^ m) ())
 
 let host_float32 = gated_programs Host Float32
@@ -5042,7 +5027,7 @@ let selected_bound src =
   let name c = c = '_' || Char.Ascii.is_alphanum c in
   let bound line =
     match String.index_opt line '<' with
-    | Some at when says "for (" line ->
+    | Some at when String.includes ~affix:"for (" line ->
         let rest = String.sub line (at + 1) (String.length line - at - 1) in
         let b = String.trim (List.hd (String.split_on_char ';' rest)) in
         if b <> "" && String.for_all name b && not (Char.Ascii.is_digit b.[0])
@@ -5050,7 +5035,9 @@ let selected_bound src =
         else None
     | _ -> None
   in
-  let selects b l = says (" " ^ b ^ " = (") l && says "?" l in
+  let selects b l =
+    String.includes ~affix:(" " ^ b ^ " = (") l && String.contains l '?'
+  in
   List.exists
     (fun b -> List.exists (selects b) lines)
     (List.filter_map bound lines)

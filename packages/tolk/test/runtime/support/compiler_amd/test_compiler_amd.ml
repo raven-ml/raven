@@ -40,19 +40,12 @@ let backward_branches text =
 (* Instructions, which HIP would reject. *)
 let assembly = ".text\n.globl f\n.type f,@function\nf:\n  s_endpgm\n"
 
-let has_infix ~affix s =
-  let n = String.length affix in
-  let rec at i =
-    i + n <= String.length s && (String.sub s i n = affix || at (i + 1))
-  in
-  at 0
-
 let rejection f =
   match f () with _ -> None | exception Compiler.Compile_error msg -> Some msg
 
 (* comgr's absence is a Failure, raised when a compiler is made, that names the
    variable to set. *)
-let absent msg = has_infix ~affix:"COMGR_PATH" msg
+let absent = String.includes ~affix:"COMGR_PATH"
 
 (* [with_comgr f] is [f ()], or skips the test if comgr is not on the
    machine. *)
@@ -282,7 +275,7 @@ let hip_tests =
           let text = output () in
           equal (list string) ~msg:"bit counts" []
             (List.filter
-               (fun w -> has_infix ~affix:w text)
+               (fun w -> String.includes ~affix:w text)
                [ "s_bcnt1"; "v_bcnt" ]);
           not_equal (list string) ~msg:"backward branches" []
             (backward_branches text));
@@ -377,8 +370,8 @@ let hip_tests =
           | exception Compiler.Compile_error msg ->
               satisfies string ~claim:"says how the worker ended"
                 (fun msg ->
-                  has_infix ~affix:"comgr worker was killed by" msg
-                  || has_infix ~affix:"comgr worker exited with" msg)
+                  String.includes ~affix:"comgr worker was killed by" msg
+                  || String.includes ~affix:"comgr worker exited with" msg)
                 msg;
               in_order ~subs:[ "without a reply"; "LLVM ERROR" ] msg);
       no_library

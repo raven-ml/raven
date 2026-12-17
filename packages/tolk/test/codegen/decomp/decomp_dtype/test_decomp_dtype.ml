@@ -2171,13 +2171,6 @@ let params k =
   |> List.sort_uniq (fun ((a : Ops.param_arg), _) (b, _) ->
       Int.compare a.slot b.slot)
 
-let contains affix s =
-  let n = String.length affix in
-  let rec at i =
-    i + n <= String.length s && (String.sub s i n = affix || at (i + 1))
-  in
-  at 0
-
 (* [element name ~last dt] draws an element of a storage of type [dt] of the
    golden [name], the last of its kernel's storage if [last]: the value its
    native kernel reads, and the values its emulated kernel reads in its place.
@@ -2194,15 +2187,18 @@ let element name ~last dt =
         (such_that (is_finite_code dt) (int_range 0 (size dt - 1)))
   | Dtype.Int64 | Uint64 ->
       let z =
-        if contains "shl_by" name && last then
+        if String.includes ~affix:"shl_by" name && last then
           map (fun n -> `Int (Bigint.of_int n)) (int_range 0 63)
-        else if (contains "div" name || contains "mod" name) && last then
-          map (fun n -> `Int (Bigint.of_int n)) (int_range 1 0x7fffffff)
+        else if
+          (String.includes ~affix:"div" name
+          || String.includes ~affix:"mod" name)
+          && last
+        then map (fun n -> `Int (Bigint.of_int n)) (int_range 1 0x7fffffff)
         else value_of dt
       in
       map (fun v -> (v, stored dt [ v ])) z
-  | Float32 when contains "long" name ->
-      let lo = if contains "ulong" name then 0. else -0x1p61 in
+  | Float32 when String.includes ~affix:"long" name ->
+      let lo = if String.includes ~affix:"ulong" name then 0. else -0x1p61 in
       same (map (fun x -> `Float (round32 x)) (float_range lo (lo +. 0x1p62)))
   | Float32 ->
       same
@@ -2211,7 +2207,7 @@ let element name ~last dt =
              `Float
                (f32 ((e lsl 23) lor m lor if negative then 0x80000000 else 0)))
            (triple (int_range 0 254) (int_range 0 0x7fffff) bool))
-  | Int32 when contains "gather" name ->
+  | Int32 when String.includes ~affix:"gather" name ->
       same (map (fun n -> `Int (Bigint.of_int n)) (int_range 0 15))
   | dt -> same (value_of dt)
 

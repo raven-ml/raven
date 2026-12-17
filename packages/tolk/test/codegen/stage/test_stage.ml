@@ -168,18 +168,11 @@ let planned ?(sync = false) k =
 
 (* Programs *)
 
-let says s m =
-  let n = String.length s in
-  let rec at i =
-    i + n <= String.length m && (String.sub m i n = s || at (i + 1))
-  in
-  at 0
-
 let compiled r k =
   match Codegen.to_program k r with
   | prg -> prg
   | exception Renderer.Compiler.Compile_error m
-    when says "cannot open source file" m ->
+    when String.includes ~affix:"cannot open source file" m ->
       skip ~reason:("a header is missing, set CUDA_PATH: " ^ m) ()
 
 let source prg =
@@ -187,14 +180,7 @@ let source prg =
   | String src -> src
   | _ -> failwith "a program's third source is its source"
 
-let count s text =
-  let n = String.length s in
-  let rec go i acc =
-    if i + n > String.length text then acc
-    else if String.sub text i n = s then go (i + n) (acc + 1)
-    else go (i + 1) acc
-  in
-  go 0 0
+let count sub text = String.find_all ~sub (fun _ n -> n + 1) text 0
 
 let instrs prg = Ops.src (Ops.nth prg 1)
 
@@ -1556,7 +1542,9 @@ let cuda_source =
           let gated_calls =
             List.length
               (List.filter
-                 (fun l -> says "tg_cp_async(" l && says ", !(" l)
+                 (fun l ->
+                   String.includes ~affix:"tg_cp_async(" l
+                   && String.includes ~affix:", !(" l)
                  (String.split_on_char '\n' src))
           in
           satisfies ~claim:"some gated copies" int
@@ -1625,35 +1613,21 @@ let records log =
   in
   go [] [] (String.split_on_char '\n' log)
 
-(* The index of [sub] in [s], if any. *)
-let find sub s =
-  let n = String.length sub in
-  let rec at i =
-    match String.index_from_opt s i sub.[0] with
-    | Some j when j + n <= String.length s ->
-        if String.sub s j n = sub then Some j else at (j + 1)
-    | _ -> None
-  in
-  at 0
-
 (* The count [name] of the counts that close windtrap's JSON report [r]. *)
 let report_count r name =
   let key = Printf.sprintf "\"%s\": " name in
-  let after i s = String.sub s i (String.length s - i) in
-  match find "\"counts\": " r with
+  match String.split_first ~sep:"\"counts\": " r with
   | None -> None
-  | Some i -> (
-      let counts = after i r in
-      match find key counts with
+  | Some (_, counts) -> (
+      match String.split_first ~sep:key counts with
       | None -> None
-      | Some j ->
-          Scanf.sscanf_opt (after (j + String.length key) counts) "%d" Fun.id)
+      | Some (_, value) -> Scanf.sscanf_opt value "%d" Fun.id)
 
 (* The function of this suite that a record's host backtrace names first,
    without the number the compiler appends to its name. *)
 let launcher r =
   let prefix = "Test_stage." in
-  match find prefix r with
+  match String.find_first ~sub:prefix r with
   | None -> None
   | Some i -> (
       let i = i + String.length prefix in
@@ -1725,7 +1699,7 @@ let race_run =
       let logs =
         List.map (fun f -> records (read (Filename.concat dir f))) logs
       in
-      let summary r = find "RACECHECK SUMMARY" r <> None in
+      let summary r = String.includes ~affix:"RACECHECK SUMMARY" r in
       let launch r = String.starts_with ~prefix:"========= Launch #" r in
       let hazard r =
         let header =
@@ -1733,7 +1707,7 @@ let race_run =
           | Some i -> String.sub r 0 i
           | None -> r
         in
-        find "hazard" header <> None && not (summary r)
+        String.includes ~affix:"hazard" header && not (summary r)
       in
       let rec attribute launch acc = function
         | [] -> acc
@@ -1805,7 +1779,7 @@ let race_summary () =
   satisfies ~claim:"a summary" int (fun n -> n > 0) (List.length run.summaries);
   List.iter
     (satisfies ~claim:"no error or warning" string (fun r ->
-         find "(0 errors, 0 warnings)" r <> None))
+         String.includes ~affix:"(0 errors, 0 warnings)" r))
     run.summaries
 
 (* Whether every test of the run under the race checker passed, as its report
@@ -2804,7 +2778,7 @@ let lower_and_compile r k =
   match Codegen.compile lin r with
   | prg -> prg
   | exception Renderer.Compiler.Compile_error m
-    when says "cannot open source file" m ->
+    when String.includes ~affix:"cannot open source file" m ->
       skip ~reason:("a header is missing, set CUDA_PATH: " ^ m) ()
 
 let heads_bits ((sizes, units, in_flight), seed) =

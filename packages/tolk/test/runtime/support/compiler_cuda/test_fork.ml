@@ -12,13 +12,6 @@ let kernel =
   a[threadIdx.x] += b[threadIdx.x];
 }|}
 
-let has_infix ~affix s =
-  let n = String.length affix in
-  let rec at i =
-    i + n <= String.length s && (String.sub s i n = affix || at (i + 1))
-  in
-  at 0
-
 let cubin src = Compiler.compile (Compiler_cuda.nvrtc ~ptx:false "sm_89") src
 
 (* A compile's outcome as text: the binary's digest, or the error. *)
@@ -31,7 +24,7 @@ let compile () =
 let first_compile () =
   match compile () with
   | outcome -> outcome
-  | exception Failure msg when has_infix ~affix:"NVRTC_PATH" msg ->
+  | exception Failure msg when String.includes ~affix:"NVRTC_PATH" msg ->
       skip ~reason:msg ()
 
 (* The pids of process [pid]'s children, which pgrep lists, in order; the test

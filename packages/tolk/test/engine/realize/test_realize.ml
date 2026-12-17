@@ -406,14 +406,6 @@ let doubled_on d =
   let f64 () = storage ~device:d ~dtype:Float64 4 in
   linear [ Ops.call doubled [ f64 (); f64 () ] ]
 
-(* [s] holds [sub]. *)
-let holds sub s =
-  let n = String.length sub in
-  let rec at i =
-    i + n <= String.length s && (String.sub s i n = sub || at (i + 1))
-  in
-  at 0
-
 let compiling =
   group "lower_and_compile"
     [
@@ -436,7 +428,9 @@ let compiling =
           raises_match
             (function
               | Device.Uncomputable { device; reason } ->
-                  device = "CPU" && holds "CPU" reason && holds "f64" reason
+                  device = "CPU"
+                  && String.includes ~affix:"CPU" reason
+                  && String.includes ~affix:"f64" reason
               | _ -> false)
             (fun () -> no_long (fun () -> Realize.lower_and_compile ~targets l));
           equal int ~msg:"programs made" 0 (Codegen.programs () - before);

@@ -7,19 +7,12 @@ let kernel =
   a[threadIdx.x] += b[threadIdx.x];
 }|}
 
-let has_infix ~affix s =
-  let n = String.length affix in
-  let rec at i =
-    i + n <= String.length s && (String.sub s i n = affix || at (i + 1))
-  in
-  at 0
-
 let rejection f =
   match f () with _ -> None | exception Compiler.Compile_error msg -> Some msg
 
 (* NVRTC's absence is a Failure, raised when a compiler is made, that names the
    variable to set. *)
-let absent msg = has_infix ~affix:"NVRTC_PATH" msg
+let absent = String.includes ~affix:"NVRTC_PATH"
 
 (* [nvrtc ?ptx arch] is [Compiler_cuda.nvrtc ?ptx arch], or skips the test if
    NVRTC is not on the machine. *)

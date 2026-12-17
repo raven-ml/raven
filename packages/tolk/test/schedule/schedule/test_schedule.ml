@@ -191,13 +191,9 @@ let kernel_graphs =
 (* The kernel graph [<p>_kernels<n>] of the program [<p>] is recorded with the
    schedule [<p>_schedule<n>]. [split name] is [(<p>, <n>)]. *)
 let split name =
-  let k = "_kernels" in
-  let rec at i =
-    if String.sub name i (String.length k) = k then i else at (i - 1)
-  in
-  let i = at (String.length name - String.length k) in
-  let rest = i + String.length k in
-  (String.sub name 0 i, String.sub name rest (String.length name - rest))
+  match String.split_last ~sep:"_kernels" name with
+  | Some parts -> parts
+  | None -> invalid_arg ("no _kernels in " ^ name)
 
 let schedule_of name =
   let program, n = split name in

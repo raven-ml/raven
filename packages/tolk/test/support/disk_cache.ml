@@ -23,13 +23,6 @@ let finish child =
 
 let child ?env ~cachedb part = finish (start ?env ~cachedb part)
 
-let contains s part =
-  let n = String.length part in
-  let rec at i =
-    i + n <= String.length s && (String.sub s i n = part || at (i + 1))
-  in
-  at 0
-
 let outcome =
   Windtrap.Testable.make
     ~pp:(fun ppf -> function
@@ -38,7 +31,8 @@ let outcome =
     ~equal:(fun r0 r1 ->
       match (r0, r1) with
       | Ok o0, Ok o1 -> String.equal o0 o1
-      | Error e0, Error e1 -> contains e0 e1 || contains e1 e0
+      | Error e0, Error e1 ->
+          String.includes ~affix:e1 e0 || String.includes ~affix:e0 e1
       | _ -> false)
 
 let rec files dir =

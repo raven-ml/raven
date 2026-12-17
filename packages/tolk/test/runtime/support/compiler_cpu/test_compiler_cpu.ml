@@ -173,13 +173,6 @@ let child ?env ~cachedb part =
   ignore (native ());
   Disk_cache.child ?env ~cachedb part
 
-let has_infix ~affix s =
-  let n = String.length affix in
-  let rec at i =
-    i + n <= String.length s && (String.sub s i n = affix || at (i + 1))
-  in
-  at 0
-
 let ccache_off f = Setting.context [ B (Setting.ccache, false) ] f
 
 (* [compile arch src] is [src] compiled for [arch], or skips the test where the
@@ -192,7 +185,7 @@ let compile arch src =
   | lib -> lib
   | exception Compiler.Compile_error msg
     when List.exists
-           (fun affix -> has_infix ~affix msg)
+           (fun affix -> String.includes ~affix msg)
            [ "No available targets"; "unable to create target" ] ->
       skip ~reason:("Clang has no backend for " ^ arch) ()
 
@@ -203,7 +196,7 @@ let knows_cpu arch =
   match Compiler.compile (Compiler_cpu.clang arch) "" with
   | _ -> ()
   | exception Compiler.Compile_error msg
-    when has_infix ~affix:"unknown target CPU" msg ->
+    when String.includes ~affix:"unknown target CPU" msg ->
       skip ~reason:("Clang does not know the processor of " ^ arch) ()
   | exception Compiler.Compile_error _ -> ()
 
@@ -211,7 +204,7 @@ let knows_cpu arch =
    GNU's can't disassemble it, and LLVM's, as Xcode's, can't find its target. *)
 let unreadable msg =
   List.exists
-    (fun affix -> has_infix ~affix msg)
+    (fun affix -> String.includes ~affix msg)
     [ "can't disassemble"; "can't find target" ]
 
 (* [disassembly arch src] is what disassembling [src]'s object prints, or skips
@@ -282,7 +275,7 @@ let states_avx512f arch =
       ((Setting.value Setting.cc :: flags) @ [ "-dM"; "-E"; "-x"; "c"; "-" ])
   in
   match Helpers.system ~input:"" preprocess with
-  | macros -> has_infix ~affix:"#define __AVX512F__ " macros
+  | macros -> String.includes ~affix:"#define __AVX512F__ " macros
   | exception Failure _ -> false
 
 (* ELF headers *)
@@ -725,7 +718,7 @@ let arch =
         (fun (arch, vmov) ->
           let text = disassembly arch (rendered arch "add") in
           equal ~msg:text (list string) vmov
-            (List.filter (fun affix -> has_infix ~affix text) [ "vmov" ]));
+            (List.filter (fun affix -> String.includes ~affix text) [ "vmov" ]));
       cases "a half addition on arm64 converts iff fp16 is off:" ~id:fst
         [ ("arm64,generic", [ "fcvt" ]); ("arm64,generic,fp16", []) ]
         (fun (arch, fcvt) ->
@@ -1197,7 +1190,8 @@ let avx512 =
           let refuses () =
             raises_match
               (function
-                | Compiler.Compile_error msg -> has_infix ~affix:refusal msg
+                | Compiler.Compile_error msg ->
+                    String.includes ~affix:refusal msg
                 | _ -> false)
               (fun () -> Compiler.compile (Compiler_cpu.clang arch) "int x;")
           in
@@ -1205,8 +1199,8 @@ let avx512 =
           let off =
             List.mem "-mno-avx512f" (Compiler_cpu.flags ~version arch)
           in
-          let llvm21 = has_infix ~affix:"clang version 21." version in
-          if llvm21 && has_infix ~affix:"avx10.1" arch then refuses ()
+          let llvm21 = String.includes ~affix:"clang version 21." version in
+          if llvm21 && String.includes ~affix:"avx10.1" arch then refuses ()
           else if off && states_avx512f arch then refuses ()
           else
             match Compiler.compile (Compiler_cpu.clang arch) "int x;" with
@@ -1262,7 +1256,7 @@ let native_avx10 =
           Setting.context [ B (Setting.cc, missing_clang) ] @@ fun () ->
           raises_match
             (function
-              | Compiler.Compile_error msg -> has_infix ~affix:refusal msg
+              | Compiler.Compile_error msg -> String.includes ~affix:refusal msg
               | _ -> false)
             (fun () -> Compiler.compile clang increment));
     ]
@@ -1312,11 +1306,13 @@ let compiler_proper =
              if Sys.win32 then skip ~reason:"CC is a shell script" ();
              Clang.here "x86_64,x86-64-v3";
              let stated = cc_version () in
-             let apple = has_infix ~affix:"Apple" stated in
+             let apple = String.includes ~affix:"Apple" stated in
              let llvm_19 =
-               (not apple) && has_infix ~affix:"clang version 19." stated
+               (not apple) && String.includes ~affix:"clang version 19." stated
              in
-             let apple_17 = has_infix ~affix:"Apple clang version 17." stated in
+             let apple_17 =
+               String.includes ~affix:"Apple clang version 17." stated
+             in
              if not (llvm_19 || apple_17) then
                skip ~reason:"not a Clang of LLVM 19 or Apple's 17" ();
              let src = read_file "vectorized_search.c" in
@@ -1618,7 +1614,8 @@ let compile_error =
       @@ test "a compile without Clang names the program CC names" (fun () ->
           raises_match
             (function
-              | Compiler.Compile_error msg -> has_infix ~affix:missing_clang msg
+              | Compiler.Compile_error msg ->
+                  String.includes ~affix:missing_clang msg
               | _ -> false)
             (fun () ->
               Compiler.compile (Compiler_cpu.clang (native ())) increment));
@@ -1629,7 +1626,7 @@ let compile_error =
           raises_match
             (function
               | Compiler.Compile_error msg ->
-                  has_infix ~affix:"turns SSE2 off" msg
+                  String.includes ~affix:"turns SSE2 off" msg
               | _ -> false)
             (fun () -> Compiler.compile (Compiler_cpu.clang arch) increment));
     ]
@@ -1754,7 +1751,8 @@ let first_compiles =
         match Compiler.compile compiler increment with
         | _ -> "compiled"
         | exception Compiler.Compile_error msg ->
-            if has_infix ~affix:"no compiler proper" msg then "refused" else msg
+            if String.includes ~affix:"no compiler proper" msg then "refused"
+            else msg
         | exception e -> Printexc.to_string e
       in
       let first = Domain.spawn outcome in

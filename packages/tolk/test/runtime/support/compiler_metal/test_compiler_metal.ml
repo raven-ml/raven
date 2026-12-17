@@ -12,16 +12,9 @@ kernel void %s(device int* data0, const device int* data1, const device int* dat
 }|}
     name
 
-let has_infix ~affix s =
-  let n = String.length affix in
-  let rec at i =
-    i + n <= String.length s && (String.sub s i n = affix || at (i + 1))
-  in
-  at 0
-
 (* MTLCompiler's absence is a Failure, raised when a compiler is made, that
    names the variable to set. *)
-let absent msg = has_infix ~affix:"MTLCOMPILER_PATH" msg
+let absent = String.includes ~affix:"MTLCOMPILER_PATH"
 
 (* [with_metal f] is [f ()], or skips the test if MTLCompiler is not on the
    machine. *)
