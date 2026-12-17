@@ -1,17 +1,16 @@
 # The benchmark suite
 
-This directory holds talon's release gate:
-the H2O db-benchmark questions and 22 decision-support queries, timed on
-DuckDB and Polars, with the answers that CI checks.
+For a release, compare talon with DuckDB and Polars on the H2O db-benchmark
+questions and 22 decision-support queries. CI checks the answers separately.
 
 The decision-support queries are derived from the TPC-H benchmark: they are
 its 22 queries over tables its reference dbgen generates. Results from them
 are not comparable to published TPC-H results, as they do not comply with
 the TPC-H specification.
 
-A workload passes when **talon's median time is at most the faster
-baseline's**, with every engine using every core of the machine that recorded
-the baselines. The gate sizes are H2O at 10⁷ and 10⁸ rows and the
+Run all three engines on **the same machine** using every core. A question
+passes when **talon's median time is at most the faster engine's**.
+The gate sizes are H2O at 10⁷ and 10⁸ rows and the
 decision-support queries at scale factors 1 and 10. CI runs the same queries
 at 10⁶ rows and scale factor 0.1 and compares their answers with the
 committed DuckDB answers.
@@ -24,14 +23,12 @@ committed DuckDB answers.
 | `nulls_data.py` | Write `../data/nulls.parquet`, the nullable Parquet file of `bench_talon.ml` |
 | `text_data.py` | Write `../data/text.parquet`, the dictionary-encoded text Parquet file of `bench_talon.ml` |
 | `keys_data.py` | Write `../data/keys.parquet`, the sorted-keys Parquet file of `bench_talon.ml` |
-| `baseline.py` | Time DuckDB and Polars into a thumper file |
+| `baseline.py` | Print DuckDB and Polars timings for a manual comparison |
 | `answers.py` | Check both engines against the committed answers, or record them |
 | `h2o.py`, `decision.py` | The questions, in DuckDB SQL and as Polars queries |
 | `h2o.ml`, `decision.ml` | The questions in talon |
 | `workload.py` | Tables, questions, and the two engines |
 | `answer.py` | The canonical form of an answer, its files, and comparison |
-| `thumper.py` | Thumper's baseline format and machine key |
-| `h2o-baselines.thumper`, `decision-baselines.thumper` | The baselines, once recorded |
 | `answers/` | DuckDB's answers at the CI size |
 | `bench_h2o.ml`, `bench_decision.ml`, `cases.ml` | Time talon into `h2o.thumper` and `decision.thumper` |
 | `runner.ml` | Write talon's answer to a question, check talon's answers |
@@ -74,8 +71,9 @@ The tables are written as snappy Parquet, with every `DECIMAL(15,2)` column
 - **Timed region.** One question, from its query to its answer materialized in
   memory: an Arrow table from DuckDB, or a collected Polars frame. The previous
   answer is freed and the garbage collector runs before the clock starts.
-- **Samples.** Each question runs once to warm up, then five times (`--runs`).
-  The runner prints each case's median and its spread, (max − min) / median.
+- **Samples.** Each question runs once to warm up, then five times by default
+  (`--runs`, at least three). The runner prints each case's samples and median
+  in seconds and its spread, (max − min) / median.
 - **Threads.** DuckDB is set to one thread per core, and Polars must run its
   default pool of one thread per core.
 - **Engines.** Polars runs its default engine, `auto`, which in 1.44.2 is the
@@ -83,9 +81,9 @@ The tables are written as snappy Parquet, with every `DECIMAL(15,2)` column
   would select another.
 - **Memory.** DuckDB spills to `DATA/duckdb-tmp`. A case during which the
   machine swapped pages in or out (`vm_stat` on macOS, `/proc/vmstat` on
-  Linux) is not recorded, since its time measures the disk.
+  Linux) is rejected, since its time measures the disk.
 
-## Baselines
+## Comparing DuckDB and Polars with talon
 
 ```sh
 uv run baseline.py h2o 1e7 DATA
@@ -94,27 +92,16 @@ uv run baseline.py decision 1 DATA
 uv run baseline.py decision 10 DATA
 ```
 
-Each run writes its cases into this machine's section of
-`h2o-baselines.thumper` or `decision-baselines.thumper`, keeping the cases it
-did not run. A case id is `WORKLOAD/SIZE/QUESTION/ENGINE`, such as
-`groupby/1e8/q03/polars`, `join/1e7/q05/duckdb` or `decision/sf10/q21/duckdb`.
+Each invocation prints its host, environment, data generator and timings to
+standard output. Redirect it to keep a report. Use the same environment and
+data for every size. Compare each `WORKLOAD/SIZE/QUESTION` by hand with
+[talon's timings](#talons-queries). For example, compare `groupby/1e8/q03/talon`
+with the smaller median of `groupby/1e8/q03/duckdb` and `groupby/1e8/q03/polars`.
 
-The files follow thumper's baseline format, and the section's machine key is
-the one thumper computes for the same host. The `# ocaml:` line, which the
-format requires, reads `none`. The section's annotations pin the engines'
-versions, Polars' engine, the thread count, the memory, the Python version and
-the data's generator (numpy's version and the seed for H2O, DuckDB's dbgen for
-decision support). A run under other pins is refused before it measures, so a
-section never mixes versions; to move to new engines, delete the section and
-re-run every size.
-
-A run refuses to start when the 1-minute load average is at least half the
-cores, as thumper's gate does. `--allow-load` measures anyway, and only into an
-`--output` other than the committed files, so loaded numbers never gate.
-
-A run exits nonzero when a case swapped, which it does not record, or when a
-case's spread is over 5%, which it records and lists. Neither case is fit to
-gate until it is re-run on a quieter machine.
+The script refuses to start when the one-minute load average is at least half
+the number of cores. `--allow-load` is for exploratory runs only. If a case
+swapped or its spread exceeded 5%, the script prints its timings, lists the
+rejected cases and exits nonzero. Repeat the run on a quieter machine.
 
 ## Answers
 
@@ -154,10 +141,10 @@ dune exec packages/talon/bench/queries/bench_decision.exe -- bless -f decision/s
 
 Each case loads its workload's tables before thumper measures it, and each
 measured call runs the question to its answer, materialized as one table.
-Thumper writes `h2o.thumper` and `decision.thumper` under the machine key the
-baselines use, with its own protocol of calibrated batches and a collection
-between samples. Talon loads H2O's tables with the same declared schema as the
-baselines, identifiers as `String`, never as `Categorical`.
+Thumper writes talon's timings to `h2o.thumper` and `decision.thumper` with
+its own protocol of calibrated batches and a collection between samples.
+Talon loads H2O's tables with the same declared schema as DuckDB and Polars,
+identifiers as `String`, never as `Categorical`.
 
 `runner.exe` writes and checks talon's answers:
 
@@ -169,17 +156,12 @@ $R check packages/talon/bench/queries/answers DATA   # check every CI answer
 ```
 
 The decision-support talon queries state their joins in a committed order,
-since talon does not reorder joins; the baselines use each engine's own
-planning.
+since talon does not reorder joins. DuckDB and Polars plan their own joins.
 
 `check` runs every question at the CI size and compares its answer with the
 committed one, as `answers.py` does. CI runs it on Linux after generating the
 data, so it needs uv, Python, and network access: uv fetches the pinned
 packages, and DuckDB's `INSTALL tpch` downloads the extension.
-
-The comparison reads talon's section and the baselines' section with the same
-machine key. A question passes when the median of `…/talon` is at most the
-smaller of the medians of `…/duckdb` and `…/polars`.
 
 ## Differences from db-benchmark and TPC-H
 
