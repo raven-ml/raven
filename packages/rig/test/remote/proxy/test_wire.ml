@@ -649,7 +649,7 @@ type side = Dialing | Accepting
 let against side behave =
   let d, a = connected () in
   let mine, theirs = match side with Dialing -> (d, a) | Accepting -> (a, d) in
-  let t0 = Unix.gettimeofday () in
+  let t0 = Rig_edge_primitive.now () in
   let peer =
     spawn (fun () ->
         Fun.protect
@@ -669,7 +669,7 @@ let against side behave =
         | Accepting ->
             Result.map ignore (Wire.accept mine ~key ~admit:(fun _ -> Ok ())))
   in
-  let took = Unix.gettimeofday () -. t0 in
+  let took = Float.of_int (Rig_edge_primitive.now () - t0) /. 1e9 in
   (Result.is_error r, took, peer ())
 
 let gives_up cases () =

@@ -70,7 +70,8 @@ let unjoined () =
     ~finally:(fun () -> List.iter kill [ a1; a2 ])
     (fun () ->
       let r = ref None in
-      let t0 = Unix.gettimeofday () in
+      let t0 = Rig.Profile.now () in
+      let since () = Float.of_int (Rig.Profile.now () - t0) /. 1e9 in
       let t =
         Thread.create
           (fun () ->
@@ -80,10 +81,10 @@ let unjoined () =
                    [ address a1; address a2 ]))
           ()
       in
-      while !r = None && Unix.gettimeofday () -. t0 < answer_bound +. 1. do
+      while !r = None && since () < answer_bound +. 1. do
         Thread.delay 0.05
       done;
-      let took = Unix.gettimeofday () -. t0 in
+      let took = since () in
       if !r = None then kill a2;
       Thread.join t;
       less ~msg:"seconds connect took" float_exact ~than:(answer_bound +. 1.)

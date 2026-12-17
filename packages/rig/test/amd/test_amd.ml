@@ -3435,13 +3435,13 @@ let busy n =
       let v = launch_args ~groups:(8192, 1, 1) ~threads:(threads, 1, 1) 8 in
       Bytes.set_int32_le v.Sub.params 0 20_000l;
       let submit s = Rig.submit s ~buffers:[||] ~args:[| v |] in
-      let deadline = Unix.gettimeofday () +. busy_seconds in
+      let deadline = Rig.Profile.now () + Float.to_int (busy_seconds *. 1e9) in
       let first = List.map submit subs in
       let second = List.map submit subs in
       List.iter Rig.Point.wait first;
       print_endline "busy";
       let rec go prev =
-        if !stop || Unix.gettimeofday () > deadline then
+        if !stop || Rig.Profile.now () > deadline then
           List.iter Rig.Point.wait prev
         else begin
           let next = List.map submit subs in
@@ -3457,10 +3457,10 @@ let reap_seconds = 5.
 
 let reap child =
   (try Unix.kill child Sys.sigterm with Unix.Unix_error _ -> ());
-  let deadline = Unix.gettimeofday () +. reap_seconds in
+  let deadline = Rig.Profile.now () + Float.to_int (reap_seconds *. 1e9) in
   let rec go () =
     match Unix.waitpid [ WNOHANG ] child with
-    | 0, _ when Unix.gettimeofday () < deadline ->
+    | 0, _ when Rig.Profile.now () < deadline ->
         Unix.sleepf 0.01;
         go ()
     | 0, _ ->

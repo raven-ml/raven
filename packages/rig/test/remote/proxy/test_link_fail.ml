@@ -37,8 +37,8 @@ let bound = 1.25
    close before the job's, which ends its links' reads. *)
 let severed_bound = 3600.
 
-(* The seconds this suite's clock may run apart from the link's. *)
-let skew = 0.01
+(* The link's clock, rig's monotonic one, in seconds. *)
+let seconds () = Float.of_int (Rig_edge_primitive.now ()) /. 1e9
 
 (* The seconds without a byte that end a read of what a held sender's stream
    holds. The link sent those bytes before the hold, and the system moves them
@@ -131,13 +131,13 @@ let takes fd chunk =
 let fill fd =
   let rec go since =
     let took = takes fd (String.make 65536 '\000') || takes fd "\000" in
-    let now = Unix.gettimeofday () in
+    let now = seconds () in
     if took || now -. since < 0.5 then begin
       Thread.delay 0.05;
       go (if took then now else since)
     end
   in
-  go (Unix.gettimeofday ())
+  go (seconds ())
 
 (* Ends [fd]'s stream, as a peer does once it has read its link's abort. The
    link reads its peer for the bound after the abort, then closes, and the
@@ -208,8 +208,8 @@ let beating fd =
       (fun () ->
         while Atomic.get on do
           (try write fd beat with Unix.Unix_error _ -> ());
-          let next = Unix.gettimeofday () +. beat_every in
-          while Atomic.get on && Unix.gettimeofday () < next do
+          let next = seconds () +. beat_every in
+          while Atomic.get on && seconds () < next do
             Thread.delay look_every
           done
         done)
@@ -241,15 +241,13 @@ let refused_after t0 fd =
     | () ->
         Thread.delay 0.05;
         go ()
-    | exception Unix.Unix_error _ -> Unix.gettimeofday () -. t0
+    | exception Unix.Unix_error _ -> seconds () -. t0
   in
   go ()
 
 (* Checks that the bound passed since [t0]. *)
 let after_bound t0 =
-  at_least ~msg:"the seconds it took" float_exact
-    ~than:(bound -. skew)
-    (Unix.gettimeofday () -. t0)
+  at_least ~msg:"the seconds it took" float_exact ~than:bound (seconds () -. t0)
 
 (* Witnesses *)
 
@@ -359,7 +357,7 @@ let severed_idle () =
   woke reset_cause
 
 let stalled_idle () =
-  let t0 = Unix.gettimeofday () in
+  let t0 = seconds () in
   with_scene @@ fun s ->
   let woke = waiters s in
   woke silent_cause;
@@ -466,7 +464,7 @@ let stalled_mid_frame () =
   let stop = beating s.p in
   Fun.protect ~finally:stop @@ fun () ->
   let woke = waiters s in
-  let t0 = Unix.gettimeofday () in
+  let t0 = seconds () in
   Probe.arm Cut;
   let returned = mid_frame s in
   Rig_support.naming "the failed sender is held" Probe.held;
@@ -515,7 +513,7 @@ let stalled_rail () =
   Fun.protect ~finally:stop @@ fun () ->
   let woke = waiters s in
   let e = rail s in
-  let t0 = Unix.gettimeofday () in
+  let t0 = seconds () in
   Probe.arm Cut;
   e.ready 1;
   let dropped = spawn (fun () -> Link.drop s.l 7) in
@@ -593,7 +591,7 @@ let stalled_abort () =
   Rig_support.naming "the abort is held" Probe.held;
   drain s.p;
   fill s.d;
-  let t0 = Unix.gettimeofday () in
+  let t0 = seconds () in
   Probe.resume ();
   let received = frames s.q in
   end_stream s.q;
@@ -610,13 +608,12 @@ let stalled_abort () =
    refused after. *)
 let drained_until_bound () =
   with_scene @@ fun s ->
-  let t0 = Unix.gettimeofday () in
+  let t0 = seconds () in
   Link.fail s.job why;
   equal ~msg:"what the peer received" (list frame)
     [ (k_abort, str why) ]
     (frames s.p);
-  at_least ~msg:"the seconds until a write was refused" float_exact
-    ~than:(bound -. skew)
+  at_least ~msg:"the seconds until a write was refused" float_exact ~than:bound
     (refused_after t0 s.p)
 
 (* The silence bound of the scenes whose peer sends nothing for half of it
@@ -632,23 +629,22 @@ let silent_bound = 2.
 let drained_until_silent () =
   let d, p = connected () in
   let job = Link.job ~silence:silent_bound () in
-  let t0 = Unix.gettimeofday () in
+  let t0 = seconds () in
   ignore (Link.make job d ~name:"peer" ~peer:(Wire.Agent 1));
   Thread.delay (silent_bound /. 2.);
-  let t_fail = Unix.gettimeofday () in
+  let t_fail = seconds () in
   Link.fail job why;
   Link.close job;
-  let t = Unix.gettimeofday () -. t0 in
+  let t = seconds () -. t0 in
   equal ~msg:"the job" state (Link.Failed why) (Link.wait job ~ms:0);
   equal ~msg:"what the peer received" (list frame)
     [ (k_abort, str why) ]
     (frames p);
   Unix.close p;
   at_least ~msg:"the seconds until the close returned" float_exact
-    ~than:(silent_bound -. skew)
-    t;
+    ~than:silent_bound t;
   less ~msg:"the seconds until the close returned" float_exact
-    ~than:(t_fail -. t0 +. silent_bound -. skew)
+    ~than:(t_fail -. t0 +. silent_bound)
     t
 
 (* A peer quiet until the job fails, then beating a while, as a peer that has
@@ -660,13 +656,13 @@ let drained_while_beating () =
   let job = Link.job ~silence:silent_bound () in
   ignore (Link.make job d ~name:"peer" ~peer:(Wire.Agent 1));
   Thread.delay (silent_bound /. 2.);
-  let t_fail = Unix.gettimeofday () in
+  let t_fail = seconds () in
   Link.fail job why;
   let stop = beating p in
   let closed =
     spawn (fun () ->
         Link.close job;
-        Unix.gettimeofday ())
+        seconds ())
   in
   Thread.delay (silent_bound /. 2.);
   stop ();
@@ -674,7 +670,7 @@ let drained_while_beating () =
   Unix.close p;
   equal ~msg:"the job" state (Link.Failed why) (Link.wait job ~ms:0);
   at_least ~msg:"the seconds from the failure until the close returned"
-    float_exact ~than:(silent_bound -. skew) t
+    float_exact ~than:silent_bound t
 
 (* An abort that leaves after the bound since the failure, as one behind a
    long frame does: the link reads its peer for the bound after the abort, so
@@ -693,21 +689,19 @@ let drained_after_late_abort () =
   Probe.arm Aborting;
   let failed = spawn (fun () -> Link.fail job why) in
   Rig_support.naming "the abort is held" Probe.held;
-  let t_held = Unix.gettimeofday () in
-  while Unix.gettimeofday () -. t_held < 2. *. bound do
+  let t_held = seconds () in
+  while seconds () -. t_held < 2. *. bound do
     write p beat;
     Thread.delay beat_every
   done;
+  let t_sent = seconds () in
   Probe.resume ();
-  let t_sent = Unix.gettimeofday () in
   failed ();
   equal ~msg:"what the peer received" (list frame)
     [ (k_abort, str why) ]
     (frames p);
   at_least ~msg:"the seconds from the abort until a write was refused"
-    float_exact
-    ~than:(bound -. skew)
-    (refused_after t_sent p)
+    float_exact ~than:bound (refused_after t_sent p)
 
 let () =
   (* A failed link closes its socket once its peer has ended its stream or

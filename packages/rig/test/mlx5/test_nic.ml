@@ -232,8 +232,8 @@ let sends =
           M.Qp.post a
             { op = Send { src = M.Region.local s 0 32 }; signal = true };
           M.Qp.ring a;
-          let deadline = Unix.gettimeofday () +. 0.1 in
-          while Unix.gettimeofday () < deadline do
+          let deadline = Rig_edge_primitive.now () + 100_000_000 in
+          while Rig_edge_primitive.now () < deadline do
             match M.Cq.poll cq with
             | None -> ()
             | Some c ->
@@ -646,12 +646,10 @@ let kept =
 let events =
   test "wait with no event waits its whole time" (fun () ->
       let nic = nic () in
-      let start = Unix.gettimeofday () in
+      let start = Rig_edge_primitive.now () in
       equal int 0 (List.length (M.wait nic ~ms:50));
-      (* The library times on a monotonic clock, this test on the wall clock: a
-         millisecond covers their difference. *)
-      at_least ~msg:"seconds waited" float_exact ~than:0.049
-        (Unix.gettimeofday () -. start);
+      at_least ~msg:"seconds waited" float_exact ~than:0.05
+        (Float.of_int (Rig_edge_primitive.now () - start) /. 1e9);
       M.close nic)
 
 (* A wait that takes a completion's event is walked: its [n]-th allocation and

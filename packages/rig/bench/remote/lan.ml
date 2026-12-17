@@ -95,7 +95,7 @@ let floors port =
    echo may not listen yet. *)
 let connect host port =
   let a = (Unix.gethostbyname host).Unix.h_addr_list.(0) in
-  let until = Unix.gettimeofday () +. idle in
+  let until = Rig.Profile.now () + Float.to_int (idle *. 1e9) in
   let rec go () =
     let fd = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
     match Unix.connect fd (Unix.ADDR_INET (a, port)) with
@@ -103,7 +103,7 @@ let connect host port =
         tune fd;
         fd
     | exception Unix.Unix_error (Unix.ECONNREFUSED, _, _)
-      when Unix.gettimeofday () < until ->
+      when Rig.Profile.now () < until ->
         Unix.close fd;
         Unix.sleepf 0.1;
         go ()
@@ -118,9 +118,9 @@ let timed n f =
   done;
   let t =
     Array.init n (fun _ ->
-        let t0 = Unix.gettimeofday () in
+        let t0 = Rig.Profile.now () in
         f ();
-        Unix.gettimeofday () -. t0)
+        Float.of_int (Rig.Profile.now () - t0) /. 1e9)
   in
   Array.sort Float.compare t;
   t
