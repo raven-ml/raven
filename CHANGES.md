@@ -45,16 +45,16 @@ Highlights:
 
 beta1 needs OCaml 5.5, where alpha3 needed 5.2. `brot` and `lz` still build on
 5.2, and `munin` on 5.4. Code written for alpha3 has to be ported, and the
-APIs will keep changing until 1.0. We rewrote `nx`, `rune`, `kaun`, `hugin`,
-`talon` and `quill`, and `brot` ports mostly by renames. Where alpha3 code
-still builds or runs, ported or not, and now gives other results, its
+APIs will keep changing until 1.0. We rewrote `nx`, `rune`, `kaun`, `fehu`,
+`hugin`, `talon` and `quill`, and `brot` ports mostly by renames. Where alpha3
+code still builds or runs, ported or not, and now gives other results, its
 package's section lists it first, since no compiler error points to it.
 
 Eight packages are new: `tolk`, `rig`, `norn`, `vega`, `jera`, `ppx_ptree`,
-`munin` and `lz`, and `fehu`, rewritten, joins them in the core. `opam install
-raven` installs every package below except `ppx_ptree`. `munin` replaces
-`kaun-board`, `vega` holds kaun's optimizers, `Nx.Ptree` replaces `Kaun.Ptree`
-and `lz` replaces `nx.zip`. `mynd` replaces `sowilo` and lives in
+`munin` and `lz`. `opam install raven` installs every package below except
+`ppx_ptree`. `munin` replaces `kaun-board`, `vega` holds kaun's optimizers,
+`Nx.Ptree` replaces `Kaun.Ptree` and `lz` replaces `nx.zip`. `mynd` replaces
+`sowilo` and lives in
 [`contrib/`](https://github.com/raven-ml/raven/blob/main/contrib/README.md),
 whose packages release on their own schedule. beta1 releases no `kaun-board`,
 `sowilo` or `mynd`, and alpha3's `sowilo` requires nx 1.0.0~alpha3. `nx-oxcaml`
@@ -179,232 +179,6 @@ The changes most ported code meets:
 
 New:
 
-- A call of a function `Rune.jit` compiled for the CPU costs 0.3 to 0.4 µs less
-  for each new array it returns: on one core of a Core Ultra 5 235, one that
-  returns its argument of 16 float32 takes 0.73 µs, from 1.14.
-- On the CPU, the gradient of a sliding window, as of `Kaun.Pool`'s pools, runs
-  on every core whatever the batch, where it ran on one a batch element, and
-  keeps the part of the result it sums in cache, with the same bits. On 10
-  cores of a Core Ultra 5 235, the gradient of a 7 by 7 average pooling, stride
-  1, over 56x56x64 float32 takes 1.3 ms, from 3.6, and of a 3 by 3 by 3 max
-  pooling, stride 1, over 4x24x24x24x32 18 ms, from 29.
-- On the CPU, reductions and running reductions of small arrays cost less, with
-  the same bits: on a Core Ultra 5 235, `Nx.sum` of 16 float32 takes 0.52 µs,
-  from 0.57, and `Nx.mean` 0.88, from 0.93.
-- On the CPU, compiled kernels that move more bytes than they do operations
-  run on as many cores as their bytes fill, where they ran in at most 8 blocks,
-  and some on one core. On a Core Ultra 5 235, setting a row of a 1024 by 1024
-  matrix and summing it takes 21 µs, from 28, and the eigenvectors of a 128 by
-  128 float64 matrix 41 ms, from 49, with the same bits.
-- Under `Rune.jit`, gradients through overlapping windows, as of
-  `Kaun.Pool.max`, and sums of overlapping frames sum each element over the
-  windows that reach it alone, with the same bits. On one core of a Core
-  Ultra 5 235, the gradient of a 3 by 3 max pooling, stride 2, over 8x56x56x64
-  float32 takes 14 ms, from 50, and on an RTX 5000 Ada 59 µs, from 79. Frames
-  of 400 every 160 elements sum in 0.05 ms on the CPU, from 6.0.
-- On the CPU, products of complex matrices whose first operand's rows are not
-  contiguous, such as a transposed matrix times a vector, copy that operand on
-  the cores the product runs on, where they copied it on one. On 10 cores of a
-  Core Ultra 5 235, a transposed 1024 by 1024 complex128 matrix times a vector
-  takes 0.17 ms, from 1.77, with the same bits.
-- On the CPU, products of a few hundred rows by few columns over a long
-  contraction, such as a convolution's weight gradient, run faster on several
-  cores: their rows are packed and computed in more blocks than the threads.
-  On 10 cores of a Core Ultra 5 235, the weight gradient of a 3 by 3
-  convolution over 8x56x56x64 float32 takes 3.6 ms, from 4.6, with the same
-  bits.
-- On the CPU, `Nx.argmax` and `Nx.argmin` down a matrix's columns, or along a
-  short axis of a strided view such as a window's taps, take 1.4 to 4.8 times
-  less time. Over the 3 taps of each 3 by 3 window, stride 2, of 8x64x58x58
-  float32 they take 8.2 ms, from 38.3, on one performance core of a Core
-  Ultra 5 235, and 0.96 ms, from 4.56, on 10. 1024 by 1024 float32 down
-  columns takes 319 µs, from 449, on one core.
-- `Nx.qr` takes up to half the time on an NVIDIA GPU, outside `Rune.jit`: on an
-  RTX 5000 Ada, a float32 matrix of order 4096 takes 102 ms, from 166, one of
-  65536 by 64 4.4 ms, from 8.0, and 64 of order 256 4.4 ms, from 6.6. It
-  eliminates a column in one launch, where it took two, in panels of 16
-  columns. complex128 keeps its time. The factors change by rounding, as
-  accurate as before. `nx.amd` has the change too, not timed.
-- `Nx.lu` and `Nx.solve_triangular` of matrices past 64 columns, outside
-  `Rune.jit`, take up to 3.3 times less time on an NVIDIA GPU, with the same
-  bits, most in batches and at complex64: on an RTX 5000 Ada, `Nx.lu` of 64
-  complex64 matrices of order 256 takes 1.67 ms, from 5.54, of 64 float32 ones
-  of order 512 3.50 ms, from 9.37, and of one float32 matrix of order 4096
-  35.4 ms, from 43.6. Their panels and leaves hold 32 columns, where they held
-  64. `nx.amd` has the change too, not timed.
-- On an NVIDIA GPU, outside `Rune.jit`, arithmetic on an array of three axes or
-  more that is not contiguous, as a slice or a broadcast, takes half the time
-  or less, with the same bits: copying 256 by 256 by 256 float32 out of a
-  larger array takes 0.27 ms on an RTX 5000 Ada, from 0.57. The gradients of
-  `Kaun.Pool`'s pools take 18 to 30% less time. `Nx.argmax` and `Nx.cumprod`
-  down a matrix's columns take 13% more. `nx.amd` has the change too, not
-  timed.
-- On an NVIDIA GPU, joining thousands of small arrays outside `Rune.jit` takes
-  little over half the time: 4096 blocks of 4 by 16 float32 in 3.3 ms, from 5.9.
-- `Nx.attention` over float32 takes a third less time on an NVIDIA GPU, outside
-  `Rune.jit`, for 64 heads of 512 rows and keys of 64 dimensions, 6 to 13% less
-  for 32 heads of 2048 of 128, and 8 to 50% less for one row for each of 8
-  heads, as a decoding step reads, with the same bits.
-- `Nx.attention` over float16 or bfloat16 of more than 128 dimensions runs on
-  an NVIDIA GPU's matrix units, outside `Rune.jit`: 8 heads of 512 rows of 256
-  dimensions take 0.13 ms, from 0.33. Its results lie within the bound
-  `nx_cuda.mli` states for the matrix units, where they had nx.cpu's bits.
-- `Nx.attention` over float16 or bfloat16 of at most 128 dimensions runs 2 to 5
-  times faster on an NVIDIA GPU, outside `Rune.jit`: on an RTX 5000 Ada, 32
-  heads of 2048 causal rows take 0.46 ms, from 1.63, and one row a head over
-  8192 keys in a batch of 8 takes 0.54 ms, from 1.14. A mask is computed once
-  a call, into a bit a pair that the heads and the batch share.
-- `Nx.attention` under `Nx.causal` and no lengths takes 15 to 30 µs less a call
-  on an RTX 5000 Ada, outside `Rune.jit`: the constants of its mask are folded
-  before the GPU reads it.
-- A sampler of `Nx.Rng` keeps its program for the axes it draws along and gives
-  each draw its sizes and its scope's key as constants in a copy, where each
-  draw built the program anew, with the same bits: on one performance core of a
-  Core Ultra 5 235, one element takes 2.4 µs from `Nx.Rng.normal`, where it took
-  4.9, 13 µs from `gamma`, from 51, and 84 µs from `poisson`, from 334.
-  `Nx_kernel.Prog.with_constants` makes a program's last operands constants.
-- On the CPU, maps that hold many values at once, as the draws of `Nx.Rng` do,
-  run over longer blocks, with the same bits: on one performance core of a Core
-  Ultra 5 235, 64K draws of `Nx.Rng.poisson` take 18.7 ms, from 49.3, and of
-  `gamma` 3.6 ms, from 4.1, and `Nx.Rng.permute` of 16K positions 31 ms, from
-  97.
-- On the CPU, `Nx.top_k` of up to 64 elements passes over the blocks of a slice
-  that hold none of its greatest, with the same bits: on a Core Ultra 5 235, the
-  10 greatest of 1M float32 elements take 0.32 ms on one core, from 2.7, and the
-  8 greatest of each of 64 rows of 16384 take 67 µs on its six performance
-  cores, from 153.
-- On the CPU, `Nx.lu`, and `Nx.solve`, `Nx.inv`, `Nx.det` and `Nx.slogdet`
-  through it, factor a matrix past 32 MiB by blocks of 128 columns, where they
-  took 64, so that each step's update reads and writes the trailing matrix half
-  as often: on ten cores of a Core Ultra 5 235, `Nx.lu` of a float64 matrix of
-  order 4096 takes 124 ms, from 151, of a float32 one 61 ms, from 71, and
-  `Nx.solve` 117 ms, from 145. One core keeps its time. The factors of such
-  matrices change by rounding, as accurate as before.
-- On the CPU, `Nx.eigvalsh` reduces matrices of orders 128 to 191 in one stage,
-  now the faster there on one core and on ten: on a Core Ultra 5 235, a float64
-  matrix of order 160 takes 0.67 ms on one core, from 0.74, and of order 128
-  0.40 ms on ten, from 0.47. The values change by rounding, within 8e-16 of
-  the matrix's norm in float64.
-- On the CPU, `Nx.eigh`, and `Nx.eigvalsh` below order 128, take each
-  matrix-vector product of their reduction to tridiagonal form in one pass,
-  reals and complex numbers alike: on a Core Ultra 5 235, `Nx.eigh` of a
-  complex128 matrix of order 512 takes 44.6 ms on one core, from 52.7; of a
-  float32 matrix of order 1024 52.8 ms, from 60.7, and 20.3 ms on ten, from
-  22.2; of a float64 matrix of order 4096 7.00 s on one core, from 7.24. The
-  results change by rounding, the values within 7e-16 of the matrix's norm in
-  float64.
-- On the CPU, `Nx.eigvalsh` from order 128 reduces the matrix to a band from
-  its lower triangle alone, as LAPACK's `xHETRD_HE2HB` does, in 4/3 n³ flops
-  where it took 2n³: on a Core Ultra 5 235, a float64 matrix of order 4096
-  takes 3.37 s on one core, from 3.63, and 0.71 s on ten, from 0.88; of order
-  1024 50 ms, from 57; a float32 matrix of order 4096 0.32 s on ten, from
-  0.44. The values change by rounding, within 9e-16 of the matrix's norm in
-  float64.
-- `Nx.logcumsumexp` runs 10 to 35 times faster on an NVIDIA GPU, outside
-  `Rune.jit`, with the same bits: on an RTX 5000 Ada, along the rows of 1024
-  by 1024 float32 it takes 53 µs, from 1.88 ms, and of 4096 by 4096 0.76 ms,
-  from 7.49. A group of threads scans a row, where a thread did.
-- On the CPU, `Nx.svd` and `Nx.eigh` of real matrices sum their matrix-vector
-  products' parts in vector lanes: on a Core Ultra 5 235, `Nx.svd` of a float32
-  matrix of order 1024 takes 123 ms on one core, from 253, and of order 4096
-  8.3 s, from 15.1; of a float64 matrix of order 1024 252 ms, from 315.
-  `Nx.eigh` of a float32 matrix of order 1024 takes 60 ms, from 83. Results
-  keep their bits.
-- On the CPU, `Nx.eig` and `Nx.eigvals` reduce the matrix to Hessenberg form by
-  blocks, as LAPACK's `xGEHRD` does, its updates as products: on a Core Ultra
-  5 235, `Nx.eig` of a float64 matrix of order 1024 takes 1.05 s on one core,
-  from 1.28, and 0.94 on ten, from 1.19, and `Nx.eigvals` 0.46 s, from 0.68.
-  Their results' bits change, within the same accuracy. Below order 128 they
-  take a few microseconds more: 94 µs at order 32, from 82.
-- On the CPU, `Nx.eig` takes a third to half the time at orders that are
-  multiples of a large power of two: its matrices' columns are laid out an
-  odd number of cache lines apart, as QR's, LU's and their leaves' now are
-  too, so that they no longer share a few sets of the cache. On one core of
-  a Core Ultra 5 235, `Nx.eig` of a float64 matrix of order 1024 takes 1.28 s,
-  from 3.68, and of a complex128 one 5.9 s, from 15.3, with the same bits.
-- On the CPU, products of complex matrices, and the routines of linear
-  algebra built on them, take up to half the time: a complex operand is
-  expanded into reals as it is packed, where a pass of its own wrote the whole
-  expansion first. On 10 cores of a Core Ultra 5 235, `Nx.qr` of a complex128
-  matrix of order 1024 takes 37.6 ms, from 44.7 (211 ms on one, from 249),
-  and a complex128 product of 48 by 2000 by 2000 takes 4.1 ms, from 9.0, with
-  the same bits.
-- On the CPU, transposed copies and casts run faster: on one performance core
-  of a Core Ultra 5 235, a 4096 by 4096 float32 copy takes 5.0 ms, from 9.3.
-  Elements of 1 and 2 bytes gain the most on its efficiency cores, where a
-  reduction of 4 or more adjacent int16 terms takes a fifth of its time.
-- On the CPU, `Nx.qr`, `Nx.cholesky` and LU-based routines of float matrices of
-  256 to 1024 rows take 8 to 25% less time, `Nx.eigh` and `Nx.svd` with their
-  vectors about a third less on x86-64, and a product 4096 deep 9%.
-- On the CPU, `Nx.eigvalsh` and `Nx.svdvals` find the values by divide and
-  conquer, as `Nx.eigh` and `Nx.svd` do, and with their bits below order 128:
-  float64 matrices of 256 to 2048 rows take 0.6 to 0.75 of the time on 10
-  cores of a Core Ultra 5 235, and 0.85 to 0.97 on one, but `Nx.eigvalsh` of
-  32 rows takes 12% more there. `Nx.eigh` takes 4 to 13% less.
-- On the CPU, a scan along one long axis of a narrow float, as `Nx.cumsum`
-  of a bfloat16 vector, takes about half the time: 1M elements in 0.63 ms,
-  from 1.13, on one performance core of a Core Ultra 5 235, and 91 µs, from
-  149, on 10.
-- On the CPU, `Nx.logsumexp`, `Nx.var` and `Nx.std` down columns gather each
-  output's terms once for both their passes: 1024 by 1024 float32 takes 26%
-  less time for `Nx.logsumexp` and 41% less for `Nx.var` on one performance
-  core of a Core Ultra 5 235, 21% and 35% less on 10. On one core,
-  `Nx.logsumexp` along long rows takes 19 to 23% less: 64 rows of 128256
-  float32 in 4.27 ms, from 5.53.
-- On the CPU, a product of a few rows with a large matrix stored by rows, as a
-  token's with a weight, reads the matrix in long runs: one float32 row by
-  4096 by 4096 takes 0.86 ms, from 1.19, and four take 1.03, from 1.94, on 12
-  cores of a Core Ultra 5 235, with the same bits.
-- On the CPU, a product of a large float32 or float64 matrix with one of a few
-  columns reads the large one where it lies: 4096 by 8 by 4096 float32 takes
-  0.74 ms, from 1.47, on 12 cores of a Core Ultra 5 235, with the same bits.
-- On the CPU, a few small matrices in a batch each take a thread of their own,
-  in every routine of linear algebra: `Nx.eigh` of 8 float64 matrices of order
-  256 takes 7.7 ms, from 25.9, on 10 cores of a Core Ultra 5 235.
-- On the CPU, an LU factorization on several threads shares its work between
-  fast and slow cores: order 1024 takes 3.5 ms at float64, from 4.2, and 4
-  matrices of order 128 take 53 us, from 251, on 10 threads of a Core Ultra 5
-  235, with the same bits.
-- On the CPU, the memory of dead arrays of 64 KiB or more that no new array
-  reused through two whole major cycles of the collector returns to the C
-  library, so a `Gc.full_major` returns all of it, where up to 32 MiB stayed
-  in any case. Memory that the program reuses every two cycles stays, so a max
-  pooling's gradient over 8x64x56x56 float32 faults in 40% fewer pages and
-  takes 1.84 ms, from 1.92 (medians of 12 processes), on 10 threads of a Core
-  Ultra 5 235.
-- On the CPU, a loop whose results of 16 MiB or more die reuses their memory,
-  where one in three took new pages: `Nx.add` to 32 MiB of float32 takes 1.25
-  ms, from 1.77, on 10 threads of a Core Ultra 5 235.
-- On the CPU, a padded max pooling and a padded convolution's gradient take up
-  to a quarter less time: the memory of the padded copy returns as the operation
-  ends, not at a later collection.
-- On the CPU, an operation that broadcasts a column of a narrow float or a 4-bit
-  integer along the rows of a matrix takes about half the time or less.
-- On the CPU, `Nx.fma` over bfloat16 takes less than half the time, with the
-  same values.
-- Outside `Rune.jit`, a reduction, a running sum, a `take` or a sort of a small
-  array takes 13 to 21% less time: the sum of 16 float32 0.47 us, from 0.59, on
-  a Core Ultra 5 235.
-- On the CPU, joining many small arrays takes a tenth of the time: 4096 blocks
-  of 4 by 16 float32 in 0.25 ms, from 2.4, on a Core Ultra 5 235. `concatenate`,
-  `eye`, `diag`, padding and max pooling run faster too, with the same bits.
-- `Nx.copy` of a value whose representation has a walk, as an
-  `Nx_quant.matrix`, copies each part, as `Nx.place` places each. It raised the
-  representation's refusal.
-- `Nx.attention ?starts` shows a lead index its keys from its start to its
-  length, and reads none below the start, so a sliding window costs its width.
-  `Nx.Paged`'s `rows` reads a table of `[n; max_pages]` in place, lead index
-  `b` reading row `rows[b]`. Both hold under `Rune.jit`, `grad` and `vmap`;
-  `nx.metal` declines them for now.
-- At fixed shapes a row of a batch keeps its bits whatever the other rows
-  hold, through every operation, eagerly and under `Rune.jit` (nx.mli's Rows
-  alone).
-- On the host, a large matrix product gives slower cores less work, and one
-  with few columns reads its left operand where it lies: on a Core Ultra 5
-  235, 1024 x 1024 float32 matrices multiply in 1.56 ms, where they took 1.70.
-- `Nx.matmul_segments` takes `?init`, a row for each position, and rounds
-  `init + Σ x w` once: `~init:(Nx.take ~axis:0 ids b)` joins each matrix's
-  bias, where adding it to the result rounds twice.
 - GPU kernels, passed to `Nx.devices ~kernels`. `nx.amd`'s have run on a
   gfx1201 alone, and its `attention` declines every call. `nx.metal`'s are
   checked on the Apple7 and Apple8 families, have no float64 or complex128
@@ -417,19 +191,13 @@ New:
 - An operation returns once its work is submitted. `Nx.sync`, a read and a
   `place` onto the host wait for it. `Nx.check` raises where a condition on
   data fails, at the call on the host and at the next wait elsewhere.
+- A row of a batch keeps its bits whatever the other rows hold, at fixed
+  shapes, eagerly and under `Rune.jit`.
 - `Nx.Ptree` describes a structure of arrays by its `walk`, to map, place,
   cast and save a model's parameters. It replaces `Kaun.Ptree`.
 - `Nx.Prim` holds `nx`'s operations as data, and `Nx.Prim.interpret` gives them
   another meaning, as `Rune.grad` and `Rune.jit` do. Its operations may change
-  in any release before nx 1.0. `Nx.Prim.represent` makes values that stand
-  for arrays they do not store, as a matrix kept packed: an operation on one is
-  computed at the call from the arrays the value keeps, or raises naming the
-  function, and `Nx.Ptree`, `Nx.place` and `Nx.cast` walk those arrays.
-  `Nx.Prim.inert` is the one that refuses every operation.
-  `Nx.Ptree.fold_by` and `flatten_by` name the walking function, as an entry
-  point names itself, and `Nx.Ptree.Walk.path` gives a walk's path.
-- `Nx.Ptree.same_leaves` checks that two values of a structure have the same
-  parts, dtypes and shapes, and names the first difference.
+  in any release before nx 1.0.
 - `Nx.contract` and `rearrange` over `Nx.Pattern`, `conv`, `conv_transpose`,
   `attention` over dense or paged keys and values, `lu`, `solve_triangular`,
   `dct`, `dst`, `stft`, `top_k`, `unique`, `searchsorted`, `quantile`,
@@ -440,33 +208,12 @@ New:
   every placement.
 - `Nx_io` reads GGUF, PyTorch checkpoints, HDF5 and FLAC, and reads and writes
   TIFF and WAV. A load maps the file's pages, and an array aligned in them
-  is read in place. `Nx_io.Gguf.join` reads a GGUF file stored as several
-  parts as one file, and `Nx_io.Gguf.part_names` names the parts' files.
-  `Nx_io.Gguf.import`, as `Nx_io.Archive.import` does, refuses a file with an
-  array its importer never read. A TIFF or HDF5 file is also read from the
-  byte ranges of it a program holds (`Nx_io.Partial`): a read that needs others
-  is an error that names them.
-- `nx.quant` holds weights in GGUF's Q8_0, Q4_K, Q6_K and IQ4_NL formats, in
-  MXFP4, and as floats at a dtype float32 holds exactly (`Nx_quant.float`), as
-  a GGUF file's BF16 arrays, which a product reads where they lie, `nx.ragged` rows of varying lengths over `int64` offsets and `nx.wide`
-  double-word numbers, pairs of floats that carry 106 significand bits at
-  float64. `Nx_quant.matrix` gives a packed weight as a float matrix that
-  `Kaun.Linear.apply`, `Kaun.Embedding.apply`, `Nx.matmul`, `Nx.contract`,
-  `Nx.take` and `Nx.matmul_segments` read from its bytes, and that
-  `Nx.concatenate` joins with matrices of its format, so a model holds it in a
-  plain layer; `Nx_quant.find` gives the weight back.
-- A compiled `Nx_quant.apply` of a Q4_K weight to bfloat16 or float16 rows that
-  share a matrix sums int8 codes about each sub-block's centre on tensor cores,
-  within three times `Nx.contract`'s bound instead of the decoded bits. Eager
-  calls, `Rune.grad` and `Rune.vmap` and float32 rows keep the decoded bits, and
-  a read of `Nx_quant.matrix`, at any result dtype, computes as `Nx_quant.apply`
-  does.
-- A compiled `Nx_quant.apply` of a Q4_K weight to one row, and a compiled
-  `Nx_quant.apply_experts` of fewer rows than experts, read the blocks they sum
-  and store no decoded weight: one kernel each on a GPU. A call that computes
-  now, under `Rune.grad` or `Rune.vmap` too, still gathers the experts its ids
-  name: on the host, 8 positions of 256 experts take 16 ms gathered and 470 ms
-  over the whole stack.
+  is read in place.
+- `nx.quant` holds weights in GGUF's Q8_0, Q4_K, Q6_K and IQ4_NL formats and in
+  MXFP4, as matrices that products and kaun's layers read from their bytes
+  (`Nx_quant.matrix`), `nx.ragged` rows of varying lengths over `int64` offsets
+  and `nx.wide` double-word numbers, pairs of floats that carry 106 significand
+  bits at float64.
 
 The [guide](https://github.com/raven-ml/raven/blob/main/packages/nx/doc/index.md)
 starts from a first program, and
@@ -639,37 +386,6 @@ The changes most ported code meets:
 
 New:
 
-- A check that fails under `Rune.vmap`, an `Nx.check` or one of rune's own,
-  names the lane of each map around it, outermost first:
-  `x = 14 at 2, in lane 1, in lane 0`.
-- Compiled attention over float16 or bfloat16 on an NVIDIA GPU runs faster with
-  the same bits, over 8 heads of 2048 rows of 64 dimensions on an RTX 5000 Ada
-  in 93 us, from 108, and its gradient in 0.37 ms, from 0.55.
-- Compiled attention under a causal mask, and its gradient, start their longest
-  work first over every head of a batch row: 8 heads of 2048 bfloat16 rows of
-  128 dimensions, forward and back, take 12% less time on an RTX 5000 Ada.
-- The compiled gradient of attention past 64 dimensions runs in fewer launches,
-  and past 160, to 352, without storing the weights, over float16 or bfloat16
-  on an NVIDIA GPU: 8 heads of 2048 rows of 256 dimensions on an RTX 5000 Ada
-  in 2.3 ms, from 4.3, and of 110 in 0.70, from 0.87. Past 160 dimensions its
-  bits change, within `Rune`'s bound.
-- On a GPU, a compiled norm or softmax computes its row's sums and maxima in
-  the kernel that reads the row, one workgroup's threads sharing it, when the
-  row fits a workgroup and runs along memory: Qwen4-35B-A3B's decode step runs
-  1,229 kernels for 1,422. `ROWS=0` (`Tolk.Setting.rows`) keeps them apart.
-- On a GPU, a compiled `Nx_quant.apply_experts` or `Nx_quant.apply` of float32
-  rows over a Q4_K weight forms a decoded element as it sums it while its rows
-  read each element at most 64 times in all, fewer for a heavier decode, where
-  it first stored the whole decoded weight at 4 bytes an element: Qwen4-35B-A3B
-  prefills 512 tokens in 0.60 s on an RTX 5000 Ada, from 0.93 s.
-- On a GPU, a compiled `Nx.matmul_segments` or `Nx_quant.apply_experts` whose
-  rows no tensor core takes routes them in blocks of 8 rows from 5 rows an
-  expert and of 16 from 32, where it took blocks of 64 from 16: blocks of 64
-  were mostly padding: Qwen4-35B-A3B prefills 512 tokens in 0.93 s on an RTX
-  5000 Ada, from 2.3 s. Measured on CUDA only.
-- A compiled `Nx.matmul_segments` whose matrices are cut across devices
-  compiles fewer programs, as the devices share more of them: 13 over 4
-  devices, from 21, and 19 over 8, from 49.
 - `let g = Rune.jit s f` must be bound once, and `g` traces `f` once per key,
   which holds the dtypes, shapes and placements of its arguments among other
   things. `RUNE_JIT_DEBUG=1` prints why a call traced again. Inside a traced
@@ -682,12 +398,6 @@ New:
   derivatives in both modes and a map under `vmap`. An eager `scan` over small
   arrays costs more per operation than its steps written out, and `jit`
   removes the difference.
-- Outside `Rune.jit`, the backward pass of an addition no longer copies its
-  cotangent: the gradient of eight additions to a million float32 numbers takes
-  3.3 ms on one CPU thread, from 5.4 ms.
-- A `custom_vjp` pullback may donate its cotangent. Before, where the rule's
-  result was the function's, that ended the array the caller gave `vjp`'s
-  pullback.
 - `Rune.root` differentiates a solver's result through its residual, and
   `remat` computes a function again in the backward pass.
 - Every nx operation has a derivative, factorisations and special functions
@@ -709,14 +419,11 @@ structure that `Nx.Ptree` describes, such as a record of arrays, and draws and
 diagnostics come back as values of that structure, so
 `(Norn.Diag.rhat params draws).loc` is the R-hat of the field `loc`. A density
 gives the log density of one point, a 0-d tensor, and `norn` maps it over its
-chains with `Rune.vmap`. A density that returns another shape is refused,
-naming the shape. Many independent problems run as a `Rune.vmap` around a
-whole run, each with its own data and key, their axis cut across devices if
-need be, and `Norn.Evidence.converged` says which runs of such a batch
-converged, one boolean per run. Gradient samplers differentiate the
-density with `rune`. `Norn.with_gradient` gives a density a gradient of the
-user's own. A density runs under that map, so a gradient rule that reads the
-values it receives, as an adjoint solver does, raises.
+chains with `Rune.vmap`. A `Rune.vmap` around a whole run solves many
+independent problems, each with its own data and key. Gradient samplers
+differentiate the density with `rune`. `Norn.with_gradient` gives a density a
+gradient of the user's own. A density runs under that map, so a gradient rule
+that reads the values it receives, as an adjoint solver does, raises.
 
 Most programs write the density as a model. `Norn_model.v`, in the `norn.model`
 library, reads one OCaml function that draws each random variable with
@@ -847,52 +554,6 @@ The changes most ported code meets:
 
 New:
 
-- `frame ()` is a guide: it draws the axis line of each side of a panel that
-  shows no axis, in the axes' tone and over the marks, and `clip` leaves it
-  whole. It takes no `~stroke`, `~opacity`, `~fx` or `~fy`; a box in another
-  colour is `rect ~stroke:(const c) ()`.
-- `clip f` cuts the ink of the marks of `f` at each panel's box and leaves
-  guides whole, so `layer [ dots; clip labels; frame () ]` keeps labels near an
-  edge out of the axes and the next panel. Figures without `clip` are unchanged.
-- SVG and PDF output leave out the stamp instances and glyphs that miss the box
-  of a `Picture.clip` above them.
-- A panel keeps a room at each end of its scales for the ink of marks drawn
-  there, so a dot at a domain's end lies inside the panel, clear of the axis.
-  `Mark.v ~reach` states a custom mark's ink; `Mark.panel_domain` and
-  `Layout.panel`'s `domain` give the area that positions map to.
-- A fitted domain rounds outward only while the data cover three quarters of
-  it, so data from 9 to 11 on `Scale.log ()` keep that domain, where they took
-  1 to 100. A log scale takes whole powers when they pass, else its tick values.
-- The picture plane of `hugin.gg` and every library above it has y up, and
-  positive angles turn counter-clockwise. A custom mark that negates a y
-  (`ys.(i) -. d`, `-. sin a`, `Affine.rotate (-. a)`) draws mirrored until
-  the sign is dropped. Figures draw the same pixels.
-- `edges` gives a position by the `n + 1` edges of `n` cells, and `rect`
-  paints such cells of one alpha with no line of the paper between
-  neighbours. A histogram is `rect ~x:(edges (num h.edges)) ~y:(num h.count)
-  ()`, and `Stats.bins` is `{ edges; count; density }`.
-- `legend'` titles a legend with a rich text, as `axis'` and `title'` do.
-- `text ~angle` turns each text with its offset about its point, and
-  `text ~halign ~valign` place it by the point of the text they name. `~dx`
-  and `~dy` take a value per row, as `~dx:(const 4.)`. SVG and PDF write a
-  turned run's matrix with the decimals its extent needs.
-- `dot ~angle` turns each symbol about its point, in radians counter-clockwise
-  on the page, by a constant or a value per row that reads no scale. `dot` now
-  paints its rows in row order whatever their symbols.
-- `Symbol.triangle_down`, `Symbol.triangle_left` and `Symbol.triangle_right`
-  point the triangle down, left and right, so a direction that is a category
-  reads a symbol scale and has a legend.
-- The bundled Inter faces carry their copyright, trademark and licence notices,
-  and hugin installs the licence as `LICENSE-Inter.txt`. SVG text falls back to
-  `sans-serif` in a viewer that does not load its embedded face.
-- No line of the paper shows between the steps of a `contour` in PNG, SVG or
-  PDF: each step is painted from its level up over the steps below. A sample
-  beyond the fill scale's domain takes the colour of the nearer end step.
-- `Color.mix` gives two colours of one opacity that opacity exactly, so a
-  `Scheme.ramp` over colours of one alpha holds that alpha.
-- `rect` outlines only the sides of a rectangle within the domain, and draws
-  nothing of one of positive area meeting it in no area. A bar cut at the
-  domain's edge was outlined along it, so a bar of 9 on a domain to 6 read as 6.
 - `~fx` and `~fy` on any mark split it into panels, which `Scale.band ~wrap`
   wraps into rows. `rect ~stack` and `area ~stack` stack bars and areas.
   Scales are linear, log, symlog, pow, custom, band and temporal, and a
@@ -1319,77 +980,22 @@ The changes most ported code meets:
   `?lengths` or `?mask`, and `~rope:true` is
   `~rope:(Rope.make ~head_dim ~context ())`.
 - `Kaun_hf.load_weights ~model_id ()` is `Kaun_hf.load_safetensors repo_id`,
-  which returns an `Nx_io.Archive.t` and reads only the files' headers.
+  which returns an `Nx_io.Archive.t` and reads only the files' headers. Files
+  are cached by commit, a branch standing for the commit it named first
+  (`Kaun_hf.resolve_revision`), so files alpha3 cached under a branch's name
+  are fetched again.
 
 New:
 
-- `Delta_rule.apply` of one token computes its output from the state it reads
-  and writes the new state once less: Qwen4's decode step takes 0.2 ms less.
-  Its accuracy bound is `(2¹⁰ + 8 dk) ε ‖q‖ m` for one token and
-  `⌈t/64⌉ 2¹³ (dk + 2⁷) ε ‖q‖ m` for `t ≥ 2`, the worst case of aligned roundings.
-- `Kaun_hf` caches a file once per commit, pinning a branch to its first
-  commit (`Kaun_hf.resolve_revision`, `cache_path ~commit`): a name and its
-  commit downloaded a file twice. An old `repo/name/` is read only offline.
-- `Kaun_hf.load_gguf` loads a GGUF file of a Hub repository, joining a file
-  stored in parts. `Kaun_hf.gguf_weight` reads its arrays as weights over the
-  mapped bytes, with no copy, which layers read as float matrices: a float
-  type at the dtype asked as its array, one at another dtype as an
-  `Nx_quant.matrix` of `Nx_quant.float`, and Q8_0, Q4_K, Q6_K, IQ4_NL and MXFP4
-  as an `Nx_quant.matrix` of their blocks. A float vector at another dtype, or
-  `F64` at another, raises, naming `Nx_io.Archive.float`, which casts it.
-- `Kaun_engine` (`kaun.engine`) keeps the books of many sequences that one
-  model state serves: rows, slots, shared prefixes and guesses. `call` and
-  `plan` give each step's positions, edits and slots; `apply` sets them.
-- `Fn.silu`, `gelu`, `gelu_approx`, `elu` and `leaky_relu` compute narrow
-  floats at float32 and round once: `silu` was up to 41 ulps off at bfloat16.
-  `gelu` and `gelu_approx` keep their lower tails, which cancelled to `-0.`,
-  and no longer overflow near the largest float; `silu`, `gelu` and
-  `gelu_approx` are `-0.` at `-inf`, where they were NaN, and their
-  derivatives `1` and `0` at the infinities in reverse and forward mode,
-  where `silu`'s and `gelu_approx`'s were NaN. Eagerly `gelu` takes about 6
-  times as long, the cost of `Nx.ndtr`'s tail, `silu` about 2 times and
-  `gelu_approx` 1.5 times; compiled, they fuse into the kernels they did.
-- A call's `Cache_index.t` is `lanes` over a room, `make` from a table and
-  written slots per store, or `whole` and `packed`, each with a room of no
-  slots; a model reads `positions` alone.
-- `Attention.Cache.t` holds its `Positions` store, made through a room.
-  `Cache.attend` replaces `Cache.extend`; it and `cached` attend within the
-  store's `reach`, and refuse an index past the store's `context`.
-- A model declares its state through a `Cache_index.room` as pools of a
-  `Positions` or `Sequence` store; `extend`, `recent`, `read` and `write` read
-  and write them by store, and `stores` gives a runner each store and the
-  bytes a slot of it takes, summed over its arrays.
-- `Attention.cached` reads no key past each lane's length, the columns
-  standing at or before its last position. On an RTX 5000 Ada a GPT-2 decode
-  step at position 128 over a table of 1,048,576 columns took 2.29 ms and
-  takes 1.55.
-- Gradients through `Pool.max` and `Pool.avg` fold their windows back once for
-  all axes, where they did once an axis. On a Core Ultra 5 235, over
-  8x56x56x64 float32, they take 22 to 41% less time on one core and 13 to 50%
-  less on 10, for windows of 2 by 2, 3 by 3 and 7 by 7; compiled, up to 17%
-  less on one core. On an RTX 5000 Ada most gain up to 8%, but average
-  pooling's eager gradient loses where windows overlap: at stride 1 it takes
-  5% more time at 3 by 3, 16% at 5 by 5 and 22% at 7 by 7. Where windows
-  overlap, a gradient's elements can differ in their last bits, by up to 1e-6
-  here, as their terms add in another order. Outputs keep their bits.
-- `Delta_rule.apply` applies the gated delta rule to any number of tokens, one
-  decoded token or a whole prompt, from a state it returns updated. A token at
-  position `0` starts from an empty state and a token at `-1` is padding.
-  Each head's outputs and state keep their bits whatever the other heads hold.
-- `Cache_index.recent` gives each token of a call the few values before it in
-  its sequence, kept between calls in a `Sequence` pool, so a causal
-  convolution decodes token by token as it runs over a whole sequence.
-- `Cache_index.positions` is each token's position and `-1` at padding, as
-  `Cache_index.make` takes them. It gave padding `0`, the first token's
-  position, and a position past the table as the table's last column.
-  `Rope.apply` and `Embedding.apply` read zero at `-1`. A token inside its
-  table has the outputs it had.
 - `Attention.cached` attends a call's tokens over a key-value cache, for
   decoding. Over `Cache_index.whole` it is a model's training forward pass. A
-  `Cache_index` lays tokens out in a room's lanes, tables of pages, shared
-  prefixes and beams, packed sequences or trees of draft tokens. `kaun` has no recurrent
-  or cross-attention layer.
-- `Rope` builds rotary schedules, Llama 3's and YaRN's among them.
+  `Cache_index` lays tokens out in lanes, pages, shared prefixes, beams, packed
+  sequences, sliding windows or trees of draft tokens, and `Kaun_engine`, in
+  `kaun.engine`, keeps the books of many sequences that one model state
+  serves. `kaun` has no recurrent or cross-attention layer.
+- `Rope` builds rotary schedules, Llama 3's and YaRN's among them, and
+  `Delta_rule.apply` applies the gated delta rule to a prompt or a decoded
+  token.
 - `Lora` trains low-rank adapters of a model's matrices and merges them in.
   Only `Linear.apply` and `Embedding.apply` read an adapted matrix, and any
   other nx operation on one raises. `Kaun_hf.Peft` reads and writes PEFT
@@ -1749,11 +1355,6 @@ The changes most ported notebooks meet:
 
 New:
 
-- quill installs the licences of its IBM Plex and STIX Two Math fonts as
-  `LICENSE-Plex.txt` and `LICENSE-STIX.txt`.
-- A page shows a PNG at the density its `pHYs` chunk states, 96 CSS pixels to
-  the inch (`Quill_html.natural_width`): hugin's default, 720 pixels at 144 to
-  the inch, is 480 wide as its SVG is; a PNG at 72 to the inch grows by 4/3.
 - A notebook that declares libraries runs in a runner that links exactly
   those. `quill` builds the runner with the `dune` on `PATH` and keeps it under
   `$XDG_CACHE_HOME/quill/runners` or `~/.cache/quill/runners`. `--runner EXE`

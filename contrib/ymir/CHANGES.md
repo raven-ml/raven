@@ -4,9 +4,6 @@ All notable changes to Ymir are documented in this file.
 
 ## Unreleased
 
-- **Breaking:** `Time`, `Earth`, `Direction`, `Transform`, `Grid`, `Region` and
-  `Observation` export their `walk` and no `ptree`: `Grid.ptree ()` is
-  `Nx.Ptree.v Grid.walk`.
 - `Fits.write` writes through `Rig_disk.replace`: on macOS its bytes reach the
   disk before the rename, so a power loss no longer leaves a torn file, and on
   Windows it replaces a file that a collected HDU's mapping held open. The
