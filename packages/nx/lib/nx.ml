@@ -3689,37 +3689,48 @@ let logmeanexp (type s d) ?axes ?(keepdims = false) (x : (float, s, d) t) :
   in
   kept ~by ~keepdims s axes y
 
+(* The map of [prog] over [xs], of one shape, into [k] results of [w]. *)
+let maps (type s d) ~by (w : (float, s) D.t) k prog (xs : (float, s, d) t array)
+    : (float, s, d) t array =
+  let (Prim.Outputs (outs, read)) =
+    Prim.outputs (List.init k (fun _ -> D.Any w))
+  in
+  let loads = Iarray.of_array (Array.map (fun x -> Value.Plain x) xs) in
+  let layout = contiguous ~by (shape xs.(0)) in
+  let op = Value.Map { layout; prog; outs; loads; at = None } in
+  Array.of_list (List.map (Prim.expect w) (read (Eval.eval ~by op)))
+
 (* The affine maps [y -> a y + b] of the recurrence, composed by
-   {!Pairwise.scan}: [(a1, b1)] then [(a2, b2)] is [(a1 a2, a2 b1 + b2)],
-   one fma, or [b1 + b2] where [b1] is infinite, so that an [a] that
-   underflowed to [0] still carries an infinite [b] past it. *)
+   {!Pairwise.circuit}: [(a1, b1)] then [(a2, b2)] is [(a1 a2, a2 b1 + b2)], one
+   fma, or [b1 + b2] where [b1] is infinite, so that an [a] that underflowed to
+   [0] still carries an infinite [b] past it. *)
 let average (type s d) ~by ~alpha axis (x : (float, s, d) t) : (float, s, d) t =
-  let s = shape x and dt = dtype x in
   let go (type w) (w : (float, w) D.t) =
+    let states ys = Array.map (fun y -> Value.Any y) ys in
     let terms =
       let first = E.(coord axis = const D.Int64 0L) in
       let lit = E.const w and t = E.input 0 w in
       let a = E.where first (lit 0.) (lit (1. -. alpha)) in
-      let c = E.(where first t (lit alpha * t)) in
-      let prog = P.of_exprs ~ins:[| D.Any w |] [| E.any a; E.any c |] in
-      let layout = Nx_array.Layout.contiguous (Iarray.of_array s) in
-      let a, (c, ()) =
-        let loads : _ Value.load iarray = [| Value.Plain (cast_by ~by w x) |] in
-        let outs = Value.[ w; w ] in
-        Eval.eval ~by (Value.Map { layout; prog; outs; loads; at = None })
-      in
-      [| Value.Any a; Value.Any c |]
+      let b = E.(where first t (lit alpha * t)) in
+      let prog = P.of_exprs ~ins:[| D.Any w |] [| E.any a; E.any b |] in
+      states (maps ~by w 2 prog [| cast_by ~by w x |])
     in
-    let combine =
+    let compose =
       let a1 = E.input 0 w and b1 = E.input 1 w in
       let a2 = E.input 2 w and b2 = E.input 3 w in
       let infinite = E.(abs b1 = const w Float.infinity) in
-      E.[| any (a1 * a2); any (where infinite (b1 + b2) (fma a2 b1 b2)) |]
+      P.of_exprs
+        ~ins:(Iarray.init 4 (fun _ -> D.Any w))
+        E.[| any (a1 * a2); any (where infinite (b1 + b2) (fma a2 b1 b2)) |]
     in
-    let y = Pairwise.scan ~by s axis combine terms in
-    cast_by ~by dt (Prim.expect w y.(1))
+    let combine earlier later =
+      let xs = Array.map (Prim.expect w) (Array.append earlier later) in
+      states (maps ~by w 2 compose xs)
+    in
+    let y = Pairwise.circuit ~by [| axis; axis |] combine terms in
+    cast_by ~by (dtype x) (Prim.expect w y.(1))
   in
-  let (D.Any_float w) = Nx_kernel.float_carrier dt in
+  let (D.Any_float w) = Nx_kernel.float_carrier (dtype x) in
   go w
 
 let ewma ?axis ~alpha x =
@@ -6759,17 +6770,6 @@ let reduce_ranges c ~lo ~hi x =
    [(2 D + 4) u S + Σ_j η_j u R √(k S)], and the division [u V]: the variance
    errs by [(2 D + 5) u V + (7 D² - 3 D) u R √V] and the mean by
    [7 D u R + u|μ|]. *)
-
-(* The map of [prog] over [xs], of one shape, into [k] results of [w]. *)
-let maps (type s d) ~by (w : (float, s) D.t) k prog
-    (xs : (float, s, d) t array) : (float, s, d) t array =
-  let (Prim.Outputs (outs, read)) =
-    Prim.outputs (List.init k (fun _ -> D.Any w))
-  in
-  let loads = Iarray.of_array (Array.map (fun x -> Value.Plain x) xs) in
-  let layout = contiguous ~by (shape xs.(0)) in
-  let op = Value.Map { layout; prog; outs; loads; at = None } in
-  Array.of_list (List.map (Prim.expect w) (read (Eval.eval ~by op)))
 
 let moments_of (type s d) ~by ~lo ~hi (x : (float, s, d) t) =
   let l, _, r = clipped ~by ~lo ~hi x in
