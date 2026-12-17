@@ -128,7 +128,7 @@ let integer =
 
 let integer_in (lo, hi) =
   let span = Bigint.(succ (hi - lo)) in
-  let within n = Bigint.(lo + n - (span * fdiv n span)) in
+  let within n = Bigint.(lo + n - (span * floordiv n span)) in
   Gen.frequency
     [
       (1, Gen.of_list [ lo; Bigint.succ lo; Bigint.pred hi; hi ]);

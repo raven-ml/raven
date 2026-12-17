@@ -651,7 +651,7 @@ let floor_division =
   group "( // )"
     [
       prop "rounds an integer quotient down" (divisions integers) (fun (a, b) ->
-          equal z (Bigint.fdiv (as_int a) (as_int b)) (as_int V.(a // b)));
+          equal z (Bigint.floordiv (as_int a) (as_int b)) (as_int V.(a // b)));
       prop "is the floor of the exact quotient of floats, below 2^53"
         ~examples:
           (floored_pairs @ [ (1., 0.1); (5e-324, -4.450246113776542e-308) ])

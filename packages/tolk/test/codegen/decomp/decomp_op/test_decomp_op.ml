@@ -438,7 +438,7 @@ let floor_rewrites_keep_values =
         if floor_mod then Ops.mod_ x y else Ops.div ~rounding:`Floor x y
       in
       let set = if shr_and then ops [ Shr; And ] else ops [] in
-      let q = Bigint.fdiv a b in
+      let q = Bigint.floordiv a b in
       let expected = if floor_mod then Bigint.(a - (b * q)) else q in
       let r = simplify_with set e in
       cover "a shift" (has Shr r);
@@ -1099,7 +1099,7 @@ let lowered_divisions =
                   const (`Int expected)
                   (at [ ("x", `Int a) ] (lower e))
               in
-              let q = Bigint.fdiv a b in
+              let q = Bigint.floordiv a b in
               check "cdiv" (Ops.alu x Truncdiv [ d ]) (Bigint.div a b);
               check "cmod" (Ops.alu x Truncmod [ d ]) (Bigint.rem a b);
               check "//" (Ops.div ~rounding:`Floor x d) q;

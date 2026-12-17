@@ -195,15 +195,16 @@ let shift_left n k =
            let hi = if j >= q then limb l (j - q) lsl r else 0 in
            lo lor hi land mask))
 
+(* The number of bits of [x] read unsigned. *)
+let int_numbits x =
+  let k = ref 0 and x = ref x in
+  while !x <> 0 do
+    incr k;
+    x := !x lsr 1
+  done;
+  !k
+
 let numbits n =
-  let int_numbits x =
-    let k = ref 0 and x = ref x in
-    while !x <> 0 do
-      incr k;
-      x := !x lsr 1
-    done;
-    !k
-  in
   if is_small n && to_small n <> min_int then int_numbits (Int.abs (to_small n))
   else
     let m = magnitude n in
@@ -213,7 +214,8 @@ let numbits n =
     done;
     (bits * !i) + int_numbits m.(!i)
 
-(* [x] and [y] non-negative, [y] non-zero. *)
+(* The quotient and remainder of [x] by [y], [x] not negative and [y] positive,
+   one quotient bit at a time: subtract [y * 2^i] where it fits. *)
 let long_div x y =
   let q = ref zero and r = ref x in
   for i = numbits x - numbits y downto 0 do
@@ -225,6 +227,8 @@ let long_div x y =
   done;
   (!q, !r)
 
+(* The quotient of [a] by [b] rounded toward zero, and its remainder: a division
+   of magnitudes, short where [b] fits a limb, signed after. *)
 let div_rem a b =
   if sign b = 0 then raise Division_by_zero;
   let x = abs a and y = abs b in
@@ -253,7 +257,7 @@ let rem a b =
     of_small (to_small a mod to_small b)
   else snd (div_rem a b)
 
-let fdiv a b =
+let floordiv a b =
   if divides_small a b then
     let x = to_small a and y = to_small b in
     let r = x mod y in
@@ -262,7 +266,7 @@ let fdiv a b =
     let q, r = div_rem a b in
     if sign r <> 0 && sign r <> sign b then pred q else q
 
-let cdiv a b =
+let ceildiv a b =
   if divides_small a b then
     let x = to_small a and y = to_small b in
     let r = x mod y in
@@ -365,15 +369,16 @@ let signed_extract n off len =
     if sign (shift_right e (len - 1)) <> 0 then sub e (shift_left one len)
     else e
 
+(* The number of zero bits below [x]'s lowest one, for [x] other than zero. *)
+let int_trailing_zeros x =
+  let k = ref 0 and x = ref x in
+  while !x land 1 = 0 do
+    incr k;
+    x := !x asr 1
+  done;
+  !k
+
 let trailing_zeros n =
-  let int_trailing_zeros x =
-    let k = ref 0 and x = ref x in
-    while !x land 1 = 0 do
-      incr k;
-      x := !x asr 1
-    done;
-    !k
-  in
   if sign n = 0 then max_int
   else if is_small n then int_trailing_zeros (to_small n)
   else
@@ -384,15 +389,16 @@ let trailing_zeros n =
     done;
     (bits * !i) + int_trailing_zeros l.(!i)
 
+(* The number of one bits of [x], for [x] not negative. *)
+let int_popcount x =
+  let k = ref 0 and x = ref x in
+  while !x <> 0 do
+    k := !k + (!x land 1);
+    x := !x lsr 1
+  done;
+  !k
+
 let popcount n =
-  let int_popcount x =
-    let k = ref 0 and x = ref x in
-    while !x <> 0 do
-      k := !k + (!x land 1);
-      x := !x lsr 1
-    done;
-    !k
-  in
   if sign n < 0 then raise Overflow
   else if is_small n then int_popcount (to_small n)
   else Array.fold_left (fun k l -> k + int_popcount l) 0 (to_big n)
@@ -431,71 +437,82 @@ let of_float x =
     in
     if x < 0. then neg a else a
 
-(* Reading a decimal multiplies once per digit, and writing one divides once
-   per nine digits, each step as long as the number: time quadratic in its
+(* [to_string] writes [chunk_digits] decimal digits per division by [chunk], the
+   largest power of ten a limb holds. *)
+let chunk_digits = 9
+let chunk = 1_000_000_000
+
+(* Reading a decimal multiplies once per digit, and writing one divides once per
+   [chunk_digits] digits, each step as long as the number: time quadratic in its
    length, minutes for 9 million bits. *)
 let max_digits = 4300
 
 let too_long name =
-  invalid_arg
-    (Printf.sprintf "Bigint.%s: more than %d digits" name max_digits)
+  invalid_arg (Printf.sprintf "Bigint.%s: more than %d digits" name max_digits)
+
+(* [c]'s value as a hexadecimal digit, or 16, above every base's digits, for any
+   other character. *)
+let digit = function
+  | '0' .. '9' as c -> Char.code c - Char.code '0'
+  | 'a' .. 'f' as c -> Char.code c - Char.code 'a' + 10
+  | 'A' .. 'F' as c -> Char.code c - Char.code 'A' + 10
+  | _ -> 16
+
+(* The base the prefix of [s] at [i] names, its digits' width in bits (0 for
+   decimal), and where its digits start. *)
+let base_prefix s i =
+  if i + 1 >= String.length s || s.[i] <> '0' then (10, 0, i)
+  else
+    match s.[i + 1] with
+    | 'x' | 'X' -> (16, 4, i + 2)
+    | 'o' | 'O' -> (8, 3, i + 2)
+    | 'b' | 'B' -> (2, 1, i + 2)
+    | _ -> (10, 0, i)
+
+(* The decimal digits of [s] from [i], underscores skipped. *)
+let of_decimal s i =
+  let acc = ref zero and ten = of_small 10 in
+  for j = i to String.length s - 1 do
+    if s.[j] <> '_' then acc := add (mul !acc ten) (of_small (digit s.[j]))
+  done;
+  !acc
+
+(* The [count] digits of [s] from [i] in base [2^k], underscores skipped. Each
+   digit is [k] bits of the limbs, placed from the last digit up: time linear in
+   the length. The limb past the top keeps the sign bit clear. *)
+let of_binary s i ~count k =
+  let l = Array.make ((count * k / bits) + 2) 0 and at = ref 0 in
+  for j = String.length s - 1 downto i do
+    if s.[j] <> '_' then (
+      let d = digit s.[j] and w = !at / bits and o = !at mod bits in
+      l.(w) <- l.(w) lor ((d lsl o) land mask);
+      if o + k > bits then l.(w + 1) <- l.(w + 1) lor (d lsr (bits - o));
+      at := !at + k)
+  done;
+  normalize l
 
 let of_string s =
   let fail () =
     invalid_arg (Printf.sprintf "Bigint.of_string: %S is not an integer" s)
   in
   let n = String.length s in
-  let negative, i =
-    if n > 0 && s.[0] = '-' then (true, 1)
-    else if n > 0 && s.[0] = '+' then (false, 1)
-    else (false, 0)
-  in
-  let base, i =
-    if i + 1 < n && s.[i] = '0' then
-      match s.[i + 1] with
-      | 'x' | 'X' -> (16, i + 2)
-      | 'o' | 'O' -> (8, i + 2)
-      | 'b' | 'B' -> (2, i + 2)
-      | _ -> (10, i)
-    else (10, i)
-  in
-  let digit = function
-    | '0' .. '9' as c -> Char.code c - Char.code '0'
-    | 'a' .. 'f' as c -> Char.code c - Char.code 'a' + 10
-    | 'A' .. 'F' as c -> Char.code c - Char.code 'A' + 10
-    | _ -> base
-  in
+  let minus = n > 0 && s.[0] = '-' in
+  let signed = minus || (n > 0 && s.[0] = '+') in
+  let base, k, i = base_prefix s (if signed then 1 else 0) in
   if i >= n || s.[i] = '_' then fail ();
-  let digits = ref 0 in
+  let count = ref 0 in
   for j = i to n - 1 do
     if s.[j] <> '_' then (
       if digit s.[j] >= base then fail ();
-      incr digits)
+      incr count)
   done;
-  let magnitude =
-    if base = 10 then (
-      if !digits > max_digits then too_long "of_string";
-      let acc = ref zero and b = of_small base in
-      for j = i to n - 1 do
-        if s.[j] <> '_' then acc := add (mul !acc b) (of_small (digit s.[j]))
-      done;
-      !acc)
-    else
-      (* A digit of a power of two is [k] bits of the limbs, placed from the
-         last digit up: time linear in the length. The limb past the top
-         keeps the sign bit clear. *)
-      let k = match base with 16 -> 4 | 8 -> 3 | _ -> 1 in
-      let l = Array.make ((!digits * k / bits) + 2) 0 and at = ref 0 in
-      for j = n - 1 downto i do
-        if s.[j] <> '_' then (
-          let d = digit s.[j] and w = !at / bits and o = !at mod bits in
-          l.(w) <- l.(w) lor ((d lsl o) land mask);
-          if o + k > bits then l.(w + 1) <- l.(w + 1) lor (d lsr (bits - o));
-          at := !at + k)
-      done;
-      normalize l
+  let m =
+    if k <> 0 then of_binary s i ~count:!count k
+    else (
+      if !count > max_digits then too_long "of_string";
+      of_decimal s i)
   in
-  if negative then neg magnitude else magnitude
+  if minus then neg m else m
 
 let fits_int = is_small
 let int64_min = of_int64 Int64.min_int
@@ -527,29 +544,28 @@ let to_float n =
     let x = Float.ldexp (Int64.to_float (low_int64 q)) shift in
     if sign n < 0 then -.x else x
 
+(* The most significant of [m]'s digits in base [chunk], and the others, most
+   significant first, ahead of [rest], for [m] not negative. *)
+let rec decimal_chunks m rest =
+  let q, r = short_div (limbs m) chunk in
+  if sign q = 0 then (r, rest) else decimal_chunks q (r :: rest)
+
 let to_string n =
   if is_small n then Int.to_string (to_small n)
-  else
-    (* [|n| >= 2^(numbits n - 1)], which is past [10^max_digits] here. *)
+  else (
+    (* [abs n] is at least [2^(numbits n - 1)], so past this many bits it has
+       more than [max_digits] digits: refuse it before the quadratic
+       conversion. *)
     if Float.of_int (numbits n - 1) > Float.of_int max_digits *. Float.log2 10.
-    then too_long "to_string"
-    else
-      let rec chunks m acc =
-        if sign m = 0 then acc
-        else
-          let q, r = short_div (limbs m) 1_000_000_000 in
-          chunks q (r :: acc)
-      in
-      match chunks (abs n) [] with
-      | first :: rest ->
-          let first = Int.to_string first in
-          if String.length first + (9 * List.length rest) > max_digits then
-            too_long "to_string";
-          String.concat ""
-            ((if sign n < 0 then "-" else "")
-            :: first
-            :: List.map (Printf.sprintf "%09d") rest)
-      | [] -> assert false
+    then too_long "to_string";
+    let first, rest = decimal_chunks (abs n) [] in
+    let first = Int.to_string first in
+    if String.length first + (chunk_digits * List.length rest) > max_digits then
+      too_long "to_string";
+    String.concat ""
+      ((if sign n < 0 then "-" else "")
+      :: first
+      :: List.map (Printf.sprintf "%0*d" chunk_digits) rest))
 
 let pp_print ppf n = Format.pp_print_string ppf (to_string n)
 

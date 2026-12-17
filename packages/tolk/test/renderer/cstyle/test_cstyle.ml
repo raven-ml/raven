@@ -1311,7 +1311,7 @@ let held dt (v : Dtype.value) : Dtype.value =
   in
   let bits = 8 * Dtype.itemsize dt in
   let modulus = Bigint.shift_left Bigint.one bits in
-  let r = Bigint.(n - (modulus * fdiv n modulus)) in
+  let r = Bigint.(n - (modulus * floordiv n modulus)) in
   if
     Dtype.is_unsigned dt
     || Bigint.lt r (Bigint.shift_left Bigint.one (bits - 1))

@@ -227,7 +227,7 @@ let part = "made-up"
 let middles ast : Search.samples =
   let middle v =
     match (Ops.vmin v, Ops.vmax v) with
-    | `Int lo, `Int hi -> Bigint.(to_int (fdiv (lo + hi) (of_int 2)))
+    | `Int lo, `Int hi -> Bigint.(to_int (floordiv (lo + hi) (of_int 2)))
     | _ -> failwith "a scalar of no integer bounds"
   in
   List.fold_left

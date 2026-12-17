@@ -460,8 +460,8 @@ let operations =
     ("+", Shape.Sint.( + ), Bigint.add);
     ("-", Shape.Sint.( - ), Bigint.sub);
     ("*", Shape.Sint.( * ), Bigint.mul);
-    ("//", Shape.Sint.( // ), Bigint.fdiv);
-    ("%", Shape.Sint.( % ), fun x y -> Bigint.(sub x (mul (fdiv x y) y)));
+    ("//", Shape.Sint.( // ), Bigint.floordiv);
+    ("%", Shape.Sint.( % ), fun x y -> Bigint.(sub x (mul (floordiv x y) y)));
   ]
 
 let pp_operation ppf (name, _, _) = Format.pp_print_string ppf name

@@ -1671,7 +1671,7 @@ let blocked_threads k ~held ranked greedy (ra, rb) =
           match known_size (shape_at k later) with
           | Some s ->
               let n = Bigint.of_int n in
-              Bigint.sub (Bigint.mul (Bigint.cdiv s n) n) s
+              Bigint.sub (Bigint.mul (Bigint.ceildiv s n) n) s
           | None -> Bigint.zero
         in
         let rec root p =
@@ -1980,7 +1980,7 @@ let product_four_first ~waste ~core_threads k =
       in
       let threads =
         match known_size (prod_at k (K.upcastable_dims k)) with
-        | Some n -> Bigint.fdiv n (Bigint.of_int 64)
+        | Some n -> Bigint.floordiv n (Bigint.of_int 64)
         | None -> Bigint.zero
       in
       (* A part's runs of 4, padded to even, then the threads they hold. *)

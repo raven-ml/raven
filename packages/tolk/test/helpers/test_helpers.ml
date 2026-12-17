@@ -273,8 +273,10 @@ let exact f x y =
   let r = f (Bigint.of_int x) (Bigint.of_int y) in
   if Bigint.fits_int r then Some (Bigint.to_int r) else None
 
-let exact_floormod x y = exact (fun x y -> Bigint.(x - (fdiv x y * y))) x y
-let exact_round_up x amt = exact (fun x amt -> Bigint.(cdiv x amt * amt)) x amt
+let exact_floormod x y = exact (fun x y -> Bigint.(x - (floordiv x y * y))) x y
+
+let exact_round_up x amt =
+  exact (fun x amt -> Bigint.(ceildiv x amt * amt)) x amt
 
 (* [f x y] is its exact result where that fits an int; a result that does not is
    unspecified. *)
@@ -344,7 +346,7 @@ let integers =
         [ division_golden "ceildiv" ceildiv ];
       prop "ceildiv is num / amt rounded up, where that fits an int"
         ~examples:division_edges gen_division
-        (is_exact ~exact:(exact Bigint.cdiv) ceildiv);
+        (is_exact ~exact:(exact Bigint.ceildiv) ceildiv);
       group
         "round_up is the least multiple of a positive amt at least num, as its \
          golden states"
@@ -370,7 +372,7 @@ let integers =
         [ division_golden "floordiv" floordiv ];
       prop "floordiv is x / y rounded down, where that fits an int"
         ~examples:division_edges gen_division
-        (is_exact ~exact:(exact Bigint.fdiv) floordiv);
+        (is_exact ~exact:(exact Bigint.floordiv) floordiv);
       group "floormod has the sign of y, x if y is 0, as its golden states"
         [ division_golden "floormod" floormod ];
       prop "floormod is x - floordiv x y * y" ~examples:division_edges

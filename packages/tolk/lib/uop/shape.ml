@@ -1041,7 +1041,7 @@ let rec run ~start ~step dt n =
 let arange ?(start = 0) ?(step = 1) ?dtype stop =
   if step = 0 then invalid_arg "an arange of step 0";
   let z = Bigint.of_int in
-  let count = Bigint.(cdiv (sub (z stop) (z start)) (z step)) in
+  let count = Bigint.(ceildiv (sub (z stop) (z start)) (z step)) in
   if Bigint.(gt count (z longest_arange)) then
     invalid_argf "an arange [%d, %d) by %d has more than %d elements" start
       stop step longest_arange;
@@ -2523,13 +2523,13 @@ let lt_folding x c =
      for p's least and greatest *)
   let bound f =
     let s = List.fold_left (fun s (u, _) -> V.(s + f u)) zero p in
-    Bigint.cdiv (Bigint.sub c (V.to_z s)) d
+    Bigint.ceildiv (Bigint.sub c (V.to_z s)) d
   in
   match np with
   | (n, f) :: ns when Bigint.gt d Bigint.one ->
       let t = bound vmin in
       if Bigint.equal t (bound vmax) then
-        let term (u, f) = O.(u * lit (`Int (Bigint.fdiv f d))) in
+        let term (u, f) = O.(u * lit (`Int (Bigint.floordiv f d))) in
         Some O.(usum (term (n, f)) (List.map term ns) < lit (`Int t))
       else None
   | _ -> None

@@ -411,7 +411,7 @@ module Value = struct
       let e = Int.min ex ey in
       let a = Bigint.shift_left mx (ex - e)
       and b = Bigint.shift_left my (ey - e) in
-      let q = Bigint.fdiv a b in
+      let q = Bigint.floordiv a b in
       let r = Bigint.sub a (Bigint.mul q b) in
       let zero n = Bigint.equal n Bigint.zero in
       ( (if zero q then Float.copy_sign 0. (x /. y) else Bigint.to_float q),
@@ -434,11 +434,11 @@ module Value = struct
   let ( + ) = arith Bigint.add ( +. )
   let ( - ) = arith Bigint.sub ( -. )
   let ( * ) = arith Bigint.mul ( *. )
-  let ( // ) = arith Bigint.fdiv (fun x y -> fst (float_divmod x y))
+  let ( // ) = arith Bigint.floordiv (fun x y -> fst (float_divmod x y))
 
   let ( % ) =
     arith
-      (fun n0 n1 -> Bigint.sub n0 (Bigint.mul n1 (Bigint.fdiv n0 n1)))
+      (fun n0 n1 -> Bigint.sub n0 (Bigint.mul n1 (Bigint.floordiv n0 n1)))
       (fun x y -> snd (float_divmod x y))
 end
 

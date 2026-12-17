@@ -394,7 +394,7 @@ let evaluated env u =
     | Op.Param, _ when is_variable x -> (
         match (vmin x, vmax x) with
         | `Int lo, `Int hi ->
-            let middle = Bigint.(to_int (fdiv (lo + hi) (of_int 2))) in
+            let middle = Bigint.(to_int (floordiv (lo + hi) (of_int 2))) in
             Some (int ~dtype:(dtype x) middle)
         | _ -> None)
     | _ -> None

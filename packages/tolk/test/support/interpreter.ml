@@ -78,11 +78,11 @@ let arith op (a : Dtype.const) (b : Dtype.const) : Dtype.value =
   | (Div | Truncdiv), `Int _, `Int b when Bigint.equal b Bigint.zero ->
       `Int Bigint.zero
   | (Mod | Truncmod), `Int a, `Int b when Bigint.equal b Bigint.zero -> `Int a
-  | Div, `Int a, `Int b -> `Int (Bigint.fdiv a b)
-  | Mod, `Int a, `Int b -> `Int Bigint.(sub a (mul (fdiv a b) b))
+  | Div, `Int a, `Int b -> `Int (Bigint.floordiv a b)
+  | Mod, `Int a, `Int b -> `Int Bigint.(sub a (mul (floordiv a b) b))
   (* The quotient of the magnitudes, with the sign of the exact quotient. *)
   | (Truncdiv | Truncmod), `Int a, `Int b -> (
-      let q = Bigint.(fdiv (abs a) (abs b)) in
+      let q = Bigint.(floordiv (abs a) (abs b)) in
       let q = if Bigint.sign a * Bigint.sign b < 0 then Bigint.neg q else q in
       match op with Truncdiv -> `Int q | _ -> `Int Bigint.(sub a (mul q b)))
   | And, `Bool a, `Bool b -> `Bool (a && b)

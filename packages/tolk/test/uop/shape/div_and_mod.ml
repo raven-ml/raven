@@ -345,7 +345,7 @@ let gen_point d =
   let within v =
     let lo, hi = int_bounds v in
     let count = Bigint.(succ (hi - lo)) in
-    let wrap k = Bigint.(of_int k - (count * fdiv (of_int k) count)) in
+    let wrap k = Bigint.(of_int k - (count * floordiv (of_int k) count)) in
     Gen.map
       (fun k -> (Ops.expr v, `Int Bigint.(lo + wrap k)))
       (Gen.frequency
@@ -410,7 +410,7 @@ let points seed d =
     [
       (fun _ lo _ -> lo);
       (fun _ _ hi -> hi);
-      (fun _ lo hi -> Bigint.(fdiv (lo + hi) (of_int 2)));
+      (fun _ lo hi -> Bigint.(floordiv (lo + hi) (of_int 2)));
       (fun k lo hi -> if k mod 2 = 0 then lo else hi);
       (fun k lo hi -> if k mod 2 = 0 then hi else lo);
       (fun _ lo hi -> drawn lo hi);

@@ -889,10 +889,12 @@ let rec exact vars u =
   | Mul -> Bigint.mul (arg 0) (arg 1)
   | Truncdiv -> if by_zero () then Bigint.zero else Bigint.div (arg 0) (arg 1)
   | Truncmod -> if by_zero () then arg 0 else Bigint.rem (arg 0) (arg 1)
-  | Div -> if by_zero () then Bigint.zero else Bigint.fdiv (arg 0) (arg 1)
+  | Div -> if by_zero () then Bigint.zero else Bigint.floordiv (arg 0) (arg 1)
   | Mod ->
       if by_zero () then arg 0
-      else Bigint.sub (arg 0) (Bigint.mul (arg 1) (Bigint.fdiv (arg 0) (arg 1)))
+      else
+        Bigint.sub (arg 0)
+          (Bigint.mul (arg 1) (Bigint.floordiv (arg 0) (arg 1)))
   | Max -> Bigint.max (arg 0) (arg 1)
   | And -> Bigint.logand (arg 0) (arg 1)
   | Or -> Bigint.logor (arg 0) (arg 1)

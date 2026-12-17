@@ -117,8 +117,8 @@ let exact_rows =
         B.mul (B.of_int (1 lsl 31)) (B.of_int (1 lsl (Sys.int_size - 32)))),
       past_int );
     ("div min_int -1", (fun () -> B.div int_min B.minus_one), past_int);
-    ("fdiv min_int -1", (fun () -> B.fdiv int_min B.minus_one), past_int);
-    ("cdiv min_int -1", (fun () -> B.cdiv int_min B.minus_one), past_int);
+    ("floordiv min_int -1", (fun () -> B.floordiv int_min B.minus_one), past_int);
+    ("ceildiv min_int -1", (fun () -> B.ceildiv int_min B.minus_one), past_int);
     ("gcd min_int 0", (fun () -> B.gcd int_min B.zero), past_int);
     ( "shift_left min_int 1",
       (fun () -> B.shift_left int_min 1),
@@ -510,8 +510,8 @@ let allocates_nothing (x, y) =
   fits "mul" (fun () -> B.mul a b);
   fits "div" (fun () -> B.div a b);
   fits "rem" (fun () -> B.rem a b);
-  fits "fdiv" (fun () -> B.fdiv a b);
-  fits "cdiv" (fun () -> B.cdiv a b);
+  fits "floordiv" (fun () -> B.floordiv a b);
+  fits "ceildiv" (fun () -> B.ceildiv a b);
   fits "divisible" (fun () -> if B.divisible a b then B.one else B.zero);
   fits "gcd" (fun () -> B.gcd a b);
   fits "pow" (fun () -> B.pow a (y land 7))
@@ -607,15 +607,20 @@ let arithmetic =
         division (fun (a, b) -> rounds `Zero (B.div a b) (a, b));
       prop "rem a b is a - b * div a b" ~examples:division_examples division
         (fun (a, b) -> equal bigint (B.sub a (B.mul b (B.div a b))) (B.rem a b));
-      prop "fdiv a b is a / b rounded toward negative infinity"
+      prop "floordiv a b is a / b rounded toward negative infinity"
         ~examples:division_examples division (fun (a, b) ->
-          rounds `Down (B.fdiv a b) (a, b));
-      prop "cdiv a b is a / b rounded toward positive infinity"
+          rounds `Down (B.floordiv a b) (a, b));
+      prop "ceildiv a b is a / b rounded toward positive infinity"
         ~examples:division_examples division (fun (a, b) ->
-          rounds `Up (B.cdiv a b) (a, b));
-      cases "div, rem, fdiv and cdiv raise Division_by_zero if b is zero"
+          rounds `Up (B.ceildiv a b) (a, b));
+      cases "div, rem, floordiv and ceildiv raise Division_by_zero if b is zero"
         ~id:fst
-        [ ("div", B.div); ("rem", B.rem); ("fdiv", B.fdiv); ("cdiv", B.cdiv) ]
+        [
+          ("div", B.div);
+          ("rem", B.rem);
+          ("floordiv", B.floordiv);
+          ("ceildiv", B.ceildiv);
+        ]
         (fun (_, f) ->
           List.iter
             (fun a -> raises Division_by_zero (fun () -> f a B.zero))
@@ -722,7 +727,7 @@ let bits_section =
           [ (B.minus_one, 1000); (int_min, Sys.int_size - 1); (int_min, 100) ]
         (Gen.pair any small_k)
         (fun (n, k) ->
-          equal bigint (B.fdiv n (power_of_two k)) (B.shift_right n k));
+          equal bigint (B.floordiv n (power_of_two k)) (B.shift_right n k));
       cases "shift_left and shift_right raise Invalid_argument if k is negative"
         ~id:fst
         [ ("shift_left", B.shift_left); ("shift_right", B.shift_right) ]
@@ -736,9 +741,9 @@ let bits_section =
         (Gen.triple any small_k (Gen.int_range 1 200))
         (fun (n, off, len) ->
           let m = power_of_two len in
-          let shifted = B.fdiv n (power_of_two off) in
+          let shifted = B.floordiv n (power_of_two off) in
           equal bigint
-            (B.sub shifted (B.mul m (B.fdiv shifted m)))
+            (B.sub shifted (B.mul m (B.floordiv shifted m)))
             (B.extract n off len));
       prop
         "signed_extract n off len is extract n off len read as a len-bit two's \

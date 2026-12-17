@@ -210,7 +210,7 @@ let too_many ~max_up ~max_lcl k =
   in
   let up =
     let lo, hi = size [ Upcast ] in
-    Bigint.(fdiv lo (of_int tc_up), fdiv hi (of_int tc_up))
+    Bigint.(floordiv lo (of_int tc_up), floordiv hi (of_int tc_up))
   and lcl = size [ Warp; Local ] in
   let too_many = exceeds up max_up || exceeds lcl max_lcl in
   if too_many && setting Setting.beam_log_surpass_max then

@@ -213,7 +213,7 @@ let shr =
                 let d =
                   Dtype.truncate dt (`Int (Bigint.shift_left Bigint.one n))
                 in
-                `Int (Bigint.fdiv (as_z v) (as_z d))
+                `Int (Bigint.floordiv (as_z v) (as_z d))
           in
           equal const expected (shifted T.shr c));
       test "shr raises on a negative count" (fun () ->

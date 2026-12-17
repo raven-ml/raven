@@ -155,13 +155,13 @@ val rem : t -> t -> t
 
     Raises [Division_by_zero] if [b] is zero. *)
 
-val fdiv : t -> t -> t
-(** [fdiv a b] is [a / b] rounded toward negative infinity.
+val floordiv : t -> t -> t
+(** [floordiv a b] is [a / b] rounded toward negative infinity.
 
     Raises [Division_by_zero] if [b] is zero. *)
 
-val cdiv : t -> t -> t
-(** [cdiv a b] is [a / b] rounded toward positive infinity.
+val ceildiv : t -> t -> t
+(** [ceildiv a b] is [a / b] rounded toward positive infinity.
 
     Raises [Division_by_zero] if [b] is zero. *)
 

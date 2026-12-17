@@ -8616,8 +8616,8 @@ let divide_kernel ~opts dtype ops c =
    and on uint8, -3 is 253. *)
 let division_ops =
   [
-    (Op.Div, Bigint.fdiv);
-    (Op.Mod, fun n d -> Bigint.(n - (d * fdiv n d)));
+    (Op.Div, Bigint.floordiv);
+    (Op.Mod, fun n d -> Bigint.(n - (d * floordiv n d)));
     (Op.Truncdiv, Bigint.div);
     (Op.Truncmod, Bigint.rem);
   ]

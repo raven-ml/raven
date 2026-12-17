@@ -865,9 +865,9 @@ module Scheduler = struct
             "cannot pad upcasted or warp";
           let amount = Bigint.of_int amount in
           let sz = size rng in
-          let new_sz = Bigint.(cdiv sz amount * amount) in
+          let new_sz = Bigint.(ceildiv sz amount * amount) in
           check
-            Bigint.(gt sz (fdiv new_sz (of_int 4)))
+            Bigint.(gt sz (floordiv new_sz (of_int 4)))
             "pad adds more than quadruple the work";
           (* A local axis padded runs more threads, and a group's more
              partials and buffers. *)
