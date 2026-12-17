@@ -74,10 +74,14 @@ let () =
 ```
 
 The `title` of a channel titles the axis or legend of the scale it reads.
-Titles are strings. For styles, colours, sub- and superscripts, `title'`
+Titles are strings, in Latin, Greek or mathematical notation, which the
+bundled faces draw. A combining mark stands on the letter before it:
+`"σ\u{0302}"` is σ̂. For styles, colours, sub- and superscripts, `title'`
 and `axis'` take a `Text.t`:
 `layer [ f; axis' ~title:Text.(concat [ v "x"; sup (v "2") ]) "x" ]`
-titles the x axis x².
+titles the x axis x², and `Text.(concat [ italic (v "σ\u{0302}"); sub (v "y") ])`
+sets an italic σ̂ with the subscript y; a superscript after it stacks over
+the y.
 
 ## Channels
 
@@ -128,7 +132,7 @@ module Data :
 val curves_figure : Hugin.t =
 ```
 
-![Figure of line marks](01-getting-started.figures/3410ea4dd8e19f33d98f10819198763b.svg)
+![Figure of line marks](01-getting-started.figures/4109343b6f690053b4339841035eea2b.svg)
 
 `steps` has shape `[200]` and `curves` shape `[5; 200]`, so the mark has
 shape `[5; 200]`. A line draws one curve per index of its leading axes, in
@@ -151,7 +155,7 @@ let positive_half =
 val positive_half : Hugin.t =
 ```
 
-![Figure of line marks](01-getting-started.figures/c63779c18322858f8e096630f0d86ee8.svg)
+![Figure of line marks](01-getting-started.figures/d8c60df05782382f1202f7c0357af9b3.svg)
 
 ## Saving
 
@@ -244,4 +248,4 @@ let () =
     [ "sine.png"; "sine-titled.svg"; "column.pdf"; "panel.png"; "codes.png" ]
 ```
 
-<!-- quill 58e93f8287ea047d8a22ce20d6544b22 -->
+<!-- quill 8dffdb5ed39a8b2dba4bf398b3f78a65 -->

@@ -37,7 +37,7 @@ let runs =
 val runs : Hugin.t =
 ```
 
-![Five runs](index.figures/2fb6b4bc5154be9bfed5589c466207c8.svg)
+![Five runs](index.figures/2ec51d245eed2b2f86ceb2230e6b1255.svg)
 
 `num` reads a tensor as quantities and `dim 0` reads the index along axis 0
 as a category, so each run gets its own colour and the legend lists the runs.
@@ -95,4 +95,4 @@ most programs link `hugin` alone.
 - [Examples](../examples/01-line/README.md): seventeen runnable figures,
   from a first line to a paper figure
 
-<!-- quill b73b5ea57343e2e979bbff9c169a6934 -->
+<!-- quill 8c968dec180ca15421356a8876e01e50 -->

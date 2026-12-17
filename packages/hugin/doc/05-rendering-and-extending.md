@@ -33,7 +33,7 @@ module Data :
 val fig : Hugin.t =
 ```
 
-![Figure of line marks](05-rendering-and-extending.figures/31604f436aac8f0dcb7e72a32e3bec49.svg)
+![Figure of line marks](05-rendering-and-extending.figures/9e902f2f2fcc376599dc6206ae71dd0b.svg)
 
 ## Three stages
 
@@ -153,7 +153,7 @@ val smoothing : float Hugin.View.key = <abstr>
 val live : Hugin.t =
 ```
 
-![Figure of line marks](05-rendering-and-extending.figures/4bc23d09415e91250389fc449145832e.svg)
+![Figure of line marks](05-rendering-and-extending.figures/c0785437b76b769f7cc4811f51937cd7.svg)
 
 Every continuous scale has a zoom key without declaring one. Its value sets
 the scale's domain in place of the fitted one:
@@ -218,7 +218,7 @@ val needles :
 val needles_figure : Hugin.t =
 ```
 
-![Figure of needles marks](05-rendering-and-extending.figures/f72dd47bfa9696584fbec2ea2e648589.svg)
+![Figure of needles marks](05-rendering-and-extending.figures/d54a1413ac5eed5e1c7428b9b8082414.svg)
 
 `Mark.points` gives each row's point on the page, in points, with the y
 axis pointing up. A dropped row, or one outside the domain, is at NaN, and a
@@ -232,4 +232,4 @@ scales.
 let () = List.iter Sys.remove [ "smoothed.png"; "zoomed.png" ]
 ```
 
-<!-- quill df21965cefaa9b5e5d403d57ded8dc31 -->
+<!-- quill 9420c2452afd6180f430092d7d722cde -->

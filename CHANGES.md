@@ -520,6 +520,7 @@ behave differently:
 - `image px` covers 0 to its width on x and 0 to its height on y, row 0 at the
   top, with square pixels and no axes. alpha3 stretched it over the plot area
   between axes in PNG and PDF, though its doc said it kept the aspect ratio.
+  `image px |> coord (Coord.cartesian ~aspect:1. ())` shows its axes.
 - A scale fits its data's range rounded outward to a round step, so values from
   0.13 to 0.97 give 0.1 to 1, where alpha3 padded 5% a side to 0.088 to 1.012.
   `Scale.linear ~nice:false ()` keeps the data's range.
@@ -583,6 +584,13 @@ New:
   `Font.of_file` loads another face for `Theme.v ~fonts`. A combining accent
   stands on the letter before it, so `"σ\u{0302}"` draws σ̂, and `Text.sub` beside
   `Text.sup` sets one under the other.
+- `isoline` strokes the lines of a field sampled on a grid at levels in the
+  field's units, on the colour scale of a `contour`'s fills.
+  `Scale.linear ~steps` steps a colour scale, and its bar, at its ticks or at
+  values of its own.
+- The key of a category in a legend is drawn by the marks that show it, so
+  dots of "data" and a line of "fit" are keyed by a dot and a line, and
+  `unkeyed c` keeps a channel's marks out of its legend's keys.
 - `Hugin.pp_with ~id` replaces the earlier display of `id` in a notebook cell,
   so a figure printed in a loop redraws in place. `resolve`, `layout` and
   `draw`, the stages `save` runs, each reuse their previous output (`?prev`).
