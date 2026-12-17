@@ -274,13 +274,12 @@ let visit_equal a b =
    with no more visits holds [nothing], and a visit at another path names it.
    Paths that print alike print as their steps. *)
 let mismatch ~this a ~that b =
-  let rec first i =
-    if i = Array.length a && i = Array.length b then None
-    else if i < Array.length a && i < Array.length b && visit_equal a.(i) b.(i)
-    then first (i + 1)
-    else Some i
+  let rec first a b =
+    match (a, b) with
+    | [], [] -> None
+    | x :: a, y :: b when visit_equal x y -> first a b
+    | _ -> Some (List.nth_opt a 0, List.nth_opt b 0)
   in
-  let at v i = if i < Array.length v then Some v.(i) else None in
   let message x y =
     let px = Option.map path_of x and py = Option.map path_of y in
     let alike =
@@ -304,13 +303,12 @@ let mismatch ~this a ~that b =
       (Option.get (if Option.is_some px then px else py))
       pp_side x this pp_side y pp_elsewhere () that
   in
-  Option.map (fun i -> message (at a i) (at b i)) (first 0)
+  Option.map (fun (x, y) -> message x y) (first a b)
 
 module Skeleton = struct
-  type t = visit array
+  type t = visit list
 
-  let equal a b =
-    Array.length a = Array.length b && Array.for_all2 visit_equal a b
+  let equal a b = List.equal visit_equal a b
 
   let hash_seg = function Path.Field s -> Hashtbl.hash s | Index i -> i
 
@@ -319,30 +317,13 @@ module Skeleton = struct
     | Report (p, r) ->
         List.fold_left (fun h s -> (h * 31) + hash_seg s) (Hashtbl.hash r) p
 
-  let hash k = Array.fold_left (fun h v -> (h * 65599) + hash_visit v) 0 k
+  let hash k = List.fold_left (fun h v -> (h * 65599) + hash_visit v) 0 k
   let diff ~this a ~that b = mismatch ~this a ~that b
 end
 
 (* Derived *)
 
 type 'd packed = P : ('v, 's, 'd) Value.t -> 'd packed
-
-let recorder ~by visits =
-  {
-    by;
-    tensor =
-      (fun p x ->
-        visits := Leaf p :: !visits;
-        x);
-    report = (fun p r -> visits := Report (p, r) :: !visits);
-  }
-
-let visits_by ~by s x =
-  let vs = ref [] in
-  ignore (s (recorder ~by vs) Path.root x);
-  List.rev !vs
-
-let visits s x = visits_by ~by:"Nx.Ptree.visits" s x
 
 type 'd flattened = {
   mutable leaves : 'd packed list;
@@ -363,9 +344,10 @@ let flatten_by ~by s x =
     }
   in
   ignore (s v Path.root x);
-  (List.rev f.leaves, Array.of_list (List.rev f.visits))
+  (List.rev f.leaves, List.rev f.visits)
 
 let flatten s x = flatten_by ~by:"Nx.Ptree.flatten" s x
+let visits s x = snd (flatten_by ~by:"Nx.Ptree.visits" s x)
 
 (* The skeletons first, then the arrays, path by path. *)
 let same_leaves ~by s ~this x ~that y =
@@ -374,9 +356,7 @@ let same_leaves ~by s ~this x ~that y =
   | Some m -> invalid_argf "%s: %s" by m
   | None -> ());
   let paths =
-    List.filter_map
-      (function Leaf p -> Some p | Report _ -> None)
-      (Array.to_list k)
+    List.filter_map (function Leaf p -> Some p | Report _ -> None) k
   in
   let same p (P x, P y) =
     let dx = Prim.dtype x and dy = Prim.dtype y in
@@ -389,8 +369,6 @@ let same_leaves ~by s ~this x ~that y =
         this Prim.pp_shape sy that
   in
   List.iter2 same paths (List.combine xs ys)
-
-let skeleton ~by s x = Array.of_list (visits_by ~by s x)
 
 let map_by ~by s
     (f : 'v 'r. Path.t -> ('v, 'r, 'd) Value.t -> ('v, 'r, 'd) Value.t) x =
@@ -428,7 +406,7 @@ let zip (type d) ~by (s : (_, d) t)
       ('v, 'r, d) Value.t ->
       ('v, 'r, d) Value.t) x y =
   let ys, ky = flatten_by ~by s y in
-  differ ~by (skeleton ~by s x) ky;
+  differ ~by (snd (flatten_by ~by s x)) ky;
   let ys = ref ys in
   let tensor : type v r. Path.t -> (v, r, d) Value.t -> (v, r, d) Value.t =
    fun p a ->
@@ -516,7 +494,7 @@ module Payload = struct
       { (kept ~by) with report = (fun p r -> vs := Report (p, r) :: !vs) }
     in
     ignore (U.walk { Walk.path = Path.root; leaf; visitor } x);
-    (List.rev !payloads, Array.of_list (List.rev !vs))
+    (List.rev !payloads, List.rev !vs)
 
   let map2 (type a b c d) (module U : S) (f : Path.t -> a -> b -> c)
       (x : (a, d) U.t) (y : (b, d) U.t) : (c, d) U.t =

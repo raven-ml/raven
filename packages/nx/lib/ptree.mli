@@ -159,8 +159,8 @@ val map_by :
   ('v 'r. Path.t -> ('v, 'r, 'd) Value.t -> ('v, 'r, 'd) Value.t) ->
   's ->
   's
-(** [map_by ~by] is {!map}, its refusals naming [by]. So are {!fold_by},
-    {!visits_by} and {!flatten_by} of theirs. *)
+(** [map_by ~by] is {!map}, its refusals naming [by]. So are {!fold_by}
+    and {!flatten_by} of theirs. *)
 
 val map :
   ('s, 'd) t ->
@@ -207,7 +207,6 @@ val fold :
   'acc ->
   'acc
 
-val visits_by : by:string -> ('s, 'd) t -> 's -> visit list
 val visits : ('s, 'd) t -> 's -> visit list
 val pp_visit : Format.formatter -> visit -> unit
 

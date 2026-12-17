@@ -960,7 +960,7 @@ let allocation =
                  transpose 37
                  take 156
                  Ptree.map 37
-                 Ptree.flatten 103
+                 Ptree.flatten 94
                  Ptree.cast 214
                |});
       test "an add of host values performs no effect" (fun () ->
