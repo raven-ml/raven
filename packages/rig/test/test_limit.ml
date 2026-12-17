@@ -189,9 +189,8 @@ let test_dropped_memory_slot () =
 
 (* A device that closed keeps nothing once its slot passes on: its line is
    static, its C record goes with its OCaml record, and the slot's next device
-   takes its word. Each heap may grow by [slack] over [clean] cycles, as macOS's
-   count of the C heap steps by 16 KiB or more: a leak of two bytes per open
-   would exceed it. The cycles start after [warm] of them. *)
+   takes its word. Each heap may grow by [slack] over [clean] cycles: a leak of
+   two bytes per open would exceed it. The cycles start after [warm] of them. *)
 let warm = 10_000
 let clean = 60_000
 let slack = 64 * 1024

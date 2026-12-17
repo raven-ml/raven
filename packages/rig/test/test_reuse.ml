@@ -574,37 +574,40 @@ let cycle_commands =
 
 (* What an open costs *)
 
-(* Opens and closes in a loop keep a fixed record per device, whatever work the
-   device did: rig's records, name and reason, and the driver's state with its
-   word ([kept_c], [kept_ml]). The driver's stop gives back the rest of its
-   state, and rig its mappings of other devices' words and memory once the
-   device is Stopped. Polled's handle also keeps a log of the driver's calls,
-   which grows with the work and which the OCaml laws leave out. Each cycle
-   opens a producer and a consumer; the producer writes 64 bytes the consumer
-   allocates, which the consumer then reads, so its queue waits for the
-   producer's value; then both close. After a warm window of each kind, each
-   window of [opens] cycles grows each heap by at most that a device.
+(* Opens and closes keep nothing once the devices' slots pass on, whatever work
+   the devices did: rig keeps a closed device's record until a later device
+   takes its slot, and gives back its mappings of other devices' words and
+   memory once the device is Stopped. Each cycle opens a producer and a
+   consumer; the producer writes 64 bytes the consumer allocates, which the
+   consumer then reads, so its queue waits for the producer's value; then both
+   close. A cycle leaves memory of both devices, which holds their slots until
+   the end of its batch of [batch] cycles ({!Rig.section-opening}), which
+   collects it. So every batch takes the same number of slots, however the
+   collector paces, and leaves in them the records of its own devices: a window
+   of [batches] after one of its kind grows no heap. Polled's handle also keeps
+   a log of the driver's calls, which may count one sleep more in one window
+   than in another, and which the OCaml heap's law leaves out.
 
    Windows differ by what both devices do with [kept] host buffers that the
    program keeps: nothing in a [Bare] window; in a [Mapping] one each borrows
-   them, which maps them; in a [Reading] one each also reads them. A mapping
-   kept per device and buffer would add at least a mapping record, its cell in
-   the buffer's list and its region to the OCaml heap, 13 words, 416 KiB a
-   window, and slots of stamps kept per device would add a 112-byte chunk to the
-   C heap every four devices and buffer, 112 KiB a window. So a window of each
-   kind grows each heap no more than a bare one, up to [step]: macOS's count of
-   the C heap can step by 16 KiB or more over one window, and the laws check the
-   least growth of [windows] of each kind. *)
-let opens = 1024
-let windows = 3
-let kept = 2
-let step = 16 * 1024
+   them, which maps them; in a [Reading] one each also reads them.
 
-(* What a closed Polled device keeps, per device, baselines measured on the M1
-   Max: about 1.1 KiB of C heap and 1.5 KiB of OCaml heap, Polled's log left
-   out. *)
-let kept_c = 1536
-let kept_ml = 2048
+   The law allows less than a word a cycle, 8 KiB. The least block either heap
+   keeps is two words, so a block kept per cycle grows its heap by twice the
+   bound. glibc needs some of it: it hands out a chunk 16 bytes larger than
+   asked where the rest of a free chunk is too small to stand alone, so the same
+   records can hold 16 bytes a chunk more in one window than in another. Each
+   device's record and Polled's state are about ten chunks, so the [2 * batch]
+   devices left in slots move the count by at most 5 KiB, where those of a
+   window collected whole would move it by up to 320 KiB. *)
+let batch = 16
+let batches = 64
+let kept = 2
+
+(* The collections and drains that end a batch: a chain of finalisers frees its
+   memory one round late. *)
+let settles = 3
+let window_slack = batch * batches * (Sys.word_size / 8)
 
 type cycles = Bare | Mapping | Reading
 
@@ -614,20 +617,20 @@ let words v = Obj.reachable_words (Obj.repr v) * (Sys.word_size / 8)
 let logged p = words (P.log p, P.frees p, P.allocs p, P.host_maps p)
 let live () = (Gc.stat ()).live_words * (Sys.word_size / 8)
 
-let test_open_close () =
+let test_open_close kind () =
   let hs = List.init kept (fun _ -> B.create Rig.host B.paged_from) in
   let reads = Support.touching (Array.make kept Sub.read) in
-  let cycle kind i =
-    let p, pp = P.open_ (Printf.sprintf "reuse:producer%d" (i mod 2)) in
+  let cycle i =
+    let p, pp = P.open_ (Printf.sprintf "reuse:producer%d" i) in
     let d, dp =
-      P.open_ ~waits_on:[ `Host ] (Printf.sprintf "reuse:cycle%d" (i mod 2))
+      P.open_ ~waits_on:[ `Host ] (Printf.sprintf "reuse:cycle%d" i)
     in
     let m = B.create d 64 in
     let borrows d =
       Array.of_list (List.map (fun h -> require_some (B.borrow d h)) hs)
     in
-    let work d use =
-      let fixed = [ (require_some (B.borrow d m), use) ] in
+    let work m d use =
+      let fixed = [ (m, use) ] in
       match kind with
       | Bare -> (Sub.make ~fixed d [||], [||], [||])
       | Mapping ->
@@ -635,71 +638,63 @@ let test_open_close () =
           (Sub.make ~fixed d [||], [||], [||])
       | Reading -> (Sub.make ~fixed d [| reads |], borrows d, Support.zeros 1)
     in
-    let s, buffers, args = work p Rig.Read_write in
+    let mapped = require_some (B.borrow p m) in
+    let s, buffers, args = work mapped p Rig.Read_write in
     ignore (submit s ~buffers ~args);
-    let s, buffers, args = work d Rig.Read in
+    let s, buffers, args = work (require_some (B.borrow d m)) d Rig.Read in
     Rig.Point.wait (submit s ~buffers ~args);
     Rig.close d;
     Rig.close p;
-    [ (p, pp); (d, dp) ]
+    ([ (p, pp); (d, dp) ], [ m; mapped ])
+  in
+  (* The devices of a batch, whose memory is garbage once it returns. *)
+  let[@inline never] [@local never] cycles () =
+    List.concat_map fst (List.init batch cycle)
   in
   let heap () =
     match Support.heap_bytes () with
     | Some n -> n
     | None -> skip ~reason:"the system counts no C heap" ()
   in
-  let settle closed =
-    Gc.full_major ();
-    List.iter (fun (d, _) -> Rig.free_cache d) closed;
-    List.iter (fun h -> B.wait h Rig.Read_write) hs
+  let settled () =
+    let closed = cycles () in
+    for _ = 1 to settles do
+      Gc.full_major ();
+      List.iter (fun (d, _) -> Rig.free_cache d) closed;
+      List.iter (fun h -> B.wait h Rig.Read_write) hs
+    done;
+    closed
   in
-  let window kind =
-    let c = heap () and ml = live () in
-    let closed = List.concat (List.init opens (fun i -> cycle kind (i + 1))) in
-    settle closed;
-    let logs = List.fold_left (fun n (_, p) -> n + logged p) 0 closed in
-    (heap () - c, live () - ml - logs)
+  let window () =
+    for _ = 2 to batches do
+      ignore (settled ())
+    done;
+    let logs = List.fold_left (fun n (_, p) -> n + logged p) 0 (settled ()) in
+    let ml = live () - logs in
+    (heap (), ml)
   in
-  let kinds = [ ("bare", Bare); ("mappings", Mapping); ("reads", Reading) ] in
-  List.iter (fun (_, kind) -> ignore (window kind)) kinds;
-  let grown =
-    List.init windows (fun _ -> List.map (fun (_, kind) -> window kind) kinds)
+  let c, ml = window () in
+  let c', ml' = window () in
+  (* A record kept on a host buffer goes with it. *)
+  ignore (Sys.opaque_identity hs);
+  let law heap grown =
+    less int
+      ~msg:(Printf.sprintf "the %s heap's growth over a window" heap)
+      ~than:window_slack grown
   in
-  let least heap i =
-    List.fold_left (fun n g -> Int.min n (heap (List.nth g i))) max_int grown
-  in
-  let shown heap i =
-    String.concat ", "
-      (List.map (fun g -> string_of_int (heap (List.nth g i))) grown)
-  in
-  let law i name (what, heap, record) =
-    at_most int
-      ~msg:
-        (Printf.sprintf "the %s heap's least growth over a window of %s (%s)"
-           what name (shown heap i))
-      ~than:(2 * opens * record)
-      (least heap i);
-    at_most int
-      ~msg:
-        (Printf.sprintf
-           "the %s heap's least growth over a window of %s (%s), past the \
-            least of bare ones (%s)"
-           what name (shown heap i) (shown heap 0))
-      ~than:step
-      (least heap i - least heap 0)
-  in
-  List.iteri
-    (fun i (name, _) ->
-      List.iter (law i name) [ ("C", fst, kept_c); ("OCaml", snd, kept_ml) ])
-    kinds
+  law "C" (c' - c);
+  law "OCaml" (ml' - ml)
 
 (* A borrower that maps [peak] allocations at once keeps, once they are freed
    and it closed, no more than one that mapped a single allocation: no bucket of
    its record of mappings outlives the mappings. Each allocation is 64 bytes of
    another Polled device, which the borrower maps as a peer's. [order] frees the
    allocations before the close or after it. The law takes the least growth of
-   [windows] runs, as the law above does. *)
+   [windows] runs: the runtime's own records and Polled's logs of the run before
+   move the count. *)
 let peak = 8192
+let windows = 3
+let peak_slack = 16 * 1024
 
 type order = Freed_first | Closed_first
 
@@ -740,7 +735,7 @@ let test_mapped_peak order () =
   at_most int
     ~msg:
       (Printf.sprintf "a borrower of %d's growth past one of 1 (%d)" peak one)
-    ~than:step (many - one)
+    ~than:peak_slack (many - one)
 
 (* Mappings of other devices' words *)
 
@@ -1319,8 +1314,12 @@ let () =
                "a slot taken again answers an earlier device's points and \
                 stamps"
                cycle_commands;
-             test "opens and closes keep a fixed record per device"
-               test_open_close;
+             test "opens and closes keep nothing once their slots pass on"
+               (test_open_close Bare);
+             test "opens and closes of devices that map the host keep nothing"
+               (test_open_close Mapping);
+             test "opens and closes of devices that read the host keep nothing"
+               (test_open_close Reading);
              test "a borrower closed after its peak's memory went keeps no more"
                (test_mapped_peak Freed_first);
              test

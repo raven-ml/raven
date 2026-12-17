@@ -2235,6 +2235,51 @@ static void fill_cache(void) {
 }
 #endif
 
+#if defined(__APPLE__) && !defined(RIG_TEST_SANITIZER)
+/* malloc_zone_statistics also counts some memory macOS's allocator holds free:
+   on macOS 26, 20,000 chunks of 32 bytes, once freed, leave it 16 KiB up, and
+   it moved by over 100 KiB where the chunks in use moved by less than 1 KiB.
+   So the count adds up the chunks in use, which each zone enumerates. */
+static void add_chunks(task_t task, void *total, unsigned type,
+                       vm_range_t *chunks, unsigned n) {
+  (void)task;
+  (void)type;
+  for (unsigned i = 0; i < n; i++) *(size_t *)total += chunks[i].size;
+}
+
+/* This process's memory, which an enumeration reads in place. */
+static kern_return_t in_place(task_t task, vm_address_t at, vm_size_t size,
+                              void **p) {
+  (void)task;
+  (void)size;
+  *p = (void *)at;
+  return KERN_SUCCESS;
+}
+
+/* The bytes of the chunks in use, or -1 if a zone does not enumerate its
+   own. Each zone is locked while it is read; nothing here allocates. */
+static intnat chunk_bytes(void) {
+  task_t self = mach_task_self();
+  vm_address_t *zones;
+  unsigned n;
+  size_t total = 0;
+  if (malloc_get_all_zones(self, in_place, &zones, &n) != KERN_SUCCESS)
+    return -1;
+  for (unsigned i = 0; i < n; i++) {
+    malloc_zone_t *z = (malloc_zone_t *)zones[i];
+    const malloc_introspection_t *in = z->introspect;
+    if (in == NULL || in->enumerator == NULL) return -1;
+    in->force_lock(z);
+    kern_return_t r =
+        in->enumerator(self, &total, MALLOC_PTR_IN_USE_RANGE_TYPE, zones[i],
+                       in_place, add_chunks);
+    in->force_unlock(z);
+    if (r != KERN_SUCCESS) return -1;
+  }
+  return (intnat)total;
+}
+#endif
+
 /* The bytes the C heap holds allocated, or -1 where its allocator does not
    say. */
 value rig_test_heap_bytes(value unit) {
@@ -2242,9 +2287,7 @@ value rig_test_heap_bytes(value unit) {
 #if defined(RIG_TEST_SANITIZER)
   return Val_long((intnat)__sanitizer_get_current_allocated_bytes());
 #elif defined(__APPLE__)
-  malloc_statistics_t s;
-  malloc_zone_statistics(NULL, &s);
-  return Val_long((intnat)s.size_in_use);
+  return Val_long(chunk_bytes());
 #elif defined(__GLIBC__)
   size_t was = (size_t)-1, n = 0;
   for (int i = 0; i < FILLS && n != was; i++) {
