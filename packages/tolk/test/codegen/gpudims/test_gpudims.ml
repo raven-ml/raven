@@ -11,7 +11,7 @@ let v ?(dtype = Dtype.Weak_int) name lo hi =
   Ops.variable ~dtype name (i lo) (i hi)
 
 let ints = List.map (fun n -> Ops.Int n)
-let target = Result.get_ok (Helpers.Target.of_string "")
+let target = Helpers.Target.empty
 
 let renderer ?global_max ?local_max ?global_prod_max () =
   Renderer.v ?global_max ?local_max ?global_prod_max target

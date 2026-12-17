@@ -7,12 +7,10 @@ open Tolk
 
 let target =
   {
-    Helpers.Target.device = "CPU";
+    Helpers.Target.empty with
+    device = "CPU";
     renderer = "CLANG";
     arch = "x86_64,x86-64";
-    interface = "";
-    indices = "";
-    props = "";
   }
 
 (* [clang name] renders for the host; its binary is the source's bytes, so only

@@ -1076,14 +1076,7 @@ let keys =
           let program ?(params = []) ?(interface = "") ?(indices = "") () =
             let one = [ Ops.Int 1; Int 1; Int 1 ] in
             let target : Helpers.Target.t =
-              {
-                device = "CPU";
-                renderer = "";
-                arch = "";
-                interface;
-                indices;
-                props = "";
-              }
+              { Helpers.Target.empty with device = "CPU"; interface; indices }
             in
             Ops.v
               ~arg:
@@ -1135,14 +1128,7 @@ let keys =
           let program params =
             let one = [ Ops.Int 1; Int 1; Int 1 ] in
             let target : Helpers.Target.t =
-              {
-                device = "CPU";
-                renderer = "";
-                arch = "";
-                interface = "";
-                indices = "";
-                props = "";
-              }
+              { Helpers.Target.empty with device = "CPU" }
             in
             Ops.v
               ~arg:

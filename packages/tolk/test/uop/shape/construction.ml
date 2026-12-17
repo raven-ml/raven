@@ -1272,17 +1272,6 @@ let alu_param ?(lo = 0) ?(hi = 8) name slot =
 let slot u = match Ops.arg u with Param p -> p.slot | _ -> -2
 let scalar u = Ops.addrspace u = Some Alu
 
-let empty_target =
-  Helpers.Target.
-    {
-      device = "";
-      renderer = "";
-      arch = "";
-      interface = "";
-      indices = "";
-      props = "";
-    }
-
 (* A buffer of [slot + 1] elements or a scalar in [slot], named after it. *)
 let kernel_param (slot, is_buffer) =
   let dtypes = [| Dtype.Float32; Int8; Float16; Int64 |] in
@@ -1371,7 +1360,7 @@ let programs =
             (pair (list int) (list int))
             ([ 1; 1; 4 ], [ 1; 8; 1 ])
             (Shape.launch_dims info []);
-          equal target empty_target info.target);
+          equal target Helpers.Target.empty info.target);
       test "program_info_of_sink reads symbolic launch sizes" (fun () ->
           let core_id = alu_param ~hi:3 "core_id" 0
           and n = alu_param ~lo:2 "n" 1 in
@@ -1409,7 +1398,7 @@ let programs =
                   (fun x -> if Ops.op x = Param then Some (slot x) else None)
                   (Ops.toposort ~calls:Skip u)
             | Int _ -> []);
-          equal target empty_target info.target);
+          equal target Helpers.Target.empty info.target);
       test
         "a load through a cast of an index and a store into a shrink are \
          accesses" (fun () ->

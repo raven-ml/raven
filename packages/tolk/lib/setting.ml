@@ -273,9 +273,8 @@ let cachelevel = int ~reach:Process "CACHELEVEL" 2
 (* A size is a number of bytes, [0] standing for no bound. *)
 let cachesize =
   let parse s =
-    match parse_int s with
-    | Ok n when n < 0 -> Error (Printf.sprintf "%S is negative" s)
-    | n -> n
+    Result.bind (parse_int s) @@ fun n ->
+    if n < 0 then Error (Printf.sprintf "%S is negative" s) else Ok n
   in
   v ~reach:Process ~show:string_of_int "CACHESIZE"
     (read "CACHESIZE" parse (5 lsl 30))

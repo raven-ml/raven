@@ -11,9 +11,9 @@
     variable when the program starts and overridable for the extent of a
     function call with {!context}. It is declared once, with its variable and
     what its value reaches. Besides settings, tolk reads only where it finds
-    files: [CACHEDB] ({!Helpers.cachedb}), the system's [PATH],
-    [LD_LIBRARY_PATH], [HOME] and [XDG_CACHE_HOME], and the variable that names
-    a library's file ([C.findlib]). Tolk's settings are all declared here
+    files: [CACHEDB] ({!Helpers.cachedb}), the variables {!Helpers.cache_dir}
+    reads, the system's [PATH] and [LD_LIBRARY_PATH], and the variable that
+    names a library's file ([C.findlib]). Tolk's settings are all declared here
     ({!tolk}), so that each can be bound with {!context}. A library that
     compiles with tolk declares its own settings with this module too, so that
     the caches key on those that reach its output.

@@ -272,23 +272,14 @@ let program =
   let f ?eq name g set =
     field ?eq ("program." ^ name) g (fun (p : Ops.program_info) v -> set p v)
   in
-  let no_target : Helpers.Target.t =
-    {
-      device = "";
-      renderer = "";
-      arch = "";
-      interface = "";
-      indices = "";
-      props = "";
-    }
-  in
   let target =
     List.fold_left
       (fun t (_, g, set) ->
         Gen.(
           let* t = t in
           map (set t) g))
-      (Gen.constant no_target) target_fields
+      (Gen.constant Helpers.Target.empty)
+      target_fields
   in
   Kind
     {

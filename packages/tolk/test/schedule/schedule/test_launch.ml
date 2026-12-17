@@ -1389,15 +1389,7 @@ let staged_launch ?beam d ks =
 
 (* Renderers made without their toolchains: lowering and splitting need none. *)
 let renderer_of device renderer arch =
-  Cstyle.without_compiler
-    {
-      Helpers.Target.device;
-      renderer;
-      arch;
-      interface = "";
-      indices = "";
-      props = "";
-    }
+  Cstyle.without_compiler { Helpers.Target.empty with device; renderer; arch }
 
 let cuda = renderer_of "CUDA" "CUDA" "sm_89"
 let amd = renderer_of "AMD" "HIP" "gfx1201"

@@ -1347,16 +1347,7 @@ let renderers =
    device, it takes. *)
 let cores_taken =
   let taken device allow =
-    let target =
-      {
-        Helpers.Target.device;
-        renderer = device;
-        arch = "";
-        interface = "";
-        indices = "";
-        props = "";
-      }
-    in
+    let target = { Helpers.Target.empty with device; renderer = device } in
     let r = Renderer.v ~tensor_cores:Tc.cuda_sm89 target in
     Setting.context
       [ Setting.B (Setting.allow_tf32, allow) ]

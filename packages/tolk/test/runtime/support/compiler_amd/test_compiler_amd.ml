@@ -213,14 +213,7 @@ let binary prg =
 
 let compiles_to_bf16 (arch, src, _, route) =
   let target =
-    {
-      Helpers.Target.device = "AMD";
-      renderer = "HIP";
-      arch;
-      interface = "";
-      indices = "";
-      props = "";
-    }
+    { Helpers.Target.empty with device = "AMD"; renderer = "HIP"; arch }
   in
   let ren = with_comgr (fun () -> Cstyle.hip target) in
   let prg = Codegen.compile (Codegen.linearize (to_bf16 src route) ren) ren in

@@ -10,6 +10,7 @@
 let is_space c = (c >= '\t' && c <= '\r') || c = ' '
 let is_digit c = c >= '0' && c <= '9'
 
+(* [s] without the ASCII white space that starts and ends it. *)
 let strip s =
   let i = ref 0 and j = ref (String.length s) in
   while !i < !j && is_space s.[!i] do
@@ -42,37 +43,44 @@ module Target = struct
       props = "";
     }
 
-  let of_string s =
-    let too_many sep s =
-      Error (Printf.sprintf "too many '%c' in target string: '%s'" sep s)
-    in
-    let split =
-      match String.split_on_char '+' s with
-      | [ prefix; rest ] -> (
-          match String.rindex_opt prefix ':' with
-          | Some i ->
-              Ok
-                ( String.sub prefix 0 i,
-                  String.sub prefix (i + 1) (String.length prefix - i - 1),
-                  rest )
-          | None -> Ok (prefix, "", rest))
-      | [ _ ] -> Ok ("", "", s)
-      | _ -> too_many '+' s
-    in
-    Result.bind split (fun (interface, indices, s) ->
-        let t = { empty with interface; indices }
-        and up = String.uppercase_ascii in
-        match String.split_on_char ':' s with
-        | [ device ] -> Ok { t with device = up device }
-        | [ device; renderer ] ->
-            Ok { t with device = up device; renderer = up renderer }
-        | [ device; renderer; arch ] ->
-            Ok { t with device = up device; renderer = up renderer; arch }
-        | [ device; renderer; arch; props ] ->
-            Ok
-              { t with device = up device; renderer = up renderer; arch; props }
-        | _ -> too_many ':' s)
+  let too_many sep s =
+    Error (Printf.sprintf "too many '%c' in target string: '%s'" sep s)
 
+  (* The interface and indices before a [+], split at the last [:], and the text
+     after it. *)
+  let opening s =
+    match String.split_on_char '+' s with
+    | [ _ ] -> Ok ("", "", s)
+    | [ prefix; rest ] -> (
+        match String.rindex_opt prefix ':' with
+        | None -> Ok (prefix, "", rest)
+        | Some i ->
+            let n = String.length prefix in
+            Ok
+              ( String.sub prefix 0 i,
+                String.sub prefix (i + 1) (n - i - 1),
+                rest ))
+    | _ -> too_many '+' s
+
+  (* Missing fields are empty, as [AMD:LLVM] has no arch. *)
+  let of_string s =
+    Result.bind (opening s) @@ fun (interface, indices, rest) ->
+    let fields = String.split_on_char ':' rest in
+    if List.compare_length_with fields 4 > 0 then too_many ':' rest
+    else
+      let field i = Option.value (List.nth_opt fields i) ~default:"" in
+      let upper i = String.uppercase_ascii (field i) in
+      Ok
+        {
+          device = upper 0;
+          renderer = upper 1;
+          arch = field 2;
+          interface;
+          indices;
+          props = field 3;
+        }
+
+  (* [fields] separated by [:], without the separators that end them. *)
   let join fields =
     let s = String.concat ":" fields in
     let n = ref (String.length s) in
@@ -256,6 +264,8 @@ let ansistrip s =
   go 0;
   Buffer.contents b
 
+(* [f] folded over the characters of the UTF-8 text [s], each invalid sequence
+   counting as one character, U+FFFD. *)
 let fold_uchars f acc s =
   let rec go i acc =
     if i >= String.length s then acc
@@ -268,6 +278,7 @@ let fold_uchars f acc s =
 let ansilen s = fold_uchars (fun n _ -> n + 1) 0 (ansistrip s)
 let ansipad s w = s ^ String.make (max (w - ansilen s) 0) ' '
 
+(* Whether each [)] of [s] closes a [(] before it, and each [(] is closed. *)
 let is_balanced s =
   let depth = ref 0 in
   String.for_all

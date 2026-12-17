@@ -8,7 +8,7 @@ open Tolk
 open Dtypes
 module PM = Ops.Pattern_matcher
 
-let target = Result.get_ok (Helpers.Target.of_string "")
+let target = Helpers.Target.empty
 let rejects f = raises_match (Exn.invalid_arg ?sub:None) f
 
 (* Targets and the pass *)

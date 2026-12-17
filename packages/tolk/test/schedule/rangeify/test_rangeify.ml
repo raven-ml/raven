@@ -668,12 +668,10 @@ let cuda = "CUDA"
 let sm_89_cores () =
   let target =
     {
-      Helpers.Target.device = cuda;
+      Helpers.Target.empty with
+      device = cuda;
       renderer = "CUDA";
       arch = "sm_89";
-      interface = "";
-      indices = "";
-      props = "";
     }
   in
   [ (cuda, Heuristic.cores (Cstyle.without_compiler target)) ]

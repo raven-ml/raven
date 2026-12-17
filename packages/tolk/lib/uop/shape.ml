@@ -3751,17 +3751,7 @@ let rec call_accesses c =
       | None -> (w, r))
     ([], []) nodes
 
-let program_info_of_sink
-    ?(target =
-      Helpers.Target.
-        {
-          device = "";
-          renderer = "";
-          arch = "";
-          interface = "";
-          indices = "";
-          props = "";
-        }) sink =
+let program_info_of_sink ?(target = Helpers.Target.empty) sink =
   let params = ref [] and globals = ref [] and outs = ref [] and ins = ref [] in
   let global_size = Array.make 3 (Int 1)
   and local_size = Array.make 3 (Int 1) in

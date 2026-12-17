@@ -1610,15 +1610,7 @@ let passes_or_core =
   (* The targets' own renderers: stages depend on asynchronous copies, which
      the renderers of the table above do not state. *)
   let gpu renderer device arch =
-    Cstyle.without_compiler
-      {
-        Helpers.Target.device;
-        renderer;
-        arch;
-        interface = "";
-        indices = "";
-        props = "";
-      }
+    Cstyle.without_compiler { Helpers.Target.empty with device; renderer; arch }
   in
   let sm_89 = gpu "CUDA" "CUDA" "sm_89"
   and sm_86 = gpu "CUDA" "CUDA" "sm_86"
@@ -1660,14 +1652,7 @@ let passes_or_core =
 let grouped_tiles =
   let gpu arch =
     Cstyle.without_compiler
-      {
-        Helpers.Target.device = "CUDA";
-        renderer = "CUDA";
-        arch;
-        interface = "";
-        indices = "";
-        props = "";
-      }
+      { Helpers.Target.empty with device = "CUDA"; renderer = "CUDA"; arch }
   in
   cases "a staged core's workgroups start in groups along its slower axis"
     ~id:(fun (name, _, _, _, _, _) -> name)
@@ -1713,12 +1698,10 @@ let passes_unstaged =
           (dense 32 16384 4096)
           (Cstyle.without_compiler
              {
-               Helpers.Target.device = "CUDA";
+               Helpers.Target.empty with
+               device = "CUDA";
                renderer = "CUDA";
                arch = "sm_89";
-               interface = "";
-               indices = "";
-               props = "";
              })
       in
       K.convert_loop_to_global s;
@@ -1734,12 +1717,10 @@ let passes_unstaged =
 let relu_product =
   let sm_89 =
     {
-      Helpers.Target.device = "CUDA";
+      Helpers.Target.empty with
+      device = "CUDA";
       renderer = "CUDA";
       arch = "sm_89";
-      interface = "";
-      indices = "";
-      props = "";
     }
   in
   let core = function Opt.Tc _ -> true | _ -> false in
@@ -1770,12 +1751,10 @@ let affine_staged =
       (Renderer.Compiler.v Fun.id)
       (Cstyle.without_compiler
          {
-           Helpers.Target.device = "CUDA";
+           Helpers.Target.empty with
+           device = "CUDA";
            renderer = "CUDA";
            arch = "sm_89";
-           interface = "";
-           indices = "";
-           props = "";
          })
   in
   (* The types of the workgroup's copies [prg] allocates. *)
@@ -1820,12 +1799,10 @@ let affine_staged =
 let padded_cores =
   let sm_89 =
     {
-      Helpers.Target.device = "CUDA";
+      Helpers.Target.empty with
+      device = "CUDA";
       renderer = "CUDA";
       arch = "sm_89";
-      interface = "";
-      indices = "";
-      props = "";
     }
   in
   let core = function Opt.Tc _ -> true | _ -> false in
@@ -1857,15 +1834,7 @@ let padded_cores =
    heuristic chooses, and a staged tile pads nothing there. *)
 let one_tile_of_n =
   let gpu device renderer arch =
-    Cstyle.without_compiler
-      {
-        Helpers.Target.device;
-        renderer;
-        arch;
-        interface = "";
-        indices = "";
-        props = "";
-      }
+    Cstyle.without_compiler { Helpers.Target.empty with device; renderer; arch }
   in
   let sm_89 = gpu "CUDA" "CUDA" "sm_89"
   and gfx1201 = gpu "AMD" "HIP" "gfx1201" in
@@ -2245,12 +2214,10 @@ let untiled_loads =
   let sm_89 =
     Cstyle.without_compiler
       {
-        Helpers.Target.device = "CUDA";
+        Helpers.Target.empty with
+        device = "CUDA";
         renderer = "CUDA";
         arch = "sm_89";
-        interface = "";
-        indices = "";
-        props = "";
       }
   in
   cases "a computed operand's untiled loads stay loads only where fewer"
@@ -2280,12 +2247,10 @@ let prefill_unstaged =
   let sm_89 =
     Cstyle.without_compiler
       {
-        Helpers.Target.device = "CUDA";
+        Helpers.Target.empty with
+        device = "CUDA";
         renderer = "CUDA";
         arch = "sm_89";
-        interface = "";
-        indices = "";
-        props = "";
       }
   in
   let opt = Testable.make ~pp:Opt.pp ~equal:Opt.equal in
@@ -2328,14 +2293,7 @@ let loop_trips o =
 let partial_trips =
   let cuda arch =
     Cstyle.without_compiler
-      {
-        Helpers.Target.device = "CUDA";
-        renderer = "CUDA";
-        arch;
-        interface = "";
-        indices = "";
-        props = "";
-      }
+      { Helpers.Target.empty with device = "CUDA"; renderer = "CUDA"; arch }
   in
   cases "a partial form's trip takes its block whole"
     ~id:fst
@@ -2964,12 +2922,10 @@ let sm_89 =
   lazy
     (Cstyle.without_compiler
        {
-         Helpers.Target.device = "CUDA";
+         Helpers.Target.empty with
+         device = "CUDA";
          renderer = "CUDA";
          arch = "sm_89";
-         interface = "";
-         indices = "";
-         props = "";
        })
 
 (* sm_75's renderer, which copies nothing asynchronously. *)
@@ -2977,12 +2933,10 @@ let sm_75 =
   lazy
     (Cstyle.without_compiler
        {
-         Helpers.Target.device = "CUDA";
+         Helpers.Target.empty with
+         device = "CUDA";
          renderer = "CUDA";
          arch = "sm_75";
-         interface = "";
-         indices = "";
-         props = "";
        })
 
 (* gfx942's renderer, a CDNA part whose workgroup shares 64 KiB. *)
@@ -3430,12 +3384,10 @@ let clang_avx2 =
        (Renderer.Compiler.v Fun.id)
        (Cstyle.clang
           {
-            Helpers.Target.device = "CPU";
+            Helpers.Target.empty with
+            device = "CPU";
             renderer = "CLANG";
             arch = "x86_64,x86-64-v3";
-            interface = "";
-            indices = "";
-            props = "";
           }))
 
 (* [k] as the hand-coded optimisations give it for Clang on AVX2, which computes
@@ -3979,12 +3931,10 @@ let metal_floor =
       let metal =
         Cstyle.without_compiler
           {
-            Helpers.Target.device = "METAL";
+            Helpers.Target.empty with
+            device = "METAL";
             renderer = "METAL";
             arch = "Apple7";
-            interface = "";
-            indices = "";
-            props = "";
           }
       in
       let differs = ref [] in

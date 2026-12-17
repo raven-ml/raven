@@ -139,14 +139,7 @@ let one_stage (r : Renderer.t) =
   Renderer.with_compiler r.compiler (Cstyle.cuda_sync r.target)
 
 let target device renderer arch =
-  {
-    Helpers.Target.device;
-    renderer;
-    arch;
-    interface = "";
-    indices = "";
-    props = "";
-  }
+  { Helpers.Target.empty with device; renderer; arch }
 
 (* CUDA's renderer of an sm_89, which compiles nothing; [sync] without
    asynchronous copies. *)

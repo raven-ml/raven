@@ -181,14 +181,7 @@ let held case = Ops.src (Golden.sink (case ^ "_held.golden"))
 let inputs case = Ops.src (Golden.sink (case ^ "_inputs.golden"))
 
 let recorded_target =
-  {
-    Helpers.Target.device = "CPU";
-    renderer = "";
-    arch = "x86_64,x86-64";
-    interface = "";
-    indices = "";
-    props = "";
-  }
+  { Helpers.Target.empty with device = "CPU"; arch = "x86_64,x86-64" }
 
 (* The variables a capture binds, with their values. *)
 let capture_binding case =

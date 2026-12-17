@@ -185,15 +185,7 @@ let target_of_string s =
 let pp_target = Helpers.Target.pp
 
 (* The target of [device], with no other field: [device] is taken as it is. *)
-let on device =
-  {
-    Helpers.Target.device;
-    renderer = "";
-    arch = "";
-    interface = "";
-    indices = "";
-    props = "";
-  }
+let on device = { Helpers.Target.empty with device }
 
 (* Renderers *)
 

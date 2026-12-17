@@ -127,14 +127,7 @@ let kernel name =
   Ops.src (List.find named (Lazy.force kernels))
 
 let target arch =
-  {
-    Helpers.Target.device = "CPU";
-    renderer = "CLANG";
-    arch;
-    interface = "";
-    indices = "";
-    props = "";
-  }
+  { Helpers.Target.empty with device = "CPU"; renderer = "CLANG"; arch }
 
 let rendered arch name = (Cstyle.clang (target arch)).render (kernel name)
 

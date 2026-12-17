@@ -133,27 +133,10 @@ let text t = Format.asprintf "%a" Target.pp t
 
 (* The two targets that pp formats alike as [a:b+X]: those read from [a:b:+X]
    and from [a:b+X]. *)
-let from_a_b_colon =
-  Target.
-    {
-      device = "X";
-      renderer = "";
-      arch = "";
-      interface = "a:b";
-      indices = "";
-      props = "";
-    }
+let from_a_b_colon = Target.{ empty with device = "X"; interface = "a:b" }
 
 let from_a_b =
-  Target.
-    {
-      device = "X";
-      renderer = "";
-      arch = "";
-      interface = "a";
-      indices = "b";
-      props = "";
-    }
+  Target.{ empty with device = "X"; interface = "a"; indices = "b" }
 
 let read_as_its_golden cell =
   let input = cell "input" in
@@ -190,6 +173,18 @@ let targets =
     [
       group "of_string reads each target as its golden states"
         [ Golden.cases "targets.golden" read_as_its_golden ];
+      test "empty has every field empty" (fun () ->
+          equal target_w
+            Target.
+              {
+                device = "";
+                renderer = "";
+                arch = "";
+                interface = "";
+                indices = "";
+                props = "";
+              }
+            Target.empty);
       prop "of_string reads back what pp writes" gen_target
         (Law.round_trip target_w string text (fun s ->
              require_ok ~pp:Format.pp_print_string (Target.of_string s)));
@@ -573,6 +568,11 @@ let terminal_text =
 
 (* Disk cache *)
 
+(* [tolk] in the platform's caches of the home directory [home]. *)
+let cache_in home =
+  let caches = if macos then [ "Library"; "Caches" ] else [ ".cache" ] in
+  path home (caches @ [ "tolk" ])
+
 let cache_dir_group =
   group "cache_dir"
     [
@@ -584,16 +584,35 @@ let cache_dir_group =
         "without XDG_CACHE_HOME, is tolk in the platform's caches of the home, \
          USERPROFILE on Windows and HOME elsewhere" (fun () ->
           let home = if Sys.win32 then "/profile" else "/home" in
-          let caches =
-            if macos then [ "Library"; "Caches" ] else [ ".cache" ]
-          in
           read_at_start
             [
               ("XDG_CACHE_HOME", None);
               ("HOME", Some "/home");
               ("USERPROFILE", Some "/profile");
             ]
-            [ ("cache_dir", path home (caches @ [ "tolk" ])) ]);
+            [ ("cache_dir", cache_in home) ]);
+      test "without HOME, is in the home the password database holds" (fun () ->
+          if Sys.win32 then skip ~reason:"no password database" ();
+          let home = (Unix.getpwuid (Unix.getuid ())).pw_dir in
+          read_at_start
+            [ ("XDG_CACHE_HOME", None); ("HOME", None) ]
+            [ ("cache_dir", cache_in home) ]);
+      test "without USERPROFILE on Windows, is in HOMEPATH after HOMEDRIVE"
+        (fun () ->
+          if not Sys.win32 then skip ~reason:"Windows' variables" ();
+          let without_profile drive =
+            [
+              ("XDG_CACHE_HOME", None);
+              ("USERPROFILE", None);
+              ("HOMEDRIVE", drive);
+              ("HOMEPATH", Some "\\home");
+            ]
+          in
+          read_at_start
+            (without_profile (Some "C:"))
+            [ ("cache_dir", cache_in "C:\\home") ];
+          read_at_start (without_profile None)
+            [ ("cache_dir", cache_in "\\home") ]);
     ]
 
 (* Owners and modes *)

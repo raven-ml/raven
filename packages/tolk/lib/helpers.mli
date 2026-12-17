@@ -5,8 +5,8 @@
   SPDX-License-Identifier: MIT AND ISC
   ---------------------------------------------------------------------------*)
 
-(** Compilation targets, integer and list utilities, terminal text, the disk
-    cache and programs. *)
+(** Compilation targets, devices, integer and list utilities, terminal text, the
+    disk cache and programs. *)
 
 (** {1:targets Compilation targets} *)
 
@@ -24,9 +24,13 @@ module Target : sig
     indices : string;  (** The indices of the devices to open. *)
     props : string;
         (** The device's properties, [KEY=VALUE] pairs separated by [,], e.g.
-            ["xccs=2,se=4"]. Code generation reads none of them. *)
+            ["xccs=2,se=4"]. Compilation reads none, but targets that differ in
+            them compile apart ({!key}). *)
   }
   (** The type for targets. *)
+
+  val empty : t
+  (** [empty] is the target that specifies nothing: every field is empty. *)
 
   val of_string : string -> (t, string) result
   (** [of_string s] reads [s], written
@@ -128,7 +132,8 @@ type color =
   | Bright_magenta
   | Bright_cyan
   | Bright_white
-  | Rgb of int * int * int  (** Red, green and blue, each from 0 to 255. *)
+  | Rgb of int * int * int
+      (** Red, green and blue, each from 0 to 255; others are unspecified. *)
 
 val colored : ?background:bool -> color -> string -> string
 (** [colored c s] is [s] wrapped in the ANSI escape sequences that paint it, or
@@ -180,8 +185,10 @@ val cache_dir : string
 (** [cache_dir] is the directory of the files tolk caches: [tolk] in
     [XDG_CACHE_HOME] if that variable is set, and otherwise in
     [~/Library/Caches] on macOS and [~/.cache] elsewhere. [~] is the home
-    directory, from [USERPROFILE] on Windows and [HOME] elsewhere. Paths are
-    joined with the system's separator. *)
+    directory: on Windows [USERPROFILE], or else [HOMEPATH] after [HOMEDRIVE] if
+    that is set; elsewhere [HOME], or else the user's home in the password
+    database. Without a home it stays [~]. Paths are joined with the system's
+    separator. *)
 
 (** {2:trust Files no other user wrote}
 
@@ -303,7 +310,8 @@ end
 val system : ?input:string -> string -> string list -> string
 (** [system prog args] runs [prog] with one argument per element of [args],
     including empty strings and strings with spaces. It returns standard output
-    and standard error together, stripped of leading and trailing white space.
+    and standard error together, stripped of leading and trailing ASCII white
+    space (tab, line feed, vertical tab, form feed, carriage return, space).
     With [~input], the program reads [input] on standard input. Otherwise it
     inherits the caller's standard input.
 

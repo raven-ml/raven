@@ -12,12 +12,10 @@ module K = Postrange.Scheduler
 let renderer_of_row cell =
   Cstyle.without_compiler
     {
-      Helpers.Target.device = cell "device";
+      Helpers.Target.empty with
+      device = cell "device";
       renderer = cell "renderer";
       arch = cell "arch";
-      interface = "";
-      indices = "";
-      props = "";
     }
 
 let renderers =
@@ -1777,12 +1775,10 @@ let changed setting s = { s with settings = setting :: s.settings }
 let another_arch () =
   Cstyle.without_compiler
     {
-      Helpers.Target.device = "CPU";
+      Helpers.Target.empty with
+      device = "CPU";
       renderer = "CLANG";
       arch = "x86_64,znver2";
-      interface = "";
-      indices = "";
-      props = "";
     }
 
 (* [r] under another name, a renderer of its target alike. *)

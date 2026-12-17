@@ -21,17 +21,6 @@ let vendor d =
   else if declares Rig_nv_abi.key then Some "NV"
   else None
 
-(* The target of a device kind, which names no interface and no indices. *)
-let of_kind ?(renderer = "") ?(arch = "") device =
-  {
-    Helpers.Target.device;
-    renderer;
-    arch;
-    interface = "";
-    indices = "";
-    props = "";
-  }
-
 (* A host compiles for its arch: on x86-64 its level, which Clang takes as its
    processor, and on arm64 its base architecture, Clang's [generic], with the
    features its arch names, which Clang names alike: "arm64+fp16" compiles as
@@ -40,7 +29,7 @@ let of_kind ?(renderer = "") ?(arch = "") device =
 let target d =
   let host_code = Rig.equal (Rig.host_of d) d || Rig.runs_on_host d in
   match vendor d with
-  | Some kind -> of_kind ~arch:(Rig.arch d) kind
+  | Some device -> { Helpers.Target.empty with device; arch = Rig.arch d }
   | None when Rig.computes d && host_code && not (Rig.Image.links d) ->
       let isa =
         match Rig.instruction_set (Rig.host_of d) with
@@ -67,7 +56,7 @@ let target d =
          their own, which the object is compiled for (rig's host code). *)
       let system = if here && Sys.win32 then "-windows" else "" in
       let arch = machine ^ system ^ "," ^ cpu ^ tune in
-      of_kind ~renderer:"CLANG" ~arch "CPU"
+      { Helpers.Target.empty with device = "CPU"; renderer = "CLANG"; arch }
   | None ->
       invalid_arg (strf "Tolk_engine.target: %s runs no program" (Rig.name d))
 

@@ -412,12 +412,9 @@ let reprs () =
                ins = [ 1 ];
                target =
                  {
+                   Helpers.Target.empty with
                    device = "CPU";
                    renderer = "CLANG";
-                   arch = "";
-                   interface = "";
-                   indices = "";
-                   props = "";
                  };
              })
         Op.Program );

@@ -35,14 +35,7 @@ let program =
            outs = [ 0 ];
            ins = [];
            target =
-             {
-               device = "CPU";
-               renderer = "CLANG";
-               arch = "";
-               interface = "";
-               indices = "";
-               props = "";
-             };
+             { Helpers.Target.empty with device = "CPU"; renderer = "CLANG" };
          })
     Program
 
