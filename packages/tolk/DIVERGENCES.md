@@ -11039,15 +11039,21 @@ D466.
   integer holds commits at `Int64` here, as one of wider bounds does;
   tinygrad's `commit_int` raises, taking equal bounds for a constant. D44's
   integer cast computes at the same 64-bit type.
-- **Reason:** (b): `u * 2` with a weak `u` near 2^63 computed in float32, and
-  a weak variable of the one value 2^65 raised while lowering.
+- **Reason:** (e) for the float: tinygrad computes `u * 2` with a weak `u`
+  near 2^63 in float32, which drops its low bits. The one-value case follows
+  from D13 and takes its reason (b): bounds here read a weak operand wrapped at
+  a committed operation's width, so `max(-1, u).cast(float).cast(int)`, with a
+  weak `u` near 2^63, is bounded by the one value 2^64, where tinygrad bounds
+  it within 64 bits and lowers it. Raising there would refuse that graph.
 - **Pinned by:** the Uop_weak suite: `pm_lower_weak › computes an integer
   node in integers`, `pm_lower_weak › keeps the value of a node over a 64-bit
   unsigned and a signed operand` (named examples `(u + v < 3).where(1, 0)`,
   `(u + v) // 2`, and `u // 2`, `u < 2^63`, `u * 1` and `u + w1` at each of
   `u`'s bounds), `pm_commit_weak › keeps the value of a cast over a 64-bit
-  unsigned and a signed operand`, and `pm_lower_weak › an expression whose
-  bounds are one value no 64-bit integer holds commits at Int64`.
+  unsigned and a signed operand`, `pm_lower_weak › an expression whose
+  bounds are one value no 64-bit integer holds commits at Int64` and
+  `pm_lower_weak › a weak integer whose bounds wrap to one value no 64-bit
+  integer holds commits at Int64`.
 
 ## D508. An 8-bit float overflows as nx stores it
 

@@ -49,17 +49,6 @@ let commit_weak_consts u = function
       let commit s = if is_const s && weak s then ccast s dt else s in
       replace ~src:(List.map commit (src u)) u
 
-(* The committed types [u] commits its sources at: the operands' meet and [u]'s
-   own derived type, [None] if either is weak. *)
-let derived_dtypes u src =
-  if not (Op.Set.mem (op u) Op.Set.broadcastable) then None
-  else
-    let meet = promo_dtype src in
-    if is_weak meet then None
-    else
-      let result = dtype_of (op u) src (arg u) in
-      if is_weak result then None else Some (meet, result)
-
 (* [count_at s dt] is the weak shift count [s] made to fit [dt], its shift's
    type, with the value it has as a number of bits. A count at or past [dt]'s
    width shifts every bit out, whatever its value: a literal one, or an
@@ -83,8 +72,8 @@ let count_at s dt =
     where O.(n < cap) n cap
 
 let commit_srcs_at u dt =
-  (* The root re-derives: a shift's type is its left operand's, so committing
-     that operand commits the node too. *)
+  (* A constant stays bare where the node derives its type from a committed
+     sibling. *)
   let bare = Option.is_some (derived_dtypes u (src u)) in
   let commit i s =
     (* An exponent has no width to saturate at: it stays weak, whole. *)
@@ -203,7 +192,7 @@ let lower_weak_node u =
       let operands = List.drop start src in
       if
         (not (Op.Set.mem (op u) lower_weak_ops))
-        || List.exists (fun s -> weak s && not (is_const s)) operands
+        || List.exists (fun s -> weak s && not (is_const s)) src
       then Some (replace ~src u)
       else
         (* Resolve whole once every weak expression is lowered: a binary node
@@ -280,15 +269,15 @@ let pm_lower_weak =
    property of the edge. *)
 let cast_consts u =
   (* A committed constant's literal is its value, not an edge. *)
-  if op u = Op.Cast && is_const (nth u 0) then None
+  if op u = Op.Cast then None
   else
     let u =
       match derived_dtypes u (src u) with
       | Some (meet, _) -> commit_weak_consts u (Some meet)
       | None -> u
     in
-    (* A cast folds at the types a bare constant derives, so the width is
-       forced. Invalid never commits. *)
+    (* [cconst] keeps the cast even for a boolean, where [const] folds it.
+       Invalid never commits. *)
     let commit s =
       if is_const s && not (is_invalid s) then cconst (committed s) (value s)
       else s

@@ -776,6 +776,20 @@ let pm_lower_weak =
             rewrite Uop_weak.pm_lower_weak (Ops.sink [ Ops.O.(p * int 2) ])
           in
           equal Dtypes.dtype Int64 (Ops.dtype (first Op.Mul lowered)));
+      (* max(-1, u), u weak near 2^63, reads -1 at u's width, Uint64, so its
+         bounds are 2^64 - 1, which the float conversion rounds to 2^64 *)
+      test
+        "a weak integer whose bounds wrap to one value no 64-bit integer holds \
+         commits at Int64" (fun () ->
+          let e =
+            Convert (Convert (Max (Const (-1), Var 6), Weak_float), Weak_int)
+          in
+          let lowered = rewrite Uop_weak.pm_lower_weak (sink wide [ e ]) in
+          let of_float n =
+            Ops.op n = Op.Cast && Dtype.is_float (Ops.dtype (Ops.nth n 0))
+          in
+          equal Dtypes.dtype Int64
+            (Ops.dtype (List.find of_float (nodes lowered))));
       (* a scalar parameter of slot 0 passed by value, bounded to an int32 *)
       test
         "a weak parameter passed by value is passed at its default, cast back"
