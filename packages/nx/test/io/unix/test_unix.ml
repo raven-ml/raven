@@ -109,16 +109,6 @@ let saved s path = Result.error_to_failure (save s path)
 let permissions =
   Testable.make ~equal:Int.equal ~pp:(fun ppf p -> Format.fprintf ppf "0o%o" p)
 
-(* The loads, each discarding what it decodes. *)
-let loaders =
-  let load p decode = Result.map ignore (Nx_io_unix.load p decode) in
-  [
-    ("npy", fun p -> load p Nx_io.Npy.decode);
-    ("text", fun p -> load p (Nx_io.Text.decode Nx.float32));
-    ("tiff", fun p -> load p Nx_io.Tiff.decode);
-    ("a function", fun p -> Nx_io_unix.load p (fun ~name:_ _ -> Ok ()));
-  ]
-
 (* Saving *)
 
 let saving =
@@ -415,42 +405,9 @@ let concurrent =
 
 (* Errors *)
 
-(* How a call in a child process ended. *)
-exception Raised_in_child of string
-
-(* [in_child f] runs [f] in a forked child, then returns its result, or raises
-   what it raised as [Raised_in_child] with its text. The parent waits for the
-   child to end: a load blocked inside a system call, which no timeout
-   interrupts, hangs the child alone, until the test's limit ends the test and
-   the child is killed. *)
-let in_child f =
-  let r, w = Unix.pipe ~cloexec:true () in
-  match Unix.fork () with
-  | 0 ->
-      let outcome =
-        match f () with
-        | Ok () -> "O"
-        | Error m -> "R" ^ m
-        | exception e -> "E" ^ Printexc.to_string e
-      in
-      ignore (Unix.write_substring w outcome 0 (String.length outcome));
-      Unix._exit 0
-  | child -> (
-      Unix.close w;
-      let ic = Unix.in_channel_of_descr r in
-      let outcome =
-        Fun.protect
-          ~finally:(fun () ->
-            (try Unix.kill child Sys.sigkill with Unix.Unix_error _ -> ());
-            ignore (Unix.waitpid [] child);
-            close_in ic)
-          (fun () -> In_channel.input_all ic)
-      in
-      let text = String.sub outcome 1 (String.length outcome - 1) in
-      match outcome.[0] with
-      | 'O' -> Ok ()
-      | 'R' -> Error text
-      | _ -> raise (Raised_in_child text))
+let refused path =
+  let decode ~name _ = failf "the decoder ran on %s" name in
+  fails ~path (Nx_io_unix.load path decode)
 
 (* [full_child args] is the error [save_full.exe args] prints, run in a child
    whose files may not grow, SIGXFSZ ignored, so that its first write fails with
@@ -471,22 +428,15 @@ let full_child args =
 let errors =
   group "errors"
     [
-      cases "a file that cannot be opened fails, naming it" ~id:fst loaders
-        (fun (_, load) ->
-          let path = Filename.concat (temp_dir ()) "absent" in
-          fails ~path (load path));
-      cases
-        "a path that names no regular file, a directory or a FIFO, fails, \
-         naming it"
-        ~id:fst loaders (fun (_, load) ->
-          let dir = temp_dir () in
-          fails ~path:dir (load dir);
+      test "a load refuses a missing file, naming it" (fun () ->
+          refused (Filename.concat (temp_dir ()) "absent"));
+      test "a load refuses a directory, naming it" (fun () ->
+          refused (temp_dir ()));
+      test "a load refuses a FIFO with no writer, naming it" (fun () ->
           if Sys.win32 then skip ~reason:"no FIFO on Windows" ();
-          (* A FIFO with no writer: a reader that opens it waits for one, so the
-             load runs where the test can stop it. *)
           let fifo = Filename.concat (temp_dir ()) "fifo" in
           Unix.mkfifo fifo 0o600;
-          fails ~path:fifo (in_child (fun () -> load fifo)));
+          refused fifo);
       test "the decoder is given the path as its name" (fun () ->
           let path = file "" in
           equal (result string string) (Ok path)
