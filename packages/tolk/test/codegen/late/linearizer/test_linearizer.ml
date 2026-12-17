@@ -266,8 +266,9 @@ let unsplit_kernels =
    the program does not list. *)
 let calling =
   let code =
-    Ops.custom_function ~dtype:Float32 ~fmt:true "f({0})"
-      [ Ops.float ~dtype:Float32 2.0 ]
+    Ops.native
+      ~returns:(Ops.Like (Ops.float ~dtype:Float32 2.0))
+      (Ops.Format "f({0})")
   in
   let value = Ops.call ~inline:true code [ Ops.float ~dtype:Float32 3.0 ] in
   Ops.sink [ Ops.store (Ops.index (fbuf 0) [ Ops.int 0 ]) value ]

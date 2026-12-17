@@ -1,0 +1,11 @@
+0 Ops.CONST dtypes.bool [] True
+1 Ops.STACK dtypes.bool [0, 0]
+2 Ops.NATIVE dtypes.bool [1] NativeInfo(code="simplify")
+3 Ops.CONST dtypes.weakint [] 4
+4 Ops.CONST dtypes.weakint [] 7
+5 Ops.CMPEQ dtypes.bool [3, 4]
+6 Ops.CONST dtypes.bool [] False
+7 Ops.CMPEQ dtypes.bool [5, 6]
+8 Ops.SINK dtypes.void [2, 7, 0]
+9 Ops.SINK dtypes.void [8]
+

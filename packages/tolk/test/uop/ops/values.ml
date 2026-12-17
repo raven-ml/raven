@@ -521,6 +521,12 @@ let bounds_group =
         (fun (_, u) -> check_bounds u (full (Ops.dtype u)));
       test "of a node nothing bounds are its type's" (fun () ->
           check_bounds (Shape.param 7 Uint64) (full Uint64));
+      test "of an external variable are those it states" (fun () ->
+          let arg =
+            Ops.param_arg ~vmin_vmax:(i 0, i 7) ~name:"n" ~slot:2 Int32
+          in
+          let e = Ops.v ~src:[ Ops.v Op.Stack ] ~arg:(Param arg) Op.Extern in
+          check_bounds e (int_bounds 0 7));
       test "are exact integers, whatever their size" (fun () ->
           let huge = Bigint.shift_left Bigint.one 200 in
           let c n = Ops.const (`Int n) in

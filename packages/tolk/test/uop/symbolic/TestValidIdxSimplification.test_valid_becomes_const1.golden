@@ -1,12 +1,12 @@
-0 Ops.CUSTOM_FUNCTION dtypes.void [] CustomFunction(name="sym+pm_move_where_on_load")
+0 Ops.NATIVE dtypes.void [] NativeInfo(code="sym+pm_move_where_on_load")
 1 Ops.CONST dtypes.weakint [] 1024
 2 Ops.PARAM dtypes.f32 [1] ParamArg(slot=0, dtype=dtypes.f32)
 3 Ops.CONST dtypes.weakint [] 2
-4 Ops.RANGE dtypes.weakint [3] (AxisType.WEAK, 2)
+4 Ops.RANGE dtypes.weakint [3] (AxisType.LOOP, 2)
 5 Ops.CONST dtypes.weakint [] 1
 6 Ops.CMPLT dtypes.bool [4, 5]
 7 Ops.CONST dtypes.weakint [] 7
-8 Ops.RANGE dtypes.weakint [7] (AxisType.WEAK, 1)
+8 Ops.RANGE dtypes.weakint [7] (AxisType.LOOP, 1)
 9 Ops.CONST dtypes.weakint [] 6
 10 Ops.CMPLT dtypes.bool [8, 9]
 11 Ops.AND dtypes.bool [6, 10]
@@ -20,7 +20,7 @@
 19 Ops.CONST dtypes.weakint [] 224
 20 Ops.DIV dtypes.weakint [18, 19]
 21 Ops.CONST dtypes.weakint [] 30
-22 Ops.RANGE dtypes.weakint [21] (AxisType.WEAK, 0)
+22 Ops.RANGE dtypes.weakint [21] (AxisType.LOOP, 0)
 23 Ops.ADD dtypes.weakint [20, 22]
 24 Ops.MOD dtypes.weakint [23, 21]
 25 Ops.CONST dtypes.weakint [] 1568
@@ -41,22 +41,27 @@
 40 Ops.SINK dtypes.void [0, 33, 39]
 41 Ops.CONST dtypes.weakint [] 0
 42 Ops.CONST dtypes.weakint [] 29
-43 Ops.CUSTOM_FUNCTION dtypes.void [41, 42] CustomFunction(name="simplify")
-44 Ops.SINK dtypes.void [43, 22, 22]
-45 Ops.CONST dtypes.weakint [] 45472
-46 Ops.CUSTOM_FUNCTION dtypes.void [41, 45] CustomFunction(name="commutative")
-47 Ops.SINK dtypes.void [46, 34, 34]
-48 Ops.CUSTOM_FUNCTION dtypes.void [41, 45] CustomFunction(name="simplify")
+43 Ops.STACK dtypes.weakint [41, 42]
+44 Ops.NATIVE dtypes.weakint [43] NativeInfo(code="simplify")
+45 Ops.SINK dtypes.void [44, 22, 22]
+46 Ops.CONST dtypes.weakint [] 45472
+47 Ops.STACK dtypes.weakint [41, 46]
+48 Ops.NATIVE dtypes.weakint [47] NativeInfo(code="commutative")
 49 Ops.SINK dtypes.void [48, 34, 34]
-50 Ops.CUSTOM_FUNCTION dtypes.void [41, 5] CustomFunction(name="simplify")
-51 Ops.SINK dtypes.void [50, 4, 4]
-52 Ops.CUSTOM_FUNCTION dtypes.void [41, 9] CustomFunction(name="simplify")
-53 Ops.SINK dtypes.void [52, 8, 8]
-54 Ops.CONST dtypes.bool [] False
-55 Ops.CONST dtypes.bool [] True
-56 Ops.CUSTOM_FUNCTION dtypes.void [54, 55] CustomFunction(name="commutative")
-57 Ops.SINK dtypes.void [56, 11, 11]
-58 Ops.CUSTOM_FUNCTION dtypes.void [54, 55] CustomFunction(name="simplify")
-59 Ops.SINK dtypes.void [58, 11, 11]
-60 Ops.SINK dtypes.void [40, 44, 47, 49, 51, 53, 57, 59]
+50 Ops.NATIVE dtypes.weakint [47] NativeInfo(code="simplify")
+51 Ops.SINK dtypes.void [50, 34, 34]
+52 Ops.STACK dtypes.weakint [41, 5]
+53 Ops.NATIVE dtypes.weakint [52] NativeInfo(code="simplify")
+54 Ops.SINK dtypes.void [53, 4, 4]
+55 Ops.STACK dtypes.weakint [41, 9]
+56 Ops.NATIVE dtypes.weakint [55] NativeInfo(code="simplify")
+57 Ops.SINK dtypes.void [56, 8, 8]
+58 Ops.CONST dtypes.bool [] False
+59 Ops.CONST dtypes.bool [] True
+60 Ops.STACK dtypes.bool [58, 59]
+61 Ops.NATIVE dtypes.bool [60] NativeInfo(code="commutative")
+62 Ops.SINK dtypes.void [61, 11, 11]
+63 Ops.NATIVE dtypes.bool [60] NativeInfo(code="simplify")
+64 Ops.SINK dtypes.void [63, 11, 11]
+65 Ops.SINK dtypes.void [40, 45, 49, 51, 54, 57, 62, 64]
 

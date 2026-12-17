@@ -1982,8 +1982,10 @@ let sat_named = function
 
 let conversion u =
   match Ops.src u with
-  | [ f; v ] when Ops.op f = Custom_function -> (
-      let code = match Ops.arg f with Custom_function f -> f.name | _ -> "" in
+  | [ f; v ] when Ops.op f = Native -> (
+      let code =
+        match Ops.arg f with Native (Symbol c | Format c) -> c | _ -> ""
+      in
       match String.split_on_char ' ' code with
       | [ "f2f"; fr; to_; sat ] ->
           Some

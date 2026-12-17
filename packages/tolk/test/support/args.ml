@@ -344,13 +344,12 @@ let call =
     {
       draw =
         Gen.(
-          let+ (name, precompile, inline), (loop, write) =
-            pair (triple (option a_string) bool bool) (pair bool marks)
+          let+ (precompile, inline), (loop, write) =
+            pair (pair bool bool) (pair bool marks)
           in
-          ({ name; precompile; inline; loop; write } : Ops.call_info));
+          ({ precompile; inline; loop; write } : Ops.call_info));
       fields =
         [
-          f "name" (Gen.option a_string) (fun c name -> { c with name });
           f "precompile" Gen.bool (fun c precompile -> { c with precompile });
           f "inline" Gen.bool (fun c inline -> { c with inline });
           f "loop" Gen.bool (fun c loop -> { c with loop });
@@ -362,7 +361,7 @@ let call =
 
 let stage =
   let f name g set =
-    field ("stage." ^ name) g (fun (b : Ops.bufferize_opts) v -> set b v)
+    field ("stage." ^ name) g (fun (b : Ops.stage_opts) v -> set b v)
   in
   let device = Gen.option (Gen.constant "CPU") in
   let addrspace = Gen.of_list Dtype.[ Global; Local ] in
@@ -372,14 +371,14 @@ let stage =
       draw =
         Gen.(
           let+ device, addrspace, keep = triple device addrspace keep in
-          ({ device; addrspace; keep } : Ops.bufferize_opts));
+          ({ device; addrspace; keep } : Ops.stage_opts));
       fields =
         [
           f "device" device (fun b device -> { b with device });
           f "addrspace" addrspace (fun b addrspace -> { b with addrspace });
           f "keep" keep (fun b keep -> { b with keep });
         ];
-      node = (fun b -> Ops.v ~src:[ buffer ] ~arg:(Bufferize b) Stage);
+      node = (fun b -> Ops.v ~src:[ buffer ] ~arg:(Stage b) Stage);
     }
 
 (* A kind whose node holds two fields. *)
@@ -419,26 +418,11 @@ let kinds =
     one "linear" a_string (fun s -> Ops.v ~src:[ x ] ~arg:(String s) Linear);
     one "binary" (few [ ""; "\x7fELF\x00" ]) (fun s ->
         Ops.v ~arg:(Bytes s) Binary);
-    two "ins" ("code", a_string) ("dtype", a_dtype) (fun (code, dtype) ->
-        Ops.v ~arg:(Code { code; dtype }) Ins);
     stage;
     kernel;
     program;
-    Kind
-      {
-        draw = Gen.quad a_string a_dtype Gen.bool (Gen.option slots);
-        fields =
-          [
-            field "custom.name" a_string (fun (_, d, f, w) s -> (s, d, f, w));
-            field "custom.dtype" a_dtype (fun (s, _, f, w) d -> (s, d, f, w));
-            field "custom.fmt" Gen.bool (fun (s, d, _, w) f -> (s, d, f, w));
-            field "custom.writes" (Gen.option slots) (fun (s, d, f, _) w ->
-                (s, d, f, w));
-          ];
-        node =
-          (fun (name, dtype, fmt, writes) ->
-            Ops.call (Ops.custom_function ~dtype ~fmt ?writes name []) [ x ]);
-      };
+    two "native" ("code", a_string) ("fmt", Gen.bool) (fun (code, fmt) ->
+        Ops.native (if fmt then Format code else Symbol code));
     call;
     wmma;
     Kind

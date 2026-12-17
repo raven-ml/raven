@@ -47,16 +47,16 @@ let bound c : Dtype.value =
 let record u =
   let kind, bounds, srcs =
     match Ops.src u with
-    | k :: srcs when Ops.op k = Op.Custom_function -> (
+    | k :: srcs when Ops.op k = Op.Native -> (
         let kind =
           match Ops.arg k with
-          | Custom_function f -> f.name
+          | Native (Symbol code | Format code) -> code
           | _ -> failf "a record's kind without its name"
         in
-        match Ops.src k with
+        match List.map Ops.src (Ops.src k) with
         | [] -> (kind, None, srcs)
-        | [ lo; hi ] -> (kind, Some (bound lo, bound hi), srcs)
-        | _ -> failf "a record's kind with %d bounds" (List.length (Ops.src k)))
+        | [ [ lo; hi ] ] -> (kind, Some (bound lo, bound hi), srcs)
+        | _ -> failf "a record's kind without a pair of bounds")
     | _ -> failf "a record without its kind"
   in
   match srcs with

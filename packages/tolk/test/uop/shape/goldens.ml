@@ -211,8 +211,8 @@ let calls () =
   sink
     [
       call body [ a ];
-      call ~name:"fill" ~precompile:true body [ a ];
-      call (custom_function ~dtype:Int32 "f" [ int ~dtype:Uint64 0 ]) [];
+      call ~precompile:true body [ a ];
+      call (native ~returns:(Like (int ~dtype:Uint64 0)) (Symbol "f")) [];
       store_call a (param ~device:"CPU" [ 4 ] 1 Float32);
     ]
 
@@ -247,7 +247,7 @@ let clones () =
 let outputs () =
   let a = param ~device:"CPU" [ 4 ] 0 Float32 in
   sink
-    (call_with_outputs ~name:"two" O.[ a + float 1.; a * float 2. ] [ a ]
+    (call_with_outputs O.[ a + float 1.; a * float 2. ] [ a ]
     @ [ call_with_output ~precompile:true a [ a ] ])
 
 (* Symbolic sizes *)

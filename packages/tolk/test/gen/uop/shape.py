@@ -269,7 +269,7 @@ def storage_like():
 def calls():
     body = UOp.param(0, dtypes.float, 4).index(UOp.range(4, 0)).store(1.0).end(UOp.range(4, 0)).sink()
     a = UOp.param(0, dtypes.float, 4, device="CPU")
-    return UOp.sink(body.call(a), body.call(a, name="fill", precompile=True), UOp.custom_function("f", UOp.const(0, dtypes.uint64), dtype=dtypes.int).call(),
+    return UOp.sink(body.call(a), body.call(a, precompile=True), UOp.native("f", UOp.const(0, dtypes.uint64)).call(),
                     UOp.param(0, dtypes.float, 4, device="CPU").store_call(UOp.param(1, dtypes.float, 4, device="CPU")))
 
 
@@ -315,7 +315,7 @@ def clones():
 @minted
 def outputs():
     a = UOp.param(0, dtypes.float, 4, device="CPU")
-    return UOp.sink(*UOp.call_with_outputs((a + 1.0, a * 2.0), a, name="two"), a.call_with_output(a, precompile=True))
+    return UOp.sink(*UOp.call_with_outputs((a + 1.0, a * 2.0), a), a.call_with_output(a, precompile=True))
 
 
 # Symbolic sizes: their shape arguments are simplified by the symbolic rules

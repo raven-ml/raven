@@ -1,0 +1,12 @@
+0 Ops.CONST dtypes.bool [] False
+1 Ops.CONST dtypes.bool [] True
+2 Ops.STACK dtypes.bool [0, 1]
+3 Ops.NATIVE dtypes.bool [2] NativeInfo(code="simplify")
+4 Ops.STACK dtypes.bool [1, 0, 1]
+5 Ops.CONST dtypes.bool [] Invalid
+6 Ops.STACK dtypes.bool [5, 5, 1]
+7 Ops.WHERE dtypes.bool [4, 6, 0]
+8 Ops.STACK dtypes.bool [5, 0, 1]
+9 Ops.SINK dtypes.void [3, 7, 8]
+10 Ops.SINK dtypes.void [9]
+

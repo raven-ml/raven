@@ -1,0 +1,9 @@
+0 Ops.CONST dtypes.weakint [] 5
+1 Ops.STACK dtypes.weakint [0, 0]
+2 Ops.NATIVE dtypes.weakint [1] NativeInfo(code="simplify")
+3 Ops.SINK dtypes.void [2, 0, 0]
+4 Ops.NATIVE dtypes.void [] NativeInfo(code="simplify")
+5 Ops.CONST dtypes.weakfloat [] 1.5
+6 Ops.SINK dtypes.void [4, 5, 5]
+7 Ops.SINK dtypes.void [3, 6]
+

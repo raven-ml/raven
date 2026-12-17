@@ -32,6 +32,9 @@ type t =
   | Alloc
       (** Storage declared without a runtime buffer. The call that owns it binds
           one. *)
+  | Extern
+      (** Storage or a variable from outside an exported function, which its
+          caller binds. Its first source is its size, as for {!Param}. *)
   (* Structure *)
   | Noop  (** Computes nothing. *)
   | Param
@@ -121,15 +124,16 @@ type t =
   | Const
       (** A constant. An integer literal that an operation reads is wrapped to
           the integer type that operation fixes for it ({!Ops.v}). *)
-  | Ins  (** A machine instruction named by its argument. *)
   (* Tensor graph *)
   | Contiguous_backward  (** Its source, whose gradient is made contiguous. *)
   | Detach  (** Its source, through which no gradient flows. *)
   | Stage  (** Realizes its source into a new buffer. *)
   | Copy  (** Copies its source to another device. *)
-  | Custom_function
-      (** A function implemented outside the graph: an external symbol, or code
-          in the target's language ({!Ops.type-custom_function}). *)
+  | Native
+      (** Code implemented outside the graph, which a {!Call} runs: an external
+          symbol, or code in the target's language ({!Ops.type-native}). Its one
+          source, if any, gives the type and shape of the value it returns;
+          without one it returns nothing. *)
   | Reshape  (** Gives its source a new shape with the same element count. *)
   | Permute  (** Permutes the axes of its source. *)
   | Expand  (** Broadcasts axes of size one of its source. *)
@@ -228,8 +232,8 @@ module Set : sig
 
   val defines : t
   (** [defines] is the operations that declare storage or variables, and
-      constant bytes: {!Param}, {!Refparam}, {!Buffer}, {!Alloc} and {!Binary}.
-  *)
+      constant bytes: {!Param}, {!Refparam}, {!Buffer}, {!Alloc}, {!Extern} and
+      {!Binary}. *)
 
   val irreducible : t
   (** [irreducible] is the operations that index arithmetic treats as atoms:

@@ -15,7 +15,7 @@ from tinygrad.dtype import AddrSpace, Invalid, dtypes
 from tinygrad.helpers import Context
 from tinygrad.uop import Ops
 from tinygrad.uop.ops import AxisType, KernelInfo, ParamArg, UOp
-from tinygrad.uop.render import render_uir
+from tinygrad.uop.uir import render_uir
 import dataclasses
 
 
@@ -322,7 +322,7 @@ def kernel():
     return UOp.sink(out.index(i).store(guarded).end(r), arg=KernelInfo(name="k"))
 
 
-def uir(sink): return render_uir(sink) + "\n"
+def uir(sink): return render_uir(sink, color=False) + "\n"
 
 
 @graph
@@ -369,15 +369,14 @@ def arguments():
     others = [
         UOp.sink(UOp.const(1), arg=KernelInfo(name="named")),
         body.call(buf),
-        body.call(buf, name="fill"),
-        body.call(buf, name="fill", precompile=True),
-        UOp.custom_function("sqrt", dtype=dtypes.float64).call(UOp.const(16.0, dtypes.float64)),
+        body.call(buf, precompile=True),
+        UOp.native("sqrt", dtype=dtypes.float64).call(UOp.const(16.0, dtypes.float64)),
         UOp(Ops.REDUCE, src=(buf, ranges[0]), arg=(Ops.ADD, 0)),
         UOp(Ops.REDUCE, src=(buf, ranges[0]), arg=(Ops.MAX, 1)),
         a.cast(dtypes.long), UOp(Ops.BITCAST, src=(a.cast(dtypes.int),), arg=dtypes.float),
         buf.copy_to_device("CPU"),
         UOp.special(4, "lidx1"),
-        UOp.custom_function("abs({0})", dtype=dtypes.int, fmt=True).call(a, inline=True),
+        UOp.native("abs({0})", dtype=dtypes.int, fmt=True).call(a, inline=True),
         UOp(Ops.SOURCE, arg="int main() { return 0; }"),
         UOp.stack(UOp.const(1), UOp.const(2)), UOp(Ops.STACK, src=()), UOp.stack(a, UOp.const(2)),
         a + UOp.stack(UOp.const(1), UOp.const(2)),

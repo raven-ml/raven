@@ -27,11 +27,11 @@
 26 Ops.PARAM dtypes.weakint [19] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(-5, 10), name="i", addrspace=AddrSpace.ALU)
 27 Ops.INDEX dtypes.i32 [1, 26]
 28 Ops.LOAD dtypes.i32 [27]
-29 Ops.RANGE dtypes.weakint [0] (AxisType.WEAK, 0)
+29 Ops.RANGE dtypes.weakint [0] (AxisType.LOOP, 0)
 30 Ops.INDEX dtypes.i32 [1, 29]
 31 Ops.LOAD dtypes.i32 [30]
 32 Ops.CONST dtypes.weakint [] 17
-33 Ops.RANGE dtypes.weakint [32] (AxisType.WEAK, 0)
+33 Ops.RANGE dtypes.weakint [32] (AxisType.LOOP, 0)
 34 Ops.INDEX dtypes.i32 [1, 33]
 35 Ops.LOAD dtypes.i32 [34]
 36 Ops.RANGE dtypes.weakint [10] (AxisType.GLOBAL, 0)

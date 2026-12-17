@@ -661,9 +661,8 @@ let program_info : Ops.program_info codec =
   |> field "target" ~default:no_target target (get (fun p -> p.target))
   |> finish
 
-let bufferize_opts : Ops.bufferize_opts codec =
-  let make device addrspace removable broadcast argument : Ops.bufferize_opts
-      =
+let stage_opts : Ops.stage_opts codec =
+  let make device addrspace removable broadcast argument : Ops.stage_opts =
     let keep : Ops.keep =
       if argument && (removable || broadcast) then
         fail "an argument's stage is neither removable nor broadcast"
@@ -674,7 +673,7 @@ let bufferize_opts : Ops.bufferize_opts codec =
     in
     { device; addrspace; keep }
   in
-  let get (f : Ops.bufferize_opts -> _) = f in
+  let get (f : Ops.stage_opts -> _) = f in
   record "BufferizeOpts" make
   |> field "device" (option device) (get (fun b -> b.device))
   |> field "addrspace" ~default:Dtype.Global addr_space
@@ -688,8 +687,8 @@ let bufferize_opts : Ops.bufferize_opts codec =
 (* A call that precompiles its backward pass differentiates, which tolk does
    not, so the field is written and read only as its default. *)
 let call_info : Ops.call_info codec =
-  let make name precompile () inline loop write : Ops.call_info =
-    { name; precompile; inline; loop; write }
+  let make precompile () inline loop write : Ops.call_info =
+    { precompile; inline; loop; write }
   in
   let get (f : Ops.call_info -> _) = f in
   let no_backward =
@@ -700,7 +699,6 @@ let call_info : Ops.call_info codec =
     { write = (fun () -> Bool false); read }
   in
   record "CallInfo" make
-  |> field "name" ~default:None (option str) (get (fun c -> c.name))
   |> field "precompile" ~default:false bool (get (fun c -> c.precompile))
   |> field "precompile_backward" ~default:() no_backward (fun _ -> ())
   |> field "inline" ~default:false bool (get (fun c -> c.inline))
@@ -708,16 +706,15 @@ let call_info : Ops.call_info codec =
   |> field "write" ~default:[] (list (pair int int)) (get (fun c -> c.write))
   |> finish
 
-let custom_function : Ops.custom_function codec =
-  let make name dtype fmt writes : Ops.custom_function =
-    { name; dtype; fmt; writes }
+let native : Ops.native codec =
+  let make code fmt : Ops.native = if fmt then Format code else Symbol code in
+  let code : Ops.native -> string = function Symbol c | Format c -> c in
+  let fmt : Ops.native -> bool = function
+    | Symbol _ -> false
+    | Format _ -> true
   in
-  let get (f : Ops.custom_function -> _) = f in
-  record "CustomFunction" make
-  |> field "name" str (get (fun f -> f.name))
-  |> field "dtype" ~default:Dtype.Void dtype (get (fun f -> f.dtype))
-  |> field "fmt" ~default:false bool (get (fun f -> f.fmt))
-  |> field "writes" ~default:None (option (list int)) (get (fun f -> f.writes))
+  record "NativeInfo" make |> field "code" str code
+  |> field "fmt" ~default:false bool fmt
   |> finish
 
 let wmma : Ops.wmma codec =
@@ -754,11 +751,10 @@ let arg_value : Ops.arg -> value option = function
   | Device d -> Some (device.write d)
   | String s -> Some (str.write s)
   | Bytes s -> Some (bytes.write s)
-  | Code c -> Some ((pair str dtype).write (c.code, c.dtype))
-  | Bufferize b -> Some (bufferize_opts.write b)
+  | Stage b -> Some (stage_opts.write b)
   | Kernel k -> Some (kernel_info.write k)
   | Program p -> Some (program_info.write p)
-  | Custom_function f -> Some (custom_function.write f)
+  | Native n -> Some (native.write n)
   | Call c -> Some (call_info.write c)
   | Wmma w -> Some (wmma.write w)
   | Disjoint -> Some (bool.write true)
@@ -767,7 +763,7 @@ let arg_of (o : Op.t) v : Ops.arg =
   match o with
   | Const -> Const (const.read v)
   | Cast | Bitcast -> Dtype (dtype.read v)
-  | Param | Refparam | Buffer | Alloc -> Param (param_arg.read v)
+  | Param | Refparam | Buffer | Alloc | Extern -> Param (param_arg.read v)
   | Range ->
       let axis_type, axis_id = range_arg.read v in
       Range { axis_type; axis_id }
@@ -776,12 +772,9 @@ let arg_of (o : Op.t) v : Ops.arg =
       Reduce { op; num_axes }
   | Copy -> Device (device.read v)
   | Special | Source | Load | Store | Linear -> String (str.read v)
-  | Custom_function -> Custom_function (custom_function.read v)
+  | Native -> Native (native.read v)
   | Binary -> Bytes (bytes.read v)
-  | Ins ->
-      let code, dtype = (pair str dtype).read v in
-      Code { code; dtype }
-  | Stage -> Bufferize (bufferize_opts.read v)
+  | Stage -> Stage (stage_opts.read v)
   | Sink -> Kernel (kernel_info.read v)
   | Program -> Program (program_info.read v)
   | Call -> Call (call_info.read v)

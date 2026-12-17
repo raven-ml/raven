@@ -8,7 +8,5 @@
 7 Ops.CONST dtypes.weakint [] 0
 8 Ops.STACK dtypes.weakint [6, 7]
 9 Ops.PERMUTE dtypes.f32 [5, 8]
-10 Ops.STACK dtypes.weakint [3, 2]
-11 Ops.RESHAPE dtypes.f32 [9, 10]
-12 Ops.SINK dtypes.void [11, 9]
+10 Ops.SINK dtypes.void [9, 9]
 

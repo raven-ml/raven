@@ -784,8 +784,8 @@ let storage =
           let p = param ~device:cpu [ 4 ] 0 Float32 and n = var "n" 1 8 in
           equal string "x" (Ops.expr (Shape.param_like ~name:"x" p 1));
           equal string "y" (Ops.expr (Shape.param_like ~name:"y" n 2));
-          rejects (fun () -> Ops.expr (Shape.param_like n 2));
-          rejects (fun () -> Ops.expr (Shape.param_like p 1)));
+          equal string "p2" (Ops.expr (Shape.param_like n 2));
+          equal string "p1" (Ops.expr (Shape.param_like p 1)));
       test "param_like has the start of the storage u views" (fun () ->
           let start u =
             let p = Ops.param_arg_of (Ops.buf_uop (Shape.param_like u 0)) in
@@ -1170,7 +1170,9 @@ let calls =
            ( "a call of code that does not show its writes",
              Ops.sink
                [
-                 Ops.call (Ops.custom_function "f" []) [ param [ 4 ] 1 Float32 ];
+                 Ops.call
+                   (Ops.native (Ops.Symbol "f"))
+                   [ param [ 4 ] 1 Float32 ];
                ],
              Some [ 1 ] );
            ( "a call of code that states its writes",
@@ -1182,7 +1184,7 @@ let calls =
                ],
              Some [ 1 ] );
            ("a program", program ~params:[] [], None);
-           ("a custom function", Ops.custom_function "f" [], None);
+           ("a custom function", Ops.native (Ops.Symbol "f"), None);
          ]
          (fun (_, body, expected) ->
            equal (option (list int)) expected (Shape.written_params body)));
@@ -1201,7 +1203,7 @@ let calls =
              false );
            ("written", Ops.call (copy_body 4) [ half 0; half 4 ], 0, false);
            ( "a body that does not show its writes",
-             Ops.call (Ops.custom_function "f" []) [ half 0; half 4 ],
+             Ops.call (Ops.native (Ops.Symbol "f")) [ half 0; half 4 ],
              1,
              false );
            ( "a custom function that states it writes the other",
@@ -1439,8 +1441,7 @@ let programs =
           in
           let body = Ops.sink [ one p5 ] in
           let info =
-            Shape.program_info_of_sink
-              (Ops.sink [ one p0; Ops.call ~name:"f" body [] ])
+            Shape.program_info_of_sink (Ops.sink [ one p0; Ops.call body [] ])
           in
           equal (list int) [ 0 ] info.globals;
           equal (pair (list int) (list int)) ([], [ 0 ]) (info.ins, info.outs));

@@ -1,0 +1,20 @@
+0 Ops.NATIVE dtypes.void [] NativeInfo(code="simplify")
+1 Ops.CONST dtypes.bool [] True
+2 Ops.CONST dtypes.weakfloat [] 0.0
+3 Ops.CONST dtypes.weakint [] 8
+4 Ops.PARAM dtypes.f32 [3] ParamArg(slot=0, dtype=dtypes.f32)
+5 Ops.RANGE dtypes.weakint [3] (AxisType.LOOP, 0)
+6 Ops.CONST dtypes.weakint [] 4
+7 Ops.CMPLT dtypes.bool [5, 6]
+8 Ops.MUL dtypes.bool [1, 7]
+9 Ops.CONST dtypes.bool [] Invalid
+10 Ops.WHERE dtypes.weakint [8, 5, 9]
+11 Ops.INDEX dtypes.f32 [4, 10]
+12 Ops.MAX dtypes.f32 [2, 11]
+13 Ops.WHERE dtypes.f32 [1, 12, 2]
+14 Ops.WHERE dtypes.weakint [7, 5, 9]
+15 Ops.INDEX dtypes.f32 [4, 14]
+16 Ops.MAX dtypes.f32 [2, 15]
+17 Ops.SINK dtypes.void [0, 13, 16]
+18 Ops.SINK dtypes.void [17]
+

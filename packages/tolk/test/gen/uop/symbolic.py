@@ -13,12 +13,12 @@ records, with the file that declares them.
 
 A record is a sink whose sources are its kind, the input and the result:
 `(kind, in, out)` for a rewrite and for `simplify`, `(kind, valid, out)` for
-`simplify_valid`, and `(kind, valid)` when it is `None`. The kind is a void
-`CUSTOM_FUNCTION` whose name is the matcher's, `sym`, `symbolic`, ..., or `simplify` or
-`simplify_valid`, with ` bottom_up` for a bottom-up rewrite. When the result is
-an integer or a boolean whose bounds are integers of 62 bits, the kind's
-sources are the constants `vmin` and `vmax`, the bounds tinygrad computes for
-it.
+`simplify_valid`, and `(kind, valid)` when it is `None`. The kind is a
+`NATIVE` whose code is the matcher's name, `sym`, `symbolic`, ..., or `simplify`
+or `simplify_valid`, with ` bottom_up` for a bottom-up rewrite. When the result
+is an integer or a boolean whose bounds are integers of 62 bits, the kind's
+source is the stack of the constants `vmin` and `vmax`, the bounds tinygrad
+computes for it.
 """
 
 import random
@@ -61,11 +61,9 @@ from tinygrad.uop.ops import UOp, Ops, graph_rewrite
 from tinygrad.uop.weak import pm_commit_weak
 import tinygrad.uop.symbolic as symbolic
 import test.null.test_uop_symbolic as test_uop_symbolic
-import test.null.test_symbolic_failures as test_symbolic_failures
 import test.null.test_simplify_valid_idx as test_simplify_valid_idx
 import test.null.test_const_folding as test_const_folding
 import test.null.test_uop_graph as test_uop_graph
-import test.null.test_uop_resolve as test_uop_resolve
 import test.null.test_uops as test_uops
 import test.null.test_graph_rewrite as test_graph_rewrite
 import test.null.test_dtype_weak as test_dtype_weak
@@ -74,15 +72,12 @@ import test.null.test_dtype_weak as test_dtype_weak
 # that the sections of other modules leave to Symbolic's.
 FILES = {
     "null/test_uop_symbolic.py": (test_uop_symbolic, None),
-    "null/test_symbolic_failures.py": (test_symbolic_failures, None),
     "null/test_simplify_valid_idx.py": (test_simplify_valid_idx, None),
     "null/test_const_folding.py": (test_const_folding, None),
     "null/test_uop_graph.py": (test_uop_graph, {
         "test_gep_const", "test_add_const", "test_cast", "test_mul", "test_div", "test_neg", "test_neg_min_int",
         "test_payne_hanek_reduction_bug", "test_commutative_work", "test_consts_go_last_right_away",
         "test_consts_go_last", "test_where_same_fold", "test_where_const_fold", "test_depth_2_const_fold"}),
-    "null/test_uop_resolve.py": (test_uop_resolve, {
-        "test_rtruediv", "test_float_direct", "test_ssimplify", "test_x_lt_x", "test_plus_ordering_lt"}),
     "null/test_uops.py": (test_uops, {
         "test_remove_invalid_stack_lanes", "test_cast_folds", "test_remove_intermediate_cast",
         "test_safe_cast_using_bounds", "test_cmp_self_folding_multidim"}),
@@ -97,7 +92,7 @@ DEV.value = "CPU"
 
 MATCHERS = {name: getattr(symbolic, name) for name in
             ("sym", "symbolic", "symbolic_simple", "commutative", "pm_simplify_valid", "pm_move_where_on_load",
-             "pm_drop_and_clauses", "pm_remove_invalid", "pm_clean_up_group_sink")}
+             "pm_drop_and_clauses", "pm_clean_up_group_sink")}
 MATCHERS["sym+pm_move_where_on_load"] = symbolic.sym + symbolic.pm_move_where_on_load
 MATCHERS["symbolic_simple+pm_commit_weak"] = symbolic.symbolic_simple + pm_commit_weak
 
@@ -118,7 +113,7 @@ def kind_node(kind, out):
     if out is not None and (out.dtype in (dtypes.bool, dtypes.weakint) or dtypes.is_int(out.dtype)):
         lo, hi = out.vmin, out.vmax
         if all(isinstance(v, (bool, int)) and -BOUND < v < BOUND for v in (lo, hi)): bounds = (UOp.const(lo), UOp.const(hi))
-    return UOp.custom_function(kind, *bounds)
+    return UOp.native(kind, UOp.stack(*bounds)) if bounds else UOp.native(kind)
 
 
 def make_record(kind, srcs, out):

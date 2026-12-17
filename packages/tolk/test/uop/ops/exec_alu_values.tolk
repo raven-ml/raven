@@ -1,4 +1,4 @@
-# tolk D416 golden=079ab5ca265b9a4e3eaf6b5dc50ad2fa
+# tolk D416 golden=664c5d1c6b8340aa6b7099b0ab6af622
 op	dtype	operands	result
 Ops.ADD	dtypes.i8	[0, 0]	0
 Ops.ADD	dtypes.i8	[7, 3]	10
@@ -4384,6 +4384,11 @@ Ops.POW	dtypes.f64	[-2.0, 0.5]	nan
 Ops.POW	dtypes.f64	[-inf, 0.5]	inf
 Ops.POW	dtypes.f64	[-inf, 3.0]	-inf
 Ops.POW	dtypes.f64	[-inf, -0.5]	0.0
+Ops.CMPNE	dtypes.bool	[9007199254740993, 9007199254740992.0]	True
+Ops.CMPNE	dtypes.bool	[9007199254740992.0, 9007199254740993]	True
+Ops.CMPNE	dtypes.bool	[1, 1.0]	False
+Ops.CMPNE	dtypes.bool	[True, 1]	False
+Ops.CMPNE	dtypes.bool	[0, -0.0]	False
 Ops.CMPEQ	dtypes.bool	[9007199254740993, 9007199254740992.0]	False
 Ops.CMPEQ	dtypes.bool	[9007199254740992.0, 9007199254740993]	False
 Ops.CMPEQ	dtypes.bool	[1, 1.0]	True
@@ -4394,11 +4399,6 @@ Ops.CMPLT	dtypes.bool	[9007199254740992.0, 9007199254740993]	True
 Ops.CMPLT	dtypes.bool	[1, 1.0]	False
 Ops.CMPLT	dtypes.bool	[True, 1]	False
 Ops.CMPLT	dtypes.bool	[0, -0.0]	False
-Ops.CMPNE	dtypes.bool	[9007199254740993, 9007199254740992.0]	True
-Ops.CMPNE	dtypes.bool	[9007199254740992.0, 9007199254740993]	True
-Ops.CMPNE	dtypes.bool	[1, 1.0]	False
-Ops.CMPNE	dtypes.bool	[True, 1]	False
-Ops.CMPNE	dtypes.bool	[0, -0.0]	False
 Ops.ADD	dtypes.weakint	[Invalid, 1]	Invalid
 Ops.ADD	dtypes.weakint	[1, Invalid]	Invalid
 Ops.MUL	dtypes.i32	[Invalid, 1]	Invalid

@@ -135,13 +135,13 @@ a global buffer without a device	False	False	False	False	True
 a global buffer without a size	None	None	None	None	None
 a buffer on one device with a range	None	False	None	False	False
 an alu buffer	False	False	False	False	False
-a global allocation	None	True	False	True	True
-a global allocation on a device	None	True	False	True	True
+a global allocation	None	True	None	True	True
+a global allocation on a device	None	True	None	True	True
 a global allocation without a size	None	None	None	None	None
-a local allocation	None	True	True	True	False
-a register allocation	None	True	True	True	False
-a local allocation on a device	None	False	True	False	False
-an alu allocation	None	False	False	False	False
+a local allocation	None	True	None	True	False
+a register allocation	None	True	None	True	False
+a local allocation on a device	None	False	None	False	False
+an alu allocation	None	False	None	False	False
 binary data	True	True	True	True	None
 a group of stores	True	True	True	True	None
 a group of a value	True	True	True	True	None
@@ -151,7 +151,7 @@ a reshape after a store	True	True	True	True	True
 a bitcast after a store	True	True	True	True	True
 an allocation after a store	True	True	True	True	True
 a staged value after a store	True	True	True	True	None
-an instruction after a store	True	True	True	True	None
+a native after a store	False	False	False	True	None
 an after after a store	True	True	True	True	True
 a constant after a store	True	True	False	True	None
 a load after a store	True	True	True	True	None
@@ -160,15 +160,18 @@ a range bounded by a load after a range	True	True	True	True	False
 custom code	True	True	True	True	True
 inline custom code	True	True	True	True	True
 a void custom statement	True	True	True	True	True
-a custom function	True	True	True	True	None
-a custom function without sources	True	True	True	True	None
+a native returning a parameter's type	True	True	True	True	None
+a native without a source	True	True	True	True	None
+a native with two sources	False	False	False	False	None
 a call of a sink	True	True	True	True	True
 a call of a store	True	True	True	True	True
-a call of a custom function	True	True	True	True	True
+a call of a native	True	True	True	True	True
 a call of a constant	None	None	False	False	None
 a call of a load	None	None	None	None	None
 a barrier	True	True	True	True	None
-an instruction	True	True	True	True	None
+an instruction	True	True	True	True	True
+an external variable	None	True	None	True	True
+external storage	None	True	None	True	True
 a wmma	True	True	True	True	None
 a load of an index	True	True	True	True	None
 a load of a cast index	True	True	True	True	None
@@ -214,8 +217,8 @@ a reduce over a uint32 range	None	False	None	False	None
 a reduce by sine	None	False	None	False	None
 a copy	None	True	None	True	None
 a copy to a disk	None	False	None	False	None
-a detach	None	True	None	True	None
-a contiguous backward	None	True	None	True	None
+a detach	None	None	None	True	None
+a contiguous backward	None	None	None	True	None
 a staged value	None	True	None	True	None
 a staged value over a range	None	True	None	True	None
 a linear	None	True	None	True	None

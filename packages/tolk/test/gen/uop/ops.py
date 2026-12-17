@@ -13,11 +13,10 @@ from golden import graph, table, text
 from tinygrad.dtype import AddrSpace, Invalid, dtypes
 from tinygrad.helpers import Target
 from tinygrad.uop import Ops
-from tinygrad.uop.ops import (AxisType, BottomUpGate, CallInfo, KernelInfo, ParamArg, ProgramInfo, UOp, axis_colors,
-                              axis_letters, dtype_from_uop, exec_alu, identity_element)
+from tinygrad.uop.ops import (AxisType, BottomUpGate, CallInfo, KernelInfo, ParamArg, ProgramInfo, StageOpts, UOp,
+                              axis_colors, axis_letters, dtype_from_uop, exec_alu, identity_element)
 from tinygrad.codegen.opt import Opt, OptOps
 from tinygrad.renderer import Estimates
-from tinygrad.schedule.indexing import BufferizeOpts
 import dataclasses
 
 
@@ -327,8 +326,8 @@ def reprs_of():
         "permute": UOp.param(0, dtypes.float, (2, 3)).permute((1, 0)),
         "flip": UOp.param(0, dtypes.float, (2, 3)).flip(1),
         "device": UOp.param(0, dtypes.float, 4, device="CPU").copy_to_device("CUDA"),
-        "custom": UOp.custom_function("barrier();", fmt=True).call(),
-        "ins": UOp(Ops.INS, src=(), arg=("s_endpgm", dtypes.void)),
+        "custom": UOp.native("barrier();", fmt=True).call(),
+        "native": UOp.native("s_endpgm"),
         "binary": UOp(Ops.BINARY, arg=b"\x7fELF\x00\n'\""),
         "source": UOp(Ops.SOURCE, arg="int x = 'a';\n"),
         "param": UOp.param(3, dtypes.float, 256),
@@ -343,10 +342,10 @@ def reprs_of():
             name="kern", applied_opts=(Opt(OptOps.SPLIT, 0, (4, AxisType.UPCAST)), Opt(OptOps.SPLIT, 1, (16, AxisType.LOCAL, True)),
                                        Opt(OptOps.TC, 0, (-1, 2, 1)), Opt(OptOps.PADTO, 1, 32), Opt(OptOps.SWAP, 0, 1)),
             opts_to_apply=(Opt(OptOps.PADTO, 0, 4),), estimates=Estimates(1, 2, 3), beam=2)),
-        "bufferize": UOp.const(1.0).bufferize(arg=BufferizeOpts(device="CPU", addrspace=AddrSpace.LOCAL, removable=False)),
-        "bufferize without device": UOp.const(1.0).bufferize(arg=BufferizeOpts(device=None)),
-        "call": UOp.sink().call(name="f"),
-        "call returning": UOp.custom_function("f", dtype=dtypes.int).call(precompile=True),
+        "stage": UOp.const(1.0).stage(arg=StageOpts(device="CPU", addrspace=AddrSpace.LOCAL, removable=False)),
+        "stage without device": UOp.const(1.0).stage(arg=StageOpts(device=None, removable=True)),
+        "call": UOp.sink().call(),
+        "call returning": UOp.native("f", dtype=dtypes.int).call(precompile=True),
         "program": UOp(Ops.PROGRAM, src=(UOp.sink(arg=KernelInfo()),), arg=ProgramInfo(
             global_size=(4, 1, 1), local_size=(8, 1, 1), params=(), globals=(0, 1), outs=(0,), ins=(1,), target=Target("CPU", "CLANG"))),
         "wmma": UOp.wmma(UOp.param(0, dtypes.half, (8,)), UOp.param(1, dtypes.half, (8,)), UOp.param(2, dtypes.float, (4,)),
@@ -513,7 +512,8 @@ def sets():
 @graph
 def instructions():
     x = UOp.param(0, dtypes.float, 4).index(UOp.const(0))
-    return UOp.sink(x.ins("v_mov"), x.ins("v_add", src=(x, x), dtype=dtypes.half), x.ins("nop", dtype=dtypes.void))
+    regs = (UOp.param(1, dtypes.int32), UOp.param(2, dtypes.int32))
+    return UOp.sink(x.ins("v_mov"), x.ins("v_add", x, dtype=dtypes.half), x.ins("nop", dtype=dtypes.void), x.ins("div", x, regs=regs))
 
 
 @graph

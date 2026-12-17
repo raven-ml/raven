@@ -49,7 +49,7 @@ def name(dt): return repr(dt)[len("dtypes."):]
 
 def opaque_f2f(v, fr, to, sat=True):
     dt = to if fr.bitsize < to.bitsize else decomp.f2f_dt[to]
-    return UOp.custom_function(f"f2f {name(fr)} {name(to)} {sat}", shape=v.shape, dtype=dt, fmt=True).call(v)
+    return UOp.native(f"f2f {name(fr)} {name(to)} {sat}", shape=v.shape, dtype=dt, fmt=True).call(v)
 
 
 def emulate(kernel, renderer, floats):

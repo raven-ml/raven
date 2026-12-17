@@ -1,22 +1,25 @@
 0 Ops.CONST dtypes.weakint [] 3000000000
-1 Ops.CUSTOM_FUNCTION dtypes.void [0, 0] CustomFunction(name="simplify")
-2 Ops.CONST dtypes.weakint [] -1294967296
-3 Ops.CAST dtypes.i32 [2] dtypes.i32
-4 Ops.BITCAST dtypes.u32 [3] dtypes.u32
-5 Ops.CAST dtypes.u32 [0] dtypes.u32
-6 Ops.SINK dtypes.void [1, 4, 5]
-7 Ops.CONST dtypes.weakint [] 4464
-8 Ops.CUSTOM_FUNCTION dtypes.void [7, 7] CustomFunction(name="simplify")
-9 Ops.CAST dtypes.i16 [7] dtypes.i16
-10 Ops.BITCAST dtypes.u16 [9] dtypes.u16
-11 Ops.CAST dtypes.u16 [7] dtypes.u16
-12 Ops.SINK dtypes.void [8, 10, 11]
-13 Ops.CONST dtypes.weakint [] -5
-14 Ops.CUSTOM_FUNCTION dtypes.void [13, 13] CustomFunction(name="simplify")
-15 Ops.CONST dtypes.weakint [] 4294967291
-16 Ops.CAST dtypes.u32 [15] dtypes.u32
-17 Ops.BITCAST dtypes.i32 [16] dtypes.i32
-18 Ops.CAST dtypes.i32 [13] dtypes.i32
-19 Ops.SINK dtypes.void [14, 17, 18]
-20 Ops.SINK dtypes.void [6, 12, 19]
+1 Ops.STACK dtypes.weakint [0, 0]
+2 Ops.NATIVE dtypes.weakint [1] NativeInfo(code="simplify")
+3 Ops.CONST dtypes.weakint [] -1294967296
+4 Ops.CAST dtypes.i32 [3] dtypes.i32
+5 Ops.BITCAST dtypes.u32 [4] dtypes.u32
+6 Ops.CAST dtypes.u32 [0] dtypes.u32
+7 Ops.SINK dtypes.void [2, 5, 6]
+8 Ops.CONST dtypes.weakint [] 4464
+9 Ops.STACK dtypes.weakint [8, 8]
+10 Ops.NATIVE dtypes.weakint [9] NativeInfo(code="simplify")
+11 Ops.CAST dtypes.i16 [8] dtypes.i16
+12 Ops.BITCAST dtypes.u16 [11] dtypes.u16
+13 Ops.CAST dtypes.u16 [8] dtypes.u16
+14 Ops.SINK dtypes.void [10, 12, 13]
+15 Ops.CONST dtypes.weakint [] -5
+16 Ops.STACK dtypes.weakint [15, 15]
+17 Ops.NATIVE dtypes.weakint [16] NativeInfo(code="simplify")
+18 Ops.CONST dtypes.weakint [] 4294967291
+19 Ops.CAST dtypes.u32 [18] dtypes.u32
+20 Ops.BITCAST dtypes.i32 [19] dtypes.i32
+21 Ops.CAST dtypes.i32 [15] dtypes.i32
+22 Ops.SINK dtypes.void [17, 20, 21]
+23 Ops.SINK dtypes.void [7, 14, 22]
 

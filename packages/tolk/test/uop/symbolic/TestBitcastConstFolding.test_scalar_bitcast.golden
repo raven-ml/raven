@@ -1,211 +1,228 @@
 0 Ops.CONST dtypes.weakint [] 0
-1 Ops.CUSTOM_FUNCTION dtypes.void [0, 0] CustomFunction(name="simplify")
-2 Ops.CAST dtypes.i8 [0] dtypes.i8
-3 Ops.SINK dtypes.void [1, 2, 2]
-4 Ops.BITCAST dtypes.u8 [2] dtypes.u8
-5 Ops.CAST dtypes.u8 [0] dtypes.u8
-6 Ops.SINK dtypes.void [1, 4, 5]
-7 Ops.CONST dtypes.bool [] False
-8 Ops.CUSTOM_FUNCTION dtypes.void [7, 7] CustomFunction(name="simplify")
-9 Ops.BITCAST dtypes.bool [2] dtypes.bool
-10 Ops.SINK dtypes.void [8, 9, 7]
-11 Ops.BITCAST dtypes.i8 [5] dtypes.i8
-12 Ops.SINK dtypes.void [1, 11, 2]
-13 Ops.SINK dtypes.void [1, 5, 5]
-14 Ops.BITCAST dtypes.bool [5] dtypes.bool
-15 Ops.SINK dtypes.void [8, 14, 7]
-16 Ops.BITCAST dtypes.i8 [7] dtypes.i8
-17 Ops.SINK dtypes.void [1, 16, 2]
-18 Ops.BITCAST dtypes.u8 [7] dtypes.u8
-19 Ops.SINK dtypes.void [1, 18, 5]
-20 Ops.SINK dtypes.void [8, 7, 7]
-21 Ops.CONST dtypes.weakint [] 1
-22 Ops.CUSTOM_FUNCTION dtypes.void [21, 21] CustomFunction(name="simplify")
-23 Ops.CAST dtypes.i8 [21] dtypes.i8
-24 Ops.SINK dtypes.void [22, 23, 23]
-25 Ops.BITCAST dtypes.u8 [23] dtypes.u8
-26 Ops.CAST dtypes.u8 [21] dtypes.u8
-27 Ops.SINK dtypes.void [22, 25, 26]
-28 Ops.CONST dtypes.bool [] True
-29 Ops.CUSTOM_FUNCTION dtypes.void [28, 28] CustomFunction(name="simplify")
-30 Ops.BITCAST dtypes.bool [23] dtypes.bool
-31 Ops.SINK dtypes.void [29, 30, 28]
-32 Ops.BITCAST dtypes.i8 [26] dtypes.i8
-33 Ops.SINK dtypes.void [22, 32, 23]
-34 Ops.SINK dtypes.void [22, 26, 26]
-35 Ops.BITCAST dtypes.bool [26] dtypes.bool
-36 Ops.SINK dtypes.void [29, 35, 28]
-37 Ops.BITCAST dtypes.i8 [28] dtypes.i8
-38 Ops.SINK dtypes.void [22, 37, 23]
-39 Ops.BITCAST dtypes.u8 [28] dtypes.u8
-40 Ops.SINK dtypes.void [22, 39, 26]
-41 Ops.SINK dtypes.void [29, 28, 28]
-42 Ops.CONST dtypes.weakint [] -1
-43 Ops.CUSTOM_FUNCTION dtypes.void [42, 42] CustomFunction(name="simplify")
-44 Ops.CAST dtypes.i8 [42] dtypes.i8
-45 Ops.SINK dtypes.void [43, 44, 44]
-46 Ops.CONST dtypes.weakint [] 255
-47 Ops.CUSTOM_FUNCTION dtypes.void [46, 46] CustomFunction(name="simplify")
-48 Ops.BITCAST dtypes.u8 [44] dtypes.u8
-49 Ops.CAST dtypes.u8 [46] dtypes.u8
-50 Ops.SINK dtypes.void [47, 48, 49]
-51 Ops.BITCAST dtypes.i8 [49] dtypes.i8
-52 Ops.SINK dtypes.void [43, 51, 44]
-53 Ops.SINK dtypes.void [47, 49, 49]
-54 Ops.CAST dtypes.i16 [42] dtypes.i16
-55 Ops.SINK dtypes.void [43, 54, 54]
-56 Ops.CONST dtypes.weakint [] 65535
-57 Ops.CUSTOM_FUNCTION dtypes.void [56, 56] CustomFunction(name="simplify")
-58 Ops.BITCAST dtypes.u16 [54] dtypes.u16
-59 Ops.CAST dtypes.u16 [56] dtypes.u16
-60 Ops.SINK dtypes.void [57, 58, 59]
-61 Ops.CUSTOM_FUNCTION dtypes.void [] CustomFunction(name="simplify")
-62 Ops.BITCAST dtypes.f16 [54] dtypes.f16
-63 Ops.CONST dtypes.weakfloat [] nan
-64 Ops.CAST dtypes.f16 [63] dtypes.f16
-65 Ops.SINK dtypes.void [61, 62, 64]
-66 Ops.BITCAST dtypes.i16 [59] dtypes.i16
-67 Ops.SINK dtypes.void [43, 66, 54]
-68 Ops.SINK dtypes.void [57, 59, 59]
-69 Ops.BITCAST dtypes.f16 [59] dtypes.f16
-70 Ops.SINK dtypes.void [61, 69, 64]
-71 Ops.CAST dtypes.i32 [42] dtypes.i32
-72 Ops.SINK dtypes.void [43, 71, 71]
-73 Ops.CONST dtypes.weakint [] 4294967295
-74 Ops.CUSTOM_FUNCTION dtypes.void [73, 73] CustomFunction(name="simplify")
-75 Ops.BITCAST dtypes.u32 [71] dtypes.u32
-76 Ops.CAST dtypes.u32 [73] dtypes.u32
-77 Ops.SINK dtypes.void [74, 75, 76]
-78 Ops.BITCAST dtypes.f32 [71] dtypes.f32
-79 Ops.CAST dtypes.f32 [63] dtypes.f32
-80 Ops.SINK dtypes.void [61, 78, 79]
-81 Ops.BITCAST dtypes.i32 [76] dtypes.i32
-82 Ops.SINK dtypes.void [43, 81, 71]
-83 Ops.SINK dtypes.void [74, 76, 76]
-84 Ops.BITCAST dtypes.f32 [76] dtypes.f32
-85 Ops.SINK dtypes.void [61, 84, 79]
-86 Ops.CAST dtypes.i64 [42] dtypes.i64
-87 Ops.SINK dtypes.void [43, 86, 86]
-88 Ops.BITCAST dtypes.u64 [86] dtypes.u64
-89 Ops.CONST dtypes.weakint [] 18446744073709551615
-90 Ops.CAST dtypes.u64 [89] dtypes.u64
-91 Ops.SINK dtypes.void [61, 88, 90]
-92 Ops.BITCAST dtypes.f64 [86] dtypes.f64
-93 Ops.CAST dtypes.f64 [63] dtypes.f64
-94 Ops.SINK dtypes.void [61, 92, 93]
-95 Ops.BITCAST dtypes.i64 [90] dtypes.i64
-96 Ops.SINK dtypes.void [43, 95, 86]
-97 Ops.SINK dtypes.void [61, 90, 90]
-98 Ops.BITCAST dtypes.f64 [90] dtypes.f64
-99 Ops.SINK dtypes.void [61, 98, 93]
-100 Ops.CONST dtypes.weakint [] -128
-101 Ops.CUSTOM_FUNCTION dtypes.void [100, 100] CustomFunction(name="simplify")
-102 Ops.CAST dtypes.i8 [100] dtypes.i8
-103 Ops.SINK dtypes.void [101, 102, 102]
-104 Ops.CONST dtypes.weakint [] 128
-105 Ops.CUSTOM_FUNCTION dtypes.void [104, 104] CustomFunction(name="simplify")
-106 Ops.BITCAST dtypes.u8 [102] dtypes.u8
-107 Ops.CAST dtypes.u8 [104] dtypes.u8
-108 Ops.SINK dtypes.void [105, 106, 107]
-109 Ops.BITCAST dtypes.i8 [107] dtypes.i8
-110 Ops.SINK dtypes.void [101, 109, 102]
-111 Ops.SINK dtypes.void [105, 107, 107]
-112 Ops.CONST dtypes.weakint [] -32768
-113 Ops.CUSTOM_FUNCTION dtypes.void [112, 112] CustomFunction(name="simplify")
-114 Ops.CAST dtypes.i16 [112] dtypes.i16
-115 Ops.SINK dtypes.void [113, 114, 114]
-116 Ops.CONST dtypes.weakint [] 32768
-117 Ops.CUSTOM_FUNCTION dtypes.void [116, 116] CustomFunction(name="simplify")
-118 Ops.BITCAST dtypes.u16 [114] dtypes.u16
-119 Ops.CAST dtypes.u16 [116] dtypes.u16
-120 Ops.SINK dtypes.void [117, 118, 119]
-121 Ops.BITCAST dtypes.i16 [119] dtypes.i16
-122 Ops.SINK dtypes.void [113, 121, 114]
-123 Ops.SINK dtypes.void [117, 119, 119]
-124 Ops.CONST dtypes.weakint [] -2147483648
-125 Ops.CUSTOM_FUNCTION dtypes.void [124, 124] CustomFunction(name="simplify")
-126 Ops.CAST dtypes.i32 [124] dtypes.i32
-127 Ops.SINK dtypes.void [125, 126, 126]
-128 Ops.CONST dtypes.weakint [] 2147483648
-129 Ops.CUSTOM_FUNCTION dtypes.void [128, 128] CustomFunction(name="simplify")
-130 Ops.BITCAST dtypes.u32 [126] dtypes.u32
-131 Ops.CAST dtypes.u32 [128] dtypes.u32
+1 Ops.STACK dtypes.weakint [0, 0]
+2 Ops.NATIVE dtypes.weakint [1] NativeInfo(code="simplify")
+3 Ops.CAST dtypes.i8 [0] dtypes.i8
+4 Ops.SINK dtypes.void [2, 3, 3]
+5 Ops.BITCAST dtypes.u8 [3] dtypes.u8
+6 Ops.CAST dtypes.u8 [0] dtypes.u8
+7 Ops.SINK dtypes.void [2, 5, 6]
+8 Ops.CONST dtypes.bool [] False
+9 Ops.STACK dtypes.bool [8, 8]
+10 Ops.NATIVE dtypes.bool [9] NativeInfo(code="simplify")
+11 Ops.BITCAST dtypes.bool [3] dtypes.bool
+12 Ops.SINK dtypes.void [10, 11, 8]
+13 Ops.BITCAST dtypes.i8 [6] dtypes.i8
+14 Ops.SINK dtypes.void [2, 13, 3]
+15 Ops.SINK dtypes.void [2, 6, 6]
+16 Ops.BITCAST dtypes.bool [6] dtypes.bool
+17 Ops.SINK dtypes.void [10, 16, 8]
+18 Ops.BITCAST dtypes.i8 [8] dtypes.i8
+19 Ops.SINK dtypes.void [2, 18, 3]
+20 Ops.BITCAST dtypes.u8 [8] dtypes.u8
+21 Ops.SINK dtypes.void [2, 20, 6]
+22 Ops.SINK dtypes.void [10, 8, 8]
+23 Ops.CONST dtypes.weakint [] 1
+24 Ops.STACK dtypes.weakint [23, 23]
+25 Ops.NATIVE dtypes.weakint [24] NativeInfo(code="simplify")
+26 Ops.CAST dtypes.i8 [23] dtypes.i8
+27 Ops.SINK dtypes.void [25, 26, 26]
+28 Ops.BITCAST dtypes.u8 [26] dtypes.u8
+29 Ops.CAST dtypes.u8 [23] dtypes.u8
+30 Ops.SINK dtypes.void [25, 28, 29]
+31 Ops.CONST dtypes.bool [] True
+32 Ops.STACK dtypes.bool [31, 31]
+33 Ops.NATIVE dtypes.bool [32] NativeInfo(code="simplify")
+34 Ops.BITCAST dtypes.bool [26] dtypes.bool
+35 Ops.SINK dtypes.void [33, 34, 31]
+36 Ops.BITCAST dtypes.i8 [29] dtypes.i8
+37 Ops.SINK dtypes.void [25, 36, 26]
+38 Ops.SINK dtypes.void [25, 29, 29]
+39 Ops.BITCAST dtypes.bool [29] dtypes.bool
+40 Ops.SINK dtypes.void [33, 39, 31]
+41 Ops.BITCAST dtypes.i8 [31] dtypes.i8
+42 Ops.SINK dtypes.void [25, 41, 26]
+43 Ops.BITCAST dtypes.u8 [31] dtypes.u8
+44 Ops.SINK dtypes.void [25, 43, 29]
+45 Ops.SINK dtypes.void [33, 31, 31]
+46 Ops.CONST dtypes.weakint [] -1
+47 Ops.STACK dtypes.weakint [46, 46]
+48 Ops.NATIVE dtypes.weakint [47] NativeInfo(code="simplify")
+49 Ops.CAST dtypes.i8 [46] dtypes.i8
+50 Ops.SINK dtypes.void [48, 49, 49]
+51 Ops.CONST dtypes.weakint [] 255
+52 Ops.STACK dtypes.weakint [51, 51]
+53 Ops.NATIVE dtypes.weakint [52] NativeInfo(code="simplify")
+54 Ops.BITCAST dtypes.u8 [49] dtypes.u8
+55 Ops.CAST dtypes.u8 [51] dtypes.u8
+56 Ops.SINK dtypes.void [53, 54, 55]
+57 Ops.BITCAST dtypes.i8 [55] dtypes.i8
+58 Ops.SINK dtypes.void [48, 57, 49]
+59 Ops.SINK dtypes.void [53, 55, 55]
+60 Ops.CAST dtypes.i16 [46] dtypes.i16
+61 Ops.SINK dtypes.void [48, 60, 60]
+62 Ops.CONST dtypes.weakint [] 65535
+63 Ops.STACK dtypes.weakint [62, 62]
+64 Ops.NATIVE dtypes.weakint [63] NativeInfo(code="simplify")
+65 Ops.BITCAST dtypes.u16 [60] dtypes.u16
+66 Ops.CAST dtypes.u16 [62] dtypes.u16
+67 Ops.SINK dtypes.void [64, 65, 66]
+68 Ops.NATIVE dtypes.void [] NativeInfo(code="simplify")
+69 Ops.BITCAST dtypes.f16 [60] dtypes.f16
+70 Ops.CONST dtypes.weakfloat [] nan
+71 Ops.CAST dtypes.f16 [70] dtypes.f16
+72 Ops.SINK dtypes.void [68, 69, 71]
+73 Ops.BITCAST dtypes.i16 [66] dtypes.i16
+74 Ops.SINK dtypes.void [48, 73, 60]
+75 Ops.SINK dtypes.void [64, 66, 66]
+76 Ops.BITCAST dtypes.f16 [66] dtypes.f16
+77 Ops.SINK dtypes.void [68, 76, 71]
+78 Ops.CAST dtypes.i32 [46] dtypes.i32
+79 Ops.SINK dtypes.void [48, 78, 78]
+80 Ops.CONST dtypes.weakint [] 4294967295
+81 Ops.STACK dtypes.weakint [80, 80]
+82 Ops.NATIVE dtypes.weakint [81] NativeInfo(code="simplify")
+83 Ops.BITCAST dtypes.u32 [78] dtypes.u32
+84 Ops.CAST dtypes.u32 [80] dtypes.u32
+85 Ops.SINK dtypes.void [82, 83, 84]
+86 Ops.BITCAST dtypes.f32 [78] dtypes.f32
+87 Ops.CAST dtypes.f32 [70] dtypes.f32
+88 Ops.SINK dtypes.void [68, 86, 87]
+89 Ops.BITCAST dtypes.i32 [84] dtypes.i32
+90 Ops.SINK dtypes.void [48, 89, 78]
+91 Ops.SINK dtypes.void [82, 84, 84]
+92 Ops.BITCAST dtypes.f32 [84] dtypes.f32
+93 Ops.SINK dtypes.void [68, 92, 87]
+94 Ops.CAST dtypes.i64 [46] dtypes.i64
+95 Ops.SINK dtypes.void [48, 94, 94]
+96 Ops.BITCAST dtypes.u64 [94] dtypes.u64
+97 Ops.CONST dtypes.weakint [] 18446744073709551615
+98 Ops.CAST dtypes.u64 [97] dtypes.u64
+99 Ops.SINK dtypes.void [68, 96, 98]
+100 Ops.BITCAST dtypes.f64 [94] dtypes.f64
+101 Ops.CAST dtypes.f64 [70] dtypes.f64
+102 Ops.SINK dtypes.void [68, 100, 101]
+103 Ops.BITCAST dtypes.i64 [98] dtypes.i64
+104 Ops.SINK dtypes.void [48, 103, 94]
+105 Ops.SINK dtypes.void [68, 98, 98]
+106 Ops.BITCAST dtypes.f64 [98] dtypes.f64
+107 Ops.SINK dtypes.void [68, 106, 101]
+108 Ops.CONST dtypes.weakint [] -128
+109 Ops.STACK dtypes.weakint [108, 108]
+110 Ops.NATIVE dtypes.weakint [109] NativeInfo(code="simplify")
+111 Ops.CAST dtypes.i8 [108] dtypes.i8
+112 Ops.SINK dtypes.void [110, 111, 111]
+113 Ops.CONST dtypes.weakint [] 128
+114 Ops.STACK dtypes.weakint [113, 113]
+115 Ops.NATIVE dtypes.weakint [114] NativeInfo(code="simplify")
+116 Ops.BITCAST dtypes.u8 [111] dtypes.u8
+117 Ops.CAST dtypes.u8 [113] dtypes.u8
+118 Ops.SINK dtypes.void [115, 116, 117]
+119 Ops.BITCAST dtypes.i8 [117] dtypes.i8
+120 Ops.SINK dtypes.void [110, 119, 111]
+121 Ops.SINK dtypes.void [115, 117, 117]
+122 Ops.CONST dtypes.weakint [] -32768
+123 Ops.STACK dtypes.weakint [122, 122]
+124 Ops.NATIVE dtypes.weakint [123] NativeInfo(code="simplify")
+125 Ops.CAST dtypes.i16 [122] dtypes.i16
+126 Ops.SINK dtypes.void [124, 125, 125]
+127 Ops.CONST dtypes.weakint [] 32768
+128 Ops.STACK dtypes.weakint [127, 127]
+129 Ops.NATIVE dtypes.weakint [128] NativeInfo(code="simplify")
+130 Ops.BITCAST dtypes.u16 [125] dtypes.u16
+131 Ops.CAST dtypes.u16 [127] dtypes.u16
 132 Ops.SINK dtypes.void [129, 130, 131]
-133 Ops.BITCAST dtypes.i32 [131] dtypes.i32
-134 Ops.SINK dtypes.void [125, 133, 126]
+133 Ops.BITCAST dtypes.i16 [131] dtypes.i16
+134 Ops.SINK dtypes.void [124, 133, 125]
 135 Ops.SINK dtypes.void [129, 131, 131]
-136 Ops.CONST dtypes.weakint [] -9223372036854775808
-137 Ops.CAST dtypes.i64 [136] dtypes.i64
-138 Ops.SINK dtypes.void [61, 137, 137]
-139 Ops.BITCAST dtypes.u64 [137] dtypes.u64
-140 Ops.CONST dtypes.weakint [] 9223372036854775808
-141 Ops.CAST dtypes.u64 [140] dtypes.u64
-142 Ops.SINK dtypes.void [61, 139, 141]
-143 Ops.BITCAST dtypes.i64 [141] dtypes.i64
-144 Ops.SINK dtypes.void [61, 143, 137]
-145 Ops.SINK dtypes.void [61, 141, 141]
-146 Ops.CONST dtypes.weakint [] 13496
-147 Ops.CUSTOM_FUNCTION dtypes.void [146, 146] CustomFunction(name="simplify")
-148 Ops.CAST dtypes.i16 [146] dtypes.i16
-149 Ops.SINK dtypes.void [147, 148, 148]
-150 Ops.BITCAST dtypes.u16 [148] dtypes.u16
-151 Ops.CAST dtypes.u16 [146] dtypes.u16
-152 Ops.SINK dtypes.void [147, 150, 151]
-153 Ops.BITCAST dtypes.f16 [148] dtypes.f16
-154 Ops.CONST dtypes.weakfloat [] 0.294921875
-155 Ops.CAST dtypes.f16 [154] dtypes.f16
-156 Ops.SINK dtypes.void [61, 153, 155]
-157 Ops.BITCAST dtypes.i16 [151] dtypes.i16
-158 Ops.SINK dtypes.void [147, 157, 148]
-159 Ops.SINK dtypes.void [147, 151, 151]
-160 Ops.BITCAST dtypes.f16 [151] dtypes.f16
-161 Ops.SINK dtypes.void [61, 160, 155]
-162 Ops.BITCAST dtypes.i16 [155] dtypes.i16
-163 Ops.SINK dtypes.void [147, 162, 148]
-164 Ops.BITCAST dtypes.u16 [155] dtypes.u16
-165 Ops.SINK dtypes.void [147, 164, 151]
-166 Ops.SINK dtypes.void [61, 155, 155]
-167 Ops.CONST dtypes.weakint [] 1050081145
-168 Ops.CUSTOM_FUNCTION dtypes.void [167, 167] CustomFunction(name="simplify")
-169 Ops.CAST dtypes.i32 [167] dtypes.i32
-170 Ops.SINK dtypes.void [168, 169, 169]
-171 Ops.BITCAST dtypes.u32 [169] dtypes.u32
-172 Ops.CAST dtypes.u32 [167] dtypes.u32
-173 Ops.SINK dtypes.void [168, 171, 172]
-174 Ops.BITCAST dtypes.f32 [169] dtypes.f32
-175 Ops.CONST dtypes.weakfloat [] 0.29485681653022766
-176 Ops.CAST dtypes.f32 [175] dtypes.f32
-177 Ops.SINK dtypes.void [61, 174, 176]
-178 Ops.BITCAST dtypes.i32 [172] dtypes.i32
-179 Ops.SINK dtypes.void [168, 178, 169]
-180 Ops.SINK dtypes.void [168, 172, 172]
-181 Ops.BITCAST dtypes.f32 [172] dtypes.f32
-182 Ops.SINK dtypes.void [61, 181, 176]
-183 Ops.BITCAST dtypes.i32 [176] dtypes.i32
-184 Ops.SINK dtypes.void [168, 183, 169]
-185 Ops.BITCAST dtypes.u32 [176] dtypes.u32
-186 Ops.SINK dtypes.void [168, 185, 172]
-187 Ops.SINK dtypes.void [61, 176, 176]
-188 Ops.CONST dtypes.weakint [] 4598983288165178391
-189 Ops.CUSTOM_FUNCTION dtypes.void [188, 188] CustomFunction(name="simplify")
-190 Ops.CAST dtypes.i64 [188] dtypes.i64
-191 Ops.SINK dtypes.void [189, 190, 190]
-192 Ops.BITCAST dtypes.u64 [190] dtypes.u64
-193 Ops.CAST dtypes.u64 [188] dtypes.u64
-194 Ops.SINK dtypes.void [189, 192, 193]
-195 Ops.BITCAST dtypes.f64 [190] dtypes.f64
-196 Ops.CONST dtypes.weakfloat [] 0.29485681936461233
-197 Ops.CAST dtypes.f64 [196] dtypes.f64
-198 Ops.SINK dtypes.void [61, 195, 197]
-199 Ops.BITCAST dtypes.i64 [193] dtypes.i64
-200 Ops.SINK dtypes.void [189, 199, 190]
-201 Ops.SINK dtypes.void [189, 193, 193]
-202 Ops.BITCAST dtypes.f64 [193] dtypes.f64
-203 Ops.SINK dtypes.void [61, 202, 197]
-204 Ops.BITCAST dtypes.i64 [197] dtypes.i64
-205 Ops.SINK dtypes.void [189, 204, 190]
-206 Ops.BITCAST dtypes.u64 [197] dtypes.u64
-207 Ops.SINK dtypes.void [189, 206, 193]
-208 Ops.SINK dtypes.void [61, 197, 197]
-209 Ops.SINK dtypes.void [3, 6, 10, 12, 13, 15, 17, 19, 20, 24, 27, 31, 33, 34, 36, 38, 40, 41, 45, 50, 52, 53, 55, 60, 65, 67, 68, 70, 72, 77, 80, 82, 83, 85, 87, 91, 94, 96, 97, 99, 103, 108, 110, 111, 115, 120, 122, 123, 127, 132, 134, 135, 138, 142, 144, 145, 149, 152, 156, 158, 159, 161, 163, 165, 166, 170, 173, 177, 179, 180, 182, 184, 186, 187, 191, 194, 198, 200, 201, 203, 205, 207, 208]
+136 Ops.CONST dtypes.weakint [] -2147483648
+137 Ops.STACK dtypes.weakint [136, 136]
+138 Ops.NATIVE dtypes.weakint [137] NativeInfo(code="simplify")
+139 Ops.CAST dtypes.i32 [136] dtypes.i32
+140 Ops.SINK dtypes.void [138, 139, 139]
+141 Ops.CONST dtypes.weakint [] 2147483648
+142 Ops.STACK dtypes.weakint [141, 141]
+143 Ops.NATIVE dtypes.weakint [142] NativeInfo(code="simplify")
+144 Ops.BITCAST dtypes.u32 [139] dtypes.u32
+145 Ops.CAST dtypes.u32 [141] dtypes.u32
+146 Ops.SINK dtypes.void [143, 144, 145]
+147 Ops.BITCAST dtypes.i32 [145] dtypes.i32
+148 Ops.SINK dtypes.void [138, 147, 139]
+149 Ops.SINK dtypes.void [143, 145, 145]
+150 Ops.CONST dtypes.weakint [] -9223372036854775808
+151 Ops.CAST dtypes.i64 [150] dtypes.i64
+152 Ops.SINK dtypes.void [68, 151, 151]
+153 Ops.BITCAST dtypes.u64 [151] dtypes.u64
+154 Ops.CONST dtypes.weakint [] 9223372036854775808
+155 Ops.CAST dtypes.u64 [154] dtypes.u64
+156 Ops.SINK dtypes.void [68, 153, 155]
+157 Ops.BITCAST dtypes.i64 [155] dtypes.i64
+158 Ops.SINK dtypes.void [68, 157, 151]
+159 Ops.SINK dtypes.void [68, 155, 155]
+160 Ops.CONST dtypes.weakint [] 13496
+161 Ops.STACK dtypes.weakint [160, 160]
+162 Ops.NATIVE dtypes.weakint [161] NativeInfo(code="simplify")
+163 Ops.CAST dtypes.i16 [160] dtypes.i16
+164 Ops.SINK dtypes.void [162, 163, 163]
+165 Ops.BITCAST dtypes.u16 [163] dtypes.u16
+166 Ops.CAST dtypes.u16 [160] dtypes.u16
+167 Ops.SINK dtypes.void [162, 165, 166]
+168 Ops.BITCAST dtypes.f16 [163] dtypes.f16
+169 Ops.CONST dtypes.weakfloat [] 0.294921875
+170 Ops.CAST dtypes.f16 [169] dtypes.f16
+171 Ops.SINK dtypes.void [68, 168, 170]
+172 Ops.BITCAST dtypes.i16 [166] dtypes.i16
+173 Ops.SINK dtypes.void [162, 172, 163]
+174 Ops.SINK dtypes.void [162, 166, 166]
+175 Ops.BITCAST dtypes.f16 [166] dtypes.f16
+176 Ops.SINK dtypes.void [68, 175, 170]
+177 Ops.BITCAST dtypes.i16 [170] dtypes.i16
+178 Ops.SINK dtypes.void [162, 177, 163]
+179 Ops.BITCAST dtypes.u16 [170] dtypes.u16
+180 Ops.SINK dtypes.void [162, 179, 166]
+181 Ops.SINK dtypes.void [68, 170, 170]
+182 Ops.CONST dtypes.weakint [] 1050081145
+183 Ops.STACK dtypes.weakint [182, 182]
+184 Ops.NATIVE dtypes.weakint [183] NativeInfo(code="simplify")
+185 Ops.CAST dtypes.i32 [182] dtypes.i32
+186 Ops.SINK dtypes.void [184, 185, 185]
+187 Ops.BITCAST dtypes.u32 [185] dtypes.u32
+188 Ops.CAST dtypes.u32 [182] dtypes.u32
+189 Ops.SINK dtypes.void [184, 187, 188]
+190 Ops.BITCAST dtypes.f32 [185] dtypes.f32
+191 Ops.CONST dtypes.weakfloat [] 0.29485681653022766
+192 Ops.CAST dtypes.f32 [191] dtypes.f32
+193 Ops.SINK dtypes.void [68, 190, 192]
+194 Ops.BITCAST dtypes.i32 [188] dtypes.i32
+195 Ops.SINK dtypes.void [184, 194, 185]
+196 Ops.SINK dtypes.void [184, 188, 188]
+197 Ops.BITCAST dtypes.f32 [188] dtypes.f32
+198 Ops.SINK dtypes.void [68, 197, 192]
+199 Ops.BITCAST dtypes.i32 [192] dtypes.i32
+200 Ops.SINK dtypes.void [184, 199, 185]
+201 Ops.BITCAST dtypes.u32 [192] dtypes.u32
+202 Ops.SINK dtypes.void [184, 201, 188]
+203 Ops.SINK dtypes.void [68, 192, 192]
+204 Ops.CONST dtypes.weakint [] 4598983288165178391
+205 Ops.STACK dtypes.weakint [204, 204]
+206 Ops.NATIVE dtypes.weakint [205] NativeInfo(code="simplify")
+207 Ops.CAST dtypes.i64 [204] dtypes.i64
+208 Ops.SINK dtypes.void [206, 207, 207]
+209 Ops.BITCAST dtypes.u64 [207] dtypes.u64
+210 Ops.CAST dtypes.u64 [204] dtypes.u64
+211 Ops.SINK dtypes.void [206, 209, 210]
+212 Ops.BITCAST dtypes.f64 [207] dtypes.f64
+213 Ops.CONST dtypes.weakfloat [] 0.29485681936461233
+214 Ops.CAST dtypes.f64 [213] dtypes.f64
+215 Ops.SINK dtypes.void [68, 212, 214]
+216 Ops.BITCAST dtypes.i64 [210] dtypes.i64
+217 Ops.SINK dtypes.void [206, 216, 207]
+218 Ops.SINK dtypes.void [206, 210, 210]
+219 Ops.BITCAST dtypes.f64 [210] dtypes.f64
+220 Ops.SINK dtypes.void [68, 219, 214]
+221 Ops.BITCAST dtypes.i64 [214] dtypes.i64
+222 Ops.SINK dtypes.void [206, 221, 207]
+223 Ops.BITCAST dtypes.u64 [214] dtypes.u64
+224 Ops.SINK dtypes.void [206, 223, 210]
+225 Ops.SINK dtypes.void [68, 214, 214]
+226 Ops.SINK dtypes.void [4, 7, 12, 14, 15, 17, 19, 21, 22, 27, 30, 35, 37, 38, 40, 42, 44, 45, 50, 56, 58, 59, 61, 67, 72, 74, 75, 77, 79, 85, 88, 90, 91, 93, 95, 99, 102, 104, 105, 107, 112, 118, 120, 121, 126, 132, 134, 135, 140, 146, 148, 149, 152, 156, 158, 159, 164, 167, 171, 173, 174, 176, 178, 180, 181, 186, 189, 193, 195, 196, 198, 200, 202, 203, 208, 211, 215, 217, 218, 220, 222, 224, 225]
 

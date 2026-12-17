@@ -1581,11 +1581,7 @@ let compiles_once_per_source () =
 let coded ?(name = "coded") code =
   let out = Shape.param ~shape:[ Ops.Int 2 ] 0 Float32 in
   Ops.sink ~kernel:(Ops.kernel_info ~name ())
-    [
-      Ops.call
-        (Ops.custom_function ~fmt:true code [])
-        [ Ops.index out [ Ops.int 0 ] ];
-    ]
+    [ Ops.call (Ops.native (Ops.Format code)) [ Ops.index out [ Ops.int 0 ] ] ]
 
 let compiled code = Uops.binary_of (Codegen.to_program (coded code) clang)
 
@@ -3092,7 +3088,7 @@ let marker_kernel =
   lazy
     (let marker =
        Ops.call ~inline:true
-         (Ops.custom_function ~dtype:Int32 ~fmt:true "make_movement()" [])
+         (Ops.native ~returns:(Ops.Scalar Int32) (Ops.Format "make_movement()"))
          []
      in
      Ops.sink ~kernel:(Ops.kernel_info ())
@@ -9915,6 +9911,11 @@ let element u i = Ops.index u [ i ]
 let first_cell u = element u (Ops.int 0)
 let i32 n = Ops.int ~dtype:Int32 n
 
+(* [named name body] is [body] named [name], the name of the function a call of
+   it in a kernel defines. *)
+let named name body =
+  Ops.replace body ~arg:(Kernel (Ops.kernel_info ~name ~kernel:false ()))
+
 let named_kernel name l =
   Ops.sink ~kernel:(Ops.kernel_info ~name ~opts_to_apply:[] ()) l
 
@@ -9935,9 +9936,10 @@ let nested_calls () =
     and a = int_param ~name:"A" 1 n in
     let tmp0 = Shape.alloc_like ~addrspace:Reg a
     and tmp1 = Shape.alloc_like ~addrspace:Reg a in
-    let call0 = Ops.call ~name:"incr" (incr ~addrspace:Reg n) [ tmp0; a ] in
+    let call0 = Ops.call (named "incr" (incr ~addrspace:Reg n)) [ tmp0; a ] in
     let call1 =
-      Ops.call ~name:"incr" (incr ~addrspace:Reg n)
+      Ops.call
+        (named "incr" (incr ~addrspace:Reg n))
         [ tmp1; Ops.after a [ call0 ] ]
     in
     let i = loop n 1 in
@@ -9946,7 +9948,7 @@ let nested_calls () =
   in
   let c = int_param ~name:"C" 0 n and a = int_param ~name:"A" 1 n in
   let tmp = Shape.alloc_like ~addrspace:Reg a in
-  let call = Ops.call ~name:"square" square [ tmp; a ] in
+  let call = Ops.call (named "square" square) [ tmp; a ] in
   let i = loop n 2 in
   named_kernel "nested_calls"
     [
@@ -9965,7 +9967,7 @@ let call_loop () =
   let c = int_param ~name:"C" 0 4 and a = int_param ~name:"A" 1 4 in
   let i = loop 4 0 in
   named_kernel "call_loop_mini"
-    [ Ops.end_ (Ops.call ~name:"mul" mul [ element c i; element a i ]) [ i ] ]
+    [ Ops.end_ (Ops.call (named "mul" mul) [ element c i; element a i ]) [ i ] ]
 
 (* [C[i] = A[i] * 3 + i] over 16 elements, each by a call of [mul_add] on one
    element of each and the index, in a kernel the heuristic optimises. *)
@@ -9978,7 +9980,7 @@ let call_optimised () =
   let c = int_param ~name:"C" 0 16 and a = int_param ~name:"A" 1 16 in
   let i = Ops.range ~axis_type:Weak (Int 16) [ 0 ] in
   let call =
-    Ops.call ~name:"mul_add" mul_add
+    Ops.call (named "mul_add" mul_add)
       [ element c i; element a i; Ops.cast i Int32 ]
   in
   Ops.sink
@@ -9995,7 +9997,7 @@ let call_scalar () =
   let c = int_param ~name:"C" 0 4 and a = int_param ~name:"A" 1 4 in
   let i = loop 4 0 in
   let call =
-    Ops.call ~name:"add" add [ element c i; element a i; Ops.cast i Int32 ]
+    Ops.call (named "add" add) [ element c i; element a i; Ops.cast i Int32 ]
   in
   named_kernel "call_scalar_arg" [ Ops.end_ call [ i ] ]
 
@@ -10004,7 +10006,9 @@ let program_call body =
   let c = int_param ~name:"C" 0 4 and a = int_param ~name:"A" 1 4 in
   let i = loop 4 0 in
   named_kernel "call_program"
-    [ Ops.end_ (Ops.call ~name:"mul" body [ element c i; element a i ]) [ i ] ]
+    [
+      Ops.end_ (Ops.call (named "mul" body) [ element c i; element a i ]) [ i ];
+    ]
 
 let mul_kernel () =
   let p = int_param ~name:"p" 0 1 and q = int_param ~name:"q" 1 1 in
@@ -10026,7 +10030,7 @@ let gated_call () =
   let i = loop n 0 in
   let init = Ops.end_ (Ops.store (element tmp i) (i32 0)) [ i ] in
   let call =
-    Ops.call ~name:"gated_store" gated_store [ Ops.after tmp [ init ]; a ]
+    Ops.call (named "gated_store" gated_store) [ Ops.after tmp [ init ]; a ]
   in
   let j = loop n 1 in
   named_kernel "call_with_gated_store"
@@ -10052,8 +10056,8 @@ let axpy k =
 
 let two_bodies () =
   let c = int_param ~name:"C" 0 4 and a = int_param ~name:"A" 1 4 in
-  let c2 = Ops.after c [ Ops.call ~name:"axpy" (axpy 2) [ c; a ] ] in
-  let c3 = Ops.after c [ Ops.call ~name:"axpy" (axpy 3) [ c2; a ] ] in
+  let c2 = Ops.after c [ Ops.call (named "axpy" (axpy 2)) [ c; a ] ] in
+  let c3 = Ops.after c [ Ops.call (named "axpy" (axpy 3)) [ c2; a ] ] in
   let i = loop 4 1 in
   named_kernel "uopfunc"
     [ Ops.end_ (Ops.store (element c3 i) Ops.O.(element c3 i + i32 1)) [ i ] ]
@@ -10071,7 +10075,7 @@ let call_body_range () =
   in
   let c = int_param ~name:"C" 0 4 and a = int_param ~name:"A" 1 4 in
   let m = loop 3 1 and i = loop 4 0 in
-  let call = Ops.call ~name:"mul" mul [ c; a ] in
+  let call = Ops.call (named "mul" mul) [ c; a ] in
   let end_m =
     Ops.end_ (Ops.store (element (Ops.after c [ call ]) m) (element a m)) [ m ]
   in
@@ -10098,7 +10102,7 @@ let call_then_variable () =
     Ops.variable ~dtype:Int32 "n" (Dtype.Value.of_int 0) (Dtype.Value.of_int 9)
   in
   let call =
-    Ops.call ~name:"add" add [ first_cell c; first_cell a; first_cell a ]
+    Ops.call (named "add" add) [ first_cell c; first_cell a; first_cell a ]
   in
   named_kernel "call_then_variable"
     [
@@ -10120,7 +10124,7 @@ let call_then_sum () =
     Ops.sink [ Ops.store (first_cell out) (first_cell tmp) ]
   in
   let c = int_param ~name:"C" 0 2 and a = int_param ~name:"A" 1 4 in
-  let call = Ops.call ~name:"incr" incr [ first_cell c; first_cell a ] in
+  let call = Ops.call (named "incr" incr) [ first_cell c; first_cell a ] in
   let r = Ops.range ~axis_type:Weak (Int 4) [ 0 ] in
   named_kernel "call_then_sum"
     [
@@ -10135,7 +10139,8 @@ let volatile_call () =
     Ops.sink [ Ops.store (first_cell p) (i32 1) ]
   in
   let c = int_param ~volatile:true ~name:"C" 0 1 in
-  named_kernel "volatile_call" [ Ops.call ~name:"fence" fence [ first_cell c ] ]
+  named_kernel "volatile_call"
+    [ Ops.call (named "fence" fence) [ first_cell c ] ]
 
 (* [p[0] = q[0] + 1], [p] in local memory. *)
 let put =
@@ -10159,7 +10164,7 @@ let local_call ~trips () =
   let row = Ops.O.(t * i32 n) and last = i32 (n - 1) in
   let shared = if trips > 1 then Ops.after shared [ t ] else shared in
   let call =
-    Ops.call ~name:"put" put [ element shared l; element a Ops.O.(row + l) ]
+    Ops.call (named "put" put) [ element shared l; element a Ops.O.(row + l) ]
   in
   let back = element (Ops.after shared [ call ]) Ops.O.(last - l) in
   let st = Ops.store (element c Ops.O.(row + l)) back in
@@ -10185,7 +10190,7 @@ let local_get ~trips () =
   let shared = Ops.after shared [ t ] in
   let put = Ops.store (element shared l) Ops.O.(element a (row + l) + i32 1) in
   let back = element (Ops.after shared [ put ]) Ops.O.(last - l) in
-  let call = Ops.call ~name:"get" get [ element c Ops.O.(row + l); back ] in
+  let call = Ops.call (named "get" get) [ element c Ops.O.(row + l); back ] in
   named_kernel "local_get" [ Ops.end_ (Ops.end_ call [ t ]) [ l ] ]
 
 (* A barrier lies between the first of [instructions] that is [x] and the first
@@ -10219,7 +10224,7 @@ let reads_local u = is Load u && in_space Local (Ops.nth u 0)
    [c[1] = c[0] + 1]. *)
 let call_out () =
   let c = int_param ~name:"C" 0 2 in
-  let frexp = Ops.custom_function ~dtype:Float64 "frexp" [] in
+  let frexp = Ops.native ~returns:(Ops.Scalar Float64) (Ops.Symbol "frexp") in
   let call = Ops.call frexp [ Ops.float ~dtype:Float64 8.; first_cell c ] in
   let c = Ops.after c [ call ] in
   named_kernel "call_out"
@@ -10228,7 +10233,7 @@ let call_out () =
 (* [c[0] = int (sqrt 16) * 2]. *)
 let call_ret () =
   let c = int_param ~name:"C" 0 1 in
-  let sqrt = Ops.custom_function ~dtype:Float64 "sqrt" [] in
+  let sqrt = Ops.native ~returns:(Ops.Scalar Float64) (Ops.Symbol "sqrt") in
   let v = Ops.call sqrt [ Ops.float ~dtype:Float64 16. ] in
   named_kernel "call_ret"
     [ Ops.store (first_cell c) Ops.O.(Ops.cast v Int32 * i32 2) ]
@@ -10236,7 +10241,7 @@ let call_ret () =
 (* [c[0] = int (sqrt 16) + int (sqrt 9)]: the kernel calls [sqrt], and so does
    the body [root] it calls. *)
 let extern_in_body () =
-  let sqrt = Ops.custom_function ~dtype:Float64 "sqrt" [] in
+  let sqrt = Ops.native ~returns:(Ops.Scalar Float64) (Ops.Symbol "sqrt") in
   let sqrt_int x =
     Ops.cast (Ops.call sqrt [ Ops.float ~dtype:Float64 x ]) Int32
   in
@@ -10246,7 +10251,7 @@ let extern_in_body () =
   in
   let c = int_param ~name:"C" 0 1 in
   let tmp = Shape.alloc_like ~addrspace:Reg c in
-  let call = Ops.call ~name:"root" root [ tmp ] in
+  let call = Ops.call (named "root" root) [ tmp ] in
   let three = first_cell (Ops.after tmp [ call ]) in
   named_kernel "extern_in_body"
     [ Ops.store (first_cell c) Ops.O.(sqrt_int 16. + three) ]
@@ -10256,18 +10261,18 @@ let extern_in_body () =
    one met first inside another body. From [c] zeros and [a = 1..4], [c] becomes
    [2a], then [c[0] + 3], then [c + 3a], then [c[0] + 4]. *)
 let ordered_callees () =
-  let cbrt = Ops.custom_function ~dtype:Float64 "cbrt" []
-  and sqrt = Ops.custom_function ~dtype:Float64 "sqrt" [] in
+  let cbrt = Ops.native ~returns:(Ops.Scalar Float64) (Ops.Symbol "cbrt")
+  and sqrt = Ops.native ~returns:(Ops.Scalar Float64) (Ops.Symbol "sqrt") in
   let of_f f x = Ops.cast (Ops.call f [ Ops.float ~dtype:Float64 x ]) Int32 in
   let h =
     let out = int_param ~name:"out" 0 4 and x = int_param ~name:"x" 1 4 in
-    let out = Ops.after out [ Ops.call ~name:"axpy" (axpy 2) [ out; x ] ] in
+    let out = Ops.after out [ Ops.call (named "axpy" (axpy 2)) [ out; x ] ] in
     Ops.sink
       [ Ops.store (first_cell out) Ops.O.(first_cell out + of_f cbrt 27.) ]
   in
   let c = int_param ~name:"C" 0 4 and a = int_param ~name:"A" 1 4 in
-  let c2 = Ops.after c [ Ops.call ~name:"h" h [ c; a ] ] in
-  let c3 = Ops.after c [ Ops.call ~name:"axpy" (axpy 3) [ c2; a ] ] in
+  let c2 = Ops.after c [ Ops.call (named "h" h) [ c; a ] ] in
+  let c3 = Ops.after c [ Ops.call (named "axpy" (axpy 3)) [ c2; a ] ] in
   named_kernel "ordered_callees"
     [ Ops.store (first_cell c3) Ops.O.(first_cell c3 + of_f sqrt 16.) ]
 
@@ -10847,7 +10852,7 @@ let reduce_order ~call () =
         let s = int_param ~name:"S" 0 1 and x = int_param ~name:"A" 1 1 in
         Ops.sink [ digit s (first_cell x) ]
       in
-      Ops.call ~name:"update" update [ Ops.after s [ k ]; elt ]
+      Ops.call (named "update" update) [ Ops.after s [ k ]; elt ]
     else digit (Ops.after s [ a; k; b ]) elt
   in
   effect_kernel
@@ -10915,7 +10920,7 @@ let symbolic_end () =
     ]
 
 let custom_code ?(dtype = Dtype.Void) c src =
-  Ops.call (Ops.custom_function ~dtype ~fmt:true c []) src
+  Ops.call (Ops.native ~returns:(Scalar dtype) (Format c)) src
 
 (* [C[r] += 1] in the target's language, beside [D[r] = 1]. *)
 let group_custom () =
@@ -10974,7 +10979,7 @@ let shrink_custom () =
     ]
 
 let frexp x out =
-  let f = Ops.custom_function ~dtype:Float64 "frexp" [] in
+  let f = Ops.native ~returns:(Ops.Scalar Float64) (Ops.Symbol "frexp") in
   Ops.call f [ Ops.cast x Float64; out ]
 
 (* [D[r] = frexp r] where [r < 2], the exponent of [r] written to [C[0]] at each
@@ -11437,7 +11442,7 @@ let counted o n =
   match o with
   | Op.Call ->
       let p = int_param ~name:"p" 0 1 in
-      Ops.call ~name:"incr" (Ops.sink [ incr p ]) [ first_cell n ]
+      Ops.call (named "incr" (Ops.sink [ incr p ])) [ first_cell n ]
   | _ -> incr n
 
 (* [out[i] = a[i] + 1] over 64 [i], beside [n[0] += 1] ({!counted}). *)
@@ -11557,14 +11562,14 @@ let counted_once =
   group "calls, custom code and stores on CUDA"
     [
       cases "one beside stores across threads runs once" ~id:opaque_id
-        [ Op.Call; Op.Custom_function ] (fun o ->
+        [ Op.Call; Op.Native ] (fun o ->
           let a = List.init 64 Fun.id in
           equal
             (list (array Dtypes.value))
             [ int_values (List.map succ a); int_values [ 1 ] ]
             (counted_on_cuda (counted_beside_rows o) (int_values a)));
-      cases "one beside a sum runs once" ~id:opaque_id
-        [ Op.Call; Op.Custom_function ] (fun o ->
+      cases "one beside a sum runs once" ~id:opaque_id [ Op.Call; Op.Native ]
+        (fun o ->
           let a = List.init 4096 (fun x -> x mod 7) in
           equal
             (list (array Dtypes.value))
@@ -11617,8 +11622,8 @@ let counted_on_host ?(cell = Ops.int 0) o n =
   match o with
   | Op.Call ->
       let p = int_param ~name:"p" 0 1 in
-      Ops.call ~name:"incr"
-        (Ops.sink [ incr (first_cell p) ])
+      Ops.call
+        (named "incr" (Ops.sink [ incr (first_cell p) ]))
         [ element n cell ]
   | _ -> incr (element n cell)
 
@@ -11675,10 +11680,10 @@ let counted_beside_host_blocks =
   group "calls and custom code beside host blocks"
     [
       cases "a loop beside one that does not depend on it does not split"
-        ~id:opaque_id [ Op.Call; Op.Custom_function ] (fun o ->
+        ~id:opaque_id [ Op.Call; Op.Native ] (fun o ->
           equal (option sint) None (host_split (counted_beside_blocks o)));
-      cases "one beside a loop runs once" ~id:opaque_id
-        [ Op.Call; Op.Custom_function ] (fun o ->
+      cases "one beside a loop runs once" ~id:opaque_id [ Op.Call; Op.Native ]
+        (fun o ->
           let k = counted_beside_blocks o in
           match effects_of k [ (1, iota_values block_rows) ] [ 0; 2 ] with
           | [ out; n ] ->
@@ -11686,7 +11691,7 @@ let counted_beside_host_blocks =
               equal no_cells ~msg:"out" [] (cells_unlike succ out)
           | _ -> assert false);
       cases "a loop that one depends on splits, beside no store" ~id:opaque_id
-        [ Op.Call; Op.Custom_function ] (fun o ->
+        [ Op.Call; Op.Native ] (fun o ->
           let k = counted_alone o in
           equal (option sint) (Some (Int block_rows)) (host_split k);
           equal no_cells []
@@ -12209,8 +12214,8 @@ let written_before ?opts n () =
 (* The call of [p[0] = q[0]] on [dst] and [src]: it writes [dst] only. *)
 let copy_call dst src =
   let p = int_param ~name:"p" 0 1 and q = int_param ~name:"q" 1 1 in
-  Ops.call ~name:"copy"
-    (Ops.sink [ Ops.store (first_cell p) (first_cell q) ])
+  Ops.call
+    (named "copy" (Ops.sink [ Ops.store (first_cell p) (first_cell q) ]))
     [ dst; src ]
 
 (* [G[r] = A[r]] by [write] over a weak [r < n], then [D[0] = G[n - 1]]. *)
@@ -12803,8 +12808,9 @@ let shrink_after_store () =
 let reversed_by_code () =
   let x = int_param ~name:"X" 0 4 in
   let shuffle =
-    Ops.custom_function ~dtype:Int32 ~shape:[ Int 4 ] ~fmt:true
-      "__builtin_shufflevector({0}, {0}, 3, 2, 1, 0)" []
+    Ops.native
+      ~returns:(Ops.Like (Shape.param ~shape:[ Int 4 ] (-1) Int32))
+      (Ops.Format "__builtin_shufflevector({0}, {0}, 3, 2, 1, 0)")
   in
   let lanes =
     Shape.stack (List.init 4 (fun i -> Ops.load (element x (Ops.int i)) []))

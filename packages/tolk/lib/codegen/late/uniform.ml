@@ -92,7 +92,7 @@ let causes ~launched ~writes ~marked =
     | Op.After, _ -> cause (nth u 0)
     | Op.Load, _ -> join (sources u) (memory u)
     | Op.Reduce, _ -> reduce u
-    | (Op.Wmma | Op.Ins | Op.Call), _ -> Any
+    | (Op.Wmma | Op.Call), _ -> Any
     | _ -> sources u
   and range r =
     match axis_type r with

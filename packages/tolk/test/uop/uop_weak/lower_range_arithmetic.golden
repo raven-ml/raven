@@ -1,10 +1,10 @@
 0 Ops.CONST dtypes.weakint [] 16
-1 Ops.RANGE dtypes.weakint [0] (AxisType.WEAK, 0)
+1 Ops.RANGE dtypes.weakint [0] (AxisType.LOOP, 0)
 2 Ops.CONST dtypes.weakint [] 4
 3 Ops.MUL dtypes.weakint [1, 2]
 4 Ops.SINK dtypes.void [3]
 5 Ops.CAST dtypes.i32 [0] dtypes.i32
-6 Ops.RANGE dtypes.i32 [5] (AxisType.WEAK, 0)
+6 Ops.RANGE dtypes.i32 [5] (AxisType.LOOP, 0)
 7 Ops.MUL dtypes.i32 [6, 2]
 8 Ops.SINK dtypes.void [7]
 9 Ops.SINK dtypes.void [4, 8]

@@ -89,9 +89,8 @@ module Scheduler : sig
   val opaque : t -> Ops.t list
   (** [opaque k] is [k]'s opaque operations, but those of the bodies it calls:
       its calls ({!Ops.call}), of code in the target's language among them
-      ({!Ops.type-custom_function}). Each runs once for each point of the
-      ranges its sources read, and takes one pointer or value for each
-      source. *)
+      ({!Ops.type-native}). Each runs once for each point of the ranges its
+      sources read, and takes one pointer or value for each source. *)
 
   val read_by_opaque : t -> Ops.t list
   (** [read_by_opaque k] is the ranges that a source of one of [k]'s {!opaque}

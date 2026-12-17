@@ -243,12 +243,11 @@ about 330,000 graphs, and refused none.
 | `SPECIAL` | a string, the name of the launch dimension: `"gidx0"` |
 | `COPY` | a device |
 | `LINEAR` | none, or a string |
-| `INS` | `(<instruction>, <data type>)`, the instruction a string |
-| `CUSTOM_FUNCTION` | `CustomFunction` |
+| `NATIVE` | `NativeInfo` |
 | `SOURCE` | a string |
 | `BINARY` | bytes |
 | `WMMA` | `((<N>, <M>, <K>), <input data type>, <threads>, <upcast axes>)`, the upcast axes a tuple of tuples of `(<range argument>, <size>)` pairs, a range argument as a `RANGE` writes it |
-| `PARAM`, `BUFFER`, `ALLOC` | `ParamArg` |
+| `PARAM`, `BUFFER`, `ALLOC`, `EXTERN` | `ParamArg` |
 | `CALL` | `CallInfo` |
 | `SINK` | none, or `KernelInfo` |
 | `STAGE` | none, or `BufferizeOpts` |
@@ -264,8 +263,8 @@ The records, with their fields in order:
 | `Estimates` | `ops`, `lds`, `mem`: each an integer or a node |
 | `ProgramInfo` | `global_size` and `local_size` tuples of integers, `params` a tuple of nodes, `globals`, `outs` and `ins` tuples of integers, `target` `Target` |
 | `Target` | `device`, `renderer`, `arch`, `interface`, `indices`, `props`: strings |
-| `CallInfo` | `grad_fxn` (never written), `name` string or none, `precompile`, `precompile_backward` and `inline` booleans, and tolk's own `loop` boolean and `write` pairs of integers; a `CallInfo` carrying `hcq` does not read, and one whose `precompile_backward` is `True` does not read, since tolk does not differentiate |
-| `CustomFunction` | `name` string, `dtype` data type, `fmt` boolean |
+| `CallInfo` | `grad_fxn` (never written), `precompile`, `precompile_backward` and `inline` booleans, and tolk's own `loop` boolean and `write` pairs of integers; a `CallInfo` carrying `hcq` does not read, and one whose `precompile_backward` is `True` does not read, since tolk does not differentiate |
+| `NativeInfo` | `code` string, `fmt` boolean |
 | `BufferizeOpts` | `device` a device or none, `addrspace` `AddrSpace`, `removable`, `broadcast` and `argument` booleans |
 
 A device is a string. The enumerations are `Ops`, `AxisType`, `AddrSpace` and `OptOps`.

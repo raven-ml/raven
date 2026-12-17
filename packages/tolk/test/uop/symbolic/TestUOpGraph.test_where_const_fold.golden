@@ -1,4 +1,4 @@
-0 Ops.CUSTOM_FUNCTION dtypes.void [] CustomFunction(name="simplify")
+0 Ops.NATIVE dtypes.void [] NativeInfo(code="simplify")
 1 Ops.CONST dtypes.bool [] False
 2 Ops.CONST dtypes.weakfloat [] 1.0
 3 Ops.CAST dtypes.f32 [2] dtypes.f32

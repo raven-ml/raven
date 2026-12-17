@@ -136,7 +136,7 @@ type param_arg = {
 
 type keep = Removable | Broadcast | Whole | Argument
 
-type bufferize_opts = {
+type stage_opts = {
   device : device option;
   addrspace : Dtype.addr_space;
   keep : keep;
@@ -182,15 +182,9 @@ type wmma = {
   upcast_axes : (wmma_axis list * wmma_axis list * wmma_axis list) option;
 }
 
-type custom_function = {
-  name : string;
-  dtype : Dtype.t;
-  fmt : bool;
-  writes : int list option;
-}
+type native = Symbol of string | Format of string
 
 type call_info = {
-  name : string option;
   precompile : bool;
   inline : bool;
   loop : bool;
@@ -272,11 +266,10 @@ and arg =
   | Device of device
   | String of string
   | Bytes of string
-  | Code of { code : string; dtype : Dtype.t }
-  | Bufferize of bufferize_opts
+  | Stage of stage_opts
   | Kernel of kernel_info
   | Program of program_info
-  | Custom_function of custom_function
+  | Native of native
   | Call of call_info
   | Wmma of wmma
   | Disjoint
@@ -340,19 +333,18 @@ let equal_program_info (p0 : program_info) (p1 : program_info) =
   && p0.globals = p1.globals && p0.outs = p1.outs && p0.ins = p1.ins
   && p0.target = p1.target
 
-let equal_bufferize_opts (b0 : bufferize_opts) (b1 : bufferize_opts) =
+let equal_stage_opts (b0 : stage_opts) (b1 : stage_opts) =
   Option.equal String.equal b0.device b1.device
   && b0.addrspace = b1.addrspace
   && b0.keep = b1.keep
 
-let equal_custom_function (f0 : custom_function) (f1 : custom_function) =
-  String.equal f0.name f1.name && Dtype.equal f0.dtype f1.dtype
-  && Bool.equal f0.fmt f1.fmt
-  && Option.equal (List.equal Int.equal) f0.writes f1.writes
+let equal_native (n0 : native) (n1 : native) =
+  match (n0, n1) with
+  | Symbol c0, Symbol c1 | Format c0, Format c1 -> String.equal c0 c1
+  | (Symbol _ | Format _), _ -> false
 
 let equal_call_info (c0 : call_info) (c1 : call_info) =
-  Option.equal String.equal c0.name c1.name
-  && Bool.equal c0.precompile c1.precompile
+  Bool.equal c0.precompile c1.precompile
   && Bool.equal c0.inline c1.inline
   && Bool.equal c0.loop c1.loop
   && c0.write = c1.write
@@ -370,12 +362,10 @@ let equal_arg (a0 : arg) (a1 : arg) =
       Op.equal r0.op r1.op && Int.equal r0.num_axes r1.num_axes
   | Device d0, Device d1 -> String.equal d0 d1
   | String s0, String s1 | Bytes s0, Bytes s1 -> String.equal s0 s1
-  | Code c0, Code c1 ->
-      String.equal c0.code c1.code && Dtype.equal c0.dtype c1.dtype
-  | Bufferize b0, Bufferize b1 -> equal_bufferize_opts b0 b1
+  | Stage b0, Stage b1 -> equal_stage_opts b0 b1
   | Kernel k0, Kernel k1 -> equal_kernel_info k0 k1
   | Program p0, Program p1 -> equal_program_info p0 p1
-  | Custom_function f0, Custom_function f1 -> equal_custom_function f0 f1
+  | Native n0, Native n1 -> equal_native n0 n1
   | Call c0, Call c1 -> equal_call_info c0 c1
   | Wmma w0, Wmma w1 ->
       w0.dims = w1.dims
@@ -397,12 +387,11 @@ let hash_arg (a : arg) =
   | Device d -> h (7, d)
   | String s -> h (11, s)
   | Bytes s -> h (12, s)
-  | Code c -> h (14, c.code, Dtype.hash c.dtype)
-  | Bufferize b -> h (15, b.device, b.keep)
+  | Stage b -> h (15, b.device, b.keep)
   | Kernel k -> h (16, k.name, k.beam)
   | Program p -> h (17, p.globals, List.map hash_sint p.global_size)
-  | Custom_function f -> h (20, f.name, Dtype.hash f.dtype, f.fmt)
-  | Call c -> h (18, c.name, c.precompile, c.inline, c.loop, c.write)
+  | Native n -> h (20, n)
+  | Call c -> h (18, c.precompile, c.inline, c.loop, c.write)
   | Wmma w -> h (19, w.dims, w.threads)
   | Disjoint -> h 21
 
@@ -551,15 +540,9 @@ let dtype_of op src arg =
   | Op.Store | Op.Linear | Op.Sink | Op.Program | Op.Source | Op.Backedge
   | Op.Barrier | Op.If | Op.Endif | Op.Noop ->
       Dtype.Void
-  (* a call has the type of its body, void for opaque bodies *)
   | Op.Call -> (first op src).dtype
-  (* an external function states the type it returns *)
-  | Op.Custom_function -> (
-      match arg with
-      | Custom_function f -> f.dtype
-      | _ -> mismatch "a CustomFunction")
-  | Op.Ins -> (
-      match arg with Code c -> c.dtype | _ -> mismatch "code and a type")
+  (* native code returns the type of its source, nothing without one *)
+  | Op.Native -> ( match src with s :: _ -> s.dtype | [] -> Dtype.Void)
   | Op.Index -> (first op src).dtype
   | Op.Load | Op.Reduce | Op.After | Op.Range | Op.Contiguous_backward
   | Op.Copy | Op.Stage | Op.Detach | Op.Special | Op.End ->
@@ -594,7 +577,7 @@ let dtype_of op src arg =
         invalid_argf "shift operands must be integers, not %s"
           (String.concat ", " (List.map (fun x -> repr_dtype x.dtype) src));
       (first op src).dtype
-  | Op.Buffer | Op.Alloc | Op.Param | Op.Refparam -> (
+  | Op.Buffer | Op.Alloc | Op.Extern | Op.Param | Op.Refparam -> (
       match arg with Param p -> p.dtype | _ -> mismatch "a ParamArg")
   | Op.Binary -> Dtype.Uint8
   | Op.Cast | Op.Bitcast -> (
@@ -860,21 +843,23 @@ let repr_param_arg (p : param_arg) =
   in
   strf "ParamArg(%s)" (String.concat ", " args)
 
-let repr_bufferize_opts (b : bufferize_opts) =
-  strf "BufferizeOpts(device=%s, addrspace=%s, removable=%s, broadcast=%s)"
+let repr_stage_opts (b : stage_opts) =
+  strf "StageOpts(device=%s, addrspace=%s, removable=%s, broadcast=%s)"
     (repr_option repr_device b.device)
     (repr_addr_space b.addrspace)
     (repr_bool (b.keep = Removable || b.keep = Broadcast))
     (repr_bool (b.keep = Broadcast))
 
-let repr_custom_function (f : custom_function) =
-  strf "CustomFunction(name=%s, dtype=%s, fmt=%s)" (repr_string f.name)
-    (repr_dtype f.dtype) (repr_bool f.fmt)
+(* NativeInfo's code and fmt. *)
+let native_fields = function Symbol c -> (c, false) | Format c -> (c, true)
+
+let repr_native n =
+  let code, fmt = native_fields n in
+  strf "NativeInfo(code=%s, fmt=%s)" (repr_string code) (repr_bool fmt)
 
 let repr_call_info (c : call_info) =
-  strf "CallInfo(None, %s, %s, False, %s, None)"
-    (repr_option repr_string c.name)
-    (repr_bool c.precompile) (repr_bool c.inline)
+  strf "CallInfo(None, %s, False, %s, None)" (repr_bool c.precompile)
+    (repr_bool c.inline)
 
 let repr_wmma w =
   let m, n, k = w.dims in
@@ -995,11 +980,10 @@ and repr_arg = function
   | Device d -> repr_device d
   | String s -> repr_string s
   | Bytes s -> repr_bytes s
-  | Code c -> repr_tuple [ repr_string c.code; repr_dtype c.dtype ]
-  | Bufferize b -> repr_bufferize_opts b
+  | Stage b -> repr_stage_opts b
   | Kernel k -> repr_kernel_info k
   | Program p -> repr_program_info p
-  | Custom_function f -> repr_custom_function f
+  | Native n -> repr_native n
   | Call c -> repr_call_info c
   | Wmma w -> repr_wmma w
   | Disjoint -> "Disjoint"
@@ -1821,11 +1805,7 @@ let add_arg node_key b = function
   | Bytes s ->
       Buffer.add_char b 'B';
       add_str b s
-  | Code { code; dtype } ->
-      Buffer.add_char b 'I';
-      add_str b code;
-      add_dtype b dtype
-  | Bufferize { device; addrspace; keep } ->
+  | Stage { device; addrspace; keep } ->
       Buffer.add_char b 'Z';
       add_option add_str b device;
       add_addrspace b addrspace;
@@ -1873,15 +1853,13 @@ let add_arg node_key b = function
       add_list (fun b u -> Buffer.add_string b (node_key u)) b params;
       List.iter (add_list add_int b) [ globals; outs; ins ];
       add_str b (Helpers.Target.key target)
-  | Custom_function { name; dtype; fmt; writes } ->
+  | Native n ->
+      let code, fmt = native_fields n in
       Buffer.add_char b 'F';
-      add_str b name;
-      add_dtype b dtype;
-      add_bool b fmt;
-      add_option (add_list add_int) b writes
-  | Call { name; precompile; inline; loop; write = _ } ->
+      add_str b code;
+      add_bool b fmt
+  | Call { precompile; inline; loop; write = _ } ->
       Buffer.add_char b 'L';
-      add_option add_str b name;
       add_bool b precompile;
       add_bool b inline;
       add_bool b loop
@@ -2436,8 +2414,7 @@ and compute_min_max u : Dtype.value * Dtype.value =
               let (x0, x1), (y0, y1) = (selected c (bounds x) x, bounds y) in
               (Value.min x0 y0, Value.max x1 y1)
           | _ -> invalid_arg "where needs three sources")
-      | ( (Op.Param | Op.Refparam | Op.Buffer | Op.Alloc),
-          Param { vmin_vmax = Some b; _ } ) ->
+      | op, Param { vmin_vmax = Some b; _ } when Op.Set.mem op Op.Set.defines ->
           b
       | (Op.Range | Op.Special), _ when not (Dtype.equal dt Dtype.Void) ->
           (`Int Bigint.zero, snd (min_max (sub (src0 ()) (int 1))))
@@ -2888,12 +2865,6 @@ let rec without_after u =
   if u.op = Op.After then without_after (first u.op u.src) else u
 
 let barrier u rest = v Op.Barrier ~src:(u :: rest)
-
-let ins ?src ?dtype u i =
-  let src = Option.value src ~default:u.src
-  and dtype = Option.value dtype ~default:u.dtype in
-  v Op.Ins ~src ~arg:(Code { code = i; dtype })
-
 let cconst dt c = v Op.Cast ~src:[ const c ] ~arg:(Dtype dt)
 
 let range ~axis_type ?(dtype = Dtype.Weak_int) end_ axis_id =
@@ -2914,9 +2885,9 @@ let wmma ?upcast_axes a b ~acc ~dims ~threads =
 let reduce u op ranges =
   v Op.Reduce ~src:(u :: ranges) ~arg:(Reduce { op; num_axes = 0 })
 
-let bufferize ?opts u ranges =
+let stage ?opts u ranges =
   v Op.Stage ~src:(u :: ranges)
-    ~arg:(match opts with Some o -> Bufferize o | None -> No_arg)
+    ~arg:(match opts with Some o -> Stage o | None -> No_arg)
 
 let get_idx_scalar u =
   match (u.op, u.src) with
@@ -2945,8 +2916,8 @@ let rec device u =
 and compute_device u =
   let src0 () = first u.op u.src in
   match (u.op, u.arg) with
-  | (Op.Param | Op.Buffer | Op.Alloc), Param p -> p.device
-  | Op.Stage, Bufferize b -> b.device
+  | (Op.Param | Op.Buffer | Op.Alloc | Op.Extern), Param p -> p.device
+  | Op.Stage, Stage b -> b.device
   | Op.Stage, _ | Op.After, _ -> device (src0 ())
   | Op.Copy, Device d -> Some d
   | _ -> List.find_map device u.src
@@ -2966,7 +2937,8 @@ let rec addrspace u =
 and compute_addrspace u =
   match (u.op, u.arg) with
   | _ when Dtype.equal u.dtype Dtype.Void -> Some Dtype.Alu
-  | (Op.Param | Op.Refparam | Op.Buffer | Op.Alloc), Param p -> Some p.addrspace
+  | (Op.Param | Op.Refparam | Op.Buffer | Op.Alloc | Op.Extern), Param p ->
+      Some p.addrspace
   | (Op.Special | Op.Range | Op.Const), _ | Op.Load, _ -> Some Dtype.Alu
   | Op.Binary, _ -> Some Dtype.Global
   | (Op.Index | Op.Cast | Op.After | Op.Reduce | Op.Store | Op.End), _ ->
@@ -3126,10 +3098,8 @@ let param_arg ?vmin_vmax ?name
     ?(bind_on_realize = false) ?bound ?(phase = 0) ?(align = 16) ~slot dtype =
   if not (List.mem align [ 1; 2; 4; 8; 16 ]) then
     invalid_argf "alignment %d is not a power of two up to 16" align;
-  if
-    phase < 0 || phase >= align
-    || phase mod min (Dtype.itemsize dtype) align <> 0
-  then
+  let step = min (Dtype.itemsize dtype) align in
+  if phase < 0 || phase >= align || (step > 0 && phase mod step <> 0) then
     invalid_argf "phase %d is not a multiple of a %s's size below %d" phase
       (repr_dtype dtype) align;
   {
@@ -3176,7 +3146,9 @@ let variable ?(dtype = Dtype.Weak_int) name lo hi =
 
 let expr u =
   match (u.op, u.arg) with
+  | Op.Extern, Param p -> strf "e%d" p.slot
   | (Op.Param | Op.Buffer), Param { name = Some n; _ } -> n
+  | (Op.Param | Op.Buffer), Param p -> strf "p%d" p.slot
   | op, _ -> invalid_argf "%s has no name" (Op.name op)
 
 (* Divisibility *)
@@ -4955,27 +4927,42 @@ let gate_kernel_sink u =
 (* Calls *)
 
 let opaque_call_bodies =
-  Op.Set.of_list Op.[ Sink; Program; Linear; Store; Custom_function ]
+  Op.Set.of_list Op.[ Sink; Program; Linear; Store; Native ]
 
-let custom_function ?(dtype = Dtype.Void) ?(shape = []) ?(fmt = false)
-    ?writes name args =
-  let shape_src =
-    if Dtype.equal dtype Dtype.Void then []
-    else
-      match List.map (function Int n -> int n | Sym u -> u) shape with
-      | [ n ] -> [ n ]
-      | ns -> [ v Op.Stack ~src:ns ]
+type returns = Like of t | Scalar of Dtype.t
+
+let native ?returns code =
+  let src =
+    match returns with
+    | None -> []
+    | Some (Like s) -> [ s ]
+    | Some (Scalar dt) ->
+        weak_storage dt;
+        [
+          v Op.Param
+            ~src:[ size_src None ]
+            ~arg:(Param (param_arg ~slot:(-1) dt));
+        ]
   in
-  v Op.Custom_function ~src:(shape_src @ args)
-    ~arg:(Custom_function { name; dtype; fmt; writes })
+  v Op.Native ~src ~arg:(Native code)
 
-let call ?name ?(precompile = false) ?(inline = false) body args =
+let call ?(precompile = false) ?(inline = false) body args =
   if not (Op.Set.mem body.op opaque_call_bodies) then
     invalid_argf "a %s cannot be called" (Op.name body.op);
   if Nodes.cardinal (ranges body) > 0 then
     invalid_arg "ranges leak out of the called body";
   v Op.Call ~src:(body :: args)
-    ~arg:(Call { name; precompile; inline; loop = false; write = [] })
+    ~arg:(Call { precompile; inline; loop = false; write = [] })
+
+let ins ?dtype ?(regs = []) u code srcs =
+  let dtype = Option.value dtype ~default:u.dtype in
+  let body =
+    match regs with
+    | r :: rest ->
+        native ~returns:(Like (after (cast r dtype) rest)) (Symbol code)
+    | [] -> native ~returns:(Scalar dtype) (Symbol code)
+  in
+  call body (u :: srcs)
 
 let is_inline_call u =
   u.op = Op.Call && (body u).op = Op.Sink

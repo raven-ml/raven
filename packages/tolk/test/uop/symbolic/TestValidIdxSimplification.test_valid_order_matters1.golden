@@ -1,22 +1,23 @@
 0 Ops.CONST dtypes.bool [] False
 1 Ops.CONST dtypes.bool [] True
-2 Ops.CUSTOM_FUNCTION dtypes.void [0, 1] CustomFunction(name="simplify_valid")
-3 Ops.CONST dtypes.weakint [] 2
-4 Ops.RANGE dtypes.weakint [3] (AxisType.WEAK, 0)
-5 Ops.CONST dtypes.weakint [] 1
-6 Ops.CMPLT dtypes.bool [4, 5]
-7 Ops.CONST dtypes.weakint [] 5
-8 Ops.MUL dtypes.weakint [4, 7]
-9 Ops.ADD dtypes.weakint [8, 5]
-10 Ops.CONST dtypes.weakint [] 6
-11 Ops.MOD dtypes.weakint [9, 10]
-12 Ops.CMPLT dtypes.bool [11, 7]
-13 Ops.AND dtypes.bool [6, 12]
-14 Ops.AND dtypes.bool [6, 1]
-15 Ops.SINK dtypes.void [2, 13, 14]
-16 Ops.CUSTOM_FUNCTION dtypes.void [0, 1] CustomFunction(name="simplify")
-17 Ops.SINK dtypes.void [16, 14, 6]
-18 Ops.AND dtypes.bool [12, 6]
-19 Ops.SINK dtypes.void [2, 18, 14]
-20 Ops.SINK dtypes.void [15, 17, 19]
+2 Ops.STACK dtypes.bool [0, 1]
+3 Ops.NATIVE dtypes.bool [2] NativeInfo(code="simplify_valid")
+4 Ops.CONST dtypes.weakint [] 2
+5 Ops.RANGE dtypes.weakint [4] (AxisType.LOOP, 0)
+6 Ops.CONST dtypes.weakint [] 1
+7 Ops.CMPLT dtypes.bool [5, 6]
+8 Ops.CONST dtypes.weakint [] 5
+9 Ops.MUL dtypes.weakint [5, 8]
+10 Ops.ADD dtypes.weakint [9, 6]
+11 Ops.CONST dtypes.weakint [] 6
+12 Ops.MOD dtypes.weakint [10, 11]
+13 Ops.CMPLT dtypes.bool [12, 8]
+14 Ops.AND dtypes.bool [7, 13]
+15 Ops.AND dtypes.bool [7, 1]
+16 Ops.SINK dtypes.void [3, 14, 15]
+17 Ops.NATIVE dtypes.bool [2] NativeInfo(code="simplify")
+18 Ops.SINK dtypes.void [17, 15, 7]
+19 Ops.AND dtypes.bool [13, 7]
+20 Ops.SINK dtypes.void [3, 19, 15]
+21 Ops.SINK dtypes.void [16, 18, 20]
 

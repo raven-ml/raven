@@ -746,7 +746,7 @@ let copy_to_anon_store x copy =
    copies. *)
 let stage_to_anon_store x stg =
   match arg stg with
-  | Bufferize { addrspace; _ } when addrspace <> Dtype.Global -> None
+  | Stage { addrspace; _ } when addrspace <> Dtype.Global -> None
   | _ ->
       let buf =
         alloc ?device:(device x) (ints (max_shape stg)) (dtype stg)
@@ -768,7 +768,7 @@ let materialize_cross_device_src dest src =
 (* Whether [u] is a stage no pass removes. *)
 let kept_stage u =
   match (op u, arg u) with
-  | Op.Stage, Bufferize { keep = Whole; _ } -> true
+  | Op.Stage, Stage { keep = Whole; _ } -> true
   | _ -> false
 
 let pm_inline_calls =
@@ -1005,7 +1005,6 @@ let describe e =
           Printf.sprintf "the store into elements %d to %d" lo
             (lo + max_numel dst - 1)
       | _ -> Format.asprintf "a store of shape %a" pp_shape (shape dst))
-  | Op.Call, Call { name = Some n; _ } -> "a call of " ^ n
   | Op.Call, _ -> "a call"
   | _ -> "a loop"
 

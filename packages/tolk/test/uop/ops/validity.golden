@@ -1,5 +1,5 @@
 0 Ops.CONST dtypes.weakint [] 10
-1 Ops.RANGE dtypes.weakint [0] (AxisType.WEAK, 0)
+1 Ops.RANGE dtypes.weakint [0] (AxisType.LOOP, 0)
 2 Ops.CONST dtypes.weakint [] 5
 3 Ops.CMPLT dtypes.bool [1, 2]
 4 Ops.CONST dtypes.bool [] Invalid

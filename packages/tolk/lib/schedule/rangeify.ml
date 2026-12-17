@@ -15,7 +15,7 @@ let is_range_of_size u = op u = Op.Range && op (nth u 0) <> Op.Const
 
 let opts u =
   match arg u with
-  | Bufferize o -> o
+  | Stage o -> o
   | _ -> invalid_arg "a stage needs its buffer's options"
 
 (* Whether the stage [b] stays as it is: no pass removes it or narrows it. *)
@@ -1259,7 +1259,7 @@ let limit_bufs ctx root =
        storage the kernel makes is its storage's one buffer. *)
     let thread_storage u =
       match (op u, arg u) with
-      | Op.Stage, Bufferize o -> o.addrspace = Dtype.Reg
+      | Op.Stage, Stage o -> o.addrspace = Dtype.Reg
       | _ -> addrspace u = Some Dtype.Reg
     in
     let visitor u =

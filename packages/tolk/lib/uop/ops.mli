@@ -132,8 +132,8 @@ type sint = Int of int | Sym of t
 
 type param_arg = {
   slot : int;
-      (** The parameter's position in its function, or [-1] for a named
-          variable. *)
+      (** The parameter's position in its function, or [-1] for a named variable
+          and for the value a native returns ({!val-native}). *)
   dtype : Dtype.t;  (** The element type. *)
   vmin_vmax : (Dtype.value * Dtype.value) option;
       (** The least and greatest value of a variable. *)
@@ -156,9 +156,9 @@ type param_arg = {
           access, modulo which the start of the storage is known ([phase]). No
           vector access is wider. *)
 }
-(** The type for the arguments of {!Op.Param}, {!Op.Buffer} and {!Op.Alloc}:
-    storage, or a scalar variable. The number of elements is the node's first
-    source ({!size_src}). *)
+(** The type for the arguments of {!Op.Param}, {!Op.Refparam}, {!Op.Buffer},
+    {!Op.Alloc} and {!Op.Extern}: storage, or a scalar variable. The number of
+    elements is the node's first source ({!size_src}). *)
 
 val param_arg :
   ?vmin_vmax:Dtype.value * Dtype.value ->
@@ -269,31 +269,23 @@ type keep =
       (** As {!Whole}, for a value a custom kernel reads: a store through the
           same view of storage writes that storage, not this buffer. *)
 
-type bufferize_opts = {
+type stage_opts = {
   device : device option;  (** Where the new buffer lives. *)
   addrspace : Dtype.addr_space;  (** Its address space. *)
   keep : keep;  (** What later passes may do to it. *)
 }
 (** The type for the arguments of an {!Op.Stage} that makes a buffer. *)
 
-type custom_function = {
-  name : string;
-      (** The symbol of the function, or with [fmt] the code that the call
-          writes. *)
-  dtype : Dtype.t;  (** The type it returns, {!Dtype.Void} for none. *)
-  fmt : bool;
-      (** [name] is code in the target's language: a format string of the
-          call's arguments, where [{}] is the next argument, [{i}] the [i]th
-          from 0, and [{{] and [}}] are braces, as Python's [str.format]
-          reads positional fields; any other field is refused. *)
-  writes : int list option;
-      (** The positions, among its call's arguments, of the storage it writes,
-          or [None] where they are not known. *)
-}
-(** The type for the arguments of {!Op.Custom_function}. *)
+(** The type for the arguments of {!Op.Native}. *)
+type native =
+  | Symbol of string  (** The symbol of an external function. *)
+  | Format of string
+      (** Code in the target's language that the call writes: a format string of
+          the call's arguments, where [{}] is the next argument, [{i}] the [i]th
+          from 0, and [{{] and [}}] are braces, as Python's [str.format] reads
+          positional fields; any other field is refused. *)
 
 type call_info = {
-  name : string option;  (** The name of the function called. *)
   precompile : bool;  (** Compile the body on its own. *)
   inline : bool;
       (** Write the call of code in the target's language into its reader,
@@ -333,7 +325,9 @@ type arg =
   | No_arg
   | Const of Dtype.const  (** {!Op.Const}: its value. *)
   | Dtype of Dtype.t  (** {!Op.Cast}, {!Op.Bitcast}: the target type. *)
-  | Param of param_arg  (** {!Op.Param}, {!Op.Buffer}, {!Op.Alloc}. *)
+  | Param of param_arg
+      (** {!Op.Param}, {!Op.Refparam}, {!Op.Buffer}, {!Op.Alloc}, {!Op.Extern}.
+      *)
   | Range of { axis_type : Axis_type.t; axis_id : int list }
       (** {!Op.Range}: its role and identity. *)
   | Reduce of { op : Op.t; num_axes : int }
@@ -344,12 +338,10 @@ type arg =
       (** {!Op.Special}, {!Op.Linear}: a name;
           {!Op.Source}: the source text. *)
   | Bytes of string  (** {!Op.Binary}: the bytes. *)
-  | Code of { code : string; dtype : Dtype.t }
-      (** {!Op.Ins}: an instruction, with the type produced. *)
-  | Bufferize of bufferize_opts  (** {!Op.Stage}. *)
+  | Stage of stage_opts  (** {!Op.Stage}. *)
   | Kernel of kernel_info  (** {!Op.Sink}: the root of a kernel. *)
   | Program of program_info  (** {!Op.Program}. *)
-  | Custom_function of custom_function  (** {!Op.Custom_function}. *)
+  | Native of native  (** {!Op.Native}. *)
   | Call of call_info  (** {!Op.Call}. *)
   | Wmma of wmma  (** {!Op.Wmma}. *)
   | Disjoint  (** An {!Op.After} of disjoint stores ({!after_disjoint}). *)
@@ -376,12 +368,13 @@ val pp_arg : Format.formatter -> arg -> unit
       estimates=None, beam=0)];
     - {!Program}: [ProgramInfo(global_size=(1, 1, 1), local_size=(1, 1, 1),
       params=(), ...)];
-    - {!Bufferize}: [BufferizeOpts(device='CPU', addrspace=AddrSpace.GLOBAL,
-      removable=True, broadcast=False)], [removable] [False] for {!Whole}
-      and {!Argument} only and [broadcast] [True] for {!Broadcast} only;
-    - {!Custom_function}: [CustomFunction(name='f', dtype=dtypes.i32,
-      fmt=False)];
-    - {!Call}: [CallInfo(None, 'f', False, False, False, None)].
+    - {!Stage}:
+      [StageOpts(device='CPU', addrspace=AddrSpace.GLOBAL, removable=True,
+       broadcast=False)], [removable] [False] for {!Whole} and {!Argument} only
+      and [broadcast] [True] for {!Broadcast} only;
+    - {!Native}: [NativeInfo(code='f', fmt=False)], [fmt] [True] for {!Format};
+    - {!Call}: [CallInfo(None, True, False, False, None)], [precompile] and
+      [inline] second and fourth.
 
     Raises [Invalid_argument] on an integer that {!Bigint.to_string} refuses. *)
 
@@ -393,8 +386,8 @@ val v : ?src:t list -> ?arg:arg -> Op.t -> t
 
     Its data type is derived from [op], [src] and [arg] ({!dtype_of}). The
     operations whose type comes from their argument need its shape: {!Op.Const}
-    a [Const], {!Op.Cast} and {!Op.Bitcast} a [Dtype], {!Op.Param}, {!Op.Buffer}
-    and {!Op.Alloc} a [Param], and {!Op.Ins} a [Code].
+    a [Const], {!Op.Cast} and {!Op.Bitcast} a [Dtype], and {!Op.Param},
+    {!Op.Refparam}, {!Op.Buffer}, {!Op.Alloc} and {!Op.Extern} a [Param].
 
     An integer literal among [src] holds its value at the integer type the
     operation fixes for it, wrapped to that type's width, so every rule and fold
@@ -986,10 +979,6 @@ val without_after : t -> t
 val barrier : t -> t list -> t
 (** [barrier u rest] is the {!Op.Barrier} of [u] and [rest]. *)
 
-val ins : ?src:t list -> ?dtype:Dtype.t -> t -> string -> t
-(** [ins u i] is the instruction [i] with [u]'s sources and type, unless
-    given. *)
-
 val range : axis_type:Axis_type.t -> ?dtype:Dtype.t -> sint -> int list -> t
 (** [range ~axis_type ~dtype end_ axis_id] is the loop variable counting from
     [0] to [end_], excluded, of type [dtype] (default {!Dtype.Weak_int}) and
@@ -1028,8 +1017,8 @@ val get_valid : t -> t
 (** [get_valid u] is [u]'s validity condition: [true] unless [u] is [`Invalid].
 *)
 
-val bufferize : ?opts:bufferize_opts -> t -> t list -> t
-(** [bufferize ~opts u ranges] is the {!Op.Stage} of [u] over [ranges], into a
+val stage : ?opts:stage_opts -> t -> t list -> t
+(** [stage ~opts u ranges] is the {!Op.Stage} of [u] over [ranges], into a
     buffer placed by [opts] if given. *)
 
 (** {1:placement Placement} *)
@@ -1148,9 +1137,10 @@ val variable :
     type [dtype] (default {!Dtype.Weak_int}) ranging over [lo] to [hi]. *)
 
 val expr : t -> string
-(** [expr u] is the name of the parameter or buffer [u].
+(** [expr u] is the name of the parameter or buffer [u], [p] and its slot for
+    one without a name, or [e] and its slot for an {!Op.Extern}.
 
-    Raises [Invalid_argument] if it has none. *)
+    Raises [Invalid_argument] if [u] is none of these. *)
 
 (** {1:symbolic Divisibility} *)
 
@@ -1176,7 +1166,7 @@ val src_without_body : t -> t list
 
 val opaque_call_bodies : Op.Set.t
 (** [opaque_call_bodies] is the operations a call body can have: {!Op.Sink},
-    {!Op.Program}, {!Op.Linear}, {!Op.Store} and {!Op.Custom_function}. *)
+    {!Op.Program}, {!Op.Linear}, {!Op.Store} and {!Op.Native}. *)
 
 val is_inline_call : t -> bool
 (** [is_inline_call u] is [true] iff [u] calls a plain sink that is not compiled
@@ -1189,24 +1179,28 @@ val has_unbound_outputs : t -> bool
 val unbound_outputs : t -> t list
 (** [unbound_outputs c] is those outputs, each ordered after [c]. *)
 
-val custom_function :
-  ?dtype:Dtype.t ->
-  ?shape:sint list ->
-  ?fmt:bool ->
-  ?writes:int list ->
-  string ->
-  t list ->
-  t
-(** [custom_function ~dtype ~shape ~fmt ~writes name src] is the external
-    function [name], or with [fmt] (default [false]) the code [name] in the
-    target's language ({!type-custom_function}), which returns [dtype] (default
-    {!Dtype.Void}). Its value has no shape when [dtype] is {!Dtype.Void}, and
-    is of [shape] (default [[]]) otherwise, which its first source states. A
-    call of it is taken to write the arguments at the positions [writes], or
-    every argument if none are given. *)
+(** The type for what a native returns. *)
+type returns =
+  | Like of t
+      (** A value of the type and shape of a node, such as a parameter of that
+          shape and type ({!Shape.param}). *)
+  | Scalar of Dtype.t  (** A scalar of a type; {!Dtype.Void} is nothing. *)
 
-val call :
-  ?name:string -> ?precompile:bool -> ?inline:bool -> t -> t list -> t
+val native : ?returns:returns -> native -> t
+(** [native ~returns code] is [code], which a {!call} runs outside the graph. It
+    returns [returns], or nothing without it. Its one source, if any, states
+    what it returns: the node of {!Like}, or a {!Op.Param} of slot [-1] and the
+    type of {!Scalar}.
+
+    Raises [Invalid_argument] if [returns] is [Scalar] of a weak type. *)
+
+val ins : ?dtype:Dtype.t -> ?regs:t list -> t -> string -> t list -> t
+(** [ins ~dtype ~regs u code srcs] is the instruction [code] applied to [u] and
+    [srcs]: a {!call} of [native (Symbol code)] on them. It returns [dtype]
+    (default [u]'s type); with [regs], the registers it defines, it returns the
+    first, cast to [dtype], ordered after the others. *)
+
+val call : ?precompile:bool -> ?inline:bool -> t -> t list -> t
 (** [call ~inline body args] calls [body] on [args]; a call of code in the
     target's language is written into its reader if [inline] (default
     [false]). The call has the type and the shape of [body]. Given one state

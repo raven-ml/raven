@@ -936,7 +936,7 @@ let has_locals all =
   List.exists
     (fun u ->
       match (op u, arg u) with
-      | Op.Stage, Bufferize o -> o.addrspace = Dtype.Local
+      | Op.Stage, Stage o -> o.addrspace = Dtype.Local
       | (Op.Alloc | Op.Buffer), _ -> addrspace u = Some Dtype.Local
       | Op.Reduce, _ -> List.exists is_thread (List.tl (src u))
       | _ -> false)
@@ -1885,7 +1885,7 @@ let reg_bytes sink =
     (fun (n, staged) u ->
       match (op u, arg u) with
       | (Op.Alloc | Op.Buffer), Param { addrspace = Dtype.Reg; _ }
-      | Op.Stage, Bufferize { addrspace = Dtype.Reg; _ } ->
+      | Op.Stage, Stage { addrspace = Dtype.Reg; _ } ->
           let b = Shape.max_numel u * Dtype.itemsize (dtype u) in
           (n + b, if op u = Op.Stage then staged + b else staged)
       | _ -> (n, staged))

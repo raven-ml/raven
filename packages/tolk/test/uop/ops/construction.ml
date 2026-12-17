@@ -430,15 +430,15 @@ let device_group =
         ~id:(fun (what, _, _) -> what)
         (let p = param ~device:cpu [ 4 ] 0 Float32 in
          let unplaced = param [ 4 ] 1 Float32 in
-         let opts : Ops.bufferize_opts =
+         let opts : Ops.stage_opts =
            { device = Some "CUDA"; addrspace = Global; keep = Removable }
          in
          [
            ("placed storage", p, Some cpu);
            ("unplaced storage", unplaced, None);
            ("a copy", Ops.copy_to_device p "CUDA", Some "CUDA");
-           ("a stage placed on CUDA", Ops.bufferize ~opts p [], Some "CUDA");
-           ("an unplaced stage", Ops.bufferize p [], Some cpu);
+           ("a stage placed on CUDA", Ops.stage ~opts p [], Some "CUDA");
+           ("an unplaced stage", Ops.stage p [], Some cpu);
            ( "an After of unplaced storage, after placed storage",
              Ops.after unplaced [ p ],
              None );
@@ -517,7 +517,7 @@ let base_group =
     [
       cases "is the node without its movements"
         ~id:(fun (what, _, _) -> what)
-        (let s = Ops.bufferize (param ~device:cpu [ 2; 4 ] 1 Float32) [] in
+        (let s = Ops.stage (param ~device:cpu [ 2; 4 ] 1 Float32) [] in
          [
            ("storage", p, p);
            ( "a permute of a reshape",
@@ -639,7 +639,7 @@ let has_buffer_identity_group =
               ( "a permute of a reshape",
                 Shape.permute (Shape.reshape p (ints [ 2; 2 ])) [ 1; 0 ] );
               ("an After", Ops.after p [ Ops.sink [] ]);
-              ("a stage", Ops.bufferize p []);
+              ("a stage", Ops.stage p []);
             ]
           in
           equal
@@ -806,8 +806,18 @@ let expr_group =
       test "is the name of a named parameter" (fun () ->
           equal string "w"
             (Ops.expr (Shape.param ~name:"w" ~shape:(ints [ 4 ]) 0 Float32)));
-      test "raises for a node without a name" (fun () ->
-          rejects (fun () -> Ops.expr (param [ 4 ] 0 Float32)));
+      test "is p and the slot of an unnamed parameter" (fun () ->
+          equal string "p3" (Ops.expr (param [ 4 ] 3 Float32)));
+      test "is e and the slot of an external" (fun () ->
+          let e =
+            Ops.v
+              ~src:[ Ops.v Op.Stack ]
+              ~arg:(Param (Ops.param_arg ~name:"n" ~slot:2 Int32))
+              Op.Extern
+          in
+          equal string "e2" (Ops.expr e));
+      test "raises for a node that is not storage" (fun () ->
+          rejects (fun () -> Ops.expr (Ops.int 1)));
     ]
 
 (* Divisibility *)
@@ -926,7 +936,7 @@ let opaque_call_bodies_group =
     [
       test "is the operations a call body can have" (fun () ->
           equal (list op)
-            Op.[ Program; Linear; Sink; Store; Custom_function ]
+            Op.[ Program; Linear; Sink; Store; Native ]
             (Op.Set.to_list Ops.opaque_call_bodies));
     ]
 
@@ -973,28 +983,31 @@ let unbound_outputs_groups =
       ];
   ]
 
-let custom_function_group =
-  group "custom_function"
+let shaped_returns = Shape.param ~shape:(ints [ 2; 3 ]) (-1) Int32
+
+let native_group =
+  group "native"
     [
-      test "is the external function of the name, type and arguments" (fun () ->
-          let fn = Ops.custom_function "f" [ call_arg ] in
+      test "is the code with its source" (fun () ->
+          let fn = Ops.native ~returns:(Ops.Like call_arg) (Ops.Symbol "f") in
           equal (triple op arg uops)
-            ( Op.Custom_function,
-              Custom_function
-                { name = "f"; dtype = Void; fmt = false; writes = None },
-              [ call_arg ] )
+            (Op.Native, Native (Symbol "f"), [ call_arg ])
             (Ops.op fn, Ops.arg fn, Ops.src fn));
-      cases "has no shape when Void, and its shape otherwise"
+      cases "has the type and shape of its source, or is a void scalar"
         ~id:(fun (what, _, _) -> what)
         [
-          ("of Void", Ops.custom_function "f" [], None);
-          ("of Int32", Ops.custom_function ~dtype:Int32 "f" [], Some []);
-          ( "of Int32 and shape [2; 3]",
-            Ops.custom_function ~dtype:Int32 ~shape:(ints [ 2; 3 ]) "f" [],
-            Some (ints [ 2; 3 ]) );
+          ("without a source", Ops.native (Ops.Symbol "f"), (Dtype.Void, []));
+          ( "of Int32",
+            Ops.native ~returns:(Ops.Scalar Int32) (Ops.Symbol "f"),
+            (Int32, []) );
+          ( "of a source of shape [2; 3]",
+            Ops.native ~returns:(Ops.Like shaped_returns) (Ops.Symbol "f"),
+            (Int32, ints [ 2; 3 ]) );
         ]
         (fun (_, u, expected) ->
-          equal (option shape) expected (Shape.shape_opt u));
+          equal (pair dtype shape) expected (Ops.dtype u, Shape.shape u));
+      test "raises for a scalar of a weak type" (fun () ->
+          rejects (fun () -> Ops.native ~returns:(Scalar Weak_int) (Symbol "f")));
     ]
 
 let call_group =
@@ -1003,10 +1016,11 @@ let call_group =
       cases "has its body's type and shape"
         ~id:(fun (what, _) -> what)
         [
-          ("a function of an int32", Ops.custom_function ~dtype:Int32 "f" []);
+          ( "a function of an int32",
+            Ops.native ~returns:(Ops.Scalar Int32) (Ops.Symbol "f") );
           ( "a function of an int32 of shape [2; 3]",
-            Ops.custom_function ~dtype:Int32 ~shape:(ints [ 2; 3 ]) "f" [] );
-          ("a function of nothing", Ops.custom_function "f" []);
+            Ops.native ~returns:(Ops.Like shaped_returns) (Ops.Symbol "f") );
+          ("a function of nothing", Ops.native (Ops.Symbol "f"));
           ("a sink", body);
         ]
         (fun (_, b) ->
@@ -1507,7 +1521,7 @@ let groups =
   ]
   @ unbound_outputs_groups
   @ [
-      custom_function_group;
+      native_group;
       call_group;
       elementwise_group;
       alu_group;

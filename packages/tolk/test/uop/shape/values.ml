@@ -34,10 +34,7 @@ let shapes =
           List.iter none_of
             [
               Ops.sink [];
-              Ops.call (Ops.custom_function ~fmt:true "nop" []) [];
-              Ops.v ~arg:(Code { code = "nop"; dtype = Void }) Op.Ins;
               Ops.call (Ops.sink []) [];
-              Ops.custom_function "f" [];
               Ops.v Op.Noop;
               Ops.v ~src:[ Ops.sink [] ] ~arg:(Dtype Int32) Op.Bitcast;
             ]);
@@ -74,27 +71,30 @@ let shapes =
             (fun () -> rejects (fun () -> Shape.shape Ops.O.(a + b)));
           equal shape (ints [ 2; 3 ]) (Shape.shape Ops.O.(a + b)));
       test "a call has its body's shape" (fun () ->
-          let f = Ops.custom_function ~dtype:Float64 "sqrt" [] in
+          let f =
+            Ops.native ~returns:(Ops.Scalar Float64) (Ops.Symbol "sqrt")
+          in
           equal shape [] (Shape.shape f);
           equal shape [] (Shape.shape (Ops.call f [ Ops.float 16. ]));
           let a = Shape.param ~shape:(ints [ 4 ]) 0 Float32
           and b = Shape.param ~shape:(ints [ 4 ]) 1 Float32 in
           equal shape (ints [ 4 ])
             (Shape.shape (Ops.call (Ops.store a b) [ a; b ])));
-      test "an instruction is a scalar" (fun () ->
+      test "native code without a source is a scalar" (fun () ->
+          equal shape [] (Shape.shape (Ops.native (Ops.Symbol "f")));
           equal shape []
-            (Shape.shape
-               (Ops.v
-                  ~arg:(Code { code = "mov"; dtype = Int32 })
-                  ~src:[ Ops.int 1 ]
-                  Op.Ins)));
+            (Shape.shape (Ops.call (Ops.native (Ops.Format "nop")) []));
+          equal shape []
+            (Shape.shape (Ops.ins ~dtype:Int32 (Ops.int 1) "mov" [])));
       test "code has the shape its function states" (fun () ->
           let pair = Shape.consts [ i 1; i 2 ] in
           equal shape (ints [ 2 ])
             (Shape.shape
                (Ops.call ~inline:true
-                  (Ops.custom_function ~dtype:Int32 ~shape:(ints [ 2 ])
-                     ~fmt:true "x" [])
+                  (Ops.native
+                     ~returns:
+                       (Ops.Like (Shape.param ~shape:(ints [ 2 ]) (-1) Int32))
+                     (Ops.Format "x"))
                   [ pair ])));
       test "a stack prepends its number of sources" (fun () ->
           let vec = Shape.consts [ i 5; i 6; i 7 ] in
@@ -145,7 +145,7 @@ let shapes =
           let r = Ops.range ~axis_type:Weak (Int 3) [ 0 ] in
           equal shape
             (ints [ 3; 2 ])
-            (Shape.shape (Ops.bufferize (Shape.consts [ f 1.; f 2. ]) [ r ])));
+            (Shape.shape (Ops.stage (Shape.consts [ f 1.; f 2. ]) [ r ])));
       test "a matrix multiply-accumulate has its accumulator's shape" (fun () ->
           let a = Shape.param ~shape:(ints [ 8 ]) 0 Float16
           and b = Shape.param ~shape:(ints [ 8 ]) 1 Float16 in

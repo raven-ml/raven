@@ -911,7 +911,7 @@ let fix_group_for_reduce x =
           reduce_gfr
       in
       let opts = { device = None; addrspace = Dtype.Local; keep = Removable } in
-      let buf = index (bufferize ~opts ret reduce_gfr) reduce_loop in
+      let buf = index (stage ~opts ret reduce_gfr) reduce_loop in
       (* do the final reduce (if/barrier are added in gpudims step) *)
       (* NOTE: we remove all horizontal reduces here, they remain in the first reduce *)
       Some (reduce buf (fst (reduce_arg x)) reduce_loop)
@@ -1391,7 +1391,7 @@ let pm_expand_value_bitcast =
    dimension of its own. *)
 let add_local_buffer slots x =
   let addrspace =
-    match arg x with Bufferize o -> o.addrspace | _ -> assert false
+    match arg x with Stage o -> o.addrspace | _ -> assert false
   in
   let locals =
     if addrspace <> Dtype.Local then []
@@ -2508,11 +2508,11 @@ let lower_call ctx call b =
       "a call inside a kernel of a program linearized for a launch, whose \
        arguments are packed (kernel_info.kernel)"
   else
+    (* The function takes its name from its body's kernel information. *)
     let name =
-      match arg call with
-      | Call { name = Some n; _ } ->
-          numbered ctx (Helpers.to_function_name n) b
-      | _ -> invalid_arg "a call inside a kernel needs a name"
+      match arg (if op b = Op.Program then nth b 0 else b) with
+      | Kernel k -> numbered ctx (Helpers.to_function_name k.name) b
+      | _ -> invalid_arg "a call inside a kernel needs a body with a name"
     in
     let b =
       graph_rewrite ~calls:Skip ~pass:Once ~ctx b (After_sources !lower_calls)
@@ -3236,8 +3236,7 @@ let launcher ?beam ?samples ?lowered ren ast =
   let call_of (m, args) r filled =
     let a = Array.copy args in
     List.iter (fun (slot, x) -> a.(slot) <- x) filled;
-    call ~precompile:true ~name:"member" m.m_body
-      (Array.to_list a @ [ cast r Dtype.Int32 ])
+    call ~precompile:true m.m_body (Array.to_list a @ [ cast r Dtype.Int32 ])
   in
   let info = kernel_info ast in
   let open O in

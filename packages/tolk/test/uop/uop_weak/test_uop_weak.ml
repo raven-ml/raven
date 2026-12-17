@@ -676,7 +676,7 @@ let pm_lower_weak =
   let max_uint64 = Bigint.(pred (shift_left one 64)) in
   let custom =
     Ops.call ~inline:true
-      (Ops.custom_function ~dtype:Weak_int ~fmt:true "n" [])
+      (Ops.native ~returns:(Ops.Like weak) (Ops.Format "n"))
       []
   in
   group "pm_lower_weak"

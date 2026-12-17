@@ -16,7 +16,7 @@ from tinygrad.device import Buffer, MultiBuffer
 from tinygrad.dtype import AddrSpace, Invalid, dtypes
 from tinygrad.helpers import Context
 from tinygrad.uop import Ops
-from tinygrad.uop.ops import AxisType, CallInfo, KernelInfo, ParamArg, UOp
+from tinygrad.uop.ops import AxisType, CallInfo, KernelInfo, NativeInfo, ParamArg, UOp
 
 # z3 is not a dependency of tolk, which fails the accesses that the bounds
 # of their index do not prove, as z3 does when it cannot decide. The stand-in
@@ -254,25 +254,28 @@ def verdict_cases():
     case("a bitcast after a store", x.bitcast(dtypes.int32).after(st))
     case("an allocation after a store", alloc(slot=209).after(st))
     case("a staged value after a store", UOp(Ops.STAGE, src=(ld,)).after(st))
-    case("an instruction after a store", UOp(Ops.INS, arg=("s_waitcnt", dtypes.void)).after(st))
+    case("a native after a store", UOp.native("s_waitcnt").after(st))
     case("an after after a store", x.after(st).after(st))
     case("a constant after a store", UOp.const(1).after(st))
     case("a load after a store", ld.after(st))
     n = buf(3, dtypes.int32).index(UOp.const(0)).load()
     case("an int32 load after a range", n.after(r))
     case("a range bounded by a load after a range", UOp.range(n.after(r), 1, AxisType.LOOP, dtype=dtypes.int32))
-    case("custom code", UOp.custom_function("{0}+1", dtype=dtypes.float32, fmt=True).call(ld))
-    case("inline custom code", UOp.custom_function("({0}*2)", dtype=dtypes.float32, fmt=True).call(ld, inline=True))
-    case("a void custom statement", UOp.custom_function("__syncthreads();", fmt=True).call())
-    case("a custom function", UOp.custom_function("fn", x))
-    case("a custom function without sources", UOp.custom_function("fn"))
+    case("custom code", UOp.native("{0}+1", dtype=dtypes.float32, fmt=True).call(ld))
+    case("inline custom code", UOp.native("({0}*2)", dtype=dtypes.float32, fmt=True).call(ld, inline=True))
+    case("a void custom statement", UOp.native("__syncthreads();", fmt=True).call())
+    case("a native returning a parameter's type", UOp.native("fn", x))
+    case("a native without a source", UOp.native("fn"))
+    case("a native with two sources", UOp(Ops.NATIVE, src=(x, x), arg=NativeInfo("fn")))
     case("a call of a sink", UOp.sink(st).call(x, y))
     case("a call of a store", st.call(x, y))
-    case("a call of a custom function", UOp.custom_function("fn", x, dtype=dtypes.int32).call(x))
+    case("a call of a native", UOp.native("fn", dtype=dtypes.int32).call(x))
     case("a call of a constant", UOp(Ops.CALL, src=(UOp.const(1), x), arg=CallInfo()))
     case("a call of a load", UOp(Ops.CALL, src=(ld,), arg=CallInfo()))
     case("a barrier", UOp(Ops.BARRIER, src=(st,)))
-    case("an instruction", UOp(Ops.INS, src=(ld,), arg=("v_mov", dtypes.float32)))
+    case("an instruction", ld.ins("v_mov"))
+    case("an external variable", UOp.extern((), dtypes.int32, None, "n"))
+    case("external storage", UOp.extern((4,), dtypes.float32, "CPU", "e"))
     case("a wmma", UOp.wmma(fvar("a", dtypes.half), fvar("b", dtypes.half), fvar("acc"), (8, 8, 8), 32))
 
     # loads and stores
@@ -440,7 +443,7 @@ def bounds_cases():
     case("a gated store past the last element", x.index(UOp.const(16)).store(i32(0), flag("g")))
     case("a gated store within the buffer", x.index(UOp.const(3)).store(i32(0), flag("g")))
     case("a store to a shrink past the last element",
-         UOp(Ops.SHRINK, src=(x, UOp.const(20), UOp.const(24))).store(i32(0)))
+         UOp(Ops.STORE, src=(UOp(Ops.SHRINK, src=(x, UOp.const(20), UOp.const(24))), i32(0))))
     return case
 
 

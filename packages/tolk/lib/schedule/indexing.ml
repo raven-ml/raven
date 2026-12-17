@@ -275,7 +275,7 @@ let stage_over ~keep s closed =
     List.exists (fun r -> not (List.memq r closed)) (Nodes.to_list (ranges s))
   in
   let addrspace = if open_ then Dtype.Reg else Dtype.Global in
-  bufferize ~opts:{ device = device s; addrspace; keep } s closed
+  stage ~opts:{ device = device s; addrspace; keep } s closed
 
 let bufferize_and_index ctx ~indexed s src_rngs =
   if Op.Set.mem (op s) read_as_storage then
@@ -424,14 +424,14 @@ let pm_fix_deviceless =
         rule_ctx (Upat.op Op.Stage ~name:"b") (fun device m ->
             let b = m "b" in
             match arg b with
-            | Bufferize ({ device = None; _ } as o) ->
-                Some (replace b ~arg:(Bufferize { o with device }))
+            | Stage ({ device = None; _ } as o) ->
+                Some (replace b ~arg:(Stage { o with device }))
             | _ -> None);
       ])
 
 let deviceless_stage u =
   match (op u, arg u) with
-  | Op.Stage, Bufferize { device = None; _ } -> true
+  | Op.Stage, Stage { device = None; _ } -> true
   | _ -> false
 
 (* A stored value of no device, an arange or a table of constants, lives where

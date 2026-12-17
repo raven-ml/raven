@@ -1,4 +1,4 @@
-# tolk D506 golden=e728de79cf5a32ac4aa8fd15ec9f6909
+# tolk D506 golden=46e49a9bc7edec5fedb997ea99200688
 case	unchecked	checked
 a load at the first element	True	True
 a load at the last element	True	True

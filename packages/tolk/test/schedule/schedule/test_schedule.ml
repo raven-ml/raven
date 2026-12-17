@@ -4319,7 +4319,7 @@ let loop_aliases () =
    as writing it, is refused. *)
 let opaque_aliases () =
   let x = f32 1 in
-  let c = Ops.call (Ops.custom_function "f" [ p4 0; p4 1 ]) [ x; x ] in
+  let c = Ops.call (Ops.native (Ops.Symbol "f")) [ x; x ] in
   raises_match (Exn.invalid_arg ~sub:"distinct storage") (fun () ->
       Schedule.create_schedule (Own []) (Ops.sink [ Ops.after x [ c ] ]))
 

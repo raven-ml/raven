@@ -104,8 +104,8 @@ a source (`uop/upat.py` `_get_clause`).
   `engine.jit` and `engine.realize`; `renderer/cstyle.py` imports the
   compilers and `ops_metal`.
 - **tolk:** for `uop/ops.py`, `Shape.simplify_rules` and the line after
-  them, which sets them; `Ops.Make_elementwise`, `Ops.repr`,
-  `Ops.bufferize_opts`; `Render.render`, `Render.srender`;
+  them, which sets them; `Ops.Make_elementwise`, `Ops.repr`, `Ops.native`;
+  `Render.render`, `Render.srender`;
   `Renderer.Compiler`; `Prepare.contiguous_view`;
   `Schedule.pm_flatten_linear`; `Codegen.apply_opts`;
   `Realize.lower_and_compile`; and `Compiler_metal`.
@@ -124,17 +124,19 @@ a source (`uop/upat.py` `_get_clause`).
     through one reference that the line after them sets, so a program that links
     `Shape` has them. `Symbolic` keeps `sym` and the rules on conditions, which
     call `simplify`. The other `UOp` methods that read shapes, of storage,
-    variables, calls and programs, are `Shape`'s too;
+    variables, calls and programs, are `Shape`'s too. `UOp.native` builds the
+    source of a native of a given shape with `UOp.param`, a shape reader:
+    `Ops.native` returns a scalar of a type, or a value like a node, so a
+    shaped return is like a `Shape.param`;
   - `render.py`'s `pretty_print` is `Ops.pp`, since arguments print the nodes
     they hold (`argstr`) and the two recurse;
   - the kept methods of `mixin/*.py` are functions of `Ops`, or of `Shape`
     where they read shapes, since `ops.py` calls them and a module cannot
     call a later one; the elementwise ones, which patterns share with
     nodes, are one functor applied to both;
-  - the small types that `ops` and `spec` name from later files
-    (`Estimates`, `BufferizeOpts`) are defined in the earliest module that
-    needs them; `Opt`, whose file depends on nothing, stays in its own
-    module;
+  - the small type that `ops` names from a later file (`Estimates`) is
+    defined in the earliest module that needs it; `Opt`, whose file depends
+    on nothing, stays in its own module;
   - `spec.py`'s imports of `codegen.opt`, `schedule.rangeify` and
     `renderer` serve only `pyrender_globals`, which is not ported (see the
     README), so they need no break;
@@ -166,7 +168,8 @@ a source (`uop/upat.py` `_get_clause`).
   constants and stacks of constants, as they are`, and the `Tolk.Shape ›
   resolve` tests that simplify with `Symbolic`'s rules; `Tolk.Ops › pp › writes each
   node as pretty.golden states › pretty.golden`; `Tolk.Ops › Upat › the
-  pattern operators are the named pattern operations`; for `Renderer`: `Tolk.Renderer ›
+  pattern operators are the named pattern operations`, and `Tolk.Ops › native
+  › has the type and shape of its source, or is a void scalar`; for `Renderer`: `Tolk.Renderer ›
   Compiler › compile raises what the toolchain rejects`, its
   `Compile_error`; for `Prepare`: `Tolk.Prepare › contiguous_view › a
   reshape keeps the order`; for `Schedule`: `Tolk.Schedule ›
@@ -7309,7 +7312,7 @@ rows (1.04-1.18x on `contract/bf16-*` on fudge) is the stated cost.
 
 - **tinygrad:** `codegen/opt/postrange.py` `upcastable_dims` and
   `apply_opt`, which upcast an axis that a call's argument reads, of a body
-  or of code in the target's language (a `CUSTOM_FUNCTION` with `fmt`);
+  or of code in the target's language (a `NATIVE` with `fmt`);
   `codegen/opt/heuristic.py` `hand_coded_optimizations`, whose
   matrix-vector layout upcasts output axes; `test/runtime/test_custom_kernel.py`
   (`test_call_loop_mini_opts`, `test_call_loop_split`, expected failures).

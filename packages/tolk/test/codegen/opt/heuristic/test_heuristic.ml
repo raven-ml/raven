@@ -1871,7 +1871,7 @@ let with_call k =
   in
   let y = Shape.param ~shape:[ Int 65536 ] 99 Int32 in
   let args = List.map (fun r -> Ops.index y [ r ]) outputs in
-  let call = Ops.end_ (Ops.call ~name:"f" f args) outputs in
+  let call = Ops.end_ (Ops.call f args) outputs in
   Ops.replace ast ~src:(Ops.src ast @ [ call ])
 
 (* [out[i] = a[i] + 1] over 64 [i], beside a call of [f(&y[0])], which reads
@@ -1889,7 +1889,7 @@ let rows_beside_call () =
   Ops.sink ~kernel:(Ops.kernel_info ())
     [
       Ops.end_ (Ops.store (Ops.index out [ i ]) v) [ i ];
-      Ops.call ~name:"f" f [ Ops.index y [ Ops.int 0 ] ];
+      Ops.call f [ Ops.index y [ Ops.int 0 ] ];
     ]
 
 (* Every thread runs a call, so the heuristic gives threads to no axis it
@@ -5806,7 +5806,7 @@ let staged_local m n =
   let tile = Shape.param ~addrspace:Local ~shape:[ Int (m * n) ] 1 Float32
   and out = Shape.param ~shape:[ Int (m * n) ] 0 Float32 in
   let staged =
-    Ops.bufferize
+    Ops.stage
       ~opts:{ device = None; addrspace = Global; keep = Removable }
       (Ops.load (Ops.index tile [ s ]) [])
       [ s ]

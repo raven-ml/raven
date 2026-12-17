@@ -597,7 +597,6 @@ val store_call : Ops.t -> Ops.t -> Ops.t
 (** [store_call dst src] is the call that copies [src] into [dst]. *)
 
 val call_with_outputs :
-  ?name:string ->
   ?precompile:bool ->
   ?output_pos:int list ->
   Ops.t list ->
@@ -611,8 +610,7 @@ val call_with_outputs :
     Raises [Invalid_argument] if [output_pos] is not strictly ascending within
     the argument list. *)
 
-val call_with_output :
-  ?name:string -> ?precompile:bool -> Ops.t -> Ops.t list -> Ops.t
+val call_with_output : ?precompile:bool -> Ops.t -> Ops.t list -> Ops.t
 (** [call_with_output value args] is the one output of
     [call_with_outputs [value] args]. *)
 
@@ -625,9 +623,8 @@ val written_params : Ops.t -> int list option
     writes every parameter it is passed. A body of an {!Op.Linear}, a
     schedule's calls or the lines a body inside a kernel is lowered to, writes
     what its calls and stores write, in loops too. [None] when [body] does not
-    show what it writes: a {!Op.Program}, or a {!Op.Custom_function} that
-    does not state it, the body of a call of code in the target's language
-    among them. *)
+    show what it writes: a {!Op.Program} or a {!Op.Native}, the body of a
+    call of code in the target's language among them. *)
 
 val reads_storage_written : Ops.t -> int -> bool
 (** [reads_storage_written c i] is [true] iff the call [c], whose body shows

@@ -8,6 +8,7 @@ let declared =
       Special;
       Buffer;
       Alloc;
+      Extern;
       Noop;
       Param;
       Refparam;
@@ -62,12 +63,11 @@ let declared =
       Endif;
       Backedge;
       Const;
-      Ins;
       Contiguous_backward;
       Detach;
       Stage;
       Copy;
-      Custom_function;
+      Native;
       Reshape;
       Permute;
       Expand;

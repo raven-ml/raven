@@ -1,0 +1,10 @@
+0 Ops.CONST dtypes.bool [] True
+1 Ops.STACK dtypes.bool [0, 0]
+2 Ops.NATIVE dtypes.bool [1] NativeInfo(code="simplify")
+3 Ops.STACK dtypes.void []
+4 Ops.PARAM dtypes.weakint [3] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(1, 10), name="i", addrspace=AddrSpace.ALU)
+5 Ops.CONST dtypes.weakint [] 20
+6 Ops.CMPLT dtypes.bool [4, 5]
+7 Ops.SINK dtypes.void [2, 6, 0]
+8 Ops.SINK dtypes.void [7]
+

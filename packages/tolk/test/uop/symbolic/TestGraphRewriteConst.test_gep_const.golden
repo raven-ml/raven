@@ -1,6 +1,7 @@
 0 Ops.CONST dtypes.weakint [] 1
-1 Ops.CUSTOM_FUNCTION dtypes.void [0, 0] CustomFunction(name="sym")
-2 Ops.CAST dtypes.i32 [0] dtypes.i32
-3 Ops.SINK dtypes.void [1, 2, 2]
-4 Ops.SINK dtypes.void [3]
+1 Ops.STACK dtypes.weakint [0, 0]
+2 Ops.NATIVE dtypes.weakint [1] NativeInfo(code="sym")
+3 Ops.CAST dtypes.i32 [0] dtypes.i32
+4 Ops.SINK dtypes.void [2, 3, 3]
+5 Ops.SINK dtypes.void [4]
 

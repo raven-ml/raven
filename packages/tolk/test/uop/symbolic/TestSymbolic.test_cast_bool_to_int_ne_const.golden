@@ -1,47 +1,50 @@
 0 Ops.CONST dtypes.bool [] False
 1 Ops.CONST dtypes.bool [] True
-2 Ops.CUSTOM_FUNCTION dtypes.void [0, 1] CustomFunction(name="sym")
-3 Ops.STACK dtypes.void []
-4 Ops.PARAM dtypes.weakint [3] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(0, 3), name="a", addrspace=AddrSpace.ALU)
-5 Ops.CONST dtypes.weakint [] 2
-6 Ops.CMPLT dtypes.bool [4, 5]
-7 Ops.CAST dtypes.i32 [6] dtypes.i32
-8 Ops.CONST dtypes.weakint [] 0
-9 Ops.CMPEQ dtypes.bool [7, 8]
-10 Ops.CMPEQ dtypes.bool [9, 0]
-11 Ops.SINK dtypes.void [2, 10, 6]
-12 Ops.CONST dtypes.weakint [] 3
-13 Ops.CUSTOM_FUNCTION dtypes.void [8, 12] CustomFunction(name="simplify")
-14 Ops.SINK dtypes.void [13, 4, 4]
-15 Ops.CUSTOM_FUNCTION dtypes.void [0, 1] CustomFunction(name="commutative")
-16 Ops.SINK dtypes.void [15, 6, 6]
-17 Ops.CUSTOM_FUNCTION dtypes.void [0, 1] CustomFunction(name="simplify")
-18 Ops.SINK dtypes.void [17, 6, 6]
-19 Ops.CONST dtypes.weakint [] 1
-20 Ops.CMPEQ dtypes.bool [7, 19]
-21 Ops.CMPEQ dtypes.bool [20, 0]
-22 Ops.CMPEQ dtypes.bool [6, 0]
-23 Ops.SINK dtypes.void [2, 21, 22]
-24 Ops.SINK dtypes.void [15, 22, 22]
-25 Ops.SINK dtypes.void [17, 22, 22]
-26 Ops.CUSTOM_FUNCTION dtypes.void [1, 1] CustomFunction(name="sym")
-27 Ops.CMPEQ dtypes.bool [7, 5]
-28 Ops.CMPEQ dtypes.bool [27, 0]
-29 Ops.SINK dtypes.void [26, 28, 1]
-30 Ops.CUSTOM_FUNCTION dtypes.void [1, 1] CustomFunction(name="commutative")
-31 Ops.SINK dtypes.void [30, 1, 1]
-32 Ops.CUSTOM_FUNCTION dtypes.void [1, 1] CustomFunction(name="simplify")
-33 Ops.SINK dtypes.void [32, 1, 1]
-34 Ops.CONST dtypes.weakint [] -1
-35 Ops.CMPEQ dtypes.bool [7, 34]
-36 Ops.CMPEQ dtypes.bool [35, 0]
-37 Ops.SINK dtypes.void [26, 36, 1]
-38 Ops.CAST dtypes.weakint [6] dtypes.weakint
-39 Ops.CMPEQ dtypes.bool [38, 8]
-40 Ops.CMPEQ dtypes.bool [39, 0]
-41 Ops.SINK dtypes.void [2, 40, 6]
-42 Ops.CMPEQ dtypes.bool [38, 19]
+2 Ops.STACK dtypes.bool [0, 1]
+3 Ops.NATIVE dtypes.bool [2] NativeInfo(code="sym")
+4 Ops.STACK dtypes.void []
+5 Ops.PARAM dtypes.weakint [4] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(0, 3), name="a", addrspace=AddrSpace.ALU)
+6 Ops.CONST dtypes.weakint [] 2
+7 Ops.CMPLT dtypes.bool [5, 6]
+8 Ops.CAST dtypes.i32 [7] dtypes.i32
+9 Ops.CONST dtypes.weakint [] 0
+10 Ops.CMPEQ dtypes.bool [8, 9]
+11 Ops.CMPEQ dtypes.bool [10, 0]
+12 Ops.SINK dtypes.void [3, 11, 7]
+13 Ops.CONST dtypes.weakint [] 3
+14 Ops.STACK dtypes.weakint [9, 13]
+15 Ops.NATIVE dtypes.weakint [14] NativeInfo(code="simplify")
+16 Ops.SINK dtypes.void [15, 5, 5]
+17 Ops.NATIVE dtypes.bool [2] NativeInfo(code="commutative")
+18 Ops.SINK dtypes.void [17, 7, 7]
+19 Ops.NATIVE dtypes.bool [2] NativeInfo(code="simplify")
+20 Ops.SINK dtypes.void [19, 7, 7]
+21 Ops.CONST dtypes.weakint [] 1
+22 Ops.CMPEQ dtypes.bool [8, 21]
+23 Ops.CMPEQ dtypes.bool [22, 0]
+24 Ops.CMPEQ dtypes.bool [7, 0]
+25 Ops.SINK dtypes.void [3, 23, 24]
+26 Ops.SINK dtypes.void [17, 24, 24]
+27 Ops.SINK dtypes.void [19, 24, 24]
+28 Ops.STACK dtypes.bool [1, 1]
+29 Ops.NATIVE dtypes.bool [28] NativeInfo(code="sym")
+30 Ops.CMPEQ dtypes.bool [8, 6]
+31 Ops.CMPEQ dtypes.bool [30, 0]
+32 Ops.SINK dtypes.void [29, 31, 1]
+33 Ops.NATIVE dtypes.bool [28] NativeInfo(code="commutative")
+34 Ops.SINK dtypes.void [33, 1, 1]
+35 Ops.NATIVE dtypes.bool [28] NativeInfo(code="simplify")
+36 Ops.SINK dtypes.void [35, 1, 1]
+37 Ops.CONST dtypes.weakint [] -1
+38 Ops.CMPEQ dtypes.bool [8, 37]
+39 Ops.CMPEQ dtypes.bool [38, 0]
+40 Ops.SINK dtypes.void [29, 39, 1]
+41 Ops.CAST dtypes.weakint [7] dtypes.weakint
+42 Ops.CMPEQ dtypes.bool [41, 9]
 43 Ops.CMPEQ dtypes.bool [42, 0]
-44 Ops.SINK dtypes.void [2, 43, 22]
-45 Ops.SINK dtypes.void [11, 14, 16, 18, 23, 24, 25, 29, 31, 33, 37, 41, 44]
+44 Ops.SINK dtypes.void [3, 43, 7]
+45 Ops.CMPEQ dtypes.bool [41, 21]
+46 Ops.CMPEQ dtypes.bool [45, 0]
+47 Ops.SINK dtypes.void [3, 46, 24]
+48 Ops.SINK dtypes.void [12, 16, 18, 20, 25, 26, 27, 32, 34, 36, 40, 44, 47]
 

@@ -2,6 +2,13 @@
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 dtype
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 helpers
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 setting
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 uop/op
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 uop/ops
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 uop/render
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 uop/shape
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 uop/spec
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 uop/symbolic
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 uop/uop_weak
 codegen/codegen/add_big_clang.golden
 codegen/codegen/add_big_cuda.golden
 codegen/codegen/add_big_hip.golden
@@ -4286,7 +4293,6 @@ uop/spec/verdicts_nodes.golden
 uop/symbolic/TestBitcastConstFolding.test_out_of_range_source_value.golden
 uop/symbolic/TestBitcastConstFolding.test_scalar_bitcast.golden
 uop/symbolic/TestBottomUpRewrite.test_const_folding.golden
-uop/symbolic/TestDTypeFromUOp.test_remove_invalid_stack_lanes.golden
 uop/symbolic/TestDropTrueGate.test_const_gate_clause_is_not_moved_to_load.golden
 uop/symbolic/TestFuzzFailure.test_fuzz_failure1.golden
 uop/symbolic/TestFuzzFailure.test_fuzz_failure10.golden
@@ -4313,6 +4319,7 @@ uop/symbolic/TestInvalidIndex.test_gated_load_keeps_index_valid.golden
 uop/symbolic/TestInvalidIndex.test_invalid_lift_keeps_live_else.golden
 uop/symbolic/TestInvalidIndex.test_invalid_times_0.golden
 uop/symbolic/TestInvalidIndex.test_merge_invalid_conditions.golden
+uop/symbolic/TestInvalidIndex.test_where_invalid_vconst.golden
 uop/symbolic/TestModularWraparound.test_cast.golden
 uop/symbolic/TestModularWraparound.test_div.golden
 uop/symbolic/TestModularWraparound.test_mul.golden
@@ -4320,6 +4327,7 @@ uop/symbolic/TestModularWraparound.test_neg.golden
 uop/symbolic/TestModularWraparound.test_neg_min_int.golden
 uop/symbolic/TestModularWraparound.test_payne_hanek_reduction_bug.golden
 uop/symbolic/TestMoveWhereOnLoad.test_bool_index_preserves_dtype.golden
+uop/symbolic/TestMoveWhereOnLoad.test_relu_needs_pos_zero.golden
 uop/symbolic/TestRangeSplitting.test_backedge_preserves_constant_condition.golden
 uop/symbolic/TestSafeCast.test_cast_folds.golden
 uop/symbolic/TestSafeCast.test_remove_intermediate_cast.golden
@@ -4339,7 +4347,6 @@ uop/symbolic/TestSymbolic.test_bool_ne_false.golden
 uop/symbolic/TestSymbolic.test_bool_or_not_tautology.golden
 uop/symbolic/TestSymbolic.test_cast_bool.golden
 uop/symbolic/TestSymbolic.test_cast_bool_to_int_ne_const.golden
-uop/symbolic/TestSymbolic.test_cmp_simple.golden
 uop/symbolic/TestSymbolic.test_const_var.golden
 uop/symbolic/TestSymbolic.test_distribute_mul.golden
 uop/symbolic/TestSymbolic.test_div_1.golden
@@ -4356,7 +4363,6 @@ uop/symbolic/TestSymbolic.test_div_div.golden
 uop/symbolic/TestSymbolic.test_div_drop_small_terms.golden
 uop/symbolic/TestSymbolic.test_div_into_mod.golden
 uop/symbolic/TestSymbolic.test_div_min_max.golden
-uop/symbolic/TestSymbolic.test_div_mod_recombine.golden
 uop/symbolic/TestSymbolic.test_div_mod_recombine_3level.golden
 uop/symbolic/TestSymbolic.test_div_mod_recombine_after_asymmetric_fold.golden
 uop/symbolic/TestSymbolic.test_div_mod_recombine_after_nesting.golden
@@ -4465,6 +4471,7 @@ uop/symbolic/TestSymbolic.test_reshape_index_roundtrip.golden
 uop/symbolic/TestSymbolic.test_shift_0.golden
 uop/symbolic/TestSymbolic.test_signed_const_wraps.golden
 uop/symbolic/TestSymbolic.test_simplex_lt.golden
+uop/symbolic/TestSymbolic.test_size1_range.golden
 uop/symbolic/TestSymbolic.test_sub_1.golden
 uop/symbolic/TestSymbolic.test_sub_self.golden
 uop/symbolic/TestSymbolic.test_sum_0.golden
@@ -4498,7 +4505,6 @@ uop/symbolic/TestSymbolic.test_uop_gcd_method.golden
 uop/symbolic/TestSymbolic.test_where_cast.golden
 uop/symbolic/TestSymbolic.test_where_closure_folding.golden
 uop/symbolic/TestSymbolic.test_where_closure_folding_before_gate_merge.golden
-uop/symbolic/TestSymbolic.test_where_closure_folding_deep.golden
 uop/symbolic/TestSymbolic.test_where_closure_folding_derived_cond.golden
 uop/symbolic/TestSymbolic.test_where_closure_folding_different_cond.golden
 uop/symbolic/TestSymbolic.test_where_closure_folding_valid.golden
@@ -4524,18 +4530,38 @@ uop/symbolic/TestSymbolicNumeric.test_times_2_plus_3_mod_4.golden
 uop/symbolic/TestSymbolicRealWorld.test_resnet_half.golden
 uop/symbolic/TestSymbolicVariables.test_variable_min_eq_max_bind_folds.golden
 uop/symbolic/TestThreefryConstFolding.test_threefry.golden
-uop/symbolic/TestUOpGraph.test_depth_2_const_fold.golden
 uop/symbolic/TestUOpGraph.test_where_const_fold.golden
 uop/symbolic/TestUOpGraph.test_where_same_fold.golden
 uop/symbolic/TestUOpMethod.test_cmp_self_folding_multidim.golden
+uop/symbolic/TestUOpResolve.test_ambiguous_less_than.golden
+uop/symbolic/TestUOpResolve.test_and_false.golden
+uop/symbolic/TestUOpResolve.test_and_true.golden
 uop/symbolic/TestUOpResolve.test_float_direct.golden
+uop/symbolic/TestUOpResolve.test_int_add.golden
+uop/symbolic/TestUOpResolve.test_leq.golden
+uop/symbolic/TestUOpResolve.test_lt.golden
+uop/symbolic/TestUOpResolve.test_max.golden
+uop/symbolic/TestUOpResolve.test_ne.golden
+uop/symbolic/TestUOpResolve.test_ne_f.golden
+uop/symbolic/TestUOpResolve.test_ngt.golden
+uop/symbolic/TestUOpResolve.test_or_false.golden
+uop/symbolic/TestUOpResolve.test_or_true.golden
 uop/symbolic/TestUOpResolve.test_plus_ordering_lt.golden
+uop/symbolic/TestUOpResolve.test_rfloordiv.golden
 uop/symbolic/TestUOpResolve.test_rtruediv.golden
+uop/symbolic/TestUOpResolve.test_simple_int.golden
 uop/symbolic/TestUOpResolve.test_ssimplify.golden
+uop/symbolic/TestUOpResolve.test_var_cmp_assert.golden
+uop/symbolic/TestUOpResolve.test_var_cmp_f.golden
+uop/symbolic/TestUOpResolve.test_var_cmp_f2.golden
+uop/symbolic/TestUOpResolve.test_var_cmp_range.golden
+uop/symbolic/TestUOpResolve.test_var_cmp_t.golden
+uop/symbolic/TestUOpResolve.test_var_cmp_t2.golden
+uop/symbolic/TestUOpResolve.test_weak_const.golden
 uop/symbolic/TestUOpResolve.test_x_lt_x.golden
+uop/symbolic/TestUOpResolve.test_x_lt_xp1.golden
 uop/symbolic/TestValidIdxSimplification.test_bitwise_and_is_not_a_valid.golden
 uop/symbolic/TestValidIdxSimplification.test_cumsum.golden
-uop/symbolic/TestValidIdxSimplification.test_from_merge_views.golden
 uop/symbolic/TestValidIdxSimplification.test_load_in_valid.golden
 uop/symbolic/TestValidIdxSimplification.test_simplify_valid_from_div.golden
 uop/symbolic/TestValidIdxSimplification.test_simplify_within_valid1.golden

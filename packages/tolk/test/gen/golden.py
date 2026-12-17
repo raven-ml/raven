@@ -103,5 +103,5 @@ def graph(fn):
 
 def listing(uops):
     """The listing tinygrad prints for `uops`, a list of UOps in order (`render_uir`)."""
-    from tinygrad.uop.render import render_uir
-    return render_uir(uops) + "\n"
+    from tinygrad.uop.uir import render_uir
+    return render_uir(uops, color=False) + "\n"

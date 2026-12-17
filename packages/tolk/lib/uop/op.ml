@@ -12,6 +12,7 @@ type t =
   | Special
   | Buffer
   | Alloc
+  | Extern
   (* Structure *)
   | Noop
   | Param
@@ -70,13 +71,12 @@ type t =
   | Endif
   | Backedge
   | Const
-  | Ins
   (* Tensor graph *)
   | Contiguous_backward
   | Detach
   | Stage
   | Copy
-  | Custom_function
+  | Native
   | Reshape
   | Permute
   | Expand
@@ -93,6 +93,7 @@ let ops =
     Special;
     Buffer;
     Alloc;
+    Extern;
     Noop;
     Param;
     Refparam;
@@ -147,12 +148,11 @@ let ops =
     Endif;
     Backedge;
     Const;
-    Ins;
     Contiguous_backward;
     Detach;
     Stage;
     Copy;
-    Custom_function;
+    Native;
     Reshape;
     Permute;
     Expand;
@@ -164,6 +164,7 @@ let name = function
   | Special -> "SPECIAL"
   | Buffer -> "BUFFER"
   | Alloc -> "ALLOC"
+  | Extern -> "EXTERN"
   | Noop -> "NOOP"
   | Param -> "PARAM"
   | Refparam -> "REFPARAM"
@@ -218,12 +219,11 @@ let name = function
   | Endif -> "ENDIF"
   | Backedge -> "BACKEDGE"
   | Const -> "CONST"
-  | Ins -> "INS"
   | Contiguous_backward -> "CONTIGUOUS_BACKWARD"
   | Detach -> "DETACH"
   | Stage -> "STAGE"
   | Copy -> "COPY"
-  | Custom_function -> "CUSTOM_FUNCTION"
+  | Native -> "NATIVE"
   | Reshape -> "RESHAPE"
   | Permute -> "PERMUTE"
   | Expand -> "EXPAND"
@@ -316,7 +316,7 @@ module Set = struct
   let alu = union unary (union binary ternary)
   let broadcastable = union binary ternary
   let elementwise = union alu (of_list [ Cast; Bitcast ])
-  let defines = of_list [ Param; Refparam; Buffer; Alloc; Binary ]
+  let defines = of_list [ Param; Refparam; Buffer; Alloc; Extern; Binary ]
   let irreducible = of_list [ Const; Special; Range; Param; Getaddr ]
   let movement = of_list [ Reshape; Expand; Permute; Pad; Shrink ]
   let effectful = of_list [ Store; Call; Barrier ]

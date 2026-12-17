@@ -290,7 +290,7 @@ let pp_args =
             ~differs:
               [
                 ("D80", [ "name=kernel"; "name=kernel with opts" ]);
-                ("D77", [ "name=bufferize"; "name=bufferize without device" ]);
+                ("D77", [ "name=stage"; "name=stage without device" ]);
               ]
             (fun cell ->
               let u = List.assoc (cell "name") (Lazy.force reprs) in
@@ -669,7 +669,7 @@ let construct =
           rejects (fun () ->
               Ops.v ~src:[ Ops.int 1 ] ~arg:(Device "CPU") Op.Bitcast);
           rejects (fun () -> Ops.v Op.Param);
-          rejects (fun () -> Ops.v Op.Ins));
+          rejects (fun () -> Ops.v Op.Extern));
       test "a literal holds its value at the operation's integer type"
         (fun () ->
           on_ints (fun dt ->
@@ -1070,7 +1070,7 @@ let keys =
           let open Args in
           let stage keep =
             Ops.v ~src:[ buffer ]
-              ~arg:(Bufferize { device = None; addrspace = Global; keep })
+              ~arg:(Stage { device = None; addrspace = Global; keep })
               Stage
           in
           let program ?(params = []) ?(interface = "") ?(indices = "") () =
@@ -1166,11 +1166,11 @@ let keys =
           expect (String.concat "\n" (List.map hex keyed))
           @@ __POS_OF__
                {|
-                 eb363ac769fdc651933d7b5640d4920c7bf1dbbca829636c5b18b9666aac7989
-                 599e85b510a09e4770127f849799cf1990ac380aa47e1829cf118dfe11b6b099
-                 ea3532c23bcdd1689917ab0028975ef26657e497324035bc4f4bb01ff0205b31
-                 f97a4319e784f13712b2da244ad74100211d887a6fe8ea235c8c810bf48104f6
-                 3680dd1b3a615c5757863647c9cf106f52a813ed6e49edb3a8449987435c3c1d
+                 7fc56df4cc208b9cfff5c88420605dbd7ae9d55b71068b44982bcd2c77dad80e
+                 1fbe22d10a1d9d9ba2d1f1b4e0db5133de0bb043d5b8328119e960192dd6730e
+                 16ffb401150bd0b346d4489c31806ac6e62741d95ff6ef790b28f9381e8c3c5e
+                 192a12ec25b2477868e9af38626c7d6b5d6526a79544b44fe407664655db5ae6
+                 b99e5048f3e52328d85a24e03f0c9c9f7eec4f9dacacefd4eccbdab9fe55efa5
                |});
     ]
 
@@ -1791,7 +1791,7 @@ let ended =
           ( "a reduction, its ranges",
             Ops.reduce Ops.O.(r + int 1) Op.Add [ r ],
             [ r ] );
-          ("a stage, its ranges", Ops.bufferize Ops.O.(r + int 1) [ r ], [ r ]);
+          ("a stage, its ranges", Ops.stage Ops.O.(r + int 1) [ r ], [ r ]);
           ("a linear program, its sources", Ops.v ~src:[ r ] Op.Linear, [ r ]);
           ("a barrier, what its sources close", Ops.barrier ended [], [ r ]);
           ( "an after, what its effects close",
@@ -1801,7 +1801,7 @@ let ended =
             Ops.backedge (Ops.int 1) ~loop ~cond:Ops.O.(outer < int 2),
             [ loop ] );
           ( "a call, none",
-            Ops.call (Ops.custom_function "f" []) [ Ops.O.(r + int 1) ],
+            Ops.call (Ops.native (Ops.Symbol "f")) [ Ops.O.(r + int 1) ],
             [] );
           ("a sum, none", Ops.O.(r + int 1), []);
         ]
@@ -1850,11 +1850,13 @@ let ranges =
              [ outer ] );
            ( "a call to an external function",
              Ops.call
-               (Ops.custom_function ~dtype:Int32 "external" [])
+               (Ops.native ~returns:(Ops.Scalar Int32) (Ops.Symbol "external"))
                [ Ops.int ~dtype:Uint64 0; Ops.O.(r + int 1) ],
              [ r ] );
            ( "a call to an external function of a source",
-             Ops.call (Ops.custom_function "f" [ Ops.int 0 ]) [ r ],
+             Ops.call
+               (Ops.native ~returns:(Ops.Like (Ops.int 0)) (Ops.Symbol "f"))
+               [ r ],
              [ r ] );
            ( "a call to a kernel",
              Ops.call (Ops.sink [ var "inside" 0 1 ]) [ r ],

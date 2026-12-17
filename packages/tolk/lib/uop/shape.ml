@@ -230,13 +230,11 @@ and shape u =
 
 and compute_shape u : sint list option =
   let src0 () = first (op u) (src u) in
-  let void = Dtype.equal (dtype u) Dtype.Void in
   match op u with
   | Op.If | Op.Barrier | Op.Sink | Op.Endif | Op.Backedge | Op.Linear
   | Op.Program | Op.Source ->
       None
-  | Op.Custom_function -> if void then None else Some (as_shape (src0 ()))
-  | Op.Ins -> if void then None else Some []
+  | Op.Native -> ( match src u with s :: _ -> shape_opt s | [] -> Some [])
   | Op.Reshape when (op (src0 ())) = Op.Noop -> Some (marg_shape u)
   | Op.Noop -> ( match src u with s :: _ -> shape_opt s | [] -> None)
   | Op.Index ->
@@ -252,7 +250,7 @@ and compute_shape u : sint list option =
       match arg u with
       | Bytes b -> Some [ Int (String.length b) ]
       | _ -> invalid_arg "binary needs bytes")
-  | Op.Buffer | Op.Alloc | Op.Param | Op.Refparam -> (
+  | Op.Buffer | Op.Alloc | Op.Extern | Op.Param | Op.Refparam -> (
       match as_shape (first (op u) (src u)) with
       | ([] | [ _ ]) as s -> Some s
       | _ -> invalid_arg "storage has one axis")
@@ -3389,7 +3387,7 @@ let pm_resolve_params : (t option array, t) Pattern_matcher.t =
             if slot >= 0 then params.(slot) else None);
       ]))
 
-let call_with_outputs ?name ?(precompile = false) ?output_pos values args =
+let call_with_outputs ?(precompile = false) ?output_pos values args =
   let n = List.length args + List.length values in
   let default_dev = List.find_map device (values @ args) in
   let pos =
@@ -3453,11 +3451,11 @@ let call_with_outputs ?name ?(precompile = false) ?output_pos values args =
                 x
             | [] -> invalid_arg "too few arguments"))
   in
-  let c = call body call_args ?name ~precompile in
+  let c = call body call_args ~precompile in
   List.map (fun (r, _) -> after r [ c ]) outputs
 
-let call_with_output ?name ?precompile value args =
-  List.hd (call_with_outputs ?name ?precompile [ value ] args)
+let call_with_output ?precompile value args =
+  List.hd (call_with_outputs ?precompile [ value ] args)
 
 (* The storage parameter [u] reaches through its first sources, if any. *)
 let rec param_under u =
@@ -3630,8 +3628,7 @@ let launch calls =
       Tbl.replace params a p)
     args;
   let member c =
-    let name = match arg c with Call k -> k.name | _ -> None in
-    call ?name ~precompile:true (nameless c)
+    call ~precompile:true (nameless c)
       (List.map (Tbl.find params) (src_without_body c))
   in
   call
@@ -3651,9 +3648,7 @@ let launch_members c =
     | _ -> invalid_arg "a launch's member is passed its parameters"
   in
   List.map
-    (fun m ->
-      let name = match arg m with Call k -> k.name | _ -> None in
-      call ?name (nth m 0) (List.map passed (src_without_body m)))
+    (fun m -> call (nth m 0) (List.map passed (src_without_body m)))
     (src (nth c 0))
 
 let custom_kernel args f =

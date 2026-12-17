@@ -1,44 +1,46 @@
 0 Ops.CONST dtypes.weakint [] 1
-1 Ops.CUSTOM_FUNCTION dtypes.void [0, 0] CustomFunction(name="sym")
-2 Ops.CONST dtypes.weakint [] 0
-3 Ops.ADD dtypes.weakint [2, 0]
-4 Ops.CONST dtypes.weakint [] 2
-5 Ops.MOD dtypes.weakint [3, 4]
-6 Ops.SINK dtypes.void [1, 5, 0]
-7 Ops.CUSTOM_FUNCTION dtypes.void [2, 2] CustomFunction(name="sym")
-8 Ops.ADD dtypes.weakint [0, 0]
-9 Ops.MOD dtypes.weakint [8, 4]
-10 Ops.SINK dtypes.void [7, 9, 2]
-11 Ops.ADD dtypes.weakint [4, 0]
-12 Ops.MOD dtypes.weakint [11, 4]
-13 Ops.SINK dtypes.void [1, 12, 0]
-14 Ops.CONST dtypes.weakint [] 3
-15 Ops.ADD dtypes.weakint [14, 0]
-16 Ops.MOD dtypes.weakint [15, 4]
-17 Ops.SINK dtypes.void [7, 16, 2]
-18 Ops.CONST dtypes.weakint [] 4
-19 Ops.ADD dtypes.weakint [18, 0]
-20 Ops.MOD dtypes.weakint [19, 4]
-21 Ops.SINK dtypes.void [1, 20, 0]
-22 Ops.CONST dtypes.weakint [] 5
-23 Ops.ADD dtypes.weakint [22, 0]
-24 Ops.MOD dtypes.weakint [23, 4]
-25 Ops.SINK dtypes.void [7, 24, 2]
-26 Ops.CONST dtypes.weakint [] 6
-27 Ops.ADD dtypes.weakint [26, 0]
-28 Ops.MOD dtypes.weakint [27, 4]
-29 Ops.SINK dtypes.void [1, 28, 0]
-30 Ops.CONST dtypes.weakint [] 7
-31 Ops.ADD dtypes.weakint [30, 0]
-32 Ops.MOD dtypes.weakint [31, 4]
-33 Ops.SINK dtypes.void [7, 32, 2]
-34 Ops.CONST dtypes.weakint [] 8
-35 Ops.ADD dtypes.weakint [34, 0]
-36 Ops.MOD dtypes.weakint [35, 4]
-37 Ops.SINK dtypes.void [1, 36, 0]
-38 Ops.CONST dtypes.weakint [] 9
-39 Ops.ADD dtypes.weakint [38, 0]
-40 Ops.MOD dtypes.weakint [39, 4]
-41 Ops.SINK dtypes.void [7, 40, 2]
-42 Ops.SINK dtypes.void [6, 10, 13, 17, 21, 25, 29, 33, 37, 41]
+1 Ops.STACK dtypes.weakint [0, 0]
+2 Ops.NATIVE dtypes.weakint [1] NativeInfo(code="sym")
+3 Ops.CONST dtypes.weakint [] 0
+4 Ops.ADD dtypes.weakint [3, 0]
+5 Ops.CONST dtypes.weakint [] 2
+6 Ops.MOD dtypes.weakint [4, 5]
+7 Ops.SINK dtypes.void [2, 6, 0]
+8 Ops.STACK dtypes.weakint [3, 3]
+9 Ops.NATIVE dtypes.weakint [8] NativeInfo(code="sym")
+10 Ops.ADD dtypes.weakint [0, 0]
+11 Ops.MOD dtypes.weakint [10, 5]
+12 Ops.SINK dtypes.void [9, 11, 3]
+13 Ops.ADD dtypes.weakint [5, 0]
+14 Ops.MOD dtypes.weakint [13, 5]
+15 Ops.SINK dtypes.void [2, 14, 0]
+16 Ops.CONST dtypes.weakint [] 3
+17 Ops.ADD dtypes.weakint [16, 0]
+18 Ops.MOD dtypes.weakint [17, 5]
+19 Ops.SINK dtypes.void [9, 18, 3]
+20 Ops.CONST dtypes.weakint [] 4
+21 Ops.ADD dtypes.weakint [20, 0]
+22 Ops.MOD dtypes.weakint [21, 5]
+23 Ops.SINK dtypes.void [2, 22, 0]
+24 Ops.CONST dtypes.weakint [] 5
+25 Ops.ADD dtypes.weakint [24, 0]
+26 Ops.MOD dtypes.weakint [25, 5]
+27 Ops.SINK dtypes.void [9, 26, 3]
+28 Ops.CONST dtypes.weakint [] 6
+29 Ops.ADD dtypes.weakint [28, 0]
+30 Ops.MOD dtypes.weakint [29, 5]
+31 Ops.SINK dtypes.void [2, 30, 0]
+32 Ops.CONST dtypes.weakint [] 7
+33 Ops.ADD dtypes.weakint [32, 0]
+34 Ops.MOD dtypes.weakint [33, 5]
+35 Ops.SINK dtypes.void [9, 34, 3]
+36 Ops.CONST dtypes.weakint [] 8
+37 Ops.ADD dtypes.weakint [36, 0]
+38 Ops.MOD dtypes.weakint [37, 5]
+39 Ops.SINK dtypes.void [2, 38, 0]
+40 Ops.CONST dtypes.weakint [] 9
+41 Ops.ADD dtypes.weakint [40, 0]
+42 Ops.MOD dtypes.weakint [41, 5]
+43 Ops.SINK dtypes.void [9, 42, 3]
+44 Ops.SINK dtypes.void [7, 12, 15, 19, 23, 27, 31, 35, 39, 43]
 

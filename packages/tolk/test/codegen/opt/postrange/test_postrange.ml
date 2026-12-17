@@ -518,22 +518,20 @@ let opaque o x r =
         Ops.sink
           [ Ops.store (Ops.index p [ Ops.int 0 ]) (Ops.int ~dtype:Int32 1) ]
       in
-      Ops.call ~name:"f" f [ Ops.index x [ r ] ]
+      Ops.call f [ Ops.index x [ r ] ]
   | Calling_body ->
       let p = Shape.param ~shape:[ Int 1 ] 0 Int32 in
-      let code = Ops.custom_function ~fmt:true "{0}[0] = 1;" [] in
+      let code = Ops.native (Ops.Format "{0}[0] = 1;") in
       let g = Ops.sink [ Ops.call code [ Ops.index p [ Ops.int 0 ] ] ] in
-      Ops.call ~name:"g" g [ Ops.index x [ r ] ]
+      Ops.call g [ Ops.index x [ r ] ]
   | Expression ->
       let z = Shape.param ~shape:[ Int 1 ] 12 Int32 in
-      let code = Ops.custom_function ~dtype:Int32 ~fmt:true "{0}[0]" [] in
+      let code = Ops.native ~returns:(Ops.Scalar Int32) (Ops.Format "{0}[0]") in
       Ops.store
         (Ops.index z [ Ops.int 0 ])
         (Ops.call ~inline:true code [ Ops.index x [ r ] ])
   | Statement ->
-      Ops.call
-        (Ops.custom_function ~fmt:true "{0}[0] = 1;" [])
-        [ Ops.index x [ r ] ]
+      Ops.call (Ops.native (Ops.Format "{0}[0] = 1;")) [ Ops.index x [ r ] ]
 
 (* The call itself: an expression's is the value of its store. *)
 let call_of o x r =
@@ -719,15 +717,13 @@ let fixed_by reason =
         in
         store (Ops.index d [ Ops.int ~dtype:Int32 0 ])
     | "custom code" ->
-        Ops.group
-          [ store value; Ops.call (Ops.custom_function ~fmt:true "f();" []) [] ]
+        Ops.group [ store value; Ops.call (Ops.native (Ops.Format "f();")) [] ]
     | "a call whose body holds a barrier" ->
         let p = Shape.param ~shape:[ Int 1 ] 0 Float32 in
         let fence =
           Ops.sink [ Ops.barrier (Ops.store (at p (int 0)) (Ops.float 1.)) [] ]
         in
-        Ops.group
-          [ store value; Ops.call ~name:"fence" fence [ at (buffer 2) i ] ]
+        Ops.group [ store value; Ops.call fence [ at (buffer 2) i ] ]
     | _ -> store value
   in
   Ops.sink ~kernel:(Ops.kernel_info ()) [ Ops.end_ effects [ i ] ]

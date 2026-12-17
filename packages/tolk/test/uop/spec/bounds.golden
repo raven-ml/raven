@@ -27,7 +27,7 @@ a gated load past the last element	True	False
 a gated load within the buffer	True	True
 a load of a cast index past the last element	True	False
 a load through two indexes	True	True
-a load of a shrink	True	True
+a load of a shrink	True	False
 a load from a reshape over its elements	True	True
 a load from a reshape past its elements	True	False
 a load from a local buffer past its end	True	False
@@ -39,4 +39,4 @@ a store over a guarded variable	True	False
 a store over a variable guarded on one side	True	False
 a gated store past the last element	True	False
 a gated store within the buffer	True	True
-a store to a shrink past the last element	True	True
+a store to a shrink past the last element	True	False

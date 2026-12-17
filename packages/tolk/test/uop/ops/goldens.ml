@@ -277,9 +277,10 @@ let instructions () =
   let x = index (param [ 4 ] 0 Float32) [ int 0 ] in
   sink
     [
-      ins x "v_mov";
-      ins ~src:[ x; x ] ~dtype:Float16 x "v_add";
-      ins ~dtype:Void x "nop";
+      ins x "v_mov" [];
+      ins ~dtype:Float16 x "v_add" [ x ];
+      ins ~dtype:Void x "nop" [];
+      ins ~regs:[ Shape.param 1 Int32; Shape.param 2 Int32 ] x "div" [ x ];
     ]
 
 let wmmas () =
@@ -354,8 +355,8 @@ let reprs () =
     ("permute", permute (param [ 2; 3 ] 0 Float32) [ 1; 0 ]);
     ("flip", flip (param [ 2; 3 ] 0 Float32) [ 1 ]);
     ("device", copy_to_device cpu "CUDA");
-    ("custom", call (custom_function ~fmt:true "barrier();" []) []);
-    ("ins", v ~arg:(Code { code = "s_endpgm"; dtype = Void }) Op.Ins);
+    ("custom", call (native (Format "barrier();")) []);
+    ("native", native (Symbol "s_endpgm"));
     ("binary", v ~arg:(Bytes "\x7fELF\x00\n'\"") Op.Binary);
     ("source", v ~arg:(String "int x = 'a';\n") Op.Source);
     ("param", param [ 256 ] 3 Float32);
@@ -386,18 +387,18 @@ let reprs () =
              ~estimates:{ ops = Int 1; lds = Int 2; mem = Int 3 }
              ~beam:2 ())
         [] );
-    ( "bufferize",
-      bufferize
+    ( "stage",
+      stage
         ~opts:
           { device = Some "CPU"; addrspace = Local; keep = Whole }
         (float 1.) [] );
-    ( "bufferize without device",
-      bufferize
+    ( "stage without device",
+      stage
         ~opts:{ device = None; addrspace = Global; keep = Removable }
         (float 1.) [] );
-    ("call", call ~name:"f" (sink []) []);
+    ("call", call (sink []) []);
     ( "call returning",
-      call ~precompile:true (custom_function ~dtype:Int32 "f" []) [] );
+      call ~precompile:true (native ~returns:(Scalar Int32) (Symbol "f")) [] );
     ( "program",
       v
         ~src:[ sink ~kernel:(kernel_info ()) [] ]

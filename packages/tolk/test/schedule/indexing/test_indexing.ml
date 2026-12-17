@@ -636,11 +636,11 @@ let row_sums () =
 let opts u =
   List.map
     (fun s ->
-      match Ops.arg s with Bufferize o -> o | _ -> fail "a stage has options")
+      match Ops.arg s with Stage o -> o | _ -> fail "a stage has options")
     (all Stage u)
 
 let opts_witness =
-  Testable.make ~pp:(fun ppf o -> Ops.pp_arg ppf (Bufferize o)) ~equal:( = )
+  Testable.make ~pp:(fun ppf o -> Ops.pp_arg ppf (Stage o)) ~equal:( = )
 
 (* [into_dest value] stores [value dest] into [dest], a 4 by 4 view of the
    storage of slot [0]. *)
@@ -902,7 +902,7 @@ let run_rangeify =
           equal
             (slist (option string) compare)
             [ Some cpu; Some cpu; Some "CPU:1"; Some "CPU:1" ]
-            (List.map (fun (o : Ops.bufferize_opts) -> o.device) (opts u)));
+            (List.map (fun (o : Ops.stage_opts) -> o.device) (opts u)));
       test "a pad that gets no ranges stays a pad" (fun () ->
           let pad = Shape.pad (p 1 [ 4 ]) [ Some (Int 1, Int 2) ] in
           equal (list Uops.uop) [ pad ]

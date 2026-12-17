@@ -445,12 +445,13 @@ let base_rewrite =
       r
         (Upat.op ~src:[ Upat.var "a"; Upat.var "b" ] Op.Fdiv)
         (fun ctx m -> Some (strf "(%s/%s)" ctx.%{m "a"} ctx.%{m "b"}));
-      (* call an external function by symbol: the CUSTOM_FUNCTION body names
-         the callee, the sources are the arguments and set the types; code in
-         the target's language is its format string of the arguments *)
+      (* call native code or an external function by symbol: the NATIVE body
+         names the callee, the sources are the arguments and set the types;
+         code in the target's language is its format string of the
+         arguments *)
       r
         (Upat.op ~name:"x" ~allow_any_len:true
-           ~src:[ Upat.op ~name:"f" Op.Custom_function ]
+           ~src:[ Upat.op ~name:"f" Op.Native ]
            Op.Call)
         (fun ctx m ->
           let x = m "x" and l = ctx.lang in
@@ -460,15 +461,14 @@ let base_rewrite =
             List.map2 (fun t y -> strf "(%s)(%s)" t ctx.%{y}) types args
           in
           match arg (m "f") with
-          | Custom_function f when f.fmt ->
-              Some
-                (format f.name (List.map (fun y -> ctx.%{y}) args))
-          | Custom_function f ->
+          | Native (Format code) ->
+              Some (format code (List.map (fun y -> ctx.%{y}) args))
+          | Native (Symbol code) ->
               Some
                 (strf "((%s(*)(%s))(%s))(%s)%s"
                    (render_scalar l (dtype x))
                    (String.concat ", " types)
-                   f.name
+                   code
                    (String.concat ", " values)
                    (if Dtype.equal (dtype x) Dtype.Void then ";" else ""))
           | _ -> None);
@@ -1028,7 +1028,7 @@ let casts = Op.Set.of_list [ Op.Cast; Op.Bitcast ]
    reader. *)
 let code_call u =
   is Op.Call u
-  && match arg (nth u 0) with Custom_function f -> f.fmt | _ -> false
+  && match arg (nth u 0) with Native (Format _) -> true | _ -> false
 
 let inline_code u =
   code_call u && match arg u with Call c -> c.inline | _ -> false
@@ -1212,7 +1212,7 @@ let render_uops l uops =
   in
   let visit u =
     match op u with
-    | Op.Noop | Op.Const | Op.Custom_function -> ()
+    | Op.Noop | Op.Const | Op.Native -> ()
     | Op.Stack when src u = [] -> ()
     | Op.After when Dtype.equal (dtype u) Dtype.Void -> ()
     | Op.After ->
@@ -1300,7 +1300,7 @@ let callees uops =
     if not (is Op.Call u) || code_call u then None
     else
       let c = nth u 0 in
-      if is Op.Custom_function c || is Op.Linear c then Some c else None
+      if is Op.Native c || is Op.Linear c then Some c else None
   in
   List.filter_map callee (toposort ~calls:Enter (sink uops))
   |> List.fold_left (fun a c -> if List.memq c a then a else c :: a) []
@@ -1336,7 +1336,7 @@ let program l uops =
   let outlined = outlined uops in
   let declare callee =
     match arg callee with
-    | Custom_function f -> strf "extern void %s();" f.name
+    | Native (Symbol code) -> strf "extern void %s();" code
     | _ ->
         let _, lines, bufs, _ = render_uops l (src callee) in
         let params =

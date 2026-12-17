@@ -1,4 +1,4 @@
-0 Ops.CUSTOM_FUNCTION dtypes.void [] CustomFunction(name="sym")
+0 Ops.NATIVE dtypes.void [] NativeInfo(code="sym")
 1 Ops.CONST dtypes.weakint [] 1
 2 Ops.PARAM dtypes.i32 [1] ParamArg(slot=0, dtype=dtypes.i32)
 3 Ops.CONST dtypes.weakint [] 0

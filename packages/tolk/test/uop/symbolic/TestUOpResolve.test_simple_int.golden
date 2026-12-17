@@ -1,0 +1,7 @@
+0 Ops.CONST dtypes.weakint [] 4
+1 Ops.STACK dtypes.weakint [0, 0]
+2 Ops.NATIVE dtypes.weakint [1] NativeInfo(code="simplify")
+3 Ops.CAST dtypes.i32 [0] dtypes.i32
+4 Ops.SINK dtypes.void [2, 3, 3]
+5 Ops.SINK dtypes.void [4]
+

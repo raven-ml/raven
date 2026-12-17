@@ -81,7 +81,7 @@ let under_lane_gate =
       Ops.store ~gate:O.(l < int 3) (Ops.index acc [ int 0 ]) (i32 1))
 
 (* Custom code, called with a register buffer it may write. *)
-let custom = Ops.custom_function ~dtype:Int32 ~fmt:true "f()" []
+let custom = Ops.native ~returns:(Ops.Scalar Int32) (Ops.Format "f()")
 
 let called_on =
   register_written 36 (fun acc -> Ops.call ~inline:true custom [ acc ])
@@ -126,8 +126,7 @@ let varying_values =
     ("a thread index named lidx", Ops.special (Int ls) "lidx0");
     ("a tensor core's product", product);
     ("custom code", Ops.call ~inline:true custom []);
-    ( "an instruction",
-      Ops.v Op.Ins ~arg:(Code { code = "s_nop"; dtype = Int32 }) );
+    ("an instruction", Ops.ins ~dtype:Int32 (Ops.int 0) "s_nop" []);
     ("a loop's index of a varying bound", serial O.(l + int 1) 8);
     ( "a sum over a loop of a varying bound",
       Ops.reduce (ld x g) Add [ serial O.(l + int 1) 9 ] );

@@ -1522,8 +1522,10 @@ let rewriting =
         ~id:(fun (what, _, _) -> what)
         modes
         (fun (_, pass, rules) ->
-          let staged = Ops.bufferize (fvar "a") [] in
-          let call = Ops.call (Ops.custom_function "f" [ staged ]) [] in
+          let staged = Ops.stage (fvar "a") [] in
+          let call =
+            Ops.call (Ops.native ~returns:(Ops.Like staged) (Ops.Symbol "f")) []
+          in
           equal uop (Ops.sink [ call ])
             (substituted rules pass [ (staged, call) ] (Ops.sink [ staged ])));
       cases "a body is rewritten only under Enter, its arguments always"
@@ -1536,15 +1538,23 @@ let rewriting =
              ])
            modes)
         (fun (_, pass, rules, calls, body) ->
-          let call = Ops.call (Ops.custom_function "f" [ three ]) [ three ] in
+          let call =
+            Ops.call
+              (Ops.native ~returns:(Ops.Like three) (Ops.Symbol "f"))
+              [ three ]
+          in
           equal uop
-            (Ops.call (Ops.custom_function "f" [ body ]) [ four ])
+            (Ops.call
+               (Ops.native ~returns:(Ops.Like body) (Ops.Symbol "f"))
+               [ four ])
             (substituted ~calls rules pass [ (three, four) ] call));
       cases "a body shared with a sibling is left alone, the sibling rewritten"
         ~id:(fun (what, _, _) -> what)
         modes
         (fun (_, pass, rules) ->
-          let call = Ops.call (Ops.custom_function "f" [ three ]) [] in
+          let call =
+            Ops.call (Ops.native ~returns:(Ops.Like three) (Ops.Symbol "f")) []
+          in
           equal (pair uop uop)
             (Ops.sink [ call; four ], Ops.sink [ four; call ])
             ( substituted rules pass [ (three, four) ] (Ops.sink [ call; three ]),
@@ -1586,15 +1596,16 @@ let rewriting =
           let pairs, u = input () in
           rejects (fun () -> substituted rules Fixed_point pairs u));
       test "rejects a call whose argument depends on the call" (fun () ->
-          let staged = Ops.bufferize (fvar "a") [] in
+          let staged = Ops.stage (fvar "a") [] in
           let m =
             Pm.v (fun () ->
                 [
                   Pm.rule (P.op ~name:"x" Op.Stage) (fun m ->
                       Some
                         (Ops.call
-                           (Ops.custom_function "f"
-                              [ Shape.param_like (m "x") 0 ])
+                           (Ops.native
+                              ~returns:(Ops.Like (Shape.param_like (m "x") 0))
+                              (Ops.Symbol "f"))
                            [ m "x" ]));
                 ])
           in
@@ -1715,9 +1726,15 @@ let substituting =
          ])
         (fun (_, (calls, body, arg)) ->
           let three = Ops.int 3 and four = Ops.int 4 in
-          let call = Ops.call (Ops.custom_function "f" [ three ]) [ three ] in
+          let call =
+            Ops.call
+              (Ops.native ~returns:(Ops.Like three) (Ops.Symbol "f"))
+              [ three ]
+          in
           equal uop
-            (Ops.call (Ops.custom_function "f" [ body ]) [ arg ])
+            (Ops.call
+               (Ops.native ~returns:(Ops.Like body) (Ops.Symbol "f"))
+               [ arg ])
             (Ops.substitute ~calls ~pass:Fixed_point call [ (three, four) ]));
       prop "is idempotent when no replacement holds a replaced node"
         Nodes.gen_recipe (fun r ->
@@ -1748,9 +1765,13 @@ let assumings =
             Ops.O.(r + int 4)
             (Ops.assuming Ops.O.(r + n) [ (n, Ops.int 4) ]));
       test "leaves a call's body alone" (fun () ->
-          let call = Ops.call (Ops.custom_function "f" [ n ]) [ n ] in
+          let call =
+            Ops.call (Ops.native ~returns:(Ops.Like n) (Ops.Symbol "f")) [ n ]
+          in
           equal uop
-            (Ops.call (Ops.custom_function "f" [ n ]) [ Ops.int 4 ])
+            (Ops.call
+               (Ops.native ~returns:(Ops.Like n) (Ops.Symbol "f"))
+               [ Ops.int 4 ])
             (Ops.assuming call [ (n, Ops.int 4) ]));
     ]
 

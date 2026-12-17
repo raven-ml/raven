@@ -1,4 +1,4 @@
-0 Ops.CUSTOM_FUNCTION dtypes.void [] CustomFunction(name="sym")
+0 Ops.NATIVE dtypes.void [] NativeInfo(code="sym")
 1 Ops.CONST dtypes.bool [] True
 2 Ops.CONST dtypes.weakfloat [] 0.0
 3 Ops.STACK dtypes.void []
@@ -7,20 +7,22 @@
 6 Ops.CAST dtypes.f16 [2] dtypes.f16
 7 Ops.SINK dtypes.void [0, 5, 6]
 8 Ops.CONST dtypes.weakint [] 0
-9 Ops.CUSTOM_FUNCTION dtypes.void [8, 8] CustomFunction(name="sym")
-10 Ops.PARAM dtypes.i32 [3] ParamArg(slot=-1, dtype=dtypes.i32, vmin_vmax=(0, 3), name="i", addrspace=AddrSpace.ALU)
-11 Ops.WHERE dtypes.i32 [1, 8, 10]
-12 Ops.CAST dtypes.i32 [8] dtypes.i32
-13 Ops.SINK dtypes.void [9, 11, 12]
-14 Ops.CONST dtypes.bool [] False
-15 Ops.WHERE dtypes.f16 [14, 2, 4]
-16 Ops.SINK dtypes.void [0, 15, 4]
-17 Ops.CUSTOM_FUNCTION dtypes.void [14, 1] CustomFunction(name="sym")
-18 Ops.CONST dtypes.bool [] Invalid
-19 Ops.WHERE dtypes.weakfloat [14, 2, 18]
-20 Ops.SINK dtypes.void [17, 19, 18]
-21 Ops.CONST dtypes.weakfloat [] 1.0
-22 Ops.WHERE dtypes.weakfloat [1, 2, 21]
-23 Ops.SINK dtypes.void [0, 22, 2]
-24 Ops.SINK dtypes.void [7, 13, 16, 20, 23]
+9 Ops.STACK dtypes.weakint [8, 8]
+10 Ops.NATIVE dtypes.weakint [9] NativeInfo(code="sym")
+11 Ops.PARAM dtypes.i32 [3] ParamArg(slot=-1, dtype=dtypes.i32, vmin_vmax=(0, 3), name="i", addrspace=AddrSpace.ALU)
+12 Ops.WHERE dtypes.i32 [1, 8, 11]
+13 Ops.CAST dtypes.i32 [8] dtypes.i32
+14 Ops.SINK dtypes.void [10, 12, 13]
+15 Ops.CONST dtypes.bool [] False
+16 Ops.WHERE dtypes.f16 [15, 2, 4]
+17 Ops.SINK dtypes.void [0, 16, 4]
+18 Ops.STACK dtypes.bool [15, 1]
+19 Ops.NATIVE dtypes.bool [18] NativeInfo(code="sym")
+20 Ops.CONST dtypes.bool [] Invalid
+21 Ops.WHERE dtypes.weakfloat [15, 2, 20]
+22 Ops.SINK dtypes.void [19, 21, 20]
+23 Ops.CONST dtypes.weakfloat [] 1.0
+24 Ops.WHERE dtypes.weakfloat [1, 2, 23]
+25 Ops.SINK dtypes.void [0, 24, 2]
+26 Ops.SINK dtypes.void [7, 14, 17, 22, 25]
 

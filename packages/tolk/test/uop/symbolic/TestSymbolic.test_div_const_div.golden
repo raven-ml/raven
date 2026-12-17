@@ -1,52 +1,56 @@
 0 Ops.CONST dtypes.weakint [] 0
 1 Ops.CONST dtypes.weakint [] 31
-2 Ops.CUSTOM_FUNCTION dtypes.void [0, 1] CustomFunction(name="sym")
-3 Ops.STACK dtypes.void []
-4 Ops.PARAM dtypes.weakint [3] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(0, 124), name="a", addrspace=AddrSpace.ALU)
-5 Ops.CONST dtypes.weakint [] 2
-6 Ops.DIV dtypes.weakint [4, 5]
-7 Ops.CONST dtypes.weakint [] 1
-8 Ops.ADD dtypes.weakint [6, 7]
-9 Ops.DIV dtypes.weakint [8, 5]
-10 Ops.ADD dtypes.weakint [4, 5]
-11 Ops.CONST dtypes.weakint [] 4
-12 Ops.DIV dtypes.weakint [10, 11]
-13 Ops.SINK dtypes.void [2, 9, 12]
-14 Ops.CONST dtypes.weakint [] 124
-15 Ops.CUSTOM_FUNCTION dtypes.void [0, 14] CustomFunction(name="simplify")
-16 Ops.SINK dtypes.void [15, 4, 4]
-17 Ops.CUSTOM_FUNCTION dtypes.void [0, 1] CustomFunction(name="commutative")
-18 Ops.SINK dtypes.void [17, 12, 12]
-19 Ops.CUSTOM_FUNCTION dtypes.void [0, 1] CustomFunction(name="simplify")
-20 Ops.SINK dtypes.void [19, 12, 12]
-21 Ops.CONST dtypes.weakint [] -32
-22 Ops.CONST dtypes.weakint [] -1
-23 Ops.CUSTOM_FUNCTION dtypes.void [21, 22] CustomFunction(name="sym")
-24 Ops.MUL dtypes.weakint [4, 22]
-25 Ops.DIV dtypes.weakint [24, 5]
-26 Ops.MUL dtypes.weakint [7, 22]
-27 Ops.ADD dtypes.weakint [25, 26]
-28 Ops.DIV dtypes.weakint [27, 5]
-29 Ops.ADD dtypes.weakint [24, 5]
-30 Ops.DIV dtypes.weakint [29, 11]
-31 Ops.ADD dtypes.weakint [30, 22]
-32 Ops.SINK dtypes.void [23, 28, 31]
-33 Ops.CUSTOM_FUNCTION dtypes.void [21, 22] CustomFunction(name="commutative")
-34 Ops.SINK dtypes.void [33, 31, 31]
-35 Ops.CUSTOM_FUNCTION dtypes.void [21, 22] CustomFunction(name="simplify")
-36 Ops.SINK dtypes.void [35, 31, 31]
-37 Ops.CONST dtypes.weakint [] -26
-38 Ops.CONST dtypes.weakint [] 5
-39 Ops.CUSTOM_FUNCTION dtypes.void [37, 38] CustomFunction(name="sym")
-40 Ops.CONST dtypes.weakint [] 10
-41 Ops.ADD dtypes.weakint [25, 40]
-42 Ops.DIV dtypes.weakint [41, 5]
-43 Ops.DIV dtypes.weakint [24, 11]
-44 Ops.ADD dtypes.weakint [43, 38]
-45 Ops.SINK dtypes.void [39, 42, 44]
-46 Ops.CUSTOM_FUNCTION dtypes.void [37, 38] CustomFunction(name="commutative")
-47 Ops.SINK dtypes.void [46, 44, 44]
-48 Ops.CUSTOM_FUNCTION dtypes.void [37, 38] CustomFunction(name="simplify")
-49 Ops.SINK dtypes.void [48, 44, 44]
-50 Ops.SINK dtypes.void [13, 16, 18, 20, 32, 34, 36, 45, 47, 49]
+2 Ops.STACK dtypes.weakint [0, 1]
+3 Ops.NATIVE dtypes.weakint [2] NativeInfo(code="sym")
+4 Ops.STACK dtypes.void []
+5 Ops.PARAM dtypes.weakint [4] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(0, 124), name="a", addrspace=AddrSpace.ALU)
+6 Ops.CONST dtypes.weakint [] 2
+7 Ops.DIV dtypes.weakint [5, 6]
+8 Ops.CONST dtypes.weakint [] 1
+9 Ops.ADD dtypes.weakint [7, 8]
+10 Ops.DIV dtypes.weakint [9, 6]
+11 Ops.ADD dtypes.weakint [5, 6]
+12 Ops.CONST dtypes.weakint [] 4
+13 Ops.DIV dtypes.weakint [11, 12]
+14 Ops.SINK dtypes.void [3, 10, 13]
+15 Ops.CONST dtypes.weakint [] 124
+16 Ops.STACK dtypes.weakint [0, 15]
+17 Ops.NATIVE dtypes.weakint [16] NativeInfo(code="simplify")
+18 Ops.SINK dtypes.void [17, 5, 5]
+19 Ops.NATIVE dtypes.weakint [2] NativeInfo(code="commutative")
+20 Ops.SINK dtypes.void [19, 13, 13]
+21 Ops.NATIVE dtypes.weakint [2] NativeInfo(code="simplify")
+22 Ops.SINK dtypes.void [21, 13, 13]
+23 Ops.CONST dtypes.weakint [] -32
+24 Ops.CONST dtypes.weakint [] -1
+25 Ops.STACK dtypes.weakint [23, 24]
+26 Ops.NATIVE dtypes.weakint [25] NativeInfo(code="sym")
+27 Ops.MUL dtypes.weakint [5, 24]
+28 Ops.DIV dtypes.weakint [27, 6]
+29 Ops.MUL dtypes.weakint [8, 24]
+30 Ops.ADD dtypes.weakint [28, 29]
+31 Ops.DIV dtypes.weakint [30, 6]
+32 Ops.ADD dtypes.weakint [27, 6]
+33 Ops.DIV dtypes.weakint [32, 12]
+34 Ops.ADD dtypes.weakint [33, 24]
+35 Ops.SINK dtypes.void [26, 31, 34]
+36 Ops.NATIVE dtypes.weakint [25] NativeInfo(code="commutative")
+37 Ops.SINK dtypes.void [36, 34, 34]
+38 Ops.NATIVE dtypes.weakint [25] NativeInfo(code="simplify")
+39 Ops.SINK dtypes.void [38, 34, 34]
+40 Ops.CONST dtypes.weakint [] -26
+41 Ops.CONST dtypes.weakint [] 5
+42 Ops.STACK dtypes.weakint [40, 41]
+43 Ops.NATIVE dtypes.weakint [42] NativeInfo(code="sym")
+44 Ops.CONST dtypes.weakint [] 10
+45 Ops.ADD dtypes.weakint [28, 44]
+46 Ops.DIV dtypes.weakint [45, 6]
+47 Ops.DIV dtypes.weakint [27, 12]
+48 Ops.ADD dtypes.weakint [47, 41]
+49 Ops.SINK dtypes.void [43, 46, 48]
+50 Ops.NATIVE dtypes.weakint [42] NativeInfo(code="commutative")
+51 Ops.SINK dtypes.void [50, 48, 48]
+52 Ops.NATIVE dtypes.weakint [42] NativeInfo(code="simplify")
+53 Ops.SINK dtypes.void [52, 48, 48]
+54 Ops.SINK dtypes.void [14, 18, 20, 22, 35, 37, 39, 49, 51, 53]
 

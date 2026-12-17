@@ -1,6 +1,6 @@
-0 Ops.CUSTOM_FUNCTION dtypes.void [] CustomFunction(name="sym")
+0 Ops.NATIVE dtypes.void [] NativeInfo(code="sym")
 1 Ops.NOOP dtypes.void []
-2 Ops.RANGE dtypes.void [1] (AxisType.WEAK, 0)
+2 Ops.RANGE dtypes.void [1] (AxisType.LOOP, 0)
 3 Ops.CONST dtypes.bool [] False
 4 Ops.BACKEDGE dtypes.void [1, 2, 3]
 5 Ops.SINK dtypes.void [0, 4, 4]

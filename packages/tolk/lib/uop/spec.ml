@@ -114,10 +114,9 @@ let shape_equal s0 s1 = List.equal Sint.equal s0 s1
 (* Storage has one source, its size. *)
 let size_only u = List.compare_length_with (src u) 1 = 0
 
-(* Construction gives CONST, CAST, BITCAST, PARAM, BUFFER, ALLOC,
-   CUSTOM_FUNCTION and INS the argument their type comes from, and a CONST the
-   type of its value, so the rules check only the arguments construction leaves
-   free. *)
+(* Construction gives CONST, CAST, BITCAST, PARAM, BUFFER, ALLOC and EXTERN the
+   argument their type comes from, and a CONST the type of its value, so the
+   rules check only the arguments construction leaves free. *)
 
 let memory = Upat.or_casted (pat [ Op.Index; Op.Shrink ] ~name:"uidx")
 
@@ -306,7 +305,6 @@ let shared : t =
                              Index;
                              After;
                              Bitcast;
-                             Ins;
                              Const;
                              Cast;
                              Noop;
@@ -324,8 +322,11 @@ let shared : t =
         (fun x ->
           (shape_opt x = Some [] || addrspace x = Some Dtype.Alu)
           && not (Dtype.equal (dtype x) Dtype.Void));
-      check (pat [ Op.Custom_function ] ~allow_any_len:true ~name:"x") "x"
-        (fun x -> match arg x with Custom_function _ -> true | _ -> false);
+      (* Native code's one source, if any, states the type and shape it
+         returns. *)
+      check (pat [ Op.Native ] ~allow_any_len:true ~name:"x") "x" (fun x ->
+          (match arg x with Native _ -> true | _ -> false)
+          && List.compare_length_with (src x) 1 <= 0);
       check
         (pat [ Op.Call ]
            ~src:[ Upat.v ~op:opaque_call_bodies () ]
@@ -333,7 +334,6 @@ let shared : t =
         "x"
         (fun x -> match arg x with Call _ -> args_fit x | _ -> false);
       accept (pat [ Op.Barrier ] ~dtype:[ Dtype.Void ]);
-      accept (pat [ Op.Ins ]);
       (* A store's value matches its target's dtype. *)
       decide
         (pat [ Op.Store ] ~src:[ Upat.var "t"; Upat.var "v" ]
@@ -409,6 +409,18 @@ let tensor : t =
              && (Option.is_none p.device
                 || (addrspace buf = Some Dtype.Global && is_device p.device))
              && size_only buf);
+         (* Storage or a variable from outside a function, which its caller
+            binds: no value is bound to it here. *)
+         check
+           (pat [ Op.Extern ] ~src:[ p_size ] ~allow_any_len:true ~name:"x")
+           "x"
+           (fun x ->
+             let p = param_arg_of x in
+             Option.is_none p.bound
+             &&
+             match addrspace x with
+             | Some Dtype.Global -> is_device p.device
+             | a -> a = Some Dtype.Alu && Option.is_none p.device);
          decide
            (pat [ Op.Param ] ~src:[ pat [ Op.Stack ] ~src:[] ] ~name:"buf")
            "buf"
@@ -606,11 +618,15 @@ let kernel_graph : t =
       accept (pat [ Op.Const ] ~src:[]);
       accept (pat [ Op.Cast ] ~src:[ pat [ Op.Const ] ~src:[] ]);
       decide (pat [ Op.Stack ] ~name:"s") "s" (fun s ->
-          if List.for_all (fun x -> op x = Op.Param || loop_bound x) (src s)
+          if
+            List.for_all
+              (fun x -> op x = Op.Param || op x = Op.Extern || loop_bound x)
+              (src s)
           then Some true
           else None);
       accept (pat [ Op.Param ] ~src:[ p_size ]);
       accept (pat [ Op.Param ] ~src:[ p_size; pat [ Op.Param; Op.After ] ]);
+      accept (pat [ Op.Extern ] ~src:[ p_size ] ~allow_any_len:true);
       check (pat [ Op.Buffer ] ~src:[ p_size ] ~allow_any_len:true ~name:"x") "x"
         (fun x ->
           size_only x

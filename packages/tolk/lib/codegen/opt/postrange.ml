@@ -1296,7 +1296,7 @@ let fixes_threads u =
   | (Op.Param | Op.Buffer | Op.Alloc), Param p -> p.addrspace = Dtype.Local
   | (Op.Barrier | Op.Wmma), _ -> true
   | Op.Call, _ -> (
-      match arg (body u) with Custom_function f -> f.fmt | _ -> false)
+      match arg (body u) with Native (Format _) -> true | _ -> false)
   | _ -> false
 
 (* Whether the builder of [ast], or of a body it calls, fixed its threads. *)
@@ -1449,7 +1449,7 @@ let apply_opts ?beam ~hand_coded ast ren =
              serial (D340). *)
           let workgroup_stage u =
             match (op u, arg u) with
-            | Op.Stage, Bufferize o -> o.addrspace = Dtype.Local
+            | Op.Stage, Stage o -> o.addrspace = Dtype.Local
             | _ -> false
           in
           if

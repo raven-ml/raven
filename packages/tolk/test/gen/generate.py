@@ -118,7 +118,7 @@ def correctly_rounded_powers(ops):
 class MetalCompilerModule(importlib.abc.Loader):
     def create_module(self, spec): return None
     def exec_module(self, module):
-        from tinygrad.device import Compiler, CompileError
+        from tinygrad.renderer import Compiler, CompileError
         class MetalCompiler(Compiler):
             def __init__(self): super().__init__("compile_metal_direct")
             def compile(self, src): raise CompileError("no golden compiles for Metal")
@@ -128,7 +128,7 @@ def no_server(device):
     device.Compiler.server = lambda self, *args: None
 
 def no_nvrtc(compiler_cuda):
-    from tinygrad.device import Compiler, CompileError
+    from tinygrad.renderer import Compiler, CompileError
     def __init__(self, arch, ptx=True, cache_key="cuda"):
         self.ptx, self.arch = ptx, arch
         Compiler.__init__(self, f"compile_{cache_key}_{arch}")

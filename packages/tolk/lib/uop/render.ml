@@ -38,12 +38,12 @@ let uops_colors =
       (Index, "CEF9B7");
       (Stack, "D8F9E4");
       (Wmma, "efefc0");
-      (Ins, "eec4ff");
       (Threefry, "ffff80");
       (Buffer, "B0BDFF");
+      (Extern, "7FA8D8");
       (Getaddr, "9DB1F0");
       (Copy, "ff90c0");
-      (Custom_function, "bf71b6");
+      (Native, "bf71b6");
       (Call, "00B7C8");
       (Param, "14686F");
       (Source, "c0c0c0");

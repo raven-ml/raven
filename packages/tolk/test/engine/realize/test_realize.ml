@@ -71,7 +71,7 @@ let storage ?(device = "CPU") ?(dtype = Dtype.Float32) n =
   Ops.new_buffer device n dtype
 
 let linear calls = Ops.v Linear ~src:calls
-let custom_call args = Ops.call (Ops.custom_function "f" []) args
+let custom_call args = Ops.call (Ops.native (Ops.Symbol "f")) args
 
 let program_info prg =
   match Ops.arg prg with

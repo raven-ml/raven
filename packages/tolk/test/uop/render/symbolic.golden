@@ -25,7 +25,7 @@
 24 Ops.CONST dtypes.weakint [] 1
 25 Ops.CAST dtypes.i32 [24] dtypes.i32
 26 Ops.AFTER dtypes.i32 [25, 23]
-27 Ops.RANGE dtypes.i32 [26] (AxisType.WEAK, 0)
+27 Ops.RANGE dtypes.i32 [26] (AxisType.LOOP, 0)
 28 Ops.PARAM dtypes.f32 [14] ParamArg(slot=1, dtype=dtypes.f32)
 29 Ops.ADD dtypes.weakint [4, 14]
 30 Ops.PAD dtypes.f32 [28, 2, 29]

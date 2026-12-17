@@ -171,9 +171,11 @@ let kinds =
     Ops.v ~arg:(String "a\"b\\c\nd\te\x00\xc3\xa9") Source;
     Ops.v ~arg:(Bytes "\x7fELF\x00") Binary;
     Ops.v ~src:[ x ] ~arg:(String "kernargs") Linear;
-    Ops.call (Ops.custom_function ~dtype:Float32 ~fmt:true "{0}+1" []) [ x ];
+    Ops.call
+      (Ops.native ~returns:(Ops.Scalar Float32) (Ops.Format "{0}+1"))
+      [ x ];
     Ops.v ~src:[ buffer ]
-      ~arg:(Bufferize { device = Some "CPU"; addrspace = Local; keep = Whole })
+      ~arg:(Stage { device = Some "CPU"; addrspace = Local; keep = Whole })
       Stage;
     Ops.sink
       ~kernel:
@@ -193,14 +195,7 @@ let kinds =
     Ops.v
       ~src:[ Ops.sink [ x ]; buffer ]
       ~arg:
-        (Call
-           {
-             name = Some "f";
-             precompile = true;
-             inline = false;
-             loop = false;
-             write = [];
-           })
+        (Call { precompile = true; inline = false; loop = false; write = [] })
       Call;
     Ops.v ~src:[ half; half; x ]
       ~arg:
@@ -218,8 +213,7 @@ let kinds =
       Wmma;
     (* The two rare covers below. *)
     Ops.v ~src:[ buffer ]
-      ~arg:
-        (Bufferize { device = Some "CPU"; addrspace = Global; keep = Argument })
+      ~arg:(Stage { device = Some "CPU"; addrspace = Global; keep = Argument })
       Stage;
     Ops.v
       ~src:[ Ops.size_src None ]
@@ -237,9 +231,7 @@ let holds_nan = function `Float x -> Float.is_nan x | _ -> false
    graph, so two graphs of one text are one graph. *)
 let reads_back u =
   cover "a stage of a custom kernel's argument"
-    (match Ops.arg u with
-    | Bufferize { keep = Argument; _ } -> true
-    | _ -> false);
+    (match Ops.arg u with Stage { keep = Argument; _ } -> true | _ -> false);
   cover "a parameter holding a NaN"
     (match Ops.arg u with
     | Param { vmin_vmax; bound; _ } ->

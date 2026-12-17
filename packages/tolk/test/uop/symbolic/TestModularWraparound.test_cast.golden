@@ -1,9 +1,10 @@
 0 Ops.CONST dtypes.weakint [] 214
-1 Ops.CUSTOM_FUNCTION dtypes.void [0, 0] CustomFunction(name="simplify")
-2 Ops.CONST dtypes.weakint [] 2882344918
-3 Ops.CAST dtypes.u32 [2] dtypes.u32
-4 Ops.CAST dtypes.u8 [3] dtypes.u8
-5 Ops.CAST dtypes.u8 [0] dtypes.u8
-6 Ops.SINK dtypes.void [1, 4, 5]
-7 Ops.SINK dtypes.void [6]
+1 Ops.STACK dtypes.weakint [0, 0]
+2 Ops.NATIVE dtypes.weakint [1] NativeInfo(code="simplify")
+3 Ops.CONST dtypes.weakint [] 2882344918
+4 Ops.CAST dtypes.u32 [3] dtypes.u32
+5 Ops.CAST dtypes.u8 [4] dtypes.u8
+6 Ops.CAST dtypes.u8 [0] dtypes.u8
+7 Ops.SINK dtypes.void [2, 5, 6]
+8 Ops.SINK dtypes.void [7]
 

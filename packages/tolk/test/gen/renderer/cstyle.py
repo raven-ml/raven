@@ -85,7 +85,7 @@ def tensors(build, opts=None, index=None):
     the kernel at `index` among them, linearized by the case's renderer, with
     `opts` in place of the heuristic's if given."""
     def make(ren):
-        lin, _ = Tensor.linear_with_vars(*build())
+        lin, _ = Tensor.linear_with_externs(*build())
         asts = [c.src[0] for c in lin.src if c.op is Ops.CALL and c.src[0].op is Ops.SINK]
         (ast,) = asts if index is None else [asts[index]]
         if opts is not None: ast = ast.replace(arg=replace(ast.arg, opts_to_apply=tuple(opts)))
@@ -216,13 +216,13 @@ def call_out():
     """A call of the symbol frexp that writes C[0] through its pointer, from
     device/cpu/test_call.py."""
     C = UOp.param(0, dtypes.int, 2)
-    call = UOp.custom_function("frexp", dtype=dtypes.float64).call(UOp.const(8.0, dtypes.float64), C[0])
+    call = UOp.native("frexp", dtype=dtypes.float64).call(UOp.const(8.0, dtypes.float64), C[0])
     return C.after(call)[1].store(C.after(call)[0].load() + 1).sink(arg=KernelInfo(name="call_out"))
 
 
 def call_ret():
     C = UOp.param(0, dtypes.int, 1)
-    val = UOp.custom_function("sqrt", dtype=dtypes.float64).call(UOp.const(16.0, dtypes.float64))
+    val = UOp.native("sqrt", dtype=dtypes.float64).call(UOp.const(16.0, dtypes.float64))
     return C[0].store(val.cast(dtypes.int) * 2).sink(arg=KernelInfo(name="call_ret"))
 
 
@@ -230,7 +230,7 @@ def call_stack():
     """A call whose argument is the address of a register, from
     null/test_call.py."""
     slot = UOp.placeholder((1,), dtypes.uint32, addrspace=AddrSpace.REG)
-    return UOp.custom_function("callback").call(slot[0]) \
+    return UOp.native("callback").call(slot[0]) \
         .sink(arg=KernelInfo("call_stack"))
 
 
@@ -243,8 +243,8 @@ def custom(ren):
     a, b = UOp.param(0, dtypes.float, 4), UOp.param(1, dtypes.float, 4)
     r = UOp.range(4, 0, AxisType.LOOP)
     val = b.index(r).load()
-    inline = UOp.custom_function(magnitude, dtype=dtypes.float, fmt=True).call(val, inline=True)
-    named = UOp.custom_function(maximum, dtype=dtypes.float, fmt=True).call(inline, val)
+    inline = UOp.native(magnitude, dtype=dtypes.float, fmt=True).call(val, inline=True)
+    named = UOp.native(maximum, dtype=dtypes.float, fmt=True).call(inline, val)
     return a.index(r).store(named).end(r).sink(arg=KernelInfo(name="custom"))
 
 

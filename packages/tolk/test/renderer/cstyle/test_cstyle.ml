@@ -423,7 +423,7 @@ let custom code =
   let operands = [ Ops.load (at 1) []; Ops.load (at 2) [] ] in
   let value =
     Ops.call ~inline:true
-      (Ops.custom_function ~dtype:Float32 ~fmt:true code [])
+      (Ops.native ~returns:(Ops.Scalar Float32) (Ops.Format code))
       operands
   in
   render clang (Ops.toposort ~calls:Enter (Ops.sink [ Ops.store (at 0) value ]))

@@ -12,7 +12,7 @@ UOp(Ops.LOAD, arg=None, src=(
   UOp(Ops.INDEX, arg=None, src=(
     UOp(Ops.PARAM, arg=ParamArg(1, dtypes.f32), src=(
       UOp(Ops.CONST, arg=32, src=()),)),
-    UOp(Ops.RANGE, arg=(AxisType.WEAK, 0), src=(
+    UOp(Ops.RANGE, arg=(AxisType.LOOP, 0), src=(
       UOp(Ops.CONST, arg=4, src=()),)),)),
   UOp(Ops.CAST, arg=dtypes.f32, src=(
     UOp(Ops.CONST, arg=ConstFloat(0.0), src=()),)),))

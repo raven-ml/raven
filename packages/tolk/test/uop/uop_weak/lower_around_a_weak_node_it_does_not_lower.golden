@@ -1,11 +1,12 @@
 0 Ops.STACK dtypes.void []
-1 Ops.CUSTOM_FUNCTION dtypes.weakint [0] CustomFunction(name="n", dtype=dtypes.weakint, fmt=True)
-2 Ops.CALL dtypes.weakint [1] CallInfo(inline=True)
-3 Ops.CONST dtypes.weakint [] 1
-4 Ops.ADD dtypes.weakint [2, 3]
-5 Ops.SINK dtypes.void [4]
-6 Ops.CAST dtypes.i32 [3] dtypes.i32
-7 Ops.ADD dtypes.i32 [2, 6]
-8 Ops.SINK dtypes.void [7]
-9 Ops.SINK dtypes.void [5, 8]
+1 Ops.PARAM dtypes.weakint [0] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(0, 4), name="w", addrspace=AddrSpace.ALU)
+2 Ops.NATIVE dtypes.weakint [1] NativeInfo(code="n", fmt=True)
+3 Ops.CALL dtypes.weakint [2] CallInfo(inline=True)
+4 Ops.CONST dtypes.weakint [] 1
+5 Ops.ADD dtypes.weakint [3, 4]
+6 Ops.SINK dtypes.void [5]
+7 Ops.CAST dtypes.i32 [4] dtypes.i32
+8 Ops.ADD dtypes.i32 [3, 7]
+9 Ops.SINK dtypes.void [8]
+10 Ops.SINK dtypes.void [6, 9]
 

@@ -1272,8 +1272,8 @@ let two_outputs drawn =
 
 let removable_stage u =
   match Ops.arg u with
-  | Bufferize { keep = Whole; _ } -> false
-  | Bufferize _ -> Ops.op u = Op.Stage
+  | Stage { keep = Whole; _ } -> false
+  | Stage _ -> Ops.op u = Op.Stage
   | _ -> false
 
 let own_ranges =
@@ -1326,10 +1326,10 @@ let own_ranges =
 
 let loop n id = Ops.range ~axis_type:Loop (Int n) [ id ]
 
-let whole : Ops.bufferize_opts =
+let whole : Ops.stage_opts =
   { device = Some cpu; addrspace = Global; keep = Whole }
 
-let removable : Ops.bufferize_opts = { whole with keep = Removable }
+let removable : Ops.stage_opts = { whole with keep = Removable }
 
 (* The storage of slot 1: 256 floats. *)
 let source () = Shape.param ~device:cpu ~shape:[ Int 256 ] 1 Float32
@@ -1349,9 +1349,7 @@ let needless =
       (* A materialisation, which no pass inlines, of a constant. *)
       test "a stage of a constant is the constant" (fun () ->
           let s =
-            Ops.bufferize ~opts:whole
-              (Ops.float ~dtype:Float32 2.)
-              [ loop 16 0 ]
+            Ops.stage ~opts:whole (Ops.float ~dtype:Float32 2.) [ loop 16 0 ]
           in
           let sink = store_each (fun i -> Ops.index s [ i ]) in
           equal (list int) []
@@ -1362,7 +1360,7 @@ let needless =
         (fun () ->
           let s = loop 16 0 in
           let staged =
-            Ops.bufferize ~opts:whole (Ops.index (source ()) [ s ]) [ s ]
+            Ops.stage ~opts:whole (Ops.index (source ()) [ s ]) [ s ]
           in
           let sink = store_each (fun i -> Ops.index staged [ i ]) in
           equal (list int) []
@@ -1816,7 +1814,7 @@ let sum_reads ?(cores = Cores.host) reads =
    of [source] at [s]. *)
 let staged ?(size = Ops.Int 32) v =
   let s = Ops.range ~axis_type:Loop size [ 0 ] in
-  Ops.bufferize ~opts:removable (v (Ops.index (source ()) [ s ])) [ s ]
+  Ops.stage ~opts:removable (v (Ops.index (source ()) [ s ])) [ s ]
 
 (* The chain of [n] copied nodes, [n] even. *)
 let chain_of n = chain ((n / 2) - 1)
@@ -1881,13 +1879,13 @@ let copies =
       test "reads of a stage sharing a range are not the other's" (fun () ->
           let s = loop 48 0 and t = loop 2 1 in
           let a =
-            Ops.bufferize ~opts:removable
+            Ops.stage ~opts:removable
               (chain 20 (Ops.index (source ()) [ Ops.O.((s * int 2) + t) ]))
               [ s; t ]
           in
           let b =
             let x = Ops.index (source ()) [ s ] in
-            Ops.bufferize ~opts:removable Ops.O.(x * x) [ s ]
+            Ops.stage ~opts:removable Ops.O.(x * x) [ s ]
           in
           let reads i =
             Ops.index a [ i; Ops.O.int 0 ]
@@ -1959,7 +1957,7 @@ let recomputation =
           let s = Ops.range ~axis_type:Loop (Int 32) [ 0 ] in
           let v = chain_of (past 8) (Ops.cast s Float32) in
           equal (list int) [ 32 ]
-            (new_storage (windows (Ops.bufferize ~opts:removable v [ s ]))));
+            (new_storage (windows (Ops.stage ~opts:removable v [ s ]))));
       (* Each window computes the copied nodes 8 times an element, and the two
          16 times. *)
       test "two windowed reads of a stage add up" (fun () ->
@@ -1982,7 +1980,7 @@ let recomputation =
         (fun () ->
           let b = Ops.range ~axis_type:Loop (Int 4) [ 2 ] and s = loop 32 0 in
           let v =
-            Ops.bufferize ~opts:removable
+            Ops.stage ~opts:removable
               (chain_of (past 8) (Ops.index (source ()) [ s ]))
               [ b; s ]
           in
@@ -2007,7 +2005,7 @@ let recomputation =
         (fun () ->
           let a = staged (chain_of (past 8)) and s = loop 32 1 in
           let b =
-            Ops.bufferize ~opts:removable
+            Ops.stage ~opts:removable
               Ops.O.(Ops.index a [ s ] + Ops.index (source ()) [ s ])
               [ s ]
           in
@@ -2028,7 +2026,7 @@ let recomputation =
       test "a view of storage read past the budget is inlined" (fun () ->
           let s = loop 216 0 in
           let flipped = Ops.index (source ()) [ Ops.O.(int 255 - s) ] in
-          let v = Ops.bufferize ~opts:removable flipped [ s ] in
+          let v = Ops.stage ~opts:removable flipped [ s ] in
           equal (list int) [] (new_storage (read_200 v)));
       (* A position loaded from storage is computed: 200 reads copy the load of
          [positions] and its conversion 199 times past the first. *)
@@ -2036,14 +2034,14 @@ let recomputation =
         (fun () ->
           let s = loop 216 0 in
           let gathered = Ops.index (source ()) [ loaded_at s ] in
-          let v = Ops.bufferize ~opts:removable gathered [ s ] in
+          let v = Ops.stage ~opts:removable gathered [ s ] in
           equal (list int) [ 216 ] (new_storage (read_200 v)));
       (* Comparisons of positions are values where they are stored: 200 reads
          copy the stage's 4 nodes 199 times past the first. *)
       test "a mask of positions read past the budget is stored" (fun () ->
           let s = loop 216 0 in
           let v =
-            Ops.bufferize ~opts:removable
+            Ops.stage ~opts:removable
               Ops.O.((s < int 100) land (int 3 < s))
               [ s ]
           in
@@ -2067,7 +2065,7 @@ let recomputation =
           let o = Shape.param ~device:cpu ~shape:[ Int n ] 0 Float32 in
           let s = loop n 0 and i = loop 16 9 in
           let gathered = Ops.index o [ loaded_at ~n s ] in
-          let view = Ops.bufferize ~opts:removable gathered [ s ] in
+          let view = Ops.stage ~opts:removable gathered [ s ] in
           let store k =
             Ops.end_
               (Ops.store
@@ -2141,7 +2139,7 @@ let routed ~experts ~rows v =
 let routed_staged ?(opts = removable) ~experts v =
   let e = loop experts 0 and j = loop 2 1 and k = loop 4 2 in
   let at = Ops.O.((e * int 8) + (j * int 4) + k) in
-  Ops.bufferize ~opts (v (Ops.index (source ()) [ at ])) [ e; j; k ]
+  Ops.stage ~opts (v (Ops.index (source ()) [ at ])) [ e; j; k ]
 
 type reading =
   | Once
@@ -2257,7 +2255,7 @@ let stage sizes v =
       (fun a r n -> Ops.O.((a * int n) + r))
       (Ops.O.int 0) rs sizes
   in
-  Ops.bufferize ~opts:removable (v (Ops.index (wide ()) [ at ])) rs
+  Ops.stage ~opts:removable (v (Ops.index (wide ()) [ at ])) rs
 
 (* The kernel graph of a graph that stores, at each [r] of [rows] of 256
    outputs, the sum over [k] of 16 of [read r k]. *)
@@ -3052,7 +3050,7 @@ let made_storage =
           let r = Ops.range ~axis_type:Loop (Sym v) [ 0 ] in
           let r' = Ops.range ~axis_type:Loop (Sym v) [ 1 ] in
           let staged =
-            Ops.bufferize ~opts:whole (Ops.exp2 (Ops.index out [ r ])) [ r ]
+            Ops.stage ~opts:whole (Ops.exp2 (Ops.index out [ r ])) [ r ]
           in
           let store =
             Ops.store (Ops.index out [ r' ]) (Ops.index staged [ r' ])
@@ -3254,7 +3252,7 @@ let raising =
       test "if a stage has no elements" (fun () ->
           let s = loop 0 0 and i = loop 0 1 in
           let v = Ops.exp2 (Ops.index (source ()) [ s ]) in
-          let staged = Ops.bufferize ~opts:whole v [ s ] in
+          let staged = Ops.stage ~opts:whole v [ s ] in
           let out = flat 0 in
           let store =
             Ops.store (Ops.index out [ i ]) (Ops.index staged [ i ])
@@ -3576,7 +3574,7 @@ let heavy x = chain 50 x
 let bytes_staged v =
   let s = Ops.range ~axis_type:Loop (Int 32) [ 0 ] in
   let b = Shape.param ~device:cpu ~shape:[ Int 256 ] 5 Dtype.Uint8 in
-  Ops.bufferize ~opts:removable (v (Ops.cast (Ops.index b [ s ]) Float32)) [ s ]
+  Ops.stage ~opts:removable (v (Ops.cast (Ops.index b [ s ]) Float32)) [ s ]
 
 (* [table f] is [f] of the outer product of two vectors of 4, a table of 16 that
    reads 8. *)
@@ -3597,7 +3595,7 @@ let bytes_windows ?cores () =
 let spread n =
   let s = loop 32 0 and t = loop 2 1 in
   let x = Ops.index (source ()) [ s ] in
-  Ops.bufferize ~opts:removable
+  Ops.stage ~opts:removable
     (chain_of (n - 2) Ops.O.(x * Ops.cast t Float32))
     [ s; t ]
 
@@ -3658,7 +3656,7 @@ let expansions =
         (fun () ->
           let s = Ops.range ~axis_type:Loop (Int 32) [ 0 ] in
           let v =
-            Ops.bufferize ~opts:removable
+            Ops.stage ~opts:removable
               (chain_of (past 8) (Ops.cast s Float32))
               [ s ]
           in
