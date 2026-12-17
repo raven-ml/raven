@@ -2077,7 +2077,10 @@ module Mark : sig
       - [reduce], the reducer that may draw the mark's rows. Unset, rows are
         never reduced.
       - [coord], the coordinate system the mark implies for the panels it is
-        drawn in, which a {!val-coord} above it overrides.
+        drawn in, which a {!val-coord} above it overrides. Under no [coord], two
+        marks of a panel that imply unequal systems make {!Hugin.resolve} raise,
+        so a mark that draws in pixels over an {!image} implies
+        [Coord.cartesian ~aspect:1. ~axes:false ()], as [image] does.
       - [shape], the shape of the mark's data where its channels do not state
         it, such as the datum axes of {!image}. It broadcasts with the shapes of
         the channels ({!Hugin.section-data}). Defaults to [[||]].
