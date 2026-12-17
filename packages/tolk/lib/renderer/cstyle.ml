@@ -2482,6 +2482,12 @@ let clang_in_pieces ~piece = clang_cut ~piece ~long:0
 
 (* Metal *)
 
+(* Metal can turn [s < 1 ? s : 1] for a square [s] into saturation, which gives
+   zero at a NaN where the comparison selects one. Metal has no inline asm. A
+   volatile read keeps the comparison's operand opaque at its type. *)
+let metal_opaque ctx u =
+  strf "({volatile %s z = %s; z;})" (render_scalar ctx.lang (dtype u)) ctx.%{u}
+
 let metal_lang =
   let axis base c =
     strf "%s.%c" base (Char.chr (Char.code 'x' + Char.code c - Char.code '0'))
@@ -2510,21 +2516,25 @@ let metal_lang =
         ];
     code_for_op = override code_for_op [ (Op.Sin, call "precise::sin") ];
     string_rewrite =
-      Pattern_matcher.append
-        (Pattern_matcher.fold
-           (fun () -> [
-             rule_ctx (Upat.op ~name:"x" Op.Bitcast) (fun ctx m ->
-                 let x = m "x" and l = ctx.lang in
-                 if is_ptr (addrspace x) then None
-                 else
-                   let s = nth x 0 in
-                   Some
-                     (l.bitcast
-                        (render_scalar l (dtype x))
-                        (render_scalar l (dtype s))
-                        ctx.%{s}));
-           ]))
-        base_rewrite;
+      Pattern_matcher.concat
+        [
+          opaque_constants ~hide:metal_opaque Constants
+            Dtype.[ Float16; Bfloat16; Float32 ];
+          Pattern_matcher.fold (fun () ->
+              [
+                rule_ctx (Upat.op ~name:"x" Op.Bitcast) (fun ctx m ->
+                    let x = m "x" and l = ctx.lang in
+                    if is_ptr (addrspace x) then None
+                    else
+                      let s = nth x 0 in
+                      Some
+                        (l.bitcast
+                           (render_scalar l (dtype x))
+                           (render_scalar l (dtype s))
+                           ctx.%{s}));
+              ]);
+          base_rewrite;
+        ];
   }
 
 (* upcast to float32 the operations that have no bfloat16: Metal computes them

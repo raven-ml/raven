@@ -2218,7 +2218,7 @@ Withdrawn: multi-device is out of scope, see README.
 
 ## D88. A float constant a comparison reads reaches the compiler as a value it cannot see
 
-- **tinygrad:** `renderer/cstyle.py` (`ClangRenderer`, `CUDARenderer` and
+- **tinygrad:** `renderer/cstyle.py` (`ClangRenderer`, `MetalRenderer`, `CUDARenderer` and
   `HIPRenderer`, whose `string_rewrite` writes a float zero as a literal,
   `0.0f`).
 - **tolk:** `Cstyle.float_constant`, `Cstyle.opaque`, `Cstyle.converts`,
@@ -2226,7 +2226,8 @@ Withdrawn: multi-device is out of scope, see README.
   `Cstyle.opaque_constants`, `Cstyle.cuda_zeros`, `Cstyle.cuda_opaque`,
   `Cstyle.clang` (which
   adds the rule for each host target with its types), `Cstyle.cuda_lang`,
-  `Cstyle.cuda_kernel` and `Cstyle.hip_lang`.
+  `Cstyle.metal_opaque`, `Cstyle.metal_lang`, `Cstyle.cuda_kernel` and
+  `Cstyle.hip_lang`.
 - **Differs:** a float constant that a comparison reads renders in the
   comparison as an empty `asm` statement over a register holding it,
   `({float z = 0.0f; __asm__("" : "+w"(z)); z;})`, in a float for a narrow
@@ -2248,7 +2249,8 @@ Withdrawn: multi-device is out of scope, see README.
   every float constant that reaches the renderer: `Ops.const` makes a cast
   of a literal, `Uop_weak.pm_cast_const` casts every literal still bare
   before linearizing, and `Spec.program` rejects a bare literal outside a
-  cast.
+  cast. Metal has no inline `asm`. Each constant a float16, bfloat16 or
+  float32 comparison reads passes through a volatile local of its own type.
 - **Reason:** (b): backends lower a select of a value and a zero, by a
   comparison of the two, to a minimum or maximum that may keep the value's
   zero (`fminnm`/`fmaxnm` on AArch64, `fmin`/`fmax` on RISC-V, `fminf`/`fmaxf`
@@ -2323,6 +2325,13 @@ Withdrawn: multi-device is out of scope, see README.
   and `v_max_num`, which RDNA4 defines as IEEE 754-2019's minimumNumber
   and maximumNumber, `-0.` below `+0.`: HIP hides every zero too.
 
+  On an M1 Max running macOS 26.3.1 with fast math off, for `s = x * x`
+  or `s = abs(x)`, Metal gives `s < 1.f ? s : 1.f` the result of
+  `saturate(s)` at a NaN, zero. The comparison is false and selects one.
+  Metal's `select` and a selection between the arms' integer bits give the
+  same wrong result. Reading the comparison's constant through a volatile
+  local gives one and leaves the other uses of the constant literal.
+
   The cost: on x86_64 a hidden zero keeps a select from becoming `maxps`.
   Hidden in every comparison at float32, it cost a maximum before a 64 × 64
   matmul 1.10 times its time (D166); hidden everywhere, it kept a routed
@@ -2335,10 +2344,7 @@ Withdrawn: multi-device is out of scope, see README.
   the same 1,196 `min` and `max`; kaun's relu over 2^20 float32s, which
   compiled to `setp.le` and `selp` before, compiles to 40 instructions
   against 24 and took 7.84 us a call either way on the RTX 5000.
-- **Open:** Metal has no inline `asm` and keeps the literal everywhere. Its
-  compiler is LLVM's, which tolk runs with `-fno-fast-math`, so a half
-  compared and selected through float likely gives `+0.` at `-0.` there too;
-  its selections are untested. The HIP rule is unrun on gfx1201.
+- **Open:** The HIP rule is unrun on gfx1201.
 - **Pinned by:** the Cstyle suite (`test/renderer/cstyle`): `clang ›
   selections by a comparison › a float constant a comparison reads is opaque to a
   backend that lowers it to an extreme, and a literal elsewhere › *`, `› a
@@ -2351,10 +2357,11 @@ Withdrawn: multi-device is out of scope, see README.
   a second select` and `c stored` give the comparison a second reader, and
   `of 4 lanes` compute 4 lanes, `› a select of a converted value reached
   through a lane or a double negation and a zero picks as the select does,
-  on the host › *`, and `render › writes each recorded kernel as its
-  golden states ›` the rows of `cuda_*` and `hip_*` whose `.tolk` names
+  on the host › *`, `metal › on Metal › a square below one selects itself
+  and a NaN selects one`, and `render › writes each recorded kernel as its
+  golden states ›` the rows of `cuda_*`, `metal_*` and `hip_*` whose `.tolk` names
   D88; the Codegen suite's `recorded kernels › to_program writes each
-  recorded kernel's source as its golden states ›` rows of `*_cuda` and
+  recorded kernel's source as its golden states ›` rows of `*_cuda`, `*_metal` and
   `*_hip` whose `.tolk` names D88; rune's `rune jit` suite:
   `Numerics › a selection of a minimum against its constant is exact`, a
   selection on `minimum c x < c` at `c = 0.` over inputs holding `-0.`, in

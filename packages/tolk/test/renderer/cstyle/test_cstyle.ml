@@ -2291,9 +2291,31 @@ let wide_count_cases name d =
     Dtype.[ Int8; Uint8; Int16; Uint16 ]
     (fun dt -> shifts_by_wide_counts (d ()) dt)
 
+(* A square is nonnegative when ordered. Clamping it to [0, 1] would turn a NaN
+   into zero, where the comparison is false and selects one. *)
+let select_square d =
+  let xs = [| nan; infinity; -2.; -1.; -0.5; -0.; 0.; 0.5 |] in
+  let n = Array.length xs in
+  let i = Ops.range ~axis_type:Weak (Int n) [ 0 ] in
+  let at slot = Ops.index (Shape.placeholder ~slot [ n ] Float32) [ i ] in
+  let x = at 1 in
+  let s = Ops.mul x x and one = Ops.float ~dtype:Float32 1. in
+  let y = Ops.where (Ops.lt s one) s one in
+  let k =
+    Ops.sink
+      ~kernel:(Ops.kernel_info ~name:"select_square" ())
+      [ Ops.end_ (Ops.store (at 0) y) [ i ] ]
+  in
+  let prg = Codegen.to_program k (Run.renderer d) in
+  let out = Run.on d prg [ (1, floats xs) ] in
+  let selected x = if x *. x < 1. then x *. x else 1. in
+  equal values (floats (Array.map selected xs)) (List.assoc 0 out)
+
 (* The laws above on the device [d]. *)
 let at_the_edges d =
   [
+    test "a square below one selects itself and a NaN selects one" (fun () ->
+        select_square (d ()));
     test
       "a signed integer's sum, difference, product, negation and left shift \
        wrap at its width, as Ops.exec_alu computes them"

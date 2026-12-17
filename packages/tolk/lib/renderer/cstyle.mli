@@ -148,6 +148,11 @@ val metal : Helpers.Target.t -> Renderer.t
     [Apple6] and later have {!Dtype.Bfloat16}. There is no 8-bit float and no
     {!Dtype.Float64}.
 
+    A floating-point comparison reads each constant through a volatile local of
+    its type so a selection keeps the comparison's answer. For example,
+    [s < 1 ? s : 1] selects [1] when [s] is the square of a NaN. Metal can
+    otherwise give [0] as it does for saturation.
+
     Raises [Invalid_argument] if the architecture starts with [Apple] and is not
     followed by an integer, and [Failure] if MTLCompiler is not found
     ({!Compiler_metal.compiler}). *)
