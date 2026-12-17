@@ -412,16 +412,17 @@ val drain : device -> unit
     device whose stop returned and that a release reached since, on its release
     list or among its pending releases, since no call on such a device is due.
     It then moves [d]'s collected memory whose points are settled to its cache
-    or among its pending releases, with a Stopped device's cache, gives back a
-    Stopped device's mappings of other devices' memory, and runs the pending
-    releases whose value [d] reached, which free memory and let go of the values
-    that [d]'s collected submissions kept. On an orphaned device it only routes
-    [d]'s release list and lets go of the kept values pending on it, since its
-    frees would call its parent's driver. Last it lets go of the timeline words
-    of the devices that left their slots since, where a word is its driver's
-    own, and drains the devices that map them. It may raise the exceptions of a
-    driver's free, of [d] or of another device it drains; a drain of the other
-    devices that raises leaves them to the next drain. *)
+    or among its frees, with a Stopped device's cache, gives back a Stopped
+    device's mappings of other devices' memory, and runs the frees and the
+    pending releases whose value [d] reached, which let go of the values that
+    [d]'s collected submissions kept. The free of memory no device maps
+    allocates nothing of rig's own. On an orphaned device it only routes [d]'s
+    release list and lets go of the kept values pending on it, since its frees
+    would call its parent's driver. Last it lets go of the timeline words of the
+    devices that left their slots since, where a word is its driver's own, and
+    drains the devices that map them. It may raise the exceptions of a driver's
+    free, of [d] or of another device it drains; a drain of the other devices
+    that raises leaves them to the next drain. *)
 
 val on_drain : (unit -> unit) -> unit
 (** [on_drain f] makes the next {!drain} that has anything to do call [f ()]

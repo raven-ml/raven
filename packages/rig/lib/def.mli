@@ -215,23 +215,21 @@ and live = {
   mutable used : int; [@atomic]
       (** Its own bytes in live buffers, code and the cache. *)
   mutable cached : int; [@atomic]  (** The bytes in its cache. *)
-  mutable cache : cached Map.Make(Int).t;
+  mutable cache : ring Map.Make(Int).t;
       (** Its cache, by [bytes * 4 + kind]. A key stays bound once
           allocations took its entries, until a release of the cache. *)
   mutable retiring : entry array;
       (** Collected entries that wait for their points or their bigarrays:
           its first [nretiring], in no order. Grown by replacement. *)
   mutable nretiring : int; [@atomic]
-  mutable judged : int;
-      (** The retiring entry a drain's pass judges next, from [0] at each
-          pass. *)
-  mutable freeing : bool;
-      (** Whether a drain found it lost and Stopped, from when its retiring
-          memory is freed as its uses are reached. Never cleared. *)
+  mutable frees : ring;
+      (** Entries to free, each at the value of it that its [entered] holds. *)
+  mutable free_at : int; [@atomic]
+      (** The value the oldest of [frees] waits for, [max_int] for none. *)
   mutable pending : (int * pending) list * (int * pending) list; [@atomic]
-      (** Releases, each with the value of it it waits for, by nondecreasing
-          value, replaced whole under the lock: the front in order, the back
-          reversed, and the front empty only when both are. *)
+      (** Other releases, each with the value of it it waits for, by
+          nondecreasing value, replaced whole under the lock: the front in
+          order, the back reversed, and the front empty only when both are. *)
   mutable pairs : pair array;
       (** By producer index, how its queues wait for the values of the slot's
           device it was decided for. A cell holds an immutable pair, so a read
@@ -287,23 +285,26 @@ and entry = {
       (** The bytes it counts in its budget, as {!Rig.allocation} counts
           them: its driver's units in a device's budget, whole words in the
           host's. *)
-  mutable cached_at : int;
-      (** The major cycles ended when it last entered its owner's cache
-          ({!Memory.section-epochs}). Set under [owner]'s lock. *)
+  mutable entered : int;
+      (** When it entered the ring that holds it: in its owner's cache, the
+          major cycles ended then ({!Memory.section-epochs}), and among its
+          owner's [frees], the value submitted then, which its free waits for.
+          Set under [owner]'s lock. *)
 }
 
-(** The type for the entries of one key of a device's cache, oldest first: the
-    [n] cells of [entries] from [first] on, wrapping past its end, the latest
-    cached last, and {!Memory.no_entry} in its other cells. Reuse takes the
-    latest, and a release the oldest, so the entries are in the order of their
-    [cached_at]. The array's length is a power of two; it grows by
-    replacement and keeps its length until the key is unbound. Guarded by the
-    device's lock. *)
-and cached = {
+and ring = {
   mutable entries : entry array;
   mutable first : int;
   mutable n : int;
 }
+(** The type for the entries of one key of a device's cache, or of its [frees],
+    oldest first: the [n] cells of [entries] from [first] on, wrapping past its
+    end, the latest to enter last, and {!Memory.no_entry} in its other cells.
+    Reuse takes the latest, and a release or a free the oldest, so the entries
+    are in the order of their [entered]. The array's length is a power of two,
+    or [0]; it grows by replacement and shrinks only as its device leaves its
+    slot, so an entry enters without an allocation where as many were before.
+    Guarded by the device's lock. *)
 
 (** The type for an io allocation's pages: not asked yet, a bigarray over
     them, or none. *)
@@ -340,7 +341,6 @@ and mapping = {
 (** The type for releases that wait for a value of their device, which
     covers the work that may use them without naming them. *)
 and pending =
-  | Free of entry
   | Give of entry
       (** A freed entry whose last mapping went, given back to its driver. *)
   | Unmap of region * entry

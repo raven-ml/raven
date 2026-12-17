@@ -2583,6 +2583,44 @@ let test_refused_kept () =
   ignore (P.run p);
   equal int (4 * kib) (B.length (B.create d (4 * kib)))
 
+(* As [test_refused_kept], for memory the cache refuses, its device over its
+   budget, while the third round's collection runs a finaliser that submits
+   work: the memory returns to the allocation once that work is done. *)
+let test_refused_busy () =
+  let d, p = P.open_ "memory:refused-busy" in
+  Rig.set_budget d (8 * kib);
+  let s = Sub.make d [||] in
+  let[@inline never] [@local never] kept () =
+    let b = B.create d (8 * kib) and held = ref 0 in
+    Gc.finalise (fun _ -> ignore (submit s)) held;
+    ignore (submit (Sub.make ~keep:(b, held) d [||]))
+  in
+  kept ();
+  ignore (P.run p);
+  Rig.set_budget d (4 * kib);
+  P.before p "sleep" (fun () -> ignore (P.run p));
+  equal int (4 * kib) (B.length (B.create d (4 * kib)))
+
+(* As [test_refused_busy], for pinned memory another PCI function reached, which
+   counts in the host's budget. *)
+let test_refused_busy_pinned () =
+  let d, p = P.open_ ~host_visible:false "memory:refused-busy-pinned" in
+  let n = 64 * kib in
+  let s = Sub.make d [||] in
+  Gc.full_major ();
+  Gc.full_major ();
+  let[@inline never] [@local never] kept () =
+    let b = B.create ~memory:Pinned d n and held = ref 0 in
+    ignore (B.dma b ~fn:"0000:41:00.0" : (Rig_edge.dma, string) result);
+    Gc.finalise (fun _ -> ignore (submit s)) held;
+    ignore (submit (Sub.make ~keep:(b, held) d [||]))
+  in
+  kept ();
+  ignore (P.run p);
+  P.before p "sleep" (fun () -> ignore (P.run p));
+  with_host_budget (Rig.allocated Rig.host) (fun () ->
+      equal int n (B.length (B.create ~memory:Pinned d n)))
+
 (* A refusal that no collection can answer collects once when no finaliser runs
    and rig lets go of nothing meanwhile. *)
 let test_refused_collects_once () =
@@ -3312,6 +3350,12 @@ let tests =
           test_collects;
         test "a buffer a collected submission kept returns to a refusal"
           test_refused_kept;
+        test "memory a busy device over its budget keeps returns to a refusal"
+          test_refused_busy;
+        test
+          "pinned memory a busy device keeps for a function returns to a \
+           refusal"
+          test_refused_busy_pinned;
         test "a refusal that lets go of nothing collects once"
           test_refused_collects_once;
         test "pinned memory another device keeps returns to a refused one"

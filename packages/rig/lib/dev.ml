@@ -202,8 +202,8 @@ let make_device ~index ~name ~machine ~kind ~c ~arch ~bus ~queues ~copy_engine
       cache = Int_map.empty;
       retiring = [||];
       nretiring = 0;
-      judged = 0;
-      freeing = false;
+      frees = { entries = [||]; first = 0; n = 0 };
+      free_at = max_int;
       pending = ([], []);
       pairs = [||];
       mapped = Int_map.empty;

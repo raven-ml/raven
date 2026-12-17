@@ -278,7 +278,7 @@ let entry ?(access = Read_write) ~room owner backing bytes stamps =
     proxy = 0;
     reached = false;
     room;
-    cached_at = 0;
+    entered = 0;
   }
 
 let no_entry = entry ~room:0 Dev.host (Kept Nothing) 0 0
@@ -576,7 +576,7 @@ let defer d p =
   if Dev.stop_returned d then ended_rearm ()
 
 (* No release: what a take of releases is when it finds none. *)
-let no_pending = Free no_entry
+let no_pending = Give no_entry
 
 (* [waits d p given] is [given], [d]'s release [p] having gone back. One that
    did not waits among [d]'s pending releases, after the others, until [d]
@@ -738,6 +738,14 @@ let word_memory_locked p =
 
 let word_memory p = Dev.protect p word_memory_locked p
 
+(* Under [l]'s lock: lets go of the arrays its memory passed through, empty now,
+   which its record would keep at their longest, once [l]'s device left its
+   slot. *)
+let[@poll error] drop_arrays l =
+  l.retiring <- [||];
+  l.frees.entries <- [||];
+  l.frees.first <- 0
+
 (* Takes the first device off {!Dev.leaving}: the list it headed, or [] once the
    list is empty. *)
 let rec take_leaving () =
@@ -774,7 +782,9 @@ let let_go_next () =
    not run again, and counts as an unmap. *)
 let give d r e : Dev.given =
   match free_region d r with
-  | Given -> entry_unmapped e
+  | Given ->
+      ignore (entry_unmapped e : Dev.given);
+      Given
   | Later -> waits d (Unmap (r, e)) Later
   | exception x ->
       let bt = Printexc.get_raw_backtrace () in
@@ -946,21 +956,33 @@ let[@poll error] viewed (e : entry) =
 external cycles : unit -> int = "caml_rig_cycles" [@@noalloc]
 
 (* The cell of [c]'s [i]th entry from its oldest. *)
-let[@inline] place (c : cached) i =
-  (c.first + i) land (Array.length c.entries - 1)
+let[@inline] place (c : ring) i = (c.first + i) land (Array.length c.entries - 1)
+let oldest (c : ring) = c.entries.(c.first)
 
-let oldest (c : cached) = c.entries.(c.first)
+(* The steps below that move an entry are whole where a signal's handler raises:
+   none polls in native code, and in bytecode, where an application polls, none
+   applies a function once it stored. *)
 
 (* Makes [a], which holds [c]'s entries from its first cell, [c]'s array, in one
    step. *)
-let[@poll error] regrown (c : cached) a =
+let[@poll error] regrown (c : ring) a =
   c.entries <- a;
   c.first <- 0
 
-(* The entries of [e]'s key in its owner's cache, with room for one more. A
-   key's array allocates only as it grows past the most entries it held, so
-   a drain of a size cached before allocates nothing. The owner's lock is
-   held. *)
+(* Makes room in [c] for one more entry. It allocates only as [c] grows past the
+   most entries it held. *)
+let make_room_in (c : ring) =
+  let n = c.n in
+  if n = Array.length c.entries then begin
+    let a = Array.make (Int.max 8 (2 * n)) no_entry in
+    for i = 0 to n - 1 do
+      a.(i) <- c.entries.(place c i)
+    done;
+    regrown c a
+  end
+
+(* The entries of [e]'s key in its owner's cache, with room for one more: a
+   drain of a size cached before allocates nothing. The owner's lock is held. *)
 let cache_room (e : entry) =
   let l = e.owner.live and k = cache_key e in
   let c =
@@ -971,21 +993,15 @@ let cache_room (e : entry) =
         l.cache <- Int_map.add k c l.cache;
         c
   in
-  let n = c.n in
-  if n = Array.length c.entries then begin
-    let a = Array.make (Int.max 8 (2 * n)) no_entry in
-    for i = 0 to n - 1 do
-      a.(i) <- c.entries.(place c i)
-    done;
-    regrown c a
-  end;
+  make_room_in c;
   c
 
 (* Puts [e], of [w] bytes, in [l]'s cache, at the end of [c], stamped with the
    cycles ended. *)
-let[@poll error] put l (c : cached) (e : entry) w =
-  e.cached_at <- cycles ();
-  c.entries.(place c c.n) <- e;
+let[@poll error] put l (c : ring) (e : entry) w =
+  let i = place c c.n in
+  e.entered <- cycles ();
+  c.entries.(i) <- e;
   c.n <- c.n + 1;
   l.cached <- l.cached + w
 
@@ -993,16 +1009,6 @@ let[@poll error] put l (c : cached) (e : entry) w =
 let cache (e : entry) =
   let c = cache_room e in
   put e.owner.live c e e.room
-
-(* Under the owner's lock: the oldest entry of [c], which holds one, taken out
-   of [l]'s cache, in one step. Its key stays bound. *)
-let[@poll error] take_oldest l (c : cached) =
-  let e = c.entries.(c.first) in
-  c.entries.(c.first) <- no_entry;
-  c.first <- place c 1;
-  c.n <- c.n - 1;
-  l.cached <- l.cached - e.room;
-  e
 
 (* Puts [e] among [l]'s retiring memory at [n], its end. *)
 let[@poll error] retire l (e : entry) n =
@@ -1046,13 +1052,17 @@ let over_budget d (e : entry) = owns e && d.live.used > d.budget
    allocates first, so an exception leaves the record or the entry for the
    next drain. *)
 
-(* Whether [d]'s collected [e] enters the cache now. *)
-let cacheable d (e : entry) =
-  (not (Dev.is_lost d))
-  && (not (uncached e))
-  && reached e.stamps
-  && (not (viewed e))
-  && not (over_budget d e)
+(* Whether [d], lost or not, returns [e] to its driver and not to its cache. *)
+let uncacheable d ~lost (e : entry) = lost || uncached e || over_budget d e
+
+type fate = Stays | Cached | Freed
+
+(* What becomes of [d]'s collected [e]: it stays while a bigarray reads it or a
+   use is not reached, and on a lost [d] until [d] is Stopped. *)
+let fate d ~lost ~stopped (e : entry) =
+  if viewed e || (lost && not stopped) || not (reached e.stamps) then Stays
+  else if uncacheable d ~lost e then Freed
+  else Cached
 
 (* Under [d]'s lock: routes the record at the front of [d]'s hand to its home
    and pops it: whether there was one. The record's home takes over the token's
@@ -1065,7 +1075,7 @@ let route_one d =
     let homed =
       match node_record n with
       | Memory r when !r == no_entry -> false
-      | Memory r when cacheable d !r ->
+      | Memory r when fate d ~lost:(Dev.is_lost d) ~stopped:false !r = Cached ->
           cache !r;
           true
       | Memory r ->
@@ -1235,225 +1245,111 @@ let release_hold () =
 let rec release_holds () =
   if Lock.protect hold_lock release_hold () then release_holds ()
 
-type fate = Stays | Cached | Freed
-
-(* What becomes of the retiring [e] of [d]. *)
-let fate d ~lost ~free_lost (e : entry) =
-  if viewed e then Stays
-  else if lost then if free_lost && reached e.stamps then Freed else Stays
-  else if uncached e || over_budget d e then
-    if reached e.stamps then Freed else Stays
-  else if reached e.stamps then Cached
-  else Stays
-
-(* Takes the retiring entry at [i] out of [l]'s, moving the last into its
-   place. *)
-let[@poll error] unretire l i =
-  let last = l.nretiring - 1 in
-  l.retiring.(i) <- l.retiring.(last);
-  l.retiring.(last) <- no_entry;
-  l.nretiring <- last
-
-(* Moves the retiring entry [e] at [i], of [w] bytes, into [l]'s cache at
-   the end of [c], in one step: as [put], then [unretire]. *)
-let[@poll error] recache l (c : cached) (e : entry) w i =
-  e.cached_at <- cycles ();
-  c.entries.(place c c.n) <- e;
+(* Moves the retiring entry [e] at [i], of [w] bytes, into [l]'s cache at the
+   end of [c], and the last retiring entry into its place, in one step. *)
+let[@poll error] recache l (c : ring) (e : entry) w i =
+  let j = place c c.n and last = l.nretiring - 1 in
+  e.entered <- cycles ();
+  c.entries.(j) <- e;
   c.n <- c.n + 1;
   l.cached <- l.cached + w;
-  let last = l.nretiring - 1 in
   l.retiring.(i) <- l.retiring.(last);
   l.retiring.(last) <- no_entry;
   l.nretiring <- last
 
-(* Under [d]'s lock: from the retiring entry [judged] on, caches each whose
-   uses are reached, up to the first to free: whether there is one, at
-   [judged]. Its judgement reads [freeing] at each entry, and [d]'s loss, a
-   call, once per hold of the lock ([due_free]): both only ever become true,
-   and a drain of another domain that restarts the pass meanwhile makes it
-   judge entries again, never wrongly. A loss after the read is as one after
-   a judgement, which the entry's free or its device's cache then meets. *)
-let rec judged_from d lost =
+(* Collected and cached memory goes back to its driver from [frees] alone, once
+   its device ran the work it was handed: a driver's free may wait for that
+   work, as CUDA's does, whether or not it uses the memory. The ring has room
+   for what moves there, at the value [v], the device's submitted one. *)
+
+(* Moves the retiring entry [e] at [i] among [l]'s frees, and the last retiring
+   entry into its place, in one step. *)
+let[@poll error] free_retired l (e : entry) v i =
+  let f = l.frees in
+  let j = place f f.n and last = l.nretiring - 1 in
+  e.entered <- v;
+  f.entries.(j) <- e;
+  f.n <- f.n + 1;
+  if f.n = 1 then l.free_at <- v;
+  l.retiring.(i) <- l.retiring.(last);
+  l.retiring.(last) <- no_entry;
+  l.nretiring <- last
+
+(* Under [d]'s lock: moves each retiring entry from the [i]th on whose uses are
+   reached to the cache, or among the frees at the value [v], [d]'s submitted
+   one. *)
+let rec judge_from d v ~lost ~stopped i =
   let l = d.live in
-  let i = l.judged in
-  i < l.nretiring
-  &&
-  let e = l.retiring.(i) in
-  match fate d ~lost ~free_lost:l.freeing e with
-  | Stays ->
-      l.judged <- i + 1;
-      judged_from d lost
-  | Cached ->
-      recache l (cache_room e) e e.room i;
-      judged_from d lost
-  | Freed -> true
-
-let due_free d = judged_from d (Dev.is_lost d)
-
-(* Under [d]'s lock: the first retiring entry to free from [judged] on,
-   taken out with the last entry moved into its place, or [no_entry]. *)
-let take_freed d =
-  if not (due_free d) then no_entry
-  else
-    let l = d.live in
-    let i = l.judged in
+  if i < l.nretiring then
     let e = l.retiring.(i) in
-    unretire l i;
-    e
+    match fate d ~lost ~stopped e with
+    | Stays -> judge_from d v ~lost ~stopped (i + 1)
+    | Cached ->
+        recache l (cache_room e) e e.room i;
+        judge_from d v ~lost ~stopped i
+    | Freed ->
+        make_room_in l.frees;
+        free_retired l e v i;
+        judge_from d v ~lost ~stopped i
 
-(* Under [l]'s lock: a pass starts at the first retiring entry, the second
-   on a device found lost and Stopped. *)
-let start_pass l = l.judged <- 0
-
-let[@poll error] start_freeing l =
-  l.freeing <- true;
-  l.judged <- 0
-
-let free_one _ e =
-  ignore (free_entry e : Dev.given);
-  true
-
-let take_judged d = Dev.protect d take_freed d
-
-(* Frees [d]'s retiring memory that is due, one entry at a time, each taken
-   and freed with the thread's signals blocked, 64 at most under one mask
-   ([Dev.batch]). A driver's free that waits unblocks signals for its wait:
-   a signal then runs its handler there, and its exception ends the batch
-   with the entry in hand. Otherwise a signal's exception lands between two
-   frees, holding no entry. The exception from a wait, and another
-   asynchronous one between a take and its free, such as a finaliser's, or
-   a signal's on Windows, where no mask blocks it, leak the entry taken, or
-   its room in the budget once the driver's free returned, which rig.mli's
-   Errors lets them leak as "a region the call was moving to the cache or
-   the driver". A pass that finds none to free, having cached what is due,
-   blocks no signal. A pass's state is [d]'s, so the pass allocates
-   nothing. *)
 let judge d =
-  if Dev.protect d due_free d then
-    Dev.batch take_judged free_one d ~stop:no_entry
+  judge_from d (Dev.submitted d) ~lost:(Dev.is_lost d) ~stopped:false 0
+
+let judge_stopped d = judge_from d (Dev.submitted d) ~lost:true ~stopped:true 0
 
 (* Releasing the cache *)
 
-let cache_keys l = Int_map.fold (fun k _ ks -> k :: ks) l.cache []
+(* A release takes a device's cached entries key by key, the oldest first, while
+   its pick holds of them. A key's entries are in the order they entered the
+   cache, so a pick of those cached before a cycle takes them all. Entries of
+   one key share their owner and their kind of memory, so a pick of their kind
+   answers alike for each. *)
 
-(* A release takes a device's cached entries key by key, the oldest first,
-   while its pick holds of them. A key's entries are in the order they entered
-   the cache, so a pick of those cached before a cycle takes them all. Entries
-   of one key share their owner and their kind of memory, so a pick of their
-   kind answers alike for each. *)
+(* Moves [e], the oldest entry of [c], out of [l]'s cache among its frees, in
+   one step. *)
+let[@poll error] uncache_oldest l (c : ring) (e : entry) v =
+  let f = l.frees in
+  let j = place f f.n and next = place c 1 in
+  l.cached <- l.cached - e.room;
+  c.entries.(c.first) <- no_entry;
+  c.first <- next;
+  c.n <- c.n - 1;
+  e.entered <- v;
+  f.entries.(j) <- e;
+  f.n <- f.n + 1;
+  if f.n = 1 then l.free_at <- v
 
-(* Whether a release by [pick] takes the oldest entry of [c]. *)
-let takes pick (c : cached) = c.n > 0 && pick (oldest c)
-
-(* Under [l]'s lock: takes the oldest entry of [l]'s cache under the key [k] if
-   [pick] takes it, or is [no_entry]. An empty key is unbound. *)
-let take_picked (l, k, pick) =
-  match Int_map.find k l.cache with
-  | c when c.n = 0 ->
-      l.cache <- Int_map.remove k l.cache;
-      no_entry
-  | c when takes pick c -> take_oldest l c
-  | _ -> no_entry
-  | exception Not_found -> no_entry
-
-(* Waits for [d]'s value [v] on behalf of memory, never of [d]'s caller: a loss
-   the wait finds is [d]'s alone, whose memory then returns once it stopped. *)
-let memory_wait d v =
-  try Dev.wait d v with Dev.Lost (d', _) when d' == d -> ()
-
-(* Whether [d]'s work up to [v] is done, or [d] is lost: its frees then wait for
-   its stop themselves. *)
-let reached_or_lost d v = Dev.is_lost d || Dev.word d >= v
-
-(* A release of the cached memory of [from] that [pick] holds of, once
-   [from]'s work up to [upto] is done: the keys of [from]'s cache it has yet
-   to walk, from the one it takes entries under. *)
-type picking = {
-  from : Def.device;
-  pick : entry -> bool;
-  upto : int;
-  mutable keys : int list;
-}
-
-(* The next entry of the release [x] to free, or [no_entry]. Each entry
-   [pick] holds of before the work is done is deferred on the way. *)
-let rec next_picked x =
-  match x.keys with
-  | [] -> no_entry
-  | k :: rest -> (
-      let d = x.from in
-      let e = Dev.protect d take_picked (d.live, k, x.pick) in
-      if e == no_entry then begin
-        x.keys <- rest;
-        next_picked x
-      end
-      else if not (reached_or_lost d x.upto) then begin
-        defer d (Free e);
-        next_picked x
-      end
-      else e)
-
-(* Frees the cached memory of [d] that [pick] holds of, one entry at a time,
-   once [d]'s work up to [v] is done, and defers each free otherwise. Each
-   entry is taken and freed or deferred with the thread's signals blocked,
-   as [judge]'s are, and another asynchronous exception between the two
-   leaks the entry taken, as there. A release from an empty cache blocks no
-   signal. *)
-let release_picked d pick v =
-  match Dev.protect d cache_keys d.live with
-  | [] -> ()
-  | keys ->
-      let x = { from = d; pick; upto = v; keys } in
-      Dev.batch next_picked free_one x ~stop:no_entry
-
-let any_picked (l, pick) =
-  Int_map.fold (fun _ c found -> found || takes pick c) l.cache false
-
-(* Frees what [pick] holds of in [d]'s cache once the work [d] was handed
-   until now is done: at once if it is, after waiting for it when [wait] and
-   [pick] holds of some, and otherwise each free is deferred until it is.
-   The wait comes before any entry leaves the cache, so an exception in it,
-   such as [Sys.Break], loses none. A lost device's cache waits for it to
-   count as stopped. *)
-let release_cache_if ~wait d pick =
-  if (not (Dev.is_lost d)) || Dev.stopped d then begin
-    let v = Dev.submitted d in
-    if wait && (not (Dev.is_lost d)) && Dev.protect d any_picked (d.live, pick)
-    then memory_wait d v;
-    release_picked d pick v
+let rec uncache_key l v pick (c : ring) =
+  if c.n > 0 && pick (oldest c) then begin
+    make_room_in l.frees;
+    uncache_oldest l c (oldest c) v;
+    uncache_key l v pick c
   end
+
+(* Under [d]'s lock: moves the entries of [d]'s cache that [pick] holds of among
+   its frees. An empty key is unbound. *)
+let uncache (d, pick) =
+  let l = d.live and v = Dev.submitted d in
+  let left _ (c : ring) =
+    uncache_key l v pick c;
+    c.n > 0
+  in
+  l.cache <- Int_map.filter left l.cache
 
 let every _ = true
 
-(* [d]'s cached memory, or with [upto] only memory that counts in [d]'s budget
-   until [d] holds at most [upto] bytes, the oldest first, freed as
-   [release_cache_if] does. A count of what is left goes with the picks, so
-   [upto] is for a release that never waits. *)
-let release_cache ?upto ~wait d =
-  match upto with
-  | None -> release_cache_if ~wait d every
-  | Some upto ->
-      let held = ref d.live.used in
-      release_cache_if ~wait d (fun e ->
-          owns e && !held > upto
-          && begin
-            held := !held - e.room;
-            true
-          end)
+(* Waits for [d]'s value [v] on behalf of memory, never of [d]'s caller: a loss
+   the wait finds, or found before, is [d]'s alone, whose memory then returns
+   once it stopped. *)
+let memory_wait d v =
+  if not (Dev.is_lost d) then
+    try Dev.wait d v with Dev.Lost (d', _) when d' == d -> ()
 
 (* A release that waits again ([waits]) waits whole: an unload's code memory
    waits inside it for the unload. *)
 let run_pending d : pending -> Dev.given = function
-  | Free e -> free_entry e
   | Give e -> give_back e
-  | Unmap (r, e) as p -> (
-      match waits d p (free_region d r) with
-      | Given ->
-          (* A [Later] from [e]'s owner leaves [e] on the owner's queue, so
-             [d]'s walk goes on. *)
-          ignore (entry_unmapped e : Dev.given);
-          Given
-      | Later -> Later)
+  | Unmap (r, e) -> give d r e
   | Unload loaded as p -> (
       match waits d p (unload_now d loaded) with
       | Later -> Later
@@ -1498,15 +1394,13 @@ let give_maps d =
    are reached enters the cache, or is freed if [d] is lost and counts as
    stopped, with its mappings and its cache. *)
 let due d =
-  let free_lost = Dev.is_lost d && Dev.stopped d in
+  let stopped = Dev.is_lost d && Dev.stopped d in
   let l = d.live in
-  if l.nretiring > 0 then begin
-    Dev.protect d (if free_lost then start_freeing else start_pass) l;
-    judge d
-  end;
-  if free_lost then begin
+  if l.nretiring > 0 then
+    Dev.protect d (if stopped then judge_stopped else judge) d;
+  if stopped then begin
     give_maps d;
-    release_picked d every (Dev.submitted d)
+    Dev.protect d uncache (d, every)
   end
 
 (* Under [d]'s lock: takes the first of [d]'s pending releases if [w]
@@ -1538,13 +1432,46 @@ let unload d l = ignore (run_pending d (Unload l) : Dev.given)
    and the walk would then take it back forever. *)
 let run_due d w = Dev.batch due_of run_one (d, w) ~stop:no_pending
 
-(* Runs the pending releases whose value [d] reached. *)
+(* Takes the oldest of [l]'s frees, in one step. *)
+let[@poll error] pop_free l =
+  let f = l.frees in
+  let e = f.entries.(f.first) and next = place f 1 in
+  f.entries.(f.first) <- no_entry;
+  f.first <- next;
+  f.n <- f.n - 1;
+  l.free_at <- (if f.n = 0 then max_int else f.entries.(next).entered);
+  e
+
+(* Under [d]'s lock: takes the oldest of [d]'s frees if [d] reached its value,
+   or is [no_entry]. *)
+let pop_due d =
+  let l = d.live in
+  if l.frees.n > 0 && due_at d >= l.free_at then pop_free l else no_entry
+
+let take_free d = Dev.protect d pop_due d
+
+(* A free that does not go back is a pending release from then on ([waits]). *)
+let free_one _ e =
+  ignore (free_entry e : Dev.given);
+  true
+
+(* Runs the frees and the pending releases whose value [d] reached, the frees as
+   [run_due] runs releases. The free of memory no device maps allocates nothing
+   here, so the call that happens to find it collected pays no words for it. *)
 let due_pending d =
+  if d.live.free_at <> max_int && due_at d >= d.live.free_at then
+    Dev.batch take_free free_one d ~stop:no_entry;
   match d.live.pending with
   | [], _ -> ()
   | (v, _) :: _, _ ->
       let w = due_at d in
       if w >= v then run_due d w
+
+(* Returns the cached memory of [d] that [pick] holds of to its driver, once the
+   work [d] was handed until now is done: at once if it is. *)
+let release_cache d pick =
+  Dev.protect d uncache (d, pick);
+  due_pending d
 
 (* Drains [d]'s own list and what became due on it. *)
 let drain_own d =
@@ -1578,7 +1505,7 @@ let forget d =
 (* Whether [l] has nothing to drain: no collected memory, nothing waiting for a
    value. A drain of an idle device allocates nothing. *)
 let idle l =
-  l.nretiring = 0
+  l.nretiring = 0 && l.free_at = max_int
   && fst l.pending == []
   && not (released_any l.release)
 
@@ -1608,7 +1535,7 @@ let rec drain d = if has_work d then drain_steps d
 and has_work d =
   let l = d.live in
   lists_due hold_list l.release
-  || l.nretiring <> 0
+  || l.nretiring <> 0 || l.free_at <> max_int
   || fst l.pending != []
   || Atomic.get Dev.leaving != []
   || not (Dev.is_live d)
@@ -1624,7 +1551,10 @@ and drain_steps d =
       end_pairs d
     end;
     if Dev.is_lost d || not (idle d.live) then drain_own d;
-    if Dev.stop_returned d then Dev.protect d Dev.vacate d;
+    if Dev.stop_returned d then begin
+      Dev.protect d Dev.vacate d;
+      if Dev.left d then Dev.protect d drop_arrays d.live
+    end;
     let_go_words ()
   end
 
@@ -1666,7 +1596,7 @@ let () = Dev.answered := drain
    lifetime, an unordered use included. The token that takes [e], on the list
    [by], counts it from then on; [by] is 0 for an image's code, which counts
    itself. *)
-let[@poll error] unput_into l (c : cached) n w (e : entry) r by =
+let[@poll error] unput_into l (c : ring) n w (e : entry) r by =
   c.entries.(place c n) <- no_entry;
   c.n <- n;
   l.cached <- l.cached - w;
@@ -1744,10 +1674,8 @@ let[@poll error] next_epoch () =
 
 (* The entries that entered the cache before the last [n] whole cycles of the
    [now] ended: the cycle that ran as one entered is not whole. *)
-let idle ~now n e = now - e.cached_at > n
-
-let release_idle pick d =
-  if d.live.cached > 0 then release_cache_if ~wait:false d pick
+let idle ~now n e = now - e.entered > n
+let release_idle pick d = if d.live.cached > 0 then release_cache d pick
 
 (* Once an epoch ended, returns what no allocation took from every device's
    cache through an epoch's length of whole cycles. The call that ends the
@@ -1814,9 +1742,10 @@ let unsettled st =
   !points
 
 (* Under [d]'s lock: [held] and what [d] holds of [pool]'s memory. It holds back
-   the returns deferred until its own work is done, and its collected memory,
-   until the points of any device in its stamps settle. Memory a bigarray reads
-   waits for a collection, which no work brings. *)
+   its frees and the returns deferred until its own work is done, each until the
+   value it waits for, and its collected memory, until the points of any device
+   in its stamps settle. Memory a bigarray reads waits for a collection, which
+   no work brings. *)
 let held_by ((d : device), pool, held) =
   let l = d.live in
   let bytes e =
@@ -1828,7 +1757,7 @@ let held_by ((d : device), pool, held) =
   let deferred back (v, p) =
     let points = [ Point.make d.index v ] in
     match p with
-    | Free e | Give e | Unmap (_, e) -> add back e points
+    | Give e | Unmap (_, e) -> add back e points
     | Unload (Loaded { code; _ }) -> add back !code points
     | Unload (Linked _) | Let_go _ | Unhold _ -> back
   in
@@ -1836,11 +1765,18 @@ let held_by ((d : device), pool, held) =
     if viewed e || not (charged pool e) then back
     else add back e (unsettled e.stamps)
   in
-  let cached _ c n =
-    if takes (charged pool) c then n + (c.n * (oldest c).room) else n
+  let cached _ (c : ring) n =
+    if c.n > 0 && charged pool (oldest c) then n + (c.n * (oldest c).room)
+    else n
   in
+  let f = l.frees in
+  let back = ref held.back in
+  for i = 0 to f.n - 1 do
+    let e = f.entries.(place f i) in
+    back := add !back e [ Point.make d.index e.entered ]
+  done;
   let front, rest = l.pending in
-  let back = List.fold_left deferred held.back front in
+  let back = List.fold_left deferred !back front in
   let back = List.fold_left deferred back (List.rev rest) in
   let back =
     Array.fold_left retiring back (Array.sub l.retiring 0 l.nretiring)
@@ -1868,7 +1804,7 @@ let rec wait_back lacking = function
         (fun p ->
           if not (Dev.settled p) then
             let d = Dev.of_index (Point.index p) in
-            if not (Dev.is_lost d) then memory_wait d (Point.value p))
+            memory_wait d (Point.value p))
         points;
       wait_back (lacking - bytes) back
   | _ -> ()
@@ -1916,25 +1852,26 @@ let collect seen =
     n
   end
 
-(* Frees every cached memory on any device that is charged to [pool]'s budget
-   once its device's handed work is done, waited for; for the host, its kept
-   buffers too. *)
+(* Moves the cached memory on any device that is charged to [pool]'s budget
+   among its device's frees, which return it once the device's handed work is
+   done; for the host, frees its kept buffers too. *)
 let release_charged pool =
   if Dev.is_host pool then heap_drop ();
-  Dev.iter (fun d -> release_cache_if ~wait:true d (charged pool))
+  Dev.iter (fun d -> Dev.protect d uncache (d, charged pool))
 
 (* A round of the ladder for [need] bytes of [pool]'s budget, [0] for those its
-   driver refused. It first frees the cached memory ([release_charged]). From
-   the second round free staging memory returns, a device's pool gives back what
-   its queues grew into and the memory its driver's [trim] frees, such as CUDA's
-   graphs, which hold the GPU's memory outside any budget, and a collection
-   ([collect]) finds the memory unreachable since. The driver's [retire] waits
-   for a free_cache, as it may shrink memory that code the driver did not set up
-   relies on. Then the round waits for the work that holds memory back
-   ([wait_held]), last, so that it finds what the round itself released, and
-   every device drains, which returns collected memory to its cache and runs the
-   unmaps that hold it. The last round frees that cache too, as no other
-   follows. [seen] and the result are [collect]'s. *)
+   driver refused. It first moves the cached memory among the frees
+   ([release_charged]). From the second round free staging memory returns, a
+   device's pool gives back what its queues grew into and the memory its
+   driver's [trim] frees, such as CUDA's graphs, which hold the GPU's memory
+   outside any budget, and a collection ([collect]) finds the memory unreachable
+   since. The driver's [retire] waits for a free_cache, as it may shrink memory
+   that code the driver did not set up relies on. Then the round waits for the
+   work that holds memory back ([wait_held]), last, so that it finds what the
+   round itself released, and every device drains, which frees what is due,
+   returns collected memory to its cache and runs the unmaps that hold it. The
+   last round releases that cache too, and waits and drains again, as no other
+   round follows. [seen] and the result are [collect]'s. *)
 let reclaim_round pool need round seen =
   let short = need > 0 && room_of pool < need in
   release_charged pool;
@@ -1952,6 +1889,7 @@ let reclaim_round pool need round seen =
   drain_all ();
   if round = rounds - 1 then begin
     release_charged pool;
+    wait_held pool ~short need;
     drain_all ()
   end;
   seen
@@ -1966,7 +1904,7 @@ let reclaim_round pool need round seen =
 let rec reclaim_from d pool need n f round seen =
   if round >= rounds then raise (Dev.Out_of_memory (d, n));
   let seen = reclaim_round pool need round seen in
-  if round >= 2 && (not (Dev.is_host pool)) && not (Dev.is_lost pool) then
+  if round >= 2 && not (Dev.is_host pool) then
     memory_wait pool (Dev.submitted pool);
   if Dev.is_lost d then Dev.raise_lost d;
   match f () with
@@ -2766,9 +2704,8 @@ let make_room () =
   drain_all ();
   Dev.iter (fun d ->
       if Dev.same_machine d Dev.host then begin
-        if not (reached_or_lost d (Dev.submitted d)) then
-          memory_wait d (Dev.submitted d);
-        release_cache_if ~wait:true d pinned
+        Dev.protect d uncache (d, pinned);
+        memory_wait d (Dev.submitted d)
       end);
   drain_all ()
 
@@ -2871,7 +2808,17 @@ let set_budget d n =
   Dev.check_held "set_budget";
   if n < 0 then invalid_argf "Rig.set_budget: budget %d is negative" n;
   Dev.protect d set_device_budget (d, n);
-  if Dev.is_host d then heap_trim n else release_cache ~upto:n ~wait:false d;
+  if Dev.is_host d then heap_trim n
+  else begin
+    (* The oldest of each key first, until [d] holds at most [n] bytes. *)
+    let held = ref d.live.used in
+    release_cache d (fun e ->
+        owns e && !held > n
+        && begin
+          held := !held - e.room;
+          true
+        end)
+  end;
   if allocated d > n then release_staging d
 
 external trim_calls : unit -> unit = "caml_rig_calls_trim" [@@noalloc]
@@ -2888,5 +2835,5 @@ let free_cache d =
     heap_drop ();
     trim_calls ()
   end
-  else release_cache ~wait:false d;
+  else release_cache d every;
   Dev.trim d
