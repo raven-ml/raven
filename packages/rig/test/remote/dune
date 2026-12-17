@@ -26,8 +26,7 @@
   test_rig_remote_join
   test_rig_remote_program
   test_rig_remote_times
-  test_rig_remote_interrupt
-  test_rig_remote_domains)
+  test_rig_remote_interrupt)
  (modules
   :standard
   \

@@ -469,6 +469,8 @@ let connecting =
 
 (* Hosts and devices *)
 
+let device = Testable.make ~pp:Rig.pp ~equal:Rig.equal
+
 let hosts () =
   with_job @@ fun j agents ->
   let h = List.hd (Rig_remote.hosts j) and a = List.hd agents in
@@ -479,7 +481,7 @@ let hosts () =
   equal ~msg:"units" (option int)
     (Rig.compute_units Rig.host)
     (Rig.compute_units h);
-  equal bool true (Rig.equal h (Rig.host_of h));
+  equal device h (Rig.host_of h);
   equal (list bool) [ false; false ]
     [ Rig.reaches h Rig.host; Rig.reaches Rig.host h ];
   (match Rig.capability h Rig_remote_abi.key with
@@ -500,7 +502,7 @@ let devices () =
   equal (list string)
     [ "MEM:0@" ^ at a (Rig.name h); "MEM:1@" ^ at a (Rig.name h) ]
     (List.map Rig.name ds);
-  equal bool true (List.for_all2 Rig.equal ds (mem h));
+  equal (list device) ds (mem h);
   let l0, l1 = local_pair () in
   let d0 = List.nth ds 0 and d1 = List.nth ds 1 in
   equal ~msg:"arch" string (Rig.arch l0) (Rig.arch d0);
@@ -509,7 +511,7 @@ let devices () =
   equal ~msg:"units" (option int) (Rig.compute_units l0) (Rig.compute_units d0);
   equal ~msg:"computes" bool true (Rig.computes d0);
   equal ~msg:"reaches" bool (Rig.reaches l0 l1) (Rig.reaches d0 d1);
-  List.iter (fun d -> equal bool true (Rig.equal h (Rig.host_of d))) ds;
+  List.iter (fun d -> equal device h (Rig.host_of d)) ds;
   let id d =
     match Rig.capability d Rig_remote_abi.key with
     | Some (Rig_remote_abi.Device { id }) -> id
@@ -518,6 +520,27 @@ let devices () =
   not_equal ~msg:"the two devices' ids" int (id d0) (id d1);
   let why = require_error (Rig.Image.load d0 "code") in
   contains ~msg:"says it loads no code" ~sub:"loads no code" why
+
+(* The two domains meet at a barrier before the first call for each kind. *)
+let devices_racing () =
+  with_job @@ fun j _ ->
+  let h = List.hd (Rig_remote.hosts j) in
+  let race kind =
+    let waiting = Atomic.make 2 in
+    let first () =
+      Atomic.decr waiting;
+      while Atomic.get waiting > 0 do
+        Domain.cpu_relax ()
+      done;
+      Rig_remote.devices h kind
+    in
+    let other = Domain.spawn first in
+    let mine = first () in
+    match (mine, Domain.join other) with
+    | Ok ds, Ok ds' -> equal ~msg:kind (list device) ds ds'
+    | Error why, _ | _, Error why -> failf "%s: %s" kind why
+  in
+  List.iter race [ "MEM"; "POLLED"; "TIGHT"; "HIDDEN"; "MAPLESS" ]
 
 (* An io device of another machine's buffers start where the agent's device's
    do. *)
@@ -556,8 +579,8 @@ let reaches kinds =
                 (Rig.reaches remote_a remote_b))
             !pairs)
         !pairs;
-      equal ~msg:"opening a kind again preserves its devices" bool true
-        (List.for_all2 Rig.equal ds (Result.get_ok (Rig_remote.devices h kind))))
+      equal ~msg:"opening a kind again preserves its devices" (list device) ds
+        (Result.get_ok (Rig_remote.devices h kind)))
     kinds
 
 let device_errors () =
@@ -658,6 +681,8 @@ let machines =
       test "another machine's memory is aligned by its offset" handle_alignment;
       test "devices are the agent's, named after it, the same at each call"
         devices;
+      test "two domains opening a kind first get the same devices"
+        devices_racing;
       cases "opening order"
         ~id:(fun kinds ->
           "reachability agrees with local devices opened "
