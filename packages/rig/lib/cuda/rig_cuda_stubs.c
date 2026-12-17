@@ -1835,18 +1835,20 @@ static void fail(struct device *d, const struct submission *s, CUresult e) {
 }
 
 /* After a failure, writes [v] after the work [s] queued, so that the word
-   still reaches every value: on COMPUTE:0 after COPY:0's work, on the one
-   stream entered, or on the last value's stream if [s] entered none, since
-   [ended] then need not hold the last value's end. It writes nothing if the
-   context failed, whose work no longer runs, or if CUDA refuses a call that
-   orders the write so. */
+   still reaches every value. The value ends on COMPUTE:0 after COPY:0's work
+   where [s] entered both streams, on the one stream entered, or on the last
+   value's stream if [s] entered none, since [ended] then need not hold the
+   last value's end. [write_word] writes it on COPY:0, after COMPUTE:0's work
+   where the value ended there. It writes nothing if the context failed, whose
+   work no longer runs, or if CUDA refuses a call that orders the write so. */
 static void drain(struct submission *s, uint64_t v) {
   struct device *d = s->d;
   int r = s->entered[0] ? 0 : s->entered[1] ? 1 : d->tail;
   CUresult e = query(d->streams[0]);
   if (e == CUDA_SUCCESS && s->entered[0] && s->entered[1]) {
     e = p_cuEventRecord(d->done[1], d->streams[1]);
-    if (e == CUDA_SUCCESS) e = p_cuStreamWaitEvent(d->streams[0], d->done[1], 0);
+    if (e == CUDA_SUCCESS)
+      e = p_cuStreamWaitEvent(d->streams[0], d->done[1], 0);
   }
   if (e == CUDA_SUCCESS) e = enter(s, r);
   if (e == CUDA_SUCCESS) d->tail = r;
