@@ -2919,15 +2919,15 @@ module Profile : sig
   (** [enabled ()] is [true] iff some profile is being taken. *)
 
   val now : unit -> int
-  (** [now ()] is the host clock, in nanoseconds of the system's monotonic
-      clock from an unspecified start. *)
+  (** [now ()] is the host clock, in nanoseconds from an unspecified start.
+      {!Rig_edge_primitive.now} states what it counts. *)
 
   val record : event -> unit
   (** [record e] adds [e] to each profile being taken when it is called, so
       {!take} returns it among rig's own events, in time order. It records
-      nothing while no profile is being taken, so counters a library reads
-      after [take] has returned join no profile, even one of the work they
-      count. *)
+      nothing while no profile is being taken, so counters a library reads after
+      [take] has returned join no profile, even one of the work they count. The
+      times of [e] must be on the clock of {!now}. *)
 
   val span : string -> (unit -> 'a) -> 'a
   (** [span name f] is [f ()], recorded as a span named [name] on the calling
