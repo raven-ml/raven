@@ -1417,11 +1417,12 @@ let widen (Nx.P x) =
 let stored draw k (Nx.P like) (Nx.P x) = Nx.P (store draw k like x)
 
 (* [into f (P m) (P x)] is [f x m] for [x] stored at the dtype of the memory
-   [m], which it already has. *)
+   [m], which it already has, and [m] for a leaf the step does not move. *)
 let into
     (f : 'v 's. ('v, 's, 'd) Nx.t -> ('v, 's, 'd) Nx.t -> ('v, 's, 'd) Nx.t)
     (Nx.P m : 'd Nx.packed) (Nx.P x : 'd Nx.packed) =
   match Nx.Dtype.equal_witness (Nx.dtype m) (Nx.dtype x) with
+  | _ when not (updates m) -> Nx.P m
   | Some Equal -> Nx.P (f x m)
   | None -> Nx.P (f (Nx.cast (Nx.dtype m) x) m)
 
@@ -1432,13 +1433,18 @@ let leaves () =
   in
   Nx.Ptree.v walk
 
-(* The newest pair's step is the move the last call made; this call completes
-   its gradient difference, [grads - st.grads]. The direction is the two-loop
-   recursion (Nocedal, 1980) over the pairs with [rho = 1 / (y . s)], a pair
-   whose curvature is not positive (an empty slot, a rejected pair) entering
-   neither loop, and the initial inverse Hessian scaled by [(s . y) / (y . y)]
-   of the newest pair that enters. Its scalars are at the compute dtype every
-   float leaf shares, so the step traces under jit. *)
+(* The newest pair's step is the difference of the last two points as they are
+   stored; this call completes its gradient difference, [grads - st.grads],
+   between the same two. The move, unrounded, would not do: near a minimum it is
+   below the spacing of the parameters, so the store leaves an element where it
+   was, with a zero in [y], or moves it a whole spacing. [y . s] then measures
+   no curvature, and where it comes out small the next step is as large as [1 /
+   (y . s)]. The direction is the two-loop recursion (Nocedal, 1980) over the
+   pairs with [rho = 1 / (y . s)], a pair whose curvature is not positive (an
+   empty slot, a rejected pair) entering neither loop, and the initial inverse
+   Hessian scaled by [(s . y) / (y . y)] of the newest pair that enters. Its
+   scalars are at the compute dtype every float leaf shares, so the step traces
+   under jit. *)
 let lbfgs_step p ~lr grads st =
   let fn = "Vega.lbfgs_step" in
   let lr = rate_at fn "lr" lr st.step in
@@ -1540,20 +1546,21 @@ let lbfgs_step p ~lr grads st =
      would add the product of a zero part to the other part's, losing a sign
      of zero the coordinates keep. *)
   let move = Nx.Ptree.scale flat (Nx.neg lr) r in
-  let params =
+  let before = wide st.params in
+  let point =
     Nx.Ptree.map2 flat
       (fun _ x d -> if updates x then Nx.add x d else x)
-      (wide st.params) move
+      before move
   in
-  (* Each leaf stores its new point, its move as the newest [s] and its gradient
-     difference as the completed [y], its stores 0, 1 and 2; the older pairs,
-     already at its dtype, stay unrounded. If the completed pair was [accepted],
-     its [rho > 0], a curvature positive and finite, the move takes the next
-     slot, over the oldest pair, and that slot's [y] waits at zero for the next
-     gradient. Otherwise the move and the waiting [y] replace the completed pair
-     and nothing is dropped: a rejected pair evicts nothing, the skipped update
-     [H_{k+1} = H_k] that Nocedal and Wright describe ("Numerical Optimization",
-     §6.1). *)
+  (* Each leaf stores its new point, that point's difference from the last as
+     the newest [s] and its gradient difference as the completed [y], its stores
+     0, 1 and 2; the older pairs, already at its dtype, stay unrounded. If the
+     completed pair was [accepted], its [rho > 0], a curvature positive and
+     finite, the new [s] takes the next slot, over the oldest pair, and that
+     slot's [y] waits at zero for the next gradient. Otherwise the new [s] and
+     the waiting [y] replace the completed pair and nothing is dropped: a
+     rejected pair evicts nothing, the skipped update [H_{k+1} = H_k] that
+     Nocedal and Wright describe ("Numerical Optimization", §6.1). *)
   let next =
     Nx.where accepted
       (Nx.mod_s (Nx.add_s newest 1L) (Int64.of_int history))
@@ -1564,20 +1571,21 @@ let lbfgs_step p ~lr grads st =
   let base = base st.step in
   let draw = Array.of_list (List.rev_map (draws base) paths) in
   let like = leaves st.params and s = leaves st.s and y = leaves st.y in
-  let point = Array.of_list params and move = Array.of_list move in
-  let diff = Array.of_list diff in
-  let put k xs i = stored draw.(i) k like.(i) xs.(i) in
+  let put k xs =
+    Array.mapi (fun i x -> stored draw.(i) k like.(i) x) (Array.of_list xs)
+  in
+  let params = put 0 point in
+  let moved = difference (List.map widen (Array.to_list params)) before in
+  let moved = put 1 moved and diff = put 2 diff in
   let rebuild like f =
     Nx.Ptree.rebuild p ~like (List.init (Array.length draw) f)
   in
   let waiting x m = write next (Nx.zeros_like x) (write newest x m) in
   {
-    params = rebuild st.params (put 0 point);
+    params = rebuild st.params (Array.get params);
     grads;
-    s =
-      rebuild st.s (fun i ->
-          into (fun x m -> write next x m) s.(i) (put 1 move i));
-    y = rebuild st.y (fun i -> into waiting y.(i) (put 2 diff i));
+    s = rebuild st.s (fun i -> into (fun x m -> write next x m) s.(i) moved.(i));
+    y = rebuild st.y (fun i -> into waiting y.(i) diff.(i));
     newest = next;
     step = Nx.add_s st.step 1l;
   }

@@ -237,11 +237,13 @@ let adam_brackets =
         @ misstored dt "mu" st32.mu st16.mu
         @ misstored dt "nu" st32.nu st16.nu))
 
-(* L-BFGS from any state, over a float16 or bfloat16 leaf beside a float32
-   one: every value it stores brackets the value the step from the state's
-   float32 copy stores. The pairs below the newest are drawn of positive
-   curvature, so that they enter the recursion. Half the states also draw zeros
-   of either sign, infinities, NaN, and the extremes of float16 and bfloat16. *)
+(* L-BFGS from any state, over a float16 or bfloat16 leaf beside a float32 one:
+   every value it stores brackets the value the step from the state's float32
+   copy stores, but the newest [s], which brackets the difference of the two
+   points as the leaf holds them. The pairs below the newest are drawn of
+   positive curvature, so that they enter the recursion. Half the states also
+   draw zeros of either sign, infinities, NaN, and the extremes of float16 and
+   bfloat16. *)
 type lbfgs_leaf = {
   x : float array;
   prev : float array;
@@ -333,10 +335,53 @@ let lbfgs_brackets (type b) (dt : (float, b) Nx.dtype) =
         if words w' = words h' then []
         else [ name ^ ": the float32 leaf differs" ]
       in
+      let held =
+        let at = Nx.unsqueeze ~axes:[ 0 ] and newest = half.newest in
+        let moved now before = at (Nx.sub (Nx.cast Nx.float32 now) before) in
+        let put m d = Nx.set [ Nx.D (newest, 1) ] d m in
+        let before = widen st.params in
+        ( put (fst wide.s) (moved (fst half.params) (fst before)),
+          put (snd wide.s) (moved (snd half.params) (snd before)) )
+      in
       equal no_misstored []
         (check "params" wide.params half.params
-        @ check "s" wide.s half.s @ check "y" wide.y half.y
+        @ check "s" held half.s @ check "y" wide.y half.y
         @ check "grads" (widen grads) half.grads))
+
+(* On [|x - t|^2 / 2], whose gradient is [x - t], a leaf from each of four
+   starts comes within a few spacings of [t] and stays there. The moves are then
+   smaller than a spacing: most stores leave an element where it was, and a few
+   move it by a whole one. *)
+let lbfgs_settles =
+  cases "L-BFGS stays at the minimum it reaches"
+    ~id:(fun (Nx.Dtype.Any_float dt, _) -> Nx.Dtype.name dt)
+    [
+      (Nx.Dtype.Any_float Nx.bfloat16, 0x1p-6);
+      (Any_float Nx.float16, 0x1p-9);
+      (Any_float Nx.float32, 0x1p-18);
+    ]
+    (fun (Nx.Dtype.Any_float dt, tol) ->
+      let t = Nx.create Nx.float32 [| 4 |] [| 0.5; -0.5; 0.25; 0.0 |] in
+      let off x = Nx.sub (Nx.cast Nx.float32 x) t in
+      let settle start =
+        let st = ref (Vega.lbfgs_init p (Nx.create dt [| 4 |] start)) in
+        for i = 1 to 250 do
+          let grads = Nx.cast dt (off !st.params) in
+          st := Vega.lbfgs_step p ~lr:(Vega.rate 0.1) grads !st;
+          if i > 150 then
+            let far = Nx.max (Nx.abs (off !st.params)) in
+            at_most
+              ~msg:(Printf.sprintf "the distance after step %d" i)
+              float_exact ~than:tol (Nx.item [] far)
+        done
+      in
+      List.iter settle
+        [
+          [| 1.0; 1.0; -1.0; 0.5 |];
+          [| -2.0; 0.75; 1.5; -0.25 |];
+          [| 0.0; 3.0; 0.5; 1.0 |];
+          [| 4.0; -1.0; -0.125; 2.0 |];
+        ])
 
 (* Law 2: a store is unbiased *)
 
@@ -939,6 +984,7 @@ let tests =
         adam_brackets;
         lbfgs_brackets Nx.float16;
         lbfgs_brackets Nx.bfloat16;
+        lbfgs_settles;
       ];
     group "a store is unbiased"
       [

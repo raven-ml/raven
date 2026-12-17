@@ -1249,9 +1249,10 @@ type ('p, 'd) lbfgs_state = {
           zeros before the first step. *)
   s : 'p;
       (** The last parameter differences, stacked along a new leading axis of
-          length [history] on every leaf as a ring: the newest, the move the
-          last step made, at slot [newest], and the [i]-th before it at slot
-          [(newest - i) mod history]. *)
+          length [history] on every leaf as a ring: the newest, the last step's,
+          at slot [newest], and the [i]-th before it at slot
+          [(newest - i) mod history]. A difference is between [params] as stored
+          before and after a step, so it holds the rounding of both. *)
   y : 'p;
       (** The matching gradient differences, laid out like [s]. The newest is
           zeros until the next step completes it. A pair whose curvature [y . s]
@@ -1287,12 +1288,12 @@ val lbfgs_step :
     Nocedal (1980) applied to the negated gradient, with the initial inverse
     Hessian scaled by [(s . y) / (y . y)] of the newest pair that enters, and
     moves to [st.params + lr * d]. A pair enters where its curvature [y . s] is
-    positive and finite. If the completed pair enters, the move is the newest
-    pair, at the next slot of the ring over the oldest, which is dropped;
-    otherwise the move replaces the completed pair at its slot and nothing is
-    dropped, so a pair that fails the test never enters the memory. This is the
-    skipped update, [H_{k+1} = H_k], that Nocedal and Wright describe
-    ({e Numerical Optimization}, §6.1). The test is made on the pair as
+    positive and finite. If the completed pair enters, the parameters'
+    difference is the newest pair, at the next slot of the ring over the oldest,
+    which is dropped; otherwise it replaces the completed pair at its slot and
+    nothing is dropped, so a pair that fails the test never enters the memory.
+    This is the skipped update, [H_{k+1} = H_k], that Nocedal and Wright
+    describe ({e Numerical Optimization}, §6.1). The test is made on the pair as
     completed, at the inner products' dtype; a leaf narrower than float32 stores
     its [y] rounded, and a pair whose stored curvature then fails the test
     enters no direction though it keeps its slot. With no pair that enters, [d]
