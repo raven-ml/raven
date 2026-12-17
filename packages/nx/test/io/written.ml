@@ -57,8 +57,7 @@ let tree =
         ~attributes:
           [
             ("units", H.String "Jy");
-            ( "scale",
-              H.Array (Nx.P (Nx.create Nx.float32 [| 2 |] [| 0.5; 2. |])) );
+            ("scale", H.Array (Nx.create Nx.float32 [| 2 |] [| 0.5; 2. |]));
           ]
         (Nx.scalar Nx.float64 3.25) );
     ("empty", H.dataset (Nx.zeros Nx.float32 [| 0; 4 |]));
@@ -81,8 +80,7 @@ let tree =
               [
                 ( "日本",
                   H.dataset
-                    ~attributes:
-                      [ ("ν", H.Array (Nx.P (Nx.scalar Nx.int32 7l))) ]
+                    ~attributes:[ ("ν", H.Array (Nx.scalar Nx.int32 7l)) ]
                     (Nx.create Nx.float64 [| 2 |] [| 1.; 2. |]) );
               ] );
         ] );

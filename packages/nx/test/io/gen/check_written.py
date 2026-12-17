@@ -87,6 +87,10 @@ def check(f):
     same("nested/é/日本", leaf[...], np.array([1.0, 2.0]))
     same("nested/é/日本's ν", leaf.attrs["ν"], np.int32(7))
     same("title", f.attrs["title"], np.bytes_(b"written by nx.io"))
+    # The default fill, which libhdf5 defines as zeros.
+    for name in ["types/float32", "cube", "empty"]:
+        same(f"{name}'s fill value", f[name].fillvalue,
+             np.zeros((), f[name].dtype)[()])
 
 
 def rewrite(f):

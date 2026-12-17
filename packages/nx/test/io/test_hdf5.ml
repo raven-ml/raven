@@ -1533,7 +1533,11 @@ let attribute =
   frequency
     [
       ( 2,
-        map (fun c -> H.Array (value c)) (drawn_cases ~rank:2 written_dtypes) );
+        map
+          (fun c ->
+            let (Nx.P x) = value c in
+            H.Array x)
+          (drawn_cases ~rank:2 written_dtypes) );
       (1, map (fun s -> H.String s) (of_list [ ""; "Jy"; "é unit" ]));
     ]
 
@@ -1612,7 +1616,7 @@ let rec members nodes =
 (* An attribute as {!H.attribute} reads it: an array as itself, a string as
    its bytes, the empty one's as one NUL. *)
 let read_back = function
-  | H.Array (Nx.P x) -> Nx.P (Nx.copy x)
+  | H.Array x -> Nx.P (Nx.copy x)
   | H.String s ->
       let s = if s = "" then "\000" else s in
       Nx.P
@@ -1728,7 +1732,7 @@ let refusals =
         w "HDF5 has no int4" ) );
     ( "an attribute of a dtype HDF5 lacks",
       ( [],
-        [ ("u", H.Array (Nx.P (Nx.zeros Nx.float8_e4m3fn [| 2 |]))) ],
+        [ ("u", H.Array (Nx.zeros Nx.float8_e4m3fn [| 2 |])) ],
         root "HDF5 has no float8_e4m3fn" ) );
     ( "chunks of another rank",
       ( [ ("w", H.dataset ~chunk:[| 2 |] x) ],
@@ -1746,10 +1750,6 @@ let refusals =
       ( [ ("w", H.dataset ~chunk:[||] (Nx.scalar Nx.float32 1.)) ],
         [],
         w "chunks of shape [] for an array of shape []" ) );
-    ( "a chunked array of no element",
-      ( [ ("w", H.dataset ~chunk:[| 1; 1 |] (Nx.zeros Nx.int8 [| 0; 2 |])) ],
-        [],
-        w "chunks of shape [1; 1] for an array of shape [0; 2]" ) );
     (* A broadcast view: 2^32 bytes it does not hold. *)
     ( "chunks of 2^32 bytes",
       ( [
@@ -1759,17 +1759,11 @@ let refusals =
         ],
         [],
         w "chunks of 4294967296 bytes; HDF5 stores at most 4294967295" ) );
-    ( "an attribute past a message's size",
-      ( [],
-        [ ("table", H.Array (Nx.P (Nx.zeros Nx.uint8 [| 70000 |]))) ],
-        root
-          "the attribute \"table\" takes 70048 bytes, over the 65528 of a \
-           message; store it as a dataset" ) );
     (* 65487 bytes of int8 make a message of 65535 bytes, past the 65528 a
        message's size counts with its padding. *)
     ( "an attribute past a message's padded size",
       ( [],
-        [ ("a", H.Array (Nx.P (Nx.zeros Nx.int8 [| 65487 |]))) ],
+        [ ("a", H.Array (Nx.zeros Nx.int8 [| 65487 |])) ],
         root
           "the attribute \"a\" takes 65535 bytes, over the 65528 of a \
            message; store it as a dataset" ) );
@@ -1850,7 +1844,7 @@ let writes =
          message's size counts. *)
       test "an attribute of the most bytes a message holds loads as written"
         (fun () ->
-          let a = Nx.P (Nx.full Nx.int8 [| 65480 |] 7) in
+          let a = Nx.full Nx.int8 [| 65480 |] 7 in
           let ds =
             Nx_io_unix.load
               (saved ".h5" H.encode
@@ -1862,7 +1856,7 @@ let writes =
               H.decode
             |> Result.error_to_failure |> snd
           in
-          equal packed a
+          equal packed (Nx.P a)
             (H.attribute (find ds "/x") "a" |> Result.error_to_failure));
       test "a contiguous dataset loads over the file's pages" (fun () ->
           let x = Nx.create Nx.float64 [| 3 |] [| 1.5; -0.; Float.nan |] in

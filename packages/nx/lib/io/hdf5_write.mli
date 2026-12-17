@@ -5,7 +5,9 @@
 
 (** Writing HDF5 files. {!Nx_io.Hdf5.encode} documents it. *)
 
-type 'd attribute = Array of 'd Nx.packed | String of string
+type 'd attribute =
+  | Array : ('v, 's, 'd) Nx.t -> 'd attribute
+  | String : string -> 'd attribute
 type 'd node
 
 val dataset :

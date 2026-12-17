@@ -1316,27 +1316,28 @@ end
     shuffle (2), Fletcher-32 (3), whose checksum is checked, and LZF (32000,
     {!Lz.Lzf}), at most one of deflate and LZF. A chunk whose filter mask skips
     a filter is read without it, as libhdf5 stores a chunk an optional filter
-    did not shrink. An element never written, in a chunk or a contiguous block
-    never stored, reads as the dataset's fill value, or zero bytes without one.
-    A dataset of any other datatype, such as a variable-length string or a
-    reference, layout or filter is [Error] when it is read, naming its path and
-    the feature, and the file's other datasets still read.
+    fails on, which LZF does on a chunk it cannot shrink. An element never
+    written, in a chunk or a contiguous block never stored, reads as the
+    dataset's fill value, or zero bytes without one. A dataset of any other
+    datatype, such as a variable-length string or a reference, layout or filter
+    is [Error] when it is read, naming its path and the feature, and the file's
+    other datasets still read.
 
     {!Hdf5.encode} writes a tree in the form libhdf5 writes by default:
     superblock 0, version-1 object headers and groups as symbol tables. A
     dataset is contiguous, or chunked, each chunk passed through shuffle, for
-    elements of more than a byte, and deflate, and stored as it is where they
-    do not shrink it, as libhdf5 stores a chunk an optional filter did not
-    shrink. It writes the integer dtypes, float16, float32, float64 and bool
-    as h5py writes them, bool as h5py's enumeration of [FALSE] and [TRUE];
-    bfloat16 as the floating point of its layout, which h5py reads as
-    float32; and complex as HDF5's complex class, which libhdf5 reads from
-    version 2.0 and an earlier libhdf5 refuses, where h5py writes a compound
-    of two floats. An attribute is an array, or a string of UTF-8 written as
-    a fixed-length string, which h5py reads as bytes. The file holds no time,
-    so a tree's file is the same bytes each time. Not written are compound,
-    string and other datatypes as datasets, links other than one hard link to
-    each object, and the dimension scales of netCDF-4. *)
+    elements of more than a byte, and deflate, and stored as it is, its filter
+    mask skipping them, where they do not shrink it, so that a stored chunk
+    never outgrows the 2{^32} - 1 bytes its key counts. It writes the integer
+    dtypes, float16, float32, float64 and bool as h5py writes them, bool as
+    h5py's enumeration of [FALSE] and [TRUE]; bfloat16 as the floating point of
+    its layout, which h5py reads as float32; and complex as HDF5's complex
+    class, which libhdf5 reads from version 2.0 and an earlier libhdf5 refuses,
+    where h5py writes a compound of two floats. An attribute is an array, or a
+    string of UTF-8 written as a fixed-length string, which h5py reads as bytes.
+    The file holds no time, so a tree's file is the same bytes each time. Not
+    written are compound, string and other datatypes as datasets, links other
+    than one hard link to each object, and the dimension scales of netCDF-4. *)
 
 (** HDF5 datasets. *)
 module Hdf5 : sig
@@ -1501,8 +1502,10 @@ module Hdf5 : sig
   (** {2:writing Writing} *)
 
   type 'd attribute =
-    | Array of 'd Nx.packed  (** An array, of a dtype a dataset takes. *)
-    | String of string  (** A string of UTF-8 without a NUL byte. *)
+    | Array : ('v, 's, 'd) Nx.t -> 'd attribute
+        (** An array, of a dtype a dataset takes. *)
+    | String : string -> 'd attribute
+        (** A string of UTF-8 without a NUL byte. *)
   (** The type for attribute values on the set ['d]. *)
 
   type 'd node
@@ -1540,12 +1543,13 @@ module Hdf5 : sig
       each attribute as given, a string's as its bytes at [uint8], in shape
       [[|n|]] for a string of [n] bytes and [[|1|]] for the empty one.
 
-      It reads every value before it writes: a chunked dataset's to compress
-      its chunks, which it holds until written, and the others' on the host,
-      as {!Npy.encode} reads one.
+      It reads a chunked dataset's value and the attributes' before it
+      writes, to compress the chunks, which it holds until written, and a
+      contiguous dataset's value as it writes it, on the host, as
+      {!Npy.encode} reads one.
 
       Raises [Invalid_argument], naming the path of the group or dataset,
-      before it reads or writes:
+      before it writes:
       - if a member's name is empty, ["."], not UTF-8, or holds a [/] or a
         NUL byte, or two members of a group have one name;
       - if an attribute's name is empty, not UTF-8 or holds a NUL byte, two
@@ -1558,12 +1562,11 @@ module Hdf5 : sig
         header holds beside its own;
       - if [chunk] is not of the dataset's rank, or an extent is not in
         [[1, n]], [n] the dataset's extent, as for a scalar dataset or an
-        axis of no element, or its chunks hold [2{^32}] bytes or more.
-
-      And, having read the values before it, naming the attribute, if an
-      attribute takes more than the 65528 bytes of a message in an object
-      header, as in ["Nx_io.Hdf5.encode: /: the attribute \"table\" takes
-      80048 bytes, over the 65528 of a message; store it as a dataset"]. *)
+        axis of no element, or its chunks hold [2{^32}] bytes or more;
+      - if an attribute takes more than the 65528 bytes of a message in an
+        object header, as in ["Nx_io.Hdf5.encode: /: the attribute \"table\"
+        takes 80048 bytes, over the 65528 of a message; store it as a
+        dataset"]. *)
 
   (**/**)
 
