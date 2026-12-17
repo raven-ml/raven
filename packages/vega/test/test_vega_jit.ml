@@ -907,78 +907,21 @@ let test_bytes_baseline () =
    execution mode. The numbers can vary within one program. *)
 type t = Nx.host Vega.Schedule.t
 
-module type Forms = sig
-  val rate : float -> t
-  val linear : init_value:float -> end_value:float -> steps:int -> t
-
-  val cosine_decay :
-    init_value:float -> decay_steps:int -> ?alpha:float -> unit -> t
-
-  val exponential_decay :
-    init_value:float -> decay_rate:float -> decay_steps:int -> t
-
-  val polynomial_decay :
-    init_value:float ->
-    end_value:float ->
-    decay_steps:int ->
-    ?power:float ->
-    unit ->
-    t
-
-  val warmup_cosine :
-    init_value:float -> peak_value:float -> warmup_steps:int -> t
-
-  val warmup_cosine_decay :
-    init_value:float ->
-    peak_value:float ->
-    warmup_steps:int ->
-    decay_steps:int ->
-    ?end_value:float ->
-    unit ->
-    t
-
-  val cosine_decay_restarts :
-    init_value:float ->
-    decay_steps:int ->
-    ?t_mul:float ->
-    ?m_mul:float ->
-    ?alpha:float ->
-    unit ->
-    t
-
-  val one_cycle :
-    max_value:float ->
-    total_steps:int ->
-    ?div_factor:float ->
-    ?final_div_factor:float ->
-    ?pct_start:float ->
-    unit ->
-    t
-
-  val piecewise_constant : boundaries:int list -> values:float list -> t
-  val join : (int * t) list -> t
-end
-
-module Data : Forms = struct
+module Data = struct
   include Vega.Schedule
 
   let rate = Vega.rate
 end
 
-module Literal : Forms = struct
-  let f32 = Nx.float32
-  let to_f32 step = Nx.cast f32 step
+let to_f32 (step : Nx.host Nx.int32_t) = Nx.cast Nx.float32 step
 
-  (* Cosine annealing factor: 1 -> 0 as ratio goes 0 -> 1. *)
-  let cosine_factor ratio =
-    Nx.mul_s (Nx.add_s (Nx.cos (Nx.mul_s ratio Float.pi)) 1.0) 0.5
+let cosine_factor ratio =
+  Nx.mul_s (Nx.add_s (Nx.cos (Nx.mul_s ratio Float.pi)) 1.0) 0.5
 
-  (* step / steps, clamped to 1. *)
-  let clamp_ratio ~steps s =
-    Nx.div_s
-      (Nx.minimum_s s (float_of_int steps))
-      (float_of_int steps)
+let clamp_ratio ~steps s =
+  Nx.div_s (Nx.minimum_s s (float_of_int steps)) (float_of_int steps)
 
+module Literal = struct
   let linear ~init_value ~end_value ~steps =
     fun step ->
       let ratio = clamp_ratio ~steps (to_f32 step) in
@@ -1087,7 +1030,8 @@ module Literal : Forms = struct
     warmup_cosine_decay ~init_value ~peak_value:max_value ~warmup_steps
       ~decay_steps ~end_value ()
 
-  let piecewise_constant ~boundaries ~values step =
+  let piecewise_constant ~boundaries ~values : t =
+   fun step ->
     let value v = Nx.scalar_at (Nx.placement step) Nx.float32 v in
     let rec at bs vs =
       match (bs, vs) with
@@ -1098,7 +1042,8 @@ module Literal : Forms = struct
     in
     at boundaries values
 
-  let join segments step =
+  let join (segments : (int * t) list) : t =
+   fun step ->
     let rec at counter = function
       | [] -> assert false
       | [ (_, s) ] -> s counter
@@ -1109,12 +1054,12 @@ module Literal : Forms = struct
     in
     at step segments
 
-  let rate v step = Nx.scalar_at (Nx.placement step) Nx.float32 v
+  let rate v : t = fun step -> Nx.scalar_at (Nx.placement step) Nx.float32 v
 end
 
 (* Each constructor at sets of numbers that share its structure, with the
    number of steps whose thrice the counters reach. *)
-module Sets (F : Forms) = struct
+module Sets (F : module type of Literal) = struct
   let wcd (init_value, peak_value, warmup_steps, decay_steps, end_value) =
     ( F.warmup_cosine_decay ~init_value ~peak_value ~warmup_steps ~decay_steps
         ~end_value (),
