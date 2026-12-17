@@ -789,12 +789,12 @@ let wait_until what m c f =
         Condition.wait c m
       done)
 
-(* [open_ name] runs on another thread once for each point where it polls, held
-   there while this thread forks: the child's open of the name returns a live
-   device. Once the open had made its device, the child inherited it, and its
-   open answers the same device if [stays], which a live io device does, and a
-   later one otherwise. *)
-let test_open_held ~stays open_ () =
+(* [held_at_each ~open_ ~met start] runs the call [start name ()] on another
+   thread once for each point where it polls, held there while this thread
+   forks: the child's open of [name] returns a live device. Against the one
+   their open answered, the device of the name that a child inherited is
+   ["none"], ["the same"] or ["another"], and the walk meets each of [met]. *)
+let held_at_each ~open_ ~met start () =
   Support.needs_fork ();
   let fork name =
     Support.in_child (fun () ->
@@ -810,14 +810,15 @@ let test_open_held ~stays open_ () =
         in
         [ live d; made ])
   in
-  (* This thread, which blocks SIGINT, sleeps until the open is held or has
+  (* This thread, which blocks SIGINT, sleeps until the call is held or has
      returned. A thread that blocks it and polls while it waits takes the domain
      at the thread switch that may end a run of the handler, after the handler's
      signal came: its poll then takes the domain's interrupt and leaves the
-     signal, whose handler waits for the opener's next C call or minor
-     collection, past its next point, or past the open's end. *)
+     signal, whose handler waits for the caller's next C call or minor
+     collection, past its next point, or past the call's end. *)
   let rec from n seen =
     let name = numbered "held" in
+    let call = start name in
     let m = Mutex.create () and c = Condition.create () in
     let held = ref false and walked = ref None and go = Atomic.make false in
     let tell f =
@@ -829,12 +830,10 @@ let test_open_held ~stays open_ () =
       tell (fun () -> held := true);
       Support.await "the fork" (fun () -> Atomic.get go)
     in
-    let opener =
+    let caller =
       Thread.create
         (fun () ->
-          let reached =
-            held_at n hold (fun () -> ignore (opened (open_ name)))
-          in
+          let reached = held_at n hold call in
           tell (fun () -> walked := Some reached))
         ()
     in
@@ -842,9 +841,9 @@ let test_open_held ~stays open_ () =
       Fun.protect
         ~finally:(fun () ->
           Atomic.set go true;
-          Thread.join opener)
+          Thread.join caller)
         (fun () ->
-          wait_until "the open" m c (fun () -> !held || !walked <> None);
+          wait_until "the call" m c (fun () -> !held || !walked <> None);
           if !held then Some (fork name) else None)
     in
     Rig.close (opened (open_ name));
@@ -862,10 +861,56 @@ let test_open_held ~stays open_ () =
       ~finally:(fun () -> ignore (Thread.sigmask SIG_SETMASK blocked))
       (fun () -> from 1 [])
   in
-  equal ~msg:"the inherited devices the child's opens met" (list string)
-    (List.sort String.compare
-       [ "none"; (if stays then "the same" else "another") ])
-    (List.sort_uniq String.compare seen)
+  equal ~msg:"the inherited devices the child's opens met" (list string) met
+    (List.filter (fun m -> List.mem m seen) met)
+
+(* Once the open had made its device, the child inherited it: a live io device
+   stays so, and a driver's device is lost. *)
+let test_open_held ~met open_ =
+  held_at_each ~open_ ~met (fun name () -> ignore (opened (open_ name)))
+
+(* The closing device has memory in its cache. A child inherits none once the
+   device left its slot, at the close's last points, which not every run
+   meets. *)
+let test_close_held =
+  held_at_each ~open_:Rig.software ~met:[ "another" ] (fun name ->
+      let d = opened (Rig.software name) in
+      ignore (dropped d 4096 : int);
+      Gc.full_major ();
+      ignore (B.create d 0);
+      fun () -> Rig.close d)
+
+(* A thread of the parent is inside the first free of its close: the child's
+   open of the name makes a device and calls the parent's driver for none of the
+   memory left. *)
+let test_fork_in_close () =
+  Support.needs_fork ();
+  let name = "fork:in-close" in
+  let d, p = P.open_ name in
+  ignore (dropped d 4096 : int);
+  ignore (dropped d 8192 : int);
+  Gc.full_major ();
+  ignore (B.create d 0);
+  let freeing = ref false and go = ref false in
+  P.before p "free" (fun () ->
+      freeing := true;
+      Support.await "the child" (fun () -> !go));
+  let closer = Thread.create Rig.close d in
+  let lines =
+    Fun.protect
+      ~finally:(fun () ->
+        go := true;
+        Thread.join closer)
+      (fun () ->
+        Support.await "the close's free" (fun () -> !freeing);
+        let calls = List.length (P.log p) in
+        Support.in_child (fun () ->
+            let d' = opened (Rig.open_ (making name)) in
+            let since = List.filteri (fun i _ -> i >= calls) (P.log p) in
+            [ live d'; "driver calls: " ^ String.concat " " since ]))
+  in
+  equal (list string) [ "live"; "driver calls: " ] lines;
+  equal ~msg:"the regions left in the parent" (list int) [] (P.outstanding p)
 
 let tests =
   [
@@ -913,9 +958,13 @@ let tests =
           test_opening_on_host;
         test "an open whose opener forks goes on in the child" test_open_forks;
         test "a forked child opens a name at each step of the parent's open"
-          (test_open_held ~stays:false Rig.software);
+          (test_open_held ~met:[ "another"; "none" ] Rig.software);
         test "a forked child opens an io name at each step of its open"
-          (test_open_held ~stays:true Rig.open_io);
+          (test_open_held ~met:[ "none"; "the same" ] Rig.open_io);
+        test "a forked child opens a name at each step of its parent's close"
+          test_close_held;
+        test "a forked child opens a name whose close was freeing memory"
+          test_fork_in_close;
       ];
   ]
 

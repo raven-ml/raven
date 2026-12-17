@@ -137,6 +137,18 @@ let test_dropped_at_stop (_, stop) =
   Gc.full_major ();
   equal ~msg:"once stopped" (option int) None (held w)
 
+(* A close whose driver's stop raised, then another close. *)
+let test_dropped_after_cut () =
+  let d, p = Rig_support.Polled.open_ (fresh "cut") in
+  let k = L.new_key (fun _ -> made ()) in
+  let w = Weak.create 1 in
+  ignore (get_weak k d w : int);
+  Rig_support.Polled.before p "stop" (fun () -> raise Exit);
+  raises Exit (fun () -> Rig.close d);
+  Rig.close d;
+  Gc.full_major ();
+  equal (option int) None (held w)
+
 (* An init that closes its device: the store comes after the stop. *)
 let test_init_stops () =
   let d = software "races" in
@@ -324,6 +336,8 @@ let tests =
           model_commands;
         cases ~id:fst "a device's value is collected once its stop has run"
           stops test_dropped_at_stop;
+        test "a device's value is collected once a close cut short finished"
+          test_dropped_after_cut;
         test "a get whose init closes its device keeps nothing" test_init_stops;
         test
           "a get whose init closes its device raises Lost, and a later device \

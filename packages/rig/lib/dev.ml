@@ -421,12 +421,12 @@ let rec machine_name = function
 
 (* Values per device *)
 
-(* A key's value on a device lies in the device's [locals], under the key's
-   id, so a later device of its slot starts with none and an init that runs
-   past its device's stop finds no other device's value. [locals] is replaced
-   whole under the device's lock, so a get that finds its value reads it
-   without the lock. A store on a lost device keeps nothing and raises, and the
-   stop empties [locals] after the loss, so no value outlives the stop. *)
+(* A key's value on a device lies in the device's [locals], under the key's id,
+   so a later device of its slot starts with none and an init that runs past its
+   device's stop finds no other device's value. [locals] is replaced whole under
+   the device's lock, so a get that finds its value reads it without the lock. A
+   store on a lost device keeps nothing and raises, and the device's end empties
+   [locals] after the loss ([end_lost]), so no value outlives it. *)
 type 'a key = { init : device -> 'a; id : 'a Type.Id.t }
 
 let new_key init = { init; id = Type.Id.make () }
@@ -538,8 +538,8 @@ let interrupted = Atomic.make 0
 let forks_ended = ref 0
 
 (* Under the table's lock: removes [d]'s names, so an open of them makes a new
-   device. A stop removes them, so the table holds the devices whose stop has
-   not returned. *)
+   device. The end of a lost device removes them last ([end_lost]), so the table
+   holds the devices that are live or whose end has not finished. *)
 let forget_locked d =
   let other _ = function Open d' -> d' != d | Opening _ -> true in
   table := Names.filter other !table
@@ -569,51 +569,65 @@ let free_slot d =
   && fst l.pending == []
   && c_free l.c d
 
-(* Runs [d]'s stop if it is owed and no counted call runs on [d]: whether
-   this call ran it. Only a close and an open of [d]'s name call it, outside
-   the calls that lost [d], so an exception that cut such a call short, and
-   may land again in its handlers, never lands in the stop.
+(* Runs [d]'s stop if it is owed and no counted call runs on [d]. Only a close
+   and an open of [d]'s name call it ([end_lost]), outside the calls that lost
+   [d], so an exception that cut such a call short, and may land again in its
+   handlers, never lands in the stop.
 
    One handler covers the stop from its claim to the move of the state, and
-   [called], stored with the thread's signals blocked right before the
-   driver's stop, tells it which way to go: an exception before the store
-   owes the stop again; from the driver's stop on, the state moves on
-   whatever else the stop did, the device's values and names dropped or not,
-   since the device must count as stopped or not. The move follows the
-   handler's end with nothing between that polls, so no exception leaves
-   the stop claimed. From the claim to that move or the give-back, the
-   thread counts the stop in C, so a close from a callback inside it
-   refuses ([check_close]). The values and the names go before the move, so a
-   close, which waits for the state, returns after them. A stop that raised
-   may have left the device's work running, which asks nothing more of rig:
-   its memory returns once it is Stopped, as its word shows its last value,
-   which a driver writes only once no work of the device runs. *)
+   [called], made before the claim so that no allocation parts the claim from
+   the handler, and stored with the thread's signals blocked right before the
+   driver's stop, tells it which way to go: an exception before the store owes
+   the stop again; from the driver's stop on, the state moves on whatever else
+   the stop did, since the device must count as stopped or not. The move follows
+   the handler's end with nothing between that polls, so no exception leaves the
+   stop claimed. From the claim to that move or the give-back, the thread counts
+   the stop in C, so a close from a callback inside it refuses ([check_close]).
+   A stop that raised may have left the device's work running, which asks
+   nothing more of rig: its memory returns once it is Stopped, as its word shows
+   its last value, which a driver writes only once no work of the device
+   runs. *)
 let own_stop d =
-  state d = owed_state
-  &&
   let called = ref false in
-  c_claim_own d.live.c
-  && begin
-    (match
-       let fault = if c_faulted d.live.c then Some (why d) else None in
-       (match d.kind with
-       | Driver { m; h; _ } -> (
-           let module D = (val m) in
-           Rig_edge_primitive.mask ();
-           called := true;
-           match D.stop h ~fault with
-           | () -> Rig_edge_primitive.unmask ()
-           | exception D.Fault _ -> Rig_edge_primitive.unmask ()
-           | exception e -> unmask_raise e)
-       | Io | Host -> called := true);
-       drop_values d;
-       Lock.protect table_lock forget_locked d
-     with
+  if state d = owed_state && c_claim_own d.live.c then
+    match
+      let fault = if c_faulted d.live.c then Some (why d) else None in
+      match d.kind with
+      | Driver { m; h; _ } -> (
+          let module D = (val m) in
+          Rig_edge_primitive.mask ();
+          called := true;
+          match D.stop h ~fault with
+          | () -> Rig_edge_primitive.unmask ()
+          | exception D.Fault _ -> Rig_edge_primitive.unmask ()
+          | exception e -> unmask_raise e)
+      | Io | Host -> called := true
+    with
     | () -> c_stopped d.live.c
     | exception e ->
         if !called then c_stopped d.live.c else c_unclaim d.live.c;
-        Printexc.raise_with_backtrace e (Printexc.get_raw_backtrace ()));
+        Printexc.raise_with_backtrace e (Printexc.get_raw_backtrace ())
+
+(* Ends the lost [d], for a close or an open of its name: runs its stop if it is
+   owed and claimable, and once the stop returned, whichever call ran it, drops
+   its values, drains it and removes its names. Whether the stop returned.
+
+   Each step may raise: the driver's stop, its free in the drain, or an
+   asynchronous exception. Each can run again, and each call runs them all, so
+   the next close or open of the name finishes what an exception cut short. The
+   names go last, since an open of the name and a close of the machine's host
+   find [d] by them. Two calls may end [d] at once, as two drains may run at
+   once.
+
+   An orphan keeps its values: its driver is the parent's to call, and a value's
+   finaliser may call it. *)
+let end_lost d =
+  own_stop d;
+  stop_returned d
+  && begin
+    if not (orphaned d) then drop_values d;
     !answered d;
+    Lock.protect table_lock forget_locked d;
     true
   end
 
@@ -1071,11 +1085,13 @@ let settled p =
 
 (* Closing *)
 
-(* Runs the stop if it is owed and claimable, and waits for it, returning to
-   OCaml every still interval. *)
-let rec await_stop d =
-  ignore (own_stop d : bool);
-  if not (c_await_stop d.live.c still_ms) then await_stop d
+(* Ends [d], waiting for a stop that another call runs or that a counted call
+   holds back, and returning to OCaml every still interval. *)
+let rec await_end d =
+  if not (end_lost d) then begin
+    ignore (c_await_stop d.live.c still_ms : bool);
+    await_end d
+  end
 
 let close_one d =
   (match d.kind with
@@ -1083,7 +1099,7 @@ let close_one d =
       try wait d (submitted d) with Lost (d', _) when d' == d -> ())
   | _ -> ());
   ignore (c_lose d.live.c "closed" ~counts:false ~fault:false);
-  await_stop d
+  await_end d
 
 (* Opening *)
 
@@ -1177,11 +1193,10 @@ let host_down machine =
   | On h -> down h
   | Hosts m -> Option.bind (Strings.find_opt m !machines) down
 
-(* A failed process opens nothing, not calling [make]. A lost device whose
-   stop has not returned is [`Stop], for the open to run the stop. An open
-   of a name another thread is opening is [`Wait]; one of a name that [r]'s
-   own thread is opening, from its opener or a callback inside that open,
-   would wait for good: it raises. *)
+(* A failed process opens nothing, not calling [make]. A lost device is [`Lost],
+   for the open to end it. An open of a name another thread is opening is
+   [`Wait]; one of a name that [r]'s own thread is opening, from its opener or a
+   callback inside that open, would wait for good: it raises. *)
 let rec find r =
   match (c_failed (), host_down r.machine, Names.find_opt r.k !table) with
   | Some why, _, _ | None, Some why, _ -> `Error why
@@ -1196,7 +1211,7 @@ let rec find r =
         invalid_argf "Rig.%s: %s is open as another driver's device" r.fn
           r.full;
       `Open d
-  | None, None, Some (Open d) -> if stop_returned d then `Make else `Stop d
+  | None, None, Some (Open d) -> `Lost d
   | None, None, None -> `Make
 
 (* Under the table's lock: the device open under [r]'s name, or the slot
@@ -1210,15 +1225,14 @@ let claim r =
       r.opening <- true;
       table := Names.add r.k (Opening r) !table;
       Some `Make
-  | (`Open _ | `Stop _ | `Error _) as found -> Some found
+  | (`Open _ | `Lost _ | `Error _) as found -> Some found
 
-(* [claim] of [r], after running the owed stop of a lost device that holds
-   its name. A stop takes the table's lock as it returns, so it runs holding
-   none. *)
+(* [claim] of [r], after ending a lost device that holds its name. The end calls
+   the driver and takes the table's lock, so it runs holding none. *)
 let rec claimed r =
   match Lock.await table_lock claim r with
-  | `Stop d when own_stop d -> claimed r
-  | `Stop _ -> `Error (strf "%s is lost and its stop has not answered" r.full)
+  | `Lost d when end_lost d -> claimed r
+  | `Lost _ -> `Error (strf "%s is lost and its stop has not answered" r.full)
   | (`Open _ | `Error _ | `Make) as found -> found
 
 (* Opens the device [name] on [machine] with [make], which builds it from its

@@ -104,15 +104,17 @@ val host : t
 (** {2:opening Opening and closing}
 
     An open returns [Error why] when the device cannot be opened, and raises
-    [Invalid_argument] when it is misused. An open of a lost device's name
-    first runs the device's owed stop ({!section-stops}). Every open is
-    [Error] after the process has failed ({!fail}), while the name's
-    device is lost and its driver's stop ({!Rig_edge.Driver.val-stop}) has
-    not returned, when the machine's host ({!section-machines}) is lost or
-    closed, and while 65,535 devices hold every device slot. For a lost or
-    closed host, [why] is what that host's {!Lost} prints. An open that finds
-    every slot held first runs a collection and returns the memory collected
-    on every device ({!section-reclaim}), then takes a slot that this freed.
+    [Invalid_argument] when it is misused. Every open is [Error], before
+    anything else, after the process has failed, with the reason given to
+    {!fail}, and when the machine's host ({!section-machines}) is lost or
+    closed, with what that host's {!Lost} prints. Otherwise an open of a lost
+    device's name ends that device as {!close} does: it runs the device's owed
+    stop and moves its collected memory, and may raise what either raises
+    ({!section-stops}). It is [Error] while the driver's stop
+    ({!Rig_edge.Driver.val-stop}) has not returned. Every open is [Error] while
+    65,535 devices hold every device slot: an open that finds every slot held
+    first runs a collection and returns the memory collected on every device
+    ({!section-reclaim}), then takes a slot that this freed.
 
     A device holds a slot of the process's 65,535, a bound that comes from a
     point fitting an OCaml int ({!Point}). It holds its slot while it is
@@ -187,22 +189,26 @@ val close : t -> unit
 (** [close d] waits for the work submitted on [d] before the call, then loses
     [d] with the reason ["closed"] and returns once its driver's stop
     ({!Rig_edge.Driver.val-stop}) has returned, which may be before [d] has
-    stopped ({!section-stops}). From then on, uses of [d] raise {!Lost}.
-    Its memory and its mappings of other memory return as {!section-stops}
-    states. Work that another domain submits on [d] during the close may be
-    lost with [d]. Every caller that opens [d]'s name shares [d] ({!open_}),
-    so [close] ends it for all of them. The code that owns the process's
-    use of [d], such as a program's main function, closes it. A library
-    must leave open a device it shares.
-    {ul
-    {- On another machine's host ({!host_of}), lost or not, [close] first
-       closes every device of that machine, including those still opening,
-       and opens on that machine are [Error] from then on.}
-    {- On any other lost [d], [close] only runs its owed stop, or waits for
-       the close or open that runs it ({!section-stops}). An io device ends
-       immediately.}
-    {- A close that [Sys.Break] interrupted finishes when [close] is called
-       again.}}
+    stopped ({!section-stops}). From then on, uses of [d] raise {!Lost}. Its
+    memory and its mappings of other memory return as {!section-stops} states.
+    Work that another domain submits on [d] during the close may be lost with
+    [d]. Every caller that opens [d]'s name shares [d] ({!open_}), so [close]
+    ends it for all of them. The code that owns the process's use of [d], such
+    as a program's main function, closes it. A library must leave open a device
+    it shares.
+    - On another machine's host ({!host_of}), lost or not, [close] first closes
+      every device of that machine, including those still opening, and opens on
+      that machine are [Error] from then on.
+    - On any other lost [d], [close] runs its owed stop, or waits for the close
+      or open that runs it, then moves [d]'s collected memory
+      ({!section-stops}), also when [d] was closed before. An io device ends
+      immediately.
+    - A close that an exception cut short, such as [Sys.Break], or one of [d]'s
+      driver in its stop or in a free, finishes when [close] is called again, at
+      an open of [d]'s name that ends [d], or at a close of its machine's host.
+      After a stop cut short, [d] may never stop, and then keeps its memory and
+      its slot ({!section-errors}).
+
     A close is never the process's {!failure}.
 
     Raises [Invalid_argument], leaving [d] as it was, if [d] is {!host}, if
@@ -789,17 +795,16 @@ val word : int
 
     A lost device has {e stopped} once its driver's stop
     ({!Rig_edge.Driver.val-stop}) has returned and the device reports its last
-    submitted value. Only then do its memory, once collected, and the values
-    its submissions keep ({!Submission.make}) return. Its mappings of other
-    memory ({!Buffer.borrow}) go back when its driver's stop returns if it
-    has stopped by then, and otherwise at the first {!free_cache} of it,
+    submitted value. Only then do its memory, once collected, and the values its
+    submissions keep ({!Submission.make}) return. Its mappings of other memory
+    ({!Buffer.borrow}) go back when its driver's stop returns if it has stopped
+    by then, and otherwise at the first {!close} or {!free_cache} of it,
     {!Buffer.create} or {!Buffer.borrow} on it, or round of reclamation
-    ({!section-reclaim}) after it has stopped. A device that never reports
-    that value keeps them for the life of the process. A device whose driver
-    keeps its word of its own ({!Rig_edge.type-facts}) reports a value only
-    when rig reads that word: at its stop, at {!signaled}, and at the calls
-    that move its collected memory. Until such a read, rig counts it as not
-    stopped.
+    ({!section-reclaim}) after it has stopped. A device that never reports that
+    value keeps them for the life of the process. A device whose driver keeps
+    its word of its own ({!Rig_edge.type-facts}) reports a value only when rig
+    reads that word: at its stop, at {!signaled}, and at the calls that move its
+    collected memory. Until such a read, rig counts it as not stopped.
 
     From its loss on, a device's stop is {e owed} until a call runs it.
     Only {!close}, after waiting for the device's driver calls in flight
@@ -820,9 +825,13 @@ val word : int
     meanwhile.
 
     A call that runs a stop takes the time of the driver's stop, and raises
-    again any exception other than a fault that escapes it. Since no call
-    runs a stop but a close and an open, an exception that ends the call
-    that lost a device, such as Ctrl-C's, never lands in its stop.
+    again any exception other than a fault that escapes it. Once the stop has
+    returned, every close of the device, and an open that finds it under its
+    name, moves the device's collected memory ({!section-reclaim}), whichever
+    call ran the stop, and raises again any exception other than a fault that
+    escapes the driver's free. The next such call finishes what an exception
+    left. Since no call runs a stop but a close and an open, an exception that
+    ends the call that lost a device, such as Ctrl-C's, never lands in its stop.
 
     A close in an [at_exit] function, reached through [exit] from a callback
     that landed inside a driver call ({!section-domains}), such as a signal
@@ -1014,25 +1023,24 @@ val failure : unit -> string option
     interrupted call's or a region on its way to the cache or the driver,
     may never take the steps it had left.
 
-    Collected memory moves to the cache or the driver only inside rig's
-    calls, on any domain. {!Buffer.create}, {!Buffer.of_string},
-    {!Buffer.of_io}, {!Buffer.submit_copy} and {!Buffer.copy} first move the
-    collected memory whose
-    points are reached or dropped on the devices they use, and let go of the
-    values that collected submissions on those devices keep, once the work
-    submitted on the device before the first such call after the collection
-    is done, also when they then raise {!Lost}. {!free_cache} moves memory
-    on its device, reclamation on every device, and a lost device's stop on
-    its own. Each of these moves first releases the keeps collected on any
-    device ({!Buffer.val-keep}), and moves the memory and lets go of the kept
-    values collected on any device whose stop returned, such as a closed
-    one. Moving collected memory whose work is done into its device's cache
-    allocates nothing of rig's own on the OCaml heap, unless the cache comes
-    to hold more entries of one size than it has held since it last held
-    none of that size. Memory collected while a domain blocks returns
-    through other domains' calls. A device reports its values up to [k]
-    values late ({!section-timeline}), and memory and kept values return by
-    what it reports.
+    Collected memory moves to the cache or the driver only inside rig's calls,
+    on any domain. {!Buffer.create}, {!Buffer.of_string}, {!Buffer.of_io},
+    {!Buffer.submit_copy} and {!Buffer.copy} first move the collected memory
+    whose points are reached or dropped on the devices they use, and let go of
+    the values that collected submissions on those devices keep, once the work
+    submitted on the device before the first such call after the collection is
+    done, also when they then raise {!Lost}. {!free_cache} moves memory on its
+    device, reclamation on every device, and a {!close}, and an open of a lost
+    device's name, on the device they end. Each of these moves first releases
+    the keeps collected on any device ({!Buffer.val-keep}), and moves the memory
+    and lets go of the kept values collected on any device whose stop returned,
+    such as a closed one. Moving collected memory whose work is done into its
+    device's cache allocates nothing of rig's own on the OCaml heap, unless the
+    cache comes to hold more entries of one size than it has held since it last
+    held none of that size. Memory collected while a domain blocks returns
+    through other domains' calls. A device reports its values up to [k] values
+    late ({!section-timeline}), and memory and kept values return by what it
+    reports.
 
     A device's {e budget} is the most bytes it holds at one time of the
     memory that counts in it: its live buffers, its loaded images' code and

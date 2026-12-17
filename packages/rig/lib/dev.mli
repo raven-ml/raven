@@ -139,9 +139,9 @@ val local : 'a key -> device -> 'a
 (** [local k d] is {!Rig.Local.get}. *)
 
 val drop_values : device -> unit
-(** [drop_values d] drops every key's value on [d]. A get on [d] from then
-    on stores nothing. The call that runs [d]'s stop calls it once the
-    driver's stop returned. *)
+(** [drop_values d] drops every key's value on [d]. A get on [d] from then on
+    stores nothing. {!close} and an open of [d]'s name call it once [d]'s stop
+    returned. *)
 
 (** {1:loss Loss and stops}
 
@@ -162,21 +162,29 @@ val drop_values : device -> unit
     any state, in a forked child, for a device whose work is the parent's
       ─> Orphaned
     v}
-    {!lose}, {!close}, {!fail}, a wait past a hang bound and a failure of
-    the driver's [submit] or [commit] lose a device. The first loss records
-    its reason and the value the word read at the loss, then spreads along
-    queue waits as {!Rig.section-loss} states, with the reasons {!Rig.Lost}
-    lists. The stop is then owed. Only {!close} and an open of the device's
-    name run it, once no counted call on the device is in flight, then
-    {!answered}: never the call that lost the device, where the exception
-    that lost it may land again. A fault of the stop is dropped, and another
-    exception it raises is raised again once the state has moved on, without
-    {!answered}. An Ended device is {e Stopped} once its word reads its last
-    submitted value, the stopped of {!Rig.section-stops}. An io device is
-    Stopped as soon as it is Ended, since its reads and writes run inside the
-    calls that ask for them. Work a driver's device took before the loss may
-    run until then, so only then are its memory and objects given back. Its
-    word, records and line stay for the process.
+    {!lose}, {!close}, {!fail}, a wait past a hang bound and a failure of the
+    driver's [submit] or [commit] lose a device. The first loss records its
+    reason and the value the word read at the loss, then spreads along queue
+    waits as {!Rig.section-loss} states, with the reasons {!Rig.Lost} lists. The
+    stop is then owed. Only {!close} and an open of the device's name run it,
+    once no counted call on the device is in flight: never the call that lost
+    the device, where the exception that lost it may land again. A fault of the
+    stop is dropped, and another exception it raises is raised again once the
+    state has moved on.
+
+    Each close, and each open of the name until one finished, then ends the
+    Ended or Orphaned device, whichever call ran the stop: it drops the device's
+    values ({!drop_values}) unless it is Orphaned, calls {!answered}, and
+    removes the device's names, last. A step that raises leaves the names, by
+    which the next open of the name and the next close of the machine's host
+    find the device and end it again.
+
+    An Ended device is {e Stopped} once its word reads its last submitted value,
+    the stopped of {!Rig.section-stops}. An io device is Stopped as soon as it
+    is Ended, since its reads and writes run inside the calls that ask for them.
+    Work a driver's device took before the loss may run until then, so only then
+    are its memory and objects given back. Its word, records and line stay for
+    the process.
 
     A forked child makes every lock anew ({!Lock}). A device whose work is the
     parent's is Orphaned: each driver's device the child inherited, lost with
@@ -232,8 +240,9 @@ val free_slot : device -> bool
     slot's line. *)
 
 val answered : (device -> unit) ref
-(** [answered] is called with each device whose stop returned, by the call
-    that ran the stop. {!Memory} sets it to {!Memory.drain}. *)
+(** [answered] is called with each device whose stop returned, by every {!close}
+    of it and every open that finds it under its name ({!section-loss}).
+    {!Memory} sets it to {!Memory.drain}. *)
 
 val lose : device -> string -> unit
 (** [lose d why] is {!Rig.lose}[ d why]. *)

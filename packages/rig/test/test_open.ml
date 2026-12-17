@@ -882,6 +882,97 @@ let test_close_inside_open () =
     !inner;
   equal ~msg:"the host" (option string) None (Rig.lost far)
 
+(* Closes cut short *)
+
+let[@inline never] [@local never] drop_each d sizes =
+  List.iter (fun n -> ignore (Sys.opaque_identity (B.create d n))) sizes
+
+(* Leaves three regions of [d]'s memory in its cache, as [p] sees. *)
+let cache_three d p =
+  drop_each d [ 4096; 8192; 12288 ];
+  Gc.full_major ();
+  ignore (B.create d 0);
+  equal ~msg:"the regions cached" (list int) [ 4096; 8192; 12288 ]
+    (List.sort Int.compare (P.outstanding p))
+
+(* The driver's call that an exception ends a close in, and the regions that it
+   may leak: the one being freed, which rig.mli's Errors allows. *)
+type cut = Stop | Free
+
+let call_of = function Stop -> "stop" | Free -> "free"
+let leaked = function Stop -> 0 | Free -> 1
+
+(* What then finishes the close. *)
+type again = Close | Open | Close_host
+
+let cut_closes =
+  List.concat_map
+    (fun cut ->
+      List.map (fun again -> (cut, again)) [ Close; Open; Close_host ])
+    [ Stop; Free ]
+
+let cut_id (cut, again) =
+  Printf.sprintf "its %s raised, then %s" (call_of cut)
+    (match again with
+    | Close -> "a close"
+    | Open -> "an open of its name"
+    | Close_host -> "a close of its machine's host")
+
+(* A close that an exception ended in the device's stop or in a free of its
+   memory finishes at the next close, of the device or of its machine's host, or
+   at an open of its name: the device's cached memory goes back, with no other
+   call to rig, and its stop ran once. *)
+let test_cut_close (cut, again) =
+  let name = Printf.sprintf "open:cut-%s" (call_of cut) in
+  let p = P.make () in
+  let host =
+    match again with
+    | Close_host -> Some (Support.machine ("cut-" ^ call_of cut))
+    | Close | Open -> None
+  in
+  let d = opened (Rig.open_ ?machine:host (P.opener name p)) in
+  cache_three d p;
+  P.before p (call_of cut) (fun () -> raise Exit);
+  let closed = Option.value host ~default:d in
+  raises Exit (fun () -> Rig.close closed);
+  (match again with
+  | Close | Close_host -> Rig.close closed
+  | Open ->
+      let d' = opened (Rig.open_ (polled name)) in
+      equal ~msg:"the name's later device" (option string) None (Rig.lost d');
+      Rig.close d');
+  at_most ~msg:"the regions left" int ~than:(leaked cut)
+    (List.length (P.outstanding p));
+  equal ~msg:"its stops" int 1 (P.stops p)
+
+(* A close waits, inside its first free, while an open of the name on another
+   thread returns: the open frees the rest of the memory itself, and answers a
+   later device. *)
+let test_open_beside_close () =
+  let name = "open:beside-close" in
+  let p = P.make () in
+  let d = opened (Rig.open_ (P.opener name p)) in
+  cache_three d p;
+  let freeing = Atomic.make false and go = Atomic.make false in
+  P.before p "free" (fun () ->
+      Atomic.set freeing true;
+      Support.await "the open" (fun () -> Atomic.get go));
+  let closer = Thread.create Rig.close d in
+  let d', left =
+    Fun.protect
+      ~finally:(fun () ->
+        Atomic.set go true;
+        Thread.join closer)
+      (fun () ->
+        Support.await "the close's free" (fun () -> Atomic.get freeing);
+        let d' = opened (Rig.open_ (polled name)) in
+        (d', List.length (P.outstanding p)))
+  in
+  equal ~msg:"the regions left once the open returned" int 1 left;
+  equal ~msg:"and once the close did" (list int) [] (P.outstanding p);
+  equal ~msg:"the later device" (option string) None (Rig.lost d');
+  Rig.close d'
+
 (* Properties *)
 
 (* Collects, then frees [d]'s cache, which first drains [d]: a closed device's
@@ -1886,6 +1977,14 @@ let () =
              test
                "a close of a machine's host from a make of an open on it raises"
                test_close_inside_open;
+             cases ~id:cut_id
+               "a close that an exception cut short finishes, its memory \
+                returned"
+               cut_closes test_cut_close;
+             test
+               "an open of a name whose close is returning memory returns it \
+                and opens"
+               test_open_beside_close;
            ];
          group "properties"
            [
