@@ -85,12 +85,14 @@
     }                                                                       \
     /* Every output of a row is read before one is written: its last two    \
        vectors overlap. */                                                  \
-    UNROLL(8) for (int i = 0; add && i < rows; i++)                         \
-      UNROLL(8) for (int v = 0; v < nv; v++) {                              \
-        if (narrow)                                                         \
-          for (int64_t j = 0; j < n; j++) t[j] = y[i * ldc + j];            \
-        c[i][v] = ADD(c[i][v], LOAD(narrow ? t : y + i * ldc + at[v]));     \
-      }                                                                     \
+    if (add) {                                                              \
+      UNROLL(8) for (int i = 0; i < rows; i++)                              \
+        UNROLL(8) for (int v = 0; v < nv; v++) {                            \
+          if (narrow)                                                       \
+            for (int64_t j = 0; j < n; j++) t[j] = y[i * ldc + j];          \
+          c[i][v] = ADD(c[i][v], LOAD(narrow ? t : y + i * ldc + at[v]));   \
+        }                                                                   \
+    }                                                                       \
     UNROLL(8) for (int i = 0; i < rows; i++)                                \
       UNROLL(8) for (int v = 0; v < nv; v++) {                              \
         if (!narrow) {                                                      \
