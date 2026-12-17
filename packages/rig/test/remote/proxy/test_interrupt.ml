@@ -455,6 +455,13 @@ let broken f =
 
 let raised_break = "raised " ^ Printexc.to_string Sys.Break
 
+(* The silence bound of [in_child_break]'s jobs: an hour, longer than any run.
+   Their peers send nothing, which is not the scenes' fault: under a shorter
+   bound, a child stalled before its wait would fail the job of that silence,
+   and the point [Probe.held] waits for would never come. A link also beats,
+   taking the send claim, a tenth of the bound after its last send. *)
+let unbeaten = 3600.
+
 (* [in_child_break f] is [f j l peer] in a forked child that catches
    Ctrl-C: [l] is a link of the job [j] whose peer is the raw socket [peer],
    and its own socket's send buffer is small, so that a large transfer
@@ -467,7 +474,7 @@ let in_child_break f =
   Sys.catch_break true;
   let fd, peer = connected () in
   Unix.setsockopt_int fd Unix.SO_SNDBUF 4096;
-  let j = Link.job () in
+  let j = Link.job ~silence:unbeaten () in
   let l = Link.make j fd ~name:"peer" ~peer:(Wire.Agent 1) in
   f j l peer
 
