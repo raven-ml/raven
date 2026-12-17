@@ -212,4 +212,11 @@ val with_publication_lock : t -> (unit -> 'a) -> 'a
 
 val with_collection_lock : t -> (unit -> 'a) -> 'a
 
+(* For tests only, which close a handle they hold when Windows refuses munin a
+   file, to hold it for exactly one refusal. [with_refusal f k] is [k ()], with
+   [f ()] called each time Windows refuses the calling domain a rename, a
+   removal or an open that munin tries again. Other domains never call [f]. *)
+
+val with_refusal : (unit -> unit) -> (unit -> 'a) -> 'a
+
 (**/**)

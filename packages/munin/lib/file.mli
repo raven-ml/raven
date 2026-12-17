@@ -106,6 +106,11 @@ val sync_dir : string -> unit
 (** [sync_dir d] syncs the directory [d]'s entries. It does nothing on Windows.
 *)
 
+val with_refusal : (unit -> unit) -> (unit -> 'a) -> 'a
+(** [with_refusal f k] is [k ()], with [f ()] called each time Windows refuses
+    this domain a rename, a removal or an open that another handle holds, before
+    it is tried again. For tests only. *)
+
 val open_file :
   string -> Unix.open_flag list -> int -> (Unix.file_descr, Unix.error) result
 (** [open_file path flags perm] opens [path] with [flags], close-on-exec and

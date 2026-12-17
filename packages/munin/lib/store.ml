@@ -333,6 +333,7 @@ let with_store_lock s kind f =
 
 let with_publication_lock s f = Version.with_lock s.root `Shared f
 let with_collection_lock s f = Version.with_lock s.root `Exclusive f
+let with_refusal = File.with_refusal
 
 let gc s =
   with_store_lock s `Exclusive @@ fun () ->

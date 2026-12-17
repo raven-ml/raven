@@ -48,6 +48,24 @@ let reread store s = require_some (Store.run store (Session.id s))
 let history store s = History.read (reread store s)
 let log_path run = Filename.concat (Run.dir run) "events.jsonl"
 
+(* [held_once path f] runs [f ()] while a handle that does not share deletion,
+   as a program other than munin may hold, holds [path], and is whether Windows
+   refused munin meanwhile. The handle closes at the first refusal, between two
+   of munin's tries, so its wait outlasts the handle whatever the machine's
+   load. Elsewhere nothing refuses it, and it closes after [f]. *)
+let held_once path f =
+  let fd = Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
+  let held = ref true in
+  let close () =
+    if !held then begin
+      held := false;
+      Unix.close fd
+    end
+  in
+  Fun.protect ~finally:close @@ fun () ->
+  Store.with_refusal close f;
+  not !held
+
 let write_file path data =
   Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc data)
 
@@ -2739,24 +2757,18 @@ let runs_tests =
           raises_match Exn.invalid_arg (fun () ->
               Store.set_notes store (Session.id s) (Some "\xff")));
       test "notes that another handle holds for a moment are removed" (fun () ->
-          (* A handle that does not share deletion, as a program other than
-             munin may hold, makes Windows refuse the removal until it closes,
-             and set_notes waits for it; elsewhere nothing refuses it. *)
+          (* Windows refuses the removal until the handle closes, and set_notes
+             waits for it. *)
           let store = new_store () in
           let s = start store in
           Session.finish s;
           Store.set_notes store (Session.id s) (Some "n");
           let notes = Filename.concat (Run.dir (reread store s)) "notes" in
-          let fd = Unix.openfile notes [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
-          let held =
-            Thread.create
-              (fun () ->
-                if Sys.win32 then Thread.delay 0.2;
-                Unix.close fd)
-              ()
+          let refused =
+            held_once notes (fun () ->
+                Store.set_notes store (Session.id s) None)
           in
-          Fun.protect ~finally:(fun () -> Thread.join held) @@ fun () ->
-          Store.set_notes store (Session.id s) None;
+          equal ~msg:"refused" bool Sys.win32 refused;
           equal (option string) None (Run.notes (reread store s)));
       stateful ~count:40 "a store's readers see what its writers did"
         [
@@ -2883,28 +2895,18 @@ let deletion_tests =
             (Option.map Run.id (Store.run store (Session.id s))));
       test "a run whose log another handle holds for a moment is deleted"
         (fun () ->
-          (* A handle that does not share deletion makes Windows refuse the
-             rename of the log until it closes, and delete_run waits for it;
-             elsewhere nothing refuses it. *)
+          (* Windows refuses the rename of the log until the handle closes, and
+             delete_run waits for it. *)
           let store = new_store () in
           let s = start store in
           Session.finish s;
           let id = Session.id s in
-          let fd =
-            Unix.openfile
+          let refused =
+            held_once
               (log_path (reread store s))
-              [ Unix.O_RDONLY; Unix.O_CLOEXEC ]
-              0
+              (fun () -> Store.delete_run store id)
           in
-          let held =
-            Thread.create
-              (fun () ->
-                if Sys.win32 then Thread.delay 0.2;
-                Unix.close fd)
-              ()
-          in
-          Fun.protect ~finally:(fun () -> Thread.join held) @@ fun () ->
-          Store.delete_run store id;
+          equal ~msg:"refused" bool Sys.win32 refused;
           equal (option string) None (Option.map Run.id (Store.run store id)));
       test "what an interrupted deletion leaves is no run, and gc removes it"
         (fun () ->

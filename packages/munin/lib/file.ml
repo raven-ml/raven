@@ -55,12 +55,23 @@ external platform_uuid : unit -> string option = "caml_munin_platform_uuid"
    raised. Elsewhere [f] is tried once. *)
 let shared_tries = 11
 
+(* For tests: called after each refusal [shared] tries again, before it waits,
+   in the domain that set it, so that munin's calls on other domains of the
+   process never run it. *)
+let refused = Domain.DLS.new_key (fun () -> ignore)
+
+let with_refusal f k =
+  let prev = Domain.DLS.get refused in
+  Domain.DLS.set refused f;
+  Fun.protect ~finally:(fun () -> Domain.DLS.set refused prev) k
+
 let shared f =
   let rec go k delay =
     match f () with
     | v -> v
     | exception Unix.Unix_error (Unix.EACCES, _, _)
       when Sys.win32 && k < shared_tries ->
+        Domain.DLS.get refused ();
         Unix.sleepf delay;
         go (k + 1) (2. *. delay)
   in
