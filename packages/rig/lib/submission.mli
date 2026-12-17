@@ -47,10 +47,9 @@
       call's blocks. A submission with a copy that has a slot end hands its
       driver the call's duplicate of its parts. The call sets each such copy's
       fields from its buffers once it has checked their lengths and overlap.
-    + For each point not done, it waits on the host, or commits the
-      producer's work and adds a wait in the device's queue. The device waits
-      in its queue for a producer it can read ({!Def.live}'s [pairs]), up
-      to the [most] waits its driver takes in one call of its [submit].
+    + For each point not done, it waits on the host, or commits the producer's
+      work and adds a wait in the device's queue. The device waits in its queue
+      for a producer it can read ({!Def.live}'s [pairs]).
     + In one C call that runs no OCaml, it waits while another call is
       submitting or committing on the device, calls the driver's [room],
       assigns the next value, calls the driver's [submit] with the call's

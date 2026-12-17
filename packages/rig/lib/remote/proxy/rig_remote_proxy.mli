@@ -69,7 +69,7 @@ val capability : t -> Rig_remote_abi.t
       | [queues]         | ["COMPUTE:0"] and ["COPY:0"]                      |
       | [copy_engine]    | [Some 1], ["COPY:0"]                              |
       | [completion]     | [Host]                                            |
-      | [waits]          | [hosts]; [most] [max_int]                         |
+      | [waits]          | [true]                                            |
       | [may_block]      | [true]                                            |
       | [hang_ms]        | [None]                                            |
       | [maps_host]      | [false]                                           |

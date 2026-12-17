@@ -43,7 +43,7 @@ let driver_facts () =
     (List.for_all (fun (q : Rig_edge.queue) -> q.runs = [ Copy ]) f.queues);
   equal (option int) ~msg:"the copy engine" (Some 1) f.copy_engine;
   equal completion_w Host f.completion;
-  equal (list bool) [ true; false ] [ f.waits.hosts; f.waits.stores ];
+  equal bool ~msg:"waits on words" true f.waits;
   equal bool true f.may_block;
   equal bool false f.maps_host;
   equal rec_w c (Proxy.capability p);

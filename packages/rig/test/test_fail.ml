@@ -506,8 +506,8 @@ let test_fail_spread =
   child_case [ "the world failed"; "the world failed"; "the world failed" ]
   @@ fun () ->
   let a, _ = P.open_ "fail:producer" in
-  let b, _ = P.open_ ~waits_on:[ `Host ] "fail:middle" in
-  let c, _ = P.open_ ~waits_on:[ `Host ] "fail:consumer" in
+  let b, _ = P.open_ ~waits:true "fail:middle" in
+  let c, _ = P.open_ ~waits:true "fail:consumer" in
   let ab = Support.shared () and bc = Support.shared () in
   ignore (submit (Support.fixing a [ (ab, Rig.Read_write) ]));
   ignore (submit (Support.fixing b [ (ab, Rig.Read); (bc, Rig.Read_write) ]));

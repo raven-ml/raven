@@ -485,7 +485,7 @@ let test_keep_drained () =
    once, after its consumer closed. *)
 let test_word_maps () =
   Support.needs_fork ();
-  let consumer, c = P.open_ ~waits_on:[ `Host ] "fork:word-consumer" in
+  let consumer, c = P.open_ ~waits:true "fork:word-consumer" in
   let d, p = P.open_ ~transport:true "fork:word-producer" in
   let m = Support.shared () in
   ignore (submit (Support.fixing d [ (m, Rig.Read_write) ]));

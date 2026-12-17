@@ -289,7 +289,7 @@ let test_reopen () =
    having returned. *)
 let test_reopen_owed () =
   let x1, p1 = P.open_ "open:owed-1" in
-  let x2, p2 = P.open_ ~waits_on:[ `Host ] "open:owed-2" in
+  let x2, p2 = P.open_ ~waits:true "open:owed-2" in
   let raised = Atomic.make false in
   let stop () =
     if not (Atomic.exchange raised true) then failwith "the first stop"

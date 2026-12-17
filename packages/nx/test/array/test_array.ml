@@ -1303,14 +1303,12 @@ let capacity = 1 lsl 16
 
 (* The two devices and their queues, opened by the first test that uses them. *)
 let held_device =
-  lazy
-    (Polled.open_ ~capacity ~host_visible:false ~waits_on:[ `Host ]
-       "nx-array-held")
+  lazy (Polled.open_ ~capacity ~host_visible:false ~waits:true "nx-array-held")
 
 let flat_device =
   lazy
-    (Polled.open_ ~capacity ~host_visible:false ~maps_host:false
-       ~waits_on:[ `Host ] "nx-array-flat")
+    (Polled.open_ ~capacity ~host_visible:false ~maps_host:false ~waits:true
+       "nx-array-flat")
 
 let held () = fst (Lazy.force held_device)
 let flat () = fst (Lazy.force flat_device)

@@ -132,17 +132,13 @@ let test_run_keeps () =
     (Support.Reader.host b);
   Rig.Point.wait point
 
-(* A Polled device that waits on the words of producers of [completion] waits
-   for a producer in its queue: the submit hands it over without waiting, and
-   the wait names the producer's word. *)
+(* A Polled device whose queue waits on words waits for a producer of
+   [completion] in its queue: the submit hands it over without waiting, and the
+   wait names the producer's word. *)
 let in_queue ~completion =
   let name = match completion with `Host -> "host" | `Store -> "store" in
   let producer, pp = P.open_ ~completion ("submit:iq-producer-" ^ name) in
-  let consumer, cp =
-    P.open_
-      ~waits_on:[ (completion :> [ `Store | `Host ]) ]
-      ("submit:iq-consumer-" ^ name)
-  in
+  let consumer, cp = P.open_ ~waits:true ("submit:iq-consumer-" ^ name) in
   let m = Support.shared () in
   let a = submit (Support.fixing producer [ (m, Rig.Read_write) ]) in
   let b = submit (Support.fixing consumer [ (m, Rig.Read) ]) in
@@ -169,7 +165,7 @@ let test_room_waits () =
         (m, Rig.Read))
       producers
   in
-  let consumer, cp = P.open_ ~waits_on:[ `Host ] "submit:room-waits" in
+  let consumer, cp = P.open_ ~waits:true "submit:room-waits" in
   ignore (submit (Support.fixing consumer written));
   equal ~msg:"the room's waits" int 12 (P.room_waits cp);
   List.iter (fun (_, p) -> ignore (P.run p)) producers
@@ -181,8 +177,7 @@ let test_room_waits () =
 let test_unmapped_wait () =
   let producer, pp = P.open_ "submit:unmapped-producer" in
   let consumer, cp =
-    P.open_ ~peers:false ~maps_host:false ~waits_on:[ `Host ]
-      "submit:unmapped-consumer"
+    P.open_ ~peers:false ~maps_host:false ~waits:true "submit:unmapped-consumer"
   in
   let m = B.create consumer 8 in
   let a = submit (Support.fixing producer [ (m, Rig.Read_write) ]) in
@@ -974,9 +969,7 @@ let test_grow_untrimmed () =
 let record_trimmed (trim, finished, live, later) =
   let name = fresh "record-producer" in
   let producer, pp = P.open_ name in
-  let consumer, _ =
-    P.open_ ~trim ~waits_on:[ `Host ] (fresh "record-consumer")
-  in
+  let consumer, _ = P.open_ ~trim ~waits:true (fresh "record-consumer") in
   (* A buffer [producer]'s work writes, and [n] reads of it on [consumer]. *)
   let written () =
     let m = Support.shared () in
@@ -1024,8 +1017,7 @@ let record_cases =
 let test_record_untrimmed () =
   let producer, _ = P.open_ "submit:record-untrimmed-producer" in
   let d, p =
-    P.open_ ~capacity:4 ~grows:max_int ~waits_on:[ `Host ]
-      "submit:record-untrimmed"
+    P.open_ ~capacity:4 ~grows:max_int ~waits:true "submit:record-untrimmed"
   in
   let m = Support.shared () in
   ignore (submit (Support.fixing producer [ (m, Rig.Read_write) ]));
@@ -1211,8 +1203,9 @@ let tests =
   [
     group "waits"
       [
-        test "a queue that waits on host words waits in the queue" test_in_queue;
-        test "a queue that waits on stores waits on the producer's word"
+        test "a producer whose word the host writes is waited in the queue"
+          test_in_queue;
+        test "a producer whose word a store writes is waited in the queue"
           test_in_queue_store;
         test "a producer whose word the device cannot map is waited on the host"
           test_unmapped_wait;

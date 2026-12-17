@@ -88,25 +88,25 @@ val capability : t -> Rig_nv_abi.Gpu.t
 (** {1:facts Facts}
 
     {t
-      | Fact | Value |
-      |------|-------|
-      | [arch] | The multiprocessors' architecture, such as ["sm_89"]. |
-      | [budget] | The path's {!field-budget}. |
-      | [queues] | ["COMPUTE:0"] and ["COPY:0"] ({!section-submitting}). |
-      | [copy_engine] | [Some 1], ["COPY:0"]. |
-      | [completion] | [Store]: the channels' releases, or a submission's last launch, write the word. |
-      | [waits] | [stores] and [hosts]. |
-      | [may_block] | [false]: its C functions only store to memory. |
-      | [hang_ms] | The path's {!field-hang_ms}. |
-      | [maps_host] | [true] iff the path maps host memory. |
-      | [host_addresses] | [false]: the host does not address [Device] memory. |
-      | [alignment] | [4096]: each path allocates whole pages of 4 KiB. |
-      | [cache_bytes] | The path's {!field-cache_bytes}. |
-      | [compute_units] | The path's {!field-compute_units}, the enabled SMs. |
-      | [capability] | {!val-capability} ({!Rig_nv_abi.declare}). |
-      | [word] | The word [make] was given, mapped through the path. |
-      | [bus] | The path's {!field-bus}. |
-      | [capacity] | The path's {!field-budget} and {!field-available}. |
+      | Fact             | Value                                                                           |
+      |------------------|---------------------------------------------------------------------------------|
+      | [arch]           | The multiprocessors' architecture, such as ["sm_89"].                           |
+      | [budget]         | The path's {!field-budget}.                                                     |
+      | [queues]         | ["COMPUTE:0"] and ["COPY:0"] ({!section-submitting}).                           |
+      | [copy_engine]    | [Some 1], ["COPY:0"].                                                           |
+      | [completion]     | [Store]: the channels' releases, or a submission's last launch, write the word. |
+      | [waits]          | [true].                                                                         |
+      | [may_block]      | [false]: its C functions only store to memory.                                  |
+      | [hang_ms]        | The path's {!field-hang_ms}.                                                    |
+      | [maps_host]      | [true] iff the path maps host memory.                                           |
+      | [host_addresses] | [false]: the host does not address [Device] memory.                             |
+      | [alignment]      | [4096]: each path allocates whole pages of 4 KiB.                               |
+      | [cache_bytes]    | The path's {!field-cache_bytes}.                                                |
+      | [compute_units]  | The path's {!field-compute_units}, the enabled SMs.                             |
+      | [capability]     | {!val-capability} ({!Rig_nv_abi.declare}).                                      |
+      | [word]           | The word [make] was given, mapped through the path.                             |
+      | [bus]            | The path's {!field-bus}.                                                        |
+      | [capacity]       | The path's {!field-budget} and {!field-available}.                              |
     }
 
     The device maps the 64 KiB of rig's array of words that holds its word

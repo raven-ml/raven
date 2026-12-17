@@ -1100,13 +1100,8 @@ let undecided = { occupant = -1; way = host_wait; through = None }
    has stopped and its points are done. *)
 let decide d p =
   let l = d.live and pl = p.live in
-  let waits =
-    match pl.completion with
-    | Rig_edge.Store -> l.waits.stores
-    | Host -> l.waits.hosts
-  in
   let through, at =
-    if (not waits) || not (Dev.same_machine p d) then (None, 0)
+    if (not l.waits) || not (Dev.same_machine p d) then (None, 0)
     else if d.maps_host && not pl.own then
       (Memory.reach_kept d word_array, pl.word - word_array.mem.host)
     else if d.key = p.key then

@@ -44,11 +44,11 @@ driver.
    uses and collects the points the work must follow, by the rules of
    `Rig`'s Order section, leaving out the points already reached.
 3. **Producers.** A producer is a device whose point another device's work
-   waits for (`Rig_edge.waits`). For each point of a producer, `Rig.submit`
-   commits the producer's work through the point. Where the device's facts
-   say its queues can wait for that producer, it keeps the point for the
-   driver's `submit` to place as a queue wait, and otherwise it waits for
-   the point on the host.
+   waits for. For each point of a producer, `Rig.submit` commits the
+   producer's work through the point. Where the device's facts say its queues
+   wait (`waits` of `Rig_edge.facts`), it keeps the point for the driver's
+   `submit` to place as a queue wait, and otherwise it waits for the point on
+   the host.
 4. **Room.** In C, without running OCaml, it waits until no other call is
    submitting or committing on the device, then calls the driver's `room`
    with the parts, the submit's blocks and the submission's *scratch*,

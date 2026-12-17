@@ -526,7 +526,7 @@ let open_ ~word i =
                     completion = Store;
                     (* A submission's waits go to its stream in batches, as
                        many as it carries. *)
-                    waits = { stores = true; hosts = true };
+                    waits = true;
                     may_block = true;
                     hang_ms = None;
                     maps_host = registers <> 0;

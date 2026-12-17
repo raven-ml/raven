@@ -142,7 +142,7 @@ let test_facts transport () =
    it. *)
 let test_spread () =
   let producer, pp = P.open_ "loss:producer" in
-  let consumer, _ = P.open_ ~waits_on:[ `Host ] "loss:consumer" in
+  let consumer, _ = P.open_ ~waits:true "loss:consumer" in
   let _, reads = link producer consumer in
   ignore (submit reads);
   P.fail pp;
@@ -151,7 +151,7 @@ let test_spread () =
 
 let test_no_spread () =
   let producer, pp = P.open_ "loss:producer-2" in
-  let consumer, _ = P.open_ ~waits_on:[ `Host ] "loss:consumer-2" in
+  let consumer, _ = P.open_ ~waits:true "loss:consumer-2" in
   let a, reads = link producer consumer in
   Rig.Point.wait a;
   ignore (submit reads);
@@ -496,9 +496,7 @@ let test_still () =
    the producer surfaces: no sleep of either runs work. *)
 let faulted_pair ?(completion = `Store) what =
   let pd, pp = P.open_ (fresh (what ^ "-producer")) in
-  let c, pc =
-    P.open_ ~completion ~waits_on:[ `Host ] (fresh (what ^ "-consumer"))
-  in
+  let c, pc = P.open_ ~completion ~waits:true (fresh (what ^ "-consumer")) in
   let _, reads = link pd c in
   let b = submit reads in
   P.fault pp "the engine hung";
@@ -537,7 +535,7 @@ let test_look_host () =
    its work. *)
 let test_lost_producer () =
   let pd, pp = P.open_ (fresh "lost-producer") in
-  let c, pc = P.open_ ~waits_on:[ `Host ] (fresh "lost-producer-consumer") in
+  let c, pc = P.open_ ~waits:true (fresh "lost-producer-consumer") in
   let _, reads = link pd c in
   let b = submit reads in
   P.stall pp max_int;
@@ -564,9 +562,7 @@ let test_lost_producer () =
 let test_many_waits () =
   let a, pa = P.open_ "loss:many-a" in
   let b, pb = P.open_ "loss:many-b" in
-  let c, _ =
-    P.open_ ~completion:`Store ~waits_on:[ `Host ] "loss:many-consumer"
-  in
+  let c, _ = P.open_ ~completion:`Store ~waits:true "loss:many-consumer" in
   let waiting_on producer = submit (snd (link producer c)) in
   for _ = 1 to 64 do
     ignore (waiting_on a)
@@ -637,7 +633,7 @@ let test_hang_idle () =
 
 let test_hang_spread () =
   let producer, pp = P.open_ ~hang_ms "loss:hang-producer" in
-  let consumer, _ = P.open_ ~waits_on:[ `Host ] "loss:hang-consumer" in
+  let consumer, _ = P.open_ ~waits:true "loss:hang-consumer" in
   let a, reads = link producer consumer in
   ignore (submit reads);
   P.stall pp max_int;
@@ -650,9 +646,7 @@ let test_hang_spread () =
    on a value its producer has not reached. *)
 let test_hang_in_queue () =
   let producer, _ = P.open_ "loss:in-queue-producer" in
-  let consumer, pc =
-    P.open_ ~hang_ms ~waits_on:[ `Host ] "loss:in-queue-consumer"
-  in
+  let consumer, pc = P.open_ ~hang_ms ~waits:true "loss:in-queue-consumer" in
   let _, reads = link producer consumer in
   let b = submit reads in
   P.stall pc 2;
@@ -668,9 +662,7 @@ let test_hang_in_queue () =
    at the wait's previous sleep, more than the bound before the check. *)
 let test_hang_held_read () =
   let producer, pp = P.open_ "loss:held-read-producer" in
-  let d, p =
-    P.open_ ~hang_ms ~completion:`Store ~waits_on:[ `Host ] "loss:held-read"
-  in
+  let d, p = P.open_ ~hang_ms ~completion:`Store ~waits:true "loss:held-read" in
   let a, reads = link producer d in
   let first = submit reads in
   let b = submit (empty d) in
@@ -699,7 +691,7 @@ let test_hang_held_read () =
 let test_short_wait_bound () =
   let pd, pp = P.open_ (fresh "short-bound-producer") in
   let c, _ =
-    P.open_ ~hang_ms ~completion:`Store ~waits_on:[ `Host ]
+    P.open_ ~hang_ms ~completion:`Store ~waits:true
       (fresh "short-bound-consumer")
   in
   let _, reads = link pd c in
@@ -888,7 +880,7 @@ let test_own_word_work () =
    device whose queue waited for it lives on. *)
 let test_own_word_lost () =
   let producer, p = P.open_ ~transport:true "loss:own-word-lost" in
-  let consumer, _ = P.open_ ~waits_on:[ `Host ] "loss:own-word-consumer" in
+  let consumer, _ = P.open_ ~waits:true "loss:own-word-consumer" in
   let a, reads = link producer consumer in
   let late = submit (empty producer) in
   ignore (submit reads);
@@ -904,7 +896,7 @@ let test_own_word_lost () =
 let test_own_word_spread () =
   let producer, _ = P.open_ "loss:own-word-producer" in
   let consumer, p =
-    P.open_ ~transport:true ~waits_on:[ `Host ] "loss:own-word-spared"
+    P.open_ ~transport:true ~waits:true "loss:own-word-spared"
   in
   let _, reads = link producer consumer in
   let read = submit reads in
@@ -1196,7 +1188,7 @@ let test_stop_at_close () =
    the test releases it, so one run inside the wait shows. *)
 let test_wait_runs_no_stop () =
   let x1, p1 = P.open_ "loss:owed-1" in
-  let x2, p2 = P.open_ ~waits_on:[ `Host ] "loss:owed-2" in
+  let x2, p2 = P.open_ ~waits:true "loss:owed-2" in
   let raised = Atomic.make false and held = Atomic.make false in
   let go = Atomic.make false in
   let stop () =
@@ -1323,7 +1315,7 @@ let test_lose_close () =
 
 let test_lose_spread () =
   let producer, _ = P.open_ "loss:lose-producer" in
-  let consumer, _ = P.open_ ~waits_on:[ `Host ] "loss:lose-consumer" in
+  let consumer, _ = P.open_ ~waits:true "loss:lose-consumer" in
   let _, reads = link producer consumer in
   ignore (submit reads);
   Rig.lose producer "given up";
@@ -1343,9 +1335,7 @@ let races = Atomic.make 0
 let race_open () =
   let n = Atomic.fetch_and_add races 1 in
   let pd, pp = P.open_ (Printf.sprintf "loss:race-producer-%d" n) in
-  let c, _ =
-    P.open_ ~waits_on:[ `Host ] (Printf.sprintf "loss:race-consumer-%d" n)
-  in
+  let c, _ = P.open_ ~waits:true (Printf.sprintf "loss:race-consumer-%d" n) in
   let a, reads = link pd c in
   ignore (submit reads);
   P.fault pp fault_why;

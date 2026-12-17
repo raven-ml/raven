@@ -154,7 +154,7 @@ let reads =
 module Polled = Rig_support.Polled
 
 let hidden_device, hidden =
-  Polled.open_ ~capacity:(1 lsl 16) ~host_visible:false ~waits_on:[ `Host ]
+  Polled.open_ ~capacity:(1 lsl 16) ~host_visible:false ~waits:true
     "nx-values-hidden"
 
 module Hidden = (val Nx.devices [ hidden_device ])

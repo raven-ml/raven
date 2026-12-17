@@ -613,9 +613,6 @@ let queues =
       { name = "COPY:0"; runs = [ Words; Copy ] };
     ]
 
-(* Its channels wait on any 64-bit word the device maps, whoever writes it. *)
-let waits = { Rig_edge.stores = true; hosts = true }
-
 let capability (T d) = d.capability
 
 let facts (T d) =
@@ -625,7 +622,8 @@ let facts (T d) =
     queues;
     copy_engine = Some 1;
     completion = Store;
-    waits;
+    (* Its channels wait on any 64-bit word the device maps. *)
+    waits = true;
     may_block = false;
     hang_ms = d.hang_ms;
     maps_host = d.maps_host;

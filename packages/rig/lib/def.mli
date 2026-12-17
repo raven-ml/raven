@@ -184,8 +184,7 @@ and live = {
   copy_engine : int option;
       (** Its copy engine's index in [queues], if it has one. *)
   completion : Rig_edge.completion;  (** How its word advances. *)
-  waits : Rig_edge.waits;
-      (** Whose words its queues wait on, and the most per submit. *)
+  waits : bool;  (** Whether its queues wait on other devices' words. *)
   hang_ms : int option;  (** Its hang bound. *)
   mutable progress : progress; [@atomic]
       (** The word as the last wait under [hang_ms] saw it, written by that

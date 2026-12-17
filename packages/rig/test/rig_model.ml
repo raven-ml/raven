@@ -752,7 +752,7 @@ let fresh kind =
         P.open_ ~capacity:c.capacity ~copies:c.copies ~host_visible:c.visible
           ~transport:c.transport ~peers:c.peers ~maps_host:c.maps_host
           ~completion:(if c.stores then `Store else `Host)
-          ~waits_on:(if c.waits then [ `Host; `Store ] else [])
+          ~waits:c.waits
           ~answer:(if c.unknown then `Unknown else `Stopped)
           ~runs:(if c.itself then `Itself else `When_slept)
           ~may_block:c.may_block ~lag:c.lag (name ())

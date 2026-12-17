@@ -249,8 +249,7 @@ let facts () =
   equal (option int) ~msg:"the copy engine" (Some 1) f.copy_engine;
   equal int ~msg:"alignment" 4096 f.alignment;
   equal bool ~msg:"completion is the store" true (f.completion = Store);
-  equal (list bool) ~msg:"waits on stores, hosts" [ true; true ]
-    [ f.waits.stores; f.waits.hosts ];
+  equal bool ~msg:"waits on words" true f.waits;
   equal bool ~msg:"may block" false f.may_block;
   let w = N.locate f.word in
   equal nativeint ~msg:"the word's handle is its address"

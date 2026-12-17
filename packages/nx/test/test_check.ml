@@ -51,8 +51,7 @@ let check ok data fail =
 (* A device whose queue runs only when the test runs it or a wait sleeps on it,
    its memory the host's where [host_visible]. *)
 let polled ?(host_visible = false) name =
-  Rig_support.Polled.open_ ~capacity:(1 lsl 16) ~host_visible
-    ~waits_on:[ `Host ] name
+  Rig_support.Polled.open_ ~capacity:(1 lsl 16) ~host_visible ~waits:true name
 
 (* A set seen through a value on it and two flags of [n] elements, one false at
    its last position. *)
@@ -99,7 +98,7 @@ let side (type d) (module D : Nx.Devices with type d = d) n =
    readers may meet. *)
 let pending_device, _ =
   Rig_support.Polled.open_ ~capacity:(1 lsl 16) ~host_visible:false
-    ~runs:`Itself ~waits_on:[ `Host ] "nx-check-pending"
+    ~runs:`Itself ~waits:true "nx-check-pending"
 
 module Held = (val Nx.devices [ pending_device ])
 

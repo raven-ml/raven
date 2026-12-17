@@ -253,8 +253,7 @@ let facts () =
     (Some (S.attribute multiprocessor_count))
     (Rig.compute_units d);
   equal bool ~msg:"completion is the store" true (f.completion = Store);
-  equal (list bool) ~msg:"waits on stores, hosts" [ true; true ]
-    [ f.waits.stores; f.waits.hosts ];
+  equal bool ~msg:"waits on words" true f.waits;
   equal bool ~msg:"submit may block" true f.may_block;
   equal (option int) ~msg:"the hang bound" None f.hang_ms;
   equal nativeint ~msg:"the word's handle is its host address"

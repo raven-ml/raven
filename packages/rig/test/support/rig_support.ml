@@ -211,7 +211,7 @@ module Driver = struct
     limits : kind -> int;
     may_block : bool;
     stores : bool;
-    waits : [ `Store | `Host ] list;
+    waits : bool;
     hang_ms : int option;
     answer : [ `Stopped | `Unknown ];
     capability : Rig_edge.capability;
@@ -290,7 +290,6 @@ module Driver = struct
     let compute =
       { Rig_edge.name = "COMPUTE:0"; runs = Launch :: Words :: runs }
     in
-    let has c = List.mem c d.waits in
     {
       Rig_edge.arch = d.arch;
       budget = d.budget;
@@ -299,7 +298,7 @@ module Driver = struct
          else [ compute ]);
       copy_engine = (if d.copies then Some 1 else None);
       completion = (if d.stores then Store else Host);
-      waits = { stores = has `Store; hosts = has `Host };
+      waits = d.waits;
       may_block = d.may_block;
       hang_ms = d.hang_ms;
       maps_host = d.maps_host;
@@ -622,7 +621,7 @@ module Polled = struct
       ?(alignment = 4096) ?(granules = [ (0, 4) ]) ?cache_bytes ?compute_units
       ?(counters = []) ?(budget = 1 lsl 30) ?(memory = max_int)
       ?(window = max_int) ?(may_block = false) ?(completion = `Host)
-      ?(waits_on = []) ?(answer = `Stopped) ?(runs = `When_slept) ?(lag = 1)
+      ?(waits = false) ?(answer = `Stopped) ?(runs = `When_slept) ?(lag = 1)
       ?(timed = true) ?hang_ms
       ?(capability = Rig_edge.Capability (capability_key, ())) ?bus
       ?(arch = "polled") () =
@@ -654,7 +653,7 @@ module Polled = struct
         limits;
         may_block;
         stores = completion = `Store;
-        waits = waits_on;
+        waits;
         hang_ms;
         answer;
         capability;
@@ -705,12 +704,12 @@ module Polled = struct
 
   let open_ ?capacity ?grows ?trim ?copies ?host_visible ?mapped ?addresses
       ?transport ?peers ?maps_host ?alignment ?granules ?cache_bytes
-      ?compute_units ?budget ?memory ?window ?may_block ?completion ?waits_on
+      ?compute_units ?budget ?memory ?window ?may_block ?completion ?waits
       ?answer ?runs ?lag ?timed ?hang_ms ?bus ?arch name =
     let p =
       make ?capacity ?grows ?trim ?copies ?host_visible ?mapped ?addresses
         ?transport ?peers ?maps_host ?alignment ?granules ?cache_bytes
-        ?compute_units ?budget ?memory ?window ?may_block ?completion ?waits_on
+        ?compute_units ?budget ?memory ?window ?may_block ?completion ?waits
         ?answer ?runs ?lag ?timed ?hang_ms ?bus ?arch ()
     in
     match Rig.open_ (opener name p) with

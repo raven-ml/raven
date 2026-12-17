@@ -351,7 +351,7 @@ let make_world () =
   let n = Atomic.fetch_and_add worlds 1 in
   let name = Printf.sprintf "reuse:cycled-%d" n in
   let consumer, _ =
-    P.open_ ~waits_on:[ `Host ] (Printf.sprintf "reuse:consumer-%d" n)
+    P.open_ ~waits:true (Printf.sprintf "reuse:consumer-%d" n)
   in
   {
     name;
@@ -691,9 +691,7 @@ let test_open_close kind () =
   let reads = Support.touching (Array.make kept Sub.read) in
   let cycle i =
     let p, pp = P.open_ (Printf.sprintf "reuse:producer%d" i) in
-    let d, dp =
-      P.open_ ~waits_on:[ `Host ] (Printf.sprintf "reuse:cycle%d" i)
-    in
+    let d, dp = P.open_ ~waits:true (Printf.sprintf "reuse:cycle%d" i) in
     let m = B.create d 64 in
     let borrows d =
       Array.of_list (List.map (fun h -> require_some (B.borrow d h)) hs)
@@ -812,7 +810,7 @@ let test_mapped_peak order () =
    producer's own word. A later device on the producer's slot has a word of its
    own, which the consumer's waits for its points read. *)
 let test_pair_per_occupant () =
-  let consumer, _ = P.open_ ~waits_on:[ `Host ] "reuse:pair-consumer" in
+  let consumer, _ = P.open_ ~waits:true "reuse:pair-consumer" in
   let wait_on name =
     let d, p = P.open_ ~transport:true name in
     let q, reads = link d consumer (B.create consumer 8) in
@@ -842,7 +840,7 @@ let test_pair_per_occupant () =
    rig's array through one mapping of that array, closed producers' too, and
    gives it back once it is closed. *)
 let test_close_unmaps_word () =
-  let consumer, cp = P.open_ ~waits_on:[ `Host ] "reuse:array-consumer" in
+  let consumer, cp = P.open_ ~waits:true "reuse:array-consumer" in
   for i = 1 to 3 do
     let producer, _ = P.open_ (Printf.sprintf "reuse:array-producer-%d" i) in
     let _, reads = link producer consumer (B.create consumer 8) in
@@ -876,7 +874,7 @@ let in_queue = (1, false)
    again for the next producer: once the driver maps it, it waits in its
    queue. *)
 let test_array_refused () =
-  let consumer, cp = P.open_ ~waits_on:[ `Host ] "reuse:refused-consumer" in
+  let consumer, cp = P.open_ ~waits:true "reuse:refused-consumer" in
   let waits i =
     waits_for consumer cp (Printf.sprintf "reuse:refused-producer-%d" i)
   in
@@ -901,7 +899,7 @@ end
 (* A device that maps rig's array at no address its work could name waits on the
    host. *)
 let test_array_addressless () =
-  let cp = P.make ~waits_on:[ `Host ] () in
+  let cp = P.make ~waits:true () in
   let consumer =
     require_ok ~pp:Format.pp_print_string
       (Rig.open_
@@ -921,7 +919,7 @@ let test_array_addressless () =
    and gives its own mapping back. Both waits run. *)
 let test_pair_race () =
   let producer, _ = P.open_ "reuse:race-producer" in
-  let consumer, cp = P.open_ ~waits_on:[ `Host ] "reuse:race-consumer" in
+  let consumer, cp = P.open_ ~waits:true "reuse:race-consumer" in
   let _, reads = link producer consumer (B.create consumer 8) in
   let mapping = Atomic.make false and second = Atomic.make false in
   P.before cp "map_host" (fun () ->
@@ -951,7 +949,7 @@ let gave_back c ps =
    device is collected, and goes back at a call that moves its collected memory,
    once its queue ran the work submitted by then. *)
 let test_mappings_released () =
-  let consumer, c = P.open_ ~waits_on:[ `Host ] "reuse:released-consumer" in
+  let consumer, c = P.open_ ~waits:true "reuse:released-consumer" in
   let name = "reuse:released-producer" in
   let last = ref None in
   (* Opens the slot's next device and submits the consumer's wait on it, after
@@ -1013,7 +1011,7 @@ let[@inline never] [@local never] cache_used d =
    free of the slot of a device it waited on is one, so a device that only
    submits keeps no mapping for each device it waited on. *)
 let test_submit_frees () =
-  let consumer, c = P.open_ ~waits_on:[ `Host ] "reuse:frees-consumer" in
+  let consumer, c = P.open_ ~waits:true "reuse:frees-consumer" in
   let name = "reuse:frees-producer" in
   let wait_on d p =
     let _, reads = link d consumer (Support.shared ()) in
@@ -1072,7 +1070,7 @@ let test_submit_frees () =
    word goes back. The decision is held at the locate of its mapping while the
    slot passes on. *)
 let test_stale_decision () =
-  let consumer, c = P.open_ ~waits_on:[ `Host ] "reuse:stale-consumer" in
+  let consumer, c = P.open_ ~waits:true "reuse:stale-consumer" in
   (* The consumer's mapping of rig's array, made before the gate. *)
   let a, _ = P.open_ "reuse:stale-array" in
   Rig.Point.wait (submit (snd (link a consumer (B.create consumer 8))));
@@ -1105,9 +1103,7 @@ let test_stale_decision () =
 (* The submit is held in its driver's [room], and a drain meanwhile runs the
    releases that are due. *)
 let test_replaced_in_turn () =
-  let consumer, c =
-    P.open_ ~waits_on:[ `Host ] ~may_block:true "reuse:turn-consumer"
-  in
+  let consumer, c = P.open_ ~waits:true ~may_block:true "reuse:turn-consumer" in
   let name = "reuse:turn-producer" in
   let d1, p1 = P.open_ ~transport:true name in
   let w1 = submit (reading consumer [ written d1 consumer ]) in
@@ -1152,7 +1148,7 @@ let test_replaced_in_turn () =
 (* The waits on the slots' later devices replace both pairs, whose mappings are
    then collected. Each producer's word goes back once. *)
 let test_retired_unmap_raises () =
-  let consumer, c = P.open_ ~waits_on:[ `Host ] "reuse:retired-consumer" in
+  let consumer, c = P.open_ ~waits:true "reuse:retired-consumer" in
   let produce name =
     let d, p = P.open_ ~transport:true name in
     (d, p, written d consumer)
@@ -1219,7 +1215,7 @@ let test_own_word_back () =
 
 (* The word stays until the consumer let go of it. *)
 let test_wait_on_closed () =
-  let consumer, c = P.open_ ~waits_on:[ `Host ] "reuse:closed-consumer" in
+  let consumer, c = P.open_ ~waits:true "reuse:closed-consumer" in
   let d, p = P.open_ ~transport:true "reuse:closed-producer" in
   let w = submit (reading consumer [ written d consumer ]) in
   equal ~msg:"the consumer's waits in its queue" int 1
@@ -1254,7 +1250,7 @@ let test_given_outside () =
 (* Its stop, at its close, leaves its work, which may still read the word. *)
 let test_lost_consumer () =
   let consumer, c =
-    P.open_ ~waits_on:[ `Host ] ~answer:`Unknown "reuse:lost-consumer"
+    P.open_ ~waits:true ~answer:`Unknown "reuse:lost-consumer"
   in
   let d, p = P.open_ ~transport:true "reuse:lost-producer" in
   let w = submit (reading consumer [ written d consumer ]) in
@@ -1275,7 +1271,7 @@ let test_lost_consumer () =
   no_violations ()
 
 let test_map_raises () =
-  let consumer, c = P.open_ ~waits_on:[ `Host ] "reuse:raise-consumer" in
+  let consumer, c = P.open_ ~waits:true "reuse:raise-consumer" in
   let d, p = P.open_ ~transport:true "reuse:raise-producer" in
   let reads = reading consumer [ written d consumer ] in
   P.before c "map_peer" (fun () -> raise Exit);
@@ -1291,7 +1287,7 @@ let test_map_raises () =
    thread, since one inside the consumer's driver call would raise. *)
 let test_map_raises_trace () =
   Printexc.record_backtrace true;
-  let consumer, c = P.open_ ~waits_on:[ `Host ] "reuse:trace-consumer" in
+  let consumer, c = P.open_ ~waits:true "reuse:trace-consumer" in
   let d, p = P.open_ ~transport:true "reuse:trace-producer" in
   let reads = reading consumer [ written d consumer ] in
   P.before c "map_peer" (fun () ->
@@ -1317,7 +1313,7 @@ let test_map_raises_trace () =
 (* The exception reaches the call whose drain freed the word, and rig frees it
    no more. *)
 let test_word_free_raises () =
-  let consumer, _ = P.open_ ~waits_on:[ `Host ] "reuse:raising-consumer" in
+  let consumer, _ = P.open_ ~waits:true "reuse:raising-consumer" in
   let d, p = P.open_ ~transport:true "reuse:raising-producer" in
   let w = submit (reading consumer [ written d consumer ]) in
   ignore (P.run p);
@@ -1334,7 +1330,7 @@ let test_word_free_raises () =
 
 (* The exception reaches the consumer's close. *)
 let test_unmap_raises () =
-  let consumer, c = P.open_ ~waits_on:[ `Host ] "reuse:unmap-consumer" in
+  let consumer, c = P.open_ ~waits:true "reuse:unmap-consumer" in
   let d, p = P.open_ ~transport:true "reuse:unmap-producer" in
   let w = submit (reading consumer [ written d consumer ]) in
   ignore (P.run p);

@@ -246,7 +246,7 @@ let gpus =
 type gpu = S.t = { d : Rig.t; g : A.t }
 
 let waits_on g =
-  if not (A.facts g).waits.stores then
+  if not (A.facts g).waits then
     skip ~reason:"the GPU's compute queue does not wait on words" ()
 
 (* Code objects *)
@@ -1562,7 +1562,7 @@ let lap_until x target schedule =
 let lap_prefix x =
   let f = A.facts x.dev.g in
   let one = x.wides.(0) in
-  if not (f.waits.stores && f.maps_host) then
+  if not (f.waits && f.maps_host) then
     for from = 0 to 3 do
       check_laps x "a submission of one launch" (submit_laps ~from x one)
     done
@@ -1759,8 +1759,6 @@ let work =
           equal bool ~msg:"may block" false f.may_block;
           equal bool ~msg:"host addresses" false f.host_addresses;
           equal int ~msg:"alignment" 4096 f.alignment;
-          equal bool ~msg:"waits on words as on the host" f.waits.hosts
-            f.waits.stores;
           equal (option int) ~msg:"hang bound" None f.hang_ms;
           greater int ~msg:"clock" ~than:0 c.clock_hz;
           equal int ~msg:"shader engines"

@@ -62,7 +62,7 @@ let device (d, p) =
 
 let open_world () =
   let a = P.open_ ~lag ~capacity ~budget (fresh "a") in
-  let b = P.open_ ~lag ~waits_on:[ `Host ] ~budget (fresh "b") in
+  let b = P.open_ ~lag ~waits:true ~budget (fresh "b") in
   [| device a; device b |]
 
 let use ?(scratch = []) x =

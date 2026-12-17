@@ -798,7 +798,7 @@ let facts g =
     queues = device_queues;
     copy_engine = Some 1;
     completion = Store;
-    waits = { stores = g.waits64; hosts = g.waits64 };
+    waits = g.waits64;
     may_block = false;
     hang_ms = g.hang_ms;
     maps_host = g.maps_host;

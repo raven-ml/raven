@@ -1847,12 +1847,12 @@ type held_devices = { mapping : Rig.t; flat : Rig.t; queues : Polled.t list }
 let held_devices =
   fixture (fun () ->
       let mapping, mapping_q =
-        Polled.open_ ~capacity ~host_visible:false ~waits_on:[ `Host ]
+        Polled.open_ ~capacity ~host_visible:false ~waits:true
           "nx-place-mapping"
       in
       let flat, flat_q =
-        Polled.open_ ~capacity ~host_visible:false ~maps_host:false
-          ~waits_on:[ `Host ] "nx-place-flat"
+        Polled.open_ ~capacity ~host_visible:false ~maps_host:false ~waits:true
+          "nx-place-flat"
       in
       { mapping; flat; queues = [ mapping_q; flat_q ] })
 

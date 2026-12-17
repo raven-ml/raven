@@ -2626,17 +2626,15 @@ end
 
 (** {2:submits Submitting}
 
-    A submit's work is ordered by the rules of {!section-order}. The
-    device's queue waits for another device's point where its driver
-    supports that ({!Rig_edge.type-waits}). Otherwise {!submit} waits for
-    the point on the host. The work follows a point of its own device by
-    device order, and nothing waits for that point. A submit for which the
-    driver's [room] finds no room on the device's queues waits until the
-    device has reached one more value, and asks again, holding no lock
-    while it waits. A driver may
-    instead block in its [submit] until the work fits, as Metal's does, and
-    other submits and commits on the device then wait for it
-    ({!section-domains}). *)
+    A submit's work is ordered by the rules of {!section-order}. The device's
+    queue waits for another device's point where its driver supports that
+    ({!Rig_edge.type-facts}). Otherwise {!submit} waits for the point on the
+    host. The work follows a point of its own device by device order, and
+    nothing waits for that point. A submit for which the driver's [room] finds
+    no room on the device's queues waits until the device has reached one more
+    value, and asks again, holding no lock while it waits. A driver may instead
+    block in its [submit] until the work fits, as Metal's does, and other
+    submits and commits on the device then wait for it ({!section-domains}). *)
 
 val submit :
   Submission.t ->

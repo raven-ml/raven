@@ -115,13 +115,12 @@
     queues. A submission of no parts releases its value once [v - 1] is
     reached.
 
-    A wait for another device's point holds the submission's work back until
-    the aligned 64-bit word at the wait's address holds at least the point's
-    value, compared as unsigned integers. The compute queue makes such waits
-    only on a GPU whose GC and compute firmware ([mec] of {!type-path}) this
-    library knows to compare 64-bit words. On other GPUs the driver's
-    [waits] lists neither [stores] nor [hosts] ({!Rig_edge.type-waits}), and
-    rig waits on the host.
+    A wait for another device's point holds the submission's work back until the
+    aligned 64-bit word at the wait's address holds at least the point's value,
+    compared as unsigned integers. The compute queue makes such waits only on a
+    GPU whose GC and compute firmware ([mec] of {!type-path}) this library knows
+    to compare 64-bit words. On other GPUs the driver's [waits] is [false]
+    ({!Rig_edge.type-facts}), and rig waits on the host.
 
     {b Caches.} The first part of a submission on the compute engine, and any
     part after a wait for the other queue, follows an invalidation of every
@@ -233,45 +232,43 @@ val capability : t -> Rig_amd_abi.Capability.t
     {2:facts Facts}
 
     The device's facts ({!Rig_edge.type-facts}) are:
-    {ul
-    {- [arch], the GPU's processor ({!Rig_amd_abi.Gpu.processor}), such as
-       ["gfx1201"];}
-    {- [budget], the bytes of the GPU's own memory, the path's [budget];}
-    {- [queues], ["COMPUTE:0"], which runs [Words] and [Launch], and
-       ["COPY:0"], which runs [Words] and [Copy], index [0] and [1] in C;}
-    {- [copy_engine], [Some 1], ["COPY:0"];}
-    {- [completion], [Store], since the queue that releases a value writes
-       the word;}
-    {- [waits], [stores] and [hosts] iff the compute queue compares 64-bit
-       words ({!section-order});}
-    {- [may_block], [false], since the C functions write memory and call no
-       system function;}
-    {- [hang_ms], the path's [hang_ms];}
-    {- [maps_host], [true] iff the path maps host memory ([map_host] of
-       {!type-path});}
-    {- [host_addresses], [false], since the host does not address [Device]
-       memory;}
-    {- [alignment], [4096], since both paths allocate whole 4 KiB pages of
-       the GPU, at addresses that start on one;}
-    {- [cache_bytes], the path's [cache_bytes]: the L2's and the MALL's
-       bytes as the kernel driver states them on the amdgpu path, [None]
-       where it states no L2, and [None] on the PCI path, which reads
-       neither;}
-    {- [compute_units], [Some n] with [n] the units of every die that each hold
-       a whole work-group ({!Rig.compute_units}), from the path's [gpu]: its
-       enabled compute units before GC 10, and from GC 10 its enabled
-       work-group processors, half its compute units. Code in WGP mode
-       ([COMPUTE_PGM_RSRC1]'s [WGP_MODE], LLVM's default) runs a group's waves
-       on both compute units of a processor, and code in CU mode on one, so the
-       processor holds every group whole in either mode. A planner for code
-       compiled in CU mode, as tolk's is, has two compute units to a unit;}
-    {- [capability], {!capability}, declared with
-       {!Rig_amd_abi.declare};}
-    {- [word], the device's timeline word, as {b Word.} below states;}
-    {- [bus], the path's [bus], the GPU's PCI function.}}
-    Its {!Rig.val-capacity} is [Some { total = budget; free = f () }] where
-    the path's [available] is [Some f], and [None] otherwise: each path's
-    interface states its sources.
+    - [arch], the GPU's processor ({!Rig_amd_abi.Gpu.processor}), such as
+      ["gfx1201"];
+    - [budget], the bytes of the GPU's own memory, the path's [budget];
+    - [queues], ["COMPUTE:0"], which runs [Words] and [Launch], and ["COPY:0"],
+      which runs [Words] and [Copy], index [0] and [1] in C;
+    - [copy_engine], [Some 1], ["COPY:0"];
+    - [completion], [Store], since the queue that releases a value writes the
+      word;
+    - [waits], [true] iff the compute queue compares 64-bit words
+      ({!section-order});
+    - [may_block], [false], since the C functions write memory and call no
+      system function;
+    - [hang_ms], the path's [hang_ms];
+    - [maps_host], [true] iff the path maps host memory ([map_host] of
+      {!type-path});
+    - [host_addresses], [false], since the host does not address [Device]
+      memory;
+    - [alignment], [4096], since both paths allocate whole 4 KiB pages of the
+      GPU, at addresses that start on one;
+    - [cache_bytes], the path's [cache_bytes]: the L2's and the MALL's bytes as
+      the kernel driver states them on the amdgpu path, [None] where it states
+      no L2, and [None] on the PCI path, which reads neither;
+    - [compute_units], [Some n] with [n] the units of every die that each hold a
+      whole work-group ({!Rig.compute_units}), from the path's [gpu]: its
+      enabled compute units before GC 10, and from GC 10 its enabled work-group
+      processors, half its compute units. Code in WGP mode
+      ([COMPUTE_PGM_RSRC1]'s [WGP_MODE], LLVM's default) runs a group's waves on
+      both compute units of a processor, and code in CU mode on one, so the
+      processor holds every group whole in either mode. A planner for code
+      compiled in CU mode, as tolk's is, has two compute units to a unit;
+    - [capability], {!capability}, declared with {!Rig_amd_abi.declare};
+    - [word], the device's timeline word, as {b Word.} below states;
+    - [bus], the path's [bus], the GPU's PCI function.
+
+    Its {!Rig.val-capacity} is [Some { total = budget; free = f () }] where the
+    path's [available] is [Some f], and [None] otherwise: each path's interface
+    states its sources.
 
     {b Capability.} The record holds the GPU, its clock, its compute queue's
     packets, its work-group processors that run work, and, on a device made

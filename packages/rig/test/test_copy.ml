@@ -597,7 +597,7 @@ let test_packed () =
    leaves [g] working and the upload lands. *)
 let test_no_chain () =
   let open_ ?answer name =
-    P.open_ ~host_visible:false ~peers:false ~waits_on:[ `Host ] ?answer name
+    P.open_ ~host_visible:false ~peers:false ~waits:true ?answer name
   in
   let s, ps = open_ ~answer:`Unknown "copy:chain-s" in
   let d, _ = open_ "copy:chain-d" and g, pg = open_ "copy:chain-g" in
@@ -620,9 +620,7 @@ let test_no_chain () =
    runs them all with the destinations' still queued, and no submit waits on the
    host. *)
 let test_fan_out () =
-  let open_ name =
-    P.open_ ~host_visible:false ~peers:false ~waits_on:[ `Host ] name
-  in
+  let open_ name = P.open_ ~host_visible:false ~peers:false ~waits:true name in
   let a, pa = open_ "copy:fan-src" in
   let src = on a 'o' in
   let dsts =

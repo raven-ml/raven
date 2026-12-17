@@ -635,8 +635,7 @@ let linked producer d =
 (* Submits on a device whose queue waits on another device's word, a new
    producer each time: the wait maps the producer's word. *)
 let waiting =
-  op ~opener:(P.open_ ~waits_on:[ `Host ]) "submit waiting on a producer"
-    (fun d _ ->
+  op ~opener:(P.open_ ~waits:true) "submit waiting on a producer" (fun d _ ->
       let producer, pp = P.open_ (fresh "producer") in
       producers := (producer, pp) :: !producers;
       let reads = linked producer d in
@@ -1372,14 +1371,12 @@ let makings =
             Rig.Point.wait (once after) ));
     making ~words:true "a submit that maps rig's array to wait on a producer"
       (fun () ->
-        let d, p = P.open_ ~waits_on:[ `Host ] (fresh "making:array") in
+        let d, p = P.open_ ~waits:true (fresh "making:array") in
         let producers, call = waits_on_producer d in
         ((d, p) :: producers, call));
     making ~words:true "a submit that maps a producer's word to wait on it"
       (fun () ->
-        let d, p =
-          P.open_ ~maps_host:false ~waits_on:[ `Host ] (fresh "making:word")
-        in
+        let d, p = P.open_ ~maps_host:false ~waits:true (fresh "making:word") in
         let producers, call = waits_on_producer d in
         ((d, p) :: producers, call));
   ]
@@ -1687,9 +1684,7 @@ let lost_holding name =
     Rig.lose first "the process's first failure"
   end;
   let producer, _ = P.open_ (fresh "producer") in
-  let d, p =
-    P.open_ ~transport:true ~maps_host:false ~waits_on:[ `Host ] name
-  in
+  let d, p = P.open_ ~transport:true ~maps_host:false ~waits:true name in
   let reads = linked producer d in
   Rig.Point.wait (once reads);
   let kept = ref (B.borrow d (B.create (peer ()) 64)) in
@@ -1771,9 +1766,7 @@ let take_once r =
 let interrupt_reopen n =
   let at = Printf.sprintf ", interrupted from poll point %d" n in
   in_child at (fun () ->
-      let d, p =
-        P.open_ ~maps_host:false ~waits_on:[ `Host ] (fresh "reopen")
-      in
+      let d, p = P.open_ ~maps_host:false ~waits:true (fresh "reopen") in
       let first, reads = producing d in
       Rig.Point.wait (take_once reads);
       let second, reads = producing ~last:(fst first) d in
@@ -1858,9 +1851,7 @@ let refusals () =
 let interrupt_unmapped n =
   let at = Printf.sprintf ", interrupted from poll point %d" n in
   in_child at (fun () ->
-      let d, p =
-        P.open_ ~maps_host:false ~waits_on:[ `Host ] (fresh "unmapped")
-      in
+      let d, p = P.open_ ~maps_host:false ~waits:true (fresh "unmapped") in
       P.never_map p true;
       let producer, pp = P.open_ ~transport:true (fresh "producer") in
       let reads = ref (Some (linked producer d)) in

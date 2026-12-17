@@ -173,8 +173,6 @@ end
 module Strings = Map.Make (String)
 module Int_map = Map.Make (Int)
 
-let no_waits = { Rig_edge.stores = false; hosts = false }
-
 let make_device ~index ~name ~machine ~kind ~c ~arch ~bus ~queues ~copy_engine
     ~completion ~waits ~hang_ms ~maps_host ~alignment ~granules ~cache_bytes
     ~compute_units ~host_addresses ~mapped_memory ~word ~own ~word_region ~key
@@ -256,7 +254,7 @@ let host =
   let d =
     make_device ~index:0 ~name:"CPU" ~machine:Here ~kind:Host
       ~c:(c_host_new "CPU") ~arch:Cpu.host_arch ~bus:None ~queues
-      ~copy_engine:None ~completion:Rig_edge.Host ~waits:no_waits ~hang_ms:None
+      ~copy_engine:None ~completion:Rig_edge.Host ~waits:false ~hang_ms:None
       ~maps_host:false ~alignment:malloc_alignment ~granules:[ (0, word_bytes) ]
       ~cache_bytes:(host_cache_bytes ()) ~compute_units:None
       ~host_addresses:false ~mapped_memory:false
@@ -1489,14 +1487,14 @@ let open_io ~machine name =
   masked @@ fun () ->
   let c = c_io_new index full opened in
   let d =
-    make_device ~index ~name:full ~machine ~kind:Io ~c ~arch:""
-      ~bus:None ~queues:[||] ~copy_engine:None ~completion:Rig_edge.Host
-      ~waits:no_waits ~hang_ms:None ~maps_host:false ~alignment:1
-      ~granules:[ (0, word_bytes) ] ~cache_bytes:None ~compute_units:None
-      ~host_addresses:false ~mapped_memory:false ~word:0 ~own:false
-      ~word_region:None
-      ~key:io_key ~software:false ~fault:[%extension_constructor No_fault]
-      ~capability:None ~counters:[] ~budget:max_int ~opened
+    make_device ~index ~name:full ~machine ~kind:Io ~c ~arch:"" ~bus:None
+      ~queues:[||] ~copy_engine:None ~completion:Rig_edge.Host ~waits:false
+      ~hang_ms:None ~maps_host:false ~alignment:1
+      ~granules:[ (0, word_bytes) ]
+      ~cache_bytes:None ~compute_units:None ~host_addresses:false
+      ~mapped_memory:false ~word:0 ~own:false ~word_region:None ~key:io_key
+      ~software:false ~fault:[%extension_constructor No_fault] ~capability:None
+      ~counters:[] ~budget:max_int ~opened
   in
   register d;
   publish d slot;

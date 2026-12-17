@@ -56,7 +56,7 @@ module Polled : sig
     ?window:int ->
     ?may_block:bool ->
     ?completion:[ `Host | `Store ] ->
-    ?waits_on:[ `Store | `Host ] list ->
+    ?waits:bool ->
     ?answer:[ `Stopped | `Unknown ] ->
     ?runs:[ `When_slept | `Itself ] ->
     ?lag:int ->
@@ -96,32 +96,29 @@ module Polled : sig
       memory and [window] bytes of [Mapped] memory (default to [max_int]);
       [Pinned] memory is unbounded. Its [capacity] is [None] for an unbounded
       [memory], and otherwise its total is [budget] and its free what its
-      [Device] regions leave of it, a counted call that logs ["capacity"].
-      Its word advances as [completion] says
-      (defaults to [`Host]): with [`Store], as a queue's store writes it. Its
-      queue waits for producers of the completions [waits_on] lists (defaults
-      to none). With [answer] [`Stopped] (the default) its stop drops its
-      queued work and writes the last value it received into its word, and frees
-      what it ran work with: its queue, and the records {!last_waits},
-      {!layout}, {!copies}, {!blocked} and
-      {!launches} read, which then read none. With [`Unknown] it leaves all of
-      it, as a driver whose work may still run. With [runs] [`Itself] (the
-      default is [`When_slept]) a thread of the driver also runs its queue as
-      work arrives, until the stop, as a device runs its own work: its work is
-      done at no point a test chooses. With [lag] (defaults to [1]) it commits
-      on its own once [lag] values are uncommitted, and before a submit waits
-      for room: with [1] each hand-over commits its value. Its queue runs only
-      committed submissions, and a sleep that finds only uncommitted ones
-      queued, its word unmoved, raises [Failure "Polled: nothing committed"], as
-      a wait for work nobody committed would hang. Without [timed] (defaults
-      to [true]) its work leaves the times rig gives it [0], as a
-      driver's that cannot time its work. With [hang_ms] its facts
-      bound hangs to that many milliseconds (defaults to no bound). Its facts
-      declare [capability] (defaults to [()] under {!capability_key}), and
-      [bus] (defaults to none), and its arch is [arch] (defaults to
-      ["polled"]). Its [dma] describes a region as [Bus] of the
-      region's own address and bytes, and answers [Error] where it refuses
-      ({!fail_at}).
+      [Device] regions leave of it, a counted call that logs ["capacity"]. Its
+      word advances as [completion] says (defaults to [`Host]): with [`Store],
+      as a queue's store writes it. Its queue waits for producers iff [waits]
+      (defaults to [false]). With [answer] [`Stopped] (the default) its stop
+      drops its queued work and writes the last value it received into its word,
+      and frees what it ran work with: its queue, and the records {!last_waits},
+      {!layout}, {!copies}, {!blocked} and {!launches} read, which then read
+      none. With [`Unknown] it leaves all of it, as a driver whose work may
+      still run. With [runs] [`Itself] (the default is [`When_slept]) a thread
+      of the driver also runs its queue as work arrives, until the stop, as a
+      device runs its own work: its work is done at no point a test chooses.
+      With [lag] (defaults to [1]) it commits on its own once [lag] values are
+      uncommitted, and before a submit waits for room: with [1] each hand-over
+      commits its value. Its queue runs only committed submissions, and a sleep
+      that finds only uncommitted ones queued, its word unmoved, raises
+      [Failure "Polled: nothing committed"], as a wait for work nobody committed
+      would hang. Without [timed] (defaults to [true]) its work leaves the times
+      rig gives it [0], as a driver's that cannot time its work. With [hang_ms]
+      its facts bound hangs to that many milliseconds (defaults to no bound).
+      Its facts declare [capability] (defaults to [()] under {!capability_key}),
+      and [bus] (defaults to none), and its arch is [arch] (defaults to
+      ["polled"]). Its [dma] describes a region as [Bus] of the region's own
+      address and bytes, and answers [Error] where it refuses ({!fail_at}).
 
       Without [trim] (defaults to [true]) its driver has no [trim], as one whose
       queues never grow.
@@ -159,7 +156,7 @@ module Polled : sig
     ?window:int ->
     ?may_block:bool ->
     ?completion:[ `Host | `Store ] ->
-    ?waits_on:[ `Store | `Host ] list ->
+    ?waits:bool ->
     ?answer:[ `Stopped | `Unknown ] ->
     ?runs:[ `When_slept | `Itself ] ->
     ?lag:int ->

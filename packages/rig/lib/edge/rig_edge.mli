@@ -124,7 +124,9 @@ type queue = {
     {- A launch or a fill goes on the first queue whose [runs] lists its
        kind.}} *)
 
-(** The type for how a device's word advances. *)
+(** The type for how a device's word advances. Other devices' work may wait for
+    it, as for that of any {e producer}: a device whose value another device's
+    work waits for. *)
 type completion =
   | Store  (** A store that the driver places on a queue writes the word. *)
   | Host
@@ -133,14 +135,6 @@ type completion =
           committed work has completed, the word must move with no further
           call of rig's, since another device's queue may wait on it while
           rig blocks in that device's driver. *)
-
-(** The type for the producers a device's queues wait for. A {e producer}
-    is a device whose value another device's work waits for. rig waits on the
-    host for the producers a device's queues do not wait for. *)
-type waits = {
-  stores : bool;  (** Its queues wait for a [Store] producer. *)
-  hosts : bool;  (** Its queues wait for a [Host] producer. *)
-}
 
 (** The type for what compiled code needs from a device, a record that the
     driver's ABI library declares under its key. *)
@@ -157,7 +151,9 @@ type 'region facts = {
           [queues], and [None] if it has none. A copy engine other than the
           first queue lets copies run beside the first queue's work. *)
   completion : completion;  (** How the word advances. *)
-  waits : waits;  (** The producers its queues wait for. *)
+  waits : bool;
+      (** Whether its queues wait for producers' words. rig waits on the host
+          for the producers of a device whose queues do not. *)
   may_block : bool;
       (** Whether [room], [submit] and [commit] ({!section-calls}) may block
           on the device's own earlier work, its own transfers or its
