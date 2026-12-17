@@ -7,10 +7,16 @@ writes, so a program never names an event or a fence.
 ## Structure
 
 - Drivers share no code: `rig.amd`, `rig.nv`, `rig.cuda`, `rig.metal`,
-  `rig.mlx5`, `rig.bnxt`, `rig.pci`, `rig.disk`, `rig.remote`. When two need
-  the same shape, each implements it. Never propose a module or helper
-  shared between drivers.
-- Drivers depend on `rig.edge` and `rig.edge.primitive`, never on `rig`.
+  `rig.mlx5`, `rig.bnxt`, `rig.pci`, `rig.remote.proxy`. When two need the
+  same shape, each implements it. Never propose a module or helper shared
+  between drivers.
+- Drivers depend on `rig.clock`, `rig.edge` and `rig.edge.primitive`, never
+  on `rig`.
+- `rig.disk` and `rig.remote` are clients of `rig`: they depend on it, and no
+  driver depends on them.
+- `rig.clock` is rig's time base, the clock its events and waits are on. A
+  function belongs there only if it says something about that clock that a
+  caller can't safely say from `now`.
 - rig exists to run work on the hardware a user has, from OCaml, with
   nothing else installed. Each capability reaches hardware or a setting
   that no other path reaches: GPUs with no vendor driver installed, RDMA
