@@ -410,10 +410,10 @@ let pattern_v =
                {|
             Nx.Pattern.v: "b h -> h b c": c is not on the left
             Nx.Pattern.v: "b h t d -> b t (h e)": e is not on the left
-            Nx.Pattern.v: "b h t -> b h": t is not on the right
+            Nx.Pattern.v: "b h t -> b h": t is in one operand and not in the result; to sum it, write it after |
             Nx.Pattern.v: "b b -> b b": b repeats in the result
-            Nx.Pattern.v: "b h -> (b h) b": b repeats on the right
-            Nx.Pattern.v: "... b ... -> b": ... appears twice on the left
+            Nx.Pattern.v: "b h -> (b h) b": b repeats in the result
+            Nx.Pattern.v: "... b ... -> b": ... appears twice in operand 1
             Nx.Pattern.v: "... b -> b": ... is on one side only
             Nx.Pattern.v: "b h": a pattern has one ->
             Nx.Pattern.v: "a -> b -> c": a pattern has one ->
@@ -425,11 +425,11 @@ let pattern_v =
             Nx.Pattern.v: "2b -> 2b": unexpected '2' at 0
             Nx.Pattern.v: "b -> b | b": b is summed and in the result
             Nx.Pattern.v: "i j -> j i |": | needs a name
-            Nx.Pattern.v: "b h q d, b h k d -> b h q k": d is in 2 operands and not in the result; write it after |
-            Nx.Pattern.v: "i k, k j, k -> i j": k is in 3 operands and not in the result; write it after |
-            Nx.Pattern.v: "a, b, c -> a": b is in one operand and not in the result; write it after |
-            Nx.Pattern.v: "b i i -> b": i is in one operand and not in the result; write it after |
-            Nx.Pattern.v: "b i, b j -> b": i is in one operand and not in the result; write it after |
+            Nx.Pattern.v: "b h q d, b h k d -> b h q k": d is in 2 operands and not in the result; to sum it, write it after |
+            Nx.Pattern.v: "i k, k j, k -> i j": k is in 3 operands and not in the result; to sum it, write it after |
+            Nx.Pattern.v: "a, b, c -> a": b is in one operand and not in the result; to sum it, write it after |
+            Nx.Pattern.v: "b i i -> b": i is in one operand and not in the result; to sum it, write it after |
+            Nx.Pattern.v: "b i, b j -> b": i is in one operand and not in the result; to sum it, write it after |
             Nx.Pattern.v: "i k, k j -> i j | k k": k repeats after |
             Nx.Pattern.v: "i k, k j -> i j k | k": k is summed and in the result
             Nx.Pattern.v: "i, j -> i j | k": k is summed but in no operand

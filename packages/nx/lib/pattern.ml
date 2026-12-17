@@ -147,22 +147,8 @@ let repeats l =
   let ns = names l in
   List.length (uniq ns) <> List.length ns
 
-let check_one ~by s operand result =
-  distinct ~by s "on the left" operand;
-  distinct ~by s "on the right" result;
-  let left = names operand and right = names result in
-  List.iter
-    (fun n ->
-      if not (List.mem n left) then fail ~by s "%s is not on the left" n)
-    right;
-  List.iter
-    (fun n ->
-      if not (List.mem n right) then fail ~by s "%s is not on the right" n)
-    left;
-  if has_ellipsis operand <> has_ellipsis result then
-    fail ~by s "... is on one side only"
-
-let check_many ~by s operands result summed =
+(* Raises unless the names and [...] stand where [Nx.Pattern.v] lets them. *)
+let check ~by s operands result summed =
   List.iteri
     (fun i l -> one_ellipsis ~by s (Printf.sprintf "in operand %d" (i + 1)) l)
     operands;
@@ -182,13 +168,20 @@ let check_many ~by s operands result summed =
     (fun n ->
       if not (List.mem n nr || List.mem n summed) then
         let k = holders n in
-        fail ~by s "%s is in %s and not in the result; write it after |" n
+        fail ~by s
+          "%s is in %s and not in the result; to sum it, write it after |" n
           (if k = 1 then "one operand" else Printf.sprintf "%d operands" k))
     (uniq (List.concat ns));
-  let leads = function [ n ] :: _ -> n = dots | _ -> false in
   let all = result :: operands in
-  if List.exists has_ellipsis all && not (List.for_all leads all) then
-    fail ~by s "... leads every layout or none"
+  let leads = function [ n ] :: _ -> n = dots | _ -> false in
+  if List.exists has_ellipsis all then
+    match operands with
+    | [ operand ] when summed = [] && not (repeats operand) ->
+        if not (List.for_all has_ellipsis all) then
+          fail ~by s "... is on one side only"
+    | _ ->
+        if not (List.for_all leads all) then
+          fail ~by s "... leads every layout or none"
 
 (* [operands] and [result] with each name numbered by its first place among the
    operands, and [...] after them. *)
@@ -219,10 +212,7 @@ let words ~by s =
         (layout ~by s r, List.map name sum)
     | _ -> fail ~by s "| appears twice"
   in
-  (match operands with
-  | [ operand ] when summed = [] && not (repeats operand) ->
-      check_one ~by s operand result
-  | operands -> check_many ~by s operands result summed);
+  check ~by s operands result summed;
   (* No diagonal, and each summed name in two operands or more. *)
   let holders n =
     List.length (List.filter (fun l -> List.mem n (names l)) operands)
