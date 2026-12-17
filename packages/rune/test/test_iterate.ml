@@ -1920,6 +1920,153 @@ let test_memory () =
   equal ~msg:"no step" int 0 (held 0);
   ignore (Sys.opaque_identity x)
 
+(* Carries nothing reads *)
+
+(* A loop of five carries: [x], which [until] and no result may read; [y], which
+   [x] reads; [z], which reads itself alone; a record of a row per step, which
+   nothing in the loop reads; and the count. An inner loop carries [z] and a
+   value of its own. Each subset of the carries, returned alone, is what the
+   loop that returns them all gives. *)
+let unread_loop x =
+  let rows = Nx.zeros f32 [| 6; 2 |] in
+  let step (x, (y, (z, (rows, k)))) =
+    let z', _ =
+      Rune.scan (p2 ()) t t
+        (fun (z, w) r -> ((Nx.add z r, Nx.mul w r), w))
+        ~init:(z, y)
+        (Nx.stack [ x; y ])
+    in
+    let at =
+      Nx.broadcast_to [| 1; 2 |] (Nx.reshape [| 1; 1 |] (Nx.cast Nx.int64 k))
+    in
+    ( Nx.add (halve x) y,
+      ( halve y,
+        (fst z', (Nx.scatter ~axis:0 at (Nx.reshape [| 1; 2 |] x) rows, tick k))
+      ) )
+  in
+  Rune.iterate
+    T.(pair t (pair t (pair t (pair t t))))
+    ~max:6
+    ~until:(fun (x, _) -> Nx.less (Nx.max x) (Nx.scalar f32 2.))
+    step
+    (x, (halve x, (Nx.ones_like x, (rows, k0 ()))))
+
+let law_unread mask =
+  let chosen x =
+    let x, (y, (z, (rows, k))) = unread_loop x in
+    let flat v = Nx.reshape [| -1 |] v in
+    let all = [ flat x; flat y; flat z; flat rows; flat (Nx.cast f32 k) ] in
+    match List.filteri (fun i _ -> mask land (1 lsl i) <> 0) all with
+    | [] -> Nx.zeros f32 [| 1 |]
+    | vs -> Nx.concatenate ~axis:0 vs
+  in
+  let x = v [| 16.; 4. |] in
+  Compiled.here ();
+  let evaluations = Rune.evaluations () in
+  let y = Rune.jit' chosen x in
+  equal ~msg:"compiled" int evaluations (Rune.evaluations ());
+  equal bits_t (bits (chosen x)) (bits y)
+
+(* A check on a carry nothing else reads still fails the loop. *)
+let test_unread_check () =
+  Compiled.here ();
+  let f x =
+    fst
+      (Rune.iterate (p2 ()) ~max:8
+         ~until:(fun (x, _) -> below_one x)
+         (fun (x, z) ->
+           let z = Nx.mul z (Nx.scalar f32 2.) in
+           Nx.check t
+             (Nx.less z (Nx.scalar f32 4.))
+             z
+             (fun _ z ->
+               Invalid_argument (Printf.sprintf "z is %g" (Nx.item [] z)));
+           (halve x, z))
+         (x, Nx.scalar f32 1.))
+  in
+  invalid ~sub:"z is 4" (fun () -> Rune.jit' f (v [| 20. |]))
+
+(* A step whose nested loop or branch goes unread still fails where that one
+   does, and only there: a nested iterate that stops in time from a carry
+   nothing else reads, one that does not, and a switch whose index, read off
+   such a carry, leaves its branches. *)
+let test_unread_constructs () =
+  Compiled.here ();
+  let s = Nx.scalar f32 in
+  let over nested (a, b0) =
+    let step (a, (b, z)) _ =
+      ((Nx.add_s a 1., (Nx.add_s b 1., Nx.add z (nested b))), ())
+    in
+    let (a, _), () =
+      Rune.scan
+        T.(pair t (pair t t))
+        t T.unit step
+        ~init:(a, (b0, s 0.))
+        (Nx.zeros f32 [| 4 |])
+    in
+    a
+  in
+  let doubled max b =
+    Rune.iterate t ~max
+      ~until:(fun y -> Nx.greater y (s 10.))
+      (fun y -> Nx.mul_s y 2.)
+      b
+  and chosen b =
+    Rune.switch t (Nx.cast Nx.int32 b) [ (fun () -> b); (fun () -> Nx.neg b) ]
+  in
+  let both f = Rune.jit T.(p2 () @-> returns t) f in
+  equal ~msg:"a nested iterate that stops" bits_t
+    (bits (s 5.))
+    (bits (both (over (doubled 8)) (s 1., s 2.)));
+  invalid ~sub:"until is still false after max = 1" (fun () ->
+      both (over (doubled 1)) (s 1., s 2.));
+  invalid ~sub:"index 2 outside 0 .. 1" (fun () ->
+      both (over chosen) (s 1., s 0.))
+
+(* A compiled loop holds no storage for a record nothing reads, nor for outputs
+   nothing reads. *)
+let test_unread_memory () =
+  let n = 4096 and max = 64 in
+  let x = Nx.place Memory.On.on (Nx.full f32 [| n |] 0.5) in
+  let iterated read x =
+    let rows = Nx.zeros_at (Nx.placement x) f32 [| max; n |] in
+    let k = Nx.scalar_at (Nx.Placement.uncut Memory.On.on) Nx.int32 0l in
+    let x, (rows, _) =
+      Rune.iterate
+        T.(pair t (pair t t))
+        ~max
+        ~until:(fun (_, (_, k)) -> Nx.greater_equal_s k 3l)
+        (fun (x, (rows, k)) ->
+          let at =
+            Nx.broadcast_to [| 1; n |]
+              (Nx.reshape [| 1; 1 |] (Nx.cast Nx.int64 k))
+          in
+          ( Nx.mul_s x 0.5,
+            (Nx.scatter ~axis:0 at (Nx.reshape [| 1; n |] x) rows, Nx.add_s k 1l)
+          ))
+        (x, (rows, k))
+    in
+    if read then Nx.add x (Nx.sum ~axes:[ 0 ] rows) else x
+  and scanned read x =
+    let x, ys =
+      Rune.scan t t t
+        (fun x _ -> (Nx.mul_s x 0.5, x))
+        ~init:x
+        (Nx.zeros_at (Nx.Placement.uncut Memory.On.on) f32 [| max |])
+    in
+    if read then Nx.add x (Nx.sum ~axes:[ 0 ] ys) else x
+  in
+  let record = max * n * 4 in
+  List.iter
+    (fun (name, f) ->
+      let peak read =
+        Memory.peak (fun () ->
+            ignore (Sys.opaque_identity (Rune.jit' (f read) x)))
+      in
+      at_least ~msg:(name ^ ", read") int ~than:record (peak true);
+      less ~msg:(name ^ ", unread") int ~than:(record / 4) (peak false))
+    [ ("iterate", iterated); ("scan", scanned) ]
+
 (* Rows written into a carry *)
 
 (* A loop whose step writes rows into a carried array of [n] rows, by a scatter
@@ -2382,6 +2529,16 @@ let () =
              prop "a key in the carry draws as the loop" keyed_cases law_keyed;
              prop "a scope at a key in the carry draws as the loop" scoped_cases
                law_scoped;
+           ];
+         group "carries nothing reads"
+           [
+             Windtrap.cases "a loop's results do not depend on which are read"
+               ~id:(Printf.sprintf "results %#x")
+               (List.init 32 Fun.id) law_unread;
+             test "a check on one still fails" test_unread_check;
+             test "a nested loop and a switch still fail, and only they"
+               test_unread_constructs;
+             test "they take no memory compiled" test_unread_memory;
            ];
          group "rows"
            [

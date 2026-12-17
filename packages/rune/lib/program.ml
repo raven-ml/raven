@@ -1863,46 +1863,150 @@ and select p ~outputs =
       (Array.append (Array.map (fun k -> p.outputs.(k)) outputs) (tail p))
     p
 
-and prune p ~outputs =
-  let owner = p.owner in
+(* The equation that makes each variable of [p], or [-1] for a parameter. An
+   equation's results run from its base to the next one's, past any parameter
+   between them: a capture's variable is numbered where the trace meets it. *)
+and makers p =
+  let makers = Array.make p.slots (-1) in
+  Array.iteri
+    (fun e eq ->
+      match eq with
+      | Op { op = Check _; _ } -> ()
+      | Op { base; _ } | Do { base; _ } ->
+          if base < p.slots then makers.(base) <- e)
+    p.eqns;
+  let last = ref (-1) in
+  Array.iteri
+    (fun v e -> if e >= 0 then last := e else makers.(v) <- !last)
+    makers;
+  Array.iter (fun v -> makers.(v) <- -1) p.params;
+  makers
+
+(* Whether a run of [eq] is needed whatever reads its results. *)
+and acts eq = checking eq || emitting eq || calling eq
+
+(* The equations [outputs] need, from the last: [read e eq live] is what the
+   needed equation [e] reads, given which variables are read so far. Those
+   equations, and the variables read. *)
+and needed p ~outputs read =
   let live = Array.make p.slots false in
-  let mark (type v s d) (x : (v, s, d) Nx.t) =
-    match Nx.Prim.payload owner x with
-    | Some (Var n) -> live.(n) <- true
+  let makers = makers p in
+  let used = Array.make (Array.length p.eqns) false in
+  let mark (V x) =
+    match Nx.Prim.payload p.owner x with
+    | Some (Var n) ->
+        live.(n) <- true;
+        if makers.(n) >= 0 then used.(makers.(n)) <- true
     | _ -> ()
   in
+  List.iter mark outputs;
+  for e = Array.length p.eqns - 1 downto 0 do
+    let eq = p.eqns.(e) in
+    used.(e) <- used.(e) || acts eq;
+    if used.(e) then List.iter mark (read eq live)
+  done;
+  (used, live)
+
+and prune p ~outputs =
   let outputs =
     Array.append (Array.map (fun k -> p.outputs.(k)) outputs) (tail p)
   in
-  Array.iter (fun (V y) -> mark y) outputs;
-  let n = Array.length p.eqns in
-  let base = function Op { base; _ } | Do { base; _ } -> base in
-  let kept = ref [] in
-  for e = n - 1 downto 0 do
-    let eq = p.eqns.(e) in
-    let b = base eq in
-    let next = if e + 1 < n then base p.eqns.(e + 1) else p.slots in
-    let read = ref false in
-    for v = b to next - 1 do
-      if live.(v) then read := true
-    done;
-    let keep =
-      match eq with
-      | Op { op = Check _; _ } -> true
-      | Do _ when emitting eq || calling eq -> true
-      | Do { c; _ } when List.exists checks (carried_by c) -> true
-      | Op _ | Do _ -> !read
-    in
-    if keep then begin
-      kept := eq :: !kept;
-      match eq with
-      | Op { op; _ } ->
-          let (Nx.Prim.Operands xs) = Nx.Prim.operands op in
-          List.iter (fun (Nx.Prim.Any x) -> mark x) xs
-      | Do { c; _ } -> List.iter (fun (V x) -> mark x) (operands c)
-    end
-  done;
-  remade ~eqns:(Array.of_list !kept) ~outputs p
+  let reads eq _ =
+    match eq with Op { op; _ } -> operands_of op | Do { c; _ } -> operands c
+  in
+  let used, _ = needed p ~outputs:(Array.to_list outputs) reads in
+  let eqns = List.filteri (fun e _ -> used.(e)) (Array.to_list p.eqns) in
+  remade ~eqns:(Array.of_list eqns) ~outputs p
+
+and operands_of : type r. r Nx.Prim.t -> value list =
+ fun op ->
+  let (Nx.Prim.Operands xs) = Nx.Prim.operands op in
+  List.map (fun (Nx.Prim.Any x) -> V x) xs
+
+(* What a run reads *)
+
+let masked mask a = List.filteri (fun k _ -> mask.(k)) (Array.to_list a)
+
+(* Which parameters of [p] the mask [live] over its variables reads. *)
+let params_in p live = Array.map (fun v -> live.(v)) p.params
+
+(* The loops analysed so far, each with the results read of it: a loop is asked
+   about again at each round of the loops around it. *)
+type analysed = (construct * bool array * (bool array * bool array)) list ref
+
+let rec live_in (seen : analysed) p ~outputs =
+  let na = Array.length p.adds in
+  let outputs = Array.append outputs (Array.make na true) in
+  let reads eq live =
+    match eq with
+    | Op { op; _ } -> operands_of op
+    | Do { c; base } ->
+        let n = Array.length (forms c) in
+        run_operands seen c ~results:(Array.sub live base n)
+  in
+  snd (needed p ~outputs:(masked outputs p.outputs) reads)
+
+(* The operands of [c] a run reads to compute [results] of its results. A run
+   computes no derivative, so it reads nothing a root's derivative alone
+   does. *)
+and run_operands seen c ~results =
+  let over body args seeds =
+    let no = Array.length body.outputs - Array.length body.adds in
+    let live = live_in seen body ~outputs:(Array.sub results 0 no) in
+    masked (params_in body live) args @ Array.to_list seeds
+  in
+  match c with
+  | Root { solution; _ } -> masked results solution
+  | Call { body; args; seeds; _ } | Remat { body; args; seeds; _ } ->
+      over body args seeds
+  | Scan { step; trips; init; xs; captures; seeds; _ } ->
+      let carries, live = loop_live_in seen c ~results in
+      let at = Array.length init in
+      let read = params_in step live in
+      let rows = Array.sub read at (Array.length xs) in
+      let caps =
+        Array.sub read (at + Array.length xs) (Array.length captures)
+      in
+      Option.to_list trips @ masked carries init @ masked rows xs
+      @ masked caps captures @ Array.to_list seeds
+  | c -> operands c
+
+and loop_live_in seen c ~results =
+  let known (c', r, _) = c' == c && r = results in
+  match (List.find_opt known !seen, c) with
+  | Some (_, _, l), _ -> l
+  | None, Scan { step; init; stop; _ } ->
+      let nc = Array.length init and na = Array.length step.adds in
+      let ny = Array.length step.outputs - nc - na in
+      let nk = match stop with Some { rows = Some _; _ } -> 1 | _ -> 0 in
+      let carries = Array.sub results 0 nc in
+      let keep k = carries.(k) <- true in
+      Option.iter
+        (fun (s : stop) ->
+          keep s.flag;
+          Option.iter keep s.stopped)
+        stop;
+      let ys = Array.sub results (nc + nk) ny in
+      (* A trip reads a carry for the next one, until no more are read. *)
+      let rec settle () =
+        let live = live_in seen step ~outputs:(Array.append carries ys) in
+        let read = params_in step live in
+        let more = ref false in
+        for k = 0 to nc - 1 do
+          if read.(k) && not carries.(k) then begin
+            carries.(k) <- true;
+            more := true
+          end
+        done;
+        if !more then settle () else live
+      in
+      let l = (carries, settle ()) in
+      seen := (c, results, l) :: !seen;
+      l
+  | None, _ -> invalid_arg "Rune: a loop's live carries"
+
+let live p ~outputs = live_in (ref []) p ~outputs
+let loop_live c ~results = loop_live_in (ref []) c ~results
 
 (* A total and the sum of [f]'s additions to it in {!gathered}. *)
 type gathered =

@@ -21,3 +21,8 @@ val settled : unit -> int
 val held : (unit -> unit) -> int
 (** [held f] runs [f] once uncounted, to warm the device, then is the bytes
     {!device} holds once [f ()] returns again beyond those it held before. *)
+
+val peak : (unit -> unit) -> int
+(** [peak f] is the most bytes {!device} holds at once while [f ()] runs beyond
+    those it held before. A compiled program allocates its loops' storage at its
+    first call and keeps it. *)

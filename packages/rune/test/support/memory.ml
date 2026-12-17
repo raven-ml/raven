@@ -22,3 +22,14 @@ let held f =
   let before = settled () in
   f ();
   settled () - before
+
+let peak f =
+  let before = settled () in
+  let (), events = Rig.Profile.take f in
+  let top most = function
+    | Rig.Profile.Allocation { device = d; allocated; _ }
+      when Rig.equal d device ->
+        Int.max most allocated
+    | _ -> most
+  in
+  List.fold_left top before events - before

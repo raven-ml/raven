@@ -2221,36 +2221,40 @@ val jit :
     and the carry's next value reads no carry whose next value reads it in turn,
     a value the step holds in storage of its own, such as a nested loop's or
     switch's result, counting as reading none. Otherwise each step writes the
-    whole carry. A step reads its rows, however far apart they lie, and the
-    other values it reads from the program, as a {!switch}'s branch and a
-    {!val-remat}'s backward pass do, where the program holds them, moved or not:
-    an argument, a capture, a value it stores for several readers, or another
-    loop's result, at the narrower type where it widens a narrower one
-    ({!section-compiled}). It reads any other value from storage of its own,
-    which the program computes once. Of its own work, what no step changes is
-    computed once, before the loop, but for a cast to a type that holds each of
-    its operand's values in more bytes, which the step computes where it reads
-    the operand. A check in a step fails as the call's check does
-    ({!section-checks}), with the first failure of the first step that fails, as
-    the steps written out would, and an {!iterate} stops at the first failure. A
-    map's {!iterate} whose lanes stop apart runs while any lane runs on, a lane
-    that has stopped {{!section-maps}held}. Under reverse mode or {!linearize}
-    an {!iterate} stacks what its steps keep in room for [max] steps, rows past
-    the steps taken zeros, and its derivative is a loop over the steps taken.
-    Under reverse mode that loop runs from the last step, reading and writing
-    its rows through copies in reverse order. A {!switch} compiles as one loop
-    per branch of at most one trip, which runs where the index names its branch,
-    so a branch not taken computes nothing, each loop updating the results in
-    the storage of the one before. Its index, and each branch's flag, is one
-    value on one device: the host reads each flag before that branch's loop, so
-    that the call waits there for the work the flag depends on, a blocking read
-    per branch per call. Over several devices the index is the copy on the
-    program's device, its first argument's, the element copied there where it
-    lies whole on another. A {!val-remat}, a {!custom_jvp}, a {!custom_vjp} and
-    a {!custom_transpose} compile as their function's operations, the program's
-    own. So does a {!root}'s solve, and its derivative compiles as its linear
-    solve's operations, each application of the operator compiled as the
-    residual's derivative, or in reverse mode its transpose. *)
+    whole carry. A carry or an output takes storage, and the step work for it,
+    only where it is read: by the program, the stop, a check, an addition to a
+    {{!section-totals}total}, or another carry or output that is read. A nested
+    {!iterate}'s stop and a {!switch}'s index are checks. A step reads its rows,
+    however far apart they lie, and the other values it reads from the program,
+    as a {!switch}'s branch and a {!val-remat}'s backward pass do, where the
+    program holds them, moved or not: an argument, a capture, a value it stores
+    for several readers, or another loop's result, at the narrower type where it
+    widens a narrower one ({!section-compiled}). It reads any other value from
+    storage of its own, which the program computes once. Of its own work, what
+    no step changes is computed once, before the loop, but for a cast to a type
+    that holds each of its operand's values in more bytes, which the step
+    computes where it reads the operand. A check in a step fails as the call's
+    check does ({!section-checks}), with the first failure of the first step
+    that fails, as the steps written out would, and an {!iterate} stops at the
+    first failure. A map's {!iterate} whose lanes stop apart runs while any lane
+    runs on, a lane that has stopped {{!section-maps}held}. Under reverse mode
+    or {!linearize} an {!iterate} stacks what its steps keep in room for [max]
+    steps, rows past the steps taken zeros, and its derivative is a loop over
+    the steps taken. Under reverse mode that loop runs from the last step,
+    reading and writing its rows through copies in reverse order. A {!switch}
+    compiles as one loop per branch of at most one trip, which runs where the
+    index names its branch, so a branch not taken computes nothing, each loop
+    updating the results in the storage of the one before. Its index, and each
+    branch's flag, is one value on one device: the host reads each flag before
+    that branch's loop, so that the call waits there for the work the flag
+    depends on, a blocking read per branch per call. Over several devices the
+    index is the copy on the program's device, its first argument's, the element
+    copied there where it lies whole on another. A {!val-remat}, a
+    {!custom_jvp}, a {!custom_vjp} and a {!custom_transpose} compile as their
+    function's operations, the program's own. So does a {!root}'s solve, and its
+    derivative compiles as its linear solve's operations, each application of
+    the operator compiled as the residual's derivative, or in reverse mode its
+    transpose. *)
 
 (** {2:emissions Emissions}
 

@@ -588,10 +588,22 @@ val select : t -> outputs:int array -> t
 
 val prune : t -> outputs:int array -> t
 (** [prune p ~outputs] is [p] with its outputs [outputs], in order, then its
-    totals' running values out. It keeps the equations they read, every check,
-    emission and callback, and every construct whose programs hold one. An
-    equation's results are the variables from its base up to the next
-    equation's, so [p]'s bases must increase in order. *)
+    totals' running values out. It keeps the equations they read, each that
+    checks ({!checks}), and each that emits or runs a callback, itself or in a
+    program it carries. An equation's results are the variables from its base up
+    to the next equation's, so [p]'s bases must increase in order. *)
+
+val live : t -> outputs:bool array -> bool array
+(** [live p ~outputs] is, for each variable of [p], whether a run of [p] reads
+    it, given which of [p]'s outputs, its totals' running values out excepted,
+    are read. A run computes no derivative: of a {!Root} it reads the solution
+    alone, and of a {!Scan} the carries {!loop_live} keeps. *)
+
+val loop_live : construct -> results:bool array -> bool array * bool array
+(** [loop_live c ~results] is, for the {!Scan} [c] whose [results] are read,
+    whether each carry is, after the loop, by a later trip or by its stop, and
+    {!live} of its step then. A loop computes the same results without its other
+    carries. *)
 
 val replayed : t -> unknown:bool array -> (t * t) option
 (** [replayed p ~unknown] is [Some (keeping, replay)], where [unknown] marks

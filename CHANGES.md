@@ -407,6 +407,8 @@ New:
 - `Rune.root` differentiates a solver's result through its residual, which
   runs only inside a differentiation, and `remat` computes a function again in
   the backward pass.
+- A compiled `scan` or `iterate` neither stores nor computes the carries and
+  outputs that nothing reads.
 - Every nx operation has a derivative, factorisations and special functions
   included, except the complete factors of a tall `Nx.qr` or a non-square
   `Nx.svd` and a block scale of `Nx.contract` that depends on the parameters.

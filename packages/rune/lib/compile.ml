@@ -905,6 +905,8 @@ type env = {
       (** How many operands of the program's equations read each variable
           ({!read_counts}). *)
   shared : bool array;
+  live : bool array;
+      (** Whether a run reads each variable ({!Program.live}). *)
   typed : bool array;
   drawn : bool array;
   windows : bool array;
@@ -990,8 +992,9 @@ let windows (p : Program.t) =
     p.eqns;
   Array.map2 ( && ) sliced read
 
-let env_of ~split ?(carried = 0) ?donated (p : Program.t) =
+let env_of ~split ?(carried = 0) ?donated ?live (p : Program.t) =
   let readers, shared = read_counts p in
+  let all () = Array.make (Array.length p.outputs - Array.length p.adds) true in
   {
     p;
     carried;
@@ -999,6 +1002,8 @@ let env_of ~split ?(carried = 0) ?donated (p : Program.t) =
       Option.value donated ~default:(Array.make (Array.length p.params) false);
     nodes = Array.make p.slots None;
     reaches = Array.make p.slots nothing;
+    live =
+      (match live with Some l -> l | None -> Program.live p ~outputs:(all ()));
     readers;
     shared;
     typed = Narrow.typed p;
@@ -2291,13 +2296,14 @@ and construct st cs env c base =
            (fun u -> (u, reach))
            (recomputed st cs ~reach env body args seeds))
   | Call { body; args; seeds; _ } | Remat { body; args; seeds; _ } ->
-      bind (threaded st cs env body args seeds)
+      bind (threaded ~base st cs env body args seeds)
   | Linear { apply = Some a; args; captures; _ } ->
       bind (inline st cs env a (Array.append args captures))
   | Custom { primal; derivative; args; captures; seeds; _ } ->
       (* The default's results: the primal's, its residuals computed, then a
          tangent map's additions, which no differentiation made. *)
-      let out = threaded st cs env primal (Array.append args captures) seeds in
+      let args = Array.append args captures in
+      let out = threaded ~base st cs env primal args seeds in
       let tadds =
         match derivative with
         | Tangent t ->
@@ -2353,7 +2359,7 @@ and construct st cs env c base =
         threaded st cs env p (Array.concat [ b; data; captures ]) [||]
       in
       bind (Array.sub out 0 (Array.length b))
-  | Scan _ -> bind (loop st cs env c)
+  | Scan _ -> bind (loop st cs env c base)
   | Switch s -> bind (switch st cs env c s)
   | c -> decline "%s" (construct_name c)
 
@@ -2449,7 +2455,10 @@ and switch st cs env c (s : Program.switch) =
   in
   Array.map (result env c) finals
 
-and loop st cs env c =
+(* A scan: a loop that carries what is read of its carries
+   ({!Program.loop_live}) and stacks the outputs that are. A blank stands for an
+   unread one, so that nothing the loop stores reads the work it took. *)
+and loop st cs env c base =
   match c with
   | Scan { stop = Some { rows = Some Taken; _ }; _ } ->
       decline "an iterate that stacks the steps it takes"
@@ -2463,30 +2472,35 @@ and loop st cs env c =
       let inits = Array.map (fun (V x) -> node_at st env x) init in
       let starts = starts st env forms ~at:(nc + nk + ny) seeds in
       let ns = Array.length starts in
+      let results = Array.sub env.live base (Array.length forms) in
+      let carries, live = Program.loop_live c ~results in
+      let stacked = Array.sub results (nc + nk) ny in
       (* A stopped scan carries whether it goes on, not its flag: a trip runs
          only while the flag is false, and once the loop is done it holds, or
-         the loop fails. [flagged a v] is the carry [a] with the flag [v f], [f]
-         its index. *)
-      let flag = Option.map (fun (s : Program.stop) -> s.flag) stop in
-      let unflagged a =
-        match flag with
-        | Some f ->
-            Array.append (Array.sub a 0 f)
-              (Array.sub a (f + 1) (Array.length a - f - 1))
-        | None -> a
+         the loop fails. [whole held a v] is [a], the values at the indices
+         [held] marks, with [v k] at each other index [k]. *)
+      let held =
+        let flag = Option.map (fun (s : Program.stop) -> s.flag) stop in
+        Array.mapi (fun k read -> read && Some k <> flag) carries
       in
-      let flagged a v =
-        match flag with
-        | Some f ->
-            Array.concat
-              [ Array.sub a 0 f; [| v f |]; Array.sub a f (Array.length a - f) ]
-        | None -> a
+      let whole held a v =
+        let at = ref (-1) in
+        Array.mapi
+          (fun k held ->
+            if held then begin
+              incr at;
+              a.(!at)
+            end
+            else v k)
+          held
       in
       let constant b f =
         let (F g) = forms.(f) in
         filled g.dtype (shape_of g) b
       in
-      let nf = Array.length (unflagged inits) in
+      let unread at k = constant Tolk.Bigint.zero (at + k) in
+      let firsts = Loops.pick held inits in
+      let nf = Array.length firsts in
       (* Whether a stopped scan runs on from [carry]: its flag does not hold and
          no check of the program has failed by then. The flag lies on the
          program's device, where the checks do. *)
@@ -2506,18 +2520,21 @@ and loop st cs env c =
       (* A stopped scan counts its trips where it stacks outputs or returns the
          count. *)
       let counts = Option.is_some stop && (nk = 1 || ny > 0) in
+      let stacks = Loops.pick stacked (Array.init ny (fun j -> nc + nk + j)) in
       let carried, ys =
         if n = 0 then
           ( Array.concat
               [
-                unflagged inits;
+                firsts;
                 starts;
                 (if counts then [| int32 0 |] else [||]);
                 Array.of_list (Option.to_list (goes cs inits));
               ],
-            Array.init ny (fun j ->
-                let (F f) = forms.(nc + nk + j) in
-                zeros f.dtype (shape_of f)) )
+            Array.map
+              (fun k ->
+                let (F f) = forms.(k) in
+                zeros f.dtype (shape_of f))
+              stacks )
         else
           (* A scan that runs its first [t] rows is a loop that stops once it
              counts [t] trips, run forward over rows that a reversed scan reads
@@ -2540,7 +2557,7 @@ and loop st cs env c =
               xs
           in
           let trip inner carried rows =
-            let sub = env_of ~split:st.split ~carried:nc step in
+            let sub = env_of ~split:st.split ~carried:nc ~live step in
             let caps = Array.map (fun (V x) -> node st env x) captures in
             let sums = Array.sub carried nf ns in
             (* The step's totals run from the sums they feed, which their
@@ -2549,8 +2566,7 @@ and loop st cs env c =
               outputs st inner ~reach:(loop_reach env c) sub
                 (Array.concat
                    [
-                     flagged (Array.sub carried 0 nf)
-                       (constant Tolk.Bigint.zero);
+                     whole held (Array.sub carried 0 nf) (unread 0);
                      rows;
                      caps;
                      Array.map (fun j -> sums.(j)) feeds;
@@ -2568,12 +2584,12 @@ and loop st cs env c =
             in
             ( Array.concat
                 [
-                  unflagged carry;
+                  Loops.pick held carry;
                   sums;
                   count;
                   Array.of_list (Option.to_list go);
                 ],
-              Array.sub out nc ny )
+              Loops.pick stacked (Array.sub out nc ny) )
           in
           let go =
             match t with
@@ -2588,30 +2604,28 @@ and loop st cs env c =
               ~stop:(Option.map (fun _ -> nf + ns + Array.length count) go)
               ~bound:[||]
               (Array.concat
-                 [
-                   unflagged inits;
-                   starts;
-                   count;
-                   Array.of_list (Option.to_list go);
-                 ])
+                 [ firsts; starts; count; Array.of_list (Option.to_list go) ])
               xs trip
           in
           let ys =
             if not counts then ys
             else
               let t = match t with Some t -> t | None -> carried.(nf + ns) in
-              Array.mapi
-                (fun j u ->
-                  let (F f) = forms.(nc + nk + j) in
+              Array.map2
+                (fun k u ->
+                  let (F f) = forms.(k) in
                   leading (D.Any f.dtype) ~reversed:reverse ~n t u)
-                ys
+                stacks ys
           in
           (carried, ys)
       in
       let carry =
-        flagged (Array.sub carried 0 nf) (fun f ->
-            if n = 0 then inits.(f) else constant Tolk.Bigint.one f)
+        whole held (Array.sub carried 0 nf) (fun k ->
+            if not carries.(k) then unread 0 k
+            else if n = 0 then inits.(k)
+            else constant Tolk.Bigint.one k)
       in
+      let ys = whole stacked ys (unread (nc + nk)) in
       (* Once the trips are done, a stopped scan's flag holds or it fails,
          naming the first lane still running where the lanes stop apart. *)
       Option.iter
@@ -3086,14 +3100,17 @@ and repeat ?(into = [||]) st cs ~n ~reverse ~hoist ~stop ~bound inits xs trip
 (* [q], a program threading its totals, over [args]: its totals run from the
    sums of [c]'s results, each from its seed or the identity, which their
    running values out then are; its results, then the sums. *)
-and threaded st cs env (q : Program.t) args seeds =
-  threaded_over st cs env q (Array.map (operand st env) args) seeds
-
-and threaded_over st cs env (q : Program.t) operands seeds =
+and threaded ?base st cs env (q : Program.t) args seeds =
+  let operands = Array.map (operand st env) args in
   let _, sum_forms, feeds = Program.feeds q in
   let no = Array.length q.outputs - Array.length q.adds in
   let sums = starts st env sum_forms ~at:0 seeds in
-  let sub = env_of ~split:st.split q in
+  let live =
+    Option.map
+      (fun base -> Program.live q ~outputs:(Array.sub env.live base no))
+      base
+  in
+  let sub = env_of ~split:st.split ?live q in
   Array.iteri
     (fun k (u, r) ->
       let v = q.params.(k) in
