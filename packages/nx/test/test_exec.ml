@@ -932,8 +932,8 @@ let allocation =
           budget ~msg:"add [1]" 52. (fun () -> Nx.add one one);
           budget ~msg:"add [4; 4]" 52. (fun () -> Nx.add a a);
           budget ~msg:"matmul" 96. (fun () -> Nx.matmul a a);
-          budget ~msg:"contract" 177. (fun () -> Nx.contract Nx.float32 p a a);
-          budget ~msg:"contract from init" 236. (fun () ->
+          budget ~msg:"contract" 169. (fun () -> Nx.contract Nx.float32 p a a);
+          budget ~msg:"contract from init" 233. (fun () ->
               Nx.contract Nx.float32 ~init:bias p a a);
           budget ~msg:"cast" 56. (fun () -> Nx.cast Nx.float64 a);
           budget ~msg:"transpose" 37. (fun () -> Nx.transpose a);

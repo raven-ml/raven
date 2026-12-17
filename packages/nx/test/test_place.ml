@@ -1257,6 +1257,12 @@ let units =
         ~id:(fun c -> c.label) internal_maps law_internal;
       prop "a rearrangement lies at a batch of one as at a batch of two"
         rearranged_case law_rearranged;
+      test "a rearrangement that changes nothing keeps a group's cut" (fun () ->
+          let x = Nx.place (Mem.split ~axis:0) (iota [| 6; 2 |]) in
+          let p = Nx.Pattern.v "(h d) b -> (h d) b" in
+          let y = Nx.rearrange ~sizes:[ ("h", 3) ] p x in
+          equal (placement ()) (Mem.split ~axis:0) (Nx.placement y);
+          holds_own (iota [| 6; 2 |]) y);
       test "a reshape pairs axes of one element front to back" (fun () ->
           let x = Nx.place (Mem.split ~axis:0) (iota [| 1; 8 |]) in
           let y = Nx.reshape [| 1; 1; 8 |] x in

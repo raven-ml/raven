@@ -3,15 +3,12 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* A two-operand pattern lowers to one kernel contraction between movements:
-
-   a ──reshape──▶ a's names ─┐ ├─ Contract ─▶ batch, a's free, b's free b
-   ──reshape──▶ b's names ─┘ │ permute, reshape ▼ the written result
-
-   Each operand moves so that every name is one axis, its groups split and its
-   unit axes dropped, by {!Pattern.between}, which carries an axis of one
-   element by a map. The batch and summed names pair in [a]'s order. [init]
-   takes the inverse movements into the kernel's order. *)
+(* Below a pattern a name is a number, [ext.(n)] its extent, and a value that
+   holds one name an axis is written with the list of them. {!Pattern.between}
+   moves each operand from its layout to such a value, carrying an axis of one
+   element by a map; the kernel contracts the two; and the kernel's axes move
+   into the result's layout. [init] moves the other way, from the result's
+   layout to the kernel's axes. *)
 
 module D = Nx_array.Dtype
 module M = Nx_array.Move
@@ -20,32 +17,14 @@ let invalid_argf fmt = Format.kasprintf invalid_arg fmt
 
 let pp_shape = Prim.pp_shape
 
-(* Plans *)
+(* Names *)
 
-(* Below a pattern, names are numbers: operands and results list them, and
-   [ext.(n)] is name [n]'s extent. *)
-
-type plan = {
-  batch : (int * int) iarray;
-  contracting : (int * int) iarray;
-  order : int array; (* The kernel's axes in the result's names' order. *)
-  names : int array; (* The result's names' extents, in written order. *)
-  shape : int array; (* The result's shape. *)
-  moves : M.t list * M.t list * M.t list * M.t list;
-      (* The movements of [a] and [b] to their names, of [init] from the
-         result's shape to its names, and of the result back: none where the
-         shapes are the names already. *)
-}
-
-let still = ([], [], [], [])
 let rec mem (n : int) = function [] -> false | x :: l -> x = n || mem n l
 
-let index_of (n : int) l =
-  let rec go i = function
-    | [] -> raise Not_found
-    | x :: rest -> if x = n then i else go (i + 1) rest
-  in
-  go 0 l
+(* The place of [n] in [ns], which holds it. *)
+let rec place (n : int) = function
+  | [] -> raise Not_found
+  | x :: ns -> if x = n then 0 else 1 + place n ns
 
 (* [ns] less the names of [others]. *)
 let rec without others = function
@@ -53,135 +32,25 @@ let rec without others = function
   | n :: ns ->
       if mem n others then without others ns else n :: without others ns
 
-(* [f] of each of [ns]: an int array filled without a write barrier, which
-   [Array.of_list] pays per element. *)
-let ints f (ns : int list) =
-  let a = Array.make (List.length ns) 0 in
-  let rec fill i = function
-    | [] -> a
-    | n :: ns ->
-        a.(i) <- f n;
-        fill (i + 1) ns
-  in
-  fill 0 ns
+(* The axes of the names that [na], from its [i]th on, and [nb] both hold, in
+   [a]'s order: of those [kept] holds where [batch], else of the others. *)
+let rec pairs ~batch kept nb i = function
+  | [] -> []
+  | n :: na ->
+      let l = pairs ~batch kept nb (i + 1) na in
+      if mem n nb && mem n kept = batch then (i, place n nb) :: l else l
 
-(* The place of [n] in [ns], or [-1] where [ns] does not hold it. *)
-let place (n : int) ns =
-  let i = ref 0 in
-  while !i < Array.length ns && ns.(!i) <> n do
-    incr i
-  done;
-  if !i = Array.length ns then -1 else !i
-
-(* The extents of the names [ns]. *)
-let extents ext ns =
-  let a = Array.make (Array.length ns) 0 in
-  for i = 0 to Array.length ns - 1 do
-    a.(i) <- ext.(ns.(i))
-  done;
-  a
-
-(* The contraction of operands named [na] and [nb] into the names [nr], of the
-   result [shape]. A name both operands hold is a batch name where the result
-   keeps it, else summed; the batch and summed names pair in [a]'s order. The
-   kernel's axes are the batch names, then [a]'s free names, then [b]'s. *)
-let lower ~ext na nb nr shape =
-  let la = Array.length na and lb = Array.length nb in
-  let nbatch = ref 0 and nsummed = ref 0 in
-  for i = 0 to la - 1 do
-    if place na.(i) nb >= 0 then
-      if place na.(i) nr >= 0 then incr nbatch else incr nsummed
-  done;
-  let nbatch = !nbatch and nsummed = !nsummed in
-  let batch = Array.make nbatch (0, 0) in
-  let summed = Array.make nsummed (0, 0) in
-  (* [kernel.(k)] is the name of the kernel's axis [k]. *)
-  let kernel = Array.make (la + lb - nbatch - (2 * nsummed)) 0 in
-  let ib = ref 0 and is = ref 0 and ifa = ref nbatch in
-  for i = 0 to la - 1 do
-    let n = na.(i) in
-    let j = place n nb in
-    if j < 0 then begin
-      kernel.(!ifa) <- n;
-      incr ifa
-    end
-    else if place n nr >= 0 then begin
-      batch.(!ib) <- (i, j);
-      kernel.(!ib) <- n;
-      incr ib
-    end
-    else begin
-      summed.(!is) <- (i, j);
-      incr is
-    end
-  done;
-  let ifb = ref (la - nsummed) in
-  for j = 0 to lb - 1 do
-    if place nb.(j) na < 0 then begin
-      kernel.(!ifb) <- nb.(j);
-      incr ifb
-    end
-  done;
-  let order = Array.make (Array.length nr) 0 in
-  for i = 0 to Array.length nr - 1 do
-    order.(i) <- place nr.(i) kernel
-  done;
-  {
-    batch = Iarray.of_array batch;
-    contracting = Iarray.of_array summed;
-    order;
-    names = extents ext nr;
-    shape;
-    moves = still;
-  }
-
-(* Patterns *)
-
-(* Whether a layout holds names and [...] alone: each of its axes one name. *)
-let plain l =
-  List.for_all
-    (function Pattern.Name _ | Ellipsis -> true | Group _ | Unit -> false)
-    l
-
-let plan ~by ~sizes (p : Pattern.t) a b =
-  match p.operands with
-  | [ _; _ ] when not p.plain ->
-      invalid_argf
-        "%s: %a takes a diagonal or sums within one operand; use Nx.einsum" by
-        Pattern.pp p
-  | [ _; _ ] ->
-      let label k = if k = 0 then "a" else "b" in
-      let ~extents:ext, ~operands, ~result, ~shape =
-        Pattern.resolve ~by ~sizes ~label p [ a; b ]
-      in
-      let pl =
-        lower ~ext (List.nth operands 0) (List.nth operands 1) result shape
-      in
-      (* Layouts of names alone ({!plain}) move nothing; any other moves by
-         {!Pattern.between}. *)
-      let src = p.operands in
-      if List.for_all plain src && plain p.result then pl
-      else
-        let names = Array.length p.names in
-        let covered = Array.length ext - names in
-        let between = Pattern.between ~names ~covered ext in
-        let named ns = List.map (fun n -> Pattern.Name n) (Array.to_list ns) in
-        let nr = named result in
-        let na = List.nth operands 0 and nb = List.nth operands 1 in
-        {
-          pl with
-          moves =
-            ( between (List.nth src 0) (named na) ~shape:(extents ext na) (snd a),
-              between (List.nth src 1) (named nb) ~shape:(extents ext nb)
-                (snd b),
-              between p.result nr ~shape:pl.names shape,
-              between nr p.result ~shape pl.names );
-        }
-  | [ _ ] ->
-      invalid_argf "%s: %a has one operand; use Nx.rearrange" by Pattern.pp p
-  | operands ->
-      invalid_argf "%s: %a has %d operands; use Nx.einsum" by Pattern.pp p
-        (List.length operands)
+(* The contraction of a value of the names [na] by one of the names [nb]: the
+   axes of the two that pair, and the names of the kernel's axes. A name both
+   hold is a batch name where [kept] holds it, else summed. The kernel's axes
+   are the batch names, then [a]'s free names, then [b]'s. *)
+let lower na nb kept =
+  let batch = pairs ~batch:true kept nb 0 na in
+  let summed = pairs ~batch:false kept nb 0 na in
+  let batch_names = List.map (fun (i, _) -> List.nth na i) batch in
+  ( ~batch:(Iarray.of_list batch),
+    ~contracting:(Iarray.of_list summed),
+    ~kernel:(batch_names @ without nb na @ without na nb) )
 
 (* Result dtypes *)
 
@@ -199,19 +68,6 @@ let exact_into (type v s w r d) ~by label (dt : (v, s) D.t)
 let carried dt = Nx_kernel.carrier (D.Any dt)
 
 (* Evaluation *)
-
-let permute ~by order x = Eval.move ~by (M.Permute (Iarray.of_array order)) x
-
-let identity order =
-  let rec go i = i = Array.length order || (order.(i) = i && go (i + 1)) in
-  go 0
-
-let inverse order =
-  let inv = Array.make (Array.length order) 0 in
-  Array.iteri (fun i j -> inv.(j) <- i) order;
-  inv
-
-let operand x = (D.name (Prim.dtype x), Prim.shape x)
 
 (* [x] through the movements [ms]: a reshape that {!Eval.reshape} checks, and an
    axis map. *)
@@ -238,39 +94,69 @@ let init_to ~by shape init =
       by pp_shape (Prim.shape init) pp_shape shape;
   Eval.broadcast ~by shape init
 
-(* [pl] applied to [a] and [b]: each reshaped to its names, contracted, and
-   moved into the result's layout. *)
-let run (type v s a b c e d) ~by ?sum ~acc ?init (dt : (v, s) D.t) pl
-    (a : (a, b, d) Value.t) (b : (c, e, d) Value.t) : (v, s, d) Value.t =
-  if D.is D.Boolean dt then invalid_argf "%s: the result's dtype is bool" by;
-  let ma, mb, mi, mr = pl.moves in
-  let init =
-    Option.map
-      (fun i ->
-        let i = moved ~by mi (init_to ~by pl.shape i) in
-        if identity pl.order then i else permute ~by (inverse pl.order) i)
-      init
-  in
-  let batch = pl.batch and contracting = pl.contracting in
-  let y =
-    Eval.contract ~by ?sum ~batch ~contracting ~acc dt (moved ~by ma a)
-      (moved ~by mb b) init
-  in
-  (* The kernel's result in the result's layout, over the kernel's memory. *)
-  if identity pl.order && mr = [] then y
-  else
-    Eval.owned ~by
-      (fun y ->
-        let y = if identity pl.order then y else permute ~by pl.order y in
-        moved ~by mr y)
-      y
+(* The layout of an axis for each of [ns]. *)
+let axes ns = List.map (fun n -> [ n ]) ns
 
-let contract ~by ?sum ?(sizes = []) ?init dt p a b =
+(* Whether [l] is [axes ns]. *)
+let rec plain (ns : int list) l =
+  match (ns, l) with
+  | [], [] -> true
+  | n :: ns, [ n' ] :: l -> n = n' && plain ns l
+  | _ -> false
+
+(* [x], of the layout [l], as an axis for each of [ns], its names. *)
+let apart ~by ext l ns x =
+  if plain ns l then x else moved ~by (Pattern.between ext l (axes ns)) x
+
+(* [y], a value just computed, of an axis for each of [ns], in the layout [l]
+   over its own memory. *)
+let laid ~by ext ns l y =
+  if plain ns l then y
+  else Eval.owned ~by (moved ~by (Pattern.between ext (axes ns) l)) y
+
+let contract ~by ?sum ?(sizes = []) ?init dt (p : Pattern.t) a b =
   if D.is D.Boolean dt then invalid_argf "%s: the result's dtype is bool" by;
   exact_into ~by "a" dt a;
   exact_into ~by "b" dt b;
-  let pl = plan ~by ~sizes p (operand a) (operand b) in
-  run ~by ?sum ~acc:(carried dt) ?init dt pl a b
+  match p.operands with
+  | [ _; _ ] when p.plain ->
+      let label k = if k = 0 then "a" else "b" in
+      let operand x = (D.name (Prim.dtype x), Prim.shape x) in
+      let ~extents:ext, ~operands, ~result =
+        Pattern.resolve ~by ~sizes ~label p [ operand a; operand b ]
+      in
+      let la = List.nth operands 0 and lb = List.nth operands 1 in
+      let na = List.concat la and nb = List.concat lb in
+      let ~batch, ~contracting, ~kernel = lower na nb (List.concat result) in
+      let init =
+        match init with
+        | None -> None
+        | Some i ->
+            let i = init_to ~by (Pattern.shape ext result) i in
+            Some (apart ~by ext result kernel i)
+      in
+      let a = apart ~by ext la na a and b = apart ~by ext lb nb b in
+      let acc = carried dt in
+      let y = Eval.contract ~by ?sum ~batch ~contracting ~acc dt a b init in
+      laid ~by ext kernel result y
+  | [ _; _ ] ->
+      invalid_argf
+        "%s: %a takes a diagonal or sums within one operand; use Nx.einsum" by
+        Pattern.pp p
+  | [ _ ] ->
+      invalid_argf "%s: %a has one operand; use Nx.rearrange" by Pattern.pp p
+  | operands ->
+      invalid_argf "%s: %a has %d operands; use Nx.einsum" by Pattern.pp p
+        (List.length operands)
+
+(* The contraction in [acc] into [dt] of two values, each with its names, that
+   keeps the names of [kept]: the kernel's value with its names. *)
+let product (type d) ~by ?sum ~acc dt kept (na, (Value.Any a : d Value.any))
+    (nb, (Value.Any b : d Value.any)) =
+  let ~batch, ~contracting, ~kernel = lower na nb kept in
+  (kernel, Eval.contract ~by ?sum ~batch ~contracting ~acc dt a b None)
+
+(* Matrix products *)
 
 (* The kernel's contraction at [a]'s dtype: the result's axes are the
    kernel's. *)
@@ -315,7 +201,7 @@ let matmul_broadcast ~by ?sum lead la lb a b =
       Eval.mapped ~by (Iarray.of_list axes) x
   in
   let both = List.filter (fun n -> mem n nb) na in
-  let batch = List.map (fun n -> (index_of n na, index_of n nb)) both in
+  let batch = List.map (fun n -> (place n na, place n nb)) both in
   let rows, column = if Prim.rank a = 1 then ([], l) else ([ l ], l + 1) in
   let y =
     Eval.contract ~by ?sum ~batch:(Iarray.of_list batch)
@@ -496,51 +382,33 @@ let order ~ext ~result ops =
   done;
   split
 
-(* Two parts' contraction into [into], of names [names] and shape [shape]:
-   the names both hold and [names] lacks are summed, in [w]. *)
-let pair (type x y d) ~by ?sum ~ext w (into : (x, y) D.t) names shape
-    (na, l) (nb, r) : (x, y, d) Value.t =
-  match (l, r) with
-  | Value.Any a, Value.Any b ->
-      let lowered =
-        lower ~ext (Array.of_list na) (Array.of_list nb) (Array.of_list names)
-          shape
-      in
-      run ~by ?sum ~acc:(D.Any w) into lowered a b
-
-(* The einsum of the operands of names [ns], [leaf i] the [i]th, into the
-   result's names [nr] and [shape], through the tree of fewest
-   multiply-adds. *)
-let tree (type v s d) ~by ?sum ~ext p w (dt : (v, s) D.t) ns nr shape
-    (leaf : int -> int list * d Value.any) : (v, s, d) Value.t =
+(* The two values whose product is the last of the tree of fewest multiply-adds
+   over the operands of names [ns], [leaf i] the [i]th, into the names [nr]:
+   each is contracted in [w] and has its names, in the kernel's order so that
+   none moves. *)
+let halves ~by ~ext p w ns nr leaf =
   let n = Array.length ns in
   let split = order ~ext ~result:nr ns in
   let full = (1 lsl n) - 1 in
   if split.(full) = 0 then
     invalid_argf "%s: %a: every order holds a value of more than %d axes" by
       Pattern.pp p Nx_array.Layout.max_rank;
-  (* The names of the set [s]'s value, in the kernel's order so that no
-     intermediate moves, and the value, in [w]. *)
+  (* The names that the result or an operand outside the set [s] holds. *)
+  let needed s =
+    let outside i ni = if (1 lsl i) land s = 0 then ni else [] in
+    List.concat (nr :: Array.to_list (Array.mapi outside ns))
+  in
   let rec value s =
     if s land (s - 1) = 0 then leaf (popcount (s - 1))
     else
-      let t = split.(s) in
-      let ((na, _) as l) = value t and ((nb, _) as r) = value (s lxor t) in
-      let rec outside nm i =
-        i < n
-        && (((1 lsl i) land s = 0 && mem nm ns.(i)) || outside nm (i + 1))
-      in
-      let needed nm = mem nm nr || outside nm 0 in
-      let names =
-        List.filter (fun nm -> mem nm nb && needed nm) na
-        @ List.filter (fun nm -> not (mem nm nb)) na
-        @ List.filter (fun nm -> not (mem nm na)) nb
-      in
-      let shape = Array.of_list (List.map (Array.get ext) names) in
-      (names, Value.Any (pair ~by ~ext w w names shape l r))
+      let l, r = parts s in
+      let names, y = product ~by ~acc:(D.Any w) w (needed s) l r in
+      (names, Value.Any y)
+  and parts s =
+    let l = value split.(s) in
+    (l, value (s lxor split.(s)))
   in
-  let t = split.(full) in
-  pair ~by ?sum ~ext w dt nr shape (value t) (value (full lxor t))
+  parts full
 
 (* Within one operand *)
 
@@ -559,15 +427,14 @@ let diagonal_names ns =
    axes: those [k] axes, of extent [e], moved last and merged, then every [1 + e
    + ⋯ + e^(k-1)]th element of the merged axis taken from the first. Its names
    are [diagonal_names ns]. *)
-let diagonals ~by ~ext ~moves ns x =
-  let x = moved ~by moves x in
+let diagonals ~by ~ext ns x =
   let names = diagonal_names ns in
   if List.length names = List.length ns then x
   else
     let axes = List.init (List.length ns) Fun.id in
     let places n = List.filter (fun i -> List.nth ns i = n) axes in
-    let order = Array.of_list (List.concat_map places names) in
-    let x = if identity order then x else permute ~by order x in
+    let order = Iarray.of_list (List.concat_map places names) in
+    let x = Eval.mapped ~by order x in
     let rec power e k = if k = 0 then 1 else e * power e (k - 1) in
     let rec step e k = if k = 0 then 0 else power e (k - 1) + step e (k - 1) in
     let merged n = power ext.(n) (count n ns) in
@@ -594,7 +461,7 @@ let diagonals ~by ~ext ~moves ns x =
              (List.filter (fun i -> not (mem i extra)) (List.init r Fun.id)))
           x
     in
-    let x = Eval.reshape ~by (ints merged names) x in
+    let x = Eval.reshape ~by (Array.of_list (List.map merged names)) x in
     let range n =
       { M.start = 0; count = ext.(n); step = step ext.(n) (count n ns) }
     in
@@ -635,11 +502,6 @@ let rounded (type v s w q d) ~by (dt : (v, s) D.t) (x : (w, q, d) Value.t) :
   | Some Type.Equal -> x
   | None -> Eval.apply1 ~by Cast dt x
 
-(* [x], of names [na], moved into the result's names [nr]. *)
-let arranged ~by na nr x =
-  let order = ints (fun nm -> index_of nm na) nr in
-  if identity order then x else permute ~by order x
-
 let einsum (type v s d) ~by ?sum ?(sizes = []) (p : Pattern.t)
     (xs : (v, s, d) Value.t list) : (v, s, d) Value.t =
   let k = List.length p.operands and n = List.length xs in
@@ -654,48 +516,24 @@ let einsum (type v s d) ~by ?sum ?(sizes = []) (p : Pattern.t)
   let dt = Prim.dtype (List.hd xs) in
   if D.is D.Boolean dt then invalid_argf "%s: the operands are booleans" by;
   let label k = "x" ^ string_of_int (k + 1) in
-  let ~extents:ext, ~operands, ~result, ~shape =
+  let ~extents:ext, ~operands, ~result =
     Pattern.resolve ~by ~sizes ~label p
       (List.map (fun x -> (D.name dt, Prim.shape x)) xs)
   in
-  let xs = Array.of_list xs in
-  (* Each operand moved to its names, and the result's names to its layout, by
-     {!Pattern.between}. *)
-  let nms = Array.length p.names in
-  let between src dst ~shape x =
-    if plain src && plain dst then []
-    else
-      Pattern.between ~names:nms
-        ~covered:(Array.length ext - nms)
-        ext src dst ~shape x
-  in
-  let named l = List.map (fun n -> Pattern.Name n) l in
-  let into i =
-    let ns = List.nth operands i in
-    between (List.nth p.operands i)
-      (named (Array.to_list ns))
-      ~shape:(extents ext ns)
-      (Prim.shape xs.(i))
-  in
-  let flat = ints (Array.get ext) (Array.to_list result) in
-  let mo = between (named (Array.to_list result)) p.result ~shape flat in
-  let out x = moved ~by mo x in
-  (* [out] of a value the einsum computed, over its memory. *)
-  let fresh y = if mo = [] then y else Eval.owned ~by out y in
   (* Checked before the contractions, which read some operands each: one could
      consume a donation before a later one meets a dead operand. *)
-  Array.iter (Prim.alive ~by) xs;
-  let ns = Array.of_list (List.map Array.to_list operands) in
-  let nr = Array.to_list result in
+  List.iter (Prim.alive ~by) xs;
+  let layouts = Array.of_list operands and xs = Array.of_list xs in
+  let ns = Array.map List.concat layouts and nr = List.concat result in
   let (D.Any w) = carried dt in
   (* The summed names each operand alone holds, summed in it first. *)
-  let alone i =
+  let alone i ni =
     let rec elsewhere nm j =
       j < n && ((j <> i && mem nm ns.(j)) || elsewhere nm (j + 1))
     in
-    List.filter (fun nm -> not (mem nm nr || elsewhere nm 0)) (uniq ns.(i))
+    List.filter (fun nm -> not (mem nm nr || elsewhere nm 0)) (uniq ni)
   in
-  let lone = Array.init n alone in
+  let lone = Array.mapi alone ns in
   let names i =
     List.filter (fun nm -> not (mem nm lone.(i))) (diagonal_names ns.(i))
   in
@@ -704,25 +542,31 @@ let einsum (type v s d) ~by ?sum ?(sizes = []) (p : Pattern.t)
     if n > 2 && Array.exists Donate.is_handle xs then Array.map Donate.lent xs
     else xs
   in
-  let summed_alone i x = summed ~by w (diagonal_names ns.(i)) lone.(i) x in
-  (* Each operand, its diagonals taken and its lone names summed in [w]. *)
-  let leaf i =
-    let x = diagonals ~by ~ext ~moves:(into i) ns.(i) xs.(i) in
-    if lone.(i) = [] then (names i, Value.Any x)
-    else (names i, Value.Any (summed_alone i x))
+  let diagonal i =
+    diagonals ~by ~ext ns.(i) (apart ~by ext layouts.(i) ns.(i) xs.(i))
   in
+  let summed_alone i = summed ~by w (diagonal_names ns.(i)) lone.(i) in
   if n = 1 then
-    let x = diagonals ~by ~ext ~moves:(into 0) ns.(0) xs.(0) in
+    let x = diagonal 0 in
     (* A copy where nothing is summed: a product by one would turn [-0.] into
        [+0.] and a complex infinity's zero part into NaN. *)
     if lone.(0) = [] then
-      Eval.eval ~by (Value.Copy (out (arranged ~by (names 0) nr x)))
-    else
-      Eval.owned ~by
-        (fun y -> out (arranged ~by (names 0) nr y))
-        (rounded ~by dt (summed_alone 0 x))
-  else if n = 2 then fresh (pair ~by ?sum ~ext w dt nr flat (leaf 0) (leaf 1))
-  else fresh (tree ~by ?sum ~ext p w dt (Array.init n names) nr flat leaf)
+      let moves = Pattern.between ext (axes (names 0)) result in
+      Eval.eval ~by (Value.Copy (moved ~by moves x))
+    else laid ~by ext (names 0) result (rounded ~by dt (summed_alone 0 x))
+  else
+    (* Each operand, its diagonals taken and its lone names summed in [w]. *)
+    let leaf i =
+      let x = diagonal i in
+      if lone.(i) = [] then (names i, Value.Any x)
+      else (names i, Value.Any (summed_alone i x))
+    in
+    let l, r =
+      if n = 2 then (leaf 0, leaf 1)
+      else halves ~by ~ext p w (Array.init n names) nr leaf
+    in
+    let kernel, y = product ~by ?sum ~acc:(D.Any w) dt nr l r in
+    laid ~by ext kernel result y
 
 (* Chains *)
 
@@ -789,15 +633,18 @@ let chain (type v s d) ~by (xs : (v, s, d) Value.t list) : (v, s, d) Value.t
       done
     done
   done;
-  let outer i j = List.filter present [ i; j + 1 ] in
-  let shape ns = Array.of_list (List.map (Array.get ext) ns) in
   let (D.Any w) = carried dt in
+  (* The names two parts share are summed: none is kept. *)
   let rec value i j =
     if i = j then (names i, Value.Any xs.(i))
     else
-      let k = cut.(i).(j) and ns = outer i j in
-      let l = value i k and r = value (k + 1) j in
-      (ns, Value.Any (pair ~by ~ext w w ns (shape ns) l r))
+      let l, r = parts i j in
+      let names, y = product ~by ~acc:(D.Any w) w [] l r in
+      (names, Value.Any y)
+  and parts i j =
+    let k = cut.(i).(j) in
+    let l = value i k in
+    (l, value (k + 1) j)
   in
-  let k = cut.(0).(n - 1) and ns = outer 0 (n - 1) in
-  pair ~by ~ext w dt ns (shape ns) (value 0 k) (value (k + 1) (n - 1))
+  let l, r = parts 0 (n - 1) in
+  snd (product ~by ~acc:(D.Any w) dt [] l r)
