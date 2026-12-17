@@ -360,7 +360,7 @@ let integer (D.Any dt) =
 let classes_of (p : P.t) rank =
   match Iarray.get p.nodes (Iarray.get p.outs 0) with
   | Const _ -> None
-  | _ -> Some (P.ranges ~axes:rank (P.pick [| 0 |] p))
+  | _ -> Some (P.ranges ~axes:rank ~out:0 p)
 
 let bounds (D.Any dt) =
   if D.is D.Float dt || D.is D.Complex dt then

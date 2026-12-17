@@ -800,13 +800,26 @@ let of_exprs ~ins outs = lower "Nx_kernel.Prog.of_exprs" ~ins outs
 
 (* Substitution *)
 
+(* The node of [p]'s output [k]. *)
+let output fn (p : t) k =
+  if k < 0 || k >= Iarray.length p.outs then
+    invalid_arg (strf "%s: no output %d" fn k);
+  Iarray.get p.outs k
+
 (* The nodes the outputs reach are lowered as of_exprs lowers the
    expressions they stand for, without making those: each is added once by
    its index in [p], after its operands in depth-first order, and a leaf's
    substitute is walked into the same tables. *)
-let subst ~ins f (p : t) =
+let subst ?outs ~ins f (p : t) =
   let fn = "Nx_kernel.Prog.subst" in
-  let n = Iarray.length p.nodes in
+  let outs =
+    match outs with
+    | None -> p.outs
+    | Some ks when Iarray.length ks = 0 -> invalid_arg (fn ^ ": no output")
+    | Some ks -> Iarray.map (output fn p) ks
+  in
+  (* Nodes refer to earlier ones, so the outputs reach none past the last. *)
+  let n = 1 + Iarray.fold_left max (-1) outs in
   let l = lowering fn ~ins n in
   (* Node [i]'s index in the result, [-1] until it is added. *)
   let index = Array.make n (-1) in
@@ -847,17 +860,9 @@ let subst ~ins f (p : t) =
       index.(i) <- r;
       r
   in
-  lowered l (Iarray.map go p.outs)
+  lowered l (Iarray.map go outs)
 
-let pick ks (p : t) =
-  let fn = "Nx_kernel.Prog.pick" in
-  if Iarray.length ks = 0 then invalid_arg (fn ^ ": no output");
-  let out k =
-    if k < 0 || k >= Iarray.length p.outs then
-      invalid_arg (strf "%s: no output %d" fn k);
-    Iarray.get p.outs k
-  in
-  subst ~ins:p.ins (fun _ -> None) { p with outs = Iarray.map out ks }
+let pick ks (p : t) = subst ~outs:ks ~ins:p.ins (fun _ -> None) p
 
 (* A draw binds its sizes and key into its sampler's program, of thousands of
    nodes for beta, this way: finding each node's equal, as subst does, cost
@@ -937,6 +942,31 @@ let cast_checks s t =
   | false, false -> (None, if wt < ws then Some (umax wt) else None)
   | false, true -> (None, if wt <= ws then Some (smax wt) else None)
 
+(* The count of nodes [p]'s node [o] reaches, itself included. Nodes refer to
+   earlier ones, so none past [o] is reached, and a walk down from [o] marks
+   each node's operands before it comes to them. *)
+let reached (p : t) o =
+  let marked = Bytes.make (o + 1) '\000' in
+  let mark i = Bytes.unsafe_set marked i '\001' in
+  mark o;
+  let count = ref 0 in
+  for i = o downto 0 do
+    if Bytes.unsafe_get marked i = '\001' then begin
+      incr count;
+      match Iarray.get p.nodes i with
+      | In _ | Coord _ | Const _ -> ()
+      | Op1 (_, _, a) -> mark a
+      | Op2 (_, a, b) ->
+          mark a;
+          mark b
+      | Op3 (_, a, b, c) ->
+          mark a;
+          mark b;
+          mark c
+    end
+  done;
+  !count
+
 (* Each node's range follows from its operands' by its kind's rule, over
    the values of its dtype as its kind computes them:
 
@@ -957,7 +987,7 @@ let cast_checks s t =
    A float or complex node has no range, and an integer or boolean node
    computed from one, as a comparison of floats, has its dtype's whole
    range. *)
-let ranges ~axes p =
+let ranges ~axes ~out p =
   let fn = "Nx_kernel.Prog.ranges" in
   if axes < 0 || axes > Nx_array.Layout.max_rank then
     invalid_arg (strf "%s: %d axes" fn axes);
@@ -967,8 +997,8 @@ let ranges ~axes p =
       ((2 * nin) + (2 * axes))
       (fun k -> if k < 2 * nin then Iarray.get p.ins (k / 2) else D.Any D.Int64)
   in
-  let n = Iarray.length p.nodes in
-  let l = lowering fn ~ins (4 * n) in
+  let o = output fn p out in
+  let l = lowering fn ~ins (4 * reached p o) in
   let node nd = add l nd in
   let op1 k dt a = node (Op1 (k, dt, a)) in
   let bin k a b = node (Op2 (Binary k, a, b)) in
@@ -1050,7 +1080,7 @@ let ranges ~axes p =
       in
       guard dt ok (v, v)
   in
-  let r = Array.make n None in
+  let r = Array.make (o + 1) None in
   let rec go i =
     match r.(i) with
     | Some x -> x
@@ -1190,18 +1220,7 @@ let ranges ~axes p =
         Range (bin k a c, bin k b d)
     | _, rx, ry -> fallback dt nd [ rx; ry ]
   in
-  let out o =
-    match go o with
-    | Range (a, b) -> (a, b)
-    | Unranged ->
-        invalid_arg (strf "%s: node %d is a float or complex output" fn o)
-  in
-  let pairs = Iarray.map out p.outs in
-  let outs =
-    Iarray.init
-      (2 * Iarray.length pairs)
-      (fun k ->
-        let a, b = Iarray.get pairs (k / 2) in
-        if k mod 2 = 0 then a else b)
-  in
-  lowered l outs
+  match go o with
+  | Range (a, b) -> lowered l [| a; b |]
+  | Unranged ->
+      invalid_arg (strf "%s: output %d is of a float or complex dtype" fn out)

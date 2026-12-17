@@ -338,13 +338,13 @@ let prune (p : P.t) ~keep ~outs =
   let ins =
     Iarray.of_list (List.filteri (fun j _ -> keep.(j)) (Iarray.to_list p.ins))
   in
-  P.subst ~ins
+  P.subst ~outs:(Iarray.of_array outs) ~ins
     (function
       | In j ->
           let (D.Any dt) = Iarray.get p.ins j in
           Some (P.E.any (P.E.input index.(j) dt))
       | Coord _ | Const _ | Op1 _ | Op2 _ | Op3 _ -> None)
-    (P.pick (Iarray.of_array outs) p)
+    p
 
 (* Transposes *)
 

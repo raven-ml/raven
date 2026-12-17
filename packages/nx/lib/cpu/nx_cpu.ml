@@ -695,7 +695,7 @@ external attention_c :
 let mask_ranges (p : Nx_kernel.Prog.t) ~rank =
   match Iarray.get p.nodes (Iarray.get p.outs 0) with
   | Const _ -> None
-  | _ -> Some Nx_kernel.Prog.(ranges ~axes:rank (pick [| 0 |] p))
+  | _ -> Some (Nx_kernel.Prog.ranges ~axes:rank ~out:0 p)
 
 (* attention.c computes what Nx_kernel.attention_refusal lets through. *)
 let attention p ~scale ~o ~lse ?lengths ?starts q kv loads =

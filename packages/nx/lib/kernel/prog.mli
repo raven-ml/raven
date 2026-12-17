@@ -603,28 +603,29 @@ val of_exprs : ins:Nx_array.Dtype.any iarray -> E.any iarray -> t
 (** {1:substitution Substitution} *)
 
 val subst :
+  ?outs:int iarray ->
   ins:Nx_array.Dtype.any iarray ->
   (node -> E.any option) ->
   t ->
   t
-(** [subst ~ins f p] is the program over operands of dtypes [ins] that computes
-    [p]'s outputs with each leaf replaced. For each [In], [Coord] or [Const]
-    node [n] of [p] the outputs reach, [f n = Some e] replaces [n] by the
-    expression [e], over operands of [ins], which must be of [n]'s dtype, and
-    [f n = None] keeps [n], where a kept [In i] must name operand [i] of [ins],
-    of [n]'s dtype. [f] is called once on each leaf the outputs reach, and on
-    no kind node and no other leaf. Kind nodes are rebuilt over their
-    substituted operands. Its nodes are lowered as {!of_exprs} lowers them,
-    distinct subexpressions once in depth-first order, so the result holds as
-    {!v} states.
+(** [subst ?outs ~ins f p] is the program over operands of dtypes [ins] that
+    computes [p]'s outputs [outs], in that order (default all of them), with
+    each leaf replaced. For each [In], [Coord] or [Const] node [n] of [p] these
+    outputs reach, [f n = Some e] replaces [n] by the expression [e], over
+    operands of [ins], which must be of [n]'s dtype, and [f n = None] keeps [n],
+    where a kept [In i] must name operand [i] of [ins], of [n]'s dtype. [f] is
+    called once on each leaf these outputs reach, and on no kind node and no
+    other leaf. Kind nodes are rebuilt over their substituted operands. Its
+    nodes are lowered as {!of_exprs} lowers them, distinct subexpressions once
+    in depth-first order, so the result holds as {!v} states.
 
-    Raises [Invalid_argument] if an [e] is not of its node's dtype, or as
-    {!of_exprs} does for the expressions over [ins]. *)
+    Raises [Invalid_argument] if [outs] is empty or names no output of [p], if
+    an [e] is not of its node's dtype, or as {!of_exprs} does for the
+    expressions over [ins]. *)
 
 val pick : int iarray -> t -> t
 (** [pick ks p] is the program over [p]'s operands that computes [p]'s outputs
-    [ks], in that order: [p]'s nodes they reach, lowered as {!subst} lowers
-    them, and no others.
+    [ks], in that order: {!subst} of them that keeps every leaf.
 
     Raises [Invalid_argument] if [ks] is empty or names no output of [p]. *)
 
@@ -667,16 +668,16 @@ val with_constants : t -> string array -> t
     computed from one, as a comparison of floats, has its dtype's whole
     range. *)
 
-val ranges : axes:int -> t -> t
-(** [ranges ~axes p] is the program of the ranges of [p]'s outputs over a box.
-    Each output is of an integer or boolean dtype: {!pick} leaves out others.
-    For [n] the count of [p]'s operands, its operands [2i] and [2i + 1] are the
-    least and greatest elements of [p]'s operand [i], of its dtype, and
-    [2n + 2a] and [2n + 2a + 1] the least and greatest coordinate along axis
-    [a], of [int64], for [a] below [axes]. Its outputs [2k] and [2k + 1] are
-    the least and greatest value of [p]'s output [k]. No node reads a float or
-    complex operand's bounds.
+val ranges : axes:int -> out:int -> t -> t
+(** [ranges ~axes ~out p] is the program of the range of [p]'s output [out], of
+    an integer or boolean dtype, over a box: its two outputs are the range's
+    least and greatest value. For [n] the count of [p]'s operands, its operands
+    [2i] and [2i + 1] are the least and greatest elements of [p]'s operand [i],
+    of its dtype, and [2n + 2a] and [2n + 2a + 1] the least and greatest
+    coordinate along axis [a], of [int64], for [a] below [axes]. No node reads a
+    float or complex operand's bounds.
 
     Raises [Invalid_argument] if [axes] is negative or past
-    {!Nx_array.Layout.max_rank}, or if an output reads, through its nodes, the
-    coordinate of an axis [axes] or past, or is of a float or complex dtype. *)
+    {!Nx_array.Layout.max_rank}, or if [out] names no output of [p] or one that
+    reads, through its nodes, the coordinate of an axis [axes] or past, or is of
+    a float or complex dtype. *)
