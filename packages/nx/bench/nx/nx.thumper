@@ -1363,8 +1363,8 @@ io/hdf5-rows-2048-of-8192-chunked	alloc_words	exact	501239
 io/hdf5-rows-2048-of-8192-chunked	wall_time	batch=4	n=20	1.128e-03	1.081e-03 1.082e-03 1.082e-03 1.086e-03 1.086e-03 1.087e-03 1.088e-03 1.089e-03 1.096e-03 1.122e-03 1.134e-03 1.135e-03 1.138e-03 1.149e-03 1.155e-03 1.155e-03 1.156e-03 1.158e-03 1.165e-03 1.191e-03
 io/hdf5-window-a-row-2048-of-8192-chunked	alloc_words	exact	9147204
 io/hdf5-window-a-row-2048-of-8192-chunked	wall_time	batch=1	n=20	2.031e-02	2.020e-02 2.022e-02 2.023e-02 2.024e-02 2.025e-02 2.026e-02 2.027e-02 2.028e-02 2.029e-02 2.030e-02 2.031e-02 2.031e-02 2.032e-02 2.032e-02 2.032e-02 2.035e-02 2.036e-02 2.040e-02 2.041e-02 2.044e-02
-io/load-tiff-1024x1024-u16-deflate-tiles	alloc_words	exact	2558
-io/load-tiff-1024x1024-u16-deflate-tiles	wall_time	batch=4	n=20	1.536e-03	1.532e-03 1.532e-03 1.533e-03 1.534e-03 1.534e-03 1.534e-03 1.534e-03 1.536e-03 1.536e-03 1.536e-03 1.536e-03 1.537e-03 1.537e-03 1.537e-03 1.537e-03 1.538e-03 1.539e-03 1.539e-03 1.541e-03 1.551e-03
+io/load-tiff-1024x1024-u16-deflate-tiles	alloc_words	exact	2850
+io/load-tiff-1024x1024-u16-deflate-tiles	wall_time	batch=4	n=20	1.554e-03	1.528e-03 1.529e-03 1.535e-03 1.536e-03 1.537e-03 1.545e-03 1.548e-03 1.550e-03 1.551e-03 1.553e-03 1.556e-03 1.558e-03 1.559e-03 1.565e-03 1.570e-03 1.573e-03 1.575e-03 1.576e-03 1.704e-03 1.843e-03
 io/save-npz-1024-one-element-entries	alloc_words	exact	995872
 io/save-npz-1024-one-element-entries	wall_time	batch=1	n=20	5.397e-03	5.266e-03 5.277e-03 5.289e-03 5.295e-03 5.305e-03 5.306e-03 5.342e-03 5.348e-03 5.372e-03 5.396e-03 5.397e-03 5.408e-03 5.413e-03 5.428e-03 5.428e-03 5.429e-03 5.438e-03 5.438e-03 5.439e-03 5.443e-03
 move/broadcast-shapes-1K	alloc_words	exact	30726
