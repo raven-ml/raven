@@ -738,8 +738,8 @@ end
     routine's matrices, a gather's or a scatter's axis, a range gather's runs,
     attention's keys and their two dimensions, and the axes a padded load or a
     fold pads or windows. Whether lengths, starts or rows are given never
-    decides a decline, but for nx.metal's, which its [.mli] states. Each library
-    states whether several domains may call its kernels concurrently. *)
+    decides a decline. Each library states whether several domains may call its
+    kernels concurrently. *)
 module type S = sig
   type answer := Nx_array.answer
   type any := Nx_array.any

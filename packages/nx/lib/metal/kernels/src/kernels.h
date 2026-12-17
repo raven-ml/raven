@@ -3728,6 +3728,8 @@ enum {
   NX_ATT_KVEC = 2048,
   NX_ATT_VVEC = 4096,
   NX_ATT_NARROW = 8192,
+  NX_ATT_STARTS = 16384,
+  NX_ATT_BY_ROW = 32768,
 };
 
 /* The arrays a lead index addresses, in the lead table's order. */
@@ -3738,15 +3740,17 @@ enum {
   NX_ATT_LO,
   NX_ATT_LLSE,
   NX_ATT_LLEN,
+  NX_ATT_LSTART,
   NX_ATT_LTAB,
+  NX_ATT_LROW,
   NX_ATT_LMASK,
   NX_ATT_LX,
   NX_ATT_LEAD_ARRAYS,
 };
 
 /* An attention's parameters. Buffers, each at its layout's offset: q, k
-   and v (dense, or the pools), o, lse, lengths, the table, the mask's
-   bools, x's float32, the scores stored, and the lead table: [leads]
+   and v (dense, or the pools), o, lse, lengths, starts, the table, its rows, the
+   mask's bools, x's float32, the scores stored, and the lead table: [leads]
    extents, their divisors (Fft.divisor), then for each array above its
    element steps along each lead axis. Then the flags, the scale's float32 bits, dk, dv, tq, tk, hq,
    hk, the heads and the rows of each head a unit holds, the page's slots
@@ -3757,7 +3761,8 @@ enum {
    (Plan.divisor) and the page's slots (Fft.divisor); and the element
    steps: q's along a head, a row and a dimension; k's and v's along a
    key head, a key (a slot), a dimension and a page; o's along a head, a row and a column;
-   lse's along a head and a row; the table's along its entries; the
+   lse's along a head and a row; the table's along its entries, then its
+   rows' step and count where read through rows; the
    mask's and x's along a head, a row and a key. The scores stored are
    C-contiguous over [lead…; hq; tq; tk]. */
 enum {
@@ -3767,7 +3772,9 @@ enum {
   NX_ATT_O,
   NX_ATT_LSE,
   NX_ATT_LENGTHS_BUF,
+  NX_ATT_STARTS_BUF,
   NX_ATT_TABLE,
+  NX_ATT_ROWS_BUF,
   NX_ATT_MASK_BUF,
   NX_ATT_X_BUF,
   NX_ATT_SCORES_BUF,
@@ -3812,6 +3819,8 @@ enum {
   NX_ATT_LSE_H,
   NX_ATT_LSE_T,
   NX_ATT_TAB_P,
+  NX_ATT_TAB_R,
+  NX_ATT_TAB_ROWS,
   NX_ATT_MASK_H,
   NX_ATT_MASK_T,
   NX_ATT_MASK_K,

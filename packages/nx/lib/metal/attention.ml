@@ -272,7 +272,8 @@ let launch_units b k ~shared ~gpu ~units ~pieces ~blocks ~(cost : Plan.cost) w
     first := !first + m
   done
 
-let plan ~gpu (p : P.t) ~scale ~paged ~lengths (xs : Operands.t) =
+let plan ~gpu (p : P.t) ~scale ~table ~rows ~lengths ~starts (xs : Operands.t) =
+  let paged = Option.is_some table and by_row = Option.is_some rows in
   let q = xs.loads.(0) and k = xs.loads.(1) and v = xs.loads.(2) in
   let qs = shape_of q.layout in
   let leads = Array.length qs - 3 in
@@ -280,13 +281,18 @@ let plan ~gpu (p : P.t) ~scale ~paged ~lengths (xs : Operands.t) =
   let nb = Array.fold_left ( * ) 1 lead in
   let hq = qs.(leads) and tq = qs.(leads + 1) and dk = qs.(leads + 2) in
   let ks = shape_of k.layout and vs = shape_of v.layout in
-  let lengths_at = if paged then 4 else 3 in
-  let first_load = lengths_at + if lengths then 1 else 0 in
-  let hk, tk, page, pages, dv =
-    if paged then
-      let ts = shape_of xs.loads.(3).layout in
-      (ks.(1), ts.(leads) * ks.(2), ks.(2), ks.(0), vs.(3))
-    else (ks.(leads), ks.(leads + 1), 0, 0, vs.(leads + 2))
+  let hk, tk, page, pages, dv, table_rows =
+    match table with
+    | None -> (ks.(leads), ks.(leads + 1), 0, 0, vs.(leads + 2), 0)
+    | Some i ->
+        let ts = shape_of xs.loads.(i).layout in
+        let columns = ts.(Array.length ts - 1) in
+        ( ks.(1),
+          columns * ks.(2),
+          ks.(2),
+          ks.(0),
+          vs.(3),
+          if by_row then ts.(0) else 0 )
   in
   if nb = 0 || hq = 0 || tq = 0 then Ok None
   else
@@ -317,9 +323,10 @@ let plan ~gpu (p : P.t) ~scale ~paged ~lengths (xs : Operands.t) =
       | Op (_, Load _, _) | Plain -> []
     in
     let shape = Array.append lead [| hq; tq; tk |] in
-    let loads =
-      Array.sub xs.loads first_load (Array.length xs.loads - first_load)
-    in
+    (* The score is the program's first input. Its others are the last loads. *)
+    let nloads = Iarray.length p.ins - 1 in
+    let first_load = Array.length xs.loads - nloads in
+    let loads = Array.sub xs.loads first_load nloads in
     let temps =
       match roots with
       | [] -> Ok None
@@ -341,10 +348,13 @@ let plan ~gpu (p : P.t) ~scale ~paged ~lengths (xs : Operands.t) =
         and lsite = site xs.dsts.(1) in
         let ksite = if paged then pool k else site k in
         let vsite = if paged then pool v else site v in
-        let tsite = if paged then site xs.loads.(3) else no_site ~leads in
-        let nsite =
-          if lengths then site xs.loads.(lengths_at) else no_site ~leads
+        let optional f = function
+          | None -> no_site ~leads
+          | Some i -> f xs.loads.(i)
         in
+        let tsite = optional (if by_row then pool else site) table in
+        let rsite = optional site rows in
+        let nsite = optional site lengths and ssite = optional site starts in
         let (D.Any qdt) = q.dtype in
         let bytes = D.bytes qdt 1 in
         let vec flag o s n = if vector ~bytes o s n then flag else 0 in
@@ -358,7 +368,9 @@ let plan ~gpu (p : P.t) ~scale ~paged ~lengths (xs : Operands.t) =
         in
         let flags0 =
           (if paged then K.att_paged else 0)
-          lor (if lengths then K.att_lengths else 0)
+          lor (if by_row then K.att_by_row else 0)
+          lor (if Option.is_some lengths then K.att_lengths else 0)
+          lor (if Option.is_some starts then K.att_starts else 0)
           lor (if xs.dsts.(0).dtype = D.Any D.Float32 then K.att_o32 else 0)
           lor vec K.att_qvec q qsite dk lor vec K.att_kvec k ksite dk
           lor vec K.att_vvec v vsite dv
@@ -384,7 +396,9 @@ let plan ~gpu (p : P.t) ~scale ~paged ~lengths (xs : Operands.t) =
           bind K.att_o osite ~write:true;
           bind K.att_lse lsite ~write:true;
           bind K.att_lengths_buf nsite ~write:false;
+          bind K.att_starts_buf ssite ~write:false;
           bind K.att_table tsite ~write:false;
+          bind K.att_rows_buf rsite ~write:false;
           bind K.att_mask_buf msite ~write:false;
           bind K.att_x_buf xsite ~write:false;
           (match scores with
@@ -397,7 +411,17 @@ let plan ~gpu (p : P.t) ~scale ~paged ~lengths (xs : Operands.t) =
             let t =
               lead_table lead
                 [|
-                  qsite; ksite; vsite; osite; lsite; nsite; tsite; msite; xsite;
+                  qsite;
+                  ksite;
+                  vsite;
+                  osite;
+                  lsite;
+                  nsite;
+                  ssite;
+                  tsite;
+                  rsite;
+                  msite;
+                  xsite;
                 |]
             in
             let slot =
@@ -460,7 +484,11 @@ let plan ~gpu (p : P.t) ~scale ~paged ~lengths (xs : Operands.t) =
           set K.att_o_d (rest osite 2);
           set K.att_lse_h (rest lsite 0);
           set K.att_lse_t (rest lsite 1);
-          set K.att_tab_p (rest tsite 0);
+          set K.att_tab_p (rest tsite (if by_row then 1 else 0));
+          if by_row then begin
+            set K.att_tab_r (rest tsite 0);
+            set K.att_tab_rows table_rows
+          end;
           set K.att_mask_h (rest msite 0);
           set K.att_mask_t (rest msite 1);
           set K.att_mask_k (rest msite 2);

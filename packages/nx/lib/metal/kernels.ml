@@ -4862,33 +4862,33 @@ let words = function
   | Sp_eig_zx_f32 -> 26
   | Sp_eig_zx_c64 -> 26
   | Sp_eig_finish -> 26
-  | Attention_tile_f32_64_32 -> 57
-  | Attention_tile_f32_64_64 -> 57
-  | Attention_tile_f32_64_128 -> 57
-  | Attention_tile_f32_128_32 -> 57
-  | Attention_tile_f32_128_64 -> 57
-  | Attention_tile_f32_128_128 -> 57
-  | Attention_tile_f32_w_32 -> 57
-  | Attention_tile_f32_w_64 -> 57
-  | Attention_tile_f32_w_128 -> 57
-  | Attention_tile_f16_64_32 -> 57
-  | Attention_tile_f16_64_64 -> 57
-  | Attention_tile_f16_64_128 -> 57
-  | Attention_tile_f16_128_32 -> 57
-  | Attention_tile_f16_128_64 -> 57
-  | Attention_tile_f16_128_128 -> 57
-  | Attention_tile_f16_w_32 -> 57
-  | Attention_tile_f16_w_64 -> 57
-  | Attention_tile_f16_w_128 -> 57
-  | Attention_tile_bf16_64_32 -> 57
-  | Attention_tile_bf16_64_64 -> 57
-  | Attention_tile_bf16_64_128 -> 57
-  | Attention_tile_bf16_128_32 -> 57
-  | Attention_tile_bf16_128_64 -> 57
-  | Attention_tile_bf16_128_128 -> 57
-  | Attention_tile_bf16_w_32 -> 57
-  | Attention_tile_bf16_w_64 -> 57
-  | Attention_tile_bf16_w_128 -> 57
+  | Attention_tile_f32_64_32 -> 61
+  | Attention_tile_f32_64_64 -> 61
+  | Attention_tile_f32_64_128 -> 61
+  | Attention_tile_f32_128_32 -> 61
+  | Attention_tile_f32_128_64 -> 61
+  | Attention_tile_f32_128_128 -> 61
+  | Attention_tile_f32_w_32 -> 61
+  | Attention_tile_f32_w_64 -> 61
+  | Attention_tile_f32_w_128 -> 61
+  | Attention_tile_f16_64_32 -> 61
+  | Attention_tile_f16_64_64 -> 61
+  | Attention_tile_f16_64_128 -> 61
+  | Attention_tile_f16_128_32 -> 61
+  | Attention_tile_f16_128_64 -> 61
+  | Attention_tile_f16_128_128 -> 61
+  | Attention_tile_f16_w_32 -> 61
+  | Attention_tile_f16_w_64 -> 61
+  | Attention_tile_f16_w_128 -> 61
+  | Attention_tile_bf16_64_32 -> 61
+  | Attention_tile_bf16_64_64 -> 61
+  | Attention_tile_bf16_64_128 -> 61
+  | Attention_tile_bf16_128_32 -> 61
+  | Attention_tile_bf16_128_64 -> 61
+  | Attention_tile_bf16_128_128 -> 61
+  | Attention_tile_bf16_w_32 -> 61
+  | Attention_tile_bf16_w_64 -> 61
+  | Attention_tile_bf16_w_128 -> 61
 
 let cast s t =
   if s = t then None
@@ -6491,71 +6491,79 @@ let att_qvec = 1024
 let att_kvec = 2048
 let att_vvec = 4096
 let att_narrow = 8192
+let att_starts = 16384
+let att_by_row = 32768
 let att_lq = 0
 let att_lk = 1
 let att_lv = 2
 let att_lo = 3
 let att_llse = 4
 let att_llen = 5
-let att_ltab = 6
-let att_lmask = 7
-let att_lx = 8
-let att_lead_arrays = 9
+let att_lstart = 6
+let att_ltab = 7
+let att_lrow = 8
+let att_lmask = 9
+let att_lx = 10
+let att_lead_arrays = 11
 let att_q = 0
 let att_k = 1
 let att_v = 2
 let att_o = 3
 let att_lse = 4
 let att_lengths_buf = 5
-let att_table = 6
-let att_mask_buf = 7
-let att_x_buf = 8
-let att_scores_buf = 9
-let att_lead = 10
-let att_flags = 11
-let att_scale = 12
-let att_dk = 13
-let att_dv = 14
-let att_tq = 15
-let att_tk = 16
-let att_hq = 17
-let att_hk = 18
-let att_unit_heads = 19
-let att_unit_rows = 20
-let att_page = 21
-let att_pages = 22
-let att_leads = 23
-let att_nb = 24
-let att_first_unit = 25
-let att_g = 26
-let att_tiles_n = 27
-let att_chunks_n = 28
-let att_tiles_div = 29
-let att_chunks_div = 30
-let att_hk_div = 31
-let att_rows_div = 32
-let att_page_div = 33
-let att_q_h = 34
-let att_q_t = 35
-let att_q_d = 36
-let att_k_h = 37
-let att_k_t = 38
-let att_k_d = 39
-let att_k_p = 40
-let att_v_h = 41
-let att_v_t = 42
-let att_v_d = 43
-let att_v_p = 44
-let att_o_h = 45
-let att_o_t = 46
-let att_o_d = 47
-let att_lse_h = 48
-let att_lse_t = 49
-let att_tab_p = 50
-let att_mask_h = 51
-let att_mask_t = 52
-let att_mask_k = 53
-let att_x_h = 54
-let att_x_t = 55
-let att_x_k = 56
-let att_words = 57
+let att_starts_buf = 6
+let att_table = 7
+let att_rows_buf = 8
+let att_mask_buf = 9
+let att_x_buf = 10
+let att_scores_buf = 11
+let att_lead = 12
+let att_flags = 13
+let att_scale = 14
+let att_dk = 15
+let att_dv = 16
+let att_tq = 17
+let att_tk = 18
+let att_hq = 19
+let att_hk = 20
+let att_unit_heads = 21
+let att_unit_rows = 22
+let att_page = 23
+let att_pages = 24
+let att_leads = 25
+let att_nb = 26
+let att_first_unit = 27
+let att_g = 28
+let att_tiles_n = 29
+let att_chunks_n = 30
+let att_tiles_div = 31
+let att_chunks_div = 32
+let att_hk_div = 33
+let att_rows_div = 34
+let att_page_div = 35
+let att_q_h = 36
+let att_q_t = 37
+let att_q_d = 38
+let att_k_h = 39
+let att_k_t = 40
+let att_k_d = 41
+let att_k_p = 42
+let att_v_h = 43
+let att_v_t = 44
+let att_v_d = 45
+let att_v_p = 46
+let att_o_h = 47
+let att_o_t = 48
+let att_o_d = 49
+let att_lse_h = 50
+let att_lse_t = 51
+let att_tab_p = 52
+let att_tab_r = 53
+let att_tab_rows = 54
+let att_mask_h = 55
+let att_mask_t = 56
+let att_mask_k = 57
+let att_x_h = 58
+let att_x_t = 59
+let att_x_k = 60
+let att_words = 61

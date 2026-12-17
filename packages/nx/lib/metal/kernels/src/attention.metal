@@ -21,9 +21,10 @@
    q's rows, k's keys and v's keys stage in threadgroup memory in their
    own dtype and widen exactly where a fragment reads them, so staging
    changes no bit. q stages once a unit where it holds dk; k stages
-   transposed, so that a fragment's two columns are adjacent. With pages or
-   a mask, each key's element offsets and each row's visible keys are
-   found once a block; else keys are dense rows, visible below the length.
+   transposed, so that a fragment's two columns are adjacent. With pages, a mask or
+   a start inside the block, each key's element offsets and each row's
+   visible keys are found once a block. Other blocks have dense rows,
+   visible below the length.
    A row of 4 elements loads as one vector where the plan finds it
    contiguous and aligned.
 
@@ -37,15 +38,15 @@
    its lanes' tree +4, +2, +1 is a shuffle at xor 8, one at xor 1, then
    the thread's own pair.
 
-   A key past the length, or of a table entry outside [0, pages), is
-   absent: its k and v are never read and stage as +0, and its pairs are
+   A key outside [start, length) or of a table entry outside [0, pages)
+   is absent: its k and v are never read and stage as +0, and its pairs are
    hidden. A hidden pair's weight is +0, whose products with finite values
    change only a zero's sign, which o = a / l + 0 removes. Where a staged
    value is a NaN or an infinity, the columns staged with it take their
    products one by one over the visible pairs, in increasing key, so a
    value hidden from a row never reaches it.
 
-   A full block, 64 dense keys below the length without pages or a mask,
+   A full block, 64 dense keys in range without pages or a mask,
    shows every live row each of its pairs. No pair is hidden, so its
    values take the matrix units whatever they hold, and its scores take
    the general body's tests only where one is a NaN or an infinity. */
@@ -64,7 +65,9 @@ struct attention_words {
   device uchar *o;
   device float *lse;
   device const long *lengths;
+  device const long *starts;
   device const long *table;
+  device const long *rows;
   device const uchar *mask;
   device const float *x;
   device float *scores;
@@ -97,7 +100,7 @@ struct attention_words {
   long v_h, v_t, v_d, v_p;
   long o_h, o_t, o_d;
   long lse_h, lse_t;
-  long tab_p;
+  long tab_p, tab_r, tab_rows;
   long mask_h, mask_t, mask_k;
   long x_h, x_t, x_k;
 };
@@ -108,7 +111,9 @@ NX_FIELD(attention_words, v, NX_ATT_V);
 NX_FIELD(attention_words, o, NX_ATT_O);
 NX_FIELD(attention_words, lse, NX_ATT_LSE);
 NX_FIELD(attention_words, lengths, NX_ATT_LENGTHS_BUF);
+NX_FIELD(attention_words, starts, NX_ATT_STARTS_BUF);
 NX_FIELD(attention_words, table, NX_ATT_TABLE);
+NX_FIELD(attention_words, rows, NX_ATT_ROWS_BUF);
 NX_FIELD(attention_words, mask, NX_ATT_MASK_BUF);
 NX_FIELD(attention_words, x, NX_ATT_X_BUF);
 NX_FIELD(attention_words, scores, NX_ATT_SCORES_BUF);
@@ -144,6 +149,8 @@ NX_FIELD(attention_words, v_p, NX_ATT_V_P);
 NX_FIELD(attention_words, o_h, NX_ATT_O_H);
 NX_FIELD(attention_words, lse_h, NX_ATT_LSE_H);
 NX_FIELD(attention_words, tab_p, NX_ATT_TAB_P);
+NX_FIELD(attention_words, tab_r, NX_ATT_TAB_R);
+NX_FIELD(attention_words, tab_rows, NX_ATT_TAB_ROWS);
 NX_FIELD(attention_words, mask_h, NX_ATT_MASK_H);
 NX_FIELD(attention_words, x_h, NX_ATT_X_H);
 NX_FIELD(attention_words, x_k, NX_ATT_X_K);
@@ -474,9 +481,19 @@ static void attention_tile(constant attention_words &w,
     for (int j = 0; j < NX_ATT_LEAD_ARRAYS; j++)
       off[j] += i * w.lead[2 * w.leads + j * w.leads + a];
   }
-  long len = w.tk;
+  long start = 0, len = w.tk;
+  if (flags & NX_ATT_STARTS)
+    start = metal::clamp(w.starts[off[NX_ATT_LSTART]], 0l, w.tk);
   if (flags & NX_ATT_LENGTHS)
-    len = metal::max(0l, metal::min(w.lengths[off[NX_ATT_LLEN]], w.tk));
+    len = metal::clamp(w.lengths[off[NX_ATT_LLEN]], 0l, w.tk);
+  /* A row outside the table sees no key. Check before scaling its stride. */
+  if (flags & NX_ATT_BY_ROW) {
+    const long row = w.rows[off[NX_ATT_LROW]];
+    if (row >= 0 && row < w.tab_rows)
+      off[NX_ATT_LTAB] = row * w.tab_r;
+    else
+      len = 0;
+  }
 
   /* This thread's fragment row and columns, and the row whose visible
      keys it finds. */
@@ -507,10 +524,6 @@ static void attention_tile(constant attention_words &w,
     O[j] = metal::make_filled_simdgroup_matrix<float, 8, 8>(0.f);
   float m = -INFINITY, l = 0.f;
 
-  /* Without pages or a mask, a block takes no pass: its keys are dense
-     rows, and every pair of a row before the length is visible. */
-  const bool plain = (flags & (NX_ATT_PAGED | NX_ATT_MASK)) == 0;
-
   /* k's and v's rows from their key head's first element, or the pool's
      where paged; offsets of 32 bits within a block and a row where the
      plan finds them below 2^31 in magnitude. */
@@ -518,9 +531,10 @@ static void attention_tile(constant attention_words &w,
   device const T *kq = paged ? kp : kp + off[NX_ATT_LK] + kh * w.k_h;
   device const T *vq = paged ? vp : vp + off[NX_ATT_LV] + kh * w.v_h;
 
-  /* ib counts the unit's blocks in 32 bits: a unit of 2^32 blocks passes
-     a launch's budget and declines (Too_long). */
-  for (uint ib = 0; long(ib) * NX_ATT_BLOCK < len; ib++) {
+  /* Keep the blocks anchored at key 0, skipping those before the start.
+     A unit of 2^32 blocks passes a launch's budget and declines. */
+  for (uint ib = uint(start / NX_ATT_BLOCK); long(ib) * NX_ATT_BLOCK < len;
+       ib++) {
     const long kb = long(ib) * NX_ATT_BLOCK;
     float alpha = 1.f;
     const long nk = metal::min(long(NX_ATT_BLOCK), len - kb);
@@ -529,14 +543,16 @@ static void attention_tile(constant attention_words &w,
     const ulong keys = nk < NX_ATT_BLOCK ? (1ul << nk) - 1 : ~0ul;
     ulong mine = me.live ? keys : 0ul;
 
-    /* A dense block of 64 present keys every live row sees whole. */
+    /* Only the first block can have keys below the start. Give it
+       the same presence pass as pages and masks. */
+    const bool plain = kb >= start && !(flags & (NX_ATT_PAGED | NX_ATT_MASK));
     const bool full = plain && kb + NX_ATT_BLOCK <= len;
 
     /* Else each key's presence and the offsets of its k and v rows; then
        each row's visible keys, a quarter of a row a thread. */
     if (!plain) {
       if (tid < NX_ATT_BLOCK) {
-        bool here = long(tid) < nk;
+        bool here = kb + long(tid) >= start && long(tid) < nk;
         long ka = 0, va = 0;
         if (here) {
           const long key = kb + long(tid);
@@ -545,8 +561,10 @@ static void attention_tile(constant attention_words &w,
             const long slot = key - long(pi) * w.page;
             const long e = w.table[off[NX_ATT_LTAB] + long(pi) * w.tab_p];
             here = e >= 0 && e < w.pages;
-            ka = e * w.k_p + kh * w.k_h + slot * w.k_t;
-            va = e * w.v_p + kh * w.v_h + slot * w.v_t;
+            if (here) {
+              ka = e * w.k_p + kh * w.k_h + slot * w.k_t;
+              va = e * w.v_p + kh * w.v_h + slot * w.v_t;
+            }
           } else {
             ka = key * w.k_t;
             va = key * w.v_t;

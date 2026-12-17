@@ -1115,22 +1115,21 @@ let call_on ?(form = Drawn) (b : Support.backend) c =
         (A.of_array dt shape
            (Array.init (Iarray.fold_left ( * ) 1 shape) (fun _ -> f ())))
     in
-    (* [arr] as [c.lay] lays q, k and v out, with the same elements, each
-       element [x] at [e] then [at e x]. *)
-    let laid ?(at = fun _ x -> x) dt shape f =
-      let xs = Array.init (Iarray.fold_left ( * ) 1 shape) (fun _ -> f ()) in
-      let xs = Array.mapi at xs in
+    (* Store the same logical elements in each layout. *)
+    let placed lay dt shape xs =
       let r = Iarray.length shape in
       let view base strides ?offset s =
         A.v dt
           (A.Layout.v ?offset ~strides s)
           (A.buffer (Kernels_cases.on b base))
       in
-      match c.lay with
+      match lay with
       | Own -> Kernels_cases.on b (A.of_array dt shape xs)
       | Shifted ->
           let base =
-            A.of_array dt [| Array.length xs + 1 |] (Array.append [| 0. |] xs)
+            A.of_array dt
+              [| Array.length xs + 1 |]
+              (Array.append [| D.zero dt |] xs)
           in
           view base
             (A.Layout.strides (A.Layout.contiguous shape))
@@ -1170,6 +1169,16 @@ let call_on ?(form = Drawn) (b : Support.backend) c =
           view (A.of_array dt shape ys) strides
             ~offset:(Int.max 0 ((m - 1) * n))
             shape
+    in
+    let laid ?(at = fun _ x -> x) dt shape f =
+      let xs = Array.init (Iarray.fold_left ( * ) 1 shape) (fun _ -> f ()) in
+      placed c.lay dt shape (Array.mapi at xs)
+    in
+    (* With a transposed table, read the lead indices last first. *)
+    let by_lead xs =
+      let lay = if c.lay = Swapped then Flipped else Own in
+      let a = placed lay D.Int64 [| c.nb; 1 |] xs in
+      Option.get (A.move (A.Move.Reshape (Iarray.of_array lead)) a)
     in
     let hq = c.hk * c.g in
     let q = laid dt (shape [| hq; c.tq; c.cdk |]) element in
@@ -1266,11 +1275,10 @@ let call_on ?(form = Drawn) (b : Support.backend) c =
                     if row < 0L || row >= Int64.of_int n then -1L
                     else entries.((Int64.to_int row * maxp) + (i mod maxp)))
               in
-              (A.of_array D.Int64 (shape [| maxp |]) gathered, None)
+              (placed Own D.Int64 (shape [| maxp |]) gathered, None)
           | _, Some r ->
-              ( A.of_array D.Int64 (Iarray.of_array [| n; maxp |]) entries,
-                Some (A.of_array D.Int64 (Iarray.of_array lead) r) )
-          | _, None -> (A.of_array D.Int64 (shape [| maxp |]) entries, None)
+              (placed c.lay D.Int64 [| n; maxp |] entries, Some (by_lead r))
+          | _, None -> (placed Own D.Int64 (shape [| maxp |]) entries, None)
         in
         (* Apart, slot [r] of page [p] is key [j · page + r] of lead index [b],
            for [p = b · maxp + j]. *)
@@ -1290,8 +1298,8 @@ let call_on ?(form = Drawn) (b : Support.backend) c =
                 laid ~at:(at c.cdv) dt
                   (Iarray.of_array [| pages; c.hk; c.page; c.cdv |])
                   value;
-              table = Kernels_cases.on b table;
-              rows = Option.map (Kernels_cases.on b) rows;
+              table;
+              rows;
             },
           c.ck )
     in
@@ -1353,12 +1361,7 @@ let call_on ?(form = Drawn) (b : Support.backend) c =
                (Array.map Int64.of_int l)))
         c.lens
     in
-    let starts =
-      Option.map
-        (fun s ->
-          Kernels_cases.on b (A.of_array D.Int64 (Iarray.of_array lead) s))
-        c.starts
-    in
+    let starts = Option.map by_lead c.starts in
     let o = A.create b.device acc (shape [| hq; c.tq; c.cdv |]) in
     let lse = A.create b.device acc (shape [| hq; c.tq |]) in
     match
@@ -1412,19 +1415,18 @@ let same_floats ?(msg = "") want got =
    the bits of the table they select, a row outside the table selecting [-1]
    entries; NaNs and infinities in the keys and values outside each lead index's
    [[start, length)], and entries of any value for the pages that hold no key of
-   it, give the bits of finite ones and [-1] entries there. nx.metal declines
-   starts and rows (nx_metal.mli); every other library computes. *)
+   it, give the bits of finite ones and [-1] entries there. *)
 
-let declines_ranges (b : Support.backend) =
-  let (module K : Nx_kernel.S) = b.kernels in
-  K.name = "nx.metal"
+(* nx_metal.mli: a float64 accumulator or a keep other than the constant true
+   declines, whatever starts and rows the call gives. *)
+let metal_computes c = accumulator c.cd <> f64 && c.keep = Keep_all
 
-let same_calls (b : Support.backend) (a, x) (a', y) =
-  if not (declines_ranges b) then begin
-    equal ~msg:"computed" bool true (a = A.Done);
-    equal ~msg:"computed alike" bool true (a' = A.Done)
-  end;
-  equal ~msg:"same answer" bool true (a = a');
+let same_calls (b : Support.backend) c (a, x) (a', y) =
+  let want =
+    if b.name = "metal" && not (metal_computes c) then A.Declined else A.Done
+  in
+  equal ~msg:"first call" Elements.answer want a;
+  equal ~msg:"second call" Elements.answer want a';
   same_floats x y
 
 (* Starts at most 0: 0, -1, a block's length below it or int64's least. *)
@@ -1439,7 +1441,7 @@ let law_nonpositive (b : Support.backend) c =
   cover "lengths" (c.lens <> None);
   cover "paged" (c.page > 0);
   cover "int64's least" (Array.mem Int64.min_int (Option.get c.starts));
-  same_calls b (call_on b { c with starts = None }) (call_on b c)
+  same_calls b c (call_on b { c with starts = None }) (call_on b c)
 
 (* Paged calls read through rows, with or without starts. *)
 let through_rows =
@@ -1458,7 +1460,7 @@ let law_rows (b : Support.backend) c =
     (Array.exists (fun x -> x = Int64.min_int || x = Int64.max_int) r);
   cover "a row repeated" (c.nb = 2 && r.(0) = r.(1) && inside r.(0));
   cover "starts" (c.starts <> None);
-  same_calls b (call_on ~form:Gathered b c) (call_on b c)
+  same_calls b c (call_on ~form:Gathered b c) (call_on b c)
 
 (* Calls with starts, over dense keys or paged ones without rows. *)
 let ranged =
@@ -1482,7 +1484,7 @@ let law_outside (b : Support.backend) c =
   cover "a start within the keys"
     (Array.exists (fun s -> clamp s > 0 && clamp s < c.ck) starts);
   cover "lengths" (c.lens <> None);
-  same_calls b (call_on ~form:Clean b c) (call_on ~form:Poisoned b c)
+  same_calls b c (call_on ~form:Clean b c) (call_on ~form:Poisoned b c)
 
 let range_laws (d : Support.declared) =
   let stated f x =
@@ -2172,6 +2174,8 @@ let metal_calls ~long =
        frequency
          [ (2, constant None); (2, lengths (-2) (ck + 2)); (1, lengths (-2) 0) ]
      in
+     let* starts = starts_of ~nb ck in
+     let* rows = if page = 0 then constant None else rows_of ~nb in
      let* lay =
        frequency
          [
@@ -2200,8 +2204,8 @@ let metal_calls ~long =
        bounded = true;
        poisoned = true;
        finite = false;
-       starts = None;
-       rows = None;
+       starts;
+       rows;
        keep = Keep_all;
        seed;
      }
@@ -2245,6 +2249,20 @@ let block_ends =
   [
     c;
     { c with ck = 129 };
+    { c with ck = 192; starts = Some [| 63L |] };
+    { c with ck = 192; starts = Some [| 64L |]; lay = Flipped };
+    {
+      c with
+      nb = 2;
+      ck = 192;
+      starts = Some [| 65L; 3L |];
+      page = 16;
+      rows = Some (3, [| 2L; 0L |]);
+      lay = Swapped;
+      finite = true;
+    };
+    { c with starts = Some [| 40L |]; lens = Some [| 39 |] };
+    { c with page = 16; rows = Some (0, [| Int64.min_int |]) };
     { c with ck = 192; lay = Flipped };
     {
       c with
@@ -2284,6 +2302,8 @@ let unread (metal : Support.backend) c =
 let law_metal_bits (metal : Support.backend) c =
   cover "a key head's rows, 8 or fewer" (c.tq > 0 && c.g * c.tq <= 8);
   cover "a key head's rows, past 8" (c.g * c.tq > 8);
+  cover "starts" (c.starts <> None);
+  cover "table by rows" (c.rows <> None);
   cover "pages of one slot" (c.page = 1);
   cover "pages of 7 or 16 slots" (c.page > 1);
   cover "keys past 200" (c.ck > 200);
@@ -2692,14 +2712,6 @@ let metal_case (metal : Support.backend) (_, c) =
   same_floats (run_call Support.cpu c) (run_call metal c);
   unread metal c
 
-(* The cases nx.metal computes: nx_metal.mli has it decline a float64
-   accumulator and a keep but the constant true, which "a float64 accumulator
-   declines" and "a keep but the constant true declines" state. *)
-let metal_computes cs =
-  List.filter
-    (fun (_, c) -> c.cd <> F64 && c.cd <> F32_in_f64 && c.keep = Keep_all)
-    cs
-
 (* nx_metal.mli's time budget: a call past 10 s runs as several submissions in
    order. With parts bounded to one launch, a call of several launches, its
    temporaries and stored scores read by later launches, takes several parts and
@@ -2719,6 +2731,7 @@ let metal_parted (metal : Support.backend) (_, c) =
 
 let metal_laws (d : Support.declared) =
   let on f = on_opened d f in
+  let computed = List.filter (fun (_, c) -> metal_computes c) in
   group (d.label ^ " against cpu")
     [
       prop "calls give nx.cpu's bits" ~examples:block_ends
@@ -2748,13 +2761,11 @@ let metal_laws (d : Support.declared) =
       prop "a keep but the constant true declines" metal_keeps
         (on law_metal_keep);
       prop "a mask through more values held keeps the bits" helds (on law_held);
-      cases ~id:fst "programs past a launch compute"
-        (metal_computes past_cases)
+      cases ~id:fst "programs past a launch compute" (computed past_cases)
         (on metal_case);
       cases ~id:fst "programs past a launch compute a launch a part"
-        (metal_computes past_cases)
-        (on metal_parted);
-      cases ~id:fst "blocks the diagonal cuts" (metal_computes cut_cases)
+        (computed past_cases) (on metal_parted);
+      cases ~id:fst "blocks the diagonal cuts" (computed cut_cases)
         (on metal_case);
       cases ~id:fst "blocks a mask hides whole" hidden_cases (on metal_case);
       law_metal_alone (fun () -> Support.opened d);

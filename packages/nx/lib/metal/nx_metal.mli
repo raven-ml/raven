@@ -1164,34 +1164,32 @@
 
     [attention] computes every case {!Nx_kernel.S} offers at a [float32]
     accumulator, of [float16], [bfloat16] or [float32] queries, keys and values,
-    over dense or paged keys, with or without lengths, and any pair program
-    whose output 2 is the constant [true]. It declines a pair program of any
-    other output 2, which keeps some visible pairs alone, and a call of
-    [float64] queries or accumulator ({b Float64 and complex128}). Until its
-    kernel reads them, it declines a call given starts, or paged keys read
-    through rows: the one exception to {!Nx_kernel.S}'s rule that whether they
-    are given never decides a decline.
+    over dense or paged keys, with any lengths, starts or page table rows, and
+    any pair program whose output 2 is the constant [true]. It declines a pair
+    program of any other output 2, which keeps some visible pairs alone, and a
+    call of [float64] queries or accumulator ({b Float64 and complex128}).
 
     A group runs up to 32 query rows of one key head: of [c] of its [g] query
     heads, [c = min g (max 1 (32 / min tq 32))], [min tq (32 / c)] rows each.
-    Each row reads its keys in blocks of 64 from key 0, up to its lead index's
-    length, and keeps [m], [l] and [a] of [dv] elements from [-∞], [+0] and
-    [+0], as nx.cpu's: [q·k] fused in increasing dimension from [+0] times the
-    scale; [m'] the greatest of [m] and the block's scores, a NaN where one is;
-    where [m'] is [-∞] the weights are [0], [α = 1], and [m] and [l] stay as
-    they were, else [α = exp (m - m')], the weights [exp (x - m')] and
-    [l = α l + s] in one fused multiply-add, with [s] the weights' sum through
-    nx.cpu's eight lanes. Then, whatever [m'], the block's part [p] sums the
-    weights times the values from [+0], fused in increasing key, over the
-    visible pairs alone where a value is a NaN or an infinity, and [a = α a + p]
-    in one fused multiply-add. A block in which the row has no visible pair
-    leaves its state as it was. Then [o = a / l + 0] rounded once, and
-    [lse = m + log l]; a row of no weight takes [o = +0] and [lse = -∞]. [exp]
-    and [log] are {!Nx_kernel.Prog.Exp}'s and {!Nx_kernel.Prog.Log}'s. So the
-    result has nx.cpu's bits, but where a value is subnormal
-    ({b Subnormal numbers}), and a value at a pair hidden from a row never
-    reaches its [o]. A key past its length, or of a table entry outside \[[0],
-    [pages]), is never read.
+    Each row reads its keys in blocks of 64 counted from key 0, from the block
+    holding its start up to its length. It keeps [m], [l] and [a] of [dv]
+    elements from [-∞], [+0] and [+0], as nx.cpu's: [q·k] fused in increasing
+    dimension from [+0] times the scale; [m'] the greatest of [m] and the
+    block's scores, a NaN where one is; where [m'] is [-∞] the weights are [0],
+    [α = 1], and [m] and [l] stay as they were, else [α = exp (m - m')], the
+    weights [exp (x - m')] and [l = α l + s] in one fused multiply-add, with [s]
+    the weights' sum through nx.cpu's eight lanes. Then, whatever [m'], the
+    block's part [p] sums the weights times the values from [+0], fused in
+    increasing key, over the visible pairs alone where a value is a NaN or an
+    infinity, and [a = α a + p] in one fused multiply-add. A block in which the
+    row has no visible pair leaves its state as it was. Then [o = a / l + 0]
+    rounded once, and [lse = m + log l]; a row of no weight takes [o = +0] and
+    [lse = -∞]. [exp] and [log] are {!Nx_kernel.Prog.Exp}'s and
+    {!Nx_kernel.Prog.Log}'s. So the result has nx.cpu's bits, but where a value
+    is subnormal ({b Subnormal numbers}), and a value at a pair hidden from a
+    row never reaches its [o]. A key outside \[start, length) or of a table
+    entry outside \[[0], [pages]) is never read. A table row outside the table
+    sees no key.
 
     {b The pair program.} A launch computes output 0 where it is the constant
     [true] or a [bool] load, and output 1 where it is the score, or the score

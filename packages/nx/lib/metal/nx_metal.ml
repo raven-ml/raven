@@ -1978,7 +1978,7 @@ let attention (type w r c v s) (p : Nx_kernel.Prog.t) ~scale ~(o : (w, r) A.t)
       let k, v, table, rows =
         match kv with
         | Nx_kernel.Dense { k; v } -> (k, v, None, None)
-        | Paged { k; v; table; rows } -> (k, v, Some (A.Any table), rows)
+        | Paged { k; v; table; rows } -> (k, v, Some table, rows)
       in
       let shapes =
         match kv with
@@ -2003,31 +2003,33 @@ let attention (type w r c v s) (p : Nx_kernel.Prog.t) ~scale ~(o : (w, r) A.t)
       | Ok (os, ls) when os <> shape_of o || ls <> shape_of lse ->
           A.Shape_mismatch
       | Ok _ ->
-          (* Starts and rows are declined until the kernel reads them
-             (nx_metal.mli). *)
           if
             float64 (A.dtype lse)
             || float64 (A.dtype q)
             || not (Attention.keeps_all p)
-            || Option.is_some starts || Option.is_some rows
           then A.Declined
           else
             let written = Iarray.of_list [ A.Any o; A.Any lse ] in
-            let read =
-              Iarray.append
-                (Iarray.of_list
-                   ([ A.Any q; A.Any k; A.Any v ]
-                   @ Option.to_list table
-                   @ Option.to_list (Option.map (fun l -> A.Any l) lengths)))
-                loads
+            (* Number each optional operand as it joins the reads, so the plan
+               has its slot even where two have the same shape. *)
+            let rev = ref [ A.Any v; A.Any k; A.Any q ] in
+            let add =
+              Option.map (fun x ->
+                  let i = List.length !rev in
+                  rev := A.Any x :: !rev;
+                  i)
             in
+            let table = add table in
+            let rows = add rows in
+            let lengths = add lengths in
+            let starts = add starts in
+            let read = Iarray.append (Iarray.of_list (List.rev !rev)) loads in
             run_keyed (A.device o) ~written ~read (fun gpu ->
                 let xs =
                   Operands.v ~dsts:written
                     (Iarray.map (fun (A.Any x) -> Nx_kernel.Plain x) read)
                 in
-                Attention.plan ~gpu p ~scale ~paged:(Option.is_some table)
-                  ~lengths:(Option.is_some lengths) xs))
+                Attention.plan ~gpu p ~scale ~table ~rows ~lengths ~starts xs))
 
 module Kernels = Kernels
 module Plan = Plan

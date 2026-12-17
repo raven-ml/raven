@@ -17,15 +17,18 @@ val plan :
   gpu:Plan.gpu ->
   Nx_kernel.Prog.t ->
   scale:float ->
-  paged:bool ->
-  lengths:bool ->
+  table:int option ->
+  rows:int option ->
+  lengths:int option ->
+  starts:int option ->
   Operands.t ->
   (Plan.t option, Nx_array.answer) result
-(** [plan ~gpu p ~scale ~paged ~lengths xs] plans the attention by [p] of the
-    call of facts [xs]: destinations [o] and [lse], then loads [q], [k] and [v],
-    the table where [paged], the lengths where [lengths], and [p]'s loads. It is
-    [Ok None] for a call of no row and [Error Declined] where a unit's estimate
-    exceeds {!Plan.allowed} or Loop declines a temporary of [p]'s.
+(** [plan ~gpu p ~scale ~table ~rows ~lengths ~starts xs] plans attention by [p]
+    over [xs]. The destinations are [o] and [lse]. Loads start with [q], [k] and
+    [v]. Each of [table], [rows], [lengths] and [starts] gives its load index
+    when present. [p]'s loads come last. The plan is [Ok None] for a call of no
+    row and [Error Declined] where a unit's estimate exceeds {!Plan.allowed} or
+    Loop declines a temporary of [p]'s.
 
     nx.metal has checked the call: its dtypes, [p] and its shapes fit, and its
     accumulator is [float32]. *)
