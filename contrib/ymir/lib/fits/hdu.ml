@@ -117,10 +117,7 @@ let bytes ~by (t : (int, Nx.int8_unsigned_elt, Nx.host) Nx.t) =
   let n = Nx.numel t in
   let h = host_bytes n in
   Nx.Repr.read ~by t (fun a ->
-      let a =
-        if Nx_array.Layout.is_contiguous (Nx_array.layout a) then a
-        else Nx_array.copy a
-      in
+      let a = Nx_array.contiguous a in
       copy_in (Nx_array.buffer a)
         ~offset:(Nx_array.Layout.offset (Nx_array.layout a))
         h ~at:0 n);

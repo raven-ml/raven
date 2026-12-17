@@ -699,7 +699,15 @@ let law_copy (Case (a, m)) =
    fun a ->
     let c = A.copy a in
     equal layout (L.contiguous (L.shape (A.layout a))) (A.layout c);
-    equal (values (A.dtype a)) (A.to_array a) (A.to_array c)
+    equal (values (A.dtype a)) (A.to_array a) (A.to_array c);
+    let k = A.contiguous a in
+    satisfies ~claim:"contiguous is the array itself iff C-contiguous" pass
+      (fun k -> k == a = L.is_contiguous (A.layout a))
+      k;
+    satisfies ~claim:"contiguous is C-contiguous" pass
+      (fun k -> L.is_contiguous (A.layout k))
+      k;
+    equal ~msg:"contiguous" (values (A.dtype a)) (A.to_array a) (A.to_array k)
   in
   let b = Option.bind m (fun m -> A.move m a) in
   cover "a strided view"
@@ -2105,7 +2113,10 @@ let tests =
       [
         test "gathers into a fresh buffer" test_copy;
         test "makes a fresh array off the host" test_copy_off_host;
-        prop ~count:300 "is contiguous with the same elements" case law_copy;
+        prop ~count:300
+          "is contiguous with the same elements, and contiguous copies only a \
+           strided array"
+          case law_copy;
         test "reads after the work on its array" test_wait_copy;
       ];
     group "borrow"

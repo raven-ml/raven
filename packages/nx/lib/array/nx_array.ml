@@ -614,6 +614,8 @@ let copy a =
   transfer_by "Nx_array.copy" ~src:a ~dst;
   dst
 
+let contiguous a = if Layout.is_contiguous a.layout then a else copy a
+
 (* [a]'s elements laid out [packed] on [d]. The host gathers a sub-byte array it
    cannot store on [d] into a buffer of its own, moved whole. *)
 let move_packed d a =

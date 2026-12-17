@@ -1007,12 +1007,7 @@ module Host = struct
     let by = "Nx.Host.read" in
     if D.to_bigarray_kind (dtype x) = None then
       invalid_argf "%s: %a has no Bigarray kind" by D.pp (dtype x);
-    Repr.read ~by x (fun a ->
-        let a =
-          if Nx_array.Layout.is_contiguous (Nx_array.layout a) then a
-          else Nx_array.copy a
-        in
-        Nx_array.read a f)
+    Repr.read ~by x (fun a -> Nx_array.read (Nx_array.contiguous a) f)
 
   let wrap (type a e) s (b : (a, e, Bigarray.c_layout) Bigarray.Array1.t) =
     let by = "Nx.Host.wrap" in

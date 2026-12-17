@@ -19,12 +19,7 @@ type ('v, 's, 'd) t = { offsets : 'd Nx.int64_t; values : ('v, 's, 'd) Nx.t }
    for the function [by] ({!Nx.Repr.read}), for the extent of [f]: in place
    where they lie in C order, from a copy otherwise. *)
 let host by x f =
-  Nx.Repr.read ~by x @@ fun a ->
-  let a =
-    if Nx_array.Layout.is_contiguous (Nx_array.layout a) then a
-    else Nx_array.copy a
-  in
-  Nx_array.read a f
+  Nx.Repr.read ~by x @@ fun a -> Nx_array.read (Nx_array.contiguous a) f
 
 (* [ints by xs] reads the 0-D int64 values [xs] in one read, for the function
    [by]. *)

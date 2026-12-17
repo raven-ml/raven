@@ -94,6 +94,6 @@ let value ~big b (D.Any dt as any) layout =
 let with_bytes ~by x f =
   let x = if Sys.big_endian then byteswap x else x in
   Nx.Repr.read ~by x @@ fun a ->
-  let a = if L.is_contiguous (A.layout a) then a else A.copy a in
+  let a = A.contiguous a in
   let flat = Option.get (A.move (Reshape [| L.numel (A.layout a) |]) a) in
   A.read (Option.get (A.bitcast D.Uint8 flat)) f

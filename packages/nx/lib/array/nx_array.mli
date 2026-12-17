@@ -218,6 +218,10 @@ val copy : ('v, 's) t -> ('v, 's) t
 
     Raises what {!create} and {!transfer} raise. *)
 
+val contiguous : ('v, 's) t -> ('v, 's) t
+(** [contiguous a] is [a] itself where it is C-contiguous
+    ({!Layout.is_contiguous}), and {!copy}[ a] otherwise. *)
+
 val borrow : Rig.t -> ('v, 's) t -> ('v, 's) t option
 (** [borrow d a] is [Some a'], [a]'s elements on [d] without a copy: [a]'s
     dtype and layout over a borrow of its buffer ({!Rig.Buffer.borrow}), which
