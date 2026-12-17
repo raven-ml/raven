@@ -7,8 +7,8 @@ open Figure
 
 type nonrec binding = binding
 
-let bind (type d r) ?imply ?guide ?stack (role : (d, r) Role.t)
-    (ch : (d, r) Channel.t) =
+let bind (type d r) ?imply ?stack (role : (d, r) Role.t) (ch : (d, r) Channel.t)
+    =
   (match stack with
   | None -> ()
   | Some _ -> (
@@ -25,7 +25,7 @@ let bind (type d r) ?imply ?guide ?stack (role : (d, r) Role.t)
       in
       if not quantities then
         Common.err "Mark.bind" "the stacked %s holds no quantities" role.name));
-  B { role; ch; imply; guide; stack }
+  B { role; ch; imply; stack }
 
 type nonrec rows = rows
 

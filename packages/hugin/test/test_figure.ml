@@ -1015,7 +1015,10 @@ let coord_ =
           ( "the least positive float",
             made (fun () -> Coord.cartesian ~aspect:Float.min_float ()) );
         ];
-      test "equal is true iff the aspects are" (fun () ->
+      test "equal is true iff the aspects and the axes are" (fun () ->
+          equal coord_t (Coord.cartesian ()) (Coord.cartesian ~axes:true ());
+          not_equal coord_t (Coord.cartesian ())
+            (Coord.cartesian ~axes:false ());
           equal coord_t (Coord.cartesian ()) (Coord.cartesian ());
           equal coord_t
             (Coord.cartesian ~aspect:2. ())

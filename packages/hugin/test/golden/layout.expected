@@ -172,12 +172,12 @@ ticks
 
 images
 layout 360 × 240
-panel panel.0 [(25.0845, 125) (121.695, 221.61)] cartesian ~aspect:1
-panel panel.1 [(131.695, 125) (228.305, 221.61)] cartesian ~aspect:1
-panel panel.2 [(238.305, 125) (334.916, 221.61)] cartesian ~aspect:1
-panel panel.3 [(25.0845, 5) (121.695, 101.61)] cartesian ~aspect:1
-panel panel.4 [(131.695, 5) (228.305, 101.61)] cartesian ~aspect:1
-panel panel.5 [(238.305, 5) (334.916, 101.61)] cartesian ~aspect:1
+panel panel.0 [(25.0845, 125) (121.695, 221.61)] cartesian ~aspect:1 ~axes:false
+panel panel.1 [(131.695, 125) (228.305, 221.61)] cartesian ~aspect:1 ~axes:false
+panel panel.2 [(238.305, 125) (334.916, 221.61)] cartesian ~aspect:1 ~axes:false
+panel panel.3 [(25.0845, 5) (121.695, 101.61)] cartesian ~aspect:1 ~axes:false
+panel panel.4 [(131.695, 5) (228.305, 101.61)] cartesian ~aspect:1 ~axes:false
+panel panel.5 [(238.305, 5) (334.916, 101.61)] cartesian ~aspect:1 ~axes:false
 header panel.0.axis.fx top
   text (text "dark → dark") [(47.5322, 224.11) (99.2471, 235)]
 header panel.1.axis.fx top

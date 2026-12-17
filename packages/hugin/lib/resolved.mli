@@ -17,7 +17,6 @@ type 'd member = {
   m_use : Role.use;
   m_d : 'd Channel.data;
   m_imply : 'd Scale.t option;
-  m_guide : bool option;
   m_hull : ('d * 'd) option;
       (** The least and greatest of its values that the scale places, once
           fitted, if it is continuous and some value is kept. *)
@@ -37,7 +36,6 @@ type fitted =
       legend : bool;
           (** A role other than a position or facet reads it without
               [map_range]. *)
-      guide : bool option;
       spec : 'd Scale.t;  (** Merged. *)
       scale : 'd Scale.t;  (** Fitted, then zoomed. *)
     }

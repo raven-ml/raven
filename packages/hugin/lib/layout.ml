@@ -376,6 +376,14 @@ let default_side : Role.shown -> side = function
 (* [panel asks scales c p] is the facet panel [p] of a cell holding [c], with
    its axes and headers: explicit, or else the default. *)
 let panel asks scales (c : content) p =
+  let coord =
+    match c.coords with
+    | (_, k) :: _ -> k
+    | [] -> (
+        match List.find_map (fun o -> o.mark.coord) c.occs with
+        | Some k -> k
+        | None -> Coord.cartesian ())
+  in
   let axis (on : Role.shown) =
     Option.bind (shown c p.reads on) (fun i ->
         let (F f) = scales.(i) in
@@ -386,7 +394,11 @@ let panel asks scales (c : content) p =
           match List.find_map explicit c.guides with
           | Some g -> g
           | None ->
-              let show = Option.value f.guide ~default:true in
+              let show =
+                match on with
+                | `Axis _ -> Coord.axes coord
+                | `Header _ | `Legend -> true
+              in
               {
                 kind = Axis { grid = false };
                 scale = f.name;
@@ -416,18 +428,10 @@ let panel asks scales (c : content) p =
             })
           part)
   in
-  let coord =
-    match c.coords with
-    | (_, k) :: _ -> k
-    | [] -> (
-        match List.find_map (fun o -> o.mark.coord) c.occs with
-        | Some k -> k
-        | None -> Coord.cartesian ())
-  in
   let units on =
     Option.fold ~none:1. ~some:(fun i -> units scales.(i)) (shown c p.reads on)
   in
-  let (Coord.Cartesian { aspect }) = coord in
+  let (Coord.Cartesian { aspect; _ }) = coord in
   let ratio =
     Option.map
       (fun k -> k *. units (`Axis Role.Y) /. units (`Axis Role.X))
@@ -761,10 +765,9 @@ let build (r : Resolved.t) asks scales =
     in
     let explicit = List.find_map mine explicit in
     let named () =
-      match (f.kind, explicit, f.guide) with
-      | Channel.Categories, None, None -> List.for_all (named pids) readers
-      | (Channel.Categories | Channel.Quantities | Channel.Instants), _, _ ->
-          false
+      match (f.kind, explicit) with
+      | Channel.Categories, None -> List.for_all (named pids) readers
+      | (Channel.Categories | Channel.Quantities | Channel.Instants), _ -> false
     in
     if readers = [] || named () then (tree, i + 1)
     else
@@ -772,13 +775,12 @@ let build (r : Resolved.t) asks scales =
         match explicit with
         | Some g -> g
         | None ->
-            let show = Option.value f.guide ~default:f.legend in
             {
               kind = Legend;
               scale = f.name;
               side = None;
               ncol = None;
-              show;
+              show = f.legend;
               title = None;
             }
       in

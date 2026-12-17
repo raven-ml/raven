@@ -771,9 +771,13 @@ val image :
 
     Each image covers \[[0];[w]\] on the scale ["x"] and \[[0];[h]\] on the
     scale ["y"], its row [0] at the top, so that marks layered over it draw in
-    pixel coordinates: [image] implies [nice] off and no axis on both scales,
-    and [reverse] on ["y"] ({!Mark.bind}). Pixels are square: [image] implies
-    [Coord.cartesian ~aspect:1. ()] ({!Mark.v}).
+    pixel coordinates: [image] implies [nice] off on both scales and [reverse]
+    on ["y"] ({!Mark.bind}). Pixels are square and their panel has no axes,
+    whatever marks it holds: [image] implies
+    [Coord.cartesian ~aspect:1. ~axes:false ()] ({!Mark.v}). A {!val-coord}
+    takes the place of the whole of it, so
+    [coord (Coord.cartesian ~aspect:1. ())] shows the pixel axes, as any [coord]
+    written without [~axes:false] does.
 
     Raises [Invalid_argument] if [px] has a rank below [2], a rank above [2]
     with a last axis other than [1], [3] or [4], or a dtype other than [uint8]
@@ -878,15 +882,13 @@ val contour :
     {e explicit} if a lift's [scale] sets it, {e implied} if a mark implies it
     ({!Mark.bind}), and {e defaulted} otherwise; explicit beats implied, which
     beats defaulted. A band scale read by [y] implies [reverse], so that its
-    first category is at the top. Whether a scale has a guide is a property of
-    the same levels: an explicit {!axis} or {!legend} beats what marks imply
-    ({!Mark.bind}), which beats the defaults of {!section-guides}. Once every
-    {!share} is known, {!resolve} merges the explicit specifications of each
-    scale's channels, then their implied ones ({!Scale.merge}, {!Scale.imply}),
-    and raises [Invalid_argument], naming the scale and both marks, on two
-    values of one property at the same level, readers of two kinds under a
-    user's, position or facet name, labelled and indexed categories on one
-    scale, or two texts for one indexed category.
+    first category is at the top. Once every {!share} is known, {!resolve}
+    merges the explicit specifications of each scale's channels, then their
+    implied ones ({!Scale.merge}, {!Scale.imply}), and raises
+    [Invalid_argument], naming the scale and both marks, on two values of one
+    property at the same level, readers of two kinds under a user's, position or
+    facet name, labelled and indexed categories on one scale, or two texts for
+    one indexed category.
 
     {2:fitting Fitting}
 
@@ -911,25 +913,26 @@ val contour :
     {1:guides Guides}
 
     The coordinate system of a panel draws an axis for each of its position
-    scales, unless the scope holds an explicit {!axis} for it, and the axes of
-    the facet scales are the panels' headers. Every scale that a role other than
-    a position or a facet reads, other than only through {!map_range}, yields
-    one legend at its scope unless the scope holds an explicit {!legend} for it:
-    a colour bar for a continuous colour scale, stepped at the levels of a
-    stepped scale ({!Scale.linear}), and otherwise one entry per guide value,
-    drawn by the swatch ({!Mark.v}) of every mark that reads the scale: every
-    category of a categorical scale, and about four values of a continuous one:
-    unless its ticks are set or another of its guides needs fewer, the major
-    ticks {!Hugin_kit.Ticks.choose} gives a guide nine labels long with no least
-    spacing, none of which a role of area draws with an area of [0.]. A
-    categorical scale yields no legend when each channel that reads it has the
-    data of a position channel of its mark whose axis is shown in the channel's
-    panels: that axis names the categories already, so bars coloured by their
-    own x category have no legend. A guide is titled by the distinct titles that
-    its explicit axes ({!axis}, one per panel it serves) or legend ({!legend})
-    set, or if they set none, by those of the channels that read its scale, in
-    the order the figure is written, separated by commas, and is untitled if
-    there are none. These rules are defaults ({!section-merging}).
+    scales if it has axes ({!Coord.cartesian}), an explicit {!axis} taking the
+    place of the one it draws, and the axes of the facet scales are the panels'
+    headers. Every scale that a role other than a position or a facet reads,
+    other than only through {!map_range}, yields one legend at its scope unless
+    the scope holds an explicit {!legend} for it: a colour bar for a continuous
+    colour scale, stepped at the levels of a stepped scale ({!Scale.linear}),
+    and otherwise one entry per guide value, drawn by the swatch ({!Mark.v}) of
+    every mark that reads the scale: every category of a categorical scale, and
+    about four values of a continuous one: unless its ticks are set or another
+    of its guides needs fewer, the major ticks {!Hugin_kit.Ticks.choose} gives a
+    guide nine labels long with no least spacing, none of which a role of area
+    draws with an area of [0.]. A categorical scale yields no legend when each
+    channel that reads it has the data of a position channel of its mark whose
+    axis is shown in the channel's panels: that axis names the categories
+    already, so bars coloured by their own x category have no legend. A guide is
+    titled by the distinct titles that its explicit axes ({!axis}, one per panel
+    it serves) or legend ({!legend}) set, or if they set none, by those of the
+    channels that read its scale, in the order the figure is written, separated
+    by commas, and is untitled if there are none. These rules are defaults
+    ({!section-merging}).
 
     A guide serving several panels stands beside the smallest panel or grid
     holding them. An axis shared by the panels of a column, for x, or of a row,
@@ -992,13 +995,14 @@ module Coord : sig
   type t
   (** The type for coordinate systems. *)
 
-  val cartesian : ?aspect:float -> unit -> t
-  (** [cartesian ~aspect ()] maps normalised positions affinely onto the box of
-      the panel, x from its left edge to its right and y from its bottom edge to
-      its top, and draws x axes below the panel and y axes to its left. Without
-      [aspect], the panel takes the box the layout gives it. With [aspect], one
-      unit of y is [aspect] times as long on the page as one unit of x, along
-      the images of their domains, the box less its rooms
+  val cartesian : ?aspect:float -> ?axes:bool -> unit -> t
+  (** [cartesian ~aspect ~axes ()] maps normalised positions affinely onto the
+      box of the panel, x from its left edge to its right and y from its bottom
+      edge to its top. With [axes], [true] by default, it draws x axes below the
+      panel and y axes to its left; an explicit {!val-axis} is drawn either way.
+      Without [aspect], the panel takes the box the layout gives it. With
+      [aspect], one unit of y is [aspect] times as long on the page as one unit
+      of x, along the images of their domains, the box less its rooms
       ({!Hugin.section-panels}), a unit being one of the transform of a
       continuous scale ({!Scale.section-continuous}), such as a power of the
       base on a log scale, and one step of a band scale ({!Scale.length}); a
@@ -1662,24 +1666,17 @@ module Mark : sig
 
   val bind :
     ?imply:'d Scale.t ->
-    ?guide:bool ->
     ?stack:Stack.offset ->
     ('d, 'r) Role.t ->
     ('d, 'r) channel ->
     binding
-  (** [bind ~imply ~guide ~stack r c] binds the channel [c] to the role [r],
-      where:
+  (** [bind ~imply ~stack r c] binds the channel [c] to the role [r], where:
       - [imply] is the specification whose properties the mark implies on the
         scale [c] reads ({!Hugin.section-merging}), of the kind of [c]'s data;
         its name and transform are ignored, and so is [imply] if [c] is a
         constant. {!rect} and {!rule} bind a length with
         [~imply:(Scale.linear ~zero:true ())], and {!rect} the band position of
         a bar with [~imply:(Scale.band ~padding:0.2 ())].
-      - [guide] implies whether the scale [c] reads has a guide, an axis or a
-        legend: [true] that it has one, [false] that it has none. It merges as
-        the scale's properties do ({!Hugin.section-merging}): two marks implying
-        different values raise in {!resolve}, and an explicit {!axis} or
-        {!legend} overrides both. Unset, it implies nothing.
       - [stack] makes [c], quantities bound to [x] or [y], a {e stacked}
         length. In each panel the rows that share their value of the mark's
         other position, [y] for [x] and [x] for [y], and their facet

@@ -1502,15 +1502,6 @@ let errors =
       __POS_OF__
         {| Hugin.resolve: 0 and 1 give the scale "color" two implied values of clamp |}
     );
-    ( "two guides implied for one scale",
-      (fun () ->
-        let m g =
-          Mark.v ~name:"m" [ Mark.bind ~guide:g Role.fill (num x) ] draw_nothing
-        in
-        resolve (layer [ m true; m false ])),
-      __POS_OF__
-        {| Hugin.resolve: 0 and 1 imply different guides for the scale "color" |}
-    );
     ( "labelled and indexed categories on one scale",
       (fun () ->
         resolve

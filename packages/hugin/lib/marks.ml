@@ -1129,15 +1129,13 @@ let image ?fx ?fy px =
   let fixed = Scale.linear ~nice:false () in
   let at v = floats [| v |] in
   make "image"
-    ~coord:(Coord.cartesian ~aspect:1. ())
+    ~coord:(Coord.cartesian ~aspect:1. ~axes:false ())
     ~shape:lead
     ([
-       Some (on ~imply:fixed ~guide:false Role.x (at 0.));
+       Some (on ~imply:fixed Role.x (at 0.));
        Some (on Role.x2 (at (float w)));
        Some
-         (on
-            ~imply:(Scale.linear ~nice:false ~reverse:true ())
-            ~guide:false Role.y (at 0.));
+         (on ~imply:(Scale.linear ~nice:false ~reverse:true ()) Role.y (at 0.));
        Some (on Role.y2 (at (float h)));
        Some (on pixels_param (const (Nx.P px)));
      ]

@@ -9,23 +9,25 @@ module Box2 = Hugin_gg.Box2
 module Affine = Hugin_gg.Affine
 open Common
 
-type t = Cartesian of { aspect : float option }
+type t = Cartesian of { aspect : float option; axes : bool }
 
-let cartesian ?aspect () =
+let cartesian ?aspect ?(axes = true) () =
   (match aspect with
   | Some a when not (is_pos a) ->
       err "Coord.cartesian" "aspect %a is not finite and positive"
         Float_print.pp a
   | _ -> ());
-  Cartesian { aspect }
+  Cartesian { aspect; axes }
+
+let axes (Cartesian { axes; _ }) = axes
 
 let equal (Cartesian c) (Cartesian c') =
-  Option.equal Float.equal c.aspect c'.aspect
+  Option.equal Float.equal c.aspect c'.aspect && Bool.equal c.axes c'.axes
 
-let pp ppf (Cartesian { aspect }) =
-  match aspect with
-  | None -> Format.pp_print_string ppf "cartesian"
-  | Some a -> Format.fprintf ppf "cartesian ~aspect:%a" Float_print.pp a
+let pp ppf (Cartesian { aspect; axes }) =
+  Format.pp_print_string ppf "cartesian";
+  Option.iter (Format.fprintf ppf " ~aspect:%a" Float_print.pp) aspect;
+  if not axes then Format.pp_print_string ppf " ~axes:false"
 
 (* A cartesian projection maps the unit square onto its box, y up. *)
 type projection = Box of Box2.t

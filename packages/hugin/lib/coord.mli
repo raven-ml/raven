@@ -9,9 +9,13 @@ module P2 := Hugin_gg.P2
 module Box2 := Hugin_gg.Box2
 module Affine := Hugin_gg.Affine
 
-type t = Cartesian of { aspect : float option }
+type t = Cartesian of { aspect : float option; axes : bool }
 
-val cartesian : ?aspect:float -> unit -> t
+val cartesian : ?aspect:float -> ?axes:bool -> unit -> t
+
+val axes : t -> bool
+(** [axes c] is whether [c] draws the axes that no figure writes. *)
+
 val equal : t -> t -> bool
 val pp : Format.formatter -> t -> unit
 

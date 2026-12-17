@@ -51,10 +51,8 @@ figure
 scales
   "x" quantitative, read by 0:x, 0:x2
     (linear (domain 0 8))
-    guide false
   "y" quantitative, read by 0:y, 0:y2
     (linear (domain 0 8) (reverse true))
-    guide false
   "fx" categorical, read by 0:fx, 1:fx
     (band
      (domain (indices (0 "dark \226\134\146 dark")

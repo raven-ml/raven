@@ -300,11 +300,11 @@ let my_image ?fx (px : Nx.host Nx.uint8_t) =
   let rows_down = Scale.linear ~nice:false ~reverse:true () in
   let fx = Option.to_list (Option.map (Mark.bind Role.fx) fx) in
   Mark.v ~name:"my_image"
-    ~coord:(Coord.cartesian ~aspect:1. ())
+    ~coord:(Coord.cartesian ~aspect:1. ~axes:false ())
     ([
-       Mark.bind ~imply:pixels ~guide:false Role.x (per_image 0.);
+       Mark.bind ~imply:pixels Role.x (per_image 0.);
        Mark.bind Role.x2 (per_image (float shape.(2)));
-       Mark.bind ~imply:rows_down ~guide:false Role.y (per_image 0.);
+       Mark.bind ~imply:rows_down Role.y (per_image 0.);
        Mark.bind Role.y2 (per_image (float shape.(1)));
      ]
     @ fx)

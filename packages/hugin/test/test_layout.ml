@@ -662,6 +662,31 @@ let image_group =
           let px = Nx.zeros Nx.uint8 [| 3; 6 |] in
           let b = List.hd (boxes (lay (Size.figure 300. 300.) (image px))) in
           equal close 0.5 (Box2.h b /. Box2.w b));
+      cases "the axes drawn over" ~id:fst
+        (let px = image (Nx.zeros Nx.uint8 [| 3; 6 |]) in
+         let over = dot ~x:(num (f64 [| 1. |])) ~y:(num (f64 [| 2. |])) () in
+         [
+           ("an image are none", (px, []));
+           ("an image under a mark are none", (layer [ px; over ], []));
+           ("a mark under an image are none", (layer [ over; px ], []));
+           ( "an image with a written axis are that one",
+             (layer [ px; over; axis "x" ], [ "axis.x" ]) );
+           ( "an image in a coord with axes are both",
+             ( coord (Coord.cartesian ~aspect:1. ()) (layer [ px; over ]),
+               [ "axis.x"; "axis.y" ] ) );
+           ( "a mark that shares its scales with an image are its own",
+             ( share [ ("x", `Shared); ("y", `Shared) ] (grid [ [ px; over ] ]),
+               [ "1.axis.x"; "1.axis.y" ] ) );
+           ( "facets under a coord without axes are their headers",
+             ( coord
+                 (Coord.cartesian ~axes:false ())
+                 (dot ~x:(num ramp) ~y:(num ramp)
+                    ~fx:(strings [| "a"; "b"; "a"; "b" |])
+                    ()),
+               [ "panel.a.axis.fx"; "panel.b.axis.fx" ] ) );
+         ])
+        (fun (_, (f, axes)) ->
+          equal (list string) axes (guides (lay (Size.figure 200. 200.) f)));
     ]
 
 (* Guides *)
@@ -692,14 +717,6 @@ let named_by_axis =
       kept );
     ("a hidden axis", layer [ bars (); axis ~show:false "x" ], kept);
     ("an explicit legend", layer [ bars (); legend "color" ], kept);
-    ( "a mark implying a legend",
-      Mark.v ~name:"bars"
-        [
-          Mark.bind Role.x (strings classes);
-          Mark.bind ~guide:true Role.fill (strings classes);
-        ]
-        (fun _ -> Picture.empty),
-      kept );
     ( "a second reader the axis does not name",
       layer
         [

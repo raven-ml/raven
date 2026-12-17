@@ -35,7 +35,6 @@ type 'd member = {
   m_use : Role.use;
   m_d : 'd data;
   m_imply : 'd Scale.t option;
-  m_guide : bool option;
   m_hull : ('d * 'd) option;
 }
 
@@ -86,7 +85,6 @@ let readings_of pid occ =
                        m_use = b.role.use;
                        m_d = d;
                        m_imply = b.imply;
-                       m_guide = b.guide;
                        m_hull = None;
                      };
                    kind = kind d.lift;
@@ -343,21 +341,6 @@ let merged : type d. d kind -> string -> d member list -> d Scale.t =
   | Quantities | Instants -> ());
   spec
 
-let merged_guide name ms =
-  let rec go acc = function
-    | [] -> Option.map snd acc
-    | m :: rest -> (
-        match (m.m_guide, acc) with
-        | None, _ -> go acc rest
-        | Some g, None -> go (Some (m, g)) rest
-        | Some g, Some (m0, g0) ->
-            if Bool.equal g g0 then go acc rest
-            else
-              err "resolve" "%a and %a imply different guides for the scale %S"
-                pp_id m0.m_occ.mid pp_id m.m_occ.mid name)
-  in
-  go None ms
-
 (* Fitting *)
 
 let by_order ms =
@@ -485,7 +468,6 @@ type fitted =
       kind : 'd kind;
       members : 'd member list;
       legend : bool;
-      guide : bool option;
       spec : 'd Scale.t; (* Merged. *)
       scale : 'd Scale.t; (* Fitted, then zoomed. *)
     }
@@ -903,7 +885,6 @@ let afresh view figure =
     List.map
       (fun (G g) ->
         let spec = merged g.kind g.name g.members in
-        let guide = merged_guide g.name g.members in
         F
           {
             name = g.name;
@@ -911,7 +892,6 @@ let afresh view figure =
             kind = g.kind;
             members = g.members;
             legend = g.legend;
-            guide;
             spec;
             scale = spec;
           })
@@ -1127,7 +1107,6 @@ let equal_member m m' =
 let equal_scale (F f) (F f') =
   String.equal f.name f'.name
   && Option.equal Nx.Ptree.Path.equal (panel_of f.key) (panel_of f'.key)
-  && Option.equal Bool.equal f.guide f'.guide
   &&
   match equal_kind f.kind f'.kind with
   | Some Type.Equal ->
@@ -1206,16 +1185,14 @@ let pp_scale ppf (F f) =
       [] f.members
     |> List.rev
   in
-  Format.fprintf ppf "@[<v 2>%S %a%a, read by @[<hov>%a@]@,%a%a@]" f.name
-    pp_kind f.kind
+  Format.fprintf ppf "@[<v 2>%S %a%a, read by @[<hov>%a@]@,%a@]" f.name pp_kind
+    f.kind
     (Format.pp_print_option (fun ppf p -> Format.fprintf ppf " in %a" pp_id p))
     (panel_of f.key)
     (Format.pp_print_list
        ~pp_sep:(fun ppf () -> Format.fprintf ppf ",@ ")
        Format.pp_print_string)
     readers Scale.pp f.scale
-    (Format.pp_print_option (fun ppf g -> Format.fprintf ppf "@,guide %b" g))
-    f.guide
 
 let pp ppf r =
   Format.fprintf ppf "@[<v>@[<v 2>figure@,%a@]" (pp_shaped r.cells)

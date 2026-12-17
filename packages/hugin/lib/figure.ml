@@ -21,7 +21,6 @@ type binding =
       role : ('d, 'r) Role.t;
       ch : ('d, 'r) Channel.t;
       imply : 'd Scale.t option;
-      guide : bool option;
       stack : Stack.offset option;
     }
       -> binding
@@ -97,7 +96,6 @@ let equal_binding (B b) (B b') =
   | Some Type.Equal ->
       Channel.equal b.role.range b.ch b'.ch
       && equal_imply b.imply b'.imply
-      && Option.equal Bool.equal b.guide b'.guide
       && Option.equal equal_offset b.stack b'.stack
 
 let equal_mark (m : mark) (m' : mark) =
@@ -429,7 +427,6 @@ let lower_binding fn ~rank given (B b as bd) =
                 role = far;
                 ch = with_data b.ch far_data;
                 imply = None;
-                guide = None;
                 stack = None;
               }
           in
