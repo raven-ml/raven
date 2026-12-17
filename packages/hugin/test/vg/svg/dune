@@ -8,6 +8,7 @@
   hugin.vg
   hugin.vg.raster
   hugin.vg.svg
+  hugin_test_build
   vg_corpus
   nx
   windtrap)

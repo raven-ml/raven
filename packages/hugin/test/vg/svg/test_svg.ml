@@ -603,13 +603,60 @@ let mapping =
            equal (list string)
              [ Font.subset Font.regular [ glyph 'a'; glyph 'b' ] ]
              (List.map (fun (_, _, bytes) -> bytes) (fonts (runs_ab ()))));
-       test "runs name the family of their font's rule, then sans-serif"
+       test "runs name their font's rule, its own family, then sans-serif"
          (fun () ->
            let s = runs_ab () in
            let family =
-             List.map (fun (f, _, _) -> f ^ ",sans-serif") (fonts s)
+             List.map (fun (f, _, _) -> f ^ ",'Inter',sans-serif") (fonts s)
            in
            equal (list string) (family @ family) (attrs "font-family" s));
+       cases "a family's name is quoted:" ~id:fst
+         [
+           ("A'B\\", "'A\\&apos;B\\\\',sans-serif");
+           ("A\nB", "'A\\a B',sans-serif");
+           ("A\"<B", "'A&quot;&lt;B',sans-serif");
+           ("", "sans-serif");
+         ]
+         (fun (name, names) ->
+           let font =
+             let name = Build.(name_table [ (3, 1, 0x409, 1, utf16 name) ]) in
+             Build.tiny_file
+               ~tables:[ ("name", name) ]
+               [ ""; Build.simple [ Build.square ] ]
+             |> Font.of_string |> Result.get_ok
+           in
+           let s =
+             svg
+               (Picture.glyphs red (P2.v 5. 20.)
+                  (Vg_corpus.typeset ~font "A" 10.))
+           in
+           ends_with ~suffix:("," ^ names) (attr "font-family" s));
+       cases "a run and its font's rule state their weight and slant, for"
+         ~id:(fun (name, _, _, _) -> name)
+         [
+           ("regular", Font.regular, None, None);
+           ("bold", Font.bold, Some "700", None);
+           ("italic", Font.italic, None, Some "italic");
+           ("bold italic", Font.bold_italic, Some "700", Some "italic");
+         ]
+         (fun (_, font, weight, style) ->
+           let s =
+             svg
+               (Picture.glyphs red (P2.v 5. 20.)
+                  (Vg_corpus.typeset ~font "A" 10.))
+           in
+           equal (list string) (Option.to_list weight) (attrs "font-weight" s);
+           equal (list string) (Option.to_list style) (attrs "font-style" s);
+           let rule =
+             let i = Option.get (find_from s 0 "@font-face{") in
+             String.sub s i (String.index_from s i ',' - i)
+           in
+           let states name = function
+             | Some v -> contains ~sub:(Printf.sprintf ";%s:%s;" name v) rule
+             | None -> not_contains ~sub:name rule
+           in
+           states "font-weight" weight;
+           states "font-style" style);
        cases "a font's data URI is" ~id:fst
          [
            ( "font/ttf for TrueType outlines",

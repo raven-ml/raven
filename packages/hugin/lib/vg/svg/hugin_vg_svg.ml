@@ -193,6 +193,29 @@ let define doc id content =
     Buffer.add_string doc.defs content
   end
 
+(* The weight and style of [font], by [set name value]. A weight of 400 and an
+   upright style are the defaults of SVG. *)
+let set_style font set =
+  let weight = Font.weight font in
+  if weight <> 400 then set "font-weight" (string_of_int weight);
+  match Font.slant font with
+  | `Normal -> ()
+  | `Italic -> set "font-style" "italic"
+  | `Oblique -> set "font-style" "oblique"
+
+(* [css_string s] is the characters of [s] within the quotes of a CSS string. *)
+let css_string s =
+  let b = Buffer.create (String.length s) in
+  String.iter
+    (function
+      | ('\'' | '\\') as c ->
+          Buffer.add_char b '\\';
+          Buffer.add_char b c
+      | c when c < ' ' -> Printf.bprintf b "\\%x " (Char.code c)
+      | c -> Buffer.add_char b c)
+    s;
+  Buffer.contents b
+
 (* [family doc font] is the family under which [doc] embeds the subset of [font]
    it shows as text. *)
 let family doc font =
@@ -206,8 +229,11 @@ let family doc font =
       let mime =
         match Font.outlines font with `Truetype -> "ttf" | `Cff -> "otf"
       in
-      Printf.bprintf b
-        "<style>@font-face{font-family:%s;src:url(data:font/%s;base64," f mime;
+      Printf.bprintf b "<style>@font-face{font-family:%s;" f;
+      (* A viewer that finds another weight or style in the rule than in the
+         text emboldens or slants the glyphs itself. *)
+      set_style font (Printf.bprintf b "%s:%s;");
+      Printf.bprintf b "src:url(data:font/%s;base64," mime;
       add_base64 b bytes;
       Buffer.add_string b ")}</style>\n";
       define doc f (Buffer.contents b);
@@ -507,10 +533,17 @@ let glyphs doc b (ctx : Vector.ctx) color at run =
           add_num b d (py i)
         done;
         (* A viewer that does not load the embedded face sets the run at its
-           advances in a sans-serif face rather than its default, often a
-           serif. *)
-        Printf.bprintf b "\" font-family=\"%s,sans-serif\""
-          (family doc (Run.font run));
+           advances in the system's face of the same family, else in a
+           sans-serif one rather than its default, often a serif. *)
+        let font = Run.font run in
+        Printf.bprintf b "\" font-family=\"%s," (family doc font);
+        if Font.family font <> "" then begin
+          Buffer.add_char b '\'';
+          add_text b (css_string (Font.family font));
+          Buffer.add_string b "\',"
+        end;
+        Buffer.add_string b "sans-serif\"";
+        set_style font (Printf.bprintf b " %s=\"%s\"");
         (* The size gets the decimals that keep outlines, which reach [e] ems
            from their origin, within a tenth of the accuracy. *)
         add_attr_num b "font-size"
