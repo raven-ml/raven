@@ -1440,11 +1440,12 @@ let leaves () =
    was, with a zero in [y], or moves it a whole spacing. [y . s] then measures
    no curvature, and where it comes out small the next step is as large as [1 /
    (y . s)]. The direction is the two-loop recursion (Nocedal, 1980) over the
-   pairs with [rho = 1 / (y . s)], a pair whose curvature is not positive (an
-   empty slot, a rejected pair) entering neither loop, and the initial inverse
-   Hessian scaled by [(s . y) / (y . y)] of the newest pair that enters. Its
-   scalars are at the compute dtype every float leaf shares, so the step traces
-   under jit. *)
+   pairs with [rho = 1 / (y . s)], and the initial inverse Hessian scaled by [(s
+   . y) / (y . y)] of the newest pair that enters. A pair enters neither loop
+   where one of the two is not positive and finite: an empty slot, a rejected
+   pair, and one so small or so large that its products underflow or overflow,
+   as pairs do once a run has converged. Its scalars are at the compute dtype
+   every float leaf shares, so the step traces under jit. *)
 let lbfgs_step p ~lr grads st =
   let fn = "Vega.lbfgs_step" in
   let lr = rate_at fn "lr" lr st.step in
@@ -1505,8 +1506,14 @@ let lbfgs_step p ~lr grads st =
       let slot m = Nx.get [ i ] m in
       let s = Nx.Ptree.map flat (fun _ m -> slot m) s
       and y = if i = 0 then diff else Nx.Ptree.map flat (fun _ m -> slot m) y in
-      let ys = dot y s in
-      (s, y, Nx.where (Nx.greater_s ys 0.0) (Nx.recip ys) (Nx.zeros_like ys))
+      let rho = Nx.recip (dot y s) in
+      let scale = Nx.recip (Nx.mul rho (dot y y)) in
+      (* [y . y] is never negative, so a [scale] that is positive and finite has
+         a [rho] that is. *)
+      let enters =
+        Nx.logical_and (Nx.greater_s scale 0.0) (Nx.less_s scale Float.infinity)
+      in
+      (s, y, Nx.where enters rho (Nx.zeros_like rho), scale)
     in
     let pairs = Array.init history pair in
     (* A pair enters a loop where its [rho] is positive and is selected out
@@ -1516,10 +1523,10 @@ let lbfgs_step p ~lr grads st =
       let c = Nx.greater_s rho 0.0 in
       Nx.Ptree.map2 flat (fun _ a b -> Nx.where c a b) (update x) x
     in
-    let alphas = Array.map (fun (_, _, rho) -> Nx.zeros_like rho) pairs in
+    let alphas = Array.map (fun (_, _, rho, _) -> Nx.zeros_like rho) pairs in
     let q = ref g in
     for i = 0 to history - 1 do
-      let s, y, rho = pairs.(i) in
+      let s, y, rho, _ = pairs.(i) in
       alphas.(i) <- Nx.mul rho (dot s !q);
       q := enters rho (Nx.Ptree.axpy flat (Nx.neg alphas.(i)) y) !q
     done;
@@ -1528,17 +1535,16 @@ let lbfgs_step p ~lr grads st =
        curvature the older pairs measured. *)
     let gamma = ref (Nx.ones_like alphas.(0)) in
     for i = history - 1 downto 0 do
-      let _, y, rho = pairs.(i) in
-      gamma :=
-        Nx.where (Nx.greater_s rho 0.0) (Nx.recip (Nx.mul rho (dot y y))) !gamma
+      let _, _, rho, scale = pairs.(i) in
+      gamma := Nx.where (Nx.greater_s rho 0.0) scale !gamma
     done;
     let r = ref (Nx.Ptree.scale flat !gamma !q) in
     for i = history - 1 downto 0 do
-      let s, y, rho = pairs.(i) in
+      let s, y, rho, _ = pairs.(i) in
       let beta = Nx.mul rho (dot y !r) in
       r := enters rho (Nx.Ptree.axpy flat (Nx.sub alphas.(i) beta) s) !r
     done;
-    let _, _, rho0 = pairs.(0) in
+    let _, _, rho0, _ = pairs.(0) in
     (!r, Nx.greater_s rho0 0.0)
   in
   let r, accepted = if float64 then run F64 else run F32 in

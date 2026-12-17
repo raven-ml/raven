@@ -1400,6 +1400,35 @@ let test_lbfgs_scales_by_an_accepted_pair () =
   in
   equal (array (float 1e-15)) [| -0.002; -0.003 |] (Nx.to_array st'.params)
 
+(* A pair whose curvature is positive leaves no trace where float32 cannot hold
+   what the recursion divides by it: the step is [-lr * g], as from an empty
+   history. The parameters are one element, so [y . s] and [y . y] are products
+   of two numbers. *)
+let unheld_scales =
+  cases "a pair whose scales float32 cannot hold enters no direction"
+    ~id:(fun (name, _, _) -> name)
+    [
+      ("1 / (y . s) overflows", 0x1p-70, 0x1p-70);
+      ("y . y is zero", 1.0, 0x1p-80);
+      ("y . y is infinite", 0x1p-60, 0x1p70);
+    ]
+    (fun (_, s, y) ->
+      let x v = Nx.create Nx.float32 [| 1 |] [| v |]
+      and memory v = Nx.create Nx.float32 [| 2; 1 |] [| v; 0.0 |] in
+      let st =
+        {
+          Vega.params = x 0.0;
+          grads = x 0.0;
+          s = memory s;
+          y = memory 0.0;
+          newest = Nx.scalar Nx.int64 0L;
+          step = Nx.scalar Nx.int32 1l;
+        }
+      in
+      let st' = Vega.lbfgs_step Nx.Ptree.tensor ~lr:(Vega.rate 0.5) (x y) st in
+      equal (array float_exact) [| -0.5 *. y |] (Nx.to_array st'.params);
+      equal ~msg:"newest" int64 0L (Nx.item [] st'.newest))
+
 (* A pair the gradient completes without positive curvature never enters the
    memory: the step from a state holding it as its pending pair is, bit for bit,
    the step from the same state whose pending slot is empty, a memory that never
@@ -1585,6 +1614,7 @@ let () =
                test_lbfgs_newton;
              test "the newest accepted pair scales the inverse Hessian"
                test_lbfgs_scales_by_an_accepted_pair;
+             unheld_scales;
              test "inner products are float32 when a leaf is not float64"
                test_lbfgs_float32_products;
            ];
