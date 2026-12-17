@@ -1032,28 +1032,88 @@ maps modules and training loops.
 Reinforcement learning as values over nx.
 
 We rewrote `fehu` for beta1, and no alpha3 program builds against it. In
-alpha3 an environment was an object stepped from OCaml, so it could not be
-batched, compiled or placed on a device. Now an environment is a record of two
-pure functions, a reset and a step, and a lane steps one through its episodes,
-restarting it in the step that ends one. A lane is an `Nx.Ptree` structure, so
-`Rune.vmap` steps many lanes, `Rune.scan` steps them over time and `Rune.jit`
-compiles the rollout for any device set. Every draw is addressed by the
-lane's key, its episode and its step, so a lane's rows are the same alone,
-among many lanes, in segments and compiled.
+alpha3 an environment was a handle over mutable state, stepped from OCaml one
+call at a time, and `Vec_env` stepped a list of them in turn. Now an
+environment is a record of two pure functions, a reset and a step, and a lane
+steps one through its episodes and restarts it in the step that ends one. A
+lane is an `Nx.Ptree` structure, so `Rune.vmap` steps many lanes, `Rune.scan`
+steps them over time and `Rune.jit` compiles the rollout. Stepping lanes on a
+device set other than the host's is untested. Every draw is addressed by the
+lane's key, its episode and its step, so a lane meets the same initial states
+and noise alone or among many lanes, and in one rollout or several. `fehu`
+still depends on `nx` alone.
 
-- A row records termination and a cut at a length limit apart, and
-  `Fehu.Return` computes λ-returns and V-trace from rows as segmented scans,
-  bootstrapping at a cut and never across an episode's end.
+CartPole, MountainCar, GridWorld and RandomWalk keep their dynamics and the
+meaning of their actions. After the port in the next list, these calls build
+and compute something other than the alpha3 calls they replace:
+
+- The environments cut no episode, where alpha3 cut CartPole's at 500 steps
+  and the others' at 200. Pass `Fehu.Lane.start ~limit:500` for CartPole and
+  `~limit:200` for the others.
+- `Fehu_envs.Cart_pole` rewards 1 on the step that terminates, where alpha3
+  gave 0, so an episode that terminates after n steps scores n instead of
+  n − 1. Subtract 1 from the reward where the row's `discount` is 0.
+- `Cart_pole` and `Mountain_car` draw their initial states from the lane's
+  keys and step in float32, where alpha3 drew from the `Nx.Rng` scope and
+  stepped in OCaml floats, so the same actions reach other states. Neither has
+  a float64 variant.
+- An environment that draws without a key, as alpha3's resets did with
+  `Nx.rand`, raises `Invalid_argument`, since a lane runs it in a scope that
+  gives no keys. Draw from the key that `reset` and `step` take.
+- `Fehu.Return.lambda ~lambda:1.`, which replaces `Gae.returns`, bootstraps
+  from `~next_value` a cut row and a rollout's last row that did not
+  terminate, where alpha3 added nothing after them. At `~gamma:0.9`, two rows
+  of reward 1, the second cut, with next values of 10 give 10 and 10, where
+  alpha3 gave 1.9 and 1. Zeros as `~next_value` give alpha3's returns.
+
+The changes most ported code meets:
+
+- `Env.create ~observation_space ~action_space ~reset ~step ()` is a record
+  `{ Fehu.Env.reset; step; walk_state; walk_observation }`, whose `step` maps
+  a key, a state and an action to the next state, its observation, a rank-0
+  reward and whether it terminated. What alpha3 put in `info` goes in the
+  observation.
+- `Env.reset env ()` and `Env.step env a` are `Fehu.Lane.start env key` and
+  `Fehu.Lane.step env lane a`, which returns the next lane and a row. alpha3's
+  `terminated` is the row's `discount` at 0, and `terminated || truncated` its
+  `last`. `Env.time_limit ~max_episode_steps:n` is `Fehu.Lane.start ~limit:n`.
+- `Space`, `Info`, `Value` and `Render` are gone. A discrete action is a
+  rank-0 int64, where alpha3 took int32, and an environment's module exports
+  the number of actions, as `Fehu_envs.Cart_pole.actions`. A wrapper is a
+  record built from another, such as `{ env with step = … }`.
+- `Vec_env.create` is `Rune.vmap` of `Fehu.Lane.step` over lanes started from
+  the rows of `Nx.Rng.split_batch`, and its `"final_observation"` is the row's
+  `next_observation`. `Collect.rollout` is `Rune.scan` of that step, which
+  gives rows of shape `[T; N; …]`.
+- `Buffer` is `Fehu.Replay`, a ring of `[capacity; lanes; …]` arrays that
+  `add` returns updated. `sample` is `Replay.uniform ~window:1` then `take`.
+- `Gae.compute` is `Fehu.Return.lambda`, which gives the returns, and the
+  advantages are the returns minus the values. Its `~next_value` is the value
+  of each row's own `next_observation`. `Gae.normalize` is gone.
+- `Eval.run` is `Fehu.Lane.first_episodes` of lanes just started with
+  `~limit` and stepped at least `limit` times.
+- `Fehu_envs.Cartpole.make ()` is `Fehu_envs.Cart_pole.env`, and each other
+  `make ()` is its module's `env`. GridWorld's observation is the cell
+  `row * 5 + column`, a rank-0 int64, where alpha3 gave int32 `[row; col]`.
+  `fehu` needs OCaml 5.5.
+
+New:
+
+- `Fehu.Return` computes λ-returns and V-trace from rows as segmented scans.
+  Its functions bootstrap at a cut and read nothing past an episode's end.
 - `Fehu.Replay` keeps the last rows of each lane in a ring and draws windows
-  of consecutive rows from it, uniformly or by priority.
+  of consecutive rows from it, uniformly or by the program's priorities
+  through `Nx.inverse_cdf`. A ring and its draws are arrays, so they go
+  through `Rune.jit`.
 - `Fehu.Pool` steps simulators with effects, such as a C library, as lanes,
-  with a lane's bookkeeping and keys.
-- Spaces, wrappers, vectorised environments and the trajectory collector are
-  gone: an action is an array, a wrapper is a record built from another, and
-  a batch of environments is `Rune.vmap` over lanes.
-- `fehu.envs` holds CartPole, MountainCar, GridWorld, RandomWalk and
-  Pendulum. The examples carry the algorithms, from REINFORCE, DQN with
-  prioritised replay and PPO to IMPALA and SAC, each learning to a threshold.
+  with a lane's bookkeeping and keys. A pool's arrays lie on the host, and one
+  domain uses it at a time.
+- `Fehu_envs.Pendulum`, Gymnasium's Pendulum-v1, never terminates, so its
+  lanes need a limit (Gymnasium's is 200).
+- The examples carry the algorithms, from REINFORCE, DQN with prioritised
+  replay and PPO to IMPALA and SAC. Each learns from key 0 to the threshold its
+  header states, and `dune build @learn` in `packages/fehu` fails when one
+  stays below it.
 
 The [guide](https://github.com/raven-ml/raven/blob/main/packages/fehu/doc/index.md)
 steps a first lane call by call, and
