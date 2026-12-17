@@ -5,7 +5,7 @@ synopsis: "Declarative plotting and visualization for OCaml"
 description: "Composable, beautiful-by-default plotting built on Nx."
 maintainer: ["Thibaut Mattio <thibaut.mattio@gmail.com>"]
 authors: ["Thibaut Mattio <thibaut.mattio@gmail.com>"]
-license: "ISC"
+license: "ISC AND OFL-1.1"
 tags: ["visualization" "plotting" "charts" "data-science" "graphics"]
 homepage: "https://github.com/raven-ml/raven"
 doc: "https://raven-ml.dev/docs/"
