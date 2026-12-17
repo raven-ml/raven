@@ -182,6 +182,17 @@ let is_default_ignorable u =
     || (0x1D173 <= c && c <= 0x1D17A)
     || (0xE0000 <= c && c <= 0xE0FFF)
 
+(* The blocks of combining marks: Combining Diacritical Marks, its Extended and
+   Supplement blocks, Combining Diacritical Marks for Symbols and Combining Half
+   Marks. *)
+let is_mark u =
+  let c = Uchar.to_int u in
+  (0x0300 <= c && c <= 0x036F)
+  || (0x1AB0 <= c && c <= 0x1AFF)
+  || (0x1DC0 <= c && c <= 0x1DFF)
+  || (0x20D0 <= c && c <= 0x20FF)
+  || (0xFE20 <= c && c <= 0xFE2F)
+
 module Layout = struct
   type halign = [ `Left | `Center | `Right ]
   type valign = [ `Top | `Cap | `Middle | `Baseline | `Bottom ]
@@ -230,7 +241,8 @@ module Layout = struct
   (* Setting characters
 
      A glyph item is a character set in a face, with its size [s] and its
-     baseline [e] above the line's. *)
+     baseline [e] above the line's. A mark stands on the item [base], [dx] right
+     of its origin, at its size; [base] is [-1] for any other item. *)
 
   type item = {
     u : Uchar.t;
@@ -238,10 +250,29 @@ module Layout = struct
     glyph : Font.glyph;
     s : float;
     e : float;
+    base : int;
+    dx : float;
     color : Color.t option;
   }
 
   let is_space it = Uchar.to_int it.u = 0x20
+
+  (* Marks
+
+     [stand ~top ~depth b bb m mb] is the shift, in em, that puts a mark of face
+     [m] and ink [mb] on a base of face [b] and ink [bb] whose marks so far
+     reach [top] above and [depth] below the baseline: over the middle of its
+     ink, clear of the marks, and along the base's slant. *)
+  let stand ~top ~depth b bb m mb =
+    let xh = Font.x_height m in
+    let up =
+      if Box2.miny mb > xh /. 2. then top -. xh
+      else if Box2.maxy mb < 0. then 0. -. Float.max 0. depth
+      else 0.
+    in
+    let bm = Box2.mid bb and mm = Box2.mid mb in
+    let lean = Float.tan (0. -. Font.italic_angle b) in
+    (P2.x bm -. P2.x mm +. (lean *. (P2.y mm +. up -. P2.y bm)), up)
 
   (* The items of [text], the end of each of its paragraphs (the lines that
      newlines end) in order, and the characters no face has. *)
@@ -255,6 +286,9 @@ module Layout = struct
     in
     let items = Dynarray.create () and ends = ref [] and missing = ref [] in
     let after_cr = ref false in
+    (* The reach of the last base and its marks, above and below the baseline,
+       in em. *)
+    let top = ref 0. and depth = ref 0. in
     let set st s e u =
       let r = ranking st in
       let rec find i =
@@ -269,7 +303,41 @@ module Layout = struct
           | g -> (r.(i), g)
       in
       let face, glyph = find 0 in
-      Dynarray.add_last items { u; face; glyph; s; e; color = st.color }
+      let ink = Font.ink faces.(face) glyph and n = Dynarray.length items in
+      let starts_line =
+        match !ends with [] -> n = 0 | last :: _ -> n = last
+      in
+      (* The item a mark stands on, its ink and the mark's. *)
+      let base =
+        if starts_line || glyph = 0 || not (is_mark u) then None
+        else
+          let p = Dynarray.get items (n - 1) in
+          let i = if p.base >= 0 then p.base else n - 1 in
+          let b = Dynarray.get items i in
+          match (Font.ink faces.(b.face) b.glyph, ink) with
+          | Some bb, Some mb when not (is_mark b.u) -> Some (i, b, bb, mb)
+          | _ -> None
+      in
+      let color = st.color in
+      let reach ~up (b : Box2.t) =
+        top := Float.max !top (Box2.maxy b +. up);
+        depth := Float.max !depth (0. -. (Box2.miny b +. up))
+      in
+      Dynarray.add_last items
+        (match base with
+        | None ->
+            top := neg_infinity;
+            depth := neg_infinity;
+            Option.iter (reach ~up:0.) ink;
+            { u; face; glyph; s; e; base = -1; dx = 0.; color }
+        | Some (base, b, bb, mb) ->
+            let dx, up =
+              stand ~top:!top ~depth:!depth faces.(b.face) bb faces.(face) mb
+            in
+            reach ~up mb;
+            let s = b.s in
+            let e = b.e +. (up *. s) in
+            { u; face; glyph; s; e; base; dx = dx *. s; color })
     in
     let span { chars; style = st } =
       let s = st.k *. size and e = st.d *. size in
@@ -296,57 +364,78 @@ module Layout = struct
     ends := Dynarray.length items :: !ends;
     (Dynarray.to_array items, List.rev !ends, List.rev !missing)
 
+  (* Setting a line
+
+     [set faces items xs ends lo hi] sets the paragraph [items.(lo)] to
+     [items.(hi - 1)] on one line: [xs] takes the origin of each item and [ends]
+     the end of the text up to it. *)
+  let set faces items xs ends lo hi =
+    let kerning i it =
+      if i < 0 then 0.
+      else
+        let p = items.(i) in
+        if p.face = it.face && Float.equal p.s it.s && Float.equal p.e it.e then
+          Font.kerning faces.(it.face) p.glyph it.glyph *. it.s
+        else 0.
+    in
+    (* [prev] is the last item before [i] that stands on no other, [-1] for
+       none. *)
+    let rec row i prev pen =
+      if i < hi then begin
+        let it = items.(i) in
+        if it.base >= 0 then begin
+          xs.(i) <- xs.(it.base) +. it.dx;
+          ends.(i) <- pen;
+          row (i + 1) prev pen
+        end
+        else begin
+          xs.(i) <- pen +. kerning prev it;
+          ends.(i) <- xs.(i) +. (Font.advance faces.(it.face) it.glyph *. it.s);
+          row (i + 1) i ends.(i)
+        end
+      end
+    in
+    row lo (-1) 0.
+
   (* Breaking lines *)
 
   type line = { first : int; last : int; w : float }
 
-  (* [break faces width items xs lo hi add] calls [add] on the lines of the
-     paragraph [items.(lo)] to [items.(hi - 1)], each as the items it draws and
-     its width, and sets the x of those items from their line's start in
-     [xs]. *)
-  let break faces width items xs lo hi add =
-    let advance it = Font.advance faces.(it.face) it.glyph *. it.s in
-    let next_pen it pen j =
-      if j = hi then pen
-      else
-        let it' = items.(j) in
-        if
-          it.face = it'.face && Float.equal it.s it'.s && Float.equal it.e it'.e
-        then pen +. (Font.kerning faces.(it.face) it.glyph it'.glyph *. it.s)
-        else pen
+  (* [break width items xs ends lo hi add] calls [add] on the lines of the
+     paragraph [items.(lo)] to [items.(hi - 1)], set on one line by {!set}, each
+     as the items it draws and its width. *)
+  let break width items xs ends lo hi add =
+    let line first last =
+      let w = if last = first then 0. else ends.(last - 1) -. xs.(first) in
+      { first; last; w }
     in
-    let rec line first = scan first first 0. first 0. (-1) first 0.
-    (* The line from [first] has its items before [i] placed, its glyphs ending
-       at [last] with width [w], and its last end point that fitted at [fit],
-       [-1] for none, where its glyphs ended at [fit_last] with width
-       [fit_w]. *)
-    and scan first i pen last w fit fit_last fit_w =
-      if i = hi then
-        if w <= width || fit < 0 then add { first; last; w }
-        else begin
-          add { first; last = fit_last; w = fit_w };
-          line fit
-        end
-      else begin
-        let it = items.(i) in
-        xs.(i) <- pen;
-        let after = pen +. advance it in
-        let last, w = if is_space it then (last, w) else (i + 1, after) in
-        let j = i + 1 in
-        if j < hi && is_space it && (not (is_space items.(j))) && last > lo then
-          if w <= width then scan first j (next_pen it after j) last w j last w
-          else if fit < 0 then begin
-            add { first; last; w };
-            line j
-          end
-          else begin
-            add { first; last = fit_last; w = fit_w };
-            line fit
-          end
-        else scan first j (next_pen it after j) last w fit fit_last fit_w
+    (* The line from [first] has its glyphs before [i] end at [last], and its
+       last end point that fitted at [fit], [-1] for none, where they ended at
+       [fit_last]. *)
+    let rec scan first i last fit fit_last =
+      let l = line first last in
+      let at_end = i = hi in
+      let at_break =
+        (not at_end) && i > first && last > lo
+        && is_space items.(i - 1)
+        && not (is_space items.(i))
+      in
+      if (at_end || at_break) && l.w > width && fit >= 0 then begin
+        add (line first fit_last);
+        scan fit fit fit (-1) fit
       end
+      else if at_end then add l
+      else if at_break && l.w > width then begin
+        add l;
+        scan i i i (-1) i
+      end
+      else
+        let fit, fit_last = if at_break then (i, last) else (fit, fit_last) in
+        scan first (i + 1)
+          (if is_space items.(i) then last else i + 1)
+          fit fit_last
     in
-    line lo
+    scan lo lo lo (-1) lo
 
   (* Layouts *)
 
@@ -354,8 +443,8 @@ module Layout = struct
     if not (Float.is_finite x) then err "%s is not finite" what
 
   (* [place faces items xs ~x ~y i j] is the run of the items from [i] up to [j]
-     excluded, on a line that starts at [x] with its baseline at [y], and the
-     run's ink. *)
+     excluded, where [xs] starts at [x], with the line's baseline at [y], and
+     the run's ink. *)
   let place faces items xs ~x ~y i j =
     let it = items.(i) in
     let n = j - i in
@@ -395,11 +484,13 @@ module Layout = struct
     if not (width >= 0.) then err "width %s is negative or nan" (Float_print.g width);
     let items, ends, missing = items faces ~size text in
     let xs = Array.make (Array.length items) 0. in
+    let item_ends = Array.make (Array.length items) 0. in
     let lines = Dynarray.create () in
     let rec paragraphs lo = function
       | [] -> ()
       | hi :: ends ->
-          break faces width items xs lo hi (Dynarray.add_last lines);
+          set faces items xs item_ends lo hi;
+          break width items xs item_ends lo hi (Dynarray.add_last lines);
           paragraphs hi ends
     in
     paragraphs 0 ends;
@@ -412,11 +503,13 @@ module Layout = struct
     Array.iteri
       (fun l { first; last; _ } ->
         for i = first to last - 1 do
-          let { face; s; e; _ } = items.(i) in
-          let f = faces.(face) in
-          ascent.(l) <- Float.max ascent.(l) ((Font.ascent f *. s) +. e);
-          descent.(l) <- Float.max descent.(l) ((Font.descent f *. s) -. e);
-          if l = 0 && e = 0. then cap_size := Float.max !cap_size s
+          let { face; s; e; base; _ } = items.(i) in
+          if base < 0 then begin
+            let f = faces.(face) in
+            ascent.(l) <- Float.max ascent.(l) ((Font.ascent f *. s) +. e);
+            descent.(l) <- Float.max descent.(l) ((Font.descent f *. s) -. e);
+            if l = 0 && e = 0. then cap_size := Float.max !cap_size s
+          end
         done)
       lines;
     let cap = Font.cap_height p *. if !cap_size > 0. then !cap_size else size in
@@ -450,6 +543,7 @@ module Layout = struct
           | `Center -> 0. -. (w /. 2.)
           | `Right -> 0. -. w
         in
+        let x0 = if first < last then xs.(first) else 0. in
         let y = dy -. baselines.(l) in
         let top = y +. ascent.(l) and bottom = y -. descent.(l) in
         List.iter (finite "a line's box") [ x; x +. w; top; bottom ];
@@ -457,8 +551,11 @@ module Layout = struct
         maxx := Float.max !maxx (x +. w);
         miny := Float.min !miny bottom;
         maxy := Float.max !maxy top;
+        (* A mark is a run of its own: a viewer of SVG places the marks inside a
+           run itself, whatever the run says. *)
         let same it it' =
-          it'.face = it.face && Float.equal it'.s it.s && Float.equal it'.e it.e
+          it.base < 0 && it'.base < 0 && it'.face = it.face
+          && Float.equal it'.s it.s && Float.equal it'.e it.e
           && (it'.color == it.color
              || Option.equal Color.equal it'.color it.color)
         in
@@ -468,7 +565,7 @@ module Layout = struct
             while !j < last && same items.(i) items.(!j) do
               incr j
             done;
-            let placed, b = place faces items xs ~x ~y i !j in
+            let placed, b = place faces items xs ~x:(x -. x0) ~y i !j in
             Dynarray.add_last runs placed;
             Option.iter
               (fun b ->

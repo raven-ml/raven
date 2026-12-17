@@ -110,8 +110,8 @@ module Layout : sig
       glyph and the text is set as if it were absent.
 
       Faces are not synthesized and characters are not shaped: each is drawn
-      with the one glyph its face maps it to, left to right in text order, a
-      combining mark as a character of its own.
+      with the one glyph its face maps it to, left to right in text order. A
+      combining mark stands on the character before it ({!section-marks}).
 
       {1:lines Lines}
 
@@ -135,12 +135,12 @@ module Layout : sig
       A character of size factor [k] and shift [d] in a layout of size [size] is
       set at size [s = k *. size] with its baseline [e = d *. size] above the
       line's. A line's first glyph has its origin at the line's start, and each
-      next one is advanced by the previous glyph's
-      {!Hugin_font.Font.advance} times its size, plus, between glyphs of
-      one face, size and shift, their {!Hugin_font.Font.kerning} times that
-      size. A line's width is the advance of its glyphs. Consecutive glyphs of
-      one face, size, shift and colour form one run, whose origin is its first
-      glyph's.
+      next one is advanced by the previous glyph's {!Hugin_font.Font.advance}
+      times its size, plus, between glyphs of one face, size and shift, their
+      {!Hugin_font.Font.kerning} times that size. A line's width is the advance
+      of its glyphs. Consecutive glyphs of one face, size, shift and colour form
+      one run, whose origin is its first glyph's. {!section-marks} says where a
+      mark is placed.
 
       A glyph of face [f] reaches [Font.ascent f *. s +. e] above the line's
       baseline and [Font.descent f *. s -. e] below it. A line's {e ascent} and
@@ -150,6 +150,36 @@ module Layout : sig
       [e = 0.], or [Font.cap_height p *. size] if there is none. Each next
       line's baseline lies below the previous one by the previous descent,
       [Font.line_gap p *. size] and its own ascent.
+
+      {1:marks Marks}
+
+      A {e mark} is a character of one of Unicode's blocks of combining marks:
+      Combining Diacritical Marks (U+0300 to U+036F), their Extended (U+1AB0 to
+      U+1AFF) and Supplement (U+1DC0 to U+1DFF) blocks, Combining Diacritical
+      Marks for Symbols (U+20D0 to U+20FF) and Combining Half Marks (U+FE20 to
+      U+FE2F). Its {e base} is the nearest character before it on its line that
+      is not a mark, if only marks lie between them and the base's glyph has
+      ink. A mark without a base, and one that no face has, is set as any
+      character is.
+
+      A mark with a base is drawn with the glyph of its own best-ranked face, at
+      its base's size and shift, in a run of its own: [v "x\u{0302}"] is x̂. It
+      moves no other glyph. The characters around it advance and kern as
+      neighbours, and it adds nothing to its line's width, ascent, descent or
+      cap height, so it counts toward {!ink} alone.
+
+      The mark is placed from the ink boxes ({!Hugin_font.Font.ink}) of its
+      glyph and its base's, in em. Let [top] and [depth] be how far the ink of
+      the base and of its marks placed so far reaches above and below the
+      baseline, and [xh] the x-height of the mark's face
+      ({!Hugin_font.Font.x_height}).
+      - A mark whose ink lies above [xh /. 2.] moves up by [top -. xh], down if
+        that is negative.
+      - A mark whose ink lies below the baseline moves down by [max 0. depth].
+      - Any other mark keeps its height.
+      - The middle of the mark's ink goes over the middle of the base's, then
+        right by [tan (-. Font.italic_angle f)], for the base's face [f], times
+        the height of the former above the latter.
 
       {1:alignment Alignment}
 

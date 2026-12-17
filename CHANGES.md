@@ -580,7 +580,8 @@ New:
   Sans Math, cover Latin, Greek and mathematical notation, without Cyrillic or
   CJK. A title or tick label holding a character no face has raises
   `Invalid_argument`, and a category label draws it as a box with a warning.
-  `Font.of_file` loads another face for `Theme.v ~fonts`.
+  `Font.of_file` loads another face for `Theme.v ~fonts`. A combining accent
+  stands on the letter before it, so `"σ\u{0302}"` draws σ̂.
 - `Hugin.pp_with ~id` replaces the earlier display of `id` in a notebook cell,
   so a figure printed in a loop redraws in place. `resolve`, `layout` and
   `draw`, the stages `save` runs, each reuse their previous output (`?prev`).

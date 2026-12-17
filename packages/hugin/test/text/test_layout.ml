@@ -72,18 +72,17 @@ let texts l = List.map (fun (_, _, r) -> Run.text r) (runs l)
 
 type glyph = { font : Font.t; id : Font.glyph; x : float; y : float; s : float }
 
-let glyphs l =
-  List.concat_map
-    (fun (_, at, r) ->
-      List.init (Run.length r) (fun i ->
-          {
-            font = Run.font r;
-            id = Run.glyph r i;
-            x = P2.x at +. Run.x r i;
-            y = P2.y at +. Run.y r i;
-            s = Run.size r;
-          }))
-    (runs l)
+let run_glyphs (_, at, r) =
+  List.init (Run.length r) (fun i ->
+      {
+        font = Run.font r;
+        id = Run.glyph r i;
+        x = P2.x at +. Run.x r i;
+        y = P2.y at +. Run.y r i;
+        s = Run.size r;
+      })
+
+let glyphs l = List.concat_map run_glyphs (runs l)
 
 let fonts_of ~fonts t = List.map (fun g -> g.font) (glyphs (lay ~fonts t))
 let xs l = List.map (fun g -> g.x) (glyphs l)
@@ -379,9 +378,6 @@ let faces =
       test "a missing character is in the text of its run" (fun () ->
           equal (list string) [ "x\u{4E2D}y" ]
             (texts (lay (Text.v "x\u{4E2D}y"))));
-      test "a combining mark is set as a character of its own" (fun () ->
-          let l = lay ~fonts:[ face [ 0x65; 0x301 ] ] (Text.v "e\u{0301}") in
-          equal (list close) [ 0.; 5. ] (xs l));
       test "right-to-left characters are placed left to right" (fun () ->
           let l =
             lay ~fonts:[ face [ 0x5D0; 0x5D1 ] ] (Text.v "\u{05D0}\u{05D1}")
@@ -481,9 +477,9 @@ let ignorables =
               ~fonts:[ Lazy.force edges_face ]
               (Text.v (enc [ 0x61; c; 0x61 ]))
           in
-          equal (list string)
-            [ (if hidden then "aa" else enc [ 0x61; c; 0x61 ]) ]
-            (texts l));
+          equal string
+            (if hidden then "aa" else enc [ 0x61; c; 0x61 ])
+            (String.concat "" (texts l)));
       test "a soft hyphen a face draws is set as absent" (fun () ->
           let soft = face [ 0x61; 0x62; 0xAD ] in
           equal layout_w
@@ -701,8 +697,11 @@ let seam_law (a, b) =
 let wide t = Box2.w (box (lay t))
 let sized t = List.map (fun g -> (g.s, g.y)) (glyphs (lay t))
 
-let no_newlines =
-  List.filter (fun p -> not (List.exists is_newline (decode p))) pieces
+(* Characters set one after the other on one line. *)
+let in_a_row =
+  List.filter
+    (fun p -> p <> "\u{0302}" && not (List.exists is_newline (decode p)))
+    pieces
 
 (* What a run shares with its glyphs: a face, a size, a baseline and a
    colour. *)
@@ -904,10 +903,157 @@ let placing =
              (runs (lay ~width:30. (text t))));
        prop "the runs of a line are contiguous and maximal"
          ~examples:[ several_runs ]
-         (gen_tree ~pieces:no_newlines ())
+         (gen_tree ~pieces:in_a_row ())
          contiguous;
      ]
     @ line_metrics)
+
+(* Marks *)
+
+let bundled = Font.[ regular; bold; italic; bold_italic; math ]
+
+(* Marks whose ink lies above the letters and below the baseline in the bundled
+   faces: the hat, dot, acute, tilde, bar and arrow, and the dot and bar. *)
+let above = [ 0x0302; 0x0307; 0x0301; 0x0303; 0x0304; 0x20D7 ]
+let below = [ 0x0323; 0x0331 ]
+let is_mark c = List.mem c above || List.mem c below
+
+(* [accent marks t] is [t] with [marks] after each character of it that has ink
+   in the bundled faces. *)
+let rec accent marks = function
+  | Str s ->
+      let mark c =
+        let inked f =
+          let g = Font.glyph f (u c) in
+          g <> 0 && Option.is_some (Font.ink f g)
+        in
+        if List.exists inked bundled then c :: marks else [ c ]
+      in
+      Str (enc (List.concat_map mark (decode s)))
+  | Cat ts -> Cat (List.map (accent marks) ts)
+  | Style (st, t) -> Style (st, accent marks t)
+
+let no_marks = List.filter (( <> ) "\u{0302}") pieces
+
+let unmoved_law (marks, (t, width)) =
+  let l = lay ~fonts:bundled ~width (text t) in
+  let l' = lay ~fonts:bundled ~width (text (accent marks t)) in
+  let marked (_, _, r) = List.exists is_mark (decode (Run.text r)) in
+  cover "a mark on a line of several"
+    (List.exists marked (runs l') && List.length (runs l) > 1);
+  equal box_w (box l) (box l');
+  let place g = ((g.font, g.id), (g.x, g.y, g.s)) in
+  let unmarked =
+    List.filter (fun run -> not (marked run)) (runs l')
+    |> List.concat_map run_glyphs
+  in
+  equal
+    (list (pair (pair font_w int) (triple close close close)))
+    (List.map place (glyphs l))
+    (List.map place unmarked)
+
+(* The ink of the run [(_, at, r)], on the page. *)
+let run_ink (_, at, r) =
+  let b = Option.get (Run.bounds r) in
+  Box2.of_pts
+    (P2.v (P2.x at +. Box2.minx b) (P2.y at +. Box2.miny b))
+    (P2.v (P2.x at +. Box2.maxx b) (P2.y at +. Box2.maxy b))
+
+let letters =
+  List.init 26 (fun i -> Char.code 'a' + i)
+  @ List.init 26 (fun i -> Char.code 'A' + i)
+  @ List.init 25 (fun i -> 0x3B1 + i)
+
+(* A letter in one of the four styles with one to three marks, against the rule
+   of the marks section: along the slant of the base, over its middle, and clear
+   of it and of the marks before. *)
+let stands_law ((bold, italic), (letter, marks)) =
+  let style t =
+    let t = if bold then Text.bold t else t in
+    if italic then Text.italic t else t
+  in
+  let l =
+    lay ~fonts:bundled ~size:100. (style (Text.v (enc (letter :: marks))))
+  in
+  match runs l with
+  | [] -> fail "no run"
+  | ((_, _, r) as base) :: on ->
+      equal (list string)
+        (List.map (fun c -> enc [ c ]) marks)
+        (List.map (fun (_, _, r) -> Run.text r) on);
+      cover "two marks above"
+        (List.length (List.filter (fun c -> List.mem c above) marks) > 1);
+      cover "a slanted base" italic;
+      let slant = Float.tan (-.Font.italic_angle (Run.font r)) in
+      let b = run_ink base in
+      ignore
+        (List.fold_left2
+           (fun cluster c mark ->
+             let m = run_ink mark in
+             let mid, at = (Box2.mid b, Box2.mid m) in
+             equal (float 1e-9)
+               (P2.x mid +. (slant *. (P2.y at -. P2.y mid)))
+               (P2.x at);
+             if List.mem c above then
+               at_least float_exact ~than:(Box2.maxy cluster) (Box2.miny m)
+             else at_most float_exact ~than:(Box2.miny cluster) (Box2.maxy m);
+             Box2.union cluster m)
+           b marks on)
+
+let marks =
+  group "marks"
+    [
+      prop "move no other glyph and add nothing to the box"
+        (Gen.pair
+           (Gen.list ~size:(Gen.int_range 1 2) (Gen.of_list (above @ below)))
+           (Gen.pair (gen_tree ~pieces:no_marks ()) widths))
+        unmoved_law;
+      prop "stand over the middle of their base and clear its ink"
+        (Gen.pair
+           (Gen.pair Gen.bool Gen.bool)
+           (Gen.pair (Gen.of_list letters)
+              (Gen.list ~size:(Gen.int_range 1 3) (Gen.of_list (above @ below)))))
+        stands_law;
+      test "keep their height across the line of the letters" (fun () ->
+          (* The ink of every glyph of [face] is one square on the baseline. *)
+          let l = lay ~fonts:[ face [ 0x65; 0x338 ] ] (Text.v "e\u{0338}e") in
+          equal (list string) [ "e"; "\u{0338}"; "e" ] (texts l);
+          equal (list close) [ 0.; 0.; 5. ] (xs l);
+          equal (list close) [ 0.; 0.; 0. ] (ys l));
+      test "take their base's size and shift, and keep their colour and face"
+        (fun () ->
+          let l =
+            lay ~fonts:bundled
+              Text.(
+                concat
+                  [ sup (v "x"); bold (color Color.red (v "\u{0302}")); v "x" ])
+          in
+          match runs l with
+          | [ _; (c, at, r); _ ] ->
+              equal (option color_w) (Some Color.red) c;
+              equal font_w Font.bold (Run.font r);
+              equal close 7. (Run.size r);
+              equal close 4. (P2.y at)
+          | rs -> failf "%d runs" (List.length rs));
+      cases "are set as characters"
+        ~id:(fun (name, _, _) -> name)
+        [
+          (* The face draws e and U+0301, and x as a glyph 0 without ink. *)
+          ("at the start of a text", "\u{0301}ee", [ 0.; 5.; 10. ]);
+          ("at the start of a line", "e\n\u{0301}e", [ 0.; 0.; 5. ]);
+          ("after a glyph without ink", "x\u{0301}", [ 0.; 5. ]);
+          ("after a mark without a base", "\u{0301}\u{0301}e", [ 0.; 5.; 10. ]);
+          ("in no face", "e\u{0302}e", [ 0.; 5.; 10. ]);
+        ]
+        (fun (_, s, expected) ->
+          let l = lay ~fonts:[ face [ 0x65; 0x301 ] ] (Text.v s) in
+          equal (list close) expected (xs l));
+      test "that no face has are missing" (fun () ->
+          equal (list int) [ 0x301 ]
+            (List.map Uchar.to_int
+               (Text.Layout.missing
+                  (lay ~fonts:[ face [ 0x65 ] ] (Text.v "e\u{0301}")))));
+    ]
 
 (* Alignment *)
 
@@ -1313,6 +1459,7 @@ let () =
          ignorables;
          lines;
          placing;
+         marks;
          alignment;
          v;
          boxes;

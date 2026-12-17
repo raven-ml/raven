@@ -57,8 +57,8 @@ let rec pp_tree ppf = function
 (* Generators *)
 
 (* Characters that exercise the layout: kerning pairs, spaces, every kind of
-   newline, scripts, default ignorables, and characters the bundled faces lack
-   (U+4E2D, a tab). *)
+   newline, scripts, default ignorables, a combining mark, and characters the
+   bundled faces lack (U+4E2D, a tab). *)
 let pieces =
   [
     "a";
@@ -81,6 +81,7 @@ let pieces =
     "\u{200D}";
     "\u{00AD}";
     "\u{FE0F}";
+    "\u{0302}";
     "\u{4E2D}";
     "\t";
   ]
