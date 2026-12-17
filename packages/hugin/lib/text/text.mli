@@ -119,7 +119,8 @@ module Layout : sig
 
       Faces are not synthesized and characters are not shaped: each is drawn
       with the one glyph its face maps it to, left to right in text order. A
-      combining mark stands on the character before it ({!section-marks}).
+      combining mark composes with the character before it or stands on it
+      ({!section-marks}).
 
       {1:lines Lines}
 
@@ -181,13 +182,25 @@ module Layout : sig
       ink. A mark without a base, and one that no face has, is set as any
       character is.
 
-      A mark with a base is drawn with the glyph of its own best-ranked face, at
-      its base's size and in its scripts, in a run of its own: [v "x\u{0302}"]
-      is x̂. It moves no other glyph along its line: the characters around it
-      advance and kern as neighbours, and it adds nothing to its line's width or
-      cap height. It adds to its line's ascent and descent only as far as its
-      ink passes them ({!section-placing}), as a stack of marks over a capital
-      can.
+      Characters of one style are set as any canonically equivalent characters
+      (Unicode's canonical equivalence) are, where the faces have their parts:
+      [v "A\u{030A}"] is set as [v "\u{00C5}"], and [v "a\u{0302}\u{0323}"] as
+      [v "\u{1EAD}"]. A character that no face has, or that a mark follows, is
+      decomposed as far as the faces have its parts, each run of marks is put in
+      the order of their canonical combining classes, and a mark then
+      {e composes} with the last character of class [0] before it, unless a mark
+      between them has its class or more, if Unicode composes the two and a face
+      has the result. The composed character is set as any character is. A
+      character that Unicode decomposes to a single one, such as U+212B ANGSTROM
+      SIGN, is set as written.
+
+      A mark with a base that does not compose is drawn with the glyph of its
+      own best-ranked face, at its base's size and in its scripts, in a run of
+      its own: [v "x\u{0302}"] is x̂. It moves no other glyph along its line: the
+      characters around it advance and kern as neighbours, and it adds nothing
+      to its line's width or cap height. It adds to its line's ascent and
+      descent only as far as its ink passes them ({!section-placing}), as a
+      stack of marks over a capital can.
 
       The mark is placed from the ink boxes ({!Hugin_font.Font.ink}) of its
       glyph and its base's, in em. Let [top] and [depth] be how far the ink of

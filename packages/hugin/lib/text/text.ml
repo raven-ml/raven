@@ -216,6 +216,112 @@ let is_mark u =
   || (0x20D0 <= c && c <= 0x20FF)
   || (0xFE20 <= c && c <= 0xFE2F)
 
+(* Canonical equivalence
+
+   Canonically equivalent texts, such as "Å" and "A" U+030A, or "ậ", "a" U+0323
+   U+0302 and "a" U+0302 U+0323, are set alike where the faces have their
+   characters. A character a mark follows, or that no face has, is decomposed as
+   far as the faces have its parts; each run of marks is ordered by class; and a
+   mark composes with the last character of class 0 before it, if no mark
+   between them has its class or more, Unicode composes the two and a face has
+   the result. *)
+
+(* [bisect n cmp] is the [i] in [\[0;n\[] with [cmp i = 0], if any, where [cmp]
+   is negative below the sought index and positive above it. *)
+let bisect n cmp =
+  let rec search lo hi =
+    if lo >= hi then None
+    else
+      let mid = (lo + hi) / 2 in
+      let c = cmp mid in
+      if c = 0 then Some mid
+      else if c < 0 then search lo mid
+      else search (mid + 1) hi
+  in
+  search 0 n
+
+(* [compose a m] is the character that Unicode composes [a] and the mark [m] to,
+   if any. *)
+let compose a m =
+  let key = (Uchar.to_int a lsl 21) lor Uchar.to_int m in
+  bisect (Array.length Compose.keys) (fun i -> Int.compare key Compose.keys.(i))
+  |> Option.map (fun i -> Uchar.of_int Compose.composites.(i))
+
+(* [ccc u] is the canonical combining class of [u], [0] outside the marks. *)
+let ccc u =
+  let c = Uchar.to_int u and t = Compose.classes in
+  let run i =
+    if c < t.(3 * i) then -1 else if c > t.((3 * i) + 1) then 1 else 0
+  in
+  match bisect (Array.length t / 3) run with
+  | Some i -> t.((3 * i) + 2)
+  | None -> 0
+
+(* [decompose ~has u] is the characters [u] decomposes to canonically, if a face
+   has each of them, as [has] tells. It runs only for a character a mark follows
+   or no face has, so its search is linear. *)
+let rec decompose ~has u =
+  let c = Uchar.to_int u in
+  match Array.find_index (Int.equal c) Compose.composites with
+  | None -> None
+  | Some i -> (
+      let a = Uchar.of_int (Compose.keys.(i) lsr 21) in
+      let m = Uchar.of_int (Compose.keys.(i) land 0x1FFFFF) in
+      if not (has m) then None
+      else
+        match decompose ~has a with
+        | Some ps -> Some (ps @ [ m ])
+        | None -> if has a then Some [ a; m ] else None)
+
+(* [normalize ~has us] is [us] with each character a mark follows decomposed,
+   each run of marks ordered by class, and each mark composed where it can be,
+   where [has u] is [true] iff a face has [u]. *)
+let normalize ~has us =
+  let n = Array.length us and d = Dynarray.create () in
+  Array.iteri
+    (fun i u ->
+      let marked = i + 1 < n && is_mark us.(i + 1) in
+      match if marked then decompose ~has u else None with
+      | Some ps -> List.iter (Dynarray.add_last d) ps
+      | None -> Dynarray.add_last d u)
+    us;
+  let us = Dynarray.to_array d in
+  let n = Array.length us in
+  let i = ref 0 in
+  while !i < n do
+    let j = ref !i in
+    while !j < n && ccc us.(!j) > 0 do
+      incr j
+    done;
+    if !j > !i + 1 then begin
+      let run = Array.sub us !i (!j - !i) in
+      Array.stable_sort (fun u v -> Int.compare (ccc u) (ccc v)) run;
+      Array.blit run 0 us !i (Array.length run)
+    end;
+    i := Int.max (!i + 1) !j
+  done;
+  let out = Dynarray.create () and starter = ref (-1) in
+  Array.iter
+    (fun u ->
+      let n = Dynarray.length out in
+      let blocked () =
+        !starter <> n - 1 && ccc (Dynarray.get out (n - 1)) >= ccc u
+      in
+      let composed =
+        if !starter < 0 || (not (is_mark u)) || blocked () then None
+        else
+          match compose (Dynarray.get out !starter) u with
+          | Some c when has c -> Some c
+          | _ -> None
+      in
+      match composed with
+      | Some c -> Dynarray.set out !starter c
+      | None ->
+          if ccc u = 0 then starter := n;
+          Dynarray.add_last out u)
+    us;
+  Dynarray.to_array out
+
 module Layout = struct
   type halign = [ `Left | `Center | `Right ]
   type valign = [ `Top | `Cap | `Middle | `Baseline | `Bottom ]
@@ -315,20 +421,29 @@ module Layout = struct
     (* The reach of the last base and its marks, above and below the baseline,
        in em. *)
     let top = ref 0. and depth = ref 0. in
-    let set st s e u =
+    let has u = Array.exists (fun f -> Font.glyph f u <> 0) faces in
+    let rec set st s e u =
       let r = ranking st in
       let rec find i =
-        if i = Array.length r then begin
-          if not (List.exists (Uchar.equal u) !missing) then
-            missing := u :: !missing;
-          (r.(0), 0)
-        end
+        if i = Array.length r then None
         else
           match Font.glyph faces.(r.(i)) u with
           | 0 -> find (i + 1)
-          | g -> (r.(i), g)
+          | g -> Some (r.(i), g)
       in
-      let face, glyph = find 0 in
+      match find 0 with
+      | Some (face, glyph) -> place st s e u face glyph
+      | None -> (
+          (* A character no face has is set as its parts, if the faces have
+             them: Inter draws ǖ as u, U+0308 and U+0304. *)
+          match decompose ~has u with
+          | Some ps ->
+              Array.iter (set st s e) (normalize ~has (Array.of_list ps))
+          | None ->
+              if not (List.exists (Uchar.equal u) !missing) then
+                missing := u :: !missing;
+              place st s e u r.(0) 0)
+    and place st s e u face glyph =
       let ink = Font.ink faces.(face) glyph and n = Dynarray.length items in
       let starts_line =
         match !ends with [] -> n = 0 | last :: _ -> n = last
@@ -377,7 +492,16 @@ module Layout = struct
     in
     let span { chars; style = st } =
       let s = st.k *. size and e = st.d *. size in
-      let rec loop i =
+      let add u =
+        let c = Uchar.to_int u in
+        if c = 0x0A && !after_cr then ()
+        else if is_newline u then ends := Dynarray.length items :: !ends
+        else set st s e u;
+        after_cr := c = 0x0D
+      in
+      (* [each f i] is [f] on each character of [chars] from [i] that is not
+         default ignorable. *)
+      let rec each f i =
         if i < String.length chars then begin
           let d = String.get_utf_8_uchar chars i in
           let u = Uchar.utf_decode_uchar d in
@@ -385,16 +509,26 @@ module Layout = struct
             if not (Float.is_finite s && s > 0.) then
               err "size %s of U+%04X is not finite and positive" (Float_print.g s)
                 (Uchar.to_int u);
-            let c = Uchar.to_int u in
-            if c = 0x0A && !after_cr then ()
-            else if is_newline u then ends := Dynarray.length items :: !ends
-            else set st s e u;
-            after_cr := c = 0x0D
+            f u
           end;
-          loop (i + Uchar.utf_decode_length d)
+          each f (i + Uchar.utf_decode_length d)
         end
       in
-      loop 0
+      let rec marked i =
+        i < String.length chars
+        &&
+        let d = String.get_utf_8_uchar chars i in
+        is_mark (Uchar.utf_decode_uchar d)
+        || marked (i + Uchar.utf_decode_length d)
+      in
+      (* Only marks reorder or compose characters, and [set] decomposes a
+         character no face has, so a span without a mark is set as decoded. *)
+      if not (marked 0) then each add 0
+      else begin
+        let us = Dynarray.create () in
+        each (Dynarray.add_last us) 0;
+        Array.iter add (normalize ~has (Dynarray.to_array us))
+      end
     in
     List.iter span text;
     ends := Dynarray.length items :: !ends;

@@ -607,12 +607,31 @@ let rec held_chars scripted = function
 
 let release = List.map (fun c -> if c = held then 0x20 else c)
 
+(* The characters that a piece and U+0302 compose to, and their parts. *)
+let hats =
+  [
+    (0xE2, [ 0x61; 0x302 ]);
+    (0xC2, [ 0x41; 0x302 ]);
+    (0xF4, [ 0x6F; 0x302 ]);
+    (0x177, [ 0x79; 0x302 ]);
+  ]
+
+let decompose us =
+  List.concat_map
+    (fun c -> Option.value ~default:[ c ] (List.assoc_opt c hats))
+    us
+
+(* Runs carry the characters of the text, a base and U+0302 that compose as the
+   character they compose to. *)
 let carry_law (t, w) =
   cover "unbroken" (w = infinity);
   let us =
     List.filter (fun c -> not (List.mem c hidden)) (held_chars false t)
   in
   let drawn = String.concat "" (texts (lay ~width:w (text t))) in
+  cover "a composed hat"
+    (List.exists (fun c -> List.mem_assoc c hats) (decode drawn));
+  let drawn = enc (decompose (decode drawn)) in
   let visible us = List.filter (fun c -> c <> 0x20 && not (is_newline c)) us in
   equal string (enc (visible (release us))) (enc (visible (decode drawn)));
   if w = infinity then
@@ -990,10 +1009,23 @@ let placing =
 
 
 (* Marks whose ink lies above the letters and below the baseline in the bundled
-   faces: the hat, dot, acute, tilde, bar and arrow, and the dot and bar. *)
+   faces: the hat, dot, acute, tilde, bar and arrow, and the dot and bar. Each
+   group has one combining class. *)
 let above = [ 0x0302; 0x0307; 0x0301; 0x0303; 0x0304; 0x20D7 ]
 let below = [ 0x0323; 0x0331 ]
-let is_mark c = List.mem c above || List.mem c below
+
+(* Letters that compose with none of [above] and [below] into a character, as in
+   x̂, θ̂ or σ̂: x, q, σ, θ and μ. *)
+let bare = [ 0x78; 0x71; 0x3C3; 0x3B8; 0x3BC ]
+
+(* Marks that compose with no character, so they stand on any base: the bridge,
+   not tilde, arrowhead, fermata, zigzag and arrow, and the caron, equals sign
+   and x below. *)
+let inert_above = [ 0x0346; 0x034A; 0x0350; 0x0352; 0x035B; 0x20D7 ]
+let inert_below = [ 0x032C; 0x0347; 0x0353 ]
+
+let is_mark c =
+  List.exists (List.mem c) [ above; below; inert_above; inert_below ]
 
 (* [accent marks t] is [t] with [marks] after each character of it that has ink
    in the bundled faces. *)
@@ -1012,6 +1044,8 @@ let rec accent marks = function
 
 let no_marks = List.filter (( <> ) "\u{0302}") pieces
 
+(* Marks that compose with no character move no glyph of a text they are added
+   to. *)
 let unmoved_law (marks, (t, width)) =
   let l = lay ~fonts:bundled ~width (text t) in
   let l' = lay ~fonts:bundled ~width (text (accent marks t)) in
@@ -1056,9 +1090,10 @@ let letters =
   @ List.init 26 (fun i -> Char.code 'A' + i)
   @ List.init 25 (fun i -> 0x3B1 + i)
 
-(* A letter in one of the four styles with one to three marks, against the rule
-   of the marks section: along the slant of the base, over its middle, and clear
-   of it and of the marks before. *)
+(* A letter that composes with none of the marks, in one of the four styles,
+   with up to three marks below and then up to three above, in the order of
+   their classes, against the rule of the marks section: along the slant of the
+   base, over its middle, and clear of it and of the marks before. *)
 let stands_law ((bold, italic), (letter, marks)) =
   let style t =
     let t = if bold then Text.bold t else t in
@@ -1119,114 +1154,23 @@ let within_law ((bold, italic), (letter, marks)) =
       at_least float_exact ~than:(Box2.miny b) (Box2.miny g))
     (runs l)
 
-(* Letters with a precomposed form that the bundled faces draw, composed and
-   decomposed (Unicode's NFC and NFD). *)
-let composed =
-  [
-    ("À", "A\u{0300}");
-    ("Á", "A\u{0301}");
-    ("Â", "A\u{0302}");
-    ("Ã", "A\u{0303}");
-    ("Ä", "A\u{0308}");
-    ("Å", "A\u{030A}");
-    ("Ç", "C\u{0327}");
-    ("È", "E\u{0300}");
-    ("É", "E\u{0301}");
-    ("Ê", "E\u{0302}");
-    ("Ë", "E\u{0308}");
-    ("Ì", "I\u{0300}");
-    ("Í", "I\u{0301}");
-    ("Î", "I\u{0302}");
-    ("Ï", "I\u{0308}");
-    ("Ñ", "N\u{0303}");
-    ("Ò", "O\u{0300}");
-    ("Ó", "O\u{0301}");
-    ("Ô", "O\u{0302}");
-    ("Õ", "O\u{0303}");
-    ("Ö", "O\u{0308}");
-    ("Ù", "U\u{0300}");
-    ("Ú", "U\u{0301}");
-    ("Û", "U\u{0302}");
-    ("Ü", "U\u{0308}");
-    ("Ý", "Y\u{0301}");
-    ("à", "a\u{0300}");
-    ("á", "a\u{0301}");
-    ("â", "a\u{0302}");
-    ("ã", "a\u{0303}");
-    ("ä", "a\u{0308}");
-    ("å", "a\u{030A}");
-    ("ç", "c\u{0327}");
-    ("è", "e\u{0300}");
-    ("é", "e\u{0301}");
-    ("ê", "e\u{0302}");
-    ("ë", "e\u{0308}");
-    ("ì", "i\u{0300}");
-    ("í", "i\u{0301}");
-    ("î", "i\u{0302}");
-    ("ï", "i\u{0308}");
-    ("ñ", "n\u{0303}");
-    ("ò", "o\u{0300}");
-    ("ó", "o\u{0301}");
-    ("ô", "o\u{0302}");
-    ("õ", "o\u{0303}");
-    ("ö", "o\u{0308}");
-    ("ù", "u\u{0300}");
-    ("ú", "u\u{0301}");
-    ("û", "u\u{0302}");
-    ("ü", "u\u{0308}");
-    ("ý", "y\u{0301}");
-    ("ÿ", "y\u{0308}");
-    ("Ů", "U\u{030A}");
-    ("Ά", "Α\u{0301}");
-    ("Έ", "Ε\u{0301}");
-    ("Ή", "Η\u{0301}");
-    ("Ί", "Ι\u{0301}");
-    ("Ό", "Ο\u{0301}");
-    ("Ύ", "Υ\u{0301}");
-    ("Ώ", "Ω\u{0301}");
-    ("ΐ", "ι\u{0308}\u{0301}");
-    ("Ϊ", "Ι\u{0308}");
-    ("Ϋ", "Υ\u{0308}");
-    ("ά", "α\u{0301}");
-    ("έ", "ε\u{0301}");
-    ("ή", "η\u{0301}");
-    ("ί", "ι\u{0301}");
-    ("ΰ", "υ\u{0308}\u{0301}");
-    ("ϊ", "ι\u{0308}");
-    ("ϋ", "υ\u{0308}");
-    ("ό", "ο\u{0301}");
-    ("ύ", "υ\u{0301}");
-    ("ώ", "ω\u{0301}");
-  ]
-
-(* The two forms place their ink apart where the marks section's rule puts a
-   mark elsewhere than the precomposed glyph has it, as the ring of Å, so their
-   boxes agree as far as their ink does: each reaches the face's ascent and
-   descent or its ink, whichever is farther. *)
-let composed_law (nfc, nfd) =
+(* A row of [Equivalent.rows] lays out alike in its three forms, in each of the
+   four styles. *)
+let equivalent_law (nfc, nfd, permuted) =
   List.iter
     (fun style ->
+      let l = lay ~fonts:bundled (style (Text.v nfc)) in
       List.iter
-        (fun s ->
-          let l = lay ~fonts:bundled ~size:100. (style (Text.v s)) in
-          let f =
-            match runs l with
-            | (_, _, r) :: _ -> Run.font r
-            | [] -> fail "no run"
-          in
-          let ink = Option.get (Text.Layout.ink l) and b = box l in
-          equal (pair close close)
-            ( Float.min (-.Font.descent f *. 100.) (Box2.miny ink),
-              Float.max (Font.ascent f *. 100.) (Box2.maxy ink) )
-            (Box2.miny b, Box2.maxy b))
-        [ nfc; nfd ])
+        (fun t -> equal layout_w l (lay ~fonts:bundled (style (Text.v t))))
+        [ nfd; permuted ])
     Text.[ Fun.id; bold; italic; (fun t -> bold (italic t)) ]
 
-(* Up to three marks above, then up to three below: two of either kind come in
-   half the cases, so every run reaches both covers. *)
-let stack =
-  let some l = Gen.list ~size:(Gen.int_range 0 3) (Gen.of_list l) in
-  Gen.map (fun (a, b) -> a @ b) (Gen.pair (some above) (some below))
+(* Up to three marks of a kind: two come in half the cases. *)
+let some l = Gen.list ~size:(Gen.int_range 0 3) (Gen.of_list l)
+
+(* Up to three marks above, then up to three below, so every run reaches both
+   covers. *)
+let stack = Gen.map (fun (a, b) -> a @ b) (Gen.pair (some above) (some below))
 
 let marks =
   group "marks"
@@ -1238,26 +1182,27 @@ let marks =
               (Gen.one_of [ Gen.of_list letters; Gen.of_list tall ])
               stack))
         within_law;
-      cases "give a composed and a decomposed letter boxes as far as their ink"
-        ~id:fst composed composed_law;
+      cases "lay out canonically equivalent text alike"
+        ~id:(fun (nfc, _, _) -> nfc)
+        Equivalent.rows equivalent_law;
       cases "part two lines by how far a stack passes its line"
         ~id:(fun (name, _, _) -> name)
         [
-          ("above the second", "A\nA\u{0302}\u{0302}\u{0302}", `Above);
-          ("below the first", "A\u{0323}\u{0323}\u{0323}\nA", `Below);
+          ("above the second", "X\nX\u{0302}\u{0302}\u{0302}", `Above);
+          ("below the first", "X\u{0323}\u{0323}\u{0323}\nX", `Below);
         ]
         (fun (_, s, side) ->
           (* The two letters' baselines and the ink of the marks. *)
           let lines s =
             let rs = runs (lay ~size:100. (Text.v s)) in
-            let letter (_, _, r) = Run.text r = "A" in
+            let letter (_, _, r) = Run.text r = "X" in
             match List.filter letter rs with
             | [ (_, a, _); (_, b, _) ] ->
                 let marks = List.filter (fun r -> not (letter r)) rs in
                 (P2.y a, P2.y b, List.map run_ink marks)
             | _ -> fail "not two letters"
           in
-          let y1, y2, _ = lines "A\nA" in
+          let y1, y2, _ = lines "X\nX" in
           let y1', y2', marks = lines s in
           let ink = List.fold_left Box2.union (List.hd marks) marks in
           let pass =
@@ -1269,14 +1214,17 @@ let marks =
           equal close (y1 -. y2 +. pass) (y1' -. y2'));
       prop "move no glyph along its line, nor any while their line holds them"
         (Gen.pair
-           (Gen.list ~size:(Gen.int_range 1 2) (Gen.of_list (above @ below)))
+           (Gen.list ~size:(Gen.int_range 1 2)
+              (Gen.of_list (inert_above @ inert_below)))
            (Gen.pair (gen_tree ~pieces:no_marks ()) widths))
         unmoved_law;
       prop "stand over the middle of their base and clear its ink"
         (Gen.pair
            (Gen.pair Gen.bool Gen.bool)
-           (Gen.pair (Gen.of_list letters)
-              (Gen.list ~size:(Gen.int_range 1 3) (Gen.of_list (above @ below)))))
+           (Gen.pair (Gen.of_list bare)
+              (Gen.map
+                 (fun (b, a) -> b @ a)
+                 (Gen.pair (some below) (some above)))))
         stands_law;
       test "keep their height across the line of the letters" (fun () ->
           (* The ink of every glyph of [face] is one square on the baseline. *)
@@ -1312,6 +1260,28 @@ let marks =
         (fun (_, s, expected) ->
           let l = lay ~fonts:[ face [ 0x65; 0x301 ] ] (Text.v s) in
           equal (list close) expected (xs l));
+      cases "compose with their base where a face has the composite"
+        ~id:(fun (name, _, _, _) -> name)
+        [
+          ( "which it has",
+            [ 0x65; 0x301; 0xE9 ],
+            Text.v "e\u{0301}",
+            [ "\u{00E9}" ] );
+          ( "which it lacks",
+            [ 0x65; 0x301 ],
+            Text.v "e\u{0301}",
+            [ "e"; "\u{0301}" ] );
+          ( "styled apart",
+            [ 0x65; 0x301; 0xE9 ],
+            Text.(concat [ v "e"; color Color.red (v "\u{0301}") ]),
+            [ "e"; "\u{0301}" ] );
+          ( "past a mark of a lower class",
+            [ 0x65; 0x301; 0x338; 0xE9 ],
+            Text.v "e\u{0338}\u{0301}",
+            [ "\u{00E9}"; "\u{0338}" ] );
+        ]
+        (fun (_, chars, t, expected) ->
+          equal (list string) expected (texts (lay ~fonts:[ face chars ] t)));
       test "that no face has are missing" (fun () ->
           equal (list int) [ 0x301 ]
             (List.map Uchar.to_int

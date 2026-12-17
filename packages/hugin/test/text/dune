@@ -10,7 +10,7 @@
 
 (test
  (name test_layout)
- (modules test_layout)
+ (modules test_layout equivalent)
  (package hugin)
  (libraries hugin.gg hugin.font hugin.vg hugin.text text_support windtrap)
  (action
