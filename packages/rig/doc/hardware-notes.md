@@ -487,6 +487,53 @@ same GPU through another file. A memory fault in that address space reaches
 every user of the GPU in the process. The AMD bench opens each case's device
 in a worker process of its own for this reason.
 
+### KFD reports a fault to every event of the process
+
+KFD writes a page fault or a reset of any GPU into every exception event of
+its kind in the process, over the report before it
+(`kfd_signal_vm_fault_event` and `kfd_signal_reset_event` in `kfd_events.c`).
+`AMDKFD_IOC_WAIT_EVENTS` copies a memory exception's GPU and address to the
+process, but a hardware exception's data only from Linux 6.8
+(`copy_signaled_event_data`): before, a wait on that event alone tells that it
+is set, and nothing tells the GPU. `AMDKFD_IOC_RESET_EVENT` refuses an
+exception event with `EINVAL` (`kfd_reset_event`; seen on the R9700), so one
+made without `auto_reset` ends every later wait at once. One made with it loses
+a fault that arrives as a wait ends: `set_event` leaves the event unset while a
+waiter is queued, and a waiter past its last check drops what it was given
+(`free_waiters`).
+
+What runs after a fault depends on its kind. A page fault ends the process's
+queues on its GPU for the life of the process, and leaves them on the others
+(`kfd_dqm_evict_pasid`). A reset of a whole GPU suspends every process's queues
+on every GPU and never resumes them (`kgd2kfd_suspend` and
+`kgd2kfd_post_reset` in `kfd_device.c`), though the report names the GPU that
+reset alone. From Linux 6.12 KFD may reset only a GPU's hung queues
+(`reset_queues_on_hws_hang`), which leaves the other GPUs at work and sends
+the same report. In Linux 5.18 and later KFD reports neither to a process that
+may not access the GPU, such as one whose container was not given it
+(`kfd_signal_reset_event`; `kfd_init_apertures` in `kfd_flat_memory.c` passes
+over such a GPU), while a reset of the whole GPU still suspends that process's
+queues on the GPUs it has.
+
+From Linux 6.7, `AMDGPU_INFO_GPUVM_FAULT` on a GPU's render node gives the last
+page fault of the process's address space on that GPU. The kernel records it
+before KFD sees the interrupt (`amdgpu_irq_dispatch`). It records none whose
+status reads 0, as that of a fault right after another may
+(`amdgpu_vm_update_fault_cache`), none on an SR-IOV virtual function, and none
+on GFX9 that the kernel's log rate limit drops (`gmc_v9_0_process_interrupt`).
+Read in source; `test/amd/test_fault.ml`, "a fault of the work is the kernel
+driver's report", checks that it holds the address KFD reports.
+
+A signal event does not tell which GPU interrupted. When the event an
+interrupt names has an unarmed slot, KFD fires every event of the process
+whose slot is armed (`kfd_signal_event_interrupt`), so work on one GPU can
+keep waking the sleeps on a GPU that faulted.
+
+So the driver waits on its signal event alone and reads KFD's reports whenever
+a wait ends. A hardware exception faults every GPU of the process. A page fault
+that names another GPU sends the driver to its own render node. The kernel
+behaviour was read in Linux 5.10 to 6.18; no machine here has two AMD GPUs.
+
 ### The stable power state has one holder
 
 amdgpu holds a GPU in its stable power state

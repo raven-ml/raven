@@ -643,31 +643,31 @@ UAPI_NAMES = [
     "KFD_IOC_ALLOC_MEM_FLAGS_PUBLIC", "KFD_IOC_ALLOC_MEM_FLAGS_NO_SUBSTITUTE", "KFD_IOC_ALLOC_MEM_FLAGS_COHERENT",
     "KFD_IOC_ALLOC_MEM_FLAGS_UNCACHED",
     # KFD's events
-    "KFD_IOC_EVENT_SIGNAL", "KFD_IOC_EVENT_MEMORY", "KFD_IOC_EVENT_HW_EXCEPTION",
+    "KFD_IOC_EVENT_SIGNAL", "KFD_IOC_EVENT_MEMORY", "KFD_IOC_EVENT_HW_EXCEPTION", "KFD_IOC_WAIT_RESULT_TIMEOUT",
     # KFD's queues
     "KFD_IOC_QUEUE_TYPE_COMPUTE", "KFD_IOC_QUEUE_TYPE_COMPUTE_AQL", "KFD_IOC_QUEUE_TYPE_SDMA",
     "KFD_MAX_QUEUE_PERCENTAGE",
     # the render node
-    "AMDGPU_INFO_DEV_INFO", "AMDGPU_CTX_OP_ALLOC_CTX", "AMDGPU_CTX_OP_FREE_CTX",
+    "AMDGPU_INFO_DEV_INFO", "AMDGPU_INFO_GPUVM_FAULT", "AMDGPU_CTX_OP_ALLOC_CTX", "AMDGPU_CTX_OP_FREE_CTX",
     "AMDGPU_CTX_OP_GET_STABLE_PSTATE", "AMDGPU_CTX_OP_SET_STABLE_PSTATE", "AMDGPU_CTX_STABLE_PSTATE_NONE",
     "AMDGPU_CTX_STABLE_PSTATE_STANDARD", "AMDGPU_CTX_STABLE_PSTATE_MIN_SCLK", "AMDGPU_CTX_STABLE_PSTATE_MIN_MCLK",
     "AMDGPU_CTX_STABLE_PSTATE_PEAK",
     # requests
     "AMDKFD_IOC_GET_VERSION", "AMDKFD_IOC_CREATE_QUEUE", "AMDKFD_IOC_DESTROY_QUEUE", "AMDKFD_IOC_CREATE_EVENT",
-    "AMDKFD_IOC_DESTROY_EVENT", "AMDKFD_IOC_RESET_EVENT", "AMDKFD_IOC_WAIT_EVENTS", "AMDKFD_IOC_ACQUIRE_VM",
+    "AMDKFD_IOC_DESTROY_EVENT", "AMDKFD_IOC_WAIT_EVENTS", "AMDKFD_IOC_ACQUIRE_VM",
     "AMDKFD_IOC_ALLOC_MEMORY_OF_GPU", "AMDKFD_IOC_FREE_MEMORY_OF_GPU", "AMDKFD_IOC_MAP_MEMORY_TO_GPU",
     "AMDKFD_IOC_UNMAP_MEMORY_FROM_GPU", "AMDKFD_IOC_RUNTIME_ENABLE", "AMDKFD_IOC_GET_CLOCK_COUNTERS",
     "AMDKFD_IOC_EXPORT_DMABUF", "AMDKFD_IOC_AVAILABLE_MEMORY",
     "DRM_IOCTL_AMDGPU_INFO", "DRM_IOCTL_AMDGPU_CTX",
     # structures
     "kfd_ioctl_get_version_args", "kfd_ioctl_create_queue_args", "kfd_ioctl_destroy_queue_args",
-    "kfd_ioctl_create_event_args", "kfd_ioctl_destroy_event_args", "kfd_ioctl_reset_event_args",
+    "kfd_ioctl_create_event_args", "kfd_ioctl_destroy_event_args",
     "kfd_ioctl_wait_events_args", "kfd_event_data", "kfd_ioctl_acquire_vm_args",
     "kfd_ioctl_alloc_memory_of_gpu_args", "kfd_ioctl_free_memory_of_gpu_args",
     "kfd_ioctl_map_memory_to_gpu_args", "kfd_ioctl_unmap_memory_from_gpu_args", "kfd_ioctl_runtime_enable_args",
     "kfd_ioctl_get_clock_counters_args", "kfd_ioctl_export_dmabuf_args",
     "kfd_ioctl_get_available_memory_args",
-    "drm_amdgpu_info", "drm_amdgpu_info_device", "drm_amdgpu_ctx",
+    "drm_amdgpu_info", "drm_amdgpu_info_device", "drm_amdgpu_info_gpuvm_fault", "drm_amdgpu_ctx",
 ]
 
 

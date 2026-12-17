@@ -84,6 +84,8 @@ struct kfd_ioctl_get_clock_counters_args {
 
 #define KFD_IOC_EVENT_MEMORY			8
 
+#define KFD_IOC_WAIT_RESULT_TIMEOUT		1
+
 struct kfd_ioctl_create_event_args {
 	__u64 event_page_offset;	/* from KFD */
 	__u32 event_trigger_data;	/* from KFD - signal events only */
@@ -96,11 +98,6 @@ struct kfd_ioctl_create_event_args {
 };
 
 struct kfd_ioctl_destroy_event_args {
-	__u32 event_id;		/* to KFD */
-	__u32 pad;
-};
-
-struct kfd_ioctl_reset_event_args {
 	__u32 event_id;		/* to KFD */
 	__u32 pad;
 };
@@ -247,9 +244,6 @@ struct kfd_ioctl_runtime_enable_args {
 
 #define AMDKFD_IOC_DESTROY_EVENT		\
 		AMDKFD_IOW(0x09, struct kfd_ioctl_destroy_event_args)
-
-#define AMDKFD_IOC_RESET_EVENT			\
-		AMDKFD_IOW(0x0B, struct kfd_ioctl_reset_event_args)
 
 #define AMDKFD_IOC_WAIT_EVENTS			\
 		AMDKFD_IOWR(0x0C, struct kfd_ioctl_wait_events_args)

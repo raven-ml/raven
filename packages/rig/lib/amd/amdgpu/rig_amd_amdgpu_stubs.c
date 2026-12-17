@@ -234,11 +234,6 @@ value caml_rig_amd_amdgpu_destroy_event(value v_kfd, value v_id) {
   return Val_unit;
 }
 
-static int reset_event(int kfd, uint32_t id) {
-  struct kfd_ioctl_reset_event_args a = {.event_id = id};
-  return call(kfd, AMDKFD_IOC_RESET_EVENT, &a);
-}
-
 /* The queue types of the queue type's constructors, in order. */
 static const uint32_t queues[] = {KFD_IOC_QUEUE_TYPE_COMPUTE,
                                   KFD_IOC_QUEUE_TYPE_COMPUTE_AQL,
@@ -287,87 +282,72 @@ value caml_rig_amd_amdgpu_destroy_queue(value v_kfd, value v_id) {
   return Val_unit;
 }
 
-/* The most events a wait waits for: a signal and the two exception
-   events. */
-#define MOST_EVENTS 3
-
-/* Waits at most [ms] for any of the [n] events [v_ids] into [ev], a signal,
-   then a memory and a hardware exception event, or the two exception events
-   alone, the signal's last age [age]: whether an exception event reports a
-   fault of GPU [me].
-
-   An exception event another GPU's fault set does not reset itself, and
-   would end every later wait at once: the wait resets it. */
-static int wait_events(int kfd, struct kfd_event_data *ev, value v_ids,
-                       int ms, uint32_t me, uint64_t age) {
-  int n = Wosize_val(v_ids);
-  if (n < 2 || n > MOST_EVENTS)
-    caml_invalid_argument("kfd_wait: 2 or 3 events");
-  memset(ev, 0, MOST_EVENTS * sizeof *ev);
-  for (int i = 0; i < n; i++) ev[i].event_id = Int_val(Field(v_ids, i));
-  if (n == MOST_EVENTS) ev[0].signal_event_data.last_event_age = age;
+/* Waits at most [ms] for any of the [n] events of [ev], which takes their
+   reports: whether one came. */
+static int wait_events(int kfd, struct kfd_event_data *ev, int n, int ms) {
   struct kfd_ioctl_wait_events_args a = {
       .events_ptr = (uintptr_t)ev, .num_events = n, .timeout = ms};
   check(call(kfd, AMDKFD_IOC_WAIT_EVENTS, &a));
-  const struct kfd_hsa_memory_exception_data *m =
-      &ev[n - 2].memory_exception_data;
-  const struct kfd_hsa_hw_exception_data *h = &ev[n - 1].hw_exception_data;
-  if (m->gpu_id != 0 && m->gpu_id != me) reset_event(kfd, ev[n - 2].event_id);
-  if (h->gpu_id != 0 && h->gpu_id != me) reset_event(kfd, ev[n - 1].event_id);
-  return m->gpu_id == me || h->gpu_id == me;
+  return a.wait_result != KFD_IOC_WAIT_RESULT_TIMEOUT;
 }
 
-/* Waits at most [v_ms] for the signal event [v_ids.(0)] or the memory and
-   hardware exception events after it, passing [v_after] as the signal's last
-   age. KFD from ioctl 1.14 returns at once if the signal fired since that
-   age, and writes the event's age back when the signal woke the wait; an
-   earlier KFD ignores the age and writes none. Is the age, [v_after] if
-   none came back, or -1 if an exception event reports a fault of GPU
-   [v_me], which a [caml_rig_amd_amdgpu_wait] then reads, as exception events
-   stay set. Allocates nothing. */
-value caml_rig_amd_amdgpu_sleep(value v_kfd, value v_ids, value v_ms,
-                                value v_me, value v_after) {
-  struct kfd_event_data ev[MOST_EVENTS];
-  if (Wosize_val(v_ids) != MOST_EVENTS)
-    caml_invalid_argument("kfd_sleep: 3 events");
-  if (wait_events(Int_val(v_kfd), ev, v_ids, Int_val(v_ms), Int_val(v_me),
-                  (uint64_t)Long_val(v_after)))
-    return Val_long(-1);
-  return Val_long((intnat)ev[0].signal_event_data.last_event_age);
+/* Waits at most [v_ms] for the signal event [v_id], passing [v_after] as its
+   last age. KFD from ioctl 1.14 returns at once if the event fired since that
+   age, and writes the event's age back when it woke the wait; an earlier KFD
+   ignores the age and writes none. Is the age, [v_after] if none came back.
+   Allocates nothing. */
+value caml_rig_amd_amdgpu_sleep(value v_kfd, value v_id, value v_ms,
+                                value v_after) {
+  struct kfd_event_data ev = {
+      .signal_event_data.last_event_age = (uint64_t)Long_val(v_after),
+      .event_id = Int_val(v_id)};
+  wait_events(Int_val(v_kfd), &ev, 1, Int_val(v_ms));
+  return Val_long((intnat)ev.signal_event_data.last_event_age);
 }
 
-/* Waits at most [v_ms] for any of the events [v_ids], a signal, then a
-   memory and a hardware exception event, or the two exception events
-   alone. Is [Some f] for a fault of GPU [v_me] an exception event reports,
-   [f] a fault, else [None], allocating nothing. */
-value caml_rig_amd_amdgpu_wait(value v_kfd, value v_ids, value v_ms,
-                               value v_me) {
+/* The last fault the memory exception event [v_memory] reports, then the last
+   the hardware exception event [v_hardware] does, without waiting. One
+   request, which allocates nothing, before the process's first fault. After
+   it, the hardware exception event takes a request of its own: before Linux
+   6.8 KFD copies no data for it (copy_signaled_event_data), so only a wait on
+   it alone tells that it is set, and its fields then stay 0. */
+value caml_rig_amd_amdgpu_faults(value v_kfd, value v_memory,
+                                 value v_hardware) {
   CAMLparam0();
-  CAMLlocal1(f);
-  int n = Wosize_val(v_ids);
-  uint32_t me = Int_val(v_me);
-  struct kfd_event_data ev[MOST_EVENTS];
-  if (!wait_events(Int_val(v_kfd), ev, v_ids, Int_val(v_ms), me, 0))
-    CAMLreturn(Val_none);
-  const struct kfd_hsa_memory_exception_data *m =
-      &ev[n - 2].memory_exception_data;
-  const struct kfd_hsa_hw_exception_data *h = &ev[n - 1].hw_exception_data;
-  if (m->gpu_id == me) {
-    f = caml_alloc_small(6, 0);
-    Field(f, 0) = Val_long((intnat)m->va);
-    Field(f, 1) = Val_int(m->failure.NotPresent);
-    Field(f, 2) = Val_int(m->failure.ReadOnly);
-    Field(f, 3) = Val_int(m->failure.NoExecute);
-    Field(f, 4) = Val_int(m->failure.imprecise);
-    Field(f, 5) = Val_int(m->ErrorType);
-  } else if (h->gpu_id == me) {
-    f = caml_alloc_small(3, 1);
-    Field(f, 0) = Val_int(h->reset_type);
-    Field(f, 1) = Val_int(h->reset_cause);
-    Field(f, 2) = Val_int(h->memory_lost);
-  } else
-    CAMLreturn(Val_none);
-  CAMLreturn(caml_alloc_some(f));
+  CAMLlocal2(f, l);
+  int kfd = Int_val(v_kfd);
+  struct kfd_event_data ev[2] = {{.event_id = Int_val(v_memory)},
+                                 {.event_id = Int_val(v_hardware)}};
+  l = Val_emptylist;
+  if (!wait_events(kfd, ev, 2, 0)) CAMLreturn(l);
+  if (wait_events(kfd, &ev[1], 1, 0)) {
+    const struct kfd_hsa_hw_exception_data *h = &ev[1].hw_exception_data;
+    f = caml_alloc_small(4, 1);
+    Field(f, 0) = Val_int(h->gpu_id);
+    Field(f, 1) = Val_int(h->reset_type);
+    Field(f, 2) = Val_int(h->reset_cause);
+    Field(f, 3) = Val_int(h->memory_lost);
+    l = caml_alloc_small(2, Tag_cons);
+    Field(l, 0) = f;
+    Field(l, 1) = Val_emptylist;
+  }
+  /* KFD copies a set memory exception event's data, whose GPU id is never 0. */
+  const struct kfd_hsa_memory_exception_data *m = &ev[0].memory_exception_data;
+  if (m->gpu_id != 0) {
+    f = caml_alloc_small(7, 0);
+    Field(f, 0) = Val_int(m->gpu_id);
+    Field(f, 1) = Val_long((intnat)m->va);
+    Field(f, 2) = Val_int(m->failure.NotPresent);
+    Field(f, 3) = Val_int(m->failure.ReadOnly);
+    Field(f, 4) = Val_int(m->failure.NoExecute);
+    Field(f, 5) = Val_int(m->failure.imprecise);
+    Field(f, 6) = Val_int(m->ErrorType);
+    value r = caml_alloc_small(2, Tag_cons);
+    Field(r, 0) = f;
+    Field(r, 1) = l;
+    l = r;
+  }
+  CAMLreturn(l);
 }
 
 /* The render node */
@@ -394,6 +374,25 @@ value caml_rig_amd_amdgpu_device_info(value v_drm) {
   Store_field(t, 2, Val_long((long)d.gl2c_cache_size));
   Store_field(t, 3, Val_long((long)d.mall_size));
   CAMLreturn(t);
+}
+
+/* The last page fault in the address space of the render node [v_drm], as
+   [Some fault], or [None] if it had none or the kernel driver keeps none, as
+   before Linux 6.7, where it refuses the query with EINVAL. */
+value caml_rig_amd_amdgpu_page_fault(value v_drm) {
+  CAMLparam0();
+  CAMLlocal1(f);
+  struct drm_amdgpu_info_gpuvm_fault p = {0};
+  struct drm_amdgpu_info a = {.return_pointer = (uintptr_t)&p,
+                              .return_size = sizeof p,
+                              .query = AMDGPU_INFO_GPUVM_FAULT};
+  int e = call(Int_val(v_drm), DRM_IOCTL_AMDGPU_INFO, &a);
+  if (e != -EINVAL) check(e);
+  if (p.status == 0) CAMLreturn(Val_none);
+  f = caml_alloc_small(2, 2);
+  Field(f, 0) = Val_long((intnat)p.addr);
+  Field(f, 1) = Val_long(p.status);
+  CAMLreturn(caml_alloc_some(f));
 }
 
 /* A new context on the render node [v_drm]: its id. */
@@ -572,10 +571,10 @@ NONE(queue, value a UNUSED, value b UNUSED, value c UNUSED, value d UNUSED,
      value e UNUSED, value f UNUSED, value g UNUSED, value h UNUSED,
      value i UNUSED, value j UNUSED, value k UNUSED, value l UNUSED)
 NONE(destroy_queue, value a UNUSED, value b UNUSED)
-NONE(wait, value a UNUSED, value b UNUSED, value c UNUSED, value d UNUSED)
-NONE(sleep, value a UNUSED, value b UNUSED, value c UNUSED, value d UNUSED,
-     value e UNUSED)
+NONE(sleep, value a UNUSED, value b UNUSED, value c UNUSED, value d UNUSED)
+NONE(faults, value a UNUSED, value b UNUSED, value c UNUSED)
 NONE(device_info, value a UNUSED)
+NONE(page_fault, value a UNUSED)
 NONE(new_ctx, value a UNUSED)
 NONE(get_pstate, value a UNUSED, value b UNUSED)
 NONE(set_standard, value a UNUSED, value b UNUSED)

@@ -95,6 +95,8 @@ union drm_amdgpu_ctx {
 
 #define AMDGPU_INFO_DEV_INFO			0x16
 
+#define AMDGPU_INFO_GPUVM_FAULT			0x23
+
 struct drm_amdgpu_query_fw {
 	/** AMDGPU_INFO_FW_* */
 	__u32 fw_type;
@@ -274,4 +276,10 @@ struct drm_amdgpu_info_device {
 	/* Userq IP mask (1 << AMDGPU_HW_IP_*) */
 	__u32 userq_ip_mask;
 	__u32 pad;
+};
+
+struct drm_amdgpu_info_gpuvm_fault {
+	__u64 addr;
+	__u32 status;
+	__u32 vmhub;
 };

@@ -53,12 +53,15 @@ type event = Signal | Memory | Hardware
 (* The kinds of queues. *)
 type queue = Pm4 | Aql | Sdma
 
-(* A fault of a GPU, as an exception event reports it: a memory fault at [va]
-   with its failure's bits and error type, or a hardware exception with its
-   reset's type and cause and whether memory was lost. Only the stubs build
-   one. *)
+(* A fault: as an exception event reports it, a memory fault of GPU [gpu] at
+   [va] with its failure's bits and error type, or a hardware exception of GPU
+   [gpu] with its reset's type and cause and whether memory was lost, all 0
+   before Linux 6.8, whose KFD keeps them to itself; or as a GPU's render node
+   keeps it, a page fault at [va] with the status its memory hub gave
+   (VM_L2_PROTECTION_FAULT_STATUS). Only the stubs build one. *)
 type fault = private
   | Memory_fault of {
+      gpu : int;
       va : int;
       not_present : int;
       read_only : int;
@@ -67,10 +70,12 @@ type fault = private
       error_type : int;
     }
   | Hardware_exception of {
+      gpu : int;
       reset_type : int;
       reset_cause : int;
       memory_lost : int;
     }
+  | Page_fault of { va : int; status : int }
 
 let fault_message = function
   | Memory_fault f ->
@@ -78,10 +83,15 @@ let fault_message = function
         "memory fault at 0x%x (not present %d, read-only %d, no execute %d, \
          imprecise %d, error type %d)"
         f.va f.not_present f.read_only f.no_execute f.imprecise f.error_type
+  | Hardware_exception { gpu = 0; _ } ->
+      "hardware exception of an AMD GPU, which Linux before 6.8 does not name"
   | Hardware_exception h ->
       Printf.sprintf
-        "hardware exception (reset type %d, reset cause %d, memory lost %d)"
-        h.reset_type h.reset_cause h.memory_lost
+        "hardware exception of the AMD GPU with KFD id %d (reset type %d, \
+         reset cause %d, memory lost %d)"
+        h.gpu h.reset_type h.reset_cause h.memory_lost
+  | Page_fault p ->
+      Printf.sprintf "memory fault at 0x%x (status 0x%x)" p.va p.status
 
 (* KFD *)
 
@@ -146,29 +156,26 @@ external kfd_queue :
 external kfd_destroy_queue : int -> int -> unit
   = "caml_rig_amd_amdgpu_destroy_queue"
 
-(* [kfd_wait kfd ids ms me] waits at most [ms] for the events [ids], a signal,
-   then a memory and a hardware exception event, or the two exception events
-   alone. It is [Some f] for a fault [f] of GPU [me] they report, else [None],
-   and allocates nothing then. It resets the exception events another GPU's
-   fault set, which would end every later wait at once. *)
-external kfd_wait : int -> int array -> int -> int -> fault option
-  = "caml_rig_amd_amdgpu_wait"
-
-(* [kfd_sleep kfd ids ms me after] waits at most [ms] for the signal event
-   [ids.(0)] or the exception events after it, as [kfd_wait] does, with
-   [after] as the signal's last age. It is the signal's age once it woke the
-   wait, [after] if it did not, or -1 for a fault of GPU [me], which
-   [kfd_wait] then reads. It allocates nothing. *)
-external kfd_sleep : int -> int array -> int -> int -> int -> int
+(* [kfd_sleep kfd id ms after] waits at most [ms] for the signal event [id],
+   with [after] as its last age. It is the event's age once it woke the wait,
+   and [after] if it did not or the KFD keeps no age. It allocates nothing. *)
+external kfd_sleep : int -> int -> int -> int -> int
   = "caml_rig_amd_amdgpu_sleep"
+
+(* [kfd_faults kfd memory hardware] is the last fault that the memory exception
+   event [memory] reports, then the last that the hardware exception event
+   [hardware] does. It never waits, the events keep their reports, and before
+   the process's first fault it makes one request and allocates nothing. *)
+external kfd_faults : int -> int -> int -> fault list
+  = "caml_rig_amd_amdgpu_faults"
 
 external reraise : exn -> 'a = "%reraise"
 
 (* [kfd_sleep] with the thread's signals unblocked, so that a signal's
    handler runs in its wait. *)
-let kfd_nap fd events ms gpu after =
+let kfd_nap fd event ms after =
   Rig_edge_primitive.unblock ();
-  match kfd_sleep fd events ms gpu after with
+  match kfd_sleep fd event ms after with
   | age ->
       Rig_edge_primitive.block ();
       age
@@ -183,6 +190,10 @@ let kfd_nap fd events ms gpu after =
    in bytes. *)
 external device_info : int -> int * int array * int * int
   = "caml_rig_amd_amdgpu_device_info"
+
+(* [page_fault drm] is the last page fault in [drm]'s address space, which the
+   kernel driver keeps from Linux 6.7, or [None]. *)
+external page_fault : int -> fault option = "caml_rig_amd_amdgpu_page_fault"
 
 (* The bytes of the last-level cache: the L2 and the MALL (Infinity Cache)
    behind it, from AMDGPU_INFO_DEV_INFO, which states the L2 in KiB and the
@@ -243,7 +254,15 @@ let opened path what =
 
 (* The process's KFD *)
 
+(* The process that opened KFD's file, the file, and the process's exception
+   events, for memory and for hardware. KFD writes a fault of any GPU to every
+   exception event of its kind in the process (kfd_events.c,
+   kfd_signal_vm_fault_event and kfd_signal_reset_event), so one of each reports
+   all that more would. They last as long as the process. *)
+type kfd = { pid : int; fd : int; memory : int; hardware : int }
+
 type gpu = {
+  kfd : kfd;
   node : Topology.node;
   root : string; (* its machine's files *)
   bus : string;
@@ -266,14 +285,11 @@ type gpu = {
   faulted : string option Atomic.t;
       (* the first fault the kernel driver reported in the address space *)
   links : int list; (* the topology nodes this GPU has a link to *)
-  mutable live : int array list;
-      (* the exception events, memory and hardware, of its open devices *)
 }
 
 let opening = Amd.Lock.create ()
 
-(* The process that opened the file, and the file. *)
-let kfd : (int * int) option ref = ref None
+let kfd : kfd option ref = ref None
 
 (* The process's tables are immutable maps, each changed by one store of a map
    made first, so an exception leaves them whole. *)
@@ -354,10 +370,10 @@ let registry_lock = Amd.Lock.create ()
    its own, and the parent's address spaces, event page, views and host mappings
    stay the parent's. The process's first open makes it from [dev/kfd], and
    later opens take it whatever their [dev]. *)
-let kfd_fd ~dev =
+let the_kfd ~dev =
   match !kfd with
-  | Some (p, fd) when p = Unix.getpid () -> Ok fd
-  | _ ->
+  | Some k when k.pid = Unix.getpid () -> Ok k
+  | _ -> (
       acquired := Ids.empty;
       vms := Ids.empty;
       views := Pairs.empty;
@@ -367,8 +383,17 @@ let kfd_fd ~dev =
       page_taken := false;
       let path = Filename.concat dev "kfd" in
       let* fd = opened path "the compute interface" in
-      kfd := Some (Unix.getpid (), fd);
-      Ok fd
+      match
+        let memory = kfd_event fd Memory 0 in
+        let hardware = kfd_event fd Hardware 0 in
+        { pid = Unix.getpid (); fd; memory; hardware }
+      with
+      | k ->
+          kfd := Some k;
+          Ok k
+      | exception Unix.Unix_error (e, _, _) ->
+          close_file fd;
+          Error (strf "making KFD's exception events: %s" (message e)))
 
 (* Memory *)
 
@@ -776,7 +801,8 @@ let topology root =
   Ok (nodes m)
 
 (* [gpus] is the machine's topology, as [topology] gave it. *)
-let acquire fd ~root ~gpus ~bus (node : Topology.node) =
+let acquire kfd ~root ~gpus ~bus (node : Topology.node) =
+  let fd = kfd.fd in
   match Ids.find_opt node.gpu_id !acquired with
   | Some g -> Ok g
   | None ->
@@ -827,6 +853,7 @@ let acquire fd ~root ~gpus ~bus (node : Topology.node) =
       in
       let g =
         {
+          kfd;
           node;
           root;
           bus;
@@ -845,7 +872,6 @@ let acquire fd ~root ~gpus ~bus (node : Topology.node) =
           measuring = false;
           faulted = Atomic.make None;
           links;
-          live = [];
         }
       in
       let ok = Ok g and table = Ids.add node.gpu_id g !acquired in
@@ -901,23 +927,13 @@ let page_for fd g =
         map_gpu fd handle g.node.gpu_id true);
   g.events_mapped <- true
 
-let make_events fd g =
+let make_event fd g =
   page_for fd g;
-  let made = ref [] in
-  let make k =
-    match kfd_event fd k 0 with
-    | id ->
-        made := id :: !made;
-        id
-    | exception Unix.Unix_error (e, _, _) ->
-        List.iter
-          (fun id -> quietly (fun () -> kfd_destroy_event fd id))
-          !made;
-        fault "making a KFD event" e
-  in
-  let ids = Array.map make [| Signal; Memory; Hardware |] in
-  arm ids.(0);
-  ids
+  match kfd_event fd Signal 0 with
+  | id ->
+      arm id;
+      id
+  | exception Unix.Unix_error (e, _, _) -> fault "making a KFD event" e
 
 (* A device *)
 
@@ -934,10 +950,10 @@ type made = {
 type device = {
   fd : int;
   gpu : gpu;
-  events : int array;
+  event : int; (* its signal event, which its releases' interrupts fire *)
   age : int Atomic.t;
-      (* the newest age of the signal event a wait gave back: [interrupts] *)
-  mutable events_held : bool; (* until destroyed, once *)
+      (* the newest age of the event a wait gave back: [interrupts] *)
+  mutable event_held : bool; (* until destroyed, once *)
   mutable queues : made list;
   measures : bool; (* it measures counters, holding the stable power state *)
 }
@@ -959,17 +975,14 @@ let let_go d =
 
 (* Event ids are the process's: one destroyed twice may already name another
    device's event, which the second destroy would take from it. *)
-let drop_events d =
-  if d.events_held then begin
-    d.events_held <- false;
+let drop_event d =
+  if d.event_held then begin
+    d.event_held <- false;
     Amd.Lock.protect opening (fun () ->
-        d.gpu.live <- List.filter (fun e -> e != d.events) d.gpu.live;
         d.gpu.devices <- d.gpu.devices - 1;
         if d.measures then d.gpu.measuring <- false;
         let_go d);
-    Array.iter
-      (fun id -> quietly (fun () -> kfd_destroy_event d.fd id))
-      d.events
+    quietly (fun () -> kfd_destroy_event d.fd d.event)
   end
 
 let eop_bytes = 0x1000
@@ -1078,12 +1091,43 @@ let retire d bell =
    of kfd_ioctl_create_queue_args). *)
 let most_ring _ = 1 lsl 31
 
-(* Records the fault [why]. rig refuses the GPU for the rest of the process
-   once its work faulted, since by default (amdgpu's
-   no_queue_eviction_on_vm_fault=0) the kernel driver schedules none of the
-   process's queues on it again, those made after the fault too. The GPU keeps
-   the first fault for every later sleep and open. *)
-let report g why = ignore (Atomic.compare_and_set g.faulted None (Some why))
+(* Records in [g] the fault that ended its work, if the kernel driver reported
+   one. rig refuses the GPU for the rest of the process then, since by default
+   (amdgpu's no_queue_eviction_on_vm_fault=0) the kernel driver schedules none
+   of the process's queues on it again, those made after the fault too. The GPU
+   keeps the first fault for every later sleep and open.
+
+   A hardware exception ends the work of every GPU, whichever it names: a reset
+   of one suspends the process's queues on all and resumes none (kfd_device.c,
+   kgd2kfd_suspend and kgd2kfd_post_reset). From Linux 6.12 KFD may reset a
+   GPU's hung queues alone and reports it as the same event, so a GPU that could
+   still run is lost with it.
+
+   A page fault ends the work of its GPU alone. An exception event holds the
+   process's last fault, whichever GPU's, and stays set: KFD resets one only as
+   a wait takes it, and then loses a fault that comes as the wait ends
+   (kfd_events.c, set_event and free_waiters). So no sleep waits on it. Where it
+   names another GPU, that fault may have replaced [g]'s, which [g]'s own render
+   node still holds: the kernel driver records a page fault there before KFD
+   sees its interrupt (amdgpu_irq.c, amdgpu_irq_dispatch). *)
+let read_fault g =
+  let { fd; memory; hardware; _ } = g.kfd in
+  let ends_work = function
+    | Memory_fault { gpu; _ } -> gpu = g.node.gpu_id
+    | Hardware_exception _ | Page_fault _ -> true
+  in
+  match kfd_faults fd memory hardware with
+  | [] -> ()
+  | faults ->
+      let found =
+        match List.find_opt ends_work faults with
+        | Some _ as f -> f
+        | None -> page_fault g.drm
+      in
+      let record f =
+        ignore (Atomic.compare_and_set g.faulted None (Some (fault_message f)))
+      in
+      Option.iter record found
 
 let raise_fault g =
   match Atomic.get g.faulted with
@@ -1106,42 +1150,29 @@ let rec newer a v =
   let o = Atomic.get a in
   if v > o && not (Atomic.compare_and_set a o v) then newer a v
 
+(* A sleep looks for a fault whenever its wait ends, since an interrupt says
+   nothing of one: KFD may fire this event for the work of the process's other
+   GPUs (kfd_events.c, kfd_signal_event_interrupt, which searches every slot
+   when the event an interrupt names is unarmed). *)
 let sleep d ~ms ~after =
   let g = d.gpu in
   raise_fault g;
   let age =
-    match kfd_nap d.fd d.events ms g.node.gpu_id after with
+    match kfd_nap d.fd d.event ms after with
     | age -> age
     | exception Unix.Unix_error (e, _, _) ->
-        arm d.events.(0);
-        fault "waiting for KFD events" e
+        arm d.event;
+        fault "waiting for a KFD event" e
     | exception e ->
         (* A signal's handler raised as the wait ended, after the wait took
            the event: the slot is armed again for the next sleep. *)
-        arm d.events.(0);
+        arm d.event;
         reraise e
   in
-  arm d.events.(0);
-  if age >= 0 then newer d.age age
-  else begin
-    (* The exception events stay set, so a second look reads the fault. *)
-    (match kfd_wait d.fd [| d.events.(1); d.events.(2) |] 0 g.node.gpu_id with
-    | Some f -> report g (fault_message f)
-    | None | (exception Unix.Unix_error _) ->
-        report g "a KFD exception event reported a fault of the GPU");
-    raise_fault g
-  end
-
-(* Asks the exception events of the GPU's open devices, without waiting, for a
-   fault no sleep has read yet. The events stay set: they reset only by hand. *)
-let poll_faults fd g =
-  List.iter
-    (fun ev ->
-      if Atomic.get g.faulted = None then
-        match kfd_wait fd [| ev.(1); ev.(2) |] 0 g.node.gpu_id with
-        | Some f -> report g (fault_message f)
-        | None | (exception Unix.Unix_error _) -> ())
-    g.live
+  arm d.event;
+  newer d.age age;
+  check "reading KFD's exception events" (fun () -> read_fault g);
+  raise_fault g
 
 (* The stable power state
 
@@ -1235,7 +1266,7 @@ let stable_power g () =
 
 (* Each queue destroyed, and the memory of those destroyed given back. A queue
    the kernel driver kept may still run and raise the device's interrupt, so its
-   memory and the events stay. The kernel driver keeps nothing of a fault for
+   memory and the event stay. The kernel driver keeps nothing of a fault for
    later opens. *)
 let stop d ~fault:_ =
   let gone, kept =
@@ -1251,7 +1282,7 @@ let stop d ~fault:_ =
   d.queues <- kept;
   if kept <> [] then `Unknown
   else begin
-    drop_events d;
+    drop_event d;
     `Stopped
   end
 
@@ -1329,7 +1360,7 @@ let path d ~gpus ~index : mem Amd.path =
        only where the GPU's memory is coherent with the processor's
        (amdgpu_vram_mgr.c). *)
     combines = g.node.visible > 0;
-    interrupt = d.events.(0);
+    interrupt = d.event;
     (* The kernel driver bounds no work on a user queue: it resets a queue
        only when the queue fails to stop, and a running kernel stops by
        saving its waves. *)
@@ -1388,12 +1419,16 @@ let open_ ?measure ~root ~word i =
     Error (strf "no GPU %d; the machine has %d AMD GPUs" i (Array.length gpus))
   else
     let* node = snd gpus.(i) in
-    let* fd, g, events =
+    let* fd, g, event =
       Amd.Lock.protect opening (fun () ->
-          let* fd = kfd_fd ~dev:(Filename.concat root "dev") in
-          let* g = acquire fd ~root ~gpus ~bus:(fst gpus.(i)) node in
-          poll_faults fd g;
-          match Atomic.get g.faulted with
+          let* kfd = the_kfd ~dev:(Filename.concat root "dev") in
+          let fd = kfd.fd in
+          let* g = acquire kfd ~root ~gpus ~bus:(fst gpus.(i)) node in
+          match
+            check "reading KFD's exception events" (fun () -> read_fault g);
+            Atomic.get g.faulted
+          with
+          | exception Amd.Fault why -> Error why
           | Some why ->
               Error
                 (strf
@@ -1401,8 +1436,8 @@ let open_ ?measure ~root ~word i =
                    i why)
           | None -> (
               let* () = admit g ~measures:(Option.is_some measure) in
-              match make_events fd g with
-              | events -> Ok (fd, g, events)
+              match make_event fd g with
+              | event -> Ok (fd, g, event)
               | exception Amd.Fault why ->
                   g.devices <- g.devices - 1;
                   if Option.is_some measure then g.measuring <- false;
@@ -1412,25 +1447,23 @@ let open_ ?measure ~root ~word i =
       {
         fd;
         gpu = g;
-        events;
+        event;
         age = Atomic.make first_age;
-        events_held = true;
+        event_held = true;
         queues = [];
         measures = Option.is_some measure;
       }
     in
-    (* The events stay while a queue the path could not stop may still raise the
+    (* The event stays while a queue the path could not stop may still raise the
        interrupt. *)
-    let give_back () = if d.queues = [] then drop_events d in
+    let give_back () = if d.queues = [] then drop_event d in
     (* No [~trace] (the .mli's Tracing): after a fault KFD runs none of the
        process's queues again (kfd_int_process_v11.c, kfd_dqm_evict_pasid),
        the kernel never turns a thread trace off, and an eviction may move the
        trace's buffers and page directory while it writes (kfd_process.c,
        signal_eviction_fence; amdgpu_amdkfd_gpuvm.c). *)
     match Amd.make ?measure ~word (path d ~gpus ~index:i) with
-    | Ok _ as r ->
-        Amd.Lock.protect opening (fun () -> g.live <- events :: g.live);
-        r
+    | Ok _ as r -> r
     | Error _ as e ->
         give_back ();
         e
@@ -1474,9 +1507,17 @@ let age_from = 1014
 let event_age () =
   Amd.Lock.guarded "Rig_amd_amdgpu.event_age" @@ fun () ->
   Amd.Lock.protect opening @@ fun () ->
-  match kfd_fd ~dev:"/dev" with
+  match the_kfd ~dev:"/dev" with
   | Error _ -> false
-  | Ok fd -> (
+  | Ok { fd; _ } -> (
       match kfd_version fd with
       | v -> v >= age_from
       | exception Unix.Unix_error _ -> false)
+
+let page_fault i =
+  Amd.Lock.guarded "Rig_amd_amdgpu.page_fault" @@ fun () ->
+  let* gpus = topology "/" in
+  let* node = snd gpus.(i) in
+  match Ids.find_opt node.gpu_id !acquired with
+  | None -> Error "the process has not opened the GPU"
+  | Some g -> Ok (Option.map fault_message (page_fault g.drm))

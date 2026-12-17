@@ -336,12 +336,12 @@ let first_open from n =
       3
 
 (* The process's first open, interrupted at each allocation of the steps
-   that take KFD's state for the process: its file, the GPU's address space
-   (ACQUIRE_VM, which KFD refuses through a second render node) and the event
-   page (which KFD takes once). The topology's reads, which take no state
-   and make most of those allocations, are passed over. A child forks for
-   each, since KFD's state is the process's. The next open takes the GPU and
-   runs work. *)
+   that take KFD's state for the process: its file and exception events, the
+   GPU's address space (ACQUIRE_VM, which KFD refuses through a second render
+   node) and the event page (which KFD takes once). The topology's reads,
+   which take no state and make most of those allocations, are passed over. A
+   child forks for each, since KFD's state is the process's. The next open
+   takes the GPU and runs work. *)
 let test_first_open () =
   needs_amdgpu ();
   Rig_support.needs_fork ();
@@ -367,7 +367,7 @@ let test_first_open () =
     at_least ~msg:(String.concat ", " fs ^ ": the landings") int ~than:1
       (from 1)
   in
-  walk [ "kfd_fd"; "acquire" ];
+  walk [ "the_kfd"; "acquire" ];
   walk [ "page_for" ]
 
 (* A later open, with one exception at each allocation of the path's making

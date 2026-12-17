@@ -69,19 +69,17 @@ val gpu : ?measure:Rig_amd.measure -> int -> Rig_amd.t Rig_edge.opener
     {!buses}.
 
     [make ()] returns [Error msg]:
-    {ul
-    {- if the machine's PCI functions cannot be read, saying why;}
-    {- if [i] is past the GPUs listed, saying how many there are;}
-    {- if the [amdgpu] driver does not hold the GPU;}
-    {- if a file cannot be opened, naming it and the reason;}
-    {- if the kernel driver refuses a request of the open, naming the step
-       and the reason;}
-    {- if the GPU's work faulted in this process, with the fault
-       ({!section-process});}
-    {- if a device of the GPU is open in the process, and either it or
-       this one measures counters, saying so;}
-    {- with {!Rig_amd.make}'s message, or the report of a fault while the
-       device opens.}}
+    - if the machine's PCI functions cannot be read, saying why;
+    - if [i] is past the GPUs listed, saying how many there are;
+    - if the [amdgpu] driver does not hold the GPU;
+    - if a file cannot be opened, naming it and the reason;
+    - if the kernel driver refuses a request of the open, naming the step and
+      the reason;
+    - if the GPU faulted in this process, with the fault ({!section-process});
+    - if a device of the GPU is open in the process, and either it or this one
+      measures counters, saying so;
+    - with {!Rig_amd.make}'s message, or the report of a fault while the device
+      opens.
 
     Raises [Invalid_argument] if [i < 0]. [make] raises it, having opened
     nothing, from a callback inside a lock ([Rig]'s domains section). *)
@@ -162,12 +160,26 @@ val gpu : ?measure:Rig_amd.measure -> int -> Rig_amd.t Rig_edge.opener
     it.
 
     {b Faults.} The kernel driver reports a fault of the GPU's work, a page
-    fault or a hardware exception such as a reset, with its address or
-    cause, and {!Rig_amd.val-sleep} raises it. The kernel driver bounds no
-    work on a KFD queue in time, nor does rig: the device's [hang_ms] is
-    [None] ({!Rig_edge.type-facts}). A program that gives up on the work
-    loses the device ({!Rig.lose}), and its stop destroys the device's
-    queues, which ends their waves.
+    fault with its address or a hardware exception, such as a reset, with its
+    cause from Linux 6.8. {!Rig_amd.val-sleep} raises it when its wait ends, in
+    rig's waits at most 200 ms after it began. The kernel driver reports no page
+    fault of a GFX11 GPU before Linux 6.5. The kernel driver bounds no work on a
+    KFD queue in time, nor does rig: the device's [hang_ms] is [None]
+    ({!Rig_edge.type-facts}). A program that gives up on the work loses the
+    device ({!Rig.lose}), and its stop destroys the device's queues, which ends
+    their waves.
+
+    {b Faults of several GPUs.} A hardware exception of any AMD GPU the process
+    may access is a fault of every one it uses: a reset of one ends the
+    process's work on all, and KFD reports a reset of one GPU's hung queues
+    alike. A reset of a GPU the process may not access, such as one its
+    container was not given, ends its work on all too, but KFD does not report
+    it, and the waits for that work never end. A page fault is its GPU's alone,
+    and the others keep working. KFD keeps the process's last page fault,
+    whichever GPU had it, and a GPU's render node its own. A GPU's page fault
+    that another's replaced in KFD before a sleep or an open read it, and that
+    its render node did not keep, is lost, and the waits for its work never end.
+    No render node keeps one before Linux 6.7.
 
     {b Tracing.} Thread traces are offered by [Rig_amd_pci], which owns the
     GPU. Here the [trace] of a device's {!Rig_amd.capability} is always
@@ -226,6 +238,12 @@ val gpu_under :
    paragraph says. [false] if KFD cannot be opened. Raises [Invalid_argument]
    from a callback inside a lock. *)
 val event_age : unit -> bool
+
+(* [page_fault i] is the page fault of the process's work that GPU [i]'s render
+   node keeps, which tells the GPU's fault once KFD names another GPU's, or
+   [None] if it keeps none, as on Linux before 6.7. [Error why] if the process
+   has not opened the GPU. *)
+val page_fault : int -> (string option, string) result
 
 (* [gpu_at root bus] is the GPU at bus address [bus] as the [amdgpu] driver
    describes it under the directory [root]: its topology node and its blocks'
