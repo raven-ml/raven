@@ -804,20 +804,8 @@ let of_exprs ~ins outs = lower "Nx_kernel.Prog.of_exprs" ~ins outs
    expressions they stand for, without making those: each is added once by
    its index in [p], after its operands in depth-first order, and a leaf's
    substitute is walked into the same tables. *)
-let subst ?outs ~ins f p =
+let subst ~ins f (p : t) =
   let fn = "Nx_kernel.Prog.subst" in
-  let picked =
-    match outs with
-    | None -> p.outs
-    | Some outs ->
-        let n = Iarray.length p.outs in
-        if Iarray.length outs = 0 then invalid_arg (fn ^ ": no output");
-        let pick o =
-          if o < 0 || o >= n then invalid_arg (strf "%s: no output %d" fn o);
-          Iarray.get p.outs o
-        in
-        Iarray.map pick outs
-  in
   let n = Iarray.length p.nodes in
   let l = lowering fn ~ins n in
   (* Node [i]'s index in the result, [-1] until it is added. *)
@@ -859,7 +847,17 @@ let subst ?outs ~ins f p =
       index.(i) <- r;
       r
   in
-  lowered l (Iarray.map go picked)
+  lowered l (Iarray.map go p.outs)
+
+let pick ks (p : t) =
+  let fn = "Nx_kernel.Prog.pick" in
+  if Iarray.length ks = 0 then invalid_arg (fn ^ ": no output");
+  let out k =
+    if k < 0 || k >= Iarray.length p.outs then
+      invalid_arg (strf "%s: no output %d" fn k);
+    Iarray.get p.outs k
+  in
+  subst ~ins:p.ins (fun _ -> None) { p with outs = Iarray.map out ks }
 
 (* A draw binds its sizes and key into its sampler's program, of thousands of
    nodes for beta, this way: finding each node's equal, as subst does, cost
@@ -959,22 +957,10 @@ let cast_checks s t =
    A float or complex node has no range, and an integer or boolean node
    computed from one, as a comparison of floats, has its dtype's whole
    range. *)
-let ranges ~axes ?outs p =
+let ranges ~axes p =
   let fn = "Nx_kernel.Prog.ranges" in
   if axes < 0 || axes > Nx_array.Layout.max_rank then
     invalid_arg (strf "%s: %d axes" fn axes);
-  let picked =
-    match outs with
-    | None -> p.outs
-    | Some outs ->
-        let n = Iarray.length p.outs in
-        if Iarray.length outs = 0 then invalid_arg (fn ^ ": no output");
-        let pick o =
-          if o < 0 || o >= n then invalid_arg (strf "%s: no output %d" fn o);
-          Iarray.get p.outs o
-        in
-        Iarray.map pick outs
-  in
   let nin = Iarray.length p.ins in
   let ins =
     Iarray.init
@@ -1210,7 +1196,7 @@ let ranges ~axes ?outs p =
     | Unranged ->
         invalid_arg (strf "%s: node %d is a float or complex output" fn o)
   in
-  let pairs = Iarray.map out picked in
+  let pairs = Iarray.map out p.outs in
   let outs =
     Iarray.init
       (2 * Iarray.length pairs)

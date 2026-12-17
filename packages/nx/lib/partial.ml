@@ -255,7 +255,7 @@ let terms (type d) eng ~by here layout (prog : P.t) o (D.Any term)
   | [| Plain x |] when P.is_identity prog && D.equal (Prim.dtype x) term ->
       Value.Any x
   | _ ->
-      let one = P.subst ~outs:[| o |] ~ins:prog.ins (fun _ -> None) prog in
+      let one = P.pick [| o |] prog in
       let map =
         Value.Map
           {

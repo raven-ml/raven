@@ -216,7 +216,7 @@ let plans : plan Memo.t = Memo.create ()
 
 let make_plan (prog : P.t) tangents =
   let n = Iarray.length prog.ins in
-  let one k (p : P.t) = P.subst ~outs:[| k |] ~ins:p.ins (fun _ -> None) p in
+  let one k (p : P.t) = P.pick [| k |] p in
   let marked = Array.init n (fun i -> i = 0 || tangents.(i - 1)) in
   let b = Scalar.start prog ~tangents:marked ~extra:[||] in
   let tangent =

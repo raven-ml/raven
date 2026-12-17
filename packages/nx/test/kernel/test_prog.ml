@@ -493,8 +493,8 @@ let shift off : P.node -> ex option = function
 
 (* subst of [d]'s program over [ins], each leaf [n] replaced by [f n]'s
    expression where it is [Some]. *)
-let subst ?outs ~ins f d =
-  P.subst ?outs ~ins:(Iarray.of_array ins)
+let subst ~ins f d =
+  P.subst ~ins:(Iarray.of_array ins)
     (fun n -> Option.map any (f n))
     (program d)
 
@@ -1578,10 +1578,9 @@ let law_subst_calls (d, sel) =
     calls := n :: !calls;
     None
   in
-  ignore
-    (P.subst ~outs:(Iarray.of_array sel) ~ins:(Iarray.of_array d.ins) f
-       (program d));
   let picked = Array.map (Array.get d.outs) sel in
+  ignore
+    (P.subst ~ins:(Iarray.of_array d.ins) f (program { d with outs = picked }));
   let reached = reach d picked in
   let is_leaf = function P.In _ | Coord _ | Const _ -> true | _ -> false in
   let leaves =
@@ -1592,7 +1591,7 @@ let law_subst_calls (d, sel) =
        (Array.mapi (fun i nd -> is_leaf nd && not reached.(i)) d.nodes));
   equal (list node) (List.sort compare leaves) (List.sort compare !calls)
 
-let law_subst_outs (d, sel) =
+let law_pick (d, sel) =
   let n = Array.length sel in
   cover "an output twice"
     (List.length (List.sort_uniq Int.compare (Array.to_list sel)) < n);
@@ -1604,7 +1603,7 @@ let law_subst_outs (d, sel) =
     (List.exists (fun j -> sel.(j) > sel.(j + 1)) (List.init (n - 1) Fun.id));
   equal structural
     (substituted ~ins:d.ins keep d (Array.map (Array.get d.outs) sel))
-    (subst ~outs:(Iarray.of_array sel) ~ins:d.ins keep d)
+    (P.pick (Iarray.of_array sel) (program d))
 
 let without k a =
   Array.of_list (List.filteri (fun i _ -> i <> k) (Array.to_list a))
@@ -1691,41 +1690,43 @@ let test_replaced_leaf () =
 
 let test_unreached_leaf () =
   let unreached : P.node -> P.E.any option = function
-    | P.In 1 -> failwith "subst passed f a leaf no picked output reaches"
+    | P.In 1 -> failwith "subst passed f a leaf no output reaches"
     | _ -> None
   in
-  let s = P.subst ~outs:[| 0; 2 |] ~ins:[| f32 |] unreached (three_leaves ()) in
+  let p = three_leaves () in
+  let p = P.v ~ins:p.ins p.nodes ~outs:[| 0; 2 |] in
+  let s = P.subst ~ins:[| f32 |] unreached p in
   equal (array node) [| P.In 0; Coord 0 |] (Iarray.to_array s.nodes)
 
 let subst_refusals =
   [
     ( "an expression of another dtype",
-      None,
       [| f32 |],
       in1 P.E.(any (const D.Float32 1.)) );
     ( "a coordinate's expression of another dtype",
-      None,
       [| f32; f64 |],
       function P.Coord _ -> Some P.E.(any (const D.Int32 1l)) | _ -> None );
     ( "a read of an operand the result lacks",
-      None,
       [| f32 |],
       in1 P.E.(any (cast D.Float64 (input 1 D.Float32))) );
     ( "a read of an operand at another dtype",
-      None,
       [| f32 |],
       in1 P.E.(any (input 0 D.Float64)) );
-    ("a kept operand past ins", None, [| f32 |], keep);
-    ("a kept operand at another dtype", None, [| f32; f32 |], keep);
-    ("an output past p's", Some [| 3 |], [| f32; f64 |], keep);
-    ("a negative output", Some [| -1 |], [| f32; f64 |], keep);
-    ("no output", Some [||], [| f32; f64 |], keep);
+    ("a kept operand past ins", [| f32 |], keep);
+    ("a kept operand at another dtype", [| f32; f32 |], keep);
   ]
 
-let test_subst_refuses (_, outs, ins, f) =
-  let outs = Option.map Iarray.of_array outs in
-  refuses (fun () ->
-      P.subst ?outs ~ins:(Iarray.of_array ins) f (three_leaves ()))
+let test_subst_refuses (_, ins, f) =
+  refuses (fun () -> P.subst ~ins:(Iarray.of_array ins) f (three_leaves ()))
+
+let pick_refusals : (string * int iarray) list =
+  [
+    ("an output past p's", [| 3 |]);
+    ("a negative output", [| -1 |]);
+    ("no output", [||]);
+  ]
+
+let test_pick_refuses (_, ks) = refuses (fun () -> P.pick ks (three_leaves ()))
 
 (* with_constants *)
 
@@ -2447,7 +2448,7 @@ let law_range_outs (c, sel) =
          (Array.to_list sel))
   in
   equal outputs (Ok want)
-    (compute (P.ranges ~axes:3 ~outs:(Iarray.of_array sel) p) (bounds c))
+    (compute (P.ranges ~axes:3 (P.pick (Iarray.of_array sel) p)) (bounds c))
 
 let test_range_axes () =
   let p = P.v ~ins:[| i32 |] [| In 0 |] ~outs:[| 0 |] in
@@ -2470,9 +2471,6 @@ let range_refusals =
     ("a float32 output", fun () -> P.ranges ~axes:0 (p [| f32 |] [| In 0 |]));
     ( "a complex64 output",
       fun () -> P.ranges ~axes:0 (p [| D.Any D.Complex64 |] [| In 0 |]) );
-    ("no output", fun () -> P.ranges ~axes:0 ~outs:[||] ints);
-    ("an output past p's", fun () -> P.ranges ~axes:0 ~outs:[| 1 |] ints);
-    ("a negative output", fun () -> P.ranges ~axes:0 ~outs:[| -1 |] ints);
   ]
 
 let test_range_refuses (_, f) = refuses f
@@ -2603,7 +2601,7 @@ let tests =
            f's expression"
           (Gen.pair drawn offsets) law_subst;
         prop
-          "subst calls f once on each leaf the picked outputs reach, and on \
+          "subst calls f once on each leaf the outputs reach, and on \
            nothing else"
           selecting law_subst_calls;
         prop
@@ -2613,16 +2611,21 @@ let tests =
         cases "subst binds an operand to an operand, a coordinate or a constant"
           ~id:(fun (n, _, _, _) -> n)
           bind_leaves test_bind_leaf;
-        prop "subst with outs is the outputs of p it picks, in order" selecting
-          law_subst_outs;
         test "a leaf f replaces needs no operand of ins" test_replaced_leaf;
         test
-          "a leaf the picked outputs do not reach is not passed to f and needs \
-           no operand of ins"
+          "a leaf the outputs do not reach is not passed to f and needs no \
+           operand of ins"
           test_unreached_leaf;
-        cases "subst raises where its expressions or outs do not fit"
-          ~id:(fun (n, _, _, _) -> n)
+        cases "subst raises where its expressions do not fit"
+          ~id:(fun (n, _, _) -> n)
           subst_refusals test_subst_refuses;
+      ];
+    group "pick"
+      [
+        prop "pick is of_exprs of the outputs it names, in order" selecting
+          law_pick;
+        cases "pick raises for no output and for one p lacks" ~id:fst
+          pick_refusals test_pick_refuses;
       ];
     group "with_constants"
       [
@@ -2653,10 +2656,10 @@ let tests =
            axis's"
           ranged_cases law_range_operands;
         prop
-          "ranges ~outs picks the kth output's range as outputs 2k and 2k + 1"
+          "the kth output's range is outputs 2k and 2k + 1"
           ranged_picks law_range_outs;
         test "ranges takes axes from 0 to max_rank" test_range_axes;
-        cases "ranges raises for axes, outputs or outs it cannot range" ~id:fst
+        cases "ranges raises for axes or outputs it cannot range" ~id:fst
           range_refusals test_range_refuses;
       ];
   ]

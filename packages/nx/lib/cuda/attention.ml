@@ -239,7 +239,7 @@ let ranges_tape (p : P.t) ~rank out =
           dt )
     | _ -> invalid_arg "Attention: a coordinate in an output's ranges"
   in
-  match P.ranges ~axes:rank ~outs:[| out |] p with
+  match P.ranges ~axes:rank (P.pick [| out |] p) with
   | exception Invalid_argument _ -> None
   | r -> (
       let at k = Iarray.get r.nodes (Iarray.get r.outs k) in

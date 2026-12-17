@@ -1629,7 +1629,7 @@ let program i ~by (prog : Prog.t) loads =
     | _ -> None
   in
   let output k =
-    let p = Prog.subst ~outs:[| k |] ~ins leaf prog in
+    let p = Prog.subst ~ins leaf (Prog.pick [| k |] prog) in
     let (Any dt) = Prog.dtype p (Iarray.get p.outs 0) in
     match scalar_of dt with
     | Some (Scalar (ty, _, _)) -> bound ty (Nx_map (p, operands))
