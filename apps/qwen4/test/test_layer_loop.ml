@@ -131,22 +131,18 @@ let prompts_of fx l =
     (let l = Lazy.force l in
      List.map (fun (p, ids) -> (p, (ids, eager l ids))) (prompt_ids fx))
 
-let pp_pieces ppf (p, k) = Format.fprintf ppf "%s in pieces of %d" p k
-
-let pieces ~tol names l prompts =
-  (* Pieces of one token; ending inside a group of 4; ending just before and
-     just past the delta rule's blocks of 64; and the whole prompt in one. A count
-     of the domain's size checks it whole. *)
-  let sizes = [ 1; 6; 63; 65; 192 ] in
-  prop "a prompt in pieces is the prompt in one call"
-    ~count:(List.length names * List.length sizes)
-    (Gen.with_pp pp_pieces (Gen.pair (Gen.of_list names) (Gen.of_list sizes)))
+let pieces ~tol l prompts =
+  (* The medium prompt (21 tokens) in pieces of one token, and of 6, which end
+     inside groups of 4; the long one (141) in pieces of 63 and 65, which end
+     just before and just past the delta rule's blocks of 64, and whole in one
+     piece of 192. Each size gives the runner one more shape to compile, and the
+     long prompt in pieces of one token would take 141 calls. *)
+  cases "a prompt in pieces is the prompt in one call"
+    ~id:(fun (p, k) -> Printf.sprintf "%s in pieces of %d" p k)
+    [ ("medium", 1); ("medium", 6); ("long", 63); ("long", 65); ("long", 192) ]
     (fun (p, k) ->
       let l = Lazy.force l and ids, want = List.assoc p (Lazy.force prompts) in
       let n = Array.length ids in
-      cover "pieces of one token" (k = 1);
-      cover "a piece ending inside a group" (k < n && k mod 4 <> 0 && k > 1);
-      cover "the prompt in one piece" (k >= n);
       let s = admit l ids in
       let rec go () =
         if (Kaun_engine.numbers (engine l) s).fed < n then begin
@@ -309,7 +305,7 @@ let checkpoint name =
     else
       let tol = tau fx and prompts = prompts_of fx l in
       [
-        pieces ~tol (Fixture.prompts fx) l prompts;
+        pieces ~tol l prompts;
         lanes ~tol l prompts;
         joins ~tol l prompts;
         restart ~tol l prompts;
