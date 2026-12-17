@@ -288,9 +288,8 @@ let meta ~proto : Pt.value =
       (s "size", List [ Int 2; Int 3 ]);
       (s "dtype", Global "torch.float32");
       ( s "namespace",
-        Object
-          (if proto < 2 then "copyreg._reconstructor" else "argparse.Namespace")
-      );
+        if proto < 2 then Object "copyreg._reconstructor"
+        else Dict [ (s "a", Int 1) ] );
       ( s "keys",
         Dict
           [
@@ -478,7 +477,7 @@ let torch_files =
          [
            ("numpy_scalars", Pt.List [ scalar; scalar ]);
            ("itself", Object "types.SimpleNamespace");
-           ("vars", List [ Object "argparse.Namespace"; options ]);
+           ("vars", List [ options; options ]);
            ("module", Object "torch.nn.modules.linear.Linear");
            ("enum_key", key (Object "http.HTTPStatus"));
            ("numpy_key", key scalar);
@@ -544,6 +543,9 @@ let torch_files =
 
 (* Opcodes *)
 
+(* An [argparse.Namespace], memo 0, given the state [state]. *)
+let namespace state = global "argparse" "Namespace" ^ ")\x81q\x00" ^ state ^ "b"
+
 (* Pickles of protocols 1 to 5 and the values pickletools gives them. *)
 let opcodes : (string * string * Pt.value) list =
   [
@@ -600,6 +602,12 @@ let opcodes : (string * string * Pt.value) list =
     ("STACK_GLOBAL", "\x8c\x05torch\x8c\x04bool\x93", Global "torch.bool");
     ("REDUCE", global "m" "C" ^ ")R", Object "m.C");
     ("NEWOBJ", global "m" "C" ^ ")\x81", Object "m.C");
+    ( "argparse.Namespace",
+      namespace ("}" ^ str "dim" ^ "K\x04s"),
+      Dict [ (String "dim", Int 4) ] );
+    ( "argparse.Namespace of no option",
+      global "argparse" "Namespace" ^ ")\x81",
+      Dict [] );
     ("NEWOBJ_EX", global "m" "C" ^ ")}\x92", Object "m.C");
     ("BUILD", global "m" "C" ^ ")R}b", Object "m.C");
     ("two BUILDs", global "m" "C" ^ ")R}b}b", Object "m.C");
@@ -692,6 +700,14 @@ let refusals : (string * string * string) list =
     ("an OrderedDict with an item", odict ^ "K\x01a", "does not take");
     ( "a complex of a string",
       global "builtins" "complex" ^ "(" ^ str "1" ^ "K\x01tR",
+      "does not take" );
+    ("a Namespace that holds itself", namespace "}q\x01K\x01h\x00s", "itself");
+    ( "a Namespace with a state that is no dict",
+      namespace "N}\x86",
+      "does not take" );
+    ("a Namespace with two states", namespace "}" ^ "}b", "does not take");
+    ( "a Namespace's options that grow after",
+      namespace "}q\x01" ^ "h\x01K\x01Ns\x86",
       "does not take" );
     ("a call's arguments in a list", global "m" "C" ^ "]R", "not a tuple");
     ("a call of a value that is not callable", "K\x01)R", "callable");
@@ -1267,11 +1283,10 @@ let finding =
           let v =
             d
               [
-                ("args", Object "argparse.Namespace");
-                ("layers", d [ ("w", List []) ]);
+                ("args", Object "train.Config"); ("layers", d [ ("w", List []) ]);
               ]
           in
-          refuses ~sub:"args: an object argparse.Namespace, not a dict" v
+          refuses ~sub:"args: an object train.Config, not a dict" v
             [ "args"; "dim" ];
           refuses ~sub:"layers.w: a list, not a dict" v [ "layers"; "w"; "0" ];
           refuses ~sub:"the value: a list, not a dict" (List []) [ "a" ]);

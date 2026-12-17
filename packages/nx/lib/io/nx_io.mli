@@ -750,7 +750,9 @@ end
 
     A decoder runs nothing. It reads a closed set of calls, the {e vocabulary},
     as the values they build:
-    - [collections.OrderedDict] and [Counter] as dicts;
+    - [collections.OrderedDict] and [Counter] as dicts, and
+      [argparse.Namespace], as protocols 2 to 5 write one, as the dict of its
+      options;
     - [torch.Size] as a list, [builtins.set] and [frozenset] as sets, and
       [complex], [bytes], [bytearray] and [_codecs.encode] as their values;
     - [torch._utils._rebuild_tensor], [_v2], [_v3] and [_rebuild_parameter] as
@@ -782,7 +784,8 @@ end
     wider than one. A tensor's [requires_grad], [Parameter] class and device are
     not kept.
 
-    This reads a checkpoint [{"model": state_dict, "args": {"dim": 512}}]:
+    This reads a checkpoint [{"model": state_dict, "args": args}] whose [args],
+    a dict or a [Namespace], holds an option [dim]:
     {[
     let ckpt =
       Nx_io_unix.load "student.pt" Nx_io.Pytorch.decode
@@ -823,19 +826,20 @@ module Pytorch : sig
         (** A [set] or a [frozenset], in the file's order. An element given
             twice, which Python never writes, is twice. *)
     | Dict of (value * value) list
-        (** A dict, an [OrderedDict] or a [Counter], in insertion order. An
-            [OrderedDict]'s attributes, such as a state dict's [_metadata], are
-            not kept. The keys are as the file holds them: one given twice,
-            which Python never writes and whose last value it reads, is twice.
-        *)
+        (** A dict, an [OrderedDict], a [Counter] or the options of an
+            [argparse.Namespace], in insertion order. An [OrderedDict]'s
+            attributes, such as a state dict's [_metadata], are not kept. The
+            keys are as the file holds them: one given twice, which Python never
+            writes and whose last value it reads, is twice. *)
     | Tensor of Nx.host Nx.packed
     | Global of string
         (** A global no call applies, by its dotted name, as
             ["torch.float32"]. *)
     | Object of string
         (** An opaque value, by the dotted name of the global its call applies,
-            as ["argparse.Namespace"], or of the call that made its callable. An
-            object the pickle's [NEWOBJ] makes is named by its class. *)
+            as ["copyreg._reconstructor"], or of the call that made its
+            callable. An object the pickle's [NEWOBJ] makes is named by its
+            class. *)
 
   val tensors : value -> Nx.host Archive.t
   (** [tensors v] is the archive of [v]'s tensors, each named by its path from
@@ -864,7 +868,7 @@ module Pytorch : sig
       ["a"]. It takes time linear in the dicts on the way.
 
       Raises [Failure] naming the path so far, as
-      ["Nx_io.Pytorch.find: args: an object argparse.Namespace, not a dict"]:
+      ["Nx_io.Pytorch.find: args: an object train.Config, not a dict"]:
       - if a step reaches a value that is not a dict;
       - if a dict has no such string but has a key that is an {!Object}, which
         Python may find equal to it, as a numpy [str_] or an enum of strings. *)

@@ -44,7 +44,9 @@ and kind =
   | Bytearray of string
   | Persistent of int  (** The persistent id of this index in [ids]. *)
   | Call of call
-  | New of value  (** An object [NEWOBJ] or [NEWOBJ_EX] makes of a class. *)
+  | New of { class_ : value; mutable states : (int * value) list }
+      (** An object [NEWOBJ] or [NEWOBJ_EX] makes of a class, and what each
+          [BUILD] gives it, the last first, each with its byte. *)
 
 and call = private {
   fn : value;

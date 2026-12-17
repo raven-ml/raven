@@ -29,7 +29,7 @@ and kind =
   | Bytearray of string
   | Persistent of int
   | Call of call
-  | New of value
+  | New of { class_ : value; mutable states : (int * value) list }
 
 and call = {
   fn : value;
@@ -242,10 +242,10 @@ let add_entries m at entries =
   | New _ -> ()
   | _ -> fail m at "entries added to a value that takes none"
 
-let build m at =
+let build m at state =
   match target m at "a state" with
   | Call c -> c.built <- true
-  | New _ -> ()
+  | New o -> o.states <- (at - m.start, state) :: o.states
   | _ -> fail m at "a state set on a value that takes none"
 
 let arguments m at =
@@ -375,14 +375,14 @@ let step m at = function
       make m at (Call { fn; args; items; entries; built = false })
   | '\x81' ->
       ignore (arguments m at);
-      make m at (New (pop m at))
+      make m at (New { class_ = pop m at; states = [] })
   | '\x92' ->
       ignore (pop m at);
       ignore (arguments m at);
-      make m at (New (pop m at))
+      make m at (New { class_ = pop m at; states = [] })
   | 'b' ->
-      ignore (pop m at);
-      build m at
+      let state = pop m at in
+      build m at state
   | 'Q' ->
       Dynarray.add_last m.pids (at - m.start, pop m at);
       make m at (Persistent (Dynarray.length m.pids - 1))

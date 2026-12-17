@@ -485,7 +485,14 @@ and node l ~depth (n : P.node) =
       | Storage r ->
           let shape = [ r.length / width r.dtype ] in
           Tensor (view l n.at r r.dtype ~offset:0 ~shape ~strides:[ 1 ]))
-  | New class_ -> (
+  | New { class_ = Global "argparse.Namespace"; states } -> (
+      match states with
+      | [] -> Dict []
+      | [ (at, (Node { kind = Dict _; changed; _ } as options)) ]
+        when changed < at ->
+          value options
+      | _ -> fail l.ctx n.at "argparse.Namespace with what it does not take")
+  | New { class_; _ } -> (
       match value class_ with
       | Global g | Object g -> Object g
       | _ -> fail l.ctx n.at "an object of a value that is no class")
