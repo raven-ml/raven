@@ -116,6 +116,8 @@ let get t =
              (List.map (fun (Fact (name, x)) -> (name, Nx.item [] x)) facts)));
   t.value
 
+(* Written in full: [{ t with … }] would return a field added to [t] without
+   walking it. *)
 let ptree s =
   Nx.Ptree.v (fun c t ->
       let open Nx.Ptree.Walk in
@@ -125,7 +127,18 @@ let ptree s =
       let evaluations = field c "evaluations" tensor t.evaluations in
       let used = field c "used" tensor t.used in
       let facts = field c "report" walk_facts t.facts in
-      { t with value; error; status; evaluations; used; facts })
+      {
+        fn = t.fn;
+        settings = t.settings;
+        fix = t.fix;
+        spent = t.spent;
+        value;
+        error;
+        status;
+        evaluations;
+        used;
+        facts;
+      })
 
 let name = function
   | Converged -> "converged"

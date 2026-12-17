@@ -136,15 +136,7 @@ let tridiagonal () =
   in
   let affine (a1, b1) (a2, b2) = Nx.(mul a1 a2, add (mul a2 b1) b2) in
   let pair = Nx.Ptree.(pair tensor tensor) in
-  let quad =
-    Nx.Ptree.v (fun c (a, b, e, d) ->
-        let open Nx.Ptree.Walk in
-        let a = index c 0 tensor a in
-        let b = index c 1 tensor b in
-        let e = index c 2 tensor e in
-        let d = index c 3 tensor d in
-        (a, b, e, d))
-  in
+  let quad = Nx.Ptree.(quad tensor tensor tensor tensor) in
   let shift_down v =
     let first = Nx.slice [ Nx.R (0, 1) ] v in
     let rest = Nx.slice [ Nx.R (0, n - 1) ] v in

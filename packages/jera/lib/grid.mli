@@ -29,4 +29,4 @@ val chebyshev :
 val eval : ('b, 'd) t -> (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
 val derivative : axis:int -> ('b, 'd) t -> ('b, 'd) t
 val integral : axis:int -> ('b, 'd) t -> ('b, 'd) t
-val ptree : (float, 'b) Nx.dtype -> (('b, 'd) t, 'd) Nx.Ptree.t
+val walk : ('p, 'q, 'd, 'e) Nx.Ptree.Walk.cursor -> ('b, 'd) t -> ('b, 'e) t

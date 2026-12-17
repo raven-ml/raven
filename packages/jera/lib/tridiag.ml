@@ -41,15 +41,7 @@ let shift_down v =
 
 let solve ~sub ~diag ~sup r =
   let pair = Nx.Ptree.(pair tensor tensor) in
-  let quad =
-    Nx.Ptree.v (fun c (a, b, e, d) ->
-        let open Nx.Ptree.Walk in
-        let a = index c 0 tensor a in
-        let b = index c 1 tensor b in
-        let e = index c 2 tensor e in
-        let d = index c 3 tensor d in
-        (a, b, e, d))
-  in
+  let quad = Nx.Ptree.(quad tensor tensor tensor tensor) in
   let zero = Nx.zeros_like diag in
   let _, p01, _, p11 =
     Nx.associative_scan quad matrix (zero, sup, Nx.neg sub, diag)

@@ -436,4 +436,5 @@ let ptree s (_ : (float, 'b) Nx.dtype) =
       in
       let breaks = field c "breaks" tensor p.breaks in
       let coefficients = field c "coefficients" (structure s) p.coefficients in
-      { p with breaks; coefficients; extension })
+      (* In full: [{ p with … }] would return an added field unwalked. *)
+      { s = p.s; breaks; coefficients; extension })

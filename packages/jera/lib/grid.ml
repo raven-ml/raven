@@ -208,9 +208,8 @@ let integral ~axis g = along "Jera.Grid.integral" Cheb.integral ~axis g
 
 (* Access *)
 
-let ptree (_ : (float, 'b) Nx.dtype) =
-  Nx.Ptree.v (fun c g ->
-      let open Nx.Ptree.Walk in
-      let breaks = field c "breaks" (list tensor) g.breaks in
-      let coefficients = field c "coefficients" tensor g.coefficients in
-      { breaks; coefficients })
+let walk c g =
+  let open Nx.Ptree.Walk in
+  let breaks = field c "breaks" (list tensor) g.breaks in
+  let coefficients = field c "coefficients" tensor g.coefficients in
+  { breaks; coefficients }

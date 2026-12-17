@@ -96,7 +96,7 @@ let tensors (a0, a1, v, p) =
    D₀ + 1; D₁ + 1]]. *)
 let degrees g =
   match
-    Nx.Ptree.fold (Grid.ptree f64) (fun _ t acc -> Nx.shape t :: acc) g []
+    Nx.Ptree.fold (Nx.Ptree.v Grid.walk) (fun _ t acc -> Nx.shape t :: acc) g []
   with
   | shape :: _ -> (shape.(2) - 1, shape.(3) - 1)
   | [] -> fail "a grid without coefficients"
@@ -338,13 +338,20 @@ let ptree_tests =
           ]
           (List.map
              (Format.asprintf "%a" Nx.Ptree.pp_visit)
-             (Nx.Ptree.visits (Grid.ptree f64) g)));
+             (Nx.Ptree.visits (Nx.Ptree.v Grid.walk) g)));
+    test "place_fixed moves a grid to another set" (fun () ->
+        let module S = (val Nx.devices (Nx.Devices.to_list Nx.Host.v)) in
+        let g = Grid.linear ~axes values in
+        let moved = Nx.Ptree.place_fixed Grid.walk S.on g in
+        let points' = Nx.place S.on points in
+        equal (close ()) (Grid.eval g points)
+          (Nx.place Nx.Host.on (Grid.eval moved points')));
     test "a grid is a compiled function's argument" (fun () ->
         Compiled.here ();
         let g = Grid.linear ~axes values in
         let f =
           Rune.jit
-            Nx.Ptree.(Grid.ptree f64 @-> tensor @-> returns tensor)
+            Nx.Ptree.(v Grid.walk @-> tensor @-> returns tensor)
             Grid.eval
         in
         equal (close ()) (Grid.eval g points) (f g points));

@@ -1521,10 +1521,11 @@ module Grid : sig
 
   (** {1:access Access} *)
 
-  val ptree : (float, 'b) Nx.dtype -> (('b, 'd) t, 'd) Nx.Ptree.t
-  (** [ptree dtype] is the structure of grid values over breaks of [dtype]: the
-      breaks of each axis as a list at [breaks], and the coefficients at
-      [coefficients]. *)
+  val walk : ('p, 'q, 'd, 'e) Nx.Ptree.Walk.cursor -> ('b, 'd) t -> ('b, 'e) t
+  (** [walk c g] walks [g]: the breaks of each axis as a list at [breaks], then
+      the coefficients at [coefficients], as tensors of a fixed type.
+      [Nx.Ptree.v Grid.walk] describes a grid to a compiled function, and
+      {!Nx.Ptree.place_fixed}[ Grid.walk] moves one to another set. *)
 end
 
 module Ode : sig
