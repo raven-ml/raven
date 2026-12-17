@@ -750,9 +750,10 @@ let held_past ?within hold () =
   equal dialed (Ok ()) !dialed_r
 
 (* A dial given [until] gives up on a silent accepting end once [until] has
-   passed, long before [limit]. *)
+   passed, and never waits past it: it returns within [late] seconds of it, the
+   most a loaded machine takes to run the dial's thread again. *)
 let until_bounds () =
-  let within = 0.3 in
+  let within = 0.3 and late = 2. in
   let d, a = connected () in
   Fun.protect
     ~finally:(fun () -> List.iter Unix.close [ d; a ])
@@ -765,7 +766,7 @@ let until_bounds () =
       let took = Float.of_int (Rig_edge_primitive.now () - t0) /. 1e9 in
       is_error r;
       at_least ~msg:"seconds the dial took" float_exact ~than:within took;
-      less ~msg:"seconds the dial took" float_exact ~than:limit took)
+      less ~msg:"seconds the dial took" float_exact ~than:(within +. late) took)
 
 let silence =
   group "silence"
