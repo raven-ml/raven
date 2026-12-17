@@ -59,7 +59,7 @@ Inside a local open, `Nx.Infix.(a *@ b)` is `Nx.matmul a b`.
 
 ### einsum
 
-A pattern names each operand's axes. Names are words separated by spaces. A name in the result keeps its axis, and the names after `|` are summed; each summed name appears in two operands or more and not in the result:
+A pattern names each operand's axes. Names are words separated by spaces. A name in the result keeps its axis, and the names after `|` are summed. Every name is in one of the two, never both:
 
 ```ocaml
 (* Matrix multiplication: j is summed *)
@@ -72,7 +72,28 @@ let c = Nx.einsum (Nx.Pattern.v "b i j, b j k -> b i k | j") [ a; b ]
 let y = Nx.einsum (Nx.Pattern.v "i j, j k, k -> i | j k") [ a; b; v ]
 ```
 
-A name appears once in each operand, so a diagonal is read with `Nx.trace m` or `Nx.diagonal m`. A pattern of one operand rearranges it, with `Nx.rearrange`:
+A name that one operand alone holds can be summed, and a name that an operand repeats reads its diagonal:
+
+```ocaml {.run}
+let () =
+  let m = Nx.create Nx.float32 [| 2; 2 |] [| 1.; 2.; 3.; 4. |] in
+  (* The sum of each row *)
+  let rows = Nx.einsum (Nx.Pattern.v "i j -> i | j") [ m ] in
+  (* The diagonal of each matrix of a batch *)
+  let batch = Nx.stack [ m; Nx.neg m ] in
+  let diagonals = Nx.einsum (Nx.Pattern.v "z a a -> z a") [ batch ] in
+  Format.printf "rows: %a@.diagonals:@.%a@." Nx.pp rows Nx.pp diagonals
+```
+
+```output
+rows: float32 [2] [3, 7]
+diagonals:
+float32 [2; 2]
+[[1, 4],
+ [-1, -4]]
+```
+
+A pattern of one operand that neither repeats nor sums a name rearranges it, with `Nx.rearrange`:
 
 ```ocaml
 (* Transpose *)
@@ -293,4 +314,4 @@ take first, and `conjugate` negates the imaginary parts.
 - [Input/Output](04-io.md): reading and writing files
 - [NumPy Comparison](05-numpy-comparison.md): side-by-side reference
 
-<!-- quill 78f1837b3be558de5fa3a8551eb2677d -->
+<!-- quill 03463a86a229172fca75e17cc5f4df41 -->
