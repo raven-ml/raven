@@ -57,18 +57,26 @@ val color : Color.t -> t -> t
 
 val sup : t -> t
 (** [sup t] is [t] as a superscript: every size factor [k] and shift [d] become
-    [0.7 *. k] and [0.7 *. d +. 0.4]. *)
+    [0.7 *. k] and [0.7 *. d +. 0.4].
+
+    Scripts follow what they stand beside: [concat [ v "R"; sup (v "2") ]] is
+    R². A subscript and a superscript next to each other, in either order, start
+    at the same place ({!Layout.section-placing}), so
+    [concat [ v "x"; sub (v "i"); sup (v "2") ]] sets the 2 above the i. A
+    character between them keeps them apart, such as the hair space U+200A.
+    Scripts nest, as in [sup (concat [ v "x"; sup (v "2") ])]. *)
 
 val sub : t -> t
 (** [sub t] is [t] as a subscript: every size factor [k] and shift [d] become
-    [0.7 *. k] and [0.7 *. d -. 0.2]. *)
+    [0.7 *. k] and [0.7 *. d -. 0.2]. It stands beside a superscript as {!sup}
+    says. *)
 
 (** {1:comparing Comparing and formatting} *)
 
 val equal : t -> t -> bool
 (** [equal t t'] is [true] iff [t] and [t'] have the same characters with the
-    same styles, size factors and shifts compared by [Float.equal] and colours
-    by {!Hugin_gg.Color.equal}. *)
+    same styles, in the same scripts, size factors and shifts compared by
+    [Float.equal] and colours by {!Hugin_gg.Color.equal}. *)
 
 val compare : t -> t -> int
 (** [compare t t'] is a total order on texts compatible with {!equal}. *)
@@ -121,14 +129,15 @@ module Layout : sig
 
       A {e break} is the point between a space (U+0020) and a following
       character that is neither a space nor a newline, unless only spaces
-      precede that space on its line. The end points of a line are the breaks
-      after its start, then the next newline or the end of the text. Each line
-      starts where the previous one ended and ends at its first end point if it
-      is wider than [width] there, otherwise at the last end point before the
-      first at which it is wider than [width], or at its last end point if there
-      is none, so a word wider than [width] overflows a line of its own. The
-      spaces that end a line are drawn with no glyph and add nothing to its
-      width.
+      precede that space on its line or either character is in a script
+      ({!section-placing}). The end points of a line are the breaks after its
+      start, then the next newline or the end of the text. Each line starts
+      where the previous one ended and ends at its first end point if it is
+      wider than [width] there, otherwise at the last end point before the first
+      at which it is wider than [width], or at its last end point if there is
+      none, so a word wider than [width] overflows a line of its own. The spaces
+      that end a line outside any script are drawn with no glyph and add nothing
+      to its width.
 
       {1:placing Placing glyphs}
 
@@ -136,11 +145,18 @@ module Layout : sig
       set at size [s = k *. size] with its baseline [e = d *. size] above the
       line's. A line's first glyph has its origin at the line's start, and each
       next one is advanced by the previous glyph's {!Hugin_font.Font.advance}
-      times its size, plus, between glyphs of one face, size and shift, their
+      times its size, plus, between glyphs of one face, size and script, their
       {!Hugin_font.Font.kerning} times that size. A line's width is the advance
-      of its glyphs. Consecutive glyphs of one face, size, shift and colour form
-      one run, whose origin is its first glyph's. {!section-marks} says where a
-      mark is placed.
+      of its glyphs. Consecutive glyphs of one face, size, script and colour
+      form one run, whose origin is its first glyph's. {!section-marks} says
+      where a mark is placed.
+
+      A {e script} is a longest sequence of characters of one line in the same
+      {!sup} or {!sub}. It starts where the glyph before it ends, and a
+      superscript then moves right by what the ink of that glyph passes its
+      advance, as an italic [f]'s does. A subscript and a superscript that
+      follow each other, in either order, both start where the glyph before them
+      ends, and the line goes on from the end of the longer.
 
       A glyph of face [f] reaches [Font.ascent f *. s +. e] above the line's
       baseline and [Font.descent f *. s -. e] below it. A line's {e ascent} and
@@ -163,9 +179,9 @@ module Layout : sig
       character is.
 
       A mark with a base is drawn with the glyph of its own best-ranked face, at
-      its base's size and shift, in a run of its own: [v "x\u{0302}"] is x̂. It
-      moves no other glyph. The characters around it advance and kern as
-      neighbours, and it adds nothing to its line's width, ascent, descent or
+      its base's size and in its scripts, in a run of its own: [v "x\u{0302}"]
+      is x̂. It moves no other glyph. The characters around it advance and kern
+      as neighbours, and it adds nothing to its line's width, ascent, descent or
       cap height, so it counts toward {!ink} alone.
 
       The mark is placed from the ink boxes ({!Hugin_font.Font.ink}) of its

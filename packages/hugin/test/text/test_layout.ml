@@ -11,6 +11,7 @@ open Text_support
 
 let regular = Font.regular
 let inter = [ Font.regular; Font.bold ]
+let bundled = Font.[ regular; bold; italic; bold_italic; math ]
 let cjk = face [ 0x4E2D ]
 
 (* The bundled faces' metrics, in em, as their OS/2 tables record them in units
@@ -593,15 +594,30 @@ let paragraphs us =
 
 let rec drop_spaces = function 0x20 :: us -> drop_spaces us | us -> us
 
+(* The characters of [t], each space of a script, which neither breaks a line
+   nor hangs at its end, as [held]. *)
+let held = 0xE000
+
+let rec held_chars scripted = function
+  | Str s ->
+      List.map (fun c -> if scripted && c = 0x20 then held else c) (decode s)
+  | Cat ts -> List.concat_map (held_chars scripted) ts
+  | Style ((Sup | Sub), t) -> held_chars true t
+  | Style (_, t) -> held_chars scripted t
+
+let release = List.map (fun c -> if c = held then 0x20 else c)
+
 let carry_law (t, w) =
   cover "unbroken" (w = infinity);
-  let us = List.filter (fun c -> not (List.mem c hidden)) (decode (chars t)) in
+  let us =
+    List.filter (fun c -> not (List.mem c hidden)) (held_chars false t)
+  in
   let drawn = String.concat "" (texts (lay ~width:w (text t))) in
   let visible us = List.filter (fun c -> c <> 0x20 && not (is_newline c)) us in
-  equal string (enc (visible us)) (enc (visible (decode drawn)));
+  equal string (enc (visible (release us))) (enc (visible (decode drawn)));
   if w = infinity then
     let trimmed l = List.rev (drop_spaces (List.rev l)) in
-    equal string (enc (List.concat_map trimmed (paragraphs us))) drawn
+    equal string (enc (release (List.concat_map trimmed (paragraphs us)))) drawn
 
 let lines =
   group "lines"
@@ -728,6 +744,52 @@ let contiguous t =
   in
   loop rs
 
+(* A glyph, a subscript and a superscript in either order, and a glyph: both
+   scripts start where the first glyph ends, the superscript past what its ink
+   overhangs, and the last starts at the end of the longer. A script may hold
+   scripts of its own. *)
+let scripts_cases =
+  let words =
+    List.filter (fun p -> p <> "" && not (String.contains p ' ')) in_a_row
+    |> List.filter (fun p ->
+        not (List.exists (fun c -> List.mem c hidden) (decode p)))
+  in
+  Gen.pair
+    (Gen.pair Gen.bool
+       (Gen.of_list [ Str "x"; Style (Italic, Str "f"); Style (Bold, Str "V") ]))
+    (Gen.pair (gen_tree ~pieces:words ()) (gen_tree ~pieces:words ()))
+
+let scripts_law ((sup_first, base), (low, high)) =
+  let fonts = bundled in
+  let scripts =
+    let low = Style (Sub, low) and high = Style (Sup, high) in
+    if sup_first then [ high; low ] else [ low; high ]
+  in
+  let l = lay ~fonts (text (Cat ((base :: scripts) @ [ Str "x" ]))) in
+  let alone size t = lay ~fonts ~size (text t) in
+  let base_end = run_end (List.hd (runs (alone 10. base))) in
+  let overhang =
+    let ink = Option.get (Text.Layout.ink (alone 10. base)) in
+    Float.max 0. (Box2.maxx ink -. base_end)
+  in
+  let low_l = alone 7. low and high_l = alone 7. high in
+  let placed x l = List.map (fun g -> (x +. g.x, g.s)) (glyphs l) in
+  let low_at = placed base_end low_l in
+  let high_at = placed (base_end +. overhang) high_l in
+  cover "both scripts" (low_at <> [] && high_at <> []);
+  cover "a base that overhangs" (overhang > 0. && high_at <> []);
+  let w l = Box2.w (box l) in
+  let next =
+    Float.max
+      (base_end +. w low_l)
+      (if high_at = [] then 0. else base_end +. overhang +. w high_l)
+  in
+  equal
+    (list (pair close close))
+    (((0., 10.) :: (if sup_first then high_at @ low_at else low_at @ high_at))
+    @ [ (next, 10.) ])
+    (List.map (fun g -> (g.x, g.s)) (glyphs l))
+
 (* A line of four runs, the first two kerned across a colour change. *)
 let several_runs =
   Cat
@@ -815,11 +877,11 @@ let placing =
            equal close
              ((10. *. adv regular 'A') +. (20. *. adv regular 'V'))
              (wide Text.(concat [ v "A"; scale 2. (v "V") ])));
-       test "kerning never crosses a shift change" (fun () ->
+       test "kerning never crosses the end of a script" (fun () ->
            equal close
-             (7. *. (adv regular 'A' +. adv regular 'V'))
-             (wide Text.(concat [ sup (v "A"); sub (v "V") ])));
-       test "kerning crosses an equal shift" (fun () ->
+             ((10. *. adv regular 'A') +. (7. *. adv regular 'V'))
+             (wide Text.(concat [ v "A"; sup (v "V") ])));
+       test "kerning holds within a script" (fun () ->
            equal close
              (7. *. (adv regular 'A' +. kern regular 'A' 'V' +. adv regular 'V'))
              (wide Text.(concat [ sup (v "A"); sup (v "V") ])));
@@ -849,7 +911,21 @@ let placing =
          ]
          (fun (_, t, expected) ->
            equal (list (pair close close)) expected (sized t));
-       cases "runs are maximal sequences of one face, size, shift and colour"
+       prop "a subscript and a superscript side by side start together"
+         scripts_cases scripts_law;
+       test "a character between two scripts keeps them apart" (fun () ->
+           let w = 7. *. adv regular '2' in
+           let hair =
+             10. *. Font.(advance regular (glyph regular (u 0x200A)))
+           in
+           equal (list close)
+             [ 0.; w; w +. hair ]
+             (xs (lay Text.(concat [ sub (v "2"); v "\u{200A}"; sup (v "2") ]))));
+       test "no line breaks before, after or inside a script" (fun () ->
+           let t = Text.(concat [ v "a "; sup (v "b c "); v "d e" ]) in
+           equal (list string) [ "a "; "b c "; "d"; "e" ]
+             (texts (lay ~width:0. t)));
+       cases "runs are maximal sequences of one face, size, script and colour"
          ~id:(fun (name, _, _, _) -> name)
          [
            ("one style", Text.v "ab", inter, [ "ab" ]);
@@ -875,7 +951,7 @@ let placing =
              Text.(concat [ v "a"; scale 2. (v "b") ]),
              inter,
              [ "a"; "b" ] );
-           ( "a shift change",
+           ( "a change of script",
              Text.(concat [ sup (v "a"); sub (v "b") ]),
              inter,
              [ "a"; "b" ] );
@@ -903,14 +979,15 @@ let placing =
              (runs (lay ~width:30. (text t))));
        prop "the runs of a line are contiguous and maximal"
          ~examples:[ several_runs ]
-         (gen_tree ~pieces:in_a_row ())
+         (gen_tree ~pieces:in_a_row
+            ~styles:(List.filter (fun st -> st <> Sup && st <> Sub) styles)
+            ())
          contiguous;
      ]
     @ line_metrics)
 
 (* Marks *)
 
-let bundled = Font.[ regular; bold; italic; bold_italic; math ]
 
 (* Marks whose ink lies above the letters and below the baseline in the bundled
    faces: the hat, dot, acute, tilde, bar and arrow, and the dot and bar. *)

@@ -10,21 +10,27 @@ open Hugin_float_text
 
 (* Styles *)
 
+type script = Sub | Sup
+
+(* [scripts] is the scripts a character is in, the outermost first: none on the
+   line, [[ Sup; Sub ]] in a subscript of a superscript. *)
 type style = {
   bold : bool;
   italic : bool;
   k : float;
   d : float;
+  scripts : script list;
   color : Color.t option;
 }
 
-let plain = { bold = false; italic = false; k = 1.; d = 0.; color = None }
+let plain =
+  { bold = false; italic = false; k = 1.; d = 0.; scripts = []; color = None }
 
 let style_equal a b =
   a == b
   || Bool.equal a.bold b.bold
      && Bool.equal a.italic b.italic
-     && Float.equal a.k b.k && Float.equal a.d b.d
+     && Float.equal a.k b.k && Float.equal a.d b.d && a.scripts = b.scripts
      && Option.equal Color.equal a.color b.color
 
 let style_compare a b =
@@ -38,7 +44,10 @@ let style_compare a b =
       if c <> 0 then c
       else
         let c = Float.compare a.d b.d in
-        if c <> 0 then c else Option.compare Color.compare a.color b.color
+        if c <> 0 then c
+        else
+          let c = Stdlib.compare a.scripts b.scripts in
+          if c <> 0 then c else Option.compare Color.compare a.color b.color
 
 (* Texts
 
@@ -97,11 +106,25 @@ let color c t =
       match st.color with None -> { st with color = Some c } | Some _ -> st)
     t
 
-let sup t =
-  restyle (fun st -> { st with k = 0.7 *. st.k; d = (0.7 *. st.d) +. 0.4 }) t
+(* Lengths of scripts, in em of the text they stand beside. *)
+let script_size = 0.7
+let sup_shift = 0.4
+let sub_shift = -0.2
 
-let sub t =
-  restyle (fun st -> { st with k = 0.7 *. st.k; d = (0.7 *. st.d) -. 0.2 }) t
+(* [script s shift t] is [t] as the script [s], [shift] above the baseline. *)
+let script s shift t =
+  restyle
+    (fun st ->
+      {
+        st with
+        k = script_size *. st.k;
+        d = (script_size *. st.d) +. shift;
+        scripts = s :: st.scripts;
+      })
+    t
+
+let sup t = script Sup sup_shift t
+let sub t = script Sub sub_shift t
 
 let equal t t' =
   List.equal
@@ -242,7 +265,8 @@ module Layout = struct
 
      A glyph item is a character set in a face, with its size [s] and its
      baseline [e] above the line's. A mark stands on the item [base], [dx] right
-     of its origin, at its size; [base] is [-1] for any other item. *)
+     of its origin, at its size and in its scripts; [base] is [-1] for any other
+     item. *)
 
   type item = {
     u : Uchar.t;
@@ -250,12 +274,14 @@ module Layout = struct
     glyph : Font.glyph;
     s : float;
     e : float;
+    scripts : script list;
     base : int;
     dx : float;
     color : Color.t option;
   }
 
-  let is_space it = Uchar.to_int it.u = 0x20
+  (* A space where a line may break. *)
+  let is_space it = Uchar.to_int it.u = 0x20 && it.scripts = []
 
   (* Marks
 
@@ -329,15 +355,25 @@ module Layout = struct
             top := neg_infinity;
             depth := neg_infinity;
             Option.iter (reach ~up:0.) ink;
-            { u; face; glyph; s; e; base = -1; dx = 0.; color }
+            {
+              u;
+              face;
+              glyph;
+              s;
+              e;
+              scripts = st.scripts;
+              base = -1;
+              dx = 0.;
+              color;
+            }
         | Some (base, b, bb, mb) ->
             let dx, up =
               stand ~top:!top ~depth:!depth faces.(b.face) bb faces.(face) mb
             in
             reach ~up mb;
-            let s = b.s in
+            let s = b.s and scripts = b.scripts in
             let e = b.e +. (up *. s) in
-            { u; face; glyph; s; e; base; dx = dx *. s; color })
+            { u; face; glyph; s; e; scripts; base; dx = dx *. s; color })
     in
     let span { chars; style = st } =
       let s = st.k *. size and e = st.d *. size in
@@ -370,6 +406,14 @@ module Layout = struct
      [items.(hi - 1)] on one line: [xs] takes the origin of each item and [ends]
      the end of the text up to it. *)
   let set faces items xs ends lo hi =
+    let script it depth = List.nth_opt it.scripts depth in
+    (* The end of the items from [i] in one script [depth] deep. *)
+    let rec script_end i hi depth =
+      let j = i + 1 in
+      if j < hi && script items.(j) depth = script items.(i) depth then
+        script_end j hi depth
+      else j
+    in
     let kerning i it =
       if i < 0 then 0.
       else
@@ -378,24 +422,57 @@ module Layout = struct
           Font.kerning faces.(it.face) p.glyph it.glyph *. it.s
         else 0.
     in
-    (* [prev] is the last item before [i] that stands on no other, [-1] for
-       none. *)
-    let rec row i prev pen =
-      if i < hi then begin
-        let it = items.(i) in
-        if it.base >= 0 then begin
-          xs.(i) <- xs.(it.base) +. it.dx;
-          ends.(i) <- pen;
-          row (i + 1) prev pen
-        end
-        else begin
-          xs.(i) <- pen +. kerning prev it;
-          ends.(i) <- xs.(i) +. (Font.advance faces.(it.face) it.glyph *. it.s);
-          row (i + 1) i ends.(i)
-        end
-      end
+    (* How far the ink of item [i], an italic [f], passes its advance. *)
+    let overhang i =
+      if i < 0 then 0.
+      else
+        let { face; glyph; s; _ } = items.(i) in
+        match Font.ink faces.(face) glyph with
+        | None -> 0.
+        | Some b ->
+            s *. Float.max 0. (Box2.maxx b -. Font.advance faces.(face) glyph)
     in
-    row lo (-1) 0.
+    (* [row i hi depth prev pen] sets the items from [i] up to [hi], all in the
+       same [depth] scripts, from [pen] and is where they end. [prev] is the
+       last item before [i] set in these scripts alone, [-1] if a script follows
+       it. *)
+    let rec row i hi depth prev pen =
+      if i = hi then pen
+      else
+        let it = items.(i) in
+        match script it depth with
+        | None when it.base >= 0 ->
+            xs.(i) <- xs.(it.base) +. it.dx;
+            ends.(i) <- pen;
+            row (i + 1) hi depth prev pen
+        | None ->
+            let pen = pen +. kerning prev it in
+            xs.(i) <- pen;
+            let pen = pen +. (Font.advance faces.(it.face) it.glyph *. it.s) in
+            ends.(i) <- pen;
+            row (i + 1) hi depth i pen
+        | Some _ ->
+            (* A script and the opposite one after it both start here. *)
+            let j = script_end i hi depth in
+            let k =
+              if j < hi && script items.(j) depth <> None then
+                script_end j hi depth
+              else j
+            in
+            let part i j =
+              if i = j then pen
+              else
+                let lean =
+                  if script items.(i) depth = Some Sup then overhang prev
+                  else 0.
+                in
+                row i j (depth + 1) (-1) (pen +. lean)
+            in
+            let pen = Float.max (part i j) (part j k) in
+            ends.(k - 1) <- pen;
+            row k hi depth (-1) pen
+    in
+    ignore (row lo hi 0 (-1) 0. : float)
 
   (* Breaking lines *)
 
@@ -419,6 +496,7 @@ module Layout = struct
         (not at_end) && i > first && last > lo
         && is_space items.(i - 1)
         && not (is_space items.(i))
+        && items.(i).scripts = []
       in
       if (at_end || at_break) && l.w > width && fit >= 0 then begin
         add (line first fit_last);
@@ -552,10 +630,12 @@ module Layout = struct
         miny := Float.min !miny bottom;
         maxy := Float.max !maxy top;
         (* A mark is a run of its own: a viewer of SVG places the marks inside a
-           run itself, whatever the run says. *)
+           run itself, whatever the run says. A script is too, since its glyphs
+           may lie left of the ones before. *)
         let same it it' =
-          it.base < 0 && it'.base < 0 && it'.face = it.face
-          && Float.equal it'.s it.s && Float.equal it'.e it.e
+          it.base < 0 && it'.base < 0 && it.scripts = it'.scripts
+          && it'.face = it.face && Float.equal it'.s it.s
+          && Float.equal it'.e it.e
           && (it'.color == it.color
              || Option.equal Color.equal it'.color it.color)
         in

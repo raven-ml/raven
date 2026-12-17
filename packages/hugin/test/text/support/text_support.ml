@@ -102,7 +102,7 @@ let styles =
     Color Color.blue;
   ]
 
-let gen_tree ?pieces () =
+let gen_tree ?pieces ?(styles = styles) () =
   let str = Gen.map (fun s -> Str s) (gen_string ?pieces ()) in
   let rec tree depth =
     if depth = 0 then str
