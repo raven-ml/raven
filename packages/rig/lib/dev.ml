@@ -512,7 +512,10 @@ type slot = Opening of request | Open of device
 module Names = Map.Make (struct
   type t = string option * string
 
-  let compare = Stdlib.compare
+  let compare (m, n) (m', n') =
+    match String.compare n n' with
+    | 0 -> Option.compare String.compare m m'
+    | c -> c
 end)
 
 let table : slot Names.t ref = ref Names.empty

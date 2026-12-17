@@ -450,8 +450,8 @@ copy/staged-4K-two-domains	alloc_words	exact	65
 copy/staged-4K-two-domains	wall_time	batch=2048	n=20	2.070e-06	1.969e-06 1.970e-06 1.971e-06 1.984e-06 1.987e-06 2.011e-06 2.035e-06 2.048e-06 2.056e-06 2.066e-06 2.074e-06 2.105e-06 2.111e-06 2.112e-06 2.120e-06 2.129e-06 2.132e-06 2.139e-06 2.152e-06 2.172e-06
 copy/staged-4K/after-1024-closed	alloc_words	exact	65
 copy/staged-4K/after-1024-closed	wall_time	batch=4096	n=20	8.135e-07	8.124e-07 8.126e-07 8.130e-07 8.130e-07 8.130e-07 8.131e-07 8.132e-07 8.132e-07 8.133e-07 8.134e-07 8.135e-07 8.137e-07 8.138e-07 8.139e-07 8.139e-07 8.141e-07 8.141e-07 8.141e-07 8.153e-07 8.171e-07
-device/open-again/among-4096	alloc_words	exact	34
-device/open-again/among-4096	wall_time	batch=131072	n=20	5.723e-08	5.715e-08 5.719e-08 5.720e-08 5.720e-08 5.720e-08 5.721e-08 5.721e-08 5.721e-08 5.722e-08 5.723e-08 5.724e-08 5.724e-08 5.724e-08 5.725e-08 5.726e-08 5.726e-08 5.734e-08 5.769e-08 5.805e-08 5.914e-08
+device/open-again/among-4096	alloc_words	exact	33
+device/open-again/among-4096	wall_time	batch=131072	n=20	6.470e-08	6.411e-08 6.414e-08 6.420e-08 6.421e-08 6.423e-08 6.443e-08 6.447e-08 6.450e-08 6.457e-08 6.466e-08 6.475e-08 6.529e-08 6.541e-08 6.543e-08 6.636e-08 6.646e-08 6.652e-08 6.666e-08 6.699e-08 6.705e-08
 device/open-close-memory	alloc_words	exact	850
 device/open-close-memory	wall_time	batch=2048	n=20	2.026e-06	1.984e-06 1.990e-06 1.994e-06 1.997e-06 1.999e-06 1.999e-06 2.009e-06 2.015e-06 2.021e-06 2.022e-06 2.030e-06 2.036e-06 2.038e-06 2.038e-06 2.038e-06 2.038e-06 2.041e-06 2.042e-06 2.048e-06 2.054e-06
 drain/allocate-4K/closed-devices-1024	alloc_words	exact	44
