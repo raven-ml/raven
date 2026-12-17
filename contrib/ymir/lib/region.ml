@@ -388,8 +388,9 @@ let rec walk_points : type w d.
   | Transform.Sky _ -> Direction.walk c x
   | Transform.Both (a, b) ->
       let x, y = x in
-      ( W.field c "first" (walk_points a) x,
-        W.field c "second" (walk_points b) y )
+      let x = W.field c "first" (walk_points a) x in
+      let y = W.field c "second" (walk_points b) y in
+      (x, y)
 
 let walk (type w e d) c ({ shape; placement } : (w, e, d) t) : (w, e, d) t =
   let shape =
