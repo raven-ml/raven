@@ -50,10 +50,6 @@ external make_icb :
 
 external release_icb : nativeint -> unit = "caml_rig_metal_icb_release"
 
-external signaled_word : (int[@untagged]) -> (int[@untagged])
-  = "caml_rig_metal_signaled_byte" "caml_rig_metal_signaled"
-[@@noalloc]
-
 external sleep_word : int -> int -> int -> int = "caml_rig_metal_sleep"
 external failure : int -> string = "caml_rig_metal_failure"
 external stop_ring : int -> unit = "caml_rig_metal_stop"
@@ -668,8 +664,6 @@ let unload d (i : image) =
 
 (* Timeline and loss *)
 
-let signaled d = signaled_word d.self
-
 (* The sleep's wait runs with the thread's signals unblocked. It holds no
    runtime check of pending signals, so a signal's handler runs as the
    sleep returns. *)
@@ -742,7 +736,6 @@ module Driver = struct
   let entry = entry
   let prepare = prepare
   let unload = unload
-  let signaled = signaled
   let sleep = sleep
   let stop = stop
   let grow = grow

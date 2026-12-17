@@ -102,34 +102,20 @@ let reached_all (a : alloc) every =
 let reached_points m = reached_all m.alloc true
 let reached_write m = reached_all m.alloc false
 
-(* [reached_all]'s walk, asking [Dev.seen_done], which commits nothing and
-   calls no driver. *)
-let rec done_from c i =
+(* Whether [f] holds of each point that follows its uses, of the chunk [c] from
+   its [i]th word on and of the chunks after it. *)
+let rec all_from f c i =
   c = 0
   ||
-  if i = uses then done_from (stamps_next c) 0
+  if i = uses then all_from f (stamps_next c) 0
   else
     let p = stamps_followed c i true in
-    p = ended || ((p = 0 || Dev.seen_done p) && done_from c (i + 1))
+    p = ended || ((p = 0 || f p) && all_from f c (i + 1))
 
 let uses_done m =
   let st = m.alloc.entry.stamps in
   let p = stamps_folded st in
-  done_from st 0 && (p = 0 || Dev.seen_done p)
-
-(* Visit every point even after a refusal: reading a later transport word may
-   discover its device's loss. The walk carries no allocated state. *)
-let rec all_from f c i ok =
-  if c = 0 then ok
-  else if i = uses then all_from f (stamps_next c) 0 ok
-  else
-    let p = stamps_followed c i true in
-    if p = ended then ok
-    else
-      let ok = (p = 0 || f p) && ok in
-      all_from f c (i + 1) ok
-
-let for_all_points f st = all_from f st 0 true
+  all_from Dev.is_done st 0 && (p = 0 || Dev.is_done p)
 
 let check_points st = iter_points Dev.check st
 
@@ -158,7 +144,7 @@ let rec all_kept f c i =
     (p = 0 || f p) && all_kept f c (i + 1)
 
 (* Whether every point of [st] has settled, its keep points included. *)
-let reached st = for_all_points Dev.settled st && all_kept Dev.settled st 0
+let reached st = all_from Dev.settled st 0 && all_kept Dev.settled st 0
 
 (* Tokens and release lists *)
 
@@ -702,7 +688,7 @@ let rec push_unmapped p =
 let word_unmapped p =
   if
     Atomic.Loc.fetch_and_add [%atomic.loc p.live.word_unmaps] (-1) = 1
-    && p.live.word = 0
+    && p.live.own
   then push_unmapped p
 
 (* Takes the first device off [unmapped]: the list it headed, or [] once
@@ -799,14 +785,6 @@ let unmap_taken (d, m) (_ : bool) =
    [d]'s stop's drain did not take it first, taken and given back with the
    thread's signals blocked ([Dev.batch]). *)
 let drop_word d m = Dev.batch word_map_of unmap_taken (d, m) ~stop:false
-
-(* Drops [d]'s own unmap once this call freed its slot. The lock is passed
-   first: a refresh that began while [d] held its slot reads the word under
-   it ({!Dev.stopped}), and one after reads none. *)
-let let_go_word d =
-  Lock.hold d.live.lock;
-  Lock.release d.live.lock;
-  word_unmapped d
 
 (* Returns the host memory [keep] to the host's heap now, where its collection
    would: a view that outlives it holds the bytes until its own. The caller's
@@ -1083,8 +1061,7 @@ let over_budget d (e : entry) = owns e && d.live.used > d.budget
    list's hand ({!release_front}), and judges its retiring memory one entry
    at a time. A record or entry is judged, stored in its home and taken out
    of the hand or the retiring memory in one section under the device's
-   lock, so no other drain reads or frees it meanwhile. Reading a word
-   behind a transport calls its driver, which runs no stop there. The store
+   lock, so no other drain reads or frees it meanwhile. The store
    allocates first, so an exception leaves the record or the entry for the
    next drain. *)
 
@@ -1391,8 +1368,7 @@ let memory_wait d v =
 
 (* Whether [d]'s work up to [v] is done, or [d] is lost: its frees then wait for
    its stop themselves. *)
-let reached_or_lost d v =
-  Dev.is_lost d || match Dev.word d >= v with r -> r | exception Dev.Lost _ -> true
+let reached_or_lost d v = Dev.is_lost d || Dev.word d >= v
 
 (* A release of the cached memory of [from] that [pick] holds of, once
    [from]'s work up to [upto] is done: the keys of [from]'s cache it has yet
@@ -1754,7 +1730,7 @@ and drain_steps d =
     if Dev.is_lost d && Dev.stopped d then release_staging d;
     if (not (idle d.live)) || (Dev.is_lost d && kept d) then drain_own d;
     if Dev.stop_returned d && (not (kept d)) && Dev.free_slot d then
-      let_go_word d;
+      word_unmapped d;
     give_words ()
   end
 

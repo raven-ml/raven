@@ -55,9 +55,9 @@ external c_final : c -> int = "caml_rig_final" [@@noalloc]
 external c_why : c -> string = "caml_rig_why"
 external c_base : c -> int = "caml_rig_base" [@@noalloc]
 
-(* A slot's word, raised to the value read from the word of its device's
-   own. *)
-external c_raise_word : int -> int -> unit = "caml_rig_raise_word" [@@noalloc]
+(* Raises a device's slot's word to its own word, whose host address it is
+   given, while the device holds the slot. *)
+external c_read_own : c -> int -> unit = "caml_rig_read_own"
 
 (* The first point of the stamps [st] that a lost device did not reach, among
    their uses' if [every] and every device's last write's otherwise, [0] for
@@ -169,7 +169,7 @@ let no_waits = { Rig_edge.stores = false; hosts = false }
 
 let make_device ~index ~name ~machine ~kind ~c ~arch ~bus ~queues ~copy_engine
     ~completion ~waits ~hang_ms ~maps_host ~alignment ~granules ~cache_bytes
-    ~compute_units ~host_addresses ~mapped_memory ~word ~word_region ~key
+    ~compute_units ~host_addresses ~mapped_memory ~word ~own ~word_region ~key
     ~software ~fault ~capability ~counters ~budget ~opened =
   let live =
     {
@@ -183,6 +183,7 @@ let make_device ~index ~name ~machine ~kind ~c ~arch ~bus ~queues ~copy_engine
       seen = -1;
       since = 0;
       word;
+      own;
       word_region;
       word_unmaps = 1;
       fault;
@@ -251,7 +252,7 @@ let host =
       ~maps_host:false ~alignment:malloc_alignment ~granules:[ (0, word_bytes) ]
       ~cache_bytes:(host_cache_bytes ()) ~compute_units:None
       ~host_addresses:false ~mapped_memory:false
-      ~word:(Nativeint.to_int (c_slot_word 0))
+      ~word:(Nativeint.to_int (c_slot_word 0)) ~own:false
       ~word_region:None ~key:(-1)
       ~software:false
       ~fault:[%extension_constructor No_fault]
@@ -320,6 +321,13 @@ let submitted (d : device) =
 let slot_word (d : device) =
   let w = c_word d.index d.opened in
   if w >= 0 then w else c_final d.live.c
+
+(* [d]'s word. One of its driver's own moves its slot's word as rig reads
+   it. *)
+let word d =
+  if d.live.own then c_read_own d.live.c d.live.word;
+  slot_word d
+
 let committed d = c_committed d.live.c
 
 (* One past [d]'s last value, read under its C mutex: a value that every
@@ -532,31 +540,12 @@ let forget_locked d =
 
 let answered : (device -> unit) ref = ref ignore
 
-(* Reads a lost device's own word through its driver, which may be called
-   after [stop], so that its slot's word moves on: only while its record owns
-   its line, under its lock, which the drop of its own word unmap passes
-   ({!Memory.let_go_word}), so that no read meets a freed word. *)
-let refresh_owned d =
-  match d.kind with
-  | Driver { m; h; _ } when c_word d.index d.opened >= 0 -> (
-      let module D = (val m) in
-      match D.signaled h with
-      | w -> c_raise_word d.index w
-      | exception D.Fault _ -> ())
-  | _ -> ()
-
-let refresh d = if d.live.word = 0 then protect d refresh_owned d
-
 let stop_returned (d : device) = state d >= ended_state
 
 (* Whether the stop of [d] returned and its word shows its last submitted
    value: no work of it runs. An orphaned device's work is its parent's. *)
 let stopped (d : device) =
-  state d = ended_state
-  && begin
-    refresh d;
-    slot_word d >= submitted d
-  end
+  state d = ended_state && word d >= submitted d
 
 (* Frees [d]'s slot once [d] has stopped and nothing of it remains to give
    back: no token its drains have not routed, nothing in its cache or among
@@ -643,14 +632,8 @@ let raised d scope e =
   Rig_edge_primitive.unmask ();
   if not fault then Printexc.raise_with_backtrace e bt
 
-(* A wait's fault loses [d], and another exception passes through. *)
-let wait_raised d e =
-  let fault = c_raised d.live.c e d.live.fault Faults in
-  let bt = Printexc.get_raw_backtrace () in
-  if fault then raise_lost d else Printexc.raise_with_backtrace e bt
-
-(* As [wait_raised], for a sleep, which ran masked: the thread gets its mask
-   back once [d]'s count has ended. *)
+(* A sleep's fault loses [d], and another exception passes through. The thread
+   gets its mask back once [d]'s count has ended. *)
 let slept d e =
   let fault = c_raised d.live.c e d.live.fault Faults in
   let bt = Printexc.get_raw_backtrace () in
@@ -759,41 +742,19 @@ let failure () =
 
 (* The timeline *)
 
-(* A word of the device's own is read through a counted call, written out so
-   that a read allocates nothing. *)
-let word d =
-  let l = d.live in
-  if l.word <> 0 || is_lost d then slot_word d
-  else
-    match d.kind with
-    | Driver { m; h; _ } ->
-        let module D = (val m) in
-        if c_enter l.c <> 0 then raise_lost d;
-        let w =
-          match D.signaled h with
-          | w ->
-              c_exit l.c;
-              w
-          | exception e -> wait_raised d e
-        in
-        c_raise_word d.index w;
-        w
-    | _ -> slot_word d
-
 (* How long a sleep may watch the word [w] under [d]'s hang bound [hang], or a
    loss of [d] once the bound passed. The clock restarts when the word moved or
    [d] was idle at this look or the last, and runs on while the same committed
    value stays above the word. A device whose queue waits for a producer's
    unreached value counts as idle: its own work may not have started. The word
-   is read again here, through the driver where it has no host address: [w]
-   was read before a commit that may have waited for the turn as long as the
-   still interval. The clock runs in ns, so the loss comes no sooner than
-   [hang] ms after the restart, and the sleep is rounded up to whole ms, so
-   it does not wake just short of the bound. A bound beyond [max_int] ns,
-   about 146 years, counts as [max_int] ns. A restart another waiter stored
-   after this one read the clock counts as no time passed: the time since it
-   would be negative, and the time left would wrap past [max_int] and lose
-   [d] at once. *)
+   is read again here: [w] was read before a commit that may have waited for
+   the turn as long as the still interval. The clock runs in ns, so the loss
+   comes no sooner than [hang] ms after the restart, and the sleep is rounded
+   up to whole ms, so it does not wake just short of the bound. A bound beyond
+   [max_int] ns, about 146 years, counts as [max_int] ns. A restart another
+   waiter stored after this one read the clock counts as no time passed: the
+   time since it would be negative, and the time left would wrap past
+   [max_int] and lose [d] at once. *)
 let bounded (d : device) w ~still_ms hang =
   let w = Int.max w (word d) in
   let l = d.live in
@@ -889,25 +850,6 @@ let trim d =
   retire d
 
 let wait_room d = c_wait_room d.live.c
-
-(* A lost device's word of its driver's own moves only where rig reads it
-   through the driver: its stop raises it, or the work the stop left running
-   writes it. A read there is a driver call refused as lost, so it reads the
-   word once the stop returned, under [d]'s lock: inside a lock it answers
-   the slot's word. A word in rig's array moves by itself. *)
-let signaled d =
-  if d.live.word <> 0 || not (is_lost d) then word d
-  else begin
-    if Rig_edge_primitive.holds () = 0 && state d = ended_state then refresh d;
-    slot_word d
-  end
-
-(* The word of a live device, or [-1] once a read of a word of its driver's
-   own found it lost, which its line then answers for. A word in rig's array
-   is read with no handler, as no read of it raises. *)
-let live_word d =
-  if d.live.word <> 0 then slot_word d
-  else try word d with Lost (d', _) when d' == d -> -1
 
 (* Raises [l.since] to [now], never lowers it: of two restarts that race, the
    later [now] stays. *)
@@ -1008,7 +950,7 @@ let rec wait_from d v until =
       let l = d.live in
       (match l.completion with
       | Rig_edge.Host -> sleep d ~seen:w ~still_ms:ms
-      | Store when l.word = 0 || still >= still_ms ->
+      | Store when l.own || still >= still_ms ->
           sleep d ~seen:w ~still_ms:ms
       | Store ->
           let held = Int.min until (Rig_edge_primitive.now () + held_ns) in
@@ -1019,7 +961,7 @@ let rec wait_from d v until =
   end
 
 (* How a wait blocks depends on who writes the word. A word the host writes
-   ([Host]), or one with no host address, changes only on an event the driver
+   ([Host]), or a word of its driver's own, changes only on an event the driver
    sees, so the wait sleeps in the driver from its first read. A word a queue
    writes is read with the domain lock held for [held_ns], then spun on with
    the lock released, and once the device's still clock passed [still_ms]
@@ -1073,7 +1015,7 @@ let wait_point_by st every p until =
   end
   else
     let v = Point.value p in
-    let w = live_word d in
+    let w = word d in
     let ended =
       if w >= v || is_lost d then true
       else begin
@@ -1095,17 +1037,7 @@ let is_done p =
   let d = of_index (Point.index p) in
   if not (owns d p) then c_done p
   else
-    let w = live_word d in
-    if is_lost d then c_done p else w >= Point.value p
-
-(* [is_done] from the values rig has seen: the slot's word, which a device
-   behind a transport moves only when rig reads its word through the driver,
-   so it calls no driver. *)
-let seen_done p =
-  let d = of_index (Point.index p) in
-  if not (owns d p) then c_done p
-  else
-    let w = slot_word d in
+    let w = word d in
     if is_lost d then c_done p else w >= Point.value p
 
 (* [wait_point]'s reads and commit without its wait: a done point answers
@@ -1124,9 +1056,7 @@ let reached_point p =
 
 let settled p =
   let d = of_index (Point.index p) in
-  if not (owns d p) then true
-  else if is_lost d then orphaned d || slot_word d >= Point.value p
-  else match word d >= Point.value p with r -> r | exception Lost _ -> false
+  (not (owns d p)) || orphaned d || word d >= Point.value p
 
 (* Closing *)
 
@@ -1405,12 +1335,13 @@ let driver_device (type a) (module D : Rig_edge.Driver with type t = a)
           "Rig.open_: %s's copy engine is queue %d, which runs no copies" name
           i)
     f.copy_engine;
-  (* A word other than the one [make] was given is the driver's own, which
-     rig reads through [signaled]. *)
   let word =
-    let slot = Nativeint.to_int (c_slot_word index) in
-    if (D.locate f.word).host = Some slot then slot else 0
+    match (D.locate f.word).host with
+    | Some at -> at
+    | None -> invalid_argf "Rig.open_: %s's word has no host address" name
   in
+  (* A word other than the one [make] was given is the driver's own. *)
+  let own = word <> Nativeint.to_int (c_slot_word index) in
   (* A bus address names a PCI function of this machine: another machine's
      is none of this one's. *)
   let bus = match machine with Here -> f.bus | Hosts _ | On _ -> None in
@@ -1423,7 +1354,7 @@ let driver_device (type a) (module D : Rig_edge.Driver with type t = a)
       ~waits:f.waits ~hang_ms:f.hang_ms ~maps_host:f.maps_host
       ~alignment:f.alignment ~granules:f.granules ~cache_bytes:f.cache_bytes
       ~compute_units:f.compute_units ~host_addresses:f.host_addresses
-      ~mapped_memory:f.mapped ~word
+      ~mapped_memory:f.mapped ~word ~own
       ~word_region:(Some (Region { m; h; rid; r = Some f.word; mapped = Never }))
       ~key:(Type.Id.uid D.key) ~software
       ~fault:[%extension_constructor D.Fault]
@@ -1492,7 +1423,7 @@ let open_io ~machine name =
       ~bus:None ~queues:[||] ~copy_engine:None ~completion:Rig_edge.Host
       ~waits:no_waits ~hang_ms:None ~maps_host:false ~alignment:1
       ~granules:[ (0, word_bytes) ] ~cache_bytes:None ~compute_units:None
-      ~host_addresses:false ~mapped_memory:false ~word:0
+      ~host_addresses:false ~mapped_memory:false ~word:0 ~own:false
       ~word_region:None
       ~key:io_key ~software:false ~fault:[%extension_constructor No_fault]
       ~capability:None ~counters:[] ~budget:max_int ~opened

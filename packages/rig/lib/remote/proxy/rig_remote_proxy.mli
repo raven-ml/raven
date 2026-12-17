@@ -180,7 +180,7 @@ val capability : t -> Rig_remote_abi.t
     receiving thread writes [v] with release order, after it has written the
     bytes of the copies into this process's memory of every value up to
     [v]. After {!stop} the word holds the last value submitted. It never
-    decreases, and the edge's state holds its address. {!signaled} reads it with acquire order.
+    decreases, and the edge's state holds its address.
     {!sleep} returns once the word differs from [seen], immediately if it
     does already, or after [still_ms] milliseconds; it raises {!Fault} if the
     job has failed, before or meanwhile.

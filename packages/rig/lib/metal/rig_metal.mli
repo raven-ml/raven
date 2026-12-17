@@ -82,7 +82,7 @@
     An [icb] ({!Rig_metal_abi}) and an opener's [make], called from a
     callback inside a lock ([Rig]'s domains section), raise
     [Invalid_argument], having changed nothing. rig calls the functions of
-    {!section-driver}, but [locate], [peer] and [signaled], holding no lock
+    {!section-driver}, but [locate] and [peer], holding no lock
     ({!Rig_edge.section-drivers}); one called from such a callback raises
     [Invalid_argument], having changed nothing, where it would take a lock
     that the interrupted call holds.

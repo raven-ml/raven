@@ -280,16 +280,6 @@ let test_signaled_writes () =
   equal ~msg:"the word" int 1 (Support.load (Support.Reader.host b));
   Rig.close d
 
-(* A device behind a transport, whose word is read through its driver: a read
-   that faults loses the device, and [signaled] raises the loss. *)
-let test_signaled_loses () =
-  let d, p = P.open_ ~transport:true (fresh "transport") in
-  Rig.Point.wait (submit (empty d));
-  P.fault_word p "the link went down";
-  raises_match (lost d) (fun () -> Rig.signaled d);
-  equal (option string) ~msg:"the loss" (Some "the link went down") (Rig.lost d);
-  Rig.close d
-
 let tests =
   [
     group "committed work"
@@ -322,8 +312,6 @@ let tests =
           "while live, the writes of the work up to signaled are visible to \
            the host"
           test_signaled_writes;
-        test "a read through the driver that loses the device raises Lost"
-          test_signaled_loses;
       ];
   ]
 

@@ -761,7 +761,9 @@ let with_gpu f =
    leaves the GSP's lock free: the stop, whose unload calls the GSP, returns. *)
 let test_interrupted_sleep () =
   with_gpu @@ fun g ->
-  let sleep () = Rig_nv.sleep g ~seen:(Rig_nv.signaled g) ~still_ms:1 in
+  let sleep () =
+    Rig_nv.sleep g ~seen:(Rig_nv_support.signaled g) ~still_ms:1
+  in
   let rec from n = if Rig_support.interrupted n sleep then from (n + 1) in
   from 1
 

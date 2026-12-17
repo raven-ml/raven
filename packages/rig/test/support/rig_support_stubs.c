@@ -278,14 +278,13 @@ struct polled_run {
   struct launched launched[LAST_LAUNCHES];
 };
 
-/* A device: its word, the one its open was given ([own] until then), what
-   reads it, as its [signaled] counts a fallible call, and its run state,
-   NULL once stopped. */
+/* A device: its word, the one its open was given, or [own], and its run
+   state, NULL once stopped. */
 struct polled {
   const struct rig_driver *driver; /* first: [table] */
   struct rig_driver table;
   _Atomic uint64_t *word;
-  _Atomic uint64_t own;
+  _Atomic uint64_t *own; /* goes with the record */
   lock_t mu;         /* guards the fields below and [run]'s */
   cond_t cv;
   cond_t work;       /* signalled by a submit to a device that runs itself */
@@ -430,6 +429,7 @@ static void polled_finalize(value v) {
   unenrol(p);
   free_run(p->run);
   free(p->maps);
+  free(p->own);
 #ifndef _WIN32
   pthread_mutex_destroy(&p->mu);
   pthread_cond_destroy(&p->cv);
@@ -450,9 +450,11 @@ value rig_test_polled_new(value v_capacity, value v_may_block,
   CAMLlocal1(v);
   struct polled *p = calloc(1, sizeof *p);
   struct polled_run *r = calloc(1, sizeof *r);
-  if (p == NULL || r == NULL) {
+  _Atomic uint64_t *own = calloc(1, sizeof *own);
+  if (p == NULL || r == NULL || own == NULL) {
     free(p);
     free(r);
+    free(own);
     caml_raise_out_of_memory();
   }
   p->table = polled_driver;
@@ -464,7 +466,7 @@ value rig_test_polled_new(value v_capacity, value v_may_block,
   r->may_block = Bool_val(v_may_block);
   r->lag = (uint64_t)Long_val(v_lag);
   p->run = r;
-  p->word = &p->own;
+  p->word = p->own = own;
   enrol(p);
   v = caml_alloc_custom(&polled_ops, sizeof p, 0, 1);
   Polled_val(v) = p;
@@ -841,7 +843,7 @@ static int wait_breaks(struct polled *p, const struct rig_wait *wait) {
 }
 
 /* Whether [s]'s waits hold, counting in [*broken] the waits that break
-   rig's contract, which are still read: Polled's words are its own. */
+   rig's contract: one on a freed word is not read, and holds. */
 static int waits_hold(struct polled *p, struct queued *s, int *broken) {
   for (int i = 0; i < s->nwaits; i++) {
     int b = wait_breaks(p, &s->waits[i]);
@@ -849,7 +851,7 @@ static int waits_hold(struct polled *p, struct queued *s, int *broken) {
       broke(b);
       (*broken)++;
     }
-    if (!wait_holds(&s->waits[i])) return 0;
+    if (b != BROKE_READ_FREED && !wait_holds(&s->waits[i])) return 0;
   }
   return 1;
 }
@@ -1396,8 +1398,8 @@ value rig_test_polled_bind(value v_p, value v_word, value v_start,
   rig_raise(w, (uint64_t)Long_val(v_start));
   uint64_t base = atomic_load(w);
   if (Bool_val(v_own)) {
-    atomic_store(&p->own, base);
-    w = &p->own;
+    atomic_store(p->own, base);
+    w = p->own;
   }
   unenrol(p);
   lock(&p->mu);
@@ -1471,14 +1473,17 @@ value rig_test_polled_room_waiters(value v_p) {
   return Val_int(n);
 }
 
-/* Notes that rig freed the device's word: what that broke, or -1 for a
-   word outside rig's array freed once. */
+/* Frees the device's word, as rig asks: what that broke, or -1 for a word
+   outside rig's array freed once. Its bytes go with the record, and until then
+   read as a value no device is given, so that a read of a freed word shows. */
 value rig_test_polled_free_word(value v_p) {
   struct polled *p = Polled_val(v_p);
   uintptr_t at = (uintptr_t)p->word, words = (uintptr_t)rig_words();
   if (at >= words && at < words + RIG_WORDS_BYTES)
     return Val_int(BROKE_FREED_ARRAY);
-  return Val_int(atomic_exchange(&p->freed, 1) == 0 ? -1 : BROKE_FREED_TWICE);
+  if (atomic_exchange(&p->freed, 1) != 0) return Val_int(BROKE_FREED_TWICE);
+  atomic_store(p->own, UINT64_C(1) << 46);
+  return Val_int(-1);
 }
 
 /* Notes a mapping rig holds of the [v_n] bytes at [v_at]. */

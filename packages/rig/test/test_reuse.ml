@@ -1111,6 +1111,22 @@ let test_retired_unmap_raises () =
 
 (* A device's own word *)
 
+(* A closed device whose word went back answers its last value, and its slot's
+   next device starts there: rig reads no word it gave back, which Polled would
+   show as a value no device was given. *)
+let test_own_word_read () =
+  let d, p = P.open_ ~transport:true "reuse:own-word-read" in
+  let last = submit (empty d) in
+  Rig.Point.wait last;
+  Rig.close d;
+  Rig.free_cache d;
+  equal ~msg:"the word's frees" int 1 (P.word_frees p);
+  let later = taker last "reuse:own-word-next" in
+  let value = Rig.submitted d in
+  equal ~msg:"the closed device's value" int value (Rig.signaled d);
+  equal ~msg:"the next device's value" int value (Rig.signaled later);
+  Rig.close later
+
 let test_own_word_back () =
   let frees =
     List.init 64 (fun _ ->
@@ -1343,6 +1359,8 @@ let () =
                test_retired_unmap_raises;
              test "a device gives back its word of its own once closed"
                test_own_word_back;
+             test "a closed device's own word is not read once given back"
+               test_own_word_read;
              test "a queue waiting on a closed device's word completes"
                test_wait_on_closed;
              test "a device given a word outside rig's array gives it back once"

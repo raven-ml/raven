@@ -281,7 +281,7 @@ let placed g bin =
   let n = String.length bytes in
   let src = Option.get (A.alloc g Pinned n) in
   H.write (host src) bytes;
-  let v = A.signaled g + 1 in
+  let v = S.signaled g + 1 in
   (match E.submit g ~v [| E.copy ~dst:(address r) ~src:(address src) n |] with
   | `Ok -> ()
   | `Failed why -> fail why);
@@ -597,7 +597,7 @@ let room_from_the_word () =
   waits_on g;
   let rs = regions g in
   let flag = Option.get (A.alloc g Pinned 8) in
-  let last = ref (A.signaled g) and laters = ref 0 in
+  let last = ref (S.signaled g) and laters = ref 0 in
   let hold () =
     H.set64 (host flag) 0;
     incr last;
@@ -613,7 +613,7 @@ let room_from_the_word () =
     let reference () = E.room f (parts fr specs) in
     (* The word read before the room check: the check reads it at least as far
        along. *)
-    let idle = A.signaled g = !last in
+    let idle = S.signaled g = !last in
     let a = E.room g ps in
     if idle then equal room_answer ~msg:"every value reached" (reference ()) a;
     let a =
@@ -699,7 +699,7 @@ let held_growth () =
   H.write (host out) (String.make (4 * n) '\000');
   let m, r = placed g (read_fixture "hidden_gfx1201.hsaco") in
   let wide = found (A.entry m "wide") in
-  let v = A.signaled g + 1 in
+  let v = S.signaled g + 1 in
   equal answer ~msg:"the hold" `Ok
     (E.submit g ~v ~waits:[| (address flag, 1) |] [||]);
   let params i = le64 (4 * i) ^ le32s [ i + 1; 0 ] in
@@ -1985,7 +1985,7 @@ let held_sleep () =
   if (not (S.driverless ())) && not (Rig_amd_amdgpu.event_age ()) then
     skip ~reason:"KFD before 1.14 keeps no event age (rig_amd_amdgpu.mli)" ();
   S.with_ @@ fun t ->
-  let seen = A.signaled t.g in
+  let seen = S.signaled t.g in
   let sleeper = Atomic.make None in
   let held = Atomic.make false and go = Atomic.make false in
   A.hold_sleeps (fun () ->
@@ -2011,7 +2011,7 @@ let held_sleep () =
     Domain.cpu_relax ()
   done;
   let v = Rig.Point.value (S.submit_work t [ nop_words t 16 ]) in
-  while A.signaled t.g < v do
+  while S.signaled t.g < v do
     Domain.cpu_relax ()
   done;
   A.sleep t.g ~seen:v ~still_ms:1_000;
@@ -2055,8 +2055,8 @@ let code =
           put flag (le64 0);
           let v = Rig.Point.value (S.submit_work t [ spin t p flag 2_000 ]) in
           let t0 = Rig.Profile.now () in
-          while A.signaled t.g < v do
-            A.sleep t.g ~seen:(A.signaled t.g) ~still_ms:5_000
+          while S.signaled t.g < v do
+            A.sleep t.g ~seen:(S.signaled t.g) ~still_ms:5_000
           done;
           less int ~msg:"ms asleep" ~than:1_000
             ((Rig.Profile.now () - t0) / 1_000_000));
@@ -2208,7 +2208,7 @@ let queue_order =
    C entries. *)
 type run = { g : A.t; mutable v : int }
 
-let device g = { g; v = A.signaled g }
+let device g = { g; v = S.signaled g }
 
 let go r ps =
   r.v <- r.v + 1;
@@ -2289,7 +2289,7 @@ module Wrap = struct
       | `Never -> fail "Never"
       | `Grow -> fail "Grow"
       | `Later ->
-          S.reached g (A.signaled g + 1);
+          S.reached g (S.signaled g + 1);
           room ps
     in
     fun shape ->
@@ -2297,7 +2297,7 @@ module Wrap = struct
       let ps = parts k !v shape in
       room ps;
       equal answer ~msg:"submit" `Ok (submit g ~v:!v ps);
-      let w = A.signaled g in
+      let w = S.signaled g in
       at_least int ~msg:"the word" ~than:!seen w;
       seen := w
 
@@ -2337,7 +2337,7 @@ module Wrap = struct
   let law () =
     S.with_ @@ fun { g; _ } ->
     let k = sink g in
-    let first = A.signaled g + 1 in
+    let first = S.signaled g + 1 in
     let submit = submitter g k ~first in
     let shapes = ref [] in
     let go shape =
@@ -2409,7 +2409,7 @@ module Wrap = struct
   let across_carry (k, shapes) =
     S.with_ @@ fun { g; _ } ->
     (* The first carry the word can still reach k values ahead of. *)
-    let carry = (((A.signaled g + k) lsr 32) + 1) lsl 32 in
+    let carry = (((S.signaled g + k) lsr 32) + 1) lsl 32 in
     let first = carry - k in
     A.renumber g first;
     run g ~first shapes
@@ -2433,7 +2433,7 @@ let crossing_name (w0, t) =
 let held (w0, t) =
   S.with_ @@ fun { g; _ } ->
   waits_on g;
-  let base = A.signaled g in
+  let base = S.signaled g in
   let word = Option.get (A.alloc g Pinned 8) in
   let src = Option.get (A.alloc g Pinned 64)
   and dst = Option.get (A.alloc g Pinned 64) in
@@ -2461,7 +2461,7 @@ let held (w0, t) =
         ~ms:20;
       equal int
         ~msg:(strf "the timeline, the word at %d" x)
-        base (A.signaled g))
+        base (S.signaled g))
     below;
   H.write (host word) (le64 t);
   S.reached g (base + 1);
@@ -2537,8 +2537,8 @@ let joined (n, carry) =
   H.write (host out) (String.make bytes '\000');
   let token m = m + 1 in
   let at r m = address r + (4 * m) in
-  if carry then A.renumber g (((A.signaled g lsr 32) + 1) lsl 32);
-  let v = A.signaled g + 1 in
+  if carry then A.renumber g (((S.signaled g lsr 32) + 1) lsl 32);
+  let v = S.signaled g + 1 in
   let ps =
     Array.init n (fun i ->
         let m = i / 2 and after = if i = 0 then [||] else [| i - 1 |] in
@@ -2627,7 +2627,7 @@ let regrown_past g q fill ~first ~past ~after =
   waits_on g;
   let flag = Option.get (A.alloc g Pinned 8) in
   H.set64 (host flag) 0;
-  let v = A.signaled g + 1 in
+  let v = S.signaled g + 1 in
   equal answer ~msg:"the hold" `Ok
     (E.submit g ~v ~waits:[| (address flag, 1) |] [||]);
   equal room_answer ~msg:"words past the ring" `Grow
@@ -2745,7 +2745,7 @@ let regrown_beside_held () =
   at_least int ~msg:"the installed ring's size" ~than:(2 * size) installed;
   let flag = Option.get (A.alloc g Pinned 8) in
   H.set64 (host flag) 0;
-  let v = A.signaled g + 1 in
+  let v = S.signaled g + 1 in
   equal answer ~msg:"the hold" `Ok
     (E.submit g ~v ~waits:[| (address flag, 1) |] [||]);
   let past = fill installed in

@@ -186,22 +186,6 @@ let test_reached () =
   Rig.Point.wait pt;
   raises_match (lost d) (fun () -> Rig.Point.wait dropped)
 
-(* A point that a device reached stays done when the device is lost by the read
-   of its word that a later submit's wait makes: the submit and a wait on the
-   point return. The device's word lies behind a transport, whose link goes down
-   after the point was waited for. *)
-let test_reached_at_loss () =
-  let consumer, _ = P.open_ "loss:reached-consumer" in
-  let d, p = P.open_ ~transport:true "loss:reached-producer" in
-  let q, reads = link d consumer in
-  Rig.Point.wait q;
-  P.fault_word p "the link went down";
-  Rig.Point.wait (submit reads);
-  Rig.Point.wait q;
-  equal (option string) (Some "the link went down") (Rig.lost d);
-  Rig.close d;
-  Rig.close consumer
-
 (* Memory after a loss *)
 
 (* A host buffer that [d]'s work used as [uses] says, unreached when [d] was
@@ -860,8 +844,8 @@ let test_free_after_unknown () =
   collect d;
   equal int 1 (count "free" p)
 
-(* A lost device whose word is its driver's own reports the value it read at the
-   loss until its close runs its stop, then the last value its stop wrote
+(* A lost device whose word is its driver's own reports the value the loss left
+   there until its close runs its stop, then the last value its stop wrote
    there. *)
 let test_own_word_stop () =
   let d, p = P.open_ ~transport:true "loss:own-word-stop" in
@@ -875,17 +859,60 @@ let test_own_word_stop () =
   equal ~msg:"stops" int 1 (count "stop" p)
 
 (* A lost device whose word is its driver's own, and whose stop left its work
-   running, reports the values that work writes there once its stop returned. *)
+   running, reports the values that work writes there, and frees the word once,
+   after the last of them. The process's first failure holds its slot, and so
+   its word, for good: one comes first. *)
 let test_own_word_work () =
+  if Rig.failure () = None then begin
+    let first, _ = P.open_ "loss:first-failure" in
+    Rig.lose first "the process's first failure"
+  end;
   let d, p = P.open_ ~transport:true ~answer:`Unknown "loss:own-word-work" in
   let base = Rig.submitted d in
   let pt = submit (empty d) in
   P.fault p "the engine hung";
   raises_match (lost d) (fun () -> Rig.Point.wait pt);
   Rig.close d;
+  Rig.free_cache d;
   equal ~msg:"the word at the loss" int base (Rig.signaled d);
+  equal ~msg:"the word's frees while the work runs" int 0 (P.word_frees p);
   P.set_word p (Rig.Point.value pt);
-  equal ~msg:"the word the work wrote" int (Rig.Point.value pt) (Rig.signaled d)
+  equal ~msg:"the word the work wrote" int (Rig.Point.value pt)
+    (Rig.signaled d);
+  Rig.free_cache d;
+  equal ~msg:"the word's frees after the work" int 1 (P.word_frees p);
+  equal ~msg:"the last value" int (Rig.Point.value pt) (Rig.signaled d)
+
+(* Reads of a device whose word is its driver's own, on two domains, race its
+   close, the word's free and the slot's next device: none shows a value the
+   device was not given, and each word is freed once. *)
+let test_own_word_races () =
+  let read = Atomic.make None and ended = Atomic.make false in
+  let reader () =
+    let past = ref 0 in
+    while not (Atomic.get ended) do
+      match Atomic.get read with
+      | Some d ->
+          let seen = Rig.signaled d in
+          if seen > Rig.submitted d then incr past
+      | None -> Domain.cpu_relax ()
+    done;
+    !past
+  in
+  let readers = List.init 2 (fun _ -> Domain.spawn reader) in
+  let frees =
+    Fun.protect ~finally:(fun () -> Atomic.set ended true) @@ fun () ->
+    List.init 200 (fun _ ->
+        let d, p = P.open_ ~transport:true "loss:own-word-races" in
+        Atomic.set read (Some d);
+        Rig.Point.wait (submit (empty d));
+        Rig.close d;
+        Rig.free_cache d;
+        P.word_frees p)
+  in
+  equal ~msg:"reads past the last value" (list int) [ 0; 0 ]
+    (List.map Domain.join readers);
+  equal ~msg:"each word's frees" (list int) (List.init 200 (fun _ -> 1)) frees
 
 (* A closed device's memory and images that values reach after the close return
    to the driver, each once, at the first of [d]'s calls [returns] makes after
@@ -1354,8 +1381,6 @@ let tests =
           test_waits_unreached;
         test "a wait for a lost device's point raises iff the loss dropped it"
           test_reached;
-        test "a reached point stays done when its device's word read loses it"
-          test_reached_at_loss;
       ];
     group "memory after a loss"
       [
@@ -1446,6 +1471,8 @@ let tests =
           "a lost device behind a transport reports the values its running \
            work writes"
           test_own_word_work;
+        test "reads of a driver's own word race its close and its free"
+          test_own_word_races;
         test
           "a closed device's memory and images return once collected, at \
            free_cache"

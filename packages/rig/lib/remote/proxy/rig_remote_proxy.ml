@@ -29,7 +29,6 @@ external make_c : Link.t -> int -> nativeint -> nativeint
 external reraise : exn -> 'a = "%reraise"
 
 external word_at : nativeint -> int = "caml_rig_remote_proxy_word"
-external signaled_c : nativeint -> int = "caml_rig_remote_proxy_signaled"
 
 external sleep_c : nativeint -> int -> int -> bool
   = "caml_rig_remote_proxy_sleep"
@@ -175,8 +174,6 @@ let unload d (i : image) = Link.drop d.link i.id
 
 (* Timeline *)
 
-let signaled d = signaled_c d.c
-
 let fault d =
   Fault
     (Option.value ~default:"the job failed" (Link.failed (Link.job_of d.link)))
@@ -228,7 +225,6 @@ module Driver = struct
   let entry = entry
   let prepare = prepare
   let unload = unload
-  let signaled = signaled
   let sleep = sleep
   let stop = stop
   let grow = grow

@@ -38,8 +38,8 @@ let forked () =
             ignore
               (E.submit c ~v:1
                  [| E.copy ~dst:(address dst) ~src:(address src) 64 |]);
-            while A.signaled c < 1 do
-              A.sleep c ~seen:(A.signaled c) ~still_ms:500
+            while S.signaled c < 1 do
+              A.sleep c ~seen:(S.signaled c) ~still_ms:500
             done;
             if H.read (host dst) 64 = String.make 64 'f' then 0 else 2
       in

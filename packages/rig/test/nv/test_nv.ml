@@ -44,10 +44,10 @@ let still = Rig_gpu_support.still
    [ms]. The work up to [v] runs once the GPU's other processes let it, and
    the work the test holds keeps the word at [v] after. *)
 let held_at ?(msg = "the word") g v ~ms =
-  while N.signaled g < v do
+  while S.signaled g < v do
     Domain.cpu_relax ()
   done;
-  still ~msg int v (fun () -> N.signaled g) ~ms
+  still ~msg int v (fun () -> S.signaled g) ~ms
 
 (* The [n] unsigned 32-bit words at [a]. *)
 let words32 a n = List.init n (fun i -> H.get32 (a + (4 * i)))
@@ -257,7 +257,7 @@ let facts () =
     (Nativeint.of_int (Option.get w.address))
     w.handle;
   equal int ~msg:"the word starts at 0" 0 (H.get64 (Option.get w.host));
-  equal int ~msg:"signaled reads the word" 0 (N.signaled g)
+  equal int ~msg:"signaled reads the word" 0 (S.signaled g)
 
 let capability () =
   S.with_driver @@ fun g ->
@@ -1359,7 +1359,7 @@ let wraps () =
     last := Some (S.submit t [| S.copy ~dst:(byte dst i) (byte src i) |])
   done;
   Option.iter Rig.Point.wait !last;
-  equal int ~msg:"the word" (base + (2 * n)) (N.signaled t.g);
+  equal int ~msg:"the word" (base + (2 * n)) (S.signaled t.g);
   equal int ~msg:"the first byte that differs" (-1) (S.mismatch da n 5)
 
 (* 40,000 copies of 16 bytes on COPY:0, each waited for, pass the end of the
@@ -1473,7 +1473,7 @@ let carry_tear () =
     Array.iter (fun r -> wait_word r 1) ready
   in
   let reached () =
-    while N.signaled g < !v do
+    while S.signaled g < !v do
       Domain.cpu_relax ()
     done
   in
@@ -1627,7 +1627,7 @@ let channels_grown () =
 
 (* Waits until [g]'s word shows [v]. *)
 let reach g v =
-  while N.signaled g < v do
+  while S.signaled g < v do
     Domain.cpu_relax ()
   done
 
@@ -1643,7 +1643,7 @@ let drained_growth () =
   let l = S.launches g in
   let gate = alloc g Pinned 8 and out = alloc g Pinned 16 in
   List.iter (fun a -> H.set64 a 0) [ host gate; host out; host out + 8 ];
-  let base = N.signaled g in
+  let base = S.signaled g in
   let reach = reach g in
   let grown = function
     | Rig_edge.Grown -> "Grown"
@@ -1725,7 +1725,7 @@ let handed_draining () =
   let l = S.launches g in
   let gate = alloc g Pinned 8 in
   H.set64 (host gate) 0;
-  let base = N.signaled g in
+  let base = S.signaled g in
   let big = [| (0, Array.make 600_000 0) |] in
   S.Edge.submit g ~v:(base + 1) [| (0, acquire l (address gate) 1) |];
   releasing gate 1 (fun () ->
@@ -2512,7 +2512,7 @@ let stop_waiting () =
   let v = Rig.Point.value (S.submit t [| S.words ws |]) in
   held_at t.g (v - 1) ~ms:20;
   S.stop_driver t.g;
-  equal int ~msg:"the word" v (N.signaled t.g);
+  equal int ~msg:"the word" v (S.signaled t.g);
   H.set64 (host w) 1;
   still ~msg:"the waiting work" int 0 (fun () -> H.get64 (host marked)) ~ms:200;
   S.free_launches l;
@@ -2538,7 +2538,7 @@ let stop_running () =
       in
       held_at t.g (v1 - 1) ~ms:20;
       S.stop_driver t.g;
-      equal int ~msg:"the word" v2 (N.signaled t.g));
+      equal int ~msg:"the word" v2 (S.signaled t.g));
   still ~msg:"the queued work" int 0 (fun () -> H.get64 (host marked)) ~ms:200;
   S.free_launches l;
   List.iter (N.free t.g) [ flag; marked ];
@@ -2581,7 +2581,7 @@ let stop_grids ~blocks ~grids () =
   let v = Rig.Point.value (S.submit t [| S.words held |]) in
   Rig.Point.wait first;
   S.stop_driver t.g;
-  equal int ~msg:"the word" v (N.signaled t.g);
+  equal int ~msg:"the word" v (S.signaled t.g);
   still ~msg:"the queued work" int 0 (fun () -> H.get64 (host marked)) ~ms:200;
   S.free_launches l;
   List.iter (N.free t.g) [ never; marked ];
@@ -2710,7 +2710,7 @@ let stop_beside_running () =
   let marked = alloc t.g Pinned 8 in
   let v = waiting t l ~w ~marked in
   S.stop_driver t.g;
-  equal int ~msg:"the word" v (N.signaled t.g);
+  equal int ~msg:"the word" v (S.signaled t.g);
   S.free_launches l;
   List.iter (N.free t.g) [ w; marked ]
 
@@ -2814,7 +2814,7 @@ let stop_before_queued () =
       say "queue";
       hear "queued";
       S.stop_driver t.g;
-      equal int ~msg:"the word" v (N.signaled t.g));
+      equal int ~msg:"the word" v (S.signaled t.g));
   S.free_launches l;
   N.free t.g flag
 
@@ -3399,7 +3399,7 @@ let handed_unfreed () =
   S.Edge.trim g;
   N.free g (alloc g Pinned H.page);
   equal string ~msg:"the room after the trim" "FITS" (S.Edge.room g past_rings);
-  let v = N.signaled g + 1 in
+  let v = S.signaled g + 1 in
   S.Edge.submit g ~v past_rings;
   reach g v
 

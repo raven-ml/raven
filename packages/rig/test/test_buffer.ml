@@ -1898,8 +1898,8 @@ let test_wait_words () =
            B.wait b Rig.Read_write
          done))
 
-(* Behind a transport, where the host reads a device's word through its driver,
-   a wait for reached work allocates nothing: a buffer's wait, and a submit that
+(* Where a device's word is its driver's own, a wait for reached work allocates
+   nothing: a buffer's wait, and a submit that
    reads the buffer the work wrote. *)
 let transport_waits =
   [ ("a buffer's wait", `Buffer); ("a submit's wait", `Submit) ]

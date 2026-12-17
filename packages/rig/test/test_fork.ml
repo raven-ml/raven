@@ -560,6 +560,22 @@ let test_word_maps () =
   equal ~msg:"the word's frees once the consumer closed" int 1 (P.word_frees p);
   equal ~msg:"Polled's violations" (list string) [] (P.violations ())
 
+(* A child reads no word of its parent's drivers' own: it reports the value the
+   word showed before the fork, whatever its copy of the word holds. *)
+let test_own_word () =
+  Support.needs_fork ();
+  let d, p = P.open_ ~transport:true "fork:own-word" in
+  Rig.Point.wait (submit (empty d));
+  let seen = Rig.signaled d in
+  let lines, ended =
+    in_child (fun () ->
+        P.set_word p (seen + 1);
+        [ string_of_int (Rig.signaled d) ])
+  in
+  equal string "exited 0" (status ended);
+  equal (list string) [ string_of_int seen ] lines;
+  equal ~msg:"in the parent" int seen (Rig.signaled d)
+
 (* A child forked inside the function of a write of Mapped memory makes no
    driver call on the device, which is the parent's, and ends the write with its
    counts at 0, so it closes a device of its own. The parent's write flushes
@@ -686,6 +702,8 @@ let tests =
           test_keep_drained;
         test "a forked child gives back no word its parent's devices hold"
           test_word_maps;
+        test "a forked child reads no word of its parent's drivers' own"
+          test_own_word;
         test "a child forked inside a write of Mapped memory calls no driver"
           test_mapped_write;
         test "a child forked inside a write of Mapped memory closes in it"

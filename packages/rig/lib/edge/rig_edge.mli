@@ -222,14 +222,19 @@ type 'region facts = {
       (** The timeline word: the word [make] was given ({!type-opener}),
           whose location's host address is that word's. Other devices' work
           may read it through rig's array. A device whose work cannot write
-          that word, such as a device of another machine, has a {e word of
-          the driver's own} instead. rig reads a word with another host
-          address, or none, through {!Driver.signaled}, and raises the given
-          word to each value it reads. A word whose host address is not the
-          one rig gave counts as the driver's own, also one the opener's
-          caller gave [make]. rig frees a word of the driver's own
-          ({!Driver.val-free}) only after {!Driver.stop}, and never frees
-          the word it gave. *)
+          that word, such as a GPU that maps no host memory, has a {e word
+          of the driver's own} instead: eight bytes, at a multiple of eight,
+          at the host address its location states. A word whose host address
+          is not the one rig gave counts as the driver's own, also one the
+          opener's caller gave [make].
+
+          rig reads either word itself, with acquire order, also after
+          {!Driver.val-stop}, and raises the given word to each value it
+          reads in the driver's own. A device whose word the host does not
+          address must therefore have its driver write the given word, from
+          a thread or a handler of its own. rig frees a word of the driver's
+          own ({!Driver.val-free}) only after {!Driver.val-stop}, and reads
+          it no more. It never frees the word it gave. *)
   bus : string option;
       (** The bus address of the device's PCI function on its machine, such
           as ["0000:03:00.0"], or [None] for a device that has none, such as
@@ -241,8 +246,9 @@ type 'region facts = {
 }
 (** The type for the facts of a device. A {!Driver.Fault} while rig reads
     them makes the open return [Error]. The open raises [Invalid_argument]
-    if [copy_engine] names no queue of [queues] or one whose [runs] lacks
-    [Copy], [hang_ms], [cache_bytes] or [compute_units] is below [1],
+    if [word] has no host address, [copy_engine] names no queue of [queues]
+    or one whose [runs] lacks [Copy], [hang_ms], [cache_bytes] or
+    [compute_units] is below [1],
     [alignment] is not a power of two, [granules] is empty, starts from
     other than [0], does not
     increase or has a unit that is not a power of two of at least [4] or is
@@ -515,16 +521,16 @@ type grown =
     {!Driver.peer}, {!Driver.val-stop} and the calls after [stop]. rig calls
     [locate] and [peer] at any time, and they must call nothing that may
     block or fault. Calls of the C functions are counted where the device
-    declares [may_block]. After [stop], rig calls only {!Driver.val-free},
-    {!Driver.unload} and {!Driver.signaled}, and lets go of the values the
-    device's submissions keep ([Rig.Submission.make]).
+    declares [may_block]. After [stop], rig calls only {!Driver.val-free}
+    and {!Driver.unload}, and lets go of the values the device's submissions
+    keep ([Rig.Submission.make]).
 
     A {!Driver.Fault} from a counted call, and a failed [submit] or [commit]
     of the driver, lose the device.
 
-    rig calls a driver's functions but {!Driver.locate}, {!Driver.peer} and
-    {!Driver.val-signaled} on a thread that holds no lock of rig's, of a
-    driver's or of an io library's. A call of rig's made inside a lock
+    rig calls a driver's functions but {!Driver.locate} and {!Driver.peer}
+    on a thread that holds no lock of rig's, of a driver's or of an io
+    library's. A call of rig's made inside a lock
     raises [Invalid_argument] as it starts ([Rig]'s domains section). A
     driver must count each lock it holds while OCaml code runs, or while a
     stub runs pending signal handlers, among the locks its thread holds,
@@ -533,9 +539,8 @@ type grown =
     check, those of its {!type-capability}, its opener's [make] and its own
     public functions, must start the same way: each must raise
     [Invalid_argument], having changed nothing, while [rig_holds ()] is not
-    [0]. {!Driver.locate}, {!Driver.peer} and {!Driver.val-signaled} check
-    nothing and must take no lock, since rig calls [signaled] while it
-    holds a lock of its own and the other two at any time. A function that
+    [0]. {!Driver.locate} and {!Driver.peer} check nothing and must take no
+    lock, since rig calls them at any time. A function that
     takes no lock may be called from a callback at any point.
 
     {b Warning.} Another caller must call the functions of this signature
@@ -554,8 +559,8 @@ type grown =
     exception's text, since the call may have left the driver's state half
     changed. An [Invalid_argument] from [entry] loses nothing. Neither does any
     exception from {!Driver.val-facts}, {!Driver.locate} or {!Driver.peer}, or
-    one other than [Fault] from {!Driver.val-capacity}, {!Driver.val-prepare},
-    {!Driver.sleep} or {!Driver.val-signaled}.
+    one other than [Fault] from {!Driver.val-capacity}, {!Driver.val-prepare}
+    or {!Driver.sleep}.
 
     An asynchronous exception ([Rig]'s Errors section) can end any OCaml
     code of the driver, and rig calls {!Driver.val-stop},
@@ -565,8 +570,8 @@ type grown =
     between, and must give it back first in both the return and the raise,
     as [Mutex.protect] does.
 
-    rig calls the driver's functions but {!Driver.locate}, {!Driver.peer}
-    and {!Driver.val-signaled} with the calling thread's signals blocked,
+    rig calls the driver's functions but {!Driver.locate} and {!Driver.peer}
+    with the calling thread's signals blocked,
     all but those a fault raises ([rig_mask] in [rig_edge.h]), and gives the
     thread its mask back once it has recorded the call's outcome. A signal's
     handler therefore runs in a driver only where the driver unblocks
@@ -791,14 +796,6 @@ module type Driver = sig
 
   (** {1:timeline Timeline} *)
 
-  val signaled : t -> int
-  (** [signaled d] is the value in [d]'s word, read with acquire order. rig
-      calls it only for a word of the driver's own
-      ({!Rig_edge.type-facts}), also after {!val-stop}, until it frees that
-      word. Counted until {!val-stop}. After it, rig drops its faults. rig
-      may call it while it holds a lock of its own, so it must not block or
-      call rig. *)
-
   val sleep : t -> seen:int -> still_ms:int -> unit
   (** [sleep d ~seen ~still_ms] blocks on the device's events until the word
       differs from [seen], and must return, or raise {!Fault}, at the latest
@@ -840,8 +837,7 @@ module type Driver = sig
          unloads each image itself, also after [stop].}
       {- [stop] must release what the driver made to run work, such as its
          queues, and must not wait for that work. A word of the driver's
-         own, and what {!val-signaled} needs to read it, must stay until rig
-         frees the word.}
+         own must stay until rig frees it.}
       {- Once the word shows the last value given to [submit] and [stop] has
          returned, no write of [d] or of its work to the word may land,
          since the word then passes to a later device.}}

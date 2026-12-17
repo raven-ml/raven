@@ -558,13 +558,16 @@ let counted =
     ("sleep", fun p _ _ -> Proxy.sleep p ~seen:0 ~still_ms:10);
   ]
 
-(* free and unload send nothing once the job failed; signaled reads the shadow
-   as before. The shadow starts at the value its word holds when rig gives it
+(* free and unload send nothing once the job failed, and the shadow stays as it
+   was. The shadow starts at the value its word holds when rig gives it
    out, which an earlier device of the word's slot may have raised. *)
 let quiet_after_failure () =
   with_machine @@ fun m ->
   let p = m.raw in
-  let start = Proxy.signaled p in
+  let shadow () =
+    Rig_gpu_support.signaled (Proxy.locate (Proxy.facts p).word)
+  in
+  let start = shadow () in
   let r = require_some (Proxy.alloc p Device 16) in
   let i =
     match Proxy.image p "run" with
@@ -575,7 +578,7 @@ let quiet_after_failure () =
   Link.fail m.ag.job "root";
   Proxy.free p r;
   Proxy.unload p i;
-  equal int start (Proxy.signaled p)
+  equal int start (shadow ())
 
 let counted_after_failure (_, call) =
   with_machine @@ fun m ->
@@ -754,7 +757,7 @@ let failures =
         ~id:(fun (n, _) ->
           n ^ " raises Fault with the root cause once the job failed")
         counted counted_after_failure;
-      test "free, unload and signaled raise nothing once the job failed"
+      test "free and unload raise nothing once the job failed"
         quiet_after_failure;
       test "closing a device ends it alone" close_device;
       test "a hand-over on a closing job fails naming the close"

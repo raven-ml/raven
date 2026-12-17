@@ -38,7 +38,7 @@
                           COPY:0 ring, SDMA -----------+--> GPU
                                                              |
                               release of value v, interrupt  |
-    rig <--signaled, sleep-- timeline word, host memory <----+
+    rig <----- sleep ------- timeline word, host memory <----+
 
     path: the GPU's memory, its hardware queues, its interrupt, its stop
     v}
@@ -56,8 +56,8 @@
 
     Unless a value says otherwise, a function that calls the path returns
     the path's refusal of its arguments as [None] or [Error], and raises
-    {!Fault} for any other failure of the GPU or the path. {!signaled},
-    {!val-free} and {!val-stop} never raise it. Any domain may call any
+    {!Fault} for any other failure of the GPU or the path. {!val-free}
+    and {!val-stop} never raise it. Any domain may call any
     value concurrently with others, except the C functions and {!val-stop},
     which rig calls as {!Rig_edge.Driver} states. {!val-sleep} may run
     beside the C functions. The [scratch] of the device's {!capability},
@@ -286,10 +286,10 @@ val capability : t -> Rig_amd_abi.Capability.t
     array once, at the host's addresses, while a device of it lives. On a
     path that maps no host memory, or when the word [make] was given lies
     outside the array, the word is eight bytes of the device's own
-    [Pinned] memory, started at the given word's value, which rig reads
-    through {!signaled}. The device's values start after that value. The
-    word holds an unsigned 64-bit integer in the host's byte order. A
-    release writes it after its work's writes reached memory. A release on
+    [Pinned] memory, started at the given word's value. The device's values
+    start after that value. The word holds an unsigned 64-bit integer in the
+    host's byte order. A release writes it after its work's writes reached
+    memory. A release on
     ["COMPUTE:0"] writes all 64 bits, and one on ["COPY:0"] the low 32
     bits, so the driver releases on ["COMPUTE:0"] every value whose low 32
     bits are [0], the only values whose high 32 bits change.

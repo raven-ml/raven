@@ -23,8 +23,8 @@
     reads it no more, and a queue's wait reads a word that rig's array or a
     live mapping of the queue's device holds. A breach is recorded
     ({!violations}) and raises [Failure] where the call that saw it returns
-    to OCaml: a [signaled] or a [free] of the word, or a {!run} or sleep that
-    read the wait. A device that runs itself records it alone. A mapping of
+    to OCaml: a [free] of the word, or a {!run} or sleep that came to the
+    wait. A device that runs itself records it alone. A mapping of
     another device's word lies at that word's address, so a wait through a
     mapping rig gave back is seen only once the device holds no mapping of
     that word.
@@ -87,12 +87,13 @@ module Polled : sig
       [true]) its [Device] memory has no address: its work names it by handle
       alone. Without [mapped] (defaults to [true]) it makes no [Mapped] memory;
       with it, its [Mapped] memory is host memory, its window, and its [flush]
-      logs ["flush"] ({!log}). With [transport] (defaults to [false]) the host
-      does not address its word either, which is read through [signaled], as
-      behind a transport. Its [host_addresses] fact holds with [host_visible]
-      and without [transport]. Without [peers] (defaults to [true]) it maps no
-      memory of another device, and without [maps_host] (defaults to [true]) no
-      host memory. Its facts state [alignment] (defaults to [4096]), and its
+      logs ["flush"] ({!log}). With [transport] (defaults to [false]) it keeps a
+      word of its own, allocated as [bind] gives it and freed as rig frees it,
+      as a device whose work cannot write host memory it did not make. Its
+      [host_addresses] fact holds with [host_visible] and without [transport].
+      Without [peers] (defaults to [true]) it maps no memory of another
+      device, and without [maps_host] (defaults to [true]) no host memory. Its
+      facts state [alignment] (defaults to [4096]), and its
       regions start on a page, which may break a larger [alignment]. They state
       [granules] (defaults to [[(0, 4)]]) as given. They state [cache_bytes],
       [compute_units] and [counters] (each defaults to none) as given,
@@ -138,8 +139,7 @@ module Polled : sig
       opener's [make] does with the word rig gives it ({!Rig_edge.type-opener}):
       [d]'s values start after the value they hold. With [start] it first
       raises them to [start], as a [make] that raises its word does. A device
-      made with [transport] keeps a word of its own, started at their value,
-      as a device of another machine does. *)
+      made with [transport] keeps a word of its own, started at their value. *)
 
   val opener : ?start:int -> string -> t -> t Rig_edge.opener
   (** [opener name d] opens [d] as the device [name], whose [make] binds [d]
@@ -208,20 +208,11 @@ module Polled : sig
 
   val before : t -> string -> (unit -> unit) -> unit
   (** [before d call f] runs [f] once, at the start of [d]'s next counted call
-      or stop that {!log} names [call], such as ["entry"], of its next read
-      of its word, ["signaled"], or of the function of the next [Place] its
-      [image] answers, ["place"]: a point inside a
+      or stop that {!log} names [call], such as ["entry"], or of the function
+      of the next [Place] its [image] answers, ["place"]: a point inside a
       call rig makes, where a test can change what rig was given, hold the
       call or raise from it. A free runs it once it passed the free gate,
       and a free of the word once it gave the word back. *)
-
-  val fault_word : t -> string -> unit
-  (** [fault_word d why] makes [d]'s reads of its word ([signaled]) raise
-      [Fault why] from now on, as a transport's that lost its link. *)
-
-  val break_word : t -> unit
-  (** [break_word d] makes [d]'s next read of its word ([signaled]) raise
-      [Sys.Break], as a Ctrl-C landing in it does. *)
 
   val never_map : t -> bool -> unit
   (** [never_map d on] makes [d]'s [map_peer] and [map_host] answer [Never]
@@ -730,14 +721,15 @@ val interrupted :
     samples every allocation of the domain, and is whether [f] reached the
     [n]-th allocation of the calling thread among those [from] holds for
     (every one from [f]'s start by default), where [landing] (default
-    {!Raise}) lands. Once it was reached,
-    [Exit] and [Sys.Break] from [f] are the landing's and are dropped; any
-    other exception passes through. Under {!Signal}, SIGINT's handler raises
-    [Sys.Break] until [f] returns and a signal still pending has landed.
-    Walking [n] from [1] until it is [false] lands at every
-    allocation [f] makes. Where [stacks] is [false] (default [true]), the
-    profile records no call stacks, which [from] then sees empty: a walk whose
-    [from] reads only state runs in about half the time. *)
+    {!Raise}) lands. No domain starts while [f] runs: it would inherit the
+    profile, and OCaml's runtime may crash there once the profile ends. Once
+    the allocation was reached, [Exit] and [Sys.Break] from [f] are the
+    landing's and are dropped; any other exception passes through. Under
+    {!Signal}, SIGINT's handler raises [Sys.Break] until [f] returns and a
+    signal still pending has landed. Walking [n] from [1] until it is [false]
+    lands at every allocation [f] makes. Where [stacks] is [false] (default
+    [true]), the profile records no call stacks, which [from] then sees empty:
+    a walk whose [from] reads only state runs in about half the time. *)
 
 val counted : unit -> int
 (** [counted ()] is the number of counted calls the calling thread is inside

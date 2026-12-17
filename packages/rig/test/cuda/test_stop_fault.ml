@@ -46,11 +46,11 @@ let fault_after_stop () =
   | _ -> fail "the failed fill lost no device"
   | exception Rig.Lost _ -> ());
   Rig.close t.d;
-  equal ~msg:"the word at the stop" int base (C.signaled t.g);
+  equal ~msg:"the word at the stop" int base (S.signaled t.g);
   H.set64 (host flag) 1;
   let reopened = reopen () in
   equal ~msg:"the word, raised by the reopen" int (Rig.submitted t.d)
-    (C.signaled t.g);
+    (S.signaled t.g);
   match reopened with
   | Ok g ->
       C.stop g ~fault:None;

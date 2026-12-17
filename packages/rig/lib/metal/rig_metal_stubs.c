@@ -999,11 +999,6 @@ value caml_rig_metal_icb_release(value v_icb) {
 
 /* The timeline */
 
-intnat caml_rig_metal_signaled(intnat d) {
-  return (intnat)__atomic_load_n(((struct rig_metal *)d)->at,
-                                 __ATOMIC_ACQUIRE);
-}
-
 /* 0 once the word differs from [v_seen] or [v_ms] passed, 1 if a
    submission failed. Raises [Invalid_argument] once the device stopped. */
 value caml_rig_metal_sleep(value v_d, value v_seen, value v_ms) {
@@ -1172,8 +1167,6 @@ value caml_rig_metal_icb(value a, value b, value c, value d) {
   (void)a, (void)b, (void)c, (void)d, no_metal();
 }
 
-intnat caml_rig_metal_signaled(intnat a) { (void)a, no_metal(); }
-
 static int (*const split)(void *, uint64_t *, uint64_t *) = NULL;
 static int (*const hold_fill)(void *, void *, uint64_t) = NULL;
 static void *(*const command_buffer)(void *) = NULL;
@@ -1195,10 +1188,6 @@ value caml_rig_metal_runs(value unit) {
 }
 
 #endif
-
-value caml_rig_metal_signaled_byte(value v_d) {
-  return Val_long(caml_rig_metal_signaled(Long_val(v_d)));
-}
 
 /* The C entry rig_metal_split. */
 value caml_rig_metal_split(value unit) {

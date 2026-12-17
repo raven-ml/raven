@@ -46,8 +46,8 @@
     other than rig must call [rig_nv_room] before each [rig_nv_submit], with
     no other call of either on the device between them. A function that
     calls the RM returns the RM's refusal of its arguments as its result,
-    [None] or [Error], and raises {!Fault} for any other failure;
-    {!signaled} never raises it, and {!make} returns it as [Error]. A
+    [None] or [Error], and raises {!Fault} for any other failure, which
+    {!make} returns as [Error]. A
     path's [free] that fails keeps the memory it was given, and the call
     that freed raises its {!Fault}, {!val-grow} also where it would answer
     [Short]. A call that fails for another reason reports that failure in
@@ -114,11 +114,11 @@ val capability : t -> Rig_nv_abi.Gpu.t
     through the path ({!field-map_host}), so that its channels write it. On a
     path that maps no host memory, or when the word [make] was given lies
     outside the array, the word is eight bytes of the device's own [Pinned]
-    memory, which starts at the given word's value and which rig reads through
-    {!signaled}. That word, in a page of the device's own, goes back when rig
-    frees it ({!Rig_edge.type-facts}). The device's values start after that
-    value. The word holds, as an unsigned 64-bit integer in the host's byte
-    order, the last value [v] such that the work of every value up to [v] has
+    memory, which starts at the given word's value. That word, in a page of
+    the device's own, goes back when rig frees it ({!Rig_edge.type-facts}).
+    The device's values start after that value. The word holds, as an
+    unsigned 64-bit integer in the host's byte order, the last value [v]
+    such that the work of every value up to [v] has
     completed. A channel writes it once its work has completed and that work's
     writes are visible to the system. A read returns the value
     before a release or the value after it. This assumes the copy engine writes

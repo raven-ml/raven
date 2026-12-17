@@ -140,7 +140,6 @@ let off_host_allocations () =
 
 external late_new : nativeint -> nativeint = "nx_array_support_late_new"
 external late_publish : nativeint -> unit = "nx_array_support_late_publish"
-external late_signaled : nativeint -> int = "nx_array_support_late_signaled"
 external late_word : nativeint -> int = "nx_array_support_late_word"
 external malloc : int -> int = "nx_array_support_malloc"
 external free : int -> unit = "nx_array_support_free"
@@ -226,7 +225,6 @@ module Driver = struct
   (* Its room never answers RIG_GROW. *)
   let grow _ = Rig_edge.Grown
   let retire _ = ()
-  let signaled d = late_signaled d.self
 
   let sleep d ~seen:_ ~still_ms:_ =
     match Atomic.get d.fault with

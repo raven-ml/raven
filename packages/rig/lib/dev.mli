@@ -150,8 +150,8 @@ val drop_values : device -> unit
     counted except [locate] and [peer].
 
     Every call of a driver's or an io library's OCaml functions but
-    [locate], [peer] and [signaled] runs with the calling thread's signals
-    blocked ({!masked}), so that a signal's handler runs in a driver only
+    [locate] and [peer] runs with the calling thread's signals blocked
+    ({!masked}), so that a signal's handler runs in a driver only
     inside its waits (rig_edge.mli's Drivers section). Each of {!counted},
     {!give}, the stops and the opens gives the mask back once it has
     recorded the call's outcome.
@@ -213,9 +213,7 @@ val stop_returned : device -> bool
 val stopped : device -> bool
 (** [stopped d] is [true] iff [d] is Stopped: Ended, and its word reads its
     last submitted value, so no work of [d] runs and its objects may be
-    given back. For a word of its driver's own it asks the driver for the
-    word under [d]'s lock, while [d] holds its slot, so its caller does not
-    hold that lock. *)
+    given back. *)
 
 val free_slot : device -> bool
 (** [free_slot d] frees [d]'s slot if [d] is Stopped and nothing of it
@@ -356,10 +354,12 @@ val committed : device -> int
     by a driver's [submit] that returned [RIG_COMMITTED]; [0] before any. *)
 
 val word : device -> int
-(** [word d] is the last value [d]'s word showed: read in its slot, or, for
-    a word of its driver's own, asked of the driver as a {!counted} call,
-    which may raise {!Lost}. It is [d]'s base on an io device. For a lost
-    device whose word is its driver's own it is the last value read. *)
+(** [word d] is {!Rig.signaled}[ d]: the value [d]'s word shows, or the last
+    one it showed once [d] gave its slot back. It is [d]'s base on an io
+    device. A word of its driver's own is read under [d]'s C mutex, while
+    [d] holds its slot, and the slot's word raised to it; on an Orphaned
+    device it is not read. It calls no driver and never raises, also under a
+    device's lock. *)
 
 (** What [caml_rig_submit] and [caml_rig_commit] in [rig_device.c] return.
     The C enum also returns that the device is lost, before or after its
@@ -406,9 +406,6 @@ val settle : device -> int -> bool
     settle that fails loses [d]; on a lost device it does nothing and is
     [false]. *)
 
-val signaled : device -> int
-(** [signaled d] is {!Rig.signaled}[ d]. *)
-
 val wait : device -> int -> unit
 (** [wait d v] commits [d]'s work if [v] is not committed and blocks until
     [d] reached [v]. Raises [Invalid_argument] if [v] exceeds [submitted d],
@@ -439,18 +436,10 @@ val wait_point_by : int -> bool -> int -> int -> bool
     left. *)
 
 val is_done : int -> bool
-(** [is_done p] is [true] iff [p] is done. It never raises {!Lost}, since a
-    read of the word that finds [p]'s device lost answers from its line. It
-    raises [Invalid_argument] where the driver refuses the read, and another
-    exception of the driver's that is no fault, as {!word} does. A point of
+(** [is_done p] is [true] iff [p] is done. It reads the device's {!word}, so
+    it calls no driver and never raises, and it commits nothing. A point of
     a device that gave its slot to a later one is done unless that device's
-    loss dropped it ({!free_slot}). *)
-
-val seen_done : int -> bool
-(** [seen_done p] is {!is_done}[ p] as the values rig has seen answer it: it
-    calls no driver and never raises, and it may be [false] for a point of a
-    device behind a transport that has reached it, since its word moves only
-    when rig reads it ({!word}). It allocates nothing. *)
+    loss dropped it ({!free_slot}). It allocates nothing. *)
 
 val reached_point : int -> bool
 (** [reached_point p] is {!Rig.Point.reached}: {!is_done}[ p], after a commit
@@ -488,10 +477,9 @@ val wait_room : device -> int
 (** [wait_room d] is {!Rig.wait_room}[ d]. *)
 
 val settled : int -> bool
-(** [settled p] is [true] iff [p] is settled. A point whose device the read
-    of its word loses has not settled. A point of a device that gave its slot
-    to a later one is settled: the slot's free required its device to have
-    stopped. *)
+(** [settled p] is [true] iff [p] is settled. A point of a device that gave
+    its slot to a later one is settled: the slot's free required its device to
+    have stopped. *)
 
 val check : int -> unit
 (** [check p] raises {!Lost} if [p]'s device is lost and [p] is not done. *)

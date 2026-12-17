@@ -96,8 +96,8 @@ let after () =
   Rig.Buffer.copy ~src:(host_buffer (String.make 64 'y')) ~dst:src;
   let s = Rig.Submission.make c [| copy ~dst src; copy ~dst:back dst |] in
   let v = Rig.Point.value (Rig.submit s ~buffers:[||] ~args:[||]) in
-  while A.signaled g < v do
-    A.sleep g ~seen:(A.signaled g) ~still_ms:500
+  while S.signaled g < v do
+    A.sleep g ~seen:(S.signaled g) ~still_ms:500
   done;
   exit (if get back = String.make 64 'y' then 0 else 1)
 

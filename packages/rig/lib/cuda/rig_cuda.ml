@@ -605,9 +605,10 @@ let alloc g (memory : Rig_edge.memory) n =
   | Mapped -> None
 
 let locate r =
+  let host = match r.kind with Own_word -> true | k -> on_host k in
   {
     Rig_edge.address = Some r.address;
-    host = (if on_host r.kind then Some r.handle else None);
+    host = (if host then Some r.handle else None);
     handle = Nativeint.of_int r.handle;
   }
 
@@ -938,9 +939,7 @@ let unload g (m : image) =
 
 (* Timeline *)
 
-external signaled : int -> int = "caml_rig_cuda_signaled" [@@noalloc]
-
-let signaled g = signaled g.self
+external read_word : int -> int = "caml_rig_cuda_read_word" [@@noalloc]
 
 (* A sleep asks CUDA each [nap_s] whether a stream failed, and naps between the
    questions: a fault is found within a nap of CUDA's report, and the wake
@@ -960,7 +959,7 @@ let nap () =
 let sleep g ~seen ~still_ms =
   let until = Rig_edge_primitive.now () + (still_ms * 1_000_000) in
   let status = ref 0 and more = ref true in
-  while !more && signaled g = seen do
+  while !more && read_word g.self = seen do
     status := failed g.self;
     if !status <> 0 || Rig_edge_primitive.now () >= until then more := false
     else nap ()
@@ -1027,7 +1026,6 @@ module Driver = struct
   let entry = entry
   let prepare = prepare
   let unload = unload
-  let signaled = signaled
   let sleep = sleep
   let stop = stop
   let grow = grow

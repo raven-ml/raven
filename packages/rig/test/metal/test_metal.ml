@@ -264,7 +264,7 @@ let prefix_completion parts =
       parts
   in
   let rec poll seen =
-    let w = Rig_metal.signaled t.g in
+    let w = S.signaled t.g in
     at_least int ~than:seen w;
     complete w;
     if w < Rig.submitted t.d then poll w
@@ -1370,7 +1370,7 @@ let no_params () =
   let s = Sub.make t.d [| launch image "empty" ~params:0 [] |] in
   let p = Rig.submit s ~buffers:[||] ~args:[| launch_args 0 |] in
   wait t p;
-  equal int (Rig.Point.value p) (Rig_metal.signaled t.g)
+  equal int (Rig.Point.value p) (S.signaled t.g)
 
 (* 4,096 bytes of parameters: [last] sums the 1,022 words before its ref,
    the last 8 bytes. *)
@@ -1746,7 +1746,7 @@ let refused_geometry () =
   refused ~shared:(1 lsl 20) (1, 1, 1) (1, 1, 1);
   let p = submit t [||] in
   wait t p;
-  equal int (Rig.Point.value p) (Rig_metal.signaled t.g)
+  equal int (Rig.Point.value p) (S.signaled t.g)
 
 (* Under a profile, each submission's span holds the GPU's times of its work, in
    its own command buffers: named after its launches, within the host's times
@@ -2902,8 +2902,8 @@ let two_devices () =
   S.with_ @@ fun a ->
   let base = Rig.submitted a.d in
   Rig.Point.wait (S.submit a [||]);
-  equal int (base + 1) (Rig_metal.signaled a.g);
-  equal int 0 (Rig_metal.signaled b)
+  equal int (base + 1) (S.signaled a.g);
+  equal int 0 (S.signaled b)
 
 (* rig finds the record the device's facts declare, and none on the host. *)
 let declared () =

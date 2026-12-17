@@ -650,7 +650,7 @@ value caml_rig_nv_owe_invalidate(value v_self) {
 
 /* Timeline */
 
-value caml_rig_nv_signaled(value v_self) {
+value caml_rig_nv_read_word(value v_self) {
   return Val_long(
       atomic_load_explicit(Edge_val(v_self)->word, memory_order_acquire));
 }

@@ -239,16 +239,6 @@ let test_break_in_shielded_wait =
   let call = broke (fun () -> B.create d 8) in
   ("the call: " ^ call) :: ended_call d p ~finished:!finished ~last:first
 
-(* Sys.Break landing in a driver's read of a word of its own, which a wait
-   makes, loses nothing: rig blocks no signal across a read of a word. *)
-let test_break_in_signaled =
-  isolated ("the wait: Sys.Break" :: works) @@ fun () ->
-  let d, p = P.open_ ~transport:true "fail:break-signaled" in
-  let first = one_part d in
-  P.break_word p;
-  let wait = broke (fun () -> Rig.Point.wait first) in
-  ("the wait: " ^ wait) :: still_works d p ~last:first
-
 (* The signals rig leaves unblocked across a driver's call: those a fault
    raises. *)
 let faults = Sys.[ sigsegv; sigbus; sigfpe; sigill; sigtrap; sigabrt; sigsys ]
@@ -685,8 +675,6 @@ let tests =
           (test_break_in_call `Other);
         test "a Ctrl-C during a shielded wait raises as the call returns"
           test_break_in_shielded_wait;
-        test "Sys.Break in a driver's read of its word loses nothing"
-          test_break_in_signaled;
         test
           "a driver's call runs with every signal blocked but those a fault \
            raises"

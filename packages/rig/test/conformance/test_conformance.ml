@@ -233,7 +233,7 @@ let facts (module G : Gpu) () =
   equal int ~msg:"distinct queue names" (List.length names)
     (List.length (List.sort_uniq compare names));
   is_some ~msg:"the word's host address" (G.D.locate f.word).host;
-  equal int ~msg:"the word at open" (Rig.submitted t.d) (G.D.signaled t.g);
+  equal int ~msg:"the word at open" (Rig.submitted t.d) (G.signaled t.g);
   (* Whether memory [memory] has a host address; [None] where the driver makes
      none of it. *)
   let host memory =
@@ -1885,7 +1885,7 @@ let open_close (module G : Gpu) () =
 
 (* A device whose [make] is given a word outside rig's array has a word of
    its driver's own, or keeps the given word: rig gives it back once, after
-   the device stopped, and reads it no more. *)
+   the device stopped. *)
 let own_words = 8
 
 let own_word (module G : Gpu) () =
@@ -1896,8 +1896,7 @@ let own_word (module G : Gpu) () =
     G.close t;
     Rig.free_cache t.d;
     equal int ~msg:(strf "the word's frees after close %d" i) 1
-      (W.word_frees t.g);
-    equal int ~msg:"the reads of the word after its free" 0 (W.late_reads t.g)
+      (W.word_frees t.g)
   done
 
 let stale_seen (module G : Gpu) () =
@@ -1924,7 +1923,7 @@ let long_work (module G : Gpu) () =
   let cpu = Sys.time () in
   for _ = 1 to 10 do
     G.D.sleep t.g ~seen:(v - 1) ~still_ms:50;
-    let word = G.D.signaled t.g in
+    let word = G.signaled t.g in
     if Rig.Profile.now () - start < ns then
       equal int ~msg:"the word while the work runs" (v - 1) word
   done;
@@ -1961,8 +1960,8 @@ let sleep_aside (module G : Gpu) () =
   let n = Rig.submitted t.d + 1000 in
   let sleeper =
     Domain.spawn (fun () ->
-        while G.D.signaled t.g < n do
-          G.D.sleep t.g ~seen:(G.D.signaled t.g) ~still_ms:1000
+        while G.signaled t.g < n do
+          G.D.sleep t.g ~seen:(G.signaled t.g) ~still_ms:1000
         done)
   in
   for _ = 1 to 999 do
@@ -1970,7 +1969,7 @@ let sleep_aside (module G : Gpu) () =
   done;
   Rig.Point.wait (G.submit t [||]);
   Domain.join sleeper;
-  equal int ~msg:"the word" n (G.D.signaled t.g)
+  equal int ~msg:"the word" n (G.signaled t.g)
 
 (* Handed-over work runs with no further call: the host sees its bytes in its
    own memory, calling nothing of rig after the submit. *)
@@ -1992,7 +1991,7 @@ let own_commits (module G : Gpu) () =
   G.with_ @@ fun t ->
   let v = Rig.Point.value (G.submit t [||]) in
   await "the word reached the value" (fun () ->
-      G.D.signaled t.g >= v
+      G.signaled t.g >= v
       ||
       (ignore (G.submit t [||]);
        false))

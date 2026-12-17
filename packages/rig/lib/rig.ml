@@ -100,7 +100,7 @@ module Point = struct
 end
 
 let submitted = Dev.submitted
-let signaled = Dev.signaled
+let signaled = Dev.word
 let word = Memory.word
 
 exception Lost = Dev.Lost

@@ -276,7 +276,7 @@ let facts () =
   equal nativeint ~msg:"the word's handle is its host address"
     (Nativeint.of_int (word g))
     (C.locate f.word).handle;
-  equal int ~msg:"the word starts at 0" 0 (C.signaled g)
+  equal int ~msg:"the word starts at 0" 0 (S.signaled g)
 
 let symbols () =
   S.with_ @@ fun { g; _ } ->
@@ -885,10 +885,10 @@ let unload_aside () =
     Domain.cpu_relax ()
   done;
   still ~msg:"the work while unload waits" int before
-    (fun () -> C.signaled g)
+    (fun () -> S.signaled g)
     ~ms:50;
   Gc.full_major ();
-  equal int ~msg:"the work after a collection" before (C.signaled g);
+  equal int ~msg:"the work after a collection" before (S.signaled g);
   H.set64 (host flag) 1;
   Domain.join d;
   Rig.Point.wait p
@@ -953,9 +953,9 @@ let stop_ended () =
   S.release ();
   let g = require_ok (Rig_gpu_support.opened (C.gpu 0)) in
   is_none ~msg:"value 1" (S.submit_edge g ~v:1 []);
-  equal int ~msg:"the word before the stop" 0 (C.signaled g);
+  equal int ~msg:"the word before the stop" 0 (S.signaled g);
   C.stop g ~fault:None;
-  equal int ~msg:"the word as the stop returns" 1 (C.signaled g);
+  equal int ~msg:"the word as the stop returns" 1 (S.signaled g);
   let g =
     require_ok ~msg:"the GPU opened again" (Rig_gpu_support.opened (C.gpu 0))
   in
@@ -974,7 +974,7 @@ let stop_running () =
     let stop g ~fault =
       C.stop g ~fault;
       Fun.protect ~finally:(fun () -> H.set64 !flag_at 1) @@ fun () ->
-      equal int ~msg:"the work still runs after stop" !base (C.signaled g);
+      equal int ~msg:"the work still runs after stop" !base (S.signaled g);
       let opened = Rig_gpu_support.opened opener in
       Result.iter close opened;
       let e = require_error opened in
@@ -1010,7 +1010,7 @@ let stop_running () =
   H.set64 (host flag) 1;
   close (reopened ());
   equal int ~msg:"the word once the work ended" (Rig.submitted d)
-    (C.signaled g)
+    (S.signaled g)
 
 (* After a failure, a submit's write of its value still follows every earlier
    value: here value 1, a kernel that runs on COPY:0 until [flag] is set. Value
@@ -1027,7 +1027,7 @@ let write_after_failure () =
   (* Value 2's write follows value 1's kernel, whatever value 3's does. *)
   let ended () =
     H.set64 (host flag) 1;
-    while C.signaled g < 2 do
+    while S.signaled g < 2 do
       Domain.cpu_relax ()
     done
   in
@@ -1039,9 +1039,11 @@ let write_after_failure () =
   is_none ~msg:"value 1" (S.submit_edge g ~v:1 [ (1, spinning) ]);
   is_some ~msg:"value 2" (S.submit_edge g ~v:2 [ (1, S.failing 1) ]);
   is_some ~msg:"value 3" (S.submit_edge g ~v:3 []);
-  still ~msg:"the word while value 1 runs" int 0 (fun () -> C.signaled g) ~ms:50;
+  still ~msg:"the word while value 1 runs" int 0
+    (fun () -> S.signaled g)
+    ~ms:50;
   ended ();
-  while C.signaled g < 3 do
+  while S.signaled g < 3 do
     Domain.cpu_relax ()
   done
 
@@ -1057,7 +1059,7 @@ let fills_own_arguments () =
   Fun.protect ~finally:(fun () -> C.stop g ~fault:None) @@ fun () ->
   is_some ~msg:"the second fill's failure"
     (S.submit_edge g ~v:1 [ (1, S.failing ~bytes:64 0); (1, S.failing 3) ]);
-  while C.signaled g < 1 do
+  while S.signaled g < 1 do
     Domain.cpu_relax ()
   done
 
@@ -1163,7 +1165,6 @@ let own_word_after_running () =
       Unix.sleepf 0.01
     done;
     equal int ~msg:(strf "round %d: the word's frees" i) 1 (W.word_frees t.g);
-    equal int ~msg:"the reads of the word after its free" 0 (W.late_reads t.g);
     C.unload t.g m;
     C.free t.g flag
   done;

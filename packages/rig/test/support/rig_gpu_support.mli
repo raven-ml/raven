@@ -18,6 +18,10 @@ val refusal : 'r Rig_edge.mapping -> string
 (** [refusal a] names [a]'s constructor: ["Maps"], ["Never"] or
     ["No_room"]. *)
 
+val signaled : Rig_edge.location -> int
+(** [signaled l] is the value in the device's word that lies at [l], which
+    states its host address ({!Rig_edge.type-facts}). *)
+
 (** {1:dmabufs Dma-bufs} *)
 
 (** The dma-bufs a driver exports ({!Rig.Buffer.dma}), by descriptor. *)
@@ -247,6 +251,10 @@ module type S = sig
   val stop_driver : gpu -> unit
   (** [stop_driver g] stops [g], which {!driver} or {!handed} opened. *)
 
+  val signaled : gpu -> int
+  (** [signaled g] is the value in [g]'s word, also after [g]'s stop until rig
+      frees the word. *)
+
   val handed : ?make:(word:nativeint -> (gpu, string) result) -> string -> t
   (** [handed ~make name] is the GPU opened in rig under [name] by [make]
       (defaults to the open of {!open_}), for a test of the driver's own stop:
@@ -298,10 +306,6 @@ module Watch (D : Rig_edge.Driver) : sig
   val word_frees : t -> int
   (** [word_frees h] is the number of {!Rig_edge.Driver.free} calls on the
       word [h]'s facts give, by physical equality. *)
-
-  val late_reads : t -> int
-  (** [late_reads h] is the number of {!Rig_edge.Driver.signaled} calls on
-      [h] after a free of its word. *)
 end
 
 (** {1:edge A driver's copies} *)

@@ -512,7 +512,7 @@ struct out {
    its timeline word: the word rig gave its open, in rig's array, which every
    context reaches registered ([register_words]), or, on a GPU that registers no
    host memory or for a word outside the array, a word of its own from
-   cuMemHostAlloc, whose value rig reads through [signaled]. [word] is its host
+   cuMemHostAlloc. [word] is its host
    address and [word_at] the address CUDA's work writes. A value ends on one
    stream, after its work on both; a value that starts on the other stream waits
    for that end. It lives from the open to the stop. The context is the GPU's
@@ -2140,7 +2140,7 @@ int rig_cuda_copy_out_wait(void *self, uint64_t ticket, const char **failure) {
 
 /* Timeline */
 
-value caml_rig_cuda_signaled(value v_self) {
+value caml_rig_cuda_read_word(value v_self) {
   return Val_long(
       atomic_load_explicit(Edge_val(v_self)->word, memory_order_acquire));
 }

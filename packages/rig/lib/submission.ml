@@ -1053,7 +1053,7 @@ external c_submit : c -> call -> int = "caml_rig_submit"
 let host_wait = -1
 
 (* rig's array of timeline words, where every device's word lies, but for a
-   word of a driver's own ([Def.live]'s [word] [0]): host memory that is never
+   word of a driver's own ([Def.live]'s [own]): host memory that is never
    freed and that no work claims, so it has no stamps and counts in no
    budget. *)
 let word_array =
@@ -1100,7 +1100,7 @@ let decide d p =
     | Host -> l.waits.hosts
   in
   if (not waits) || not (Dev.same_machine p d) then (host_wait, None)
-  else if d.maps_host && pl.word <> 0 then
+  else if d.maps_host && not pl.own then
     match Memory.reach_kept d word_array with
     | Some m when m.address >= 0 ->
         (m.address + (pl.word - word_array.host), None)

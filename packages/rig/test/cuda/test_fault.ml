@@ -14,7 +14,7 @@ let still = Rig_gpu_support.still
 
 (* Raises the fault [sleep] reports. *)
 let rec fault g =
-  C.sleep g ~seen:(C.signaled g) ~still_ms:100;
+  C.sleep g ~seen:(S.signaled g) ~still_ms:100;
   fault g
 
 (* [f ()] raises Fault with the fault's error, which a fault leaves in the
@@ -68,9 +68,9 @@ let faults () =
   | exception Rig.Lost (_, why) ->
       contains ~msg:"wait" ~sub:"CUDA_ERROR_ILLEGAL_ADDRESS" why);
   Rig.close d;
-  let w = C.signaled g in
+  let w = S.signaled g in
   equal int ~msg:"the word after stop" 3 w;
-  still ~msg:"the word" int w (fun () -> C.signaled g) ~ms:200;
+  still ~msg:"the word" int w (fun () -> S.signaled g) ~ms:200;
   still ~msg:"the watched buffer" string zeros
     (fun () -> H.read (H.at watched) 64)
     ~ms:200;

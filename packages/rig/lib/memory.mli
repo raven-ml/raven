@@ -36,9 +36,7 @@
       bytes to the budget.
 
     Any domain may call any function. A device's lock guards its cache and
-    lists. No driver call and no read of a word runs under it. A word with
-    no host address is read through its driver, a fault there loses the
-    device, and a stop drains.
+    lists. No driver call runs under it.
 
     Every object goes back to its driver through {!Dev.give}. What a device
     lost and not yet Stopped would give back waits on its pending list
@@ -118,10 +116,9 @@ val reached_write : memory -> bool
 
 val uses_done : memory -> bool
 (** [uses_done m] is [true] iff every point that {!wait_points}[ m] waits
-    for is done as the values rig has seen answer it ({!Dev.seen_done}),
-    which may be [false] for work done behind a transport. It commits no
-    work, waits for none, calls no driver, never raises and allocates
-    nothing, so it may run under a device's lock. *)
+    for is done ({!Dev.is_done}). It commits no work, waits for none, calls
+    no driver, never raises and allocates nothing, so it may run under a
+    device's lock. *)
 
 val check_points : int -> unit
 (** [check_points st] raises {!Dev.Lost} if a point of [st] is on a lost
@@ -474,8 +471,7 @@ val drain : device -> unit
     reached, which let go of the values that [d]'s collected submissions
     kept. On an orphaned device it only routes [d]'s release list and lets
     go of the kept values pending on it, since its frees would call its
-    parent's driver. It may raise {!Dev.Lost} when the read of a word with
-    no host address loses its device, and the exceptions of a driver's
+    parent's driver. It may raise the exceptions of a driver's
     free, of [d] or of another device it drains; a drain of the other
     devices that raises leaves them to the next drain. *)
 

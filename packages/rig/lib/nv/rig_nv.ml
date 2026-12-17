@@ -436,7 +436,7 @@ external exchange_local : int -> int -> int = "caml_rig_nv_exchange_local"
 
 external entered : int -> int = "caml_rig_nv_entered" [@@noalloc]
 external owe_invalidate : int -> unit = "caml_rig_nv_owe_invalidate" [@@noalloc]
-external read_word : int -> int = "caml_rig_nv_signaled" [@@noalloc]
+external read_word : int -> int = "caml_rig_nv_read_word" [@@noalloc]
 
 external notification : int -> int -> int = "caml_rig_nv_notification"
 [@@noalloc]
@@ -1989,8 +1989,6 @@ let unload (T _) c =
   give_lock c.lock
 
 (* Timeline *)
-
-let signaled (T d) = read_word d.self
 
 let fault_name table v =
   match List.assoc_opt v table with Some n -> n | None -> strf "0x%x" v

@@ -47,6 +47,8 @@ let refusal : _ Rig_edge.mapping -> string = function
   | Never -> "Never"
   | No_room -> "No_room"
 
+let signaled (l : Rig_edge.location) = Host.get64 (Option.get l.host)
+
 (* Dma-bufs *)
 
 module Dmabuf = struct
@@ -293,6 +295,7 @@ module type S = sig
   val with_ : (t -> 'a) -> 'a
   val driver : unit -> gpu
   val stop_driver : gpu -> unit
+  val signaled : gpu -> int
   val handed : ?make:(word:nativeint -> (gpu, string) result) -> string -> t
   val with_driver : (gpu -> 'a) -> 'a
   val with_shared : (t -> 'a) -> 'a
@@ -308,6 +311,7 @@ module Make (G : Gpu) = struct
 
   let class_ = G.class_
   let name = G.class_ ^ ":test"
+  let signaled g = signaled (G.D.locate (G.D.facts g).word)
   let present = G.present
 
   (* What the last open made, until it is ended: the next open ends one a failed
@@ -466,9 +470,9 @@ end
 module Watch (D : Rig_edge.Driver) = struct
   include D
 
-  (* Each device's word, as its facts give it, with the frees of it and the
-     reads that followed one, under [lock]. *)
-  type watched = { h : D.t; word : D.region; frees : int; late_reads : int }
+  (* Each device's word, as its facts give it, with the frees of it,
+     under [lock]. *)
+  type watched = { h : D.t; word : D.region; frees : int }
 
   let lock = Mutex.create ()
   let watched = ref []
@@ -481,7 +485,7 @@ module Watch (D : Rig_edge.Driver) = struct
     let f = D.facts h in
     Mutex.protect lock (fun () ->
         if not (List.exists (fun w -> w.h == h) !watched) then
-          let w = { h; word = f.word; frees = 0; late_reads = 0 } in
+          let w = { h; word = f.word; frees = 0 } in
           watched := w :: !watched);
     f
 
@@ -496,13 +500,7 @@ module Watch (D : Rig_edge.Driver) = struct
         if w.word == r then { w with frees = w.frees + 1 } else w);
     D.free h r
 
-  let signaled h =
-    if (find h).frees > 0 then
-      update h (fun w -> { w with late_reads = w.late_reads + 1 });
-    D.signaled h
-
   let word_frees h = (find h).frees
-  let late_reads h = (find h).late_reads
 end
 
 (* A driver's copies *)
@@ -570,12 +568,8 @@ module Edge (D : Rig_edge.Driver) = struct
 
   let facts t = D.facts t.g
 
-  (* The value the device's word holds: the word's own bytes where the host
-     addresses them, and the driver's read otherwise. *)
-  let signaled t =
-    match (D.locate (facts t).word).host with
-    | Some at -> Host.get64 at
-    | None -> D.signaled t.g
+  (* The value the device's word holds. *)
+  let signaled t = signaled (D.locate (facts t).word)
 
   let make g =
     let t = { g; last = 0; regions = [] } in

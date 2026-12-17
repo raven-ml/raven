@@ -108,6 +108,13 @@ module Overstated = struct
   let facts d = { (P.facts d) with host_addresses = true }
 end
 
+(* Polled that states no host address for its word. *)
+module Wordless = struct
+  include P
+
+  let locate r = { (P.locate r) with Rig_edge.host = None }
+end
+
 (* [open_] *)
 
 let test_same_name () =
@@ -164,6 +171,10 @@ let counters_refused =
     ]
   @@ fun (counters, sub) ->
   refuses ~sub (P.make ~counters ()) ("open:counters " ^ sub)
+
+(* Rig_edge.facts: rig reads the word at its host address. *)
+let test_word_refused () =
+  refuses ~driver:(module Wordless) ~sub:"host address" (P.make ()) "open:word"
 
 (* Rig_edge.facts: [edge] is a C state whose first member is its driver. *)
 let edge_refused =
@@ -1784,6 +1795,8 @@ let () =
              copy_engine_refused;
              hang_refused;
              counters_refused;
+             test "facts whose word states no host address raise"
+               test_word_refused;
              edge_refused;
              test
                "an exception at any allocation of an open stops the handle it \

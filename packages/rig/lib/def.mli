@@ -199,9 +199,9 @@ and live = {
           clock, written without the lock. It only rises. It is stored after
           [seen], so for a moment it may still be the time of the rise
           before. *)
-  word : int;
-      (** Its word's host address, in rig's array, or [0] for a word of its
-          driver's own, which rig reads through its driver. *)
+  word : int;  (** Its word's host address, [0] for an io device. *)
+  own : bool;
+      (** Whether its word is its driver's own, outside rig's array. *)
   word_region : region option;  (** The region its word lies in. *)
   mutable word_unmaps : int; [@atomic]
       (** Other devices' mappings of its word not given back, plus one until

@@ -481,28 +481,35 @@ let test_drain_beside_loss () =
   equal ~msg:"frees of the collected memory" (list int) [ 1; 1; 1 ]
     (List.map (frees p) ats)
 
-(* Two drains of one device judge a retiring buffer one at a time. The first
-   judges a buffer over the budget whose work ran, which only a read of the word
-   behind the transport shows; while it reads, a drain on another domain waits
-   for it and frees nothing the first reads. The buffer goes back once. *)
+(* Drains [d], whose collected memory goes to its cache as the first of its
+   size, and runs [f] where the drain makes that size's room, inside [d]'s
+   lock. *)
+let drain_holding d f =
+  let held _ = Rig_edge_primitive.holds () > 0 in
+  equal ~msg:"the drain allocated inside a lock" bool true
+    (Support.interrupted ~stacks:false ~from:held ~landing:(Call f) 1 (fun () ->
+         ignore (Sys.opaque_identity (B.create d 0))))
+
+(* Two drains of one device judge a retiring buffer one at a time. While the
+   first moves a buffer whose work ran to the cache, a drain on another domain
+   waits for it. The buffer enters the cache once, so it goes back once. *)
 let test_judged_once () =
   if not Support.sees_waits then skip ~reason:"no view of lock waits" ();
-  let d, p = P.open_ ~transport:true "memory:judged-once" in
+  let d, p = P.open_ "memory:judged-once" in
   let s = Sub.make d [| Support.touching [| Sub.write |] |] in
   let at = dropped_written s d (4 * kib) in
   collect d;
-  Rig.set_budget d kib;
   ignore (P.run p);
   let judging = Atomic.make false and second = Atomic.make None in
-  let drained = Atomic.make false and freed_inside = ref (-1) in
+  let drained = Atomic.make false and drained_inside = ref true in
   let other =
     Domain.spawn (fun () ->
-        Support.await "the first drain's read" (fun () -> Atomic.get judging);
+        Support.await "the first drain's lock" (fun () -> Atomic.get judging);
         Atomic.set second (Some (Support.self ()));
         ignore (Sys.opaque_identity (B.create d 0));
         Atomic.set drained true)
   in
-  P.before p "signaled" (fun () ->
+  drain_holding d (fun () ->
       Atomic.set judging true;
       Support.await "the second drain" (fun () ->
           Atomic.get drained
@@ -510,11 +517,42 @@ let test_judged_once () =
           match Atomic.get second with
           | Some t -> Support.waits_for_lock t
           | None -> false);
-      freed_inside := frees p at);
-  collect d;
+      drained_inside := Atomic.get drained);
   Domain.join other;
-  equal ~msg:"frees while the first drain read it" int 0 !freed_inside;
+  equal ~msg:"the second drain returned inside the first" bool false
+    !drained_inside;
+  Rig.free_cache d;
   equal ~msg:"frees of the buffer" int 1 (frees p at);
+  equal ~msg:"bytes held" int 0 (P.allocated p B.Device)
+
+(* Two drains of one device over its budget, at the same time, return its
+   collected memory once each. *)
+let test_drains_together () =
+  let d, p = P.open_ "memory:drains-together" in
+  let s = Sub.make d [| Support.touching [| Sub.write |] |] in
+  let n = 32 and rounds = 256 in
+  for _ = 1 to rounds do
+    Rig.set_budget d (n * 4 * kib);
+    for _ = 1 to n do
+      ignore (dropped_written s d (4 * kib) : int)
+    done;
+    Rig.set_budget d 0;
+    (* The memory waits for its work until both drain. *)
+    collect d;
+    ignore (P.run p);
+    let ready = Atomic.make 0 in
+    let drain () =
+      Atomic.incr ready;
+      while Atomic.get ready < 2 do
+        Domain.cpu_relax ()
+      done;
+      ignore (Sys.opaque_identity (B.create d 0))
+    in
+    let other = Domain.spawn drain in
+    drain ();
+    Domain.join other
+  done;
+  equal ~msg:"frees" int (n * rounds) (List.length (P.frees p));
   equal ~msg:"bytes held" int 0 (P.allocated p B.Device)
 
 (* A drain that judges collected memory whose work is still queued allocates no
@@ -2375,42 +2413,49 @@ let test_refused_lost () =
 (* A reclamation round waits for a device whose lock another thread holds: the
    device's cached memory charged to the host's budget returns to a host
    allocation the budget refused. The other thread holds the lock while its
-   drain reads the device's word behind the transport, until the round waits for
-   the lock. *)
+   drain moves a buffer to the cache, until the round waits for the lock. The
+   round's domain starts before that drain, whose memory profile it would
+   inherit. *)
 let test_round_waits_for_lock () =
   if not Support.sees_waits then skip ~reason:"no view of lock waits" ();
-  let d, p = P.open_ ~host_visible:false ~transport:true "memory:round-busy" in
+  let d, p = P.open_ ~host_visible:false "memory:round-busy" in
   let n = 64 * kib in
   let at = dropped ~memory:Pinned d n in
   let s = Sub.make d [| Support.touching [| Sub.write |] |] in
   ignore (dropped_written s d kib);
   collect d;
+  ignore (P.run p);
   let held = Atomic.make false and round = Atomic.make None in
   let returned = Atomic.make false in
-  P.before p "signaled" (fun () ->
-      Atomic.set held true;
-      Support.await "the round's wait for the lock" (fun () ->
-          Atomic.get returned
-          ||
-          match Atomic.get round with
-          | Some t -> Support.waits_for_lock t
-          | None -> false));
-  let holder = Thread.create (fun () -> ignore (B.create d 0)) () in
-  Support.await "the device's lock held" (fun () -> Atomic.get held);
+  let hold () =
+    Atomic.set held true;
+    Support.await "the round's wait for the lock" (fun () ->
+        Atomic.get returned
+        ||
+        match Atomic.get round with
+        | Some t -> Support.waits_for_lock t
+        | None -> false)
+  in
   let allocated =
     with_host_budget (Rig.allocated Rig.host) (fun () ->
-        Domain.join
-          (Domain.spawn (fun () ->
-               Atomic.set round (Some (Support.self ()));
-               let r =
-                 match B.create Rig.host (n / 2) with
-                 | b -> string_of_int (B.length b)
-                 | exception e -> Printexc.to_string e
-               in
-               Atomic.set returned true;
-               r)))
+        let allocation =
+          Domain.spawn (fun () ->
+              Support.await "the device's lock held" (fun () ->
+                  Atomic.get held);
+              Atomic.set round (Some (Support.self ()));
+              let r =
+                match B.create Rig.host (n / 2) with
+                | b -> string_of_int (B.length b)
+                | exception e -> Printexc.to_string e
+              in
+              Atomic.set returned true;
+              r)
+        in
+        let holder = Thread.create (fun () -> drain_holding d hold) () in
+        let r = Domain.join allocation in
+        Thread.join holder;
+        r)
   in
-  Thread.join holder;
   equal ~msg:"the host allocation" string (string_of_int (n / 2)) allocated;
   equal ~msg:"frees of the cached memory" int 1 (frees p at)
 
@@ -3041,6 +3086,8 @@ let tests =
           test_drain_beside_loss;
         test "two drains of one device judge its retiring memory in turn"
           test_judged_once;
+        test "two drains of one device at the same time free its memory once"
+          test_drains_together;
         test "a drain that judges queued memory allocates nothing more"
           test_due_words;
         test "a drain allocates nothing for each buffer it caches"

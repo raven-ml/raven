@@ -66,7 +66,6 @@ external polled_stop : polled -> unit = "rig_test_polled_stop"
 external polled_set_word : polled -> int -> unit = "rig_test_polled_set_word"
 external polled_free_word : polled -> int = "rig_test_polled_free_word"
 
-
 external polled_mapped : polled -> int -> int -> unit
   = "rig_test_polled_mapped"
 
@@ -239,8 +238,6 @@ module Driver = struct
     mutable images : int;  (** The images it holds loaded. *)
     failure : string Atomic.t;
     mutable fault : string option;
-    word_fault : string option Atomic.t;
-    word_break : bool Atomic.t;
     mutable interrupt_next : bool;
     broken_sleeps : int Atomic.t;
     mutable stalls : int;
@@ -328,7 +325,7 @@ module Driver = struct
           at = d.word_at;
           kind = None;
           bytes = 8;
-          visible = not d.transport;
+          visible = true;
           addressed = true;
           mapper = None;
         };
@@ -385,8 +382,6 @@ module Driver = struct
       "Polled: a time pair went to a value before the one it timed settled";
     |]
 
-  let read_freed = 0
-
   let broke what =
     polled_broke what;
     failwith broken.(what)
@@ -397,7 +392,7 @@ module Driver = struct
   let is_word r = r.kind = None && r.mapper = None
 
   (* rig frees only a word outside its array, which is the driver's own,
-     once, after which a read of it breaks rig's contract. *)
+     once. *)
   let free_word d r =
     note d "free";
     let w = polled_word d.c in
@@ -554,27 +549,6 @@ module Driver = struct
 
   let retire d = ignore (counted d "retire" : bool)
 
-  let rec freed_at a = function
-    | [] -> false
-    | (x, _) :: l -> x = a || freed_at a l
-
-  (* Reads the fault and the frees without a lock, as a driver's [signaled]
-     must, since rig calls it under a lock of its own, and with no closure, so
-     that a read of the word allocates nothing. *)
-  let signaled d =
-    let fault = Atomic.get d.word_fault in
-    let break = Atomic.exchange d.word_break false in
-    let freed = freed_at d.word_at (Atomic.get d.frees) in
-    let hooked = Atomic.get d.before != [] in
-    if hooked then run_before d "signaled";
-    if freed then broke read_freed;
-    if break then raise Sys.Break;
-    match fault with
-    | Some why -> raise (Fault why)
-    | None ->
-        ignore (countdown d : bool);
-        polled_word d.c
-
   (* What a sleep does once its gate opens. *)
   (* Blocks at [d]'s gate while it is shut. [d]'s lock is held. *)
   let at_gate d =
@@ -707,8 +681,6 @@ module Polled = struct
         images = 0;
         failure = Atomic.make "";
         fault = None;
-        word_fault = Atomic.make None;
-        word_break = Atomic.make false;
         interrupt_next = false;
         broken_sleeps = Atomic.make 0;
         stalls = 0;
@@ -782,8 +754,6 @@ module Polled = struct
   let outstanding d =
     protect d.lock (fun () -> List.map snd d.held @ d.mapped)
 
-  let fault_word d why = Atomic.set d.word_fault (Some why)
-  let break_word d = Atomic.set d.word_break true
   let set_word d v = polled_set_word d.c v
   let word_at d = d.word_at
   let stop_fault d = protect d.lock (fun () -> d.stop_fault)

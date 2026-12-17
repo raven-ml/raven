@@ -515,15 +515,8 @@ val signaled : t -> int
 (** [signaled d] is the last value [d] has reported. While [d] is live,
     [d] has reached it, and the writes of the work up to it are visible to
     the host. On a lost [d] it may move on to dropped values
-    ({!section-loss}). Where [d]'s driver keeps a word of its own
-    ({!Rig_edge.type-facts}), [signaled] on a lost [d] reads that word once
-    [d]'s stop has returned ({!section-stops}). Otherwise, and inside a lock
-    ({!section-domains}), it answers the last value read. It commits no work
-    and waits for no work ({!section-timeline}).
-
-    Raises {!Lost} if reading the value through [d]'s driver loses [d], as
-    for a device of another machine ({!Rig_edge.Driver.signaled}), or if
-    [d] is lost while that read starts. *)
+    ({!section-loss}). It commits no work and waits for no work
+    ({!section-timeline}). *)
 
 (** {1:order Order}
 
@@ -1726,9 +1719,8 @@ module Buffer : sig
       them. Staging memory so grows by at most 64 MiB for each copy holding it
       at once, by at most 64 MiB in all for copies whose bytes the host wrote
       into it and whose work is still queued, and by at most 64 MiB for each
-      copy whose bytes a device wrote into it and whose work is still queued,
-      or, on a device whose word rig reads through its driver, until a wait
-      reads it. A copy of more than 32 MiB whose bytes the host writes waits
+      copy whose bytes a device wrote into it and whose work is still queued.
+      A copy of more than 32 MiB whose bytes the host writes waits
       before it reuses one of its two allocations until the work that last read
       it is done; where a device writes them, its queue waits.
 

@@ -137,7 +137,7 @@ end)
 
 let reached g v =
   let rec loop () =
-    let seen = Rig_amd.signaled g in
+    let seen = signaled g in
     if seen < v then begin
       Rig_amd.sleep g ~seen ~still_ms:200;
       loop ()

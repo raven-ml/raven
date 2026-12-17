@@ -355,7 +355,7 @@ external publish_scratch : int -> int -> int array -> int array -> int
   = "caml_rig_amd_scratch"
 
 external scratch_taken : int -> int = "caml_rig_amd_scratch_taken" [@@noalloc]
-external signaled_word : int -> int = "caml_rig_amd_signaled" [@@noalloc]
+external read_word : int -> int = "caml_rig_amd_read_word" [@@noalloc]
 external renumber_device : int -> int -> unit = "caml_rig_amd_renumber"
 external copy_word : int -> int -> unit = "caml_rig_amd_copy_word" [@@noalloc]
 
@@ -676,7 +676,7 @@ let install st (r, retired) p v =
 (* Frees the retired scratch the word passed, one at a time: each leaves the
    list before its free, so an exception leaves the rest for the next call. *)
 let rec retire self st =
-  let word = signaled_word self in
+  let word = read_word self in
   match List.find_opt (fun r -> word >= r.until) st.retired with
   | None -> ()
   | Some r ->
@@ -1511,7 +1511,7 @@ let make (type m) ?measure ?(trace = false) ~word (p : m path) =
     if aql then set_descriptor self pointers_host (mem_address pointers);
     (* The values start after the word's: the device numbers on from it as
        an idle one would. *)
-    renumber_device self (signaled_word self + 1);
+    renumber_device self (read_word self + 1);
     set_stamps self stamps_host (mem_address stamps) stamps_bytes p.clock_hz;
     let source = match p.clock with Source c -> c | Round_trip -> 0 in
     let* () =
@@ -1608,8 +1608,6 @@ external last : int -> int = "caml_rig_amd_last" [@@noalloc]
 
 external raise_word : int -> unit = "caml_rig_amd_raise"
 
-let signaled g = signaled_word g.self
-
 (* What each sleep calls between its read of the word and the path's sleep,
    for the suites. *)
 let before_sleep = Atomic.make ignore
@@ -1621,7 +1619,7 @@ let hold_sleeps f = Atomic.set before_sleep f
    it. *)
 let sleep g ~seen ~still_ms =
   let after = match g.live with Some l -> l.ops.interrupts () | None -> 0 in
-  if signaled g = seen then begin
+  if read_word g.self = seen then begin
     (Atomic.get before_sleep) ();
     (live g).ops.sleep ~ms:still_ms ~after
   end
@@ -1907,7 +1905,7 @@ let renumber g v =
   Lock.protect g.guard @@ fun () ->
   refuse_stopped g "renumber";
   let last = last g.self in
-  if signaled g <> last then
+  if read_word g.self <> last then
     invalid_arg "Rig_amd.renumber: the device's work runs";
   if v - 1 < last then
     invalid_argf "Rig_amd.renumber: value %d, expected at least %d" v (last + 1);

@@ -304,10 +304,6 @@ value caml_rig_remote_proxy_word(value vd) {
   return Val_long((intnat)(uintptr_t)Dev_val(vd)->word);
 }
 
-value caml_rig_remote_proxy_signaled(value vd) {
-  return Val_long((intnat)atomic_load(Dev_val(vd)->word));
-}
-
 /* rig_now_ns, signed for the arithmetic of deadlines. */
 static int64_t now_ns(void) { return (int64_t)rig_now_ns(); }
 

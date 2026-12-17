@@ -78,9 +78,9 @@ let host_addresses c = c.visible && not c.transport
 (* Polled's configurations and the weight each is drawn with: memory the host
    does not address is what a device's queue copies, so it weighs most. Only the
    host copies the memory of a device that runs no copy: [copies = false] keeps
-   [visible]. A device whose queue stores its word keeps that word behind a
-   transport: rig spins a still interval, 200 ms, on such a word the host reads
-   before it sleeps in the driver, which is where Polled runs its queue. *)
+   [visible]. A device whose queue stores its word keeps a word of its own: rig
+   spins a still interval, 200 ms, on such a word in its array before it sleeps
+   in the driver, which is where Polled runs its queue. *)
 let configs =
   [
     (1, polled);
@@ -2414,14 +2414,11 @@ let wait_device_sys ((s : sdev), w) =
   on_device (s, w);
   guard w @@ fun () -> drain s.d
 
-(* A lost device's facts answer: its last value assigned, its word's, and
-   whether it is lost. A read of the word that starts as the device is lost
-   raises its loss (rig.mli, signaled). *)
+(* A device's facts answer, lost or not: its last value assigned, its word's,
+   and whether it is lost. *)
 let facts_ref (v : rdevv) outcome =
   let r = v.r in
-  let vd = verdict () in
-  uses ~maybe:true vd [ r ];
-  judge v.dw vd outcome (fun (submitted, signaled, lost) ->
+  judge v.dw (verdict ()) outcome (fun (submitted, signaled, lost) ->
       if submitted < r.seen then failf "submitted %d after %d" submitted r.seen;
       if signaled > submitted then
         failf "signaled %d past submitted %d" signaled submitted;

@@ -22,11 +22,6 @@
 #include "rig.h"
 #include "rig_stubs.h"
 
-value caml_rig_load64(value v_addr) {
-  return Val_long((intnat)atomic_load_explicit(
-      (_Atomic uint64_t *)Long_val(v_addr), memory_order_acquire));
-}
-
 /* Copies the [v_n] bytes of the string [v_s] from [v_i] into the host
    buffer [v_b] from [v_j]. With the runtime held: the string is in the
    OCaml heap, and the buffer, which holds its memory, is reachable. */

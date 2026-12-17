@@ -7,7 +7,6 @@ external state : nativeint -> nativeint = "caml_rig_software_new"
 external drop : nativeint -> unit = "caml_rig_software_drop"
 external malloc : int -> int = "caml_rig_software_alloc"
 external free : int -> unit = "caml_rig_software_free"
-external load : int -> int = "caml_rig_load64"
 
 module D = struct
   type t = { self : nativeint; word : int }
@@ -101,7 +100,6 @@ module D = struct
 
   let prepare _ _ ~still_ms:_ = true
   let unload _ _ = ()
-  let signaled d = load d.word
   let sleep _ ~seen:_ ~still_ms:_ = ()
   let stop d ~fault:_ = drop d.self
 

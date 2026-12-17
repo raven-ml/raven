@@ -291,19 +291,6 @@ let test_release_lost () =
   released d;
   equal ~msg:"once the word drained" int 1 (Atomic.get runs)
 
-(* A drain that finds a kept value's device behind a transport faulted when it
-   reads its word loses the device and returns: no lock of the drain is held
-   across the read. *)
-let test_release_transport_fault () =
-  let d, p = P.open_ ~transport:true "keep:transport" in
-  let runs = Atomic.make 0 in
-  ignore (submit_kept d runs);
-  Gc.full_major ();
-  Gc.full_major ();
-  P.fault_word p "the link went down";
-  drain d;
-  equal (option string) (Some "the link went down") (Rig.lost d)
-
 (* A kept value orders no work: a submission that keeps it follows nothing
    another device's submission that keeps it did. *)
 let test_keep_orders_nothing () =
@@ -382,8 +369,6 @@ let tests =
           test_release_unsubmitted;
         test "a kept value waits for a lost device's word and answer"
           test_release_lost;
-        test "a drain that finds a transport's fault loses the device"
-          test_release_transport_fault;
         test "a kept value orders no work" test_keep_orders_nothing;
         test "a value submitted twice waits for both submits' work"
           test_release_last_submit;

@@ -277,7 +277,7 @@ let ran g =
     | Some src, Some dst -> (
         H.write (host src) (String.make 64 'f');
         H.write (host dst) (String.make 64 '\000');
-        let v = A.signaled g + 1 in
+        let v = S.signaled g + 1 in
         let parts =
           [|
             E.words ~queue:"COMPUTE:0" [| pm4_nop |];
@@ -287,8 +287,8 @@ let ran g =
         match E.submit g ~v parts with
         | `Failed why -> Error ("the submit failed: " ^ why)
         | `Ok ->
-            while A.signaled g < v do
-              A.sleep g ~seen:(A.signaled g) ~still_ms:500
+            while S.signaled g < v do
+              A.sleep g ~seen:(S.signaled g) ~still_ms:500
             done;
             let copied = H.read (host dst) 64 in
             A.free g src;

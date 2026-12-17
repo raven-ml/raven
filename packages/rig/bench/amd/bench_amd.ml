@@ -47,13 +47,13 @@ let row name setup f =
 
 (* The driver *)
 
-(* A device and the value its row last submitted. *)
-type dev = { d : Rig.t; g : A.t; mutable v : int }
+(* A device, its word's host address and the value its row last submitted. *)
+type dev = { d : Rig.t; g : A.t; word : int; mutable v : int }
 
 (* A device opened through rig. *)
 let dev () =
   let { Rig_amd_support.d; g } = Rig_amd_support.open_ () in
-  { d; g; v = 0 }
+  { d; g; word = Option.get (A.locate (A.facts g).word).host; v = 0 }
 
 (* The prepared submission of [parts] on [t] and the values [args] of its
    launches (defaults to none). *)
@@ -76,7 +76,7 @@ let values ?(groups = 1) ~threads params =
     }
 
 let wait t =
-  while A.signaled t.g < t.v do
+  while Rig_gpu_support.Host.get64 t.word < t.v do
     Domain.cpu_relax ()
   done
 
@@ -452,7 +452,7 @@ let image_rows =
    release raises. *)
 let wake_rows =
   let rec sleep t =
-    let seen = A.signaled t.g in
+    let seen = Rig_gpu_support.Host.get64 t.word in
     if seen < t.v then begin
       A.sleep t.g ~seen ~still_ms:1000;
       sleep t

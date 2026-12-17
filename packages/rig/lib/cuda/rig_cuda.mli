@@ -68,8 +68,8 @@
     {!count} and an opener's [make], called from a callback inside a lock
     ([Rig]'s domains section), raise [Invalid_argument], having changed
     nothing. rig calls
-    the functions of {!section-driver}, but [locate], [peer] and [signaled],
-    holding no lock ({!Rig_edge.section-drivers}); one called from such a
+    the functions of {!section-driver}, but [locate] and [peer], holding no lock
+    ({!Rig_edge.section-drivers}); one called from such a
     callback raises
     [Invalid_argument], having changed nothing, where it would take a lock
     that the interrupted call holds.
@@ -211,8 +211,7 @@ val capability : t -> Rig_cuda_abi.t
     or runtime API returns "is always aligned to at least 256 bytes".
     On a GPU that registers no host memory, or when the word [make] was
     given lies outside rig's array, the word is eight bytes of the device's
-    own page-locked memory, which starts at that value and has no host
-    address in its location: rig reads it through {!signaled}. That word,
+    own page-locked memory, which starts at that value. That word,
     one 8-byte [cuMemHostAlloc] allocation, goes back when rig frees it
     ({!Rig_edge.type-facts}). Its free, as every free of host memory, may
     wait for the GPU's work.

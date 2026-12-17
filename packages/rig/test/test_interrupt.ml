@@ -1000,7 +1000,7 @@ let probes () =
       free "allocated" (fun () -> ignore (Rig.allocated d));
       free "submitted" (fun () -> ignore (Rig.submitted d));
       free "signaled" (fun () -> ignore (Rig.signaled d));
-      free ~what:"signaled of a lost device's own word" "signaled" (fun () ->
+      free ~what:"signaled of a driver's own word" "signaled" (fun () ->
           ignore (Rig.signaled own));
       free "lost" (fun () -> ignore (Rig.lost victim));
       free "failure" (fun () -> ignore (Rig.failure ()));
