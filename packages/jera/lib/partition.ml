@@ -9,6 +9,7 @@ type ('q, 'b, 'd) t = {
   axis : 'd Nx.int64_t;
   data : 'q;
   error : (float, 'b, 'd) Nx.t;
+  worst : 'd Nx.int64_t;
   used : 'd Nx.int32_t;
   status : 'd Nx.int32_t;
   evaluations : 'd Nx.int32_t;
@@ -53,27 +54,29 @@ let in_use p =
 let sum live v =
   Nx.sum ~axes:[ 0 ] (Nx.where (widen live v) v (Nx.zeros_like v))
 
-let worst_slot live p =
-  Nx.argmax ~axis:0
-    (Nx.where live p.error (Nx.full_like p.error Float.neg_infinity))
+(* The slots [at], [[k] @ lanes], as positions along axis 0 of the rows of [v],
+   [[budget] @ lanes @ rest]. *)
+let positions at v =
+  let shape = Array.append [| Nx.dim 0 at |] (tail v) in
+  let extra = Nx.ndim v - Nx.ndim at in
+  Nx.broadcast_to shape
+    (Nx.reshape (Array.append (Nx.shape at) (Array.make extra 1)) at)
 
-(* Slot [j] of [v], [[budget] @ lanes @ rest], per lane. *)
-let pick j v =
-  if Nx.ndim j = 0 then Nx.take ~axis:0 j v
-  else
-    let j = Nx.unsqueeze ~axes:[ 0 ] j in
-    let j =
-      Nx.reshape
-        (Array.append (Nx.shape j) (Array.make (Nx.ndim v - Nx.ndim j) 1))
-        j
-    in
-    let j = Nx.broadcast_to (Array.append [| 1 |] (tail v)) j in
-    Nx.squeeze ~axes:[ 0 ] (Nx.take_along_axis ~axis:0 j v)
+(* The rows of [v] at the slots [at], per lane. *)
+let rows at v = Nx.take_along_axis ~axis:0 (positions at v) v
+
+(* [v] with [x] for its rows at the slots [at], per lane: a scatter, so that a
+   loop's step whose carry [v] is writes those rows alone. A slot of [-1] is not
+   written. *)
+let put at x v = Nx.scatter ~axis:0 (positions at v) x v
+
+(* Slot [j] of [v], per lane. *)
+let pick j v = Nx.squeeze ~axes:[ 0 ] (rows (Nx.unsqueeze ~axes:[ 0 ] j) v)
 
 (* Each lane's worst box: its split axis, and its level and ends along it. A box
    of one axis splits along it. *)
-let worst_box live p =
-  let j = worst_slot live p in
+let worst_box p =
+  let j = p.worst in
   let r = Nx.ndim j in
   let one_axis = Nx.dim (r + 1) p.level = 1 in
   let a = if one_axis then Nx.zeros_like j else pick j p.axis in
@@ -85,10 +88,10 @@ let worst_box live p =
   in
   let level = along (pick j p.level) in
   let t0, t1 = fractions (Nx.dtype p.error) level (along (pick j p.index)) in
-  (j, a, level, t0, t1)
+  (a, level, t0, t1)
 
 let worst p ~point =
-  let _, a, _, t0, t1 = worst_box (in_use p) p in
+  let a, _, t0, t1 = worst_box p in
   (point a t0, point a t1)
 
 let refine s ~at ~budget ~lanes ~dims ~cost ~evaluate ~point ~verdict =
@@ -100,21 +103,26 @@ let refine s ~at ~budget ~lanes ~dims ~cost ~evaluate ~point ~verdict =
           let axis = part r "axis" tensor (fun p -> p.axis) in
           let data = part r "data" s (fun p -> p.data) in
           let error = part r "error" tensor (fun p -> p.error) in
+          let worst = part r "worst" tensor (fun p -> p.worst) in
           let used = part r "used" tensor (fun p -> p.used) in
           let status = part r "status" tensor (fun p -> p.status) in
           let evaluations =
             part r "evaluations" tensor (fun p -> p.evaluations)
           in
-          { level; index; axis; data; error; used; status; evaluations }))
+          { level; index; axis; data; error; worst; used; status; evaluations }))
   in
   let slot = slots ~at ~budget ~lanes in
   let not_finite p = Nx.equal_s p.status (Solution.code Not_finite) in
   let settle p =
     let live = live slot p in
+    let error =
+      Nx.where live p.error (Nx.full_like p.error Float.neg_infinity)
+    in
+    let p = { p with worst = Nx.argmax ~axis:0 error } in
     let not_finite, met = verdict p live in
     let st = Elementwise.settle p.status not_finite Not_finite in
     let st = Elementwise.settle st met Converged in
-    let _, a, level, t0, t1 = worst_box live p in
+    let a, level, t0, t1 = worst_box p in
     let x0 = point a t0 and x1 = point a t1 in
     let flat =
       Nx.logical_or
@@ -133,7 +141,7 @@ let refine s ~at ~budget ~lanes ~dims ~cost ~evaluate ~point ~verdict =
      half replaces it and the right one takes the next free slot. *)
   let step p =
     let run = Elementwise.searching p.status in
-    let j = worst_slot (live slot p) p in
+    let j = p.worst in
     let level = pick j p.level and index = pick j p.index in
     let child, left_index, right_index =
       let twice = Nx.mul_s index 2L in
@@ -153,29 +161,33 @@ let refine s ~at ~budget ~lanes ~dims ~cost ~evaluate ~point ~verdict =
     let level2 = Nx.stack [ child; child ]
     and index2 = Nx.stack [ left_index; right_index ] in
     let data2, error2, axis2 = evaluate level2 index2 in
-    let at s =
-      Nx.logical_and
-        (Nx.unsqueeze ~axes:[ 0 ] run)
-        (Nx.equal slot (Nx.unsqueeze ~axes:[ 0 ] s))
+    let halves = Nx.stack [ j; Nx.cast Nx.int64 p.used ] in
+    let before =
+      ( rows halves p.level,
+        rows halves p.index,
+        rows halves p.axis,
+        Nx.Ptree.map s (fun _ v -> rows halves v) p.data,
+        rows halves p.error )
     in
-    let left = at (Nx.cast Nx.int32 j) and right = at p.used in
-    let put v two =
-      let child i =
-        Nx.broadcast_to (Nx.shape v)
-          (Nx.unsqueeze ~axes:[ 0 ] (Nx.get [ i ] two))
-      in
-      Nx.where (widen left v) (child 0) (Nx.where (widen right v) (child 1) v)
+    (* [p] with those boxes in the halves' slots, in the lanes [only] holds. *)
+    let write only (level, index, axis, data, error) p =
+      let only = Nx.broadcast_to (Nx.shape halves) only in
+      let at = Nx.where only halves (Nx.full_like halves (-1L)) in
+      {
+        p with
+        level = put at level p.level;
+        index = put at index p.index;
+        axis = put at axis p.axis;
+        data = Nx.Ptree.map2 s (fun _ x v -> put at x v) data p.data;
+        error = put at error p.error;
+      }
     in
+    let p' = write run (level2, index2, axis2, data2, error2) p in
     let p' =
       settle
         {
-          level = put p.level level2;
-          index = put p.index index2;
-          axis = (if dims = 1 then p.axis else put p.axis axis2);
-          data = Nx.Ptree.map2 s (fun _ v two -> put v two) p.data data2;
-          error = put p.error error2;
+          p' with
           used = Nx.add p.used (Nx.cast Nx.int32 run);
-          status = p.status;
           evaluations =
             Nx.add p.evaluations
               (Nx.mul_s (Nx.cast Nx.int32 run) (Int32.of_int (2 * cost)));
@@ -184,28 +196,10 @@ let refine s ~at ~budget ~lanes ~dims ~cost ~evaluate ~point ~verdict =
     (* A bisection that makes a lane not finite is undone: the lane keeps its
        last finite partition, with the evaluations it spent. *)
     let undone = Nx.logical_and run (not_finite p') in
-    let lead = Array.append [| 1 |] (Nx.shape undone) in
-    let mask r =
-      Nx.reshape
-        (Array.append lead (Array.make (r - Array.length lead) 1))
-        undone
-    in
-    let flat = mask (Nx.ndim p.error) and deep = mask (Nx.ndim p.level) in
-    let keep v' v =
-      let m =
-        if Nx.ndim v = Nx.ndim p.error then flat
-        else if Nx.ndim v = Nx.ndim p.level then deep
-        else mask (Nx.ndim v)
-      in
-      Nx.where m v v'
-    in
+    let p' = write undone before p' in
     {
       p' with
-      level = keep p'.level p.level;
-      index = keep p'.index p.index;
-      axis = (if dims = 1 then p.axis else keep p'.axis p.axis);
-      data = Nx.Ptree.map2 s (fun _ v' v -> keep v' v) p'.data p.data;
-      error = keep p'.error p.error;
+      worst = Nx.where undone p.worst p'.worst;
       used = Nx.where undone p.used p'.used;
     }
   in
@@ -232,6 +226,7 @@ let refine s ~at ~budget ~lanes ~dims ~cost ~evaluate ~point ~verdict =
           axis = first axis;
           data = Nx.Ptree.map s (fun _ v -> first v) data;
           error = first error;
+          worst = Nx.zeros_at at Nx.int64 lanes;
           used = Nx.ones_at at Nx.int32 lanes;
           status = Nx.full_at at Nx.int32 lanes Elementwise.running;
           evaluations = Nx.full_at at Nx.int32 lanes (Int32.of_int cost);

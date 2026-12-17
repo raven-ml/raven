@@ -194,24 +194,35 @@ let tanh_sinh =
   }
 
 (* ∫ e^(θ (x + y + z)) over [0, 1]³ for 4 values of θ. *)
+let boxes ~tol ~budget theta =
+  let lanes = Nx.dim 0 theta in
+  Quad.cubature ~tol ~budget
+    (fun x ->
+      Nx.exp
+        (Nx.mul
+           (Nx.sum ~axes:[ Nx.ndim x - 1 ] x)
+           (Nx.reshape [| lanes |] theta)))
+    (Quad.Box.v (Nx.zeros f64 [| lanes; 3 |]) (Nx.ones f64 [| lanes; 3 |]))
+
 let cubature =
   {
     id = "quad-cubature-3d-4";
-    f =
-      (fun theta ->
-        let lanes = Nx.dim 0 theta in
-        Solution.get
-          (Quad.cubature ~tol:(Tol.rel 1e-7) ~budget:64
-             (fun x ->
-               Nx.exp
-                 (Nx.mul
-                    (Nx.sum ~axes:[ Nx.ndim x - 1 ] x)
-                    (Nx.reshape [| lanes |] theta)))
-             (Quad.Box.v
-                (Nx.zeros f64 [| lanes; 3 |])
-                (Nx.ones f64 [| lanes; 3 |]))));
+    f = (fun theta -> Solution.get (boxes ~tol:(Tol.rel 1e-7) ~budget:64 theta));
     x = (fun () -> Nx.linspace f64 (-1.) 1. 4);
     rows = [ Eager; Compiled; Grad ];
+  }
+
+(* The same integrals to a tolerance no rule meets, so that each splits into its
+   2000 boxes: a split costs a read of the boxes' errors and the two boxes it
+   writes. *)
+let cubature_deep =
+  {
+    cubature with
+    id = "quad-cubature-3d-4-budget-2k";
+    f =
+      (fun theta ->
+        Solution.best (boxes ~tol:(Tol.rel 1e-30) ~budget:2000 theta));
+    rows = [ Compiled ];
   }
 
 (* A fit of sin(θ x) + |x − 0.3| on [0, 2] to 1e-8. *)
@@ -701,6 +712,7 @@ let workloads =
     adaptive;
     tanh_sinh;
     cubature;
+    cubature_deep;
     adapt;
     sample;
     lanes_budget;

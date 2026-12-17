@@ -21,6 +21,7 @@ type ('q, 'b, 'd) t = {
   data : 'q;  (** Each box's data, leaves of shape [[budget] @ lanes @ _]. *)
   error : (float, 'b, 'd) Nx.t;
       (** Each box's error, [[budget] @ lanes]; the largest is bisected. *)
+  worst : 'd Nx.int64_t;  (** Each lane's slot of largest error. *)
   used : 'd Nx.int32_t;  (** The slots in use per lane, the first ones. *)
   status : 'd Nx.int32_t;  (** Each lane's status. *)
   evaluations : 'd Nx.int32_t;  (** Each lane's points evaluated. *)
