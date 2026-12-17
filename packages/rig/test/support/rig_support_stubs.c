@@ -37,13 +37,10 @@
 #else
 #include <pthread.h>
 #include <sys/mman.h>
-#include <sys/socket.h>
-#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 #endif
 #include <caml/unixsupport.h>
-#include <math.h>
 
 #if defined(__APPLE__)
 #include <mach/mach.h>
@@ -2270,29 +2267,6 @@ value rig_test_gcc_asan(value unit) {
 #else
   return Val_false;
 #endif
-}
-
-/* Sockets */
-
-/* Winsock takes the bound as a DWORD of milliseconds, POSIX as a timeval. */
-value rig_test_recv_timeout(value fd, value s) {
-  double t = Double_val(s);
-#ifdef _WIN32
-  DWORD bound = (DWORD)ceil(t * 1e3);
-  if (setsockopt(Socket_val(fd), SOL_SOCKET, SO_RCVTIMEO, (const char *)&bound,
-                 sizeof bound) != 0) {
-    caml_win32_maperr(WSAGetLastError());
-    caml_uerror("setsockopt", Nothing);
-  }
-#else
-  long long us = (long long)ceil(t * 1e6);
-  struct timeval bound = {.tv_sec = (time_t)(us / 1000000),
-                          .tv_usec = (suseconds_t)(us % 1000000)};
-  if (setsockopt(Int_val(fd), SOL_SOCKET, SO_RCVTIMEO, &bound, sizeof bound) !=
-      0)
-    caml_uerror("setsockopt", Nothing);
-#endif
-  return Val_unit;
 }
 
 /* Descriptors */

@@ -982,9 +982,6 @@ let needs_loopback () =
         ~reason:("the system refuses a socket on the loopback: " ^ why)
         ()
 
-external recv_timeout : Unix.file_descr -> float -> unit
-  = "rig_test_recv_timeout"
-
 external descriptor_limit : unit -> int = "rig_test_descriptor_limit"
 
 external set_descriptor_limit : int -> int = "rig_test_set_descriptor_limit"

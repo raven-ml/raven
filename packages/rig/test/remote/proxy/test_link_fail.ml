@@ -30,18 +30,19 @@ let k_abort = 9
 let bound = 1.25
 
 (* The silence bound of a scene whose fault is a severed connection: an hour,
-   past any scene's end. Its faulted link's peer sends nothing, so a process
-   stalled past a shorter bound before the fault, as a loaded runner stalls it
-   for more than link.mli's 10 seconds, would fail the job of that peer's
-   silence first, and a point the test waits for would never be reached. Its
-   peers' ends close before the job's, which ends its links' reads. *)
+   longer than any run, so that silence fails no such job. Its faulted link's
+   peer sends nothing, and that silence is not the scene's fault: under any
+   shorter bound, a process stalled before the sever would fail the job of it
+   first, and the point the scene waits for would never come. Its peers' ends
+   close before the job's, which ends its links' reads. *)
 let severed_bound = 3600.
 
 (* The seconds this suite's clock may run apart from the link's. *)
 let skew = 0.01
 
-(* The seconds without a byte that end a read of what the link sent, which
-   comes at once on loopback. *)
+(* The seconds without a byte that end a read of what a held sender's stream
+   holds. The link sent those bytes before the hold, and the system moves them
+   to the peer as it reads, with no thread of the link or the test. *)
 let quiet = 1.
 
 (* The bytes of a frame or transfer no connection holds whole: its send waits
@@ -56,10 +57,9 @@ let why = "the test fails the job"
 (* Sockets *)
 
 (* A connected pair of loopback TCP sockets: the link's end, whose send buffer
-   is small, and its peer's, whose receive buffer is small and whose reads give
-   up after [quiet]. The accepted socket takes the listener's receive buffer,
-   which Windows' loopback otherwise grows to megabytes its peer has not
-   read. *)
+   is small, and its peer's, whose receive buffer is small. The accepted socket
+   takes the listener's receive buffer, which Windows' loopback otherwise grows
+   to megabytes its peer has not read. *)
 let connected () =
   Rig_support.needs_loopback ();
   let l = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
@@ -71,16 +71,21 @@ let connected () =
   Unix.setsockopt_int d Unix.SO_SNDBUF 4096;
   Unix.connect d (Unix.getsockname l);
   let p, _ = Unix.accept ~cloexec:true l in
-  Rig_support.recv_timeout p quiet;
   (d, p)
 
-(* The next [n] bytes of [fd], fewer if its stream ends or no byte comes
-   within [quiet] first. A link that closed while its peer writes resets the
-   connection: ECONNRESET, ECONNABORTED on Windows. *)
-let read_n fd n =
+(* The next [n] bytes of [fd], fewer if its stream ends first. A link that
+   closed while its peer writes resets the connection: ECONNRESET, ECONNABORTED
+   on Windows. With [quiet], fewer also if no byte comes within [quiet]
+   seconds. *)
+let read_n ?quiet fd n =
   let b = Bytes.create n in
+  let ready () =
+    match quiet with
+    | None -> true
+    | Some s -> Unix.select [ fd ] [] [] s <> ([], [], [])
+  in
   let rec go off =
-    if off = n then off
+    if off = n || not (ready ()) then off
     else
       match Unix.read fd b off (min (n - off) 65536) with
       | 0 -> off
@@ -88,18 +93,15 @@ let read_n fd n =
       | exception
           Unix.Unix_error ((Unix.ECONNRESET | Unix.ECONNABORTED), _, _) ->
           off
-      | exception
-          Unix.Unix_error
-            ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.ETIMEDOUT), _, _) ->
-          off
   in
   Bytes.sub_string b 0 (go 0)
 
-(* The bytes of [fd] until its stream ends, or no byte comes within [quiet]. *)
-let read_all fd =
+(* The bytes of [fd] until its stream ends, or, with [quiet], until no byte
+   comes within [quiet] seconds. *)
+let read_all ?quiet fd =
   let buf = Buffer.create 65536 in
   let rec go () =
-    let s = read_n fd 65536 in
+    let s = read_n ?quiet fd 65536 in
     Buffer.add_string buf s;
     if String.length s = 65536 then go ()
   in
@@ -171,30 +173,26 @@ let beat =
   Bytes.to_string b
 
 (* The kind and payload length of the next frame of [fd] other than a beat, or
-   [None] once its stream ends. With [wait], its first byte may take any time,
-   since a thread of the test may send it late under load; without, [quiet] at
-   most. *)
-let rec header ?(wait = true) fd =
-  if wait then ignore (Unix.select [ fd ] [] [] (-1.));
+   [None] once its stream ends. *)
+let rec header fd =
   let h = read_n fd 9 in
   if String.length h < 9 then None
   else
     let n = Int64.to_int (String.get_int64_le h 0) and k = Char.code h.[8] in
-    if k = k_beat then header ~wait fd else Some (k, n)
+    if k = k_beat then header fd else Some (k, n)
 
-(* The frames of [fd] other than beats, until its stream ends or no byte comes
-   within [quiet]. With [wait], the first frame's first byte may take any
-   time. *)
-let frames ?(wait = false) fd =
-  let rec go wait acc =
-    match header ~wait fd with
+(* The frames of [fd] other than beats, until its stream ends: a link ends its
+   stream after its abort. *)
+let frames fd =
+  let rec go acc =
+    match header fd with
     | None -> List.rev acc
     | Some (k, n) ->
         let p = read_n fd n in
         if String.length p < n then failf "a frame of kind %d cut" k;
-        go false ((k, p) :: acc)
+        go ((k, p) :: acc)
   in
-  go wait []
+  go []
 
 (* The seconds between a peer's beats, a tenth of the bound, as a link's own
    come, and between its thread's looks at whether to stop. *)
@@ -460,7 +458,7 @@ let severed_mid_frame () =
   returned reset_cause
 
 (* The second message waits behind the frame. Once the failed sender released
-   the link, and while it is held there, its peer reads the stream to its end:
+   the link, and while it is held there, its peer reads what the stream holds:
    the frame's bytes, cut, and no message or abort after them. The other link's
    peer reads its abort meanwhile, within the bound, as in [stalled_rail]. *)
 let stalled_mid_frame () =
@@ -472,8 +470,8 @@ let stalled_mid_frame () =
   Probe.arm Cut;
   let returned = mid_frame s in
   Rig_support.naming "the failed sender is held" Probe.held;
-  let received = spawn (fun () -> frames ~wait:true s.q) in
-  let rest = read_all s.p in
+  let received = spawn (fun () -> frames s.q) in
+  let rest = read_all ~quiet s.p in
   Probe.resume ();
   equal ~msg:"the bytes after the copy's" (option string) None (stray 'x' rest);
   less ~msg:"the frame's bytes the peer read" int ~than:(large - 4096)
@@ -522,10 +520,10 @@ let stalled_rail () =
   e.ready 1;
   let dropped = spawn (fun () -> Link.drop s.l 7) in
   Rig_support.naming "the failed sender is held" Probe.held;
-  let received = spawn (fun () -> frames ~wait:true s.q) in
+  let received = spawn (fun () -> frames s.q) in
   let n, held =
     match header s.p with
-    | Some (k, n) when k = k_rail -> (n, read_all s.p)
+    | Some (k, n) when k = k_rail -> (n, read_all ~quiet s.p)
     | _ -> fail "the peer was sent no rail frame"
   in
   Probe.resume ();
@@ -597,7 +595,7 @@ let stalled_abort () =
   fill s.d;
   let t0 = Unix.gettimeofday () in
   Probe.resume ();
-  let received = frames ~wait:true s.q in
+  let received = frames s.q in
   end_stream s.q;
   failed ();
   woke ~received why;
