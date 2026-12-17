@@ -344,13 +344,20 @@ let bare_consumers sink =
 let with_default_float df f =
   Setting.context [ B (Setting.default_float, df) ] f
 
+(* The width a weak integer expression [n] commits at by default: the first of
+   Int32, Int64 and Uint64 that holds its bounds, and Int64 where none does, one
+   value included. *)
+let default_width n =
+  if Ops.fits_no_int n then Dtype.Int64
+  else Ops.commit_dtype ~default_int:Int32 n
+
 (* What the laws' graphs reach. *)
 let has_weak_int_past_int32 u =
   List.exists
     (fun n ->
       Dtype.equal (Ops.dtype n) Weak_int
       && Ops.op n <> Op.Const
-      && not (Dtype.equal (Ops.commit_dtype ~default_int:Int32 n) Int32))
+      && not (Dtype.equal (default_width n) Int32))
     (nodes u)
 
 let has_weak_float u =
@@ -421,8 +428,14 @@ let integer_type =
    signed width and an unsigned one, which meet only at a float. *)
 let d44 = ([ Add (Mul (Var 4, 3), Const 1) ], Dtype.Uint64)
 
+(* ((v // 4) - 1) * 4, v weak from -2^63 to -2^63 + 3: one value, -2^63 - 4,
+   that no 64-bit integer holds. *)
+let one_value_past_64_bits =
+  ([ Mul (Add (Const (-1), Div (Var 7, 4)), 4) ], Dtype.Uint64)
+
 let integer_casts =
-  prop "computes an integer cast in integers" ~count:300 ~examples:[ d44 ]
+  prop "computes an integer cast in integers" ~count:300
+    ~examples:[ d44; one_value_past_64_bits ]
     (Gen.pair (roots wide (integers (leaf_of wide) 3)) integer_type)
     (fun (es, dt) ->
       let casts = List.map (fun e -> Ops.cast (build wide e) dt) es in
@@ -431,9 +444,7 @@ let integer_casts =
         && List.exists
              (fun e ->
                let u = build wide e in
-               weak_non_constant u
-               && not
-                    (Dtype.is_unsigned (Ops.commit_dtype ~default_int:Int32 u)))
+               weak_non_constant u && not (Dtype.is_unsigned (default_width u)))
              es);
       let committed = rewrite Uop_weak.pm_commit_weak (Ops.sink casts) in
       equal (list Uops.uop) []
