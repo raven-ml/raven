@@ -435,10 +435,9 @@ let mixed =
   let+ more = array ~size:(int_range 0 3) (one_of [ region; stepped ]) in
   (shape, Array.append regions more)
 
-(* Two ranges of one axis of different step sizes past 1 whose spans
-   overlap: the pair nx_covers takes to meet without looking further. *)
+(* Two ranges of one axis, each of more than one element, of different step
+   sizes and spans that overlap: the pair covers takes to meet. *)
 let steps_differ (regions : M.range array array) =
-  let stepped (x : M.range) = x.count > 1 && abs x.step > 1 in
   let span (x : M.range) =
     let last = x.start + ((x.count - 1) * x.step) in
     (min x.start last, max x.start last)
@@ -452,7 +451,7 @@ let steps_differ (regions : M.range array array) =
             (fun i (x : M.range) ->
               let y = b.(i) in
               let lx, hx = span x and ly, hy = span y in
-              if stepped x && stepped y && abs x.step <> abs y.step
+              if x.count > 1 && y.count > 1 && abs x.step <> abs y.step
                  && lx <= hy && ly <= hx
               then found := true)
             a;
@@ -466,12 +465,37 @@ let law_covers_sound (shape, regions) =
   in
   cover "true" got;
   cover "false" (not got);
-  cover "steps of two sizes past 1 meet along an axis"
+  cover "steps of two sizes overlap along an axis"
     (steps_differ regions);
   if got then
     satisfies ~claim:"every index lies in a region" (array int)
       (Array.for_all (fun n -> n >= 1))
       (coverage shape regions)
+
+(* Regions of one axis that tile it, two of them of different step sizes whose
+   spans overlap. *)
+let uneven_steps : (string * int * M.range list) list =
+  [
+    ( "{0, 3} and {1, 2}",
+      4,
+      [
+        { start = 0; count = 2; step = 3 }; { start = 1; count = 2; step = 1 };
+      ] );
+    ( "{0}, {2, 3} and {1, 4}",
+      5,
+      [
+        { start = 0; count = 1; step = 1 };
+        { start = 2; count = 2; step = 1 };
+        { start = 1; count = 2; step = 3 };
+      ] );
+  ]
+
+let test_uneven_steps (_, d, ranges) =
+  let regions = Array.of_list (List.map (fun x -> [| x |]) ranges) in
+  equal ~msg:"regions at each index" (array int) (Array.make d 1)
+    (coverage [| d |] regions);
+  is_false ~msg:"covers"
+    (M.covers [| d |] (Array.map Iarray.of_array regions))
 
 let test_covers_misfit () =
   raises_match
@@ -523,6 +547,9 @@ let tests =
                  (Array.length rs))
              mixed)
           law_covers_sound;
+        cases "takes steps of two sizes whose spans overlap to meet"
+          ~id:(fun (n, _, _) -> n)
+          uneven_steps test_uneven_steps;
         test "a region past the shape raises" test_covers_misfit;
         test "is false where telling takes longer than the fill"
           test_covers_fill;

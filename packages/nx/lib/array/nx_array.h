@@ -278,8 +278,9 @@ NX_ARRAY_EXTERN int nx_coalesce_dims(int n, int rank, int64_t *extent,
    the shape as Move.Slice takes them. The regions cover it where one of
    them holds every index, or where those with an index are disjoint and
    hold as many indices as the shape. Two ranges are disjoint where their
-   spans are; of equal step sizes, also where their residues differ: two
-   stepped ranges of different step sizes whose spans overlap count as
+   spans are, and, where their step sizes are equal or one holds a single
+   element, also where their residues differ. Two ranges of more than one
+   element whose step sizes differ and whose spans overlap count as
    meeting. So regions whose ranges are intervals (a step of ±1, or one
    element) are answered exactly, and stepped regions may be found not to
    cover a shape they cover.
