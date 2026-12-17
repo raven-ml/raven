@@ -166,8 +166,8 @@ module Table = struct
     if not (Atomic.compare_and_set a c c') then set t i v
 end
 
-module Cache = Tbl.Make (Int)
-module Strings = Tbl.Make (String)
+module Strings = Map.Make (String)
+module Int_map = Map.Make (Int)
 
 let no_waits = { Rig_edge.stores = false; hosts = false }
 
@@ -195,14 +195,14 @@ let make_device ~index ~name ~machine ~kind ~c ~arch ~bus ~queues ~copy_engine
       lock = Lock.create ();
       used = 0;
       cached = 0;
-      cache = Cache.create 16;
+      cache = Int_map.empty;
       retiring = [||];
       nretiring = 0;
       judged = 0;
       freeing = false;
       pending = ([], []);
       pairs = [||];
-      mapped = Cache.create 4;
+      mapped = Int_map.empty;
       halves = [||];
       laps = 0;
     }
@@ -400,10 +400,10 @@ let[@inline] check_held fn =
 
 (* The host of each other machine named so far: a machine has one for its
    life. *)
-let machines : device Strings.t = Strings.create 4
+let machines : device Strings.t ref = ref Strings.empty
 
 (* The machines whose host an open is making, by the host's full name. *)
-let hosting : string Strings.t = Strings.create 4
+let hosting : string Strings.t ref = ref Strings.empty
 
 let table_lock = Lock.create ()
 
@@ -514,14 +514,13 @@ let drain_all : (unit -> unit) ref = ref ignore
 
 type slot = Opening of request | Open of device
 
-module Names = Tbl.Make (struct
+module Names = Map.Make (struct
   type t = string option * string
 
-  let equal = ( = )
-  let hash = Hashtbl.hash
+  let compare = Stdlib.compare
 end)
 
-let table : slot Names.t = Names.create 16
+let table : slot Names.t ref = ref Names.empty
 let opens = Atomic.make 1
 
 (* The opens an exception ended, counted as each marks itself ended and
@@ -534,10 +533,8 @@ let interrupted = Atomic.make 0
    device. A stop removes them, so the table holds the devices whose stop has
    not returned. *)
 let forget_locked d =
-  let mine k slot ks =
-    match slot with Open d' when d' == d -> k :: ks | _ -> ks
-  in
-  List.iter (Names.remove table) (Names.fold mine table [])
+  let other _ = function Open d' -> d' != d | Opening _ -> true in
+  table := Names.filter other !table
 
 (* Loss and stops *)
 
@@ -1090,15 +1087,15 @@ let made r =
    changes last, so an open that an exception stopped half way still reads
    [Opening], and ending it again ends it as once. *)
 let end_open (r, result) =
-  if r.host then Option.iter (Strings.remove hosting) (fst r.k);
+  let on_machine f = if r.host then Option.iter f (fst r.k) in
+  on_machine (fun m -> hosting := Strings.remove m !hosting);
   (match result with
   | Ok d ->
-      if r.host then
-        Option.iter (fun m -> Strings.replace machines m d) (fst r.k);
-      Names.replace table r.k (Open d)
+      on_machine (fun m -> machines := Strings.add m d !machines);
+      table := Names.add r.k (Open d) !table
   | Error _ ->
       c_give r.index;
-      Names.remove table r.k);
+      table := Names.remove r.k !table);
   Lock.broadcast table_lock
 
 (* Under the table's lock: ends the opens an exception ended, as they stand:
@@ -1113,7 +1110,7 @@ let end_interrupted () =
     let ended _ slot rs =
       match slot with Opening r when r.ended -> r :: rs | _ -> rs
     in
-    List.iter (fun r -> end_open (r, made r)) (Names.fold ended table []);
+    List.iter (fun r -> end_open (r, made r)) (Names.fold ended !table []);
     ignore (Atomic.fetch_and_add interrupted (-n))
   end
 
@@ -1121,11 +1118,11 @@ let end_interrupted () =
 let check_host r =
   match r.machine with
   | Hosts m -> (
-      (match Strings.find_opt machines m with
+      (match Strings.find_opt m !machines with
       | Some h when h.name <> r.full && not (is_lost h) ->
           invalid_argf "Rig.%s: machine %s's host is %s" r.fn m h.name
       | _ -> ());
-      match Strings.find_opt hosting m with
+      match Strings.find_opt m !hosting with
       | Some n when n <> r.full ->
           invalid_argf "Rig.%s: machine %s's host is opening as %s" r.fn m n
       | _ -> ())
@@ -1142,7 +1139,7 @@ let host_down machine =
   match machine with
   | Here -> None
   | On h -> down h
-  | Hosts m -> Option.bind (Strings.find_opt machines m) down
+  | Hosts m -> Option.bind (Strings.find_opt m !machines) down
 
 (* A failed process opens nothing, not calling [make]. A lost device whose
    stop has not returned is [`Stop], for the open to run the stop. An open
@@ -1150,7 +1147,7 @@ let host_down machine =
    own thread is opening, from its opener or a callback inside that open,
    would wait for good: it raises. *)
 let rec find r =
-  match (c_failed (), host_down r.machine, Names.find_opt table r.k) with
+  match (c_failed (), host_down r.machine, Names.find_opt r.k !table) with
   | Some why, _, _ | None, Some why, _ -> `Error why
   | None, None, Some (Opening o) when o.ended ->
       end_open (o, made o);
@@ -1175,9 +1172,11 @@ let claim r =
   | `Wait -> None
   | `Make ->
       r.opening <- true;
-      Names.replace table r.k (Opening r);
+      table := Names.add r.k (Opening r) !table;
       if r.host then
-        Option.iter (fun m -> Strings.replace hosting m r.full) (fst r.k);
+        Option.iter
+          (fun m -> hosting := Strings.add m r.full !hosting)
+          (fst r.k);
       Some `Make
   | (`Open _ | `Stop _ | `Error _) as found -> Some found
 
@@ -1443,7 +1442,7 @@ let devices_of m h =
   Names.fold
     (fun (m', _) slot acc ->
       match slot with Open d when m' = Some m && d != h -> d :: acc | _ -> acc)
-    table []
+    !table []
 
 (* Whether an open on machine [m] is in flight. Raises [Invalid_argument]
    for one the calling thread runs: a close of [m]'s host from its opener
@@ -1461,7 +1460,7 @@ let opening_on m =
               r.full;
           true
       | Opening _ | Open _ -> acc)
-    table false
+    !table false
 
 (* Under the table's lock: [m]'s devices other than its host [d] once no
    open is in flight on [m], ending those an exception ended, or [None]. *)

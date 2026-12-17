@@ -219,7 +219,7 @@ and live = {
   mutable used : int; [@atomic]
       (** Its own bytes in live buffers, code and the cache. *)
   mutable cached : int; [@atomic]  (** The bytes in its cache. *)
-  cache : cached Tbl.Make(Int).t;
+  mutable cache : cached Map.Make(Int).t;
       (** Its cache, by [bytes * 4 + kind]. A key stays bound once
           allocations took its entries, until a release of the cache. *)
   mutable retiring : entry array;
@@ -244,11 +244,10 @@ and live = {
           read without the lock sees its fields together. Grown by
           replacement, written under the lock, and read without it. Emptied,
           its mappings given back, once the device is Stopped. *)
-  mapped : (entry * mapping) Tbl.Make(Int).t;
+  mutable mapped : (entry * mapping) Map.Make(Int).t;
       (** Its mappings of entries, by their [id], each with the entry it
           maps, under the lock: a mapping goes back with the entry, or once
-          it is Stopped, whichever comes first. Emptied, it goes back to its
-          smallest size. *)
+          it is Stopped, whichever comes first. *)
   mutable halves : half array;
       (** Its staging memory ({!Copy}): every half made, held or not, under
           the lock. The host's serves every device that maps host memory. *)

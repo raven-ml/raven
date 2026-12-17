@@ -4,7 +4,7 @@
   ---------------------------------------------------------------------------*)
 
 open Def
-module Cache = Tbl.Make (Int)
+module Int_map = Map.Make (Int)
 
 let invalid_argf fmt = Printf.ksprintf invalid_arg fmt
 
@@ -841,12 +841,9 @@ let give d r e : Dev.given =
 (* The keys of mappings in their devices' tables. *)
 let map_ids = Atomic.make 0
 
-(* Takes the note [id] out of [d]'s table, which, emptied, keeps no buckets
-   for the most [d] ever mapped. *)
+(* Takes the note [id] out of [d]'s mappings. *)
 let forget_note (d, id) =
-  let l = d.live in
-  Cache.remove l.mapped id;
-  Cache.trim l.mapped
+  d.live.mapped <- Int_map.remove id d.live.mapped
 
 (* Releases [maps], the mappings of [e] that [free_entry] took, each once its
    mapper ran the work that could use it, then takes [e] out of the mapper's
@@ -991,11 +988,11 @@ let[@poll error] regrown (c : cached) a =
 let cache_room (e : entry) =
   let l = e.owner.live and k = cache_key e in
   let c =
-    match Cache.find l.cache k with
+    match Int_map.find k l.cache with
     | c -> c
     | exception Not_found ->
         let c = { entries = [||]; first = 0; n = 0 } in
-        Cache.replace l.cache k c;
+        l.cache <- Int_map.add k c l.cache;
         c
   in
   let n = c.n in
@@ -1339,7 +1336,7 @@ let judge d =
 
 (* Releasing the cache *)
 
-let cache_keys l = Cache.fold (fun k _ ks -> k :: ks) l.cache []
+let cache_keys l = Int_map.fold (fun k _ ks -> k :: ks) l.cache []
 
 (* A release takes a device's cached entries key by key, the oldest first,
    while its pick holds of them. A key's entries are in the order they entered
@@ -1353,9 +1350,9 @@ let takes pick (c : cached) = c.n > 0 && pick (oldest c)
 (* Under [l]'s lock: takes the oldest entry of [l]'s cache under the key [k] if
    [pick] takes it, or is [no_entry]. An empty key is unbound. *)
 let take_picked (l, k, pick) =
-  match Cache.find l.cache k with
+  match Int_map.find k l.cache with
   | c when c.n = 0 ->
-      Cache.remove l.cache k;
+      l.cache <- Int_map.remove k l.cache;
       no_entry
   | c when takes pick c -> take_oldest l c
   | _ -> no_entry
@@ -1412,7 +1409,7 @@ let release_picked d pick v =
       Dev.batch next_picked free_one x ~stop:no_entry
 
 let any_picked (l, pick) =
-  Cache.fold (fun _ c found -> found || takes pick c) l.cache false
+  Int_map.fold (fun _ c found -> found || takes pick c) l.cache false
 
 (* Frees what [pick] holds of in [d]'s cache once the work [d] was handed
    until now is done: at once if it is, after waiting for it when [wait] and
@@ -1505,12 +1502,12 @@ let pop_pair_map x =
       l.pairs.(i) <- undecided;
       p
 
-let mapped_ids l = Cache.fold (fun id _ ids -> id :: ids) l.mapped []
+let mapped_ids l = Int_map.fold (fun id _ ids -> id :: ids) l.mapped []
 
 (* Takes the entry [id] out of those [d] maps, with [d]'s mapping of it, if
    it is there. *)
 let pop_mapped (d, id) =
-  match Cache.find_opt d.live.mapped id with
+  match Int_map.find_opt id d.live.mapped with
   | Some _ as found ->
       forget_note (d, id);
       found
@@ -1681,7 +1678,7 @@ let idle l =
 let kept_locked l =
   l.cached > 0
   || fst l.pending != []
-  || Cache.length l.mapped > 0
+  || not (Int_map.is_empty l.mapped)
   || first_mapped l.pairs 0 >= 0
   || has_halves l
 
@@ -1766,7 +1763,7 @@ let[@poll error] unput_into l (c : cached) n w (e : entry) r =
 (* Under [l]'s lock: the latest entry of the key [k] taken out of the cache
    into [r] ([unput_into]), or [no_entry]. *)
 let take_cached_key (l, k, r) =
-  match Cache.find l.cache k with
+  match Int_map.find k l.cache with
   | c when c.n = 0 -> no_entry
   | c ->
       let n = c.n - 1 in
@@ -2461,7 +2458,7 @@ let add_map ((e : entry), mp) = counted_map e (mp :: e.maps)
 let note_mapped (d, (e : entry), mp) =
   (not (Dev.stop_returned d))
   && begin
-    Cache.replace d.live.mapped mp.id (e, mp);
+    d.live.mapped <- Int_map.add mp.id (e, mp) d.live.mapped;
     true
   end
 

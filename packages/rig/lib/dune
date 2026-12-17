@@ -19,8 +19,7 @@
   point
   profile
   software
-  submission
-  tbl)
+  submission)
  (install_c_headers rig)
  (foreign_stubs
   (language c)
