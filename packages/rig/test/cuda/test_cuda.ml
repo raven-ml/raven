@@ -810,17 +810,25 @@ let spin (t : S.t) flag =
   equal int ~msg:"the value" (base + 1) (Rig.Point.value p);
   p
 
+(* A copy of 4 bytes within [t]'s memory, on COPY:0, as [t]'s next value. *)
+let copy_value (t : S.t) =
+  let src = Rig.Buffer.create t.d 4 and dst = Rig.Buffer.create t.d 4 in
+  S.submit t [| Rig.Submission.copy ~src:(Buffer src) ~dst:(Buffer dst) |]
+
+(* A spin of a microsecond on COMPUTE:0, as [t]'s next value. *)
+let short_spin (t : S.t) = S.submit_work t [ S.spin t ~ns:1_000 ]
+
 (* A wait for a value returns once its work and the work before it are done,
    while later work runs, whatever was asked of the later value first: value 1
-   spins for a microsecond, value 2 until [flag] is set, and the wait for value
-   1 returns meanwhile, value 2 unreached. Asking whether value 2 is reached
-   commits it. *)
-let wait_before_later (_, ask_later) =
+   is a short spin or a copy, value 2 spins until [flag] is set, and the wait
+   for value 1 returns meanwhile, value 2 unreached. Asking whether value 2 is
+   reached commits it. *)
+let wait_before_later (_, ask_later, first) =
   S.with_ @@ fun ({ g; _ } as t) ->
   if S.attribute watchdog <> 0 then
     skip ~reason:"a display watchdog ends long kernels" ();
   let flag = require_some (C.alloc g Pinned 8) in
-  let first = S.submit_work t [ S.spin t ~ns:1_000 ] in
+  let first = first t in
   let later = spin t flag in
   Fun.protect ~finally:(fun () ->
       H.set64 (host flag) 1;
@@ -1059,6 +1067,44 @@ let write_after_failure () =
     Domain.cpu_relax ()
   done
 
+(* A value of no work after a value that ended on COPY:0 is reached while the
+   next value's work runs there: value 1 is a spin on COPY:0 that ends at once,
+   value 2 has no work, and value 3 spins on COPY:0 until [flag] is set, for at
+   most 10 s. No commit runs, so value 3's submit writes value 2. *)
+let empty_before_copy_spin () =
+  if not (S.present ()) then skip ~reason:"the machine has no CUDA GPU" ();
+  S.release ();
+  let g = require_ok (Rig_gpu_support.opened (C.gpu 0)) in
+  S.bind g;
+  if S.attribute watchdog <> 0 then
+    skip ~reason:"a display watchdog ends long kernels" ();
+  let set = require_some (C.alloc g Pinned 8) in
+  let flag = require_some (C.alloc g Pinned 8) in
+  let _, kernel = S.kernels g in
+  H.set64 (host set) 1;
+  H.set64 (host flag) 0;
+  let spin_ns = 10 * second in
+  let spinning f = S.spinning (kernel "spin") ~flag:(address f) ~ns:spin_ns in
+  Fun.protect ~finally:(fun () ->
+      H.set64 (host flag) 1;
+      while S.signaled g < 3 do
+        Domain.cpu_relax ()
+      done;
+      C.stop g ~fault:None;
+      C.free g set;
+      C.free g flag)
+  @@ fun () ->
+  let start = Rig_clock.now () in
+  is_none ~msg:"value 1" (S.submit_edge g ~v:1 [ (1, spinning set) ]);
+  is_none ~msg:"value 2" (S.submit_edge g ~v:2 []);
+  is_none ~msg:"value 3" (S.submit_edge g ~v:3 [ (1, spinning flag) ]);
+  while S.signaled g < 2 do
+    Domain.cpu_relax ()
+  done;
+  less int ~msg:"the time to value 2, before value 3's spin ends" ~than:spin_ns
+    (Rig_clock.now () - start);
+  equal int ~msg:"the word while value 3 runs" 2 (S.signaled g)
+
 (* Two fills on one queue in one C submission, the first with 64 bytes of
    argument: each runs on its own argument, wherever the first placed its
    own, and the second's failure answers the submit. Its value still drains,
@@ -1188,8 +1234,14 @@ let timeline =
       test
         "unload lets other domains run while CUDA waits for the GPU (sampled)"
         unload_aside;
-      cases "a wait for a value returns while later work runs" ~id:fst
-        [ ("asked alone", false); ("after asking of the later value", true) ]
+      cases "a wait for a value returns while later work runs"
+        ~id:(fun (id, _, _) -> id)
+        [
+          ("asked alone", false, short_spin);
+          ("after asking of the later value", true, short_spin);
+          ("a copy, asked alone", false, copy_value);
+          ("a copy, after asking of the later value", true, copy_value);
+        ]
         wait_before_later;
       test "a wait for a value of no work returns while later work runs"
         wait_empty_before_later;
@@ -1203,6 +1255,8 @@ let timeline =
         stop_running;
       test "a write after a failure follows the work before it"
         write_after_failure;
+      test "a value of no work is reached while a spin on COPY:0 runs after it"
+        empty_before_copy_spin;
       test "each fill of a submission runs on its own argument"
         fills_own_arguments;
       test "page-locking is the process's" registry_is_the_process;

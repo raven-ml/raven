@@ -30,7 +30,7 @@ buffer/nv/create-free-hit-64KiB	wall_time	batch=16384	n=20	5.692e-07	5.396e-07 5
 buffer/nv/create-free-miss-64KiB	alloc_words	exact	256
 buffer/nv/create-free-miss-64KiB	wall_time	batch=128	n=20	5.219e-05	5.133e-05 5.136e-05 5.136e-05 5.142e-05 5.152e-05 5.193e-05 5.199e-05 5.208e-05 5.211e-05 5.217e-05 5.220e-05 5.223e-05 5.226e-05 5.248e-05 5.274e-05 5.292e-05 5.298e-05 5.300e-05 5.309e-05 5.310e-05
 copy/cuda/blit-from-string-4K	alloc_words	exact	73
-copy/cuda/blit-from-string-4K	wall_time	batch=1	n=20	5.372e-06	5.213e-06 5.252e-06 5.256e-06 5.314e-06 5.347e-06 5.356e-06 5.357e-06 5.366e-06 5.368e-06 5.369e-06 5.375e-06 5.385e-06 5.389e-06 5.393e-06 5.397e-06 5.458e-06 5.467e-06 5.525e-06 5.559e-06 6.443e-06
+copy/cuda/blit-from-string-4K	wall_time	batch=1024	n=20	6.020e-06	6.003e-06 6.010e-06 6.010e-06 6.012e-06 6.012e-06 6.014e-06 6.017e-06 6.018e-06 6.019e-06 6.019e-06 6.020e-06 6.020e-06 6.021e-06 6.021e-06 6.021e-06 6.021e-06 6.024e-06 6.025e-06 6.025e-06 6.029e-06
 copy/cuda/borrow-to-host-4M	alloc_words	exact	0
 copy/cuda/borrow-to-host-4M	wall_time	batch=32	n=20	1.823e-04	1.817e-04 1.818e-04 1.820e-04 1.820e-04 1.820e-04 1.820e-04 1.820e-04 1.821e-04 1.822e-04 1.822e-04 1.823e-04 1.824e-04 1.824e-04 1.827e-04 1.836e-04 1.836e-04 1.851e-04 1.855e-04 1.885e-04 1.895e-04
 copy/cuda/drop-4x256M-then-create	alloc_words	exact	1312
@@ -39,14 +39,18 @@ copy/cuda/fresh-host-to-device-1M	alloc_words	exact	104
 copy/cuda/fresh-host-to-device-1M	wall_time	batch=64	n=20	1.216e-04	1.187e-04 1.187e-04 1.188e-04 1.189e-04 1.189e-04 1.190e-04 1.194e-04 1.196e-04 1.197e-04 1.211e-04 1.221e-04 1.223e-04 1.224e-04 1.225e-04 1.231e-04 1.231e-04 1.232e-04 1.236e-04 1.237e-04 1.241e-04
 copy/cuda/from-device-256M	alloc_words	exact	274
 copy/cuda/from-device-256M	wall_time	batch=1	n=20	1.717e-02	1.714e-02 1.714e-02 1.715e-02 1.715e-02 1.715e-02 1.716e-02 1.716e-02 1.716e-02 1.717e-02 1.717e-02 1.717e-02 1.717e-02 1.718e-02 1.719e-02 1.720e-02 1.721e-02 1.722e-02 1.738e-02 1.741e-02 1.763e-02
+copy/cuda/from-device-4B	alloc_words	exact	61
+copy/cuda/from-device-4B	wall_time	batch=1024	n=20	5.513e-06	5.507e-06 5.508e-06 5.509e-06 5.509e-06 5.510e-06 5.511e-06 5.512e-06 5.512e-06 5.512e-06 5.512e-06 5.513e-06 5.513e-06 5.513e-06 5.513e-06 5.513e-06 5.514e-06 5.514e-06 5.516e-06 5.517e-06 5.626e-06
+copy/cuda/from-device-4M	alloc_words	exact	56
+copy/cuda/from-device-4M	wall_time	batch=16	n=20	4.450e-04	4.427e-04 4.431e-04 4.434e-04 4.440e-04 4.443e-04 4.444e-04 4.446e-04 4.447e-04 4.449e-04 4.449e-04 4.450e-04 4.453e-04 4.454e-04 4.457e-04 4.457e-04 4.457e-04 4.459e-04 4.463e-04 4.467e-04 4.471e-04
 copy/cuda/from-device-borrowed-256M	alloc_words	exact	7
 copy/cuda/from-device-borrowed-256M	wall_time	batch=1	n=20	1.411e-02	1.410e-02 1.410e-02 1.410e-02 1.410e-02 1.410e-02 1.410e-02 1.411e-02 1.411e-02 1.411e-02 1.411e-02 1.411e-02 1.411e-02 1.411e-02 1.412e-02 1.412e-02 1.412e-02 1.412e-02 1.412e-02 1.412e-02 1.414e-02
 copy/cuda/from-device-off-page-256M	alloc_words	exact	274
 copy/cuda/from-device-off-page-256M	wall_time	batch=1	n=20	1.726e-02	1.723e-02 1.723e-02 1.724e-02 1.725e-02 1.725e-02 1.725e-02 1.725e-02 1.725e-02 1.726e-02 1.726e-02 1.726e-02 1.726e-02 1.726e-02 1.726e-02 1.726e-02 1.728e-02 1.728e-02 1.729e-02 1.729e-02 1.729e-02
 copy/cuda/host-to-borrow-4M	alloc_words	exact	0
 copy/cuda/host-to-borrow-4M	wall_time	batch=32	n=20	1.832e-04	1.831e-04 1.832e-04 1.832e-04 1.832e-04 1.832e-04 1.832e-04 1.832e-04 1.832e-04 1.832e-04 1.832e-04 1.832e-04 1.833e-04 1.833e-04 1.833e-04 1.834e-04 1.834e-04 1.834e-04 1.834e-04 1.834e-04 1.876e-04
-copy/cuda/queued/host-to-device-8x4K	alloc_words	exact	567
-copy/cuda/queued/host-to-device-8x4K	wall_time	batch=1	n=20	2.002e-05	1.968e-05 1.986e-05 1.989e-05 1.993e-05 1.993e-05 1.993e-05 1.994e-05 1.994e-05 1.998e-05 2.001e-05 2.003e-05 2.006e-05 2.007e-05 2.011e-05 2.017e-05 2.022e-05 2.032e-05 2.035e-05 2.035e-05 2.059e-05
+copy/cuda/queued/host-to-device-8x4K	alloc_words	exact	527
+copy/cuda/queued/host-to-device-8x4K	wall_time	batch=256	n=20	3.112e-05	3.105e-05 3.109e-05 3.109e-05 3.110e-05 3.110e-05 3.110e-05 3.110e-05 3.111e-05 3.112e-05 3.112e-05 3.112e-05 3.113e-05 3.113e-05 3.114e-05 3.114e-05 3.115e-05 3.115e-05 3.116e-05 3.117e-05 3.150e-05
 copy/cuda/to-device-256M	alloc_words	exact	274
 copy/cuda/to-device-256M	wall_time	batch=1	n=20	1.373e-02	1.370e-02 1.371e-02 1.371e-02 1.371e-02 1.372e-02 1.372e-02 1.372e-02 1.373e-02 1.373e-02 1.373e-02 1.373e-02 1.373e-02 1.374e-02 1.374e-02 1.374e-02 1.375e-02 1.376e-02 1.377e-02 1.383e-02 1.383e-02
 copy/cuda/to-device-borrowed-256M	alloc_words	exact	7

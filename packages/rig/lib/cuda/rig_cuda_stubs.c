@@ -536,8 +536,7 @@ struct device {
   CUdeviceptr word_at;
   uint64_t last;       /* the last value submit received */
   uint64_t committed;  /* the last value whose write is enqueued */
-  CUstream words;      /* runs the word's writes alone */
-  CUevent end;         /* the end of the value being written */
+  CUevent end;         /* the end on COMPUTE:0 the next write waits for */
   int tail;            /* the stream the last value ended on */
   int flush;           /* the last foreign wait flushes remote writes */
   int failed;
@@ -573,7 +572,7 @@ struct edge {
   uint64_t last;
   struct device *d;
   CUcontext context;
-  CUevent ends[3];
+  CUevent ends[2];
   struct device *unstopped;
 };
 
@@ -591,9 +590,7 @@ static void destroy(struct device *d) {
   if (d->ended != NULL) p_cuEventDestroy_v2(d->ended);
   if (d->waited != NULL) p_cuEventDestroy_v2(d->waited);
   if (d->end != NULL) p_cuEventDestroy_v2(d->end);
-  if (d->words != NULL) p_cuStreamDestroy_v2(d->words);
   d->ended = d->waited = d->end = NULL;
-  d->words = NULL;
   for (int i = 0; i < STAMPS; i++) {
     struct stamp *t = &d->stamps[i];
     CUevent *e[3] = {&t->start[0], &t->start[1], &t->end};
@@ -733,8 +730,6 @@ static CUresult start(struct device *d) {
     s = p_cuEventCreate(&d->ended, CU_EVENT_DISABLE_TIMING);
   if (s == CUDA_SUCCESS)
     s = p_cuEventCreate(&d->waited, CU_EVENT_DISABLE_TIMING);
-  if (s == CUDA_SUCCESS)
-    s = p_cuStreamCreate(&d->words, CU_STREAM_NON_BLOCKING);
   if (s == CUDA_SUCCESS)
     s = p_cuEventCreate(&d->end, CU_EVENT_DISABLE_TIMING);
   if (s == CUDA_SUCCESS) s = clock_start(d);
@@ -1799,23 +1794,30 @@ static CUresult take_stamp(struct device *d, uint64_t v, struct stamp **t) {
    writes on its own, so the word shows each value at most that late. */
 #define COMMIT_EVERY 64
 
-/* Writes [v] into the word on the word stream, which runs the writes in
-   the order of their values, so the word never moves backwards. Where [v]
-   has work ([worked]), the write waits for [v]'s end, recorded on the
-   stream the value ended on, which follows every earlier value's; a stream
-   wait takes the event's latest record, so one event serves every value.
-   Otherwise the values since the last write have no work, and [v] is
-   written after that write. The write waits for no later value's work, so
-   the word shows each value once its work and the work before it have
-   completed. */
+/* Writes [v] into the word on COPY:0, after every earlier value's write, so
+   the word never moves backwards. A value that ended on COPY:0 is written
+   behind its work. One that ended on COMPUTE:0 ([worked]) is written after
+   its end, recorded there, so a later launch waits for no write; a value of
+   no work follows the last write. A write waits for no later value's work,
+   so the word shows each value once its work and the work before it have
+   completed. A stream wait takes the event's latest record, so one event
+   serves every value.
+
+   COPY:0 runs a write on the engine that runs its copies. A copy the copy
+   engine runs thus shows its value without the compute engine, which another
+   process's kernels may hold for a time slice, 1 to 2 ms: a stream of writes
+   alone would run on the compute engine. On the 620 driver, CUDA runs an
+   upload of up to some 24 to 32 KiB on the compute engine, and its value
+   waits for that engine either way. */
 static CUresult write_word(struct device *d, uint64_t v, int worked) {
   CUresult e = CUDA_SUCCESS;
-  if (worked) {
-    e = p_cuEventRecord(d->end, d->streams[d->tail]);
-    if (e == CUDA_SUCCESS) e = p_cuStreamWaitEvent(d->words, d->end, 0);
+  CUstream stream = d->streams[1];
+  if (worked && d->tail == 0) {
+    e = p_cuEventRecord(d->end, d->streams[0]);
+    if (e == CUDA_SUCCESS) e = p_cuStreamWaitEvent(stream, d->end, 0);
   }
   if (e == CUDA_SUCCESS)
-    e = p_cuStreamWriteValue64_v2(d->words, d->word_at, v, 0);
+    e = p_cuStreamWriteValue64_v2(stream, d->word_at, v, 0);
   if (e == CUDA_SUCCESS) d->committed = v;
   return e;
 }
@@ -1908,6 +1910,14 @@ int rig_cuda_submit(void *self, uint64_t v, const struct rig_wait *waits,
         e = in_step(&s, timing, take_stamp(d, v, &s.stamp));
     } else if (d->unconverted == 0)
       d->converted = v;
+    /* A value of no parts and no waits enqueues nothing, so its submit
+       returns after a fault, which its commit meets, unless it is
+       COMMIT_EVERY values past the last write. */
+    int worked = nparts > 0 || nwaits > 0;
+    /* The values of no work before [v] are written before its work, which
+       their write would otherwise wait for. */
+    if (e == CUDA_SUCCESS && !d->failed && worked && d->committed < v - 1)
+      e = in_step(&s, writing, write_word(d, v - 1, 0));
     if (!d->failed && e == CUDA_SUCCESS) e = run(&s, v, parts, nparts);
     if (e == CUDA_SUCCESS && s.stamp != NULL)
       e = in_step(&s, timing,
@@ -1917,14 +1927,6 @@ int rig_cuda_submit(void *self, uint64_t v, const struct rig_wait *waits,
       s.stamp->times = times;
       d->unconverted++;
     }
-    /* A value of no parts and no waits enqueues nothing, so its submit
-       returns after a fault, which its commit meets, unless it is
-       COMMIT_EVERY values past the last write. */
-    int worked = nparts > 0 || nwaits > 0;
-    /* The values of no work before [v] are written first, since [v]'s write
-       waits for its work and a commit of theirs then writes nothing. */
-    if (e == CUDA_SUCCESS && !d->failed && worked && d->committed < v - 1)
-      e = in_step(&s, writing, write_word(d, v - 1, 0));
     if (e == CUDA_SUCCESS && !d->failed &&
         (worked || v - d->committed >= COMMIT_EVERY))
       e = in_step(&s, writing, write_word(d, v, worked));
@@ -2153,27 +2155,26 @@ static int reached(const struct edge *e) {
    [true] if its work no longer writes memory, after raising the word to
    the last value by compare-and-set. The work no longer writes once the
    word holds the last value (its write is the work's last command), or
-   once the three streams are idle or one met an error. A fault counts as
+   once both streams are idle or one met an error. A fault counts as
    an end because CUDA then runs none of the context's queued work: its
    reference does not state this, and the 615 driver behaves so.
 
-   Where work still runs, the word stream gets the write of the last
-   value, if no commit wrote it, so the word reaches it once the work ends;
-   and each stream records an event behind its work, the word stream's
-   behind its writes, which the edge takes, so a later
-   [caml_rig_cuda_ended] finds the work's end or its fault once the
-   streams are gone, and no write of the word outlives it. Its graphs, the
-   streams and the other events are destroyed: CUDA frees them once their
-   work ends. If CUDA records no event, [d] stays in the edge, unstopped,
-   but for its graphs and keys. */
+   Where work still runs, the last value is written, if no commit wrote it,
+   so the word reaches it once the work ends; and each stream records an
+   event behind its work and its writes, which the edge takes, so a later
+   [caml_rig_cuda_ended] finds the work's end or its fault once the streams
+   are gone, and no write of the word outlives it. Its graphs, the streams
+   and the other events are destroyed: CUDA frees them once their work ends.
+   If CUDA records no event, [d] stays in the edge, unstopped, but for its
+   graphs and keys. */
 static int stop_in(struct edge *e, struct device *d) {
   int stopped = reached(e), running = 0;
-  CUstream streams[3] = {d->streams[0], d->streams[1], d->words};
-  CUevent *done[3] = {&d->done[0], &d->done[1], &d->end};
+  CUstream streams[2] = {d->streams[0], d->streams[1]};
+  CUevent *done[2] = {&d->done[0], &d->done[1]};
   pthread_mutex_lock(&d->mutex);
   drop_keys(d, NULL, NULL);
   pthread_mutex_unlock(&d->mutex);
-  for (int q = 0; q < 3 && !stopped; q++) {
+  for (int q = 0; q < 2 && !stopped; q++) {
     CUresult s = p_cuStreamQuery(streams[q]);
     if (s == CUDA_ERROR_NOT_READY) running = 1;
     else if (s != CUDA_SUCCESS) stopped = 1;
@@ -2182,12 +2183,12 @@ static int stop_in(struct edge *e, struct device *d) {
   if (stopped) rig_raise(e->word, e->last);
   else {
     if (!d->failed && d->committed != d->last) write_word(d, d->last, 0);
-    for (int q = 0; q < 3; q++)
+    for (int q = 0; q < 2; q++)
       if (p_cuEventRecord(*done[q], streams[q]) != CUDA_SUCCESS) {
         e->unstopped = d;
         return 0;
       }
-    for (int q = 0; q < 3; q++) {
+    for (int q = 0; q < 2; q++) {
       e->ends[q] = *done[q];
       *done[q] = NULL;
     }
@@ -2239,7 +2240,7 @@ static int ended_in(struct edge *e) {
     ended = stop_in(e, d);
   } else {
     ended = 1;
-    for (int q = 0; q < 3; q++) {
+    for (int q = 0; q < 2; q++) {
       CUresult s = p_cuEventQuery(e->ends[q]);
       if (s == CUDA_ERROR_NOT_READY) ended = 0;
       else if (s != CUDA_SUCCESS) {
@@ -2251,7 +2252,7 @@ static int ended_in(struct edge *e) {
   }
   if (ended && e->ends[0] != NULL) {
     rig_raise(e->word, e->last);
-    for (int q = 0; q < 3; q++) {
+    for (int q = 0; q < 2; q++) {
       p_cuEventDestroy_v2(e->ends[q]);
       e->ends[q] = NULL;
     }
@@ -2261,7 +2262,7 @@ static int ended_in(struct edge *e) {
 }
 
 /* Whether the work a stop found running has since ended: its word holds
-   the last value, or its three streams' end events have completed or one
+   the last value, or both streams' end events have completed or one
    met an error, a fault which ends the context's work. A state the stop
    left unstopped is stopped again first. Once the work has ended, the
    word is raised to the last value, which a fault or a refused write left

@@ -21,13 +21,13 @@
     for them, a launch with [cuLaunchKernel] or, in a run of launches, through a
     CUDA graph ({!section-replay}), and a copy with [cuMemcpyAsync]. CUDA events
     order a value's work after the previous value's work, on both streams. Each
-    submit of parts or waits enqueues, on a third stream that runs nothing else,
-    a write of its value into the word ([cuStreamWriteValue64]), which runs once
-    the value's work and the work before it have completed, whatever work
-    follows it; a commit, or a submit 64 values past the last write, writes a
-    value with no work ({!section-work}). Work that waits for another device's
-    point waits on the GPU, as a stream wait on that device's word, where the
-    facts allow it ({!section-facts}).
+    submit of parts or waits enqueues on ["COPY:0"] a write of its value into
+    the word ([cuStreamWriteValue64]), which runs once the value's work and the
+    work before it have completed, whatever work follows it; a commit, or a
+    submit 64 values past the last write, writes a value with no work
+    ({!section-work}). Work that waits for another device's point waits on the
+    GPU, as a stream wait on that device's word, where the facts allow it
+    ({!section-facts}).
 
     Given a device [g] that [Rig.open_ (Rig_cuda.gpu 0)] opened, a buffer [x]
     on it that holds [n] floats, where [n] is a multiple of 256, and a cubin
@@ -230,21 +230,28 @@ val capability : t -> Rig_cuda_abi.t
     A part on queue [0] runs on ["COMPUTE:0"], one on queue [1] on ["COPY:0"].
 
     A [rig_cuda_submit] of parts or waits commits its value and returns
-    [RIG_COMMITTED]: it records a CUDA event behind its work on the stream the
-    value ended on, then enqueues on the device's {e word stream}, which runs
-    nothing else, a wait for that event and a write of the value into the word
-    ([cuStreamWriteValue64]). A submit of neither enqueues nothing and returns
-    [RIG_OK], and [rig_cuda_commit] enqueues the write alone, but for a value
-    64 values past the last write, whose submit enqueues it and returns
-    [RIG_COMMITTED], so the device commits each value at most 64 values late.
-    A submit of parts or waits first writes the value before its own, where
-    no write has, so a value of no work is written apart from later work. The
-    word stream runs the writes in the order of their values, so the word
-    never moves backwards, and each write waits for its value's work and no
-    later value's, so the word shows each value once its work and the work
-    before it have completed. The write follows a system-wide memory fence
+    [RIG_COMMITTED]: it enqueues on ["COPY:0"] a write of the value into the
+    word ([cuStreamWriteValue64]), behind the value's work where the value ends
+    on ["COPY:0"], and otherwise after a wait for a CUDA event behind its work
+    on ["COMPUTE:0"], so the write delays no later launch. A submit of neither
+    enqueues nothing and returns [RIG_OK], and [rig_cuda_commit] enqueues its
+    write, but for a value 64 values past the last write, whose submit enqueues
+    it and returns [RIG_COMMITTED], so the device commits each value at most 64
+    values late. A submit of parts or waits first writes the value before its
+    own, where no write has, so a value of no work is written before later work.
+    The writes run in the order of their values, so the word never moves
+    backwards, and each waits for its value's work and no later value's, so the
+    word shows each value once its work and the work before it have completed.
+    The write follows a system-wide memory fence
     ([CU_STREAM_WRITE_VALUE_DEFAULT]), so the work's writes are visible once the
     word shows the value.
+
+    A write on ["COPY:0"] runs where the stream's copies run. A copy that the
+    GPU's copy engine runs, and that follows no launch still running, thus shows
+    its value once it has completed, while another process's kernels hold the
+    compute engine. On the 620 driver, CUDA runs an upload of up to some 24 to
+    32 KiB on the compute engine, so such a copy waits for those kernels, as may
+    a fill.
 
     A fill [f] is called as [f stream arg v], with the device's context
     current on the calling thread ({!Rig_cuda_abi}). A copy part moves its
@@ -546,18 +553,18 @@ val capability : t -> Rig_cuda_abi.t
     completed, its streams are idle, or a fault has ended the context's work),
     it writes the last value. Otherwise the word reaches it once the work ends,
     unless the work waits on a word of another device that never reaches its
-    value, and it keeps an event behind the work on each of the three streams.
-    Either way it destroys [g]'s graphs, streams and other events, which CUDA
-    frees once their work ends. The GPU can be opened again once that work ends,
-    by completing or by a fault. CUDA signals no fault, so after one the GPU's
-    next open raises the word to the last value, and until then the device does
-    not count as stopped; that open's [make] answers the fault's error. The stop
-    frees [g]'s C state but for what reading the word needs, the 64-byte edge,
-    which stays for the process. Once the word shows the last value and the stop
-    has returned, no work of [g] writes it: the word stream's write of the last
-    value is its last command, and the stop and the next open raise the word
-    only once the three streams are idle or one has met an error, after which
-    CUDA runs none of the context's queued work, as the 615 driver does (CUDA's
+    value, and it keeps an event behind the work on each stream. Either way it
+    destroys [g]'s graphs, streams and other events, which CUDA frees once their
+    work ends. The GPU can be opened again once that work ends, by completing or
+    by a fault. CUDA signals no fault, so after one the GPU's next open raises
+    the word to the last value, and until then the device does not count as
+    stopped; that open's [make] answers the fault's error. The stop frees [g]'s
+    C state but for what reading the word needs, the 64-byte edge, which stays
+    for the process. Once the word shows the last value and the stop has
+    returned, no work of [g] writes it: the write of the last value follows
+    every command of both streams, and the stop and the next open raise the word
+    only once both streams are idle or one has met an error, after which CUDA
+    runs none of the context's queued work, as the 615 driver does (CUDA's
     reference states only that such an error is returned to every later call).
     Compiled code may still call the [symbol] function of {!val-capability}
     after {!stop}, and rig's {!free} and {!unload} may come after the GPU has
