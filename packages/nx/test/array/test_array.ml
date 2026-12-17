@@ -174,6 +174,15 @@ let law_v (D.Any dt, l, first, length) =
   if empty || (within && aligned) then equal layout l (A.layout (A.v dt l b))
   else raises_match Exn.invalid_arg (fun () -> A.v dt l b)
 
+(* The bits of [b]'s last byte past [n] elements of [bits] bits are zero. *)
+let zero_past bits n b =
+  let used = n * bits mod 8 in
+  if used > 0 then begin
+    let bytes = A.v D.Uint8 (L.contiguous [| B.length b |]) b in
+    let last = A.get bytes [| B.length b - 1 |] in
+    equal ~msg:"bits past the last element" int 0 (last lsr used)
+  end
+
 (* [create] is contiguous at offset 0 over the bytes its elements fill, and a
    sub-byte array's last byte is zero past its last element. *)
 let law_create (D.Any dt, s) =
@@ -184,13 +193,8 @@ let law_create (D.Any dt, s) =
   equal layout (L.contiguous s) (A.layout a);
   equal int (D.bytes dt n) (B.length b);
   equal device Rig.host (A.device a);
-  let used = n * D.bits dt mod 8 in
-  cover "a partial last byte" (used > 0);
-  if used > 0 then begin
-    let bytes = A.v D.Uint8 (L.contiguous [| B.length b |]) b in
-    let last = A.get bytes [| B.length b - 1 |] in
-    equal ~msg:"bits past the last element" int 0 (last lsr used)
-  end
+  cover "a partial last byte" (n * D.bits dt mod 8 > 0);
+  zero_past (D.bits dt) n b
 
 let dtype_and_shape =
   Gen.with_pp
@@ -1136,6 +1140,8 @@ let check_moved ?(msg = "") d a =
     (values (A.dtype a))
     (A.to_array (on_host a))
     (A.to_array (on_host c));
+  if how = `Packed && Rig.reaches Rig.host d then
+    zero_past bits (count (A.layout a)) (A.buffer c);
   (how, c)
 
 (* An array and a movement of it, as often kept by to_device as packed. *)
@@ -1188,7 +1194,8 @@ let test_to_device_layouts () =
   let moves name dt want a =
     let c = A.to_device Rig.host a in
     equal ~msg:name layout want (A.layout c);
-    equal ~msg:name (values dt) (A.to_array a) (A.to_array c)
+    equal ~msg:name (values dt) (A.to_array a) (A.to_array c);
+    zero_past (D.bits dt) (count want) (A.buffer c)
   in
   let m = iota f32 [| 8; 8 |] in
   moves "overlap" f32
@@ -1209,6 +1216,9 @@ let test_to_device_layouts () =
   moves "sub-byte span from inside a byte" D.Int4
     (L.contiguous [| 5 |])
     (slice [ (1, 5, 1) ] i4);
+  moves "sub-byte span to inside a byte" D.Int4
+    (L.contiguous [| 5 |])
+    (slice [ (0, 5, 1) ] i4);
   (* Bits 2 and 5 are in none of these windows, and bits 3 and 4 in two. *)
   let b1 = iota D.Bit [| 8 |] in
   moves "sub-byte windows around a gap" D.Bit

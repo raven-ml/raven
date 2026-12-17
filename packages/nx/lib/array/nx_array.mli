@@ -196,8 +196,9 @@ val to_device : Rig.t -> ('v, 's) t -> ('v, 's) t
     its memory. Otherwise the copy's axes go by decreasing magnitude of [a]'s
     stride, ties in axis order, the last at stride [1] and each other at the
     product of the extents after it. Each takes the sign of [a]'s stride, an
-    axis of stride [0] keeps [0], and the least position is at [0]. Shape
-    [[3; 2]] at strides [[2; 2]] gets strides [[2; 1]].
+    axis of stride [0] keeps [0], the least position is at [0], and the bits of
+    a sub-byte copy's last byte past its last element are zero. Shape [[3; 2]]
+    at strides [[2; 2]] gets strides [[2; 1]].
 
     Raises [Invalid_argument] if [a]'s buffer is dead. *)
 
