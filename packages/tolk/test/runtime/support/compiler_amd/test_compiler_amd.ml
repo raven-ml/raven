@@ -219,6 +219,7 @@ let compiles_to_bf16 (arch, src, _, route) =
       arch;
       interface = "";
       indices = "";
+      props = "";
     }
   in
   let ren = with_comgr (fun () -> Cstyle.hip target) in

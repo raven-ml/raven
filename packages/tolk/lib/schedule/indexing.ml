@@ -486,7 +486,7 @@ let fix_deviceless ?(stores = []) tsink =
   in
   (* A reader on a disk computes nothing: what it stores is computed where
      the sink computes. *)
-  let reader d = not (is_disk_device d) in
+  let reader d = not (Helpers.is_disk_device d) in
   let elsewhere d = reader d && Some d <> device tsink in
   if not (List.exists elsewhere !readers) then on_sink tsink
   else

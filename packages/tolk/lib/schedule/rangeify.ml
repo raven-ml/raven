@@ -1988,7 +1988,7 @@ let stored ~home ~holds ~choose nodes =
   let where = Hashtbl.create 256 in
   let on x =
     match device x with
-    | Some d when not (is_disk_device d) -> Some d
+    | Some d when not (Helpers.is_disk_device d) -> Some d
     | _ -> home
   in
   let next = ref 0 in

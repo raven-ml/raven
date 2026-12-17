@@ -1274,7 +1274,14 @@ let scalar u = Ops.addrspace u = Some Alu
 
 let empty_target =
   Helpers.Target.
-    { device = ""; renderer = ""; arch = ""; interface = ""; indices = "" }
+    {
+      device = "";
+      renderer = "";
+      arch = "";
+      interface = "";
+      indices = "";
+      props = "";
+    }
 
 (* A buffer of [slot + 1] elements or a scalar in [slot], named after it. *)
 let kernel_param (slot, is_buffer) =

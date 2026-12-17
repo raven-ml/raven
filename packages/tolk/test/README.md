@@ -263,7 +263,7 @@ The records, with their fields in order:
 | `Opt` | `op` `OptOps`, `axis` integer or none, `arg` an integer, a tuple, or none |
 | `Estimates` | `ops`, `lds`, `mem`: each an integer or a node |
 | `ProgramInfo` | `global_size` and `local_size` tuples of integers, `params` a tuple of nodes, `globals`, `outs` and `ins` tuples of integers, `target` `Target` |
-| `Target` | `device`, `renderer`, `arch`, `interface`, `indices`: strings |
+| `Target` | `device`, `renderer`, `arch`, `interface`, `indices`, `props`: strings |
 | `CallInfo` | `grad_fxn` (never written), `name` string or none, `precompile`, `precompile_backward` and `inline` booleans, and tolk's own `loop` boolean and `write` pairs of integers; a `CallInfo` carrying `hcq` does not read, and one whose `precompile_backward` is `True` does not read, since tolk does not differentiate |
 | `CustomFunction` | `name` string, `dtype` data type, `fmt` boolean |
 | `BufferizeOpts` | `device` a device or none, `addrspace` `AddrSpace`, `removable`, `broadcast` and `argument` booleans |

@@ -116,12 +116,6 @@ type device = string
 let repr_device = repr_string
 let pp_device ppf d = Format.pp_print_string ppf (repr_device d)
 
-let is_disk_device d =
-  let kind =
-    match String.index_opt d ':' with Some i -> String.sub d 0 i | None -> d
-  in
-  String.equal (String.uppercase_ascii kind) "DISK"
-
 (* Tags *)
 
 (* Arguments *)
@@ -2957,7 +2951,8 @@ and compute_device u =
   | Op.Copy, Device d -> Some d
   | _ -> List.find_map device u.src
 
-let on_disk u = match device u with Some d -> is_disk_device d | None -> false
+let on_disk u =
+  match device u with Some d -> Helpers.is_disk_device d | None -> false
 
 let is_virtual u = Option.is_none (device u) || Dtype.mem u.dtype Dtype.weaks
 
@@ -3109,7 +3104,7 @@ let uprod x ys =
 let size_src = function None -> v Op.Stack | Some n -> int n
 
 let copy_to_device u d =
-  if is_disk_device d then
+  if Helpers.is_disk_device d then
     invalid_arg "cannot copy to a disk; store into a disk buffer instead";
   if Dtype.mem u.dtype Dtype.weaks then
     invalid_argf "cannot store a weak %s" (repr_dtype u.dtype);

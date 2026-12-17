@@ -21,8 +21,9 @@ let write file s = Out_channel.with_open_bin file (fun oc -> output_string oc s)
 
 let pp_target ppf (t : Target.t) =
   Format.fprintf ppf
-    "{ device = %S; renderer = %S; arch = %S; interface = %S; indices = %S }"
-    t.device t.renderer t.arch t.interface t.indices
+    "{ device = %S; renderer = %S; arch = %S; interface = %S; indices = %S; \
+     props = %S }"
+    t.device t.renderer t.arch t.interface t.indices t.props
 
 let target_w = Testable.make ~pp:pp_target ~equal:( = )
 
@@ -99,7 +100,7 @@ let gen_field chars =
 let upper =
   List.init 26 (fun i -> Char.chr (Char.code 'A' + i)) @ [ '0'; '9'; '_' ]
 
-let any_case = upper @ [ 'a'; 'x'; ','; '.'; '-' ]
+let any_case = upper @ [ 'a'; 'x'; ','; '.'; '-'; '=' ]
 
 (* Targets whose fields hold no separator, with their device and renderer in
    upper case, as of_string makes them. *)
@@ -109,8 +110,9 @@ let gen_target =
    and+ renderer = gen_field upper
    and+ arch = gen_field any_case
    and+ interface = gen_field any_case
-   and+ indices = gen_field any_case in
-   Target.{ device; renderer; arch; interface; indices })
+   and+ indices = gen_field any_case
+   and+ props = gen_field any_case in
+   Target.{ device; renderer; arch; interface; indices; props })
   |> Gen.with_pp pp_target
 
 (* Targets whose fields hold separators and pieces of each other, so that two of
@@ -121,9 +123,10 @@ let gen_split =
    let split = few [ ""; "a"; "b"; "ab"; "a:"; ":" ] in
    let+ renderer = few [ ""; "Y" ]
    and+ arch = few [ ""; "Z" ]
+   and+ props = few [ ""; "P" ]
    and+ interface = split
    and+ indices = split in
-   Target.{ device = "X"; renderer; arch; interface; indices })
+   Target.{ device = "X"; renderer; arch; interface; indices; props })
   |> Gen.with_pp pp_target
 
 let text t = Format.asprintf "%a" Target.pp t
@@ -132,11 +135,25 @@ let text t = Format.asprintf "%a" Target.pp t
    and from [a:b+X]. *)
 let from_a_b_colon =
   Target.
-    { device = "X"; renderer = ""; arch = ""; interface = "a:b"; indices = "" }
+    {
+      device = "X";
+      renderer = "";
+      arch = "";
+      interface = "a:b";
+      indices = "";
+      props = "";
+    }
 
 let from_a_b =
   Target.
-    { device = "X"; renderer = ""; arch = ""; interface = "a"; indices = "b" }
+    {
+      device = "X";
+      renderer = "";
+      arch = "";
+      interface = "a";
+      indices = "b";
+      props = "";
+    }
 
 let read_as_its_golden cell =
   let input = cell "input" in
@@ -152,6 +169,7 @@ let read_as_its_golden cell =
             arch = cell "arch";
             interface = cell "interface";
             indices = cell "indices";
+            props = cell "props";
           }
         t
 
@@ -186,6 +204,35 @@ let targets =
         ~examples:[ (from_a_b_colon, from_a_b); (from_a_b, from_a_b) ]
         (Gen.pair gen_split gen_split)
         key_tells_apart;
+    ]
+
+(* Devices *)
+
+let devices =
+  group "is_disk_device"
+    [
+      test "is a name that is DISK, in any case, up to a colon; NVME is none"
+        (fun () ->
+          let names =
+            [
+              "DISK";
+              "disk";
+              "DiSk:1";
+              "DISK:a:b";
+              "DISK:";
+              "DISKS";
+              "DISK1";
+              "CPU";
+              "";
+              ":DISK";
+              "AMD:DISK";
+              "NVME";
+              "nvme:0";
+            ]
+          in
+          equal (list string)
+            [ "DISK"; "disk"; "DiSk:1"; "DISK:a:b"; "DISK:" ]
+            (List.filter is_disk_device names));
     ]
 
 (* Integers and lists *)
@@ -1772,6 +1819,7 @@ let () =
     (run "Tolk.Helpers"
        [
          targets;
+         devices;
          integers;
          terminal_text;
          cache_dir_group;

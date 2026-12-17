@@ -3066,7 +3066,7 @@ let empty_like ?dtype ?device:dev u =
 let clone ?device:dev u =
   let dev = match dev with Some d -> Some d | None -> device u in
   (match dev with
-  | Some d when is_disk_device d ->
+  | Some d when Helpers.is_disk_device d ->
       invalid_arg "cannot clone a disk; store into a disk buffer instead"
   | _ -> ());
   let ret = empty_like ?device:dev u in
@@ -3754,8 +3754,14 @@ let rec call_accesses c =
 let program_info_of_sink
     ?(target =
       Helpers.Target.
-        { device = ""; renderer = ""; arch = ""; interface = ""; indices = "" })
-    sink =
+        {
+          device = "";
+          renderer = "";
+          arch = "";
+          interface = "";
+          indices = "";
+          props = "";
+        }) sink =
   let params = ref [] and globals = ref [] and outs = ref [] and ins = ref [] in
   let global_size = Array.make 3 (Int 1)
   and local_size = Array.make 3 (Int 1) in

@@ -29,10 +29,18 @@ module Target = struct
     arch : string;
     interface : string;
     indices : string;
+    props : string;
   }
 
   let empty =
-    { device = ""; renderer = ""; arch = ""; interface = ""; indices = "" }
+    {
+      device = "";
+      renderer = "";
+      arch = "";
+      interface = "";
+      indices = "";
+      props = "";
+    }
 
   let of_string s =
     let too_many sep s =
@@ -60,6 +68,9 @@ module Target = struct
             Ok { t with device = up device; renderer = up renderer }
         | [ device; renderer; arch ] ->
             Ok { t with device = up device; renderer = up renderer; arch }
+        | [ device; renderer; arch; props ] ->
+            Ok
+              { t with device = up device; renderer = up renderer; arch; props }
         | _ -> too_many ':' s)
 
   let join fields =
@@ -73,15 +84,23 @@ module Target = struct
   let pp ppf t =
     let fst = join [ t.interface; t.indices ] in
     if fst <> "" then Format.fprintf ppf "%s+" fst;
-    Format.pp_print_string ppf (join [ t.device; t.renderer; t.arch ])
+    Format.pp_print_string ppf (join [ t.device; t.renderer; t.arch; t.props ])
 
   (* Each field after its length, so that no two targets write alike. *)
-  let key { device; renderer; arch; interface; indices } =
+  let key { device; renderer; arch; interface; indices; props } =
     String.concat ""
       (List.map
          (fun s -> string_of_int (String.length s) ^ ":" ^ s)
-         [ device; renderer; arch; interface; indices ])
+         [ device; renderer; arch; interface; indices; props ])
 end
+
+(* Devices *)
+
+let is_disk_device d =
+  let kind =
+    match String.index_opt d ':' with Some i -> String.sub d 0 i | None -> d
+  in
+  String.equal (String.uppercase_ascii kind) "DISK"
 
 (* Integers and lists *)
 

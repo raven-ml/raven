@@ -14,12 +14,10 @@ below, and that of the settings, which tinygrad keeps in `helpers.py`, is
 
 | Source | Behaviour | Outcome |
 |---|---|---|
-| tinygrad: null/test_helpers.py::TestContextVars::test_initial_value_is_set | a setting starts from its default | Setting › int › starts from its default when its variable is unset |
 | tinygrad: null/test_helpers.py::TestContextVars::test_cannot_recreate | a name is declared once | Setting › constructors › raise on a name declared before, whatever the setting's type and reach |
 | tinygrad: null/test_helpers.py::TestContextVars::test_new_var_inside_context | a declaration inside a context outlives it | Setting › constructors › raise on a name declared inside a context that has ended |
 | tinygrad: null/test_helpers.py::TestContextVars::test_value_across_modules | the registry is one per process, whatever module declares | Setting › constructors › raise on the name of a library setting |
 | tinygrad: null/test_helpers.py::TestContextVars::test_assignment_across_modules | assigning `.value` directly | dropped: a setting has no assignment; only `context` changes its value |
-| tinygrad: null/test_helpers.py::TestContextVars::test_context_assignment | a context binds for its extent | Setting › context › binds a setting for the extent of its function |
 | tinygrad: null/test_helpers.py::TestContextVars::test_unknown_param_to_context | `Context` refuses an unknown name | dropped: a binding holds the setting itself, so an unknown setting cannot be named |
 | tinygrad: null/test_helpers.py::TestContextVars::test_nested_context | nested contexts restore in order | Setting › context › restores nested bindings in order; Setting › context › binds within its extent and restores after it, returned or raised |
 | tinygrad: null/test_helpers.py::TestContextVars::test_decorator | `Context` as a decorator | Setting › context › binds a setting for the extent of its function (`context` takes the function) |
@@ -34,10 +32,11 @@ below, and that of the settings, which tinygrad keeps in `helpers.py`, is
 | tinygrad: null/test_helpers.py::TestRoundUp::test_round_up | `round_up` on negative and positive numbers | Helpers › Integers and lists › round_up keeps a multiple and rounds up a negative number; Helpers › Integers and lists › round_up is the least multiple of a positive amt at least num, as its golden states |
 | tinygrad: null/test_helpers.py::TestCeilDiv::test_int | `ceildiv` on integers | Helpers › Integers and lists › ceildiv rounds num / amt up, as its golden states (`division.golden`) |
 | tinygrad: null/test_helpers.py::TestCeilDiv::test_symbolic, test_symbolic_negative_offset | `ceildiv` on UOps | dropped: `ceildiv` on nodes has no reader among the ported files; `Helpers.ceildiv` is on integers |
+| tinygrad: null/test_helpers.py::TestCeilDiv::test_float | `ceildiv(3, 0.6)` is 5 | dropped: a float `ceildiv` serves `Tensor.arange`, the frontend (README); `Helpers.ceildiv` is on integers |
 | tinygrad: null/test_helpers.py::TestCount (2 tests) | `count` and its pickling | dropped: not ported, a counter reference (README exclusions) |
 | tinygrad: null/test_helpers.py::TestFetch (9 tests) | `fetch` | dropped: url fetch is not ported |
 | tinygrad: null/test_helpers.py::TestFullyFlatten (2 tests) | `fully_flatten` | dropped: not ported, it serves Python's typing (README exclusions) |
-| tinygrad: null/test_helpers.py::TestMemoryview (3 tests) | `from_mv`, `to_mv`, `mv_address` | dropped: the ctypes helpers are not ported (README exclusions) |
+| tinygrad: null/test_helpers.py::TestMemoryview::test_from_mv_to_mv | `from_mv`, `to_mv` | dropped: the ctypes helpers are not ported (README exclusions) |
 | tinygrad: null/test_helpers.py::TestGetShape (2 tests) | `get_shape` | dropped: not ported (README exclusions) |
 | tinygrad: null/test_helpers.py::TestPolyN (2 tests) | `polyN` | dropped: it lives with the symbolic integer type in `Ops` (README exclusions) |
 | tinygrad: null/test_helpers.py::TestTimeToStr (7 tests) | `time_to_str` units, boundaries and width | Helpers › Terminal text › time_to_str writes each duration as its golden states (`durations.golden`, every input of the class) |

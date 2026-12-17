@@ -2096,7 +2096,7 @@ let launch_device facts e taken =
     | [ d ]
       when f.constant_sizes
            && List.for_all (fun b -> device b <> None) taken
-           && not (is_disk_device d) ->
+           && not (Helpers.is_disk_device d) ->
         Some (d, f)
     | _ -> None
 
@@ -2144,7 +2144,10 @@ let own_storage ~fixed entries =
   let own b us =
     (not (Tbl.mem fixed b))
     && (match us with [ i ] -> not (loops entries.(i)) | _ -> true)
-    && match device b with Some d -> not (is_disk_device d) | None -> false
+    &&
+    match device b with
+    | Some d -> not (Helpers.is_disk_device d)
+    | None -> false
   in
   let uses = Tbl.create n in
   Tbl.iter (fun b us -> if own b us then Tbl.replace uses b us) takers;

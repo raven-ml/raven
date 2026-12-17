@@ -132,9 +132,9 @@ a source (`uop/upat.py` `_get_clause`).
     call a later one; the elementwise ones, which patterns share with
     nodes, are one functor applied to both;
   - the small types that `ops` and `spec` name from later files
-    (`Estimates`, `BufferizeOpts`), and `device.py`'s `is_disk_device`, are
-    defined in the earliest module that needs them; `Opt`, whose file
-    depends on nothing, stays in its own module;
+    (`Estimates`, `BufferizeOpts`) are defined in the earliest module that
+    needs them; `Opt`, whose file depends on nothing, stays in its own
+    module;
   - `spec.py`'s imports of `codegen.opt`, `schedule.rangeify` and
     `renderer` serve only `pyrender_globals`, which is not ported (see the
     README), so they need no break;
@@ -292,18 +292,24 @@ a source (`uop/upat.py` `_get_clause`).
 ## D6. Devices are named, never parsed
 
 - **tinygrad:** `device.py` `_Device._canonicalize`, `_Device.get_class`,
-  `Compiled.__init__`, `Compiled._select_iface` (device strings split at `:`).
-- **tolk:** `Device.renderers`, `Device.renderer`.
+  `Compiled.__init__`, `Compiled._select_iface` (device strings split at
+  `:`); `helpers.py` `canonicalize_device_name` and `canonicalize_device`
+  (the kind upper-cased and a `:0` dropped, read by `uop/ops.py`
+  `empty_like` and `clone`) and `is_disk_device` (`DISK` or `NVME`).
+- **tolk:** `Device.renderers`, `Device.renderer`; `Helpers.is_disk_device`.
 - **Differs:** the caller gives a target, whose device is a kind and whose
   `arch` is the device's; tolk picks the renderer and compiler from the
-  target and never parses the name, but for one exception: a name starting
-  with `DISK` is a disk, as tinygrad reserves it and rig names its disk
-  device (`Ops.on_disk`, `is_disk_device`, `copy_to_device`, `clone`).
+  target and never parses or rewrites the name, but for one exception: a
+  name whose kind is `DISK` is a disk, as tinygrad reserves it and rig
+  names its disk device (`Ops.on_disk`, `Helpers.is_disk_device`,
+  `copy_to_device`, `clone`). A name of kind `NVME`, a disk to tinygrad,
+  names no rig device and is no disk.
 - **Reason:** (c).
 - **Pinned by:** for targets, `Tolk.Device › renderer › raises on a name
   that is no device, naming it` and `Tolk.Device › renderer › is each
   target's renderer or error as its golden states › renderers.golden`; for
-  the disk, `Tolk.Ops › on_disk › is true of a node on a
+  the disk, `Tolk.Helpers › is_disk_device › is a name that is DISK, in any
+  case, up to a colon; NVME is none`, `Tolk.Ops › on_disk › is true of a node on a
   disk device`, `Tolk.Ops › copy_to_device › raises for a disk or a weak
   type` and `Tolk.Shape › storage › clone raises for a disk, named in any
   case`.
@@ -320,7 +326,8 @@ stamps nothing (D146).
   database of pickled values, keyed by strings, integers or dictionaries of
   columns), `diskcache_clear`.
 - **tolk:** `Helpers.Diskcache`; `Diskcache.generation`, `Diskcache.renew`
-  and `Diskcache.clear`.
+  and `Diskcache.clear`; `Diskcache.read`, `Helpers.open_owned` and
+  `Helpers.safe_dir`.
 - **Differs:** keys and values are strings, which callers encode. Each entry
   is a file under `CACHEDB`, a directory, written aside and renamed into
   place, holding the digest of its key and value: an entry damaged on disk
@@ -331,16 +338,23 @@ stamps nothing (D146).
   removes the old files. A tolk
   from before generations reads an entry of one as a write in progress: its
   clear and trim remove it only once an hour old, and its trim does not
-  count it.
-- **Reason:** (a). OCaml has no pickle: a cache returning any type would be
-  `Marshal`, which crashes when a rebuilt program reads a value of a changed
-  type. Without an SQLite transaction, writing aside and renaming keeps an
-  entry whole when a writer crashes or races another, and the digest keeps a
-  changed byte from running as another kernel. Without SQLite's drop, a clear
-  that removes files one by one orders against no call: tinygrad's
-  (`diskcache_clear`) drops the tables one by one, each drop committed on its
-  own, so a reader between two drops sees one table cleared and another not.
-  A generation per table would cost what one costs while promising less.
+  count it. An entry reads only from a regular file, itself no link, that is
+  this user's and no other user can write (where the system has owners and
+  modes; on Windows only that it is a regular file), and only under the table,
+  version, generation and key it was written for; any other reads as none.
+  tinygrad reads every row of the database whoever wrote it.
+- **Reason:** (a) and (e). OCaml has no pickle: a cache returning any type
+  would be `Marshal`, which crashes when a rebuilt program reads a value of
+  a changed type. Without an SQLite transaction, writing aside and renaming
+  keeps an entry whole when a writer crashes or races another, and the
+  digest keeps a changed byte from running as another kernel. Without
+  SQLite's drop, a clear that removes files one by one orders against no
+  call: tinygrad's (`diskcache_clear`) drops the tables one by one, each
+  drop committed on its own, so a reader between two drops sees one table
+  cleared and another not. A generation per table would cost what one costs
+  while promising less. The tables hold binaries tolk runs and programs it
+  reads back unchecked, so an entry another user planted in a shared cache
+  ran their code as this user or gave wrong numbers (e).
 - **Pinned by:** `Tolk.Helpers › Diskcache › get reads back any key and
   value put`, `Tolk.Helpers › Diskcache › behaves as a table of entries per
   table`, `› a put and a get on another domain come before or after a
@@ -348,7 +362,11 @@ stamps nothing (D146).
   clear` and `Tolk.Helpers › Diskcache › behaves as a table of entries on
   two domains, whatever the order of the calls`, which run with `CACHEDB`
   set, as dune runs them, and `Tolk.Graph › cached › an entry
-  that does not read is made anew`.
+  that does not read is made anew`; for what an entry reads from,
+  `Tolk.Helpers › open_owned` (every test) and `Tolk.Helpers › Diskcache ›
+  an entry reached through a link reads as none`, `› an entry moved from
+  another key reads as none`, `› an entry moved from another table reads as
+  none` and `› an entry from before a clear reads as none`.
 
 ## D9. Narrow float conversions are IEEE conversions
 
@@ -721,10 +739,6 @@ multi-device is out of scope, see README.
     allows; a sum of `-0.` terms computed as `-0. * n` is `+0.` once the
     lowering adds `+0.` to every float sum's result, which the `x + 0` fold
     keeps.
-  - **Transcendental polynomials.** tinygrad: `helpers.py` (`polyN`, from
-    `0.0`). tolk: `Transcendental.poly_n`. A polynomial starts from its
-    first coefficient, so the decompositions do not rely on the float folds
-    of `0. * x` and `x + 0` to be what tinygrad renders.
   - **Tensor-core accumulators.** tinygrad: `codegen/__init__.py`
     (`pm_wmma_add`, which adds the running sum to a WMMA's accumulator
     operand). tolk: `Codegen.wmma_accumulate`, which the fold at the reduce
@@ -771,7 +785,6 @@ multi-device is out of scope, see README.
     lifted past a parameter is +0. where it is false`, and
     `Tolk.Simplify › pm_reduce_collapse › a float product by a comparison
     cast from a boolean is no selection`;
-  - transcendental polynomials: the `Tolk.Transcendental` goldens;
   - tensor-core accumulators: the sources of every tensor core,
     `Tolk.Cstyle › render › writes each recorded kernel as its golden states › metal_tc_*`, `hip_tc_*` and
     `metal_matmul`; `Tolk.Codegen › tensor-core accumulators › the running
@@ -1654,10 +1667,11 @@ rule, its reason and its pins.
 ## D63. Programs and schedules are kept on disk
 
 - **tinygrad:** `codegen/__init__.py` `to_program_config`, `to_program_key`
-  and `to_program_cache` (a dictionary of the process); `schedule/__init__.py`
-  `lower_sink_to_linear`'s schedule cache (on disk only from `SCACHE=2`);
-  `helpers.py` `SCACHE` (`1` by default); `codegen/opt/postrange.py`
-  `Scheduler.get_optimized_ast` (a kernel's name, coloured).
+  and `to_program_cache` (a dictionary of the process), and
+  `lower_sink_to_linear`'s schedule cache (`schedule_config`; on disk from
+  `SCACHE=2`); `helpers.py` `SCACHE` (`2` by default);
+  `codegen/opt/postrange.py` `Scheduler.get_optimized_ast` (a kernel's name,
+  coloured).
 - **tolk:** `Codegen.program_key`, `Codegen.kept` and
   `Codegen.made_program`; `Schedule.in_order`, `Schedule.schedule_key` and
   `Schedule.lower_sink_to_linear`; `Graph.cached`;
@@ -1665,12 +1679,13 @@ rule, its reason and its pins.
   default), `Setting.shaping` and `Setting.cc`; and `lib/dune`'s rule for
   `source_digest.ml`, written by `tools/source_digest.ml`.
 - **Differs:**
-  - The program `to_program` makes of a kernel, up to its source, and by
-    default the schedule `lower_sink_to_linear` makes of a function, are put
-    in the disk cache (tables `to_program` and `schedule_cache`) as their
-    graphs' text (`Graph`), and a later process reads them back. A program
-    read back takes its binary from its compiler's table, under its source.
-    `SCACHE=1` keeps schedules in memory only, as tinygrad's default does.
+  - The program `to_program` makes of a kernel, up to its source, is put in
+    the disk cache (table `to_program`) as its graph's text (`Graph`), and a
+    later process reads it back; tinygrad keeps it in memory. A program read
+    back takes its binary from its compiler's table, under its source. The
+    schedule `lower_sink_to_linear` makes of a function is kept on disk by
+    default as tinygrad's is, as its graph's text (table `schedule_cache`);
+    `SCACHE=1` keeps it in memory only.
   - Each key is the kernel or function, a function with its ranges and its
     storage replaced by placeholders numbered in order (the schedule is kept
     with the same placeholders and given back each function's own); for
@@ -1685,10 +1700,10 @@ rule, its reason and its pins.
     reaches output (`Setting.shaping`), one declared later by tolk or its
     caller included; a setting of the process alone, such as `DEBUG`,
     `PARALLEL` or `CC`, is not. One key serves memory and disk, so a setting
-    changed by `context` makes the result again, where tinygrad's in-memory
-    keys leave out `TUPLE_ORDER` and, for schedules, every setting. The compile
-    cache's table names the compiler `CC` runs, where tinygrad's names Clang
-    alone.
+    changed by `context` makes the result again. tinygrad's keys take the
+    settings `to_program_config` and `schedule_config` list, and its
+    in-memory keys leave out `TUPLE_ORDER`. The compile cache's table names
+    the compiler `CC` runs, where tinygrad's names Clang alone.
   - An entry that does not read as a program or a schedule is a miss, and is
     replaced. The program of a kernel that asks for a beam search is not kept.
     A kernel's name holds no colour, where tinygrad colours it unless
@@ -2828,7 +2843,11 @@ gate read a set; merged into D93.
   (`Rig.capability`), and its `arch`, or the host's CPU target.
   `Device.renderer` takes the target and renders for it with the renderer
   of its kind. `Helpers.Target` keeps the record and its syntax, which tests
-  and the goldens' generator write. A host compiles for its `Rig.arch`: on
+  and the goldens' generator write. `Tolk_engine.target` leaves `props`
+  empty: tinygrad's `Device.target_for` fills them from the device it opens,
+  and only parts tolk does not port read them: the runtime, the command
+  queues (`codegen/hcq2.py` and the `hcq` renderer of
+  `Device.renderer_for`) and viz. A host compiles for its `Rig.arch`: on
   x86-64 its psABI level, such as `x86_64,x86-64-v3`, and on arm64
   `generic` with the features its arch names, as in `arm64,generic,fp16`;
   this machine's host also tunes for its processor, as in
@@ -8242,7 +8261,8 @@ into D342, which holds its rule, its reason and its pins.
 
 - **tinygrad:** `helpers.py` `_get_cpu_count` (the CPUs of the process's
   affinity, at most the quota of `/sys/fs/cgroup/cpu.max` rounded down) and
-  `PARALLEL`'s default, divided among pytest-xdist's workers.
+  `PARALLEL`'s default, divided among pytest-xdist's workers, and `0` where
+  that share is one CPU.
 - **tolk:** `Setting.parallel`'s default and `Setting.cpu_count`, which
   reads `Rig_pool.cores` of `rig.pool`.
 - **Differs:** `PARALLEL` defaults to the count rig's host pool sizes its
@@ -8252,7 +8272,9 @@ into D342, which holds its rule, its reason and its pins.
   macOS rig counts the physical
   cores, where tinygrad counts the logical CPUs. tinygrad reads the quota of
   the mount's root cgroup alone and rounds it down. tolk has no pytest-xdist
-  to divide by.
+  to divide by. On one core the default is `1`, which compiles on the calling
+  domain alone, as `0` does, and as tinygrad's `0` compiles in its own
+  process.
 - **Reason:** (c): compiles and rig's host launches share the host's cores,
   so one count, kept in rig's pool, bounds both. A process in a cgroup below
   the root, as each systemd scope or slice is, keeps its quota there, which

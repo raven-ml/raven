@@ -6013,7 +6013,14 @@ let refuses_a_moving_flag () =
    compiler, gives the one kernel of [sink]'s schedule on the host. *)
 let lane_source (device, renderer, arch) sink =
   let target =
-    { Helpers.Target.device; renderer; arch; interface = ""; indices = "" }
+    {
+      Helpers.Target.device;
+      renderer;
+      arch;
+      interface = "";
+      indices = "";
+      props = "";
+    }
   in
   let linear, _ = Schedule.create_linear_with_vars ~cores:Cores.host sink in
   match Ops.src linear with

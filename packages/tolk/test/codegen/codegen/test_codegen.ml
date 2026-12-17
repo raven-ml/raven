@@ -30,7 +30,14 @@ let source prg =
 (* Targets *)
 
 let target device renderer arch =
-  { Helpers.Target.device; renderer; arch; interface = ""; indices = "" }
+  {
+    Helpers.Target.device;
+    renderer;
+    arch;
+    interface = "";
+    indices = "";
+    props = "";
+  }
 
 (* The goldens record no binary: a program's binary is its source's bytes. *)
 let uncompiled = Renderer.Compiler.v Fun.id

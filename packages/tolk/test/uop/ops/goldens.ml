@@ -417,6 +417,7 @@ let reprs () =
                    arch = "";
                    interface = "";
                    indices = "";
+                   props = "";
                  };
              })
         Op.Program );

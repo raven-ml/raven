@@ -83,6 +83,7 @@ let target =
     arch = "x86_64,x86-64";
     interface = "";
     indices = "";
+    props = "";
   }
 
 let renderer =

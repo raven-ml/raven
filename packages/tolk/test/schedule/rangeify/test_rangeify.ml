@@ -673,6 +673,7 @@ let sm_89_cores () =
       arch = "sm_89";
       interface = "";
       indices = "";
+      props = "";
     }
   in
   [ (cuda, Heuristic.cores (Cstyle.without_compiler target)) ]

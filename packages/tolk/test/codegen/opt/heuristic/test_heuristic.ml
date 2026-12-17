@@ -1611,7 +1611,14 @@ let passes_or_core =
      the renderers of the table above do not state. *)
   let gpu renderer device arch =
     Cstyle.without_compiler
-      { Helpers.Target.device; renderer; arch; interface = ""; indices = "" }
+      {
+        Helpers.Target.device;
+        renderer;
+        arch;
+        interface = "";
+        indices = "";
+        props = "";
+      }
   in
   let sm_89 = gpu "CUDA" "CUDA" "sm_89"
   and sm_86 = gpu "CUDA" "CUDA" "sm_86"
@@ -1653,8 +1660,14 @@ let passes_or_core =
 let grouped_tiles =
   let gpu arch =
     Cstyle.without_compiler
-      { Helpers.Target.device = "CUDA"; renderer = "CUDA"; arch; interface = "";
-        indices = "" }
+      {
+        Helpers.Target.device = "CUDA";
+        renderer = "CUDA";
+        arch;
+        interface = "";
+        indices = "";
+        props = "";
+      }
   in
   cases "a staged core's workgroups start in groups along its slower axis"
     ~id:(fun (name, _, _, _, _, _) -> name)
@@ -1699,8 +1712,14 @@ let passes_unstaged =
         K.v
           (dense 32 16384 4096)
           (Cstyle.without_compiler
-             { Helpers.Target.device = "CUDA"; renderer = "CUDA"; arch = "sm_89";
-               interface = ""; indices = "" })
+             {
+               Helpers.Target.device = "CUDA";
+               renderer = "CUDA";
+               arch = "sm_89";
+               interface = "";
+               indices = "";
+               props = "";
+             })
       in
       K.convert_loop_to_global s;
       shows "streamed" streams
@@ -1714,8 +1733,14 @@ let passes_unstaged =
    it where the matrix is bfloat16, and none where it is float32. *)
 let relu_product =
   let sm_89 =
-    { Helpers.Target.device = "CUDA"; renderer = "CUDA"; arch = "sm_89";
-      interface = ""; indices = "" }
+    {
+      Helpers.Target.device = "CUDA";
+      renderer = "CUDA";
+      arch = "sm_89";
+      interface = "";
+      indices = "";
+      props = "";
+    }
   in
   let core = function Opt.Tc _ -> true | _ -> false in
   cases "a product of ReLU of bfloat16 values is not streamed"
@@ -1744,8 +1769,14 @@ let affine_staged =
     Renderer.with_compiler
       (Renderer.Compiler.v Fun.id)
       (Cstyle.without_compiler
-         { Helpers.Target.device = "CUDA"; renderer = "CUDA"; arch = "sm_89";
-           interface = ""; indices = "" })
+         {
+           Helpers.Target.device = "CUDA";
+           renderer = "CUDA";
+           arch = "sm_89";
+           interface = "";
+           indices = "";
+           props = "";
+         })
   in
   (* The types of the workgroup's copies [prg] allocates. *)
   let copies prg =
@@ -1788,8 +1819,14 @@ let affine_staged =
    At [TC_OPT=0] only extents the tile divides take a core. *)
 let padded_cores =
   let sm_89 =
-    { Helpers.Target.device = "CUDA"; renderer = "CUDA"; arch = "sm_89";
-      interface = ""; indices = "" }
+    {
+      Helpers.Target.device = "CUDA";
+      renderer = "CUDA";
+      arch = "sm_89";
+      interface = "";
+      indices = "";
+      props = "";
+    }
   in
   let core = function Opt.Tc _ -> true | _ -> false in
   cases "a core pads what its tile does not divide, within a bound"
@@ -1821,7 +1858,14 @@ let padded_cores =
 let one_tile_of_n =
   let gpu device renderer arch =
     Cstyle.without_compiler
-      { Helpers.Target.device; renderer; arch; interface = ""; indices = "" }
+      {
+        Helpers.Target.device;
+        renderer;
+        arch;
+        interface = "";
+        indices = "";
+        props = "";
+      }
   in
   let sm_89 = gpu "CUDA" "CUDA" "sm_89"
   and gfx1201 = gpu "AMD" "HIP" "gfx1201" in
@@ -2200,8 +2244,14 @@ let untiled_kernel ~scaled b rows cols depth =
 let untiled_loads =
   let sm_89 =
     Cstyle.without_compiler
-      { Helpers.Target.device = "CUDA"; renderer = "CUDA"; arch = "sm_89";
-        interface = ""; indices = "" }
+      {
+        Helpers.Target.device = "CUDA";
+        renderer = "CUDA";
+        arch = "sm_89";
+        interface = "";
+        indices = "";
+        props = "";
+      }
   in
   cases "a computed operand's untiled loads stay loads only where fewer"
     ~id:(fun (name, _, _, _, _) -> name)
@@ -2229,8 +2279,14 @@ let untiled_loads =
 let prefill_unstaged =
   let sm_89 =
     Cstyle.without_compiler
-      { Helpers.Target.device = "CUDA"; renderer = "CUDA"; arch = "sm_89";
-        interface = ""; indices = "" }
+      {
+        Helpers.Target.device = "CUDA";
+        renderer = "CUDA";
+        arch = "sm_89";
+        interface = "";
+        indices = "";
+        props = "";
+      }
   in
   let opt = Testable.make ~pp:Opt.pp ~equal:Opt.equal in
   cases "a recorded prefill's gathered rows keep the unstaged splits"
@@ -2272,8 +2328,14 @@ let loop_trips o =
 let partial_trips =
   let cuda arch =
     Cstyle.without_compiler
-      { Helpers.Target.device = "CUDA"; renderer = "CUDA"; arch;
-        interface = ""; indices = "" }
+      {
+        Helpers.Target.device = "CUDA";
+        renderer = "CUDA";
+        arch;
+        interface = "";
+        indices = "";
+        props = "";
+      }
   in
   cases "a partial form's trip takes its block whole"
     ~id:fst
@@ -2907,6 +2969,7 @@ let sm_89 =
          arch = "sm_89";
          interface = "";
          indices = "";
+         props = "";
        })
 
 (* sm_75's renderer, which copies nothing asynchronously. *)
@@ -2919,6 +2982,7 @@ let sm_75 =
          arch = "sm_75";
          interface = "";
          indices = "";
+         props = "";
        })
 
 (* gfx942's renderer, a CDNA part whose workgroup shares 64 KiB. *)
@@ -3371,6 +3435,7 @@ let clang_avx2 =
             arch = "x86_64,x86-64-v3";
             interface = "";
             indices = "";
+            props = "";
           }))
 
 (* [k] as the hand-coded optimisations give it for Clang on AVX2, which computes
@@ -3919,6 +3984,7 @@ let metal_floor =
             arch = "Apple7";
             interface = "";
             indices = "";
+            props = "";
           }
       in
       let differs = ref [] in

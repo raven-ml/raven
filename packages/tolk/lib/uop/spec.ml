@@ -463,7 +463,7 @@ let tensor : t =
            "copy" (fun copy ->
              match arg copy with
              | Device d ->
-                 (not (is_disk_device d))
+                 (not (Helpers.is_disk_device d))
                  && List.compare_length_with (src copy) 1 = 0
              | _ -> false);
          accept

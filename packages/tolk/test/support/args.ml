@@ -265,6 +265,7 @@ let target_fields =
     ("arch", few [ ""; "sm_89" ], fun t arch -> { t with arch });
     ("interface", few [ ""; "a"; "a:b" ], fun t interface -> { t with interface });
     ("indices", few [ ""; "b" ], fun t indices -> { t with indices });
+    ("props", few [ ""; "xccs=2,se=4" ], fun t props -> { t with props });
   ]
 
 let program =
@@ -272,7 +273,14 @@ let program =
     field ?eq ("program." ^ name) g (fun (p : Ops.program_info) v -> set p v)
   in
   let no_target : Helpers.Target.t =
-    { device = ""; renderer = ""; arch = ""; interface = ""; indices = "" }
+    {
+      device = "";
+      renderer = "";
+      arch = "";
+      interface = "";
+      indices = "";
+      props = "";
+    }
   in
   let target =
     List.fold_left

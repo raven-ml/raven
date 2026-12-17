@@ -26,7 +26,14 @@ let lacks ?msg sub src =
 (* Targets *)
 
 let target device renderer arch =
-  { Helpers.Target.device; renderer; arch; interface = ""; indices = "" }
+  {
+    Helpers.Target.device;
+    renderer;
+    arch;
+    interface = "";
+    indices = "";
+    props = "";
+  }
 
 (* A target's renderer, made without its toolchain: it renders on any
    machine. *)

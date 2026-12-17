@@ -133,6 +133,7 @@ let target arch =
     arch;
     interface = "";
     indices = "";
+    props = "";
   }
 
 let rendered arch name = (Cstyle.clang (target arch)).render (kernel name)

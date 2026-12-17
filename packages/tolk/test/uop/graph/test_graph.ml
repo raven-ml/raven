@@ -41,6 +41,7 @@ let program =
                arch = "";
                interface = "";
                indices = "";
+               props = "";
              };
          })
     Program

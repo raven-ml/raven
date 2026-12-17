@@ -629,8 +629,8 @@ let kernel_info : Ops.kernel_info codec =
   |> finish
 
 let target : Helpers.Target.t codec =
-  let make device renderer arch interface indices : Helpers.Target.t =
-    { device; renderer; arch; interface; indices }
+  let make device renderer arch interface indices props : Helpers.Target.t =
+    { device; renderer; arch; interface; indices; props }
   in
   let get (f : Helpers.Target.t -> _) = f in
   record "Target" make
@@ -639,6 +639,7 @@ let target : Helpers.Target.t codec =
   |> field "arch" ~default:"" str (get (fun t -> t.arch))
   |> field "interface" ~default:"" str (get (fun t -> t.interface))
   |> field "indices" ~default:"" str (get (fun t -> t.indices))
+  |> field "props" ~default:"" str (get (fun t -> t.props))
   |> finish
 
 let program_info : Ops.program_info codec =

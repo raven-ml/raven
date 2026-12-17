@@ -13,8 +13,8 @@
 (** Compilation targets.
 
     A target selects, for one device, the renderer that generates its code, the
-    architecture to generate for, and the interface and device indices to open
-    it with. Empty fields are unspecified. *)
+    architecture to generate for, the interface and device indices to open it
+    with, and the device's properties. Empty fields are unspecified. *)
 module Target : sig
   type t = {
     device : string;  (** The device, e.g. ["AMD"]. *)
@@ -22,15 +22,18 @@ module Target : sig
     arch : string;  (** The architecture, e.g. ["gfx1100"]. *)
     interface : string;  (** The interface opening the device. *)
     indices : string;  (** The indices of the devices to open. *)
+    props : string;
+        (** The device's properties, [KEY=VALUE] pairs separated by [,], e.g.
+            ["xccs=2,se=4"]. Code generation reads none of them. *)
   }
   (** The type for targets. *)
 
   val of_string : string -> (t, string) result
   (** [of_string s] reads [s], written
-      [[INTERFACE[:INDICES]+]DEVICE[:RENDERER[:ARCH]]]. [DEVICE] and [RENDERER]
-      are uppercased; the other fields are kept as written. It is an error if
-      [s] has more than one [+], naming [s], or if the part after the [+] has
-      more than two [:], naming that part. *)
+      [[INTERFACE[:INDICES]+]DEVICE[:RENDERER[:ARCH[:PROPS]]]]. [DEVICE] and
+      [RENDERER] are uppercased; the other fields are kept as written. It is an
+      error if [s] has more than one [+], naming [s], or if the part after the
+      [+] has more than three [:], naming that part. *)
 
   val pp : Format.formatter -> t -> unit
   (** [pp] formats a target in the text {!of_string} reads, without trailing
@@ -42,6 +45,12 @@ module Target : sig
   (** [key t] is a text of [t]'s fields, different for different targets, for
       the keys of what is compiled for a target. *)
 end
+
+(** {1:devices Devices} *)
+
+val is_disk_device : string -> bool
+(** [is_disk_device d] is [true] iff the device named [d] is a disk: its name,
+    up to its first [:], is [DISK] in any case. *)
 
 (** {1:lists Integers and lists}
 

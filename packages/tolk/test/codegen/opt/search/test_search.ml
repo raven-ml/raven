@@ -17,6 +17,7 @@ let renderer_of_row cell =
       arch = cell "arch";
       interface = "";
       indices = "";
+      props = "";
     }
 
 let renderers =
@@ -1781,6 +1782,7 @@ let another_arch () =
       arch = "x86_64,znver2";
       interface = "";
       indices = "";
+      props = "";
     }
 
 (* [r] under another name, a renderer of its target alike. *)

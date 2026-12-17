@@ -1354,6 +1354,7 @@ let cores_taken =
         arch = "";
         interface = "";
         indices = "";
+        props = "";
       }
     in
     let r = Renderer.v ~tensor_cores:Tc.cuda_sm89 target in

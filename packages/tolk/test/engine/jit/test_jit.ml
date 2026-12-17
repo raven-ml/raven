@@ -187,6 +187,7 @@ let recorded_target =
     arch = "x86_64,x86-64";
     interface = "";
     indices = "";
+    props = "";
   }
 
 (* The variables a capture binds, with their values. *)

@@ -103,30 +103,6 @@ let pp_devices =
         (fun (name, literal) -> equal string literal (str Ops.pp_device name));
     ]
 
-let disk_devices =
-  group "is_disk_device"
-    [
-      test "is a name that is DISK, in any case, up to a colon" (fun () ->
-          let names =
-            [
-              "DISK";
-              "disk";
-              "DiSk:1";
-              "DISK:a:b";
-              "DISK:";
-              "DISKS";
-              "DISK1";
-              "CPU";
-              "";
-              ":DISK";
-              "AMD:DISK";
-            ]
-          in
-          equal (list string)
-            [ "DISK"; "disk"; "DiSk:1"; "DISK:a:b"; "DISK:" ]
-            (List.filter Ops.is_disk_device names));
-    ]
-
 (* Arguments *)
 
 (* A parameter's argument, compared field by field: the defaults hold no node or
@@ -1100,7 +1076,14 @@ let keys =
           let program ?(params = []) ?(interface = "") ?(indices = "") () =
             let one = [ Ops.Int 1; Int 1; Int 1 ] in
             let target : Helpers.Target.t =
-              { device = "CPU"; renderer = ""; arch = ""; interface; indices }
+              {
+                device = "CPU";
+                renderer = "";
+                arch = "";
+                interface;
+                indices;
+                props = "";
+              }
             in
             Ops.v
               ~arg:
@@ -1158,6 +1141,7 @@ let keys =
                 arch = "";
                 interface = "";
                 indices = "";
+                props = "";
               }
             in
             Ops.v
@@ -1199,7 +1183,7 @@ let keys =
                  eb363ac769fdc651933d7b5640d4920c7bf1dbbca829636c5b18b9666aac7989
                  599e85b510a09e4770127f849799cf1990ac380aa47e1829cf118dfe11b6b099
                  ea3532c23bcdd1689917ab0028975ef26657e497324035bc4f4bb01ff0205b31
-                 a200be1facbc06e2fa9a3b70ef1d161c2be00e21a4f76f4495f0b4b8f3141c50
+                 f97a4319e784f13712b2da244ad74100211d887a6fe8ea235c8c810bf48104f6
                  3680dd1b3a615c5757863647c9cf106f52a813ed6e49edb3a8449987435c3c1d
                |});
     ]
@@ -2165,7 +2149,6 @@ let groups =
   [
     axis_type_group;
     pp_devices;
-    disk_devices;
     params;
     estimates;
     kernel_infos;

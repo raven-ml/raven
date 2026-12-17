@@ -192,6 +192,7 @@ let on device =
     arch = "";
     interface = "";
     indices = "";
+    props = "";
   }
 
 (* Renderers *)

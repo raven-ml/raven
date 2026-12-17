@@ -54,7 +54,10 @@ let buffers si =
 
 let can_plan held b =
   (not (Tbl.mem held b))
-  && match device b with Some d -> not (is_disk_device d) | None -> true
+  &&
+  match device b with
+  | Some d -> not (Helpers.is_disk_device d)
+  | None -> true
 
 let storage_ops = Op.Set.of_list Op.[ Buffer; Alloc; Param ]
 

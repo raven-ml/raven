@@ -19,7 +19,14 @@ let counts ops lds mem : Ops.estimates =
 (* Targets *)
 
 let target ?(arch = "x86_64,x86-64") device renderer =
-  { Helpers.Target.device; renderer; arch; interface = ""; indices = "" }
+  {
+    Helpers.Target.device;
+    renderer;
+    arch;
+    interface = "";
+    indices = "";
+    props = "";
+  }
 
 let clang = target "CPU" ""
 

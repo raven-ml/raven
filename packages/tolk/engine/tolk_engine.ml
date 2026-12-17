@@ -23,7 +23,14 @@ let vendor d =
 
 (* The target of a device kind, which names no interface and no indices. *)
 let of_kind ?(renderer = "") ?(arch = "") device =
-  { Helpers.Target.device; renderer; arch; interface = ""; indices = "" }
+  {
+    Helpers.Target.device;
+    renderer;
+    arch;
+    interface = "";
+    indices = "";
+    props = "";
+  }
 
 (* A host compiles for its arch: on x86-64 its level, which Clang takes as its
    processor, and on arm64 its base architecture, Clang's [generic], with the

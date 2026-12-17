@@ -112,17 +112,14 @@ end
 
 (** {1:devices Devices} *)
 
-(** The type for devices. Devices are named by the caller, such as ["CPU"] or
-    ["AMD:1"]; only a name starting with ["DISK"] has a meaning here, a disk. *)
 type device = string
+(** The type for devices. Devices are named by the caller, such as ["CPU"] or
+    ["AMD:1"]; only a disk's name has a meaning here
+    ({!Helpers.is_disk_device}). *)
 
 val pp_device : Format.formatter -> device -> unit
 (** [pp_device] formats a device as the literal of its name, as {!pp_arg} writes
     a string: ['CPU']. *)
-
-val is_disk_device : device -> bool
-(** [is_disk_device d] is [true] iff [d] is a disk: its name, up to its first
-    [:], is [DISK] in any case. *)
 
 (** {1:sint Symbolic integers} *)
 

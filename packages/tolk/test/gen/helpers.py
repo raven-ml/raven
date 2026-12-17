@@ -55,7 +55,8 @@ TARGETS = [
     "", "AMD", "amd", "AMD:LLVM", ":LLVM", "AMD::gfx1100", "AMD:LLVM:gfx1100", "::gfx1100", "amd:llvm:GFX1100",
     "USB+", "USB+AMD", "usb+amd", "PCI:0+AMD", ":0+AMD", "PCI:0,1+AMD", "remote:host:2+nv:cuda:sm_89", "cpu::",
     "+nv:cuda:", "PCI:+", ":0,2+nv", "::Apple7", "AMD:", "AMD::", "a:b:+X", "PCI+NV+CUDA", "a+b+", "++",
-    "CPU:CLANG:arm64:extra", ":::", "PCI:0+AMD:LLVM:gfx1100:x",
+    "CPU:CLANG:arm64:extra", ":::", "PCI:0+AMD:LLVM:gfx1100:x", "AMD:LLVM:gfx1100:xccs=2,se=4", "amd:::Copy=0",
+    "PCI:0+AMD:::copy=0", "AMD:LLVM:gfx1100:", "AMD:::", "AMD:LLVM:gfx1100:x:y", "::::",
 ]
 
 
@@ -65,13 +66,13 @@ def fields(s):
     try:
         t = Target.parse(s)
     except RuntimeError as e:
-        return ("RuntimeError",) * 6 + (re.search(r": '(.*)'$", str(e)).group(1),)
-    return (t.device, t.renderer, t.arch, t.interface, t.indices, repr(t), "")
+        return ("RuntimeError",) * 7 + (re.search(r": '(.*)'$", str(e)).group(1),)
+    return (t.device, t.renderer, t.arch, t.interface, t.indices, t.props, repr(t), "")
 
 
 @table
 def targets():
-    return ["input", "device", "renderer", "arch", "interface", "indices", "to_string", "names"], [
+    return ["input", "device", "renderer", "arch", "interface", "indices", "props", "to_string", "names"], [
         (s, *fields(s)) for s in TARGETS]
 
 
