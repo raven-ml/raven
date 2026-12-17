@@ -1379,15 +1379,15 @@ let pace_bound ?(f = 0) live =
 (* The cycles a count of [cycles_per_mib] spans. *)
 let counted_cycles = 4
 
-(* Major cycles per MiB of dropped buffers of a MiB on [d], the host by default,
-   each promoted, from a compacted heap beside [small_heap_limit] live words and
-   [live] bytes of buffers held live, 0 by default. The runtime estimates a
-   cycle's work from the heap's size, as if [space_overhead] said its live
-   share, and a cycle does the work of its live blocks only: a heap that earlier
-   tests left mostly free ends cycles sooner. One of 2 million words, a 64th of
-   them live, ended one per two buffers on the M1 Max. Compacted, the heap holds
-   its live blocks alone. The live words keep the least work from dominating a
-   cycle, which would hide a pace too fast.
+(* Major cycles per MiB of dropped buffers of [size] bytes, a MiB by default, on
+   [d], the host by default, each MiB of them promoted, from a compacted heap
+   beside [small_heap_limit] live words and [live] bytes of buffers held live, 0
+   by default. The runtime estimates a cycle's work from the heap's size, as if
+   [space_overhead] said its live share, and a cycle does the work of its live
+   blocks only: a heap that earlier tests left mostly free ends cycles sooner.
+   One of 2 million words, a 64th of them live, ended one per two buffers on the
+   M1 Max. Compacted, the heap holds its live blocks alone. The live words keep
+   the least work from dominating a cycle, which would hide a pace too fast.
 
    The count runs from the end of one cycle to the end of [counted_cycles] more,
    so no cycle is under way at either end. A fixed run of buffers counts 0 or 1
@@ -1395,7 +1395,7 @@ let counted_cycles = 4
    last-level cache is 480 MiB, by where the first cycle starts. The drops stop
    after [margin] times the bytes the count would span at a cycle per
    [pace_bound live]: a pace that slow gives the cycles ended by then. *)
-let cycles_per_mib ?(d = Rig.host) ?(live = 0) () =
+let cycles_per_mib ?(d = Rig.host) ?(size = mib) ?(live = 0) () =
   let words = Array.make small_heap_limit 0 in
   Gc.compact ();
   let per = pace_bound live in
@@ -1405,7 +1405,7 @@ let cycles_per_mib ?(d = Rig.host) ?(live = 0) () =
   let dropped = ref 0 in
   let drop_until stop =
     while (not (stop ())) && !dropped < most do
-      let b = B.create d mib in
+      let b = Array.init (mib / size) (fun _ -> B.create d size) in
       Gc.minor ();
       ignore (Sys.opaque_identity b);
       incr dropped
@@ -1477,24 +1477,13 @@ let test_paced_beside_cache () =
     ~than:(usual /. margin) beside
 
 (* Small dropped host buffers that reach the major heap pace cycles as large
-   ones do: at most once per 4 MiB, whatever [custom_major_ratio] says of the
-   heap. 32 rounds of 64 buffers of 8 KiB, each round held across a minor
-   collection that promotes it, drop 16 MiB, so at most 4 cycles and half again
-   as margin. *)
+   ones do: at a small heap, compacted, at most once per 4 MiB, whatever
+   [custom_major_ratio] says of the heap. Buffers of 8 KiB, each MiB of them
+   held across a minor collection that promotes it, counted as [cycles_per_mib]
+   counts. *)
 let test_paced_host_small () =
-  let cycles =
-    at_ratio_one (fun () ->
-        Gc.full_major ();
-        let before = (Gc.quick_stat ()).major_collections in
-        for _ = 1 to 32 do
-          let held = Array.init 64 (fun _ -> B.create Rig.host (8 * kib)) in
-          Gc.minor ();
-          ignore (Sys.opaque_identity held)
-        done;
-        (Gc.quick_stat ()).major_collections - before)
-  in
-  at_most ~msg:"cycles over 16 MiB of 8 KiB buffers" float_exact
-    ~than:(margin *. 4.) (Float.of_int cycles)
+  let rate = at_ratio_one (fun () -> cycles_per_mib ~size:(8 * kib) ()) in
+  at_most ~msg:(rate_msg ()) float_exact ~than:(margin /. 4.) rate
 
 (* A larger minor heap leaves the major pace as it was: promoted dropped buffers
    of a MiB bring cycles at a minor heap of 64 MiB, past half the last-level
