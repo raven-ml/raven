@@ -843,21 +843,25 @@ let walks =
         (fun u -> Ops.toposort ~calls:Skip u);
     ]
 
+(* These groups compile kernels in their setups. Warm the disk cache in
+   Thumper's workers so each GPU setup owns its device and buffers. *)
+let kernel_groups () =
+  [
+    lorenz;
+    host;
+    gpt_oss ();
+    stream ();
+    stream_nv ();
+    contract ();
+    gated ();
+    launch ();
+  ]
+
 let suite () =
   List.map (fun (name, _) -> program name) Programs.all
+  @ [ outputs; writes; chains; walks ]
+  @ kernel_groups ()
   @ [
-      outputs;
-      writes;
-      chains;
-      walks;
-      lorenz;
-      host;
-      gpt_oss ();
-      stream ();
-      stream_nv ();
-      contract ();
-      gated ();
-      launch ();
       Thumper.group "search"
         [
           searches;
@@ -869,24 +873,10 @@ let suite () =
 let () =
   match Array.to_list Sys.argv with
   | [ _; "--warm" ] ->
-      (* Each case that compiles, once, in as few calls as a trial takes: the
-         kernels its setup compiles land in tolk's disk cache, which a
-         measurement then reads. *)
       ignore
         (Thumper.measure
            ~config:Thumper.Config.(default |> samples 3 |> warmup 0.)
-           ~filter:
-             (`Or
-               [
-                 `Id "lorenz/";
-                 `Id "host/";
-                 `Id "gpt_oss/";
-                 `Id "stream/";
-                 `Id "stream-nv/";
-                 `Id "gated/";
-                 `Id "launch/";
-               ])
-           (suite ()))
+           (kernel_groups ()))
   | _ ->
       Thumper.run "tolk"
         ~config:Thumper.Config.(default |> deadline 30.)

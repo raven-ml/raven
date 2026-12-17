@@ -156,7 +156,7 @@
 
 ; Benchmarks serialize across the workspace, since concurrent suites contend for
 ; cores and distort what they measure. [--warm] fills tolk's disk cache with the
-; kernels the cases compile, so the measurement compiles nothing.
+; kernels the case setups compile.
 
 (rule
  (alias bench)
