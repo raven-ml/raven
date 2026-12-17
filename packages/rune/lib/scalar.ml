@@ -305,6 +305,10 @@ let depends (p : P.t) reads =
     p.nodes;
   d
 
+let positions flags =
+  Array.of_list
+    (List.filter (fun j -> flags.(j)) (List.init (Array.length flags) Fun.id))
+
 let reads (p : P.t) ~outs =
   let n = Iarray.length p.nodes in
   let live = Array.make n false in
@@ -324,20 +328,12 @@ let reads (p : P.t) ~outs =
           live.(j) <- true;
           live.(l) <- true
   done;
-  r
+  positions r
 
-let prune (p : P.t) ~keep ~outs =
-  let index = Array.make (Iarray.length p.ins) (-1) and next = ref 0 in
-  Array.iteri
-    (fun j k ->
-      if k then begin
-        index.(j) <- !next;
-        incr next
-      end)
-    keep;
-  let ins =
-    Iarray.of_list (List.filteri (fun j _ -> keep.(j)) (Iarray.to_list p.ins))
-  in
+let prune (p : P.t) ~loads ~outs =
+  let index = Array.make (Iarray.length p.ins) (-1) in
+  Array.iteri (fun k j -> index.(j) <- k) loads;
+  let ins = Iarray.of_array (Array.map (Iarray.get p.ins) loads) in
   P.subst ~outs:(Iarray.of_array outs) ~ins
     (function
       | In j ->

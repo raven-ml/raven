@@ -267,17 +267,13 @@ type plan = {
   received : int array;
 }
 
-let positions flags =
-  Array.of_list
-    (List.filter (fun j -> flags.(j)) (List.init (Array.length flags) Fun.id))
-
 let transpose_plan prog linear cts =
   let given, tp, received = Scalar.transpose prog ~linear ~cts in
   {
     given;
     tp;
-    constants = positions (Array.map not linear);
-    received = positions received;
+    constants = Scalar.positions (Array.map not linear);
+    received = Scalar.positions received;
   }
 
 (* Plans by the program, its linear loads and each cotangent's output, dtype and

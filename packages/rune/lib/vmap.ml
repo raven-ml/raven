@@ -275,12 +275,13 @@ let every n = { M.start = 0; count = n; step = 1 }
    would be a creation with no operand to lie beside, so the loop stays whole
    over the lanes. *)
 
-(* Whether each of [loads] holds lanes. *)
+(* Whether a load holds lanes. *)
+let laned_load i = function
+  | Prim.Plain x -> owned i x
+  | Padded { x; _ } -> owned i x
+
 let laned_loads i loads =
-  Array.init (Iarray.length loads) (fun j ->
-      match Iarray.get loads j with
-      | Prim.Plain x -> owned i x
-      | Padded { x; _ } -> owned i x)
+  Array.init (Iarray.length loads) (fun j -> laned_load i (Iarray.get loads j))
 
 (* Some of a program's outputs over the loads they read: [loads] the original
    positions of its loads, [index] each original output's position, or [-1]. *)
@@ -289,17 +290,13 @@ type part = { prog : P.t; loads : int array; index : int array }
 (* A program's outputs that read lanes, and its parts. *)
 type plan = { laned : bool array; lanes : part option; shared : part option }
 
-let positions flags =
-  Array.of_list
-    (List.filter (fun j -> flags.(j)) (List.init (Array.length flags) Fun.id))
-
 (* [p]'s outputs [outs], in order, over the loads they read. *)
 let restrict (p : P.t) outs =
   let index = Array.make (Iarray.length p.outs) (-1) in
   List.iteri (fun m k -> index.(k) <- m) outs;
   let outs = Array.of_list outs in
-  let keep = Scalar.reads p ~outs in
-  { prog = Scalar.prune p ~keep ~outs; loads = positions keep; index }
+  let loads = Scalar.reads p ~outs in
+  { prog = Scalar.prune p ~loads ~outs; loads; index }
 
 let plan (p : P.t) laned_load =
   let reads = Scalar.depends p laned_load in
@@ -809,50 +806,47 @@ let rule (type r) n held i ~by (op : r Prim.t) : r =
   match op with
   | Map _ -> map_rule i n ~by op
   | Reduce _ -> reduce_rule i n ~by op
-  | Scan s
-    when not
-           (Option.fold ~none:false
-              ~some:(fun (Prim.Any c) -> owned i c)
-              s.carry
-           || (plan s.prog (laned_loads i s.loads)).laned.(output s.reduction)
-           || Array.length (restrict s.prog [ output s.reduction ]).loads = 0)
-    ->
-      (* An output and carry every lane shares, over the loads it reads. One
-         that reads none computes with the lanes, every lane's alike, as a
-         map's does. *)
-      let k = output s.reduction in
-      let part = restrict s.prog [ k ] in
-      let loads = part_loads i n ~laned:false part s.loads in
-      let scan =
-        Prim.Scan
-          {
-            s with
-            prog = part.prog;
-            reduction = reading part.index.(k) s.reduction;
-            loads;
-          }
-      in
-      results i ~by op (fun () ->
-          Array.map (fun v -> Shared v) (values ~by scan))
   | Scan s ->
-      let carry = Option.map (fun (Prim.Any c) -> Prim.Any (b c)) s.carry in
-      (* A scan of no loads lies where its batched carry does. *)
-      let at =
-        match (s.at, carry) with
-        | Some _, Some (Prim.Any c) -> Some (Nx.placement c)
-        | _ -> s.at
+      let outs = [| output s.reduction |] in
+      let read = Scalar.reads s.prog ~outs in
+      let laned =
+        Option.fold ~none:false ~some:(fun (Prim.Any c) -> owned i c) s.carry
+        || Array.exists (fun j -> laned_load i (Iarray.get s.loads j)) read
       in
-      batched
-        (Scan
-           {
-             s with
-             layout = loop_layout n s.layout;
-             axis = s.axis + 1;
-             prog = shift_coords s.prog;
-             loads = loads s.loads;
-             carry;
-             at;
-           })
+      if (not laned) && Array.length read > 0 then
+        (* An output and carry every lane shares, over the loads it reads. One
+           that reads none computes with the lanes, every lane's alike, as a
+           map's does. *)
+        let scan =
+          Prim.Scan
+            {
+              s with
+              prog = Scalar.prune s.prog ~loads:read ~outs;
+              reduction = reading 0 s.reduction;
+              loads = Iarray.of_array (Array.map (Iarray.get s.loads) read);
+            }
+        in
+        results i ~by op (fun () ->
+            Array.map (fun v -> Shared v) (values ~by scan))
+      else
+        let carry = Option.map (fun (Prim.Any c) -> Prim.Any (b c)) s.carry in
+        (* A scan of no loads lies where its batched carry does. *)
+        let at =
+          match (s.at, carry) with
+          | Some _, Some (Prim.Any c) -> Some (Nx.placement c)
+          | _ -> s.at
+        in
+        batched
+          (Scan
+             {
+               s with
+               layout = loop_layout n s.layout;
+               axis = s.axis + 1;
+               prog = shift_coords s.prog;
+               loads = loads s.loads;
+               carry;
+               at;
+             })
   | Gather g when Option.is_none (Prim.payload i g.x) ->
       (* An operand that carries no lane is read as it is: the lanes are one
          more axis of positions, at [axis], which the result has first. A rule

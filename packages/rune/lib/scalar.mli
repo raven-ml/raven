@@ -92,13 +92,16 @@ val depends : P.t -> bool array -> bool array
 (** [depends p reads] is, for each node of [p], whether it reads, through the
     nodes it is made of, an operand [j] with [reads.(j)]. *)
 
-val reads : P.t -> outs:int array -> bool array
-(** [reads p ~outs] is, for each operand of [p], whether one of the outputs
-    [outs] reads it. *)
+val positions : bool array -> int array
+(** [positions flags] is each [j] with [flags.(j)], in order. *)
 
-val prune : P.t -> keep:bool array -> outs:int array -> P.t
-(** [prune p ~keep ~outs] is [p]'s outputs [outs], in order, over its operands
-    [j] with [keep.(j)], in order.
+val reads : P.t -> outs:int array -> int array
+(** [reads p ~outs] is the operands of [p] that one of the outputs [outs] reads,
+    in order. *)
+
+val prune : P.t -> loads:int array -> outs:int array -> P.t
+(** [prune p ~loads ~outs] is [p]'s outputs [outs] over its operands [loads],
+    each in the order given.
 
     Raises [Invalid_argument] if one of [outs] reads another operand. *)
 

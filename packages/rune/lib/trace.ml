@@ -152,15 +152,12 @@ type part = { prog : P.t; outs : int array; kept : int array }
 (* [anchor], where the outputs read no load, is kept all the same: a load they
    lie beside. *)
 let part ?anchor (p : P.t) outs =
-  let keep = Scalar.reads p ~outs in
-  (match anchor with
-  | Some j when not (Array.mem true keep) -> keep.(j) <- true
-  | _ -> ());
   let kept =
-    Array.of_list
-      (List.filter (fun j -> keep.(j)) (List.init (Array.length keep) Fun.id))
+    match (Scalar.reads p ~outs, anchor) with
+    | [||], Some j -> [| j |]
+    | loads, _ -> loads
   in
-  { prog = Scalar.prune p ~keep ~outs; outs; kept }
+  { prog = Scalar.prune p ~loads:kept ~outs; outs; kept }
 
 (* A program's outputs split by whether they read a load of [mask]:
    [unknown.(k)] for output [k], and the parts of each side, where it has
