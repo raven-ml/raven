@@ -644,9 +644,11 @@ let proofs =
 (* Silence
 
    A raw peer writes only within its first [silent_after] seconds and then reads
-   until the end closes, or until [limit +. slack], when it closes its own
-   socket, and an end that waits too long returns at that deadline. The cases
-   run at once, so they take one [limit]. *)
+   until the end closes, or until [limit +. slack] past the start of the end's
+   last wait, when it closes its own socket, and an end that waits too long
+   returns at that deadline. An end waits at most [limit] for each reply, from
+   the send it answers: a host that stalls the exchange before that send starts
+   the wait late. The cases run at once, so they take one [limit]. *)
 
 let silent_after = 9.5
 
@@ -681,34 +683,36 @@ let drain fd deadline =
 
 type side = Dialing | Accepting
 
-(* The end on [side] against a raw peer that does [behave]: whether it failed,
-   and the time it took. *)
+(* The end on [side] against a raw peer that does [behave], which is [Some t]
+   when the end's last wait follows a send of its own, [t] once the peer has
+   read it, and [None] when the end waits from its start: whether the end
+   failed, the time it took, and the time it took from [t]. *)
 let against side behave =
   let d, a = connected () in
   let mine, theirs = match side with Dialing -> (d, a) | Accepting -> (a, d) in
-  let deadline = Unix.gettimeofday () +. limit +. slack in
+  let t0 = Unix.gettimeofday () in
   let peer =
     spawn (fun () ->
         Fun.protect
           ~finally:(fun () -> Unix.close theirs)
           (fun () ->
-            behave theirs;
-            drain theirs deadline))
+            let since = Option.value (behave theirs) ~default:t0 in
+            drain theirs (since +. limit +. slack);
+            since))
   in
-  let r, took =
-    timed (fun () ->
-        Fun.protect
-          ~finally:(fun () -> Unix.close mine)
-          (fun () ->
-            match side with
-            | Dialing ->
-                Wire.dial mine ~key ~self:Wire.Controller ~peer:(Wire.Agent 1)
-            | Accepting ->
-                Result.map ignore
-                  (Wire.accept mine ~key ~admit:(fun _ -> Ok ()))))
+  let r =
+    Fun.protect
+      ~finally:(fun () -> Unix.close mine)
+      (fun () ->
+        match side with
+        | Dialing ->
+            Wire.dial mine ~key ~self:Wire.Controller ~peer:(Wire.Agent 1)
+        | Accepting ->
+            Result.map ignore (Wire.accept mine ~key ~admit:(fun _ -> Ok ())))
   in
-  peer ();
-  (Result.is_error r, took)
+  let t = Unix.gettimeofday () in
+  let since = peer () in
+  (Result.is_error r, t -. t0, t -. since)
 
 let gives_up cases () =
   let running =
@@ -719,31 +723,36 @@ let gives_up cases () =
   in
   let results = List.map (fun (name, join) -> (name, join ())) running in
   List.iter
-    (fun (name, (failed, took)) ->
+    (fun (name, (failed, took, last_wait)) ->
       equal ~msg:name bool true failed;
       at_least ~msg:name float_exact ~than:(limit -. 0.05) took;
-      less ~msg:name float_exact ~than:(limit +. slack) took)
+      less ~msg:name float_exact ~than:(limit +. slack) last_wait)
     results
 
 let hello = greeting ~version (String.make 32 'n')
 
 let peers =
   [
-    ("dial, a silent accepting end", Dialing, ignore);
+    ("dial, a silent accepting end", Dialing, fun _ -> None);
     ( "dial, an accepting end silent after the greeting",
       Dialing,
       fun a ->
         write a hello;
-        ignore (read_n a proof_size) );
-    ("accept, a silent dialing end", Accepting, ignore);
+        ignore (read_n a proof_size);
+        Some (Unix.gettimeofday ()) );
+    ("accept, a silent dialing end", Accepting, fun _ -> None);
     ( "dial, an accepting end trickling its greeting",
       Dialing,
-      fun a -> trickle a hello );
+      fun a ->
+        trickle a hello;
+        None );
     ( "accept, a dialing end trickling its proof",
       Accepting,
       fun d ->
         ignore (read_n d greeting_size);
-        trickle d (String.make proof_size 'p') );
+        let read = Unix.gettimeofday () in
+        trickle d (String.make proof_size 'p');
+        Some read );
   ]
 
 let silence =
