@@ -11,7 +11,8 @@ type input =
   | In : {
       index : int;  (** Its binding's index in the mark. *)
       keeps_row : bool;  (** A missing value keeps its row (colours). *)
-      fitted : bool;  (** Its hull or kept codes are summarised. *)
+      fitted : bool;  (** Its hull is summarised. *)
+      counted : bool;  (** Its kept codes are. *)
       lift : 'd Lift.t;
     }
       -> input
@@ -22,7 +23,7 @@ type t = {
   spans : (int * (Hugin_kit.Time.t * Hugin_kit.Time.t)) list;
       (** Likewise, of instants. *)
   codes : (int * int list) list;
-      (** Per binding index of indexed codes ({!Channel.cat} without labels),
+      (** Per binding index of counted categories, the codes of its kept rows,
           increasing. *)
   notes : string list;  (** Problems with the data, for warnings. *)
 }

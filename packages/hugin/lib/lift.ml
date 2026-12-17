@@ -224,3 +224,12 @@ let positions : string Scale.t -> string t -> Nx.host Nx.int64_t =
   match c.miss.rows with
   | None -> pos
   | Some m -> Nx.where m (Nx.full_like pos (-1L)) pos
+
+let entries s lift codes =
+  let codes = Array.of_list (List.map Int64.of_int codes) in
+  let codes = Nx.create Nx.int64 [| Array.length codes |] codes in
+  let miss = { rows = None; counts = [] } in
+  Nx.to_array (positions s (Categories { lift; codes; miss }))
+  |> Array.to_list |> List.map Int64.to_int
+  |> List.filter (fun k -> k >= 0)
+  |> List.sort_uniq Int.compare

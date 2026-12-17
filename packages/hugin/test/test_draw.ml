@@ -3445,6 +3445,118 @@ let columns_law (n, k, side) =
     (Array.init n (fun e -> (e / per, e mod per)))
     (Array.map (fun b -> (rank ys (down b), rank xs (Box2.minx b))) boxes)
 
+(* Marks of one categorical colour scale, each with the codes its rows hold and
+   whether its x keeps them, given by labels, or by codes or the index along an
+   axis: of the labels [a] to [d], or of the integers [0] to [3]. *)
+type held = {
+  by_array : bool; (* By [strings], or by [dim] if the scale is indexed. *)
+  rows : (int * bool) list;
+}
+
+let gen_held =
+  let open Gen in
+  let mark =
+    let+ by_array = bool
+    and+ rows = list ~size:(int_range 0 4) (pair (int_range 0 3) bool) in
+    { by_array; rows }
+  in
+  let pp_mark ppf m =
+    Format.fprintf ppf "%s [%s]"
+      (if m.by_array then "array" else "codes")
+      (String.concat "; "
+         (List.map
+            (fun (c, kept) ->
+              Printf.sprintf "%d%s" c (if kept then "" else "x"))
+            m.rows))
+  in
+  with_pp
+    (fun ppf (labelled, ms) ->
+      Format.fprintf ppf "%s: %a"
+        (if labelled then "labelled" else "indexed")
+        Format.(pp_print_list ~pp_sep:(fun ppf () -> fprintf ppf ", ") pp_mark)
+        ms)
+    (pair bool (list ~size:(int_range 1 3) mark))
+
+let held_labels = [| "a"; "b"; "c"; "d" |]
+
+(* Law: the key of a category is drawn by the marks with a row of it that is not
+   dropped, in the order of the figure, or by every mark if none has one. *)
+let held_law (labelled, marks) =
+  let codes m =
+    if labelled || not m.by_array then List.map fst m.rows
+    else List.mapi (fun i _ -> i) m.rows
+  in
+  let kept m =
+    List.concat
+      (List.map2
+         (fun c (_, kept) -> if kept then [ c ] else [])
+         (codes m) m.rows)
+  in
+  (* The categories in the order of the domain: every label given, or the codes
+     of the rows kept and of the axes. *)
+  let domain =
+    if labelled then
+      List.fold_left
+        (fun acc c -> if List.mem c acc then acc else acc @ [ c ])
+        []
+        (List.concat_map
+           (fun m -> if m.by_array then codes m else [ 0; 1; 2; 3 ])
+           marks)
+    else
+      List.sort_uniq Int.compare
+        (List.concat_map
+           (fun m -> if m.by_array then codes m else kept m)
+           marks)
+  in
+  let keys = ref [] in
+  let mark k m =
+    let n = List.length m.rows in
+    let valid = bools (Array.of_list (List.map snd m.rows)) in
+    let codes = Array.of_list (codes m) in
+    let fill =
+      match (labelled, m.by_array) with
+      | true, true -> strings (Array.map (Array.get held_labels) codes)
+      | true, false -> cat ~labels:held_labels (i32 codes)
+      | false, true -> dim 0
+      | false, false -> cat (i32 codes)
+    in
+    Mark.v ~name:"held"
+      ~swatch:(fun r ->
+        keys := ((Mark.index r).(0), k) :: !keys;
+        Picture.empty)
+      [ Mark.bind Role.x (num ~valid (xs n)); Mark.bind Role.fill fill ]
+      (fun _ -> Picture.empty)
+  in
+  ignore (drawn (layer (List.mapi mark marks)));
+  let expected entry category =
+    let all = List.mapi (fun k m -> (k, List.mem category (kept m))) marks in
+    let drawers = if List.exists snd all then List.filter snd all else all in
+    List.map (fun (k, _) -> (entry, k)) drawers
+  in
+  let of_rows m = List.exists snd m.rows in
+  cover "a mark without rows beside one with some"
+    (List.exists (fun m -> m.rows = []) marks && List.exists of_rows marks);
+  cover "a mark whose every row is dropped"
+    (List.exists (fun m -> m.rows <> [] && not (of_rows m)) marks);
+  cover "a category no mark has a row of"
+    (List.exists
+       (fun c -> not (List.exists (fun m -> List.mem c (kept m)) marks))
+       domain);
+  cover "a category that some marks have a row of"
+    (List.exists
+       (fun c ->
+         let has m = List.mem c (kept m) in
+         List.exists has marks && not (List.for_all has marks))
+       domain);
+  cover "labels given by arrays"
+    (labelled && List.exists (fun m -> m.by_array && of_rows m) marks);
+  cover "categories given by an axis"
+    ((not labelled) && List.exists (fun m -> m.by_array && of_rows m) marks);
+  equal
+    (list (pair int int))
+    (List.concat (List.mapi expected domain))
+    (List.rev !keys)
+
 let legends_figures =
   let place p = Box2.minx (fst (swatch_boxes (`Inside p) 3)).(0) in
   let down p = Box2.miny (fst (swatch_boxes (`Inside p) 3)).(0) in
@@ -3452,6 +3564,29 @@ let legends_figures =
     [
       prop "ncol sets rows of ncol entries filled from the left" gen_columns
         columns_law;
+      prop "a category is keyed by the marks that have a row of it" gen_held
+        held_law;
+      cases "a key of areas is drawn by"
+        ~id:(fun (name, _, _) -> name)
+        [
+          ("the marks with a row", [ [| 1.; 4. |]; [||] ], [ 0 ]);
+          ( "the marks whose rows are not all dropped",
+            [ [| nan |]; [| 1.; 4. |] ],
+            [ 1 ] );
+          ("every mark with a row", [ [| 1. |]; [| 4. |] ], [ 0; 1 ]);
+        ]
+        (fun (_, sizes, expected) ->
+          let keys = ref [] in
+          let mark k a =
+            Mark.v ~name:"sized"
+              ~swatch:(fun _ ->
+                keys := k :: !keys;
+                Picture.empty)
+              [ Mark.bind Role.size (num (f64 a)) ]
+              (fun _ -> Picture.empty)
+          in
+          ignore (drawn (layer (List.mapi mark sizes)));
+          equal (list int) expected (List.sort_uniq Int.compare !keys));
       test "an inside legend lies midway between the edges' places" (fun () ->
           equal (list near)
             [

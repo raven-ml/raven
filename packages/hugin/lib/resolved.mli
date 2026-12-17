@@ -20,6 +20,9 @@ type 'd member = {
   m_hull : ('d * 'd) option;
       (** The least and greatest of its values that the scale places, once
           fitted, if it is continuous and some value is kept. *)
+  m_entries : int list;
+      (** The categories it has a kept row of, as indices in the domain of the
+          scale, if the scale is categorical and a legend shows its role. *)
 }
 (** A channel that reads a scale, in one cell. *)
 

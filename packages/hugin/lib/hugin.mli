@@ -919,20 +919,25 @@ val contour :
     other than only through {!map_range}, yields one legend at its scope unless
     the scope holds an explicit {!legend} for it: a colour bar for a continuous
     colour scale, stepped at the levels of a stepped scale ({!Scale.linear}),
-    and otherwise one entry per guide value, drawn by the swatch ({!Mark.v}) of
-    every mark that reads the scale: every category of a categorical scale, and
-    about four values of a continuous one: unless its ticks are set or another
-    of its guides needs fewer, the major ticks {!Hugin_kit.Ticks.choose} gives a
-    guide nine labels long with no least spacing, none of which a role of area
-    draws with an area of [0.]. A categorical scale yields no legend when each
-    channel that reads it has the data of a position channel of its mark whose
-    axis is shown in the channel's panels: that axis names the categories
-    already, so bars coloured by their own x category have no legend. A guide is
-    titled by the distinct titles that its explicit axes ({!axis}, one per panel
-    it serves) or legend ({!legend}) set, or if they set none, by those of the
-    channels that read its scale, in the order the figure is written, separated
-    by commas, and is untitled if there are none. These rules are defaults
-    ({!section-merging}).
+    and otherwise one entry per guide value. An entry's key is drawn by the
+    swatch ({!Mark.v}) of each mark that reads the scale and has a row for the
+    entry, one of its category or any row on a continuous scale, dropped rows
+    ({!section-missing}) not counting, or of every mark if none has one: in
+    [layer [ dot ~x ~y ~fill:(strings data) (); line ~y:fit ~stroke:(strings
+     run) () ]], with ["data"] in [data] and ["fit"] in [run], a dot keys
+    ["data"] and a line ["fit"]. The entries are every category of a categorical
+    scale, and about four values of a continuous one: unless its ticks are set
+    or another of its guides needs fewer, the major ticks
+    {!Hugin_kit.Ticks.choose} gives a guide nine labels long with no least
+    spacing, none of which a role of area draws with an area of [0.]. A
+    categorical scale yields no legend when each channel that reads it has the
+    data of a position channel of its mark whose axis is shown in the channel's
+    panels: that axis names the categories already, so bars coloured by their
+    own x category have no legend. A guide is titled by the distinct titles that
+    its explicit axes ({!axis}, one per panel it serves) or legend ({!legend})
+    set, or if they set none, by those of the channels that read its scale, in
+    the order the figure is written, separated by commas, and is untitled if
+    there are none. These rules are defaults ({!section-merging}).
 
     A guide serving several panels stands beside the smallest panel or grid
     holding them. An axis shared by the panels of a column, for x, or of a row,

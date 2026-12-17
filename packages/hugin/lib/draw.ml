@@ -760,21 +760,31 @@ let stepped box ~vertical colour levels =
   in
   Picture.group (List.init (Array.length levels - 1) step)
 
-(* [readers cx s] is each mark that reads the scale [s] through a role with a
-   legend, with the indices of its bindings that read it, in the order of the
-   figure. *)
-let readers cx s =
+(* [keyers cx s entry] is each mark that draws the key of [entry] in the legend
+   of the scale [s], with the indices of its bindings that read [s], in the
+   order of the figure: the marks with a row the entry stands for, one of its
+   category or any on a continuous scale, or every mark if none has one. *)
+let keyers cx s entry =
   let (F f) = cx.ctx.scales.(s) in
-  let add acc m =
-    let same (o, _) = Nx.Ptree.Path.equal o.mid m.m_occ.mid in
-    if Role.shown_on m.m_use <> Some `Legend then acc
-    else if List.exists same acc then
-      List.map
-        (fun (o, is) -> if same (o, is) then (o, m.m_index :: is) else (o, is))
-        acc
-    else (m.m_occ, [ m.m_index ]) :: acc
+  let readers =
+    List.filter
+      (fun m -> Role.shown_on m.m_use = Some `Legend)
+      (by_order f.members)
   in
-  List.rev (List.fold_left add [] (by_order f.members))
+  let holds m =
+    match f.kind with
+    | Channel.Categories -> List.mem entry m.m_entries
+    | Channel.Quantities | Channel.Instants -> Option.is_some m.m_hull
+  in
+  let marks = match List.filter holds readers with [] -> readers | l -> l in
+  let same m m' = Nx.Ptree.Path.equal m.m_occ.mid m'.m_occ.mid in
+  let once acc m = if List.exists (same m) acc then acc else m :: acc in
+  let reading m =
+    List.filter_map
+      (fun m' -> if same m m' then Some m'.m_index else None)
+      readers
+  in
+  List.fold_left once [] marks |> List.rev_map (fun m -> (m.m_occ, reading m))
 
 (* [paint cx notes g] is the picture of the guide [g] but its lines and ticks,
    tagged with its id unless it is a figure title. *)
@@ -809,7 +819,7 @@ let paint cx notes (g : Guide.t) =
         in
         Picture.tag
           { Picture.id; rows = Picture.Rows [| entry |] }
-          (Picture.group (List.map swatch (readers cx scale)))
+          (Picture.group (List.map swatch (keyers cx scale entry)))
   in
   let p = Picture.group (List.map element g.elements) in
   match g.spec.kind with

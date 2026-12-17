@@ -8,6 +8,7 @@ type input =
       index : int;
       keeps_row : bool;
       fitted : bool;
+      counted : bool;
       lift : 'd Lift.t;
     }
       -> input
@@ -191,15 +192,15 @@ let summarise ?stacked shape inputs filter =
          counts)
   in
   let codes =
-    if numel = 0 then []
-    else
-      List.filter_map
-        (fun (In i as input) ->
-          match i.lift with
-          | Categories { lift = Cat { labels = None; _ }; codes; _ }
-            when i.fitted ->
-              Some (i.index, kept_codes (kept input) (full codes))
-          | Quantities _ | Instants _ | Categories _ -> None)
-        inputs
+    List.filter_map
+      (fun (In i as input) ->
+        match i.lift with
+        | Categories { codes; _ } when i.counted ->
+            let held =
+              if numel = 0 then [] else kept_codes (kept input) (full codes)
+            in
+            Some (i.index, held)
+        | Quantities _ | Instants _ | Categories _ -> None)
+      inputs
   in
   { hulls; spans; codes; notes }

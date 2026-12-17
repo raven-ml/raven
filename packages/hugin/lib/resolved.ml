@@ -36,6 +36,7 @@ type 'd member = {
   m_d : 'd data;
   m_imply : 'd Scale.t option;
   m_hull : ('d * 'd) option;
+  m_entries : int list;
 }
 
 type reading =
@@ -86,6 +87,7 @@ let readings_of pid occ =
                        m_d = d;
                        m_imply = b.imply;
                        m_hull = None;
+                       m_entries = [];
                      };
                    kind = kind d.lift;
                    mapped = is_map b.ch;
@@ -448,10 +450,15 @@ let fit_scale : type d.
   | Categories ->
       Scale.fit (Some (Scale.Categories (categories name ms summary_of))) spec
 
-(* [with_hulls kind ms summary_of] is [ms], each with the hull of its values. *)
-let with_hulls : type d.
-    d kind -> d member list -> (occ -> id -> Summary.t) -> d member list =
- fun kind ms summary_of ->
+(* [held kind scale ms summary_of] is [ms], each with the hull of its values or
+   the entries of [scale] it has a row of. *)
+let held : type d.
+    d kind ->
+    d Scale.t ->
+    d member list ->
+    (occ -> id -> Summary.t) ->
+    d member list =
+ fun kind scale ms summary_of ->
   let hull (m : d member) : (d * d) option =
     let s = summary_of m.m_occ m.m_pid in
     match kind with
@@ -459,7 +466,14 @@ let with_hulls : type d.
     | Instants -> List.assoc_opt m.m_index s.Summary.spans
     | Categories -> None
   in
-  List.map (fun m -> { m with m_hull = hull m }) ms
+  let entries (m : d member) =
+    match kind with
+    | Quantities | Instants -> []
+    | Categories ->
+        (summary_of m.m_occ m.m_pid).Summary.codes |> List.assoc_opt m.m_index
+        |> Option.fold ~none:[] ~some:(Lift.entries scale m.m_d.lift)
+  in
+  List.map (fun m -> { m with m_hull = hull m; m_entries = entries m }) ms
 
 type fitted =
   | F : {
@@ -655,8 +669,18 @@ let inputs_of scales reads occ =
               | None ->
                   assert false (* A reading's scale has the reading's kind. *))
         in
+        (* An indexed scale is fitted to the codes of its readers' rows, and a
+           legend keys a category by the marks that have a row of it. *)
+        let indexed : type d. d Channel.lift -> bool = function
+          | Cat { labels = None; _ } -> true
+          | Cat _ | Dim _ | Strings _ | Num _ | Index _ | Floats _ | Time _ ->
+              false
+        in
+        let counted =
+          fitted && (indexed d.lift || Role.shown_on b.role.use = Some `Legend)
+        in
         let lift = Lift.eval occ.mark.shape ~role:b.role.name d.lift spec in
-        Some (Summary.In { index; keeps_row; fitted; lift })
+        Some (Summary.In { index; keeps_row; fitted; counted; lift })
   in
   List.filter_map Fun.id (List.mapi input occ.mark.bindings)
 
@@ -944,7 +968,7 @@ let afresh view figure =
   in
   let fit summary_of (F f) =
     let scale = fit_scale f.kind f.name f.members f.spec summary_of in
-    F { f with members = with_hulls f.kind f.members summary_of; scale }
+    F { f with members = held f.kind scale f.members summary_of; scale }
   in
   let per_panel (F f) = match f.key with Panels_of _ -> true | _ -> false in
   (* Categorical scales first, since facets make panels. *)

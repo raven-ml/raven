@@ -51,6 +51,10 @@ val positions : string Scale.t -> string t -> Nx.host Nx.int64_t
 (** [positions s c] is each row's index in the domain of the fitted band scale
     [s], [-1] where it is missing or [s] has no such category. *)
 
+val entries : string Scale.t -> string Channel.lift -> int list -> int list
+(** [entries s l codes] is the indices in the domain of the fitted band scale
+    [s] of the categories of codes [codes] of [l], increasing. *)
+
 val labelled : string Channel.lift -> bool
 (** [labelled l] is [true] iff [l] identifies its categories by label, and
     [false] if by integer. *)
