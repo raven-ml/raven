@@ -47,6 +47,12 @@ let index_of (n : int) l =
   in
   go 0 l
 
+(* [ns] less the names of [others]. *)
+let rec without others = function
+  | [] -> []
+  | n :: ns ->
+      if mem n others then without others ns else n :: without others ns
+
 (* [f] of each of [ns]: an int array filled without a write barrier, which
    [Array.of_list] pays per element. *)
 let ints f (ns : int list) =
@@ -221,11 +227,6 @@ let rec moved ~by ms x =
       in
       moved ~by ms x
 
-(* The map that keeps an operand's axes [kept] of its [r], in order, the others
-   of one element: none where it keeps them all. *)
-let kept_axes r kept =
-  if List.length kept = r then [] else [ M.Permute (Iarray.of_list kept) ]
-
 let init_to ~by shape init =
   let fits =
     match Prim.merge (Prim.shape init) shape with
@@ -271,6 +272,13 @@ let contract ~by ?sum ?(sizes = []) ?init dt p a b =
   let pl = plan ~by ~sizes p (operand a) (operand b) in
   run ~by ?sum ~acc:(carried dt) ?init dt pl a b
 
+(* The kernel's contraction at [a]'s dtype: the result's axes are the
+   kernel's. *)
+let along ~by ?sum ~batch ~contracting a b =
+  let dt = Prim.dtype a in
+  if D.is D.Boolean dt then invalid_argf "%s: the result's dtype is bool" by;
+  Eval.contract ~by ?sum ~batch ~contracting ~acc:(carried dt) dt a b None
+
 (* [a] and [b], of shapes [sa] and [sb], for a message. *)
 let both a b sa sb =
   Format.asprintf "%s %a and %s %a"
@@ -279,12 +287,66 @@ let both a b sa sb =
     (D.name (Prim.dtype b))
     pp_shape sb
 
+(* [matmul] where the leading axes of [a] and [b], [la] and [lb], broadcast to
+   [lead]. A leading axis is named by its place in [lead], and an operand holds
+   it where it has the result's extent: an operand's unit axis drops, and no
+   operand is broadcast. *)
+let matmul_broadcast ~by ?sum lead la lb a b =
+  let dt = Prim.dtype a in
+  if D.is D.Boolean dt then invalid_argf "%s: the result's dtype is bool" by;
+  let l = Array.length lead in
+  (* The leading axes that an operand of those [lx] holds, from the [n]th on. *)
+  let rec held lx n =
+    let i = n - l + Array.length lx in
+    if n = l then []
+    else if i >= 0 && lx.(i) = lead.(n) then n :: held lx (n + 1)
+    else held lx (n + 1)
+  in
+  let na = held la 0 and nb = held lb 0 in
+  let ka = List.length na and kb = List.length nb in
+  (* [x], of the leading axes [lx], without those of the [k] it holds, [ns],
+     lacks. *)
+  let only lx ns k x =
+    let m = Array.length lx in
+    if k = m then x
+    else
+      let last = List.init (Prim.rank x - m) (fun i -> m + i) in
+      let axes = List.map (fun n -> n - l + m) ns @ last in
+      Eval.mapped ~by (Iarray.of_list axes) x
+  in
+  let both = List.filter (fun n -> mem n nb) na in
+  let batch = List.map (fun n -> (index_of n na, index_of n nb)) both in
+  let rows, column = if Prim.rank a = 1 then ([], l) else ([ l ], l + 1) in
+  let y =
+    Eval.contract ~by ?sum ~batch:(Iarray.of_list batch)
+      ~contracting:[| (ka + column - l, kb) |]
+      ~acc:(carried dt) dt (only la na ka a) (only lb nb kb b) None
+  in
+  let kernel = both @ without nb na @ rows @ without na nb @ [ column ] in
+  let rec in_order n = function
+    | [] -> true
+    | m :: l -> m = n && in_order (n + 1) l
+  in
+  if in_order 0 kernel then y
+  else
+    (* The result's axis [n] is the kernel's at [n]'s place in [kernel]. *)
+    let order = Array.make (column + 1) 0 in
+    let rec fill i = function
+      | [] -> Iarray.of_array order
+      | n :: ns ->
+          order.(n) <- i;
+          fill (i + 1) ns
+    in
+    Eval.owned ~by (Eval.move ~by (M.Permute (fill 0 kernel))) y
+
+(* Whether shapes [s] and [t], of one rank, have the same leading axes, all
+   but the last two, from [i] on. *)
+let rec alike s t i =
+  i >= Array.length s - 2 || (s.(i) = t.(i) && alike s t (i + 1))
+
 (* The leading axes, aligned at their last, are batch axes where both operands
-   hold the result's extent, and free axes of the operand that holds it where
-   the other's extent is 1 or the other lacks the axis: an operand's unit axis
-   drops, and no operand is broadcast. A 1-d [a] has no row and a 1-d [b] no
-   column. The plan is read off the shapes: the kernel's axes are the batch
-   axes, a's free axes and row, then b's free axes and column. *)
+   hold the result's extent, and free axes of the operand that holds it
+   otherwise. A 1-d [a] has no row and a 1-d [b] no column. *)
 let matmul ~by ?sum a b =
   let sa = Prim.shape a and sb = Prim.shape b in
   let ra = Array.length sa and rb = Array.length sb in
@@ -293,99 +355,18 @@ let matmul ~by ?sum a b =
   let k = sa.(ra - 1) and k' = if rb = 1 then sb.(0) else sb.(rb - 2) in
   if k <> k' then
     invalid_argf "%s: inner extents %d and %d differ; %s" by k k' (both ());
-  let lead_a = if ra <= 2 then [||] else Array.sub sa 0 (ra - 2) in
-  let lead_b = if rb <= 2 then [||] else Array.sub sb 0 (rb - 2) in
-  let lead =
-    match Prim.merge lead_a lead_b with
-    | Ok s -> s
+  if rb <= 2 || (ra = rb && alike sa sb 0) then
+    along ~by ?sum
+      ~batch:(Iarray.init (Int.max 0 (rb - 2)) (fun i -> (i, i)))
+      ~contracting:[| (ra - 1, if rb = 1 then 0 else rb - 2) |]
+      a b
+  else
+    let la = if ra <= 2 then [||] else Array.sub sa 0 (ra - 2) in
+    let lb = Array.sub sb 0 (rb - 2) in
+    match Prim.merge la lb with
+    | Ok lead -> matmul_broadcast ~by ?sum lead la lb a b
     | Error _ ->
         invalid_argf "%s: the leading axes do not broadcast; %s" by (both ())
-  in
-  let l = Array.length lead in
-  let holds s i =
-    let j = i - (l - Array.length s) in
-    j >= 0 && s.(j) = lead.(i)
-  in
-  let in_a i = holds lead_a i in
-  let in_b i = holds lead_b i || not (in_a i) in
-  let count p =
-    let c = ref 0 in
-    for i = 0 to l - 1 do
-      if p i then incr c
-    done;
-    !c
-  in
-  let la = count in_a and lb = count in_b in
-
-  let nbatch = la + lb - l in
-  let rows = if ra = 1 then 0 else 1 and cols = if rb = 1 then 0 else 1 in
-  let r = l + rows + cols in
-  let batch = if nbatch = 0 then [||] else Array.make nbatch (0, 0) in
-  let shape = Array.make r 0 and order = Array.make r 0 in
-  (* The next place of each kind: [next_a] and [next_b] among each operand's
-     axes; [next_batch], [next_free_a] and [next_free_b] among the kernel's
-     axes, for a batch axis, a free axis of a after the batch axes, and one of
-     b after a's row. *)
-  let next_a = ref 0 and next_b = ref 0 in
-  let next_batch = ref 0 in
-  let next_free_a = ref nbatch and next_free_b = ref (la + rows) in
-  for i = 0 to l - 1 do
-    let of_a = in_a i and of_b = in_b i in
-    shape.(i) <- lead.(i);
-    if of_a && of_b then begin
-      batch.(!next_batch) <- (!next_a, !next_b);
-      order.(i) <- !next_batch;
-      incr next_batch
-    end
-    else if of_a then begin
-      order.(i) <- !next_free_a;
-      incr next_free_a
-    end
-    else begin
-      order.(i) <- !next_free_b;
-      incr next_free_b
-    end;
-    if of_a then incr next_a;
-    if of_b then incr next_b
-  done;
-  if rows = 1 then begin
-    shape.(l) <- sa.(ra - 2);
-    order.(l) <- la
-  end;
-  if cols = 1 then begin
-    shape.(r - 1) <- sb.(rb - 1);
-    order.(r - 1) <- r - 1
-  end;
-  let pl =
-    {
-      batch = Iarray.of_array batch;
-      contracting = [| (la + rows, lb) |];
-      order;
-      names = shape;
-      shape;
-      moves =
-        (* An operand moves only where it drops a leading axis. *)
-        (if la = Array.length lead_a && lb = Array.length lead_b then still
-         else
-           (* An operand's axes the kernel reads: its leading axes that hold the
-              result's extent, then its last one or two. *)
-           let held r lead_x inn =
-             let off = l - Array.length lead_x in
-             List.filter
-               (fun j -> inn (j + off))
-               (List.init (Array.length lead_x) Fun.id)
-             @ List.init
-                 (r - Array.length lead_x)
-                 (fun i -> Array.length lead_x + i)
-           in
-           ( kept_axes ra (held ra lead_a in_a),
-             kept_axes rb (held rb lead_b in_b),
-             [],
-             [] ));
-    }
-  in
-  let dt = Prim.dtype a in
-  run ~by ?sum ~acc:(carried dt) dt pl a b
 
 (* [a]'s rows, [[| p; k |]], each by the matrix of [b], [[| e; k; n |]], its id
    in [ids], [[| p |]], names, from its row of [init], [[| p; n |]]: one [Rows]
@@ -409,40 +390,6 @@ let rows ~by ?(sum = false) ?init ids a b =
          segments = Some (Rows { ids; a_axis = 0; b_axis = 0 });
          sum;
        })
-
-(* [a] and [b] contracted along the axis pairs [batch] and [contracting],
-   the result's axes the kernel's own: the batch axes, then [a]'s others,
-   then [b]'s, each in its operand's order. The plan moves no operand and no
-   result. *)
-let along ~by ?sum ~batch ~contracting a b =
-  let sa = Prim.shape a and sb = Prim.shape b in
-  let taken s pairs side =
-    let t = Array.make (Array.length s) false in
-    Iarray.iter (fun p -> t.(side p) <- true) pairs;
-    t
-  in
-  let free s pairs side =
-    let ta = taken s pairs side in
-    let tb = taken s batch side in
-    List.filteri (fun i _ -> not (ta.(i) || tb.(i))) (Array.to_list s)
-  in
-  let shape =
-    Array.of_list
-      (List.map (fun (i, _) -> sa.(i)) (Iarray.to_list batch)
-      @ free sa contracting fst @ free sb contracting snd)
-  in
-  let pl =
-    {
-      batch;
-      contracting;
-      order = Array.init (Array.length shape) Fun.id;
-      names = shape;
-      shape;
-      moves = still;
-    }
-  in
-  let dt = Prim.dtype a in
-  run ~by ?sum ~acc:(carried dt) dt pl a b
 
 (* [a]'s last axis against [b]'s only axis or its second to last. *)
 let dot ~by ?sum a b =
