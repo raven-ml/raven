@@ -21,6 +21,10 @@ let k_word = 5
 let k_bytes = 6
 let k_close = 10
 
+(* At least a millisecond, and nanoseconds an int holds, so that a Join's u64
+   carries them. *)
+let valid_silence s = s >= 1e-3 && s *. 1e9 < 0x1p62
+
 (* Encoding: integers little-endian, a string as its length (u32) and its
    bytes. *)
 
@@ -226,7 +230,8 @@ let decode_request r =
               { Wire.name; host; port = u32 r })
         in
         let silence_ns = u64 r in
-        if silence_ns < 1_000_000 then raise Malformed;
+        if not (valid_silence (Float.of_int silence_ns /. 1e9)) then
+          raise Malformed;
         Any (Wire.Join { agents; silence_ns })
     | 2 -> Any (Wire.Open (string r))
     | 3 ->
@@ -373,9 +378,6 @@ external fail : nativeint -> string -> unit = "caml_rig_remote_link_job_fail"
 external close_c : nativeint -> bool = "caml_rig_remote_link_job_close"
 
 let default_silence = 10.
-
-(* At least a millisecond, and nanoseconds an int64 holds. *)
-let valid_silence s = s >= 1e-3 && s <= 9e9
 
 let ns_of_silence by silence =
   if not (valid_silence silence) then

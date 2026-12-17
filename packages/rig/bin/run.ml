@@ -26,7 +26,8 @@ let retry_s = 5.
 let key_bytes = 32
 
 (* The time [s] seconds from now on [Rig.Profile.now]'s clock, or [max_int],
-   never, past an int's range, as 1.5 times a silence bound of 9e9 s is. *)
+   never, past an int's range, as 1.5 times a silence bound over a century
+   is. *)
 let after s =
   let now = Rig.Profile.now () in
   let left = max_int - now and ns = s *. 1e9 in

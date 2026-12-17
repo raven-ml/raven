@@ -305,7 +305,9 @@ let join_answer_s = Agent.join_s +. 1.
    failed, and the wait reads the count before the answers, so a request
    that ends after the read ends the wait. *)
 let join job ~silence agents ms =
-  let silence_ns = Int64.to_int (Int64.of_float (silence *. 1e9)) in
+  (* A valid silence's nanoseconds are a float below 2^62, which an int holds
+     exactly. *)
+  let silence_ns = Float.to_int (silence *. 1e9) in
   let agents =
     List.map2
       (fun m (_, host, port) -> { Wire.name = m.name; host; port })

@@ -127,6 +127,21 @@ let connect_misuse () =
   raises "an address twice" (fun () ->
       Rig_remote.connect ~key [ address a; address a ])
 
+(* A silence bound crosses to each agent as nanoseconds, fewer than 2^62: a job
+   joins at the longest bound, and connect refuses the next float of seconds,
+   which reaches 2^62. *)
+let longest_silence () =
+  with_agents @@ fun agents ->
+  let a = List.hd agents and key = as_key key in
+  let longest = Float.pred (0x1p62 /. 1e9) in
+  raises_match Exn.invalid_arg (fun () ->
+      Rig_remote.connect ~silence:(Float.succ longest) ~key [ address a ]);
+  match Rig_remote.connect ~silence:longest ~key [ address a ] with
+  | Error why -> failf "connect: %s" why
+  | Ok j ->
+      Rig_remote.close j;
+      equal exit_w (0, [ "closed" ]) (finish a)
+
 (* An agent that serves two jobs at one address: the second job's machine is
    another machine. *)
 let second_connection () =
@@ -431,6 +446,8 @@ let connecting =
         two_controllers;
       test "connect raises on no agent, an address twice, an open job"
         connect_misuse;
+      test "a job joins at its longest silence bound, and no longer one"
+        longest_silence;
       test "listen answers Error for a host that does not resolve"
         listen_unresolved;
       test "listen answers Error at a port another agent listens at"

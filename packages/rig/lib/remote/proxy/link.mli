@@ -106,8 +106,9 @@ val job : ?silence:float -> unit -> job
     [silence] is not {!valid_silence}. *)
 
 val valid_silence : float -> bool
-(** [valid_silence s] is [true] iff [s] is at least a millisecond and at most
-    9e9 seconds, which an int64 of nanoseconds holds. *)
+(** [valid_silence s] is [s >= 1e-3 && s *. 1e9 < 0x1p62]: [s] is at least a
+    millisecond, and its nanoseconds are fewer than [2]{^ 62}, about 146 years,
+    so that an int holds them and the protocol carries them. *)
 
 val default_silence : float
 (** [default_silence] is the silence bound of a job made without one: 10

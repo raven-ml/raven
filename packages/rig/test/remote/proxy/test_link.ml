@@ -405,6 +405,25 @@ let empty_close () =
   Link.fail j "too late";
   equal state Link.Closed (Link.wait j ~ms:0)
 
+(* The largest silence bound is the float of seconds below the one whose
+   nanoseconds reach 2^62. *)
+let longest = Float.pred (0x1p62 /. 1e9)
+
+let silence_bounds =
+  [
+    ("a millisecond", 1e-3, true);
+    ("just under a millisecond", Float.pred 1e-3, false);
+    ("the longest", longest, true);
+    ("2^62 nanoseconds", 0x1p62 /. 1e9, false);
+    ("infinity", Float.infinity, false);
+    ("nan", Float.nan, false);
+  ]
+
+let silence_bound (_, s, valid) =
+  equal bool valid (Link.valid_silence s);
+  if valid then ended (Link.job ~silence:s ())
+  else raises_match Exn.invalid_arg (fun () -> Link.job ~silence:s ())
+
 let job_of_link () =
   with_pair @@ fun j c a ->
   Link.fail (Link.job_of c) "failed through c";
@@ -418,6 +437,11 @@ let jobs =
       test "wait on an open job is Open after its milliseconds" wait_open;
       test "a job fails once, with its first cause" first_cause;
       test "a job with no link closes at once, and stays closed" empty_close;
+      cases "silence bounds"
+        ~id:(fun (n, _, valid) ->
+          Printf.sprintf "%s %s a silence bound" n
+            (if valid then "is" else "is not"))
+        silence_bounds silence_bound;
       test "job_of is the job a link was made in" job_of_link;
     ]
 
@@ -473,6 +497,10 @@ let malformed_from_controller =
     ( "a hand-over with a part of kind 3",
       frame k_handover (u64 0 ^ u64 1 ^ u32 1 ^ "\003") );
     ("a load of max_int bytes", frame k_request ("\005" ^ u64 1 ^ u64 max_int));
+    ( "a join of silence 999999 ns",
+      frame k_request ("\001" ^ u32 0 ^ u64 999_999) );
+    ( "a join of silence 2^62 - 1 ns, 2^62 as seconds",
+      frame k_request ("\001" ^ u32 0 ^ u64 max_int) );
     ("a request of 2^62 bytes", u64_bits 0x4000_0000_0000_0000L ^ "\001");
     ( "a rail of id 2^63 + 1",
       frame k_rail (u64_bits 0x8000_0000_0000_0001L ^ u64 1 ^ "abc") );
@@ -913,7 +941,7 @@ let case_g =
          small_list
            (let+ name = text and+ host = text and+ port = int_range 0 65535 in
             { Wire.name; host; port })
-       and+ silence_ns = int_range 1_000_000 max_int
+       and+ silence_ns = int_range 1_000_000 (Float.to_int (longest *. 1e9))
        and+ a = answer account_g in
        Case (Wire.Join { agents; silence_ns }, a, account));
       (let+ k = text and+ a = answer (small_list account_g) in

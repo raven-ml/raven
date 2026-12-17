@@ -159,8 +159,9 @@ val default_silence : float
     launcher gives none: 10 seconds. *)
 
 val valid_silence : float -> bool
-(** [valid_silence s] is [true] iff [s] seconds may be a job's silence bound:
-    at least a millisecond and at most 9e9 seconds. *)
+(** [valid_silence s] is [true] iff [s] seconds may be a job's silence bound: at
+    least a millisecond, and fewer than [2]{^ 62} nanoseconds
+    ([s *. 1e9 < 0x1p62]), about 146 years. *)
 
 val hosts : t -> Rig.t list
 (** [hosts j] is the host of each of [j]'s machines, in the order of their

@@ -210,8 +210,10 @@ type _ request =
   | Join : { agents : agent list; silence_ns : int } -> account request
       (** Makes the agent one of [agents], the job's agents in the order of
           their processes from [1], its job's silence bound [silence_ns]
-          nanoseconds ([Link.set_silence]). Its answer is its host's account,
-          once it is connected to every other agent. *)
+          nanoseconds ([Link.set_silence]). A Join whose seconds,
+          [Float.of_int silence_ns /. 1e9], are not [Link.valid_silence], is
+          malformed. Its answer is its host's account, once it is connected to
+          every other agent. *)
   | Open : string -> account list request
       (** Opens the agent's devices of a kind, such as ["CUDA"]. Its answer
           is their accounts, in the agent's index order. *)
