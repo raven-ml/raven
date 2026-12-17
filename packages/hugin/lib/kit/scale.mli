@@ -108,6 +108,11 @@ type _ domain =
   | Instants : Time.t * Time.t -> Time.t domain  (** A temporal domain. *)
   | Categories : categories -> string domain  (** A categorical domain. *)
 
+type steps =
+  [ `Ticks  (** At the scale's ticks. *)
+  | `At of float array  (** At the given values. *) ]
+(** The type for where the ranges of a quantitative scale step. *)
+
 (** {1:constructors Constructors}
 
     A constructor fixes the kind of its scale and, for a quantitative scale, its
@@ -128,21 +133,24 @@ type _ domain =
       counts as [false].
     - [reverse], whether normalised values run from [1] to [0]. Unset counts as
       [false].
-    - [stepped], whether the roles reading a quantitative scale take a range
-      that is constant between consecutive {e levels}: the normalised ends of
-      the domain and the normalised ticks between them that the figure drawing
-      the scale chooses. A value takes the range at the middle of the interval
-      between consecutive levels that holds it, each interval holding its lower
-      level and the last also its upper one, and a value beyond the domain the
-      range of the step at its nearer end. It leaves {!normalize} unchanged.
-      Unset counts as [false].
+    - [steps], where the roles reading a quantitative scale take a range that is
+      constant between consecutive {e levels}: the normalised ends of the domain
+      and, between them, the scale's ticks for [`Ticks], which the figure
+      drawing the scale chooses unless [ticks] sets them, or the values [vs] for
+      [`At vs]. A value takes the range at the middle of the interval between
+      consecutive levels that holds it, each interval holding its lower level
+      and the last also its upper one, and a value beyond the domain the range
+      of the step at its nearer end. It leaves {!normalize} and the ticks
+      unchanged: [~steps:(`At vs)] steps a colour bar at [vs] and labels it as
+      any bar. No value of [vs] may be NaN, and the array is copied in and out.
+      Unset, ranges are continuous.
     - [ticks], the guide values that the ticks, legend entries and colour bars
-      of the scale show, in place of those {!Ticks.choose} picks, and that
-      stepped ranges step at: those of its values that lie in the domain and are
-      not missing for the scale, each once, without minor ticks
-      ({!Ticks.of_values}). On a band scale they limit the labels of an axis and
-      the entries of a legend to the categories named. The array is copied in
-      and out. Unset, the figure drawing the scale chooses them.
+      of the scale show, in place of those {!Ticks.choose} picks: those of its
+      values that lie in the domain and are not missing for the scale, each
+      once, without minor ticks ({!Ticks.of_values}). On a band scale they limit
+      the labels of an axis and the entries of a legend to the categories named.
+      The array is copied in and out. Unset, the figure drawing the scale
+      chooses them.
     - [notation], the notation tick labels of a quantitative scale are written
       in ({!Ticks.section-labels}). Unset, they follow the rules for quantities
       and logarithms.
@@ -177,7 +185,7 @@ val linear :
   ?zero:bool ->
   ?clamp:bool ->
   ?reverse:bool ->
-  ?stepped:bool ->
+  ?steps:steps ->
   ?ticks:float array ->
   ?notation:Number.notation ->
   ?scheme:Scheme.t ->
@@ -194,7 +202,7 @@ val log :
   ?nice:bool ->
   ?clamp:bool ->
   ?reverse:bool ->
-  ?stepped:bool ->
+  ?steps:steps ->
   ?ticks:float array ->
   ?notation:Number.notation ->
   ?scheme:Scheme.t ->
@@ -220,7 +228,7 @@ val symlog :
   ?zero:bool ->
   ?clamp:bool ->
   ?reverse:bool ->
-  ?stepped:bool ->
+  ?steps:steps ->
   ?ticks:float array ->
   ?notation:Number.notation ->
   ?scheme:Scheme.t ->
@@ -240,7 +248,7 @@ val pow :
   ?zero:bool ->
   ?clamp:bool ->
   ?reverse:bool ->
-  ?stepped:bool ->
+  ?steps:steps ->
   ?ticks:float array ->
   ?notation:Number.notation ->
   ?scheme:Scheme.t ->
@@ -261,7 +269,7 @@ val custom :
   ?zero:bool ->
   ?clamp:bool ->
   ?reverse:bool ->
-  ?stepped:bool ->
+  ?steps:steps ->
   ?ticks:float array ->
   ?notation:Number.notation ->
   ?scheme:Scheme.t ->
@@ -362,8 +370,8 @@ val symbols : string t -> Symbol.t array option
 val dashes : string t -> Dash.t array option
 (** [dashes s] is the dash patterns of [s], if set, as a fresh array. *)
 
-val stepped : float t -> bool
-(** [stepped s] is [true] iff [s] sets [stepped] to [true]. *)
+val steps : float t -> steps option
+(** [steps s] is the steps of [s], if set, its array fresh. *)
 
 val ticks : 'd t -> 'd array option
 (** [ticks s] is the guide values of [s], if set, as a fresh array. *)
@@ -485,7 +493,7 @@ type property =
   | Zero
   | Clamp
   | Reverse
-  | Stepped
+  | Steps
   | Ticks
   | Notation
   | Padding

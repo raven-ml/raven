@@ -73,7 +73,7 @@ scales
   "y" quantitative, read by 0:y, 1:y, 2:y
     (linear (domain -1 1))
   "color" quantitative, read by 0:fill
-    (log 10 (domain 0.1 10) (stepped true))
+    (log 10 (domain 0.1 10) (steps ticks))
 
 dashboard
 figure

@@ -190,13 +190,18 @@ type 'r range = By_value of (float -> 'r option) | By_index of 'r array
 (* Steps *)
 
 let levels ctx i =
+  let between us =
+    let inner = List.filter (fun u -> u > 0. && u < 1.) us in
+    Array.of_list (List.sort_uniq Float.compare (0. :: 1. :: inner))
+  in
   match ctx.scales.(i) with
-  | F { kind = Quantities; scale; _ } when Scale.stepped scale ->
-      let inner (t : Ticks.tick) =
-        if t.position > 0. && t.position < 1. then Some t.position else None
+  | F { kind = Quantities; scale; _ } ->
+      let at = function
+        | `Ticks ->
+            List.map (fun (t : Ticks.tick) -> t.position) ctx.frozen.(i).major
+        | `At vs -> List.map (Scale.normalize scale) (Array.to_list vs)
       in
-      let ticks = List.filter_map inner ctx.frozen.(i).major in
-      Some (Array.of_list (List.sort_uniq Float.compare (0. :: 1. :: ticks)))
+      Option.map (fun s -> between (at s)) (Scale.steps scale)
   | F _ -> None
 
 (* [step levels u] is the middle of the interval between consecutive [levels]
@@ -347,8 +352,8 @@ let area ctx i u =
 
 (* Columns *)
 
-let column ?norm ?fn ?ticks ?cats ?band ?zero ?start role values =
-  Rows.Col { role; values; norm; fn; ticks; cats; band; zero; start }
+let column ?norm ?fn ?ticks ?levels ?cats ?band ?zero ?start role values =
+  Rows.Col { role; values; norm; fn; ticks; levels; cats; band; zero; start }
 
 (* [zero s] is the normalised value of [0.] clamped into the domain of [s]. *)
 let zero (s : float Scale.t) =
@@ -381,16 +386,16 @@ let scaled ?(stack : (float array * float array) option) ctx ~stroked ~rooms rd
   let (F f as s) = ctx.scales.(i) in
   let room = position_room rooms b.role.use i in
   let place = lerp (fst room, 1. -. snd room) in
-  let column ?norm ?fn ?ticks ?cats ?band ?zero ?start role values =
+  let column ?norm ?fn ?ticks ?levels ?cats ?band ?zero ?start role values =
     match b.role.use with
     | Position _ ->
         let width w = w *. (1. -. fst room -. snd room) in
-        column ?norm ?fn ?ticks ?cats ?band:(Option.map width band)
+        column ?norm ?fn ?ticks ?levels ?cats ?band:(Option.map width band)
           ?zero:(Option.map place zero)
           ?start:(Option.map (Array.map place) start)
           role values
     | Facet _ | Encoding _ | Value ->
-        column ?norm ?fn ?ticks ?cats ?band ?zero ?start role values
+        column ?norm ?fn ?ticks ?levels ?cats ?band ?zero ?start role values
   in
   match base ctx ~stroked ~room b.role.use b.role.range i with
   | None -> None
@@ -421,7 +426,8 @@ let scaled ?(stack : (float array * float array) option) ctx ~stroked ~rooms rd
           in
           let zero = zero f.scale in
           let col =
-            column b.role (Array.map fn norm) ~norm ~fn ~ticks ~zero ?start
+            column b.role (Array.map fn norm) ~norm ~fn ~ticks
+              ?levels:(levels ctx i) ~zero ?start
           in
           Some (col, Array.map Float.is_nan norm)
       | Instants, Counts (c, r, m) ->
@@ -688,7 +694,8 @@ let swatch ctx m ~id projection ~warn ~scale ~reads ~n ~k u =
             Some
               (column b.role
                  [| fn u |]
-                 ~norm:[| u |] ~fn ~ticks ?cats ?band ?zero))
+                 ~norm:[| u |] ~fn ~ticks ?levels:(levels ctx scale) ?cats ?band
+                 ?zero))
     | None -> (
         match b.role.range with
         | Role.Colors ->

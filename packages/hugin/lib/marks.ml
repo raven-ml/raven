@@ -1172,11 +1172,7 @@ let draw_contour rows =
   and ys = Option.get (Mark.get rows Role.y) in
   let colour = Option.get (Mark.range rows Role.fill) in
   let o = Option.value (first_value rows Role.opacity) ~default:1. in
-  let levels =
-    0. :: 1. :: Array.to_list (Option.get (Mark.ticks rows Role.fill))
-    |> List.sort_uniq Float.compare
-    |> Array.of_list
-  in
+  let levels = Option.get (Mark.levels rows Role.fill) in
   let steps = Array.length levels - 1 in
   let colours =
     Array.init steps (fun k -> colour ((levels.(k) +. levels.(k + 1)) /. 2.))
@@ -1241,7 +1237,7 @@ let contour ?x ?y ?opacity ?fx ?fy ~fill () =
       [
         Some on_x;
         Some on_y;
-        Some (on ~imply:(Scale.linear ~stepped:true ()) Role.fill fill);
+        Some (on ~imply:(Scale.linear ~steps:`Ticks ()) Role.fill fill);
         opt Role.opacity opacity;
         opt Role.fx fx;
         opt Role.fy fy;

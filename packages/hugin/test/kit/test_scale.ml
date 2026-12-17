@@ -650,14 +650,23 @@ let properties =
           ds.(0) <- Dash.solid;
           Option.iter (fun ds -> ds.(0) <- Dash.dotted) (Scale.dashes s);
           equal (option (array dash)) (Some [| Dash.dashed |]) (Scale.dashes s));
-      test "stepped holds only when set to true" (fun () ->
-          equal bool false (Scale.stepped (Scale.log ()));
-          equal bool false
-            (Scale.stepped (Scale.pow ~exponent:2. ~stepped:false ()));
-          equal bool true (Scale.stepped (Scale.symlog ~stepped:true ())));
-      prop "stepped leaves normalize unchanged"
-        (Gen.pair gen_scale Gen.any_float) (fun (q, x) ->
-          let stepped = Scale.imply (Scale.linear ~stepped:true ()) q.s in
+      test "steps is the steps set, a copy" (fun () ->
+          let vs = [| 0.5; 0.25 |] in
+          let s = Scale.symlog ~steps:(`At vs) () in
+          vs.(0) <- 9.;
+          let given () =
+            match Scale.steps s with
+            | Some (`At vs) -> vs
+            | Some `Ticks | None -> [||]
+          in
+          (given ()).(0) <- 7.;
+          equal (array float_exact) [| 0.5; 0.25 |] (given ());
+          equal bool true (Option.is_none (Scale.steps (Scale.log ()))));
+      test "a step that is NaN is refused" (fun () ->
+          invalid (fun () -> Scale.linear ~steps:(`At [| 0.; nan |]) ()));
+      prop "steps leave normalize unchanged" (Gen.pair gen_scale Gen.any_float)
+        (fun (q, x) ->
+          let stepped = Scale.imply (Scale.linear ~steps:`Ticks ()) q.s in
           equal float_exact (Scale.normalize q.s x) (Scale.normalize stepped x));
       test "ticks are copied in and out" (fun () ->
           let vs = [| 1.; 2. |] in
@@ -1095,7 +1104,7 @@ let all_properties =
       Zero;
       Clamp;
       Reverse;
-      Stepped;
+      Steps;
       Ticks;
       Notation;
       Padding;
@@ -1141,9 +1150,10 @@ let conflicts =
         fun () -> (Scale.linear ~reverse:true (), Scale.linear ~reverse:false ())
       );
     Conflict
-      ( Stepped,
-        fun () -> (Scale.linear ~stepped:true (), Scale.linear ~stepped:false ())
-      );
+      ( Steps,
+        fun () ->
+          ( Scale.linear ~steps:(`At [| 0. |]) (),
+            Scale.linear ~steps:(`At [| 1. |]) () ) );
     Conflict
       ( Ticks,
         fun () ->
@@ -1218,7 +1228,7 @@ type spec = {
   zero : bool option;
   clamp : bool option;
   reverse : bool option;
-  stepped : bool option;
+  steps : Scale.steps option;
   ticks : float array option;
   notation : Number.notation option;
   scheme : Scheme.t option;
@@ -1235,7 +1245,7 @@ let unset =
     zero = None;
     clamp = None;
     reverse = None;
-    stepped = None;
+    steps = None;
     ticks = None;
     notation = None;
     scheme = None;
@@ -1246,7 +1256,7 @@ let unset =
 let scale p =
   let make = if p.symlog then Scale.symlog ?constant:None else Scale.linear in
   make ?name:p.name ?domain:p.domain ?nice:p.nice ?zero:p.zero ?clamp:p.clamp
-    ?reverse:p.reverse ?stepped:p.stepped ?ticks:p.ticks ?notation:p.notation
+    ?reverse:p.reverse ?steps:p.steps ?ticks:p.ticks ?notation:p.notation
     ?scheme:p.scheme ?areas:p.areas ?unknown:p.unknown ()
 
 (* [union p q] sets each property [p] or [q] sets, to its value in [p] where [p]
@@ -1261,7 +1271,7 @@ let union p q =
     zero = p.zero ||| q.zero;
     clamp = p.clamp ||| q.clamp;
     reverse = p.reverse ||| q.reverse;
-    stepped = p.stepped ||| q.stepped;
+    steps = p.steps ||| q.steps;
     ticks = p.ticks ||| q.ticks;
     notation = p.notation ||| q.notation;
     scheme = p.scheme ||| q.scheme;
@@ -1284,7 +1294,7 @@ let extend p =
     and+ zero = field p.zero [ true; false ]
     and+ clamp = field p.clamp [ true; false ]
     and+ reverse = field p.reverse [ true; false ]
-    and+ stepped = field p.stepped [ true; false ]
+    and+ steps = field p.steps [ `Ticks; `At [| 0.5 |]; `At [| 1. |] ]
     and+ ticks = field p.ticks [ [| 0.; 1. |]; [| 1.; 0. |]; [| 0.5 |] ]
     and+ notation = field p.notation [ Number.Percent; Si ]
     and+ scheme =
@@ -1299,7 +1309,7 @@ let extend p =
       zero;
       clamp;
       reverse;
-      stepped;
+      steps;
       ticks;
       notation;
       scheme;
@@ -1663,7 +1673,7 @@ let pp_property =
               "zero";
               "clamp";
               "reverse";
-              "stepped";
+              "steps";
               "ticks";
               "notation";
               "padding";

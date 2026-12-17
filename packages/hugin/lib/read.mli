@@ -91,6 +91,7 @@ val zero : float Hugin_kit.Scale.t -> float
 (** [zero s] is the normalised value of [0.] clamped into the domain of [s]. *)
 
 val levels : ctx -> int -> float array option
-(** [levels ctx i] is the levels of the scale [i] if it is stepped: the
-    normalised ends of its domain and its frozen major ticks between them, in
-    increasing order. Its ranges are constant between consecutive levels. *)
+(** [levels ctx i] is the levels of the scale [i] if it steps: the normalised
+    ends of its domain and, between them, its frozen major ticks or the values
+    it steps at, in increasing order. Its ranges are constant between
+    consecutive levels. *)

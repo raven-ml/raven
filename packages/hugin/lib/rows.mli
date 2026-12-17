@@ -22,6 +22,7 @@ type col =
       norm : float array option;  (** Normalised, if it reads a scale. *)
       fn : (float -> 'r) option;  (** The range, if it reads a scale. *)
       ticks : float array option;  (** The frozen ticks of its scale. *)
+      levels : float array option;  (** The levels of its scale, if it steps. *)
       cats : int array option;
           (** On a band scale, each row's index in its domain, [-1] where
               missing. *)
@@ -73,6 +74,7 @@ val get : t -> ('d, 'r) Role.t -> 'r array option
 val normalized : t -> ('d, 'r) Role.t -> float array option
 val range : t -> ('d, 'r) Role.t -> (float -> 'r) option
 val ticks : t -> ('d, 'r) Role.t -> float array option
+val levels : t -> ('d, 'r) Role.t -> float array option
 val scale : t -> [ `X | `Y ] -> 'd Scale.kind -> 'd Scale.t option
 val edges : t -> [ `X | `Y ] -> int option
 

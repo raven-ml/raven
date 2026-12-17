@@ -319,7 +319,7 @@ let stroked (F f) =
    levels. *)
 let uneven (F f) =
   match f.kind with
-  | Channel.Quantities when not (Scale.stepped f.scale) -> (
+  | Channel.Quantities when Option.is_none (Scale.steps f.scale) -> (
       match Scale.transform f.scale with
       | Scale.Linear -> false
       | Log _ | Pow _ | Symlog _ | Custom _ -> true)

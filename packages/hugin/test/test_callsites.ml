@@ -340,7 +340,7 @@ let my_contour ?x ?y ~fill () =
     | None -> Mark.bind Role.y (index (-2))
   in
   Mark.v ~name:"my_contour"
-    [ x; y; Mark.bind Role.fill fill ]
+    [ x; y; Mark.bind ~imply:(Scale.linear ~steps:`Ticks ()) Role.fill fill ]
     (fun rows ->
       let open Hugin_gg_kit in
       let shape = Mark.shape rows in
@@ -351,12 +351,7 @@ let my_contour ?x ?y ~fill () =
       and col_x = normalized Role.x
       and row_y = normalized Role.y in
       let color = Option.get (Mark.range rows Role.fill) in
-      let levels =
-        Option.get (Mark.ticks rows Role.fill)
-        |> Array.to_list |> List.cons 0. |> List.cons 1.
-        |> List.sort_uniq Float.compare
-        |> Array.of_list
-      in
+      let levels = Option.get (Mark.levels rows Role.fill) in
       let draw_field k =
         let first = k * n * m in
         let xs = Array.init m (fun j -> col_x.(first + j))

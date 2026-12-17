@@ -30,6 +30,8 @@ type tf =
       inverse : float -> float;
     }
 
+type steps = [ `Ticks | `At of float array ]
+
 (* Each [option] field is a property, [None] when unset. Temporal and band
    scales have the transform [Linear], which they never read. *)
 type 'd t = {
@@ -41,7 +43,7 @@ type 'd t = {
   zero : bool option;
   clamp : bool option;
   reverse : bool option;
-  stepped : bool option;
+  steps : steps option;
   ticks : 'd array option;
   notation : Number.notation option;
   padding : float option;
@@ -62,7 +64,7 @@ type property =
   | Zero
   | Clamp
   | Reverse
-  | Stepped
+  | Steps
   | Ticks
   | Notation
   | Padding
@@ -180,12 +182,19 @@ let check_areas fn (a0, a1) =
     err fn "areas (%a, %a) are not finite and not negative" Float_print.pp a0
       Float_print.pp a1
 
+let copy_steps = function `Ticks -> `Ticks | `At vs -> `At (Array.copy vs)
+
+let check_steps fn = function
+  | `At vs when Array.exists Float.is_nan vs -> err fn "a step is NaN"
+  | `At _ | `Ticks -> ()
+
 (* Constructors *)
 
-let make fn kind transform ?name ?domain ?nice ?zero ?clamp ?reverse ?stepped
+let make fn kind transform ?name ?domain ?nice ?zero ?clamp ?reverse ?steps
     ?ticks ?notation ?padding ?wrap ?tz_offset_s ?scheme ?areas ?symbols ?dashes
     ?unknown () =
   Option.iter (check_areas fn) areas;
+  Option.iter (check_steps fn) steps;
   Option.iter
     (fun ss -> if Array.length ss = 0 then err fn "no symbols")
     symbols;
@@ -206,7 +215,7 @@ let make fn kind transform ?name ?domain ?nice ?zero ?clamp ?reverse ?stepped
     zero;
     clamp;
     reverse;
-    stepped;
+    steps = Option.map copy_steps steps;
     ticks = Option.map Array.copy ticks;
     notation;
     padding;
@@ -221,40 +230,40 @@ let make fn kind transform ?name ?domain ?nice ?zero ?clamp ?reverse ?stepped
 
 let floats = Option.map (fun (a, b) -> Floats (a, b))
 
-let linear ?name ?domain ?nice ?zero ?clamp ?reverse ?stepped ?ticks ?notation
+let linear ?name ?domain ?nice ?zero ?clamp ?reverse ?steps ?ticks ?notation
     ?scheme ?areas ?unknown () =
   make "linear" Quantitative Linear ?name ?domain:(floats domain) ?nice ?zero
-    ?clamp ?reverse ?stepped ?ticks ?notation ?scheme ?areas ?unknown ()
+    ?clamp ?reverse ?steps ?ticks ?notation ?scheme ?areas ?unknown ()
 
-let log ?(base = 10.) ?name ?domain ?nice ?clamp ?reverse ?stepped ?ticks
+let log ?(base = 10.) ?name ?domain ?nice ?clamp ?reverse ?steps ?ticks
     ?notation ?scheme ?areas ?unknown () =
   if not (Float.is_finite base && base > 1.) then
     err "log" "base %a is not finite above 1" Float_print.pp base;
   make "log" Quantitative (Log base) ?name ?domain:(floats domain) ?nice ?clamp
-    ?reverse ?stepped ?ticks ?notation ?scheme ?areas ?unknown ()
+    ?reverse ?steps ?ticks ?notation ?scheme ?areas ?unknown ()
 
-let symlog ?(constant = 1.) ?name ?domain ?nice ?zero ?clamp ?reverse ?stepped
+let symlog ?(constant = 1.) ?name ?domain ?nice ?zero ?clamp ?reverse ?steps
     ?ticks ?notation ?scheme ?areas ?unknown () =
   if not (Float.is_finite constant && constant > 0.) then
     err "symlog" "constant %a is not finite and positive" Float_print.pp
       constant;
   make "symlog" Quantitative (Symlog constant) ?name ?domain:(floats domain)
-    ?nice ?zero ?clamp ?reverse ?stepped ?ticks ?notation ?scheme ?areas
-    ?unknown ()
+    ?nice ?zero ?clamp ?reverse ?steps ?ticks ?notation ?scheme ?areas ?unknown
+    ()
 
-let pow ~exponent ?name ?domain ?nice ?zero ?clamp ?reverse ?stepped ?ticks
+let pow ~exponent ?name ?domain ?nice ?zero ?clamp ?reverse ?steps ?ticks
     ?notation ?scheme ?areas ?unknown () =
   if not (Float.is_finite exponent && exponent > 0.) then
     err "pow" "exponent %a is not finite and positive" Float_print.pp
       exponent;
   make "pow" Quantitative (Pow exponent) ?name ?domain:(floats domain) ?nice
-    ?zero ?clamp ?reverse ?stepped ?ticks ?notation ?scheme ?areas ?unknown ()
+    ?zero ?clamp ?reverse ?steps ?ticks ?notation ?scheme ?areas ?unknown ()
 
 let custom ~transform ~forward ~inverse ?name ?domain ?nice ?zero ?clamp
-    ?reverse ?stepped ?ticks ?notation ?scheme ?areas ?unknown () =
+    ?reverse ?steps ?ticks ?notation ?scheme ?areas ?unknown () =
   make "custom" Quantitative
     (Custom { name = transform; forward; inverse })
-    ?name ?domain:(floats domain) ?nice ?zero ?clamp ?reverse ?stepped ?ticks
+    ?name ?domain:(floats domain) ?nice ?zero ?clamp ?reverse ?steps ?ticks
     ?notation ?scheme ?areas ?unknown ()
 
 let time ?name ?domain ?nice ?clamp ?reverse ?tz_offset_s ?ticks ?scheme
@@ -329,7 +338,7 @@ let length : type d. d t -> float =
 
 let wrap s = s.wrap
 let scheme s = s.scheme
-let stepped s = is_set s.stepped
+let steps s = Option.map copy_steps s.steps
 let ticks s = Option.map Array.copy s.ticks
 let notation s = s.notation
 let areas s = s.areas
@@ -676,6 +685,12 @@ let equal_value : type d. d kind -> d -> d -> bool = function
   | Temporal -> Time.equal
   | Categorical -> String.equal
 
+let equal_steps s s' =
+  match (s, s') with
+  | `Ticks, `Ticks -> true
+  | `At vs, `At vs' -> equal_array Float.equal vs vs'
+  | (`Ticks | `At _), _ -> false
+
 let equal_notation (n : Number.notation) n' = n = n'
 
 (* A relation between the values of a property set or unset in two scales. *)
@@ -694,7 +709,7 @@ let agreements r s s' =
     (Zero, r.holds Bool.equal s.zero s'.zero);
     (Clamp, r.holds Bool.equal s.clamp s'.clamp);
     (Reverse, r.holds Bool.equal s.reverse s'.reverse);
-    (Stepped, r.holds Bool.equal s.stepped s'.stepped);
+    (Steps, r.holds equal_steps s.steps s'.steps);
     (Ticks, r.holds (equal_array (equal_value s.kind)) s.ticks s'.ticks);
     (Notation, r.holds equal_notation s.notation s'.notation);
     (Padding, r.holds Float.equal s.padding s'.padding);
@@ -718,7 +733,7 @@ let union s s' =
     zero = first s.zero s'.zero;
     clamp = first s.clamp s'.clamp;
     reverse = first s.reverse s'.reverse;
-    stepped = first s.stepped s'.stepped;
+    steps = first s.steps s'.steps;
     ticks = first s.ticks s'.ticks;
     notation = first s.notation s'.notation;
     padding = first s.padding s'.padding;
@@ -788,7 +803,7 @@ let property_name = function
   | Zero -> "zero"
   | Clamp -> "clamp"
   | Reverse -> "reverse"
-  | Stepped -> "stepped"
+  | Steps -> "steps"
   | Ticks -> "ticks"
   | Notation -> "notation"
   | Padding -> "padding"
@@ -848,11 +863,16 @@ let pp (type d) ppf (s : d t) =
     | Categorical -> fun ppf -> Format.fprintf ppf "%S"
   in
   let values = Format.pp_print_array ~pp_sep:Format.pp_print_space value in
+  let steps ppf = function
+    | `Ticks -> Format.pp_print_string ppf "ticks"
+    | `At vs ->
+        Format.pp_print_array ~pp_sep:Format.pp_print_space pp_float ppf vs
+  in
   Format.fprintf ppf "@[<1>(%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a%a)@]" head s
     (field "name" (fun ppf -> Format.fprintf ppf "%S"))
     s.name (field "domain" pp_domain) s.domain (field "nice" bool) s.nice
     (field "zero" bool) s.zero (field "clamp" bool) s.clamp
-    (field "reverse" bool) s.reverse (field "stepped" bool) s.stepped
+    (field "reverse" bool) s.reverse (field "steps" steps) s.steps
     (field "ticks" values) s.ticks
     (field "notation" Number.pp_notation)
     s.notation (field "padding" pp_float) s.padding
@@ -882,7 +902,7 @@ let sets (type d) p (s : d t) =
   | Zero -> Option.is_some s.zero
   | Clamp -> Option.is_some s.clamp
   | Reverse -> Option.is_some s.reverse
-  | Stepped -> Option.is_some s.stepped
+  | Steps -> Option.is_some s.steps
   | Ticks -> Option.is_some s.ticks
   | Notation -> Option.is_some s.notation
   | Padding -> Option.is_some s.padding

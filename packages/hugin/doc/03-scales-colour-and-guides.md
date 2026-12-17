@@ -81,8 +81,10 @@ keeps its default:
   panel whatever the ticks.
 - `~notation` writes tick labels in `Number.Plain`, `Exponent`, `Si` or
   `Percent` notation.
-- `~stepped:true` (quantitative scales) gives roles a range that is constant
-  between consecutive ticks, so a colour scale paints bands.
+- `~steps` (quantitative scales) gives roles a range that is constant between
+  steps, so a colour scale paints bands: between consecutive ticks with
+  `` `Ticks ``, between the values `vs` with `` `At vs ``, the ticks staying
+  where they are.
 - `~dashes` and `~symbols` (band scales) set the patterns and symbols its
   categories are drawn with.
 

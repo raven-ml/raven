@@ -20,6 +20,7 @@ type col =
       norm : float array option;
       fn : (float -> 'r) option;
       ticks : float array option;
+      levels : float array option;
       cats : int array option;
       band : float option;
       zero : float option;
@@ -96,6 +97,9 @@ let range : type d v. t -> (d, v) Role.t -> (float -> v) option =
 
 let ticks r (role : _ Role.t) =
   Option.bind (find r role) (fun (Col c) -> Option.map Array.copy c.ticks)
+
+let levels r (role : _ Role.t) =
+  Option.bind (find r role) (fun (Col c) -> Option.map Array.copy c.levels)
 
 let scale : type d. t -> [ `X | `Y ] -> d Scale.kind -> d Scale.t option =
  fun r axis kind ->

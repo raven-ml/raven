@@ -1833,7 +1833,7 @@ let unlabelled =
   let coloured scale v =
     layer [ rule ~x:(num (f64 v)) ~stroke:(num ~scale (f64 v)) () ]
   in
-  let log ?stepped () = Scale.log ~domain:(1., 100.) ?stepped () in
+  let log ?steps () = Scale.log ~domain:(1., 100.) ?steps () in
   let ends = [| 1.; 100. |] in
   group "ticks without labels"
     [
@@ -1859,7 +1859,7 @@ let unlabelled =
       cases "no tick is without a label on" ~id:fst
         [
           ("a linear axis", (x_axis, at (Scale.linear ()) ends));
-          ("a stepped log bar", (bar, coloured (log ~stepped:true ()) ends));
+          ("a stepped log bar", (bar, coloured (log ~steps:`Ticks ()) ends));
           ( "a log axis of written ticks",
             (x_axis, at (Scale.log ~ticks:[| 1.; 10.; 100. |] ()) ends) );
         ]
@@ -2603,10 +2603,10 @@ let paint_opacity = function Opacity a -> Some (const a) | _ -> None
 (* [stepped_fill paint bands] is the fill scale of domain 0 to 1 stepping at
    [bands] equal steps, coloured as [paint] says. *)
 let stepped_fill paint bands =
-  let ticks =
+  let at =
     Array.init (bands - 1) (fun k -> Float.of_int (k + 1) /. Float.of_int bands)
   in
-  Scale.linear ~domain:(0., 1.) ~ticks ~scheme:(paint_scheme paint) ()
+  Scale.linear ~domain:(0., 1.) ~steps:(`At at) ~scheme:(paint_scheme paint) ()
 
 (* [bare m] is [m] without axes, so that only [m] paints in its panel. *)
 let bare m = layer [ m; axis ~show:false "x"; axis ~show:false "y" ]
@@ -2788,18 +2788,45 @@ let contours =
             (List.init 3 (fun k ->
                  Scheme.color scheme ((levels.(k) +. levels.(k + 1)) /. 2.)))
             (List.map (fun (_, c, _) -> c) (fills mark_id (drawn f))));
-      test "contour implies stepped on its fill scale, an explicit one beats it"
+      test "contour implies steps at the ticks, and explicit steps beat them"
         (fun () ->
-          let fill s = Scale.linear ~name:"z" ?stepped:s () in
+          let fill steps = Scale.linear ~name:"z" ?steps () in
           let fitted s =
             Resolved.scale
               (resolve (contour ~fill:(num ~scale:(fill s) grid34) ()))
               (fill None)
           in
-          satisfies ~claim:"stepped" fscale Scale.stepped (fitted None);
-          satisfies ~claim:"not stepped" fscale
-            (fun s -> not (Scale.stepped s))
-            (fitted (Some false)));
+          let steps at s = Scale.steps s = Some at in
+          satisfies ~claim:"steps at its ticks" fscale (steps `Ticks)
+            (fitted None);
+          satisfies ~claim:"steps at 2" fscale
+            (steps (`At [| 2. |]))
+            (fitted (Some (`At [| 2. |]))));
+      test "a contour that no guide shows steps as one with a bar does"
+        (fun () ->
+          let colours ch =
+            List.map
+              (fun (_, c, _) -> c)
+              (fills mark_id (drawn (layer [ contour ~fill:ch () ])))
+          in
+          let shown = colours (num grid34) in
+          greater int ~than:1 (List.length shown);
+          equal (list color) shown (colours (unkeyed (num grid34))));
+      test
+        "a contour steps at the values its scale steps at, and so does its bar"
+        (fun () ->
+          let scale =
+            Scale.linear ~domain:(0., 5.) ~steps:(`At [| 1.; 1.5; 4. |]) ()
+          in
+          let d = drawn (layer [ contour ~fill:(num ~scale grid34) () ]) in
+          let scheme = Theme.scheme Theme.default in
+          let expected =
+            List.map (Scheme.color scheme) [ 0.1; 0.25; 0.55; 0.9 ]
+          in
+          let colours at = List.map (fun (_, c, _) -> c) (fills at d) in
+          equal (list color) expected (colours mark_id);
+          equal (list color) expected
+            (colours (path [ Field "legend"; Field "color"; Field "num" ])));
       test "a missing sample cuts a hole" (fun () ->
           let field hole =
             Nx.init Nx.float64 [| 5; 5 |] (fun i ->
@@ -3286,7 +3313,7 @@ let edges_cells =
 
 (* Scales *)
 
-let stepped = Scale.linear ~stepped:true ~domain:(0., 10.) ()
+let stepped = Scale.linear ~steps:`Ticks ~domain:(0., 10.) ()
 
 (* [mid_step levels u] is the middle of the interval of [levels] holding [u],
    searched in order: the last interval holds its upper level, and a value
@@ -3299,14 +3326,11 @@ let mid_step levels u =
   done;
   (levels.(!k) +. levels.(!k + 1)) /. 2.
 
-let levels ticks =
-  Array.of_list (List.sort_uniq Float.compare (0. :: 1. :: Array.to_list ticks))
-
 (* A stepped scale exported from a figure of other data, whose ticks a figure of
    another size chooses afresh. *)
 let exported =
   lazy
-    (let z = Scale.linear ~name:"z" ~stepped:true () in
+    (let z = Scale.linear ~name:"z" ~steps:`Ticks () in
      let f =
        dot ~x:(const 0.5) ~y:(const 0.5)
          ~fill:(num ~scale:z (f64 [| 0.3; 7.1 |]))
@@ -3320,36 +3344,37 @@ let steppings =
     [
       ("a stepped scale", Lazy.from_val stepped, Size.panels 100. 100.);
       ("an exported stepped scale", exported, Size.panels 30. 230.);
+      ( "a scale that steps at values",
+        Lazy.from_val
+          (Scale.linear ~steps:(`At [| 5.; 2.; 3.3 |]) ~domain:(0., 10.) ()),
+        Size.panels 100. 100. );
     ]
 
 let reads_steps ((_, scale, size), values) =
   let read rows =
     let get r = Option.get (r rows Role.fill) in
-    (get Mark.normalized, get Mark.get, get Mark.ticks)
+    (get Mark.normalized, get Mark.get, get Mark.levels)
   in
-  let norm, colours, ticks =
+  let norm, colours, levels =
     rows_of ~size
       [ Mark.bind Role.fill (num ~scale:(Lazy.force scale) (f64 values)) ]
       read
   in
-  cover "a value on a level" (Array.exists (fun u -> Array.mem u ticks) norm);
+  cover "a value on a level" (Array.exists (fun u -> Array.mem u levels) norm);
   cover "a value beyond the domain"
     (Array.exists (fun u -> u < 0. || u > 1.) norm);
   let scheme = Theme.scheme Theme.default in
   Array.iteri
     (fun i u ->
       let msg = Printf.sprintf "row %d at %g" i u in
-      equal ~msg color
-        (Scheme.color scheme (mid_step (levels ticks) u))
-        colours.(i))
+      equal ~msg color (Scheme.color scheme (mid_step levels u)) colours.(i))
     norm
 
 let scales =
   group "scales"
     [
       prop
-        "a reader of a stepped scale takes the range at the middle of its step \
-         between the ticks of the figure drawing it"
+        "a reader of a stepped scale takes the range at the middle of its step"
         (Gen.pair steppings
            (Gen.array ~size:(Gen.int_range 1 8)
               (Gen.frequency
@@ -3358,9 +3383,51 @@ let scales =
                    (1, Gen.of_list ~pp:Format.pp_print_float [ 0.; 2.; 5.; 10. ]);
                  ])))
         reads_steps;
+      cases "the levels of a scale are the ends of its domain and its steps"
+        ~id:(fun (n, _, _) -> n)
+        [
+          ("a scale without steps", Scale.linear ~domain:(0., 1.) (), None);
+          ( "its ticks",
+            Scale.linear ~domain:(0., 1.) ~steps:`Ticks ~ticks:[| 0.5; 0.25 |]
+              (),
+            Some [| 0.; 0.25; 0.5; 1. |] );
+          ( "values in any order, repeated and beyond the domain",
+            Scale.linear ~domain:(0., 10.)
+              ~steps:(`At [| 5.; 2.; 5.; -1.; 12.; 10. |])
+              (),
+            Some [| 0.; 0.2; 0.5; 1. |] );
+          ( "no values",
+            Scale.linear ~domain:(0., 10.) ~steps:(`At [||]) (),
+            Some [| 0.; 1. |] );
+          ( "values on a log scale, 0 having no place on it",
+            Scale.log ~domain:(1., 100.) ~steps:(`At [| 0.; 10. |]) (),
+            Some [| 0.; 0.5; 1. |] );
+          ( "values on a reversed scale",
+            Scale.linear ~domain:(0., 10.) ~reverse:true ~steps:(`At [| 2. |])
+              (),
+            Some [| 0.; 0.8; 1. |] );
+        ]
+        (fun (_, scale, expected) ->
+          equal (option floats) expected
+            (rows_of
+               [ Mark.bind Role.fill (num ~scale (f64 [| 1. |])) ]
+               (fun rows -> Mark.levels rows Role.fill)));
+      test "steps at values leave the ticks of the scale alone" (fun () ->
+          let ticks steps =
+            let fill = num ~scale:(Scale.linear ?steps ()) grid34 in
+            rows_of
+              [ Mark.bind Role.fill fill ]
+              (fun rows -> Option.get (Mark.ticks rows Role.fill))
+          in
+          equal floats (ticks None) (ticks (Some (`At [| 1.; 1.7 |]))));
+      test "a constant has no levels" (fun () ->
+          equal (option floats) None
+            (rows_of
+               [ Mark.bind Role.fill (const Color.red) ]
+               (fun rows -> Mark.levels rows Role.fill)));
       test "a stepped scale steps at its explicit ticks" (fun () ->
           let scale =
-            Scale.linear ~domain:(0., 1.) ~stepped:true ~ticks:[| 0.5; 0.25 |]
+            Scale.linear ~domain:(0., 1.) ~steps:`Ticks ~ticks:[| 0.5; 0.25 |]
               ()
           in
           let f =
@@ -3385,7 +3452,7 @@ let guides =
           let m, seen =
             probe
               [ Mark.bind Role.fill (num ~scale:stepped (f64 [| 5. |])) ]
-              (fun rows -> Option.get (Mark.ticks rows Role.fill))
+              (fun rows -> Option.get (Mark.levels rows Role.fill))
           in
           let dots =
             dot ~x:(const 0.5) ~y:(const 0.5)
@@ -3398,7 +3465,7 @@ let guides =
               (fun (_, c, p) -> (c, Option.get (Path.bounds p)))
               (fills bar (drawn (layer [ dots; m ])))
           in
-          let levels = levels (only seen) in
+          let levels = only seen in
           let n = Array.length levels - 1 in
           let scheme = Theme.scheme Theme.default in
           equal (list color)

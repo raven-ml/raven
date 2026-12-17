@@ -812,17 +812,18 @@ val contour :
     off on the continuous scales of [x] and [y] ({!Mark.bind}), so the field
     fills its panel.
 
-    The levels are [0.] and [1.], the normalised ends of the fill scale's
-    domain, and the normalised ticks {!layout} froze for it, its explicit ticks
-    if it sets some ({!Mark.ticks}), in increasing order without repeats.
-    [contour] implies [stepped] on its fill scale ({!Scale.linear}), so every
-    reader of that scale steps at the levels. For the levels [l0 < l1 < … < ln],
-    step [k] runs from [lk] to the next level, and its colour is [f] of their
-    middle, where [Mark.range rows Role.fill] is [Some f] ({!Mark.range}). The
-    first step reaches down and the last up beyond the levels, so a sample
-    beyond the scale's domain takes the colour of the step at its nearer end.
-    Missing samples cut holes. A field whose columns' x or rows' y are not
-    strictly monotone once normalised draws nothing, with a warning.
+    The field steps where its fill scale does. [contour] implies [steps] at the
+    ticks on that scale ({!Scale.linear}), so a field whose scale sets no steps
+    changes colour where its colour bar is ticked, and
+    [~steps:(`At [| 0.5; 2. |])] on the scale has it change at [0.5] and [2.]
+    instead, in the bar too. For the levels [l0 < l1 < … < ln] of the scale
+    ({!Mark.levels}), step [k] runs from [lk] to the next level, and its colour
+    is [f] of their middle, where [Mark.range rows Role.fill] is [Some f]
+    ({!Mark.range}). The first step reaches down and the last up beyond the
+    levels, so a sample beyond the scale's domain takes the colour of the step
+    at its nearer end. Missing samples cut holes. A field whose columns' x or
+    rows' y are not strictly monotone once normalised draws nothing, with a
+    warning.
 
     If the steps' colours share one alpha, {e region} [0] is the field's domain
     and region [k] the part of it where the field's normalised values are at
@@ -932,7 +933,7 @@ val contour :
     no legend.
 
     The legend of a continuous colour scale is a colour bar, stepped at the
-    levels of a stepped scale ({!Scale.linear}). Any other has entries: every
+    levels of a scale that steps ({!Scale.linear}). Any other has entries: every
     category of a categorical scale, and about four values of a continuous one:
     unless its ticks are set or another of its guides needs fewer, the major
     ticks {!Hugin_kit.Ticks.choose} gives a guide nine labels long with no least
@@ -972,7 +973,7 @@ val contour :
 
     The ticks of {!Hugin_kit.Ticks.section-minor} are drawn, short and without
     labels, on an axis or colour bar whose transform is not linear, unless its
-    scale is stepped, so that their spacing shows the transform.
+    scale steps, so that their spacing shows the transform.
 
     A scale read by several roles has a guide for each: a scale named by a user
     and read by [x] in one panel and by [fill] in another has an axis there and
@@ -1801,6 +1802,14 @@ module Mark : sig
       along [us]. For a position, {!range} maps them into the panel. The array
       is fresh. *)
 
+  val levels : rows -> ('d, 'r) Role.t -> float array option
+  (** [levels rows r] is [Some us], the normalised levels of the scale [r] reads
+      if it steps ({!Scale.linear}), from [0.] to [1.] in increasing order, or
+      [None] if it doesn't step or if [r] is unbound, bound to a constant or
+      reads no scale. {!range} is constant between consecutive levels. A mark
+      that draws the steps themselves has {!bind} imply [steps] on its scale.
+      The array is fresh. *)
+
   val positions : rows -> float array * float array
   (** [positions rows] is [(us, vs)], row [i] being at the normalised position
       [(us.(i), vs.(i))] in the panel's normalised positions: its [x] and [y]
@@ -2063,11 +2072,11 @@ module Resolved : sig
       implied ones included. Given to another figure, it normalises as it does
       in [r] and carries the ranges it states. So a zoomed scale has its zoomed
       domain ({!View.zoom}), and a band scale read by [y] has the [reverse] that
-      [y] implies, which reverses x where the scale is given to [x]. A stepped
-      scale steps at the ticks of the figure that draws it, so another figure,
-      of another size or theme, may step it elsewhere. Only the name and kind of
-      [s] are read: [scale r (Scale.linear ~name:"color" ())] is the fitted
-      quantitative ["color"].
+      [y] implies, which reverses x where the scale is given to [x]. A scale
+      that steps at its ticks takes those of the figure that draws it, so
+      another figure, of another size or theme, may step it elsewhere. Only the
+      name and kind of [s] are read: [scale r (Scale.linear ~name:"color" ())]
+      is the fitted quantitative ["color"].
 
       Raises [Invalid_argument] if [s] is unnamed, if no node of [r] has the id
       [at], if no scope of the name of [s] holds [at], or if its scope has no
