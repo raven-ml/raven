@@ -3601,7 +3601,10 @@ let experts_group =
           not_equal ~msg:"the product, then the bias, rounds twice"
             (array int64) (product_bits got)
             (product_bits (Nx.add (Nx_quant.apply_experts ~ids w x) init)));
+      (* A Q4_K weight's elements over fewer positions than experts, the input
+         held: about one draw in ninety. *)
       prop ~count:600
+        ~examples:[ (Q4_K, false, 3, 1, [| 0L; 2L |], true) ]
         "an expert product decodes a matrix per slot, min (positions, \
          experts), or none read where it lies"
         decodes decodes_law;
