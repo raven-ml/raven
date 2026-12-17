@@ -16,9 +16,9 @@
     keep their own count.
 
     A constructor computes its numbers on the host in float64 and rounds each
-    once into a scalar float32 array. {!join} keeps its segment starts and
-    lengths in int32. The schedule places each array beside the counter on
-    application ({!Nx.place}). The arithmetic gives the same bits as writing
+    once into a scalar float32 array. {!piecewise_constant} and {!join} keep
+    their boundaries in int32. The schedule places each array beside the counter
+    on application ({!Nx.place}). The arithmetic gives the same bits as writing
     those numbers as literals. A NaN may differ in sign when the compiler folds
     a literal expression.
 
@@ -53,7 +53,9 @@ type 'd t = 'd Nx.int32_t -> 'd Nx.float32_t
 val eval : Nx.host t -> int -> float
 (** [eval s step] is the schedule's value at the host counter [step], as an
     OCaml float. Use it for logging a schedule, plotting one, or driving an
-    eager loop from its own [int] counter. *)
+    eager loop from its own [int] counter.
+
+    Raises [Invalid_argument] unless [0 <= step <= Int32.max_int]. *)
 
 (** {1:basic Basic}
 
@@ -217,5 +219,8 @@ val join : (int * 'd t) list -> 'd t
     segment that starts at the counter [c0] holds the counters [c0] to
     [c0 + n - 1], where it is [s] at [0] to [n - 1]. The last segment's schedule
     is used for all steps beyond the total.
+
+    All schedules run at each step. A schedule whose segment has yet to start
+    receives [0].
 
     Raises [Invalid_argument] if [segments] is empty or any [n <= 0]. *)

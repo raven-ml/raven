@@ -651,7 +651,8 @@ The changes most ported code meets:
   alpha3's mapped an `int` to a `float`. `~weight_decay` takes one too, as
   `~weight_decay:(Vega.rate 0.01)`. `Schedule.constant v` is `Vega.rate v`,
   `warmup_linear` is `Vega.Schedule.linear`, and `Vega.Schedule.eval s n`
-  reads a schedule at a host step.
+  reads a schedule at a host step. It rejects a negative `n` or one above
+  `Int32.max_int`.
 - `Optim.sgd ~nesterov:true` is `Vega.lars_step ~nesterov:true` with `~adapts`
   and `~decays` that reject every parameter, at the same `~momentum`.
 - `Optim.clip_by_global_norm n g` is

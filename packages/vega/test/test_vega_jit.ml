@@ -1087,40 +1087,27 @@ module Literal : Forms = struct
     warmup_cosine_decay ~init_value ~peak_value:max_value ~warmup_steps
       ~decay_steps ~end_value ()
 
-  let piecewise_constant ~boundaries ~values =
-    let boundaries = Array.of_list boundaries in
-    let values = Array.of_list values in
-    fun step ->
-      let s = to_f32 step in
-      let acc = ref (Nx.scalar_like s values.(Array.length values - 1)) in
-      for i = Array.length boundaries - 1 downto 0 do
-        acc :=
-          Nx.where
-            (Nx.greater_s s (float_of_int boundaries.(i)))
-            !acc
-            (Nx.scalar_like s values.(i))
-      done;
-      !acc
+  let piecewise_constant ~boundaries ~values step =
+    let value v = Nx.scalar_at (Nx.placement step) Nx.float32 v in
+    let rec at bs vs =
+      match (bs, vs) with
+      | [], [ v ] -> value v
+      | b :: bs, v :: vs ->
+          Nx.where (Nx.greater_s step (Int32.of_int b)) (at bs vs) (value v)
+      | _ -> assert false
+    in
+    at boundaries values
 
-  let join segments =
-    let segments = Array.of_list segments in
-    let n_seg = Array.length segments in
-    let starts = Array.make n_seg 0 in
-    for i = 1 to n_seg - 1 do
-      starts.(i) <- starts.(i - 1) + fst segments.(i - 1)
-    done;
-    fun step ->
-      (* Selected last to first: the earliest segment whose span covers the
-         relative counter wins. Inactive segments are still computed (at
-         out-of-range counters) and discarded by [where]. *)
-      let at i = snd segments.(i) (Nx.sub_s step (Int32.of_int starts.(i))) in
-      let acc = ref (at (n_seg - 1)) in
-      for i = n_seg - 2 downto 0 do
-        let rel = Nx.sub_s step (Int32.of_int starts.(i)) in
-        acc :=
-          Nx.where (Nx.less_s rel (Int32.of_int (fst segments.(i)))) (at i) !acc
-      done;
-      !acc
+  let join segments step =
+    let rec at counter = function
+      | [] -> assert false
+      | [ (_, s) ] -> s counter
+      | (n, s) :: rest ->
+          let n = Int32.of_int n in
+          let after = Nx.maximum_s (Nx.sub_s counter n) 0l in
+          Nx.where (Nx.less_s counter n) (s counter) (at after rest)
+    in
+    at step segments
 
   let rate v step = Nx.scalar_at (Nx.placement step) Nx.float32 v
 end
@@ -1279,6 +1266,22 @@ let schedule_laws (name, data) =
         check Rune.jit');
   ]
 
+let test_integer_switches () =
+  Compiled.here ();
+  let b = 1 lsl 24 in
+  let steps = [ 0l; Int32.of_int b; Int32.of_int (b + 1); Int32.max_int ] in
+  let join n = Vega.Schedule.join [ (n, Vega.rate 1.); (1, Vega.rate 2.) ] in
+  let piece n =
+    Vega.Schedule.piecewise_constant ~boundaries:[ n - 1 ] ~values:[ 1.; 2. ]
+  in
+  List.iter
+    (fun make ->
+      equal string (print (make (b + 1))) (print (make max_int));
+      let run = Rune.jit' (make (b + 1)) in
+      let at c = Nx.item [] (run (Nx.scalar Nx.int32 c)) in
+      equal (list float_exact) [ 1.; 1.; 2.; 2. ] (List.map at steps))
+    [ join; piece ]
+
 (* An optimizer supplies a scalar counter. Check both sides of the split and of
    the last step with the same compiled functions. *)
 let test_scalar_schedule () =
@@ -1364,6 +1367,8 @@ let () =
          group "a schedule's numbers are data"
            (List.concat_map schedule_laws Data_sets.all
            @ [
+               test "join and piecewise_constant switch at the exact counter"
+                 test_integer_switches;
                test
                  "warmup_cosine_decay keeps its literal's bits at scalar \
                   counters"

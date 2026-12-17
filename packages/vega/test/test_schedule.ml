@@ -57,6 +57,13 @@ let linear init_value end_value steps c =
 
 (* Basic *)
 
+let eval_refusals =
+  cases "eval refuses counters outside the nonnegative int32 range"
+    ~id:string_of_int
+    (if Sys.int_size > 32 then [ -1; Int32.to_int Int32.max_int + 1; max_int ]
+     else [ -1 ])
+    (fun c -> raises_match Exn.invalid_arg (fun () -> S.eval (Vega.rate 1.) c))
+
 let linear_formula =
   prop ~count:300 "linear is its formula"
     Gen.(
@@ -486,6 +493,18 @@ let piecewise_constant_formula =
       equal float_exact (List.nth values i)
         (S.eval (S.piecewise_constant ~boundaries ~values) c))
 
+let exact_boundaries =
+  test "adjacent counters past float32 precision belong to distinct segments"
+    (fun () ->
+      let b = 1 lsl 24 in
+      let s =
+        S.piecewise_constant
+          ~boundaries:[ min_int; -1; b; b + 1; max_int ]
+          ~values:[ 0.; 1.; -2.; 3.; 4.; 5. ]
+      in
+      equal (list float_exact) [ -2.; -2.; 3.; 4. ]
+        (List.map (S.eval s) [ 0; b; b + 1; b + 2 ]))
+
 let piecewise_constant_refusals =
   cases
     "piecewise_constant raises Invalid_argument if values is not one longer \
@@ -570,6 +589,24 @@ let join_segment_starts =
         [ 0.0; 9.0; 100.0; 109.0; 110.0; 110.0 ]
         (List.map (S.eval s) [ 0; 9; 10; 19; 20; 21 ]))
 
+let join_long_segment =
+  test "a long first segment keeps its first and last reachable counters"
+    (fun () ->
+      let s = S.join [ (max_int, Vega.rate 1.); (max_int, Vega.rate 2.) ] in
+      let last =
+        if Sys.int_size > 32 then Int32.to_int Int32.max_int else max_int - 1
+      in
+      equal (list float_exact) [ 1.; 1. ] (List.map (S.eval s) [ 0; last ]))
+
+let join_nonnegative =
+  test "join supplies only nonnegative counters to a schedule" (fun () ->
+      let rate step =
+        let index = min 1 (Int32.to_int (Nx.item [] step)) in
+        Nx.scalar Nx.float32 [| 2.; 3. |].(index)
+      in
+      let s = S.join [ (1, Vega.rate 1.); (1, rate) ] in
+      equal (list float_exact) [ 1.; 2.; 3. ] (List.map (S.eval s) [ 0; 1; 2 ]))
+
 let join_refusals =
   cases "join raises Invalid_argument if segments is empty or any n <= 0"
     ~id:fst
@@ -598,6 +635,7 @@ let () =
          group "basic"
            [
              test "a rate lies where its counter lies" test_placement;
+             eval_refusals;
              linear_formula;
              linear_refusals;
            ];
@@ -628,9 +666,12 @@ let () =
          group "composition"
            [
              piecewise_constant_formula;
+             exact_boundaries;
              piecewise_constant_refusals;
              join_formula;
              join_segment_starts;
+             join_long_segment;
+             join_nonnegative;
              join_refusals;
            ];
        ])

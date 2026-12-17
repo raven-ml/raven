@@ -8,19 +8,24 @@
    schedule computes eagerly and traces inside a compiled step, where it
    derives the learning rate from the optimizer state's own step leaf.
 
-   A constructor's numbers are data. Each is computed on the host in float64
-   at construction and rounded once into a 0-d float32 host array ([num]),
-   which the schedule captures and places beside the counter when applied
-   ([beside]). [f x n] over such an [n] is [f_s x v] over [v]'s float32 bits
-   (nx.mli's scalar forms), so the values are those of the numbers written as
-   literals, while a compiled step keeps one program for every set of numbers.
-   The formulas' own constants (pi, 1, 0.5, 0) stay literals. *)
+   A constructor's numbers are data. Each is computed on the host in float64 at
+   construction and rounded once into a 0-d float32 host array ([num]), which
+   the schedule captures and places beside the counter when applied ([beside]).
+   [f x n] over such an [n] is [f_s x v] over [v]'s float32 bits (nx.mli's
+   scalar forms), so the values are those of the numbers written as literals,
+   while a compiled step keeps one program for every set of numbers. Switches
+   use int32 boundaries to keep adjacent counters distinct. The formulas' own
+   constants (pi, 1, 0.5, 0) stay literals. *)
 
 type 'd t = 'd Nx.int32_t -> 'd Nx.float32_t
 
 let f32 = Nx.float32
 let to_f32 step = Nx.cast f32 step
+let max_step = Int64.of_int32 Int32.max_int
+
 let eval sched step =
+  if step < 0 || Int64.of_int step > max_step then
+    invalid_arg "Schedule.eval: step must fit a nonnegative int32";
   Nx.item [] (sched (Nx.scalar Nx.int32 (Int32.of_int step)))
 
 let num v = Nx.scalar f32 v
@@ -186,62 +191,60 @@ let one_cycle ~max_value ~total_steps ?(div_factor = 25.0)
   warmup_cosine_decay ~init_value ~peak_value:max_value ~warmup_steps
     ~decay_steps ~end_value ()
 
+(* Each boundary is the last counter before a change. Every change stays in the
+   program, even one beyond the range of the counter. *)
+let boundary last = Nx.scalar Nx.int32 (Int64.to_int32 last)
+
+let switches first changes step =
+  List.fold_left
+    (fun value (last, next) ->
+      let last = beside step last in
+      Nx.where (Nx.greater step last) (next step last) value)
+    (first step) changes
+
 let piecewise_constant ~boundaries ~values =
-  let n_boundaries = List.length boundaries in
-  let n_values = List.length values in
-  if n_values <> n_boundaries + 1 then
-    invalid_arg
-      (Printf.sprintf
-         "Schedule.piecewise_constant: expected %d values for %d boundaries, \
-          got %d"
-         (n_boundaries + 1) n_boundaries n_values);
-  let boundaries = Array.of_list boundaries in
-  for i = 1 to Array.length boundaries - 1 do
-    if boundaries.(i) <= boundaries.(i - 1) then
-      invalid_arg
-        "Schedule.piecewise_constant: boundaries must be strictly increasing"
-  done;
-  let boundaries = Array.map count boundaries in
-  let values = Array.of_list (List.map num values) in
-  fun step ->
-    let s = to_f32 step in
-    let acc = ref (beside step values.(Array.length values - 1)) in
-    for i = Array.length boundaries - 1 downto 0 do
-      acc :=
-        Nx.where
-          (Nx.greater s (beside step boundaries.(i)))
-          !acc
-          (beside step values.(i))
-    done;
-    !acc
+  let mismatch () =
+    let n = List.length boundaries in
+    Printf.sprintf
+      "Schedule.piecewise_constant: expected %d values for %d boundaries, got \
+       %d"
+      (n + 1) n (List.length values)
+  in
+  let[@tail_mod_cons] rec changes bs vs =
+    match (bs, vs) with
+    | [], [] -> []
+    | a :: b :: _, _ when a >= b ->
+        invalid_arg
+          "Schedule.piecewise_constant: boundaries must be strictly increasing"
+    | b :: bs, v :: vs ->
+        let last = Int64.min max_step (Int64.of_int (max (-1) b)) in
+        let v = num v in
+        (boundary last, fun step _ -> beside step v) :: changes bs vs
+    | _ -> invalid_arg (mismatch ())
+  in
+  match values with
+  | [] -> invalid_arg (mismatch ())
+  | v :: vs ->
+      let v = num v in
+      switches (fun step -> beside step v) (changes boundaries vs)
 
 let join segments =
-  if segments = [] then invalid_arg "Schedule.join: segments must not be empty";
-  List.iter
-    (fun (n, _) ->
-      if n <= 0 then
-        invalid_arg "Schedule.join: segment lengths must be positive")
-    segments;
-  let segments = Array.of_list segments in
-  let n_seg = Array.length segments in
-  let int n = Nx.scalar Nx.int32 (Int32.of_int n) in
-  let starts = Array.make n_seg 0 in
-  for i = 1 to n_seg - 1 do
-    starts.(i) <- starts.(i - 1) + fst segments.(i - 1)
-  done;
-  let starts = Array.map int starts in
-  let lengths = Array.map (fun (n, _) -> int n) segments in
-  fun step ->
-    (* Selected last to first: the earliest segment whose span, relative
-       counters [0] to [n - 1], covers the counter wins. Inactive segments are
-       still computed (at out-of-range counters) and discarded by [where]. *)
-    let rel i = Nx.sub step (beside step starts.(i)) in
-    let acc = ref (snd segments.(n_seg - 1) (rel (n_seg - 1))) in
-    for i = n_seg - 2 downto 0 do
-      let rel = rel i in
-      acc :=
-        Nx.where
-          (Nx.less rel (beside step lengths.(i)))
-          (snd segments.(i) rel) !acc
-    done;
-    !acc
+  (* Saturate after each addition so even the next [max_int] fits. *)
+  let advance last n =
+    if n <= 0 then invalid_arg "Schedule.join: segment lengths must be positive";
+    Int64.min max_step (Int64.add last (Int64.of_int n))
+  in
+  let change last (n, schedule) =
+    let next step last =
+      (* Subtract before stepping back one. [last + 1] could overflow. A
+         schedule that hasn't started yet sees its first counter. *)
+      let relative = Nx.sub_s (Nx.sub step last) 1l in
+      schedule (Nx.maximum_s relative 0l)
+    in
+    (advance last n, (boundary last, next))
+  in
+  match segments with
+  | [] -> invalid_arg "Schedule.join: segments must not be empty"
+  | (n, first) :: rest ->
+      let _, changes = List.fold_left_map change (advance (-1L) n) rest in
+      switches first changes
