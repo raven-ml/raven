@@ -167,6 +167,7 @@ let mapped s =
           (Nx.to_array (s.first (lane i p)))
           (Nx.to_array (Nx.get [ i ] firsts))
       done;
+      Compiled.here ();
       let sm = Nx.Ptree.(problem_ptree @-> returns tensor) in
       let means = Rune.jit sm (over s.mean) p in
       for i = 0 to 2 do
