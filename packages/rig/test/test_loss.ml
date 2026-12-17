@@ -883,6 +883,36 @@ let test_own_word_work () =
   equal ~msg:"the word's frees after the work" int 1 (P.word_frees p);
   equal ~msg:"the last value" int (Rig.Point.value pt) (Rig.signaled d)
 
+(* Work that a device whose word is its driver's own completed before its loss
+   is done, though nothing had read it there: a wait for it returns, and a
+   device whose queue waited for it lives on. *)
+let test_own_word_lost () =
+  let producer, p = P.open_ ~transport:true "loss:own-word-lost" in
+  let consumer, _ = P.open_ ~waits_on:[ `Host ] "loss:own-word-consumer" in
+  let a, reads = link producer consumer in
+  let late = submit (empty producer) in
+  ignore (submit reads);
+  P.set_word p (Rig.Point.value a);
+  Rig.lose producer "given up";
+  Rig.Point.wait a;
+  raises_match (lost producer) (fun () -> Rig.Point.wait late);
+  equal ~msg:"the consumer's loss" (option string) None (Rig.lost consumer)
+
+(* A loss spreads to no device whose word, its driver's own, shows that its
+   work which waited for the lost device completed, though nothing had read it
+   there. *)
+let test_own_word_spread () =
+  let producer, _ = P.open_ "loss:own-word-producer" in
+  let consumer, p =
+    P.open_ ~transport:true ~waits_on:[ `Host ] "loss:own-word-spared"
+  in
+  let _, reads = link producer consumer in
+  let read = submit reads in
+  P.set_word p (Rig.Point.value read);
+  Rig.lose producer "given up";
+  equal ~msg:"the consumer's loss" (option string) None (Rig.lost consumer);
+  Rig.Point.wait read
+
 (* Reads of a device whose word is its driver's own, on two domains, race its
    close, the word's free and the slot's next device: none shows a value the
    device was not given, and each word is freed once. *)
@@ -1471,6 +1501,14 @@ let tests =
           "a lost device behind a transport reports the values its running \
            work writes"
           test_own_word_work;
+        test
+          "work a device behind a transport did before its loss is done, \
+           unread until then"
+          test_own_word_lost;
+        test
+          "a loss spares a device behind a transport whose waiting work is \
+           done, unread until then"
+          test_own_word_spread;
         test "reads of a driver's own word race its close and its free"
           test_own_word_races;
         test

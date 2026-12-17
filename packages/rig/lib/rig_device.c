@@ -615,6 +615,13 @@ value caml_rig_device_new(value v_index, value v_name, value v_may_block,
   CAMLreturn(v);
 }
 
+/* Gives the device [v_d], which no other thread knows yet, the word of its
+   driver's own at the host address [v_at]. */
+value caml_rig_set_own(value v_d, value v_at) {
+  Device_val(v_d)->own = (_Atomic uint64_t *)Long_val(v_at);
+  return Val_unit;
+}
+
 /* Whether the driver behind the edge [v_edge] gives [measures]. */
 value caml_rig_edge_measures(value v_edge) {
   void *self = (void *)Nativeint_val(v_edge);
@@ -843,20 +850,23 @@ value caml_rig_base(value v_d) {
   return Val_long((intnat)Device_val(v_d)->base);
 }
 
-/* Raises the slot's word of [v_d] to the device's own word, at the host
-   address [v_own], while the record owns its line: rig frees that word only
-   after the free of the slot, which takes the mutex too ([free_locked]), so
-   no read meets a freed word. A device a forked child inherited is not read:
-   its word may be a page the child shares with its parent, or does not
-   map. */
-value caml_rig_read_own(value v_d, value v_own) {
+/* Raises the slot's word of [d] to the word of its driver's own, if it has
+   one, while the record owns its line: rig frees that word only after the
+   free of the slot, which takes the mutex too ([free_locked]), so no read
+   meets a freed word. A device a forked child inherited is not read: its
+   word may be a page the child shares with its parent, or does not map.
+   The mutex is held. */
+static void read_own(struct rig_device *d) {
+  if (d->own != NULL && owner(d) && state(d) != RIG_ORPHANED)
+    rig_raise(slot_word(d->index),
+              atomic_load_explicit(d->own, memory_order_acquire));
+}
+
+value caml_rig_read_own(value v_d) {
   CAMLparam1(v_d);
   struct rig_device *d = Device_val(v_d);
-  _Atomic uint64_t *own = (_Atomic uint64_t *)Long_val(v_own);
   int released = take(d);
-  if (owner(d) && state(d) != RIG_ORPHANED)
-    rig_raise(slot_word(d->index),
-              atomic_load_explicit(own, memory_order_acquire));
+  read_own(d);
   give(d, released);
   CAMLreturn(Val_unit);
 }
@@ -881,16 +891,17 @@ value caml_rig_committed(value v_d) {
 /* Loss */
 
 /* Loses [d] with the reason [why], which the record keeps, and frees if
-   [own]: answers 1 if this call lost it, 0 if it was lost already. A loss
-   that [counts] is the process's first failure if none came before. Its
-   stop is owed once its loser finished spreading it ([finish]). The mutex
-   is held. */
+   [own], at the last value its word shows: answers 1 if this call lost it,
+   0 if it was lost already. A loss that [counts] is the process's first
+   failure if none came before. Its stop is owed once its loser finished
+   spreading it ([finish]). The mutex is held. */
 static int lose_locked(struct rig_device *d, char *why, int own, int counts) {
   char *none = NULL;
   if (!atomic_compare_exchange_strong_explicit(
           &d->lost, &none, why, memory_order_acq_rel, memory_order_acquire))
     return 0;
   d->own_why = own;
+  read_own(d);
   atomic_store_explicit(&d->line->reached, device_word(d), memory_order_release);
   atomic_store_explicit(&d->line->state, RIG_LOSING, memory_order_release);
   int zero = 0;
@@ -945,6 +956,7 @@ static void spread(struct rig_device *p, char *shared) {
     uint64_t pw = device_word(p);
     int won = 0;
     mu_lock(c);
+    read_own(c);
     uint64_t cw = device_word(c);
     for (int j = 0; j < c->nrecord && !won; j++) {
       struct rig_entry *e = &c->record[j];

@@ -183,6 +183,7 @@ struct rig_device {
   rig_cond cv;
   int index;
   struct rig_line *line;
+  _Atomic uint64_t *own; /* its driver's own word, NULL for the slot's */
   uint64_t base; /* the value its timeline started after */
   intnat opened; /* unique for the process */
   uint64_t final;

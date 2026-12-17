@@ -55,9 +55,13 @@ external c_final : c -> int = "caml_rig_final" [@@noalloc]
 external c_why : c -> string = "caml_rig_why"
 external c_base : c -> int = "caml_rig_base" [@@noalloc]
 
-(* Raises a device's slot's word to its own word, whose host address it is
-   given, while the device holds the slot. *)
-external c_read_own : c -> int -> unit = "caml_rig_read_own"
+(* Gives a device that nothing knows yet the host address of the word of its
+   driver's own. *)
+external c_set_own : c -> int -> unit = "caml_rig_set_own" [@@noalloc]
+
+(* Raises a device's slot's word to the word of its driver's own, while the
+   device holds the slot. *)
+external c_read_own : c -> unit = "caml_rig_read_own"
 
 (* The first point of the stamps [st] that a lost device did not reach, among
    their uses' if [every] and every device's last write's otherwise, [0] for
@@ -325,7 +329,7 @@ let slot_word (d : device) =
 (* [d]'s word. One of its driver's own moves its slot's word as rig reads
    it. *)
 let word d =
-  if d.live.own then c_read_own d.live.c d.live.word;
+  if d.live.own then c_read_own d.live.c;
   slot_word d
 
 let committed d = c_committed d.live.c
@@ -1346,6 +1350,7 @@ let driver_device (type a) (module D : Rig_edge.Driver with type t = a)
      is none of this one's. *)
   let bus = match machine with Here -> f.bus | Hosts _ | On _ -> None in
   let c = c_new index name f.may_block f.edge opened in
+  if own then c_set_own c word;
   let d =
     make_device ~index ~name ~machine
       ~kind:(Driver { m; h; rid })
