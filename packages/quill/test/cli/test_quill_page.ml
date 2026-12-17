@@ -558,7 +558,11 @@ let keymap =
           press p "d";
           press p "d";
           until_file p "the first was deleted" (fun f -> not (has "let y" f));
-          until p (strf "!document.querySelector('%s')" (cell_at 2));
+          (* The page selects the cell above once it has both the page without
+             the cell and the delete's answer, which come in either order. *)
+          until p
+            (strf "document.activeElement === document.querySelector('%s')"
+               (cell_at 0));
           focus p (cell_at 1);
           press p "d";
           press p "d";
