@@ -142,25 +142,30 @@ let gen_moderate =
 
 let with_pp_q gen = Gen.with_pp (fun ppf q -> Scale.pp ppf q.s) gen
 
-let unlogged =
-  [
-    Gen.map on_linear gen_domain;
-    Gen.map (on_symlog 1.) gen_domain;
-    Gen.map (on_symlog 1e-3) gen_domain;
-    Gen.map (on_pow 2.) gen_domain;
-    Gen.map (on_pow 0.5) gen_domain;
-    Gen.map on_asinh gen_domain;
-  ]
-
 let gen_scale =
   with_pp_q
     (Gen.one_of
-       (unlogged
-       @ [
-           Gen.map (on_log 10.) gen_positive;
-           Gen.map (on_log 2.) gen_positive;
-           Gen.map (on_log (Float.exp 1.)) gen_positive;
-         ]))
+       [
+         Gen.map on_linear gen_domain;
+         Gen.map (on_symlog 1.) gen_domain;
+         Gen.map (on_symlog 1e-3) gen_domain;
+         Gen.map (on_pow 2.) gen_domain;
+         Gen.map (on_pow 0.5) gen_domain;
+         Gen.map on_asinh gen_domain;
+         Gen.map (on_log 10.) gen_positive;
+         Gen.map (on_log 2.) gen_positive;
+         Gen.map (on_log (Float.exp 1.)) gen_positive;
+       ])
+
+(* [is_power base x] is [true] iff [x] is the float of an integer power of
+   [base]: for base 10 the float nearest it, as [1e-3] is. *)
+let is_power base x =
+  let k = Float.round (Float.log x /. Float.log base) in
+  let p =
+    if base = 10. then float_of_string (Printf.sprintf "1e%.0f" k)
+    else Float.pow base k
+  in
+  Float.equal p x
 
 let is_constant { s; t; _ } =
   let a, b = ends s in
@@ -1594,15 +1599,27 @@ let fit =
       (* A domain rounded at one end alone is not: the floor measures the other
          end against the data, which that end widened. Nor is a log domain
          rounded to its family, whose powers can pass the floor once the family
-         widened the data. *)
+         widened the data; one rounded to powers is, since they cover all of
+         themselves. The examples reach the rarer cases on every seed: linear
+         [0;1] rounds at neither end, log [3;5000] to the powers [1;10000]. *)
       prop "a domain rounded at both ends or neither is its own nice domain"
-        (with_pp_q (Gen.one_of unlogged))
+        ~examples:[ on_linear (0., 1.); on_log 10. (3., 5000.) ]
+        gen_scale
         (fun { spec; s; _ } ->
           let lo, hi = ends s in
           let a, b = ends (fit_floats lo hi spec) in
-          assume (Float.equal a lo = Float.equal b hi);
-          cover "rounded at both ends" (not (Float.equal a lo));
-          cover "rounded at neither" (Float.equal a lo);
+          let rounded = not (Float.equal a lo) in
+          assume (rounded = not (Float.equal b hi));
+          (* On a log scale, whether both ends are powers. *)
+          let powers =
+            match Scale.transform s with
+            | Log base -> Some (is_power base a && is_power base b)
+            | Linear | Symlog _ | Pow _ | Custom _ -> None
+          in
+          assume ((not rounded) || powers <> Some false);
+          cover "rounded at both ends" rounded;
+          cover "rounded at neither" (not rounded);
+          cover "a log domain rounded to powers" (rounded && powers = Some true);
           equal ends_w (a, b) (ends (fit_floats a b spec)));
       prop "a temporal domain rounded at both ends or neither is its own"
         (Gen.pair
