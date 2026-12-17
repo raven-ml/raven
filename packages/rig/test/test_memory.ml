@@ -2152,6 +2152,7 @@ let ceiling_law (k, domains, share, host) =
   let share = ceiling_shares.(share) in
   cover ~share:0.2 "two domains" (domains = 2);
   cover ~share:0.2 "at a multiple of 2" (k = 2);
+  cover ~share:0.1 "buffers below the bound" (share < 1.);
   cover ~share:0.1 "buffers at the bound or past it" (share >= 1.);
   cover ~share:0.2 "host buffers" host;
   let d = if host then Rig.host else Lazy.force ceiling_device in
@@ -2166,6 +2167,8 @@ let ceiling_law (k, domains, share, host) =
   (* What the device holds live: [held], and on the host what else the program
      holds there. *)
   let base = Rig.allocated d in
+  cover ~share:1. "the live memory sets the bound"
+    (pace_bound base > pace_floor ());
   let cycles = Rig.ceiling_cycles () in
   Rig.set_ceiling k;
   Fun.protect
