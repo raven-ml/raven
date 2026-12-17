@@ -64,6 +64,12 @@ let connected () =
       let a, _ = Unix.accept l in
       (d, a))
 
+(* Whether a read or a write failed because the other end closed: [EPIPE] or
+   [ECONNRESET] on POSIX systems, [ECONNABORTED] too on Windows. *)
+let closed_by_peer = function
+  | Unix.Unix_error ((EPIPE | ECONNRESET | ECONNABORTED), _, _) -> true
+  | _ -> false
+
 (* The next [n] bytes of [fd], fewer if its stream ends first. *)
 let read_n fd n =
   let b = Bytes.create n in
@@ -73,7 +79,7 @@ let read_n fd n =
       match Unix.read fd b off (n - off) with
       | 0 -> off
       | k -> go (off + k)
-      | exception Unix.Unix_error (Unix.ECONNRESET, _, _) -> off
+      | exception e when closed_by_peer e -> off
   in
   Bytes.sub_string b 0 (go 0)
 
@@ -87,7 +93,7 @@ let read_all fd =
     | k ->
         Buffer.add_subbytes buf b 0 k;
         go ()
-    | exception Unix.Unix_error (Unix.ECONNRESET, _, _) -> ()
+    | exception e when closed_by_peer e -> ()
   in
   go ();
   Buffer.contents buf
@@ -643,12 +649,6 @@ let proofs =
    run at once, so they take one [limit]. *)
 
 let silent_after = 9.5
-
-(* Whether a write failed because the other end closed: [EPIPE] or [ECONNRESET]
-   on POSIX systems, [ECONNABORTED] on Windows. *)
-let closed_by_peer = function
-  | Unix.Unix_error ((EPIPE | ECONNRESET | ECONNABORTED), _, _) -> true
-  | _ -> false
 
 (* Writes [s] a byte at a time, one every half second, until [silent_after], or
    until the end refuses a byte. The peer's clock can start after the end's, and
