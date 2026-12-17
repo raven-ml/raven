@@ -174,6 +174,68 @@ let law_v (D.Any dt, l, first, length) =
   if empty || (within && aligned) then equal layout l (A.layout (A.v dt l b))
   else raises_match Exn.invalid_arg (fun () -> A.v dt l b)
 
+(* Where a buffer's first byte lies: in a view of host memory, of a bigarray,
+   which starts at any address with its offset 0, or of a device's memory that
+   the host does not address. *)
+type place = Host_view | Bigarray | Device_view
+
+let pp_place ppf p =
+  Format.pp_print_string ppf
+    (match p with
+    | Host_view -> "a view of host memory"
+    | Bigarray -> "a bigarray"
+    | Device_view -> "a view of a device's memory")
+
+let unaddressed =
+  lazy
+    (fst (Rig_support.Polled.open_ ~host_visible:false "array:aligned-device"))
+
+(* Bytes enough for one element of every dtype. *)
+let room = 16
+
+(* A buffer of [room] bytes at [place], [first] bytes into its memory or its
+   bigarray, and the buffer that spans its memory. *)
+let placed place first =
+  let view whole = (B.view whole ~first ~length:room, whole) in
+  match place with
+  | Host_view -> view (B.create Rig.host (first + room))
+  | Bigarray ->
+      let a = Bigarray.(Array1.create int8_unsigned c_layout (first + room)) in
+      let b = B.of_bigarray (Bigarray.Array1.sub a first room) in
+      (b, b)
+  | Device_view -> view (B.create (Lazy.force unaddressed) (first + room))
+
+let aligned_case =
+  let open Gen in
+  let+ dt = any_dtype
+  and+ place = of_list ~pp:pp_place [ Host_view; Bigarray; Device_view ]
+  and+ first = int_range 0 17
+  and+ dead = bool in
+  (dt, place, first, dead)
+
+(* [aligned] is the offset into the buffer's memory, and the host address where
+   the host addresses it, on multiples of the dtype's alignment, whether the
+   buffer lives or not; [v] takes a live buffer for one element iff it holds. *)
+let law_aligned (D.Any dt, place, first, dead) =
+  (* A bigarray's memory is outside the claims: no take kills it. *)
+  let dead = dead && place <> Bigarray in
+  let b, whole = placed place first in
+  let k = alignment (D.Any dt) in
+  let want = B.offset b mod k = 0 && (place = Device_view || B.phase b k = 0) in
+  if dead then kill whole;
+  cover "host memory" (place = Host_view);
+  cover "a bigarray" (place = Bigarray);
+  cover "unaddressed device memory" (place = Device_view);
+  cover "aligned" want;
+  cover "misaligned" (not want);
+  cover "an aligned offset at a misaligned address"
+    (place = Bigarray && B.offset b mod k = 0 && not want);
+  cover "dead" dead;
+  equal ~msg:"aligned" bool want (A.aligned dt b);
+  let l = L.contiguous [| 1 |] in
+  if want && not dead then equal layout l (A.layout (A.v dt l b))
+  else raises_match Exn.invalid_arg (fun () -> A.v dt l b)
+
 (* The bits of [b]'s last byte past [n] elements of [bits] bits are zero. *)
 let zero_past bits n b =
   let used = n * bits mod 8 in
@@ -1988,6 +2050,13 @@ let tests =
            element, and only those"
           parts law_v;
         prop "every movement keeps an array in its buffer" case law_bounds;
+      ];
+    group "aligned"
+      [
+        prop ~count:400
+          "states the offset and host address on the dtype's alignment, as v \
+           takes a live buffer"
+          aligned_case law_aligned;
       ];
     group "create"
       [

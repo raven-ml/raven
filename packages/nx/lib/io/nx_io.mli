@@ -36,14 +36,14 @@
     borrow the buffer's bytes ({!Rig.Buffer.borrow}), as it maps a file's pages,
     a decoder returns each array whose elements lie in the bytes in the host's
     byte order and in C order (or Fortran order, for npy, or at any strides, for
-    a PyTorch checkpoint) and {e aligned} for them, the offset of their first
-    byte into the borrowed memory ({!Rig.Buffer.offset}) and its address both
-    multiples of their alignment, as a value over the borrowed bytes, a
-    {e mapped} value. A buffer over a bigarray may start at any address, so
-    whether its arrays are mapped depends on where its bytes lie. {!Nx.place}
-    shares them with a device that addresses host memory and copies them to any
-    other ({!Rig.reaches}). A donation of a mapped value writes its result to
-    new memory ({!Nx.donate}).
+    a PyTorch checkpoint) and {e aligned} for them ({!Nx_array.aligned}), the
+    offset of their first byte into the borrowed memory ({!Rig.Buffer.offset})
+    and its address both multiples of their alignment, as a value over the
+    borrowed bytes, a {e mapped} value. A buffer over a bigarray may start at
+    any address, so whether its arrays are mapped depends on where its bytes
+    lie. {!Nx.place} shares them with a device that addresses host memory and
+    copies them to any other ({!Rig.reaches}). A donation of a mapped value
+    writes its result to new memory ({!Nx.donate}).
 
     Any other array of bytes the host borrows, such as a compressed npz entry, a
     misaligned one or an image, is read when decoded into memory of its own,

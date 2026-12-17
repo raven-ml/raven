@@ -73,9 +73,14 @@ val v : ('v, 's) Dtype.t -> Layout.t -> Rig.Buffer.t -> ('v, 's) t
 (** [v dt l b] is the array of [dt] elements laid out by [l] over [b]'s bytes.
 
     Raises [Invalid_argument] if [b] is dead, [l] reaches a bit past [b]'s
-    bytes, or [l] has an element and its first element's byte offset into [b]'s
-    memory, or for host memory its address, is not a multiple of [dt]'s
-    alignment. *)
+    bytes, or [l] has an element and not [aligned dt b]. *)
+
+val aligned : ('v, 's) Dtype.t -> Rig.Buffer.t -> bool
+(** [aligned dt b] is [true] iff [b]'s first byte lies on a multiple of [dt]'s
+    alignment ({!type-t}) as an offset into [b]'s memory ({!Rig.Buffer.offset})
+    and, where the host addresses that memory, as a host address. {!v} accepts
+    [b] for a layout with an element iff [b] is live, the layout fits [b] and
+    [aligned dt b]. It answers for a dead [b] too. *)
 
 val create :
   ?memory:Rig.Buffer.kind ->

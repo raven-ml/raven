@@ -161,13 +161,9 @@ let reaches fn dt l b =
         Dtype.pp dt
   end
 
-(* Whether the elements of [dt] over [b] lie on multiples of [dt]'s alignment,
-   in [b]'s memory and, for host memory, as addresses. A position is a whole
-   number of elements and an element's width a multiple of its alignment, so
-   [b]'s first byte decides. An array with no element has none to align. *)
-let aligned dt l b =
-  Layout.numel l = 0
-  ||
+(* A position is a whole number of elements and an element's width a multiple of
+   its alignment, so [b]'s first byte decides where every element lies. *)
+let aligned dt b =
   let a = alignment dt and host = host_address b in
   Buffer.offset b mod a = 0 && (host < 0 || host mod a = 0)
 
@@ -175,7 +171,7 @@ let v dtype layout buffer =
   let fn = "Nx_array.v" in
   live fn buffer;
   reaches fn dtype layout buffer;
-  if not (aligned dtype layout buffer) then
+  if Layout.numel layout > 0 && not (aligned dtype buffer) then
     invalid_argf "%s: the first element of %a is not on a multiple of %d bytes"
       fn Dtype.pp dtype (alignment dtype);
   { dtype; layout; buffer }
@@ -210,7 +206,7 @@ let bitcast dtype' a =
   live "Nx_array.bitcast" a.buffer;
   let from = Dtype.bits a.dtype and into = Dtype.bits dtype' in
   match Layout.bitcast ~from ~into a.layout with
-  | Some layout when aligned dtype' layout a.buffer ->
+  | Some layout when Layout.numel layout = 0 || aligned dtype' a.buffer ->
       Some { dtype = dtype'; layout; buffer = a.buffer }
   | Some _ | None -> None
 

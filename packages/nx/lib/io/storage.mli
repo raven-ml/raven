@@ -43,12 +43,10 @@ val check_shape : int array -> unit
 val alignment : ('v, 's) Nx_array.Dtype.t -> int
 (** [alignment dt] is the alignment of [dt]'s elements in bytes. *)
 
-val mapped : Rig.Buffer.t -> int -> Rig.Buffer.t option
-(** [mapped b k] is [Some h], [h] the host's borrow of [b]
-    ({!Rig.Buffer.borrow}), iff the host borrows [b] and [h] starts on a
-    multiple of [k] bytes both in its memory ({!Rig.Buffer.offset}) and as an
-    address ({!Rig.Buffer.phase}), as {!Nx_array.v} requires of host memory. [k]
-    is a power of two.
+val mapped : Rig.Buffer.t -> Nx_array.Dtype.any -> Rig.Buffer.t option
+(** [mapped b dt] is [Some h], [h] the host's borrow of [b]
+    ({!Rig.Buffer.borrow}), iff the host borrows [b] and [h] is aligned for [dt]
+    ({!Nx_array.aligned}).
 
     Raises as {!Rig.Buffer.borrow} does. *)
 
@@ -60,10 +58,10 @@ val value :
   Nx.host Nx.packed
 (** [value ~big b dt l] is the host value of [dt] elements laid out by [l] over
     [b], bytes of a file or of host memory, big-endian iff [big]. Elements of
-    the host's byte order are read where they lie if [mapped b (alignment dt)]
-    is [Some h]: the value reads [h], [b]'s own memory, and its donation writes
-    its result elsewhere ({!Nx.Repr.of_array}). Any others are read into memory
-    that the value owns.
+    the host's byte order are read where they lie if [mapped b dt] is [Some h]:
+    the value reads [h], [b]'s own memory, and its donation writes its result
+    elsewhere ({!Nx.Repr.of_array}). Any others are read into memory that the
+    value owns.
 
     Raises [Invalid_argument] as {!Nx_array.v} does. *)
 

@@ -131,17 +131,15 @@ let view s dt shape =
   let bytes = Nx_array.Dtype.bytes dt (Array.fold_left ( * ) 1 shape) in
   need s bytes;
   let layout = Nx_array.Layout.contiguous (Iarray.of_array shape) in
-  let a =
-    match
-      Nx_array.v dt layout (Rig.Buffer.view s.rig ~first:s.first ~length:bytes)
-    with
-    | a -> a
-    | exception Invalid_argument _ ->
-        let a, ba = fresh bytes in
-        A1.blit (A1.sub s.ba s.first bytes) ba;
-        Nx_array.v dt layout (Nx_array.buffer a)
+  let b = Rig.Buffer.view s.rig ~first:s.first ~length:bytes in
+  let b =
+    if Nx_array.aligned dt b then b
+    else
+      let a, ba = fresh bytes in
+      A1.blit (A1.sub s.ba s.first bytes) ba;
+      Nx_array.buffer a
   in
-  Nx.Repr.of_array Nx.Host.v a
+  Nx.Repr.of_array Nx.Host.v (Nx_array.v dt layout b)
 
 (* An array of no rows may have no offsets at all. *)
 let offsets s n large =

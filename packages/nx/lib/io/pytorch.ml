@@ -120,7 +120,6 @@ let storage_classes =
 let untyped = [ "torch.UntypedStorage"; "torch.storage.UntypedStorage" ]
 let width = function Nx (D.Any dt) -> D.bits dt / 8 | Raw r -> r.bytes
 let part = function Nx (D.Any dt) -> Storage.alignment dt | Raw r -> r.part
-let alignment = function Nx (D.Any dt) -> Storage.alignment dt | Raw _ -> 1
 
 (* Errors *)
 
@@ -324,7 +323,7 @@ let view l at r dt ~offset ~shape ~strides =
   s.views <- s.views + 1;
   let mapped =
     match Lazy.force s.record with
-    | Zip.Stored b when not l.swap -> Storage.mapped b (alignment dt)
+    | Zip.Stored b when not l.swap -> Storage.mapped b any
     | Zip.Stored _ | Zip.Inflated _ -> None
   in
   match (mapped, any) with

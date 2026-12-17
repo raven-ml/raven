@@ -1038,14 +1038,12 @@ module Host = struct
           | Bigarray.Int -> "int"
           | _ -> "nativeint")
     | Some dt ->
-        let a =
-          try Nx_array.of_bigarray dt (Bigarray.genarray_of_array1 b)
-          with Invalid_argument _ ->
-            invalid_argf "%s: the bigarray's data is not aligned for %a" by
-              D.pp dt
-        in
+        let buffer = Rig.Buffer.of_bigarray b in
+        if n > 0 && not (Nx_array.aligned dt buffer) then
+          invalid_argf "%s: the bigarray's data is not aligned for %a" by D.pp
+            dt;
         let l = Nx_array.Layout.contiguous s in
-        Repr.of_array v (Nx_array.v dt l (Nx_array.buffer a))
+        Repr.of_array v (Nx_array.v dt l buffer)
 end
 
 let broadcast_to s x =

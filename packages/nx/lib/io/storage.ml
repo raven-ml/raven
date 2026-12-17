@@ -46,11 +46,9 @@ let alignment (type v s) (dt : (v, s) D.t) =
   | D.Complex -> D.bits dt / 16
   | D.Float | D.Signed | D.Unsigned | D.Boolean -> Int.max 1 (D.bits dt / 8)
 
-(* A host buffer's memory may start at any address, as a bigarray's does, so the
-   offset into it and the address are checked apart. *)
-let mapped b k =
+let mapped b (D.Any dt) =
   match B.borrow Rig.host b with
-  | Some h when B.offset h mod k = 0 && B.phase h k = 0 -> Some h
+  | Some h when A.aligned dt h -> Some h
   | Some _ | None -> None
 
 (* Each element's bytes are a last axis of [w], split into components of [k]
@@ -80,7 +78,7 @@ let copied ~big b dt layout =
   owned ~big c dt layout
 
 let value ~big b (D.Any dt as any) layout =
-  match mapped b (alignment dt) with
+  match mapped b any with
   | Some h -> packed ~big (Nx.Repr.of_array Nx.Host.v (A.v dt layout h))
   | None -> copied ~big b any layout
 
