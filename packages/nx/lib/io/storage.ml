@@ -61,12 +61,11 @@ let byteswap (type v s d) (x : (v, s, d) Nx.t) : (v, s, d) Nx.t =
   let k = alignment dt in
   if k = 1 then x
   else
-    let s = Nx.shape x in
-    let w = D.bits dt / 8 in
-    let parts = Array.append s [| w / k; k |] in
-    let bytes = Nx.reshape parts (Nx.bitcast Nx.uint8 x) in
-    let swapped = Nx.flip ~axes:[ -1 ] bytes in
-    Nx.bitcast dt (Nx.reshape (Array.append s [| w |]) swapped)
+    let n = Nx.numel x and w = D.bits dt / 8 in
+    let bytes = Nx.bitcast Nx.uint8 (Nx.reshape [| n |] x) in
+    let parts = Nx.reshape [| n * (w / k); k |] bytes in
+    let swapped = Nx.flip ~axes:[ -1 ] parts in
+    Nx.reshape (Nx.shape x) (Nx.bitcast dt (Nx.reshape [| n; w |] swapped))
 
 (* [packed ~big x] is [x], elements of the byte order [big] states, in the
    host's. *)
@@ -90,9 +89,11 @@ let value ~big b (D.Any dt as any) layout =
 (* [x]'s array is read in place where it is C-contiguous and in the host's byte
    order is the file's; otherwise a copy holds what the file holds. On a
    big-endian host the swap comes first, on [x]'s set, and its result is fresh
-   and C-contiguous, so it is read in place. *)
+   and C-contiguous, so it is read in place. Its elements are read along one
+   axis: reading them as bytes adds an axis, and [x] may have the most. *)
 let with_bytes ~by x f =
   let x = if Sys.big_endian then byteswap x else x in
   Nx.Repr.read ~by x @@ fun a ->
   let a = if L.is_contiguous (A.layout a) then a else A.copy a in
-  A.read (Option.get (A.bitcast D.Uint8 a)) f
+  let flat = Option.get (A.move (Reshape [| L.numel (A.layout a) |]) a) in
+  A.read (Option.get (A.bitcast D.Uint8 flat)) f

@@ -779,6 +779,11 @@ let ill_formed () =
     Case ("a reshape of another size", Move (Reshape [| 4 |], x));
     Case ("a wider bitcast of an odd axis", Bitcast (Nx.float64, x));
     Case
+      ( "a narrower bitcast of the most axes",
+        Bitcast
+          (Nx.uint4, placed Nx.uint8 (Array.make L.max_rank 1) (Array.make 1 7))
+      );
+    Case
       ( "a map's coordinate past its rank",
         Map
           {
@@ -3683,6 +3688,7 @@ let () =
                    a permutation of another rank: test.by: Permute does not apply to shape [3]
                    a reshape of another size: test.by: Reshape does not apply to shape [3]
                    a wider bitcast of an odd axis: test.by: a widening bitcast needs a trailing axis of 2
+                   a narrower bitcast of the most axes: test.by: a narrowing bitcast has no room to append 2 to [1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1; 1]
                    a map's coordinate past its rank: test.by: a coordinate along axis 1 of a loop of rank 1
                    a reduction's coordinate past its rank: test.by: a coordinate along axis 1 of a loop of rank 1
                    a scan's coordinate past its rank: test.by: a coordinate along axis 1 of a loop of rank 1

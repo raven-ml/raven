@@ -235,7 +235,8 @@ let placed_values =
 let pp_shape = Nx.pp_shape
 
 (* A byte-wide value's bytes, in C order. *)
-let bytes (type v s) (x : (v, s, _) Nx.t) = Nx.to_array (Nx.bitcast Nx.uint8 x)
+let bytes (type v s) (x : (v, s, _) Nx.t) =
+  Nx.to_array (Nx.bitcast Nx.uint8 (Nx.reshape [| Nx.numel x |] x))
 
 let same_value (Nx.P a) (Nx.P b) =
   D.equal (Nx.dtype a) (Nx.dtype b)

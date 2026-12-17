@@ -48,6 +48,10 @@ let npy_cases =
       Format.fprintf ppf "%a %a %a" D.pp dt pp_shape s pp_view view)
     (Gen.frequency [ (8, case npy_dtypes); (1, long_case) ])
 
+(* The most axes a layout has: a byte's axis has no room beside them. *)
+let most_axes =
+  Array.init Nx_array.Layout.max_rank (fun a -> if a < 2 then 2 else 1)
+
 let npy =
   let loads name expected () =
     equal packed expected
@@ -57,7 +61,14 @@ let npy =
   group "Npy.decode and Npy.encode"
     [
       prop ~count:200 "a value saved as npy loads as itself, bit for bit"
-        ~examples:[ empty_case; scalar_case; strided_case; broadcast_case ]
+        ~examples:
+          [
+            empty_case;
+            scalar_case;
+            strided_case;
+            broadcast_case;
+            Case (D.Float32, most_axes, [| 1.; -2.; 3.; 0.5 |], Plain);
+          ]
         npy_cases (fun (Case (_, s, _, _) as c) ->
           covers c;
           cover "a value of 2^17 + 3 elements" (s = [| long |]);
@@ -123,6 +134,19 @@ let npy =
               |> Result.error_to_failure)
           in
           equal memory Over_file (memory_of (Nx.P (Nx.place M.on x))));
+      test "a big-endian array of the most axes loads" (fun () ->
+          let extents =
+            String.concat ", "
+              (Array.to_list (Array.map string_of_int most_axes))
+          in
+          let dict =
+            "{'descr': '>i2', 'fortran_order': False, 'shape': (" ^ extents
+            ^ "), }"
+          in
+          let path = file (npy_file dict "\000\001\000\002\000\003\xff\xfc") in
+          equal packed
+            (Nx.P (Nx.create Nx.int16 most_axes [| 1; 2; 3; -4 |]))
+            (Nx_io_unix.load path Nx_io.Npy.decode |> Result.error_to_failure));
       test "a complex big-endian element keeps its real part first" (fun () ->
           let data =
             "\x3f\xf0\000\000\000\000\000\000\xc0\000\000\000\000\000\000\000"
