@@ -28,7 +28,6 @@ let not_in what dt =
   invalid_arg (Format.asprintf "%a is not %s" Dtype.pp dt what)
 
 let not_float = not_in "a float16, float32 or float64"
-let not_int = not_in "an int16, int32 or int64"
 let check_width d = if not (Dtype.mem (dtype d) widths) then not_float (dtype d)
 
 let check d =
@@ -77,15 +76,16 @@ let rintk d =
   let half = where O.(d < float 0.) (float_like d (-0.5)) (float_like d 0.5) in
   cast O.(d + half) (int_of_width (dtype d))
 
-let pow2if q float_dtype =
-  let out : Dtype.t =
-    match dtype q with
-    | Int64 -> Float64
-    | Int32 -> Float32
-    | Int16 -> float_dtype
-    | dt -> not_int dt
-  in
-  bitcast (shl O.(q + int (exponent_bias out)) (mantissa_bits out)) out
+let pow2if q dt =
+  if not (Dtype.mem dt Dtype.floats) then not_in "a float" dt;
+  let size = Dtype.itemsize dt in
+  let width = List.find (fun i -> Dtype.itemsize i = size) Dtype.sints in
+  if not (Dtype.equal (dtype q) width) then
+    not_in
+      (Format.asprintf "%a, the integer of %a's width" Dtype.pp width Dtype.pp
+         dt)
+      (dtype q);
+  bitcast (shl O.(q + int (exponent_bias dt)) (mantissa_bits dt)) dt
 
 let ilogb2k d =
   let dt = dtype d in
@@ -193,31 +193,29 @@ let turn_fraction d =
   let shift = 128 - w in
   let e = maximum O.(cast e Int32 + int shift) (int 0) in
   let i = O.(e // int 32) and s = cast O.(e land int 31) Uint64 in
-  let table =
-    Array.sub one_over_two_pi 0 (((max_exp - w + 128) / 32) - 3 + l + 1)
-  in
   (* [a.(j)] is the word [i + j - 3] of the table, 0 outside it. The window of
      [l + 1] words at 0 moves to [i] by each bit of [i] from the highest, as a
-     barrel shifter does: a word takes one selection per bit of [i]. [i] has the
-     bits of its greatest value, at a frexp exponent of [max_exp + 1], an
-     infinity's. *)
-  let rec width n = if n = 0 then 0 else 1 + width (n lsr 1) in
-  let bits = width ((max_exp + 1 + shift) / 32) in
-  let at m =
-    let m = m - 3 in
-    int ~dtype:Uint64
-      (if m < 0 || m >= Array.length table then 0 else table.(m))
+     barrel shifter does, so a word takes one selection per bit of [i] where a
+     comparison with each position takes 34 in float64. [i] is greatest at a
+     frexp exponent of [max_exp + 1], an infinity's. *)
+  let at n =
+    let n = n - 3 in
+    let inside = n >= 0 && n < Array.length one_over_two_pi in
+    int ~dtype:Uint64 (if inside then one_over_two_pi.(n) else 0)
   in
-  let window = ref (Array.init (l + (1 lsl bits)) at) in
-  for b = bits - 1 downto 0 do
-    let step = 1 lsl b and prev = !window in
-    let set = O.(i land int step <> int 0) in
-    window :=
-      Array.init (l + step) (fun m ->
-          let stay = prev.(m) and moved = prev.(m + step) in
-          if moved == stay then stay else where set moved stay)
-  done;
-  let a = !window in
+  let rec shifted window step =
+    if step = 0 then window
+    else
+      let set = O.(i land int step <> int 0) in
+      let move m =
+        let stay = window.(m) and moved = window.(m + step) in
+        if moved == stay then stay else where set moved stay
+      in
+      shifted (Array.init (l + step) move) (step / 2)
+  in
+  let rec above n p = if p > n then p else above n (2 * p) in
+  let size = above ((max_exp + 1 + shift) / 32) 1 in
+  let a = shifted (Array.init (l + size) at) (size / 2) in
   let b =
     List.init l (fun j ->
         let next = a.(j + 1) in
@@ -444,11 +442,10 @@ let cos_kernel r r_lo z =
    [q], negated in the lower half-turn. *)
 let xsin ?(fast = false) ?(switch_over = 30.0) d =
   check d;
-  let fast =
-    fast
-    || Dtype.Value.(
-         `Float (-.switch_over) < vmin d && vmax d < `Float switch_over)
+  let bounded =
+    Dtype.Value.(`Float (-.switch_over) < vmin d && vmax d < `Float switch_over)
   in
+  let fast = fast || bounded in
   let zero = float_like d 0. in
   let x = lazy_map_numbers d ~inf:zero ~neg_inf:zero ~nan:zero d in
   let x_sign = where O.(x < int 0) (int_like x (-1)) (int_like x 1) in

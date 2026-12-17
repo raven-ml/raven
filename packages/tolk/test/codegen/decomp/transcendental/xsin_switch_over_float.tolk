@@ -1,4 +1,4 @@
-# tolk D31 D126 D413 golden=fe372a949d5e7b5e162435042d4febe1
+# tolk D31 D126 D413 golden=1047ef2287dd8ebb26fe3a82a1d5ab3b
 0 Ops.STACK dtypes.void []
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.CONST dtypes.weakfloat [] inf

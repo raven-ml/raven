@@ -1215,20 +1215,18 @@ per trip of each submission under it (D146).
   two floats (D126). The remainder is within an ulp of the exact one in float32
   and float64, `6381956970095103 * 2^797`, the float64 nearest a multiple of
   `pi/2`, included.
-- **Reason:** (b): rune's `cos` and `tan` reduce by `pi/2` with this
-  reduction from 30 in magnitude, in float32 and float64, and with
-  Cody-Waite's below (`Lower_real.reduce`, `trig_switch`), and its `sin` is
-  tolk's `Sin`, whose `xsin` uses it beyond its switch-over, 30 by default;
-  both must give nx's values. Selecting the words by bits: (d), compile time,
-  since every compiled sine or cosine of an unbounded angle builds the
-  reduction: rune's compile bench row `trig/sin` makes its first call in
-  0.14 s of CPU against 0.17 s (fudge).
-- **Pinned by:** `Tolk.Transcendental › payne_hanek_reduction › is within an
-  ulp of the remainder its golden states › payne_hanek_near_multiples.golden`,
-  float32 and float64 angles near multiples of `pi/2`; `› removes quarter
-  turns from 12 pi and its neighbours`; the
-  `payne_hanek_*`, `xsin_*` and `values` goldens; rune's compile bench row
-  `trig/sin`.
+- **Reason:** (e). tinygrad multiplies 32 bits of a float64's mantissa, so its
+  float64 sine of `12 pi + 0.1` is `0.09983340185` where it is
+  `0.09983341665`, about 10^9 units off. A remainder near a multiple of `pi/2`
+  loses its low bits in the quarter turn it subtracts. Selecting the words by
+  bits: (d), since a float64's index has 34 positions: tolk's bench row
+  `host/sin_nested_8` takes 15.6 us against 27.4 us (mochi, to re-measure on
+  fudge).
+- **Pinned by:** `Tolk.Transcendental › payne_hanek_reduction › is within an ulp
+  of the remainder its golden states › payne_hanek_near_multiples.golden`,
+  float32 and float64 angles near multiples of `pi/2`; `› removes quarter turns
+  from 12 pi and its neighbours`; the `payne_hanek_*`, `xsin_*` and `values`
+  goldens; tolk's bench row `host/sin_nested_8`.
 
 ## D34. Withdrawn
 
@@ -1897,18 +1895,15 @@ view of any value, as `uop/ops.py` `UOp.contiguous_view` does.
     `true`.
   - `xsin` of an angle whose bounds lie strictly within `switch_over` is its
     `fast` form, the Cody-Waite reduction alone.
-- **Reason:** (d): the sine or cosine of a bounded value on the CPU, such as a
-  Gaussian draw (`Nx.Rng.normal`), whose angle is `2 pi u` for a uniform `u` in
-  `[0, 1)` fused into the draw; rune's reduction (`Lower_real.reduce`) reads
-  tolk's bounds (`Ops.vmin`, `Ops.vmax`), builds Cody-Waite's alone below
-  `Lower_real.trig_switch` and holds the remainder to `[-1, 1]`
-  (`Lower_real.reduced`). The host's renderer has no sine, so `xsin` reduces
-  what remains. On fudge rune's `Jit/normal-float32-1M` takes 2.8 ms against 4.3
-  ms without the entry; the compile bench rows `rng/normal-f32` and
-  `rng/normal-f64` time the first calls of a draw of 1024. The 8-bit half (a
-  float without infinities is unbounded) has no rune consumer, since rune stores
-  the 8-bit floats as `uint8` (D62); with the type's finite greatest value, a
-  compiled sine, cosine or tangent of an 8-bit NaN gave -1, 0 and -452.
+- **Reason:** (d) for the arithmetic and the short reduction: the angle of a
+  Gaussian draw is `2 pi u` for a uniform `u` in `[0, 1)`, and tolk's bench row
+  `host/normal_f64` takes 3.5 us against 21.9 us without them (mochi, to
+  re-measure on fudge). None for the truncation, negation and selection facets:
+  rune's run-time selection of its long reduction (`Lower_real.trig_big`)
+  compares the angle's bits, which no float bound reaches. The 8-bit half (a float without infinities is unbounded)
+  has no rune consumer, since rune stores the 8-bit floats as `uint8` (D62);
+  with the type's finite greatest value, a compiled sine, cosine or tangent of
+  an 8-bit NaN gave -1, 0 and -452.
 - **Pinned by:** the Ops suite (`test/uop/ops`): `vmin and vmax › of a
   float sum, difference, product or selection hold every value it rounds to,
   within the interval ops.mli states`, `› of a float operation of an operand
@@ -1917,13 +1912,10 @@ view of any value, as `uop/ops.py` `UOp.contiguous_view` does.
   selection by a < b narrow the branch it picks to where that holds`, `› of a
   float truncation and negation map their operand's`, `› of a value of a float
   type without infinities, which may be NaN, are infinite` and `› hold every
-  value a cast takes`; the Transcendental suite: `xsin ›
-  an angle whose bounds lie below the switch-over takes the fast form`; rune's
-  `Lower_real` suite: `bounded arguments › cos of an argument bounded below the
-  switch-over` and `› tan of an argument bounded below the switch-over`. On
-  rune: missing for the count of long reductions a normal draw builds, and the
-  sine and cosine of an angle read from a buffer build, and for the 8-bit NaN's
-  sine, cosine and tangent.
+  value a cast takes`; the Transcendental suite: `xsin › an angle whose bounds
+  lie below the switch-over takes the fast form`; tolk's bench row
+  `host/normal_f64`. On rune: missing for the 8-bit NaN's sine, cosine and
+  tangent.
 
 ## D75. A constant condition assumes nothing in its branches
 
@@ -3496,7 +3488,10 @@ launch descriptors (D146).
 - **Reason:** rune computes its kinds with nx's sequences (rune's
   `Lower_real.unary`), reading no tolk `sin`; it reads tolk's `exp2`, which
   is tinygrad's, and its `log2`. `xsin`: (e), since tinygrad's float32
-  `xsin` near a multiple of pi below 30 has no correct bit. `xlog2`: (b),
+  `xsin` near a multiple of pi below 30 has no correct bit. Float16 through
+  float32: (e), since on `accuracy.golden`'s float16 rows tinygrad's `xsin` is
+  29 units off at `0x1.7f4p+15`, its `xexp2` 3 at `-0x1.65cp+4`, where it
+  gives 0 for `0x1.8p-23`, and its `xlog2` 2 at `0x1.484p+0`. `xlog2`: (b),
   unconfirmed: rune's attention takes each row's `lse` from it (rune's
   `Lower_attention.lse_of`) within the bound rune states, where tinygrad's
   `xlog2` is 5 units off; no test shows the bound failing at 5 units.

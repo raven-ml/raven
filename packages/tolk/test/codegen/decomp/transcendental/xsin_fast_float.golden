@@ -49,32 +49,30 @@
 48 Ops.ADD dtypes.f32 [44, 47]
 49 Ops.ADD dtypes.f32 [42, 48]
 50 Ops.ADD dtypes.f32 [40, 49]
-51 Ops.MUL dtypes.f32 [50, 50]
-52 Ops.MUL dtypes.f32 [13, 51]
-53 Ops.CONST dtypes.weakfloat [] 2.6083159809786594e-06
-54 Ops.ADD dtypes.f32 [52, 53]
-55 Ops.MUL dtypes.f32 [54, 51]
-56 Ops.CONST dtypes.weakfloat [] -0.00019810690719168633
-57 Ops.ADD dtypes.f32 [55, 56]
-58 Ops.MUL dtypes.f32 [57, 51]
-59 Ops.CONST dtypes.weakfloat [] 0.00833307858556509
-60 Ops.ADD dtypes.f32 [58, 59]
-61 Ops.MUL dtypes.f32 [60, 51]
-62 Ops.CONST dtypes.weakfloat [] -0.16666659712791443
-63 Ops.ADD dtypes.f32 [61, 62]
-64 Ops.MUL dtypes.f32 [63, 51]
-65 Ops.ADD dtypes.f32 [64, 23]
-66 Ops.MUL dtypes.f32 [50, 65]
-67 Ops.CONST dtypes.weakint [] 1
-68 Ops.AND dtypes.i32 [37, 67]
-69 Ops.CONST dtypes.weakint [] 0
-70 Ops.CMPEQ dtypes.bool [68, 69]
-71 Ops.CMPEQ dtypes.bool [70, 4]
-72 Ops.WHERE dtypes.f32 [71, 22, 24]
-73 Ops.MUL dtypes.f32 [66, 72]
-74 Ops.MUL dtypes.f32 [73, 26]
-75 Ops.WHERE dtypes.f32 [12, 74, 9]
-76 Ops.WHERE dtypes.f32 [7, 9, 75]
-77 Ops.WHERE dtypes.f32 [5, 76, 9]
-78 Ops.SINK dtypes.void [77]
+51 Ops.CONST dtypes.weakfloat [] 2.6083159809786594e-06
+52 Ops.MUL dtypes.f32 [50, 50]
+53 Ops.MUL dtypes.f32 [51, 52]
+54 Ops.CONST dtypes.weakfloat [] -0.00019810690719168633
+55 Ops.ADD dtypes.f32 [53, 54]
+56 Ops.MUL dtypes.f32 [55, 52]
+57 Ops.CONST dtypes.weakfloat [] 0.00833307858556509
+58 Ops.ADD dtypes.f32 [56, 57]
+59 Ops.MUL dtypes.f32 [58, 52]
+60 Ops.CONST dtypes.weakfloat [] -0.16666659712791443
+61 Ops.ADD dtypes.f32 [59, 60]
+62 Ops.MUL dtypes.f32 [61, 52]
+63 Ops.ADD dtypes.f32 [62, 23]
+64 Ops.MUL dtypes.f32 [50, 63]
+65 Ops.CONST dtypes.weakint [] 1
+66 Ops.AND dtypes.i32 [37, 65]
+67 Ops.CONST dtypes.weakint [] 0
+68 Ops.CMPEQ dtypes.bool [66, 67]
+69 Ops.CMPEQ dtypes.bool [68, 4]
+70 Ops.WHERE dtypes.f32 [69, 22, 24]
+71 Ops.MUL dtypes.f32 [64, 70]
+72 Ops.MUL dtypes.f32 [71, 26]
+73 Ops.WHERE dtypes.f32 [12, 72, 9]
+74 Ops.WHERE dtypes.f32 [7, 9, 73]
+75 Ops.WHERE dtypes.f32 [5, 74, 9]
+76 Ops.SINK dtypes.void [75]
 

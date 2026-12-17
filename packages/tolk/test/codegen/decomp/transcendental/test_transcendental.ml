@@ -285,18 +285,22 @@ let rintk =
            floats);
     ]
 
-let integer_of = function
-  | Dtype.Float16 -> Dtype.Int16
-  | Float32 -> Int32
-  | _ -> Int64
+(* The signed integer of a float's width. *)
+let integer_of f =
+  List.find (fun i -> Dtype.itemsize i = Dtype.itemsize f) Dtype.sints
 
-(* Every normal exponent of each float. *)
+(* Every normal exponent of each float. The top exponent field holds the
+   infinities and NaNs of a float that has infinities, and normals in one that
+   has none. *)
 let normal_exponents =
   List.concat_map
     (fun f ->
+      let fields = 1 lsl fst (Dtype.finfo f) in
+      let infinite = as_float (Dtype.max f) = Float.infinity in
+      let top = if infinite then fields - 2 else fields - 1 in
       let bias = T.exponent_bias f in
-      List.init (greatest_exponent f) (fun k -> (f, k + 1 - bias)))
-    floats
+      List.init top (fun k -> (f, k + 1 - bias)))
+    Dtype.floats
 
 let pow2if =
   group "pow2if"
@@ -310,11 +314,11 @@ let pow2if =
             (Interpreter.eval
                ~params:[ (0, `Int (Bigint.of_int q)) ]
                (T.pow2if (x (integer_of f)) f)));
-      test "pow2if gives the float of its integer's width" (fun () ->
-          equal (list dtype) floats
+      test "pow2if gives the float it names" (fun () ->
+          equal (list dtype) Dtype.floats
             (List.map
-               (fun f -> Ops.dtype (T.pow2if (x (integer_of f)) Dtype.Float16))
-               floats));
+               (fun f -> Ops.dtype (T.pow2if (x (integer_of f)) f))
+               Dtype.floats));
       group "builds the graph its golden states"
         (List.map
            (fun (i, f, n) ->
@@ -1118,9 +1122,14 @@ let errors =
       refuse "rintk" T.rintk;
       refuse "payne_hanek_reduction" T.payne_hanek_reduction;
       refuse "cody_waite_reduction" T.cody_waite_reduction;
-      cases "pow2if refuses an integer of another width" ~id:alias
-        Dtype.[ Int8; Uint32; Float32; Bool ]
+      cases
+        "pow2if refuses a q other than the signed integer of its float's width"
+        ~id:alias
+        Dtype.[ Int8; Int16; Int64; Uint32; Float32; Bool ]
         (fun dt -> rejects (fun () -> T.pow2if (x dt) Dtype.Float32));
+      cases "pow2if refuses a type that is not a float" ~id:alias
+        Dtype.[ Int32; Uint32; Bool; Weak_float ]
+        (fun dt -> rejects (fun () -> T.pow2if (x Dtype.Int32) dt));
     ]
 
 let () =

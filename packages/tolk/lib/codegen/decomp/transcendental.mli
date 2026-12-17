@@ -58,10 +58,11 @@ val rintk : Ops.t -> Ops.t
     gives the even one next to it away from zero. *)
 
 val pow2if : Ops.t -> Dtype.t -> Ops.t
-(** [pow2if q dt] is 2{^ [q]} as a float, for [q] an integer in the range of
-    normal exponents of that float: {!Dtype.Float64} for an {!Dtype.Int64} [q],
-    {!Dtype.Float32} for an {!Dtype.Int32} [q], and [dt] for an {!Dtype.Int16}
-    [q]. *)
+(** [pow2if q dt] is 2{^ [q]} in the float [dt], for [q] in the range of [dt]'s
+    normal exponents.
+
+    Raises [Invalid_argument] if [dt] is not in {!Dtype.floats}, or if [q] is
+    not the signed integer of [dt]'s width. *)
 
 val frexp : Ops.t -> Ops.t * Ops.t
 (** [frexp v] is [(m, e)] with [|v| = |m| * 2]{^ [e]} and [0.5 <= |m| < 1], for

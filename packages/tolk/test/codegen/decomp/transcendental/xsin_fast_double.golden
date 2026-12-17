@@ -64,48 +64,46 @@
 63 Ops.ADD dtypes.f64 [52, 62]
 64 Ops.ADD dtypes.f64 [51, 63]
 65 Ops.ADD dtypes.f64 [49, 64]
-66 Ops.MUL dtypes.f64 [65, 65]
-67 Ops.MUL dtypes.f64 [13, 66]
-68 Ops.CONST dtypes.weakfloat [] -7.972559550090379e-18
-69 Ops.ADD dtypes.f64 [67, 68]
-70 Ops.MUL dtypes.f64 [69, 66]
-71 Ops.CONST dtypes.weakfloat [] 2.810099727108632e-15
-72 Ops.ADD dtypes.f64 [70, 71]
-73 Ops.MUL dtypes.f64 [72, 66]
-74 Ops.CONST dtypes.weakfloat [] -7.647122191181588e-13
-75 Ops.ADD dtypes.f64 [73, 74]
-76 Ops.MUL dtypes.f64 [75, 66]
-77 Ops.CONST dtypes.weakfloat [] 1.605904306056645e-10
-78 Ops.ADD dtypes.f64 [76, 77]
-79 Ops.MUL dtypes.f64 [78, 66]
-80 Ops.CONST dtypes.weakfloat [] -2.5052108376350205e-08
-81 Ops.ADD dtypes.f64 [79, 80]
-82 Ops.MUL dtypes.f64 [81, 66]
-83 Ops.CONST dtypes.weakfloat [] 2.7557319223919875e-06
-84 Ops.ADD dtypes.f64 [82, 83]
-85 Ops.MUL dtypes.f64 [84, 66]
-86 Ops.CONST dtypes.weakfloat [] -0.00019841269841269616
-87 Ops.ADD dtypes.f64 [85, 86]
-88 Ops.MUL dtypes.f64 [87, 66]
-89 Ops.CONST dtypes.weakfloat [] 0.00833333333333333
-90 Ops.ADD dtypes.f64 [88, 89]
-91 Ops.MUL dtypes.f64 [90, 66]
-92 Ops.CONST dtypes.weakfloat [] -0.16666666666666666
-93 Ops.ADD dtypes.f64 [91, 92]
-94 Ops.MUL dtypes.f64 [93, 66]
-95 Ops.ADD dtypes.f64 [94, 23]
-96 Ops.MUL dtypes.f64 [65, 95]
-97 Ops.CAST dtypes.i32 [45] dtypes.i32
-98 Ops.CONST dtypes.weakint [] 1
-99 Ops.AND dtypes.i32 [97, 98]
-100 Ops.CONST dtypes.weakint [] 0
-101 Ops.CMPEQ dtypes.bool [99, 100]
-102 Ops.CMPEQ dtypes.bool [101, 4]
-103 Ops.WHERE dtypes.f64 [102, 22, 24]
-104 Ops.MUL dtypes.f64 [96, 103]
-105 Ops.MUL dtypes.f64 [104, 26]
-106 Ops.WHERE dtypes.f64 [12, 105, 9]
-107 Ops.WHERE dtypes.f64 [7, 9, 106]
-108 Ops.WHERE dtypes.f64 [5, 107, 9]
-109 Ops.SINK dtypes.void [108]
+66 Ops.CONST dtypes.weakfloat [] -7.972559550090379e-18
+67 Ops.MUL dtypes.f64 [65, 65]
+68 Ops.MUL dtypes.f64 [66, 67]
+69 Ops.CONST dtypes.weakfloat [] 2.810099727108632e-15
+70 Ops.ADD dtypes.f64 [68, 69]
+71 Ops.MUL dtypes.f64 [70, 67]
+72 Ops.CONST dtypes.weakfloat [] -7.647122191181588e-13
+73 Ops.ADD dtypes.f64 [71, 72]
+74 Ops.MUL dtypes.f64 [73, 67]
+75 Ops.CONST dtypes.weakfloat [] 1.605904306056645e-10
+76 Ops.ADD dtypes.f64 [74, 75]
+77 Ops.MUL dtypes.f64 [76, 67]
+78 Ops.CONST dtypes.weakfloat [] -2.5052108376350205e-08
+79 Ops.ADD dtypes.f64 [77, 78]
+80 Ops.MUL dtypes.f64 [79, 67]
+81 Ops.CONST dtypes.weakfloat [] 2.7557319223919875e-06
+82 Ops.ADD dtypes.f64 [80, 81]
+83 Ops.MUL dtypes.f64 [82, 67]
+84 Ops.CONST dtypes.weakfloat [] -0.00019841269841269616
+85 Ops.ADD dtypes.f64 [83, 84]
+86 Ops.MUL dtypes.f64 [85, 67]
+87 Ops.CONST dtypes.weakfloat [] 0.00833333333333333
+88 Ops.ADD dtypes.f64 [86, 87]
+89 Ops.MUL dtypes.f64 [88, 67]
+90 Ops.CONST dtypes.weakfloat [] -0.16666666666666666
+91 Ops.ADD dtypes.f64 [89, 90]
+92 Ops.MUL dtypes.f64 [91, 67]
+93 Ops.ADD dtypes.f64 [92, 23]
+94 Ops.MUL dtypes.f64 [65, 93]
+95 Ops.CAST dtypes.i32 [45] dtypes.i32
+96 Ops.CONST dtypes.weakint [] 1
+97 Ops.AND dtypes.i32 [95, 96]
+98 Ops.CONST dtypes.weakint [] 0
+99 Ops.CMPEQ dtypes.bool [97, 98]
+100 Ops.CMPEQ dtypes.bool [99, 4]
+101 Ops.WHERE dtypes.f64 [100, 22, 24]
+102 Ops.MUL dtypes.f64 [94, 101]
+103 Ops.MUL dtypes.f64 [102, 26]
+104 Ops.WHERE dtypes.f64 [12, 103, 9]
+105 Ops.WHERE dtypes.f64 [7, 9, 104]
+106 Ops.WHERE dtypes.f64 [5, 105, 9]
+107 Ops.SINK dtypes.void [106]
 

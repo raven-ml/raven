@@ -1,4 +1,4 @@
-# tolk D31 D126 D413 golden=3df05fc6d3b7af1e4523bd66b6f84bd9
+# tolk D31 D126 D413 golden=cad6a69b352714b9fe966f3919d4ed9a
 0 Ops.STACK dtypes.void []
 1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 2 Ops.CMPEQ dtypes.bool [1, 1]
