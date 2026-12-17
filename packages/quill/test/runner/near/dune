@@ -15,6 +15,10 @@
 (library
  (name quill_test_near_libs)
  (modules quill_test_near_libs)
+ (ocamlc_flags
+  (:standard
+   -set-runtime-default
+   standard_library_default=%{ocaml-config:standard_library}))
  (libraries quill quill_test_near_top))
 
 (executable
@@ -39,7 +43,7 @@
   (run
    %{exe:../../../bin/interfaces/interfaces.bc.exe}
    %{dep:env.bc}
-   %{cmo:quill_test_near_libs}
+   %{cmt:quill_test_near_libs}
    %{workspace_root}
    %{dep:full.bc})))
 
@@ -86,7 +90,7 @@
    %{exe:../../../bin/interfaces/interfaces.bc.exe}
    --c
    %{dep:env.bc}
-   %{cmo:quill_test_near_libs}
+   %{cmt:quill_test_near_libs}
    %{workspace_root}
    %{dep:full.bc})))
 
@@ -127,6 +131,6 @@
   (run
    %{exe:unlinked.bc.exe}
    %{dep:env.bc}
-   %{cmo:quill_test_near_libs}
+   %{cmt:quill_test_near_libs}
    %{workspace_root}
    %{dep:full.bc})))

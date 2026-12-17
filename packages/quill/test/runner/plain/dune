@@ -4,6 +4,10 @@
 (executable
  (name env)
  (modules env)
+ (ocamlc_flags
+  (:standard
+   -set-runtime-default
+   standard_library_default=%{ocaml-config:standard_library}))
  (modes byte)
  (link_flags
   (:standard -linkall))
@@ -15,7 +19,7 @@
   (run
    %{exe:../../../bin/interfaces/interfaces.bc.exe}
    %{dep:env.bc}
-   %{cmo:env}
+   %{cmt:env}
    %{workspace_root})))
 
 (test

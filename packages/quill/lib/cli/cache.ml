@@ -47,7 +47,11 @@ let substitute vars template =
    see, links the declared libraries but the tops. quill.runner.boot, listed
    first in the runner's libraries, initializes the runner before any [.top]
    does, so that the runner's directives exist when a [.top] calls them: dune
-   links the libraries of a field in its order, each after those it requires. *)
+   links the libraries of a field in its order, each after those it requires.
+
+   The .cmt of runner_full records the compiler's standard library path. Pass
+   the path when compiling so a shared cache cannot give the runner another
+   installation's .cmt. *)
 let template =
   {|; The runner for the declaration: ${declaration}.
 
@@ -70,6 +74,10 @@ let template =
 (executable
  (name runner_full)
  (modules runner_full)
+ (ocamlc_flags
+  (:standard
+   -set-runtime-default
+   standard_library_default=%{ocaml-config:standard_library}))
  (modes byte)
  (link_flags (:standard -linkall))
  (libraries quill.runner quill ${linked}))
@@ -81,7 +89,7 @@ let template =
    %{bin:quill-interfaces}
    --c
    %{dep:runner_env.bc}
-   %{cmo:runner_full}
+   %{cmt:runner_full}
    %{workspace_root}
    %{dep:runner_full.bc}
    ${offered})))
@@ -112,7 +120,7 @@ let stanzas libraries =
 
 (* The project *)
 
-let dune_project = ("dune-project", "(lang dune 3.6)\n")
+let dune_project = ("dune-project", "(lang dune 3.21)\n")
 
 (* The project's files, by path. *)
 let files libraries = [ dune_project; ("dune", stanzas libraries) ]

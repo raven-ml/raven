@@ -14,6 +14,10 @@
 (library
  (name quill_test_printers_libs)
  (modules quill_test_printers_libs)
+ (ocamlc_flags
+  (:standard
+   -set-runtime-default
+   standard_library_default=%{ocaml-config:standard_library}))
  (libraries quill hugin talon hugin.top talon.top nx.top rig.top))
 
 (executable
@@ -30,7 +34,7 @@
   (run
    %{exe:../../../bin/interfaces/interfaces.bc.exe}
    %{dep:env.bc}
-   %{cmo:quill_test_printers_libs}
+   %{cmt:quill_test_printers_libs}
    %{workspace_root}
    %{dep:full.bc})))
 

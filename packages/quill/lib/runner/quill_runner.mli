@@ -198,11 +198,19 @@ val interfaces :
     whose value [v] a runner passes to {!init}. [exe] is a bytecode executable
     linked with [-linkall] against exactly the libraries the runner offers, and
     against [quill], which every runner offers: [Error] says when [exe] does not
-    link it. [object_file] is the object file the compiler wrote, beside its
-    [.cmt], for a module compiled against those libraries and the [LIB.top]
-    libraries the runner links, and [root] the directory the relative
-    directories of that [.cmt]'s load path start from: the root of the dune
-    workspace that builds it.
+    link it.
+
+    [object_file] names the [.cmt] of a module compiled against those libraries
+    and the [LIB.top] libraries the runner links, or its sibling object file.
+    [root] is the directory from which to resolve relative paths in the [.cmt],
+    the root of the dune workspace that builds it.
+
+    In dune, pass [%{cmt:module_name}] to depend on the [.cmt]. It records the
+    absolute path of the standard library. To keep builds sharing a cache from
+    reading another compiler's path, include it in the module's [ocamlc_flags]
+    with
+    [-set-runtime-default
+     standard_library_default=%{ocaml-config:standard_library}].
 
     [tops] is a bytecode executable linked with [-linkall] against this library,
     the offered libraries and the [LIB.top] libraries. The interfaces it imports
