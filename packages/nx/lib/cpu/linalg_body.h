@@ -1296,8 +1296,8 @@ static int64_t F(list)(F(vectors) *p, T *v) {
         int64_t h = f->h - r, jb = k - j < nb ? k - j : nb;
         if (chase && h > KD + jb - 1) h = KD + jb - 1;
         if (jb > h) jb = h;
-        F(block) b = {f, j, t, f->at + r, h, jb, v + used};
-        if (v) p->b[p->blocks] = b;
+        if (v)
+          p->b[p->blocks] = (F(block)){f, j, t, f->at + r, h, jb, v + used};
         p->blocks++;
         used += 2 * h * jb;
         if (!chase) break;
