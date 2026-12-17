@@ -142,20 +142,25 @@ let gen_moderate =
 
 let with_pp_q gen = Gen.with_pp (fun ppf q -> Scale.pp ppf q.s) gen
 
+let unlogged =
+  [
+    Gen.map on_linear gen_domain;
+    Gen.map (on_symlog 1.) gen_domain;
+    Gen.map (on_symlog 1e-3) gen_domain;
+    Gen.map (on_pow 2.) gen_domain;
+    Gen.map (on_pow 0.5) gen_domain;
+    Gen.map on_asinh gen_domain;
+  ]
+
 let gen_scale =
   with_pp_q
     (Gen.one_of
-       [
-         Gen.map on_linear gen_domain;
-         Gen.map (on_symlog 1.) gen_domain;
-         Gen.map (on_symlog 1e-3) gen_domain;
-         Gen.map (on_pow 2.) gen_domain;
-         Gen.map (on_pow 0.5) gen_domain;
-         Gen.map on_asinh gen_domain;
-         Gen.map (on_log 10.) gen_positive;
-         Gen.map (on_log 2.) gen_positive;
-         Gen.map (on_log (Float.exp 1.)) gen_positive;
-       ])
+       (unlogged
+       @ [
+           Gen.map (on_log 10.) gen_positive;
+           Gen.map (on_log 2.) gen_positive;
+           Gen.map (on_log (Float.exp 1.)) gen_positive;
+         ]))
 
 let is_constant { s; t; _ } =
   let a, b = ends s in
@@ -972,6 +977,14 @@ let nice =
         log_family_nice
         (fun (a, b, a', b') ->
           equal ends_w (a', b') (ends (fit_floats a b (Scale.log ()))));
+      test "a log domain rounded to its family can round to powers again"
+        (fun () ->
+          (* [1.37;199.6] spans 2.16 decades, under 0.75 of the 3 of [1;1000],
+             and rounds to [1;200]; that domain spans 2.30, which passes. *)
+          let fit a b = ends (fit_floats a b (Scale.log ())) in
+          equal ends_w (1., 200.) (fit 1.37 199.6);
+          equal ends_w (1., 1000.) (fit 1. 200.);
+          equal ends_w (1., 1000.) (fit 1. 1000.));
       test "a log domain in base 2 rounds to powers of 2" (fun () ->
           (* [3;20] holds three powers of 2, fewer than five: it rounds as a
              linear domain, by steps of 2. *)
@@ -1579,12 +1592,17 @@ let fit =
           equal fscale once (fit_floats 0. 1. once);
           equal fscale once (Scale.fit None once));
       (* A domain rounded at one end alone is not: the floor measures the other
-         end against the data, which that end widened. *)
+         end against the data, which that end widened. Nor is a log domain
+         rounded to its family, whose powers can pass the floor once the family
+         widened the data. *)
       prop "a domain rounded at both ends or neither is its own nice domain"
-        gen_scale (fun { spec; s; _ } ->
+        (with_pp_q (Gen.one_of unlogged))
+        (fun { spec; s; _ } ->
           let lo, hi = ends s in
           let a, b = ends (fit_floats lo hi spec) in
           assume (Float.equal a lo = Float.equal b hi);
+          cover "rounded at both ends" (not (Float.equal a lo));
+          cover "rounded at neither" (Float.equal a lo);
           equal ends_w (a, b) (ends (fit_floats a b spec)));
       prop "a temporal domain rounded at both ends or neither is its own"
         (Gen.pair
