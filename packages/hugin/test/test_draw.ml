@@ -1807,6 +1807,68 @@ let axis_line theme =
   let ink = Theme.ink theme in
   (0.08 *. Theme.size theme, Color.with_alpha (0.6 *. Color.alpha ink) ink)
 
+(* [ticks_of size id f] is the length of each tick of the guide [id] of [f] and
+   how far along the guide it stands, from the first tick, increasing. *)
+let ticks_of size guide f =
+  let segs =
+    under guide
+      (function Picture.Stroke s -> Some (path_segments s.path) | _ -> None)
+      (drawn ~size f)
+    |> List.concat
+  in
+  let length ((ax, ay), (bx, by)) = Float.hypot (bx -. ax) (by -. ay) in
+  let ticks = List.filter (fun s -> length s < 10.) segs in
+  (* The side of a tick's guide is across it. *)
+  let place ((ax, ay), (bx, _)) = if Float.equal ax bx then ax else ay in
+  match List.sort (fun a b -> compare (place a) (place b)) ticks with
+  | [] -> []
+  | first :: _ as ticks ->
+      List.map (fun s -> (place s -. place first, length s)) ticks
+
+let unlabelled =
+  let size = Size.panels 100. 100. in
+  let x_axis = path [ Field "axis"; Field "x" ]
+  and bar = path [ Field "legend"; Field "color"; Field "num" ] in
+  let at scale v = dot ~x:(num ~scale (f64 v)) ~y:(num (f64 v)) () in
+  let coloured scale v =
+    layer [ rule ~x:(num (f64 v)) ~stroke:(num ~scale (f64 v)) () ]
+  in
+  let log ?stepped () = Scale.log ~domain:(1., 100.) ?stepped () in
+  let ends = [| 1.; 100. |] in
+  group "ticks without labels"
+    [
+      cases "every multiple of a power has a tick on" ~id:fst
+        [
+          ("a log axis", (x_axis, at (log ()) ends));
+          ("a log colour bar", (bar, coloured (log ()) ends));
+        ]
+        (fun (_, (guide, f)) ->
+          let ticks = ticks_of size guide f in
+          let expected =
+            List.init 9 (fun k -> Float.log10 (Float.of_int (k + 1)))
+            @ List.init 10 (fun k -> 1. +. Float.log10 (Float.of_int (k + 1)))
+          in
+          let last = fst (List.nth ticks (List.length ticks - 1)) in
+          equal (list near) expected
+            (List.map (fun (p, _) -> 2. *. p /. last) ticks);
+          let long, short = List.partition (fun (_, l) -> l > 2.75) ticks in
+          List.iter (fun (_, l) -> equal near 3.5 l) long;
+          List.iter (fun (_, l) -> equal near 2. l) short;
+          greater int ~than:1 (List.length long);
+          greater int ~than:1 (List.length short));
+      cases "no tick is without a label on" ~id:fst
+        [
+          ("a linear axis", (x_axis, at (Scale.linear ()) ends));
+          ("a stepped log bar", (bar, coloured (log ~stepped:true ()) ends));
+          ( "a log axis of written ticks",
+            (x_axis, at (Scale.log ~ticks:[| 1.; 10.; 100. |] ()) ends) );
+        ]
+        (fun (_, (guide, f)) ->
+          let ticks = ticks_of size guide f in
+          greater int ~than:1 (List.length ticks);
+          List.iter (fun (_, l) -> equal near 3.5 l) ticks);
+    ]
+
 let framed f = layer [ f; frame () ]
 
 let frames =
@@ -6321,6 +6383,7 @@ let () =
            areas;
            rects;
            frames;
+           unlabelled;
            rules;
            ablines;
            texts_marks;

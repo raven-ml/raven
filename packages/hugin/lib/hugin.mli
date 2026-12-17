@@ -970,6 +970,10 @@ val contour :
     reading its scale lies in, and a colour bar is as long as that panel or
     grid. No text is turned.
 
+    The ticks of {!Hugin_kit.Ticks.section-minor} are drawn, short and without
+    labels, on an axis or colour bar whose transform is not linear, unless its
+    scale is stepped, so that their spacing shows the transform.
+
     A scale read by several roles has a guide for each: a scale named by a user
     and read by [x] in one panel and by [fill] in another has an axis there and
     a legend. Its ticks are one set, which its axes, legend entries and colour
@@ -1537,22 +1541,22 @@ module Theme : sig
       Every other length a figure needs is a multiple of the base size, so a
       theme of size [8.] sets a figure for a paper column: tick labels, legend
       entries and facet headers at [0.9] em, the titles of channels at [1] em,
-      and the titles of figures at [1.2] em in bold; ticks [0.35] em long and
-      [0.25] em from their labels, facet headers [0.25] em from their panels,
-      the labels of one axis or legend at least [0.5] em apart, and titles [0.5]
-      em from what they title; ticks aiming to lie [5] em apart on x axes and
-      colour bars and [3.5] em apart on y axes, fewer if their labels would fill
-      more than half the axis ({!Hugin_kit.Ticks.choose}); legend swatches [0.8]
-      em square, or [1.5] em long for a legend that a [stroke], [dash] or
-      [width] channel reads, or as large as the largest circle of a legend of
-      areas, [0.25] em from their labels, in rows [0.4] em apart, and colour
-      bars [1] em wide; axis lines, ticks and the outlines of marks [0.08] em
-      wide, an axis line running past the ends of its side by half that, so that
-      two meet in a whole corner, and grid lines [0.06] em wide; lines and rules
-      [0.15] em wide; dots of the area of a circle [0.6] em across; [1] em
-      between a legend and what it stands beside, and added to the protrusions
-      that meet a gap between grid cells; and a margin of [0.5] em around the
-      page.
+      and the titles of figures at [1.2] em in bold; ticks [0.35] em long, or
+      [0.2] em without a label, and [0.25] em from their labels, facet headers
+      [0.25] em from their panels, the labels of one axis or legend at least
+      [0.5] em apart, and titles [0.5] em from what they title; ticks aiming to
+      lie [5] em apart on x axes and colour bars and [3.5] em apart on y axes,
+      fewer if their labels would fill more than half the axis
+      ({!Hugin_kit.Ticks.choose}); legend swatches [0.8] em square, or [1.5] em
+      long for a legend that a [stroke], [dash] or [width] channel reads, or as
+      large as the largest circle of a legend of areas, [0.25] em from their
+      labels, in rows [0.4] em apart, and colour bars [1] em wide; axis lines,
+      ticks and the outlines of marks [0.08] em wide, an axis line running past
+      the ends of its side by half that, so that two meet in a whole corner, and
+      grid lines [0.06] em wide; lines and rules [0.15] em wide; dots of the
+      area of a circle [0.6] em across; [1] em between a legend and what it
+      stands beside, and added to the protrusions that meet a gap between grid
+      cells; and a margin of [0.5] em around the page.
 
       Text and axes are in the ink, their lesser parts at a fraction of its
       opacity: tick and legend labels at [0.75], axis lines and ticks at [0.6],

@@ -18,6 +18,7 @@ open Resolved
 let label_em = 0.9 (* Tick labels, legend entries and facet headers. *)
 let head_em = 1.2 (* Figure titles, in bold. *)
 let tick_em = 0.35
+let minor_em = 0.2 (* The ticks between the labelled ones. *)
 let pad_em = 0.25 (* From ticks, panels and swatches to their texts. *)
 let rule_em = 0.08 (* Axis lines and ticks. *)
 let inside_bar_em = 8.
@@ -313,6 +314,23 @@ let stroked (F f) =
     (fun m -> (m.m_keyed || not f.legend) && List.mem m.m_role line)
     f.members
 
+(* [uneven s] is whether equal steps of [s] take unequal lengths, which the
+   ticks between its labels tell. A stepped scale shows no value between its
+   levels. *)
+let uneven (F f) =
+  match f.kind with
+  | Channel.Quantities when not (Scale.stepped f.scale) -> (
+      match Scale.transform f.scale with
+      | Scale.Linear -> false
+      | Log _ | Pow _ | Symlog _ | Custom _ -> true)
+  | Channel.Quantities | Channel.Instants | Channel.Categories -> false
+
+(* [rules cx s t rule] is the ticks [t] of the scale [s], [rule d u] being the
+   segment of a tick [d] long at the position [u]. *)
+let rules cx s (t : Ticks.t) rule =
+  List.map (fun (tk : Ticks.tick) -> rule (em cx tick_em) tk.position) t.major
+  @ if uneven s then List.map (rule (em cx minor_em)) t.minor else []
+
 (* The frame of a side *)
 
 let horizontal (side : side) =
@@ -408,15 +426,15 @@ let axis cx g ~length ~rooms:(a, b) ~side:side_of ~wrap ~across ~labelled ~grid
   let side = g.side and tick = em cx tick_em in
   (* The domain spans the side less its rooms, the room [a] at its low end: the
      left of a horizontal side, the bottom of a vertical one. *)
-  let at (tk : Ticks.tick) =
+  let at u =
     let start = if horizontal side then a else b in
-    start +. along side (length -. a -. b) tk.position
+    start +. along side (length -. a -. b) u
   in
-  let rule (tk : Ticks.tick) d = (pt side (at tk) 0., pt side (at tk) d) in
-  let rules = List.map (fun tk -> rule tk tick) t.major in
+  let rule d u = (pt side (at u) 0., pt side (at u) d) in
   let lines =
     if grid then
-      [ Grid_lines (List.map (fun tk -> rule tk (-.across)) t.major) ]
+      let line (tk : Ticks.tick) = rule (-.across) tk.position in
+      [ Grid_lines (List.map line t.major) ]
     else []
   in
   let labels =
@@ -425,9 +443,9 @@ let axis cx g ~length ~rooms:(a, b) ~side:side_of ~wrap ~across ~labelled ~grid
       let halign, valign = label_align side in
       let d = tick +. em cx pad_em in
       List.map
-        (fun tk ->
+        (fun (tk : Ticks.tick) ->
           place cx ~halign ~valign ~data:(categorical s) label_em (tick_text tk)
-            (pt side (at tk) d))
+            (pt side (at tk.position) d))
         t.major
   in
   (* An axis of names keeps every label, and its side needs the room they take
@@ -438,7 +456,9 @@ let axis cx g ~length ~rooms:(a, b) ~side:side_of ~wrap ~across ~labelled ~grid
   let label p = Label p in
   laid g length ~wrap ~least
     ~counted:(List.map label (labels @ ends side length labels))
-    ((Line (pt side 0. 0., pt side length 0.) :: Rules rules :: lines)
+    (Line (pt side 0. 0., pt side length 0.)
+     :: Rules (rules cx s t rule)
+     :: lines
     @ List.map label kept)
 
 let header cx g ~length ~wrap s cat title =
@@ -497,25 +517,21 @@ let bar_body cx g ~length ~top s scale (t : Ticks.t) =
   let vertical = not (horizontal g.side) in
   let pad = em cx pad_em and tick = em cx tick_em and bw = em cx bar_em in
   (* Ticks and labels beyond the bar's far edge, as beyond a side. *)
-  let at (tk : Ticks.tick) = along g.side length tk.position in
+  let at u = along g.side length u in
   let beyond a d = if vertical then P2.v d a else P2.v a (top +. d) in
   let halign, valign = label_align (if vertical then `Right else `Bottom) in
   let labels =
     List.map
-      (fun tk ->
+      (fun (tk : Ticks.tick) ->
         place cx ~halign ~valign ~data:(categorical s) label_em (tick_text tk)
-          (beyond (at tk) (bw +. tick +. pad)))
+          (beyond (at tk.position) (bw +. tick +. pad)))
       t.major
   in
-  let rules =
-    List.map
-      (fun tk -> (beyond (at tk) bw, beyond (at tk) (bw +. tick)))
-      t.major
-  in
+  let rule d u = (beyond (at u) bw, beyond (at u) (bw +. d)) in
   let box =
     if vertical then Box2.v 0. 0. bw length else Box2.v 0. top length bw
   in
-  ( [ Bar { box; scale; vertical }; Rules rules ],
+  ( [ Bar { box; scale; vertical }; Rules (rules cx s t rule) ],
     labels @ ends (if vertical then `Left else `Top) length labels,
     thin cx (if vertical then `Left else `Top) labels,
     0. )
