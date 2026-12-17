@@ -212,9 +212,47 @@ let chars lo hi =
 let face_cases what f =
   cases what ~id:(fun (name, _, _, _, _, _, _, _) -> name) bundled_faces f
 
+let advance_of f u = Font.advance f (Font.glyph f u)
+
+(* A small font of two glyphs, decoded again on the domains that first query a
+   fresh copy of it: Inter takes milliseconds to decode. *)
+let decoding_domains =
+  let small = tiny [ ""; "" ] in
+  let font = abstract "font" in
+  stateful ~domains:2 ~count:24 ~steps:6
+    "a face first queried on two domains at once answers as one decoded before"
+    [
+      command "fresh"
+        (Gen.unit @-> makes font)
+        (fun () -> small)
+        (fun () -> Font.fresh small);
+      command "advance"
+        (font ^-> Gen.int_range 0 1 @-> returns float_exact)
+        Font.advance Font.advance;
+    ]
+
 let bundled =
   group "bundled faces"
     [
+      cases "a face is not decoded by" ~id:fst
+        [
+          ("bytes", fun f -> ignore (Font.bytes f : string));
+          ("equal", fun f -> ignore (Font.equal f Font.bold : bool));
+          ("compare", fun f -> ignore (Font.compare f Font.bold : int));
+          ("weight", fun f -> ignore (Font.weight f : int));
+          ("slant", fun f -> ignore (Font.slant f : Font.slant));
+        ]
+        (fun (_, use) ->
+          let f = Font.fresh Font.regular in
+          use f;
+          equal bool false (Font.decoded f));
+      test "a face is decoded by its first query, which it answers" (fun () ->
+          let f = Font.fresh Font.regular in
+          let a = Uchar.of_char 'a' in
+          let advance = advance_of f a in
+          equal bool true (Font.decoded f);
+          equal float_exact (advance_of Font.regular a) advance);
+      decoding_domains;
       face_cases "name their family, style and weight"
         (fun (_, f, file, family, ps, weight, slant, _) ->
           equal string family (Font.family f);

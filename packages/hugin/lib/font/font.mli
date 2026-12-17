@@ -6,8 +6,8 @@
 (** OpenType fonts.
 
     A font is one face of an OpenType file with TrueType, CFF or CFF2 outlines,
-    decoded once: its character map, glyph advances, pair kerning, vertical
-    metrics, glyph outlines and their ink boxes. Five faces are bundled
+    decoded: its character map, glyph advances, pair kerning, vertical metrics,
+    glyph outlines and their ink boxes. Five faces are bundled
     ({!section-bundled}), so output is the same on every machine without system
     fonts; other faces load from a file's bytes with {!of_string} or {!of_file}.
 
@@ -55,8 +55,10 @@ type slant = [ `Normal | `Italic | `Oblique ]
     Glyph [0] of each is a visible placeholder, and their combining marks
     advance by [0.].
 
-    A bundled face is decoded when a query first needs it. {!bytes}, {!equal},
-    {!compare}, {!weight} and {!val-slant} decode nothing. *)
+    A bundled face is decoded when a query first needs it, and kept. Two domains
+    whose queries first need it at once may each decode it; both then use the
+    face decoded first. {!bytes}, {!equal}, {!compare}, {!weight} and
+    {!val-slant} decode nothing. *)
 
 val regular : t
 (** [regular] is Inter Regular, weight 400. *)
@@ -298,3 +300,11 @@ val ink : t -> glyph -> Box2.t option
 (** [ink f g] is [Path.bounds (outline f g)], the smallest box containing the
     ink of [g], or [None] if [g] has no ink. It is recorded when [f] is decoded,
     so [ink] builds no outline. *)
+
+(**/**)
+
+val fresh : t -> t
+(** [fresh f] is [f] with its face not yet decoded. *)
+
+val decoded : t -> bool
+(** [decoded f] is [true] iff the face of [f] is decoded. *)

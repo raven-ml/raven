@@ -1389,6 +1389,8 @@ let face f =
       Option.get (Atomic.get f.cell)
 
 let bundled data weight slant = { data; weight; slant; cell = Atomic.make None }
+let fresh f = { f with cell = Atomic.make None }
+let decoded f = Option.is_some (Atomic.get f.cell)
 let regular = bundled Font_data.inter_regular 400 `Normal
 let bold = bundled Font_data.inter_bold 700 `Normal
 let italic = bundled Font_data.inter_italic 400 `Italic
