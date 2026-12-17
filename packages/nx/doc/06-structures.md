@@ -354,7 +354,7 @@ Nx.Ptree.visits carry
 - : string list = ["0: a leaf"; "1: a leaf"; "2: a leaf"]
 ```
 
-A value of more parts is a record or a labelled tuple, described with `Nx.Ptree.v` as in [Records of Structures](#records-of-structures), and its paths are its parts' names.
+A value of more parts is a record or a labelled tuple, described with `Nx.Ptree.record` as in [Records of Structures](#records-of-structures), and its paths are its parts' names.
 
 A key, or a batch of keys, is `Nx.Rng.ptree`: one array at the root, rebuilt through `Nx.Rng.of_tensor`, which checks that its last axis holds a key's two words. As `tensor` and `unit` are, it is at every set, so one binding describes keys on the host and on any other set. A key is one visit, at the root:
 
@@ -369,37 +369,42 @@ Nx.Ptree.visits Nx.Rng.ptree (Nx.Rng.key 7)
 
 ## Records of structures
 
-A record of a fixed type, such as a training state saved as one file or the result of a compiled function, has no parameter. Its parts often have a structure at one type and no module of their own: an optimizer state over a model, a cache index, or a list of models. `structure` walks such a part at the cursor's path, and `Nx.Ptree.v` makes the record's description from its walk:
+A record of a fixed type, such as a training state saved as one file or the result of a compiled function, has no parameter. Its parts often have a description at one type and no module of their own: an optimizer state over a model, a cache index, or a list of models. `Nx.Ptree.record` describes it by its named parts. Each `part` gives a name, the part's description and how to read it from the record:
 
 ```ocaml {.run}
 type train = {
   params : (Nx.host Nx.float32_t, Nx.host) Mlp.t;
   snapshots : (Nx.host Nx.float32_t, Nx.host) Mlp.t list;
+  epoch : int;
 }
 
 let train =
-  Nx.Ptree.v (fun c t ->
-      let open Nx.Ptree.Walk in
-      let params = field c "params" (structure mlp) t.params in
-      let snapshots =
-        field c "snapshots" (structure (Nx.Ptree.list mlp)) t.snapshots
-      in
-      { params; snapshots })
+  Nx.Ptree.(
+    record (fun r ->
+        let params = part r "params" mlp (fun t -> t.params) in
+        let snapshots = part r "snapshots" (list mlp) (fun t -> t.snapshots) in
+        let epoch = part r "epoch" int (fun t -> t.epoch) in
+        { params; snapshots; epoch }))
 ```
 
 ```output
 type train = {
   params : (Nx.host Nx.float32_t, Nx.host) Mlp.t;
   snapshots : (Nx.host Nx.float32_t, Nx.host) Mlp.t list;
+  epoch : int;
 }
 val train : (train, Nx.host) Nx.Ptree.t = <abstr>
 ```
 
-Its arrays are at `params.layers.0.w`, ..., `snapshots.0.layers.0.w`, ... A description is at one device set, so a walk that calls `structure` is too, and `Nx.Ptree.place` cannot move what it walks. A record that moves between sets is a module whose walk walks each part with the part's own walk, as `Nx.Rng.walk` walks a key.
+Its arrays are at `params.layers.0.w`, ..., `snapshots.0.layers.0.w`, ... The function is given `r` and not the record, so it can only return the parts it has walked, and values made outside it. Leaving one out, or adding a field to the type later, is a type error. Two parts of one type with their names or their fields exchanged still compile, and the test of [the next section](#testing-a-structure-with-visits) finds them. Parts are walked in the order `part` is called, so each is bound with `let`.
+
+`Nx.Ptree.v walk` is the description of a walk that exists, such as `Nx.Rng.walk`, or of a variant, whose walk reads the value to name its case. Its function is given the value, so the compiler accepts a record described this way that returns an array it did not walk.
+
+A description is at one device set, so `Nx.Ptree.place` cannot move a value that has a description and no module. A record that moves between sets is a module whose walk walks each part with the part's own walk, as `Nx.Rng.walk` walks a key.
 
 ## Testing a structure with visits
 
-The compiler checks the parameter's positions and nothing else: a `walk` that returns a fixed array without walking it, forgets to report an integer or a case, or reuses a case tag still compiles. A compiled function then freezes the array into its first program, or replays a program traced for other data. `Nx.Ptree.visits` lists what `walk` visits, each array and each report with its path, and a test compares it with what the structure should walk:
+The compiler rejects a module's `walk` that returns a position of the parameter or a fixed array on `'d` unwalked, since a walk changes their types. It accepts one that returns `None` or an empty list for a part that has arrays. It also accepts one that forgets to report an integer or a case, or reuses a case tag, and a compiled function then replays a program traced for other data. A walk at one set, given to `Nx.Ptree.v`, can also return a fixed array without walking it, and a compiled function freezes that array into its first program. `Nx.Ptree.visits` lists what `walk` visits, each array and each report with its path, and a test compares it with what the structure should walk:
 
 ```ocaml {.run}
 let visits s x = List.map (Format.asprintf "%a" Nx.Ptree.pp_visit) (Nx.Ptree.visits s x)
@@ -432,7 +437,7 @@ window: int 4
 - : unit = ()
 ```
 
-A structure's test checks these lines for each shape its values take: a present and an absent option, each case of a variant, an empty and a non-empty list. It also checks the round trip: `Nx.Ptree.rebuild s ~like:x (fst (Nx.Ptree.flatten s x))` is `x`.
+A structure's test checks these lines for each shape its values take: a present and an absent option, each case of a variant, an empty and a non-empty list. It also checks the round trip: `Nx.Ptree.rebuild s ~like:x (fst (Nx.Ptree.flatten s x))` is `x`, for an `x` whose arrays differ.
 
 ## Deriving a walk
 
@@ -459,4 +464,4 @@ This `Block` visits what the hand-written one visits, and its test is the same; 
 - [Rune's transformations](../../rune/doc/02-derivatives.md) take structures, and `Rune.jit` takes a signature built from them, such as `Nx.Ptree.(tensor @-> caches @-> returns (pair tensor caches))`. A caller gives up an argument's arrays by donating them at the call, `Nx.Ptree.donate caches c`.
 - [Kaun's layers](../../kaun/doc/02-layers-and-models.md) each have a `walk`, and a model's is one line per field.
 
-<!-- quill f8453eb7ecf52ae361c6b98360f05439 -->
+<!-- quill 0bfccb96a868c29025fe0150b5afeedb -->

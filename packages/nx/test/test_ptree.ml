@@ -443,6 +443,60 @@ type described =
 
 let x1 = f32 [| 1. |]
 
+(* A record at one set, described by [record] and by a walk of its own. A part
+   that [training] leaves out is a type error, so no test has one. In
+   [training_by_hand] it would compile, and Rune.jit would take the part's array
+   as a constant of its first call. *)
+type training = {
+  members : f32 linear list;
+  teacher : f32 linear;
+  ema : f32 option;
+  horizon : int;
+  count : host Nx.int32_t;
+}
+
+let training : (training, host) P.t =
+  P.(
+    record (fun r ->
+        let members = part r "members" (list linear) (fun x -> x.members) in
+        let teacher = part r "teacher" linear (fun x -> x.teacher) in
+        let ema = part r "ema" (option tensor) (fun x -> x.ema) in
+        let horizon = part r "horizon" int (fun x -> x.horizon) in
+        let count = part r "count" tensor (fun x -> x.count) in
+        { members; teacher; ema; horizon; count }))
+
+let training_by_hand : (training, host) P.t =
+  P.v (fun c r ->
+      let open P.Walk in
+      let members = field c "members" (list (structure linear)) r.members in
+      let teacher = field c "teacher" (structure linear) r.teacher in
+      let ema = field c "ema" (option tensor) r.ema in
+      let horizon = field c "horizon" int r.horizon in
+      let count = field c "count" tensor r.count in
+      { members; teacher; ema; horizon; count })
+
+let example_training =
+  {
+    members = [ { w = x1; b = Some x1 } ];
+    teacher = { w = x1; b = None };
+    ema = None;
+    horizon = 8;
+    count = i32 [| 1l |];
+  }
+
+let trainings =
+  let open Gen in
+  let layer =
+    let+ w = floats and+ b = option floats in
+    { w; b }
+  in
+  (let+ members = list ~size:(int_range 0 3) layer
+   and+ teacher = layer
+   and+ ema = option floats
+   and+ horizon = int_range 0 3 in
+   { members; teacher; ema; horizon; count = i32 [| 1l |] })
+  |> with_pp (pp_visits training_by_hand)
+
 let descriptions =
   group "descriptions"
     [
@@ -485,6 +539,31 @@ let descriptions =
             (words lists { w = [ x1 ]; b = Some [] }));
       test "instantiate is nest of tensor" (fun () ->
           agree ~msg:"block" (P.nest (module Block) P.tensor) block example);
+      test "a record's parts are at their names, in the order part is called"
+        (fun () ->
+          equal (list string)
+            [
+              "members: length 1";
+              "members.0.w: a leaf";
+              "members.0.b: Some";
+              "members.0.b: a leaf";
+              "teacher.w: a leaf";
+              "teacher.b: None";
+              "ema: None";
+              "horizon: int 8";
+              "count: a leaf";
+            ]
+            (words training example_training));
+      prop "a record is walked as v walks its fields" trainings (fun x ->
+          agree ~msg:"training" training_by_hand training x);
+      prop "rebuild of a record's own arrays is the record" trainings (fun x ->
+          let xs, k = P.flatten training x in
+          let y = P.rebuild training ~like:x xs in
+          let ys, k' = P.flatten training y in
+          equal ~msg:"skeleton" (option string) None
+            (P.Skeleton.diff ~this:"rebuilt" k' ~that:"in the value" k);
+          equal ~msg:"arrays" leaves xs ys;
+          equal ~msg:"horizon" int x.horizon y.horizon);
       test "a description made with v names the parts it walks as structures"
         (fun () ->
           let train =

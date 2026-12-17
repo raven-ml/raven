@@ -198,6 +198,10 @@ let nest (type s d) (module U : S) (s : (s, d) t) : ((s, d) U.t, d) t =
 let tensor = array
 let unit _ _ () = ()
 
+let int v p n =
+  v.report p (Int n);
+  n
+
 (* Each position an array: a represented one walks with the cursor at it. *)
 let instantiate (type v s d) (module U : S) : (((v, s, d) Value.t, d) U.t, d) t
     =
@@ -205,6 +209,16 @@ let instantiate (type v s d) (module U : S) : (((v, s, d) Value.t, d) U.t, d) t
 
 let v (walk : 'a 'b. ('a, 'b, 'd, 'd) Walk.cursor -> 's -> 's) visitor path x =
   walk { Walk.path; leaf = (fun _ x -> x); visitor } x
+
+(* [record]'s function gets this and not the value, so that it cannot rebuild
+   the value with a part it did not walk: a compiled call would take such an
+   array as a constant of its first call, and raise nothing. *)
+type ('s, 'd) parts = Parts of ('d, 'd) visitor * Path.t * 's
+
+let record f visitor path x = f (Parts (visitor, path, x))
+
+let part (Parts (visitor, path, x)) name s get =
+  s visitor (Path.add (Path.Field name) path) (get x)
 
 (* Combinators are walks, so that each kind of part is walked in one place:
    [Walk]. Each part's walk is a function made with the description, so that a

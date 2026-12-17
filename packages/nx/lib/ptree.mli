@@ -135,8 +135,14 @@ val rewalk :
 
 val instantiate : (module U : S) -> ((('v, 's, 'd) Value.t, 'd) U.t, 'd) t
 val nest : (module U : S) -> ('s, 'd) t -> (('s, 'd) U.t, 'd) t
+
+type ('s, 'd) parts
+
+val record : (('s, 'd) parts -> 's) -> ('s, 'd) t
+val part : ('s, 'd) parts -> string -> ('p, 'd) t -> ('s -> 'p) -> 'p
 val v : ('a 'b. ('a, 'b, 'd, 'd) Walk.cursor -> 's -> 's) -> ('s, 'd) t
 val tensor : (('v, 's, 'd) Value.t, 'd) t
+val int : (int, 'd) t
 val unit : (unit, 'd) t
 val pair : ('a, 'd) t -> ('b, 'd) t -> ('a * 'b, 'd) t
 val triple : ('a, 'd) t -> ('b, 'd) t -> ('c, 'd) t -> ('a * 'b * 'c, 'd) t

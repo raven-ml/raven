@@ -4858,11 +4858,11 @@ val moments_ranges :
     of fixed arrays only moves by its walk, with {!Ptree.place_fixed}.
 
     A description is made where it is used. Every description but
-    {!Ptree.val-tensor}, {!Ptree.unit} and {!Rng.ptree} is a function's result,
-    so OCaml fixes its dtype and its set at its first use, and a set minted in a
-    local scope has no description outside it. A library therefore exports a
-    structure's module, or a walk such as {!Rng.walk}, and its users describe
-    the structure at their dtype and set.
+    {!Ptree.val-tensor}, {!Ptree.val-int}, {!Ptree.unit} and {!Rng.ptree} is a
+    function's result, so OCaml fixes its dtype and its set at its first use,
+    and a set minted in a local scope has no description outside it. A library
+    therefore exports a structure's module, or a walk such as {!Rng.walk}, and
+    its users describe the structure at their dtype and set.
 
     {[
     type 'a linear = { w : 'a; b : 'a option }
@@ -5107,9 +5107,11 @@ module Ptree : sig
         {!Walk.case} before walking the key's value with {!Walk.field};
       - a walk that returns each part unchanged rebuilds an equal value.
 
-      The type checker ensures no position of the parameter is forgotten, since
-      {!Walk.leaf} changes its type. A forgotten fixed array, integer or case
-      compiles; a test of the structure's {!val-visits} catches it.
+      The type checker refuses a [walk] that returns a position of the parameter
+      or a fixed array on ['d] unwalked, since a walk changes their types. It
+      accepts one that forgets an integer or a case, or returns [None] or an
+      empty list for a part that has arrays; a test of the structure's
+      {!val-visits} catches these.
 
       A record literal evaluates its fields in an order OCaml leaves
       unspecified, and every operation runs the same [walk]: write the fields as
@@ -5139,16 +5141,63 @@ module Ptree : sig
       walked by [s] with their paths after the position's. An optimiser's state
       over a model is nested. *)
 
+  type ('s, 'd) parts
+  (** The type for the parts of a value of ['s], which {!part} walks. *)
+
+  val record : (('s, 'd) parts -> 's) -> ('s, 'd) t
+  (** [record f] describes a record, a labelled tuple or a tuple by its named
+      parts: [f r] walks each part with {!part} and is the value rebuilt from
+      them, as for a training state over the description [model] of its model:
+
+      {[
+      type ('m, 'd) state = { params : 'm; step : 'd Nx.int32_t; window : int }
+
+      let state model =
+        Nx.Ptree.(
+          record (fun r ->
+              let params = part r "params" model (fun s -> s.params) in
+              let step = part r "step" tensor (fun s -> s.step) in
+              let window = part r "window" int (fun s -> s.window) in
+              { params; step; window }))
+      ]}
+
+      [f] is not given the value, so it can only return parts it has walked, and
+      values made outside it. A field left out, or one added to the type later,
+      is a type error.
+
+      Parts are walked in the order {!part} is called. Bind each with [let]:
+      OCaml does not fix the order in which a record's fields are computed.
+
+      Where several record types have a field of one name, [f]'s argument says
+      which is meant, as in [fun (r : ((_, _) state, _) parts) -> …]. *)
+
+  val part : ('s, 'd) parts -> string -> ('p, 'd) t -> ('s -> 'p) -> 'p
+  (** [part r name s get] is the part [get] reads, walked by [s] at
+      [Field name]. [get] must read the field that the part is returned in. The
+      type checker accepts another field of the same type, whose arrays then
+      take the part's place. Give each part a name of its own: an archive
+      refuses two arrays of one name. *)
+
   val v : ('a 'b. ('a, 'b, 'd, 'd) Walk.cursor -> 's -> 's) -> ('s, 'd) t
-  (** [v walk] is the description whose values [walk] walks: a structure without
-      a parameter, on one set, such as a record of parts walked with
-      {!Walk.structure}. [walk] keeps the contract of {!S}'s [walk], with no
-      position of a parameter. Where [walk] also walks its values from one set
-      to another, as a walk of fixed arrays only does, {!place_fixed}[ walk]
-      moves them; a walk that calls {!Walk.structure} is at one set. *)
+  (** [v walk] is the description whose values [walk] walks, with no position of
+      a parameter. It is for a walk that exists, such as {!Rng.walk}, and for a
+      variant, whose walk must read the value to name its case; {!record}
+      describes a record.
+
+      [walk] keeps the contract of {!S}'s [walk]. At one set, the type checker
+      does not see a fixed array that [walk] returns unwalked. A compiled
+      function takes such an array as a constant of its first call: later calls
+      compute with the first one's and raise nothing. Where [walk] also walks
+      its values from one set to another, as a walk of fixed arrays only does,
+      the array is a type error and {!place_fixed}[ walk] moves the values; a
+      walk that calls {!Walk.structure} is at one set. *)
 
   val tensor : (('v, 's, 'd) tensor, 'd) t
   (** [tensor] is one array, at the root. *)
+
+  val int : (int, 'd) t
+  (** [int] is an integer that changes what a program computes, reported at the
+      root as {!Walk.int} does. *)
 
   val unit : (unit, 'd) t
   (** [unit] is [()], which has no part. *)
@@ -5169,8 +5218,7 @@ module Ptree : sig
     ('a * 'b * 'c * 'e, 'd) t
   (** [quad a b c e] walks a quadruple's components with [a], [b], [c] and [e]
       at [Index 0] to [Index 3], in that order. A value of more parts is a
-      record or a labelled tuple described with {!v}, each part walked with
-      {!Walk.field} at its name. *)
+      record or a labelled tuple, described with {!record}. *)
 
   val option : ('a, 'd) t -> ('a option, 'd) t
   (** [option a] reports presence as {!Walk.option} does and walks the content

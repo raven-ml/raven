@@ -730,11 +730,11 @@ Derive the `walk` of a structure of arrays from its type.
 `Nx.Ptree`, which replaces `Kaun.Ptree`, reads a model's parameters through
 one function, `walk`, that visits a value's arrays and the integers and cases
 a compiled program depends on. `Rune.grad`, `Rune.jit`, vega's optimizers and
-checkpoints all run it. A hand-written `walk` that forgets a fixed array, an
-integer or a case still compiles. `[@@deriving ptree]` writes it from the
-type, and the derived walk visits every part once and reports every case.
-raven's own packages write their walks by hand, and our aion and tessera apps
-derive theirs. The two are interchangeable.
+checkpoints all run it. A hand-written `walk` that forgets an integer or a
+case still compiles. `[@@deriving ptree]` writes it from the type, and the
+derived walk visits every part once and reports every case. raven's own
+packages write their walks by hand, and our aion and tessera apps derive
+theirs. The two are interchangeable.
 
 A derived type has at most two parameters, read by position: the payload, then
 the device set of its fixed arrays; a type of one parameter takes the set. The
