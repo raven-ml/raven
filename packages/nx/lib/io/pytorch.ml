@@ -339,9 +339,11 @@ let view l at r dt ~offset ~shape ~strides =
       if s.ids = 1 then Nx.P (Nx.Repr.unsafe_of_array Nx.Host.v a)
       else Nx.P (Nx.Repr.of_array Nx.Host.v a)
 
-(* [rebuild l at g r args] is the tensor of [torch._utils]'s call [g] over the
+(* [rebuild l at g r args] is the value of [torch._utils]'s call [g] over the
    storage [r], given after it [args]: offset, size and stride; then for v2
-   [requires_grad] and hooks, for v3 a dtype too, and optional metadata. *)
+   [requires_grad] and hooks, for v3 a dtype too, and optional metadata. A
+   tensor with hooks, which are code, or with metadata, such as a conjugate bit,
+   which the storage's elements lack, is an object. *)
 let rebuild l at g r args =
   let named = function
     | Global g when String.starts_with ~prefix:"torch." g ->
@@ -368,11 +370,11 @@ let rebuild l at g r args =
     | _ -> fail l.ctx at "an offset, shape or stride that is no natural number"
   in
   let empty = function Null | Dict [] -> true | _ -> false in
-  if not (empty hooks) then fail l.ctx at "a tensor saved with backward hooks";
-  if not (empty metadata) then
-    fail l.ctx at "a tensor's metadata, such as its conjugate or negative bit";
-  view l at r dt ~offset:(natural offset) ~shape:(List.map natural shape)
-    ~strides:(List.map natural strides)
+  let offset = natural offset and shape = List.map natural shape in
+  let strides = List.map natural strides in
+  if empty hooks && empty metadata then
+    Tensor (view l at r dt ~offset ~shape ~strides)
+  else Object g
 
 (* Values *)
 
@@ -523,7 +525,7 @@ and call l n c g value entries =
       | "torch._utils._rebuild_tensor_v3" ),
       Node { kind = Persistent i; _ } :: args ) -> (
       match l.ids.(i) with
-      | Storage r -> Tensor (rebuild l n.at g r (List.map value args))
+      | Storage r -> rebuild l n.at g r (List.map value args)
       | Class _ -> refuse ())
   | _, args -> (
       match (g, List.map value args) with
@@ -548,8 +550,8 @@ and call l n c g value entries =
           match latin1 s with Some b -> Bytes b | None -> refuse ())
       | "torch.Size", [ List shape ] -> List shape
       | ( "torch._utils._rebuild_parameter",
-          [ Tensor x; Bool _; (Null | Dict []) ] ) ->
-          Tensor x
+          [ ((Tensor _ | Object _) as x); Bool _; (Null | Dict []) ] ) ->
+          x
       | _ -> refuse ())
 
 (* [read ~ctx ~swap ids ~length d] is the value of the decoded pickle [d] of at

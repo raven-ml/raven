@@ -483,6 +483,7 @@ let torch_files =
            ("numpy_key", key scalar);
            ("path_key", key (Object "pathlib._local.PurePosixPath"));
            ("nan_key", key (Float (Int64.float_of_bits 0x7ff8000000000000L)));
+           ("conj", Object "torch._utils._rebuild_tensor_v2");
          ]
          (fun (name, beside) ->
            let ckpt = load ("pt_beside_" ^ name ^ ".pt") in
@@ -524,15 +525,9 @@ let torch_files =
           prefixes_fail Nx_io.Pytorch.decode whole;
           flips_load_or_fail Nx_io.Pytorch.decode whole;
           flips_load_or_fail Nx_io.Pytorch.decode (read (fixture "pt_views.pt")));
-      cases "files torch reads otherwise, or with a bit set, are refused"
-        ~id:fst
-        [
-          ("a conjugate bit", ("pt_conj.pt", "metadata"));
-          ("a TorchScript archive", ("pt_script.pt", "TorchScript"));
-        ]
-        (fun (_, (name, naming)) ->
-          let path = fixture name in
-          fails ~path ~naming (fun () ->
+      test "a TorchScript archive is refused" (fun () ->
+          let path = fixture "pt_script.pt" in
+          fails ~path ~naming:"TorchScript" (fun () ->
               Nx_io_unix.load path Nx_io.Pytorch.decode));
       test "the tar format is refused" (fun () ->
           let header =
@@ -818,6 +813,33 @@ let tensor_cases =
           equal value
             (Dict [ (String "w", f32 [| 4 |] [| 1.; 2.; 3.; 4. |]) ])
             (p ~storages:four (dict [ (str "w", rebuild "0" 4) ])));
+      cases "a tensor that is more than its storage's elements is an object"
+        ~id:fst
+        [
+          ("a negative bit", rebuild ~meta:(dict [ (str "neg", "\x88") ]) "0" 4);
+          ( "a backend's layout key",
+            rebuild
+              ~meta:(dict [ (str "npu_format_/FRACTAL_NZ", "\x88") ])
+              "0" 4 );
+          ("backward hooks", rebuild ~hooks:(dict [ (int1 0, "N") ]) "0" 4);
+          ( "a Parameter of one",
+            global "torch._utils" "_rebuild_parameter"
+            ^ tuple
+                [
+                  rebuild ~meta:(dict [ (str "conj", "\x88") ]) "0" 4;
+                  "\x88";
+                  odict;
+                ]
+            ^ "R" );
+        ]
+        (fun (_, x) ->
+          equal value
+            (List
+               [
+                 Object "torch._utils._rebuild_tensor_v2";
+                 f32 [| 4 |] [| 1.; 2.; 3.; 4. |];
+               ])
+            (p ~storages:four (tuple [ x; rebuild "0" 4 ])));
       cases "a tensor call that holds more than torch writes is refused" ~id:fst
         [
           ( "BUILD on a tensor (torch's loader then runs set_)",
@@ -830,24 +852,6 @@ let tensor_cases =
                     ^ "b" );
                 ],
               "does not take" ) );
-          ( "a negative bit",
-            ( dict
-                [
-                  (str "w", rebuild ~meta:(dict [ (str "neg", "\x88") ]) "0" 4);
-                ],
-              "metadata" ) );
-          ( "a backend's layout key",
-            ( dict
-                [
-                  ( str "w",
-                    rebuild
-                      ~meta:(dict [ (str "npu_format_/FRACTAL_NZ", "\x88") ])
-                      "0" 4 );
-                ],
-              "metadata" ) );
-          ( "backward hooks",
-            ( dict [ (str "w", rebuild ~hooks:(dict [ (int1 0, "N") ]) "0" 4) ],
-              "hooks" ) );
           ( "a view past its storage",
             ( dict
                 [

@@ -756,14 +756,16 @@ end
     - [torch.Size] as a list, [builtins.set] and [frozenset] as sets, and
       [complex], [bytes], [bytearray] and [_codecs.encode] as their values;
     - [torch._utils._rebuild_tensor], [_v2], [_v3] and [_rebuild_parameter] as
-      tensors, with empty [backward_hooks] and [metadata].
+      tensors.
 
     It refuses a call of the vocabulary that is given anything else. Any other
     call, such as a numpy scalar's, a config's or a module's, is an {e opaque}
     value, {!Pytorch.Object}, which keeps its callable's name alone. What it is
     given is not read, so an object there that holds itself does not refuse the
-    file. Globals read as Python 3 reads them, Python 2's [__builtin__] and
-    [copy_reg] as [builtins] and [copyreg].
+    file. A tensor with backward hooks, which are code, or with metadata, such
+    as a conjugate or negative bit, which its storage's elements lack, is opaque
+    too, and the tensors beside it load. Globals read as Python 3 reads them,
+    Python 2's [__builtin__] and [copy_reg] as [builtins] and [copyreg].
 
     Each value is what the file holds, as it was saved. Running an opaque call
     could change it: a class may write a dict, list or tensor that it is given
@@ -879,7 +881,7 @@ module Pytorch : sig
 
       It is [Error] as {!section-errors} states, naming the entry and the
       pickle's byte where it applies, as
-      ["data.pkl: byte 1874: a tensor saved with backward hooks"]:
+      ["data.pkl: byte 1874: a view that reaches past its storage"]:
       - if the file is neither format, or is a TorchScript or tar archive;
       - if a pickle is malformed, is longer than {!Pytorch} states, uses an
         opcode it may not, or names a global or a storage in more than 1024

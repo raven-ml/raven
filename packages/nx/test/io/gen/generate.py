@@ -644,7 +644,7 @@ def pytorch_fixtures():
     # Values saved beside a module's state dict, none of which a reader of the
     # weights needs: objects and dict keys of other libraries, an object that
     # holds itself, as an OmegaConf node holds its parent, options and the dict
-    # of them, and the module the state dict is of.
+    # of them, the module the state dict is of, and a conjugated tensor.
     module = torch.nn.Linear(4, 1, bias=False)
     module.weight.data = torch.arange(4, dtype=torch.float32).view(1, 4)
     itself, args = SimpleNamespace(), ap.Namespace(lr=0.5)
@@ -654,12 +654,10 @@ def pytorch_fixtures():
         "itself": itself, "vars": [args, vars(args)], "module": module,
         "enum_key": {http.HTTPStatus.OK: 1}, "numpy_key": {np.int64(3): 1},
         "path_key": {PurePosixPath("a"): 1}, "nan_key": {float("nan"): 1},
+        "conj": torch.tensor([1 + 2j], dtype=torch.complex64).conj(),
     }.items():
         torch.save({"model": module.state_dict(), "beside": beside},
                    f"pt_beside_{name}.pt")
-    # A tensor saved with its conjugate bit set.
-    torch.save({"c": torch.tensor([1 + 2j], dtype=torch.complex64).conj()},
-               "pt_conj.pt")
     # CRCs off.
     torch.serialization.set_crc32_options(False)
     torch.save({"w": torch.arange(4, dtype=torch.float32)}, "pt_nocrc.pt")
