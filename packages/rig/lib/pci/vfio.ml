@@ -45,6 +45,11 @@ external unmap : fd -> int -> int -> unit = "caml_rig_pci_vfio_unmap"
 external eventfd : unit -> fd = "caml_rig_pci_eventfd"
 external wait : fd -> int -> bool = "caml_rig_pci_wait"
 
+(* The longest wait poll takes, in milliseconds: an int's. A negative one would
+   wait without bound. *)
+let most_ms = 0x7fff_ffff
+let wait efd ms = wait efd (Int.min ms most_ms)
+
 (* Opening the function may reset it, which takes up to seconds. A name with a
    NUL byte names no function: the kernel would read a shorter one. *)
 let open_device group bus : fd =

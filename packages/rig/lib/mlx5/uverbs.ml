@@ -36,6 +36,10 @@ external poll : Unix.file_descr -> Unix.file_descr -> int -> int
 
 external reraise : exn -> 'a = "%reraise"
 
+(* The longest wait poll takes, in milliseconds: an int's. A negative one would
+   wait without bound. *)
+let most_ms = 0x7fff_ffff
+
 (* [poll] with the thread's signals unblocked, so that a signal's handler
    runs in its wait. *)
 let poll_unblocked async channel ms =
@@ -687,7 +691,7 @@ let rec count_pending f =
 
 let wait f ms =
   let c = f.completions and a = f.asyncs in
-  let ms = if c.filled > 0 || a.filled > 0 then 0 else ms in
+  let ms = if c.filled > 0 || a.filled > 0 then 0 else Int.min ms most_ms in
   let ready =
     match poll_unblocked (descr f.async) (descr f.channel) ms with
     | r -> r

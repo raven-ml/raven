@@ -555,9 +555,10 @@ type path = {
   destroy : [ `Region | `Cq | `Qp ] -> int -> (unit, string) result;
       (** [destroy k h] destroys the object of kind [k] and handle [h]. *)
   wait : int -> kernel_event list;
-      (** [wait ms] is the kernel's events once there is one, or [[]] after
-          [ms] milliseconds. The events stay the path's until [reported]:
-          each [wait] returns them again, with those that came since. *)
+      (** [wait ms] is the kernel's events once there is one, or [[]] after [ms]
+          milliseconds, or sooner if a signal or the system's own bound on a
+          wait ends it. The events stay the path's until [reported]: each [wait]
+          returns them again, with those that came since. *)
   reported : unit -> unit;
       (** [reported ()] drops the events the last [wait] returned, which
           their caller now holds. It allocates nothing and polls nowhere, so
