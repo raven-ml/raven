@@ -57,8 +57,7 @@ let repeats (type v s d) (e : Partition.engine) (x : (v, s, d) t) a =
         Iarray.for_all (fun arr -> along (A.layout arr)) (Prim.arrays y)
   in
   let rec all j =
-    j >= Devices.size at
-    || (layout (e.piece x j (Devices.nth at j)) && all (j + 1))
+    j >= Devices.size at || (layout (e.piece x j) && all (j + 1))
   in
   all 0
 

@@ -81,7 +81,7 @@ let engine ran : Nx.Prim.engine =
         ran := receipt here op :: !ran;
         Nx.Prim.eval ~by (Nx.Prim.offset op origin));
     piece =
-      (fun x j _ ->
+      (fun x j ->
         let s = Nx.Placement.devices (Nx.placement x) in
         Nx.Repr.of_array s (Iarray.get (Nx.Repr.shards ~by:"test" x) j));
     view = (fun mv x -> Nx.Prim.eval ~by (Move (mv, x)));

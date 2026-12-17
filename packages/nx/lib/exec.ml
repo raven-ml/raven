@@ -492,10 +492,11 @@ let bring d a =
 (* The eager engine *)
 
 (* [x]'s piece on its [j]th device: its array there. *)
-let piece (type v s d) (x : (v, s, d) Value.t) j at : (v, s, d) Value.t =
+let piece (type v s d) (x : (v, s, d) Value.t) j : (v, s, d) Value.t =
   match x with
   | Value.Array _ -> x
-  | Value.Shards { arrays; _ } ->
+  | Value.Shards { at; arrays; _ } ->
+      let at = Devices.nth at j in
       Value.Array { at; a = Iarray.get arrays j; dead = None }
   | Value.Traced _ -> invalid_arg "Exec: a traced value has no arrays"
   | Value.Handle _ ->

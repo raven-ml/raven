@@ -9291,9 +9291,7 @@ module Prim = struct
       Nx_array.Layout.t array ->
       'r t ->
       'r;
-    piece :
-      'v 's 'd.
-      ('v, 's, 'd) Value.t -> int -> 'd Placement.t -> ('v, 's, 'd) Value.t;
+    piece : 'v 's 'd. ('v, 's, 'd) Value.t -> int -> ('v, 's, 'd) Value.t;
     view :
       'v 's 'd. Nx_array.Move.t -> ('v, 's, 'd) Value.t -> ('v, 's, 'd) Value.t;
     bring :

@@ -381,7 +381,7 @@ let engine ri ~(gathered : gathered) ~name ~by moves : Nx.Prim.engine =
   in
   {
     run;
-    piece = (fun x j _ -> Iarray.get (pieces_of ~by:name ri x) j);
+    piece = (fun x j -> Iarray.get (pieces_of ~by:name ri x) j);
     view;
     bring;
     gather;

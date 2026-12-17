@@ -53,12 +53,10 @@ type engine = {
           bounds, so that every window's loop is one program. [into] is
           memory the first result may take, a value there of its dtype and
           layout; an engine may ignore it. *)
-  piece :
-    'v 's 'd.
-    ('v, 's, 'd) Value.t -> int -> 'd Devices.placement -> ('v, 's, 'd) Value.t;
-      (** [piece x j here] is [x]'s piece on the device at position [j] of its
-          placement, whose one-device placement is [here]: [x] itself on one
-          device. A piece of an empty window has no elements. *)
+  piece : 'v 's 'd. ('v, 's, 'd) Value.t -> int -> ('v, 's, 'd) Value.t;
+      (** [piece x j] is [x]'s piece on its placement's device at [j], at
+          {!Devices.nth}[ p j] for its placement [p]: [x] itself on one device.
+          A piece of an empty window has no elements. *)
   view :
     'v 's 'd. Nx_array.Move.t -> ('v, 's, 'd) Value.t -> ('v, 's, 'd) Value.t;
       (** [view mv x] is [Move (mv, x)] for [x] on one device, over [x]'s

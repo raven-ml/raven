@@ -1196,7 +1196,7 @@ let scan (type d a) eng ~by (route : unit Route.t) rule layout axis prog
     let held = Devices.window placed stack_shape j in
     let w = Array.map (fun (r : M.range) -> { r with start = 0 }) held in
     w.(0) <- { M.start = i; count = 1; step = 1 };
-    squeezed eng ~by [ 0 ] (eng.bring (here j) [ (eng.piece x j (here j), w) ])
+    squeezed eng ~by [ 0 ] (eng.bring (here j) [ (eng.piece x j, w) ])
   in
   let wide j (Value.Any x : d Value.any) =
     Value.Any (spread eng ~by (counts (win j)) x)
@@ -1822,8 +1822,7 @@ let close (type v s d e) eng ~by (p : e Devices.placement)
       eng.Partition.assemble result shape dt
         (Array.make (Devices.size result) None)
     else
-      let term j = eng.Partition.piece x j (Devices.nth at j) in
-      let s = Value.Any (stack eng c dt shape term) in
+      let s = Value.Any (stack eng c dt shape (eng.Partition.piece x)) in
       let added here _ taken = running c taken (combined eng ~by here Sum) in
       Prim.expect dt (List.hd (closed eng c shape [ D.Any dt ] [ s ] added))
   in
@@ -1839,8 +1838,7 @@ let spread_terms (type v s d e) eng ~by (p : e Devices.placement)
   let term j =
     let w = Devices.window p shape j in
     if Route.empty w then None
-    else if Devices.term p j = 0 then
-      Some (eng.Partition.piece y j (Devices.nth p j))
+    else if Devices.term p j = 0 then Some (eng.Partition.piece y j)
     else Some (Partition.identity eng ~by (Devices.nth p j) dt (counts w))
   in
   eng.assemble p shape dt (Array.init (Devices.size p) term)

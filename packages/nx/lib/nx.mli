@@ -7302,12 +7302,10 @@ module Prim : sig
             may bind its start when the program runs, within its bounds, so
             that every device's loop is one program. [into] is memory the
             first result may take; an engine may ignore it. *)
-    piece :
-      'v 's 'd. ('v, 's, 'd) nx -> int -> 'd Placement.t -> ('v, 's, 'd) nx;
-        (** [piece x j here] is [x]'s piece on the device at position [j] of
-            its placement's devices, whose one-device placement is [here]:
-            [x] itself on one device. A piece of an empty window has no
-            elements. *)
+    piece : 'v 's 'd. ('v, 's, 'd) nx -> int -> ('v, 's, 'd) nx;
+        (** [piece x j] is [x]'s piece on the device at position [j] of its
+            placement's devices, at that device's placement in {!pieces}: [x]
+            itself on one device. A piece of an empty window has no elements. *)
     view : 'v 's 'd. Nx_array.Move.t -> ('v, 's, 'd) nx -> ('v, 's, 'd) nx;
         (** [view mv x] is [Move (mv, x)] for [x] on one device. *)
     bring :

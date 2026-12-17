@@ -16,9 +16,7 @@ type engine = {
     Nx_array.Layout.t array ->
     'r Value.prim ->
     'r;
-  piece :
-    'v 's 'd.
-    ('v, 's, 'd) Value.t -> int -> 'd Devices.placement -> ('v, 's, 'd) Value.t;
+  piece : 'v 's 'd. ('v, 's, 'd) Value.t -> int -> ('v, 's, 'd) Value.t;
   view :
     'v 's 'd. Nx_array.Move.t -> ('v, 's, 'd) Value.t -> ('v, 's, 'd) Value.t;
   bring :
@@ -113,7 +111,7 @@ let read (type v s d) e (x : (v, s, d) Value.t) (here : d Devices.placement) w :
     let held = Devices.window at (Prim.shape x) j in
     if not (Route.contains held w) then
       invalid_arg "Partition.read: the window is not held";
-    let piece = e.piece x j here in
+    let piece = e.piece x j in
     if same held w then piece else e.view (slice (relative held w)) piece
 
 (* Sums *)
@@ -251,7 +249,7 @@ let windows : type r d.
         let contiguous w = L.contiguous (Route.extents w.(j)) in
         let layouts = Array.map contiguous ws in
         let into =
-          Option.map (fun (Value.Any v) -> Value.Any (e.piece v j here)) into
+          Option.map (fun (Value.Any v) -> Value.Any (e.piece v j)) into
         in
         e.run ~by ?into ~origin here layouts (at_device here op)
       in
@@ -293,8 +291,7 @@ let held x =
   { x; src; pieces = Array.make n x }
 
 let piece_of (e : engine) h i =
-  if h.pieces.(i) == h.x then
-    h.pieces.(i) <- e.piece h.x i (Devices.nth (Prim.placement h.x) i);
+  if h.pieces.(i) == h.x then h.pieces.(i) <- e.piece h.x i;
   h.pieces.(i)
 
 (* The first index from [i] of a source of window [sw] on [d], else [i]. *)
@@ -343,7 +340,7 @@ let place (type v s d e) e (p : e Devices.placement) (x : (v, s, d) Value.t) :
     invalid_arg "Partition.place: a sum placed elsewhere, which closes";
   let n = Devices.size p in
   let ps =
-    if there then Array.init n (fun j -> Some (e.piece x j (Devices.nth at j)))
+    if there then Array.init n (fun j -> Some (e.piece x j))
     else
       let h = held x in
       Array.init n (fun j ->
