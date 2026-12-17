@@ -1,6 +1,6 @@
 dtype	weak	strong	least_upper_float	storage_fmt
 dtypes.void	dtypes.void	dtypes.void	raises KeyError	None
-dtypes.bool	dtypes.bool	dtypes.bool	dtypes.f32	?
+dtypes.bool	dtypes.bool	dtypes.bool	dtypes.f32	B
 dtypes.weakint	dtypes.weakint	dtypes.i32	dtypes.weakfloat	None
 dtypes.i8	dtypes.weakint	dtypes.i8	dtypes.f32	b
 dtypes.u8	dtypes.weakint	dtypes.u8	dtypes.f32	B

@@ -1,4 +1,5 @@
 # tinygrad c22edff14c79310a9b2df62a78819cf77c8289fa
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 dtype
 codegen/codegen/add_big_clang.golden
 codegen/codegen/add_big_cuda.golden
 codegen/codegen/add_big_hip.golden
@@ -2266,6 +2267,7 @@ dtype/names.golden
 dtype/negated.golden
 dtype/of_const.golden
 dtype/of_consts.golden
+dtype/pos_zero.golden
 dtype/projections.golden
 dtype/properties.golden
 dtype/truncation.golden

@@ -589,7 +589,7 @@ let round dt x = decode dt (encode dt x)
 let storage_fmt dt =
   match dt with
   | Bfloat16 -> Some 'H'
-  | Fp8e4m3 | Fp8e5m2 | Fp8e4m3fnuz | Fp8e5m2fnuz -> Some 'B'
+  | Bool | Fp8e4m3 | Fp8e5m2 | Fp8e4m3fnuz | Fp8e5m2fnuz -> Some 'B'
   | dt -> fmt dt
 
 (* An integer as a double rounded to odd: towards zero, with the last bit set if
@@ -634,6 +634,7 @@ let from_storage_scalar dt (s : value) : value =
       | `Bool _ | `Float _ ->
           invalid_arg
             (Format.asprintf "%a is not a storage of %a" pp_const s pp dt))
+  | Bool -> `Bool (Value.to_bool s)
   | _ -> s
 
 (* A float32's bits and back, a NaN's moved by hand to keep a signalling one. *)
@@ -678,13 +679,12 @@ let truncate dt (v : value) : value =
 let storage_int dt =
   match dt with
   | Bfloat16 -> Uint16
-  | Fp8e4m3 | Fp8e5m2 | Fp8e4m3fnuz | Fp8e5m2fnuz -> Uint8
+  | Bool | Fp8e4m3 | Fp8e5m2 | Fp8e4m3fnuz | Fp8e5m2fnuz -> Uint8
   | dt -> dt
 
 (* The bits that store [s], a value of [dt]'s storage format. *)
 let pack dt (s : value) =
   match dt with
-  | Bool -> if Value.to_bool s then Bigint.one else Bigint.zero
   | Float16 -> Bigint.of_int (encode Float16 (Value.to_float s))
   | Float32 -> Bigint.of_int (float32_bits (Value.to_float s))
   | Float64 ->
@@ -704,7 +704,6 @@ let pack dt (s : value) =
 (* The value of [dt]'s storage format that [bits] store. *)
 let unpack dt bits : value =
   match dt with
-  | Bool -> `Bool (not (Bigint.equal bits Bigint.zero))
   | Float16 -> `Float (decode Float16 (Bigint.to_int bits))
   | Float32 -> `Float (float32_of_bits (Bigint.to_int bits))
   | Float64 ->
@@ -759,6 +758,13 @@ let const dt (c : [< const ]) : const =
             ((if x > 0. then max dt else min dt) :> const)
         | v -> (truncate dt (`Int (Value.to_z v)) :> const))
       else `Int (Value.to_z v)
+
+let is_pos_zero dt (c : [< const ]) =
+  match (c :> const) with
+  | `Invalid -> false
+  | #value as v -> (
+      Value.(v = `Int Bigint.zero)
+      && match const dt v with `Float x -> not (Float.sign_bit x) | _ -> true)
 
 (* Names and defaults *)
 

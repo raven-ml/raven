@@ -252,6 +252,11 @@ val const : t -> [< const ] -> const
     Raises [Invalid_argument] if [c] is a NaN or an infinity and [dt] is
     {!Weak_int} or {!Void}. *)
 
+val is_pos_zero : t -> [< const ] -> bool
+(** [is_pos_zero dt c] is [true] iff [c] is zero and [const dt c] is not a
+    negative zero, so [-0.] is a positive zero of every data type but a float
+    that has one. [`Invalid] and NaN are not zero. *)
+
 val equal : t -> t -> bool
 (** [equal d0 d1] is [true] iff [d0] and [d1] are the same data type. *)
 
@@ -438,7 +443,7 @@ val truncate : t -> value -> value
 val storage_fmt : t -> char option
 (** [storage_fmt dt] is the format character of the storage of [dt] values:
     {!fmt} for most, ['H'], a 16-bit unsigned integer, for {!Bfloat16}, and
-    ['B'], an 8-bit unsigned integer, for the 8-bit floats. *)
+    ['B'], an 8-bit unsigned integer, for {!Bool} and the 8-bit floats. *)
 
 val to_storage_scalar : t -> value -> value
 (** [to_storage_scalar dt v] is the value that stores [v] in {!storage_fmt}: [v]
@@ -453,10 +458,10 @@ val to_storage_scalar : t -> value -> value
 val from_storage_scalar : t -> value -> value
 (** [from_storage_scalar dt s] is the value stored by [s], the inverse of
     {!to_storage_scalar}: the [`Float] that the low bits of [s] encode for
-    {!Bfloat16} and the 8-bit floats, and [s] itself otherwise. A {!Bfloat16} or
-    {!Fp8e5m2} NaN has the sign and payload of its bits, a signalling one
-    included, an {!Fp8e4m3} NaN the sign of its bits, and an [fnuz] NaN is
-    positive.
+    {!Bfloat16} and the 8-bit floats, [true] iff [s] is not zero for {!Bool},
+    and [s] itself otherwise. A {!Bfloat16} or {!Fp8e5m2} NaN has the sign and
+    payload of its bits, a signalling one included, an {!Fp8e4m3} NaN the sign
+    of its bits, and an [fnuz] NaN is positive.
 
     Raises [Invalid_argument] if [dt] is {!Bfloat16} or an 8-bit float and [s]
     is not an [`Int]. *)
@@ -469,5 +474,5 @@ val bitcast : t -> t -> value -> value
     stores [true] as [1].
 
     Raises [Invalid_argument] if [d0] and [d1] have different {!itemsize}s, if
-    either has no {!storage_fmt}, if [v] is a float and [d0] an integer, or if
-    [v] is an integer out of the range of [d0]'s storage. *)
+    either has no {!storage_fmt}, if [v] is a float and [d0] an integer or
+    {!Bool}, or if [v] is an integer out of the range of [d0]'s storage. *)

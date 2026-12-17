@@ -430,9 +430,8 @@ stamps nothing (D146).
 
 ## D10. Withdrawn
 
-e4m3's `0xff` decoded to a negative NaN. Under the NaN rule a decoded NaN's
-sign is unspecified, so `Dtype.decode_format` decodes every e4m3 NaN as
-tinygrad's positive `math.nan` (`dtype.py` `fp8_to_float`).
+e4m3's `0xff` decoded to a negative NaN. D27 holds the rule an e4m3 NaN's sign
+now follows.
 
 ## D11. Kernel optimisations are typed
 

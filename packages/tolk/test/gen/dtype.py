@@ -10,8 +10,8 @@ import struct
 
 from golden import table
 from tinygrad.dtype import (DType, DTypes, Invalid, bitcast, can_lossless_cast, commit_int, dtypes, from_storage_scalar,
-                            least_upper_dtype, least_upper_float, strong_dtype, to_dtype, to_storage_scalar,
-                            truncate, weak_dtype)
+                            least_upper_dtype, least_upper_float, storage_fmt_for_dtype, strong_dtype, to_dtype,
+                            to_storage_scalar, truncate, weak_dtype)
 
 # Every dtype that takes part in promotion, in priority order.
 SCALARS = sorted([*dtypes.all, *dtypes.weaks])
@@ -76,8 +76,8 @@ def properties():
 @table
 def projections():
     columns = ["dtype", "weak", "strong", "least_upper_float", "storage_fmt"]
-    storage_fmt = lambda dt: 'H' if dt == dtypes.bfloat16 else 'B' if dt in dtypes.fp8s else dt.fmt  # noqa: E731
-    return columns, [(dt, weak_dtype(dt), strong_dtype(dt), attempt(least_upper_float, dt), storage_fmt(dt)) for dt in DTYPES]
+    return columns, [(dt, weak_dtype(dt), strong_dtype(dt), attempt(least_upper_float, dt), storage_fmt_for_dtype(dt))
+                     for dt in DTYPES]
 
 
 @table
@@ -117,6 +117,12 @@ def finfo():
 
 
 # Constants
+
+@table
+def pos_zero():
+    xs = [True, False, 0, 1, -1, 0.0, -0.0, 5e-324, -5e-324, float("nan"), Invalid]
+    return ["dtype", "value", "is_pos_zero"], [(dt, value(x), dt.is_pos_zero(x)) for dt in DTYPES for x in xs]
+
 
 @table
 def of_const():
@@ -173,12 +179,12 @@ def truncation():
 def decode():
     bf16 = [0x0000, 0x8000, 0x0001, 0x007F, 0x0080, 0x3F80, 0x3F81, 0xBF80, 0x4049, 0x7F7F, 0xFF7F, 0x7F80, 0xFF80, 0x7FC0,
             0x7F81, 0xFFFF, 0x1_3F80]
-    rows = [(dt, b, from_storage_scalar(b, dt)) for dt in dtypes.fp8s for b in range(256)]
-    return ["dtype", "storage", "value"], rows + [(dtypes.bfloat16, b, from_storage_scalar(b, dtypes.bfloat16)) for b in bf16]
+    codes = [(dt, range(256)) for dt in dtypes.fp8s] + [(dtypes.bfloat16, bf16), (dtypes.bool, [0, 1, 2, 255])]
+    return ["dtype", "storage", "value"], [(dt, b, from_storage_scalar(b, dt)) for dt, bs in codes for b in bs]
 
 
 def bitcast_values(dt):
-    if dt == dtypes.bool: return [False, True, 0.0, -0.0, 1.5, -2.0, float("inf"), float("nan")]
+    if dt == dtypes.bool: return [False, True, 2, -1, 256, 0.0, -0.0, 1.5, -2.0, float("inf"), float("nan")]
     if dtypes.is_int(dt): return [*sorted({0, 1, dt.max, dt.min, dt.max // 3, -1 if dt.min else 2, dt.max + 1, dt.min - 1}), 1.5]
     return [0.0, -0.0, 1.0, -2.0, 1.5, 0.1, 448.0, 1e5, 1e39, -1e39, float("inf"), float("-inf"), float("nan"), 1]
 

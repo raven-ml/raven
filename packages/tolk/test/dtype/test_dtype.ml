@@ -993,6 +993,20 @@ let const_group =
           | `Invalid -> fail "Invalid");
     ]
 
+let pos_zero_group =
+  group "is_pos_zero"
+    [
+      group "is each constant's verdict as its golden states"
+        [
+          Golden.cases "pos_zero.golden" ~key:[ "dtype"; "value" ] (fun cell ->
+              equal string (cell "is_pos_zero")
+                (python_bool
+                   (Dtype.is_pos_zero
+                      (dtype_of_cell (cell "dtype"))
+                      (const_of_cell (cell "value")))));
+        ];
+    ]
+
 let dtype_equality = Testable.make ~pp:(Testable.pp dtype) ~equal:Dtype.equal
 
 let equal_group =
@@ -1039,7 +1053,14 @@ let hash_group =
 
 let data_types =
   group "Data types"
-    [ properties; const_group; equal_group; compare_group; hash_group ]
+    [
+      properties;
+      const_group;
+      pos_zero_group;
+      equal_group;
+      compare_group;
+      hash_group;
+    ]
 
 (* Predicates and groups *)
 
