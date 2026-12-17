@@ -405,14 +405,20 @@ let shuffle ~e src dst =
 
 (* The filter pipeline (FMT3, IV.A.2.l) of version 1 a chunk passes
    through: shuffle, for elements of more than a byte, then deflate, both
-   optional, so that a chunk they do not shrink is stored as it is. *)
+   optional, so that a chunk they do not shrink is stored as it is. Each
+   filter is named, NUL-terminated and padded to 8 bytes, as libhdf5
+   writes it: libhdf5's copy of an object (H5Ocopy) names a nameless
+   filter without growing its message, and the copy does not open. *)
 let pipeline ~e =
   bytes (fun b ->
-      let filter id value =
+      let filter id name value =
+        let n = pad8 (String.length name + 1) in
         u16 b id;
-        u16 b 0;
+        u16 b n;
         u16 b 1;
         u16 b 1;
+        Buffer.add_string b name;
+        zeros b (n - String.length name);
         u32 b value;
         u32 b 0
       in
@@ -420,8 +426,8 @@ let pipeline ~e =
       u8 b (if e > 1 then 2 else 1);
       u16 b 0;
       u32 b 0;
-      if e > 1 then filter 2 e;
-      filter 1 deflate_level)
+      if e > 1 then filter 2 "shuffle" e;
+      filter 1 "deflate" deflate_level)
 
 (* A chunk B-tree's key: the chunk's stored bytes, its filter mask, and its
    origin, with a last coordinate of 0 for the element's bytes. *)

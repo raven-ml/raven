@@ -211,8 +211,8 @@ New:
   them is read in place. `Nx_io.Hdf5.encode` writes groups, datasets
   contiguous or chunked and compressed, and attributes, strings among them
   as the variable-length strings h5py writes a `str` as, in the form
-  libhdf5 writes by default, and libhdf5 reads, appends to and rewrites the
-  file.
+  libhdf5 writes by default, and libhdf5 reads, copies, appends to and
+  rewrites the file.
   `Nx_io.Hdf5.strings` reads fixed-length and variable-length strings, the
   form h5py writes a `str` in, and an attribute of strings reads as strings.
 - `nx.quant` holds weights in GGUF's Q8_0, Q4_K, Q6_K and IQ4_NL formats and in

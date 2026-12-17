@@ -10,7 +10,8 @@ for byte. h5py 3.16, on libhdf5 2.0, reads every value and attribute of it as
 written.ml states them, its strings as str, then appends to a copy, rewrites
 some of its values and attributes and deletes a link and an attribute, and
 reads the copy back: libhdf5 takes the file's B-trees, heaps, global heap
-collections and free space as its own.
+collections and free space as its own. Its copy of the file's root group
+into another file (H5Ocopy) reads as the original.
 
 Usage:
     uv run packages/nx/test/io/gen/check_written.py
@@ -139,6 +140,13 @@ def main():
     with h5py.File(WRITTEN, "r") as f:
         check(f)
     with tempfile.TemporaryDirectory() as tmp:
+        # libhdf5's copy (H5Ocopy) of the root group, its attributes with
+        # it, into another file.
+        copied = Path(tmp) / "copied.h5"
+        with h5py.File(WRITTEN, "r") as f, h5py.File(copied, "w") as g:
+            f.copy("/", g, name="root")
+        with h5py.File(copied, "r") as g:
+            check(g["root"])
         copy = Path(tmp) / "hdf5.h5"
         shutil.copyfile(WRITTEN, copy)
         with h5py.File(copy, "a") as f:
