@@ -900,6 +900,7 @@ let exit_reading root bus va =
    it ends: rig may still read a device's word there. *)
 let test_exit_memory () =
   if not flocks then skip ~reason:"locking a function's file needs flock" ();
+  if not on_linux then skip ~reason:"reserving addresses needs Linux" ();
   let fn = Tree.gpu "0000:03:00.0" in
   let root = Tree.make [ fn ] in
   let va = free_base + (6 * mib) in
