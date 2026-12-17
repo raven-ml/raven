@@ -1491,7 +1491,7 @@ let rune =
           raises
             (Invalid_argument
                "Quantity.convert: element [1] of an int32 payload overflows \
-                converting 1e3 m to m (factor 1000)") (fun () ->
+                converting 1e3 m to m (factor 1000), in lane 1") (fun () ->
               f
                 (Quantity.v km
                    (Nx.create Nx.int32 [| 2; 2 |] [| 1l; 2l; 3l; 3_000_000l |]))));
