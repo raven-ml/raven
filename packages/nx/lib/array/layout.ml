@@ -224,105 +224,81 @@ let v ?(offset = 0) ~strides s =
   done;
   finish "Layout.v" s strides offset
 
-(* Movements. Each writes the strides of the result, of shape [s'], from [l]'s;
-   [finish] makes them canonical. A stride is formed only for an axis of extent
-   above 1, where the result's span, inside [l]'s, bounds it. *)
+(* Movements. Each writes the strides of the result, of shape [s'], from
+   [l]'s. *)
 
 let moved = finish "Layout.move"
 
-(* The first axis of [s] from [i] whose extent is not 1, or [s]'s rank. *)
-let past_ones s i =
-  let i = ref i in
-  while !i < Iarray.length s && Iarray.unsafe_get s !i = 1 do
-    incr i
-  done;
-  !i
+(* Writes the strides of [s']'s axes up to [j], each cut from a run of [l]'s
+   axes from [i] on: [n] elements of it are left, [t] apart. Where the new
+   axis's extent does not divide them, [l]'s next axis out joins the run, which
+   it can only where it steps over all of it. A run of one element left is
+   spent, and the next axis starts another. Both shapes have one number of
+   elements, so [l]'s axes last until every cut divides. It is [false] where an
+   axis cannot join. *)
+let rec cut l s' strides i j n t =
+  j < 0
+  ||
+  let d = Iarray.unsafe_get s' j in
+  if d <= 1 then cut l s' strides i (j - 1) n t
+  else if n mod d = 0 then begin
+    Array.unsafe_set strides j t;
+    cut l s' strides i (j - 1) (n / d) (t * d)
+  end
+  else
+    let i = i - 1 in
+    let e = unsafe_dim l i and u = unsafe_stride l i in
+    if n = 1 then cut l s' strides i j e u
+    else (e = 1 || u = t * n) && cut l s' strides i j (n * e) t
 
-(* Strides for [s'] over the same elements in the same C order as [l], if
-   strides express it. Axes of extent 1 are left out on both sides; the others
-   are matched in groups of equal product, and a group of [l]'s axes must lay
-   out one run. *)
-let reshape l s' =
-  let r = rank l in
-  let strides = Shape.zeros (Iarray.length s') in
-  (* [i] and [j] walk [l]'s axes and [s']'s, skipping extents of 1. *)
-  let i = ref (past_ones l.shape 0) and j = ref (past_ones s' 0) in
-  let runs = ref true in
-  while !runs && !i < r do
-    (* Grow a group of each side's axes until their products are equal.
-       Move.shape checked that the shapes have one number of elements, so
-       neither side runs out first. *)
-    let i0 = !i and j0 = !j and po = ref 1 and pn = ref 1 and last = ref !i in
-    while not (!po = !pn && !i > i0) do
-      if !po <= !pn then begin
-        let a = !i in
-        if a > i0 && unsafe_stride l !last <> unsafe_stride l a * unsafe_dim l a
-        then runs := false;
-        po := !po * unsafe_dim l a;
-        last := a;
-        i := past_ones l.shape (a + 1)
-      end
-      else begin
-        pn := !pn * Iarray.unsafe_get s' !j;
-        j := past_ones s' (!j + 1)
-      end
-    done;
-    (* The group of [l] lays out one run: the new axes split it in C order. *)
-    let st = ref (unsafe_stride l !last) in
-    for k = !j - 1 downto j0 do
-      let d = Iarray.unsafe_get s' k in
-      if d > 1 then begin
-        Array.unsafe_set strides k !st;
-        st := !st * d
-      end
-    done
-  done;
-  if !runs then Some (moved s' (Shape.freeze strides) (offset l)) else None
+(* [l] over [s'], in the same C order, if strides express it. *)
+let reshape l s' strides =
+  if cut l s' strides (rank l) (Iarray.length s' - 1) 1 0 then
+    Some (moved s' (Shape.freeze strides) (offset l))
+  else None
+
+(* Axis [i] of the result steps by [t]. An axis of one element keeps stride 0,
+   so that [finish] finds the strides in canonical form and copies none. *)
+let step st s' i t = if Iarray.unsafe_get s' i > 1 then st.(i) <- t
 
 let move m l =
   let s' = Move.shape m l.shape in
   let r = rank l and r' = Iarray.length s' in
   let st = Shape.zeros r' in
-  if numel l = 0 || has_zero s' then Some (moved s' (Shape.freeze st) 0)
-  else
-    match m with
-    | Move.Reshape _ -> reshape l s'
-    | Broadcast _ ->
-        for i = 0 to r' - 1 do
-          let j = i - r' + r in
-          st.(i) <- (if j < 0 then 0 else unsafe_stride l j)
-        done;
-        Some (moved s' (Shape.freeze st) (offset l))
-    | Permute p ->
-        (* A new axis has one element: its stride is 0, as in canonical
-           form. *)
-        for i = 0 to r' - 1 do
-          let a = Iarray.unsafe_get p i in
-          st.(i) <- (if a < 0 then 0 else unsafe_stride l a)
-        done;
-        Some (moved s' (Shape.freeze st) (offset l))
-    | Slice rs ->
-        let offset = ref (offset l) in
-        for i = 0 to r - 1 do
-          let x = Iarray.unsafe_get rs i and s = unsafe_stride l i in
-          offset := !offset + (x.start * s);
-          st.(i) <- (if x.count > 1 then s * x.step else 0)
-        done;
-        Some (moved s' (Shape.freeze st) !offset)
-    | Window ws ->
-        (* Axis [w.axis] steps from window to window; the appended axis [r + j]
-           steps within window [j]. *)
-        for i = 0 to r - 1 do
-          st.(i) <- unsafe_stride l i
-        done;
-        Iarray.iteri
-          (fun j (w : Move.window) ->
-            let s = unsafe_stride l w.axis in
-            st.(w.axis) <-
-              (if Iarray.unsafe_get s' w.axis > 1 then s * w.step else 0);
-            st.(r + j) <- (if w.size > 1 then s * w.dilation else 0))
-          ws;
-        Some (moved s' (Shape.freeze st) (offset l))
+  match m with
+  | Move.Reshape _ -> reshape l s' st
+  | Broadcast _ ->
+      for i = 0 to r - 1 do
+        step st s' (r' - r + i) (unsafe_stride l i)
+      done;
+      Some (moved s' (Shape.freeze st) (offset l))
+  | Permute p ->
+      for i = 0 to r' - 1 do
+        let a = Iarray.unsafe_get p i in
+        if a >= 0 then step st s' i (unsafe_stride l a)
+      done;
+      Some (moved s' (Shape.freeze st) (offset l))
+  | Slice rs ->
+      let offset = ref (offset l) in
+      for i = 0 to r - 1 do
+        let x = Iarray.unsafe_get rs i and t = unsafe_stride l i in
+        offset := !offset + (x.start * t);
+        step st s' i (t * x.step)
+      done;
+      Some (moved s' (Shape.freeze st) !offset)
+  | Window ws ->
+      (* Axis [w.axis] steps from window to window; the appended axis [r + j]
+         steps within window [j]. *)
+      for i = 0 to r - 1 do
+        step st s' i (unsafe_stride l i)
+      done;
+      Iarray.iteri
+        (fun j (w : Move.window) ->
+          let t = unsafe_stride l w.axis in
+          step st s' w.axis (t * w.step);
+          step st s' (r + j) (t * w.dilation))
+        ws;
+      Some (moved s' (Shape.freeze st) (offset l))
 
 (* Bitcasts. A result's reaches are [l]'s times or divided by a ratio of at
    most 128, so they fit in an int and [finish] bounds them. *)
