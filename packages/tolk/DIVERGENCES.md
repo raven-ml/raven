@@ -917,7 +917,7 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   but in E5M2), and `uop/symbolic.py` (`fold_bitcast` converts the constant
   with `truncate` before reading its bits).
 - **tolk:** `Dtype.equal_const`, `Dtype.hash_const` and `Dtype.const`;
-  `Dtype.to_storage_scalar` and `Dtype.from_storage_scalar`; `Ops.key`;
+  `Dtype.to_bits` and `Dtype.of_bits`; `Ops.key`;
   `Shape.fold_bitcast`.
 - **Differs:** a float constant is its bits. `Dtype.const` keeps a NaN's sign
   and the payload its type holds, a signalling NaN staying one, in a float
@@ -951,11 +951,11 @@ Each part is one layer of the head's NaN rule: a float constant is its bits
   through a float folds to the word: every 8-bit word, and each 16-bit word of
   an exponent all zeros or all ones`; `Tolk.Dtype › Data types › const ›
   keeps the bits of every word of an 8- or 16-bit float`; `Tolk.Dtype › Casts ›
-  to_storage_scalar › moves a NaN of a float with infinities, with its sign and
-  as much of its payload as it holds`, `› stores an Fp8e4m3 NaN as 0x7F or
-  0xFF, of its sign, and an fnuz NaN as 0x80` and `› stores each value as its
-  golden states › truncation.golden` (the `fp8e5m2` rows of `nan` and
-  `-nan`); `Tolk.Dtype › Casts › from_storage_scalar › gives a Bfloat16 or
+  to_bits › moves a NaN of a float with infinities, with its sign and as much
+  of its payload as it holds`, `› stores an Fp8e4m3 NaN as 0x7F or 0xFF, of
+  its sign, and an fnuz NaN as 0x80` and `› stores each narrow float as its
+  golden states` (the `fp8e5m2` rows of `nan` and `-nan`); `Tolk.Dtype ›
+  Casts › of_bits › gives a Bfloat16 or
   Fp8e5m2 NaN the sign and payload of its bits` and `› gives an Fp8e4m3 NaN
   the sign of its bits, and an fnuz NaN positive`; `Tolk.Dtype › Casts ›
   bitcast › reads each value's bits as its golden states › bitcasts.golden`

@@ -757,8 +757,8 @@ let pm_bf16_ushort_const =
   Pattern_matcher.fold
     (fun () -> [
       rule (cast_of ~dtype:[ Dtype.Bfloat16 ] c) (fun m ->
-          let bits = Dtype.to_storage_scalar Dtype.Bfloat16 (cval (m "c")) in
-          Some (Format.asprintf "%au" Dtype.pp_const bits));
+          let bits = Dtype.to_bits Dtype.Bfloat16 (cval (m "c")) in
+          Some (Format.asprintf "%au" Bigint.pp_print bits));
     ])
 
 (* A node of a kernel's values. *)

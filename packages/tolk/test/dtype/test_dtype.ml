@@ -1731,39 +1731,38 @@ let truncate_group =
           rejects (fun () -> Dtype.truncate Dtype.Void (`Int Bigint.zero)));
     ]
 
-let storage_fmt_group =
-  group "storage_fmt"
-    [
-      projections "is each data type's storage format as its golden states"
-        (fun cell dt ->
-          equal (option char)
-            (fmt_cell (cell "storage_fmt"))
-            (Dtype.storage_fmt dt));
-    ]
+(* The rows of truncation.golden of the floats narrower than float32, whose
+   storage column is the code that stores the value, or for Float16 the value
+   its code stores. Every other data type's is the value itself. *)
+let narrow_rows =
+  List.filter
+    (fun cell -> List.mem (dtype_of_cell (cell "dtype")) narrow_floats)
+    (Golden.rows "truncation.golden")
 
-let to_storage_scalar_group =
-  group "to_storage_scalar"
+let storage_of dt v =
+  if Dtype.equal dt Dtype.Float16 then Dtype.of_bits dt (Dtype.to_bits dt v)
+  else `Int (Dtype.to_bits dt v)
+
+let to_bits_group =
+  group "to_bits"
     [
-      group "stores each value as its golden states"
-        [
-          Golden.cases "truncation.golden" ~key:[ "dtype"; "value" ]
-            (fun cell ->
-              let dt = dtype_of_cell (cell "dtype")
-              and v = value_of_cell (cell "value") in
-              if is_e5m2_nan dt v then
-                equal value
-                  (`Int (Bigint.of_int (e5m2_nan_word (as_float v))))
-                  (Dtype.to_storage_scalar dt v)
-              else
-                row value value_of_cell (cell "storage") dt v
-                  (Dtype.to_storage_scalar dt));
-        ];
+      cases "stores each narrow float as its golden states"
+        ~id:(fun cell -> cell "dtype" ^ " " ^ cell "value")
+        narrow_rows
+        (fun cell ->
+          let dt = dtype_of_cell (cell "dtype")
+          and v = value_of_cell (cell "value") in
+          if is_e5m2_nan dt v then
+            equal z
+              (Bigint.of_int (e5m2_nan_word (as_float v)))
+              (Dtype.to_bits dt v)
+          else row value value_of_cell (cell "storage") dt v (storage_of dt));
       cases
         "moves a NaN of a float with infinities, with its sign and as much of \
          its payload as it holds"
         ~id:nan_row_id (nan_rows with_infinities) (fun (dt, b) ->
           let x = nan_of_bits b in
-          equal z (nan_word ~quiet:false dt x) (word dt (`Float x)));
+          equal z (nan_word ~quiet:false dt x) (Dtype.to_bits dt (`Float x)));
       cases
         "stores an Fp8e4m3 NaN as 0x7F or 0xFF, of its sign, and an fnuz NaN \
          as 0x80"
@@ -1773,34 +1772,31 @@ let to_storage_scalar_group =
             else if Int64.compare b 0L < 0 then 0xFF
             else 0x7F
           in
-          equal value
-            (`Int (Bigint.of_int expected))
-            (Dtype.to_storage_scalar dt (`Float (nan_of_bits b))));
-      prop "is undone by from_storage_scalar"
+          equal z (Bigint.of_int expected)
+            (Dtype.to_bits dt (`Float (nan_of_bits b))));
+      prop "is undone by of_bits"
         (Gen.bind stored (fun dt -> Gen.map (fun v -> (dt, v)) (value_of dt)))
         (fun (dt, v) ->
-          Law.round_trip value value
-            (Dtype.to_storage_scalar dt)
-            (Dtype.from_storage_scalar dt)
-            v);
+          Law.round_trip value z (Dtype.to_bits dt) (Dtype.of_bits dt) v);
+      cases "raises on a data type with no storage" ~id:alias
+        Dtype.[ Void; Weak_int; Weak_float ]
+        (fun dt -> rejects (fun () -> Dtype.to_bits dt (`Int Bigint.zero)));
     ]
 
 let word_id (dt, w) = Printf.sprintf "%s 0x%X" (alias dt) w
+let decoded dt w = as_float (Dtype.of_bits dt (Bigint.of_int w))
 
-let decoded dt w =
-  as_float (Dtype.from_storage_scalar dt (`Int (Bigint.of_int w)))
-
-let from_storage_scalar_group =
-  group "from_storage_scalar"
+let of_bits_group =
+  group "of_bits"
     [
       group "decodes each word as its golden states"
         [
           Golden.cases "decode.golden" ~key:[ "dtype"; "storage" ] (fun cell ->
               equal value
                 (value_of_cell (cell "value"))
-                (Dtype.from_storage_scalar
+                (Dtype.of_bits
                    (dtype_of_cell (cell "dtype"))
-                   (value_of_cell (cell "storage"))));
+                   (Bigint.of_string (cell "storage"))));
         ];
       cases "gives a Bfloat16 or Fp8e5m2 NaN the sign and payload of its bits"
         ~id:word_id
@@ -1840,11 +1836,18 @@ let from_storage_scalar_group =
           equal string
             (one_nan dt ~negative:(w = 0xFF))
             (nan_sign (decoded dt w)));
-      cases "raises on what is not an integer" ~id:alias
-        Dtype.(Bfloat16 :: fp8s)
-        (fun dt ->
-          rejects (fun () -> Dtype.from_storage_scalar dt (`Float 1.));
-          rejects (fun () -> Dtype.from_storage_scalar dt (`Bool true)));
+      prop "reads only the low bits of its item size"
+        (Gen.pair
+           (Gen.bind stored (fun dt -> Gen.map (fun v -> (dt, v)) (value_of dt)))
+           integer)
+        (fun ((dt, v), n) ->
+          let b = Dtype.to_bits dt v in
+          let above = Bigint.shift_left n (8 * Dtype.itemsize dt) in
+          equal value (Dtype.of_bits dt b)
+            (Dtype.of_bits dt (Bigint.add b above)));
+      cases "raises on a data type with no storage" ~id:alias
+        Dtype.[ Void; Weak_int; Weak_float ]
+        (fun dt -> rejects (fun () -> Dtype.of_bits dt Bigint.zero));
     ]
 
 (* Two data types a program stores, of one item size, and a value of the
@@ -1931,14 +1934,7 @@ let bitcast_group =
     ]
 
 let casts =
-  group "Casts"
-    [
-      truncate_group;
-      storage_fmt_group;
-      to_storage_scalar_group;
-      from_storage_scalar_group;
-      bitcast_group;
-    ]
+  group "Casts" [ truncate_group; to_bits_group; of_bits_group; bitcast_group ]
 
 let () =
   exit

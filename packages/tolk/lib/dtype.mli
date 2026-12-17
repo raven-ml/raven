@@ -222,7 +222,7 @@ val fmt : t -> char option
     {!Bool}, ['b'], ['h'], ['i'] and ['q'] for the signed integers, ['B'],
     ['H'], ['I'] and ['Q'] for the unsigned ones, and ['e'], ['f'] and ['d'] for
     {!Float16}, {!Float32} and {!Float64}. It is [None] for the other data
-    types. See {!storage_fmt}. *)
+    types. *)
 
 val min : t -> value
 (** [min dt] is the least value of [dt]: [-infinity] for the floats that have
@@ -440,31 +440,29 @@ val truncate : t -> value -> value
     Raises [Invalid_argument] if [dt] is {!Void}, or if [v] is a float and [dt]
     an integer of known width. *)
 
-val storage_fmt : t -> char option
-(** [storage_fmt dt] is the format character of the storage of [dt] values:
-    {!fmt} for most, ['H'], a 16-bit unsigned integer, for {!Bfloat16}, and
-    ['B'], an 8-bit unsigned integer, for {!Bool} and the 8-bit floats. *)
+val to_bits : t -> value -> Bigint.t
+(** [to_bits dt v] is the unsigned integer of the [8 * itemsize dt] bits that
+    store [v] as a [dt] value: the encoding of [v] rounded to [dt]'s precision
+    for a float, and [v] in two's complement for an integer. A {!Bool} is stored
+    in a byte, which holds any integer from [0] to [255]: [true] as [1]. Storage
+    moves a NaN's bits and does not quiet it: in a float that has infinities a
+    NaN keeps its sign and as much of its payload, quiet bit included, as the
+    format holds, and is quiet where the format holds none of it, since those
+    bits encode an infinity. {!Fp8e4m3} stores a NaN as [0x7F], or [0xFF] if it
+    is negative, and an [fnuz] format as [0x80], the code of a negative zero.
 
-val to_storage_scalar : t -> value -> value
-(** [to_storage_scalar dt v] is the value that stores [v] in {!storage_fmt}: [v]
-    rounded to {!Float16}, the [`Int] of the bits that encode [v] for
-    {!Bfloat16} and the 8-bit floats, and [v] itself otherwise. Storage moves a
-    NaN's bits and does not quiet it: in a float that has infinities a NaN keeps
-    its sign and as much of its payload, quiet bit included, as the format
-    holds, and is quiet where the format holds none of it, since those bits
-    encode an infinity. {!Fp8e4m3} stores a NaN as [0x7F], or [0xFF] if it is
-    negative, and an [fnuz] format as [0x80], the code of a negative zero. *)
+    Raises [Invalid_argument] if [dt] is {!Void} or weak, if [v] is a float and
+    [dt] an integer or {!Bool}, or if [v] is an integer out of the range of
+    [dt], or of a byte for {!Bool}. *)
 
-val from_storage_scalar : t -> value -> value
-(** [from_storage_scalar dt s] is the value stored by [s], the inverse of
-    {!to_storage_scalar}: the [`Float] that the low bits of [s] encode for
-    {!Bfloat16} and the 8-bit floats, [true] iff [s] is not zero for {!Bool},
-    and [s] itself otherwise. A {!Bfloat16} or {!Fp8e5m2} NaN has the sign and
-    payload of its bits, a signalling one included, an {!Fp8e4m3} NaN the sign
-    of its bits, and an [fnuz] NaN is positive.
+val of_bits : t -> Bigint.t -> value
+(** [of_bits dt b] is the [dt] value stored by the low [8 * itemsize dt] bits of
+    [b], the inverse of {!to_bits}: [true] iff they are not zero for {!Bool}. A
+    float NaN has the sign and payload of its bits, a signalling one included,
+    but an {!Fp8e4m3} NaN only the sign of its bits, and an [fnuz] NaN is
+    positive.
 
-    Raises [Invalid_argument] if [dt] is {!Bfloat16} or an 8-bit float and [s]
-    is not an [`Int]. *)
+    Raises [Invalid_argument] if [dt] is {!Void} or weak. *)
 
 val bitcast : t -> t -> value -> value
 (** [bitcast d0 d1 v] is the [d1] value stored by the bits that store [v] as a
@@ -473,6 +471,5 @@ val bitcast : t -> t -> value -> value
     where [d1] is {!Bool}, which reads a byte as [true] iff it is not zero and
     stores [true] as [1].
 
-    Raises [Invalid_argument] if [d0] and [d1] have different {!itemsize}s, if
-    either has no {!storage_fmt}, if [v] is a float and [d0] an integer or
-    {!Bool}, or if [v] is an integer out of the range of [d0]'s storage. *)
+    Raises [Invalid_argument] if [d0] and [d1] have different {!itemsize}s, or
+    if {!to_bits} or {!of_bits} does. *)

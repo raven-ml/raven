@@ -180,81 +180,70 @@ type t =
   | Float32
   | Float64
 
-type info = { priority : int; bitsize : int; name : string; fmt : char option }
+type info = { priority : int; bitsize : int; fmt : char option }
 
 let info = function
-  | Void -> { priority = -1; bitsize = 0; name = "void"; fmt = None }
-  | Weak_int -> { priority = 0; bitsize = 800; name = "weakint"; fmt = None }
-  | Bool -> { priority = 0; bitsize = 1; name = "bool"; fmt = Some '?' }
-  | Int8 -> { priority = 1; bitsize = 8; name = "i8"; fmt = Some 'b' }
-  | Uint8 ->
-      { priority = 2; bitsize = 8; name = "u8"; fmt = Some 'B' }
-  | Int16 -> { priority = 3; bitsize = 16; name = "i16"; fmt = Some 'h' }
-  | Uint16 ->
-      { priority = 4; bitsize = 16; name = "u16"; fmt = Some 'H' }
-  | Int32 -> { priority = 5; bitsize = 32; name = "i32"; fmt = Some 'i' }
-  | Uint32 ->
-      { priority = 6; bitsize = 32; name = "u32"; fmt = Some 'I' }
-  | Int64 -> { priority = 7; bitsize = 64; name = "i64"; fmt = Some 'q' }
-  | Uint64 ->
-      { priority = 8; bitsize = 64; name = "u64"; fmt = Some 'Q' }
-  | Weak_float ->
-      { priority = 9; bitsize = 800; name = "weakfloat"; fmt = None }
-  | Fp8e4m3 -> { priority = 10; bitsize = 8; name = "fp8e4m3"; fmt = None }
-  | Fp8e5m2 -> { priority = 11; bitsize = 8; name = "fp8e5m2"; fmt = None }
-  | Fp8e4m3fnuz ->
-      { priority = 10; bitsize = 8; name = "fp8e4m3fnuz"; fmt = None }
-  | Fp8e5m2fnuz ->
-      { priority = 11; bitsize = 8; name = "fp8e5m2fnuz"; fmt = None }
-  | Float16 -> { priority = 12; bitsize = 16; name = "f16"; fmt = Some 'e' }
-  | Bfloat16 -> { priority = 13; bitsize = 16; name = "bf16"; fmt = None }
-  | Float32 -> { priority = 14; bitsize = 32; name = "f32"; fmt = Some 'f' }
-  | Float64 -> { priority = 15; bitsize = 64; name = "f64"; fmt = Some 'd' }
+  | Void -> { priority = -1; bitsize = 0; fmt = None }
+  | Weak_int -> { priority = 0; bitsize = 800; fmt = None }
+  | Bool -> { priority = 0; bitsize = 1; fmt = Some '?' }
+  | Int8 -> { priority = 1; bitsize = 8; fmt = Some 'b' }
+  | Uint8 -> { priority = 2; bitsize = 8; fmt = Some 'B' }
+  | Int16 -> { priority = 3; bitsize = 16; fmt = Some 'h' }
+  | Uint16 -> { priority = 4; bitsize = 16; fmt = Some 'H' }
+  | Int32 -> { priority = 5; bitsize = 32; fmt = Some 'i' }
+  | Uint32 -> { priority = 6; bitsize = 32; fmt = Some 'I' }
+  | Int64 -> { priority = 7; bitsize = 64; fmt = Some 'q' }
+  | Uint64 -> { priority = 8; bitsize = 64; fmt = Some 'Q' }
+  | Weak_float -> { priority = 9; bitsize = 800; fmt = None }
+  | Fp8e4m3 -> { priority = 10; bitsize = 8; fmt = None }
+  | Fp8e5m2 -> { priority = 11; bitsize = 8; fmt = None }
+  | Fp8e4m3fnuz -> { priority = 10; bitsize = 8; fmt = None }
+  | Fp8e5m2fnuz -> { priority = 11; bitsize = 8; fmt = None }
+  | Float16 -> { priority = 12; bitsize = 16; fmt = Some 'e' }
+  | Bfloat16 -> { priority = 13; bitsize = 16; fmt = None }
+  | Float32 -> { priority = 14; bitsize = 32; fmt = Some 'f' }
+  | Float64 -> { priority = 15; bitsize = 64; fmt = Some 'd' }
+
+(* The names of each data type: its own, then the older ones it is still read
+   by. *)
+let names = function
+  | Void -> [ "void" ]
+  | Weak_int -> [ "weakint" ]
+  | Bool -> [ "bool" ]
+  | Int8 -> [ "i8"; "int8"; "char" ]
+  | Uint8 -> [ "u8"; "uint8"; "uchar" ]
+  | Int16 -> [ "i16"; "int16"; "short" ]
+  | Uint16 -> [ "u16"; "uint16"; "ushort" ]
+  | Int32 -> [ "i32"; "int32"; "int" ]
+  | Uint32 -> [ "u32"; "uint32"; "uint" ]
+  | Int64 -> [ "i64"; "int64"; "long" ]
+  | Uint64 -> [ "u64"; "uint64"; "ulong" ]
+  | Weak_float -> [ "weakfloat" ]
+  | Fp8e4m3 -> [ "fp8e4m3" ]
+  | Fp8e5m2 -> [ "fp8e5m2" ]
+  | Fp8e4m3fnuz -> [ "fp8e4m3fnuz" ]
+  | Fp8e5m2fnuz -> [ "fp8e5m2fnuz" ]
+  | Float16 -> [ "f16"; "float16"; "half" ]
+  | Bfloat16 -> [ "bf16"; "bfloat16" ]
+  | Float32 -> [ "f32"; "float32"; "float" ]
+  | Float64 -> [ "f64"; "float64"; "double" ]
 
 let priority dt = (info dt).priority
 let bitsize dt = (info dt).bitsize
 let itemsize dt = (bitsize dt + 7) / 8
-let name dt = (info dt).name
+let name dt = List.hd (names dt)
 let fmt dt = (info dt).fmt
 let equal (d0 : t) d1 = d0 = d1
 
 let compare d0 d1 =
-  let i0 = info d0 and i1 = info d1 in
-  match Int.compare i0.priority i1.priority with
+  match Int.compare (priority d0) (priority d1) with
   | 0 -> (
-      match Int.compare i0.bitsize i1.bitsize with
-      | 0 -> String.compare i0.name i1.name
+      match Int.compare (bitsize d0) (bitsize d1) with
+      | 0 -> String.compare (name d0) (name d1)
       | c -> c)
   | c -> c
 
 let hash (dt : t) = Hashtbl.hash dt
-
-(* The names of each data type: its own, then the older ones it is still read
-   by. *)
-let names =
-  [
-    (Void, [ "void" ]);
-    (Weak_int, [ "weakint" ]);
-    (Bool, [ "bool" ]);
-    (Int8, [ "i8"; "int8"; "char" ]);
-    (Uint8, [ "u8"; "uint8"; "uchar" ]);
-    (Int16, [ "i16"; "int16"; "short" ]);
-    (Uint16, [ "u16"; "uint16"; "ushort" ]);
-    (Int32, [ "i32"; "int32"; "int" ]);
-    (Uint32, [ "u32"; "uint32"; "uint" ]);
-    (Int64, [ "i64"; "int64"; "long" ]);
-    (Uint64, [ "u64"; "uint64"; "ulong" ]);
-    (Weak_float, [ "weakfloat" ]);
-    (Fp8e4m3, [ "fp8e4m3" ]);
-    (Fp8e5m2, [ "fp8e5m2" ]);
-    (Fp8e4m3fnuz, [ "fp8e4m3fnuz" ]);
-    (Fp8e5m2fnuz, [ "fp8e5m2fnuz" ]);
-    (Float16, [ "f16"; "float16"; "half" ]);
-    (Bfloat16, [ "bf16"; "bfloat16" ]);
-    (Float32, [ "f32"; "float32"; "float" ]);
-    (Float64, [ "f64"; "float64"; "double" ]);
-  ]
-
 let pp ppf dt = Format.fprintf ppf "dtypes.%s" (name dt)
 
 (* Predicates and groups *)
@@ -268,6 +257,7 @@ let sints = [ Int8; Int16; Int32; Int64 ]
 let ints = uints @ sints
 let weaks = [ Weak_int; Weak_float ]
 let all = floats @ ints @ [ Bool ]
+let declared = (Void :: weaks) @ all
 
 (* [List.mem] would compare through the runtime's generic structural equality,
    a C call per element; data types compare as integers. *)
@@ -469,27 +459,26 @@ type specials = Ieee | Nan_only | Fnuz
 
 (* A float format narrower than float32: [bits] wide with [mant] explicit
    mantissa bits and exponent bias [bias]. [top] is the magnitude code of its
-   greatest finite value and [nan] the code of its positive NaN. *)
+   greatest finite value. *)
 type float_format = {
   bits : int;
   mant : int;
   bias : int;
   top : int;
-  nan : int;
   specials : specials;
 }
 
 let float_format dt =
-  let f bits mant bias top nan specials =
-    { bits; mant; bias; top; nan; specials }
+  let f bias top specials =
+    { bits = bitsize dt; mant = snd (finfo dt); bias; top; specials }
   in
   match dt with
-  | Float16 -> f 16 10 15 0x7BFF 0x7E00 Ieee
-  | Bfloat16 -> f 16 7 127 0x7F7F 0x7FC0 Ieee
-  | Fp8e4m3 -> f 8 3 7 0x7E 0x7F Nan_only
-  | Fp8e5m2 -> f 8 2 15 0x7B 0x7E Ieee
-  | Fp8e4m3fnuz -> f 8 3 8 0x7F 0x80 Fnuz
-  | Fp8e5m2fnuz -> f 8 2 16 0x7F 0x80 Fnuz
+  | Float16 -> f 15 0x7BFF Ieee
+  | Bfloat16 -> f 127 0x7F7F Ieee
+  | Fp8e4m3 -> f 7 0x7E Nan_only
+  | Fp8e5m2 -> f 15 0x7B Ieee
+  | Fp8e4m3fnuz -> f 8 0x7F Fnuz
+  | Fp8e5m2fnuz -> f 16 0x7F Fnuz
   | dt -> invalid_arg (Format.asprintf "%a is not a narrow float" pp dt)
 
 (* A NaN's bits: the double NaN of sign [negative] whose leading [mant] mantissa
@@ -516,23 +505,27 @@ let nan_payload ~mant x =
   if p = 0 then 1 lsl (mant - 1) else p
 
 let decode_format f code =
-  let negative = code lsr (f.bits - 1) = 1 in
+  let sign_bit = 1 lsl (f.bits - 1) in
+  let negative = code land sign_bit <> 0 in
   let sign = if negative then -1. else 1. in
-  let q = code land ((1 lsl (f.bits - 1)) - 1) in
-  if f.specials = Fnuz && code = f.nan then nan
-  else if f.specials = Ieee && q = f.top + 1 then
-    Float.copy_sign Float.infinity sign
-  else if f.specials = Ieee && q > f.top then
-    nan_of_payload ~mant:f.mant ~negative (q land ((1 lsl f.mant) - 1))
-  else if q > f.top then Float.copy_sign nan sign
-  else
-    let exp = q lsr f.mant and m = q land ((1 lsl f.mant) - 1) in
-    let v =
-      if exp = 0 then Float.ldexp (Float.of_int m) (1 - f.bias - f.mant)
-      else
-        Float.ldexp (Float.of_int (m lor (1 lsl f.mant))) (exp - f.bias - f.mant)
-    in
-    Float.copy_sign v sign
+  let q = code land (sign_bit - 1) in
+  match f.specials with
+  | Fnuz when code = sign_bit -> nan
+  | Ieee when q = f.top + 1 -> Float.copy_sign Float.infinity sign
+  | Ieee when q > f.top ->
+      nan_of_payload ~mant:f.mant ~negative (q land ((1 lsl f.mant) - 1))
+  | Nan_only when q > f.top -> Float.copy_sign nan sign
+  | _ ->
+      (* Finite: an fnuz format has no code past [top]. *)
+      let exp = q lsr f.mant and m = q land ((1 lsl f.mant) - 1) in
+      let v =
+        if exp = 0 then Float.ldexp (Float.of_int m) (1 - f.bias - f.mant)
+        else
+          Float.ldexp
+            (Float.of_int (m lor (1 lsl f.mant)))
+            (exp - f.bias - f.mant)
+      in
+      Float.copy_sign v sign
 
 (* [x] rounded to nearest, ties to even, to [mant] mantissa bits, subnormal
    below 2^[emin], with no upper exponent bound. The scaling by a power of two,
@@ -558,39 +551,38 @@ let nearest ~mant ~emin x =
    format keeps every word; Fp8e4m3's is its NaN of its sign, and an fnuz
    format's its one NaN. *)
 let encode_format f x =
-  let sign = if Float.sign_bit x then 1 lsl (f.bits - 1) else 0 in
-  if Float.is_nan x && f.specials = Ieee then
-    sign lor (f.top + 1) lor nan_payload ~mant:f.mant x
-  else if Float.is_nan x || (f.specials = Fnuz && not (Float.is_finite x)) then
-    if f.specials = Fnuz then f.nan else sign lor f.nan
-  else
-    let emin = 1 - f.bias in
-    let a = Float.abs (nearest ~mant:f.mant ~emin x) in
-    let q =
-      if a > decode_format f f.top then
-        if f.specials = Ieee then f.top + 1 else f.top
-      else if a = 0. then 0
-      else
-        (* Subnormals share the least normal exponent, whose field is 1: the
-           field and the mantissa's leading bit add up alike for both. *)
-        let _, e = Float.frexp a in
-        let exp = Int.max (e - 1) emin in
-        ((exp + f.bias - 1) lsl f.mant)
-        + Float.to_int (Float.ldexp a (f.mant - exp))
-    in
-    if f.specials = Fnuz && q = 0 then 0 else sign lor q
+  let sign_bit = 1 lsl (f.bits - 1) in
+  let sign = if Float.sign_bit x then sign_bit else 0 in
+  match f.specials with
+  | Ieee when Float.is_nan x ->
+      sign lor (f.top + 1) lor nan_payload ~mant:f.mant x
+  | Nan_only when Float.is_nan x -> sign lor (f.top + 1)
+  | Fnuz when not (Float.is_finite x) -> sign_bit
+  | _ -> (
+      let emin = 1 - f.bias in
+      let a = Float.abs (nearest ~mant:f.mant ~emin x) in
+      let q =
+        if a > decode_format f f.top then
+          match f.specials with Ieee -> f.top + 1 | Nan_only | Fnuz -> f.top
+        else if a = 0. then 0
+        else
+          (* Subnormals share the least normal exponent, whose field is 1: the
+             field and the mantissa's leading bit add up alike for both. *)
+          let _, e = Float.frexp a in
+          let exp = Int.max (e - 1) emin in
+          ((exp + f.bias - 1) lsl f.mant)
+          + Float.to_int (Float.ldexp a (f.mant - exp))
+      in
+      (* An fnuz format has no negative zero. *)
+      match f.specials with
+      | Fnuz when q = 0 -> 0
+      | _ -> sign lor q)
 
 let decode dt code = decode_format (float_format dt) code
 let encode dt x = encode_format (float_format dt) x
 let round dt x = decode dt (encode dt x)
 
 (* Casts *)
-
-let storage_fmt dt =
-  match dt with
-  | Bfloat16 -> Some 'H'
-  | Bool | Fp8e4m3 | Fp8e5m2 | Fp8e4m3fnuz | Fp8e5m2fnuz -> Some 'B'
-  | dt -> fmt dt
 
 (* An integer as a double rounded to odd: towards zero, with the last bit set if
    bits were dropped. A float of fewer bits rounded to nearest from it is the
@@ -618,25 +610,6 @@ let float_value dt (v : value) =
   | _, `Int z -> float_of_integer z
   | _ -> Value.to_float v
 
-let to_storage_scalar dt (v : value) : value =
-  match dt with
-  | Float16 -> `Float (round Float16 (float_value dt v))
-  | Bfloat16 | Fp8e4m3 | Fp8e5m2 | Fp8e4m3fnuz | Fp8e5m2fnuz ->
-      `Int (Bigint.of_int (encode dt (float_value dt v)))
-  | _ -> v
-
-let from_storage_scalar dt (s : value) : value =
-  match dt with
-  | Bfloat16 | Fp8e4m3 | Fp8e5m2 | Fp8e4m3fnuz | Fp8e5m2fnuz -> (
-      match s with
-      | `Int n ->
-          `Float (decode dt (Bigint.to_int (Bigint.extract n 0 (bitsize dt))))
-      | `Bool _ | `Float _ ->
-          invalid_arg
-            (Format.asprintf "%a is not a storage of %a" pp_const s pp dt))
-  | Bool -> `Bool (Value.to_bool s)
-  | _ -> s
-
 (* A float32's bits and back, a NaN's moved by hand to keep a signalling one. *)
 let float32_bits x =
   if Float.is_nan x then
@@ -649,22 +622,25 @@ let float32_of_bits b =
     nan_of_payload ~mant:23 ~negative:(b lsr 31 = 1) (b land 0x7F_FFFF)
   else Int32.float_of_bits (Int32.of_int b)
 
-(* A conversion to [dt]'s precision. It quiets a signalling NaN and keeps its
-   sign and payload, as IEEE conversions do; a float32 NaN's bits move by hand,
-   since RISC-V converts every NaN to its canonical one, positive and of no
-   payload. The weak float and the doubles keep every other value. *)
-let truncate_float dt x =
-  let x =
-    if Float.is_nan x then
-      Int64.(float_of_bits (logor (bits_of_float x) 0x0008_0000_0000_0000L))
-    else x
-  in
+(* [x] at [dt]'s precision, a NaN's bits as [dt] stores them, a signalling one's
+   included. A float32 NaN's bits move by hand, since RISC-V converts every NaN
+   to its canonical one, positive and of no payload. The weak float and the
+   doubles keep every value. *)
+let to_precision dt x =
   match dt with
   | Float16 | Bfloat16 | Fp8e4m3 | Fp8e5m2 | Fp8e4m3fnuz | Fp8e5m2fnuz ->
       round dt x
   | Float32 when Float.is_nan x -> float32_of_bits (float32_bits x)
   | Float32 -> Int32.float_of_bits (Int32.bits_of_float x)
   | _ -> x
+
+(* A conversion quiets a signalling NaN and keeps its sign and payload, as IEEE
+   conversions do. *)
+let truncate_float dt x =
+  if Float.is_nan x then
+    to_precision dt
+      Int64.(float_of_bits (logor (bits_of_float x) 0x0008_0000_0000_0000L))
+  else to_precision dt x
 
 let truncate dt (v : value) : value =
   match dt with
@@ -675,58 +651,61 @@ let truncate dt (v : value) : value =
   | dt when is_unsigned dt -> `Int (Bigint.extract (integer v) 0 (bitsize dt))
   | dt -> `Int (Bigint.signed_extract (integer v) 0 (bitsize dt))
 
-(* The integer data type whose storage stores [dt]'s. *)
-let storage_int dt =
-  match dt with
-  | Bfloat16 -> Uint16
-  | Bool | Fp8e4m3 | Fp8e5m2 | Fp8e4m3fnuz | Fp8e5m2fnuz -> Uint8
-  | dt -> dt
+(* Storage *)
 
-(* The bits that store [s], a value of [dt]'s storage format. *)
-let pack dt (s : value) =
+let no_storage dt = invalid_arg (Format.asprintf "%a has no storage" pp dt)
+
+let to_bits dt (v : value) =
   match dt with
-  | Float16 -> Bigint.of_int (encode Float16 (Value.to_float s))
-  | Float32 -> Bigint.of_int (float32_bits (Value.to_float s))
+  | Void | Weak_int | Weak_float -> no_storage dt
+  | Float16 | Bfloat16 | Fp8e4m3 | Fp8e5m2 | Fp8e4m3fnuz | Fp8e5m2fnuz ->
+      Bigint.of_int (encode dt (float_value dt v))
+  | Float32 -> Bigint.of_int (float32_bits (Value.to_float v))
   | Float64 ->
       Bigint.extract
-        (Bigint.of_int64 (Int64.bits_of_float (Value.to_float s)))
+        (Bigint.of_int64 (Int64.bits_of_float (Value.to_float v)))
         0 64
-  | Void | Weak_int | Weak_float ->
-      invalid_arg (Format.asprintf "%a has no storage" pp dt)
-  | dt ->
-      let dt = storage_int dt and n = integer s in
+  | (Bool | Int8 | Uint8 | Int16 | Uint16 | Int32 | Uint32 | Int64 | Uint64) as
+    dt ->
+      (* A Bool is stored in a byte, which holds any integer from 0 to 255. *)
+      let dt = if dt = Bool then Uint8 else dt and n = integer v in
       if Bigint.lt n (int_min dt) || Bigint.gt n (int_max dt) then
         invalid_arg
           (Format.asprintf "%a is out of the range of %a" Bigint.pp_print n pp
              dt);
       Bigint.extract n 0 (bitsize dt)
 
-(* The value of [dt]'s storage format that [bits] store. *)
-let unpack dt bits : value =
+let of_bits dt bits : value =
+  let low n = Bigint.extract bits 0 n in
   match dt with
-  | Float16 -> `Float (decode Float16 (Bigint.to_int bits))
-  | Float32 -> `Float (float32_of_bits (Bigint.to_int bits))
+  | Void | Weak_int | Weak_float -> no_storage dt
+  | Float16 | Bfloat16 | Fp8e4m3 | Fp8e5m2 | Fp8e4m3fnuz | Fp8e5m2fnuz ->
+      `Float (decode dt (Bigint.to_int (low (bitsize dt))))
+  | Float32 -> `Float (float32_of_bits (Bigint.to_int (low 32)))
   | Float64 ->
       `Float
         (Int64.float_of_bits
            (Bigint.to_int64 (Bigint.signed_extract bits 0 64)))
-  | dt ->
-      let dt = storage_int dt in
-      `Int
-        (if is_unsigned dt then bits
-         else Bigint.signed_extract bits 0 (bitsize dt))
+  | Bool -> `Bool (not (Bigint.equal (low 8) Bigint.zero))
+  | Uint8 | Uint16 | Uint32 | Uint64 -> `Int (low (bitsize dt))
+  | Int8 | Int16 | Int32 | Int64 ->
+      `Int (Bigint.signed_extract bits 0 (bitsize dt))
 
 let bitcast d0 d1 v =
   if itemsize d0 <> itemsize d1 then
     invalid_arg (Format.asprintf "%a and %a differ in size" pp d0 pp d1);
-  from_storage_scalar d1 (unpack d1 (pack d0 (to_storage_scalar d0 v)))
+  of_bits d1 (to_bits d0 v)
 
 (* Bounds and constants *)
 
 let float_max dt =
   match dt with
-  | Fp8e4m3 | Fp8e4m3fnuz | Fp8e5m2fnuz -> decode dt (float_format dt).top
-  | _ -> Float.infinity
+  | Float32 | Float64 | Weak_float -> Float.infinity
+  | dt -> (
+      let f = float_format dt in
+      match f.specials with
+      | Ieee -> Float.infinity
+      | Nan_only | Fnuz -> decode_format f f.top)
 
 let min dt : value =
   if is_int dt then `Int (int_min dt)
@@ -738,26 +717,19 @@ let max dt : value =
   else if is_float dt then `Float (float_max dt)
   else `Bool true
 
-(* A NaN constant is the NaN [dt] stores for it, a signalling one included: a
-   bitcast of the constant reveals its bits, which a conversion would quiet. *)
+(* A constant is stored, not converted: a bitcast of it reveals a signalling
+   NaN's bits, which a conversion would quiet. *)
 let const dt (c : [< const ]) : const =
-  match c with
+  match (c :> const) with
   | `Invalid -> `Invalid
-  | `Float x when Float.is_nan x && is_float dt -> (
-      match dt with
-      | Float32 -> `Float (float32_of_bits (float32_bits x))
-      | Float64 | Weak_float -> `Float x
-      | dt -> `Float (round dt x))
-  | #value as v ->
-      if is_float dt then `Float (truncate_float dt (float_value dt v))
-      else if is_bool dt then `Bool (Value.to_bool v)
-      else if mem dt ints then (
-        match v with
-        | `Float x when Float.is_nan x -> `Int Bigint.zero
-        | `Float x when not (Float.is_finite x) ->
-            ((if x > 0. then max dt else min dt) :> const)
-        | v -> (truncate dt (`Int (Value.to_z v)) :> const))
-      else `Int (Value.to_z v)
+  | #value as v when is_float dt -> `Float (to_precision dt (float_value dt v))
+  | #value as v when is_bool dt -> `Bool (Value.to_bool v)
+  | #value as v when dt = Weak_int || dt = Void -> `Int (Value.to_z v)
+  (* An integer of known width makes NaN 0 and saturates an infinity. *)
+  | `Float x when Float.is_nan x -> `Int Bigint.zero
+  | `Float x when not (Float.is_finite x) ->
+      (if x > 0. then max dt else min dt :> const)
+  | #value as v -> (truncate dt (`Int (Value.to_z v)) :> const)
 
 let is_pos_zero dt (c : [< const ]) =
   match (c :> const) with
@@ -773,9 +745,8 @@ let is_pos_zero dt (c : [< const ]) =
 let by_name =
   let t = Hashtbl.create 64 in
   List.iter
-    (fun (dt, ns) ->
-      List.iter (fun n -> if not (Hashtbl.mem t n) then Hashtbl.add t n dt) ns)
-    names;
+    (fun dt -> List.iter (fun n -> Hashtbl.replace t n dt) (names dt))
+    declared;
   t
 
 let of_name s = Hashtbl.find_opt by_name s
@@ -841,6 +812,7 @@ let of_consts (cs : [< const ] list) =
   | dt :: dts -> (
       match List.fold_left greatest dt dts with
       | Weak_int ->
+          (* Only an [`Int] is a weak integer, so [ns] is not empty. *)
           let integral (c : [< const ]) =
             match c with
             | (`Int _ | `Bool _) as v -> Some (integer v)
@@ -894,10 +866,10 @@ let index = function
   | Float32 -> 18
   | Float64 -> 19
 
-let count = 20
+let count = List.length declared
 
-(* Each data type's sorted list of the data types it promotes to, itself
-   included, by {!index}; [Void]'s is empty. *)
+(* At each data type's [index], the data types it promotes to, itself included,
+   sorted by [compare]; [Void] promotes to none. *)
 let recursive_parents =
   let rec parents dt = dt :: List.concat_map parents (promo_lattice dt) in
   let table = Array.make count [] in
@@ -914,7 +886,7 @@ let rec common p = function
   | [] -> true
   | dt :: dts -> List.memq p (parents dt) && common p dts
 
-(* [parents dt] is sorted, and the top of the lattice is common. *)
+(* [parents dt] is sorted by [compare], and the top of the lattice is common. *)
 let rec first_common dts = function
   | [] -> raise Not_found
   | p :: ps -> if common p dts then p else first_common dts ps
