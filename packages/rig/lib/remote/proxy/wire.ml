@@ -139,14 +139,17 @@ exception Stop of string
 (* An answer is due by [until], on the clock of [Unix.gettimeofday]. *)
 let due () = Unix.gettimeofday () +. answer_s
 
+(* Past [until], it still reads what the socket holds: a process stalled past
+   the deadline finds there an answer that came in time. *)
 let recv until fd n =
   let b = Bytes.create n in
   let rec go off =
     if off < n then begin
-      let left = until -. Unix.gettimeofday () in
-      if left <= 0. then raise (Stop (strf "no answer within %.0f s" answer_s));
+      let left = Float.max 0. (until -. Unix.gettimeofday ()) in
       match ready [ fd ] `Read left with
       | exception Unix.Unix_error (Unix.EINTR, _, _) -> go off
+      | None when left = 0. ->
+          raise (Stop (strf "no answer within %.0f s" answer_s))
       | None -> go off
       | Some _ -> (
           match Unix.read fd b off (n - off) with

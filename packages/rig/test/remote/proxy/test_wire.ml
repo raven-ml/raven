@@ -707,12 +707,50 @@ let peers =
         trickle d (String.make proof_size 'p') );
   ]
 
+(* The dialing end's thread is held past its wait for the answer, which the
+   accepting end sends meanwhile, as a stalled process is: the answer is in its
+   socket when the end looks again, and it reads it. [admit] runs before the
+   answer is sent, so the hold lands at an allocation of the end's after its
+   wait began and before it read the whole answer. *)
+let held_past_wait () =
+  let d, a = connected () in
+  let answering = Atomic.make false in
+  let admit _ =
+    Atomic.set answering true;
+    Ok ()
+  in
+  let accepted_r =
+    spawn (fun () ->
+        Fun.protect
+          ~finally:(fun () -> Unix.close a)
+          (fun () -> Wire.accept a ~key ~admit))
+  in
+  let dialed_r = ref (Error "no dial") in
+  let held =
+    Fun.protect
+      ~finally:(fun () -> Unix.close d)
+      (fun () ->
+        Rig_support.interrupted ~stacks:false
+          ~from:(fun _ -> Atomic.get answering)
+          ~landing:(Call (fun () -> Thread.delay (limit +. 0.5)))
+          1
+          (fun () ->
+            dialed_r :=
+              Wire.dial d ~key ~self:Wire.Controller ~peer:(Wire.Agent 1)))
+  in
+  equal ~msg:"the end was held" bool true held;
+  equal accepted (Ok (Wire.Controller, Wire.Agent 1)) (accepted_r ());
+  equal dialed (Ok ()) !dialed_r
+
 let silence =
   group "silence"
     [
       slow
       @@ test "an end gives up after 10 s on a silent peer or one that trickles"
            (gives_up peers);
+      slow
+      @@ test "an end held past its wait reads an answer that came meanwhile"
+           held_past_wait;
     ]
 
 let () =
