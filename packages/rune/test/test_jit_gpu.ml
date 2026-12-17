@@ -94,6 +94,12 @@ let on_gpu () =
   Lazy.force compiled;
   Option.get (Lazy.force gpu)
 
+(* A GPU that compiles a program may have no eager kernels. *)
+let with_kernels d =
+  Option.map
+    (fun kernels -> Nx.devices ~kernels [ d ])
+    (Nx_kernels_support.for_gpu d)
+
 (* Whether the kernels of [d] have float64, which Metal's lack. *)
 let has_float64 d =
   List.exists (Tolk.Dtype.equal Tolk.Dtype.Float64)
@@ -3192,8 +3198,6 @@ let q4_k_one_row () =
           (fun ids x -> Nx_quant.apply_experts ~ids placed x)
           (on ids) (on x))
   in
-  routed "compiled, routed, on a set with kernels"
-    (routed_jit (Nx.devices ~kernels:(module Nx_cuda) [ d ]));
   (* The ids and rows captured, no argument of the compiled call, which stages
      the product all the same. *)
   let captured (module K : Nx.Devices) =
@@ -3204,8 +3208,11 @@ let q4_k_one_row () =
           (fun init -> Nx_quant.apply_experts ~init ~ids placed x)
           (on (Nx.zeros Nx.bfloat16 [| 4; n |])))
   in
-  routed "compiled, routed, captured, on a set with kernels"
-    (captured (Nx.devices ~kernels:(module Nx_cuda) [ d ]));
+  Option.iter
+    (fun set ->
+      routed "compiled, routed, on a set with kernels" (routed_jit set);
+      routed "compiled, routed, captured, on a set with kernels" (captured set))
+    (with_kernels d);
   Compiled.here ();
   routed "compiled, routed, on the host" (routed_jit (module Nx.Host))
 

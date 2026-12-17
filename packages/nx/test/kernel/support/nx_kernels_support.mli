@@ -150,6 +150,10 @@ val metal : unit -> backend option
     variable [NX_KERNELS] is not ["cpu"], opened at the first call. A
     suite runs its laws on it for the families nx.metal computes. *)
 
+val for_gpu : Rig.t -> (module Nx_kernel.S) option
+(** [for_gpu d] is the GPU kernel library that computes on [d], if any. It opens
+    no device. *)
+
 val elements : Nx_array.any -> string array
 (** [elements x] is [x]'s elements in C order of indices, each as its
     bytes in the host's order, a sub-byte element as its code in one byte,

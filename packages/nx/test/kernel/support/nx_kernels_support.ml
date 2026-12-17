@@ -402,6 +402,11 @@ let metal =
 
 let metal () = Lazy.force metal
 
+let for_gpu d =
+  List.find_opt
+    (fun (module K : Nx_kernel.S) -> K.computes_on d)
+    [ (module Nx_cuda); (module Nx_amd); (module Nx_metal) ]
+
 (* Backends a suite declares *)
 
 type declared = { label : string; opened : backend option Lazy.t }
