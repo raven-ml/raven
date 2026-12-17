@@ -2097,8 +2097,9 @@ module Registry = struct
                   (fun (a, n) -> (Arena, scale a, scale n))
                   (Gen.pair (Gen.of_list point) (Gen.of_list length))) );
            (* One range drawn often, so that a range equal to a registered one
-              is drawn too. *)
-           (2, Gen.constant (Arena, 0, H.page));
+              is drawn too. It leaves most of its page to ranges that share only
+              the page with it. *)
+           (2, Gen.constant (Arena, 0, scale 64));
            ( 1,
              Gen.map
                (fun a -> (Foreign, scale a, 64))
