@@ -6,10 +6,14 @@
 (** Probabilistic inference.
 
     Norn turns a log density over a structure of the caller's own type into
-    draws and their diagnostics. A {e position} is a value of a structure ['u]
-    ({!Nx.Ptree.t}) whose every tensor has a leading axis, the {e chain axis},
-    of one length [c]; one chain is [c = 1]. A {!type-density} maps a position
-    to the normalised log density of each chain.
+    draws and their diagnostics. A {e point} is a value of a structure ['u]
+    ({!Nx.Ptree.t}), and a {!type-density} gives its log density. A
+    {e position} holds [c] points, the {e chains}: a value of ['u] whose every
+    tensor has a leading axis of length [c], the {e chain axis}; one chain is
+    [c = 1]. A {e run} is the calls from one [init] on its states, or one
+    {!Smc.run} or {!Nested.run}. Its chains are draws of one target, its
+    {e problem}; what differs between problems, as each object's data in a
+    survey, belongs to separate runs ({!section-problems}).
 
     Every algorithm takes the structure, the density, then the key. Gradient
     samplers differentiate the density with {!Rune}; a density with a gradient
@@ -27,10 +31,7 @@
 
     {1:problems Many problems}
 
-    A run is the calls from one [init] on its states, or one {!Smc.run} or
-    {!Nested.run}, and its chains are draws of one target, its {e problem}.
-    What differs between problems, as each object's data in a survey, belongs
-    to separate runs. Every function of norn runs under {!Rune.val-jit} and
+    Every function of norn runs under {!Rune.val-jit} and
     {!Rune.val-vmap}, a whole run included, but for those that read values on
     the host, which say so and raise inside a compiled or mapped function.
     {!Rune.val-vmap} of a run over the problems' data, keys and starts gives
@@ -58,21 +59,37 @@
 (** {1:densities Densities} *)
 
 type ('u, 'f, 'd) density = 'u -> (float, 'f, 'd) Nx.t
-(** The type for log densities over positions of ['u]. For a position of [c]
-    chains the result has shape [[c]], each element finite or [-inf], and its
-    row [i] depends only on row [i] of the position. *)
+(** The type for log densities over points of ['u]: the log density at a
+    point, up to a constant that does not depend on the point, a 0-d tensor,
+    finite or [-inf]; {!Smc} and {!Nested} read their priors as normalised.
+    An algorithm applies a density to the points it needs under a
+    {!Rune.val-vmap} that no code names, so its nx code sees one point and
+    reads no other. What it captures, such as its data, is the same for
+    every point, and so is a draw without [~key]: a density is a function of
+    its point. A {!Rune.callback} in a density runs OCaml code outside that
+    guarantee: with [~lanes] it receives every point of the evaluation, and
+    those of the caller's maps, on one leading axis, and computes each
+    point's result from that point's row alone; without [~lanes] it runs
+    once a point and carries no state from one point to the next.
+
+    A function that takes a density raises [Invalid_argument] if it returns
+    other than a 0-d tensor, as in
+    [Norn.Nuts.init: the density returned shape [248] at a point; a density
+     returns one log density, shape [], and what it captures is the same at
+     every point: give each problem's data to a map around the run]. *)
 
 val with_gradient :
   ('u, 'd) Nx.Ptree.t -> ('u -> (float, 'f, 'd) Nx.t * 'u) -> ('u, 'f, 'd) density
-(** [with_gradient u f] is the density [fun x -> fst (f x)] whose gradient, row
-    by row, is [snd (f x)]: a tangent [dx] moves chain [i]'s log density by the
-    inner product of row [i] of the gradient with row [i] of [dx], over every
-    float tensor. {!Rune.grad} and {!Rune.jvp} both follow it.
+(** [with_gradient u f] is the density [fun x -> fst (f x)] whose gradient is
+    [snd (f x)]: a tangent [dx] moves the log density by the inner product of
+    the gradient and [dx] over every float tensor. {!Rune.grad} and
+    {!Rune.jvp} follow it. [f] is a {!Rune.custom_jvp} rule, traced under the
+    algorithms' map, so it reads no value; code outside nx, such as an
+    adjoint solver, runs in [f] through {!Rune.callback}, on the terms
+    above.
 
-    [f] is a {!Rune.custom_jvp} rule: it receives values where
-    {!Rune.section-custom} says a rule runs on values, and there code outside
-    nx, such as an adjoint solver, may read them. A sampler traces its
-    transitions, so inside one a read raises. *)
+    The density raises [Invalid_argument] naming [Norn.with_gradient] if
+    [fst (f x)] is other than a 0-d tensor. *)
 
 (** {1:modules Modules} *)
 
@@ -295,8 +312,8 @@ module Draws : sig
   (** [ptree u] is the structure of draws of [u]: [u]'s, with the same paths. *)
 
   val map : ('a, 'd) Nx.Ptree.t -> ('b, 'd) Nx.Ptree.t -> ('a -> 'b) -> 'a t -> 'b t
-  (** [map a b f d] is [f] applied to every draw of [d], a value of ['a] without
-      the two leading axes, the results stacked on them. [f] runs under
+  (** [map a b f d] is [f] applied to every draw of [d], a point of ['a], the
+      results stacked on the two leading axes. [f] runs under
       {!Rune.val-vmap}, once for all draws. *)
 
   val simulate :
@@ -1207,11 +1224,12 @@ module Gaussian : sig
       all the elements exists: each product is leafwise, then summed over
       leaves, at [O(k d)] for [k] directions and [d] elements.
 
-      A Gaussian describes one position, so its tensors have no chain axis;
-      {!sample} adds one and {!log_density} reads one. A sampler whose geometry
-      differs per chain stacks Gaussians on the chain axis and applies chain
-      [i]'s inside the map over chains. {!val-mean} and {!importance} also take
-      Gaussians stacked on a leading axis, as a {!fit} holds them.
+      A Gaussian describes one point, so its tensors have no chain axis;
+      {!sample} draws points on a new leading axis and {!log_density} reads
+      one point. A sampler whose geometry differs per chain stacks Gaussians
+      on the chain axis and applies chain [i]'s inside the map over chains.
+      {!val-mean} and {!importance} also take Gaussians stacked on a leading
+      axis, as a {!fit} holds them.
 
       {b Preconditioning is a pullback.} The map [color z = m + S A z],
       [A = I + Σ_j (sqrt v_j - 1) u_j u_jᵀ], takes standard normal coordinates
@@ -1328,8 +1346,8 @@ module Gaussian : sig
 
       Raises [Invalid_argument] if a count is not positive, if [start] has no
       float element or float tensors of two dtypes, if [lp] or its gradient
-      is not finite at a chain of [start], or as {!Nuts.init} does for a
-      density that does not return one log density per chain. *)
+      is not finite at a chain of [start], or if [lp] returns other than a
+      0-d tensor ({!type-density}). *)
 
   val vi :
     ('u, 'd) Nx.Ptree.t ->
@@ -1367,8 +1385,8 @@ module Gaussian : sig
       leading axis. *)
 
   val log_density : ('u, 'd) Nx.Ptree.t -> ('u, 'f, 'd) t -> 'u -> (float, 'f, 'd) Nx.t
-  (** [log_density u g] is [g]'s log density at a position: one value per row of
-      the leading axis.
+  (** [log_density u g x] is [g]'s log density at the point [x], a 0-d tensor,
+      so [Gaussian.log_density u g] is a density as written.
 
       Raises [Invalid_argument] if [g] is Gaussians stacked on a leading axis.
   *)
@@ -1415,8 +1433,8 @@ module Gaussian : sig
 
       Under {!Rune.val-jit} it draws and weighs as it does eagerly.
 
-      Raises [Invalid_argument] if [n < 1], or if [lp] does not return one log
-      density per draw. *)
+      Raises [Invalid_argument] if [n < 1], or if [lp] returns other than a
+      0-d tensor. *)
 
   val ptree : ('u, 'd) Nx.Ptree.t -> (('u, 'f, 'd) t, 'd) Nx.Ptree.t
   (** [ptree u] is the structure of Gaussians over [u]: [mean], [scale] and
@@ -1508,14 +1526,10 @@ module Nuts : sig
       Raises [Invalid_argument] if [max_depth < 1], [accept] is not in [(0, 1)],
       [rank < 0], if a tensor of [start] is not of a float dtype or not of its
       first float tensor's, naming its path, if [lp] is NaN, [+inf] or [-inf] at
-      a chain, naming it, or if [lp] does not return one log density per chain,
-      as in
-      [Norn.Nuts.init: the density returned shape [4; 8] for a position of 4
-       chains; a density returns one log density per chain, shape [4]]. With
-      several chains it evaluates [lp] again on chain 0 alone and on chain 1
-      alone, and raises naming the row that differs from its chain's alone: a
-      chain's density reads only its own row. A read of the other chains that
-      leaves rows 0 and 1 as they are goes unseen. *)
+      a chain, naming it, or if [lp] returns other than a 0-d tensor, as in
+      [Norn.Nuts.init: the density returned shape [8] at a point; a density
+       returns one log density, shape [], and what it captures is the same at
+       every point: give each problem's data to a map around the run]. *)
 
   val step :
     ('u, 'd) Nx.Ptree.t ->
@@ -1660,11 +1674,8 @@ module Hmc : sig
       Raises [Invalid_argument] if [accept] is not in [(0, 1)], [rank < 0], if a
       tensor of [start] is not of a float dtype or not of its first float
       tensor's, naming its path, if [lp] is NaN, [+inf] or [-inf] at a chain,
-      naming it, or if [lp] does not return one log density per chain, as in
-      [Norn.Hmc.init: the density returned shape [4; 8] for a position of 4
-       chains; a density returns one log density per chain, shape [4]]. With
-      several chains it evaluates [lp] again on chain 0 alone and on chain 1
-      alone, and raises naming the row that differs from its chain's alone. *)
+      naming it, or if [lp] returns other than a 0-d tensor, as
+      {!Nuts.init} does. *)
 
   val step :
     ('u, 'd) Nx.Ptree.t ->
@@ -1822,8 +1833,7 @@ module Ensemble : sig
       into [ensembles] ensembles of equal size, if an ensemble has fewer walkers
       than twice a walker's float elements, if a tensor of [start] is not of a
       float dtype, naming its path, if [lp] is NaN, [+inf] or [-inf] at a
-      walker, naming it, or if [lp] does not return one log density per walker,
-      each read from its own row as {!Nuts.init} checks it. *)
+      walker, naming it, or if [lp] returns other than a 0-d tensor. *)
 
   val step :
     ('u, 'd) Nx.Ptree.t ->
@@ -1899,9 +1909,9 @@ module Evidence : sig
     ('u -> (float, 'f, 'd) Nx.t) ->
     ('u, 'f, 'd) t ->
     (float, 'f, 'd) Nx.t * (float, 'f, 'd) Nx.t
-  (** [expectation u f z] is the posterior expectation of [f], a map of one draw
-      to a tensor, under [z]'s {!sample}, and its standard error, element by
-      element. [f] runs under {!Rune.val-vmap}, once for all draws.
+  (** [expectation u f z] is the posterior expectation of [f], a map of one
+      point to a tensor, under [z]'s {!sample}, and its standard error, element
+      by element. [f] runs under {!Rune.val-vmap}, once for all draws.
 
       The error starts from a standard deviation. For tempering it is the
       variance between [M] chains, with its factor [M / (M - 1)]. For nested
@@ -2054,9 +2064,8 @@ module Nested : sig
 
       Raises [Invalid_argument] if [batch < 1] or [batch >= n], [budget < 1],
       [tolerance] is not positive, [live] holds no tensor or float tensors of
-      two dtypes, or if a density does not return one log density per point,
-      each read from its own row as {!Nuts.init} checks it, or is NaN or [+inf]
-      at a point. *)
+      two dtypes, or if a density returns other than a 0-d tensor or is NaN or
+      [+inf] at a point. *)
 
   val step :
     ('u, 'd) Nx.Ptree.t ->
@@ -2210,9 +2219,9 @@ module Smc : sig
 
       Raises [Invalid_argument] if [resampled] does not divide [N] into chains
       of two states or more, [start] holds no tensor or float tensors of two
-      dtypes, or if a density does not return one log density per particle, each
-      read from its own row as {!Nuts.init} checks it, or is NaN or [+inf] at a
-      particle, or if the likelihood is [-inf] at every particle. *)
+      dtypes, or if a density returns other than a 0-d tensor or is NaN or
+      [+inf] at a particle, or if the likelihood is [-inf] at every particle.
+      Under {!run} a refusal names [Norn.Smc.init]. *)
 
   val step :
     ('u, 'd) Nx.Ptree.t ->

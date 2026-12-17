@@ -4,9 +4,12 @@
   ---------------------------------------------------------------------------*)
 
 (* Models whose evidence is known in closed form, for the evidence laws: a prior
-   and a likelihood over positions of rows, prior draws, and ln Z. *)
+   and a likelihood of one point, prior draws, and ln Z. *)
 
 let f64 = Nx.scalar Nx.float64
+
+(* [at_points f x] is the density [f] at each point of [x], by a map. *)
+let at_points f x = Rune.vmap Nx.Ptree.(tensor @-> returns tensor) f x
 
 type model = {
   name : string;
@@ -16,26 +19,22 @@ type model = {
   log_z : float;
 }
 
-let rows x = (Nx.shape x).(0)
-
 (* A uniform prior on the cube [-5, 5]^d. *)
 let cube d =
   let log_volume = float_of_int d *. Float.log 10. in
   let prior x =
-    let inside = Nx.all ~axes:[ 1 ] (Nx.less_equal (Nx.abs x) (f64 5.)) in
-    Nx.where inside
-      (Nx.full Nx.float64 [| rows x |] (-.log_volume))
-      (Nx.full Nx.float64 [| rows x |] Float.neg_infinity)
+    let inside = Nx.all (Nx.less_equal (Nx.abs x) (f64 5.)) in
+    Nx.where inside (f64 (-.log_volume)) (f64 Float.neg_infinity)
   in
   let draw k n =
     Nx.mul_s (Nx.sub_s (Nx.Rng.uniform ~key:k Nx.float64 [| n; d |]) 0.5) 10.
   in
   (prior, draw, log_volume)
 
-(* [normal_at x mu sigma] is the log density of N(mu, sigma² I) at each row. *)
+(* [normal_at x mu sigma] is the log density of N(mu, sigma² I) at [x]. *)
 let normal_at x mu sigma =
-  let d = float_of_int (Nx.shape x).(1) in
-  let r = Nx.sum ~axes:[ 1 ] (Nx.square (Nx.sub x mu)) in
+  let d = float_of_int (Nx.shape x).(0) in
+  let r = Nx.sum (Nx.square (Nx.sub x mu)) in
   Nx.sub_s
     (Nx.mul_s r (-0.5 /. (sigma *. sigma)))
     (d *. (Float.log sigma +. (0.5 *. Float.log (2. *. Float.pi))))
@@ -77,22 +76,20 @@ let mixture =
    normal cut to [-4, 4]. A slice move follows its curved ridge slowly, so a
    replacement stays correlated with the point it starts from. *)
 let banana =
-  let lo = Nx.create Nx.float64 [| 1; 2 |] [| -4.; -2. |]
-  and hi = Nx.create Nx.float64 [| 1; 2 |] [| 4.; 18. |] in
+  let lo = Nx.create Nx.float64 [| 2 |] [| -4.; -2. |]
+  and hi = Nx.create Nx.float64 [| 2 |] [| 4.; 18. |] in
   let log_volume = Float.log 160. in
   let prior x =
     let inside =
       Nx.logical_and
-        (Nx.all ~axes:[ 1 ] (Nx.greater_equal x lo))
-        (Nx.all ~axes:[ 1 ] (Nx.less_equal x hi))
+        (Nx.all (Nx.greater_equal x lo))
+        (Nx.all (Nx.less_equal x hi))
     in
-    Nx.where inside
-      (Nx.full Nx.float64 [| rows x |] (-.log_volume))
-      (Nx.full Nx.float64 [| rows x |] Float.neg_infinity)
+    Nx.where inside (f64 (-.log_volume)) (f64 Float.neg_infinity)
   in
   let width = 0.1 in
   let likelihood x =
-    let x1 = Nx.slice [ Nx.A; Nx.I 0 ] x and x2 = Nx.slice [ Nx.A; Nx.I 1 ] x in
+    let x1 = Nx.get [ 0 ] x and x2 = Nx.get [ 1 ] x in
     let r = Nx.div_s (Nx.sub x2 (Nx.square x1)) width in
     Nx.sub_s
       (Nx.mul_s (Nx.add (Nx.square x1) (Nx.square r)) (-0.5))
@@ -125,13 +122,13 @@ let conjugate =
     -. (0.5 *. Float.log (m +. 1.))
     -. (0.5 *. m *. Float.log (2. *. Float.pi))
   in
-  let yt = Nx.create Nx.float64 [| 1; Array.length y |] y in
+  let yt = Nx.create Nx.float64 [| Array.length y |] y in
   {
     name = "a conjugate normal";
     prior = (fun x -> normal_at x (Nx.zeros Nx.float64 [| 1 |]) 1.);
     likelihood =
       (fun x ->
-        let r = Nx.sum ~axes:[ 1 ] (Nx.square (Nx.sub yt x)) in
+        let r = Nx.sum (Nx.square (Nx.sub yt x)) in
         Nx.sub_s (Nx.mul_s r (-0.5)) (0.5 *. m *. Float.log (2. *. Float.pi)));
     draw = (fun k n -> Nx.Rng.normal ~key:k Nx.float64 [| n; 1 |]);
     log_z;
@@ -149,9 +146,9 @@ let truncated =
     likelihood =
       (fun x ->
         Nx.where
-          (Nx.all ~axes:[ 1 ] (Nx.less_equal (Nx.abs x) (f64 1.)))
+          (Nx.all (Nx.less_equal (Nx.abs x) (f64 1.)))
           (normal_at x (Nx.zeros Nx.float64 [| 1 |]) sigma)
-          (Nx.full Nx.float64 [| rows x |] Float.neg_infinity));
+          (f64 Float.neg_infinity));
     draw;
     log_z =
       Float.log (1. -. Float.erfc (1. /. (sigma *. Float.sqrt 2.)))
@@ -164,7 +161,7 @@ let constant c =
   {
     name = Printf.sprintf "a constant likelihood of %g" c;
     prior = (fun x -> normal_at x (Nx.zeros Nx.float64 [| 1 |]) 1.);
-    likelihood = (fun x -> Nx.full Nx.float64 [| rows x |] c);
+    likelihood = (fun _ -> f64 c);
     draw = (fun k n -> Nx.Rng.normal ~key:k Nx.float64 [| n; 1 |]);
     log_z = c;
   }
@@ -180,9 +177,9 @@ let indicator =
     likelihood =
       (fun x ->
         Nx.where
-          (Nx.all ~axes:[ 1 ] (Nx.less_equal (Nx.abs x) (f64 1.)))
-          (Nx.zeros Nx.float64 [| rows x |])
-          (Nx.full Nx.float64 [| rows x |] Float.neg_infinity));
+          (Nx.all (Nx.less_equal (Nx.abs x) (f64 1.)))
+          (f64 0.)
+          (f64 Float.neg_infinity));
     draw;
     log_z = Float.log 2. -. log_volume;
   }

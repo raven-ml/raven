@@ -42,7 +42,8 @@ let momentum u keys like =
 let kinetic u like p = Nx.mul_s (Rows.dot u like p p) 0.5
 let max_energy_error = 1000.
 
-let leapfrog context u lp_z running h s =
+(* [eval z] is the log density at the rows [z] and its gradient in them. *)
+let leapfrog context u eval running h s =
   let finite = ref running in
   let kick h s = { s with p = Rows.axpy u h s.g s.p } in
   let drift h p =
@@ -50,7 +51,7 @@ let leapfrog context u lp_z running h s =
     let ok = Rows.finite u z in
     finite := ok;
     let z = Rows.choose u (Nx.logical_and running ok) z s.z in
-    let lp, g = Rows.evaluate u lp_z z in
+    let lp, g = eval z in
     Rows.check_range context lp;
     { z; p = p.p; g; lp }
   in
@@ -60,7 +61,8 @@ let leapfrog context u lp_z running h s =
 (* The acceptance a step-size search aims for, Stan's. *)
 let search_acceptance = 0.8
 
-let search (type f) context u lp_z ~reduce keys start (eps : (float, f, 'd) Nx.t) =
+let search (type f) context u eval ~reduce keys start
+    (eps : (float, f, 'd) Nx.t) =
   let on = Nx.beside eps in
   let c = (Nx.shape start.lp).(0) in
   let all = Nx.ones_at on Nx.bool [| c |] in
@@ -74,7 +76,7 @@ let search (type f) context u lp_z ~reduce keys start (eps : (float, f, 'd) Nx.t
     in
     let p = momentum u keys start.z in
     let h = Nx.broadcast_to [| c |] eps in
-    let leaf, _ = leapfrog context u lp_z all h { start with p } in
+    let leaf, _ = leapfrog context u eval all h { start with p } in
     let d =
       Nx.sub
         (Nx.sub (kinetic u h p) start.lp)
@@ -111,7 +113,15 @@ let search (type f) context u lp_z ~reduce keys start (eps : (float, f, 'd) Nx.t
    ([Gaussian.flat]); the density and the positions keep their structure, [x]
    the template whose structure a row takes back. *)
 
-let rows_density u lp f x z = lp (Rows.unravel u x (Gaussian.color_flat f z))
+(* [whitened context u lp f x z] is the density [lp] at the whitened rows [z]
+   and its gradient in them: [lp] is evaluated at the coloured points, where
+   it reads one point, and the gradient pulled back through the colouring, as
+   {!enter} pulls back a start's. *)
+let whitened context u lp f x z =
+  let l, g =
+    Rows.evaluate context u lp (Rows.unravel u x (Gaussian.color_flat f z))
+  in
+  (l, Gaussian.pull f (Rows.ravel u l g))
 
 let enter u f x lp grad =
   let z = Gaussian.whiten_flat f (Rows.ravel u lp x) in
@@ -172,7 +182,7 @@ let transition (type f) context u lp k g ~step_size:eps ~length x
   let on = Nx.beside lp0 in
   let keys = chain_keys k c in
   let f = Gaussian.flat u x g in
-  let lp_z = rows_density u lp f x in
+  let eval = whitened context u lp f x in
   let { z = z0; g = g0; _ } = enter u f x lp0 grad in
   let rows = P.tensor in
   let p0 = momentum rows keys z0 in
@@ -190,7 +200,7 @@ let transition (type f) context u lp k g ~step_size:eps ~length x
     Nx.where (Nx.isnan d) (Nx.scalar_like d Float.infinity) d
   in
   let step t =
-    let leaf, finite = leapfrog context rows lp_z t.running h t.at in
+    let leaf, finite = leapfrog context rows eval t.running h t.at in
     let diverged =
       Nx.logical_and t.running
         (Nx.logical_or (Nx.logical_not finite)

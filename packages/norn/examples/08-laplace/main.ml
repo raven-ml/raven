@@ -13,7 +13,7 @@ let t = Nx.Ptree.tensor
 (* Three counts, each Poisson with its own log rate u_i ~ N(0, 3). *)
 let counts = Nx.create f64 [| 3 |] [| 2.; 15.; 120. |]
 
-(* The log posterior of one position [3], up to a constant. *)
+(* The log posterior at a point of shape [3], up to a constant. *)
 let log_posterior u =
   let prior = Nx.div_s (Nx.square u) (-18.) in
   Nx.sum (Nx.add prior (Nx.sub (Nx.mul counts u) (Nx.exp u)))
@@ -42,17 +42,17 @@ let () =
   let x = Norn.Gaussian.sample t (Nx.Rng.key 0) ~n:4000 laplace in
   Format.printf "draws' sd  %a@." Nx.pp (Nx.std ~axes:[ 0 ] x);
   Format.printf "log density at the mode %a@." Nx.pp
-    (Norn.Gaussian.log_density t laplace (Nx.reshape [| 1; 3 |] mode));
+    (Norn.Gaussian.log_density t laplace mode);
 
   (* The approximation as NUTS's geometry: sampling starts already
      preconditioned, so a short warmup suffices. *)
   let chains = 4 in
-  (* A density over chains maps the one-position density over axis 0. *)
-  let lp = Rune.vmap' log_posterior in
   let start = Norn.Gaussian.sample t (Nx.Rng.key 1) ~n:chains laplace in
-  let s = Norn.Nuts.init t ~geometry:laplace lp start in
-  let s = Norn.Nuts.warmup t lp (Nx.Rng.key 2) ~steps:50 s in
-  let _, draws, stats = Norn.Nuts.sample t lp (Nx.Rng.key 2) ~draws:200 s in
+  let s = Norn.Nuts.init t ~geometry:laplace log_posterior start in
+  let s = Norn.Nuts.warmup t log_posterior (Nx.Rng.key 2) ~steps:50 s in
+  let _, draws, stats =
+    Norn.Nuts.sample t log_posterior (Nx.Rng.key 2) ~draws:200 s
+  in
   (* The first rate's posterior is skewed, which the Gaussian misses. *)
   Format.printf "NUTS sd    %a@." Nx.pp
     (Nx.std ~axes:[ 0; 1 ] (draws :> Nx.host Nx.float64_t));

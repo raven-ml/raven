@@ -107,7 +107,7 @@ let bounds u lp like p (z, eps) =
   let _, g, l =
     Rune.value_and_grad_aux P.tensor P.tensor
       (fun x ->
-        let l = Rows.at_rows u lp rows x in
+        let l = Rows.at_rows context u lp rows x in
         (Nx.sum l, l))
       x
   in
@@ -205,8 +205,8 @@ let vi u ?(rank = 0) ?(draws = 1) ~steps lp k start =
   Rows.check_dtypes context u start;
   let d = Rows.elements u c start in
   if d = 0 then invalid_argf "%s: the position has no float element" context;
-  let l0, g0 = Rows.evaluate u lp start in
-  Rows.check_density context u lp start l0;
+  let l0, g0 = Rows.evaluate context u lp start in
+  Rows.check_range context l0;
   Nx.check P.tensor
     (Nx.logical_and (Nx.isfinite l0) (Rows.finite u g0))
     (Nx.arange_at (Nx.beside l0) Nx.int32 0 c 1)

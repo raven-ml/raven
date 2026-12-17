@@ -61,10 +61,11 @@ The [examples](../examples/01-distributions/README.md) cover each part on small 
 
 ## What's inside
 
-- **Densities**: a density maps a position, your structure with a leading
-  chain axis, to one log density per chain. `Norn.with_gradient` states a
-  density's gradient when rune cannot compute it, such as an adjoint
-  solver's.
+- **Densities**: a density gives the log density, a 0-d tensor, of one
+  point, a value of your structure. Norn maps it over its chains, and many
+  independent problems are a `Rune.vmap` around a whole run.
+  `Norn.with_gradient` states a density's gradient when rune cannot compute
+  it, such as an adjoint solver's.
 - **Distributions**: `Dist` has continuous, discrete and vector families
   (normal to Student's t, gamma, beta, von Mises, Dirichlet, multivariate
   normal, LKJ Cholesky factors, Poisson, negative binomial, categorical),
@@ -78,8 +79,8 @@ The [examples](../examples/01-distributions/README.md) cover each part on small 
 - **Samplers**: `Nuts` runs the No-U-Turn sampler with a step size and
   geometry per chain, tuned in warmup; `Hmc` shares one step size, a tuned
   trajectory length and one geometry across chains; `Ensemble` uses the
-  stretch move and needs no gradient. Each evaluates the density on many
-  chains at once.
+  stretch move and needs no gradient. Each runs many chains in lock step,
+  from a start whose tensors have a leading chain axis.
 - **Evidence**: `Nested` (nested sampling with slice moves) and `Smc`
   (tempered sequential Monte Carlo with Hamiltonian or slice moves) estimate
   the log evidence with a standard error, and give weighted posterior draws

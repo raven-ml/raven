@@ -8,14 +8,14 @@
 let f64 = Nx.float64
 let t = Nx.Ptree.tensor
 
-(* A Gaussian in two dimensions with correlation 0.95 and scales 1 and 3, over
-   positions of shape [chains; 2]. *)
+(* A Gaussian in two dimensions with correlation 0.95 and scales 1 and 3, at a
+   point of shape [2]. *)
 let rho = 0.95
 let scales = Nx.create f64 [| 2 |] [| 1.; 3. |]
 
 let log_density x =
   let z = Nx.div x scales in
-  let a = Nx.slice [ Nx.A; Nx.I 0 ] z and b = Nx.slice [ Nx.A; Nx.I 1 ] z in
+  let a = Nx.get [ 0 ] z and b = Nx.get [ 1 ] z in
   let q =
     Nx.sub
       (Nx.add (Nx.square a) (Nx.square b))

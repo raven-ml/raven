@@ -37,7 +37,7 @@ let temper ?move m =
 (* [bad f v x] is [f x] with [v] where the position is above 0. *)
 let bad f v x =
   let l = f x in
-  Nx.where (Nx.greater_s (Nx.reshape [| -1 |] x) 0.) (Nx.full_like l v) l
+  Nx.where (Nx.greater_s (Nx.get [ 0 ] x) 0.) (Nx.full_like l v) l
 
 (* The conjugate model's prior and likelihood, one of them NaN or +inf above
    0. *)
@@ -94,22 +94,14 @@ let init_tests =
         (fun (n, resampled) ->
           raises_match (Exn.invalid_arg ~sub:"Norn.Smc.init") (fun () ->
               start ?resampled conjugate n));
-      cases
-        "a density is refused that does not return one log density per particle"
+      cases "a density is refused that returns other than a 0-d tensor"
         ~id:fst
         [
-          ( "one value for all particles",
-            fun x -> Nx.sum (conjugate.likelihood x) );
-          ( "centred on the particles' mean",
-            fun x -> conjugate.likelihood (Nx.sub x (Nx.mean ~axes:[ 0 ] x)) );
-          ( "normalised by the particles' largest",
+          ("shape [1]", fun x -> Nx.reshape [| 1 |] (conjugate.likelihood x));
+          ( "shape [2]",
             fun x ->
               let l = conjugate.likelihood x in
-              Nx.sub l (Nx.max l) );
-          ( "centred on the particles' median",
-            fun x ->
-              conjugate.likelihood (Nx.sub x (Nx.quantile ~axis:0 [| 0.5 |] x))
-          );
+              Nx.stack [ l; l ] );
         ]
         (fun (_, likelihood) ->
           raises_match (Exn.invalid_arg ~sub:"Norn.Smc.init") (fun () ->
@@ -123,9 +115,7 @@ let init_tests =
               Norn.Smc.init t ~prior ~likelihood
                 (conjugate.draw (Nx.Rng.key 2) 100)));
       test "a likelihood of 0 at every particle is refused" (fun () ->
-          let likelihood x =
-            Nx.full Nx.float64 [| (Nx.shape x).(0) |] Float.neg_infinity
-          in
+          let likelihood _ = Nx.scalar Nx.float64 Float.neg_infinity in
           raises_match (Exn.invalid_arg ~sub:"Norn.Smc.init") (fun () ->
               Norn.Smc.init t ~prior:conjugate.prior ~likelihood
                 (conjugate.draw (Nx.Rng.key 2) 100)));
@@ -135,13 +125,13 @@ let init_tests =
           let top = Nx.item [] (Nx.max start) in
           let likelihood x =
             Nx.where
-              (Nx.greater_equal_s (Nx.reshape [| -1 |] x) top)
-              (Nx.zeros Nx.float64 [| (Nx.shape x).(0) |])
-              (Nx.full Nx.float64 [| (Nx.shape x).(0) |] Float.neg_infinity)
+              (Nx.greater_equal_s (Nx.get [ 0 ] x) top)
+              (Nx.scalar Nx.float64 0.)
+              (Nx.scalar Nx.float64 Float.neg_infinity)
           in
           ignore (Norn.Smc.init t ~prior:conjugate.prior ~likelihood start));
       test "a start that holds no tensor is refused" (fun () ->
-          let none () = Nx.zeros Nx.float64 [| 1 |] in
+          let none () = Nx.scalar Nx.float64 0. in
           raises_match (Exn.invalid_arg ~sub:"Norn.Smc.init") (fun () ->
               Norn.Smc.init Nx.Ptree.unit ~prior:none ~likelihood:none ()));
       test "a start of float tensors of two dtypes is refused" (fun () ->
@@ -150,8 +140,8 @@ let init_tests =
           let density (a, b) =
             Nx.neg
               (Nx.add
-                 (Nx.sum ~axes:[ 1 ] (Nx.square (Nx.cast Nx.float64 a)))
-                 (Nx.sum ~axes:[ 1 ] (Nx.square b)))
+                 (Nx.sum (Nx.square (Nx.cast Nx.float64 a)))
+                 (Nx.sum (Nx.square b)))
           in
           let x =
             (Nx.ones Nx.float32 [| 12; 1 |], Nx.ones Nx.float64 [| 12; 2 |])
@@ -186,11 +176,18 @@ let keeps_half s s' =
     at_most float_exact ~than:half (ess (beta' *. (1. +. 2e-3)))
   end
 
-(* [counted rows f] is [f] recording in [rows] the leading axis of every
-   position it reads. *)
+(* [counted rows f] is the density [f] run as a callback: under a map it
+   receives every point of an evaluation on one leading axis, whose length it
+   records in [rows]. A callback has no derivative, so only slice moves run
+   it. *)
 let counted rows f x =
-  rows := (Nx.shape x).(0) :: !rows;
-  f x
+  let mapped xs =
+    rows := (Nx.shape xs).(0) :: !rows;
+    Rune.vmap Nx.Ptree.(tensor @-> returns tensor) f xs
+  in
+  Rune.callback ~lanes:mapped
+    Nx.Ptree.(tensor @-> returns tensor)
+    ~like:(Nx.scalar Nx.float64 0.) f x
 
 let step_tests =
   group "step"
@@ -203,18 +200,31 @@ let step_tests =
           let s1 = step m (Nx.Rng.key 3) s0 in
           keeps_half s0 s1;
           keeps_half s1 (step m (Nx.Rng.key 4) s1));
+      (* A Hamiltonian move differentiates the densities: [with_gradient]
+         gives the callback's gradient, so the callback is never
+         differentiated. Its leapfrogs evaluate the M chains; the states' prior
+         and likelihood, under the map over the P - 1 = N / M - 1 moves, reach
+         the callback as (P - 1) M = N - M rows. A slice move's states carry
+         theirs. *)
       cases "the densities are evaluated on the M chains of a move"
         ~id:(function Norn.Smc.Hmc -> "Hmc" | Slice -> "Slice")
         [ Norn.Smc.Hmc; Slice ]
         (fun move ->
           let s = start ~move conjugate 100 in
           let rows = ref [] in
+          let counted f =
+            Norn.with_gradient t (fun x ->
+                (counted rows f x, Rune.grad t f x))
+          in
           ignore
-            (Norn.Smc.step t
-               ~prior:(counted rows conjugate.prior)
-               ~likelihood:(counted rows conjugate.likelihood)
+            (Norn.Smc.step t ~prior:(counted conjugate.prior)
+               ~likelihood:(counted conjugate.likelihood)
                (Nx.Rng.key 3) s);
-          equal (list int) [ s.resampled ] (List.sort_uniq compare !rows));
+          let m = s.resampled in
+          let expected =
+            match move with Norn.Smc.Hmc -> [ m; 100 - m ] | Slice -> [ m ]
+          in
+          equal (list int) expected (List.sort_uniq compare !rows));
       test "a step draws from its key alone" (fun () ->
           let s = start conjugate 100 in
           let particles k =
@@ -234,7 +244,7 @@ let step_tests =
       (* On a flat density a trajectory keeps its energy, so every move is
          accepted: [log ε] gains [1 - 0.8], within an ulp of 0.2. *)
       test "at an acceptance of 1, log ε gains 0.2" (fun () ->
-          let flat x = Nx.zeros Nx.float64 [| (Nx.shape x).(0) |] in
+          let flat _ = Nx.scalar Nx.float64 0. in
           let s =
             Norn.Smc.step t ~prior:flat ~likelihood:flat (Nx.Rng.key 3)
               (Norn.Smc.init t ~prior:flat ~likelihood:flat
@@ -285,7 +295,7 @@ let step_tests =
 let tempered_information m s =
   let z = Norn.Smc.evidence s in
   let beta = match Norn.Evidence.stop z with Temperature b -> b | _ -> 1. in
-  let l = m.likelihood (Norn.Evidence.sample z).values in
+  let l = at_points m.likelihood (Norn.Evidence.sample z).values in
   let expected =
     if beta = 0. then 0. else (beta *. Nx.item [] (Nx.mean l)) -. ln_z z
   in
@@ -511,7 +521,7 @@ let run_tests =
           let likelihood x =
             Rune.callback
               Nx.Ptree.(tensor @-> returns tensor)
-              ~like:(Nx.zeros Nx.float64 [| (Nx.shape x).(0) |])
+              ~like:(Nx.scalar Nx.float64 0.)
               conjugate.likelihood x
           in
           let run move =

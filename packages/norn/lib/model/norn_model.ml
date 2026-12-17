@@ -701,103 +701,71 @@ let check_data context m y =
     expected;
   Array.map snd ys
 
-(* [check_shapes context what m ~lead x] refuses latent tensors [x] whose shapes
-   are not the sites' [shape l], after [lead] leading axes of one length. *)
-let check_shapes context what m ~lead shape x =
-  let refuse at s expected chains =
-    if lead = 0 then
-      invalid_argf
-        "%s: the %s do not match the model: at %s, %s of shape [%s], the \
-         site's [%s]"
-        context what at what (shape_string s) (shape_string expected)
-    else
-      invalid_argf
-        "%s: the position does not match the model: at %s, %s of shape [%s], a \
-         position of %d chains has [%s]"
-        context at what (shape_string s) chains (shape_string expected)
-  in
+(* [check_shapes context what m shape x] refuses latent tensors [x] whose shapes
+   are not the sites' [shape l]. *)
+let check_shapes context what m shape x =
   let xs = leaves m.latent x in
-  let first = ref None in
   Array.iter
     (fun l ->
       if l.site.role <> Observed then begin
         let path, t = xs.(l.leaf) in
         let s = packed_shape t in
-        let prefix =
-          if lead = 0 then [||]
-          else
-            match !first with
-            | Some p -> p
-            | None ->
-                let p = Array.sub s 0 (min lead (Array.length s)) in
-                first := Some p;
-                p
-        in
-        let expected = Array.append prefix (shape l) in
-        let chains = if Array.length prefix > 0 then prefix.(0) else 0 in
-        if s <> expected then refuse (site_name "p" path) s expected chains
+        if s <> shape l then
+          invalid_argf
+            "%s: the %s do not match the model: at %s, %s of shape [%s], the \
+             site's [%s]"
+            context what (site_name "p" path) what (shape_string s)
+            (shape_string (shape l))
       end)
     m.sites
 
-let check_coords context m ~lead c =
-  check_shapes context "coordinates" m ~lead (fun l -> l.coord_shape) c
+let check_coords context m c =
+  check_shapes context "coordinates" m (fun l -> l.coord_shape) c
 
-(* [batched m context f] is [f] mapped over the chain axis of positions. *)
-let batched m context f c =
-  check_coords context m ~lead:1 c;
-  Rune.vmap
-    Nx.Ptree.(m.latent @-> returns tensor)
-    (fun c -> f (Coords (Array.map snd (leaves m.latent c))))
-    c
+(* [at_point m context f c] is [f] at the coordinates [c] of one point. *)
+let at_point m context f c =
+  check_coords context m c;
+  f (Coords (Array.map snd (leaves m.latent c)))
 
 let log_density m y =
   let context = "Norn_model.log_density" in
   let ys = check_data context m y in
-  batched m context (fun c ->
+  at_point m context (fun c ->
       (score ~record:Terms m context Total all_parts c (Some ys)).total)
 
 let log_prior m y =
   let context = "Norn_model.log_prior" in
   let ys = check_data context m y in
   let parts = { prior = true; jacobian = true; likelihood = false } in
-  batched m context (fun c ->
+  at_point m context (fun c ->
       (score ~record:Terms m context Total parts c (Some ys)).total)
 
 let log_likelihood m y =
   let context = "Norn_model.log_likelihood" in
   let ys = check_data context m y in
   let parts = { prior = false; jacobian = false; likelihood = true } in
-  batched m context (fun c ->
+  at_point m context (fun c ->
       (score ~record:Terms m context Total parts c (Some ys)).total)
 
 let terms m y c =
   let context = "Norn_model.terms" in
   let ys = check_data context m y in
-  check_coords context m ~lead:1 c;
   let names = Array.to_list (Array.map (fun l -> l.site.name) m.sites) in
-  let sites, factors =
-    Rune.vmap
-      Nx.Ptree.(m.latent @-> returns (pair (list tensor) tensor))
-      (fun c ->
-        let s =
-          score ~record:Terms m context Total all_parts
-            (Coords (Array.map snd (leaves m.latent c)))
-            (Some ys)
-        in
-        let term name =
-          match List.find_opt (fun t -> t.name = name) s.terms with
-          | Some t -> t.value
-          | None -> Nx.zeros_at m.at m.dtype [||]
-        in
-        let factors =
-          match s.factors with
-          | Some f -> f
-          | None -> Nx.zeros_at m.at m.dtype [||]
-        in
-        (List.map term names, factors))
-      c
-  in
-  (List.combine names sites, factors)
+  at_point m context
+    (fun c ->
+      let s = score ~record:Terms m context Total all_parts c (Some ys) in
+      let term name =
+        match List.find_opt (fun t -> t.name = name) s.terms with
+        | Some t -> t.value
+        | None -> Nx.zeros_at m.at m.dtype [||]
+      in
+      let factors =
+        match s.factors with
+        | Some f -> f
+        | None -> Nx.zeros_at m.at m.dtype [||]
+      in
+      (List.map (fun n -> (n, term n)) names, factors))
+    c
 
 (* One instance's interpreters refuse a parameter outside its domain. *)
 let refuse context =
@@ -889,7 +857,7 @@ let predict m k p =
 
 let constrain m c =
   let context = "Norn_model.constrain" in
-  check_coords context m ~lead:0 c;
+  check_coords context m c;
   let cs = Array.map snd (leaves m.latent c) in
   let answer i l d =
     match (l.site.role, fixed_of m i) with
@@ -902,7 +870,7 @@ let constrain m c =
 
 let unconstrain m p =
   let context = "Norn_model.unconstrain" in
-  check_shapes context "values" m ~lead:0 (fun l -> l.site.shape) p;
+  check_shapes context "values" m (fun l -> l.site.shape) p;
   let vs = Array.map snd (leaves m.latent p) in
   let us = Array.copy vs in
   let answer i l d =
@@ -1069,7 +1037,9 @@ let init ?(from = Init.Uniform) m y ~chains k =
       | Init.Uniform -> jitter k centre 2.
       | Init.Near _ -> jitter k centre 0.1
     in
-    let finite = Nx.isfinite (lp cands) in
+    let finite =
+      Nx.isfinite (Rune.vmap Nx.Ptree.(m.latent @-> returns tensor) lp cands)
+    in
     (* The last candidate's terms explain a refusal. *)
     let last =
       Nx.Ptree.map m.latent

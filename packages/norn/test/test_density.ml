@@ -22,17 +22,22 @@ let pos : (Nx.host Nx.float64_t pos, Nx.host) Nx.Ptree.t =
 
 let floats x = Nx.to_array x
 
-(* Three chains: [a] of shape [3], [b] of shape [3; 2]. *)
+(* A point: [a] of shape [], [b] of shape [2]. *)
 let x0 =
+  {
+    a = Nx.scalar Nx.float64 0.5;
+    b = Nx.create Nx.float64 [| 2 |] [| 1.; 2. |];
+  }
+
+(* Three points, the rows of a position. *)
+let xs =
   {
     a = Nx.create Nx.float64 [| 3 |] [| 0.5; -1.; 2. |];
     b = Nx.create Nx.float64 [| 3; 2 |] [| 1.; 2.; -0.5; 0.25; 3.; -2. |];
   }
 
-(* A quadratic whose gradient the test states by hand, rows independent. *)
-let value x =
-  Nx.add (Nx.square x.a) (Nx.sum ~axes:[ 1 ] (Nx.mul_s (Nx.square x.b) 0.5))
-
+(* A quadratic whose gradient the test states by hand. *)
+let value x = Nx.add (Nx.square x.a) (Nx.sum (Nx.mul_s (Nx.square x.b) 0.5))
 let gradient x = { a = Nx.mul_s x.a 2.; b = x.b }
 
 (* The stated gradient is deliberately not the true one, so the test sees which
@@ -40,83 +45,80 @@ let gradient x = { a = Nx.mul_s x.a 2.; b = x.b }
 let stated x = { a = Nx.mul_s x.a 3.; b = Nx.neg x.b }
 let density = Norn.with_gradient pos (fun x -> (value x, stated x))
 
-(* A density whose function reads its argument: [value x] plus the first chain's
-   [a], [0.5] at [x0], and the true gradient. *)
+(* A density whose function reads its argument's value. *)
 let reads =
   Norn.with_gradient pos (fun x ->
-      let first = Nx.item [ 0 ] x.a in
-      (Nx.add_s (value x) first, gradient x))
+      (Nx.add_s (value x) (Nx.item [] x.a), gradient x))
 
 let with_gradient =
   group "with_gradient"
     [
       test "the density's value is the function's" (fun () ->
           equal (array float_exact) (floats (value x0)) (floats (density x0)));
-      test "the gradient of the summed density is the stated gradient"
-        (fun () ->
-          let g = Rune.grad pos (fun x -> Nx.sum (density x)) x0 in
+      test "the density's gradient is the stated gradient" (fun () ->
+          let g = Rune.grad pos density x0 in
           let s = stated x0 in
           equal (array float_exact) (floats s.a) (floats g.a);
           equal (array float_exact) (floats s.b) (floats g.b));
-      test "a tangent moves each chain by its rows' inner product" (fun () ->
+      (* Three products summed: within [2 ε] of their magnitudes. *)
+      test "a tangent moves the density by the gradient's inner product"
+        (fun () ->
           let dx =
             {
-              a = Nx.create Nx.float64 [| 3 |] [| 1.; 0.; -1. |];
-              b = Nx.ones Nx.float64 [| 3; 2 |];
+              a = Nx.scalar Nx.float64 (-1.);
+              b = Nx.ones Nx.float64 [| 2 |];
             }
           in
           let _, dy = Rune.jvp pos Nx.Ptree.tensor density x0 dx in
           let s = stated x0 in
-          let expected =
-            Array.init 3 (fun i ->
-                (Nx.item [ i ] s.a *. Nx.item [ i ] dx.a)
-                +. Nx.item [ i; 0 ] s.b
-                +. Nx.item [ i; 1 ] s.b)
+          let product i = Nx.item [ i ] s.b *. Nx.item [ i ] dx.b in
+          let terms =
+            [ Nx.item [] s.a *. Nx.item [] dx.a; product 0; product 1 ]
           in
-          (* three products summed: within [2 ε] of their magnitudes *)
-          let scale =
-            Array.init 3 (fun i ->
-                Float.abs (Nx.item [ i ] s.a *. Nx.item [ i ] dx.a)
-                +. Float.abs (Nx.item [ i; 0 ] s.b)
-                +. Float.abs (Nx.item [ i; 1 ] s.b))
+          let scale = List.fold_left (fun a t -> a +. Float.abs t) 0. terms in
+          equal
+            (float (2. *. epsilon_float *. scale))
+            (List.fold_left ( +. ) 0. terms)
+            (Nx.item [] dy));
+      test "under a map each point's gradient is its own" (fun () ->
+          let g =
+            Rune.vmap Nx.Ptree.(pos @-> returns pos) (Rune.grad pos density) xs
           in
-          Array.iteri
-            (fun i e ->
-              equal
-                (float
-                   (Float.max
-                      (2. *. epsilon_float *. scale.(i))
-                      Float.min_float))
-                e
-                (floats dy).(i))
-            expected);
+          let s = stated xs in
+          equal (array float_exact) (floats s.a) (floats g.a);
+          equal (array float_exact) (floats s.b) (floats g.b));
+      (* The samplers differentiate the sum of the mapped densities. *)
+      test "the gradient of the mapped densities' sum is each point's"
+        (fun () ->
+          let total xs =
+            Nx.sum (Rune.vmap Nx.Ptree.(pos @-> returns tensor) density xs)
+          in
+          let g = Rune.grad pos total xs and s = stated xs in
+          equal (array float_exact) (floats s.a) (floats g.a);
+          equal (array float_exact) (floats s.b) (floats g.b));
+      test "a function of another shape is refused" (fun () ->
+          let wide =
+            Norn.with_gradient pos (fun x ->
+                (Nx.reshape [| 1 |] (value x), stated x))
+          in
+          raises_match
+            (Exn.invalid_arg
+               ~sub:
+                 "Norn.with_gradient: the density returned shape [1] at a \
+                  point")
+            (fun () -> Norn.Nuts.init pos wide xs));
       test "a compiled gradient is the eager one" (fun () ->
           Compiled.here ();
-          let grad x = Rune.grad pos (fun x -> Nx.sum (density x)) x in
+          let grad = Rune.grad pos density in
           let compiled = Rune.jit Nx.Ptree.(pos @-> returns pos) grad x0 in
           let eager = grad x0 in
           equal (array float_exact) (floats eager.a) (floats compiled.a);
           equal (array float_exact) (floats eager.b) (floats compiled.b));
-      test "the function reads its argument's values eagerly" (fun () ->
-          equal (array float_exact)
-            (floats (Nx.add_s (value x0) 0.5))
-            (floats (reads x0)));
-      test "the function reads its argument's values under grad" (fun () ->
-          let g = Rune.grad pos (fun x -> Nx.sum (reads x)) x0 in
-          equal (array float_exact) (floats (gradient x0).a) (floats g.a));
-      test "the function reads its argument's values under jvp" (fun () ->
-          let dx =
-            {
-              a = Nx.ones Nx.float64 [| 3 |];
-              b = Nx.zeros Nx.float64 [| 3; 2 |];
-            }
-          in
-          let _, dy = Rune.jvp pos Nx.Ptree.tensor reads x0 dx in
-          equal (array float_exact) (floats (gradient x0).a) (floats dy));
-      test "a read under jit raises" (fun () ->
+      test "a read of a value raises under the algorithms' map" (fun () ->
           raises_match
             (fun e -> Exn.invalid_arg e)
-            (fun () -> Rune.jit Nx.Ptree.(pos @-> returns tensor) reads x0));
+            (fun () ->
+              Rune.vmap Nx.Ptree.(pos @-> returns tensor) reads xs));
     ]
 
 let () = exit (run "Norn.with_gradient" [ with_gradient ])

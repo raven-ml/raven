@@ -40,20 +40,18 @@ let last x = Nx.unsqueeze ~axes:[ -1 ] x
 
 (* [iterates u lp ~history ~steps c start] is the first [steps] iterates of
    L-BFGS of memory [history] on [-lp] from each chain of [start], a position of
-   [c * steps] chains, chain by chain. *)
+   [c * steps] chains, chain by chain: under the map over chains each path
+   holds one point, to which it applies the density. *)
 let iterates u lp ~history ~steps c start =
   let m = Jera.Minimize.lbfgs ~memory:history ~linear:Jera.Linear.dense in
-  let objective y = Nx.neg (Nx.reshape [||] (lp y)) in
-  let path x =
-    let x = P.map u (fun _ t -> Nx.unsqueeze ~axes:[ 0 ] t) x in
-    Jera.Minimize.iterates u m ~steps objective x
-  in
+  let objective y = Nx.neg (lp y) in
+  let path x = Jera.Minimize.iterates u m ~steps objective x in
   let xs = Rune.vmap P.(u @-> returns u) path start in
   P.map u
     (fun _ t ->
       let s = Nx.shape t in
       Nx.reshape
-        (Array.append [| c * steps |] (Array.sub s 3 (Array.length s - 3)))
+        (Array.append [| c * steps |] (Array.sub s 2 (Array.length s - 2)))
         t)
     xs
 
@@ -258,7 +256,7 @@ let elbo u lp start keys ~draws a =
   let template = P.map u (fun _ t -> Nx.repeat ~axis:0 (n * draws) t) start in
   let lp =
     Nx.reshape [| c; n; draws |]
-      (Rows.at_rows u lp template (Nx.reshape [| rows; d |] x))
+      (Rows.at_rows context u lp template (Nx.reshape [| rows; d |] x))
   in
   let e = Nx.mean ~axes:[ -1 ] (Nx.sub lp log_q) in
   let ninf = Nx.scalar_like e Float.neg_infinity in
@@ -276,8 +274,8 @@ let pathfinder u ?(history = 6) ?(elbo_draws = 5) ~steps lp k start =
   Rows.check_dtypes context u start;
   let d = Rows.elements u c start in
   if d = 0 then invalid_argf "%s: the position has no float element" context;
-  let l0, g0 = Rows.evaluate u lp start in
-  Rows.check_density context u lp start l0;
+  let l0, g0 = Rows.evaluate context u lp start in
+  Rows.check_range context l0;
   let finite = Nx.logical_and (Nx.isfinite l0) (Rows.finite u g0) in
   Nx.check P.tensor finite
     (Nx.arange_at (Nx.beside l0) Nx.int32 0 c 1)
@@ -290,7 +288,7 @@ let pathfinder u ?(history = 6) ?(elbo_draws = 5) ~steps lp k start =
   let at = Nx.beside l0 in
   let k = Nx.Rng.place at k in
   let xs = iterates u lp ~history ~steps c start in
-  let lx, gx = Rows.evaluate u lp xs in
+  let lx, gx = Rows.evaluate context u lp xs in
   let flat x = Nx.reshape [| c; steps; d |] (Rows.ravel u lx x) in
   let xs_flat = flat xs and gs = flat gx in
   let alpha, ss, zs, filled = recover ~j:history xs_flat gs in

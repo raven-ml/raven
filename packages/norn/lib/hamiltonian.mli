@@ -35,26 +35,27 @@ val max_energy_error : float
 val leapfrog :
   string ->
   ('u, 'd) Nx.Ptree.t ->
-  ('u -> (float, 'f, 'd) Nx.t) ->
+  ('u -> (float, 'f, 'd) Nx.t * 'u) ->
   'd Nx.bool_t ->
   (float, 'f, 'd) Nx.t ->
   ('u, 'f, 'd) point ->
   ('u, 'f, 'd) point * 'd Nx.bool_t
-(** [leapfrog context u lp_z running h s] is one leapfrog step of [h], one per
-    chain, from [s] with its cached gradient, by one density evaluation, and
+(** [leapfrog context u eval running h s] is one leapfrog step of [h], one
+    per chain, from [s] with its cached gradient, by one evaluation of [eval],
+    the log density and its gradient at each chain's position, and
     whether each chain's step stayed finite. A chain held by [running], or whose
     step left the reals, evaluates the density again at [s]. *)
 
 val search :
   string ->
   ('u, 'd) Nx.Ptree.t ->
-  ('u -> (float, 'f, 'd) Nx.t) ->
+  ('u -> (float, 'f, 'd) Nx.t * 'u) ->
   reduce:((float, 'f, 'd) Nx.t -> (float, 'f, 'd) Nx.t) ->
   'd Nx.Rng.key ->
   ('u, 'f, 'd) point ->
   (float, 'f, 'd) Nx.t ->
   (float, 'f, 'd) Nx.t
-(** [search context u lp_z ~reduce keys start eps] doubles or halves the step
+(** [search context u eval ~reduce keys start eps] doubles or halves the step
     sizes [eps] until [reduce] of the chains' log acceptance of one leapfrog
     step from [start] crosses [log 0.8] (Stan's heuristic). [reduce] maps the
     chains' [[c]] log acceptances to [eps]'s shape. Trial [i]'s momentum of
@@ -62,15 +63,18 @@ val search :
 
 (** {1:rows Whitened rows} *)
 
-val rows_density :
+val whitened :
+  string ->
   ('u, 'd) Nx.Ptree.t ->
   ('u -> (float, 'f, 'd) Nx.t) ->
   ('f, 'd) Gaussian.flat ->
   'u ->
   (float, 'f, 'd) Nx.t ->
-  (float, 'f, 'd) Nx.t
-(** [rows_density u lp f x z] is [lp] at the position of [x]'s structure that
-    the whitened rows [z] stand for under [f]. *)
+  (float, 'f, 'd) Nx.t * (float, 'f, 'd) Nx.t
+(** [whitened context u lp f x z] is the density of one point [lp] at the
+    position of [x]'s structure that the whitened rows [z] stand for under
+    [f], by {!Rows.evaluate}, and its gradient in [z], pulled back through the
+    colouring. *)
 
 val enter :
   ('u, 'd) Nx.Ptree.t ->

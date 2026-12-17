@@ -315,8 +315,8 @@ let merge u init final =
     },
     ok )
 
-let leapfrog lp_z running h s =
-  H.leapfrog "Norn.Nuts.step" P.tensor lp_z running h s
+let leapfrog eval running h s =
+  H.leapfrog "Norn.Nuts.step" P.tensor eval running h s
 
 (* [transition u lp max_depth eps keys geometry s] is one transition from the
    position [s] of each chain. *)
@@ -332,7 +332,7 @@ let transition (type f) u lp max_depth (eps : (float, f, 'd) Nx.t) keys geometry
          (Array.init max_depth (fun l -> Int32.of_int (f l))))
   in
   let f = Gaussian.flat u position geometry in
-  let lp_z = H.rows_density u lp f position in
+  let eval = H.whitened "Norn.Nuts.step" u lp f position in
   let { H.z = z0; g = g0; _ } = H.enter u f position lp0 grad in
   (* The tree's per-chain values lie where the chains do, so that what a step
      computes from them lies where they did. *)
@@ -398,7 +398,7 @@ let transition (type f) u lp max_depth (eps : (float, f, 'd) Nx.t) keys geometry
     let from = choose_point forward ahead t.front t.back in
     let cursor = pick_point fresh from t.cursor in
     let h = Nx.where forward eps (Nx.neg eps) in
-    let leaf, finite = leapfrog lp_z running h cursor in
+    let leaf, finite = leapfrog eval running h cursor in
     let delta = Nx.sub (Nx.sub (kinetic leaf.p) leaf.lp) h0 in
     let delta = Nx.where (Nx.isnan delta) (Nx.scalar_like delta Float.infinity) delta in
     let diverged =
@@ -584,8 +584,8 @@ let init u ?(max_depth = 10) ?(accept = 0.8) ?(rank = 2) ?geometry lp position =
   let c = Rows.count context u position in
   Rows.check_floats context u position;
   Rows.check_dtypes context u position;
-  let l, g = Rows.evaluate u lp position in
-  Rows.check_density context u lp position l;
+  let l, g = Rows.evaluate context u lp position in
+  Rows.check_range context l;
   Rows.check_start context l;
   let dt = Nx.dtype l and on = Nx.beside l in
   let gp = Gaussian.ptree u in
@@ -714,7 +714,7 @@ let init_step_size u lp k (s : (_, _, 'd) state) =
   let c = (Nx.shape s.step_size).(0) in
   let f = Gaussian.flat u s.position s.geometry in
   H.search "Norn.Nuts.warmup" P.tensor
-    (H.rows_density u lp f s.position)
+    (H.whitened "Norn.Nuts.warmup" u lp f s.position)
     ~reduce:Fun.id
     (Nx.Rng.split_batch ~n:c k)
     (H.enter u f s.position s.lp s.grad)

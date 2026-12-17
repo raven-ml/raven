@@ -11,14 +11,12 @@ let f64 = Nx.float64
 let t = Nx.Ptree.tensor
 let s x = Nx.scalar f64 x
 
-(* mu ~ N(0, 1) and five observations y_i ~ N(mu, 1). Positions are [n] values
-   of mu. *)
+(* mu ~ N(0, 1) and five observations y_i ~ N(mu, 1). A point is one value of
+   mu, a 0-d tensor; the live points and particles are [n] of them. *)
 let y = Nx.create f64 [| 5 |] [| 0.8; 1.3; 0.2; 1.9; 1.1 |]
 let prior mu = D.factors (D.normal ~loc:(s 0.) ~scale:(s 1.)) mu
 
-let likelihood mu =
-  let column = Nx.reshape [| -1; 1 |] mu in
-  Nx.sum ~axes:[ 1 ] (D.factors (D.normal ~loc:column ~scale:(s 1.)) y)
+let likelihood mu = Nx.sum (D.factors (D.normal ~loc:mu ~scale:(s 1.)) y)
 
 (* The exact ln Z: y is normal with covariance I + 1 1^T. *)
 let exact =

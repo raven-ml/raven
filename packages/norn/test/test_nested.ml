@@ -25,7 +25,7 @@ let deaths s = Int32.to_int (Nx.item [] s.Norn.Nested.deaths)
 (* [bad f v x] is [f x] with [v] where the position is above 0. *)
 let bad f v x =
   let l = f x in
-  Nx.where (Nx.greater_s (Nx.reshape [| -1 |] x) 0.) (Nx.full_like l v) l
+  Nx.where (Nx.greater_s (Nx.get [ 0 ] x) 0.) (Nx.full_like l v) l
 
 (* [leaves s] is each tensor of the state [s] by its path, as floats. *)
 let leaves s =
@@ -79,21 +79,14 @@ let init_tests =
         ~id:(Printf.sprintf "%g") [ 0.; -1e-3; Float.nan ] (fun tolerance ->
           raises_match (Exn.invalid_arg ~sub:"Norn.Nested.init") (fun () ->
               init ~tolerance conjugate 20));
-      cases
-        "a density is refused that does not return one log density per point"
+      cases "a density is refused that returns other than a 0-d tensor"
         ~id:fst
         [
-          ("one value for all points", fun x -> Nx.sum (conjugate.likelihood x));
-          ( "centred on the points' mean",
-            fun x -> conjugate.likelihood (Nx.sub x (Nx.mean ~axes:[ 0 ] x)) );
-          ( "normalised by the points' largest",
+          ("shape [1]", fun x -> Nx.reshape [| 1 |] (conjugate.likelihood x));
+          ( "shape [2]",
             fun x ->
               let l = conjugate.likelihood x in
-              Nx.sub l (Nx.max l) );
-          ( "centred on the points' median",
-            fun x ->
-              conjugate.likelihood (Nx.sub x (Nx.quantile ~axis:0 [| 0.5 |] x))
-          );
+              Nx.stack [ l; l ] );
         ]
         (fun (_, likelihood) ->
           raises_match (Exn.invalid_arg ~sub:"Norn.Nested.init") (fun () ->
@@ -113,7 +106,7 @@ let init_tests =
               Norn.Nested.init t ~budget ~prior ~likelihood
                 (conjugate.draw (Nx.Rng.key 2) 20)));
       test "live points that hold no tensor are refused" (fun () ->
-          let none () = Nx.zeros Nx.float64 [| 1 |] in
+          let none () = Nx.scalar Nx.float64 0. in
           raises_match (Exn.invalid_arg ~sub:"Norn.Nested.init") (fun () ->
               Norn.Nested.init Nx.Ptree.unit ~budget ~prior:none
                 ~likelihood:none ()));
@@ -123,8 +116,8 @@ let init_tests =
           let density (a, b) =
             Nx.neg
               (Nx.add
-                 (Nx.sum ~axes:[ 1 ] (Nx.square (Nx.cast Nx.float64 a)))
-                 (Nx.sum ~axes:[ 1 ] (Nx.square b)))
+                 (Nx.sum (Nx.square (Nx.cast Nx.float64 a)))
+                 (Nx.sum (Nx.square b)))
           in
           let x =
             (Nx.ones Nx.float32 [| 10; 1 |], Nx.ones Nx.float64 [| 10; 2 |])
@@ -174,11 +167,18 @@ let shrinkage_law =
       equal (array int) ~msg:"points born and live at each death" live
         (Array.init (deaths s) counted))
 
-(* [counted rows f] is [f] recording in [rows] the leading axis of every
-   position it reads. *)
+(* [counted rows f] is the density [f] run as a callback: under a map it
+   receives every point of an evaluation on one leading axis, whose length it
+   records in [rows]. A callback has no derivative, so only slice moves run
+   it. *)
 let counted rows f x =
-  rows := (Nx.shape x).(0) :: !rows;
-  f x
+  let mapped xs =
+    rows := (Nx.shape xs).(0) :: !rows;
+    Rune.vmap Nx.Ptree.(tensor @-> returns tensor) f xs
+  in
+  Rune.callback ~lanes:mapped
+    Nx.Ptree.(tensor @-> returns tensor)
+    ~like:(Nx.scalar Nx.float64 0.) f x
 
 let step_tests =
   group "step"
@@ -291,7 +291,7 @@ let evidence_tests =
           let z = nest conjugate 50 (Nx.Rng.key 4) in
           let w = Norn.Evidence.sample z in
           let p = Nx.to_array (Nx.exp w.log_weights) in
-          let l = Nx.to_array (conjugate.likelihood w.values) in
+          let l = Nx.to_array (at_points conjugate.likelihood w.values) in
           let mean = ref 0. in
           Array.iteri
             (fun i p -> if p > 0. then mean := !mean +. (p *. l.(i)))
@@ -377,9 +377,7 @@ let run_tests =
       test
         "a likelihood 0 at every point spends the budget with all of ln Z left"
         (fun () ->
-          let likelihood x =
-            Nx.full Nx.float64 [| (Nx.shape x).(0) |] Float.neg_infinity
-          in
+          let likelihood _ = Nx.scalar Nx.float64 Float.neg_infinity in
           let z =
             Norn.Nested.run t ~budget:3 ~prior:conjugate.prior ~likelihood
               (Nx.Rng.key 1)

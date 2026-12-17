@@ -138,13 +138,34 @@ let unravel u x m =
 
 (* Densities *)
 
-(* [at_rows u lp like m] is [lp] at the rows [m] on [like]'s structure, [-inf]
-   at a row that is not finite, where [lp] reads zeros instead: a density need
-   not answer outside the reals, and a model's raises there. *)
-let at_rows u lp like m =
+(* [apply context u lp x] is [lp] at each point of the position [x], one value
+   a row, under a map that no code names, so the density reads its point
+   alone. *)
+let check_point context l =
+  if Nx.ndim l <> 0 then
+    invalid_argf
+      "%s: the density returned shape [%s] at a point; a density returns one \
+       log density, shape [], and what it captures is the same at every \
+       point: give each problem's data to a map around the run"
+      context
+      (shape_string (Nx.shape l))
+
+let apply context u lp x =
+  Rune.vmap
+    P.(u @-> returns tensor)
+    (fun x ->
+      let l = lp x in
+      check_point context l;
+      l)
+    x
+
+(* [at_rows context u lp like m] is [lp] at the rows [m] on [like]'s structure,
+   [-inf] at a row that is not finite, where [lp] reads zeros instead: a
+   density need not answer outside the reals, and a model's raises there. *)
+let at_rows context u lp like m =
   let ok = Nx.all ~axes:[ 1 ] (Nx.isfinite m) in
   let safe = Nx.where (Nx.unsqueeze ~axes:[ 1 ] ok) m (Nx.zeros_like m) in
-  let l = lp (unravel u like safe) in
+  let l = apply context u lp (unravel u like safe) in
   Nx.where ok l (Nx.scalar_like l Float.neg_infinity)
 
 let count context u x =
@@ -157,13 +178,14 @@ let count context u x =
   | Some c -> c
   | None -> invalid_argf "%s: the position has no tensor" context
 
-(* [evaluate u lp x] is the density at [x] and its gradient, chain by chain: the
-   gradient of the summed density is each chain's, rows being independent. *)
-let evaluate u lp x =
+(* [evaluate context u lp x] is the density at [x] and its gradient, chain by
+   chain: the gradient of the summed density is each chain's, the rows being
+   independent under the map. *)
+let evaluate context u lp x =
   let _, g, l =
     Rune.value_and_grad_aux u P.tensor
       (fun x ->
-        let l = lp x in
+        let l = apply context u lp x in
         (Nx.sum l, l))
       x
   in
@@ -234,52 +256,3 @@ let check_start context l =
            "%s: the density is -inf at chain %ld; a chain starts where its \
             density is finite"
            context (Nx.item [] chain)))
-
-(* [check_rows context u lp x l] refuses a density whose row 0 or row 1 differs
-   from [lp] of its chain alone. Alone, a chain's read of the others, by
-   position or through what they hold together (their mean, largest, median),
-   reads the chain itself, so such a read moves the row unless the two values
-   happen to agree. A read that leaves rows 0 and 1 alone goes unseen. *)
-let check_rows context u lp x l =
-  let c = (Nx.shape l).(0) in
-  if c > 1 then begin
-    (* The slices read the chain axis whole, on every device chains lie on. *)
-    let whole t = Nx.place (Nx.beside t) t in
-    let row i t = Nx.slice [ Nx.R (i, i + 1) ] (whole t) in
-    (* Equal, [-inf] included, or finite and within 1e-5 relatively. *)
-    let same a b =
-      Nx.logical_or (Nx.equal a b)
-        (Nx.logical_and (Nx.isfinite a)
-           (Nx.less_equal
-              (Nx.abs (Nx.sub a b))
-              (Nx.mul_s (Nx.add_s (Nx.abs a) 1.) 1e-5)))
-    in
-    List.iter
-      (fun i ->
-        let alone = lp (P.map u (fun _ t -> row i t) x) in
-        Nx.check P.unit
-          (Nx.all (same (row i l) (whole alone)))
-          ()
-          (fun _ () ->
-            Invalid_argument
-              (Printf.sprintf
-                 "%s: the density's row %d differs from its chain's alone; a \
-                  chain's log density reads only its own row"
-                 context i)))
-      [ 0; 1 ]
-  end
-
-(* [check_density context u lp l x] refuses a density [lp] whose value [l] at
-   the position [x] of [c] chains is not one log density per chain, finite or
-   [-inf], each read from its own row. *)
-let check_density context u lp x l =
-  let c = count context u x in
-  if Nx.shape l <> [| c |] then
-    invalid_argf
-      "%s: the density returned shape [%s] for a position of %d chains; a \
-       density returns one log density per chain, shape [%d]"
-      context
-      (shape_string (Nx.shape l))
-      c c;
-  check_range context l;
-  check_rows context u lp x l

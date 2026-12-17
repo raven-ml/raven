@@ -131,7 +131,7 @@ let half (type f) u lp e keys walkers j position (lp0 : (float, f, 'd) Nx.t) =
         else t)
       partner x
   in
-  let ly = lp y in
+  let ly = Rows.apply "Norn.Ensemble.step" u lp y in
   Rows.check_range "Norn.Ensemble.step" ~index:(ungrouped P.tensor walkers) ly;
   let d = Rows.elements u (e * m) x in
   let log_ratio =
@@ -170,8 +170,8 @@ let init u ?(ensembles = 1) lp position =
        least twice as many walkers as coordinates"
       context n d;
   Rows.check_floats context u position;
-  let l = lp position in
-  Rows.check_density context u lp position l;
+  let l = Rows.apply context u lp position in
+  Rows.check_range context l;
   Rows.check_start context l;
   {
     position;

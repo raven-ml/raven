@@ -7,8 +7,8 @@
 Runs ensemble_gate.exe for norn's chains, then zeus and emcee on the same
 targets with the same walkers, burn-in and steps. Effective draws are steps
 times walkers over the largest integrated autocorrelation time of the
-coordinates (emcee's estimator, for all three). norn counts every row its
-density is called on.
+coordinates (emcee's estimator, for all three). norn counts every point its
+density is evaluated at.
 
   uv run packages/norn/bench/ensemble_gate.py [DIR]
 

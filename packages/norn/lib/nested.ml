@@ -201,7 +201,8 @@ let step (type f) u ~prior ~likelihood k (s : (_, f, 'd) state) =
   let lp0 = tail lp and aux0 = (tail l, tail r) in
   let g = Adapt.population u dt (Nx.zeros_at on dt [| n - b |]) survivors in
   let eval ks y =
-    let pl = prior y and ll = likelihood y in
+    let pl = Rows.apply context u prior y in
+    let ll = Rows.apply context u likelihood y in
     Rows.check_range context ll;
     let rank =
       Rune.vmap
@@ -289,9 +290,10 @@ let init u ?batch ?(tolerance = 1e-3) ~budget ~prior ~likelihood live =
   if not (tolerance > 0.) then
     invalid_argf "%s: tolerance = %s is not positive" context
       (Rows.number tolerance);
-  let pl = prior live and ll = likelihood live in
-  Rows.check_density context u prior live pl;
-  Rows.check_density context u likelihood live ll;
+  let pl = Rows.apply context u prior live in
+  let ll = Rows.apply context u likelihood live in
+  Rows.check_range context pl;
+  Rows.check_range context ll;
   let dt = Nx.dtype pl and on = Nx.beside pl in
   let cap = budget * batch in
   let dead =

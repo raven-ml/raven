@@ -155,7 +155,8 @@ let resample u k ~n lw x =
 let slice_moves context u ~prior ~likelihood keys g ~m moves tempered x0 pl0 ll0
     =
   let eval _ y =
-    let pl = prior y and ll = likelihood y in
+    let pl = Rows.apply context u prior y in
+    let ll = Rows.apply context u likelihood y in
     Rows.check_range context pl;
     Rows.check_range context ll;
     (tempered pl ll, (pl, ll))
@@ -203,7 +204,7 @@ let gain = 1.
 let hamiltonian_moves context u ~prior ~likelihood keys g moves tempered x0
     ~step_size ~length ~moment ~searched =
   let density x = tempered (prior x) (likelihood x) in
-  let lp0, grad0 = Rows.evaluate u density x0 in
+  let lp0, grad0 = Rows.evaluate context u density x0 in
   Rows.check_range context lp0;
   let log_length = Nx.log length in
   let chees =
@@ -234,8 +235,11 @@ let hamiltonian_moves context u ~prior ~likelihood keys g moves tempered x0
       ~init:((x0, (lp0, grad0)), chees)
       moves
   in
-  (* The states' prior and likelihood, [M] rows per call. *)
-  let at f = Rune.vmap P.(u @-> returns tensor) f xs in
+  (* The states' prior and likelihood, under a map over the moves, each a
+     position of [M] chains. *)
+  let at f =
+    Rune.vmap P.(u @-> returns tensor) (fun x -> Rows.apply context u f x) xs
+  in
   let pls = at prior and lls = at likelihood in
   Rows.check_range context (Nx.reshape [| -1 |] lls);
   let log_eps =
@@ -325,9 +329,10 @@ let init u ?(move = Hmc) ?resampled ~prior ~likelihood start =
       "%s: resampled = %d does not divide %d particles into chains of two or \
        more"
       context resampled n;
-  let pl = prior start and ll = likelihood start in
-  Rows.check_density context u prior start pl;
-  Rows.check_density context u likelihood start ll;
+  let pl = Rows.apply context u prior start in
+  let ll = Rows.apply context u likelihood start in
+  Rows.check_range context pl;
+  Rows.check_range context ll;
   (* With no particle of nonzero likelihood no step has a weight to resample
      by. *)
   Nx.check P.unit

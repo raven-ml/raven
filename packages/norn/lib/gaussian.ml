@@ -332,8 +332,6 @@ let of_precision (type f) u (dtype : (float, f) Nx.dtype) ?low_rank ~mean p :
 
 (* Eliminators *)
 
-let batched u f x = Rune.vmap Nx.Ptree.(u @-> returns tensor) f x
-
 (* [one context g] refuses Gaussians stacked on a leading axis, whose variances
    have two axes: an eliminator of one Gaussian would read the stack's axis as
    its directions'. *)
@@ -350,20 +348,17 @@ let log_density u g x =
   let normaliser =
     Nx.add_s (log_det g u) (0.5 *. d *. Float.log (2. *. Float.pi))
   in
-  batched u
-    (fun x ->
-      let z = whiten u g x in
-      let sq =
-        Nx.Ptree.fold u
-          (fun _ t acc ->
-            if Nx.Dtype.is Float (Nx.dtype t) then
-              Nx.add acc (Nx.cast dt (Nx.sum (Nx.square t)))
-            else acc)
-          z
-          (Nx.zeros_at (Nx.beside g.variances) dt [||])
-      in
-      Nx.sub (Nx.mul_s sq (-0.5)) normaliser)
-    x
+  let z = whiten u g x in
+  let sq =
+    Nx.Ptree.fold u
+      (fun _ t acc ->
+        if Nx.Dtype.is Float (Nx.dtype t) then
+          Nx.add acc (Nx.cast dt (Nx.sum (Nx.square t)))
+        else acc)
+      z
+      (Nx.zeros_at (Nx.beside g.variances) dt [||])
+  in
+  Nx.sub (Nx.mul_s sq (-0.5)) normaliser
 
 let sample u k ~n g =
   let k = Nx.Rng.place (Nx.beside g.variances) k in
@@ -461,12 +456,5 @@ let importance u lp k ~n g =
       (Nx.add_s log_det (0.5 *. float_of_int d *. Float.log (2. *. Float.pi)))
   in
   let values = Rows.unravel u like x in
-  let l = lp values in
-  if Nx.shape l <> [| total |] then
-    invalid_argf
-      "%s: the density returned shape [%s] for %d draws; a density returns one \
-       log density per draw, shape [%d]"
-      context
-      (shape_string (Nx.shape l))
-      total total;
+  let l = Rows.apply context u lp values in
   Weighted.{ values; log_weights = Nx.sub l log_q }

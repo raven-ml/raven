@@ -83,7 +83,7 @@ let normal_log_density ~precision x =
   let q = Nx.item [] (Nx.vdot d (Nx.matmul precision d)) in
   (-0.5 *. q) +. (0.5 *. Nx.item [] logdet) -. (2. *. Float.log (2. *. Float.pi))
 
-(* Rows of 4 elements, from none to 3. *)
+(* Points of 4 elements, from none to 3. *)
 let points =
   Gen.(
     let* n = int_range 0 3 in
@@ -92,14 +92,20 @@ let points =
       Format.fprintf ppf "[%s]"
         (String.concat "; " (Array.to_list (Array.map string_of_float xs))))
 
-(* [check_rows lp g xs] checks that [g]'s log density is [lp] at each row of
-   [xs]. *)
-let check_rows lp g xs =
+(* [at_points g x] is [g]'s log density at each point of [x], by a map. *)
+let at_points g x =
+  Rune.vmap Nx.Ptree.(pos @-> returns tensor) (G.log_density pos g) x
+
+(* [check_points lp g xs] checks that [g]'s log density is [lp] at each point
+   of [xs], 4 elements each. *)
+let check_points lp g xs =
   let n = Array.length xs / 4 in
-  cover "no row" (n = 0);
+  cover "no point" (n = 0);
   let m = Nx.create Nx.float64 [| n; 4 |] xs in
-  let expected = Array.init n (fun i -> lp (Nx.slice [ Nx.I i ] m)) in
-  equal (array close) expected (floats (G.log_density pos g (of_rows m)))
+  let point i = Nx.slice [ Nx.I i ] m in
+  let expected = Array.init n (fun i -> lp (point i)) in
+  let actual i = Nx.item [] (G.log_density pos g (of_vec (point i))) in
+  equal (array close) expected (Array.init n actual)
 
 (* A precision of diagonal [1, 4, 0.5, 2] plus 3 w wᵀ, w = [1, 0, 1, 0]. *)
 let p () = of_vec (vec [| 1.; 4.; 0.5; 2. |])
@@ -120,17 +126,17 @@ let of_precision () =
 let covariance =
   group "covariance"
     [
-      prop "gives the log density of the dense Gaussian, row by row"
+      prop "gives the log density of the dense Gaussian at a point"
         Gen.(pair (int_range 0 2) points)
         (fun (i, xs) ->
           let k = [| 0; 2; 4 |].(i) in
           cover "diagonal" (k = 0);
           cover "every direction" (k = 4);
           let precision = Nx.inv (dense k) in
-          check_rows (normal_log_density ~precision) (gaussian k) xs);
+          check_points (normal_log_density ~precision) (gaussian k) xs);
       prop "gives of_precision's Gaussian the log density of its precision"
         points (fun xs ->
-          check_rows
+          check_points
             (normal_log_density ~precision:(precision ()))
             (of_precision ()) xs);
       cases "has variance the dense covariance's diagonal" ~id:fst
@@ -271,7 +277,7 @@ let stacked_gaussians =
           ( "log_density",
             fun g ->
               ignore
-                (G.log_density pos g (of_rows (Nx.zeros Nx.float64 [| 2; 4 |])))
+                (G.log_density pos g (of_vec (Nx.zeros Nx.float64 [| 4 |])))
           );
           ("variance", fun g -> ignore (G.variance pos g));
           ("pp", fun g -> ignore (Format.asprintf "%a" (G.pp pos) g));
@@ -283,7 +289,7 @@ let stacked_gaussians =
     ]
 
 let std_normal x =
-  Nx.sum ~axes:[ 1 ]
+  Nx.sum
     (Norn.Dist.factors
        (Norn.Dist.normal ~loc:(Nx.scalar Nx.float64 0.)
           ~scale:(Nx.scalar Nx.float64 1.))
@@ -310,9 +316,7 @@ let importance =
           in
           let theirs =
             floats
-              (Nx.sub
-                 (G.log_density pos narrow w.values)
-                 (G.log_density pos wide w.values))
+              (Nx.sub (at_points narrow w.values) (at_points wide w.values))
           in
           let expected =
             Array.init (2 * n) (fun i -> if i < n then 0. else theirs.(i))
@@ -325,7 +329,7 @@ let importance =
           let n = 2000 in
           let w =
             G.importance pos
-              (fun x -> std_normal (rows x))
+              (fun x -> std_normal (to_vec x))
               (Nx.Rng.key 6) ~n
               (stacked (narrow ()) (wide ()))
           in
@@ -398,12 +402,12 @@ let importance =
           raises_match (Exn.invalid_arg ~sub:"Norn.Gaussian.importance")
             (fun () ->
               G.importance pos (G.log_density pos g) (Nx.Rng.key 1) ~n:0 g));
-      test "raises for a density of other than one value per draw" (fun () ->
+      test "raises for a density of other than a 0-d tensor" (fun () ->
           let g = gaussian 2 in
           raises_match (Exn.invalid_arg ~sub:"Norn.Gaussian.importance")
             (fun () ->
               G.importance pos
-                (fun x -> Nx.sum (G.log_density pos g x))
+                (fun x -> Nx.reshape [| 1 |] (G.log_density pos g x))
                 (Nx.Rng.key 1) ~n:3 g));
     ]
 

@@ -1,9 +1,9 @@
 (* The No-U-Turn sampler.
 
-   A density maps a position, a value of your own structure whose tensors have a
-   leading chain axis, to one log density per chain. NUTS runs many chains in
-   lock step, warms up each chain's step size and geometry, and returns draws of
-   your structure with [chain; draw] axes. *)
+   A density gives the log density, a 0-d tensor, of one point: a value of your
+   own structure. NUTS maps it over many chains run in lock step, from a start
+   whose tensors have a leading chain axis, warms up each chain's step size and
+   geometry, and returns draws of your structure with [chain; draw] axes. *)
 
 module D = Norn.Dist
 
@@ -31,9 +31,8 @@ let data =
     (D.iid [| 20 |]
        (D.normal ~loc:(Nx.scalar f64 3.) ~scale:(Nx.scalar f64 2.)))
 
-(* Priors loc ~ N(0, 10), log_scale ~ N(0, 2), and the likelihood. Positions
-   have shape [chains]; [factors] of a [chains; 1] normal at [20] data has shape
-   [chains; 20]. *)
+(* Priors loc ~ N(0, 10), log_scale ~ N(0, 2), and the likelihood of the 20
+   data. *)
 let log_density p =
   let prior =
     Nx.add
@@ -44,13 +43,10 @@ let log_density p =
          (D.normal ~loc:(Nx.scalar f64 0.) ~scale:(Nx.scalar f64 2.))
          p.log_scale)
   in
-  let column x = Nx.reshape [| -1; 1 |] x in
   let likelihood =
-    D.factors
-      (D.normal ~loc:(column p.loc) ~scale:(Nx.exp (column p.log_scale)))
-      data
+    D.factors (D.normal ~loc:p.loc ~scale:(Nx.exp p.log_scale)) data
   in
-  Nx.add prior (Nx.sum ~axes:[ 1 ] likelihood)
+  Nx.add prior (Nx.sum likelihood)
 
 let () =
   let chains = 4 in

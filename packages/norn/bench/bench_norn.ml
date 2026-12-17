@@ -66,28 +66,22 @@ let nuts_step chains =
   Thumper.bench_with_setup ~setup (Printf.sprintf "schools/%d" chains)
     (fun (step, k, s) -> step k s)
 
-(* Eight schools as a hand-written log density of a [chains; 10] position (mu,
+(* Eight schools as a hand-written log density at a point of shape [10] (mu,
    log tau and theta's standard coordinates), placed at [at]: no site computes
    eagerly, so a GPU set's init and step both compute under [jit]. *)
 let schools_density at =
-  let place x = Nx.place at (Nx.reshape [| 1; 8 |] x) in
-  let y = place y and sigma = place sigma in
+  let y = Nx.place at y and sigma = Nx.place at sigma in
   fun x ->
-    let mu = Nx.slice [ Nx.A; Nx.R (0, 1) ] x in
-    let s = Nx.slice [ Nx.A; Nx.R (1, 2) ] x in
-    let z = Nx.slice [ Nx.A; Nx.R (2, 10) ] x in
+    let mu = Nx.get [ 0 ] x and s = Nx.get [ 1 ] x in
+    let z = Nx.slice [ Nx.R (2, 10) ] x in
     let tau = Nx.exp s in
     let sq a = Nx.mul a a in
     let lmu = Nx.mul_s (sq (Nx.div_s mu 5.)) (-0.5) in
     let ltau = Nx.sub s (Nx.log (Nx.add_s (sq (Nx.div_s tau 5.)) 1.)) in
-    let lz = Nx.mul_s (Nx.sum ~axes:[ 1 ] ~keepdims:true (sq z)) (-0.5) in
+    let lz = Nx.mul_s (Nx.sum (sq z)) (-0.5) in
     let theta = Nx.add mu (Nx.mul tau z) in
-    let ly =
-      Nx.mul_s
-        (Nx.sum ~axes:[ 1 ] ~keepdims:true (sq (Nx.div (Nx.sub y theta) sigma)))
-        (-0.5)
-    in
-    Nx.reshape [| -1 |] (Nx.add (Nx.add lmu ltau) (Nx.add lz ly))
+    let ly = Nx.mul_s (Nx.sum (sq (Nx.div (Nx.sub y theta) sigma))) (-0.5) in
+    Nx.add (Nx.add lmu ltau) (Nx.add lz ly)
 
 (* A NUTS transition of {!schools_density} at [at], compiled, from one state of
    4 chains with one key, which waits for what it computes. A GPU launches the
@@ -194,7 +188,7 @@ let eager_gp step =
    the trajectory's loop, and an ensemble's two half-moves outside any loop,
    once per evaluation, which is the worst case for that cost. *)
 let banana x =
-  let a = Nx.slice [ Nx.A; Nx.I 0 ] x and b = Nx.slice [ Nx.A; Nx.I 1 ] x in
+  let a = Nx.get [ 0 ] x and b = Nx.get [ 1 ] x in
   let b' = Nx.sub b (Nx.mul_s (Nx.square a) 0.3) in
   Nx.mul_s (Nx.add (Nx.square a) (Nx.mul_s (Nx.square b') 4.)) (-0.5)
 
@@ -249,17 +243,14 @@ let vi_fit =
 (* A Gaussian likelihood of scale 0.5 under a uniform prior on [-5, 5]^5, over
    400 points. *)
 let cube_prior x =
-  let inside =
-    Nx.all ~axes:[ 1 ] (Nx.less_equal (Nx.abs x) (Nx.scalar Nx.float64 5.))
-  in
-  let c = (Nx.shape x).(0) in
-  Nx.where inside
-    (Nx.full Nx.float64 [| c |] (-5. *. Float.log 10.))
-    (Nx.full Nx.float64 [| c |] Float.neg_infinity)
+  Nx.where
+    (Nx.all (Nx.less_equal (Nx.abs x) (f64 5.)))
+    (f64 (-5. *. Float.log 10.))
+    (f64 Float.neg_infinity)
 
 let gaussian x =
   Nx.sub_s
-    (Nx.mul_s (Nx.sum ~axes:[ 1 ] (Nx.square x)) (-2.))
+    (Nx.mul_s (Nx.sum (Nx.square x)) (-2.))
     (5. *. (Float.log 0.5 +. (0.5 *. Float.log (2. *. Float.pi))))
 
 let points k =
@@ -326,9 +317,13 @@ let smc_step move name =
   Thumper.bench_with_setup ~setup (name ^ "/gaussian5/400") (fun (step, k, s) ->
       step k s)
 
+(* The model's log density at 16 points, eager, under the map a sampler
+   evaluates it under. *)
 let log_density =
   let setup () =
-    let lp = M.log_density model y in
+    let lp =
+      Rune.vmap Nx.Ptree.(u @-> returns tensor) (M.log_density model y)
+    in
     (lp, M.init model y ~chains:16 (Nx.Rng.key 1))
   in
   Thumper.bench_with_setup ~setup "schools/16" (fun (lp, c) -> lp c)
@@ -417,7 +412,9 @@ let posteriordb =
     (fun (Posteriordb.Posterior p) ->
       let setup () =
         let u = M.coords p.model in
-        let lp = M.log_density p.model p.y in
+        let lp =
+          Rune.vmap Nx.Ptree.(u @-> returns tensor) (M.log_density p.model p.y)
+        in
         let grad =
           Rune.jit
             Nx.Ptree.(u @-> returns (pair tensor u))

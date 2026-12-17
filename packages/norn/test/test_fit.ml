@@ -47,7 +47,7 @@ let tril =
   Nx.create Nx.float64 [| 3; 3 |] [| 1.; 0.; 0.; 0.8; 0.6; 0.; -0.5; 0.3; 0.4 |]
 
 let cov = Nx.matmul tril (Nx.transpose tril)
-let gaussian p = D.factors (D.mvn ~loc ~scale_tril:tril) (rows p)
+let gaussian p = D.factors (D.mvn ~loc ~scale_tril:tril) (point p)
 let target x = D.factors (D.mvn ~loc ~scale_tril:tril) x
 
 let starts =
@@ -141,50 +141,39 @@ let failed (f : (_, _, _) G.fit) i ~at =
 
 (* Refusals shared by both fits. *)
 
-let not_finite_rows =
+let not_finite =
   [
     ( "a density of -inf",
       fun x ->
         Nx.where
-          (Nx.greater_s (Nx.slice [ Nx.A; Nx.I 0 ] x) 2.)
-          (Nx.full Nx.float64 [| (Nx.shape x).(0) |] Float.neg_infinity)
-          (target x) );
+          (Nx.greater_s (Nx.get [ 0 ] x) 2.)
+          (f64 Float.neg_infinity) (target x) );
     (* [-sqrt |x|]'s gradient is infinite at 0, the first chain's first
        element. *)
     ( "a gradient of inf",
       fun x ->
         Nx.add (target x)
           (Nx.neg
-             (Nx.sqrt (Nx.abs (Nx.slice [ Nx.A; Nx.I 0 ] (Nx.sub_s x 3.))))) );
+             (Nx.sqrt (Nx.abs (Nx.get [ 0 ] (Nx.sub_s x 3.))))) );
   ]
 
-let not_per_chain_rows =
+let not_one_value =
   [
-    ("one value for all chains", fun x -> Nx.sum (target x));
-    ( "centred on the chains' mean",
-      fun x -> target (Nx.add_s (Nx.sub x (Nx.mean ~axes:[ 0 ] x)) 1.) );
-    ( "normalised by the chains' largest",
-      fun x ->
-        let l = target x in
-        Nx.sub l (Nx.max l) );
-    ( "centred on the chains' median",
-      fun x -> target (Nx.add_s (Nx.sub x (Nx.quantile ~axis:0 [| 0.5 |] x)) 1.)
-    );
+    ("shape [1]", fun x -> Nx.reshape [| 1 |] (target x));
+    ("shape [3]", fun x -> Nx.mul_s (Nx.square x) (-0.5));
   ]
 
 (* Two dtypes: a float32 tensor beside a float64 one. *)
 let mixed_dtypes = Nx.Ptree.(pair tensor tensor)
 
 let mixed_lp (a, b) =
-  Nx.add
-    (Nx.sum ~axes:[ 1 ] (Nx.square (Nx.cast Nx.float64 a)))
-    (Nx.sum ~axes:[ 1 ] (Nx.square b))
+  Nx.add (Nx.sum (Nx.square (Nx.cast Nx.float64 a))) (Nx.sum (Nx.square b))
 
 let mixed_start = (Nx.ones Nx.float32 [| 2; 1 |], Nx.ones Nx.float64 [| 2; 2 |])
 
 (* A position of an integer tensor alone. *)
 let ints = Nx.ones Nx.int32 [| 2; 3 |]
-let no_floats x = Nx.zeros Nx.float64 [| (Nx.shape x).(0) |]
+let no_floats _ = f64 0.
 let start3 = Nx.create Nx.float64 [| 1; 3 |] [| 3.; 3.; 3. |]
 
 (* Pathfinder *)
@@ -197,14 +186,11 @@ let bfgs lp start ~steps =
     Jera.Minimize.iterates t
       (Jera.Minimize.lbfgs ~memory:6 ~linear:Jera.Linear.dense)
       ~steps
-      (fun x -> Nx.neg (Nx.reshape [||] (lp x)))
+      (fun x -> Nx.neg (lp x))
       start
   in
-  let theta l = Nx.reshape [| 3 |] (Nx.get [ l ] xs) in
-  let grad x =
-    Nx.reshape [| 3 |]
-      (Rune.grad t (fun x -> Nx.sum (lp x)) (Nx.reshape [| 1; 3 |] x))
-  in
+  let theta l = Nx.get [ l ] xs in
+  let grad x = Rune.grad t lp x in
   let dot a b = Nx.item [] (Nx.sum (Nx.mul a b)) in
   let outer u v =
     Nx.matmul (Nx.reshape [| 3; 1 |] u) (Nx.reshape [| 1; 3 |] v)
@@ -260,9 +246,7 @@ let pathfinder_tests =
              the compact form adds nothing to a diagonal that meets the secant
              equation, so every later iterate's Gaussian is exact. *)
           let lp x =
-            D.factors
-              (D.normal ~loc:(f64 m) ~scale:(f64 s))
-              (Nx.reshape [| -1 |] x)
+            Nx.sum (D.factors (D.normal ~loc:(f64 m) ~scale:(f64 s)) x)
           in
           let start = Nx.create Nx.float64 [| 1; 1 |] [| m +. away |] in
           let g = chain t (pf t ~steps:10 lp (Nx.Rng.key 1) start) 0 in
@@ -286,7 +270,7 @@ let pathfinder_tests =
               in
               let nearest =
                 List.fold_left Float.min Float.infinity
-                  (List.map off (bfgs target start3 ~steps))
+                  (List.map off (bfgs target (Nx.get [ 0 ] start3) ~steps))
               in
               less
                 ~msg:(Printf.sprintf "steps = %d" steps)
@@ -356,8 +340,7 @@ let pathfinder_tests =
              of the k̂ fall below 0.7; the median of 41 does with probability
              below 1e-9. *)
           let lp x =
-            Nx.sum ~axes:[ 1 ]
-              (D.factors (D.cauchy ~loc:(f64 0.) ~scale:(f64 1.)) x)
+            Nx.sum (D.factors (D.cauchy ~loc:(f64 0.) ~scale:(f64 1.)) x)
           in
           let start =
             Nx.create Nx.float64 [| 1; 5 |] [| 3.; -1.; 2.; 0.5; -2. |]
@@ -373,7 +356,7 @@ let pathfinder_tests =
              1400 none put it more than 1e-3 away (the largest 9.0e-4): a key
              does with probability below 0.75% (95% upper bound). *)
           let lp x =
-            let x = Nx.reshape [| -1 |] x in
+            let x = Nx.get [ 0 ] x in
             let one m = D.factors (D.normal ~loc:(f64 m) ~scale:(f64 1.)) x in
             Nx.logsumexp ~axes:[ 0 ]
               (Nx.stack ~axis:0
@@ -428,12 +411,11 @@ let pathfinder_tests =
         (fun (_, run) ->
           raises_match (Exn.invalid_arg ~sub:"Norn.Gaussian.pathfinder") run);
       cases "a start where the density or its gradient is not finite is refused"
-        ~id:fst not_finite_rows (fun (_, lp) ->
+        ~id:fst not_finite (fun (_, lp) ->
           raises_match (Exn.invalid_arg ~sub:"Norn.Gaussian.pathfinder")
             (fun () -> pf t ~steps:5 lp (Nx.Rng.key 1) (rows starts)));
-      cases
-        "a density is refused that does not return one log density per chain"
-        ~id:fst not_per_chain_rows (fun (_, lp) ->
+      cases "a density is refused that returns other than a 0-d tensor"
+        ~id:fst not_one_value (fun (_, lp) ->
           raises_match (Exn.invalid_arg ~sub:"Norn.Gaussian.pathfinder")
             (fun () -> pf t ~steps:5 lp (Nx.Rng.key 1) (rows starts)));
       test "a start with no float element is refused" (fun () ->
@@ -536,8 +518,7 @@ let vi_tests =
              draw: a rank-0 fit's first step leaves [D = I] exactly, a rank-2
              fit's [B Bᵀ + D² = I] to rounding. *)
           let lp x =
-            Nx.sum ~axes:[ 1 ]
-              (D.factors (D.normal ~loc:(f64 0.) ~scale:(f64 1.)) x)
+            Nx.sum (D.factors (D.normal ~loc:(f64 0.) ~scale:(f64 1.)) x)
           in
           let zero = Nx.zeros Nx.float64 [| 1; 2 |] in
           let g = chain t (vi t ~steps:1 lp (Nx.Rng.key 1) zero) 0 in
@@ -577,7 +558,7 @@ let vi_tests =
               (Nx.all (Nx.isfinite x))
               ()
               (fun _ () -> Invalid_argument "read outside the reals");
-            Nx.neg (Nx.sum ~axes:[ 1 ] (Nx.add (Nx.exp x) (Nx.exp (Nx.neg x))))
+            Nx.neg (Nx.sum (Nx.add (Nx.exp x) (Nx.exp (Nx.neg x))))
           in
           let g =
             vi t ~steps:200 lp (Nx.Rng.key 1)
@@ -593,10 +574,9 @@ let vi_tests =
           let start = Nx.create Nx.float64 [| 1; 2 |] [| 0.5; -0.5 |] in
           let lp x =
             Nx.where
-              (Nx.all ~axes:[ 1 ]
-                 (Nx.equal x (Nx.broadcast_to (Nx.shape x) start)))
-              (Nx.mul_s (Nx.sum ~axes:[ 1 ] (Nx.square x)) (-0.5))
-              (Nx.full Nx.float64 [| (Nx.shape x).(0) |] Float.neg_infinity)
+              (Nx.all (Nx.equal x (Nx.get [ 0 ] start)))
+              (Nx.mul_s (Nx.sum (Nx.square x)) (-0.5))
+              (f64 Float.neg_infinity)
           in
           failed
             (G.vi t ~steps:50 lp (Nx.Rng.key 1) start)
@@ -629,12 +609,11 @@ let vi_tests =
         (fun (_, run) ->
           raises_match (Exn.invalid_arg ~sub:"Norn.Gaussian.vi") run);
       cases "a start where the density or its gradient is not finite is refused"
-        ~id:fst not_finite_rows (fun (_, lp) ->
+        ~id:fst not_finite (fun (_, lp) ->
           raises_match (Exn.invalid_arg ~sub:"Norn.Gaussian.vi") (fun () ->
               vi t ~steps:5 lp (Nx.Rng.key 1) (rows starts)));
-      cases
-        "a density is refused that does not return one log density per chain"
-        ~id:fst not_per_chain_rows (fun (_, lp) ->
+      cases "a density is refused that returns other than a 0-d tensor"
+        ~id:fst not_one_value (fun (_, lp) ->
           raises_match (Exn.invalid_arg ~sub:"Norn.Gaussian.vi") (fun () ->
               vi t ~steps:5 lp (Nx.Rng.key 1) (rows starts)));
       test "a start with no float element is refused" (fun () ->

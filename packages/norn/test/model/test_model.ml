@@ -184,19 +184,23 @@ let at m ~chains v =
 let instance m c =
   Nx.Ptree.map (M.coords m) (fun _ t -> Nx.slice [ Nx.I 0 ] t) c
 
-(* [chain m c i] is the one-chain position holding [c]'s chain [i]. *)
-let chain m c i =
-  Nx.Ptree.map (M.coords m) (fun _ t -> Nx.slice [ Nx.R (i, i + 1) ] t) c
+(* [chain m c i] is the coordinates of [c]'s chain [i]. *)
+let chain m c i = Nx.Ptree.map (M.coords m) (fun _ t -> Nx.get [ i ] t) c
+
+(* [mapped m f c] is [f], an interpreter at one point of [m], at each chain of
+   the position [c], by a map, as the samplers run it. *)
+let mapped m f c = Rune.vmap Nx.Ptree.(M.coords m @-> returns tensor) f c
 
 (* [scale m y c] is, per chain, the sum of the finite terms' magnitudes, the
    scale of a density's rounding error. *)
 let scale m y c =
-  let sites, factors = M.terms m y c in
   let finite t = Nx.where (Nx.isfinite t) (Nx.abs t) (Nx.zeros_like t) in
-  floats
-    (List.fold_left
-       (fun acc (_, t) -> Nx.add acc (finite t))
-       (finite factors) sites)
+  let at c =
+    let sites, factors = M.terms m y c in
+    List.fold_left (fun acc (_, t) -> Nx.add acc (finite t)) (finite factors)
+      sites
+  in
+  floats (mapped m at c)
 
 (* Two computations of one density that sum its terms in other orders differ by
    at most γ(k) Σ|terms| each, k the summands of a reduction: at most 64 here,
@@ -263,10 +267,11 @@ let simulations =
 let interpreters =
   let y = f64 0. and k = Nx.Rng.key 1 in
   [
-    ("log_density", fun m c _ -> ignore (M.log_density m y c));
-    ("log_prior", fun m c _ -> ignore (M.log_prior m y c));
-    ("log_likelihood", fun m c _ -> ignore (M.log_likelihood m y c));
-    ("terms", fun m c _ -> ignore (M.terms m y c));
+    ("log_density", fun m c _ -> ignore (M.log_density m y (instance m c)));
+    ("log_prior", fun m c _ -> ignore (M.log_prior m y (instance m c)));
+    ( "log_likelihood",
+      fun m c _ -> ignore (M.log_likelihood m y (instance m c)) );
+    ("terms", fun m c _ -> ignore (M.terms m y (instance m c)));
     ("from_prior", fun m _ _ -> ignore (M.from_prior m y ~n:2 k));
     ("init", fun m _ _ -> ignore (M.init m y ~chains:2 k));
     ("log_joint", fun m _ p -> ignore (M.log_joint m y p));
@@ -364,7 +369,7 @@ let static_models =
 let compiled_is_eager (Model l as model) =
   Compiled.here ();
   let m = Lazy.force l.model in
-  let lp = M.log_density m l.data in
+  let lp = mapped m (M.log_density m l.data) in
   let compiled = Rune.jit Nx.Ptree.(M.coords m @-> returns tensor) lp in
   let n = coordinate_count m in
   let drawn =
@@ -391,14 +396,10 @@ let gradient_law ((Model l as model), v) =
   covers laws model;
   let m = Lazy.force l.model in
   let u = M.coords m in
-  let density v =
-    item (Nx.sum (M.log_density m l.data (at m ~chains:1 (vec v))))
-  in
+  let point v = instance m (at m ~chains:1 (vec v)) in
+  let density v = item (M.log_density m l.data (point v)) in
   let c = at m ~chains:1 (vec v) in
-  let g =
-    floats
-      (vector u (Rune.grad u (fun c -> Nx.sum (M.log_density m l.data c)) c))
-  in
+  let g = floats (vector u (Rune.grad u (M.log_density m l.data) (point v))) in
   let h = 1e-4 and s = (scale m l.data c).(0) in
   let rounding = 128. *. (epsilon_float /. 2.) *. s /. h in
   let moved i d = Array.mapi (fun j x -> if i = j then x +. d else x) v in
@@ -447,7 +448,7 @@ let interpreters_under_rune =
         (fun () ->
           Compiled.here ();
           let m = correlated () in
-          let lp = M.log_density m (vec [| 0.5; -0.5 |]) in
+          let lp = mapped m (M.log_density m (vec [| 0.5; -0.5 |])) in
           finite_then_neg_inf
             (Rune.jit
                Nx.Ptree.(M.coords m @-> returns tensor)
@@ -496,7 +497,7 @@ let v_tests =
                 let x = M.sample std in
                 (x, M.sample (D.normal ~loc:x ~scale:(f64 1.))))
           in
-          let lp = M.log_density m (f64 0.) (holding m [| 0.5 |]) in
+          let lp = M.log_density m (f64 0.) (M.unconstrain m (f64 0.5)) in
           equal string "float32" (Nx.Dtype.name (Nx.dtype lp)));
       test "answers each site with its bijector's image of zero coordinates"
         (fun () ->
@@ -519,13 +520,8 @@ let v_tests =
           (* At zero coordinates the scale is -10: v builds the model, and its
              density there is -inf. *)
           let m = observing negative_scale in
-          let c =
-            Nx.Ptree.map (M.coords m)
-              (fun _ t -> Nx.reshape [| 1 |] t)
-              (M.unconstrain m (f64 0.))
-          in
           equal float_exact Float.neg_infinity
-            (Nx.item [ 0 ] (M.log_density m (f64 0.) c)));
+            (item (M.log_density m (f64 0.) (M.unconstrain m (f64 0.)))));
       cases "a failure of the model is raised again naming the sites learned"
         ~id:(fun (e, _) -> Printexc.to_string e)
         (let again =
@@ -602,7 +598,7 @@ let v_tests =
           let pp p = Format.asprintf "%a" Nx.Placement.pp p in
           let x, () = M.simulate m key in
           equal ~msg:"simulate" string (pp P.on) (pp (Nx.placement x));
-          let l = M.log_density m () (M.from_prior m () ~n:2 key) in
+          let l = M.log_density m () (M.unconstrain m x) in
           equal ~msg:"log_density" string (pp P.on) (pp (Nx.placement l)));
       cases "every interpreter refuses a site on another set, naming it" ~id:fst
         interpreters (fun (_, run) ->
@@ -799,15 +795,15 @@ let jacobian_law ((Model l as model), v) =
   equal
     (agrees (scale m l.data c).(0))
     (joint +. item logdet)
-    (Nx.item [ 0 ] (M.log_density m l.data c))
+    (item (M.log_density m l.data (instance m c)))
 
-let rows_law ((Model l as model), v) =
+let mapped_law ((Model l as model), v) =
   covers laws model;
   let m = Lazy.force l.model in
   let c = at m ~chains:3 (vec v) in
-  let alone i = Nx.item [ 0 ] (M.log_density m l.data (chain m c i)) in
+  let alone i = item (M.log_density m l.data (chain m c i)) in
   densities_agree ~scale:(scale m l.data c)
-    (floats (M.log_density m l.data c))
+    (floats (mapped m (M.log_density m l.data) c))
     (Array.init 3 alone)
 
 (* A scale vector whose middle element is the latent [a]. *)
@@ -831,10 +827,10 @@ let log_density_tests =
         ~examples:(at_origin square ~chains:1)
         (positions square ~chains:1 ~box:3.)
         jacobian_law;
-      prop "a chain's row is the density of a position of that chain alone"
+      prop "under a map each chain's density is its point's alone"
         ~examples:(saturating laws)
         (positions laws ~chains:3 ~box:5.)
-        rows_law;
+        mapped_law;
       test "data of the wrong shape are refused at once" (fun () ->
           raises
             (Invalid_argument
@@ -860,7 +856,7 @@ let log_density_tests =
             (fun () ->
               call m
                 (Nx.zeros Nx.float64 [| 7 |])
-                (at m ~chains:1 (Nx.zeros Nx.float64 [| 10 |]))));
+                (instance m (at m ~chains:1 (Nx.zeros Nx.float64 [| 10 |])))));
       test "data wrong at two sites are refused naming the first performed"
         (fun () ->
           raises
@@ -870,7 +866,7 @@ let log_density_tests =
             (fun () ->
               M.log_density (Lazy.force bounded)
                 (Nx.zeros Nx.int32 [| 2 |], Nx.zeros Nx.float64 [| 3 |])));
-      cases "a position of another shape is refused naming the site" ~id:fst
+      cases "coordinates of another shape are refused naming the site" ~id:fst
         [
           ("log_density", fun m c -> ignore (M.log_density m (f64 0.) c));
           ("log_prior", fun m c -> ignore (M.log_prior m (f64 0.) c));
@@ -883,35 +879,37 @@ let log_density_tests =
                 let x = M.sample (D.iid [| 3 |] std) in
                 (x, M.sample (D.normal ~loc:(Nx.sum x) ~scale:(f64 1.))))
           in
-          let c =
-            Nx.Ptree.map (M.coords m)
-              (fun _ t -> Nx.slice [ Nx.R (0, 2); Nx.R (0, 2) ] t)
-              (at m ~chains:2 (Nx.zeros Nx.float64 [| 6 |]))
-          in
-          raises_match
-            (Exn.invalid_arg
-               ~sub:
-                 ("Norn_model." ^ name
-                ^ ": the position does not match the model: at p"))
-            (fun () -> call m c));
+          raises
+            (Invalid_argument
+               ("Norn_model." ^ name
+              ^ ": the coordinates do not match the model: at p, coordinates \
+                 of shape [2], the site's [3]"))
+            (fun () ->
+              call m
+                (Nx.Ptree.map (M.coords m)
+                   (fun _ t -> Nx.slice [ Nx.R (0, 2) ] t)
+                   (one m))));
       test "a parameter outside its domain makes the term -inf" (fun () ->
           (* Chain 1 has a = -2, a negative scale. *)
           let m = scaled () in
           let c = at m ~chains:2 (vec [| 0.5; -2.; 0.; 0.; 0.; 0.; 0.; 0. |]) in
-          finite_then_neg_inf (M.log_density m (f64 0.) c));
+          finite_then_neg_inf (mapped m (M.log_density m (f64 0.)) c));
       test "an overflowed exponential rate makes the term -inf" (fun () ->
           let m = observing (fun f -> D.exponential ~rate:(Nx.exp f)) in
           finite_then_neg_inf
-            (M.log_density m (f64 0.5) (holding m [| 0.; 1000. |])));
+            (mapped m (M.log_density m (f64 0.5)) (holding m [| 0.; 1000. |])));
       test "an overflowed Poisson rate makes the term -inf" (fun () ->
           let m = counts () in
           finite_then_neg_inf
-            (M.log_density m (Nx.scalar Nx.int32 3l)
+            (mapped m
+               (M.log_density m (Nx.scalar Nx.int32 3l))
                (holding m [| 0.; 1000. |])));
       test "a Cholesky factor holding NaN makes the term -inf" (fun () ->
           let m = correlated () in
           finite_then_neg_inf
-            (M.log_density m (vec [| 0.5; -0.5 |]) (holding m [| 0.5; 2. |])));
+            (mapped m
+               (M.log_density m (vec [| 0.5; -0.5 |]))
+               (holding m [| 0.5; 2. |])));
       test "a NaN term with parameters in their domain raises naming the site"
         (fun () ->
           let m = Lazy.force centred in
@@ -921,7 +919,8 @@ let log_density_tests =
           in
           raises_match (Exn.invalid_arg ~sub:"Norn_model.log_density: site y:")
             (fun () ->
-              M.log_density m y (at m ~chains:1 (Nx.zeros Nx.float64 [| 10 |]))));
+              M.log_density m y
+                (instance m (at m ~chains:1 (Nx.zeros Nx.float64 [| 10 |])))));
       test "an overflowed trajectory is a divergence" (fun () ->
           let m = counts () in
           let lp = M.log_density m (Nx.scalar Nx.int32 3l) in
@@ -959,7 +958,7 @@ let log_prior_tests =
           (* At y = 1, a = 0: log N(0; 1, 1). *)
           let m = Lazy.force downstream in
           equal (float 1e-12) (log_std 1.)
-            (Nx.item [ 0 ] (M.log_prior m (f64 1.) (holding m [| 0. |]))));
+            (item (M.log_prior m (f64 1.) (M.unconstrain m (f64 0.)))));
     ]
 
 let log_likelihood_tests =
@@ -970,21 +969,21 @@ let log_likelihood_tests =
           covers laws model;
           let m = Lazy.force l.model in
           let c = at m ~chains:3 (vec v) in
+          let sum c =
+            Nx.add (M.log_prior m l.data c) (M.log_likelihood m l.data c)
+          in
           densities_agree ~scale:(scale m l.data c)
-            (floats (M.log_density m l.data c))
-            (floats
-               (Nx.add (M.log_prior m l.data c) (M.log_likelihood m l.data c))));
+            (floats (mapped m (M.log_density m l.data) c))
+            (floats (mapped m sum c)));
       test
         "with log_prior adds up to log_density where a latent site reads data"
         (fun () ->
           (* At y = 1, a = 0: log N(1; 0, 1) + log N(0; 1, 1). *)
           let m = Lazy.force downstream and y = f64 1. in
-          let c = holding m [| 0. |] in
+          let c = M.unconstrain m (f64 0.) in
           let sum = Nx.add (M.log_prior m y c) (M.log_likelihood m y c) in
-          equal (float 1e-12) (2. *. log_std 1.) (Nx.item [ 0 ] sum);
-          equal (float 1e-12)
-            (Nx.item [ 0 ] (M.log_density m y c))
-            (Nx.item [ 0 ] sum));
+          equal (float 1e-12) (2. *. log_std 1.) (item sum);
+          equal (float 1e-12) (item (M.log_density m y c)) (item sum));
     ]
 
 (* from_prior *)
@@ -1104,7 +1103,7 @@ let init_tests =
           let c = M.init m y ~chains:8 (Nx.Rng.key 0) in
           satisfies ~claim:"finite" (array float_exact)
             (Array.for_all Float.is_finite)
-            (floats (M.log_density m y c)));
+            (floats (mapped m (M.log_density m y) c)));
       prop "a chain's start does not depend on the chain count"
         Gen.(triple (int_range 0 999) (int_range 1 3) (int_range 1 3))
         (fun (key, chains, more) ->
@@ -1311,7 +1310,7 @@ let pointwise_tests =
           let pw = M.pointwise m l.data (M.constrain m (instance m c)) in
           let s = (scale m l.data c).(0) in
           equal (agrees s)
-            (Nx.item [ 0 ] (M.log_likelihood m l.data c))
+            (item (M.log_likelihood m l.data (instance m c)))
             (item (Nx.sum pw)));
       test "gives each point in the order the sites and factors are performed"
         (fun () ->
@@ -1491,29 +1490,31 @@ let terms_tests =
           covers laws model;
           let m = Lazy.force l.model in
           let c = at m ~chains:3 (vec v) in
-          let sites, factors = M.terms m l.data c in
-          let sum = List.fold_left (fun a (_, t) -> Nx.add a t) factors sites in
+          let sum c =
+            let sites, factors = M.terms m l.data c in
+            List.fold_left (fun a (_, t) -> Nx.add a t) factors sites
+          in
           densities_agree ~scale:(scale m l.data c)
-            (floats (M.log_density m l.data c))
-            (floats sum));
+            (floats (mapped m (M.log_density m l.data) c))
+            (floats (mapped m sum c)));
       test "name each site in the order performed, then the factors' sum"
         (fun () ->
           let m = Lazy.force bounded in
-          let c = at m ~chains:2 (vec [| 0.3; -0.4; 0.5; 1.2 |]) in
-          let p = M.constrain m (instance m c) in
+          let c = instance m (at m ~chains:1 (vec [| 0.3; 0.5 |])) in
+          let p = M.constrain m c in
           let sites, factors = M.terms m bounded_data c in
           equal (list string) [ "b"; "a"; "0"; "1" ] (List.map fst sites);
-          equal (array int) [| 2 |] (Nx.shape factors);
+          equal (array int) [||] (Nx.shape factors);
           equal (float 1e-12)
             (-.(item (Nx.square p.b) +. item (Nx.square p.a)))
-            (Nx.item [ 0 ] factors));
+            (item factors));
       test "a fixed site's term is zero" (fun () ->
           let m = Lazy.force fixed in
           let sites, _ =
-            M.terms m y_schools (at m ~chains:2 (Nx.zeros Nx.float64 [| 18 |]))
+            M.terms m y_schools
+              (instance m (at m ~chains:1 (Nx.zeros Nx.float64 [| 9 |])))
           in
-          equal (array float_exact) [| 0.; 0. |]
-            (floats (List.assoc "tau" sites)));
+          equal float_exact 0. (item (List.assoc "tau" sites)));
     ]
 
 let pp_tests =

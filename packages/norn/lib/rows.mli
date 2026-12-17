@@ -3,10 +3,11 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** Positions as rows of chains, and the densities over them.
+(** Positions as rows of chains, and the densities of their points.
 
     Every tensor of a position leads with the chain axis, of [c] rows. A
-    per-chain scalar is a tensor of shape [[c]]. *)
+    per-chain scalar is a tensor of shape [[c]]. A density gives the 0-d log
+    density of one point, and {!apply} maps it over a position's rows. *)
 
 val invalid_argf : ('a, unit, string, 'b) format4 -> 'a
 val shape_string : int array -> string
@@ -85,21 +86,44 @@ val count : string -> ('u, 'd) Nx.Ptree.t -> 'u -> int
 
     Raises [Invalid_argument] if [x] has no tensor. *)
 
+val check_point : string -> (float, 'f, 'd) Nx.t -> unit
+(** [check_point context l] raises [Invalid_argument] naming [context] if
+    [l], a density's value at a point, is other than a 0-d tensor. *)
+
+val apply :
+  string ->
+  ('u, 'd) Nx.Ptree.t ->
+  ('u -> (float, 'f, 'd) Nx.t) ->
+  'u ->
+  (float, 'f, 'd) Nx.t
+(** [apply context u lp x] is the density of one point [lp] at each point of
+    the position [x], shape [[c]], under a {!Rune.val-vmap} that no code
+    names, so [lp] reads its point alone. It is the one place a density meets
+    a batch.
+
+    Raises [Invalid_argument] naming [context] if [lp] returns other than a
+    0-d tensor. *)
+
 val evaluate :
-  ('u, 'd) Nx.Ptree.t -> ('u -> (float, 'f, 'd) Nx.t) -> 'u -> (float, 'f, 'd) Nx.t * 'u
-(** [evaluate u lp x] is the density [lp] at [x] and its gradient, chain by
-    chain. *)
+  string ->
+  ('u, 'd) Nx.Ptree.t ->
+  ('u -> (float, 'f, 'd) Nx.t) ->
+  'u ->
+  (float, 'f, 'd) Nx.t * 'u
+(** [evaluate context u lp x] is {!apply} of [lp] at [x] and its gradient,
+    chain by chain. *)
 
 val at_rows :
+  string ->
   ('u, 'd) Nx.Ptree.t ->
   ('u -> (float, 'f, 'd) Nx.t) ->
   'u ->
   (float, 'f, 'd) Nx.t ->
   (float, 'f, 'd) Nx.t
-(** [at_rows u lp like m] is [lp] at the position whose float tensors hold the
-    rows of [m] ({!unravel} on [like]), [-inf] at a row that is not finite:
-    [lp] reads zeros there, since a density need not answer outside the
-    reals. *)
+(** [at_rows context u lp like m] is {!apply} of [lp] at the position whose
+    float tensors hold the rows of [m] ({!unravel} on [like]), [-inf] at a row
+    that is not finite: [lp] reads zeros there, since a density need not
+    answer outside the reals. *)
 
 val check_range : string -> ?index:'d Nx.int32_t -> (float, 'f, 'd) Nx.t -> unit
 (** [check_range context ?index l] raises through {!Nx.check} at a chain whose
@@ -118,14 +142,3 @@ val check_dtypes : string -> ('u, 'd) Nx.Ptree.t -> 'u -> unit
 val check_start : string -> (float, 'f, 'd) Nx.t -> unit
 (** [check_start context l] raises through {!Nx.check} at a chain whose log
     density [l] is [-inf], naming it. *)
-
-val check_density :
-  string ->
-  ('u, 'd) Nx.Ptree.t ->
-  ('u -> (float, 'f, 'd) Nx.t) ->
-  'u ->
-  (float, 'f, 'd) Nx.t ->
-  unit
-(** [check_density context u lp x l] raises [Invalid_argument] if [l], [lp] at
-    [x], is not of shape [[c]], has a NaN or [+inf] row, or has a row 0 or 1
-    that differs from [lp] of its chain alone. *)

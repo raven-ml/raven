@@ -12,12 +12,12 @@ let dim = 2
 (* A correlated, skewed target: a banana. Its exact draws are [a] standard
    normal and [b = 0.3 a² + z / 2]. *)
 let banana x =
-  let a = Nx.slice [ Nx.A; Nx.I 0 ] x and b = Nx.slice [ Nx.A; Nx.I 1 ] x in
+  let a = Nx.get [ 0 ] x and b = Nx.get [ 1 ] x in
   let b' = Nx.sub b (Nx.mul_s (Nx.square a) 0.3) in
   Nx.mul_s (Nx.add (Nx.square a) (Nx.mul_s (Nx.square b') 4.)) (-0.5)
 
-(* A standard normal over a batch of walkers. *)
-let normal x = Nx.mul_s (Nx.sum ~axes:[ 1 ] (Nx.square x)) (-0.5)
+(* A standard normal, at a point. *)
+let normal x = Nx.mul_s (Nx.sum (Nx.square x)) (-0.5)
 let start c = Nx.Rng.normal ~key:(Nx.Rng.key 21) Nx.float64 [| c; dim |]
 let floats x = Nx.to_array x
 
@@ -43,26 +43,19 @@ let init =
       test "fewer than one ensemble is refused" (fun () ->
           raises_match (Exn.invalid_arg ~sub:"Norn.Ensemble.init: ensembles")
             (fun () -> E.init t ~ensembles:0 banana (start 8)));
-      test "a density not batched over walkers is refused" (fun () ->
+      test "a density that returns other than a 0-d tensor is refused"
+        (fun () ->
           raises
             (Invalid_argument
-               "Norn.Ensemble.init: the density returned shape [8; 2] for a \
-                position of 8 chains; a density returns one log density per \
-                chain, shape [8]") (fun () ->
+               "Norn.Ensemble.init: the density returned shape [2] at a point; \
+                a density returns one log density, shape [], and what it \
+                captures is the same at every point: give each problem's data \
+                to a map around the run") (fun () ->
               E.init t (fun x -> Nx.neg (Nx.square x)) (start 8)));
-      test "a density whose rows read each other is refused, naming the row"
-        (fun () ->
-          let coupled x =
-            Nx.add (banana x)
-              (Nx.slice [ Nx.L (List.init 8 (fun _ -> 0)); Nx.I 0 ] x)
-          in
-          raises_match
-            (Exn.invalid_arg ~sub:"Norn.Ensemble.init: the density's row")
-            (fun () -> E.init t coupled (start 8)));
       test "a start where the density is -inf is refused, naming the walker"
         (fun () ->
           let walled x =
-            let a = Nx.slice [ Nx.A; Nx.I 0 ] x in
+            let a = Nx.get [ 0 ] x in
             Nx.where (Nx.greater_s a 50.)
               (Nx.full_like a Float.neg_infinity)
               (banana x)
@@ -88,7 +81,7 @@ let init =
    by walker. *)
 
 let row x i = floats (Nx.slice [ Nx.I i ] x)
-let banana_at y = Nx.item [ 0 ] (banana (Nx.create Nx.float64 [| 1; dim |] y))
+let banana_at y = Nx.item [] (banana (Nx.create Nx.float64 [| dim |] y))
 let uniform key = Nx.item [] (Nx.Rng.uniform ~key Nx.float64 [||])
 
 (* [reference ~ensembles key x] is a transition of the walkers [x] in
@@ -242,7 +235,7 @@ let matrix ~power f =
       (s *. s *. s1) +. (c *. c *. s2);
     |]
 
-let shift f = Nx.create Nx.float64 [| 1; dim |] [| fst f.shift; snd f.shift |]
+let shift f = Nx.create Nx.float64 [| dim |] [| fst f.shift; snd f.shift |]
 let apply f x = Nx.add (Nx.matmul x (matrix ~power:1. f)) (shift f)
 
 (* [three lp x] is the walkers [x] after three transitions on [lp]. *)
@@ -283,7 +276,7 @@ let step =
       test "a move to a point of zero density is never taken" (fun () ->
           (* A half-plane: x_0 > 0. *)
           let half x =
-            let a = Nx.slice [ Nx.A; Nx.I 0 ] x in
+            let a = Nx.get [ 0 ] x in
             Nx.where (Nx.greater_s a 0.) (normal x)
               (Nx.full_like a Float.neg_infinity)
           in
@@ -293,14 +286,21 @@ let step =
           in
           let a = Nx.slice [ Nx.A; Nx.A; Nx.I 0 ] (d :> Nx.host Nx.float64_t) in
           Array.iter (fun a -> greater float_exact ~than:0. a) (floats a));
-      test "the density is called twice, on each half of every ensemble"
+      test "the density is evaluated twice, on each half of every ensemble"
         (fun () ->
           let x = Nx.concatenate ~axis:0 [ start 8; start 8 ] in
           let s = E.init t ~ensembles:2 banana x in
+          (* The banana as a callback, which under the map receives every
+             point of an evaluation on one leading axis. *)
           let rows = ref [] in
-          let counted x =
-            rows := (Nx.shape x).(0) :: !rows;
-            banana x
+          let mapped xs =
+            rows := (Nx.shape xs).(0) :: !rows;
+            Rune.vmap Nx.Ptree.(tensor @-> returns tensor) banana xs
+          in
+          let counted =
+            Rune.callback ~lanes:mapped
+              Nx.Ptree.(tensor @-> returns tensor)
+              ~like:(Nx.scalar Nx.float64 0.) banana
           in
           ignore (E.step t counted (Nx.Rng.key 4) s);
           equal (list int) [ 8; 8 ] !rows);
@@ -322,7 +322,7 @@ let step =
       cases "a density NaN or +inf at a walker is refused, naming it"
         ~id:Float.to_string [ Float.nan; Float.infinity ] (fun v ->
           let lp x =
-            let a = Nx.slice [ Nx.A; Nx.I 0 ] x in
+            let a = Nx.get [ 0 ] x in
             let off =
               Nx.logical_and (Nx.greater_s a 500_001.) (Nx.not_equal_s a 1e6)
             in
@@ -346,7 +346,7 @@ let step =
           in
           let joined (a, b) = Nx.concatenate ~axis:1 [ a; b ] in
           let u = Nx.Ptree.(pair tensor tensor) in
-          let lp p = banana (joined p) in
+          let lp (a, b) = banana (Nx.concatenate ~axis:0 [ a; b ]) in
           let pair = E.step u lp (Nx.Rng.key 3) (E.init u lp (split x)) in
           let one = E.step t banana (Nx.Rng.key 3) (E.init t banana x) in
           equal (array float_exact) (floats one.position)

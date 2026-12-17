@@ -12,12 +12,12 @@ let dim = 2
 (* A correlated, skewed target: a banana. Its exact draws are [a] standard
    normal and [b = 0.3 a² + z / 2]. *)
 let banana x =
-  let a = Nx.slice [ Nx.A; Nx.I 0 ] x and b = Nx.slice [ Nx.A; Nx.I 1 ] x in
+  let a = Nx.get [ 0 ] x and b = Nx.get [ 1 ] x in
   let b' = Nx.sub b (Nx.mul_s (Nx.square a) 0.3) in
   Nx.mul_s (Nx.add (Nx.square a) (Nx.mul_s (Nx.square b') 4.)) (-0.5)
 
-(* A standard normal over a batch of chains. *)
-let normal x = Nx.mul_s (Nx.sum ~axes:[ 1 ] (Nx.square x)) (-0.5)
+(* A standard normal, at a point. *)
+let normal x = Nx.mul_s (Nx.sum (Nx.square x)) (-0.5)
 let start c = Nx.Rng.normal ~key:(Nx.Rng.key 21) Nx.float64 [| c; dim |]
 let floats x = Nx.to_array x
 let row0 x = floats (Nx.slice [ Nx.I 0 ] x)
@@ -67,24 +67,19 @@ let with_length = with_scalar "length"
 let init =
   group "init"
     [
-      test "a density not batched over chains is refused" (fun () ->
+      test "a density that returns other than a 0-d tensor is refused"
+        (fun () ->
           raises
             (Invalid_argument
-               "Norn.Hmc.init: the density returned shape [4; 2] for a \
-                position of 4 chains; a density returns one log density per \
-                chain, shape [4]") (fun () ->
+               "Norn.Hmc.init: the density returned shape [2] at a point; a \
+                density returns one log density, shape [], and what it \
+                captures is the same at every point: give each problem's data \
+                to a map around the run") (fun () ->
               H.init t (fun x -> Nx.neg (Nx.square x)) (start 4)));
-      test "a density whose rows read each other is refused, naming the row"
-        (fun () ->
-          let coupled x =
-            Nx.add (banana x) (Nx.slice [ Nx.L [ 0; 0; 0; 0 ]; Nx.I 0 ] x)
-          in
-          raises_match (Exn.invalid_arg ~sub:"Norn.Hmc.init: the density's row")
-            (fun () -> H.init t coupled (start 4)));
       test "a start where the density is -inf is refused, naming the chain"
         (fun () ->
           let walled x =
-            let a = Nx.slice [ Nx.A; Nx.I 0 ] x in
+            let a = Nx.get [ 0 ] x in
             Nx.where (Nx.greater_s a 50.)
               (Nx.full_like a Float.neg_infinity)
               (banana x)
@@ -157,10 +152,9 @@ let init =
 
 (* The banana in whitened coordinates and its gradient, at one chain. *)
 let eval geometry z =
-  let lp z = banana (Nx.unsqueeze ~axes:[ 0 ] (color geometry z)) in
   let l, g =
     Rune.value_and_grad'
-      (fun z -> Nx.sum (lp z))
+      (fun z -> banana (color geometry z))
       (Nx.create Nx.float64 [| dim |] z)
   in
   (Nx.item [] l, floats g)
@@ -352,9 +346,9 @@ let step =
           (* Beyond |x| = 1 the density is -inf: a long step from the origin
              leaves the support. *)
           let walled x =
-            let r = Nx.sum ~axes:[ 1 ] (Nx.square x) in
+            let r = Nx.sum (Nx.square x) in
             Nx.where (Nx.greater_s r 1.)
-              (Nx.full Nx.float64 [| (Nx.shape x).(0) |] Float.neg_infinity)
+              (Nx.scalar Nx.float64 Float.neg_infinity)
               (Nx.mul_s r (-0.5))
           in
           let g =
@@ -392,10 +386,8 @@ let step =
           in
           let x2 = Nx.slice [ Nx.I 2 ] x in
           let lp x =
-            let a = Nx.slice [ Nx.A; Nx.I 0 ] x in
-            let at_start =
-              Nx.all ~axes:[ 1 ] (Nx.equal x (Nx.unsqueeze ~axes:[ 0 ] x2))
-            in
+            let a = Nx.get [ 0 ] x in
+            let at_start = Nx.all (Nx.equal x x2) in
             let off =
               Nx.logical_and (Nx.greater_s a 50.) (Nx.logical_not at_start)
             in
@@ -418,7 +410,7 @@ let step =
           in
           let joined (a, b) = Nx.concatenate ~axis:1 [ a; b ] in
           let u = Nx.Ptree.(pair tensor tensor) in
-          let lp p = banana (joined p) in
+          let lp (a, b) = banana (Nx.concatenate ~axis:0 [ a; b ]) in
           let pair = H.step u lp (Nx.Rng.key 3) (H.init u lp (split x)) in
           let one = H.step t banana (Nx.Rng.key 3) (H.init t banana x) in
           equal (array float_exact) (floats one.position)
@@ -457,7 +449,7 @@ let step =
    An independent normal of standard deviations 10 and 0.1. *)
 
 let scaled x =
-  let a = Nx.slice [ Nx.A; Nx.I 0 ] x and b = Nx.slice [ Nx.A; Nx.I 1 ] x in
+  let a = Nx.get [ 0 ] x and b = Nx.get [ 1 ] x in
   Nx.mul_s
     (Nx.add (Nx.square (Nx.div_s a 10.)) (Nx.square (Nx.div_s b 0.1)))
     (-0.5)
@@ -476,16 +468,13 @@ let precision =
   Nx.create Nx.float64 [| 2; 2 |]
     [| 1. /. det; -1.8 /. det; -1.8 /. det; 4. /. det |]
 
-let correlated x =
-  Nx.mul_s (Nx.sum ~axes:[ 1 ] (Nx.mul x (Nx.matmul x precision))) (-0.5)
+let correlated x = Nx.mul_s (Nx.vdot x (Nx.matmul precision x)) (-0.5)
 
 (* [fitted g v] is [vᵀ Σ⁻¹ v] of the Gaussian [g]: twice its log density's fall
    from its mean to its mean plus [v]. *)
 let fitted g v =
   let m = Norn.Gaussian.mean t g in
-  let at x =
-    Nx.item [ 0 ] (Norn.Gaussian.log_density t g (Nx.unsqueeze ~axes:[ 0 ] x))
-  in
+  let at x = Nx.item [] (Norn.Gaussian.log_density t g x) in
   2. *. (at m -. at (Nx.add m v))
 
 (* [quadratic f] is [f] at three directions. *)
@@ -593,11 +582,11 @@ let warmup =
          -inf around it: only a short step moves it. *)
       test "a chain that never accepts shrinks the step until every chain moves"
         (fun () ->
-          let pocket = Nx.create Nx.float64 [| 1; dim |] [| 5.; 5. |] in
+          let pocket = Nx.create Nx.float64 [| dim |] [| 5.; 5. |] in
           let lp x =
-            let a = Nx.slice [ Nx.A; Nx.I 0 ] x in
+            let a = Nx.get [ 0 ] x in
             let inside =
-              Nx.less_s (Nx.sum ~axes:[ 1 ] (Nx.square (Nx.sub x pocket))) 0.01
+              Nx.less_s (Nx.sum (Nx.square (Nx.sub x pocket))) 0.01
             in
             let open_ = Nx.less_s a 2. in
             Nx.where
@@ -605,7 +594,7 @@ let warmup =
               (normal x)
               (Nx.full_like a Float.neg_infinity)
           in
-          let x = Nx.set [ Nx.I 0 ] (Nx.reshape [| dim |] pocket) (start 4) in
+          let x = Nx.set [ Nx.I 0 ] pocket (start 4) in
           let s = H.warmup t lp (Nx.Rng.key 6) ~steps:30 (H.init t lp x) in
           let _, _, st = H.sample t lp (Nx.Rng.key 7) ~draws:20 s in
           let a =

@@ -118,14 +118,13 @@ val unconstrain : ('p, 'y, 'f, 'd) t -> 'p -> 'p coords
     its site's shape, or if a parameter of a site's distribution is outside its
     domain. *)
 
-(** {1:batched Batched interpreters}
+(** {1:densities Densities and starts}
 
-    These take and give positions: values with a leading chain axis. Each maps
-    the single-instance interpretation with [Rune.vmap] over that axis, so the
-    rows of a density are independent by construction. Those that take a
-    position raise [Invalid_argument] naming the site if a tensor of the
-    position does not have the position's chain axis followed by its site's
-    coordinate shape. *)
+    The densities, like {!terms}, are of one point: they take coordinates with
+    no chain axis, and norn maps them over a position's chains. They raise
+    [Invalid_argument] naming the site if a tensor of the coordinates does not
+    have its site's coordinate shape. {!from_prior} and {!init} give
+    positions: coordinates with a leading axis of draws or chains. *)
 
 val log_density : ('p, 'y, 'f, 'd) t -> 'y -> ('p coords, 'f, 'd) Norn.density
 (** [log_density m y] is the log density of the coordinates conditioned on [y]:
@@ -270,9 +269,11 @@ val terms :
   'y ->
   'p coords ->
   (string * (float, 'f, 'd) Nx.t) list * (float, 'f, 'd) Nx.t
-(** [terms m y c] is each site's term of [log_density m y] at the position [c],
-    of shape [[chain]], by name in the order the model performs them, then the
-    factors' sum, zeros when there is none. A fixed site's term is zero. *)
+(** [terms m y c] is each site's term of [log_density m y] at the point [c],
+    a 0-d tensor, by name in the order the model performs them, then the
+    factors' sum, zero when there is none. A fixed site's term is zero. Over
+    a position, map it: [Rune.vmap] of [terms m y] gives each term per chain.
+*)
 
 val pp : Format.formatter -> ('p, 'y, 'f, 'd) t -> unit
 (** [pp ppf m] formats [m]'s site table: each site's name, role, family, shape,

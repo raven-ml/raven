@@ -86,8 +86,8 @@ let init u ?(accept = 0.8) ?(rank = 2) ?geometry lp position =
   Rows.whole_chains context ~reads:"its chains share one step size and geometry" u position;
   Rows.check_floats context u position;
   Rows.check_dtypes context u position;
-  let l, g = Rows.evaluate u lp position in
-  Rows.check_density context u lp position l;
+  let l, g = Rows.evaluate context u lp position in
+  Rows.check_range context l;
   Rows.check_start context l;
   let dt = Nx.dtype l and on = Nx.beside l in
   (* Orthonormal directions number at most a chain's float elements. *)
@@ -220,7 +220,7 @@ let init_step_size u lp k (s : (_, _, 'd) state) =
   let c = (Nx.shape s.lp).(0) in
   let f = Gaussian.flat u s.position s.geometry in
   H.search "Norn.Hmc.warmup" P.tensor
-    (H.rows_density u lp f s.position)
+    (H.whitened "Norn.Hmc.warmup" u lp f s.position)
     ~reduce:log_harmonic_mean (H.chain_keys k c)
     (H.enter u f s.position s.lp s.grad)
     s.step_size

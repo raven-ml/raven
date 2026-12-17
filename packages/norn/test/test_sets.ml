@@ -22,8 +22,8 @@ let placements = [ ("whole", Pair.on); ("split", Pair.split ~axis:0) ]
 let pp p = Format.asprintf "%a" Nx.Placement.pp p
 let at x = pp (Nx.placement x)
 
-(* A standard normal in 2 dimensions, chain by chain. *)
-let normal x = Nx.mul_s (Nx.sum ~axes:[ 1 ] (Nx.square x)) (-0.5)
+(* A standard normal in 2 dimensions, at a point. *)
+let normal x = Nx.mul_s (Nx.sum (Nx.square x)) (-0.5)
 
 let start p chains =
   Nx.place p (Nx.Rng.normal ~key:(Nx.Rng.key 1) Nx.float64 [| chains; 2 |])
@@ -108,7 +108,10 @@ let draws =
     test "resampled draws lie with their values" (fun () ->
         let values = start Pair.on 4 in
         let w =
-          { Norn.Weighted.values; log_weights = Nx.zeros_like (normal values) }
+          {
+            Norn.Weighted.values;
+            log_weights = Nx.zeros_like (Nx.slice [ Nx.A; Nx.I 0 ] values);
+          }
         in
         lies Pair.on "resample" (Norn.Weighted.resample t key ~n:4 w));
     test "simulated draws lie with the draws" (fun () ->

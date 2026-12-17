@@ -1,7 +1,7 @@
 (library
  (name evidence_models)
  (modules evidence_models)
- (libraries nx))
+ (libraries nx rune))
 
 ; Compiled.here skips a test where the host's programs cannot compile.
 

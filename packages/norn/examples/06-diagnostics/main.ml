@@ -8,11 +8,11 @@
 let f64 = Nx.float64
 let t = Nx.Ptree.tensor
 
-(* Two well-separated modes at -4 and 4: chains that start in different modes
-   never meet. Positions have shape [chains; 1]. *)
+(* Two well-separated modes at -4 and 4, at a point of shape [1]: chains that
+   start in different modes never meet. *)
 let bimodal x =
   let lp m = Nx.mul_s (Nx.square (Nx.sub_s x m)) (-0.5) in
-  Nx.logsumexp ~axes:[ 1 ] (Nx.concatenate ~axis:1 [ lp (-4.); lp 4. ])
+  Nx.logsumexp (Nx.concatenate ~axis:0 [ lp (-4.); lp 4. ])
 
 let run start =
   let key = Nx.Rng.key 0 in
