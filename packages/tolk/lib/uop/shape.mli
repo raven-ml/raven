@@ -752,6 +752,9 @@ val launch_dims : Ops.program_info -> (string * int) list -> int list * int list
     keep the gate outermost, so that it reaches the load or store that reads the
     index, which then does nothing where the gate fails. *)
 
+val invalid_pat : Ops.Upat.t
+(** [invalid_pat] matches the constant [`Invalid], named ["i"]. *)
+
 val invalid_gate : Ops.Upat.t
 (** [invalid_gate] matches [where cond x i] with [i] the constant
     {!Ops.invalid}, naming its sources ["cond"], ["x"] and ["i"]. *)
@@ -994,9 +997,6 @@ val rule_ctx :
 val with_ctx :
   (unit, 'r) Ops.Pattern_matcher.t -> ('ctx, 'r) Ops.Pattern_matcher.t
 (** [with_ctx m] is [Ops.Pattern_matcher.with_ctx m]. *)
-
-val invalid_pat : Ops.Upat.t
-(** [invalid_pat] matches the constant [`Invalid], named ["i"]. *)
 
 (** {2:movements Movements} *)
 
