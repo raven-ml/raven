@@ -31,83 +31,51 @@ let tolk_of file = Filename.remove_extension file ^ ".tolk"
 let fails_naming subs f =
   List.iter (fun sub -> raises_match (Exn.failure ~sub) f) subs
 
-(* Under [-u] a run writes the [.tolk] of each golden test it runs, for good, so
-   these tests start the executable again, in a fixture directory outside the
-   build tree, named by [update_var]. That run checks [x.golden] against the
-   text in [actual], or, where there is none, against the graph [sink] reads
-   from it: what a suite does to number its output like the recorded one. *)
-
-let update_var = "TOLK_GOLDEN_UPDATE_DIR"
-
+(* Golden reads [-u] from the program's arguments. Give each check its own
+   process and run just its one test there, under the parent test's timeout. *)
 let () =
-  match Sys.getenv_opt update_var with
-  | None -> ()
-  | Some dir ->
-      let file = Filename.concat dir "x.golden" in
-      let actual = Filename.concat dir "actual" in
-      let test =
-        if Sys.file_exists actual then
-          Golden.text file (fun () ->
-              In_channel.with_open_bin actual In_channel.input_all)
-        else Golden.graph file (fun () -> Golden.sink file)
+  Child.play @@ function
+  | file :: args ->
+      let test, flags =
+        match args with
+        | "text" :: actual :: flags ->
+            (Golden.text file (fun () -> actual), flags)
+        | "sink" :: flags ->
+            (Golden.graph file (fun () -> Golden.sink file), flags)
+        | _ -> failwith "expected a text or a sink"
       in
-      exit (run "rerun" [ group "rerun" [ test ] ])
+      let argv = Array.of_list ("rerun" :: "--in-process" :: flags) in
+      exit (run ~argv "rerun" [ test ])
+  | [] -> failwith "expected a golden"
 
 type output = Text of string | Sink
 
-(* [rerun ~argv ?golden ?tolk output] runs the check of [output] against a
-   golden with the arguments [argv], and is its exit code, the [.tolk] it leaves
-   and its report. In the temporary directory, which no build tree holds:
-   windtrap reads a path under [_build] as dune's copy of a source file. dune
-   points TMPDIR at a directory of its own inside the one it was given, which
-   opam's sandbox lets a build write where it makes /tmp read-only. *)
-let rerun ~argv ?golden ?tolk output =
-  let dir = Filename.temp_dir "tolk_golden" "" in
-  Fun.protect
-    ~finally:(fun () ->
-      Array.iter (fun f -> Sys.remove (Filename.concat dir f)) (Sys.readdir dir);
-      Sys.rmdir dir)
-    (fun () ->
-      Option.iter
-        (fun b -> write (Filename.concat dir "x.golden") (golden_contents b))
-        golden;
-      Option.iter (write (Filename.concat dir "x.tolk")) tolk;
-      (match output with
-      | Text actual -> write (Filename.concat dir "actual") actual
-      | Sink -> ());
-      let log = Filename.concat dir "log" in
-      let out = Unix.openfile log [ O_WRONLY; O_CREAT; O_TRUNC ] 0o644 in
-      let env =
-        Array.append
-          [| update_var ^ "=" ^ dir; "WINDTRAP_PROJECT_ROOT=" ^ dir |]
-          (Array.of_list
-             (List.filter
-                (fun v -> not (String.starts_with ~prefix:"CI=" v))
-                (Array.to_list (Unix.environment ()))))
-      in
-      let pid =
-        Unix.create_process_env Sys.executable_name
-          (Array.append [| Sys.executable_name |] argv)
-          env Unix.stdin out out
-      in
-      let _, status = Unix.waitpid [] pid in
-      Unix.close out;
-      let read name =
-        let p = Filename.concat dir name in
-        if Sys.file_exists p then
-          Some (In_channel.with_open_bin p In_channel.input_all)
-        else None
-      in
-      let code = match status with WEXITED n -> n | _ -> -1 in
-      (code, read "x.tolk", Option.value (read "log") ~default:""))
+(* Keep the enclosing run's filters and report paths out of the child. Only its
+   temporary directory may receive a correction, including under CI. *)
+let rerun ~flags ?(code = 0) ?golden ?tolk output =
+  let file = pair ?golden ?tolk () in
+  let remove binding =
+    let key = String.take_first_while (( <> ) '=') binding in
+    let name = if Sys.win32 then String.uppercase_ascii key else key in
+    if key = "WINDTRAP_PROJECT_ROOT" then None
+    else if name = "CI" || String.starts_with ~prefix:"WINDTRAP_" name then
+      Some (key, None)
+    else None
+  in
+  let env =
+    ("WINDTRAP_PROJECT_ROOT", Some (Filename.dirname file))
+    :: List.filter_map remove (Array.to_list (Unix.environment ()))
+  in
+  let args = match output with Text s -> [ "text"; s ] | Sink -> [ "sink" ] in
+  let status, log = Child.finish (Child.start ~env ((file :: args) @ flags)) in
+  equal ~msg:log Child.status (WEXITED code) status;
+  let path = tolk_of file in
+  if Sys.file_exists path then
+    Some (In_channel.with_open_bin path In_channel.input_all)
+  else None
 
-(* [leaves expected result] checks that the run passed and left the [.tolk]
-   [expected]. *)
-let leaves expected (code, tolk, log) =
-  equal ~msg:log int 0 code;
-  equal (option string) expected tolk
-
-let update = rerun ~argv:[| "-u" |]
+let leaves = equal (option string)
+let update = rerun ~flags:[ "-u" ]
 
 (* Goldens *)
 
@@ -211,9 +179,7 @@ let tolk_tests =
           let tolk =
             tolk_contents ~line:("# tolk D1 golden=" ^ hash "same") "old"
           in
-          let code, left, _ = update ~golden:"same" ~tolk (Text "same") in
-          equal int 1 code;
-          equal (option string) (Some tolk) left);
+          leaves (Some tolk) (update ~code:1 ~golden:"same" ~tolk (Text "same")));
     ]
 
 (* updating *)
@@ -224,11 +190,7 @@ let updating =
       test
         "is false without -u, where a differing output fails and writes nothing"
         (fun () ->
-          let code, left, _ =
-            rerun ~argv:[||] ~golden:"upstream" (Text "ours")
-          in
-          equal int 1 code;
-          equal (option string) None left);
+          leaves None (rerun ~flags:[] ~code:1 ~golden:"upstream" (Text "ours")));
     ]
 
 (* body *)
