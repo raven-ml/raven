@@ -26,7 +26,9 @@ val creating : (unit -> 'a) -> 'a
 val spawn : exe:string -> dir:string -> (t, string) result
 (** [spawn ~exe ~dir] starts the runner [exe] in directory [dir] and waits until
     it is ready. [Error] says why it is not: it speaks another protocol or none,
-    it died, or it cannot run cells, such as when a printer does not install. *)
+    it could not start, it died, or it cannot run cells, such as when a printer
+    does not install. If waiting for readiness fails or is interrupted, [spawn]
+    kills and reaps the runner. *)
 
 val libraries : t -> string list
 (** [libraries t] is the findlib names of the libraries [t] offers. *)

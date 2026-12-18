@@ -66,6 +66,15 @@ fail before any cell runs.
   nx-runner is a quill runner: quill run --runner nx-runner FILE starts it.
   [2]
 
+With room for the capture and one pipe, each failed start leaves enough
+descriptors to read the next notebook and try its runner.
+
+  $ (ulimit -n 6 && exec quill run --runner nx-runner nx.md both.md other.md)
+  nx.md: the runner nx-runner: Too many open files
+  both.md: the runner nx-runner: Too many open files
+  other.md: the runner nx-runner: Too many open files
+  [1]
+
 Without --runner, a declaration is built into a runner with dune; with no
 dune on PATH, that is one error.
 

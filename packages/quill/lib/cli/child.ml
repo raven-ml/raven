@@ -90,10 +90,12 @@ let signal t s =
 let interrupt t = signal t Sys.sigint
 let abort t = signal t Sys.sigkill
 
+let close_fd fd = try Unix.close fd with Unix.Unix_error _ -> ()
+
 let kill t =
   close_out_noerr t.requests;
-  (try Unix.close t.replies with Unix.Unix_error _ -> ());
-  (try Unix.close t.capture with Unix.Unix_error _ -> ());
+  close_fd t.replies;
+  close_fd t.capture;
   abort t;
   ignore (reap t : Unix.process_status option)
 
@@ -178,15 +180,8 @@ let rec next t get =
 
 (* [ready ~exe t] reads the version line and the ready reply. *)
 let ready ~exe t =
-  let fail e =
-    kill t;
-    Error (Printf.sprintf "the runner %s %s" exe e)
-  in
-  let ended () =
-    let why = died t in
-    kill t;
-    Error (Printf.sprintf "the runner %s %s before it was ready" exe why)
-  in
+  let fail e = Error (Printf.sprintf "the runner %s %s" exe e) in
+  let ended () = fail (died t ^ " before it was ready") in
   match next t line with
   | None -> ended ()
   | Some l -> (
@@ -211,50 +206,67 @@ let ready ~exe t =
 let descriptors = Mutex.create ()
 let creating f = Mutex.protect descriptors f
 
-(* The capture is a file quill creates, so that it reads what a cell writes as
-   the cell writes it. Its name is removed once the runner opened it. *)
+(* Until ownership passes to the caller, undo each acquisition if the next one
+   fails. The child's pipe ends always close here. *)
+let on_failure undo f =
+  match f () with
+  | v -> v
+  | exception e ->
+      let bt = Printexc.get_raw_backtrace () in
+      undo ();
+      Printexc.raise_with_backtrace e bt
+
+let launch ~exe ~dir path =
+  creating @@ fun () ->
+  let capture = Unix.openfile path [ O_RDWR; O_CLOEXEC ] 0 in
+  on_failure (fun () -> close_fd capture) @@ fun () ->
+  let replies, output = Unix.pipe ~cloexec:true () in
+  Fun.protect ~finally:(fun () -> close_fd output) @@ fun () ->
+  on_failure (fun () -> close_fd replies) @@ fun () ->
+  let input, write = Unix.pipe ~cloexec:true () in
+  Fun.protect ~finally:(fun () -> close_fd input) @@ fun () ->
+  let requests =
+    on_failure
+      (fun () -> close_fd write)
+      (fun () -> Unix.out_channel_of_descr write)
+  in
+  on_failure (fun () -> close_out_noerr requests) @@ fun () ->
+  let pending = Bytes.create chunk and reaping = Mutex.create () in
+  let pid =
+    Unix.create_process_env exe
+      [| exe; Quill_protocol.child_argument; dir; path |]
+      (environment ()) input output Unix.stderr
+  in
+  {
+    pid;
+    requests;
+    replies;
+    pending;
+    length = 0;
+    capture;
+    libraries = [];
+    reaping;
+    reaped = false;
+  }
+
+(* Remove the capture's name once the runner has opened it. An interruption
+   before its first reply must also stop the runner. *)
 let spawn ~exe ~dir =
-  match Filename.temp_file "quill" ".out" with
-  | exception Sys_error e -> Error (Printf.sprintf "the runner %s: %s" exe e)
-  | path -> (
-      Fun.protect ~finally:(fun () ->
-          try Sys.remove path with Sys_error _ -> ())
-      @@ fun () ->
-      let capture = Unix.openfile path [ O_RDWR; O_CLOEXEC ] 0 in
-      let started =
-        creating @@ fun () ->
-        let request_out, request_in = Unix.pipe ~cloexec:true () in
-        let reply_out, reply_in = Unix.pipe ~cloexec:true () in
-        match
-          Unix.create_process_env exe
-            [| exe; Quill_protocol.child_argument; dir; path |]
-            (environment ()) request_out reply_in Unix.stderr
-        with
-        | exception Unix.Unix_error (e, _, _) ->
-            List.iter Unix.close
-              [ request_out; request_in; reply_out; reply_in ];
-            Error e
-        | pid -> Ok (pid, request_out, request_in, reply_out, reply_in)
-      in
-      match started with
-      | Error e ->
-          Unix.close capture;
-          Error (Printf.sprintf "the runner %s: %s" exe (Unix.error_message e))
-      | Ok (pid, request_out, request_in, reply_out, reply_in) ->
-          Unix.close request_out;
-          Unix.close reply_in;
-          ready ~exe
-            {
-              pid;
-              requests = Unix.out_channel_of_descr request_in;
-              replies = reply_out;
-              pending = Bytes.create chunk;
-              length = 0;
-              capture;
-              libraries = [];
-              reaping = Mutex.create ();
-              reaped = false;
-            })
+  let fail e = Error (Printf.sprintf "the runner %s: %s" exe e) in
+  try
+    let path = Filename.temp_file "quill" ".out" in
+    Fun.protect ~finally:(fun () ->
+        try Sys.remove path with Sys_error _ -> ())
+    @@ fun () ->
+    let t = launch ~exe ~dir path in
+    match on_failure (fun () -> kill t) (fun () -> ready ~exe t) with
+    | Ok _ as ready -> ready
+    | Error _ as error ->
+        kill t;
+        error
+  with
+  | Sys_error e -> fail e
+  | Unix.Unix_error (e, _, _) -> fail (Unix.error_message e)
 
 (* Running *)
 

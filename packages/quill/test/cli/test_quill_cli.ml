@@ -319,12 +319,15 @@ let read_file path = In_channel.with_open_bin path In_channel.input_all
 
 (* [start dir out source] starts [quill run] on a notebook of one cell in a
    fresh directory, sending both output streams to [out]. *)
-let start dir out source =
+let start ?runner dir out source =
   let nb = Filename.concat dir file in
   Out_channel.with_open_bin nb (fun oc ->
       output_string oc (notebook [ source ]));
+  let args =
+    match runner with None -> [ nb ] | Some exe -> [ "--runner"; exe; nb ]
+  in
   Unix.create_process Command.exe
-    [| Command.exe; "run"; nb |]
+    (Array.of_list (Command.exe :: "run" :: args))
     Unix.stdin out out
 
 (* [quill_run source] runs [quill run] as [start] does, and is the directory,
@@ -371,11 +374,11 @@ let stuck_killed =
   at_least float_exact ~than:grace took;
   less float_exact ~than:(grace +. 10.) took
 
-let interrupt dir source target =
+let interrupt ?runner dir source target =
   let log = temp_file () in
   let pid =
     Out_channel.with_open_bin log (fun oc ->
-        start dir (Unix.descr_of_out_channel oc) source)
+        start ?runner dir (Unix.descr_of_out_channel oc) source)
   in
   Fun.protect ~finally:(fun () -> Command.terminate pid) @@ fun () ->
   let took = Command.interrupt ~log dir pid target in
@@ -410,8 +413,29 @@ let stopped_in_grace =
   test "A runner is killed when quill is told to stop in the grace period"
   @@ fun () -> stop stuck (`Quill Sys.sigterm)
 
-(* An interrupted first build leaves neither a project nor its lock. Stand in
-   for dune so the signal arrives while it builds the runner. *)
+(* Stand in for a runner before its first reply or for dune building it.
+   Removing the marker lets the child exit even if quill left it running. *)
+let waiting dir name =
+  let exe = Filename.concat dir name in
+  Out_channel.with_open_bin exe (fun oc ->
+      output_string oc
+        {|#!/bin/sh
+case "${0##*/}:$1" in
+dune:installed-libraries) echo "known (version: 1.0)" ;;
+dune:build|runner:*) echo $$ > "$MARKER"; while [ -e "$MARKER" ]; do :; done ;;
+esac
+|});
+  Unix.chmod exe 0o755;
+  setenv "MARKER" (Some (Filename.concat dir "pid"));
+  exe
+
+let interrupted_start =
+  test "An interrupt kills a runner before its first reply" @@ fun () ->
+  posix ();
+  let dir = Unix.realpath (temp_dir ()) in
+  let runner = waiting dir "runner" in
+  ignore (interrupt ~runner dir "let x = 1\n" (`Quill Sys.sigint))
+
 let interrupted_build =
   cases "An interrupted build leaves the cache empty" ~id:fst
     [ ("interrupted", Sys.sigint); ("terminated", Sys.sigterm) ]
@@ -419,18 +443,8 @@ let interrupted_build =
   posix ();
   let dir = Unix.realpath (temp_dir ()) in
   let cache = Filename.concat dir "cache" in
-  let dune = Filename.concat dir "dune" in
-  Out_channel.with_open_bin dune (fun oc ->
-      output_string oc
-        {|#!/bin/sh
-case "$1" in
-installed-libraries) echo "known (version: 1.0)" ;;
-build) echo $$ > "$BUILDING"; while [ -e "$BUILDING" ]; do :; done ;;
-esac
-|});
-  Unix.chmod dune 0o755;
+  ignore (waiting dir "dune");
   setenv "PATH" (Some dir);
-  setenv "BUILDING" (Some (Filename.concat dir "pid"));
   setenv "XDG_CACHE_HOME" (Some cache);
   ignore (interrupt dir (requires [ "known" ]) (`Quill signal));
   equal (array string) [||]
@@ -443,6 +457,7 @@ let shutdown =
       stuck_killed;
       stopped_at_once;
       stopped_in_grace;
+      interrupted_start;
       interrupted_build;
     ]
 
