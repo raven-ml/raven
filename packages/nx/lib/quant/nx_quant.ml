@@ -146,6 +146,45 @@ let shape w =
   | Iq4_nl { blocks } -> counted blocks ~per:iq4_nl_bytes ~values:qk4_nl
   | Float { values } -> counted values ~per:1 ~values:1
 
+(* Regrouping. Regroupings state the axes they keep ({!Nx.flatten},
+   {!Nx.rearrange}), so that a cut of [k] is kept by a weight of no values as by
+   one with values. *)
+
+(* [splitting form] is the patterns [form names], parsed once, that split one
+   axis into the axes [names]: at [i], the [i + 2] names [a0] to [a<i+1>]. *)
+let splitting form =
+  Array.init (Nx_array.Layout.max_rank - 1) (fun i ->
+      let names =
+        String.concat " " (List.init (i + 2) (fun i -> "a" ^ string_of_int i))
+      in
+      Nx.Pattern.v (form names))
+
+let split_last = splitting (fun ns -> strf "... (%s) -> ... %s" ns ns)
+let split_first = splitting (fun ns -> strf "(%s) n -> %s n" ns ns)
+
+(* [split_by patterns rest t] is [t] with the axis that [patterns] split, its
+   first or its last, split into an axis of the remaining extent, then axes of
+   the extents [rest]. *)
+let split_by patterns rest t =
+  match rest with
+  | [] -> t
+  | _ ->
+      let sizes =
+        List.mapi (fun i d -> ("a" ^ string_of_int (i + 1), d)) rest
+      in
+      Nx.rearrange ~sizes patterns.(List.length rest - 1) t
+
+(* [unmerged rest t] is [t] with its last axis split into an axis of the
+   remaining extent, then axes of the extents [rest]. *)
+let unmerged rest t = split_by split_last rest t
+
+(* [regrouped a inner t] is [t] with its axes from [a] on regrouped into the
+   extents [inner]. *)
+let regrouped a inner t =
+  let s = Nx.shape t in
+  if Array.to_list (Array.sub s a (Array.length s - a)) = inner then t
+  else unmerged (List.tl inner) (Nx.flatten ~start_dim:a t)
+
 (* Decoding. Every format decodes at float32, from bytes split into their blocks
    first. A split keeps a cut of [k] whose tiles divide the blocks, and any
    other raises before a value is decoded: the merge of the decoded blocks into
@@ -153,12 +192,7 @@ let shape w =
 
 (* [split ~bytes t] is the rows [t], [[| …; n; b * bytes |]], as their blocks,
    [[| …; n; b; bytes |]]. *)
-let split ~bytes t =
-  let s = Nx.shape t in
-  let r = Array.length s in
-  Nx.reshape
-    (Array.append (Array.sub s 0 (r - 1)) [| s.(r - 1) / bytes; bytes |])
-    t
+let split ~bytes t = unmerged [ bytes ] t
 
 (* [groups b] is the shape of the blocks [b], [[| …; n; b; bytes |]], without
    their bytes. *)
@@ -166,13 +200,9 @@ let groups b =
   let s = Nx.shape b in
   Array.sub s 0 (Array.length s - 1)
 
-(* [rows g ~values v] is the values [v] of the blocks [g], [[| …; n; b |]],
-   [values] to a block, as rows [[| …; n; b * values |]]. *)
-let rows g ~values v =
-  let s = Array.copy g in
-  let r = Array.length s in
-  s.(r - 1) <- s.(r - 1) * values;
-  Nx.reshape s v
+(* [rows g v] is the values [v] of the blocks [g], [[| …; n; b |]], over the
+   axes after [g]'s, as rows [[| …; n; b * … |]]. *)
+let rows g v = Nx.flatten ~start_dim:(Array.length g - 1) v
 
 (* [bytes b lo hi] is the bytes \[[lo];[hi]) of each block of [b]. *)
 let bytes b lo hi =
@@ -243,11 +273,8 @@ let scaled v s =
    packing them so costs a copy of the checkpoint's bytes at construction, where
    the constructor reads none. *)
 let follow scales =
-  let g = Nx.shape scales in
-  let r = Array.length g in
-  let row = Array.append (Array.sub g 0 (r - 1)) [| 2 * g.(r - 1) |] in
-  let nibbles = Nx.reshape row (Nx.bitcast Nx.uint4 scales) in
-  Nx.bitcast Nx.uint8 (Nx.reshape (Array.append g [| 2 |]) nibbles)
+  let nibbles = rows (Nx.shape scales) (Nx.bitcast Nx.uint4 scales) in
+  Nx.bitcast Nx.uint8 (unmerged [ 2 ] nibbles)
 
 (* A checkpoint's byte [i] of a group holds values [2 i] and [2 i + 1], in
    order, so its nibbles are the group's codes. *)
@@ -255,7 +282,7 @@ let mxfp4_values codes scales =
   let g = Nx.shape scales in
   let codes = split ~bytes:mxfp4_bytes codes in
   let v = scaled (e2m1 codes) (per g 1 (follow scales)) in
-  rows g ~values:mxfp4_group v
+  rows g v
 
 (* A GGUF block's byte [j] holds values [j] and [j + 16], so its nibbles are the
    group's codes with their last two axes swapped. *)
@@ -264,7 +291,7 @@ let mxfp4_blocks_values blocks =
   let g = groups b in
   let codes = Nx.swapaxes (-1) (-2) (e2m1 (bytes b 1 mxfp4_block_bytes)) in
   let v = scaled codes (per g 1 (bytes b 0 1)) in
-  rows g ~values:mxfp4_group v
+  rows g v
 
 (* The GGUF formats, decoded as ggml's dequantize_row_q8_0, _q4_K, _q6_K and
    _iq4_nl decode them: the scales at float32, each product left to right. *)
@@ -283,8 +310,7 @@ let int8 t = Nx.cast Nx.float32 (Nx.bitcast Nx.int8 t)
 (* Q8_0: a float16 scale [d] and 32 int8 quants [q], each value [d * q]. *)
 let q8_0_values blocks =
   let b = split ~bytes:q8_0_bytes blocks in
-  rows (groups b) ~values:qk8_0
-    (Nx.mul (int8 (bytes b half_bytes q8_0_bytes)) (half b 0))
+  rows (groups b) (Nx.mul (int8 (bytes b half_bytes q8_0_bytes)) (half b 0))
 
 (* Q4_K: float16 [d] and [dmin], then 8 sub-blocks of 32 values, each with a
    6-bit scale [sc] and min [m] packed in 12 bytes, of 4-bit quants [q]: a value
@@ -349,7 +375,7 @@ let q4_k_elements b =
 
 let q4_k_values blocks =
   let b = split ~bytes:q4_k_bytes blocks in
-  rows (groups b) ~values:qk_k (q4_k_elements b)
+  rows (groups b) (q4_k_elements b)
 
 (* The values of a Q4_K sub-block, which share a scale and an offset. *)
 let q4_k_sub = 32
@@ -418,8 +444,7 @@ let q6_k_values blocks =
   let b = split ~bytes:q6_k_bytes blocks in
   let g = groups b in
   let q, d = q6_k_parts b in
-  rows g ~values:qk_k
-    (Nx.mul (per g (qk_k / q6_k_sub) d) (Nx.cast Nx.float32 q))
+  rows g (Nx.mul (per g (qk_k / q6_k_sub) d) (Nx.cast Nx.float32 q))
 
 (* IQ4_NL: a float16 scale [d] and 32 4-bit codes [c], each value [d * v.(c)]
    for [v] the 16 values of kvalues_iq4nl. Byte [j] of the 16 holds value [j]'s
@@ -439,7 +464,7 @@ let iq4_nl_values blocks =
     else value (c + 1) (Nx.where (Nx.equal_s codes c) (k kvalues_iq4nl.(c)) acc)
   in
   let v = Nx.cast Nx.float32 (value 1 (Nx.full_like codes kvalues_iq4nl.(0))) in
-  rows g ~values:qk4_nl (Nx.mul (per g 1 (half b 0)) v)
+  rows g (Nx.mul (per g 1 (half b 0)) v)
 
 (* [values w] is the weight [w] at float32. *)
 let values = function
@@ -582,9 +607,9 @@ let stored ~wide ws w =
       let q, d = q6_k_parts b in
       Stored
         {
-          elements = rows g ~values:qk_k q;
+          elements = rows g q;
           inner = [ k ];
-          scales = Some (Value (rows g ~values:(qk_k / q6_k_sub) d));
+          scales = Some (Value (rows g d));
           blocks = [ k / q6_k_sub ];
         }
   | Q4_K { blocks } when not wide ->
@@ -608,18 +633,23 @@ let index ax i = Option.get (List.find_index (Int.equal i) ax)
 let reorder ~from ~into y =
   if from = into then y else Nx.transpose ~axes:(List.map (index from) into) y
 
-(* [summed … a ~shape ~scale_shape s] is the contraction of [a] with a weight
-   stored as [s], whose elements have the shape [shape], [s]'s [inner] its last
-   axes, and whose scales [scale_shape], [s]'s [blocks] its last: the axes
-   [contracting] pairs are summed, [batch] pairs axes of [a] with the weight's
-   leading axes, and each element enters the sum as its value. *)
-let summed ~by ~sum ~acc ~out ?init ?segments ~batch ~contracting a ~shape
-    ~scale_shape (Stored { elements; scales; _ }) =
-  let b = Nx.reshape shape elements in
+(* [summed … a ~drop ~lead s] is the contraction of [a] with a weight stored as
+   [s], less its leading axes [drop], each of one index, its [lead] leading axes
+   left then [n], then [s]'s [inner] for its elements and its [blocks] for its
+   scales: the axes [contracting] pairs are summed, [batch] pairs axes of [a]
+   with the weight's leading axes, and each element enters the sum as its
+   value. *)
+let summed ~by ~sum ~acc ~out ?init ?segments ~batch ~contracting a ~drop ~lead
+    (Stored { elements; inner; scales; blocks }) =
+  let operand last t =
+    let t = if drop = [] then t else Nx.squeeze ~axes:drop t in
+    regrouped (lead + 1) last t
+  in
+  let b = operand inner elements in
   let b_scale : _ Nx.Prim.scale option =
     match scales with
-    | Some (Exponent e) -> Some (Exponent (Nx.reshape scale_shape e))
-    | Some (Value v) -> Some (Value (Nx.reshape scale_shape v))
+    | Some (Exponent e) -> Some (Exponent (operand blocks e))
+    | Some (Value v) -> Some (Value (operand blocks v))
     | None -> None
   in
   Nx.Prim.eval ~by
@@ -648,8 +678,7 @@ let summed ~by ~sum ~acc ~out ?init ?segments ~batch ~contracting a ~shape
    which a unit axis of the other drops. It sums in the order, and gives the
    bits, of [x] by the decoded weight transposed: nx.cpu numbers the products of
    several contracted axes as of one. *)
-let scaled ?(sum = false) ?init ~by ~acc ~out x ws
-    (Stored { inner; blocks; _ } as s) =
+let scaled ?(sum = false) ?init ~by ~acc ~out x ws (Stored { inner; _ } as s) =
   let xs = Nx.shape x in
   let wr = Array.length ws and xr = Array.length xs in
   let p = List.length inner in
@@ -667,9 +696,19 @@ let scaled ?(sum = false) ?init ~by ~acc ~out x ws
   let w_lead = leads (fun i -> holds lead_w i || not (holds lead_x i)) in
   let both = List.filter (fun i -> List.mem i w_lead) x_lead in
   let only ax = List.filter (fun i -> not (List.mem i both)) ax in
-  let extents ax last = Array.of_list (List.map (Array.get lead) ax @ last) in
+  (* The leading axes of shape [s] that [ax] does not hold, of one index. *)
+  let dropped s ax =
+    let off = l - Array.length s in
+    List.filter
+      (fun j -> not (List.mem (j + off) ax))
+      (List.init (Array.length s) Fun.id)
+  in
   let m = if xr = 1 then [] else [ xs.(xr - 2) ] in
-  let a = Nx.reshape (extents x_lead (m @ inner)) x in
+  let a =
+    match dropped lead_x x_lead with
+    | [] -> unmerged (List.tl inner) x
+    | axes -> unmerged (List.tl inner) (Nx.squeeze ~axes x)
+  in
   let batch =
     Iarray.of_list (List.map (fun i -> (index x_lead i, index w_lead i)) both)
   in
@@ -693,9 +732,7 @@ let scaled ?(sum = false) ?init ~by ~acc ~out x ws
   in
   let y =
     summed ~by ~sum ~acc ~out ?init ~batch ~contracting a
-      ~shape:(extents w_lead (n :: inner))
-      ~scale_shape:(extents w_lead (n :: blocks))
-      s
+      ~drop:(dropped lead_w w_lead) ~lead:(List.length w_lead) s
   in
   reorder ~from:kernel ~into:result y
 
@@ -759,8 +796,7 @@ let centred ?sum ?init ~by ~out x ws blocks =
   in
   let xs = Nx.shape x in
   let r = Array.length xs in
-  let parts = Array.append (Array.sub xs 0 (r - 1)) [| subs; q4_k_sub |] in
-  let sums = Nx.sum ~axes:[ r ] (f32 (Nx.reshape parts x)) in
+  let sums = Nx.sum ~axes:[ r ] (f32 (unmerged [ q4_k_sub ] x)) in
   let ws = Array.copy ws in
   ws.(Array.length ws - 1) <- subs;
   let rest =
@@ -833,7 +869,7 @@ let quantized x =
       (Nx.bitcast Nx.uint8 (Nx.cast Nx.float16 d))
   in
   let blocks = Nx.concatenate ~axis:(-1) [ d; q ] in
-  Q8_0 { blocks = rows g ~values:q8_0_bytes blocks }
+  Q8_0 { blocks = rows g blocks }
 
 let quantize_q8_0 x =
   let by = "Nx_quant.quantize_q8_0" in
@@ -951,6 +987,18 @@ let gathers ~wide ~now w =
   | Q4_K _ -> wide || now ()
   | Mxfp4_blocks _ | Iq4_nl _ -> true
 
+(* [positions lead t] is [t], [[| lead…; n |]], as [[| p; n |]], [p] the
+   positions of [lead]; [unpositioned lead t] is its inverse. *)
+let positions lead t =
+  match Array.length lead with
+  | 0 -> Nx.unsqueeze ~axes:[ 0 ] t
+  | l -> Nx.flatten ~end_dim:(l - 1) t
+
+let unpositioned lead t =
+  match Array.to_list lead with
+  | [] -> Nx.squeeze ~axes:[ 0 ] t
+  | _ :: rest -> split_by split_first rest t
+
 (* The weight enters as {!apply} reads it ({!stored}), the experts the groups
    of the rows segmented by [ids]. One {!stored} decodes at float32 first
    holds, for fewer positions [p] than experts, the matrix each position's id
@@ -964,7 +1012,7 @@ let experts ~by ~sum ~acc ~out ?init ~ids w x =
   let wide = wide_acc acc in
   let lead = Nx.shape ids in
   let p = Array.fold_left ( * ) 1 lead in
-  let ids = Nx.reshape [| p |] ids in
+  let ids = Nx.flatten ids in
   let e = (shape w).(0) in
   let w, ids =
     if not (0 < p && p < e && whole ids && not (experts_cut w)) then (w, ids)
@@ -985,28 +1033,23 @@ let experts ~by ~sum ~acc ~out ?init ~ids w x =
         (take ~axis:0 at w, Nx.where inside own (Nx.full_like ids (-1L)))
   in
   let ws = shape w in
-  let (Stored { inner; blocks; _ } as s) = stored ~wide ws w in
-  let g = ws.(0) and n = ws.(1) in
-  let rows = Nx.position_rows lead x in
-  let a = Nx.reshape (Array.of_list (p :: inner)) rows in
+  let (Stored { inner; _ } as s) = stored ~wide ws w in
+  let n = ws.(1) in
+  let a = unmerged (List.tl inner) (Nx.position_rows lead x) in
   let init =
     match init with
     | None -> None
     | Some i ->
-        let shape = Array.append lead [| n |] in
-        Some (Nx.reshape [| p; n |] (init_to ~by shape i))
+        Some (positions lead (init_to ~by (Array.append lead [| n |]) i))
   in
   let q = List.length inner in
   let contracting = Iarray.of_list (List.init q (fun i -> (1 + i, 2 + i))) in
   let y =
     summed ~by ~sum ~acc ~out ?init
       ~segments:(Rows { ids; a_axis = 0; b_axis = 0 })
-      ~batch:(Iarray.of_list []) ~contracting a
-      ~shape:(Array.of_list (g :: n :: inner))
-      ~scale_shape:(Array.of_list (g :: n :: blocks))
-      s
+      ~batch:(Iarray.of_list []) ~contracting a ~drop:[] ~lead:1 s
   in
-  Nx.reshape (Array.append lead [| n |]) y
+  unpositioned lead y
 
 let experts_by = "Nx_quant.apply_experts"
 

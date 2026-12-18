@@ -1516,11 +1516,11 @@ let placed =
      and+ whole = frequency [ (1, constant true); (8, constant false) ] in
      (vw, if whole then Whole else Cut { axis; tiles }))
 
-(* What the interface says of dequant's result: it lies where a cut along [n]
-   or a leading axis puts it, and where one along [k] of a weight with values
-   does where its tiles divide the blocks; where they do not, the weight is
-   read whole, which raises. It says nothing of where a weight of no values
-   cut along [k] decodes. *)
+(* What the interface says of dequant's result: it lies where a cut along [n] or
+   a leading axis puts it, and where one along [k] does where its tiles divide
+   the blocks, values or none; where they do not, the weight is read whole,
+   which raises where it has values. It says nothing of where a weight of no
+   values cut so decodes. *)
 type decoded = Lies of cut | Raises | Unstated
 
 let decoded w = function
@@ -1530,9 +1530,8 @@ let decoded w = function
       let r = Array.length s in
       let blocks = s.(r - 1) / block_values (format_of w) in
       let values = Array.fold_left ( * ) 1 s > 0 in
-      if axis < r - 1 then Lies c
+      if axis < r - 1 || blocks mod tiles = 0 then Lies c
       else if not values then Unstated
-      else if blocks mod tiles = 0 then Lies c
       else Raises
 
 (* A call that reads its argument [name], a weight's parts by default,
@@ -1583,8 +1582,10 @@ let placement_law ((_, w), c) =
   cover "a cut of one block along k" (along_k (fun _ -> blocks = 1));
   cover "an MXFP4 checkpoint weight cut across its groups"
     (format_of w = Mxfp4 && along_k (fun t -> blocks >= 2 && blocks mod t <> 0));
-  cover "a weight with no values"
-    (Array.fold_left ( * ) 1 (Nx_quant.shape w) = 0);
+  let no_values = Array.fold_left ( * ) 1 (Nx_quant.shape w) = 0 in
+  cover "a weight with no values" no_values;
+  cover "a weight with no values cut along k at its blocks"
+    (no_values && along_k (fun t -> blocks > 0 && blocks mod t = 0));
   cover "a cut of n or a leading axis"
     (match c with Cut { axis; _ } -> axis < r - 1 | Whole -> false);
   (* A float32 input reads an MXFP4 weight where it lies: the product's own
@@ -4188,7 +4189,6 @@ let matrix_cut_experts =
 
 let matrix_cut_experts_law
     ((c, routed, scales_whole, (_, w, ids, X { x; _ })), sum, init) =
-  let n = (Nx_quant.shape w).(1) in
   cover "experts cut along the experts"
     (match c with Split { axis = 0; _ } -> true | Split _ | Mesh_n -> false);
   cover "experts cut along n"
@@ -4227,21 +4227,28 @@ let matrix_cut_experts_law
     let through () = Nx.matmul_segments ~sum ?init ids x (Nx.swapaxes 1 2 m) in
     (* Each function gives its result the ids' axes its own way: over positions
        of several axes the result has [apply_experts]'s bits and lies where
-       [Nx.matmul_segments] puts the decoded stack's, which may put a product of
-       no outputs whole where the matrix's is a sum. *)
+       [Nx.matmul_segments] puts the decoded stack's. *)
     let several = Nx.ndim ids > 1 in
     cover "cut positions of several axes" (several && routed = Split_rows);
     reads ~lies:(not several) ~close:true
       ~msg:"Nx.matmul_segments by its exchange"
       (fun () -> Nx_quant.apply_experts ~sum ?init ~ids w x)
       through;
-    let decoded () =
+    (* The interface leaves out a stack of no values cut along [k] inside its
+       blocks: one with values would be read whole and raise. *)
+    let unstated =
+      match c with
+      | Split { axis = 2; over } ->
+          decoded w (Cut { axis = 2; tiles = over }) = Unstated
+      | Split _ | Mesh_n -> false
+    in
+    let stack () =
       Nx.matmul_segments ~sum ?init ids x
         (Nx.swapaxes 1 2 (Nx_quant.dequant (Nx.dtype x) w))
     in
-    match decoded () with
+    match stack () with
     | exception Invalid_argument _ -> ()
-    | y when n = 0 -> ignore y
+    | _ when unstated -> ()
     | y ->
         equal ~msg:"where the decoded stack's product lies" string
           (Format.asprintf "%a" Nx.Placement.pp (Nx.placement y))

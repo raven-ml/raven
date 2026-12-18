@@ -455,9 +455,9 @@ val matrix : (float, 'b) Nx.dtype -> 'd t -> (float, 'b, 'd) Nx.t
       [Nx.matmul_segments ?sum ?init ids x (Nx.swapaxes 1 2 m)] is
       [apply_experts ?sum ?init ~ids w x], both bit for bit. Where [ids] has
       several axes, the segmented read of a stack with outputs lies where
-      {!Nx.matmul_segments} puts the product of [dequant dt w]; over positions
-      cut across devices, that can differ from where {!apply_experts} puts its
-      result.
+      {!Nx.matmul_segments} puts the product of [dequant dt w], but for a stack
+      of no values cut along [k] inside its blocks; over positions cut across
+      devices, that can differ from where {!apply_experts} puts its result.
     - {!Nx.concatenate} of matrices of one format along any axis, float weights
       of one dtype. Each part of a weight holds whole blocks along the inputs,
       so the join is [matrix dt w'], [w'] the weight whose parts are the
