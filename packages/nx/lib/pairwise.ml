@@ -9,10 +9,7 @@ module M = Nx_array.Move
 (* The ranges of [shape] that keep its elements [start + j step], [j < count],
    along [axis] and all others elsewhere. *)
 let along_axis shape axis start count step =
-  let keep a e =
-    if a = axis then { M.start; count; step }
-    else { M.start = 0; count = e; step = 1 }
-  in
+  let keep a e = if a = axis then { M.start; count; step } else Route.full e in
   Iarray.init (Array.length shape) (fun a -> keep a shape.(a))
 
 (* [x]'s elements [start + j step], [j < count], along [axis]. *)
