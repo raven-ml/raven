@@ -921,23 +921,21 @@ let needs_fork () =
     Windtrap.skip
       ~reason:"GCC's AddressSanitizer holds no allocator lock across fork" ()
 
+let rec waitpid flags pid =
+  try Unix.waitpid flags pid
+  with Unix.Unix_error (Unix.EINTR, _, _) -> waitpid flags pid
+
 (* Kills the child [pid] and waits for it, unless it has ended. A child that
    ended is reaped here, or was already, which refuses the wait with ECHILD: its
    pid may then name another process, which the kill must spare. *)
-let rec reap pid =
-  let rec wait () =
-    match Unix.waitpid [] pid with
+let reap pid =
+  try
+    match waitpid [ WNOHANG ] pid with
+    | 0, _ ->
+        Unix.kill pid Sys.sigkill;
+        ignore (waitpid [] pid)
     | _ -> ()
-    | exception Unix.Unix_error (Unix.EINTR, _, _) -> wait ()
-    | exception Unix.Unix_error (Unix.ECHILD, _, _) -> ()
-  in
-  match Unix.waitpid [ WNOHANG ] pid with
-  | 0, _ ->
-      Unix.kill pid Sys.sigkill;
-      wait ()
-  | _ -> ()
-  | exception Unix.Unix_error (Unix.EINTR, _, _) -> reap pid
-  | exception Unix.Unix_error (Unix.ECHILD, _, _) -> ()
+  with Unix.Unix_error (Unix.ECHILD, _, _) -> ()
 
 let reaping pid f =
   match f () with
@@ -957,6 +955,52 @@ let process_status =
   in
   Windtrap.Testable.make ~pp ~equal:( = )
 
+let capture start =
+  let r, w = Unix.pipe ~cloexec:true () in
+  match start w with
+  | pid -> ((r, w), pid)
+  | exception e ->
+      Unix.close r;
+      Unix.close w;
+      raise e
+
+(* The test's timeout can interrupt either the read or the wait after EOF. *)
+let collect (r, w) pid read =
+  Unix.close w;
+  let ic = Unix.in_channel_of_descr r in
+  Fun.protect ~finally:(fun () -> close_in ic) @@ fun () ->
+  if pid < 0 then Windtrap.fail "the callback did not fork";
+  reaping pid @@ fun () ->
+  let out = read ic in
+  (out, snd (waitpid [] pid))
+
+let exe =
+  let e = Sys.executable_name in
+  if Filename.is_relative e then Filename.concat (Sys.getcwd ()) e else e
+
+let child args =
+  if args = [] then invalid_arg "a child needs an argument";
+  let argv = Array.of_list (exe :: args) in
+  let pipe, pid =
+    capture (fun w -> Unix.create_process exe argv Unix.stdin w Unix.stderr)
+  in
+  collect pipe pid In_channel.input_all
+
+(* Automake's exit code for a skipped test. *)
+let skip_exit = 77
+
+let skipped why =
+  print_string why;
+  exit skip_exit
+
+let child_output args =
+  match child args with
+  | why, Unix.WEXITED c when c = skip_exit -> Windtrap.skip ~reason:why ()
+  | out, status ->
+      if status <> Unix.WEXITED 0 then print_string out;
+      Windtrap.equal ~msg:"the child" process_status (Unix.WEXITED 0) status;
+      out
+
 let after_fork (r, w) pid child =
   match pid with
   | 0 ->
@@ -967,27 +1011,14 @@ let after_fork (r, w) pid child =
       close_out oc;
       Unix._exit 0
   | pid ->
-      Unix.close w;
-      let ic = Unix.in_channel_of_descr r in
-      Fun.protect ~finally:(fun () -> close_in ic) @@ fun () ->
-      if pid < 0 then Windtrap.fail "the callback did not fork";
-      let lines, status =
-        reaping pid @@ fun () ->
-        let lines = In_channel.input_lines ic in
-        (lines, snd (Unix.waitpid [] pid))
-      in
+      let lines, status = collect (r, w) pid In_channel.input_lines in
       Windtrap.equal ~msg:"the child" process_status (Unix.WEXITED 0) status;
       lines
 
 let in_child child =
   needs_fork ();
-  let r, w = Unix.pipe ~cloexec:true () in
-  match Unix.fork () with
-  | pid -> after_fork (r, w) pid child
-  | exception e ->
-      Unix.close r;
-      Unix.close w;
-      raise e
+  let pipe, pid = capture (fun _ -> Unix.fork ()) in
+  after_fork pipe pid child
 
 (* The system's refusal of a socket bound to the loopback, if it refuses one:
    EPERM or EACCES, where any other answer leaves the test to fail. *)

@@ -20,10 +20,6 @@ let page = 4096
 (* The room walked, in bytes: none, up to more than the fixture's image. *)
 let rooms = [ 0; page; 4 * page; 16 * page; 256 * page ]
 
-let exe =
-  let e = Sys.executable_name in
-  if Filename.is_relative e then Filename.concat (Sys.getcwd ()) e else e
-
 let obj =
   lazy
     (S.fixture
@@ -113,12 +109,7 @@ let walked room () =
   if not (Sys.file_exists "/proc/self/maps") then
     skip ~reason:"the limit bounds no mapping off Linux" ();
   ignore (Lazy.force obj);
-  let args = [| exe; "walk"; string_of_int room |] in
-  let ic = Unix.open_process_args_in exe args in
-  let out = In_channel.input_all ic in
-  (match Unix.close_process_in ic with
-  | WEXITED 0 -> ()
-  | _ -> failf "the child failed: %s" out);
+  let out = Rig_support.child_output [ "walk"; string_of_int room ] in
   match String.split_on_char '\n' (String.trim out) with
   | [ got; back; again ] ->
       if room = 0 then equal ~msg:"with no room" string "refused" got;

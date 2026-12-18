@@ -557,7 +557,7 @@ let exports_bus () =
   (match B.dma b ~fn with
   | Error why when Rig_gpu_support.has ~sub:small_bar why ->
       S.close t;
-      Rig_gpu_support.skipped why
+      Rig_support.skipped why
   | Error why -> failf "refused: %s" why
   | Ok (Dmabuf _) -> fail "the path over PCI gives bus ranges"
   | Ok (Bus runs) ->
@@ -594,7 +594,8 @@ let refused_behind_iommu () =
 let exports () =
   match S.path () with
   | Some Pci ->
-      if not (refused_behind_iommu ()) then Rig_gpu_support.child dma_child;
+      if not (refused_behind_iommu ()) then
+        print_string (Rig_support.child_output [ dma_child ]);
       S.with_ ignore
   | Some Kernel | None -> exports_dmabuf ()
 

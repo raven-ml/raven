@@ -84,28 +84,6 @@ let print_unloadable () =
   | Ok _ -> print_string "opened"
   | Error why -> print_string why
 
-(* The process's environment, [var] set to [v]. *)
-let with_var var v =
-  Unix.environment ()
-  |> Array.to_list
-  |> List.filter (fun e -> not (String.starts_with ~prefix:(var ^ "=") e))
-  |> List.cons (var ^ "=" ^ v)
-  |> Array.of_list
-
-(* The test's executable run with the argument [arg] in the environment
-   [env]: its exit code and what it printed. *)
-let child arg env =
-  let exe = Sys.executable_name in
-  let r, w = Unix.pipe ~cloexec:true () in
-  let pid =
-    Unix.create_process_env exe [| exe; arg |] env Unix.stdin w Unix.stderr
-  in
-  Unix.close w;
-  let out = In_channel.input_all (Unix.in_channel_of_descr r) in
-  Unix.close r;
-  let _, status = Unix.waitpid [] pid in
-  ((match status with WEXITED c -> c | _ -> -1), out)
-
 (* count and make in a process whose search path finds no CUDA library that
    loads, whatever the machine installed: each is an error naming the
    library. *)
@@ -120,17 +98,15 @@ let test_unloadable () =
         skip ~reason:"Windows searches its system directory before PATH" ()
     | Other -> skip ~reason:"unknown CUDA library search path" ()
   in
-  let dir = Filename.temp_dir "rig-cuda" "" in
+  let dir = temp_dir () in
   List.iter
     (fun n -> Out_channel.with_open_bin (Filename.concat dir n) ignore)
     names;
   let path =
     match Sys.getenv_opt var with Some p -> dir ^ ":" ^ p | None -> dir
   in
-  let code, out = child unloadable (with_var var path) in
-  List.iter (fun n -> Sys.remove (Filename.concat dir n)) names;
-  Sys.rmdir dir;
-  equal ~msg:"the child's exit code" int 0 code;
+  setenv var (Some path);
+  let out = Rig_support.child_output [ unloadable ] in
   match String.split_on_char '\n' out with
   | [ count; why ] ->
       starts_with ~msg:"count" ~prefix:"Error " count;
@@ -1887,8 +1863,8 @@ let jitless_graphs () =
   let arch = S.with_ (fun { g; _ } -> (C.facts g).arch) in
   if arch <> "sm_89" then
     skip ~reason:"fixtures/kernels.cubin is compiled for sm_89" ();
-  let code, out = child jitless (with_var "CUDA_DISABLE_PTX_JIT" "1") in
-  equal ~msg:"the child's exit code" int 0 code;
+  setenv "CUDA_DISABLE_PTX_JIT" (Some "1");
+  let out = Rig_support.child_output [ jitless ] in
   match String.split_on_char '\n' out with
   | [ ptx; ran; "" ] ->
       contains ~msg:"kernels.ptx's load"

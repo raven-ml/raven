@@ -274,13 +274,10 @@ let naming path m =
 (* [child args] is the output of this suite run as [args]. Only a read of a
    truncated mapping expects a signal. *)
 let child ?(may_signal = false) args =
-  let exe = Support.exe in
-  let ic = Unix.open_process_args_in exe (Array.of_list (exe :: args)) in
-  let out = In_channel.input_all ic in
-  match Unix.close_process_in ic with
-  | WEXITED 0 -> String.trim out
-  | WSIGNALED n when may_signal -> "killed by " ^ Sys.signal_to_string n
-  | _ -> failf "the child %s failed: %s" (String.concat " " args) out
+  match Rig_support.child args with
+  | out, WEXITED 0 -> String.trim out
+  | _, WSIGNALED n when may_signal -> "killed by " ^ Sys.signal_to_string n
+  | out, _ -> failf "the child %s failed: %s" (String.concat " " args) out
 
 (* Generators *)
 

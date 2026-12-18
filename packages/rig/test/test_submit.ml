@@ -1080,10 +1080,6 @@ let test_retire_lost () =
 let room = 64 lsl 20
 let spanning = 1 lsl 16
 
-let exe =
-  let e = Sys.executable_name in
-  if Filename.is_relative e then Filename.concat (Sys.getcwd ()) e else e
-
 (* The bytes the process maps: the [VmSize] of its status. *)
 let mapped () =
   let field l = Scanf.sscanf_opt l "VmSize: %d kB" (fun k -> k * 1024) in
@@ -1123,11 +1119,7 @@ let grow_child () =
 let test_grow_refused () =
   if not (Sys.file_exists "/proc/self/status") then
     skip ~reason:"the limit bounds no allocation off Linux" ();
-  let ic = Unix.open_process_args_in exe [| exe; "grow" |] in
-  let out = In_channel.input_all ic in
-  (match Unix.close_process_in ic with
-  | WEXITED 0 -> ()
-  | _ -> failf "the child failed: %s" out);
+  let out = Support.child_output [ "grow" ] in
   equal (list string) [ "Out_of_memory"; "41" ]
     (String.split_on_char '\n' (String.trim out))
 

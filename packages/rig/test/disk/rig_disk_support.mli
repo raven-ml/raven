@@ -49,11 +49,8 @@ val release_pool : unit -> unit
 val max_descriptors : int
 (** [max_descriptors] bounds idle descriptors for files the disk can reopen. *)
 
-val exe : string
-(** [exe] is the absolute path of this suite's executable. *)
-
 val dir : string
-(** [dir] is this worker's directory beside {!exe}. *)
+(** [dir] is this worker's directory beside the suite's executable. *)
 
 val own_dir : unit -> unit
 (** [own_dir ()] removes files left by dead workers and makes {!dir}. Each

@@ -60,17 +60,6 @@ val nvidia_files : unit -> bool
 val has : sub:string -> string -> bool
 (** [has ~sub s] is [true] iff [sub] occurs in [s]. *)
 
-val child : string -> unit
-(** [child flag] runs this executable again with the one argument [flag]. A
-    suite runs a test in a child where the test leaves its process changed
-    for good, as an export of a GPU's memory over PCI does. The test fails
-    unless the child exits with [0], and skips for the reason the child
-    gives if the child ends with {!skipped}. *)
-
-val skipped : string -> 'a
-(** [skipped why] ends this process, a child {!child} runs, as a skip of the
-    test for [why]. *)
-
 (** {1:memory GPU memory}
 
     A GPU's free memory is the whole GPU's, so each program on it moves it

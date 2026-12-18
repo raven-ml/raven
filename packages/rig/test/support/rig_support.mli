@@ -567,6 +567,25 @@ val reaping : int -> (unit -> 'a) -> 'a
 val process_status : Unix.process_status Windtrap.testable
 (** [process_status] compares how two processes ended and names signals. *)
 
+val child : string list -> string * Unix.process_status
+(** [child args] runs this executable again with the arguments [args] and
+    returns its standard output and exit status. Use a fresh process for
+    settings read at startup or a change that lasts until exit. An interrupted
+    read or wait reaps the child as {!reaping} does.
+
+    Raises [Invalid_argument] if [args] is empty. *)
+
+val child_output : string list -> string
+(** [child_output args] is the standard output of {!child} on success. It skips
+    the test on exit code [77], reserved for {!skipped}, and fails it on any
+    other nonzero exit or signal.
+
+    Raises [Invalid_argument] if [args] is empty. *)
+
+val skipped : string -> 'a
+(** [skipped why] exits the child and gives [why] on standard output as the
+    reason for the skip. *)
+
 val in_child : (unit -> string list) -> string list
 (** [in_child f] runs [f ()] in a forked child. The child writes each string of
     the result followed by a newline, or the exception if [f] raises. It exits
