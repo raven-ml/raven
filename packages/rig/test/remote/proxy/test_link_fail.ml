@@ -40,11 +40,6 @@ let severed_bound = 3600.
 (* The link's clock, rig's monotonic one, in seconds. *)
 let seconds () = Float.of_int (Rig_clock.now ()) /. 1e9
 
-(* The seconds without a byte that end a read of what a held sender's stream
-   holds. The link sent those bytes before the hold, and the system moves them
-   to the peer as it reads, with no thread of the link or the test. *)
-let quiet = 1.
-
 (* The bytes of a frame or transfer no connection holds whole: its send waits
    for its peer to read. *)
 let large = 32 lsl 20
@@ -75,17 +70,11 @@ let connected () =
 
 (* The next [n] bytes of [fd], fewer if its stream ends first. A link that
    closed while its peer writes resets the connection: ECONNRESET, ECONNABORTED
-   on Windows. With [quiet], fewer also if no byte comes within [quiet]
-   seconds. *)
-let read_n ?quiet fd n =
+   on Windows. *)
+let read_n fd n =
   let b = Bytes.create n in
-  let ready () =
-    match quiet with
-    | None -> true
-    | Some s -> Unix.select [ fd ] [] [] s <> ([], [], [])
-  in
   let rec go off =
-    if off = n || not (ready ()) then off
+    if off = n then off
     else
       match Unix.read fd b off (min (n - off) 65536) with
       | 0 -> off
@@ -96,12 +85,11 @@ let read_n ?quiet fd n =
   in
   Bytes.sub_string b 0 (go 0)
 
-(* The bytes of [fd] until its stream ends, or, with [quiet], until no byte
-   comes within [quiet] seconds. *)
-let read_all ?quiet fd =
+(* The bytes of [fd] until its stream ends. *)
+let read_all fd =
   let buf = Buffer.create 65536 in
   let rec go () =
-    let s = read_n ?quiet fd 65536 in
+    let s = read_n fd 65536 in
     Buffer.add_string buf s;
     if String.length s = 65536 then go ()
   in
@@ -425,6 +413,44 @@ let stray c s =
   | None -> None
   | Some i -> Some (String.sub s i (min 32 (String.length s - i)))
 
+(* The bytes and rail frames both start with two u64s. Read into the data before
+   starting a competing writer: a beat can defer a ready rail. *)
+let started s kind byte =
+  let fields = 16 in
+  equal ~msg:"the frame"
+    (option (pair int int))
+    (Some (kind, fields + large))
+    (header s.p);
+  equal ~msg:"the two fields" int fields (String.length (read_n s.p fields));
+  equal ~msg:"the first byte" string (String.make 1 byte) (read_n s.p 1)
+
+(* Hold the failed sender after it releases the stream. Its peer drains while
+   the competing writer returns, so a stray frame has room to arrive. Resume the
+   sender before waiting for EOF: the rail sender ends its stream on resuming.
+   The other peer reads its abort as it comes, since on Windows a reset can
+   discard unread bytes. *)
+let cut s byte send =
+  let woke, received, (result, writer) =
+    Fun.protect ~finally:(beating s.p) @@ fun () ->
+    let woke = waiters s in
+    let received = spawn (fun () -> frames s.q) in
+    Probe.arm Cut;
+    let t0 = seconds () in
+    let sent = send () in
+    Rig_support.naming "the failed sender is held" Probe.held;
+    after_bound t0;
+    (woke, received, sent)
+  in
+  let read = spawn (fun () -> read_all s.p) in
+  writer ();
+  Probe.resume ();
+  let rest = read () in
+  woke ~received:(received ()) stalled_cause;
+  equal ~msg:"the bytes after the cut" (option string) None (stray byte rest);
+  less ~msg:"the frame's remaining bytes the peer read" int ~than:(large - 1)
+    (String.length rest);
+  result
+
 (* Mid-frame: an agent's end sends the bytes of a copy too large for the
    connection, and its peer has read the frame's first bytes. A second message
    given meanwhile and the agent's wait for a command return once the job
@@ -434,48 +460,27 @@ let mid_frame s =
   let a = Bigarray.(Array1.create char c_layout large) in
   Bigarray.Array1.fill a 'x';
   let sent = spawn (fun () -> Link.bytes s.l ~device:0 ~value:1 a) in
-  (match header s.p with
-  | Some (k, n) when k = k_bytes -> equal ~msg:"the frame" int (16 + large) n
-  | Some (k, n) ->
-      failf "the peer was sent %a, no bytes frame" pp_frame (k, read_n s.p n)
-  | None -> fail "the peer's stream ended before a bytes frame");
-  ignore (read_n s.p (16 + 4096));
+  started s k_bytes 'x';
   let next = spawn (fun () -> Link.next s.l) in
   let word = spawn (fun () -> Link.word s.l ~device:0 1) in
-  fun cause ->
+  let returned cause =
     sent ();
-    word ();
     equal ~msg:"next" (result pass string) (Error cause) (next ())
+  in
+  (returned, word)
 
 let severed_mid_frame () =
   with_scene ~role:Wire.Controller ~silence:severed_bound @@ fun s ->
   let woke = waiters s in
-  let returned = mid_frame s in
+  let returned, word = mid_frame s in
   sever s;
   woke reset_cause;
+  word ();
   returned reset_cause
 
-(* The second message waits behind the frame. Once the failed sender released
-   the link, and while it is held there, its peer reads what the stream holds:
-   the frame's bytes, cut, and no message or abort after them. The other link's
-   peer reads its abort meanwhile, within the bound, as in [stalled_rail]. *)
 let stalled_mid_frame () =
   with_scene ~role:Wire.Controller @@ fun s ->
-  let stop = beating s.p in
-  Fun.protect ~finally:stop @@ fun () ->
-  let woke = waiters s in
-  let t0 = seconds () in
-  Probe.arm Cut;
-  let returned = mid_frame s in
-  Rig_support.naming "the failed sender is held" Probe.held;
-  let received = spawn (fun () -> frames s.q) in
-  let rest = read_all ~quiet s.p in
-  Probe.resume ();
-  equal ~msg:"the bytes after the copy's" (option string) None (stray 'x' rest);
-  less ~msg:"the frame's bytes the peer read" int ~than:(large - 4096)
-    (String.length rest);
-  woke ~received:(received ()) stalled_cause;
-  after_bound t0;
+  let returned = cut s 'x' (fun () -> mid_frame s) in
   returned stalled_cause
 
 (* During a rail transfer: the sending thread sends a transfer too large for
@@ -499,39 +504,15 @@ let severed_rail () =
   woke reset_cause;
   failed_counts ~msg:"the transfer's rail" e
 
-(* A drop waits behind the transfer. While the failed sender is held once it
-   released the link, its peer reads what the stream holds, and the rest once
-   the job has failed: the transfer's bytes, cut, and no message or abort after
-   them. The job failed before the hold, so the other link's peer reads its
-   abort meanwhile, within the bound: a peer that reads nothing for the bound
-   may miss it ([Rig_remote]'s failure section), since a connection closed over
-   the peer's beats resets, and Windows then drops what the peer had not
-   read. *)
 let stalled_rail () =
   with_scene @@ fun s ->
-  let stop = beating s.p in
-  Fun.protect ~finally:stop @@ fun () ->
-  let woke = waiters s in
-  let e = rail s in
-  let t0 = seconds () in
-  Probe.arm Cut;
-  e.ready 1;
-  let dropped = spawn (fun () -> Link.drop s.l 7) in
-  Rig_support.naming "the failed sender is held" Probe.held;
-  let received = spawn (fun () -> frames s.q) in
-  let n, held =
-    match header s.p with
-    | Some (k, n) when k = k_rail -> (n, read_all ~quiet s.p)
-    | _ -> fail "the peer was sent no rail frame"
+  let e =
+    cut s 'r' @@ fun () ->
+    let e = rail s in
+    e.ready 1;
+    started s k_rail 'r';
+    (e, spawn (fun () -> Link.drop s.l 7))
   in
-  Probe.resume ();
-  woke ~received:(received ()) stalled_cause;
-  after_bound t0;
-  let rest = held ^ read_all s.p in
-  equal ~msg:"the bytes after the transfer's" (option string) None
-    (stray 'r' (String.sub rest 16 (String.length rest - 16)));
-  less ~msg:"the frame's bytes the peer read" int ~than:n (String.length rest);
-  dropped ();
   failed_counts ~msg:"the transfer's rail" e
 
 (* A release of the cut rail waits for its transfer alone. The thread whose
