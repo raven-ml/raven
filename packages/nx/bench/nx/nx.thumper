@@ -931,7 +931,7 @@ check/check-1K-host	alloc_words	exact	345
 check/check-1K-host	wall_time	batch=4096	n=20	8.874e-07	8.820e-07 8.836e-07 8.839e-07 8.857e-07 8.858e-07 8.862e-07 8.864e-07 8.871e-07 8.872e-07 8.874e-07 8.875e-07 8.879e-07 8.886e-07 8.893e-07 8.895e-07 8.896e-07 8.908e-07 8.917e-07 8.993e-07 9.036e-07
 check/check-1K-memory-device	alloc_words	batch=4096	n=11	3.990e+02	3.990e+02 3.990e+02 3.990e+02 3.990e+02 3.990e+02 3.990e+02 3.990e+02 3.990e+02 3.990e+02 3.990e+02 3.990e+02
 check/check-1K-memory-device	wall_time	batch=4096	n=20	1.365e-06	1.337e-06 1.339e-06 1.340e-06 1.341e-06 1.345e-06 1.353e-06 1.357e-06 1.361e-06 1.363e-06 1.364e-06 1.365e-06 1.365e-06 1.365e-06 1.368e-06 1.369e-06 1.376e-06 1.380e-06 1.387e-06 1.390e-06 1.398e-06
-check/check-32x32-memory-device	alloc_words	exact	411
+check/check-32x32-memory-device	alloc_words	exact	410
 check/check-32x32-memory-device	wall_time	batch=4096	n=20	1.402e-06	1.375e-06 1.378e-06 1.381e-06 1.383e-06 1.389e-06 1.394e-06 1.394e-06 1.394e-06 1.395e-06 1.400e-06 1.404e-06 1.406e-06 1.407e-06 1.410e-06 1.411e-06 1.418e-06 1.420e-06 1.423e-06 1.423e-06 1.425e-06
 constant/chain-1000	alloc_words	exact	96115
 constant/chain-1000	wall_time	batch=16	n=20	3.382e-04	3.348e-04 3.349e-04 3.354e-04 3.360e-04 3.370e-04 3.374e-04 3.374e-04 3.377e-04 3.378e-04 3.380e-04 3.384e-04 3.386e-04 3.389e-04 3.389e-04 3.392e-04 3.392e-04 3.395e-04 3.400e-04 3.416e-04 3.434e-04
@@ -1294,9 +1294,9 @@ move/broadcast-shapes-1K	alloc_words	exact	30726
 move/broadcast-shapes-1K	wall_time	batch=256	n=20	1.633e-05	1.585e-05 1.588e-05 1.588e-05 1.590e-05 1.590e-05 1.599e-05 1.601e-05 1.617e-05 1.633e-05 1.633e-05 1.634e-05 1.643e-05 1.648e-05 1.661e-05 1.664e-05 1.665e-05 1.673e-05 1.675e-05 1.677e-05 1.690e-05
 move/copy-1M	alloc_words	exact	73
 move/copy-1M	wall_time	batch=512	n=20	1.596e-05	1.559e-05 1.560e-05 1.562e-05 1.565e-05 1.571e-05 1.571e-05 1.573e-05 1.576e-05 1.587e-05 1.594e-05 1.598e-05 1.598e-05 1.599e-05 1.603e-05 1.604e-05 1.607e-05 1.625e-05 1.640e-05 1.646e-05 1.800e-05
-move/rearrange-heads-1M	alloc_words	exact	231
+move/rearrange-heads-1M	alloc_words	exact	237
 move/rearrange-heads-1M	wall_time	batch=16384	n=20	5.252e-07	5.193e-07 5.200e-07 5.209e-07 5.213e-07 5.220e-07 5.225e-07 5.226e-07 5.227e-07 5.233e-07 5.240e-07 5.264e-07 5.281e-07 5.282e-07 5.283e-07 5.285e-07 5.287e-07 5.303e-07 5.316e-07 5.329e-07 5.359e-07
-move/repeat-256K-4	alloc_words	exact	267
+move/repeat-256K-4	alloc_words	exact	273
 move/repeat-256K-4	wall_time	batch=1	n=20	3.404e-05	3.041e-05 3.060e-05 3.211e-05 3.225e-05 3.303e-05 3.331e-05 3.339e-05 3.374e-05 3.395e-05 3.404e-05 3.404e-05 3.418e-05 3.439e-05 3.512e-05 3.616e-05 3.744e-05 4.231e-05 4.311e-05 4.622e-05 6.864e-05
 move/reshape-swapaxes-heads-1M	alloc_words	exact	77
 move/reshape-swapaxes-heads-1M	wall_time	batch=32768	n=20	1.986e-07	1.969e-07 1.973e-07 1.974e-07 1.976e-07 1.977e-07 1.978e-07 1.979e-07 1.982e-07 1.983e-07 1.986e-07 1.987e-07 1.987e-07 1.988e-07 1.989e-07 1.989e-07 1.989e-07 1.990e-07 1.991e-07 1.991e-07 1.995e-07
@@ -1342,25 +1342,25 @@ place/equal-1	alloc_words	exact	4
 place/equal-1	wall_time	batch=1048576	n=20	3.306e-09	3.297e-09 3.299e-09 3.301e-09 3.301e-09 3.302e-09 3.302e-09 3.303e-09 3.304e-09 3.305e-09 3.305e-09 3.307e-09 3.308e-09 3.309e-09 3.309e-09 3.311e-09 3.311e-09 3.315e-09 3.317e-09 3.323e-09 3.325e-09
 place/host-to-split-axis1	alloc_words	exact	426
 place/host-to-split-axis1	wall_time	batch=8192	n=20	9.084e-07	9.063e-07 9.070e-07 9.074e-07 9.075e-07 9.076e-07 9.077e-07 9.077e-07 9.077e-07 9.083e-07 9.084e-07 9.084e-07 9.085e-07 9.098e-07 9.103e-07 9.106e-07 9.131e-07 9.132e-07 9.150e-07 9.157e-07 9.176e-07
-place/split-to-split	alloc_words	exact	2307
+place/split-to-split	alloc_words	exact	2303
 place/split-to-split	wall_time	batch=16	n=20	2.323e-04	2.224e-04 2.234e-04 2.237e-04 2.312e-04 2.316e-04 2.317e-04 2.318e-04 2.318e-04 2.321e-04 2.322e-04 2.324e-04 2.327e-04 2.332e-04 2.336e-04 2.337e-04 2.341e-04 2.346e-04 2.360e-04 2.385e-04 2.428e-04
-placed/add-1-twice-donated-two-memory-devices	alloc_words	exact	1856
+placed/add-1-twice-donated-two-memory-devices	alloc_words	exact	1854
 placed/add-1-twice-donated-two-memory-devices	wall_time	batch=1024	n=20	4.763e-06	4.656e-06 4.681e-06 4.691e-06 4.694e-06 4.716e-06 4.725e-06 4.728e-06 4.729e-06 4.759e-06 4.762e-06 4.764e-06 4.786e-06 4.791e-06 4.806e-06 4.808e-06 4.813e-06 4.822e-06 4.835e-06 4.840e-06 4.849e-06
-placed/add-1-two-memory-devices	alloc_words	exact	772
+placed/add-1-two-memory-devices	alloc_words	exact	770
 placed/add-1-two-memory-devices	wall_time	batch=4096	n=20	2.377e-06	2.352e-06 2.353e-06 2.354e-06 2.356e-06 2.364e-06 2.367e-06 2.369e-06 2.372e-06 2.372e-06 2.376e-06 2.378e-06 2.382e-06 2.383e-06 2.395e-06 2.404e-06 2.407e-06 2.416e-06 2.423e-06 2.425e-06 2.436e-06
-placed/cumsum-f32-1M-split4	alloc_words	exact	7125
+placed/cumsum-f32-1M-split4	alloc_words	exact	7113
 placed/cumsum-f32-1M-split4	wall_time	batch=32	n=20	1.655e-04	1.417e-04 1.465e-04 1.495e-04 1.505e-04 1.516e-04 1.522e-04 1.552e-04 1.575e-04 1.592e-04 1.606e-04 1.704e-04 1.722e-04 1.839e-04 1.849e-04 1.856e-04 1.860e-04 1.879e-04 1.927e-04 1.990e-04 2.141e-04
-placed/cumsum-f32-256x8192-rows-split4	alloc_words	exact	8035
+placed/cumsum-f32-256x8192-rows-split4	alloc_words	exact	8023
 placed/cumsum-f32-256x8192-rows-split4	wall_time	batch=16	n=20	4.346e-04	3.539e-04 3.691e-04 3.770e-04 3.887e-04 4.024e-04 4.043e-04 4.051e-04 4.109e-04 4.285e-04 4.345e-04 4.346e-04 4.346e-04 4.347e-04 4.350e-04 4.401e-04 4.425e-04 4.428e-04 4.462e-04 4.558e-04 5.045e-04
 placed/item-f32-1M-split4	alloc_words	exact	161
 placed/item-f32-1M-split4	wall_time	batch=16384	n=20	4.529e-07	4.484e-07 4.488e-07 4.489e-07 4.490e-07 4.495e-07 4.503e-07 4.510e-07 4.516e-07 4.516e-07 4.526e-07 4.532e-07 4.544e-07 4.546e-07 4.555e-07 4.558e-07 4.561e-07 4.565e-07 4.565e-07 4.576e-07 4.597e-07
 placed/matmul-f32-256x4096x256-k-split4	alloc_words	exact	11679
 placed/matmul-f32-256x4096x256-k-split4	wall_time	batch=8	n=20	6.345e-04	6.106e-04 6.107e-04 6.145e-04 6.157e-04 6.161e-04 6.224e-04 6.227e-04 6.307e-04 6.309e-04 6.337e-04 6.353e-04 6.359e-04 6.365e-04 6.413e-04 6.415e-04 6.432e-04 6.434e-04 6.536e-04 6.963e-04 7.155e-04
-placed/matmul-f32-64-rows-two-memory-devices	alloc_words	exact	1540
+placed/matmul-f32-64-rows-two-memory-devices	alloc_words	exact	1538
 placed/matmul-f32-64-rows-two-memory-devices	wall_time	batch=1024	n=20	6.915e-06	6.848e-06 6.868e-06 6.873e-06 6.884e-06 6.886e-06 6.895e-06 6.898e-06 6.899e-06 6.899e-06 6.913e-06 6.917e-06 6.933e-06 6.935e-06 6.951e-06 6.952e-06 6.955e-06 6.968e-06 6.975e-06 6.977e-06 7.002e-06
-placed/sum-f32-8192x1000-split4-axis1	alloc_words	exact	8467
+placed/sum-f32-8192x1000-split4-axis1	alloc_words	exact	8380
 placed/sum-f32-8192x1000-split4-axis1	wall_time	batch=32	n=20	2.058e-04	1.859e-04 1.915e-04 1.918e-04 1.970e-04 1.994e-04 2.001e-04 2.023e-04 2.036e-04 2.043e-04 2.054e-04 2.063e-04 2.063e-04 2.114e-04 2.122e-04 2.137e-04 2.145e-04 2.149e-04 2.158e-04 2.170e-04 2.301e-04
-placed/sum-f32-8192x4096-cols-split8	alloc_words	exact	36523
+placed/sum-f32-8192x4096-cols-split8	alloc_words	exact	36451
 placed/sum-f32-8192x4096-cols-split8	wall_time	batch=4	n=20	2.406e-03	2.221e-03 2.252e-03 2.253e-03 2.263e-03 2.292e-03 2.305e-03 2.308e-03 2.342e-03 2.372e-03 2.395e-03 2.417e-03 2.452e-03 2.491e-03 2.524e-03 2.623e-03 2.644e-03 2.678e-03 2.728e-03 3.069e-03 3.124e-03
 quant/bf16-gemv-260x8192	alloc_words	exact	406
 quant/bf16-gemv-260x8192	wall_time	batch=128	n=20	4.743e-05	4.629e-05 4.636e-05 4.640e-05 4.647e-05 4.677e-05 4.703e-05 4.709e-05 4.720e-05 4.724e-05 4.737e-05 4.749e-05 4.819e-05 4.820e-05 4.825e-05 4.847e-05 4.856e-05 4.961e-05 5.187e-05 5.679e-05 5.803e-05
@@ -1374,7 +1374,7 @@ quant/mxfp4-gemv-4096	alloc_words	exact	493
 quant/mxfp4-gemv-4096	wall_time	batch=32	n=20	2.274e-04	2.266e-04 2.266e-04 2.268e-04 2.270e-04 2.271e-04 2.271e-04 2.271e-04 2.272e-04 2.272e-04 2.274e-04 2.275e-04 2.276e-04 2.281e-04 2.282e-04 2.285e-04 2.308e-04 2.342e-04 2.491e-04 2.731e-04 3.423e-04
 quant/mxfp4-gemv-4096-k-split4	alloc_words	batch=8	n=20	1.933e+04	1.933e+04 1.933e+04 1.933e+04 1.933e+04 1.933e+04 1.933e+04 1.933e+04 1.933e+04 1.933e+04 1.933e+04 1.933e+04 1.933e+04 1.933e+04 1.933e+04 1.933e+04 1.933e+04 1.933e+04 1.933e+04 1.933e+04 1.936e+04
 quant/mxfp4-gemv-4096-k-split4	wall_time	batch=8	n=20	5.883e-04	4.444e-04 4.504e-04 4.511e-04 4.532e-04 4.578e-04 4.804e-04 4.841e-04 4.850e-04 4.913e-04 5.315e-04 6.452e-04 6.557e-04 6.634e-04 6.834e-04 6.989e-04 7.055e-04 7.179e-04 7.821e-04 8.134e-04 8.769e-04
-quant/mxfp4-gemv-4096-n-split4	alloc_words	exact	9242
+quant/mxfp4-gemv-4096-n-split4	alloc_words	exact	9323
 quant/mxfp4-gemv-4096-n-split4	wall_time	batch=32	n=20	2.963e-04	2.940e-04 2.941e-04 2.943e-04 2.943e-04 2.946e-04 2.947e-04 2.951e-04 2.951e-04 2.951e-04 2.953e-04 2.972e-04 2.976e-04 2.980e-04 2.981e-04 2.982e-04 3.042e-04 3.114e-04 3.194e-04 3.221e-04 3.252e-04
 quant/mxfp4-moe-64x8of32	alloc_words	exact	814
 quant/mxfp4-moe-64x8of32	wall_time	batch=1	n=20	6.875e-03	6.790e-03 6.812e-03 6.815e-03 6.822e-03 6.837e-03 6.840e-03 6.848e-03 6.857e-03 6.864e-03 6.874e-03 6.877e-03 6.880e-03 6.887e-03 6.928e-03 6.978e-03 7.024e-03 7.154e-03 8.263e-03 9.512e-03 1.039e-02
