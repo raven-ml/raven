@@ -7,8 +7,8 @@
    host, without a device or its toolchain (lower_attention.mli): a kernel's
    code is bounded by its tiles and by its keys, every dtype a GPU target has
    takes a kernel of a product unit, an FFMA micro-tile's products sum in K's
-   order, and the forward's kernels and the derivative's on a tensor core use
-   workgroup memory soundly. *)
+   order, and the forward and derivative kernels use workgroup memory
+   soundly. *)
 
 open Windtrap
 module O = Tolk.Ops
@@ -34,11 +34,10 @@ let supported target (D (dt, acc)) =
   let has dt = List.mem (Rune.Lower_arith.dtype (Nx_array.Dtype.Any dt)) ds in
   has dt && has acc
 
-(* The sink of the kernel named [attention] of the forward of [batches]
-   (default 2) batches of 2 heads of 128 query rows and keys of [d]
-   dimensions, unmasked or [causal]. Few batches split each row's keys, a
-   tile a run. *)
-let forward ?(batches = 2) ?(causal = false) target (D (dt, acc)) d =
+(* The sink of the kernel named [attention] of the forward of [batches] batches
+   of 2 heads of 128 query rows and keys of [d] dimensions, unmasked or
+   [causal]. Few batches split each row's keys, a tile a run. *)
+let forward ~batches ~causal target (D (dt, acc)) d =
   let shape = [| batches; 2; 128; d |] in
   let f () =
     let z () = Nx.full dt shape 0.5 in
@@ -50,8 +49,7 @@ let forward ?(batches = 2) ?(causal = false) target (D (dt, acc)) d =
   | [ (_, ast) ] -> ast
   | ks -> failf "%d kernels named attention" (List.length ks)
 
-(* [memo key f] is [f], computed once for each [key x]: the laws of a row
-   share its kernels' rendering. *)
+(* Compute [f x] once per [key x]. *)
 let memo key f =
   let seen = Hashtbl.create 64 in
   fun x ->
@@ -63,15 +61,20 @@ let memo key f =
         Hashtbl.add seen k y;
         y
 
-let forward =
+(* The dtype and summation checks share forwards of two batches. *)
+let shared_forward =
   let once =
     memo
-      (fun (t, ds, batches, causal, d) -> (target_id t, dtypes_id ds, batches, causal, d))
-      (fun (t, ds, batches, causal, d) -> forward ~batches ~causal t ds d)
+      (fun (t, ds, causal, d) -> (target_id t, dtypes_id ds, causal, d))
+      (fun (t, ds, causal, d) -> forward ~batches:2 ~causal t ds d)
   in
-  fun ?(batches = 2) ?(causal = false) target ds d -> once (target, ds, batches, causal, d)
+  fun ?(causal = false) t ds d -> once (t, ds, causal, d)
 
-(* A kernel and what the laws compute of it, once each, by its target. *)
+let linearized target ast =
+  O.src
+    (O.nth (Tolk.Codegen.linearize ast (Tolk.Cstyle.without_compiler target)) 1)
+
+(* The size bounds and the dtype and summation checks repeat some kernels. *)
 module Kernels = Hashtbl.Make (struct
   type t = string * O.t
 
@@ -79,28 +82,20 @@ module Kernels = Hashtbl.Make (struct
   let hash (a, x) = Hashtbl.hash (a, O.hash x)
 end)
 
-let by_kernel f =
+let shared_linearized =
   let seen = Kernels.create 64 in
   fun target ast ->
     let k = (target_id target, ast) in
     match Kernels.find_opt seen k with
     | Some y -> y
     | None ->
-        let y = f target ast in
+        let y = linearized target ast in
         Kernels.add seen k y;
         y
 
 let params ast =
   List.length
     (List.filter (fun u -> O.op u = Tolk.Op.Param) (O.toposort ~calls:Skip ast))
-
-(* The linearized kernel [ast] for [target]'s renderer. *)
-let linearized =
-  by_kernel (fun target ast ->
-      O.src
-        (O.nth
-           (Tolk.Codegen.linearize ast (Tolk.Cstyle.without_compiler target))
-           1))
 
 (* A kernel's code is bounded by its tiles, whatever [dk] and [dv]: the
    forward's kernels under a causal mask and lengths list at most as many loads,
@@ -141,7 +136,7 @@ let bounded_code (target, D (dt, acc)) =
     List.sort compare
       (List.map
          (fun (n, ast) ->
-           (n, List.length (List.filter counted (linearized target ast))))
+           (n, List.length (List.filter counted (shared_linearized target ast))))
          (Lowered.own_kernels ~target f))
   in
   let first = at (256, 256) in
@@ -238,11 +233,12 @@ let totality () =
       List.iteri
         (fun j d ->
           let msg = Printf.sprintf "%s %s d%d" (target_id target) (dtypes_id ds) d in
-          let ast = forward target ds d in
+          let ast = shared_forward target ds d in
           greater ~msg Testable.int ~than:0 (units (O.toposort ~calls:Skip ast));
           equal ~msg Testable.int 5 (params ast);
           if j = i mod List.length dims then
-            greater ~msg:(msg ^ " linearized") Testable.int ~than:0 (units (linearized target ast)))
+            greater ~msg:(msg ^ " linearized") Testable.int ~than:0
+              (units (shared_linearized target ast)))
         dims)
     pairs
 
@@ -254,7 +250,7 @@ let totality () =
    them, or one scalar at an offset from one address, as float64 does; its
    place is the lane or the offset from the first term's. *)
 let key_order (target, ds, causal, d) =
-  let uops = linearized target (forward ~causal target ds d) in
+  let uops = shared_linearized target (shared_forward ~causal target ds d) in
   let mulacc u = O.op u = Tolk.Op.Mulacc in
   let inner = List.filter_map (fun u -> if mulacc u then Some (O.nth u 2) else None) uops in
   let heads = List.filter (fun u -> mulacc u && not (List.memq u inner)) uops in
@@ -442,8 +438,7 @@ let at_thread ~tiles ranges specials (trips, t) =
         Kernels.add known ("", u) v;
         v
 
-let program =
-  by_kernel @@ fun target ast ->
+let program target ast =
   let uops = linearized target ast in
   let ranges = List.filter (fun u -> O.op u = Tolk.Op.Range) uops in
   let specials = List.filter (fun u -> O.op u = Tolk.Op.Special) uops in
@@ -540,8 +535,7 @@ let threads specials =
    two barriers: a copy of a row into workgroup memory stays within its row and
    the row's padding, whatever the padding the unit takes, and no two threads
    copy one element. *)
-let no_races target ast =
-  let p = program target ast in
+let no_races p =
   let ss = List.filter (fun a -> a.store) p.accesses in
   at_least ~msg:"stores into workgroup memory" Testable.int ~than:1
     (List.length ss);
@@ -575,8 +569,7 @@ let no_races target ast =
    races. A product that read a staged tile past the columns its copy wrote
    would read a value no store wrote, a NaN where those bits are one, times its
    operand's zeros. *)
-let reads_written target ast =
-  let p = program target ast in
+let reads_written p =
   at_least ~msg:"loads of workgroup memory" Testable.int ~than:1
     (List.length (List.filter (fun a -> not a.store) p.accesses));
   let size buf = Option.get (value (O.nth buf 0)) in
@@ -651,8 +644,7 @@ let reads_written target ast =
    each tile writes, so that a copy made only before the loop would be read as
    values from the second tile on. This holds of the accesses {!reads_written}
    cannot place, under a gate read from memory. *)
-let in_the_tiles_loop target ast =
-  let p = program target ast in
+let in_the_tiles_loop p =
   greater ~msg:"a loop of tiles' trips" Testable.int ~than:1
     (List.fold_left
        (fun k r ->
@@ -673,6 +665,17 @@ let in_the_tiles_loop target ast =
     Testable.(list int)
     []
     (List.filter (fun b -> not (List.mem b written)) read)
+
+(* Only the checks of one kernel share its threads' addresses. *)
+let workgroup target (name, ast) =
+  subtest name (fun () ->
+      let p = program target ast in
+      subtest "stores to distinct addresses between barriers" (fun () ->
+          no_races p);
+      subtest "writes each buffer its tiles' loop reads in that loop" (fun () ->
+          in_the_tiles_loop p);
+      subtest "loads only what its threads stored for its tile" (fun () ->
+          reads_written p))
 
 (* FFMA's pairs and shapes: one chunk and several, chunks of 1, 20 and 28
    float64 columns, under no mask and a causal one. *)
@@ -712,14 +715,6 @@ let derivative target ds ~causal d =
     (fun (n, _) -> n <> "attention_delta")
     (derivative_all target ds ~causal d)
 
-let derivative =
-  let once =
-    memo
-      (fun (t, ds, causal, d) -> (target_id t, dtypes_id ds, causal, d))
-      (fun (t, ds, causal, d) -> derivative t ds ~causal d)
-  in
-  fun target ds ~causal d -> once (target, ds, causal, d)
-
 let ffma_id (t, ds, causal, d) =
   Printf.sprintf "%s %s d%d%s" (target_id t) (dtypes_id ds) d
     (if causal then " causal" else "")
@@ -741,15 +736,8 @@ let ffma_id (t, ds, causal, d) =
    plain rows, so those stay. sm_75's causal row at d110, whose loads'
    addresses nest within each other's, did not render in 8 minutes while
    the emulation of bfloat16 rewrote each address afresh. *)
-let both f ds = List.concat_map (fun d -> [ f false d; f true d ]) ds
-
-let derivative_cases =
-  List.concat_map
-    (fun t ->
-      both
-        (fun causal d -> (t, D (Nx.bfloat16, Nx.float32), causal, d))
-        [ 36; 64; 110; 160; 256 ])
-    (List.filter (fun (t : Tolk.Helpers.Target.t) -> t.arch <> "sm_75") gpu_targets)
+let tensor_core_targets =
+  List.filter (fun (t : Tolk.Helpers.Target.t) -> t.arch <> "sm_75") gpu_targets
 
 let ffma_derivative_cases =
   let on t rows =
@@ -783,13 +771,9 @@ let ffma_derivative_cases =
   @ on "CUDA:CUDA:sm_75"
       [ (bf16_32, false, 36); (bf16_32, true, 1); (bf16_32, true, 110) ]
 
-let derivative_id = ffma_id
-
-(* [on_derivative ~must law] holds [law] on each of a case's derivative kernels,
-   [q̄]'s and [k̄]'s and [v̄]'s, which a target [must t] takes. *)
-let on_derivative ~must law (t, ds, causal, d) =
+let on_derivative ~must (t, ds, causal, d) =
   match derivative t ds ~causal d with
-  | [] -> if must t then failf "%s takes the derivative's default" (target_id t)
+  | [] -> if must then failf "%s takes the derivative's default" (target_id t)
   | ks ->
       let names = List.map fst ks in
       satisfies ~claim:"q̄'s kernel among them"
@@ -799,7 +783,18 @@ let on_derivative ~must law (t, ds, causal, d) =
         Testable.(list string)
         (List.exists (String.starts_with ~prefix:"attention_dkdv"))
         names;
-      List.iter (fun (_, ast) -> law t ast) ks
+      List.iter (workgroup t) ks
+
+let tensor_core t =
+  let ds = D (Nx.bfloat16, Nx.float32) in
+  cases
+    ("share workgroup memory on " ^ target_id t)
+    ~id:(fun (causal, d) ->
+      Printf.sprintf "d%d%s" d (if causal then " causal" else ""))
+    (List.concat_map
+       (fun d -> [ (false, d); (true, d) ])
+       [ 36; 64; 110; 160; 256 ])
+    (fun (causal, d) -> on_derivative ~must:(t == cuda) (t, ds, causal, d))
 
 (* [δ]'s kernel reads [o] and [ō], its parameters 1 and 2, 4 elements a load
    where a row of [d] holds a multiple of 4, 2 where its [d] is even, and one
@@ -811,13 +806,14 @@ let delta_loads (t, ds, d) =
     | Param { slot; _ } -> Some slot
     | _ -> if O.src u = [] then None else root (O.nth u 0)
   in
+  let uops = linearized t ast in
   let loads slot =
     List.filter_map
       (fun u ->
         if O.op u = Tolk.Op.Load && root u = Some slot then
           Some (Tolk.Shape.max_numel u)
         else None)
-      (linearized t ast)
+      uops
   in
   let width = if d mod 4 = 0 then 4 else if d mod 2 = 0 then 2 else 1 in
   let steps = if d < 8 then 0 else 8 and rest = d mod 8 in
@@ -841,7 +837,7 @@ let delta_cases =
           D (Nx.bfloat16, Nx.float32); D (Nx.float16, Nx.float32);
           D (Nx.float32, Nx.float32);
         ])
-    (List.filter (fun (t : Tolk.Helpers.Target.t) -> t.arch <> "sm_75") gpu_targets)
+    tensor_core_targets
 
 (* The kernels of a causal call of 128 batch rows of 3 heads of 128 rows launch
    a batch row's heads the fastest, then its tiles, a power of two, then the
@@ -997,14 +993,6 @@ let windowed target (D (dt, acc)) ~paged d =
   in
   forward :: derivative
 
-let windowed =
-  let once =
-    memo
-      (fun (t, ds, paged, d) -> (target_id t, dtypes_id ds, paged, d))
-      (fun (t, ds, paged, d) -> windowed t ds ~paged d)
-  in
-  fun (t, ds, paged, d) -> once (t, ds, paged, d)
-
 (* On CUDA, a window of dense keys and of paged ones read by rows, on the tensor
    core in bfloat16 and on the FFMA micro-tile in float32. *)
 let windowed_cases =
@@ -1014,9 +1002,6 @@ let windowed_cases =
 let windowed_id (t, ds, paged, d) =
   Printf.sprintf "%s %s d%d%s" (target_id t) (dtypes_id ds) d
     (if paged then " paged by rows" else "")
-
-let on_windowed law ((t, _, _, _) as c) =
-  List.iter (fun (_, ast) -> law t ast) (windowed c)
 
 let () =
   exit
@@ -1032,10 +1017,7 @@ let () =
            [ test "each take a kernel of a product unit" totality ];
          group "an FFMA micro-tile"
            [
-             cases "sums its products in K's order"
-               ~id:(fun (t, ds, causal, d) ->
-                 Printf.sprintf "%s %s d%d%s" (target_id t) (dtypes_id ds) d
-                   (if causal then " causal" else ""))
+             cases "sums its products in K's order" ~id:ffma_id
                (List.concat_map
                   (fun t ->
                     List.concat_map
@@ -1049,17 +1031,9 @@ let () =
                       ])
                   gpu_targets)
                key_order;
-             cases "stores each address of workgroup memory once between barriers"
-               ~id:ffma_id ffma_cases
-               (fun (t, ds, causal, d) -> no_races t (forward ~batches ~causal t ds d));
-             cases "writes each buffer its tiles' loop reads in that loop"
-               ~id:ffma_id ffma_cases
+             cases "shares workgroup memory" ~id:ffma_id ffma_cases
                (fun (t, ds, causal, d) ->
-                 in_the_tiles_loop t (forward ~batches ~causal t ds d));
-             cases "loads only what its threads stored there for its tile"
-               ~id:ffma_id ffma_cases
-               (fun (t, ds, causal, d) ->
-                 reads_written t (forward ~batches ~causal t ds d));
+                 workgroup t ("attention", forward ~batches ~causal t ds d));
            ];
          group "the launch"
            [
@@ -1073,38 +1047,20 @@ let () =
                delta_cases delta_loads;
            ];
          group "the derivative's kernels on a tensor core"
-           [
-             cases "store each address of workgroup memory once between barriers"
-               ~id:derivative_id derivative_cases (on_derivative ~must:(fun t -> t == cuda) no_races);
-             cases "write each buffer their tiles' loop reads in that loop"
-               ~id:derivative_id derivative_cases (on_derivative ~must:(fun t -> t == cuda) in_the_tiles_loop);
-             cases "load only what their threads stored there for their tile"
-               ~id:derivative_id derivative_cases (on_derivative ~must:(fun t -> t == cuda) reads_written);
-           ];
+           (List.map tensor_core tensor_core_targets);
          group "the derivative's kernels on an FFMA micro-tile"
            [
              test
                "past 64 dimensions leave long heads whose weights fit to the \
                 default"
                long_heads;
-             cases "store each address of workgroup memory once between barriers"
-               ~id:derivative_id ffma_derivative_cases (on_derivative ~must:(fun _ -> true) no_races);
-             cases "write each buffer their tiles' loop reads in that loop"
-               ~id:derivative_id ffma_derivative_cases
-               (on_derivative ~must:(fun _ -> true) in_the_tiles_loop);
-             cases "load only what their threads stored there for their tile"
-               ~id:derivative_id ffma_derivative_cases (on_derivative ~must:(fun _ -> true) reads_written);
+             cases "share workgroup memory" ~id:ffma_id ffma_derivative_cases
+               (on_derivative ~must:true);
            ];
          group "a window of keys from each row's start"
            [
-             cases
-               "stores each address of workgroup memory once between barriers"
-               ~id:windowed_id windowed_cases (on_windowed no_races);
-             cases "writes each buffer its tiles' loop reads in that loop"
-               ~id:windowed_id windowed_cases
-               (on_windowed in_the_tiles_loop);
-             cases "loads only what its threads stored there for its tile"
-               ~id:windowed_id windowed_cases
-               (on_windowed reads_written);
+             cases "shares workgroup memory" ~id:windowed_id windowed_cases
+               (fun (t, ds, paged, d) ->
+                 List.iter (workgroup t) (windowed t ds ~paged d));
            ];
        ])
