@@ -1,5 +1,10 @@
+; The libraries here belong to package tolk, as the rule writing platform.ml
+; does through the package's directory: a build of another package alone
+; drops that rule, and must drop the library naming its module too.
+
 (library
  (name tolk_test)
+ (package tolk)
  (modules golden dtypes interpreter kernel_graphs tensors uops kernel_opts
   child disk_cache args cores clang workers platform)
  (wrapped false)
@@ -17,6 +22,7 @@
 
 (library
  (name tolk_run)
+ (package tolk)
  (modules run)
  (wrapped false)
  (libraries tolk tolk.engine tolk_test rig unix windtrap))
@@ -26,6 +32,7 @@
 
 (library
  (name tolk_gpus)
+ (package tolk)
  (modules gpus)
  (wrapped false)
  (libraries
@@ -41,6 +48,7 @@
 
 (library
  (name tolk_spawn)
+ (package tolk)
  (modules spawn)
  (wrapped false)
  (foreign_stubs
@@ -51,6 +59,7 @@
 
 (library
  (name tolk_signals)
+ (package tolk)
  (modules signals)
  (wrapped false)
  (foreign_stubs
@@ -62,6 +71,7 @@
 
 (library
  (name tolk_simplification)
+ (package tolk)
  (modules simplification expressions)
  (wrapped false)
  (libraries windtrap tolk tolk_test))
