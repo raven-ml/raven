@@ -15,10 +15,10 @@
    own. The suite never locks or writes another program's cache, nor the one
    that processes without a bundle share, and each of its processes checks its
    bundle before it touches Metal. Each exits once its input ends, which the
-   suite closes or which ends with the suite's process, and each test kills
-   every process it started by its pid as it ends. Every run of the suite, from
-   any tree, uses the bundle's one cache, so each test holds the suite's lock
-   while it runs, and two runs take turns. *)
+   suite closes or which ends with the suite's process. Each test reaps its own
+   children even on failure. Every run of the suite, from any tree, uses the
+   bundle's one cache, so each test holds the suite's lock while it runs, and
+   two runs take turns. *)
 
 open Windtrap
 module S = Rig_metal_support
@@ -122,41 +122,38 @@ let watch () =
   ignore (In_channel.input_all stdin : string);
   Unix._exit 0
 
-(* Opens a device, starts this executable with [--idle], a program that never
-   touches Metal and lives until its input, this process's, ends, and reports
-   Metal's directory for the process and the program's pid. *)
-let spawn () =
-  ignore (S.open_ () : S.t);
-  let exe = Sys.executable_name in
-  let idle =
-    Unix.create_process exe [| exe; "--idle" |] Unix.stdin Unix.stdout
-      Unix.stderr
-  in
-  Ok (Printf.sprintf "%s\n%d" (Rig_metal.shader_cache ()) idle)
+(* The processes that stay live while the test uses their report. *)
+let stays = function "--hold" | "--live" | "--first-live" -> true | _ -> false
 
 (* A process of the suite, which reports one line on its output. [--hold] locks
    the data files of Metal's cache and reports how many. [--build] builds a
    pipeline and reports [built]. [--live] opens a device and reports Metal's
    directory for the process. [--first] and [--first-live] first make a Metal
    device, before rig opens one, which leaves the process in Metal's cache for
-   its bundle, then do as [--build] and [--live]. [--spawn] does as {!spawn} and
-   reports a second line. A build and a spawner exit once they report; the
-   others live until their input ends. *)
+   its bundle, then do as [--build] and [--live]. [--spawn] opens a device,
+   starts a program that holds its input and output open without touching Metal,
+   reports its directory and exits. *)
 let child mode =
   if mode = "--idle" then watch ();
   let watcher = Thread.create watch () in
   let first = mode = "--first" || mode = "--first-live" in
   let builds = mode = "--build" || mode = "--first" in
-  let stays = not (builds || mode = "--spawn") in
   let report () =
     mine ();
     if first && not (metal_first ()) then Error "Metal made no device"
     else if mode = "--hold" then Ok (string_of_int (hold (data_files ())))
     else if builds then Result.map (fun () -> "built") (build ())
-    else if mode = "--spawn" then spawn ()
     else (
       ignore (S.open_ () : S.t);
-      Ok (Rig_metal.shader_cache ()))
+      let dir = Rig_metal.shader_cache () in
+      if mode = "--spawn" then begin
+        let exe = Sys.executable_name in
+        ignore
+          (Unix.create_process exe [| exe; "--idle" |] Unix.stdin Unix.stdout
+             Unix.stderr
+            : int)
+      end;
+      Ok dir)
   in
   match try report () with e -> Error (Printexc.to_string e) with
   | Error why ->
@@ -164,186 +161,119 @@ let child mode =
       exit 1
   | Ok line ->
       print_endline line;
-      if stays then Thread.join watcher;
+      if stays mode then Thread.join watcher;
       exit 0
 
 (* The suite's side *)
 
-let status = function
-  | Unix.WEXITED n -> Printf.sprintf "exited %d" n
-  | Unix.WSIGNALED n -> "killed by " ^ Sys.signal_to_string n
-  | Unix.WSTOPPED n -> "stopped by " ^ Sys.signal_to_string n
-
-(* A process the suite started: its pid, the suite's end of its input and its
-   output. *)
-type process = {
-  what : string;
-  pid : int;
-  input : Unix.file_descr;
-  output : in_channel;
-  mutable open_input : bool;
-  mutable reaped : bool;
-}
-
-let rec reap pid =
-  match Unix.waitpid [] pid with
-  | _, st -> st
-  | exception Unix.Unix_error (EINTR, _, _) -> reap pid
-
-(* Ends [p]'s input, which ends [p] unless it builds. *)
-let release p =
-  if p.open_input then (
-    p.open_input <- false;
-    Unix.close p.input)
-
-(* Checks that [p] exits 0, its input left as it is. *)
-let exits p =
-  let st = reap p.pid in
-  p.reaped <- true;
-  equal ~msg:(p.what ^ ", as it ends") string "exited 0" (status st)
-
-(* Ends [p]'s input and checks that [p] then exits 0. *)
-let finish p =
-  release p;
-  exits p
-
-(* The line [p] reports, however long it takes. *)
-let report p =
-  match In_channel.input_line p.output with
-  | Some line -> line
-  | None -> failf "%s: ended without a report" p.what
-
-(* [with_process what mode f] is [f p] for [p] this executable run with [mode].
-   However [f] ends, [p] is then killed by its pid unless it was reaped. *)
+(* [with_process what mode f] calls [f] on the child's one line. A holder keeps
+   its locks until [f] returns. A spawner must already have exited: only the
+   program it started may still hold the lock. Closing the input releases that
+   program, whose exit ends the output. *)
 let with_process what mode f =
   let input_r, input = Unix.pipe ~cloexec:true () in
   let output, output_w = Unix.pipe ~cloexec:true () in
+  let input = Unix.out_channel_of_descr input in
+  let output = Unix.in_channel_of_descr output in
+  Fun.protect ~finally:(fun () ->
+      close_out_noerr input;
+      close_in_noerr output)
+  @@ fun () ->
   let exe = Sys.executable_name in
   let pid =
-    Fun.protect
-      ~finally:(fun () ->
+    Fun.protect ~finally:(fun () ->
         Unix.close input_r;
         Unix.close output_w)
-      (fun () ->
-        Unix.create_process exe [| exe; mode |] input_r output_w Unix.stderr)
+    @@ fun () ->
+    Unix.create_process exe [| exe; mode |] input_r output_w Unix.stderr
   in
-  let output = Unix.in_channel_of_descr output in
-  let p = { what; pid; input; output; open_input = true; reaped = false } in
-  let stop () =
-    release p;
-    close_in_noerr p.output;
-    if not p.reaped then (
-      p.reaped <- true;
-      Unix.kill p.pid Sys.sigkill;
-      ignore (reap p.pid : Unix.process_status))
+  let rec wait () =
+    match Unix.waitpid [] pid with
+    | _, status -> equal ~msg:what Rig_support.process_status (WEXITED 0) status
+    | exception Unix.Unix_error (EINTR, _, _) -> wait ()
   in
-  Fun.protect ~finally:stop (fun () -> f p)
+  let report () = require_some ~msg:what (In_channel.input_line output) in
+  if stays mode then (
+    Rig_support.reaping pid @@ fun () ->
+    let result = f (report ()) in
+    close_out input;
+    wait ();
+    result)
+  else
+    (* The idle program may still hold the slot even if the spawner or [f]
+       failed. Wait for EOF before giving up the suite lock. *)
+    Fun.protect ~finally:(fun () ->
+        close_out_noerr input;
+        equal ~msg:what string "" (In_channel.input_all output))
+    @@ fun () ->
+    Rig_support.reaping pid wait;
+    f (report ())
 
 let gpu () =
   if not (S.present ()) then
     skip ~reason:"the machine has no METAL GPU rig drives" ();
   mine ()
 
-let built p =
-  equal ~msg:p.what string "built" (report p);
-  finish p
+let built what mode = with_process what mode (equal ~msg:what string "built")
 
 (* The helper holds the data files, the build reports, and only then does the
    helper let go. *)
 let no_wait () =
   gpu ();
   alone @@ fun () ->
-  with_process "a build in a process where Metal made a device first" "--first"
-    built;
-  with_process "a process that holds Metal's cache" "--hold" @@ fun helper ->
+  built "a build in a process where Metal made a device first" "--first";
+  with_process "a process that holds Metal's cache" "--hold" @@ fun line ->
   let held =
-    require_some ~msg:"the number of files held"
-      (int_of_string_opt (report helper))
+    require_some ~msg:"the number of files held" (int_of_string_opt line)
   in
   greater ~msg:"the data files of Metal's cache held" int ~than:0 held;
-  with_process "a build while another process holds Metal's cache" "--build"
-    built;
-  finish helper
+  built "a build while another process holds Metal's cache" "--build"
 
-(* The number a directory of the processes' own is named by. *)
 let slot dir =
+  equal ~msg:(dir ^ ", in rig.metal") string
+    (normal (rig_dir ()))
+    (normal (Filename.dirname dir));
   require_some
     ~msg:(dir ^ ", named by a number")
     (int_of_string_opt (Filename.basename dir))
 
-(* The numbers of the directories two live processes take, checked to lie in
-   [rig_dir ()]. *)
-let two () =
-  with_process "the first live process" "--live" @@ fun a ->
-  with_process "the second live process" "--live" @@ fun b ->
-  let dir_a = report a in
-  let dir_b = report b in
-  List.iter
-    (fun d ->
-      equal ~msg:(d ^ ", in rig.metal") string
-        (normal (rig_dir ()))
-        (normal (Filename.dirname d)))
-    [ dir_a; dir_b ];
-  finish a;
-  finish b;
-  (slot dir_a, slot dir_b)
-
-let apart () =
-  gpu ();
-  alone @@ fun () ->
-  let a, b = two () in
-  not_equal ~msg:"their directories" int a b
-
-(* Once both have exited, a third process takes the lesser of their numbers: the
-   least that no live process holds. *)
+(* Once both processes have exited the least of their slots is free again. *)
 let reused () =
   gpu ();
   alone @@ fun () ->
-  let a, b = two () in
+  let least =
+    with_process "the first live process" "--live" @@ fun a ->
+    with_process "the second live process" "--live" @@ fun b ->
+    let a = slot a and b = slot b in
+    not_equal ~msg:"their directories" int a b;
+    min a b
+  in
   with_process "a live process after the two" "--live" @@ fun c ->
-  equal ~msg:"its directory's number" int (min a b) (slot (report c));
-  finish c
+  equal ~msg:"its directory's number" int least (slot c)
 
-(* A program that a process starts after its first open holds the process's
-   directory while it lives, though it never touches Metal, and gives it back as
-   it exits. The program writes nothing, so the spawner's output ends as the
-   program exits. *)
-let pinned () =
+let with_pinned f =
   gpu ();
   alone @@ fun () ->
-  with_process "a process that starts a program, then exits" "--spawn"
-  @@ fun spawner ->
-  let k = slot (report spawner) in
-  let program =
-    require_some ~msg:"the pid of the program it started"
-      (int_of_string_opt (report spawner))
+  let k =
+    with_process "a process that starts a program, then exits" "--spawn"
+    @@ fun dir ->
+    let k = slot dir in
+    f k;
+    k
   in
-  let ended = ref false in
-  let stop () =
-    if not !ended then
-      try Unix.kill program Sys.sigkill
-      with Unix.Unix_error (ESRCH, _, _) -> ()
-  in
-  Fun.protect ~finally:stop @@ fun () ->
-  exits spawner;
-  with_process "a live process while the program lives" "--live" (fun p ->
-      not_equal ~msg:"its directory's number" int k (slot (report p));
-      finish p);
-  release spawner;
-  equal ~msg:"what the program wrote" string ""
-    (In_channel.input_all spawner.output);
-  ended := true;
-  with_process "a live process once the program exited" "--live" @@ fun p ->
-  equal ~msg:"its directory's number" int k (slot (report p));
-  finish p
+  with_process "a live process once the program exited" "--live" @@ fun dir ->
+  equal ~msg:"its directory's number" int k (slot dir)
+
+let pinned k =
+  with_process "a live process while the program lives" "--live" @@ fun other ->
+  not_equal ~msg:"its directory's number" int k (slot other)
 
 let refused () =
   gpu ();
   alone @@ fun () ->
   with_process "a process where Metal made a device first" "--first-live"
-  @@ fun p ->
-  equal ~msg:"its directory" string (normal (metal_dir ())) (normal (report p));
-  finish p
+  @@ fun dir ->
+  equal ~msg:"its directory" string (normal (metal_dir ())) (normal dir)
 
 (* The arguments that make this executable a process of the suite. *)
 let modes =
@@ -365,9 +295,12 @@ let () =
     (run "rig_metal_cache"
        [
          test "no compile waits on another live process" no_wait;
-         test "two live processes take two directories in rig.metal" apart;
-         test "a directory a process held is taken again once it exits" reused;
-         test "a program a process starts holds its directory while it lives"
+         test
+           "two live processes take distinct directories and release them for \
+            reuse"
+           reused;
+         scoped with_pinned
+           "a program a process starts holds its directory while it lives"
            pinned;
          test "a process where Metal made a device first keeps Metal's cache"
            refused;

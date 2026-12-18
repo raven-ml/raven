@@ -57,7 +57,14 @@
  (link_flags
   (:standard
    (:include plist_flags.sexp)))
- (libraries rig_edge rig_metal rig_metal_support threads.posix unix windtrap))
+ (libraries
+  rig_edge
+  rig_metal
+  rig_metal_support
+  rig_support
+  threads.posix
+  unix
+  windtrap))
 
 (rule
  (package rig)
