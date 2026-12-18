@@ -494,6 +494,7 @@ let changing_rows =
    of the eager result's peak, over three blocks. *)
 let jit =
   test "under Rune.jit" (fun () ->
+      Compiled.here ();
       let c =
         rows_of
           (Array.to_list (cookbook `Peak ~f:300. ~q:2. ~g:6.)

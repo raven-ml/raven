@@ -699,6 +699,7 @@ let in_float32 =
    round differently. *)
 let compiled =
   test "eval compiled is eval" (fun () ->
+      Compiled.here ();
       let tau = Nx.linspace Nx.float32 (-5.) 5. 101 in
       List.iter
         (fun k ->

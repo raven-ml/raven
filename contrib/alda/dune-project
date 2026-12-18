@@ -37,6 +37,14 @@
   (windtrap
    (and
     :with-test
-    (>= 0.3.1))))
+    (>= 0.3.1)))
+  (rig
+   (and
+    :with-test
+    (>= 1.0.0~beta1)))
+  (tolk
+   (and
+    :with-test
+    (>= 1.0.0~beta1))))
  (tags
   (signal-processing audio spectrogram filters resampling science)))
