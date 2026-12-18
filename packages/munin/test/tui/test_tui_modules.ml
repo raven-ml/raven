@@ -14,14 +14,6 @@ module Plot = Munin_tui.Plot
 module Watch = Munin_tui.Watch
 module Numbers = Munin_tui.Numbers
 
-let rec remove path =
-  match (Unix.lstat path).st_kind with
-  | Unix.S_DIR ->
-      Array.iter (fun e -> remove (Filename.concat path e)) (Sys.readdir path);
-      Unix.rmdir path
-  | _ -> Sys.remove path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-
 (* The reference for round numbers: munin's own reading of the decimal [m] e
    [k], correctly rounded, which its own suite states. The C library's is not
    correctly rounded on every system. *)
@@ -29,13 +21,11 @@ let decimal_text m k =
   Option.get
     (Munin_float_text.Float_read.of_string (Printf.sprintf "%de%d" m k))
 
-(* The store of the runs the laws write, one or two a case, which the process
-   removes as it ends. *)
+(* The laws write one or two runs a case. *)
 let laws =
-  lazy
-    (let dir = Filename.temp_dir "munin_tui" "" in
-     at_exit (fun () -> remove dir);
-     Store.open_ ~root:(Filename.concat dir "laws") ())
+  fixture
+    ~teardown:(fun store -> Fixture.remove (Store.root store))
+    (fun () -> Store.open_ ~root:(Filename.temp_dir "munin_tui" "") ())
 
 (* Laws of the reduction *)
 
@@ -51,7 +41,7 @@ let pairs l =
 (* [series_of samples] is the series of a run that logged [samples], each a step
    and a value, under one key. *)
 let series_of samples =
-  let store = Lazy.force laws in
+  let store = laws () in
   let id, _ = Fixture.write_log store (List.map Fixture.sample samples) in
   let h = History.read ~series:[ "m" ] (Option.get (Store.run store id)) in
   History.series h "m"
@@ -642,7 +632,7 @@ let extend =
          let+ cut = int_range 0 (List.length samples) in
          ((samples, g), cut)))
     (fun ((samples, g), cut) ->
-      let store = Lazy.force laws in
+      let store = laws () in
       let first = List.filteri (fun k _ -> k < cut) samples in
       let rest = List.filteri (fun k _ -> k >= cut) samples in
       let id, log = Fixture.write_log store (List.map Fixture.sample first) in
@@ -1243,7 +1233,7 @@ let pp_law_run ppf r =
     (if r.has then "" else " without m")
 
 let facts r =
-  let store = Lazy.force laws in
+  let store = laws () in
   let key = if r.has then "m" else "n" in
   let samples =
     List.map
@@ -1886,7 +1876,7 @@ let ticks_of =
    and the greatest is a hundred times the least or more. [logged values] is
    what a poll knows of a run that logged [values] under [m]. *)
 let logged values =
-  let store = Lazy.force laws in
+  let store = laws () in
   let id, _ =
     Fixture.write_log store
       (List.mapi (fun st v -> Fixture.sample (st, v)) values)
@@ -2532,7 +2522,7 @@ let schemes =
 (* What a poll knows of a run of [experiment] that declared [declared], each
    with a sample at step 0, and gave [params]. *)
 let known ?(experiment = "law") ?(params = []) declared =
-  let store = Lazy.force laws in
+  let store = laws () in
   let id, _ =
     Fixture.write_log store ~experiment ~params
       ~declare:
@@ -2606,7 +2596,7 @@ let experiment_order =
    state. *)
 let glyphs =
   let facts values =
-    let store = Lazy.force laws in
+    let store = laws () in
     let id, _ =
       Fixture.write_log store
         (List.mapi (fun st v -> Fixture.sample (st, v)) values)

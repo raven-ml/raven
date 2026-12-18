@@ -12,9 +12,6 @@
    "big", each beside a key 70 KiB long so that a record spans several writes,
    and finishes.
 
-   [take ROOT ID] resumes the run ID at step 0, prints "taken", waits for the
-   end of its standard input and exits without finishing the run.
-
    [gc ROOT] collects the store and prints the number of entries it removed.
 
    [notes ROOT ID TEXT] sets the notes of the run ID to TEXT.
@@ -80,11 +77,6 @@ let () =
         Session.log_metrics s ~step [ (big, Float.of_int step); (wide, 0.) ]
       done;
       Session.finish s
-  | "take" ->
-      let run = Option.get (Store.run store Sys.argv.(3)) in
-      ignore (Session.resume ~provenance run ~step:0);
-      print_endline "taken";
-      ignore (In_channel.input_all stdin)
   | "tags" -> Store.add_tags store Sys.argv.(3) [ Sys.argv.(4) ]
   | "starting" ->
       let s = Session.start ~store ~provenance ~experiment:"starting" () in

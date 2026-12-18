@@ -9,7 +9,6 @@
  (package munin)
  (modules test_munin_tui)
  (deps
-  ../support/child.exe
   (glob_files golden/*.txt))
  (libraries
   munin

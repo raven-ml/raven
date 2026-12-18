@@ -12,47 +12,38 @@ module T = Matrix_test
 
 (* Stores *)
 
-let rec remove path =
-  match (Unix.lstat path).st_kind with
-  | Unix.S_DIR ->
-      Array.iter (fun e -> remove (Filename.concat path e)) (Sys.readdir path);
-      Unix.rmdir path
-  | _ -> Sys.remove path
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+let writer = fixture (fun () -> Fixture.writer (temp_dir ()))
 
-let child = Filename.concat (Sys.getcwd ()) "../support/child.exe"
+(* Close every session before removing the store, even when setup fails. *)
+let rec finish = function
+  | [] -> ()
+  | s :: rest ->
+      Fun.protect ~finally:(fun () -> finish rest) (fun () -> Session.finish s)
 
-(* [with_store ?name runs f] is [f store], [store] a store of [runs] at
-   [~/name], the home being the test's own directory, and lets the writers that
-   hold its runs go after. The root is joined with [/], which Windows also
-   takes, so that a screen names it as [~/name] there too. *)
+(* Use [/] even on Windows, so the screen names the store as [~/name]. *)
 let with_store ?(name = "store") runs f =
   let home = temp_dir () in
   setenv "HOME" (Some home);
-  let store = Fixture.make ~child (home ^ "/" ^ name) runs in
-  Fun.protect ~finally:Fixture.release (fun () -> f store)
+  let writers = ref [] in
+  Fun.protect ~finally:(fun () -> finish !writers) @@ fun () ->
+  f (Fixture.make ~writers ~writer (home ^ "/" ^ name) runs)
 
-(* The directory of the stores that the cases of one law share, which the
-   process removes as it ends, after the writers that hold their runs let go,
-   since Windows removes no file a process holds open. *)
+(* Stores shared by all cases of a law keep their own writers. Windtrap releases
+   fixtures in reverse order, so acquire the directory first. *)
 let shared =
-  lazy
-    (let dir = Filename.temp_dir "munin_tui" "" in
-     at_exit (fun () ->
-         Fixture.release ();
-         remove dir);
-     dir)
+  fixture ~teardown:Fixture.remove (fun () -> Filename.temp_dir "munin_tui" "")
 
-(* [shared_store name runs] is a store of [runs] in [shared]. *)
 let shared_store name runs =
-  Fixture.make ~child (Filename.concat (Lazy.force shared) name) runs
+  let root = Filename.concat (shared ()) name in
+  let writers = fixture ~teardown:(fun ws -> finish !ws) (fun () -> ref []) in
+  Fixture.make ~writers:(writers ()) ~writer root runs
 
 let id_of r = r.Fixture.id
 
 (* A test whose expected screen shows a crashed run: on a system whose writers
    record no boot, such as Windows, the fixture holds no crashed run. *)
 let needs_crashed () =
-  if not (Fixture.boots ~child (Lazy.force shared)) then
+  if not (Fixture.boots (writer ())) then
     skip ~reason:"no run reads crashed where writers record no boot identity" ()
 
 (* Screens *)
@@ -1807,7 +1798,7 @@ let data_path_test =
      the list: the newest without an end, the others ended. *)
   let store =
     lazy
-      (let root = Filename.concat (Lazy.force shared) "path" in
+      (let root = Filename.concat (shared ()) "path" in
        let store = Store.open_ ~root () in
        let samples = List.init 20 (fun i -> Fixture.sample (i, 1.)) in
        List.iter

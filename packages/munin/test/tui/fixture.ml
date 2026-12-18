@@ -7,11 +7,8 @@
 
    Every log is written from the format's text (Munin.Store_format) with fixed
    times and ids, so that a screen is the same text from one run of the tests to
-   the next. A run that reads running or crashed needs a writer that took its
-   lock: a child of the test support program takes it ([write_run]). No run
-   directory is renamed, since Windows refuses to rename a directory that holds
-   a file another process has open without sharing its deletion, as a writer
-   holds its log.
+   the next. Running rows hold a session on their log until the store goes away.
+   Crashed rows name a writer on this boot whose lock is free.
 
    The main store is a sweep of six runs of a ResNet on CIFAR-10 over the
    learning rate, one running, one failed, one whose loss went NaN, and two
@@ -666,6 +663,14 @@ let runs = sweep @ [ mlp_wide; mlp_base ]
 
 (* Writing *)
 
+let rec remove path =
+  match (Unix.lstat path).st_kind with
+  | Unix.S_DIR ->
+      Array.iter (fun e -> remove (Filename.concat path e)) (Sys.readdir path);
+      Unix.rmdir path
+  | _ -> Sys.remove path
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+
 let mkdir path = if not (Sys.file_exists path) then Sys.mkdir path 0o755
 
 let log_text r =
@@ -682,62 +687,43 @@ let write_file ?(flags = [ Unix.O_CREAT; Unix.O_EXCL ]) path text =
   Unix.close fd;
   assert (n = String.length text)
 
-(* Writers that a child holds, so that their runs read running: its pid and the
-   pipe whose end lets it exit. *)
-let held = ref []
-
-(* [release ()] lets every child that holds a run's lock exit, and waits for
-   it. *)
-let release () =
-  List.iter
-    (fun (pid, w) ->
-      Unix.close w;
-      ignore (Unix.waitpid [] pid))
-    !held;
-  held := []
-
-let () = at_exit release
-
-(* [take ~child store id] has a child resume the run [id] and hold its lock, and
-   is the child's pid and the pipe on its standard input. *)
-let take ~child store id =
-  let in_r, in_w = Unix.pipe ~cloexec:true () in
-  let out_r, out_w = Unix.pipe ~cloexec:true () in
-  let pid =
-    Unix.create_process child
-      [| child; "take"; Store.root store; id |]
-      in_r out_w Unix.stderr
-  in
-  Unix.close in_r;
-  Unix.close out_w;
-  let ic = Unix.in_channel_of_descr out_r in
-  let line = In_channel.input_line ic in
-  close_in ic;
-  if line <> Some "taken" then failwith ("Fixture: no child took " ^ id);
-  (pid, in_w)
-
-(* A run that reads running or crashed needs a writer that took its lock under
-   this machine's identities. The fixture writes the run's start, a child
-   resumes it and takes the lock, which also writes the run's [writer], and the
-   fixture then writes the run's log over the child's, through a descriptor of
-   its own. The lock is the child's open file's, which that write keeps. A
-   running run's child holds the lock until this process exits, and a crashed
-   run's child exits at once. *)
-let write_run ~child store r =
+let prepare store id =
   mkdir (Filename.concat (Store.root store) "runs");
-  mkdir (run_dir store r.id);
+  mkdir (run_dir store id)
+
+(* A running run needs a lock on its fixed log. Resume its start to take the
+   lock, then write the fixture through a second descriptor. The lock belongs to
+   the session's open file. *)
+let resume store r =
+  prepare store r.id;
+  write_file (log_path store r.id) (start_record r ^ "\n");
+  let run = Option.get (Store.run store r.id) in
+  Session.resume ~provenance:(Run.provenance run) run ~step:0
+
+(* A crashed run needs the same boot as the reader and no held lock. The writer
+   file names only the machine and boot, so one session gives it for every such
+   run. *)
+let writer root =
+  let store = Store.open_ ~root () in
+  Session.within (resume store quiet_heron) @@ fun s ->
+  In_channel.with_open_bin
+    (Filename.concat (run_dir store (Session.id s)) "writer")
+    In_channel.input_all
+
+let boots writer = List.mem "boot" (String.split_on_char '"' writer)
+
+let write_run ~writers ~writer store r =
   let log = log_path store r.id in
   (match r.status with
-  | `Running | `Crashed ->
-      write_file log (start_record r ^ "\n");
-      let pid, w = take ~child store r.id in
-      write_file ~flags:[ Unix.O_TRUNC ] log (log_text r);
-      if r.status = `Running then held := (pid, w) :: !held
-      else begin
-        Unix.close w;
-        ignore (Unix.waitpid [] pid)
-      end
-  | `Silent | `Finished | `Failed _ | `Killed -> write_file log (log_text r));
+  | `Running ->
+      let s = resume store r in
+      writers := s :: !writers;
+      write_file ~flags:[ Unix.O_TRUNC ] log (log_text r)
+  | `Crashed | `Silent | `Finished | `Failed _ | `Killed ->
+      prepare store r.id;
+      if r.status = `Crashed then
+        write_file (Filename.concat (run_dir store r.id) "writer") (writer ());
+      write_file log (log_text r));
   if r.tags <> [] then Store.add_tags store r.id r.tags;
   Option.iter (fun n -> Store.set_notes store r.id (Some n)) r.notes;
   Unix.utimes log r.updated r.updated
@@ -750,53 +736,15 @@ let status_name : Run.status -> string = function
   | `Failed e -> "failed: " ^ e
   | `Killed -> "killed"
 
-(* A run reads crashed only where its writer recorded the boot it ran under
-   (Munin.Store_format, status), which no writer does on Windows. [boots ~child
-   dir] tells, from the [writer] file a child writes as it takes a run in a
-   store under [dir]. *)
-let boots =
-  let known = ref None in
-  fun ~child dir ->
-    match !known with
-    | Some b -> b
-    | None ->
-        let root = Filename.concat dir "boots" in
-        Sys.mkdir root 0o755;
-        let store = Store.open_ ~root () in
-        let r = { quiet_heron with id = "20261101T000000Z-b0075000" } in
-        mkdir (Filename.concat root "runs");
-        mkdir (run_dir store r.id);
-        write_file (log_path store r.id) (start_record r ^ "\n");
-        let pid, w = take ~child store r.id in
-        Unix.close w;
-        ignore (Unix.waitpid [] pid);
-        let writer =
-          In_channel.with_open_bin
-            (Filename.concat (run_dir store r.id) "writer")
-            In_channel.input_all
-        in
-        let b =
-          let n = String.length writer in
-          let rec has i =
-            i + 6 <= n && (String.sub writer i 6 = {|"boot"|} || has (i + 1))
-          in
-          has 0
-        in
-        known := Some b;
-        b
-
-(* [make ~child root runs] writes a store of [runs] at [root], a directory that
-   does not exist yet, and is the store, without the runs that read crashed
-   where no writer records its boot ([boots]). It fails, naming the run, if a
-   run reads back with another status than it was written for. *)
-let make ~child root runs =
+(* Check that every run reads back with its stated status. Where a writer
+   records no boot, omit runs that need one. *)
+let make ~writers ~writer root runs =
   Sys.mkdir root 0o755;
   let store = Store.open_ ~root () in
   let runs =
-    if boots ~child (Filename.dirname root) then runs
-    else List.filter (fun r -> r.status <> `Crashed) runs
+    List.filter (fun r -> r.status <> `Crashed || boots (writer ())) runs
   in
-  List.iter (write_run ~child store) runs;
+  List.iter (write_run ~writers ~writer store) runs;
   List.iter
     (fun r ->
       let got = Option.map Run.status (Store.run store r.id) in
