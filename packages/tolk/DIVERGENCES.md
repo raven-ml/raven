@@ -5677,9 +5677,9 @@ into D183, which holds its rule, its reason and its pins.
   divides, by the largest power of two, at most 16, that keeps its lanes
   within 64 bytes of the widest type it reads, writes or computes, and again
   while they have room: 16 float32 lanes, 8 float64, 32 float16. It takes
-  none when its stored values hold 5 arithmetic operations or more for each
-  of their longest chain (a sine is one operation when the heuristic runs),
-  or when it computes a type the target emulates. A reduce kernel's first
+  none when each stored value that computes holds 5 arithmetic operations or
+  more for each of its longest chain (a sine is one operation when the
+  heuristic runs), or when it computes a type the target emulates. A reduce kernel's first
   upcast takes its stored axis to 64 bytes of its accumulators (D186). In a
   kernel that sums products, an access may read that axis apart when it reads
   the last reduce axis it reads at unit stride, as a matrix stored [out; in]
@@ -5766,7 +5766,11 @@ into D183, which holds its rule, its reason and its pins.
   times Clang's time. A kernel whose operations already run 5 at a
   time gains nothing from lanes and pays for them in compile time (`lgamma`,
   `log_betainc` and its gradients; 5 was measured on an M1 Max's cores, to
-  re-measure on fudge). A reduce
+  re-measure on fudge). Values are asked apart because stores share a loop
+  (D137): weighed together, the 17 values of a Tsitouras step's pullback held
+  11 operations a step and took no lanes, 6.3 µs against 2.8 with 4 of
+  float64, and jera's `ode-path-tsit5-100-pendulums/grad` 594 µs against 530
+  (fudge). A reduce
   kernel's stored axis at 64 bytes runs a float64 matmul in 70.8-73.7 µs
   against 96.9-97.3 µs at one register. From D143, nx.quant's MXFP4 product
   reduces over a byte axis and the pair of codes each byte holds; unrolled to
@@ -5792,7 +5796,8 @@ into D183, which holds its rule, its reason and its pins.
   the host a larger register file decodes a value no more times` (whose one
   exception, 17 rows of a narrow float on 32 registers of 64 bytes, says
   why), and `the host's lanes › on AVX2 a recorded host kernel of few
-  outputs takes its lanes` (`matvec_tall`), `› on AVX2 a host product whose
+  outputs takes its lanes` (`matvec_tall`), `› the lanes of a kernel without
+  a reduce whose values hold` (every case), `› on AVX2 a host product whose
   conversion runs along its output unrolls` (both cases) and `› on the host
   a matrix read on every term of its own sum is not gathered`; rune's
   `Jit/linear-float32-3328x440-to-1792`; the tolk bench's `host/*/heuristic` rows

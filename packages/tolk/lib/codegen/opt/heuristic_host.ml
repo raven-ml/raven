@@ -621,21 +621,24 @@ let stored_contiguous k =
    its chain. A kernel whose own operations already hold [host_ilp] independent
    operations for each step of its longest chain gains nothing from lanes and
    pays for them in compile time, which grows with lanes times operations: it
-   takes no upcast after its masked axes. *)
+   takes no upcast after its masked axes. A kernel of several stores takes lanes
+   where any value it computes would alone: a sine or a sum of eight terms, each
+   with lanes in a loop of its own, loses nothing by sharing one with a value of
+   many independent operations. *)
 let host_vector_bytes = 64
 let host_ilp = 5
 let host_elementwise k = on_host k && K.reduceops k = []
 
-(* The operations of the values [k] stores, the addresses aside. *)
+(* The operations of each value [k] stores, the addresses aside. *)
 let stored_operations k =
-  let values =
-    List.filter_map
-      (fun u -> if op u = Op.Store then Some (nth u 1) else None)
-      (toposort ~calls:Skip (K.ast k))
+  let operations v =
+    List.filter
+      (fun u -> Op.Set.mem (op u) Op.Set.elementwise)
+      (toposort ~calls:Skip ~gate:(fun u -> op u <> Op.Index) v)
   in
-  List.filter
-    (fun u -> Op.Set.mem (op u) Op.Set.elementwise)
-    (toposort ~calls:Skip ~gate:(fun u -> op u <> Op.Index) (sink values))
+  List.filter_map
+    (fun u -> if op u = Op.Store then Some (operations (nth u 1)) else None)
+    (toposort ~calls:Skip (K.ast k))
 
 (* The arithmetic operations of [operations] for each of their longest chain: a
    conversion of a value is no step of it. *)
@@ -671,8 +674,8 @@ let value_dtypes k operations =
 let split_lanes = 16
 
 let upcast_vectors k =
-  let operations = stored_operations k in
-  let dtypes = value_dtypes k operations in
+  let values = stored_operations k in
+  let dtypes = value_dtypes k (List.concat values) in
   let emulated = Decomp_dtype.emulates (K.ren k) in
   let widest =
     List.fold_left (fun w dt -> max w (Dtype.itemsize dt)) 1 dtypes
@@ -691,10 +694,14 @@ let upcast_vectors k =
         upcast (room / n)
     | None -> ()
   in
-  let ilp = parallel_operations operations in
+  let ilp =
+    match List.filter (( < ) 0) (List.map parallel_operations values) with
+    | [] -> 0
+    | n :: ns -> List.fold_left Int.min n ns
+  in
   if debug () >= 4 then
-    Format.eprintf "host vectors: %d operations, %d per step, %d bytes@."
-      (List.length operations) ilp widest;
+    Format.eprintf "host vectors: %d values, %d operations per step, %d bytes@."
+      (List.length values) ilp widest;
   match known_size (K.upcast_size k) with
   | Some upcast_size when ilp < host_ilp && not (List.exists emulated dtypes) ->
       upcast (host_vector_bytes / widest / Bigint.to_int upcast_size)

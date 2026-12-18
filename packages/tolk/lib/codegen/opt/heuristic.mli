@@ -364,9 +364,9 @@
     its masked axes one upcast of its last output axis that 2 divides, by the
     largest power of two, at most 16, that keeps its lanes within a vector of
     the widest type it reads, writes or computes, and again while they have
-    room. It takes none when its stored values hold 5 operations or more for
-    each operation of their longest chain, or when it computes a type the target
-    emulates. *)
+    room. It takes none when each stored value that computes holds 5 operations
+    or more for each operation of its longest chain, or when the kernel computes
+    a type the target emulates. *)
 
 val hand_coded_optimizations : Postrange.Scheduler.t -> Postrange.Scheduler.t
 (** [hand_coded_optimizations k] is a copy of [k] with the optimisations these

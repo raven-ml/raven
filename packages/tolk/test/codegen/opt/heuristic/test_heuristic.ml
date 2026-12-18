@@ -5906,6 +5906,48 @@ let rows =
                    (min n (String.length msg))));
     ]
 
+(* A kernel over 1024 [i] with a store of each value of [values], a function of
+   [a[i]]. *)
+let stores values =
+  let param slot = Shape.param ~shape:[ Ops.Int 1024 ] slot Dtype.Float32 in
+  let i = Ops.range ~axis_type:Weak (Ops.Int 1024) [ 0 ] in
+  let x = Ops.index (param 0) [ i ] in
+  let store slot value =
+    Ops.store (Ops.index (param (slot + 1)) [ i ]) (value x)
+  in
+  Ops.sink ~kernel:(Ops.kernel_info ())
+    [ Ops.end_ (Ops.group (List.mapi store values)) [ i ] ]
+
+(* 31 operations in 5 steps. *)
+let wide c x =
+  let rec total = function
+    | [ t ] -> t
+    | ts ->
+        let half = List.length ts / 2 in
+        Ops.O.(total (List.take half ts) + total (List.drop half ts))
+  in
+  let term k = Ops.O.(x * Ops.float ~dtype:Float32 (c +. float_of_int k)) in
+  total (List.init 16 term)
+
+(* 8 operations in 8 steps. *)
+let chain x =
+  List.fold_left
+    (fun t k -> Ops.O.(t * Ops.float ~dtype:Float32 (1.5 +. float_of_int k)))
+    x (List.init 8 Fun.id)
+
+let lanes_of_stores =
+  cases "the lanes of a kernel without a reduce whose values hold"
+    ~id:(fun (name, _, _) -> name)
+    [
+      ("6 operations a step", [ wide 1.5 ], 1);
+      ("6 and 6", [ wide 1.5; wide 2.5 ], 1);
+      ("1", [ chain ], 16);
+      ("6, 6 and 1", [ wide 1.5; wide 2.5; chain ], 16);
+      ("6 and a copy", [ wide 1.5; Fun.id ], 1);
+    ]
+    (fun (_, values, lanes) ->
+      equal int lanes (output_lanes (optimized (stores values) (16, 32))))
+
 let () =
   exit
     (Windtrap.run "Tolk.Heuristic"
@@ -6000,6 +6042,7 @@ let () =
              group "the host's lanes"
                [
                  lane_cases;
+                 lanes_of_stores;
                  conversion_cases;
                  runs_unroll;
                  conversions_bounded;
