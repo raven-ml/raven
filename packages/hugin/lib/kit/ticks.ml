@@ -359,10 +359,18 @@ let of_values ?(locale = Locale.default) ?notation s vs =
 module Strings = Hashtbl.Make (String)
 module Floats = Hashtbl.Make (Float)
 
+(* Constructor and field order decide ties: family, skip, step preference,
+   coarsest step first where it varies, then offset. *)
+type order =
+  | Decimal of int * int * int * int
+  | Powers of int * int * int
+  | Signed_powers of int * int
+  | Calendar of int * int * int * int
+
 type 'd best = {
   score : float;
   n : int;
-  key : int list;
+  key : order;
   positions : float array;
   labels : (string * string option) array;
   note : string option;
@@ -408,7 +416,7 @@ let beats st score n key =
   | Some b ->
       score > b.score
       || score = b.score
-         && (n < b.n || (n = b.n && List.compare Int.compare key b.key < 0))
+         && (n < b.n || (n = b.n && Stdlib.compare key b.key < 0))
 
 (* [can_beat st ub] is [true] iff a candidate whose score is at most [ub] may be
    chosen. *)
@@ -518,7 +526,7 @@ let decimal_steps st ~v (a, b) =
         a b
     in
     let s_term = 1. -. q_rank i -. Float.of_int j +. v vs in
-    consider st ~s_term ~key:[ 0; j; i; -z; r ] ~minor vs
+    consider st ~s_term ~key:(Decimal (j, i, -z, r)) ~minor vs
   in
   (* A lone tick: [j] beyond the multiples of the coarsest power of ten that has
      one in the domain. *)
@@ -593,7 +601,7 @@ let powers_family st ~v base (a, b) =
     then
       let vs = multiples ns all in
       let s_term = 1. -. (Float.of_int i /. 2.) -. 1. +. v vs in
-      consider st ~s_term ~key:[ 1; 1; i; 0; 0 ] ~minor vs
+      consider st ~s_term ~key:(Powers (1, i, 0)) ~minor vs
   in
   let powers j =
     if worth st (2. -. Float.of_int j) (Float.floor (inside /. Float.of_int j))
@@ -605,7 +613,8 @@ let powers_family st ~v base (a, b) =
         in
         consider st
           ~s_term:(1. -. Float.of_int j +. v vs)
-          ~key:[ 1; j; 0; 0; r ] ~minor vs
+          ~key:(Powers (j, 0, r))
+          ~minor vs
       done
   in
   if base = 10. then
@@ -652,7 +661,8 @@ let signed_family st ~v c (a, b) =
         let minor () = if j > 1 then values (fun _ -> true) else [||] in
         consider st
           ~s_term:(1. -. Float.of_int j +. v vs)
-          ~key:[ 2; j; 0; 0; r ] ~minor vs
+          ~key:(Signed_powers (j, r))
+          ~minor vs
       done)
 
 let calendar_family st tz ((a : Time.t), (b : Time.t)) =
@@ -687,7 +697,7 @@ let calendar_family st tz ((a : Time.t), (b : Time.t)) =
     let s_term =
       1. -. (Float.of_int (e.i - 1) /. Float.of_int (e.n - 1)) -. Float.of_int j
     in
-    consider st ~s_term ~key:[ 3; j; e.i; count - 1 - idx; r ] ~minor vs;
+    consider st ~s_term ~key:(Calendar (j, e.i, -idx, r)) ~minor vs;
     Array.length vs > 0
   in
   (* A lone tick: the first boundary of the coarsest interval that has one,
@@ -776,27 +786,21 @@ let symlog_reference c a b =
    labels, so a band axis labels as many categories as have room. *)
 let strides st names =
   let n = Array.length names in
-  let count k = (n + k - 1) / k in
-  let rec go j =
-    let k = Steps.stride (j - 1) in
-    let vs, positions =
-      increasing st (Array.init (count k) (fun i -> names.(i * k)))
-    in
-    let labels, note =
-      label ~shortest:st.shortest st.locale st.notation st.s vs
-    in
-    if k < n && overlaps st positions labels then go (j + 1)
+  let rec go r =
+    let k = Steps.stride r in
+    let count = (n + k - 1) / k in
+    if Float.of_int count > most_ticks then go (r + 1)
     else
-      let minor () = [||] in
-      let n = Array.length vs in
-      st.best <-
-        Some { score = 0.; n; key = []; positions; labels; note; minor }
+      let vs, positions =
+        increasing st (Array.init count (fun i -> names.(i * k)))
+      in
+      let labels, note =
+        label ~shortest:st.shortest st.locale st.notation st.s vs
+      in
+      if overlaps st positions labels then go (r + 1)
+      else ticks_of positions labels note []
   in
-  let rec least j =
-    let k = Steps.stride (j - 1) in
-    if Float.of_int (count k) > most_ticks then least (j + 1) else j
-  in
-  go (least 1)
+  go 0
 
 let choose (type d) ?(locale = Locale.default) ?notation ?(spacing = 0.) ~length
     ~measure (s : d Scale.t) : t =
@@ -934,12 +938,9 @@ let choose (type d) ?(locale = Locale.default) ?notation ?(spacing = 0.) ~length
       continuous a
         (reference (Steps.nearest_time_step tenth))
         (fun st -> calendar_family st tz (a, b))
-  | Categories (Labels names) ->
-      strides st names;
-      chosen st
+  | Categories (Labels names) -> strides st names
   | Categories (Indices ix) ->
-      strides st (Array.map (fun (i, _) -> string_of_int i) ix);
-      chosen st
+      strides st (Array.map (fun (i, _) -> string_of_int i) ix)
 
 (* Comparing and formatting *)
 
