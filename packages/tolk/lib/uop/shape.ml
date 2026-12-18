@@ -396,10 +396,6 @@ let shape_to_shape_arg (arg : sint list) =
     src;
   match src with [ x ] -> x | src -> v Op.Stack ~src
 
-(* A movement that changes nothing is its source: the identity permutation, and
-   a reshape, expansion, pad or shrink that keeps the shape, the last two at
-   offsets that simplify to 0. An offset that stays symbolic, as one ordered
-   after a store, keeps its movement, and the effects it waits on. *)
 let mop u (m : movement) =
   let moved o args =
     v o ~src:(u :: src (simplify (sink (List.map shape_to_shape_arg args))))
@@ -527,10 +523,7 @@ let movement_pad u pads =
 
 let const_like ?dtype u c =
   let ret = const ?dtype:(Some (Option.value dtype ~default:(Ops.dtype u))) c in
-  match shape_opt u with
-  | Some (_ :: _ as s) when not (equal_shape (shape ret) s) ->
-      mop ret (Expand s)
-  | _ -> ret
+  match shape_opt u with Some (_ :: _ as s) -> mop ret (Expand s) | _ -> ret
 
 let pad ?(value = `Int Bigint.zero) u padding =
   let pads = List.map (Option.value ~default:(Int 0, Int 0)) padding in
@@ -1048,6 +1041,9 @@ let arange ?(start = 0) ?(step = 1) ?dtype stop =
 
 (* Variables *)
 
+let alu_param u =
+  (op u = Op.Param || op u = Op.Extern) && addrspace u = Some Dtype.Alu
+
 let is_variable u =
   (op u = Op.Param || op u = Op.Extern)
   && (match arg u with
@@ -1228,7 +1224,7 @@ let compiled (s : sint) var =
         | Op.Const ->
             let v = as_value (value n) in
             fun _ -> v
-        | (Op.Param | Op.Extern) when addrspace n = Some Dtype.Alu ->
+        | _ when alu_param n ->
             let read = var n in
             fun env -> `Int (Bigint.of_int (read env))
         (* an after is its first source: the rest only order it *)
@@ -1263,8 +1259,7 @@ let compiled (s : sint) var =
                   let c = Bigint.to_int z in
                   Some (fun _ -> c)
               | _ -> None)
-          | (Op.Param | Op.Extern), _ when addrspace n = Some Dtype.Alu ->
-              Some (var n)
+          | _ when alu_param n -> Some (var n)
           | Op.After, x :: _ -> int x
           | Op.Neg, [ x ] ->
               Option.map
@@ -1507,27 +1502,24 @@ and fold d =
        for a lone term, and for the only varying term with r = c / 2 (two such
        terms span c and never fold). *)
     let congruence () =
-      let lone = List.compare_length_with terms 1 = 0 in
+      let lone = List.length terms = 1 in
       let tie f v = V.(f % c * of_int 2 = c) && V.(vmin v <> vmax v) in
-      let ties = List.filter Fun.id (List.map2 tie factors terms) in
+      let one_tie =
+        List.length (List.filter Fun.id (List.map2 tie factors terms)) = 1
+      in
       let choices f v =
         (* r is in [0, c), so r is the smaller in magnitude iff r <= c - r *)
         let r = V.(f % c) in
-        if lone || (tie f v && List.compare_length_with ties 1 = 0) then
-          [ r; V.(r - c) ]
+        if lone || (one_tie && tie f v) then [ r; V.(r - c) ]
         else [ (if V.(r <= c - r) then r else V.(r - c)) ]
       in
       (* The range of sum (r * v) + const % c, computed before building it. *)
       let fold rems =
-        let ends r v =
-          let a = V.(r * vmin v) and b = V.(r * vmax v) in
-          if V.(a <= b) then (a, b) else (b, a)
-        in
         let lo, hi =
           List.fold_left2
             (fun (lo, hi) r v ->
-              let a, b = ends r v in
-              V.(lo + a, hi + b))
+              let a = V.(r * vmin v) and b = V.(r * vmax v) in
+              V.(lo + min a b, hi + max a b))
             V.(const % c, const % c)
             rems terms
         in
@@ -2523,12 +2515,10 @@ let symbolic_simple =
               if V.(vmin x = vmax x) then Some (const_v x (vmin x)) else None);
           rule (Upat.v ~op:(ops [ Op.End; Op.Reduce ]) ~name:"x" ()) (fun m ->
               let x = m "x" in
-              let ranged r =
-                not (is_const (if op r = Op.Cast then nth r 0 else r))
+              let ranged =
+                List.filter (Fun.negate is_literal) (List.tl (src x))
               in
-              Some
-                (replace x
-                   ~src:(nth x 0 :: List.filter ranged (List.tl (src x)))));
+              Some (replace x ~src:(nth x 0 :: ranged)));
         ]);
       mop_cleanup;
     ]
@@ -3334,14 +3324,13 @@ let param_starts body =
 let param_start body slot = List.assoc_opt slot (param_starts body)
 
 let param_like ?name u slot =
-  match op u with
-  | (Op.Param | Op.Extern) when addrspace u = Some Dtype.Alu ->
-      let p = param_arg_of u in
-      replace u ~op:Op.Param ~arg:(Param { p with slot; name; bound = None })
-  | _ ->
-      let align, phase = storage_phase u in
-      param ?shape:(shape_opt u) ?device:(device u) ?name ~phase ~align slot
-        (dtype u)
+  if alu_param u then
+    let p = param_arg_of u in
+    replace u ~op:Op.Param ~arg:(Param { p with slot; name; bound = None })
+  else
+    let align, phase = storage_phase u in
+    param ?shape:(shape_opt u) ?device:(device u) ?name ~phase ~align slot
+      (dtype u)
 
 (* Variables *)
 
@@ -3385,10 +3374,7 @@ let variables u =
     dedup_nodes
       (List.filter_map
          (fun x ->
-           if
-             (op x = Op.Param || op x = Op.Extern)
-             && addrspace x = Some Dtype.Alu
-           then Some (if is_variable x then unbound x else x)
+           if alu_param x then Some (if is_variable x then unbound x else x)
            else None)
          (Nodes.to_list (backward_slice_with_self ~calls:Skip u)))
   in
