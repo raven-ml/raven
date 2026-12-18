@@ -9,6 +9,7 @@
    as an agent does. *)
 
 open Windtrap
+open Rig_proxy_support
 module Wire = Rig_remote_proxy.Wire
 module Link = Rig_remote_proxy.Link
 module Proxy = Rig_remote_proxy
@@ -17,41 +18,7 @@ module Sub = Rig.Submission
 
 (* Sockets and threads *)
 
-(* A connected pair of loopback TCP sockets. The accepted socket takes the
-   listener's small receive buffer, which Windows' loopback otherwise grows to
-   megabytes its peer has not read. *)
-let connected () =
-  Rig_support.needs_loopback ();
-  let l = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-  Fun.protect
-    ~finally:(fun () -> Unix.close l)
-    (fun () ->
-      Unix.setsockopt_int l Unix.SO_RCVBUF 4096;
-      Unix.bind l (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
-      Unix.listen l 1;
-      let port =
-        match Unix.getsockname l with
-        | Unix.ADDR_INET (_, p) -> p
-        | Unix.ADDR_UNIX _ -> assert false
-      in
-      let d = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-      Unix.connect d (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
-      let a, _ = Unix.accept ~cloexec:true l in
-      (d, a))
-
-(* Runs [f] on a thread: [join] is its result, or the exception it raised. *)
-let spawn f =
-  let r = ref None in
-  let t =
-    Thread.create
-      (fun () ->
-        r := Some (match f () with v -> Ok v | exception e -> Error e))
-      ()
-  in
-  ( (fun () -> Option.is_some !r),
-    fun () ->
-      Thread.join t;
-      match Option.get !r with Ok v -> v | Error e -> raise e )
+let connected = tcp_pair ~receive:small_buffer
 
 (* Waits until [cond ()] holds. A wait that the test's timeout ends prints
    [what]. *)
@@ -337,7 +304,7 @@ let with_machine ?(reaches = []) ?(room = max_int) f =
       resumed = Condition.create ();
     }
   in
-  let _, served =
+  let served =
     spawn (fun () ->
         try serve ag
         with e ->

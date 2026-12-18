@@ -567,6 +567,13 @@ val reaping : int -> (unit -> 'a) -> 'a
 val process_status : Unix.process_status Windtrap.testable
 (** [process_status] compares how two processes ended and names signals. *)
 
+val with_child :
+  string -> string list -> (in_channel -> 'a) -> 'a * Unix.process_status
+(** [with_child exe args read] runs [exe] with arguments [args]. It calls [read]
+    on the child's standard output, then waits for the child and returns the
+    result of [read] and the exit status. [read] must drain the output before
+    returning. If [read] or the wait raises, {!reaping} ends the child. *)
+
 val child : string list -> string * Unix.process_status
 (** [child args] runs this executable again with the arguments [args] and
     returns its standard output and exit status. Use a fresh process for

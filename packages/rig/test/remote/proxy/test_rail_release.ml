@@ -4,6 +4,7 @@
   ---------------------------------------------------------------------------*)
 
 open Windtrap
+open Rig_proxy_support
 module Probe = Rig_remote_proxy.Probe
 module Link = Rig_remote_proxy.Link
 module Wire = Rig_remote_proxy.Wire
@@ -52,17 +53,7 @@ let str s =
   Bytes.set_int32_le n 0 (Int32.of_int (String.length s));
   Bytes.to_string n ^ s
 
-let connected () =
-  Rig_support.needs_loopback ();
-  let listener = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-  Unix.bind listener (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
-  Unix.listen listener 1;
-  Fun.protect ~finally:(fun () -> Unix.close listener) @@ fun () ->
-  let fd = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-  Unix.setsockopt_int fd Unix.SO_SNDBUF 4096;
-  Unix.connect fd (Unix.getsockname listener);
-  let peer, _ = Unix.accept ~cloexec:true listener in
-  (fd, peer)
+let connected = tcp_pair ~send:small_buffer
 
 (* The silence bound of every scene's job: an hour, past any scene's end. The
    test's peers send nothing, so a runner stalled past a shorter bound would
@@ -88,17 +79,10 @@ let joined_release () =
   Probe.arm Sending;
   e.ready 1;
   Rig_support.naming "the sender holds the partial transfer" Probe.held;
-  let returned = Atomic.make 0 in
-  let release () =
-    Thread.create
-      (fun () ->
-        Link.release_rail link 4;
-        ignore (Atomic.fetch_and_add returned 1))
-      ()
-  in
-  let first = release () and second = release () in
+  let release () = watch (fun () -> Link.release_rail link 4) in
+  let first_done, first = release () and second_done, second = release () in
   let entered, waiting = Probe.releases () in
-  let early = Atomic.get returned in
+  let early = (first_done (), second_done ()) in
   (* The ended callback may store a later count; the handed-over batch is still
      the one whose transfer the sender holds. *)
   call_ready (ready_image ())
@@ -106,20 +90,20 @@ let joined_release () =
     ~counts:(Rig.Buffer.of_bigarray e.counts)
     ~fn:e.ready_fn 0 2;
   Probe.resume ();
-  let dropping = Thread.create (fun () -> Link.drop link 99) () in
+  let dropping = spawn (fun () -> Link.drop link 99) in
   let kind, payload = frame peer in
   let rec after acc =
     match frame peer with 7, _ -> after (acc + 1) | k, p -> (acc, k, p)
   in
   let extra, next, dropped = after 0 in
-  Thread.join first;
-  Thread.join second;
-  Thread.join dropping;
+  first ();
+  second ();
+  dropping ();
   equal ~msg:"release entrants" int 2 entered;
   equal ~msg:"waiting releases and extra transfers" (pair int int) (2, 0)
     (waiting, extra);
-  equal ~msg:"releases returned before the transfer" int 0 early;
-  equal ~msg:"release completions" int 2 (Atomic.get returned);
+  equal ~msg:"releases returned before the transfer" (pair bool bool)
+    (false, false) early;
   equal ~msg:"rail frame" int 7 kind;
   equal ~msg:"transfer id" int64 4L (String.get_int64_le payload 0);
   equal ~msg:"transfer count" int64 1L (String.get_int64_le payload 8);
@@ -167,18 +151,18 @@ let sent_after_failure () =
   Fun.protect ~finally:(fun () -> Unix.close peer) @@ fun () ->
   ignore (Link.make job fd ~name:"other" ~peer:(Wire.Agent 2));
   Probe.arm Sent;
-  let sender = Thread.create e.ready 1 in
+  let sender = spawn (fun () -> e.ready 1) in
   Fun.protect ~finally:(fun () ->
       Probe.resume ();
-      Thread.join sender)
+      sender ())
   @@ fun () ->
   Rig_support.naming "sent publication is held" Probe.held;
   let failing =
-    Thread.create (fun () -> Link.fail job "failed before publishing sent") ()
+    spawn (fun () -> Link.fail job "failed before publishing sent")
   in
   equal ~msg:"the other link" int 9 (fst (frame peer));
   Probe.resume ();
-  Thread.join failing;
+  failing ();
   Link.release_rail link 4;
   failed_counts e
 
@@ -231,12 +215,12 @@ let partial_before_abort () =
     (7, 16 + size)
     (Char.code h.[8], Int64.to_int (String.get_int64_le h 0));
   let why = "failed mid-transfer" in
-  let failing = Thread.create (fun () -> Link.fail job why) () in
+  let failing = spawn (fun () -> Link.fail job why) in
   let other = frame peer2 in
   Probe.resume ();
   let rail = read peer (16 + size) in
   let last = frame peer in
-  Thread.join failing;
+  failing ();
   let abort = (9, str why) in
   equal ~msg:"the other link" (pair int string) abort other;
   equal ~msg:"transfer bytes" string (String.make size 'r')

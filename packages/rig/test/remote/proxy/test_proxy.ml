@@ -7,6 +7,7 @@
    to an agent loop (Proxy_machine). *)
 
 open Windtrap
+open Rig_proxy_support
 open Proxy_machine
 module Wire = Rig_remote_proxy.Wire
 module Link = Rig_remote_proxy.Link
@@ -457,7 +458,7 @@ let room_later () =
   pause m.ag;
   ignore (submit s);
   ignore (submit s);
-  let finished, third = spawn (fun () -> submit s) in
+  let finished, third = watch (fun () -> submit s) in
   Thread.delay 0.3;
   let early = finished () in
   resume m.ag;
@@ -504,7 +505,8 @@ let work =
       test "a fill is refused" fill_refused;
       test "a copy on a proxy follows another domain's fill on another proxy"
         two_domains;
-      test "a submission waits while more than 64 MiB are in flight" room_later;
+      test "a submission waits while more than 64 MiB are in flight (sampled)"
+        room_later;
       test "an idle device takes a submission of any size" room_idle;
       test "a Ctrl-C in a wait loses nothing, and the next wait reaches it"
         break_in_wait;
@@ -630,7 +632,7 @@ let silent_peer p =
       drain ()
     end
   in
-  let _, drained = spawn drain in
+  let drained = spawn drain in
   ((fun () -> Atomic.get closing), drained)
 
 (* The hand-over refuses a closing job's work; its reason names the close. *)
@@ -646,7 +648,7 @@ let closing_handover () =
          (Proxy.device far (account 0 ~reaches:[])
             (Rig_remote_abi.Host { machine; rail = no_rails })))
   in
-  let _, closed = spawn (fun () -> Link.close job) in
+  let closed = spawn (fun () -> Link.close job) in
   Fun.protect
     ~finally:(fun () ->
       Link.fail job "the test ended";
@@ -723,12 +725,12 @@ let with_raw_host f =
 let handover_sends () =
   let n = 64 lsl 20 in
   with_raw_host @@ fun host p ->
-  let _, region = spawn (fun () -> B.create host n) in
+  let region = spawn (fun () -> B.create host n) in
   ignore (grant_alloc p : int);
   let dst = region () in
   let src = B.create Rig.host n in
   let returned, submitted =
-    spawn (fun () -> submit (copy_submission host ~src ~dst))
+    watch (fun () -> submit (copy_submission host ~src ~dst))
   in
   (* Waits for the hand-over's first byte. *)
   ignore (Unix.select [ p ] [] [] (-1.));

@@ -13,6 +13,7 @@
   rig_gpu_support
   rig_remote_proxy
   rig_remote_abi
+  rig_proxy_support
   rig_support
   unix
   rig_host_support

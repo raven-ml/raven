@@ -8,6 +8,7 @@
    writes the documented bytes itself. *)
 
 open Windtrap
+open Rig_proxy_support
 module Wire = Rig_remote_proxy.Wire
 
 (* The handshake's three messages, in bytes: the greeting, the dialing end's
@@ -41,25 +42,6 @@ let pp_bytes ppf s =
   else Format.fprintf ppf "%d bytes %S..." (String.length s) (String.sub s 0 16)
 
 (* Sockets *)
-
-(* A connected pair of loopback TCP sockets. *)
-let connected () =
-  Rig_support.needs_loopback ();
-  let l = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
-  Fun.protect
-    ~finally:(fun () -> Unix.close l)
-    (fun () ->
-      Unix.bind l (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
-      Unix.listen l 1;
-      let port =
-        match Unix.getsockname l with
-        | Unix.ADDR_INET (_, p) -> p
-        | Unix.ADDR_UNIX _ -> assert false
-      in
-      let d = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
-      Unix.connect d (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
-      let a, _ = Unix.accept l in
-      (d, a))
 
 (* Whether a read or a write failed because the other end closed: [EPIPE] or
    [ECONNRESET] on POSIX systems, [ECONNABORTED] too on Windows. *)
@@ -101,18 +83,6 @@ let write fd s = ignore (Unix.write_substring fd s 0 (String.length s))
 let readable fd s =
   let r, _, _ = Unix.select [ fd ] [] [] s in
   r <> []
-
-(* Runs [f] on a thread: [join] is its result, or the exception it raised. *)
-let spawn f =
-  let r = ref None in
-  let t =
-    Thread.create
-      (fun () -> r := Some (match f () with v -> Ok v | exception e -> Error e))
-      ()
-  in
-  fun () ->
-    Thread.join t;
-    match Option.get !r with Ok v -> v | Error e -> raise e
 
 (* A relay
 
@@ -166,8 +136,8 @@ type outcome = {
    [accepting] through a relay. Each end closes its socket once it returns. *)
 let handshake ?cut ?flip ?pace ?(admit = fun _ -> Ok ())
     ?(self = Wire.Controller) ?(peer = Wire.Agent 1) ~dialing ~accepting () =
-  let d, rd = connected () in
-  let ra, a = connected () in
+  let d, rd = tcp_pair () in
+  let ra, a = tcp_pair () in
   let relayed = spawn (fun () -> relay ?cut ?flip ?pace rd ra) in
   let admitted = ref [] in
   let accepted =
@@ -219,7 +189,7 @@ let bad_sizes = [ 0; Wire.min_key - 1; Wire.max_key + 1 ]
 (* The peer has closed its end: a dial that read or wrote before it checks its
    arguments would find the stream ended, and return [Error]. *)
 let dial_bad_key n =
-  let d, a = connected () in
+  let d, a = tcp_pair () in
   Unix.close a;
   Fun.protect
     ~finally:(fun () -> Unix.close d)
@@ -229,7 +199,7 @@ let dial_bad_key n =
             ~peer:(Wire.Agent 1)))
 
 let accept_bad_key n =
-  let d, a = connected () in
+  let d, a = tcp_pair () in
   Fun.protect
     ~finally:(fun () ->
       Unix.close d;
@@ -254,7 +224,7 @@ let bad_peers =
 
 (* The peer has closed its end, as for [dial_bad_key]. *)
 let dial_bad_peer (self, peer) =
-  let d, a = connected () in
+  let d, a = tcp_pair () in
   Unix.close a;
   Fun.protect
     ~finally:(fun () -> Unix.close d)
@@ -403,7 +373,7 @@ let admission =
 let refuse_bytes () =
   List.iter
     (fun why ->
-      let d, a = connected () in
+      let d, a = tcp_pair () in
       Wire.refuse a why;
       let got =
         Fun.protect ~finally:(fun () -> Unix.close d) (fun () -> read_all d)
@@ -413,7 +383,7 @@ let refuse_bytes () =
     [ "busy\000\xff"; String.make 70_000 'r' ]
 
 let refuse_reaches_dial why =
-  let d, a = connected () in
+  let d, a = tcp_pair () in
   let refused = spawn (fun () -> Wire.refuse a why) in
   let r =
     Fun.protect
@@ -429,7 +399,7 @@ let refuse_reaches_dial why =
 let refuse_reset () =
   List.iter
     (fun why ->
-      let d, a = connected () in
+      let d, a = tcp_pair () in
       Unix.setsockopt_optint d Unix.SO_LINGER (Some 0);
       Unix.close d;
       ignore (readable a (-1.));
@@ -455,7 +425,7 @@ let refusals =
 
 (* Greets [d]'s dialing end with [hello] and reads its proof. *)
 let greet_with hello f =
-  let d, a = connected () in
+  let d, a = tcp_pair () in
   let peer =
     spawn (fun () ->
         Fun.protect
@@ -547,7 +517,7 @@ let reflected () =
 let replayed_proof () =
   let o = handshake ~dialing:key ~accepting:key () in
   let recorded = String.sub o.transcript greeting_size proof_size in
-  let d, a = connected () in
+  let d, a = tcp_pair () in
   let admitted = ref 0 in
   let accepted =
     spawn (fun () ->
@@ -647,7 +617,7 @@ type side = Dialing | Accepting
    message the end waits for went whole: whether the end failed, the time it
    took, and whether that message went whole. *)
 let against side behave =
-  let d, a = connected () in
+  let d, a = tcp_pair () in
   let mine, theirs = match side with Dialing -> (d, a) | Accepting -> (a, d) in
   let t0 = Rig_clock.now () in
   let peer =
@@ -720,7 +690,7 @@ let after within = Rig_clock.now () + Float.to_int (within *. 1e9)
    given [until], when [within] is given, [within] seconds from its start. *)
 let held_past ?within hold () =
   let until = Option.map after within in
-  let d, a = connected () in
+  let d, a = tcp_pair () in
   let answering = Atomic.make false in
   let admit _ =
     Atomic.set answering true;
@@ -754,7 +724,7 @@ let held_past ?within hold () =
    most a loaded machine takes to run the dial's thread again. *)
 let until_bounds () =
   let within = 0.3 and late = 2. in
-  let d, a = connected () in
+  let d, a = tcp_pair () in
   Fun.protect
     ~finally:(fun () -> List.iter Unix.close [ d; a ])
     (fun () ->

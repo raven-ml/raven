@@ -1,3 +1,9 @@
+(library
+ (name rig_proxy_support)
+ (modules rig_proxy_support)
+ (libraries rig_support threads.posix unix))
+
 (executable
  (name link_peer)
+ (modules link_peer)
  (libraries rig_remote_proxy threads.posix unix))

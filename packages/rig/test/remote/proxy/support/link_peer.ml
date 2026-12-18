@@ -57,6 +57,7 @@ let () =
   let mode = Sys.argv.(1) and port = int_of_string Sys.argv.(2) in
   let fd = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
   Unix.connect fd (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
+  print_endline "connected";
   let j = Link.job () in
   let l = Link.make j fd ~name:"controller" ~peer:Wire.Controller in
   (match mode with

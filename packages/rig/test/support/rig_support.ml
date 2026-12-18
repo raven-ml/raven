@@ -969,11 +969,21 @@ let capture start =
 
 (* The test's timeout can interrupt either the read or the wait after EOF. *)
 let collect (r, w) pid read =
-  Unix.close w;
-  let ic = Unix.in_channel_of_descr r in
-  Fun.protect ~finally:(fun () -> close_in ic) @@ fun () ->
-  if pid < 0 then Windtrap.fail "the callback did not fork";
+  if pid < 0 then begin
+    Unix.close r;
+    Unix.close w;
+    Windtrap.fail "the callback did not fork"
+  end;
   reaping pid @@ fun () ->
+  let ic =
+    try
+      Unix.close w;
+      Unix.in_channel_of_descr r
+    with e ->
+      Unix.close r;
+      raise e
+  in
+  Fun.protect ~finally:(fun () -> close_in_noerr ic) @@ fun () ->
   let out = read ic in
   (out, snd (waitpid [] pid))
 
@@ -981,13 +991,16 @@ let exe =
   let e = Sys.executable_name in
   if Filename.is_relative e then Filename.concat (Sys.getcwd ()) e else e
 
-let child args =
-  if args = [] then invalid_arg "a child needs an argument";
+let with_child exe args read =
   let argv = Array.of_list (exe :: args) in
   let pipe, pid =
     capture (fun w -> Unix.create_process exe argv Unix.stdin w Unix.stderr)
   in
-  collect pipe pid In_channel.input_all
+  collect pipe pid read
+
+let child args =
+  if args = [] then invalid_arg "a child needs an argument";
+  with_child exe args In_channel.input_all
 
 (* Automake's exit code for a skipped test. *)
 let skip_exit = 77

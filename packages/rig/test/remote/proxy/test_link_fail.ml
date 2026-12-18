@@ -11,6 +11,7 @@
    every waiter wakes. *)
 
 open Windtrap
+open Rig_proxy_support
 module Wire = Rig_remote_proxy.Wire
 module Link = Rig_remote_proxy.Link
 module Probe = Rig_remote_proxy.Probe
@@ -51,22 +52,7 @@ let why = "the test fails the job"
 
 (* Sockets *)
 
-(* A connected pair of loopback TCP sockets: the link's end, whose send buffer
-   is small, and its peer's, whose receive buffer is small. The accepted socket
-   takes the listener's receive buffer, which Windows' loopback otherwise grows
-   to megabytes its peer has not read. *)
-let connected () =
-  Rig_support.needs_loopback ();
-  let l = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-  Unix.setsockopt_int l Unix.SO_RCVBUF 4096;
-  Unix.bind l (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
-  Unix.listen l 1;
-  Fun.protect ~finally:(fun () -> Unix.close l) @@ fun () ->
-  let d = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-  Unix.setsockopt_int d Unix.SO_SNDBUF 4096;
-  Unix.connect d (Unix.getsockname l);
-  let p, _ = Unix.accept ~cloexec:true l in
-  (d, p)
+let connected = tcp_pair ~send:small_buffer ~receive:small_buffer
 
 (* The next [n] bytes of [fd], fewer if its stream ends first. A link that
    closed while its peer writes resets the connection: ECONNRESET, ECONNABORTED
@@ -191,9 +177,8 @@ let look_every = 0.02
    alive whatever it reads. The call returns once the thread has looked. *)
 let beating fd =
   let on = Atomic.make true in
-  let t =
-    Thread.create
-      (fun () ->
+  let join =
+    spawn (fun () ->
         while Atomic.get on do
           (try write fd beat with Unix.Unix_error _ -> ());
           let next = seconds () +. beat_every in
@@ -201,25 +186,12 @@ let beating fd =
             Thread.delay look_every
           done
         done)
-      ()
   in
   fun () ->
     Atomic.set on false;
-    Thread.join t
+    join ()
 
 (* Threads *)
-
-(* Runs [f] on a thread: [join] is its result, or the exception it raised. *)
-let spawn f =
-  let r = ref None in
-  let t =
-    Thread.create
-      (fun () -> r := Some (match f () with v -> Ok v | exception e -> Error e))
-      ()
-  in
-  fun () ->
-    Thread.join t;
-    match Option.get !r with Ok v -> v | Error e -> raise e
 
 (* The seconds from [t0] until a write of a beat to [fd], one every 50 ms, is
    refused: its link has closed. *)

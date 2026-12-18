@@ -9,6 +9,7 @@
    process has one open job at a time, so every test ends its job. *)
 
 open Windtrap
+open Rig_proxy_support
 module Wire = Rig_remote_proxy.Wire
 module Link = Rig_remote_proxy.Link
 
@@ -89,28 +90,7 @@ let pp_bytes ppf s =
 
 (* Sockets and threads *)
 
-let loopback () =
-  Rig_support.needs_loopback ();
-  let l = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-  Unix.bind l (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
-  Unix.listen l 1;
-  match Unix.getsockname l with
-  | Unix.ADDR_INET (_, p) -> (l, p)
-  | Unix.ADDR_UNIX _ -> assert false
-
-(* A connected pair of loopback TCP sockets. The accepted socket takes the
-   listener's small receive buffer, which Windows' loopback otherwise grows to
-   megabytes its peer has not read. *)
-let connected () =
-  let l, port = loopback () in
-  Unix.setsockopt_int l Unix.SO_RCVBUF 4096;
-  Fun.protect
-    ~finally:(fun () -> Unix.close l)
-    (fun () ->
-      let d = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
-      Unix.connect d (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
-      let a, _ = Unix.accept ~cloexec:true l in
-      (d, a))
+let connected = tcp_pair ~receive:small_buffer
 
 (* The next [n] bytes of [fd], fewer if its stream ends first. *)
 let read_n fd n =
@@ -125,66 +105,23 @@ let read_n fd n =
   in
   Bytes.sub_string b 0 (go 0)
 
-let read_all fd =
-  let buf = Buffer.create 64 in
-  let rec go () =
-    let s = read_n fd 4096 in
-    Buffer.add_string buf s;
-    if String.length s = 4096 then go ()
-  in
-  go ();
-  Buffer.contents buf
-
 let write fd s = ignore (Unix.write_substring fd s 0 (String.length s))
-
-let readable fd s =
-  let r, _, _ = Unix.select [ fd ] [] [] s in
-  r <> []
 
 let timed f =
   let t0 = Rig_clock.now () in
   let r = f () in
   (r, Float.of_int (Rig_clock.now () - t0) /. 1e9)
 
-(* Runs [f] on a thread: [join] is its result, or the exception it raised. *)
-let spawn f =
-  let r = ref None in
-  let t =
-    Thread.create
-      (fun () ->
-        r := Some (match f () with v -> Ok v | exception e -> Error e))
-      ()
-  in
-  fun () ->
-    Thread.join t;
-    match Option.get !r with Ok v -> v | Error e -> raise e
-
-(* Waits until [cond ()] holds. A wait that the test's timeout ends prints
-   [what]. *)
-let until ~what cond =
-  Rig_support.naming ("waiting for " ^ what) @@ fun () ->
-  while not (cond ()) do
-    Thread.yield ()
-  done
-
 (* Runs [f] on a thread and waits for it, where the test's timeout can end the
    wait. A wait that ends before [f] returned fails [j], which ends any wait of
    [f] on [j], and prints [what]. *)
 let within j ~what f =
-  let finished = Atomic.make false in
-  let r =
-    spawn (fun () ->
-        Fun.protect ~finally:(fun () -> Atomic.set finished true) f)
-  in
-  let late = what ^ " did not return" in
+  let finished, join = watch f in
   Fun.protect
-    ~finally:(fun () -> if not (Atomic.get finished) then Link.fail j late)
-    (fun () ->
-      Rig_support.naming late @@ fun () ->
-      while not (Atomic.get finished) do
-        Thread.delay 0.01
-      done);
-  r ()
+    ~finally:(fun () ->
+      if not (finished ()) then Link.fail j (what ^ " did not return"))
+    (fun () -> Rig_support.await what finished);
+  join ()
 
 (* Raw frames *)
 
@@ -287,70 +224,36 @@ let with_raw ?(peer = Wire.Agent 1) f =
 let peer_exe =
   Filename.concat (Filename.dirname Sys.executable_name) "support/link_peer.exe"
 
-type helper = { pid : int; out : Unix.file_descr }
-
 let status_text = function
   | Unix.WEXITED n -> Printf.sprintf "exited with %d" n
   | Unix.WSIGNALED n | Unix.WSTOPPED n -> "ended by " ^ Sys.signal_to_string n
 
-(* Waits until link_peer [pid] connects to [l], however long its start takes
-   on a loaded machine: [None], or [Some status] once it has exited without
-   connecting. *)
-let rec connects l pid =
-  if readable l 0.1 then None
-  else
-    match Unix.waitpid [ WNOHANG ] pid with
-    | 0, _ -> connects l pid
-    | _, status -> Some status
-
-let kill h =
-  (try Unix.kill h.pid Sys.sigkill with Unix.Unix_error _ -> ());
-  (try Unix.close h.out with Unix.Unix_error _ -> ());
-  try ignore (Unix.waitpid [] h.pid) with Unix.Unix_error _ -> ()
-
-(* Runs [f] with [h], killing [h] if [f] raises. *)
-let guard h f =
-  match f () with
-  | v -> v
-  | exception e ->
-      kill h;
-      raise e
-
-(* Starts link_peer in [mode] and makes its link in [j], named [name]. *)
-let start j mode ~name =
-  let l, port = loopback () in
-  Fun.protect
-    ~finally:(fun () -> Unix.close l)
-    (fun () ->
-      let r, w = Unix.pipe ~cloexec:true () in
-      let pid =
-        Unix.create_process peer_exe
-          [| peer_exe; mode; string_of_int port |]
-          Unix.stdin w Unix.stderr
-      in
-      Unix.close w;
-      let h = { pid; out = r } in
-      (* A peer that never connects dies when the test's timeout raises. *)
-      (match guard h (fun () -> connects l pid) with
-      | None -> ()
-      | Some status ->
-          Unix.close r;
-          failf "link_peer %s %s before connecting" mode (status_text status));
-      let fd, _ = Unix.accept ~cloexec:true l in
-      (h, Link.make j fd ~name ~peer:(Wire.Agent 1)))
-
-(* The lines [h] printed, once it exited with status 0. *)
-let finish h =
-  let out = read_all h.out in
-  Unix.close h.out;
-  let _, status = Unix.waitpid [] h.pid in
-  if status <> Unix.WEXITED 0 then failf "link_peer %s" (status_text status);
-  (* Its lines end with CRLF on Windows. *)
-  let line l =
-    if String.ends_with ~suffix:"\r" l then String.sub l 0 (String.length l - 1)
-    else l
+(* The peer announces its connection on stdout. If it exits instead, the pipe
+   ends and we can report its status without waiting in accept. *)
+let with_peer j mode f =
+  with_listener @@ fun l ->
+  let port =
+    match Unix.getsockname l with
+    | Unix.ADDR_INET (_, p) -> p
+    | Unix.ADDR_UNIX _ -> assert false
   in
-  String.split_on_char '\n' out |> List.map line |> List.filter (( <> ) "")
+  (* The peer's lines end with CRLF on Windows. *)
+  let line s =
+    if String.ends_with ~suffix:"\r" s then String.drop_last 1 s else s
+  in
+  let lines, status =
+    Rig_support.with_child peer_exe [ mode; string_of_int port ] @@ fun ic ->
+    match In_channel.input_line ic with
+    | None -> None
+    | Some ready ->
+        equal ~msg:"link_peer" string "connected" (line ready);
+        let fd, _ = Unix.accept ~cloexec:true l in
+        f (Link.make j fd ~name:"agent" ~peer:(Wire.Agent 1));
+        Some (List.map line (In_channel.input_lines ic))
+  in
+  equal ~msg:("link_peer " ^ mode) Rig_support.process_status (Unix.WEXITED 0)
+    status;
+  require_some ~msg:"link_peer exited before connecting" lines
 
 (* link_peer's answers, which this suite states. *)
 let echo_open kind =
@@ -544,13 +447,11 @@ let no_object (_, f) =
    this process and " aborted: ", the whole cut to 4096 bytes. *)
 let reaches_process why =
   with_job @@ fun j ->
-  let h, _ = start j "idle" ~name:"agent" in
-  guard h @@ fun () ->
-  Link.fail j why;
+  let lines = with_peer j "idle" (fun _ -> Link.fail j why) in
   let cut s = if String.length s > 4096 then String.sub s 0 4096 else s in
   equal (list string)
     [ "failed: " ^ cut ("controller aborted: " ^ cut why) ]
-    (finish h)
+    lines
 
 (* Ids are non-negative: a request that names a negative one raises before it
    sends a byte. *)
@@ -781,13 +682,14 @@ let close_pair () =
 (* Frames queued before the close reach the agent before it. *)
 let close_helper () =
   with_job @@ fun j ->
-  let h, l = start j "serve" ~name:"agent" in
-  guard h @@ fun () ->
-  Link.drop l 5;
-  Link.drop l 6;
-  within j ~what:"close" (fun () -> Link.close j);
+  let lines =
+    with_peer j "serve" @@ fun l ->
+    Link.drop l 5;
+    Link.drop l 6;
+    within j ~what:"close" (fun () -> Link.close j)
+  in
   equal state Link.Closed (Link.wait j ~ms:0);
-  equal (list string) [ "drop 5"; "drop 6"; "close"; "closed" ] (finish h)
+  equal (list string) [ "drop 5"; "drop 6"; "close"; "closed" ] lines
 
 let closes =
   group "close"
@@ -1281,14 +1183,11 @@ let bytes_in_place () =
     Bigarray.Array1.init Bigarray.char Bigarray.c_layout n (fun i ->
         Char.chr (i land 255))
   in
-  let returned = Atomic.make false in
-  let finished =
-    spawn (fun () ->
-        Link.bytes l ~device:3 ~value:7 a;
-        Atomic.set returned true)
+  let returned, finished =
+    watch (fun () -> Link.bytes l ~device:3 ~value:7 a)
   in
   Thread.delay 0.2;
-  let early = Atomic.get returned in
+  let early = returned () in
   let f = next_frame p in
   finished ();
   equal ~msg:"returned while its peer read nothing" bool false early;
@@ -1468,7 +1367,7 @@ let carry ~dir p (ts : Rig_remote_abi.transfer array) (s : Rig_remote_abi.end_)
           if not p.batched then s.ready ((r * n) + j + 1))
         ts;
       if p.batched then s.ready last;
-      until ~what:"arrived" (fun () ->
+      Rig_support.await "arrived" (fun () ->
           let a = count d arrived in
           if a < !seen then failf "arrived went from %d to %d" !seen a;
           seen := a;
@@ -1482,7 +1381,7 @@ let carry ~dir p (ts : Rig_remote_abi.transfer array) (s : Rig_remote_abi.end_)
             (String.init t.length (byte ~dir r j))
             (String.init t.length (fun i -> d.inbound.{(k * inb) + t.dst + i})))
         ts;
-      until ~what:"sent" (fun () -> count s sent >= last);
+      Rig_support.await "sent" (fun () -> count s sent >= last);
       equal ~msg:"sent" int last (count s sent);
       equal ~msg:"ready" int last (count s ready)
     done;
@@ -1609,7 +1508,7 @@ let rail_from_raw () =
   with_raw @@ fun j l p ->
   let e = Link.rail l ~id:4 ~send:[||] ~receive:[| { t5 with dst = 3 } |] in
   write p (frame k_rail (u64 4 ^ u64 1 ^ "hello"));
-  until ~what:"arrived" (fun () -> count e arrived >= 1);
+  Rig_support.await "arrived" (fun () -> count e arrived >= 1);
   equal string "hello" (String.init 5 (fun i -> e.inbound.{3 + i}));
   equal state Link.Open (Link.wait j ~ms:0)
 
@@ -1647,7 +1546,7 @@ let released () =
   Link.release_rail a 1;
   Link.release_rail a 1;
   s.ready 1;
-  until ~what:"the transfer's send" (fun () -> count s sent >= 1);
+  Rig_support.await "the transfer's send" (fun () -> count s sent >= 1);
   Link.drop c 7;
   equal (result command_w string) (Ok (Wire.Drop 7))
     (within j ~what:"next" (fun () -> Link.next a));
@@ -1852,37 +1751,38 @@ let run_child checks =
 
 let forked () =
   with_job @@ fun j ->
-  let h, l = start j "serve" ~name:"agent" in
-  guard h @@ fun () ->
-  equal
-    (result (list account) string)
-    (echo_open "before")
-    (reason (Link.request l (Wire.Open "before")));
-  let e = Link.rail l ~id:77 ~send:[| t5 |] ~receive:[||] in
-  let out = Rig.Buffer.create Rig.host 8 in
-  let checks = child_checks j l e (ready_image ()) ~out in
-  Rig_support.needs_fork ();
-  (match Unix.fork () with
-  | 0 -> run_child checks
-  | pid -> (
-      match Rig_support.reaping pid (fun () -> Unix.waitpid [] pid) with
-      | _, Unix.WEXITED 0 -> ()
-      | _, Unix.WEXITED k when k <= List.length checks ->
-          failf "in the child, false: %s" (fst (List.nth checks (k - 1)))
-      | _, Unix.WEXITED k when k = List.length checks + 1 ->
-          fail "in the child, a check raised what it printed"
-      | _, status -> failf "the child %s" (status_text status)));
-  equal ~msg:"child counts do not change the parent's" int 0 (count e 0);
-  Link.release_rail l 77;
-  equal (option string) None (Link.failed j);
-  equal
-    (result (list account) string)
-    (echo_open "after")
-    (reason (Link.request l (Wire.Open "after")));
-  Link.fail j "the test ends";
+  let lines =
+    with_peer j "serve" @@ fun l ->
+    equal
+      (result (list account) string)
+      (echo_open "before")
+      (reason (Link.request l (Wire.Open "before")));
+    let e = Link.rail l ~id:77 ~send:[| t5 |] ~receive:[||] in
+    let out = Rig.Buffer.create Rig.host 8 in
+    let checks = child_checks j l e (ready_image ()) ~out in
+    Rig_support.needs_fork ();
+    (match Unix.fork () with
+    | 0 -> run_child checks
+    | pid -> (
+        match Rig_support.reaping pid (fun () -> Unix.waitpid [] pid) with
+        | _, Unix.WEXITED 0 -> ()
+        | _, Unix.WEXITED k when k <= List.length checks ->
+            failf "in the child, false: %s" (fst (List.nth checks (k - 1)))
+        | _, Unix.WEXITED k when k = List.length checks + 1 ->
+            fail "in the child, a check raised what it printed"
+        | _, status -> failf "the child %s" (status_text status)));
+    equal ~msg:"child counts do not change the parent's" int 0 (count e 0);
+    Link.release_rail l 77;
+    equal (option string) None (Link.failed j);
+    equal
+      (result (list account) string)
+      (echo_open "after")
+      (reason (Link.request l (Wire.Open "after")));
+    Link.fail j "the test ends"
+  in
   equal ~msg:"what the agent received" (list string)
     [ "failed: controller aborted: the test ends" ]
-    (finish h)
+    lines
 
 let forks =
   group "fork"

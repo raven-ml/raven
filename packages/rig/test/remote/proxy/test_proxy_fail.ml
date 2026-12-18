@@ -50,7 +50,8 @@ let () =
        [
          group "proxy"
            [
-             test "a proxy lost with work in flight stops after the work"
+             test
+               "a proxy lost with work in flight stops after the work (sampled)"
                stopped_in_flight;
            ];
        ])

@@ -12,6 +12,7 @@
    nothing, exactly where the thread holds a lock. *)
 
 open Windtrap
+open Rig_proxy_support
 open Proxy_machine
 module Link = Rig_remote_proxy.Link
 module Proxy = Rig_remote_proxy
@@ -159,9 +160,9 @@ let answer_in_answer () =
   walk (fun n ->
       with_pair @@ fun c a ->
       let ask () = Link.request c (Wire.Open "MEM") in
-      let _, first = spawn ask in
+      let first = spawn ask in
       let r1 = opened (Link.next a) in
-      let _, second = spawn ask in
+      let second = spawn ask in
       let r2 = opened (Link.next a) in
       let landing, landed =
         Rig_support.landing seen (refused "answer") (fun () ->
@@ -209,7 +210,7 @@ let next_and_answer_raise () =
       let later = dropped (Link.next a) in
       let later = if later = 5 then dropped (Link.next a) else later in
       equal ~msg:(strf "from allocation %d, a later next" n) int 6 later;
-      let _, asked = spawn (fun () -> Link.request c (Wire.Open "MEM")) in
+      let asked = spawn (fun () -> Link.request c (Wire.Open "MEM")) in
       let r = opened (Link.next a) in
       let answered = ref false in
       let reached' =
@@ -272,10 +273,10 @@ let next_of_request_raise () =
       in
       failing @@ fun () ->
       let ask kind () = Link.request c (Wire.Open kind) in
-      let first_done, first = spawn (ask "A") in
+      let first_done, first = watch (ask "A") in
       let got = ref not_taken in
       let reached = Rig_support.interrupted n (fun () -> got := Link.next a) in
-      let second_done, second = spawn (ask "B") in
+      let second_done, second = watch (ask "B") in
       (* Answers each request as it comes, then waits for a requester to
          end, so that an answer that a lost request made pair with the wrong
          one shows before the other waits for good. *)
@@ -367,7 +368,7 @@ let big = 8 lsl 20
 let answer_cut n =
   in_child @@ fun () ->
   with_pair @@ fun c a ->
-  let asked_done, asked = spawn (fun () -> Link.request c (Wire.Open "MEM")) in
+  let asked_done, asked = watch (fun () -> Link.request c (Wire.Open "MEM")) in
   let r = opened (Link.next a) in
   let v = Ok [ account_named (String.make big 'x') ] in
   let limit () =
@@ -472,8 +473,7 @@ let in_child_break f =
   Rig_support.needs_loopback ();
   in_child @@ fun () ->
   Sys.catch_break true;
-  let fd, peer = connected () in
-  Unix.setsockopt_int fd Unix.SO_SNDBUF 4096;
+  let fd, peer = connected ~send:small_buffer () in
   let j = Link.job ~silence:unbeaten () in
   let l = Link.make j fd ~name:"peer" ~peer:(Wire.Agent 1) in
   f j l peer
@@ -509,7 +509,7 @@ let mib = 1 lsl 20
    {!rail_frame} gives it. *)
 let reading fd =
   let mask = Thread.sigmask Unix.SIG_BLOCK [ Sys.sigint ] in
-  let _, join = spawn (fun () -> rail_frame (frame fd)) in
+  let join = spawn (fun () -> rail_frame (frame fd)) in
   ignore (Thread.sigmask Unix.SIG_SETMASK mask);
   join
 
