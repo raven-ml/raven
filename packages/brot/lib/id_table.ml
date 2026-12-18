@@ -46,13 +46,13 @@ let of_list ~absent pairs =
 let max_id = if Sys.int_size > 32 then Int32.to_int Int32.max_int else max_int
 let in_range id = id >= 0 && id <= max_id
 
+let check ~who token id =
+  if not (in_range id) then
+    invalid_arg
+      (Printf.sprintf "%s: %S has id %d, outside [0, 2^31)" who token id)
+
 let of_vocab ~who vocab =
-  Hashtbl.iter
-    (fun token id ->
-      if not (in_range id) then
-        invalid_arg
-          (Printf.sprintf "%s: %S has id %d, outside [0, 2^31)" who token id))
-    vocab;
+  Hashtbl.iter (check ~who) vocab;
   of_list ~absent:""
     (Hashtbl.fold (fun token id acc -> (id, token) :: acc) vocab [])
 

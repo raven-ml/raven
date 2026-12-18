@@ -492,9 +492,16 @@ let affixes processor ~add_special_tokens =
 
 (* Constructors *)
 
-let bert ~sep ~cls = Bert { sep; cls }
+let check_pair ~who ~sep:(sep, sep_id) ~cls:(cls, cls_id) =
+  Id_table.check ~who sep sep_id;
+  Id_table.check ~who cls cls_id
+
+let bert ~sep ~cls =
+  check_pair ~who:"Post_processor.bert" ~sep ~cls;
+  Bert { sep; cls }
 
 let roberta ~sep ~cls ?(trim_offsets = true) ?(add_prefix_space = true) () =
+  check_pair ~who:"Post_processor.roberta" ~sep ~cls;
   Roberta { sep; cls; trim_offsets; add_prefix_space }
 
 let byte_level ?(add_prefix_space = true) ?(trim_offsets = true) () =
@@ -511,6 +518,7 @@ let template ~single ?pair ?(special_tokens = []) () =
     last_of_each
       (List.map
          (fun (token, id) ->
+           Id_table.check ~who:"Post_processor.template" token id;
            { key = token; value_ids = [ id ]; value_tokens = [ token ] })
          special_tokens)
   in

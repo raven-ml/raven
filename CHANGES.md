@@ -1183,6 +1183,9 @@ keep their names and arguments, except `?specials`.
 These calls build unchanged, or after the port in the next list, and now behave
 differently:
 
+- `Post_processor.bert`, `roberta` and `template` reject token IDs outside
+  `[0, 2^31)`. Encoders reject a `pad_id` outside that range too. Larger IDs
+  could change value in the `int32` buffer of `encode_batch_ids`.
 - The encoders match added tokens in the text. With GPT-2's file, `encode_ids`
   of `"Hi<|endoftext|>"` gives `[|17250; 50256|]`, where alpha3 encoded the
   marker as ordinary text. Encode text from a user with

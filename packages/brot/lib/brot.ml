@@ -1192,7 +1192,9 @@ let resolve_pad t = function
       in
       let id =
         match padding.pad_id with
-        | Some id -> id
+        | Some id ->
+            Id_table.check ~who:"padding" token id;
+            id
         | None -> (
             match token_to_id t token with
             | Some id -> id

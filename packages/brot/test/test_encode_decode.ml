@@ -515,30 +515,40 @@ let unpadded_bert () =
 (* `Fixed 1 asks nothing of "a", which encodes to three tokens: the padding is
    checked at the call, whatever the lengths of the texts. *)
 let test_padding_raises_at_call =
-  cases
-    "raises Invalid_argument without a pad token whatever the lengths of the \
-     texts"
-    ~id:Fun.id
+  cases "refuses invalid padding even when no padding is needed" ~id:fst
     [
-      "encode";
-      "encode_ids";
-      "encode_batch";
-      "encode_batch, no text";
-      "encode_batch_pairs";
-      "encode_batch_ids";
-      "encode_batch_ids, no text";
-    ] (fun entry ->
-      let t = unpadded_bert () and padding = padding (`Fixed 1) in
-      raises_match Exn.invalid_arg (fun () ->
-          match entry with
-          | "encode" -> ignore (encode t ~padding "a")
-          | "encode_ids" -> ignore (encode_ids t ~padding "a")
-          | "encode_batch" -> ignore (encode_batch t ~padding [ "a" ])
-          | "encode_batch, no text" -> ignore (encode_batch t ~padding [])
-          | "encode_batch_pairs" ->
-              ignore (encode_batch_pairs t ~padding [ ("a", "b") ])
-          | "encode_batch_ids" -> ignore (encode_batch_ids t ~padding [ "a" ])
-          | _ -> ignore (encode_batch_ids t ~padding [])))
+      ("encode", fun t padding -> ignore (encode t ~padding "a"));
+      ("encode_ids", fun t padding -> ignore (encode_ids t ~padding "a"));
+      ("encode_batch", fun t padding -> ignore (encode_batch t ~padding [ "a" ]));
+      ( "encode_batch, no text",
+        fun t padding -> ignore (encode_batch t ~padding []) );
+      ( "encode_batch_pairs",
+        fun t padding -> ignore (encode_batch_pairs t ~padding [ ("a", "b") ])
+      );
+      ( "encode_batch_ids",
+        fun t padding -> ignore (encode_batch_ids t ~padding [ "a" ]) );
+      ( "encode_batch_ids, no text",
+        fun t padding -> ignore (encode_batch_ids t ~padding []) );
+    ]
+    (fun (_, run) ->
+      let t = unpadded_bert () and cfg = padding (`Fixed 1) in
+      raises_match ~msg:"no token" Exn.invalid_arg (fun () -> run t cfg);
+      List.iter
+        (fun id ->
+          let padding = { cfg with pad_token = Some "f"; pad_id = Some id } in
+          raises_match ~msg:(string_of_int id) Exn.invalid_arg (fun () ->
+              run t padding))
+        [ -1; 1 lsl 31 ])
+
+let test_last_id () =
+  let top = (1 lsl 31) - 1 in
+  let post = Post_processor.bert ~cls:("first", 0) ~sep:("last", top) in
+  let t = word_level ~vocab:letters ~unk_token:"[UNK]" ~post () in
+  let padding = padding ~pad_token:"last" ~pad_id:top (`Fixed 4) in
+  equal
+    (list (array int))
+    [ [| 0; 1; top; top |] ]
+    (rows (encode_batch_ids t ~padding [ "b" ]))
 
 (* An encoding truncated to its padding length is at its target, and its window
    is padded all the same. HuggingFace, with [pad_id] 1: ids [2, 3], windows
@@ -2411,6 +2421,8 @@ let () =
                test_padding_token_id;
              test_padding_without_token;
              test_padding_raises_at_call;
+             test "the last int32 id survives both a separator and padding"
+               test_last_id;
              test "pads the windows of an encoding already at its length"
                test_padding_windows;
            ];

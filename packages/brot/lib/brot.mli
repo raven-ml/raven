@@ -699,7 +699,10 @@ module Post_processor : sig
   (** [bert ~sep ~cls] is a BERT-style post-processor.
 
       Single: [[CLS] A [SEP]]. Pair: [[CLS] A [SEP] B [SEP]]. Type IDs: [0] for
-      the first sequence, [1] for the second. *)
+      the first sequence, [1] for the second.
+
+      Raises [Invalid_argument] if either token's id is outside \[0, 2{^ 31}).
+  *)
 
   val roberta :
     sep:token ->
@@ -714,7 +717,10 @@ module Post_processor : sig
       [0].
 
       [trim_offsets] and [add_prefix_space] trim the offsets of byte-level
-      tokens as {!byte_level}'s do. Both default to [true]. *)
+      tokens as {!byte_level}'s do. Both default to [true].
+
+      Raises [Invalid_argument] if either token's id is outside \[0, 2{^ 31}).
+  *)
 
   val byte_level : ?add_prefix_space:bool -> ?trim_offsets:bool -> unit -> t
   (** [byte_level ()] trims the byte offsets of byte-level tokens. It inserts no
@@ -742,9 +748,9 @@ module Post_processor : sig
       [special_tokens] defaults to [[]]. A later entry of [special_tokens]
       replaces an earlier one of the same text.
 
-      Raises [Invalid_argument] if a template names a token not in
-      [special_tokens] or has a suffix that is not an integer in \[0, 2{^ 32}),
-      or if [pair] lacks [$A] or [$B]. *)
+      Raises [Invalid_argument] if any id in [special_tokens] is outside \[0,
+      2{^ 31}), a template names an unknown token, a type ID suffix is not an
+      integer in \[0, 2{^ 32}), or [pair] lacks [$A] or [$B]. *)
 
   val sequence : t list -> t
   (** [sequence processors] chains [processors] left to right. Each hands the
@@ -1035,9 +1041,9 @@ type padding = {
     [pad_token] defaults to the tokenizer's padding token and [pad_type_id] to
     [0]. [pad_id] defaults to the identifier of the pad token in use. An encoder
     given a padding raises [Invalid_argument] if [pad_token] is [None] and the
-    tokenizer has no padding token, even when [pad_id] is given, or if [pad_id]
-    is [None] and the pad token is not in the vocabulary. It raises at the call,
-    whatever the lengths of the texts. *)
+    tokenizer has no padding token, if [pad_id] is [None] and the pad token is
+    absent from the vocabulary, or if the given [pad_id] is outside \[0,
+    2{^ 31}). It raises at the call, whatever the lengths of the texts. *)
 
 type truncation = { max_length : int; stride : int; direction : direction }
 (** The type for truncation configurations. Sequences exceeding [max_length]

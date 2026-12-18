@@ -22,7 +22,9 @@ val bert : sep:token -> cls:token -> t
 (** [bert ~sep ~cls] is a BERT-style post-processor.
 
     Single: [[CLS] A [SEP]]. Pair: [[CLS] A [SEP] B [SEP]]. Type IDs: [0] for
-    the first sequence, [1] for the second. *)
+    the first sequence, [1] for the second.
+
+    Raises [Invalid_argument] if either token's id is outside \[0, 2{^ 31}). *)
 
 val roberta :
   sep:token ->
@@ -38,7 +40,9 @@ val roberta :
     [trim_offsets] removes leading and trailing whitespace from the offsets of
     byte-level tokens; it defaults to [true]. [add_prefix_space] tells the
     trimming that a single leading space on a token that starts at offset [0]
-    was added by the pre-tokenizer and must be kept; it defaults to [true]. *)
+    was added by the pre-tokenizer and must be kept; it defaults to [true].
+
+    Raises [Invalid_argument] if either token's id is outside \[0, 2{^ 31}). *)
 
 val byte_level : ?add_prefix_space:bool -> ?trim_offsets:bool -> unit -> t
 (** [byte_level ()] is a byte-level post-processor that adjusts character
@@ -58,7 +62,11 @@ val template :
     [$A:0], [[SEP]:1].
 
     [pair] must reference both [$A] and [$B]; it defaults to ["$A:0 $B:1"].
-    [special_tokens] defaults to [[]]. *)
+    [special_tokens] defaults to [[]].
+
+    Raises [Invalid_argument] if any id in [special_tokens] is outside \[0,
+    2{^ 31}), a template names an unknown token, a type ID suffix is not an
+    integer in \[0, 2{^ 32}), or [pair] lacks [$A] or [$B]. *)
 
 val sequence : t list -> t
 (** [sequence processors] chains [processors] left to right. Each hands the next

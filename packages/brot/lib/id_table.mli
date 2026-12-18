@@ -28,6 +28,10 @@ val of_list : absent:'a -> (int * 'a) list -> 'a t
 val in_range : int -> bool
 (** [in_range id] is [true] iff [0 <= id < 2]{^ 31}. *)
 
+val check : who:string -> string -> int -> unit
+(** [check ~who token id] raises [Invalid_argument] naming [who] and [token] if
+    [id] is outside {!in_range}. *)
+
 val of_vocab : who:string -> (string, int) Hashtbl.t -> string t
 (** [of_vocab ~who vocab] holds each id of [vocab] with its token, and [""]
     for the other ids. Raises [Invalid_argument], naming [who], if an id is

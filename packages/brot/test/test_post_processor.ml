@@ -129,6 +129,24 @@ let rows enc =
 
 let row = quad int (option int) (pair int int) (pair int int)
 
+let invalid_ids =
+  let open Post_processor in
+  let ok = ("ok", 1) in
+  cases "refuses special token ids outside the vocabulary id range" ~id:fst
+    [
+      ("bert cls", fun cls -> bert ~cls ~sep:ok);
+      ("bert sep", fun sep -> bert ~cls:ok ~sep);
+      ("roberta cls", fun cls -> roberta ~cls ~sep:ok ());
+      ("roberta sep", fun sep -> roberta ~cls:ok ~sep ());
+      ("template", fun t -> template ~single:"$A X" ~special_tokens:[ t ] ());
+    ]
+    (fun (_, make) ->
+      List.iter
+        (fun id ->
+          raises_match ~msg:(string_of_int id) Exn.invalid_arg (fun () ->
+              make ("X", id)))
+        [ -1; 1 lsl 31 ])
+
 (* bert *)
 
 let test_bert_single () =
@@ -783,6 +801,7 @@ let () =
   exit
     (run "Post_processor"
        [
+         invalid_ids;
          group "bert"
            [
              test "a single sequence is [CLS] A [SEP], typed 0" test_bert_single;
