@@ -239,11 +239,13 @@ val rule : 'r prim -> Route.rule
 
 type origin = {
   start : int array;  (** The window's start along each axis. *)
-  extents : int array;  (** The shape of the loop it is a window of. *)
+  extents : int array;
+      (** The shape of the loop it is a window of; [[||]] for an attention. *)
 }
 (** The type for a loop's {e origin}: where the window of a loop's shape that
     it computes lies, in a loop of [extents]. A window's start along an axis
-    lies in [\[0, e - n\]], [e] the axis's extent and [n] the window's. *)
+    lies in [\[0, e - n\]], [e] the axis's extent and [n] the window's. An
+    attention's origin holds its start alone, which is all {!offset} reads. *)
 
 val no_origin : origin
 (** [no_origin] is the origin of an operation that needs no offset: [[||]]
