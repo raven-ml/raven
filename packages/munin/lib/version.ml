@@ -81,7 +81,7 @@ let decode ~root ~name ~version s =
           let* hex = hex_of_digest digest in
           let* size_bytes = Json.field "size" Json.int j in
           let* metadata = Json.field "metadata" Json.values j in
-          let step = Json.field "step" Json.int j in
+          let* step = Json.opt "step" Json.step j in
           Some
             (`Version
                {

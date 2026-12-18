@@ -185,10 +185,6 @@ let provenance j : Provenance.t option =
       env;
     }
 
-let step_of j =
-  let* s = Json.field "step" Json.int j in
-  if s >= 0 && s <= 1 lsl 53 then Some s else None
-
 let goal_of = function
   | Json.String "minimize" -> Some `Minimize
   | Json.String "maximize" -> Some `Maximize
@@ -212,7 +208,7 @@ let decode_json j =
         let* experiment = Json.field "experiment" Json.string j in
         let* name = Json.opt "name" Json.string j in
         let* parent = Json.opt "parent" Json.string j in
-        let* steps = Json.opt "steps" Json.int j in
+        let* steps = Json.opt "steps" Json.step j in
         let* params = Json.field "params" Json.values j in
         let* provenance = Json.field "provenance" provenance j in
         Some
@@ -223,16 +219,16 @@ let decode_json j =
         let* step_metric = Json.opt "step_metric" Json.string j in
         Some (Metric { key; goal; step_metric })
     | "metrics" ->
-        let* step = step_of j in
+        let* step = Json.field "step" Json.step j in
         let* values = floats_of j in
         Some (Metrics { step; values })
     | "reading" ->
-        let* step = step_of j in
+        let* step = Json.field "step" Json.step j in
         let* values = floats_of j in
         Some (Reading { step; values })
     | "file" ->
         let* key = key_of j in
-        let* step = step_of j in
+        let* step = Json.field "step" Json.step j in
         let* path = Json.field "path" Json.string j in
         Some (File { key; step; path })
     | "summary" ->
@@ -243,7 +239,7 @@ let decode_json j =
         let* version = Json.field "version" Json.int j in
         if version >= 1 then Some (Use { name; version }) else None
     | "resume" ->
-        let* step = step_of j in
+        let* step = Json.field "step" Json.step j in
         let* provenance = Json.field "provenance" provenance j in
         Some (Resume { step; provenance })
     | "end" -> (
@@ -325,7 +321,7 @@ let step_at s pos =
     if s.[k] < '0' || s.[k] > '9' then raise Other;
     n := (10 * !n) + Char.code s.[k] - 48
   done;
-  if !n > 1 lsl 53 then raise Other;
+  if not (Json.is_step !n) then raise Other;
   pos := j;
   !n
 

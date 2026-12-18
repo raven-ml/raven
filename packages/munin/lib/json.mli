@@ -53,6 +53,12 @@ val int : t -> int option
 (** [int j] is the integer [j] writes: a number without fraction or exponent
     that fits an [int], or a tagged integer. *)
 
+val is_step : int -> bool
+(** [is_step n] is [true] if [n] is in the step range [0] to [2{^53}]. *)
+
+val step : t -> int option
+(** [step j] is the step [j] writes, if it is an integer in that range. *)
+
 val value : t -> Value.t option
 (** [value j] is the value [j] writes. *)
 

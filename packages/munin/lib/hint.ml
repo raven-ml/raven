@@ -78,7 +78,7 @@ let encode ~length keys =
 let ( let* ) = Option.bind
 
 let sample j : Metric.sample option =
-  let* step = Json.field "step" Json.int j in
+  let* step = Json.field "step" Json.step j in
   let* time = Json.field "time" Json.float j in
   let* value = Json.field "value" Json.float j in
   Some { Metric.step; time; value }

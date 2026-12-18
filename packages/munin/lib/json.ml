@@ -272,6 +272,9 @@ let int = function
       | _ -> None)
   | _ -> None
 
+let is_step n = n >= 0 && n <= exact_int_bound
+let step j = match int j with Some n as s when is_step n -> s | _ -> None
+
 let value j =
   match j with
   | Bool v -> Some (`Bool v)

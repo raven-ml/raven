@@ -38,14 +38,12 @@ type t = {
 type metric = { key : string; owner : t }
 type reading = unit -> (string * float) list
 
-let max_step = 1 lsl 53
-
 (* Checks *)
 
 let invalid fmt = Printf.ksprintf invalid_arg fmt
 
 let check_step fn step =
-  if step < 0 || step > max_step then
+  if not (Json.is_step step) then
     invalid "Session.%s: step %d is outside [0;2^53]" fn step
 
 let check_values fn values =
@@ -174,7 +172,7 @@ let start ?store ?name ?parent ?(tags = []) ?(params = []) ?steps ?provenance
         invalid "Session.start: tag %S is not a tag: a text without \",\"" t)
     tags;
   check_values "start" params;
-  Option.iter (fun n -> check_step "start" n) steps;
+  Option.iter (check_step "start") steps;
   let store = match store with Some s -> s | None -> Store.open_ () in
   Option.iter
     (fun p ->

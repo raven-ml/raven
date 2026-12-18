@@ -278,16 +278,18 @@ let log_text ?(metrics = [ ("a", `Minimize); ("b", `Minimize) ]) records =
 (* [timed records] dates the [i]th record [i + 2]. *)
 let timed records = List.mapi (fun i r -> (Float.of_int (i + 2), r)) records
 
-(* [written_run store text] is the run [id] of [store] whose log is [text], as a
-   writer that exited left it, without its [writer] file. *)
-let written_run ?(id = "spec") store text =
+(* A log as a writer that exited left it, without its [writer] file. *)
+let write_log store id text =
   let runs = Filename.concat (Store.root store) "runs" in
   mkdir_p (Store.root store);
   mkdir_p runs;
   let dir = Filename.concat runs id in
   rm_rf dir;
   mkdir_p dir;
-  write_file (Filename.concat dir "events.jsonl") text;
+  write_file (Filename.concat dir "events.jsonl") text
+
+let written_run ?(id = "spec") store text =
+  write_log store id text;
   require_some (Store.run store id)
 
 (* The reference: the format's rules read off the record list. A sample of a
@@ -801,18 +803,11 @@ let reading_tests =
           equal ~msg:"damaged" int 1 (History.damaged h);
           equal ~msg:"a" (list float_exact) []
             (values_of (History.series h "a")));
-      test "a run whose start holds another format is unreadable" (fun () ->
+      cases "a run with an invalid start is unreadable" ~id:Fun.id
+        [ {|"format":2|}; {|"format":1,"steps":-1|} ] (fun fields ->
           let store = new_store () in
-          let line =
-            replace_first start_line ~sub:{|"format":1|} ~by:{|"format":2|}
-          in
-          let runs = Filename.concat (Store.root store) "runs" in
-          mkdir_p (Store.root store);
-          mkdir_p runs;
-          mkdir_p (Filename.concat runs "other");
-          write_file
-            (Filename.concat (Filename.concat runs "other") "events.jsonl")
-            (text_of_lines [ line ]);
+          let line = replace_first start_line ~sub:{|"format":1|} ~by:fields in
+          write_log store "other" (text_of_lines [ line ]);
           raises_match Exn.failure (fun () -> Store.run store "other");
           equal (list string) [] (List.map Run.id (Store.runs store)));
       prop "a history follows the format's orphan rule and statistics"
@@ -1342,8 +1337,11 @@ let hint_tests =
           let good = History.stats_of run in
           write_file (hint_path run) "{\"format\":1,";
           equal (list (pair string key_stats)) good (History.stats_of run));
-      cases "a hint of another format, rules or length is ignored" ~id:fst
+      cases "an invalid or stale hint is ignored" ~id:fst
         [
+          ( "negative step",
+            fun text -> replace_first text ~sub:{|"step":0|} ~by:{|"step":-1|}
+          );
           ( "format",
             fun text ->
               replace_first text ~sub:{|"format":1|} ~by:{|"format":2|} );
@@ -2450,8 +2448,14 @@ let artifact_tests =
           equal (option int) (Some 1)
             (Option.map Artifact.version
                (Store.artifact store "x" (`Alias "2"))));
-      test "a version whose digest is not 64 hexadecimal digits is unreadable"
-        (fun () ->
+      cases "an invalid version is unreadable" ~id:fst
+        [
+          ("digest", ("../../../etc/passwd", "1"));
+          ("negative step", (hex "1", "-1"));
+          ("step past 2^53", (hex "1", "9007199254740993"));
+          ("non-integer step", (hex "1", {|"bad"|}));
+        ]
+        (fun (_, (digest, step)) ->
           let store = new_store () in
           let dir = Filename.concat (Store.root store) "artifacts" in
           mkdir_p (Store.root store);
@@ -2459,7 +2463,9 @@ let artifact_tests =
           mkdir_p (Filename.concat dir "x");
           write_file
             (Filename.concat dir "x/1.json")
-            {|{"format":1,"time":1.0,"run":"r","digest":"blake2b-256:../../../etc/passwd","size":1,"metadata":{}}|};
+            (Printf.sprintf
+               {|{"format":1,"time":1.0,"run":"r","step":%s,"digest":"blake2b-256:%s","size":1,"metadata":{}}|}
+               step digest);
           equal (option string) None
             (Option.map Artifact.path (Store.artifact store "x" (`Version 1))));
       test "a deleted run's versions stay and name it" (fun () ->
