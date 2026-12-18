@@ -67,13 +67,15 @@ fail before any cell runs.
   [2]
 
 With room for the capture and one pipe, each failed start leaves enough
-descriptors to read the next notebook and try its runner.
+descriptors to read the next notebook and try its runner. The C library names
+the error: musl's name is rewritten to the others'.
 
-  $ (ulimit -n 6 && exec quill run --runner nx-runner nx.md both.md other.md)
+  $ (ulimit -n 6 && exec quill run --runner nx-runner nx.md both.md other.md) > out 2>&1
+  [1]
+  $ sed 's/No file descriptors available/Too many open files/' out
   nx.md: the runner nx-runner: Too many open files
   both.md: the runner nx-runner: Too many open files
   other.md: the runner nx-runner: Too many open files
-  [1]
 
 Without --runner, a declaration is built into a runner with dune; with no
 dune on PATH, that is one error.
