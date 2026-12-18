@@ -1946,8 +1946,20 @@ let gather_axis ~by axis p y =
   let idx = Eval.broadcast ~by wide (along_axis ~by (Array.length s) axis p) in
   Eval.eval ~by (Value.Gather { axis; idx; x = y })
 
+(* [y], of no element, at the shape [t]: its [k] axes from [axis] regrouped into
+   [t]'s, each axis before and after them kept ({!Route.stated}). *)
+let regrouped ~by axis k t y =
+  let r = Array.length t in
+  let k' = r - Prim.rank y + k in
+  let keep j =
+    if j < axis then j else if j < axis + k' then -1 else j - k' + k
+  in
+  let moves = Route.stated (shape y) t (Array.init r keep) in
+  List.fold_left (fun y m -> Eval.move ~by m y) y moves
+
 (* [y]'s axis [axis], of as many elements as [ps] holds, as the axes [ps]: those
-   of more than one element by a reshape, then those of one by a map. *)
+   of more than one element by a reshape, by {!Route.stated} where [y] holds no
+   element, then those of one by a map. *)
 let spread_by ~by axis ps y =
   let s = shape y and k = Array.length ps in
   let before = Array.sub s 0 axis
@@ -1963,10 +1975,9 @@ let spread_by ~by axis ps y =
       (* One element: the axis becomes the first, as a reshape pairs it. *)
       unsqueeze_by ~by ~axes:(List.tl units) y
   | _ ->
+      let t = Array.concat [ before; Array.of_list wide; after ] in
       unsqueeze_by ~by ~axes:units
-        (Eval.reshape ~by
-           (Array.concat [ before; Array.of_list wide; after ])
-           y)
+        (if numel y > 0 then Eval.reshape ~by t y else regrouped ~by axis 1 t y)
 
 (* [y] read along [axis] at the positions [p]: [y]'s axis replaced by [p]'s
    axes. Positions of more than one axis keep their shape: broadcast across
@@ -2376,7 +2387,8 @@ let new_axes picks =
   go 0 picks
 
 (* [y]'s axes [axis] … [axis + k - 1], of extents [ps], as one: those of one
-   element by a map, then the others by a reshape ({!spread_by}'s inverse). *)
+   element by a map, then the others by a reshape, by {!Route.stated} where [y]
+   holds no element ({!spread_by}'s inverse). *)
 let merge_by ~by axis ps y =
   let k = Array.length ps in
   let units =
@@ -2394,9 +2406,10 @@ let merge_by ~by axis ps y =
       let s = shape y and w = List.length wide in
       let before = Array.sub s 0 axis
       and after = Array.sub s (axis + w) (Array.length s - axis - w) in
-      Eval.reshape ~by
-        (Array.concat [ before; [| List.fold_left ( * ) 1 wide |]; after ])
-        y
+      let t =
+        Array.concat [ before; [| List.fold_left ( * ) 1 wide |]; after ]
+      in
+      if numel y > 0 then Eval.reshape ~by t y else regrouped ~by axis w t y
 
 (* Marks [-1] in [p] at each axis an [At] of [picks] holds. *)
 let rec mark_ats : type d. int array -> (d pick * int option) list -> unit =

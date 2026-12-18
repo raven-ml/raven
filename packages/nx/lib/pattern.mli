@@ -89,7 +89,9 @@ val between : int array -> int layout -> int layout -> Nx_array.Move.t list
     one element, permutes, and adds [dst]'s, and a [Reshape] that merges groups,
     each left out where it changes nothing. A name of one element that is an
     axis of its own on both sides is carried by the [Permute], so its cut stays
-    on its axis; one a layout repeats is carried once per place, in order. *)
+    on its axis; one a layout repeats is carried once per place, in order. Over
+    a value of no element, each reshape is {!Route.stated}'s, which keeps each
+    group it leaves as it is on its axis. *)
 
 val moves :
   by:string ->

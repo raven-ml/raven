@@ -1117,9 +1117,9 @@ let rearranged_case =
   |> with_pp (fun ppf (p, _, shape, f, cut) ->
          Format.fprintf ppf "%S of %a split %d" p pp_ints (shape 1 f) cut)
 
-(* A rearrangement of a value cut along any axis lies at a batch of one as
-   at a batch of two, or raises at both: each name keeps its cut on its
-   axis, a literal's cut is read whole. *)
+(* A rearrangement of a value cut along any axis lies at a batch of one as at a
+   batch of two, or raises at both, and lies there at a batch of none: each name
+   keeps its cut on its axis, a literal's cut is read whole. *)
 let law_rearranged (p, sizes, shape, f, cut) =
   let pattern = Nx.Pattern.v p in
   cover "a feature axis of one element" (f = 1);
@@ -1133,12 +1133,15 @@ let law_rearranged (p, sizes, shape, f, cut) =
         Some (Nx.placement y)
     | exception Invalid_argument _ -> None
   in
-  let two = run 2 and one = run 1 in
+  let two = run 2 and one = run 1 and none = run 0 in
   cover "both lie" (two <> None);
   cover "both raise" (two = None);
   match (two, one) with
   | Some two, Some one ->
-      equal (placement ()) ~msg:"where a batch of one lies" two one
+      equal (placement ()) ~msg:"where a batch of one lies" two one;
+      equal
+        (option (placement ()))
+        ~msg:"where a batch of none lies" (Some two) none
   | None, None -> ()
   | Some _, None -> fail "a batch of one raises where a batch of two lies"
   | None, Some _ -> fail "a batch of one lies where a batch of two raises"
@@ -1271,6 +1274,43 @@ let units =
           let z = Nx.flatten ~end_dim:1 y in
           equal (placement ()) (Mem.split ~axis:0) (Nx.placement z);
           holds_own (iota [| 1; 8 |]) z);
+      test "a rearrangement of no element keeps a name's cut on its axis"
+        (fun () ->
+          let empty s a =
+            Nx.place (Mem.split ~axis:a) (Nx.zeros Nx.float32 s)
+          in
+          let y =
+            Nx.rearrange
+              (Nx.Pattern.v "a b c -> (a b) c")
+              (empty [| 0; 0; 0 |] 2)
+          in
+          equal (placement ()) (Mem.split ~axis:1) (Nx.placement y);
+          let z =
+            Nx.einsum
+              (Nx.Pattern.v "a b c a -> (a b) c")
+              [ empty [| 0; 0; 0; 0 |] 2 ]
+          in
+          equal (placement ()) (Mem.split ~axis:1) (Nx.placement z));
+      test "a mask over axes of no element keeps the cut of an axis after them"
+        (fun () ->
+          let x =
+            Nx.place (Mem.split ~axis:2) (Nx.zeros Nx.float32 [| 0; 4; 4 |])
+          in
+          let m = Nx.place Mem.on (Nx.zeros Nx.bool [| 0; 4 |]) in
+          let y = Nx.slice [ M m ] x in
+          equal (placement ()) (Mem.split ~axis:1) (Nx.placement y);
+          let v = Nx.place Mem.on (Nx.zeros Nx.float32 [| 4 |]) in
+          let z = Nx.set [ M m ] v x in
+          equal (placement ()) (Mem.split ~axis:2) (Nx.placement z));
+      test "a reshape pairs the axes after one of no element front to back"
+        (fun () ->
+          let empty s a =
+            Nx.place (Mem.split ~axis:a) (Nx.zeros Nx.float32 s)
+          in
+          let y = Nx.reshape [| 0; 0 |] (empty [| 0; 0; 0 |] 2) in
+          equal (placement ()) Mem.on (Nx.placement y);
+          let z = Nx.flatten ~end_dim:1 (empty [| 0; 4; 4 |] 2) in
+          equal (placement ()) Mem.on (Nx.placement z));
       cases "a reshape that regroups a cut axis in tiles that do not divide it \
              raises"
         ~id:(fun (s, s', _) -> Format.asprintf "%a to %a" pp_ints s pp_ints s')

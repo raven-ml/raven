@@ -1470,10 +1470,7 @@ let law_einsum_cut (p, F dt, seed) =
   let r = Option.get (List.find_index (( = ) [ nm ]) p.out_axes) in
   let empty = List.exists (fun nm -> List.assoc nm p.extents = 0) p.out in
   cover "a result of no element" empty;
-  (* Unchecked for a result of no element, which einsum lays whole on each
-     device where an operand repeats a name. *)
-  if not empty then
-    equal ~msg:"the result's cut" placement (S2.split ~axis:r) (Nx.placement y);
+  equal ~msg:"the result's cut" placement (S2.split ~axis:r) (Nx.placement y);
   within_einsum_bound p dt xs y
 
 (* The diagonal of one operand that repeats a name of extent [e]. *)

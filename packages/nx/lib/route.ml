@@ -144,6 +144,43 @@ let moved (m : M.t) s a : axis =
       then Whole
       else Becomes a
 
+(* Behind the axes it keeps, put first, a reshape pairs them one to one: [0; 2;
+   2] to [0; 2], keeping axis 2 as 1, is [2; 0; 2] to [2; 0] between two maps.
+   The kept axes of no element go after the others where those hold elements, so
+   that the others regroup after a positive product: [2; 2; 0] to [4; 0],
+   keeping axis 2 as 1, is that reshape itself. *)
+let stated s t keep =
+  let r = Array.length s and r' = Array.length t in
+  let kept = Array.make r false in
+  Array.iter (fun i -> if i >= 0 then kept.(i) <- true) keep;
+  let wide sh =
+    List.filter (fun a -> sh.(a) <> 1) (List.init (Array.length sh) Fun.id)
+  in
+  let ks = List.filter (fun j -> keep.(j) >= 0) (List.init r' Fun.id) in
+  let os = List.filter (fun a -> not kept.(a)) (wide s) in
+  let ot = List.filter (fun j -> keep.(j) < 0) (wide t) in
+  let size sh axes = List.fold_left (fun p a -> p * sh.(a)) 1 axes in
+  let n = size s os in
+  let first, last =
+    if n > 0 && n = size t ot then List.partition (fun j -> t.(j) > 0) ks
+    else (ks, [])
+  in
+  let into =
+    List.map (fun j -> keep.(j)) first @ os @ List.map (fun j -> keep.(j)) last
+  in
+  let mid = first @ ot @ last in
+  let back = Array.make r' (-1) in
+  List.iteri (fun k j -> back.(j) <- k) mid;
+  let pick sh axes = Array.of_list (List.map (fun a -> sh.(a)) axes) in
+  let map p n =
+    if List.length p = n && List.for_all2 ( = ) p (List.init n Fun.id) then []
+    else [ M.Permute (Iarray.of_list p) ]
+  in
+  let s' = pick s into and t' = pick t mid in
+  map into r
+  @ (if s' = t' then [] else [ M.Reshape (Iarray.of_array t') ])
+  @ map (Array.to_list back) (List.length mid)
+
 let full d = { M.start = 0; count = d; step = 1 }
 
 let extents (w : M.range array) =

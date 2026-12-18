@@ -148,7 +148,8 @@ val moved : Nx_array.Move.t -> int array -> int -> axis
       result's next axis of that product and of its extent, so axes of one
       element pair front to back. A reshape cannot know which axis of one
       element is which: an operation that adds or drops them by position is a
-      [Permute], which states it.
+      [Permute], which states it. After a product of [0], every axis pairs front
+      to back: an operation that knows which is which states it by {!stated}.
     - [Regroups] for an axis a reshape leaves unpaired, of more than one element
       after a positive product, onto the result's axis of more than one element
       after the same product, where there is one: unit axes are skipped.
@@ -156,6 +157,19 @@ val moved : Nx_array.Move.t -> int array -> int -> axis
 
     A window of size [1] and step [1] ({!alone}) keeps its axis: it reads each
     position alone, so the windowed axis [Becomes] itself. *)
+
+val stated : int array -> int array -> int array -> Nx_array.Move.t list
+(** [stated s t keep] is the movements that reshape a value of shape [s] to [t],
+    axis [keep.(j)] of [s] becoming axis [j] of [t] for each [j] where it is not
+    [-1], and [s]'s others, in order, regrouping into [t]'s others, in order.
+    Each kept axis has the extent of the axis it becomes. A reshape alone cannot
+    tell axes of one element apart, nor those after an axis of no element, so
+    they are a [Permute] that puts the kept axes first, in [t]'s order, and
+    leaves out [s]'s others of one element, a [Reshape] that pairs the kept axes
+    one to one, and a [Permute] into [t]'s order that adds [t]'s others of one
+    element, each left out where it changes nothing. Where the others hold
+    elements, the kept axes of no element come after them, so that the others
+    regroup after a positive product. *)
 
 val alone : Nx_array.Move.window -> bool
 (** [alone w] is [true] iff [w] has size [1] and step [1]: it reads each

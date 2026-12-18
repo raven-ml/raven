@@ -1093,18 +1093,20 @@ val wait_checks : unit -> unit
     so a view and a copy read the same.
 
     Over a value cut across devices, a movement keeps the cut of an axis it
-    keeps in order, as a permutation, a broadcast that does not stretch the
-    axis and a slice of all of it do. {!get}, {!squeeze}, {!unsqueeze},
-    {!slice}'s [I] and [N], and {!rearrange} for a name that is an axis of
-    its own on both sides state which axes go and come, so each axis they
-    keep keeps its cut on the axis it becomes, whatever its extent: a batch
-    of one cut across devices lies, folds and scans as a batch of two does.
-    An axis they drop is read whole. A reshape keeps the cut of an axis it
-    factors or merges where the tiles divide both extents, each window then
-    holding whole rows, and pairs axes of one element front to back, as it
-    cannot know which is which. Any other axis it reads whole
-    ({!section-routing}), so {!flatten} or a merging reshape of a batch of
-    one cut across devices raises, as one of three over two devices does. *)
+    keeps in order, as a permutation, a broadcast that does not stretch the axis
+    and a slice of all of it do. {!get}, {!squeeze}, {!unsqueeze}, {!slice}'s
+    [I] and [N], and {!rearrange} for a name that is an axis of its own on both
+    sides state which axes go and come, so each axis they keep keeps its cut on
+    the axis it becomes, whatever its extent: a batch of one or of none cut
+    across devices lies, folds and scans as a batch of two does. An axis they
+    drop is read whole. A reshape keeps the cut of an axis it factors or merges
+    where the tiles divide both extents, each window then holding whole rows,
+    and pairs axes of one element, and the axes after one of no element, front
+    to back, as it cannot know which is which. Any other axis it reads whole
+    ({!section-routing}), so {!flatten} or a merging reshape of a batch of one
+    cut across devices raises, as one of three over two devices does, and
+    {!flatten} of a [[0; 2; 2]] value merging its first two axes reads the last
+    whole. *)
 
 val ndim : ('v, 's, 'd) t -> int
 (** [ndim x] is [x]'s number of axes. *)

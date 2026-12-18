@@ -551,6 +551,21 @@ let rec same l l' =
   | ns :: l, ns' :: l' -> List.equal Int.equal ns ns' && same l l'
   | _ -> false
 
+(* The axis of [l] that each axis of [l'] is where [l] holds its group as it is,
+   taken in order, else [-1]. *)
+let own l l' =
+  let l = Array.of_list l in
+  let taken = Array.make (Array.length l) false in
+  let rec find ns a =
+    if a = Array.length l then -1
+    else if (not taken.(a)) && List.equal Int.equal l.(a) ns then begin
+      taken.(a) <- true;
+      a
+    end
+    else find ns (a + 1)
+  in
+  Array.of_list (List.map (fun ns -> find ns 0) l')
+
 let between ext src dst =
   if same src dst then []
   else
@@ -558,8 +573,10 @@ let between ext src dst =
     let reshape l l' =
       if same l l' then []
       else
-        let s = shape ext l' in
-        if shape ext l = s then [] else [ M.Reshape (Iarray.of_array s) ]
+        let s = shape ext l' and s0 = shape ext l in
+        if s0 = s then []
+        else if Array.mem 0 s then Route.stated s0 s (own l l')
+        else [ M.Reshape (Iarray.of_array s) ]
     in
     let split = parts ext src and merge = parts ext dst in
     let map = axis_map split merge in
