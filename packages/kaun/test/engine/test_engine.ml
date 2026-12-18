@@ -612,8 +612,34 @@ module R = struct
   (* Makes the call of [ss] numbered [number], or [Error (s, store)] for the
      first [s] whose writes a store cannot hold, leaving [r] changed: the caller
      restores it. [laws] checks the tables after the joins. *)
+  (* Names in [s]'s row the slots holding the blocks its lane closes. *)
+  let reuse r s ~seq ~adopt =
+    let f = s.fed in
+    Array.iteri
+      (fun i kind ->
+        match kind with
+        | Pos { every = m; _ } ->
+            for q = f to f + min seq (len s - f) - 1 do
+              let k = key_of s (q + 1) in
+              let all = List.init r.slots.(i) Fun.id in
+              let cands = List.filter (fun x -> r.pre.(i).(x) = k) all in
+              if (q + 1) mod m = 0 && cands <> [] then begin
+                event r "a held block named";
+                let named = List.filter (fun x -> refs r i x > 0) cands in
+                let col = ((q + 1) / m) - 1 in
+                let x =
+                  adopt i s.row col
+                    (match named with x :: _ -> [ x ] | [] -> cands)
+                in
+                raw r i s.row col x
+              end
+            done
+        | Seq -> ())
+      r.kinds
+
   let apply_call r (shape : E.shape) ss ~adopt ~number ~laws =
     List.iter (fun s -> if s.fed = 0 then join r s ~adopt) ss;
+    List.iter (fun s -> reuse r s ~seq:shape.seq ~adopt) ss;
     let before = Array.map (Array.map Array.copy) r.tables in
     laws r before;
     let batch = shape.batch and seq = shape.seq in
@@ -647,9 +673,13 @@ module R = struct
               match kind with
               | Pos { every = m; _ } ->
                   for q = f to f + k - 1 do
-                    if (q + 1) mod m = 0 then begin
+                    let col = ((q + 1) / m) - 1 in
+                    let named () =
+                      let x = cell r i s.row col in
+                      x >= 0 && r.pre.(i).(x) = key_of s (q + 1)
+                    in
+                    if (q + 1) mod m = 0 && not (named ()) then begin
                       let x = slot i in
-                      let col = ((q + 1) / m) - 1 in
                       let old = cell r i s.row col in
                       if old >= 0 then deferred := (i, old) :: !deferred;
                       raw r i s.row col x;
@@ -1190,8 +1220,9 @@ let summary ?(ran = false) ?(before = [||]) ?(after = [||]) ?(pools = [||])
 (* Runs [c] on the device: its fixes and edits through [apply], then the step.
    Each token reads the columns its stores give it, and each lane its state; a
    token writes, where [writes] says, the entry of its lane's scope and tokens,
-   and names the slot in its cell; it chooses the hash of its entry. A read of a
-   slot not holding the entry it needs is reported. *)
+   and names the slot in its cell, or at [-1] writes nothing; it chooses the
+   hash of its entry. A read of a slot not holding the entry it needs is
+   reported. *)
 let step s (c : E.call) =
   List.iter
     (fun (n, piece) -> s.dev.books <- E.apply s.dev.books (num n) piece)
@@ -1253,8 +1284,8 @@ let step s (c : E.call) =
                     if (col + 1) * every >= lo then
                       read i rw col (k ((col + 1) * every))
                   done;
-                  if (p + 1) mod every = 0 then begin
-                    let x = writes.(i).((b * seq) + j) in
+                  let x = writes.(i).((b * seq) + j) in
+                  if (p + 1) mod every = 0 && x >= 0 then begin
                     tables.(i).(rw).(((p + 1) / every) - 1) <- x;
                     Hashtbl.replace mine (i, x) (k (p + 1));
                     s.dev.pools.(i).(x) <- k (p + 1)
@@ -1573,6 +1604,7 @@ let labels =
       "a join of named slots";
       "a join of remembered slots";
       "a join of a join";
+      "a held block named";
       "a remembered slot taken before a join";
       "copy-on-write of a shared Sequence slot";
       "copy-on-write of a joined Sequence slot";
@@ -1796,6 +1828,51 @@ let law12 (toks, k) =
   let again = Result.get_ok (E.admit e ~scope:"a" toks) in
   let c = feed_all e again in
   equal int ~msg:"the join" (n - k) (List.hd c.lanes).first
+
+let held_gen =
+  Gen.with_pp
+    (fun ppf (toks, c, live) ->
+      Format.fprintf ppf "(%a, %d, %b)" pp_ints toks c live)
+    Gen.(
+      let* n = int_range 2 12 in
+      let+ toks = array ~size:(constant n) (int_range 0 9)
+      and+ c = int_range 1 (n - 1)
+      and+ live = bool in
+      (toks, c, live))
+
+(* A token whose block a slot holds names that slot and writes nothing. A
+   sequence that parts from a fed one after [c] tokens finds no [Sequence] state
+   to join at and feeds from [0]: its row names the first's slots for those [c]
+   tokens, whether the first is live or finished, and it writes past them
+   alone. *)
+let law_held (toks, c, live) =
+  let n = Array.length toks in
+  let store =
+    E.Positions { reach = None; every = 1; context = n + 1; bytes = 1 }
+  in
+  let e =
+    E.make ~rows:2 ~width:(n + 1)
+      [ (store, 2 * (n + 1)); (E.Sequence { bytes = 1 }, 4) ]
+  in
+  let books = ref (E.books e Nx.Host.on) in
+  let run (c : E.call) =
+    List.iter (fun (k, p) -> books := E.apply !books (num k) p) c.fixes;
+    books := E.apply !books (num c.number) c.edits;
+    c
+  in
+  let first = Result.get_ok (E.admit e ~scope:"" toks) in
+  let held = ints (List.hd (run (feed_all e first)).writes) in
+  if not live then E.finish e first;
+  let toks' = Array.append (Array.sub toks 0 c) [| 10 |] in
+  let other = Result.get_ok (E.admit e ~scope:"" toks') in
+  let call = run (feed_all e other) in
+  let row = (table (List.hd (fst !books))).((E.numbers e other).row) in
+  let writes = ints (List.hd call.writes) in
+  equal (array int) ~msg:"the cells of the shared tokens" (Array.sub held 0 c)
+    (Array.sub row 0 c);
+  equal (array int) ~msg:"the writes of the shared tokens" (Array.make c (-1))
+    (Array.sub writes 0 c);
+  at_least int ~msg:"the write of the token past them" ~than:0 writes.(c)
 
 let applied = Exn.invalid_arg ~sub:"Kaun_engine.apply"
 
@@ -2297,6 +2374,7 @@ let () =
        [
          stateful ~steps:60 ~count:3000 "against a reference" commands;
          prop "law 12: a prefix loses its end first" law12_gen law12;
+         prop "a held block is named, not written" held_gen law_held;
          prop "apply sets cells and checks the number" apply_gen law_apply;
          prop "no refusal at sizes' floors" floors_gen law_floors;
          cases

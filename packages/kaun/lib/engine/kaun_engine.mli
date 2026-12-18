@@ -231,8 +231,8 @@ type call = {
   row : Nx.host Nx.int64_t;  (** [[| batch |]], [-1] for a lane of padding. *)
   writes : Nx.host Nx.int64_t list;
       (** Per store, the slot each token writes, [[| batch; seq |]], [-1] at a
-          token that closes no block; [[| batch; 1 |]] for the [Sequence] store.
-      *)
+          token that closes no block or whose block a slot held before the call;
+          [[| batch; 1 |]] for the [Sequence] store. *)
   lanes : lane list;  (** In lane order; lanes of padding follow. *)
 }
 (** The type for calls, in [Cache_index.make]'s format. A cell appears once in a
@@ -242,15 +242,16 @@ val call : t -> shape -> sequence list -> (call, refusal) result
 (** [call e shape ss] is the next call, or [Error (No_room s)] for the first [s]
     of [ss] whose writes the free slots cannot hold. Each sequence of [ss] that
     has fed nothing joins; then each is fed, in order, in one lane:
-    [min shape.seq] of its due tokens. A token writes a free slot in each
-    [Positions] store where it closes a block; a lane writes its [Sequence]
-    state in place, or at a free slot when its slot is shared or joined or it
-    feeds guesses. The edits name joined slots, clear freed slots' cells, and
-    name a committed slot again after {!commit}. The call then frees each slot
-    of a store with a reach whose positions lie below [f - reach + 1] of its
-    row, unless another row names it, where [f] is the least of [fed] and
-    committed, or with a [Sequence] state at a spare what its committed slot
-    holds. With [ss] empty it feeds nothing.
+    [min shape.seq] of its due tokens. A token that closes a block of a
+    [Positions] store writes [-1] there if a slot held its prefix's entry before
+    the call, which its cell then names as a join would, and a free slot
+    otherwise; a lane writes its [Sequence] state in place, or at a free slot
+    when its slot is shared or joined or it feeds guesses. The edits name joined
+    and held slots, clear freed slots' cells, and name a committed slot again
+    after {!commit}. The call then frees each slot of a store with a reach whose
+    positions lie below [f - reach + 1] of its row, unless another row names it,
+    where [f] is the least of [fed] and committed, or with a [Sequence] state at
+    a spare what its committed slot holds. With [ss] empty it feeds nothing.
 
     Raises [Invalid_argument] if [ss] is longer than [shape.batch] or names a
     sequence twice, a finished one or one with nothing due, or if a field of

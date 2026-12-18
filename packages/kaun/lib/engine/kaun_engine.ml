@@ -558,6 +558,30 @@ let join e s =
     bump e n_joined l
   end
 
+(* Names in [s]'s row, as a join does, the slots holding blocks its next lane of
+   [seq] tokens closes, so the lane writes none of them. It runs before any lane
+   writes: a slot written in the call stays unnamed by other rows. *)
+let reuse e ~seq s =
+  let f = fed s and row = s.srow in
+  let next n q = Hashtbl.find_opt e.children (n.id, s.toks.(q)) in
+  let rec go n q =
+    if q < f + min seq (s.length - f) then
+      match next n q with
+      | None -> ()
+      | Some c ->
+          Array.iter
+            (fun p ->
+              if
+                (not p.state)
+                && (q + 1) mod p.every = 0
+                && c.holders.(p.index) <> []
+              then point e p row (((q + 1) / p.every) - 1) (pick p c) ~pend:true)
+            e.pools;
+          go c (q + 1)
+  in
+  if f > 0 then go s.path.(f - 1) f
+  else Option.iter (fun r -> go r 0) (Hashtbl.find_opt e.roots s.scope)
+
 (* Calls *)
 
 type buf = (int64, Bigarray.int64_elt, Bigarray.c_layout) Bigarray.Array1.t
@@ -621,14 +645,16 @@ let feed e ~number ~seq ~ids ~pos ~rows ~writes ~deferred b s =
       end
       else
         for q = f to f + k - 1 do
-          if (q + 1) mod p.every = 0 then begin
+          let col = ((q + 1) / p.every) - 1 and n = s.path.(q) in
+          let closes = (q + 1) mod p.every = 0 in
+          (* A block [reuse] named is not written. *)
+          if closes && not (cell p row col >= 0 && p.held.(cell p row col) == n)
+          then begin
             let slot = take e p in
             if slot < 0 then raise (Full s.sid);
-            let old =
-              repoint e p row (((q + 1) / p.every) - 1) slot ~pend:false
-            in
+            let old = repoint e p row col slot ~pend:false in
             if old >= 0 then deferred := (p, old) :: !deferred;
-            hold e p slot s.path.(q);
+            hold e p slot n;
             Bigarray.Array1.unsafe_set w (at + q - f) (Int64.of_int slot)
           end
         done)
@@ -670,6 +696,7 @@ let pieces e cells =
 
 let call_inner e (shape : shape) ss =
   List.iter (fun s -> if fed s = 0 then join e s) ss;
+  List.iter (reuse e ~seq:shape.seq) ss;
   let pieces = pieces e shape.cells in
   let first = e.n.(n_run) in
   let number = first + Array.length pieces - 1 in
