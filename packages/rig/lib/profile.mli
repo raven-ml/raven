@@ -6,33 +6,11 @@
 (** Profiles: the implementation of {!Rig.Profile}, and the profiles being
     taken, which every module records into.
 
-    {!take} opens a profile and stops it when its function returns or
-    raises. Every event recorded in between goes into each profile open at
-    the time. The open profiles are one atomic list and each profile's
-    events one atomic cell, so any domain records without a lock. Each event
-    gets a number from one counter of the process, which orders events of
-    equal time.
-
-    Events that the host sees as they happen, such as a load, an allocation
-    or a copy the host ran, are recorded immediately. A submit that a
-    profile times leaves the profile a {!pending} entry that reads the times
-    its driver wrote. When {!take}'s function returns, its profile takes no
-    more entries, and [take] reads those it took into it alone, one at a
-    time, then stops it.
-    An entry leaves the profile as [take] starts to wait for its value, and
-    is dropped however its read ends. A device lost before its entry is read
-    makes the read raise [Lost], which [take] raises as it raises an
-    exception of its function. A close first reads its device's entries
-    ({!read_closing}), so the loss a close makes raises nothing.
-
-    A profile detaches its events in one exchange when it stops, which no
-    allocation precedes, so an asynchronous exception cannot leave it open,
-    then drops its entries one at a time, and a [take] whose function raises
-    keeps no entry. A recorder that read the list before the stop and adds
-    afterwards finds the cell closed, and its event is dropped. A stopped
-    profile may stay in the list, where an exception that ended the stop
-    after its exchange left it with the entries it did not drop, until the
-    next start or stop drops them and removes it. *)
+    A recorder reads the profiles to record into when an operation is asked
+    ({!recording}). It adds the events the host sees to them ({!add}), and for
+    work whose times its device writes later leaves each a {!pending} entry
+    ({!pend}), which {!take} reads before it returns. Any domain records without
+    a lock. *)
 
 open Def
 
@@ -98,7 +76,7 @@ and pending = {
 val recording : unit -> t list
 (** [recording ()] is the profiles an event recorded now goes into: [[]] if none
     is open, else the open profiles, oldest first, and stopped ones that remain
-    in the list, which {!add} and {!pend} skip. *)
+    in the list, which {!add} skips. *)
 
 val pend : t list -> pending -> unit
 (** [pend ps e] adds [e] to the pending entries of each profile of [ps], in

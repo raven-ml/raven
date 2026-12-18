@@ -70,6 +70,8 @@ and pending = {
 }
 
 let profiles : t list Atomic.t = Atomic.make []
+(* Numbers events in the order they are recorded, which orders events of equal
+   time. *)
 let numbers = Atomic.make 0
 let is_open p = Option.is_some (Atomic.Loc.get [%atomic.loc p.events])
 
