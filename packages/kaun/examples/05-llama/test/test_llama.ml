@@ -75,6 +75,7 @@ let kv_string key s = (key, Nx_io.Gguf.String s)
 let listed (name, tag, shape, bytes) =
   (name, tag, Array.of_list (List.rev (Array.to_list shape)), bytes)
 
+(* Each import trial maps a whole model. Remove it before the next draw. *)
 let with_gguf kvs tensors f =
   let path = Filename.temp_file "llama" ".gguf" in
   Fun.protect
@@ -294,12 +295,12 @@ let test_import =
   prop ~count:8 "a converted file loads as the HuggingFace one" Gen.nat
     (fun seed ->
       let tensors, hf = convert (Random.State.make [| seed |]) in
-      with_gguf metadata tensors (fun g ->
-          let cfg = Llama.config_of_gguf g in
-          equal
-            (list (pair string (array float_exact)))
-            (leaves (Llama.of_hf ~placement:host cfg Nx.float32 hf))
-            (leaves (Llama.of_gguf ~placement:host cfg Nx.float32 g))))
+      with_gguf metadata tensors @@ fun g ->
+      let cfg = Llama.config_of_gguf g in
+      equal
+        (list (pair string (array float_exact)))
+        (leaves (Llama.of_hf ~placement:host cfg Nx.float32 hf))
+        (leaves (Llama.of_gguf ~placement:host cfg Nx.float32 g)))
 
 let summary (c : _ Llama.config) =
   ( [
@@ -317,21 +318,29 @@ let summary (c : _ Llama.config) =
 let frequencies ~theta =
   Kaun.Rope.frequencies (Kaun.Rope.make ~theta ~head_dim ~context ())
 
+(* The vocabulary comes from the packed embedding's rows. The presence of a
+   separate head tells the reader the two weights are untied. *)
+let config_tensors =
+  let matrix name format =
+    ( name,
+      tag format,
+      [| vocab; dim |],
+      encode format (Array.make (vocab * dim) 0) )
+  in
+  [ matrix "token_embd.weight" Q4_K; matrix "output.weight" Q6_K ]
+
 let test_config () =
-  let tensors, _ = convert (Random.State.make [| 0 |]) in
-  with_gguf metadata tensors (fun g ->
-      let cfg = Llama.config_of_gguf g in
-      equal
-        (pair (list int) bool)
-        ( [ vocab; dim; n_layers; heads; kv_heads; head_dim; hidden; context ],
-          false )
-        (summary cfg);
-      equal ~msg:"norm_eps" float_exact
-        (Int32.float_of_bits (Int32.bits_of_float 1e-5))
-        cfg.norm_eps;
-      equal ~msg:"the standard schedule at the file's base" (array float_exact)
-        (frequencies ~theta:500.)
-        (Kaun.Rope.frequencies cfg.rope))
+  let cfg = with_gguf metadata config_tensors Llama.config_of_gguf in
+  equal
+    (pair (list int) bool)
+    ([ vocab; dim; n_layers; heads; kv_heads; head_dim; hidden; context ], false)
+    (summary cfg);
+  equal ~msg:"norm_eps" float_exact
+    (Int32.float_of_bits (Int32.bits_of_float 1e-5))
+    cfg.norm_eps;
+  equal ~msg:"the standard schedule at the file's base" (array float_exact)
+    (frequencies ~theta:500.)
+    (Kaun.Rope.frequencies cfg.rope)
 
 (* A tied file, without output.weight, that names its vocabulary and stores
    Llama 3's divisors of the standard frequencies. *)
@@ -351,16 +360,15 @@ let test_llama3_config () =
         encode F32 (Array.map int_of_float divisors) );
     ]
   in
-  with_gguf (kv_u32 "llama.vocab_size" 7 :: metadata) tensors (fun g ->
-      let cfg = Llama.config_of_gguf g in
-      equal
-        (pair (list int) bool)
-        ([ 7; dim; n_layers; heads; kv_heads; head_dim; hidden; context ], true)
-        (summary cfg);
-      equal ~msg:"the standard frequencies over the divisors"
-        (array float_exact)
-        (Array.map2 ( /. ) (frequencies ~theta:500.) divisors)
-        (Kaun.Rope.frequencies cfg.rope))
+  with_gguf (kv_u32 "llama.vocab_size" 7 :: metadata) tensors @@ fun g ->
+  let cfg = Llama.config_of_gguf g in
+  equal
+    (pair (list int) bool)
+    ([ 7; dim; n_layers; heads; kv_heads; head_dim; hidden; context ], true)
+    (summary cfg);
+  equal ~msg:"the standard frequencies over the divisors" (array float_exact)
+    (Array.map2 ( /. ) (frequencies ~theta:500.) divisors)
+    (Kaun.Rope.frequencies cfg.rope)
 
 let without key = List.filter (fun kv -> kv <> key) metadata
 
@@ -384,9 +392,8 @@ let test_config_errors =
            64" ) );
     ]
     (fun (_, (kvs, message)) ->
-      let tensors, _ = convert (Random.State.make [| 0 |]) in
-      with_gguf kvs tensors (fun g ->
-          raises (Failure message) (fun () -> Llama.config_of_gguf g)))
+      with_gguf kvs config_tensors @@ fun g ->
+      raises (Failure message) (fun () -> Llama.config_of_gguf g))
 
 (* A block format nx_quant does not hold, Q4_0 (tag 2, 18 bytes per 32
    values). *)
@@ -401,13 +408,13 @@ let test_unknown_format () =
           (name, 2, shape, String.make (shape.(0) * shape.(1) / 32 * 18) '\000'))
       tensors
   in
-  with_gguf metadata tensors (fun g ->
-      let cfg = Llama.config_of_gguf g in
-      raises
-        (Failure
-           ("Kaun_hf.gguf_weight: " ^ v
-          ^ ": type Q4_0, neither a float type nor a block format of Nx_quant"))
-        (fun () -> Llama.of_gguf ~placement:host cfg Nx.float32 g))
+  with_gguf metadata tensors @@ fun g ->
+  let cfg = Llama.config_of_gguf g in
+  raises
+    (Failure
+       ("Kaun_hf.gguf_weight: " ^ v
+      ^ ": type Q4_0, neither a float type nor a block format of Nx_quant"))
+    (fun () -> Llama.of_gguf ~placement:host cfg Nx.float32 g)
 
 (* Forward passes *)
 
@@ -922,14 +929,6 @@ let test_tune_loss () =
   let _, losses = train step (Tune.start made) ~from:0 6 in
   less float_exact ~than:(List.hd losses) (List.nth losses 5)
 
-let with_dir f =
-  let dir = Filename.temp_dir "llama-lora" "" in
-  let rm () =
-    Array.iter (fun n -> Sys.remove (Filename.concat dir n)) (Sys.readdir dir);
-    Sys.rmdir dir
-  in
-  Fun.protect ~finally:rm (fun () -> f dir)
-
 (* Four steps in one run, and two steps, a save, a load into a fresh state and a
    fresh step, then two steps. *)
 let test_tune_resume () =
@@ -938,23 +937,18 @@ let test_tune_resume () =
   let whole, losses =
     train (Tune.step cfg ~scale ~lr base) (fresh made) ~from:0 4
   in
-  with_dir (fun dir ->
-      let path = Filename.concat dir "state.safetensors" in
-      let half, _ =
-        train (Tune.step cfg ~scale ~lr base) (fresh made) ~from:0 2
-      in
-      Tune.save path half;
-      let loaded = Tune.load path ~like:(fresh made) in
-      let resumed, rest =
-        train (Tune.step cfg ~scale ~lr base) loaded ~from:2 2
-      in
-      equal ~msg:"the last two losses" (list float_exact)
-        (List.filteri (fun i _ -> i >= 2) losses)
-        rest;
-      equal ~msg:"the state"
-        (list (pair string value))
-        (by_path tune_state whole)
-        (by_path tune_state resumed))
+  let path = Filename.concat (temp_dir ()) "state.safetensors" in
+  let half, _ = train (Tune.step cfg ~scale ~lr base) (fresh made) ~from:0 2 in
+  Tune.save path half;
+  let loaded = Tune.load path ~like:(fresh made) in
+  let resumed, rest = train (Tune.step cfg ~scale ~lr base) loaded ~from:2 2 in
+  equal ~msg:"the last two losses" (list float_exact)
+    (List.filteri (fun i _ -> i >= 2) losses)
+    rest;
+  equal ~msg:"the state"
+    (list (pair string value))
+    (by_path tune_state whole)
+    (by_path tune_state resumed)
 
 let tied_name tied = if tied then "tied" else "untied"
 
@@ -963,18 +957,18 @@ let test_peft_roundtrip =
     [ true; false ] (fun tied ->
       let cfg, base, _, ads = tune_fixture ~tied in
       let targets = Llama.targets cfg in
-      with_dir (fun dir ->
-          Peft.save dir
-            (Peft.of_adapters
-               (module Llama.Params)
-               ~targets (Peft.empty ~scale) ads);
-          let file = Peft.load f32 dir in
-          equal ~msg:"the tie" bool tied file.tied;
-          equal ~msg:"the adapters"
-            (list (pair string value))
-            (by_path tune_adapters ads)
-            (by_path tune_adapters
-               (Peft.to_adapters (module Llama.Params) ~targets file base))))
+      let dir = temp_dir () in
+      Peft.save dir
+        (Peft.of_adapters
+           (module Llama.Params)
+           ~targets (Peft.empty ~scale) ads);
+      let file = Peft.load f32 dir in
+      equal ~msg:"the tie" bool tied file.tied;
+      equal ~msg:"the adapters"
+        (list (pair string value))
+        (by_path tune_adapters ads)
+        (by_path tune_adapters
+           (Peft.to_adapters (module Llama.Params) ~targets file base)))
 
 (* Values that float32 sums in two orders give. *)
 let near32 = pair (array int) (array (float_rel ~rel:1e-5 ~abs:1e-5))
@@ -1006,32 +1000,27 @@ let test_merged_export =
       let t =
         Peft.of_adapters (module Llama.Params) ~targets (Peft.empty ~scale) ads
       in
-      with_dir (fun src ->
-          with_dir (fun dst ->
-              let files =
-                write_checkpoint src
-                  [ ("a.safetensors", one); ("b.safetensors", two) ]
-              in
-              Peft.merge_files (module Llama.Params) ~targets t base files dst;
-              let out =
-                List.map (Filename.concat dst)
-                  [ "a.safetensors"; "b.safetensors" ]
-              in
-              let merged =
-                Llama.of_hf ~placement:host cfg f32
-                  (Nx_io.Archive.union
-                     (List.map
-                        (fun f ->
-                          Nx_io_unix.load f Nx_io.Safetensors.decode
-                          |> Result.error_to_failure)
-                        out))
-              in
-              let adapted =
-                Lora.adapted (module Llama.Params) ~scale base ads
-              in
-              equal near32
-                (value_of (forward cfg adapted prompt))
-                (value_of (forward cfg merged prompt)))))
+      let src = temp_dir () and dst = temp_dir () in
+      let files =
+        write_checkpoint src [ ("a.safetensors", one); ("b.safetensors", two) ]
+      in
+      Peft.merge_files (module Llama.Params) ~targets t base files dst;
+      let out =
+        List.map (Filename.concat dst) [ "a.safetensors"; "b.safetensors" ]
+      in
+      let merged =
+        Llama.of_hf ~placement:host cfg f32
+          (Nx_io.Archive.union
+             (List.map
+                (fun f ->
+                  Nx_io_unix.load f Nx_io.Safetensors.decode
+                  |> Result.error_to_failure)
+                out))
+      in
+      let adapted = Lora.adapted (module Llama.Params) ~scale base ads in
+      equal near32
+        (value_of (forward cfg adapted prompt))
+        (value_of (forward cfg merged prompt)))
 
 (* A checkpoint without the weight of a projection that has an adapter: the
    merge would leave the adapter out. *)
@@ -1047,20 +1036,17 @@ let test_merged_refuses () =
       (fun (n, _) -> n <> down ^ ".weight")
       (Nx_io.Archive.to_list (Llama.to_hf base))
   in
-  with_dir (fun src ->
-      with_dir (fun parent ->
-          let files = write_checkpoint src [ ("model.safetensors", entries) ] in
-          let dst = Filename.concat parent "merged" in
-          raises
-            (Failure
-               (Printf.sprintf
-                  "Kaun_hf.Peft.merge_files: %s: no entry %s.weight in the \
-                   files"
-                  down down))
-            (fun () ->
-              Peft.merge_files (module Llama.Params) ~targets t base files dst);
-          equal ~msg:"the merged directory exists" bool false
-            (Sys.file_exists dst)))
+  let files =
+    write_checkpoint (temp_dir ()) [ ("model.safetensors", entries) ]
+  in
+  let dst = Filename.concat (temp_dir ()) "merged" in
+  raises
+    (Failure
+       (Printf.sprintf
+          "Kaun_hf.Peft.merge_files: %s: no entry %s.weight in the files" down
+          down))
+    (fun () -> Peft.merge_files (module Llama.Params) ~targets t base files dst);
+  equal ~msg:"the merged directory exists" bool false (Sys.file_exists dst)
 
 let () =
   exit

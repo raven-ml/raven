@@ -1178,12 +1178,10 @@ let rope_parameters_refuses =
 
 (* GGUF files *)
 
-let gguf_at path kvs arrays =
-  write path (Gguf_file.file kvs arrays);
-  Nx_io_unix.load path Nx_io.Gguf.decode |> Result.error_to_failure
-
-let gguf kvs arrays =
-  gguf_at (Filename.concat (temp_dir ()) "w.gguf") kvs arrays
+let gguf arrays =
+  let bytes = Gguf_file.file [] arrays in
+  Nx_io.Gguf.decode ~name:"w.gguf" (Rig.Buffer.of_string bytes)
+  |> Result.error_to_failure
 
 (* An array's bits, as bytes: NaN payloads and signed zeros included. *)
 let bits x = Nx.to_array (Nx.bitcast Nx.uint8 x)
@@ -1233,7 +1231,7 @@ let awkward =
    there. *)
 let reads_float_type (Float_type (name, tag, stored), Asked dt) =
   let x = Nx.cast stored (Nx.create Nx.float64 [| 3; 4 |] awkward) in
-  let g = gguf [] [ ("w", tag, [| 4; 3 |], bytes_of x) ] in
+  let g = gguf [ ("w", tag, [| 4; 3 |], bytes_of x) ] in
   let own = Nx.Dtype.equal stored dt in
   if name = "F64" && not own then
     raises
@@ -1286,7 +1284,7 @@ let reads_format ((format, tag, values, block, quant), Asked dt) =
   let data =
     String.init (n * b * block) (fun _ -> Char.chr (Random.State.int st 256))
   in
-  let g = gguf [] [ ("w", tag, [| b * values; n |], data) ] in
+  let g = gguf [ ("w", tag, [| b * values; n |], data) ] in
   let m = Hf.gguf_weight dt "w" g in
   equal ~msg:"shape" (array int) [| n; b * values |] (Nx.shape m);
   equal ~msg:"dtype" string (Nx.Dtype.name dt) (Nx.Dtype.name (Nx.dtype m));
@@ -1309,9 +1307,7 @@ let reversed_dims () =
   let values = [| 0.; 1.; 2.; 3.; 4.; 5. |] in
   let x = Nx.create Nx.float32 [| 6 |] values in
   let q = String.make (3 * 68) '\000' in
-  let g =
-    gguf [] [ ("f", 0, [| 3; 2 |], bytes_of x); ("q", 8, [| 64; 3 |], q) ]
-  in
+  let g = gguf [ ("f", 0, [| 3; 2 |], bytes_of x); ("q", 8, [| 64; 3 |], q) ] in
   let f = Hf.gguf_weight Nx.float32 "f" g in
   equal ~msg:"a float array's shape" (array int) [| 2; 3 |] (Nx.shape f);
   equal ~msg:"its values" (array float_exact) values (Nx.to_array f);
@@ -1334,7 +1330,7 @@ let unknown_types =
 
 let refuses_type (name, tag, values, block) =
   let g =
-    gguf []
+    gguf
       [
         ("w", tag, [| 256; 2 |], String.make (2 * 256 / values * block) '\000');
       ]
@@ -1348,35 +1344,33 @@ let refuses_type (name, tag, values, block) =
     (fun () -> Hf.gguf_weight Nx.float32 "w" g)
 
 let weight_refusals =
-  let g =
-    lazy
-      (gguf []
-         [
-           ("f", 0, [| 2; 3 |], String.make 24 '\000');
-           ("v", 8, [| 64 |], String.make 68 '\000');
-           ("u", 1, [| 4 |], String.make 8 '\000');
-         ])
+  let weights () =
+    gguf
+      [
+        ("f", 0, [| 2; 3 |], String.make 24 '\000');
+        ("v", 8, [| 64 |], String.make 68 '\000');
+        ("u", 1, [| 4 |], String.make 8 '\000');
+      ]
   in
   [
     ( "a name the file lacks",
       "Nx_io.Gguf.info: x: no tensor in the file",
-      fun () -> Hf.gguf_weight Nx.float32 "x" (Lazy.force g) );
+      fun () -> Hf.gguf_weight Nx.float32 "x" (weights ()) );
     ( "another shape",
       "Kaun_hf.gguf_weight: f: shape [3; 2] in the file, [2; 3] asked for",
-      fun () -> Hf.gguf_weight ~shape:[| 2; 3 |] Nx.float32 "f" (Lazy.force g)
-    );
+      fun () -> Hf.gguf_weight ~shape:[| 2; 3 |] Nx.float32 "f" (weights ()) );
     ( "a packed vector",
       "Kaun_hf.gguf_weight: v: a Q8_0 array of shape [64], where a packed \
        matrix has 2 axes or more",
-      fun () -> Hf.gguf_weight Nx.float32 "v" (Lazy.force g) );
+      fun () -> Hf.gguf_weight Nx.float32 "v" (weights ()) );
     ( "a float vector at another dtype",
       "Kaun_hf.gguf_weight: u: type F16 at shape [4], held at float32 only as \
        a matrix of 2 axes or more; cast it with Nx_io.Archive.float",
-      fun () -> Hf.gguf_weight Nx.float32 "u" (Lazy.force g) );
+      fun () -> Hf.gguf_weight Nx.float32 "u" (weights ()) );
   ]
 
 let float8_refused () =
-  let g = gguf [] [ ("f", 0, [| 2 |], String.make 8 '\000') ] in
+  let g = gguf [ ("f", 0, [| 2 |], String.make 8 '\000') ] in
   raises_match
     (Exn.invalid_arg ~sub:"is not float16, bfloat16, float32 or float64")
     (fun () -> Hf.gguf_weight Nx.float8_e4m3fn "f" g)
