@@ -1529,17 +1529,22 @@ val remat : ('a -> 'b, 'd) Nx.Ptree.fn -> ('a -> 'b) -> 'a -> 'b
     every operation it applies staged, those over values it captures included,
     and its program evaluated, so outside every transformation [remat s f x] is
     [f x], bit for bit. Every transformation sees [remat s f] as it sees [f]:
-    its derivatives in either mode, and its map, are [f]'s. An addition to a
-    {!Total} that [f] makes counts once, however often the backward pass
-    computes [f] again. Inside a {!val-jit} this holds as stated: from one pass
-    to the other the program keeps of [f] its arguments and the values it
-    captures alone, and the backward pass computes every other value of [f]
-    again once the cotangents of [f]'s results are computed, those [f] computes
-    from the program's arguments, constants or a loop's captures included. A
-    value the caller wants kept is computed outside [f] and passed to it. A
-    remat in a {!scan}'s or an {!iterate}'s step computes again in each trip.
-    The backward pass is a call compiled on its own, whose results that widen a
-    narrower value are stored narrow ({!section-compiled}).
+    its map is [f]'s, and its derivatives in either mode are [f]'s at the values
+    the backward pass computes again, which may differ from the forward pass's
+    within the bound of {!section-numerics}. An addition to a {!Total} that [f]
+    makes counts once, however often the backward pass computes [f] again.
+    Inside a {!val-jit}, from one pass to the other the program keeps of [f] its
+    arguments and the values it captures alone, and the backward pass computes
+    every other value of [f] again once the cotangents of [f]'s results are
+    computed, those [f] computes from the program's arguments, constants or a
+    loop's captures included. A value the caller wants kept is computed outside
+    [f] and passed to it. A remat in a {!scan}'s or an {!iterate}'s step
+    computes again in each trip. The backward pass is a call compiled on its
+    own, whose results that widen a narrower value are stored narrow
+    ({!section-compiled}). The backward pass may combine a float reduction's or
+    a contraction's terms in another order than the forward pass, so a
+    comparison or an extreme over such a value may select otherwise there, and
+    the gradient then differentiates the other side ({!section-numerics}).
 
     A {!callback} that [f] calls outside a custom rule's derivative runs once:
     the backward pass keeps the results of each construct of [f] that runs
@@ -1932,9 +1937,15 @@ val jit :
     as each reader of an eager array does, except that a NaN may be any NaN
     where nx leaves which NaN unspecified:
     [let v = Nx.sum x in (Nx.mul v two, Nx.greater v zero)] gives a product and
-    a test of one [v]. One exception: a value computed from constants alone that
-    kernels on several devices read is computed on each, and its bits may differ
-    between devices.
+    a test of one [v]. Two exceptions. A {!val-remat}'s backward pass computes
+    [f]'s values again as a call of its own, and may combine a float reduction's
+    or a contraction's terms in another order than the forward pass: there it
+    reads other bits of the value, each within the bound below, and a comparison
+    or an extreme in [f] that tests it may select otherwise, as
+    [Nx.maximum v zero] differentiated as if [v] were negative where the forward
+    pass found it positive. And a value computed from constants and positions
+    alone that kernels on several devices read is computed on each, and its bits
+    may differ between devices.
 
     Moves of elements, such as {!Nx.take}, {!Nx.concatenate}, {!Nx.sort} and a
     {!Nx.scatter} by [Set], keep a NaN's bits. Casts, bitcasts, {!Nx.where},
