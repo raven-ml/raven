@@ -10,7 +10,6 @@
 # pending: wall_time of adam_mlp/linearize, to record on a quiet machine
 # pending: wall_time of adam_mlp/render, to record on a quiet machine
 # pending: wall_time of adam_mlp/schedule, to record on a quiet machine
-# pending: wall_time of writes/schedule-law-fresh, to record on a quiet machine
 # pending: wall_time of lorenz/r_128_16_3_4_4_3_3_400_400/heuristic, to record on a quiet machine
 # forced: blessed stream/decode-head stream/decode-keys stream/decode-kv stream/decode-router stream/dense-bf16-1 stream/dense-bf16-12 stream/dense-bf16-16 stream/dense-bf16-32 stream/dense-bf16-64 stream/key-projection stream/key-projection-64 stream/mxfp4-1 stream/mxfp4-12 stream/mxfp4-512 stream/mxfp4-64 stream/output-projection-64 stream/q8_0-1 stream/q8_0-12 stream/q8_0-512 stream/q8_0-core-64 stream/routed-512-bf16 stream/routed-512-f32 stream/routed-argmax-16-bf16 under load 1.2 on 2 cores
 # pending: wall_time of every stream/ row but stream/q8_0-64, to record on a quiet machine
@@ -210,7 +209,6 @@ stream/q8_0-core-64	wall_time	batch=256	n=20	3.453e-05	3.380e-05 3.380e-05 3.381
 stream/routed-512-bf16	wall_time	batch=1	n=20	1.018e-02	1.017e-02 1.018e-02 1.018e-02 1.018e-02 1.018e-02 1.018e-02 1.018e-02 1.018e-02 1.018e-02 1.018e-02 1.018e-02 1.018e-02 1.018e-02 1.018e-02 1.018e-02 1.018e-02 1.018e-02 1.018e-02 1.018e-02 1.018e-02
 stream/routed-512-f32	wall_time	batch=1	n=20	2.064e-02	2.063e-02 2.063e-02 2.063e-02 2.063e-02 2.063e-02 2.063e-02 2.063e-02 2.063e-02 2.063e-02 2.064e-02 2.064e-02 2.064e-02 2.064e-02 2.064e-02 2.064e-02 2.064e-02 2.064e-02 2.064e-02 2.064e-02 2.065e-02
 stream/routed-argmax-16-bf16	wall_time	batch=16	n=20	5.037e-04	5.037e-04 5.037e-04 5.037e-04 5.037e-04 5.037e-04 5.037e-04 5.037e-04 5.037e-04 5.037e-04 5.037e-04 5.037e-04 5.037e-04 5.038e-04 5.038e-04 5.038e-04 5.038e-04 5.038e-04 5.039e-04 5.039e-04 5.115e-04
-writes/schedule-law-fresh	alloc_words	batch=2	n=20	2.072e+05	2.062e+05 2.064e+05 2.064e+05 2.065e+05 2.065e+05 2.067e+05 2.067e+05 2.067e+05 2.071e+05 2.072e+05 2.072e+05 2.073e+05 2.073e+05 2.073e+05 2.074e+05 2.076e+05 2.077e+05 2.077e+05 2.079e+05 2.080e+05
 
 # machine: 943935ae6b4f79ac
 # host: Thibauts-MacBook-2.local · Apple M1 Max · arm64 · macos
@@ -481,7 +479,3 @@ stream/q8_0-core-64	wall_time	batch=256	n=20	3.400e-05	3.397e-05 3.398e-05 3.398
 stream/routed-512-bf16	wall_time	batch=1	n=20	1.019e-02	1.017e-02 1.018e-02 1.018e-02 1.018e-02 1.018e-02 1.019e-02 1.019e-02 1.019e-02 1.019e-02 1.019e-02 1.019e-02 1.019e-02 1.019e-02 1.020e-02 1.108e-02 1.110e-02 1.123e-02 1.143e-02 1.145e-02 1.158e-02
 stream/routed-512-f32	wall_time	batch=1	n=20	2.065e-02	2.064e-02 2.064e-02 2.065e-02 2.065e-02 2.065e-02 2.065e-02 2.065e-02 2.065e-02 2.065e-02 2.065e-02 2.065e-02 2.065e-02 2.065e-02 2.066e-02 2.066e-02 2.066e-02 2.067e-02 2.067e-02 2.067e-02 2.068e-02
 stream/routed-argmax-16-bf16	wall_time	batch=16	n=20	5.038e-04	5.032e-04 5.033e-04 5.033e-04 5.033e-04 5.033e-04 5.033e-04 5.033e-04 5.033e-04 5.033e-04 5.035e-04 5.041e-04 5.042e-04 5.042e-04 5.042e-04 5.043e-04 5.043e-04 5.043e-04 5.044e-04 5.044e-04 5.050e-04
-walks/toposort-6	alloc_words	exact	74
-walks/toposort-6	wall_time	batch=32768	n=20	2.246e-07	2.178e-07 2.185e-07 2.193e-07 2.205e-07 2.214e-07 2.220e-07 2.228e-07 2.228e-07 2.246e-07 2.246e-07 2.247e-07 2.263e-07 2.270e-07 2.282e-07 2.308e-07 2.333e-07 2.373e-07 2.374e-07 2.396e-07 2.397e-07
-writes/schedule-law	wall_time	batch=4	n=20	8.810e-04	8.617e-04 8.621e-04 8.622e-04 8.673e-04 8.694e-04 8.699e-04 8.724e-04 8.765e-04 8.789e-04 8.791e-04 8.829e-04 8.881e-04 8.900e-04 9.078e-04 9.106e-04 9.152e-04 9.180e-04 9.184e-04 9.239e-04 9.880e-04
-writes/schedule-law-fresh	alloc_words	exact	212555
