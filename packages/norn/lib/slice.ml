@@ -36,9 +36,9 @@ let shrink = 3l (* a point drawn in the bracket *)
 let check = 4l (* a midpoint of the drawn point's acceptance check *)
 let finished = 5l
 
-type ('u, 'f, 'a, 'd) walk = {
-  last : 'u; (* the last position each walker evaluated *)
-  x : 'u; (* the walker, or the point under check *)
+type ('f, 'a, 'd) walk = {
+  last : (float, 'f, 'd) Nx.t; (* the last position each walker evaluated *)
+  x : (float, 'f, 'd) Nx.t; (* the walker, or the point under check *)
   lp : (float, 'f, 'd) Nx.t;
   aux : 'a;
   lo : (float, 'f, 'd) Nx.t; (* the bracket, in steps along the direction *)
@@ -54,17 +54,14 @@ type ('u, 'f, 'a, 'd) walk = {
   check_lo : (float, 'f, 'd) Nx.t; (* its checked interval's lower end *)
   levels : 'd Nx.int32_t; (* the halvings left of its check *)
   phase : 'd Nx.int32_t;
-  evaluations : 'd Nx.int32_t;
   trip : 'd Nx.int32_t;
 }
 
-
-let walk_ptree (type u f a) (u : (u, 'd) P.t) (a : (a, 'd) P.t) :
-    ((u, f, a, 'd) walk, 'd) P.t =
+let walk_ptree (type f a) (a : (a, 'd) P.t) : ((f, a, 'd) walk, 'd) P.t =
   P.(
-    record (fun (r : ((u, f, a, 'd) walk, _) parts) ->
-        let last = part r "last" u (fun w -> w.last) in
-        let x = part r "x" u (fun w -> w.x) in
+    record (fun (r : ((f, a, 'd) walk, _) parts) ->
+        let last = part r "last" tensor (fun w -> w.last) in
+        let x = part r "x" tensor (fun w -> w.x) in
         let lp = part r "lp" tensor (fun w -> w.lp) in
         let aux = part r "aux" a (fun w -> w.aux) in
         let lo = part r "lo" tensor (fun w -> w.lo) in
@@ -80,9 +77,6 @@ let walk_ptree (type u f a) (u : (u, 'd) P.t) (a : (a, 'd) P.t) :
         let check_lo = part r "check_lo" tensor (fun w -> w.check_lo) in
         let levels = part r "levels" tensor (fun w -> w.levels) in
         let phase = part r "phase" tensor (fun w -> w.phase) in
-        let evaluations =
-          part r "evaluations" tensor (fun w -> w.evaluations)
-        in
         let trip = part r "trip" tensor (fun w -> w.trip) in
         {
           last;
@@ -102,7 +96,6 @@ let walk_ptree (type u f a) (u : (u, 'd) P.t) (a : (a, 'd) P.t) :
           check_lo;
           levels;
           phase;
-          evaluations;
           trip;
         }))
 
@@ -127,9 +120,6 @@ let bit_length (type f) (v : (float, f, 'd) Nx.t) =
     (Nx.add_s exponent (Int32.of_int (1 - bias)))
     (Nx.scalar_like exponent 0l)
 
-(* [per_row keys f] is [f k] for each row's key [k]. *)
-let per_row keys f = Rune.vmap P.(Nx.Rng.ptree @-> returns tensor) f keys
-
 (* Per-walker flags as bit sets, [bits] at most 53: [at flags bit] is each
    walker's flag at [bit = 2^i], and [put flags bit mask v] sets it where [mask]
    and [v]. [bit] is a power of two the dtype holds exactly. *)
@@ -153,7 +143,7 @@ let put flags bit mask v =
    doubling could not have produced this bracket, and accepting it would break
    reversibility. The ends of the half first parted come from the doubling; each
    further level evaluates its midpoint. *)
-let move (type f) context u a eval keys ~direction x0 (lp0 : (float, f, 'd) Nx.t)
+let move (type f) context a eval keys ~direction x0 (lp0 : (float, f, 'd) Nx.t)
     aux0 =
   let dt = Nx.dtype lp0 in
   let c = (Nx.shape lp0).(0) in
@@ -162,18 +152,11 @@ let move (type f) context u a eval keys ~direction x0 (lp0 : (float, f, 'd) Nx.t
   let i32 v = Nx.scalar_at on Nx.int32 v in
   let f v = Nx.scalar_like lp0 v in
   let pow2 e = Nx.pow (f 2.) (Nx.cast dt e) in
-  let uniform i =
-    per_row keys (fun k -> Noise.uniform (Nx.Rng.fold_in k i) dt [||])
-  in
+  let uniform i = Noise.uniform (Nx.Rng.fold_in keys i) dt [||] in
   let lo = Nx.mul_s (uniform 0) (-.width) in
   let level = Nx.add lp0 (Nx.log (uniform 2)) in
   let resolution = f (width *. Prec.eps dt) in
-  let trip_keys =
-    Rune.vmap
-      P.(Nx.Rng.ptree @-> returns Nx.Rng.ptree)
-      (fun k -> Nx.Rng.fold_in k 3)
-      keys
-  in
+  let trip_keys = Nx.Rng.fold_in keys 3 in
   let zero = f 0. and half = f 0.5 and one = i32 1l in
   let at_most_bits = i32 (Int32.of_int b) in
   let lower', upper', double', shrink', check', finished' =
@@ -185,14 +168,9 @@ let move (type f) context u a eval keys ~direction x0 (lp0 : (float, f, 'd) Nx.t
     let is_lower = is lower' and is_upper = is upper' in
     let doubling = is double' and drawn = is shrink' and checked = is check' in
     (* A draw, and a key for the density, per walker and trip. *)
-    let draw, eval_keys =
-      Rune.vmap
-        P.(Nx.Rng.ptree @-> returns (pair tensor Nx.Rng.ptree))
-        (fun k ->
-          let k = Nx.Rng.fold_in_tensor k (Nx.cast Nx.int64 w.trip) in
-          (Noise.uniform (Nx.Rng.fold_in k 0) dt [||], Nx.Rng.fold_in k 1))
-        trip_keys
-    in
+    let k = Nx.Rng.fold_in_tensor trip_keys (Nx.cast Nx.int64 w.trip) in
+    let draw = Noise.uniform (Nx.Rng.fold_in k 0) dt [||] in
+    let eval_keys = Nx.Rng.fold_in k 1 in
     let span = Nx.sub w.hi w.lo in
     let leftward = Nx.less draw half in
     let midpoint =
@@ -205,8 +183,8 @@ let move (type f) context u a eval keys ~direction x0 (lp0 : (float, f, 'd) Nx.t
               (Nx.where leftward (Nx.sub w.lo span) (Nx.add w.hi span))
               (Nx.where checked midpoint (Nx.add w.lo (Nx.mul draw span)))))
     in
-    let proposal = Rows.axpy u t direction x0 in
-    let point = Rows.choose u active proposal w.last in
+    let proposal = Rows.axpy P.tensor t direction x0 in
+    let point = Rows.choose P.tensor active proposal w.last in
     let lp, aux = eval eval_keys point in
     Rows.check_range context lp;
     let inside = Nx.greater lp level in
@@ -305,7 +283,9 @@ let move (type f) context u a eval keys ~direction x0 (lp0 : (float, f, 'd) Nx.t
     in
     {
       last = point;
-      x = Rows.choose u taken proposal (Rows.choose u refused_checked x0 w.x);
+      x =
+        Rows.choose P.tensor taken proposal
+          (Rows.choose P.tensor refused_checked x0 w.x);
       lp = Nx.where taken lp (Nx.where refused_checked lp0 w.lp);
       aux = Rows.choose a taken aux (Rows.choose a refused_checked aux0 w.aux);
       lo;
@@ -321,14 +301,13 @@ let move (type f) context u a eval keys ~direction x0 (lp0 : (float, f, 'd) Nx.t
       check_lo;
       levels;
       phase;
-      evaluations = Nx.add w.evaluations (Nx.cast Nx.int32 active);
       trip = Nx.add w.trip one;
     }
   in
   let no = Nx.zeros_at on Nx.bool [| c |] in
   let zero = Nx.zeros_at on dt [| c |] in
   let w =
-    Rune.iterate (walk_ptree u a) ~max:(bound dt)
+    Rune.iterate (walk_ptree a) ~max:(bound dt)
       ~until:(fun w -> Nx.logical_not (Nx.any (Nx.less w.phase finished')))
       trip
       {
@@ -349,47 +328,20 @@ let move (type f) context u a eval keys ~direction x0 (lp0 : (float, f, 'd) Nx.t
         check_lo = zero;
         levels = Nx.zeros_at on Nx.int32 [| c |];
         phase = Nx.full_at on Nx.int32 [| c |] lower;
-        evaluations = Nx.zeros_at on Nx.int32 [| c |];
         trip = i32 0l;
       }
   in
-  (w.x, w.lp, w.aux, w.evaluations)
+  (w.x, w.lp, w.aux)
 
-(* Directions *)
-
-let unit_directions u keys lp like =
-  let z =
-    Rune.vmap
-      P.(Nx.Rng.ptree @-> u @-> returns u)
-      (fun k x ->
-        let i = ref (-1) in
-        P.map u
-          (fun _ t ->
-            incr i;
-            Noise.normal_like t (Nx.Rng.fold_in k !i) (Nx.shape t))
-          x)
-      keys like
-  in
-  let norm = Nx.sqrt (Rows.dot u lp z z) in
-  P.map u
-    (fun _ t -> if Rows.float_leaf t then Nx.div t (Rows.column norm t) else t)
-    z
-
-(* The walkers move as flat rows ([Rows.ravel]): a step is then a few operations
-   on one matrix rather than a few per tensor. *)
-let hit_and_run context u a eval keys g x lp aux =
+(* Walkers move as flat rows. Each draws its direction from stream 5, substream
+   0 for the single row of coordinates. *)
+let hit_and_run context u a eval keys g (x, lp, aux) =
   let rows = Rows.ravel u lp x in
-  let z =
-    unit_directions P.tensor
-      (Rune.vmap
-         P.(Nx.Rng.ptree @-> returns Nx.Rng.ptree)
-         (fun k -> Nx.Rng.fold_in k 5)
-         keys)
-      lp rows
-  in
-  let direction = Gaussian.direction_flat (Gaussian.flat u x g) z in
+  let k = Nx.Rng.fold_in (Nx.Rng.fold_in keys 5) 0 in
+  let z = Noise.normal k (Nx.dtype rows) [| Nx.dim 1 rows |] in
+  let norm = Nx.sqrt (Rows.dot P.tensor lp z z) in
+  let unit = Nx.div z (Nx.unsqueeze ~axes:[ 1 ] norm) in
+  let direction = Gaussian.direction_flat (Gaussian.flat u x g) unit in
   let eval ks y = eval ks (Rows.unravel u x y) in
-  let y, lp, aux, evaluations =
-    move context P.tensor a eval keys ~direction rows lp aux
-  in
-  (Rows.unravel u x y, lp, aux, evaluations)
+  let y, lp, aux = move context a eval keys ~direction rows lp aux in
+  (Rows.unravel u x y, lp, aux)

@@ -188,12 +188,7 @@ let step (type f) u ~prior ~likelihood k (s : (_, f, 'd) state) =
   (* Starts: survivors drawn uniformly. *)
   let survivors = rows u b n live in
   let keys = Nx.Rng.split_batch ~n:b k in
-  let pick =
-    Rune.vmap
-      P.(Nx.Rng.ptree @-> returns tensor)
-      (fun k -> Noise.uniform (Nx.Rng.fold_in k 0) dt [||])
-      keys
-  in
+  let pick = Noise.uniform (Nx.Rng.fold_in keys 0) dt [||] in
   let pick =
     Nx.minimum_s
       (Nx.cast Nx.int64 (Nx.floor (Nx.mul_s pick (float_of_int (n - b)))))
@@ -207,35 +202,21 @@ let step (type f) u ~prior ~likelihood k (s : (_, f, 'd) state) =
     let pl = Rows.apply context u prior y in
     let ll = Rows.apply context u likelihood y in
     Rows.check_range context ll;
-    let rank =
-      Rune.vmap
-        P.(Nx.Rng.ptree @-> returns tensor)
-        (fun k -> Noise.uniform k dt [||])
-        ks
-    in
+    let rank = Noise.uniform ks dt [||] in
     let inside = above ll rank ~l_star ~r_star in
     (Nx.where inside pl (Nx.full_like pl Float.neg_infinity), (ll, rank))
   in
   let aux = P.(pair tensor tensor) in
   let d = moves * width in
-  let walk (x, (lp, aux_v)) j =
-    let ks =
-      Rune.vmap
-        P.(Nx.Rng.ptree @-> returns Nx.Rng.ptree)
-        (fun k ->
-          Nx.Rng.fold_in_tensor (Nx.Rng.fold_in k 1) (Nx.cast Nx.int64 j))
-        keys
-    in
-    let x, lp, aux_v, _ =
-      Slice.hit_and_run context u aux eval ks g x lp aux_v
-    in
-    ((x, (lp, aux_v)), ())
+  let keys = Nx.Rng.fold_in keys 1 in
+  let walk state j =
+    let ks = Nx.Rng.fold_in_tensor keys (Nx.cast Nx.int64 j) in
+    (Slice.hit_and_run context u aux eval ks g state, ())
   in
-  let (x, (lp_new, (l_new, r_new))), () =
+  let (x, lp_new, (l_new, r_new)), () =
     Rune.scan
-      P.(pair u (pair tensor (pair tensor tensor)))
-      P.tensor P.unit walk
-      ~init:(x0, (lp0, aux0))
+      P.(triple u tensor aux)
+      P.tensor P.unit walk ~init:(x0, lp0, aux0)
       (Nx.arange_at on Nx.int32 0 d 1)
   in
   let keep t = Nx.slice [ Nx.R (b, n) ] t in

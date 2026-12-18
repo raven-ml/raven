@@ -162,25 +162,19 @@ let slice_moves context u ~prior ~likelihood keys g ~m moves tempered x0 pl0 ll0
     (tempered pl ll, (pl, ll))
   in
   let keys = Nx.Rng.split_batch ~n:m keys in
-  let move (x, (lp, aux)) j =
-    let ks =
-      Rune.vmap
-        P.(Nx.Rng.ptree @-> returns Nx.Rng.ptree)
-        (fun k -> Nx.Rng.fold_in_tensor k (Nx.cast Nx.int64 j))
-        keys
+  let aux = P.(pair tensor tensor) in
+  let move state j =
+    let ks = Nx.Rng.fold_in_tensor keys (Nx.cast Nx.int64 j) in
+    let ((x, _, values) as next) =
+      Slice.hit_and_run context u aux eval ks g state
     in
-    let x, lp, aux, _ =
-      Slice.hit_and_run context u P.(pair tensor tensor) eval ks g x lp aux
-    in
-    ((x, (lp, aux)), (x, aux))
+    (next, (x, values))
   in
   let _, (xs, (pls, lls)) =
     Rune.scan
-      P.(pair u (pair tensor (pair tensor tensor)))
-      P.tensor
-      P.(pair u (pair tensor tensor))
-      move
-      ~init:(x0, (tempered pl0 ll0, (pl0, ll0)))
+      P.(triple u tensor aux)
+      P.tensor (P.pair u aux) move
+      ~init:(x0, tempered pl0 ll0, (pl0, ll0))
       moves
   in
   (xs, pls, lls)
