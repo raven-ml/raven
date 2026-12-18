@@ -57,37 +57,6 @@ let needs_descriptors () =
   if Rig_support.descriptors () = None then
     skip ~reason:"/dev/fd does not list this process's descriptors" ()
 
-(* In a child *)
-
-(* [in_child what f] is [f ()], run in a forked child, so that what one attempt
-   leaves never changes the next one. It fails with the child's failure. *)
-let in_child what f =
-  let r, w = Unix.pipe () in
-  match Unix.fork () with
-  | 0 ->
-      Unix.close r;
-      let answer =
-        match f () with
-        | v -> Ok v
-        | exception e -> Error (Printexc.to_string e)
-      in
-      let oc = Unix.out_channel_of_descr w in
-      Marshal.to_channel oc (answer : ('a, string) result) [];
-      close_out oc;
-      Unix._exit 0
-  | pid -> (
-      Unix.close w;
-      let ic = Unix.in_channel_of_descr r in
-      let answer = In_channel.input_all ic in
-      close_in ic;
-      match (answer, snd (Unix.waitpid [] pid)) with
-      | "", (WEXITED n | WSIGNALED n | WSTOPPED n) ->
-          failf "the child ended (%d) without answering%s" n what
-      | answer, _ -> (
-          match (Marshal.from_string answer 0 : ('a, string) result) with
-          | Ok v -> v
-          | Error e -> failf "%s%s" e what))
-
 (* Walks *)
 
 (* Opens and reads every file, which leaves the first one's descriptor closed
@@ -97,7 +66,7 @@ let in_child what f =
    whether the allocation was reached. *)
 let interrupt ?landing n =
   let at = strf ", interrupted from allocation %d" n in
-  in_child at (fun () ->
+  Rig_support.fork_result ~what:at (fun () ->
       let base = descriptors () in
       let files = List.map Rig_disk.of_file (Lazy.force paths) in
       let files =
@@ -125,7 +94,6 @@ let interrupt ?landing n =
       reached)
 
 let test_interrupt landing () =
-  if Sys.win32 then skip ~reason:"Windows has no fork" ();
   Rig_support.needs_fork ();
   needs_descriptors ();
   ignore (Lazy.force paths);
@@ -139,7 +107,7 @@ let test_interrupt landing () =
    written. Is whether the allocation was reached. *)
 let interrupt_barrier n =
   let at = strf ", barrier interrupted from allocation %d" n in
-  in_child at (fun () ->
+  Rig_support.fork_result ~what:at (fun () ->
       let name = path "barrier" in
       if Sys.file_exists name then Sys.remove name;
       let b = Result.get_ok (Rig_disk.create_file name 8) in
@@ -156,7 +124,6 @@ let interrupt_barrier n =
       reached)
 
 let test_interrupt_barrier () =
-  if Sys.win32 then skip ~reason:"Windows has no fork" ();
   Rig_support.needs_fork ();
   ignore (Lazy.force paths);
   let rec from n = if interrupt_barrier n then from (n + 1) else n - 1 in
@@ -172,7 +139,8 @@ let not_returned : (Rig_disk.file, string) result = Error "not returned"
    after it answers. Is whether the allocation was reached, and what went
    wrong, if anything. *)
 let create_cut n =
-  in_child (strf ", interrupted from allocation %d" n) (fun () ->
+  Rig_support.fork_result ~what:(strf ", interrupted from allocation %d" n)
+    (fun () ->
       let name = path "created" in
       if Sys.file_exists name then Sys.remove name;
       let made = ref not_returned in
@@ -196,7 +164,6 @@ let create_cut n =
 (* Walks [create_cut] from the first allocation to the last, and fails naming
    every allocation whose interruption went wrong. *)
 let test_create () =
-  if Sys.win32 then skip ~reason:"Windows has no fork" ();
   Rig_support.needs_fork ();
   let rec from n wrongs =
     match create_cut n with
@@ -226,7 +193,8 @@ let put s fd = ignore (Unix.write_substring fd s 0 (String.length s))
    is held and no descriptor stays open. Is whether the allocation was reached,
    and what went wrong, if anything. *)
 let replace_cut landing n =
-  in_child (strf ", interrupted from allocation %d" n) (fun () ->
+  Rig_support.fork_result ~what:(strf ", interrupted from allocation %d" n)
+    (fun () ->
       let name = path "replaced" in
       Out_channel.with_open_bin name (fun oc -> output_string oc "old");
       let fresh = String.make 100 'n' in
@@ -252,7 +220,6 @@ let replace_cut landing n =
       (reached, wrong))
 
 let test_replace landing () =
-  if Sys.win32 then skip ~reason:"Windows has no fork" ();
   Rig_support.needs_fork ();
   needs_descriptors ();
   let rec from n wrongs =
@@ -289,7 +256,7 @@ let answer (what, f) =
    reached, and whether the callback ran inside a lock. *)
 let called n =
   let at = strf ", called from allocation %d" n in
-  in_child at (fun () ->
+  Rig_support.fork_result ~what:at (fun () ->
       let base = descriptors () in
       let files = List.map Rig_disk.of_file (Lazy.force paths) in
       let files =
@@ -373,7 +340,6 @@ let called n =
       (reached, !held))
 
 let test_called () =
-  if Sys.win32 then skip ~reason:"Windows has no fork" ();
   Rig_support.needs_fork ();
   needs_descriptors ();
   ignore (Lazy.force paths);

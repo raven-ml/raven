@@ -593,6 +593,21 @@ val skipped : string -> 'a
 (** [skipped why] exits the child and gives [why] on standard output as the
     reason for the skip. *)
 
+val fork_result : ?what:string -> (unit -> 'a) -> 'a
+(** [fork_result ~what f] is [f ()] run in a forked child. Its result must be a
+    value {!Marshal} can copy between processes. Use it when each attempt needs
+    the parent's initial state. The child runs no exit handlers.
+
+    Skips as {!needs_fork} does. An interrupted read or wait reaps the child as
+    {!reaping} does. A child that raises, exits abnormally or sends no answer
+    fails the test. A failure or interrupted wait names [what] and the child's
+    last {!child_note}, if any. *)
+
+val child_note : string -> unit
+(** [child_note s] appends [s] to the context of a failure in {!fork_result},
+    replacing the previous note. In the child, the caller must be the thread
+    running the attempt. It does nothing outside such a child. *)
+
 val in_child : (unit -> string list) -> string list
 (** [in_child f] runs [f ()] in a forked child. The child writes each string of
     the result followed by a newline, or the exception if [f] raises. It exits

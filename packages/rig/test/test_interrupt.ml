@@ -100,20 +100,6 @@ let frames (s : stack) =
   | [] -> "a frame without debugging information"
   | named -> String.concat ", called from " named
 
-(* The pipe on which a child of [in_child] notes where it is; [None] outside
-   one. *)
-let notes = ref None
-
-(* [note s], in a child of [in_child], tells the parent where the child is: the
-   parent adds the last note to any failure of the child it reports, a hang or a
-   crash included. *)
-let note s =
-  match !notes with
-  | None -> ()
-  | Some fd ->
-      let line = s ^ "\n" in
-      ignore (Unix.write_substring fd line 0 (String.length line))
-
 (* [interrupting a site f] is [f ()] with every allocation from [a] on raising
    [Injected] until [f] returns: a memory profile samples every allocation, and
    its callback raises. [site] is set to the call stack of the first allocation
@@ -136,7 +122,7 @@ let interrupting a site f =
       if here then begin
         let s = within outer sample in
         site := Some s;
-        note (", landed at " ^ frames s);
+        S.child_note (", landed at " ^ frames s);
         raising := true
       end
     end;
@@ -281,63 +267,6 @@ let polling n f =
       if e != Injected then raise e;
       true
 
-(* [in_child what f] is [f ()], run in a forked child, which starts from this
-   process's state: what one attempt leaves, such as memory an interrupt leaks,
-   never changes the next one's allocations. It fails with the child's
-   exception. A lock that an exception left held makes the next call that takes
-   it wait for good, in C: the child never answers, and the test times out. The
-   child's answer, or the end of its pipe as it exits, wakes the wait. A failure
-   adds the child's last [note] to [what]. A wait that the test's timeout ends
-   kills the child and prints [what] with its last note. *)
-let in_child what (f : unit -> 'a) : 'a =
-  let r, w = Unix.pipe () and noted, noting = Unix.pipe () in
-  match Unix.fork () with
-  | 0 ->
-      Unix.close r;
-      Unix.close noted;
-      notes := Some noting;
-      let answer : ('a, string) result =
-        match f () with
-        | v -> Ok v
-        | exception e -> Error (Printexc.to_string e)
-      in
-      let oc = Unix.out_channel_of_descr w in
-      Marshal.to_channel oc answer [];
-      close_out oc;
-      Unix._exit 0
-  | pid -> (
-      Unix.close w;
-      Unix.close noting;
-      (* Read once the child is gone, so that its notes have ended. *)
-      let where () =
-        let ic = Unix.in_channel_of_descr noted in
-        let lines = In_channel.input_lines ic in
-        close_in ic;
-        match List.rev lines with last :: _ -> what ^ last | [] -> what
-      in
-      let ic = Unix.in_channel_of_descr r in
-      let answer =
-        match Rig_support.reaping pid (fun () -> In_channel.input_all ic) with
-        | answer -> answer
-        | exception e ->
-            let bt = Printexc.get_raw_backtrace () in
-            close_in_noerr ic;
-            prerr_endline ("no return from rig" ^ where ());
-            Printexc.raise_with_backtrace e bt
-      in
-      close_in ic;
-      let _, status = Unix.waitpid [] pid in
-      match (answer, status) with
-      | "", WEXITED n -> failf "the child exited %d%s" n (where ())
-      | "", (WSIGNALED n | WSTOPPED n) ->
-          failf "the child got %s%s" (Sys.signal_to_string n) (where ())
-      | answer, _ -> (
-          match (Marshal.from_string answer 0 : ('a, string) result) with
-          | Ok v ->
-              Unix.close noted;
-              v
-          | Error e -> failf "%s%s" e (where ())))
-
 (* The device an interrupted operation runs on: one just opened, or one the
    operation ran on once, which made what the device keeps for good, and whose
    memory from that run the collector took, which the interrupted run drains
@@ -417,7 +346,7 @@ let census d p =
    Is whether the run raised, and the call stack of the allocation if the run
    reached it. *)
 let interrupt start op ~at a =
-  in_child at (fun () ->
+  S.fork_result ~what:at (fun () ->
       let name = fresh op.name in
       let d, p = op.opener name in
       if start <> Fresh then op.prepare d None;
@@ -507,7 +436,7 @@ let opened_for start op call ~used =
    [Used] device compare with it, and leave their device's memory from that run
    to the interrupted call to drain. *)
 let held_once op call =
-  in_child ", reading what a device that ran it holds" (fun () ->
+  S.fork_result ~what:", reading what a device that ran it holds" (fun () ->
       let _, _, _, bs, before = opened_for Settled op call ~used:None in
       ignore (Sys.opaque_identity bs);
       Option.get before)
@@ -544,7 +473,7 @@ let[@inline never] run_polled start op call ~used n =
    unreachable once [run_polled] returned. *)
 let interrupt_polls start op call ~used n =
   let at = Printf.sprintf ", interrupted from poll point %d" n in
-  in_child at (fun () ->
+  S.fork_result ~what:at (fun () ->
       let d, ran, reached = run_polled start op call ~used n in
       if ran then begin
         settle d;
@@ -562,7 +491,6 @@ let interrupt_polls start op call ~used n =
 type walk = Each_allocation | Each_stack
 
 let interrupts ?(walk = Each_allocation) start op () =
-  if Sys.win32 then skip ~reason:"Windows has no fork" ();
   S.needs_fork ();
   match walk with
   | Each_allocation ->
@@ -586,7 +514,6 @@ let interrupts ?(walk = Each_allocation) start op () =
 (* Walks [op] by its poll points, from the first until a run returns before it
    reaches its own. *)
 let polls ?(call = call) start op () =
-  if Sys.win32 then skip ~reason:"Windows has no fork" ();
   S.needs_fork ();
   let used = if start = Used then Some (held_once op call) else None in
   let rec from n = if interrupt_polls start op call ~used n then from (n + 1) in
@@ -666,7 +593,7 @@ let kept_run =
    last. Is whether the allocation was reached. *)
 let interrupt_timed n =
   let at = Printf.sprintf ", interrupted from allocation %d" n in
-  in_child at (fun () ->
+  S.fork_result ~what:at (fun () ->
       let d, _ = P.open_ (fresh "timed") in
       let s = Sub.make d [| Sub.copy ~src:(Slot 0) ~dst:(Slot 1) |] in
       let buffers = [| B.create d 8; B.create d 8 |] in
@@ -684,7 +611,6 @@ let interrupt_timed n =
       got = "raised Injected")
 
 let test_timed () =
-  if Sys.win32 then skip ~reason:"Windows has no fork" ();
   S.needs_fork ();
   let rec from n = if interrupt_timed n then from (n + 1) in
   from 1
@@ -697,7 +623,7 @@ let test_timed () =
    reached. *)
 let interrupt_close n =
   let at = Printf.sprintf ", interrupted from allocation %d" n in
-  in_child at (fun () ->
+  S.fork_result ~what:at (fun () ->
       let drivers = ref [] in
       let polled ~word =
         let p = P.make () in
@@ -737,7 +663,6 @@ let interrupt_close n =
       got = "raised Injected")
 
 let test_close () =
-  if Sys.win32 then skip ~reason:"Windows has no fork" ();
   S.needs_fork ();
   let rec from n = if interrupt_close n then from (n + 1) in
   from 1
@@ -760,7 +685,7 @@ let[@inline never] submit_kept d runs =
    reached. *)
 let interrupt_kept n =
   let at = Printf.sprintf ", interrupted from allocation %d" n in
-  in_child at (fun () ->
+  S.fork_result ~what:at (fun () ->
       let d, _ = P.open_ (fresh "kept") in
       let runs = Atomic.make 0 in
       submit_kept d runs;
@@ -776,7 +701,6 @@ let interrupt_kept n =
       got = "raised Injected")
 
 let test_kept () =
-  if Sys.win32 then skip ~reason:"Windows has no fork" ();
   S.needs_fork ();
   let rec from n = if interrupt_kept n then from (n + 1) in
   from 1
@@ -786,7 +710,7 @@ let test_kept () =
    freed the device holds none. Is whether the allocation was reached. *)
 let interrupt_cached n =
   let at = Printf.sprintf ", interrupted from allocation %d" n in
-  in_child at (fun () ->
+  S.fork_result ~what:at (fun () ->
       let d, _ = P.open_ (fresh "cached") in
       let[@inline never] drop () =
         for k = 1 to kept_values do
@@ -803,7 +727,6 @@ let interrupt_cached n =
       got = "raised Injected")
 
 let test_cached () =
-  if Sys.win32 then skip ~reason:"Windows has no fork" ();
   S.needs_fork ();
   let rec from n = if interrupt_cached n then from (n + 1) in
   from 1
@@ -1050,7 +973,7 @@ let pp_state (allocated, submitted, lost, failure, local) =
    whether the callback ran inside a lock. *)
 let reenter f n =
   let at = Printf.sprintf ", re-entered at allocation %d" n in
-  in_child at (fun () ->
+  S.fork_result ~what:at (fun () ->
       let probes, state = probes () in
       let held = ref false and inside = ref false in
       let answers = ref [] and changed = ref None in
@@ -1094,7 +1017,6 @@ let drain_cache () =
   ignore (B.create d 0)
 
 let test_reentry f () =
-  if Sys.win32 then skip ~reason:"Windows has no fork" ();
   S.needs_fork ();
   let rec from n inside outside =
     match reenter f n with
@@ -1112,7 +1034,7 @@ let test_reentry f () =
    and whether the callback ran inside a lock. *)
 let fail_in n =
   let at = Printf.sprintf ", failed at allocation %d" n in
-  in_child at (fun () ->
+  S.fork_result ~what:at (fun () ->
       let d, p = P.open_ (fresh "fail-in:polled") in
       let held = ref false and stops = ref (-1) in
       let call () =
@@ -1136,7 +1058,6 @@ let fail_in n =
       (reached, !held))
 
 let test_fail_in () =
-  if Sys.win32 then skip ~reason:"Windows has no fork" ();
   S.needs_fork ();
   let rec from n inside =
     match fail_in n with
@@ -1189,7 +1110,7 @@ let opening_here why =
    thread is opening the name. *)
 let reenter_own n =
   let at = Printf.sprintf ", re-entered at allocation %d" n in
-  in_child at (fun () ->
+  S.fork_result ~what:at (fun () ->
       let name = fresh "reenter:own" in
       let refused = ref false and inner = ref None and outer = ref None in
       let call () =
@@ -1209,7 +1130,6 @@ let reenter_own n =
       (reached, !refused))
 
 let test_reentry_own () =
-  if Sys.win32 then skip ~reason:"Windows has no fork" ();
   S.needs_fork ();
   let rec from n refused =
     match reenter_own n with
@@ -1226,7 +1146,7 @@ let test_reentry_own () =
    the allocation was reached, and whether the close raised. *)
 let close_in_open n =
   let at = Printf.sprintf ", closed at allocation %d" n in
-  in_child at (fun () ->
+  S.fork_result ~what:at (fun () ->
       let drivers = ref [] in
       let polled ~word =
         let p = P.make () in
@@ -1259,7 +1179,6 @@ let close_in_open n =
       (reached, !raised))
 
 let test_close_in_open () =
-  if Sys.win32 then skip ~reason:"Windows has no fork" ();
   S.needs_fork ();
   let rec from n raised =
     match close_in_open n with
@@ -1407,7 +1326,7 @@ let givings =
    devices closed. Is whether the allocation was reached. *)
 let made m ~from ~landing n =
   let at = Printf.sprintf ", landing at allocation %d" n in
-  in_child at (fun () ->
+  S.fork_result ~what:at (fun () ->
       let run () =
         let devices, call = m.setup () in
         Gc.full_major ();
@@ -1442,7 +1361,6 @@ let made m ~from ~landing n =
       reached)
 
 let makes m ~from ~landing () =
-  if Sys.win32 then skip ~reason:"Windows has no fork" ();
   S.needs_fork ();
   let rec walk n = if made m ~from ~landing n then walk (n + 1) else n - 1 in
   greater ~msg:"the landings" int ~than:0 (walk 1)
@@ -1463,7 +1381,7 @@ end
    driver holds no region. Is whether the allocation was reached. *)
 let overstated n =
   let at = Printf.sprintf ", landing at allocation %d" n in
-  in_child at (fun () ->
+  S.fork_result ~what:at (fun () ->
       let p = P.make ~host_visible:false () in
       let name = fresh "making:overstated" in
       let make ~word = Ok (P.bind p ~word) in
@@ -1487,7 +1405,6 @@ let overstated n =
       reached)
 
 let test_overstated () =
-  if Sys.win32 then skip ~reason:"Windows has no fork" ();
   S.needs_fork ();
   let rec walk n = if overstated n then walk (n + 1) else n - 1 in
   greater ~msg:"the landings" int ~than:0 (walk 1)
@@ -1711,7 +1628,7 @@ let lost_holding name =
    its word went back once. Is whether the run reached that poll point. *)
 let interrupt_stop how n =
   let at = Printf.sprintf ", interrupted from poll point %d" n in
-  in_child at (fun () ->
+  S.fork_result ~what:at (fun () ->
       let name = fresh "lost" in
       let d, p, kept = lost_holding name in
       let call () =
@@ -1765,7 +1682,7 @@ let take_once r =
    producer's word included. Is whether the run reached that poll point. *)
 let interrupt_reopen n =
   let at = Printf.sprintf ", interrupted from poll point %d" n in
-  in_child at (fun () ->
+  S.fork_result ~what:at (fun () ->
       let d, p = P.open_ ~maps_host:false ~waits:true (fresh "reopen") in
       let first, reads = producing d in
       Rig.Point.wait (take_once reads);
@@ -1800,7 +1717,6 @@ let interrupt_reopen n =
       reached)
 
 let reopens () =
-  if Sys.win32 then skip ~reason:"Windows has no fork" ();
   S.needs_fork ();
   let rec from n = if interrupt_reopen n then from (n + 1) in
   from 1
@@ -1813,7 +1729,7 @@ let reopens () =
    the records kept no memory. Is whether the run reached that poll point. *)
 let interrupt_refused n =
   let at = Printf.sprintf ", interrupted from poll point %d" n in
-  in_child at (fun () ->
+  S.fork_result ~what:at (fun () ->
       let d, p = P.open_ (fresh "refused") in
       P.never_map p true;
       is_none ~msg:"a refused borrow"
@@ -1835,7 +1751,6 @@ let interrupt_refused n =
       reached)
 
 let refusals () =
-  if Sys.win32 then skip ~reason:"Windows has no fork" ();
   S.needs_fork ();
   let rec from n = if interrupt_refused n then from (n + 1) in
   from 1
@@ -1850,7 +1765,7 @@ let refusals () =
    point. *)
 let interrupt_unmapped n =
   let at = Printf.sprintf ", interrupted from poll point %d" n in
-  in_child at (fun () ->
+  S.fork_result ~what:at (fun () ->
       let d, p = P.open_ ~maps_host:false ~waits:true (fresh "unmapped") in
       P.never_map p true;
       let producer, pp = P.open_ ~transport:true (fresh "producer") in
@@ -1875,13 +1790,11 @@ let interrupt_unmapped n =
       reached)
 
 let unmapped_words () =
-  if Sys.win32 then skip ~reason:"Windows has no fork" ();
   S.needs_fork ();
   let rec from n = if interrupt_unmapped n then from (n + 1) in
   from 1
 
 let stops how () =
-  if Sys.win32 then skip ~reason:"Windows has no fork" ();
   S.needs_fork ();
   let rec from n = if interrupt_stop how n then from (n + 1) in
   from 1

@@ -1017,6 +1017,73 @@ let child_output args =
       Windtrap.equal ~msg:"the child" process_status (Unix.WEXITED 0) status;
       out
 
+(* Drain the child's notes as it runs. A separate pipe read only at exit can
+   fill and block the child before it can answer. *)
+type 'a report = Note of string | Returned of 'a | Raised of string
+
+let reports = ref None
+
+let child_note s =
+  match !reports with
+  | None -> ()
+  | Some oc ->
+      Marshal.to_channel oc (Note s) [];
+      flush oc
+
+let fork_result (type a) ?(what = "") (f : unit -> a) : a =
+  needs_fork ();
+  let ((r, w) as pipe), pid = capture (fun _ -> Unix.fork ()) in
+  (if pid = 0 then
+     (* A failure to send the answer must also end the forked worker. *)
+     try
+       Unix.close r;
+       let oc = Unix.out_channel_of_descr w in
+       reports := Some oc;
+       let answer =
+         match f () with
+         | v -> Returned v
+         | exception e -> Raised (Printexc.to_string e)
+       in
+       Marshal.to_channel oc answer [];
+       close_out oc;
+       Unix._exit 0
+     with _ -> Unix._exit 1);
+  (* Keep the buffer on the OCaml heap across interruptible reads.
+     Marshal.from_channel holds a C allocation while it waits for the body. *)
+  let report ic : a report =
+    let n = Marshal.header_size in
+    let header = Bytes.create n in
+    really_input ic header 0 n;
+    let size = Marshal.data_size header 0 in
+    let bytes = Bytes.extend header 0 size in
+    really_input ic bytes n size;
+    Marshal.from_bytes bytes 0
+  in
+  let last = ref "" in
+  let rec read ic =
+    match report ic with
+    | Note s ->
+        last := s;
+        read ic
+    | Returned v -> Ok v
+    | Raised why -> Error why
+    | exception End_of_file -> Error "the child ended without answering"
+  in
+  let answer, status =
+    match collect pipe pid read with
+    | result -> result
+    | exception e ->
+        let bt = Printexc.get_raw_backtrace () in
+        prerr_endline ("waiting for the child" ^ what ^ !last);
+        Printexc.raise_with_backtrace e bt
+  in
+  Windtrap.equal
+    ~msg:("the child" ^ what ^ !last)
+    process_status (Unix.WEXITED 0) status;
+  match answer with
+  | Ok v -> v
+  | Error why -> Windtrap.failf "%s%s%s" why what !last
+
 let after_fork (r, w) pid child =
   match pid with
   | 0 ->

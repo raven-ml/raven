@@ -9,20 +9,9 @@
 open Windtrap
 module B = Rig.Buffer
 
-(* The pipe on which a child of [in_child] notes each wait of [until] as it
-   starts; [None] outside one. Its writes never block: a full pipe drops the
-   note. *)
-let notes = ref None
-
-(* [waiting ~what f] is [f ()], a wait. A wait that the test's timeout ends
-   prints [what]. In a child of [in_child], it notes [what] first. *)
+(* Name a wait even when a timeout ends the parent before the child. *)
 let waiting ~what f =
-  (match !notes with
-  | None -> ()
-  | Some fd -> (
-      let line = what ^ "\n" in
-      try ignore (Unix.write_substring fd line 0 (String.length line))
-      with Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) -> ()));
+  Rig_support.child_note (", its last wait for " ^ what);
   Rig_support.naming ("waiting for " ^ what) f
 
 (* Waits until [cond ()] holds, as {!waiting} does. *)
@@ -322,65 +311,10 @@ let with_hex_agents ?n ?vars f =
 
 (* Forked children *)
 
-(* [in_child what f] is [f ()], run in a forked child, so that what one attempt
-   leaves, a failed job of the process among it, never changes the next one. It
-   fails with the child's failure. Every job reaches its agents through the
-   loopback: it skips where the system refuses it, before the fork, since a skip
-   in the child would be its failure. A failure adds the child's last wait in
-   [until] to [what]. A wait for the answer that the test's timeout ends kills
-   the child and prints [what] with that last wait. *)
+(* Skip before the fork. A skip in the child would be its failure. *)
 let in_child what f =
-  Rig_support.needs_fork ();
   Rig_support.needs_loopback ();
-  let r, w = Unix.pipe ~cloexec:true () in
-  let noted, noting = Unix.pipe ~cloexec:true () in
-  match Unix.fork () with
-  | 0 ->
-      Unix.close r;
-      Unix.close noted;
-      Unix.set_nonblock noting;
-      notes := Some noting;
-      let answer =
-        match f () with v -> Ok v | exception e -> Error (Printexc.to_string e)
-      in
-      let oc = Unix.out_channel_of_descr w in
-      Marshal.to_channel oc (answer : ('a, string) result) [];
-      close_out oc;
-      Unix._exit 0
-  | pid -> (
-      Unix.close w;
-      Unix.close noting;
-      (* Read once the child is gone, so that its notes have ended. *)
-      let last () =
-        let ic = Unix.in_channel_of_descr noted in
-        let lines = In_channel.input_lines ic in
-        close_in ic;
-        match List.rev lines with
-        | last :: _ -> what ^ ", its last wait for " ^ last
-        | [] -> what
-      in
-      let ic = Unix.in_channel_of_descr r in
-      let answer, status =
-        Fun.protect ~finally:(fun () -> close_in ic) @@ fun () ->
-        match
-          Rig_support.reaping pid @@ fun () ->
-          let answer = In_channel.input_all ic in
-          (answer, snd (Unix.waitpid [] pid))
-        with
-        | ended -> ended
-        | exception e ->
-            let bt = Printexc.get_raw_backtrace () in
-            prerr_endline ("waiting for the child" ^ last ());
-            Printexc.raise_with_backtrace e bt
-      in
-      let what = last () in
-      match (answer, status) with
-      | "", (WEXITED n | WSIGNALED n | WSTOPPED n) ->
-          failf "the child ended (%d) without answering%s" n what
-      | answer, _ -> (
-          match (Marshal.from_string answer 0 : ('a, string) result) with
-          | Ok v -> v
-          | Error e -> failf "%s%s" e what))
+  Rig_support.fork_result ~what f
 
 (* The child's start: a thread's [Exit], a landing's, ends it without a word,
    and a write to a connection the agent closed raises [EPIPE]. *)

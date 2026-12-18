@@ -313,39 +313,6 @@ let next_of_request_raise () =
 
 (* Answers out of memory *)
 
-(* [in_child f] is [f ()], run in a forked child, so that a limit it sets never
-   reaches the next attempt. It fails with the child's failure. A wait for the
-   answer that the test's timeout ends kills the child. *)
-let in_child f =
-  Rig_support.needs_fork ();
-  let r, w = Unix.pipe ~cloexec:true () in
-  match Unix.fork () with
-  | 0 ->
-      Unix.close r;
-      let answer =
-        match f () with v -> Ok v | exception e -> Error (Printexc.to_string e)
-      in
-      let oc = Unix.out_channel_of_descr w in
-      Marshal.to_channel oc (answer : ('a, string) result) [];
-      close_out oc;
-      Unix._exit 0
-  | pid -> (
-      Unix.close w;
-      let ic = Unix.in_channel_of_descr r in
-      let answer, status =
-        Fun.protect ~finally:(fun () -> close_in ic) @@ fun () ->
-        Rig_support.reaping pid @@ fun () ->
-        let answer = In_channel.input_all ic in
-        (answer, snd (Unix.waitpid [] pid))
-      in
-      match (answer, status) with
-      | "", (WEXITED n | WSIGNALED n | WSTOPPED n) ->
-          failf "the child ended (%d) without answering" n
-      | answer, _ -> (
-          match (Marshal.from_string answer 0 : ('a, string) result) with
-          | Ok v -> v
-          | Error e -> fail e))
-
 (* The bytes the process maps. *)
 let mapped () =
   let field l = Scanf.sscanf_opt l "VmSize: %d kB" (fun k -> k * 1024) in
@@ -366,7 +333,7 @@ let big = 8 lsl 20
    limit is lifted, the request is answered again, or the job failed: the
    controller never waits for an answer that will not come. *)
 let answer_cut n =
-  in_child @@ fun () ->
+  Rig_support.fork_result @@ fun () ->
   with_pair @@ fun c a ->
   let asked_done, asked = watch (fun () -> Link.request c (Wire.Open "MEM")) in
   let r = opened (Link.next a) in
@@ -471,7 +438,7 @@ let in_child_break f =
   if not Rig_support.sees_waits then
     skip ~reason:"the system does not show a thread's waits" ();
   Rig_support.needs_loopback ();
-  in_child @@ fun () ->
+  Rig_support.fork_result @@ fun () ->
   Sys.catch_break true;
   let fd, peer = connected ~send:small_buffer () in
   let j = Link.job ~silence:unbeaten () in
