@@ -576,15 +576,15 @@ Jit/cumsum-neg-log-uniform-8x1024	alloc_words	exact	606
 Jit/cumsum-neg-log-uniform-8x1024	wall_time	batch=128	n=20	2.341e-05	2.307e-05 2.311e-05 2.313e-05 2.315e-05 2.317e-05 2.323e-05 2.335e-05 2.336e-05 2.338e-05 2.341e-05 2.341e-05 2.344e-05 2.508e-05 2.542e-05 2.550e-05 2.590e-05 2.811e-05 2.827e-05 3.146e-05 5.012e-05
 Jit/cumsum-scaled-float32-100x400	alloc_words	exact	601
 Jit/cumsum-scaled-float32-100x400	wall_time	batch=128	n=20	3.193e-05	3.145e-05 3.147e-05 3.152e-05 3.152e-05 3.152e-05 3.153e-05 3.153e-05 3.155e-05 3.163e-05 3.182e-05 3.203e-05 3.255e-05 3.302e-05 3.531e-05 3.598e-05 4.869e-05 4.946e-05 6.338e-05 6.399e-05 7.330e-05
-Jit/devices/check-4	alloc_words	exact	2332
+Jit/devices/check-4	alloc_words	exact	2320
 Jit/devices/check-4	wall_time	batch=128	n=20	2.378e-05	2.332e-05 2.333e-05 2.333e-05 2.338e-05 2.350e-05 2.353e-05 2.364e-05 2.367e-05 2.368e-05 2.373e-05 2.383e-05 2.401e-05 2.419e-05 2.436e-05 2.438e-05 2.544e-05 2.593e-05 2.632e-05 2.634e-05 2.671e-05
-Jit/devices/dp-step-16	alloc_words	exact	20947
+Jit/devices/dp-step-16	alloc_words	exact	20899
 Jit/devices/dp-step-16	wall_time	batch=8	n=20	6.609e-04	6.170e-04 6.236e-04 6.291e-04 6.340e-04 6.428e-04 6.435e-04 6.449e-04 6.463e-04 6.490e-04 6.517e-04 6.701e-04 6.756e-04 6.799e-04 7.058e-04 7.225e-04 7.473e-04 7.561e-04 7.589e-04 7.606e-04 7.787e-04
 Jit/devices/fsdp-backward-8	alloc_words	exact	7528
 Jit/devices/fsdp-backward-8	wall_time	batch=4	n=20	1.505e-03	1.265e-03 1.290e-03 1.356e-03 1.364e-03 1.419e-03 1.429e-03 1.447e-03 1.484e-03 1.496e-03 1.500e-03 1.511e-03 1.540e-03 1.544e-03 1.554e-03 1.586e-03 1.640e-03 1.671e-03 1.677e-03 1.689e-03 1.755e-03
 Jit/devices/step-4-domains	alloc_words	batch=32	n=20	9.633e+02	9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.633e+02 9.889e+02
 Jit/devices/step-4-domains	wall_time	batch=32	n=20	1.305e-05	1.273e-05 1.275e-05 1.276e-05 1.277e-05 1.278e-05 1.279e-05 1.299e-05 1.302e-05 1.302e-05 1.304e-05 1.307e-05 1.308e-05 1.311e-05 3.609e-05 3.881e-05 4.174e-05 4.271e-05 1.315e-04 1.659e-04 3.011e-04
-Jit/devices/switch-4	alloc_words	exact	1704
+Jit/devices/switch-4	alloc_words	exact	1696
 Jit/devices/switch-4	wall_time	batch=256	n=20	2.418e-05	2.308e-05 2.316e-05 2.333e-05 2.377e-05 2.398e-05 2.406e-05 2.407e-05 2.407e-05 2.416e-05 2.417e-05 2.419e-05 2.422e-05 2.426e-05 2.430e-05 2.432e-05 2.432e-05 2.440e-05 2.444e-05 2.451e-05 2.464e-05
 Jit/dirichlet-f32-4Kx8	alloc_words	exact	958
 Jit/dirichlet-f32-4Kx8	wall_time	batch=8	n=20	8.052e-04	8.027e-04 8.028e-04 8.031e-04 8.033e-04 8.037e-04 8.037e-04 8.039e-04 8.041e-04 8.044e-04 8.046e-04 8.057e-04 8.058e-04 8.066e-04 8.075e-04 8.103e-04 8.535e-04 8.771e-04 8.841e-04 9.098e-04 9.656e-04
