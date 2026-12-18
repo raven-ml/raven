@@ -23,9 +23,11 @@
    [PARALLEL] gives.
 
    [--cold ID] runs one case's first call and prints its milliseconds over the
-   disk cache [CACHEDB]: a cold sample runs it at an empty path and
-   [PARALLEL=1], or the default [PARALLEL] for a case whose kernels compile at
-   once, and a warm one over its setup's cache. *)
+   disk cache [CACHEDB], then the CPU milliseconds of the processes it ran: a
+   host case's are Clang's, so under [PARALLEL=1], where they follow one
+   another, their ratio is Clang's share of the call. A cold sample runs it at
+   an empty path and [PARALLEL=1], or the default [PARALLEL] for a case whose
+   kernels compile at once, and a warm one over its setup's cache. *)
 
 let f64 = Nx.float64
 
@@ -778,7 +780,10 @@ let () =
       | Some (_, _, f) ->
           let t0 = Unix.gettimeofday () in
           Nx.Rng.with_key (Nx.Rng.key 42) f;
-          Printf.printf "%.3f\n" ((Unix.gettimeofday () -. t0) *. 1000.)
+          let wall = Unix.gettimeofday () -. t0 in
+          let children = Unix.times () in
+          Printf.printf "%.3f %.3f\n" (wall *. 1000.)
+            ((children.tms_cutime +. children.tms_cstime) *. 1000.)
       | None ->
           prerr_endline ("bench_compile: no case " ^ id);
           exit 2)
