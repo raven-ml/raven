@@ -235,9 +235,12 @@ let cut ?(hoist = true) ~own next args body =
                   ~src:(if Ops.op u = Op.Call then Ops.body u :: src else src)
           else if not (reads_storage u) then u
           else
-            let slot = next () and arg = Ops.contiguous u in
+            (* Stored once along each axis its elements repeat, which the body
+               reads expanded. *)
+            let slot = next ()
+            and arg = Ops.contiguous (Repeat.once (Repeat.axes u) u) in
             args := (slot, arg) :: !args;
-            Shape.param_like arg slot
+            Shape.expand (Shape.param_like arg slot) (Shape.shape u)
         in
         Ops.Tbl.add rebuilt u v;
         v

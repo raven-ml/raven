@@ -2806,63 +2806,6 @@ let dplan (r : Renderer.t) a ~marked =
 
 (* Operands *)
 
-(* [invariant u] is, for each axis of [u], whether [u]'s elements do not
-   depend on the index along it: an axis an expansion adds, and one of a
-   single element. Where a view's movements are not followed, an axis is
-   taken to vary. *)
-let rec invariant u =
-  let s = Shape.shape u in
-  let single = List.map (fun d -> Shape.Sint.equal d (Int 1)) s in
-  let follow =
-    match Ops.op u with
-    | Op.Expand -> (
-        match Shape.marg u with
-        | Expand front ->
-            Some
-              (List.map (fun _ -> true) front @ invariant (Ops.nth u 0))
-        | _ -> None)
-    | Op.Permute -> (
-        match Shape.marg u with
-        | Permute perm ->
-            let inner = Array.of_list (invariant (Ops.nth u 0)) in
-            Some (List.map (fun i -> inner.(i)) perm)
-        | _ -> None)
-    | Op.Reshape ->
-        (* A reshape that only adds or drops axes of one element. *)
-        let src = Ops.nth u 0 in
-        let big l =
-          List.filter (fun d -> not (Shape.Sint.equal d (Int 1))) l
-        in
-        let ss = Shape.shape src in
-        if
-          List.length (big ss) = List.length (big s)
-          && List.for_all2 Shape.Sint.equal (big ss) (big s)
-        then
-          let inner =
-            List.filteri
-              (fun i _ -> not (Shape.Sint.equal (List.nth ss i) (Int 1)))
-              (invariant src)
-          in
-          let rest = ref inner in
-          Some
-            (List.map
-               (fun d ->
-                 if Shape.Sint.equal d (Int 1) then true
-                 else
-                   match !rest with
-                   | x :: tl ->
-                       rest := tl;
-                       x
-                   | [] -> false)
-               s)
-        else None
-    | _ -> None
-  in
-  match follow with
-  | Some f when List.length f = List.length s ->
-      List.map2 ( || ) f single
-  | _ -> single
-
 (* A kernel's argument, on its device, read where it lies: the kernel's
    parameter starts where its storage does. *)
 let arg device v =
@@ -2884,16 +2827,8 @@ let present device (dt, s, u) =
    loop's shape, cut to one element along each axis it does not vary on,
    and its strides. *)
 let capture device dt u =
-  (* An axis of no element has nothing to cut. *)
-  let inv =
-    List.map2
-      (fun i d -> i && not (Shape.Sint.equal d (Int 0)))
-      (invariant u) (Shape.shape u)
-  in
-  let s = List.map2 (fun i d -> if i then Ops.Int 1 else d) inv (Shape.shape u) in
-  let cut =
-    Shape.shrink u (List.map2 (fun i _ -> if i then Some (Ops.Int 0, Ops.Int 1) else None) inv (Shape.shape u))
-  in
+  let cut = Repeat.once (Repeat.axes u) u in
+  let s = Shape.shape cut in
   let ext = Array.of_list (List.map (function Ops.Int n -> n | Sym _ -> 1) s) in
   let n = Array.length ext in
   let strides = Array.make n 0 in

@@ -33,7 +33,8 @@ val gather : Nx_array.Dtype.any -> axis:int -> Ops.t -> Ops.t -> Ops.t
 (** [gather d ~axis idx x] is [x], a value of [d], read at the [int64] positions
     [idx] along [axis], as {!Nx_kernel.S.gather} states. It has [idx]'s shape,
     and zero bits where a position lies outside the axis. Each element is one
-    indexed load. *)
+    indexed load, except where [idx] has [x]'s rank, along an axis other than
+    [axis] where both repeat: there one element is loaded and expanded. *)
 
 val scatter :
   ?dst:(Ops.t -> Ops.t) ->

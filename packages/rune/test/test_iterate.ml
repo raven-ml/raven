@@ -2041,6 +2041,183 @@ let test_unread_memory () =
       less ~msg:(name ^ ", unread") int ~than:(record / 4) (peak false))
     [ ("iterate", iterated); ("scan", scanned) ]
 
+(* A compiled loop stores what no step changes once along each axis a broadcast
+   repeats: a loop that reads [x] repeated [k] times holds [x]'s elements, not
+   [k] copies. So do held lanes, whose step reads each lane's [x] at its donor:
+   a map of an iterate whose lanes may stop apart, around a loop over a
+   broadcast of the lane's row. *)
+let test_repeated_memory () =
+  Compiled.here ~on:Memory.device ();
+  let lanes = 4 and k = 64 and n = 1024 in
+  let on = Memory.On.on in
+  let x = Nx.place on (Nx.full f32 [| lanes; n |] 0.5) in
+  let a = Nx.place on (Nx.full f32 [| lanes; k |] 0.25) in
+  let starts = Nx.place on (Nx.zeros Nx.int32 [| lanes |]) in
+  let summed f x a =
+    let xb = f (Nx.broadcast_to [| k; n |] x) in
+    let rows = Nx.arange_at (Nx.Placement.uncut on) Nx.int32 0 4 1 in
+    fst
+      (Rune.scan t t T.unit
+         (fun a _ ->
+           let w = Nx.unsqueeze ~axes:[ 1 ] a in
+           (Nx.add a (Nx.mean ~axes:[ 1 ] (Nx.mul xb w)), ()))
+         ~init:a rows)
+  in
+  let looped (x, a) = summed Nx.exp (Nx.get [ 0 ] x) (Nx.get [ 0 ] a) in
+  let held (x, (a, start)) =
+    fst
+      (Rune.iterate (p2 ()) ~max:1
+         ~until:(fun (_, s) -> Nx.greater_equal s (Nx.add_s start 1l))
+         (fun (a, s) -> (summed Fun.id x a, Nx.add_s s 1l))
+         (a, start))
+  in
+  (* A lane's [k] copies of its row. *)
+  let copies = k * n * 4 in
+  let peak f =
+    ignore (f ());
+    let _, bytes, _ = Memory.peak Memory.device f in
+    bytes
+  in
+  let s = T.(pair tensor (p2 ()) @-> returns t) in
+  less ~msg:"held lanes" int
+    ~than:(lanes * copies / 4)
+    (peak (fun () -> Rune.jit s (Rune.vmap s held) (x, (a, starts))));
+  less ~msg:"a loop" int ~than:(copies / 4)
+    (peak (fun () -> Rune.jit T.(p2 () @-> returns t) looped (x, a)))
+
+(* A loop's shared work over a broadcast is stored once along each axis the
+   broadcast repeats. Each form reads, from a [k]-row step, a value made from
+   [x] of [n] elements that no trip changes; the loop adds it to its carry. *)
+type over =
+  | Permuted
+  | Unit_axes
+  | Iota
+  | Same_rows
+  | Rows_vary
+  | Positions_vary
+  | Along_rows
+  | Held
+
+let over_name = function
+  | Permuted -> "a permuted broadcast"
+  | Unit_axes -> "a broadcast reshaped by axes of one element"
+  | Iota -> "a broadcast times positions along its other axis"
+  | Same_rows -> "a gather at the same positions in each row"
+  | Rows_vary -> "a gather at the same positions of rows that differ"
+  | Positions_vary -> "a gather at positions that differ by row of same rows"
+  | Along_rows -> "a gather of rows along the axis the broadcast adds"
+  | Held -> "held lanes"
+
+(* [x]'s elements, the signed zeros, a NaN and an infinity among them, from [r]
+   on. *)
+let over_values r n =
+  let pool =
+    [| -0.; Float.nan; 1.5; 0.; Float.neg_infinity; -2.25; 0x1p-1074 |]
+  in
+  Nx.create f64 [| n |] (Array.init n (fun j -> pool.((r + j) mod 7)))
+
+(* Positions into [n] elements, one past the last among them, which reads
+   zero. *)
+let over_positions r m n =
+  Nx.create Nx.int64 [| m |]
+    (Array.init m (fun j -> Int64.of_int ((r + (2 * j)) mod (n + 1))))
+
+let over_step form ~k x =
+  let n = (Nx.shape x).(0) in
+  let row = Nx.broadcast_to [| k; n |] x in
+  match form with
+  | Permuted ->
+      Nx.neg
+        (Nx.matrix_transpose
+           (Nx.broadcast_to [| n; k |] (Nx.reshape [| n; 1 |] x)))
+  | Unit_axes ->
+      Nx.reshape [| k; n |]
+        (Nx.neg (Nx.reshape [| 1; k; 1; n |] (Nx.mul_s row 2.)))
+  | Iota ->
+      let at = Nx.cast f64 (Nx.arange Nx.int32 0 k 1) in
+      Nx.mul row (Nx.broadcast_to [| k; n |] (Nx.reshape [| k; 1 |] at))
+  | Same_rows ->
+      let p = Nx.broadcast_to [| k; 3 |] (over_positions 1 3 n) in
+      Nx.neg (Nx.take_along_axis ~axis:1 p row)
+  | Rows_vary ->
+      let p = Nx.broadcast_to [| k; 3 |] (over_positions 2 3 n) in
+      let rows =
+        Nx.mul row
+          (Nx.reshape [| k; 1 |] (Nx.cast f64 (Nx.arange Nx.int32 1 (k + 1) 1)))
+      in
+      Nx.take_along_axis ~axis:1 p rows
+  | Positions_vary ->
+      let p = Nx.reshape [| k; 3 |] (over_positions 3 (3 * k) n) in
+      Nx.neg (Nx.take_along_axis ~axis:1 p row)
+  | Along_rows ->
+      (* Each of 3 rows reads, in each column, a row of [k], the same for every
+         row read: the positions and [row] both repeat along axis 0, the axis
+         read along. *)
+      let p =
+        Nx.broadcast_to [| 3; n |]
+          (Nx.reshape [| 1; n |] (over_positions 4 n k))
+      in
+      Nx.neg (Nx.take_along_axis ~axis:0 p row)
+  | Held -> Nx.neg row
+
+(* Three trips adding the form's value to a carry of zeros. *)
+let over_loop form ~k x =
+  let w = over_step form ~k x in
+  fst
+    (Rune.scan t t T.unit
+       (fun c _ -> (Nx.add c w, ()))
+       ~init:(Nx.zeros_like w)
+       (Nx.zeros Nx.int32 [| 3 |]))
+
+(* A map's lane [x] running [over_loop]'s step until its count reaches [stop],
+   one or two: the lane that stops first is held. *)
+let over_held ~k x stop =
+  let w = over_step Held ~k x in
+  fst
+    (Rune.iterate (p2 ()) ~max:2
+       ~until:(fun (_, j) -> Nx.greater_equal j stop)
+       (fun (c, j) -> (Nx.add c w, tick j))
+       (Nx.zeros_like w, k0 ()))
+
+let over_cases =
+  let forms =
+    [
+      Permuted;
+      Unit_axes;
+      Iota;
+      Same_rows;
+      Rows_vary;
+      Positions_vary;
+      Along_rows;
+      Held;
+    ]
+  in
+  let sizes = [ (1, 1); (0, 3); (3, 0); (1, 4); (4, 1); (3, 5) ] in
+  List.concat_map
+    (fun form -> List.mapi (fun r (k, n) -> (form, k, n, r)) sizes)
+    forms
+
+let over_id (form, k, n, r) =
+  Printf.sprintf "%s, %d rows of %d, from %d" (over_name form) k n r
+
+let law_over (form, k, n, r) =
+  Compiled.here ();
+  match form with
+  | Held ->
+      let x = Nx.stack [ over_values r n; over_values (r + 3) n ] in
+      let stops = Nx.create Nx.int32 [| 2 |] [| 1l; 2l |] in
+      let s = T.(tensor @-> tensor @-> returns tensor) in
+      let f = Rune.vmap s (over_held ~k) in
+      equal ~msg:"compiled" bits_t
+        (bits (f x stops))
+        (bits (Rune.jit s f x stops))
+  | _ ->
+      let x = over_values r n in
+      let f = over_loop form ~k in
+      equal ~msg:"compiled" bits_t
+        (bits (f x))
+        (bits (Rune.jit T.(tensor @-> returns tensor) f x))
+
 (* Rows written into a carry *)
 
 (* A loop whose step writes rows into a carried array of [n] rows, by a scatter
@@ -2632,6 +2809,11 @@ let () =
              test "a nested loop and a switch still fail, and only they"
                test_unread_constructs;
              test "they take no memory compiled" test_unread_memory;
+             test "a broadcast takes its elements' memory compiled"
+               test_repeated_memory;
+             Windtrap.cases ~id:over_id
+               "compiled, a loop over a broadcast gives eager's bits" over_cases
+               law_over;
            ];
          group "rows"
            [

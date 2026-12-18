@@ -413,6 +413,9 @@ New:
   the whole array.
 - A compiled `scan` or `iterate` neither stores nor computes the carries and
   outputs that nothing reads.
+- A compiled loop stores what its steps share once along each axis an
+  expansion adds, held `vmap` lanes of an `iterate` included: norn's SMC with
+  Hamiltonian moves over 5 galaxies took 22 s a temperature instead of 3.
 - Every nx operation has a derivative, factorisations and special functions
   included, except the complete factors of a tall `Nx.qr` or a non-square
   `Nx.svd` and a block scale of `Nx.contract` that depends on the parameters.

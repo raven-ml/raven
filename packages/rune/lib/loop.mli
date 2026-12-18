@@ -39,7 +39,10 @@ val cut :
     once, before the loop, where the part reaches none of the call's own
     parameters [own], runs inside no range that is open there, and reads
     storage. Each such part is replaced by a parameter of slot [next ()], which
-    the call binds to the part, added to [args]. A view stays in the body, a
+    the call binds to the part, added to [args]. The part is stored at one
+    element along each axis it repeats on ({!Repeat.once}), and the body reads
+    the parameter expanded to the part's shape, so that a part over a broadcast
+    holds the elements of the broadcast's source. A view stays in the body, a
     movement or a gather at positions that are functions of constants alone, and
     the part is what it views. So does a narrow read, a widening
     ({!Lower_arith.widened}) of a node whose elements take fewer bytes, as

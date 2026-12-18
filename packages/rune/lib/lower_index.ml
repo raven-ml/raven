@@ -37,8 +37,25 @@ let negative_zero u =
 
 (* Gathers *)
 
+(* Along an axis other than [axis] where the positions and the source both
+   repeat, as a broadcast does, so does the result: it is gathered once there
+   and expanded, so that its loads read each element once. *)
 let gather d ~axis idx x =
-  Arith.of_parts d (List.map (fun u -> Bits.take u axis idx) (Arith.parts d x))
+  let parts = Arith.parts d x in
+  if List.exists (fun u -> Shape.ndim u <> Shape.ndim idx) parts then
+    Arith.of_parts d (List.map (fun u -> Bits.take u axis idx) parts)
+  else
+    let along =
+      List.fold_left
+        (fun acc u -> List.map2 ( && ) acc (Repeat.axes u))
+        (Repeat.axes idx) parts
+      |> List.mapi (fun j r -> r && j <> axis)
+    in
+    let at = Repeat.once along idx in
+    let take u =
+      Shape.expand (Bits.take (Repeat.once along u) axis at) (Shape.shape idx)
+    in
+    Arith.of_parts d (List.map take parts)
 
 (* Scatters
 

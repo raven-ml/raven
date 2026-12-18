@@ -2019,6 +2019,56 @@ let test_lanes_alone () =
       ("a row of NaN pages", [| 30L; 0L; 0L |], [| 0L; 1L; 2L |], nans);
     ]
 
+(* A compiled mask that captures a value computed over a broadcast: a test of
+   one broadcast row, which repeats along the heads and the queries, and a sum
+   of a row and a column, which repeats along the heads alone. Each gives the
+   bits of the same mask passed stored whole, and eager's [o] within float32's
+   bound for a mean of at most 9 terms: every score is 0, so each row's [o] is
+   the mean of the values it sees. *)
+let test_broadcast_capture () =
+  Rune_support.Compiled.here ();
+  let h = 2 and tq = 5 and tk = 9 and d = 4 in
+  let f32 = Nx.float32 in
+  let q = Nx.zeros f32 [| 1; h; tq; d |]
+  and k = Nx.zeros f32 [| 1; h; tk; d |] in
+  let v =
+    Nx.create f32 [| 1; h; tk; d |]
+      (Array.init (h * tk * d) (fun j -> Float.of_int ((j * 7 mod 9) - 4)))
+  in
+  (* Key 0 is seen from every row. *)
+  let row =
+    Nx.create f32 [| tk |] [| 9.; -1.; 2.; -3.; 0.; -0.; 4.; -5.; 1. |]
+  in
+  let column = Nx.create f32 [| tq; 1 |] [| 0.; 1.; -2.; 3.; -0. |] in
+  let full = [| 1; h; tq; tk |] in
+  let tested row =
+    Nx.greater_equal_s (Nx.broadcast_to full (Nx.neg row)) (-1.)
+  in
+  let summed row =
+    Nx.greater_equal_s
+      (Nx.add (Nx.broadcast_to full row) (Nx.broadcast_to full column))
+      0.
+  in
+  let attend m =
+    fst (Nx.attention ~mask:(fun _ -> m) ~acc:f32 ~kv:(Nx.Dense { k; v }) q)
+  in
+  let s () = T.(tensor @-> returns tensor) in
+  let stored = Rune.jit (s ()) attend in
+  List.iter
+    (fun (msg, mask) ->
+      let o = Rune.jit (s ()) (fun row -> attend (mask row)) row in
+      equal ~msg:(msg ^ ", stored") (array int64)
+        (bits (stored (mask row)))
+        (bits o);
+      let eager = Nx.to_array (attend (mask row)) and o = Nx.to_array o in
+      Array.iteri
+        (fun j x ->
+          at_most ~msg:(msg ^ ", eager") float_exact
+            ~than:(9. *. 0x1p-24 *. (1. +. Float.abs x))
+            (Float.abs (x -. o.(j))))
+        eager)
+    [ ("a tested row", tested); ("a row and a column summed", summed) ]
+
 let () =
   let case = Gen.with_pp pp_case case in
   exit
@@ -2097,7 +2147,11 @@ let () =
                   ("over dense and paged keys, " ^ dtypes_name d)
                   (Gen.with_pp pp_typed (redrawn examples))
                   law)
-              jit_laws);
+              jit_laws
+           @ [
+               test "a mask capturing a value computed over a broadcast"
+                 test_broadcast_capture;
+             ]);
          group "jit within nx's bound of a float64 reference"
            [
              prop ~examples:float64_examples ~count:6 "every dtype"

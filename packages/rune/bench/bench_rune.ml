@@ -2339,6 +2339,45 @@ let kv_append ~donated =
           cache := synced (f c row pos));
   }
 
+(* A map of 5 lanes around an iterate whose lanes may stop apart, its step a
+   scan of 50 rows over each lane's 65536 floats broadcast 64 times: a held lane
+   reads its donor's, which the scan reads 64 times a row. *)
+let held_broadcast =
+  {
+    at =
+      (fun at ->
+        let lanes = 5 and k = 64 and n = 65536 in
+        let draw i s = Nx.place at (Nx.Rng.normal ~key:(Nx.Rng.key i) f32 s) in
+        let x = draw 70 [| lanes; n |] and a = draw 71 [| lanes; k |] in
+        let starts = Nx.place at (Nx.zeros Nx.int32 [| lanes |]) in
+        let rows = Nx.place at (Nx.zeros f32 [| 50 |]) in
+        let t = Nx.Ptree.tensor in
+        let step x a =
+          let xb = Nx.broadcast_to [| k; n |] x in
+          fst
+            (Rune.scan t t Nx.Ptree.unit
+               (fun a _ ->
+                 let w = Nx.unsqueeze ~axes:[ 1 ] (Nx.sin a) in
+                 ( Nx.add (Nx.mul_s a 0.5) (Nx.mean ~axes:[ 1 ] (Nx.mul xb w)),
+                   () ))
+               ~init:a rows)
+        in
+        let s = Nx.Ptree.(tensor @-> pair tensor tensor @-> returns tensor) in
+        let f =
+          Rune.jit s
+            (Rune.vmap s (fun x (a, start) ->
+                 fst
+                   (Rune.iterate
+                      Nx.Ptree.(pair tensor tensor)
+                      ~max:1
+                      ~until:(fun (_, s) ->
+                        Nx.greater_equal s (Nx.add_s start 1l))
+                      (fun (a, s) -> (step x a, Nx.add_s s 1l))
+                      (a, start))))
+        in
+        fun () -> ignore (synced (f x (a, starts))));
+  }
+
 (* The gradient of 2 chains of 4 residual blocks [a + relu (a w1) w2] at
    [at], each block under a remat, a batch of 1024, width 64, hidden 256:
    each block's backward pass is a call of its own, which joins no launch
@@ -3710,6 +3749,7 @@ let gpu_rows g =
       on_gpu g "attention/jit-bf16-paged-rows-64x131072" rows_call;
       on_gpu g "kv-append-4096" (kv_append ~donated:true);
       on_gpu g "kv-append-4096-copied" (kv_append ~donated:false);
+      on_gpu g "held-lanes-iterate-over-broadcast-5x64x65536" held_broadcast;
     ]
     @
     (* On the AMD GPU only: across processes, the search on fudge's RTX 5000
