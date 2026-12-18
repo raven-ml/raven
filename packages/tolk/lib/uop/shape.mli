@@ -228,7 +228,10 @@ val contract : Ops.t -> Ops.t list -> Ops.t
     Raises [Invalid_argument] if a range of [rs] is not {!Ops.Axis_type.Upcast}.
 *)
 
-(** {1:movement Movement} *)
+(** {1:movement Movement}
+
+    Each movement node is built by {!mop}: one that changes nothing is its
+    source. *)
 
 val marg : Ops.t -> Ops.movement
 (** [marg u] is the argument of the movement [u].
@@ -244,15 +247,17 @@ val as_shape : Ops.t -> Ops.sint list
 
 val mop : Ops.t -> Ops.movement -> Ops.t
 (** [mop u m] applies the movement [m] to [u] as one node, its shape arguments
-    stored as simplified sources. An empty expand is [u], and so is an empty pad
-    or shrink of a scalar.
+    stored as simplified sources. A movement that changes nothing is [u]: the
+    identity permutation, a reshape or expand to [u]'s shape, a pad or shrink
+    that keeps [u]'s shape at offsets that simplify to [0], and an empty pad or
+    shrink of a scalar. An offset that stays symbolic, as one ordered after
+    effects, keeps its movement and the effects.
 
     Raises [Invalid_argument] on an empty pad or shrink of a node that is not a
     scalar, or where {!shape_opt} does. *)
 
 val reshape : Ops.t -> Ops.sint list -> Ops.t
-(** [reshape u shape] is [u] with shape [shape], or [u] if unchanged; a size of
-    [-1] is inferred.
+(** [reshape u shape] is [u] with shape [shape]; a size of [-1] is inferred.
 
     Raises [Invalid_argument] if the element counts differ or [-1] appears
     twice. *)
@@ -261,8 +266,8 @@ val expand : Ops.t -> Ops.sint list -> Ops.t
 (** [expand u shape] broadcasts [u] to [shape]; a size of [-1] keeps [u]'s. *)
 
 val permute : Ops.t -> int list -> Ops.t
-(** [permute u order] is [u] with its axes in [order], or [u]; negative axes
-    count from the end.
+(** [permute u order] is [u] with its axes in [order]; negative axes count from
+    the end.
 
     Raises [Invalid_argument] if [order] is not a permutation. *)
 
@@ -276,9 +281,7 @@ val flip : Ops.t -> int list -> Ops.t
 
 val shrink : Ops.t -> (Ops.sint * Ops.sint) option list -> Ops.t
 (** [shrink u bounds] keeps, on each axis, the elements from its start to its
-    end, excluded; [None] keeps the axis whole. It is [u] if it keeps every
-    element and each start is an integer: a symbolic start, even one of 0,
-    stays, with the effects it waits on.
+    end, excluded; [None] keeps the axis whole.
 
     Raises [Invalid_argument] if [bounds] does not have one entry per axis of
     [u]. *)
@@ -398,6 +401,15 @@ val nbytes : Ops.t -> int
     Sizes of storage are [int]s: a shape of more than [max_int] elements raises
     [Invalid_argument]. *)
 
+val store : ?gate:Ops.t -> Ops.t -> Ops.t -> Ops.t
+(** [store ~gate p x] is {!Ops.store} of [x], broadcast to [p]'s shape: shapes
+    align at their last axis, an axis of [1] or one that [x] lacks takes [p]'s
+    size, and leading axes of [1] past [p]'s rank drop. A value without a shape,
+    a linear or a program, is stored as it is.
+
+    Raises [Invalid_argument] if [x] has a shape and [p] has none, or [x]'s does
+    not broadcast to [p]'s. *)
+
 val empty : ?device:Ops.device -> Ops.sint list -> Dtype.t -> Ops.t
 (** [empty ~device shape dt] is uninitialised storage of [shape] for whoever
     realizes the graph to bind.
@@ -481,8 +493,8 @@ val param :
 
 val param_like : ?name:string -> Ops.t -> int -> Ops.t
 (** [param_like ~name u slot] is a parameter in [slot], named [name] (default
-    none), that [u] can be passed to: a scalar variable without its value, or
-    storage of [u]'s shape. Storage has the phase
+    none), that [u] can be passed to: a scalar variable or extern without its
+    value, or storage of [u]'s shape. Storage has the phase
     and alignment of the storage [u] views ({!storage_phase}).
 
     Raises [Invalid_argument] if the phase does not fit [u]'s type. *)
@@ -542,7 +554,8 @@ val view_as : Ops.t -> Ops.sint list -> Ops.t
 (** {1:variables Variables} *)
 
 val is_variable : Ops.t -> bool
-(** [is_variable u] is [true] iff [u] is a scalar variable with a range. *)
+(** [is_variable u] is [true] iff [u] is a scalar variable with a range: an
+    {!Op.Param} or an {!Op.Extern} of the ALU address space. *)
 
 
 val is_bound_var : Ops.t -> bool
@@ -551,8 +564,8 @@ val is_bound_var : Ops.t -> bool
 val bind : Ops.t -> Dtype.value -> Ops.t
 (** [bind v x] is [v] bound to [x].
 
-    Raises [Invalid_argument] if [v] is not an unbound variable, or [x] is out
-    of its range. *)
+    Raises [Invalid_argument] if [v] is an extern, whose call binds its value,
+    is bound or is not a variable, or if [x] is out of [v]'s range. *)
 
 val unbound : Ops.t -> Ops.t
 (** [unbound v] is [v] without its value and tag.
@@ -569,8 +582,8 @@ val unbind_all : Ops.t -> Ops.t * (Ops.t * Dtype.value) list
     with its value. *)
 
 val variables : Ops.t -> Ops.t list
-(** [variables u] is the unbound scalar parameters [u] reads, with or without a
-    range, sorted by name and slot. *)
+(** [variables u] is the unbound scalar parameters and externs [u] reads, with
+    or without a range, sorted by name and slot. *)
 
 val known_size : Ops.sint -> Bigint.t option
 (** [known_size s] is [s]'s value when it is an integer: an {!Ops.Int} or a
@@ -594,7 +607,10 @@ val divide_exact : Ops.t -> Ops.t -> Ops.t option
 (** {1:calls Calls} *)
 
 val store_call : Ops.t -> Ops.t -> Ops.t
-(** [store_call dst src] is the call that copies [src] into [dst]. *)
+(** [store_call dst src] is the call that copies [src] into [dst], [src]
+    broadcast to [dst]'s shape ({!store}).
+
+    Raises [Invalid_argument] if [src]'s shape does not broadcast to [dst]'s. *)
 
 val call_with_outputs :
   ?precompile:bool ->
@@ -605,7 +621,11 @@ val call_with_outputs :
 (** [call_with_outputs values args] calls a body that computes [values] from
     [args], and is the outputs, each ordered after the call. Each output is new
     storage passed to the call at its position in [output_pos] (default after
-    [args]); [args] fill the other positions in order.
+    [args]); [args] fill the other positions in order. Each value is stored
+    into its output broadcast to its shape ({!store}). A call none of whose
+    values and arguments names a device is not precompiled, whatever
+    [precompile]: it cannot run on its own, and is inlined where its values are
+    read.
 
     Raises [Invalid_argument] if [output_pos] is not strictly ascending within
     the argument list. *)
@@ -680,10 +700,9 @@ val program_info_of_sink : ?target:Helpers.Target.t -> Ops.t -> Ops.program_info
     from its {!Op.Special} nodes, each named variable they read at slot [-1], as
     a launch binds it by name; its parameters and buffers from its {!Op.Param}
     nodes; and which buffers it reads and writes from its loads and stores
-    through an index of a buffer, a cast of such an index or a shrink of a
-    buffer, and those of the bodies of the calls it makes at the arguments they
-    pass. When none is found reading or writing, every buffer is taken to do
-    both. [target] defaults to the empty target. *)
+    through a view of a buffer parameter, and those of the bodies of the calls
+    it makes at the arguments they pass. When none is found reading or writing,
+    every buffer is taken to do both. [target] defaults to the empty target. *)
 
 val kernel_params : Ops.t -> Ops.t list
 (** [kernel_params prg] is the parameters of the linearized {!Op.Program}
@@ -999,12 +1018,13 @@ val is_const : Ops.t -> bool
 val unchanged : Ops.t list -> Ops.t -> bool
 (** [unchanged src u] is [true] iff [src] is [u]'s sources, node for node. *)
 
-val derived_dtypes : Ops.t -> Ops.t list -> (Dtype.t * Dtype.t) option
-(** [derived_dtypes u src] is the operands' meet and [u]'s own type when
-    [u] is broadcastable and sources [src] commit both to a width. *)
+val derived_dtype : Ops.t -> Ops.t list -> Dtype.t option
+(** [derived_dtype u src] is the operands' meet, the type [u] commits its
+    sources [src] at, when [u] is broadcastable and neither the meet nor the
+    type [u] derives from [src] is weak. *)
 
 val pm_uncast_const : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_uncast_const] removes the cast from each committed constant source of a
     broadcastable node, leaving the bare weak literal, when the node's sources
-    still derive the same least upper type and the node the same type. Rules
-    keyed on constant values then match the literal. *)
+    still derive the same least upper type, and with it the node's own type.
+    Rules keyed on constant values then match the literal. *)

@@ -510,11 +510,10 @@ now follows.
   committed integer result wrapped. The bounds read a weak operand at the width
   of an operation on a committed integer, as compiled code commits it (a literal
   operand already holds that value, D413). So `uncast_const` only ever drops a
-  cast whose literal fits, and a maximum by bounds that keeps a weak operand
-  commits it to the maximum's type, so the operations that read it do not lose
-  their width. Reading at the width also keeps `c0 + x < c1 → x < c1 - c0`,
-  which applies to signed `x` only, from a wrong answer where the offset wraps;
-  D24 keeps that rule to offsets that do not wrap.
+  cast whose literal fits. Reading at the width also keeps
+  `c0 + x < c1 → x < c1 - c0`, which applies to signed `x` only, from a wrong
+  answer where the offset wraps; D24 keeps that rule to offsets that do not
+  wrap.
 - **Reason:** (b): every integer expression's compiled value is eager nx's
   modular one, signed included (RFC 0012's Law 1). rune's `rune jit ›
   classes › integer constants keep their bits and wrap` and `› a square of a
@@ -684,10 +683,8 @@ multi-device is out of scope, see README.
     `a + (c - b)` does not wrap. tolk tries the terms of a sum at least 1 in
     turn only where the sum cannot wrap: at int8, `-128 + -127` is 1 with no
     term at least 1.
-  - **Float folds.** tinygrad: `uop/symbolic.py` `symbolic_simple` (`x + 0`,
-    `x / x`, `x * 0`). tolk: `Shape.symbolic_simple`. A float `x + 0` is `x`
-    only for `-0.`; `x * 0` is `0` for integers and booleans only; `x / x`
-    is gone, since true division is always a float, NaN at 0.
+  - **Float folds.** tinygrad: `uop/symbolic.py` `symbolic_simple` (`x + 0`).
+    tolk: `Shape.symbolic_simple`. A float `x + 0` is `x` only for `-0.`.
   - **Signed zeros.** tinygrad: `uop/symbolic.py` `symbolic` (complementary
     selections). tolk: `Shape.symbolic`. `where c t 0 + where c 0 f` becomes
     `where c t f` for integers and booleans only: at `t = -0.` the sum is
@@ -704,8 +701,7 @@ multi-device is out of scope, see README.
     `x + x` is still `x * 2`, which is exact, and `(x * -1) * y` is
     `(x * y) * -1`, since a negation commutes with rounding. tinygrad
     restricts these rules to integers too, but not the two stage fold of a
-    product or a maximum, nor `x + x * -1`, which it makes `x * 0`, `-0.` at
-    `x = -1.` where the sum is `+0.`. Its check that an intermediate does not
+    product or a maximum. Its check that an intermediate does not
     overflow (`no_overflow`) holds wherever tolk would check it, since the
     bounds of a committed integer wrap (`Ops.at_width`), so tolk makes none.
   - **Maxima.** tinygrad: `uop/symbolic.py` `symbolic`. tolk:
@@ -725,9 +721,7 @@ multi-device is out of scope, see README.
     whenever the reciprocal does. A float half-integer power selects `+0.`
     at `-0.` and `+inf` at `-inf`, where `sqrt` gives `-0.` and NaN.
     `c ** x` goes to `xpow` for `c = inf`, since `exp2 (0 * log2 inf)` is
-    NaN. `1 ** x` is `1` of the power's type at every `x`, NaN included, as
-    IEEE's `pow (1, x)` is; tinygrad does not fold it, and leaves a float `x`
-    to `exp2 (x * 0)`, NaN at an infinity.
+    NaN.
   - **Simplify's reductions.** tinygrad: `codegen/simplify.py`
     `pm_reduce_collapse` (`sum_between`, a parameter lifted out of a sum, a
     product by a boolean cast). tolk: `Simplify.sum_between`,
@@ -1404,40 +1398,19 @@ its dispatch packets (D146).
 An NV launch read its local memory size from a word of the device. rig's NV
 driver sizes local memory as it loads a function (D146).
 
-## D52. A -0. fill or alternative is not +0.
+## D52. A -0. alternative of an fnuz load stays a selection
 
-A selection or a pad by `-0.` keeps `-0.`: tinygrad's tests for 0 take
-`-0. == 0` as true.
-
-### A selection of -0. stays off a gated load
-
-- **tinygrad:** `uop/symbolic.py` `pm_move_where_on_load`, whose pattern
-  constant `0` matches `-0.`.
-- **tolk:** `Symbolic.pm_move_where_on_load`.
-- **Differs:** a selection between a load and `-0.` stays a selection.
-  tinygrad moves its condition into the load's gate, and a gated load reads
-  `+0.` where its gate fails, so a pad of `-0.`, lowered as a selection of
-  `-0.` off the padded load, computes `+0.` on the padding.
-- **Reason:** (b). `Nx.pad` fills with the value given, `-0.` included, and
-  rune's compiled pad must compute eager nx's bits.
-- **Pinned by:** the `Codegen` suite (`test/codegen/codegen`): `signed zeros ›
-  a pad with -0. fill computes -0.` and `› a pad and a selection
-  of signed zeros keep the interpreter's bits`; in rune, `Lower › padded loads
-  give eager's bits`, whose examples fill with `-0.`.
-
-### A pad by -0. fills its padding with -0. (D155)
-
-- **tinygrad:** `mixin/op.py` `_pad_constant` and `pad_to`, which return the
-  plain pad when `value == 0`, true of `-0.`.
-- **tolk:** `Shape.is_zero`, used by `Shape.pad` and `Shape.pad_to`.
-- **Differs:** a fill is left to the pad's own zeros only when its bits are
-  all zero. A `-0.` fill takes the selection off the padded mask, so the
-  padding holds `-0.` where tinygrad's holds `+0.`.
-- **Reason:** (b). nx's `pad` fills with the value given, `-0.` included, and
-  rune lowers a padded load (rune's `Lower.padded`) through `Shape.pad` with
-  that fill, so its compiled pad must compute eager nx's bits.
-- **Pinned by:** the `Codegen` suite (`test/codegen/codegen`): `signed zeros ›
-  Shape.pad by -0. computes -0. on the padding`.
+- **tinygrad:** `uop/symbolic.py` `where_on_load`, which moves a selection's
+  condition into the load's gate when its alternative is a positive zero of
+  the selection's type (`DType.is_pos_zero`). A gated load reads `+0.` where
+  its gate fails. `-0.` of an fnuz type, which has no `-0.`, is `+0.`.
+- **tolk:** `Symbolic.pm_move_where_on_load`, which keeps the selection when
+  its alternative is the literal `-0.`, whatever the type.
+- **Differs:** a selection between a load of an fnuz type and `-0.` stays a
+  selection, where tinygrad moves its condition into the gate. Both give `+0.`
+  where the condition fails: the graphs differ, the values do not.
+- **Reason:** none.
+- **Pinned by:** none: values agree.
 
 ## D54. Storage says what it knows of where it starts within 16 bytes
 
@@ -2771,10 +2744,10 @@ host's accumulators in its vector registers.
 ## D93. The where-closure rule leaves loads alone, and its slice queries walk no more than they need
 
 - **tinygrad:** `uop/symbolic.py` (`fold_where_closure`, which asks
-  whether the condition is in `t.bool_slice` or `f.bool_slice`, and whether
-  the condition or a branch reaches an `INDEX`); `uop/ops.py`
-  (`_bool_slice`, a `recursive_property`) and `backward_slice` (a
-  `cached_property`, and `op_in_backward_slice_with_self`, which walks it);
+  whether the condition or a branch reaches an `INDEX`, then substitutes the
+  condition in each branch and keeps the selection if neither changes);
+  `uop/ops.py` (`op_in_backward_slice_with_self`, a walk of the slice that
+  stops at the first match);
   `codegen/late/coalesce.py` (`memory_coalescing`, which addresses a
   load of several elements by a `SHRINK` of the buffer).
 - **tolk:** `Shape.fold_where_closure`, `Ops.reaches`, `Ops.ops_reached` and
@@ -2785,16 +2758,15 @@ host's accumulators in its vector registers.
     address memory coalescing made a SHRINK, valid included, and a register's
     read, the load of a reduction's accumulator. The goldens do not change;
   - the condition: the rule asks whether `t` or `f` reaches the condition, a
-    scalar boolean, with `Ops.reaches`: a walk from the branch that enters no
-    node built before the condition. `Ops.bool_slice` is gone. The search
-    runs last, after the INDEX and load gate, where tinygrad's lookup runs
-    first: a branch that reaches an INDEX
-    or a LOAD is rejected without a walk;
+    scalar boolean, with `Ops.reaches`, a walk from the branch that enters no
+    node built before the condition, after the INDEX and load gate, and
+    substitutes only if one does. tinygrad substitutes without asking, and
+    compares;
   - the gate's sets: each node keeps, as a property filled from its sources,
     the set of the operations of itself and of the nodes it reaches outside
     call bodies; a node whose set is a source's shares it.
-    `op_in_backward_slice_with_self` reads that set and builds no
-    `backward_slice`.
+    `op_in_backward_slice_with_self` reads that set, where tinygrad walks the
+    slice on each call.
 
   But for loads, the rule folds the same selections, and the answers are
   the same.
@@ -3413,9 +3385,8 @@ held only on another machine is no reason.
   rig's program (D146) that reads the flag before each trip and runs the calls
   while it holds, its trip in a word of the run's ints, which a call's scalar
   argument reads too (D140). A range of one trip around a call folds to a
-  constant, which `Shape.symbolic` drops from the end, so the call runs once;
-  tinygrad deleted that rule (07efd3877), since its ends close only a kernel's
-  ranges (`codegen/simplify.py` `flatten_range`).
+  constant, which `Shape.symbolic_simple` drops from the end, as tinygrad's
+  `symbolic_simple` does, so the call runs once.
 - **Reason:** (b). rune's `Rune.iterate` under `Rune.jit` stages a loop that
   stops on a condition of its carry as one body compiled once, which no
   schedule tinygrad makes can run.
@@ -4298,8 +4269,10 @@ supports Windows: `Cstyle.clang_lang` keeps the empty `abi` and plain
 
 ## D155. Withdrawn
 
-A pad by `-0.` filled its padding with `-0.`; merged into D52, which holds its
-rule, its reason and its pins.
+A pad by `-0.` filled its padding with `-0.`; merged into D52, then
+withdrawn: tinygrad's `mixin/op.py` `_pad_constant` and `pad_to` leave a fill
+to the pad's own zeros only when it is a positive zero, as `Shape.pad` and
+`Shape.pad_to` do.
 
 ## D156. Withdrawn
 
@@ -7708,40 +7681,36 @@ rule, its reason and its pins.
   over states › stores crossed into two buffers write both`; rune's `Jit_devices
   › assemblies give eager's bits › crossed assemblies of computed pieces`.
 
-## D331. A reduce of one trip or none, and a range of no trip, compile
+## D331. A reduce of no trip, and a range of no trip, compile
 
-- **tinygrad:** `codegen/simplify.py` `reduce_unparented` (asserts that
-  every source of a reduce past its value is a range, where
-  `uop/symbolic.py` `symbolic` folds a range of one trip to a constant) and
-  `merge_ranges` (merges a range of size 0 into a range of the size it has,
-  the same node, and substitutes its quotient for it);
-  `codegen/opt/heuristic.py` `hand_coded_optimizations` (optimises a kernel
-  that runs no trip of a range as any other).
-- **tolk:** `Simplify.pm_reduce_unparented`, `Simplify.pm_simplify_ranges`
-  and `Heuristic.hand_coded_optimizations`.
-- **Differs:** a constant source of a reduce, a range of one trip folded,
-  binds nothing, and the reduce drops it, a typed integer's constant (a
-  cast of one) too: a sum over one trip is its one value. Two ranges merge
-  only into a range other than the first, so a first range of no trip stays
-  whole. A kernel holding a range of no trip takes no hand-coded
-  optimisation, since it does no work along that range to share among
-  lanes or threads: an unoptimised one writes the same values, a sum over no
-  trip its identity.
+- **tinygrad:** `codegen/simplify.py` `reduce_unparented` (asserts that every
+  source of a reduce past its value is a range) and `merge_ranges` (merges a
+  range of size 0 into a range of the size it has, the same node, and
+  substitutes its quotient for it); `codegen/opt/heuristic.py`
+  `hand_coded_optimizations` (optimises a kernel that runs no trip of a range
+  as any other).
+- **tolk:** `Simplify.reduce_unparented`, `Simplify.pm_simplify_ranges` and
+  `Heuristic.hand_coded_optimizations`.
+- **Differs:** two ranges merge only into a range other than the first, so a
+  first range of no trip stays whole. A kernel holding a range of no trip
+  takes no hand-coded optimisation, since it does no work along that range to
+  share among lanes or threads: an unoptimised one writes the same values, a
+  sum over no trip its identity. `Simplify.reduce_unparented` drops a constant
+  source of a reduce, a range of one trip folded, where tinygrad's asserts;
+  `Shape.symbolic_simple` drops such a source first in both, so they differ
+  only on a reduce rewritten without it.
 - **Reason:** (e): tinygrad raises on kernels built by hand that compute a
-  value. `out[i, j] = Σ_k a[i, k] b[k, j]` over one `k` raises "some
-  reduce srcs aren't ranges", with or without optimisations; over no row
-  `i`, `graph_rewrite` stalls, its substitution reaching itself; over no
-  `k`, the heuristic's upcast of `j` by 4 merges loads of `b`, which holds
-  no element, into a vector past its end ("invalid shrink"). tolk raised
-  the same, and on CUDA its streamed product found no contracted range, and
-  on the host over no column an upcast of rows put two lanes' stores at one
-  address ("attempting multiple stores").
+  value. `out[i, j] = Σ_k a[i, k] b[k, j]` over no row `i`, `graph_rewrite`
+  stalls, its substitution reaching itself; over no `k`, the heuristic's
+  upcast of `j` by 4 merges loads of `b`, which holds no element, into a
+  vector past its end ("invalid shrink"). tolk raised the same, and on CUDA
+  its streamed product found no contracted range, and on the host over no
+  column an upcast of rows put two lanes' stores at one address ("attempting
+  multiple stores"). The drop of a constant source has none.
 - **Pinned by:** the Codegen suite's `kernels of few trips › on the host,
   write what they compute node by node` and `› on CUDA, ...`, against the
   interpreter, with and without the heuristic, their indices in the weak
-  integer or `Int32`; the Simplify suite's
-  `pm_reduce_simplify › a sum over a range of size 1 is its value where it
-  is 0, of` (the weak integer and each typed one).
+  integer or `Int32`.
 
 ## D332. A call's arguments lose their indices once ranges are applied
 
@@ -11451,3 +11420,41 @@ D466.
   or None where it does not show them › a call of code that states its writes`
   and `reads_storage_written holds of an argument only read, whose storage
   another writes`; rune's `Linalg › inside › a routine over its own operand`.
+
+## D517. A fold of a value ordered after effects keeps them
+
+- **tinygrad:** `uop/symbolic.py` `symbolic_simple`, which has no rule
+  lifting an `AFTER` out of an operation's sources since `lift_value_after`
+  was deleted; `test/runtime/test_effect.py::TestEffectRetention`
+  `test_fold_keeps_each_operand_effect_once` and
+  `test_fold_keeps_effect_on_unloaded_value`, both marked `expectedFailure`
+  ("a fold of a value drops the effects it reached").
+- **tolk:** `Shape.lift_value_after`, the first rule of
+  `Shape.symbolic_simple`.
+- **Differs:** a scalar computed from values ordered after effects is
+  computed from the values, after the effects, so a fold of the computation
+  keeps them, each once. `B[0] = (A[0] + 1).after(A[1] = 7) * 0` stores 7
+  into `A[1]`, where tinygrad folds the product to 0 and drops the store. A
+  selection of an invalid value stays as it is.
+- **Reason:** (e): tinygrad's fold drops a store the program makes, and the
+  storage keeps the value it held.
+- **Pinned by:** the Codegen suite's `hand-written kernels on the host ›
+  folds keep each operand's store, once` and `› a fold keeps the store a
+  value is ordered after`, against the stores they state.
+
+## D518. A bitcast of a byte to a boolean folds only for 0 and 1
+
+- **tinygrad:** `uop/symbolic.py` `fold_bitcast`, and `dtype.py` `bitcast`,
+  which reads a byte as a boolean with `bool`, so a constant byte 2 bitcast
+  to a boolean folds to `True`.
+- **tolk:** `Shape.loses_byte`, used by `Shape.fold_bitcast` and by
+  `Shape.sym_infer`'s evaluation.
+- **Differs:** a bitcast to a boolean of a constant whose byte is neither 0
+  nor 1 stays, and `sym_infer` refuses one of a variable: a boolean holds
+  whether its byte is zero, and a bitcast back reads the byte, which no
+  boolean constant holds.
+- **Reason:** (e): folded, `bitcast (bitcast 2 bool) uint8` computes 1 where
+  the program reads back 2.
+- **Pinned by:** the Shape suite's `symbolic_simple › casts › a bitcast to a
+  boolean of a byte neither 0 nor 1 stays` and `sym_infer › a bitcast to a
+  boolean of a byte neither 0 nor 1 is rejected`.

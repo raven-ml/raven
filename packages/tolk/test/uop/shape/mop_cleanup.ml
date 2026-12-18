@@ -253,13 +253,6 @@ let has outer inner u =
     (fun n -> Ops.op n = outer && Ops.op (Ops.nth n 0) = inner)
     (Ops.toposort ~calls:Skip u)
 
-let reshapes_to_its_source u =
-  List.exists
-    (fun n ->
-      Ops.op n = Op.Reshape
-      && List.equal Shape.Sint.equal (Shape.shape n) (Shape.shape (Ops.nth n 0)))
-    (Ops.toposort ~calls:Skip u)
-
 (* One chain for each rule and each starting shape the law covers. *)
 let named_chains =
   [
@@ -277,7 +270,6 @@ let keeps_the_elements c =
   cover "a shrink of a shrink" (has Op.Shrink Op.Shrink u);
   cover "a reshape of a reshape" (has Op.Reshape Op.Reshape u);
   cover "a permutation of a permutation" (has Op.Permute Op.Permute u);
-  cover "a reshape to its source's shape" (reshapes_to_its_source u);
   cover "an axis of no element" (List.mem 0 c.start);
   cover "an axis of one element" (List.mem 1 c.start);
   equal

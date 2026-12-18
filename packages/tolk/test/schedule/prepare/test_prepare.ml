@@ -290,7 +290,7 @@ let reads_what_it_moves (shape, ms) =
 let padded =
   [
     ( "a reshape to an axis of one element",
-      ([ 1 ], [ Ops.Reshape (ints [ 1 ]); Pad [ (Int 0, Int 2) ] ]),
+      ([ 1; 1 ], [ Ops.Reshape (ints [ 1 ]); Pad [ (Int 0, Int 2) ] ]),
       `Zero,
       (0, `Below 1) );
     ( "an expand that drops the leading index",

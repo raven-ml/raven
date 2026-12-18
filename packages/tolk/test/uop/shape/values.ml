@@ -122,6 +122,10 @@ let shapes =
           rejects (fun () ->
               Shape.shape
                 (Ops.bitcast (Shape.param ~shape:(ints [ 3 ]) 0 Int8) Int32)));
+      test "a bitcast of a scalar to a type of another size is rejected"
+        (fun () ->
+          rejects (fun () ->
+              Shape.shape (Ops.bitcast (Shape.param 0 Int32) Int64)));
       test "binary code is a vector of its bytes" (fun () ->
           let bin = Ops.v ~arg:(Bytes "code") Op.Binary in
           equal dtype Uint8 (Ops.dtype bin);
@@ -177,19 +181,12 @@ let shapes =
               Ops.copy_to_device p "CUDA";
               Ops.v ~src:[ p ] Op.Detach;
               Ops.v ~src:[ p ] Op.Contiguous_backward;
-              Ops.v ~src:[ p ] Op.Noop;
             ]);
-      test "a reshape of a no-op has its argument's shape" (fun () ->
-          equal shape
-            (ints [ 2; 3 ])
-            (Shape.shape
-               (Ops.v
-                  ~src:
-                    [
-                      Ops.v Op.Noop;
-                      Ops.v ~src:[ Ops.int 2; Ops.int 3 ] Op.Stack;
-                    ]
-                  Op.Reshape)));
+      test "a no-op has no shape, nor a movement of it" (fun () ->
+          let noop = Ops.v ~src:[ Ops.int 1 ] Op.Noop in
+          is_none (Shape.shape_opt noop);
+          rejects (fun () ->
+              Shape.shape (Ops.v ~src:[ noop; Ops.int 1 ] Op.Reshape)));
       test "a movement of a node without a shape is rejected" (fun () ->
           rejects (fun () ->
               Shape.shape (Ops.v ~src:[ Ops.sink []; Ops.int 1 ] Op.Expand)));

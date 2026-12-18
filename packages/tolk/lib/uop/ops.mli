@@ -847,8 +847,9 @@ val load : t -> t list -> t
 (** [load p rest] is the {!Op.Load} through [p]. *)
 
 val store : ?gate:t -> t -> t -> t
-(** [store p x] is the {!Op.Store} of [x] through [p], guarded by [gate]. A
-    tensor graph that stores through a broadcast is refused when it is prepared
+(** [store p x] is the {!Op.Store} of [x] through [p], guarded by [gate], with
+    [x] as it is; {!Shape.store} first broadcasts [x] to [p]'s shape. A tensor
+    graph that stores through a broadcast is refused when it is prepared
     ({!Prepare.prepare_rangeify}). Outside a kernel, {!after} says which state
     of its storage a store is over. A store through a bitcast to a type of
     another size writes the bytes it views. Unless that bitcast is the outermost

@@ -1,0 +1,6 @@
+0 Ops.CONST dtypes.weakint [] 8
+1 Ops.CONST dtypes.weakint [] 4
+2 Ops.CAST dtypes.i32 [1] dtypes.i32
+3 Ops.DIV dtypes.i32 [0, 2]
+4 Ops.SINK dtypes.void [3, 3]
+

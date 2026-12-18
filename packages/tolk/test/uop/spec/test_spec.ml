@@ -221,11 +221,17 @@ let gate_changes_nothing a =
         (judge Spec.shared (store buf idx))
         (judge Spec.shared (store ~gate:(flag "g") buf idx)))
 
-(* A shrink of [size] elements of storage of [n], from a start whose bounds are
-   [lo] and [hi]: the start is a variable, so the shrink stays. *)
+(* A shrink node as it is given, which building it through [Shape.shrink] would
+   drop where it keeps every element, or refuse where its bounds do not fit. *)
+let raw_shrink buf bounds =
+  let arg = function [ x ] -> x | xs -> Ops.v Op.Stack ~src:xs in
+  Ops.v Op.Shrink
+    ~src:[ buf; arg (List.map fst bounds); arg (List.map snd bounds) ]
+
+(* A shrink of [size] elements of storage of [n], from a variable start whose
+   bounds are [lo] and [hi]. *)
 let shrink_of (lo, hi, size, n) =
-  let s = var "s" lo hi in
-  Shape.shrink (buffer n) [ Some (Sym s, Sym Ops.O.(s + int size)) ]
+  raw_shrink (buffer n) [ (var "s" lo hi, Ops.int size) ]
 
 let gen_shrink =
   Gen.(
@@ -342,7 +348,8 @@ let shared =
       test "with check_oob, refuses a shrink of more axes than its source"
         (fun () ->
           let view =
-            Shape.mop (buffer 4) (Shrink [ (Int 0, Int 2); (Int 0, Int 2) ])
+            raw_shrink (buffer 4)
+              [ (Ops.int 0, Ops.int 2); (Ops.int 0, Ops.int 2) ]
           in
           equal verdict (Some false)
             (checking_bounds (fun () -> judge Spec.shared (Ops.load view []))));

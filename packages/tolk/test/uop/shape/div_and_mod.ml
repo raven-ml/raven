@@ -201,7 +201,6 @@ let recorded_tests =
     "test_div_drop_small_terms";
     "test_div_into_mod";
     "test_div_min_max";
-    "test_div_mod_recombine";
     "test_div_mod_recombine_3level";
     "test_div_mod_recombine_after_asymmetric_fold";
     "test_div_mod_recombine_after_nesting";
@@ -296,6 +295,7 @@ let recorded_tests =
     "test_range_split_on_mod";
     "test_reshape_index_roundtrip";
     "test_resnet_half";
+    "test_rfloordiv";
     "test_sum_div_big_const";
     "test_sum_div_complex1";
     "test_sum_div_complex2";
@@ -318,6 +318,7 @@ let recorded_tests =
     "test_times_2_plus_3_div_4";
     "test_times_2_plus_3_div_4_mod_4";
     "test_times_2_plus_3_mod_4";
+    "test_var_cmp_t2";
   ]
 
 let as_recorded name =

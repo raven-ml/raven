@@ -234,8 +234,12 @@ let build d =
     List.map
       (fun (bs, copy) ->
         if copy then
-          let dst, src = (fst (List.hd bs), fst (List.nth bs 1)) in
-          Shape.store_call buffers.(dst) buffers.(src)
+          let dst = buffers.(fst (List.hd bs))
+          and src = buffers.(fst (List.nth bs 1)) in
+          (* A copy moves the elements both buffers hold. *)
+          let n = min (Shape.max_numel dst) (Shape.max_numel src) in
+          let first b = Shape.shrink b [ Some (Int 0, Int n) ] in
+          Shape.store_call (first dst) (first src)
         else call (List.map arg bs))
       d.calls
   in

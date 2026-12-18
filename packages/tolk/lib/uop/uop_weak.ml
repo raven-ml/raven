@@ -55,10 +55,6 @@ let in_integers u operands widths dt =
    are numbers. *)
 let values u = List.filteri (fun i _ -> not (is_number u i)) (src u)
 
-(* [derived_dtype u src] is the committed type [u] commits its sources [src] at,
-   their meet, if [u] derives a committed type from them. *)
-let derived_dtype u src = Option.map fst (derived_dtypes u src)
-
 (* Committing at a peer or a cast *)
 
 (* The decompositions and float emulation commit bare constants at a type

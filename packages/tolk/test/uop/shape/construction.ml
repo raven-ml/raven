@@ -429,6 +429,32 @@ let movement =
           equal uops [ s; s ] [ Shape.mop s (Pad []); Shape.mop s (Shrink []) ];
           rejects (fun () -> Shape.mop p (Pad []));
           rejects (fun () -> Shape.mop p (Shrink [])));
+      cases "mop of a movement that changes nothing is its source" ~id:fst
+        (let every : (Ops.sint * Ops.sint) list =
+           [ (Int 0, Int 2); (Int 0, Int 3); (Int 0, Int 4) ]
+         in
+         [
+           ("the identity permutation", Ops.Permute [ 0; 1; 2 ]);
+           ("a reshape to its shape", Reshape (ints [ 2; 3; 4 ]));
+           ("an expand that adds no axes", Expand []);
+           ("a pad of nothing", Pad every);
+           ("a shrink of every element", Shrink every);
+           ( "a shrink from an offset that simplifies to 0",
+             Shrink ((Sym (Ops.int 0), Int 2) :: List.tl every) );
+         ])
+        (fun (_, m) -> equal uop p (Shape.mop p m));
+      test
+        "mop keeps a permutation that moves an axis, and a shrink from an \
+         offset ordered after a store" (fun () ->
+          let b = param [ 1 ] 1 Int32 in
+          let s =
+            Ops.after (Ops.int 0)
+              [ Ops.store (Ops.index b [ Ops.int 0 ]) (Ops.int 7) ]
+          in
+          let moved m = Ops.op (Shape.mop p m) in
+          equal op Op.Permute (moved (Permute [ 2; 0; 1 ]));
+          equal op Op.Shrink
+            (moved (Shrink [ (Sym s, Int 2); (Int 0, Int 3); (Int 0, Int 4) ])));
       test "reshape infers a -1, and raises for two" (fun () ->
           equal shape
             (ints [ 4; 6 ])
@@ -705,6 +731,20 @@ let storage =
       test "a shape of more than max_int elements raises" (fun () ->
           rejects (fun () ->
               Shape.placeholder ~slot:0 [ 1 lsl 32; 1 lsl 32 ] Float32));
+      test
+        "store broadcasts its value to the target, a missing or leading axis \
+         of one included" (fun () ->
+          let target = param [ 2; 3 ] 0 Float32 in
+          let stored x = Ops.nth (Shape.store target x) 1 in
+          List.iter
+            (fun s ->
+              let x = param s 1 Float32 in
+              equal shape (ints [ 2; 3 ]) (Shape.shape (stored x)))
+            [ [ 3 ]; [ 2; 1 ]; [ 1; 2; 3 ]; [ 2; 3 ] ];
+          equal uop
+            (param [ 2; 3 ] 1 Float32)
+            (stored (param [ 2; 3 ] 1 Float32));
+          rejects (fun () -> stored (param [ 3; 2 ] 1 Float32)));
       test "empty and param raise for a weak type" (fun () ->
           rejects (fun () -> Shape.empty ~device:cpu (ints [ 4 ]) Weak_int);
           rejects (fun () -> Shape.param 0 Weak_int));
@@ -988,6 +1028,14 @@ let variables =
       test "variables lists a scalar parameter without a range" (fun () ->
           let s = Shape.param ~addrspace:Alu 0 Int32 in
           equal uops [ s ] (Shape.variables Ops.O.(s + int 1)));
+      test
+        "an extern is a variable that variables list, param_like passes as a \
+         parameter and bind refuses" (fun () ->
+          let e = Ops.replace ~op:Op.Extern n in
+          equal uops [ e ] (holding Shape.is_variable [ e ]);
+          equal uops [ e ] (Shape.variables Ops.O.(e + int 1));
+          equal op Op.Param (Ops.op (Shape.param_like e 2));
+          rejects (fun () -> Shape.bind e (i 3)));
       test "variables of one name are sorted by slot" (fun () ->
           let scalar ?name slot = Shape.param ?name ~addrspace:Alu slot Int32 in
           let s3 = scalar 3 and s1 = scalar 1 in
@@ -1145,6 +1193,10 @@ let calls =
           let v = Ops.O.(arg + float 1.) in
           let out = Shape.call_with_output ~precompile:true v [ v ] in
           equal op Op.Stage (Ops.op (Ops.nth (Ops.nth out 1) 1)));
+      test "a call that names no device is not compiled apart" (fun () ->
+          let v = Ops.O.(param [ 4 ] 0 Float32 + float 1.) in
+          let out = Shape.call_with_output ~precompile:true v [ v ] in
+          equal op Op.Add (Ops.op (Ops.nth (Ops.nth out 1) 1)));
       (let store slot =
          Ops.store
            (Ops.index (param [ 4 ] slot Float32) [ Ops.int 0 ])
@@ -1422,7 +1474,7 @@ let programs =
             Shape.program_info_of_sink (Ops.sink [ write; cast_read ])
           in
           equal (pair (list int) (list int)) ([ 0 ], [ 1 ]) (info.ins, info.outs));
-      test "a load through a cast of a parameter is no access" (fun () ->
+      test "a load through a cast of a parameter reads it" (fun () ->
           let p0 = Shape.param ~shape:(ints [ 4 ]) 0 Uint8
           and p1 = Shape.param ~shape:(ints [ 4 ]) 1 Uint8 in
           let write =
@@ -1432,7 +1484,7 @@ let programs =
             Shape.program_info_of_sink
               (Ops.sink [ write; Ops.load (Ops.cast p0 Int8) [] ])
           in
-          equal (pair (list int) (list int)) ([], [ 1 ]) (info.ins, info.outs));
+          equal (pair (list int) (list int)) ([ 0 ], [ 1 ]) (info.ins, info.outs));
       test "the parameters of a called body are not the program's" (fun () ->
           let p0 = Shape.param ~shape:(ints [ 4 ]) 0 Uint8
           and p5 = Shape.param ~shape:(ints [ 4 ]) 5 Uint8 in

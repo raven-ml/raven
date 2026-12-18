@@ -28,7 +28,6 @@ from tinygrad.dtype import dtypes
 from tinygrad.uop.ops import UOp, Ops
 from tinygrad.uop.divandmod import div_and_mod_symbolic
 import test.null.test_uop_symbolic as symbolic_tests
-import test.null.test_symbolic_failures as failure_tests
 
 DIVMOD = (Ops.DIV, Ops.MOD)
 
@@ -63,15 +62,14 @@ def captured_divmods():
     symbolic_tests.TestSymbolic.check_equal_z3 = lambda *args: None
     UOp.simplify = recording_simplify
     try:
-        for module in (symbolic_tests, failure_tests):
-            for cls in vars(module).values():
-                if not (isinstance(cls, type) and issubclass(cls, unittest.TestCase)): continue
-                for name in sorted(n for n in dir(cls) if n.startswith("test")):
-                    if name in ran: continue  # test_symbolic_failures repeats test_fuzz_failure1
-                    ran.add(name)
-                    current[0] = name
-                    try: getattr(cls(name), name)()
-                    except Exception: pass  # an assertion of the whole rule set: the expressions are recorded
+        for cls in vars(symbolic_tests).values():
+            if not (isinstance(cls, type) and issubclass(cls, unittest.TestCase)): continue
+            for name in sorted(n for n in dir(cls) if n.startswith("test")):
+                if name in ran: continue  # a golden is named after its test, so the first of a name holds it
+                ran.add(name)
+                current[0] = name
+                try: getattr(cls(name), name)()
+                except Exception: pass  # an assertion of the whole rule set: the expressions are recorded
     finally:
         UOp.simplify, symbolic_tests.graph_rewrite = simplify, rewrite
     return by_test

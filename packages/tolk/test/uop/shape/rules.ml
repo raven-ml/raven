@@ -880,9 +880,6 @@ let casts =
             int32 0x3f80_0000 );
         ]
         folds;
-      test "a bitcast of a constant to another width stays" (fun () ->
-          let widened = Ops.bitcast (int32 1) Int64 in
-          folds_to widened widened);
       (* A boolean is true where its byte is not zero, and a bitcast back reads
          the byte, which no boolean constant holds. *)
       test "a bitcast to a boolean of a byte neither 0 nor 1 stays" (fun () ->
@@ -1281,23 +1278,32 @@ let bounds =
   let s = var ~dtype:Int32 "s" (-10) 10 in
   group "bounds"
     [
-      cases "a node whose bounds are equal is that constant" ~id
+      cases
+        "symbolic_simple folds a node whose bounds are equal to that constant"
+        ~id
         [
           ("a < 9", Ops.O.(a < int 9), Ops.bool true);
           ("a < 0", Ops.O.(a < int 0), Ops.bool false);
-          ("a <> 9", Ops.O.(a <> int 9), Ops.bool true);
           ("a // 9", Ops.O.(a // int 9), Ops.int 0);
           (* 10 to 14 divided by 5 is 2 *)
           ("[10, 14] // 5", Ops.O.(var "v" 10 14 // int 5), Ops.int 2);
-          (* a multiple of 4 is 0 modulo 2 *)
-          ("4a % 2", Ops.O.(a * int 4 % int 2), Ops.int 0);
           ("a variable of one value", var "one" 1 1, Ops.int 1);
+          ( "an extern of one value",
+            Ops.replace ~op:Op.Extern (var "e" 3 3),
+            Ops.int 3 );
           ( "a hardware index of one value",
             Ops.special (Int 1) "gidx0",
             Ops.int 0 );
           ( "a range of one value",
             Ops.range ~axis_type:Weak (Int 1) [ 0 ],
             Ops.int 0 );
+        ]
+        folds;
+      cases "a node whose bounds are equal is that constant" ~id
+        [
+          ("a <> 9", Ops.O.(a <> int 9), Ops.bool true);
+          (* a multiple of 4 is 0 modulo 2 *)
+          ("4a % 2", Ops.O.(a * int 4 % int 2), Ops.int 0);
           ( "an after of one value",
             Ops.after (var "k" 2 2) [ Ops.v Op.Noop ],
             Ops.int 2 );
@@ -1528,10 +1534,14 @@ let ordering =
       test
         "an after waits on a reduction's source, with the reduction's ranges \
          ended" (fun () ->
-          let value = Ops.cast r0 Dtype.Float32 in
+          let value = Ops.load (Ops.index buf [ r0 ]) [] in
           by_symbolic
             (Ops.after f [ Ops.reduce value Op.Add [ r0 ] ])
-            (Ops.after f [ Ops.end_ (Ops.after (Ops.v Op.Noop) [ r0 ]) [ r0 ] ]));
+            (Ops.after f
+               [ Ops.end_ (Ops.after (Ops.v Op.Noop) [ value ]) [ r0 ] ]));
+      test "an end of ranges nothing after it reads is no wait" (fun () ->
+          let value = Ops.cast r0 Dtype.Float32 in
+          by_symbolic (Ops.after f [ Ops.reduce value Op.Add [ r0 ] ]) f);
       test "an after waits on the sources of any other node" (fun () ->
           by_symbolic
             (Ops.after f [ Ops.O.(g + float 1.); store ])
@@ -1544,11 +1554,18 @@ let ordering =
           ( "beside another range",
             Ops.end_ store [ r0; Ops.range ~axis_type:Weak (Int 1) [ 1 ] ],
             Ops.end_ store [ r0 ] );
-          ( "alone, so the end is its value",
-            Ops.end_ store [ Ops.range ~axis_type:Weak (Int 1) [ 1 ] ],
-            store );
+          ( "of a reduction",
+            Ops.reduce
+              (Ops.cast r0 Dtype.Float32)
+              Op.Add
+              [ r0; Ops.range ~axis_type:Weak (Int 1) [ 1 ] ],
+            Ops.reduce (Ops.cast r0 Dtype.Float32) Op.Add [ r0 ] );
         ]
-        simplifies;
+        folds;
+      test "an end of ranges that all became constants is its value" (fun () ->
+          by_symbolic
+            (Ops.end_ store [ Ops.range ~axis_type:Weak (Int 1) [ 1 ] ])
+            store);
       test "a backedge keeps a constant condition" (fun () ->
           stays_under_symbolic
             (Ops.backedge store ~loop:(Ops.loop 3) ~cond:(Ops.bool false)));
@@ -1695,21 +1712,18 @@ let weak_constants =
             (holding
                (fun src -> Shape.unchanged src Ops.O.(a + b))
                [ [ a; b ]; [ b; a ]; [ a ]; [ a; b; a ] ]));
-      cases "derived_dtypes is the operands' meet and the node's type" ~id
+      cases "derived_dtype is the operands' meet" ~id
         [
           ( "an int32 and a weak operand",
             (Ops.O.(x + int 1), [ x; Ops.int 1 ]),
-            Some (Dtype.Int32, Dtype.Int32) );
+            Some Dtype.Int32 );
           ( "a comparison of int32",
             (Ops.O.(x < int 1), [ x; Ops.int 1 ]),
-            Some (Dtype.Int32, Dtype.Bool) );
+            Some Dtype.Int32 );
           ("weak operands", (Ops.O.(a + b), [ a; b ]), None);
         ]
         (fun (_, (u, src), expected) ->
-          equal
-            (option (pair Dtypes.dtype Dtypes.dtype))
-            expected
-            (Shape.derived_dtypes u src));
+          equal (option Dtypes.dtype) expected (Shape.derived_dtype u src));
       uncasts_as_goldens;
       (* Uncasting a committed constant reads it at its width, where tinygrad
          keeps the literal unwrapped. *)

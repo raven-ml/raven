@@ -201,11 +201,6 @@ let compute_marg u =
 
 let marg u = memoized_movement ~compute:compute_marg u
 
-let marg_shape u =
-  match marg u with
-  | Reshape s | Expand s -> s
-  | _ -> invalid_argf "%s has no shape argument" (Op.name (op u))
-
 let broadcast_axes src out =
   let nleft = List.length out - List.length src in
   if nleft < 0 then
@@ -232,11 +227,9 @@ and compute_shape u : sint list option =
   let src0 () = first (op u) (src u) in
   match op u with
   | Op.If | Op.Barrier | Op.Sink | Op.Endif | Op.Backedge | Op.Linear
-  | Op.Program | Op.Source ->
+  | Op.Program | Op.Source | Op.Noop ->
       None
   | Op.Native -> ( match src u with s :: _ -> shape_opt s | [] -> Some [])
-  | Op.Reshape when (op (src0 ())) = Op.Noop -> Some (marg_shape u)
-  | Op.Noop -> ( match src u with s :: _ -> shape_opt s | [] -> None)
   | Op.Index ->
       let buf = src0 () and idxs = List.drop 1 (src u) in
       Some
@@ -275,23 +268,22 @@ and compute_shape u : sint list option =
   | Op.Store | Op.End | Op.Call ->
       shape_opt (src0 ())
   | Op.Bitcast -> (
+      let out_sz = Dtype.itemsize (dtype u)
+      and in_sz = Dtype.itemsize (dtype (src0 ())) in
       match shape_opt (src0 ()) with
       | None -> None
-      | Some [] -> Some []
+      | Some ps when out_sz = in_sz -> Some ps
+      | Some [] -> invalid_arg "a bitcast of a scalar cannot change its size"
       | Some ps ->
-          let out_sz = Dtype.itemsize (dtype u)
-          and in_sz = Dtype.itemsize (dtype (src0 ())) in
-          if out_sz = in_sz then Some ps
-          else
-            let n = List.length ps in
-            let last = List.nth ps (n - 1) in
-            (match last with
-            | Int l when l * in_sz mod out_sz <> 0 ->
-                invalid_argf "a bitcast cannot resize an axis of %d" l
-            | _ -> ());
-            Some
-              (List.take (n - 1) ps
-              @ [ ssimplify_sint Sint.(last * Int in_sz // Int out_sz) ]))
+          let n = List.length ps in
+          let last = List.nth ps (n - 1) in
+          (match last with
+          | Int l when l * in_sz mod out_sz <> 0 ->
+              invalid_argf "a bitcast cannot resize an axis of %d" l
+          | _ -> ());
+          Some
+            (List.take (n - 1) ps
+            @ [ ssimplify_sint Sint.(last * Int in_sz // Int out_sz) ]))
   | op when Op.Set.mem op Op.Set.movement || op = Op.Reduce ->
       let ps =
         match shape_opt (src0 ()) with
@@ -352,7 +344,7 @@ and movement_shape u ps =
   | _ -> (
       match marg u with
       | Reshape s ->
-          if not (List.for_all (fun x -> Sint.truth Sint.(x >= Int 0)) s) then
+          if not (List.for_all (fun x -> ok Sint.(x >= Int 0)) s) then
             invalid_argf "a shape cannot hold negative sizes: %s" (repr_shape s);
           if Sint.resolve ~default:false Sint.(prod ps <> prod s) then
             invalid_argf "cannot reshape %s to %s" (repr_shape ps)
@@ -404,25 +396,33 @@ let shape_to_shape_arg (arg : sint list) =
     src;
   match src with [ x ] -> x | src -> v Op.Stack ~src
 
+(* A movement that changes nothing is its source: the identity permutation, and
+   a reshape, expansion, pad or shrink that keeps the shape, the last two at
+   offsets that simplify to 0. An offset that stays symbolic, as one ordered
+   after a store, keeps its movement, and the effects it waits on. *)
 let mop u (m : movement) =
-  let simplified args =
-    (src (simplify (sink (List.map shape_to_shape_arg args))))
+  let moved o args =
+    v o ~src:(u :: src (simplify (sink (List.map shape_to_shape_arg args))))
   in
-  let scalar_noop () =
-    if not (List.is_empty (shape u)) then
-      invalid_arg "an empty pad or shrink needs a scalar";
-    u
+  let bounded o b = moved o [ List.map fst b; List.map snd b ] in
+  let drop_noop ret =
+    let at_zero = List.for_all (fun (o, _) -> Sint.equal o (Int 0)) in
+    let offsets_zero =
+      match marg ret with Pad b | Shrink b -> at_zero b | _ -> true
+    in
+    if equal_shape (shape ret) (shape u) && offsets_zero then u else ret
   in
   match m with
-  | Expand [] -> u
-  | Pad [] | Shrink [] -> scalar_noop ()
-  | Reshape s -> v Op.Reshape ~src:(u :: simplified [ s ])
-  | Expand s -> v Op.Expand ~src:(u :: simplified [ s ])
-  | Pad b -> v Op.Pad ~src:(u :: simplified [ List.map fst b; List.map snd b ])
-  | Shrink b ->
-      v Op.Shrink ~src:(u :: simplified [ List.map fst b; List.map snd b ])
-  | Permute l ->
-      v Op.Permute ~src:(u :: simplified [ List.map (fun i -> Int i) l ])
+  | Pad [] | Shrink [] ->
+      if not (List.is_empty (shape u)) then
+        invalid_arg "an empty pad or shrink needs a scalar";
+      u
+  | Permute l when l = List.init (ndim u) Fun.id -> u
+  | Permute l -> moved Op.Permute [ List.map (fun i -> Int i) l ]
+  | Reshape s -> drop_noop (moved Op.Reshape [ s ])
+  | Expand s -> drop_noop (moved Op.Expand [ s ])
+  | Pad b -> drop_noop (bounded Op.Pad b)
+  | Shrink b -> drop_noop (bounded Op.Shrink b)
 
 let resolve_dim ?(extra = 0) u dim =
   let total = ndim u + extra in
@@ -430,9 +430,6 @@ let resolve_dim ?(extra = 0) u dim =
   if dim < -bound || dim > bound - 1 then
     invalid_argf "axis %d is out of range [%d, %d]" dim (-bound) (bound - 1);
   if dim < 0 then dim + total else dim
-
-(* A movement that leaves the shape unchanged is no movement. *)
-let unless_same u ret = if equal_shape (shape ret) (shape u) then u else ret
 
 let reshape u new_shape =
   let old = shape u in
@@ -451,7 +448,7 @@ let reshape u new_shape =
   if Sint.truth Sint.(prod old <> prod new_shape) then
     invalid_argf "cannot reshape %s to %s" (repr_shape old)
       (repr_shape new_shape);
-  unless_same u (mop u (Reshape new_shape))
+  mop u (Reshape new_shape)
 
 let permute u order =
   let order = List.map (resolve_dim u) order in
@@ -459,50 +456,40 @@ let permute u order =
   if List.sort Int.compare order <> List.init n Fun.id then
     invalid_argf "%s is not a permutation"
       (repr_tuple (List.map string_of_int order));
-  if order = List.init n Fun.id then u else mop u (Permute order)
+  mop u (Permute order)
 
-let broadcast_to u new_shape =
+(* Shapes align right, and an axis one shape lacks is a 1. The source's axes of
+   1 that grow are squeezed out, the grown axes expanded in front, and the
+   permutation puts each axis back in place. *)
+let rec broadcast_to u new_shape =
   let old = shape u in
+  let aligned = align_left [ old; new_shape ] in
   if equal_shape old new_shape then u
+  else if List.length old > List.length new_shape then
+    reshape (broadcast_to u (List.nth aligned 1)) new_shape
   else begin
-    if List.length old > List.length new_shape then
-      invalid_argf "cannot broadcast %s to fewer axes, %s" (repr_shape old)
-        (repr_shape new_shape);
-    let aligned = List.hd (align_left [ old; new_shape ]) in
+    let from = List.hd aligned in
     if
       not
         (List.for_all2
            (fun s ns -> equal_sint s ns || equal_sint s (Int 1))
-           aligned new_shape)
+           from new_shape)
     then
       invalid_argf "cannot broadcast %s to %s" (repr_shape old)
         (repr_shape new_shape);
-    let n_left = List.length new_shape - List.length old in
-    let expand_at =
-      List.filter_map
-        (fun i -> if i >= n_left then Some (i - n_left) else None)
-        (broadcast_axes old new_shape)
-    in
+    let expand_at = broadcast_axes old new_shape in
     let kept =
       List.filter
         (fun i -> not (List.mem i expand_at))
-        (List.init (List.length old) Fun.id)
+        (List.init (List.length new_shape) Fun.id)
     in
-    let squeezed = reshape u (List.map (List.nth old) kept) in
+    let squeezed = reshape u (List.map (List.nth from) kept) in
     let expanded =
-      mop squeezed
-        (Expand
-           (List.take n_left new_shape
-           @ List.map (fun i -> List.nth new_shape (n_left + i)) expand_at))
+      mop squeezed (Expand (List.map (List.nth new_shape) expand_at))
     in
-    let index_of x l = Option.get (List.find_index (Int.equal x) l) in
-    permute expanded
-      (List.init n_left Fun.id
-      @ List.init (List.length old) (fun i ->
-          n_left
-          +
-          if List.mem i expand_at then index_of i expand_at
-          else List.length expand_at + index_of i kept))
+    let order = expand_at @ kept in
+    let place i = Option.get (List.find_index (Int.equal i) order) in
+    permute expanded (List.init (List.length order) place)
   end
 
 let expand u new_shape =
@@ -516,42 +503,27 @@ let check_rank u what l =
   if ndim u <> List.length l then
     invalid_argf "%s of %d axes for a node of %d" what (List.length l) (ndim u)
 
-(* A shrink to the same shape is its source unless a start is symbolic: an
-   offset of 0 that waits on effects, as one ordered after a store, would lose
-   them. *)
 let shrink u bounds =
   check_rank u "bounds" bounds;
-  let concrete = function Some (Sym _, _) -> false | _ -> true in
-  (if List.for_all concrete bounds then unless_same u else Fun.id)
-    (mop u
-       (Shrink
-          (List.map2
-             (fun b s ->
-               match b with
-               | Some (lo, hi) -> (lo, Sint.(hi - lo))
-               | None -> (Int 0, s))
-             bounds (shape u))))
+  mop u
+    (Shrink
+       (List.map2
+          (fun b s ->
+            match b with
+            | Some (lo, hi) -> (lo, Sint.(hi - lo))
+            | None -> (Int 0, s))
+          bounds (shape u)))
 
 let shrink_to u new_shape =
   shrink u (List.map (Option.map (fun ns -> (Int 0, ns))) new_shape)
 
 let movement_pad u pads =
   check_rank u "padding" pads;
-  unless_same u
-    (mop u
-       (Pad
-          (List.map2
-             (fun (before, after) s -> (before, Sint.(s + before + after)))
-             pads (shape u))))
-
-(* Whether a fill's bits are all zero, which the padding's own zeros already
-   are: a [-0.] fill is not, as it differs from [+0.] in its sign bit. *)
-let is_zero (c : Dtype.const) =
-  match c with
-  | `Invalid -> false
-  | `Bool b -> not b
-  | `Int n -> Bigint.equal n Bigint.zero
-  | `Float x -> Int64.equal (Int64.bits_of_float x) 0L
+  mop u
+    (Pad
+       (List.map2
+          (fun (before, after) s -> (before, Sint.(s + before + after)))
+          pads (shape u)))
 
 let const_like ?dtype u c =
   let ret = const ?dtype:(Some (Option.value dtype ~default:(Ops.dtype u))) c in
@@ -580,7 +552,12 @@ let pad ?(value = `Int Bigint.zero) u padding =
         List.map (fun (b, a) -> (smax [ b; Int 0 ], smax [ a; Int 0 ])) pads )
   in
   let padded = movement_pad x pads in
-  if is_zero value then padded
+  (* The padding's own zeros are a fill of [+0.] in [u]'s type, and a fill of
+     any zero where nothing is padded; a [-0.] float fill is not. *)
+  let zero =
+    match value with #Dtype.value as v -> Value.(v = of_int 0) | _ -> false
+  in
+  if Dtype.is_pos_zero (dtype u) value || (zero && padded == x) then padded
   else
     where
       (movement_pad (const_like ~dtype:Dtype.Bool x (`Bool true)) pads)
@@ -591,15 +568,14 @@ let pad_to ?(value = `Int Bigint.zero) u new_shape =
     if List.length new_shape <> ndim x then
       invalid_argf "%d sizes for a node of %d axes" (List.length new_shape)
         (ndim x);
-    unless_same x
-      (mop x
-         (Pad
-            (List.map2
-               (fun s ns -> (Int 0, Option.value ns ~default:s))
-               (shape x) new_shape)))
+    mop x
+      (Pad
+         (List.map2
+            (fun s ns -> (Int 0, Option.value ns ~default:s))
+            (shape x) new_shape))
   in
   let ret = to_pad u in
-  if is_zero value || ret == u then ret
+  if ret == u || Dtype.is_pos_zero (dtype u) value then ret
   else
     where
       (to_pad (const_like ~dtype:Dtype.Bool u (`Bool true)))
@@ -833,7 +809,7 @@ let consts ?dtype cs =
   let dtype = match dtype with Some dt -> dt | None -> Dtype.of_consts cs in
   stack (List.map (const ~dtype) cs)
 
-let valid u cond = where cond u (const_like u `Invalid)
+let valid u cond = where cond u invalid
 let vconst_like u c = broadcast (const ~dtype:(dtype u) c) (max_numel u)
 
 let rop u op axes =
@@ -1073,7 +1049,7 @@ let arange ?(start = 0) ?(step = 1) ?dtype stop =
 (* Variables *)
 
 let is_variable u =
-  op u = Op.Param
+  (op u = Op.Param || op u = Op.Extern)
   && (match arg u with
     | Param { vmin_vmax = Some _; addrspace = Dtype.Alu; _ } -> true
     | _ -> false)
@@ -1252,7 +1228,7 @@ let compiled (s : sint) var =
         | Op.Const ->
             let v = as_value (value n) in
             fun _ -> v
-        | Op.Param when addrspace n = Some Dtype.Alu ->
+        | (Op.Param | Op.Extern) when addrspace n = Some Dtype.Alu ->
             let read = var n in
             fun env -> `Int (Bigint.of_int (read env))
         (* an after is its first source: the rest only order it *)
@@ -1287,7 +1263,7 @@ let compiled (s : sint) var =
                   let c = Bigint.to_int z in
                   Some (fun _ -> c)
               | _ -> None)
-          | Op.Param, _ when addrspace n = Some Dtype.Alu ->
+          | (Op.Param | Op.Extern), _ when addrspace n = Some Dtype.Alu ->
               Some (var n)
           | Op.After, x :: _ -> int x
           | Op.Neg, [ x ] ->
@@ -1368,20 +1344,16 @@ let weak u = is_weak (dtype u)
 let is_const u = op u = Op.Const
 let unchanged src u = List.equal ( == ) src (Ops.src u)
 
-(* The committed types [u] commits its sources at: the operands' meet and [u]'s
-   own derived type, [None] if either is weak. *)
-let derived_dtypes u src =
+let derived_dtype u src =
   if not (Op.Set.mem (op u) Op.Set.broadcastable) then None
   else
     let meet = promo_dtype src in
-    if is_weak meet then None
-    else
-      let result = dtype_of (op u) src (arg u) in
-      if is_weak result then None else Some (meet, result)
+    if is_weak meet || is_weak (dtype_of (op u) src (arg u)) then None
+    else Some meet
 
 (* Drop the cast off a committed constant where the consumer derives it anyway,
-   so rules keyed on bare constants keep matching. The drop must change nothing
-   the consumer derives: neither the operands' meet nor the node's own type. *)
+   so rules keyed on bare constants keep matching. The drop must not change the
+   operands' meet, and with it the node's own type. *)
 let uncast_const u =
   (* A weak cast over a constant is not a commit: it is still resolving. The
      literal left is the constant at the width it was committed to, as a machine
@@ -1404,10 +1376,8 @@ let uncast_const u =
   let src = List.map uncast (Ops.src u) in
   if unchanged src u then None
   else
-    match derived_dtypes u src with
-    | Some (meet, result)
-      when Dtype.equal meet (promo_dtype (Ops.src u))
-           && Dtype.equal result (dtype u) ->
+    match derived_dtype u src with
+    | Some meet when Dtype.equal meet (promo_dtype (Ops.src u)) ->
         Some (replace ~src u)
     | _ -> None
 
@@ -1532,26 +1502,43 @@ and fold d =
         uops_no_const factors
     in
     (* fold_divmod_congruence: fold if x is congruent to an expression whose
-       range is within one period of c. A lone term (a binary numerator that
-       crosses one period) or an exact f % c = c // 2 tie tries both signs of
-       the remainder; otherwise the smaller keeps the product small. *)
+       range is within one period of c. Each term takes the remainder r or
+       r - c of the smaller magnitude, keeping the range narrow; both are tried
+       for a lone term, and for the only varying term with r = c / 2 (two such
+       terms span c and never fold). *)
     let congruence () =
       let lone = List.compare_length_with terms 1 = 0 in
-      let choices f =
+      let tie f v = V.(f % c * of_int 2 = c) && V.(vmin v <> vmax v) in
+      let ties = List.filter Fun.id (List.map2 tie factors terms) in
+      let choices f v =
         (* r is in [0, c), so r is the smaller in magnitude iff r <= c - r *)
         let r = V.(f % c) in
-        if V.(r * of_int 2 = c) || lone then [ r; V.(r - c) ]
+        if lone || (tie f v && List.compare_length_with ties 1 = 0) then
+          [ r; V.(r - c) ]
         else [ (if V.(r <= c - r) then r else V.(r - c)) ]
       in
+      (* The range of sum (r * v) + const % c, computed before building it. *)
       let fold rems =
-        let rem =
-          O.(
-            sum (List.map2 (fun r v -> lit r * v) rems terms)
-            + lit V.(const % c))
+        let ends r v =
+          let a = V.(r * vmin v) and b = V.(r * vmax v) in
+          if V.(a <= b) then (a, b) else (b, a)
         in
-        let q = V.(vmin rem // c) in
-        if V.(q <> vmax rem // c) then None
-        else if is_mod then Some O.(rem - lit V.(q * c))
+        let lo, hi =
+          List.fold_left2
+            (fun (lo, hi) r v ->
+              let a, b = ends r v in
+              V.(lo + a, hi + b))
+            V.(const % c, const % c)
+            rems terms
+        in
+        let q = V.(lo // c) in
+        if V.(q <> hi // c) then None
+        else if is_mod then
+          Some
+            O.(
+              sum (List.map2 (fun r v -> lit r * v) rems terms)
+              + lit V.(const % c)
+              - lit V.(q * c))
         else
           let quotient (f, r) v = O.(lit V.((f - r) // c) * v) in
           let quotients =
@@ -1559,7 +1546,7 @@ and fold d =
           in
           Some O.(sum quotients + lit V.(const // c) + lit q)
       in
-      Seq.find_map fold (cartesian (List.map choices factors))
+      Seq.find_map fold (cartesian (List.map2 choices factors terms))
     in
     (* nest_by_factor: x // c is (x // f) // (c // f), and x % c is (x // f %
        (c // f)) * f + x % f, for f a term's factor dividing c or the gcd of
@@ -1873,17 +1860,15 @@ let simplify_pow x c =
 
 let fold_bitcast root c =
   let dt = dtype c in
-  if Dtype.itemsize dt <> Dtype.itemsize (dtype root) then None
-  else
-    (* the value is read as [dt] stores it: an integer is mathematical and may
-       not fit, so it wraps to the stated width, and a NaN keeps its bits, which
-       a conversion would quiet *)
-    let v =
-      if Dtype.is_float dt then number (Dtype.const dt (num c))
-      else Dtype.truncate dt (num c)
-    in
-    if loses_byte dt (dtype root) v then None
-    else Some (const_v root (Dtype.bitcast dt (dtype root) v))
+  (* the value is read as [dt] stores it: an integer is mathematical and may not
+     fit, so it wraps to the stated width, and a NaN keeps its bits, which a
+     conversion would quiet *)
+  let v =
+    if Dtype.is_float dt then number (Dtype.const dt (num c))
+    else Dtype.truncate dt (num c)
+  in
+  if loses_byte dt (dtype root) v then None
+  else Some (const_v root (Dtype.bitcast dt (dtype root) v))
 
 (* A committed integer holds its type's value, so a fold reads a committed
    operand at its width and writes a committed integer result at its width;
@@ -2504,11 +2489,64 @@ let symbolic_simple =
             Upat.(named "w" (where (cvar "gate") (var "c0") (var "c1")))
             (fun m ->
               Some (fold_const_where (m "gate") (m "c0") (m "c1") (m "w")));
+          (* ALU/variable min==max -> CONST *)
+          rule
+            (Upat.v
+               ~op:
+                 (ops
+                    [
+                      Op.Cmplt;
+                      Op.Cmpeq;
+                      Op.Div;
+                      Op.Mod;
+                      Op.Param;
+                      Op.Extern;
+                      Op.Special;
+                    ])
+               ~name:"x" ())
+            (fun m ->
+              let x = m "x" in
+              if
+                (not (Dtype.equal (dtype x) Dtype.Void))
+                && V.(vmin x = vmax x)
+              then Some (const_v x (vmin x))
+              else None);
+          (* a size-1 RANGE folds to a const, and an END/REDUCE closes only
+             the ranges that are left: a loop of one trip around a call is
+             that call *)
+          rule
+            (Upat.op Op.Range
+               ~src:[ Upat.or_casted (Upat.op Op.Const) ]
+               ~name:"x")
+            (fun m ->
+              let x = m "x" in
+              if V.(vmin x = vmax x) then Some (const_v x (vmin x)) else None);
+          rule (Upat.v ~op:(ops [ Op.End; Op.Reduce ]) ~name:"x" ()) (fun m ->
+              let x = m "x" in
+              let ranged r =
+                not (is_const (if op r = Op.Cast then nth r 0 else r))
+              in
+              Some
+                (replace x
+                   ~src:(nth x 0 :: List.filter ranged (List.tl (src x)))));
         ]);
       mop_cleanup;
     ]
 
 (* Phase 2: rules that match deeper *)
+
+(* An end can go if it ends only ranges nothing ordered after it uses: the
+   after's first source is a no-op, so nothing is ordered relative to a range
+   among its sources. *)
+let dead_end e a n =
+  let ended = List.tl (src e) and deps = List.tl (src a) in
+  let uses s =
+    List.exists
+      (fun r -> r != s && List.memq r ended)
+      (Nodes.to_list (ranges s))
+  in
+  if List.exists uses deps then None
+  else Some (after n (List.filter (fun s -> op s <> Op.Range) deps))
 
 let lt_folding x c =
   let p, np =
@@ -2763,34 +2801,6 @@ let symbolic =
                where (var "c") (var ~dtype:int_or_bool "t") (int 0)
                + where (var "c") (int 0) (var "f"))
              (fun m -> Some (where (m "c") (m "t") (m "f")));
-           (* ALU/variable min==max -> CONST *)
-           rule
-             (Upat.v
-                ~op:
-                  (ops
-                     [
-                       Op.Cmplt;
-                       Op.Cmpeq;
-                       Op.Div;
-                       Op.Mod;
-                       Op.Param;
-                       Op.Special;
-                     ])
-                ~name:"x" ())
-             (fun m ->
-               let x = m "x" in
-               if
-                 (not (Dtype.equal (dtype x) Dtype.Void))
-                 && V.(vmin x = vmax x)
-               then Some (const_v x (vmin x))
-               else None);
-           rule
-             (Upat.op Op.Range
-                ~src:[ Upat.or_casted (Upat.op Op.Const) ]
-                ~name:"x")
-             (fun m ->
-               let x = m "x" in
-               if V.(vmin x = vmax x) then Some (const_v x (vmin x)) else None);
            (* max folding, for integers: a float selection keeps IEEE's NaN and
               signed zeros where a maximum does not *)
            rule
@@ -3014,21 +3024,23 @@ let symbolic =
                (* An effect listed twice lands at its first place. *)
                let kept = dedup_nodes (List.concat_map deps (List.tl (src x))) in
                Some (replace x ~src:(nth x 0 :: kept)));
+           rule
+             Upat.(
+               op Op.End ~name:"e" ~allow_any_len:true
+                 ~src:
+                   [
+                     op Op.After ~name:"a" ~allow_any_len:true
+                       ~src:[ op Op.Noop ~name:"n" ];
+                   ])
+             (fun m -> dead_end (m "e") (m "a") (m "n"));
            (* after/end with 1 src is just src[0] *)
            rule
              (Upat.v ~op:(ops [ Op.After; Op.End ]) ~src:[ Upat.var "s" ] ())
              (fun m -> Some (m "s"));
-           (* a range that became a constant runs once, so an end drops it: a
-              loop of one trip around a call is that call *)
-           rule (Upat.op Op.End ~name:"x") (fun m ->
-               let x = m "x" in
-               Some
-                 (replace x
-                    ~src:
-                      (nth x 0
-                      :: List.filter
-                           (fun r -> not (is_const r))
-                           (List.tl (src x)))));
+           rule
+             (Upat.op Op.End ~allow_any_len:true
+                ~src:[ Upat.op Op.Noop ~name:"n" ])
+             (fun m -> Some (m "n"));
          ]);
       div_and_mod_symbolic;
       (* the rules above key on bare CONSTs, so a redundantly committed const
@@ -3039,6 +3051,12 @@ let symbolic =
 let () = simplify_rules := symbolic
 
 (* Storage *)
+
+let store ?gate p x =
+  let x =
+    if Option.is_some (shape_opt x) then broadcast_to x (shape p) else x
+  in
+  Ops.store ?gate p x
 
 let empty ?device new_shape dt =
   weak_storage dt;
@@ -3055,6 +3073,7 @@ let empty ?device new_shape dt =
     (List.map Option.some new_shape)
 
 let view_as u new_shape =
+  let new_shape = List.map ssimplify_sint new_shape in
   let max_shape = List.map (fun n -> Int n) (to_max_shape new_shape) in
   let ret = if new_shape = [] then u else reshape u max_shape in
   if (List.equal Sint.equal) max_shape new_shape then ret
@@ -3316,9 +3335,9 @@ let param_start body slot = List.assoc_opt slot (param_starts body)
 
 let param_like ?name u slot =
   match op u with
-  | Op.Param when addrspace u = Some Dtype.Alu ->
+  | (Op.Param | Op.Extern) when addrspace u = Some Dtype.Alu ->
       let p = param_arg_of u in
-      replace u ~arg:(Param { p with slot; name; bound = None })
+      replace u ~op:Op.Param ~arg:(Param { p with slot; name; bound = None })
   | _ ->
       let align, phase = storage_phase u in
       param ?shape:(shape_opt u) ?device:(device u) ?name ~phase ~align slot
@@ -3331,7 +3350,7 @@ let is_bound_var u =
   && match arg u with Param { bound = Some _; _ } -> true | _ -> false
 
 let bind var x =
-  if (not (is_variable var)) || is_bound_var var then
+  if op var <> Op.Param || (not (is_variable var)) || is_bound_var var then
     invalid_argf "only an unbound variable binds, not %s" (Op.name (op var));
   let c = const (x :> Dtype.const) in
   if not (Value.( <= ) (vmin var) (vmin c) && Value.( <= ) (vmax c) (vmax var))
@@ -3366,8 +3385,10 @@ let variables u =
     dedup_nodes
       (List.filter_map
          (fun x ->
-           if op x = Op.Param && addrspace x = Some Dtype.Alu then
-             Some (if is_variable x then unbound x else x)
+           if
+             (op x = Op.Param || op x = Op.Extern)
+             && addrspace x = Some Dtype.Alu
+           then Some (if is_variable x then unbound x else x)
            else None)
          (Nodes.to_list (backward_slice_with_self ~calls:Skip u)))
   in
@@ -3394,6 +3415,7 @@ let pm_resolve_params : (t option array, t) Pattern_matcher.t =
 let call_with_outputs ?(precompile = false) ?output_pos values args =
   let n = List.length args + List.length values in
   let default_dev = List.find_map device (values @ args) in
+  let precompile = precompile && Option.is_some default_dev in
   let pos =
     match output_pos with
     | None -> List.init (List.length values) (fun i -> List.length args + i)
@@ -3699,21 +3721,11 @@ let custom_kernel args f =
 let accessed u =
   if op u <> Op.Store && op u <> Op.Load then None
   else
-    let s0 = nth u 0 in
-    let idx =
-      if op s0 = Op.Index || op s0 = Op.Shrink then Some s0
-      else if op s0 = Op.Cast && op (nth s0 0) = Op.Index then Some (nth s0 0)
-      else None
-    in
-    match idx with
-    | Some idx ->
-        let buf = buf_uop (nth idx 0) in
-        if op buf <> Op.Param then None
-        else
-          Some
-            ( (if op u = Op.Store then `Write else `Read),
-              (param_arg_of buf).slot )
-    | None -> None
+    let buf = buf_uop (nth u 0) in
+    if op buf <> Op.Param then None
+    else
+      Some
+        ((if op u = Op.Store then `Write else `Read), (param_arg_of buf).slot)
 
 (* The slots of the buffer parameters of its caller that the call [c] writes
    and reads, through the loads and stores of its body, an instruction list
