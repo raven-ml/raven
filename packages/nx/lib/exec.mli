@@ -6,13 +6,13 @@
 (** Computing operations by their set's kernels on one device, and the eager
     engine of partitions.
 
-    This module computes an operation whose operands have bytes and lie on
-    one device, where its results lie too. Its callers choose the route
-    ({!Prim.val-route}) and give it the memory a donation frees. It settles
-    no check. An operation over several devices computes as its partition
-    ({!Partition}) on {!eager}, whose steps compute here, view arrays, and
-    move them through nx.array and rig. This module lies above {!Prim},
-    {!Route} and {!Partition}; {!Check} and {!Eval} call it.
+    This module computes an operation whose operands have bytes and lie on one
+    device, where its results lie too. Its callers choose the route
+    ({!Prim.val-route}) and give it the memory a donation frees. It settles no
+    check. An operation over several devices computes as its partition
+    ({!Partition}) on {!eager}, whose steps compute here, view arrays, and move
+    them through nx.array and rig. This module lies above {!Prim}, {!Route},
+    {!Partition} and {!Partial}; {!Check}, {!Eval} and [Nx] call it.
 
     Where a layout expresses a movement or a bitcast, its result is a view
     of the operand's memory and no kernel runs. Otherwise the operand is
@@ -22,20 +22,19 @@
     from its loop's start, which a partition's window offsets
     ({!Prim.local}).
 
-    A {e refusal} of the kernels raises through {!Nx_array.refused} naming
-    the [by] the caller passes. A {e decline} raises [Invalid_argument]
-    naming [by], the kernels, the operation (a one-node map's kind, a
-    routine's name, what a reduction or a scan computes, as
-    ["Reduce Sum and Moments"]), the dtypes, the device and the move the
-    program makes, [Nx.place] onto a set whose kernels compute it: nx
-    computes no case on the kernels' behalf and moves no data between
-    devices on its own. A set without kernels raises [Invalid_argument]
-    naming [by] before any kernel runs, but for a map of no loads, a
-    creation, made on the device: one whose bytes are one byte repeated is
-    set there ({!Rig.Buffer.submit_fill}), and the host's kernels compute
-    any other into the device's memory where the host addresses it, else in
-    slabs of at most 32 MiB each copied there, so the host holds no more
-    than a slab and its staging. A draw without [~key] in a scope at a host key is one: its
+    A {e refusal} of the kernels raises through {!Nx_array.refused} naming the
+    [by] the caller passes. A {e decline} raises [Invalid_argument] naming [by],
+    the kernels, the operation (a one-node map's kind, a routine's name, what a
+    reduction or a scan computes, as ["Reduce Sum and Moments"]), the dtypes,
+    the device and the move the program makes, [Nx.place] onto a set whose
+    kernels compute it: nx computes no case on the kernels' behalf and moves no
+    data between devices on its own. A set without kernels raises
+    [Invalid_argument] naming [by] before any kernel runs, but for a map of no
+    loads, a creation, made on the device: one whose bytes are one byte repeated
+    is set there ({!Rig.Buffer.submit_fill}), and the host's kernels compute any
+    other into the device's memory where the host addresses it, else in slabs of
+    at most 32 MiB each copied there, so the host holds no more than a slab and
+    its staging. A draw without [~key] in a scope at a host key is one: its
     key's words are in its program ({!Rng.with_key}).
 
     Over devices of one architecture, a result's bits are those of the same
@@ -101,12 +100,12 @@ val value :
   'e Devices.placement ->
   ('v, 's, 'd) Value.t ->
   ('v, 's, 'e) Value.t
-(** [value ~by p x] is {!Partition.place} of [x] at [p] on {!eager}: over
-    [x]'s own arrays when [x]'s placement equals [p].
+(** [value ~by p x] is {!Partial.place} of [x] at [p] on {!eager}: over [x]'s
+    own arrays when [x]'s placement equals [p].
 
-    Raises [Invalid_argument] naming [by] if [p] cuts an axis [x] lacks, and
-    if [x] is traced or a handle, {!Rig.Lost} for a lost device, and what
-    {!Rig.Buffer.submit_copy} raises. *)
+    Raises [Invalid_argument] naming [by] if [p] cuts an axis [x] lacks, and as
+    an internal fault if [x] is traced or a handle, {!Rig.Lost} for a lost
+    device, and what {!Rig.Buffer.submit_copy} raises. *)
 
 val place :
   by:string ->
