@@ -117,6 +117,14 @@ val place :
     marks that memory shared ({!Rig.Buffer.share}), so that no donation of
     either value writes what the other reads. *)
 
+val on_host : by:string -> ('v, 's, 'd) Value.t -> ('v, 's) Nx_array.t
+(** [on_host ~by x] is an array on the host holding [x]'s elements: the array of
+    {!value} of [x] at the host's one-device placement, which is [x]'s own array
+    where [x] lies there. It settles no check.
+
+    Raises [Invalid_argument] naming [by] for a traced [x], and what {!value}
+    raises. *)
+
 (** {1:fast Fast paths}
 
     An operation of live arrays on one device whose set has kernels may be

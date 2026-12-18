@@ -909,6 +909,16 @@ let place : type v s d e.
       done;
       y
 
+(* The host's device, where a value is read out. *)
+let host = Devices.one Devices.host 0
+
+let on_host : type v s d. by:string -> (v, s, d) Value.t -> (v, s) A.t =
+ fun ~by x ->
+  match x with
+  | Value.Traced _ -> Prim.refuse ~by x Elements
+  | Value.Array _ | Value.Shards _ | Value.Handle _ ->
+      Iarray.get (Prim.arrays (value ~by host x)) 0
+
 (* The fast path *)
 
 let map ~by kernels at p dt x loads =

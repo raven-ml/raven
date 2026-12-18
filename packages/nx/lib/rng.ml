@@ -556,7 +556,7 @@ let resolve ~by p = function
   | None -> (
       match next ~by with
       | Next_of (root, c) when on_host root ->
-          let a = Check.on_host ~by (subkey ~by root c) in
+          let a = Exec.on_host ~by (subkey ~by root c) in
           let half i =
             Int64.logand (Int64.of_int32 (Nx_array.get a [| i |])) 0xFFFF_FFFFL
           in

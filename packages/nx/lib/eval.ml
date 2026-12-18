@@ -395,7 +395,7 @@ let one_flag ok data fail : Check.pending =
 let rec data_at : type d e. by:string -> int iarray -> (d, e) data -> e =
  fun ~by idx -> function
   | [] -> ()
-  | x :: rest -> (A.get (Check.on_host ~by x) idx, data_at ~by idx rest)
+  | x :: rest -> (A.get (Exec.on_host ~by x) idx, data_at ~by idx rest)
 
 (* The builder of the exception of a check whose first false lies at [first]
    in C order, the data's elements there read now. *)

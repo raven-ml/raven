@@ -58,12 +58,11 @@
     of the work in flight and of that batch; on a domain whose submits stop,
     they stay until a wait.
 
-    This module lies above {!Exec} and below {!Eval}, [Rng] and [Nx]. [Nx] and
-    [Rng] read values on the host through {!on_host}. A read of [Nx]'s, and a
-    placement onto the host, submits its copy first and raises what the value's
-    set has pending after ({!raise_oldest}): work that another domain submits
-    during a wait made first would go ahead of the copy, which would then wait
-    for it. *)
+    This module lies above {!Exec} and below {!Eval}, [Rng] and [Nx]. A read of
+    [Nx]'s, and a placement onto the host, submits its copy first and raises
+    what the value's set has pending after ({!raise_oldest}): work that another
+    domain submits during a wait made first would go ahead of the copy, which
+    would then wait for it. *)
 
 val written : own:bool -> Rig.Buffer.t list -> bool
 (** [written ~own bs] is whether a host read of the buffers [bs] waits for
@@ -127,11 +126,3 @@ val wait_all : unit -> unit
 
     Raises that failure: what its [fail] returns or raises, or what reading a
     check raises, such as {!Rig.Lost}. *)
-
-val on_host : by:string -> ('v, 's, 'd) Value.t -> ('v, 's) Nx_array.t
-(** [on_host ~by x] is an array on the host holding [x]'s elements, [x]
-    placed there ({!Exec.value}), which is [x]'s own array where [x] lies
-    on the host. No interpretation receives it, and it settles no check.
-
-    Raises [Invalid_argument] naming [by] for a traced [x], and what
-    {!Exec.value} raises. *)

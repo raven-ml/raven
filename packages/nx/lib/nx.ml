@@ -490,7 +490,7 @@ let wait_checks = Check.wait_all
    failed check. The array may be [x]'s own, whose work may still run. *)
 let read_copy ~by x =
   let live = readable ~by x in
-  (live, Check.on_host ~by live)
+  (live, Exec.on_host ~by live)
 
 let read_wait (live, a) =
   Rig.Buffer.wait (Nx_array.buffer a) Read;
@@ -514,7 +514,7 @@ module Repr = struct
   let shards = Repr.shards
   let layouts = Repr.layouts
 
-  (* A read's array: [Check.on_host] shares no memory, so the value's next
+  (* A read's array: [Exec.on_host] shares no memory, so the value's next
      donation may still write into it once [f] returns. Until then the door's
      read claim holds the memory, so a donation meanwhile computes into fresh
      memory, and [x] stays reachable, so its memory is not collected under
@@ -606,7 +606,7 @@ let item i x =
         let j = List.find holds (List.init (Devices.size p) Fun.id) in
         let w = element_window index in
         let v = Partition.read Exec.eager closed (Devices.nth p j) w in
-        Nx_array.get (Check.on_host ~by v) (Iarray.init r (fun _ -> 0))
+        Nx_array.get (Exec.on_host ~by v) (Iarray.init r (fun _ -> 0))
   in
   (* After the copy, as [read] does. *)
   Check.raise_oldest x;
