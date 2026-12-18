@@ -9259,9 +9259,6 @@ let law_experts cs =
 
 (* Fully sharded training *)
 
-(* Each training opens devices of names of its own. *)
-let trainings = ref 0
-
 (* Fully sharded training of [layers] layers [relu (h w)] of [d] by [d]
    float32 weights over [n] devices: parameters, gradients and Adam's two
    moments cut along axis 0, the batch cut along axis 0 too, each layer a
@@ -9270,11 +9267,11 @@ let trainings = ref 0
    them. Every call compiles, the update given its state donated. [step] runs
    the forward over every layer, keeping each layer's output, then the
    backward and the update layer by layer from the last. *)
-let sharded ~n ~d ~layers ~batch =
-  incr trainings;
+let test_sharded_bound ~n ~d ~layers () =
+  let batch = 64 in
   let ds =
     List.init n (fun k ->
-        let name = Printf.sprintf "rune-sharded-%d-%d" !trainings k in
+        let name = Printf.sprintf "rune-sharded-%d-%d-%d" n d k in
         Result.get_ok (Rig.software name))
   in
   let module S = (val Nx.devices ds) in
@@ -9332,56 +9329,34 @@ let sharded ~n ~d ~layers ~batch =
       mv.(l) <- mv'
     done
   in
-  step ();
-  (ds, step, fun () -> ignore (Sys.opaque_identity (w, mv, g, x)))
-
-(* Whether a step of a fresh training fits each device's budget [over]
-   bytes above what it holds after a first step: a step refused part way
-   leaves its donated state consumed, so each trial trains anew. An
-   allocation past a budget first collects what nothing reaches, so a step
-   fits exactly where what it reaches at once does. *)
-let fits ~n ~d ~layers ~batch over =
-  let ds, step, keep = sharded ~n ~d ~layers ~batch in
-  Fun.protect ~finally:keep @@ fun () ->
-  Memory.with_budget ds ~extra:(Fun.const over) @@ fun () ->
-  match step () with () -> true | exception Rig.Out_of_memory _ -> false
-
-(* Each device holds its share of the parameters, gradients and moments, the
-   batch lying in the host memory it was placed from. A step holds beside
-   them its share of the activations it keeps and of the cotangent it
-   carries back, and, closing a layer's gradient of [L] bytes, the layer's
-   partial sum, its share, and at most a piece's 256 KiB of every device's
-   partials and the piece's sum, or, where those fit in a piece, all of
-   them: [(1 + 1/n) (L + min (L, C))]. The update writes over the state it
-   is donated, so it holds a share's temporary at a time, below that term.
-   A layer's weights, placed whole, take a layer, so a step refuses a layer
-   beside the activations. *)
-let test_sharded_bound ~n ~d ~layers () =
-  let batch = 64 in
-  let ds, _, keep = sharded ~n ~d ~layers ~batch in
-  let layer = d * d * 4 and c = 262144 in
+  (* Each device keeps its share of the weights, gradients and two moments.
+     Beside the activations and their cotangent, closing a layer's gradient
+     holds its partial sum, its share and a piece of at most 256 KiB from each
+     device with the piece's sum. *)
+  let layer = d * d * 4 and piece = 262144 in
   let share = 4 * layers * layer / n in
-  List.iteri
-    (fun k h -> equal ~msg:(Printf.sprintf "device %d's share" k) int share h)
-    (Memory.settled_all ds);
-  keep ();
   let activations = (layers + 1) * batch * d * 4 / n in
-  let bound = activations + ((n + 1) * (layer + Int.min layer c) / n) in
-  let fits = fits ~n ~d ~layers ~batch in
-  let step = layer / 64 in
-  let rec search lo hi =
-    if hi - lo <= step then hi
-    else
-      let mid = (lo + hi) / 2 in
-      if fits mid then search lo mid else search mid hi
+  let bound = activations + ((n + 1) * (layer + Int.min layer piece) / n) in
+  let run extra () =
+    Memory.with_budget ds ~extra:(Fun.const extra) (fun () ->
+        List.iter
+          (fun r -> equal ~msg:(Rig.name r) int share (Rig.allocated r))
+          ds;
+        step ())
   in
-  (* A step holds at most [bound] iff it fits [bound]. Each trial trains
-     anew, so the search for the most it holds runs only to report it. *)
-  if not (fits bound) then
-    at_most int ~msg:"the most a step holds" ~than:bound
-      (search bound (2 * bound));
-  equal ~msg:"a layer beside the activations" bool false
-    (fits (layer + activations))
+  let here d = List.exists (Rig.equal d) ds in
+  step ();
+  (match run bound () with
+  | () -> ()
+  | exception Rig.Out_of_memory (r, bytes) when here r ->
+      failf "%s requested %d bytes with a budget of %d" (Rig.name r) bytes
+        (share + bound));
+  (* Gathering the weights alone takes a layer. Run the refusal last since it
+     can consume donated state without returning its replacement. *)
+  raises_match ~msg:"a layer beside the activations"
+    (function Rig.Out_of_memory (r, _) -> here r | _ -> false)
+    (run (layer + activations));
+  ignore (Sys.opaque_identity (w, mv, g, x))
 
 (* In-place updates
 
