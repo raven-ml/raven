@@ -102,8 +102,8 @@ let settle outer wanted work body =
   release (List.length !domains);
   (outcome, !interrupted, failed)
 
-(* [alongside wanted work body] where a domain may be spawned. An exception
-   that is not a handler's, from a finaliser, a memory profiler's callback or
+(* [alongside wanted work body] where a domain may be spawned. An exception that
+   is not a handler's, from a finaliser, a memory profiler's callback or
    [Out_of_memory] at an allocation while signals are blocked, still gives the
    caller its mask back, but may leave domains unjoined. *)
 let spawning wanted work body =

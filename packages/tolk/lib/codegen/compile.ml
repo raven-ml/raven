@@ -31,6 +31,8 @@ let computable d r ast =
       in
       raise (Device.Uncomputable { device = d; reason })
 
+(* The kernel that the call [c] calls and the renderer of its device, if it
+   calls one to compile. *)
 let get_call_to_compile targets c =
   let ast = body c in
   match (op ast, arg ast) with
@@ -43,11 +45,20 @@ let get_call_to_compile targets c =
         | Some d -> d
         | None -> invalid_arg "a kernel's first storage needs a device"
       in
-      let t = targets d in
-      let r = Result.fold ~ok:Fun.id ~error:invalid_arg (Device.renderer t) in
+      let renderer = Device.renderer (targets d) in
+      let r = Result.fold ~ok:Fun.id ~error:invalid_arg renderer in
       computable d r ast;
       Some (ast, r)
   | _ -> None
+
+let calls linear =
+  List.filter (fun u -> op u = Op.Call) (toposort ~calls:Skip linear)
+
+(* Those of [calls] that call a kernel to compile, each with the kernel and its
+   renderer. *)
+let to_compile targets calls =
+  let found c = Option.map (fun k -> (c, k)) (get_call_to_compile targets c) in
+  List.filter_map found calls
 
 (* Collecting kernels *)
 
@@ -81,39 +92,16 @@ let note prg key ast renderer =
 
 (* What a target can run
 
-   A launch the schedule made runs on one device, and its members run in any
-   order, so any subset of them is a launch, and a launch a target can't run as
-   one becomes several, in order. A member whose kernel fixes its threads, or
-   reduces, may make it share values between the threads of a workgroup through
-   workgroup memory and barriers, which every thread of the workgroup must
-   reach. A launch's threads are the most any member has, and it selects a
-   member of as many threads by the workgroup index alone, the same for every
-   thread of a workgroup: such a member joins only members of as many threads,
-   read from their lowered kernels ({!Codegen.workgroup}), and runs alone where
-   its target can't declare workgroup memory there. A member that asks for a
-   beam search on a target with workgroups has the threads its search finds, so
-   it joins only members of its kernel. A member placed wrongly is refused when
-   its launch is lowered ({!Uniform.check}). On a target without workgroups, all
-   such members join one class. Any other member joins every such member of its
-   device.
+   Any subset of a launch is a launch, so one that its target can't run splits
+   into its members' classes, and each class by what one program of the target
+   holds. A member placed wrongly is refused when its launch is lowered
+   ({!Uniform.check}). *)
 
-   A class of members then splits by what the renderer's program holds
-   ({!Renderer.t.launch_members}, {!Renderer.t.launch_args}), with at most [n]
-   buffers where {!Setting.max_kernel_buffers} is [n] above [0], and by its
-   bodies' workgroup memory, each body declaring its own, at most
-   {!Renderer.t.shared_max} bytes. Alike members make alike launches, one
-   program.
-
-   Kernels are lowered for their threads only for a launch holding members of
-   several kernels that hold threads, on a target with workgroups: members of
-   one kernel have its threads, and their body's memory is what the kernel
-   declares alone. *)
-
+(* Whether the kernel [b] fixes its threads, or reduces, for which it may make
+   them share values. *)
 let holds_threads b =
   Postrange.threads_fixed b
   || List.exists (fun u -> op u = Op.Reduce) (toposort ~calls:Enter b)
-
-let launched = function [ m ] -> m | ms -> Shape.launch ms
 
 (* The kernel a launch lowers the member [m] from
    ({!Codegen.program_kernel}). *)
@@ -129,9 +117,9 @@ let bodies ms =
       else (b, n) :: acc)
     [] ms
 
-(* The members [ms], in order, as launches that [ren] can run, the body of a
-   kernel [b] declaring [memory b] bytes of workgroup memory. *)
-let fitted ?(memory = fun _ -> 0) (ren : Renderer.t) ms =
+(* The members [ms], in order, as launches that one program of [ren] holds, the
+   body of a kernel [b] declaring [memory b] bytes of workgroup memory. *)
+let fitted ~memory (ren : Renderer.t) ms =
   let limit = Setting.value Setting.max_kernel_buffers in
   let fits ms =
     let args = dedup_nodes (List.concat_map src_without_body ms) in
@@ -142,33 +130,34 @@ let fitted ?(memory = fun _ -> 0) (ren : Renderer.t) ms =
     && List.fold_left (fun n (b, _) -> n + memory b) 0 (bodies ms)
        <= ren.shared_max
   in
-  List.rev_map List.rev
-    (List.fold_left
-       (fun acc m ->
-         match acc with
-         | cur :: rest when fits (m :: cur) -> (m :: cur) :: rest
-         | _ -> [ m ] :: acc)
-       [] ms)
+  let add launches m =
+    match launches with
+    | ms :: rest when fits (m :: ms) -> (m :: ms) :: rest
+    | _ -> [ m ] :: launches
+  in
+  let launch = function [ m ] -> m | ms -> Shape.launch (List.rev ms) in
+  List.rev_map launch (List.fold_left add [] ms)
 
-(* The class of a launch's member: one that holds no threads; one that does, by
-   its count of threads; or one that asks for a search, by its kernel. *)
+(* The class of a member, whose members alone share a launch: [Free] holds no
+   threads, [Threads n] holds [n], and [Searched b] the threads that a search of
+   the kernel [b] will find. *)
 type class_key = Free | Threads of int | Searched of Ops.t
 
-let same_class k k' =
-  match (k, k') with
+let same_class c c' =
+  match (c, c') with
   | Free, Free -> true
   | Threads n, Threads n' -> n = n'
   | Searched b, Searched b' -> b == b'
-  | _ -> false
+  | (Free | Threads _ | Searched _), _ -> false
 
 (* Whether the kernel [b] asks for a beam search, whose threads are known only
    once it is searched. *)
 let searched b = match arg b with Kernel k -> k.beam > 0 | _ -> false
 
 (* The kernels whose threads and memory the split of the launch [e] for [ren]
-   reads: those of its members that hold threads and ask for no search, where
-   they are several, on a target with workgroups that a launch's members may
-   declare. *)
+   reads: where its members that hold threads and ask for no search call
+   several. Members of one kernel have its threads, and their body's memory is
+   what the kernel declares alone. *)
 let read_kernels (ren : Renderer.t) e =
   let counted =
     List.filter
@@ -184,37 +173,32 @@ let read_kernels (ren : Renderer.t) e =
   else []
 
 (* [e], a launch of the renderer [ren]'s target, as launches it can run, with
-   [read] holding the threads and memory of [e]'s {!read_kernels}. *)
+   [read] holding the threads and memory of [e]'s {!read_kernels}. Where the
+   target can't declare workgroup memory in a launch, the members that hold
+   threads run alone, first. On a target without workgroups no kernel is read,
+   and the members that hold threads join one class. *)
 let split_read ~read (ren : Renderer.t) e =
-  let ms = Shape.launch_members e in
-  let holding = List.filter (fun m -> holds_threads (body m)) ms in
   let workgroup b = Option.value (List.assq_opt b read) ~default:(0, 0) in
-  let key m =
+  let threads b = fst (workgroup b) and memory b = snd (workgroup b) in
+  let class_of m =
     let b = member_kernel m in
-    if not (List.memq m holding) then Free
+    if not (holds_threads (body m)) then Free
     else if ren.has_local && searched b then Searched b
-    else Threads (fst (workgroup b))
+    else Threads (threads b)
   in
-  let alone = ref [] and classes = ref [] in
-  List.iter
-    (fun m ->
-      if List.memq m holding && not ren.launch_locals then alone := m :: !alone
-      else
-        let k = key m in
-        match List.find_opt (fun (k', _) -> same_class k k') !classes with
-        | Some (_, ms) -> ms := m :: !ms
-        | None -> classes := (k, ref [ m ]) :: !classes)
-    ms;
-  let memory b = snd (workgroup b) in
-  List.rev !alone
-  @ List.concat_map
-      (fun (k, ms) ->
-        let ms = List.rev !ms in
-        let fitted =
-          match k with Threads _ -> fitted ~memory ren ms | _ -> fitted ren ms
-        in
-        List.map launched fitted)
-      (List.rev !classes)
+  (* Classes in the order of their first members, which are last first. *)
+  let rec add c m = function
+    | (c', ms) :: rest when same_class c c' -> (c', m :: ms) :: rest
+    | other :: rest -> other :: add c m rest
+    | [] -> [ (c, [ m ]) ]
+  in
+  let runs_alone m = (not ren.launch_locals) && holds_threads (body m) in
+  let alone, shared = List.partition runs_alone (Shape.launch_members e) in
+  let classes =
+    List.fold_left (fun classes m -> add (class_of m) m classes) [] shared
+  in
+  alone
+  @ List.concat_map (fun (_, ms) -> fitted ~memory ren (List.rev ms)) classes
 
 let split_launch ?lowered ren e =
   let kernels = read_kernels ren e in
@@ -229,54 +213,35 @@ let split_launch ?lowered ren e =
    there, in place of the program that then takes its lowering. *)
 let split_launches ?lowered targets linear =
   let launches =
-    List.filter_map
-      (fun c ->
-        if op c <> Op.Call || not (Shape.is_launch (body c)) then None
-        else
-          Option.map (fun (_, ren) -> (c, ren)) (get_call_to_compile targets c))
-      (toposort ~calls:Skip linear)
+    List.filter (fun c -> Shape.is_launch (body c)) (calls linear)
+    |> to_compile targets
+  in
+  let same (b, ren) (b', ren') = b == b' && ren == ren' in
+  let add reads read =
+    if List.exists (same read) reads then reads else read :: reads
+  in
+  let reads_of (c, (_, ren)) =
+    List.map (fun b -> (b, ren)) (read_kernels ren c)
   in
   let reads =
-    List.fold_left
-      (fun acc (c, ren) ->
-        List.fold_left
-          (fun acc b ->
-            if List.exists (fun (b', r) -> b' == b && r == ren) acc then acc
-            else (b, ren) :: acc)
-          acc (read_kernels ren c))
-      [] launches
-    |> List.rev
+    List.rev (List.fold_left add [] (List.concat_map reads_of launches))
   in
-  let read = List.combine reads (Codegen.workgroups ?lowered reads) in
-  let read_for ren =
-    List.filter_map
-      (fun ((b, r), w) -> if r == ren then Some (b, w) else None)
-      read
+  let workgroups = List.combine reads (Codegen.workgroups ?lowered reads) in
+  let split e (_, ren) =
+    let of_target ((b, ren'), w) = if ren' == ren then Some (b, w) else None in
+    split_read ~read:(List.filter_map of_target workgroups) ren e
   in
-  let rec entries l = List.concat_map entry (src l)
+  let rec entries linear =
+    replace linear ~src:(List.concat_map entry (src linear))
   and entry e =
     match op e with
-    | Op.Call when Shape.is_launch (body e) -> (
-        match List.assq_opt e launches with
-        | Some ren -> split_read ~read:(read_for ren) ren e
-        | None -> [ e ])
     | (Op.End | Op.Backedge) when op (nth e 0) = Op.Linear ->
-        let body = nth e 0 in
-        [ replace e ~src:(replace body ~src:(entries body) :: List.tl (src e)) ]
-    | _ -> [ e ]
+        [ with_first e (entries (nth e 0)) ]
+    | _ -> Option.fold ~none:[ e ] ~some:(split e) (List.assq_opt e launches)
   in
-  replace linear ~src:(entries linear)
+  entries linear
 
-(* Samples
-
-   A beam search times a kernel's candidates on values one of its calls passes
-   ({!Search.beam_search}). A call passes expressions of the ranges around it
-   and of variables, which take the values of one run: each range the middle of
-   the trips that every run making any trip makes, an end's range of [n] trips
-   its trip [(n - 1) / 2] and a back edge's its first, since its flag is tested
-   before each trip; each bound variable its value, and each other one the
-   middle of its bounds, a value a run may bind. A range of no trips runs no
-   call there, which then passes nothing. *)
+(* Samples *)
 
 (* [u], an expression of the ranges [env] holds the trips of and of variables,
    evaluated. *)
@@ -302,27 +267,28 @@ let evaluated env u =
   sym_infer (Sym (substitute ~calls:Skip ~pass:Once u subs)) []
 
 (* Each call of [linear] that some run makes, in order, with the trips of the
-   ranges around it. *)
+   ranges around it: the middle one of an end's range, and the first of a back
+   edge's, whose flag is tested before each trip. *)
 let running linear =
-  let rec entry env acc e =
+  (* [e]'s calls on [calls], last first, in the trips [env]. *)
+  let rec entry env calls e =
     match op e with
-    | Op.Linear -> List.fold_left (entry env) acc (src e)
+    | Op.Linear -> List.fold_left (entry env) calls (src e)
     | Op.End ->
-        let rec ranges env = function
-          | [] -> entry env acc (nth e 0)
-          | r :: rest ->
-              let n = evaluated env (nth r 0) in
-              if n <= 0 then acc else ranges ((r, (n - 1) / 2) :: env) rest
-        in
-        ranges env (List.tl (src e))
+        let middle n = (n - 1) / 2 in
+        trips ~at:middle env calls (nth e 0) (List.tl (src e))
     | Op.Backedge ->
-        let r = nth e 1 in
-        if op r <> Op.Range then entry env acc (nth e 0)
-        else if evaluated env (nth r 0) <= 0 then acc
-        else entry ((r, 0) :: env) acc (nth e 0)
+        let ranges = List.filter (fun r -> op r = Op.Range) [ nth e 1 ] in
+        trips ~at:(Fun.const 0) env calls (nth e 0) ranges
     | _ ->
         let c = without_after e in
-        if op c = Op.Call then (c, env) :: acc else acc
+        if op c = Op.Call then (c, env) :: calls else calls
+  (* [e]'s, in the trip [at n] of each of [ranges], of [n] trips. *)
+  and trips ~at env calls e = function
+    | [] -> entry env calls e
+    | r :: ranges ->
+        let n = evaluated env (nth r 0) in
+        if n <= 0 then calls else trips ~at ((r, at n) :: env) calls e ranges
   in
   List.rev (entry [] [] linear)
 
@@ -361,76 +327,59 @@ let samples linear calls =
       | Some _ | None -> acc)
     [] (running linear)
 
-(* The kernel [b] asking for no beam search, as each member of the launch [b]
-   does: the inverse of [with_beam]. *)
-let unsearched b =
-  let plain b =
+(* The kernel [b], or each member of the launch [b], whose own sink no search
+   optimises, asking for a beam search of the width [f w] in place of [w]. *)
+let with_beam f b =
+  let kernel b =
     match arg b with
-    | Kernel k when k.beam > 0 -> replace b ~arg:(Kernel { k with beam = 0 })
+    | Kernel k -> replace b ~arg:(Kernel { k with beam = f k.beam })
     | _ -> b
   in
-  let member m = replace m ~src:(plain (nth m 0) :: List.tl (src m)) in
-  let b = plain b in
-  if Shape.is_launch b then replace b ~src:(List.map member (src b)) else b
+  if not (Shape.is_launch b) then kernel b
+  else
+    let member m = with_first m (kernel (body m)) in
+    replace b ~src:(List.map member (src b))
 
-(* The kernel [ast] for [ren], asking for no search where it asks for one and no
-   call of its key that a run makes passes values [samples] holds: its program
-   is then kept apart from the searched one, which a compile whose calls run
-   makes. *)
+(* The kernel [ast] for [ren], asking for no search where no call of its key
+   that a run makes passes it values, which [samples] holds: its program is then
+   kept apart from the searched one, which a compile whose calls run makes. *)
 let unsampled samples (ast, ren) =
-  if Codegen.searched_width ast = 0 then (ast, ren)
-  else if List.mem_assoc (Codegen.program_key ast ren) samples then (ast, ren)
-  else (unsearched ast, ren)
+  let sampled () = List.mem_assoc (Codegen.program_key ast ren) samples in
+  if Codegen.searched_width ast = 0 || sampled () then (ast, ren)
+  else (with_beam (Fun.const 0) ast, ren)
 
 let lower_and_compile ?search ~targets linear =
   (* The kernels the splits lower for their threads, kept for their programs. *)
   let lowered = Codegen.lowered () in
   let linear = split_launches ~lowered targets linear in
-  let calls =
-    List.filter_map
-      (fun c ->
-        if op c <> Op.Call then None
-        else Option.map (fun a -> (c, a)) (get_call_to_compile targets c))
-      (toposort ~calls:Skip linear)
-  in
-  (* Kernels of one program key take one program, whatever devices their calls'
-     arguments lie on. A program made or kept on disk is read on the calling
-     domain: a read took 0.4 to 0.5 ms on fudge, less than a domain's start and
-     the collections it then joins, so a schedule whose programs are all made or
-     kept spawns no domain. *)
+  let calls = to_compile targets (calls linear) in
   let samples, calls =
     match search with
     | None -> ([], calls)
     | Some _ ->
-        let s = samples linear calls in
-        (s, List.map (fun (c, a) -> (c, unsampled s a)) calls)
+        let samples = samples linear calls in
+        (samples, List.map (fun (c, k) -> (c, unsampled samples k)) calls)
   in
+  (* A program made or kept on disk is read on the calling domain: a read took
+     0.4 to 0.5 ms on fudge, less than a domain's start and the collections it
+     then joins, so a schedule whose programs are all made or kept spawns no
+     domain. *)
   Codegen.to_programs ?beam:search ~samples ~lowered (List.map snd calls);
   (* Each kernel now finds its program kept. *)
-  substitute ~calls:Skip ~pass:Fixed_point linear
-    (List.map
-       (fun (c, (ast, ren)) ->
-         let key = Codegen.program_key ast ren in
-         let samples = List.assoc_opt key samples in
-         let prg = Codegen.to_program ?beam:search ?samples ast ren in
-         note prg key ast ren;
-         (c, replace c ~src:(prg :: List.tl (src c))))
-       calls)
+  let compiled (c, (ast, ren)) =
+    let key = Codegen.program_key ast ren in
+    let samples = List.assoc_opt key samples in
+    let prg = Codegen.to_program ?beam:search ?samples ast ren in
+    note prg key ast ren;
+    (c, with_first c prg)
+  in
+  substitute ~calls:Skip ~pass:Fixed_point linear (List.map compiled calls)
 
-(* [c], a call of a kernel's sink, with the kernel asking for a beam search of
-   [width] if it asks for none. *)
-let with_beam width c =
-  let sink = nth c 0 in
-  match arg sink with
-  | Kernel k when k.beam = 0 ->
-      let sink = replace sink ~arg:(Kernel { k with beam = width }) in
-      replace c ~src:(sink :: List.tl (src c))
-  | _ -> c
+(* Compiling schedules *)
 
-(* A kernel that asks for no beam search asks for one of the setting's width. A
-   launch's members are kernels, each optimised on its own, so each is searched;
-   the launch, whose own sink no search optimises, is left alone. *)
+(* A kernel that asks for no beam search asks for one of the setting's width. *)
 let pm_beam width =
+  let widened w = if w = 0 then width else w in
   Pattern_matcher.v (fun () ->
       [
         Pattern_matcher.rule
@@ -438,22 +387,16 @@ let pm_beam width =
              ~src:[ Upat.op ~name:"sink" Op.Sink ]
              Op.Call)
           (fun m ->
-            let call = m "call" and sink = m "sink" in
-            let call' =
-              if not (Shape.is_launch sink) then with_beam width call
-              else
-                let members = List.map (with_beam width) (src sink) in
-                let sink = replace sink ~src:members in
-                replace call ~src:(sink :: List.tl (src call))
-            in
+            let call = m "call" in
+            let searched = with_first call (with_beam widened (m "sink")) in
             (* Nodes are hash-consed: a call none of whose kernels changed is
                [call] itself. *)
-            if call' == call then None else Some call');
+            if searched == call then None else Some searched);
       ])
 
 (* [linear] with the storage it allocates numbered by its order, from [-1] down,
-   so that equal schedules compile to equal ones whatever the process made
-   before. A link makes storage anew for each. *)
+   so that equal schedules compile to equal ones. A link makes storage anew for
+   each. *)
 let canonical_alloc_slots linear =
   let allocated u = op u = Op.Alloc && addrspace u = Some Dtype.Global in
   let slot i u =

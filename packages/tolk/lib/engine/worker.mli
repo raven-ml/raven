@@ -24,7 +24,7 @@
 val map : ('a -> 'b) -> 'a list -> 'b list
 (** [map f l] is [List.map f l], computed on the calling domain and on up to
     [p - 1] other domains, where [p] is the value of {!Setting.parallel}. The
-    calls running at once share these domains, so the program runs at most
+    calls running in parallel share these domains, so the program runs at most
     [p - 1] of them. A call, one made from [f] included, takes the domains left
     free when it starts, one fewer than the elements of [l] at most, and does
     with fewer, down to its calling domain alone, when the runtime refuses to
@@ -37,15 +37,15 @@ val map : ('a -> 'b) -> 'a list -> 'b list
     Either way, [map f l] returns or raises once every application it started
     has ended.
 
-    [f] may run on several domains at once, and must be safe to. *)
+    [f] may run on several domains in parallel, and must be safe to. *)
 
 val iter : ('a -> 'b) -> ('a -> 'b -> unit) -> 'a list -> unit
 (** [iter f g l] applies [g x (f x)] to each element [x] of [l], [g] on the
     calling domain, in the order the applications of [f] end, while up to
     [p - 1] other domains apply [f] to the elements not yet started. [p], and
     how calls share these domains, are as for {!map}. The calling domain applies
-    [f] to an element no domain has started when no application has ended for
-    it to take, so a call that spawns no domain is [List.iter]'s order of
+    [f] to an element no domain has started when no application has ended for it
+    to take, so a call that spawns no domain is [List.iter]'s order of
     applications. Every application of [f] sees the settings of the calling
     domain at the time of the call ({!Setting.context}).
 
@@ -55,11 +55,11 @@ val iter : ('a -> 'b) -> ('a -> 'b -> unit) -> 'a list -> unit
     applied [f]. [iter f g l] returns or raises once every application of [f] it
     started has ended.
 
-    [f] may run on several domains at once, and at once with [g], and must be
-    safe to. *)
+    [f] may run on several domains in parallel, and in parallel with [g], and
+    must be safe to. *)
 
 (**/**)
 
 val spawns : unit -> int
-(** [spawns ()] is the number of domains {!map} and {!iter} have spawned in
-    this process. For the suites. *)
+(** [spawns ()] is the number of domains {!map} and {!iter} have spawned in this
+    process. For the suites. *)

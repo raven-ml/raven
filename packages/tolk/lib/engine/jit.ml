@@ -5,8 +5,6 @@
   SPDX-License-Identifier: MIT AND ISC
   ---------------------------------------------------------------------------*)
 
-(* The width [jit_lower] searches at: [beam], or else JITBEAM's, or else
-   BEAM's. *)
 let width ?beam () =
   match beam with
   | Some beam -> beam

@@ -7,8 +7,70 @@
 
 (** The compilation of the kernels a schedule calls.
 
-    This module compiles every kernel a schedule ({!Schedule}) calls, in
-    parallel. Running them is the engine's. *)
+    {!lower_and_compile} replaces each kernel that a schedule ({!Schedule})
+    calls by its program, and {!compile_linear} makes a schedule ready to link
+    and run. Running it is the engine's.
+
+    {b Targets.} A kernel's parameters name no device: it is compiled for the
+    device of its call's first storage argument ({!Hcq2.get_call_arg_uops}), by
+    the renderer that {!Device.renderer} picks for the target the caller gives
+    that device.
+
+    {b Programs.} The kernels of one program key ({!Codegen.program_key}) take
+    one program, compiled once. A program that this process has made or the disk
+    keeps ({!Codegen.read}) is read on the calling domain, and the others are
+    made together in parallel ({!Codegen.to_programs}). Where one of those, or a
+    launch's member, asks for a beam search, whose timings a concurrent
+    compilation would disturb, they are made in order.
+
+    {b Launches.} A launch ({!Shape.launch}) that its target cannot run is first
+    split, in order, into launches that it can ({!section-launches}).
+
+    {b Searches.} A beam search times a kernel's candidates on the values that
+    one run passes it ({!section-samples}). *)
+
+(** {1:launches Launches a target can run}
+
+    A member that fixes its threads or reduces may share values between a
+    workgroup's threads through workgroup memory and barriers. The launch
+    selects it by the workgroup index alone, so that every thread of a workgroup
+    reaches each barrier of the member it runs, and such a member joins only
+    members whose workgroups have as many threads. One that asks for a beam
+    search on a target with workgroups joins only members of its kernel, its
+    threads known once searched. Where the target cannot declare workgroup
+    memory in a launch ({!Renderer.t.launch_locals}), such a member runs alone.
+
+    A launch holds at most:
+    - {!Renderer.t.launch_members} members;
+    - {!Renderer.t.launch_args} arguments, and [n] buffers where
+      {!Setting.max_kernel_buffers} is [n] above [0];
+    - {!Renderer.t.shared_max} bytes of workgroup memory, which its bodies
+      declare together, members of one kernel being one body.
+
+    A member's threads and memory are read from its lowered kernel
+    ({!Codegen.workgroup}), which its program then takes, only where a launch
+    holds members of several kernels that hold threads on a target with
+    workgroups. *)
+
+(** {1:samples Samples}
+
+    A kernel, or a launch's member, is searched on the values that a call of its
+    program key passes: the first, in order, that some run makes. Those values
+    are the samples of every kernel of the key.
+
+    A call passes expressions of the ranges around it and of variables, taken at
+    one run. Each range is at the middle of the trips that every run making any
+    trip makes: the range of an {!Op.End} of [n] trips at [(n - 1) / 2], and a
+    back edge's at [0], since its flag is tested before each trip. A bound
+    variable is at its value, and any other at the middle of its bounds, a value
+    a run may bind. A call inside a range of no trips passes nothing.
+
+    A key none of whose calls passes values is compiled with its kernels, and a
+    launch's members, asking for no search, under the key of such kernels. The
+    program kept for it is not the searched one, which a compile whose calls run
+    makes. *)
+
+(** {1:compiling Compiling kernels} *)
 
 val lower_and_compile :
   ?search:
@@ -19,53 +81,11 @@ val lower_and_compile :
   targets:(string -> Helpers.Target.t) ->
   Ops.t ->
   Ops.t
-(** [lower_and_compile ~search ~targets linear] is [linear] with the body of
-    each call that is a kernel ({!Op.Sink} with {!Ops.type-kernel_info}),
-    outside the bodies of the calls, replaced by its compiled program
-    ({!Codegen.to_program}), for the renderer {!Device.renderer} picks for the
-    target [targets d] of the device [d] of the call's first storage argument
-    ({!Hcq2.get_call_arg_uops}): a kernel's parameters name no device.
-
-    A launch ({!Shape.launch}) runs on a target only within what it can run, so
-    it is first split, in order, into launches that fit: a member that fixes its
-    threads or reduces, which may share values between a workgroup's threads
-    through workgroup memory and barriers, joins only members whose workgroups
-    have as many threads ({!Codegen.workgroup}), which the launch selects by the
-    workgroup index alone, so that every thread of a workgroup reaches each
-    barrier of the member it runs; one that asks for a beam search on a target
-    with workgroups joins only members of its kernel, its threads known once
-    searched. Such a member runs alone where the target cannot declare workgroup
-    memory there ({!Renderer.t.launch_locals}); a launch holds at most
-    {!Renderer.t.launch_members} members, {!Renderer.t.launch_args} arguments,
-    at most [n] buffers where {!Setting.max_kernel_buffers} is [n] above [0],
-    and bodies declaring at most {!Renderer.t.shared_max} bytes of workgroup
-    memory together, members of one kernel one body. A member's threads and
-    memory are read from its lowered kernel ({!Codegen.workgroup}), which its
-    program then takes, only where a launch holds members of several kernels
-    that hold threads on a target with workgroups.
-
-    The kernels of one program key ({!Codegen.program_key}) take one program,
-    compiled once: a key whose program this process has made or the disk keeps
-    ({!Codegen.read}) takes it, read on the calling domain, and the others, one
-    kernel of each, are made together in parallel ({!Codegen.to_programs}),
-    except when one of them, or a member of a launch, asks for a beam search:
-    the search times candidates ([search]), which a concurrent compilation would
-    disturb, so they are then compiled in order. [search] is
-    {!Codegen.to_program}'s [beam].
-
-    A kernel, or a launch's member, is searched on values one of its calls
-    passes ({!Search.beam_search}): those of the first call of its program key,
-    in order, that some run makes, the samples of every kernel of the key. A
-    call passes expressions of the ranges around it and of variables, taken at
-    one run: each range at the middle of the trips that every run making any
-    trip makes, the range of an {!Op.End} of [n] trips at [(n - 1) / 2] and a
-    back edge's at [0], since its flag is tested before each trip; each bound
-    variable at its value; and each other one at the middle of its bounds, a
-    value a run may bind. A call inside a range of no trips there passes
-    nothing. A key none of whose calls passes values is compiled with its
-    kernels, and a launch's members, asking for no search, under the key of such
-    kernels ({!Codegen.program_key}): the program kept for it is not the
-    searched one, which a compile whose calls run makes.
+(** [lower_and_compile ~search ~targets linear] is [linear] with its launches
+    split, and the body of each call that is a kernel ({!Op.Sink} with
+    {!Ops.type-kernel_info}), outside the bodies of the calls, replaced by its
+    compiled program ({!Codegen.to_program}). The device [d] compiles for the
+    target [targets d]. [search] is {!Codegen.to_program}'s [beam].
 
     Raises as {!Codegen.to_program} does, [Invalid_argument] if a kernel's first
     storage argument names no device or {!Device.renderer} finds no renderer for
@@ -73,6 +93,8 @@ val lower_and_compile :
     its renderer's target neither has nor emulates ({!Decomp_dtype.computes}),
     as float64 on Metal, before any kernel compiles, and [Failure] if the
     renderer's compiler's library is missing. *)
+
+(** {2:collecting Collecting} *)
 
 type kernel = {
   name : string;  (** Its name, as optimisation named it. *)
@@ -91,6 +113,8 @@ val kernels : (unit -> 'a) -> 'a * kernel list
     {!lower_and_compile} compiles on the calling domain while [f] runs, in
     order, whether its program was made or kept. A [kernels] inside [f] takes
     the kernels found while it runs. For the suites. *)
+
+(** {1:schedules Compiling schedules} *)
 
 val compile_linear :
   ?search:
