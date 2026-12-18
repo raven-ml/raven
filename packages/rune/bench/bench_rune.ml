@@ -372,28 +372,6 @@ let query_rows () =
         synced2 (Rune.jvp' values v u));
   ]
 
-(* Hmc: one leapfrog trajectory of 20 steps on a Gaussian over 16 floats, as a
-   sampler runs it eagerly, each step taking the log density's gradient. *)
-let hmc_rows () =
-  let mean = normal 6 [| 16 |] and precision = normal 7 [| 16 |] in
-  let log_density q =
-    Nx.mul_s (Nx.sum (Nx.mul precision (Nx.square (Nx.sub q mean)))) (-0.5)
-  in
-  let eps = 0.1 in
-  let grad q = snd (Rune.value_and_grad' log_density q) in
-  let leapfrog q p =
-    let q = ref q and p = ref p and g = ref (grad q) in
-    for _ = 1 to 20 do
-      p := Nx.add !p (Nx.mul_s !g (eps /. 2.));
-      q := Nx.add !q (Nx.mul_s !p eps);
-      g := grad !q;
-      p := Nx.add !p (Nx.mul_s !g (eps /. 2.))
-    done;
-    (!q, !p)
-  in
-  let q0 = normal 8 [| 16 |] and p0 = normal 9 [| 16 |] in
-  [ Thumper.bench "leapfrog" (fun () -> synced2 (leapfrog q0 p0)) ]
-
 (* Jit: a compiled call's hit path, and rune's chain compiled; a training
    step's update of donated state, written in place; the gradient of a
    compiled call; and compiled operations whose lowering a past fix made
@@ -3701,7 +3679,6 @@ let () =
          Thumper.group "Attention"
            (attention_rows () @ lengths_rows () @ query_rows ()
           @ host_attention_rows ());
-         Thumper.group "Hmc" (hmc_rows ());
          Thumper.group "Custom" (custom_rows ());
          Thumper.group "JitLoops" (jit_loop_rows ());
          Thumper.group "JitFootprint" (footprint_rows ());

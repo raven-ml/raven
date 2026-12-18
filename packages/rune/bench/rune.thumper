@@ -166,8 +166,6 @@ DeepChain/chain-grad	wall_time	batch=32	n=20	1.400e-04	1.339e-04 1.354e-04 1.357
 DeepChain/chain-jvp	alloc_words	exact	26102
 DeepChain/chain-jvp	wall_time	batch=64	n=40	8.843e-05	8.692e-05 8.733e-05 8.741e-05 8.741e-05 8.749e-05 8.752e-05 8.759e-05 8.759e-05 8.760e-05 8.766e-05 8.771e-05 8.771e-05 8.800e-05 8.811e-05 8.812e-05 8.822e-05 8.823e-05 8.824e-05 8.830e-05 8.842e-05 8.844e-05 8.844e-05 8.854e-05 8.859e-05 8.862e-05 8.862e-05 8.880e-05 8.883e-05 8.884e-05 8.893e-05 8.903e-05 8.908e-05 8.917e-05 8.927e-05 8.940e-05 8.968e-05 8.985e-05 9.000e-05 9.026e-05 9.059e-05
 DeepChain/scaled-chain-jvp	alloc_words	exact	29102
-Hmc/leapfrog	alloc_words	exact	83140
-Hmc/leapfrog	wall_time	batch=16	n=20	2.558e-04	2.535e-04 2.537e-04 2.543e-04 2.543e-04 2.544e-04 2.547e-04 2.552e-04 2.553e-04 2.556e-04 2.558e-04 2.559e-04 2.560e-04 2.561e-04 2.564e-04 2.569e-04 2.574e-04 2.579e-04 2.580e-04 2.583e-04 2.631e-04
 Jacobians/jacfwd-64	alloc_words	exact	101604
 Jacobians/jacfwd-64	wall_time	batch=16	n=20	4.892e-04	4.824e-04 4.854e-04 4.856e-04 4.861e-04 4.861e-04 4.865e-04 4.873e-04 4.874e-04 4.878e-04 4.891e-04 4.892e-04 4.895e-04 4.901e-04 4.905e-04 4.927e-04 4.930e-04 4.933e-04 4.942e-04 5.028e-04 5.197e-04
 Jacobians/jacrev-64	alloc_words	exact	79343
@@ -546,8 +544,6 @@ DeepChain/chain-jvp	alloc_words	exact	26109
 DeepChain/chain-jvp	wall_time	batch=64	n=20	9.638e-05	9.588e-05 9.591e-05 9.591e-05 9.592e-05 9.601e-05 9.602e-05 9.608e-05 9.611e-05 9.615e-05 9.624e-05 9.653e-05 9.662e-05 9.669e-05 9.671e-05 9.690e-05 9.718e-05 9.744e-05 9.770e-05 9.791e-05 9.960e-05
 DeepChain/scaled-chain-jvp	alloc_words	exact	29109
 DeepChain/scaled-chain-jvp	wall_time	batch=32	n=20	1.074e-04	1.059e-04 1.059e-04 1.060e-04 1.061e-04 1.061e-04 1.061e-04 1.062e-04 1.064e-04 1.072e-04 1.073e-04 1.074e-04 1.074e-04 1.076e-04 1.076e-04 1.077e-04 1.077e-04 1.077e-04 1.077e-04 1.083e-04 1.100e-04
-Hmc/leapfrog	alloc_words	exact	83434
-Hmc/leapfrog	wall_time	batch=16	n=20	2.759e-04	2.740e-04 2.743e-04 2.749e-04 2.749e-04 2.749e-04 2.750e-04 2.752e-04 2.753e-04 2.754e-04 2.757e-04 2.760e-04 2.761e-04 2.761e-04 2.763e-04 2.774e-04 2.775e-04 2.776e-04 2.792e-04 2.808e-04 2.820e-04
 Jacobians/jacfwd-64	alloc_words	exact	102440
 Jacobians/jacfwd-64	wall_time	batch=8	n=20	4.635e-04	4.572e-04 4.585e-04 4.605e-04 4.606e-04 4.609e-04 4.615e-04 4.619e-04 4.626e-04 4.628e-04 4.634e-04 4.636e-04 4.643e-04 4.652e-04 4.652e-04 4.663e-04 4.670e-04 4.681e-04 4.684e-04 4.685e-04 5.388e-04
 Jacobians/jacrev-64	alloc_words	exact	80041

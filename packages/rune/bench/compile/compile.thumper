@@ -4,18 +4,16 @@
 # machine: 83e4f30ba5340e6b
 # host: fudge · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
-# pending: wall_time of attention/prefill-4x6-keys devices/dirichlet-f16-2, to record on a quiet machine
+# pending: wall_time of devices/dirichlet-f16-2, to record on a quiet machine
 
 cuda/binomial-f32	wall_time	batch=1	n=3	3.713e+00	3.701e+00 3.713e+00 3.713e+00
 devices/dp-step-16	wall_time	batch=1	n=3	1.774e+00	1.762e+00 1.774e+00 1.821e+00
-linalg/eigh-8x8	wall_time	batch=1	n=3	5.417e-01	5.364e-01 5.417e-01 5.417e-01
 linalg/solve-32	wall_time	batch=1	n=3	7.805e-01	7.769e-01 7.805e-01 7.834e-01
 model/schools-start	wall_time	batch=1	n=3	1.513e+00	1.502e+00 1.513e+00 1.513e+00
 parallel/checks-48	wall_time	batch=1	n=3	3.921e-01	3.870e-01 3.921e-01 3.958e-01
 rng/binomial-f32	wall_time	batch=1	n=3	1.815e+00	1.733e+00 1.815e+00 1.880e+00
 rng/normal-f32	wall_time	batch=1	n=3	2.820e-01	2.813e-01 2.820e-01 2.825e-01
 rng/normal-f64	wall_time	batch=1	n=3	4.297e-01	4.282e-01 4.297e-01 4.298e-01
-scan/checks-48	wall_time	batch=1	n=3	7.013e-01	7.001e-01 7.013e-01 7.098e-01
 scan/tridiagonal-100	wall_time	batch=1	n=3	2.394e+00	2.392e+00 2.394e+00 2.419e+00
 shaped-4k	wall_time	batch=1	n=3	5.320e-01	5.304e-01 5.320e-01 5.328e-01
 shaped-4k-3-lanes	wall_time	batch=1	n=3	3.889e-01	3.883e-01 3.889e-01 3.891e-01
@@ -35,7 +33,6 @@ amd/mlp-step	wall_time	batch=1	n=3	9.120e-01	8.992e-01 9.120e-01 9.488e-01
 devices/dp-step-16	wall_time	batch=1	n=3	1.770e+00	1.769e+00 1.770e+00 1.783e+00
 devices/partials-16	wall_time	batch=1	n=3	5.013e+00	5.002e+00 5.013e+00 5.028e+00
 lanes/held-fp8-36	wall_time	batch=1	n=3	4.954e-01	4.919e-01 4.954e-01 4.965e-01
-linalg/eigh-8x8	wall_time	batch=1	n=3	6.151e-01	6.115e-01 6.151e-01 6.172e-01
 linalg/eigh-f64-32x32	wall_time	batch=1	n=3	6.194e-01	6.143e-01 6.194e-01 6.211e-01
 linalg/solve-32	wall_time	batch=1	n=3	4.634e-01	4.620e-01 4.634e-01 4.653e-01
 model/schools-start	wall_time	batch=1	n=3	1.070e+00	1.065e+00 1.070e+00 1.073e+00
@@ -43,7 +40,6 @@ products/segments-grad	wall_time	batch=1	n=3	7.236e-01	7.225e-01 7.236e-01 7.267
 products/vecmat-bf16	wall_time	batch=1	n=3	1.083e-01	1.079e-01 1.083e-01 1.104e-01
 rng/normal-f32	wall_time	batch=1	n=3	2.674e-01	2.655e-01 2.674e-01 2.693e-01
 rng/normal-f64	wall_time	batch=1	n=3	5.814e-01	5.793e-01 5.814e-01 5.817e-01
-scan/checks-48	wall_time	batch=1	n=3	6.055e-01	6.053e-01 6.055e-01 6.079e-01
 scan/tridiagonal-100	wall_time	batch=1	n=3	1.108e+00	1.106e+00 1.108e+00 1.113e+00
 shaped-4k	wall_time	batch=1	n=3	5.564e-01	5.487e-01 5.564e-01 5.595e-01
 shaped-4k-3-lanes	wall_time	batch=1	n=3	3.937e-01	3.897e-01 3.937e-01 3.977e-01
@@ -62,7 +58,6 @@ wide/sum-1e6	wall_time	batch=1	n=3	7.285e-01	7.277e-01 7.285e-01 7.349e-01
 # host: mochi · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
 
-attention/prefill-4x6-keys	wall_time	batch=1	n=3	2.721e-01	2.692e-01 2.721e-01 2.760e-01
 complex/pow-c128	wall_time	batch=1	n=3	1.607e-01	1.578e-01 1.607e-01 1.615e-01
 cuda/binomial-f32	wall_time	batch=1	n=3	4.188e+00	4.171e+00 4.188e+00 4.195e+00
 cuda/sin-nested-8	wall_time	batch=1	n=3	3.852e-01	3.836e-01 3.852e-01 3.864e-01
@@ -70,7 +65,6 @@ devices/dirichlet-f16-2	wall_time	batch=1	n=3	1.276e+00	1.275e+00 1.276e+00 1.27
 devices/dp-step-16	wall_time	batch=1	n=3	7.111e-01	7.100e-01 7.111e-01 7.179e-01
 devices/partials-16	wall_time	batch=1	n=3	3.427e+00	3.420e+00 3.427e+00 3.434e+00
 lanes/held-fp8-36	wall_time	batch=1	n=3	3.553e-01	3.530e-01 3.553e-01 3.555e-01
-linalg/eigh-8x8	wall_time	batch=1	n=3	4.899e-01	4.894e-01 4.899e-01 4.937e-01
 linalg/eigh-f64-32x32	wall_time	batch=1	n=3	6.220e-01	6.218e-01 6.220e-01 6.233e-01
 linalg/solve-32	wall_time	batch=1	n=3	3.913e-01	3.897e-01 3.913e-01 3.956e-01
 long/pendulum-200	wall_time	batch=1	n=3	6.474e+00	6.466e+00 6.474e+00 6.485e+00
@@ -81,7 +75,6 @@ products/vecmat-bf16	wall_time	batch=1	n=3	1.263e-01	1.256e-01 1.263e-01 1.271e-
 rng/binomial-f32	wall_time	batch=1	n=3	1.514e+00	1.509e+00 1.514e+00 1.519e+00
 rng/normal-f32	wall_time	batch=1	n=3	2.016e-01	1.996e-01 2.016e-01 2.033e-01
 rng/normal-f64	wall_time	batch=1	n=3	4.493e-01	4.478e-01 4.493e-01 4.518e-01
-scan/checks-48	wall_time	batch=1	n=3	6.680e-01	6.646e-01 6.680e-01 6.688e-01
 scan/tridiagonal-100	wall_time	batch=1	n=3	8.029e-01	8.009e-01 8.029e-01 8.121e-01
 shaped-4k	wall_time	batch=1	n=3	3.896e-01	3.877e-01 3.896e-01 3.897e-01
 shaped-4k-3-lanes	wall_time	batch=1	n=3	3.006e-01	3.005e-01 3.006e-01 3.035e-01
