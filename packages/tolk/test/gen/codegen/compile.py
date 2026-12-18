@@ -123,7 +123,7 @@ def call_row(program, i, call, var_vals):
     ast = call.body
     args = hcq2.get_call_kernel_args(call, ast, None) if ast.op is Ops.PROGRAM else []
     outs, ins = hcq2.get_call_outs_ins(call)
-    with Context(NO_COLOR=0): name = hcq2.get_call_name(call, bufs, var_vals)
+    with Context(NO_COLOR=0): name = hcq2.get_call_name(call, var_vals)
     e = hcq2.estimate_uop(call)
     return (program, str(i), " ".join(f"{k}={v}" for k, v in sorted(var_vals.items())) or "-", " ".join(position(call, b) for b in bufs) or "-",
             " ".join(kernel_arg(call, a) for a in args) or "-",

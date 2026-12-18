@@ -53,14 +53,12 @@ val get_call_outs_ins : Ops.t -> int list * int list
     ({!Ops.program_info.outs} and {!Ops.program_info.ins}), [([0], [1])] for a
     copy, and [([], [])] for any other call. *)
 
-val get_call_name :
-  ?var_vals:(string * int) list -> Ops.t -> Ops.t list -> string
-(** [get_call_name ~var_vals call bufs] is how diagnostics name [call], whose
-    buffers are [bufs]: a program's kernel name, as its kernel gives it, or, for
-    a copy, ["copy S, D <- E"] in yellow, where [S] is the size copied with the
-    variables of [var_vals] (default [[]]) replaced by their values, and [D] and
-    [E] the first seven characters of the destination's and the source's
-    devices.
+val get_call_name : ?var_vals:(string * int) list -> Ops.t -> string
+(** [get_call_name ~var_vals call] is how diagnostics name [call]: a program's
+    kernel name, as its kernel gives it, or, for a copy, ["copy S, D <- E"] in
+    yellow, where [S] is the size copied with the variables of [var_vals]
+    (default [[]]) replaced by their values, and [D] and [E] the first seven
+    characters of the devices of [call]'s destination and source arguments.
 
     Raises [Invalid_argument] for any other call. *)
 

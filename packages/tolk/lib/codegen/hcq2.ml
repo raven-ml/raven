@@ -73,21 +73,22 @@ let get_call_outs_ins call =
 let devices u = Option.to_list (device u)
 let bytes_of u = Sint.(numel u * Int (Dtype.itemsize (dtype u)))
 
-let get_call_name ?(var_vals = []) call bufs =
+let get_call_name ?(var_vals = []) call =
   let size u = Helpers.size_to_str (sym_infer (bytes_of u) var_vals) in
   let dev_str u =
     String.concat ", "
       (List.map (fun d -> String.sub d 0 (min 7 (String.length d))) (devices u))
   in
+  let args = get_call_arg_uops call in
   let ast = body call in
   match (op ast, arg (nth ast 0)) with
   | Op.Program, Kernel k -> k.name
   | Op.Store, _ ->
       Helpers.colored Helpers.Yellow
         (Printf.sprintf "copy %10s, %7s <- %-7s"
-           (size (List.hd (get_call_arg_uops call)))
-           (dev_str (List.nth bufs 0))
-           (dev_str (List.nth bufs 1)))
+           (size (List.nth args 0))
+           (dev_str (List.nth args 0))
+           (dev_str (List.nth args 1)))
   | _ -> invalid_arg "get_call_name names programs and copies"
 
 (* Stat *)

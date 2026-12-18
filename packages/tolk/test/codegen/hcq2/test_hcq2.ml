@@ -104,7 +104,7 @@ let reads_as_recorded cell =
   equal (list string) ~msg:"outs" (words (cell "outs")) (ints outs);
   equal (list string) ~msg:"ins" (words (cell "ins")) (ints ins);
   equal string ~msg:"name" (cell "name")
-    (in_colour (fun () -> Hcq2.get_call_name ~var_vals call bufs));
+    (in_colour (fun () -> Hcq2.get_call_name ~var_vals call));
   equal (list string) ~msg:"estimates"
     [ cell "ops"; cell "lds"; cell "mem" ]
     (ints
@@ -244,22 +244,20 @@ let names =
               (program (map_kernel ~name:"plus one" Fun.id))
               [ storage 4; storage 4 ]
           in
-          equal string "plus one"
-            (Hcq2.get_call_name call (Hcq2.get_call_arg_uops call)));
+          equal string "plus one" (Hcq2.get_call_name call));
       test "is a copy's size and devices, each cut to seven characters"
         (fun () ->
           let dst = storage ~device:"METAL:12345" 4
           and src = storage ~device:"CPU" 4 in
           let call = Shape.store_call dst src in
           equal string "copy       16 B, METAL:1 <- CPU    "
-            (plain (fun () ->
-                 Hcq2.get_call_name call (Hcq2.get_call_arg_uops call))));
+            (plain (fun () -> Hcq2.get_call_name call)));
       test "is in yellow" (fun () ->
           let call = Shape.store_call (storage 4) (storage 4) in
           in_colour (fun () ->
               equal string
                 (Helpers.colored Yellow "copy       16 B,     CPU <- CPU    ")
-                (Hcq2.get_call_name call (Hcq2.get_call_arg_uops call))));
+                (Hcq2.get_call_name call)));
       test "sizes a copy with the variables' values" (fun () ->
           let v =
             Ops.variable "v" (`Int Bigint.one) (`Int (Bigint.of_int 10))
@@ -271,15 +269,10 @@ let names =
               src
           in
           equal string "copy       12 B,     CPU <- CPU    "
-            (plain (fun () ->
-                 Hcq2.get_call_name
-                   ~var_vals:[ ("v", 3) ]
-                   call
-                   (Hcq2.get_call_arg_uops call))));
+            (plain (fun () -> Hcq2.get_call_name ~var_vals:[ ("v", 3) ] call)));
       test "raises Invalid_argument for any other call" (fun () ->
           let call = custom_call [ storage 4 ] in
-          rejects (fun () ->
-              Hcq2.get_call_name call (Hcq2.get_call_arg_uops call)));
+          rejects (fun () -> Hcq2.get_call_name call));
     ]
 
 let costs =
