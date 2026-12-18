@@ -292,8 +292,7 @@ let on_host fn ~into_half transfer src dst boxes =
   let start = asked ps in
   host_waits ~into_half src dst;
   move_boxes_into fn transfer src dst boxes;
-  record ps src dst (total boxes) start;
-  on_host_done
+  record ps src dst (total boxes) start
 
 (* [on_host] of the run of [n] bytes from byte [s] of [src] to byte [t] of
    [dst]. *)
@@ -302,8 +301,7 @@ let on_host_run fn ~into_half transfer src s dst t n =
   let start = asked ps in
   host_waits ~into_half src dst;
   move_run_into fn transfer src s dst t n;
-  record ps src dst n start;
-  on_host_done
+  record ps src dst n start
 
 (* [b] as [d]'s copy engine takes it, or [None] for a copy through staging
    memory. A device of another machine takes this process's memory as it is, its
@@ -387,7 +385,9 @@ let queue_side src dst = if local src.mem then dst else src
    host's, or [None] where no transfer runs it. *)
 let direct fn ~into_half src dst boxes =
   match transfer src dst with
-  | Host t -> on_host fn ~into_half t src dst boxes
+  | Host t ->
+      on_host fn ~into_half t src dst boxes;
+      on_host_done
   | Staged -> None
   | Queued ->
       let d = runner (queue_side src dst) in
@@ -397,7 +397,9 @@ let direct fn ~into_half src dst boxes =
    [dst], which builds no box. *)
 let direct_run fn ~into_half src s dst t n =
   match transfer src dst with
-  | Host h -> on_host_run fn ~into_half h src s dst t n
+  | Host h ->
+      on_host_run fn ~into_half h src s dst t n;
+      on_host_done
   | Staged -> None
   | Queued ->
       let d = runner (queue_side src dst) in
@@ -514,21 +516,6 @@ let grown writer size big =
   | Host -> Int.min piece_bytes (Int.max (sized size) (2 * big))
   | Device -> sized size
 
-(* [find] of the free half with room for [need] bytes after its cursor whose
-   lap started last, a loop of its own so that a take makes no closure. *)
-let rec find_room l need i found =
-  if i = Array.length l.halves then found
-  else
-    let h = l.halves.(i) in
-    let found =
-      if
-        (not h.held) && has_room need h
-        && (found < 0 || later h l.halves.(found))
-      then i
-      else found
-    in
-    find_room l need (i + 1) found
-
 (* Under [l]'s lock: [h] held from now, its lap restarted at byte 0 if
    [restart], its holder waiting for its uses first if [waits]; is [h]. *)
 let[@poll error] hold l ~restart ~waits h =
@@ -565,7 +552,7 @@ let[@poll error] publish l halves h =
 let take_locked d writer ~pack ~size =
   let l = d.live in
   let packed =
-    if writer = Host && pack > 0 then find_room l pack 0 (-1) else -1
+    if writer = Host && pack > 0 then find l has_room later pack 0 (-1) else -1
   in
   if packed >= 0 then
     let h = l.halves.(packed) in
@@ -948,20 +935,19 @@ let fill_piece ~writer ~into b0 b1 base0 ps k =
   let n = Array.length ps in
   ignore (pipelined n (into b (piece_base base0 k) ps.(k)) : int)
 
-(* Moves [ps] through halves of [d]'s staging memory: [into b base p] moves
-   the piece [p] into the half buffer [b] from byte [base], and [out_of b base
-   p] out of it, each the point of its transfer. One piece goes through one
-   half, from its cursor where the host writes it; more alternate between two
-   halves from their start, so one fills while the other drains, and the host
-   waits for a half's last drain before it fills it again. [into] gets the
-   halves as the legs to or from [src_side] name them, and [out_of] as those
-   of [dst_side] ([half_for]), each side [None] where the host runs its legs.
-   With [ahead], the leg into a half runs one piece ahead of the leg out of
-   it, as when a device fills and the host drains; otherwise the host's leg
-   into a half fills one while a device drains the other. Is the point of the
-   last leg out. *)
-let through fn d ps ~writer ~src_side ~dst_side ~ahead ~into ~out_of =
-  let n = Array.length ps in
+(* Moves [ps] through halves of [d]'s staging memory: [into b base p] moves the
+   piece [p] into the half buffer [b] from byte [base], and [out_of b base p]
+   out of it, each the point of its transfer. One piece goes through one half,
+   from its cursor where the host writes it; more alternate between two halves
+   from their start, so one fills while the other drains, and the host waits for
+   a half's last drain before it fills it again. [into] gets the halves as the
+   legs to or from [src_side] name them, and [out_of] as those of [dst_side]
+   ([half_for]), each side [None] where the host runs its legs. Where a device
+   writes the halves, its leg into a half is queued one piece ahead of the leg
+   out of it; where the host writes them, it fills one half while a device
+   drains the other. Is the point of the last leg out. *)
+let through fn d ps ~writer ~src_side ~dst_side ~into ~out_of =
+  let n = Array.length ps and ahead = writer = Device in
   let pack = packs writer ps and size = widest ps 0 0 in
   holding d writer ~pack ~size ~two:(n > 1) (fun h0 h1 ->
       let b0 = ready h0 in
@@ -993,7 +979,7 @@ let rec staged fn src dst boxes =
   else
     through fn (stage_for src dst) ps
       ~writer:(if runs src then Device else Host)
-      ~src_side:(Some src) ~dst_side:(Some dst) ~ahead:(runs src)
+      ~src_side:(Some src) ~dst_side:(Some dst)
       ~into:(fun h base p -> leg_into fn src h base p)
       ~out_of:(fun h base p -> leg_out_of fn h base dst p)
 
@@ -1109,13 +1095,7 @@ let copied src dst n =
   prepare src dst;
   if n > 0 then
     match transfer src dst with
-    | Host t ->
-        let ps = asking () in
-        let start = asked ps in
-        Buffer.wait_points src Buffer.Read;
-        Buffer.wait_points dst Buffer.Read_write;
-        move_run_into fn t src 0 dst 0 n;
-        record ps src dst n start
+    | Host t -> on_host_run fn ~into_half:false t src 0 dst 0 n
     | Queued ->
         let d = runner (queue_side src dst) in
         let p =
@@ -1123,9 +1103,7 @@ let copied src dst n =
           else queued_run fn d src dst n
         in
         Dev.wait_point 0 true p
-    | Staged ->
-        let p = route fn src dst [| row n |] in
-        Dev.wait_point 0 true p
+    | Staged -> Dev.wait_point 0 true (undirected fn src dst [| row n |])
 
 let copy ~src ~dst =
   let fn = "Buffer.copy" in
@@ -1153,8 +1131,9 @@ let upload fn dst put =
       let n = Buffer.length dst in
       if n > 0 then
         let p =
-          through fn (stage_with dst) (pieces [| row n |]) ~writer:Host
-            ~src_side:None ~dst_side:(Some dst) ~ahead:false
+          through fn (stage_with dst)
+            (pieces [| row n |])
+            ~writer:Host ~src_side:None ~dst_side:(Some dst)
             ~into:(fun h base p ->
               for i = 0 to Array.length p.boxes - 1 do
                 let x = p.boxes.(i) in
@@ -1178,7 +1157,7 @@ let download fn src take =
         ignore
           (through fn (stage_with src)
              (pieces [| row n |])
-             ~writer:Device ~src_side:(Some src) ~dst_side:None ~ahead:true
+             ~writer:Device ~src_side:(Some src) ~dst_side:None
              ~into:(fun h base p -> leg_into fn src h base p)
              ~out_of:(fun h base p ->
                Buffer.wait h Buffer.Read;
@@ -1281,11 +1260,12 @@ let fill_on_engine fn b c =
 let filled fn b c =
   Memory.check_owner b.mem;
   Memory.drain b.mem.dev;
-  if Buffer.length b > 0 && not (io_owned b.mem) then fill_on_engine fn b c
-  else begin
-    if Buffer.length b > 0 then fill_io fn b c;
+  if Buffer.length b = 0 then 0
+  else if io_owned b.mem then begin
+    fill_io fn b c;
     0
   end
+  else fill_on_engine fn b c
 
 (* Where the host addresses [b] or writes its window, the host sets its bytes
    after the work it follows, holding a read claim on [b]. *)
@@ -1314,19 +1294,14 @@ let submit_fill b c =
     fill_host fn b c;
     Submission.mark ()
   end
-  else begin
-    Buffer.check_live fn b;
-    point (Claim.reading fn b (fun () -> filled fn b c))
-  end
+  else point (Claim.reading fn b (fun () -> filled fn b c))
 
 let fill b c =
   let fn = "Buffer.fill" in
   Dev.check_held fn;
   writable fn b;
   if host_filled b then fill_host fn b c
-  else begin
-    Buffer.check_live fn b;
+  else
     Claim.reading fn b (fun () ->
         let p = filled fn b c in
         Dev.wait_point 0 true p)
-  end
