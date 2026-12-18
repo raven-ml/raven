@@ -1211,9 +1211,8 @@ let exact_labels =
 (* Law 1's x domain of a chart: from 0 to the greatest end of the runs drawn
    that have samples of the chart's metric. A run that may still log ends at its
    latest step rounded up to 1, 2 or 5 times a power of ten, capped at its
-   [steps]; any other at its largest step. These runs have no writer a reader
-   can probe: one is writing when a sample arrived, silent when none did, or
-   ended. *)
+   [steps]; any other at its largest step. These runs have no writer file. An
+   unfinished one reads writing when a sample arrived and silent otherwise. *)
 type life = Writing | Ended | Silent
 
 let life_name = function

@@ -825,8 +825,9 @@ declares each metric once with `Session.metric` and logs a sample with
 returns, and the record survives a crash of the program. `Session.within`
 runs a function and ends the run as finished when it returns, as killed when
 it raises `Sys.Break` and as failed when it raises anything else. The session
-holds a lock on the run until it finishes or its process exits, so a reader
-on the same machine tells a running run from a crashed one.
+holds a lock on the run. For a log without an end record, a held lock
+signals a running process and a free lock under the same boot identity
+signals a crash.
 `Session.resume run ~step` continues a crashed run from a step the program
 saved, and readers leave out the metric samples and files it had logged after
 that step.

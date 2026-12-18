@@ -299,7 +299,7 @@ orphans none of its samples.
   $ munin rm --root store $silent 2> err
   [1]
   $ sed "s/$silent/SILENT/" err
-  munin: run SILENT is silent: its writer cannot be probed. Resume it, finish it as killed, then delete it
+  munin: run SILENT is silent: its writer may still be running. Once it has exited, resume the run, finish it as killed, then delete it
   $ munin end --root store $silent
   $ munin runs --root store --status killed | sed "s/$silent/SILENT/" | ids
   SILENT	killed	TIME	mnist	resumed	-

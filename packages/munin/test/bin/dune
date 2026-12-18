@@ -15,8 +15,8 @@
  (enabled_if
   (<> %{os_type} Win32)))
 
-; A run reads crashed only to a reader under its writer's boot, which only
-; Linux and macOS name (Munin.Store_format, status).
+; The writer exits during this boot. Linux and macOS name it, so the
+; free lock proves the crash (Munin.Store_format, status).
 
 (cram
  (package munin)

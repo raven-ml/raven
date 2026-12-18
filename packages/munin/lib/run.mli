@@ -24,12 +24,12 @@ type status =
         holder of the lock, and not that the program that started the run
         still runs. *)
   | `Silent
-    (** The reader could not probe the lock
-        ({!Store_format.section-status}), so a live writer and a dead one
-        look the same. {!updated_at} is when the run last wrote. *)
+    (** The reader cannot tell whether the writer is alive
+        ({!Store_format.section-status}). {!updated_at} is when the run last
+        wrote. *)
   | `Crashed
-    (** The log has no end and its writer has exited, since no process
-        holds the lock or the writer's machine has booted since. *)
+    (** The log has no end and its writer has exited, as shown by a free lock
+        under the same boot or by a later boot on the same machine. *)
   | `Finished  (** The writer ended the run as finished. *)
   | `Failed of string  (** The writer ended the run with this error. *)
   | `Killed  (** The writer ended the run as killed. *) ]

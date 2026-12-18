@@ -99,7 +99,7 @@ val delete_run : t -> string -> unit
     holds it ({!Store_format.section-resume}). The versions it produced
     stay, and still name it as their producer.
 
-    A [`Silent] run, whose writer cannot be probed, is refused. When its
+    A [`Silent] run is refused because its writer may still be running. When its
     writer is known to be gone, {!Session.resume} it, {!Session.finish} it
     as [`Killed], then delete it.
 

@@ -991,7 +991,7 @@ let status_tests =
           equal status (dead_status ()) (Run.status (exited_run store)));
       (* A run without an end whose lock no process holds, read under each
          [writer] it may have. *)
-      cases "an unprobed run reads as its writer and log's time say"
+      cases "a free lock leaves the status to the writer and the log's time"
         ~id:(fun (id, _, _, _) -> id)
         [
           ("without a writer, silent", None, false, `Silent);

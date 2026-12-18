@@ -219,41 +219,33 @@ v}
     whole, as it replaces notes ({!section-annotations}), before it
     appends its [start] or [resume] record.
 
-    A lock is visible to the processes of the kernel that holds it, so a
-    reader {e probes} a run's lock only when its boot identity equals the
-    [boot] of [writer]. Containers on one kernel share its boot identity
-    and its locks, whatever their machine identities, so they probe each
-    other's runs. A probe takes a shared lock without waiting and releases
-    it at once.
+    To read a run's {e status}, a reader {e probes} the lock before reading the
+    last record. It tries to take a shared lock without waiting and releases it
+    at once if it succeeds. An [end] as the last record gives the run its
+    status. The reader treats a refusal of locks ([ENOLCK] or [EOPNOTSUPP]) as
+    an unavailable probe. Other probe errors fail the read. Without an [end] the
+    first matching rule gives the status.
+    - {e running} if the probe found the lock held. This proves a holder even on
+      a system without a boot identity.
+    - {e crashed} if the probe found the lock free and the reader and [writer]
+      name the same boot. On that kernel a live writer's lock would be visible.
+      Containers on one kernel share its boot identity and locks even with
+      different machine identities.
+    - {e crashed} if the reader and [writer] name the same machine and the log
+      was last modified before the reader's boot began. A process cannot outlive
+      its kernel. This check also applies when the probe is unavailable.
+    - {e silent} otherwise. The reader cannot tell whether the writer is alive,
+      as when a copy of the run lacks its [writer] file.
 
-    A run's {e status} is a reading. A reader that can probe the lock
-    probes it first, then reads the log's last record. A log whose last
-    record is an [end] has that record's status. Otherwise the run is:
-    - {e running} if the probe found the lock held;
-    - {e crashed} if the probe found the lock free. It is also crashed when
-      the reader cannot probe, its machine identity equals the [machine]
-      of [writer], and the log was last modified before the reader's boot
-      began (the log's modification time against Linux's [btime] in
-      [/proc/stat] or macOS's [kern.boottime]). On a local file system
-      both times come from the machine's clock; on a network file system
-      the modification time comes from the server's. On one machine the
-      writer wrote the log before its kernel stopped, and a process does
-      not outlive its kernel. Either way the writer exited without an
-      end;
-    - {e silent} otherwise, as when the reader runs on another machine,
-      either side has no identities, the run has no [writer], as a run
-      copied without it, or the file system refuses the probe. To its
-      reader a live writer and a dead one look the same, and the log's
-      modification time says when the run last wrote. On a network file
-      system that time comes from the file system's clock.
+    The boot time comes from Linux's [btime] in [/proc/stat] or macOS's
+    [kern.boottime]. The log's modification time comes from the machine's clock
+    on a local file system and the server's clock on a network file system.
 
-    Two machines that share a machine identity read as one. A system
-    image or a container image copied with a filled [/etc/machine-id]
-    does this, and must leave the file empty, so that each machine makes
-    its own. A live run on one of them that writes after the other
-    booted, as a sampler does every period, reads silent there; a run
-    that has written nothing since the other machine booted reads
-    crashed there.
+    Two machines with the same machine identity read as one. For example, if the
+    reader sees a free lock and a log last modified before its own boot, it
+    reads the run as crashed even if the writer is alive on the other machine.
+    Leave [/etc/machine-id] empty in system and container images so each machine
+    makes its own.
 
     The probe comes before the read of the last record. In the other order
     a writer could write its end and exit between the two reads, and a
@@ -270,19 +262,18 @@ v}
 
     {1:resume Resuming a run}
 
-    A run that has no [end] is {e resumed} by a new writer that takes its
-    lock. A writer that finds the lock held probes it. A granted probe
-    means that only readers' probes hold the lock, and the writer tries
-    again; a refused one means that a writer holds it, and the resume
-    fails. Holding the lock, the new writer reads the log once, which
-    gives it the run's end, if any, the kind of every key ({!section-log})
-    and the statistics of every key, orphans left out
-    ({!section-stats}). It cuts the log before its first line that is not
-    whole, and appends a [resume] record. The resume's [step] is the step
-    of the last sample that the state it restored includes, and the writer
-    logs later steps after it. A writer under another boot identity cannot
-    see the last writer's lock, so its resume trusts that the last writer
-    has exited.
+    A run that has no [end] is {e resumed} by a new writer that takes its lock.
+    A writer that finds the lock held probes it. A granted probe means that only
+    readers' probes hold the lock, and the writer tries again; a refused one
+    means that a writer holds it, and the resume fails. Holding the lock, the
+    new writer reads the log once, which gives it the run's end, if any, the
+    kind of every key ({!section-log}) and the statistics of every key, orphans
+    left out ({!section-stats}). It cuts the log before its first line that is
+    not whole, and appends a [resume] record. The resume's [step] is the step of
+    the last sample that the state it restored includes, and the writer logs
+    later steps after it. A writer under another boot may be unable to see the
+    last writer's lock. Resume a silent run only when its writer is known to
+    have exited.
 
     After a crash of the system, the first line that is not whole may hold
     NUL bytes with whole records after it. The cut removes those records
@@ -483,7 +474,8 @@ v}
     - a run directory that holds [.deleted] and no log: not a run, and
       removed by a collector;
     - a blob that no version names: removed by a collector;
-    - a log with no [end] whose lock no process holds: a crashed run;
+    - a log with no [end] whose lock no process holds: crashed or silent
+      ({!section-status});
     - a run directory with a [writer] and no whole first line: not a run;
       with a [writer] replaced and no [resume] after it: read under the
       new writer's identities, which is right, since that writer held the

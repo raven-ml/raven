@@ -539,8 +539,8 @@ let rm_cmd =
 
 let end_cmd =
   cmd "end"
-    "End a crashed or silent run as killed. A silent run's writer cannot be \
-     probed: end it only when that writer is known to be gone."
+    "End a crashed or silent run as killed. End a silent run only when you \
+     know its writer has exited."
     Term.(const end_run $ run_pos 0)
 
 let rm_artifact_cmd =

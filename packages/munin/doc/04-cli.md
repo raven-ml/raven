@@ -161,10 +161,9 @@ the other runs. The versions a deleted run produced stay.
 
 `munin end RUN` ends a crashed or silent run as killed: it resumes the run
 at a step that orphans nothing and finishes it. It refuses a running or
-ended run. The lock of a silent run's writer cannot be probed from here,
-so its resume trusts that the writer has exited (the resume section of
-[`store_format.mli`](../lib/store_format.mli)): end a silent run only when
-its writer is known to be gone.
+ended run. A silent run may still have a live writer. Use `munin end`
+only when you know that writer has exited. See the resume section of
+[`store_format.mli`](../lib/store_format.mli).
 
 `munin gc` removes the blobs no version names and the work crashed
 writers left, and prints `removed N`. `munin check` prints a

@@ -195,10 +195,10 @@ let of_run ~now ~history ~hint ~watch ~pauses r =
   let active = active_at pauses ~started:(Run.started_at r) until in
   let latest = latest_step stats in
   let state = Watch.state (Run.status r) watch ~now in
-  (* A run that may grow is rounded up so that it rescales at most three
-     times a decade, through its pauses too; one that does not grow ends
-     where its samples end. A held lock says the run may grow; where the
-     lock cannot be probed, samples still arriving say it. *)
+  (* A run that may grow is rounded up so that it rescales at most three times a
+     decade, through its pauses too; one that does not grow ends where its
+     samples end. A held lock says the run may grow; for a silent run, samples
+     still arriving say it. *)
   let grows =
     match Run.status r with
     | `Running -> true

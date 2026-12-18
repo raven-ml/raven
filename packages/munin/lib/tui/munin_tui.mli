@@ -183,10 +183,10 @@
       three usual gaps once they are known;
     - [stalled]: a process holds the lock and no metric sample has arrived for
       longer than three usual gaps;
-    - [writing]: the lock is not probed and a metric sample has arrived, within
-      three usual gaps once they are known;
-    - [silent]: the lock is not probed, and no metric sample has arrived since
-      watching began, or for longer than three usual gaps;
+    - [writing]: the run's status is [`Silent] and a metric sample has arrived,
+      within three usual gaps once they are known;
+    - [silent]: the run's status is [`Silent] and no metric sample has arrived
+      since watching began, or for longer than three usual gaps;
     - [crashed], [finished], [failed] and [killed]: the run's status.
 
     Its glyph is [●] for [live] and [writing], [○] for [running] and [starting],

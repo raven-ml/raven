@@ -28,8 +28,8 @@ type state =
   | Running  (** A writer holds it and no sample arrived since watching. *)
   | Live  (** A writer holds it and a sample arrived recently. *)
   | Stalled  (** A writer holds it and no sample arrived for long. *)
-  | Writing  (** Its lock is not probed and a sample arrived recently. *)
-  | Silent  (** Its lock is not probed and no sample arrived recently. *)
+  | Writing  (** Its status is [`Silent] and a sample arrived recently. *)
+  | Silent  (** Its status is [`Silent] and no sample arrived recently. *)
   | Crashed
   | Finished
   | Failed
@@ -40,8 +40,8 @@ val state : Munin.Run.status -> t option -> now:float -> state
     sample arrived recently when it arrived within three usual gaps, the median
     gap between the last 32 arrivals, and never less than 10 s; with fewer than
     two arrivals timed, any arrival is recent. With [None], before any poll
-    watched the run, a run a writer holds is [Running] and one whose lock is not
-    probed [Silent]. *)
+    watched the run, a run a writer holds is [Running] and one of status
+    [`Silent] stays [Silent]. *)
 
 val word : state -> string
 (** [word s] is [s]'s word: [starting], [running], [live], ... *)

@@ -5,12 +5,10 @@
 
 (** Writing a run.
 
-    A {e session} is the one writer of one run
-    ({!Store_format.section-status}). While it is open its process holds
-    the run's lock, so no other session can write the run, and readers
-    under its boot see it running. A process that exits without finishing
-    its session releases the lock too, and its run then reads as crashed
-    to those readers.
+    A {e session} is the one writer of one run ({!Store_format.section-status}).
+    Its process holds the run's lock until the session closes. A reader that
+    sees no end record reads the run as running if it finds the lock held and as
+    crashed if it finds the lock free under the same boot identity.
 
     The life cycle of a session:
     + {!start} creates a run and is its session, or {!resume} is a new
@@ -123,8 +121,8 @@ val within : t -> (t -> 'a) -> 'a
     raises [Sys.Break] it finishes [s] as [`Killed], and when [f] raises another
     exception [e], as [`Failed (Printexc.to_string e)]; it then raises [f]'s
     exception again with its backtrace. If finishing [s] raises after [f]
-    raised, [f]'s exception is raised, and the run reads as {!finish} left it:
-    with its end once that is written, and crashed if it could not be. *)
+    raised, [f]'s exception is raised. The run reads as {!finish} left it
+    ({!Store_format.section-status}). *)
 
 val finish : ?status:[ `Finished | `Failed of string | `Killed ] -> t -> unit
 (** [finish s] stops [s]'s samplers, waiting for a reading in progress,

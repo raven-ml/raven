@@ -332,8 +332,8 @@ let legend_entry screen name =
    state word, and what it says of its time. tidy-otter reads running until a
    sample arrives, live once one has, and stalled once its usual gap of 23 s,
    from two arrivals, has passed three times. far-node and lost-node have no
-   writer, so their lock is not probed. Each row is a store of its one run, read
-   by a session: ten sessions, the test's time. *)
+   writer file, so a free lock leaves them silent. Each row is a store of its
+   one run, read by a session: ten sessions, the test's time. *)
 let states_test =
   test "the run pane names each state with its glyph and its time" (fun () ->
       needs_crashed ();

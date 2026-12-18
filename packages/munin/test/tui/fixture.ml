@@ -617,18 +617,17 @@ let warm_start =
     updated = started +. 0.5;
   }
 
-(* Two runs whose lock is not probed, since they have no writer file: one that
-   wrote 3 s ago and one that last wrote 2h14m ago. *)
-let unprobed ~id ~name ~quiet =
+(* Two silent runs with no writer file: one that wrote 3 s ago and one that last
+   wrote 2h14m ago. *)
+let silent ~id ~name ~quiet =
   let started = now -. quiet -. 22. -. (3150. /. base.rate) in
   sweep_run ~id ~name ~started ~pid:5120 ~commit ~dirty:false ~tags:[] base
     ~upto:3150 ~ended:None ()
 
-let far_node =
-  unprobed ~id:"20261101T115340Z-2c3d4e5f" ~name:"far-node" ~quiet:3.
+let far_node = silent ~id:"20261101T115340Z-2c3d4e5f" ~name:"far-node" ~quiet:3.
 
 let lost_node =
-  unprobed ~id:"20261101T093947Z-3d4e5f60" ~name:"lost-node" ~quiet:8040.
+  silent ~id:"20261101T093947Z-3d4e5f60" ~name:"lost-node" ~quiet:8040.
 
 let quiet_heron =
   sweep_run ~id:"20261101T030700Z-4e5f6071" ~name:"quiet-heron"

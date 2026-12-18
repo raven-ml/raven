@@ -33,15 +33,10 @@ finished
 ```
 
 A log without an end belongs to a run that is running, silent or crashed.
-On Linux, the writer holds an exclusive `flock` on the log for its whole
-life, so on the machine and boot that wrote it, a shared probe tells the
-two apart (the status section of
-[`store_format.mli`](../lib/store_format.mli) gives the whole rule,
-including when a reader cannot probe):
-
-```sh
-flock -s -n runs/$ID/events.jsonl true && echo crashed || echo running
-```
+On Linux, a writer holds an exclusive `flock` on the log. A free lock
+shows that the writer has exited only if the reader and writer name
+the same boot. Use `munin runs` to check the status. The status section
+of [`store_format.mli`](../lib/store_format.mli) gives the full rule.
 
 ## A metric's series
 

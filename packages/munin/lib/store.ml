@@ -149,8 +149,8 @@ let delete_run s id =
   if r.status = `Silent then
     failwith
       (Printf.sprintf
-         "run %s is silent: its writer cannot be probed. Resume it, finish it \
-          as killed, then delete it"
+         "run %s is silent: its writer may still be running. Once it has \
+          exited, resume the run, finish it as killed, then delete it"
          id);
   let log = Listing.log r.dir in
   (* Deletions take a run's lock one at a time, under the store's [deletions]
