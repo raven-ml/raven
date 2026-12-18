@@ -39,6 +39,18 @@ let with_info f k =
 let run k prg =
   Run.on_host ~vars:(Kernel_opts.variables k) prg (Kernel_opts.inputs k)
 
+(* Each scalar of [k] sampled at its greatest value, as {!run} binds it: a
+   positional one by its slot, a variable by its name. *)
+let greatest k =
+  let sample (s : Search.samples) v =
+    let x = List.assoc (Ops.expr v) (Kernel_opts.variables k) in
+    match Ops.arg v with
+    | Param { name = Some n; _ } -> { s with vars = (n, x) :: s.vars }
+    | Param p -> { s with args = (p.slot, x) :: s.args }
+    | _ -> s
+  in
+  List.fold_left sample no_scalars (Shape.variables k)
+
 let values = list (pair int (array Dtypes.value))
 
 let searched name =
@@ -55,8 +67,7 @@ let searched name =
     Setting.context
       [ B (Setting.ignore_beam_cache, true) ]
       (fun () ->
-        Codegen.to_program ~beam:(beam ~link ~time)
-          ~samples:{ args = []; vars = Kernel_opts.variables k }
+        Codegen.to_program ~beam:(beam ~link ~time) ~samples:(greatest k)
           (with_info (fun i -> { i with beam = 2 }) k)
           (Lazy.force host))
   in

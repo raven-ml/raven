@@ -194,16 +194,27 @@ let on ?vars d prg buffers =
       params
   in
   (* The call passes each buffer parameter as the run's slot of its number, and
-     each positional variable as itself. *)
+     each positional scalar as itself, which [vars] binds; a positional scalar
+     that is no parameter, as the rows of a host program in blocks, which only
+     its launch reads, too. An unused slot holds the [int32] [0]. *)
+  let launched =
+    match Ops.arg (Ops.nth prg 0) with
+    | Ops.Kernel { split = Some { iterations = Ops.Sym n; _ }; _ } ->
+        Shape.variables n
+    | _ -> []
+  in
   let positional =
-    List.filter
+    List.filter_map
       (fun v ->
         match Ops.arg v with
-        | Ops.Param p -> p.addrspace = Dtype.Alu && p.slot >= 0
-        | _ -> false)
-      info.params
+        | Ops.Param p
+          when Ops.op v = Op.Param && p.addrspace = Dtype.Alu && p.slot >= 0 ->
+            Some (p.slot, v)
+        | _ -> None)
+      (info.params @ launched)
   in
-  let slots = List.length info.globals + List.length positional in
+  let width slots = List.fold_left (fun n s -> max n (s + 1)) 0 slots in
+  let buffer_slots = List.map (fun ((p : Ops.param_arg), _) -> p.slot) params in
   let device = (target d).device in
   let arg slot =
     match
@@ -212,18 +223,17 @@ let on ?vars d prg buffers =
     | Some (p, size) ->
         Shape.param ~shape:[ Int size ] ~device ~phase:p.phase ~align:p.align
           slot p.dtype
-    | None ->
-        List.find
-          (fun v ->
-            match Ops.arg v with Ops.Param p -> p.slot = slot | _ -> false)
-          positional
+    | None -> (
+        match List.assoc_opt slot positional with
+        | Some u -> u
+        | None -> Ops.const ~dtype:Dtype.Int32 (`Int Bigint.zero))
   in
+  let slots = width (buffer_slots @ List.map fst positional) in
   let call = Ops.call prg (List.init slots arg) in
   let s = Tolk_engine.link_call ~devices:(fun _ -> d) call in
-  let buffers = Array.make (List.length info.globals) None in
+  let buffers = Array.make (width buffer_slots) None in
   List.iter
-    (fun (((p : Ops.param_arg), _), b) ->
-      if p.slot < Array.length buffers then buffers.(p.slot) <- Some b)
+    (fun (((p : Ops.param_arg), _), b) -> buffers.(p.slot) <- Some b)
     memory;
   Tolk_engine.run ?vars s buffers;
   List.map

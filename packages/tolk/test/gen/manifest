@@ -9,6 +9,7 @@
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/opt/heuristic
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/opt/opt
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/opt/postrange
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/opt/search
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/simplify
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 dtype
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 helpers

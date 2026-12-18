@@ -165,16 +165,31 @@ type call = { prg : Ops.t; vars : (string * int) list; time : float }
    in order. *)
 type record = { linked : Ops.t list; calls : call list }
 
+(* The values [call] passes its positional scalars, by their names: a linked
+   program reads them from its call, as the variables from a time's [vars]. *)
+let positionals call =
+  let positional (slot, a) =
+    if Ops.op a <> Op.Const then None
+    else
+      match Ops.value a with
+      | `Int z -> Some (Printf.sprintf "p%d" slot, Bigint.to_int z)
+      | _ -> None
+  in
+  List.filter_map positional
+    (List.mapi (fun slot a -> (slot, a)) (Ops.src_without_body call))
+
 (* The timing whose samples of a program take [sample ~vars prg i], [i] the
-   number of samples of it before, and its record. *)
+   number of samples of it before, [vars] binding its call's positional scalars
+   too, and its record. *)
 let sampling sample =
   let linked = ref [] and calls = ref [] in
   let link call =
     let prg = Ops.body call in
     linked := prg :: !linked;
-    (prg, ref 0)
+    (prg, positionals call, ref 0)
   in
-  let time ~vars (prg, i) =
+  let time ~vars (prg, positionals, i) =
+    let vars = vars @ positionals in
     let t = sample ~vars prg !i in
     incr i;
     calls := { prg; vars; time = t } :: !calls;
@@ -747,13 +762,14 @@ let unsampled =
           calls_and_vars ~samples (scalars (1, 16))))
 
 let unused_slot =
-  test "passes a byte in a slot no parameter takes, before the last" (fun () ->
+  test "passes the integer 0 in a slot no parameter takes, before the last"
+    (fun () ->
       let calls, _ = calls_and_vars (scalars (1, 16)) in
       greater int ~msg:"linked" ~than:0 (List.length calls);
       List.iter
         (fun call ->
           equal Uops.uop
-            (Shape.param ~shape:[ Int 1 ] ~device:"CPU" 1 Uint8)
+            (Ops.const ~dtype:Int32 (`Int Bigint.zero))
             (argument call 1))
         calls)
 
@@ -782,6 +798,25 @@ let positional =
       in
       ignore (search ~allow_test_size ~timing:(link, time) 1 k);
       greater int ~than:0 !linked)
+
+(* variable_rows on the host runs its rows in blocks: the program reads its
+   blocks' bounds, and only its launch reads the rows, the scalar of slot 1. *)
+let launch_only =
+  test "passes a positional scalar that only a host program's launch reads"
+    (fun () ->
+      let samples = { Search.args = [ (1, 5) ]; vars = [] } in
+      let calls, _ =
+        calls_and_vars ~samples (scheduled "variable_rows" "clang")
+      in
+      let in_blocks call = Option.is_some (kernel_info (Ops.body call)).split in
+      greater int ~msg:"programs in blocks" ~than:0
+        (List.length (List.filter in_blocks calls));
+      List.iter
+        (fun call ->
+          equal Dtypes.const
+            (`Int (Bigint.of_int 5))
+            (Ops.value (argument call 1)))
+        calls)
 
 let small_searches =
   Gen.(
@@ -859,6 +894,7 @@ let links_group =
        unsampled;
        unused_slot;
        positional;
+       launch_only;
        links_once;
      ]
     @ raising)

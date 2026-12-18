@@ -144,9 +144,11 @@ a source (`uop/upat.py` `_get_clause`).
     README), so they need no break;
   - `apply_opts` takes the optimiser as an argument. `Search` follows
     `Postrange` and takes how to link and time a program as its `link` and
-    `time` arguments, where `beam_search` takes `rawbufs` and `var_vals`: its
-    caller makes the buffers `args_from_ast` describes (`Tolk_engine.slots`),
-    since `tolk` cannot name rig's buffers. `get_kernel_actions` returns each
+    `time` arguments, where `beam_search` makes its storage arguments with
+    `UOp.new_buffer` and times through `engine/realize.py`'s `time_call`: the
+    call it links names the target's device on its storage, which its caller
+    places (`Tolk_engine.link_call`, `Tolk_engine.slots`), since `tolk` cannot
+    name rig's buffers. `get_kernel_actions` returns each
     candidate with its action, without `include_0` and its positions in the
     action table. `Codegen.full_rewrite_to_sink` and `Codegen.to_program` take
     the beam search as their `beam` argument, a function of the width the
@@ -3738,8 +3740,8 @@ driver signals its own (D146).
 - **tinygrad:** `schedule/__init__.py` `resolve_linear_call` (binds a nameless
   scalar parameter only to a variable), `engine/realize.py`
   `get_call_arg_uops` (leaves out every variable) and `get_call_kernel_args`
-  (reads each scalar parameter by name); `codegen/opt/postrange.py`
-  `args_from_ast`.
+  (reads each scalar parameter by name); `codegen/opt/search.py`
+  `beam_search` (each scalar at the middle of its bounds).
 - **tolk:** `Schedule.scalar_argument`, `Schedule.pass_values` and
   `Schedule.resolve_linear_call`; `Realize.get_call_arg_uops` and
   `Realize.get_call_kernel_args`; `Tolk_engine.affine`.
@@ -3770,10 +3772,7 @@ driver signals its own (D146).
   slot and named variables by name, kept out of the search's cache key, and
   raises when a kernel asks for a search and is given none; its `link`
   callback takes a complete call, with the samples in their slots and the
-  launch sizes evaluated from them, and `Tolk_engine.link_call` links it; the
-  candidate's compiled body keeps its parameters, where tinygrad's
-  `args_from_ast` reads every scalar's `expr` and constructs only buffer
-  arguments.
+  launch sizes evaluated from them, and `Tolk_engine.link_call` links it.
 - **Reason:** (b). rune's `Loop.repeat` and staged scans give each step its
   trip's index, which a kernel or a buffer of indices would otherwise compute.
 - **Pinned by:** the `Schedule` suite: `create_linear_with_vars › loops of
@@ -3795,6 +3794,7 @@ driver signals its own (D146).
   samples` and `› raises Invalid_argument when a kernel asks for a beam and
   is given no samples`; `Tolk.Search ›
   beam_search links › binds a positional size in its call and launch`, `›
+  passes a positional scalar that only a host program's launch reads`, `›
   times each scalar on its sample, the positional by slot, n by name` and
   `› raises Invalid_argument for a scalar without a sample`; `Tolk.Search on
   the host › a search runs candidates on the named and positional scalars

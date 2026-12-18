@@ -90,18 +90,18 @@ val beam_search :
     kernel made ready to run on a device of [k]'s renderer's target. Its
     arguments hold storage parameters in their slots, each naming the target's
     device ({!Helpers.Target.t}), which [link] places on a device of the target,
-    and constant values for positional scalar parameters; an unused slot before
-    the last argument holds a byte.
+    and each positional scalar of [k]'s kernel as a constant, its sample
+    (below), whether or not the program takes it as a parameter; an unused slot
+    before the last argument holds the [int32] [0].
 
     Each scalar of [k]'s kernel ({!Shape.val-variables}) takes its sample in
     [samples]: a nameless one the value [samples.args] holds for its slot, a
-    variable the value [samples.vars] holds for its name. A positional parameter
-    is passed its sample, and launch sizes and estimated operations are
-    evaluated with the samples; the kernel keeps its parameters. A kernel is
-    correct on the values its calls may pass, so the samples must be values one
-    of its calls passes. The candidates run on storage whose contents are
-    unspecified: every access of the kernel must stay in bounds whatever its
-    storage holds.
+    variable the value [samples.vars] holds for its name. Launch sizes and
+    estimated operations are evaluated with the samples; the kernel keeps its
+    parameters. A kernel is correct on the values its calls may pass, so the
+    samples must be values one of its calls passes. The candidates run on
+    storage whose contents are unspecified: every access of the kernel must stay
+    in bounds whatever its storage holds.
 
     [time ~vars p] is the time in seconds of one run of the program [p] links,
     from cold caches where the device can, with each variable bound to its value

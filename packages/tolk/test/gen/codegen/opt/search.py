@@ -36,7 +36,7 @@ from golden import graph, table
 from graph import kernels, stage
 from tinygrad import Tensor, UOp, dtypes
 from tinygrad.codegen.opt import search
-from tinygrad.codegen.opt.postrange import Scheduler, args_from_ast
+from tinygrad.codegen.opt.postrange import Scheduler
 from tinygrad.helpers import Context, Target, getenv, prod
 from tinygrad.renderer.cstyle import ClangRenderer, CUDARenderer, HIPRenderer, MetalRenderer
 from tinygrad.uop.ops import AxisType, KernelInfo, Ops
@@ -106,7 +106,7 @@ def empty(*shape, dtype=dtypes.float): return Tensor.empty(*shape, dtype=dtype)
 
 
 def with_vars(*tensors):
-    return [c.src[0] for c in Tensor.linear_with_vars(*tensors)[0].src if c.src[0].op is Ops.SINK][-1]
+    return [c.src[0] for c in Tensor.linear_with_externs(*tensors)[0].src if c.src[0].op is Ops.SINK][-1]
 
 
 KERNELS = {
@@ -151,7 +151,7 @@ def kernel_input(kernel):
 
 def scheduled(kernel, target):
     k = Scheduler(kernel_input(kernel), RENDERERS[target])
-    k.convert_loop_to_global()
+    k.convert_weak_to_global()
     return k
 
 
@@ -211,13 +211,11 @@ class Measured:
 
 
 def searched(kernel, target, amt, failing=False, allow_test_size=True):
-    ast = kernel_input(kernel)
     measured = Measured(failing)
-    search.time_call, search._ensure_buffer_alloc = measured.time_call, lambda bufs: bufs
+    search.time_call = measured.time_call
     search.Device = {TARGETS[target][1].device: object()}
-    rawbufs, var_vals = args_from_ast(ast, TARGETS[target][1].device)
     with Context(CACHELEVEL=0, IGNORE_BEAM_CACHE=1, PARALLEL=0):
-        k = search.beam_search(scheduled(kernel, target), rawbufs, var_vals, amt, allow_test_size)
+        k = search.beam_search(scheduled(kernel, target), amt, allow_test_size)
     return tuple(k.applied_opts), measured.count
 
 

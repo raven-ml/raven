@@ -32,8 +32,11 @@ val on_host :
     ({!Tolk_engine.link_call}) and is the contents of each of its buffer
     parameters after the run, by slot, in the order [prg] declares them. The
     buffer of slot [s] starts as the array [buffers] gives [s], or as zeros if
-    it gives none, and lies at its parameter's phase ({!Ops.type-param_arg}).
-    A variable of [prg] is bound by [vars] to the value of its name.
+    it gives none, and lies at its parameter's phase ({!Ops.type-param_arg}). A
+    scalar of [prg] is bound by [vars] to the value of its name ({!Ops.expr}),
+    [p<slot>] for a nameless one; so is a positional scalar that only [prg]'s
+    launch reads, as the rows of a host program in blocks. A slot below the last
+    that no parameter takes holds the [int32] [0].
 
     Raises [Invalid_argument] if an array's length is not its buffer's size, and
     as {!Tolk_engine.link_call} and {!Tolk_engine.run} do. *)

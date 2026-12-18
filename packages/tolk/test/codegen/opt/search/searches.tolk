@@ -1,4 +1,4 @@
-# tolk D29 D105 D141 golden=2f11643e2f1bf8b1ef3a4705bb360968
+# tolk D29 D105 golden=8db549feabc6776dd9e0265bd2988d45
 kernel	target	amt	failing	allow_test_size	opts	measurements
 add_small	clang	1	False	True	(Opt(op=OptOps.SPLIT, axis=0, arg=(0, AxisType.UPCAST)),)	9
 add_small	clang	2	False	True	(Opt(op=OptOps.SPLIT, axis=0, arg=(2, AxisType.UPCAST)), Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)))	13

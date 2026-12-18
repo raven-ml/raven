@@ -86,33 +86,28 @@ let test_size ~allow_test_size ~value prg =
       (replace prg ~arg:(Program { info with global_size; local_size }), factor)
   | _ -> (prg, 1.)
 
-(* A candidate is timed through its call: storage keeps its slots, named by
-   the target's device, which [link] places on a device of the target, each
-   positional scalar is passed its sample, and each variable is passed itself,
-   which [time] binds. *)
-let timed_call ~value prg =
+(* A candidate is timed through its call: storage keeps its slots, named by the
+   target's device, which [link] places on a device of the target, and each
+   variable is passed itself, which [time] binds. [positionals] holds the
+   kernel's positional scalars in their slots, each passed its sample, whether
+   or not the program reads it as a parameter: a launch may read it alone, as a
+   host program in blocks counts its iterations. An unused slot holds 0. *)
+let timed_call ~positionals prg =
   let info = match arg prg with Program p -> p | _ -> assert false in
   let device = info.target.device in
-  let arguments =
-    List.filter_map
-      (fun u ->
-        match arg u with
-        | Param p when op u = Op.Param ->
-            if p.addrspace <> Dtype.Alu then
-              Some (p.slot, replace u ~arg:(Param { p with device = Some device }))
-            else if p.name = None then
-              Some
-                (p.slot, const ~dtype:(dtype u) (`Int (Bigint.of_int (value u))))
-            else Some (p.slot, u)
-        | _ -> None)
-      (kernel_params prg)
+  let argument u =
+    match arg u with
+    | Param p when op u = Op.Param && p.addrspace <> Dtype.Alu ->
+        Some (p.slot, replace u ~arg:(Param { p with device = Some device }))
+    | Param { name = Some _; slot; _ } when op u = Op.Param -> Some (slot, u)
+    | _ -> None
   in
+  let arguments = positionals @ List.filter_map argument (kernel_params prg) in
   let n = List.fold_left (fun n (slot, _) -> max n (slot + 1)) 0 arguments in
   let argument slot =
     match List.assoc_opt slot arguments with
     | Some u -> u
-    | None ->
-        param ~shape:[ Int 1 ] ~device slot Dtype.Uint8
+    | None -> const ~dtype:Dtype.Int32 (`Int Bigint.zero)
   in
   call prg (List.init n argument)
 
@@ -153,7 +148,7 @@ let since start = Float.of_int (Rig_clock.now () - start) *. 1e-9
 let try_compile (ren : Renderer.t) k =
   let st = Rig_clock.now () in
   match
-    let ast = K.get_optimized_ast ~name_override:"test" (K.copy k) in
+    let ast = K.get_optimized_ast ~name_override:"test" k in
     let lin = Codegen.linearize ~optimize:true ast ren in
     let uops = List.length (src (nth lin 1)) in
     let uops_max = setting Setting.beam_uops_max in
@@ -360,6 +355,16 @@ let beam_search ~part ~link ~time ~samples ?allow_test_size amt s =
       ret
   | None ->
       let value v = List.assoc (scalar_key v) values in
+      let positionals =
+        List.filter_map
+          (fun v ->
+            match arg v with
+            | Param { name = None; slot; _ } when op v = Op.Param ->
+                let sample = `Int (Bigint.of_int (value v)) in
+                Some (slot, const ~dtype:(dtype v) sample)
+            | _ -> None)
+          (variables (K.ast s))
+      in
       let vars =
         List.filter_map
           (function `Name n, x -> Some (n, x) | `Slot _, _ -> None)
@@ -390,7 +395,7 @@ let beam_search ~part ~link ~time ~samples ?allow_test_size amt s =
       let sampled k prg ~early_stop =
         match
           let prg, factor = test_size ~allow_test_size ~value prg in
-          let linked = link (timed_call ~value prg) in
+          let linked = link (timed_call ~positionals prg) in
           ((linked, factor), time_program ~time ~vars ~early_stop ~factor linked)
         with
         | r -> Some r
