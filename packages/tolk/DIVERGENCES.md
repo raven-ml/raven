@@ -11478,3 +11478,19 @@ follows it, a shrink of several axes included, which neither proves per axis.
   products of several kernels in one program, which would not compile.
 - **Pinned by:** the Cstyle suite's `hip › a CDNA product calls the builtin
   of its own size`.
+
+## D520. A split onto more than three axes drops only axes of 1
+
+- **tinygrad:** `codegen/gpudims.py` `_split_dims`, which lays more than three
+  sizes on as many axes and then keeps only the first two whenever the third
+  is 1.
+- **tolk:** `Gpudims.grouped_dims` (`split_dims`).
+- **Differs:** after a split onto more than three axes, the third axis and
+  those after it are dropped only if all their sizes are 1. tinygrad drops
+  them when the third is 1, whatever the others: loops of sizes (32, 1, 1, 5)
+  under four bounds of 16 take two axes of 16 and 2. Three axes or fewer
+  split as tinygrad's.
+- **Reason:** (e): the 32 points of those two axes run the first 32 of the
+  loops' 160 iterations, and the rest never runs.
+- **Pinned by:** the Gpudims suite's `grouped_dims › a split onto four axes
+  drops the third and those after only if all are 1`.

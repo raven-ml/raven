@@ -81,15 +81,15 @@ let numbers_once dims idxs =
 
 (* [fits max_sizes idxs] checks that each hardware index under [idxs] has a
    bound and is within it. A size of 1 needs no index. The first axis is exempt
-   when there are three: a split of the last axis moves its divisor onto the
-   first, which is not checked again, as the golden's case (5, 12, 7) under (8,
-   4, 16) shows. *)
+   when there are three bounds or more: a split of the last axis moves its
+   divisor onto the first, which is not checked again, as the golden's case (5,
+   12, 7) under (8, 4, 16) shows. *)
 let fits max_sizes idxs =
   List.iter
     (fun (name, size) ->
       let axis = int_of_string (String.sub name 4 (String.length name - 4)) in
       match List.nth_opt max_sizes axis with
-      | Some _ when axis = 0 && List.length max_sizes = 3 -> ()
+      | Some _ when axis = 0 && List.length max_sizes >= 3 -> ()
       | Some bound -> at_most ~msg:name int ~than:bound (Bigint.to_int size)
       | None -> failf "%s has no bound" name)
     (specials idxs)
@@ -129,7 +129,7 @@ let grouped_dims_golden =
       let reverse = bool_of_cell (cell "reverse") in
       let run () = grouped ~reverse (ints dims) max_sizes in
       match cell "specials" with
-      | "RuntimeError" | "IndexError" -> rejects run
+      | "RuntimeError" | "IndexError" | "OverflowError" -> rejects run
       | expected ->
           let idxs = run () in
           equal string expected (render_specials idxs);
@@ -208,6 +208,18 @@ let grouped_dims_law =
           Option.iter (fun m -> fits m idxs) max_sizes)
         laid)
 
+(* tinygrad keeps two axes of a split whose third is 1, here dropping the
+   fourth's 5 (D520). The law draws at most three bounds: this case and the
+   golden's four-bound rows carry splits onto more axes. *)
+let four_axes =
+  test
+    "a split onto four axes drops the third and those after only if all are 1"
+    (fun () ->
+      let dims = [ 32; 1; 1; 5 ] and max_sizes = [ 16; 16; 16; 16 ] in
+      let idxs = grouped (ints dims) (Some max_sizes) in
+      numbers_once dims idxs;
+      fits max_sizes idxs)
+
 let hardware axis n = Ops.range ~axis_type:Global (Int n) [ axis ]
 
 let direct_dims =
@@ -263,6 +275,7 @@ let grouped_dims =
         @ symbolic);
       group "refuses a symbolic size it must split" [ symbolic_failures ];
       grouped_dims_law;
+      four_axes;
       direct_dims;
       untouched;
     ]

@@ -49,6 +49,10 @@ TINYGRAD_CASES = [
     # the old tolk's cases
     ((7, 7), (49, 1, 1), False), ((2**61, 2**61, 2), (2**60, 2**61, 2**60), False),
     ((2**32, 2**32), (0x7fffffff,), False),
+    # four bounds: a split lays the sizes on four axes, or on two where the rest are 1
+    ((2, 3, 4, 100), (16, 16, 16, 16), False), ((32, 1, 1, 1), (16, 16, 16, 16), False),
+    # a split that moves the divisors of 17 sizes onto the last axis, past a float's range
+    ((2**61,) * 17, (1,) * 17, False),
 ]
 
 SIZES = [1, 2, 3, 4, 5, 6, 7, 8, 11, 12, 16, 23, 32, 64, 100, 121, 128, 256, 512, 1024, 4096, 65536]

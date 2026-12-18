@@ -72,7 +72,9 @@ let split_dims dims max_sizes =
   if fit sizes max_sizes then sizes
   else
     let a =
-      Array.of_list (sizes @ List.init (3 - List.length dims) (fun _ -> N Bigint.one))
+      Array.of_list
+        (sizes
+        @ List.init (max 0 (3 - List.length dims)) (fun _ -> N Bigint.one))
     in
     let n = Array.length a in
     for i = 0 to n - 1 do
@@ -84,7 +86,12 @@ let split_dims dims max_sizes =
       let rec limit () =
         match a.(i) with
         | N d when Bigint.gt d (Bigint.of_int m) ->
-            let last = Bigint.of_float (Float.ceil (Float.sqrt (Bigint.to_float d))) in
+            (* A size that rounds to no finite float is refused. *)
+            let root = Float.sqrt (Bigint.to_float d) in
+            let last =
+              if Float.is_finite root then Bigint.of_float (Float.ceil root)
+              else Bigint.one
+            in
             let rec least k =
               if Bigint.gt k last then Bigint.one
               else if Bigint.(equal (rem d k) zero) then k
@@ -102,10 +109,13 @@ let split_dims dims max_sizes =
       in
       limit ()
     done;
+    (* Axes from the third on go only if all are 1: dropping one of another size
+       would leave its iterations unrun. *)
+    let is_one = function N z -> Bigint.equal z Bigint.one | U _ -> false in
     let sizes = Array.to_list a in
-    match a.(2) with
-    | N z when Bigint.equal z Bigint.one -> List.filteri (fun i _ -> i < 2) sizes
-    | _ -> sizes
+    if List.for_all is_one (List.filteri (fun i _ -> i >= 2) sizes) then
+      List.filteri (fun i _ -> i < 2) sizes
+    else sizes
 
 (* The product of the sizes after each size. *)
 let rec suffix_prods = function
@@ -149,10 +159,10 @@ let rec grouped_dims ?(reverse = false) prefix dims max_sizes =
         simplify (if i = 0 then q else O.(q % node d)))
       (List.combine sizes (suffix_prods sizes))
 
-(* A tensor core's lanes are numbered as the hardware numbers a warp's
-   threads, which only a warp of its threads on the first thread axis gives:
-   threads of other ranges are numbered as those ranges are split and laid on
-   the axes, and the product would read other lanes' elements. *)
+(* A tensor core's lanes are numbered as the hardware numbers a warp's threads,
+   which only a warp of its threads on the first thread axis gives: threads of
+   other ranges are numbered as those ranges are split and laid on the axes, and
+   the product would read other lanes' elements. *)
 let check_lanes s_topo locals local_shape =
   let warp =
     match (locals, local_shape) with
@@ -252,11 +262,11 @@ let group_gpudims (r : Renderer.t) s =
           List.iter
             (fun x ->
               (* A global store whose index does not use every workgroup and
-                 thread index is masked to the threads whose unused indices
-                 are 0. One that no range holds runs once, and one that a
-                 range holds writes one cell from each of its points: a
-                 repeat would read another's write, as [n[0] = n[0] + 1]
-                 beside a store over workgroups does. *)
+                 thread index is masked to the threads whose unused indices are
+                 0. One that no range holds runs once, and one that a range
+                 holds writes one cell from each of its points: a repeat would
+                 read another's write, as [n[0] = n[0] + 1] beside a store over
+                 workgroups does. *)
               (if op x = Op.Store then
                  let idx = nth x 0 in
                  match src idx with
@@ -298,29 +308,30 @@ let group_gpudims (r : Renderer.t) s =
 (* Run once: grouping creates new GLOBAL/LOCAL ranges, which must not be grouped
    again. *)
 let pm_group_gpudims =
-  Pattern_matcher.v (fun () -> [
-      Pattern_matcher.rule_ctx (Upat.op Op.Sink ~name:"s") (fun r m ->
-          group_gpudims r (m "s"));
-    ])
+  Pattern_matcher.v (fun () ->
+      [
+        Pattern_matcher.rule_ctx (Upat.op Op.Sink ~name:"s") (fun r m ->
+            group_gpudims r (m "s"));
+      ])
 
 let pm_range_to_special =
   Pattern_matcher.append
-    (Pattern_matcher.v
-       (fun () -> [
-         Pattern_matcher.rule (Upat.op Op.Range ~name:"r") (fun m ->
-             let r = m "r" in
-             let prefix =
-               match axis_type r with
-               | Axis_type.Global -> Some "gidx"
-               | Local -> Some "lidx"
-               | _ -> None
-             in
-             Option.map
-               (fun prefix ->
-                 let id = axis_id r in
-                 let last = List.nth id (List.length id - 1) in
-                 replace r ~op:Op.Special
-                   ~arg:(String (prefix ^ string_of_int last)))
-               prefix);
-       ]))
+    (Pattern_matcher.v (fun () ->
+         [
+           Pattern_matcher.rule (Upat.op Op.Range ~name:"r") (fun m ->
+               let r = m "r" in
+               let prefix =
+                 match axis_type r with
+                 | Axis_type.Global -> Some "gidx"
+                 | Local -> Some "lidx"
+                 | _ -> None
+               in
+               Option.map
+                 (fun prefix ->
+                   let id = axis_id r in
+                   let last = List.nth id (List.length id - 1) in
+                   replace r ~op:Op.Special
+                     ~arg:(String (prefix ^ string_of_int last)))
+                 prefix);
+         ]))
     Linearizer.pm_split_ends
