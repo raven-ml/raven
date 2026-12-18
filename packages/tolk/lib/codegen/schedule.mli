@@ -91,59 +91,59 @@ val create_schedule : scope -> Ops.t -> Ops.t
     stays a back edge, its condition the storage it reads.
 
     Each storage's states form a chain: an {!Op.After} of a state lists the
-    kernels of the one write over it, which make the next state; a kernel
-    listed again by an {!Op.After} of a later state of the same storage is no
-    part of that write. A kernel reads the states its arguments name, a join
+    kernels of the one write over it, which make the next state; a kernel listed
+    again by an {!Op.After} of a later state of the same storage is no part of
+    that write. A kernel reads the states its arguments name, a join
     ({!Ops.is_join}) being the state under it and a view of a storage
-    ({!Ops.whole}) being that storage's state; through an argument it writes,
-    it reads the state its write is over, and a view it stores through names
-    the storage and no state. It runs after the kernels that write the states
-    it reads and those the joins it reads through wait for, after the kernels
-    of the write that made the state it writes over, and before every other
-    kernel of each write over a state it reads,
-    whichever elements each touches. A call that writes a state through an
-    argument its body writes ({!Shape.written_params}) and reads it through
-    another reads it as it was before the call. The kernels of a write marked
-    disjoint ({!Ops.after_disjoint}) run in any order, whichever {!Op.After}s
-    list each, none ordered before another by reading the state they write.
+    ({!Ops.whole}) being that storage's state; through an argument it writes, it
+    reads the state its write is over, and a view it stores through names the
+    storage and no state. It runs after the kernels that write the states it
+    reads and those the joins it reads through wait for, after the kernels of
+    the write that made the state it writes over, and before every other kernel
+    of each write over a state it reads, whichever elements each touches. A call
+    that writes a state through an argument its body writes
+    ({!Shape.written_params}) and reads it through another reads it as it was
+    before the call. The kernels of a write marked disjoint
+    ({!Ops.after_disjoint}) run in any order, whichever {!Op.After}s list each,
+    none ordered before another by reading the state they write.
 
     Where these orders form a cycle, one read on the cycle reads instead a copy
     of its whole state, or of its own run for a view of the state, into
-    call-local storage ({!Op.Alloc}) at the state's phase, which a kernel of
-    its own makes before the state's overwrite; as [b + a * 3] does where [b]
-    read [a] before [a] was assigned, or as two buffers swapped through values
-    computed from each do. The read copied is one whose state is copied
-    already, else the one of fewest bytes. A loop whose call writes a state
-    through one argument and reads it through another copies it in the loop, as
-    each trip starts, for a state the loop itself writes; any other copy is
-    made once, before the loop. A copy starts as its state's storage does, or
-    where new storage starts ({!Shape.allocated_start}) for a parameter its
-    state's storage starts off: a call reads storage it writes off its
-    parameter's start through a copy, made whether or not its orders form a
-    cycle. A copy of storage of no device, a function's parameter, is
-    call-local storage of no device, placed with the call's arguments. A graph
-    whose kernels form no cycle gets no copy.
+    call-local storage ({!Op.Alloc}) at the state's phase, which a kernel of its
+    own makes before the state's overwrite; as [b + a * 3] does where [b] read
+    [a] before [a] was assigned, or as two buffers swapped through values
+    computed from each do. The read copied is one whose state is copied already,
+    else the one of fewest bytes. A loop whose call writes a state through one
+    argument and reads it through another copies it in the loop, as each trip
+    starts, for a state the loop itself writes; any other copy is made once,
+    before the loop. A copy starts as its state's storage does, or where new
+    storage starts ({!Shape.allocated_start}) for a parameter its state's
+    storage starts off: a call reads storage it writes off its parameter's start
+    through a copy, made whether or not its orders form a cycle. A copy of
+    storage of no device, a function's parameter, is call-local storage of no
+    device, placed with the call's arguments. A graph whose kernels form no
+    cycle gets no copy.
 
     Raises [Invalid_argument] if two {!Op.After}s of one state list different
-    kernels (two writes over one state), if a call whose body does not show
-    its writes takes one state at two arguments and writes it, if a cut graph
-    still has a cycle, if an effect is not a call, a loop of a call, a store
-    or an {!Op.After}, or if a kernel's argument, scalars and bound variables
-    aside, leads through its first sources to a leaf other than storage, such
-    as a constant. *)
+    kernels (two writes over one state), if a call whose body does not show its
+    writes takes one state at two arguments and writes it, if a cut graph still
+    has a cycle, if an effect is not a call, a loop of a call, a store or an
+    {!Op.After}, or if a kernel's argument, scalars and bound variables aside,
+    leads through its first sources to a leaf other than storage, such as a
+    constant. *)
 
 (** {1:schedules Schedules} *)
 
-(** The type for a graph numbered by its own order: a process names each
-    range and each piece of storage from counters that depend on what it did
-    before, so a key or a kept graph names them by their order instead. *)
 type numbering = {
   key : string;  (** The graph's key under that numbering. *)
   place : Ops.t -> Ops.t;
-      (** Each node of the graph's in another graph replaced by its
-          placeholder. *)
+      (** Each node of the graph's in another graph replaced by its placeholder.
+      *)
   restore : Ops.t -> Ops.t;  (** The inverse of [place]. *)
 }
+(** The type for a graph numbered by its own order: a process names each range
+    and each piece of storage from counters that depend on what it did before,
+    so a key or a kept graph names them by their order instead. *)
 
 val numbered : Ops.t -> numbering
 (** [numbered g] numbers the ranges and the storage [g] reaches, that of its
@@ -229,8 +229,8 @@ val create_linear :
       one program. A call's other scalar arguments, such as an expression of a
       loop's trip, reach its kernels the same way;
     + a kernel that only copies a buffer between devices, or to or from a disk,
-      becomes a call of a store, between views of its arguments where it
-      copies a run of one into a run of the other;
+      becomes a call of a store, between views of its arguments where it copies
+      a run of one into a run of the other;
     + calls of one device that run in either order run as one launch
       ({{!section-launches}Launches});
     + if [plan] (default [true]), the storage the schedule allocates is placed
@@ -288,15 +288,15 @@ val is_store_after : Ops.t -> bool
     storage whose first effect is a store. *)
 
 val launches : held:Ops.t list -> Ops.t -> Ops.t
-(** [launches ~held linear] is the schedule [linear] with the calls that run
-    at once launched, as {!create_linear} launches them, [held] being the
-    storage the schedule is given. *)
+(** [launches ~held linear] is the schedule [linear] with the calls that run at
+    once launched, as {!create_linear} launches them, [held] being the storage
+    the schedule is given. *)
 
 val copies : unit -> int
-(** [copies ()] is the number of copies of states {!create_schedule} has
-    made, in every domain, since the program started. *)
+(** [copies ()] is the number of copies of states {!create_schedule} has made,
+    in every domain, since the program started. *)
 
 val schedules : unit -> int
-(** [schedules ()] is the number of bodies {!create_linear} has scheduled
-    anew, in every domain, since the program started. A body it finds kept in
-    memory or on disk adds none. *)
+(** [schedules ()] is the number of bodies {!create_linear} has scheduled anew,
+    in every domain, since the program started. A body it finds kept in memory
+    or on disk adds none. *)

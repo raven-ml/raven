@@ -62,7 +62,8 @@ let value_state s =
     if is_join s then go (List.rev_append (List.tl (src s)) deps) (nth s 0)
     else
       match op s with
-      | Op.After | Op.Buffer | Op.Alloc | Op.Extern | Op.Param -> (s, List.rev deps)
+      | Op.After | Op.Buffer | Op.Alloc | Op.Extern | Op.Param ->
+          (s, List.rev deps)
       | o ->
           invalid_arg
             (Format.asprintf "a kernel's input is a buffer state, not %a" Op.pp
@@ -101,8 +102,8 @@ let split_after after =
   | None -> ());
   (kernels, deps)
 
-(* The calls a kernel runs: itself, or the calls a loop runs each trip, its
-   call or a linear of calls. *)
+(* The calls a kernel runs: itself, or the calls a loop runs each trip, its call
+   or a linear of calls. *)
 let calls_of k =
   if not (is_loop k) then [ k ]
   else
@@ -134,8 +135,8 @@ let positions c s =
 
 (* Whether the call [c] reads the state [s] through an argument its body does
    not write while it writes [s] through another: as [memmove] does, it reads
-   [s] as it was before the call. [None] where its body does not show its
-   writes and it takes [s] twice: it has no such reading. *)
+   [s] as it was before the call. [None] where its body does not show its writes
+   and it takes [s] twice: it has no such reading. *)
 let reads_written c s =
   match positions c s with
   | [] | [ _ ] -> Some false
@@ -203,8 +204,8 @@ let copy_call ~slot ~start:(align, phase) s =
 
 (* Where a copy of [s] starts for the reader [c] at argument [i]: as [s]'s
    storage does, which the reader's kernel reads it at; or where new storage
-   starts, for a parameter that [s], read off its start from storage [c]
-   writes, can be given only through this copy. *)
+   starts, for a parameter that [s], read off its start from storage [c] writes,
+   can be given only through this copy. *)
 let copy_start c i s =
   let start = Shape.storage_phase (buf_uop s) in
   match Shape.param_start (body c) i with
@@ -214,8 +215,8 @@ let copy_start c i s =
       Shape.allocated_start
   | _ -> start
 
-(* [d], a source of a kernel, reading [c] where it reads the state [s]: its
-   path to the state is the one {!value_state} follows. *)
+(* [d], a source of a kernel, reading [c] where it reads the state [s]: its path
+   to the state is the one {!value_state} follows. *)
 let rec swap s c d =
   if d == s then c
   else if is_join d then replace d ~src:(swap s c (nth d 0) :: List.tl (src d))
@@ -227,10 +228,9 @@ let rec swap s c d =
 (* [sink] with each kernel of [hazards], each a kernel, a state it reads and
    whether the kernel writes over that state, reading a copy through the
    arguments its calls do not write: of the state, or of its own run where it
-   reads through a view. A loop whose call writes the state through one
-   argument and reads it through another copies as each trip starts, in the
-   loop; any other kernel reads one copy, which a kernel of its own makes
-   before it. *)
+   reads through a view. A loop whose call writes the state through one argument
+   and reads it through another copies as each trip starts, in the loop; any
+   other kernel reads one copy, which a kernel of its own makes before it. *)
 let copy_before_overwrites sink hazards =
   let slot = ref (next_slot sink) and copies = ref [] in
   let fresh ~start s =
@@ -242,7 +242,8 @@ let copy_before_overwrites sink hazards =
   (* Copies made so far, a state having one per start its readers need. *)
   let find found s start =
     List.find_map
-      (fun (s', start', x) -> if s' == s && start' = start then Some x else None)
+      (fun (s', start', x) ->
+        if s' == s && start' = start then Some x else None)
       found
   in
   let copy ~start s =
@@ -254,8 +255,8 @@ let copy_before_overwrites sink hazards =
         copies := (s, start, c) :: !copies;
         c
   in
-  (* [c] reading [state ()] for the state [s], and a view of it reading
-     [run] of the view: the body names no run of a copy of the whole state. *)
+  (* [c] reading [state ()] for the state [s], and a view of it reading [run] of
+     the view: the body names no run of a copy of the whole state. *)
   let reread s state run c =
     let w = Option.value (written_positions c) ~default:[] in
     let read i a =
@@ -268,7 +269,8 @@ let copy_before_overwrites sink hazards =
     replace c
       ~src:
         (body c
-        :: List.mapi (fun i a -> if List.mem i w then a else read i a)
+        :: List.mapi
+             (fun i a -> if List.mem i w then a else read i a)
              (List.tl (src c)))
   in
   let rebuilt =
@@ -278,8 +280,7 @@ let copy_before_overwrites sink hazards =
         let calls = calls_of k' in
         let calls =
           if
-            is_loop k'
-            && overwrites
+            is_loop k' && overwrites
             && List.exists (fun c -> reads_written c s = Some true) calls
           then
             (* Each is copied once a trip, and only if a call reads it. *)
@@ -302,9 +303,8 @@ let copy_before_overwrites sink hazards =
         (k, with_calls k' calls) :: List.remove_assq k acc)
       [] hazards
   in
-  (* A rebuilt kernel may read another, directly or through the copy of a
-     state: each is replaced wherever it appears, in rebuilt kernels and
-     copies too. *)
+  (* A rebuilt kernel may read another, directly or through the copy of a state:
+     each is replaced wherever it appears, in rebuilt kernels and copies too. *)
   substitute ~calls:Skip ~pass:Fixed_point sink rebuilt
 
 (* A kernel as the schedule runs it: a call of its storage, in a loop where it
@@ -332,8 +332,8 @@ let scheduled rk =
     replace k ~src:(body k :: args)
   in
   let calls = List.map call (calls_of rk) in
-  (* A loop around a call, or a linear of calls, stays, a back edge's
-     condition read from the storage it names. *)
+  (* A loop around a call, or a linear of calls, stays, a back edge's condition
+     read from the storage it names. *)
   match op rk with
   | Op.End when List.exists is_loop_range (List.tl (src rk)) ->
       with_calls rk calls
@@ -406,13 +406,14 @@ let storage_order ~scope ~entry ~written ~children in_degree =
     storage;
   let bytes b = max_numel b * element_size b in
   let net = Hashtbl.create 4 in
-  (* Whether kernel [i] frees storage and, where [~makes] is false, makes
-     none, else makes on no device more than it frees. *)
+  (* Whether kernel [i] frees storage and, where [~makes] is false, makes none,
+     else makes on no device more than it frees. *)
   let frees ~makes i =
     Hashtbl.reset net;
     let add b n =
       let d = Option.value (device b) ~default:"" in
-      Hashtbl.replace net d (n + Option.value (Hashtbl.find_opt net d) ~default:0)
+      Hashtbl.replace net d
+        (n + Option.value (Hashtbl.find_opt net d) ~default:0)
     in
     let freed = ref false and making = ref false in
     List.iter
@@ -427,8 +428,9 @@ let storage_order ~scope ~entry ~written ~children in_degree =
         end)
       storage.(i);
     !freed
-    && (if makes then Hashtbl.fold (fun _ n ok -> ok && n <= 0) net true
-        else not !making)
+    &&
+    if makes then Hashtbl.fold (fun _ n ok -> ok && n <= 0) net true
+    else not !making
   in
   let makes_none i = List.for_all (Tbl.mem made) storage.(i) in
   let ready = ref Iset.empty in
@@ -486,8 +488,8 @@ type war = { reader : t; state : t }
 
 let same_war a b = a.reader == b.reader && a.state == b.state
 
-(* What a copy of the state [s] costs: storage that cannot be copied last,
-   then the bytes, none for a state copied already. *)
+(* What a copy of the state [s] costs: storage that cannot be copied last, then
+   the bytes, none for a state copied already. *)
 let copy_cost copied s =
   let b = buf_uop s in
   let copyable =
@@ -545,7 +547,8 @@ let cuts ~copies ~order edges =
               Tbl.replace met k (List.length path);
               let p, war =
                 List.find
-                  (fun (p, war) -> (not (Tbl.mem finished p)) && not (is_cut war))
+                  (fun (p, war) ->
+                    (not (Tbl.mem finished p)) && not (is_cut war))
                   (Tbl.find parents k)
               in
               back (war :: path) p
@@ -556,8 +559,10 @@ let cuts ~copies ~order edges =
         let cheapest =
           List.fold_left
             (fun best w ->
-              if Stdlib.compare (copy_cost copied w.state)
-                   (copy_cost copied best.state) < 0
+              if
+                Stdlib.compare (copy_cost copied w.state)
+                  (copy_cost copied best.state)
+                < 0
               then w
               else best)
             (List.hd reads) (List.tl reads)
@@ -570,7 +575,8 @@ let cuts ~copies ~order edges =
               List.iter
                 (fun (p, war) ->
                   match war with
-                  | Some w when same_war w cheapest && not (Tbl.mem finished p) ->
+                  | Some w when same_war w cheapest && not (Tbl.mem finished p)
+                    ->
                       release c
                   | _ -> ())
                 ps)
@@ -663,10 +669,12 @@ let copy_off_start_reads nodes sink =
     | a :: rest ->
         reads c (i + 1) (if off_start c i a then (c, a) :: acc else acc) rest
   in
-  let found acc n = if op n = Op.Call then reads n 0 acc (List.tl (src n)) else acc in
+  let found acc n =
+    if op n = Op.Call then reads n 0 acc (List.tl (src n)) else acc
+  in
   match List.fold_left found [] nodes with
   | [] -> None
-  | off ->
+  | off -> (
       let writes = writes_of nodes in
       let kernel_of c =
         let has k = List.memq c (calls_of k) in
@@ -680,7 +688,7 @@ let copy_off_start_reads nodes sink =
       in
       match List.fold_left add [] off with
       | [] -> None
-      | hazards -> Some (copy_before_overwrites sink hazards)
+      | hazards -> Some (copy_before_overwrites sink hazards))
 
 let rec schedule ~scope ~copies sched_sink =
   let nodes = toposort ~calls:Skip ~gate:in_graph sched_sink in
@@ -690,15 +698,14 @@ let rec schedule ~scope ~copies sched_sink =
 
 (* The relation over chains
 
-   Each storage's states form a chain ({!sequence}): an After over a state
-   lists the kernels that write the next. A kernel reads the states its
-   arguments name, except where its call writes: there it reads the state its
-   write is over. It runs after the kernels that write the states it reads,
-   after those that wrote the state its write is over, and before the kernels
-   of the write over each state it reads. A kernel reading a state through one
-   argument while writing over it through another reads it as it was: a
-   cycle of one kernel. Where these orders form a cycle, one read on it reads
-   a copy. *)
+   Each storage's states form a chain ({!sequence}): an After over a state lists
+   the kernels that write the next. A kernel reads the states its arguments
+   name, except where its call writes: there it reads the state its write is
+   over. It runs after the kernels that write the states it reads, after those
+   that wrote the state its write is over, and before the kernels of the write
+   over each state it reads. A kernel reading a state through one argument while
+   writing over it through another reads it as it was: a cycle of one kernel.
+   Where these orders form a cycle, one read on it reads a copy. *)
 and kernels ~scope ~copies nodes sched_sink =
   let children = Tbl.create 64 and in_degree = Ordered.create () in
   let edges = ref [] in
@@ -708,12 +715,12 @@ and kernels ~scope ~copies nodes sched_sink =
     edges := (t, k, war) :: !edges;
     Ordered.replace in_degree k (Option.get (Ordered.find_opt in_degree k) + 1)
   in
-  (* Each state with the kernels of the write over it, the states a marked
-     write is over, and each read of a state, last first. *)
+  (* Each state with the kernels of the write over it, the states a marked write
+     is over, and each read of a state, last first. *)
   let writes = Tbl.create 64 and marked = ref [] and reads = ref [] in
   let own = Tbl.create 8 and listed = Tbl.create 16 in
-  (* The kernels a reader of [x] waits for: the last writers of its state,
-     and what the joins on the way wait for. *)
+  (* The kernels a reader of [x] waits for: the last writers of its state, and
+     what the joins on the way wait for. *)
   let waited = Tbl.create 16 in
   (* The kernels that share a write with others. *)
   let shared =
@@ -746,19 +753,20 @@ and kernels ~scope ~copies nodes sched_sink =
         let kernels, after_deps = split_after u in
         let storage = storage_base u in
         let seen k = Option.value (Tbl.find_opt listed k) ~default:[] in
-        let fresh = List.filter (fun k -> not (List.memq storage (seen k))) kernels in
+        let fresh =
+          List.filter (fun k -> not (List.memq storage (seen k))) kernels
+        in
         let prev = fst (value_state (nth u 0)) in
         if fresh <> [] then begin
-          (* Two writes over one state: a tensor graph's are refused when it
-             is sequenced ({!Prepare.sequence}), a kernel graph given to
+          (* Two writes over one state: a tensor graph's are refused when it is
+             sequenced ({!Prepare.sequence}), a kernel graph given to
              {!create_schedule} has its own. *)
           (match Tbl.find_opt writes prev with
           | Some ks when not (List.equal ( == ) ks fresh) ->
               invalid_arg
                 (Format.asprintf
-                   "two writes over one state of the storage in slot %d: \
-                    list one over the After of the other, or list both in \
-                    one After"
+                   "two writes over one state of the storage in slot %d: list \
+                    one over the After of the other, or list both in one After"
                    (param_arg_of (buf_uop prev)).slot)
           | _ -> ());
           Tbl.replace writes prev fresh;
@@ -802,10 +810,12 @@ and kernels ~scope ~copies nodes sched_sink =
             let before =
               List.concat_map waits read_args
               @ List.concat_map waits after_deps
-              @ (if List.memq k fresh && op prev = Op.After then waits prev
-                 else [])
+              @
+              if List.memq k fresh && op prev = Op.After then waits prev else []
             in
-            List.iter (fun t -> if t != k then add_child t k) (dedup_nodes before))
+            List.iter
+              (fun t -> if t != k then add_child t k)
+              (dedup_nodes before))
           kernels
       end)
     nodes;
@@ -842,6 +852,8 @@ and kernels ~scope ~copies nodes sched_sink =
 let create_schedule scope sched_sink = schedule ~scope ~copies:true sched_sink
 
 (* Parameters and call-local storage *)
+
+let slot_of u = (param_arg_of u).slot
 
 (* The call-local storage [b] in a slot of its own, on its device or else the
    first that [args] are on. *)
@@ -891,14 +903,14 @@ let schedule_cache : t Helpers.Memo.t = Helpers.Memo.create ()
 
 (* [in_order fn] is the pairs that take each range and each storage of [fn] to a
    placeholder numbered by its order in it. Whoever makes a loop numbers its
-   range, and whoever makes storage, such as a staged loop's carry or
-   call-local storage that inlining renames, takes its slot, from a counter
-   whose value depends on what the process did before, such as making a
-   schedule or reading one back: the key is [fn] with its placeholders, and so
-   is the schedule kept, in memory and on disk, so that one schedule serves
-   every numbering of a function, each given back its own. A placeholder is no
-   node a schedule makes: ranges are numbered below [0], storage below every
-   slot of [fn] and below [-1], the slot of a variable. *)
+   range, and whoever makes storage, such as a staged loop's carry or call-local
+   storage that inlining renames, takes its slot, from a counter whose value
+   depends on what the process did before, such as making a schedule or reading
+   one back: the key is [fn] with its placeholders, and so is the schedule kept,
+   in memory and on disk, so that one schedule serves every numbering of a
+   function, each given back its own. A placeholder is no node a schedule makes:
+   ranges are numbered below [0], storage below every slot of [fn] and below
+   [-1], the slot of a variable. *)
 let in_order fn =
   let nodes = toposort ~calls:Enter fn in
   let slot u = match arg u with Param p -> Some p.slot | _ -> None in
@@ -927,11 +939,7 @@ let in_order fn =
         (u, replace u ~arg:(Param { p with slot = lowest - 1 - k })))
       storage
 
-type numbering = {
-  key : string;
-  place : t -> t;
-  restore : t -> t;
-}
+type numbering = { key : string; place : t -> t; restore : t -> t }
 
 (* The key of a schedule, in memory and, with the setting scache at 2 or more,
    on disk: [fn_key], the key of the function with its placeholders
@@ -1012,8 +1020,8 @@ let lower_sink_to_linear ~cores ~scope call =
       in
       (* Whether neither memory nor disk had the schedule. *)
       let made = ref false in
-      (* Its effects are sequenced before the check of its form, as at the
-         top level, so that a mistake of its maker is refused as there. *)
+      (* Its effects are sequenced before the check of its form, as at the top
+         level, so that a mistake of its maker is refused as there. *)
       let make () =
         made := true;
         if setting Setting.spec <> 0 then (
@@ -1116,7 +1124,8 @@ let assert_all_same_devices call =
         match device x with
         | Some d when not (List.exists (String.equal d) acc) -> acc @ [ d ]
         | Some _ | None -> acc)
-      [] (List.tl (src call))
+      []
+      (List.tl (src call))
   in
   if List.length devices >= 2 then
     invalid_arg
@@ -1135,7 +1144,7 @@ let is_copy dst src =
    one element, is a copy between runs of the arguments of [call], counted in
    elements of the kernel's parameters. *)
 let copy_kernel_to_store call ?range dst src i j =
-  let arg p = nth call (1 + (param_arg_of p).slot) in
+  let arg p = nth call (1 + slot_of p) in
   let size, start =
     match range with
     | None -> (Int 1, ssimplify)
@@ -1152,9 +1161,7 @@ let copy_kernel_to_store call ?range dst src i j =
   | _ -> None
 
 let pm_copy_kernel =
-  let element name at =
-    Upat.index (Upat.op Op.Param ~name) [ var at ]
-  in
+  let element name at = Upat.index (Upat.op Op.Param ~name) [ var at ] in
   let copy = Upat.store (element "dst" "i") [ element "src" "j" ] in
   let copy_call body =
     Upat.op Op.Call ~name:"call" ~allow_any_len:true ~src:[ Upat.sink [ body ] ]
@@ -1162,16 +1169,17 @@ let pm_copy_kernel =
   let to_store ?range m =
     copy_kernel_to_store (m "call") ?range (m "dst") (m "src") (m "i") (m "j")
   in
-  Pattern_matcher.v (fun () -> [
-      (* The range of a copy of one element is folded. *)
-      rule (copy_call copy) to_store;
-      rule
-        (copy_call (Upat.end_ copy [ Upat.op Op.Range ~name:"r" ]))
-        (fun m -> to_store ~range:(m "r") m);
-    ])
+  Pattern_matcher.v (fun () ->
+      [
+        (* The range of a copy of one element is folded. *)
+        rule (copy_call copy) to_store;
+        rule
+          (copy_call (Upat.end_ copy [ Upat.op Op.Range ~name:"r" ]))
+          (fun m -> to_store ~range:(m "r") m);
+      ])
 
-(* A kernel between devices or onto a disk is a copy when its simplified body
-   is one; any other kernel goes to codegen as it is. *)
+(* A kernel between devices or onto a disk is a copy when its simplified body is
+   one; any other kernel goes to codegen as it is. *)
 let simplify_copy_kernel call ast dst src =
   if is_virtual dst || is_virtual src || not (is_copy dst src) then None
   else
@@ -1192,23 +1200,25 @@ let simplify_copy_kernel call ast dst src =
 let pm_copy_from_store =
   Pattern_matcher.concat
     [
-      Pattern_matcher.v (fun () -> [
-          rule
-            (Upat.op Op.Call ~name:"call"
-               ~src:[ Upat.op Op.Sink ~name:"ast"; var "dst"; var "src" ])
-            (fun m ->
-              simplify_copy_kernel (m "call") (m "ast") (m "dst") (m "src"));
-        ]);
+      Pattern_matcher.v (fun () ->
+          [
+            rule
+              (Upat.op Op.Call ~name:"call"
+                 ~src:[ Upat.op Op.Sink ~name:"ast"; var "dst"; var "src" ])
+              (fun m ->
+                simplify_copy_kernel (m "call") (m "ast") (m "dst") (m "src"));
+          ]);
       pm_copy_kernel;
-      Pattern_matcher.v (fun () -> [
-          (* Any other kernel stays on one device. *)
-          rule
-            (Upat.op Op.Call ~name:"call" ~allow_any_len:true
-               ~src:[ Upat.op Op.Sink ])
-            (fun m ->
-              assert_all_same_devices (m "call");
-              None);
-        ]);
+      Pattern_matcher.v (fun () ->
+          [
+            (* Any other kernel stays on one device. *)
+            rule
+              (Upat.op Op.Call ~name:"call" ~allow_any_len:true
+                 ~src:[ Upat.op Op.Sink ])
+              (fun m ->
+                assert_all_same_devices (m "call");
+                None);
+          ]);
     ]
 
 (* Exports *)
@@ -1298,7 +1308,7 @@ let export big_sink =
 
 let bind_externs externs linear =
   let bound u =
-    if op u = Op.Extern then Some (u, externs.((param_arg_of u).slot)) else None
+    if op u = Op.Extern then Some (u, externs.(slot_of u)) else None
   in
   substitute ~calls:Skip ~pass:Once linear
     (List.filter_map bound (toposort ~calls:Skip linear))
@@ -1311,14 +1321,12 @@ let bindings externs =
         (expr v, Dtype.Value.to_int value))
       (List.filter is_bound_var (Array.to_list externs))
   in
-  (* A name bound to several values is no run's: its calls pass them. *)
   let by_name = List.sort_uniq Stdlib.compare bound in
-  List.filter
-    (fun (name, _) ->
-      match List.find_all (fun (n, _) -> n = name) by_name with
-      | [ _ ] -> true
-      | _ -> false)
-    by_name
+  let of_one_value (name, _) =
+    let named = List.filter (fun (n, _) -> String.equal n name) by_name in
+    List.compare_length_with named 1 = 0
+  in
+  List.filter of_one_value by_name
 
 (* Views of storage
 
@@ -1349,23 +1357,20 @@ let view_param ctx v ~run =
 (* Storage that a call can pass a view of. *)
 let is_buffer u = op u = Op.Buffer || op u = Op.Extern || op u = Op.Alloc
 
-(* The run of a buffer the movements and bitcasts [src] select, as [c] takes
-   it: the buffer and the run's first element. *)
+(* The run of a buffer the movements and bitcasts [src] select, as [c] takes it:
+   the buffer and the run's first element. *)
 let run_of c src =
   if not (all_known (shape c)) then None
   else
     (* A store's run may start at bound variables, which its call knows: its
        kernel then knows the start modulo what they move it by. *)
-    let at = function
-      | Int _ -> true
-      | Sym _ -> op c = Op.Store
-    in
+    let at = function Int _ -> true | Sym _ -> op c = Op.Store in
     match Prepare.contiguous_view src with
     | Some (buf, offset) when is_buffer buf && at offset -> Some (buf, offset)
     | _ -> None
 
-(* The run [(buf, offset)] that [src] selects as a shrink of [x], the buffer
-   or a state of it. *)
+(* The run [(buf, offset)] that [src] selects as a shrink of [x], the buffer or
+   a state of it. *)
 let shrunk x src (buf, offset) =
   let n = max_numel src * element_size src / element_size buf in
   bitcast (shrink x [ Some (offset, Sint.(offset + Int n)) ]) (dtype src)
@@ -1393,11 +1398,11 @@ let view_of ~written c src =
   let state = named src in
   let src = if op c = Op.Store then without_states src else src in
   let buf = named src in
-  (* A store's value that reads its buffer keeps the buffer's identity, by
-     which the kernel split stages it before the store. Its kernel reads
-     other storage at a stored state, an after, which ends the walk: each
-     store walks its own kernel's values, and a chain of outputs, each
-     reading the last, costs its length. *)
+  (* A store's value that reads its buffer keeps the buffer's identity, by which
+     the kernel split stages it before the store. Its kernel reads other storage
+     at a stored state, an after, which ends the walk: each store walks its own
+     kernel's values, and a chain of outputs, each reading the last, costs its
+     length. *)
   let reads_target () =
     let walked u = op u <> Op.After || storage_base u == buf in
     op c = Op.Store && reaches ~gate:walked ~calls:Skip (nth c 1) buf
@@ -1411,8 +1416,7 @@ let view_of ~written c src =
      storage. A state of another shape than its storage's has no run. *)
   let over =
     if op c <> Op.Store || op state <> Op.After then Some buf
-    else if
-      List.length (shape state) = 1 && max_numel state = max_numel buf
+    else if List.length (shape state) = 1 && max_numel state = max_numel buf
     then Some state
     else None
   in
@@ -1435,8 +1439,7 @@ let contiguous_mops_to_view c src =
   Option.map (fun (c, _, _) -> c) (view_of ~written:(Fun.const false) c src)
 
 let is_store_after u =
-  op u = Op.After
-  && (op (base (nth u 0)) <> Op.Alloc || op (nth u 1) = Op.Store)
+  op u = Op.After && (op (base (nth u 0)) <> Op.Alloc || op (nth u 1) = Op.Store)
 
 let pm_contiguous_views =
   let run =
@@ -1495,8 +1498,8 @@ let pm_view_params =
             Option.map into (Tbl.find_opt ctx.seen v));
       ])
 
-(* The call of the exported function [fn], its effects sequenced, that passes the
-   views of storage its stores and copies go through. *)
+(* The call of the exported function [fn], its effects sequenced, that passes
+   the views of storage its stores and copies go through. *)
 let own_call fn =
   let fn = Prepare.sequence fn in
   if setting Setting.spec <> 0 then Spec.type_verify ~calls:Skip Spec.tensor fn;
@@ -1522,47 +1525,46 @@ let own_call fn =
 
 (* Launches
 
-   A launch runs calls of one device at once, one dispatch, so that no call
-   pays a launch of its own. Its members keep no order, and a group is safe to
-   run at once exactly when none of them accesses bytes another writes: two
-   calls interfere when one writes a byte the other reads or writes. A write
-   marked disjoint ({!Ops.after_disjoint}) is the only exception: its kernels
-   write regions its maker proved apart, which their byte ranges cannot show
-   when a region is no run of the storage (a column of a matrix, a piece
-   starting at a variable), so they do not interfere on that state. The mark
-   counts only on the state, for a pair that both write it there: a kernel of
-   the write that also touches other storage interferes there as any call.
+   A launch runs calls of one device at once, one dispatch, so that no call pays
+   a launch of its own. Its members keep no order, and a group is safe to run at
+   once exactly when none of them accesses bytes another writes: two calls
+   interfere when one writes a byte the other reads or writes. A write marked
+   disjoint ({!Ops.after_disjoint}) is the only exception: its kernels write
+   regions its maker proved apart, which their byte ranges cannot show when a
+   region is no run of the storage (a column of a matrix, a piece starting at a
+   variable), so they do not interfere on that state. The mark counts only on
+   the state, for a pair that both write it there: a kernel of the write that
+   also touches other storage interferes there as any call.
 
-   One scan over each scope of the finished schedule decides: the top level,
-   and each loop's body. Calls are weighed in order, and a call joins only a
-   group of its device that starts after every position it interferes with,
-   so it moves up only past calls it does not interfere with. A call moved
-   up makes its storage earlier, and the two scopes weigh that apart.
+   One scan over each scope of the finished schedule decides: the top level, and
+   each loop's body. Calls are weighed in order, and a call joins only a group
+   of its device that starts after every position it interferes with, so it
+   moves up only past calls it does not interfere with. A call moved up makes
+   its storage earlier, and the two scopes weigh that apart.
 
    At the top level the schedule is the one each kernel is a call of, and it
-   stays that one but for launches of the stores of one state, which are
-   what a launch of many elements is for, and of calls of one element: a
-   call of many elements joins only a group
-   writing storage it writes, and no call moves past the first use of
-   storage it takes, unless the storage is given to the schedule or holds
-   one element.
+   stays that one but for launches of the stores of one state, which are what a
+   launch of many elements is for, and of calls of one element: a call of many
+   elements joins only a group writing storage it writes, and no call moves past
+   the first use of storage it takes, unless the storage is given to the
+   schedule or holds one element.
 
    A loop's body runs its calls every trip, so each launch it saves is saved
-   every trip, and the memory plan holds the body's own storage within a
-   trip, the most a step holds for the whole loop ({!Memory}). There a call
-   joins the earliest group at whose start no step up to the call would hold
-   more of the body's own storage than the trip's peak: a launch costs the
-   trip no byte. A buffer of one element does not count, as at the top level:
-   a scalar's block of the arena moved up is what a launch of calls of one
-   element costs. Storage the schedule gives, or that entries outside the
-   body take, lives through every trip and does not count.
+   every trip, and the memory plan holds the body's own storage within a trip,
+   the most a step holds for the whole loop ({!Memory}). There a call joins the
+   earliest group at whose start no step up to the call would hold more of the
+   body's own storage than the trip's peak: a launch costs the trip no byte. A
+   buffer of one element does not count, as at the top level: a scalar's block
+   of the arena moved up is what a launch of calls of one element costs. Storage
+   the schedule gives, or that entries outside the body take, lives through
+   every trip and does not count.
 
    Target limits are no part of this: every subset of a launch is a launch, and
    {!Compile.lower_and_compile} splits one its target cannot run. *)
 
-(* The bytes of its storage the view [a] holds, from [(0, max_int)] for
-   storage, or [None] where the bytes are not constants or the view is no run
-   of them: such a view counts as the whole storage. *)
+(* The bytes of its storage the view [a] holds, from [(0, max_int)] for storage,
+   or [None] where the bytes are not constants or the view is no run of them:
+   such a view counts as the whole storage. *)
 let rec view_range a =
   match op a with
   | Op.Buffer | Op.Alloc | Op.Extern | Op.Param -> Some (0, max_int)
@@ -1575,20 +1577,20 @@ let rec view_range a =
       | _ -> None)
   | _ -> None
 
-(* An argument of a call: the bytes of [base] it takes, whether it writes
-   them, and the disjoint writes it is in the state of. *)
+(* An argument of a call: the bytes of [base] it takes, whether it writes them,
+   and the disjoint writes it is in the state of. *)
 type access = { base : t; lo : int; hi : int; written : bool; marks : int list }
 
 let interferes a b =
-  (a.written || b.written)
-  && a.lo < b.hi && b.lo < a.hi
+  (a.written || b.written) && a.lo < b.hi && b.lo < a.hi
   && not (List.exists (fun m -> List.mem m b.marks) a.marks)
 
 (* The storage an entry takes, without the values it is passed. *)
 let storage_taken e =
   List.filter (fun b -> addrspace b <> Some Dtype.Alu) (Memory.taken e)
 
-(* The storage of an entry that a plan may place: a parameter is its caller's. *)
+(* The storage of an entry that a plan may place: a parameter is its
+   caller's. *)
 let buffers_taken e = List.filter (fun b -> op b <> Op.Param) (storage_taken e)
 
 (* A kernel call's arguments as accesses; any other entry, a copy or a loop,
@@ -1596,7 +1598,8 @@ let buffers_taken e = List.filter (fun b -> op b <> Op.Param) (storage_taken e)
 let accesses e =
   let whole base = { base; lo = 0; hi = max_int; written = true; marks = [] } in
   let is_kernel_call =
-    op e = Op.Call && op (body e) = Op.Sink
+    op e = Op.Call
+    && op (body e) = Op.Sink
     && match arg (body e) with Kernel _ -> true | _ -> false
   in
   let taken = storage_taken e in
@@ -1628,21 +1631,24 @@ type facts = { constant_sizes : bool; one_element : bool }
    its count: any other range may become a launch dimension, or on the host the
    loop its blocks split. *)
 let body_facts u =
-  let ranges = List.filter (fun x -> op x = Op.Range) (toposort ~calls:Skip u) in
+  let ranges =
+    List.filter (fun x -> op x = Op.Range) (toposort ~calls:Skip u)
+  in
   {
     constant_sizes =
       List.for_all (fun r -> is_loop_range r || op (nth r 0) = Op.Const) ranges;
     one_element = ranges = [];
   }
 
-(* The device of a call that can be a member of a launch, [taken] its
-   storage: a call of a kernel, not compiled on its own, whose ranges but its
-   serial loops have constant sizes, whose storage all lies on one device that
-   is no disk. A launch lays its members' workgroups, or blocks, end to end, so
-   it must know their counts when it is compiled. *)
+(* The device of a call that can be a member of a launch, [taken] its storage: a
+   call of a kernel, not compiled on its own, whose ranges but its serial loops
+   have constant sizes, whose storage all lies on one device that is no disk. A
+   launch lays its members' workgroups, or blocks, end to end, so it must know
+   their counts when it is compiled. *)
 let launch_device facts e taken =
   let of_kernel =
-    op e = Op.Call && op (body e) = Op.Sink
+    op e = Op.Call
+    && op (body e) = Op.Sink
     && (match arg (body e) with Kernel _ -> true | _ -> false)
     && match arg e with Call c -> not c.precompile | _ -> false
   in
@@ -1667,8 +1673,8 @@ let launch_device facts e taken =
 (* A group: the position of its first call, its calls, last first. *)
 type group = { first : int; mutable members : t list; mutable writes : t list }
 
-(* The last index of [gs], ordered by position of their first calls, whose
-   group starts at or after [bound], or their length. *)
+(* The last index of [gs], ordered by position of their first calls, whose group
+   starts at or after [bound], or their length. *)
 let at_or_after gs bound =
   let rec go lo hi =
     if lo >= hi then lo
@@ -1678,19 +1684,19 @@ let at_or_after gs bound =
   in
   go 0 (Dynarray.length gs)
 
-(* The bytes each step of a schedule or a loop's body holds of its own
-   storage on one device, from each buffer's first use to its last, and the
-   most a step held before any call joined a launch. *)
+(* The bytes each step of a schedule or a loop's body holds of its own storage
+   on one device, from each buffer's first use to its last, and the most a step
+   held before any call joined a launch. *)
 type lane = { live : int array; peak : int }
 
 (* Whether the entry [e] is a loop over a body of calls. *)
 let loops e = is_loop e && op (nth e 0) = Op.Linear
 
-(* The storage of a schedule or of a loop's body whose bytes grouping moves:
-   a buffer the memory plan places, which the schedule is not given and, in a
+(* The storage of a schedule or of a loop's body whose bytes grouping moves: a
+   buffer the memory plan places, which the schedule is not given and, in a
    loop's body, no entry outside the body takes. Storage that one loop alone
-   takes is that loop's, which the plan places within a trip, so it counts at
-   no step: no call that it would weigh on joins a launch across a loop
+   takes is that loop's, which the plan places within a trip, so it counts at no
+   step: no call that it would weigh on joins a launch across a loop
    ({!launched_entries}). Each one's uses, at the positions their entries run
    at, and each device's lane. *)
 let own_storage ~fixed entries =
@@ -1744,21 +1750,21 @@ let own_storage ~fixed entries =
     live;
   (taken, uses, lanes)
 
-(* The entries [entries] with the calls that can run as one launched. [held]
-   is the storage the schedule is given, which outlives it; [fixed], where
-   the entries are a loop's body, is that storage and the storage entries
-   outside the body take; [facts] holds the bodies met. *)
+(* The entries [entries] with the calls that can run as one launched. [held] is
+   the storage the schedule is given, which outlives it; [fixed], where the
+   entries are a loop's body, is that storage and the storage entries outside
+   the body take; [facts] holds the bodies met. *)
 let launched_entries ~facts ~held ?fixed entries =
   let n = Array.length entries in
   let own = own_storage ~fixed:(Option.value fixed ~default:held) entries in
   (* The earliest of the device's groups [gs], back from its last, or with
      [latest] the last alone, that call [i] joins: one that starts after
-     [conflict], the last call [i] interferes with, at whose start every step
-     up to [i] still holds no more than its lane's peak with the buffers [i]
-     makes. Only the entries' own storage counts: what the schedule is given,
-     and in a loop's body what it shares outside the body, lives through
-     every entry. A call that joins frees its last reads earlier, which the
-     check leaves out. *)
+     [conflict], the last call [i] interferes with, at whose start every step up
+     to [i] still holds no more than its lane's peak with the buffers [i] makes.
+     Only the entries' own storage counts: what the schedule is given, and in a
+     loop's body what it shares outside the body, lives through every entry. A
+     call that joins frees its last reads earlier, which the check leaves
+     out. *)
   let peaked ~latest (taken, uses, lanes) gs i conflict =
     let made = Hashtbl.create 2 in
     List.iter
@@ -1849,9 +1855,9 @@ let launched_entries ~facts ~held ?fixed entries =
         end)
       written
   in
-  (* The earliest group from [bound] on writing storage of [written], or
-     none: [writers] are by first call, last first, so the walk of each
-     storage's stops at the first earlier than [bound]. *)
+  (* The earliest group from [bound] on writing storage of [written], or none:
+     [writers] are by first call, last first, so the walk of each storage's
+     stops at the first earlier than [bound]. *)
   let writing written bound =
     let earlier g best =
       match best with Some b when b.first <= g.first -> best | _ -> Some g
@@ -1958,8 +1964,8 @@ let launched_entries ~facts ~held ?fixed entries =
       | _ -> Some entries.(i))
     (List.init n Fun.id)
 
-(* [linear] with its calls launched, in its loops' bodies too. [fixed], in
-   a loop's body, is the storage whose life the body does not decide. *)
+(* [linear] with its calls launched, in its loops' bodies too. [fixed], in a
+   loop's body, is the storage whose life the body does not decide. *)
 let rec launch_linear ~facts ~held ?fixed linear =
   let es = Array.of_list (src linear) in
   let taken = Array.map buffers_taken es in
@@ -1974,12 +1980,12 @@ let rec launch_linear ~facts ~held ?fixed linear =
       (fun j e ->
         match op e with
         | (Op.End | Op.Backedge) when op (nth e 0) = Op.Linear ->
-            (* What the scope gives the loop, and what its other entries
-               take, lives through the loop's trips. *)
+            (* What the scope gives the loop, and what its other entries take,
+               lives through the loop's trips. *)
             let inner = Tbl.copy (Option.value fixed ~default:held) in
             Tbl.iter
               (fun b k ->
-                if k > (if List.memq b taken.(j) then 1 else 0) then
+                if k > if List.memq b taken.(j) then 1 else 0 then
                   Tbl.replace inner b ())
               count;
             let body = launch_linear ~facts ~held ~fixed:inner (nth e 0) in

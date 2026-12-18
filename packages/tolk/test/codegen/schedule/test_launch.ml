@@ -10,8 +10,8 @@
    members, one call each; both write the same bits.
 
    Calls holds the laws of the states a loop's call reads each trip, of the
-   views of storage a call compiled on its own reads and writes, and of
-   stores through bytes viewed as another type. *)
+   views of storage a call compiled on its own reads and writes, and of stores
+   through bytes viewed as another type. *)
 
 open Windtrap
 open Tolk
@@ -977,8 +977,7 @@ let one_more n =
   let big = Ops.sink [ Ops.after o [ Ops.store o Ops.O.(x + fl 1.) ] ] in
   match
     Ops.src
-      (fst
-         (Schedule.create_linear_with_vars ~plan:false ~cores:Cores.host big))
+      (fst (Schedule.create_linear_with_vars ~plan:false ~cores:Cores.host big))
   with
   | [ call ] -> (call, x, o)
   | es -> failf "%d entries" (List.length es)
@@ -1658,7 +1657,8 @@ let on_a_gpu kind =
             [ ([ 128 ], 128, 2); ([ 32; 4 ], 128, 3); ([ 4; 32 ], 128, 5) ]);
        test
          "calls whose serial loops have symbolic counts run as one launch, \
-          writing what each writes" (serial_counts kind);
+          writing what each writes"
+         (serial_counts kind);
        test
          "a launch's kernels compile lowered once each, and each launch it \
           splits into"
@@ -1703,73 +1703,73 @@ let () =
        [
          group "create_schedule › states"
            ([
-             test
-               "a store reads what its write's other store writes as it was, \
-                in either listing"
-               (in_either_listing sibling_read);
-             test
-               "a store under a later write reads its write's other store as \
-                it was, in either listing"
-               (in_either_listing chained_read);
-             test "a store only a later destination reaches reads it as it was"
-               read_under_destination;
-             test
-               "a join of the view a store writes reads the state under it, in \
-                either listing"
-               (in_either_listing read_join_of_view);
-             test
-               "a reader of a run a later write stores over reads it as it was"
-               store_over_state_read;
-             test
-               "a reader of a view an After is over reads it as it was, in \
-                either listing"
-               (in_either_listing read_view_after_over);
-             test
-               "a reader sharing a value with the store into its run reads the \
-                run as it was, in either listing"
-               (in_either_listing read_sharing_value);
-             test
-               "a reader of the state between a reversal of a run and a store \
-                over it reads the reversal"
-               reversed_then_stored;
-             test
-               "a reader of a run that waits for the store into it reads the \
-                run as it was"
-               read_view_waiting;
-             test
-               "a reader of a run that waits for the store into it reads a copy"
-               (fun () -> equal int 1 (copies_made (waiting_reader ())));
-             test
-               "stores of a disjoint write each read the elements they write \
-                as they were" (fun () ->
-                 holds (own_elements ()) [ 1.; 2.; 3.; 4. ]);
-             test
-               "stores of a disjoint write reading only the elements they \
-                write take no copy" (fun () ->
-                 equal int 0 (copies_made (own_elements ())));
-             test
-               "stores of one write reading each other's elements read them as \
-                they were"
-               crossed_reads;
-             test
-               "a reader through the view a write stores into reads it as it \
-                was, in either listing"
-               (in_either_listing (view_read (1, 6)));
-             test "a reader through another view reads it as it was"
-               (view_read (2, 5) Fun.id);
-             test
-               "a reader of the first run of a chain of stores through views \
-                reads it as it was, in either listing"
-               (in_either_listing chained_view);
-             test
-               "a reader of the first state sharing a value with a chained \
-                store reads it as it was, in either listing"
-               (in_either_listing chained_share);
-             test
-               "a loop reading an older run of its storage reads a copy of the \
-                run"
-               loop_reads_older_run;
-           ]
+              test
+                "a store reads what its write's other store writes as it was, \
+                 in either listing"
+                (in_either_listing sibling_read);
+              test
+                "a store under a later write reads its write's other store as \
+                 it was, in either listing"
+                (in_either_listing chained_read);
+              test "a store only a later destination reaches reads it as it was"
+                read_under_destination;
+              test
+                "a join of the view a store writes reads the state under it, \
+                 in either listing"
+                (in_either_listing read_join_of_view);
+              test
+                "a reader of a run a later write stores over reads it as it was"
+                store_over_state_read;
+              test
+                "a reader of a view an After is over reads it as it was, in \
+                 either listing"
+                (in_either_listing read_view_after_over);
+              test
+                "a reader sharing a value with the store into its run reads \
+                 the run as it was, in either listing"
+                (in_either_listing read_sharing_value);
+              test
+                "a reader of the state between a reversal of a run and a store \
+                 over it reads the reversal"
+                reversed_then_stored;
+              test
+                "a reader of a run that waits for the store into it reads the \
+                 run as it was"
+                read_view_waiting;
+              test
+                "a reader of a run that waits for the store into it reads a \
+                 copy" (fun () -> equal int 1 (copies_made (waiting_reader ())));
+              test
+                "stores of a disjoint write each read the elements they write \
+                 as they were" (fun () ->
+                  holds (own_elements ()) [ 1.; 2.; 3.; 4. ]);
+              test
+                "stores of a disjoint write reading only the elements they \
+                 write take no copy" (fun () ->
+                  equal int 0 (copies_made (own_elements ())));
+              test
+                "stores of one write reading each other's elements read them \
+                 as they were"
+                crossed_reads;
+              test
+                "a reader through the view a write stores into reads it as it \
+                 was, in either listing"
+                (in_either_listing (view_read (1, 6)));
+              test "a reader through another view reads it as it was"
+                (view_read (2, 5) Fun.id);
+              test
+                "a reader of the first run of a chain of stores through views \
+                 reads it as it was, in either listing"
+                (in_either_listing chained_view);
+              test
+                "a reader of the first state sharing a value with a chained \
+                 store reads it as it was, in either listing"
+                (in_either_listing chained_share);
+              test
+                "a loop reading an older run of its storage reads a copy of \
+                 the run"
+                loop_reads_older_run;
+            ]
            @ Calls.states);
          group "create_schedule › an After's stores"
            [

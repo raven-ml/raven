@@ -1553,8 +1553,7 @@ let views =
               ]
           in
           let linear, _ =
-            Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false
-              sink
+            Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false sink
           in
           (* The two stores are of one state: one launch runs them. *)
           match Ops.src linear with
@@ -1726,9 +1725,7 @@ let buffers_of big =
 let planned_later name =
   test name (fun () ->
       let big = program name in
-      let planned, _ =
-        Schedule.create_linear_with_vars ~cores:Cores.host big
-      in
+      let planned, _ = Schedule.create_linear_with_vars ~cores:Cores.host big in
       equal uop planned
         (Uops.numbered_like planned
            (Memory.memory_plan_rewrite (unplanned big))))
@@ -1746,17 +1743,15 @@ let spec =
     programs (fun name ->
       let big = program name in
       let plain =
-        fst
-          (Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false
-             big)
+        fst (Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false big)
       in
       let under_spec =
         Setting.context
           [ B (Setting.spec, 1) ]
           (fun () ->
             fst
-              (Schedule.create_linear_with_vars ~cores:Cores.host
-                 ~plan:false big))
+              (Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false
+                 big))
       in
       equal uop plain (Uops.numbered_like plain under_spec))
 
@@ -5707,7 +5702,8 @@ let outputs =
           in
           equal int ~msg:"kernels" 3 (kernels_of big);
           computes big);
-      test "a part of an output written in parts is written beside it" (fun () ->
+      test "a part of an output written in parts is written beside it"
+        (fun () ->
           let o = f32 ~n:8 4 and x = f32 ~n:16 1 in
           let part lo = Shape.shrink o [ Some (Int lo, Int (lo + 4)) ] in
           let big = row_sums ~o:(part 0) (fun _ x -> x) () in
@@ -5767,9 +5763,7 @@ let copy_calls : (string * copy) list =
 
 (* Elements 1 to 4: 4 bytes past the 16-byte boundary a parameter takes. *)
 let off_boundary a = Shape.shrink a [ Some (Ops.Int 1, Ops.Int 5) ]
-
 let first_four a = Shape.shrink a [ Some (Ops.Int 0, Ops.Int 4) ]
-
 let dims = List.map (fun n -> Ops.Int n)
 
 let every_other a =
@@ -5782,8 +5776,8 @@ let transposed a =
   first_four (Shape.reshape t [ Int 8 ])
 
 (* [n] trips of [call] in a loop over rows of four of [ys] and [xs], each of
-   [size] floats (default [4 * n]), the call's arguments [args ys xs r] on
-   the trip [r]. *)
+   [size] floats (default [4 * n]), the call's arguments [args ys xs r] on the
+   trip [r]. *)
 let in_a_loop ?size ~n call args =
   let size = Option.value size ~default:(4 * n) in
   let ys = Ops.new_buffer "CPU" size Float32
@@ -5815,9 +5809,7 @@ let moving_value_refused () =
       [ row4 b1 r; Ops.O.(run_at 4 b1 * Ops.cast r Float32) ]
   in
   ignore b;
-  raises_match
-    (Exn.invalid_arg ~sub:"moves with a loop")
-    (fun () ->
+  raises_match (Exn.invalid_arg ~sub:"moves with a loop") (fun () ->
       Schedule.create_linear_with_vars ~cores:Cores.host
         (Ops.sink [ Ops.after b1 [ Ops.end_ c [ r ] ] ]))
 
@@ -5832,16 +5824,13 @@ let moving_stage_refused () =
     Ops.call ~precompile:true add1_body
       [ row4 x1 r; Ops.contiguous Ops.O.(row4 x1 r * float 2.) ]
   in
-  raises_match
-    (Exn.invalid_arg ~sub:"moves with a loop")
-    (fun () ->
+  raises_match (Exn.invalid_arg ~sub:"moves with a loop") (fun () ->
       Schedule.create_linear_with_vars ~cores:Cores.host
         (Ops.sink [ Ops.after x2 [ Ops.end_ c [ r ] ] ]))
 
-(* A store through bytes that are no run of the storage, such as columns of
-   its bytes or its bytes reversed, or a run whose bound start or end may
-   lie inside an element, is refused. [x] holds 16 floats, as 4 rows of 16
-   bytes. *)
+(* A store through bytes that are no run of the storage, such as columns of its
+   bytes or its bytes reversed, or a run whose bound start or end may lie inside
+   an element, is refused. [x] holds 16 floats, as 4 rows of 16 bytes. *)
 let refuses_byte_columns () =
   let x = Ops.new_buffer "CPU" 16 Float32 in
   let fill c shape =
@@ -5882,21 +5871,15 @@ let refuses_byte_columns () =
       raises
         (Invalid_argument
            "a store through a bitcast to a type of another size writes a run \
-            of its storage's bytes, which begins and ends on whole elements \
-            of the storage where a bound variable places either end; these \
-            bytes are no such run: store each run apart, or whole elements")
+            of its storage's bytes, which begins and ends on whole elements of \
+            the storage where a bound variable places either end; these bytes \
+            are no such run: store each run apart, or whole elements")
         (fun () -> Schedule.create_linear_with_vars ~cores:Cores.host sink))
-    [
-      floats_of_columns;
-      floats_of_reversed;
-      bytes_from_bound;
-      bytes_to_bound;
-    ]
+    [ floats_of_columns; floats_of_reversed; bytes_from_bound; bytes_to_bound ]
 
 let refused_calls_of_views =
   let refused ~msg sink =
-    raises_match ~msg
-      (Exn.invalid_arg ~sub:"a call writes its argument")
+    raises_match ~msg (Exn.invalid_arg ~sub:"a call writes its argument")
       (fun () -> Schedule.create_linear_with_vars ~cores:Cores.host sink)
   in
   let unwritable =
@@ -5910,8 +5893,8 @@ let refused_calls_of_views =
           Shape.expand (Shape.reshape first []) [ Int 4 ] );
       ("a computed value", fun a -> Ops.exp2 (first_four a));
       ( "a constant",
-        fun _ ->
-          Shape.expand (Ops.const ~dtype:Float32 (`Float 0.)) [ Int 4 ] );
+        fun _ -> Shape.expand (Ops.const ~dtype:Float32 (`Float 0.)) [ Int 4 ]
+      );
     ]
   in
   group "create_linear_with_vars › calls of views"
@@ -5933,8 +5916,7 @@ let refused_calls_of_views =
             List.length (Ops.src linear)
           in
           let rows a = Shape.reshape a [ Int 4; Int 2 ] in
-          let leading a =
-            Shape.shrink (rows a) [ Some (Int 0, Int 2); None ]
+          let leading a = Shape.shrink (rows a) [ Some (Int 0, Int 2); None ]
           and corner a =
             Shape.shrink (rows a) [ Some (Int 0, Int 4); Some (Int 0, Int 1) ]
           in
@@ -5949,8 +5931,7 @@ let refused_calls_of_views =
               in
               raises_match ~msg
                 (Exn.invalid_arg
-                   ~sub:"its argument 1, of shape (4,), a constant")
-                (fun () ->
+                   ~sub:"its argument 1, of shape (4,), a constant") (fun () ->
                   Schedule.create_linear_with_vars ~cores:Cores.host
                     (Ops.sink [ Ops.after d [ call [ d; three ] ] ])))
             copy_calls);
@@ -6015,8 +5996,7 @@ let refused_calls_of_views =
                   and y = Ops.new_buffer "CPU" 4 Float32 in
                   refused ~msg (Ops.sink [ Ops.after a [ make [ v a; y ] ] ]);
                   refused ~msg
-                    (Ops.sink
-                       [ Ops.after a [ make ~dst:1 ~src:0 [ y; v a ] ] ]))
+                    (Ops.sink [ Ops.after a [ make ~dst:1 ~src:0 [ y; v a ] ] ]))
                 unwritable)
             copy_calls);
       test "a kernel in a loop that reads a value of its row is refused"
@@ -6025,10 +6005,8 @@ let refused_calls_of_views =
             in_a_loop ~n:3 kernel_copy (fun ys xs r ->
                 [ row r ys; Ops.exp2 (row r xs) ])
           in
-          raises_match
-            (Exn.invalid_arg ~sub:"moves with a loop and is no row")
-            (fun () -> Schedule.create_linear_with_vars
-                         ~cores:Cores.host sink));
+          raises_match (Exn.invalid_arg ~sub:"moves with a loop and is no row")
+            (fun () -> Schedule.create_linear_with_vars ~cores:Cores.host sink));
       test "a call in a loop that writes a column of storage is refused"
         (fun () ->
           List.iter
@@ -6039,8 +6017,8 @@ let refused_calls_of_views =
                   (fun ys xs r -> [ column ys r; row r xs ])
               in
               raises_match ~msg (Exn.invalid_arg ~sub:"writes its argument 0")
-                (fun () -> Schedule.create_linear_with_vars
-                             ~cores:Cores.host sink))
+                (fun () ->
+                  Schedule.create_linear_with_vars ~cores:Cores.host sink))
             copy_calls);
       test "a call in a loop that reads a column of storage is refused"
         (fun () ->
@@ -6097,8 +6075,8 @@ let stores_through_bytes =
   group "create_linear_with_vars › stores through bytes"
     [
       test
-        "a store through bytes that are no run, or that may cut elements \
-         where a bound variable places an end, is refused"
+        "a store through bytes that are no run, or that may cut elements where \
+         a bound variable places an end, is refused"
         refuses_byte_columns;
     ]
 
@@ -6111,13 +6089,12 @@ let stores_through_bytes =
 
 let run_of x lo hi = Shape.shrink x [ Some (Int lo, Int hi) ]
 
-(* An After over the whole of a buffer and one over a view of it, both over
-   its first state, are two writes over one state, which a program is refused
-   for, whatever reads it makes: which lands last would be undecided. *)
+(* An After over the whole of a buffer and one over a view of it, both over its
+   first state, are two writes over one state, which a program is refused for,
+   whatever reads it makes: which lands last would be undecided. *)
 let two_writes sink =
-  raises_match
-    (Exn.invalid_arg ~sub:"two writes over one state")
-    (fun () -> Schedule.create_linear_with_vars ~cores:Cores.host sink)
+  raises_match (Exn.invalid_arg ~sub:"two writes over one state") (fun () ->
+      Schedule.create_linear_with_vars ~cores:Cores.host sink)
 
 let sibling_whole_state () =
   let b = Ops.new_buffer "CPU" 16 Float32 in
@@ -6150,7 +6127,8 @@ let sibling_listed_is_part_of_it () =
   let b = Ops.new_buffer "CPU" 16 Float32 in
   let half lo = Shape.shrink b [ Some (Int lo, Int (lo + 8)) ] in
   let s2 = Ops.after (half 8) [ Ops.store (half 8) (Ops.float 7.) ] in
-  two_writes (Ops.sink [ Ops.after b [ Ops.store (half 0) (Ops.float 5.); s2 ] ])
+  two_writes
+    (Ops.sink [ Ops.after b [ Ops.store (half 0) (Ops.float 5.); s2 ] ])
 
 (* A state above the first listing a sibling of the first. *)
 let sibling_followed_above_the_first_state () =
@@ -6181,14 +6159,17 @@ let sibling_read_through_written_argument () =
 let sibling_followed_by_a_written_load () =
   let _, s1, t = sibling_whole_state () in
   let p16 = Shape.param ~shape:[ Int 16 ] ~device:"CPU" 0 Float32 in
-  let body = Ops.sink [ Ops.store (run_at 0 p16) Ops.O.(run_at 4 p16 + p4 1) ] in
+  let body =
+    Ops.sink [ Ops.store (run_at 0 p16) Ops.O.(run_at 4 p16 + p4 1) ]
+  in
   let k = Ops.call ~precompile:true body [ s1; run_at 0 t ] in
   two_writes (Ops.sink [ t; Ops.after s1 [ k ] ])
 
 (* A sibling reading storage a call loading through its written argument
    overwrites. *)
 let sibling_reads_what_a_written_load_overwrites () =
-  let b = Ops.new_buffer "CPU" 16 Float32 and y = Ops.new_buffer "CPU" 8 Float32 in
+  let b = Ops.new_buffer "CPU" 16 Float32
+  and y = Ops.new_buffer "CPU" 8 Float32 in
   let half lo = Shape.shrink b [ Some (Int lo, Int (lo + 8)) ] in
   let s1 = Ops.after b [ Ops.store (half 0) (Ops.float 5.) ] in
   let t = Ops.after (half 8) [ Ops.store (half 8) Ops.O.(y + float 2.) ] in
@@ -6440,7 +6421,9 @@ let siblings =
         sibling_followed_above_the_first_state;
       test "a store reading a sibling and the older state beside it is refused"
         sibling_read_beside_older_state;
-      test "a call loading through what it stores through beside a sibling is refused"
+      test
+        "a call loading through what it stores through beside a sibling is \
+         refused"
         sibling_read_through_written_argument;
       test "a written load beside a sibling is refused"
         sibling_followed_by_a_written_load;
@@ -6450,8 +6433,7 @@ let siblings =
         sibling_nested_store_is_no_load;
       test "Afters over runs of a bitcast of one state are refused"
         sibling_runs_of_a_bitcast;
-      test "a value reading a join of sibling writes is refused"
-        (fun () ->
+      test "a value reading a join of sibling writes is refused" (fun () ->
           let b = Ops.new_buffer "CPU" 16 Float32 in
           let half lo = Shape.shrink b [ Some (Int lo, Int (lo + 8)) ] in
           let s1 = Ops.after (half 0) [ Ops.store (half 0) (Ops.float 5.) ] in
@@ -6461,15 +6443,16 @@ let siblings =
           let body = Ops.sink [ Ops.store (p4 0) Ops.O.(p4 1 + float 1.) ] in
           let c =
             Ops.call ~precompile:true body
-              [ row4 j r; Ops.O.(float 2. * Shape.shrink j [ Some (Int 4, Int 8) ]) ]
+              [
+                row4 j r;
+                Ops.O.(float 2. * Shape.shrink j [ Some (Int 4, Int 8) ]);
+              ]
           in
-          raises_match
-            (Exn.invalid_arg ~sub:"two writes over one state")
+          raises_match (Exn.invalid_arg ~sub:"two writes over one state")
             (fun () ->
               Schedule.create_linear_with_vars ~cores:Cores.host
                 (Ops.sink [ Ops.after j [ Ops.end_ c [ r ] ] ])));
-      test "a loop reading a join of sibling writes is refused"
-        (fun () ->
+      test "a loop reading a join of sibling writes is refused" (fun () ->
           let b = Ops.new_buffer "CPU" 16 Float32 in
           let half lo = Shape.shrink b [ Some (Int lo, Int (lo + 8)) ] in
           let s1 = Ops.after (half 0) [ Ops.store (half 0) (Ops.float 5.) ] in
@@ -6481,13 +6464,11 @@ let siblings =
             Ops.call ~precompile:true body
               [ row4 j r; Shape.shrink j [ Some (Int 4, Int 8) ] ]
           in
-          raises_match
-            (Exn.invalid_arg ~sub:"two writes over one state")
+          raises_match (Exn.invalid_arg ~sub:"two writes over one state")
             (fun () ->
               Schedule.create_linear_with_vars ~cores:Cores.host
                 (Ops.sink [ Ops.after j [ Ops.end_ c [ r ] ] ])));
-      test "a loop reading a sibling state's run is refused"
-        (fun () ->
+      test "a loop reading a sibling state's run is refused" (fun () ->
           let b = Ops.new_buffer "CPU" 16 Float32 in
           let half lo = Shape.shrink b [ Some (Int lo, Int (lo + 8)) ] in
           let s1 = Ops.after (half 0) [ Ops.store (half 0) (Ops.float 5.) ] in
@@ -6526,7 +6507,8 @@ let call_writes =
       test "storage a body names from around it is read as the call runs"
         (fun () ->
           let shared = f32 ~n:8 3 in
-          let body = Ops.sink [ Ops.store (param 8 0) Ops.O.(param 8 1 * shared) ]
+          let body =
+            Ops.sink [ Ops.store (param 8 0) Ops.O.(param 8 1 * shared) ]
           in
           List.iter
             (fun precompile ->
@@ -6652,9 +6634,7 @@ let exports =
         (fun () ->
           let fn, _ = Schedule.export (fst (step 2)) in
           let call =
-            List.find
-              (fun u -> Ops.op u = Call)
-              (Ops.toposort ~calls:Skip fn)
+            List.find (fun u -> Ops.op u = Call) (Ops.toposort ~calls:Skip fn)
           in
           equal int ~msg:"arguments" 3 (List.length (Ops.src_without_body call));
           equal (list uop) ~msg:"externs of its body" []

@@ -5046,19 +5046,24 @@ let pm_flatten_linear =
     | _ -> c
   in
   let highest = List.fold_left (fun m c -> max m (top c)) 0 in
-  Pattern_matcher.(v (fun () -> [ rule (Upat.op Op.Linear ~name:"lin" ~early_reject:[ Op.Linear ]) (fun m ->
-      let lin = m "lin" in
-      let own = List.filter (fun c -> op c <> Op.Linear) (src lin) in
-      let used = ref (highest own) in
-      let inlined c =
-        if op c <> Op.Linear then [ c ]
-        else begin
-          let by = !used in
-          used := by + highest (src c);
-          List.map (moved by) (src c)
-        end
-      in
-      Some (replace lin ~src:(List.concat_map inlined (src lin)))) ]))
+  Pattern_matcher.(
+    v (fun () ->
+        [
+          rule (Upat.op Op.Linear ~name:"lin" ~early_reject:[ Op.Linear ])
+            (fun m ->
+              let lin = m "lin" in
+              let own = List.filter (fun c -> op c <> Op.Linear) (src lin) in
+              let used = ref (highest own) in
+              let inlined c =
+                if op c <> Op.Linear then [ c ]
+                else begin
+                  let by = !used in
+                  used := by + highest (src c);
+                  List.map (moved by) (src c)
+                end
+              in
+              Some (replace lin ~src:(List.concat_map inlined (src lin))));
+        ]))
 
 let gate_kernel_sink u =
   match (u.op, u.arg) with

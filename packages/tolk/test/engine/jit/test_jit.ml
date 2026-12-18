@@ -1,8 +1,8 @@
 (* Tests of Tolk.Jit: the schedules tinygrad captures from the functions its
-   tests jit, lowered as recorded, and the laws of a lowering over
-   those captures and over drawn ones: its replays leave what the captured
-   schedule leaves when it runs unplanned, whatever the inputs and variables;
-   its memory plan never places a held buffer or an input in an arena; and it is
+   tests jit, lowered as recorded, and the laws of a lowering over those
+   captures and over drawn ones: its replays leave what the captured schedule
+   leaves when it runs unplanned, whatever the inputs and variables; its memory
+   plan never places a held buffer or an input in an arena; and it is
    deterministic. *)
 
 open Windtrap
@@ -33,8 +33,7 @@ let storage u =
 let parameters u =
   List.sort_uniq Ops.compare
     (List.filter
-       (fun n ->
-         Ops.op n = Param && (param_arg n).slot >= 0)
+       (fun n -> Ops.op n = Param && (param_arg n).slot >= 0)
        (Ops.toposort ~calls:Skip u))
 
 (* The variables the calls of a schedule read, with their bounds. *)
@@ -44,12 +43,7 @@ let variables linear =
        (fun n ->
          match Ops.arg n with
          | Param
-             {
-               name = Some v;
-               addrspace = Alu;
-               vmin_vmax = Some (lo, hi);
-               _;
-             } ->
+             { name = Some v; addrspace = Alu; vmin_vmax = Some (lo, hi); _ } ->
              Some (v, (Dtype.Value.to_int lo, Dtype.Value.to_int hi))
          | _ -> None)
        (Ops.toposort ~calls:Enter linear))
@@ -165,8 +159,7 @@ let replay ~inputs bufs run : replay =
 let unplanned ~devices ~held ~inputs captured =
   let bufs = observed ~devices ~held ~inputs captured in
   let s =
-    Engine.link ~devices
-      ~bound:bufs
+    Engine.link ~devices ~bound:bufs
       (plain (fun () ->
            Compile.compile_linear
              ~targets:(fun n -> Run.target (devices n))
@@ -178,7 +171,9 @@ let replayed ~devices ~held ~inputs captured lowered =
   let bufs = observed ~devices ~held ~inputs captured in
   let reached = storage lowered in
   let bound = List.filter (fun (u, _) -> List.memq u reached) bufs in
-  let slots = Array.of_list (List.map (fun u -> Some (List.assq u bufs)) inputs) in
+  let slots =
+    Array.of_list (List.map (fun u -> Some (List.assq u bufs)) inputs)
+  in
   let s = Engine.link ~devices ~bound lowered in
   replay ~inputs bufs (fun vars -> Engine.run ~vars s slots)
 
@@ -321,8 +316,7 @@ let per_case claim f =
 
 (* A capture binds the variables its calls read. *)
 let captures =
-  group
-    "captures › bind the variables their calls read, as their golden states"
+  group "captures › bind the variables their calls read, as their golden states"
     [
       Golden.cases "captures.golden" (fun cell ->
           let names =
@@ -405,7 +399,9 @@ let replays_what_its_capture_leaves case =
        ( unplanned ~devices:on_memory ~held ~inputs c,
          replayed ~devices:on_memory ~held ~inputs c lowered ))
   in
-  prop ~count:10 ~examples:[ [ (0, capture_binding case) ] ] case
+  prop ~count:10
+    ~examples:[ [ (0, capture_binding case) ] ]
+    case
     (Gen.with_pp pp_runs
        (Gen.list ~size:(Gen.int_range 1 3) (Gen.pair Gen.nat (bindings case))))
     (fun runs ->
@@ -557,9 +553,7 @@ let devices name = List.assoc name (Run.devices ())
 (* The captured schedule of [d], with the buffers it holds and its inputs. *)
 let capture_of d =
   let nodes =
-    Array.map
-      (fun (device, n) -> Ops.new_buffer device n Float32)
-      d.kinds
+    Array.map (fun (device, n) -> Ops.new_buffer device n Float32) d.kinds
   in
   let program kernels dst =
     List.assoc (snd d.kinds.(dst)) (Lazy.force kernels)
@@ -708,8 +702,8 @@ let capture_with_variables () =
     List.hd (Shape.custom_kernel [ out; bound "n" 5; mid ] (add_variable "n"))
   in
   let linear, _ =
-    Schedule.create_linear_with_vars
-      ~cores:Cores.host ~plan:false (Ops.sink [ out ])
+    Schedule.create_linear_with_vars ~cores:Cores.host ~plan:false
+      (Ops.sink [ out ])
   in
   (linear, out, src)
 
@@ -728,41 +722,46 @@ let unbinds_capture_variables () =
   let lowered =
     lowered
       ~targets:(fun n -> Run.target (devices n))
-      ~held:[ Ops.buf_uop out; src ] ~inputs:[] ~input_vars:[ ("n", 5) ]
+      ~held:[ Ops.buf_uop out; src ]
+      ~inputs:[]
+      ~input_vars:[ ("n", 5) ]
       linear
   in
-  equal (list (option int)) ~msg:"n, the capture's" [ None ]
+  equal
+    (list (option int))
+    ~msg:"n, the capture's" [ None ]
     (List.sort_uniq compare (bindings_of "n" lowered));
-  equal (list (option int)) ~msg:"m, bound in the function" [ Some 10 ]
+  equal
+    (list (option int))
+    ~msg:"m, bound in the function" [ Some 10 ]
     (List.sort_uniq compare (bindings_of "m" lowered));
   let ints xs = Array.map (fun x -> `Int (Bigint.of_int x)) xs in
   let dst = Run.buffer Rig.host Int32 (ints [| 0; 0; 0; 0 |])
   and input = Run.buffer Rig.host Int32 (ints [| 1; 2; 3; 4 |]) in
   let s =
-    Engine.link ~devices
-      ~bound:[ (Ops.buf_uop out, dst); (src, input) ]
-      lowered
+    Engine.link ~devices ~bound:[ (Ops.buf_uop out, dst); (src, input) ] lowered
   in
   List.iter
     (fun n ->
       Engine.run ~vars:[ ("n", n) ] s [||];
-      equal ~msg:(Printf.sprintf "n = %d" n) (array Dtypes.value)
+      equal
+        ~msg:(Printf.sprintf "n = %d" n)
+        (array Dtypes.value)
         (ints (Array.map (fun x -> x + 10 + n) [| 1; 2; 3; 4 |]))
         (Run.values Int32 dst))
     [ 1; 5; 7 ]
 
-(* Two custom kernels that add [k] to [src] into [out1] and [out2], one
-   element each, [k] bound to [k1] in one and [k2] in the other: the schedule
-   runs them as one kernel. A name of one value is a variable of the capture,
-   which each run binds; a name of two is none, and each keeps its binding. *)
+(* Two custom kernels that add [k] to [src] into [out1] and [out2], one element
+   each, [k] bound to [k1] in one and [k2] in the other: the schedule runs them
+   as one kernel. A name of one value is a variable of the capture, which each
+   run binds; a name of two is none, and each keeps its binding. *)
 let merged_custom_kernels (k1, k2) () =
   let one () = Ops.new_buffer "CPU" 1 Int32 in
   let out1 = one () and out2 = one () and src = one () in
   let add = function
     | [ out; v; src ] ->
         let at b = Ops.index b [ Ops.int 0 ] in
-        Ops.sink
-          ~kernel:(Ops.kernel_info ())
+        Ops.sink ~kernel:(Ops.kernel_info ())
           [ Ops.store (at out) Ops.O.(at src + v) ]
     | _ -> invalid_arg "add takes three arguments"
   in
@@ -794,9 +793,11 @@ let merged_custom_kernels (k1, k2) () =
       let k1, k2 = if k1 = k2 then (n, n) else (k1, k2) in
       Engine.run ~vars:(List.map (fun (name, _) -> (name, n)) vars) s [||];
       let msg = Printf.sprintf "k = %d" n in
-      equal ~msg (array Dtypes.value) (ints [| 10 + k1 |])
+      equal ~msg (array Dtypes.value)
+        (ints [| 10 + k1 |])
         (Run.values Int32 dst1);
-      equal ~msg (array Dtypes.value) (ints [| 10 + k2 |])
+      equal ~msg (array Dtypes.value)
+        (ints [| 10 + k2 |])
         (Run.values Int32 dst2))
     [ 1; 5; 7 ]
 
@@ -806,7 +807,8 @@ let storage_of_lowered () =
   let lowered =
     lowered
       ~targets:(fun n -> Run.target (devices n))
-      ~held:[ Ops.buf_uop out; src ] ~inputs:[] linear
+      ~held:[ Ops.buf_uop out; src ]
+      ~inputs:[] linear
   in
   List.filter_map
     (fun u ->
@@ -814,10 +816,9 @@ let storage_of_lowered () =
       else None)
     (Ops.toposort ~calls:Skip lowered)
 
-(* The arenas of a capture lowered on CPU:1: [copied], a copy
-   of the input, lives from the copy to the first kernel, and [k1] and [k2],
-   which only kernels take, from the kernel that writes each to the one that
-   reads it. *)
+(* The arenas of a capture lowered on CPU:1: [copied], a copy of the input,
+   lives from the copy to the first kernel, and [k1] and [k2], which only
+   kernels take, from the kernel that writes each to the one that reads it. *)
 let arenas_lowered () =
   let node d = Ops.new_buffer d 4 Float32 in
   let input = node "CPU" and copied = node "CPU:1" in
@@ -839,8 +840,7 @@ let arenas_lowered () =
       ~held:[ input; out ] ~inputs:[] linear
   in
   List.filter_map
-    (fun u ->
-      if Ops.op u = Op.Alloc then Some (Shape.max_numel u) else None)
+    (fun u -> if Ops.op u = Op.Alloc then Some (Shape.max_numel u) else None)
     (Ops.toposort ~calls:Skip lowered)
 
 let arenas =
@@ -851,8 +851,8 @@ let arenas =
             (list (pair int Dtypes.dtype))
             [ (256, Dtype.Int8) ]
             (storage_of_lowered ()));
-      test "a device's buffers share one arena, a copy's among them"
-        (fun () -> equal (list int) [ 512 ] (arenas_lowered ()));
+      test "a device's buffers share one arena, a copy's among them" (fun () ->
+          equal (list int) [ 512 ] (arenas_lowered ()));
     ]
 
 let captured_variables =
@@ -891,14 +891,14 @@ let replays_drawn d =
 let drawn_laws =
   group "jit_lower"
     [
-      prop "a lowering replays what a drawn capture leaves, run unplanned"
-        drawn replays_drawn;
-      prop "places no held buffer or input of a drawn capture in an arena"
-        drawn (fun d ->
+      prop "a lowering replays what a drawn capture leaves, run unplanned" drawn
+        replays_drawn;
+      prop "places no held buffer or input of a drawn capture in an arena" drawn
+        (fun d ->
           let ((linear, held, inputs) as c) = capture_of d in
           ignore (plans_around ~held ~inputs linear (lower_drawn c)));
-      prop "makes each input of a drawn capture the parameter of its slot"
-        drawn (fun d ->
+      prop "makes each input of a drawn capture the parameter of its slot" drawn
+        (fun d ->
           let ((linear, _, inputs) as c) = capture_of d in
           binds_inputs ~inputs linear (lower_drawn c));
       prop "lowers one drawn capture over other buffers to one schedule" drawn
