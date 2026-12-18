@@ -68,9 +68,8 @@ let connect port =
   Unix.connect s (ADDR_INET (Unix.inet_addr_loopback, port));
   s
 
-let split_head s =
-  match String.split_on_char '\n' s with
-  | [] -> failf "%S is no response" s
+let split_head = function
+  | [] -> failf "empty response head"
   | status :: fields ->
       let status = Scanf.sscanf status "HTTP/1.1 %d" Fun.id in
       let field l =
@@ -85,17 +84,19 @@ let parse s =
   match String.split_first ~sep:"\r\n\r\n" s with
   | None -> failf "%S has no end of head" s
   | Some (head, body) ->
-      let status, headers = split_head head in
+      let status, headers = split_head (String.split_on_char '\n' head) in
       { status; headers; body }
 
-(* [exchange port raw] sends the bytes [raw] and reads the response, until the
-   server closes the connection. *)
-let exchange port raw =
+(* [with_response port raw f] keeps the response open while [f] reads it. *)
+let with_response port raw f =
   let s = connect port in
   let ic = Unix.in_channel_of_descr s in
   Fun.protect ~finally:(fun () -> close_in_noerr ic) @@ fun () ->
   ignore (Unix.write_substring s raw 0 (String.length raw));
-  parse (In_channel.input_all ic)
+  f ic
+
+let exchange port raw =
+  with_response port raw @@ fun ic -> parse (In_channel.input_all ic)
 
 let host l = strf "127.0.0.1:%d" l.port
 let origin l = "http://" ^ host l
@@ -675,55 +676,39 @@ let images =
 
 (* Events *)
 
-type events = { socket : Unix.file_descr; mutable pending : string }
-
-(* [events l] opens the stream of events and reads past its head. *)
-let events l =
-  let socket = connect l.port in
-  let raw = request l "GET" (with_token l "/events") in
-  ignore (Unix.write_substring socket raw 0 (String.length raw));
-  { socket; pending = "" }
-
-let close_events e = Unix.close e.socket
-let chunk = Bytes.create 65536
-
-(* [take e sep ~within] is what [e] streams up to the next [sep], waiting at
-   most [within] seconds for it. *)
-let take e sep ~within =
-  let deadline = Unix.gettimeofday () +. within in
-  let rec go () =
-    match String.split_first ~sep e.pending with
-    | Some (s, rest) ->
-        e.pending <- rest;
-        s
-    | None -> (
-        let left = deadline -. Unix.gettimeofday () in
-        if left <= 0. then failf "no %S within %gs; got %S" sep within e.pending;
-        match Unix.select [ e.socket ] [] [] left with
-        | [], _, _ -> go ()
-        | _ ->
-            let n = Unix.read e.socket chunk 0 (Bytes.length chunk) in
-            if n = 0 then failf "the stream ended; got %S" e.pending;
-            e.pending <- e.pending ^ Bytes.sub_string chunk 0 n;
-            go ())
+(* HTTP ends its head with a blank CRLF line. Quill ends each event with a blank
+   LF line. Read both on the same channel so a read ahead keeps the start of the
+   next event. *)
+let lines_until ic blank =
+  let rec loop acc =
+    match input_line ic with
+    | line when line = blank -> List.rev acc
+    | line -> loop (line :: acc)
+    | exception End_of_file ->
+        failf "the stream ended after %S" (String.concat "\n" (List.rev acc))
   in
-  go ()
+  loop []
 
-let event_wait = 30.
+let with_events l f =
+  with_response l.port (request l "GET" (with_token l "/events")) @@ fun ic ->
+  let status, headers = split_head (lines_until ic "\r") in
+  equal ~msg:"status" int 200 status;
+  equal ~msg:"type" (option string) (Some "text/event-stream")
+    (List.assoc_opt "content-type" headers);
+  f ic
 
 (* [event e] is the name and data of the next event. *)
-let event e =
-  let lines = String.split_on_char '\n' (take e "\n\n" ~within:event_wait) in
+let rec event e =
+  let lines = lines_until e "" in
   let field prefix l =
     if String.starts_with ~prefix l then
-      Some
-        (String.sub l (String.length prefix)
-           (String.length l - String.length prefix))
+      Some (String.drop_first (String.length prefix) l)
     else None
   in
   match List.filter_map (field "event: ") lines with
   | [ name ] ->
       (name, String.concat "\n" (List.filter_map (field "data: ") lines))
+  | [] when List.for_all (String.starts_with ~prefix:":") lines -> event e
   | _ -> failf "%S is not one event" (String.concat "\n" lines)
 
 (* [until e p] is the first event that [p] holds of, skipping the others. *)
@@ -731,19 +716,10 @@ let rec until e p =
   let ev = event e in
   if p ev then ev else until e p
 
-let opened e =
-  let head = take e "\r\n\r\n" ~within:event_wait in
-  let status, headers = split_head head in
-  equal ~msg:"status" int 200 status;
-  equal ~msg:"type" (option string) (Some "text/event-stream")
-    (List.assoc_opt "content-type" headers)
-
 (* [ran l] holds when the session ran anything, as the status a stream starts
    with says. *)
 let ran l =
-  let e = events l in
-  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
-  opened e;
+  with_events l @@ fun e ->
   ignore (event e : string * string);
   ignore (event e : string * string);
   let _, status = event e in
@@ -780,18 +756,14 @@ let descriptors =
   equal ~msg:"an inheritable descriptor" int 1 (List.length found);
 
   with_live (notebook [ "let x = 1" ]) @@ fun l ->
-  let e = events l in
-  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
-  opened e;
+  with_events l @@ fun e ->
   ignore (until e (fun (n, _) -> n = "status"));
   equal (list int) [] (added ())
 
 let stream_start =
   test "The stream starts with the digest, the page and the status" @@ fun () ->
   with_live (notebook [ "let x = 1" ]) @@ fun l ->
-  let e = events l in
-  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
-  opened e;
+  with_events l @@ fun e ->
   equal ~msg:"the digest of the page's bytes" (pair string string)
     ("file", hex (read (nb l)))
     (event e);
@@ -804,9 +776,7 @@ let stream_start =
 let stream_edit =
   test "A change to the file streams the page" @@ fun () ->
   with_live (notebook [ "let x = 1" ]) @@ fun l ->
-  let e = events l in
-  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
-  opened e;
+  with_events l @@ fun e ->
   ignore (until e (fun (n, _) -> n = "status"));
   write (Filename.concat l.dir "nb.md") (notebook [ "let x = 1"; "let y = 2" ]);
   let _, data = until e (fun (n, _) -> n = "page") in
@@ -833,9 +803,7 @@ let streaming =
   let gate = Filename.concat (temp_dir ()) "gate" in
   Unix.mkfifo gate 0o600;
   with_live (notebook [ gated gate ]) @@ fun l ->
-  let e = events l in
-  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
-  opened e;
+  with_events l @@ fun e ->
   posted l "/run" "0";
   let _, running = until e (printed "<samp>before") in
   contains ~sub:"data-mark=\"running\"" running;
@@ -869,10 +837,9 @@ let closed_streams =
   @@ fun () ->
   let limits = { small with head = 30.; connections = 2 } in
   with_live ~limits (notebook [ "let x = 1" ]) @@ fun l ->
-  let streams = [ events l; events l ] in
-  List.iter opened streams;
-  equal ~msg:"held" int 2 (Quill_cli.connections l.live);
-  List.iter close_events streams;
+  with_events l (fun _ ->
+      with_events l (fun _ ->
+          equal ~msg:"held" int 2 (Quill_cli.connections l.live)));
   Quill_cli.await_connections l.live 0;
   equal ~msg:"a connection is free" bool false (refused l)
 
@@ -888,9 +855,7 @@ let stopping =
      below it off the file"
   @@ fun () ->
   with_live (notebook [ "let x = 1"; spin; "let y = x" ]) @@ fun l ->
-  let e = events l in
-  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
-  opened e;
+  with_events l @@ fun e ->
   posted l "/run" "2";
   ignore (until e (printed "<samp>before"));
   posted l "/stop" "";
@@ -1544,9 +1509,7 @@ let input_control =
   test "The page shows a control, a value set runs, and a value refused says so"
   @@ fun () ->
   with_live (notebook [ lr ]) @@ fun l ->
-  let e = events l in
-  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
-  opened e;
+  with_events l @@ fun e ->
   posted l "/run" "0";
   let _, ran = until e (printed "val lr : float = 0.001") in
   contains ~sub:"data-input=\"lr\"" ran;
@@ -1591,9 +1554,7 @@ let input_stopped =
        let () = print_string \"before\\n\"; flush stdout; while true do () done"
   in
   with_live (notebook [ source ]) @@ fun l ->
-  let e = events l in
-  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
-  opened e;
+  with_events l @@ fun e ->
   posted l "/run" "0";
   ignore (until e (printed "before\n</samp>"));
   set l "lr" "0.5";
@@ -1618,9 +1579,7 @@ let input_edit_below =
        true do () done)"
   in
   with_live (notebook [ reader; "let y = 1"; "let z = lr *. 2." ]) @@ fun l ->
-  let e = events l in
-  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
-  opened e;
+  with_events l @@ fun e ->
   posted l "/run" "2";
   ignore (until e (printed "before\n</samp>"));
   set l "lr" "0.5";
@@ -1652,9 +1611,7 @@ let input_during =
       gate gate gate lr
   in
   with_live (notebook [ source ]) @@ fun l ->
-  let e = events l in
-  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
-  opened e;
+  with_events l @@ fun e ->
   posted l "/run" "0";
   ignore (until e (printed "<samp>before"));
   set l "lr" "0.5";
@@ -2133,9 +2090,7 @@ let stale =
     ]
   @@ fun (_, change) ->
   with_live (notebook [ "let x = 1"; "let y = 2 (* two *)" ]) @@ fun l ->
-  let e = events l in
-  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
-  opened e;
+  with_events l @@ fun e ->
   let _, seen = until e (fun (n, _) -> n = "file") in
   let saved = notebook [ "let x = 1"; "let y = 3 (* three *)" ] in
   write (nb l) saved;
@@ -2376,9 +2331,7 @@ let until_go =
 let run_all =
   test "Run all reruns a stopped cell and the cells below it" @@ fun () ->
   with_live (notebook [ "let x = 1"; until_go; "let y = x" ]) @@ fun l ->
-  let e = events l in
-  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
-  opened e;
+  with_events l @@ fun e ->
   posted l "/run" "2";
   ignore (until e (printed "<samp>before"));
   posted l "/stop" "";
@@ -2393,9 +2346,7 @@ let queued =
   test "A run marks the cells it has yet to reach as queued" @@ fun () ->
   let gate = fifo () in
   with_live (notebook [ gated gate; "let y = 1"; "let z = 2" ]) @@ fun l ->
-  let e = events l in
-  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
-  opened e;
+  with_events l @@ fun e ->
   posted l "/run" "1";
   ignore (until e (printed "<samp>before"));
   let shown = cells (page l) in
@@ -2735,9 +2686,7 @@ let placed_running =
     (notebook
        [ "let a = 1"; "let b = 2"; gated gate; "let d = 4"; "let e = 5" ])
   @@ fun l ->
-  let e = events l in
-  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
-  opened e;
+  with_events l @@ fun e ->
   posted l "/run" "4";
   ignore (until e (printed "<samp>before"));
   equal ~msg:"the delete" int 200 (cell_op l "delete" 1).status;
@@ -2786,9 +2735,7 @@ let changed_while_running =
   let gate = fifo () in
   let source = gated gate in
   with_live (notebook [ "let x = 1"; source ]) @@ fun l ->
-  let e = events l in
-  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
-  opened e;
+  with_events l @@ fun e ->
   posted l "/run" "1";
   ignore (until e (printed "<samp>before"));
   change l (source ^ " (* changed *)");
@@ -2812,9 +2759,7 @@ let edit_during =
   Unix.mkfifo gate 0o600;
   let dir = temp_dir () in
   with_live ~dir (notebook [ counting; gated gate; "let z = 1" ]) @@ fun l ->
-  let e = events l in
-  Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
-  opened e;
+  with_events l @@ fun e ->
   posted l "/run" "2";
   ignore (until e (printed "<samp>before"));
   let r = edit l ~run:true 2 "let z = 2\n" in
@@ -2837,11 +2782,7 @@ let edit_holds =
   test ~timeout:60. "A run's write is refused while an edit writes" @@ fun () ->
   with_live (notebook [ "let x = 1" ]) @@ fun l ->
   held Quill_cli.writing @@ fun ~reached ~release ->
-  let s = connect l.port in
-  let ic = Unix.in_channel_of_descr s in
-  Fun.protect ~finally:(fun () -> close_in_noerr ic) @@ fun () ->
-  let raw = edit_raw l 0 "let x = 2\n" in
-  ignore (Unix.write_substring s raw 0 (String.length raw));
+  with_response l.port (edit_raw l 0 "let x = 2\n") @@ fun ic ->
   reached ();
   let code, log = finish (start_run (nb l)) in
   equal ~msg:"quill run's exit" int 1 code;
@@ -2953,9 +2894,7 @@ let island_route =
           with_islands @@ fun l ->
           let i = served_island l in
           equal ~msg:"before" int 200 (get l ("/island/" ^ i.digest)).status;
-          let e = events l in
-          Fun.protect ~finally:(fun () -> close_events e) @@ fun () ->
-          opened e;
+          with_events l @@ fun e ->
           let without, _ =
             Option.get (String.split_first ~sep:"```html" island_notebook)
           in
