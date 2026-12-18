@@ -20,11 +20,6 @@ let without_last l = List.rev (List.tl (List.rev l))
 let last l = List.hd (List.rev l)
 let index_ints u idx = index u (List.map int idx)
 
-let reduce_arg u =
-  match arg u with
-  | Reduce { op; num_axes } -> (op, num_axes)
-  | _ -> assert false
-
 let others dims n = List.filter (fun i -> not (List.mem i dims)) (upto n)
 
 (* The tuples of [List.map upto sizes], the last position varying fastest. *)
@@ -306,7 +301,7 @@ let rec lanes_of x =
     | _ -> None
   else
     match shape x with
-    | [ Int m ] when Op.Set.mem (op x) Op.Set.elementwise ->
+    | [ Int m ] when is_elementwise x ->
         Some (List.init m (fun k -> index_ints x [ k ]))
     | _ -> None
 
@@ -320,10 +315,7 @@ let rec lanes_of x =
 let in_order n x =
   let rec base x = if is Op.Reshape x then base (nth x 0) else x in
   let x = base x in
-  if
-    List.equal Sint.equal (shape x) [ Int n ]
-    && Op.Set.mem (op x) Op.Set.elementwise
-  then Some x
+  if List.equal Sint.equal (shape x) [ Int n ] && is_elementwise x then Some x
   else
     match lanes_of x with
     | Some l when List.compare_length_with l n = 0 ->
@@ -436,8 +428,10 @@ let rec index_lanes x =
         List.concat
           (List.init (Helpers.prod (int_shape front)) (fun _ -> lanes))
     | Op.Permute ->
-        let order = match marg x with Permute o -> o | _ -> assert false in
-        permuted_lanes (index_lanes (nth x 0)) (max_shape (nth x 0)) order
+        permuted_lanes
+          (index_lanes (nth x 0))
+          (max_shape (nth x 0))
+          (permute_arg x)
     | _ when shape x = [] -> [ x ]
     | _ -> List.map (index_ints x) (product (int_shape (shape x)))
 
@@ -460,7 +454,7 @@ let do_devectorize vectors lanes b =
     || not (List.for_all (fun x -> List.equal Sint.equal (shape x) s) (src b))
   then None
   else if
-    Op.Set.mem (op b) Op.Set.elementwise
+    is_elementwise b
     && Helpers.prod (int_shape s) > 1
     && on_vectors b
     && List.for_all (fun x -> invalid x || in_lanes x) (src b)
@@ -489,8 +483,7 @@ let address_lanes e =
         let r =
           match src u with
           | [ v; k ]
-            when is Op.Index u && is Op.Const k
-                 && Op.Set.mem (op v) Op.Set.elementwise
+            when is Op.Index u && is Op.Const k && is_elementwise v
                  && shape v <> [] ->
               let lane x =
                 if is_invalid (base x) then base x
@@ -498,7 +491,7 @@ let address_lanes e =
                 else index x [ k ]
               in
               go (replace v ~src:(List.map lane (src v)))
-          | srcs when Op.Set.mem (op u) Op.Set.elementwise ->
+          | srcs when is_elementwise u ->
               let srcs' = List.map go srcs in
               if List.equal ( == ) srcs srcs' then u else replace u ~src:srcs'
           | _ -> u
@@ -1092,7 +1085,7 @@ let slicer ~lanes ~bitcasts =
     if whole s || equal_shape (shape s) sh then s else expand s sh
   in
   let elementwise u =
-    Op.Set.mem (op u) Op.Set.elementwise
+    is_elementwise u
     && ((not (is Op.Bitcast u))
        || ((not (is_shape_changing_bitcast u)) && bitcasts u))
     && shape u <> []

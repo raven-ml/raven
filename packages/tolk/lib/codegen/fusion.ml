@@ -21,8 +21,7 @@ let does_work x =
     Option.is_none (device x)
     && List.exists (Dtype.equal (dtype x)) Dtype.[ Weak_int; Bool ]
   in
-  (Op.Set.mem (op x) Op.Set.elementwise || List.mem (op x) Op.[ Reduce; Call ])
-  && not positional
+  (is_elementwise x || List.mem (op x) Op.[ Reduce; Call ]) && not positional
 
 (* The operation counts of the spelled forms below, computed once; domains that
    race compute the same counts. *)
@@ -785,7 +784,7 @@ let stays_stored ~cores (reads : reads) st x =
    one that takes too many. *)
 let limit_storages fresh storages x =
   let limit = Setting.value Setting.max_kernel_buffers in
-  let computes u = Op.Set.mem (op u) Op.Set.elementwise || op u = Op.Stack in
+  let computes u = is_elementwise u || op u = Op.Stack in
   let rec read u =
     match Tbl.find_opt storages u with
     | Some bufs -> bufs
@@ -908,8 +907,7 @@ let join_computed a b =
 let computed_again at st =
   let computed = region (nth st 0) in
   let computes u =
-    (Op.Set.mem (op u) Op.Set.elementwise || op u = Op.Reduce)
-    && Option.is_some (device u)
+    (is_elementwise u || op u = Op.Reduce) && Option.is_some (device u)
   in
   let reduces = List.exists (fun u -> op u = Op.Reduce) computed in
   let copies = List.length at.kernels - 1 in

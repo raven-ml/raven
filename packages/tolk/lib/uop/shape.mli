@@ -1030,6 +1030,11 @@ val with_ctx :
 
 (** {2:movements Movements} *)
 
+val permute_arg : Ops.t -> int list
+(** [permute_arg u] is the source axis of each axis of the permutation [u].
+
+    Raises [Invalid_argument] if [u] is not an {!Op.Permute}. *)
+
 val mop_cleanup : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [mop_cleanup] merges and removes movements and indexing:
 

@@ -694,10 +694,7 @@ let movements name =
   List.concat_map
     (fun c ->
       if given_as_code name c then []
-      else
-        List.filter
-          (fun n -> Op.Set.mem (Ops.op n) Op.Set.movement)
-          (Ops.toposort ~calls:Enter (Ops.nth c 0)))
+      else List.filter Ops.is_movement (Ops.toposort ~calls:Enter (Ops.nth c 0)))
     (calls graph)
 
 let kernels_group =

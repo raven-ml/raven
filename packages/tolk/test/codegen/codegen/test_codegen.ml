@@ -7135,7 +7135,7 @@ let lanes =
 (* A bitcast of storage, as of a kernel's packed arguments, is a view of it, no
    operation on its elements. *)
 let on_a_vector u =
-  Op.Set.mem (Ops.op u) Op.Set.elementwise
+  Ops.is_elementwise u
   && (not (List.mem (Ops.addrspace u) Dtype.[ Some Global; Some Local ]))
   && match Shape.shape_opt u with Some (_ :: _) -> true | _ -> false
 
@@ -7321,7 +7321,7 @@ let selects_lanes n () =
     (List.sort_uniq compare
        (List.map (fun (o, _, _) -> o) (vector_operations uops)));
   let apart u =
-    Op.Set.mem (Ops.op u) Op.Set.elementwise
+    Ops.is_elementwise u
     && Shape.shape_opt u = Some []
     && List.mem (Ops.dtype u) Dtype.[ Float32; Bool ]
   in
@@ -7368,7 +7368,7 @@ let holds_lanes rows cols () =
   let prg = Codegen.to_program (held_kernel rows cols) (Lazy.force host) in
   let uops = Ops.src (Ops.nth prg 1) in
   let apart u =
-    Op.Set.mem (Ops.op u) Op.Set.elementwise
+    Ops.is_elementwise u
     && Shape.shape_opt u = Some []
     && List.mem (Ops.dtype u) Dtype.[ Float32; Bool ]
     && not (Ops.op u = Op.Cast && Ops.op (Ops.nth u 0) = Op.Const)
@@ -7434,7 +7434,7 @@ let selects_by_masks (rows, cols) =
   let n = rows * cols in
   let prg = Codegen.to_program (masked_kernel rows cols) (Lazy.force host) in
   let apart u =
-    Op.Set.mem (Ops.op u) Op.Set.elementwise
+    Ops.is_elementwise u
     && Shape.shape_opt u = Some []
     && List.mem (Ops.dtype u) Dtype.[ Float32; Bool ]
   in

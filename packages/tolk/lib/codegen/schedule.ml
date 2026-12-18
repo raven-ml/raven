@@ -547,10 +547,8 @@ let scheduled rk =
   (* A call's argument is the storage it reads, or a view of it that moves with
      the loops the call runs in, or a run of it ({!Shape.run_of_storage}). *)
   let rec argument s =
-    if
-      Op.Set.mem (op s) Op.Set.movement
-      && (Indexing.moves_with_loop s || run_of_storage s)
-    then with_first s (argument (nth s 0))
+    if is_movement s && (Indexing.moves_with_loop s || run_of_storage s) then
+      with_first s (argument (nth s 0))
     else buf_uop (unwrap_src s)
   in
   let call k =
@@ -1241,7 +1239,7 @@ let rec named a =
    gone: the same elements, named by the storage alone. *)
 let rec without_states a =
   if op a = Op.After then without_states (nth a 0)
-  else if Op.Set.mem (op a) Op.Set.movement || op a = Op.Bitcast then
+  else if is_movement a || op a = Op.Bitcast then
     with_first a (without_states (nth a 0))
   else a
 

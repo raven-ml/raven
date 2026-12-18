@@ -12,7 +12,6 @@ let rule = Pattern_matcher.rule
 let ops = Op.Set.of_list
 let ints = List.map (fun n -> Int n)
 let reaches = Ops.reaches ~calls:Skip
-let is_movement u = Op.Set.mem (op u) Op.Set.movement
 let has_empty_axis = List.exists (Sint.equal (Int 0))
 let same_device u0 u1 = Option.equal String.equal (device u0) (device u1)
 
@@ -210,9 +209,7 @@ let pm_views =
           (fun m ->
             let r = m "r" and a = m "a" in
             if addrspace r = Some Dtype.Alu then None
-            else
-              let a = with_first a (nth r 0) in
-              Some (v (op r) ~src:(a :: List.tl (src r)) ~arg:(arg r)));
+            else Some (with_first r (with_first a (nth r 0))));
         (* An index of a value keeps the value's after outside it. *)
         rule
           (Upat.op Op.Index ~allow_any_len:true ~name:"x"

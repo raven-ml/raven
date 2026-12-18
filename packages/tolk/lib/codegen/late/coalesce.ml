@@ -195,7 +195,7 @@ let note_reads read u =
    lane, and lanes moved as a vector would be unpacked and packed again around
    each. *)
 let read_apart apart u =
-  if Op.Set.mem (op u) Op.Set.elementwise then
+  if is_elementwise u then
     List.iter
       (fun s ->
         if op s = Op.Load then

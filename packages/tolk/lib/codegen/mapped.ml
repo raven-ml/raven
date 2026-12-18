@@ -17,8 +17,6 @@ open Shape
    and each map runs there once an element of [d], where its readers would
    compute it again at each of their elements or store it apart. *)
 
-let elementwise u = Op.Set.mem (op u) Op.Set.elementwise
-
 (* What the graph of [nodes], in order, holds: whether each node reads no array
    (constants, their stacks, as a movement's shape, and what moves or computes
    from them), and whether it runs a reduction of its own, the walk stopping
@@ -32,9 +30,7 @@ let graph_facts nodes =
   List.iter
     (fun u ->
       let leaf = op u = Op.Const in
-      let moves =
-        elementwise u || Op.Set.mem (op u) Op.Set.movement || op u = Op.Stack
-      in
+      let moves = is_elementwise u || is_movement u || op u = Op.Stack in
       Tbl.replace constant u
         (leaf || (moves && List.for_all (holds constant) (src u)));
       Tbl.replace reduces u
@@ -77,7 +73,7 @@ let part g readers d s box =
   let fits x = List.is_empty (shape x) || equal_shape (shape x) (shape s) in
   let joins c =
     (not (Tbl.mem inside c))
-    && elementwise c
+    && is_elementwise c
     && equal_shape (shape c) (shape s)
     && List.for_all
          (fun x -> Tbl.mem inside x || (g.constant x && fits x))

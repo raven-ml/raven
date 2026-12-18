@@ -3310,8 +3310,7 @@ let rec storage_phase u =
       | _ -> start)
   | (Op.Bitcast | Op.After), x :: _ -> storage_phase x
   | o, x :: _ when Op.Set.mem o Op.Set.movement -> storage_phase x
-  | Op.Stage, x :: _ when op x = Op.Bitcast || Op.Set.mem (op x) Op.Set.movement
-    -> (
+  | Op.Stage, x :: _ when op x = Op.Bitcast || is_movement x -> (
       match view_start x with
       | No_view -> allocated_start
       | Unknown -> (1, 0)

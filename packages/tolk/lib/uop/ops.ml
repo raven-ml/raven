@@ -750,6 +750,8 @@ and literals_at op src arg =
 
 let op u = u.op
 let is o u = Op.equal u.op o
+let is_movement u = Op.Set.mem u.op Op.Set.movement
+let is_elementwise u = Op.Set.mem u.op Op.Set.elementwise
 let dtype u = u.dtype
 let src u = u.src
 let arg u = u.arg
@@ -2863,6 +2865,11 @@ let range_arg u =
 
 let axis_id u = fst (range_arg u)
 let axis_type u = snd (range_arg u)
+
+let reduce_arg u =
+  match u.arg with
+  | Reduce { op; num_axes } -> (op, num_axes)
+  | _ -> invalid_argf "%s reduces nothing" (Op.name u.op)
 
 let is_loop_range u =
   match (u.op, u.arg) with

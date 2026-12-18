@@ -414,7 +414,7 @@ let values sink =
   let last = Array.init n Fun.id and read = Array.make n false in
   Array.iteri
     (fun i u ->
-      let elementwise = Op.Set.mem (op u) Op.Set.elementwise in
+      let elementwise = is_elementwise u in
       List.iter
         (fun s ->
           match Tbl.find_opt position s with
@@ -632,8 +632,7 @@ let host_elementwise k = on_host k && K.reduceops k = []
 (* The operations of each value [k] stores, the addresses aside. *)
 let stored_operations k =
   let operations v =
-    List.filter
-      (fun u -> Op.Set.mem (op u) Op.Set.elementwise)
+    List.filter is_elementwise
       (toposort ~calls:Skip ~gate:(fun u -> op u <> Op.Index) v)
   in
   List.filter_map

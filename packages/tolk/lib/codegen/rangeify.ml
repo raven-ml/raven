@@ -11,8 +11,6 @@ open Indexing
 
 let rule = Pattern_matcher.rule
 let rule_ctx = Pattern_matcher.rule_ctx
-let is_movement u = Op.Set.mem (op u) Op.Set.movement
-let is_elementwise u = Op.Set.mem (op u) Op.Set.elementwise
 
 (* The matcher that rewrites each node of the operations [ops] by [f]. *)
 let on ops f =

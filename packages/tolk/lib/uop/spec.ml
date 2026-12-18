@@ -79,9 +79,7 @@ let is_lanes_flag cond =
   (* A view of storage: movements, bitcasts and states of it. *)
   let rec views u =
     Op.Set.mem (op u) Op.Set.defines
-    || (Op.Set.mem (op u) Op.Set.movement
-       || op u = Op.Bitcast
-       || op u = Op.After)
+    || (is_movement u || op u = Op.Bitcast || op u = Op.After)
        && views (nth u 0)
   in
   let lanes = Nodes.to_list (ranges cond) in

@@ -414,6 +414,13 @@ val op : t -> Op.t
 val is : Op.t -> t -> bool
 (** [is o u] is [true] iff [u]'s operation is [o]. *)
 
+val is_movement : t -> bool
+(** [is_movement u] is [true] iff [u]'s operation is in {!Op.Set.movement}. *)
+
+val is_elementwise : t -> bool
+(** [is_elementwise u] is [true] iff [u]'s operation is in
+    {!Op.Set.elementwise}. *)
+
 val dtype : t -> Dtype.t
 (** [dtype u] is [u]'s data type. *)
 
@@ -651,6 +658,12 @@ val axis_type : t -> Axis_type.t
 (** [axis_type r] is the role of the range [r].
 
     Raises [Invalid_argument] if [r] is not a range. *)
+
+val reduce_arg : t -> Op.t * int
+(** [reduce_arg r] is the operation the reduce [r] combines by, and how many
+    leading axes of its source it reduces in place.
+
+    Raises [Invalid_argument] if [r] is not an {!Op.Reduce}. *)
 
 val is_loop_range : t -> bool
 (** [is_loop_range u] is [true] iff [u] is an {!Op.Range} of axis type
