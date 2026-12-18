@@ -3,27 +3,26 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* Placing onto this machine's first GPU: a placement from the host, or from
-   a split of columns over two software devices, which gathers windows into the
-   GPU's memory, keeps every byte. test_place states on held devices that a
-   placement returns with its copies queued; a GPU may finish a copy before
-   the test looks, so here only the bytes are stated. It skips without a
-   GPU. *)
+(* Placement on the first GPU keeps every byte of a host array, a split across
+   two software devices or a file mapping after a save to the path. test_place
+   states on held devices that a placement returns with its copies queued; a GPU
+   may finish a copy before the test looks, so here only the bytes are stated.
+   It skips without a GPU. *)
 
 open Windtrap
 module A = Nx_array
 
-let gpu = lazy (Result.to_option (Rig_gpus.first ()))
+let first = lazy (Rig_gpus.first ())
+
+let gpu () =
+  match Lazy.force first with
+  | Ok d -> Nx.devices [ d ]
+  | Error why -> skip ~reason:why ()
 
 module Mem = (val Nx.devices [ Nx_support.memory 0; Nx_support.memory 1 ])
 
 let law_gpu (Nx_support.Bits a, from_split) =
-  let d =
-    match Lazy.force gpu with
-    | Some d -> d
-    | None -> skip ~reason:"no GPU" ()
-  in
-  let module G = (val Nx.devices [ d ]) in
+  let module G = (val gpu ()) in
   cover "from a split of columns" from_split;
   cover "a source of 64 KiB or more"
     (A.Dtype.bytes (A.dtype a) (A.Layout.numel (A.layout a)) >= 65536);
@@ -40,10 +39,32 @@ let law_gpu (Nx_support.Bits a, from_split) =
 let sources =
   Gen.frequency [ (1, Nx_support.bits); (1, Nx_support.large_bits) ]
 
+(* A save replaces the file at the path. Placement still reads the original 64
+   KiB, through the mapping on a shared-memory GPU or by copying them. *)
+let mapped () =
+  let module G = (val gpu ()) in
+  let path = temp_file ~suffix:".npy" () in
+  let save x = require_ok (Nx_io_unix.save path (Nx_io.Npy.encode x)) in
+  let n = 1 lsl 16 in
+  let bytes = Array.init n (fun i -> 1 + (i mod 255)) in
+  save (Nx.create Nx.uint8 [| n |] bytes);
+  let x =
+    Nx.unpack Nx.uint8 (require_ok (Nx_io_unix.load path Nx_io.Npy.decode))
+  in
+  let a = require_some (Nx.Repr.array ~by:"test" x) in
+  equal ~msg:"over the file's pages" bool true
+    (Rig.Buffer.is_borrowed (A.buffer a));
+  save (Nx.zeros Nx.uint8 [| n |]);
+  let back = Nx.place Nx.Host.on (Nx.place G.on x) in
+  equal (array int) bytes (Nx.to_array back)
+
 let () =
   exit
     (run "nx place on a GPU"
        [
          prop ~count:50 "a value placed on a GPU and back keeps its bytes"
-           (Gen.pair sources Gen.bool) law_gpu;
+           (Gen.pair sources Gen.bool)
+           law_gpu;
+         test "a mapped value keeps its bytes on a GPU after a save to its path"
+           mapped;
        ])

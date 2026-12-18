@@ -102,7 +102,7 @@
 (executable
  (name test_place_gpu)
  (modules test_place_gpu)
- (libraries nx nx_array nx_support rig rig.gpus windtrap))
+ (libraries nx nx_array nx_io nx_io_unix nx_support rig rig.gpus windtrap))
 
 ; The GPU suites share one lock and one Dune job slot. Separate actions
 ; would queue for another slot between suites while holding the lock.
@@ -150,7 +150,6 @@
    %{dep:cuda/test_cuda_nx.exe}
    %{dep:cuda/test_cuda_place.exe}
    %{dep:test_place_gpu.exe}
-   %{dep:io/test_io_gpu.exe}
    --
    WINDTRAP_FILTER=metal
    WINDTRAP_JOBS=3

@@ -29,7 +29,7 @@
   test_flac
   test_hostile)
  (modules
-  (:standard \ written test_io_gpu))
+  (:standard \ written))
  (libraries
   nx
   nx_array
@@ -81,11 +81,3 @@
  (package nx)
  (action
   (cmp written/hdf5.h5 hdf5.h5)))
-
-; Opens this machine's first GPU in a child: ../dune's rule of GPU suites runs
-; it.
-
-(executable
- (name test_io_gpu)
- (modules test_io_gpu)
- (libraries nx nx_io nx_io_unix rig rig.gpus unix windtrap))
