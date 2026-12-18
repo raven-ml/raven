@@ -1160,6 +1160,33 @@ let test_allocation () =
         [||] );
     ]
 
+(* A submit whose queue waits for another device's work allocates nothing, where
+   the queue reads that device's own word through a mapping of it. *)
+let test_wait_allocation () =
+  let consumer, cp = P.open_ ~waits:true (fresh "waiter") in
+  let producer, pp = P.open_ ~transport:true (fresh "producer") in
+  let waits = 10 in
+  let bytes = ref 0 in
+  (* The first round maps the producer's word, which allocates. *)
+  for round = 0 to waits do
+    let m = B.create consumer 8 in
+    ignore (submit (Support.fixing producer [ (m, Rig.Read_write) ]));
+    let reads = Support.fixing consumer [ (m, Rig.Read) ] in
+    let n =
+      Support.allocated_bytes (fun () ->
+          ignore (Sys.opaque_identity (submit reads)))
+    in
+    equal ~msg:"the consumer's waits in its queue" int 1
+      (List.length (P.last_waits cp));
+    if round > 0 then bytes := !bytes + n;
+    ignore (P.run pp)
+  done;
+  equal
+    ~msg:(strf "bytes of %d submits that wait in the queue" waits)
+    int 0 !bytes;
+  Rig.close producer;
+  Rig.close consumer
+
 (* A launch's submit allocates nothing, nor does one after its values were
    rewritten in place. *)
 let test_launch_allocation () =
@@ -1277,6 +1304,8 @@ let tests =
         test "a submit that does not wait allocates nothing" test_allocation;
         test "a launch's submit and a rewrite of its values allocate nothing"
           test_launch_allocation;
+        test "a submit that waits in its queue allocates nothing"
+          test_wait_allocation;
         test "a submit its driver cannot run assigns no value" test_never;
         test "a submit that raises keeps nothing" test_cleared_on_raise;
         test "a submit whose blocks the host has no memory for raises"

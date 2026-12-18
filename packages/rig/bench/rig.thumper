@@ -356,7 +356,7 @@ submit/polled/two-domains	alloc_words	exact	0
 submit/polled/two-domains	wall_time	batch=16384	n=20	4.922e-07	4.759e-07 4.769e-07 4.784e-07 4.826e-07 4.833e-07 4.858e-07 4.863e-07 4.884e-07 4.893e-07 4.898e-07 4.946e-07 4.971e-07 4.971e-07 4.971e-07 5.000e-07 5.004e-07 5.209e-07 5.300e-07 5.335e-07 5.386e-07
 submit/polled/waits-8	alloc_words	exact	0
 submit/polled/waits-8	wall_time	batch=8192	n=20	4.575e-07	4.564e-07 4.565e-07 4.566e-07 4.566e-07 4.569e-07 4.570e-07 4.570e-07 4.570e-07 4.573e-07 4.574e-07 4.575e-07 4.575e-07 4.576e-07 4.578e-07 4.578e-07 4.582e-07 4.586e-07 4.586e-07 4.599e-07 4.605e-07
-submit/polled/waits-8-mapped	alloc_words	exact	24
+submit/polled/waits-8-mapped	alloc_words	exact	0
 submit/polled/waits-8-mapped	wall_time	batch=8192	n=20	5.545e-07	5.525e-07 5.526e-07 5.526e-07 5.529e-07 5.538e-07 5.539e-07 5.539e-07 5.541e-07 5.542e-07 5.545e-07 5.545e-07 5.545e-07 5.558e-07 5.563e-07 5.581e-07 5.590e-07 5.595e-07 5.596e-07 5.625e-07 5.791e-07
 wait/memory/reached	alloc_words	exact	0
 wait/memory/reached	wall_time	batch=524288	n=20	7.643e-09	7.635e-09 7.636e-09 7.636e-09 7.637e-09 7.638e-09 7.639e-09 7.640e-09 7.640e-09 7.641e-09 7.642e-09 7.643e-09 7.643e-09 7.645e-09 7.646e-09 7.646e-09 7.646e-09 7.649e-09 7.649e-09 7.652e-09 7.654e-09

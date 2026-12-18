@@ -1244,38 +1244,6 @@ let name_one s c use k b =
   | Refs | Uses -> ()
   | Copies | Both -> call_side c k b elsewhere (owns_device_memory s.dev b)
 
-(* Waits on the host for the foreign points [s]'s device cannot wait for in its
-   queue, and adds the others to the call's waits after committing their
-   producers' work. Is [held] with the pairs whose borrows those waits read
-   through, which the caller keeps until the hand-over returned. *)
-let rec wait_points s c n i held =
-  if i = n then held
-  else
-    let p = call_point c i in
-    if Dev.is_done p then wait_points s c n (i + 1) held
-    else
-      let producer = Dev.of_index (Point.index p) and v = Point.value p in
-      if Dev.is_lost producer || not (Dev.owns producer p) then begin
-        Dev.check p;
-        wait_points s c n (i + 1) held
-      end
-      else
-        let pair = pair s.dev producer in
-        if pair.way = host_wait then begin
-          (* The producer may have stopped since: a point it reached is
-             done. *)
-          Dev.wait_point 0 true p;
-          wait_points s c n (i + 1) held
-        end
-        else begin
-          Dev.commit producer v;
-          call_wait c producer.index pair.way v;
-          wait_points s c n (i + 1)
-            (match pair.through with
-            | Some { mem = { lease = Lease _; _ }; _ } -> pair :: held
-            | Some _ | None -> held)
-        end
-
 exception Never of string
 
 let rec hand_over s c round lacked seen =
@@ -1304,6 +1272,37 @@ let rec hand_over s c round lacked seen =
     Dev.raise_point_lost (call_producer c)
   else Dev.raise_lost d
 
+(* Waits on the host for the foreign points [s]'s device cannot wait for in its
+   queue, adds the others to the call's waits after committing their producers'
+   work, and hands the work over. Each frame of a wait in the queue keeps its
+   pair until the hand-over returned, so that a borrow the wait reads through
+   lasts that long, also where another submit replaced the pair. *)
+let rec wait_points s c n i =
+  if i = n then hand_over s c 1 0 Memory.never_collected
+  else
+    let p = call_point c i in
+    if Dev.is_done p then wait_points s c n (i + 1)
+    else
+      let producer = Dev.of_index (Point.index p) and v = Point.value p in
+      if Dev.is_lost producer || not (Dev.owns producer p) then begin
+        Dev.check p;
+        wait_points s c n (i + 1)
+      end
+      else
+        let pair = pair s.dev producer in
+        if pair.way = host_wait then begin
+          (* The producer may have stopped since: a point it reached is done. *)
+          Dev.wait_point 0 true p;
+          wait_points s c n (i + 1)
+        end
+        else begin
+          Dev.commit producer v;
+          call_wait c producer.index pair.way v;
+          let made = wait_points s c n (i + 1) in
+          ignore (Sys.opaque_identity pair);
+          made
+        end
+
 (* Drops the read claims on the first [m] buffers of a frame, [m] from 0 to
    4. *)
 let release_frame m b0 b1 b2 b3 =
@@ -1322,10 +1321,7 @@ let release_frame m b0 b1 b2 b3 =
 let rec go s c buffers k =
   let n = Array.length s.uses in
   if k >= n then begin
-    let held = wait_points s c (call_collect s.c c) 0 [] in
-    let p = hand_over s c 1 0 Memory.never_collected in
-    ignore (Sys.opaque_identity held);
-    p
+    wait_points s c (call_collect s.c c) 0
   end
   else
     let m = min 4 (n - k) in
