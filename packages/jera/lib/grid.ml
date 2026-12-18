@@ -147,15 +147,8 @@ let along fn op ~axis g =
   let d = dims g in
   if axis < 0 || axis >= d then fail fn "axis = %d is not in [0, %d)" axis d;
   let b = List.nth g.breaks axis in
-  let p = Nx.dim 0 b - 1 in
-  let widths =
-    Nx.sub (Nx.slice [ Nx.R (1, p + 1) ] b) (Nx.slice [ Nx.R (0, p) ] b)
-  in
   let axes = [ axis; d + axis ] in
-  {
-    g with
-    coefficients = of_front axes (op widths (to_front axes g.coefficients));
-  }
+  { g with coefficients = of_front axes (op b (to_front axes g.coefficients)) }
 
 let derivative ~axis g = along "Jera.Grid.derivative" Cheb.derivative ~axis g
 let integral ~axis g = along "Jera.Grid.integral" Cheb.integral ~axis g

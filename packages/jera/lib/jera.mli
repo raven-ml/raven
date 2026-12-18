@@ -97,9 +97,9 @@
       integrand reducing only the last, coordinate axis. Structured families
       solve one problem, and a state's tensors share its steps. {!Rune.val-vmap}
       gives each lane its own.
-    - {b Dtypes.} The working dtype is the data's, with no default. Times have
-      their own dtype. Float leaves of a state are its vector; other leaves are
-      carried unchanged.
+    - {b Dtypes.} Unless stated otherwise, the working dtype is the data's.
+      Times have their own dtype. Float leaves of a state are its vector; other
+      leaves are carried unchanged.
     - {b Formula or solve.} A function whose answer can miss on tensor data (a
       tolerance, a budget) is a solve and returns a {!Solution.t}, with a status
       per lane; one that cannot is a formula and returns its value, and its
@@ -1407,7 +1407,11 @@ module Piecewise : sig
       extends as {!extend} says, from its own end pieces. Outside the domain,
       then, [eval (derivative p)] is not the derivative of [eval p]: the
       derivative of a held series holds its end slopes, and the integral of a
-      held series holds its end values. *)
+      held series holds its end values.
+
+      Converting coefficients between the local coordinate and [x] uses float64
+      when the breaks or the leaf are float64, otherwise float32. The result
+      keeps each leaf's dtype. *)
 
   val derivative : ('v, 'b, 'd) t -> ('v, 'b, 'd) t
   (** [derivative p] is the derivative of [p] in [x] on each piece, of degree
@@ -1521,7 +1525,10 @@ module Grid : sig
       Raises [Invalid_argument] if [x]'s last axis is not [d], and through
       {!Nx.check} if a point that is not NaN lies outside the domain. *)
 
-  (** {1:calculus Calculus} *)
+  (** {1:calculus Calculus}
+
+      As for {!Piecewise}, converting coefficients between coordinates uses at
+      least float32 and preserves the grid's dtype. *)
 
   val derivative : axis:int -> ('b, 'd) t -> ('b, 'd) t
   (** [derivative ~axis g] is the partial derivative of [g] along [axis], of one

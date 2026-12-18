@@ -328,22 +328,13 @@ let eval_at p i u =
 
 (* Calculus *)
 
-let widths p =
-  let n = pieces p in
-  Nx.sub
-    (Nx.slice [ Nx.R (1, n + 1) ] p.breaks)
-    (Nx.slice [ Nx.R (0, n) ] p.breaks)
-
-type 'd op = {
-  op : 'c. (float, 'c, 'd) Nx.t -> (float, 'c, 'd) Nx.t -> (float, 'c, 'd) Nx.t;
+type ('b, 'd) op = {
+  op : 'c. (float, 'b, 'd) Nx.t -> (float, 'c, 'd) Nx.t -> (float, 'c, 'd) Nx.t;
 }
 
 let calculus fn { op } p =
-  let w = widths p in
   let coefficients =
-    Nx.Ptree.map p.s
-      (fun _ c -> Num.on_float fn (fun c -> op (Nx.cast (Nx.dtype c) w) c) c)
-      p.coefficients
+    Nx.Ptree.map p.s (fun _ c -> Num.on_float fn (op p.breaks) c) p.coefficients
   in
   { p with coefficients }
 

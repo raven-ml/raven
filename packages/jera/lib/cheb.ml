@@ -187,9 +187,50 @@ let clenshaw u g =
     in
     go (n - 1) (c n) None
 
+(* The half-width dx/du is the midpoint of −lo and hi even when hi − lo
+   overflows. Keep the full width when halving would lose a bit. *)
+let transform op breaks m c =
+  let compute dtype =
+    let b = Nx.cast dtype breaks in
+    let n = Nx.dim 0 b - 1 in
+    let lo = Nx.slice [ Nx.R (0, n) ] b
+    and hi = Nx.slice [ Nx.R (1, n + 1) ] b in
+    let w = per_piece c (Nx.sub hi lo)
+    and half = per_piece c (midpoint (Nx.neg lo) hi) in
+    let empty = per_piece c (Nx.equal lo hi) in
+    let c = Nx.cast dtype c in
+    let y = along m c in
+    match op with
+    | `Derivative ->
+        (* Use the factor 2/w where its derivative −2/w² fits. Beyond those
+           limits differentiate the quotient directly, doubling the numerator
+           for tiny widths and halving the denominator for large ones. A
+           derivative below half the smallest subnormal rounds to 0. *)
+        let min_subnormal = Num.tiny dtype *. Num.eps dtype in
+        let narrow = Nx.less_s w (Float.sqrt (2. /. Num.huge dtype)) in
+        let wide = Nx.greater_equal_s w (2. /. Float.sqrt min_subnormal) in
+        let one = Nx.ones_like w and two = Nx.full_like w 2. in
+        let span = Nx.where narrow one (Nx.where wide two w) in
+        let dx = Nx.where narrow w (Nx.where wide half one) in
+        let y = Nx.where empty (Nx.zeros_like y) y in
+        Nx.div (Nx.mul y (Nx.div two span)) (Nx.where empty one dx)
+    | `Integral ->
+        (* A zero width cancels finite coefficients and carries their tangent as
+           the break moves. Discard only those that would give 0 × NaN or 0 ×
+           infinity and spoil the integral on every following piece. *)
+        let discard = Nx.logical_and empty (Nx.logical_not (Nx.isfinite y)) in
+        let y = Nx.where discard (Nx.zeros_like y) y in
+        let small = Nx.less_s w (2. *. Num.tiny dtype) in
+        let dx = Nx.where small w half in
+        Nx.mul (Nx.where small (Nx.mul_s y 0.5) y) dx
+  in
+  if Num.bits (Nx.dtype breaks) = 64 || Num.bits (Nx.dtype c) = 64 then
+    Nx.cast (Nx.dtype c) (compute Nx.float64)
+  else Nx.cast (Nx.dtype c) (compute Nx.float32)
+
 (* d/du of Σ c_j T_j is Σ_k c'_k T_k with c'_k = (2 / (1 + δ_k0)) Σ_(j > k, j −
    k odd) j c_j, and d/dx = (2 / w) d/du. *)
-let derivative widths c =
+let derivative breaks c =
   let n = Nx.dim 1 c - 1 in
   if n = 0 then Nx.zeros_like c
   else
@@ -200,19 +241,12 @@ let derivative widths c =
                 float (2 * j) /. if k = 0 then 2. else 1.
               else 0.))
     in
-    (* An empty piece, which no point reaches, has a zero derivative. *)
-    let empty = Nx.equal widths (Nx.zeros_like widths) in
-    let scale =
-      Nx.div (Nx.full_like widths 2.)
-        (Nx.where empty (Nx.ones_like widths) widths)
-    in
-    Nx.mul (along m c)
-      (per_piece c (Nx.where empty (Nx.zeros_like scale) scale))
+    transform `Derivative breaks m c
 
 (* ∫T_0 = T_1, ∫T_1 = T_2 / 4 and ∫T_k = T_(k+1) / 2(k+1) − T_(k−1) / 2(k−1), up
    to constants, and dx = (w / 2) du. Each piece's constant then makes the
    antiderivative continuous and zero at the first break. *)
-let integral widths c =
+let integral breaks c =
   let n = Nx.dim 1 c - 1 in
   let m = Array.make_matrix (n + 2) (n + 1) 0. in
   m.(1).(0) <- 1.;
@@ -220,7 +254,7 @@ let integral widths c =
     m.(k + 1).(k) <- m.(k + 1).(k) +. (1. /. float (2 * (k + 1)));
     if k >= 2 then m.(k - 1).(k) <- m.(k - 1).(k) -. (1. /. float (2 * (k - 1)))
   done;
-  let c = Nx.mul (along m c) (per_piece c (Nx.div_s widths 2.)) in
+  let c = transform `Integral breaks m c in
   let sign k = if k mod 2 = 0 then 1. else -1. in
   let left = along [| Array.init (n + 2) sign |] c in
   let right = along [| Array.make (n + 2) 1. |] c in

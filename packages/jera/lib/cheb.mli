@@ -90,11 +90,11 @@ val clenshaw :
     shape [[q]], by Clenshaw's recurrence: of shape [[q] @ rest]. *)
 
 val derivative :
-  (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
-(** [derivative widths c] is the derivative in [x] of the series [c] on pieces
-    of [widths], of degree one less, and of degree [0] for degree [0]. *)
+  (float, 'b, 'd) Nx.t -> (float, 'c, 'd) Nx.t -> (float, 'c, 'd) Nx.t
+(** [derivative breaks c] is the derivative in [x] of the series [c] on
+    [breaks], of degree one less, and of degree [0] for degree [0]. *)
 
 val integral :
-  (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
-(** [integral widths c] is the antiderivative of [c] in [x], of degree one more,
-    continuous across pieces and zero at the first piece's start. *)
+  (float, 'b, 'd) Nx.t -> (float, 'c, 'd) Nx.t -> (float, 'c, 'd) Nx.t
+(** [integral breaks c] is the antiderivative of [c] in [x] on [breaks], of
+    degree one more, continuous across pieces and zero at the first break. *)

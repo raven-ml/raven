@@ -897,6 +897,61 @@ let degree_after op d =
 
 let derivative_tests =
   [
+    cases "a weighted slope has a finite gradient in the breaks" ~id:fst
+      [
+        ("steep", (1., 0x1p1022, 1., 0x1p1023));
+        ("small weight", (0.5, 0x1p1021, 0.25, 0x1p1022));
+        ( "last finite derivative of the scale",
+          (Float.sqrt (2. /. Float.max_float), 2., 0.25, Float.max_float /. 2.)
+        );
+        ("large weight", (0x1p500, 0x1p-100, 0x1p500, 0x1p-599));
+      ]
+      (fun (_, (width, y, weight, g)) ->
+        let weighted breaks =
+          let c = Nx.create f64 [| 1; 2 |] [| 0.; y |] in
+          let p = Piecewise.v Nx.Ptree.tensor ~breaks c in
+          let d = Piecewise.coefficients (Piecewise.derivative p) in
+          Nx.mul_s (Nx.get [ 0; 0 ] d) weight
+        in
+        equal (exact ())
+          (vec [| g; -.g |])
+          (Rune.grad' weighted (vec [| 0.; width |])));
+    test "a slope scales large coefficient tangents in both directions"
+      (fun () ->
+        let slope c =
+          let p = Piecewise.v Nx.Ptree.tensor ~breaks:(vec [| 0.; 1.5 |]) c in
+          Nx.get [ 0; 0 ] (Piecewise.coefficients (Piecewise.derivative p))
+        in
+        let row y = Nx.create f64 [| 1; 2 |] [| 0.; y |] in
+        let c = row 0.5 and weight = 0x1p1023 in
+        let scaled = weight /. 0.75 in
+        equal (exact ()) (scalar scaled) (snd (Rune.jvp' slope c (row weight)));
+        equal (exact ()) (row scaled)
+          (Rune.grad' (fun c -> Nx.mul_s (slope c) weight) c));
+    cases "a slope on an extreme interval" ~id:fst
+      [
+        ("width overflows", (-0x1p1023, 0x1p1023, 0x1p1023, 1.));
+        ("smallest width", (0., 0x1p-1074, 0x1p-1074, 2.));
+        ("subnormal slope", (0., 0.75, 0x1p-1074, 0x3p-1074));
+        ("doubling the coefficient overflows", (0., 1.5, 0x1.2p1023, 0x1.8p1023));
+      ]
+      (fun (_, (a, b, y, slope)) ->
+        let p =
+          Piecewise.v Nx.Ptree.tensor
+            ~breaks:(vec [| a; b |])
+            (Nx.create f64 [| 1; 2 |] [| 0.; y |])
+        in
+        equal (exact ()) (scalar slope)
+          (Piecewise.eval (Piecewise.derivative p) (scalar a)));
+    test "a width too large for the breaks' dtype" (fun () ->
+        let breaks = Nx.create Nx.float4_e2m1fn [| 2 |] [| -4.; 4. |] in
+        let p =
+          Piecewise.v Nx.Ptree.tensor ~breaks
+            (Nx.create f64 [| 1; 2 |] [| 0.; 1. |])
+        in
+        equal (exact ())
+          (vec [| 0.25; 0.25 |])
+          (Piecewise.eval (Piecewise.derivative p) breaks));
     prop "eval of the derivative is the derivative of eval" series
       (fun ((_, _, pts) as s) ->
         cover_series s;
@@ -919,6 +974,38 @@ let derivative_tests =
 
 let integral_tests =
   [
+    cases "an empty piece contributes no area" ~id:fst
+      [
+        ("NaN coefficient", nan); ("overflowing antiderivative", Float.max_float);
+      ]
+      (fun (_, y) ->
+        let p =
+          Piecewise.v Nx.Ptree.tensor
+            ~breaks:(vec [| 0.; 1.; 1.; 2. |])
+            (Nx.create f64 [| 3; 3 |] [| 1.; 0.; 0.; y; 0.; -.y; 1.; 0.; 0. |])
+        in
+        equal (exact ()) (scalar 2.)
+          (Piecewise.eval (Piecewise.integral p) (scalar 2.)));
+    test "moving a repeated break preserves a constant's total area" (fun () ->
+        let area t =
+          let breaks = Nx.stack ~axis:0 [ scalar 0.; t; scalar 1. ] in
+          let p =
+            Piecewise.v Nx.Ptree.tensor ~breaks (Nx.ones f64 [| 2; 1 |])
+          in
+          Piecewise.eval (Piecewise.integral p) (scalar 1.)
+        in
+        equal (exact ()) (scalar 0.)
+          (snd (Rune.jvp' area (scalar 0.) (scalar 1.))));
+    cases "a constant's area on an extreme interval" ~id:fst
+      [
+        ("smallest width", (0., 0x1p-1074, 2., 0x1p-1073));
+        ( "width overflows",
+          (-.Float.max_float, Float.max_float, 0.5, Float.max_float) );
+      ]
+      (fun (_, (a, b, y, area)) ->
+        let p = Piecewise.linear (vec [| a; b |]) (vec [| y; y |]) in
+        equal (exact ()) (scalar area)
+          (Piecewise.eval (Piecewise.integral p) (scalar b)));
     prop "vanishes at the first break" series (fun ((breaks, _, _) as s) ->
         cover_series s;
         let p = Piecewise.integral (of_series s) in

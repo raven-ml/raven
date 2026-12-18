@@ -305,6 +305,14 @@ let derivative_tests =
 let integral_tests =
   let g = Grid.cubic `Natural ~axes values in
   [
+    test "a constant over an axis whose width saturates" (fun () ->
+        let v = Nx.create Nx.float8_e4m3fn in
+        let axis = v [| 2 |] [| -448.; 448. |] in
+        let g = Grid.linear ~axes:[ axis ] (v [| 2 |] [| 0.5; 0.5 |]) in
+        let area =
+          Grid.eval (Grid.integral ~axis:0 g) (v [| 1; 1 |] [| 448. |])
+        in
+        equal (array float_exact) [| 448. |] (Oracle.floats area));
     test "is zero at its axis's first break" (fun () ->
         let at axis p = Grid.eval (Grid.integral ~axis g) p in
         let first0 = Nx.create f64 [| 2; 2 |] [| 0.; -0.5; 0.; 1. |] in
