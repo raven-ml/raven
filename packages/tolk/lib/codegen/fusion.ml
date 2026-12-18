@@ -157,21 +157,6 @@ let read_ranges xs =
   let add r rs = if List.memq r rs then rs else r :: rs in
   List.fold_left (fun rs x -> Nodes.fold add (ranges x) rs) [] xs
 
-(* Whether [x] reads [r] through floor divisions and remainders by positive
-   constants alone, each dividing the size of what it is applied to: [(r / 16)
-   mod 4] of a range of 1024. *)
-let rec digit_of r x =
-  x == r
-  ||
-  match op x with
-  | (Op.Div | Op.Mod) when op (nth x 1) = Op.Const -> (
-      let size = Bigint.succ (Dtype.Value.to_z (vmax (nth x 0))) in
-      match Ops.value (nth x 1) with
-      | `Int c when Bigint.sign c > 0 ->
-          Bigint.divisible size c && digit_of r (nth x 0)
-      | _ -> false)
-  | _ -> false
-
 (* The copies a read makes: [no] where its sum over the range [sum] is computed
    at every trip, [yes] where at one, [no] alone where it reads no such sum or
    the answer is known. [cover] is the times the read computes each element of
@@ -280,7 +265,7 @@ let selects reads idx =
    counts neither elements nor trips: substituting its index leaves the value as
    it is. An output range of constant size that each component reading it reads
    through one chain of floor divisions and remainders by constants dividing
-   what they apply to ({!digit_of}), in components reading no other range,
+   what they apply to ({!Indexing.digit}), in components reading no other range,
    repeats the value across the outputs that differ only in the digits the
    chains drop, which read it at one index: [r / 16] of the rows of 16-row
    blocks, or [r mod n] of rows merged with [n] columns. The codegen splits a
@@ -300,13 +285,9 @@ let read_copies reads idx =
   let rs = read_ranges (List.map snd live) in
   let elements = extent (List.map fst live) in
   let chained (_, x) =
-    match Nodes.to_list (ranges x) with
-    | [ r ] ->
-        x != r
-        && op (nth r 0) = Op.Const
-        && (not (reduced reads r))
-        && digit_of r x
-    | _ -> false
+    match digit x with
+    | Some r -> x != r && op (nth r 0) = Op.Const && not (reduced reads r)
+    | None -> false
   in
   let pure, others = List.partition chained live in
   let digits = read_ranges (List.map snd pure) in

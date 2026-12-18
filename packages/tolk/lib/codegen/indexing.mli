@@ -96,6 +96,12 @@ val moves_with_loop : Ops.t -> bool
 (** [moves_with_loop u] is whether [u] moves along a loop around a call: a range
     it varies with is an {!Ops.Axis_type.Loop}. *)
 
+val digit : Ops.t -> Ops.t option
+(** [digit x] is the range [x] is, or reads through floor divisions and
+    remainders by positive constants alone, each dividing the size of what it is
+    applied to: [(r / 16) mod 4] of a range [r] of 1024. Such an [x] takes each
+    of its values as often as any other. *)
+
 val gated : Ops.t list -> Ops.t -> Ops.t
 (** [gated idx x] is [x] where every index of [idx] is valid, and [0] elsewhere.
 *)

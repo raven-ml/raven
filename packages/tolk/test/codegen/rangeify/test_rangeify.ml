@@ -749,7 +749,9 @@ let sm_89_cores () =
   in
   [ (cuda, Heuristic.cores (Cstyle.without_compiler target)) ]
 
-let sum_of_products ?(dt = Dtype.Bfloat16) ?(coded = []) m n k =
+(* [flat] products are stored as one axis, and their factors widened before they
+   are spread. *)
+let sum_of_products ?(dt = Dtype.Bfloat16) ?(coded = []) ?(flat = false) m n k =
   let matrix factor slot rows =
     let dt = if List.mem factor coded then Dtype.Int8 else dt in
     Shape.reshape
@@ -757,11 +759,15 @@ let sum_of_products ?(dt = Dtype.Bfloat16) ?(coded = []) m n k =
       (ints [ rows; k ])
   in
   let product i =
-    let spread x shape = Shape.expand (Shape.reshape x (ints shape)) in
+    let spread x shape to_ =
+      let x = if flat then Ops.cast x Float32 else x in
+      Shape.expand (Shape.reshape x (ints shape)) to_
+    in
     let a = spread (matrix A (1 + i) m) [ m; 1; k ] (ints [ m; n; k ])
     and b = spread (matrix B (4 + i) n) [ 1; n; k ] (ints [ m; n; k ]) in
     let p = Ops.O.(Ops.cast a Float32 * Ops.cast b Float32) in
-    Ops.cast (Shape.reshape (Shape.rop p Add [ 2 ]) (ints [ m; n ])) dt
+    let shape = if flat then [ m * n ] else [ m; n ] in
+    Ops.cast (Shape.reshape (Shape.rop p Add [ 2 ]) (ints shape)) dt
   in
   let value = Ops.O.(product 0 + product 1 + product 2) in
   let out = Shape.param ~device:cuda ~shape:[ Int (m * n) ] 0 dt in
@@ -788,6 +794,9 @@ let products_apart =
       test "bfloat16 products of 64 rows are stored narrow" (fun () ->
           let g = schedule ~cores:(sm_89_cores ()) (sum_of_products 64 64 64) in
           equal (list Dtypes.dtype) [ Dtype.Bfloat16 ] (stored_types g));
+      test
+        "products stored flat, their factors widened first, run a kernel each"
+        (fun () -> equal int 3 (on_sm_89 (sum_of_products ~flat:true 64 64 64)));
       test "products of 8 rows, which take no core, share one kernel" (fun () ->
           equal int 1 (on_sm_89 (sum_of_products 8 64 64)));
       test "products of 16 rows by codes of 64 run a kernel each" (fun () ->

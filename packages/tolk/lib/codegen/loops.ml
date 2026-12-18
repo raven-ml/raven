@@ -22,6 +22,36 @@ let stored_values tsink =
 
 (* Reductions stored apart *)
 
+let size x = Dtype.Value.to_int (vmax x) + 1
+
+(* What the factor [u] of the product [r] reads of [r]'s output ranges: each
+   range, or each of the digits ({!Indexing.digit}) it reads of one that merges
+   rows with outputs, as a result stored flat does. *)
+let outputs_of r u =
+  let own o = Nodes.mem o (ranges u) && not (List.memq o (closed r)) in
+  let within x =
+    Option.is_none (digit x) && not (kernel_boundary x || op x = Op.Stage)
+  in
+  let read x = Option.map (fun o -> (o, x)) (digit x) in
+  toposort ~calls:Skip ~gate:within u
+  |> List.concat_map src |> dedup_nodes |> List.filter_map read
+  |> List.filter (fun (o, _) -> own o)
+
+(* The value the factor [u] reads, through stages that may be computed there. *)
+let rec factor u =
+  if op u = Op.Index && is_removable (nth u 0) then factor (nth (nth u 0) 0)
+  else u
+
+(* The points of the digits [us] that the digits [vs] do not read: one is apart
+   from another of its range where they are its quotient and its remainder. *)
+let alone us vs =
+  let apart (o, x) (o', y) =
+    o != o' || size x * size y <= Dtype.Value.to_int (vmax (nth o 0))
+  in
+  List.fold_left
+    (fun n u -> if List.for_all (apart u) vs then n * size (snd u) else n)
+    1 us
+
 (* Whether the reduction [r] is a matrix product that one of [cores] computes:
    an addition of products, through at most one cast, whose factors each read a
    range of [r]'s output that the other does not, and a core that multiplies
@@ -36,15 +66,11 @@ let core_product cores r =
       let x = if op x = Op.Cast then nth x 0 else x in
       match src x with
       | [ a; b ] when op x = Op.Mul ->
-          let own u other =
-            let alone o =
-              not (List.memq o (closed r) || Nodes.mem o (ranges other))
-            in
-            Float.to_int (extent (List.filter alone (Nodes.to_list (ranges u))))
-          in
-          let rows = own a b
-          and outputs = own b a
+          let da = outputs_of r a and db = outputs_of r b in
+          let rows = alone da db
+          and outputs = alone db da
           and block = Float.to_int (extent (closed r)) in
+          let a = factor a and b = factor b in
           let decoded = (Stage.decoded a, Stage.decoded b) in
           rows > 1 && outputs > 1
           && List.exists

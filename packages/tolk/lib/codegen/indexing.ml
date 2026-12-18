@@ -199,6 +199,16 @@ let moves_with_loop u =
     (fun r -> Axis_type.equal (axis_type r) Axis_type.Loop)
     (Nodes.to_list (ranges u))
 
+let rec digit x =
+  match (op x, src x) with
+  | Op.Range, _ -> Some x
+  | (Op.Div | Op.Mod), [ y; by ] when op by = Op.Const -> (
+      let size = Bigint.succ (Dtype.Value.to_z (vmax y)) in
+      match value by with
+      | `Int c when Bigint.sign c > 0 && Bigint.divisible size c -> digit y
+      | _ -> None)
+  | _ -> None
+
 let gated idx x =
   match List.filter (fun g -> g != bool true) (List.map get_valid idx) with
   | [] -> x
