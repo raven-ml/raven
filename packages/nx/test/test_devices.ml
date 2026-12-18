@@ -113,6 +113,8 @@ let mesh_group =
         ~id:fst
         [
           ("extents that miss the set's devices", [ ("a", 3) ]);
+          ( "a product that wraps to the device count",
+            [ ("a", max_int); ("b", max_int); ("c", 4) ] );
           ("a name twice", [ ("a", 2); ("a", 2) ]);
           ("an extent of 0", [ ("a", 0); ("b", 4) ]);
           ("negative extents of the right product", [ ("a", -2); ("b", -2) ]);
@@ -390,6 +392,11 @@ let placement_group =
         (fun (_, (sums, cuts)) ->
           refuses ~by:"Nx.Placement.partial" (fun () ->
               Nx.Placement.partial grid sums cuts));
+      test "a sum and a cut may name distinct singleton axes" (fun () ->
+          let mesh = Nx.Mesh.v S4.v [ ("a", 4); ("b", 1); ("c", 1) ] in
+          let cut name = Nx.Placement.partial mesh [ "b" ] [ (0, [ name ]) ] in
+          equal (placement ()) S4.on (cut "c");
+          refuses ~by:"Nx.Placement.partial" (fun () -> cut "b"));
       cases "closed and uncut give back a placement they leave as it is"
         ~id:(fun (n, _, _) -> n)
         [

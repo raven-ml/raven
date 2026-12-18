@@ -34,8 +34,7 @@ let terms = -1
    every brand. *)
 type 'd t = set
 type 'd placement = place
-type mesh_rt = { mesh_set : set; names : string array; extents : int array }
-type 'd mesh = mesh_rt
+type 'd mesh = { mesh_set : set; axes : (string * digit) list }
 
 let invalid_argf fmt = Format.kasprintf invalid_arg fmt
 
@@ -293,52 +292,43 @@ let union p q =
 
 (* Meshes
 
-   A mesh names the digits: an axis's stride is the product of the extents after
-   it. *)
+   Each axis divides the devices left by earlier axes. The quotient is its
+   stride. This also checks the product without forming it. *)
 
 let mesh_v ~by s axes =
-  let names = Array.of_list (List.map fst axes)
-  and extents = Array.of_list (List.map snd axes) in
-  if Array.exists (fun e -> e < 1) extents then
-    invalid_argf "%s: a mesh extent is not positive" by;
-  if Array.fold_left ( * ) 1 extents <> count s then
+  let mismatch () =
     invalid_argf
       "%s: the mesh's extents do not multiply to the set's %d devices" by
-      (count s);
-  Array.iteri
-    (fun i n ->
-      for j = 0 to i - 1 do
-        if String.equal names.(j) n then
-          invalid_argf "%s: the mesh names %S twice" by n
-      done)
-    names;
-  { mesh_set = s; names; extents }
+      (count s)
+  in
+  let rec digits acc n = function
+    | [] -> if n = 1 then acc else mismatch ()
+    | (name, extent) :: rest ->
+        if extent < 1 then invalid_argf "%s: a mesh extent is not positive" by;
+        if n mod extent <> 0 then mismatch ();
+        if List.mem_assoc name acc then
+          invalid_argf "%s: the mesh names %S twice" by name;
+        let stride = n / extent in
+        digits ((name, { stride; extent }) :: acc) stride rest
+  in
+  { mesh_set = s; axes = digits [] (count s) axes }
 
 let mesh ~by ?(sums = []) m cuts =
-  let index name =
-    match Array.find_index (String.equal name) m.names with
-    | Some g -> g
-    | None -> invalid_argf "%s: the mesh has no axis %S" by name
-  in
-  let after g = Array.sub m.extents (g + 1) (Array.length m.extents - g - 1) in
-  let digit g =
-    { stride = Array.fold_left ( * ) 1 (after g); extent = m.extents.(g) }
-  in
-  let cuts =
-    List.map
-      (fun (axis, names) ->
-        check_axis by axis;
-        (axis, List.map index names))
-      cuts
-  in
-  let cuts = (terms, List.map index sums) :: cuts in
-  let distinct l = List.length (List.sort_uniq Int.compare l) = List.length l in
-  if not (distinct (List.map fst cuts) && distinct (List.concat_map snd cuts))
+  List.iter (fun (axis, _) -> check_axis by axis) cuts;
+  let cuts = (terms, sums) :: cuts in
+  (* Distinct names can denote the same singleton digit. *)
+  let distinct cmp l = List.length (List.sort_uniq cmp l) = List.length l in
+  if
+    not
+      (distinct Int.compare (List.map fst cuts)
+      && distinct String.compare (List.concat_map snd cuts))
   then invalid_argf "%s: an axis is cut twice" by;
-  let cut cuts (axis, over) =
-    let digits = List.filter (fun d -> d.extent > 1) (List.map digit over) in
-    add axis digits cuts
+  let digit name =
+    match List.assoc_opt name m.axes with
+    | None -> invalid_argf "%s: the mesh has no axis %S" by name
+    | Some d -> if d.extent = 1 then None else Some d
   in
+  let cut cuts (axis, names) = add axis (List.filter_map digit names) cuts in
   with_cuts m.mesh_set.whole (List.fold_left cut [] cuts)
 
 let split ~by ~axis s =
