@@ -135,7 +135,7 @@ and partitioned : type r d.
   let op = gather e ~by route op in
   match route.compute with
   | Partials -> Partial.run e ~by route op
-  | Windows -> Partition.windows e ~by ?into route r.layouts op
+  | Windows -> Partition.windows e ~by ?into route.result r.layouts op
 
 (* [op] with the positions [route] gathers moved where it reads them
    ({!Route.gathers}). Only a gather's and a scatter's positions, operand

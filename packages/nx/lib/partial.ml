@@ -92,31 +92,13 @@ let tile_pieces runs (tile : M.range array) =
 
 (* Operations *)
 
-(* [op] with its results at [p], each device of [p] computing its window
-   over its operands' windows ({!Partition.windows}), which each operand
-   holds there: by [eng]'s [run] where they lie on [p]'s one device, which
-   builds no route. An operation that creates its values computes at [p]
-   too. The first result takes [into] where it is given. A loop computes
-   the window of its loop's shape that starts at [origin]. *)
-let at : type r d.
-    Partition.engine ->
-    by:string ->
-    ?into:d Value.any ->
-    ?origin:Prim.origin ->
-    unit Devices.placement ->
-    r Value.prim ->
-    r =
- fun eng ~by ?into ?(origin = Prim.no_origin) p op ->
-  let layouts = Prim.layouts ~by op in
-  if Devices.size p = 1 && Prim.lies_at p op then
-    eng.run ~by ?into ~origin p layouts op
-  else
-    let (Prim.Operands xs) = Prim.operands op in
-    let operands =
-      Array.of_list (List.map (fun (Value.Any x) -> Prim.placement x) xs)
-    in
-    let route = { Route.operands; result = p; compute = Windows } in
-    Partition.windows eng ~by ?into ~origin route layouts op
+(* [op] with its results at [p], each device of [p] computing its window over
+   its operands' windows ({!Partition.windows}), which each operand holds there.
+   An operation that creates its values computes at [p] too. The first result
+   takes [into] where it is given. A loop computes the window of its loop's
+   shape that starts at [origin]. *)
+let at eng ~by ?into ?origin p op =
+  Partition.windows eng ~by ?into ?origin p (Prim.layouts ~by op) op
 
 (* [op] at [x]'s placement. *)
 let on eng ~by x op = at eng ~by (Prim.placement x) op

@@ -135,9 +135,7 @@ let identity (type v s d) e ~by (here : d Devices.placement)
 
 (* Windows *)
 
-let is_local (route : Route.t) op =
-  let p = route.result in
-  Devices.size p = 1 && Prim.lies_at p op
+let is_local p op = Devices.size p = 1 && Prim.lies_at p op
 
 (* [op] where its device [here] computes it: a loop of no loads names its
    placement. *)
@@ -180,93 +178,87 @@ let windows : type r d.
     by:string ->
     ?into:d Value.any ->
     ?origin:Prim.origin ->
-    Route.t ->
+    unit Devices.placement ->
     L.t array ->
     r Value.prim ->
     r =
- fun e ~by ?into ?(origin = Prim.no_origin) route layouts op ->
-  (match route.compute with
-  | Windows -> ()
-  | Partials ->
-      invalid_arg "Partition.windows: a route that computes by partials");
-  if is_local route op then e.run ~by ?into ~origin route.result layouts op
+ fun e ~by ?into ?(origin = Prim.no_origin) p layouts op ->
+  if is_local p op then e.run ~by ?into ~origin p layouts op
+  else if Devices.size p = 1 then
+    (* On one device each operand is read whole: itself where it lies there, and
+       otherwise its piece there. *)
+    let whole _ x =
+      if Prim.placement x == p then x
+      else read e x p (Array.map Route.full (Prim.shape x))
+    in
+    e.run ~by ?into ~origin p layouts (Prim.mapi whole op)
   else
-    let p = route.result in
-    if Devices.size p = 1 then
-      (* On one device each operand is read whole: itself where it lies there,
-         and otherwise its piece there. *)
-      let whole _ x =
-        if Prim.placement x == p then x
-        else read e x p (Array.map Route.full (Prim.shape x))
-      in
-      e.run ~by ?into ~origin p layouts (Prim.mapi whole op)
-    else
-      (* Each device's window [w] of the first result, computed there over each
-         operand's window ({!Route.window}). A device computes where a result's
-         window there holds elements. Balanced windows put the empty ones last,
-         so the first device's windows are empty only where every device's are;
-         it then computes, so that the kernels answer for the operation as on
-         one device. A loop given at an origin already computes a window: its
-         coordinates are offset before it is cut again. *)
-      let op = Prim.offset op origin in
-      let rule = Prim.rule op in
-      let n = Devices.size p in
-      (* Each device's window of each layout's results, the first's first; its
-         results there are fresh and C-contiguous. *)
-      let windows l =
-        let s = Iarray.to_array (L.shape l) in
-        Array.init n (Devices.window p s)
-      in
-      let ws = Array.map windows layouts in
-      let holds j (w : M.range array array) = not (Route.empty w.(j)) in
-      (* A device that holds no group's first term of a sum adds no whole
-         operand ({!Prim.off_first}). *)
-      let summed =
-        if not (Devices.partial p) then None
-        else
-          let (Prim.Operands xs) = Prim.operands op in
-          let ps =
-            Array.of_list
-              (List.map
-                 (fun (Value.Any x) -> Devices.partial (Prim.placement x))
-                 xs)
-          in
-          Some (fun i -> ps.(i))
-      in
-      let computes j = j = 0 || Array.exists (holds j) ws in
-      let local j =
-        let here = Devices.nth p j and w = ws.(0).(j) in
-        let view i x =
-          read e x here (Route.window rule ~operand:i (Prim.shape x) w)
+    (* Each device's window [w] of the first result, computed there over each
+       operand's window ({!Route.window}). A device computes where a result's
+       window there holds elements. Balanced windows put the empty ones last, so
+       the first device's windows are empty only where every device's are; it
+       then computes, so that the kernels answer for the operation as on one
+       device. A loop given at an origin already computes a window: its
+       coordinates are offset before it is cut again. *)
+    let op = Prim.offset op origin in
+    let rule = Prim.rule op in
+    let n = Devices.size p in
+    (* Each device's window of each layout's results, the first's first; its
+       results there are fresh and C-contiguous. *)
+    let windows l =
+      let s = Iarray.to_array (L.shape l) in
+      Array.init n (Devices.window p s)
+    in
+    let ws = Array.map windows layouts in
+    let holds j (w : M.range array array) = not (Route.empty w.(j)) in
+    (* A device that holds no group's first term of a sum adds no whole operand
+       ({!Prim.off_first}). *)
+    let summed =
+      if not (Devices.partial p) then None
+      else
+        let (Prim.Operands xs) = Prim.operands op in
+        let ps =
+          Array.of_list
+            (List.map
+               (fun (Value.Any x) -> Devices.partial (Prim.placement x))
+               xs)
         in
-        let op, origin = Prim.local (Prim.mapi view op) w in
-        let op =
-          match summed with
-          | Some summed when Devices.term p j <> 0 ->
-              off_first e ~by here op summed
-          | Some _ | None -> op
-        in
-        let contiguous w = L.contiguous (Route.extents w.(j)) in
-        let layouts = Array.map contiguous ws in
-        let into =
-          Option.map (fun (Value.Any v) -> Value.Any (e.piece v j)) into
-        in
-        e.run ~by ?into ~origin here layouts (at_device here op)
+        Some (fun i -> ps.(i))
+    in
+    let computes j = j = 0 || Array.exists (holds j) ws in
+    let local j =
+      let here = Devices.nth p j and w = ws.(0).(j) in
+      let view i x =
+        read e x here (Route.window rule ~operand:i (Prim.shape x) w)
       in
-      let copies j = computes j && source p j <> j in
-      let rs =
-        Array.init n (fun j ->
-            if computes j && not (copies j) then Some (local j) else None)
+      let op, origin = Prim.local (Prim.mapi view op) w in
+      let op =
+        match summed with
+        | Some summed when Devices.term p j <> 0 ->
+            off_first e ~by here op summed
+        | Some _ | None -> op
       in
-      Prim.zip op rs (fun i vs ->
-          let copied j v =
-            if copies j then
-              Some (copy e (Devices.nth p j) (Option.get vs.(source p j)))
-            else v
-          in
-          let vs = Array.mapi copied vs in
-          let dt = Prim.dtype (Option.get (Array.find_map Fun.id vs)) in
-          e.assemble p (shape_at layouts i) dt vs)
+      let contiguous w = L.contiguous (Route.extents w.(j)) in
+      let layouts = Array.map contiguous ws in
+      let into =
+        Option.map (fun (Value.Any v) -> Value.Any (e.piece v j)) into
+      in
+      e.run ~by ?into ~origin here layouts (at_device here op)
+    in
+    let copies j = computes j && source p j <> j in
+    let rs =
+      Array.init n (fun j ->
+          if computes j && not (copies j) then Some (local j) else None)
+    in
+    Prim.zip op rs (fun i vs ->
+        let copied j v =
+          if copies j then
+            Some (copy e (Devices.nth p j) (Option.get vs.(source p j)))
+          else v
+        in
+        let vs = Array.mapi copied vs in
+        let dt = Prim.dtype (Option.get (Array.find_map Fun.id vs)) in
+        e.assemble p (shape_at layouts i) dt vs)
 
 (* Placing *)
 
