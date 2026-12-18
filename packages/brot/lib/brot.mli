@@ -1634,22 +1634,21 @@ val encode_batch_ids :
     that makes the rows equal, a buffer with at least one row reshapes to
     [Array.length lengths] by [lengths.(0)].
 
-    This is the throughput path. It builds no {!Encoding.t} and allocates
-    nothing per token: a row is what {!encode_ids} gives for that text, with
-    [`Batch_longest] resolved over the whole batch as {!encode_batch} resolves
-    it. Overflowing windows produced by [truncation] are dropped, since an [ids]
-    buffer has nowhere to put them; {!encode_batch} keeps them. A long text is
-    spread through [exec] too, in pieces cut where the pipeline cannot tell the
-    difference. A pipeline with a normalizer, or one that does not split on
-    spaces, encodes each text in one piece.
+    Each row holds the ids {!encode_ids} gives for its text, with
+    [`Batch_longest] resolved over the whole batch as in {!encode_batch}. Use
+    {!encode_batch} to keep any overflowing windows from [truncation].
 
-    Identifiers are narrowed to 32 bits. Every id is below 2{^ 31} ({!bpe},
-    {!type-added_token}), so the narrowing changes none.
+    When post-processing leaves the sequence intact or adds tokens only at its
+    ends, [encode_batch_ids] can write ids without building an {!Encoding.t}.
+    With [exec] it can also split a long text at spaces and encode the pieces in
+    parallel if the pipeline has no normalizer and the pre-tokenizer permits the
+    split. A template that repeats the sequence, for example, needs a full
+    encoding of each text.
 
-    The ids are gathered in buffers, one per domain encoding the batch, before
-    they are copied into the result. [t] keeps them for the batches after,
-    at most [Domain.recommended_domain_count ()] buffers of at most 8 MB each,
-    and they are collected with [t].
+    The ids are gathered in temporary buffers before they are copied into the
+    result. For the direct path, [t] can keep up to
+    [Domain.recommended_domain_count ()] buffers of at most 8 MB each for later
+    calls. They are collected with [t].
 
     Optional parameters are as in {!encode_batch}. *)
 

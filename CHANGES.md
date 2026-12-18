@@ -1277,7 +1277,7 @@ New:
   generates them, and give out each piece of text once no later id can change
   it.
 - `encode_batch_ids` gives a batch's ids in one `int32` bigarray with each row's
-  length, and builds no `Encoding.t`. It drops truncation's overflow windows.
+  length. It drops truncation's overflow windows.
 - `truncation ~stride` overlaps the windows of `Encoding.overflowing`, and each
   window goes through the post-processor.
 - In native code on little-endian machines, encoding runs its hot loops in C.

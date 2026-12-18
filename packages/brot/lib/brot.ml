@@ -1728,35 +1728,18 @@ let encode_batch_ids t ?(add_special_tokens = true)
       (* The post-processor does more than wrap: a piece is then a whole
          document, encoded the long way and truncated already, its ids moved
          to the chunk's buffer once done. *)
-      let buffer = ref (create_ids (max 64 (chunk.bytes / 3))) in
-      let used = ref 0 in
-      let into = Ints.create () in
+      let sink = { Bpe.ba = create_ids (max 64 (chunk.bytes / 3)); used = 0 } in
       for i = chunk.first to chunk.stop - 1 do
-        let ids =
-          Encoding.ids
-            (encode_single t ~add_special_tokens ~truncation
-               { text = texts.(i); pair = None })
+        let encoding =
+          encode_single t ~add_special_tokens ~truncation
+            { text = texts.(i); pair = None }
         in
-        for k = 0 to Array.length ids - 1 do
-          Ints.add into (Array.unsafe_get ids k)
-        done;
-        let n = Ints.length into in
-        let held = Bigarray.Array1.dim !buffer in
-        if !used + n > held then begin
-          let grown = create_ids (2 * max held (!used + n)) in
-          Bigarray.Array1.blit
-            (Bigarray.Array1.sub !buffer 0 !used)
-            (Bigarray.Array1.sub grown 0 !used);
-          buffer := grown
-        end;
-        Ints.blit_to_int32 into ~pos:0 ~len:n !buffer ~at:!used;
-        Ints.clear into;
         chunk_of.(i) <- c;
-        start.(i) <- !used;
-        used := !used + n;
-        stop.(i) <- !used
+        start.(i) <- sink.used;
+        Bpe.append_ids sink (Encoding.ids encoding);
+        stop.(i) <- sink.used
       done;
-      buffers.(c) <- !buffer
+      buffers.(c) <- sink.ba
     end
   in
   (match run_chunks ?exec chunks work with

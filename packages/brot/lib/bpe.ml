@@ -1233,12 +1233,21 @@ let sink_reserve sink extra =
     sink.ba <- grown
   end
 
+let append_prefix sink ids n =
+  sink_reserve sink n;
+  let dst = sink.ba and at = sink.used in
+  for i = 0 to n - 1 do
+    Bigarray.Array1.unsafe_set dst (at + i)
+      (Int32.of_int (Array.unsafe_get ids i))
+  done;
+  sink.used <- at + n
+
+let append_ids sink ids = append_prefix sink ids (Array.length ids)
+
 let flush_spill sink spill =
   let n = Ints.length spill in
   if n > 0 then begin
-    sink_reserve sink n;
-    Ints.blit_to_int32 spill ~pos:0 ~len:n sink.ba ~at:sink.used;
-    sink.used <- sink.used + n;
+    append_prefix sink (Ints.buffer spill) n;
     Ints.clear spill
   end
 

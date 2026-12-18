@@ -214,6 +214,9 @@ type sink = { mutable ba : Kernel.ids32; mutable used : int }
     every kernel call, and the driver once more at document end, so the sink
     then holds every id in order. *)
 
+val append_ids : sink -> int array -> unit
+(** [append_ids sink ids] appends [ids] to [sink], narrowed to 32 bits. *)
+
 val flush_spill : sink -> Ints.t -> unit
 (** [flush_spill sink spill] appends the ids of [spill] to [sink], narrowed to
     32 bits, and clears [spill]. *)

@@ -199,10 +199,11 @@ They are freed with the tokenizer.
 ## Flat ID buffers
 
 `encode_batch` builds one `Encoding.t` per text, carrying tokens,
-offsets and masks. When the IDs are all you need — feeding a model, or
-tokenizing a training corpus — `encode_batch_ids` writes the whole batch
-into a single `int32` buffer and reports how long each row is. It builds
-no encodings and allocates nothing per token.
+offsets and masks. When you need only the IDs, `encode_batch_ids` writes
+the whole batch into one `int32` buffer and reports each row's length.
+It can skip building encodings when post-processing leaves the sequence
+intact or adds tokens only at its ends. A template like `$A [SEP] $A`
+repeats the sequence, so Brot builds a full encoding for each text.
 
 ```ocaml {.run}
 open Brot
@@ -248,12 +249,10 @@ and truncation behave as they do everywhere else. The one thing an
 `ids` buffer cannot hold is the overflowing windows truncation produces:
 they are dropped, and `encode_batch` is the way to keep them.
 
-A single long text is spread through the executor as well: when the
-pipeline has no normalizer and its pre-tokenizer splits on spaces, the
-text is cut at spaces the pipeline cannot tell were cut, and the pieces
-are encoded side by side. A pipeline that could tell — one with a
-normalizer, or one that keeps its spaces, like Metaspace — encodes each
-text in one piece.
+The executor can also work on pieces of one long text in parallel.
+Brot splits a text only when it can write IDs directly, the pipeline has
+no normalizer and the pre-tokenizer allows a cut at a space. Otherwise
+each text stays in one piece.
 
 ## Padding
 
