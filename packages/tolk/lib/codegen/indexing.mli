@@ -47,7 +47,8 @@ val apply_movement_op :
     constant on an axis drops it: a [Reshape] to an axis of one element, an
     [Expand] that drops the leading index, a [Shrink] onto an axis of one
     element. A caller that reads through the index masks the padded values
-    itself, as {!run_rangeify} turns each [Pad] into a selection.
+    itself: {!Prepare.mop_index} with the conditions dropped, {!run_rangeify} by
+    turning each [Pad] into a selection.
 
     With [memo], a result is computed once for each [in_shape], [m] and
     [idxs], compared node by node, and read from [memo] after that. The result

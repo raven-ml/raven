@@ -9,13 +9,15 @@ graphs, such as a function compiled on its own, records the later ones as `<prog
 
 from golden import attempt, forked, graph
 from tinygrad import Tensor, Variable, dtypes, function, nn
-from tinygrad.helpers import DEV, SPLIT_REDUCEOP
+from tinygrad.helpers import DEV, SCACHE, SPLIT_REDUCEOP
 from tinygrad.llm.model import ExpertGating, TransformerBlock, TransformerConfig
 from tinygrad.uop.ops import KernelInfo, Ops, ParamArg, UOp
 import tinygrad.codegen
 import tinygrad.codegen.prepare
 
 DEV.value = "CPU"
+# a schedule found in the cache would run no prepare_rangeify
+SCACHE.value = 0
 DISK = "DISK:/tmp/tolk-prepare"
 
 
@@ -32,7 +34,7 @@ def scheduled(program):
     tinygrad.codegen.prepare_rangeify = capture
     try:
         first, *rest = tensors if isinstance(tensors := program(), tuple) else (tensors,)
-        first.linear_with_vars(*rest)
+        first.linear_with_externs(*rest)
     finally:
         tinygrad.codegen.prepare_rangeify = prepare
     if not seen: raise RuntimeError("scheduling the tensors runs no prepare_rangeify")

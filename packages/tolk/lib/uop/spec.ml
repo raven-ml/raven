@@ -486,10 +486,6 @@ let tensor : t =
                    (not (Helpers.is_disk_device d))
                    && List.compare_length_with (src copy) 1 = 0
                | _ -> false);
-           accept
-             (pat
-                [ Op.Detach; Op.Contiguous_backward ]
-                ~src:[ Upat.wild ] ~arg:No_arg);
            accept (pat [ Op.Stage ] ~src:[ Upat.wild ] ~allow_any_len:true);
            (* A program holds its sink, then as compilation fills it in its
               linear form, its source and its binary. *)
@@ -609,6 +605,11 @@ let full : t =
                      (List.tl (src x)));
             accept (pat [ Op.After ] ~src:[ Upat.wild ] ~allow_any_len:true);
             accept (pat [ Op.Load; Op.Store ]);
+            (* A caller drops the markers of a gradient before compiling. *)
+            accept
+              (pat
+                 [ Op.Detach; Op.Contiguous_backward ]
+                 ~src:[ Upat.wild ] ~arg:No_arg);
           ]);
       tensor;
       program;

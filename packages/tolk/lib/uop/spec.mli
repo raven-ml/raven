@@ -71,10 +71,10 @@ val tensor : t
     ({!Op.Extern}), no value bound to them; variables without a device;
     unlowered {!Op.Special}s; movement, the shape of a reshape or an expand
     being integers; reductions over loops, none over a parameter; copies to a
-    device other than a disk; {!Op.Detach}, {!Op.Contiguous_backward} and
-    {!Op.Stage}; programs as compilation fills them in: a sink, then its linear
-    form, its source and its binary; and calls of opaque bodies wherever their
-    arguments start, since scheduling decides what each becomes. *)
+    device other than a disk; {!Op.Stage}; programs as compilation fills them
+    in: a sink, then its linear form, its source and its binary; and calls of
+    opaque bodies wherever their arguments start, since scheduling decides what
+    each becomes. *)
 
 val program : t
 (** [program] is {!shared} as programs restrict it: every width is stated, so a
@@ -87,8 +87,9 @@ val program : t
 
 val full : t
 (** [full] is the rules of the forms between stages (ends of loops over any
-    integers, any ordering, any load or store), then {!tensor}'s and
-    {!program}'s rules, in that order. *)
+    integers, any ordering, any load or store) and of the markers of a gradient
+    ({!Op.Detach}, {!Op.Contiguous_backward}), then {!tensor}'s and {!program}'s
+    rules, in that order. *)
 
 val kernel_graph : t
 (** [kernel_graph] accepts the graph of kernel calls: a sink of calls of opaque

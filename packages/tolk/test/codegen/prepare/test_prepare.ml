@@ -34,10 +34,8 @@ let split_defaults =
 
    Movements move towards the storage they view. The law: an index of a movement
    chain, rewritten, reads through the storage the element that the movements
-   place there (Tensors). Pads are left out of the law: the validity a pad gives
-   an index lasts only while the index carries it (Indexing.apply_movement_op),
-   which the padded rows state. Storage element [j] holds [j + 1], so that a
-   padded [0] is told from a read. *)
+   place there, [0] where a pad does (Tensors). Storage element [j] holds [j +
+   1], so that a padded [0] is told from a read. *)
 
 let mops u =
   Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() u
@@ -84,9 +82,10 @@ let pm_mops_rules =
       (fun () ->
         let u = Ops.index (Shape.reshape x (ints [ 2; 16 ])) [ range 2 0 ] in
         equal uop u (mops u));
-    test "an index of a reshape's added leading axis is its source" (fun () ->
+    test "an index of a reshape's added leading axis indexes no axis of it"
+      (fun () ->
         let row = stored [ 8 ] in
-        equal uop row
+        equal uop (Ops.index row [])
           (mops (Ops.index (Shape.reshape row (ints [ 1; 8 ])) [ range 1 0 ])));
     test "a store through a selection of an index gates the index" (fun () ->
         let c = Ops.lt r0 (Ops.int 6) in
@@ -144,10 +143,6 @@ let pm_mops_rules =
         equal uop
           (Ops.after (Ops.index v [ r0 ]) [ copy_in ])
           (mops (Ops.index (Ops.after v [ copy_in ]) [ r0 ])));
-    test "an end of a movement is the end of its source" (fun () ->
-        let u = flat 32 in
-        equal uop (Ops.end_ u [ r0 ])
-          (mops (Ops.end_ (Shape.reshape u (ints [ 4; 8 ])) [ r0 ])));
     test
       "an index that loads from a storage state moves with the state as it is"
       (fun () ->
@@ -253,7 +248,7 @@ let chains kinds =
   |> with_pp (fun ppf (shape, ms) ->
       Format.fprintf ppf "%a of %a" (pp_list pp_movement) ms pp_shape shape)
 
-let chain = chains [ `Reshape; `Expand; `Shrink; `Permute ]
+let chain = chains [ `Reshape; `Expand; `Shrink; `Permute; `Pad ]
 let moved (shape, ms) = List.fold_left Shape.mop (stored shape) ms
 let iota n = Array.init n (fun j -> `Float (float_of_int (j + 1)))
 let tensor_values memory u = Array.to_list (Tensors.eval ~buffers:memory u)
@@ -274,6 +269,7 @@ let reads_what_it_moves (shape, ms) =
     (List.exists stretches ms);
   cover "a shrink" (List.exists is_shrink ms);
   cover "a permute" (List.exists is_permute ms);
+  cover "a pad" (List.exists is_pad ms);
   let u = moved (shape, ms) in
   let out_shape = concrete u in
   let rs = ranges out_shape in
@@ -283,64 +279,94 @@ let reads_what_it_moves (shape, ms) =
     (Interpreter.eval_over ~buffers:memory rs read)
 
 (* A pad, then a movement whose simplification makes the index constant on an
-   axis: the index drops the pad's gate, as tinygrad HEAD's does, and a caller
-   masks the padded values with the pad's condition. Each row is a chain, the
-   index tinygrad gives into its storage, [0] or the range of an axis of the
-   view, and the pad's condition, an axis of the view below or from a bound. *)
+   axis and so drops the pad's condition: the index masks its read with it. Each
+   row is a chain, the index into its storage, [0] or the range of an axis of
+   the view, and the condition. *)
 let padded =
   [
     ( "a reshape to an axis of one element",
       ([ 1; 1 ], [ Ops.Reshape (ints [ 1 ]); Pad [ (Int 0, Int 2) ] ]),
-      `Zero,
-      (0, `Below 1) );
+      (fun _ -> Ops.int 0),
+      fun rs -> Ops.O.(List.nth rs 0 < int 1) );
     ( "an expand that drops the leading index",
       ([ 2 ], [ Expand (ints [ 2 ]); Pad [ (Int 1, Int 3); (Int 0, Int 2) ] ]),
-      `Axis 1,
-      (0, `From 1) );
+      (fun rs -> List.nth rs 1),
+      fun rs -> Ops.O.(List.nth rs 0 >= int 1) );
     ( "a shrink onto an axis of one element",
       ( [ 3; 2 ],
         [
           Pad [ (Int 0, Int 3); (Int 2, Int 6) ];
           Shrink [ (Int 0, Int 1); (Int 0, Int 3) ];
         ] ),
-      `Zero,
-      (1, `From 2) );
+      (fun _ -> Ops.int 0),
+      fun rs -> Ops.O.(List.nth rs 1 >= int 2) );
   ]
 
-let lost_index rs = function `Zero -> Ops.int 0 | `Axis k -> List.nth rs k
-
-let pad_condition rs (axis, bound) =
-  let r = List.nth rs axis in
-  match bound with
-  | `Below n -> Ops.O.(r < int n)
-  | `From n -> Ops.O.(r >= int n)
-
-let row_name (name, _, _, _) = name
+(* Stores through a reshape of 16 elements, one of whose indices is gated by the
+   first step of [j]: the shape of the storage, the view and the gated indices
+   into it, the gated index into the storage, and the type stored. *)
+let gated_stores =
+  let i2 = range 2 0 and i4 = range 4 0 and j = range 2 1 in
+  let first = Ops.O.(j < Ops.int 1) in
+  let rows =
+    [
+      ( "of the leading axes",
+        [ 4; 4 ],
+        [ 2; 2; 4 ],
+        [ Shape.valid i2 first; Ops.int 0 ],
+        Shape.valid Ops.O.(i2 * Ops.int 2) first );
+      ( "of every axis",
+        [ 16 ],
+        [ 4; 2; 2 ],
+        [ Shape.valid i4 first; j; Ops.int 0 ],
+        Shape.valid Ops.O.((j * Ops.int 2) + (i4 * Ops.int 4)) first );
+    ]
+  in
+  List.concat_map
+    (fun (name, shape, view, idxs, at) ->
+      List.map
+        (fun dt -> (name, shape, view, idxs, at, dt))
+        Dtype.[ Float32; Int32; Bool ])
+    rows
 
 let pads =
   [
-    cases ~id:row_name
-      "an index through a pad and a movement that makes it constant loses the \
-       pad's gate"
-      padded (fun (_, (shape, ms), lost, _) ->
+    cases
+      ~id:(fun (name, _, _, _) -> name)
+      "an index through a pad and a movement that makes it constant is masked \
+       by the pad's condition"
+      padded
+      (fun (_, (shape, ms), index, condition) ->
         let u = moved (shape, ms) in
         let rs = ranges (concrete u) in
+        let zero = Ops.float 0. in
         equal uop
-          (Ops.index (flat (size shape)) [ lost_index rs lost ])
+          (Ops.where (condition rs)
+             (Ops.index (flat (size shape)) [ index rs ])
+             zero)
           (mops (Ops.index u rs)));
-    cases ~id:row_name
-      "an index through a pad, masked by the pad's condition, reads what the \
-       movements place"
-      padded (fun (_, (shape, ms), _, mask) ->
-        let u = moved (shape, ms) in
-        let rs = ranges (concrete u) in
-        let read = mops (Ops.index u rs) in
-        let masked =
-          Ops.where (pad_condition rs mask) read (Ops.float ~dtype:Float32 0.)
-        in
-        let memory = [ (1, iota (size shape)) ] in
-        equal (list Dtypes.const) (tensor_values memory u)
-          (Interpreter.eval_over ~buffers:memory rs masked));
+    test "a condition inside a dropped index's arithmetic masks the read"
+      (fun () ->
+        let x = stored [ 4 ] in
+        let r0 = range 8 0 and r1 = range 4 1 in
+        let condition = Ops.O.(r1 < Ops.int 1) in
+        let row = Ops.O.(Shape.valid r0 condition + Ops.int 1) in
+        equal uop
+          (Ops.where condition (Ops.index x [ r1 ]) (Ops.float 0.))
+          (mops (Ops.index (Shape.expand x (ints [ 8; 4 ])) [ row; r1 ])));
+    cases
+      ~id:(fun (name, _, _, _, _, dt) ->
+        Format.asprintf "%s, %a" name Dtype.pp dt)
+      "a store through a reshape of a gated index is gated" gated_stores
+      (fun (_, shape, view, idxs, at, dt) ->
+        let memory = Shape.param ~device:cpu ~shape:(ints shape) 1 dt in
+        let value = Ops.const ~dtype:dt (`Int Bigint.one) in
+        equal uop
+          (Shape.store (Ops.index memory [ at ]) value)
+          (mops
+             (Shape.store
+                (Ops.index (Shape.reshape memory (ints view)) idxs)
+                value)));
   ]
 
 let pm_mops =
@@ -352,7 +378,7 @@ let pm_mops =
       ]
     @ pads)
 
-(* move_index and pm_mops_in *)
+(* mop_index and pm_mops_in *)
 
 let one_movement =
   let open Gen in
@@ -368,18 +394,21 @@ let moves_as_apply_movement_op (shape, m) =
   cover "a shrink" (is_shrink m);
   cover "a permute" (is_permute m);
   cover "a pad" (is_pad m);
-  let rs = ranges (concrete (Shape.mop (stored shape) m)) in
-  equal (list uop)
-    (Indexing.apply_movement_op (ints shape) m rs)
-    (Prepare.move_index (ints shape) m rs)
+  let x = stored shape in
+  let u = Shape.mop x m in
+  let rs = ranges (concrete u) in
+  assume (u != x);
+  equal (option uop)
+    (Some (Ops.index x (Indexing.apply_movement_op (ints shape) m rs)))
+    (Prepare.mop_index (Ops.index u rs))
 
-let move_index =
-  group "move_index"
+let mop_index =
+  group "mop_index"
     [
       (* Each kind is drawn at 1/5: at 300 cases a run misses one at 0.8^300,
-         1e-29. *)
+         1e-29. One movement of plain ranges drops no condition. *)
       prop ~count:300
-        "is Indexing.apply_movement_op on indices that load nothing"
+        "is the index Indexing.apply_movement_op gives, through one movement"
         one_movement moves_as_apply_movement_op;
     ]
 
@@ -540,6 +569,7 @@ let programs =
     "assign_shrunk_self";
     "assign_to_disk";
     "assign_to_disk_1";
+    "assign_to_disk_2";
     "assign_to_function_output";
     "assign_twice";
     "attention";
@@ -645,7 +675,8 @@ let storage u =
   List.filter_map
     (fun n ->
       match (Ops.op n, Ops.arg n) with
-      | (Param | Buffer | Alloc), Param p when p.addrspace <> Alu -> Some (n, p)
+      | (Param | Extern | Buffer | Alloc), Param p when p.addrspace <> Alu ->
+          Some (n, p)
       | _ -> None)
     (Ops.toposort ~calls:Enter u)
 
@@ -676,9 +707,11 @@ let writes_kept name pass =
         (into_given (Tensors.writes ~buffers (pass name))))
 
 (* Programs Tensors does not run: a call of a kernel or of a compiled schedule,
-   and a symbolic shape. *)
+   and a symbolic shape; and one whose second output reads new storage before
+   anything is stored there, so that it has no value to keep. *)
 let unevaluated =
   [
+    "alias_of_placed";
     "custom_kernel";
     "precompiled_function";
     "precompiled_function_1";
@@ -796,12 +829,23 @@ let outputs =
           equal uop
             (Ops.sink [ Ops.after out [ Ops.store half value ] ])
             (prepare (Ops.sink [ Ops.store half (Ops.v Stage ~src:[ value ]) ])));
-      (* The store of the output into itself that is left is dropped. *)
-      test "an output that stores new storage takes the storage's place"
+      test "a value computed into new storage of other axes is placed there"
         (fun () ->
+          let square u = Shape.reshape u (ints [ 4; 4 ]) in
+          let scratch = Shape.alloc ~device:cpu (ints [ 4; 4 ]) Float32 in
+          let value = Ops.exp2 (square (input 1)) in
+          let computed = Ops.after scratch [ Ops.store scratch value ] in
+          let u =
+            prepare
+              (Ops.sink
+                 [ Ops.after out [ Ops.store out (Shape.flatten computed) ] ])
+          in
+          equal (list int) [] (made_sizes u);
+          equal (list uop) [ value ]
+            (List.map (fun s -> Ops.nth s 1) (nodes Store u)));
+      test "an output of a buffer's contents stores them" (fun () ->
           let fresh = Ops.new_buffer ~slot:5 cpu 16 Float32 in
-          equal uop (Ops.sink [ out ])
-            (prepare (Ops.sink [ Ops.store out fresh ])));
+          equal uop (stores fresh) (prepare (Ops.sink [ Ops.store out fresh ])));
     ]
 
 let copies_of_input_1 = List.init 16 (fun j -> (0, j, `Float (float_of_int j)))
@@ -830,6 +874,32 @@ let inline_calls =
           in
           rejects (fun () ->
               prepare (Ops.sink [ Ops.call body [ out; input 1 ] ])));
+      (* New storage holds the input's values, the call stores others through a
+         view of its first parameter, and the output reads what that leaves. *)
+      cases ~id:fst
+        "what an inline call stores through a view of new storage is read there"
+        [
+          ("a part", fun u -> Shape.shrink u [ Some (Int 4, Int 8) ]);
+          ("a flip", fun u -> Shape.flip u [ 0 ]);
+        ]
+        (fun (_, view) ->
+          let scratch = Shape.alloc ~device:cpu [ Int 16 ] Float32 in
+          let filled =
+            Ops.after scratch [ Ops.store scratch Ops.O.(input 1 + float 100.) ]
+          in
+          let body =
+            Ops.sink [ Ops.store (view (input 0)) (view (Ops.neg (input 1))) ]
+          in
+          let written =
+            Ops.after filled [ Ops.call body [ filled; input 1 ] ]
+          in
+          let sink = stores written in
+          let buffers =
+            [ (1, Array.init 16 (fun j -> `Float (float_of_int j))) ]
+          in
+          equal writes
+            (Tensors.writes ~buffers sink)
+            (Tensors.writes ~buffers (prepare sink)));
       (* Two calls of one body inlined: the body's storage, slot 7, is storage
          of its own in each. *)
       test "an inline body's own storage is renamed" (fun () ->
@@ -947,8 +1017,13 @@ let calls_on_their_own =
   in
   let runs =
     [
-      ("the first four, as they are", first_four, first_four);
-      ("the first row, as it is", row 0, row 0);
+      ("the first four, as the storage", first_four, a);
+      ( "the first row, as the storage in rows",
+        row 0,
+        Shape.reshape a (ints [ 2; 4 ]) );
+      ( "the first four in two rows, as the storage",
+        Shape.reshape first_four (ints [ 2; 2 ]),
+        a );
       ("the last four, as they are", last_four, last_four);
       ( "the second row viewed flat, as the last four",
         Shape.reshape (row 1) [ Int 4 ],
@@ -963,23 +1038,30 @@ let calls_on_their_own =
     [
       cases
         ~id:(fun (kind, (run, _, _)) -> call_name kind ^ ", " ^ run)
-        "a run of storage, wherever it starts, is taken as one shrink of the \
-         storage"
+        "a run of storage is taken as the storage, from its start, or as one \
+         shrink of it"
         rows
         (fun (kind, (_, view, run)) ->
           equal (list uop) [ run; y ]
             (call_args (prepare (call kind [ view; y ]))));
       cases ~id:call_name
-        "a state of such a run is passed as the run of the state" call_kinds
-        (fun kind ->
+        "a state of a run from the storage's start is passed as the storage's"
+        call_kinds (fun kind ->
           let k = Ops.store first_four y in
           let arg = Ops.after first_four [ k ] in
           equal (list uop)
-            [
-              Shape.shrink (Ops.after a [ k ]) [ Some (Ops.Int 0, Ops.Int 4) ];
-              y;
-            ]
+            [ Ops.after a [ k ]; y ]
             (call_args (prepare (call kind [ arg; y ]))));
+      (* The elements of columns lie apart, from the storage's start or not. *)
+      cases ~id:call_name "columns of storage stay a view of it" call_kinds
+        (fun kind ->
+          let columns =
+            Shape.shrink
+              (Shape.reshape a (ints [ 2; 4 ]))
+              [ None; Some (Int 0, Int 2) ]
+          in
+          equal (list uop) [ columns; y ]
+            (call_args (prepare (call kind [ columns; y ]))));
       (* The precompiled call's parameters start on 16 bytes, its argument 4
          bytes past. *)
       test
@@ -988,6 +1070,27 @@ let calls_on_their_own =
           let buf = Shape.alloc ~device:cpu [ Int 4 ] Float32 in
           let copied = Ops.after buf [ Ops.store buf off ] in
           let u = prepare (call `Precompiled [ y; off ]) in
+          equal (list uop) [ y; copied ]
+            (call_args (Uops.numbered_like copied u)));
+      (* Copied whole, the storage would be eight floats. *)
+      cases
+        "a run the call only reads, off its parameter's start, is stored alone \
+         into new storage"
+        ~id:(fun (name, _) -> name)
+        [
+          ("from the storage's start", (0, [ 4 ]));
+          ("from inside the storage", (4, [ 4 ]));
+          ("in rows", (0, [ 2; 2 ]));
+        ]
+        (fun (_, (first, shape)) ->
+          let off =
+            Shape.param ~phase:4 ~device:cpu ~shape:[ Int 8 ] 2 Float32
+          in
+          let run = Shape.shrink off [ Some (Int first, Int (first + 4)) ] in
+          let buf = Shape.alloc ~device:cpu [ Int 4 ] Float32 in
+          let copied = Ops.after buf [ Ops.store buf run ] in
+          let arg = Shape.reshape run (ints shape) in
+          let u = prepare (call `Precompiled [ y; arg ]) in
           equal (list uop) [ y; copied ]
             (call_args (Uops.numbered_like copied u)));
       (* A kernel's placeholder starts where its argument does. *)
@@ -1028,16 +1131,12 @@ let broadcast_stores =
       ( "its bitcast",
         into (Ops.bitcast (wide row) Int32) (Ops.bitcast y Int32),
         "of shape (4, 4)" );
-      ("its detach", into (Ops.v Detach ~src:[ wide row ]) y, "of shape (4, 4)");
       ( "a gated store",
         into ~gate:(Ops.bool true) (wide row) y,
         "of shape (4, 4)" );
       ("a broadcast of a state", into (wide state) y, "of shape (4, 4)");
       ( "a state of a broadcast",
         into (Ops.after (wide row) [ Ops.store row other ]) y,
-        "of shape (4, 4)" );
-      ( "its gradient marker",
-        into (Ops.v Contiguous_backward ~src:[ wide row ]) y,
         "of shape (4, 4)" );
       ( "an index of the first axis of a broadcast",
         into (Ops.index deep [ Ops.int 1 ]) y,
@@ -1175,12 +1274,6 @@ let from_the_leaves =
                 prepare (reduced_into scalar_out (Shape.rop part Add [ 0 ])))
           in
           equal (list uop) [] (nodes Alloc u));
-      test "a detach and a gradient marker are their source" (fun () ->
-          let value = Ops.exp2 (input 1) in
-          let marked =
-            Ops.v Contiguous_backward ~src:[ Ops.v Detach ~src:[ value ] ]
-          in
-          equal uop (stores value) (prepare (stores marked)));
       cases ~id:fst
         "the items a sink lists lose the movements, indices and bitcasts \
          around them"
@@ -1213,6 +1306,34 @@ let from_the_leaves =
                (option (Testable.make ~pp:Ops.pp_device ~equal:String.equal)))
             [ Some "CPU:2" ]
             (List.map Ops.device (nodes Alloc u)));
+      (* The copy needs no storage of its own. *)
+      cases ~id:fst
+        "a copy stored into a run of storage on its device is stored there"
+        [
+          ("a part", Shape.shrink out [ Some (Int 4, Int 8) ]);
+          ( "a part with an axis of one moved",
+            Shape.permute
+              (Shape.reshape
+                 (Shape.shrink out [ Some (Int 4, Int 8) ])
+                 (ints [ 1; 4 ]))
+              [ 1; 0 ] );
+          ( "a part of its bytes",
+            Shape.shrink (Ops.bitcast out Uint8) [ Some (Int 4, Int 8) ] );
+        ]
+        (fun (_, part) ->
+          let there =
+            Shape.param ~device:"CPU:1" ~shape:(Shape.shape part) 1
+              (Ops.dtype part)
+          in
+          let copied = Ops.copy_to_device there cpu in
+          let u =
+            prepare (Ops.sink [ Ops.after out [ Ops.store part copied ] ])
+          in
+          let devices =
+            List.map (fun n -> Option.get (Ops.device n)) (nodes Alloc u)
+          in
+          equal (list string) []
+            (List.filter (fun d -> String.equal d cpu) devices));
       test "a materialisation of storage is the storage" (fun () ->
           equal uop
             (stores (input 1))
@@ -1228,6 +1349,36 @@ let from_the_leaves =
           equal uop
             (stores (Ops.bitcast v Float32))
             (prepare (Ops.sink [ Ops.store (Ops.bitcast out Int32) v ])));
+      (* Every other word's bytes, four to a row: no run of the storage. *)
+      test
+        "a store into reshaped bytes of separate elements stores the elements"
+        (fun () ->
+          let words = Shape.param ~device:cpu ~shape:[ Int 4 ] 0 Uint32 in
+          let bytes = Shape.param ~device:cpu ~shape:(ints [ 2; 4 ]) 1 Uint8 in
+          let odd =
+            Shape.reshape
+              (Shape.shrink
+                 (Shape.reshape words (ints [ 2; 2 ]))
+                 [ None; Some (Int 1, Int 2) ])
+              [ Int 2 ]
+          in
+          let into_bytes =
+            Shape.reshape (Ops.bitcast odd Uint8) (ints [ 2; 4 ])
+          in
+          let word n = `Int (Bigint.of_int n) in
+          let buffers =
+            [
+              (0, Array.make 4 (word 0));
+              (1, Array.init 8 (fun j -> word (0xA0 + j)));
+            ]
+          in
+          let u =
+            prepare
+              (Ops.sink [ Ops.after words [ Ops.store into_bytes bytes ] ])
+          in
+          equal writes
+            [ (0, 1, word 0xA3A2A1A0); (0, 3, word 0xA7A6A5A4) ]
+            (Tensors.writes ~buffers u));
       (* Bytes 2 to 5 of two words: the second half of the first and the first
          half of the second. Words are little-endian, 0x01020304 is bytes 04 03
          02 01. *)
@@ -1411,6 +1562,11 @@ let contiguous_views =
     case "an expand repeats" None
       (Shape.expand (Shape.reshape b (ints [ 1; 32 ])) (ints [ 2; 32 ]));
     case "a pad adds elements" None (Shape.pad b [ Some (Int 1, Int 0) ]);
+    (let rows = Shape.expand (stored [ 4 ]) (ints [ 2; 4 ]) in
+     case "a row of padding holds no element" None
+       (Shape.shrink
+          (Shape.pad rows [ Some (Int 0, Int 1); None ])
+          [ Some (Int 2, Int 3); None ]));
     case "a bitcast to bytes is a view of the storage" (Some (b, Int 0)) bytes;
     case "an element is a view at its offset"
       (Some (b, Int 11))
@@ -1476,9 +1632,15 @@ let contiguous_views =
        Ops.variable "rows" (`Int (Bigint.of_int 1)) (`Int (Bigint.of_int 2))
      in
      let m = Shape.reshape (flat 6) (ints [ 3; 2 ]) in
-     case "a view of a symbolic size is no view" None
+     case "a run of rows of a symbolic number is not found" None
        (Shape.shrink m
           [ Some (Int 1, Sym Ops.O.(int 1 + rows)); Some (Int 0, Int 2) ]));
+    (let n =
+       Ops.variable "n" (`Int (Bigint.of_int 1)) (`Int (Bigint.of_int 4))
+     in
+     case "a run of a symbolic size along one axis is found"
+       (Some (b, Int 2))
+       (Shape.shrink b [ Some (Int 2, Sym Ops.O.(int 2 + n)) ]));
     case "two permutes that cancel are a view"
       (Some (b, Int 0))
       (Shape.permute (Shape.permute x [ 1; 0 ]) [ 1; 0 ]);
@@ -1648,7 +1810,7 @@ let () =
     (run "Tolk.Prepare"
        [
          pm_mops;
-         move_index;
+         mop_index;
          pm_mops_in;
          expand_bitcast;
          goldens;

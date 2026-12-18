@@ -1,9 +1,10 @@
 0 Ops.CONST dtypes.weakint [] 3
-1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
-2 Ops.PARAM dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, device="CPU:1")
+1 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
+2 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, device="CPU:1")
 3 Ops.CONST dtypes.weakfloat [] 1.0
 4 Ops.ADD dtypes.f32 [2, 3]
-5 Ops.STORE dtypes.void [1, 4]
-6 Ops.AFTER dtypes.f32 [1, 5]
-7 Ops.SINK dtypes.void [6]
+5 Ops.COPY dtypes.f32 [4] "CPU"
+6 Ops.STORE dtypes.void [1, 5]
+7 Ops.AFTER dtypes.f32 [1, 6]
+8 Ops.SINK dtypes.void [7]
 

@@ -30,11 +30,8 @@ let forward_call_outputs sink =
     if op st <> Op.Store || (item != st && nth item 0 != nth st 0) then item
     else
       let target = nth st 0 and value = nth st 1 in
-      let rec before_effects s =
-        if op s = Op.After then before_effects (nth s 0) else s
-      in
-      let src = before_effects value in
-      let base = storage_base src in
+      let src = without_after value in
+      let base = storage_base src and out = storage_base target in
       if item != st && op base <> Op.Alloc then item
       else
         (* Forward the allocation, not just one view of it, so saved values and
@@ -44,17 +41,18 @@ let forward_call_outputs sink =
           if
             Tbl.mem placed key
             || (not (op src = Op.Stage || has_buffer_identity target))
-            || reaches value (storage_base target)
+            || reaches value out
           then None
           else if
             op base = Op.Alloc
-            && has_buffer_identity src
-            && max_numel base = max_numel (storage_base target)
-          then Some (storage_base target)
+            && has_buffer_identity ~after_ok:true src
+            && Sint.equal (numel base) (numel out)
+          then
+            Some
+              (if equal_shape (shape base) (shape out) then out
+               else reshape out (shape base))
           else if op src = Op.Stage then
             Some (after target [ store target (nth src 0) ])
-          else if op src = Op.Buffer && has_buffer_identity src then
-            Some target
           else None
         in
         match placement with
@@ -81,126 +79,170 @@ let rec walk_mop u =
 
 (* Movements on an index *)
 
+(* The conditions the index [i] is valid under. The gates inside its arithmetic
+   are lifted out first: an element at an Invalid index is Invalid. *)
+let conditions i =
+  let inner = Nodes.to_list (backward_slice ~calls:Skip (get_idx i)) in
+  let i =
+    if List.exists is_invalid inner then
+      graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() i
+        (After_sources Shape.symbolic)
+    else i
+  in
+  split_uop (get_valid i) Op.And
+
+(* The conditions of [idxs] that [moved], the same index moved through a
+   movement, no longer holds. *)
+let dropped_conditions idxs moved =
+  let kept = bool true :: List.concat_map conditions moved in
+  dedup_nodes
+    (List.filter
+       (fun c -> not (List.memq c kept))
+       (List.concat_map conditions idxs))
+
 (* A load from a storage state in an index, as a gather's index is once ranged,
    is opaque to index arithmetic, which needs only its bounds: each is held as a
    parameter of its bounds while the index moves. Rewritten in place, the load
    would have the stores its state is ordered after rebuilt, a second definition
    of the storage. *)
 let move_index ?memo in_shape m idxs =
+  let moved idxs = Indexing.apply_movement_op ?memo in_shape m idxs in
   let load u =
     op u = Op.Index && shape_opt u = Some [] && op (base (nth u 0)) = Op.After
   in
-  match
-    List.filter load
-      (toposort ~calls:Skip ~gate:(fun u -> op u <> Op.After) (sink idxs))
-  with
-  | [] -> Indexing.apply_movement_op ?memo in_shape m idxs
-  | loads ->
-      let held =
-        List.mapi
-          (fun i u ->
-            ( u,
-              param
-                ~vmin_vmax:(vmin u, vmax u)
-                ~addrspace:Dtype.Alu (-2 - i) (dtype u) ))
-          loads
-      in
-      let moved =
-        Indexing.apply_movement_op ?memo in_shape m
-          (src (substitute ~calls:Skip ~pass:Fixed_point (sink idxs) held))
-      in
-      src
-        (substitute ~calls:Skip ~pass:Fixed_point (sink moved)
-           (List.map (fun (u, p) -> (p, u)) held))
+  if List.for_all (fun i -> is_literal i && not (is_invalid i)) idxs then
+    (moved idxs, [])
+  else
+    let nodes =
+      toposort ~calls:Skip ~gate:(fun u -> op u <> Op.After) (sink idxs)
+    in
+    let move idxs =
+      let moved = moved idxs in
+      ( moved,
+        if List.exists is_invalid nodes then dropped_conditions idxs moved
+        else [] )
+    in
+    match List.filter load nodes with
+    | [] -> move idxs
+    | loads ->
+        let hold i u =
+          ( u,
+            param
+              ~vmin_vmax:(vmin u, vmax u)
+              ~addrspace:Dtype.Alu (-2 - i) (dtype u) )
+        in
+        let held = List.mapi hold loads in
+        let replaced subs us =
+          src (substitute ~calls:Skip ~pass:Fixed_point (sink us) subs)
+        in
+        let moved, dropped = move (replaced held idxs) in
+        let restored = replaced (List.map (fun (u, p) -> (p, u)) held) in
+        (restored moved, restored dropped)
 
-let mop_index ?memo r idx =
-  let idxs = List.tl (src idx) and s = shape (nth r 0) in
-  let n = List.length idxs in
-  if n = ndim r then Some (index (nth r 0) (move_index ?memo s (marg r) idxs))
+(* [x] where [conditions] hold, else a literal 0, which the rules of a store
+   through a selection match. *)
+let mask conditions x =
+  match conditions with
+  | [] -> x
+  | c :: cs ->
+      let zero = const ~dtype:(Dtype.weak (dtype x)) (`Int Bigint.zero) in
+      where (uprod c cs) x zero
+
+(* What [n] indices of the movement [r] index: the axes of its source they
+   address, and the movement on those axes. Indices of a reshape's leading axes
+   are indices of its source's, where the reshape leaves the trailing axes
+   alone. *)
+let indexed_axes r n =
+  let x = nth r 0 in
+  if n = ndim r then Some (shape x, marg r)
   else if op r <> Op.Reshape then None
   else
     let rest = List.drop n (shape r) in
-    let src_prefix = List.length s - List.length rest in
-    if src_prefix < 0 || not (equal_shape (List.drop src_prefix s) rest) then
-      None
-    else if src_prefix = 0 then Some (nth r 0)
-    else
-      let reshape = Reshape (List.take n (shape r)) in
-      let ret =
-        index (nth r 0)
-          (move_index ?memo (List.take src_prefix s) reshape idxs)
-      in
-      if equal_shape (shape ret) (shape idx) then Some ret else None
+    let lead = ndim x - List.length rest in
+    if lead < 0 || not (equal_shape (List.drop lead (shape x)) rest) then None
+    else Some (List.take lead (shape x), Reshape (List.take n (shape r)))
 
-(* The movement rules, with [index ctx] for an index of a movement. *)
-let mops index =
-  let movement = Upat.v ~op:Op.Set.movement ~name:"r" () in
+let mop_index ?memo idx =
+  let r = nth idx 0 and idxs = List.tl (src idx) in
+  let x = nth r 0 and n = List.length idxs in
+  let move (in_shape, m) =
+    let moved, dropped = move_index ?memo in_shape m idxs in
+    let ret = index x moved in
+    if n <> ndim r && not (equal_shape (shape ret) (shape idx)) then None
+    else Some (mask dropped ret)
+  in
+  Option.bind (indexed_axes r n) move
+
+let pm_views =
   let zero = Upat.O.int 0 in
-  Pattern_matcher.v
-    (fun () -> [
-      rule_ctx (Upat.f movement Op.Index ~allow_any_len:true ~name:"idx")
-        (fun ctx m -> index ctx (m "r") (m "idx"));
-      (* A store through a padded view gates the destination index, not its
-         loaded value. *)
-      rule
-        (Upat.store
-           (Upat.where (Upat.var "a")
-              (Upat.where (Upat.var "b") (Upat.var "dst") zero)
-              (Upat.var "pad"))
-           [ Upat.var "val" ])
-        (fun m ->
-          if not (is_invalid (m "pad")) then None
-          else
-            let gate = bitwise_and (m "a") (m "b") in
-            Some (store (where gate (m "dst") (int 0)) (m "val")));
-      rule
-        (Upat.store
-           (Upat.where (Upat.var "cond")
-              (Upat.index (Upat.var "buf") [ Upat.var "idx" ])
-              zero)
-           [ Upat.var "val" ])
-        (fun m ->
-          let idx = valid (m "idx") (m "cond") in
-          Some (store (Ops.index (m "buf") [ idx ]) (m "val")));
-      (* Movements and indices of storage move after the effects they are
-         ordered after. *)
-      rule
-        (Upat.after ~name:"a" ~allow_any_len:true
-           (Upat.v
-              ~op:(Op.Set.union Op.Set.movement (ops [ Op.Index ]))
-              ~name:"r" ())
-           [])
-        (fun m ->
-          let r = m "r" and a = m "a" in
-          if addrspace r = Some Dtype.Alu then None
-          else
-            let a = replace a ~src:(nth r 0 :: List.tl (src a)) in
-            Some (v (op r) ~src:(a :: List.tl (src r)) ~arg:(arg r)));
-      (* An index of a value keeps the value's after outside it. *)
-      rule
-        (Upat.op Op.Index ~allow_any_len:true ~name:"x"
-           ~src:[ Upat.op Op.After ~allow_any_len:true ~name:"a" ])
-        (fun m ->
-          let a = m "a" and x = m "x" in
-          if addrspace a <> Some Dtype.Alu then None
-          else
-            Some (after (Ops.index (nth a 0) (List.tl (src x))) (List.tl (src a))));
-      rule (Upat.end_ ~name:"a" ~allow_any_len:true movement []) (fun m ->
-          let a = m "a" in
-          Some (replace a ~src:(nth (m "r") 0 :: List.tl (src a))));
-    ])
+  Pattern_matcher.v (fun () ->
+      [
+        (* A store through a padded view gates the destination index, not its
+           loaded value. *)
+        rule
+          (Upat.store
+             (Upat.where (Upat.var "a")
+                (Upat.where (Upat.var "b") (Upat.var "dst") zero)
+                (Upat.var "pad"))
+             [ Upat.var "val" ])
+          (fun m ->
+            if not (is_invalid (m "pad")) then None
+            else
+              let gate = bitwise_and (m "a") (m "b") in
+              Some (store (where gate (m "dst") (int 0)) (m "val")));
+        rule
+          (Upat.store
+             (Upat.where (Upat.var "cond")
+                (Upat.index (Upat.var "buf") [ Upat.var "idx" ])
+                zero)
+             [ Upat.var "val" ])
+          (fun m ->
+            let idx = valid (m "idx") (m "cond") in
+            Some (store (Ops.index (m "buf") [ idx ]) (m "val")));
+        (* Movements and indices of storage move after the effects they are
+           ordered after. *)
+        rule
+          (Upat.after ~name:"a" ~allow_any_len:true
+             (Upat.v
+                ~op:(Op.Set.union Op.Set.movement (ops [ Op.Index ]))
+                ~name:"r" ())
+             [])
+          (fun m ->
+            let r = m "r" and a = m "a" in
+            if addrspace r = Some Dtype.Alu then None
+            else
+              let a = replace a ~src:(nth r 0 :: List.tl (src a)) in
+              Some (v (op r) ~src:(a :: List.tl (src r)) ~arg:(arg r)));
+        (* An index of a value keeps the value's after outside it. *)
+        rule
+          (Upat.op Op.Index ~allow_any_len:true ~name:"x"
+             ~src:[ Upat.op Op.After ~allow_any_len:true ~name:"a" ])
+          (fun m ->
+            let a = m "a" and x = m "x" in
+            if addrspace a <> Some Dtype.Alu then None
+            else
+              Some
+                (after
+                   (Ops.index (nth a 0) (List.tl (src x)))
+                   (List.tl (src a))));
+      ])
 
-let pm_mops = mops (fun () r idx -> mop_index r idx)
+(* An index of a movement, moved to the movement's source. *)
+let index_moves move =
+  let movement = Upat.v ~op:Op.Set.movement ~name:"r" () in
+  Pattern_matcher.v (fun () ->
+      [
+        rule_ctx (Upat.f movement Op.Index ~allow_any_len:true ~name:"idx")
+          (fun ctx m -> move ctx (m "idx"));
+      ])
+
+let pm_mops =
+  Pattern_matcher.append pm_views (index_moves (fun () idx -> mop_index idx))
 
 let pm_mops_in memo_of =
-  mops (fun ctx r idx -> mop_index ~memo:(memo_of ctx) r idx)
-
-(* In a tensor graph, an index with a shape is a gather's, which would multiply
-   its shape if it moved through the movement: the gather is left whole. *)
-let tensor_mop () r idx =
-  if Indexing.is_gather idx then None else mop_index r idx
-
-let pm_tensor_mops = mops tensor_mop
+  Pattern_matcher.append
+    (Pattern_matcher.with_ctx pm_views)
+    (index_moves (fun ctx idx -> mop_index ~memo:(memo_of ctx) idx))
 
 (* Cleanups *)
 
@@ -231,8 +273,7 @@ let rec broadcast u =
         && not (Sint.equal t (Int 1) || Sint.equal t (Int 0))
       in
       List.exists2 stretched (ones @ from) to_ || broadcast (nth u 0)
-  | Op.Index | Op.Bitcast | Op.After | Op.Detach | Op.Contiguous_backward ->
-      broadcast (nth u 0)
+  | Op.Index | Op.Bitcast | Op.After -> broadcast (nth u 0)
   | o when Op.Set.mem o Op.Set.movement -> broadcast (nth u 0)
   | _ -> false
 
@@ -521,7 +562,7 @@ let rec contiguous_view u =
          at its least value. A variable has a name, and an unbound one leaves
          the index symbolic. *)
       let scalar u =
-        op u = Op.Param
+        (op u = Op.Param || op u = Op.Extern)
         && addrspace u = Some Dtype.Alu
         && (param_arg_of u).name = None
       in
@@ -562,6 +603,13 @@ let rec contiguous_view u =
           else Some (b, first)
       | Int offset when op b <> Op.Bitcast -> Some (b, Int offset)
       | Int offset -> of_source ~cut:(Some (b, Int offset)) (Int offset)
+
+(* [x] broadcast to [s], the elements a store into a target of [s] writes. *)
+let expand_to x s =
+  if equal_shape (shape x) s then x
+  else
+    let ones = List.init (List.length s - ndim x) (fun _ -> Int 1) in
+    expand (reshape x (ones @ shape x)) s
 
 (* A run of [n] elements of the bitcast [bc] from [first] that starts or ends
    inside an element of [bc]'s source: a store of [x] into it stores the
@@ -609,16 +657,8 @@ let store_into_run dst x =
     let n b =
       Sint.(numel dst * Int (element_size dst) // Int (element_size b))
     in
-    (* The value's elements, broadcast to the target's, as [b]'s type. *)
-    let value b =
-      let x =
-        if equal_shape (shape x) (shape dst) then x
-        else
-          let ones = List.init (ndim dst - ndim x) (fun _ -> Int 1) in
-          expand (reshape x (ones @ shape x)) (shape dst)
-      in
-      bitcast (flatten x) (dtype b)
-    in
+    (* The value's elements, one for each of the target's, as [b]'s type. *)
+    let value b = bitcast (flatten (expand_to x (shape dst))) (dtype b) in
     (* A bitcast left once the outermost moves to the value. *)
     let left = if op dst = Op.Bitcast then nth dst 0 else dst in
     let refused () =
@@ -644,17 +684,15 @@ let store_into_run dst x =
         | Sym _ -> refused ())
     | _ -> refused ()
 
-(* Whether [u] is storage, or a run of its elements ({!contiguous_view}) that
-   shrinks and reshapes view: a copy kernel then indexes the storage at its
-   range plus the run's first element, which {!Schedule} lowers to a copy. *)
-let rec storage_run u =
+(* Whether a copy stored into [u] lands in place: [u] is storage, or views a run
+   of its elements at a constant start, which {!Schedule} lowers to a copy. *)
+let takes_copy u =
   has_buffer_identity ~after_ok:true u
-  ||
-  match op u with
-  | Op.Shrink | Op.Reshape ->
-      storage_run (nth u 0)
-      && (match contiguous_view u with Some (_, Int _) -> true | _ -> false)
-  | _ -> false
+  || List.for_all (function Int _ -> true | Sym _ -> false) (shape u)
+     &&
+     match contiguous_view u with
+     | Some (b, Int _) -> has_buffer_identity ~after_ok:true b
+     | _ -> false
 
 (* Arguments of calls compiled on their own *)
 
@@ -667,8 +705,8 @@ let rec views_storage a =
   has_buffer_identity ~after_ok:true a
   || (Op.Set.mem (op a) viewing && views_storage (nth a 0))
 
-(* [a] as one shrink of storage, or of a state of it, where its elements are
-   a run of the storage's, of its type ({!contiguous_view}), through any
+(* [a] as one shrink of storage, or of a state of it, where its elements are a
+   run of the storage's, of its type ({!contiguous_view}), through any
    movements: the form a call takes as it is ({!Shape.run_of_storage}). *)
 let as_run a =
   if
@@ -681,8 +719,7 @@ let as_run a =
     | Some (b, first)
       when has_buffer_identity ~after_ok:true b
            && Dtype.equal (dtype b) (dtype a) ->
-        let run = shrink (flatten b) [ Some (first, Sint.(first + numel a)) ] in
-        reshape run (shape a)
+        shrink (flatten b) [ Some (first, Sint.(first + numel a)) ]
     | _ -> a
 
 (* Whether [u] moves with a serial loop: a range it varies with is one. *)
@@ -691,33 +728,49 @@ let moves_with_loop u =
     (fun r -> Axis_type.equal (axis_type r) Axis_type.Loop)
     (Nodes.to_list (ranges u))
 
-(* Storage, or a state of it, that a call only reads outside loops, and that
-   starts elsewhere than its parameter assumes, stored into new storage, which
-   starts on a 16-byte boundary: rune's jit makes storage at its inputs' phases,
-   and a kernel's placeholder takes the boundary. Storage the call also writes
-   stays: {!Schedule} copies it, in the loop where the call runs in one, and a
-   copy made here would be made once. *)
-let copy_off_start c ~written ~starts i a =
-  let reads =
+(* Whether the shrink [u] keeps the start of each axis. *)
+let from_start u =
+  match marg u with
+  | Shrink bounds ->
+      List.for_all (fun (start, _) -> Sint.equal start (Int 0)) bounds
+  | _ -> false
+
+(* Whether the call [c] only reads its argument [i], the run [a] of storage,
+   outside loops, and [a] starts elsewhere than its parameter assumes, where new
+   storage, on a 16-byte boundary, starts as it does: rune's jit makes storage
+   at its inputs' phases, and a kernel's placeholder takes the boundary. Storage
+   the call also writes is not such an argument: {!Schedule} copies it, in the
+   loop where the call runs in one, and a copy made here would be made once. *)
+let reads_off_start c ~written ~starts i a =
+  let only_reads =
     match written with Some w -> not (List.mem i w) | None -> false
   in
-  if not reads then a
-  else
-    match List.assoc_opt i (Lazy.force starts) with
-    | Some param
-      when (not (moves_with_loop a))
-           && has_buffer_identity ~after_ok:true a
-           && (not (fits_start ~param (storage_phase a)))
-           && fits_start ~param allocated_start
-           && not (reads_storage_written c i) ->
-        let buf = alloc ?device:(device a) (shape a) (dtype a) in
-        after buf [ store buf a ]
-    | _ -> a
+  only_reads
+  &&
+  match List.assoc_opt i (Lazy.force starts) with
+  | None -> false
+  | Some param ->
+      (not (moves_with_loop a))
+      && (not (fits_start ~param (storage_phase a)))
+      && fits_start ~param allocated_start
+      && not (reads_storage_written c i)
 
-(* A call compiled on its own takes flat storage at each argument
-   ({!Indexing.run_rangeify}): a run of storage through movements is one
-   shrink of it, and storage it only reads off its parameter's start is
-   copied. *)
+(* What the call [c], compiled on its own, takes for its argument [i], [a],
+   where [a] is a run of storage's elements: a copy of the run in new storage,
+   where the storage's start does not suit the parameter; the storage, where the
+   run is its leading elements, which the call finds there by its parameter's
+   shape; else one shrink of the storage. Any other argument stays, for
+   {!Indexing.run_rangeify} to store whole. *)
+let call_argument c ~written ~starts i a =
+  let a = as_run a in
+  let of_storage = has_buffer_identity ~after_ok:true a in
+  if not (of_storage || run_of_storage a) then a
+  else if reads_off_start c ~written ~starts i a then
+    let buf = alloc ?device:(device a) (shape a) (dtype a) in
+    after buf [ store buf a ]
+  else if (not of_storage) && from_start a then nth a 0
+  else a
+
 let call_storage c =
   if is_inline_call c || not (Op.Set.mem (op (body c)) compiled_on_its_own) then
     None
@@ -725,9 +778,7 @@ let call_storage c =
     let args = List.tl (src c) in
     let written = Shape.written_params (body c) in
     let starts = lazy (Shape.param_starts (body c)) in
-    let args' =
-      List.mapi (fun i a -> copy_off_start c ~written ~starts i (as_run a)) args
-    in
+    let args' = List.mapi (call_argument c ~written ~starts) args in
     if List.for_all2 ( == ) args args' then None
     else Some (replace c ~src:(nth c 0 :: args'))
 
@@ -837,9 +888,6 @@ let earliest_rewrites =
          rule
            (Upat.op Op.Reduce ~name:"reduce" ~src:[ var "x" ])
            (fun m -> split_reduceop (m "reduce") (m "x"));
-         rule
-           (Upat.v ~op:(ops Op.[ Detach; Contiguous_backward ]) ~name:"x" ())
-           (fun m -> Some (nth (m "x") 0));
          (* Copies *)
          (* A copy to the device of its source is a no-op: a stage
             materialises on the same device. *)
@@ -862,7 +910,7 @@ let earliest_rewrites =
                 ])
            (fun m ->
              let dst = m "dst" in
-             if equal_device_of dst (m "cpy") && storage_run dst then
+             if equal_device_of dst (m "cpy") && takes_copy dst then
                Some (store dst (m "x"))
              else None);
          (* Any other copy stores into new call-local storage on its device. *)
@@ -911,6 +959,16 @@ let earliest_rewrites =
                   [ Upat.after ~name:"a1" (var "buf") [ buf_store_src ] ];
               ])
            (fun m -> Some (m "a1"));
+         (* A store into a reshape over a bitcast reshapes the value instead. *)
+         rule
+           (Upat.op Op.Store ~src:[ Upat.op Op.Reshape ~name:"dst"; var "src" ])
+           (fun m ->
+             let dst = m "dst" in
+             if op (base dst) <> Op.Bitcast then None
+             else
+               let view = nth dst 0 in
+               let value = expand_to (m "src") (shape dst) in
+               Some (store view (reshape value (shape view))));
          rule
            (Upat.op Op.Store ~src:[ var "dst"; var "src" ])
            (fun m -> store_into_run (m "dst") (m "src"));
@@ -966,7 +1024,7 @@ let earliest_rewrites =
 let is_storage u =
   match op u with
   | Op.Buffer | Op.Alloc -> true
-  | Op.Param -> addrspace u <> Some Dtype.Alu
+  | Op.Param | Op.Extern -> addrspace u <> Some Dtype.Alu
   | _ -> false
 
 let rec state_node u =
@@ -1281,8 +1339,8 @@ let sequence sink =
     | Some st ->
         let s = whole (storage_base st) in
         if not (is_storage s) then None
-        else if op s = Op.Param then (
-          let slot = (param_arg_of s).slot in
+        else if op s = Op.Param || op s = Op.Extern then (
+          let slot = (op s, (param_arg_of s).slot) in
           match Hashtbl.find_opt by_slot slot with
           | Some c -> Some c
           | None ->
@@ -1690,7 +1748,7 @@ let sequenced sink =
             before = pm_loop_calls;
             after =
               Pattern_matcher.concat
-                [ pm_tensor_mops; pm_inline_calls; pm_disk_copy ];
+                [ pm_views; pm_inline_calls; pm_disk_copy ];
           }))
 
 (* Loops of lanes, inlined
@@ -1897,4 +1955,4 @@ let inline_lanes ~cores sink =
 let prepare_rangeify ~cores sink =
   let tsink = inline_lanes ~cores (sequenced sink) in
   graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() tsink
-    (Before_sources (Pattern_matcher.append pm_tensor_mops earliest_rewrites))
+    (Before_sources (Pattern_matcher.append pm_views earliest_rewrites))

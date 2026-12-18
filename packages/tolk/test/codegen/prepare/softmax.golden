@@ -1,10 +1,10 @@
 0 Ops.CONST dtypes.weakint [] 32
-1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
+1 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
 2 Ops.CONST dtypes.weakint [] 4
 3 Ops.CONST dtypes.weakint [] 8
 4 Ops.STACK dtypes.weakint [2, 3]
 5 Ops.RESHAPE dtypes.f32 [1, 4]
-6 Ops.PARAM dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
+6 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
 7 Ops.RESHAPE dtypes.f32 [6, 4]
 8 Ops.CONST dtypes.weakint [] 1
 9 Ops.CONST dtypes.weakint [] 0
@@ -13,19 +13,18 @@
 12 Ops.REDUCE dtypes.f32 [11] (Ops.MAX, 1)
 13 Ops.STACK dtypes.weakint [2, 8]
 14 Ops.RESHAPE dtypes.f32 [12, 13]
-15 Ops.DETACH dtypes.f32 [14]
-16 Ops.CONST dtypes.weakfloat [] -1.0
-17 Ops.MUL dtypes.f32 [15, 16]
-18 Ops.ADD dtypes.f32 [7, 17]
-19 Ops.CONST dtypes.weakfloat [] 1.4426950408889634
-20 Ops.MUL dtypes.f32 [18, 19]
-21 Ops.EXP2 dtypes.f32 [20]
-22 Ops.PERMUTE dtypes.f32 [21, 10]
-23 Ops.REDUCE dtypes.f32 [22] (Ops.ADD, 1)
-24 Ops.RESHAPE dtypes.f32 [23, 13]
-25 Ops.RECIP dtypes.f32 [24]
-26 Ops.MUL dtypes.f32 [21, 25]
-27 Ops.STORE dtypes.void [5, 26]
-28 Ops.AFTER dtypes.f32 [5, 27]
-29 Ops.SINK dtypes.void [28]
+15 Ops.CONST dtypes.weakfloat [] -1.0
+16 Ops.MUL dtypes.f32 [14, 15]
+17 Ops.ADD dtypes.f32 [7, 16]
+18 Ops.CONST dtypes.weakfloat [] 1.4426950408889634
+19 Ops.MUL dtypes.f32 [17, 18]
+20 Ops.EXP2 dtypes.f32 [19]
+21 Ops.PERMUTE dtypes.f32 [20, 10]
+22 Ops.REDUCE dtypes.f32 [21] (Ops.ADD, 1)
+23 Ops.RESHAPE dtypes.f32 [22, 13]
+24 Ops.RECIP dtypes.f32 [23]
+25 Ops.MUL dtypes.f32 [20, 24]
+26 Ops.STORE dtypes.void [5, 25]
+27 Ops.AFTER dtypes.f32 [5, 26]
+28 Ops.SINK dtypes.void [27]
 

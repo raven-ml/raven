@@ -411,37 +411,16 @@ let vector_dtypes (ren : Renderer.t) =
     let emulated = Decomp_dtype.emulates ren in
     List.filter (fun dt -> not (emulated dt)) (Renderer.supported_dtypes ren)
 
-(* Whether the sizes of the movement [m] of a source of shape [s] are
-   symbolic: the nodes a moved index holds besides the index's own. *)
-let symbolic_sizes s m =
-  let sym = function Sym _ -> true | Int _ -> false in
-  List.exists sym s
-  ||
-  match m with
-  | Reshape out | Expand out -> List.exists sym out
-  | Pad b | Shrink b -> List.exists (fun (a, b) -> sym a || sym b) b
-  | Permute _ -> false
-
 (* [x]'s element at the lane [idx], the index moved through [x]'s movements to
-   the storage or value they view, as the movement rules would move it. The
-   index starts as constants, so it holds a load only once a symbolic size puts
-   one in it. Until then it moves without {!Prepare.move_index}'s search for
-   loads. *)
+   the storage or value they view, as the movement rules would move it. A lane
+   that a movement masks is left to those rules below the mask. *)
 let index_lane memo x idx =
-  let rec go sized x idx =
-    if
-      Op.Set.mem (op x) Op.Set.movement
-      && List.compare_lengths idx (shape x) = 0
-    then
-      let src = nth x 0 and m = marg x in
-      let sized = sized || symbolic_sizes (shape src) m in
-      let move =
-        if sized then Prepare.move_index else Indexing.apply_movement_op
-      in
-      go sized src (move ~memo (shape src) m idx)
-    else index x idx
+  let rec go u =
+    if op u = Op.Index && Op.Set.mem (op (nth u 0)) Op.Set.movement then
+      Option.fold ~none:u ~some:go (Prepare.mop_index ~memo u)
+    else u
   in
-  go false x (List.map int idx)
+  go (index x (List.map int idx))
 
 (* Elementwise operations, loads and stores of vectors compute each lane apart,
    except an elementwise operation on the [vectors] types of several distinct
@@ -1120,7 +1099,8 @@ let slicer ~lanes ~bitcasts =
   let view u =
     Op.Set.mem (op u) (ops [ Op.Reshape; Op.Expand; Op.Permute; Op.Shrink ])
     && known (shape u)
-    && not (symbolic_sizes (shape (nth u 0)) (marg u))
+    && known (shape (nth u 0))
+    && match marg u with Shrink b -> known (List.map fst b) | _ -> true
   in
   let moves = Indexing.memo () in
   (* [x]'s element at the index [idx], under [x]'s views. *)

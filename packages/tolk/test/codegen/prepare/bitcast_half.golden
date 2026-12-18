@@ -1,7 +1,7 @@
 0 Ops.CONST dtypes.weakint [] 16
-1 Ops.PARAM dtypes.f16 [0] ParamArg(slot=0, dtype=dtypes.f16, device="CPU")
+1 Ops.EXTERN dtypes.f16 [0] ParamArg(slot=0, dtype=dtypes.f16, device="CPU")
 2 Ops.CONST dtypes.weakint [] 8
-3 Ops.PARAM dtypes.f32 [2] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
+3 Ops.EXTERN dtypes.f32 [2] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
 4 Ops.BITCAST dtypes.f16 [3] dtypes.f16
 5 Ops.CONST dtypes.weakfloat [] 1.0
 6 Ops.ADD dtypes.f16 [4, 5]

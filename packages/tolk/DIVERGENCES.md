@@ -1780,14 +1780,12 @@ view of any value, as `uop/ops.py` `UOp.contiguous_view` does.
   shapes, then the rest of the source's), which no tinygrad pass puts in a
   tensor graph; `schedule/indexing.py@c22edff` `pm_generate_realize_map` and its
   rules, `data_srcs`, `pm_apply_rangeify` and `run_rangeify`'s consumer
-  ranges; `codegen/prepare.py` `_mop_index`, `pm_mops` and
-  `prepare_rangeify`.
+  ranges; `codegen/prepare.py` `_mop_index`.
 - **tolk:** `Indexing.storage`, `Indexing.is_gather`,
   `Indexing.realize_gathered`, `Indexing.data_srcs`, `Indexing.convert_gather`
   and its rule in `Indexing.pm_apply_rangeify`, and
   `Indexing.assign_ranges`'s consumer ranges of a gather;
-  `Prepare.move_index`, `Prepare.mops` and `Prepare.pm_tensor_mops`;
-  `Codegen.index_lane`.
+  `Prepare.mop_index`; `Codegen.index_lane`.
 - **Differs:** an `INDEX` whose one index source has axes, `INDEX(x, L)`,
   reads `x` at the row each element of `L` holds, and its shape is `L`'s
   followed by the rest of `x`'s. The scheduler takes it as a load:
@@ -1799,8 +1797,6 @@ view of any value, as `uop/ops.py` `UOp.contiguous_view` does.
   - an index that loads from a storage state moves through a movement with
     each load held as a parameter of its bounds, so the index's
     simplification does not rebuild the stores the state is ordered after;
-  - in the tensor graph, prepare's movement rules leave the gather whole;
-    `pm_mops`, which kernels use with vector indices, is tinygrad's;
   - refused: a gather by several indices.
   The index is in range: rune clamps it and selects `0` where it was not.
 - **Reason:** (b): rune's gather (`Lower_bits.take`, which `Lower_index.gather`
@@ -5302,24 +5298,12 @@ its rule, its reason and its pins.
   system under Windows, whose functions follow a convention of their own`. On
   windows-2025 CI, `CG › calls in a kernel`.
 
-## D179. An index of a reshape's added leading axes is its source
+## D179. Withdrawn
 
-- **tinygrad:** `codegen/prepare.py` `_mop_index`, whose shortcut for a
-  reshape whose added leading axes are indexed whole tinygrad 8b4d8c026
-  deleted as dead code.
-- **tolk:** `Prepare.mop_index`.
-- **Differs:** an index of a reshape that adds leading axes, by indices of
-  those axes alone, is the reshape's source, where tinygrad makes it an index
-  of the source by nothing.
-- **Reason:** (b). rune's lowerings index such reshapes (`Compile`'s reads at
-  an offset, `Lower_index`, `Lower_linalg`), which tinygrad's tensor graphs
-  never build: rangeify leaves an index by nothing of a value it stores
-  unstored (`Indexing.pm_apply_rangeify` rewrites no index), and
-  `Rangeify.cleanup_dead_axes` then raises on rune's complex contractions
-  ("cannot reshape (2,) to (1,)").
-- **Pinned by:** `Tolk.Prepare › pm_mops › an index of a reshape's
-  added leading axis is its source`; rune's `contractions › complex
-  contractions hold their bound`.
+An index of a reshape's added leading axes was the reshape's source, where
+tinygrad makes it an index of the source by nothing. Preparing a tensor graph
+moved rune's indices of such reshapes, and rangeify raised on the index by
+nothing. It moves no index now, as tinygrad's `pm_views` moves none.
 
 ## D180. A stored value of no device lives on each device that reads it
 
@@ -5350,46 +5334,7 @@ permute, where a one-step core's sum plus its scalar initial value raised. No
 rule moves an addend: tolk folds a core's running sum where it builds the sum,
 and an initial value is added after it (D260).
 
-## D182. A copy or a store into a run of storage lands in it
-
-### A copy stored into a run of storage lands in place
-
-- **tinygrad:** `codegen/prepare.py` `earliest_rewrites` (a copy stored into
-  storage on its device is the store, only where the destination has buffer
-  identity) and `copy_to_anon_store` (any other copy lands in storage of its
-  own); `codegen/__init__.py` `pm_copy_kernel` (lowers a copy kernel that
-  reads and writes both buffers at its range alone).
-- **tolk:** `Prepare.storage_run` and its use in `Prepare.earliest_rewrites`;
-  `Schedule.run_start` and `Schedule.copy_runs` in
-  `Schedule.pm_copy_from_store`.
-- **Differs:** a copy stored into a run of consecutive elements of storage on
-  its device that shrinks and reshapes view (`Prepare.contiguous_view`) is the
-  store, so the copy lands in the run. Its kernel reads its source at its
-  range and writes the destination at its range plus the run's first element,
-  and lowers to a copy between views of the call's arguments, each the run it
-  copies. tinygrad copies into storage of its own and stores that into the run
-  with a kernel, so both are live at once. A copy stored into a run of a
-  bitcast of storage is a copy into a view of it (D184): the copy moves bytes,
-  so it lands in place too. A copy of one element indexes each side at its
-  element and lowers the same way. No recorded program stores a copy into a
-  part of storage.
-- **Reason:** (b): rune's split assembly of a gathered value (RFC 0005), which
-  stores each device's piece into its run of the whole. With kernels ordered
-  as D183 says, fully sharded training's backward call of one layer at d = 512
-  holds 1.812, 1.531 and 1.391 layers beside its arguments over 2, 4 and 8
-  software devices, against RFC 0005's bound of 1.875, 1.562 and 1.406, where
-  each piece copied apart held 2.062, 1.594 and 1.422 (`rune jit › fully
-  sharded`).
-- **Pinned by:** the Schedule suite (`test/codegen/schedule`):
-  `create_linear_with_vars › copies between devices › a copy stored into rows
-  of storage on its device copies into them`,
-  `› a copy stored into a first row copies into it`, `› a copy stored
-  into columns lands in storage of its own`, `› a copy stored into a run of
-  a bitcast copies into a view of it` and `› a copy of one element stored
-  into filled storage copies into it`; the Engine suite's `link and run › a
-  copy stored into rows of a buffer writes them alone`.
-
-### A store into a run of a buffer stores into a view of it (D184)
+## D182. A store into a run of a buffer stores into a view of it
 
 - **tinygrad:** `schedule/__init__.py@c22edff` `pm_callify_ctx_collect`:
   `contiguous_mops_to_view` makes a view of a buffer for a copy or a stage of
@@ -5517,7 +5462,7 @@ and an initial value is added after it (D260).
   run allocates.
 - **Reason:** (b): rune's fully sharded training (RFC 0005's memory bound),
   whose split programs' storage is planned by each buffer's life (D173). With
-  copies landing in place (D182), the backward call of one layer at d = 512 holds 1.812, 1.531 and 1.391 layers
+  copies landing in place, the backward call of one layer at d = 512 holds 1.812, 1.531 and 1.391 layers
   beside its arguments over 2, 4 and 8 software devices, against the bound of
   1.875, 1.562 and 1.406, where tinygrad's order held 2.625, 2.312 and 2.156
   (`rune jit › fully sharded`). Ordering ties by the kernel that became ready
@@ -7733,7 +7678,9 @@ rule, its reason and its pins.
   the ranges of every value that reads the call's results, so a store that
   reads its destination at another index stages its value over ranges no
   kernel ends, and tinygrad's kernel-graph check refuses the graph. tolk
-  drops the index before any pass reads the ranges.
+  drops the index before any pass reads the ranges. The rule drops indices
+  alone: a shrink that is the storage's leading elements is the storage from
+  `Prepare.call_storage` on.
 - **Reason:** (b): norn's `evidence › a conjugate normal`, a jit of a vmap
   of SMC, which stores a value gathered from its destination beside a
   loop's call whose argument another kernel reads, failed the check and
@@ -8182,9 +8129,9 @@ C's undefined behaviour.
   `fix_repeated_store` in `Rangeify`.
 - **Differs:** preparing a tensor graph raises `Invalid_argument` where a
   store's destination is an `Op.Expand` that stretches an axis of one
-  element to more, or a movement, index, bitcast, `Op.After`, `Op.Detach`
-  or `Op.Contiguous_backward` of one, whether the builder wrote it or an
-  inline call bound a parameter its body stores into to such an argument,
+  element to more, or a movement, index, bitcast or `Op.After` of one,
+  whether the builder wrote it or an inline call bound a parameter its body
+  stores into to such an argument,
   since several of the destination's elements are one cell of its storage,
   which the store would write once per element, in no order. A view of the
   broadcast that reaches each cell once, such as one row of it, is refused
@@ -8201,8 +8148,8 @@ C's undefined behaviour.
   `Repeated_elements`), and nx and rune write a donated value in place only
   where it is C-contiguous.
 - **Pinned by:** the Prepare suite's `prepare_rangeify › broadcast stores`:
-  the refusals of the broadcast, a broadcast to a symbolic size, its transpose, bitcast, detach and
-  gradient marker, a gated store, a broadcast of a state and a state of a
+  the refusals of the broadcast, a broadcast to a symbolic size, its transpose
+  and bitcast, a gated store, a broadcast of a state and a state of a
   broadcast, one row of it, an index of its first axis, and an inline call
   that writes a broadcast argument; the stores through an expand that only
   adds axes of one and through a transpose, against the values they write;
@@ -8254,7 +8201,8 @@ into D342, which holds its rule, its reason and its pins.
   `schedule/rangeify.py@c22edff` `pm_no_views` (strips every view of storage);
   `uop/spec.py` `spec_kernel_graph` (no shrink).
 - **tolk:** `Prepare.prepare_rangeify` (`call_storage`, among its earliest
-  rewrites, which makes a run through any movements one shrink);
+  rewrites, which makes a run through any movements one shrink, or the storage
+  where the run is its leading elements);
   `Indexing.realize_custom_kernel_srcs`, for a precompiled call's lowered
   body too; `Shape.run_of_storage`; `Rangeify.pm_no_views` and
   `Schedule.scheduled`, which keep a run as the call's argument;
@@ -8273,10 +8221,10 @@ into D342, which holds its rule, its reason and its pins.
   body does not show its writes), and where it reads a constant or another
   value that loops move along. An argument passed as it is must start where
   its parameter assumes (D54, `Shape.storage_phase`): one that does not is
-  stored whole, storage the call only reads outside loops by preparing the
-  graph (`copy_off_start`), and it raises, naming both starts, where the
-  call writes it, where loops move it, and where the parameter assumes a
-  start off the 16 bytes new storage starts on. The tensor graph's
+  stored whole, storage or a run of it the call only reads outside loops by
+  preparing the graph (`call_argument`), and it raises, naming both starts,
+  where the call writes it, where loops move it, and where the parameter
+  assumes a start off the 16 bytes new storage starts on. The tensor graph's
   specification checks no call's arguments against its parameters, so these
   copies and refusals are reached; the kernel graph's still checks them.
   tinygrad stores any such argument whole and the kernel writes the copy: a
@@ -9000,7 +8948,7 @@ reason and its pins.
   `schedule/__init__.py@c22edff` (`pm_replace_buf`) lifts a view for a copy or a
   store only.
 - **tolk:** `Prepare.trip_reads`, `Schedule.copy_start`,
-  `Prepare.copy_off_start`, `Indexing.realize_custom_kernel_srcs`,
+  `Prepare.reads_off_start`, `Indexing.realize_custom_kernel_srcs`,
   `Shape.reads_storage_written`, `Spec.args_fit`.
 - **Differs:** a contiguous run at a constant offset that a loop's call only
   reads, of the state the call writes through another argument, is a value
@@ -9118,10 +9066,11 @@ a view names its storage again (D426).
 ## D433. A store through a bitcast of storage stores into the run its bytes cover
 
 - **tinygrad:** `codegen/prepare.py` (`earliest_rewrites`): a store into a
-  `BITCAST` of a target stores the value bitcast to the target's type, which
-  strips the outermost bitcast only; `expand_bitcast` then rewrites any other
-  bitcast between types of different sizes as shifts. `UOp.contiguous_view`
-  reads a run through a bitcast at a constant offset only.
+  `BITCAST` of a target, through reshapes or not, stores the value bitcast to
+  the target's type, which strips the outermost bitcast only; `expand_bitcast`
+  then rewrites any other bitcast between types of different sizes as shifts.
+  `UOp.contiguous_view` reads a run through a bitcast at a constant offset
+  only.
 - **tolk:** `Prepare.store_into_run`, `Prepare.store_into_cut`,
   `Prepare.contiguous_view`.
 - **Differs:** a store whose target is movements and bitcasts of storage, or of
@@ -9137,13 +9086,13 @@ a view names its storage again (D426).
   variable. A store into a bitcast of storage itself takes tinygrad's
   rule. A run from a constant start that begins or ends inside an element of
   the storage stores the whole elements it touches, their bytes the run
-  covers from the value and the others loaded from the target. A target whose
-  only resizing bitcast is the outermost takes tinygrad's rule too, the
-  bitcast moved to the value. Any other target through a bitcast to a type of
-  another size is refused with a message: strided or reversed bytes such as
-  columns of the storage's bytes, a reshape over a bitcast of strided
-  elements, or a run whose end a bound variable places that may cut an
-  element.
+  covers from the value and the others loaded from the target; a copy into
+  such a run lands in storage of its own first. A target whose only resizing
+  bitcast is the outermost, reshaped or not, takes tinygrad's rules too, the
+  reshape and the bitcast moved to the value. Any other target through a
+  bitcast to a type of another size is refused with a message: strided or
+  reversed bytes such as columns of the storage's bytes, or a run whose end a
+  bound variable places that may cut an element.
 - **Reason:** (e), as D473: `Ops.store` through a view of storage and
   `Ops.bitcast` give the graph a meaning, and tinygrad raises an internal
   error on it ("UOp verification failed ... STORE [CAST u8, CAST u8]") once
@@ -9262,8 +9211,8 @@ one reads what the other left, and then they form a chain (D474).
 
 ## D436. A state of a bitcast is a bitcast of a state
 
-- **tinygrad:** `codegen/rangeify.py` (`pm_mops`): only movements move outside
-  an `AFTER`, and a bitcast of storage is not one.
+- **tinygrad:** `codegen/prepare.py` (`pm_views`): only movements and indices
+  move outside an `AFTER`, and a bitcast of storage is neither.
 - **tolk:** `Prepare.sequence`, `Prepare.same_size_bitcast`,
   `Schedule.view_param`.
 - **Differs:** an `After` whose first source is a bitcast of storage or of a
@@ -9649,8 +9598,9 @@ D466.
 
 - **tinygrad:** `codegen/prepare.py` (`prepare_rangeify`), which keeps the
   program's `AFTER`s as written, but for `pm_inline_calls`'s rule
-  (`uop/ops.py` `resolve_returned_after`) that makes an `AFTER` of a call's
-  output over the call's stores that output's stored value;
+  (`uop/ops.py` `resolve_returned_after`) that takes an `AFTER` of a call's
+  output over the call's stores as that output after its one store there, or
+  as the value stored where the store writes all of a private output in order;
   `codegen/__init__.py` (`create_schedule`), which orders a kernel after the
   states its arguments name, and an `AFTER` after its prior state, its joins
   and its kernels, a kernel already on an earlier state of the storage being
@@ -9715,7 +9665,9 @@ D466.
   `› a kernel listed over two storages names the later state in either
   listing` and `› runs of one other storage land as listed in an after`;
   `Tolk.Launch › create_schedule › an After's stores › a store listed twice
-  lands at its first place`; the `Tolk.Prepare` suite's recorded `*_prepared`
+  lands at its first place`; the `Tolk.Prepare` suite's `prepare_rangeify ›
+  inline calls › what an inline call stores through a view of new storage is
+  read there` and its recorded `*_prepared`
   graphs that `sequence` changes, whose `.tolk` files name this entry.
 
 ## D474. Two writes over one state are refused unless one runs after the other
@@ -9891,8 +9843,8 @@ D466.
   a reader of a cheap value read the whole output and wait for the output's
   kernel; the rule acts only where rangeify stores the value anyway. A stage
   the graph holds before rangeify, `Ops.contiguous`'s, has call-local storage
-  of its own from the earliest rewrites (`Prepare.stage_to_anon_store`), as
-  in tinygrad, and the rule never sees it: rune's lowering computes such a
+  of its own from the earliest rewrites (`Prepare.stage_to_anon_store`), and
+  the rule never sees it: rune's lowering computes such a
   stage into the output that returns it, as tinygrad's frontend does.
 - **Reason:** (d): rune hands tolk each output as such a store into fresh
   storage, and its readers read the value, so a returned value that another

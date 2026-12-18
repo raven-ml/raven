@@ -4,7 +4,7 @@
 3 Ops.PARAM dtypes.u8 [2] ParamArg(slot=1, dtype=dtypes.u8, device="DISK:/tmp/tolk-prepare")
 4 Ops.CONST dtypes.weakint [] 2
 5 Ops.SHRINK dtypes.u8 [3, 4, 0]
-6 Ops.STAGE dtypes.u8 [5]
+6 Ops.STAGE dtypes.u8 [5] StageOpts(device="DISK:/tmp/tolk-prepare")
 7 Ops.COPY dtypes.u8 [6] "CPU"
 8 Ops.STORE dtypes.void [1, 7]
 9 Ops.AFTER dtypes.u8 [1, 8]

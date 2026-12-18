@@ -9,11 +9,13 @@ cases, which hold ten of these programs today and change with that suite.
 
 from golden import graph
 from tinygrad import Tensor, Variable, dtypes, nn
-from tinygrad.helpers import DEV, Context
+from tinygrad.helpers import DEV, SCACHE, Context
 from tinygrad.llm.model import ExpertGating, TransformerBlock, TransformerConfig
 import tinygrad.codegen
 
 DEV.value = "CPU"
+# a schedule found in the cache would run no prepare_rangeify
+SCACHE.value = 0
 
 
 def first_prepared(program):
@@ -28,7 +30,7 @@ def first_prepared(program):
     tinygrad.codegen.prepare_rangeify = capture
     try:
         first, *rest = tensors if isinstance(tensors := program(), tuple) else (tensors,)
-        first.linear_with_vars(*rest)
+        first.linear_with_externs(*rest)
     finally:
         tinygrad.codegen.prepare_rangeify = prepare
     if not seen: raise RuntimeError("scheduling the tensors runs no prepare_rangeify")

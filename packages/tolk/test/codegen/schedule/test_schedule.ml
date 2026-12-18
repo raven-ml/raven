@@ -5745,15 +5745,6 @@ let refuses_byte_columns () =
     ( Ops.bitcast columns Float32,
       fill (Ops.cast (Ops.float 2.5) Float32) [ Int 4; Int 2 ] )
   in
-  let float_columns =
-    Shape.shrink
-      (Shape.reshape x [ Int 4; Int 4 ])
-      [ None; Some (Int 0, Int 2) ]
-  in
-  let bytes_of_columns =
-    ( Shape.reshape (Ops.bitcast float_columns Uint8) [ Int 32 ],
-      fill (Ops.const ~dtype:Uint8 (`Int (Bigint.of_int 7))) [ Int 32 ] )
-  in
   let floats_of_reversed =
     ( Ops.bitcast (Shape.flip (Ops.bitcast x Uint8) [ 0 ]) Float32,
       fill (Ops.cast (Ops.float 2.5) Float32) [ Int 16 ] )
@@ -5789,7 +5780,6 @@ let refuses_byte_columns () =
         (fun () -> Schedule.create_linear_with_vars ~cores:Cores.host sink))
     [
       floats_of_columns;
-      bytes_of_columns;
       floats_of_reversed;
       bytes_from_bound;
       bytes_to_bound;
@@ -5821,6 +5811,27 @@ let refused_calls_of_views =
       test "a value moving with a loop in a call is refused"
         moving_value_refused;
       test "a stored value moving with a loop is refused" moving_stage_refused;
+      test
+        "a call reads leading rows in place, and a corner of them through a \
+         copy" (fun () ->
+          let calls view =
+            let a = Ops.new_buffer "CPU" 8 Float32
+            and d = Ops.new_buffer "CPU" 4 Float32 in
+            let call = precompiled_copy [ d; view a ] in
+            let linear, _ =
+              Schedule.create_linear_with_vars ~cores:Cores.host
+                (Ops.sink [ Ops.after d [ call ] ])
+            in
+            List.length (Ops.src linear)
+          in
+          let rows a = Shape.reshape a [ Int 4; Int 2 ] in
+          let leading a =
+            Shape.shrink (rows a) [ Some (Int 0, Int 2); None ]
+          and corner a =
+            Shape.shrink (rows a) [ Some (Int 0, Int 4); Some (Int 0, Int 1) ]
+          in
+          equal int ~msg:"leading rows" 1 (calls leading);
+          equal int ~msg:"a corner" 2 (calls corner));
       test "a call that reads a constant is refused" (fun () ->
           List.iter
             (fun (msg, (call : copy)) ->

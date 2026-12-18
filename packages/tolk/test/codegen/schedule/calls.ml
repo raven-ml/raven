@@ -1867,7 +1867,8 @@ let cut_byte_views ?devices d =
 
 (* A store through a bitcast of a view of float32 storage that is no run, its
    elements reversed or a column of rows, writes the value's bits through the
-   view, as [Tensors] computes: the bitcast moves to the value. *)
+   view, as [Tensors] computes, its bytes reshaped or not: the reshape and the
+   bitcast move to the value. *)
 let stores_through_bitcast_views () =
   let x = Ops.new_buffer "CPU" 16 Float32 in
   let y = Ops.new_buffer "CPU" 16 Float32 in
@@ -1881,13 +1882,10 @@ let stores_through_bitcast_views () =
     | v -> v
   in
   List.iter
-    (fun (msg, view) ->
+    (fun (msg, view, shown) ->
+      let bytes u = shown (Ops.bitcast (view u) Uint8) in
       let sink =
-        Ops.sink
-          [
-            Ops.after x
-              [ Ops.store (Ops.bitcast (view x) Uint8) (Ops.bitcast (view y) Uint8) ];
-          ]
+        Ops.sink [ Ops.after x [ Ops.store (bytes x) (bytes y) ] ]
       in
       let slot b = (Ops.param_arg_of b).slot in
       let want = Array.map (fun v -> `Float v) given in
@@ -1905,7 +1903,11 @@ let stores_through_bitcast_views () =
         (Engine.link ~devices ~bound:[ (x, bx); (y, by) ] (compile linear))
         [||];
       equal values ~msg (Array.map bits want) (Run.values Int32 bx))
-    [ ("reversed", fun u -> Shape.flip u [ 0 ]); ("columns", columns) ]
+    [
+      ("reversed", (fun u -> Shape.flip u [ 0 ]), Fun.id);
+      ("columns", columns, Fun.id);
+      ("columns, reshaped", columns, fun u -> Shape.flatten u);
+    ]
 
 (* Calls of views
 
@@ -1919,7 +1921,7 @@ let y_values = [| 1.; 2.; 3.; 4. |]
 
 let copy_kernel ~dst ~src ps =
   let i = Ops.range ~axis_type:Weak (Int 4) [ 0 ] in
-  let at k = Ops.index (List.nth ps k) [ i ] in
+  let at k = Ops.index (Shape.flatten (List.nth ps k)) [ i ] in
   Ops.sink
     ~kernel:(Ops.kernel_info ~name:"copy4" ())
     [ Ops.end_ (Ops.store (at dst) (at src)) [ i ] ]
@@ -1962,6 +1964,12 @@ let every_other a =
   let pairs = Shape.reshape a (dims [ 4; 2 ]) in
   let firsts = Shape.shrink pairs [ None; Some (Ops.Int 0, Ops.Int 1) ] in
   Shape.reshape firsts [ Int 4 ]
+
+(* Its elements lie apart, though it starts where the storage does. *)
+let corner a =
+  Shape.shrink
+    (Shape.reshape a (dims [ 2; 4 ]))
+    [ Some (Ops.Int 0, Ops.Int 2); Some (Ops.Int 0, Ops.Int 2) ]
 
 let transposed a =
   let t = Shape.permute (Shape.reshape a (dims [ 2; 4 ])) [ 1; 0 ] in
@@ -2114,7 +2122,8 @@ let views =
               reads call at_offset [| 4.; 5.; 6.; 7. |] ();
               reads call off_boundary [| 1.; 2.; 3.; 4. |] ();
               reads call every_other [| 0.; 2.; 4.; 6. |] ();
-              reads call transposed [| 0.; 4.; 1.; 5. |] ())
+              reads call transposed [| 0.; 4.; 1.; 5. |] ();
+              reads call corner [| 0.; 1.; 4.; 5. |] ())
             copies);
       test "a call reads storage off its parameter's start through a copy"
         (fun () ->

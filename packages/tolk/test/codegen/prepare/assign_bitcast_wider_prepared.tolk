@@ -1,13 +1,13 @@
-# tolk D473 golden=1245f84ad0d164e131a26c39e4e237f9
+# tolk D473 golden=b9a404ce45a5d865e66dbacfcb25b294
 0 Ops.CONST dtypes.weakint [] 1
-1 Ops.PARAM dtypes.i64 [0] ParamArg(slot=1, dtype=dtypes.i64, device="CPU")
-2 Ops.PARAM dtypes.i64 [0] ParamArg(slot=2, dtype=dtypes.i64, device="CPU")
+1 Ops.PARAM dtypes.i64 [0] ParamArg(slot=0, dtype=dtypes.i64, device="CPU")
+2 Ops.EXTERN dtypes.i64 [0] ParamArg(slot=1, dtype=dtypes.i64, device="CPU")
 3 Ops.ADD dtypes.i64 [2, 0]
 4 Ops.STORE dtypes.void [1, 3]
 5 Ops.AFTER dtypes.i64 [1, 4]
-6 Ops.PARAM dtypes.i64 [0] ParamArg(slot=3, dtype=dtypes.i64, device="CPU")
+6 Ops.EXTERN dtypes.i64 [0] ParamArg(slot=2, dtype=dtypes.i64, device="CPU")
 7 Ops.CONST dtypes.weakint [] 8
-8 Ops.PARAM dtypes.u8 [7] ParamArg(slot=0, dtype=dtypes.u8, device="CPU")
+8 Ops.EXTERN dtypes.u8 [7] ParamArg(slot=0, dtype=dtypes.u8, device="CPU")
 9 Ops.STACK dtypes.weakint [0, 7]
 10 Ops.RESHAPE dtypes.u8 [8, 9]
 11 Ops.CONST dtypes.weakint [] 0

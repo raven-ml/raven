@@ -428,7 +428,9 @@ let rec run m params u =
     ||
     match (Ops.arg a, Ops.arg b) with
     | Param { slot = s; _ }, Param { slot = t; _ } ->
-        Ops.op a = Param && Ops.op b = Param && s = t
+        Ops.op a = Ops.op b
+        && (Ops.op a = Param || Ops.op a = Extern)
+        && s = t
     | _ -> false
   in
   let writes_into e s =
@@ -452,7 +454,7 @@ let rec run m params u =
   let rec state a =
     match Ops.op a with
     | After when Ops.is_join a -> state (Ops.nth a 0)
-    | After | Buffer | Param | Alloc -> a
+    | After | Buffer | Param | Extern | Alloc -> a
     | _ -> ( match Ops.src a with x :: _ -> state x | [] -> a)
   in
   (* Whether the state [p] has the effect [e] in its chain: a listing of [e]
@@ -516,12 +518,12 @@ let rec run m params u =
         { shape = []; cells = [| { value = c; at = Nowhere } |] }
     | Param, Param { slot; _ } when List.mem_assoc slot params ->
         { (List.assoc slot params) with shape = concrete u }
-    | Param, Param { bound = Some v; _ } ->
+    | (Param | Extern), Param { bound = Some v; _ } ->
         {
           shape = [];
           cells = [| { value = (v :> Dtype.const); at = Nowhere } |];
         }
-    | (Param | Buffer | Alloc), _ -> storage m u
+    | (Param | Extern | Buffer | Alloc), _ -> storage m u
     | (Reshape | Expand | Pad | Shrink | Permute), _ ->
         movement u (value (List.hd src))
     | (Detach | Contiguous_backward), _ -> value (List.hd src)
@@ -634,7 +636,7 @@ let rec run m params u =
             let rec states n =
               match Ops.op n with
               | After when Ops.is_join n -> List.iter states (Ops.src n)
-              | After | Buffer | Param | Alloc -> ignore (value n)
+              | After | Buffer | Param | Extern | Alloc -> ignore (value n)
               | _ -> List.iter states (Ops.src n)
             in
             List.iter states args;
@@ -650,7 +652,7 @@ let rec run m params u =
                   let trip = Ops.Tbl.copy saved in
                   let rec retrip n =
                     match Ops.op n with
-                    | (After | Buffer | Param | Alloc) when live n ->
+                    | (After | Buffer | Param | Extern | Alloc) when live n ->
                         let v =
                           match Ops.Tbl.find_opt saved n with
                           | Some v -> v
@@ -658,7 +660,7 @@ let rec run m params u =
                         in
                         Ops.Tbl.replace trip n
                           (reread m m.written (Ops.dtype n) v)
-                    | After | Buffer | Param | Alloc | Const -> ()
+                    | After | Buffer | Param | Extern | Alloc | Const -> ()
                     | _ ->
                         Ops.Tbl.remove trip n;
                         List.iter retrip (Ops.src n)

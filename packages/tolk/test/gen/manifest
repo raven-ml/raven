@@ -11,6 +11,7 @@
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/opt/opt
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/opt/postrange
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/opt/search
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/prepare
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/simplify
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 dtype
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 helpers
@@ -20,6 +21,7 @@
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 runtime/support/c
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 runtime/support/compiler_cpu
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 setting
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 support/programs
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 uop/op
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 uop/ops
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 uop/render
@@ -2538,6 +2540,8 @@ codegen/prepare/assign_shrunk_self_prepared.golden
 codegen/prepare/assign_to_disk.golden
 codegen/prepare/assign_to_disk_1.golden
 codegen/prepare/assign_to_disk_1_prepared.golden
+codegen/prepare/assign_to_disk_2.golden
+codegen/prepare/assign_to_disk_2_prepared.golden
 codegen/prepare/assign_to_disk_prepared.golden
 codegen/prepare/assign_to_function_output.golden
 codegen/prepare/assign_to_function_output_prepared.golden

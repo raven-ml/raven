@@ -1154,24 +1154,10 @@ let pm_remove_bufferize =
         (fun m -> Some (m "x"));
     ])
 
-let strip_zero_offset_shrink x =
-  match op x with
-  | Op.Shrink -> (
-      match marg x with
-      | Shrink b when List.for_all (fun (s, _) -> Sint.equal s (Int 0)) b ->
-          nth x 0
-      | _ -> x)
-  | _ -> x
-
 (* A call's arguments that have consumers can be indexed; the call reads its
    storage. *)
 let no_indexing_calls u =
-  let arg x =
-    match op x with
-    | Op.Index -> nth x 0
-    | Op.Shrink -> strip_zero_offset_shrink x
-    | _ -> x
-  in
+  let arg x = if op x = Op.Index then nth x 0 else x in
   replace u ~src:(List.map arg (src u))
 
 let pm_no_indexing_calls =

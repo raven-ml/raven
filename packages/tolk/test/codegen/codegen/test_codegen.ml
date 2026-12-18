@@ -10923,6 +10923,23 @@ let ungated_store ~gated () =
         [ r ];
     ]
 
+(* [C], a matrix of 4 by 4 viewed as [2; 2; 4], stored at [i, 0] where [j = 0],
+   four lanes of [j + 10]: the reshape moves the gated index into another. *)
+let gated_rows () =
+  let i = effect_loop 2 0 and j = effect_loop 3 1 in
+  let c = Shape.reshape (int_param ~name:"C" 0 16) [ Int 4; Int 4 ] in
+  let rows = Shape.reshape c [ Int 2; Int 2; Int 4 ] in
+  let dst = Ops.index rows [ Shape.valid i Ops.O.(j < int 1); Ops.int 0 ] in
+  effect_kernel
+    [ Ops.end_ (Shape.store dst Ops.O.(Ops.cast j Int32 + i32 10)) [ i; j ] ]
+
+(* [C], 16 elements viewed as [4; 2; 2], stored 7 at [i, j, 0] where [j = 0]. *)
+let gated_elements () =
+  let i = effect_loop 4 0 and j = effect_loop 2 1 in
+  let c = Shape.reshape (int_param ~name:"C" 0 16) [ Int 4; Int 2; Int 2 ] in
+  let dst = Ops.index c [ Shape.valid i Ops.O.(j < int 1); j; Ops.int 0 ] in
+  effect_kernel [ Ops.end_ (Ops.store dst (i32 7)) [ i; j ] ]
+
 (* [D[r] = 1] where [r < 4], over [r < n]: the range shrinks to the lesser of 4
    and [n]. *)
 let symbolic_end () =
@@ -11393,6 +11410,12 @@ let effects =
         (writes (ungated_store ~gated:false) [] [ [ 3 ]; [ 1; 1; 0; 0 ] ]);
       test "a store guarded otherwise keeps its range's steps"
         (writes (ungated_store ~gated:true) [] [ [ 3 ]; [ 1; 1; 0; 0 ] ]);
+      test "rows stored through a reshape of a guarded index are guarded"
+        (writes gated_rows []
+           [ [ 10; 10; 10; 10; 0; 0; 0; 0; 10; 10; 10; 10; 0; 0; 0; 0 ] ]);
+      test "elements stored through a reshape of a guarded index are guarded"
+        (writes gated_elements []
+           [ [ 7; 0; 0; 0; 7; 0; 0; 0; 7; 0; 0; 0; 7; 0; 0; 0 ] ]);
       test "a guard past a variable end shrinks to the end"
         (writes
            ~vars:[ ("n", 2) ]
@@ -13129,6 +13152,20 @@ let lane_indices =
           if loaded then "a start loaded from a storage state"
           else "an integer start")
         [ false; true ] lanes;
+      (* The expand under the pad drops the index that the pad masks. *)
+      test "a lane that a pad places is zero" (fun () ->
+          let x = Shape.param ~device:"CPU" ~shape:[ Int 2 ] 1 Float32 in
+          let rows = Shape.expand x [ Int 2; Int 2 ] in
+          let padded = Shape.pad rows [ Some (Int 1, Int 2); None ] in
+          let lane idx =
+            Tensors.eval
+              ~buffers:[ (1, [| `Float 5.; `Float 6. |]) ]
+              (mops (Codegen.index_lane (Indexing.memo ()) padded idx))
+          in
+          equal
+            (list (array Dtypes.const))
+            [ [| `Float 0. |]; [| `Float 5. |]; [| `Float 6. |] ]
+            (List.map lane [ [ 0; 1 ]; [ 1; 0 ]; [ 2; 1 ] ]));
     ]
 
 let () =
