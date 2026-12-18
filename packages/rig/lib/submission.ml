@@ -1558,7 +1558,7 @@ let taking s buffers timed =
   match s.span with
   | None -> untaken
   | Some _ -> (
-      match if Profile.enabled () then Profile.active () else [] with
+      match Profile.recording () with
       | [] when not timed -> untaken
       | ps ->
           give_owed s.dev;

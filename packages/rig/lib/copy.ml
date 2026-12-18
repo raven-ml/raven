@@ -33,12 +33,8 @@ let dst_address b =
    own: it reaches the host's only from a side the host moves ([hosted]). *)
 let far d = (not (Dev.same_machine d Dev.host)) && not (Dev.is_io d)
 
-(* The profiles a copy asked now is recorded in, as a submit is: those taken
-   when it is asked. With none, the copy reads no clock. *)
-let asking () = if Profile.enabled () then Profile.active () else []
-
-(* The host clock when a copy recorded in [ps] is asked, and [0] for one that
-   no profile records. *)
+(* The host clock when a copy recorded in [ps] is asked, and [0] for one that no
+   profile records. *)
 let asked ps = match ps with [] -> 0 | _ -> Rig_clock.now ()
 
 (* Records in [ps] the host's transfer of [bytes] from [src] to [dst] asked at
@@ -289,7 +285,7 @@ let host_waits ~into_half src dst =
 
 (* The host's copy of [boxes] from [src] to [dst], after [host_waits]. *)
 let on_host fn ~into_half transfer src dst boxes =
-  let ps = asking () in
+  let ps = Profile.recording () in
   let start = asked ps in
   host_waits ~into_half src dst;
   move_boxes_into fn transfer src dst boxes;
@@ -298,7 +294,7 @@ let on_host fn ~into_half transfer src dst boxes =
 (* [on_host] of the run of [n] bytes from byte [s] of [src] to byte [t] of
    [dst]. *)
 let on_host_run fn ~into_half transfer src s dst t n =
-  let ps = asking () in
+  let ps = Profile.recording () in
   let start = asked ps in
   host_waits ~into_half src dst;
   move_run_into fn transfer src s dst t n;

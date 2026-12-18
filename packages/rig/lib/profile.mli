@@ -95,9 +95,10 @@ and pending = {
   drop : unit -> unit;
 }
 
-val active : unit -> t list
-(** [active ()] is the open profiles, oldest first, and stopped ones that
-    remain in the list. *)
+val recording : unit -> t list
+(** [recording ()] is the profiles an event recorded now goes into: [[]] if none
+    is open, else the open profiles, oldest first, and stopped ones that remain
+    in the list, which {!add} and {!pend} skip. *)
 
 val pend : t list -> pending -> unit
 (** [pend ps e] adds [e] to the pending entries of each profile of [ps], in
@@ -105,10 +106,9 @@ val pend : t list -> pending -> unit
     returned. *)
 
 val add : t list -> event -> unit
-(** [add ps e] records [e] under one number in each profile of [ps] still
-    open. A recorder that read {!active} earlier, as a submit does for the
-    [Work] it records once its value is reached, adds to those profiles
-    alone. *)
+(** [add ps e] records [e] under one number in each profile of [ps] still open.
+    A recorder that read {!recording} earlier, as a submit does for the [Work]
+    it records once its value is reached, adds to those profiles alone. *)
 
 val take : (unit -> 'a) -> 'a * event list
 (** [take f] is {!Rig.Profile.take}[ f]. *)
@@ -130,7 +130,7 @@ val enabled : unit -> bool
     no event. *)
 
 val record : event -> unit
-(** [record e] is {!Rig.Profile.record}[ e], [add (active ()) e]. *)
+(** [record e] is {!Rig.Profile.record}[ e], [add (recording ()) e]. *)
 
 val span : string -> (unit -> 'a) -> 'a
 (** [span name f] is {!Rig.Profile.span}[ name f]. *)
