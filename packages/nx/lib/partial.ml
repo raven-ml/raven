@@ -133,20 +133,6 @@ let values eng p shape compute =
 
 (* Values *)
 
-(* [x] of [shape], its cut axes keeping their numbers. *)
-let reshape (type v s d) eng ~by shape (x : (v, s, d) Value.t) :
-    (v, s, d) Value.t =
-  if Prim.has_shape x shape then x
-  else begin
-    let s = Prim.shape x in
-    if Route.ambiguous s shape then
-      invalid_argf
-        "%s: %a to %a adds or drops an axis of one element beside another; \
-         state it with an axis map"
-        by Prim.pp_shape s Prim.pp_shape shape;
-    on eng ~by x (Value.Move (Reshape (Iarray.of_array shape), x))
-  end
-
 (* [x] by the axis map [p] ({!Eval.mapped}): an axis of one element added or
    dropped at a stated place keeps every other axis's cut. *)
 let mapped (type v s d) eng ~by p (x : (v, s, d) Value.t) : (v, s, d) Value.t =
@@ -897,17 +883,11 @@ let reduce (type d r) eng ~by (route : Route.t) rule layout axes prog
         let mean = Prim.expect dt (cast eng ~by (D.Any dt) (Value.Any m)) in
         let centred j =
           let shape = Prim.shape (x j) in
-          let units =
-            Array.mapi (fun a e -> if Iarray.mem a axes then 1 else e) shape
-          in
           let mj = view eng (here j) (outw j) m in
           (* The mean, without the reduced axes, with them back at one element
              each, by a map. *)
           let mj =
-            if Array.length (Prim.shape mj) = Array.length units then
-              reshape eng ~by units mj
-            else
-              unsqueezed eng ~by (Array.length units) (Iarray.to_list axes) mj
+            unsqueezed eng ~by (Array.length shape) (Iarray.to_list axes) mj
           in
           let mj = spread eng ~by shape mj in
           let d = E.(cast c (input 0 t) - input 1 c) in
@@ -1146,14 +1126,11 @@ let scan (type d a) eng ~by (route : Route.t) rule layout axis prog
     let op, origin = Prim.within op (win j) in
     at eng ~by ~origin (here j) op
   in
-  (* [x]'s last element along the axis, as its slot of the stack. *)
-  let last (type v s) j (x : (v, s, d) Value.t) : (v, s, d) Value.t =
-    let e = Prim.dim x axis in
-    let slot = Devices.window stacked stack_shape j in
-    let y = slice eng ~by axis (e - 1) 1 x in
-    (* The stack's axis comes first, as a new axis of the slot. *)
-    if (counts slot).(0) = 1 then unsqueezed eng ~by (Array.length slot) [ 0 ] y
-    else reshape eng ~by (counts slot) y
+  (* [x]'s last element along the axis, as its slot of the stack, whose axis
+     comes first, as a new axis. *)
+  let last (type v s) (x : (v, s, d) Value.t) : (v, s, d) Value.t =
+    let y = slice eng ~by axis (Prim.dim x axis - 1) 1 x in
+    unsqueezed eng ~by (Prim.rank y + 1) [ 0 ] y
   in
   (* The totals [slot j] stacked: an empty piece on a device whose tile holds no
      term. *)
@@ -1204,9 +1181,7 @@ let scan (type d a) eng ~by (route : Route.t) rule layout axis prog
       in
       let ys = values eng p shape (fun j -> scanned j (Monoid (m, o, c))) in
       let prefix =
-        let h =
-          Partition.held (totals c (fun j -> Option.map (last j) ys.(j)))
-        in
+        let h = Partition.held (totals c (fun j -> Option.map last ys.(j))) in
         values eng p shape (fun j -> along j (taken j h) (Monoid (m, 0, c)))
       in
       let combined j =
@@ -1246,10 +1221,9 @@ let scan (type d a) eng ~by (route : Route.t) rule layout axis prog
             let q = shift eng ~by E.( + ) s shape.(axis) (Value.Any q) in
             (v, Prim.expect D.Int64 q))
       in
-      let xs =
-        totals dt (fun j -> Option.map (fun (v, _) -> last j v) pairs.(j))
+      let xs = totals dt (fun j -> Option.map (fun (v, _) -> last v) pairs.(j))
       and qs =
-        totals D.Int64 (fun j -> Option.map (fun (_, q) -> last j q) pairs.(j))
+        totals D.Int64 (fun j -> Option.map (fun (_, q) -> last q) pairs.(j))
       in
       let xs = Partition.held xs and qs = Partition.held qs in
       let firsts =
