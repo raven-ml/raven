@@ -659,8 +659,8 @@ module Minimize : sig
       nowhere closed a bracket, whose curvature counts; a lane converges only
       once its search measured the curvature along the step [δ] it is judged on,
       which costs a converging lane one more search, or at the floats' limit,
-      where its step is an exact zero or its search finds no decrease or spends
-      its trials on a move within [ε |x|∞] in every component that measures no
+      where its step is an exact zero or its search finds no decrease or accepts
+      no step and moves within [ε |x|∞] in every component, measuring no
       curvature. It is the distance in [tol]'s scaled norm where [f]'s curvature
       near the minimum is at least [μ]. Each measured curvature is at least the
       least, so the bound is an estimate that understates the error by up to the
@@ -877,7 +877,10 @@ module Minimize : sig
       which [f] is evaluated, with its gradient for a gradient method, and
       [budget] its iterations. A gradient method's line search takes at most
       [3p] trials (159 in float64), [p] the bits of the dtype's significand, so
-      it evaluates [f] at most [1 + 3p budget] times, whatever [f] returns.
+      it evaluates [f] at most [1 + 3p budget] times, whatever [f] returns. The
+      search of {!bfgs} and {!lbfgs} also ends once the steps it brackets differ
+      by at most [ε |xᵢ|] in every component [xᵢ], so a search from an answer
+      takes a few trials.
 
       Raises [Invalid_argument] if [budget < 1], if the float tensors of [x0]
       differ in dtype, if [lo] or [hi] differs from [x0] in its structure or the

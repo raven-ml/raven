@@ -46,6 +46,12 @@ val moves : from:(float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t -> 'd Nx.bool_t
 (** [moves ~from x] is [true] in each lane where [x] differs from [from] in
     some component. *)
 
+val ulp_along :
+  (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t
+(** [ulp_along x d] is each lane's longest step length [α] for which [α d] moves
+    no component [xᵢ] by more than [ε |xᵢ|], or [ε tiny] at 0, of the lanes'
+    shape: the least [ε max(|xᵢ|, tiny) / |dᵢ|], infinite where [d] is zero. *)
+
 val within_ulp : (float, 'b, 'd) Nx.t -> (float, 'b, 'd) Nx.t -> 'd Nx.bool_t
 (** [within_ulp x step] is [true] in each lane where every component of [step]
     is at most [ε |x|∞] in magnitude: the floats' resolution of a coupled
@@ -94,16 +100,17 @@ val wolfe :
   running:'d Nx.bool_t ->
   first:(float, 'b, 'd) Nx.t ->
   longest:(float, 'b, 'd) Nx.t ->
+  shortest:(float, 'b, 'd) Nx.t ->
   phi0:(float, 'b, 'd) Nx.t ->
   slope0:(float, 'b, 'd) Nx.t ->
   ((float, 'b, 'd) Nx.t -> 'p * (float, 'b, 'd) Nx.t * (float, 'b, 'd) Nx.t) ->
   'p ->
-  'p * 'd Nx.bool_t * 'd Nx.int32_t * (float, 'b, 'd) Nx.t
-(** [wolfe p dtype ~trials ~running ~first ~longest ~phi0 ~slope0 trial origin]
-    searches each running lane for a step length [α] that meets the strong Wolfe
-    conditions on the merit [φ] with [φ 0 = phi0] and [φ' 0 = slope0 < 0]:
-    [φ α ≤ φ 0 + c α φ' 0] and [φ α < φ 0] with [c = 10⁻⁴], and
-    [|φ' α| ≤ 0.9 |φ' 0|]; a trial within [√ε |φ 0|] of [φ 0] meets the
+  'p * 'd Nx.bool_t * 'd Nx.bool_t * 'd Nx.int32_t * (float, 'b, 'd) Nx.t
+(** [wolfe p dtype ~trials ~running ~first ~longest ~shortest ~phi0 ~slope0
+     trial origin] searches each running lane for a step length [α] that meets
+    the strong Wolfe conditions on the merit [φ] with [φ 0 = phi0] and
+    [φ' 0 = slope0 < 0]: [φ α ≤ φ 0 + c α φ' 0] and [φ α < φ 0] with [c = 10⁻⁴],
+    and [|φ' α| ≤ 0.9 |φ' 0|]; a trial within [√ε |φ 0|] of [φ 0] meets the
     sufficient decrease by its slope, [φ' α ≤ (2c − 1) φ' 0], which a decrease
     below [φ]'s rounding still shows. [trial α] is the point's payload of
     structure [p], [φ α] and [φ' α]; bracketing never tries past [longest], per
@@ -111,12 +118,13 @@ val wolfe :
     [α = 0]. Bracketing doubles [α] from [first], per lane, then zooms by
     safeguarded quadratic steps, secant steps on the slopes where both ends'
     values are within [√ε |φ 0|] of [φ 0], and bisection when the bracket has
-    not halved over two trials, for at most [trials] trials. The result is the
-    accepted payload or, when the trials ran out, the one of least merit that
-    met the sufficient decrease; whether a lane found either; the trials each
-    lane took; and, where they closed a bracket, the merit's curvature
-    [(φ' h − φ' 0) / h] over it, [h] its end that is not the payload's, NaN
-    elsewhere. *)
+    not halved over two trials, for at most [trials] trials, and until the
+    bracket is at most [shortest] wide, per lane. The result is the accepted
+    payload or, when the search ended without one, the one of least merit that
+    met the sufficient decrease; whether a lane found either; whether its search
+    ended without an accepted payload; the trials each lane took; and, where
+    they closed a bracket, the merit's curvature [(φ' h − φ' 0) / h] over it,
+    [h] its end that is not the payload's, NaN elsewhere. *)
 
 (** {1:iterations Iterations} *)
 

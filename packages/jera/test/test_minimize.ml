@@ -1117,6 +1117,50 @@ let error_tests =
                 equal ~msg:name Oracle.status_t Converged (Oracle.status s))
               [ (None, -1.); (Some (vec [| -10.; 1. |]), 1.) ])
           quasi_newton);
+    test "a restart from a converged answer takes a few trials" (fun () ->
+        (* Quadratics [xᵀ a x / 2 − bᵀ x] of 1 to 6 unknowns, solved, then
+           solved again from their answer, without a box and in one that holds
+           some coordinates. The restart's searches bracket steps of a few ulps
+           and end once the bracket moves no component by more than its ulp: a
+           few trials each, where 3p would be 159. *)
+        for k = 0 to 19 do
+          let r i = Float.sin (Float.of_int ((k * 31) + (i * 7) + 1) *. 1.7) in
+          let n = 1 + (k mod 6) in
+          let a =
+            Nx.create f64 [| n; n |]
+              (Array.init (n * n) (fun j ->
+                   let i = j / n and l = j mod n in
+                   if i = l then 3. +. Float.of_int n +. (2. *. r i)
+                   else 0.5 *. r (i + l + 10)))
+          and b = vec (Array.init n (fun i -> 5. *. r (i + 20))) in
+          let f x =
+            Nx.sub
+              (Nx.mul_s (Nx.sum (Nx.mul x (Nx.matmul a x))) 0.5)
+              (Nx.sum (Nx.mul b x))
+          in
+          List.iter
+            (fun (name, m) ->
+              List.iter
+                (fun box ->
+                  let lo =
+                    if box then Some (Nx.full f64 [| n |] (-0.4)) else None
+                  and hi =
+                    if box then Some (Nx.full f64 [| n |] 0.4) else None
+                  in
+                  let solve x =
+                    Minimize.solve one m ?lo ?hi ~tol:(Tol.rel 1e-8) ~budget:300
+                      f x
+                  in
+                  let again =
+                    solve (Solution.get (solve (Nx.full f64 [| n |] 0.3)))
+                  in
+                  equal ~msg:name Oracle.status_t Converged
+                    (Oracle.status again);
+                  at_most ~msg:name int32 ~than:12l
+                    (Nx.item [] (Solution.evaluations again)))
+                [ false; true ])
+            quasi_newton
+        done);
     test
       "where f underflows to 0 a quasi-Newton answer is within κ + 1 + 1/k \
        tolerances" (fun () ->
