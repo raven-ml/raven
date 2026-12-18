@@ -243,151 +243,6 @@ let pm_expand_broadcast =
             broadcast_and_devec_wmma (m "b"));
       ])
 
-(* The scalar every lane of [x] holds, if [x] expands one. *)
-let splat x =
-  if is Op.Expand x && shape (nth x 0) = [] then Some (nth x 0) else None
-
-(* The lanes [x] holds in the flat order of its shape, if it is a view of values
-   that move into a vector as a literal, memory or registers do: constants,
-   loads, an accumulator's in register memory among them, lanes of vectors and
-   elementwise operations, whose lanes are their own, through reshapes,
-   expansions, which repeat their source's lanes, permutations and stacks. *)
-let rec lanes_of x =
-  let known = function Int _ -> true | Sym _ -> false in
-  if shape x = [] then
-    if is_literal x || is Op.Load x || is Op.Index x then Some [ x ] else None
-  else if is Op.Reshape x then lanes_of (nth x 0)
-  else if is Op.Stack x then
-    let lanes = List.map lanes_of (src x) in
-    if List.for_all Option.is_some lanes then
-      Some (List.concat_map Option.get lanes)
-    else None
-  else if is Op.Expand x then
-    match (lanes_of (nth x 0), marg x) with
-    | Some l, Expand front when List.for_all known front ->
-        let copies = Helpers.prod (Lanes.sizes front) in
-        Some (List.concat (List.init copies (fun _ -> l)))
-    | _ -> None
-  else if is Op.Permute x then
-    match (lanes_of (nth x 0), marg x) with
-    | Some l, Permute order ->
-        Some (Lanes.permuted l (Lanes.sizes (shape (nth x 0))) order)
-    | _ -> None
-  else
-    match shape x with
-    | [ Int m ] when is_elementwise x ->
-        Some (List.init m (fun k -> Lanes.at x [ k ]))
-    | _ -> None
-
-(* The vector [x] is of [n] lanes in the flat order of its shape, if it holds
-   them in order, through reshapes: an elementwise operation of [n] lanes, or a
-   stack of [n] lanes of values that move into a vector ([lanes_of]). A load
-   fills every lane that reads it, and a lane of a computed vector any lanes
-   that read it, through a broadcast or a permutation: the vector is put
-   together by a shuffle. A stack of lanes computed apart would be put together
-   lane by lane. *)
-let in_order n x =
-  let rec base x = if is Op.Reshape x then base (nth x 0) else x in
-  let x = base x in
-  if List.equal Sint.equal (shape x) [ Int n ] && is_elementwise x then Some x
-  else
-    match lanes_of x with
-    | Some l when List.compare_length_with l n = 0 ->
-        if is Op.Stack x && List.equal ( == ) l (src x) then Some x
-        else Some (stack l)
-    | _ -> None
-
-(* The [w] lanes from lane [a] of [x], an operand of a vector operation: a
-   vector of lanes in order, or a scalar every lane reads, which reads them
-   all. *)
-let lanes_at x a w =
-  if shape x = [] || is_invalid x then x
-  else
-    let lane k =
-      if is Op.Stack x then nth x (a + k) else Lanes.at x [ a + k ]
-    in
-    stack (List.init w lane)
-
-(* The widths of the vectors [n] lanes split into, more than [lanes]: vectors of
-   [lanes] and a last of the rest. A rest of one lane would be computed apart,
-   which made Clang's loop strength reduction take seconds: the last [lanes + 1]
-   lanes are two vectors instead. *)
-let split_widths lanes n =
-  let k = n / lanes and r = n mod lanes in
-  let whole k = List.init k (fun _ -> lanes) in
-  if r = 1 then whole (k - 1) @ [ (lanes / 2) + 1; lanes - (lanes / 2) ]
-  else if r = 0 then whole k
-  else whole k @ [ r ]
-
-(* The operation [b] of [n] lanes on the operands [src], in the vectors of
-   [split_widths lanes n], as the stack of their lanes. *)
-let split_lanes lanes b src n =
-  let chunk (a, chunks) w =
-    let c = replace b ~src:(List.map (fun x -> lanes_at x a w) src) in
-    (a + w, List.rev_append (List.init w (fun k -> Lanes.at c [ k ])) chunks)
-  in
-  stack (List.rev (snd (List.fold_left chunk (0, []) (split_widths lanes n))))
-
-(* An elementwise operation of a renderer that computes on vectors keeps its
-   lanes whole, on one axis, the flat order of its shape: each source is a
-   vector of those lanes in order, or a scalar every lane reads. Where every
-   source is a scalar, the operation is computed once and expanded. An operation
-   of more lanes than the renderer's [lanes] computes them in vectors of
-   [lanes]: Clang's time grows faster than the lanes of the vectors it puts
-   together. *)
-let vector_operation lanes b s =
-  let n = Helpers.prod (Lanes.sizes s) in
-  let operand x =
-    if is_invalid (base x) then base x
-    else
-      match (splat x, in_order n x) with
-      | Some c, _ -> c
-      | None, Some v -> v
-      | None, None -> invalid_arg "a vector operand of lanes out of order"
-  in
-  let src = List.map operand (src b) in
-  let scalar x = shape x = [] in
-  if n > lanes && not (List.for_all scalar src) then
-    let split = split_lanes lanes b src n in
-    Some (if List.compare_length_with s 1 = 0 then split else reshape split s)
-  else if List.equal ( == ) src (Ops.src b) then None
-  else if List.for_all scalar src then Some (mop (replace b ~src) (Expand s))
-  else
-    let flat = replace b ~src in
-    Some (if List.compare_length_with s 1 = 0 then flat else reshape flat s)
-
-(* Whether an operation of [n] lanes on the sources [srcs], each a scalar every
-   lane reads or a vector of the lanes in order, computes each lane once. A lane
-   of a vector operation is its own, and a lane of a stack is its element: where
-   a load fills several lanes and every other source repeats them too, the lanes
-   repeat, and computed apart each is computed once. *)
-let distinct_lanes n srcs =
-  let vectors =
-    List.filter_map
-      (fun x -> if Option.is_some (splat x) then None else in_order n x)
-      srcs
-  in
-  List.exists (fun v -> not (is Op.Stack v)) vectors
-  ||
-  let lane i = List.map (fun v -> nth v i) vectors in
-  let lanes = Array.init n lane in
-  let rec distinct i j =
-    if i >= n then true
-    else if j >= n then distinct (i + 1) (i + 2)
-    else if List.equal ( == ) lanes.(i) lanes.(j) then false
-    else distinct i (j + 1)
-  in
-  distinct 0 1
-
-(* The data types whose elementwise operations [ren] computes on vectors: those
-   it computes natively, if it computes on vectors at all. Weak types are those
-   of addresses, which are computed lane by lane. *)
-let vector_dtypes (ren : Renderer.t) =
-  if ren.vector_lanes <= 1 then []
-  else
-    let emulated = Decomp_dtype.emulates ren in
-    List.filter (fun dt -> not (emulated dt)) (Renderer.supported_dtypes ren)
-
 (* The lanes of [x] in the flat order of its shape, each the element of the node
    that [x] views through reshapes, which keep that order, expansions, which
    repeat the lanes, and permutations. *)
@@ -409,73 +264,22 @@ let rec index_lanes x =
     | _ when shape x = [] -> [ x ]
     | _ -> List.map (Lanes.at x) (Lanes.positions (Lanes.sizes (shape x)))
 
-(* Elementwise operations, loads and stores of vectors compute each lane apart,
-   except an elementwise operation on the [vectors] types of several distinct
-   lanes whose sources hold them in order ([in_order]): a source of lanes
-   computed apart would be put together lane by lane, and lanes that repeat are
-   computed once each apart. Such an operation computes vectors of at most
-   [lanes] lanes ({!vector_operation}). *)
-let do_devectorize vectors lanes b =
+(* An operation of several lanes computes each lane apart, but for what the
+   renderer computes on vectors. *)
+let do_devectorize vectors b =
   let s = shape b in
-  let invalid x = is_invalid (base x) in
-  let on_vectors x = Dtype.mem (dtype x) vectors in
-  let in_lanes x =
-    Option.is_some (splat x)
-    || on_vectors x
-       && Option.is_some (in_order (Helpers.prod (Lanes.sizes s)) x)
-  in
-  if
-    s = []
-    || not (List.for_all (fun x -> List.equal Sint.equal (shape x) s) (src b))
+  if s = [] || not (List.for_all (fun x -> equal_shape (shape x) s) (src b))
   then None
-  else if
-    is_elementwise b
-    && Helpers.prod (Lanes.sizes s) > 1
-    && on_vectors b
-    && List.for_all (fun x -> invalid x || in_lanes x) (src b)
-    && distinct_lanes
-         (Helpers.prod (Lanes.sizes s))
-         (List.filter (fun x -> not (invalid x)) (src b))
-  then vector_operation lanes b s
   else
-    let lanes =
-      List.map
-        (fun src -> replace b ~src)
-        (transposed (List.map index_lanes (src b)))
-    in
-    Some (if is Op.Store b then group lanes else reshape (stack lanes) s)
-
-(* An address is computed lane by lane: an access reads or writes each lane at
-   its own address, and merging them needs each address as a sum. A lane of an
-   elementwise operation on vectors, in an address, is the operation on its
-   sources' lanes. *)
-let address_lanes e =
-  let memo = Tbl.create 16 in
-  let rec go u =
-    match Tbl.find_opt memo u with
-    | Some r -> r
+    match Vectors.operation vectors b with
+    | Some _ as whole -> whole
     | None ->
-        let r =
-          match src u with
-          | [ v; k ]
-            when is Op.Index u && is Op.Const k && is_elementwise v
-                 && shape v <> [] ->
-              let lane x =
-                if is_invalid (base x) then base x
-                else if shape x = [] then x
-                else index x [ k ]
-              in
-              go (replace v ~src:(List.map lane (src v)))
-          | srcs when is_elementwise u ->
-              let srcs' = List.map go srcs in
-              if List.equal ( == ) srcs srcs' then u else replace u ~src:srcs'
-          | _ -> u
+        let lanes =
+          List.map
+            (fun src -> replace b ~src)
+            (transposed (List.map index_lanes (src b)))
         in
-        Tbl.replace memo u r;
-        r
-  in
-  let e' = go e in
-  if e' == e then None else Some e'
+        Some (if is Op.Store b then group lanes else reshape (stack lanes) s)
 
 (* A tensor core reads each operand as the stack of its lanes. A bitcast that
    changes the lane count stays whole: no lane of it is a lane of its source, so
@@ -495,59 +299,6 @@ let do_stack_wmma u =
     Some (replace u ~src:(List.map unpack (src u)))
   end
 
-(* The boolean a constant is, if it is one. *)
-let boolean u =
-  let c = if is Op.Cast u then nth u 0 else u in
-  if not (is Op.Const c) then None
-  else match value c with `Bool b -> Some b | _ -> None
-
-(* Constants in vectors. A scalar expanded to a vector, which [const_like] makes
-   of the vectors the passes after devectorize compute on, is read as the
-   scalar: by an elementwise operation, which reads it in every lane, and at any
-   lane. A selection by a vector of constant conditions picks each lane. A
-   picked constant may be a bare weak literal, whose type the selection derived
-   from its other branch ({!Uop_weak}): it takes the selection's type, which a
-   stack of lanes does not derive, so that a bitcast of the stack reads lanes of
-   that width and not of the literal's default int32. *)
-let pm_vector_constants =
-  pm (fun () ->
-      [
-        rule (Upat.op ~name:"x" Op.Where) (fun m ->
-            let x = m "x" in
-            match src x with
-            | [ c; a; b ] when is Op.Stack c -> (
-                match List.map boolean (src c) with
-                | picks when List.for_all Option.is_some picks ->
-                    let lane y i =
-                      if shape y = [] then y else Lanes.at y [ i ]
-                    in
-                    let lanes =
-                      stack
-                        (List.mapi
-                           (fun i pick ->
-                             lane (if pick = Some true then a else b) i)
-                           picks)
-                    in
-                    Some
-                      (Uop_weak.commit_weak_consts lanes
-                         (if weak x then None else Some (dtype x)))
-                | _ -> None)
-            | _ -> None);
-        rule (Upat.v ~op:Op.Set.elementwise ~name:"x" ()) (fun m ->
-            let x = m "x" in
-            if not (List.exists (fun s -> Option.is_some (splat s)) (src x))
-            then None
-            else
-              let src =
-                List.map (fun s -> Option.value (splat s) ~default:s) (src x)
-              in
-              let scalar = replace x ~src in
-              if shape scalar = [] then Some (mop scalar (Expand (shape x)))
-              else Some scalar);
-        rule (Upat.op Op.Index ~name:"x") (fun m ->
-            match src (m "x") with [ e; _ ] -> splat e | _ -> None);
-      ])
-
 let in_memory u =
   match addrspace u with
   | Some (Dtype.Global | Dtype.Local | Dtype.Reg) -> true
@@ -564,10 +315,10 @@ let selected_lane a i =
   else if in_memory a || at == i then None
   else Some (Indexing.gated [ i ] (index a [ at ]))
 
-(* The context of devectorizing: the vector types and lanes the renderer takes,
-   and the movement rules' memo. *)
+(* Its context is what the renderer computes on vectors, and the movement rules'
+   memo. *)
 let devectorizer2 =
-  Prepare.pm_mops_in (fun (_, _, memo) -> memo)
+  Prepare.pm_mops_in snd
   ++ pm (fun () ->
       [
         (* unpack broadcasting *)
@@ -575,32 +326,12 @@ let devectorizer2 =
           (Upat.v
              ~op:(Op.Set.union Op.Set.elementwise (ops [ Op.Load; Op.Store ]))
              ~name:"b" ())
-          (fun (vectors, lanes, _) m -> do_devectorize vectors lanes (m "b"));
-        (* an index of storage by a vector indexes each lane apart, at an
-           address computed lane by lane *)
-        rule
-          (Upat.op Op.Index
-             ~src:
-               [
-                 Upat.v ~op:Op.Set.defines ~name:"b" ();
-                 Upat.v ~op:Op.Set.elementwise ~name:"i" ();
-               ])
-          (fun m ->
-            match shape (m "i") with
-            | [ Int n ] ->
-                let lane k =
-                  let l = Lanes.at (m "i") [ k ] in
-                  Option.value (address_lanes l) ~default:l
-                in
-                Some (index (m "b") [ stack (List.init n lane) ])
-            | _ -> None);
+          (fun (vectors, _) m -> do_devectorize vectors (m "b"));
+        (* an access reads or writes each lane at an address of its own *)
         rule_ctx
           (Upat.op Op.Index
              ~src:[ Upat.v ~op:Op.Set.defines ~name:"b" (); Upat.var "i" ])
-          (fun (vectors, _, _) m ->
-            if vectors = [] || shape (m "i") <> [] then None
-            else
-              Option.map (fun i -> index (m "b") [ i ]) (address_lanes (m "i")));
+          (fun (vectors, _) m -> Vectors.index vectors (m "b") (m "i"));
         (* INDEX without src is nothing *)
         rule (Upat.op Op.Index ~src:[ Upat.var "x" ]) (fun m -> Some (m "x"));
         (* unpack WMMA *)
@@ -1865,7 +1596,7 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   in
   let sink =
     graph_rewrite ~calls:Skip ~pass:Fixed_point
-      ~ctx:(vector_dtypes ren, ren.vector_lanes, Indexing.memo ())
+      ~ctx:(Vectors.v ren, Indexing.memo ())
       sink
       (After_sources
          (Pattern_matcher.concat
@@ -1966,7 +1697,7 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
         lift Uop_weak.pm_commit_weak;
         pm_decomp;
         lift ren.extra_matcher;
-        lift pm_vector_constants;
+        lift Vectors.pm_constants;
         lift Linearizer.pm_split_ends;
       ]
   in

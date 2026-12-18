@@ -1,0 +1,47 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. ISC License.
+
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+(** Lanes computed as vectors.
+
+    On a renderer that computes on vectors ({!Renderer.t.vector_lanes}), an
+    elementwise operation of several lanes stays one operation on a vector of
+    them, where {!Codegen} computes each lane apart on any other. Loads, stores
+    and addresses are computed lane by lane on every renderer: an access reads
+    or writes each lane at its own address, and merging them
+    ({!Coalesce.memory_coalescing}) needs each address as a sum. *)
+
+type t
+(** The type for what a renderer computes on vectors. *)
+
+val v : Renderer.t -> t
+(** [v ren] is the types [ren] computes natively, if it computes on vectors at
+    all, in vectors of at most {!Renderer.t.vector_lanes} lanes. *)
+
+val operation : t -> Ops.t -> Ops.t option
+(** [operation vs b] is the elementwise operation [b], whose sources have its
+    shape, computed on vectors of its lanes, or [None] where each lane is to be
+    computed apart. It is [b] itself where [b] is computed so already.
+
+    An operation is computed on vectors where [vs] holds its type, it has
+    several lanes, each of its sources is a scalar that every lane reads or
+    holds its lanes in order, and no two lanes read the same sources. A source
+    holds its lanes in order if it is, through reshapes, an operation on a
+    vector of them, or a view (reshapes, expansions, permutations, stacks) of
+    constants, loads, lanes of vectors and operations on vectors. An operation
+    of more lanes than a vector's is computed in several vectors. *)
+
+val index : t -> Ops.t -> Ops.t -> Ops.t option
+(** [index vs b i] is the index of the storage [b] at [i] with its address
+    computed lane by lane: at the stack of its lanes' addresses if [i] is an
+    operation on a vector, and at [i] without the lanes it reads of such
+    operations if [i] is a scalar and [vs] computes on vectors. [None] where
+    nothing changes. *)
+
+val pm_constants : (unit, Ops.t) Ops.Pattern_matcher.t
+(** [pm_constants] reads constants out of the vectors that hold them: a scalar
+    expanded to a vector, which {!Shape.const_like} makes of a vector, is read
+    as the scalar by an elementwise operation and at any lane, and a selection
+    by a vector of constant conditions picks each lane. *)

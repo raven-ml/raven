@@ -73,6 +73,7 @@ the file's own module reads as the file does. Those of code generation, under
 | `Chains` | a float sum's terms in blocks |
 | `Mulacc` | multiply-adds: those of sums of products, and narrow ones rounded once |
 | `Lanes` | the lanes of a value, by position |
+| `Vectors` | elementwise operations computed on vectors of their lanes |
 | `Uniform` | values the same for every thread of a workgroup |
 
 ## Exclusions

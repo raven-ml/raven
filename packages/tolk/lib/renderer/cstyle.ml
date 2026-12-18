@@ -2019,7 +2019,7 @@ let float_constant hidden dts u =
   | _ -> false
 
 (* A vector of constants. A comparison reads a splat as its scalar
-   ([pm_vector_constants]). *)
+   ({!Vectors.pm_constants}). *)
 let constant_lanes u =
   is Op.Stack u
   && List.for_all (fun c -> is Op.Cast c && is Op.Const (nth c 0)) (src u)

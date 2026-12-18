@@ -3755,14 +3755,11 @@ driver signals its own (D146).
   its source); `codegen/late/coalesce.py` (register memory never merges);
   `renderer/cstyle.py` `base_rewrite` (every conversion a C cast, for a vector
   a reinterpretation of its bits).
-- **tolk:** `Renderer.t`'s `vector_lanes`; `Codegen.lanes_of`,
-  `Codegen.in_order`, `Codegen.vector_operation`, `Codegen.lanes_at`,
-  `Codegen.split_widths`, `Codegen.split_lanes`, `Codegen.distinct_lanes`,
-  `Codegen.vector_dtypes`, `Codegen.do_devectorize`,
+- **tolk:** `Renderer.t`'s `vector_lanes`; `Vectors.operation`,
+  `Vectors.index`, `Vectors.pm_constants`, `Codegen.do_devectorize`,
   `Codegen.selected_lane` (a vector's lane at a masked index is 0, as a
   STACK's is), `Codegen.pm_byte_access` (tinygrad's rules of boolean storage,
   applied before lanes split, a load of a view as the view of a load),
-  `Codegen.address_lanes`, `Codegen.pm_vector_constants`,
   `Mulacc.product_operands`, `Mulacc.first_lane`, `Codegen.slicer`,
   `Codegen.run_widest`, `Codegen.lower_reduce` and `Codegen.transposes`; `Coalesce.memory_coalescing`; `Cstyle.mask_widths`, `Cstyle.clang_lanes`, `Cstyle.clang_vectors` and
   `Cstyle.clang_kernel`; `Decomp_dtype.emulates`; `Uop_weak.pm_commit_weak`'s
@@ -6739,7 +6736,7 @@ against 2.77).
 - **tolk:** `Heuristic_host.converted_lanes`, `Heuristic_host.conversion_lanes`,
   `Heuristic_host.iteration_lanes`, `Heuristic_host.unroll_lanes`,
   `Heuristic_host.lanes_after` and `Heuristic_host.fits`; `Cstyle.clang_lanes`
-  and `Codegen.split_lanes`.
+  and `Vectors.split_lanes`.
 - **Differs:** on the host, the upcasts after the masked and shared ones
   and the unroll (D186) apply only while each conversion (`CAST`) computes
   at most 64 lanes: of the upcast axes its value reads, the lanes holding
