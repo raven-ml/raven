@@ -6,15 +6,14 @@
 (** Operations as data, and values' facts: the functions over {!Value.prim} and
     {!Value.t} that the engine and [Nx.Prim] share.
 
-    Every function is total over the constructors. {!val-route} states each
-    operation's rule once: the shapes, dtypes, axes and attributes its
-    operands must have, where it reads them, and each result's layout and
-    placement, from {!Route}; {!results_at} makes the results' forms from what
-    it decided. The eager engine routes, places and allocates destinations
-    through them, and interpretations make traced results through {!results},
-    so the two agree in dtype, layout and placement. A sharded value's shape
-    is the whole's, which it holds; each shard is its device's window of it.
-    This module lies above {!Value} and {!Route}. *)
+    {!val-route} states each operation's rule once: the shapes, dtypes, axes and
+    attributes its operands must have, where it reads them, and each result's
+    layout and placement, from {!Route}; {!results_at} makes the results' forms
+    from what it decided. The eager engine routes, places and allocates
+    destinations through them, and interpretations make traced results through
+    {!results}, so the two agree in dtype, layout and placement. A sharded
+    value's shape is the whole's, which it holds; each shard is its device's
+    window of it. This module lies above {!Value} and {!Route}. *)
 
 open Value
 
@@ -181,21 +180,22 @@ val fold :
   ('v 's 'd. 'e -> 'a -> ('v, 's, 'd) t -> 'a) -> 'e -> 'a -> 'r prim -> 'a
 (** [fold f e acc op] folds [f e] over [op]'s operands in {!val-operands}'
     order. [e] carries what [f] needs, so that [f] can be closed: it then
-    allocates nothing for an operation other than a factorisation or a
-    check. *)
+    allocates nothing for an operation other than a factorisation, a check or an
+    attention. *)
 
 val iteri : ('v 's 'd. int -> ('v, 's, 'd) t -> unit) -> 'r prim -> unit
 (** [iteri f op] is [f i x] for each operand [x] of [op], at its position [i] in
     {!val-operands}. *)
 
 val exists : ('v 's 'd. ('v, 's, 'd) t -> bool) -> 'r prim -> bool
-(** [exists f op] is whether [f x] for some operand [x] of [op]. Neither it
-    nor {!iteri} allocates for an operation other than a factorisation or a
-    check. *)
+(** [exists f op] is whether [f x] for some operand [x] of [op]. Neither it nor
+    {!iteri} allocates for an operation other than a factorisation, a check or
+    an attention. *)
 
 val lies_at : 'd Devices.placement -> 'r prim -> bool
-(** [lies_at p op] is whether every operand of [op] lies at [p], and a loop
-    of no loads names [p], physically. It allocates nothing. *)
+(** [lies_at p op] is whether every operand of [op] lies at [p], and a loop of
+    no loads names [p], physically. It allocates nothing for an operation other
+    than a factorisation, a check or an attention. *)
 
 val home : 'r prim -> unit Devices.placement option
 (** [home op] is the placement of [op]'s operands where each is a live [Array]
@@ -254,10 +254,13 @@ val local : 'r prim -> Nx_array.Move.range array -> 'r prim * origin
     operands the caller gives at their windows ({!Route.window}), and its
     origin. It is a loop over its window [l] of its shape ({!within}), whose
     origin is [l]'s start in its shape, a fold of [w]'s shape, a movement of its
-    operand's window, and an assembly into [w]'s shape, each region covering all
-    of [w]'s range in order along an axis [w] cuts. An operation other than a
-    loop has the origin {!no_origin}. The window's elements are those of
-    {!offset} of the operation by its origin.
+    operand's window, where [w] is a window a route gives a device
+    ({!Route.route}), whole rows along an axis the movement regroups
+    ({!Route.Regroups}), and an assembly into [w]'s shape, each region covering
+    all of [w]'s range in order along an axis [w] cuts. An attention is itself,
+    at the origin of [w]'s start with [0] along its last axis, where it reads
+    the keys whole. Any other operation has the origin {!no_origin}. The
+    window's elements are those of {!offset} of the operation by its origin.
 
     Raises [Invalid_argument] for a window of an assembly that cuts an axis a
     piece's region does not cover all of in order: its rule reads that axis
@@ -278,10 +281,10 @@ val starts : Nx_array.Move.range array -> int array
 (** [starts l] is the start of each range of [l]. *)
 
 val offset : 'r prim -> origin -> 'r prim
-(** [offset op o] is the loop [op] with each [Coord c] of its programs read
-    as [Coord c + o.start.(c)], for [o.start] of the loop's rank: [op] over
-    the window of its loop's shape that starts at [o.start]. It is [op]
-    where [o.start] is [[||]], and an operation other than a loop is
+(** [offset op o] is [op], a loop or an attention, with each [Coord c] of its
+    programs read as [Coord c + o.start.(c)], for [o.start] of the rank of the
+    loop they run over: [op] over the window of that loop's shape that starts at
+    [o.start]. It is [op] where [o.start] is [[||]], and any other operation is
     itself. *)
 
 val layouts : by:string -> 'r prim -> Nx_array.Layout.t array

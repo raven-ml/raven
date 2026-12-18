@@ -2343,10 +2343,6 @@ let linalg_results : type d r.
   | Eig { dtype; _ } -> two dtype dtype
   | Solve_triangular { a; _ } -> one 0 (dtype a)
 
-(* [op]'s results' layouts, by its rule: one per result of a factorisation
-   or a numbering, one that every result of another operation shares, none
-   for a check.
-   Raises naming [by] where [op]'s operands break the rule. *)
 (* Values as Nx_kernel's rules read them. *)
 let values =
   {

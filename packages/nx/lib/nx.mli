@@ -7386,11 +7386,11 @@ module Prim : sig
       raise. *)
 
   val offset : 'r t -> origin -> 'r t
-  (** [offset op o] is the loop [op], a [Map], a [Reduce] or a [Scan], with
-      each [Coord c] of its programs read as [Coord c + o.start.(c)], for
-      [o.start] of the loop's rank: [op] over the window of its loop's shape
-      that starts at [o.start]. It is [op] where [o.start] is [[||]], and an
-      operation other than a loop is itself. *)
+  (** [offset op o] is [op], a [Map], a [Reduce], a [Scan] or an [Attention],
+      with each [Coord c] of its programs read as [Coord c + o.start.(c)], for
+      [o.start] of the rank of the loop they run over: [op] over the window of
+      that loop's shape that starts at [o.start]. It is [op] where [o.start] is
+      [[||]], and any other operation is itself. *)
 
   val pieces :
     'd Placement.t ->

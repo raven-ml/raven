@@ -8,9 +8,9 @@
 
     Every value has a placement. A value is concrete, arrays on the devices
     of its placement, or an interpretation's stand-in, whose form names the
-    placement its eager twin has. The brand ['d] is phantom ({!Devices}),
-    and every function that makes a value checks that its arrays lie on its
-    placement's devices.
+    placement its eager twin has. The brand ['d] is phantom ({!Devices}). A
+    value's arrays lie on its placement's devices: {!Repr} checks those a caller
+    gives, and the engine makes values only of arrays it put there.
 
     [Nx.Prim] re-exports the operations and the types of forms, payloads and
     reaches, and states what each means. This module documents what the engine
