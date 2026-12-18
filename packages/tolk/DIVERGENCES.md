@@ -3553,14 +3553,15 @@ driver signals its own (D146).
   group of the stores, which the kernel split makes one kernel. Outputs that
   share only loads stay apart; finished calls may still share a launch (D404).
 
-  Reductions: of the reductions one stored value computes, one that runs over
-  the same ranges as another and closes ranges of the same sizes closes the same
-  ranges when it reads no reduction of the group, through anything. A group of a
-  loop that several reductions close takes a buffer of shared memory for each
-  (D101). Two ranges that reductions close merge in every reduction that closes
-  them or not at all, as tinygrad merges ranges since df93a6cb8. A sum over a
-  range its source does not read drops it (`pm_reduce_unparented`), so it can
-  stop closing its group's ranges.
+  Reductions: of the reductions one stored value computes, one that closes
+  ranges of the same sizes as another closes the same ranges when the outputs of
+  one are among the other's, it reads no reduction of the group, through
+  anything, and neither runs in the ranges the other closes. A group of a loop
+  that several reductions close takes a buffer of shared memory for each (D101).
+  Two ranges that reductions close merge in every reduction that closes them or
+  not at all, as tinygrad merges ranges since df93a6cb8. A sum over a range its
+  source does not read drops it (`pm_reduce_unparented`), so it can stop closing
+  its group's ranges.
 
   Matrix products that a tensor core takes never share a kernel, a group of
   reductions or not (`Loops.store_reductions`, before the stores are grouped). A
@@ -9386,8 +9387,8 @@ D466.
 - **Differs:** a reduction of at least `2^21` terms (`nested_terms`, its
   operand's elements, a symbolic size at its largest) and of more than 32 terms
   an element (`inline_terms`), which runs inside a range that another reduction
-  closes, is stored with ranges of its own, where tinygrad runs its terms inside
-  the reading reduction's loop. The host is not told apart, since that would
+  closes, is kept stored (`Whole`) with ranges of its own, where tinygrad runs
+  its terms inside the reading reduction's loop. The host is not told apart, since that would
   take the target into rangeify, which names devices without kinds.
 - **Reason:** (d): the inlined reduction runs a loop inside one that no
   thread split, tile or tensor core takes. On fudge's RTX 5000 Ada, rune's
@@ -9397,12 +9398,10 @@ D466.
   stored, took kaun's former `GptOss/prefill-512-Q8_0` (random weights) from 86
   ms to 250. On the host storing gained 4x on the row sums of 2048 x 2048 and
   lost 1.4x on a sum over 64 of squared sums.
-- **Pinned by:** rune's `Rune.jit on a GPU › a reduction another reads ›
-  read by a reduction adds one kernel, its own` (a contraction and a sum,
-  each under six readers), `› of 128 x 128 x 64 terms stays inside the one
-  that reads it`, `› of 32 terms an element stays inside the one that reads
-  it`, `› holds its bound`, `› over a broadcast stores no broadcast`; the
-  rows `Cuda/sum-of-contraction-4096x512x4096`,
+- **Pinned by:** the Rangeify suite's `get_kernel_graph › a reduction inside
+  another's loop`; rune's `Rune.jit on a GPU › a reduction another reads › holds
+  its bound` and `› over a broadcast stores no broadcast`; the rows
+  `Cuda/sum-of-contraction-4096x512x4096`,
   `Cuda/attention/jit-jvp-bf16-8x2048x64-full` and
   `Cuda/sum-of-row-sums-4096x4096`, and gpt-oss's `prefill-q8_0/512`.
 

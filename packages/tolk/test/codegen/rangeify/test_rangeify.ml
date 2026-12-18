@@ -1314,11 +1314,53 @@ let sums_of_two_widths () =
   stores_small
     Ops.O.(Shape.rop (product_of_inputs ()) Add [ 1 ] + Shape.rop w Add [ 1 ])
 
+(* The sum of the squared row sums of [rows] rows of [k] elements. *)
+let squared_row_sums rows k =
+  let sums = Shape.rop (input ~shape:[ rows; k ] 1) Add [ 1 ] in
+  let out = Shape.param ~device:cpu ~shape:[ Int 1 ] 0 Float32 in
+  let sum =
+    Shape.reshape (Shape.rop Ops.O.(sums * sums) Add [ 0 ]) (ints [ 1 ])
+  in
+  Ops.sink [ Ops.after out [ Ops.store out sum ] ]
+
+let nested_reductions =
+  group "get_kernel_graph › a reduction inside another's loop"
+    [
+      test "of 2^21 terms is stored" (fun () ->
+          equal int 2 (kernels_of (squared_row_sums 2048 1024)));
+      test "of fewer terms runs there" (fun () ->
+          equal int 1 (kernels_of (squared_row_sums 2048 1023)));
+      (* Preparation splits the sum over 65536 rows in two kernels. *)
+      test "of 32 terms an element runs there" (fun () ->
+          equal int 2 (kernels_of (squared_row_sums 65536 32)));
+    ]
+
+(* Each element of a product of 16 x 8 by 8 x 16, scaled by its terms' sum over
+   the second factor, which is the same in every row: the product runs over both
+   outputs, the sum over one. *)
+let scaled_by_column () =
+  let whole u = Shape.expand u (ints [ 16; 16; 8 ]) in
+  let a = whole (input ~shape:[ 16; 1; 8 ] 1) in
+  let b = whole (input ~shape:[ 1; 16; 8 ] 2) in
+  let sum u = Shape.rop u Add [ 2 ] in
+  Ops.sink [ output 0 Ops.O.(sum (a * b) * sum b) ]
+
+(* The sum and the maximum of 8 x 4 x 4 values over its last axis, then of their
+   products with 8 x 4 weights over the next. *)
+let weighted_nests () =
+  let x = input ~shape:[ 8; 4; 4 ] 1 and w = input ~shape:[ 8; 4 ] 2 in
+  let nest op = Shape.rop Ops.O.(w * Shape.rop x op [ 2 ]) op [ 1 ] in
+  Ops.sink [ output 0 Ops.O.(nest Op.Add * nest Op.Max) ]
+
 let siblings =
   group "get_kernel_graph › reductions that share a domain"
     [
       test "a sum and a maximum of one computation run one loop" (fun () ->
           equal (list int) [ 1 ] (reduce_loops (sum_and_max ())));
+      test "a product and a sum of fewer outputs run one loop" (fun () ->
+          equal (list int) [ 1 ] (reduce_loops (scaled_by_column ())));
+      test "nests of a sum and of a maximum run one nest of loops" (fun () ->
+          equal (list int) [ 2 ] (reduce_loops (weighted_nests ())));
       test "a reduction that reads another of its domain runs its own loop"
         (fun () ->
           equal int 2
@@ -3920,6 +3962,7 @@ let () =
          products_apart;
          shared;
          mapped_parts;
+         nested_reductions;
          siblings;
          needless;
          storages;

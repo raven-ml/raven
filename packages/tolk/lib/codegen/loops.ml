@@ -120,7 +120,7 @@ let products ~cores tsink =
       if List.for_all (fun k -> List.memq k reads) kept then p :: kept
       else begin
         if not (Tbl.mem apart p') then begin
-          Tbl.replace apart p' Whole;
+          Tbl.replace apart p' ();
           split p'
         end;
         kept
@@ -162,14 +162,13 @@ let nested tsink =
 
 let store_reductions ~cores fresh tsink =
   let apart = products ~cores tsink in
-  List.iter (fun u -> Tbl.replace apart u Removable) (nested tsink);
+  List.iter (fun u -> Tbl.replace apart u ()) (nested tsink);
   if Tbl.length apart = 0 then tsink
   else
     rebuild
       (fun u x ->
-        match Tbl.find_opt apart u with
-        | Some keep -> stage_apart ~keep ?device:(device tsink) fresh x
-        | None -> x)
+        if Tbl.mem apart u then stage_apart ?device:(device tsink) fresh x
+        else x)
       tsink
 
 (* Stores that share their loops *)
@@ -350,29 +349,45 @@ let join_stores tsink =
    they share are computed once and their accumulators add in one loop. Reverse
    mode makes such reductions: the cotangent of a value that operations
    broadcast sums one reduction per operation, each over the same cotangent
-   computation. *)
+   computation. Readers come first: two sums that close the same ranges give
+   those their sources reduce the same outputs. *)
 let share_reductions tsink =
-  let taken = Tbl.create 8 in
+  let taken = Tbl.create 8 and merged = Tbl.create 8 in
+  let at r = Option.value (Tbl.find_opt merged r) ~default:r in
+  let outputs x = List.map at (Nodes.to_list (ranges x)) in
+  let within rs rs' = List.for_all (fun r -> List.memq r rs') rs in
   let share value =
     let join groups x =
-      let same a b =
-        Nodes.cardinal a = Nodes.cardinal b
-        && List.for_all (fun r -> Nodes.mem r b) (Nodes.to_list a)
-      in
-      let reached = lazy (backward_slice ~calls:Skip x) in
-      let fits (first, members) =
+      let over = outputs x in
+      let fits group =
+        let first = fst (List.hd group) in
+        let apart (m, slice) =
+          let over' = outputs m in
+          let runs_in rs y =
+            List.exists (fun r -> List.memq (at r) rs) (closed y)
+          in
+          (within over over' || within over' over)
+          && (not (runs_in over m || runs_in over' x))
+          && not (Nodes.mem x (Lazy.force slice))
+        in
         List.equal ( == ) (sizes (closed first)) (sizes (closed x))
-        && same (ranges first) (ranges x)
-        && not (List.exists (fun m -> Nodes.mem m (Lazy.force reached)) members)
+        && List.for_all apart group
       in
-      match List.find_opt fits groups with
-      | None -> (x, [ x ]) :: groups
-      | Some ((first, members) as g) ->
-          Tbl.replace taken x (closed first);
-          (first, x :: members) :: List.filter (fun g' -> g' != g) groups
+      let own = (x, lazy (backward_slice ~calls:Skip x)) in
+      let rec go = function
+        | [] -> [ [ own ] ]
+        | group :: groups when fits group ->
+            let rs = closed (fst (List.hd group)) in
+            Tbl.replace taken x rs;
+            List.iter2 (Tbl.replace merged) (closed x) rs;
+            (group @ [ own ]) :: groups
+        | group :: groups -> group :: go groups
+      in
+      go groups
     in
     let reduction u = op u = Op.Reduce && closed u <> [] in
-    ignore (List.fold_left join [] (List.filter reduction (region value)))
+    let reductions = List.filter reduction (region value) in
+    ignore (List.fold_left join [] (List.rev reductions))
   in
   List.iter share (stored_values tsink);
   if Tbl.length taken = 0 then tsink

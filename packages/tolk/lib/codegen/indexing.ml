@@ -264,11 +264,11 @@ let inline stage idx =
   in
   gated idx (with_ranges value subs)
 
-let stage_apart ?(keep = Whole) ?device:home fresh u =
+let stage_apart ?device:home fresh u =
   let device = match device u with Some _ as d -> d | None -> home in
   let over = Nodes.to_list (ranges u) in
   let rs = new_ranges fresh (List.map (fun r -> Sym (nth r 0)) over) in
-  let opts = { device; addrspace = Dtype.Global; keep } in
+  let opts = { device; addrspace = Dtype.Global; keep = Whole } in
   let value = with_ranges u (List.combine over rs) in
   match over with
   | [] -> index (stage ~opts value [ int 0 ]) [ int 0 ]

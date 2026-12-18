@@ -131,12 +131,10 @@ val region : Ops.t -> Ops.t list
 val inline : Ops.t -> Ops.t list -> Ops.t
 (** [inline stage idx] is the element of [stage] at [idx], computed there. *)
 
-val stage_apart :
-  ?keep:Ops.keep -> ?device:Ops.device -> fresh -> Ops.t -> Ops.t
-(** [stage_apart ~keep ~device fresh u] is [u] read back from a stage over
-    ranges of its own, one per range [u] is computed over. The stage is on [u]'s
-    device, or on [device] where [u] has none. [keep] defaults to {!Ops.Whole}.
-*)
+val stage_apart : ?device:Ops.device -> fresh -> Ops.t -> Ops.t
+(** [stage_apart ~device fresh u] is [u] read back from a kept stage over ranges
+    of its own, one per range [u] is computed over. The stage is on [u]'s
+    device, or on [device] where [u] has none. *)
 
 val stored_value : Ops.t -> Ops.t
 (** [stored_value stage] is the value [stage]'s storage holds: [stage]'s own,

@@ -17,11 +17,11 @@ val store_reductions :
     from [fresh]:
 
     - of the matrix products one kernel computes and a tensor core of its device
-      takes ([cores]), neither reading the other, each but the first. Its stage
-      is kept;
+      takes ([cores]), neither reading the other, each but the first;
     - a reduction of more than 32 terms that another reads inside the ranges it
-      closes, where the two run [2{^21}] terms or more. Its stage is removable.
-*)
+      closes, where the two run [2{^21}] terms or more.
+
+    Their stages are kept. *)
 
 val join_stores : Ops.t -> Ops.t
 (** [join_stores graph] is [graph] with the stores that compute the same
@@ -32,6 +32,6 @@ val join_stores : Ops.t -> Ops.t
 
 val share_reductions : Ops.t -> Ops.t
 (** [share_reductions graph] is [graph] with the reductions of each stored value
-    closing the same ranges where they run over the same outputs, close ranges
-    of the same sizes and do not read each other: what they share is then
-    computed once, in one loop. *)
+    closing the same ranges where they close ranges of the same sizes, the
+    outputs of one are among the other's, and neither reads the other or runs in
+    the ranges it closes: what they share is then computed once, in one loop. *)
