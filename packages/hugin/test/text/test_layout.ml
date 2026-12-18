@@ -741,6 +741,7 @@ let lines =
           equal (list close) [ 2. *. pitch; pitch; 0. ] (ys l));
       prop "lines break where the width says" breaking_cases breaking_law;
       prop ~count:200 "runs carry the characters of the text"
+        ~examples:[ (Str "a\u{0302}", infinity) ]
         (Gen.pair (gen_tree ()) widths)
         carry_law;
     ]
