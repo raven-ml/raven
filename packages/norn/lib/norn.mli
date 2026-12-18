@@ -2309,3 +2309,21 @@ module Smc : sig
 
       Raises [Invalid_argument] as {!init} does, and if [budget < 1]. *)
 end
+
+(**/**)
+
+module Float_print : sig
+  (** The numbers in summaries and evidence, for tests. Each rounds once from
+      the exact value, to nearest, ties to even. Negative zero keeps its sign.
+      NaNs print as [nan] and infinities as [inf] and [-inf]. *)
+
+  val g : int -> float -> string
+  (** [g p x] writes [x] with [p] significant digits (at least one), omitting
+      trailing fractional zeros. For a decimal exponent below [-4] or at least
+      the precision it uses exponential notation, as [g 6 1.5e-5] gives
+      [1.5e-05]. *)
+
+  val f : int -> float -> string
+  (** [f n x] writes [x] with [n] digits after the point (at least zero).
+      [f 2 0.125] is [0.12]. *)
+end

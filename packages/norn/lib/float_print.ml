@@ -11,8 +11,8 @@ let special x =
 
 let sign x = if Float.sign_bit x then "-" else ""
 
-(* [layout p (d, e)] writes the nonzero decimal [d 10^e] of at most [p]
-   digits as [%.*g] does. *)
+(* [layout p (d, e)] writes the nonzero decimal [d 10^e] of at most [p] digits
+   as [%.*g] does. *)
 let layout p (d, e) =
   let n = String.length d in
   let x = n - 1 + e in
@@ -32,16 +32,16 @@ let g precision x =
       if x = 0. then sign x ^ "0"
       else
         let p = Int.max 1 precision in
-        sign x ^ layout p (Float_text.significant p x)
+        sign x ^ layout p (Nx.Dtype.Float_text.significant p x)
 
 let f decimals x =
   match special x with
   | Some s -> s
   | None ->
       let decimals = Int.max 0 decimals in
-      let d, e = Float_text.decimals decimals x in
-      (* The value times [10^decimals], as an integer of at least [decimals +
-         1] digits. [e] is at least [-decimals]. *)
+      let d, e = Nx.Dtype.Float_text.decimals decimals x in
+      (* The value times [10^decimals], as an integer of at least [decimals + 1]
+         digits. [e] is at least [-decimals]. *)
       let scaled = d ^ String.make (e + decimals) '0' in
       let scaled =
         String.make (Int.max 0 (decimals + 1 - String.length scaled)) '0'

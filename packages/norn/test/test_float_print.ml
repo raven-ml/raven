@@ -7,8 +7,8 @@
    once. *)
 
 open Windtrap
-module F = Norn_float_text.Float_text
-module P = Norn_float_text.Float_print
+module F = Nx.Dtype.Float_text
+module P = Norn.Float_print
 
 let sign x = if Float.sign_bit x then "-" else ""
 

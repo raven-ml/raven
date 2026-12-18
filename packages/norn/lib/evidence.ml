@@ -248,7 +248,7 @@ let stop z = stop_of "Norn.Evidence.stop" z
 
 (* [f2 x] is [x] to two decimals, as C's [%.2f] writes it where it rounds
    once, the same text on every system. *)
-let f2 = Norn_float_text.Float_print.f 2
+let f2 = Float_print.f 2
 
 let pp ppf z =
   let stopped = stop_of "Norn.Evidence.pp" z in

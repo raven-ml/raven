@@ -7,6 +7,7 @@
   test_draws
   test_diag
   test_psis
+  test_float_print
   test_summary
   test_dist
   test_gaussian

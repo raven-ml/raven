@@ -54,3 +54,4 @@ module Ensemble = Ensemble
 module Evidence = Evidence
 module Nested = Nested
 module Smc = Smc
+module Float_print = Float_print

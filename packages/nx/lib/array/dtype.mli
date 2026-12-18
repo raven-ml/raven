@@ -361,13 +361,23 @@ external store : (int[@untagged]) -> (float[@unboxed]) -> (int64[@unboxed])
     sign-extended for a signed integer dtype and zero-extended for any other. *)
 
 module Float_text : sig
+  (** Decimal digits for {!pp_value} and other libraries' text formats. [(d, e)]
+      represents [d] × 10{^ [e]} without leading or trailing zeros, as
+      [("12", -2)] for [0.12]. Zero is [("0", 0)]. The caller writes the sign.
+      Each function rounds to nearest, ties to even, and raises
+      [Invalid_argument] for NaN and the infinities. *)
+
   type format = { precision : int; emin : int }
 
   val binary64 : format
   val binary32 : format
   val shortest : format -> float -> string * int
+
   val significant : int -> float -> string * int
+  (** [significant n x] rounds the magnitude of [x] to [n] significant digits.
+      Raises [Invalid_argument] if [n < 1]. *)
+
   val decimals : int -> float -> string * int
+  (** [decimals n x] rounds the magnitude of [x] to a multiple of 10{^ -[n]}.
+      [n] may be negative. *)
 end
-(** [Float_text] is the decimal digits of floats that {!pp_value} prints and
-    nx.io's text files hold. For tests and nx.io. *)
