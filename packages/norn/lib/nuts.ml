@@ -65,27 +65,12 @@ let logaddexp a b =
    Transition [n] of a run has the key [fold_in k n], warmup's transitions
    counted with the rest, so each transition key has one consumer. Chain [i] has
    row [i] of [split_batch] of the transition's key. Its momentum draws from
-   [fold_in key 0]; doubling [j] draws its direction, the uniforms of its merges
-   and of its top-level merge from [fold_in (fold_in (fold_in key 1) j) id],
-   with [id] [0] for the direction, [l 2^D + n] for the merge into node [n] of
-   level [l], and [(D + 1) 2^D] for the top-level merge, [D] the maximum depth.
-   A step-size search before a warmup transition draws its trial [i]'s momentum
-   from [fold_in (fold_in key 2) i]. *)
-
-(* [uniforms dt keys j ids] is each chain's uniform of every id in [ids], shape
-   [[c; n]] for [n] ids: chain [i]'s for [id] draws from [fold_in (fold_in
-   (fold_in keys.(i) 1) j) id]. *)
-let uniforms (type f) dt keys j ids : (float, f, 'd) Nx.t =
-  Rune.vmap
-    P.(Nx.Rng.ptree @-> returns tensor)
-    (fun k ->
-      let k = Nx.Rng.fold_in_tensor (Nx.Rng.fold_in k 1) (Nx.cast Nx.int64 j) in
-      Rune.vmap
-        P.(tensor @-> returns tensor)
-        (fun id ->
-          Noise.uniform (Nx.Rng.fold_in_tensor k (Nx.cast Nx.int64 id)) dt [||])
-        ids)
-    keys
+   [fold_in (fold_in key 0) 0]; doubling [j] draws its direction, the uniforms
+   of its merges and of its top-level merge from [fold_in (fold_in (fold_in key
+   1) j) id], with [id] [0] for the direction, [l 2^D + n] for the merge into
+   node [n] of level [l], and [(D + 1) 2^D] for the top-level merge, [D] the
+   maximum depth. A step-size search before a warmup transition passes [fold_in
+   (fold_in key 2) i] to [H.momentum] for trial [i]. *)
 
 (* Trees
 
@@ -106,13 +91,6 @@ let uniforms (type f) dt keys j ids : (float, f, 'd) Nx.t =
 
 type ('f, 'd) rows = (float, 'f, 'd) Nx.t
 
-type ('u, 'f, 'd) point = ('u, 'f, 'd) H.point = {
-  z : 'u;
-  p : 'u;
-  g : 'u;
-  lp : ('f, 'd) rows;
-}
-
 (* A completed subtree: the momenta of its first and last leaf, in the order it
    was built, their sum, its log weight and its proposal. *)
 type ('f, 'd) node = {
@@ -120,14 +98,14 @@ type ('f, 'd) node = {
   last : ('f, 'd) rows;
   rho : ('f, 'd) rows;
   weight : ('f, 'd) rows;
-  prop : (('f, 'd) rows, 'f, 'd) point;
+  prop : ('f, 'd) H.point;
 }
 
 type ('f, 'd) tree = {
-  back : (('f, 'd) rows, 'f, 'd) point; (* the trajectory's backward end *)
-  front : (('f, 'd) rows, 'f, 'd) point; (* its forward end *)
-  cursor : (('f, 'd) rows, 'f, 'd) point; (* the last leaf *)
-  sample : (('f, 'd) rows, 'f, 'd) point;
+  back : ('f, 'd) H.point; (* the trajectory's backward end *)
+  front : ('f, 'd) H.point; (* its forward end *)
+  cursor : ('f, 'd) H.point; (* the last leaf *)
+  sample : ('f, 'd) H.point;
   sum : ('f, 'd) rows; (* the trajectory's momenta, summed *)
   total : ('f, 'd) rows; (* its log weight *)
   slots : ('f, 'd) node; (* every level's, stacked *)
@@ -145,7 +123,7 @@ type ('f, 'd) tree = {
 
 
 let node_ptree (type f) () : ((f, 'd) node, 'd) P.t =
-  let point = H.point_ptree P.tensor in
+  let point = H.point_ptree () in
   P.(
     record (fun (r : ((f, 'd) node, _) parts) ->
         let first = part r "first" tensor (fun s -> s.first) in
@@ -156,7 +134,7 @@ let node_ptree (type f) () : ((f, 'd) node, 'd) P.t =
         { first; last; rho; weight; prop }))
 
 let tree_ptree (type f) () : ((f, 'd) tree, 'd) P.t =
-  let point = H.point_ptree P.tensor and node = node_ptree () in
+  let point = H.point_ptree () and node = node_ptree () in
   P.(
     record (fun (r : ((f, 'd) tree, _) parts) ->
         let back = part r "back" point (fun s -> s.back) in
@@ -199,9 +177,9 @@ let tree_ptree (type f) () : ((f, 'd) tree, 'd) P.t =
 (* What a doubling's last leaf changes: the trajectory with the subtree merged
    in, and whether each chain stops or saturates. *)
 type ('f, 'd) ends = {
-  back_end : (('f, 'd) rows, 'f, 'd) point;
-  front_end : (('f, 'd) rows, 'f, 'd) point;
-  chosen : (('f, 'd) rows, 'f, 'd) point;
+  back_end : ('f, 'd) H.point;
+  front_end : ('f, 'd) H.point;
+  chosen : ('f, 'd) H.point;
   summed : ('f, 'd) rows;
   weighed : ('f, 'd) rows;
   deeper : 'd Nx.int32_t;
@@ -210,7 +188,7 @@ type ('f, 'd) ends = {
 }
 
 let ends_ptree (type f) () : ((f, 'd) ends, 'd) P.t =
-  let point = H.point_ptree P.tensor in
+  let point = H.point_ptree () in
   P.(
     record (fun (r : ((f, 'd) ends, _) parts) ->
         let back_end = part r "back_end" point (fun e -> e.back_end) in
@@ -232,28 +210,10 @@ let ends_ptree (type f) () : ((f, 'd) ends, 'd) P.t =
           saturates;
         }))
 
-(* [mask m x] is the mask [m] over [x]'s shape, [m]'s axes leading [x]'s: a
-   [where] of operands of one shape moves none of them. *)
-let mask m x =
-  let ones = Array.make (Nx.ndim x - Nx.ndim m) 1 in
-  Nx.broadcast_to (Nx.shape x)
-    (Nx.reshape (Array.append (Nx.shape m) ones) m)
+(* Broadcast the mask over the row width once for all fields it selects. *)
+let mask m x = Nx.broadcast_to (Nx.shape x) (Nx.unsqueeze ~axes:[ -1 ] m)
 
-(* [pick m a b] is [a] where the mask [m] holds and [b] elsewhere, [m]'s axes
-   leading [b]'s. *)
-let pick m a b = Nx.where (mask m b) a b
-
-(* [choose_point m w a b] is [pick_point m a b] with [w] the mask [m] over the
-   rows. *)
-let choose_point m w a b =
-  {
-    z = Nx.where w a.z b.z;
-    p = Nx.where w a.p b.p;
-    g = Nx.where w a.g b.g;
-    lp = pick m a.lp b.lp;
-  }
-
-let pick_point m a b = choose_point m (mask m b.z) a b
+let pick_point m a b = H.choose_point m ~rows:(mask m b.H.z) a b
 
 let pick_node m a b =
   let w = mask m b.first in
@@ -261,8 +221,8 @@ let pick_node m a b =
     first = Nx.where w a.first b.first;
     last = Nx.where w a.last b.last;
     rho = Nx.where w a.rho b.rho;
-    weight = pick m a.weight b.weight;
-    prop = choose_point m w a.prop b.prop;
+    weight = Nx.where m a.weight b.weight;
+    prop = H.choose_point m ~rows:w a.prop b.prop;
   }
 
 let map_node f n =
@@ -316,9 +276,6 @@ let merge u init final =
     },
     ok )
 
-let leapfrog eval running h s =
-  H.leapfrog "Norn.Nuts.step" P.tensor eval running h s
-
 (* [transition u lp max_depth eps keys geometry s] is one transition from the
    position [s] of each chain. *)
 let transition (type f) u lp max_depth (eps : (float, f, 'd) Nx.t) keys geometry
@@ -338,10 +295,17 @@ let transition (type f) u lp max_depth (eps : (float, f, 'd) Nx.t) keys geometry
   (* The tree's per-chain values lie where the chains do, so that what a step
      computes from them lies where they did. *)
   let chains = Nx.placement lp0 in
-  let p0 = Nx.place (Nx.placement z0) (H.momentum P.tensor keys z0) in
-  let kinetic p = H.kinetic P.tensor eps p in
+  let p0 = Nx.place (Nx.placement z0) (H.momentum keys z0) in
+  (* A column of chain keys crossed with a row of merge ids gives one uniform
+     per chain and id, including when their counts coincide. *)
+  let keys = Nx.Rng.reshape [| c; 1 |] (Nx.Rng.fold_in keys 1) in
+  let uniforms j ids =
+    let k = Nx.Rng.fold_in_tensor keys (Nx.cast Nx.int64 j) in
+    Noise.uniform (Nx.Rng.fold_in_tensor k (Nx.cast Nx.int64 ids)) dt [||]
+  in
+  let kinetic = H.kinetic eps in
   let h0 = Nx.sub (kinetic p0) lp0 in
-  let start = { z = z0; p = p0; g = g0; lp = lp0 } in
+  let start = { H.z = z0; p = p0; g = g0; lp = lp0 } in
   let empty = { first = p0; last = p0; rho = p0; weight = lp0; prop = start } in
   let no = Nx.zeros_at chains Nx.bool [| c |] in
   let init =
@@ -389,17 +353,17 @@ let transition (type f) u lp max_depth (eps : (float, f, 'd) Nx.t) keys geometry
           Nx.reshape [| 1 |] (i32 top_code);
         ]
     in
-    let us = uniforms dt keys t.doubling ids in
+    let us = uniforms t.doubling ids in
     let uniform k = Nx.slice [ Nx.A; Nx.I k ] us in
     let fresh = Nx.equal t.leaf (i32 0) in
     let forward =
       Nx.where fresh (Nx.greater_s (uniform 0) 0.5) t.forward
     in
     let ahead = mask forward t.front.z in
-    let from = choose_point forward ahead t.front t.back in
+    let from = H.choose_point forward ~rows:ahead t.front t.back in
     let cursor = pick_point fresh from t.cursor in
     let h = Nx.where forward eps (Nx.neg eps) in
-    let leaf, finite = leapfrog eval running h cursor in
+    let leaf, finite = H.leapfrog "Norn.Nuts.step" eval running h cursor in
     let delta = Nx.sub (Nx.sub (kinetic leaf.p) leaf.lp) h0 in
     let delta = Nx.where (Nx.isnan delta) (Nx.scalar_like delta Float.infinity) delta in
     let diverged =
@@ -449,7 +413,7 @@ let transition (type f) u lp max_depth (eps : (float, f, 'd) Nx.t) keys geometry
     in
     let held = mask running leaf.z in
     let keep a b = Nx.where running a b
-    and keep_point a b = choose_point running held a b in
+    and keep_point a b = H.choose_point running ~rows:held a b in
     (* The leaf that completes the doubling's subtree merges it into the
        trajectory, where the subtree is valid; any other leaf leaves the
        trajectory as it is and stops a chain whose subtree is not. *)
@@ -465,9 +429,11 @@ let transition (type f) u lp max_depth (eps : (float, f, 'd) Nx.t) keys geometry
       in
       let sample = pick_point (Nx.logical_and valid take) sub.prop t.sample in
       let total = Nx.where valid (logaddexp t.total sub.weight) t.total in
-      let sum = pick valid (Nx.add t.sum sub.rho) t.sum in
-      (* The criterion around the merged trajectory and between its halves,
-         the backward half first. *)
+      let sum =
+        Nx.where (Nx.unsqueeze ~axes:[ -1 ] valid) (Nx.add t.sum sub.rho) t.sum
+      in
+      (* The criterion around the merged trajectory and between its halves, the
+         backward half first. *)
       let bb = Nx.where ahead t.back.p sub.last
       and bf = Nx.where ahead t.front.p sub.first in
       let fb = Nx.where ahead sub.first t.back.p
@@ -704,7 +670,7 @@ let adapt_ptree (type u f) (u : (u, 'd) P.t) : ((u, f, 'd) adapt, 'd) P.t =
 let init_step_size u lp k (s : (_, _, 'd) state) =
   let c = (Nx.shape s.step_size).(0) in
   let f = Gaussian.flat u s.position s.geometry in
-  H.search "Norn.Nuts.warmup" P.tensor
+  H.search "Norn.Nuts.warmup"
     (H.whitened "Norn.Nuts.warmup" u lp f s.position)
     ~reduce:Fun.id
     (Nx.Rng.split_batch ~n:c k)

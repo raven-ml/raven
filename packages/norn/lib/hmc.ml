@@ -206,7 +206,7 @@ let harmonic_mean a =
 let init_step_size u lp k (s : (_, _, 'd) state) =
   let c = (Nx.shape s.lp).(0) in
   let f = Gaussian.flat u s.position s.geometry in
-  H.search "Norn.Hmc.warmup" P.tensor
+  H.search "Norn.Hmc.warmup"
     (H.whitened "Norn.Hmc.warmup" u lp f s.position)
     ~reduce:log_harmonic_mean (H.chain_keys k c)
     (H.enter u f s.position s.lp s.grad)

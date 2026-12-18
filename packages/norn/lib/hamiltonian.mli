@@ -8,58 +8,65 @@
     Chains move in whitened coordinates [z], on a density [lp_z] of them. The
     transitions keep [z] as one flat row per chain ({!Rows.ravel}). *)
 
-type ('u, 'f, 'd) point = { z : 'u; p : 'u; g : 'u; lp : (float, 'f, 'd) Nx.t }
-(** A phase point of each chain: position, momentum, the density's gradient and
-    value there. *)
+type ('f, 'd) point = {
+  z : (float, 'f, 'd) Nx.t;
+  p : (float, 'f, 'd) Nx.t;
+  g : (float, 'f, 'd) Nx.t;
+  lp : (float, 'f, 'd) Nx.t;
+}
+(** A phase point for each chain. Position [z], momentum [p] and gradient [g]
+    have shape [[chains; width]], log density [lp] has shape [[chains]]. Stacked
+    points have an extra leading axis on every field. *)
 
-val point_ptree : ('u, 'd) Nx.Ptree.t -> (('u, 'f, 'd) point, 'd) Nx.Ptree.t
+val point_ptree : unit -> (('f, 'd) point, 'd) Nx.Ptree.t
+(** [point_ptree ()] is the structure of a point. *)
 
 val choose_point :
-  ('u, 'd) Nx.Ptree.t ->
   'd Nx.bool_t ->
-  ('u, 'f, 'd) point ->
-  ('u, 'f, 'd) point ->
-  ('u, 'f, 'd) point
-(** [choose_point u mask a b] is [a] in the chains where [mask] holds. *)
+  rows:'d Nx.bool_t ->
+  ('f, 'd) point ->
+  ('f, 'd) point ->
+  ('f, 'd) point
+(** [choose_point mask ~rows a b] takes [a] where [mask] holds and [b]
+    elsewhere. [rows] is [mask] extended over the width of a row. *)
 
-val momentum : ('u, 'd) Nx.Ptree.t -> 'd Nx.Rng.key -> 'u -> 'u
-(** [momentum u keys like] is a standard normal momentum per chain, chain [i]'s
-    drawn from [fold_in keys.(i) 0]. *)
+val momentum : 'd Nx.Rng.key -> (float, 'f, 'd) Nx.t -> (float, 'f, 'd) Nx.t
+(** [momentum keys z] is standard normal momentum of [z]'s shape. Chain [i]
+    draws from [fold_in (fold_in keys.(i) 0) 0]. *)
 
-val kinetic : ('u, 'd) Nx.Ptree.t -> (float, 'f, 'd) Nx.t -> 'u -> (float, 'f, 'd) Nx.t
-(** [kinetic u like p] is each chain's [p · p / 2], at [like]'s dtype. *)
+val kinetic :
+  (float, 'f, 'd) Nx.t -> (float, 'f, 'd) Nx.t -> (float, 'f, 'd) Nx.t
+(** [kinetic like p] is each chain's [p · p / 2], at [like]'s dtype. *)
 
 val max_energy_error : float
 (** A transition diverges when its energy error exceeds this. *)
 
 val leapfrog :
   string ->
-  ('u, 'd) Nx.Ptree.t ->
-  ('u -> (float, 'f, 'd) Nx.t * 'u) ->
+  ((float, 'f, 'd) Nx.t -> (float, 'f, 'd) Nx.t * (float, 'f, 'd) Nx.t) ->
   'd Nx.bool_t ->
   (float, 'f, 'd) Nx.t ->
-  ('u, 'f, 'd) point ->
-  ('u, 'f, 'd) point * 'd Nx.bool_t
-(** [leapfrog context u eval running h s] is one leapfrog step of [h], one
-    per chain, from [s] with its cached gradient, by one evaluation of [eval],
-    the log density and its gradient at each chain's position, and
-    whether each chain's step stayed finite. A chain held by [running], or whose
-    step left the reals, evaluates the density again at [s]. *)
+  ('f, 'd) point ->
+  ('f, 'd) point * 'd Nx.bool_t
+(** [leapfrog context eval running h s] is one leapfrog step of [h], one per
+    chain, from [s] with its cached gradient, by one evaluation of [eval], the
+    log density and its gradient at each chain's position, and whether each
+    chain's step stayed finite. A chain held by [running], or whose step left
+    the reals, evaluates the density again at [s]. *)
 
 val search :
   string ->
-  ('u, 'd) Nx.Ptree.t ->
-  ('u -> (float, 'f, 'd) Nx.t * 'u) ->
+  ((float, 'f, 'd) Nx.t -> (float, 'f, 'd) Nx.t * (float, 'f, 'd) Nx.t) ->
   reduce:((float, 'f, 'd) Nx.t -> (float, 'f, 'd) Nx.t) ->
   'd Nx.Rng.key ->
-  ('u, 'f, 'd) point ->
+  ('f, 'd) point ->
   (float, 'f, 'd) Nx.t ->
   (float, 'f, 'd) Nx.t
-(** [search context u eval ~reduce keys start eps] doubles or halves the step
+(** [search context eval ~reduce keys start eps] doubles or halves the step
     sizes [eps] until [reduce] of the chains' log acceptance of one leapfrog
     step from [start] crosses [log 0.8] (Stan's heuristic). [reduce] maps the
-    chains' [[c]] log acceptances to [eps]'s shape. Trial [i]'s momentum of
-    chain [j] draws from [fold_in (fold_in keys.(j) 2) i]. *)
+    chains' [[c]] log acceptances to [eps]'s shape. For trial [i], the key
+    passed to {!momentum} for chain [j] is [fold_in (fold_in keys.(j) 2) i]. *)
 
 (** {1:rows Whitened rows} *)
 
@@ -82,7 +89,7 @@ val enter :
   'u ->
   (float, 'f, 'd) Nx.t ->
   'u ->
-  ((float, 'f, 'd) Nx.t, 'f, 'd) point
+  ('f, 'd) point
 (** [enter u f x l grad] is the point of whitened rows at the position [x], of
     density [l] and gradient [grad]; its momentum is its position. *)
 
@@ -90,7 +97,7 @@ val leave :
   ('u, 'd) Nx.Ptree.t ->
   ('f, 'd) Gaussian.flat ->
   'u ->
-  ((float, 'f, 'd) Nx.t, 'f, 'd) point ->
+  ('f, 'd) point ->
   'u * 'u
 (** [leave u f x s] is the position and the gradient at the point [s], in [x]'s
     structure. *)
@@ -142,9 +149,9 @@ val transition :
     its value by one draw the chains share, over the step size, rounded up and
     at most {!max_steps}; then a Metropolis choice between the trajectory's end
     and its start. A chain whose step leaves the reals or whose energy error
-    exceeds {!max_energy_error} stops there and is rejected. Chain [i] draws
-    from row [i] of {!chain_keys}[ k c], its momentum from [fold_in key 0] and
-    its acceptance from [fold_in key 1]; the jitter from [fold_in k 1].
+    exceeds {!max_energy_error} stops there and is rejected. Chain [i] uses row
+    [i] of {!chain_keys}[ k c] as its [key] for {!momentum} and [fold_in key 1]
+    for its acceptance. The shared jitter draws from [fold_in k 1].
 
     Raises [Invalid_argument] naming [context] if [lp] is NaN or [+inf] at a
     finite position. *)

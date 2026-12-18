@@ -5,50 +5,47 @@
 
 module P = Nx.Ptree
 
-type ('u, 'f, 'd) point = { z : 'u; p : 'u; g : 'u; lp : (float, 'f, 'd) Nx.t }
+type ('f, 'd) point = {
+  z : (float, 'f, 'd) Nx.t;
+  p : (float, 'f, 'd) Nx.t;
+  g : (float, 'f, 'd) Nx.t;
+  lp : (float, 'f, 'd) Nx.t;
+}
 
-let point_ptree (type u f) (u : (u, 'd) P.t) : ((u, f, 'd) point, 'd) P.t =
+let point_ptree (type f) () : ((f, 'd) point, 'd) P.t =
   P.(
-    record (fun (r : ((u, f, 'd) point, _) parts) ->
-        let z = part r "z" u (fun s -> s.z) in
-        let p = part r "p" u (fun s -> s.p) in
-        let g = part r "g" u (fun s -> s.g) in
+    record (fun (r : ((f, 'd) point, _) parts) ->
+        let z = part r "z" tensor (fun s -> s.z) in
+        let p = part r "p" tensor (fun s -> s.p) in
+        let g = part r "g" tensor (fun s -> s.g) in
         let lp = part r "lp" tensor (fun s -> s.lp) in
         { z; p; g; lp }))
 
-let choose_point u mask a b =
+let choose_point mask ~rows a b =
   {
-    z = Rows.choose u mask a.z b.z;
-    p = Rows.choose u mask a.p b.p;
-    g = Rows.choose u mask a.g b.g;
+    z = Nx.where rows a.z b.z;
+    p = Nx.where rows a.p b.p;
+    g = Nx.where rows a.g b.g;
     lp = Nx.where mask a.lp b.lp;
   }
 
-let momentum u keys like =
-  Rune.vmap
-    P.(Nx.Rng.ptree @-> u @-> returns u)
-    (fun k x ->
-      let k = Nx.Rng.fold_in k 0 in
-      let j = ref (-1) in
-      P.map u
-        (fun _ t ->
-          incr j;
-          Noise.normal_like t (Nx.Rng.fold_in k !j) (Nx.shape t))
-        x)
-    keys like
+let momentum keys z =
+  (* The first zero selects momentum, the second its single flat tensor. *)
+  let keys = Nx.Rng.fold_in (Nx.Rng.fold_in keys 0) 0 in
+  Noise.normal keys (Nx.dtype z) [| Nx.dim 1 z |]
 
-let kinetic u like p = Nx.mul_s (Rows.dot u like p p) 0.5
+let kinetic like p = Nx.mul_s (Rows.dot P.tensor like p p) 0.5
 let max_energy_error = 1000.
 
 (* [eval z] is the log density at the rows [z] and its gradient in them. *)
-let leapfrog context u eval running h s =
+let leapfrog context eval running h s =
   let finite = ref running in
-  let kick h s = { s with p = Rows.axpy u h s.g s.p } in
+  let kick h s = { s with p = Rows.axpy P.tensor h s.g s.p } in
   let drift h p =
-    let z = Rows.axpy u h p.p p.z in
-    let ok = Rows.finite u z in
+    let z = Rows.axpy P.tensor h p.p p.z in
+    let ok = Rows.finite P.tensor z in
     finite := ok;
-    let z = Rows.choose u (Nx.logical_and running ok) z s.z in
+    let z = Rows.choose P.tensor (Nx.logical_and running ok) z s.z in
     let lp, g = eval z in
     Rows.check_range context lp;
     { z; p = p.p; g; lp }
@@ -59,26 +56,19 @@ let leapfrog context u eval running h s =
 (* The acceptance a step-size search aims for, Stan's. *)
 let search_acceptance = 0.8
 
-let search (type f) context u eval ~reduce keys start
-    (eps : (float, f, 'd) Nx.t) =
+let search (type f) context eval ~reduce keys start (eps : (float, f, 'd) Nx.t)
+    =
   let on = Nx.beside eps in
   let c = (Nx.shape start.lp).(0) in
   let all = Nx.ones_at on Nx.bool [| c |] in
+  let trials = Nx.Rng.fold_in keys 2 in
   let log_ratio eps i =
-    let keys =
-      Rune.vmap
-        P.(Nx.Rng.ptree @-> returns Nx.Rng.ptree)
-        (fun k ->
-          Nx.Rng.fold_in_tensor (Nx.Rng.fold_in k 2) (Nx.cast Nx.int64 i))
-        keys
-    in
-    let p = momentum u keys start.z in
+    let keys = Nx.Rng.fold_in_tensor trials (Nx.cast Nx.int64 i) in
+    let p = momentum keys start.z in
     let h = Nx.broadcast_to [| c |] eps in
-    let leaf, _ = leapfrog context u eval all h { start with p } in
+    let leaf, _ = leapfrog context eval all h { start with p } in
     let d =
-      Nx.sub
-        (Nx.sub (kinetic u h p) start.lp)
-        (Nx.sub (kinetic u h leaf.p) leaf.lp)
+      Nx.sub (Nx.sub (kinetic h p) start.lp) (Nx.sub (kinetic h leaf.p) leaf.lp)
     in
     reduce (Nx.where (Nx.isnan d) (Nx.scalar_like d Float.neg_infinity) d)
   in
@@ -137,8 +127,8 @@ let leave u f x at =
 let max_steps = 1024
 let chain_keys k c = Nx.Rng.split_batch ~n:c (Nx.Rng.fold_in k 0)
 
-type ('u, 'f, 'd) trip = {
-  at : ('u, 'f, 'd) point;
+type ('f, 'd) trip = {
+  at : ('f, 'd) point;
   running : 'd Nx.bool_t;
   diverging : 'd Nx.bool_t;
   steps : 'd Nx.int32_t; (* each chain's *)
@@ -146,10 +136,10 @@ type ('u, 'f, 'd) trip = {
 }
 
 
-let trip_ptree (type u f) (u : (u, 'd) P.t) : ((u, f, 'd) trip, 'd) P.t =
-  let point = point_ptree u in
+let trip_ptree (type f) () : ((f, 'd) trip, 'd) P.t =
+  let point = point_ptree () in
   P.(
-    record (fun (r : ((u, f, 'd) trip, _) parts) ->
+    record (fun (r : ((f, 'd) trip, _) parts) ->
         let at = part r "at" point (fun t -> t.at) in
         let running = part r "running" tensor (fun t -> t.running) in
         let diverging = part r "diverging" tensor (fun t -> t.diverging) in
@@ -180,10 +170,9 @@ let transition (type f) context u lp k g ~step_size:eps ~length x
   let f = Gaussian.flat u x g in
   let eval = whitened context u lp f x in
   let { z = z0; g = g0; _ } = enter u f x lp0 grad in
-  let rows = P.tensor in
-  let p0 = momentum rows keys z0 in
+  let p0 = momentum keys z0 in
   let h = Nx.broadcast_to [| c |] eps in
-  let h0 = Nx.sub (kinetic rows h p0) lp0 in
+  let h0 = Nx.sub (kinetic h p0) lp0 in
   let jitter = Nx.mul_s (Noise.uniform (Nx.Rng.fold_in k 1) dt [||]) 2. in
   let n =
     Nx.clamp ~min:(Nx.Dtype.of_float dt 1.)
@@ -191,12 +180,12 @@ let transition (type f) context u lp k g ~step_size:eps ~length x
       (Nx.ceil (Nx.div (Nx.mul jitter length) eps))
   in
   let n = Nx.cast Nx.int32 n in
-  let energy_error (at : (_, f, 'd) point) =
-    let d = Nx.sub (Nx.sub (kinetic rows h at.p) at.lp) h0 in
+  let energy_error (at : (f, 'd) point) =
+    let d = Nx.sub (Nx.sub (kinetic h at.p) at.lp) h0 in
     Nx.where (Nx.isnan d) (Nx.scalar_like d Float.infinity) d
   in
   let step t =
-    let leaf, finite = leapfrog context rows eval t.running h t.at in
+    let leaf, finite = leapfrog context eval t.running h t.at in
     let diverged =
       Nx.logical_and t.running
         (Nx.logical_or (Nx.logical_not finite)
@@ -204,7 +193,7 @@ let transition (type f) context u lp k g ~step_size:eps ~length x
     in
     let moved = Nx.logical_and t.running (Nx.logical_not diverged) in
     {
-      at = choose_point rows moved leaf t.at;
+      at = choose_point moved ~rows:(Nx.unsqueeze ~axes:[ -1 ] moved) leaf t.at;
       running = moved;
       diverging = Nx.logical_or t.diverging diverged;
       steps = Nx.add t.steps (Nx.cast Nx.int32 t.running);
@@ -213,7 +202,7 @@ let transition (type f) context u lp k g ~step_size:eps ~length x
   in
   let start = { z = z0; p = p0; g = g0; lp = lp0 } in
   let t =
-    Rune.iterate (trip_ptree rows) ~max:max_steps
+    Rune.iterate (trip_ptree ()) ~max:max_steps
       ~until:(fun t ->
         Nx.logical_or
           (Nx.greater_equal t.trip n)
@@ -231,12 +220,7 @@ let transition (type f) context u lp k g ~step_size:eps ~length x
     Nx.where t.diverging (Nx.zeros_at on dt [| c |])
       (Nx.minimum_s (Nx.exp (Nx.neg (energy_error t.at))) 1.)
   in
-  let uniform =
-    Rune.vmap
-      P.(Nx.Rng.ptree @-> returns tensor)
-      (fun k -> Noise.uniform (Nx.Rng.fold_in k 1) dt [||])
-      keys
-  in
+  let uniform = Noise.uniform (Nx.Rng.fold_in keys 1) dt [||] in
   let accepted = Nx.less uniform alpha in
   let x1, g1 = leave u f x t.at in
   {
