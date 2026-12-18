@@ -90,22 +90,3 @@
  (name test_cuda_place)
  (modules test_cuda_place)
  (libraries nx nx_array nx_cuda_support rig rig.cuda windtrap))
-
-; The suites above, as ../dune's rule of GPU suites runs them.
-
-(rule
- (target gpu.suites)
- (action
-  (with-stdout-to
-   %{target}
-   (run
-    %{exe:../support/suites.exe}
-    list
-    %{dep:test_cuda.exe} -j 3 --
-    NX_CUDA_RIG=nv %{dep:test_cuda.exe} -j 3 --
-    %{dep:test_cuda_linalg.exe} -j 3 --
-    %{dep:test_cuda_moves.exe} -j 3 --
-    %{dep:test_cuda_kinds.exe} -j 3 --
-    %{dep:test_cuda_draws.exe} -j 3 --
-    %{dep:test_cuda_nx.exe} --
-    %{dep:test_cuda_place.exe}))))

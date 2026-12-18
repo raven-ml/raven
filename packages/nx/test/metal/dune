@@ -151,47 +151,6 @@
   rig
   windtrap))
 
-; The suites above that act on the GPU, as ../dune's rule of GPU suites runs
-; them.
-
-(rule
- (target gpu.suites)
- (action
-  (with-stdout-to
-   %{target}
-   (run
-    %{exe:../support/suites.exe}
-    list
-    %{dep:test_metal.exe}
-    -j
-    3
-    --
-    %{dep:test_metal_sorts.exe}
-    -j
-    3
-    --
-    %{dep:test_pipelines.exe}
-    --
-    %{dep:test_fft_kernels.exe}
-    -j
-    3
-    --
-    %{dep:test_metal_factor.exe}
-    -j
-    3
-    --
-    %{dep:test_metal_product.exe}
-    -j
-    3
-    --
-    %{dep:test_metal_moves.exe}
-    -j
-    3
-    --
-    %{dep:test_metal_spectral.exe}
-    -j
-    3))))
-
 ; The suites above on a machine without Metal, which NX_KERNELS=cpu stands
 ; for: each declares its tests without opening a device and skips those that
 ; need one.

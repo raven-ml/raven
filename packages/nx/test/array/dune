@@ -38,10 +38,3 @@
  (name test_array_gpu)
  (modules test_array_gpu)
  (libraries nx_array rig rig.gpus windtrap))
-
-(rule
- (target gpu.suites)
- (action
-  (with-stdout-to
-   %{target}
-   (run %{exe:../support/suites.exe} list %{dep:test_array_gpu.exe}))))

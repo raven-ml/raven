@@ -102,10 +102,3 @@
  (name test_io_gpu)
  (modules test_io_gpu)
  (libraries nx nx_io nx_io_unix rig rig.gpus unix windtrap))
-
-(rule
- (target gpu.suites)
- (action
-  (with-stdout-to
-   %{target}
-   (run %{exe:../support/suites.exe} list %{dep:test_io_gpu.exe}))))

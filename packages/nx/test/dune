@@ -146,41 +146,111 @@
  (modules test_place_gpu)
  (libraries nx nx_array nx_support rig rig.gpus windtrap))
 
-; The suite above, as the rule of GPU suites below runs it.
-
-(rule
- (target gpu.suites)
- (action
-  (with-stdout-to
-   %{target}
-   (run %{exe:support/suites.exe} list %{dep:test_place_gpu.exe}))))
-
-; nx's suites that act on a GPU, one after another in one process under the
-; lock GPU tests share: those of each gpu.suites, here and in the
-; directories below, which each directory writes beside the suites it
-; declares. dune holds a rule's locks through its whole action but gives
-; each process its own job slot, in the order asked. A suite in a rule's
-; second process, or in a rule that took the lock from another, asked after
-; every other suite of the runtest and waited, the lock held, until all of
-; them had started. One process asks once, at the start. Each suite runs
-; from its own directory, as in a rule of its own. nx.kernel's suites read
-; its kinds goldens.
-;
-; The rule depends on the lists, not on the programs they name, so it runs
-; unsandboxed, where those programs are. Each list holds its programs'
-; digests, so a relinked suite changes its list and reruns the rule.
+; The GPU suites share one lock and one Dune job slot. Separate actions
+; would queue for another slot between suites while holding the lock.
+; Give the runner each program directly so Dune tracks relinks. A group
+; shares its environment up to the next --. Kernel groups select the
+; families each backend computes.
 
 (rule
  (package nx)
  (alias runtest)
  (locks %{workspace_root}/gpu)
  (deps
-  (sandbox none)
-  (:suites
-   (glob_files_rec gpu.suites))
   (glob_files kernel/golden/kinds/*.golden))
  (action
-  (run %{exe:support/suites.exe} run %{suites})))
+  (run
+   %{exe:support/suites.exe}
+   %{dep:amd/test_amd.exe}
+   %{dep:amd/test_amd_moves.exe}
+   %{dep:amd/test_amd_sorts.exe}
+   --
+   WINDTRAP_JOBS=3
+   %{dep:amd/test_amd_draws.exe}
+   --
+   %{dep:amd/test_amd_nx.exe}
+   --
+   WINDTRAP_JOBS=3
+   %{dep:amd/test_amd_factor.exe}
+   %{dep:amd/test_amd_linalg.exe}
+   --
+   %{dep:array/test_array_gpu.exe}
+   --
+   WINDTRAP_JOBS=3
+   %{dep:cuda/test_cuda.exe}
+   --
+   NX_CUDA_RIG=nv
+   WINDTRAP_JOBS=3
+   %{dep:cuda/test_cuda.exe}
+   --
+   WINDTRAP_JOBS=3
+   %{dep:cuda/test_cuda_linalg.exe}
+   %{dep:cuda/test_cuda_moves.exe}
+   %{dep:cuda/test_cuda_kinds.exe}
+   %{dep:cuda/test_cuda_draws.exe}
+   --
+   %{dep:cuda/test_cuda_nx.exe}
+   %{dep:cuda/test_cuda_place.exe}
+   %{dep:test_place_gpu.exe}
+   %{dep:io/test_io_gpu.exe}
+   --
+   WINDTRAP_FILTER=metal
+   WINDTRAP_JOBS=3
+   %{dep:kernel/test_kernels.exe}
+   %{dep:kernel/test_contract.exe}
+   %{dep:kernel/test_reduce.exe}
+   %{dep:kernel/test_ranges.exe}
+   %{dep:kernel/test_fold.exe}
+   %{dep:kernel/test_assemble.exe}
+   %{dep:kernel/test_fft.exe}
+   %{dep:kernel/test_sort.exe}
+   %{dep:kernel/test_unique.exe}
+   %{dep:kernel/test_linalg.exe}
+   %{dep:kernel/test_attention.exe}
+   --
+   WINDTRAP_FILTER=cuda
+   WINDTRAP_JOBS=3
+   %{dep:kernel/test_kinds.exe}
+   %{dep:kernel/test_kernels.exe}
+   %{dep:kernel/test_contract.exe}
+   %{dep:kernel/test_reduce.exe}
+   %{dep:kernel/test_index.exe}
+   %{dep:kernel/test_ranges.exe}
+   %{dep:kernel/test_sort.exe}
+   %{dep:kernel/test_unique.exe}
+   %{dep:kernel/test_fold.exe}
+   %{dep:kernel/test_assemble.exe}
+   %{dep:kernel/test_linalg.exe}
+   %{dep:kernel/test_attention.exe}
+   %{dep:kernel/test_fft.exe}
+   --
+   WINDTRAP_FILTER=amd
+   WINDTRAP_JOBS=3
+   %{dep:kernel/test_kinds.exe}
+   %{dep:kernel/test_kernels.exe}
+   %{dep:kernel/test_contract.exe}
+   %{dep:kernel/test_reduce.exe}
+   %{dep:kernel/test_index.exe}
+   %{dep:kernel/test_ranges.exe}
+   %{dep:kernel/test_fold.exe}
+   %{dep:kernel/test_assemble.exe}
+   %{dep:kernel/test_fft.exe}
+   %{dep:kernel/test_sort.exe}
+   %{dep:kernel/test_unique.exe}
+   %{dep:kernel/test_linalg.exe}
+   --
+   WINDTRAP_JOBS=3
+   %{dep:metal/test_metal.exe}
+   %{dep:metal/test_metal_sorts.exe}
+   --
+   %{dep:metal/test_pipelines.exe}
+   --
+   WINDTRAP_JOBS=3
+   %{dep:metal/test_fft_kernels.exe}
+   %{dep:metal/test_metal_factor.exe}
+   %{dep:metal/test_metal_product.exe}
+   %{dep:metal/test_metal_moves.exe}
+   %{dep:metal/test_metal_spectral.exe})))
 
 ; place_fixed.t compiles against the installed nx: which walks place_fixed
 ; takes is a matter of types.

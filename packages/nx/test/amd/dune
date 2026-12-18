@@ -90,21 +90,3 @@
   nx_kernels_support
   rig
   windtrap))
-
-; The suites above, as ../dune's rule of GPU suites runs them.
-
-(rule
- (target gpu.suites)
- (action
-  (with-stdout-to
-   %{target}
-   (run
-    %{exe:../support/suites.exe}
-    list
-    %{dep:test_amd.exe} --
-    %{dep:test_amd_moves.exe} --
-    %{dep:test_amd_sorts.exe} --
-    %{dep:test_amd_draws.exe} -j 3 --
-    %{dep:test_amd_nx.exe} --
-    %{dep:test_amd_factor.exe} -j 3 --
-    %{dep:test_amd_linalg.exe} -j 3))))
