@@ -1408,7 +1408,7 @@ let members ks =
     | _ -> assert false
   in
   List.concat_map
-    (fun (k : Tolk.Realize.kernel) ->
+    (fun (k : Tolk.Compile.kernel) ->
       if Tolk.Shape.is_launch k.ast then
         List.map (member k.renderer) (Tolk.Ops.src k.ast)
       else [ (k.name, k.ast, k.renderer) ])
@@ -1421,7 +1421,7 @@ let names ks = List.map (fun (n, _, _) -> n) (members ks)
    of index arithmetic are left out: how many a product of indices takes depends
    on the range of its values. *)
 let kernel_sizes f =
-  let (), ks = Tolk.Realize.kernels f in
+  let (), ks = Tolk.Compile.kernels f in
   let counted u = List.mem (Tolk.Ops.op u) Tolk.Op.[ Load; Store; Wmma ] in
   List.sort compare
     (List.filter_map
@@ -1469,7 +1469,7 @@ let uncopied ?(dims = 64) (module S : Nx.Devices) ~grad dtype =
   let attend (q, k, v) =
     fst (Nx.attention ~acc:Nx.float32 ~kv:(Dense { k; v }) q)
   in
-  let names f = names (snd (Tolk.Realize.kernels f)) in
+  let names f = names (snd (Tolk.Compile.kernels f)) in
   let own msg ks =
     equal ~msg
       Testable.(list string)
@@ -1536,7 +1536,7 @@ let lse_only (module S : Nx.Devices) ~bits:same ~rows ~dims dtype =
   let host x = Nx.to_array (Nx.cast Nx.float64 (Nx.place Nx.Host.on x)) in
   let _, lse, (bq, bk, _) = f (q, k, v) (bo, bl) in
   let (), ks =
-    Tolk.Realize.kernels (fun () ->
+    Tolk.Compile.kernels (fun () ->
         let o0, lse0, (bq0, bk0, bv0) = f (q, k, none) (none0, bl) in
         let bits = Testable.(array float_exact) in
         equal ~msg:"no output columns" Testable.int 0 (Nx.numel o0);
@@ -1641,7 +1641,7 @@ let stacked ?(axis = 0) (module S : Nx.Devices) dtype =
   in
   let r = ref None in
   let (), ks =
-    Tolk.Realize.kernels (fun () ->
+    Tolk.Compile.kernels (fun () ->
         let y = two (q, k, v) q' in
         Nx.sync y;
         r := Some y)
@@ -1784,7 +1784,7 @@ let donated (module S : Nx.Devices) dtype =
   let before = if Rig.runs_on_host rig then Some (memory w) else None in
   let r = ref None in
   let (), ks =
-    Tolk.Realize.kernels (fun () ->
+    Tolk.Compile.kernels (fun () ->
         let y = Rune.jit s f ((q, k, v), Nx.donate w) in
         Nx.sync y;
         r := Some y)

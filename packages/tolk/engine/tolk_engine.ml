@@ -887,8 +887,7 @@ let launch b call prg d =
      ({!Tolk.Codegen}). A split program's bounds are those of its whole loop,
      which its entry narrows to each block's. *)
   let fields =
-    List.combine (Shape.kernel_params prg)
-      (Realize.get_call_kernel_args call prg)
+    List.combine (Shape.kernel_params prg) (Hcq2.get_call_kernel_args call prg)
   in
   let offsets = Renderer.Tiny_elf.layout (List.map fst fields) in
   (* A structure's size is a multiple of its widest field's. *)
@@ -925,10 +924,10 @@ let launch b call prg d =
          fields offsets)
   in
   (* A grid, as a split loop's size, reads each scalar as its call gives it
-     ({!Realize.call_values}). *)
+     ({!Hcq2.call_values}). *)
   let passed : Ops.sint -> Ops.sint = function
     | Int n -> Int n
-    | Sym u -> Sym (Realize.call_values call u)
+    | Sym u -> Sym (Hcq2.call_values call u)
   in
   let groups, threads =
     match k.split with
@@ -952,7 +951,7 @@ let launch b call prg d =
         (dims info.global_size, dims info.local_size)
   in
   let estimates =
-    let e = Realize.estimate_uop call in
+    let e = Hcq2.estimate_uop call in
     { Ops.ops = passed e.ops; lds = passed e.lds; mem = passed e.mem }
   in
   b.kernels <- { device = d; name = kname; call; estimates } :: b.kernels;
@@ -987,7 +986,7 @@ let copy_end (l : located) : Rig_program.slot * Rig_program.value =
    destination's, the source's first, where it copies between the two
    ([copies_between]), or else a move of the program. *)
 let copy b call =
-  match Realize.get_call_arg_uops call with
+  match Hcq2.get_call_arg_uops call with
   | [ dst; src ] ->
       let length = bytes dst in
       let d = locate b dst and s = locate b src in
@@ -1063,11 +1062,11 @@ and call b e =
       | Ops.Param p when is_slot base ->
           note_param b p.slot (b.named (name base)) (bytes base)
       | _ -> ())
-    (Realize.get_call_arg_uops c);
+    (Hcq2.get_call_arg_uops c);
   match Ops.op prg with
   | Op.Store -> copy b c
   | Op.Program ->
-      let first = List.hd (Realize.get_call_arg_uops c) in
+      let first = List.hd (Hcq2.get_call_arg_uops c) in
       launch b c prg (b.named (name first))
   | o -> fail b.fn "%s is no call to run" (Format.asprintf "%a" Op.pp o)
 
@@ -1493,7 +1492,7 @@ let bindings t =
 let print_reports t events =
   let vars = bindings t in
   let line k time =
-    let args = Realize.get_call_arg_uops k.call in
+    let args = Hcq2.get_call_arg_uops k.call in
     report ~device:(Rig.name k.device) ~name:k.name ~args:(List.length args)
       ~vars k.estimates time
   in
@@ -1542,7 +1541,7 @@ let link_call ~devices call =
     fail "Tolk_engine.link_call" "not a call of a compiled program";
   let targets n = target (devices n) in
   link_with ~separate:true ~devices
-    (Realize.compile_linear ~targets (Ops.v Op.Linear ~src:[ call ]))
+    (Compile.compile_linear ~targets (Ops.v Op.Linear ~src:[ call ]))
 
 (* Clean, cold caches
 
@@ -1690,15 +1689,15 @@ let time ?(vars = []) ?(scrub = []) t slots =
 
 (* Compiled schedules kept whole
 
-   A later process that lowers the same graph finds what {!Jit.jit_lower} made and
-   schedules nothing, compiles nothing and reads no kernel's program. The entry
-   is a function of the graph up to its numbering ({!Schedule.numbered}), of
-   the positions of the inputs and held buffers in it, of what shapes
-   compilation and of the targets: a search, a program made under debug
-   output and one collected for {!Realize.kernels} are never kept. A program
-   is reduced to what linking reads, its source, kernel body and instructions
-   gone, and its binary kept apart from the graph's text, where quoting would
-   grow it several times. *)
+   A later process that lowers the same graph finds what {!Jit.jit_lower} made
+   and schedules nothing, compiles nothing and reads no kernel's program. The
+   entry is a function of the graph up to its numbering ({!Schedule.numbered}),
+   of the positions of the inputs and held buffers in it, of what shapes
+   compilation and of the targets: a search, a program made under debug output
+   and one collected for {!Compile.kernels} are never kept. A program is reduced
+   to what linking reads, its source, kernel body and instructions gone, and its
+   binary kept apart from the graph's text, where quoting would grow it several
+   times. *)
 
 let source_digest = Engine_digest.digest
 
@@ -1891,7 +1890,7 @@ let kept ?beam () =
   && Setting.value Setting.scache >= 2
   && Setting.value Setting.debug = 0
   && not (Setting.value Setting.check_oob)
-  && not (Realize.collecting ())
+  && not (Compile.collecting ())
 
 let compile ?beam ?search ~devices ~held_bufs ~inputs sink =
   let targets name = target (devices name) in

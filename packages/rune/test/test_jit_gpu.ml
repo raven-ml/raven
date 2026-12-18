@@ -2596,7 +2596,7 @@ let routed_block ?outputs ren ~n ~g =
     | None -> stream_block ~n ~g
 
 (* Whether a kernel took a tensor core. *)
-let on_core (k : Tolk.Realize.kernel) =
+let on_core (k : Tolk.Compile.kernel) =
   List.exists (function Tolk.Opt.Tc _ -> true | _ -> false) k.opts
 
 (* The routed product [c] compiled on the GPU, eagerly, and the kernels its
@@ -2630,7 +2630,7 @@ let routed_run c =
   in
   let ids = Nx.create Nx.int64 [| c.tokens; per_token |] ids in
   let compiled f w =
-    Tolk.Realize.kernels (fun () ->
+    Tolk.Compile.kernels (fun () ->
         host
           (Rune.jit
              Nx.Ptree.(tensor @-> tensor @-> returns tensor)
@@ -2812,7 +2812,7 @@ let pair_run p =
   let bias outputs = Nx.cast Nx.bfloat16 (halves [| experts; outputs |] (-8) 8) in
   let up_b = bias (2 * pair_half) and down_b = bias pair_outputs in
   let compiled f =
-    Tolk.Realize.kernels (fun () ->
+    Tolk.Compile.kernels (fun () ->
         host
           (Rune.jit
              Nx.Ptree.(tensor @-> tensor @-> returns tensor)
@@ -2943,7 +2943,7 @@ let computed_law c =
   in
   let rows h l = Nx.mul (Nx.clamp ~min:0. h) (Nx.add_s l 1.) in
   let compiled product =
-    Tolk.Realize.kernels (fun () ->
+    Tolk.Compile.kernels (fun () ->
         host
           (Rune.jit
              Nx.Ptree.(tensor @-> tensor @-> tensor @-> returns tensor)
@@ -3094,7 +3094,7 @@ let q4_k_shared_rows () =
   in
   near "eager" (Nx_quant.apply w x);
   let y, kernels =
-    Tolk.Realize.kernels (fun () ->
+    Tolk.Compile.kernels (fun () ->
         host
           (Rune.jit' (Nx_quant.apply (Nx_quant.place S.on w)) (Nx.place S.on x)))
   in
@@ -3136,7 +3136,7 @@ let q4_k_one_row () =
   in
   let row i t = Nx.slice [ Nx.R (i, i + 1) ] t in
   let one_kernel msg f =
-    let y, kernels = Tolk.Realize.kernels (fun () -> host (f ())) in
+    let y, kernels = Tolk.Compile.kernels (fun () -> host (f ())) in
     equal ~msg int 1 (List.length kernels);
     y
   in
@@ -3176,7 +3176,7 @@ let q4_k_one_row () =
   (* Traced, the product reads the whole stack on a set with kernels too, where
      a call computed now gathers the experts its ids name. *)
   let at_most_kernels msg f =
-    let y, kernels = Tolk.Realize.kernels (fun () -> host (f ())) in
+    let y, kernels = Tolk.Compile.kernels (fun () -> host (f ())) in
     at_most ~msg int ~than:1 (List.length kernels);
     y
   in

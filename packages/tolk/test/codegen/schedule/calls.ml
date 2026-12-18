@@ -35,7 +35,7 @@ let devices = device
 
 (* [linear] compiled for the targets of [devices]. *)
 let compile ?(devices = devices) linear =
-  Realize.compile_linear ~targets:(fun n -> Run.target (devices n)) linear
+  Compile.compile_linear ~targets:(fun n -> Run.target (devices n)) linear
 
 let on_gpu kind name = match name with "CPU:1" -> Gpus.gpu kind | n -> device n
 

@@ -951,7 +951,7 @@ let runs_on kind p =
   in
   cover "a launch" (count_launches linear > 0);
   let compiled =
-    Realize.compile_linear ~targets:(fun _ -> Run.target d) linear
+    Compile.compile_linear ~targets:(fun _ -> Run.target d) linear
   in
   let buffers =
     Array.mapi

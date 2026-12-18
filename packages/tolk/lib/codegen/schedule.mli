@@ -215,40 +215,38 @@ val create_linear_with_vars :
       copies a run of one into a run of the other;
     + calls of one device that run in either order run as one launch
       ({!Shape.launch}), its members their kernels, whose work is laid end to
-      end at once. A launch keeps no order among its members: a call joins
-      only where it accesses no byte another member writes. It joins the
-      earliest launch of its device that starts after the last call it
-      interferes with, so it moves up only past calls whose bytes it does not
-      touch, a view counting as the bytes of its run of storage and any other
-      view as its whole storage, and a loop or copy writing its storage
-      whole. Only where its order lets them, kernels of one write whose
-      regions no byte test shows apart, as an assembly's columns are, join
-      when their write is marked disjoint ({!Ops.after_disjoint}), which
-      exempts them on the state they write, and only there. So at the top
-      level the kernels of one write marked disjoint that take only storage
-      the schedule is given run as one launch, unless a call between them
-      interferes with one. At the top level a call of one element, or one
-      joining a launch that writes storage it writes, moves up only where no
-      storage's life grows: past the first use of each storage it takes,
-      unless it is [held] or holds one element. A call of many elements that
-      joins no such launch joins the launch of the call just before it where
-      that launch is its device's latest and no step from the launch's start
-      up to the call would hold more bytes of the entries' own storage
-      ({!Memory.bytes}), from each buffer's first use to its last, than they
-      held at their peak before any call joined, with the storage of more than
-      one element the call makes. A call in a loop's body joins the earliest
-      launch at whose start the same holds. Storage
-      that is [held], that entries outside a loop's body take, or that one
-      loop alone takes, which it places within a trip, counts at no step, and
-      where the peak decides a call joins no launch before a loop. On each
-      device, the peak, storage of one element included, bounds the bytes of
-      the entries' own storage ({!Memory.bytes}) of more than one element live
-      at any step. A run of [k] calls each joining the launch of the one
-      before checks about [k²/2] steps. A member is a call of a kernel whose
-      ranges, but its serial loops ({!Axis_type.Loop}), have constant sizes and
-      whose storage lies on one device that is no disk.
-      Limits of the target ({!Realize.lower_and_compile}) split a launch
-      after;
+      end at once. A launch keeps no order among its members: a call joins only
+      where it accesses no byte another member writes. It joins the earliest
+      launch of its device that starts after the last call it interferes with,
+      so it moves up only past calls whose bytes it does not touch, a view
+      counting as the bytes of its run of storage and any other view as its
+      whole storage, and a loop or copy writing its storage whole. Only where
+      its order lets them, kernels of one write whose regions no byte test shows
+      apart, as an assembly's columns are, join when their write is marked
+      disjoint ({!Ops.after_disjoint}), which exempts them on the state they
+      write, and only there. So at the top level the kernels of one write marked
+      disjoint that take only storage the schedule is given run as one launch,
+      unless a call between them interferes with one. At the top level a call of
+      one element, or one joining a launch that writes storage it writes, moves
+      up only where no storage's life grows: past the first use of each storage
+      it takes, unless it is [held] or holds one element. A call of many
+      elements that joins no such launch joins the launch of the call just
+      before it where that launch is its device's latest and no step from the
+      launch's start up to the call would hold more bytes of the entries' own
+      storage ({!Memory.bytes}), from each buffer's first use to its last, than
+      they held at their peak before any call joined, with the storage of more
+      than one element the call makes. A call in a loop's body joins the
+      earliest launch at whose start the same holds. Storage that is [held],
+      that entries outside a loop's body take, or that one loop alone takes,
+      which it places within a trip, counts at no step, and where the peak
+      decides a call joins no launch before a loop. On each device, the peak,
+      storage of one element included, bounds the bytes of the entries' own
+      storage ({!Memory.bytes}) of more than one element live at any step. A run
+      of [k] calls each joining the launch of the one before checks about [k²/2]
+      steps. A member is a call of a kernel whose ranges, but its serial loops
+      ({!Axis_type.Loop}), have constant sizes and whose storage lies on one
+      device that is no disk. Limits of the target
+      ({!Compile.lower_and_compile}) split a launch after;
     + unless [capturing] (default [false]), the schedule's buffers are placed in
       arenas ({!Memory.memory_plan_rewrite}), except those the call's arguments
       name or view, whose contents outlive the schedule. A jit capturing the schedule

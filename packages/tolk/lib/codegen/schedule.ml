@@ -1997,7 +1997,7 @@ let transform_to_call big_sink =
    body take, lives through every trip and does not count.
 
    Target limits are no part of this: every subset of a launch is a launch, and
-   {!Realize.lower_and_compile} splits one its target cannot run. *)
+   {!Compile.lower_and_compile} splits one its target cannot run. *)
 
 (* The bytes of its storage the view [a] holds, from [(0, max_int)] for
    storage, or [None] where the bytes are not constants or the view is no run

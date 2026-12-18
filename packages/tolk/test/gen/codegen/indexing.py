@@ -1,4 +1,4 @@
-"""Goldens of tinygrad/schedule/indexing.py: movements as index arithmetic, and
+"""Goldens of tinygrad/codegen/indexing.py: movements as index arithmetic, and
 the ranges of a tensor graph.
 
 Recorded programs: `<program>.golden` is the graph that `run_rangeify` receives
@@ -16,8 +16,8 @@ from golden import attempt, forked, graph
 from tinygrad import Tensor, Variable, dtypes
 from tinygrad.helpers import DEV
 from tinygrad.uop.ops import AxisType, KernelInfo, Ops, UOp
-import tinygrad.schedule.indexing
-import tinygrad.schedule.rangeify
+import tinygrad.codegen.indexing
+import tinygrad.codegen.rangeify
 
 DEV.value = "CPU"
 
@@ -25,19 +25,19 @@ DEV.value = "CPU"
 def scheduled(program):
     """The (input, output) pairs of each `run_rangeify` that scheduling the
     tensors of `program()` runs, in order."""
-    seen, run = [], tinygrad.schedule.rangeify.run_rangeify
+    seen, run = [], tinygrad.codegen.rangeify.run_rangeify
 
     def capture(tsink):
         out = run(tsink)
         seen.append((tsink, out))
         return out
 
-    tinygrad.schedule.rangeify.run_rangeify = capture
+    tinygrad.codegen.rangeify.run_rangeify = capture
     try:
         first, *rest = tensors if isinstance(tensors := program(), tuple) else (tensors,)
         first.linear_with_vars(*rest)
     finally:
-        tinygrad.schedule.rangeify.run_rangeify = run
+        tinygrad.codegen.rangeify.run_rangeify = run
     if not seen: raise RuntimeError("scheduling the tensors runs no rangeify")
     return seen
 
@@ -230,7 +230,7 @@ GRAPHS = {
 
 def declare_graph(name, sink):
     def given(): return sink()
-    def made(): return tinygrad.schedule.indexing.run_rangeify(sink())
+    def made(): return tinygrad.codegen.indexing.run_rangeify(sink())
     given.__name__, made.__name__ = name, f"{name}_rangeified"
     graph(given)
     graph(made)
@@ -245,7 +245,7 @@ for name, sink in GRAPHS.items():
 def rng(n, axis): return UOp.range(n, axis, AxisType.WEAK)
 def ranges(*shape): return tuple(rng(n, axis) for axis, n in enumerate(shape))
 def moved(op, in_shape, arg, rngs):
-    return UOp.sink(*tinygrad.schedule.indexing.apply_movement_op(op, in_shape, arg, rngs))
+    return UOp.sink(*tinygrad.codegen.indexing.apply_movement_op(op, in_shape, arg, rngs))
 
 N = UOp.variable("n", 1, 8)
 

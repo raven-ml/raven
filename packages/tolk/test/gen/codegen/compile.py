@@ -1,5 +1,5 @@
-"""Goldens of tinygrad/engine/realize.py: what the calls of a schedule do, and
-the compilation of its kernels.
+"""Goldens of tinygrad/codegen/compile.py: the compilation of the kernels a
+schedule calls, and of the call readers of tinygrad/codegen/hcq2.py.
 
 Each program is a `Tensor` program realized on the CPU: `<program>.golden` is
 its schedule, as `create_linear_with_vars` returns it, and
@@ -13,22 +13,24 @@ and what it passes each of its program's parameters
 (`get_call_kernel_args`), both as the positions of the call's sources, as
 variables or as values; the buffers it writes and reads
 (`get_call_outs_ins`); its name (`get_call_name`, in colour, with the schedule's
-variables); and its cost (`estimate_uop`), with the schedule's variables.
+variables); and its cost (`estimate_uop`), with the schedule's variables. The
+Hcq2 suite reads it with these goldens' compiled schedules.
 """
 
 from golden import graph, table
 from tinygrad import Tensor, Variable, dtypes
-from tinygrad.device import Compiler
+from tinygrad.renderer import Compiler
 from tinygrad.dtype import AddrSpace
 from tinygrad.helpers import DEV, Context
 from tinygrad.uop.ops import KernelInfo, Ops, UOp, sym_infer
-import tinygrad.engine.realize as realize
+import tinygrad.codegen.compile as compiler
+import tinygrad.codegen.hcq2 as hcq2
 import tinygrad.tensor
 
 DEV.value = "CPU::x86_64,x86-64"
 Compiler.compile_cached = lambda self, src: src.encode()
 # Workers compile in processes of their own, with tinygrad's compilers.
-realize.get_worker_pool = lambda: None
+compiler.get_worker_pool = lambda: None
 
 
 def scheduled(program):
@@ -97,7 +99,7 @@ PROGRAMS = {
 }
 
 
-def compiled(name): return realize.lower_and_compile(scheduled(PROGRAMS[name])[0])
+def compiled(name): return compiler.lower_and_compile(scheduled(PROGRAMS[name])[0])
 
 
 def position(call, u):
@@ -117,12 +119,12 @@ def kernel_arg(call, a):
 
 
 def call_row(program, i, call, var_vals):
-    bufs = realize.get_call_arg_uops(call)
+    bufs = hcq2.get_call_arg_uops(call)
     ast = call.body
-    args = realize.get_call_kernel_args(call, ast, None) if ast.op is Ops.PROGRAM else []
-    outs, ins = realize.get_call_outs_ins(call)
-    with Context(NO_COLOR=0): name = realize.get_call_name(call, bufs, var_vals)
-    e = realize.estimate_uop(call)
+    args = hcq2.get_call_kernel_args(call, ast, None) if ast.op is Ops.PROGRAM else []
+    outs, ins = hcq2.get_call_outs_ins(call)
+    with Context(NO_COLOR=0): name = hcq2.get_call_name(call, bufs, var_vals)
+    e = hcq2.estimate_uop(call)
     return (program, str(i), " ".join(f"{k}={v}" for k, v in sorted(var_vals.items())) or "-", " ".join(position(call, b) for b in bufs) or "-",
             " ".join(kernel_arg(call, a) for a in args) or "-",
             " ".join(map(str, outs)) or "-", " ".join(map(str, ins)) or "-",
@@ -145,6 +147,6 @@ def calls():
     rows = []
     for program in PROGRAMS:
         linear, var_vals = scheduled(PROGRAMS[program])
-        for i, call in enumerate(realize.lower_and_compile(linear).src):
+        for i, call in enumerate(compiler.lower_and_compile(linear).src):
             rows.append(call_row(program, i, call, var_vals))
     return ["program", "call", "var_vals", "bufs", "args", "outs", "ins", "name", "ops", "lds", "mem"], rows

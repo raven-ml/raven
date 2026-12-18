@@ -192,7 +192,7 @@ let bits : Dtype.value -> string = function
 
 let compiled name linear =
   let d = device name in
-  Realize.compile_linear ~targets:(fun _ -> Run.target d) linear
+  Compile.compile_linear ~targets:(fun _ -> Run.target d) linear
 
 (* The buffers of [big] on [name], each holding [element] of each index: the
    output, of slot 0, as its start, which each run copies, and the inputs, which
@@ -337,7 +337,7 @@ let reducing_members name p =
       (List.sort_uniq Ops.compare
          (List.map (fun m -> Ops.nth m 0) (Shape.launch_members l)))
   in
-  let split = List.map (Realize.split_launch ren) (launches linear) in
+  let split = List.map (Compile.split_launch ren) (launches linear) in
   let joined = List.filter is_launch (List.concat split) in
   if ren.launch_locals then
     cover "reducing members of two kernels in one launch"
@@ -1294,7 +1294,7 @@ let split ?launch_members ?launch_args ?launch_locals kind =
       List.map
         (fun l ->
           if is_launch l then List.length (Shape.launch_members l) else 1)
-        (Realize.split_launch ren e)
+        (Compile.split_launch ren e)
   | ls -> failf "%d launches" (List.length ls)
 
 let in_pairs = List.init 8 (fun _ -> 2)
@@ -1410,7 +1410,7 @@ let split_threads ?beam ren ks =
     (fun l ->
       List.sort Int.compare
         (List.map count (if is_launch l then Shape.launch_members l else [ l ])))
-    (Realize.split_launch ren e)
+    (Compile.split_launch ren e)
 
 let shapes =
   [ [ 16 ]; [ 32 ]; [ 64 ]; [ 128 ]; [ 32; 4 ]; [ 4; 32 ]; [ 16; 8 ] ]
@@ -1448,7 +1448,7 @@ let one_launch_per_count ren ks =
   let e, _ = staged_launch "CPU" ks in
   List.iter
     (fun l -> if is_launch l then ignore (Codegen.linearize (Ops.nth l 0) ren))
-    (Realize.split_launch ren e)
+    (Compile.split_launch ren e)
 
 (* Two kernels of 128 threads, declaring [w] and [w'] floats of workgroup
    memory. *)
@@ -1489,7 +1489,7 @@ let lowerings_of ~store ren ks =
             (match lowered with
             | Some lowered -> Codegen.linearize_taking lowered k ren
             | None -> Codegen.linearize k ren))
-        (Realize.split_launch ?lowered ren e);
+        (Compile.split_launch ?lowered ren e);
       Codegen.lowerings () - before)
 
 (* The kernels lowered, with no disk cache, to read the threads of the kernels
@@ -1524,7 +1524,7 @@ let lowered_once ren () =
   equal int ~msg:"read on two domains" 2 (lowerings_read ren alone)
 
 (* On [kind]'s first GPU, with no disk cache, a schedule of the launch of
-   kernels made for this test alone compiles ({!Realize.compile_linear})
+   kernels made for this test alone compiles ({!Compile.compile_linear})
    lowering each kernel once, and each launch it splits into. *)
 let programs_lowered_once kind () =
   let d = device kind in
@@ -1534,7 +1534,7 @@ let programs_lowered_once kind () =
       [ B (Setting.cachelevel, 0) ]
       (fun () ->
         let e, _ = staged_launch kind ks in
-        let launches = List.filter is_launch (Realize.split_launch ren e) in
+        let launches = List.filter is_launch (Compile.split_launch ren e) in
         let before = Codegen.lowerings () in
         ignore (compiled kind (linear [ e ]));
         equal int ~msg:"kernels lowered"
@@ -1570,9 +1570,9 @@ let staged_writes name ks () =
       bufs
   in
   let compiled =
-    Realize.compile_linear
+    Compile.compile_linear
       ~targets:(fun _ -> Run.target d)
-      (linear (Realize.split_launch (Run.renderer d) e))
+      (linear (Compile.split_launch (Run.renderer d) e))
   in
   Engine.run (Engine.link ~devices:(fun _ -> d) ~bound compiled) [||];
   List.iter2
@@ -1628,7 +1628,7 @@ let serial_counts name () =
       bufs
   in
   let compiled =
-    Realize.compile_linear ~targets:(fun _ -> Run.target d) launched
+    Compile.compile_linear ~targets:(fun _ -> Run.target d) launched
   in
   Engine.run (Engine.link ~devices:(fun _ -> d) ~bound compiled) [||];
   List.iter

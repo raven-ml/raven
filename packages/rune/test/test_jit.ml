@@ -3094,7 +3094,7 @@ let test_views_in_place () =
     let run k =
       let g = Rune.jit' f in
       let y = ref None in
-      let (), ks = Tolk.Realize.kernels (fun () -> y := Some (g (view k n))) in
+      let (), ks = Tolk.Compile.kernels (fun () -> y := Some (g (view k n))) in
       equal
         ~msg:(Printf.sprintf "%s at element %d" name k)
         bits_t

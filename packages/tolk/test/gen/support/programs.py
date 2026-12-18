@@ -11,7 +11,7 @@ from golden import graph
 from tinygrad import Tensor, Variable, dtypes, nn
 from tinygrad.helpers import DEV, Context
 from tinygrad.llm.model import ExpertGating, TransformerBlock, TransformerConfig
-import tinygrad.schedule
+import tinygrad.codegen
 
 DEV.value = "CPU"
 
@@ -19,18 +19,18 @@ DEV.value = "CPU"
 def first_prepared(program):
     """The graph the first `prepare_rangeify` receives when scheduling the
     tensors of `program()`."""
-    seen, prepare = [], tinygrad.schedule.prepare_rangeify
+    seen, prepare = [], tinygrad.codegen.prepare_rangeify
 
     def capture(sink):
         seen.append(sink)
         return prepare(sink)
 
-    tinygrad.schedule.prepare_rangeify = capture
+    tinygrad.codegen.prepare_rangeify = capture
     try:
         first, *rest = tensors if isinstance(tensors := program(), tuple) else (tensors,)
         first.linear_with_vars(*rest)
     finally:
-        tinygrad.schedule.prepare_rangeify = prepare
+        tinygrad.codegen.prepare_rangeify = prepare
     if not seen: raise RuntimeError("scheduling the tensors runs no prepare_rangeify")
     return seen[0]
 

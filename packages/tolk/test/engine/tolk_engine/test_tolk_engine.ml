@@ -40,7 +40,7 @@ let clang = lazy (Cstyle.clang (Run.target host))
 
 (* [linear] compiled for the targets of [devices]. *)
 let compile ?(devices = devices) linear =
-  Realize.compile_linear ~targets:(fun n -> Run.target (devices n)) linear
+  Compile.compile_linear ~targets:(fun n -> Run.target (devices n)) linear
 
 (* Devices *)
 
@@ -637,7 +637,7 @@ let in_blocks =
    integers, write what their tensors compute (Tensors), with each variable at
    the value it is run with. *)
 
-let program name = Golden.sink ("../../schedule/schedule/" ^ name ^ ".golden")
+let program name = Golden.sink ("../../codegen/schedule/" ^ name ^ ".golden")
 
 let element dtype k : Dtype.value =
   if Dtype.is_float dtype then `Float (float_of_int k)
@@ -2155,7 +2155,7 @@ let compile_searched ?(devices = devices) ?(value = Ops.unique_num ()) ~search
       B (Setting.beam, 1); B (Setting.ignore_beam_cache, true); B (apart, value);
     ]
     (fun () ->
-      Realize.compile_linear ~search
+      Compile.compile_linear ~search
         ~targets:(fun n -> Run.target (devices n))
         linear)
 

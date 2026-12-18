@@ -95,19 +95,18 @@ a source (`uop/upat.py` `_get_clause`).
 ## D4. Import cycles are broken
 
 - **tinygrad:** the imports inside functions that Python uses to hide a cycle:
-  `uop/ops.py` calls `symbolic`, `render`, `spec`, `upat`, `schedule.prepare`,
+  `uop/ops.py` calls `symbolic`, `render`, `spec`, `upat`, `codegen.prepare`,
   `mixin.rand` and `renderer`; `uop/spec.py` against `device`;
   `codegen/opt/postrange.py` `apply_opts` against `search`
-  and `heuristic`, with `search` importing `engine.realize`;
-  `schedule/__init__.py` against `engine.realize`, and `tensor.py` against
-  `engine.jit` and `engine.realize`; `renderer/cstyle.py` imports the
-  compilers and `ops_metal`.
+  and `heuristic`, with `search` importing `engine.realize`; `tensor.py`
+  against `engine.jit`; `renderer/cstyle.py` imports the compilers and
+  `ops_metal`.
 - **tolk:** for `uop/ops.py`, `Shape.simplify_rules` and the line after
   them, which sets them; `Ops.Make_elementwise`, `Ops.repr`, `Ops.native`;
   `Render.render`, `Render.srender`; `Uir.render`;
   `Prepare.contiguous_view`;
   `Schedule.pm_flatten_linear`; `Codegen.apply_opts`;
-  `Realize.lower_and_compile`; and `Compiler_metal`.
+  `Compile.lower_and_compile`; and `Compiler_metal`.
 - **Differs:**
   - the `UOp` methods that call a later module are functions of that module:
     `contiguous_view` of `Prepare`, `render` and `srender` of `Render`,
@@ -115,9 +114,8 @@ a source (`uop/upat.py` `_get_clause`).
   - `UOp.call` raises on ranges that leak out of the body with the body's
     listing (`render_uir`); `Ops.call`'s message names no listing, since
     `Uir` follows `Ops`;
-  - `engine/realize.py`'s `pm_flatten_linear`, which `schedule/__init__.py`
-    imports, is `Schedule.pm_flatten_linear`, since `Realize` follows
-    `Schedule`;
+  - `uop/ops.py`'s `pm_flatten_linear` is `Schedule.pm_flatten_linear`, where
+    no cycle holds it: reason none for this part, until it moves to `Ops`;
   - `simplify` is `Shape`'s, with the functions that call it (reshaping,
     `resolve`, shapes) and the rules it rewrites with, which read shapes:
     `symbolic.py`'s `symbolic_simple`, `commutative` and `symbolic`,
@@ -155,9 +153,9 @@ a source (`uop/upat.py` `_get_clause`).
     kernel asks for and of the values a call passes its scalars, its
     `samples` argument, and raise when a kernel asks for one and either is
     not given;
-  - the engine has one order (schedule, realize, jit), and each late binding
+  - the engine has one order (schedule, compile, jit), and each late binding
     is a function argument, never a global reference:
-    `Realize.compile_linear` takes the target of each device from its caller;
+    `Compile.compile_linear` takes the target of each device from its caller;
   - the compiler modules precede `Cstyle`; `ops_metal.py`'s `MetalCompiler`,
     which `cstyle.py` imports inside `MetalRenderer`, is `Compiler_metal`;
     the rest of `ops_metal.py` is rig's (D146).
@@ -176,10 +174,10 @@ a source (`uop/upat.py` `_get_clause`).
   `Compile_error`; for `Prepare`: `Tolk.Prepare › contiguous_view › a
   reshape keeps the order`; for `Schedule`: `Tolk.Schedule ›
   pm_flatten_linear › Linears nested in Linears are inlined in order`; for
-  the engine's order: `Tolk.Realize › lower_and_compile with a beam search ›
+  the engine's order: `Tolk.Compile › lower_and_compile with a beam search ›
   raises Invalid_argument for a kernel that asks for one when none is
   given`, and `Jit JITBEAM › JITBEAM unset › a kernel is searched with
-  BEAM's width`, through `Realize.compile_linear`; for `Compiler_metal`:
+  BEAM's width`, through `Compile.compile_linear`; for `Compiler_metal`:
   `Tolk.Compiler_metal › compiler › compiles a kernel to a Metal
   library`.
 
@@ -189,7 +187,7 @@ a source (`uop/upat.py` `_get_clause`).
   `helpers.py` (`Context` and `ContextVar`, one value per process);
   `codegen/__init__.py` (`to_program_context`, the settings a worker
   process is started with, and `to_program_cache`, which the parent fills);
-  `schedule/indexing.py` `apply_movement_op` (`functools.cache`).
+  `codegen/indexing.py` `apply_movement_op` (`functools.cache`).
 - **tolk:** `Worker.spawned` and `Worker.map`; `Setting.t` and
   `Setting.context`; `Codegen.to_program_cache` (`to_program`'s cache);
   `Indexing.memo` and `Prepare.pm_mops_in`, and the memo
@@ -1260,10 +1258,10 @@ encodes its own releases (D146).
 
 ## D41. The memory plan sees a range's calls and the buffers views reach, holds no copy past its last call, and plans a device's copies with its kernels
 
-- **tinygrad:** `schedule/memory.py` `memory_plan_rewrite` (each entry's
+- **tinygrad:** `codegen/memory.py` `memory_plan_rewrite` (each entry's
   buffers from its sources after the first, through `_collect_bufs`, which
   passes buffers, `MSELECT` and `MSTACK` only; `buf_hold`, a copy's buffer
-  living `last - first + 1` calls past its last); `schedule/__init__.py`
+  living `last - first + 1` calls past its last); `schedule/__init__.py@c22edff`
   `create_linear_with_vars` (holds the buffers among its call's sources).
 - **tolk:** `Memory.viewed`, `Memory.uses` and
   `Memory.memory_plan_rewrite`'s lifetimes (`call_bufs`, the events) and
@@ -1304,7 +1302,7 @@ encodes its own releases (D146).
 - **Pinned by:** the Engine suite (`test/engine/tolk_engine`): `link and run ›
   a planned buffer a range writes is not placed over one it leaves` and `› a
   buffer a range writes through a view is not placed over another`, each
-  failing without its half; the Memory suite (`test/schedule/memory`):
+  failing without its half; the Memory suite (`test/codegen/memory`):
   `memory_plan_rewrite › a buffer a call views is planned` and `› a buffer
   viewed after another's life is not placed over it`, `› a copy's buffer is
   free from the call after its last` and `› a copy's buffer and a call's of
@@ -1411,7 +1409,7 @@ of the value's type (`Dtype.is_pos_zero`), as `uop/symbolic.py`
 - **tinygrad:** `uop/ops.py` `ParamArg` (no such field);
   `codegen/late/coalesce.py` `memory_coalescing` (merges a run of `l`
   elements where `l` divides its element offset, taking every buffer to start
-  on a 16-byte boundary); `schedule/__init__.py` `contiguous_mops_to_view`
+  on a 16-byte boundary); `codegen/__init__.py` `contiguous_mops_to_view`
   (stages a contiguous slice without a copy, which later kernels read with
   vector loads that take it to start aligned); `uop/spec.py` `spec_shared` and
   `spec_kernel_graph` (a call passes whatever its arguments' starts).
@@ -1559,12 +1557,11 @@ renderer.
 
 ## D60. A loop of a call stays in the schedule
 
-- **tinygrad:** `schedule/rangeify.py` `pm_no_views` (strips every view of
-  storage), `split_store` (makes a kernel of an end of a call) and
-  `pm_renumber_range` (renumbers that kernel's ranges);
-  `schedule/__init__.py` `create_schedule` (schedules the call of an end and
-  drops the end); `uop/spec.py` `spec_kernel_graph` (device ranges only, no
-  end).
+- **tinygrad:** `schedule/rangeify.py@c22edff` `pm_no_views` (strips every view
+  of storage), `split_store` (makes a kernel of an end of a call) and
+  `pm_renumber_range` (renumbers that kernel's ranges); `codegen/__init__.py`
+  `create_schedule` (schedules the call of an end and drops the end);
+  `uop/spec.py` `spec_kernel_graph` (device ranges only, no end).
 - **tolk:** `Prepare.pm_loop_calls`, `Prepare.check_loop`,
   `Rangeify.loop_range`, `Rangeify.pm_no_views` (which keeps a view that moves
   with a loop's range, and a run of storage, D350) and
@@ -1605,11 +1602,11 @@ renderer.
   for every call a loop runs, however it is built: inlined as tinygrad would,
   the stores run once over all trips and a trip no longer reads what the trips
   before it wrote.
-- **Pinned by:** the `Rangeify` suite (`test/schedule/rangeify`):
+- **Pinned by:** the `Rangeify` suite (`test/codegen/rangeify`):
   `get_kernel_graph › loops of calls › a loop of a precompiled call is no
   kernel`, `› a loop of a call ends over the loop's range` and `› a loop's
   call reads views that move with its range`; the `Schedule` suite
-  (`test/schedule/schedule`): `create_schedule › an end of a call over a loop
+  (`test/codegen/schedule`): `create_schedule › an end of a call over a loop
   schedules the call in its loop`, `› a loop runs after the call that writes
   what it reads`, `› a loop runs before the call that overwrites what it
   reads`, and `create_linear_with_vars › loops of calls › a loop of a
@@ -1705,7 +1702,7 @@ rule, its reason and its pins.
   another ›` each setting, `› a damaged entry is made anew, and replaced ›
   truncated` and `› holding no program`, `› an entry of another build of the
   library is not read back`, and `› processes making one program at once all
-  get it`; the `Schedule` suite (`test/schedule/schedule`):
+  get it`; the `Schedule` suite (`test/codegen/schedule`):
   `create_linear_with_vars › schedules a body once › a body scheduled under
   one setting is scheduled again under another ›` each setting, a setting its
   caller declares among them, `create_linear_with_vars › keeps schedules on
@@ -1717,7 +1714,7 @@ rule, its reason and its pins.
   `shaping ›` tests; the `Compiler_cpu` suite's `cache › an object cached by
   the default compiler is not served under CC`; the `Codegen` suite's
   `programs are kept › read waits for no program being made`, and the
-  `Realize` suite's `lower_and_compile in parallel › reads the programs the
+  `Compile` suite's `lower_and_compile in parallel › reads the programs the
   disk keeps without spawning a domain`.
 
 ## D64. A cast to a narrow float through a float32 rounds once
@@ -1793,9 +1790,9 @@ view of any value, as `uop/ops.py` `UOp.contiguous_view` does.
 
 - **tinygrad:** `uop/ops.py` `UOp._shape` (INDEX's shape: its index sources'
   shapes, then the rest of the source's), which no tinygrad pass puts in a
-  tensor graph; `schedule/indexing.py` `pm_generate_realize_map` and its
+  tensor graph; `schedule/indexing.py@c22edff` `pm_generate_realize_map` and its
   rules, `data_srcs`, `pm_apply_rangeify` and `run_rangeify`'s consumer
-  ranges; `schedule/prepare.py` `_mop_index`, `pm_mops` and
+  ranges; `codegen/prepare.py` `_mop_index`, `pm_mops` and
   `prepare_rangeify`.
 - **tolk:** `Indexing.storage`, `Indexing.is_gather`,
   `Indexing.realize_gathered`, `Indexing.data_srcs`, `Indexing.convert_gather`
@@ -1922,11 +1919,11 @@ the width, and devectorizes no expanded scalar into a stack; with it
 
 ## D77. A broadcast value that runs a transcendental stays stored where a thread would compute it again
 
-- **tinygrad:** `schedule/indexing.py` `run_rangeify` (stores an elementwise
-  value or reduction whose ranges a broadcast ends),
+- **tinygrad:** `schedule/indexing.py@c22edff` `run_rangeify` (stores an
+  elementwise value or reduction whose ranges a broadcast ends),
   `BufferizeOpts.removable` and `create_bufferize_and_index_srcs` (its value);
-  `schedule/rangeify.py` `cleanup_dead_axes` and `remove_bufferize` (inlines
-  that store again when its value reads at most three buffers and no
+  `schedule/rangeify.py@c22edff` `cleanup_dead_axes` and `remove_bufferize`
+  (inlines that store again when its value reads at most three buffers and no
   reduction reads a buffer).
 - **tolk:** `Indexing.assign_ranges` (which records the values a broadcast
   stores, and a gather's stored source that its gathers would compute more
@@ -2095,13 +2092,13 @@ cubin again, measured with the driver's cache missing.
   once per launch on the calling thread); `codegen/__init__.py`
   `full_rewrite_to_sink` (the pipeline after `pm_cast_const`),
   `do_number_param` (and its pass) and `do_to_program`'s estimates;
-  `uop/ops.py` `KernelInfo` and `ProgramInfo.from_sink`; `engine/realize.py`
-  `get_call_kernel_args` and `exec_kernel`.
+  `uop/ops.py` `KernelInfo` and `ProgramInfo.from_sink`; `codegen/hcq2.py`
+  `get_call_kernel_args`; `engine/realize.py` `exec_kernel`.
 - **tolk:** `Codegen.split_blocks`, its place in
   `Codegen.full_rewrite_to_sink`, which a search's candidates take (D489),
   `Postrange.misses`, `Postrange.in_backedges`,
   `Codegen.pm_number_params` and `Codegen.whole_loop`; `Ops.kernel_info`'s
-  `split`; `Shape.program_info_of_sink`; `Realize.get_call_kernel_args`;
+  `split`; `Shape.program_info_of_sink`; `Hcq2.get_call_kernel_args`;
   `Tolk_engine.compute_work`, `Tolk_engine.memory_work`,
   `Tolk_engine.blocks` and `Tolk_engine.split_grid`.
 - **Differs:**
@@ -2844,7 +2841,7 @@ A matrix-vector workgroup's rows were the matrix's own; merged into D89.
 
 ## D100. A reduction of no axes that a broadcast ends is stored
 
-- **tinygrad:** `schedule/indexing.py` (`run_rangeify`, which stores
+- **tinygrad:** `schedule/indexing.py@c22edff` (`run_rangeify`, which stores
   an elementwise value or reduction whose ranges a broadcast ends by
   realizing each of its axes, so a value of no axes is not stored).
 - **tolk:** `Indexing.assign_ranges`.
@@ -2915,7 +2912,7 @@ A matrix-vector workgroup's rows were the matrix's own; merged into D89.
 
 An empty argument of a precompiled call reached the kernel graph as its
 scalar, for rune's staged scan, which now replaces it by zeros in the step
-(`Loop`). `Rangeify.no_indexing_calls` follows `schedule/rangeify.py`
+(`Loop`). `Rangeify.no_indexing_calls` follows `schedule/rangeify.py@c22edff`
 `no_indexing_calls`, and such a call fails verification on the expand, as there.
 
 ## D103. An integer constant is written as the value its type holds
@@ -2939,7 +2936,7 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
 
 ## D104. A value read widened from a narrower type is stored narrow
 
-- **tinygrad:** `schedule/rangeify.py` (`bufferize_to_store`, which
+- **tinygrad:** `schedule/rangeify.py@c22edff` (`bufferize_to_store`, which
   stores a stage's value at its committed dtype).
 - **tolk:** `Ops.widens`, `Rangeify.bufferize_to_store` and
   `Rangeify.pm_add_buffers`' rule for the index of a narrow store through its
@@ -3018,9 +3015,9 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
 
 ## D106. A value a reduction reads again at its outputs stays stored
 
-- **tinygrad:** `schedule/rangeify.py` (`remove_bufferize`, which
+- **tinygrad:** `schedule/rangeify.py@c22edff` (`remove_bufferize`, which
   inlines a stored value that reads at most three buffers and no reduction
-  reading a buffer, whoever reads it) and `schedule/indexing.py`
+  reading a buffer, whoever reads it) and `schedule/indexing.py@c22edff`
   (`run_rangeify`, which stores a value its consumers read at different
   indices without marking it broadcast).
 - **tolk:** `Rangeify.remove_bufferize`'s `read_by_every_output` and
@@ -3205,14 +3202,14 @@ encodes its barriers (D146).
   reading `getenv("TC", 1)` and `getenv("TC_OPT", 2)`);
   `codegen/opt/heuristic.py` `hand_coded_optimizations` (`TC_OPT`'s default, `2`
   during a search and `0` otherwise); `engine/jit.py` `jit_lower`
-  (`getenv("JITBEAM", BEAM.value)`); `engine/realize.py` (`compile_linear`'s
+  (`getenv("JITBEAM", BEAM.value)`); `codegen/compile.py` (`compile_linear`'s
   `profile`, `PROFILE or DEBUG >= 2` unless given, for `hcq_compile`);
   `codegen/__init__.py` `full_rewrite_to_sink` (`os.environ.get("DBGTV")`, read
   on each failure).
 - **tolk:** `Setting.reach`, `Setting.shaping`, `Setting.t`,
   `Setting.jitbeam` and `Setting.tc_opt`; `Search.tc_opt_all` and
   `Search.actions`; `Heuristic.tensor_cores`; `Setting.dbgtv`;
-  `Realize.compile_linear`; rune's `Compile.settings`.
+  `Compile.compile_linear`; rune's `Compile.settings`.
 - **Differs:** tolk reads no variable outside a setting: no module exports
   `getenv`. Each variable is declared once (`Setting`), with its type,
   default and reach. A setting reaches `Output` if a change of its value
@@ -3312,9 +3309,9 @@ encodes its barriers (D146).
 - **tinygrad:** `codegen/opt/search.py` (`_try_compile` calls `to_program`);
   `codegen/__init__.py` (`do_to_program` takes a sink or a program at any
   stage), `to_program_cache` and `do_compile` (calls `compile_cached`);
-  `engine/realize.py` (`_get_call_to_compile` takes a program not yet compiled).
+  `codegen/compile.py` (`_get_call_to_compile` takes a program not yet compiled).
 - **tolk:** `Search.try_compile`, `Codegen.compile` and `Codegen.to_program`,
-  and `Realize.get_call_to_compile`.
+  and `Compile.get_call_to_compile`.
 - **Differs:** a candidate is compiled by `Codegen.linearize` then
   `Codegen.compile`, through its compiler's disk cache
   (`Renderer.Compiler.compile_cached`); its program enters neither of
@@ -3556,11 +3553,11 @@ driver signals its own (D146).
 
 ## D137. Consumers of one domain share their loops
 
-- **tinygrad:** `schedule/indexing.py` `run_rangeify` (new ranges for every
-  stored value; a node its consumers index apart is stored, and each
-  reduction takes new ranges for the axes it reduces); `schedule/rangeify.py`
-  `remove_bufferize` (inlines such a store into each consumer) and
-  `split_store` (one kernel per store); `codegen/__init__.py`
+- **tinygrad:** `schedule/indexing.py@c22edff` `run_rangeify` (new ranges for
+  every stored value; a node its consumers index apart is stored, and each
+  reduction takes new ranges for the axes it reduces);
+  `schedule/rangeify.py@c22edff` `remove_bufferize` (inlines such a store into
+  each consumer) and `split_store` (one kernel per store); `codegen/__init__.py`
   `merge_reduce_ends`. Upstream calls several outputs per kernel pending:
   `test/runtime/test_assign.py` `TestAssign.test_simple_assignment_multioutput`,
   `TestAssign.test_permuted_reduceop_multioutput_dual_use` and
@@ -3658,7 +3655,7 @@ driver signals its own (D146).
   RTX 5000 Ada spent 596 ms of 1.55 s in the in-projection's input
   gradient, three products of one cotangent in one SIMT kernel. Splitting
   them is owed its GPU measurement.
-- **Pinned by:** for stores, the Rangeify suite (`test/schedule/rangeify`):
+- **Pinned by:** for stores, the Rangeify suite (`test/codegen/rangeify`):
   `get_kernel_graph › outputs that share a computation` (every test, `slices of
   one product through two views run as two kernels`, `slices that also share a
   computation run as two kernels`, `outputs that read a product through one view
@@ -3720,7 +3717,7 @@ driver signals its own (D146).
 
 - **tinygrad:** `uop/ops.py` `UOpMetaClass.__call__` (checks each node against
   `spec_full` when `SPEC` is above 1, computes its shape above 2), and
-  `schedule/rangeify.py`'s `Context(SPEC=min(SPEC.value, 2))` around
+  `schedule/indexing.py@c22edff`'s `Context(SPEC=min(SPEC.value, 2))` around
   `pm_apply_rangeify`.
 - **tolk:** `Ops.v`, `Setting.spec` and `Indexing.run_rangeify`.
 - **Differs:** `Ops.v` checks nothing and computes no shape, whatever `SPEC`.
@@ -3737,14 +3734,14 @@ driver signals its own (D146).
 
 ## D140. A call of a loop takes its trip as a scalar argument
 
-- **tinygrad:** `schedule/__init__.py` `resolve_linear_call` (binds a nameless
-  scalar parameter only to a variable), `engine/realize.py`
+- **tinygrad:** `schedule/__init__.py@c22edff` `resolve_linear_call` (binds a
+  nameless scalar parameter only to a variable), `engine/realize.py@c22edff`
   `get_call_arg_uops` (leaves out every variable) and `get_call_kernel_args`
   (reads each scalar parameter by name); `codegen/opt/search.py`
   `beam_search` (each scalar at the middle of its bounds).
 - **tolk:** `Schedule.scalar_argument`, `Schedule.pass_values` and
-  `Schedule.resolve_linear_call`; `Realize.get_call_arg_uops` and
-  `Realize.get_call_kernel_args`; `Tolk_engine.affine`.
+  `Schedule.resolve_linear_call`; `Hcq2.get_call_arg_uops` and
+  `Hcq2.get_call_kernel_args`; `Tolk_engine.affine`.
 - **Differs:** a precompiled call inside a loop may pass a scalar parameter of
   its body a weak integer expression of the loop's ranges, such as `r`,
   `2r + 1` or `n - 1 - r`, which the schedule keeps as the call's argument,
@@ -3761,7 +3758,7 @@ driver signals its own (D146).
   times its candidates on values a call of the kernel passes, where tinygrad's
   takes each variable's middle value: a trip's parameter is bounded only by
   its type, whose middle would index before its buffer.
-  `Realize.lower_and_compile` takes them for each program key from the
+  `Compile.lower_and_compile` takes them for each program key from the
   first of its calls in the linear that a run makes, the arguments evaluated
   at the middle trip of an `End`'s ranges, the first trip of a back edge's, a
   bound variable's value and another variable's middle; a call inside a loop
@@ -3778,7 +3775,7 @@ driver signals its own (D146).
 - **Pinned by:** the `Schedule` suite: `create_linear_with_vars › loops of
   calls › a loop's call passes its kernel the trip as a scalar argument`; the
   `Spec` suite: `kernel_graph › loops of calls › accepts a loop's call whose
-  scalar argument is an expression of its range`; the `Realize` suite:
+  scalar argument is an expression of its range`; the `Hcq2` suite:
   `get_call_arg_uops › is a call's storage arguments in order, without its
   scalar ones` and `get_call_kernel_args › is the call's argument in the slot
   of a scalar parameter`; the `Tolk_engine` suite: `link and run › a loop's
@@ -4014,13 +4011,13 @@ values.
 
 ## D146. The runtime is rig: no command queues, batches or host batches
 
-- **tinygrad:** `runtime/support/hcq2.py` (`hcq_compile`, `sched_batches`,
-  the queue encoders it calls through `Compiled.pm_encode`, the host
-  programs that submit them, the staging copies and `hcq_link`);
-  `runtime/ops_*.py` (`pm_encode` and the queues); `engine/realize.py`
-  `compile_linear` (which ends in `hcq_compile`) and `run_linear`;
+- **tinygrad:** `codegen/hcq2.py` (`sched_batches`, the queue encoders it
+  calls through `Compiled.pm_encode`, the host programs that submit them and
+  the staging copies of `stage_copy`); `runtime/ops_*.py` (`pm_encode` and the
+  queues); `codegen/compile.py` `compile_linear` (which ends in
+  `hcq_compile`); `engine/realize.py` `link_linear` and `run_linear`;
   `runtime/ops_cuda.py` `CUDADevice.function`.
-- **tolk:** `Realize.compile_linear`; `Tolk_engine.link`, `Tolk_engine.run`
+- **tolk:** `Compile.compile_linear`; `Tolk_engine.link`, `Tolk_engine.run`
   and `Tolk_engine.time`; `test/gen/engine/jit.py`, which stops tinygrad's
   `compile_linear` before `hcq_compile`.
 - **Differs:** `compile_linear` ends once the kernels are compiled: it batches
@@ -4315,8 +4312,9 @@ rule, its reason and its pins.
 
 ## D158. A dead read of a staged value is 0
 
-- **tinygrad:** `schedule/rangeify.py` `remove_bufferize` (inlines a stage's
-  value at a read and leaves each range whose index is `Invalid` in place).
+- **tinygrad:** `schedule/rangeify.py@c22edff` `remove_bufferize` (inlines a
+  stage's value at a read and leaves each range whose index is `Invalid` in
+  place).
 - **tolk:** `Rangeify.remove_bufferize`.
 - **Differs:** a read of a stage that would be inlined, at indices of which
   one is `Invalid`, is 0, as a load at an `Invalid` index is. tinygrad inlines
@@ -4326,7 +4324,7 @@ rule, its reason and its pins.
   complex128 `[2; 3; 1]` by `lo [0; 1; 2]`, `interior [0; 1; 0]` and a window
   of size 2 and step 2 on its last axis, whose every term the crop drops,
   raised: rune's `a fold wraps integers and holds its float bound` failed.
-- **Pinned by:** the `Rangeify` suite (`test/schedule/rangeify`):
+- **Pinned by:** the `Rangeify` suite (`test/codegen/rangeify`):
   `get_kernel_graph › writes what its tensor graph writes › for a hand-built
   function` (row `a staged value read only in padding, which reads 0 there`);
   rune's `Lower_index › folds and assemblies › a fold wraps
@@ -4357,15 +4355,16 @@ rule, its reason and its pins.
 
 ## D160. A read no order keeps reads a copy of its state
 
-- **tinygrad:** `schedule/__init__.py` `create_schedule` (a write-after-read
+- **tinygrad:** `codegen/__init__.py` `create_schedule` (a write-after-read
   edge to every other kernel writing over a state it reads; raises "cycle
   detected in assign graph", and "sibling AFTERs detected in assign graph"
-  for two AFTERs over the state each names first); `schedule/rangeify.py`
-  `check_buf_states` (raises "cycle detected while indexing" where a kernel
-  reads a storage in two states); `test/runtime/test_assign.py::
+  for two AFTERs over the state each names first);
+  `schedule/rangeify.py@c22edff` `check_buf_states` (raises "cycle detected
+  while indexing" where a kernel reads a storage in two states);
+  `test/runtime/test_assign.py::
   TestAssignOrdering::test_war_reader_already_depends_on_write` states the
-  raise. A call given one buffer at two arguments,
-  writing one, is ordered against no other kernel and races with itself.
+  raise. A call given one buffer at two arguments, writing one, is ordered
+  against no other kernel and races with itself.
 - **tolk:** `Schedule.schedule`, `Schedule.cuts`, `Schedule.copy_call`,
   `Schedule.copy_before_overwrites` and `Schedule.aliases`;
   `Prepare.sequence`; `Rangeify.stand_in`; `Shape.written_params` and
@@ -4453,11 +4452,11 @@ A divisor past its operand's width was read in its operand's type
 
 ## D163. An inlined value computes at most 360 nodes again
 
-- **tinygrad:** `schedule/rangeify.py` `remove_bufferize` (inlines a stored
-  value that reads at most three buffers and no reduction reading a buffer, at
-  every position and trip it is read at) and `get_kernel_graph`;
-  `schedule/indexing.py` `run_rangeify` (stores a value its consumers index
-  differently, or one a reduction or an elementwise operation reads past a
+- **tinygrad:** `schedule/rangeify.py@c22edff` `remove_bufferize` (inlines a
+  stored value that reads at most three buffers and no reduction reading a
+  buffer, at every position and trip it is read at) and `get_kernel_graph`;
+  `schedule/indexing.py@c22edff` `run_rangeify` (stores a value its consumers
+  index differently, or one a reduction or an elementwise operation reads past a
   broadcast: the stores `remove_bufferize` weighs).
 - **tolk:** `Rangeify.extent`, `Rangeify.read_ranges` and `Rangeify.read_copies`
   (the copies a read makes of a stage's value), with `Rangeify.digit_of` (a
@@ -4966,18 +4965,18 @@ and 0.4% of compile instructions, which did not pay for the scan.
 
 ## D170. A kernel's parameters name no device
 
-- **tinygrad:** `schedule/rangeify.py` `debuf` gives each kernel parameter its
-  buffer's device, and `codegen/__init__.py` `to_program_key` keys a program by
-  `ast.key`, so each device makes its own program of one kernel. Copy detection
-  and the check that a kernel spans one device read the kernel's parameters
-  (`schedule/__init__.py` `assert_all_same_devices`, `copy_kernel_to_store`,
-  `simplify_copy_kernel`), the renderer is picked from the call's device, which
-  a call takes from its body (`engine/realize.py` `_get_call_to_compile`), and
-  the search names its parameters' device itself (`codegen/opt/search.py`
-  `_try_compile`).
+- **tinygrad:** `schedule/rangeify.py@c22edff` `debuf` gives each kernel
+  parameter its buffer's device, and `codegen/__init__.py` `to_program_key` keys
+  a program by `ast.key`, so each device makes its own program of one kernel.
+  Copy detection and the check that a kernel spans one device read the kernel's
+  parameters (`codegen/__init__.py` `assert_all_same_devices`,
+  `copy_kernel_to_store`, `simplify_copy_kernel`), the renderer is picked from
+  the call's device, which a call takes from its body (`codegen/compile.py`
+  `_get_call_to_compile`), and the search names its parameters' device itself
+  (`codegen/opt/search.py` `_try_compile`).
 - **tolk:** `Rangeify.debuf`; `Schedule.is_copy`, `copy_runs`,
   `assert_all_same_devices` and `copy_call`; `Codegen.program_key`
-  (`Codegen.params`); `Realize.get_call_to_compile`; `Search.timed_call`;
+  (`Codegen.params`); `Compile.get_call_to_compile`; `Search.timed_call`;
   `Spec.program`.
 - **Differs:** a kernel's parameters name no device: the device is its call's
   arguments', where a kernel launches (`engine/realize.py` `exec_kernel`
@@ -5186,18 +5185,18 @@ its rule, its reason and its pins.
 
 ## D177. A name bound to several values is passed by each call that reads it
 
-- **tinygrad:** `schedule/__init__.py` `create_linear_with_vars` (raises "bind
-  mismatch" when a schedule's kernels read one name bound to two values) and
-  `resolve_linear_call` (substitutes a bound variable into its kernels
+- **tinygrad:** `schedule/__init__.py@c22edff` `create_linear_with_vars` (raises
+  "bind mismatch" when a schedule's kernels read one name bound to two values)
+  and `resolve_linear_call` (substitutes a bound variable into its kernels
   unbound, read by name from the run's `var_vals`); `function.py`
-  `is_implicit_storage`, `pm_ctx` (a traced function captures each variable
-  its body reads as an argument); `schedule/__init__.py` `pm_replace_buf`,
+  `is_implicit_storage`, `pm_ctx` (a traced function captures each variable its
+  body reads as an argument); `schedule/__init__.py@c22edff` `pm_replace_buf`,
   which passes the schedule's own the same way.
 - **tolk:** `Schedule.create_linear_with_vars` (`bound_several`, and its
   `used_vars`, which reads the kernels of loops),
   `Schedule.canonicalize_call_body` and `Schedule.pm_pass_bound`,
   `Schedule.resolve_linear_call` and `Schedule.pass_values`;
-  `Tolk_engine.var_word`, and `Realize.call_value`, through which the grid
+  `Tolk_engine.var_word`, and `Hcq2.call_value`, through which the grid
   and split size of `Tolk_engine.launch` read a nameless scalar from its
   call's slot.
 - **Differs:**
@@ -5317,7 +5316,7 @@ its rule, its reason and its pins.
 
 ## D179. An index of a reshape's added leading axes is its source
 
-- **tinygrad:** `schedule/prepare.py` `_mop_index`, whose shortcut for a
+- **tinygrad:** `codegen/prepare.py` `_mop_index`, whose shortcut for a
   reshape whose added leading axes are indexed whole tinygrad 8b4d8c026
   deleted as dead code.
 - **tolk:** `Prepare.mop_index`.
@@ -5336,7 +5335,7 @@ its rule, its reason and its pins.
 
 ## D180. A stored value of no device lives on each device that reads it
 
-- **tinygrad:** `schedule/indexing.py` `pm_fix_deviceless` and
+- **tinygrad:** `schedule/indexing.py@c22edff` `pm_fix_deviceless` and
   `run_rangeify`, which place every stage of no device on the sink's device,
   the first device among its sources.
 - **tolk:** `Indexing.fix_deviceless`.
@@ -5367,10 +5366,10 @@ and an initial value is added after it (D260).
 
 ### A copy stored into a run of storage lands in place
 
-- **tinygrad:** `schedule/prepare.py` `earliest_rewrites` (a copy stored into
+- **tinygrad:** `codegen/prepare.py` `earliest_rewrites` (a copy stored into
   storage on its device is the store, only where the destination has buffer
   identity) and `copy_to_anon_store` (any other copy lands in storage of its
-  own); `schedule/__init__.py` `pm_copy_kernel` (lowers a copy kernel that
+  own); `codegen/__init__.py` `pm_copy_kernel` (lowers a copy kernel that
   reads and writes both buffers at its range alone).
 - **tolk:** `Prepare.storage_run` and its use in `Prepare.earliest_rewrites`;
   `Schedule.run_start` and `Schedule.copy_runs` in
@@ -5393,7 +5392,7 @@ and an initial value is added after it (D260).
   software devices, against RFC 0005's bound of 1.875, 1.562 and 1.406, where
   each piece copied apart held 2.062, 1.594 and 1.422 (`rune jit › fully
   sharded`).
-- **Pinned by:** the Schedule suite (`test/schedule/schedule`):
+- **Pinned by:** the Schedule suite (`test/codegen/schedule`):
   `create_linear_with_vars › copies between devices › a copy stored into rows
   of storage on its device copies into them`,
   `› a copy stored into a first row copies into it`, `› a copy stored
@@ -5404,7 +5403,7 @@ and an initial value is added after it (D260).
 
 ### A store into a run of a buffer stores into a view of it (D184)
 
-- **tinygrad:** `schedule/__init__.py` `pm_callify_ctx_collect`:
+- **tinygrad:** `schedule/__init__.py@c22edff` `pm_callify_ctx_collect`:
   `contiguous_mops_to_view` makes a view of a buffer for a copy or a stage of
   movements of it, and for a store only into a bitcast of it. A store into a
   shrink of a buffer indexes the buffer at the shrink's offset in its kernel,
@@ -5479,7 +5478,7 @@ and an initial value is added after it (D260).
 
 ### Ready kernels run by their number, and one that makes no storage or frees it first
 
-- **tinygrad:** `schedule/__init__.py` `create_schedule`'s linearize (Kahn's
+- **tinygrad:** `codegen/__init__.py` `create_schedule`'s linearize (Kahn's
   algorithm over a FIFO `deque`, so ready kernels run in the order they became
   ready).
 - **tolk:** `Schedule.storage_order`, the one order of `create_schedule`
@@ -5586,7 +5585,7 @@ and an initial value is added after it (D260).
   Grouping a device's work at link instead keeps the bounds but lengthens a
   GPU-faithful critical path under rig's one point per submission. On a GPU, the launches of one device's work the order groups are
   unmeasured on fudge.
-- **Pinned by:** the Schedule suite (`test/schedule/schedule`):
+- **Pinned by:** the Schedule suite (`test/codegen/schedule`):
   `create_schedule › a kernel that frees storage runs before one that only
   makes it`, `› a kernel that writes storage the schedule is given makes
   none`, `› a parameter that views storage the schedule is given is given`,
@@ -5611,7 +5610,7 @@ and an initial value is added after it (D260).
 
 ### A ready kernel that only frees runs before one that also makes storage (D185)
 
-- **tinygrad:** `schedule/__init__.py` `create_schedule`'s linearize (Kahn's
+- **tinygrad:** `codegen/__init__.py` `create_schedule`'s linearize (Kahn's
   algorithm over a FIFO `deque`).
 - **tolk:** `Schedule.storage_order`'s `pick`, for a schedule made per run
   (D183).
@@ -5631,7 +5630,7 @@ and an initial value is added after it (D260).
   1.422 layers over 2, 4 and 8 software devices,
   against this order's 1.812, 1.531 and 1.391 and the bound of 1.875, 1.562
   and 1.406.
-- **Pinned by:** the Schedule suite (`test/schedule/schedule`):
+- **Pinned by:** the Schedule suite (`test/codegen/schedule`):
   `create_schedule › a kernel that only frees runs before one that also makes
   storage`.
 
@@ -6137,7 +6136,7 @@ field (D12), and `of_program` and `Tiny_elf.t` went with it.
   the host kernel loads one at a time. Each element reduces a window of at
   most 16 elements and combines once per stage, a tail's elements once more
   in the first, so the work is linear in the axis: estimated
-  (`Realize.estimate_uop`) at 6 operations an element over 65536 float32
+  (`Hcq2.estimate_uop`) at 6 operations an element over 65536 float32
   elements against tinygrad's 285, whose window is 256 elements, or the whole
   axis below 513. An axis of `n` elements takes about `log₁₆ n` stages.
   Values are a reassociation of the same terms: integers, booleans and
@@ -6190,13 +6189,13 @@ field (D12), and `of_program` and `Tiny_elf.t` went with it.
 
 ## D196. A schedule's host kernels compile in one run of Clang per domain
 
-- **tinygrad:** `engine/realize.py` `lower_and_compile` (each kernel's
+- **tinygrad:** `codegen/compile.py` `lower_and_compile` (each kernel's
   program, `to_program`, made apart on its pool's workers);
   `codegen/__init__.py` `do_compile` and `renderer/__init__.py`
   `Compiler.compile_cached` (one source at a time);
   `runtime/support/compiler_cpu.py` `ClangCompiler.compile` (a `clang`
   process per source, from standard input).
-- **tolk:** `Codegen.to_programs`, which `Realize.lower_and_compile` calls
+- **tolk:** `Codegen.to_programs`, which `Compile.lower_and_compile` calls
   for every kernel; `Renderer.Compiler.batch` and
   `Renderer.Compiler.compile_all`; `Compiler_cpu.clang`'s `compile`, with
   `Compiler_cpu.cc1` and `Compiler_cpu.compile_files`.
@@ -6244,8 +6243,8 @@ field (D12), and `of_program` and `Tiny_elf.t` went with it.
 
 - **tinygrad:** `uop/symbolic.py` `commutative` (orders the two operands of
   a commutative index operation by `tuplize`, a range's number among it);
-  `schedule/rangeify.py` `pm_renumber_range` in `split_store` (renumbers a
-  kernel's ranges from 0 after the symbolic rules ran over the whole graph);
+  `schedule/rangeify.py@c22edff` `pm_renumber_range` in `split_store` (renumbers
+  a kernel's ranges from 0 after the symbolic rules ran over the whole graph);
   `codegen/__init__.py` `to_program_key` (keys a program by its kernel's
   `ast.key`).
 - **tolk:** `Codegen.params`, which `Codegen.program_key`,
@@ -6271,8 +6270,8 @@ field (D12), and `of_program` and `Tiny_elf.t` went with it.
 
 ## D198. A store that reads its destination is staged only where it reads it elsewhere
 
-- **tinygrad:** `schedule/indexing.py` `realize_store_after_src` (stores the
-  value of every store whose value reaches its destination's buffer, for
+- **tinygrad:** `schedule/indexing.py@c22edff` `realize_store_after_src` (stores
+  the value of every store whose value reaches its destination's buffer, for
   hazards like `TestAssign.test_assign_double_diamond_reduce`).
 - **tolk:** no `realize_store_after_src`; `Rangeify.fix_store_hazard`
   decides within a kernel, and `Schedule.create_schedule` across kernels
@@ -6296,7 +6295,7 @@ field (D12), and `of_program` and `Tiny_elf.t` went with it.
   tinygrad only until vega's Adam row, rune's MLP step row and tolk's
   `adam_mlp` rows are re-recorded; the wall-clock baselines are pending the
   scheduled re-record.
-- **Pinned by:** the Rangeify suite (`test/schedule/rangeify`):
+- **Pinned by:** the Rangeify suite (`test/codegen/rangeify`):
   `get_kernel_graph › stores that read their destination` (`a value that reads
   its destination at the element written is one kernel`, `› a value of five
   storages that reads its destination at the element written is one kernel`, `›
@@ -6604,7 +6603,7 @@ union, as fast on CUDA, on the host and in compile time.
   keeps among its dependencies only effects, ranges, ends, back edges,
   linears and stages, and replaces any other by its sources, an `AFTER`
   included. `x.after(y')`, where `y'` is `y` once assigned, becomes `x` after
-  `y`'s kernel, which `schedule/__init__.py` `create_schedule` reads as a
+  `y`'s kernel, which `codegen/__init__.py` `create_schedule` reads as a
   state of `x` that `y`'s kernel writes.
 - **tolk:** `Shape.symbolic`'s ordering rule; `Ops.is_join`;
   `Prepare.sequence`; `Schedule.value_state`, `Schedule.swap` and the waits
@@ -6643,7 +6642,7 @@ union, as fast on CUDA, on the host and in compile time.
 
 ## D250. Two stores of one value into one storage are two states
 
-- **tinygrad:** `schedule/prepare.py` `earliest_rewrites` (removes two
+- **tinygrad:** `codegen/prepare.py` `earliest_rewrites` (removes two
   STOREs that store the same thing to the same place, for
   `TestSchedule.test_dedup_assign`), which rewrites `a1.after(a1.store(v))`,
   where `a1` is `buf.after(buf.store(v))`, to `a1`: the program's second state
@@ -6652,7 +6651,7 @@ union, as fast on CUDA, on the host and in compile time.
   the call the storage at both, so the loop would read what each trip left
   (tinygrad renders no loop of a call, and runs none). Without the rule, the loop runs after the second
   store and before the overwrite of the first, a cycle, which tinygrad
-  refuses (`schedule/__init__.py` `create_schedule`).
+  refuses (`codegen/__init__.py` `create_schedule`).
 - **tolk:** `Prepare.earliest_rewrites`, which has no such rule.
 - **Differs:** a store of the value the store before it stored into its
   storage runs, and the state it makes is a state of its own, after the one
@@ -7677,11 +7676,11 @@ rule, its reason and its pins.
 
 ## D330. The kernels of one marked write are unordered whichever Afters list them
 
-- **tinygrad:** `schedule/__init__.py` `create_schedule`'s write-after-read
+- **tinygrad:** `codegen/__init__.py` `create_schedule`'s write-after-read
   edges, which order a kernel reading a state before the other kernels of
   every `AFTER` over that state but the `AFTER` the read was listed under
   (`if a is u: continue`), and raise "cycle detected in assign graph" where
-  those edges form a cycle. One kernel per store (`schedule/rangeify.py`
+  those edges form a cycle. One kernel per store (`schedule/rangeify.py@c22edff`
   `split_store`) lists each kernel under one `AFTER`, so its stores never
   meet the case.
 - **tolk:** `Schedule.schedule`.
@@ -7735,7 +7734,7 @@ rule, its reason and its pins.
 
 ## D332. A call's arguments lose their indices once ranges are applied
 
-- **tinygrad:** `schedule/rangeify.py` `no_indexing_calls`, applied at
+- **tinygrad:** `schedule/rangeify.py@c22edff` `no_indexing_calls`, applied at
   `get_kernel_graph`, after `pm_limit_bufs` has staged values: `stage` and
   `fix_store_hazard` index a stage by `s.ranges`.
 - **tolk:** `Rangeify.get_kernel_graph`, which applies
@@ -8257,15 +8256,15 @@ into D342, which holds its rule, its reason and its pins.
 
 ## D350. A call compiled on its own writes through storage or is refused
 
-- **tinygrad:** `schedule/indexing.py` (`ALWAYS_CONTIGUOUS`: the defines,
-  `AFTER`, `CONST`, `MSELECT`, `MSTACK`, `LOAD` and `CALL`) and
+- **tinygrad:** `schedule/indexing.py@c22edff` (`ALWAYS_CONTIGUOUS`: the
+  defines, `AFTER`, `CONST`, `MSELECT`, `MSTACK`, `LOAD` and `CALL`) and
   `realize_custom_kernel_srcs` (which stores whole each other argument of a
   kernel's call after its reshapes, a written one included, and matches no
   lowered precompiled body); `uop/ops.py` (`UOp.custom_kernel`, whose results
-  are each argument ordered after the call); `uop/ops.py`
-  (`call_with_outputs`, which makes a precompiled call's arguments
-  contiguous); `schedule/rangeify.py` `pm_no_views` (strips every view of
-  storage); `uop/spec.py` `spec_kernel_graph` (no shrink).
+  are each argument ordered after the call); `uop/ops.py` (`call_with_outputs`,
+  which makes a precompiled call's arguments contiguous);
+  `schedule/rangeify.py@c22edff` `pm_no_views` (strips every view of storage);
+  `uop/spec.py` `spec_kernel_graph` (no shrink).
 - **tolk:** `Prepare.prepare_rangeify` (`call_storage`, among its earliest
   rewrites, which makes a run through any movements one shrink);
   `Indexing.realize_custom_kernel_srcs`, for a precompiled call's lowered
@@ -8323,14 +8322,16 @@ into D342, which holds its rule, its reason and its pins.
 
 ## D356. A run's binding of a name holds over the value a call binds it to
 
-- **tinygrad:** `engine/realize.py` (`get_call_kernel_args`, which passes a
-  variable its call binds as a constant of its value) and `exec_kernel` (whose
+- **tinygrad:** `codegen/hcq2.py` (`get_call_kernel_args`, which passes a
+  variable its call binds as a constant of its value through
+  `UOp.scalar_arg`); `engine/realize.py`
+  `exec_kernel` (whose
   arguments and launch sizes read a call's bound values over the run's
   `var_vals`); `engine/jit.py` `jit_lower`, where a capture unbinds its input
   variables so that each run binds them.
-- **tolk:** `Realize.get_call_kernel_args` and `Realize.call_value`;
+- **tolk:** `Hcq2.get_call_kernel_args` and `Hcq2.call_value`;
   `Tolk_engine.launch`, whose launch sizes and estimates read the variable
-  as its arguments do (`Realize.call_values`);
+  as its arguments do (`Hcq2.call_values`);
   `Tolk_engine.var_word` and `Tolk_engine.reader`.
 - **Differs:** a call that binds a variable a program reads by name, such as
   a custom kernel's (`Shape.custom_kernel`), passes the bound variable, and
@@ -8346,7 +8347,7 @@ into D342, which holds its rule, its reason and its pins.
 - **Pinned by:** the Tolk_engine suite: `link and run › custom kernels with
   variables › a custom kernel reads the run's binding of its variable` and
   `› a custom kernel sized by its variable runs the run's binding`, and the
-  same on each GPU; the Realize suite: `get_call_kernel_args › is the
+  same on each GPU; the Hcq2 suite: `get_call_kernel_args › is the
   variable a call binds to each name, in the program's order`, `› is the
   variable itself, at no slot, where the call leaves it free` and `› is the
   call's argument in the slot of a scalar parameter`.
@@ -8594,11 +8595,10 @@ reason and its pins.
 
 ## D404. Calls that interfere with no other run as one launch of bodies
 
-- **tinygrad:** `schedule/rangeify.py` (`split_store`, one kernel per store or
-  end), `schedule/__init__.py` (`create_schedule`, one call per kernel of the
-  kernel graph); `sched_batches` (`runtime/support/hcq2.py` `_build_queues`,
-  `_finalize_batch`) only batches consecutive calls of a device into a queue
-  program, D146's form. Kernels of several outputs were deleted upstream in
+- **tinygrad:** `schedule/rangeify.py@c22edff` (`split_store`, one kernel per
+  store or end), `codegen/__init__.py` (`create_schedule`, one call per kernel
+  of the kernel graph); `sched_batches` (`codegen/hcq2.py`) only batches
+  consecutive calls of a device into a queue program, D146's form. Kernels of several outputs were deleted upstream in
   `1fce864a6`.
 - **tolk:** `Schedule.launches` (`launch_linear`), after the schedule cache and
   `pm_copy_from_store`, over the finished schedule; `Shape.launch`,
@@ -8606,7 +8606,7 @@ reason and its pins.
   `Codegen.member_args`, `Codegen.launcher`; `Cstyle.outlined`,
   `Cstyle.program`'s qualifiers and the CUDA renderer's choices read from a
   program's bodies; `Shape.call_accesses` in `Shape.program_info_of_sink`;
-  `Realize.split_launch` and `Renderer.t.launch_members`,
+  `Compile.split_launch` and `Renderer.t.launch_members`,
   `Renderer.t.launch_args` and `Renderer.t.launch_locals`. The goldens record no
   program whose schedule holds a launch.
 - **Differs:**
@@ -8659,7 +8659,7 @@ reason and its pins.
     its members', each once, storage first; a variable a member's call binds
     in its slot is read from that slot, as a launch binds each name once, so
     members may bind one name to several values.
-  - What a target can run is the target's fact: `Realize.split_launch` splits
+  - What a target can run is the target's fact: `Compile.split_launch` splits
     a launch before it is compiled, into launches a target can run. A member
     that fixes its threads or reduces, which may share values between a
     workgroup's threads through workgroup memory and barriers, joins only
@@ -8694,7 +8694,7 @@ reason and its pins.
     reading shared storage reads it as a parameter passed once; no arithmetic
     is shared across members, as fused kernels did, since `Schedule.schedule`
     keeps each kernel's own compute shared by D137 before kernels exist.
-  - Under a beam width (`Realize.compile_linear`), each member asks for the
+  - Under a beam width (`Compile.compile_linear`), each member asks for the
     search, as `pm_beam` asks of each called kernel, and is searched as a
     kernel of its own, timed outside its launch (`Codegen.launcher`). The
     launch's own sink asks for none; its program is not kept on disk while a
@@ -8759,7 +8759,7 @@ reason and its pins.
   The cost: the loop rule allows no byte above the trip's peak. A buffer of
   one element does not count, as at the top level (two chains of scalar
   additions in a loop's body run a call of each chain a launch). Counted on
-  the host after `Realize.split_launch` with CUDA's caps, jera's loop bodies
+  the host after `Compile.split_launch` with CUDA's caps, jera's loop bodies
   dispatch, against counting one element as a block of 256 bytes: test_ode
   774 against 832 (614 against 669 before the split), test_root 53 and
   test_sde 330 against the same, NUTS's transition 35 against the same (25
@@ -8777,12 +8777,12 @@ reason and its pins.
   registers of its widest member and the calls', known once it is compiled,
   so no limit of the split reads them: at 136 and 144 dimensions of bfloat16
   and float16 it holds 2 to 4 stack instructions more than its members.
-- **Pinned by:** `Tolk.Launch_law` (`test/schedule/schedule`,
+- **Pinned by:** `Tolk.Launch_law` (`test/codegen/schedule`,
   `test_launch_law.ml`): `create_linear_with_vars › launches › a schedule's
   launches write what its graph states, in either order of their members` and
   `› an assembly's columns run as one launch only where their write is marked
   disjoint`; the `Tolk.Launch` suite
-  (`test/schedule/schedule/test_launch.ml`): `create_linear_with_vars ›
+  (`test/codegen/schedule/test_launch.ml`): `create_linear_with_vars ›
   launches › on the host, the stores of one state write what their kernels
   apart write`, `› on the host, the stores of one write of kernels that reduce
   nothing run as one launch`, `› on the host, a launch's members write what
@@ -8824,7 +8824,7 @@ reason and its pins.
   kernels of one value read each run's` and `› of two values keep each its
   own`; rune's `Jit › fully sharded › *`. The members' search: `Jit JITBEAM
   › JITBEAM unset › every kernel is searched, in launches and loops too`, its
-  `JITBEAM=3` case, `Realize › lower_and_compile with a beam search ›
+  `JITBEAM=3` case, `Compile › lower_and_compile with a beam search ›
   searches each launch's members with the widths they ask for, in order, one
   at a time` and rune's `search.t`. Metal's cap: `test_launch`'s case
   of 512 one-element pieces on Metal and rune's Set of rows at 878 written
@@ -8856,7 +8856,7 @@ reason and its pins.
 
 ## D405. A write marked disjoint is exempt on its state
 
-- **tinygrad:** none. `schedule/__init__.py` makes no launches.
+- **tinygrad:** none. `codegen/__init__.py` makes no launches.
 - **tolk:** `Ops.after_disjoint`, `Ops.is_disjoint`, `Schedule.tagged`,
   `Ops.call_info`'s `write`, read by `Schedule.launches`; rune's
   `Compile.assembled`.
@@ -8942,10 +8942,10 @@ reason and its pins.
 
 ## D426. A view of storage names its storage
 
-- **tinygrad:** `schedule/__init__.py` (`pm_replace_buf`, `create_schedule`):
-  a view of a buffer lifted into a parameter of its own, and a state keyed by
-  the buffer alone, so a kernel reading a run and a kernel storing through it
-  are not related.
+- **tinygrad:** `schedule/__init__.py@c22edff` (`pm_replace_buf`,
+  `create_schedule`): a view of a buffer lifted into a parameter of its own, and
+  a state keyed by the buffer alone, so a kernel reading a run and a kernel
+  storing through it are not related.
 - **tolk:** `Ops.whole`, `Schedule.view_param`, `Schedule.state_of`,
   `Schedule.value_state`, the view filter of `Schedule.schedule`'s reads,
   `Spec.shared` and `Spec.kernel_graph`.
@@ -8979,7 +8979,7 @@ reason and its pins.
 
 ## D427. An unmarked After lands its stores in the order listed
 
-- **tinygrad:** `schedule/__init__.py` (`create_schedule`): the stores of one
+- **tinygrad:** `codegen/__init__.py` (`create_schedule`): the stores of one
   `AFTER` are kernels in no order, and stores that overlap land in whichever
   order the kernels run.
 - **tolk:** `Prepare.sequence`, `Schedule.schedule` and `Schedule.cuts`,
@@ -9009,8 +9009,8 @@ reason and its pins.
 
 - **tinygrad:** tinygrad's precompiled functions copy every argument before
   the call (`uop/ops.py`, `call_with_outputs`) and render no loop of a call;
-  `schedule/__init__.py` (`pm_replace_buf`) lifts a view for a copy or a store
-  only.
+  `schedule/__init__.py@c22edff` (`pm_replace_buf`) lifts a view for a copy or a
+  store only.
 - **tolk:** `Prepare.trip_reads`, `Schedule.copy_start`,
   `Prepare.copy_off_start`, `Indexing.realize_custom_kernel_srcs`,
   `Shape.reads_storage_written`, `Spec.args_fit`.
@@ -9129,7 +9129,7 @@ a view names its storage again (D426).
 
 ## D433. A store through a bitcast of storage stores into the run its bytes cover
 
-- **tinygrad:** `schedule/prepare.py` (`earliest_rewrites`): a store into a
+- **tinygrad:** `codegen/prepare.py` (`earliest_rewrites`): a store into a
   `BITCAST` of a target stores the value bitcast to the target's type, which
   strips the outermost bitcast only; `expand_bitcast` then rewrites any other
   bitcast between types of different sizes as shifts. `UOp.contiguous_view`
@@ -9178,7 +9178,7 @@ a view names its storage again (D426).
 ## D460. A compiled schedule is kept on disk whole
 
 - **tinygrad:** `engine/jit.py` keeps a captured schedule only when a user
-  pickles it; `schedule/__init__.py` keeps a function's schedule and
+  pickles it; `codegen/__init__.py` keeps a function's schedule and
   `codegen/__init__.py` each kernel's program, in a process and, for schedules,
   on disk from `SCACHE=2`. A later process schedules and reads its programs
   again.
@@ -9199,7 +9199,7 @@ a view names its storage again (D426).
   links it live, so its reads of devices and bound buffers are not in the key.
   A call that asks for a beam search, under `DEBUG` or `CHECK_OOB`, or a
   compiler that names no toolchain, keeps nothing, and neither does one
-  collected by `Realize.kernels`, since a hit makes no program to report.
+  collected by `Compile.kernels`, since a hit makes no program to report.
 - **Reason:** (d) gpt-oss's first call of 12 tokens in a later process
   (`apps/gpt-oss`'s bench, `first-token/12`; the figures below are the former
   `GptOss/first-call-12`'s, on zero weights). The schedule
@@ -9217,9 +9217,9 @@ a view names its storage again (D426).
 
 ## D465. A stage a call reads is no destination of a store
 
-- **tinygrad:** `schedule/rangeify.py` (`pm_remove_bufferize`): a store through
-  a view of a stage of `removable=False` writes the stage, a stage a user
-  materialises and one a custom kernel's argument makes alike.
+- **tinygrad:** `schedule/rangeify.py@c22edff` (`pm_remove_bufferize`): a store
+  through a view of a stage of `removable=False` writes the stage, a stage a
+  user materialises and one a custom kernel's argument makes alike.
 - **tolk:** `Ops.keep` (`Argument`), `Indexing.bufferize_and_index`,
   `Rangeify.destination`.
 - **Differs:** a stage made because a custom kernel reads a view is
@@ -9245,11 +9245,11 @@ a view names its storage again (D426).
 
 ## D434. A scalar value has no axis of its consumers, and stores join over what they write
 
-- **tinygrad:** `schedule/indexing.py` (`run_rangeify`): the ranges of a value's
-  consumers are its ranges, also for a store or a cast of a scalar, which
-  broadcasts it: consumers at other ranges realize the scalar, and the stage of
-  a shape `()` value is indexed by them, an index of a constant no pass folds.
-  Stores are not joined over shared values there (D-numbers of tolk's
+- **tinygrad:** `schedule/indexing.py@c22edff` (`run_rangeify`): the ranges of a
+  value's consumers are its ranges, also for a store or a cast of a scalar,
+  which broadcasts it: consumers at other ranges realize the scalar, and the
+  stage of a shape `()` value is indexed by them, an index of a constant no pass
+  folds. Stores are not joined over shared values there (D-numbers of tolk's
   `Indexing.share_loops`).
 - **tolk:** `Indexing.assign_ranges` (a scalar's consumer ranges),
   `Indexing.joinable`.
@@ -9274,7 +9274,7 @@ one reads what the other left, and then they form a chain (D474).
 
 ## D436. A state of a bitcast is a bitcast of a state
 
-- **tinygrad:** `schedule/rangeify.py` (`pm_mops`): only movements move outside
+- **tinygrad:** `codegen/rangeify.py` (`pm_mops`): only movements move outside
   an `AFTER`, and a bitcast of storage is not one.
 - **tolk:** `Prepare.sequence`, `Prepare.same_size_bitcast`,
   `Schedule.view_param`.
@@ -9626,7 +9626,7 @@ D466.
 
 ## D472. A large reduction another reduces over is stored
 
-- **tinygrad:** `schedule/indexing.py` (`run_rangeify`: a reduction is
+- **tinygrad:** `schedule/indexing.py@c22edff` (`run_rangeify`: a reduction is
   stored where a broadcast ends its ranges, "fusion decision: REDUCE before
   the broadcast", or where its readers index it differently; otherwise it
   takes its single reader's ranges, those of a reduction that reads it
@@ -9659,11 +9659,11 @@ D466.
 
 ## D473. Effects are ordered by the states they name
 
-- **tinygrad:** `schedule/prepare.py` (`prepare_rangeify`), which keeps the
+- **tinygrad:** `codegen/prepare.py` (`prepare_rangeify`), which keeps the
   program's `AFTER`s as written, but for `pm_inline_calls`'s rule
   (`uop/ops.py` `resolve_returned_after`) that makes an `AFTER` of a call's
   output over the call's stores that output's stored value;
-  `schedule/__init__.py` (`create_schedule`), which orders a kernel after the
+  `codegen/__init__.py` (`create_schedule`), which orders a kernel after the
   states its arguments name, and an `AFTER` after its prior state, its joins
   and its kernels, a kernel already on an earlier state of the storage being
   no write of a later one.
@@ -9732,7 +9732,7 @@ D466.
 
 ## D474. Two writes over one state are refused unless one runs after the other
 
-- **tinygrad:** `schedule/__init__.py` (`create_schedule`), which raises
+- **tinygrad:** `codegen/__init__.py` (`create_schedule`), which raises
   "sibling AFTERs detected in assign graph" at a second `AFTER` over one
   state, the state `_unwrap_src` reaches through movements, so that `AFTER`s
   over views of one state count (c00c9ada9);
@@ -9781,7 +9781,7 @@ D466.
 
 ## D475. A value ordered after effects is the value
 
-- **tinygrad:** `schedule/rangeify.py` (`handle_after`), which raises
+- **tinygrad:** `schedule/rangeify.py@c22edff` (`handle_after`), which raises
   "kernel boundary requires storage" at an `AFTER` of a value held by no
   storage; `test/runtime/test_schedule.py::TestSchedule::test_value_order_dependency_requires_storage`.
 - **tolk:** `Prepare.sequence`, which replaces such an `After` by its value
@@ -9802,7 +9802,7 @@ D466.
 
 ## D476. A buffer only one loop's calls take lives within a trip
 
-- **tinygrad:** `schedule/memory.py` (`memory_plan_rewrite` takes each
+- **tinygrad:** `codegen/memory.py` (`memory_plan_rewrite` takes each
   entry's buffers, an `END`'s from its sources after the first, so a
   buffer used only inside a range is not planned there).
 - **tolk:** `Memory.steps` and `Memory.life`, which give
@@ -9824,7 +9824,7 @@ D466.
   such steps. The gradient of 8 remat'd blocks per chunk, scanned over 2
   chunks of a batch of 256 (width 32, hidden 256, on the host), held
   2,441,344 bytes, the sum of a step's buffers, and holds 360,576.
-- **Pinned by:** the Memory suite (`test/schedule/memory`):
+- **Pinned by:** the Memory suite (`test/codegen/memory`):
   `memory_plan_rewrite › buffers only one loop's calls take share bytes
   within a trip`, `› a buffer a loop's calls and a later call take lives the
   whole loop`, `› a buffer of a nested loop shares bytes within the outer
@@ -9840,7 +9840,7 @@ D466.
 
 ## D477. Buffers are placed largest first, each in the smallest gap that holds it
 
-- **tinygrad:** `schedule/memory.py` (`memory_plan_rewrite`: a
+- **tinygrad:** `codegen/memory.py` (`memory_plan_rewrite`: a
   `TLSFAllocator` per lane allocates each buffer as its life starts and
   frees it as its life ends); `runtime/support/memory.py`
   (`TLSFAllocator`).
@@ -9863,7 +9863,7 @@ D466.
   Over the 31 recorded tinygrad schedules no arena is larger than
   tinygrad's. On random schedules it is no promise: of 1,000, greedy was
   larger than TLSF on 15, by up to 20.6%.
-- **Pinned by:** the Memory suite (`test/schedule/memory`):
+- **Pinned by:** the Memory suite (`test/codegen/memory`):
   `memory_plan_rewrite › buffers are placed largest first`, `› places
   buffers largest first, each at the start of the smallest gap that holds
   it` (exact offsets against a reading of the rule), `› buffers whose lives
@@ -9874,14 +9874,14 @@ D466.
 
 ## D478. An output that stores a stage whole holds it
 
-- **tinygrad:** `schedule/rangeify.py` (`bufferize_to_store`, which gives
-  every stage storage of its own, `UOp.alloc`); `schedule/prepare.py`
-  (`forward_call_outputs`, which makes an output the storage of a `STAGE`
-  stored into it, and of no other value). tinygrad's own outputs never meet
-  this, since `Tensor.linear_with_vars` makes every reader of a realized
-  tensor read its storage; an assign of a value another reader stores apart
-  copies it: `out.assign(c)` of a contraction `c` realized with `c.sum()` is
-  4 kernels, `c` realized with its sum 3.
+- **tinygrad:** `schedule/rangeify.py@c22edff` (`bufferize_to_store`, which
+  gives every stage storage of its own, `UOp.alloc`); `codegen/prepare.py`
+  (`forward_call_outputs`, which makes an output the storage of a `STAGE` stored
+  into it, and of no other value). tinygrad's own outputs never meet this, since
+  `Tensor.linear_with_vars` makes every reader of a realized tensor read its
+  storage; an assign of a value another reader stores apart copies it:
+  `out.assign(c)` of a contraction `c` realized with `c.sum()` is 4 kernels, `c`
+  realized with its sum 3.
 - **tolk:** `Rangeify.buffers`, `Rangeify.bufferize_to_store`, the
   store rule of `Rangeify.pm_add_buffers` and `Rangeify.name_held`.
 - **Differs:** a stage rangeify makes that an item of the graph,
@@ -10031,7 +10031,7 @@ D466.
 
 ## D481. A stage the buffer limit kept is inlined into readers stored as they are
 
-- **tinygrad:** `schedule/rangeify.py` (`remove_bufferize`, which keeps
+- **tinygrad:** `schedule/rangeify.py@c22edff` (`remove_bufferize`, which keeps
   a stored value whose value reads more than three buffers, whoever reads
   it), and `get_kernel_graph`, which decides each read of a stage once its
   producers are decided and before its consumers are.
@@ -10586,7 +10586,7 @@ D466.
 - **tinygrad:** `uop/ops.py` `RewriteContext.unified_rewrite` (a node whose
   sources were rewritten is rebuilt as `UOp(op, new_src, arg)`, its type
   derived again), with `uop/symbolic.py` `pm_data_invalid` (a where of an
-  Invalid condition is Invalid) and `schedule/indexing.py`
+  Invalid condition is Invalid) and `schedule/indexing.py@c22edff`
   `convert_pad_to_where_to_keep_behavior_local` (a pad's zero is a weak
   constant).
 - **tolk:** `Ops.graph_rewrite`, through `kept_where_type`.
@@ -10758,7 +10758,7 @@ D466.
 
 ## D500. A large reduction splits along a padded axis where no divisor divides it
 
-- **tinygrad:** `schedule/prepare.py` (`split_reduceop`: a reduced axis's
+- **tinygrad:** `codegen/prepare.py` (`split_reduceop`: a reduced axis's
   divisors from `min(256, 2**22 // prod(reduce.shape))` down to 8; none, no
   split; the same at `6b7b018da`).
 - **tolk:** `Prepare.split_reduceop`.
@@ -10958,7 +10958,7 @@ D466.
 - **tinygrad:** `engine/realize.py` `get_runner` (a kernel compiles for its
   device's renderer whatever its data types; `METAL` writes a float64 as
   `double`, which Metal's compiler rejects).
-- **tolk:** `Realize.get_call_to_compile`'s `computable`.
+- **tolk:** `Compile.get_call_to_compile`'s `computable`.
 - **Differs:** a kernel with a node of a data type outside its renderer's
   `Decomp_dtype.computes`, in a launch's members too, raises
   `Device.Uncomputable`, naming the type and the device, before any kernel
@@ -10968,7 +10968,7 @@ D466.
   cannot compute (`Compile`'s `tolk`). A float64 or complex128 call on Metal
   raised `Compile_error` at the call, as test_jit_gpu's float64 scatter,
   cast and attention cases did.
-- **Pinned by:** the Realize suite's `lower_and_compile › refuses a float64
+- **Pinned by:** the Compile suite's `lower_and_compile › refuses a float64
   kernel where the target lacks float64, before any kernel compiles`, and
   test_jit_gpu's `declines › a call in float64 where the GPU's kernels lack
   it raises at the call, naming float64`.
@@ -11125,9 +11125,9 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 ## D510. A value read in parts through maps is stored mapped
 
-- **tinygrad:** `schedule/indexing.py` (`run_rangeify`, which stores a
+- **tinygrad:** `schedule/indexing.py@c22edff` (`run_rangeify`, which stores a
   value its consumers read at different indices as it is) and
-  `schedule/rangeify.py` (`remove_bufferize`, which inlines each part's
+  `schedule/rangeify.py@c22edff` (`remove_bufferize`, which inlines each part's
   map into the part's reader).
 - **tolk:** `Rangeify.store_mapped`, the first step of
   `Rangeify.get_kernel_graph`, through `mapped_parts`, `part`, `widened`
@@ -11169,7 +11169,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 ## D511. A row's reductions are computed in the kernel that reads them
 
-- **tinygrad:** `schedule/rangeify.py` (`remove_bufferize`, which keeps
+- **tinygrad:** `schedule/rangeify.py@c22edff` (`remove_bufferize`, which keeps
   every buffer whose value holds a reduce reaching a `PARAM`, `BUFFERIZE`
   or `AFTER`, so a reduction of storage is always stored),
   `codegen/opt/heuristic.py` (`hand_coded_optimizations`, no row rule),
@@ -11252,9 +11252,9 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 ## D512. A reduction several kernels read is computed once
 
-- **tinygrad:** `schedule/indexing.py` `run_rangeify` (stores a value its
-  consumers index differently: a value of no range has no index, so each
-  kernel that reads it computes it) and `schedule/rangeify.py`
+- **tinygrad:** `schedule/indexing.py@c22edff` `run_rangeify` (stores a value
+  its consumers index differently: a value of no range has no index, so each
+  kernel that reads it computes it) and `codegen/rangeify.py`
   `get_kernel_graph`.
 - **tolk:** `Rangeify.stored`, `Rangeify.candidates`, `Rangeify.kept` and
   `Rangeify.holds_reduce` in `Rangeify.store_shared`, which applies

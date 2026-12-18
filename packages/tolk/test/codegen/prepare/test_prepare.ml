@@ -509,7 +509,7 @@ let expand_bitcast =
    Each program of [programs] is a graph tinygrad's scheduling hands
    prepare_rangeify; its golden is what tinygrad's prepare_rangeify makes of it,
    or, where tolk differs, the [.tolk] beside it, both written by
-   test/gen/schedule/prepare.py. *)
+   test/gen/codegen/prepare.py. *)
 
 let program name = Golden.sink (name ^ ".golden")
 

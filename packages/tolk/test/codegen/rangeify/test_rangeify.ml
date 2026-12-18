@@ -1,5 +1,5 @@
 (* Tests of Tolk.Rangeify: the kernel graphs get_kernel_graph makes of the
-   programs test/gen/schedule/rangeify.py records, the law that a kernel graph
+   programs test/gen/codegen/rangeify.py records, the law that a kernel graph
    writes what its tensor graph writes, and get_kernel_graph's steps in the
    order its interface states them. *)
 

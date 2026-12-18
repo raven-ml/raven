@@ -9,7 +9,7 @@
 
     The compiler ({!Tolk}) turns a schedule into calls of compiled programs and
     copies, with the ranges and loops around them
-    ({!Tolk.Realize.compile_linear}). This library describes rig's devices to
+    ({!Tolk.Compile.compile_linear}). This library describes rig's devices to
     the compiler ({!target}), and turns a compiled schedule into a program of
     rig ({!Rig_program}), which it loads once ({!link}) and runs as often as it
     is asked to, on the buffers bound to its parameters ({!run}).
@@ -110,7 +110,7 @@ val link :
   Ops.t ->
   t
 (** [link ~devices ~bound ~storage linear] is the compiled schedule [linear]
-    ({!Tolk.Realize.compile_linear}, compiled for the {!target} of each device)
+    ({!Tolk.Compile.compile_linear}, compiled for the {!target} of each device)
     loaded on [devices], which maps each device name of [linear] to its device.
     - Each storage node ({!Tolk.Op.Buffer}) is bound to its buffer in [bound]
       (default [[]]), of its device, and is made otherwise as [storage]
@@ -176,16 +176,16 @@ val link :
 
 val run : ?vars:(string * int) list -> t -> Rig.Buffer.t option array -> unit
 (** [run ~vars s slots] runs [s] with the buffer of [slots.(i)] bound to its
-    parameter [i] (an untagged {!Tolk.Op.Param}), on the parameter's device,
-    and each variable of the schedule bound to its value in [vars]
-    (default [[]]), or else to the value its call binds it to
-    ({!Tolk.Realize.get_call_kernel_args}), a value within the variable's
-    bounds. The calls of the kernels
-    {!Tolk.Schedule.create_linear_with_vars} makes bind no name their sink
-    binds to one value, unless the kernel runs as one with a custom kernel
-    that takes it, so [vars] must bind such a name; that function returns it
-    among its variables. It runs the calls of [s] in order, with each range's
-    trips, and each back edge's while its flag holds ({!Rig_program.run}).
+    parameter [i] (an untagged {!Tolk.Op.Param}), on the parameter's device, and
+    each variable of the schedule bound to its value in [vars] (default [[]]),
+    or else to the value its call binds it to
+    ({!Tolk.Hcq2.get_call_kernel_args}), a value within the variable's bounds.
+    The calls of the kernels {!Tolk.Schedule.create_linear_with_vars} makes bind
+    no name their sink binds to one value, unless the kernel runs as one with a
+    custom kernel that takes it, so [vars] must bind such a name; that function
+    returns it among its variables. It runs the calls of [s] in order, with each
+    range's trips, and each back edge's while its flag holds
+    ({!Rig_program.run}).
 
     A kernel's vector accesses are aligned to their width only where each buffer
     it accesses starts at its parameter's phase: its first byte lies the
@@ -351,11 +351,11 @@ val compile :
     {{!Tolk.Ops.type-arg}[Kernel]} argument, parameters and binary.
 
     Nothing is kept for a call that asks for a beam search, for one under
-    {!Tolk.Setting.debug} or {!Tolk.Setting.check_oob}, whose checks a hit
-    would skip, while {!Tolk.Realize.kernels} collects, with
-    {!Tolk.Setting.ccache} off or {!Tolk.Setting.scache} below [2], or for a
-    device without a renderer or a compiler that names itself. An entry that
-    does not read back is made anew and replaced.
+    {!Tolk.Setting.debug} or {!Tolk.Setting.check_oob}, whose checks a hit would
+    skip, while {!Tolk.Compile.kernels} collects, with {!Tolk.Setting.ccache}
+    off or {!Tolk.Setting.scache} below [2], or for a device without a renderer
+    or a compiler that names itself. An entry that does not read back is made
+    anew and replaced.
 
     Raises {!Tolk.Device.Uncomputable} if a kernel lies on a device that
     {!target} raises it for, a device that only holds storage being no such

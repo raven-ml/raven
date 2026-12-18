@@ -2924,18 +2924,18 @@ let kernel_of ast =
          member 0       member 1
      for r < (o_i <= g < o_i + nb_i && l < nt_i) { member_i (g - o_i + r, l) }
 
-   and is passed its workgroup and thread indices decomposed by its own
-   sizes, the first axis fastest, as a GPU numbers threads, so that its warps
-   hold the threads they hold in its own launch. The loop's bound reads only
-   the workgroup index where a member holds a barrier: such a member shares
-   its launch only with members of as many threads ({!Realize}), as many as
-   the launch's. The trip [r], passed as an argument, keeps
-   each call in its loop. On the host, the launch's split iterations are its
-   members' laid end to end, and a block [[lo, hi)] runs, of each member it
-   meets, the iterations it overlaps. A body is out of line: inlined, a
-   compiler compiles it again at each call. Each member is a call of its
-   own, since a call's storage argument is a parameter, which no selection
-   picks: a launch's source grows with its members. *)
+   and is passed its workgroup and thread indices decomposed by its own sizes,
+   the first axis fastest, as a GPU numbers threads, so that its warps hold the
+   threads they hold in its own launch. The loop's bound reads only the
+   workgroup index where a member holds a barrier: such a member shares its
+   launch only with members of as many threads ({!Compile}), as many as the
+   launch's. The trip [r], passed as an argument, keeps each call in its loop.
+   On the host, the launch's split iterations are its members' laid end to end,
+   and a block [[lo, hi)] runs, of each member it meets, the iterations it
+   overlaps. A body is out of line: inlined, a compiler compiles it again at
+   each call. Each member is a call of its own, since a call's storage argument
+   is a parameter, which no selection picks: a launch's source grows with its
+   members. *)
 
 type member = {
   m_body : t;  (* the member's instructions, as a body *)

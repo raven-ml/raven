@@ -152,7 +152,7 @@ let unplanned ~devices ~held ~inputs captured =
     Engine.link ~devices
       ~bound:bufs
       (plain (fun () ->
-           Realize.compile_linear
+           Compile.compile_linear
              ~targets:(fun n -> Run.target (devices n))
              captured))
   in

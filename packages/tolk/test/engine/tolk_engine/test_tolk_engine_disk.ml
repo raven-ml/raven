@@ -175,7 +175,7 @@ let run_case case =
   Printf.printf "programs %d\n" (Codegen.programs ())
 
 (* [arithmetic], while the kernels the process compiles are collected. *)
-let collected () = ignore (Realize.kernels (fun () -> run_case arithmetic))
+let collected () = ignore (Compile.kernels (fun () -> run_case arithmetic))
 
 let parts =
   ("collected", collected)

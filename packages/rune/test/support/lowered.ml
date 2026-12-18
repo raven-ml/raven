@@ -245,7 +245,7 @@ let schedule ?(cores = host_cores ()) sink =
 let compiled ?cores sink =
   let linear, vars = schedule ?cores sink in
   let targets _ = host_target () in
-  (Realize.compile_linear ~targets linear, vars)
+  (Compile.compile_linear ~targets linear, vars)
 
 (* Programs
 
@@ -409,7 +409,7 @@ let prime graphs =
   | first :: _ as linears ->
       let calls = List.concat_map Ops.src linears in
       let targets _ = host_target () in
-      ignore (Realize.compile_linear ~targets (Ops.replace first ~src:calls))
+      ignore (Compile.compile_linear ~targets (Ops.replace first ~src:calls))
 
 let primed graphs examples f =
   let made = lazy (prime (List.concat_map graphs examples)) in
@@ -448,7 +448,7 @@ let estimates renderer call =
       match Ops.arg (Ops.nth (Codegen.linearize ast renderer) 0) with
       | Kernel { estimates = Some e; _ } -> e
       | _ -> Renderer.Estimates.zero)
-  | _ -> Realize.estimate_uop call
+  | _ -> Hcq2.estimate_uop call
 
 let work (type v s d) ?target (f : unit -> (v, s, d) Nx.t) =
   let place =

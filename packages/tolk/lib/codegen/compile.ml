@@ -8,104 +8,6 @@
 open Ops
 open Shape
 
-(* Calls *)
-
-let get_call_arg_uops call =
-  List.filter (fun s -> addrspace s <> Some Dtype.Alu) (src_without_body call)
-
-(* What [call] gives its program's scalar parameter [v]: a nameless parameter,
-   its argument in its slot; a variable, the variable [call] binds to its name,
-   whose value is a default the run's binding of its name overrides, or else
-   the variable a run binds. *)
-let call_value call v =
-  let args = src_without_body call in
-  match arg v with
-  | Param { name = None; slot; _ } -> List.nth args slot
-  | Param p -> (
-      let binds s = is_bound_var s && expr s = expr v in
-      match List.find_opt binds args with
-      | Some b -> b
-      | None -> replace v ~arg:(Param { p with slot = -1 }))
-  | _ -> v
-
-let call_values call u =
-  let scalar v = op v = Op.Param && addrspace v = Some Dtype.Alu in
-  let subs =
-    List.map
-      (fun v -> (v, call_value call v))
-      (List.filter scalar (toposort ~calls:Skip u))
-  in
-  substitute ~calls:Skip ~pass:Once u subs
-
-let get_call_kernel_args call prg =
-  let args = src_without_body call in
-  let value =
-    match arg (nth prg 0) with
-    | Kernel { split = Some s; _ } -> (
-        (* A split program a queue launches runs one block, the whole loop. *)
-        let iterations =
-          match s.iterations with
-          | Int n -> const (`Int (Bigint.of_int n))
-          | Sym n -> call_values call n
-        in
-        fun v ->
-          match arg v with
-          | Param { slot; _ } when slot = s.lo -> const (`Int Bigint.zero)
-          | Param { slot; _ } when slot = s.hi -> iterations
-          | _ -> call_value call v)
-    | _ -> call_value call
-  in
-  List.map
-    (fun p ->
-      match arg p with
-      | Param { addrspace = Dtype.Alu; _ } -> value p
-      | Param { slot; _ } -> List.nth args slot
-      | _ -> invalid_arg "get_call_kernel_args: a parameter is no Param")
-    (kernel_params prg)
-
-let get_call_outs_ins call =
-  let ast = body call in
-  match (op ast, arg ast) with
-  | Op.Program, Program p -> (p.outs, p.ins)
-  | Op.Store, _ -> ([ 0 ], [ 1 ])
-  | _ -> ([], [])
-
-let devices u = Option.to_list (device u)
-
-let bytes_of u = Sint.(numel u * Int (Dtype.itemsize (dtype u)))
-
-let get_call_name ?(var_vals = []) call bufs =
-  let size u = Helpers.size_to_str (sym_infer (bytes_of u) var_vals) in
-  let dev_str u =
-    String.concat ", "
-      (List.map (fun d -> String.sub d 0 (min 7 (String.length d))) (devices u))
-  in
-  let ast = body call in
-  match (op ast, arg (nth ast 0)) with
-  | Op.Program, Kernel k -> k.name
-  | Op.Store, _ ->
-      Helpers.colored Helpers.Yellow
-        (Printf.sprintf "copy %10s, %7s <- %-7s"
-           (size (List.hd (get_call_arg_uops call)))
-           (dev_str (List.nth bufs 0))
-           (dev_str (List.nth bufs 1)))
-  | _ -> invalid_arg "get_call_name names programs and copies"
-
-(* Stat *)
-
-let estimate_uop call =
-  let call = without_after call in
-  let ast = body call in
-  match op ast with
-  | Op.Program -> (
-      match arg (nth ast 0) with
-      | Kernel { estimates = Some e; _ } -> e
-      | _ -> Renderer.Estimates.zero)
-  | Op.Store ->
-      let nbytes = bytes_of (nth call 1) in
-      { Renderer.Estimates.zero with lds = nbytes; mem = nbytes }
-  | _ -> Renderer.Estimates.zero
-
 (* Parallel lowering and compilation *)
 
 (* [computable d r ast] raises {!Device.Uncomputable} where a node of the kernel
@@ -136,7 +38,9 @@ let get_call_to_compile targets c =
       (* A kernel's parameters name no device: it runs on its call's first
          storage argument's, as the engine launches it. *)
       let d =
-        match Option.bind (List.nth_opt (get_call_arg_uops c) 0) device with
+        match
+          Option.bind (List.nth_opt (Hcq2.get_call_arg_uops c) 0) device
+        with
         | Some d -> d
         | None -> invalid_arg "a kernel's first storage needs a device"
       in
@@ -443,7 +347,7 @@ let call_samples env c : Search.samples =
       List.concat_map (fun m -> List.filter named (variables (body m))) (src b)
   in
   let sample v =
-    let x = evaluated env (call_value c v) in
+    let x = evaluated env (Hcq2.call_value c v) in
     match param_arg_of v with
     | { name = Some n; _ } -> Either.Right (n, x)
     | { slot; _ } -> Either.Left (slot, x)
@@ -498,11 +402,11 @@ let lower_and_compile ?search ~targets linear =
         else Option.map (fun a -> (c, a)) (get_call_to_compile targets c))
       (toposort ~calls:Skip linear)
   in
-  (* Kernels of one program key take one program, whatever devices their
-     calls' arguments lie on. A program made or kept on disk is read on the
-     calling domain: a read took 0.4 to 0.5 ms on fudge, less than a domain's
-     start and the collections it then joins, so a schedule whose programs are
-     all made or kept spawns no domain. *)
+  (* Kernels of one program key take one program, whatever devices their calls'
+     arguments lie on. A program made or kept on disk is read on the calling
+     domain: a read took 0.4 to 0.5 ms on fudge, less than a domain's start and
+     the collections it then joins, so a schedule whose programs are all made or
+     kept spawns no domain. *)
   let samples, calls =
     match search with
     | None -> ([], calls)
@@ -532,9 +436,9 @@ let with_beam width c =
       replace c ~src:(sink :: List.tl (src c))
   | _ -> c
 
-(* A kernel that asks for no beam search asks for one of the setting's width.
-   A launch's members are kernels, each optimised on its own, so each is
-   searched; the launch, whose own sink no search optimises, is left alone. *)
+(* A kernel that asks for no beam search asks for one of the setting's width. A
+   launch's members are kernels, each optimised on its own, so each is searched;
+   the launch, whose own sink no search optimises, is left alone. *)
 let pm_beam width =
   Pattern_matcher.v (fun () ->
       [

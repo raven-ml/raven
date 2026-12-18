@@ -87,9 +87,9 @@ let order ast =
   Digest.to_hex (Digest.string (String.concat "" keys))
 
 let host_kernels f =
-  let (), ks = Tolk.Realize.kernels f in
+  let (), ks = Tolk.Compile.kernels f in
   List.map
-    (fun (k : Tolk.Realize.kernel) ->
+    (fun (k : Tolk.Compile.kernel) ->
       let p = Tolk.Codegen.linearize k.ast k.renderer in
       {
         target = "host";

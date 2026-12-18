@@ -1,4 +1,4 @@
-"""Goldens of tinygrad/schedule/__init__.py: schedules of tensor programs.
+"""Goldens of tinygrad/codegen/__init__.py: schedules of tensor programs.
 
 Recorded programs: `<program>.golden` is the sink that realizing the tensors of
 a `Tensor` program on the CPU hands to `create_linear_with_vars`, and
@@ -20,8 +20,8 @@ from tinygrad import Tensor, Variable, dtypes, function
 from tinygrad.dtype import AddrSpace, Invalid
 from tinygrad.helpers import DEV
 from tinygrad.uop.ops import AxisType, KernelInfo, Ops, UOp
-from tinygrad.schedule.rangeify import BufferizeOpts
-import tinygrad.schedule
+from tinygrad.codegen.rangeify import BufferizeOpts
+import tinygrad.codegen
 import tinygrad.tensor
 
 DEV.value = "CPU"
@@ -34,8 +34,8 @@ def scheduled(program):
     each `create_schedule` it runs, `arguments` the value of each scalar
     argument of the call whose body the input is, by slot."""
     linears, schedules, calls = [], [], []
-    linear_with_vars, schedule = tinygrad.tensor.create_linear_with_vars, tinygrad.schedule.create_schedule
-    to_call = tinygrad.schedule.transform_to_call
+    linear_with_vars, schedule = tinygrad.tensor.create_linear_with_vars, tinygrad.codegen.create_schedule
+    to_call = tinygrad.codegen.transform_to_call
 
     def capture_linear(sink):
         linear, var_vals = linear_with_vars(sink)
@@ -60,14 +60,14 @@ def scheduled(program):
         schedules.append((sink, out, arguments))
         return out
 
-    tinygrad.tensor.create_linear_with_vars, tinygrad.schedule.create_schedule = capture_linear, capture_schedule
-    tinygrad.schedule.transform_to_call = capture_call
+    tinygrad.tensor.create_linear_with_vars, tinygrad.codegen.create_schedule = capture_linear, capture_schedule
+    tinygrad.codegen.transform_to_call = capture_call
     try:
         first, *rest = tensors if isinstance(tensors := program(), tuple) else (tensors,)
         first.linear_with_vars(*rest)
     finally:
-        tinygrad.tensor.create_linear_with_vars, tinygrad.schedule.create_schedule = linear_with_vars, schedule
-        tinygrad.schedule.transform_to_call = to_call
+        tinygrad.tensor.create_linear_with_vars, tinygrad.codegen.create_schedule = linear_with_vars, schedule
+        tinygrad.codegen.transform_to_call = to_call
     # data given as a Python list is realized by schedules of its own first
     if not linears: raise RuntimeError("scheduling the tensors makes no schedule")
     return linears[-1], schedules

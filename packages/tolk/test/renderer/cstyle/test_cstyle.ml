@@ -505,7 +505,7 @@ let divides_on_metal () =
       let buffer () = Ops.new_buffer "CPU:1" n Float32 in
       let out = buffer () and a = buffer () and b = buffer () in
       let compiled =
-        Realize.compile_linear
+        Compile.compile_linear
           ~targets:(fun d -> Tolk_engine.target (devices d))
           (Ops.v Op.Linear ~src:[ Ops.call division [ out; a; b ] ])
       in
@@ -2580,7 +2580,7 @@ let multiplies_by_zeros_on_metal (tc : Tc.t) =
       let out = buffer tc.dtype_out and a = buffer Bfloat16 in
       let b = buffer Bfloat16 and c = buffer Bfloat16 in
       let compiled =
-        Realize.compile_linear
+        Compile.compile_linear
           ~targets:(fun d -> Tolk_engine.target (devices d))
           (Ops.v Op.Linear ~src:[ Ops.call (zero_product tc) [ out; a; b; c ] ])
       in

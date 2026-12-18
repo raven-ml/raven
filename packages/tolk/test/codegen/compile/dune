@@ -1,5 +1,5 @@
 (test
- (name test_realize)
+ (name test_compile)
  (package tolk)
  (libraries windtrap tolk tolk_test unix)
  (deps

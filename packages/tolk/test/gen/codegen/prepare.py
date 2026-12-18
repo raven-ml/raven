@@ -1,4 +1,4 @@
-"""Goldens of tinygrad/schedule/prepare.py: the rewrites that prepare a tensor
+"""Goldens of tinygrad/codegen/prepare.py: the rewrites that prepare a tensor
 graph for its ranges.
 
 Recorded programs: `<program>.golden` is the graph that `prepare_rangeify`
@@ -12,8 +12,8 @@ from tinygrad import Tensor, Variable, dtypes, function, nn
 from tinygrad.helpers import DEV, SPLIT_REDUCEOP
 from tinygrad.llm.model import ExpertGating, TransformerBlock, TransformerConfig
 from tinygrad.uop.ops import KernelInfo, Ops, ParamArg, UOp
-import tinygrad.schedule
-import tinygrad.schedule.prepare
+import tinygrad.codegen
+import tinygrad.codegen.prepare
 
 DEV.value = "CPU"
 DISK = "DISK:/tmp/tolk-prepare"
@@ -22,19 +22,19 @@ DISK = "DISK:/tmp/tolk-prepare"
 def scheduled(program):
     """The (input, output) pairs of each `prepare_rangeify` that scheduling the
     tensors of `program()` runs, in order."""
-    seen, prepare = [], tinygrad.schedule.prepare_rangeify
+    seen, prepare = [], tinygrad.codegen.prepare_rangeify
 
     def capture(sink):
         out = prepare(sink)
         seen.append((sink, out))
         return out
 
-    tinygrad.schedule.prepare_rangeify = capture
+    tinygrad.codegen.prepare_rangeify = capture
     try:
         first, *rest = tensors if isinstance(tensors := program(), tuple) else (tensors,)
         first.linear_with_vars(*rest)
     finally:
-        tinygrad.schedule.prepare_rangeify = prepare
+        tinygrad.codegen.prepare_rangeify = prepare
     if not seen: raise RuntimeError("scheduling the tensors runs no prepare_rangeify")
     return seen
 
@@ -353,7 +353,7 @@ GRAPHS = {
 
 def declare_graph(name, sink):
     def given(): return sink()
-    def made(): return tinygrad.schedule.prepare.prepare_rangeify(sink())
+    def made(): return tinygrad.codegen.prepare.prepare_rangeify(sink())
     given.__name__, made.__name__ = name, f"{name}_prepared"
     graph(given)
     graph(made)

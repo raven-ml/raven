@@ -257,7 +257,7 @@ type samples = Codegen.samples = {
 }
 
 (* The sample of the scalar [v] of a kernel, found by its name, or by its slot
-   within this kernel, as [Realize.call_samples] keys it: lowering may change a
+   within this kernel, as [Compile.call_samples] keys it: lowering may change a
    parameter's dtype. *)
 let sample samples v =
   let found =

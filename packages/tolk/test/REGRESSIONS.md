@@ -593,7 +593,7 @@ once; the default process runs with `ASSERT_COMPILE=0`.
 |---|---|---|
 | tinygrad: `null/test_uops_stats.py::TestMemoryCount::test_add`, `test_add_const`, `test_expanded`, `test_self_add`, `test_self_add_transposed`, `test_self_add_assign` | `mem` counts each buffer once, a broadcast read at its own size | `R › Estimates.of_uops › estimates each recorded kernel as its golden states › estimates.golden › case=add_uint8`, `add_const_uint8`, `add_expanded_uint8`, `self_add_uint8`, `self_add_transposed_uint8`, `self_add_assign_uint8` |
 | tinygrad: `null/test_uops_stats.py::TestMemoryCount::test_add_slice`, `test_both_expanded` | none | dropped: skipped in tinygrad ("depends on subbuffer working", "no longer supported") |
-| tinygrad: `null/test_uops_stats.py::TestMemoryCount::test_copyout` | a copy's estimate | dropped: `estimate_uop` of a copy is `engine/realize.py`'s (L7), not `from_uops` |
+| tinygrad: `null/test_uops_stats.py::TestMemoryCount::test_copyout` | a copy's estimate | dropped: `estimate_uop` of a copy is `codegen/hcq2.py`'s (L7), not `from_uops` |
 | tinygrad: `null/test_uops_stats.py::TestUOpsStatsMatmulHalf` (3 tests) | `GlobalCounters.global_ops` of emulated tensor-core matmuls | dropped: counters of a run on the PYTHON device, the executor's (L7); the count of a tensor core product is `R › Estimates.of_uops › counts a tensor core product as 2NMK shared among its threads` and `estimates.golden › case=gemm_tc_half` |
 | tinygrad: `null/test_uops_stats.py::TestUOpsStats::test_triangular_loop_estimate` | a range whose end reads an outer range counts its greatest trips: 3 * 3 stores of 4 bytes | `R › Estimates.of_uops › counts a range bounded by another range at its greatest trips` (the X86 renderer is excluded; the estimate is the renderer-independent `from_uops`) |
 | tinygrad: `null/test_uops_stats.py::TestUOpsStats::test_isa_store_estimate` | a store of one int32 counts 4 bytes in `lds` and `mem` | `R › Estimates.of_uops › counts the bytes a store writes` (the X86 renderer is excluded; its estimate is `from_uops` before instruction selection) |
@@ -1224,7 +1224,7 @@ engine (`support/run.ml`), which compiles each kernel with rig's host entry
 | tinygrad: `codegen/opt/postrange.py` `apply_opts`, `shift_to` and `PADTO` (no test targets them) | a store that names fewer cells than it has points along its weak ranges is refused before any optimisation; a range of trips not known at launch takes no lanes or threads; a pad guards every access along it (D333) | `CG › weak ranges` (26 tests, those on CUDA skipped without it) |
 | tinygrad: `codegen/opt/postrange.py` `shift_to`, `upcastable_dims` and `convert_weak_to_global` (no test targets them) | a range takes no lanes where a register store or a loop's condition depends on it, and a weak range no threads where its steps share storage with the code around it (D340) | `CG › lanes and threads` (11 tests, those on CUDA skipped without it) |
 | tinygrad: `uop/ops.py` `UOp.store` and `tensor.py` `Tensor.assign` into a broadcast (no test targets them) | a store through an expand that stretches an axis, or a view of one, is refused when its graph is prepared, an inline call's included (D345) | `Tolk.Prepare › prepare_rangeify › broadcast stores` (a table of 11 views, a symbolic size among them, and 4 tests) |
-| tinygrad: `schedule/indexing.py` `realize_custom_kernel_srcs` and `uop/ops.py` `UOp.custom_kernel` with a written view (no test targets them) | a call compiled on its own writes through storage, a run of it from the first element or a row a loop moves along, is refused any other written argument, a constant, and a value a loop moves along that is no row, and reads any other view at its elements (D350) | `Tolk.Prepare › prepare_rangeify › calls compiled on their own` (3 tables); `Tolk.Launch › create_linear_with_vars › calls of views` (the calls that read and write views); `Tolk.Schedule › create_linear_with_vars › calls of views` (the refusals) |
+| tinygrad: `schedule/indexing.py@c22edff` `realize_custom_kernel_srcs` and `uop/ops.py` `UOp.custom_kernel` with a written view (no test targets them) | a call compiled on its own writes through storage, a run of it from the first element or a row a loop moves along, is refused any other written argument, a constant, and a value a loop moves along that is no row, and reads any other view at its elements (D350) | `Tolk.Prepare › prepare_rangeify › calls compiled on their own` (3 tables); `Tolk.Launch › create_linear_with_vars › calls of views` (the calls that read and write views); `Tolk.Schedule › create_linear_with_vars › calls of views` (the refusals) |
 | tinygrad: `runtime/test_effect.py::TestEffectFrequency::test_shrink_range_keeps_ungated_index`, `test_shrink_range_keeps_ungated_store`, `test_shrink_range_keeps_store_gated_otherwise`, `test_shrink_range_keeps_symbolic_end` | a range shrinks to its guards only where every access and effect is guarded, and never past its end | `CG › effects run as often as written › an index unguarded in one store keeps its range's steps`, `› an unguarded store keeps its range's steps`, `› a store guarded otherwise keeps its range's steps`, `› a guard past a variable end shrinks to the end` |
 | tinygrad: `device/cpu/test_call.py::TestExternalCall::test_call_keeps_range`, `test_call_keeps_reduce` | a call is an effect: it keeps its range's steps, and runs at each step of a collapsed sum | `CG › effects run as often as written › a call keeps its range's steps`, `› a call in a collapsed sum runs at each step` |
 | tinygrad: `null/test_uops.py::TestMemoryCoalescing::test_store_deps_ignore_reg_stores`, `test_store_deps_ignore_local_stores`, `test_store_deps_local_waits_on_global_stores` | stores merge at one depth of the stores they wait on, global ones counting global stores alone | `Tolk.Coalesce › memory_coalescing › stores waiting on stores` (3 tests) |
@@ -1367,7 +1367,7 @@ MTLCompiler itself skip elsewhere than on macOS.
 
 ## Indexing
 
-The suite is `Tolk.Indexing` (`schedule/indexing/`), written `IX` below.
+The suite is `Tolk.Indexing` (`codegen/indexing/`), written `IX` below.
 `IX › apply_movement_op › indexes each movement as its golden states` holds
 tinygrad's index of each movement on hand-built cases
 (`movement_<case>.golden`), and the other tests of `IX › apply_movement_op`
@@ -1410,7 +1410,7 @@ movements are removed afterwards.
 
 ## Allreduce
 
-No module: `schedule/allreduce.py` is part of the multi-device rewrite, which
+No module: `codegen/allreduce.py` is part of the multi-device rewrite, which
 the README's Exclusions leave out (no consumer). Every row is dropped for that
 reason.
 
@@ -1419,7 +1419,7 @@ reason.
 | Source | Behaviour | Outcome |
 |---|---|---|
 | tinygrad: null/test_allreduce.py::TestRingAllReduce::test_schedule_ring, test_schedule_naive | the copies of a ring and a naive allreduce | dropped: the multi-device rewrite is excluded (README) |
-| tinygrad: schedule/allreduce.py, the hierarchical branch of `handle_allreduce` (no upstream test) | a hierarchical allreduce to one device | dropped: the multi-device rewrite is excluded (README) |
+| tinygrad: codegen/allreduce.py, the hierarchical branch of `handle_allreduce` (no upstream test) | a hierarchical allreduce to one device | dropped: the multi-device rewrite is excluded (README) |
 | tinygrad: null/test_allreduce.py::TestAllreduceCast (3 tests) | `ALLREDUCE_CAST` keeps 16-bit copies | dropped: the multi-device rewrite is excluded (README) |
 | tinygrad: null/test_multitensor.py::TestMultiRamUsage::test_multi_layer_allreduce, test_allreduce_cast_dtype_memory | memory of allreduces | dropped: the multi-device rewrite is excluded (README) |
 
@@ -1444,7 +1444,7 @@ largest first between those whose lives meet (D477), so tinygrad's
 
 ## Memory
 
-The suite is `Tolk.Memory` (`schedule/memory/`), written `ME` below.
+The suite is `Tolk.Memory` (`codegen/memory/`), written `ME` below.
 `ME › memory_plan_rewrite › plans each recorded schedule as its golden
 states` holds tinygrad's plans of schedules and their held buffers
 (`<case>_planned.golden`, its arenas numbered as tinygrad's): the schedules
@@ -1472,8 +1472,8 @@ place, viewed as its type.
 | tinygrad: null/test_memory_planner.py::TestMemoryPlanner::test_copy_bufs_separate_from_compute, test_copy_bufs_reuse_among_copies, test_compute_bufs_reuse_among_compute, test_copy_and_compute_no_cross_reuse | copies and other calls use arenas of their own, each shared within its kind | replaced by one arena per device, copies' and kernels' alike (D41): `ME › memory_plan_rewrite › plans each recorded schedule as its golden states › copy_apart_from_compute_planned.golden`, `copies_share_planned.golden`, `computes_share_planned.golden`, kept as a `.tolk` (D41); `ME › memory_plan_rewrite › a copy's buffer and a call's of one device share bytes once their lives are apart`; `› each device has one arena of bytes` |
 | tinygrad: null/test_memory_planner.py::TestMemoryPlanner::test_multiple_copy_bufs_with_offsets, test_copy_bufs_pinned_mixed | | `ME › memory_plan_rewrite › plans each recorded schedule as its golden states › copies_held_mixed_planned.golden`; the props of `ME › memory_plan_rewrite` |
 | tinygrad: null/test_memory_planner.py::TestMemoryPlanner::test_deferred_copy_frees_chain | a copy's buffer lives on after its last call | replaced by a copy's buffer free from the call after its last (D41): `ME › memory_plan_rewrite › plans each recorded schedule as its golden states › copy_chain_planned.golden`, kept as a `.tolk` (D41); `ME › memory_plan_rewrite › a copy's buffer is free from the call after its last`; `› buffers whose lives meet share no byte` |
-| tinygrad: schedule/memory.py `_collect_bufs` (no test) | a call takes the buffers among its sources, so one only views reach is not planned | replaced (D41): a call takes the buffers its sources view too; `ME › memory_plan_rewrite ›` "a buffer a call views is planned", "a buffer viewed after another's life is not placed over it"; `› buffers whose lives meet share no byte` (cover "a buffer a call shrinks is planned"); `SC › create_linear_with_vars › schedules each recorded program as its golden states › copy_view_linear.golden`, whose call is given a view |
-| tinygrad: schedule/memory.py `_can_plan` on CL and WEBGPU devices | no plan on devices without views | dropped: those devices are excluded (README Exclusions); a disk is `ME › memory_plan_rewrite › plans each recorded schedule as its golden states › disk_planned.golden` and `ME › memory_plan_rewrite › a schedule on a disk is itself` |
+| tinygrad: codegen/memory.py `_collect_bufs` (no test) | a call takes the buffers among its sources, so one only views reach is not planned | replaced (D41): a call takes the buffers its sources view too; `ME › memory_plan_rewrite ›` "a buffer a call views is planned", "a buffer viewed after another's life is not placed over it"; `› buffers whose lives meet share no byte` (cover "a buffer a call shrinks is planned"); `SC › create_linear_with_vars › schedules each recorded program as its golden states › copy_view_linear.golden`, whose call is given a view |
+| tinygrad: codegen/memory.py `_can_plan` on CL and WEBGPU devices | no plan on devices without views | dropped: those devices are excluded (README Exclusions); a disk is `ME › memory_plan_rewrite › plans each recorded schedule as its golden states › disk_planned.golden` and `ME › memory_plan_rewrite › a schedule on a disk is itself` |
 
 ## Device
 
@@ -1535,13 +1535,13 @@ calls never return fail. One mutant survives, equivalent: `j < i` as `<=` in
 | tinygrad: engine/worker.py `get_worker_pool` (no test) | a daemon worker makes no pool of its own | `WK › nesting › a call from f while the outer call holds every domain stays on f's`, `calls from f compute List.map and share the budget` |
 | tinygrad: engine/worker.py `Pool(PARALLEL.value, ...)` (no test) | at most PARALLEL workers | `WK › domains › runs at most PARALLEL applications at once under`, `works on the calling domain alone when no domain is free`, `holds at most one domain fewer than its elements`, `gives its domains back when it returns or raises`, `computes List.map with PARALLEL above the runtime's domain limit` |
 | tinygrad: engine/worker.py `_init_worker`, `_without_main`, `_spawnv_passfds`, `BEAM_MAX_TASKS_PER_CHILD`, `terminate_worker_pool` (no test) | worker processes' context, SIGINT, recycling and teardown | dropped: compilation workers are domains that live for one call (D5) |
-| tinygrad: `engine/realize.py` `lower_and_compile`, `codegen/opt/search.py` `beam_search` (`pool.imap_unordered` over indexed tasks) | results placed by task index | `WK › law › map f l is List.map f l`, `keeps the order of l when later elements finish first`, `applies f once to each element under`; `WK › compiling › compiles Clang kernels to the binaries of a serial compilation` |
+| tinygrad: `codegen/compile.py` `lower_and_compile`, `codegen/opt/search.py` `beam_search` (`pool.imap_unordered` over indexed tasks) | results placed by task index | `WK › law › map f l is List.map f l`, `keeps the order of l when later elements finish first`, `applies f once to each element under`; `WK › compiling › compiles Clang kernels to the binaries of a serial compilation` |
 | tinygrad: a worker process's `Context` (`helpers.py` `Context`) | a worker's overrides stay in its process | `WK › settings › a setting bound in an application is seen by it alone`, `applications building nodes keep their own CHECK_OOB` |
 | tinygrad: `null/test_viz.py` `save_viz` (`PARALLEL=0`) | their suites compile in process | dropped: they pin nothing of the pool |
 
 ## Multi
 
-No module: `schedule/multi.py` is the multi-device rewrite, which the README's
+No module: `codegen/multi.py` is the multi-device rewrite, which the README's
 Exclusions leave out (no consumer), with the in-kernel shards that codegen
 resolves with it. Every row is dropped for that reason; D73 keeps no sharded clause.
 
@@ -1552,14 +1552,14 @@ resolves with it. Every row is dropped for that reason; D73 keeps no sharded cla
 | tinygrad: null/test_multitensor.py (every class) | sharding, operations on shards, copies across devices, allreduces, memory per device | dropped: the multi-device rewrite is excluded (README) |
 | tinygrad: runtime/test_multitensor.py (every class) | the same, run on CPU devices | dropped: the multi-device rewrite is excluded (README) |
 | tinygrad: null/test_allreduce.py::TestAllreduceCast (3 tests) | a sum of a half or bfloat16 cast up crosses the devices in 16 bits | dropped: the multi-device rewrite is excluded (README) |
-| tinygrad: schedule/multi.py `lower_broadcast_copy`, `reshape_multi`, `replace_allreduce`, `stack_multi`, `store_value_multi`, `copy_multi`, `index_multi` (no upstream test) | departures of the multi-device rewrite | dropped: the multi-device rewrite is excluded (README) |
+| tinygrad: schedule/multi.py@c22edff `lower_broadcast_copy`, `reshape_multi`, `replace_allreduce`, `stack_multi`, `store_value_multi`, `copy_multi`, `index_multi` (no upstream test) | departures of the multi-device rewrite | dropped: the multi-device rewrite is excluded (README) |
 | tinygrad: runtime/test_custom_kernel.py::TestUnshardIndex, TestUnshardAlu, TestUnshardStore | in-kernel shards of a hand-written kernel | dropped: the multi-device rewrite, which resolves them, is excluded (README) |
 | tinygrad: runtime/test_custom_kernel.py::test_simple_sharded, test_sharded_add_one; runtime/test_function.py multi-device custom kernels | a custom kernel on shards | dropped: the multi-device rewrite is excluded (README) |
 | tinygrad: runtime/test_assign.py::TestMultiAssign (12 tests) | stores into sharded values | dropped: the multi-device rewrite is excluded (README) |
 
 ## Prepare
 
-The suite is `Tolk.Prepare` (`schedule/prepare/`), written `PR` below.
+The suite is `Tolk.Prepare` (`codegen/prepare/`), written `PR` below.
 `PR › prepare_rangeify › prepares each recorded program as its golden states`
 holds what tinygrad's `prepare_rangeify`
 makes of the graph that scheduling a `Tensor` program on the CPU hands it, and
@@ -1612,10 +1612,10 @@ lasts only while the index carries it, and a caller masks padded values.
 | tinygrad: null/test_schedule.py::TestSchedule::test_dedup_assign | two equal stores into one storage, which tinygrad makes one | D250: two stores, two states; `PR › … › two equal stores into one storage are two states`, `SC › create_linear_with_vars › writes over states › a loop given two states of one value reads the older as it was` |
 | tinygrad: null/test_schedule.py::TestSchedule::test_reduce_doesnt_split and the split tests | large reductions over few outputs split in two | `split_sum_prepared.golden`, `split_rows_prepared.golden`, `split_max_prepared.golden`, `split_expanded_prepared.golden` (a broadcast axis is not split), `split_unit_axis_prepared.golden`, `split_prime_prepared.golden` (no divisor), `split_at_threshold_prepared.golden`, `below_threshold_prepared.golden`, `no_split_prepared.golden`; `PR › … ›` "a split reduction keeps its first reduction's output within 2^22 elements", "a split takes the largest divisor from 256 down", "a reduction of a symbolic shape is not split" |
 | tinygrad: null/test_schedule.py::TestSchedule::test_contiguous_buffer, test_double_contiguous_realizes_once, test_bitcast_fuses; TestCopyFolding (3 tests) | | `contiguous_of_storage_prepared.golden`, `bitcast_*_prepared.golden`, `copy_*_prepared.golden`, `clone_prepared.golden`; `PR › … › a materialisation of storage is the storage`; their kernel counts are Rangeify's |
-| tinygrad: schedule/prepare.py `pm_disk_copy` (no upstream test) | a disk copy reads its view without materialising it | `copy_from_disk_prepared.golden`, `copy_permuted_from_disk_prepared.golden`, `copy_staged_view_from_disk_prepared.golden`, `disk_staged_view_prepared.golden`, `bitcast_on_disk_prepared.golden`; `PR › … › a bitcast copied from a disk is computed after the copy` |
+| tinygrad: codegen/prepare.py `pm_disk_copy` (no upstream test) | a disk copy reads its view without materialising it | `copy_from_disk_prepared.golden`, `copy_permuted_from_disk_prepared.golden`, `copy_staged_view_from_disk_prepared.golden`, `disk_staged_view_prepared.golden`, `bitcast_on_disk_prepared.golden`; `PR › … › a bitcast copied from a disk is computed after the copy` |
 | tinygrad: runtime/test_custom_kernel.py, runtime/test_function.py (inline and precompiled functions) | calls inlined or compiled on their own | `custom_kernel_prepared.golden`, `inline_function_prepared.golden`, `inline_symbolic_prepared.golden`, `precompiled_function_prepared.golden`; `PR › prepare_rangeify › inline calls` (9 tests) |
-| tinygrad: schedule/prepare.py `pm_mops` on a padded view (no upstream test) | an index through a pad, then a reshape to an axis of one element, an expand, or a shrink onto an axis of one element, loses the pad's gate | `PR › pm_mops › an index through a pad and a movement that makes it constant loses the pad's gate` (3 rows), as tinygrad HEAD for an upstream report: `graph_rewrite(p._mop(Ops.RESHAPE,(1,)).pad(((0,1),)).index(r), pm_mops)` with `p` a 1-element param is `INDEX(p, 0)`; a 6-element param reshaped (3,2), padded `((0,3),(2,6))` and shrunk `((0,1),(0,3))`, indexed by two ranges, is `INDEX(p, 0)`; a 2-element param expanded by `(2,)` and padded `((1,3),(0,2))` is `INDEX(p, r1)` |
-| tinygrad: schedule/prepare.py `pm_fold_moved_after`, `OPENPILOT_HACKS`, `FLOAT16` | | dropped: excluded (README) |
+| tinygrad: codegen/prepare.py `pm_mops` on a padded view (no upstream test) | an index through a pad, then a reshape to an axis of one element, an expand, or a shrink onto an axis of one element, loses the pad's gate | `PR › pm_mops › an index through a pad and a movement that makes it constant loses the pad's gate` (3 rows), as tinygrad HEAD for an upstream report: `graph_rewrite(p._mop(Ops.RESHAPE,(1,)).pad(((0,1),)).index(r), pm_mops)` with `p` a 1-element param is `INDEX(p, 0)`; a 6-element param reshaped (3,2), padded `((0,3),(2,6))` and shrunk `((0,1),(0,3))`, indexed by two ranges, is `INDEX(p, 0)`; a 2-element param expanded by `(2,)` and padded `((1,3),(0,2))` is `INDEX(p, r1)` |
+| tinygrad: codegen/prepare.py `pm_fold_moved_after`, `OPENPILOT_HACKS`, `FLOAT16` | | dropped: excluded (README) |
 | tinygrad: uop/ops.py `contiguous_view` on CL and WEBGPU | no view | dropped: excluded (README) |
 | tinygrad: `uop/ops.py` `UOp.contiguous_view` on flips that cancel across a reshape (no upstream test) | a run it does not find: tinygrad HEAD gives `None` for a `(2, 1, 16)` view flipped on axis 0, reshaped to `(2, 16)` and flipped on axis 0 again, which is the identity | `PR › contiguous_view › flips that cancel across a reshape are not found` |
 | tinygrad: `uop/ops.py` `UOp.contiguous_view` on a read within one copy of an expanded value (no upstream test) | a run it does not find: tinygrad HEAD gives `None` for a `(1, 2, 4, 2)` view expanded to `(2, 2, 4, 2)`, reshaped to `(32,)` and shrunk to `(6, 9)`, elements 6 to 8 of the storage | `PR › contiguous_view › a read within one copy of an expanded value is not found` |
@@ -1623,7 +1623,7 @@ lasts only while the index carries it, and a caller masks padded values.
 
 ## Rangeify
 
-The suite is `Tolk.Rangeify` (`schedule/rangeify/`), written `RA` below.
+The suite is `Tolk.Rangeify` (`codegen/rangeify/`), written `RA` below.
 `RA › get_kernel_graph › makes each recorded program's kernel graph as its
 golden states` holds the kernel graph tinygrad's `get_kernel_graph` makes of
 the graph that scheduling a `Tensor` program on the CPU hands it
@@ -1684,10 +1684,10 @@ observable in a kernel graph of any program or hand-built graph tried:
 | tinygrad: runtime/test_rangeify.py::test_double_matmul, test_assign_permuted, test_variable_stack_data, test_variable_data_and_shape, test_matmul_relu_cat, test_multi_gather | | `double_matmul`, `assign_permuted`, `variable_*`: their kernel graphs; the rest of those programs are Indexing's section |
 | tinygrad: runtime/test_rangeify.py, the `*_match` tests (7) | kernel structure after codegen | dropped here: the codegen pipeline's (L4) |
 | tinygrad: runtime/test_custom_kernel.py, runtime/test_function.py | custom kernels and functions | `custom_kernel`, `custom_kernel_permuted`, `custom_kernel_in_place`, `custom_kernel_of_views`, `inline_function`, `precompiled_function`, `precompiled_function_1`: their kernel graphs |
-| tinygrad: schedule/rangeify.py `SPEC` | | `RA › get_kernel_graph › with Setting.spec at 1 › each recorded program's kernel graph passes Spec.kernel_graph` |
-| tinygrad: schedule/rangeify.py `check_buf_states` | a kernel reading one storage in two states | D160: a parameter for each state, the kernel cut and given a copy, `RA › get_kernel_graph › buffer states` and `SC › create_linear_with_vars › writes what a program reading a state across its overwrite computes, with the copies it makes` |
-| tinygrad: schedule/rangeify.py `bufferize_to_store`'s size assertion | a symbolic stage | `RA › get_kernel_graph › storage it makes › of a symbolic size holds its greatest size`: as in tinygrad, the stage's size is its greatest, and nothing raises |
-| tinygrad: schedule/rangeify.py `DEVICE_MAX_BUFS` | WebGPU's limit | dropped: excluded (README) |
+| tinygrad: codegen/rangeify.py `SPEC` | | `RA › get_kernel_graph › with Setting.spec at 1 › each recorded program's kernel graph passes Spec.kernel_graph` |
+| tinygrad: schedule/rangeify.py@c22edff `check_buf_states` | a kernel reading one storage in two states | D160: a parameter for each state, the kernel cut and given a copy, `RA › get_kernel_graph › buffer states` and `SC › create_linear_with_vars › writes what a program reading a state across its overwrite computes, with the copies it makes` |
+| tinygrad: schedule/rangeify.py@c22edff `bufferize_to_store`'s size assertion | a symbolic stage | `RA › get_kernel_graph › storage it makes › of a symbolic size holds its greatest size`: as in tinygrad, the stage's size is its greatest, and nothing raises |
+| tinygrad: codegen/rangeify.py `buffer_limit`'s WebGPU default | WebGPU's limit | dropped: excluded (README) |
 | tinygrad: runtime/test_softmax_fusion.py::TestFuse::test_fuse_softmax, test_fuse_argmax, test_fuse_softmax_dtype (skipped upstream, "needs RANGEIFY>1") | a row's reductions and their reader in one kernel, values as unfused | D511: rune's `Lower_reduce › rows › a row's reductions are computed in the kernel that reads them` (norms, softmax, argmax at lengths a layout fits) and `Rune.jit on a GPU › rows › a row's reductions and what reads them compile to eager's values` (float32, float16 and bfloat16 rows); tinygrad's 50 elements are past the fit, as the refused lengths 24, 100, 4128 and 8192 are, which keep their kernels (`› a row that does not fit or does not run along memory keeps its kernels`) |
 | tinygrad: runtime/test_softmax_fusion.py::TestFuse::test_fuse_norm (skipped upstream, "needs RANGEIFY>1") | `a / a.mean(axis=1)` in one kernel | D511: `a[i, j]` divided by row `j`'s mean reads the row's sum across the rows, so its stage stays: `Tolk.Rangeify › get_kernel_graph › rows › a row's sum read across the rows stays stored` |
 | tinygrad: runtime/test_softmax_fusion.py::TestSoftmaxFusion::test_auto_softmax (skipped upstream) | one kernel of a softmax under NOOPT | dropped: D511 inlines no row stage without optimisations, where the kernel would reduce the row again at each output |
@@ -1700,7 +1700,7 @@ observable in a kernel graph of any program or hand-built graph tried:
 
 ## Schedule
 
-The suite is `Tolk.Schedule` (`schedule/schedule/`), written `SC` below.
+The suite is `Tolk.Schedule` (`codegen/schedule/`), written `SC` below.
 `SC › create_linear_with_vars › schedules each recorded program as its golden
 states` holds, for each `Tensor` program realized on the CPU, the sink
 tinygrad hands `create_linear_with_vars` (`<program>.golden`) and the planned
@@ -1767,40 +1767,50 @@ survive:
 | tinygrad: runtime/test_schedule_cache.py::TestScheduleCache::test_simple_precompile | | `precompiled_function`; the backward pass is dropped, being the gradient's (L8) |
 | tinygrad: null/test_schedule.py, runtime/test_schedule.py (TestSchedule, TestLimitBufs, TestSwizzle, TestView) | kernel counts and realized values | Rangeify's section for the counts; the realized values are the `Tensor` surface (L8) |
 | tinygrad: runtime/test_buffer.py, runtime/test_subbuffer.py | device buffers and their views, a bitcast's the buffer of its source | dropped here: the device runtime's; the schedule's views are `SC › contiguous_mops_to_view` and `copy_view`, `disk_view_to`, `assign_bitcast`; the engine runs a bitcast of storage on that storage (`EN › assign_bitcast stores through a bitcast`) |
-| tinygrad: schedule/__init__.py `create_schedule`'s assertions | a cycle, an effect that is not a call, end, store or After, an end of something else, an argument that is not storage | `SC › create_schedule`; a cycle is cut by a copy (D160), `SC › create_schedule › a schedule copies a state iff its kernels form a cycle` |
-| tinygrad: schedule/__init__.py `assert_all_same_devices` | | `SC › create_linear_with_vars › devices › a kernel on buffers of two devices is refused` |
-| tinygrad: schedule/__init__.py `create_linear_with_vars`'s bind mismatch | two values of one name are each passed by the calls that read them (D177) | `SC › create_linear_with_vars › variables ›` "two variables of one name bound to two values are passed by the calls that read them", "… to one value are one"; `Tolk_engine › link and run › one program launched on several devices computes each device's window at its start` |
-| tinygrad: schedule/__init__.py `pm_copy_from_store` | copy kernels become stores | `copy`, `copy_one`, `copy_view`, `disk_to`, `disk_view_to`, `disk_store`: their linears |
-| tinygrad: schedule/__init__.py `create_schedule`'s linearize (no test pins the order) | ready kernels run breadth first | kept: every recorded schedule; in a schedule made per run, replaced (D183): ready kernels run by their number, one that only frees first, then one that frees what it makes, the order tests of `SC › create_schedule` |
-| tinygrad: schedule/prepare.py, a copy stored into storage on its device (no test) | the copy is the store where the destination is the storage whole | widened (D182) to a run of the storage that shrinks and reshapes view: `SC › create_linear_with_vars › copies between devices` (5 tests), `EN › link and run › a copy stored into rows of a buffer writes them alone` |
-| tinygrad: schedule/__init__.py `lower_sink_to_linear`'s `DEBUG` print | | `SC › … › schedules a body once ›` "DEBUG=1 prints only schedules of several kernels", "DEBUG=0 prints nothing", "the time printed is the time scheduling took"; the caller's frame and the node count are the README's row on the `DEBUG` print |
-| tinygrad: schedule/__init__.py `SCACHE=2` | the disk cache | dropped: the README's row on the disk half of `SCACHE=2` |
-| tinygrad: schedule/__init__.py `SPEC` | | `SC › create_linear_with_vars › with SPEC=1, checks each recorded program and schedules it alike` |
+| tinygrad: codegen/__init__.py `create_schedule`'s assertions | a cycle, an effect that is not a call, end, store or After, an end of something else, an argument that is not storage | `SC › create_schedule`; a cycle is cut by a copy (D160), `SC › create_schedule › a schedule copies a state iff its kernels form a cycle` |
+| tinygrad: codegen/__init__.py `assert_all_same_devices` | | `SC › create_linear_with_vars › devices › a kernel on buffers of two devices is refused` |
+| tinygrad: schedule/__init__.py@c22edff `create_linear_with_vars`'s bind mismatch | two values of one name are each passed by the calls that read them (D177) | `SC › create_linear_with_vars › variables ›` "two variables of one name bound to two values are passed by the calls that read them", "… to one value are one"; `Tolk_engine › link and run › one program launched on several devices computes each device's window at its start` |
+| tinygrad: codegen/__init__.py `pm_copy_from_store` | copy kernels become stores | `copy`, `copy_one`, `copy_view`, `disk_to`, `disk_view_to`, `disk_store`: their linears |
+| tinygrad: codegen/__init__.py `create_schedule`'s linearize (no test pins the order) | ready kernels run breadth first | kept: every recorded schedule; in a schedule made per run, replaced (D183): ready kernels run by their number, one that only frees first, then one that frees what it makes, the order tests of `SC › create_schedule` |
+| tinygrad: codegen/prepare.py, a copy stored into storage on its device (no test) | the copy is the store where the destination is the storage whole | widened (D182) to a run of the storage that shrinks and reshapes view: `SC › create_linear_with_vars › copies between devices` (5 tests), `EN › link and run › a copy stored into rows of a buffer writes them alone` |
+| tinygrad: codegen/__init__.py `lower_sink_to_linear`'s `DEBUG` print | | `SC › … › schedules a body once ›` "DEBUG=1 prints only schedules of several kernels", "DEBUG=0 prints nothing", "the time printed is the time scheduling took"; the caller's frame and the node count are the README's row on the `DEBUG` print |
+| tinygrad: codegen/__init__.py `SCACHE=2` | the disk cache | dropped: the README's row on the disk half of `SCACHE=2` |
+| tinygrad: codegen/__init__.py `SPEC` | | `SC › create_linear_with_vars › with SPEC=1, checks each recorded program and schedules it alike` |
 
-## Realize
+## Hcq2
 
-`R` is the `Realize` suite (`test/engine/realize`). Its goldens are schedules of
-`Tensor` programs realized on the CPU, the schedules `lower_and_compile`
-returns, and `calls.golden`, each call's reading by `get_call_*`,
-`get_call_name` and `estimate_uop`.
+`HQ` is the `Tolk.Hcq2` suite (`test/codegen/hcq2`). It reads `calls.golden`
+and the compiled schedules of the Compile suite's goldens: each call's reading
+by `get_call_*`, `get_call_name` and `estimate_uop`.
 
 ### tinygrad
 
 | Source | Behaviour | Outcome |
 |---|---|---|
-| tinygrad: engine/realize.py `get_call_arg_uops`, `get_call_kernel_args`, `get_call_outs_ins`, `get_call_name`, `estimate_uop` | what a call does | `R › calls › read each call of a recorded schedule as its golden states: its buffers, arguments, writes, reads, name and cost › calls.golden` (the calls of 15 programs), and `R › get_call_arg_uops`, `› get_call_kernel_args`, `› get_call_outs_ins`, `› get_call_name`, `› estimate_uop` (20 tests) |
-| tinygrad: engine/realize.py `lower_and_compile` | kernels compiled once, in parallel unless one asks for a beam | `R › lower_and_compile › compiles each recorded schedule as its golden states` (14 goldens), `R › lower_and_compile` (8 tests), `R › lower_and_compile with a beam search`, `R › lower_and_compile in parallel` |
-| tinygrad: engine/realize.py `pm_beam`, `compile_linear`'s `BEAM` | a kernel asking for no beam asks for `BEAM`'s | `JB › JITBEAM unset › a kernel is searched with BEAM's width` |
+| tinygrad: codegen/hcq2.py `get_call_arg_uops`, `get_call_kernel_args`, `get_call_outs_ins`, `get_call_name`, `estimate_uop` | what a call does | `HQ › calls › read each call of a recorded schedule as its golden states: its buffers, arguments, writes, reads, name and cost › calls.golden` (the calls of 15 programs), and `HQ › get_call_arg_uops`, `› get_call_kernel_args`, `› get_call_outs_ins`, `› get_call_name`, `› estimate_uop` (20 tests) |
+| tinygrad: codegen/hcq2.py `get_call_name`'s `encdec` and `get_call_outs_ins`'s | | dropped: the video decoder queue is excluded |
+| tinygrad: codegen/hcq2.py the `HCQInfo` branches of `get_call_outs_ins` and `estimate_uop` | | dropped: a call that submits queues is excluded (README) |
+| tinygrad: null/test_call.py::TestCallCodegen::test_compiled_scalar_slots_are_not_call_slots | a compiled program keeps its own variable slots | `HQ › get_call_kernel_args › is the variable a call binds to each name, in the program's order` (a program's variables are read by name, whatever the call's slots) |
+
+## Compile
+
+`CP` is the `Tolk.Compile` suite (`test/codegen/compile`). Its goldens are
+schedules of `Tensor` programs realized on the CPU, the schedules
+`lower_and_compile` returns, and `calls.golden`, which the Hcq2 suite reads.
+
+### tinygrad
+
+| Source | Behaviour | Outcome |
+|---|---|---|
+| tinygrad: codegen/compile.py `lower_and_compile` | kernels compiled once, in parallel unless one asks for a beam | `CP › lower_and_compile › compiles each recorded schedule as its golden states` (14 goldens), `CP › lower_and_compile` (8 tests), `CP › lower_and_compile with a beam search`, `CP › lower_and_compile in parallel` |
+| tinygrad: codegen/compile.py `pm_beam`, `compile_linear`'s `BEAM` | a kernel asking for no beam asks for `BEAM`'s | `JB › JITBEAM unset › a kernel is searched with BEAM's width` |
 | tinygrad: engine/realize.py `get_call_kernels`, `track_stats`, `ExecContext`, `exec_*`, `runtime_cache`, `run_linear`, `time_call`, `link_linear`, `capturing` | running a linear | dropped here: the run half is `tolk.engine`'s; its execution is `EN › link and run` |
-| tinygrad: engine/realize.py `pm_validate`, `exec_validate`, `VALIDATE_WITH_CPU` | | dropped: validation against the CPU is excluded (README) |
-| tinygrad: engine/realize.py `get_call_name`'s `encdec` and `get_call_outs_ins`'s | | dropped: the video decoder queue is excluded |
-| tinygrad: engine/realize.py the `HCQInfo` branches of `get_call_outs_ins` and `estimate_uop` | | dropped: a call that submits queues is excluded (README) |
-| tinygrad: null/test_call.py::TestCallCodegen::test_compiled_scalar_slots_are_not_call_slots | a compiled program keeps its own variable slots | `R › get_call_kernel_args › is the variable a call binds to each name, in the program's order` (a program's variables are read by name, whatever the call's slots) |
+| tinygrad: codegen/compile.py `pm_validate`; engine/realize.py `exec_validate`, `VALIDATE_WITH_CPU` | | dropped: validation against the CPU is excluded (README) |
 | tinygrad: null/test_call.py::TestCallCodegen::test_call_stack_pointer | a custom-function call's arguments in C | dropped here: Cstyle's rendering of `CALL` |
 | tinygrad: null/test_call.py (TestCall, TestCallShape, TestCallSchedule, TestArgOrder) | call construction and scheduling | dropped here: `Ops`' `call`/`call_with_outputs` and Schedule's sections |
-| tinygrad: null/test_method_cache.py (3 tests) | a program compiled once is not compiled again | `R › lower_and_compile › compiles each kernel once`; the cache is `Codegen.to_program`'s (Codegen's section, D5) |
+| tinygrad: null/test_method_cache.py (3 tests) | a program compiled once is not compiled again | `CP › lower_and_compile › compiles each kernel once`; the cache is `Codegen.to_program`'s (Codegen's section, D5) |
 | tinygrad: runtime/test_realize_is_realize.py (13 tests) | `Tensor.realize` marks buffers realized | dropped: the `Tensor` surface; nx is the frontend |
-| tinygrad: runtime/test_custom_kernel.py::TestCustomKernel::test_scalar_arg_any_position, test_scalar_arg_first_other_device | a variable passed before or between a custom kernel's buffers keeps its slot: the program takes its parameters in slot order, and its value is the call's binding | `R › calls of recorded schedules › calls.golden › program=custom_kernel_scalar`; `Tolk.Shape › programs › kernel_params is every parameter in slot order, buffers and scalars`; `EN › link and run › custom kernels with variables › a custom kernel takes a variable between its buffers` and `› before its buffers`, on the host and each GPU (the PYTHON device is not ported; another device is) |
+| tinygrad: runtime/test_custom_kernel.py::TestCustomKernel::test_scalar_arg_any_position, test_scalar_arg_first_other_device | a variable passed before or between a custom kernel's buffers keeps its slot: the program takes its parameters in slot order, and its value is the call's binding | `HQ › calls › read each call of a recorded schedule as its golden states: its buffers, arguments, writes, reads, name and cost › calls.golden › program=custom_kernel_scalar`; `Tolk.Shape › programs › kernel_params is every parameter in slot order, buffers and scalars`; `EN › link and run › custom kernels with variables › a custom kernel takes a variable between its buffers` and `› before its buffers`, on the host and each GPU (the PYTHON device is not ported; another device is) |
 | tinygrad: runtime/test_custom_kernel.py::TestCustomKernel::test_scalar_arg_with_other_variable | another kernel's variable, realized beside, keeps its own value | `EN › link and run › custom kernels with variables › a custom kernel takes a variable beside another kernel's` |
 | tinygrad: runtime/test_custom_kernel.py::TestCustomKernel::test_unused_arg_then_var | a kernel that ignores a buffer, takes a variable last and reads a variable of its own that the run binds | `EN › link and run › custom kernels with variables › a custom kernel that ignores a buffer takes a variable last and reads its own` |
 | tinygrad: runtime/test_custom_kernel.py::TestCustomKernel::test_scalar_arg_past_registers | a scalar among nine parameters, past x86's argument registers | the host entry passes every parameter through its structure (D28), whose slot order `Tolk.Shape › programs › kernel_params is every parameter in slot order, buffers and scalars` draws over twelve slots; past the registers, `CG › programs › a host program runs as a launch of rig's host, with ten scalars past the argument registers` |
@@ -1832,7 +1842,7 @@ device and on Metal.
 
 | Source | Behaviour | Outcome |
 |---|---|---|
-| tinygrad: `runtime/support/hcq2.py` `stage_copy` (no test) | a copy the device cannot do directly goes through a staging buffer on the host | dropped: staging is rig's (`Rig.Buffer.copy`, D146) |
+| tinygrad: `codegen/hcq2.py` `stage_copy` (no test) | a copy the device cannot do directly goes through a staging buffer on the host | dropped: staging is rig's (`Rig.Buffer.copy`, D146) |
 | tinygrad: null/test_hcq2.py::TestHCQ2Link::test_eager_templates_compile_once | compiling a schedule again returns the compiled one | dropped here: the engine keeps no cache of links, and rune keeps its programs by key |
 | tinygrad: runtime/test_hcq2.py::TestHCQ2Schedule::test_repeated_copy | a copy out, a copy in and a copy out run in order | `EN › link and run › copies run in the order of their schedule` |
 | tinygrad: runtime/test_hcq2.py::TestHCQ2Schedule::test_caches_hold_no_buffers | freeing the values frees the device memory | `EN › runs › a linked schedule holds its storage while it is reachable` |

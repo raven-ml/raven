@@ -1,4 +1,4 @@
-"""Goldens of tinygrad/schedule/memory.py: memory planning.
+"""Goldens of tinygrad/codegen/memory.py: memory planning.
 
 For each case, a schedule and the buffers it holds: `<case>.golden` is the
 schedule, a LINEAR of calls, `<case>_held.golden` the sink of its held
@@ -17,8 +17,8 @@ from golden import graph, text
 from tinygrad import Tensor, dtypes
 from tinygrad.helpers import DEV, Context
 from tinygrad.uop.ops import Ops, UOp
-import tinygrad.schedule
-from tinygrad.schedule.memory import memory_plan_rewrite
+import tinygrad.codegen
+from tinygrad.codegen.memory import memory_plan_rewrite
 
 DEV.value = "CPU"
 
@@ -56,17 +56,17 @@ def randomly(seed):
 
 def planned(program):
     """The schedule and held buffers that realizing `program()` plans."""
-    seen, plan = [], tinygrad.schedule.memory_plan_rewrite
+    seen, plan = [], tinygrad.codegen.memory_plan_rewrite
 
     def capture(linear, held_bufs=None):
         seen.append((linear, held_bufs or set()))
         return plan(linear, held_bufs)
 
-    tinygrad.schedule.memory_plan_rewrite = capture
+    tinygrad.codegen.memory_plan_rewrite = capture
     try:
         program().linear_with_vars()
     finally:
-        tinygrad.schedule.memory_plan_rewrite = plan
+        tinygrad.codegen.memory_plan_rewrite = plan
     return seen[0]
 
 

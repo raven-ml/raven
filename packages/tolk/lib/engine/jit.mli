@@ -52,11 +52,11 @@ val jit_lower :
     + each buffer not in [held_bufs], which holds only what one run computes,
       becomes storage of the program ({!Shape.alloc}) of its size, type and
       device, which the program's link allocates;
-    + it is compiled ({!Realize.compile_linear}, with [search] and [targets]),
+    + it is compiled ({!Compile.compile_linear}, with [search] and [targets]),
       with the beam width [beam], or else {!Setting.jitbeam}'s, or else
       {!Setting.beam}'s, as [BEAM], and [JITBEAM] unset.
 
-    Raises as {!Realize.compile_linear} does. *)
+    Raises as {!Compile.compile_linear} does. *)
 
 val source_digest : string
 (** [source_digest] is the digest of this library's sources, which a key of what

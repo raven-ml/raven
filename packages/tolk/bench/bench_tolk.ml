@@ -602,7 +602,7 @@ let scheduled d big =
   let devices _ = d in
   let linear, vars = Schedule.create_linear_with_vars ~cores:Cores.host big in
   let compiled =
-    Realize.compile_linear ~targets:(fun _ -> Tolk_engine.target d) linear
+    Compile.compile_linear ~targets:(fun _ -> Tolk_engine.target d) linear
   in
   let storage =
     List.filter_map
@@ -671,9 +671,7 @@ let cold_launches d =
           (assembly "LAUNCH" ~n:256 ~width:64 ~k:1)
       in
       let compiled =
-        Realize.compile_linear
-          ~targets:(fun _ -> Tolk_engine.target d)
-          linear
+        Compile.compile_linear ~targets:(fun _ -> Tolk_engine.target d) linear
       in
       let texts =
         List.filter_map

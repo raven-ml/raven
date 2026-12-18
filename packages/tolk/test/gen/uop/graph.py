@@ -4,8 +4,8 @@ Tolk.Graph reads and writes back."""
 from golden import graph
 from graph import boundary
 from tinygrad import Tensor, dtypes
-from tinygrad.schedule.prepare import prepare_rangeify
-from tinygrad.schedule.rangeify import get_kernel_graph
+from tinygrad.codegen.prepare import prepare_rangeify
+from tinygrad.codegen.rangeify import get_kernel_graph
 
 
 def sum_of_cast_program():

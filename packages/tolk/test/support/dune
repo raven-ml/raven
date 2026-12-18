@@ -13,6 +13,7 @@
   args
   cores
   clang
+  kernel_calls
   workers)
  (wrapped false)
  (libraries
@@ -96,5 +97,5 @@
  (deps
   (glob_files *.golden)
   (glob_files *.tolk)
-  ../schedule/schedule/chained_functions.golden
-  (glob_files ../schedule/schedule/chained_functions.tolk)))
+  ../codegen/schedule/chained_functions.golden
+  (glob_files ../codegen/schedule/chained_functions.tolk)))

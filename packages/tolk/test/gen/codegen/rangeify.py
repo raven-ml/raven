@@ -1,4 +1,4 @@
-"""Goldens of tinygrad/schedule/rangeify.py: from tensor graphs to kernel graphs.
+"""Goldens of tinygrad/codegen/rangeify.py: from tensor graphs to kernel graphs.
 
 Recorded programs: `<program>.golden` is the graph that `get_kernel_graph`
 receives when the tensors of a `Tensor` program are scheduled on the CPU, and
@@ -12,7 +12,7 @@ from tinygrad import Tensor, Variable, dtypes, function
 from tinygrad.helpers import DEV, MAX_KERNEL_BUFFERS, SPLIT_REDUCEOP
 from tinygrad.dtype import Invalid
 from tinygrad.uop.ops import KernelInfo, Ops, UOp
-import tinygrad.schedule
+import tinygrad.codegen
 
 DEV.value = "CPU"
 DISK = "DISK:/tmp/tolk-rangeify"
@@ -21,19 +21,19 @@ DISK = "DISK:/tmp/tolk-rangeify"
 def scheduled(program):
     """The (input, output) pairs of each `get_kernel_graph` that scheduling the
     tensors of `program()` runs, in order."""
-    seen, kernel_graph = [], tinygrad.schedule.get_kernel_graph
+    seen, kernel_graph = [], tinygrad.codegen.get_kernel_graph
 
     def capture(tsink):
         out = kernel_graph(tsink)
         seen.append((tsink, out))
         return out
 
-    tinygrad.schedule.get_kernel_graph = capture
+    tinygrad.codegen.get_kernel_graph = capture
     try:
         first, *rest = tensors if isinstance(tensors := program(), tuple) else (tensors,)
         first.linear_with_vars(*rest)
     finally:
-        tinygrad.schedule.get_kernel_graph = kernel_graph
+        tinygrad.codegen.get_kernel_graph = kernel_graph
     if not seen: raise RuntimeError("scheduling the tensors runs no get_kernel_graph")
     return seen
 
