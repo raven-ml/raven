@@ -109,6 +109,12 @@ let within_budget f =
   Rig.set_budget Rig.host (Rig.allocated Rig.host + (256 lsl 20));
   Fun.protect ~finally:(fun () -> Rig.set_budget Rig.host old) f
 
+(* A decoder refuses malformed bytes within the memory budget and names the
+   input in its error. *)
+let rejects ?naming decode ~name bytes =
+  within_budget @@ fun () ->
+  fails ?naming ~path:name (fun () -> decode ~name (Rig.Buffer.of_string bytes))
+
 (* Every proper prefix of [whole] is [Error] within the budget, its message
    starting with the decoder's name. Each prefix is a view of one buffer. *)
 let prefixes_fail decode whole =

@@ -1144,7 +1144,7 @@ let png_chunks =
         ]
         (fun (_, dpi) ->
           invalid ~by:"Nx_io.Image.encode_png" (fun () ->
-              unwritten (Nx_io.Image.encode_png ~dpi tiny)));
+              Nx_io.Image.encode_png ~dpi tiny ignore));
     ]
 
 let () =

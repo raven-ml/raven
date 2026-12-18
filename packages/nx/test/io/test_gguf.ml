@@ -374,13 +374,11 @@ let tensors =
             ("uint8", [| 2; 3 * bytes |], data)
             (stored (find (Gguf.tensors g) "w"));
           (* A row one element past a whole number of blocks. *)
-          let path =
-            file
-              (gguf []
-                 [ ("w", tag, [ 2; elements + 1 ], pattern (4 * bytes) tag) ])
-          in
-          fails ~path ~naming:(Printf.sprintf "not of blocks of %d" elements)
-            (fun () -> Nx_io_unix.load path Nx_io.Gguf.decode));
+          rejects
+            ~naming:(Printf.sprintf "not of blocks of %d" elements)
+            Nx_io.Gguf.decode ~name:"partial block"
+            (gguf []
+               [ ("w", tag, [ 2; elements + 1 ], pattern (4 * bytes) tag) ]));
       test "an absent tensor's info fails" (fun () ->
           let g =
             Nx_io_unix.load (file (gguf_file ())) Nx_io.Gguf.decode
@@ -448,43 +446,37 @@ let loads =
       test "every proper prefix fails, naming the file" (fun () ->
           prefixes_fail Nx_io.Gguf.decode (gguf_file ()));
       (let one = [ ("w", 0, [ 1 ], "abcd") ] in
-       let raw ?magic ?version ?alignment ?shift kvs tensors () =
-         file (gguf ?magic ?version ?alignment ?shift kvs tensors)
-       in
        let count n = "GGUF" ^ le 3 4 ^ u64 n ^ u64 0 in
        cases "a malformed file fails, naming it" ~id:fst
          [
-           ("an empty file", fun () -> file "");
-           ("a bad magic", raw ~magic:"GGUG" [] one);
-           ("version 1", raw ~version:1 [] one);
-           ("version 4", raw ~version:4 [] one);
-           ("a big-endian file", raw ~version:0x03000000 [] one);
-           ("a tensor count past the end", fun () -> file (count max_int));
-           ("a tensor count's high bit", fun () -> file (count (-1)));
-           ("a key twice", raw [ kv "k" (Uint8 1); kv "k" (Uint8 2) ] one);
-           ("a tensor twice", raw [] (one @ one));
-           ("a tensor with an empty name", raw [] [ ("", 0, [ 1 ], "abcd") ]);
-           ("a value type unknown", raw [ gstring "k" ^ le 13 4 ^ "\000" ] one);
-           ("a bool of 2", raw [ gstring "k" ^ le 7 4 ^ "\002" ] one);
+           ("an empty file", "");
+           ("a bad magic", gguf ~magic:"GGUG" [] one);
+           ("version 1", gguf ~version:1 [] one);
+           ("version 4", gguf ~version:4 [] one);
+           ("a big-endian file", gguf ~version:0x03000000 [] one);
+           ("a tensor count past the end", count max_int);
+           ("a tensor count's high bit", count (-1));
+           ("a key twice", gguf [ kv "k" (Uint8 1); kv "k" (Uint8 2) ] one);
+           ("a tensor twice", gguf [] (one @ one));
+           ("a tensor with an empty name", gguf [] [ ("", 0, [ 1 ], "abcd") ]);
+           ("a value type unknown", gguf [ gstring "k" ^ le 13 4 ^ "\000" ] one);
+           ("a bool of 2", gguf [ gstring "k" ^ le 7 4 ^ "\002" ] one);
            ( "a string past the end",
-             raw [ gstring "k" ^ le 8 4 ^ u64 max_int ] one );
-           ("a tensor type unknown", raw [] [ ("w", 4, [ 1 ], "abcd") ]);
-           ("a dimension's high bit", raw [] [ ("w", 0, [ -1 ], "abcd") ]);
+             gguf [ gstring "k" ^ le 8 4 ^ u64 max_int ] one );
+           ("a tensor type unknown", gguf [] [ ("w", 4, [ 1 ], "abcd") ]);
+           ("a dimension's high bit", gguf [] [ ("w", 0, [ -1 ], "abcd") ]);
            ( "dimensions whose product overflows",
-             raw [] [ ("w", 0, [ 1 lsl 40; 1 lsl 40 ], "abcd") ] );
-           ("an offset off the alignment", raw ~shift:1 [] one);
+             gguf [] [ ("w", 0, [ 1 lsl 40; 1 lsl 40 ], "abcd") ] );
+           ("an offset off the alignment", gguf ~shift:1 [] one);
            ( "an alignment not a power of two",
-             raw ~alignment:24 [ kv "general.alignment" (Uint32 24) ] one );
+             gguf ~alignment:24 [ kv "general.alignment" (Uint32 24) ] one );
            ( "an alignment of zero",
-             raw [ kv "general.alignment" (Uint32 0) ] one );
+             gguf [ kv "general.alignment" (Uint32 0) ] one );
            ( "an alignment not a uint32",
-             raw ~alignment:64 [ kv "general.alignment" (Uint64 64L) ] one );
-           ("data cut short", fun () -> file (cut (gguf [] one) 1));
+             gguf ~alignment:64 [ kv "general.alignment" (Uint64 64L) ] one );
+           ("data cut short", cut (gguf [] one) 1);
          ]
-         (fun (_, path) ->
-           let path = path () in
-           within_budget (fun () ->
-               fails ~path (fun () -> Nx_io_unix.load path Nx_io.Gguf.decode))));
+         (fun (name, bytes) -> rejects Nx_io.Gguf.decode ~name bytes));
     ]
 
 (* Parts *)

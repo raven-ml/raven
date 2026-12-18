@@ -53,6 +53,9 @@ let most_axes =
   Array.init Nx_array.Layout.max_rank (fun a -> if a < 2 then 2 else 1)
 
 let npy =
+  let short () =
+    Nx_io.to_string (Nx_io.Npy.encode (Nx.arange Nx.int16 0 5 1))
+  in
   let loads name expected () =
     equal packed expected
       (Nx_io_unix.load (fixture name) Nx_io.Npy.decode
@@ -165,24 +168,16 @@ let npy =
           ("a text file", fun () -> "hello, nx\n");
           ("an npz file", fun () -> read (fixture "savez.npz"));
         ]
-        (fun (_, contents) ->
-          let path = file (contents ()) in
-          fails ~path (fun () -> Nx_io_unix.load path Nx_io.Npy.decode));
+        (fun (name, contents) -> rejects Nx_io.Npy.decode ~name (contents ()));
       test "a dtype nx lacks fails, naming the file" (fun () ->
           let path = fixture "unicode.npy" in
           fails ~path (fun () -> Nx_io_unix.load path Nx_io.Npy.decode));
       test "a byte past the data, or every proper prefix, fails" (fun () ->
-          let whole =
-            read (saved ".npy" save_npy (Nx.P (Nx.arange Nx.int16 0 5 1)))
-          in
-          let path = file (whole ^ "\000") in
-          fails ~path (fun () -> Nx_io_unix.load path Nx_io.Npy.decode);
+          let whole = short () in
+          rejects Nx_io.Npy.decode ~name:"trailing byte" (whole ^ "\000");
           prefixes_fail Nx_io.Npy.decode whole);
       test "any header byte flipped loads or fails" (fun () ->
-          let whole =
-            read (saved ".npy" save_npy (Nx.P (Nx.arange Nx.int16 0 5 1)))
-          in
-          flips_load_or_fail Nx_io.Npy.decode ~upto:128 whole);
+          flips_load_or_fail Nx_io.Npy.decode ~upto:128 (short ()));
       (* Each header's data is the bytes its dtype and shape would take, so that
          only the header fails. *)
       cases "a malformed header fails, naming the file" ~id:fst
@@ -216,10 +211,8 @@ let npy =
                4294967296), }",
               "" ) );
         ]
-        (fun (_, (dict, data)) ->
-          let path = file (npy_file dict data) in
-          within_budget (fun () ->
-              fails ~path (fun () -> Nx_io_unix.load path Nx_io.Npy.decode)));
+        (fun (name, (dict, data)) ->
+          rejects Nx_io.Npy.decode ~name (npy_file dict data));
       (* numpy.lib.format, "Format Version 2.0": "The version 2.0 format extends
          the header size to 4 GiB". *)
       test "a version 2.0 header padded past 1 MiB loads" (fun () ->
@@ -241,11 +234,9 @@ let npy =
             (Nx_io_unix.load path Nx_io.Npy.decode |> Result.error_to_failure));
       test "a version 2.0 header length past the file fails as a short file"
         (fun () ->
-          let path =
-            file ("\x93NUMPY\002\000\xff\xff\xff\xff" ^ String.make 10 ' ')
-          in
-          fails ~path ~naming:"the file ends inside its header" (fun () ->
-              Nx_io_unix.load path Nx_io.Npy.decode));
+          rejects ~naming:"the file ends inside its header" Nx_io.Npy.decode
+            ~name:"short header"
+            ("\x93NUMPY\002\000\xff\xff\xff\xff" ^ String.make 10 ' '));
       cases "a dtype npy lacks is refused, naming the save"
         ~id:(fun (D.Any dt) -> D.name dt)
         D.
@@ -260,14 +251,10 @@ let npy =
           ]
         (fun (D.Any dt) ->
           invalid ~by:"Nx_io.Npy.encode" (fun () ->
-              Nx_io_unix.save (temp_file ())
-                (Nx_io.Npy.encode (Nx.zeros dt [| 2 |]))
-              |> Result.error_to_failure));
+              Nx_io.Npy.encode (Nx.zeros dt [| 2 |]) ignore));
       test "a bit value's refusal names the cast to bool" (fun () ->
           raises_match (Exn.invalid_arg ~sub:"Nx.cast Nx.bool") (fun () ->
-              Nx_io_unix.save (temp_file ())
-                (Nx_io.Npy.encode (Nx.zeros Nx.bit [| 8 |]))
-              |> Result.error_to_failure));
+              Nx_io.Npy.encode (Nx.zeros Nx.bit [| 8 |]) ignore));
     ]
 
 (* npy from blocks *)
@@ -693,8 +680,7 @@ let noise () =
 let zeros () = Nx.zeros Nx.uint8 [| 70_000 |]
 
 (* An npz file of one stored entry, "w", of [noise ()]. *)
-let stored_npz () = saved ".npz" save_npz [ ("w", Nx.P (noise ())) ]
-let stored_bytes = lazy (read (stored_npz ()))
+let stored_bytes = lazy (Nx_io.to_string (save_npz [ ("w", Nx.P (noise ())) ]))
 
 (* The two CRC-32 fields of a single-entry archive. *)
 let crc_offsets s =
@@ -853,9 +839,7 @@ let load_npz =
               Bytes.set b (zip_record `Local s "README" + 30) 'X';
               Bytes.to_string b );
         ]
-        (fun (_, contents) ->
-          let path = file (contents ()) in
-          fails ~path (fun () -> Nx_io_unix.load path Nx_io.Npz.decode));
+        (fun (name, contents) -> rejects Nx_io.Npz.decode ~name (contents ()));
       test "an entry numpy deflated with a stored block inside loads" (fun () ->
           let path = fixture "stored_block.npz" in
           equal ~msg:"deflated" int 8 (String.get_uint16_le (read path) 8);
@@ -910,17 +894,16 @@ let load_npz =
                |> Result.error_to_failure)));
       cases "an entry whose checksum does not match fails" ~id:fst
         [
-          ("deflated", fun () -> read (saved ".npz" save_npz [ ("w", one) ]));
-          ("stored, over the file", fun () -> read (stored_npz ()));
+          ("deflated", fun () -> Nx_io.to_string (save_npz [ ("w", one) ]));
+          ("stored", fun () -> Lazy.force stored_bytes);
         ]
-        (fun (_, contents) ->
+        (fun (name, contents) ->
           (* The CRC-32 the entry's descriptor and its central record state,
              both flipped, so that they agree with each other. *)
           let s = contents () in
           let crc, central_crc = crc_offsets s in
-          let path = file (flip_byte (flip_byte s crc) central_crc) in
-          fails ~path ~naming:"CRC-32" (fun () ->
-              Nx_io_unix.load path Nx_io.Npz.decode));
+          rejects ~naming:"CRC-32" Nx_io.Npz.decode ~name
+            (flip_byte (flip_byte s crc) central_crc));
       test "an entry whose stated checksum is 0 loads unchecked" (fun () ->
           let x = Nx.P (Nx.arange Nx.int16 0 5 1) in
           let s = read (saved ".npz" save_npz [ ("w", x) ]) in
@@ -936,9 +919,8 @@ let load_npz =
       test "every proper prefix fails, and any byte flipped loads or fails"
         (fun () ->
           let whole =
-            read
-              (saved ".npz" save_npz
-                 [ ("a", Nx.P (Nx.arange Nx.int16 0 5 1)); ("b", one) ])
+            Nx_io.to_string
+              (save_npz [ ("a", Nx.P (Nx.arange Nx.int16 0 5 1)); ("b", one) ])
           in
           prefixes_fail Nx_io.Npz.decode whole;
           flips_load_or_fail Nx_io.Npz.decode whole);
@@ -955,8 +937,8 @@ let load_npz =
           in
           let descriptor = byte_offset ~start:data s "PK\007\008" in
           let size = Int64.to_int (String.get_int64_le s (descriptor + 8)) in
-          let path = file (flip_byte s (data + (k mod size))) in
-          fails ~path (fun () -> Nx_io_unix.load path Nx_io.Npz.decode));
+          rejects Nx_io.Npz.decode ~name:"flipped byte"
+            (flip_byte s (data + (k mod size))));
     ]
 
 let save_npz =
@@ -1014,15 +996,10 @@ let save_npz =
          one deflated, into memory of its own"
         ~id:fst
         [
-          ("stored", (stored_npz, noise, 0, Over_file));
-          ( "deflated",
-            ( (fun () -> saved ".npz" save_npz [ ("w", Nx.P (zeros ())) ]),
-              zeros,
-              8,
-              Own_memory ) );
+          ("stored", (noise, 0, Over_file)); ("deflated", (zeros, 8, Own_memory));
         ]
-        (fun (_, (save, t, method_, lies)) ->
-          let path = save () in
+        (fun (_, (make, method_, lies)) ->
+          let path = saved ".npz" save_npz [ ("w", Nx.P (make ())) ] in
           (* The compression method of the archive's first entry. *)
           equal ~msg:"method" int method_ (String.get_uint16_le (read path) 8);
           let loaded =
@@ -1030,7 +1007,7 @@ let save_npz =
               (Nx_io_unix.load path Nx_io.Npz.decode |> Result.error_to_failure)
               "w"
           in
-          equal packed (Nx.P (t ())) loaded;
+          equal packed (Nx.P (make ())) loaded;
           equal memory lies (memory_of loaded));
     ]
 

@@ -271,9 +271,8 @@ let loads =
           ("a raw control byte", "a\001b");
           ("a byte of no UTF-8 character", "a\xffb");
         ]
-        (fun (_, json) ->
-          let path = file (u8_entry json) in
-          fails ~path (fun () -> Nx_io_unix.load path Nx_io.Safetensors.decode));
+        (fun (name, json) ->
+          rejects Nx_io.Safetensors.decode ~name (u8_entry json));
       test
         "an empty entry at a non-empty one's offset loads, whichever the \
          header lists first" (fun () ->
@@ -306,82 +305,66 @@ let loads =
        let twice = [ ("w", "U8", [ 1 ], "a"); ("w", "U8", [ 1 ], "b") ] in
        cases "a malformed file fails, naming it" ~id:fst
          [
-           ("a byte past the data", fun () -> file (whole ^ "\000"));
-           ("a header past the end", fun () -> file (with_length 8_000L));
-           ("a header over 100 MB", fun () -> file (with_length 100_000_001L));
-           ( "a header length's high bit",
-             fun () -> file (with_length Int64.min_int) );
+           ("a byte past the data", fun () -> whole ^ "\000");
+           ("a header past the end", fun () -> with_length 8_000L);
+           ("a header over 100 MB", fun () -> with_length 100_000_001L);
+           ("a header length's high bit", fun () -> with_length Int64.min_int);
            ( "a shape nested in arrays",
              fun () ->
                let json =
                  {|{"w":{"dtype":"U8","shape":[[1]],"data_offsets":[0,1]}}|}
                in
-               let pad =
-                 String.make ((8 - (String.length json mod 8)) mod 8) ' '
-               in
-               file (with_header (json ^ pad) ^ "a") );
+               with_json json "a" );
            ( "a header nested a million deep",
              fun () ->
                let n = 1_000_000 in
                let json =
                  "{\"w\":" ^ String.make n '[' ^ String.make n ']' ^ "}"
                in
-               let pad =
-                 String.make ((8 - (String.length json mod 8)) mod 8) ' '
-               in
-               file (with_header (json ^ pad)) );
-           ( "a header that is no JSON",
-             fun () -> file (with_header "{\"w\":" ^ "\000") );
-           ("a name twice", fun () -> file (raw_safetensors twice));
+               with_json json "" );
+           ("a header that is no JSON", fun () -> with_header "{\"w\":" ^ "\000");
+           ("a name twice", fun () -> raw_safetensors twice);
            ( "a field twice in an entry",
              fun () ->
-               file
-                 (with_json
-                    {|{"w":{"dtype":"U8","dtype":"I8","shape":[1],"data_offsets":[0,1]}}|}
-                    "a") );
+               with_json
+                 {|{"w":{"dtype":"U8","dtype":"I8","shape":[1],"data_offsets":[0,1]}}|}
+                 "a" );
            ( "an empty name",
-             fun () -> file (raw_safetensors [ ("", "U8", [ 1 ], "a") ]) );
+             fun () -> raw_safetensors [ ("", "U8", [ 1 ], "a") ] );
            ( "an unknown dtype",
-             fun () ->
-               file (raw_safetensors [ ("w", "C128", [ 1 ], "abcdefgh") ]) );
+             fun () -> raw_safetensors [ ("w", "C128", [ 1 ], "abcdefgh") ] );
            ( "a size that is not the shape's",
-             fun () -> file (raw_safetensors [ ("w", "U16", [ 1 ], "a") ]) );
+             fun () -> raw_safetensors [ ("w", "U16", [ 1 ], "a") ] );
            ( "a negative extent",
-             fun () -> file (raw_safetensors [ ("w", "U8", [ -1 ], "") ]) );
+             fun () -> raw_safetensors [ ("w", "U8", [ -1 ], "") ] );
            ( "metadata that is not a string",
              fun () ->
-               file
-                 (with_json
-                    {|{"__metadata__":{"k":1},"w":{"dtype":"U8","shape":[1],"data_offsets":[0,1]}}|}
-                    "a") );
+               with_json
+                 {|{"__metadata__":{"k":1},"w":{"dtype":"U8","shape":[1],"data_offsets":[0,1]}}|}
+                 "a" );
            ( "entries that leave a gap",
              fun () ->
-               file
-                 (with_json
-                    {|{"a":{"dtype":"U8","shape":[2],"data_offsets":[0,2]},"b":{"dtype":"U8","shape":[1],"data_offsets":[3,4]}}|}
-                    "abcd") );
+               with_json
+                 {|{"a":{"dtype":"U8","shape":[2],"data_offsets":[0,2]},"b":{"dtype":"U8","shape":[1],"data_offsets":[3,4]}}|}
+                 "abcd" );
            ( "entries that overlap",
              fun () ->
-               file
-                 (with_json
-                    {|{"a":{"dtype":"U8","shape":[2],"data_offsets":[0,2]},"b":{"dtype":"U8","shape":[2],"data_offsets":[1,3]}}|}
-                    "abc") );
+               with_json
+                 {|{"a":{"dtype":"U8","shape":[2],"data_offsets":[0,2]},"b":{"dtype":"U8","shape":[2],"data_offsets":[1,3]}}|}
+                 "abc" );
            ( "an F4 entry of no whole byte",
-             fun () -> file (raw_safetensors [ ("w", "F4", [ 3 ], "ab") ]) );
+             fun () -> raw_safetensors [ ("w", "F4", [ 3 ], "ab") ] );
            ( "a shape whose product passes 2^53",
              fun () ->
-               file
-                 (raw_safetensors
-                    [ ("w", "U8", [ 4294967296; 4294967296 ], "") ]) );
-           ("a text file", fun () -> file "hello, nx\n");
-           ("an npy file", fun () -> file (read (fixture "version2.npy")));
+               raw_safetensors [ ("w", "U8", [ 4294967296; 4294967296 ], "") ]
+           );
+           ("a text file", fun () -> "hello, nx\n");
+           ("an npy file", fun () -> read (fixture "version2.npy"));
          ]
-         (fun (_, path) ->
-           let path = path () in
-           within_budget @@ fun () ->
-           fails ~path (fun () -> Nx_io_unix.load path Nx_io.Safetensors.decode);
-           fails ~path (fun () ->
-               Nx_io_unix.load path Nx_io.Safetensors.decode_metadata)));
+         (fun (name, make) ->
+           let bytes = make () in
+           rejects Nx_io.Safetensors.decode ~name bytes;
+           rejects Nx_io.Safetensors.decode_metadata ~name bytes));
     ]
 
 let metadata =
