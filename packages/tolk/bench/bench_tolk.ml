@@ -21,9 +21,10 @@
 
    [lorenz] runs the kernels of lorenz_simple's step (sofo-raven's tangent step)
    on the host where the hand-coded optimisations lost most to a beam search,
-   each compiled with the optimisations the search chose for it ([searched]) and
-   with the hand-coded ones ([heuristic]). No public call applies chosen
-   optimisations to a kernel, so these run through tolk's engine.
+   each compiled with the hand-coded ones ([heuristic]), and
+   r_128_16_3_4_4_3_3_400_400 also with the optimisations the search chose for
+   it ([searched]). No public call applies chosen optimisations to a kernel, so
+   these run through tolk's engine.
 
    [outputs] builds and schedules a program of 2000 outputs of one element,
    each reading an earlier one: its cost is linear in the outputs.
@@ -262,11 +263,15 @@ let lorenz =
       name
       (fun run -> run ())
   in
+  let cases kernel text =
+    let heuristic = case text true "heuristic" in
+    if kernel = "r_128_16_3_4_4_3_3_400_400" then
+      [ case text false "searched"; heuristic ]
+    else [ heuristic ]
+  in
   Thumper.group "lorenz"
     (List.map
-       (fun (kernel, text) ->
-         Thumper.group kernel
-           [ case text false "searched"; case text true "heuristic" ])
+       (fun (kernel, text) -> Thumper.group kernel (cases kernel text))
        Lorenz.all)
 
 (* Host kernels *)
