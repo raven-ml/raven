@@ -22,14 +22,20 @@ let library () = C.findlib ~extra_paths:cuda_targets "nvrtc" [ "nvrtc" ]
    ([compiler_cuda_worker.c]), each serving compiles in turn. *)
 let worker = Compiler_worker.v ~name:"nvrtc" Nvrtc_worker.program
 
+(* From version 12.4, NVRTC compiles faster without textures, surfaces and the
+   device runtime API, which [minimal] leaves out. *)
+let minimal_from = (12, 4)
+let minimal = [ "--minimal" ]
+
 (* The worker's request: whether to make PTX, the count then the options, the
-   version from which NVRTC is given the next options, the count then those,
-   NUL-terminated, then the source. From version 12.4, NVRTC compiles faster
-   without textures, surfaces and the device runtime API. *)
+   version from which NVRTC is given [minimal], its count and itself,
+   NUL-terminated, then the source. *)
 let request src ~ptx options =
+  let major, minor = minimal_from in
   Compiler_worker.request
     (((if ptx then "1" else "0") :: Compiler_worker.counted options)
-    @ ("12" :: "4" :: Compiler_worker.counted [ "--minimal" ]))
+    @ string_of_int major :: string_of_int minor
+      :: Compiler_worker.counted minimal)
     src
 
 (* The binary goes to a file of its own in the temporary directory, removed once
@@ -77,15 +83,20 @@ let nvrtc ?(ptx = true) ?(cache_key = "cuda") arch =
     | Ok lib -> lib
     | Error e -> raise (Renderer.Compiler.Compile_error e)
   in
-  (* NVRTC's library, whose version picks the options it is given beyond
-     [options], the worker that runs it, and whether it makes PTX, name a binary
-     with its source. *)
+  (* NVRTC's library, the worker that runs it, whether it makes PTX, the
+     options, and [minimal] with the version from which it is given name a
+     binary with its source. *)
   let table () =
+    let major, minor = minimal_from in
+    let gated =
+      Printf.sprintf "%d.%d %s" major minor (String.concat " " minimal)
+    in
     let identity =
       String.concat "\n"
         (C.identity nvrtc
-        :: Compiler_worker.digest worker
-        :: string_of_bool ptx :: options)
+         :: Compiler_worker.digest worker
+         :: string_of_bool ptx :: options
+        @ [ gated ])
     in
     Printf.sprintf "compile_%s_%s_%s" cache_key arch
       (Digest.to_hex (Digest.string identity))
