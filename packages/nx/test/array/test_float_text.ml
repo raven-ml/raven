@@ -195,16 +195,20 @@ let nearest f ~up ~down de guess =
   | Some x -> x
   | None -> failf "%s reads as no value next to %h" (text de) guess
 
-let short_decimal ~digits:p ~low ~high =
-  let open Gen in
-  let rec pow10 k = if k = 0 then 1 else 10 * pow10 (k - 1) in
-  let+ m = int_range 1 (pow10 p - 1) and+ j = int_range low high in
+let rec pow10 k = if k = 0 then 1 else 10 * pow10 (k - 1)
+
+let decimal m j =
   let s = string_of_int m in
   let k = ref (String.length s) in
   while s.[!k - 1] = '0' do
     decr k
   done;
   (String.sub s 0 !k, j + String.length s - !k)
+
+let short_decimal ~digits:p ~low ~high =
+  let open Gen in
+  let+ m = int_range 1 (pow10 p - 1) and+ j = int_range low high in
+  decimal m j
 
 let nearest64 de =
   nearest F.binary64 ~up:Float.succ ~down:Float.pred de
@@ -278,6 +282,36 @@ let midpoints =
   Gen.map
     (fun k -> Float.of_int ((2 * k) + 1) /. 8.)
     (Gen.int_range (-40_000) 39_999)
+
+(* The double nearest [(m + 0.5) 10^e] lies between [m] and [m + 1] on that grid
+   for [m] of at most 15 digits. At 17 digits it can round back to the midpoint,
+   so rounding that text again can pick the wrong side. *)
+let test_near_ties =
+  let input =
+    let open Gen in
+    let* n = int_range 1 15 in
+    let+ m = int_range (pow10 (n - 1)) (pow10 n - 1)
+    and+ e = int_range (-299) 291
+    and+ neg = bool in
+    (m, e, neg)
+  in
+  prop "rounds once even near a tie" ~count:1000 input (fun (m, e, neg) ->
+      let n = String.length (string_of_int m) in
+      let mid = (10 * m) + 5 in
+      let tie = (string_of_int mid, e - 1) in
+      let x = nearest64 tie in
+      let x = if neg then -.x else x in
+      let side = R.compare tie x in
+      let up = side < 0 || (side = 0 && m mod 2 = 1) in
+      (* Half a unit on either side of the midpoint at 17 digits. *)
+      let v = mid * pow10 (17 - n) and k = e + n - 18 in
+      cover "rounding through 17 digits would change the result"
+        (up <> (m mod 2 = 1)
+        && R.compare (string_of_int (v - 5), k) x < 0
+        && R.compare (string_of_int (v + 5), k) x > 0);
+      let want = decimal (if up then m + 1 else m) e in
+      equal ~msg:"significant" digits want (F.significant n x);
+      equal ~msg:"decimals" digits want (F.decimals (-e) x))
 
 (* Places past 40, which reach the end of long expansions. *)
 let places = Gen.int_range 41 1100
@@ -441,6 +475,9 @@ let significant_rows =
   [
     (3, 135.5625, `Digits ("136", 0));
     (2, 0.125, `Digits ("12", -2));
+    (6, 1e16, `Digits ("1", 16));
+    (1, 0., `Digits ("0", 0));
+    (1, -0., `Digits ("0", 0));
     ( max_int,
       0.005,
       `Digits ("5000000000000000104083408558608425664715468883514404296875", -60)
@@ -461,6 +498,8 @@ let decimals_rows =
     (2, 0.125, ("12", -2));
     (0, 0.5, ("0", 0));
     (0, 1.5, ("2", 0));
+    (0, 2.5, ("2", 0));
+    (6, 5e-324, ("0", 0));
     (-2, 1250., ("12", 2));
     (2, -0.001, ("0", 0));
     (max_int, 1.5, ("15", -1));
@@ -545,9 +584,11 @@ let tests =
         test_significant;
         cases "states the interface's values" ~id:row_id significant_rows
           test_significant_row;
-        cases "raises for fewer than one digit" ~id:string_of_int [ 0; -1 ]
-          (fun n -> raises_match Exn.invalid_arg (fun () -> F.significant n 1.));
+        cases "raises for fewer than one digit" ~id:string_of_int
+          [ 0; -1; min_int ] (fun n ->
+            raises_match Exn.invalid_arg (fun () -> F.significant n 1.));
       ];
+    test_near_ties;
     group "decimals"
       [
         test_decimals;
