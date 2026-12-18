@@ -232,7 +232,7 @@ let offline_miss () =
   curl_never_ran log
 
 let no_curl () =
-  setenv "PATH" (Some (temp_dir ()));
+  setenv "PATH" None;
   let cache_dir = temp_dir () in
   raises_match
     (fun e -> Exn.failure e)
@@ -481,16 +481,20 @@ let ref_pins () =
     (fetched log)
 
 (* Resolved once, a name is kept as its ref, which offline calls read. *)
-let resolves_once () =
+let resolves_once (revision, segment) =
   let log = curl_stand_in () in
-  let cache_dir = temp_dir () in
-  equal ~msg:"online" string commit (Hf.resolve_revision ~cache_dir "acme/tiny");
-  equal ~msg:"again" string commit (Hf.resolve_revision ~cache_dir "acme/tiny");
-  equal ~msg:"offline" string commit
-    (Hf.resolve_revision ~cache_dir ~offline:true "acme/tiny");
-  equal ~msg:"the ref" string commit
-    (read (ref_file ~cache_dir ~repo_id:"acme/tiny" "main"));
-  equal ~msg:"fetched" (list string) [ api "main" ] (fetched log)
+  let cache_dir = temp_dir () and repo_id = "acme/tiny" in
+  let resolve offline =
+    Hf.resolve_revision ~cache_dir ~revision ~offline repo_id
+  in
+  equal ~msg:"online" string commit (resolve false);
+  equal ~msg:"again" string commit (resolve false);
+  equal ~msg:"offline" string commit (resolve true);
+  let file = ref_file ~cache_dir ~repo_id segment in
+  equal ~msg:"the refs" (list string) [ segment ]
+    (listing (Filename.dirname file));
+  equal ~msg:"the ref" string commit (read file);
+  equal ~msg:"fetched" (list string) [ api segment ] (fetched log)
 
 let resolves_commit () =
   let log = curl_stand_in () in
@@ -500,22 +504,16 @@ let resolves_commit () =
   curl_never_ran log;
   equal ~msg:"files made" (list string) [] (listing cache_dir)
 
-(* [s] with each [%XX] read as the byte it writes in hexadecimal. *)
-let percent_decode s =
-  let b = Buffer.create (String.length s) in
-  let rec go i =
-    if i >= String.length s then Buffer.contents b
-    else if s.[i] = '%' && i + 2 < String.length s then begin
-      Buffer.add_char b
-        (Char.chr (int_of_string ("0x" ^ String.sub s (i + 1) 2)));
-      go (i + 3)
-    end
-    else begin
-      Buffer.add_char b s.[i];
-      go (i + 1)
-    end
+(* The bytes that may stand for themselves in a ref. *)
+let encoded name =
+  let literal =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_~"
   in
-  go 0
+  String.concat ""
+    (List.init (String.length name) (fun i ->
+         let c = name.[i] in
+         if String.contains literal c || (i > 0 && c = '.') then String.make 1 c
+         else Printf.sprintf "%%%02X" (Char.code c)))
 
 (* Names of any bytes, a slash, a dot and a percent sign often among them. *)
 let names =
@@ -523,28 +521,24 @@ let names =
   Gen.string_of ~size:(Gen.int_range 1 8)
     (Gen.frequency [ (1, Gen.char); (1, marked) ])
 
-(* A name is one path segment of the API's URL and the one file of its ref,
-   either of which decodes to the name. *)
+(* With curl absent the failed request names its URL. Seed the corresponding ref
+   to check the reverse lookup without launching a process per name. *)
 let escapes_name name =
   cover "a slash" (String.contains name '/');
   cover "a leading dot" (name.[0] = '.');
-  let log = curl_stand_in () in
-  let cache_dir = temp_dir () in
-  equal ~msg:"online" string commit
-    (Hf.resolve_revision ~cache_dir ~revision:name "acme/tiny");
-  let prefix = api "" in
-  let segment =
-    match fetched log with
-    | [ url ] when String.starts_with ~prefix url ->
-        String.sub url (String.length prefix)
-          (String.length url - String.length prefix)
-    | urls -> failf "fetched %s" (String.concat " " urls)
-  in
-  equal ~msg:"the URL's segment, decoded" string name (percent_decode segment);
-  equal ~msg:"the refs" (list string) [ segment ]
-    (listing (Filename.dirname (ref_file ~cache_dir ~repo_id:"acme/tiny" "x")));
+  (* Keep generated file names clear of Windows device names and trailing
+     dots. *)
+  let revision = if Sys.win32 then "." ^ name ^ "/" else name in
+  let segment = encoded revision in
+  let cache_dir = temp_dir () and repo_id = "acme/tiny" in
+  setenv "PATH" None;
+  setenv "HF_TOKEN" None;
+  raises_match
+    (Exn.failure ~sub:(api segment))
+    (fun () -> Hf.resolve_revision ~cache_dir ~revision repo_id);
+  seed_ref ~cache_dir ~repo_id ~name:segment commit;
   equal ~msg:"offline" string commit
-    (Hf.resolve_revision ~cache_dir ~offline:true ~revision:name "acme/tiny")
+    (Hf.resolve_revision ~cache_dir ~offline:true ~revision repo_id)
 
 (* Another process publishes the name's ref while this one asks the Hub: the
    first ref wins, and the name's files come from its commit. *)
@@ -1560,14 +1554,19 @@ let () =
            ];
          group "resolve_revision"
            [
-             test "is a name's commit, asked for once and kept as its ref"
+             cases "is a name's commit, asked for once and kept as its ref"
+               ~id:snd
+               [
+                 ("main", "main");
+                 ("refs/pr/1", "refs%2Fpr%2F1");
+                 (".", "%2E");
+                 ("..", "%2E.");
+                 (".v1.0-_~% ?\000\255", "%2Ev1.0-_~%25%20%3F%00%FF");
+               ]
                resolves_once;
              test "is a commit itself, with no request and no file"
                resolves_commit;
-             prop
-               "writes a name as one segment of the URL and the ref, which \
-                decode to it"
-               ~examples:[ "main"; "refs/pr/1"; ".."; "." ]
+             prop "escapes the same bytes in the API URL and the offline ref"
                names escapes_name;
              test "keeps the first ref published for a name" first_ref_wins;
              test "raises Failure offline on a name with no ref"

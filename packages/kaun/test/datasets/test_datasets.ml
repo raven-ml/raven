@@ -21,7 +21,7 @@ let dataset_dir root name =
 let fresh_root () =
   let root = temp_dir () in
   setenv "RAVEN_CACHE_ROOT" (Some root);
-  setenv "PATH" (Some (temp_dir ()));
+  setenv "PATH" None;
   root
 
 (* MNIST *)
