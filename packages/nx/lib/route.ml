@@ -278,41 +278,33 @@ let folds rule i rank =
              | Becomes _ | Whole | Regroups _ -> false)
            (List.init rank Fun.id))
 
-(* Whether an axis [rule] folds of an operand of [shapes] has no element,
-   but an indexed one: over a target of no element along it, an [Add]'s
-   updates still fold, their positions all outside. *)
-let folds_empty rule shapes =
-  let indexed i a =
-    match rule with
-    | Axes t -> (
-        match t.(i).(a) with
-        | Indexed _ -> true
-        | Becomes _ | Whole | Reduced _ | Blocks _ | Scanned _ | Regroups _ ->
-            false)
-    | Elementwise -> false
+(* The union [u] without the cuts of the factors of no element: an operand that
+   holds one holds every window, and no device folds a term of it. *)
+let unfolded rule shapes u =
+  let empty a' =
+    is_factor a'
+    && Array.exists Fun.id
+         (Array.mapi
+            (fun i s ->
+              Array.exists Fun.id
+                (Array.mapi
+                   (fun a d -> d = 0 && lands rule i s a 1 = Some a')
+                   s))
+            shapes)
   in
-  Array.exists Fun.id
-    (Array.mapi
-       (fun i s ->
-         Array.exists
-           (fun a -> s.(a) = 0 && not (indexed i a))
-           (folds rule i (Array.length s)))
-       shapes)
+  Devices.filter_map (fun a _ -> if empty a then None else Some a) u
 
 (* How the devices compute over operands of [shapes] read at [operands]: by
-   partials where one is read cut along an axis [rule] folds, each such axis
-   holding elements, since the window law fails there; by windows
-   otherwise. *)
+   partials where one that holds elements is read cut along an axis [rule]
+   folds, since the window law fails there; by windows otherwise. An operand of
+   no element holds every window, and no device folds a term of it. *)
 let computed rule shapes operands =
   let cut i p =
-    let axes = folds rule i (Array.length shapes.(i)) in
-    Array.exists (fun a -> Devices.tiles p a > 1) axes
+    let s = shapes.(i) in
+    let axes = folds rule i (Array.length s) in
+    (not (Array.mem 0 s)) && Array.exists (fun a -> Devices.tiles p a > 1) axes
   in
-  if
-    Array.exists Fun.id (Array.mapi cut operands)
-    && not (folds_empty rule shapes)
-  then Partials
-  else Windows
+  if Array.exists Fun.id (Array.mapi cut operands) then Partials else Windows
 
 (* The union [u] without its factors' cuts: where the results lie, the mesh axes
    that cut a factor holding copies. *)
@@ -405,8 +397,10 @@ let attempt ~by ~named ~terms ~addend rule ps shapes order =
       (List.tl order)
   in
   let u = aligned rule shapes u in
-  (* A folded axis of no element is read whole: no device folds a term. *)
-  let u = if folds_empty rule shapes then results u else u in
+  (* A factor of no element is read whole. *)
+  let u =
+    match terms with Sums -> u | Closes | Keeps -> unfolded rule shapes u
+  in
   (* Results that are no sum take the groups of a sum added to them: they join
      it on each group's first device. *)
   let r = summed_results terms u in

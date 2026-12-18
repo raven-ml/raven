@@ -237,12 +237,11 @@ type compute =
       (** Each device computes its window of the results over its operands'
           windows ({!window}), under the window law. *)
   | Partials
-      (** An operand is read cut along an axis the operation reduces, scans
-          or writes at positions, each such axis holding elements: the
-          devices that hold one window of the results compute it from
-          partial results over the terms each holds, or, for a scatter, each
-          device its own window from the updates whose positions fall in it
-          ({!Partial}). *)
+      (** An operand that holds elements is read cut along an axis the operation
+          reduces, scans or writes at positions: the devices that hold one
+          window of the results compute it from partial results over the terms
+          each holds, or, for a scatter, each device its own window from the
+          updates whose positions fall in it ({!Partial}). *)
 
 (** The type for what an operation makes of operands that are sums
     ({!Devices.partial}). *)
@@ -309,10 +308,10 @@ val route :
     at one placement are read there and their results lie there, where it cuts
     no axis or [r] is [Elementwise]. A route reads an operand at a placement
     other than its own only through views of its arrays, or, for its positions,
-    by moving them there ({!gathers}). An axis that [r] reduces and that has no
-    element is read whole by every operand; one it scans keeps its cut, and the
-    devices compute by windows; one it indexes keeps its cut, and every other
-    axis keeps its own.
+    by moving them there ({!gathers}). A factor of no element is read whole by
+    every operand, each of which holds all of it, unless [terms] is [Sums], which
+    keeps its cut: the results are then a sum over the mesh axes that cut it,
+    of terms that hold no product. Every other cut is kept.
 
     The placements [ps] are over one set, as their operation's brand has them,
     and each fits its shape ({!Devices.check_rank}).

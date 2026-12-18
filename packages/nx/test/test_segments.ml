@@ -1627,6 +1627,44 @@ let test_matmul_cut () =
       ("w cut along its matrices and inputs over a mesh, summed", "a", "b");
       ("w cut along its inputs and matrices over a mesh, summed", "b", "a");
     ];
+  (* No matrices, [x] and [w] cut along their inputs: no id names a matrix, so
+     each row is its init or zero, kept or summed. *)
+  let none = { biased with e = 0; ws = [||] } in
+  let bare = { none with init = None } in
+  let inputs =
+    {
+      put =
+        (fun role x ->
+          match role with
+          | Mx | Mw -> Nx.place (S2.split ~axis:1) x
+          | Mids | Minit -> Nx.place S2.on x);
+    }
+  in
+  List.iter
+    (fun (case, sum, c) ->
+      let msg = "no matrices, x and w cut along their inputs" ^ case in
+      equal ~msg (array float_exact) (matmul_reference c)
+        (matmul_at ~sum inputs c))
+    [
+      ("", false, bare);
+      (", summed", true, bare);
+      (", from an init", false, none);
+      (", from an init, summed", true, none);
+    ];
+  (* Asked for its sum, a product is a sum over the devices that cut an axis it
+     sums, whether that axis or the matrices hold elements or not. *)
+  let summed msg ~e ~k ~w_at ~x_at =
+    let x = Nx.place x_at (Nx.ones Nx.float32 [| 2; k |]) in
+    let w = Nx.place w_at (Nx.ones Nx.float32 [| e; k; 3 |]) in
+    let ids = Nx.place S2.on (Nx.zeros Nx.int64 [| 2 |]) in
+    let p = Nx.placement (Nx.matmul_segments ~sum:true ids x w) in
+    not_equal ~msg (placement ()) (Nx.Placement.closed p) p
+  in
+  let k_cut = S2.split ~axis:1 and e_cut = S2.split ~axis:0 in
+  summed "inputs cut" ~e:2 ~k:4 ~w_at:k_cut ~x_at:k_cut;
+  summed "no inputs, cut" ~e:2 ~k:0 ~w_at:k_cut ~x_at:k_cut;
+  summed "matrices cut" ~e:2 ~k:4 ~w_at:e_cut ~x_at:S2.on;
+  summed "no matrices, cut" ~e:0 ~k:4 ~w_at:e_cut ~x_at:S2.on;
   (* An [x] that is a sum makes the result one, each device contracting its own
      term of [x]: of the terms that hold a row's matrix, the first alone adds
      the init. *)

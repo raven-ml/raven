@@ -433,8 +433,9 @@ let renumber eng ~by ~(origin : Prim.origin) axes (w : M.range array) whole pos
    device computes its part of the results: [result] with the mesh axes that cut
    the leading axes moved to an axis the result keeps whole, where it has one of
    at least a group's devices. [held] is, for each cut folded axis in order, the
-   number of its tiles that hold terms, which come first: the route computes by
-   partials only where every folded axis has elements ({!Route.computed}). *)
+   number of its tiles that hold terms, which come first. The route computes by
+   partials only where an operand that holds elements is read cut along a folded
+   axis, so some tile holds terms. *)
 type closing = {
   result : unit Devices.placement;
   stacked : unit Devices.placement;
