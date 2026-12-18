@@ -5,28 +5,8 @@
 
 open Windtrap
 open Kaun
+open Float_tensor
 
-type dtype = Dtype : (float, 'b) Nx.dtype -> dtype
-
-let dtypes =
-  Nx.
-    [
-      Dtype float64;
-      Dtype float32;
-      Dtype float16;
-      Dtype bfloat16;
-      Dtype float8_e4m3fn;
-      Dtype float8_e5m2;
-      Dtype float4_e2m1fn;
-    ]
-
-let dtype_name (Dtype dt) = Nx.Dtype.name dt
-let floats t = Nx.to_array (Nx.cast Nx.float64 t)
-let of_floats dt shape xs = Nx.cast dt (Nx.create Nx.float64 shape xs)
-
-(* A tensor as its shape and its elements' bits. *)
-let value = pair (array int) (array float_exact)
-let value_of t = (Nx.shape t, floats t)
 let linear64 = Nx.Ptree.instantiate (module Linear)
 let grads_ok = function Ok () -> () | Error m -> fail m
 
@@ -41,10 +21,6 @@ let two =
           (fun n -> Result.get_ok (Rig.software n))
           [ "kaun-linear-0"; "kaun-linear-1" ]))
 
-(* A witness for placements of one set: each set has its own brand. *)
-let placement () =
-  Testable.make ~pp:Nx.Placement.pp ~equal:(fun a b -> Nx.Placement.equal a b)
-
 (* An initializer that records the fans it is applied with. *)
 let recording fans key ~fan_in ~fan_out dt shape =
   fans := (fan_in, fan_out) :: !fans;
@@ -53,14 +29,14 @@ let recording fans key ~fan_in ~fan_out dt shape =
 (* A layer and an input whose terms are [± m 2^e], [m] 1 or 3, [|e| <= 3] (1 at
    float4, 10 at float64), each representable in the case's dtype, and now and
    then NaN, an infinity or [-0.]. float8_e4m3fn has no infinity and float4
-   neither infinity nor NaN: there a special term is what [Nx.cast] makes of it,
-   and the reference reads the cast elements back. A product needs at most 4
-   bits and the exact sum at most 18 bits (products from 2^-6 to 576, six
-   terms), 47 at float64: float64 holds every sum exactly and float32 often
-   cannot, as float16, bfloat16, float8 and float4 often cannot hold theirs. *)
+   neither infinity nor NaN. The reference reads the stored elements back from
+   [Nx.create]. A product needs at most 4 bits and the exact sum at most 18 bits
+   (products from 2^-6 to 576, six terms), 47 at float64: float64 holds every
+   sum exactly and float32 often cannot, as float16, bfloat16, float8 and float4
+   often cannot hold theirs. *)
 
 type case = {
-  dtype : dtype;
+  dtype : D.any_float;
   batch : int array;
   inputs : int;
   outputs : int;
@@ -82,7 +58,7 @@ let pp_case ppf c =
        (fun ppf b -> Format.fprintf ppf "[%a]" pp_floats b))
     c.b
 
-let term (Dtype dt) =
+let term (D.Any_float dt) =
   let open Gen in
   let widest =
     if Nx.Dtype.equal dt Nx.float4_e2m1fn then 1
@@ -126,17 +102,17 @@ let case =
 
 let layer_of dt c =
   {
-    Linear.w = of_floats dt [| c.outputs; c.inputs |] c.w;
-    b = Option.map (of_floats dt [| c.outputs |]) c.b;
+    Linear.w = Nx.create dt [| c.outputs; c.inputs |] c.w;
+    b = Option.map (Nx.create dt [| c.outputs |]) c.b;
   }
 
-let input_of dt c = of_floats dt (Array.append c.batch [| c.inputs |]) c.x
+let input_of dt c = Nx.create dt (Array.append c.batch [| c.inputs |]) c.x
 
 (* [b + Σ x w] in float64 over the elements of [p] and [x], exact on the case's
    terms. As [Nx.contract] states, the products sum from [+0] and [b] is added
    to their sum, so [b = -0.] over products of [-0.] gives [+0.]. *)
 let exact_sums p x =
-  let w = floats p.Linear.w and x = floats x in
+  let w = Nx.to_array p.Linear.w and x = Nx.to_array x in
   let outputs, inputs = Nx.(dim 0 p.w, dim 1 p.w) in
   let rows = Array.length x / inputs in
   Array.init (rows * outputs) (fun k ->
@@ -145,7 +121,7 @@ let exact_sums p x =
       for i = 0 to inputs - 1 do
         s := !s +. (x.((r * inputs) + i) *. w.((o * inputs) + i))
       done;
-      match p.b with Some b -> !s +. (floats b).(o) | None -> !s)
+      match p.b with Some b -> !s +. (Nx.to_array b).(o) | None -> !s)
 
 (* The sum [1 + 2^-p + 2^-(p+1)]. At a dtype whose ulp at 1 is [2^-(p-1)],
    rounded per step, [1 + 2^-p] ties to even, [1], and adding [2^-(p+1)] rounds
@@ -165,13 +141,13 @@ let one_plus_tie dtype ~p =
 let apply_examples =
   [
     (* 0eeac2d1b8 *)
-    one_plus_tie (Dtype Nx.bfloat16) ~p:8;
-    one_plus_tie (Dtype Nx.float16) ~p:11;
-    one_plus_tie (Dtype Nx.float8_e4m3fn) ~p:4;
-    one_plus_tie (Dtype Nx.float8_e5m2) ~p:3;
+    one_plus_tie (D.Any_float Nx.bfloat16) ~p:8;
+    one_plus_tie (D.Any_float Nx.float16) ~p:11;
+    one_plus_tie (D.Any_float Nx.float8_e4m3fn) ~p:4;
+    one_plus_tie (D.Any_float Nx.float8_e5m2) ~p:3;
     (* [b = -0.] added to a sum of [-0.] from [+0]: [+0.]. *)
     {
-      dtype = Dtype Nx.float64;
+      dtype = D.Any_float Nx.float64;
       batch = [| 1 |];
       inputs = 1;
       outputs = 1;
@@ -180,11 +156,11 @@ let apply_examples =
       b = Some [| -0. |];
     };
     (* A sum float64 holds and float32 does not. *)
-    one_plus_tie (Dtype Nx.float64) ~p:30;
+    one_plus_tie (D.Any_float Nx.float64) ~p:30;
     (* At float4, per step 4 + 1 ties to 4 and 4 + 0.5 rounds to 4; once, 5.5
        rounds to 6. *)
     {
-      dtype = Dtype Nx.float4_e2m1fn;
+      dtype = D.Any_float Nx.float4_e2m1fn;
       batch = [| 1 |];
       inputs = 2;
       outputs = 1;
@@ -194,7 +170,7 @@ let apply_examples =
     };
     (* [x @ wᵀ + b], [w] a row per output. *)
     {
-      dtype = Dtype Nx.float32;
+      dtype = D.Any_float Nx.float32;
       batch = [| 2 |];
       inputs = 2;
       outputs = 2;
@@ -205,10 +181,10 @@ let apply_examples =
   ]
 
 let law_rounded_once c =
-  let (Dtype dt) = c.dtype in
+  let (D.Any_float dt) = c.dtype in
   let p = layer_of dt c and x = input_of dt c in
   let sums = exact_sums p x in
-  let expected = of_floats dt (Array.append c.batch [| c.outputs |]) sums in
+  let expected = Nx.create dt (Array.append c.batch [| c.outputs |]) sums in
   let special v = Float.is_nan v || Float.abs v = infinity in
   List.iter (fun d -> cover ("at " ^ dtype_name d) (d == c.dtype)) dtypes;
   cover "x is 1-d" (Array.length c.batch = 0);
@@ -232,7 +208,9 @@ let law_rounded_once c =
   cover "one output" (c.outputs = 1);
   cover "no bias" (c.b = None);
   cover "the exact sum is not representable in the dtype"
-    (Array.exists2 (fun s r -> not (Float.equal s r)) sums (floats expected));
+    (Array.exists2
+       (fun s r -> not (Float.equal s r))
+       sums (Nx.to_array expected));
   equal value (value_of expected) (value_of (Linear.apply p x))
 
 (* Over the two devices: a layer of 4 inputs and 4 outputs with a bias, and an
@@ -265,7 +243,7 @@ let cut =
    bounds and does not make exact, so those dtypes are not drawn. *)
 let law_sum_cut (cut, c) =
   let (module Two) = Lazy.force two in
-  let (Dtype dt) = c.dtype in
+  let (D.Any_float dt) = c.dtype in
   let p = layer_of dt c and x = input_of dt c in
   let summed = Two.split ~axis:1 in
   let w_at, x_at =
@@ -285,12 +263,12 @@ let law_sum_cut (cut, c) =
   cover "the result is the devices' terms"
     (not (Nx.Placement.equal (Nx.Placement.closed at) at));
   equal value
-    (value_of (of_floats dt [| 3; 4 |] (exact_sums p x)))
+    (value_of (Nx.create dt [| 3; 4 |] (exact_sums p x)))
     (value_of (Nx.place (Nx.Placement.closed at) y))
 
 let law_sum_uncut c =
   let (module Two) = Lazy.force two in
-  let (Dtype dt) = c.dtype in
+  let (D.Any_float dt) = c.dtype in
   let p = layer_of dt c and x = input_of dt c in
   let outputs = Two.split ~axis:0 in
   let placed =
@@ -367,8 +345,8 @@ let test_placed_key () =
     Linear.init ~key:(Nx.Rng.place Two.on key) ~inputs:3 ~outputs:2
   in
   equal (placement ()) Two.on (Nx.placement placed.w);
-  equal ~msg:"the values the host key draws" (array float_exact) (floats host.w)
-    (floats placed.w)
+  equal ~msg:"the values the host key draws" (array float_exact)
+    (Nx.to_array host.w) (Nx.to_array placed.w)
 
 let test_make_refuses =
   cases ~id:fst "raises if inputs or outputs is not positive"
@@ -422,7 +400,7 @@ let lies_name = function
    dtype has: float8_e4m3fn has no infinity and float4_e2m1fn neither infinity
    nor NaN. A [-0.] would test nothing, since the sums start from [+0]. *)
 type product = {
-  dtype : dtype;
+  dtype : D.any_float;
   lies : lies;
   lead : int array;
   inputs : int;
@@ -528,7 +506,7 @@ let product_examples =
   List.map
     (fun inputs ->
       {
-        dtype = Dtype Nx.float32;
+        dtype = D.Any_float Nx.float32;
         lies = Host;
         lead = [| 8 |];
         inputs;
@@ -563,7 +541,7 @@ let bounds =
    bits at every dtype, wherever [w] lies, in each order nx.cpu sums in. A
    model's head tied to its token table is this layer over the table. *)
 let law_transpose_product c =
-  let (Dtype dt) = c.dtype in
+  let (D.Any_float dt) = c.dtype in
   let rows = positions c in
   let ks = kernels c in
   let some p = List.exists p ks in
@@ -599,9 +577,9 @@ let law_transpose_product c =
   let format = Nx.Dtype.float_format dt in
   if c.special && format.nans then plant st x [ nan ];
   if c.special && format.infinities then plant st w [ infinity; neg_infinity ];
-  let x = of_floats dt (Array.append c.lead [| c.inputs |]) x
-  and w = of_floats dt [| c.outputs; c.inputs |] w in
-  let holds p t = Array.exists p (floats t) in
+  let x = Nx.create dt (Array.append c.lead [| c.inputs |]) x
+  and w = Nx.create dt [| c.outputs; c.inputs |] w in
+  let holds p t = Array.exists p (Nx.to_array t) in
   cover "x holds a NaN" (holds Float.is_nan x);
   cover "w holds an infinity of each sign, and x a position"
     (rows > 0
@@ -735,7 +713,7 @@ let () =
              prop
                "with ~sum:true, where devices cut the summed axis, the closed \
                 result is b + Σ x w, the shift added once"
-               (Gen.pair cut (device_case Nx.[ Dtype float64; Dtype float32 ]))
+               (Gen.pair cut (device_case wide))
                law_sum_cut;
              prop
                "with ~sum:true, where no device cuts the summed axis, the \

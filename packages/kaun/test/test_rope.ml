@@ -5,24 +5,7 @@
 
 open Windtrap
 open Kaun
-
-type dtype = Dtype : (float, 'b) Nx.dtype -> dtype
-
-let dtypes =
-  [
-    Dtype Nx.float64;
-    Dtype Nx.float32;
-    Dtype Nx.float16;
-    Dtype Nx.bfloat16;
-    Dtype Nx.float8_e4m3fn;
-    Dtype Nx.float8_e5m2;
-    Dtype Nx.float4_e2m1fn;
-  ]
-
-let each_dtype f =
-  List.iter (function Dtype dt -> f (Nx.Dtype.name dt) (Dtype dt)) dtypes
-
-let values x = Nx.to_array (Nx.cast Nx.float64 x)
+open Float_tensor
 
 let pos_of rows =
   let batch = Array.length rows and seq = Array.length rows.(0) in
@@ -138,7 +121,7 @@ let angles_rounded_once () =
   let a = 100003. *. 0.1 in
   equal (array float_exact)
     [| round32 (cos a); round32 (sin a) |]
-    (values (Rope.apply t ~pos:(pos_of [| [| 100003 |] |]) x))
+    (Nx.to_array (Rope.apply t ~pos:(pos_of [| [| 100003 |] |]) x))
 
 let of_frequencies_refuses =
   cases
@@ -334,7 +317,7 @@ let yarn_rotation () =
   equal
     (array (float 5e-5))
     (Array.map (fun v -> v /. concentration) reference)
-    (values y)
+    (Nx.to_array y)
 
 (* The .mli's formula in float64 on the standard frequencies of a head of 8 at
    theta 10000 and factor 4 over 4096 positions:
@@ -417,11 +400,11 @@ let place_whole () =
       (Rope.place (Two.split ~axis:0) t)
       ~pos:(Nx.place Two.on pos) (Nx.place Two.on x)
   in
-  let placement = Testable.make ~pp:Nx.Placement.pp ~equal:Nx.Placement.equal in
+  let placement = placement () in
   equal
     (pair placement (array float_exact))
-    (Two.on, values (Rope.apply t ~pos x))
-    (Nx.placement y, values y)
+    (Two.on, Nx.to_array (Rope.apply t ~pos x))
+    (Nx.placement y, Nx.to_array y)
 
 (* frequencies *)
 
@@ -574,11 +557,11 @@ let rotates =
       let pos =
         Nx.create Nx.int64 [| (if r.shared then 1 else r.batch); r.seq |] r.pos
       in
-      each_dtype (fun msg (Dtype dt) ->
-          let x = Nx.cast dt (Nx.create Nx.float64 shape r.xs) in
+      each_dtype dtypes (fun msg (D.Any_float dt) ->
+          let x = Nx.create dt shape r.xs in
           equal ~msg (array float_exact)
-            (rotation dt r ~xs:(values x))
-            (values (Rope.apply t ~pos x))))
+            (rotation dt r ~xs:(Nx.to_array x))
+            (Nx.to_array (Rope.apply t ~pos x))))
 
 (* Signed zeros compare as zero: [x(i) cos 0 - x(i + h) sin 0] is [+0.] at [x(i)
    = -0.] when [x(i + h)] is negative. *)
@@ -598,12 +581,12 @@ let position_zero =
       cover "a signed zero" (Array.exists (fun v -> 1. /. v < 0. && v = 0.) xs);
       let t = Rope.make ~head_dim:(2 * h) ~context:1 () in
       let zero v = v +. 0. in
-      each_dtype (fun msg (Dtype dt) ->
-          let x = Nx.cast dt (Nx.create Nx.float64 [| 1; 1; 2; 2 * h |] xs) in
+      each_dtype dtypes (fun msg (D.Any_float dt) ->
+          let x = Nx.create dt [| 1; 1; 2; 2 * h |] xs in
           let y = Rope.apply t ~pos:(pos_of [| [| 0; 0 |] |]) x in
           equal ~msg (array float_exact)
-            (Array.map zero (values x))
-            (Array.map zero (values y))))
+            (Array.map zero (Nx.to_array x))
+            (Array.map zero (Nx.to_array y))))
 
 (* One program, the positions its input. *)
 let outside_context =
@@ -647,15 +630,15 @@ let outside_context =
           seq = 5;
           shared = false;
           pos = row;
-          xs = values x;
+          xs = Nx.to_array x;
         }
       in
       let pos = Nx.create Nx.int64 [| 1; 5 |] row in
       let expected = rotation Nx.float32 r ~xs:r.xs in
       equal ~msg:"eagerly" (array float_exact) expected
-        (values (Rope.apply t ~pos x));
+        (Nx.to_array (Rope.apply t ~pos x));
       equal ~msg:"under Rune.jit" (array float_exact) expected
-        (values (compiled pos)))
+        (Nx.to_array (compiled pos)))
 
 let gradients () =
   let t = Rope.make ~head_dim:4 ~context:10 () in

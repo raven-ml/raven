@@ -5,28 +5,8 @@
 
 open Windtrap
 open Kaun
+open Float_tensor
 
-type dtype = Dtype : (float, 'b) Nx.dtype -> dtype
-
-let dtypes =
-  Nx.
-    [
-      Dtype float64;
-      Dtype float32;
-      Dtype float16;
-      Dtype bfloat16;
-      Dtype float8_e4m3fn;
-      Dtype float8_e5m2;
-      Dtype float4_e2m1fn;
-    ]
-
-let dtype_name (Dtype dt) = Nx.Dtype.name dt
-let floats t = Nx.to_array (Nx.cast Nx.float64 t)
-let of_floats dt shape xs = Nx.cast dt (Nx.create Nx.float64 shape xs)
-
-(* A tensor as its shape and its elements' bits. *)
-let value = pair (array int) (array float_exact)
-let value_of t = (Nx.shape t, floats t)
 let embedding64 = Nx.Ptree.instantiate (module Embedding)
 
 (* Two software devices, minted when a test first needs them. *)
@@ -36,10 +16,6 @@ let two =
        (List.map
           (fun n -> Result.get_ok (Rig.software n))
           [ "kaun-embedding-0"; "kaun-embedding-1" ]))
-
-(* A witness for placements of one set: each set has its own brand. *)
-let placement () =
-  Testable.make ~pp:Nx.Placement.pp ~equal:(fun a b -> Nx.Placement.equal a b)
 
 (* An initializer that records the fans it is applied with. *)
 let recording fans key ~fan_in ~fan_out dt shape =
@@ -67,7 +43,7 @@ let out_of_range ~vocab ids =
 (* A table at one of [dtypes] and ids of rank 0 to 3. *)
 
 type case = {
-  dtype : dtype;
+  dtype : D.any_float;
   vocab : int;
   dim : int;
   table : float array;
@@ -101,7 +77,7 @@ let case =
 (* Rows 0 to 3 of [[3i; 3i + 1; 3i + 2]]. *)
 let rows_4x3 ids =
   {
-    dtype = Dtype Nx.float32;
+    dtype = D.Any_float Nx.float32;
     vocab = 4;
     dim = 3;
     table = Array.init 12 float_of_int;
@@ -119,8 +95,8 @@ let apply_examples =
   ]
 
 let law_gathers c =
-  let (Dtype dt) = c.dtype in
-  let table = of_floats dt [| c.vocab; c.dim |] c.table in
+  let (D.Any_float dt) = c.dtype in
+  let table = Nx.create dt [| c.vocab; c.dim |] c.table in
   let ids = Nx.create Nx.int64 c.shape c.ids in
   List.iter (fun d -> cover ("at " ^ dtype_name d) (d == c.dtype)) dtypes;
   cover "a scalar id" (c.shape = [||]);
@@ -131,7 +107,7 @@ let law_gathers c =
     > List.length (List.sort_uniq compare (Array.to_list c.ids)));
   equal value
     ( Array.append c.shape [| c.dim |],
-      lookup ~vocab:c.vocab ~dim:c.dim (floats table) c.ids )
+      lookup ~vocab:c.vocab ~dim:c.dim (Nx.to_array table) c.ids )
     (value_of (Embedding.apply { table } ids))
 
 (* The compiled lookup in a table of [[4; 3]], three ids at a time: one program,
@@ -224,7 +200,7 @@ let test_placed_key () =
   let placed = Embedding.init ~key:(Nx.Rng.place Two.on key) ~vocab:5 ~dim:2 in
   equal (placement ()) Two.on (Nx.placement placed.table);
   equal ~msg:"the values the host key draws" (array float_exact)
-    (floats host.table) (floats placed.table)
+    (Nx.to_array host.table) (Nx.to_array placed.table)
 
 let test_make_refuses =
   cases ~id:fst "raises if vocab or dim is not positive"

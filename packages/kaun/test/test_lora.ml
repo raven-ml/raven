@@ -5,24 +5,11 @@
 
 open Windtrap
 open Kaun
+open Float_tensor
 module T = Nx.Ptree
 
 let f32 = Nx.float32
 let f64 = Nx.float64
-
-type dtype = Dtype : (float, 'b) Nx.dtype -> dtype
-
-let dtypes =
-  Nx.
-    [
-      Dtype float64;
-      Dtype float32;
-      Dtype float16;
-      Dtype bfloat16;
-      Dtype float8_e4m3fn;
-      Dtype float8_e5m2;
-      Dtype float4_e2m1fn;
-    ]
 
 (* A matrix's dtype and an adapter's, the first exact into the second. *)
 type pair = Pair : (float, 'b) Nx.dtype * (float, 'c) Nx.dtype -> pair
@@ -36,32 +23,31 @@ let same (Pair (w, l)) = Nx.Dtype.equal w l
    is exact into. *)
 let dtype_pair =
   let open Gen in
-  let* (Dtype w) = of_list dtypes in
+  let* (D.Any_float w) = of_list dtypes in
   let into =
     List.filter_map
-      (fun (Dtype l) -> if Nx.Dtype.exact w l then Some (Pair (w, l)) else None)
+      (fun (D.Any_float l) ->
+        if Nx.Dtype.exact w l then Some (Pair (w, l)) else None)
       dtypes
   in
   of_list into
 
 let cover_pairs p =
   List.iter
-    (fun (Dtype d) ->
+    (fun (D.Any_float d) ->
       let (Pair (w, _)) = p in
       cover ("a " ^ Nx.Dtype.name d ^ " matrix") (Nx.Dtype.equal d w))
     dtypes;
   cover "the adapter's dtype is the matrix's" (same p);
   cover "the adapter's dtype is wider" (not (same p))
 
-let floats t = Nx.to_array (Nx.cast f64 t)
-let of_floats dt shape xs = Nx.cast dt (Nx.create f64 shape xs)
 let pp_floats = Format.(pp_print_array ~pp_sep:pp_print_space pp_print_float)
 let pp_ints = Format.(pp_print_array ~pp_sep:pp_print_space pp_print_int)
 let size = Array.fold_left ( * ) 1
 
 (* Mostly [± m 2^e], [m] 1 or 3, so that sums and products are seldom special,
    and now and then a zero of either sign, NaN, an infinity or any float. A
-   dtype without one of them holds what [Nx.cast] makes of it. *)
+   dtype without one of them holds what [Nx.create] stores. *)
 let element =
   let open Gen in
   let finite =
@@ -211,17 +197,11 @@ let on_devices = as_made @ [ Astray ]
 let few_pairs =
   Gen.of_list [ Pair (f64, f64); Pair (f32, f32); Pair (Nx.bfloat16, f32) ]
 
-(* A witness for placements of one set: each set has its own brand. *)
-let placement () =
-  Testable.make ~pp:Nx.Placement.pp ~equal:(fun a b -> Nx.Placement.equal a b)
-
 (* A tensor as where it lies, its shape and its elements' bits, a sum over
    devices closed. *)
-let placed () = pair (placement ()) (pair (array int) (array float_exact))
+let placed () = pair (placement ()) value
 let closed y = Nx.place (Nx.Placement.closed (Nx.placement y)) y
-let at_value y = (Nx.placement y, (Nx.shape y, floats (closed y)))
-let value = pair (array int) (array float_exact)
-let value_of y = (Nx.shape y, floats (closed y))
+let at_value y = (Nx.placement y, value_of y)
 
 (* Structures *)
 
@@ -381,10 +361,10 @@ let input d dt c =
   let shape = Array.append c.batch [| c.inputs |] in
   let at = if c.x_cut then inputs_cut d c.where ~axis:lead else d.on in
   match c.view with
-  | Stored -> Nx.place at (of_floats dt shape c.x)
-  | Flipped -> Nx.flip ~axes:[ lead ] (Nx.place at (of_floats dt shape c.x))
+  | Stored -> Nx.place at (Nx.create dt shape c.x)
+  | Flipped -> Nx.flip ~axes:[ lead ] (Nx.place at (Nx.create dt shape c.x))
   | Broadcast ->
-      Nx.broadcast_to shape (Nx.place at (of_floats dt [| c.inputs |] c.x))
+      Nx.broadcast_to shape (Nx.place at (Nx.create dt [| c.inputs |] c.x))
 
 (* The case's layer and adapter, lying on [d] as [c.where] says. *)
 let layer d wt lt c =
@@ -392,14 +372,14 @@ let layer d wt lt c =
   let m = c.outputs and n = c.inputs and r = c.rank in
   let p0 =
     {
-      Linear.w = Nx.place w_at (of_floats wt [| m; n |] c.w);
-      b = Option.map (fun b -> Nx.place bias_at (of_floats wt [| m |] b)) c.bias;
+      Linear.w = Nx.place w_at (Nx.create wt [| m; n |] c.w);
+      b = Option.map (fun b -> Nx.place bias_at (Nx.create wt [| m |] b)) c.bias;
     }
   in
   let l =
     {
-      Lora.a = Nx.place a_at (of_floats lt [| r; n |] c.a);
-      b = Nx.place b_at (of_floats lt [| m; r |] c.b);
+      Lora.a = Nx.place a_at (Nx.create lt [| r; n |] c.a);
+      b = Nx.place b_at (Nx.create lt [| m; r |] c.b);
     }
   in
   (p0, l)
@@ -509,11 +489,11 @@ let law_rows ~wheres c =
   let (Set d) = set_of c.where in
   let (Pair (wt, lt)) = c.dtypes in
   let table_at, a_at, b_at, _ = lay d c.where in
-  let table = Nx.place table_at (of_floats wt [| c.vocab; c.dim |] c.table) in
+  let table = Nx.place table_at (Nx.create wt [| c.vocab; c.dim |] c.table) in
   let l =
     {
-      Lora.a = Nx.place a_at (of_floats lt [| c.rank; c.dim |] c.a);
-      b = Nx.place b_at (of_floats lt [| c.vocab; c.rank |] c.b);
+      Lora.a = Nx.place a_at (Nx.create lt [| c.rank; c.dim |] c.a);
+      b = Nx.place b_at (Nx.create lt [| c.vocab; c.rank |] c.b);
     }
   in
   let ids = Nx.place d.on (Nx.create Nx.int64 c.shape c.ids) in
@@ -585,7 +565,7 @@ let model_of d wt lt ~rows values =
     let n = size shape in
     let xs = Array.sub values !next n in
     next := !next + n;
-    Nx.place d.on (of_floats dt shape xs)
+    Nx.place d.on (Nx.create dt shape xs)
   in
   let table = take wt [| vocab; dim |] in
   let w1 = take wt [| hidden; dim |] in
@@ -643,7 +623,8 @@ let law_dropout c =
   cover "on two devices" (c.where = Whole);
   cover "rate 0" (c.rate = 0.);
   cover "a rate that changes the input"
-    (floats (dropped 1 x) <> floats x && floats (dropped 3 y) <> floats y);
+    (Nx.to_array (dropped 1 x) <> Nx.to_array x
+    && Nx.to_array (dropped 3 y) <> Nx.to_array y);
   cover "a zero-size batch" (c.rows = 0);
   equal ~msg:"the tied head, parameter 0" (placed ())
     (expected 0 (head base) ltok x)
@@ -688,10 +669,12 @@ let pp_stack ppf c =
 let stack =
   let open Gen in
   with_pp pp_stack
-  @@ let* (Dtype w) = of_list dtypes in
-     let into = List.filter (fun (Dtype l) -> Nx.Dtype.exact w l) dtypes in
-     let* (Dtype t1) = of_list into
-     and+ (Dtype t2) = of_list into
+  @@ let* (D.Any_float w) = of_list dtypes in
+     let into =
+       List.filter (fun (D.Any_float l) -> Nx.Dtype.exact w l) dtypes
+     in
+     let* (D.Any_float t1) = of_list into
+     and+ (D.Any_float t2) = of_list into
      and+ r1 = int_range 1 3
      and+ r2 = int_range 1 3
      and+ outputs = int_range 1 4
@@ -723,7 +706,7 @@ let law_stack c =
     let k = size shape in
     let xs = Array.sub c.values !next k in
     next := !next + k;
-    of_floats dt shape xs
+    Nx.create dt shape xs
   in
   let w = take wt [| m; n |] in
   let factors dt r =
@@ -924,22 +907,22 @@ let zero =
 let law_zero_b c =
   let (Pair (wt, lt)) = c.dtypes in
   let m = c.outputs and n = c.inputs and r = c.rank in
-  let w = of_floats wt [| m; n |] c.w in
-  let p0 = { Linear.w; b = Option.map (of_floats wt [| m |]) c.bias } in
+  let w = Nx.create wt [| m; n |] c.w in
+  let p0 = { Linear.w; b = Option.map (Nx.create wt [| m |]) c.bias } in
   let zeros = Array.map (fun neg -> if neg then -0. else 0.) c.negative in
   let l =
-    { Lora.a = of_floats lt [| r; n |] c.a; b = of_floats lt [| m; r |] zeros }
+    { Lora.a = Nx.create lt [| r; n |] c.a; b = Nx.create lt [| m; r |] zeros }
   in
-  let x = of_floats wt [| c.rows; n |] c.x in
+  let x = Nx.create wt [| c.rows; n |] c.x in
   let s = multiplier c.scale r in
   let first =
-    floats (Nx.mul_s (Nx.matmul (Nx.cast lt x) (Nx.transpose l.a)) s)
+    Nx.to_array (Nx.mul_s (Nx.matmul (Nx.cast lt x) (Nx.transpose l.a)) s)
   in
   let finite row =
     Array.for_all Float.is_finite (Array.sub first (row * r) r)
   in
-  let base = floats (Linear.apply p0 x) in
-  let read = floats (Linear.apply (adapted_layer ~scale:c.scale p0 l) x) in
+  let base = Nx.to_array (Linear.apply p0 x) in
+  let read = Nx.to_array (Linear.apply (adapted_layer ~scale:c.scale p0 l) x) in
   let promised = Array.mapi (fun k _ -> finite (k / m)) base in
   cover_pairs c.dtypes;
   cover "a -0. in b" (Array.exists Fun.id c.negative);
@@ -951,12 +934,12 @@ let law_zero_b c =
     (Array.mapi (fun k y -> if promised.(k) then y +. 0. else read.(k)) base)
     read;
   let ids = Nx.create Nx.int64 [| Array.length c.ids |] c.ids in
-  let rows = floats (Embedding.apply { table = w } ids) in
+  let rows = Nx.to_array (Embedding.apply { table = w } ids) in
   cover "a -0. in the table's rows" (Array.exists negative_zero rows);
   cover "a NaN or an infinity in the table's rows" (Array.exists special rows);
   equal ~msg:"Embedding.apply" (array float_exact)
     (Array.map (fun y -> y +. 0.) rows)
-    (floats (Embedding.apply (adapted_table ~scale:c.scale w l) ids))
+    (Nx.to_array (Embedding.apply (adapted_table ~scale:c.scale w l) ids))
 
 (* make *)
 
@@ -1050,7 +1033,7 @@ let law_make c =
             (Nx.shape l.a, Nx.shape l.b);
           equal ~msg:(at "b") (array float_exact)
             (Array.make (m * r) 0.)
-            (floats l.b);
+            (Nx.to_array l.b);
           let bound =
             Nx.item []
               (Nx.cast f64 (Nx.scalar lt (1. /. sqrt (float_of_int n))))
@@ -1059,7 +1042,7 @@ let law_make c =
             (fun v ->
               at_least ~msg:(at "a, from below") float_exact ~than:(-.bound) v;
               less ~msg:(at "a, from above") float_exact ~than:bound v)
-            (floats l.a);
+            (Nx.to_array l.a);
           (* The other matrices take the ranks of [others]. *)
           let ranks = Array.copy c.others in
           ranks.(i) <- Some r;
@@ -1074,21 +1057,13 @@ let law_make c =
       | _ -> ())
     (factors_of ads)
 
-(* A structure's arrays by path, as shapes and bits. *)
-let leaves s x =
-  List.rev
-    (T.fold s
-       (fun path t acc -> (T.Path.to_string path, value_of t) :: acc)
-       x [])
-
 let law_init c =
   let (Pair (wt, _)) = c.dtypes in
   let base = blank wt c.extents in
   let key = Nx.Rng.key c.seed and ranks = ranks_of c.ranks in
   let s : _ T.t = T.instantiate (module Model_adapters) in
   cover "an adapter" (Array.exists Option.is_some c.ranks);
-  equal
-    (list (pair string value))
+  equal leaves_t
     (leaves s (Lora.make (module Model) ~key ~ranks f32 base))
     (leaves s (Lora.init (module Model) ~key ~ranks base))
 
@@ -1096,7 +1071,7 @@ let law_init c =
 let into_float32 =
   Gen.of_list
     (List.filter_map
-       (fun (Dtype w) ->
+       (fun (D.Any_float w) ->
          if Nx.Dtype.exact w f32 then Some (Pair (w, f32)) else None)
        dtypes)
 
@@ -1138,7 +1113,7 @@ let source_factors source =
   let b = Array.init 8 (fun i -> 0.25 *. float_of_int i) in
   a.(0) <- -0.;
   b.(7) <- Float.nan;
-  let a = of_floats f32 [| 2; 6 |] a and b = of_floats f32 [| 4; 2 |] b in
+  let a = Nx.create f32 [| 2; 6 |] a and b = Nx.create f32 [| 4; 2 |] b in
   match source with
   | From_host -> Factors { a; b }
   | From_devices ->
@@ -1296,8 +1271,8 @@ let law_agrees c =
     done;
     2. *. u *. ((((2. *. bn) +. 4.) *. !p) +. (((2. *. (bn +. br)) +. 5.) *. !t))
   in
-  let y = floats (Linear.apply p x) in
-  let z = floats (Linear.apply merged x) in
+  let y = Nx.to_array (Linear.apply p x) in
+  let z = Nx.to_array (Linear.apply merged x) in
   cover "a read that differs from the merged matrix's" (y <> z);
   at_most ~msg:"Linear.apply, over its tolerance" float_exact ~than:1.
     (worst read y z);
@@ -1312,8 +1287,8 @@ let law_agrees c =
   in
   at_most ~msg:"Embedding.apply, over its tolerance" float_exact ~than:1.
     (worst row
-       (floats (Embedding.apply (adapted_table ~scale:c.scale w l) ids))
-       (floats (Embedding.apply { table = merged.w } ids)))
+       (Nx.to_array (Embedding.apply (adapted_table ~scale:c.scale w l) ids))
+       (Nx.to_array (Embedding.apply { table = merged.w } ids)))
 
 (* Gradients on devices
 
@@ -1362,7 +1337,7 @@ let gradient_at where ~x_cut ~sum ~magnitudes (c : agreement) =
   in
   let lora : _ T.t = T.instantiate (module Lora) in
   let g = Rune.grad lora objective l in
-  (floats (closed g.a), floats (closed g.b))
+  (Nx.to_array (closed g.a), Nx.to_array (closed g.b))
 
 let on_two =
   let pp ppf where = Format.pp_print_string ppf (where_name where) in
@@ -1650,8 +1625,7 @@ let test_made_outside () =
   let ads = adapters base in
   let p = Lora.adapted (module Model) ~scale:scale8 base ads in
   let g = Rune.grad model_adapters (fun _ -> loss (Model.apply p ids)) ads in
-  equal
-    (list (pair string value))
+  equal leaves_t
     (leaves model_adapters
        (T.map model_adapters (fun _ x -> Nx.zeros_like x) ads))
     (leaves model_adapters g)
@@ -2186,7 +2160,6 @@ let test_factors_elsewhere () =
 let test_handle_tracked () =
   let layer, l, x = square_layer () in
   let input ~donate = if donate then Nx.donate (Nx.copy x) else x in
-  let gradients = list (pair string value) in
   let over_model name ?dropout () =
     let read ~donate layer =
       Linear.apply
@@ -2198,14 +2171,14 @@ let test_handle_tracked () =
     in
     equal
       ~msg:("Rune.grad over the model" ^ name)
-      gradients (grad ~donate:false) (grad ~donate:true);
+      leaves_t (grad ~donate:false) (grad ~donate:true);
     let vjp ~donate =
       let y, pullback = Rune.vjp linear T.tensor (read ~donate) layer in
       leaves linear (pullback (Nx.ones_like y))
     in
     equal
       ~msg:("Rune.vjp over the model" ^ name)
-      gradients (vjp ~donate:false) (vjp ~donate:true)
+      leaves_t (vjp ~donate:false) (vjp ~donate:true)
   in
   over_model "" ();
   over_model ", with dropout" ~dropout:(0.5, Nx.Rng.key 9) ();
@@ -2218,13 +2191,13 @@ let test_handle_tracked () =
     leaves lora64 (Rune.grad lora64 (fun l -> loss (twice ~donate l)) l)
   in
   equal ~msg:"Rune.grad over the inner adapter of a matrix adapted twice"
-    gradients (grad ~donate:false) (grad ~donate:true);
+    leaves_t (grad ~donate:false) (grad ~donate:true);
   let vjp ~donate =
     let y, pullback = Rune.vjp lora64 T.tensor (twice ~donate) l in
     leaves lora64 (pullback (Nx.ones_like y))
   in
   equal ~msg:"Rune.vjp over the inner adapter of a matrix adapted twice"
-    gradients (vjp ~donate:false) (vjp ~donate:true)
+    leaves_t (vjp ~donate:false) (vjp ~donate:true)
 
 (* A layer and an adapter of its own arrays, to end. *)
 let own_layer () =

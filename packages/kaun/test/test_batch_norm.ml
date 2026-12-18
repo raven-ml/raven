@@ -5,42 +5,31 @@
 
 open Windtrap
 open Kaun
-
-type dtype = Dtype : (float, 'b) Nx.dtype -> dtype
-
-let wide = [ Dtype Nx.float64; Dtype Nx.float32 ]
-
-let narrow =
-  [
-    Dtype Nx.float16;
-    Dtype Nx.bfloat16;
-    Dtype Nx.float8_e4m3fn;
-    Dtype Nx.float8_e5m2;
-    Dtype Nx.float4_e2m1fn;
-  ]
-
-let each_dtype dtypes f =
-  List.iter (function Dtype dt -> f (Nx.Dtype.name dt) (Dtype dt)) dtypes
+open Float_tensor
 
 (* Statistics' dtypes: wider and narrower than each x's. *)
 let stats_dtypes =
-  [ Dtype Nx.float64; Dtype Nx.float32; Dtype Nx.float16; Dtype Nx.bfloat16 ]
+  [
+    D.Any_float Nx.float64;
+    D.Any_float Nx.float32;
+    D.Any_float Nx.float16;
+    D.Any_float Nx.bfloat16;
+  ]
 
 (* [f msg x_dtype stats_dtype] for each x dtype of [xs] and each statistics'
    dtype. *)
 let each_pair xs f =
   List.iter
-    (fun (Dtype dt) ->
+    (fun (D.Any_float dt) ->
       List.iter
-        (fun (Dtype sdt) ->
+        (fun (D.Any_float sdt) ->
           f
             (Printf.sprintf "x %s, stats %s" (Nx.Dtype.name dt)
                (Nx.Dtype.name sdt))
-            (Dtype dt) (Dtype sdt))
+            (D.Any_float dt) (D.Any_float sdt))
         stats_dtypes)
     xs
 
-let values x = Nx.to_array (Nx.cast Nx.float64 x)
 let vec dt xs = Nx.create dt [| Array.length xs |] xs
 let f32 shape xs = Nx.create Nx.float32 shape xs
 let count shape = Array.fold_left ( * ) 1 shape
@@ -57,15 +46,6 @@ let dtypes_of s x =
        (fun path t acc ->
          (Nx.Ptree.Path.to_string path, Nx.Dtype.name (Nx.dtype t)) :: acc)
        x [])
-
-(* Each leaf's path and elements, in walk order. *)
-let leaves s x =
-  List.rev
-    (Nx.Ptree.fold s
-       (fun path t acc -> (Nx.Ptree.Path.to_string path, values t) :: acc)
-       x [])
-
-let leaves_t = list (pair string (array float_exact))
 
 let pp_shape ppf a =
   Format.fprintf ppf "[%s]"
@@ -132,7 +112,7 @@ let layer dt c =
   ( { Batch_norm.gamma = vec dt c.gamma; beta = Option.map (vec dt) c.beta },
     stats_at dt c )
 
-let input dt c = Nx.cast dt (Nx.create Nx.float64 c.shape c.xs)
+let input dt c = Nx.create dt c.shape c.xs
 
 (* Elements that break a normalization: 1000.1, whose float32 mean is inexact
    (777f1e4f61), a signed zero, an infinity and NaN. *)
@@ -267,12 +247,12 @@ let init_values () =
   let (module Two : Nx.Devices) = two () in
   let at = Two.split ~axis:0 in
   let p, s = Batch_norm.init ~features:4 at in
-  let placement = Testable.make ~pp:Nx.Placement.pp ~equal:Nx.Placement.equal in
+  let placement = placement () in
   let leaf ~msg expected x =
     equal ~msg
       (pair placement (array float_exact))
       (at, Array.make 4 expected)
-      (Nx.placement x, values x)
+      (Nx.placement x, Nx.to_array x)
   in
   leaf ~msg:"gamma" 1. p.gamma;
   leaf ~msg:"beta" 0. (Option.get p.beta);
@@ -305,7 +285,7 @@ let training_standardizes =
      and beta, whatever stats"
     ~examples (case ~element) (fun c ->
       cover_case c;
-      each_dtype (wide @ narrow) (fun msg (Dtype dt) ->
+      each_dtype dtypes (fun msg (D.Any_float dt) ->
           let p, s = layer dt c in
           let x = input dt c in
           let y, _ =
@@ -318,7 +298,7 @@ let training_standardizes =
               ?shift:(Option.map (per_feature c) p.beta)
               x
           in
-          equal ~msg (array float_exact) (values expected) (values y)))
+          equal ~msg (array float_exact) (Nx.to_array expected) (Nx.to_array y)))
 
 (* [momentum * s + (1 - momentum) * b], with [momentum] and [1 - momentum]
    stored at the dtype ([Nx.mul_s]) and each product and the sum rounded: three
@@ -345,7 +325,7 @@ let training_stats =
       cover_case c;
       cover "momentum 0" (c.momentum = 0.);
       cover "momentum 1" (c.momentum = 1.);
-      each_pair (wide @ narrow) (fun msg (Dtype dt) (Dtype sdt) ->
+      each_pair dtypes (fun msg (D.Any_float dt) (D.Any_float sdt) ->
           let p, _ = layer dt c in
           let s = stats_at sdt c in
           let x = input dt c in
@@ -354,17 +334,17 @@ let training_stats =
               x
           in
           let axes = other_axes c in
-          let batch v = values (Nx.cast sdt v) in
+          let batch v = Nx.to_array (Nx.cast sdt v) in
           let expected =
-            ( blend sdt ~momentum:c.momentum (values s.mean)
+            ( blend sdt ~momentum:c.momentum (Nx.to_array s.mean)
                 (batch (Nx.mean ~axes x)),
-              blend sdt ~momentum:c.momentum (values s.var)
+              blend sdt ~momentum:c.momentum (Nx.to_array s.var)
                 (batch (Nx.var ~axes x)) )
           in
           equal ~msg
             (pair (array within) (array within))
             expected
-            (exactly (values s'.mean), exactly (values s'.var))))
+            (exactly (Nx.to_array s'.mean), exactly (Nx.to_array s'.var))))
 
 (* The running statistics after [k] steps [s(k)] against the float64 moving
    average [r(k)] of the same batch statistics [b(k)]: [s(k + 1) = momentum *
@@ -402,8 +382,8 @@ let long_run () =
              (Nx.mul (Nx.Rng.normal Nx.float32 [| 16; features |]) scale)
              offset)
       in
-      step mean (values !s.mean) (values (Nx.mean ~axes:[ 0 ] x));
-      step var (values !s.var) (values (Nx.var ~axes:[ 0 ] x));
+      step mean (Nx.to_array !s.mean) (Nx.to_array (Nx.mean ~axes:[ 0 ] x));
+      step var (Nx.to_array !s.var) (Nx.to_array (Nx.var ~axes:[ 0 ] x));
       s := snd (Batch_norm.apply ~momentum p !s ~training:true x)
     done;
     !s
@@ -412,7 +392,7 @@ let long_run () =
   equal
     (pair (array within) (array within))
     (expected mean, expected var)
-    (exactly (values s.mean), exactly (values s.var))
+    (exactly (Nx.to_array s.mean), exactly (Nx.to_array s.var))
 
 (* 777f1e4f61: a float32 batch mean of 1000.1 is not exact, and the feature
    still maps to beta. *)
@@ -426,7 +406,7 @@ let constant_feature () =
   let y, _ = Batch_norm.apply p s ~training:true x in
   equal (array float_exact)
     (Array.init 1536 (fun i -> if i mod 2 = 0 then 0.5 else -2.))
-    (values y)
+    (Nx.to_array y)
 
 module Model = struct
   type ('a, 'd) t = { lin : ('a, 'd) Linear.t; bn : ('a, 'd) Batch_norm.t }
@@ -487,10 +467,10 @@ let step_returns_stats =
       in
       equal
         (triple (array float_exact) leaves_t leaves_t)
-        ( values loss_alone,
+        ( Nx.to_array loss_alone,
           leaves model grads_alone,
           leaves (stats ()) (snd (forward p)) )
-        (values loss, leaves model grads, leaves (stats ()) s'))
+        (Nx.to_array loss, leaves model grads, leaves (stats ()) s'))
 
 (* At float64, with each element of the objective weighted apart. *)
 let gradients =
@@ -516,8 +496,8 @@ let gradients =
 let same_stats () =
   Testable.make
     ~pp:(fun ppf (s : _ Batch_norm.Stats.t) ->
-      Format.fprintf ppf "{ mean = %a; var = %a }" pp_array (values s.mean)
-        pp_array (values s.var))
+      Format.fprintf ppf "{ mean = %a; var = %a }" pp_array (Nx.to_array s.mean)
+        pp_array (Nx.to_array s.var))
     ~equal:( == )
 
 (* [gamma * (x - mean) / sqrt (var + eps) + beta] at the dtype. The difference
@@ -587,17 +567,19 @@ let eval_affine =
     ~examples near_mean (fun c ->
       cover_case c;
       cover "x within 1e-6 of the mean" (is_near_mean c);
-      each_pair wide (fun msg (Dtype dt) (Dtype sdt) ->
+      each_pair wide (fun msg (D.Any_float dt) (D.Any_float sdt) ->
           let p, _ = layer dt c in
           let s = stats_at sdt c in
           let x = input dt c in
           let y, s' = Batch_norm.apply ~eps:c.eps p s ~training:false x in
           let expected =
-            eval_reference dt c ~u_cast:(u_cast sdt dt) ~xs:(values x)
-              ~gamma:(values p.gamma) ~beta:(Option.map values p.beta)
-              ~mean:(values s.mean) ~var:(values s.var)
+            eval_reference dt c ~u_cast:(u_cast sdt dt) ~xs:(Nx.to_array x)
+              ~gamma:(Nx.to_array p.gamma)
+              ~beta:(Option.map Nx.to_array p.beta)
+              ~mean:(Nx.to_array s.mean) ~var:(Nx.to_array s.var)
           in
-          equal ~msg:(msg ^ ": y") (array within) expected (exactly (values y));
+          equal ~msg:(msg ^ ": y") (array within) expected
+            (exactly (Nx.to_array y));
           satisfies ~msg:(msg ^ ": stats'") ~claim:"stats itself"
             (same_stats ())
             (fun s' -> s' == s)
@@ -613,7 +595,7 @@ let eval_island =
       cover_case c;
       cover "a mean float16 cannot hold"
         (Array.exists (fun m -> Nx.Dtype.of_float Nx.float16 m <> m) c.mean);
-      each_pair narrow (fun msg (Dtype dt) (Dtype sdt) ->
+      each_pair narrow (fun msg (D.Any_float dt) (D.Any_float sdt) ->
           let p, _ = layer dt c in
           let s = stats_at sdt c in
           let x = input dt c in
@@ -624,17 +606,16 @@ let eval_island =
               { mean = up s.mean; var = up s.var }
               ~training:false (up x)
           in
-          equal ~msg (array float_exact) (values (Nx.cast dt y32)) (values y)))
+          equal ~msg (array float_exact)
+            (Nx.to_array (Nx.cast dt y32))
+            (Nx.to_array y)))
 
 let eval_no_row () =
   let p, s = Batch_norm.init ~features:3 Nx.Host.on in
   let y, s' =
     Batch_norm.apply p s ~training:false (Nx.zeros Nx.float32 [| 0; 3 |])
   in
-  equal ~msg:"y"
-    (pair (array int) (array float_exact))
-    ([| 0; 3 |], [||])
-    (Nx.shape y, values y);
+  equal ~msg:"y" value ([| 0; 3 |], [||]) (value_of y);
   satisfies ~msg:"stats'" ~claim:"stats itself" (same_stats ())
     (fun s' -> s' == s)
     s'
@@ -653,7 +634,7 @@ let defaults () =
   and x = f32 [| 2; 3 |] [| 1.; -2.; 3.; 0.5; 4.; -1. |] in
   let run ?momentum ?eps training =
     let y, s' = Batch_norm.apply ?momentum ?eps p s ~training x in
-    (values y, leaves (stats ()) s')
+    (Nx.to_array y, leaves (stats ()) s')
   in
   let t = pair (array float_exact) leaves_t in
   equal ~msg:"training" t (run ~momentum:0.99 ~eps:1e-5 true) (run true);

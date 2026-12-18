@@ -5,21 +5,8 @@
 
 open Windtrap
 open Kaun
+open Float_tensor
 
-type dtype = Dtype : (float, 'b) Nx.dtype -> dtype
-
-let dtypes =
-  [
-    Dtype Nx.float64;
-    Dtype Nx.float32;
-    Dtype Nx.float16;
-    Dtype Nx.bfloat16;
-    Dtype Nx.float8_e4m3fn;
-    Dtype Nx.float8_e5m2;
-    Dtype Nx.float4_e2m1fn;
-  ]
-
-let values x = Nx.to_array (Nx.cast Nx.float64 x)
 let f64 shape xs = Nx.create Nx.float64 shape xs
 let f32 shape xs = Nx.create Nx.float32 shape xs
 let count shape = Array.fold_left ( * ) 1 shape
@@ -52,7 +39,7 @@ let with_keys k f =
   | Key seed -> f (Some (Nx.Rng.key seed))
   | Batch (seed, b) -> f (Some (batch_keys seed b))
 
-(* An input: [x]'s shape and elements in float64, cast to each dtype, a rate and
+(* An input: [x]'s shape and elements to store at each dtype, a rate and
    keys. *)
 type case = { shape : int array; xs : float array; rate : float; keys : keys }
 
@@ -147,9 +134,6 @@ let cover_case c =
   cover "rate 0" (c.rate = 0.);
   cover "the rate below 1" (c.rate = below_one)
 
-let each_dtype f =
-  List.iter (function Dtype dt -> f (Nx.Dtype.name dt) (Dtype dt)) dtypes
-
 (* Keys *)
 
 (* The elements of an [x] of [shape] that the key at index [j] of the batch
@@ -207,10 +191,10 @@ let each_key_draws_alone =
           equal
             ~msg:(Format.asprintf "key %a" pp_shape j)
             (array float_exact)
-            (values
+            (Nx.to_array
                (Dropout.apply ~rate:0.5 ~training:true ~key:alone.(flat)
                   (Nx.slice at x)))
-            (values (Nx.slice at y)))
+            (Nx.to_array (Nx.slice at y)))
         (indices b))
 
 (* Mask *)
@@ -225,8 +209,8 @@ let mask_is_bernoulli =
       let expected =
         with_keys c.keys (fun key -> Nx.to_array (Nx.Rng.bernoulli ?key p))
       in
-      each_dtype (fun msg (Dtype dt) ->
-          let x = Nx.cast dt (f64 c.shape c.xs) in
+      each_dtype dtypes (fun msg (D.Any_float dt) ->
+          let x = Nx.create dt c.shape c.xs in
           let m =
             with_keys c.keys (fun key -> Dropout.mask ~rate:c.rate ?key x)
           in
@@ -274,8 +258,8 @@ let training_is_scaled_product =
         (Array.exists2
            (fun x keep -> (not keep) && not (Float.is_finite x))
            c.xs kept);
-      each_dtype (fun msg (Dtype dt) ->
-          let x = Nx.cast dt (f64 c.shape c.xs) in
+      each_dtype dtypes (fun msg (D.Any_float dt) ->
+          let x = Nx.create dt c.shape c.xs in
           let m =
             with_keys c.keys (fun key -> Dropout.mask ~rate:c.rate ?key x)
           in
@@ -284,8 +268,8 @@ let training_is_scaled_product =
                 Dropout.apply ~rate:c.rate ~training:true ?key x)
           in
           equal ~msg (array float_exact)
-            (dropout_of dt ~rate:c.rate (values x) (Nx.to_array m))
-            (values y)))
+            (dropout_of dt ~rate:c.rate (Nx.to_array x) (Nx.to_array m))
+            (Nx.to_array y)))
 
 let counted = f32 [| 64 |] (Array.init 64 (fun i -> float_of_int (i + 1)))
 let drop ?key x = Dropout.apply ~rate:0.5 ~training:true ?key x
@@ -293,11 +277,11 @@ let drop ?key x = Dropout.apply ~rate:0.5 ~training:true ?key x
 (* The nth keyless draw in a scope at [k] is the draw at [fold_in k n]. *)
 let fresh_mask_per_call () =
   let k = Nx.Rng.key 5 in
-  let at n = values (drop ~key:(Nx.Rng.fold_in k n) counted) in
+  let at n = Nx.to_array (drop ~key:(Nx.Rng.fold_in k n) counted) in
   let first, second =
     Nx.Rng.with_key k (fun () ->
-        let first = values (drop counted) in
-        (first, values (drop counted)))
+        let first = Nx.to_array (drop counted) in
+        (first, Nx.to_array (drop counted)))
   in
   equal
     (pair (array float_exact) (array float_exact))
@@ -319,8 +303,8 @@ let gradients_through_survivors =
       in
       cover "a dropped and a kept element"
         (Array.mem true kept && Array.mem false kept);
-      each_dtype (fun msg (Dtype dt) ->
-          let w = Nx.cast dt (f64 c.shape c.xs) in
+      each_dtype dtypes (fun msg (D.Any_float dt) ->
+          let w = Nx.create dt c.shape c.xs in
           let x = Nx.ones dt c.shape in
           let m =
             with_keys c.keys (fun key -> Dropout.mask ~rate:c.rate ?key x)
@@ -333,8 +317,8 @@ let gradients_through_survivors =
                 Rune.grad Nx.Ptree.tensor (objective key) x)
           in
           equal ~msg (array float_exact)
-            (dropout_of dt ~rate:c.rate (values w) (Nx.to_array m))
-            (values g)))
+            (dropout_of dt ~rate:c.rate (Nx.to_array w) (Nx.to_array m))
+            (Nx.to_array g)))
 
 (* Past each dtype's range: 1 / (1 - rate) is 65536 at float16 and float8_e5m2,
    1024 at float8_e4m3fn (largest 448) and 8 at float4_e2m1fn (largest 6). Each
@@ -345,20 +329,22 @@ let saturated_scale =
   cases
     "s is 1 / (1 - rate) stored at x's dtype, infinite past its range or its \
      largest value where it has no infinity"
-    ~id:(fun (Dtype dt, _, _) -> Nx.Dtype.name dt)
+    ~id:(fun (D.Any_float dt, _, _) -> Nx.Dtype.name dt)
     [
-      (Dtype Nx.float16, 1. -. (2. ** -16.), Float.infinity);
-      (Dtype Nx.float8_e5m2, 1. -. (2. ** -16.), Float.infinity);
-      (Dtype Nx.float8_e4m3fn, 1. -. (2. ** -10.), max_finite Nx.float8_e4m3fn);
-      (Dtype Nx.float4_e2m1fn, 0.875, max_finite Nx.float4_e2m1fn);
+      (D.Any_float Nx.float16, 1. -. (2. ** -16.), Float.infinity);
+      (D.Any_float Nx.float8_e5m2, 1. -. (2. ** -16.), Float.infinity);
+      ( D.Any_float Nx.float8_e4m3fn,
+        1. -. (2. ** -10.),
+        max_finite Nx.float8_e4m3fn );
+      (D.Any_float Nx.float4_e2m1fn, 0.875, max_finite Nx.float4_e2m1fn);
     ]
-    (fun (Dtype dt, rate, s) ->
+    (fun (D.Any_float dt, rate, s) ->
       let n = int_of_float (16. /. (1. -. rate)) in
       let xs = Array.init n (fun i -> [| 0.5; -1.; 1.5; -0.5 |].(i mod 4)) in
-      let x = Nx.cast dt (f64 [| n |] xs) in
+      let x = Nx.create dt [| n |] xs in
       let key = Nx.Rng.key 1 in
       let kept = Nx.to_array (Dropout.mask ~rate ~key x) in
-      let y = values (Dropout.apply ~rate ~training:true ~key x) in
+      let y = Nx.to_array (Dropout.apply ~rate ~training:true ~key x) in
       let at = Nx.Dtype.of_float dt in
       let wrong = ref [] in
       Array.iteri
@@ -393,14 +379,14 @@ let keeps_a_sum () =
   let y = Nx.matmul ~sum:true a b in
   let key = Nx.Rng.place Four.on (Nx.Rng.key 5) in
   let d = drop ~key y in
-  let placement = Testable.make ~pp:Nx.Placement.pp ~equal:Nx.Placement.equal in
+  let placement = placement () in
   let sum = Nx.Placement.partial (Nx.Mesh.v Four.v [ ("x", 4) ]) [ "x" ] [] in
   equal ~msg:"the product" placement sum (Nx.placement y);
   equal ~msg:"its dropout" placement sum (Nx.placement d);
   let closed = Nx.place (Nx.Placement.closed (Nx.placement y)) y in
   equal ~msg:"dropout of the closed value" (array float_exact)
-    (values (drop ~key closed))
-    (values d)
+    (Nx.to_array (drop ~key closed))
+    (Nx.to_array d)
 
 let unchanged =
   prop "with training = false or rate = 0., the result is x unchanged"
@@ -410,12 +396,12 @@ let unchanged =
       cover "eval mode" (not training);
       cover "rate 0 in training mode" training;
       let rate = if training then 0. else c.rate in
-      each_dtype (fun msg (Dtype dt) ->
-          let x = Nx.cast dt (f64 c.shape c.xs) in
+      each_dtype dtypes (fun msg (D.Any_float dt) ->
+          let x = Nx.create dt c.shape c.xs in
           let y =
             with_keys c.keys (fun key -> Dropout.apply ~rate ~training ?key x)
           in
-          equal ~msg (array float_exact) (values x) (values y)))
+          equal ~msg (array float_exact) (Nx.to_array x) (Nx.to_array y)))
 
 let in_either_mode rows =
   List.concat_map (fun r -> [ (r, true); (r, false) ]) rows
@@ -469,12 +455,12 @@ let key_leaf_draws_fresh () =
   in
   let compiled seed =
     let a, b = f { Keyed.x = counted; key = Nx.Rng.key seed } in
-    (values a, values b)
+    (Nx.to_array a, Nx.to_array b)
   in
   let eager seed =
     let key = Nx.Rng.key seed in
-    ( values (drop ~key counted),
-      values (drop ~key:(Nx.Rng.fold_in key 1) counted) )
+    ( Nx.to_array (drop ~key counted),
+      Nx.to_array (drop ~key:(Nx.Rng.fold_in key 1) counted) )
   in
   let both = pair (array float_exact) (array float_exact) in
   equal ~msg:"key 21" both (eager 21) (compiled 21);
@@ -486,11 +472,11 @@ let closed_key_same_mask () =
   let f = Rune.jit' (fun x -> drop ~key x) in
   let other = Nx.mul_s counted (-0.5) in
   equal ~msg:"first call" (array float_exact)
-    (values (drop ~key counted))
-    (values (f counted));
+    (Nx.to_array (drop ~key counted))
+    (Nx.to_array (f counted));
   equal ~msg:"second call" (array float_exact)
-    (values (drop ~key other))
-    (values (f other))
+    (Nx.to_array (drop ~key other))
+    (Nx.to_array (f other))
 
 (* Keyless dropout in a scope at the step's key draws at [fold_in key 0], the
    scope's first key. *)
@@ -507,8 +493,8 @@ let scope_at_step_key () =
       equal
         ~msg:(Printf.sprintf "key %d" seed)
         (array float_exact)
-        (values (drop ~key:(Nx.Rng.fold_in key 0) counted))
-        (values (f { Keyed.x = counted; key })))
+        (Nx.to_array (drop ~key:(Nx.Rng.fold_in key 0) counted))
+        (Nx.to_array (f { Keyed.x = counted; key })))
     [ 23; 24 ]
 
 let away =
@@ -525,8 +511,8 @@ let off_the_host () =
   let y = Rune.jit' (fun x -> drop ~key x) x in
   equal ~msg:"evaluated calls" int 0 (Rune.evaluations () - before);
   equal ~msg:"eager's mask" (array float_exact)
-    (values (drop ~key x))
-    (values y)
+    (Nx.to_array (drop ~key x))
+    (Nx.to_array y)
 
 (* Under vmap *)
 
@@ -534,13 +520,14 @@ let rows = f32 [| 3; 16 |] (Array.init 48 (fun i -> float_of_int (i + 1)))
 
 (* Each lane's eager result, stacked. *)
 let lanes f =
-  values (Nx.stack ~axis:0 (List.init 3 (fun i -> f i (Nx.get [ i ] rows))))
+  Nx.to_array
+    (Nx.stack ~axis:0 (List.init 3 (fun i -> f i (Nx.get [ i ] rows))))
 
 let closed_key_every_lane () =
   let key = Nx.Rng.key 7 in
   equal (array float_exact)
     (lanes (fun _ row -> drop ~key row))
-    (values (Rune.vmap' (fun row -> drop ~key row) rows))
+    (Nx.to_array (Rune.vmap' (fun row -> drop ~key row) rows))
 
 let folded_lane_index () =
   let key = Nx.Rng.key 7 in
@@ -554,7 +541,7 @@ let folded_lane_index () =
   in
   equal (array float_exact)
     (lanes (fun i row -> drop ~key:(Nx.Rng.fold_in key i) row))
-    (values y)
+    (Nx.to_array y)
 
 let batch_of_keys () =
   let key = Nx.Rng.key 7 in
@@ -567,7 +554,7 @@ let batch_of_keys () =
   in
   equal (array float_exact)
     (lanes (fun i row -> drop ~key:keys.(i) row))
-    (values y)
+    (Nx.to_array y)
 
 let () =
   exit

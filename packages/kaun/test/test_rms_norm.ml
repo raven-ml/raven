@@ -5,28 +5,10 @@
 
 open Windtrap
 open Kaun
+open Float_tensor
 
-type dtype = Dtype : (float, 'b) Nx.dtype -> dtype
-
-let narrow =
-  Nx.
-    [
-      Dtype float16;
-      Dtype bfloat16;
-      Dtype float8_e4m3fn;
-      Dtype float8_e5m2;
-      Dtype float4_e2m1fn;
-    ]
-
-let dtypes = Dtype Nx.float64 :: Dtype Nx.float32 :: narrow
-let dtype_name (Dtype dt) = Nx.Dtype.name dt
-let floats t = Nx.to_array (Nx.cast Nx.float64 t)
-let of_floats dt shape xs = Nx.cast dt (Nx.create Nx.float64 shape xs)
 let vec xs = Nx.create Nx.float32 [| Array.length xs |] xs
 
-(* A tensor as its shape and its elements' bits. *)
-let value = pair (array int) (array float_exact)
-let value_of t = (Nx.shape t, floats t)
 let rms_norm64 = Nx.Ptree.instantiate (module Rms_norm)
 let grads_ok = function Ok () -> () | Error m -> fail m
 
@@ -38,16 +20,12 @@ let two =
           (fun n -> Result.get_ok (Rig.software n))
           [ "kaun-rms-norm-0"; "kaun-rms-norm-1" ]))
 
-(* A witness for placements of one set: each set has its own brand. *)
-let placement () =
-  Testable.make ~pp:Nx.Placement.pp ~equal:(fun a b -> Nx.Placement.equal a b)
-
 (* A layer and an input at one dtype: [x] of [batch] vectors of [dim] features,
    a quarter of them constant, holding NaN, infinities, signed zeros and 300.,
    whose square overflows float16. *)
 
 type case = {
-  dtype : dtype;
+  dtype : D.any_float;
   batch : int array;
   dim : int;
   x : float array;
@@ -103,8 +81,8 @@ let case dtypes =
      and+ gamma = array ~size:(constant dim) (float_range (-4.) 4.) in
      { dtype; batch; dim; x; gamma; eps }
 
-let layer_of dt c = { Rms_norm.gamma = of_floats dt [| c.dim |] c.gamma }
-let input_of dt c = of_floats dt (Array.append c.batch [| c.dim |]) c.x
+let layer_of dt c = { Rms_norm.gamma = Nx.create dt [| c.dim |] c.gamma }
+let input_of dt c = Nx.create dt (Array.append c.batch [| c.dim |]) c.x
 
 let zero_vector c =
   let rows = Array.length c.x / c.dim in
@@ -116,7 +94,7 @@ let rms_norm_examples =
   [
     (* A mean square of 1e-6, where eps 1e-6 and 1e-5 give other results. *)
     {
-      dtype = Dtype Nx.float32;
+      dtype = D.Any_float Nx.float32;
       batch = [| 1 |];
       dim = 2;
       x = [| 0.001; -0.001 |];
@@ -125,7 +103,7 @@ let rms_norm_examples =
     };
     (* Zero vectors, of both signs, at eps 0 and at the default. *)
     {
-      dtype = Dtype Nx.float32;
+      dtype = D.Any_float Nx.float32;
       batch = [| 2 |];
       dim = 2;
       x = [| 0.; -0.; -0.; -0. |];
@@ -133,7 +111,7 @@ let rms_norm_examples =
       eps = Some 0.;
     };
     {
-      dtype = Dtype Nx.bfloat16;
+      dtype = D.Any_float Nx.bfloat16;
       batch = [| 2 |];
       dim = 2;
       x = [| 0.; -0.; nan; 1. |];
@@ -143,7 +121,7 @@ let rms_norm_examples =
   ]
 
 let law_rms_norm c =
-  let (Dtype dt) = c.dtype in
+  let (D.Any_float dt) = c.dtype in
   let p = layer_of dt c and x = input_of dt c in
   let eps = Option.value c.eps ~default:1e-6 in
   List.iter (fun d -> cover ("at " ^ dtype_name d) (d == c.dtype)) dtypes;
@@ -171,10 +149,10 @@ let island_examples =
         gamma = [| 1.0; 2.0; 0.5; 1.0 |];
         eps = None;
       })
-    Nx.[ Dtype float16; Dtype bfloat16 ]
+    Nx.[ D.Any_float float16; D.Any_float bfloat16 ]
 
 let law_float32_island c =
-  let (Dtype dt) = c.dtype in
+  let (D.Any_float dt) = c.dtype in
   let p = layer_of dt c and x = input_of dt c in
   let p32 = Nx.Ptree.cast (module Rms_norm) Nx.float32 p in
   List.iter (fun d -> cover ("at " ^ dtype_name d) (d == c.dtype)) narrow;
