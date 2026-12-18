@@ -280,12 +280,16 @@ let gbm_exact ~ito w =
 let ou_drift _ x = Nx.neg x
 let ou_diffusion _ _ dw = Nx.mul_s dw sigma
 
-(* X(1) of dX = −X dt + σ dW from 1, by the exact transition over each of the
-   path's finest intervals δ: e^(−δ) X + σ (ΔW − δ (ΔW / 2 + H)), whose error is
-   O(δ^(5/2)) per interval. *)
+(* X(1) of dX = −X dt + σ dW from 1, exactly on the path. Over a finest interval
+   [a, a + δ] of increment ΔW and area H the path is W(a + u) − W(a) = x ΔW + 6
+   x (1 − x) H, x = u / δ, so X(a + δ) = e^(−δ) X(a) + σ ∫₀^δ e^(u − δ) W'(a +
+   u) du = e^(−δ) X(a) + σ (p (ΔW + 6 H) − q H), with p = (1 − e^(−δ)) / δ and q
+   = 12 (δ − 1 + e^(−δ)) / δ². *)
 let ou_exact w ~depth =
   let k = 1 lsl depth in
   let d = 1. /. Float.of_int k in
+  let p = -.Float.expm1 (-.d) /. d
+  and q = 12. *. (d +. Float.expm1 (-.d)) /. (d *. d) in
   let x = ref (x0 4000) in
   for i = 0 to k - 1 do
     let dw, h =
@@ -294,9 +298,9 @@ let ou_exact w ~depth =
         (scalar (Float.of_int (i + 1) *. d))
     in
     let noise =
-      Nx.mul_s (Nx.sub dw (Nx.mul_s (Nx.add (Nx.div_s dw 2.) h) d)) sigma
+      Nx.sub (Nx.mul_s (Nx.add dw (Nx.mul_s h 6.)) p) (Nx.mul_s h q)
     in
-    x := Nx.add (Nx.mul_s !x (Float.exp (-.d))) noise
+    x := Nx.add (Nx.mul_s !x (Float.exp (-.d))) (Nx.mul_s noise sigma)
   done;
   !x
 
@@ -324,13 +328,16 @@ let walk_tests =
 (* Methods *)
 
 (* One path for the geometric motions, and one with its exact OU solution for
-   the additive noise: each costs its queries once per run. *)
+   the additive noise: each costs its queries once per run. The OU path's depth
+   6 splits each of the finest march's 32 steps in two, so that the solution
+   sees the path inside every step; the solution queries each of its 64
+   intervals. *)
 let gbm_path = lazy (path 21)
 
 let ou =
   lazy
-    (let w = path ~depth:9 23 in
-     (w, ou_exact w ~depth:9))
+    (let w = path ~depth:6 23 in
+     (w, ou_exact w ~depth:6))
 
 (* The mean, over the components, of the error at t = 1 of [m] from [x0] in 4,
    8, 16 and 32 steps against [exact]. *)
