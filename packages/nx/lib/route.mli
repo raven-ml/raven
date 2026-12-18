@@ -11,6 +11,13 @@
     raises at trace time as it would eagerly. This module lies above {!Devices};
     {!Prim} builds each operation's route by it.
 
+    The engine computes an operation one window at a time, each device over its
+    operands' windows ({!window}), under the {e window law}: for every window
+    [w] of the results, the operation over each operand's window that [w] reads
+    equals the window [w] of the operation over the whole operands, bitwise. It
+    computes every route that reads no operand cut along a [Reduced], [Blocks],
+    [Scanned] or [Indexed] axis.
+
     Each operand is read where it lies, and the results lie at the
     {e forward union} of the operands' cuts. A cut of an operand's axis that
     becomes a result axis, is scanned along it, is written at positions along
@@ -48,19 +55,8 @@
     an operand cut along an axis read whole, along an axis the union cuts over
     other devices or in tiles that do not hold the union's, or along two axes
     where the union cuts one over the same devices, and one alone on another
-    device than the results. The message names the function, the operand, its
-    placement, the placement it is read at, and the [Nx.place] to write, writing
-    the set as [s] and the operand as [x], [y], [z], then [x3], [x4], …:
-
-    {v
-    Nx.matmul: operand 1 lies at split ~axis:1 [CUDA:0; CUDA:1] and is read
-    at split ~axis:0 [CUDA:0; CUDA:1]; Nx.place (Placement.split ~axis:0 s) y
-    v}
-
-    The expression is [Placement.on s], [Placement.device s] with the device's
-    name, [Placement.split ~axis s], or, over a [Mesh.v s] of the fewest axes
-    that make the placement, named ["g0"], ["g1"], …, a [Placement.mesh], or a
-    [Placement.partial] for a sum. *)
+    device than the results. The message is {!Nx.section-routing}'s, its remedy
+    {!Devices.pp_call}'s expression of the placement it is read at. *)
 
 (** The type for what an operation makes of an operand's axis. *)
 type axis =
@@ -196,22 +192,16 @@ val window :
     other. Where an operation has several results, [w] is a window of the
     first.
 
-    The engine computes an operation one window at a time, each device over its
-    operands' windows, under the {e window law}: for every window [w] of the
-    results, the operation over each operand's [window r ~operand:i s w] equals
-    the window [w] of the operation over the whole operands, bitwise. It
-    computes every route that reads no operand cut along a [Reduced], a
-    [Scanned] or an [Indexed] axis. A kernel library declines a window as it
-    declines the whole ({!Nx_kernel.section-contract}). It meets the law
-    where an element's association and its algorithm depend on the extents
-    the element reads whole, the dtypes, the attributes, the library and the
-    device model, never on the extents its window cuts, as nx.cpu's do
-    ({!Nx_cpu}); on a library that does not state so, a float or complex
-    window keeps its library's bounds alone. A float or complex contraction
-    keeps the law but for its association, which its library chooses from
-    the window's extents: each window is within the bound of
-    {!Nx_kernel.S.contract} and the same on every run for a given placement
-    and set of devices. *)
+    A kernel library declines a window as it declines the whole
+    ({!Nx_kernel.section-contract}). It meets the window law where an element's
+    association and its algorithm depend on the extents the element reads whole,
+    the dtypes, the attributes, the library and the device model, never on the
+    extents its window cuts, as nx.cpu's do ({!Nx_cpu}); on a library that does
+    not state so, a float or complex window keeps its library's bounds alone. A
+    float or complex contraction keeps the law but for its association, which
+    its library chooses from the window's extents: each window is within the
+    bound of {!Nx_kernel.S.contract} and the same on every run for a given
+    placement and set of devices. *)
 
 val full : int -> Nx_array.Move.range
 (** [full d] is the range of all [d] elements of an axis: from [0], by step
@@ -304,14 +294,11 @@ val route :
     read as the results' terms, each device adding its own, so it is a sum over
     the results' groups; results that are no sum without it are one over its
     groups, and join it on each group's first device. [ps] and [shapes] are of
-    one positive length, and [r] names each axis of each operand. Operands all
-    at one placement are read there and their results lie there, where it cuts
-    no axis or [r] is [Elementwise]. A route reads an operand at a placement
-    other than its own only through views of its arrays, or, for its positions,
-    by moving them there ({!gathers}). A factor of no element is read whole by
-    every operand, each of which holds all of it, unless [terms] is [Sums], which
-    keeps its cut: the results are then a sum over the mesh axes that cut it,
-    of terms that hold no product. Every other cut is kept.
+    one positive length, and [r] names each axis of each operand. A factor of no
+    element is read whole by every operand, each of which holds all of it,
+    unless [terms] is [Sums], which keeps its cut: the results are then a sum
+    over the mesh axes that cut it, of terms that hold no product. Every other
+    cut is kept.
 
     The placements [ps] are over one set, as their operation's brand has them,
     and each fits its shape ({!Devices.check_rank}).

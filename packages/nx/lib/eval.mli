@@ -194,14 +194,13 @@ val whole_at : 'd Devices.placement -> ('v, 's, 'd) t -> bool
     body. It allocates nothing. *)
 
 val composite : by:string -> 'd arg list -> (unit -> 'a) -> 'a
-(** [composite ~by args f] is [f ()], the body of the composite operation
-    [by] over the arguments [args], each with its name ({!Composite.call}).
-    Each operation inside it notes how its results derive from its operands
-    ({!Composite.record}), so that a refusal names the argument an operand
-    derives from. Over arguments that all lie whole at one placement, none
-    cut and none a sum, no operation over values derived from them alone
-    refuses one: there it is [f ()], which notes nothing and allocates
-    nothing more. *)
+(** [composite ~by args f] is [f ()], the body of the composite operation [by]
+    over the arguments [args], each with its name ({!Composite.call}). Each
+    operation inside it notes how its results derive from its operands
+    ({!Composite.note}), so that a refusal names the argument an operand derives
+    from. Over arguments that all lie whole at one placement, none cut and none
+    a sum, no operation over values derived from them alone refuses one: there
+    it is [f ()], which notes nothing and allocates nothing more. *)
 
 val apply1 :
   by:string ->

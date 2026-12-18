@@ -470,15 +470,14 @@ val devices : ?kernels:(module Nx_kernel.S) -> Rig.t list -> (module Devices)
     parts across the devices, so a whole value's elements may come from
     devices of several architectures.
 
-    An operation raises [Invalid_argument] where two operands cut one
-    result axis over different devices or tiles, where a device needs a
-    window of an operand it does not hold, and where operands lie alone on
-    two devices or on two sets. The message names the function, the
-    operand, numbered from [0] in the order {!Prim.t} lists them, where it
-    lies, where it is read, and the {!place} that puts it there, writing
-    the set as [s], a device by its name, a mesh's axes as ["g0"], ["g1"],
-    … in the read placement's order, and the operands as [x], [y], [z],
-    then [x3], [x4], …:
+    An operation raises [Invalid_argument] where two operands cut one result
+    axis over different devices or tiles, where a device needs a window of an
+    operand it does not hold, and where operands lie alone on two devices or on
+    two sets. The message names the function, the operand, numbered from [0] in
+    the order the operation reads them, where it lies, where it is read, and the
+    {!place} that puts it there, writing the set as [s], a device by its name, a
+    mesh's axes as ["g0"], ["g1"], … in the read placement's order, and the
+    operands as [x], [y], [z], then [x3], [x4], …:
 
     {v
     Nx.matmul: operand 1 lies at split ~axis:1 [CUDA:0; CUDA:1] and is read

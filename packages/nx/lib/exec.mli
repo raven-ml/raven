@@ -39,11 +39,10 @@
     key's words are in its program ({!Rng.with_key}).
 
     Over devices of one architecture, a result's bits are those of the same
-    operation on one device, by the window law ({!Route.window}), wherever
-    the operands lie, but for a float or complex contraction, whose library
-    chooses its association from each window's extents. That contraction's
-    bits are within its bound, and the same on every run for a given
-    placement.
+    operation on one device, by the window law ({!Route}), wherever the operands
+    lie, but for a float or complex contraction, whose library chooses its
+    association from each window's extents. That contraction's bits are within
+    its bound, and the same on every run for a given placement.
 
     Unless a value's doc says otherwise, it raises as stated above, and
     allocates the results' memory and the values over it. *)

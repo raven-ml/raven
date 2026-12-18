@@ -20,11 +20,11 @@
     so that the caller reads the names it passed. An operand that derives from
     no argument, or whose remedy moves none, keeps the route's message.
 
-    The notes are the calling domain's. They hold no value alive, and live
-    from the outermost composite's start to its end. A body that resumes on
-    another domain notes nothing there, and its refusals there keep the
-    route's message. This module lies above {!Route} and {!Value}; {!Prim}
-    asks it for names and {!Eval} records. *)
+    The notes are the calling domain's. They hold no value alive, and live from
+    the outermost composite's start to its end. A body that resumes on another
+    domain notes nothing there, and its refusals there keep the route's message.
+    This module lies above {!Route} and {!Value}; {!Prim} asks it for names and
+    {!Eval} notes. *)
 
 (** The type for a value of any dtype and brand. *)
 type value = Value : ('v, 's, 'd) Value.t -> value

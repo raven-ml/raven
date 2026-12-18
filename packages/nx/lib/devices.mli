@@ -244,8 +244,8 @@ val pp_placement : Format.formatter -> 'd placement -> unit
 
 val pp_call : Format.formatter -> 'd placement -> unit
 (** [pp_call] formats the [Nx.Placement] expression that makes the placement
-    over a set named [s]. Where that is a mesh, its axes are named ["g0"],
-    ["g1"], …. *)
+    over a set named [s]. Where that is a mesh, it is over a [Mesh.v s] of the
+    fewest axes that make the placement, named ["g0"], ["g1"], …. *)
 
 (** {1:meshes Meshes} *)
 
