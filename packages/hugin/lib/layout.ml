@@ -97,15 +97,13 @@ let rooms_at asks d =
         Float.max b (k.r -. ((1. -. k.hi) *. d)) ))
     (0., 0.) asks
 
+let with_rooms d (a, b) = if Float.is_finite d then d +. a +. b else d
+
 (* [side_of asks d] is the least length of a side whose domain maps onto [d]
    points: [d] and the rooms at [d]. It never decreases with [d]: where the
    rooms of one ask bind, it grows as [hi -. lo], and two asks binding at
    opposite ends have [lo] of the low one below [hi] of the high one. *)
-let side_of asks d =
-  if not (Float.is_finite d) then d
-  else
-    let a, b = rooms_at asks d in
-    d +. a +. b
+let side_of asks d = with_rooms d (rooms_at asks d)
 
 (* [least_side asks] is the least length of a side that holds the rooms of
    [asks]: at it the domain maps to a point, and every ask's ink lies in both
@@ -122,15 +120,23 @@ let length_rounds = 128
    them keeps [r] at each end. *)
 let room asks l =
   if asks = [] then (0., 0.)
-  else if not (l > least_side asks) then rooms_at asks 0.
   else
-    let rec go k lo hi =
+    (* Each room only shrinks as the image grows. If both ends of the
+       interval give the same rooms, so does every length between them. *)
+    let rec go k lo ((a, b) as left) hi ((x, y) as right) =
       let mid = lo +. ((hi -. lo) /. 2.) in
-      if k = 0 || mid <= lo || mid >= hi then lo
-      else if side_of asks mid <= l then go (k - 1) mid hi
-      else go (k - 1) lo mid
+      if (a = x && b = y) || k = 0 || mid <= lo || mid >= hi then left
+      else
+        let rooms = rooms_at asks mid in
+        if with_rooms mid rooms <= l then go (k - 1) mid rooms hi right
+        else go (k - 1) lo left mid rooms
     in
-    rooms_at asks (if side_of asks l <= l then l else go length_rounds 0. l)
+    let left = rooms_at asks 0. in
+    if not (l > with_rooms 0. left) then left
+    else
+      let right = rooms_at asks l in
+      if with_rooms l right <= l then right
+      else go length_rounds 0. left l right
 
 (* [image ~slack asks l] is the length onto which a side [l] long maps its
    domain: none within the rounding of [l] or [slack], as at the least length

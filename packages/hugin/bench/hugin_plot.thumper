@@ -6,10 +6,10 @@
 # ocaml: 5.5.2 · 64-bit · release
 
 budgets/100k-dots-to-PNG	alloc_words	exact	13869869
-budgets/10M-step-line-to-PNG	alloc_words	exact	1006641
-budgets/1M-step-line-over-unsorted-x-to-PNG	alloc_words	exact	99288425
-budgets/1M-step-line-with-gaps-to-PNG	alloc_words	exact	1489580
+budgets/10M-step-line-to-PNG	alloc_words	exact	915686
+budgets/1M-step-line-over-unsorted-x-to-PNG	alloc_words	exact	99192865
+budgets/1M-step-line-with-gaps-to-PNG	alloc_words	exact	1402864
 budgets/attention-at-T-128-to-PNG	alloc_words	exact	201214359
 stages/layout-of-nested-grids	alloc_words	exact	1441714
-stages/live-curve-redraw	alloc_words	exact	362043
-stages/plain-summary	alloc_words	exact	477880
+stages/live-curve-redraw	alloc_words	exact	344200
+stages/plain-summary	alloc_words	exact	433663
