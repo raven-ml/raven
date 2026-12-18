@@ -401,67 +401,44 @@ let resets root =
 (* [stop g m] opens GPU 0 of [m] through [g] and stops it. *)
 let stop g m = Result.map Rig_pci.Driver.stop (hold g m)
 
-(* With [how] ["kill"] the child dies by SIGKILL holding the GPU, having
-   allocated nothing; with ["hold"] it says "holding" and holds it until its
-   standard input closes. *)
-let take how root =
-  let m = Rig_pci.Machine.at root in
-  match Rig_pci.Function.take m gpu_bus with
+(* Hold the function without allocating memory. Closing the child's input makes
+   it die without running its exit handlers. *)
+let take root =
+  match Rig_pci.Function.take (Rig_pci.Machine.at root) gpu_bus with
   | Error why ->
       prerr_endline why;
       exit 2
-  | Ok _ when how = "kill" -> Unix.kill (Unix.getpid ()) Sys.sigkill
   | Ok _ ->
       print_endline "holding";
       ignore (In_channel.input_all stdin);
-      exit 0
+      Unix.kill (Unix.getpid ()) Sys.sigkill
 
-(* [child how root] starts [take how root]: its pid, the pipe on its standard
-   input and its standard output. *)
-let child how root =
-  let exe = Sys.executable_name in
-  let input, feed = Unix.pipe ~cloexec:true () in
-  let said, output = Unix.pipe ~cloexec:true () in
-  let pid =
-    Unix.create_process exe
-      [| exe; taking; how; root |]
-      input output Unix.stderr
-  in
-  Unix.close input;
-  Unix.close output;
-  (pid, feed, said)
-
-let ended pid =
-  let status = ref None in
-  let exited () =
-    match Unix.waitpid [ WNOHANG ] pid with
-    | 0, _ -> false
-    | _, s ->
-        status := Some s;
-        true
-  in
-  Rig_support.reaping pid (fun () ->
-      Rig_pci_support.poll "the child exits" exited);
-  Option.get !status
-
-let pp_status ppf = function
-  | Unix.WEXITED c -> Format.fprintf ppf "exited %d" c
-  | WSIGNALED s -> Format.fprintf ppf "killed by signal %d" s
-  | WSTOPPED s -> Format.fprintf ppf "stopped by signal %d" s
-
-let status = Testable.make ~pp:pp_status ~equal:( = )
-
-(* The open after the child let go of the GPU [how] resets it. *)
-let test_left how expected () =
+let test_held () =
   let root = fixture () in
-  let pid, feed, said = child how root in
-  Unix.close feed;
-  Unix.close said;
-  equal ~msg:"the child" status expected (ended pid);
-  let machine = Rig_pci.Machine.at root in
-  let why =
+  let open_gpu () =
+    let machine = Rig_pci.Machine.at root in
     require_error (Rig_gpu_support.opened (Rig_nv_pci.gpu ~machine 0))
   in
+  let while_held ic =
+    equal ~msg:"the child holds" (option string) (Some "holding")
+      (In_channel.input_line ic);
+    contains ~msg:"the take's reason" ~sub:"taken already" (open_gpu ());
+    equal ~msg:"no reset" string "" (resets root)
+  in
+  let exe = Sys.executable_name in
+  let child = Unix.open_process_args exe [| exe; taking; root |] in
+  let pid = Unix.process_pid child in
+  let status =
+    match while_held (fst child) with
+    | () -> Rig_support.reaping pid (fun () -> Unix.close_process child)
+    | exception e ->
+        (try Unix.kill pid Sys.sigkill with Unix.Unix_error _ -> ());
+        ignore (Unix.close_process child);
+        raise e
+  in
+  equal ~msg:"the holder" Rig_support.process_status (WSIGNALED Sys.sigkill)
+    status;
+  let why = open_gpu () in
   equal ~msg:"reset" string "1" (resets root);
   contains ~msg:"the firmware outlived the reset" ~sub:"after its reset" why
 
@@ -508,23 +485,6 @@ let test_reset_up () =
   equal ~msg:"reset" string "1" (resets root);
   contains ~msg:"names WPR2"
     ~sub:"keeps its protected memory (WPR2) up after its reset" why
-
-let test_held () =
-  let root = fixture () in
-  let pid, feed, said = child "hold" root in
-  let line = In_channel.input_line (Unix.in_channel_of_descr said) in
-  Fun.protect
-    ~finally:(fun () ->
-      Unix.close feed;
-      ignore (ended pid))
-    (fun () ->
-      equal ~msg:"the child holds" (option string) (Some "holding") line;
-      let machine = Rig_pci.Machine.at root in
-      let why =
-        require_error (Rig_gpu_support.opened (Rig_nv_pci.gpu ~machine 0))
-      in
-      contains ~msg:"the take's reason" ~sub:"taken already" why;
-      equal ~msg:"no reset" string "" (resets root))
 
 (* A GPU whose GSP is down boots without a reset. Its open fails at the memory
    size its firmware should have written, before the GSP's memory is taken: it
@@ -695,9 +655,9 @@ let booted =
   group "booted GPUs"
     [
       test
-        "a GPU whose holder died before allocating memory is reset by the next \
-         open (SIGKILL in a child)"
-        (test_left "kill" (WSIGNALED Sys.sigkill));
+        "a GPU another process holds is refused, then reset after the holder \
+         dies by SIGKILL before allocating memory"
+        test_held;
       test "a GPU this process stopped opens again, its open resetting it"
         test_stopped_here;
       test
@@ -705,8 +665,6 @@ let booted =
          again by the next open"
         test_outlived;
       test "a reset that leaves WPR2 up is an error naming it" test_reset_up;
-      test "a GPU another process holds is refused, never reset (a child holds)"
-        test_held;
       test
         "an open that fails before the GSP's memory is taken gives the GPU \
          back unreset (RIG_NV_PCI_FIRMWARE)"
@@ -778,7 +736,7 @@ let this_machine =
 
 let () =
   match Sys.argv with
-  | [| _; arg; how; root |] when arg = taking -> take how root
+  | [| _; arg; root |] when arg = taking -> take root
   | _ ->
       exit
         (run "rig_nv_pci"
