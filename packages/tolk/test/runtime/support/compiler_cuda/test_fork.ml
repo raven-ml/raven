@@ -91,22 +91,8 @@ let held_in_compile dir =
   | exception (Unix.Unix_error _ | Invalid_argument _) ->
       skip ~reason:"no FIFOs here" ()
 
-(* The number of the openat system call on the host, as Linux's
-   /proc/PID/syscall writes it first, from each architecture's system call table
-   (unistd.h), where [uname -m] names one. *)
-let openat_number =
-  lazy
-    (match Unix.open_process_args_in "uname" [| "uname"; "-m" |] with
-    | exception Unix.Unix_error _ -> None
-    | ic -> (
-        let machine = String.trim (In_channel.input_all ic) in
-        ignore (Unix.close_process_in ic);
-        match machine with
-        | "x86_64" -> Some "257"
-        | "aarch64" | "riscv64" -> Some "56"
-        | "ppc64" | "ppc64le" -> Some "286"
-        | "s390x" -> Some "288"
-        | _ -> None))
+(* Linux's /proc/PID/syscall starts with the system call number. *)
+let openat = Option.map (Printf.sprintf "%d ") (Spawn.openat_number ())
 
 (* Returns once worker [pid] waits inside a compile in the open of a FIFO: its
    /proc/PID/wchan names the wait for a writer, or its main thread is in openat
@@ -124,15 +110,10 @@ let rec until_in_fifo_open ~parent pid =
     | s -> Some (String.trim s)
     | exception Sys_error _ -> None
   in
-  let in_openat syscall =
-    match (Lazy.force openat_number, String.split_on_char ' ' syscall) with
-    | Some n, first :: _ -> first = n
-    | _ -> false
-  in
-  match (read "wchan", read "syscall") with
-  | Some "wait_for_partner", _ -> ()
-  | _, Some syscall when in_openat syscall -> ()
-  | (None | Some "0"), None ->
+  match (read "wchan", read "syscall", openat) with
+  | Some "wait_for_partner", _, _ -> ()
+  | _, Some call, Some prefix when String.starts_with ~prefix call -> ()
+  | (None | Some "0"), None, _ ->
       skip ~reason:"/proc names no wait of the worker" ()
   | _ -> (
       match Unix.waitpid [ WNOHANG ] parent with

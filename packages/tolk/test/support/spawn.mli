@@ -25,6 +25,10 @@ val forbid : unit -> unit
 
     Raises [Failure] if the system refuses the limit. *)
 
+val openat_number : unit -> int option
+(** [openat_number ()] is the number of [openat] in Linux's [/proc/PID/syscall],
+    or [None] where the system headers give none. *)
+
 val parent_death :
   start:(unit -> unit) ->
   compile:(unit -> unit) ->

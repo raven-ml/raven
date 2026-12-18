@@ -34,6 +34,8 @@ external forbid : unit -> unit = "tolk_test_forbid_spawn"
 
 (* A worker whose parent dies *)
 
+external openat_number : unit -> int option = "tolk_test_openat_number"
+
 (* The temporary directory of worker [pid], its program's second argument, as
    Linux's /proc/PID/cmdline lists them. *)
 let temp_of pid =

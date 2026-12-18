@@ -2,6 +2,7 @@
    Windows by a job that holds one active process, this one; elsewhere by a
    limit of one process for its user, which already runs more. */
 
+#include <caml/alloc.h>
 #include <caml/fail.h>
 #include <caml/mlvalues.h>
 
@@ -36,3 +37,16 @@ value tolk_test_forbid_spawn(value unit) {
   return Val_unit;
 }
 #endif
+
+#ifdef __linux__
+#include <sys/syscall.h>
+#endif
+
+value tolk_test_openat_number(value unit) {
+  (void)unit;
+#if defined(__linux__) && defined(SYS_openat)
+  return caml_alloc_some(Val_int(SYS_openat));
+#else
+  return Val_none;
+#endif
+}
