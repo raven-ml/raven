@@ -4953,6 +4953,1185 @@ let words =
         (fun () -> at_most int ~than:400 (run_words "CPU" ()));
     ]
 
+(* Loops of lanes
+
+   A loop of lanes runs a call's body, a lane's step, over each lane's rows
+   until the lane's own flag stops it, or its trips run out, apart from the
+   other lanes: one kernel, a thread a lane. *)
+
+let lane_table = 16
+
+(* A lane's step on [d] over rows [width] wide: [s = W x], a product by the
+   shared [width] by [width] matrix [W], then [x = x / 2 + s / 10 +
+   tab[c mod 16] + k / 1000], a gather from the shared [tab], [c = c + 1],
+   and the flag [f = c < lim]. Its parameters are the lane's [x], [c], [f]
+   and [lim], the shared [W] and [tab], and the scalar [k]. *)
+let lane_step d width =
+  let p slot n dt = Shape.param ~shape:[ Int n ] ~device:d slot dt in
+  let x = p 0 width Float32 and c = p 1 1 Float32 and f = p 2 1 Bool in
+  let lim = p 3 1 Float32 and tab = p 5 lane_table Float32 in
+  let square : Ops.sint list = [ Int width; Int width ] in
+  let w = Shape.reshape (p 4 (width * width) Float32) square in
+  let k = Ops.cast (Shape.param ~addrspace:Alu 6 Int32) Float32 in
+  let xs = Shape.expand (Shape.reshape x [ Int 1; Int width ]) square in
+  let s = Shape.reshape (Shape.rop Ops.O.(w * xs) Op.Add [ 1 ]) [ Int width ] in
+  let at = Ops.cast Ops.O.(Ops.cast c Int32 % int lane_table) Weak_int in
+  let g = Ops.O.(Ops.index tab [ at ] + (k * float 1e-3)) in
+  let c' = Ops.O.(c + float 1.) in
+  Ops.sink
+    [
+      Ops.store x
+        Ops.O.(
+          (x * float 0.5) + (s * float 0.1) + Shape.expand g [ Int width ]);
+      Ops.store c c';
+      Ops.store f Ops.O.(c' < lim);
+    ]
+
+(* The blocks each host kernel of the compiled schedule [linear] runs in. *)
+let kernel_blocks linear =
+  List.filter_map
+    (fun c ->
+      if Ops.op c = Op.Call && Ops.op (Ops.body c) = Op.Program then
+        Some (launch_blocks (Ops.body c))
+      else None)
+    (Ops.src linear)
+
+(* The schedule of [sink] on [d], [first] of it, linked over [given], each
+   buffer holding its values and bound where [first] maps it, and run once:
+   the schedule, the blocks of its kernels, and each of the first [n]
+   buffers' values after the run. *)
+let run_lanes ~devices d ?(first = fun l -> (Fun.id, l)) sink given n =
+  let linear, vars = Schedule.create_linear_with_vars ~cores:Cores.host sink in
+  let bound, linear = first linear in
+  let given =
+    List.map (fun (b, dt, vs) -> (b, dt, Run.buffer (devices d) dt vs)) given
+  in
+  let compiled = compile ~devices linear in
+  let s =
+    Engine.link ~devices
+      ~bound:(List.map (fun (b, _, r) -> (bound b, r)) given)
+      compiled
+  in
+  Engine.run ~vars s [||];
+  ( linear,
+    kernel_blocks compiled,
+    List.filteri (fun i _ -> i < n)
+      (List.map (fun (_, dt, r) -> Run.values dt r) given) )
+
+(* Row [l] of [b], [n] rows of [k]. *)
+let lane_row n l b k =
+  Shape.reshape
+    (Shape.shrink (Shape.reshape b [ Int n; Int k ])
+       [ Some (Sym l, Sym Ops.O.(l + int 1)); None ])
+    [ Int k ]
+
+(* The loop of lanes over the weak range [l] of [n] lanes, or over [ranges
+   l], of at most [max] trips [t] around a call of [step] on [args l t],
+   whose [flag]th argument is each lane's flag. *)
+let lanes_loop ?(ranges = fun l -> [ l ]) ~n ~max ~flag step args =
+  let l = Ops.range ~axis_type:Weak (Int n) [ 200 ] in
+  let t = Ops.range ~axis_type:Loop (Int max) [ 201 ] in
+  let args = args l t in
+  Ops.end_
+    (Ops.backedge (Ops.call ~precompile:true step args) ~loop:t
+       ~cond:(List.nth args flag))
+    (ranges l)
+
+(* The loop of [n] lanes of at most [max] trips on [d] around [step], over
+   rows of buffers [rows], each (elements a lane, type, values at lane [i]),
+   the [flag]th of them each lane's flag, then the buffers [shared], each
+   (elements, type, values), passed whole, and the scalars [scalars l t] at
+   the lane [l] and trip [t]: the loop is one call, and each lane's rows
+   after a run but its flag are those of the lane's own loop, over storage
+   of that lane alone, whose flag is storage of the loop's ({!flag_from}).
+   Is the blocks of its kernels and the rows. *)
+let lanes_agree ?(devices = devices) ?(shared = []) ?(scalars = fun _ _ -> [])
+    d ~n ~max ~flag ~rows step =
+  let given lanes =
+    let count = List.length lanes in
+    List.map
+      (fun (k, dt, vs) ->
+        (Ops.new_buffer d (count * k) dt, dt, Array.concat (List.map vs lanes)))
+      rows
+  in
+  let whole () =
+    List.map (fun (k, dt, vs) -> (Ops.new_buffer d k dt, dt, vs)) shared
+  in
+  let bufs = List.map (fun (b, _, _) -> b) in
+  let outs given e =
+    Ops.sink (List.map (fun (b, _, _) -> Ops.after b [ e ]) given)
+  in
+  let all = given (List.init n Fun.id) and common = whole () in
+  let e =
+    lanes_loop ~n ~max ~flag step (fun l t ->
+        List.map2 (fun b (k, _, _) -> lane_row n l b k) (bufs all) rows
+        @ bufs common @ scalars l t)
+  in
+  let linear, blocks, got =
+    run_lanes ~devices d (outs all e) (all @ common) (List.length rows)
+  in
+  (match Ops.src linear with
+  | [ c ] -> equal ~msg:"one call" bool true (Ops.op c = Op.Call)
+  | entries -> failf "%d entries, not one call" (List.length entries));
+  let lane i =
+    let one = given [ i ] and common = whole () in
+    let f = List.nth (bufs one) flag in
+    let r = Ops.range ~axis_type:Loop (Int max) [ 100 ] in
+    let e =
+      Ops.backedge
+        (Ops.call ~precompile:true step
+           (bufs one @ bufs common @ scalars (Ops.int i) r))
+        ~loop:r ~cond:f
+    in
+    let first linear =
+      let init, linear = flag_from d f linear in
+      ((fun b -> if b == f then init else b), linear)
+    in
+    let _, _, got =
+      run_lanes ~devices d ~first (outs one e) (one @ common)
+        (List.length rows)
+    in
+    got
+  in
+  let each = List.init n lane in
+  List.iteri
+    (fun j got ->
+      if j <> flag then
+        equal values
+          ~msg:(Printf.sprintf "row %d" j)
+          (Array.concat (List.map (fun r -> List.nth r j) each))
+          got)
+    got;
+  (blocks, got)
+
+(* The rows of a counter, a flag and a limit, as {!lane_counter} steps
+   them, of lanes whose limits are [lims]: each lane's flag starts as
+   [0 < lim]. *)
+let counter_rows lims =
+  [
+    (1, Dtype.Float32, fun _ -> floats [| 0. |]);
+    (1, Bool, fun i -> [| `Bool (0. < lims.(i)) |]);
+    (1, Float32, fun i -> floats [| lims.(i) |]);
+  ]
+
+(* A loop of lanes of at most [max] trips on [d] around [lane_step d
+   width], its lanes' limits [lims] and its scalar [k] [2 l + t] at the lane
+   [l] and trip [t]: each lane runs as its own loop, its counter its trips,
+   its flag whether its counter is below its limit. Is the blocks of its
+   kernels. *)
+let runs_apart ?devices d ~width ~max lims =
+  let tenths m i = Float.of_int (i * m mod 10) /. 10. in
+  let blocks, got =
+    lanes_agree ?devices d ~n:(Array.length lims) ~max ~flag:2
+      ~rows:
+        ((width, Dtype.Float32, fun l ->
+           floats (Array.init width (fun j -> tenths 7 ((l * width) + j))))
+        :: counter_rows lims)
+      ~shared:
+        [
+          ( width * width,
+            Float32,
+            floats
+              (Array.init (width * width) (fun i ->
+                   (Float.of_int (i * 13 mod 17) /. 17.) -. 0.5)) );
+          (lane_table, Float32, floats (Array.init lane_table (tenths 1)));
+        ]
+      ~scalars:(fun l t -> [ Ops.O.((l * int 2) + t) ])
+      (lane_step d width)
+  in
+  let trips =
+    Array.map (fun l -> Float.max 0. (Float.min l (Float.of_int max))) lims
+  in
+  equal values ~msg:"trips" (floats trips) (List.nth got 1);
+  equal values ~msg:"flags"
+    (Array.mapi (fun i c -> `Bool (c < lims.(i))) trips)
+    (List.nth got 2);
+  blocks
+
+(* Lanes whose limits run them 0 to 8 trips, past a workgroup's 128 threads,
+   over rows 4 wide. *)
+let runs_lanes_apart ?devices d () =
+  ignore
+    (runs_apart ?devices d ~width:4 ~max:8
+       (Array.init 130 (fun i -> Float.of_int (i mod 11))))
+
+(* Lanes over rows 64 wide, whose product by [W] keeps its loop in the lane,
+   on the host in 3 blocks or more. *)
+let multiplies_rows ?devices d () =
+  let blocks =
+    runs_apart ?devices d ~width:64 ~max:8
+      (Array.init 40 (fun i -> Float.of_int (i mod 11)))
+  in
+  if d = "CPU" then
+    match blocks with
+    | [ b ] -> at_least int ~msg:"host blocks" ~than:3 b
+    | bs -> failf "%d kernels, not one" (List.length bs)
+
+(* One lane, whose limit runs it [lim] trips, of at most [max]. *)
+let runs_one_lane ?devices d (lim, max) =
+  ignore (runs_apart ?devices d ~width:4 ~max [| lim |])
+
+(* Lanes of at most 2^31 + 5 trips, which their limits stop first: the
+   count of trips is wider than 32 bits. *)
+let counts_past_int32 () =
+  ignore
+    (runs_apart "CPU" ~width:4 ~max:((1 lsl 31) + 5)
+       (Array.init 8 (fun i -> Float.of_int (i mod 5))))
+
+(* A loop of 40 lanes on [d] of at most 8 trips, lane [i] running [i mod 11],
+   around [step], whose parameters are, in order, each lane's rows of the
+   buffers [rows] gives, as (elements a lane, type, values), its counter,
+   flag and limit, which it steps as {!lane_counter} does, and [also bufs l]
+   at the lane [l] of the rows' buffers [bufs]: the schedule, the rows'
+   values after a run, the lanes' limits and the bound of their trips. *)
+let lane_rows ?(devices = devices) ?(also = fun _ _ -> []) d step rows =
+  let n = 40 and max = 8 in
+  let lims = Array.init n (fun i -> Float.of_int (i mod 11)) in
+  let given =
+    List.map (fun (k, dt, vs) -> (Ops.new_buffer d (n * k) dt, dt, vs)) rows
+    @ List.map
+        (fun (k, dt, vs) ->
+          (Ops.new_buffer d (n * k) dt, dt, Array.concat (List.init n vs)))
+        (counter_rows lims)
+  in
+  let ks = List.map (fun (k, _, _) -> k) rows @ [ 1; 1; 1 ] in
+  let bufs = List.map (fun (b, _, _) -> b) given in
+  let e =
+    lanes_loop ~n ~max ~flag:(List.length rows + 1) step (fun l _ ->
+        List.map2 (fun b k -> lane_row n l b k) bufs ks
+        @ also (List.filteri (fun i _ -> i < List.length rows) bufs) l)
+  in
+  let linear, _, got =
+    run_lanes ~devices d
+      (Ops.sink (List.map (fun b -> Ops.after b [ e ]) bufs))
+      given (List.length rows)
+  in
+  (linear, got, lims, max)
+
+(* The parameters of a step on [d] after its rows of [ks] elements: its
+   counter, flag and limit, and the stores that step them. *)
+let lane_counter d ks =
+  let p slot n dt = Shape.param ~shape:[ Int n ] ~device:d slot dt in
+  let at = List.length ks in
+  let c = p at 1 Float32 and f = p (at + 1) 1 Bool in
+  let lim = p (at + 2) 1 Float32 in
+  let c' = Ops.O.(c + float 1.) in
+  [ Ops.store c c'; Ops.store f Ops.O.(c' < lim) ]
+
+(* The trips of the lane [i] of {!lane_rows}'s [lims], of at most [max]. *)
+let trips_of lims max i = Int.min max (Float.to_int lims.(i))
+
+(* A step that halves its row [y] and stores [x = sum y], listed in [order]:
+   each trip's [x] sums the [y] the trip starts from, whatever the order. *)
+let orders_carries ?devices d order =
+  let p slot n dt = Shape.param ~shape:[ Int n ] ~device:d slot dt in
+  let y = p 0 4 Float32 and x = p 1 1 Float32 in
+  let stores =
+    [
+      Ops.store y Ops.O.(y * float 0.5);
+      Ops.store x (Shape.reshape (Shape.rop y Op.Add [ 0 ]) [ Int 1 ]);
+    ]
+  in
+  let stores = if order = "x last" then stores else List.rev stores in
+  let step = Ops.sink (stores @ lane_counter d [ 4; 1 ]) in
+  let y0 i = Array.init 4 (fun j -> Float.of_int ((4 * i) + j + 1)) in
+  let linear, got, lims, max =
+    lane_rows ?devices d step
+      [
+        (4, Dtype.Float32, floats (Array.concat (List.init 40 y0)));
+        (1, Float32, floats (Array.make 40 (-1.)));
+      ]
+  in
+  equal int ~msg:"entries" 1 (List.length (Ops.src linear));
+  let trips = trips_of lims max in
+  let halved i = Float.pow 0.5 (Float.of_int (trips i)) in
+  equal values ~msg:"y"
+    (floats
+       (Array.concat
+          (List.init 40 (fun i -> Array.map (fun v -> v *. halved i) (y0 i)))))
+    (List.nth got 0);
+  equal values ~msg:"x"
+    (floats
+       (Array.init 40 (fun i ->
+            if trips i = 0 then -1.
+            else Array.fold_left ( +. ) 0. (y0 i) *. 2. *. halved i)))
+    (List.nth got 1)
+
+(* A step that passes its row twice, writing [x = 2 x + 1] through the first
+   and storing the second, [y], into [o]: the second reads the row as each
+   trip starts, as a call's arguments read the states its call starts
+   from. *)
+let reads_a_row_twice ?devices d () =
+  let p slot n dt = Shape.param ~shape:[ Int n ] ~device:d slot dt in
+  let x = p 0 2 Float32 and o = p 1 2 Float32 and y = p 5 2 Float32 in
+  let step =
+    Ops.sink
+      ([ Ops.store x Ops.O.((x * float 2.) + float 1.); Ops.store o y ]
+      @ lane_counter d [ 2; 2 ])
+  in
+  let x0 = Array.init 80 Float.of_int in
+  let _, got, lims, max =
+    lane_rows ?devices d step
+      ~also:(fun bufs l -> [ lane_row 40 l (List.hd bufs) 2 ])
+      [
+        (2, Dtype.Float32, floats x0);
+        (2, Float32, floats (Array.make 80 (-1.)));
+      ]
+  in
+  let trips i = trips_of lims max (i / 2) in
+  let rec stepped k v =
+    if k = 0 then v else stepped (k - 1) ((2. *. v) +. 1.)
+  in
+  equal values ~msg:"x"
+    (floats (Array.mapi (fun i v -> stepped (trips i) v) x0))
+    (List.nth got 0);
+  equal values ~msg:"o"
+    (floats
+       (Array.mapi
+          (fun i v -> if trips i = 0 then -1. else stepped (trips i - 1) v)
+          x0))
+    (List.nth got 1)
+
+(* A step on [d] that doubles its row [x] of [width], then reverses the
+   doubled row in place, and steps its counter: the reversal reads the
+   elements it overwrites. *)
+let reversing_step d width =
+  let x = Shape.param ~shape:[ Int width ] ~device:d 0 Float32 in
+  let doubled = Ops.store x Ops.O.(x * float 2.) in
+  Ops.sink
+    (doubled
+    :: Ops.store x (Shape.flip (Ops.after x [ doubled ]) [ 0 ])
+    :: lane_counter d [ width ])
+
+(* The {!reversing_step} reads a copy of the elements it overwrites, each
+   lane's own. *)
+let reverses_in_place ?devices d () =
+  let x0 i = Array.init 4 (fun j -> Float.of_int ((4 * i) + j + 1)) in
+  let linear, got, lims, max =
+    lane_rows ?devices d (reversing_step d 4)
+      [ (4, Dtype.Float32, floats (Array.concat (List.init 40 x0))) ]
+  in
+  equal int ~msg:"entries" 1 (List.length (Ops.src linear));
+  let rec stepped k v =
+    if k = 0 then v
+    else
+      stepped (k - 1)
+        (Array.of_list (List.rev_map (fun x -> 2. *. x) (Array.to_list v)))
+  in
+  equal values ~msg:"x"
+    (floats
+       (Array.concat
+          (List.init 40 (fun i -> stepped (trips_of lims max i) (x0 i)))))
+    (List.nth got 0)
+
+(* A step that doubles its row, then stores at the trip's place the doubled
+   row's next element: the store reads what the trip wrote, at an index the
+   trip's count gives, and stages its one value in a register. *)
+let writes_at_its_trip ?devices d () =
+  let p slot k dt = Shape.param ~shape:[ Int k ] ~device:d slot dt in
+  let x = p 0 8 Float32 and f = p 1 1 Bool in
+  let k = Ops.cast (Shape.param ~addrspace:Alu 2 Int32) Weak_int in
+  let at v o =
+    let o = Ops.O.(k + int o) in
+    Shape.shrink v [ Some (Sym o, Sym Ops.O.(o + int 1)) ]
+  in
+  let doubled = Ops.store x Ops.O.(x * float 2.) in
+  let step =
+    Ops.sink
+      [
+        doubled;
+        Ops.store (at x 0) (at (Ops.after x [ doubled ]) 1);
+        Ops.store f
+          (Shape.reshape Ops.O.(Ops.cast k Float32 < float 3.) [ Int 1 ]);
+      ]
+  in
+  ignore
+    (lanes_agree ?devices d ~n:4 ~max:4 ~flag:1
+       ~rows:
+         [
+           ( 8,
+             Dtype.Float32,
+             fun i ->
+               floats (Array.init 8 (fun j -> Float.of_int ((8 * i) + j))) );
+           (1, Bool, fun _ -> [| `Bool true |]);
+         ]
+       ~scalars:(fun _ t -> [ t ])
+       step)
+
+(* A step that doubles its row into scratch storage of its own, then stores
+   the scratch reversed, plus one, into its row: each lane's scratch is its
+   own, in its registers, and the kernel takes no buffer for it. *)
+let keeps_scratch_apart ?devices d () =
+  let x = Shape.param ~shape:[ Int 4 ] ~device:d 0 Float32 in
+  let tmp = Shape.alloc ~device:d [ Int 4 ] Float32 in
+  let doubled = Ops.after tmp [ Ops.store tmp Ops.O.(x * float 2.) ] in
+  let step =
+    Ops.sink
+      (Ops.store x Ops.O.(Shape.flip doubled [ 0 ] + float 1.)
+      :: lane_counter d [ 4 ])
+  in
+  let x0 i = Array.init 4 (fun j -> Float.of_int ((4 * i) + j + 1)) in
+  let linear, got, lims, max =
+    lane_rows ?devices d step
+      [ (4, Dtype.Float32, floats (Array.concat (List.init 40 x0))) ]
+  in
+  (match Ops.src linear with
+  | [ c ] -> equal int ~msg:"buffers" 4 (List.length (Ops.src_without_body c))
+  | entries -> failf "%d entries, not one call" (List.length entries));
+  let rec stepped k v =
+    if k = 0 then v
+    else stepped (k - 1) (Array.init 4 (fun j -> (2. *. v.(3 - j)) +. 1.))
+  in
+  equal values ~msg:"x"
+    (floats
+       (Array.concat
+          (List.init 40 (fun i -> stepped (trips_of lims max i) (x0 i)))))
+    (List.nth got 0)
+
+(* A step that zeroes scratch storage of its own, a store that reads no
+   carry, adds its row to it and stores the sum, plus one, into its row:
+   each trip zeroes the scratch again, so the row steps by one. *)
+let zeroes_scratch_each_trip ?devices d () =
+  let x = Shape.param ~shape:[ Int 4 ] ~device:d 0 Float32 in
+  let tmp = Shape.alloc ~device:d [ Int 4 ] Float32 in
+  let zeros = Shape.expand (Shape.reshape (Ops.float 0.) [ Int 1 ]) [ Int 4 ] in
+  let zeroed = Ops.after tmp [ Ops.store tmp zeros ] in
+  let summed = Ops.after tmp [ Ops.store tmp Ops.O.(zeroed + x) ] in
+  let step =
+    Ops.sink (Ops.store x Ops.O.(summed + float 1.) :: lane_counter d [ 4 ])
+  in
+  let x0 i = Array.init 4 (fun j -> Float.of_int ((4 * i) + j + 1)) in
+  let _, got, lims, max =
+    lane_rows ?devices d step
+      [ (4, Dtype.Float32, floats (Array.concat (List.init 40 x0))) ]
+  in
+  let stepped i = Float.of_int (trips_of lims max i) in
+  equal values ~msg:"x"
+    (floats
+       (Array.concat
+          (List.init 40 (fun i -> Array.map (fun v -> v +. stepped i) (x0 i)))))
+    (List.nth got 0)
+
+(* A step that lists its row's last state through a view of it, not by its
+   store: the carry takes that state. *)
+let lists_its_end_through_a_view ?devices d () =
+  let x = Shape.param ~shape:[ Int 4 ] ~device:d 0 Float32 in
+  let halved = Ops.after x [ Ops.store x Ops.O.(x * float 0.5) ] in
+  let step =
+    Ops.sink (Shape.reshape halved [ Int 2; Int 2 ] :: lane_counter d [ 4 ])
+  in
+  let x0 i = Array.init 4 (fun j -> Float.of_int ((4 * i) + j + 1)) in
+  let linear, got, lims, max =
+    lane_rows ?devices d step
+      [ (4, Dtype.Float32, floats (Array.concat (List.init 40 x0))) ]
+  in
+  equal int ~msg:"entries" 1 (List.length (Ops.src linear));
+  let halved i = Float.pow 0.5 (Float.of_int (trips_of lims max i)) in
+  equal values ~msg:"x"
+    (floats
+       (Array.concat
+          (List.init 40 (fun i -> Array.map (fun v -> v *. halved i) (x0 i)))))
+    (List.nth got 0)
+
+(* A step that halves its row through a call of a step of tensors of its
+   own, compiled on its own outside a loop of lanes: the call inlines with
+   the step. *)
+let inlines_a_nested_call ?devices d () =
+  let p slot dt = Shape.param ~shape:[ Int 4 ] ~device:d slot dt in
+  let halve =
+    let y = p 0 Float32 in
+    Ops.sink [ Ops.store y Ops.O.(y * float 0.5) ]
+  in
+  let x = p 0 Float32 in
+  let step =
+    Ops.sink
+      (Ops.after x [ Ops.call ~precompile:true halve [ x ] ]
+      :: lane_counter d [ 4 ])
+  in
+  let lims = Array.init 40 (fun i -> Float.of_int (i mod 11)) in
+  ignore
+    (lanes_agree ?devices d ~n:40 ~max:8 ~flag:2
+       ~rows:
+         ((4, Dtype.Float32, fun i ->
+            floats (Array.init 4 (fun j -> Float.of_int ((4 * i) + j + 1))))
+         :: counter_rows lims)
+       step)
+
+(* The bytes of a host kernel's frame. *)
+let host_frame = Option.get (Heuristic.private_bytes Cores.host "CPU")
+
+(* A step that halves its row [x], whose carry and the trip's copy of it
+   together pass the bytes of a host kernel's frame lie in rows of storage,
+   one a lane, which the kernel takes beside its four buffers. *)
+let carries_past_the_frame () =
+  let d = "CPU" and width = host_frame / 4 in
+  let x = Shape.param ~shape:[ Int width ] ~device:d 0 Float32 in
+  let step =
+    Ops.sink (Ops.store x Ops.O.(x * float 0.5) :: lane_counter d [ width ])
+  in
+  let x0 i = Array.init width (fun j -> Float.of_int ((i + j) mod 64)) in
+  let linear, got, lims, max =
+    lane_rows d step
+      [ (width, Dtype.Float32, floats (Array.concat (List.init 40 x0))) ]
+  in
+  (match Ops.src linear with
+  | [ c ] ->
+      at_least int ~msg:"buffers" ~than:5
+        (List.length (Ops.src_without_body c))
+  | entries -> failf "%d entries, not one call" (List.length entries));
+  let halved i = Float.pow 0.5 (Float.of_int (trips_of lims max i)) in
+  equal values ~msg:"x"
+    (floats
+       (Array.concat
+          (List.init 40 (fun i -> Array.map (fun v -> v *. halved i) (x0 i)))))
+    (List.nth got 0)
+
+(* Carries that fill a host kernel's frame but for the count of trips lie
+   in rows of storage, past the count. *)
+let fits_the_counter () =
+  let d = "CPU" and width = 12286 in
+  let x = Shape.param ~shape:[ Int width ] ~device:d 0 Float32 in
+  let h = Shape.param ~shape:[ Int 1 ] ~device:d 1 Float16 in
+  let step =
+    Ops.sink
+      (Ops.store x Ops.O.(x * float 0.5)
+      :: Ops.store h Ops.O.(h + float 1.)
+      :: lane_counter d [ width; 1 ])
+  in
+  let linear, _, _, _ =
+    lane_rows d step
+      [
+        (width, Dtype.Float32, floats (Array.make (40 * width) 1.));
+        (1, Float16, floats (Array.make 40 0.));
+      ]
+  in
+  equal int ~msg:"entries" 1 (List.length (Ops.src linear))
+
+(* The {!reversing_step} of a row of a host kernel's frame, which reads a
+   stage of it in a lane's registers: the stage cannot move to storage, and
+   the kernel is refused. *)
+let refuses_past_the_frame () =
+  let d = "CPU" and width = host_frame / 4 in
+  raises_match
+    (Exn.invalid_arg
+       ~sub:
+         (Printf.sprintf
+            "past the %d its frame holds there: %d of them stage a trip's \
+             values, which cannot move to storage"
+            host_frame host_frame))
+    (fun () ->
+      ignore
+        (lane_rows d (reversing_step d width)
+           [ (width, Dtype.Float32, floats (Array.make (40 * width) 1.)) ]))
+
+(* A step that doubles a row too wide for a host kernel's frame, whose carry
+   lies in rows of storage, then reverses its first 640 elements in place:
+   the reversal stages the lane's own 640 values, not every lane's. *)
+let reverses_a_slice_of_rows () =
+  let d = "CPU" and width = 13000 and head_n = 640 in
+  let x = Shape.param ~shape:[ Int width ] ~device:d 0 Float32 in
+  let head v = Shape.shrink v [ Some (Int 0, Int head_n) ] in
+  let doubled = Ops.store x Ops.O.(x * float 2.) in
+  let step =
+    Ops.sink
+      (doubled
+      :: Ops.store (head x) (Shape.flip (head (Ops.after x [ doubled ])) [ 0 ])
+      :: lane_counter d [ width ])
+  in
+  let x0 i = Array.init width (fun j -> Float.of_int ((i + j) mod 64)) in
+  let linear, got, lims, max =
+    lane_rows d step
+      [ (width, Dtype.Float32, floats (Array.concat (List.init 40 x0))) ]
+  in
+  equal int ~msg:"entries" 1 (List.length (Ops.src linear));
+  let rec stepped k v =
+    if k = 0 then v
+    else
+      let d = Array.map (fun y -> 2. *. y) v in
+      stepped (k - 1)
+        (Array.mapi (fun j y -> if j < head_n then d.(head_n - 1 - j) else y) d)
+  in
+  equal values ~msg:"x"
+    (floats
+       (Array.concat
+          (List.init 40 (fun i -> stepped (trips_of lims max i) (x0 i)))))
+    (List.nth got 0)
+
+(* Lanes whose trips read more buffers than MAX_KERNEL_BUFFERS allows: a
+   stage would split the loop into a kernel per trip. *)
+let refuses_past_the_buffers () =
+  raises_match
+    (Exn.invalid_arg
+       ~sub:
+         "a loop a back edge repeats runs in one kernel, and its trips read 6 \
+          buffers, with its output, past MAX_KERNEL_BUFFERS, 4")
+    (fun () ->
+      Setting.context
+        [ Setting.B (Setting.max_kernel_buffers, 4) ]
+        (fun () -> ignore (runs_apart "CPU" ~width:4 ~max:4 [| 1.; 2. |])))
+
+(* The step of a photon through a slab 32 mean free paths deep, as
+   _science/transport/slab.cu takes it: its depth [z], direction [mu],
+   flights [n] and fate, the flag [f], that its fate is none yet, and the key
+   of its draws. Each flight draws four words from Threefry-2x32 at the
+   flight's counter: the distance, by a log, the Henyey-Greenstein deflection
+   of [g = 0.75], by a square root and a cosine, and the survival of albedo
+   0.993. *)
+let photon_step d =
+  let p slot dt = Shape.param ~shape:[ Int 1 ] ~device:d slot dt in
+  let z = p 0 Float32 and mu = p 1 Float32 and n = p 2 Int32 in
+  let fate = p 3 Int32 and f = p 4 Bool in
+  let key = p 5 Uint64 in
+  let u64 v = Shape.reshape (Ops.int ~dtype:Uint64 v) [ Int 1 ] in
+  let tf counter key = Ops.alu counter Op.Threefry [ key ] in
+  let s = tf Ops.O.(Ops.cast n Uint64 lsl int 32) key in
+  let w01 = tf (u64 0) s and w23 = tf (u64 1) s in
+  let unif w =
+    Ops.O.(Ops.cast (w land int 0xFFFFFF) Float32 * float 5.9604644775390625e-8)
+  in
+  let lo w = unif (Ops.cast w Uint32) and hi w = unif Ops.O.(w lsr int 32) in
+  let clamp x =
+    Ops.minimum (Ops.maximum x Ops.O.(float (-1.))) (Ops.O.float 1.)
+  in
+  let g = 0.75 in
+  let z' =
+    Ops.O.(z - (mu * (Ops.log2 (float 1. - lo w01) * float 0.6931471805599453)))
+  in
+  let r =
+    Ops.O.(
+      float (1. -. (g *. g)) / (float (1. -. g) + (float (2. *. g) * hi w01)))
+  in
+  let c = clamp Ops.O.((float ((g *. g) +. 1.) - (r * r)) / float (2. *. g)) in
+  let ss = Ops.sqrt Ops.O.((float 1. - (mu * mu)) * (float 1. - (c * c))) in
+  let cos x = Ops.alu Ops.O.(x + float 1.5707963267948966) Op.Sin [] in
+  let mu' =
+    clamp Ops.O.((mu * c) + (ss * cos (lo w23 * float 6.283185307179586)))
+  in
+  let fate' =
+    Ops.where Ops.O.(z' < float 0.) (Ops.O.int 1)
+      (Ops.where Ops.O.(z' >= float 32.) (Ops.O.int 2)
+         (Ops.where Ops.O.(hi w23 >= float 0.993) (Ops.O.int 3) (Ops.O.int 0)))
+  in
+  let fate' = Ops.cast fate' Int32 in
+  Ops.sink
+    [
+      Ops.store z z'; Ops.store mu mu'; Ops.store n Ops.O.(n + int 1);
+      Ops.store fate fate'; Ops.store f (Ops.eq fate' (Ops.O.int 0));
+    ]
+
+(* Photons of at most 100000 flights, each run to its fate, their keys
+   apart. *)
+let runs_photons ?devices d () =
+  let n = 40 in
+  let _, got =
+    lanes_agree ?devices d ~n ~max:100000 ~flag:4
+      ~rows:
+        [
+          (1, Dtype.Float32, fun _ -> floats [| 0. |]);
+          (1, Float32, fun _ -> floats [| 1. |]);
+          (1, Int32, fun _ -> [| `Int Bigint.zero |]);
+          (1, Int32, fun _ -> [| `Int Bigint.zero |]);
+          (1, Bool, fun _ -> [| `Bool true |]);
+          (1, Uint64, fun i -> [| `Int (Bigint.of_int (0x5eed + i)) |]);
+        ]
+      (photon_step d)
+  in
+  Array.iter
+    (function
+      | `Int z -> at_least int ~msg:"a fate" ~than:1 (Bigint.to_int z)
+      | _ -> fail "a fate is an integer")
+    (List.nth got 3);
+  equal values ~msg:"flags" (Array.make n (`Bool false)) (List.nth got 4)
+
+(* The van der Pol oscillator of stiffness [m]: [x' = v],
+   [v' = m (1 - x^2) v - x]. *)
+let van_der_pol m (x, v) = (v, Ops.O.((m * ((float 1. - (x * x)) * v)) - x))
+
+(* A step of tsit5 with jera's controller over [0, 20] from [(x, v)], its
+   derivative [k] there, at the fraction [s] of the span, of size [h], the
+   last accepted error [prev] and whether the last step was rejected: each
+   lane's own step size, accepted or not, and its count of evaluations,
+   while [s < 1]. As _science/transport/vdp.cu takes it. *)
+let tsit5_step d =
+  let p slot dt = Shape.param ~shape:[ Int 1 ] ~device:d slot dt in
+  let x = p 0 Float32 and v = p 1 Float32 and kx = p 2 Float32 in
+  let kv = p 3 Float32 and s = p 4 Float32 and h = p 5 Float32 in
+  let prev = p 6 Float32 and rej = p 7 Bool and ev = p 8 Int32 in
+  let f = p 9 Bool and m = p 10 Float32 in
+  let open Ops.O in
+  let span = 20. in
+  let sum cks =
+    List.fold_left (fun a (c, k) -> a + (float c * k)) (float 0.) cks
+  in
+  let along (yx, yv) h cs ks =
+    let comb part = sum (List.combine cs (List.map part ks)) in
+    (yx + (h * comb fst), yv + (h * comb snd))
+  in
+  let a =
+    [
+      [ 0.161 ];
+      [ -0.008480655492356989; 0.335480655492357 ];
+      [ 2.897153057105493; -6.359448489975075; 4.3622954328695815 ];
+      [ 5.325864828439257; -11.748883564062828; 7.4955393428898365;
+        -0.09249506636175525 ];
+      [ 5.86145544294642; -12.92096931784711; 8.159367898576159;
+        -0.071584973281401; -0.028269050394068383 ];
+    ]
+  and b =
+    [ 0.09646076681806523; 0.01; 0.4798896504144996; 1.379008574103742;
+      -3.290069515436081; 2.324710524099774 ]
+  and e =
+    [ -0.00178001105222577714; -0.0008164344596567469; 0.007880878010261995;
+      -0.1447110071732629; 0.5823571654525552; -0.45808210592918697;
+      1. /. 66. ]
+  in
+  let ds = h / float span in
+  let lands = s + ds >= float 1. in
+  let se = Ops.where lands (float 1.) (s + ds) in
+  let hh = float span * (se - s) in
+  let y = (x, v) in
+  let ks =
+    List.fold_left
+      (fun ks cs -> ks @ [ van_der_pol m (along y hh cs ks) ])
+      [ (kx, kv) ] a
+  in
+  let zx, zv = along y hh b ks in
+  let k7 = van_der_pol m (zx, zv) in
+  let ex, ev' = along (float 0., float 0.) hh e (ks @ [ k7 ]) in
+  let abs q = Ops.maximum q (~-q) in
+  let scale q r = float 1e-6 + (float 1e-4 * Ops.maximum (abs q) (abs r)) in
+  let ratio q a b = q / scale a b in
+  let r =
+    Ops.sqrt
+      (((ratio ex x zx * ratio ex x zx) + (ratio ev' v zv * ratio ev' v zv))
+      / float 2.)
+  in
+  let ok = r <= float 1. in
+  let rr = Ops.maximum r (float 1e-10) in
+  let fac =
+    Ops.pow rr (float (-0.14)) * Ops.pow prev (float 0.08) * float 0.9
+  in
+  let fac = Ops.where (fac <> fac) (float 0.2) fac in
+  let fac =
+    Ops.minimum
+      (Ops.where ok (Ops.where rej (float 1.) (float 10.)) (float 1.))
+      (Ops.maximum (float 0.2) fac)
+  in
+  let pick q q' = Ops.where ok q' q in
+  let s' = pick s se in
+  Ops.sink
+    [
+      Ops.store x (pick x zx); Ops.store v (pick v zv);
+      Ops.store kx (pick kx (fst k7)); Ops.store kv (pick kv (snd k7));
+      Ops.store s s';
+      Ops.store h (Ops.minimum (float span) (h * fac));
+      Ops.store prev (pick prev (Ops.maximum r (float 1e-4)));
+      Ops.store rej (Ops.eq ok (bool false));
+      Ops.store ev (ev + int 6);
+      Ops.store f (s' < float 1.);
+    ]
+
+(* Lanes of tsit5's step on van der Pol, of stiffness 0.1 to 3, each to the
+   end of its span from [(2, 0)], where [k = (0, -2)] at every stiffness:
+   beyond the photons, a second boolean carry, [rej], beside the flag. *)
+let runs_tsit5 ?devices d () =
+  let n = 16 in
+  let m i = 0.1 *. Float.pow 30. (Float.of_int i /. Float.of_int (n - 1)) in
+  let one v = floats [| v |] in
+  let _, got =
+    lanes_agree ?devices d ~n ~max:100000 ~flag:9
+      ~rows:
+        [
+          (1, Dtype.Float32, fun _ -> one 2.);
+          (1, Float32, fun _ -> one 0.);
+          (1, Float32, fun _ -> one 0.);
+          (1, Float32, fun _ -> one (-2.));
+          (1, Float32, fun _ -> one 0.);
+          (1, Float32, fun _ -> one 1e-3);
+          (1, Float32, fun _ -> one 1e-4);
+          (1, Bool, fun _ -> [| `Bool false |]);
+          (1, Int32, fun _ -> [| `Int (Bigint.of_int 2) |]);
+          (1, Bool, fun _ -> [| `Bool true |]);
+          (1, Float32, fun i -> one (m i));
+        ]
+      (tsit5_step d)
+  in
+  equal values ~msg:"spans" (floats (Array.make n 1.)) (List.nth got 4)
+
+(* The schedule of a loop of 6 lanes on the host, over the ranges [ranges
+   l] of the lanes [l], of at most 4 trips, around a call of [step] on [args
+   l], whose [flag]th is its flag, whose run [out] holds. *)
+let schedule_lanes ?ranges ?(flag = 1) ~step ~args ~out () =
+  let e = lanes_loop ?ranges ~n:6 ~max:4 ~flag step (fun l _ -> args l) in
+  Schedule.create_linear_with_vars ~cores:Cores.host
+    (Ops.sink [ Ops.after out [ e ] ])
+
+let host_param slot n dt = Shape.param ~shape:[ Int n ] ~device:"CPU" slot dt
+
+(* A step that adds one to its float and stores into its flag whether its
+   float is below 2. *)
+let flag_step =
+  let x = host_param 0 1 Float32 in
+  Ops.sink
+    [
+      Ops.store x Ops.O.(x + float 1.);
+      Ops.store (host_param 1 1 Bool) Ops.O.(x < float 2.);
+    ]
+
+(* A kernel named [given] that stores 1 into its one float. *)
+let given = function
+  | [ o ] ->
+      let i = Ops.range ~axis_type:Weak (Int 1) [ 0 ] in
+      Ops.sink
+        ~kernel:(Ops.kernel_info ~name:"given" ())
+        [ Ops.end_ (Ops.store (Ops.index o [ i ]) (Ops.float 1.)) [ i ] ]
+  | _ -> invalid_arg "given takes one argument"
+
+let lane_refusals =
+  let xs = Ops.new_buffer "CPU" 6 Float32
+  and more = Ops.new_buffer "CPU" 7 Float32
+  and acc = Ops.new_buffer "CPU" 1 Float32
+  and fs = Ops.new_buffer "CPU" 6 Bool
+  and wide = Ops.new_buffer "CPU" 12 Bool in
+  let row = lane_row 6 in
+  let flag l = row l fs 1 in
+  (* A step that adds its second float to its first. *)
+  let adds =
+    let x = host_param 0 1 Float32 and f = host_param 1 1 Bool in
+    let y = host_param 2 1 Float32 in
+    Ops.sink [ Ops.store x Ops.O.(x + y); Ops.store f Ops.O.(x < float 2.) ]
+  in
+  let next l =
+    Shape.shrink more [ Some (Sym Ops.O.(l + int 1), Sym Ops.O.(l + int 2)) ]
+  in
+  cases "a loop of lanes is refused, naming what it holds" ~id:fst
+    [
+      ( "a step that calls a kernel given as code",
+        ( "its step calls the kernel given, given as code",
+          fun () ->
+            let x = host_param 0 1 Float32 in
+            let step =
+              Ops.sink
+                (Shape.custom_kernel [ x ] given
+                @ [ Ops.store (host_param 1 1 Bool) Ops.O.(x < float 2.) ])
+            in
+            schedule_lanes ~step ~args:(fun l -> [ row l xs 1; flag l ])
+              ~out:fs () ) );
+      ( "a step that holds a loop",
+        ( "runs a step of tensors, and its step holds a loop of its own",
+          fun () ->
+            let x3 = host_param 0 3 Float32 and f3 = host_param 1 3 Bool in
+            let f = host_param 2 1 Bool in
+            let inner =
+              lanes_loop ~n:3 ~max:2 ~flag:1 flag_step (fun l _ ->
+                  [ lane_row 3 l x3 1; lane_row 3 l f3 1 ])
+            in
+            let x3' = Ops.after x3 [ inner ] in
+            let step =
+              Ops.sink
+                [
+                  x3';
+                  Ops.after f3 [ inner ];
+                  Ops.store f
+                    (Shape.shrink
+                       Ops.O.(x3' < float 2.)
+                       [ Some (Int 0, Int 1) ]);
+                ]
+            in
+            let rows = Ops.new_buffer "CPU" 18 Float32
+            and flags = Ops.new_buffer "CPU" 18 Bool in
+            schedule_lanes ~step ~flag:2
+              ~args:(fun l -> [ row l rows 3; row l flags 3; flag l ])
+              ~out:fs () ) );
+      ( "a store into storage its step is not passed",
+        ( "writes storage its step is not passed: pass each lane's row of it",
+          fun () ->
+            let x = host_param 0 1 Float32 in
+            let step =
+              Ops.sink
+                [
+                  Ops.store acc x;
+                  Ops.store x Ops.O.(x + float 1.);
+                  Ops.store (host_param 1 1 Bool) Ops.O.(x < float 2.);
+                ]
+            in
+            schedule_lanes ~step ~args:(fun l -> [ row l xs 1; flag l ])
+              ~out:xs () ) );
+      ( "a flag of two booleans a lane",
+        ( "stops each lane on its own flag, one boolean, and its flag is 2",
+          fun () ->
+            let x = host_param 0 1 Float32 in
+            let step =
+              Ops.sink
+                [
+                  Ops.store x Ops.O.(x + float 1.);
+                  Ops.store (host_param 1 2 Bool)
+                    (Shape.expand Ops.O.(x < float 2.) [ Int 2 ]);
+                ]
+            in
+            schedule_lanes ~step
+              ~args:(fun l -> [ row l xs 1; row l wide 2 ])
+              ~out:wide () ) );
+      ( "two ranges of lanes",
+        ( "ends over one weak range, and this one over 2",
+          fun () ->
+            let l2 = Ops.range ~axis_type:Weak (Int 2) [ 202 ] in
+            schedule_lanes ~step:flag_step
+              ~args:(fun l -> [ row l xs 1; flag l ])
+              ~ranges:(fun l -> [ l; l2 ])
+              ~out:fs () ) );
+      ( "a shared write",
+        ( "writes its argument 0, the same for every lane: write each lane's \
+           own row",
+          fun () ->
+            schedule_lanes ~step:flag_step
+              ~args:(fun l -> [ acc; flag l ])
+              ~out:acc () ) );
+      ( "a row written through two arguments",
+        ( "writes its argument 0 through its argument 2 too: pass a written \
+           row once",
+          fun () ->
+            let x = host_param 0 1 Float32 and f = host_param 1 1 Bool in
+            let y = host_param 2 1 Float32 in
+            let step =
+              Ops.sink
+                [
+                  Ops.store x Ops.O.(x + float 1.);
+                  Ops.store y Ops.O.(y * float 2.);
+                  Ops.store f Ops.O.(x < float 2.);
+                ]
+            in
+            schedule_lanes ~step
+              ~args:(fun l -> [ row l xs 1; flag l; row l xs 1 ])
+              ~out:xs () ) );
+      ( "a whole read of written storage",
+        ( "reads the storage its argument 0 writes, through its argument 2",
+          fun () ->
+            schedule_lanes ~step:adds
+              ~args:(fun l ->
+                [
+                  row l xs 1;
+                  flag l;
+                  Shape.reshape (Shape.rop xs Op.Add [ 0 ]) [ Int 1 ];
+                ])
+              ~out:xs () ) );
+      ( "a neighbour's row",
+        ( "reads the storage its argument 0 writes, through its argument 2",
+          fun () ->
+            schedule_lanes ~step:adds
+              ~args:(fun l ->
+                [
+                  Shape.shrink more [ Some (Sym l, Sym Ops.O.(l + int 1)) ];
+                  flag l;
+                  next l;
+                ])
+              ~out:more () ) );
+      ( "a row of floats over bytes",
+        ( "writes its argument 0, which is no view of storage",
+          fun () ->
+            let bytes = Ops.new_buffer "CPU" 24 Uint8 in
+            let x = host_param 0 1 Float32 and f = host_param 1 1 Bool in
+            let b = host_param 2 1 Uint8 in
+            let step =
+              Ops.sink
+                [
+                  Ops.store x Ops.O.(x + Ops.cast b Float32);
+                  Ops.store f Ops.O.(x < float 2.);
+                ]
+            in
+            schedule_lanes ~step
+              ~args:(fun l ->
+                [
+                  row l (Ops.bitcast bytes Float32) 1;
+                  flag l;
+                  Shape.shrink bytes [ Some (Sym l, Sym Ops.O.(l + int 1)) ];
+                ])
+              ~out:bytes () ) );
+      ( "rows that overlap",
+        ( "writes its argument 0, whose lanes' elements overlap",
+          fun () ->
+            let x = host_param 0 2 Float32 in
+            let step =
+              Ops.sink
+                [
+                  Ops.store x Ops.O.(x + float 1.);
+                  Ops.store (host_param 1 1 Bool)
+                    (Shape.reshape
+                       (Shape.shrink
+                          Ops.O.(x < float 2.)
+                          [ Some (Int 0, Int 1) ])
+                       [ Int 1 ]);
+                ]
+            in
+            schedule_lanes ~step
+              ~args:(fun l ->
+                [
+                  Shape.shrink more [ Some (Sym l, Sym Ops.O.(l + int 2)) ];
+                  flag l;
+                ])
+              ~out:more () ) );
+    ]
+    (fun (_, (says, schedule)) ->
+      raises_match (Exn.invalid_arg ~sub:says) (fun () -> ignore (schedule ())))
+
+(* A step that reads a state of storage its carry's storage made before the
+   loop: no trip writes that state, and the loop schedules. *)
+let reads_a_state_before_it () =
+  let xs = Ops.new_buffer "CPU" 6 Float32
+  and fs = Ops.new_buffer "CPU" 6 Bool
+  and pre = Ops.new_buffer "CPU" 6 Float32 in
+  let pre' = Ops.after pre [ Ops.store pre Ops.O.(xs * float 2.) ] in
+  let x = host_param 0 1 Float32 and f = host_param 1 1 Bool in
+  let y = host_param 2 1 Float32 in
+  let step =
+    Ops.sink [ Ops.store x Ops.O.(x + y); Ops.store f Ops.O.(x < float 2.) ]
+  in
+  ignore
+    (schedule_lanes ~step
+       ~args:(fun l ->
+         [ lane_row 6 l xs 1; lane_row 6 l fs 1; lane_row 6 l pre' 1 ])
+       ~out:xs ())
+
+(* A back edge outside a loop of lanes whose flag moves with its trips. *)
+let refuses_a_moving_flag () =
+  let xs = Ops.new_buffer "CPU" 1 Float32
+  and fs = Ops.new_buffer "CPU" 4 Bool in
+  let r = Ops.range ~axis_type:Loop (Int 4) [ 100 ] in
+  let flag = Shape.shrink fs [ Some (Sym r, Sym Ops.O.(r + int 1)) ] in
+  let e =
+    Ops.backedge (Ops.call ~precompile:true flag_step [ xs; flag ]) ~loop:r
+      ~cond:flag
+  in
+  raises_match
+    (Exn.invalid_arg
+       ~sub:
+         "a back edge outside a kernel reads its flag from storage of one \
+          boolean, and this flag moves with ranges")
+    (fun () ->
+      ignore
+        (Schedule.create_linear_with_vars ~cores:Cores.host
+           (Ops.sink [ Ops.after fs [ e ] ])))
+
+(* The source that the renderer of [(device, renderer, arch)], without a
+   compiler, gives the one kernel of [sink]'s schedule on the host. *)
+let lane_source (device, renderer, arch) sink =
+  let target =
+    { Helpers.Target.device; renderer; arch; interface = ""; indices = "" }
+  in
+  let linear, _ = Schedule.create_linear_with_vars ~cores:Cores.host sink in
+  match Ops.src linear with
+  | [ c ] ->
+      let prg =
+        Codegen.to_program (Ops.body c) (Cstyle.without_compiler target)
+      in
+      Option.get
+        (List.find_map
+           (fun u ->
+             match (Ops.op u, Ops.arg u) with
+             | Source, String text -> Some text
+             | _ -> None)
+           (Ops.toposort ~calls:Enter prg))
+  | entries -> failf "%d entries, not one call" (List.length entries)
+
+(* The photon step's loop of 40 lanes rendered for [target]: one kernel, each
+   lane a thread that repeats its flights in a loop of its own. *)
+let renders_photons target =
+  let n = 40 and d = "CPU" in
+  let rows = [ Dtype.Float32; Float32; Int32; Int32; Bool; Uint64 ] in
+  let bufs = List.map (Ops.new_buffer d n) rows in
+  let e =
+    lanes_loop ~n ~max:100000 ~flag:4 (photon_step d) (fun l _ ->
+        List.map (fun b -> lane_row n l b 1) bufs)
+  in
+  let source =
+    lane_source target (Ops.sink (List.map (fun b -> Ops.after b [ e ]) bufs))
+  in
+  contains ~sub:"for (;;)" source
+
+(* A loop of 2^22 + 15 lanes whose rows of 1024 floats pass 2^31 elements,
+   rendered for CUDA: its rows' indices are 64 bits wide, as a plain
+   kernel's over the same buffer are. *)
+let indexes_wide_lanes () =
+  let n = (1 lsl 22) + 15 and k = 1024 in
+  let x = Shape.param ~shape:[ Int k ] ~device:"CPU" 0 Float32 in
+  let step =
+    Ops.sink (Ops.store x Ops.O.(x + float 1.) :: lane_counter "CPU" [ k ])
+  in
+  let buf m dt = Ops.new_buffer "CPU" m dt in
+  let xs = buf (n * k) Float32 and c = buf n Float32 and f = buf n Bool
+  and lim = buf n Float32 in
+  let e =
+    lanes_loop ~n ~max:8 ~flag:2 step (fun l _ ->
+        List.map2 (lane_row n l) [ xs; c; f; lim ] [ k; 1; 1; 1 ])
+  in
+  contains ~sub:"long alu"
+    (lane_source ("CUDA", "CUDA", "sm_89") (Ops.sink [ Ops.after xs [ e ] ]))
+
+let lanes_on ?devices d =
+  [
+    test "a loop of lanes runs each lane apart, as its own loop"
+      (runs_lanes_apart ?devices d);
+    test "a lane's product of its row by a matrix keeps its loop in the lane"
+      (multiplies_rows ?devices d);
+    cases "one lane runs as a loop of lanes does"
+      ~id:(fun (l, m) -> Printf.sprintf "%g of %d" l m)
+      [ (0., 8); (3., 8); (3., 1); (3., 0) ]
+      (runs_one_lane ?devices d);
+    cases "a trip's carries read the states it starts from" ~id:Fun.id
+      [ "x last"; "x first" ]
+      (orders_carries ?devices d);
+    test "a row passed twice is one carry, read as each trip starts"
+      (reads_a_row_twice ?devices d);
+    test "a step that reverses its row in place reads a copy of it"
+      (reverses_in_place ?devices d);
+    test "a step that writes at its trip's index reads what the trip wrote"
+      (writes_at_its_trip ?devices d);
+    test "a step's own storage is each lane's own"
+      (keeps_scratch_apart ?devices d);
+    test "a step's own storage is the trip's own"
+      (zeroes_scratch_each_trip ?devices d);
+    test "a carry takes the last state its step lists through a view"
+      (lists_its_end_through_a_view ?devices d);
+    test "a step's call of a step of tensors inlines with it"
+      (inlines_a_nested_call ?devices d);
+    test "photons fly through a slab each to its own fate"
+      (runs_photons ?devices d);
+    test "lanes of tsit5 each take their own steps to the end of their span"
+      (runs_tsit5 ?devices d);
+  ]
+
+let lanes =
+  group "loops of lanes"
+    (lanes_on "CPU"
+    @ [
+        test "a loop of lanes past 2^31 elements indexes them in 64 bits"
+          indexes_wide_lanes;
+        test "a loop of lanes past 2^31 trips counts them in 64 bits"
+          counts_past_int32;
+        cases "the photon step's loop of lanes renders for" ~id:fst
+          [
+            ("HIP", ("AMD", "HIP", "gfx1100"));
+            ("Metal", ("METAL", "METAL", "Apple9"));
+          ]
+          (fun (_, target) -> renders_photons target);
+        test "a loop of lanes past MAX_KERNEL_BUFFERS is refused"
+          refuses_past_the_buffers;
+        test "carries past a host kernel's frame lie in rows of storage"
+          carries_past_the_frame;
+        test "carries that fill a host kernel's frame but for its count of \
+              trips lie in rows of storage"
+          fits_the_counter;
+        test "a stage past a host kernel's frame is refused"
+          refuses_past_the_frame;
+        test "a stage of a slice of a lane's rows of storage is the lane's own"
+          reverses_a_slice_of_rows;
+        test "a step that reads a state made before its loop schedules"
+          reads_a_state_before_it;
+        lane_refusals;
+        test "a back edge whose flag moves with its trips is refused"
+          refuses_a_moving_flag;
+      ])
+
 (* GPUs
 
    The recorded programs copy from the host into CPU:1, which is a GPU here, and
@@ -5051,6 +6230,7 @@ let on_a_gpu kind =
         (rebound 2 off_phase);
       test "at DEBUG=2, a run prints a line per kernel"
         (reports_each_kernel ~devices "CPU:1");
+      group "loops of lanes" (lanes_on ~devices "CPU:1");
     ]
 
 let () =
@@ -5073,5 +6253,6 @@ let () =
          estimates_past_an_int;
          group "loops bounded by a loaded value" (loaded_bounds ());
          words;
+         lanes;
          group "GPUs" (List.map on_a_gpu Gpus.kinds);
        ])

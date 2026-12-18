@@ -2469,7 +2469,10 @@ let clang_cut ~piece ~long (target : Helpers.Target.t) =
     }
   in
   Renderer.v ~name:"ClangRenderer" ?registers:(Cpu_arch.registers cpu)
-    ~vector_lanes:clang_lanes ~has_local:false ~local_threads_max:1
+    (* A quarter of the stack is left to the frames that call the kernel. *)
+    ~private_max:(Renderer.host_stack * 3 / 4)
+    ~vector_lanes:clang_lanes ~has_local:false
+    ~local_threads_max:1
     ~simd_threads:1 ~global_max:[ 1; 0; 0 ] ~extra_matcher:clang_extra_matcher
     ~packed_args:true ~code_for_op:lang.code_for_op ~native ~fma:once
     ~render:

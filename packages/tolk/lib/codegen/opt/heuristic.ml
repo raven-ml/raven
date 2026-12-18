@@ -12,7 +12,23 @@ open Heuristic_host
 
 let setting = Setting.value
 
-let prod_at k axes = Sint.prod (List.map (shape_at k) axes)
+(* The product of [k]'s sizes at [axes], its known part at most [max_int]: a
+   kernel that runs loops in turn, as a loop of lanes' copies of its
+   carries, holds axes whose sizes multiply past an int. A product capped so
+   is a lower bound of the true one. Its callers compare it with bounds far
+   below [max_int], or compute with it over Global, Local or Warp axes,
+   whose product [global_max] keeps far below it. *)
+let prod_at k axes =
+  let known, sym =
+    List.partition_map
+      (function Int n -> Either.Left n | Sym u -> Either.Right u)
+      (List.map (shape_at k) axes)
+  in
+  let z =
+    List.fold_left (fun z n -> Bigint.mul z (Bigint.of_int n)) Bigint.one known
+  in
+  let n = if Bigint.fits_int z then Bigint.to_int z else max_int in
+  List.fold_left (fun p u -> Sint.(p * Sym u)) (Int n) sym
 
 let first_dividing r sizes =
   List.find_opt
@@ -2029,6 +2045,7 @@ type cores = {
   simd_threads : int;
   shared_bytes : int;
   thread_registers : int option;
+  private_bytes : int option;
 }
 
 let cores (ren : Renderer.t) =
@@ -2039,7 +2056,11 @@ let cores (ren : Renderer.t) =
     simd_threads = ren.simd_threads;
     shared_bytes = ren.shared_max;
     thread_registers = ren.thread_registers;
+    private_bytes = ren.private_max;
   }
+
+let private_bytes cores d =
+  Option.bind (List.assoc_opt d cores) (fun c -> c.private_bytes)
 
 (* Rows
 

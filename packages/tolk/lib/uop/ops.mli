@@ -879,7 +879,30 @@ val end_ : t -> t list -> t
     {!group}, of calls or of stores, or an end around calls or loops in any
     other form ({!backedge}, {!Op.Linear}), is refused when the graph is
     scheduled ({!Prepare.sequence}). Several calls or stores, or a loop, run in
-    a loop as the call of a body that runs them. *)
+    a loop as the call of a body that runs them.
+
+    Around a {!backedge} of a call, over one {!Axis_type.Weak} range [l] of
+    lanes, the points of [l], one thread each, not the lanes of a vector, or
+    the [0] that a range of one lane simplifies to, it is a loop of lanes: one
+    kernel over the lanes, the call's body inlined, and every tensor call it
+    reaches, in which each lane runs its trips as the back edge alone would
+    over that lane's arguments, apart from the other lanes and in no order
+    with them. Each argument the call writes is a carry: its view moves with
+    [l], and the lanes' elements do not overlap; no other argument names
+    storage a carry writes but the carry's own view, read as the carry, no
+    two written arguments view one row, and the call writes no storage it is
+    not passed; the back edge's condition is a carry of one boolean at each
+    lane. A trip reads each carry as it starts, and its writes land once its
+    reads are done. The carries, and the call's own storage, one for each
+    lane and each trip, lie in each lane's registers while they fit a
+    thread's private memory ({!Renderer.t.private_max}), and past it in rows
+    of new storage. A loop of lanes otherwise formed, whose call reaches code
+    or a loop, or whose trips read more buffers than
+    {!Setting.max_kernel_buffers}, is refused when the graph is scheduled
+    ({!Prepare.sequence}, {!Rangeify.get_kernel_graph}); one whose
+    registers, with a stage of a trip's values that cannot move to storage,
+    pass a thread's private memory, when its kernel is compiled
+    ({!Stage.check_frame}). *)
 
 val backedge : t -> loop:t -> cond:t -> t
 (** In a kernel, [backedge u ~loop ~cond] runs [u], then repeats [loop] while
@@ -892,7 +915,11 @@ val backedge : t -> loop:t -> cond:t -> t
     order once per trip of [loop] while [cond] holds, so they may run no trip,
     each whole, whether or not it is compiled on its own. Outside a kernel, a
     back edge around anything but a call is refused when the graph is
-    scheduled ({!Prepare.sequence}), as {!end_} says. *)
+    scheduled ({!Prepare.sequence}), as {!end_} says. Under an {!end_} over
+    lanes, [cond] is one element of storage at each lane, and the back edge
+    is each lane's loop ({!end_}): its condition is tested as the lane starts
+    and after each trip, with the trip count below [loop]'s bound; any other
+    [cond] that moves with ranges is refused. *)
 
 val after : t -> t list -> t
 (** [after u deps] is [u] ordered after [deps], or [u] if [deps] is empty.

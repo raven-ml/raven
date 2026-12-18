@@ -227,6 +227,18 @@ type t = private {
           which hold at most 64 outputs a thread; tensor cores, whose fragments
           the hardware fixes; and streams, whose layout fixes a thread's rows.
           [None], which bounds nothing, elsewhere. *)
+  private_max : int option;
+      (** The bytes past which a thread's private memory, its registers and
+          its frame, fails with no word from below tolk: on the host three
+          quarters of a thread's stack ({!host_stack}). A loop of lanes keeps
+          its carries in registers while they fit it and in rows of storage
+          past it ({!Ops.end_}), and a kernel whose registers that cannot
+          move pass it is refused ({!Stage.check_frame}). [None] where the
+          target's compiler or driver refuses an over-large frame itself, as
+          CUDA's does (ptxas past 512 KiB a thread; the driver past the
+          local memory it reserves for every thread the GPU runs at once,
+          which rig answers as out of memory), or states no bound; there
+          carries stay in registers. *)
   vector_lanes : int;
       (** The most lanes of a vector that arithmetic, logic, comparisons,
           selections and conversions compute at once: an operation of more
@@ -367,6 +379,13 @@ type t = private {
 }
 (** The type for renderers. *)
 
+val host_stack : int
+(** [host_stack] is the bytes of the least default stack of a thread among
+    the C libraries raven supports, musl's 128 KiB. A host kernel runs on the
+    stack of the thread that runs it: a rig pool's worker has 8 MiB, the
+    calling thread its own, which a thread a program starts takes at the C
+    library's default. *)
+
 val v :
   ?name:string ->
   ?suffix:string ->
@@ -376,6 +395,7 @@ val v :
   ?full_rate_subnormals:bool ->
   ?registers:registers ->
   ?thread_registers:int ->
+  ?private_max:int ->
   ?vector_lanes:int ->
   ?has_local:bool ->
   ?has_shared:bool ->
@@ -409,8 +429,8 @@ val v :
 (** [v target] is the renderer for [target] with these fields. The defaults
     describe a target that renders nothing:
     - [name] is ["Renderer"] and [suffix] is [""];
-    - [supports_float4], [has_local] and [has_shared] are [true], [registers]
-      and [thread_registers] are [None], [half8], [byte_words] and
+    - [supports_float4], [has_local] and [has_shared] are [true], [registers],
+      [thread_registers] and [private_max] are [None], [half8], [byte_words] and
       [full_rate_subnormals] are [false] and [vector_lanes] is [1];
     - [global_max] and [local_max] are [0x8FFFFFFF] on each axis, and
       [global_prod_max] is [None];

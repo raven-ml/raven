@@ -56,12 +56,13 @@ val expand_bitcast : Ops.t -> Ops.t option
     into each of its narrow lanes, the least significant first. [None] where
     the sizes are equal or the value is on a disk. *)
 
-val prepare_rangeify : Ops.t -> Ops.t
-(** [prepare_rangeify sink] is the tensor graph of the function [sink] in the
-    form ranges index. Running it leaves in the function's parameters and
-    buffers what running [sink] leaves there, up to the rounding of the
-    reductions it splits. Call-local storage ({!Op.Alloc}) holds scratch values,
-    which it may add or remove. In turn:
+val prepare_rangeify :
+  cores:(Ops.device * Heuristic.cores) list -> Ops.t -> Ops.t
+(** [prepare_rangeify ~cores sink] is the tensor graph of the function [sink]
+    in the form ranges index. Running it leaves in the function's
+    parameters and buffers what running [sink] leaves there, up to the
+    rounding of the reductions it splits. Call-local storage ({!Op.Alloc})
+    holds scratch values, which it may add or remove. In turn:
 
     {ol
      {- each output that stores a value into storage stores it in place: a value
@@ -85,6 +86,10 @@ val prepare_rangeify : Ops.t -> Ops.t
         bitcasts of a copy from a disk move to the copy's result;
      }
      {- the graph's effects are sequenced ({!sequence});
+     }
+     {- each loop of lanes ({!loop_of_lanes}) is one kernel over its lanes,
+        its call's body inlined ({!Ops.end_}), with the bytes a thread of
+        each device holds that [cores] states ({!Heuristic.private_bytes});
      }
      {- from the leaves up, with {!Shape.mop_cleanup} and {!pm_mops}, gathers
         left whole:
@@ -178,6 +183,15 @@ val contiguous_view : Ops.t -> (Ops.t * Ops.sint) option
     that cancel across a reshape; and a read within one copy of an expanded
     value. A caller then treats [u] as a value of its own. *)
 
+val loop_of_lanes : Ops.t -> bool
+(** [loop_of_lanes e] is [true] iff [e] is a loop of lanes ({!Ops.end_}): an
+    {!Op.End} over weak ranges, or the [0] a range of one point simplifies
+    to, of a back edge of a call. *)
+
+val lane_steps : Ops.t list -> Ops.t list
+(** [lane_steps nodes] is the back edges of the loops of lanes among
+    [nodes], each lane's step. *)
+
 val sequence : Ops.t -> Ops.t
 (** [sequence sink] is [sink] with each storage's states one chain, which
     holds what {!Ops.after} says the graph means. Each effect writes the
@@ -200,4 +214,7 @@ val sequence : Ops.t -> Ops.t
     what the other left nor ordered after it, naming both, if an effect is
     listed over a state that needs it, and on a loop that runs anything but
     one call, or a call over a range that is no {!Ops.Axis_type.Loop}
-    ({!Ops.end_}, {!Ops.backedge}). *)
+    ({!Ops.end_}, {!Ops.backedge}). On a loop of lanes it raises as
+    {!Ops.end_} lists: a step holding a loop or code, a write to storage the
+    step is not passed, carries whose lanes overlap, a row written twice, or
+    a flag that is no carry of one boolean. *)

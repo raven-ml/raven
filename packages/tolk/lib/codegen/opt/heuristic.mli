@@ -402,10 +402,17 @@ type cores = {
   thread_registers : int option;
       (** A thread's 32-bit registers, if stated
           ({!Renderer.t.thread_registers}). *)
+  private_bytes : int option;
+      (** The bytes of a thread's private memory, if stated
+          ({!Renderer.t.private_max}). *)
 }
 
 val cores : Renderer.t -> cores
 (** [cores ren] is what [ren] tells a schedule of its kernels. *)
+
+val private_bytes : (Ops.device * cores) list -> Ops.device -> int option
+(** [private_bytes cores d] is the bytes of a thread's private memory on the
+    device [d], where [cores] states them ({!cores.private_bytes}). *)
 
 type row = {
   n : int;  (** The row's extent. *)

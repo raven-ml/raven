@@ -246,7 +246,8 @@ let shared : t =
       (* Around calls, a loop's range bounds its trips, a range of one trip
          being its value [0], and its condition is storage of one element, or,
          in a host batch's program, a value read from one, after the loop that
-         walks its calls. *)
+         walks its calls; under an end over weak ranges, the lanes, one
+         element of storage those ranges index ({!Ops.end_}). *)
       check
         (pat [ Op.Backedge ] ~dtype:[ Dtype.Void ] ~name:"x"
            ~src:
@@ -262,8 +263,23 @@ let shared : t =
           && Dtype.is_int (dtype r)
           && (if op r = Op.Const then arg r = Const (`Int Bigint.zero)
               else Axis_type.equal (axis_type r) Axis_type.Loop)
-          && (addrspace (nth x 2) = Some Dtype.Alu
-             || max_numel (buf_uop (nth x 2)) = 1));
+          &&
+          let cond = nth x 2 in
+          let weak r = Axis_type.equal (axis_type r) Axis_type.Weak in
+          (* A view of storage: movements, bitcasts and states of it. *)
+          let rec views u =
+            Op.Set.mem (op u) Op.Set.defines
+            || (Op.Set.mem (op u) Op.Set.movement
+                || op u = Op.Bitcast || op u = Op.After)
+               && views (nth u 0)
+          in
+          let lanes = Nodes.to_list (ranges cond) in
+          addrspace cond = Some Dtype.Alu
+          || max_numel (buf_uop cond) = 1
+          || lanes <> []
+             && max_numel cond = 1
+             && List.for_all weak lanes
+             && views cond);
       accept (pat [ Op.Param ] ~src:[ p_size ]);
       accept (pat [ Op.Param ] ~src:[ p_size; pat [ Op.Param; Op.After ] ]);
       accept

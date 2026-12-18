@@ -342,76 +342,82 @@ let split_reduceop reduce x =
         | [] -> Option.map split (padded ()))
   | _ -> None
 
+(* A parameter holds flat storage of its greatest size, and its logical
+   shape is a view on top: it binds to its argument viewed as such flat
+   storage, so the views on the parameter stay valid. *)
+let flat_storage a =
+  let shp = max_shape a in
+  let a =
+    let from_start (s, _) = Sint.equal s (Int 0) in
+    match op a with
+    | Op.Shrink
+      when equal_shape (shape (nth a 0)) (ints shp)
+           &&
+           match marg a with
+           | Shrink b -> List.for_all from_start b
+           | _ -> false ->
+        nth a 0
+    | _ -> a
+  in
+  let n = Helpers.prod shp in
+  ( n,
+    if equal_shape (shape a) [ Int n ] then a
+    else reshape (pad_to a (List.map (fun s -> Some (Int s)) shp)) [ Int n ] )
+
+(* The bindings that inline the body [b] of a call of [args]: its
+   parameters, which bind to explicit arguments by slot, unused arguments
+   allowed, and its local storage renamed. *)
+let inlined_params b args =
+  (* Storage binds to its argument as flat storage, a scalar to its
+     argument, which takes the parameter's type where it is weak of the
+     type's kind, as a weak value takes its use's. *)
+  let bind p =
+    let pa = param_arg_of p in
+    let a = args.(pa.slot) in
+    let bound =
+      match shape p with
+      | [ Int size ] ->
+          let n, flat = flat_storage a in
+          if size <> n then
+            invalid_arg
+              (Format.asprintf "argument %d of shape %a is not of size %d"
+                 pa.slot pp_shape (shape a) size);
+          flat
+      | _ ->
+          if shape a <> [] then
+            invalid_arg
+              (Format.asprintf "argument %d has the shape %a, not a scalar's"
+                 pa.slot pp_shape (shape a));
+          if Dtype.equal (dtype a) (Dtype.weak (dtype p)) then
+            cast a (dtype p)
+          else a
+    in
+    if not (Dtype.equal (dtype p) (dtype bound)) then
+      invalid_arg
+        (Format.asprintf "argument %d is a %a, not a %a" pa.slot Dtype.pp
+           (dtype a) Dtype.pp (dtype p));
+    (p, bound)
+  in
+  (* Inlining removes the call's scope, so its local storage needs fresh
+     identities. *)
+  let rename b =
+    (b, replace b ~arg:(Param { (param_arg_of b) with slot = unique_num () }))
+  in
+  List.filter_map
+    (fun p ->
+      match op p with
+      | Op.Param when (param_arg_of p).slot >= 0 -> Some (bind p)
+      | Op.Alloc -> Some (rename p)
+      | _ -> None)
+    (toposort ~calls:Skip b)
+
 let resolve_function c =
   if not (is_inline_call c) then None
   else
-    let nodes = toposort ~calls:Skip (body c) in
-    (* Input and output parameters both bind to explicit arguments by slot;
-       unused arguments are allowed. *)
     let args = Array.of_list (List.tl (src c)) in
-    (* A parameter holds flat storage of its greatest size, and its logical
-       shape is a view on top: it binds to its argument viewed as such flat
-       storage, so the views on the parameter stay valid. *)
-    let flat_storage a =
-      let shp = max_shape a in
-      let a =
-        let from_start (s, _) = Sint.equal s (Int 0) in
-        match op a with
-        | Op.Shrink
-          when equal_shape (shape (nth a 0)) (ints shp)
-               &&
-               match marg a with
-               | Shrink b -> List.for_all from_start b
-               | _ -> false ->
-            nth a 0
-        | _ -> a
-      in
-      let n = Helpers.prod shp in
-      ( n,
-        if equal_shape (shape a) [ Int n ] then a
-        else reshape (pad_to a (List.map (fun s -> Some (Int s)) shp)) [ Int n ]
-      )
-    in
-    let bind p =
-      let pa = param_arg_of p in
-      let a = args.(pa.slot) in
-      let bound =
-        match shape p with
-        | [ Int size ] ->
-            let n, flat = flat_storage a in
-            if size <> n then
-              invalid_arg
-                (Format.asprintf "argument %d of shape %a is not of size %d"
-                   pa.slot pp_shape (shape a) size);
-            flat
-        | _ ->
-            if shape a <> [] then
-              invalid_arg
-                (Format.asprintf "argument %d has the shape %a, not a scalar's"
-                   pa.slot pp_shape (shape a));
-            a
-      in
-      if not (Dtype.equal (dtype p) (dtype a)) then
-        invalid_arg
-          (Format.asprintf "argument %d is a %a, not a %a" pa.slot Dtype.pp
-             (dtype a) Dtype.pp (dtype p));
-      (p, bound)
-    in
-    (* Inlining removes the call's scope, so its local storage needs fresh
-       identities. *)
-    let rename b =
-      (b, replace b ~arg:(Param { (param_arg_of b) with slot = unique_num () }))
-    in
-    let subs =
-      List.filter_map
-        (fun p ->
-          match op p with
-          | Op.Param when (param_arg_of p).slot >= 0 -> Some (bind p)
-          | Op.Alloc -> Some (rename p)
-          | _ -> None)
-        nodes
-    in
-    Some (substitute ~calls:Skip ~pass:Once (body c) subs)
+    Some
+      (substitute ~calls:Skip ~pass:Once (body c)
+         (inlined_params (body c) args))
 
 let uint_of_bytes = function
   | 1 -> Dtype.Uint8
@@ -479,11 +485,10 @@ let pm_stop_at_effects =
    values, from the index at the run's first element, which reads them. A
    bitcast's run is also a run of its source when it starts and ends on whole
    elements of the source at every value of the variables it reads. *)
-let rec contiguous_view u =
-  let numel = numel u in
-  let rng = range ~axis_type:Weak numel [ 0 ] in
+let element_index u i =
   let out =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() (index (flatten u) [ rng ])
+    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:()
+      (index (flatten u) [ i ])
       (Around_sources
          {
            before = pm_stop_at_effects;
@@ -495,12 +500,19 @@ let rec contiguous_view u =
     let b = nth out 0 and idxs = List.tl (src out) in
     if List.length idxs <> ndim b then None
     else
-      let flat =
-        List.fold_left2
-          (fun acc i s -> add acc (mul i (sint_to_uop s)))
-          (int 0) idxs
-          (strides_for_shape (shape b))
-      in
+      Some
+        ( b,
+          List.fold_left2
+            (fun acc i s -> add acc (mul i (sint_to_uop s)))
+            (int 0) idxs
+            (strides_for_shape (shape b)) )
+
+let rec contiguous_view u =
+  let numel = numel u in
+  let rng = range ~axis_type:Weak numel [ 0 ] in
+  match element_index u rng with
+  | None -> None
+  | Some (b, flat) ->
       (* Checked at the call's values only: a movement adds a bound variable to
          its index only as an offset, under constant strides and div/mod, so a
          run at one value is a run at all. A variable meeting a range in a
@@ -767,8 +779,9 @@ let pm_inline_calls =
 
 (* A loop runs its call once a trip, each trip reading what the trips before
    wrote. Inlined, the call's stores would each run once over every trip, so
-   the call stays a call, compiled on its own. An end of an end of a call is
-   one end over both ranges, the outer end's first. *)
+   the call stays a call, compiled on its own. A loop of lanes' call is
+   marked too, and inlined whole by {!lane_kernel}. An end of an end of a
+   call is one end over both ranges, the outer end's first. *)
 let pm_loop_calls =
   let loop = Upat.v ~op:(ops Op.[ End; Backedge ]) ~name:"e" () in
   Pattern_matcher.v
@@ -1028,11 +1041,197 @@ let chained ~key nodes sink =
   List.for_all plain nodes
   && not (List.exists runs (List.concat_map listed_effects (src sink)))
 
+(* Loops of lanes ({!Ops.end_}) *)
+
+(* A range of lanes: a weak range, or the [0] that a range of one point
+   simplifies to. *)
+let lane_range r =
+  (op r = Op.Const && arg r = Const (`Int Bigint.zero))
+  || (op r = Op.Range && Axis_type.equal (axis_type r) Axis_type.Weak)
+
+let loop_of_lanes e =
+  op e = Op.End
+  && op (nth e 0) = Op.Backedge
+  && op (nth (nth e 0) 0) = Op.Call
+  && List.for_all lane_range (List.tl (src e))
+
+let lane_steps nodes =
+  List.filter_map
+    (fun u -> if loop_of_lanes u then Some (nth u 0) else None)
+    nodes
+
+(* The storage [a] views and the index of its element [i], or [None] where
+   [a] is no view of storage whose elements its index places, as through a
+   bitcast that changes the element's size, whose index counts other
+   elements. *)
+let placed a i =
+  if not (views_storage a) then None
+  else
+    match element_index a i with
+    | Some (b, e) when has_buffer_identity ~after_ok:true b ->
+        Some (whole (storage_base b), simplify e)
+    | _ -> None
+
+(* The index of [a]'s elements that {!same_view} and {!check_lanes} place,
+   one range for each size. *)
+let element_range a = range ~axis_type:Weak (numel a) [ -1 ]
+
+(* Whether [a] and [b] view the same elements of one storage, through
+   whatever states: one carry. *)
+let same_view a b =
+  Sint.equal (numel a) (numel b)
+  &&
+  let i = element_range a in
+  match (placed a i, placed b i) with
+  | Some (s, e), Some (s', e') -> s == s' && e == e'
+  | _ -> false
+
+(* Whether [u] calls code, which no lane runs inline. *)
+let given_as_code u =
+  op u = Op.Call && not (op (body u) = Op.Sink && arg (body u) = No_arg)
+
+(* Whether [u] is a loop of calls: an end or a back edge around a call or
+   another loop. *)
+let holds_loop u =
+  (op u = Op.End || op u = Op.Backedge)
+  && List.mem (op (nth u 0)) Op.[ Call; Backedge; Linear; End ]
+
+(* The loop of lanes [e] checked: the slot of its flag's carry, and the
+   slots of its other carries. *)
+let check_lanes e =
+  let fail fmt = Format.kasprintf invalid_arg ("a loop of lanes " ^^ fmt) in
+  let be = nth e 0 in
+  let c = nth be 0 and trips = nth be 1 and flag = nth be 2 in
+  let l =
+    match List.tl (src e) with
+    | [ l ] -> l
+    | rs ->
+        fail "ends over one weak range, and this one over %d" (List.length rs)
+  in
+  (match op trips with
+  | Op.Const when arg trips = Const (`Int Bigint.zero) -> ()
+  | Op.Range when Axis_type.equal (axis_type trips) Axis_type.Loop -> ()
+  | Op.Range ->
+      fail "counts its trips in a Loop range, and its back edge's is %a"
+        Axis_type.pp (axis_type trips)
+  | o ->
+      fail "counts its trips in a Loop range, and its back edge's is %a" Op.pp
+        o);
+  (* The step runs inline in the lanes' kernel, and so does every call its
+     body reaches: none holds a loop, and none is code. *)
+  let reached = c :: toposort ~calls:Enter (body c) in
+  if List.exists holds_loop reached then
+    fail "runs a step of tensors, and its step holds a loop of its own";
+  (match List.find_opt given_as_code reached with
+  | Some u ->
+      let name =
+        match arg (body u) with
+        | Kernel { name; _ } -> "the kernel " ^ name
+        | _ -> "a kernel"
+      in
+      if u == c then
+        fail "runs a step of tensors, and its step is %s, given as code" name
+      else fail "runs a step of tensors, and its step calls %s, given as code"
+          name
+  | None -> ());
+  if
+    List.exists
+      (fun u -> op u = Op.Store && op (storage_base (nth u 0)) = Op.Buffer)
+      reached
+  then fail "writes storage its step is not passed: pass each lane's row of it";
+  let written =
+    match Shape.written_params (body c) with
+    | Some w -> w
+    | None ->
+        fail
+          "runs a step whose body shows the storage it writes, and its step's \
+           body hides it"
+  in
+  let args = Array.of_list (src_without_body c) in
+  let at l' e = substitute ~calls:Skip ~pass:Once e [ (l, l') ] in
+  (* A written argument is a view of storage that moves with the lanes, a
+     fixed step between two lanes' first elements and a lane's elements
+     within less than it. *)
+  let carry k a =
+    let i = element_range a in
+    match placed a i with
+    | _ when Nodes.mem trips (ranges a) ->
+        fail
+          "writes its argument %d, which moves with the trips: a carry is each \
+           lane's own row, the same at every trip"
+          k
+    | None -> fail "writes its argument %d, which is no view of storage" k
+    | Some (s, _) when Dtype.Value.to_int (vmax l) = 0 -> s
+    | Some (s, e) -> (
+        let refuse_row fmt =
+          fail
+            ("writes its argument %d, " ^^ fmt ^^ ": write each lane's own row")
+            k
+        in
+        match ssimplify (sub (at (add l (int 1)) e) e) with
+        | Int 0 -> refuse_row "the same for every lane"
+        | Sym _ -> refuse_row "whose lanes lie no fixed step apart"
+        | Int step ->
+            let within =
+              simplify
+                (sub e (substitute ~calls:Skip ~pass:Once e [ (i, int 0) ]))
+            in
+            let span =
+              Dtype.Value.to_int (vmax within)
+              - Dtype.Value.to_int (vmin within)
+            in
+            if span >= abs step then refuse_row "whose lanes' elements overlap";
+            s)
+  in
+  let carries = List.map (fun k -> (k, carry k args.(k))) written in
+  List.iter
+    (fun (k, _) ->
+      List.iter
+        (fun (j, _) ->
+          if k < j && same_view args.(k) args.(j) then
+            fail
+              "writes its argument %d through its argument %d too: pass a \
+               written row once"
+              k j)
+        carries)
+    carries;
+  (* What an argument reads, its effects apart: a state of storage made
+     before the loop is no write of it. *)
+  let reads a s =
+    Ops.reaches ~calls:Skip
+      ~gate:(fun n -> not (Dtype.equal (dtype n) Dtype.Void))
+      a s
+  in
+  Array.iteri
+    (fun j a ->
+      List.iter
+        (fun (k, s) ->
+          if j <> k && reads a s && not (same_view args.(k) a) then
+            fail
+              "reads the storage its argument %d writes, through its argument \
+               %d: pass each lane's own row, once"
+              k j)
+        carries)
+    args;
+  if not (Dtype.equal (dtype flag) Dtype.Bool && max_numel flag = 1) then
+    fail
+      "stops each lane on its own flag, one boolean, and its flag is %d of %a"
+      (max_numel flag) Dtype.pp (dtype flag);
+  match List.partition (fun (k, _) -> same_view args.(k) flag) carries with
+  | [ (f, _) ], others -> (f, List.map fst others)
+  | _ -> fail "stops each lane on its own flag, a view its call writes"
+
 (* A loop outside a kernel runs one call each trip: an end of a call over
    loop ranges, an end of such an end, or a back edge of a call over a loop
-   range. An end of a store, nested or not, is a kernel's; an end of a group
-   runs several effects, whatever they are. *)
+   range, which reads its flag from storage of one boolean. An end of a
+   store, nested or not, is a kernel's; an end of a group runs several
+   effects, whatever they are. *)
 let check_loop e =
+  if op e = Op.Backedge && Nodes.cardinal (ranges (nth e 2)) > 0 then
+    invalid_arg
+      "a back edge outside a kernel reads its flag from storage of one \
+       boolean, and this flag moves with ranges: a flag at each lane is a \
+       loop of lanes', an end over the lanes of the back edge";
   let rec innermost u = if op u = Op.End then innermost (nth u 0) else u in
   let rec runs u =
     match op u with
@@ -1103,10 +1302,12 @@ let sequence sink =
         if op u = Op.Linear then List.iter mark_inner (src u)
     | _ -> ()
   in
+  let steps = lane_steps nodes in
   List.iter
     (fun u ->
       if op u = Op.End || op u = Op.Backedge then (
-        check_loop u;
+        if loop_of_lanes u then ignore (check_lanes u)
+        else if not (List.memq u steps) then check_loop u;
         mark_inner (nth u 0)))
     nodes;
   let is_effect u =
@@ -1115,7 +1316,7 @@ let sequence sink =
        | Op.Store | Op.Call -> true
        | Op.End | Op.Backedge -> (
            match op (nth u 0) with
-           | Op.Call | Op.Linear | Op.Store | Op.End -> true
+           | Op.Call | Op.Linear | Op.Store | Op.End | Op.Backedge -> true
            | _ -> false)
        | _ -> false
   in
@@ -1465,18 +1666,236 @@ let sequence sink =
   let src' = dedup_nodes (ends @ List.rev !bare @ kept) in
   if List.equal ( == ) src' (src sink) then sink else replace sink ~src:src'
 
-let prepare_rangeify sink =
-  let tsink =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:()
-      (forward_call_outputs sink)
-      (Around_sources
-         {
-           before = pm_loop_calls;
-           after =
-             Pattern_matcher.concat
-               [ pm_tensor_mops; pm_inline_calls; pm_disk_copy ];
-         })
+(* The last state of the storage [s] in [sink], which {!sequence} made: the
+   state of [s] the sink lists, through any view, over every other state of
+   [s] it lists. *)
+let last_state sink s =
+  let states =
+    List.filter_map
+      (fun u ->
+        match state_node u with
+        | Some st when op st = Op.After && storage_base st == s -> Some st
+        | _ -> None)
+      (List.concat_map listed_effects (src sink))
   in
-  let tsink = sequence tsink in
+  List.find_opt (fun st -> List.for_all (reaches st) states) states
+
+(* [sink] with its calls inlined, its loops' calls compiled on their own,
+   its views and disk copies normalised, and its effects sequenced. *)
+let sequenced sink =
+  sequence
+    (graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:()
+       (forward_call_outputs sink)
+       (Around_sources
+          {
+            before = pm_loop_calls;
+            after =
+              Pattern_matcher.concat
+                [ pm_tensor_mops; pm_inline_calls; pm_disk_copy ];
+          }))
+
+(* Loops of lanes, inlined
+
+   A trip writes a copy of each carry, begun from it, which the carry takes
+   once every write of the trip is done. A guard of at most one trip tests
+   [0 < bound] and the flag's first value; the back edge repeats while the
+   count of trips is below [bound] and the flag holds. The carries go back
+   under the guard, so a range of one lane folds to one kernel still. *)
+
+let lane_kernel ~cores e =
+  let k_flag, others = check_lanes e in
+  let be = nth e 0 in
+  let c = nth be 0 and trips = nth be 1 and flag = nth be 2 in
+  let first x = index x [ int 0 ] in
+  let l = nth e 1 in
+  let ranged = op l = Op.Range in
+  (* The guard and the loop take identities of the lanes' range, which no
+     range a kernel's indexing numbers from [0] has, and ranges nest by type
+     and identity: the guard, then the loop. *)
+  let id n = if ranged then axis_id l @ [ n ] else [ unique_num (); n ] in
+  let loop =
+    replace (Ops.loop 0) ~arg:(Range { axis_type = Loop; axis_id = id 2 })
+  in
+  let bound = if op trips = Op.Range then nth trips 0 else int 1 in
+  let counted = commit_dtype bound in
+  let args = Array.of_list (src_without_body c) in
+  let b = sequenced (body c) in
+  let scratch =
+    List.filter (fun u -> op u = Op.Alloc) (toposort ~calls:Skip b)
+  in
+  (* A carry, with its copy, and the step's scratch lie in a lane's
+     registers while they fit the bytes a thread of the device holds beside
+     the count of trips, the smallest first, and past them in the lane's
+     rows of storage over the lanes. *)
+  let size x = max_numel x * Dtype.itemsize (dtype x) in
+  let held =
+    List.map (fun k -> (args.(k), 2 * size args.(k))) (k_flag :: others)
+    @ List.map (fun a -> (a, size a)) scratch
+  in
+  let in_regs =
+    match Option.bind (device flag) (Heuristic.private_bytes cores) with
+    | None -> List.map fst held
+    | Some room ->
+        let by_size =
+          List.stable_sort (fun (_, m) (_, n) -> Int.compare m n) held
+        in
+        let fits (taken, xs) (x, n) =
+          if taken + n <= room then (taken + n, x :: xs) else (taken, xs)
+        in
+        snd (List.fold_left fits (Dtype.itemsize counted, []) by_size)
+  in
+  let room x =
+    let n = max_numel x in
+    if List.memq x in_regs then
+      alloc ~addrspace:Dtype.Reg ?device:(device x) [ Int n ] (dtype x)
+    else
+      let rows = if ranged then Dtype.Value.to_int (vmax l) + 1 else 1 in
+      let g =
+        alloc ~addrspace:Dtype.Global ?device:(device x) [ Int (rows * n) ]
+          (dtype x)
+      in
+      let row = Some (Sym l, Sym (add l (int 1))) in
+      reshape (shrink (reshape g [ Int rows; Int n ]) [ row; None ]) [ Int n ]
+  in
+  (* Each carry: its argument's slot, its room once the argument is copied
+     in, and its state at a trip's start. *)
+  let carry k =
+    let r = room args.(k) in
+    let r = after r [ store r (snd (flat_storage args.(k))) ] in
+    (k, r, after r [ loop ])
+  in
+  let ((_, r_flag, cur_flag) as cf) = carry k_flag in
+  let carries = cf :: List.map carry others in
+  let runs =
+    where (bitwise_and (lt (int 0) bound) (first r_flag)) (int 1) (int 0)
+  in
+  let guard = range ~axis_type:Loop (Sym runs) (id 1) in
+  (* The count of trips run, from [0] in the guard, at the start of each. *)
+  let count =
+    let cnt =
+      alloc ~addrspace:Dtype.Reg ?device:(device flag) [ Int 1 ] counted
+    in
+    let cnt = after cnt [ guard ] in
+    after (after cnt [ store cnt (const_like cnt (`Int Bigint.zero)) ]) [ loop ]
+  in
+  let at_trip =
+    if op trips <> Op.Range then args
+    else
+      let trip = [ (trips, cast (first count) (dtype trips)) ] in
+      Array.map (fun a -> substitute ~calls:Skip ~pass:Once a trip) args
+  in
+  (* The carry each argument views, and the carry each slot writes. *)
+  let carry_at =
+    Array.map
+      (fun a -> List.find_opt (fun (k, _, _) -> same_view args.(k) a) carries)
+      args
+  in
+  let writer = Hashtbl.create 4 in
+  List.iter (fun ((k, _, _) as cy) -> Hashtbl.replace writer k cy) carries;
+  let slot p = (param_arg_of p).slot in
+  let written p =
+    if op p = Op.Param && slot p >= 0 then Hashtbl.find_opt writer (slot p)
+    else None
+  in
+  let copies = Hashtbl.create 4 in
+  let copy (k, _, cur) =
+    match Hashtbl.find_opt copies k with
+    | Some t -> t
+    | None ->
+        let t = room args.(k) in
+        let t = after t [ store t cur ] in
+        Hashtbl.replace copies k t;
+        t
+  in
+  let bound_params = Tbl.create 8 in
+  List.iter
+    (fun (p, x) ->
+      Tbl.replace bound_params p
+        (match op p with
+        | Op.Param -> (
+            match carry_at.(slot p) with Some (_, _, cur) -> cur | None -> x)
+        | _ ->
+            (* A lane's scratch is the trip's own, as a carry's state is. *)
+            let r = room p in
+            let r =
+              if equal_shape (shape r) (shape p) then r
+              else reshape r (shape p)
+            in
+            after r [ loop ]))
+    (inlined_params b at_trip);
+  let memo = Tbl.create 64 in
+  let rec read u =
+    match Tbl.find_opt memo u with
+    | Some x -> x
+    | None ->
+        let x =
+          match op u with
+          | (Op.Store | Op.After)
+            when Option.is_some (written (storage_base (nth u 0))) ->
+              replace u
+                ~src:(write (nth u 0) :: List.map read (List.tl (src u)))
+          | _ -> (
+              match Tbl.find_opt bound_params u with
+              | Some x -> x
+              | None when src u = [] -> u
+              | None -> replace u ~src:(List.map read (src u)))
+        in
+        Tbl.replace memo u x;
+        x
+  (* [u], a view of a state the trip writes, as the view of the copy. *)
+  and write u =
+    match written u with
+    | Some cy -> copy cy
+    | None when op u = Op.After -> read u
+    | None ->
+        replace u ~src:(write (nth u 0) :: List.map read (List.tl (src u)))
+  in
+  let body = read b in
+  (* A carry takes its copy's last state once every copy is in its last. *)
+  let finals =
+    List.filter_map
+      (fun (k, _, cur) ->
+        Option.map
+          (fun t ->
+            match last_state body (storage_base t) with
+            | Some st -> (cur, st)
+            | None ->
+                invalid_arg
+                  (Printf.sprintf
+                     "a loop of lanes runs a step whose body lists no last \
+                      state of its argument %d, which it writes"
+                     k))
+          (Hashtbl.find_opt copies k))
+      carries
+  in
+  let lasts = List.map snd finals in
+  let commit (cur, st) = store (after cur lasts) st in
+  let trip =
+    group
+      (store (after count lasts)
+         (add count (const_like count (`Int Bigint.one)))
+      :: List.map commit finals)
+  in
+  let more =
+    bitwise_and
+      (lt (first (after count [ trip ])) bound)
+      (first (after cur_flag [ trip ]))
+  in
+  let ran = backedge trip ~loop ~cond:more in
+  let back (k, r, _) = store (snd (flat_storage args.(k))) (after r [ ran ]) in
+  end_ (end_ (group (List.map back carries)) [ guard ]) [ l ]
+
+let inline_lanes ~cores sink =
+  match
+    List.filter_map
+      (fun u ->
+        if loop_of_lanes u then Some (u, lane_kernel ~cores u) else None)
+      (toposort ~calls:Skip sink)
+  with
+  | [] -> sink
+  | subs -> substitute ~calls:Skip ~pass:Once sink subs
+
+let prepare_rangeify ~cores sink =
+  let tsink = inline_lanes ~cores (sequenced sink) in
   graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() tsink
     (Before_sources (Pattern_matcher.append pm_tensor_mops earliest_rewrites))

@@ -276,16 +276,18 @@ val decoded : Ops.t -> bool
 val decodes : Renderer.t -> Ops.t -> Ops.t
 (** [decodes ren sink] is the kernel [sink], whose optimisations are applied,
     with its decoded operands' panels staged where [ren] targets the host
-    (["CPU"]). It stages an operand [o] of [sink]'s sums of products that is
+    (["CPU"]) and states a thread's frame ({!Renderer.t.private_max}). It
+    stages an operand [o] of [sink]'s sums of products that is
     {!decoded} where every output loop (a weak range no sum closes) has a
     constant bound, one of them of at least two trips does not read [o], and
     [o]'s other ranges are its sum's ranges or upcast lanes of constant extents,
-    of which [o]'s values take at most 64 KiB, and the panels staged take at
-    most 96 KiB together: the panels lie on the stack of the thread that runs
-    the kernel, which musl starts with 128 KiB. The largest panel that fits
-    stages first, then the largest of the rest that fits beside it, until none
-    does; of panels of one size, the first in [sink]'s order of sums, each sum's
-    operands in its product's order.
+    of which [o]'s values take at most half of musl's stack
+    ({!Renderer.host_stack}), 64 KiB, and the panels staged, with the
+    kernel's other register storage ({!check_frame}), fit the frame: the
+    panels lie on the stack of the thread that runs the kernel. The largest
+    panel that fits stages first, then the largest of the rest that fits
+    beside it, until none does; of panels of one size, the first in [sink]'s
+    order of sums, each sum's operands in its product's order.
 
     Staged, [o]'s values over those ranges are stored, before the output loops
     that do not read [o] run, into a buffer of registers' address space
@@ -296,3 +298,13 @@ val decodes : Renderer.t -> Ops.t -> Ops.t
     are independent: a staged kernel computes the bits of the kernel of the
     same optimisations unstaged. [sink] is returned as it is where
     {!Setting.stage} is off. *)
+
+val check_frame : Renderer.t -> Ops.t -> unit
+(** [check_frame ren sink] checks that the kernel [sink]'s register storage,
+    its {!Dtype.Reg} buffers and stages, fits the bytes [ren] states a
+    thread's frame holds ({!Renderer.t.private_max}), past which the thread
+    fails with no word from below tolk.
+
+    Raises [Invalid_argument] naming the device and the bytes, and the bytes
+    of register stages, which cannot move to storage, if any, where it does
+    not fit. *)

@@ -70,6 +70,13 @@ val fix_deviceless : ?stores:(Ops.t * Ops.device list) list -> Ops.t -> Ops.t
     device, the kernels that read it compute its value. [stores] defaults to
     [[]]. *)
 
+val stage_over : keep:Ops.keep -> Ops.t -> Ops.t list -> Ops.t
+(** [stage_over ~keep s closed] is [s] staged ({!Op.Stage}) over its ranges
+    [closed], which [keep] says what later passes may do with: in global
+    memory, or, where [s] runs in a range [closed] leaves open, as a lane's
+    step runs in its lane and its trips ({!Ops.end_}), in a thread's
+    registers, one stage at each point of the others. *)
+
 val run_rangeify : cores:(Ops.device * Heuristic.cores) list -> Ops.t -> Ops.t
 (** [run_rangeify ~cores sink] is the tensor graph [sink] with its elements
     indexed by ranges. [cores] tell each device's kernels

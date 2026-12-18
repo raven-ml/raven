@@ -1076,10 +1076,11 @@ type numbering = {
    which its order reads ({!storage_order}) and the function does not show,
    every setting and variable that shapes what compilation makes
    ([Setting.shaping]), the types of each device's tensor cores, whether its
-   kernels run their points at once and the threads, shared memory and registers
-   of its workgroups ([cores]), which decide the products that share no kernel
-   and the values computed where they are read, and the digest of this library's
-   sources, of which a schedule is a function. *)
+   kernels run their points at once, the threads, shared memory and registers
+   of its workgroups and the private memory of its threads ([cores]), which
+   decide the products that share no kernel, the values computed where they
+   are read and where a loop of lanes keeps its carries, and the digest of
+   this library's sources, of which a schedule is a function. *)
 let schedule_key ~scope ~cores fn_key =
   let core (tc : Tc.t) =
     Dtype.name tc.dtype_in ^ ">" ^ Dtype.name tc.dtype_out
@@ -1097,15 +1098,14 @@ let schedule_key ~scope ~cores fn_key =
     @ List.map (fun (k, v) -> k ^ "=" ^ v) (Setting.shaping ())
     @ List.map
         (fun (d, (c : Heuristic.cores)) ->
-          let registers =
-            Option.fold ~none:"-" ~some:string_of_int c.thread_registers
-          in
+          let stated = Option.fold ~none:"-" ~some:string_of_int in
           String.concat " "
             ((d :: List.map core c.tensor)
             @ (if c.at_once then [ "at-once" ] else [])
             @ [
-                Printf.sprintf "threads=%d/%d shared=%d registers=%s"
-                  c.local_threads c.simd_threads c.shared_bytes registers;
+                Printf.sprintf "threads=%d/%d shared=%d registers=%s private=%s"
+                  c.local_threads c.simd_threads c.shared_bytes
+                  (stated c.thread_registers) (stated c.private_bytes);
               ]))
         cores)
 
@@ -1166,7 +1166,8 @@ let lower_sink_to_linear ~cores ~scope call =
         let linear =
           numbering.place
             (schedule ~scope ~copies:true
-               (Rangeify.get_kernel_graph ~cores (Prepare.prepare_rangeify fn)))
+               (Rangeify.get_kernel_graph ~cores
+                  (Prepare.prepare_rangeify ~cores fn)))
         in
         Atomic.incr bodies_made;
         linear
@@ -1196,23 +1197,55 @@ let lower_sink_to_linear ~cores ~scope call =
 (* A call an end over loop ranges holds, one of one trip included, is marked
    ([loop]) before the rewrite reaches its body, whose scheduled calls rebuild
    it; then each call is scheduled once its body's calls are, a loop's body as
-   one, any other as a call's. *)
+   one, any other as a call's. The call a loop of lanes holds is inlined into
+   the lanes' kernel ({!Prepare.prepare_rangeify}), and so is every tensor
+   call it reaches: none is a call of its own. *)
 let pm_schedule =
+  let compiled c =
+    match arg c with
+    | Call a -> a.precompile && op (body c) = Op.Sink && arg (body c) = No_arg
+    | _ -> false
+  in
+  let pm_inlined =
+    Pattern_matcher.v (fun () -> [
+        rule (Upat.op Op.Call ~name:"c") (fun m ->
+            let c = m "c" in
+            match arg c with
+            | Call a when compiled c ->
+                Some (replace c ~arg:(Call { a with precompile = false }))
+            | _ -> None);
+      ])
+  in
   Around_sources
     {
       before =
         Pattern_matcher.v (fun () -> [
             rule (Upat.op Op.End ~name:"k" ~allow_any_len:true) (fun m ->
                 let k = m "k" in
-                match arg (nth k 0) with
-                | Call c
-                  when (not c.loop) && List.exists loop_range (List.tl (src k))
-                  ->
+                if Prepare.loop_of_lanes k then
+                  let be = nth k 0 in
+                  let c = nth be 0 in
+                  if not (List.exists compiled (toposort ~calls:Enter c)) then
+                    None
+                  else
                     let c =
-                      replace (nth k 0) ~arg:(Call { c with loop = true })
+                      graph_rewrite ~calls:Enter ~pass:Fixed_point ~ctx:() c
+                        (Before_sources pm_inlined)
                     in
-                    Some (replace k ~src:(c :: List.tl (src k)))
-                | _ -> None);
+                    Some
+                      (replace k
+                         ~src:(replace be ~src:(c :: List.tl (src be))
+                              :: List.tl (src k)))
+                else
+                  match arg (nth k 0) with
+                  | Call c
+                    when (not c.loop)
+                         && List.exists loop_range (List.tl (src k)) ->
+                      let c =
+                        replace (nth k 0) ~arg:(Call { c with loop = true })
+                      in
+                      Some (replace k ~src:(c :: List.tl (src k)))
+                  | _ -> None);
           ]);
       after =
         Pattern_matcher.v (fun () ->
@@ -1878,8 +1911,12 @@ let trip_reads sink =
       | changed -> substitute ~calls:Skip ~pass:Fixed_point g changed
     in
     let g = substituted g with_body in
+    (* A loop of lanes is inlined, its trips reading their carries' states
+       as they start ({!Prepare.loop_of_lanes}). *)
+    let lanes = Prepare.lane_steps (toposort ~calls:Skip g) in
     substituted g (fun u ->
-        if loop_of_call u then Option.map (fun k -> (u, k)) (wrap_loop u)
+        if loop_of_call u && not (List.memq u lanes) then
+          Option.map (fun k -> (u, k)) (wrap_loop u)
         else None)
   (* A body keeps its form unless a loop in one of its scopes needs a wrap. *)
   and of_body b =

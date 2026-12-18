@@ -2207,6 +2207,7 @@ let blocked_sums ?(optimize = true) ?beam ?samples ast ren =
       in
       Stage.decodes ren (Stage.operands ren sink)
   in
+  Stage.check_frame ren sink;
   (* reduce_unparented: a REDUCE whose src folded to a CONST (e.g. x*0) has no
      parented ranges, collapse it before the expander *)
   let sink =

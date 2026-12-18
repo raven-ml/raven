@@ -7,7 +7,7 @@ open Tolk
 
 let uop = Uops.uop
 let sint = Testable.make ~pp:Shape.Sint.pp ~equal:Shape.Sint.equal
-let prepare = Prepare.prepare_rangeify
+let prepare = Prepare.prepare_rangeify ~cores:[]
 let size shape = List.fold_left ( * ) 1 shape
 let ints = List.map (fun n -> Ops.Int n)
 let cpu = "CPU"

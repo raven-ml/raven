@@ -270,6 +270,13 @@ let end_shared ctx members =
    read as storage too: staged again, its index would be read as data. *)
 let read_as_storage = Op.Set.union storage (ops [ Op.Stage ])
 
+let stage_over ~keep s closed =
+  let open_ =
+    List.exists (fun r -> not (List.memq r closed)) (Nodes.to_list (ranges s))
+  in
+  let addrspace = if open_ then Dtype.Reg else Dtype.Global in
+  bufferize ~opts:{ device = device s; addrspace; keep } s closed
+
 let bufferize_and_index ctx ~indexed s src_rngs =
   if Op.Set.mem (op s) read_as_storage then
     if indexed then index s src_rngs else s
@@ -288,10 +295,7 @@ let bufferize_and_index ctx ~indexed s src_rngs =
       else if Tbl.mem ctx.broadcast s then Broadcast
       else Removable
     in
-    let opts : bufferize_opts =
-      { device = device s; addrspace = Dtype.Global; keep }
-    in
-    let staged = bufferize ~opts s closed in
+    let staged = stage_over ~keep s closed in
     if indexed then index staged src_rngs else staged
 
 let create_bufferize_and_index_srcs ctx x =
@@ -326,9 +330,12 @@ let convert_gather ctx x =
 let scalar_index x =
   op x = Op.Index && (not (is_gather x)) && op (nth x 0) <> Op.Stage
 
-(* A group's stores are its own: each indexes its sources as any node does. *)
+(* A group, like a sink, ends each of its stores over the ranges the store
+   closes, and each store indexes its sources as any node does. The group of
+   stores that share their loops is ended as one ({!end_shared}). *)
 let create_bufferize_and_index_based_on_ranges ctx x =
-  if is_group x then None
+  let shared s = op s <> Op.Store || Tbl.mem ctx.shares s in
+  if is_group x && List.for_all shared (List.tl (src x)) then None
   else Some (replace x ~src:(create_bufferize_and_index_srcs ctx x))
 
 (* The first source is taken from the list: rebuilding [x] on an indexed source

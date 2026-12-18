@@ -1218,31 +1218,55 @@ end)
 
 type limit_bufs_ctx = { buf_cache : Bufs.t Tbl.t; mutable range_idx : int }
 
-(* [s] stored first, over fresh weak ranges, and read back at its own. *)
-let stage ctx s =
-  let orig = Nodes.to_list (ranges s) in
+(* [s] stored first, over fresh weak ranges of its ranges [kept], and read
+   back at them ({!Indexing.stage_over}). *)
+let stage ctx s kept =
   let fresh r =
     let n = ctx.range_idx in
     ctx.range_idx <- n + 1;
     replace r ~arg:(Range { axis_type = Axis_type.Weak; axis_id = [ n ] })
   in
-  let ends = List.map fresh orig in
-  let opts = { device = device s; addrspace = Dtype.Global; keep = Removable } in
+  let ends = List.map fresh kept in
   index
-    (bufferize ~opts
-       (substitute ~calls:Skip ~pass:Fixed_point s (List.combine orig ends))
+    (Indexing.stage_over ~keep:Removable
+       (substitute ~calls:Skip ~pass:Fixed_point s (List.combine kept ends))
        ends)
-    orig
+    kept
+
+(* Whether [u] runs inside a loop a back edge repeats in a kernel, which a
+   stage would split into a kernel per trip. *)
+let in_backedge u =
+  List.exists (fun r -> Dtype.equal (dtype r) Dtype.Void)
+    (Nodes.to_list (ranges u))
+
+(* Whether the effect [d] runs in the kernel being made: a range of it, a
+   store, end or back edge under a range it leaves open, which no kernel of
+   its own can run, or a state of storage over one. Another kernel's effect
+   closes all its ranges. *)
+let rec own_effect d =
+  match op d with
+  | Op.Range -> true
+  | Op.Store | Op.End | Op.Backedge -> Nodes.cardinal (ranges d) > 0
+  | Op.After -> List.exists own_effect (List.tl (src d))
+  | _ -> false
 
 let limit_bufs ctx root =
   let max_bufs = Setting.value Setting.max_kernel_buffers in
   (* Without a device, the node computes indices. *)
   if Option.is_none (device root) || max_bufs = 0 then None
   else
+    (* A thread's storage is no buffer of the kernel's, and a state of
+       storage the kernel makes is its storage's one buffer. *)
+    let thread_storage u =
+      match (op u, arg u) with
+      | Op.Stage, Bufferize o -> o.addrspace = Dtype.Reg
+      | _ -> addrspace u = Some Dtype.Reg
+    in
     let visitor u =
       match (op u, src u) with
-      | (Op.Stage | Op.After | Op.Param), _ ->
-          Bufs.singleton u
+      | (Op.Stage | Op.After | Op.Param), _ when not (thread_storage u) ->
+          if op u = Op.After && own_effect u then Bufs.singleton (buf_uop u)
+          else Bufs.singleton u
       | _, [ s ] -> Tbl.find ctx.buf_cache s
       | _, srcs ->
           List.fold_left
@@ -1250,41 +1274,98 @@ let limit_bufs ctx root =
             Bufs.empty srcs
     in
     (* One buffer is the output. *)
-    if Bufs.cardinal (topovisit root visitor ctx.buf_cache) <= max_bufs - 1 then
-      None
+    let n = Bufs.cardinal (topovisit root visitor ctx.buf_cache) in
+    if n <= max_bufs - 1 then None
+    else if in_backedge root then
+      invalid_arg
+        (Printf.sprintf
+           "a loop a back edge repeats runs in one kernel, and its trips read \
+            %d buffers, with its output, past MAX_KERNEL_BUFFERS, %d: pass it \
+            fewer buffers, or raise MAX_KERNEL_BUFFERS"
+           (n + 1) max_bufs)
     else
       let each s =
         if Op.Set.mem (op s) Op.Set.elementwise && Option.is_some (device s)
-        then stage ctx s
+        then stage ctx s (Nodes.to_list (ranges s))
         else s
       in
       Some (replace root ~src:(List.map each (src root)))
 
 (* A store whose value reads its destination at another index than the one it
-   writes stores a stage of the value: the store would overwrite elements the
-   value reads. A stage or a store behind an [After] is read whole already. *)
+   writes stores a stage of the value over the ranges the store closes,
+   [closed]: the store would overwrite elements the value reads. A stage or a
+   store behind an [After] is read whole already. *)
 let reads_of dst value =
   let gate u = not (op u = Op.Stage || op u = Op.After) in
   List.filter
     (fun u -> op u = Op.Index && buf_uop u == buf_uop dst)
     (toposort ~calls:Skip ~gate value)
 
-let fix_store_hazard ctx dst value =
+let fix_store_hazard ctx ~closed dst value =
   let at = get_idx (nth dst 1) in
   if List.exists (fun u -> get_idx (nth u 1) != at) (reads_of dst value) then
-    Some (store dst (stage ctx value))
+    let kept =
+      List.filter (fun r -> List.memq r closed) (Nodes.to_list (ranges value))
+    in
+    Some (store dst (stage ctx value kept))
   else None
 
+(* An end's stores, each of its group's and of the ends it holds, with the
+   hazards fixed over the ranges those ends close, [outer]'s and its own. *)
+let rec fix_ended_hazards ctx ?(outer = []) e =
+  let own = List.tl (src e) in
+  let closed = outer @ own in
+  let fix st =
+    match (op st, src st) with
+    | Op.Store, [ dst; value ] when op dst = Op.Index ->
+        fix_store_hazard ctx ~closed dst value
+    | Op.End, _ -> fix_ended_hazards ctx ~outer:closed st
+    | _ -> None
+  in
+  let x = nth e 0 in
+  let fixed =
+    if is_group x then
+      let stores = List.tl (src x) in
+      let stores' =
+        List.map (fun s -> Option.value (fix s) ~default:s) stores
+      in
+      if List.for_all2 ( == ) stores stores' then None
+      else Some (replace x ~src:(nth x 0 :: stores'))
+    else fix x
+  in
+  Option.map (fun x -> replace e ~src:(x :: own)) fixed
+
+(* A store's hazard is fixed from its end, which closes its ranges, before
+   the store is reached: an end is rewritten before its sources. A store no
+   end holds closes no range, so its stage over none is exact. Indexing ends
+   each store over the ranges its elements span
+   ({!Indexing.bufferize_and_index}): directly, through the group of stores
+   that share them ({!Indexing.end_shared}), or through the ends nested in an
+   end, which {!fix_ended_hazards} walks; an end of no ranges is the store
+   itself. The ranges such a store runs in are an enclosing loop's, as a
+   loop of lanes' lane and trip, each of whose steps writes the store's one
+   element once, after its value is read. *)
 let pm_limit_bufs =
-  Pattern_matcher.v
-    (fun () -> [
-      rule_ctx
-        (Upat.v ~op:(Op.Set.union Op.Set.binary Op.Set.ternary) ~name:"root" ())
-        (fun ctx m -> limit_bufs ctx (m "root"));
-      rule_ctx
-        (Upat.op Op.Store ~src:[ Upat.op Op.Index ~name:"dst"; Upat.var "src" ])
-        (fun ctx m -> fix_store_hazard ctx (m "dst") (m "src"));
-    ])
+  Around_sources
+    {
+      before =
+        Pattern_matcher.v (fun () -> [
+            rule_ctx (Upat.op Op.End ~name:"e" ~allow_any_len:true)
+              (fun ctx m -> fix_ended_hazards ctx (m "e"));
+            rule_ctx
+              (Upat.op Op.Store
+                 ~src:[ Upat.op Op.Index ~name:"dst"; Upat.var "src" ])
+              (fun ctx m ->
+                fix_store_hazard ctx ~closed:[] (m "dst") (m "src"));
+          ]);
+      after =
+        Pattern_matcher.v (fun () -> [
+            rule_ctx
+              (Upat.v ~op:(Op.Set.union Op.Set.binary Op.Set.ternary)
+                 ~name:"root" ())
+              (fun ctx m -> limit_bufs ctx (m "root"));
+          ]);
+    }
 
 (* Buffers *)
 
@@ -1594,9 +1675,15 @@ let unjoin u =
 
 (* A group of stores is no state of a buffer. A join is none either: the
    kernel reads the state under it, and its call's argument waits for what the
-   join waits for. *)
+   join waits for. A state of a thread's or a workgroup's storage is one of
+   the kernel's own, as that storage is, and so is a state that waits on the
+   kernel's own effects or ranges, such as a lane's rows of storage its trips
+   write: the kernel takes the storage, and the state orders its reads. *)
 let handle_after ctx after =
-  if addrspace after = Some Dtype.Local || is_group after then None
+  if
+    List.mem (addrspace after) Dtype.[ Some Local; Some Reg ]
+    || is_group after || own_effect after
+  then None
   else if addrspace after = Some Dtype.Alu then
     invalid_arg
       "a value ordered after effects is stored outside a kernel: order the \
@@ -1636,7 +1723,15 @@ let to_define_global =
     (fun () -> [
       rule_ctx
         (Upat.v ~op:(ops Op.[ Buffer; Alloc ]) ~name:"buf" ())
-        (fun ctx m -> add_buf ctx (m "buf"));
+        (fun ctx m ->
+          let buf = m "buf" in
+          match arg buf with
+          | Param ({ addrspace = Dtype.Reg; _ } as p) ->
+              (* A thread's storage is the kernel's own, and names no
+                 device. *)
+              if p.device = None then None
+              else Some (replace buf ~arg:(Param { p with device = None }))
+          | _ -> add_buf ctx buf);
       (* Only storage parameters get kernel-local slots; scalar parameters keep
          the slots of their enclosing call. *)
       rule_ctx (Upat.op Op.Param ~name:"buf") (fun ctx m ->
@@ -2029,7 +2124,7 @@ let store_shared ctx tsink =
           match Tbl.find_opt devices u with
           | None -> u'
           | Some ds ->
-              let s = stage ctx u' in
+              let s = stage ctx u' (Nodes.to_list (ranges u')) in
               if Option.is_none (device u) then begin
                 deviceless := true;
                 if not (List.mem None ds) then
@@ -2470,7 +2565,7 @@ let get_kernel_graph ~cores tsink =
   let tsink = store_shared ctx tsink in
   let tsink =
     graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx tsink
-      (After_sources pm_limit_bufs)
+      pm_limit_bufs
   in
   let slots =
     List.filter_map

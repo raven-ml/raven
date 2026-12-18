@@ -272,6 +272,7 @@ type t = {
   full_rate_subnormals : bool;
   registers : registers option;
   thread_registers : int option;
+  private_max : int option;
   vector_lanes : int;
   has_local : bool;
   has_shared : bool;
@@ -302,12 +303,15 @@ type t = {
   compiler : Compiler.t;
 }
 
+let host_stack = 128 * 1024
+
 (* Ops.SPECIAL indexes are int32 *)
 let int32_max = [ 0x8FFFFFFF; 0x8FFFFFFF; 0x8FFFFFFF ]
 
 let v ?(name = "Renderer") ?(suffix = "") ?(supports_float4 = true)
     ?(half8 = false) ?(byte_words = false) ?(full_rate_subnormals = false)
-    ?registers ?thread_registers ?(vector_lanes = 1) ?(has_local = true)
+    ?registers ?thread_registers ?private_max ?(vector_lanes = 1)
+    ?(has_local = true)
     ?(has_shared = true) ?(global_max = int32_max) ?(local_max = int32_max)
     ?(local_threads_max = 1024) ?(simd_threads = 32) ?global_prod_max
     ?(shared_max = 32768) ?(async_copy = false) ?(tensor_cores = [])
@@ -329,6 +333,7 @@ let v ?(name = "Renderer") ?(suffix = "") ?(supports_float4 = true)
     full_rate_subnormals;
     registers;
     thread_registers;
+    private_max;
     vector_lanes;
     has_local;
     has_shared;

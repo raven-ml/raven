@@ -1749,18 +1749,14 @@ let product_tile (ren : Renderer.t) ~itemsize ~k ~short =
 
 (* Decoded panels on the host *)
 
-(* The panels lie on the stack of the thread that runs the kernel: a rig pool's
-   worker has 8 MiB, the calling thread its own, which a thread a program starts
-   takes at the C library's default. The smallest default of a supported system
-   is musl's, 128 KiB. A panel takes at most half of it, and a kernel's panels
-   together three quarters, 96 KiB, leaving 32 KiB to the frames that call the
-   kernel: Q4_K's product stages a panel of 32 KiB beside its remainder's. A
-   kernel's frame is its panels and at most about 1 KiB more (768 bytes
-   measured), which rig's stack tail on Windows must exceed (STACK_TAIL in
-   rig_edge_code.c): a host kernel probes no stack. *)
-let default_stack = 128 * 1024
-let panel_bytes = default_stack / 2
-let panels_bytes = default_stack * 3 / 4
+(* The panels lie on the stack of the thread that runs the kernel, in its
+   frame ({!Renderer.t.private_max}), beside the kernel's other registers. A
+   panel takes at most half of the stack ({!Renderer.host_stack}): Q4_K's
+   product stages a panel of 32 KiB beside its remainder's. A kernel's frame
+   is its registers and at most about 1 KiB more (768 bytes measured), which
+   rig's stack tail on Windows must exceed (STACK_TAIL in rig_edge_code.c): a
+   host kernel probes no stack. *)
+let panel_bytes = Renderer.host_stack / 2
 
 let by_axis rs =
   List.sort (fun a b -> List.compare Int.compare (axis_id a) (axis_id b)) rs
@@ -1838,9 +1834,10 @@ let panel all sink ~loops ~lanes o inner =
   let sink = substitute ~calls:Skip ~pass:Once sink [ (o, read) ] in
   substitute ~calls:Skip ~pass:Once sink renamed
 
-(* [sink] with the largest panel of a decoded operand that fits beside the
-   [taken] bytes of those staged before it staged, and so on until none fits. *)
-let rec stage_panels taken sink =
+(* [sink] with the largest panel of a decoded operand that fits the [frame]
+   beside the [taken] bytes of registers, those staged before it included,
+   staged, and so on until none fits. *)
+let rec stage_panels ~frame taken sink =
   let all = toposort ~calls:Skip sink in
   let summed =
     List.concat_map
@@ -1872,16 +1869,49 @@ let rec stage_panels taken sink =
     && inner <> []
     && List.for_all (fun r -> known r && (lanes r || List.memq r closed)) inner
     && bytes o <= panel_bytes
-    && taken + bytes o <= panels_bytes
+    && taken + bytes o <= frame
   in
   let larger a (b, _) = if bytes b > bytes a then b else a in
   match List.filter stages (decoded_operands all) with
   | (o, _) :: ds when List.for_all known loops ->
       let o = List.fold_left larger o ds in
-      stage_panels (taken + bytes o) (panel all sink ~loops ~lanes o (inner o))
+      stage_panels ~frame (taken + bytes o)
+        (panel all sink ~loops ~lanes o (inner o))
   | _ -> sink
 
+(* The register storage a kernel holds, of a register stage counted apart. *)
+let reg_bytes sink =
+  List.fold_left
+    (fun (n, staged) u ->
+      match (op u, arg u) with
+      | (Op.Alloc | Op.Buffer), Param { addrspace = Dtype.Reg; _ }
+      | Op.Stage, Bufferize { addrspace = Dtype.Reg; _ } ->
+          let b = Shape.max_numel u * Dtype.itemsize (dtype u) in
+          (n + b, if op u = Op.Stage then staged + b else staged)
+      | _ -> (n, staged))
+    (0, 0)
+    (toposort ~calls:Skip sink)
+
 let decodes (ren : Renderer.t) sink =
-  if Setting.value Setting.stage && ren.target.device = "CPU" then
-    stage_panels 0 sink
-  else sink
+  match ren.private_max with
+  | Some frame when Setting.value Setting.stage && ren.target.device = "CPU" ->
+      stage_panels ~frame (fst (reg_bytes sink)) sink
+  | _ -> sink
+
+let check_frame (ren : Renderer.t) sink =
+  match ren.private_max with
+  | None -> ()
+  | Some frame ->
+      let n, staged = reg_bytes sink in
+      if n > frame then
+        invalid_arg
+          (Printf.sprintf
+             "a kernel on %s holds %d bytes in a thread's registers, past the \
+              %d its frame holds there%s"
+             ren.target.device n frame
+             (if staged = 0 then ""
+              else
+                Printf.sprintf
+                  ": %d of them stage a trip's values, which cannot move to \
+                   storage"
+                  staged))

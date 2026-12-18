@@ -1444,8 +1444,16 @@ let apply_opts ?beam ~hand_coded ast ren =
              && match info with Some i -> i.applied_opts = [] | None -> true ->
           (* NOTE: hand_coded_optimizations doesn't support multiblock opts
              yet *)
+          (* A kernel staging to workgroup memory keeps its layout; a stage
+             in registers is each thread's own at any split, its ranges kept
+             serial (D340). *)
+          let workgroup_stage u =
+            match (op u, arg u) with
+            | Op.Stage, Bufferize o -> o.addrspace = Dtype.Local
+            | _ -> false
+          in
           if
-            op_in_backward_slice_with_self ~calls:Skip ast [ Op.Stage ]
+            List.exists workgroup_stage (toposort ~calls:Skip ast)
             || Lazy.force fixed
           then k
           else hand_coded k

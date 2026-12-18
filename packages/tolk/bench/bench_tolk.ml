@@ -89,7 +89,7 @@ let renderer =
   Renderer.with_compiler (Renderer.Compiler.v Fun.id) (Cstyle.clang target)
 
 let graph name = Graph.of_string (List.assoc name Programs.all)
-let prepared name = Prepare.prepare_rangeify (graph name)
+let prepared name = Prepare.prepare_rangeify ~cores:[] (graph name)
 let kernel_graph name =
   Rangeify.get_kernel_graph ~cores:Cores.host (prepared name)
 
@@ -180,7 +180,7 @@ let program name =
        [
          staged
            ~setup:(fun () -> graph name)
-           "prepare" Prepare.prepare_rangeify;
+           "prepare" (Prepare.prepare_rangeify ~cores:[]);
          staged
            ~setup:(fun () -> prepared name)
            "kernel_graph"

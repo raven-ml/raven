@@ -4538,10 +4538,19 @@ let takes_the_heuristic () =
           (fun () -> Codegen.full_rewrite_to_sink k clang)))
 
 let buffering_takes_none () =
-  let k = unlisted "buffered" "reg_stage_then_reduce_clang" in
+  let k = unlisted "buffered" "stage_then_reduce_cuda" in
+  let cuda = renderer_for (target "CUDA" "CUDA" "sm_89") in
   not_equal (list Kernel_opts.opt) ~msg:"the heuristic's" []
-    (heuristic_of k clang);
+    (heuristic_of k cuda);
   equal (list Kernel_opts.opt) ~msg:"applied" []
+    (applied (Codegen.full_rewrite_to_sink k cuda))
+
+(* Registers are each thread's own at any split. *)
+let buffering_in_registers_takes_the_heuristic () =
+  let k = unlisted "buffered" "reg_stage_then_reduce_clang" in
+  let chosen = heuristic_of k clang in
+  not_equal (list Kernel_opts.opt) ~msg:"the heuristic's" [] chosen;
+  equal (list Kernel_opts.opt) ~msg:"applied" chosen
     (applied (Codegen.full_rewrite_to_sink k clang))
 
 let prints_at_debug_5 () =
@@ -4564,8 +4573,12 @@ let lowering =
         "a kernel that lists no optimisation and asks for no beam takes the \
          heuristic's, or none under NOOPT"
         takes_the_heuristic;
-      test "a kernel that buffers values takes none of the heuristic's"
+      test
+        "a kernel that buffers values in workgroup memory takes none of the \
+         heuristic's"
         buffering_takes_none;
+      test "a kernel that buffers values in registers takes the heuristic's"
+        buffering_in_registers_takes_the_heuristic;
       test "prints the kernel it lowers from DEBUG 5" prints_at_debug_5;
       test
         "refuses a barrier it places in a loop whose trips may differ between \

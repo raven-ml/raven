@@ -366,7 +366,7 @@ let stores value = Ops.sink [ output 0 value ]
 (* [cores] are what each device's kernels are taken to be: the host's by
    default, whose loops run a kernel's points in turn. *)
 let schedule ?(cores = Cores.host) sink =
-  Rangeify.get_kernel_graph ~cores (Prepare.prepare_rangeify sink)
+  Rangeify.get_kernel_graph ~cores (Prepare.prepare_rangeify ~cores sink)
 
 let kernels_of ?cores sink = kernels (schedule ?cores sink)
 
@@ -1284,7 +1284,7 @@ let own_ranges =
         program (fun drawn ->
           let indexed =
             Indexing.run_rangeify ~cores:Cores.host
-              (Prepare.prepare_rangeify (two_outputs drawn))
+              (Prepare.prepare_rangeify ~cores:[] (two_outputs drawn))
           in
           let nodes = Ops.toposort ~calls:Skip indexed in
           let stages = List.filter (fun u -> Ops.op u = Op.Stage) nodes in

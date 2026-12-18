@@ -1594,7 +1594,10 @@ renderer.
     naming what it runs: an end of a call over a range of another kind, an end
     around a back edge, a group of effects or a linear of calls, and a back edge
     around anything but a call; tinygrad asserts in `create_schedule`, or fails
-    its spec, or drops the loop.
+    its spec, or drops the loop. An end over weak ranges of a back edge of a
+    call is a loop of lanes (D513), whose call is inlined into one kernel, as
+    tinygrad's `resolve_function` inlines calls: it is no loop of the
+    schedule.
   - The calls a loop runs, or an inner loop, are the body of a call it runs. The
     arguments that move with `r` stay views, `r` keeps its number, since
     `split_store` renumbers only the ranges of the kernel it makes, and
@@ -8123,9 +8126,10 @@ C's undefined behaviour.
   only between the rows a tile upcasts; `codegen/late/linearizer.py` nests a
   kernel's output loops in the order of their axes.
 - **tolk:** `Stage.decodes` (`stage_panels`), `Stage.panel`,
-  `Stage.panel_bytes`, `Stage.panels_bytes` and `Stage.decoded` (moved from
-  `Heuristic`); `Codegen.full_rewrite_to_sink`, which runs it after
-  `Stage.operands`, on a search's candidates too (D489); `Setting.stage`.
+  `Stage.panel_bytes` and `Stage.decoded` (moved from `Heuristic`);
+  `Stage.check_frame`, `Renderer.host_stack` and `Renderer.t.private_max`;
+  `Codegen.full_rewrite_to_sink`, which runs them after `Stage.operands`, on
+  a search's candidates too (D489); `Setting.stage`.
 - **Differs:** on the host (`target.device = "CPU"`), after the opts, a
   kernel whose output loops all have constant bounds stages each decoded
   operand of its sums of products (D92's `decoded`) of which one output loop
@@ -8137,10 +8141,11 @@ C's undefined behaviour.
   output loops the operand reads take the first of the output loops' axes,
   in order, so that they nest outside the others and the panel is decoded
   once for all those loops' trips. The largest panel stages first, then the
-  largest of the rest, while the kernel's panels take at most 96 KiB
-  together; of panels alike, the first decoded operand's in the kernel's
-  order; an operand past that is decoded in each row tile. The goldens
-  run with `STAGE=0`, as for D262, and do not move.
+  largest of the rest, while the kernel's panels, with its other register
+  storage, fit a thread's frame, 96 KiB on the host; of panels alike, the
+  first decoded operand's in the kernel's order; an operand past that is
+  decoded in each row tile. The goldens run with `STAGE=0`, as for D262, and
+  do not move.
 - **Reason:** (d): D92's tile shares a decode between the rows it upcasts, 8 on
   AVX2, so 64 rows decoded each value 8 times, and the decode was the whole gap
   to a stored decode: kaun's float32 rows by an MXFP4 matrix of 1024 by 1024
@@ -8169,7 +8174,18 @@ C's undefined behaviour.
   panels staged (512 rows: 177 to 107-108, against 101): a panel of 32 KiB
   and its remainder's of 1 KiB. A kernel's frame stays
   below rig's 256 KiB stack tail on Windows (`rig_edge_code.c`).
-- **Pinned by:** the Stage suite's `decodes`: `on the host a staged
+  - The same three quarters of musl's stack is the host's
+    `Renderer.t.private_max`, a thread's frame, which a kernel's panels
+    share with its other register storage: a loop of lanes (D513) keeps its
+    carries in rows of storage past it, and a kernel whose register storage
+    passes it, as a loop of lanes' stage of a trip's values, which cannot
+    move, is refused as it is compiled (`Stage.check_frame`), naming the
+    device and the bytes. (e): such a frame overflows a thread's stack
+    where a program starts the thread on musl, and nothing below tolk
+    refuses it.
+- **Pinned by:** the Tolk_engine suite's `loops of lanes › a stage past a
+  host kernel's frame is refused` and `› carries past a host kernel's frame
+  lie in rows of storage`; the Stage suite's `decodes`: `on the host a staged
   decoded product computes the bits of the same optimisations unstaged`
   (panels staged, refused at one row tile and past 64 KiB), `on the host a
   decoded operand read by several row tiles is decoded once` (on files of 16
@@ -11282,3 +11298,74 @@ D466.
   `reduce_multiple_paths_kernels`, `reduce_ext_reduce_child_kernels` and
   `partial_fuse_kernels` `.tolk`s, and the Schedule suite's
   `reduce_multiple_paths_linear.tolk`.
+
+## D513. A loop of lanes is one kernel
+
+- **tinygrad:** none: `schedule/prepare.py` `resolve_function` inlines a
+  call into stores each run once over all its ranges, and no back edge runs
+  outside a kernel; `schedule/indexing.py`
+  `create_bufferize_and_index_based_on_ranges` stages a value in global
+  memory; `schedule/rangeify.py` `handle_after` makes each state of storage
+  outside workgroup memory its buffer, and the state the kernel's argument,
+  and `_limit_bufs` stages past the buffer limit; `codegen/opt/postrange.py`
+  `apply_opts` hand-optimises no kernel holding a `STAGE`.
+- **tolk:** `Prepare.loop_of_lanes`, `lane_steps`, `check_lanes`,
+  `last_state`, `lane_kernel`, `inline_lanes` and `prepare_rangeify`
+  (`~cores`, `Heuristic.private_bytes`), `Prepare.inlined_params` (a weak
+  scalar argument cast to its parameter's type); `Schedule.schedule_key`
+  (a thread's private bytes), `pm_schedule` (a lane step, and every tensor
+  call it reaches, is no call of its own) and `trip_reads` (no host loop
+  wraps a lane's back edge);
+  `Indexing.create_bufferize_and_index_based_on_ranges` (a group's stores)
+  and `Indexing.stage_over` (a stage under an open range);
+  `Rangeify.handle_after` (`own_effect`), `to_define_global`
+  (register storage is no parameter), `stage` and `fix_store_hazard` (over
+  the ranges the store's end closes), `limit_bufs` (`in_backedge`);
+  `Heuristic.prod_at` (a product past an int); `Stage.check_frame`;
+  `Spec`'s back edge; `Postrange.apply_opts` (the stage gate).
+- **Differs:**
+  - An end over one weak range `l`, or the `0` a range of one lane
+    simplifies to, of a back edge of a call is one kernel over the lanes,
+    the call's body inlined (`Ops.end_` states the contract and its
+    refusals), where D60 refuses an end around a back edge and tinygrad has
+    no back edge outside a kernel. Carries lie in registers while they fit
+    `Renderer.t.private_max` (the host's D348 frame), smallest first, and
+    in rows of new storage past it. A kernel whose carries fit, but whose
+    register stages then pass the frame, is refused, and its carries are
+    not moved.
+  - A weak scalar argument takes its parameter's type when a call is
+    inlined, as a weak value takes its use's: a lane step's trip index, the
+    trip counter cast to the loop range's weak type, binds to a strong
+    parameter. tinygrad has no weak types.
+  - A product of a kernel's sizes in the heuristic saturates at `max_int`,
+    where tinygrad's Python ints do not overflow: a loop of lanes' kernel
+    runs loops in turn, whose sizes multiply past an int.
+  - The heuristic is withheld from a kernel staging in workgroup memory,
+    not from one staging in registers; register storage does not fix a
+    kernel's threads (D285).
+- **Reason:** (b): rune's lanes loop runs a solver's step at each lane
+  until the lane's flag stops it (the photon step of `_science/transport`,
+  tsit5's adaptive step). Inlined as tinygrad inlines, the step's stores
+  run once over all trips; as D60's loop, each trip is a launch over every
+  lane. As one kernel, 10.24M photons take 28.5 ms on mochi's RTX 5000
+  Ada against 29.3 ms for `slab.cu`, timed in one window. To re-measure on
+  fudge.
+- **Pinned by:** the Tolk_engine suite's `loops of lanes › *` on the host,
+  and on CUDA and NV for the rows that run (the lanes apart, a product of
+  each lane's row by a matrix in at least 3 host blocks, one lane of 0, 3
+  and 1 trips, a trip's carries read in either order, a row passed twice, a
+  row reversed in place, a write at the trip's index, a step's own storage,
+  each lane's and each trip's, a last state listed through a view, a nested
+  call of tensors, photons, tsit5), past 2^31 trips, carries past or
+  filling the frame but for the count, a stage of a slice of rows, a state
+  read from before the loop, and its refusals (a nested loop, code, a store
+  into storage not passed, a flag of two booleans, two ranges of lanes, a
+  shared write, a row written twice, a whole read and a neighbour's row of
+  written storage, a row over bytes, rows that overlap,
+  `MAX_KERNEL_BUFFERS`, a back edge whose flag moves), `› a loop of lanes past 2^31 elements indexes them in 64 bits`,
+  `› the photon step's loop of lanes renders for` HIP and Metal, and the
+  frame rows (D348); the Codegen suite's `full_rewrite_to_sink › a kernel
+  that buffers values in registers takes the heuristic's` and `› … in
+  workgroup memory takes none of the heuristic's`; the Postrange case
+  `apply_opts › hand-optimises a kernel through a register, each thread's
+  own, into threads but no lanes`.

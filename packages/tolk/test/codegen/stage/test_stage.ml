@@ -119,7 +119,8 @@ let rebuilt ~name ?(has_shared = true) ?registers ?units ?in_flight
   let units = Option.value units ~default:r.units
   and in_flight = Option.value in_flight ~default:r.in_flight in
   Renderer.v ~name ~suffix:r.suffix ~supports_float4:r.supports_float4
-    ~half8:r.half8 ?registers ~vector_lanes:r.vector_lanes
+    ~half8:r.half8 ?registers ?private_max:r.private_max
+    ~vector_lanes:r.vector_lanes
     ~has_local:r.has_local ~has_shared ~global_max:r.global_max
     ~local_max:r.local_max ?global_prod_max:r.global_prod_max
     ~shared_max:r.shared_max ~async_copy:r.async_copy
