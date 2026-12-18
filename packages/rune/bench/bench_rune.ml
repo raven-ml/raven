@@ -2064,11 +2064,6 @@ let train_rows () =
 type gpu = Cuda | Amd
 
 let gpu_name = function Cuda -> "CUDA" | Amd -> "AMD"
-let open_gpu g = Rig_gpus.open_ (gpu_name g)
-
-(* Whether [g] opens, asked of a forked child: the workers forked to isolate
-   the cases open it as that child did. *)
-let opens g = Result.is_ok (Rig_gpus.opens (gpu_name g))
 
 (* A call made at a placement of any set, which waits for what it computes. *)
 type call = { at : 'd. 'd Nx.Placement.t -> unit -> unit }
@@ -2078,7 +2073,7 @@ type call = { at : 'd. 'd Nx.Placement.t -> unit -> unit }
 let on_gpu g name c =
   warm name
     (fun () ->
-      match open_gpu g with
+      match Rig_gpus.open_ (gpu_name g) with
       | Error e -> failwith e
       | Ok gpu ->
           let module D = (val Nx.devices [ gpu ] : Nx.Devices) in
@@ -3015,9 +3010,10 @@ let experts_relu_call tokens =
         fun () -> ignore (synced (f ids x)));
   }
 
-let gpu_rows g =
-  if not (opens g) then []
-  else
+(* Probe each GPU once in a child. The parent starts no driver, so the workers
+   forked for each case can open the same GPU. *)
+let gpu_groups g =
+  let timed name extra =
     List.map (fun (name, c) -> on_gpu g name c) assembly_calls
     @ [
       (* 16 computed pieces of [64; 4] concatenated along axis 1: 16 strided
@@ -3751,19 +3747,26 @@ let gpu_rows g =
       on_gpu g "kv-append-4096-copied" (kv_append ~donated:false);
       on_gpu g "held-lanes-iterate-over-broadcast-5x64x65536" held_broadcast;
     ]
-    @
-    (* On the AMD GPU only: across processes, the search on fudge's RTX 5000
-       keeps kernels whose calls take 116 to 138 us, too wide for a row. *)
+    @ extra
+    |> Thumper.group ~metrics:[ Thumper.Metric.wall_time ] name
+  in
+  if Result.is_error (Rig_gpus.opens (gpu_name g)) then []
+  else
     match g with
-    | Amd -> [ on_gpu g "search/matmul-float32-1024" searched_matmul ]
-    | Cuda -> []
-
-(* Rows on a GPU whose calls' allocated words are exact too: a compiled
-   remat's backward calls, whose launches a change of the lowering or of the
-   order regroups. *)
-let gpu_word_rows g =
-  if not (opens g) then []
-  else [ on_gpu g "remat-chains-2x4-grad-hit" remat_chains ]
+    | Amd ->
+        (* Across processes, the search on fudge's RTX 5000 keeps kernels whose
+           calls take 116 to 138 us, too wide for a row. *)
+        [
+          timed "Amd" [ on_gpu g "search/matmul-float32-1024" searched_matmul ];
+        ]
+    | Cuda ->
+        (* The remat's backward calls also allocate an exact number of words.
+           Changes to lowering or launch order can regroup them. *)
+        [
+          timed "Cuda" [];
+          Thumper.group "CudaWords"
+            [ on_gpu g "remat-chains-2x4-grad-hit" remat_chains ];
+        ]
 
 (* A trial's setup compiles its programs: a cold tolk cache takes seconds for
    the largest, which the default 10 s deadline would kill. *)
@@ -3772,32 +3775,28 @@ let config = Thumper.Config.(default |> deadline 60.)
 let () =
   exit
     (Thumper.run "rune" ~config
-       [
-         Thumper.group "Trace" (trace_rows ());
-         Thumper.group "Loops" (loop_rows () @ lane_rows ());
-         Thumper.group "Declined" (declined_rows ());
-         Thumper.group "DeepChain" (deep_rows ());
-         Thumper.group "Remat" (remat_rows ());
-         Thumper.group "Jit" (jit_rows () @ assembly_rows ());
-         Thumper.group "WarmStart" (warm_rows ());
-         Thumper.group "MlpGrad" (mlp_rows ());
-         Thumper.group "ConvGrad" (conv_rows ());
-         Thumper.group "PerSampleGrads" (per_sample_rows ());
-         Thumper.group "Jacobians" (jacobian_rows ());
-         Thumper.group "Maps" (shared_rows ());
-         Thumper.group "Attention"
-           (attention_rows () @ lengths_rows () @ query_rows ()
-          @ host_attention_rows ());
-         Thumper.group "Custom" (custom_rows ());
-         Thumper.group "JitLoops" (jit_loop_rows ());
-         Thumper.group "JitFootprint" (footprint_rows ());
-         Thumper.group "TrainStep" (train_rows ());
-         Thumper.group "Bodies" (body_rows ());
-         Thumper.group "Totals" (total_rows ());
-         Thumper.group "Roots" (root_rows ());
-         Thumper.group ~metrics:[ Thumper.Metric.wall_time ] "Cuda"
-           (gpu_rows Cuda);
-         Thumper.group "CudaWords" (gpu_word_rows Cuda);
-         Thumper.group ~metrics:[ Thumper.Metric.wall_time ] "Amd"
-           (gpu_rows Amd);
-       ])
+       ([
+          Thumper.group "Trace" (trace_rows ());
+          Thumper.group "Loops" (loop_rows () @ lane_rows ());
+          Thumper.group "Declined" (declined_rows ());
+          Thumper.group "DeepChain" (deep_rows ());
+          Thumper.group "Remat" (remat_rows ());
+          Thumper.group "Jit" (jit_rows () @ assembly_rows ());
+          Thumper.group "WarmStart" (warm_rows ());
+          Thumper.group "MlpGrad" (mlp_rows ());
+          Thumper.group "ConvGrad" (conv_rows ());
+          Thumper.group "PerSampleGrads" (per_sample_rows ());
+          Thumper.group "Jacobians" (jacobian_rows ());
+          Thumper.group "Maps" (shared_rows ());
+          Thumper.group "Attention"
+            (attention_rows () @ lengths_rows () @ query_rows ()
+           @ host_attention_rows ());
+          Thumper.group "Custom" (custom_rows ());
+          Thumper.group "JitLoops" (jit_loop_rows ());
+          Thumper.group "JitFootprint" (footprint_rows ());
+          Thumper.group "TrainStep" (train_rows ());
+          Thumper.group "Bodies" (body_rows ());
+          Thumper.group "Totals" (total_rows ());
+          Thumper.group "Roots" (root_rows ());
+        ]
+       @ gpu_groups Cuda @ gpu_groups Amd))
