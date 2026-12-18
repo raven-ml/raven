@@ -156,7 +156,8 @@ let step (type f) u ~prior ~likelihood k (s : (_, f, 'd) state) =
   let k = Nx.Rng.place (Nx.beside s.likelihood) k in
   let context = "Norn.Nested.step" in
   let dt = Nx.dtype s.likelihood in
-  let n = (Nx.shape s.likelihood).(0) and b = s.batch in
+  let n, width = Rows.dimensions context u s.live in
+  let b = s.batch in
   let on = Nx.beside s.likelihood in
   let sorted = order s.likelihood s.rank in
   let live = take u sorted s.live in
@@ -216,7 +217,7 @@ let step (type f) u ~prior ~likelihood k (s : (_, f, 'd) state) =
     (Nx.where inside pl (Nx.full_like pl Float.neg_infinity), (ll, rank))
   in
   let aux = P.(pair tensor tensor) in
-  let d = moves * Rows.elements u b x0 in
+  let d = moves * width in
   let walk (x, (lp, aux_v)) j =
     let ks =
       Rune.vmap
@@ -281,7 +282,7 @@ let converged s = Nx.less (remaining s) s.tolerance
 
 let init u ?batch ?(tolerance = 1e-3) ~budget ~prior ~likelihood live =
   let context = "Norn.Nested.init" in
-  let n = Rows.count context u live in
+  let n, _ = Rows.dimensions context u live in
   Rows.check_dtypes context u live;
   Rows.whole_chains context ~reads:"a step replaces the lowest points by moves from others" u live;
   let batch = Option.value batch ~default:(n / 2) in

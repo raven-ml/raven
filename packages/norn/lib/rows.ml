@@ -96,9 +96,34 @@ let finite u x =
 let add u a b = P.map2 u (fun _ x y -> Nx.add x y) a b
 let zeros u x = P.map u (fun _ t -> Nx.zeros_like t) x
 
-(* [elements u c x] is the number of float elements of one chain of [x]. *)
-let elements u c x =
-  P.fold u (fun _ t n -> if float_leaf t then n + (Nx.numel t / c) else n) x 0
+let dimensions context u x =
+  let chains = ref 0 in
+  let width =
+    P.fold u
+      (fun p t d ->
+        if Nx.ndim t = 0 then
+          invalid_argf "%s: %s has no chain axis" context
+            (path ~root:"the position" p);
+        let c = Nx.dim 0 t in
+        if c = 0 then
+          invalid_argf "%s: %s has no chains" context
+            (path ~root:"the position" p);
+        if !chains = 0 then chains := c
+        else if c <> !chains then
+          invalid_argf "%s: %s has chain axis of length %d, expected %d" context
+            (path ~root:"the position" p)
+            c !chains;
+        if not (float_leaf t) then d
+        else
+          let n = Nx.numel t / c in
+          if n > max_int - d then
+            invalid_argf "%s: more float elements per chain than an int counts"
+              context;
+          d + n)
+      x 0
+  in
+  if !chains = 0 then invalid_argf "%s: the position has no tensor" context;
+  (!chains, width)
 
 (* Flat rows
 
@@ -167,16 +192,6 @@ let at_rows context u lp like m =
   let safe = Nx.where (Nx.unsqueeze ~axes:[ 1 ] ok) m (Nx.zeros_like m) in
   let l = apply context u lp (unravel u like safe) in
   Nx.where ok l (Nx.scalar_like l Float.neg_infinity)
-
-let count context u x =
-  let c =
-    P.fold u
-      (fun _ t c -> match c with None -> Some (Nx.shape t).(0) | c -> c)
-      x None
-  in
-  match c with
-  | Some c -> c
-  | None -> invalid_argf "%s: the position has no tensor" context
 
 (* [evaluate context u lp x] is the density at [x] and its gradient, chain by
    chain: the gradient of the summed density is each chain's, the rows being

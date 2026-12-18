@@ -624,4 +624,17 @@ let vi_tests =
               G.vi mixed_dtypes ~steps:5 mixed_lp (Nx.Rng.key 1) mixed_start));
     ]
 
-let () = exit (run "Norn.Gaussian fits" [ pathfinder_tests; vi_tests ])
+let no_chains =
+  cases "a fit needs at least one chain" ~id:fst
+    [
+      ("pathfinder", fun x -> pf t ~steps:1 target (Nx.Rng.key 0) x);
+      ("vi", fun x -> vi t ~steps:1 target (Nx.Rng.key 0) x);
+    ]
+    (fun (name, fit) ->
+      raises_match
+        (Exn.invalid_arg
+           ~sub:("Norn.Gaussian." ^ name ^ ": the position has no chains"))
+        (fun () -> fit (Nx.zeros Nx.float64 [| 0; 3 |])))
+
+let () =
+  exit (run "Norn.Gaussian fits" [ pathfinder_tests; vi_tests; no_chains ])

@@ -7,13 +7,15 @@
 
     Norn turns a log density over a structure of the caller's own type into
     draws and their diagnostics. A {e point} is a value of a structure ['u]
-    ({!Nx.Ptree.t}), and a {!type-density} gives its log density. A
-    {e position} holds [c] points, the {e chains}: a value of ['u] whose every
-    tensor has a leading axis of length [c], the {e chain axis}; one chain is
-    [c = 1]. A {e run} is the calls from one [init] on its states, or one
-    {!Smc.run} or {!Nested.run}. Its chains are draws of one target, its
-    {e problem}; what differs between problems, as each object's data in a
-    survey, belongs to separate runs ({!section-problems}).
+    ({!Nx.Ptree.t}), and a {!type-density} gives its log density. A {e position}
+    holds [c] points, the {e chains}: a value of ['u] whose every tensor has a
+    leading axis of length [c], the {e chain axis}. A sampler or fit raises
+    [Invalid_argument] if its start has no tensor, if its tensors do not share a
+    positive chain count, or if a point has more than [max_int] float elements.
+    A {e run} is the calls from one [init] on its states, or one {!Smc.run} or
+    {!Nested.run}. Its chains are draws of one target, its {e problem}; what
+    differs between problems, as each object's data in a survey, belongs to
+    separate runs ({!section-problems}).
 
     Every algorithm takes the structure, the density, then the key. Gradient
     samplers differentiate the density with {!Rune}; a density with a gradient
@@ -1848,10 +1850,11 @@ module Ensemble : sig
       position, in [ensembles] ensembles, by default [1].
 
       Raises [Invalid_argument] if [ensembles < 1], if the walkers do not split
-      into [ensembles] ensembles of equal size, if an ensemble has fewer walkers
-      than twice a walker's float elements, if a tensor of [start] is not of a
-      float dtype, naming its path, if [lp] is NaN, [+inf] or [-inf] at a
-      walker, naming it, or if [lp] returns other than a 0-d tensor. *)
+      into [ensembles] ensembles of equal size, if an ensemble has fewer than
+      two walkers or fewer than twice a walker's float elements, if a tensor of
+      [start] is not of a float dtype, naming its path, if [lp] is NaN, [+inf]
+      or [-inf] at a walker, naming it, or if [lp] returns other than a 0-d
+      tensor. *)
 
   val step :
     ('u, 'd) Nx.Ptree.t ->

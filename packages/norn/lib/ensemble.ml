@@ -74,11 +74,11 @@ let scale = 2.
    [fold_in (fold_in key j) 0], its stretch from [... 1] and its acceptance from
    [... 2]. *)
 
-(* [half u lp e keys j x lp0] moves half [j] of every group by the stretch move
-   toward or away from a walker of the group's other half, the density evaluated
-   on the moving half only, and is the walkers' positions, log densities and
-   acceptance probabilities, [0] in the held half. *)
-let half (type f) u lp e keys walkers j position (lp0 : (float, f, 'd) Nx.t) =
+(* [half u lp e d keys walkers j x lp0] moves half [j] of every group by the
+   stretch move toward or away from a walker of the group's other half, the
+   density evaluated on the moving half only, and is the walkers' positions, log
+   densities and acceptance probabilities, [0] in the held half. *)
+let half (type f) u lp e d keys walkers j position (lp0 : (float, f, 'd) Nx.t) =
   let dt = Nx.dtype lp0 in
   let n = (Nx.shape lp0).(0) / e in
   let h = n / 2 in
@@ -125,7 +125,6 @@ let half (type f) u lp e keys walkers j position (lp0 : (float, f, 'd) Nx.t) =
   in
   let ly = Rows.apply "Norn.Ensemble.step" u lp y in
   Rows.check_range "Norn.Ensemble.step" ~index:(ungrouped P.tensor walkers) ly;
-  let d = Rows.elements u (e * m) x in
   let log_ratio =
     Nx.add (Nx.mul_s (Nx.log z) (float_of_int (d - 1))) (Nx.sub ly l)
   in
@@ -150,13 +149,15 @@ let init u ?(ensembles = 1) lp position =
   let context = "Norn.Ensemble.init" in
   if ensembles < 1 then
     invalid_argf "%s: ensembles = %d is not positive" context ensembles;
-  let c = Rows.count context u position in
+  let c, d = Rows.dimensions context u position in
   Rows.whole_chains context ~reads:"a walker moves along others" u position;
   if c mod ensembles <> 0 then
     invalid_argf "%s: %d walkers do not split into %d ensembles" context c
       ensembles;
-  let n = c / ensembles and d = Rows.elements u c position in
-  if n < 2 * d then
+  let n = c / ensembles in
+  if n < 2 then
+    invalid_argf "%s: an ensemble needs at least two walkers" context;
+  if n / 2 < d then
     invalid_argf
       "%s: an ensemble of %d walkers over %d coordinates; an ensemble needs at \
        least twice as many walkers as coordinates"
@@ -194,7 +195,7 @@ let split e keys =
 
 let step u lp k (s : (_, _, 'd) state) =
   let k = Nx.Rng.place (Nx.beside s.lp) k in
-  let c = (Nx.shape s.lp).(0) in
+  let c, d = Rows.dimensions "Norn.Ensemble.step" u s.position in
   let keys = Nx.Rng.split_batch ~n:c k in
   let perm = split s.ensembles keys in
   let back = Nx.argsort perm in
@@ -204,10 +205,10 @@ let step u lp k (s : (_, _, 'd) state) =
   (* The walker each row of the shuffled walkers is, for errors. *)
   let walkers = Nx.cast Nx.int32 perm in
   let x, l, first =
-    half u lp s.ensembles keys' walkers 0 (take u s.position)
+    half u lp s.ensembles d keys' walkers 0 (take u s.position)
       (take P.tensor s.lp)
   in
-  let x, l, second = half u lp s.ensembles keys' walkers 1 x l in
+  let x, l, second = half u lp s.ensembles d keys' walkers 1 x l in
   let l = untake P.tensor l in
   {
     s with

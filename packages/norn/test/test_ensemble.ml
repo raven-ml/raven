@@ -29,6 +29,34 @@ let draws (d : Nx.host Nx.float64_t Norn.Draws.t) =
 let init =
   group "init"
     [
+      test "a position has a chain axis" (fun () ->
+          raises_match
+            (Exn.invalid_arg
+               ~sub:"Norn.Ensemble.init: the position has no chain axis")
+            (fun () -> E.init t normal (Nx.scalar Nx.float64 0.)));
+      test "every tensor has the same number of chains" (fun () ->
+          let u = Nx.Ptree.(pair tensor tensor) in
+          let lp (x, y) = Nx.add (normal x) (normal y) in
+          raises_match
+            (Exn.invalid_arg
+               ~sub:
+                 "Norn.Ensemble.init: 1 has chain axis of length 2, expected 8")
+            (fun () -> E.init u lp (start 8, start 2)));
+      test "even a walker with no coordinates needs a partner" (fun () ->
+          let x = Nx.zeros Nx.float64 [| 2; 0 |] in
+          raises_match (Exn.invalid_arg ~sub:"at least two walkers") (fun () ->
+              E.init t ~ensembles:2 normal x);
+          let start = E.init t normal x in
+          let s = E.step t normal (Nx.Rng.key 0) start in
+          equal (array int) [| 2; 0 |] (Nx.shape s.position);
+          equal (array float_exact) (floats start.lp) (floats s.lp));
+      test "the walker minimum counts coordinates across large views" (fun () ->
+          let width = Nx_array.Layout.max_numel / 2 in
+          let x = Nx.broadcast_to [| 2; width |] (Nx.scalar Nx.float64 0.) in
+          let start = List.init ((max_int / width) + 1) (fun _ -> x) in
+          let lp _ = Nx.scalar Nx.float64 0. in
+          raises_match (Exn.invalid_arg ~sub:"Norn.Ensemble.init") (fun () ->
+              E.init Nx.Ptree.(list tensor) lp start));
       test "an ensemble needs twice as many walkers as coordinates" (fun () ->
           raises
             (Invalid_argument

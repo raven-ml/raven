@@ -582,7 +582,7 @@ let init u ?(max_depth = 10) ?(accept = 0.8) ?(rank = 2) ?geometry lp position =
     invalid_argf "%s: accept = %s is not in (0, 1)" context
       (Rows.number accept);
   if rank < 0 then invalid_argf "%s: rank = %d is negative" context rank;
-  let c = Rows.count context u position in
+  let c, d = Rows.dimensions context u position in
   Rows.check_floats context u position;
   Rows.check_dtypes context u position;
   let l, g = Rows.evaluate context u lp position in
@@ -592,7 +592,7 @@ let init u ?(max_depth = 10) ?(accept = 0.8) ?(rank = 2) ?geometry lp position =
   let dt = Nx.dtype l and on = Nx.beside l in
   let gp = Gaussian.ptree u in
   (* Orthonormal directions number at most a chain's float elements. *)
-  let rank = min rank (Rows.elements u c position) in
+  let rank = min rank d in
   let geometry =
     match geometry with
     | Some g ->

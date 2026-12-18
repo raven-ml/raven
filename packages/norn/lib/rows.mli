@@ -64,9 +64,12 @@ val finite : ('u, 'd) Nx.Ptree.t -> 'u -> 'd Nx.bool_t
 val add : ('u, 'd) Nx.Ptree.t -> 'u -> 'u -> 'u
 val zeros : ('u, 'd) Nx.Ptree.t -> 'u -> 'u
 
-val elements : ('u, 'd) Nx.Ptree.t -> int -> 'u -> int
-(** [elements u c x] is the number of float elements of one chain of [x], a
-    position of [c] chains. *)
+val dimensions : string -> ('u, 'd) Nx.Ptree.t -> 'u -> int * int
+(** [dimensions context u x] is the number of chains of [x] and the number of
+    float elements per chain.
+
+    Raises [Invalid_argument] if [x] has no tensor, if its tensors do not share
+    a nonempty leading axis, or if the second count exceeds [max_int]. *)
 
 (** {1:flat Flat rows} *)
 
@@ -80,11 +83,6 @@ val unravel : ('u, 'd) Nx.Ptree.t -> 'u -> (float, 'f, 'd) Nx.t -> 'u
     the rows of [m], at their own dtypes, and whose other tensors are [x]'s. *)
 
 (** {1:densities Densities} *)
-
-val count : string -> ('u, 'd) Nx.Ptree.t -> 'u -> int
-(** [count context u x] is the number of chains of [x].
-
-    Raises [Invalid_argument] if [x] has no tensor. *)
 
 val check_point : string -> (float, 'f, 'd) Nx.t -> unit
 (** [check_point context l] raises [Invalid_argument] naming [context] if
