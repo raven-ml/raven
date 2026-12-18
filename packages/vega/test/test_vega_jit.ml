@@ -723,10 +723,11 @@ let mixed_tests =
    where the results lie (its Memory rule); what else a step stores is tolk's. A
    row that moves records a change there or in a step's arithmetic, to be
    explained before the table is corrected. A cell is the growth of
-   [Rune.footprint] between two sizes of a leaf over the growth in elements, so
-   the scalars a step holds cancel. "alone" takes the gradients as an argument
-   the caller keeps; "full" computes them in the program, as the gradient of
-   [sum ((x - 0.5)^2) / 2]. A step that refuses the dtype reads "refused". *)
+   [Rune.footprint] between two sizes of a leaf over the growth in elements.
+   Fixed costs cancel. The compiler can pack temporaries differently at each
+   size. "alone" takes the gradients as an argument the caller keeps. "full"
+   computes them in the program, as the gradient of [sum ((x - 0.5)^2) / 2]. A
+   step that refuses the dtype reads "refused". *)
 type stage = Alone | Full
 
 let footprint (type b) stage (dt : (float, b) Nx.dtype) shape s ~init
@@ -899,7 +900,7 @@ let test_bytes_baseline () =
     adan                      2.000  refused    4.000    4.000  refused    4.000
     adafactor                 0.000  refused    0.000    2.000  refused    0.000
     adafactor, factored       4.000  refused    4.000    4.000  refused    4.000
-    lbfgs, history 4         18.000   18.000   23.667   18.000   18.000   28.000
+    lbfgs, history 4         10.000   10.000   22.333   13.000   13.000   27.667
     |}
 
 (* [Literal] writes each schedule's numbers into its arithmetic as literals for
