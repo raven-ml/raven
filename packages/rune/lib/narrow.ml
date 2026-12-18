@@ -265,8 +265,6 @@ let kept (p : Program.t) ~offered =
   let taken = returned offered in
   Array.map2 (fun t n -> t && not n) typed taken
 
-let typed p = kept p ~offered:(fun _ -> false)
-
 (* The value each variable of [q] is read as, where something reads it. *)
 let seen (q : Program.t) =
   let seen = Array.make q.slots None in

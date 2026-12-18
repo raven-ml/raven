@@ -70,9 +70,12 @@ let mask_returned (module S : Nx.Devices) rig how =
   let rec side n = if n * n mod granule = 0 then n else side (2 * n) in
   let n = side 64 in
   let x = Nx.create Nx.float32 [| n; n |] (Array.init (n * n) Float.of_int) in
-  let read (k, x) =
-    let p = Nx.full_like x 0.9 in
-    let m = Nx.cast Nx.float32 (Nx.Rng.bernoulli ~key:k p) in
+  let read ?(drawn = true) (k, x) =
+    let m =
+      if drawn then
+        Nx.cast Nx.float32 (Nx.Rng.bernoulli ~key:k (Nx.full_like x 0.9))
+      else Nx.full_like x 1.
+    in
     (Nx.add (Nx.mul x m) (Nx.sum ~axes:[ 0 ] ~keepdims:true m), m)
   in
   let returned m =
@@ -86,10 +89,10 @@ let mask_returned (module S : Nx.Devices) rig how =
   let on_rig fp =
     List.fold_left (fun n (r, b) -> if Rig.equal r rig then n + b else n) 0 fp
   in
-  let alone =
+  let alone ?drawn () =
     Rune.footprint
       Nx.Ptree.(arg @-> returns tensor)
-      (fun a -> fst (read a))
+      (fun a -> fst (read ?drawn a))
       args
   in
   let both =
@@ -100,14 +103,15 @@ let mask_returned (module S : Nx.Devices) rig how =
         (y, returned m))
       args
   in
-  (* The program returning [y] alone stores the draw for its two readers, a byte
-     an element. Returned, the draw is computed into its result instead, which
-     its readers read: those bytes go, the result's comes. The draw's bytes may
-     share an allocation with other storage, which stays, so only the bytes
-     go. *)
-  let stored = n * n and result = Rig.allocation rig (4 * n * n) in
+  (* The draw is stored nowhere: its readers compute it, the program holding
+     less beyond a constant in its place than the draw's booleans, and
+     returned it takes its result's storage alone. *)
+  let result = Rig.allocation rig (4 * n * n) in
+  Windtrap.less ~msg:"the footprint computing the draw" Windtrap.int
+    ~than:(on_rig (alone ~drawn:false ()) + Rig.allocation rig (n * n))
+    (on_rig (alone ()));
   Windtrap.at_most ~msg:"the footprint returning the draw" Windtrap.int
-    ~than:(on_rig alone - stored + result)
+    ~than:(on_rig (alone ()) + result)
     (on_rig both)
 
 let mask_passed (module S : Nx.Devices) rig =
@@ -186,9 +190,8 @@ let mask_passed (module S : Nx.Devices) rig =
   let bits a =
     Array.map Int32.bits_of_float (Nx.to_array (Nx.place Nx.Host.on a))
   in
-  (* The draw's storage for its two readers, a byte an element: a construct that
-     reads it after them keeps it live, where the argument's program may reuse
-     its memory. *)
+  (* The draw stored once, for the construct, a byte an element: the
+     argument's program stores nothing in its place. *)
   let stored = Rig.allocation rig 4096 in
   List.iteri
     (fun i (name, c) ->

@@ -2953,9 +2953,8 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
 - **tolk:** `Ops.widens`, `Rangeify.bufferize_to_store` and
   `Rangeify.pm_add_buffers`' rule for the index of a narrow store through its
   widening. rune's `Loop.cut` keeps the same widening in a loop's body
-  (`Ops.widens`), so the loop stores its source narrow, and rune's `Compile`
-  stores a draw that two operations read narrow where it widens, off the host
-  and unless the program returns it at its type (`Narrow.typed`).
+  (`Ops.widens`), so the loop stores its source narrow, and rune's
+  `Narrow.program` passes a loop the narrow value of a widening it reads.
 - **Differs:** a stage that is not stored whole, whose value is a cast to a
   wider type that holds every value of its source (`Dtype.can_lossless_cast`,
   `bool` and the weak types excepted), stores the source at its own type, and
@@ -2975,11 +2974,11 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
   `Rune.Loop` suite's `a widening is passed narrow, but to a call`, and its
   GPU suite's `products › a scan whose step narrows its weights computes,
   unoptimised, its steps' bits` and `› … is within the bound of its
-  products`. rune's draw rule: the `Rune.jit draws` suite's `a draw two
-  operations read, returned, is computed into its result` and `a draw two
-  operations read, passed to a construct, is stored for them`, and its GPU
-  suite's `draws › that draw returned is computed into its result` and
-  `› that draw passed to a construct is stored for its readers`.
+  products`. rune's narrow loop operands: the `Rune.jit` suite's `Loops
+  and rules › a loop reads a value the program stores where it lies`, the
+  `Rune.jit draws` suite's `a draw two operations read, passed to a construct,
+  is stored once for it`, and its GPU suite's `draws › that draw passed to a
+  construct is stored once for it`.
 
 ## D105. A tensor core takes rows that share the other operand's tile
 
@@ -4621,18 +4620,20 @@ A divisor past its operand's width was read in its operand's type
   `root-newton-kepler-1k/compiled`, 371 nodes, overlaps in one round of high
   load, so it does not decide, and its median asks for a bound under 371;
   wall-clock baselines of these rows on fudge are pending the scheduled
-  re-record. Dropped digits: counted as copies, they stored every decoded weight
-  a quantised product of many rows reads, and `GptOss/prefill-512` took
-  1.18-1.19 s against 0.44-0.45 s. The count is the same on CUDA and AMD;
-  inlined bfloat16 rows run slower on nonnormal's R9700 under the heuristic's
-  kernels (64 rows 8.2-8.8 ms against 5.0-5.1 stored), where a search over
-  tolk's optimisations finds the inlined kernels faster on both, so the count
-  stands and the codegen owes its sharing (D230); float32 rows, which no core
-  takes on CUDA, streamed (D230) take 4.98-6.68 ms at 64 rows, under the stored
-  decode's 9.6; D89's order by multiply-adds per byte takes the bfloat16
-  products of an MoE layer at 512 tokens to the tensor cores (4.66-4.68 ms a
-  layer). Positions in a selecting sum: a one-hot gather's `arange`, counted at
-  the sum's outer ranges, was stored past `k = 182`, and
+  re-record. A `THREEFRY` weighed as one node let rune's log-sum-exp of every
+  second column of a 256 by 256 normal draw compute the draw in each of the
+  sum's kernels in place of storing it once. Dropped digits: counted as copies,
+  they stored every decoded weight a quantised product of many rows reads, and
+  `GptOss/prefill-512` took 1.18-1.19 s against 0.44-0.45 s. The count is the
+  same on CUDA and AMD; inlined bfloat16 rows run slower on nonnormal's R9700
+  under the heuristic's kernels (64 rows 8.2-8.8 ms against 5.0-5.1 stored),
+  where a search over tolk's optimisations finds the inlined kernels faster on
+  both, so the count stands and the codegen owes its sharing (D230); float32
+  rows, which no core takes on CUDA, streamed (D230) take 4.98-6.68 ms at 64
+  rows, under the stored decode's 9.6; D89's order by multiply-adds per byte
+  takes the bfloat16 products of an MoE layer at 512 tokens to the tensor cores
+  (4.66-4.68 ms a layer). Positions in a selecting sum: a one-hot gather's
+  `arange`, counted at the sum's outer ranges, was stored past `k = 182`, and
   `Nx_quant.apply_experts` of gpt-oss-20b's gate and up projection at 512 tokens
   on fudge took 1.49 s, against 26.4-27.6 ms now. Across kernels, (d) too:
   ymir's `aperture-104/compiled-grad` computes a value of no range of about
@@ -4644,9 +4645,10 @@ A divisor past its operand's width was read in its operand's type
   once: D77's reason.
 - **Pinned by:** the Rangeify suite's `threefry_work`, and `copies of a stage a
   reduction reads › a draw read at the indices its weight allows is inlined` and
-  `› a draw read at one index more is stored`; the Rangeify suite's kernel
-  goldens and their `.tolk`s: across kernels, `scalar_read_by_two` (computed in
-  each), `long_scalar_read_by_two` (stored) and `scalar_chain` (one stored);
+  `› a draw read at one index more is stored`; rune's `rows › a row gathered
+  along the first axis keeps its kernels`; the Rangeify suite's kernel goldens
+  and their `.tolk`s: across kernels, `scalar_read_by_two` (computed in each),
+  `long_scalar_read_by_two` (stored) and `scalar_chain` (one stored);
   `read_at_offsets` (stored), `windowed_chain` (stored), `windowed_pair`
   (stored), `windowed_scaled` (inlined), `windowed_scaled_long` (inlined into
   its windows of 16), `read_by_two` (inlined), `long_read_by_two` (stored),

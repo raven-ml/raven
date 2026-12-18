@@ -29,7 +29,7 @@
    gradient hold the blocked bound, a kind compiled to nx's sequence, a function
    nx composes from kinds and a draw of Nx.Rng give eager's bits on an NVIDIA
    GPU, as does a draw cast to float32 that two operations read, which returned
-   is computed into its result, and exp holds its bound in ulps of the correctly
+   adds its result alone, and exp holds its bound in ulps of the correctly
    rounded result on one that flushes subnormals, a range gather and its
    gradient compile to eager's bits, and an argmax or argmin over a length 16
    does not divide gives nx's position, a sum and a product their exact values,
@@ -3846,17 +3846,15 @@ let mask_read_twice () =
   let _, s = on_gpu () in
   equal ~msg:"eager's bits" Testable.bool true (Draws.mask_agrees s)
 
-(* That draw returned beside the result is computed into the result that
-   returns it, where the product and the sum read it: on the GPU it trades the
-   storage that held it for its readers, a byte an element at least, for the
-   result's. *)
+(* That draw returned beside the result adds its result alone to the footprint
+   on the GPU: no draw is stored, the product and the sum computing it. *)
 let mask_returned how =
   let d, s = on_gpu () in
   Draws.mask_returned s d how
 
 (* That draw passed to a construct that reads it as a value takes no more memory
-   than an argument passed in its place: the program stores it for the product
-   and the sum alone, a byte an element on the GPU. *)
+   than an argument passed in its place and the draw stored once, for the
+   construct, a byte an element. *)
 let mask_passed () =
   let d, s = on_gpu () in
   Draws.mask_passed s d
@@ -4164,14 +4162,14 @@ let () =
                test "a draw two operations read gives eager's bits"
                  mask_read_twice;
                Windtrap.cases
-                 "that draw returned is computed into its result"
+                 "that draw returned adds its result alone"
                  ~id:(function
                    | Draws.Directly -> "directly"
                    | Reshaped -> "through a reshape"
                    | Copied -> "through a copy")
                  [ Draws.Directly; Reshaped; Copied ]
                  mask_returned;
-               test "that draw passed to a construct is stored for its readers"
+               test "that draw passed to a construct is stored once for it"
                  mask_passed;
              ]);
          group "exp"

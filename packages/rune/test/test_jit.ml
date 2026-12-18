@@ -8088,8 +8088,8 @@ let test_derived_iterates () =
 
 (* A loop reads a value the program stores where it lies, as it reads an
    argument: a scan's rows and a switch's captures, a mask that two operations
-   read, take no more memory than an argument [z] read in their place. Each call
-   gives eager's values. *)
+   read, take no more memory than an argument [z] read in their place and the
+   mask stored once, a byte an element. Each call gives eager's values. *)
 let test_loop_reads_stored () =
   Compiled.here ();
   let x = Nx.create f32 [| 64; 64 |] (Array.init 4096 Float.of_int) in
@@ -8129,7 +8129,7 @@ let test_loop_reads_stored () =
       equal ~msg:(name ^ ": the product") bits_t (bits ey) (bits y);
       equal ~msg:name bits_t (bits er) (bits r);
       at_most ~msg:(name ^ ": the footprint") int
-        ~than:(bytes (over read ~mask:false))
+        ~than:(bytes (over read ~mask:false) + Rig.allocation Rig.host 4096)
         (bytes f))
     [ ("a scan's rows", scanned); ("a switch's captures", switched) ]
 

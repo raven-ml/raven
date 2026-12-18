@@ -9,8 +9,8 @@
    along their last axis over two devices, and over a 2 by 2 mesh that cuts them
    along one mesh axis and copies them along the other, compile to eager's
    draws. Every sampler compiles to them whole (Draws), at every float dtype and
-   shape Nx_rng_support draws, and a draw two operations read, returned, is
-   computed into its result. Each law compiles a draw once per dtype and shape,
+   shape Nx_rng_support draws, and a draw two operations read, returned, adds
+   its result alone. Each law compiles a draw once per dtype and shape,
    and its cases run that program. *)
 
 open Windtrap
@@ -108,11 +108,11 @@ let law k =
 
 (* A Bernoulli draw cast to float32 that a product and a sum read, as a dropout
    mask is, returned beside the result, directly or through a reshape or a copy,
-   is computed into the result that returns it, where its readers read it
+   adds its result alone to the footprint: no draw is stored
    ({!Draws.mask_returned}). *)
 let returned =
   Windtrap.cases
-    "a draw two operations read, returned, is computed into its result"
+    "a draw two operations read, returned, adds its result alone"
     ~id:(function
       | Draws.Directly -> "directly"
       | Reshaped -> "through a reshape"
@@ -121,7 +121,8 @@ let returned =
     (Draws.mask_returned (module Nx.Host) Rig.host)
 
 let passed =
-  test "a draw two operations read, passed to a construct, is stored for them"
+  test
+    "a draw two operations read, passed to a construct, is stored once for it"
     (fun () -> Draws.mask_passed (module Nx.Host) Rig.host)
 
 let () =

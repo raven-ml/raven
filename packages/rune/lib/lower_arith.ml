@@ -286,35 +286,6 @@ let int_div d ~rem x y =
   let q = Folded.alu (value d x) op [ value d y ] in
   store d (if is_wide d then bits q else Folded.bitcast q Uint32)
 
-(* Threefry-2x32 with 20 rounds: the counter and the key are word pairs, the low
-   word first, and so is the result. Each group of four rounds gives its
-   rotations, then the key words it injects and its count. *)
-let schedule =
-  [
-    ([ 13; 15; 26; 6 ], 1, 2, 1);
-    ([ 17; 29; 16; 24 ], 2, 0, 2);
-    ([ 13; 15; 26; 6 ], 0, 1, 3);
-    ([ 17; 29; 16; 24 ], 1, 2, 4);
-    ([ 13; 15; 26; 6 ], 2, 0, 5);
-  ]
-
-let threefry counter key =
-  let low w = Folded.cast w Uint32 and high w = Folded.cast (w lsr 32) Uint32 in
-  let k0 = low key and k1 = high key in
-  let ks = [| k0; k1; num k0 0x1BD11BDA lxor k0 lxor k1 |] in
-  let round (x0, x1) r =
-    let x0 = x0 + x1 in
-    (x0, (x1 lsl r) lor (x1 lsr Stdlib.(32 - r)) lxor x0)
-  in
-  let four xs (rs, a, b, s) =
-    let x0, x1 = List.fold_left round xs rs in
-    (x0 + ks.(a), x1 + ks.(b) + num x1 s)
-  in
-  let x0, x1 =
-    List.fold_left four (low counter + k0, high counter + k1) schedule
-  in
-  (Folded.cast x1 Uint64 lsl 32) lor Folded.cast x0 Uint64
-
 let int_binary d (k : P.binary) x y =
   let arith f = store d (f (lift d x) (lift d y)) in
   match k with
@@ -329,7 +300,7 @@ let int_binary d (k : P.binary) x y =
   | And -> Folded.bitwise_and x y
   | Or -> x lor y
   | Xor -> x lxor y
-  | Threefry -> threefry x y
+  | Threefry -> Folded.alu x Op.Threefry [ y ]
   | Fdiv | Atan2 -> invalid_arg "Lower_arith: a float kind of integers"
 
 (* Booleans

@@ -1660,8 +1660,8 @@ val jit :
     stored there packed.
 
     A value of eight bits or more that the program stores, to compute it once
-    for several readers as it does a draw that two operations read, or for a
-    loop that reads it in storage ({!section-rules}), is computed into the
+    for several readers, or for a loop that reads it in storage
+    ({!section-rules}), is computed into the
     storage of a result on its device that returns it, directly or through a
     copy or a reshape, fresh or a donated argument's memory it takes, and its
     readers read it there; a second such result is a copy.

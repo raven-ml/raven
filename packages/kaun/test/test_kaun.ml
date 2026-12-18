@@ -395,7 +395,7 @@ let footprint_baseline () =
     float32, remat                             1.019   0.010
     float32 masters, remat, cast inside        0.528   0.003
     the same, global norm                      0.008   0.502
-    bfloat16 stored, remat                     0.020   0.540
+    bfloat16 stored, remat                     0.006   0.502
     scan of a remat'd block, cast inside       0.357   0.503
     |}
 

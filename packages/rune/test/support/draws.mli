@@ -39,12 +39,11 @@ type returned = Directly | Reshaped | Copied
 val mask_returned : (module Nx.Devices) -> Rig.t -> returned -> unit
 (** [mask_returned set d how] compiles on [set] the draw of {!mask_agrees},
     returned beside the result [how], and asserts that its footprint on [d] is
-    at most that of the program returning the result alone, less the draw's
-    bytes as booleans, plus a result of its bytes. rune.mli's Compiled programs:
-    a value the program stores for several readers, as it stores the draw, a
-    byte an element at least, is computed into the storage of a result that
-    returns it, directly or through a copy or a reshape, so returning it trades
-    that storage for the result's. *)
+    at most that of the program returning the result alone plus a result of its
+    bytes, and the latter's less than that of the same program with a constant
+    in the draw's place plus the draw's booleans: the draw is stored nowhere,
+    its readers computing it, and returning it, directly or through a copy or a
+    reshape, adds its result alone. *)
 
 val mask_passed : (module Nx.Devices) -> Rig.t -> unit
 (** [mask_passed set d] compiles on [set] the draw of {!mask_agrees} passed to a
@@ -52,9 +51,8 @@ val mask_passed : (module Nx.Devices) -> Rig.t -> unit
     rows 256 and 8 bytes apart, a switch's captures, a differentiated remat's
     arguments and, off the host, a scan's captures. Each call gives eager's
     values on the host, and the footprint on [d] is at most that of the same
-    program passing an argument in the draw's place, plus the draw's storage for
-    its other readers, which the construct keeps live: a byte an element, four
-    on the host. narrow.mli: a construct does not keep the draw's type, so the
-    program stores it as it would for its other readers alone, and a loop that
-    reads it where it lies widens it there. rune.mli's Loops and rules: a step
-    reads its rows, however far apart they lie, where the program holds them. *)
+    program passing an argument in the draw's place, plus the draw stored once,
+    for the construct, a byte an element. narrow.mli: a construct does not keep
+    the draw's type, so the program passes it narrow, and a loop that reads it
+    where it lies widens it there. rune.mli's Loops and rules: a step reads its
+    rows, however far apart they lie, where the program holds them. *)

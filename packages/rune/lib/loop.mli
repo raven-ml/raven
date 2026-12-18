@@ -28,11 +28,6 @@ val viewed : Ops.t -> (Ops.t * Ops.t list) option
     nothing. [None] where [u] computes, reads several storages, or moves with a
     range. *)
 
-val narrow_read : Ops.t -> Ops.t option
-(** [narrow_read u] is the node [u] widens ({!Lower_arith.widened}) where its
-    elements take fewer bytes than [u]'s: storing it and computing [u] where it
-    is read holds [u] in fewer bytes. *)
-
 val cut :
   ?hoist:bool ->
   own:unit Ops.Tbl.t ->
@@ -46,7 +41,8 @@ val cut :
     storage. Each such part is replaced by a parameter of slot [next ()], which
     the call binds to the part, added to [args]. A view stays in the body, a
     movement or a gather at positions that are functions of constants alone, and
-    the part is what it views. So does a narrow read ({!narrow_read}), as
+    the part is what it views. So does a narrow read, a widening
+    ({!Lower_arith.widened}) of a node whose elements take fewer bytes, as
     bfloat16 to float32 or a [bool]'s truth test then its cast, and the part is
     the node it widens, stored narrow, which its readers widen. The widened part
     is computed once where a call of the body reads it, under views, which would

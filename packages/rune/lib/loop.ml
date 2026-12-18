@@ -57,7 +57,9 @@ let viewed u =
       in
       walk [] (Ops.toposort ~calls:Skip u)
 
-(* A narrow read *)
+(* A narrow read: the node [u] widens ({!Lower_arith.widened}) where its
+   elements take fewer bytes than [u]'s. Storing it and computing [u] where it
+   is read holds [u] in fewer bytes. *)
 
 let narrow_read u =
   match Lower_arith.widened u with

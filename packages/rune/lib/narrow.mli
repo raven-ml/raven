@@ -43,16 +43,6 @@
     gradient that a scan's step returns is computed narrow, and the scan stacks
     it so. *)
 
-val typed : Program.t -> bool array
-(** [typed p] is, for each variable of [p], whether it keeps its type where each
-    output of [p] leaves it at its type, as above: whether [p] returns it. A
-    result's storage leaves the program at the result's type, and the lowering
-    computes a copy or a reshape in its operand's storage, so storing such a
-    value narrow would add a wide copy of it. Every other reader reads a widened
-    value's narrow storage and widens it where it reads it: an operation, a
-    construct that computes it inline, and a loop, which reads its narrow
-    storage where it lies. *)
-
 val program : Program.t -> Program.t
 (** [program p] is [p] with each value its constructs, or those of a program it
     carries, pass narrow, as above. A chain's placements are computed at the

@@ -905,11 +905,8 @@ type env = {
   readers : int array;
       (** How many operands of the program's equations read each variable
           ({!read_counts}). *)
-  shared : bool array;
   live : bool array;
       (** Whether a run reads each variable ({!Program.live}). *)
-  typed : bool array;
-  drawn : bool array;
   windows : bool array;
       (** Whether each variable is a window that a move or a loop's
           coordinates read at a start its call passes ({!windows}). Empty in a
@@ -919,57 +916,21 @@ type env = {
 let slot (p : Program.t) x =
   match Nx.Prim.payload p.owner x with Some (Var n) -> n | _ -> -1
 
-(* Each operand's variable and whether [op] may read one of its elements more
-   than once: a map's load that broadcasts it, a broadcast or a window, and,
-   taken as so, every operand of an operation other than a map or a movement. *)
-let repeated (type r) (p : Program.t) (op : r Nx.Prim.t) =
-  let at x repeats = (slot p x, repeats) in
-  match op with
-  | Map { layout; loads; _ } ->
-      let n = Iarray.fold_left ( * ) 1 (L.shape layout) in
-      List.map
-        (fun (l : _ Nx.Prim.load) ->
-          match l with
-          | Plain x -> at x (Array.fold_left ( * ) 1 (Nx.shape x) < n)
-          | Padded { x; _ } -> at x true)
-        (Iarray.to_list loads)
-  | Move ((Broadcast _ | Window _), x) -> [ at x true ]
-  | Move (_, x) -> [ at x false ]
-  | Copy x -> [ at x false ]
-  | Bitcast (_, x) -> [ at x false ]
-  | Place (_, x) -> [ at x false ]
-  | _ ->
-      let (Operands l) = Nx.Prim.operands op in
-      List.map (fun (Nx.Prim.Any x) -> at x true) l
-
-(* [each_read p f] is [f n repeats] for each operand of each of [p]'s equations,
-   [n] its variable and [repeats] whether the equation may read one of its
-   elements more than once ({!repeated}), as a construct may. An operand named
-   twice is read twice: an assembly of a value at two regions reads it twice. *)
-let each_read (p : Program.t) f =
+(* [read_counts p] is, for each variable of [p], how many operands of its
+   equations read it. An operand named twice is read twice: an assembly of a
+   value at two regions reads it twice. *)
+let read_counts (p : Program.t) =
+  let readers = Array.make p.slots 0 in
+  let read n = if n >= 0 then readers.(n) <- readers.(n) + 1 in
   Array.iter
     (function
       | Program.Op { op; _ } ->
-          List.iter (fun (n, repeats) -> f n repeats) (repeated p op)
+          let (Operands l) = Nx.Prim.operands op in
+          List.iter (fun (Nx.Prim.Any x) -> read (slot p x)) l
       | Do { c; _ } ->
-          List.iter
-            (fun (Program.V x) -> f (slot p x) true)
-            (Program.operands c))
-    p.eqns
-
-(* [read_counts p] is, for each variable of [p], how many operands of its
-   equations read it, and whether it is read more than once: by two operands, or
-   by one that reads an element more than once or a construct. *)
-let read_counts (p : Program.t) =
-  let readers = Array.make p.slots 0 and shared = Array.make p.slots false in
-  let read n repeats =
-    if n >= 0 then begin
-      readers.(n) <- readers.(n) + 1;
-      if repeats || readers.(n) > 1 then shared.(n) <- true
-    end
-  in
-  each_read p read;
-  (readers, shared)
+          List.iter (fun (Program.V x) -> read (slot p x)) (Program.operands c))
+    p.eqns;
+  readers
 
 (* Whether each variable of [p] is a window that a placement reads, or a
    window of a creation, a map that reads no operand, as a loop's coordinates
@@ -994,7 +955,7 @@ let windows (p : Program.t) =
   Array.map2 ( && ) sliced read
 
 let env_of ~split ?(carried = 0) ?live (p : Program.t) =
-  let readers, shared = read_counts p in
+  let readers = read_counts p in
   let all () = Array.make (Array.length p.outputs - Array.length p.adds) true in
   {
     p;
@@ -1004,9 +965,6 @@ let env_of ~split ?(carried = 0) ?live (p : Program.t) =
     live =
       (match live with Some l -> l | None -> Program.live p ~outputs:(all ()));
     readers;
-    shared;
-    typed = Narrow.typed p;
-    drawn = Array.make p.slots false;
     windows = (if split then windows p else [||]);
   }
 
@@ -1963,47 +1921,6 @@ let issue st cs env (type r) base (op : r Nx.Prim.t) =
             match op with
             | Place (q, x) -> placed st env q x ys
             | _ -> ys)
-      in
-      (* A value that computes Threefry blocks, a draw or a key split or a map
-         or view of one, is stored where it is read more than once: each reader
-         would compute its blocks again, twenty rounds each. A narrow read
-         ({!Loop.narrow_read}) is stored narrow and widened where it is read, as
-         {!Loop.cut} stores one: a Bernoulli draw cast to float32, as a dropout
-         mask, is stored as its bytes, a quarter of the bytes each reader loads,
-         the same values. A value that keeps its type ({!Narrow.typed}) is
-         stored at it. *)
-      let drawn_at x =
-        match var env x with n when n >= 0 -> env.drawn.(n) | _ -> false
-      in
-      let drawn =
-        match op with
-        | Map { prog; loads; _ } ->
-            Lower.draws prog
-            || Iarray.exists
-                 (fun (l : _ Nx.Prim.load) ->
-                   match l with
-                   | Plain x -> drawn_at x
-                   | Padded { x; _ } -> drawn_at x)
-                 loads
-        | Move (_, x) -> drawn_at x
-        | Copy x -> drawn_at x
-        | Bitcast (_, x) -> drawn_at x
-        | _ -> false
-      in
-      let ys =
-        Array.mapi
-          (fun k y ->
-            let shared = env.shared.(base + k) in
-            env.drawn.(base + k) <- drawn && not shared;
-            if not (drawn && shared) then y
-            else if env.typed.(base + k) then Ops.contiguous y
-            else
-              match Loop.narrow_read y with
-              | Some x ->
-                  Ops.substitute ~calls:Skip ~pass:Once y
-                    [ (x, Ops.contiguous x) ]
-              | None -> Ops.contiguous y)
-          ys
       in
       (match (op, !given) with
       | Scatter { into; _ }, Some (buf, filled) ->
