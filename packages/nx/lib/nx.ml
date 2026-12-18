@@ -1135,16 +1135,21 @@ let squeeze ?axes:l x =
 
 let unsqueeze ~axes x = unsqueeze_by ~by:"Nx.unsqueeze" ~axes x
 
+(* [y] at the shape [t], each axis [keep.(j)] of [y] that is not [-1] becoming
+   axis [j] of [t] and the others regrouping in order ({!Route.stated}). *)
+let stated ~by keep t y =
+  let moves = Route.stated (shape y) t keep in
+  List.fold_left (fun y m -> Eval.move ~by m y) y moves
+
 (* [y] at the shape [t]: its [k] axes from [axis] regrouped into [t]'s, each
-   axis before and after them kept ({!Route.stated}). *)
+   axis before and after them kept. *)
 let regrouped ~by axis k t y =
   let r = Array.length t in
   let k' = r - Prim.rank y + k in
   let keep j =
     if j < axis then j else if j < axis + k' then -1 else j - k' + k
   in
-  let moves = Route.stated (shape y) t (Array.init r keep) in
-  List.fold_left (fun y m -> Eval.move ~by m y) y moves
+  stated ~by (Array.init r keep) t y
 
 let flatten ?(start_dim = 0) ?(end_dim = -1) x =
   let by = "Nx.flatten" in
@@ -1690,20 +1695,30 @@ let stretch ~by ~outer n x =
     let merged = Array.mapi (fun i d -> times ~by x n.(i) d) s in
     (* The positions in [wide] of each repeated axis's count, which come as new
        axes, and of the repeated axes of one element, which go: a count of [k]
-       copies of one element is the merged axis itself. *)
-    let counts = ref [] and units = ref [] and at = ref 0 in
+       copies of one element is the merged axis itself. [keep] holds each axis
+       not repeated at its position once those go. *)
+    let counts = ref [] and units = ref [] and at = ref 0 and left = ref 0 in
+    let keep = Array.make (Array.length s) (-1) in
     Array.iteri
       (fun i d ->
         if n.(i) <> 1 then begin
           let k, e = if outer then (!at, !at + 1) else (!at + 1, !at) in
           counts := k :: !counts;
           if d = 1 then units := e :: !units;
-          at := !at + 2
+          at := !at + 2;
+          left := !left + if d = 1 then 1 else 2
         end
-        else incr at)
+        else begin
+          keep.(i) <- !left;
+          incr at;
+          incr left
+        end)
       s;
     let y = Eval.broadcast ~by wide (unsqueeze_by ~by ~axes:!counts x) in
-    Eval.reshape ~by merged (squeeze_by ~by ~axes:!units y)
+    let y = squeeze_by ~by ~axes:!units y in
+    (* With no element, a reshape pairs the axes after an extent of [0] front to
+       back: the movements state each axis not repeated. *)
+    if numel y = 0 then stated ~by keep merged y else Eval.reshape ~by merged y
 
 let tile reps x =
   let by = "Nx.tile" in

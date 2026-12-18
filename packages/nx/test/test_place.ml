@@ -1254,6 +1254,59 @@ let law_flatten (s, a, b, c) =
   equal (placement ()) (Mem.split ~axis:c') (Nx.placement y);
   holds_own (Nx.flatten ~start_dim:a ~end_dim:b (iota s)) y
 
+type stretch = Tile of int array | Repeat of int * int
+
+let pp_stretch ppf = function
+  | Tile reps -> Format.fprintf ppf "tile %a" pp_ints reps
+  | Repeat (axis, n) -> Format.fprintf ppf "repeat ~axis:%d %d" axis n
+
+(* A shape of extents [0] to [3], an axis [c] to cut, and a tile or repeat that
+   leaves [c] as it is: a tile may add a leading axis. *)
+let stretch_case =
+  let open Gen in
+  (let* rank = int_range 2 3 in
+   let* s = array ~size:(constant rank) (int_range 0 3) in
+   let* c = int_range 0 (rank - 1) in
+   let count = of_list [ 0; 2; 2; 3 ] in
+   let tile =
+     let* lead = bool in
+     let+ reps = array ~size:(constant (rank + if lead then 1 else 0)) count in
+     let kept = Array.length reps - rank + c in
+     Tile (Array.mapi (fun i n -> if i = kept then 1 else n) reps)
+   in
+   let repeat =
+     let* axis = of_list (List.filter (( <> ) c) (List.init rank Fun.id)) in
+     let+ n = count in
+     Repeat (axis, n)
+   in
+   let+ op = one_of [ tile; repeat ] in
+   (s, c, op))
+  |> with_pp (fun ppf (s, c, op) ->
+      Format.fprintf ppf "%a of %a split %d" pp_stretch op pp_ints s c)
+
+(* Each axis tile and repeat do not repeat keeps its cut on the axis it
+   becomes. *)
+let law_stretch (s, c, op) =
+  let stretched (type d) (x : (float, Nx.float32_elt, d) Nx.t) =
+    match op with
+    | Tile reps -> Nx.tile reps x
+    | Repeat (axis, n) -> Nx.repeat ~axis n x
+  in
+  let c' =
+    match op with
+    | Tile reps -> c + Array.length reps - Array.length s
+    | Repeat _ -> c
+  in
+  let before = Array.exists (( = ) 0) (Array.sub s 0 c) in
+  cover "tile" (match op with Tile _ -> true | Repeat _ -> false);
+  cover "repeat" (match op with Repeat _ -> true | Tile _ -> false);
+  cover "an axis of no element before the cut" before;
+  cover "a count of 0"
+    (match op with Tile r -> Array.mem 0 r | Repeat (_, n) -> n = 0);
+  let y = stretched (Nx.place (Mem.split ~axis:c) (iota s)) in
+  equal (placement ()) (Mem.split ~axis:c') (Nx.placement y);
+  holds_own (stretched (iota s)) y
+
 let units =
   group "axes of one element"
     [
@@ -1359,6 +1412,9 @@ let units =
           let y = Nx.flatten ~start_dim:a ~end_dim:b x in
           equal (placement ()) (Mem.split ~axis:c') (Nx.placement y);
           holds_own (Nx.flatten ~start_dim:a ~end_dim:b (iota s)) y);
+      prop ~count:300
+        "tile and repeat keep the cut of each axis they do not repeat"
+        stretch_case law_stretch;
       cases "a reshape that regroups a cut axis in tiles that do not divide it \
              raises"
         ~id:(fun (s, s', _) -> Format.asprintf "%a to %a" pp_ints s pp_ints s')

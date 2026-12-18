@@ -1095,17 +1095,18 @@ val wait_checks : unit -> unit
     Over a value cut across devices, a movement keeps the cut of an axis it
     keeps in order, as a permutation, a broadcast that does not stretch the axis
     and a slice of all of it do. {!get}, {!squeeze}, {!unsqueeze}, {!slice}'s
-    [I] and [N], {!flatten} for an axis it does not merge, and {!rearrange} for
-    a name that is an axis of its own on both sides state which axes go and
-    come, so each axis they keep keeps its cut on the axis it becomes, whatever
-    its extent: a batch of one or of none cut across devices lies, folds and
-    scans as a batch of two does. An axis they drop is read whole. A reshape, as
-    {!flatten} for the axes it merges, keeps the cut of an axis it factors or
-    merges where the tiles divide both extents, each window then holding whole
-    rows. It pairs axes of one element, and the axes after one of no element,
-    front to back, as it cannot know which is which. Any other axis it reads
-    whole ({!section-routing}), so {!flatten} or a merging reshape of a batch of
-    one cut across devices raises, as one of three over two devices does. *)
+    [I] and [N], {!flatten} for an axis it does not merge, {!tile} and {!repeat}
+    for an axis they do not repeat, and {!rearrange} for a name that is an axis
+    of its own on both sides state which axes go and come, so each axis they
+    keep keeps its cut on the axis it becomes, whatever its extent: a batch of
+    one or of none cut across devices lies, folds and scans as a batch of two
+    does. An axis they drop is read whole. A reshape, as {!flatten} for the axes
+    it merges, keeps the cut of an axis it factors or merges where the tiles
+    divide both extents, each window then holding whole rows. It pairs axes of
+    one element, and the axes after one of no element, front to back, as it
+    cannot know which is which. Any other axis it reads whole
+    ({!section-routing}), so {!flatten} or a merging reshape of a batch of one
+    cut across devices raises, as one of three over two devices does. *)
 
 val ndim : ('v, 's, 'd) t -> int
 (** [ndim x] is [x]'s number of axes. *)
@@ -1347,7 +1348,8 @@ val roll : ?axis:int -> int -> ('v, 's, 'd) t -> ('v, 's, 'd) t
 val tile : int array -> ('v, 's, 'd) t -> ('v, 's, 'd) t
 (** [tile reps x] is [x] repeated [reps.(i)] times, end to end, along its axis
     [i]. With more entries in [reps] than [x] has axes, [x] first gains leading
-    axes of extent [1]. A view where strides express it, a copy otherwise.
+    axes of extent [1]. A view where strides express it, a copy otherwise. Each
+    axis whose entry is [1] keeps its cut ({!section-shapes}).
 
     Raises [Invalid_argument] if [reps] has fewer entries than [x] has axes or a
     negative one. *)
@@ -1356,7 +1358,7 @@ val repeat : ?axis:int -> int -> ('v, 's, 'd) t -> ('v, 's, 'd) t
 (** [repeat ~axis n x] is [x] with each element repeated [n] times in place
     along [axis]: [repeat ~axis:0 2] of [[a; b]] is [[a; a; b; b]]. Without
     [axis], [flatten x] repeated. A view where strides express it, a copy
-    otherwise.
+    otherwise. Each other axis keeps its cut ({!section-shapes}).
 
     Raises [Invalid_argument] if [axis] is not an axis of [x] or [n < 0]. *)
 
