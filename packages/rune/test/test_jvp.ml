@@ -1078,7 +1078,7 @@ type jit_program =
   | Jit_program : {
       dt : ('v, 's) Nx.dtype;
       shape : int array;
-      views : Operand.view array;
+      views : Operand.view * Operand.view * Operand.view * Operand.view;
       e : Expr.t;
       g : (('v, 's) host -> ('v, 's) host -> ('v, 's) host) Lazy.t;
       staged :
@@ -1115,22 +1115,22 @@ let jit_program (type v s) (dt : (v, s) Nx.dtype) (shape, views, e) =
    expressions hold each constant {!Expr.gen} draws. *)
 let jit_templates =
   let open Expr in
-  [|
+  [
     ( [||],
-      Operand.[| Plain; Plain; Plain; Plain |],
+      Operand.(Plain, Plain, Plain, Plain),
       Bin (Mul, X, Un (Abs, Bin (Add, Y, K (Operand.F 0.)))) );
     ( [| 0; 3 |],
-      Operand.[| Plain; Flipped; Plain; Plain |],
+      Operand.(Plain, Flipped, Plain, Plain),
       Bin (Add, Un (Square, X), Y) );
     ( [| 1 |],
-      Operand.[| Offset 1; Plain; Plain; Broadcast |],
+      Operand.(Offset 1, Plain, Plain, Broadcast),
       Bin (Maximum, X, Un (Neg, Bin (Add, Y, K (Operand.F (-0.))))) );
     ( [| 2; 2 |],
-      Operand.[| Strided; Plain; Permuted; Plain |],
+      Operand.(Strided, Plain, Permuted, Plain),
       Bin (Mul, X, Bin (Sub, Y, Bin (Minimum, X, K (Operand.F Float.infinity))))
     );
     ( [| 3; 2 |],
-      Operand.[| Permuted; Plain; Flipped; Strided |],
+      Operand.(Permuted, Plain, Flipped, Strided),
       Bin
         ( Minimum,
           Bin (Mul, Un (Sqrt, Un (Abs, X)), Un (Recip, Bin (Add, X, Y))),
@@ -1139,34 +1139,33 @@ let jit_templates =
               Un (Flip 0, Bin (Sub, Y, Un (Square, X))),
               K Operand.Greatest ) ) );
     ( [| 3 |],
-      Operand.[| Flipped; Offset 2; Plain; Plain |],
+      Operand.(Flipped, Offset 2, Plain, Plain),
       Un (Flip 0, Bin (Add, X, Un (Neg, Bin (Mul, Y, K (Operand.F 2.))))) );
     (* Past one kernel block. *)
     ( [| 2; 300 |],
-      Operand.[| Plain; Broadcast; Plain; Plain |],
+      Operand.(Plain, Broadcast, Plain, Plain),
       Bin
         ( Div,
           X,
           Bin (Maximum, Bin (Mul, Y, K (Operand.F 0.5)), K (Operand.F 1.)) ) );
     ( [| 2; 2; 2 |],
-      Operand.[| Broadcast; Strided; Plain; Offset 3 |],
+      Operand.(Broadcast, Strided, Plain, Offset 3),
       Bin (Where_less, X, Bin (Add, Y, K (Operand.F (-3.)))) );
     ( [| 1; 1 |],
-      Operand.[| Plain; Permuted; Offset 2; Plain |],
+      Operand.(Plain, Permuted, Offset 2, Plain),
       Bin (Minimum, Un (Recip, X), Bin (Mul, Y, K Operand.Least)) );
-  |]
+  ]
 
 (* Every template at float32 and float64, and each other dtype at one template
    holding elements, those taken in turn. *)
 let jit_programs =
   let wide (D.Any d) = D.equal d Nx.float32 || D.equal d f64 in
-  let templates = Array.to_list jit_templates in
   let filled =
-    Array.of_list (List.filter (fun (s, _, _) -> numel s > 0) templates)
+    Array.of_list (List.filter (fun (s, _, _) -> numel s > 0) jit_templates)
   in
   let floats =
     List.concat_map
-      (fun (D.Any dt) -> List.map (jit_program dt) templates)
+      (fun (D.Any dt) -> List.map (jit_program dt) jit_templates)
       [ D.Any Nx.float32; D.Any f64 ]
   in
   let others =
@@ -1174,80 +1173,45 @@ let jit_programs =
       (fun i (D.Any dt) -> jit_program dt filled.(i mod Array.length filled))
       (List.filter (fun d -> not (wide d)) D.all)
   in
-  Array.of_list (floats @ others)
+  floats @ others
 
-(* The elements an operand's storage holds in [view] at shape [s]. *)
-let storage view s =
-  match view with
-  | Operand.Plain | Flipped | Permuted -> numel s
-  | Strided -> numel s * 2
-  | Broadcast -> if Array.length s = 0 then 1 else numel s / Int.max 1 s.(0)
-  | Offset k -> numel s + k
-
-(* An element as {!Operand.draw} draws one: 3 in 5 from its pool, 2 in 5 in
-   [[-4, 4]]. *)
-let elements n =
-  let open Gen in
-  let element =
-    frequency
-      [
-        (3, of_list (Array.to_list Operand.pool));
-        (2, map (fun x -> Operand.F x) (float_range (-4.) 4.));
-      ]
-  in
-  array ~size:(constant n) element
-
-let jit_shape (Jit_program p) = (p.shape, p.views)
-
-let pp_program ppf (Jit_program p) vs =
-  let pp_values =
-    Format.pp_print_array
-      ~pp_sep:(fun ppf () -> Format.pp_print_string ppf "; ")
-      Operand.pp_value
-  in
-  let pp_operand ppf k =
-    Format.fprintf ppf "%a [%a]" Operand.pp_view p.views.(k) pp_values vs.(k)
-  in
+let pp_jit_case ppf (Jit_program p, x, y, tx, ty) =
   Format.fprintf ppf "%a %a, x %a, y %a, tx %a, ty %a: %a" Nx.pp_dtype p.dt
-    Operand.pp_shape p.shape pp_operand 0 pp_operand 1 pp_operand 2 pp_operand 3
-    Expr.pp p.e
-
-let pp_jit_case ppf (i, vs) = pp_program ppf jit_programs.(i) vs
+    Operand.pp_shape p.shape Operand.pp x Operand.pp y Operand.pp tx Operand.pp
+    ty Expr.pp p.e
 
 let jit_cases =
   let open Gen in
-  (let* i = int_range 0 (Array.length jit_programs - 1) in
-   let s, views = jit_shape jit_programs.(i) in
-   let+ x = elements (storage views.(0) s)
-   and+ y = elements (storage views.(1) s)
-   and+ tx = elements (storage views.(2) s)
-   and+ ty = elements (storage views.(3) s) in
-   (i, [| x; y; tx; ty |]))
+  (let* (Jit_program p as program) = of_list jit_programs in
+   let xv, yv, txv, tyv = p.views in
+   let draw view = Operand.draw_as view p.shape in
+   let+ x = draw xv and+ y = draw yv and+ tx = draw txv and+ ty = draw tyv in
+   (program, x, y, tx, ty))
   |> with_pp pp_jit_case
 
 (* Each program at elements of the pool in turn. *)
 let jit_examples =
-  let pool = Operand.pool in
-  let from k n = Array.init n (fun j -> pool.((k + j) mod Array.length pool)) in
-  List.init (Array.length jit_programs) (fun i ->
-      let s, views = jit_shape jit_programs.(i) in
-      (i, Array.mapi (fun k v -> from (i + (5 * k)) (storage v s)) views))
+  List.mapi
+    (fun i (Jit_program p as program) ->
+      let xv, yv, txv, tyv = p.views in
+      let from view k = Operand.of_pool view p.shape (i + (5 * k)) in
+      (program, from xv 0, from yv 1, from txv 2, from tyv 3))
+    jit_programs
 
 let offset (v : Operand.view) = match v with Offset _ -> true | _ -> false
 
 (* jvp of a compiled function and a compiled jvp give jvp's bits, every dtype's:
    integers and booleans refused alike. *)
-let law_at (Jit_program p) vs =
+let law_jit (Jit_program p, xo, yo, txo, tyo) =
+  Compiled.here ();
   let dt = p.dt and s = p.shape in
-  let make k =
-    Operand.make dt s { Operand.view = p.views.(k); values = vs.(k) }
-  in
-  let x = make 0 and y = make 1 and tx = make 2 and ty = make 3 in
+  let make = Operand.make dt s in
+  let x = make xo and y = make yo and tx = make txo and ty = make tyo in
   cover "a zero-size shape" (numel s = 0);
   cover "one element" (numel s = 1 && Array.length s > 0);
   cover "a 0-d shape" (Array.length s = 0);
-  cover "a view operand" (p.views.(0) <> Plain || p.views.(1) <> Plain);
-  cover "an offset operand" (offset p.views.(0) || offset p.views.(1));
+  cover "a view operand" (xo.view <> Plain || yo.view <> Plain);
+  cover "an offset operand" (offset xo.view || offset yo.view);
   cover "a composition of over 6 functions" (Expr.size p.e > 6);
   cover "a complex dtype" (D.is Complex dt);
   cover "a narrow float dtype"
@@ -1266,10 +1230,6 @@ let law_at (Jit_program p) vs =
   equal ~msg:"jvp of jit" t expected (jvp (Lazy.force p.g));
   equal ~msg:"jit of jvp" t expected
     (outcome (fun () -> both (Lazy.force p.staged x y tx ty)))
-
-let law_jit (i, vs) =
-  Compiled.here ();
-  law_at jit_programs.(i) vs
 
 (* Placement
 

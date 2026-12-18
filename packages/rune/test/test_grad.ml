@@ -3458,7 +3458,7 @@ let jit_program (type s) (dt : (float, s) Nx.dtype) shape xv yv e =
 let jit_programs =
   let open Expr in
   let f32 = Nx.float32 in
-  [|
+  [
     jit_program f64 [||] Operand.Plain Operand.Plain
       (Bin (Mul, X, Un (Abs, Bin (Add, Y, K (Operand.F 0.)))));
     jit_program f32 [| 0; 3 |] Operand.Plain Operand.Flipped
@@ -3487,70 +3487,40 @@ let jit_programs =
     (* Past one kernel block. *)
     jit_program f64 [| 2; 300 |] Operand.Plain Operand.Plain
       (Bin (Mul, X, Bin (Minimum, X, Bin (Add, Y, K (Operand.F (-3.))))));
-  |]
+  ]
 
-(* The elements an operand's storage holds in [view] at shape [s]. *)
-let storage view s =
-  match view with
-  | Operand.Plain | Flipped | Permuted -> numel s
-  | Strided -> numel s * 2
-  | Broadcast -> if Array.length s = 0 then 1 else numel s / Int.max 1 s.(0)
-  | Offset k -> numel s + k
-
-(* An element as {!Operand.draw} draws one: 3 in 5 from its pool, 2 in 5 in
-   [[-4, 4]]. *)
-let elements n =
-  let open Gen in
-  let element =
-    frequency
-      [
-        (3, of_list (Array.to_list Operand.pool));
-        (2, map (fun x -> Operand.F x) (float_range (-4.) 4.));
-      ]
-  in
-  array ~size:(constant n) element
-
-let pp_values =
-  Format.pp_print_array
-    ~pp_sep:(fun ppf () -> Format.pp_print_string ppf "; ")
-    Operand.pp_value
-
-let jit_shape (Jit_program p) = (p.shape, p.xv, p.yv)
-
-let pp_program ppf (Jit_program p) xs ys =
-  Format.fprintf ppf "%a %a, x %a [%a], y %a [%a]: %a" Nx.pp_dtype p.dt
-    Operand.pp_shape p.shape Operand.pp_view p.xv pp_values xs Operand.pp_view
-    p.yv pp_values ys Expr.pp p.e
-
-let pp_jit_case ppf (i, xs, ys) = pp_program ppf jit_programs.(i) xs ys
+let pp_jit_case ppf (Jit_program p, x, y) =
+  Format.fprintf ppf "%a %a, x %a, y %a: %a" Nx.pp_dtype p.dt Operand.pp_shape
+    p.shape Operand.pp x Operand.pp y Expr.pp p.e
 
 let jit_cases =
   let open Gen in
-  (let* i = int_range 0 (Array.length jit_programs - 1) in
-   let s, xv, yv = jit_shape jit_programs.(i) in
-   let+ xs = elements (storage xv s) and+ ys = elements (storage yv s) in
-   (i, xs, ys))
+  (let* (Jit_program p as program) = of_list jit_programs in
+   let+ x = Operand.draw_as p.xv p.shape
+   and+ y = Operand.draw_as p.yv p.shape in
+   (program, x, y))
   |> with_pp pp_jit_case
 
 (* Each program at elements of the pool in turn. *)
 let jit_examples =
-  let pool = Operand.pool in
-  let from k n = Array.init n (fun j -> pool.((k + j) mod Array.length pool)) in
-  List.init (Array.length jit_programs) (fun i ->
-      let s, xv, yv = jit_shape jit_programs.(i) in
-      (i, from i (storage xv s), from (i + 7) (storage yv s)))
+  List.mapi
+    (fun i (Jit_program p as program) ->
+      ( program,
+        Operand.of_pool p.xv p.shape i,
+        Operand.of_pool p.yv p.shape (i + 7) ))
+    jit_programs
 
 let offset (v : Operand.view) = match v with Offset _ -> true | _ -> false
 
-let law_at (Jit_program p) xs ys =
+let law_jit (Jit_program p, xo, yo) =
+  Compiled.here ();
   let s = p.shape in
-  let x = Operand.make p.dt s { Operand.view = p.xv; values = xs }
-  and y = Operand.make p.dt s { Operand.view = p.yv; values = ys } in
+  let x = Operand.make p.dt s xo and y = Operand.make p.dt s yo in
   cover "a zero-size shape" (numel s = 0);
   cover "one element" (numel s = 1);
   cover "a 0-d shape" (Array.length s = 0);
-  cover "a view operand" (p.xv <> Plain || p.yv <> Plain);
-  cover "an offset operand" (offset p.xv || offset p.yv);
+  cover "a view operand" (xo.view <> Plain || yo.view <> Plain);
+  cover "an offset operand" (offset xo.view || offset yo.view);
   cover "a composition of over 6 functions" (Expr.size p.e > 6);
   let f x y = Nx.sum (Expr.eval x y p.e) in
   let pair (a, b) = (bits a, bits b) in
@@ -3562,10 +3532,6 @@ let law_at (Jit_program p) xs ys =
   equal ~msg:"grad of jit" t expected (grad (Lazy.force p.g));
   equal ~msg:"jit of grad" t expected
     (outcome (fun () -> pair (Lazy.force p.staged x y)))
-
-let law_jit (i, xs, ys) =
-  Compiled.here ();
-  law_at jit_programs.(i) xs ys
 
 (* Residuals *)
 

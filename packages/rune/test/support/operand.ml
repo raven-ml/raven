@@ -105,6 +105,14 @@ let pp_view ppf = function
 
 type t = { view : view; values : value array }
 
+let pp ppf o =
+  let values =
+    Format.pp_print_array
+      ~pp_sep:(fun ppf () -> Format.pp_print_string ppf "; ")
+      pp_value
+  in
+  Format.fprintf ppf "%a [%a]" pp_view o.view values o.values
+
 (* The elements an operand's storage holds in [view] at shape [s]. *)
 let storage view s =
   match view with

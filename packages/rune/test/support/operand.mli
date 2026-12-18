@@ -65,6 +65,9 @@ type t = { view : view; values : value array }
 (** The type for operands: a view and the elements its storage holds, in storage
     order. *)
 
+val pp : Format.formatter -> t -> unit
+(** [pp ppf o] formats [o]'s view and the elements in storage order. *)
+
 val draw : int array -> t Windtrap.Gen.t
 (** [draw s] is an operand of shape [s]: a view, then its elements, 3 in 5 from
     {!pool} and 2 in 5 uniform in [[-4, 4]]. *)
