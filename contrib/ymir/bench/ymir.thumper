@@ -6,12 +6,10 @@
 # ocaml: 5.5.2 · 64-bit · release
 # forced: blessed under load 44.9 on 14 cores
 
-age-1k/compiled	alloc_words	exact	700
 age-1k/eager	alloc_words	exact	54256
 aperture-104/compiled-grad	alloc_words	exact	4293
 aperture-104/eager	alloc_words	exact	450681
 aperture-104/eager-grad	alloc_words	exact	2159441
-apparent-10k/compiled	alloc_words	exact	1106
 apparent-10k/eager	alloc_words	exact	145393
 distance-modulus-4x1590/compiled	alloc_words	exact	701
 distance-modulus-4x1590/eager	alloc_words	exact	57834

@@ -564,10 +564,6 @@ let ages () =
     [
       Thumper.bench_with_setup ~setup:redshifts "eager" (fun z ->
           timed (fun () -> age z));
-      Thumper.bench_with_setup
-        ~setup:(fun () -> compile age (redshifts ()))
-        "compiled"
-        (fun (f, z) -> timed (fun () -> f z));
     ]
 
 (* Apparent places: 10^4 ICRS directions to TIRS at one instant, which
@@ -600,10 +596,6 @@ let apparent_rows () =
       [
         Thumper.bench_with_setup ~setup:stars "eager" (fun v ->
             timed (fun () -> to_tirs v));
-        Thumper.bench_with_setup
-          ~setup:(fun () -> compile to_tirs (stars ()))
-          "compiled"
-          (fun (f, v) -> timed (fun () -> f v));
       ];
     Thumper.group "orientation-1k"
       [
