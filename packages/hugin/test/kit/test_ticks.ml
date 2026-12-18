@@ -624,6 +624,28 @@ let candidates =
           let measure = Option.fold ~none:measure ~some:Fun.const extent in
           at_least int ~than:1
             (List.length (Ticks.choose ~length ~measure s).major));
+      cases "a step of 1e307 gives eleven ticks"
+        ~id:(fun (a, b) -> Printf.sprintf "%g to %g" a b)
+        [ (0., 1e308); (-1e308, 0.) ]
+        (fun (a, b) ->
+          (* Eleven labels fill half the axis. The step 1e307 gives exactly that
+             density, covers the domain and includes zero. *)
+          let t =
+            Ticks.choose ~length:220. ~measure:(fun _ -> 10.) (linear a b)
+          in
+          equal
+            (list (float 1e-14))
+            (List.init 11 (fun i -> Float.of_int i /. 10.))
+            (positions t));
+      test "a step below the least positive float gives three ticks" (fun () ->
+          (* At a target density of 1.45, two intervals score higher than one.
+             The multiples of 1e-324 round to all three floats. *)
+          let t =
+            Ticks.choose ~length:145. ~spacing:100.
+              ~measure:(fun _ -> 1.)
+              (linear 0. (Float.succ (Float.succ 0.)))
+          in
+          equal (list float_exact) [ 0.; 0.5; 1. ] (positions t));
       test "labels exactly as wide as their gap do not overlap" (fun () ->
           let t =
             Ticks.choose ~length:100. ~measure:(fun _ -> 100.) (linear 0. 1.)

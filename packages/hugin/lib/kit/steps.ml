@@ -41,7 +41,6 @@ let nearest ?(exact = Decimal.nearest) n k =
 
 (* Adding [0.] turns a negative multiple that underflows to [-0.] into [0.]. *)
 let value ?exact s i = nearest ?exact (i * s.m) s.k +. 0.
-let width s = value s 1
 
 (* [decompose t] is [(f, k)] with [t = f × 10^k] and [1 <= f < 10] for a
    positive finite [t]. *)
@@ -200,7 +199,7 @@ let log_family base a b =
   else
     let st = step ea eb log_count in
     let st = if st.k < 0 then { m = 1; k = 0 } else st in
-    let w = Float.to_int (width st) in
+    let w = Float.to_int (value st 1) in
     Array.map
       (fun e -> power base (Float.to_int e))
       (multiples st (Float.of_int (i0 - w)) (Float.of_int (i1 + w)))

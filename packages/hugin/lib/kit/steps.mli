@@ -27,9 +27,6 @@ val value : ?exact:(int -> int -> float -> float) -> step -> int -> float
     float the exact value rounds to. [exact] defaults to
     {!Decimal.nearest}. *)
 
-val width : step -> float
-(** [width s] is [value s 1]. *)
-
 val step : float -> float -> int -> step
 (** [step a b count] is the step of mantissa 1, 2, 5 or 10 nearest by ratio
     to the length of \[[a];[b]\] over [count]. [a < b] must hold. *)

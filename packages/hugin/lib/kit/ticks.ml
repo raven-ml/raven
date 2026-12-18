@@ -517,8 +517,7 @@ let decimal_steps st ~v (a, b) =
   let half = (b /. 2.) -. (a /. 2.) in
   let ulp = mag -. Float.pred mag in
   let step (m, dk) z = { Steps.m; k = z + dk } in
-  let candidate j i z r =
-    let s = step q_steps.(i) z in
+  let candidate s j i z r =
     let vs = Steps.multiples ~value:st.value ~skip:j ~offset:r s a b in
     let minor () =
       Steps.multiples ~value:st.value
@@ -540,21 +539,24 @@ let decimal_steps st ~v (a, b) =
           Float.to_int (Float.round (Steps.index s vs.(Array.length vs - 1)))
           - first + 1
         in
-        candidate j 0 z (residue first j)
+        candidate s j 0 z (residue first j)
   in
   let rec descend j i z =
     let s = step q_steps.(i) z in
-    let delta = Float.of_int j *. Steps.width s in
-    (* Points [delta] apart rounded to floats [ulp] apart at most, over the
-       domain less [delta] at each end. *)
-    let n_lb =
-      ((half -. delta -. (ulp /. 2.)) /. ((ulp +. delta) /. 2.)) +. 1.
-    in
-    let s_max = 2. -. q_rank i -. Float.of_int j in
-    if worth st s_max n_lb then
-      if not (Steps.is_fine s a b) then begin
+    (* A step wider than the largest magnitude can only give zero. Where zero is
+       in the domain the seed already has it at the simplest step. *)
+    if st.value s 1 > mag then descend j i (z - 1)
+    else
+      (* Rounding moves a multiple by at most half an ulp, so consecutive
+         distinct ticks are at most [gap] apart. Allow a gap for the two ends
+         and one for rounding the span. Divide before doubling: a full span can
+         overflow and half a gap can underflow. *)
+      let gap = ulp +. Float.succ (st.value s j) in
+      let n_lb = (2. *. (half /. gap)) -. 2. in
+      let s_max = 2. -. q_rank i -. Float.of_int j in
+      if worth st s_max n_lb && not (Steps.is_fine s a b) then begin
         for r = 0 to j - 1 do
-          candidate j i z r
+          candidate s j i z r
         done;
         descend j i (z - 1)
       end
