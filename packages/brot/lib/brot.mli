@@ -1043,7 +1043,11 @@ type padding = {
     given a padding raises [Invalid_argument] if [pad_token] is [None] and the
     tokenizer has no padding token, if [pad_id] is [None] and the pad token is
     absent from the vocabulary, or if the given [pad_id] is outside \[0,
-    2{^ 31}). It raises at the call, whatever the lengths of the texts. *)
+    2{^ 31}). It raises at the call, whatever the lengths of the texts.
+
+    An encoder that returns arrays raises [Invalid_argument] if padding would
+    take a row past [Sys.max_array_length]. The flat buffer of
+    {!encode_batch_ids} can hold more. *)
 
 type truncation = { max_length : int; stride : int; direction : direction }
 (** The type for truncation configurations. Sequences exceeding [max_length]
@@ -1656,7 +1660,9 @@ val encode_batch_ids :
     [Domain.recommended_domain_count ()] buffers of at most 8 MB each for later
     calls. They are collected with [t].
 
-    Optional parameters are as in {!encode_batch}. *)
+    Optional parameters are as in {!encode_batch}.
+
+    Raises [Invalid_argument] if the total number of ids exceeds [max_int]. *)
 
 val decode : t -> ?skip_special_tokens:bool -> int array -> string
 (** [decode t ids] is the text obtained by decoding [ids] through [t]'s

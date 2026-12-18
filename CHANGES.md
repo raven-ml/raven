@@ -1183,6 +1183,8 @@ keep their names and arguments, except `?specials`.
 These calls build unchanged, or after the port in the next list, and now behave
 differently:
 
+- A large `To_multiple` could silently leave a row unpadded. Brot now raises
+  `Invalid_argument` if the padded result exceeds its representation's limit.
 - `Post_processor.bert`, `roberta` and `template` reject token IDs outside
   `[0, 2^31)`. Encoders reject a `pad_id` outside that range too. Larger IDs
   could change value in the `int32` buffer of `encode_batch_ids`.

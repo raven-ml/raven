@@ -407,6 +407,17 @@ let test_to_multiple_nonpositive =
            ~padding:(padding (`To_multiple n))
            "a b c"))
 
+(* Two tokens round to [max_int], past the array limit. Two such rows together
+   exceed the greatest offset of a flat buffer. *)
+let test_padding_size () =
+  let t = bert_words () and padding = padding (`To_multiple max_int) in
+  let batch = encode_batch_ids t ~add_special_tokens:false ~padding in
+  equal ~msg:"an empty row" (list (array int)) [ [||] ] (rows (batch [ "" ]));
+  raises_match ~msg:"the batch" Exn.invalid_arg (fun () ->
+      batch [ "a b"; "c d" ]);
+  raises_match ~msg:"one row" Exn.invalid_arg (fun () ->
+      encode_ids t ~add_special_tokens:false ~padding "a b")
+
 let test_batch_longest () =
   equal
     (list (array int))
@@ -2413,6 +2424,8 @@ let () =
              test_fixed_keeps_longer;
              test_to_multiple;
              test_to_multiple_nonpositive;
+             test "a padding target cannot wrap to a shorter length"
+               test_padding_size;
              test "`Batch_longest pads every text to the batch's longest"
                test_batch_longest;
              test "`Batch_longest adds nothing to encode's one text"

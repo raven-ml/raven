@@ -1207,7 +1207,13 @@ let resolve_pad t = function
           let type_id = Option.value padding.pad_type_id ~default:0 in
           Some { padding; token; id; type_id })
 
-let round_up_to_multiple n m = if n mod m = 0 then n else (n + m - 1) / m * m
+let add_length n extra =
+  if extra > max_int - n then invalid_arg "too many token ids";
+  n + extra
+
+let round_up_to_multiple n m =
+  let r = n mod m in
+  if r = 0 then n else add_length n (m - r)
 
 (* The target also applies to overflow windows. A fixed target may be shorter
    than the main row. *)
@@ -1761,7 +1767,7 @@ let encode_batch_ids t ?(add_special_tokens = true)
   in
   let offset = Array.make (nrows + 1) 0 in
   for row = 0 to nrows - 1 do
-    offset.(row + 1) <- offset.(row) + lengths.(row)
+    offset.(row + 1) <- add_length offset.(row) lengths.(row)
   done;
   let result = create_ids offset.(nrows) in
   let pad_id =
