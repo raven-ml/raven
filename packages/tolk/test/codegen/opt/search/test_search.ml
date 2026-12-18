@@ -42,7 +42,7 @@ let kernel name =
 (* A kernel as the search is handed it: its weak output axes made global. *)
 let scheduled_ast ast ren =
   let k = K.v ast ren in
-  K.convert_loop_to_global k;
+  K.convert_weak_to_global k;
   k
 
 let scheduled_for ren name = scheduled_ast (kernel name) ren

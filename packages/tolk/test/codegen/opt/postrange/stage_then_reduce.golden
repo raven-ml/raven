@@ -11,7 +11,7 @@
 10 Ops.INDEX dtypes.f32 [5, 9]
 11 Ops.CONST dtypes.weakfloat [] 2.0
 12 Ops.MUL dtypes.f32 [10, 11]
-13 Ops.STAGE dtypes.f32 [12, 8] BufferizeOpts(device=None, addrspace=AddrSpace.LOCAL)
+13 Ops.STAGE dtypes.f32 [12, 8] StageOpts(device=None, addrspace=AddrSpace.LOCAL)
 14 Ops.RANGE dtypes.weakint [6] (AxisType.LOOP, 2)
 15 Ops.INDEX dtypes.f32 [13, 14]
 16 Ops.REDUCE dtypes.f32 [15, 14] (Ops.ADD, 0)

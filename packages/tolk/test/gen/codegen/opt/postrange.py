@@ -27,8 +27,7 @@ from tinygrad.dtype import AddrSpace
 from tinygrad.helpers import Context, Target
 from tinygrad.renderer import Renderer, tc
 from tinygrad.renderer.cstyle import ClangRenderer, CUDARenderer, HIPRenderer, MetalRenderer
-from tinygrad.schedule.indexing import BufferizeOpts
-from tinygrad.uop.ops import AxisType, KernelInfo, Ops
+from tinygrad.uop.ops import AxisType, KernelInfo, Ops, StageOpts
 
 
 def hip(arch):
@@ -91,21 +90,21 @@ def custom(outputs, *inputs, fxn):
 
 
 def custom_gemm(C, A, B):
-    i, j, k = UOp.range(C.shape[0], 0), UOp.range(C.shape[1], 1), UOp.range(A.shape[1], 2, axis_type=AxisType.LOOP)
+    i, j, k = UOp.range(C.shape[0], 0, AxisType.WEAK), UOp.range(C.shape[1], 1, AxisType.WEAK), UOp.range(A.shape[1], 2, axis_type=AxisType.LOOP)
     C = C[i, j].set(0.0)
     prog = C[i, j].store(C.after(k)[i, j] + A[i, k] * B[k, j]).end(k).end(i, j)
     return prog.sink(arg=KernelInfo(name=f"custom_gemm_{C.shape[0]}_{C.shape[1]}_{A.shape[1]}", opts_to_apply=()))
 
 
 def loop_acc_gemm(ACC, A, B):
-    t, j, k = UOp.range(A.shape[0], 0, AxisType.LOOP), UOp.range(B.shape[1], 1), UOp.range(A.shape[1], 2)
+    t, j, k = UOp.range(A.shape[0], 0, AxisType.LOOP), UOp.range(B.shape[1], 1, AxisType.WEAK), UOp.range(A.shape[1], 2, AxisType.WEAK)
     mm = (A[t, k] * B[k, j]).cast(dtypes.float).reduce(k, arg=Ops.ADD)
     return ACC[j].store(ACC.after(t)[j] + mm).end(t).end(j).sink(arg=KernelInfo(opts_to_apply=()))
 
 
 def contracted_m(n, m, k, dtype_out):
     def kernel(C, A, B):
-        i, j, r = UOp.range(m*2, 0, AxisType.WEAK), UOp.range(n*2, 1), UOp.range(k*2, 2)
+        i, j, r = UOp.range(m*2, 0, AxisType.WEAK), UOp.range(n*2, 1, AxisType.WEAK), UOp.range(k*2, 2, AxisType.WEAK)
         out = (A[i, r]*B[r, j]).cast(dtype_out).reduce(i, r, arg=Ops.ADD)
         return C[j].store(out).end(j).sink(arg=KernelInfo(opts_to_apply=()))
     return kernel
@@ -114,21 +113,21 @@ def contracted_m(n, m, k, dtype_out):
 def thread_sum(axis_type):
     # test_custom_kernel.py::test_local_reduce
     def kernel(C, A):
-        i, j = UOp.range(4, 0), UOp.range(8, 1, axis_type)
+        i, j = UOp.range(4, 0, AxisType.WEAK), UOp.range(8, 1, axis_type)
         return C[i].store(A[i, j].reduce(j, arg=Ops.ADD)).end(i).sink(arg=KernelInfo(opts_to_apply=()))
     return kernel
 
 
 def stage_then_reduce(C, A):
-    i, j, jj = UOp.range(4, 0), UOp.range(8, 1, AxisType.LOOP), UOp.range(8, 2, AxisType.LOOP)
-    staged = (A[i, j] * 2).bufferize(j, arg=BufferizeOpts(None, AddrSpace.LOCAL))
+    i, j, jj = UOp.range(4, 0, AxisType.WEAK), UOp.range(8, 1, AxisType.LOOP), UOp.range(8, 2, AxisType.LOOP)
+    staged = (A[i, j] * 2).stage(j, arg=StageOpts(None, AddrSpace.LOCAL))
     return C[i].store(staged.index(jj).reduce(jj, arg=Ops.ADD)).end(i).sink(arg=KernelInfo(opts_to_apply=()))
 
 
 def stage_outside_an_output(C, A):
     # k indexes the output but not the staged values, so it is never made global
-    i, k, j, jj = UOp.range(4, 0), UOp.range(2, 3), UOp.range(8, 1, AxisType.LOOP), UOp.range(8, 2, AxisType.LOOP)
-    staged = (A[i, j] * 2).bufferize(j, arg=BufferizeOpts(None, AddrSpace.LOCAL))
+    i, k, j, jj = UOp.range(4, 0, AxisType.WEAK), UOp.range(2, 3, AxisType.WEAK), UOp.range(8, 1, AxisType.LOOP), UOp.range(8, 2, AxisType.LOOP)
+    staged = (A[i, j] * 2).stage(j, arg=StageOpts(None, AddrSpace.LOCAL))
     return C[i, k].store(staged.index(jj).reduce(jj, arg=Ops.ADD)).end(i, k).sink(arg=KernelInfo(opts_to_apply=()))
 
 
@@ -151,7 +150,7 @@ def single_kernel_softmax(x):
 def summing_local(size):
     """out[l] = sum over r of a[l*8+r], the thread axis l of size `size`."""
     out, a = UOp.param(0, dtypes.float, 16), UOp.param(1, dtypes.float, 128)
-    l, r = UOp.range(size, 0, AxisType.LOCAL), UOp.range(8, 1)
+    l, r = UOp.range(size, 0, AxisType.LOCAL), UOp.range(8, 1, AxisType.WEAK)
     return kernel_of(out.index(l).store(a.index(l*8+r).reduce(r, arg=Ops.ADD)).end(l))
 
 
@@ -159,8 +158,8 @@ def bounded_reduction():
     """test_postrange.py::test_reduction_bound_is_not_reduced: a sum over r,
     whose bound reads the output axis i, reduces r alone."""
     out, a = UOp.param(0, dtypes.float, 4), UOp.param(1, dtypes.float, 16)
-    i = UOp.range(4, 0)
-    r = UOp.range(i+1, 1)
+    i = UOp.range(4, 0, AxisType.WEAK)
+    r = UOp.range(i+1, 1, AxisType.WEAK)
     return kernel_of(out.index(i).store(a.index(i*4+r).reduce(r, arg=Ops.ADD)).end(i))
 
 
@@ -172,7 +171,7 @@ def huge_axes(size, *types):
 
 def loop_counter(C, A):
     # test_custom_kernel.py::test_split_range_id_free_of_loop
-    r, l = UOp.range(4, 0), UOp.loop(1)
+    r, l = UOp.range(4, 0, AxisType.WEAK), UOp.loop(1)
     cnt = UOp.placeholder((1,), dtypes.int, slot=0, addrspace=AddrSpace.REG)
     cnt = cnt.after(r)[0].set(0)
     cnt = cnt.after(cnt[0].store(nxt := cnt.after(l)[0] + 1).backedge(l, nxt < 3))
@@ -181,15 +180,15 @@ def loop_counter(C, A):
 
 def closed_extent():
     # the extent of the outer range is a reduction over a closed range
-    inner = UOp.range(4, 0)
+    inner = UOp.range(4, 0, AxisType.WEAK)
     extent = inner.cast(dtypes.int).reduce(inner, arg=Ops.ADD)
-    outer = UOp.range(extent, 1)
+    outer = UOp.range(extent, 1, AxisType.WEAK)
     out = UOp.param(0, dtypes.int, 32)
     return kernel_of(out.index(outer).store(UOp.const(1, dtypes.int)).end(outer))
 
 
 def nested_end():
-    outer, inner = UOp.range(8, 0), UOp.range(4, 1)
+    outer, inner = UOp.range(8, 0, AxisType.WEAK), UOp.range(4, 1, AxisType.WEAK)
     out = UOp.param(0, dtypes.int, 32)
     return kernel_of(out.index(outer*4+inner).store(UOp.const(1, dtypes.int)).end(inner).end(outer))
 
@@ -277,7 +276,7 @@ KERNELS = {
     "ten_shared_sums": lambda: last(sum((empty(1024).sum() for _ in range(9)), start=empty(1024).sum())),
     "single_kernel_softmax": lambda: last(single_kernel_softmax(empty(32, 32))),
     # test_custom_kernel.py
-    "variable_add": lambda: [c.src[0] for c in Tensor.linear_with_vars(
+    "variable_add": lambda: [c.src[0] for c in Tensor.linear_with_externs(
         empty(10)[:UOp.variable("n", 1, 10).bind(4)].contiguous() + 1)[0].src if c.src[0].op is Ops.SINK][-1],
     "custom_warp_sum": lambda: custom(empty(4), empty(4, 8), fxn=thread_sum(AxisType.WARP)),
     "custom_local_sum": lambda: custom(empty(4), empty(4, 8), fxn=thread_sum(AxisType.LOCAL)),
@@ -616,7 +615,7 @@ def scheduled(kernel, renderer, opts, **context):
     """The scheduler of `kernel` after `opts`, as apply_opts leaves it."""
     with Context(**context):
         k = Scheduler(kernel_input(kernel), RENDERERS[renderer])
-        k.convert_loop_to_global()
+        k.convert_weak_to_global()
         for opt in opts: k.apply_opt(opt)
         return k
 
@@ -666,7 +665,7 @@ def outcome(kernel, renderer, opts, context):
             return "ok", apply_opts(with_opts(kernel_input(kernel), opts), RENDERERS[renderer])
         except (KernelOptError, ValueError) as e:
             k = Scheduler(kernel_input(kernel), RENDERERS[renderer])
-            k.convert_loop_to_global()
+            k.convert_weak_to_global()
             for applied, opt in enumerate(opts):
                 try: k.apply_opt(opt)
                 except type(e): return type(e).__name__, applied
@@ -704,7 +703,7 @@ def axes():
         if name not in OUTCOMES or OUTCOMES[name][0] != "ok": continue
         with Context(**context):
             k = Scheduler(kernel_input(kernel), RENDERERS[renderer])
-            k.convert_loop_to_global()
+            k.convert_weak_to_global()
             ret = None
             for opt in opts: ret = k.apply_opt(opt)
         # a size that does not render on one line is pinned by the case's graph

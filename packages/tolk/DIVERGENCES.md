@@ -6385,10 +6385,10 @@ union, as fast on CUDA, on the host and in compile time.
   `full_rewrite_to_sink` checks under `SPEC`, 1 by default;
   `codegen/late/linearizer.py` `add_control_flow` (wraps a nested loop's
   bound in an AFTER of the range or loop end it follows);
-  `codegen/opt/postrange.py` `convert_loop_to_global`, `upcastable_dims` and
+  `codegen/opt/postrange.py` `convert_weak_to_global`, `upcastable_dims` and
   `apply_opt`.
 - **tolk:** `Spec.program`; `Postrange.Scheduler.read_by_bounds`,
-  `upcastable_dims`, `apply_opt` and `convert_loop_to_global`;
+  `upcastable_dims`, `apply_opt` and `convert_weak_to_global`;
   `Ops.known_at_launch`, which `Codegen.split_blocks` (D80) and
   `Renderer.Estimates.of_uops` (D191) read; `Heuristic.streams`.
 - **Differs:**
@@ -6669,8 +6669,9 @@ union, as fast on CUDA, on the host and in compile time.
 ## D255. A kernel whose loop's bound reads memory is not searched
 
 - **tinygrad:** `codegen/opt/postrange.py` `apply_opts` (searches every
-  kernel under BEAM, timing it on `args_from_ast`'s new buffers, their
-  contents unspecified, and each variable at the middle of its bounds).
+  kernel under BEAM); `codegen/opt/search.py` `beam_search` (times it on new
+  buffers, their contents unspecified, and each variable at the middle of
+  its bounds).
 - **tolk:** `Postrange.apply_opts` (`bound_by_memory`), `Ops.bound_loads`.
 - **Differs:** a kernel with a loop bounded by memory, read through a load
   or a bare index, as `j < x[i]` (D220), takes the heuristic's optimisations when a search is asked for, as
@@ -7371,7 +7372,7 @@ rows (1.04-1.18x on `contract/bf16-*` on fudge) is the stated cost.
 
 ## D271. No axis a call does not read takes threads
 
-- **tinygrad:** `codegen/opt/postrange.py` `convert_loop_to_global`, which
+- **tinygrad:** `codegen/opt/postrange.py` `convert_weak_to_global`, which
   makes global every output range that each `STAGE` reads, and
   `Scheduler.apply_opt`, which splits any axis into threads and takes a
   tensor core in a kernel with a `CALL`; `codegen/opt/heuristic.py`
@@ -7379,7 +7380,7 @@ rows (1.04-1.18x on `contract/bf16-*` on fudge) is the stated cost.
   `codegen/gpudims.py` `group_gpudims`, which masks only a global store, to
   the threads whose local indices it misses are 0.
 - **tolk:** `Postrange.Scheduler.opaque`, `unread_by_opaque`,
-  `convert_loop_to_global` and `apply_opt`; `Heuristic.streams` and the
+  `convert_weak_to_global` and `apply_opt`; `Heuristic.streams` and the
   heuristic's local splits.
 - **Differs:** an axis that the sources of some call, of a body or of code
   in the target's language, do not read stays a loop: it is not made
@@ -7401,7 +7402,7 @@ rows (1.04-1.18x on `contract/bf16-*` on fudge) is the stated cost.
   once` (they skip without a GPU). The Postrange suite, each case a call of
   a body, a statement and an expression: `axes a call or custom code reads ›
   unread_by_opaque is the axes its sources do not read`, `›
-  convert_loop_to_global gives workgroups only to an axis its sources read`,
+  convert_weak_to_global gives workgroups only to an axis its sources read`,
   `› apply_opt refuses a local split of an axis its sources do not read`,
   `› a group is refused over a reduce axis its sources do not read`, `› a
   tensor core is refused in a kernel with one`. The Heuristic suite: `a
@@ -7845,12 +7846,12 @@ assembly's maker states.
 
 ## D340. Lanes keep registers apart and threads keep the code around them
 
-- **tinygrad:** `codegen/opt/postrange.py` `convert_loop_to_global` (makes
+- **tinygrad:** `codegen/opt/postrange.py` `convert_weak_to_global` (makes
   a weak output range global whatever the code around it), `shift_to`
   (splits a range into lanes whatever its register stores read) and
   `upcastable_dims`.
 - **tolk:** `Postrange.Scheduler.threadless`, which
-  `convert_loop_to_global`, `shift_to` (and the splits of `apply_opt`) and
+  `convert_weak_to_global`, `shift_to` (and the splits of `apply_opt`) and
   `Heuristic`'s local splits read; `Postrange.in_backedges`, which
   `threadless`, `try_core` and `Codegen.split_blocks` read; `shift_to` and
   `upcastable_dims` for lanes; `Shape.written_params`.
@@ -8182,7 +8183,7 @@ C's undefined behaviour.
 
 - **tinygrad:** `uop/ops.py` `UOp.store` (stores through any view);
   `tensor.py` `Tensor.assign` (stores into the view it is called on, an
-  expand included); `codegen/opt/postrange.py` `convert_loop_to_global`
+  expand included); `codegen/opt/postrange.py` `convert_weak_to_global`
   (makes the store's rows threads).
 - **tolk:** `Prepare.prepare_rangeify` (`refuse_broadcast_store`, among its
   earliest rewrites, after inline calls are inlined); no

@@ -114,7 +114,7 @@ let leaves_its_argument =
         | None -> List.hd plain
       in
       let k = K.v (kernel name) (renderer c.renderer) in
-      K.convert_loop_to_global k;
+      K.convert_weak_to_global k;
       let ast = K.ast k in
       Setting.context
         [ Setting.B (Setting.stage, false) ]
@@ -150,7 +150,7 @@ let empty_range =
        [ "cpu"; "avx2"; "cuda"; "metal" ])
     (fun (ren, (rows, depth)) ->
       let k = K.v (ranged rows depth) (renderer ren) in
-      K.convert_loop_to_global k;
+      K.convert_weak_to_global k;
       equal (list Kernel_opts.opt) []
         (K.applied_opts (Heuristic.hand_coded_optimizations k)))
 
@@ -341,7 +341,7 @@ let gpu_cases =
            None
          else
            let k = K.v (kernel c.kernel) (renderer c.renderer) in
-           K.convert_loop_to_global k;
+           K.convert_weak_to_global k;
            Some (c, k, Heuristic.hand_coded_optimizations k))
        recorded_cases)
 
@@ -1012,7 +1012,7 @@ let rows_take_simd =
         Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t))
       in
       let s = K.v (dense 1 8192 256) ren in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
       shows "streamed" streams o;
       equal int simd
@@ -1056,7 +1056,7 @@ let rows_in_flight =
         Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t))
       in
       let s = K.v (dense 1 cols depth) ren in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
       shows "streamed" streams o;
       equal int unroll
@@ -1131,7 +1131,7 @@ let split_kernel c =
       | Q8_0 -> q8_0 c.s_rows c.s_depth)
       c.s_ren
   in
-  K.convert_loop_to_global s;
+  K.convert_weak_to_global s;
   Heuristic.hand_coded_optimizations s
 
 (* The threads of [o]'s workgroup along its outputs, its rows, and along its
@@ -1416,7 +1416,7 @@ let contraction_by_bytes =
         ~later:Dtype.Bfloat16)
     (fun (_, kernel, dt, place, read) ->
       let s = K.v kernel ren in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       equal ~msg:"the sum's place" int place (sum_place dt s);
       let o = Heuristic.hand_coded_optimizations s in
       shows "streamed" streams o;
@@ -1478,7 +1478,7 @@ let core_on_contraction =
     ]
     (fun (tokens, terms, first, expect) ->
       let s = K.v (cored_beside_q8_0 ~tokens ~terms ~first) ren in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
       match expect with
       | `Core -> shows "a core" cored o
@@ -1521,7 +1521,7 @@ let columns_split =
         Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t))
       in
       let s = K.v (dense ~by_columns:true rows cols depth) ren in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
       shows "streamed" streams o;
       equal ~msg:"threads along the reduce" int threads
@@ -1551,7 +1551,7 @@ let columns_pad =
     ]
     (fun ((rows, cols, depth), padded) ->
       let s = K.v (dense ~by_columns:true rows cols depth) ren in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
       if padded then shows "streamed" streams o;
       (if padded then shows else lacks)
@@ -1584,7 +1584,7 @@ let within_block =
         K.v (dense ~by_columns:c.b_by_columns c.b_rows c.b_cols c.b_depth)
           c.b_ren
       in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
       let threads =
         List.fold_left
@@ -1637,7 +1637,7 @@ let passes_or_core =
     ]
     (fun (_, ren, rows, cols, depth, operand, streamed) ->
       let s = K.v (dense ~operand rows cols depth) ren in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
       (if streamed then shows else lacks) "streamed" streams o;
       (if streamed then lacks else shows) "on a tensor core" takes_core o)
@@ -1671,7 +1671,7 @@ let grouped_tiles =
     ]
     (fun (_, ren, ids, rows, cols, grid) ->
       let s = K.v (dense ~ids rows cols 4096) ren in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
       let grouped o =
         List.exists
@@ -1704,7 +1704,7 @@ let passes_unstaged =
                arch = "sm_89";
              })
       in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       shows "streamed" streams
         (Setting.context
            [ Setting.B (Setting.stage, false) ]
@@ -1730,7 +1730,7 @@ let relu_product =
     (fun (matrix, cored) ->
       let ren = Cstyle.without_compiler sm_89 in
       let s = K.v (dense ~operand:Relu ~matrix 68608 440 1792) ren in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
       lacks "streamed" streams o;
       (if cored then shows else lacks)
@@ -1776,7 +1776,7 @@ let affine_staged =
     ]
     (fun (_, operand, rows, cols, depth) ->
       let s = K.v (dense ~operand rows cols depth) sm_89 in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
       let threads =
         List.fold_left
@@ -1818,7 +1818,7 @@ let padded_cores =
     (fun (_, rows, cols, depth, level, cored) ->
       let ren = Cstyle.without_compiler sm_89 in
       let s = K.v (dense rows cols depth) ren in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       let o =
         Setting.context
           [ Setting.B (Setting.tc_opt, level) ]
@@ -1850,7 +1850,7 @@ let one_tile_of_n =
     ]
     (fun (_, ren, rows, cols, depth) ->
       let s = K.v (dense rows cols depth) ren in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
       equal (list Kernel_opts.opt) [] (List.filter pads (K.applied_opts o)))
 
@@ -1897,7 +1897,7 @@ let rows_beside_call () =
 let no_threads_beside_call =
   test "a kernel whose call reads no axis takes no threads" (fun () ->
       let s = K.v (rows_beside_call ()) (renderer "cuda") in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
       equal (list Testable.string) []
         (List.filter_map
@@ -1911,7 +1911,7 @@ let no_threads_beside_call =
    axes: the kernel the heuristic makes of it. *)
 let beside_call (c, k, _, _) =
   let s = K.v (with_call k) (renderer c.renderer) in
-  K.convert_loop_to_global s;
+  K.convert_weak_to_global s;
   Heuristic.hand_coded_optimizations s
 
 let streams_no_call =
@@ -1956,7 +1956,7 @@ let no_shared =
          (Lazy.force streamed_cases_all)))
     (fun (_, k, _, _) ->
       let s = K.v (K.ast k) (Lazy.force unshared) in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       lacks "streamed" streams (Heuristic.hand_coded_optimizations s))
 
 (* [out[i] = sum over k < 1 of a[i + k] * b[k]], over 64 [i]: a sum of a
@@ -1977,7 +1977,7 @@ let one_trip_product =
           [ Ops.end_ (Ops.store (at out i) sum) [ i ] ]
       in
       let s = K.v ast (renderer "cuda") in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       lacks "streamed" streams (Heuristic.hand_coded_optimizations s))
 
 (* The order reads the renderer's bound: 32 bfloat16 rows by a matrix of 32
@@ -2009,7 +2009,7 @@ let per_byte_order =
     rows
     (fun (name, per_byte, bound) ->
       let s = K.v (kernel name) (at bound) in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
       (if per_byte <= Float.of_int bound then shows else lacks)
         "streamed" streams o)
@@ -2229,7 +2229,7 @@ let untiled_loads =
     ]
     (fun (_, scaled, b, depth, staged) ->
       let s = K.v (untiled_kernel ~scaled b 4096 512 depth) sm_89 in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
       shows "on a tensor core" cored o;
       (if staged then shows else lacks)
@@ -2378,7 +2378,7 @@ let host_kernels =
 
 let optimized k file =
   let s = K.v k (host file) in
-  K.convert_loop_to_global s;
+  K.convert_weak_to_global s;
   Heuristic.hand_coded_optimizations s
 
 (* The ranges a reduce closes that are axes of its kernel [s]. *)
@@ -2459,7 +2459,7 @@ let held_cases =
       let k = kernel name in
       let k = if doubles then retyped k else k in
       let s = K.v k (host avx2) in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       List.iter
         (fun o ->
           match K.apply_opt s o with
@@ -2549,7 +2549,7 @@ let held_apart =
     (fun (_, (second, depth, terms, expected)) ->
       let k = two_sums ~rows:16 ~cols:64 ~depth ~terms second in
       let s = K.v k (host avx2) in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       List.iter
         (fun o ->
           match K.apply_opt s o with
@@ -2676,7 +2676,7 @@ let doubles =
                    (K.reduceops s)
             in
             let input = K.v k (host file) in
-            K.convert_loop_to_global input;
+            K.convert_weak_to_global input;
             match first_upcast s with
             | Some (axis, 16)
               when floats && divisible_by_32 input axis
@@ -2725,7 +2725,7 @@ let range_types =
     (fun (ren, dt) ->
       let opts dt =
         let s = K.v (incremented dt) (renderer ren) in
-        K.convert_loop_to_global s;
+        K.convert_weak_to_global s;
         K.applied_opts (Heuristic.hand_coded_optimizations s)
       in
       equal (list Kernel_opts.opt) (opts Weak_int) (opts dt))
@@ -2806,7 +2806,7 @@ let lane_outputs_of o =
 let lane_outputs c =
   Setting.context (Setting.B (Setting.stage, false) :: c.settings) (fun () ->
       let k = K.v (kernel c.kernel) (renderer c.renderer) in
-      K.convert_loop_to_global k;
+      K.convert_weak_to_global k;
       lane_outputs_of (Heuristic.hand_coded_optimizations k))
 
 let recorded name = List.find (fun c -> c.name = name) recorded_cases
@@ -2817,7 +2817,7 @@ let recorded name = List.find (fun c -> c.name = name) recorded_cases
 let workgroup c =
   Setting.context (Setting.B (Setting.stage, false) :: c.settings) (fun () ->
       let k = K.v (kernel c.kernel) (renderer c.renderer) in
-      K.convert_loop_to_global k;
+      K.convert_weak_to_global k;
       let o = Heuristic.hand_coded_optimizations k in
       List.fold_left
         (fun n axis -> n * Bigint.to_int (size (List.nth (K.rngs o) axis)))
@@ -2827,7 +2827,7 @@ let workgroup c =
 (* [name]'s kernel optimised on [ren]. *)
 let optimised_on ren name =
   let k = K.v (kernel name) ren in
-  K.convert_loop_to_global k;
+  K.convert_weak_to_global k;
   Heuristic.hand_coded_optimizations k
 
 (* [out[i, j] = sum_k x[i, k] w[j, k]] in float32 over [rows] rows of [cols]
@@ -2852,7 +2852,7 @@ let product_on ren (rows, cols, depth) =
       [ Ops.end_ (Ops.store (Ops.index out [ (i * int cols) + j ]) sum) [ i; j ] ]
   in
   let s = K.v sink ren in
-  K.convert_loop_to_global s;
+  K.convert_weak_to_global s;
   Heuristic.hand_coded_optimizations s
 
 (* [out[i, j] = a[i, j] * b[i, j]] with [a = sum_k x[i, k] w1[j, k]] and
@@ -2882,7 +2882,7 @@ let paired_on ren (rows, cols, depth) =
       ]
   in
   let s = K.v sink ren in
-  K.convert_loop_to_global s;
+  K.convert_weak_to_global s;
   Heuristic.hand_coded_optimizations s
 
 (* [out[i, j] = sum_k x1[i, k] w1[j, k] + sum_k x2[i, k] w2[j, k] + sum_k
@@ -2914,7 +2914,7 @@ let three_on ren (rows, cols, depth) =
       ]
   in
   let s = K.v sink ren in
-  K.convert_loop_to_global s;
+  K.convert_weak_to_global s;
   Heuristic.hand_coded_optimizations s
 
 (* sm_89's renderer, which states the 100 units of an RTX 5000 Ada. *)
@@ -3189,7 +3189,7 @@ let staged_keep_order =
 let grouped c =
   Setting.context (Setting.B (Setting.stage, false) :: c.settings) (fun () ->
       let k = K.v (kernel c.kernel) (renderer c.renderer) in
-      K.convert_loop_to_global k;
+      K.convert_weak_to_global k;
       Heuristic.hand_coded_optimizations k)
 
 (* Past 2048 outputs a GPU kernel groups its reduce where its outputs are
@@ -3394,7 +3394,7 @@ let clang_avx2 =
    on vectors. *)
 let on_clang k =
   let s = K.v k (Lazy.force clang_avx2) in
-  K.convert_loop_to_global s;
+  K.convert_weak_to_global s;
   Heuristic.hand_coded_optimizations s
 
 (* [out[i, j] = sum_k float32 a[i, k] * float32 b[k, j]] over [rows] rows,
@@ -3598,7 +3598,7 @@ let unbudgeted_unroll =
       let s =
         K.v (two_sums ~rows:16 ~cols:64 ~depth:64 ~terms:4 Apart) unbudgeted
       in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       equal (pair int int) (1, 4)
         (sums_unrolled (Heuristic.hand_coded_optimizations s)))
 
@@ -3634,7 +3634,7 @@ let cdna =
    one. *)
 let received k ren =
   let s = K.v k ren in
-  K.convert_loop_to_global s;
+  K.convert_weak_to_global s;
   match K.applied_opts (Heuristic.hand_coded_optimizations s) with
   | (Opt.Tc _ as tc) :: _ -> Some (s, tc)
   | _ -> None
@@ -3914,7 +3914,7 @@ let unrolled s opts =
 let min_globals_unroll =
   test "with tc_min_globals, a core unrolls a byte's two codes" (fun () ->
       let s = K.v (kernel "routed_tiles") (renderer "cuda") in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       let o =
         Setting.context
           [ Setting.B (Setting.tc_min_globals, 1); B (Setting.stage, false) ]
@@ -4065,7 +4065,7 @@ let decode_bound =
           (kernel (Printf.sprintf "decoded_rows_%d_%s" rows dtype))
           (Lazy.force ren)
       in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
       let cored =
         List.exists (function Opt.Tc _ -> true | _ -> false) (K.applied_opts o)
@@ -4247,7 +4247,7 @@ let unbudgeted_decodes =
           (kernel (Printf.sprintf "decoded_rows_%d_%s" rows dtype))
           unbudgeted
       in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       equal int
         (rows / largest_dividing rows 4)
         (host_loading (Heuristic.hand_coded_optimizations s)))
@@ -4322,7 +4322,7 @@ let decoded_writes =
     let ren = Lazy.force ren in
     let chosen use_tc =
       let s = K.v (kernel name) ren in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       Setting.context
         [ Setting.B (Setting.use_tc, use_tc) ]
         (fun () -> K.applied_opts (Heuristic.hand_coded_optimizations s))
@@ -4474,7 +4474,7 @@ let widths =
         Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t))
       in
       let k = K.v (sums lengths) ren in
-      K.convert_loop_to_global k;
+      K.convert_weak_to_global k;
       equal int threads (group_threads k))
 
 (* The extent of the lanes along which a load reads at unit stride, the run
@@ -4547,7 +4547,7 @@ let across_threads =
         Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t))
       in
       let k = K.v (column_sum dt rows cols) ren in
-      K.convert_loop_to_global k;
+      K.convert_weak_to_global k;
       let o = Heuristic.hand_coded_optimizations k in
       shows "grouped" (fun o -> K.group_for_reduces o > 0) o;
       let r = Option.get (fastest o) in
@@ -4602,7 +4602,7 @@ let innermost_first =
         Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t))
       in
       let k = K.v (channel_scale dt b p c) ren in
-      K.convert_loop_to_global k;
+      K.convert_weak_to_global k;
       let o = Heuristic.hand_coded_optimizations k in
       let r = Option.get (fastest o) in
       List.iter
@@ -4656,7 +4656,7 @@ let maps_four_first =
         Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t))
       in
       let k = K.v (row_scale dt rows cols) ren in
-      K.convert_loop_to_global k;
+      K.convert_weak_to_global k;
       let o = Heuristic.hand_coded_optimizations k in
       let upcasts =
         List.filter_map
@@ -4754,7 +4754,7 @@ let upcasts_on t k =
     Cstyle.without_compiler (Result.get_ok (Helpers.Target.of_string t))
   in
   let k = K.v k ren in
-  K.convert_loop_to_global k;
+  K.convert_weak_to_global k;
   List.filter_map
     (function
       | Opt.Split { axis; amount; target = Opt.Upcast; _ } -> Some (axis, amount)
@@ -5163,7 +5163,7 @@ let batched_heads_merge batch rows heads width cols =
 let batched_heads =
   let optimised ren sink =
     let s = K.v sink ren in
-    K.convert_loop_to_global s;
+    K.convert_weak_to_global s;
     Heuristic.hand_coded_optimizations s
   in
   let shapes =
@@ -5216,7 +5216,7 @@ let staged_products =
   in
   let optimised ren sink =
     let s = K.v sink ren in
-    K.convert_loop_to_global s;
+    K.convert_weak_to_global s;
     Heuristic.hand_coded_optimizations s
   in
   let local_f32 prg =
@@ -5267,7 +5267,7 @@ let staged_products =
 let padded_upcast =
   let optimised ren sink =
     let s = K.v sink ren in
-    K.convert_loop_to_global s;
+    K.convert_weak_to_global s;
     Heuristic.hand_coded_optimizations s
   in
   test "a contraction pads an axis 4 does not divide to upcast it" (fun () ->
@@ -5427,7 +5427,7 @@ let core_fits_decoded =
       let s =
         K.v (kernel (Printf.sprintf "decoded_rows_%d_%s" rows dtype)) ren
       in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
       let core = cored o in
       cover "a core" core;
@@ -5466,7 +5466,7 @@ let decoded_cores =
           (kernel (Printf.sprintf "decoded_rows_%d_%s" rows dtype))
           (Lazy.force ren)
       in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
       (if rows = 16 then shows else lacks) "on a tensor core" cored o)
 
@@ -5579,7 +5579,7 @@ let core_fits_factors =
              c.rows c.outputs c.depth)
           ren
       in
-      K.convert_loop_to_global s;
+      K.convert_weak_to_global s;
       let o = Heuristic.hand_coded_optimizations s in
       let cored =
         List.exists (function Opt.Tc _ -> true | _ -> false) (K.applied_opts o)
@@ -5710,7 +5710,7 @@ let longest_padded =
   in
   test "a group pads the longest of the reduces' axes" (fun () ->
       let k = K.v (kernel ()) (Lazy.force sm_89) in
-      K.convert_loop_to_global k;
+      K.convert_weak_to_global k;
       let o = Heuristic.hand_coded_optimizations k in
       let rest id =
         List.filter_map
@@ -5850,7 +5850,7 @@ let rows =
           equal (option (pair int int)) None (layout (sum_and_max 4 2048)));
       test "a marked row kernel takes its row layout" (fun () ->
           let k = K.v (norm ~marked:true 4 2048) sm_89 in
-          K.convert_loop_to_global k;
+          K.convert_weak_to_global k;
           let k = Heuristic.hand_coded_optimizations k in
           let size a =
             match List.nth (K.full_shape k) a with Ops.Int n -> n | _ -> -1
@@ -5860,7 +5860,7 @@ let rows =
       test "apply_opts lays out a marked row kernel unsearched under a search"
         (fun () ->
           let k = K.v (norm ~marked:true 4 2048) sm_89 in
-          K.convert_loop_to_global k;
+          K.convert_weak_to_global k;
           let want = K.applied_opts (Heuristic.hand_coded_optimizations k) in
           let ast =
             Postrange.apply_opts
@@ -5878,7 +5878,7 @@ let rows =
         "hand_coded_optimizations raises on a marked row kernel whose row no \
          layout fits" (fun () ->
           let k = K.v (norm ~marked:true 4 8192) sm_89 in
-          K.convert_loop_to_global k;
+          K.convert_weak_to_global k;
           match Heuristic.hand_coded_optimizations k with
           | _ -> fail "the kernel was laid out"
           | exception Invalid_argument msg ->

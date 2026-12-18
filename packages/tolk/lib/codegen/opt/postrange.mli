@@ -39,8 +39,8 @@ module Scheduler : sig
   val v : Ops.t -> Renderer.t -> t
   (** [v ast ren] schedules the kernel [ast], the sink of a kernel
       ({!Ops.type-kernel_info}), for [ren], with the ranges its reductions and
-      ends close flattened ({!Simplify.pm_flatten_range}). Its applied
-      optimisations are those [ast]'s argument lists. *)
+      ends close flattened ({!Simplify.pm_flatten_range}). A sink without a
+      kernel's argument takes the default one ({!Ops.val-kernel_info}). *)
 
   val copy : t -> t
   (** [copy k] is a scheduler of [k]'s kernel and optimisations, which applying
@@ -53,7 +53,8 @@ module Scheduler : sig
   (** [ren k] is the renderer [k] optimises for. *)
 
   val applied_opts : t -> Opt.t list
-  (** [applied_opts k] is the optimisations applied to [k], in order. *)
+  (** [applied_opts k] is the optimisations applied to [k], in order: those
+      [ast k]'s argument lists. *)
 
   (** {1:axes Axes} *)
 
@@ -83,8 +84,8 @@ module Scheduler : sig
 
   val read_by_bounds : t -> Ops.t list
   (** [read_by_bounds k] is the ranges that the bound of one of [k]'s ranges
-      reads, as [i] in a loop [j < x[i]]. A loop has one count of trips, so
-      none of them can become a thread's lanes. *)
+      reads, as [i] in a loop [j < x[i]]. A loop has one count of trips, so none
+      of them can become a thread's lanes. *)
 
   val opaque : t -> Ops.t list
   (** [opaque k] is [k]'s opaque operations, but those of the bodies it calls:
@@ -94,29 +95,28 @@ module Scheduler : sig
 
   val read_by_opaque : t -> Ops.t list
   (** [read_by_opaque k] is the ranges that a source of one of [k]'s {!opaque}
-      operations reads, as [i] in [f(&x[i])] or [popcount(x[i])]. Each takes
-      one pointer or value for each source, so none of them can become a
-      thread's lanes, which would pass it a vector. *)
+      operations reads, as [i] in [f(&x[i])] or [popcount(x[i])]. Each takes one
+      pointer or value for each source, so none of them can become a thread's
+      lanes, which would pass it a vector. *)
 
   val unread_by_opaque : t -> Ops.t list
   (** [unread_by_opaque k] is [k]'s ranges that the sources of one of its
-      {!opaque} operations do not read, as [j] for [f(&x[i])] beside a loop
-      over [j]. Every thread of a launch runs each such operation, so none of
-      them can take threads, which would run it once in each. *)
+      {!opaque} operations do not read, as [j] for [f(&x[i])] beside a loop over
+      [j]. Every thread of a launch runs each such operation, so none of them
+      can take threads, which would run it once in each. *)
 
   val threadless : t -> Ops.t list
   (** [threadless k] is [k]'s ranges that take no threads: those
-      {!unread_by_opaque}, those inside a loop a back edge repeats, and the
-      weak ranges whose steps share storage with the code outside them
+      {!unread_by_opaque}, those inside a loop a back edge repeats, and the weak
+      ranges whose steps share storage with the code outside them
       ({!section-rewriting}). *)
 
   val upcastable_dims : ?reduce:bool -> t -> int list
   (** [upcastable_dims ~reduce k] is the positions of [k]'s global, local and
-      weak axes of a known size that no range's bound reads
-      ({!read_by_bounds}), no opaque operation reads ({!read_by_opaque}) and no
-      register store or loop's condition depends on ({!section-rewriting}),
-      that are reduce axes if [reduce] is [true] and are not if it is [false]
-      (default). *)
+      weak axes of a known size that no range's bound reads ({!read_by_bounds}),
+      no opaque operation reads ({!read_by_opaque}) and no register store or
+      loop's condition depends on ({!section-rewriting}), that are reduce axes
+      if [reduce] is [true] and are not if it is [false] (default). *)
 
   val group_for_reduces : t -> int
   (** [group_for_reduces k] is the number of [k]'s reduce axes that are warp or
@@ -140,14 +140,14 @@ module Scheduler : sig
 
       A split into lanes ({!Opt.Upcast}) runs points of an axis in one thread,
       which holds one copy of each register: points that write a register cell
-      different values leave one of them. A step of a weak axis reads a
-      register cell only after writing it, or one no step writes
-      ({!Ops.Axis_type.Weak}), so an axis takes lanes unless a register
-      store's cells, value or gate, or the condition that repeats a loop
-      ({!Op.Backedge}), depends on it in data: a value depends on what its
-      sources depend on, a register load on its offsets and gate alone, since
-      its cell holds what the same step stored, an {!Op.After} on its first
-      source, and a reduction on its value but the axes it closes.
+      different values leave one of them. A step of a weak axis reads a register
+      cell only after writing it, or one no step writes ({!Ops.Axis_type.Weak}),
+      so an axis takes lanes unless a register store's cells, value or gate, or
+      the condition that repeats a loop ({!Op.Backedge}), depends on it in data:
+      a value depends on what its sources depend on, a register load on its
+      offsets and gate alone, since its cell holds what the same step stored, an
+      {!Op.After} on its first source, and a reduction on its value but the axes
+      it closes.
 
       Threads have their own registers, but run unordered with the code outside
       their axis, and an effect that does not depend on a thread axis runs in
@@ -158,23 +158,23 @@ module Scheduler : sig
       on it writes, which holds the last step's value. The effects are stores,
       calls and code in the target's language: each reads what its data loads
       and the pointers it passes, and writes what it stores into, a call the
-      arguments its body writes ({!Shape.written_params}) and code every
-      pointer it is passed.
+      arguments its body writes ({!Shape.written_params}) and code every pointer
+      it is passed.
 
       A range inside a loop that a back edge repeats ({!Op.Backedge}), one an
       operation running in the loop ends, takes no threads either: the loop's
       condition decides each trip for all of the range's steps, and threads
-      would run them apart, around a condition one of them writes and none
-      waits for. A tensor core's instruction runs across its warp's threads
-      together, so no core takes a reduction inside a loop a back edge
-      repeats: the warp's threads may leave the loop at different trips. *)
+      would run them apart, around a condition one of them writes and none waits
+      for. A tensor core's instruction runs across its warp's threads together,
+      so no core takes a reduction inside a loop a back edge repeats: the warp's
+      threads may leave the loop at different trips. *)
 
-  val convert_loop_to_global : t -> unit
-  (** [convert_loop_to_global k] makes global each weak range that an end of
+  val convert_weak_to_global : t -> unit
+  (** [convert_weak_to_global k] makes global each weak range that an end of
       [k]'s sink closes and no reduction does, whose bound a launch computes
       ({!Ops.known_at_launch}), that every buffered value ({!Op.Stage}) runs
-      inside and that take threads ({!threadless}), if [k]'s renderer has
-      local indices. *)
+      inside and that take threads ({!threadless}), if [k]'s renderer has local
+      indices. *)
 
   val shift_to :
     ?top:bool ->
@@ -194,9 +194,9 @@ module Scheduler : sig
       Raises [Invalid_argument] if [amount] is not greater than [1], if [r]'s
       role is not among [split_targets target], if [r]'s trips are not known at
       launch ({!Ops.known_at_launch}), if [target] is {!Opt.Upcast} and [r]
-      takes no lanes ({!read_by_bounds}, {!section-rewriting}), or
-      {!Opt.Local} and [r] takes no threads ({!threadless}), or if [amount]
-      does not divide [r]'s size. *)
+      takes no lanes ({!read_by_bounds}, {!section-rewriting}), or {!Opt.Local}
+      and [r] takes no threads ({!threadless}), or if [amount] does not divide
+      [r]'s size. *)
 
   val upcast_max : int
   (** [upcast_max] is the most values an upcast of an axis that no reduction
@@ -238,43 +238,40 @@ module Scheduler : sig
       launch ({!Ops.known_at_launch}), as [j < 4 (i + 1)]'s, its axis takes no
       lanes for an upcast or no threads for a local split
       ({!section-rewriting}), a split exceeds what the renderer allows
-      ({!unroll_max} lanes of a reduce axis or {!upcast_max} of another,
-      locals only with local indices, the workgroup's shared memory),
-      a local split, a pad of a local axis or a tensor core makes a
-      workgroup of more threads than {!Renderer.t.local_threads_max}, the
-      product of its warp and local axes, each counted at its bound, a local
-      split or a pad of a local axis makes a group add more than
-      {!Chains.chain} threads' partials of a float sum, its own or a
-      sibling's, into one running sum, a pad of a local axis grows the
-      workgroup's shared memory past the renderer's,
-      an upcast of an axis a range's bound reads ({!read_by_bounds}) or an
-      opaque operation reads ({!read_by_opaque}), a local split of an axis an
-      opaque operation does not read ({!unread_by_opaque}), a local split of a
-      reduce axis where a range's bound reads an axis or whose reduction runs
-      inside an unrolled reduce axis, a pad's axis is not
-      of a constant size, would more than quadruple, or holds an effect a
-      guard cannot make a no-op: a call or a store not through an
-      {!Op.Index}; or no tensor core fits, as none does a kernel where a
-      range's bound reads an axis, one with an opaque operation, or one whose
-      reduction runs inside a loop a back edge repeats. Raises
+      ({!unroll_max} lanes of a reduce axis or {!upcast_max} of another, locals
+      only with local indices, the workgroup's shared memory), a local split, a
+      pad of a local axis or a tensor core makes a workgroup of more threads
+      than {!Renderer.t.local_threads_max}, the product of its warp and local
+      axes, each counted at its bound, a local split or a pad of a local axis
+      makes a group add more than {!Chains.chain} threads' partials of a float
+      sum, its own or a sibling's, into one running sum, a pad of a local axis
+      grows the workgroup's shared memory past the renderer's, an upcast of an
+      axis a range's bound reads ({!read_by_bounds}) or an opaque operation
+      reads ({!read_by_opaque}), a local split of an axis an opaque operation
+      does not read ({!unread_by_opaque}), a local split of a reduce axis where
+      a range's bound reads an axis or whose reduction runs inside an unrolled
+      reduce axis, a pad's axis is not of a constant size, would more than
+      quadruple, or holds an effect a guard cannot make a no-op: a call or a
+      store not through an {!Op.Index}; or no tensor core fits, as none does a
+      kernel where a range's bound reads an axis, one with an opaque operation,
+      or one whose reduction runs inside a loop a back edge repeats. Raises
       [Invalid_argument] if the shared memory a split needs depends on a
       symbolic size and cannot be decided. *)
 
   val get_optimized_ast : ?name_override:string -> t -> Ops.t
   (** [get_optimized_ast ~name_override k] is [k]'s kernel with its argument
-      listing the applied optimisations and marking it optimised
-      ([optimized]). It is named
-      [name_override], or else ["r"] for a kernel that reduces and ["E"]
-      otherwise, followed by the sizes of its hardware indices and axes, each
-      after an underscore. The name holds no colour. *)
+      listing the applied optimisations and marking it optimised ([optimized]).
+      It is named [name_override], or else ["r"] for a kernel that reduces and
+      ["E"] otherwise, followed by the sizes of its hardware indices and axes,
+      each after an underscore. The name holds no colour. *)
 end
 
 (** {1:opts Optimising} *)
 
 val split_targets : Opt.target -> Ops.Axis_type.t list
 (** [split_targets target] is the roles of the axes a split can move to
-    [target]: global, local and weak axes to {!Opt.Upcast}, global and weak
-    axes to {!Opt.Local}, and global axes to {!Opt.Global}. *)
+    [target]: global, local and weak axes to {!Opt.Upcast}, global and weak axes
+    to {!Opt.Local}, and global axes to {!Opt.Global}. *)
 
 val fixes_threads : Ops.t -> bool
 (** [fixes_threads u] is [true] iff the node [u] is made for the threads and
@@ -295,11 +292,10 @@ val in_backedges : Ops.t list -> Ops.t list
     them over several cores. *)
 
 val misses : Ops.t -> Ops.t -> bool
-(** [misses r e] is [true] iff the effect [e] does not depend on the range
-    [r]: [r] is none of the ranges ({!Ops.val-ranges}) of [e]'s index, its
-    validity included, if [e] is a store, or of [e]'s sources, but a call's
-    body, if [e] is a call ({!Ops.call}). Such an effect runs once for all of
-    [r]'s steps. *)
+(** [misses r e] is [true] iff the effect [e] does not depend on the range [r]:
+    [r] is none of the ranges ({!Ops.val-ranges}) of [e]'s index, its validity
+    included, if [e] is a store, or of [e]'s sources, but a call's body, if [e]
+    is a call ({!Ops.call}). Such an effect runs once for all of [r]'s steps. *)
 
 val apply_opts :
   ?beam:(Scheduler.t -> Scheduler.t) ->
@@ -310,7 +306,7 @@ val apply_opts :
 (** [apply_opts ~beam ~hand_coded ast ren] is the kernel [ast] optimised for
     [ren] ({!Scheduler.get_optimized_ast}), named by its argument unless that is
     ["test"]. After making weak output axes global
-    ({!Scheduler.convert_loop_to_global}), it applies the optimisations that
+    ({!Scheduler.convert_weak_to_global}), it applies the optimisations that
     [ast]'s argument asks for, or else searches with [beam] if given, or else,
     unless the setting {!Setting.noopt} is set, [ast] already had optimisations
     applied, or it stages values in workgroup memory ({!Op.Stage}), applies
@@ -335,26 +331,26 @@ val apply_opts :
     one reads takes no lanes ({!Scheduler.read_by_opaque}). Threads run every
     effect in each thread: a store to global memory that misses a thread axis
     runs where that axis is [0] ({!Gpudims.group_gpudims}), and an axis that a
-    call or code misses takes no threads ({!Scheduler.unread_by_opaque}). A
-    pad makes the steps it adds no-ops: a store and a loop's back edge that
-    run along its axis are guarded, and a call or code cannot be, so an axis
-    one runs along takes no pad. The blocks of a host program each run every
-    effect, so a loop splits into blocks ({!Ops.type-split}) only when no
-    store to memory, call or code misses it.
+    call or code misses takes no threads ({!Scheduler.unread_by_opaque}). A pad
+    makes the steps it adds no-ops: a store and a loop's back edge that run
+    along its axis are guarded, and a call or code cannot be, so an axis one
+    runs along takes no pad. The blocks of a host program each run every effect,
+    so a loop splits into blocks ({!Ops.type-split}) only when no store to
+    memory, call or code misses it.
 
     Before any optimisation, it refuses a kernel whose store breaks a weak
     range's promise visibly ({!Ops.Axis_type.Weak}): a store to global or
-    workgroup memory that names fewer cells than it has points along one of
-    its weak ranges, or along all of them together, where neither its validity
-    nor its gate reads them, as [C[r // 8] += 1] over a weak [r < 16] or
+    workgroup memory that names fewer cells than it has points along one of its
+    weak ranges, or along all of them together, where neither its validity nor
+    its gate reads them, as [C[r // 8] += 1] over a weak [r < 16] or
     [C[r + s] += 1] over weak [r] and [s]. An offset's cells are counted as the
     multiples of the greatest common divisor of the constant factors of its
     terms that read the ranges, between those terms' least and greatest sums,
     over every value of the kernel's variables. Only a range whose bound is a
-    constant or a variable is counted, its points at the bound's greatest
-    value; a store inside a range of no trip is not counted, and a kernel
-    already optimised is not checked.
+    constant or a variable is counted, its points at the bound's greatest value;
+    a store inside a range of no trip is not counted, and a kernel already
+    optimised is not checked.
 
-    Raises [Invalid_argument] if a store breaks a weak range's promise
-    visibly, naming the store and the ranges, or if an optimisation asked for
-    does not apply, with the reason {!Scheduler.apply_opt} gives. *)
+    Raises [Invalid_argument] if a store breaks a weak range's promise visibly,
+    naming the store and the ranges, or if an optimisation asked for does not
+    apply, with the reason {!Scheduler.apply_opt} gives. *)

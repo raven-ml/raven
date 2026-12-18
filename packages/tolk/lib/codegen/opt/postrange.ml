@@ -37,8 +37,10 @@ let pp_types ppf ts =
 let size r = Bigint.succ (V.to_z (vmax r))
 let z n = const (`Int n)
 let sint_of_z n = if Bigint.fits_int n then Int (Bigint.to_int n) else Sym (z n)
-
 let mem_ranges r u = Nodes.mem r (ranges u)
+
+(* The argument of the kernel [ast], the default one where its sink has none. *)
+let info ast = match arg ast with Kernel i -> i | _ -> kernel_info ()
 let special_name u = match arg u with String s -> s | _ -> ""
 
 let misses r e =
@@ -48,9 +50,9 @@ let misses r e =
 
 (* Lanes and threads
 
-   Which ranges take no lanes, because lanes share their thread's registers,
-   and which weak ranges take no threads, because threads run unordered with
-   the code outside them (the Rewriting section of postrange.mli). *)
+   Which ranges take no lanes, because lanes share their thread's registers, and
+   which weak ranges take no threads, because threads run unordered with the
+   code outside them (the Rewriting section of postrange.mli). *)
 
 let is_storage u =
   match (op u, arg u) with
@@ -94,8 +96,7 @@ let lane_bound slice =
     List.fold_left
       (fun acc u ->
         match (op u, src u) with
-        | Op.Store, at :: rest when op at = Op.Index && is_reg (buf_uop at)
-          ->
+        | Op.Store, at :: rest when op at = Op.Index && is_reg (buf_uop at) ->
             List.tl (src at) @ rest @ acc
         | Op.Backedge, [ _; _; cond ] -> cond :: acc
         | _ -> acc)
@@ -111,8 +112,7 @@ let pointee a =
       if is_storage s then Some s else None
   | _ -> None
 
-let is_effect u =
-  match op u with Op.Store | Op.Call -> true | _ -> false
+let is_effect u = match op u with Op.Store | Op.Call -> true | _ -> false
 
 (* The storage each of [effects] writes. A call writes the arguments its body
    writes ({!Shape.written_params}), and code in the target's language every
@@ -134,8 +134,8 @@ let writers effects =
       | _ -> [])
     effects
 
-(* The storage among [stored] that the effect [e] reads in data: through a
-   load or a pointer it passes, following an [After]'s first source. *)
+(* The storage among [stored] that the effect [e] reads in data: through a load
+   or a pointer it passes, following an [After]'s first source. *)
 let reads stored e =
   let seen = Tbl.create 16 and acc = ref [] in
   let note s =
@@ -175,14 +175,12 @@ let in_backedges slice =
       else [])
     slice
 
-(* The weak ranges among [rngs] that take no threads: an effect that depends
-   on one and an effect that does not access one storage, one of them
-   writing it; for a register, the one that does not reads what the other
-   writes. *)
+(* The weak ranges among [rngs] that take no threads: an effect that depends on
+   one and an effect that does not access one storage, one of them writing it;
+   for a register, the one that does not reads what the other writes. *)
 let thread_bound slice rngs =
   let effects = List.filter is_effect slice in
-  (* Only a range that some effects depend on and others do not stays
-     serial. *)
+  (* Only a range that some effects depend on and others do not stays serial. *)
   let parts r =
     axis_type r = Axis_type.Weak
     && List.exists (mem_ranges r) effects
@@ -242,7 +240,6 @@ module Scheduler = struct
   type t = {
     mutable ast : Ops.t;
     ren : Renderer.t;
-    mutable applied_opts : Opt.t list;
     mutable next_range : int;
     mutable view : view option;
   }
@@ -274,33 +271,28 @@ module Scheduler = struct
         graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() ast
           (After_sources Simplify.pm_flatten_range)
     in
-    let applied_opts =
-      match arg ast with Kernel k -> k.applied_opts | _ -> []
-    in
+    let ast = replace ast ~arg:(Kernel (info ast)) in
     let ids =
       List.filter_map
         (fun u -> if op u = Op.Range then Some (List.hd (axis_id u)) else None)
         (Nodes.to_list (backward_slice ~calls:Skip ast))
     in
     let last = match ids with [] -> 0 | i :: is -> List.fold_left max i is in
-    { ast; ren; applied_opts; next_range = last + 1; view = None }
+    { ast; ren; next_range = last + 1; view = None }
 
-  let copy k =
-    let c = v k.ast k.ren in
-    c.applied_opts <- k.applied_opts;
-    c
-
+  let copy k = v k.ast k.ren
   let ast k = k.ast
   let ren k = k.ren
-  let applied_opts k = k.applied_opts
+  let applied_opts k = (info k.ast).applied_opts
 
   let view_of ast =
     let slice = Nodes.to_list (backward_slice ~calls:Skip ast) in
     let reduceops = List.filter (fun u -> op u = Op.Reduce) slice in
-    (* The ranges the reductions close: their sources, which the scheduler
-       keeps flat. *)
+    (* The ranges the reductions close: their sources, which the scheduler keeps
+       flat. *)
     let red =
-      Helpers.dedup (module Ops)
+      Helpers.dedup
+        (module Ops)
         (List.concat_map (fun u -> List.tl (src u)) reduceops)
     in
     let axis u =
@@ -308,9 +300,8 @@ module Scheduler = struct
       && (not (Dtype.equal (dtype u) Dtype.Void))
       && V.(vmax u > of_int 0)
     in
-    (* Keep serial/vectorized reduction axes last, deriving their role from
-       REDUCE rather than the axis type. void RANGEs are loops, not opt axes.
-       the DEVICE axis is launched, not an opt axis *)
+    (* Keep WEAK/UPCAST reduction axes last, deriving their role from REDUCE
+       rather than the axis type. void RANGEs are loops, not opt axes. *)
     let last u = List.memq u red && List.mem (axis_type u) [ Weak; Upcast ] in
     let rngs =
       List.stable_sort
@@ -328,15 +319,15 @@ module Scheduler = struct
           if op u = Op.Range && src u <> [] then
             Nodes.fold
               (fun r acc -> if List.memq r acc then acc else r :: acc)
-              (ranges (nth u 0)) acc
+              (ranges (nth u 0))
+              acc
           else acc)
         [] slice
     in
     (* The calls, of code in the target's language among them, and the ranges
-       the sources of each read, as [i] in [f(&x[i])]: each takes one pointer
-       or value for each source, so none of them can become lanes. Every
-       thread runs a call, so a range one of them does not read cannot take
-       threads. *)
+       the sources of each read, as [i] in [f(&x[i])]: each takes one pointer or
+       value for each source, so none of them can become lanes. Every thread
+       runs a call, so a range one of them does not read cannot take threads. *)
     let opaque = List.filter (fun u -> op u = Op.Call) slice in
     let reads u =
       List.fold_left
@@ -411,6 +402,7 @@ module Scheduler = struct
         l
 
   let shape_len k = List.length (rngs k)
+
   let full_shape k =
     let w = view k in
     match w.full_shape with
@@ -419,6 +411,7 @@ module Scheduler = struct
         let shape = List.map (fun r -> ssimplify (nth r 0)) w.rngs in
         w.full_shape <- Some shape;
         shape
+
   let axis_types k = List.map axis_type (rngs k)
 
   let positions p l =
@@ -451,8 +444,7 @@ module Scheduler = struct
         && not (List.memq r (lane_bound k)))
       (axes_of ~reduce k (split_targets Upcast))
 
-  let group_for_reduces k =
-    List.length (axes_of ~reduce:true k [ Warp; Local ])
+  let group_for_reduces k = List.length (axes_of ~reduce:true k [ Warp; Local ])
 
   (* Grouping
 
@@ -524,10 +516,10 @@ module Scheduler = struct
      running sum takes at most {!Chains.chain} terms: past them a term passes
      more roundings than a float sum's error bound admits.
 
-     [check_workgroup k amt sums] refuses a split that multiplies [k]'s
-     threads by [amt] past the target's bound, or the partials of a float sum
-     of [sums] past the running sum's. [sized r] is the threads the axis [r]
-     takes, its size unless a pad grows it. *)
+     [check_workgroup k amt sums] refuses a split that multiplies [k]'s threads
+     by [amt] past the target's bound, or the partials of a float sum of [sums]
+     past the running sum's. [sized r] is the threads the axis [r] takes, its
+     size unless a pad grows it. *)
   let check_workgroup ?(sized = size) k amt sums =
     let threads rs =
       List.fold_left
@@ -622,7 +614,7 @@ module Scheduler = struct
 
   (* Rewriting *)
 
-  let convert_loop_to_global k =
+  let convert_weak_to_global k =
     if k.ren.has_local then begin
       let red = reduce_ranges k in
       let weak =
@@ -638,8 +630,8 @@ module Scheduler = struct
             else [])
           (src k.ast)
       in
-      (* exclude any output ranges from global that don't appear in all
-         BUFFERIZE, or that take no threads *)
+      (* exclude any output ranges from global that don't appear in all STAGE,
+         or that take no threads *)
       let globalizable =
         List.fold_left
           (fun ret x -> List.filter (fun r -> mem_ranges r x) ret)
@@ -672,8 +664,8 @@ module Scheduler = struct
            Axis_type.pp (axis_type rng))
     else if not (is_literal (nth rng 0) || known_at_launch rng) then
       (* Lanes and threads share one count of trips, known when the kernel
-         launches: a bound that reads memory or another range, as
-         [j < 4 (i + 1)], is not. *)
+         launches: a bound that reads memory or another range, as [j < 4 (i +
+         1)], is not. *)
       Error
         (strf "the trips of %s are not known at launch: it stays serial"
            (Render.render rng))
@@ -740,8 +732,8 @@ module Scheduler = struct
      for a multiple [d] of [dim]. A tile of [r]'s values then reads one value of
      [u], as an operand reads the axis the core's other operand runs along:
 
-       row     0 .. 15 | 16 .. 31 | ...     rows   x[row]           M
-       block       0   |     1    |          weight W[owner[row / 16]]
+     row 0 .. 15 | 16 .. 31 | ... rows x[row] M block 0 | 1 | weight W[owner[row
+     / 16]]
 
      with [dim] 16 the core takes 16 rows of [x] against one block's matrix. *)
   let in_tiles u r dim =
@@ -799,8 +791,8 @@ module Scheduler = struct
                 "don't upcast more than 16"
           end;
           let groups = target = Local && is_reduce in
-          (* A group's threads meet at barriers, which threads running a loop
-             of a different count of trips would not all reach. *)
+          (* A group's threads meet at barriers, which threads running a loop of
+             a different count of trips would not all reach. *)
           if groups then
             check
               (List.is_empty (read_by_bounds k))
@@ -815,9 +807,9 @@ module Scheduler = struct
           end;
           if groups then begin
             let red = reduce_ranges k in
-            (* An enclosing reduce runs its iterations in turn, each storing
-               and reading the shared buffer between barriers; an unrolled one
-               would need a buffer per lane. *)
+            (* An enclosing reduce runs its iterations in turn, each storing and
+               reading the shared buffer between barriers; an unrolled one would
+               need a buffer per lane. *)
             check
               (not
                  (List.exists
@@ -836,7 +828,7 @@ module Scheduler = struct
             shared;
           [ replaced; new_rng ]
       | Tc { axis; tc_select; tc_opt; use_tc } -> (
-          check (k.applied_opts = []) "tensor core opts must be first";
+          check (applied_opts k = []) "tensor core opts must be first";
           check
             (List.is_empty (read_by_bounds k))
             "tensor cores need loops whose bounds read no axis";
@@ -869,8 +861,8 @@ module Scheduler = struct
           check
             Bigint.(gt sz (floordiv new_sz (of_int 4)))
             "pad adds more than quadruple the work";
-          (* A local axis padded runs more threads, and a group's more
-             partials and buffers. *)
+          (* A local axis padded runs more threads, and a group's more partials
+             and buffers. *)
           if axis_type rng = Local then begin
             let sized r = if r == rng then new_sz else size r in
             check_workgroup ~sized k Bigint.one (closers k rng);
@@ -888,15 +880,14 @@ module Scheduler = struct
           in
           (* On the host, where no reduce sums the padded range, a load reads
              its padded steps at the range's last real index instead of under
-             the gate (D502): the values reach only padded outputs, whose
-             stores {!pad_effect} gates, and a gated load is a select of each
-             lane in every step of the reduce around it, about a third of a
-             padded product's time. A load of an index a store writes keeps
-             the gate. So does every load where a reduce sums the range,
-             which selects its factors under the gate already (D490), or a
-             loop's bound reads it, and a load whose index an effect is
-             ordered into: the substitution would rebuild the loop or the
-             effect. *)
+             the gate (D502): the values reach only padded outputs, whose stores
+             {!pad_effect} gates, and a gated load is a select of each lane in
+             every step of the reduce around it, about a third of a padded
+             product's time. A load of an index a store writes keeps the gate.
+             So does every load where a reduce sums the range, which selects its
+             factors under the gate already (D490), or a loop's bound reads it,
+             and a load whose index an effect is ordered into: the substitution
+             would rebuild the loop or the effect. *)
           let stores =
             List.filter_map
               (fun u ->
@@ -935,14 +926,14 @@ module Scheduler = struct
               [ (b, clamp b) ]
             else [ (b, gate b) ]
           in
-          (* The padded steps are no-ops: an indexed store's index and a
-             loop's back edge are gated; any other effect but a barrier cannot
-             be gated. *)
+          (* The padded steps are no-ops: an indexed store's index and a loop's
+             back edge are gated; any other effect but a barrier cannot be
+             gated. *)
           let pad_effect u =
             if not (mem_ranges rng u) then []
             else
               match (op u, src u) with
-              | Op.Store, (i :: rest) when op i = Op.Index ->
+              | Op.Store, i :: rest when op i = Op.Index ->
                   [ (u, replace u ~src:(gate i :: rest)) ]
               | Op.Backedge, [ x; loop; cond ] ->
                   [ (u, replace u ~src:[ x; loop; O.(valid_ land cond) ]) ]
@@ -1009,7 +1000,12 @@ module Scheduler = struct
               [ (rng, renamed rng altrng); (altrng, renamed altrng rng) ];
           []
     in
-    if append_opt then k.applied_opts <- k.applied_opts @ [ opt ];
+    if append_opt then begin
+      let i = info k.ast in
+      k.ast <-
+        replace k.ast
+          ~arg:(Kernel { i with applied_opts = i.applied_opts @ [ opt ] })
+    end;
     ret
 
   and apply_tc_opt k use_tc axis tc_select opt_level =
@@ -1050,9 +1046,9 @@ module Scheduler = struct
              (Nodes.to_list (ranges a)))
       in
       let red_ranges = by_id_desc (List.tl (src reduceop)) in
-      (* pick ranges: the core's A runs along M and its B along N, tc.dims
-         being (N, M, K). Either operand may be A: in0 first, as tinygrad
-         takes it, then in1, whose ranges then run along M. *)
+      (* pick ranges: the core's A runs along M and its B along N, tc.dims being
+         (N, M, K). Either operand may be A: in0 first, as tinygrad takes it,
+         then in1, whose ranges then run along M. *)
       let roles swapped a b =
         let a_ranges = only a b m_dim and b_ranges = only b a n_dim in
         if Setting.value Setting.debug >= 3 then begin
@@ -1106,8 +1102,8 @@ module Scheduler = struct
               then begin
                 if opt_level < 2 then
                   raise_notrace (Refused "tc padding requires opt_level >= 2");
-                (* PADTO might fail, and an extent of one trip is no axis
-                   to pad *)
+                (* PADTO might fail, and an extent of one trip is no axis to
+                   pad *)
                 let axis =
                   match List.find_index (fun r -> r == a) (rngs k) with
                   | Some axis -> axis
@@ -1169,7 +1165,8 @@ module Scheduler = struct
        one value over a tile: its reads of the other's bits, which stay below
        the tile, are read at 0. A reads no N bit, and B no M bit. *)
     let own bit x =
-      substitute ~calls:Skip ~pass:Fixed_point (Option.get (Tc.factor tc x))
+      substitute ~calls:Skip ~pass:Fixed_point
+        (Option.get (Tc.factor tc x))
         (List.filter_map
            (fun (c, r) ->
              if bit c then Some (r, const ~dtype:(dtype r) (`Int Bigint.zero))
@@ -1273,12 +1270,11 @@ module Scheduler = struct
     replace k.ast
       ~arg:
         (Kernel
-           (kernel_info ~name ~applied_opts:k.applied_opts ~optimized:true ()))
+           (kernel_info ~name ~applied_opts:(applied_opts k) ~optimized:true ()))
 end
 
-(* Whether a loop of [ast], or of a body it calls, runs as many trips as
-   memory holds, as [j < x[i]]: its time depends on data a search does not
-   have. *)
+(* Whether a loop of [ast], or of a body it calls, runs as many trips as memory
+   holds, as [j < x[i]]: its time depends on data a search does not have. *)
 let bound_by_memory ast =
   List.exists
     (fun u -> op u = Op.Range && bound_loads u)
@@ -1306,15 +1302,15 @@ let threads_fixed ast = List.exists fixes_threads (toposort ~calls:Enter ast)
 
    A weak range is its builder's promise that two points of the kernel whose
    values of it differ never meet at a cell of global or workgroup memory that
-   one of them writes ({!Ops.Axis_type.Weak}). A store breaks it where it can
-   be counted: it names fewer cells than it has points along a set of its weak
+   one of them writes ({!Ops.Axis_type.Weak}). A store breaks it where it can be
+   counted: it names fewer cells than it has points along a set of its weak
    ranges, the other ranges fixed, and neither its validity nor its gate reads
-   the set, so two of those points write one cell. The sets are each weak
-   range alone and all of them together: [C[r + s]] names 7 cells for 16
-   points of [r] and [s], 4 for 4 of each. Only a range whose bound is a
-   constant or a variable is counted: the greatest value of another bound, as
-   [j < i + 1] or [j < n (4 - n)], need not be reached, so its size need not
-   count points. A range whose trips are not known at launch stays serial
+   the set, so two of those points write one cell. The sets are each weak range
+   alone and all of them together: [C[r + s]] names 7 cells for 16 points of [r]
+   and [s], 4 for 4 of each. Only a range whose bound is a constant or a
+   variable is counted: the greatest value of another bound, as [j < i + 1] or
+   [j < n (4 - n)], need not be reached, so its size need not count points. A
+   range whose trips are not known at launch stays serial
    ([Scheduler.split_size]). *)
 
 (* The constant factor of [t], if it is [c * x]: its values are multiples of
@@ -1333,9 +1329,9 @@ let factor t =
   | _ -> Bigint.one
 
 (* The cells the offset [o] names along the ranges [set], the others fixed: at
-   most the multiples of [g] between the least and the greatest sum of its
-   terms that read [set], [g] the greatest common divisor of their constant
-   factors. [C[16 (r // 8)]] names 2 cells, not 17. *)
+   most the multiples of [g] between the least and the greatest sum of its terms
+   that read [set], [g] the greatest common divisor of their constant factors.
+   [C[16 (r // 8)]] names 2 cells, not 17. *)
 let cells set o =
   let reads u = List.exists (fun r -> mem_ranges r u) set in
   let rec sum ((lo, hi, g) as acc) t =
@@ -1353,9 +1349,9 @@ let cells set o =
 let weak_store st =
   let idx = nth st 0 in
   let space = addrspace (buf_uop (nth idx 0)) in
-  (* A bound that is a constant or a variable reaches its greatest value at
-     some launch, every such bound at one launch: then the product of the
-     ranges' sizes counts points that one launch runs. *)
+  (* A bound that is a constant or a variable reaches its greatest value at some
+     launch, every such bound at one launch: then the product of the ranges'
+     sizes counts points that one launch runs. *)
   let exact r =
     let b = without_after (nth r 0) in
     is_literal b
@@ -1416,16 +1412,16 @@ let refute_weak k =
     (Scheduler.slice k)
 
 let apply_opts ?beam ~hand_coded ast ren =
-  let info = match arg ast with Kernel i -> Some i | _ -> None in
-  if Option.exists (fun (i : kernel_info) -> i.optimized) info then ast
+  let info = info ast in
+  if info.optimized then ast
   else
     let k = Scheduler.v ast ren in
     refute_weak k;
-    Scheduler.convert_loop_to_global k;
+    Scheduler.convert_weak_to_global k;
     let fixed = lazy (threads_fixed ast) in
     let k =
       match (info, beam) with
-      | Some { opts_to_apply = Some opts; _ }, _ ->
+      | { opts_to_apply = Some opts; _ }, _ ->
           let apply o =
             match Scheduler.apply_opt k o with
             | Ok _ -> ()
@@ -1435,13 +1431,10 @@ let apply_opts ?beam ~hand_coded ast ren =
           k
       (* A row kernel takes its row layout, which no search would find: rangeify
          computed its rows where they are read for that layout. *)
-      | Some { row = true; applied_opts = []; _ }, _ -> hand_coded k
-      | _, Some search
-        when not (bound_by_memory ast || Lazy.force fixed) ->
+      | { row = true; applied_opts = []; _ }, _ -> hand_coded k
+      | _, Some search when not (bound_by_memory ast || Lazy.force fixed) ->
           search k
-      | _
-        when (not (Setting.value Setting.noopt))
-             && match info with Some i -> i.applied_opts = [] | None -> true ->
+      | _ when (not (Setting.value Setting.noopt)) && info.applied_opts = [] ->
           (* NOTE: hand_coded_optimizations doesn't support multiblock opts
              yet *)
           (* A kernel staging to workgroup memory keeps its layout; a stage
@@ -1459,7 +1452,5 @@ let apply_opts ?beam ~hand_coded ast ren =
           else hand_coded k
       | _ -> k
     in
-    let name_override =
-      match info with Some i when i.name <> "test" -> Some i.name | _ -> None
-    in
+    let name_override = if info.name <> "test" then Some info.name else None in
     Scheduler.get_optimized_ast ?name_override k

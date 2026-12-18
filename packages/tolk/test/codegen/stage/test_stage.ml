@@ -82,7 +82,7 @@ let optimised ?(staged = true) k r =
     Setting.[ B (stage, staged); B (tc_opt, 2) ]
     (fun () ->
       let s = Postrange.Scheduler.v k r in
-      Postrange.Scheduler.convert_loop_to_global s;
+      Postrange.Scheduler.convert_weak_to_global s;
       Postrange.Scheduler.applied_opts (Heuristic.hand_coded_optimizations s))
 
 let chosen ~staged p r = optimised ~staged (kernel p) r
@@ -152,7 +152,7 @@ let sm89 ?(sync = false) () =
 let planned ?(sync = false) k =
   let r = sm89 ~sync () in
   let s = Postrange.Scheduler.v k r in
-  Postrange.Scheduler.convert_loop_to_global s;
+  Postrange.Scheduler.convert_weak_to_global s;
   let o =
     Setting.context
       [ Setting.B (Setting.stage, true) ]
@@ -1360,7 +1360,7 @@ let[@inline never] [@local never] over_nested_loops () =
       Setting.[ B (stage, true) ]
       (fun () ->
         let s = K.v (heads_kernel nest) r in
-        K.convert_loop_to_global s;
+        K.convert_weak_to_global s;
         Heuristic.hand_coded_optimizations s)
   in
   (* The sum's loops of more than one trip: [g]'s and the core's. *)
@@ -3076,7 +3076,7 @@ let host_file (count, bytes) =
 (* The optimisations the hand-coded rules choose for [p] on [r]. *)
 let decoded_opts ?codes p r =
   let s = Postrange.Scheduler.v (decoded_kernel ?codes p) r in
-  Postrange.Scheduler.convert_loop_to_global s;
+  Postrange.Scheduler.convert_weak_to_global s;
   Postrange.Scheduler.applied_opts (Heuristic.hand_coded_optimizations s)
 
 let staged_program ?codes ~staged p r =
@@ -3166,7 +3166,7 @@ let rows_pad p r =
 let tile_lanes p r =
   let module S = Postrange.Scheduler in
   let s = S.v (decoded_kernel p) r in
-  S.convert_loop_to_global s;
+  S.convert_weak_to_global s;
   let s = Heuristic.hand_coded_optimizations s in
   List.fold_left
     (fun n a ->
@@ -3333,7 +3333,7 @@ let sums_program ~staged p depths r =
       Setting.[ B (stage, true) ]
       (fun () ->
         let s = Postrange.Scheduler.v (decoded_sums p depths) r in
-        Postrange.Scheduler.convert_loop_to_global s;
+        Postrange.Scheduler.convert_weak_to_global s;
         Postrange.Scheduler.applied_opts (Heuristic.hand_coded_optimizations s))
   in
   Setting.context

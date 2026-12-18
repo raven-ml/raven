@@ -82,7 +82,7 @@ let optimize c =
 (* The scheduler apply_opts optimises: its weak output axes made global. *)
 let scheduler c =
   let k = K.v (kernel c.kernel) (renderer c.renderer) in
-  K.convert_loop_to_global k;
+  K.convert_weak_to_global k;
   k
 
 let axis_type = Testable.make ~pp:Ops.Axis_type.pp ~equal:Ops.Axis_type.equal
@@ -241,6 +241,18 @@ let schedulers =
       test "v reads the optimisations its kernel's argument lists" (fun () ->
           let k = K.v (Golden.sink "matmul_0.golden") (renderer "metal") in
           equal (list Kernel_opts.opt) [ split 1 32 Local ] (K.applied_opts k));
+      test "v gives a sink without a kernel's argument the default one"
+        (fun () ->
+          let ast = K.ast (sum_rows_64 ()) in
+          let k = K.v (Ops.replace ast ~arg:No_arg) (renderer "cpu") in
+          equal Uops.uop
+            (Ops.replace ast ~arg:(Kernel (Ops.kernel_info ())))
+            (K.ast k));
+      test "ast's argument lists the optimisations applied" (fun () ->
+          let k = sum_rows_64 () in
+          ignore (apply k upcast_4);
+          equal (list Kernel_opts.opt) [ upcast_4 ]
+            (info (K.ast k)).applied_opts);
       test "an optimisation applied to a copy leaves the original as it was"
         (fun () ->
           let k = sum_rows_64 () in
@@ -334,7 +346,7 @@ let colors =
               let k =
                 K.v (kernel (cell "kernel")) (renderer (cell "renderer"))
               in
-              K.convert_loop_to_global k;
+              K.convert_weak_to_global k;
               List.iter
                 (fun o -> ignore (apply k o))
                 (Kernel_opts.opts_of_cell (cell "opts"));
@@ -635,11 +647,11 @@ let called_axes =
           equal (list Uops.uop) [ n ]
             (K.unread_by_opaque (K.v ast (renderer "cuda"))));
       opaque_cases
-        "convert_loop_to_global gives workgroups only to an axis its sources \
+        "convert_weak_to_global gives workgroups only to an axis its sources \
          read" (fun o ->
           let _, _, ast = called_rows o in
           let k = K.v ast (renderer "cuda") in
-          K.convert_loop_to_global k;
+          K.convert_weak_to_global k;
           equal (list axis_type) [ Global; Weak ] (K.axis_types k));
       opaque_cases
         "apply_opt refuses a local split of an axis its sources do not read"
@@ -768,11 +780,11 @@ let rewriting =
     ]
 
 let converting =
-  test "convert_loop_to_global leaves a kernel for a renderer without locals"
+  test "convert_weak_to_global leaves a kernel for a renderer without locals"
     (fun () ->
       let k = sum_rows_64 () in
       let ast = K.ast k in
-      K.convert_loop_to_global k;
+      K.convert_weak_to_global k;
       equal Uops.uop ast (K.ast k))
 
 (* Splitting *)
@@ -1281,14 +1293,14 @@ let workgroups =
         (List.concat_map on_targets workgroup_cases)
         (fun (_, ast, steps, t, outcome) ->
           let k = K.v ast (target_renderer t) in
-          K.convert_loop_to_global k;
+          K.convert_weak_to_global k;
           equal (option (pair int string)) outcome (stepped k steps));
       test "apply_opt refuses a pad of a group's axis past the shared memory"
         (fun () ->
           (* A group of 8 float32 threads takes 32 bytes of the renderer's 64,
              padded to 24 threads 96. *)
           let k = K.v (reduction 4096) (renderer "small_shared") in
-          K.convert_loop_to_global k;
+          K.convert_weak_to_global k;
           let reason = "exceeds maximum shared memory size" in
           let cut (i, msg) =
             let n = min (String.length reason) (String.length msg) in
@@ -1304,7 +1316,7 @@ let workgroups =
           (* Four buffers of 256 float32 values, 4096 bytes; counted in each of
              the output axis's lanes, 65536. *)
           let k = K.v (row_maxima ~maxima:4 4 4096) (target_renderer sm_89) in
-          K.convert_loop_to_global k;
+          K.convert_weak_to_global k;
           ignore (apply k (split 1 16 Upcast));
           ignore (apply k (grouped 256 k));
           let local u =
@@ -1317,7 +1329,7 @@ let workgroups =
           (* 256 threads of a maximum that reads 16 lanes and 4 threads of the
              rows: 256 by 64 float32 values. *)
           let k = K.v (row_maxima ~maxima:1 64 4096) (target_renderer sm_89) in
-          K.convert_loop_to_global k;
+          K.convert_weak_to_global k;
           let reason = "exceeds maximum shared memory size: needs 65536" in
           let cut (i, msg) =
             ( i,
@@ -1336,7 +1348,7 @@ let workgroups =
           (* 256 threads of a maximum that reads 16 lanes of the output axis:
              16384 bytes, and 65536 once the sum's 4 are unrolled. *)
           let k = K.v (maxima_in_sum 4 16 4 256) (target_renderer sm_89) in
-          K.convert_loop_to_global k;
+          K.convert_weak_to_global k;
           let reason = "exceeds maximum shared memory size: needs 65536" in
           let cut (i, msg) =
             ( i,
@@ -1486,7 +1498,7 @@ let fuzzed_program =
 
 let fuzz (name, ren, opts) =
   let k = K.v (kernel name) (renderer ren) in
-  K.convert_loop_to_global k;
+  K.convert_weak_to_global k;
   List.iter
     (fun o ->
       let ast = K.ast k and applied = K.applied_opts k in
@@ -1567,7 +1579,7 @@ let split_targets =
       test "a split to a global axis numbers it after every other axis"
         (fun () ->
           let k = K.v (kernel "sum_rows_64") (renderer "cuda") in
-          K.convert_loop_to_global k;
+          K.convert_weak_to_global k;
           let g = List.hd (K.axes_of ~reduce:false k [ Global ]) in
           let others = List.map Ops.axis_id (K.rngs k) in
           let made =

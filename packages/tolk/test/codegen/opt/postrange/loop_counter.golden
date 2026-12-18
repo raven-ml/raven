@@ -14,7 +14,7 @@
 13 Ops.AFTER dtypes.i32 [8, 12]
 14 Ops.INDEX dtypes.i32 [13, 9]
 15 Ops.NOOP dtypes.void []
-16 Ops.RANGE dtypes.void [15] (AxisType.WEAK, 1)
+16 Ops.RANGE dtypes.void [15] (AxisType.LOOP, 1)
 17 Ops.AFTER dtypes.i32 [13, 16]
 18 Ops.INDEX dtypes.i32 [17, 9]
 19 Ops.ADD dtypes.i32 [18, 6]

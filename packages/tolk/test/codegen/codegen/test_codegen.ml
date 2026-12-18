@@ -1769,7 +1769,7 @@ let completes_linearize =
    scheduler of its prepared kernel with [upcast4] applied. *)
 let optimised_by_hand k ren =
   let s = Postrange.Scheduler.v (Codegen.prepared k) ren in
-  Postrange.Scheduler.convert_loop_to_global s;
+  Postrange.Scheduler.convert_weak_to_global s;
   ignore (Result.get_ok (Postrange.Scheduler.apply_opt s upcast4));
   Postrange.Scheduler.get_optimized_ast s
 
@@ -3943,7 +3943,7 @@ let on_gpu kind =
 let on_a_core (d, r) k inputs =
   let opts =
     let s = Postrange.Scheduler.v (k ?opts_to_apply:None ()) r in
-    Postrange.Scheduler.convert_loop_to_global s;
+    Postrange.Scheduler.convert_weak_to_global s;
     Postrange.Scheduler.applied_opts (Heuristic.hand_coded_optimizations s)
   in
   let prg = compiled_for r (k ?opts_to_apply:(Some opts) ()) in
@@ -4096,7 +4096,7 @@ let codes_on device dt =
   let unrolled =
     let module S = Postrange.Scheduler in
     let s = S.v (k ()) r in
-    S.convert_loop_to_global s;
+    S.convert_weak_to_global s;
     let opts = S.applied_opts (Heuristic.hand_coded_optimizations s) in
     let s = S.copy s in
     List.filter_map
@@ -4528,7 +4528,7 @@ let fixed_threads =
    lowering optimises: [k] prepared, its weak output axes made global. *)
 let heuristic_of k ren =
   let s = Postrange.Scheduler.v (Codegen.prepared k) ren in
-  Postrange.Scheduler.convert_loop_to_global s;
+  Postrange.Scheduler.convert_weak_to_global s;
   Postrange.Scheduler.applied_opts (Heuristic.hand_coded_optimizations s)
 
 let applied u = (kernel_info u).applied_opts
