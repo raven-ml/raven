@@ -364,6 +364,7 @@ let log_reading s pairs =
     | None -> ());
     let time = Unix.gettimeofday () in
     Mutex.protect s.mutex @@ fun () ->
+    ensure_open "sample" s;
     List.iter
       (fun (k, _) ->
         if Smap.find_opt k s.kinds = Some `Metric then
@@ -510,8 +511,7 @@ let finish_with ~waiting ~status s =
           (* Closing releases the lock. *)
           try Unix.close s.fd with Unix.Unix_error _ -> ())
       @@ fun () ->
-      if s.sync_failed then
-        failwith (Printf.sprintf "Session.finish: a sync of run %s failed" s.id);
+      ensure_open "finish" s;
       append s (Record.End status);
       sync_locked s;
       let keys =
