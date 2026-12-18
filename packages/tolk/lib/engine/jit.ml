@@ -45,19 +45,19 @@ let jit_lower ?beam ?search ~targets ~held_bufs ~inputs ~input_vars
       (Ops.toposort ~calls:Skip linear)
   in
   let linear = Ops.substitute ~calls:Skip ~pass:Once linear unbound in
-  let linear = Memory.memory_plan_rewrite ~held_bufs linear in
   (* The buffers left unheld hold only what one run computes: they become
-     storage of the program, allocated where it is linked. *)
+     storage of the program, which is planned, and allocated where the program
+     is linked. *)
   let scratch =
     List.filter_map
       (fun u ->
         if Ops.op u = Op.Buffer && not (List.memq u held_bufs) then
-          let n = Shape.max_numel u in
-          Some (u, Shape.alloc ?device:(Ops.device u) [ Int n ] (Ops.dtype u))
+          Some (u, Ops.replace ~op:Op.Alloc u)
         else None)
       (Ops.toposort ~calls:Skip linear)
   in
   let linear = Ops.substitute ~calls:Skip ~pass:Once linear scratch in
+  let linear = Memory.memory_plan_rewrite linear in
   Setting.context (bindings ?beam ()) (fun () ->
       Compile.compile_linear ?search ~targets linear)
 

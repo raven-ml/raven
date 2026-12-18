@@ -44,12 +44,12 @@
 43 Ops.END dtypes.void [42, 19, 15, 11, 7, 3, 5]
 44 Ops.SINK dtypes.void [43] KernelInfo()
 45 Ops.CONST dtypes.weakint [] 512
-46 Ops.BUFFER dtypes.i8 [45] ParamArg(slot=54, dtype=dtypes.i8, device="CPU")
+46 Ops.ALLOC dtypes.i8 [45] ParamArg(slot=55, dtype=dtypes.i8, device="CPU")
 47 Ops.CONST dtypes.weakint [] 0
 48 Ops.CONST dtypes.weakint [] 256
 49 Ops.SHRINK dtypes.i8 [46, 47, 48]
 50 Ops.BITCAST dtypes.f32 [49] dtypes.f32
-51 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
+51 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
 52 Ops.CALL dtypes.void [44, 50, 51] CallInfo()
 53 Ops.CMPLT dtypes.bool [5, 24]
 54 Ops.ADD dtypes.weakint [9, 4]
@@ -245,7 +245,7 @@
 244 Ops.END dtypes.void [243, 19, 15, 11, 7, 3, 5]
 245 Ops.SINK dtypes.void [244] KernelInfo()
 246 Ops.CALL dtypes.void [245, 50, 72] CallInfo()
-247 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
+247 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
 248 Ops.CALL dtypes.void [70, 247, 50] CallInfo()
 249 Ops.LINEAR dtypes.void [52, 73, 97, 109, 110, 136, 152, 109, 110, 176, 191, 192, 193, 73, 215, 229, 191, 192, 193, 73, 246, 229, 191, 192, 193, 248]
 

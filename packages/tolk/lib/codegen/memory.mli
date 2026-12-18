@@ -12,15 +12,15 @@
     lifetimes do not overlap at shared addresses of a few large buffers, the
     arenas, so the schedule needs less memory. *)
 
-val memory_plan_rewrite : ?held_bufs:Ops.t list -> Ops.t -> Ops.t
-(** [memory_plan_rewrite ~held_bufs linear] is the schedule [linear],
-    an {!Op.Linear} of calls run in order, with its buffers placed in arenas.
+val memory_plan_rewrite : Ops.t -> Ops.t
+(** [memory_plan_rewrite linear] is the schedule [linear], an {!Op.Linear} of
+    calls run in order, with the buffers it allocates placed in arenas.
 
-    A buffer is planned unless it is among [held_bufs] (default [[]]), whose
-    contents outlive the schedule, or lives on a disk. A call takes the buffers
-    of its arguments, an argument passing itself if it is a buffer and the
-    buffers it views if it is a view ({!Op.Shrink}, {!Op.Bitcast},
-    {!Op.After}). A buffer lives from the first call that takes it to the
+    The buffers planned are the allocations ({!Op.Alloc}) that the calls of
+    [linear] take, on a device that is no disk. Any other storage, a buffer
+    ({!Op.Buffer}) or a parameter, is held by whoever made it and stays. A call
+    takes the storage that its arguments are or view ({!Ops.storage_base}). A
+    buffer lives from the first call that takes it to the
     last, the calls of a loop around calls ({!Op.End} or {!Op.Backedge}) in
     the order of one trip. A buffer that only the calls of one loop take, as
     call-local storage of the loop's call is, lives within a trip, and the
@@ -41,7 +41,7 @@ val memory_plan_rewrite : ?held_bufs:Ops.t list -> Ops.t -> Ops.t
     devices the executor orders work by allocation: where a device whose work
     the host runs reuses bytes a GPU's copy touched, its work, and the run
     that submits it, wait for the GPU's earlier work. The arena is an
-    {!Op.Buffer} of {!Dtype.Int8} as large as its placed buffers reach. A
+    allocation of {!Dtype.Int8} as large as its placed buffers reach. A
     buffer's size and phase ({!Ops.type-param_arg}) together are rounded up to
     256 bytes. Buffers are placed largest first, ties in the order they first
     appear: each at the start of the smallest gap that holds it between the
@@ -61,12 +61,6 @@ val memory_plan_rewrite : ?held_bufs:Ops.t list -> Ops.t -> Ops.t
     planned. With {!Setting.debug} at [1] or more, the memory saved is printed
     on standard output. *)
 
-val buffers : Ops.t -> Ops.t list
-(** [buffers si] is the buffers ({!Op.Buffer}) that the entry [si] of a
-    schedule takes as {!memory_plan_rewrite} counts its uses: each that an
-    argument of its calls is or views, a loop's calls' and its back edge's
-    flag included, once each, in order. *)
-
 val bytes : Ops.t -> int
 (** [bytes b] is the bytes the buffer [b] takes of its arena once planned:
     its size and phase, rounded up to 256. *)
@@ -76,5 +70,5 @@ val taken : Ops.t -> Ops.t list
     once, in the order its calls take it: the buffer, call-local storage or
     parameter ({!Op.Buffer}, {!Op.Alloc}, {!Op.Param}) that each argument of its
     calls names or views ({!Ops.storage_base}). A loop around calls takes the
-    storage of each of its calls and its back edge's flag, as
+    storage of each of its calls, and a back edge its flag first, as
     {!memory_plan_rewrite} counts a buffer's uses. *)

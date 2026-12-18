@@ -202,8 +202,8 @@ val create_linear_with_vars :
       replaced. One schedule serves every numbering of a body ({!numbered}):
       each call gets it back in its own ranges and storage, binding its own
       variables;
-    + the schedule's parameters are bound to the call's arguments, and each
-      call-local storage to a new buffer on its device. A kernel reads a
+    + the schedule's parameters are bound to the call's arguments, and each call
+      allocates its call-local storage anew, on its device. A kernel reads a
       variable by its name, a run binding it, except where [big_sink] binds
       variables of that name to several values: each kernel that reads one
       then takes it as a nameless parameter, its own call passing the bound
@@ -247,16 +247,16 @@ val create_linear_with_vars :
       ({!Axis_type.Loop}), have constant sizes and whose storage lies on one
       device that is no disk. Limits of the target
       ({!Compile.lower_and_compile}) split a launch after;
-    + unless [capturing] (default [false]), the schedule's buffers are placed in
-      arenas ({!Memory.memory_plan_rewrite}), except those the call's arguments
-      name or view, whose contents outlive the schedule. A jit capturing the schedule
-      plans it with the schedules it captures along with it.
+    + unless [capturing] (default [false]), the storage the schedule allocates
+      is placed in arenas ({!Memory.memory_plan_rewrite}). A jit capturing the
+      schedule plans it with the schedules it captures along with it;
+    + each allocation left, an arena or storage no plan placed, becomes a new
+      buffer.
 
     [held] is the storage the schedule is given, whose contents outlive it,
     which its order counts at no step and the launches leave out of what they
-    weigh: by default the buffers the call's arguments name, as the schedule's
-    own plan holds them. A capturer that plans other buffers itself passes those
-    it holds.
+    weigh: by default the buffers the call's arguments name or view. A capturer
+    that plans other buffers itself passes those it holds.
 
     With the setting {!Setting.spec} at [1] or more, [big_sink] and each body
     are checked against {!Spec.tensor}. With {!Setting.debug} at [1] or more,

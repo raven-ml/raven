@@ -882,16 +882,24 @@ let pm_flatten_linear = Pattern_matcher.v (fun () -> [ flatten_linear () ])
 
 (* Parameters and call-local storage *)
 
-let create_new_buffer args b =
+(* The call-local storage [b] in a slot of its own, on its device or else the
+   first that [args] are on. *)
+let fresh_storage args b =
   let device =
-    match device b with
+    match List.find_map device (b :: args) with
     | Some d -> d
-    | None -> (
-        match List.find_map device args with
-        | Some d -> d
-        | None -> invalid_arg "call-local storage needs a device")
+    | None -> invalid_arg "call-local storage needs a device"
   in
-  new_buffer device (max_numel b) (dtype b)
+  let p = param_arg_of b in
+  replace b ~arg:(Param { p with slot = unique_num (); device = Some device })
+
+(* [linear] with the storage it allocates bound to new buffers. *)
+let map_back linear =
+  let allocs =
+    List.filter (fun u -> op u = Op.Alloc) (toposort ~calls:Skip linear)
+  in
+  substitute ~calls:Skip ~pass:Once linear
+    (List.map (fun b -> (b, replace b ~op:Op.Buffer)) allocs)
 
 let pm_post_sched_cache =
   Pattern_matcher.v
@@ -901,9 +909,9 @@ let pm_post_sched_cache =
       rule_ctx (Upat.op Op.Param ~name:"x") (fun args m ->
           let slot = (param_arg_of (m "x")).slot in
           if slot >= 0 then Some (List.nth args slot) else None);
-      (* Call-local storage is bound to new buffers for this invocation. *)
-      rule_ctx (Upat.op Op.Alloc ~name:"b") (fun ctx m ->
-          Some (create_new_buffer ctx (m "b")));
+      (* Every call of a body makes storage of its own. *)
+      rule_ctx (Upat.op Op.Alloc ~name:"b") (fun args m ->
+          Some (fresh_storage args (m "b")));
     ])
 
 (* A kernel's scalar parameters that its scope binds to values, such as a loop's
@@ -2027,6 +2035,9 @@ let interferes a b =
 let storage_taken e =
   List.filter (fun b -> addrspace b <> Some Dtype.Alu) (Memory.taken e)
 
+(* The storage of an entry that a plan may place: a parameter is its caller's. *)
+let buffers_taken e = List.filter (fun b -> op b <> Op.Param) (Memory.taken e)
+
 (* A kernel call's arguments as accesses; any other entry, a copy or a loop,
    writes its storage whole, a loop being one entry. *)
 let accesses e =
@@ -2131,7 +2142,7 @@ let loops e = is_loop e && op (nth e 0) = Op.Linear
    at, and each device's lane. *)
 let own_storage ~fixed entries =
   let n = Array.length entries in
-  let taken = Array.map Memory.buffers entries in
+  let taken = Array.map buffers_taken entries in
   let takers = Tbl.create n in
   Array.iteri
     (fun i bs ->
@@ -2398,7 +2409,7 @@ let launched_entries ~facts ~held ?fixed entries =
    a loop's body, is the storage whose life the body does not decide. *)
 let rec launch_linear ~facts ~held ?fixed linear =
   let es = Array.of_list (src linear) in
-  let taken = Array.map Memory.buffers es in
+  let taken = Array.map buffers_taken es in
   let count = Tbl.create 16 in
   Array.iter
     (List.iter (fun b ->
@@ -2466,15 +2477,15 @@ let own_call big_sink = transform_to_call (Prepare.sequence big_sink)
 let create_linear_with_vars ?(capturing = false) ?held ~cores big_sink =
   let several = bound_several big_sink in
   let big_sink = transform_to_call (Prepare.sequence big_sink) in
-  (* The storage the call is given, passed or viewed, outlives it. *)
-  let held_bufs =
-    List.filter_map
-      (fun a ->
-        let b = storage_base a in
-        if op b = Op.Buffer then Some b else None)
-      (List.tl (src big_sink))
+  (* The buffers the call is given, passed or viewed, outlive it. *)
+  let held =
+    match held with
+    | Some held -> held
+    | None ->
+        List.filter
+          (fun b -> op b = Op.Buffer)
+          (List.map storage_base (List.tl (src big_sink)))
   in
-  let held = Option.value held ~default:held_bufs in
   (* The call's sources are the values to realize. *)
   let linear_call = schedule_own ~cores ~held big_sink in
   (* The linear call is resolved recursively, and its storage allocated. *)
@@ -2528,5 +2539,7 @@ let create_linear_with_vars ?(capturing = false) ?held ~cores big_sink =
       []
       (List.tl (src big_sink))
   in
-  if capturing then (linear, var_vals)
-  else (Memory.memory_plan_rewrite ~held_bufs linear, var_vals)
+  let linear =
+    if capturing then linear else Memory.memory_plan_rewrite linear
+  in
+  (map_back linear, var_vals)

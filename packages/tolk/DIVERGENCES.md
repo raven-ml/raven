@@ -1256,27 +1256,13 @@ own submissions (D146).
 NV's copy engine signalled the high word of a value too. rig's NV driver
 encodes its own releases (D146).
 
-## D41. The memory plan sees a range's calls and the buffers views reach, holds no copy past its last call, and plans a device's copies with its kernels
+## D41. The memory plan holds no copy past its last call, and plans a device's copies with its kernels
 
-- **tinygrad:** `codegen/memory.py` `memory_plan_rewrite` (each entry's
-  buffers from its sources after the first, through `_collect_bufs`, which
-  passes buffers, `MSELECT` and `MSTACK` only; `buf_hold`, a copy's buffer
-  living `last - first + 1` calls past its last); `schedule/__init__.py@c22edff`
-  `create_linear_with_vars` (holds the buffers among its call's sources).
-- **tolk:** `Memory.viewed`, `Memory.uses` and
-  `Memory.memory_plan_rewrite`'s lifetimes (`call_bufs`, the events) and
-  lanes (`key`); `Schedule.create_linear_with_vars`'s `held_bufs`.
+- **tinygrad:** `codegen/memory.py` `memory_plan_rewrite` (`buf_hold`, a
+  copy's buffer living `last - first + 1` calls past its last; `_key`, a lane
+  for a device's copies and one for its kernels).
+- **tolk:** `Memory.memory_plan_rewrite`'s lifetimes and lanes (`key`).
 - **Differs:**
-  - An `END` of ranges around calls takes the buffers of each call it runs,
-    each call at its place in one trip (D476), and a call takes the buffers its
-    arguments view (`SHRINK`, `BITCAST`, `AFTER`) as well as those they are.
-    tinygrad takes an `END`'s sources after the first, its ranges, so a buffer
-    used inside a range lives only where it is used outside it; it leaves a
-    buffer only views reach unplanned, and one reached both directly and through
-    a view lives only where it is reached directly, so the plan can place it
-    over bytes another buffer still needs. A schedule's call holds the buffers
-    its sources are or view, where tinygrad's holds those they are. No
-    recorded schedule plans a buffer a view reaches.
   - A copy's buffer is free from the call after its last, as a kernel's is,
     where tinygrad holds it as many calls again.
   - Copies and kernels of a device share one lane in every schedule, where
@@ -1285,36 +1271,25 @@ encodes its own releases (D146).
     work reuses bytes a GPU copy touched, the call waits for the GPU. A copy
     lane avoids that case but not host work that writes the lane after a GPU
     copy used it; removing the wait is rig's to do.
-- **Reason:** (b) for ranges and views: `Rune.scan`'s staged loop schedules
-  calls inside a range, whose arguments are views that move with it, of buffers
-  the calls after it read whole; rune's programs over one device store into runs
-  of a buffer through views of it (D184), which left out of the plan would hold
-  their memory for the whole schedule. (c) for the hold: an arena is one rig
-  allocation, and rig orders work that writes an allocation after every use of
-  it by any device (`Rig.section-order`, rule 3, Memory), its device's work by
-  device order (rule 1) and the parts of a submission that share memory (rule
-  2), and `tolk.engine` passes no unordered ref, so a later call that reuses a
-  copy's bytes follows the copy, and the hold only costs memory: tinygrad's
+- **Reason:** (c) for the hold: an arena is one rig allocation, and rig orders
+  work that writes an allocation after every use of it by any device
+  (`Rig.section-order`, rule 3, Memory), its device's work by device order
+  (rule 1) and the parts of a submission that share memory (rule 2), and
+  `tolk.engine` passes no unordered ref, so a later call that reuses a copy's
+  bytes follows the copy, and the hold only costs memory: tinygrad's
   `test_deferred_copy_frees_chain` schedule needs 512 bytes with it and 256
   without. (b) for one lane: the same order makes a copy lane guard nothing on
   one device, and rune's fully sharded steps hold within RFC 0005's bound for a
   schedule linked per run (D173) only with one.
-- **Pinned by:** the Engine suite (`test/engine/tolk_engine`): `link and run ›
-  a planned buffer a range writes is not placed over one it leaves` and `› a
-  buffer a range writes through a view is not placed over another`, each
-  failing without its half; the Memory suite (`test/codegen/memory`):
-  `memory_plan_rewrite › a buffer a call views is planned` and `› a buffer
-  viewed after another's life is not placed over it`, `› a copy's buffer is
-  free from the call after its last` and `› a copy's buffer and a call's of
-  one device share bytes once their lives are apart`, the recorded
-  `copy_chain`, `copies_share`, `random_*` plans, and the props over drawn
-  schedules (`› each device has one arena of bytes`, `› buffers whose lives
-  meet share no byte`); the Jit suite's `jit_lower › arenas › a device's
-  buffers share one arena, a copy's among them` and its recorded
+- **Pinned by:** the Memory suite (`test/codegen/memory`): `memory_plan_rewrite
+  › a copy's buffer is free from the call after its last` and `› a copy's
+  buffer and a call's of one device share bytes once their lives are apart`,
+  the recorded `copy_chain`, `copies_share`, `random_*` plans, and the props
+  over drawn schedules (`› each device has one arena of bytes`, `› buffers
+  whose lives meet share no byte`); the Jit suite's `jit_lower › arenas › a
+  device's buffers share one arena, a copy's among them` and its recorded
   `weights_copy_lowered`, `held_constant_lowered`,
-  `split_multidev_xfer_lowered` and `split_multidev_copy_lowered`; the
-  Schedule suite's recorded `copy_view` schedule, whose copy reads a view of a
-  buffer its call is given.
+  `split_multidev_xfer_lowered` and `split_multidev_copy_lowered`.
 
 ## D42. Withdrawn
 
@@ -1420,7 +1395,10 @@ of the value's type (`Dtype.is_pos_zero`), as `uop/symbolic.py`
   through `Shape.placeholder`;
   `Rangeify.debuf`, which gives them a kernel's parameter;
   `Coalesce.memory_coalescing` (the merge); `Spec.args_fit`, which
-  `Spec.shared` and `Spec.kernel_graph` check a call by.
+  `Spec.shared` and `Spec.kernel_graph` check a call by; `Memory.bytes` and
+  `Memory.memory_plan_rewrite`, which plan storage at its phase, and
+  `Jit.jit_lower` and `Schedule.create_linear_with_vars`, whose scratch keeps
+  it.
 - **Differs:** a parameter or buffer carries a congruence for its start: its
   first element lies `phase` bytes past a multiple of `align`, a power of two
   up to 16, and `phase` is a multiple of its element's size or of `align`,
@@ -1453,6 +1431,9 @@ of the value's type (`Dtype.is_pos_zero`), as `uop/symbolic.py`
     byte when a size is symbolic. A view whose first or last element is padding,
     or whose ends lie farther apart or closer than a run of its size, is never
     made the view, and its stage keeps the boundary.
+  - A buffer takes its phase and its size of its arena (`codegen/memory.py`
+    `memory_plan_rewrite`'s `nbytes`, its size alone), and lies its phase past
+    its place, a multiple of 256 bytes.
   - rune's staged loops give each body parameter the alignment and phase of
     what the call passes it, and rune's programs over several devices give
     each piece of an argument the congruence it holds with the pieces of its
@@ -1495,7 +1476,14 @@ of the value's type (`Dtype.is_pos_zero`), as `uop/symbolic.py`
   `several devices › programs › devices reading pieces of a host value at
   two phases run one program` and `Compiled programs › a view off 16 bytes
   is read in place`; the `Shape` suite's `storage › custom_kernel's
-  placeholders start where their arguments do`; the `Schedule` suite's `calls
+  placeholders start where their arguments do`; the `Memory` suite's
+  `memory_plan_rewrite › an arena is as large as its buffers reach, each its
+  size and phase rounded up to 256 bytes` and `› a planned buffer is its
+  arena's bytes from its phase past its place, viewed as its type`; the `Jit`
+  suite's `jit_lower › phase › scratch keeps its phase in an arena` and `›
+  scratch keeps its phase without the planner`; the `Schedule` suite's
+  `writes over states › the copy of a state keeps the state's phase in an
+  arena` and `› the copy of a state keeps the state's phase unplanned`, `calls
   of views › a kernel reads a view of storage off 16 bytes that it cannot
   take as it is` and `contiguous_mops_to_view › a stage of doubles one past a
   boundary is known to start on 8 bytes`, `› a stage of rows padded apart,
@@ -1589,8 +1577,8 @@ renderer.
     `split_store` renumbers only the ranges of the kernel it makes, and
     `create_schedule` keeps the end around the call, ordered by the call's reads
     and writes. Once the body is scheduled and resolved, the schedule is `LINEAR
-    [END(LINEAR [CALL k1; CALL k2; ...], r)]`, which the memory plan of a range
-    (D41) and `Tolk_engine.run`, a loop of rig's program (D146), run.
+    [END(LINEAR [CALL k1; CALL k2; ...], r)]`, which the memory plan of a loop
+    (D476) and `Tolk_engine.run`, a loop of rig's program (D146), run.
   - The kernel graph spec admits loop ranges, ends of calls over them, and
     views that move with them, whose bounds are constants, loop ranges, and
     weak integer sums and products of them, which a call may also pass as a
@@ -9802,13 +9790,16 @@ D466.
 
 ## D476. A buffer only one loop's calls take lives within a trip
 
-- **tinygrad:** `codegen/memory.py` (`memory_plan_rewrite` takes each
-  entry's buffers, an `END`'s from its sources after the first, so a
-  buffer used only inside a range is not planned there).
-- **tolk:** `Memory.steps` and `Memory.life`, which give
+- **tinygrad:** `codegen/memory.py` `memory_plan_rewrite`, whose lifetimes
+  count entries of the schedule, each a call: no loop holds calls. It would
+  take a loop's sources after the first, its ranges, so storage used inside
+  the loop would live only where it is used outside it.
+- **tolk:** `Memory.uses`, `Memory.steps` and `Memory.life`, which give
   `Memory.memory_plan_rewrite`'s lifetimes.
-- **Differs:** the calls of a loop around calls take steps of their own,
-  in the order of one trip. A buffer that only the calls of one loop take,
+- **Differs:** an `END` or `BACKEDGE` of loop ranges around calls takes the
+  storage of each call it runs, and a back edge first its flag, which it
+  reads before each trip. The calls of a loop take steps of their own, in
+  the order of one trip. A buffer that only the calls of one loop take,
   as call-local storage of the loop's call is, lives from the first of them
   that takes it to the last, so buffers of one trip whose lives do not
   overlap share bytes, and the loop holds its trip's peak for its whole
@@ -9817,26 +9808,27 @@ D466.
   such a buffer that an earlier trip left, a precondition of
   `Memory.memory_plan_rewrite` it does not check: rune passes a loop's
   carries, rows and results as the call's arguments, stored before the
-  loop or read after it. tinygrad's planner sees no buffer used inside a
-  range at all (D41).
-- **Reason:** (b): rune's compiled scans whose step takes a gradient, as
+  loop or read after it.
+- **Reason:** (b): `Rune.scan`'s staged loop schedules calls inside a
+  range, and the calls after it read what they leave. The lives within a
+  trip are for rune's compiled scans whose step takes a gradient, as
   gradient accumulation over chunks of a batch does, and remats inside
   such steps. The gradient of 8 remat'd blocks per chunk, scanned over 2
   chunks of a batch of 256 (width 32, hidden 256, on the host), held
   2,441,344 bytes, the sum of a step's buffers, and holds 360,576.
-- **Pinned by:** the Memory suite (`test/codegen/memory`):
-  `memory_plan_rewrite › buffers only one loop's calls take share bytes
-  within a trip`, `› a buffer a loop's calls and a later call take lives the
-  whole loop`, `› a buffer of a nested loop shares bytes within the outer
-  trip` and `› a back edge's flag lives the whole loop`, and `› places
-  buffers largest first, each at the start of the smallest gap that holds
-  it` and `› buffers whose lives meet share no byte` over drawn schedules,
-  whose calls run in loops nested two deep; the
-  Engine suite's `runs › a run holds its storage whole, no less than its
-  buffers live at once`; rune's `rune remat › memory › a step that takes a
-  gradient plans each trip`, and, for the precondition, rune's scan law
-  `compiled › carries through nested loops, branches and scatters`, which
-  compiles drawn loops against eager.
+- **Pinned by:** the Memory suite (`test/codegen/memory`): `memory_plan_rewrite
+  › buffers only one loop's calls take share bytes within a trip`, `› a buffer
+  a loop's calls and a later call take lives the whole loop`, `› a buffer of a
+  nested loop shares bytes within the outer trip` and `› a back edge's flag
+  lives the whole loop`, and `› places buffers largest first, each at the start
+  of the smallest gap that holds it` and `› buffers whose lives meet share no
+  byte` over drawn schedules, whose calls run in loops nested two deep; the
+  Engine suite's (`test/engine/tolk_engine`) `link and run › a planned buffer a
+  range writes is not placed over one it leaves` and `runs › a run holds its
+  storage whole, no less than its buffers live at once`; rune's `rune remat ›
+  memory › a step that takes a gradient plans each trip`, and, for the
+  precondition, rune's scan law `compiled › carries through nested loops,
+  branches and scatters`, which compiles drawn loops against eager.
 
 ## D477. Buffers are placed largest first, each in the smallest gap that holds it
 

@@ -2982,9 +2982,10 @@ let replays_a_scan =
    on every trip. *)
 let plans_the_buffers_of_a_range ~through_a_view ~loop () =
   let buf n = Ops.new_buffer "CPU" n Float32 in
-  let a = buf 4 and b = buf 4 and z = buf 8 and y = buf 8 in
+  let alloc n = Shape.alloc ~device:"CPU" [ Int n ] Float32 in
+  let a = buf 4 and b = buf 4 and z = alloc 8 and y = alloc 8 in
   let out_z = buf 4 and out_y = buf 4 in
-  let flag = Ops.new_buffer "CPU" 1 Bool in
+  let flag = Shape.alloc ~device:"CPU" [ Int 1 ] Bool in
   let r = Ops.range ~axis_type:Loop (Int 2) [ 7 ] in
   let around c =
     match loop with
@@ -3008,10 +3009,7 @@ let plans_the_buffers_of_a_range ~through_a_view ~loop () =
         ]
   in
   let init, linear = flag_from "CPU" flag linear in
-  let planned =
-    Memory.memory_plan_rewrite ~held_bufs:[ a; b; out_z; out_y; init ] linear
-  in
-  let compiled = compile ~devices planned in
+  let compiled = compile ~devices (Memory.memory_plan_rewrite linear) in
   let zeros () = Run.buffer host Float32 (floats [| 0.; 0.; 0.; 0. |]) in
   let result_z = zeros () and result_y = zeros () in
   let bound =
@@ -3040,8 +3038,9 @@ let set_false =
    place z over it, and the loop runs no trip. *)
 let plans_a_loop_flag () =
   let buf n = Ops.new_buffer "CPU" n Float32 in
-  let a = buf 4 and b = buf 4 and z = buf 4 and out = buf 4 in
-  let flag = Ops.new_buffer "CPU" 1 Bool in
+  let a = buf 4 and b = buf 4 and out = buf 4 in
+  let z = Shape.alloc ~device:"CPU" [ Int 4 ] Float32 in
+  let flag = Shape.alloc ~device:"CPU" [ Int 1 ] Bool in
   let r = Ops.range ~axis_type:Loop (Int 2) [ 7 ] in
   let linear =
     Ops.v Op.Linear
@@ -3052,8 +3051,7 @@ let plans_a_loop_flag () =
           Ops.backedge (Ops.call add_one [ out; b ]) ~loop:r ~cond:flag;
         ]
   in
-  let planned = Memory.memory_plan_rewrite ~held_bufs:[ a; b; out ] linear in
-  let compiled = compile ~devices planned in
+  let compiled = compile ~devices (Memory.memory_plan_rewrite linear) in
   let result = Run.buffer host Float32 (floats [| 0.; 0.; 0.; 0. |]) in
   let bound =
     [
@@ -3716,7 +3714,7 @@ let storage_per_run () =
 
    A schedule of calls [x <- y + z] over values of [per_run_size] floats on a
    software device of its own, some of them two calls in a loop of two trips:
-   value 0 is parameter 1, the others buffers the schedule plans per run
+   value 0 is parameter 1, the others storage the schedule plans per run
    ({!Memory.memory_plan_rewrite}), and a last call writes parameter 0 from
    the newest value and value 0. A run holds its storage whole: a budget below
    its bytes runs out of memory, and one at them does not. A buffer lives from
@@ -3767,7 +3765,7 @@ let model_loop y z y' z' (m : uses) =
 let added y z nodes =
   let n = List.length nodes in
   let node k = List.nth nodes (n - 1 - pick n k) in
-  let x = Ops.new_buffer "PER_RUN" per_run_size Float32 in
+  let x = Shape.alloc ~device:"PER_RUN" [ Int per_run_size ] Float32 in
   (Ops.call (Lazy.force per_run_add) [ x; node y; node z ], x :: nodes)
 
 let system_add y z (c : calls) =
@@ -3856,7 +3854,7 @@ let system_run (c : calls) =
   let storage =
     List.fold_left
       (fun n u ->
-        if Ops.op u = Op.Buffer then
+        if Ops.op u = Op.Alloc then
           n + (Shape.max_numel u * Dtype.itemsize (Ops.dtype u))
         else n)
       0
@@ -3951,7 +3949,7 @@ let two_device_schedule steps =
   let on d (u, from) =
     if from = d then u
     else
-      let c = Ops.new_buffer two_names.(d) per_run_size Float32 in
+      let c = Shape.alloc ~device:two_names.(d) [ Int per_run_size ] Float32 in
       calls := Shape.store_call c u :: !calls;
       c
   in
@@ -3959,7 +3957,7 @@ let two_device_schedule steps =
   List.iter
     (fun (d, y, z) ->
       let y = on d (back y) and z = on d (back z) in
-      let x = Ops.new_buffer two_names.(d) per_run_size Float32 in
+      let x = Shape.alloc ~device:two_names.(d) [ Int per_run_size ] Float32 in
       calls := add [ x; y; z ] :: !calls;
       nodes := (x, d) :: !nodes)
     steps;

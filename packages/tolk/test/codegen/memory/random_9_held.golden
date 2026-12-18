@@ -1,8 +1,0 @@
-0 Ops.CONST dtypes.weakint [] 1048576
-1 Ops.BUFFER dtypes.i8 [0] ParamArg(slot=8, dtype=dtypes.i8, device="CPU")
-2 Ops.CONST dtypes.weakint [] 255
-3 Ops.BUFFER dtypes.f32 [2] ParamArg(slot=10, dtype=dtypes.f32, device="CPU")
-4 Ops.CONST dtypes.weakint [] 4096
-5 Ops.BUFFER dtypes.i8 [4] ParamArg(slot=13, dtype=dtypes.i8, device="CPU")
-6 Ops.SINK dtypes.void [1, 3, 5]
-

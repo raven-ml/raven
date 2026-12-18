@@ -603,9 +603,45 @@ let runs_a_phased_input () =
     (floats [| 2.; 3.; 4.; 5. |])
     (Run.values Float32 dst)
 
+(* Scratch at [phase] that a copy writes and a kernel reads at that phase,
+   lowered with the planner or without it. *)
+let scratch_starts ~no_memory_planner () =
+  let buf ?phase () = Ops.new_buffer ?phase "CPU" 4 Float32 in
+  let out = buf () and src = buf () and scratch = buf ~phase:4 () in
+  let linear =
+    Ops.v Op.Linear
+      ~src:
+        [
+          Shape.store_call scratch src;
+          Ops.call (Lazy.force inc_phased) [ out; scratch ];
+        ]
+  in
+  let lowered =
+    Setting.context
+      [ B (Setting.no_memory_planner, no_memory_planner) ]
+      (fun () ->
+        Jit.jit_lower
+          ~targets:(fun n -> Run.target (devices n))
+          ~held_bufs:[ out; src ] ~inputs:[] ~input_vars:[] linear)
+  in
+  equal
+    (list (pair int int))
+    [ (16, 4) ]
+    (List.sort_uniq compare
+       (List.filter_map
+          (fun a ->
+            match Ops.op (Ops.storage_base a) with
+            | Alloc -> Some (Shape.storage_phase a)
+            | _ -> None)
+          (List.concat_map Ops.src_without_body (Ops.src lowered))))
+
 let phased =
   group "jit_lower › phase"
     [
+      test "scratch keeps its phase in an arena"
+        (scratch_starts ~no_memory_planner:false);
+      test "scratch keeps its phase without the planner"
+        (scratch_starts ~no_memory_planner:true);
       test "an input 4 bytes past 16 bytes runs as a parameter of its phase"
         runs_a_phased_input;
     ]

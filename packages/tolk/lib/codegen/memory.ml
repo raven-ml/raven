@@ -8,16 +8,6 @@
 open Ops
 open Shape
 
-let collect_bufs u = if op u = Op.Buffer then [ u ] else []
-
-(* The buffers an argument reaches through a view. *)
-let rec viewed u =
-  match op u with
-  | Op.Shrink | Op.Bitcast | Op.After ->
-      let v = nth u 0 in
-      collect_bufs v @ viewed v
-  | _ -> []
-
 (* What an entry of a schedule takes: the arguments of each call it runs, and
    the flag of each loop that stops on one, which the loop reads between its
    calls. *)
@@ -30,34 +20,14 @@ let rec uses si =
       flag @ List.concat_map uses calls
   | _ -> [ List.tl (src si) ]
 
-(* The buffers a call's argument [a] takes: itself, and those it views. *)
-let reached a = collect_bufs a @ viewed a
-
-(* The buffers the entry [si] takes, as the plan counts them, once each, in
-   order. *)
-let buffers si =
-  let seen = Tbl.create 8 in
-  List.concat_map
-    (fun args ->
-      List.concat_map
-        (fun a ->
-          List.filter
-            (fun b ->
-              if Tbl.mem seen b then false
-              else begin
-                Tbl.replace seen b ();
-                true
-              end)
-            (reached a))
-        args)
-    (uses si)
-
-let can_plan held b =
-  (not (Tbl.mem held b))
+(* Only storage the schedule allocates is planned: whoever made any other holds
+   it outside the schedule. *)
+let can_plan b =
+  op b = Op.Alloc
   &&
   match device b with
   | Some d -> not (Helpers.is_disk_device d)
-  | None -> true
+  | None -> false
 
 let storage_ops = Op.Set.of_list Op.[ Buffer; Alloc; Param ]
 
@@ -83,8 +53,8 @@ let taken si =
 (* Each call of the schedule [linear] at its place in the order calls run, a
    loop's once, at the steps [first] to [last]: the arguments it takes, those
    steps, and the loops around it, innermost first, by their number. A back
-   edge's flag is taken at every step of its loop, by the loop. Also the steps
-   of each loop. *)
+   edge's flag is taken at every step of its loop, by the loop, before its
+   calls: it is read before each trip. Also the steps of each loop. *)
 let steps linear =
   let step = ref 0 and loops = ref 0 and taken = ref [] in
   let spans = Hashtbl.create 8 in
@@ -95,11 +65,16 @@ let steps linear =
         incr loops;
         let body = nth si 0 in
         let calls = if op body = Op.Linear then src body else [ body ] in
+        let before = !taken in
+        taken := [];
         List.iter (walk (id :: around)) calls;
         let last = !step - 1 in
         Hashtbl.replace spans id (first, last);
-        if op si = Op.Backedge then
-          taken := ([ nth si 2 ], first, last, around) :: !taken
+        let flag =
+          if op si = Op.Backedge then [ ([ nth si 2 ], first, last, around) ]
+          else []
+        in
+        taken := !taken @ flag @ before
     | _ ->
         taken := (List.tl (src si), !step, !step, around) :: !taken;
         incr step
@@ -139,11 +114,9 @@ let phase b = match arg b with Param p -> p.phase | _ -> 0
 let size b = phase b + (max_numel b * element_size b)
 let bytes b = Helpers.round_up (size b) block_size
 
-let memory_plan_rewrite ?(held_bufs = []) linear =
+let memory_plan_rewrite linear =
   if Setting.value Setting.no_memory_planner then linear
   else begin
-    let held = Tbl.create 16 in
-    List.iter (fun b -> Tbl.replace held b ()) held_bufs;
     (* The uses of the buffers that can be planned, in order of first
        appearance. A call takes the buffers it passes and those it views: a
        store into a run of a buffer passes a view of it. *)
@@ -158,8 +131,7 @@ let memory_plan_rewrite ?(held_bufs = []) linear =
             | None ->
                 Tbl.replace used b [ use ];
                 order := b :: !order)
-          (List.filter (can_plan held)
-             (List.concat_map reached args)))
+          (List.filter can_plan (List.map storage_base args)))
       taken;
     let bufs = List.rev !order in
     let first = Tbl.create 64 and last = Tbl.create 64 in
@@ -245,7 +217,8 @@ let memory_plan_rewrite ?(held_bufs = []) linear =
       let arenas =
         List.map
           (fun (d, peak) ->
-            (d, new_buffer d (Helpers.round_up peak block_size) Dtype.Int8))
+            let size = Int (Helpers.round_up peak block_size) in
+            (d, Shape.alloc ~device:d [ size ] Dtype.Int8))
           lanes
       in
       let replace_map =

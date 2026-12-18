@@ -46,12 +46,12 @@ val jit_lower :
     + each variable named in [input_vars], the variables of the capture, is
       unbound wherever [linear] binds it: a run binds it. A variable bound
       under another name keeps its binding;
-    + its buffers are placed in arenas ({!Memory.memory_plan_rewrite}),
-      except [held_bufs], whose contents outlive a run, such as the buffers a
-      caller keeps or that hold constants;
     + each buffer not in [held_bufs], which holds only what one run computes,
-      becomes storage of the program ({!Shape.alloc}) of its size, type and
-      device, which the program's link allocates;
+      becomes storage of the program ({!Op.Alloc}) of its size, type, device,
+      alignment and phase, which the program's link allocates. The contents of
+      [held_bufs] outlive a run, such as the buffers a caller keeps or that hold
+      constants;
+    + the program's storage is placed in arenas ({!Memory.memory_plan_rewrite});
     + it is compiled ({!Compile.compile_linear}, with [search] and [targets]),
       with the beam width [beam], or else {!Setting.jitbeam}'s, or else
       {!Setting.beam}'s, as [BEAM], and [JITBEAM] unset.

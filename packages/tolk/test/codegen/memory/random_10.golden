@@ -1,23 +1,23 @@
 0 Ops.CONST dtypes.weakint [] 4096
-1 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
+1 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
 2 Ops.CONST dtypes.weakint [] 256
-3 Ops.BUFFER dtypes.f32 [2] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
-4 Ops.BUFFER dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
+3 Ops.ALLOC dtypes.f32 [2] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
+4 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
 5 Ops.CONST dtypes.weakint [] 255
-6 Ops.BUFFER dtypes.f32 [5] ParamArg(slot=3, dtype=dtypes.f32, device="CPU")
+6 Ops.ALLOC dtypes.f32 [5] ParamArg(slot=3, dtype=dtypes.f32, device="CPU")
 7 Ops.SINK dtypes.void [1, 3, 4, 6]
 8 Ops.CALL dtypes.void [7, 1, 3, 4, 6] CallInfo()
 9 Ops.CONST dtypes.weakint [] 3688033
-10 Ops.BUFFER dtypes.i8 [9] ParamArg(slot=4, dtype=dtypes.i8, device="CPU")
+10 Ops.ALLOC dtypes.i8 [9] ParamArg(slot=4, dtype=dtypes.i8, device="CPU")
 11 Ops.CONST dtypes.weakint [] 257
 12 Ops.BUFFER dtypes.i8 [11] ParamArg(slot=5, dtype=dtypes.i8, device="CPU")
 13 Ops.CONST dtypes.weakint [] 1163410
-14 Ops.BUFFER dtypes.i8 [13] ParamArg(slot=6, dtype=dtypes.i8, device="CPU")
+14 Ops.ALLOC dtypes.i8 [13] ParamArg(slot=6, dtype=dtypes.i8, device="CPU")
 15 Ops.SINK dtypes.void [1, 10, 12, 14]
 16 Ops.CALL dtypes.void [15, 1, 10, 12, 14] CallInfo()
-17 Ops.BUFFER dtypes.i8 [2] ParamArg(slot=7, dtype=dtypes.i8, device="CPU")
-18 Ops.BUFFER dtypes.i8 [0] ParamArg(slot=8, dtype=dtypes.i8, device="CPU")
-19 Ops.BUFFER dtypes.i8 [2] ParamArg(slot=9, dtype=dtypes.i8, device="CPU")
+17 Ops.ALLOC dtypes.i8 [2] ParamArg(slot=7, dtype=dtypes.i8, device="CPU")
+18 Ops.ALLOC dtypes.i8 [0] ParamArg(slot=8, dtype=dtypes.i8, device="CPU")
+19 Ops.ALLOC dtypes.i8 [2] ParamArg(slot=9, dtype=dtypes.i8, device="CPU")
 20 Ops.BUFFER dtypes.i8 [2] ParamArg(slot=10, dtype=dtypes.i8, device="CPU")
 21 Ops.SINK dtypes.void [17, 18, 19, 20]
 22 Ops.CALL dtypes.void [21, 17, 18, 19, 20] CallInfo()

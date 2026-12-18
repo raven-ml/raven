@@ -1,11 +1,11 @@
 """Goldens of tinygrad/codegen/memory.py: memory planning.
 
-For each case, a schedule and the buffers it holds: `<case>.golden` is the
-schedule, a LINEAR of calls, `<case>_held.golden` the sink of its held
-buffers, and `<case>_planned.golden` what `memory_plan_rewrite` makes of it.
-Synthetic schedules are those of tinygrad's test_memory_planner.py, calls of
-buffers or copies between two, and random ones; real schedules are those
-`linear_with_vars` plans for `Tensor` programs on CPU devices.
+For each case, `<case>.golden` is a schedule, a LINEAR of calls, and
+`<case>_planned.golden` what `memory_plan_rewrite` makes of it. The storage a
+schedule allocates is ALLOCs, and the buffers it is given, which it holds, are
+BUFFERs. Synthetic schedules are those of tinygrad's test_memory_planner.py,
+calls of buffers or copies between two, and random ones; real schedules are
+those `create_linear` plans for `Tensor` programs on CPU devices.
 `<case>_debug.golden` is what planning prints at DEBUG=1.
 """
 
@@ -25,18 +25,27 @@ DEV.value = "CPU"
 
 def synthetic(lists, copies=(), held=(), sizes=None, device="CPU"):
     """The schedule of a call per list of buffer numbers, a copy from the second
-    to the first where the list is in `copies`, and its held buffers."""
+    to the first where the list is in `copies`, which allocates the buffers that
+    are not in `held`."""
     bufs = {}
 
     def buf(i):
-        if i not in bufs: bufs[i] = UOp.new_buffer(device, (sizes or {}).get(i, 16), dtypes.int8 if i % 3 else dtypes.float)
+        if i not in bufs:
+            size, dtype = (sizes or {}).get(i, 16), dtypes.int8 if i % 3 else dtypes.float
+            bufs[i] = UOp.new_buffer(device, size, dtype) if i in held else UOp.alloc((size,), dtype, device=device)
         return bufs[i]
 
     calls = []
     for l in lists:
         bs = [buf(i) for i in l]
-        calls.append(bs[0].store_call(bs[1]) if tuple(l) in copies else UOp.sink(*bs).call(*bs))
-    return UOp(Ops.LINEAR, src=tuple(calls)), {bufs[i] for i in held if i in bufs}
+        if tuple(l) not in copies:
+            calls.append(UOp.sink(*bs).call(*bs))
+            continue
+        # A copy moves the elements both buffers hold.
+        n = min(b.max_numel() for b in bs)
+        dst, src = (b.shrink(((0, n),)) for b in bs)
+        calls.append(dst.store_call(src))
+    return UOp(Ops.LINEAR, src=tuple(calls))
 
 
 def chain():
@@ -55,16 +64,16 @@ def randomly(seed):
 
 
 def planned(program):
-    """The schedule and held buffers that realizing `program()` plans."""
+    """The schedule that `create_linear` plans for `program()`."""
     seen, plan = [], tinygrad.codegen.memory_plan_rewrite
 
-    def capture(linear, held_bufs=None):
-        seen.append((linear, held_bufs or set()))
-        return plan(linear, held_bufs)
+    def capture(linear):
+        seen.append(linear)
+        return plan(linear)
 
     tinygrad.codegen.memory_plan_rewrite = capture
     try:
-        program().linear_with_vars()
+        program().schedule_linear()
     finally:
         tinygrad.codegen.memory_plan_rewrite = plan
     return seen[0]
@@ -105,22 +114,17 @@ DEBUG = ["simple", "sizes", "copies"]
 
 
 def declare(name, case):
-    def given(): return case()[0]
-    def held(): return UOp.sink(*sorted(case()[1], key=lambda b: b.arg.slot))
-    def made():
-        linear, held_bufs = case()
-        return memory_plan_rewrite(linear, held_bufs)
-    given.__name__, held.__name__, made.__name__ = name, f"{name}_held", f"{name}_planned"
+    def given(): return case()
+    def made(): return memory_plan_rewrite(case())
+    given.__name__, made.__name__ = name, f"{name}_planned"
     graph(given)
-    graph(held)
     graph(made)
 
 
 def declare_debug(name, case):
     def printed():
-        linear, held_bufs = case()
-        out = io.StringIO()
-        with Context(DEBUG=1), contextlib.redirect_stdout(out): memory_plan_rewrite(linear, held_bufs)
+        linear, out = case(), io.StringIO()
+        with Context(DEBUG=1), contextlib.redirect_stdout(out): memory_plan_rewrite(linear)
         return out.getvalue().rstrip("\n")
     printed.__name__ = f"{name}_debug"
     text(printed)

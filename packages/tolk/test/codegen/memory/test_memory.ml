@@ -1,5 +1,5 @@
 (* Tests of Tolk.Memory: the plans of recorded and generated schedules, and the
-   buffers and storage an entry of a schedule takes. *)
+   storage an entry of a schedule takes. *)
 
 open Windtrap
 open Tolk
@@ -7,8 +7,12 @@ open Tolk
 let uop = Uops.uop
 let cpu = "CPU"
 
+(* A buffer a schedule is given, and storage it allocates. *)
 let buf ?(device = cpu) ?(dt = Dtype.Int8) ?phase size =
   Ops.new_buffer ?phase device size dt
+
+let alloc ?device ?dt ?phase size =
+  Ops.replace ~op:Alloc (buf ?device ?dt ?phase size)
 
 let call args = Ops.call (Ops.sink args) args
 let linear entries = Ops.v Linear ~src:entries
@@ -17,17 +21,16 @@ let loop entries =
   Ops.end_ (linear entries)
     [ Ops.range ~axis_type:Loop (Int 4) [ Ops.unique_num () ] ]
 
-(* The storage [u] makes that [linear] does not hold, the arenas. *)
+(* The storage [u] allocates that [linear] does not, the arenas. *)
 let arenas linear u =
-  let held = Ops.backward_slice_with_self ~calls:Skip linear in
+  let allocated = Ops.backward_slice_with_self ~calls:Skip linear in
   List.filter
-    (fun n -> Ops.op n = Buffer && not (Ops.Nodes.mem n held))
+    (fun n -> Ops.op n = Alloc && not (Ops.Nodes.mem n allocated))
     (Ops.toposort ~calls:Enter u)
 
 (* The sizes of the arenas of [linear]'s plan. *)
-let arena_bytes ?held_bufs linear =
-  List.map Shape.max_numel
-    (arenas linear (Memory.memory_plan_rewrite ?held_bufs linear))
+let arena_bytes linear =
+  List.map Shape.max_numel (arenas linear (Memory.memory_plan_rewrite linear))
 
 (* Recorded schedules *)
 
@@ -48,10 +51,7 @@ let numbered_as golden linear u =
        (arenas linear u) (arenas linear golden))
 
 let schedule name = Golden.sink (name ^ ".golden")
-let held name = Ops.src (Golden.sink (name ^ "_held.golden"))
-
-let plan name =
-  Memory.memory_plan_rewrite ~held_bufs:(held name) (schedule name)
+let plan name = Memory.memory_plan_rewrite (schedule name)
 
 let recorded_schedules =
   [
@@ -132,7 +132,7 @@ let printouts =
    buffers held. *)
 
 (* How a call's argument reaches a buffer: as itself, or through a view. *)
-type reach = Pass | Shrink | Bitcast | After
+type reach = Pass | Shrink | Reshape | Bitcast | After
 
 type drawn = {
   sizes : (int * Dtype.t * int * Ops.device) list;
@@ -156,6 +156,7 @@ let pp_drawn ppf d =
     match reach with
     | Pass -> string_of_int b
     | Shrink -> Printf.sprintf "shrink %d" b
+    | Reshape -> Printf.sprintf "reshape %d" b
     | Bitcast -> Printf.sprintf "bitcast %d" b
     | After -> Printf.sprintf "after %d" b
   in
@@ -190,7 +191,7 @@ let drawn =
         (let* bs =
            list ~size:(int_range 1 4)
              (pair buffer
-                (of_list [ Pass; Pass; Pass; Shrink; Bitcast; After ]))
+                (of_list [ Pass; Pass; Pass; Shrink; Reshape; Bitcast; After ]))
          in
          let+ copy = bool in
          let copy =
@@ -216,17 +217,19 @@ let same_size : Dtype.t -> Dtype.t = function
 let build d =
   let buffers =
     Array.of_list
-      (List.map
-         (fun (n, dt, phase, device) -> buf ~device ~dt ~phase n)
+      (List.mapi
+         (fun i (n, dt, phase, device) ->
+           (if List.mem i d.held then buf else alloc) ~device ~dt ~phase n)
          d.sizes)
   in
-  (* A call passes a buffer, views its first element, views it as another type
-     of one size, or names its state after a store. *)
+  (* A call passes a buffer, views its first element, views it as a column or as
+     another type of one size, or names its state after a store. *)
   let arg (i, reach) =
     let b = buffers.(i) in
     match reach with
     | Pass -> b
     | Shrink -> Shape.shrink b [ Some (Int 0, Int 1) ]
+    | Reshape -> Shape.reshape b [ Int (Shape.max_numel b); Int 1 ]
     | Bitcast -> Ops.bitcast b (same_size (Ops.dtype b))
     | After -> Ops.after b [ Ops.store b b ]
   in
@@ -263,7 +266,7 @@ let build d =
     | (c, _) :: rest -> c :: group k rest
   in
   let entries = group 0 (List.combine calls d.depths) in
-  (buffers, linear entries, List.map (fun i -> buffers.(i)) d.held)
+  (buffers, linear entries)
 
 (* The calls of [linear], those of its loops in their places. *)
 let rec calls_of linear =
@@ -403,7 +406,7 @@ let view arenas p =
         ( arena,
           Bigint.to_int (Shape.to_z offset),
           Bigint.to_int (Shape.to_z length) )
-  | Buffer, _ when List.exists (Ops.equal bytes) arenas ->
+  | Alloc, _ when List.exists (Ops.equal bytes) arenas ->
       Some (bytes, 0, Shape.nbytes bytes)
   | _ -> None
 
@@ -418,11 +421,11 @@ type plan = {
 }
 
 let planned_of d =
-  let buffers, linear, held_bufs = build d in
-  let planned = Memory.memory_plan_rewrite ~held_bufs linear in
+  let buffers, linear = build d in
+  let planned = Memory.memory_plan_rewrite linear in
   let unview (a, p) =
     match Ops.op a with
-    | Shrink | Bitcast | After -> (Ops.nth a 0, Ops.nth p 0)
+    | Shrink | Reshape | Bitcast | After -> (Ops.nth a 0, Ops.nth p 0)
     | _ -> (a, p)
   in
   let index b =
@@ -578,6 +581,7 @@ let apart d =
       d.calls
   in
   cover "a buffer a call shrinks is planned" (viewed Shrink);
+  cover "a buffer a call reshapes is planned" (viewed Reshape);
   cover "a buffer a call bitcasts is planned" (viewed Bitcast);
   cover "a buffer a call names after a store is planned" (viewed After);
   let copied b =
@@ -641,8 +645,11 @@ let memory_plan_rewrite =
           equal uop (schedule "all_held") (plan "all_held"));
       test "a schedule on a disk is itself" (fun () ->
           equal uop (schedule "disk") (plan "disk"));
+      test "an allocation on no device stays" (fun () ->
+          let linear = linear [ call [ Shape.alloc [ Int 4 ] Float32 ] ] in
+          equal uop linear (Memory.memory_plan_rewrite linear));
       test "a buffer a call views is planned" (fun () ->
-          let a = buf 16 and c = buf 64 in
+          let a = alloc 16 and c = alloc 64 in
           let planned =
             Memory.memory_plan_rewrite
               (linear [ call [ c; Shape.shrink a [ Some (Int 0, Int 4) ] ] ])
@@ -654,29 +661,31 @@ let memory_plan_rewrite =
                [ c; a ]));
       test "a buffer viewed after another's life is not placed over it"
         (fun () ->
-          let a = buf 256 and b = buf 256 and x = buf 256 in
+          let a = alloc 256 and b = alloc 256 and x = buf 256 in
           let view = Shape.shrink a [ Some (Int 0, Int 4) ] in
           equal (list int) [ 512 ]
-            (arena_bytes ~held_bufs:[ x ]
+            (arena_bytes
                (linear [ call [ a; x ]; call [ b; x ]; call [ view; x ] ])));
       test "buffers only one loop's calls take share bytes within a trip"
         (fun () ->
-          let x = buf 256 and a = buf 256 and b = buf 256 in
+          let x = buf 256 and a = alloc 256 and b = alloc 256 in
           equal (list int) [ 256 ]
-            (arena_bytes ~held_bufs:[ x ]
-               (linear [ loop [ call [ a; x ]; call [ b; x ] ] ])));
+            (arena_bytes (linear [ loop [ call [ a; x ]; call [ b; x ] ] ])));
       test "a buffer a loop's calls and a later call take lives the whole loop"
         (fun () ->
-          let x = buf 256 and a = buf 256 and b = buf 256 in
+          let x = buf 256 and a = alloc 256 and b = alloc 256 in
           equal (list int) [ 512 ]
-            (arena_bytes ~held_bufs:[ x ]
+            (arena_bytes
                (linear [ loop [ call [ a; x ]; call [ b; x ] ]; call [ a; x ] ])));
       (* [c] lives across the inner loop, whose two buffers share. *)
       test "a buffer of a nested loop shares bytes within the outer trip"
         (fun () ->
-          let x = buf 256 and a = buf 256 and b = buf 256 and c = buf 256 in
+          let x = buf 256
+          and a = alloc 256
+          and b = alloc 256
+          and c = alloc 256 in
           equal (list int) [ 512 ]
-            (arena_bytes ~held_bufs:[ x ]
+            (arena_bytes
                (linear
                   [
                     loop
@@ -687,10 +696,10 @@ let memory_plan_rewrite =
                       ];
                   ])));
       test "a back edge's flag lives the whole loop" (fun () ->
-          let x = buf 256 and a = buf 256 and flag = buf 256 in
+          let x = buf 256 and a = alloc 256 and flag = alloc 256 in
           let r = Ops.range ~axis_type:Loop (Int 4) [ Ops.unique_num () ] in
           equal (list int) [ 512 ]
-            (arena_bytes ~held_bufs:[ x ]
+            (arena_bytes
                (linear
                   [
                     Ops.backedge
@@ -698,16 +707,16 @@ let memory_plan_rewrite =
                       ~loop:r ~cond:flag;
                   ])));
       test "a copy's buffer is free from the call after its last" (fun () ->
-          let held = buf 256 and c1 = buf 256 and c2 = buf 256 in
+          let held = buf 256 and c1 = alloc 256 and c2 = alloc 256 in
           equal (list int) [ 256 ]
-            (arena_bytes ~held_bufs:[ held ]
+            (arena_bytes
                (linear [ Shape.store_call c1 held; Shape.store_call c2 held ])));
       test
         "a copy's buffer and a call's of one device share bytes once their \
          lives are apart" (fun () ->
-          let held = buf 256 and copied = buf 256 and computed = buf 256 in
+          let held = buf 256 and copied = alloc 256 and computed = alloc 256 in
           equal (list int) [ 256 ]
-            (arena_bytes ~held_bufs:[ held ]
+            (arena_bytes
                (linear
                   [ Shape.store_call copied held; call [ computed; held ] ])));
       prop "each device has one arena of bytes" drawn one_arena;
@@ -727,7 +736,7 @@ let memory_plan_rewrite =
          life it does not meet, takes too, and the arena is the 1280 bytes [y]
          and [z] take at once. *)
       test "buffers are placed largest first" (fun () ->
-          let x = buf 256 and y = buf 512 and z = buf 768 in
+          let x = alloc 256 and y = alloc 512 and z = alloc 768 in
           equal (list int) [ 1280 ]
             (arena_bytes (linear [ call [ x ]; call [ x; y ]; call [ y; z ] ])));
       prop "buffers whose lives meet share no byte" ~examples:[ copy_then_call ]
@@ -760,39 +769,7 @@ let memory_plan_rewrite =
           equal string "" (output ()));
     ]
 
-(* buffers, bytes, taken *)
-
-let param () =
-  Shape.param ~device:cpu ~shape:[ Int 4 ] (Ops.unique_num ()) Float32
-
-let alloc () =
-  Ops.v Alloc
-    ~src:[ Ops.size_src (Some 4) ]
-    ~arg:(Param (Ops.param_arg ~slot:(Ops.unique_num ()) ~device:cpu Float32))
-
-let backedge entries flag =
-  Ops.backedge (linear entries)
-    ~loop:(Ops.range ~axis_type:Loop (Int 4) [ Ops.unique_num () ])
-    ~cond:flag
-
-let buffers =
-  group "buffers"
-    [
-      test
-        "is each buffer a loop's calls pass or view, once, in order, without \
-         call-local storage or parameters" (fun () ->
-          let a = buf 16 and b = buf 32 and c = buf 64 in
-          equal (list uop) [ a; c; b ]
-            (Memory.buffers
-               (loop
-                  [
-                    call [ a; alloc (); c ];
-                    call [ param (); Shape.shrink b [ Some (Int 0, Int 4) ]; a ];
-                  ])));
-      test "holds a back edge's flag" (fun () ->
-          let a = buf 16 and flag = buf 4 in
-          mem uop flag (Memory.buffers (backedge [ call [ a ] ] flag)));
-    ]
+(* bytes, taken *)
 
 (* Each expected value is the row's size plus phase rounded up to a multiple of
    256, as bytes states. *)
@@ -810,31 +787,25 @@ let bytes =
           ("128 Float16s at phase 0", (128, Float16, 0), 256);
         ]
         (fun (_, (n, dt, phase), expected) ->
-          equal int expected (Memory.bytes (buf ~dt ~phase n)));
+          equal int expected (Memory.bytes (alloc ~dt ~phase n)));
     ]
 
 let taken =
   group "taken"
     [
-      test "of a loop is each storage its calls pass or view, once, in order"
+      test "is the storage a loop's calls pass or view, once, in order"
         (fun () ->
-          let a = buf 16 and b = buf 32 and c = buf 64 in
-          equal (list uop) [ a; c; b ]
+          let a = buf 16 and b = alloc 32 and c = alloc 64 in
+          let p = Shape.param ~device:cpu ~shape:[ Int 4 ] 0 Float32 in
+          let view = Shape.shrink b [ Some (Int 0, Int 4) ] in
+          equal (list uop) [ a; c; p; b ]
+            (Memory.taken (loop [ call [ a; c ]; call [ p; view; a ] ])));
+      test "holds a back edge's flag first" (fun () ->
+          let a = buf 16 and flag = alloc 4 in
+          let trip = Ops.range ~axis_type:Loop (Int 4) [ Ops.unique_num () ] in
+          equal (list uop) [ flag; a ]
             (Memory.taken
-               (loop
-                  [
-                    call [ a; c ];
-                    call [ Shape.shrink b [ Some (Int 0, Int 4) ]; a ];
-                  ])));
-      test "holds call-local storage, parameters and the buffers views reach"
-        (fun () ->
-          let al = alloc () and p = param () and b = buf 32 in
-          equal (list uop) [ al; p; b ]
-            (Memory.taken
-               (call [ al; p; Shape.shrink b [ Some (Int 0, Int 4) ] ])));
-      test "holds a back edge's flag" (fun () ->
-          let a = buf 16 and flag = buf 4 in
-          mem uop flag (Memory.taken (backedge [ call [ a ] ] flag)));
+               (Ops.backedge (linear [ call [ a ] ]) ~loop:trip ~cond:flag)));
     ]
 
-let () = exit (run "Tolk.Memory" [ memory_plan_rewrite; buffers; bytes; taken ])
+let () = exit (run "Tolk.Memory" [ memory_plan_rewrite; bytes; taken ])

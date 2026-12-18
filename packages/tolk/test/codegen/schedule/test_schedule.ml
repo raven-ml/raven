@@ -1689,14 +1689,25 @@ let views =
 let buffers_of big =
   List.filter (fun n -> Ops.op n = Buffer) (Ops.toposort ~calls:Skip big)
 
+(* [linear], a schedule of [big], with the buffers [big] does not hold as the
+   allocations they were planned as. *)
+let allocated big linear =
+  let held = buffers_of big in
+  let made =
+    List.filter (fun b -> not (List.memq b held)) (buffers_of linear)
+  in
+  Ops.substitute ~calls:Skip ~pass:Once linear
+    (List.map (fun b -> (b, Ops.replace ~op:Op.Alloc b)) made)
+
 let planned_later name =
   test name (fun () ->
       let big = program name in
       let planned =
-        fst (Schedule.create_linear_with_vars ~cores:Cores.host big)
+        allocated big
+          (fst (Schedule.create_linear_with_vars ~cores:Cores.host big))
       in
       let captured =
-        Memory.memory_plan_rewrite ~held_bufs:(buffers_of big) (unplanned big)
+        Memory.memory_plan_rewrite (allocated big (unplanned big))
       in
       equal uop planned (Uops.numbered_like planned captured))
 
@@ -3861,11 +3872,12 @@ let merged_calls =
          time, as apart, and the plan holds no more than before. *)
       test "calls beside a loop's temporaries grow no plan" (fun () ->
           let buf n = Ops.new_buffer cpu n Float32 in
+          let alloc n = Shape.alloc ~device:cpu [ Int n ] Float32 in
           let arena linear =
             List.fold_left
               (fun n u ->
-                if Ops.op u = Buffer && Dtype.equal (Ops.dtype u) Dtype.Int8
-                then n + Shape.max_numel u
+                if Ops.op u = Alloc && Dtype.equal (Ops.dtype u) Dtype.Int8 then
+                  n + Shape.max_numel u
                 else n)
               0
               (Ops.toposort ~calls:Skip linear)
@@ -3878,7 +3890,7 @@ let merged_calls =
                 List.concat
                   (List.map2
                      (fun x o ->
-                       let m = buf 2048 in
+                       let m = alloc 2048 in
                        [
                          add_each 2048 ~read:x ~write:m;
                          add_each 2048 ~read:m ~write:o;
@@ -3894,15 +3906,13 @@ let merged_calls =
               let loop =
                 Ops.end_
                   (Ops.v Op.Linear
-                     ~src:(chain y (List.init 8 (fun _ -> buf 512))))
+                     ~src:(chain y (List.init 8 (fun _ -> alloc 512))))
                   [ r ]
               in
               let held = (y :: o' :: xs) @ os in
               let planned src =
                 let linear = Ops.v Op.Linear ~src in
-                let plan l =
-                  arena (Memory.memory_plan_rewrite ~held_bufs:held l)
-                in
+                let plan l = arena (Memory.memory_plan_rewrite l) in
                 (plan linear, plan (Schedule.launches ~held linear))
               in
               let before, after = planned (pairs @ [ loop ]) in
@@ -3910,8 +3920,8 @@ let merged_calls =
               (* 64 KiB that one loop writes and a later one reads lives between
                  them, beside the pairs there, which a 16 KiB value before the
                  loops must not let make two at once. *)
-              let b = buf 16384 and b_in = buf 16384 and b_out = buf 16384 in
-              let x0 = buf 4096 and x_out = buf 4096 and xbig = buf 4096 in
+              let b = alloc 16384 and b_in = buf 16384 and b_out = buf 16384 in
+              let x0 = buf 4096 and x_out = buf 4096 and xbig = alloc 4096 in
               let loop_of call r =
                 Ops.end_
                   (Ops.v Op.Linear ~src:[ call ])
@@ -3928,9 +3938,7 @@ let merged_calls =
               in
               let held = held @ [ b_in; b_out; x0; x_out ] in
               let linear = Ops.v Op.Linear ~src in
-              let plan l =
-                arena (Memory.memory_plan_rewrite ~held_bufs:held l)
-              in
+              let plan l = arena (Memory.memory_plan_rewrite l) in
               equal int
                 ~msg:(Printf.sprintf "%d pairs between loops" k)
                 (plan linear)
@@ -4381,6 +4389,30 @@ let loop_reader () =
         (List.length (Ops.src (Ops.nth e 0)))
   | ends -> failf "%d loops" (List.length ends)
 
+(* [o] adds [x], read as it was given, 4 bytes past a 16-byte boundary, to three
+   times its new value: it reads a copy of the old state, in storage the
+   schedule makes, where its kernel reads [x]. *)
+let copy_start ~capturing () =
+  let x = Ops.new_buffer ~slot:1 ~phase:4 cpu 4 Float32 and o = f32 2 in
+  let x1 = assign x Ops.O.(x + fl 1.) in
+  let o1 = assign o Ops.O.(x + Ops.contiguous (x1 * fl 3.)) in
+  let linear, _ =
+    Schedule.create_linear_with_vars ~cores:Cores.host ~capturing
+      (Ops.sink [ o1; x1 ])
+  in
+  let given b = List.exists (Ops.equal (Ops.storage_base b)) [ x; o ] in
+  let reader =
+    List.find (fun c -> List.memq o (Ops.src_without_body c)) (Ops.src linear)
+  in
+  equal
+    (list (pair int int))
+    ~msg:"the starts of three times its new value and of its old state"
+    [ (16, 0); (16, 4) ]
+    (Ops.src_without_body reader
+    |> List.filter (Fun.negate given)
+    |> List.map Shape.storage_phase
+    |> List.sort compare)
+
 let kernels_apart () =
   let x = f32 1 and y = f32 2 and z = f32 3 in
   let outs k = Shape.custom_kernel k reverse in
@@ -4491,6 +4523,10 @@ let writes =
       test
         "a loop reading a state a kernel it waits for overwrites reads a copy"
         loop_reader;
+      test "the copy of a state keeps the state's phase in an arena"
+        (copy_start ~capturing:false);
+      test "the copy of a state keeps the state's phase unplanned"
+        (copy_start ~capturing:true);
       test "custom kernels reading one buffer write nothing over it"
         kernels_apart;
       test "stores crossed into two buffers write both" crossed;
