@@ -15,34 +15,19 @@
 
     {!shared} holds at every stage. {!tensor} and {!program} add the operations
     of tensor graphs and of programs. {!full} accepts the nodes of every stage
-    and of the forms passes produce in between.
-    {!kernel_graph} is the graph of kernel calls that scheduling produces. *)
+    and of the forms passes produce in between. {!kernel_graph} judges the graph
+    of kernel calls that scheduling produces. *)
 
 type t = (unit, bool) Ops.Pattern_matcher.t
 (** The type for specifications. *)
 
-(** {1:specs Specifications} *)
+(** {1:specs Specifications}
 
-val shared : t
-(** [shared] accepts the operations of every stage:
-    - sinks, and constants and stacks of constants;
-    - arithmetic whose operands have its type: a {!Op.Where}'s condition is
-      boolean and comparisons compare operands of one type; a shift's count may
-      also be [uint32]; bitwise operations take no floats, and divisions and
-      remainders only integers;
-    - casts, ranges, indexes with integer indexes, ends of bounded loops, and
-      loop back-edges on a scalar boolean condition;
-    - parameters, local and register buffers, binaries, groups of effects,
-      orderings of storage, calls of opaque bodies whose arguments
-      start where their parameters assume ({!Shape.storage_phase}), barriers and
-      instructions;
-    - loads and stores through an index or a shrink, a gated load's alternative
-      being of the load's type and a store's value of its target's type, and
-      stores into storage;
-    - matrix multiply-accumulates.
+    {!tensor} and {!program} include {!shared}'s rules, so these hold in all
+    three.
 
-    A weak type ({!Dtype.weaks}) matches any type of its kind
-    ({!Dtype.weak}), and {!Ops.invalid} any type.
+    A weak type ({!Dtype.weaks}) matches any type of its kind ({!Dtype.weak}),
+    and {!Ops.invalid} any type.
 
     When {!Setting.check_oob} holds, a load or store through an index into
     storage must be proved in bounds: the bounds of the index ({!Ops.vmin},
@@ -59,24 +44,46 @@ val shared : t
     {!Ops.invalid}, is not checked: the first is checked once lowered to one
     index, and the second touches no memory. *)
 
+val shared : t
+(** [shared] accepts the operations of every stage:
+    - sinks, no-ops, constants, and stacks of values of one shape and of the
+      stack's type;
+    - arithmetic whose operands have its type: a {!Op.Where}'s condition is
+      boolean and comparisons compare operands of one type; a shift's count may
+      also be [uint32]; bitwise operations take no floats, and divisions and
+      remainders only integers;
+    - casts, ranges, indexes with integer indexes, ends of bounded loops, and
+      loop back-edges on a scalar boolean condition;
+    - parameters, local and register buffers, binaries, groups of effects
+      ({!Ops.group}), orderings of storage and of scalars after effects, native
+      code ({!Op.Native}) of at most one source, calls of opaque bodies whose
+      arguments start where their parameters assume ({!Shape.storage_phase}),
+      and barriers;
+    - loads and stores through an index or a shrink, a gated load's alternative
+      being of the load's type and a store's value of its target's type, and
+      stores into storage;
+    - matrix multiply-accumulates. *)
+
 val tensor : t
 (** [tensor] is {!shared} with the operations of tensor graphs: float-only unary
     math; global buffers with a size and a device, and storage declared without
-    a buffer ({!Op.Alloc}); variables without a device; unlowered
-    {!Op.Special}s; movement, the shape of a reshape or an expand being
-    integers; reductions; copies to a device other than a disk;
-    {!Op.Detach}, {!Op.Contiguous_backward} and {!Op.Stage}; programs as
-    compilation fills them in: a sink, then its linear form, its source and its
-    binary; and calls of opaque bodies wherever their arguments start, since
-    scheduling decides what each becomes. *)
+    a buffer ({!Op.Alloc}); storage and variables from outside a function
+    ({!Op.Extern}), no value bound to them; variables without a device;
+    unlowered {!Op.Special}s; movement, the shape of a reshape or an expand
+    being integers; reductions over loops, none over a parameter; copies to a
+    device other than a disk; {!Op.Detach}, {!Op.Contiguous_backward} and
+    {!Op.Stage}; programs as compilation fills them in: a sink, then its linear
+    form, its source and its binary; and calls of opaque bodies wherever their
+    arguments start, since scheduling decides what each becomes. *)
 
 val program : t
 (** [program] is {!shared} as programs restrict it: every width is stated, so a
     constant appears only under the cast that types it and nothing else is weak;
     there is no movement but a shrink of storage by a constant length, no global
     buffer, no parameter that names a device, since a program runs on the
-    devices of its call's arguments, and no {!Ops.invalid}. It adds
-    conditionals ({!Op.If}, {!Op.Endif}) and lowered, [int32] {!Op.Special}s. *)
+    devices of its call's arguments, and no {!Ops.invalid}. It adds local and
+    register storage not yet made a buffer ({!Op.Alloc}), conditionals
+    ({!Op.If}, {!Op.Endif}) and lowered, [int32] {!Op.Special}s. *)
 
 val full : t
 (** [full] is the rules of the forms between stages (ends of loops over any
