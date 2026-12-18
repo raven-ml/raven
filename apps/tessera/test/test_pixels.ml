@@ -6,47 +6,21 @@
 open Windtrap
 open Tessera
 
-(* A tile of one row of two pixels, written as the preprocessing writes it, and
-   its expected rows. Sentinel-2: three frames; pixel 0 is clear in frames 0 and
-   2, pixel 1 never. Sentinel-1: pixel 0 has VV only in its first ascending
-   frame and both bands in the descending one; pixel 1 has VH only, then both,
-   ascending. *)
-let s2_frames = 3
-let doys = [| 10; 20; 30 |]
-let mask = [| 1; 0; 0; 0; 1; 0 |]
-let band t p c = (100 * t) + (10 * p) + c + 1
-let asc = [| 5; 0; 0; 7; 0; 0; 3; 3 |] (* [t; p; band] *)
-let asc_doys = [| 40; 50 |]
-let desc = [| 1; 1; 0; 0 |]
-let desc_doys = [| 60 |]
-
-let write ?(skip = []) dir =
-  let save name dt shape v =
-    if not (List.mem name skip) then
-      Nx_io_unix.save (Filename.concat dir name)
-        (Nx_io.Npy.encode (Nx.create dt shape v))
-      |> Result.error_to_failure
-  in
-  save "bands.npy" Nx.uint16 [| s2_frames; 1; 2; 10 |]
-    (Array.init
-       (s2_frames * 2 * 10)
-       (fun i -> band (i / 20) (i / 10 mod 2) (i mod 10)));
-  save "masks.npy" Nx.uint8 [| s2_frames; 1; 2 |] mask;
-  save "doys.npy" Nx.uint16 [| s2_frames |] doys;
-  save "sar_ascending.npy" Nx.int16 [| 2; 1; 2; 2 |] asc;
-  save "sar_ascending_doy.npy" Nx.int16 [| 2 |] asc_doys;
-  save "sar_descending.npy" Nx.int16 [| 1; 1; 2; 2 |] desc;
-  save "sar_descending_doy.npy" Nx.int16 [| 1 |] desc_doys
-
-let with_tile ?skip f =
-  let dir = Filename.temp_dir "tessera" "tile" in
-  Fun.protect
-    ~finally:(fun () ->
-      Array.iter (fun n -> Sys.remove (Filename.concat dir n)) (Sys.readdir dir);
-      Sys.rmdir dir)
-    (fun () ->
-      write ?skip dir;
-      f dir)
+(* Pixel 0 is clear in frames 0 and 2, pixel 1 never. Each radar band can be
+   valid on its own. Only pixel 0 has a descending observation. *)
+let tile () : Tile.t =
+  {
+    place = None;
+    bands =
+      Nx.init Nx.int16 [| 3; 1; 2; 10 |] (fun i ->
+          (100 * i.(0)) + (10 * i.(2)) + i.(3) + 1);
+    masks = Nx.create Nx.uint8 [| 3; 1; 2 |] [| 1; 0; 0; 0; 1; 0 |];
+    doys = Nx.create Nx.uint16 [| 3 |] [| 10; 20; 30 |];
+    ascending = Nx.create Nx.int16 [| 2; 1; 2; 2 |] [| 5; 0; 0; 7; 0; 0; 3; 3 |];
+    ascending_doys = Nx.create Nx.int16 [| 2 |] [| 40; 50 |];
+    descending = Nx.create Nx.int16 [| 1; 1; 2; 2 |] [| 1; 1; 0; 0 |];
+    descending_doys = Nx.create Nx.int16 [| 1 |] [| 60 |];
+  }
 
 let rows r =
   let o = Array.map Int64.to_int (Nx.to_array (Nx_ragged.offsets r)) in
@@ -57,24 +31,29 @@ let rows r =
         (o.(p + 1) - o.(p))
         (fun k -> Array.to_list (Array.sub v ((o.(p) + k) * c) c)))
 
-let s2_cell t p = List.init 10 (band t p) @ [ doys.(t) ]
-let expected_s2 = [ [ s2_cell 0 0; s2_cell 2 0 ]; [] ]
-
 let tiles =
   group "of_tile"
     [
       test "reads the valid observations in order" (fun () ->
-          with_tile (fun dir ->
-              let px, grid = Pixels.of_tile (Tile.load dir) in
-              equal (pair int int) (1, 2) grid;
-              equal (list (list (list int))) expected_s2 (rows px.s2);
-              equal
-                (list (list (list int)))
-                [
-                  [ [ 5; 0; 40; 0 ]; [ 1; 1; 60; 1 ] ];
-                  [ [ 0; 7; 40; 0 ]; [ 3; 3; 50; 0 ] ];
-                ]
-                (rows px.s1)));
+          let px, grid = Pixels.of_tile (tile ()) in
+          equal (pair int int) (1, 2) grid;
+          equal
+            (list (list (list int)))
+            [
+              [
+                [ 1; 2; 3; 4; 5; 6; 7; 8; 9; 10; 10 ];
+                [ 201; 202; 203; 204; 205; 206; 207; 208; 209; 210; 30 ];
+              ];
+              [];
+            ]
+            (rows px.s2);
+          equal
+            (list (list (list int)))
+            [
+              [ [ 5; 0; 40; 0 ]; [ 1; 1; 60; 1 ] ];
+              [ [ 0; 7; 40; 0 ]; [ 3; 3; 50; 0 ] ];
+            ]
+            (rows px.s1));
       test "keeps negative reflectances" (fun () ->
           let values = Array.init 10 (fun c -> -999 + c) in
           let tile =
@@ -94,20 +73,10 @@ let tiles =
 
 (* Corpora *)
 
-let rm_rf dir =
-  let rec go d =
-    Array.iter
-      (fun n ->
-        let f = Filename.concat d n in
-        if Sys.is_directory f then go f else Sys.remove f)
-      (Sys.readdir d);
-    Sys.rmdir d
-  in
-  if Sys.file_exists dir then go dir
-
-let with_dir f =
-  let dir = Filename.temp_dir "tessera" "corpus" in
-  Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> f dir)
+let saved px =
+  let dir = Filename.concat (temp_dir ()) "corpus" in
+  Pixels.save dir px;
+  dir
 
 let pixel_rows px = List.combine (rows px.Pixels.s2) (rows px.Pixels.s1)
 
@@ -119,13 +88,10 @@ let round_trip =
       let pos = n / 3 in
       let part = Pixels.sub px ~pos ~len:(n - pos) in
       cover "a part that starts past its values' first row" (pos > 0);
-      with_dir (fun dir ->
-          let d = Filename.concat dir "c" in
-          Pixels.save d part;
-          let back = Pixels.load d in
-          equal
-            (list (pair (list (list int)) (list (list int))))
-            (pixel_rows part) (pixel_rows back)))
+      let back = Pixels.load (saved part) in
+      equal
+        (list (pair (list (list int)) (list (list int))))
+        (pixel_rows part) (pixel_rows back))
 
 let shuffled =
   prop "a shuffle puts pixel j at position permute j" ~count:40
@@ -137,29 +103,23 @@ let shuffled =
            ]))
     (fun (a, b, bytes) ->
       let pa = Synth.pixels a and pb = Synth.pixels b in
-      with_dir (fun dir ->
-          let part name px =
-            let d = Filename.concat dir name in
-            Pixels.save d px;
-            d
-          in
-          let parts = [ part "a" pa; part "b" pb ] in
-          let out = Filename.concat dir "out" in
-          let key = Nx.Rng.key 3 in
-          let n = Pixels.shuffle ~key ~bytes out parts in
-          equal int (Pixels.length pa + Pixels.length pb) n;
-          let all = Array.of_list (pixel_rows pa @ pixel_rows pb) in
-          let dest =
-            Nx.to_array (Nx.Rng.permute ~key ~n (Nx.arange Nx.int64 0 n 1))
-          in
-          let expected = Array.make n ([], []) in
-          Array.iteri (fun j q -> expected.(Int64.to_int q) <- all.(j)) dest;
-          cover "runs of several pixels" (bytes > 100);
-          cover "a pixel larger than a run" (bytes < 22);
-          equal
-            (list (pair (list (list int)) (list (list int))))
-            (Array.to_list expected)
-            (pixel_rows (Pixels.load out))))
+      let parts = [ saved pa; saved pb ] in
+      let out = Filename.concat (temp_dir ()) "out" in
+      let key = Nx.Rng.key 3 in
+      let n = Pixels.shuffle ~key ~bytes out parts in
+      equal int (Pixels.length pa + Pixels.length pb) n;
+      let all = Array.of_list (pixel_rows pa @ pixel_rows pb) in
+      let dest =
+        Nx.to_array (Nx.Rng.permute ~key ~n (Nx.arange Nx.int64 0 n 1))
+      in
+      let expected = Array.make n ([], []) in
+      Array.iteri (fun j q -> expected.(Int64.to_int q) <- all.(j)) dest;
+      cover "runs of several pixels" (bytes > 100);
+      cover "a pixel larger than a run" (bytes < 22);
+      equal
+        (list (pair (list (list int)) (list (list int))))
+        (Array.to_list expected)
+        (pixel_rows (Pixels.load out)))
 
 let corpora =
   group "corpora"
@@ -167,17 +127,16 @@ let corpora =
       round_trip;
       shuffled;
       test "refuses a corpus of other cells" (fun () ->
-          with_dir (fun dir ->
-              Nx_io_unix.save
-                (Filename.concat dir "s2.npy")
-                (Nx_io.Npy.encode (Nx.zeros Nx.uint16 [| 2; 3 |]))
-              |> Result.error_to_failure;
-              Nx_io_unix.save
-                (Filename.concat dir "s2_offsets.npy")
-                (Nx_io.Npy.encode (Nx.zeros Nx.int64 [| 1 |]))
-              |> Result.error_to_failure;
-              raises_match (Exn.failure ~sub:"s2.npy") (fun () ->
-                  Pixels.load dir)));
+          let dir = temp_dir () in
+          Nx_io_unix.save
+            (Filename.concat dir "s2.npy")
+            (Nx_io.Npy.encode (Nx.zeros Nx.uint16 [| 2; 3 |]))
+          |> Result.error_to_failure;
+          Nx_io_unix.save
+            (Filename.concat dir "s2_offsets.npy")
+            (Nx_io.Npy.encode (Nx.zeros Nx.int64 [| 1 |]))
+          |> Result.error_to_failure;
+          raises_match (Exn.failure ~sub:"s2.npy") (fun () -> Pixels.load dir));
     ]
 
 (* Reads by ranges *)
@@ -238,18 +197,17 @@ let first_batch px =
 (* A read by ranges of [indices] of the corpus of [spec], against the mapped
    take of them. *)
 let read_matches spec indices =
-  with_dir (fun dir ->
-      let d = Filename.concat dir "c" in
-      Pixels.save d (Synth.pixels spec);
-      let corpus = Pixels.load d in
-      let read = Pixels.read d indices in
-      let taken = Pixels.take ~indices corpus in
-      let ragged = pair (array int) (array int) in
-      equal ~msg:"s2" ragged (ragged_bytes taken.s2) (ragged_bytes read.s2);
-      equal ~msg:"s1" ragged (ragged_bytes taken.s1) (ragged_bytes read.s1);
-      equal ~msg:"batch" (list (array int))
-        (batch_bytes (first_batch taken))
-        (batch_bytes (first_batch read)))
+  let d = saved (Synth.pixels spec) in
+  let corpus = Pixels.load d in
+  let read = Pixels.read d indices in
+  let taken = Pixels.take ~indices corpus in
+  let ragged = pair (array int) (array int) in
+  equal ~msg:"s2" ragged (ragged_bytes taken.s2) (ragged_bytes read.s2);
+  equal ~msg:"s1" ragged (ragged_bytes taken.s1) (ragged_bytes read.s1);
+  equal ~msg:"batch"
+    (list (array int))
+    (batch_bytes (first_batch taken))
+    (batch_bytes (first_batch read))
 
 let reads =
   prop
@@ -270,13 +228,7 @@ let read_none =
       let spec = { Synth.s2 = [ 1; 0; 300 ]; s1 = [ 2; 1; 0 ]; seed = 5 } in
       read_matches spec (Nx.zeros Nx.int64 [| 0 |]))
 
-(* A corpus of three pixels in [dir]/c, [f] of its path. *)
-let with_three f =
-  with_dir (fun dir ->
-      let d = Filename.concat dir "c" in
-      let spec = { Synth.s2 = [ 1; 2; 3 ]; s1 = [ 2; 1; 1 ]; seed = 4 } in
-      Pixels.save d (Synth.pixels spec);
-      f d)
+let three = { Synth.s2 = [ 1; 2; 3 ]; s1 = [ 2; 1; 1 ]; seed = 4 }
 
 (* Files changed since a load, read at pixels 1 and 2: the s2 offsets
    [0; 1; 3; 6] of pixels of 1, 2 and 3 observations rewritten, or its
@@ -316,13 +268,12 @@ let read_corrupt =
             |> Result.error_to_failure ) );
     ]
     (fun (_, (file, corrupt)) ->
-      with_three (fun d ->
-          corrupt d;
-          let path = Filename.concat d file in
-          raises_match
-            (Exn.failure ~sub:("Tessera.Pixels.read: " ^ path))
-            (fun () ->
-              Pixels.read d (Nx.create Nx.int64 [| 2 |] [| 1L; 2L |]))))
+      let d = saved (Synth.pixels three) in
+      corrupt d;
+      let path = Filename.concat d file in
+      raises_match
+        (Exn.failure ~sub:("Tessera.Pixels.read: " ^ path))
+        (fun () -> Pixels.read d (Nx.create Nx.int64 [| 2 |] [| 1L; 2L |])))
 
 (* A run's windows of the load of a corpus of three pixels, read against a
    directory of its pixels in reverse, so that each pixel tells which it came
@@ -332,31 +283,26 @@ let read_corrupt =
 let windows =
   test "a window in the first epoch takes the load, any other reads the files"
     (fun () ->
-      with_dir (fun dir ->
-          let d = Filename.concat dir "c" and e = Filename.concat dir "e" in
-          let spec = { Synth.s2 = [ 1; 2; 3 ]; s1 = [ 2; 1; 1 ]; seed = 4 } in
-          let px = Synth.pixels spec in
-          let take px indices = Pixels.take ~indices px in
-          let ids l =
-            Nx.create Nx.int64 [| List.length l |] (Array.of_list l)
-          in
-          Pixels.save d px;
-          let corpus = Pixels.load d in
-          let reversed = take px (ids [ 2L; 1L; 0L ]) in
-          Pixels.save e reversed;
-          let at = ids [ 0L; 2L ] in
-          let ragged = pair (array int) (array int) in
-          let check msg want got =
-            equal ~msg:(msg ^ " s2") ragged (ragged_bytes want.Pixels.s2)
-              (ragged_bytes got.Pixels.s2);
-            equal ~msg:(msg ^ " s1") ragged (ragged_bytes want.Pixels.s1)
-              (ragged_bytes got.Pixels.s1)
-          in
-          check "first epoch" (take px at) (Pixels.window e corpus ~first:1 at);
-          check "straddling" (take reversed at)
-            (Pixels.window e corpus ~first:2 at);
-          check "second epoch" (take reversed at)
-            (Pixels.window e corpus ~first:4 at)))
+      let px = Synth.pixels three in
+      let take px indices = Pixels.take ~indices px in
+      let ids l = Nx.create Nx.int64 [| List.length l |] (Array.of_list l) in
+      let corpus = Pixels.load (saved px) in
+      let reversed = take px (ids [ 2L; 1L; 0L ]) in
+      let e = saved reversed in
+      let at = ids [ 0L; 2L ] in
+      let ragged = pair (array int) (array int) in
+      let check msg want got =
+        equal ~msg:(msg ^ " s2") ragged
+          (ragged_bytes want.Pixels.s2)
+          (ragged_bytes got.Pixels.s2);
+        equal ~msg:(msg ^ " s1") ragged
+          (ragged_bytes want.Pixels.s1)
+          (ragged_bytes got.Pixels.s1)
+      in
+      check "first epoch" (take px at) (Pixels.window e corpus ~first:1 at);
+      check "straddling" (take reversed at) (Pixels.window e corpus ~first:2 at);
+      check "second epoch" (take reversed at)
+        (Pixels.window e corpus ~first:4 at))
 
 (* Takes and streams *)
 
