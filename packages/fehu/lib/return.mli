@@ -11,18 +11,18 @@
     or a dataset's columns field by field. Each function accepts any
     elements in them, and computes from the last row back.
 
-    A row's {e value} is the program's estimate of the discounted sum of
-    the rewards from that row on. A row's {e next value} is the value of its
-    own [next_observation], which the program passes for every row, even
-    where the following row continues the episode. A row ends its
-    {e segment} where [last] holds, where [discount] is [0], or at row
-    [T − 1]. A row that ends its segment where [discount] is not [0]
-    {e bootstraps}, in the sense that it takes its next value in place of
-    the rewards after it. So a row that a limit cut bootstraps from its own
-    cut state, wherever it falls. A row reads nothing past its segment's
-    end, and no next value where [discount] is [0], so a NaN there, or in a
-    later episode, reaches no other row. Below, γ{_t} is [gamma] times row
-    [t]'s [discount]. Each function is a scan of at most [2⌈log₂ T⌉] rounds.
+    A row's {e value} estimates its discounted sum of rewards. Its
+    {e next value} estimates that sum from its own [next_observation]. Pass
+    [next_value] even where the following row continues the episode.
+
+    A row ends its {e segment} where [last] holds, where [discount] is [0], or
+    at row [T − 1]. It reads nothing past that end. At the end it {e bootstraps}
+    from its own next value, so a time limit uses the value at the cut. Where
+    [discount] or [gamma] is zero the row ignores its next value and all later
+    rows, even if they hold NaNs.
+
+    Below, γ{_ t} is [gamma] times row [t]'s [discount]. Each function is a scan
+    of at most [2⌈log₂ T⌉] rounds.
 
     Gradients flow through every input into the results. A loss must
     therefore hold the results fixed. It passes each input it computes from

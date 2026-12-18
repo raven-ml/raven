@@ -40,7 +40,9 @@ let affine_reverse ~ends ~a ~b =
   let _, (_, g) = Nx.associative_scan s combine (flip ends, (flip a, flip b)) in
   flip g
 
-(* γ_t, the cuts, and γ_t x_t read only where the episode continues. *)
+(* A cut bootstraps from its own next value. A zero discount drops it. At γ = 0
+   the callers omit the scan altogether. Masking its result would still multiply
+   a zero cotangent by a possibly non-finite next value. *)
 let discounting ~gamma ~discount ~last =
   let gamma_t = Nx.mul_s discount gamma in
   let terminal = Nx.equal_s discount 0. in
@@ -57,19 +59,19 @@ let lambda ~gamma ~lambda ~reward ~discount ~last ~next_value =
       ("last", Nx.shape last);
       ("next_value", Nx.shape next_value);
     ];
-  let gamma_t, cut, ends, ahead = discounting ~gamma ~discount ~last in
-  (* A term weighted 0 is not read, so a non-finite value there stays out:
-     at λ = 0 every row ends its segment, and at λ = 1 a continuing row's
-     next value is not carried. *)
-  let ends = if lambda = 0. then Nx.ones_like ends else ends in
-  let carried =
-    if lambda = 1. then Nx.zeros_like next_value
-    else Nx.mul_s next_value (1. -. lambda)
-  in
-  let boot = Nx.where cut next_value carried in
-  let b = Nx.add reward (ahead boot) in
-  let a = Nx.where ends (Nx.zeros_like gamma_t) (Nx.mul_s gamma_t lambda) in
-  affine_reverse ~ends ~a ~b
+  if gamma = 0. then Nx.copy reward
+  else
+    let gamma_t, cut, ends, ahead = discounting ~gamma ~discount ~last in
+    (* At λ = 0 every row stands alone. At λ = 1 only cuts bootstrap. *)
+    let ends = if lambda = 0. then Nx.ones_like ends else ends in
+    let carried =
+      if lambda = 1. then Nx.zeros_like next_value
+      else Nx.mul_s next_value (1. -. lambda)
+    in
+    let boot = Nx.where cut next_value carried in
+    let b = Nx.add reward (ahead boot) in
+    let a = Nx.where ends (Nx.zeros_like gamma_t) (Nx.mul_s gamma_t lambda) in
+    affine_reverse ~ends ~a ~b
 
 let vtrace ?(rho_max = 1.) ?(c_max = 1.) ~gamma ~reward ~discount ~last ~value
     ~next_value log_ratio =
@@ -82,17 +84,18 @@ let vtrace ?(rho_max = 1.) ?(c_max = 1.) ~gamma ~reward ~discount ~last ~value
       ("value", Nx.shape value);
       ("next_value", Nx.shape next_value);
     ];
-  let gamma_t, cut, ends, ahead = discounting ~gamma ~discount ~last in
   let ratio = Nx.exp log_ratio in
-  let rho = Nx.minimum_s ratio rho_max and c = Nx.minimum_s ratio c_max in
-  let delta = Nx.mul rho (Nx.sub (Nx.add reward (ahead next_value)) value) in
-  let a = Nx.where ends (Nx.zeros_like gamma_t) (Nx.mul gamma_t c) in
-  let targets = Nx.add value (affine_reverse ~ends ~a ~b:delta) in
-  let t = Nx.dim 0 targets in
-  let following =
-    Nx.concatenate ~axis:0
-      [ Nx.slice [ Nx.R (1, t) ] targets; Nx.slice [ Nx.R (t - 1, t) ] targets ]
-  in
-  let u = Nx.where cut next_value following in
-  let advantages = Nx.mul rho (Nx.sub (Nx.add reward (ahead u)) value) in
-  (~targets, ~advantages)
+  let rho = Nx.minimum_s ratio rho_max in
+  let error estimate = Nx.mul rho (Nx.sub estimate value) in
+  if gamma = 0. then
+    let advantages = error reward in
+    (~targets:(Nx.add value advantages), ~advantages)
+  else
+    let gamma_t, cut, ends, ahead = discounting ~gamma ~discount ~last in
+    let td x = error (Nx.add reward (ahead x)) in
+    let c = Nx.minimum_s ratio c_max in
+    let a = Nx.where ends (Nx.zeros_like gamma_t) (Nx.mul gamma_t c) in
+    let targets = Nx.add value (affine_reverse ~ends ~a ~b:(td next_value)) in
+    (* The final row is a cut, so the wrapped target is never used. *)
+    let u = Nx.where cut next_value (Nx.roll ~axis:0 (-1) targets) in
+    (~targets, ~advantages:(td u))

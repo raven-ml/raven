@@ -357,6 +357,11 @@ let gradient_case ?log_ratio () =
   let* r =
     rows ~discount:smooth_discount ?log_ratio (one_lane (int_range 1 12))
   in
+  (* At γ = 0 an unused next value cannot affect the discount gradient. *)
+  let r =
+    if r.gamma = 0. then { r with next_value = Array.make (length r) Float.nan }
+    else r
+  in
   let per_row = array ~size:(int_range (length r) (length r)) in
   let unit = per_row (float_range (-1.) 1.) in
   let+ w1 = unit
@@ -396,15 +401,20 @@ let is_the_lambda_return r =
     (Array.exists (fun d -> d < 0. || d > 1.) r.discount);
   equal (array close) (per_lane naive_lambda r) (lambda_of r)
 
-let lambda_reads_nothing_it_weighs_0 ({ rows = r; t; _ } as p) =
-  let e = segment_end r t in
-  Law.ignores ~msg:"a next value where discount is 0" rows_w results lambda_of
-    (poison_next_value p ~at:(terminal r))
+let ignores_future up_to ({ rows = r; t; _ } as p) =
+  cover "γ = 0 with a continuing row" (r.gamma = 0. && not (ends r t));
+  let e = if r.gamma = 0. then t else segment_end r t in
+  Law.ignores ~msg:"a next value where γ or the discount is 0" rows_w results
+    (up_to (length r - 1))
+    (poison_next_value p ~at:(fun i -> r.gamma = 0. || terminal r i))
     r;
-  Law.ignores ~msg:"every row past the end of row t's segment" rows_w results
-    (fun r -> rows_up_to e (lambda_of r))
+  Law.ignores ~msg:"every row past the last one that contributes" rows_w results
+    (up_to e)
     (poison_rows p ~at:(fun i -> i > e))
-    r;
+    r
+
+let lambda_reads_nothing_it_weighs_0 ({ rows = r; t; _ } as p) =
+  ignores_future (fun e r -> rows_up_to e (lambda_of r)) p;
   Law.ignores ~msg:"at λ = 0, every other row" rows_w results
     (fun r -> [| (lambda_of r).(t) |])
     (poison_rows p ~at:(fun i -> i <> t))
@@ -437,6 +447,7 @@ let is_gae_plus_correction (chain, r) =
     (Array.map2 ( -. ) (lambda_of r) r.value)
 
 let lambda_gradient (r, (w, _), d) =
+  cover "γ = 0 with NaN next values" (r.gamma = 0.);
   cover "a terminal row" (some_row r (terminal r));
   cover "a cut inside the rows"
     (some_row r (fun t -> r.last.(t) && t < length r - 1));
@@ -476,7 +487,7 @@ let lambda =
         "G − v is generalised advantage estimation, plus the correction where \
          next values do not chain"
         chained is_gae_plus_correction;
-      prop ~count:50 "its gradient is the derivative of its result"
+      prop ~count:150 "its gradient is the derivative of its result"
         (gradient_case ()) lambda_gradient;
       refuses "Fehu.Return.lambda"
         [
@@ -533,17 +544,6 @@ let vtrace_up_to e r =
   let targets, advantages = vtrace_of r in
   Array.append (rows_up_to e targets) (rows_up_to e advantages)
 
-let vtrace_reads_nothing_it_weighs_0 ({ rows = r; t; _ } as p) =
-  let e = segment_end r t in
-  Law.ignores ~msg:"a next value where discount is 0" rows_w results
-    (vtrace_up_to (length r - 1))
-    (poison_next_value p ~at:(terminal r))
-    r;
-  Law.ignores ~msg:"every row past the end of row t's segment" rows_w results
-    (vtrace_up_to e)
-    (poison_rows p ~at:(fun i -> i > e))
-    r
-
 (* Away from the kinks of ρ = min(1.5, e^log_ratio) and c = min(0.75, …). *)
 let unkinked_log_ratio =
   let near k x = Float.abs (x -. log k) < 1e-3 in
@@ -552,6 +552,7 @@ let unkinked_log_ratio =
     (Gen.float_range (-1.) 1.)
 
 let vtrace_gradients (r, (w1, w2), d) =
+  cover "γ = 0 with NaN next values" (r.gamma = 0.);
   let ratios = Array.map exp r.log_ratio in
   cover "a ratio clipped" (Array.exists (fun x -> x > 1.5) ratios);
   cover "a ratio unclipped" (Array.exists (fun x -> x < 0.75) ratios);
@@ -586,10 +587,9 @@ let vtrace =
       prop ~count:300 "is IMPALA's targets and advantages of each lane's rows"
         (rows ~bounds any_layout) is_impalas_vtrace;
       prop ~count:300
-        "reads nothing past a segment's end, and no next value where discount \
-         is 0"
-        poisoned vtrace_reads_nothing_it_weighs_0;
-      prop ~count:50 "its gradients are the derivatives of its results"
+        "ignores later segments and the future at zero discount or γ" poisoned
+        (ignores_future vtrace_up_to);
+      prop ~count:150 "its gradients are the derivatives of its results"
         (gradient_case ~log_ratio:unkinked_log_ratio ())
         vtrace_gradients;
       refuses "Fehu.Return.vtrace"
