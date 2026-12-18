@@ -63,10 +63,20 @@ type response = {
   body : string;
 }
 
-let connect port =
-  let s = Unix.socket ~cloexec:true PF_INET SOCK_STREAM 0 in
-  Unix.connect s (ADDR_INET (Unix.inet_addr_loopback, port));
-  s
+let rec uninterrupted f =
+  match f () with
+  | x -> x
+  | exception Unix.Unix_error (EINTR, _, _) -> uninterrupted f
+
+(* An interrupted connect continues on this socket. Wait for its result: another
+   connection would take another slot on the server. *)
+let connect s port =
+  try Unix.connect s (ADDR_INET (Unix.inet_addr_loopback, port))
+  with Unix.Unix_error (EINTR, _, _) -> (
+    ignore (uninterrupted (fun () -> Unix.select [] [ s ] [] (-1.)));
+    match Unix.getsockopt_error s with
+    | None -> ()
+    | Some e -> raise (Unix.Unix_error (e, "connect", "")))
 
 let split_head = function
   | [] -> failf "empty response head"
@@ -88,11 +98,22 @@ let parse s =
       { status; headers; body }
 
 (* [with_response port raw f] keeps the response open while [f] reads it. *)
-let with_response port raw f =
-  let s = connect port in
+let with_response ?receive_buffer port raw f =
+  let s = Unix.socket ~cloexec:true PF_INET SOCK_STREAM 0 in
   let ic = Unix.in_channel_of_descr s in
   Fun.protect ~finally:(fun () -> close_in_noerr ic) @@ fun () ->
-  ignore (Unix.write_substring s raw 0 (String.length raw));
+  Option.iter (Unix.setsockopt_int s SO_RCVBUF) receive_buffer;
+  connect s port;
+  let rec send i =
+    let left = String.length raw - i in
+    if left > 0 then
+      (* A single write that raises EINTR has sent no bytes. *)
+      let n =
+        uninterrupted (fun () -> Unix.single_write_substring s raw i left)
+      in
+      send (i + n)
+  in
+  send 0;
   f ic
 
 let exchange port raw =
@@ -479,7 +500,9 @@ let answer l raw =
   let fd = Unix.descr_of_in_channel ic in
   let b = Buffer.create 256 and chunk = Bytes.create 4096 in
   let rec read () =
-    match Unix.read fd chunk 0 (Bytes.length chunk) with
+    match
+      uninterrupted (fun () -> Unix.read fd chunk 0 (Bytes.length chunk))
+    with
     | 0 -> ()
     | n ->
         Buffer.add_subbytes b chunk 0 n;
@@ -565,15 +588,11 @@ let dropped =
   with_live ~limits
     (notebook [ strf "let () = print_string (String.make %d 'x')" unbuffered ])
   @@ fun l ->
-  let e = Unix.socket ~cloexec:true PF_INET SOCK_STREAM 0 in
-  Unix.setsockopt_int e SO_RCVBUF receive_buffer;
-  Unix.connect e (ADDR_INET (Unix.inet_addr_loopback, l.port));
+  let raw = request l "GET" (with_token l "/events") in
+  with_response ~receive_buffer l.port raw @@ fun ic ->
   less ~msg:"the page's receive buffer" int
     ~than:(unbuffered - channel - (2 * send_buffer))
-    (Unix.getsockopt_int e SO_RCVBUF);
-  Fun.protect ~finally:(fun () -> Unix.close e) @@ fun () ->
-  let raw = request l "GET" (with_token l "/events") in
-  ignore (Unix.write_substring e raw 0 (String.length raw));
+    (Unix.getsockopt_int (Unix.descr_of_in_channel ic) SO_RCVBUF);
   posted l "/run" "0";
   settle l;
   Quill_cli.await_connections l.live 0
