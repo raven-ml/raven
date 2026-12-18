@@ -1928,6 +1928,14 @@ val jit :
     searches may choose kernels that combine a sum's terms in different
     orders.
 
+    Every operation of a compiled call that reads a value reads the same bits,
+    as each reader of an eager array does, except that a NaN may be any NaN
+    where nx leaves which NaN unspecified:
+    [let v = Nx.sum x in (Nx.mul v two, Nx.greater v zero)] gives a product and
+    a test of one [v]. One exception: a value computed from constants alone that
+    kernels on several devices read is computed on each, and its bits may differ
+    between devices.
+
     Moves of elements, such as {!Nx.take}, {!Nx.concatenate}, {!Nx.sort} and a
     {!Nx.scatter} by [Set], keep a NaN's bits. Casts, bitcasts, {!Nx.where},
     comparisons, extremes ({!Nx.max}, {!Nx.argmax}) and integer and boolean

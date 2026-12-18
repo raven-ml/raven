@@ -25,18 +25,18 @@
    with replicas equal bit for bit, a running operation of a prefix is the
    prefix of its result, attention holds its bound against a float64 reference
    and gives +0 for a sum of zeros, paged keys and values give dense ones' bits,
-   a sum of a contraction's result holds its bound, a long sum and a weight
-   gradient hold the blocked bound, a kind compiled to nx's sequence, a function
-   nx composes from kinds and a draw of Nx.Rng give eager's bits on an NVIDIA
-   GPU, as does a draw cast to float32 that two operations read, which returned
-   adds its result alone, and exp holds its bound in ulps of the correctly
-   rounded result on one that flushes subnormals, a range gather and its
-   gradient compile to eager's bits, and an argmax or argmin over a length 16
-   does not divide gives nx's position, a sum and a product their exact values,
-   and a first k of a sort gives eager's values and positions bit for bit. A
-   call in float64 on a GPU whose kernels lack it, of a set without kernels,
-   raises at the call. It skips without a GPU, or without the compiler the GPU's
-   kernels need. *)
+   a sum of a contraction's result holds its bound, a float64 sum that two
+   results read gives both the same bits, a long sum and a weight gradient hold
+   the blocked bound, a kind compiled to nx's sequence, a function nx composes
+   from kinds and a draw of Nx.Rng give eager's bits on an NVIDIA GPU, as does a
+   draw cast to float32 that two operations read, which returned adds its result
+   alone, and exp holds its bound in ulps of the correctly rounded result on one
+   that flushes subnormals, a range gather and its gradient compile to eager's
+   bits, and an argmax or argmin over a length 16 does not divide gives nx's
+   position, a sum and a product their exact values, and a first k of a sort
+   gives eager's values and positions bit for bit. A call in float64 on a GPU
+   whose kernels lack it, of a set without kernels, raises at the call. It skips
+   without a GPU, or without the compiler the GPU's kernels need. *)
 
 open Windtrap
 open Rune_support
@@ -290,6 +290,17 @@ let attention_grad ~vmap c =
   let d, s = on_gpu () in
   if c.Attentions.dtype = Nx.Dtype.Any Nx.float64 then assume (has_float64 d);
   Attentions.grad_law s ~vmap c
+
+(* The law of a sum two results read on the GPU, its functions compiled once for
+   the suite. It skips where the GPU's kernels lack float64. *)
+let shared_value =
+  lazy
+    (let d, s = on_gpu () in
+     if not (has_float64 d) then
+       skip ~reason:"the GPU's kernels lack float64" ();
+     Shared_values.law s)
+
+let shared_value c = (Lazy.force shared_value) c
 
 (* A sum of a weighted contraction's result, with products past those a
    compiled reduction fuses over, holds the contraction's and the sum's bound
@@ -4495,6 +4506,9 @@ let () =
                ~id:(fun (r, _) -> r)
                reductions
                (fun (_, r) -> returned r ());
+             prop ~count:40 ~examples:Shared_values.examples
+               "a sum two results read is one value" Shared_values.gen
+               shared_value;
            ];
          group "linear algebra"
            [

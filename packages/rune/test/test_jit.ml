@@ -5,8 +5,9 @@
 
 (* Rune.jit: a compiled call computes eager's values within rune.mli's classes,
    exact functions bit for bit, every NaN read as one, and the others within
-   their bounds; a call retraces exactly when its key changes; inside it reads
-   and keyless draws raise, naming Rune.jit. *)
+   their bounds, and the readers of one value read the same bits; a call
+   retraces exactly when its key changes; inside it reads and keyless draws
+   raise, naming Rune.jit. *)
 
 open Windtrap
 open Rune_support
@@ -9981,6 +9982,9 @@ let () =
                 bits"
                (Batch.drawn 4 recomputed_cases)
                law_recomputed;
+             prop ~count:40 ~examples:Shared_values.examples
+               "a sum two results read is one value" Shared_values.gen
+               (Shared_values.law (module Nx.Host));
              prop ~count:3
                ~examples:(Batch.chunks 8 Scatters.examples)
                "a scatter compiles to eager's values"

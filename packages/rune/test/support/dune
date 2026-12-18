@@ -29,6 +29,7 @@
   paged_attentions
   wraps
   widened_zeros
+  shared_values
   int_casts
   assemblies
   unreached
