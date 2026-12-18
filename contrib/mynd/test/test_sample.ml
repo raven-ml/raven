@@ -370,6 +370,7 @@ let compiled =
       ("triangle", `Triangle); ("keys", `Cubic (-0.5)); ("lanczos3", `Lanczos 3);
     ]
     (fun (_, k) ->
+      Compiled.here ();
       let x = entry "x" and p = entry "p" in
       same
         (V.Sample.at ~edge:`Symmetric_whole k x p)

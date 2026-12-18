@@ -345,6 +345,7 @@ let nan_reach =
        (fun e -> List.map (fun s -> (e, s)) [ (3, 3); (4, 2); (9, 9) ])
        rules)
     (fun ((_, e), (kh, kw)) ->
+      Compiled.here ();
       let h = 5 and w = 6 in
       List.iter
         (fun (i0, j0) ->
@@ -375,6 +376,7 @@ let nan_reach =
 
 let compiled =
   test "compiled is eager to rounding" (fun () ->
+      Compiled.here ();
       let x = random 6 7 3 and k = uniform [| 4; 5 |] in
       List.iter
         (fun (name, e) ->
@@ -602,6 +604,7 @@ let sigma_derivative =
 
 let gaussian_compiled =
   test "a compiled blur is eager to rounding" (fun () ->
+      Compiled.here ();
       let x = Nx.cast Nx.float32 (random 6 7 2) in
       let s = Nx.scalar Nx.float32 1.4 in
       List.iter
@@ -788,6 +791,7 @@ let median_derivative =
 
 let median_compiled =
   test "a compiled median is eager" (fun () ->
+      Compiled.here ();
       let x =
         Nx.cast Nx.float32 (image 6 7 2 (fun _ _ _ -> pick (ties @ special)))
       in

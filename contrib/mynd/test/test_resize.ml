@@ -527,6 +527,7 @@ let derivative =
 
 let compiled =
   cases "compiled is eager" ~id:fst kernels (fun (_, k) ->
+      Compiled.here ();
       let x = Nx.cast Nx.float32 (image ~h:7 ~w:9 ~c:2 13) in
       let f x = V.Sample.resize ~edge:`Periodic k (4, 13) x in
       same (f x) (Rune.jit' f x))

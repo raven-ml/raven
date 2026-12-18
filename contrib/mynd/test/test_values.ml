@@ -331,6 +331,7 @@ let float_to_float =
 
 let compiled =
   test "compiled is eager" (fun () ->
+      Compiled.here ();
       let _, x = all_codes Nx.uint8 in
       let f = Rune.jit' (V.convert Nx.float32) x in
       equal (array float_exact) (values (V.convert Nx.float32 x)) (values f);

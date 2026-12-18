@@ -198,6 +198,7 @@ let derivative =
 
 let compiled =
   test "compiled is eager" (fun () ->
+      Compiled.here ();
       let x = Nx.cast Nx.float32 (random [| 6; 7; 3 |]) in
       List.iter
         (fun (name, e) ->
@@ -431,6 +432,7 @@ let maxima_narrow =
 
 let maxima_compiled =
   test "compiled maxima are eager's" (fun () ->
+      Compiled.here ();
       let small _ = Float.of_int (Random.int 7 - 3) in
       let gx = Nx.init Nx.float32 [| 2; 7; 8; 2 |] small in
       let gy = Nx.init Nx.float32 [| 2; 7; 8; 2 |] small in

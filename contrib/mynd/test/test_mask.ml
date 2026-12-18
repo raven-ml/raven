@@ -178,6 +178,7 @@ let batch_and_vmap =
 
 let compiled =
   test "compiled is eager" (fun () ->
+      Compiled.here ();
       let m = Nx.unsqueeze ~axes:[ -1 ] (entry select Nx.bool "cc.m") in
       equal (array int64)
         (longs (V.Mask.components `Four m))
@@ -299,6 +300,7 @@ let reconstruct_padded =
 
 let reconstruct_compiled =
   test "a compiled and a mapped reconstruct are eager's" (fun () ->
+      Compiled.here ();
       let m = Nx.unsqueeze ~axes:[ -1 ] (entry select Nx.bool "cc.m") in
       let marker =
         Nx.init Nx.bool (Nx.shape m) (fun i -> ((i.(1) * 7) + i.(2)) mod 11 = 3)
@@ -632,6 +634,7 @@ let compiled_masks () =
 
 let distance_compiled =
   test "compiled and compiled mapped distances are eager's" (fun () ->
+      Compiled.here ();
       List.iter
         (fun m ->
           let d = V.Mask.distance Nx.float64 in

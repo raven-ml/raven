@@ -128,6 +128,7 @@ let greys_exact =
 
 let greys_compiled =
   test "greys are exact compiled as eager" (fun () ->
+      Compiled.here ();
       let x =
         Nx.cast Nx.float32
           (Nx.create Nx.float64 [| 1001; 1 |]
@@ -714,6 +715,7 @@ let compiled =
       ("lab_to_linear", V.Colour.lab_to_linear, "linear.y", 1., read);
     ]
     (fun (_, f, input, scale, check) ->
+      Compiled.here ();
       let x = Nx.cast Nx.float32 (entry input) in
       check
         (8. *. eps Nx.float32 *. scale)

@@ -504,6 +504,7 @@ let transform_shapes =
             (numbers (V.Box.transform (mat (turn 0.5)) (Nx.get [ 1 ] b)))
             (numbers (Nx.get [ 1 ] got)));
       test "compiled is eager" (fun () ->
+          Compiled.here ();
           let m = Nx.stack [ mat (turn 0.5); mat horizon ] in
           let b =
             f64 [| 2; 3; 4 |]
@@ -1184,6 +1185,7 @@ let batches_nms =
 
 let compiled_nms =
   test "compiled is eager" (fun () ->
+      Compiled.here ();
       let b = entry select Nx.float32 "nms.boxes"
       and s = entry select Nx.float32 "nms.scores" in
       equal (array bool)

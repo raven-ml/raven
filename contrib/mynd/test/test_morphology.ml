@@ -511,6 +511,7 @@ let many_ties =
 
 let compiled =
   test "compiled is eager, its derivative too" (fun () ->
+      Compiled.here ();
       let x =
         Nx.init Nx.float32 [| 2; 6; 7; 2 |] (fun _ ->
             Float.of_int (Random.int 3))
