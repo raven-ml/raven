@@ -246,6 +246,8 @@ def verdict_cases():
     case("a local allocation on a device", alloc(addrspace=AddrSpace.LOCAL, device="CPU", slot=207))
     case("an alu allocation", alloc(addrspace=AddrSpace.ALU, slot=208))
     case("binary data", UOp(Ops.BINARY, arg=b"\x7fELF"))
+    ref = UOp(Ops.REFPARAM, src=(x.src[0], UOp.const(0, dtypes.uint64)), arg=x.arg)
+    case("a reference parameter", ref)
     case("a group of stores", UOp.group(st, x.index(UOp.const(1)).store(f32(1.0))))
     case("a group of a value", UOp.group(st, ld))
     case("a parameter after a store", x.after(st))
@@ -253,6 +255,9 @@ def verdict_cases():
     case("a reshape after a store", x.reshape((4, 4)).after(st))
     case("a bitcast after a store", x.bitcast(dtypes.int32).after(st))
     case("an allocation after a store", alloc(slot=209).after(st))
+    case("external storage after a store", UOp.extern((4,), dtypes.float32, "CPU", "a").after(st))
+    case("binary data after a store", UOp(Ops.BINARY, arg=b"\x7fELF").after(st))
+    case("a reference parameter after a store", ref.after(st))
     case("a staged value after a store", UOp(Ops.STAGE, src=(ld,)).after(st))
     case("a native after a store", UOp.native("s_waitcnt").after(st))
     case("an after after a store", x.after(st).after(st))
@@ -276,6 +281,8 @@ def verdict_cases():
     case("an instruction", ld.ins("v_mov"))
     case("an external variable", UOp.extern((), dtypes.int32, None, "n"))
     case("external storage", UOp.extern((4,), dtypes.float32, "CPU", "e"))
+    ext = UOp.extern((4,), dtypes.float32, "CPU", "r")
+    case("external storage with a range", UOp(Ops.EXTERN, src=(ext.src[0], UOp.range(1, -1)), arg=ext.arg))
     case("a wmma", UOp.wmma(fvar("a", dtypes.half), fvar("b", dtypes.half), fvar("acc"), (8, 8, 8), 32))
 
     # loads and stores
@@ -325,6 +332,7 @@ def verdict_cases():
          UOp(Ops.REDUCE, src=(ld, UOp.range(i32(4), 1, AxisType.WEAK, dtype=dtypes.int32)), arg=(Ops.ADD, 0)))
     case("a reduce over a uint32 range",
          UOp(Ops.REDUCE, src=(ld, UOp.range(UOp.const(4, dtypes.uint32), 1, dtype=dtypes.uint32)), arg=(Ops.ADD, 0)))
+    case("a reduce over a variable", UOp(Ops.REDUCE, src=(ld, cvar("n", dtypes.weakint)), arg=(Ops.ADD, 0)))
     case("a reduce by sine", UOp(Ops.REDUCE, src=(x,), arg=(Ops.SIN, 1)))
     case("a copy", x.copy_to_device("CPU"))
     case("a copy to a disk", UOp(Ops.COPY, src=(x,), arg="DISK:/tmp/x"))
@@ -429,6 +437,14 @@ def bounds_cases():
     case("a load of a cast index past the last element", x.index(UOp.const(16)).cast(dtypes.int64).load())
     case("a load through two indexes", UOp(Ops.INDEX, src=(x.reshape((4, 4)), UOp.const(9), UOp.const(9))).load())
     case("a load of a shrink", UOp(Ops.SHRINK, src=(x, UOp.const(20), UOp.const(24))).load())
+    r4 = UOp.range(4, 1, AxisType.GLOBAL)
+    case("a load of runs a range moves within the buffer", UOp(Ops.SHRINK, src=(x, r4*4, UOp.const(4))).load())
+    case("a load of runs a range moves past the last element",
+         UOp(Ops.SHRINK, src=(buf(0, dtypes.int32, 15), r4*4, UOp.const(4))).load())
+    # columns 3 and 4 of 4 in each row: bounds taken over both axes miss the run leaving its row
+    case("a load of a two-axis shrink past its columns", UOp(Ops.SHRINK, src=(x.reshape((4, 4)), shape(0, 3), shape(4, 2))).load())
+    a, b = (UOp.param(slot, dtypes.int32, vmin_vmax=(0, 8), addrspace=AddrSpace.ALU) for slot in (1, 2))
+    case("a load at a difference of two parameters", load(a - b))
     case("a load from a reshape over its elements", load(UOp.range(16, 0), x.reshape((4, 4))))
     case("a load from a reshape past its elements", load(UOp.range(17, 0), x.reshape((4, 4))))
     lcl = UOp.placeholder((8,), dtypes.uint32, slot=0, addrspace=AddrSpace.LOCAL)

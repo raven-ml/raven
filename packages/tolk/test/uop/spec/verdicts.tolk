@@ -1,4 +1,4 @@
-# tolk D60 D146 D170 D220 D350 golden=7f4d5af17474f71503155d6d3b0f987d
+# tolk D60 D146 D170 D220 D350 golden=b105b6dc14e185e12119a0ee4607dbb7
 case	shared	tensor	program	full	kernel_graph
 a sink of a load	True	True	True	True	True
 a sink with kernel info	True	True	True	True	True
@@ -96,7 +96,7 @@ a sin of a weak integer	False	True	False	True	None
 a cast of int32 to float32	True	True	True	True	None
 a bitcast of float32 to int32	True	True	True	True	True
 a cast of two sources	None	None	None	None	None
-a range	True	True	False	True	False
+a range	True	True	False	True	True
 a range with a nested axis	True	True	False	True	False
 a global int32 range	True	True	True	True	False
 a range with extra sources	None	None	False	False	False
@@ -144,6 +144,7 @@ a register allocation	None	True	None	True	False
 a local allocation on a device	None	False	None	False	False
 an alu allocation	None	False	None	False	False
 binary data	True	True	True	True	None
+a reference parameter	True	True	True	True	None
 a group of stores	True	True	True	True	None
 a group of a value	True	True	True	True	None
 a parameter after a store	True	True	True	True	True
@@ -151,6 +152,9 @@ an index after a store	True	True	True	True	None
 a reshape after a store	True	True	True	True	True
 a bitcast after a store	True	True	True	True	True
 an allocation after a store	True	True	True	True	True
+external storage after a store	True	True	True	True	True
+binary data after a store	True	True	True	True	True
+a reference parameter after a store	True	True	True	True	True
 a staged value after a store	True	True	True	True	None
 a native after a store	False	False	False	True	None
 an after after a store	True	True	True	True	True
@@ -173,6 +177,7 @@ a barrier	True	True	True	True	None
 an instruction	True	True	True	True	True
 an external variable	None	True	None	True	True
 external storage	None	True	None	True	True
+external storage with a range	None	False	None	False	True
 a wmma	True	True	True	True	None
 a load of an index	True	True	True	True	None
 a load of a cast index	True	True	True	True	None
@@ -215,6 +220,7 @@ a reduce	None	True	None	True	None
 a reduce over ranges	None	True	None	True	None
 a reduce over an int32 range	None	True	None	True	None
 a reduce over a uint32 range	None	False	None	False	None
+a reduce over a variable	None	False	None	False	None
 a reduce by sine	None	False	None	False	None
 a copy	None	True	None	True	None
 a copy to a disk	None	False	None	False	None

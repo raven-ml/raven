@@ -108,32 +108,49 @@
 107 Ops.CONST dtypes.weakint [] 24
 108 Ops.SHRINK dtypes.i32 [1, 55, 107]
 109 Ops.LOAD dtypes.i32 [108]
-110 Ops.INDEX dtypes.i32 [103, 29]
-111 Ops.LOAD dtypes.i32 [110]
-112 Ops.INDEX dtypes.i32 [103, 33]
+110 Ops.RANGE dtypes.weakint [101] (AxisType.GLOBAL, 1)
+111 Ops.MUL dtypes.weakint [110, 101]
+112 Ops.SHRINK dtypes.i32 [1, 111, 101]
 113 Ops.LOAD dtypes.i32 [112]
-114 Ops.CONST dtypes.weakint [] 8
-115 Ops.BUFFER dtypes.u32 [114] ParamArg(slot=0, dtype=dtypes.u32, addrspace=AddrSpace.LOCAL)
-116 Ops.CONST dtypes.weakint [] 10
-117 Ops.SPECIAL dtypes.weakint [116] "lidx0"
-118 Ops.INDEX dtypes.u32 [115, 117]
-119 Ops.LOAD dtypes.u32 [118]
-120 Ops.CMPLT dtypes.bool [117, 114]
-121 Ops.WHERE dtypes.weakint [120, 117, 38]
-122 Ops.INDEX dtypes.u32 [115, 121]
-123 Ops.LOAD dtypes.u32 [122]
-124 Ops.STORE dtypes.void [3, 95]
-125 Ops.AFTER dtypes.i32 [1, 124]
-126 Ops.INDEX dtypes.i32 [125, 55]
+114 Ops.PARAM dtypes.i32 [5] ParamArg(slot=0, dtype=dtypes.i32)
+115 Ops.SHRINK dtypes.i32 [114, 111, 101]
+116 Ops.LOAD dtypes.i32 [115]
+117 Ops.CONST dtypes.weakint [] 3
+118 Ops.STACK dtypes.weakint [2, 117]
+119 Ops.STACK dtypes.weakint [101, 62]
+120 Ops.SHRINK dtypes.i32 [103, 118, 119]
+121 Ops.LOAD dtypes.i32 [120]
+122 Ops.PARAM dtypes.i32 [19] ParamArg(slot=1, dtype=dtypes.i32, vmin_vmax=(0, 8), addrspace=AddrSpace.ALU)
+123 Ops.PARAM dtypes.i32 [19] ParamArg(slot=2, dtype=dtypes.i32, vmin_vmax=(0, 8), addrspace=AddrSpace.ALU)
+124 Ops.MUL dtypes.i32 [123, 13]
+125 Ops.ADD dtypes.i32 [122, 124]
+126 Ops.INDEX dtypes.i32 [1, 125]
 127 Ops.LOAD dtypes.i32 [126]
-128 Ops.STORE dtypes.void [6, 95]
-129 Ops.STORE dtypes.void [8, 95]
-130 Ops.STORE dtypes.void [53, 95]
-131 Ops.STORE dtypes.void [58, 95]
-132 Ops.STORE dtypes.void [8, 95, 96]
-133 Ops.CONST dtypes.weakint [] 3
-134 Ops.INDEX dtypes.i32 [1, 133]
-135 Ops.STORE dtypes.void [134, 95, 96]
-136 Ops.STORE dtypes.void [108, 95]
-137 Ops.SINK dtypes.void [4, 7, 9, 12, 15, 18, 22, 25, 28, 31, 35, 41, 45, 54, 59, 65, 68, 71, 74, 79, 84, 88, 92, 94, 97, 98, 100, 106, 109, 111, 113, 119, 123, 127, 128, 129, 130, 131, 132, 135, 136]
+128 Ops.INDEX dtypes.i32 [103, 29]
+129 Ops.LOAD dtypes.i32 [128]
+130 Ops.INDEX dtypes.i32 [103, 33]
+131 Ops.LOAD dtypes.i32 [130]
+132 Ops.CONST dtypes.weakint [] 8
+133 Ops.BUFFER dtypes.u32 [132] ParamArg(slot=0, dtype=dtypes.u32, addrspace=AddrSpace.LOCAL)
+134 Ops.CONST dtypes.weakint [] 10
+135 Ops.SPECIAL dtypes.weakint [134] "lidx0"
+136 Ops.INDEX dtypes.u32 [133, 135]
+137 Ops.LOAD dtypes.u32 [136]
+138 Ops.CMPLT dtypes.bool [135, 132]
+139 Ops.WHERE dtypes.weakint [138, 135, 38]
+140 Ops.INDEX dtypes.u32 [133, 139]
+141 Ops.LOAD dtypes.u32 [140]
+142 Ops.STORE dtypes.void [3, 95]
+143 Ops.AFTER dtypes.i32 [1, 142]
+144 Ops.INDEX dtypes.i32 [143, 55]
+145 Ops.LOAD dtypes.i32 [144]
+146 Ops.STORE dtypes.void [6, 95]
+147 Ops.STORE dtypes.void [8, 95]
+148 Ops.STORE dtypes.void [53, 95]
+149 Ops.STORE dtypes.void [58, 95]
+150 Ops.STORE dtypes.void [8, 95, 96]
+151 Ops.INDEX dtypes.i32 [1, 117]
+152 Ops.STORE dtypes.void [151, 95, 96]
+153 Ops.STORE dtypes.void [108, 95]
+154 Ops.SINK dtypes.void [4, 7, 9, 12, 15, 18, 22, 25, 28, 31, 35, 41, 45, 54, 59, 65, 68, 71, 74, 79, 84, 88, 92, 94, 97, 98, 100, 106, 109, 113, 116, 121, 127, 129, 131, 137, 141, 145, 146, 147, 148, 149, 150, 152, 153]
 

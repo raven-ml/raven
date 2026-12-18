@@ -47,14 +47,17 @@ val shared : t
     When {!Setting.check_oob} holds, a load or store through an index into
     storage must be proved in bounds: the bounds of the index ({!Ops.vmin},
     {!Ops.vmax}) must lie within the storage's {!Shape.max_numel}. A load or
-    store through a shrink must be proved within the shrink's source: on each
-    axis, its start's least value at least [0], and its start's and size's
-    greatest values together at most the axis's size ({!Shape.max_shape}). An
-    access they do not prove fails, whatever its gate, and its bounds, its index
-    if it has one, and the gate are printed on standard error, saying that the
-    bound cannot be proven without a solver. An access through an index of more
-    than one integer, or at {!Ops.invalid}, is not checked: the first is checked
-    once lowered to one index, and the second touches no memory. *)
+    store through a shrink of a start and a size must be proved within the
+    storage the same way: the start's least value at least [0], and its greatest
+    value and the size's together at most the storage's {!Shape.max_numel}. This
+    proves a shrink of one axis. A shrink of several axes is checked with the
+    least and greatest of its starts and sizes over all axes, which does not
+    prove its run within the storage. An access they do not prove fails,
+    whatever its gate, and its bounds, its index or start, and the gate are
+    printed on standard output, saying that the bound cannot be proven without a
+    solver. An access through an index of more than one integer, or at
+    {!Ops.invalid}, is not checked: the first is checked once lowered to one
+    index, and the second touches no memory. *)
 
 val tensor : t
 (** [tensor] is {!shared} with the operations of tensor graphs: float-only unary
@@ -95,7 +98,7 @@ val kernel_graph : t
 val type_verify : calls:Ops.calls -> t -> Ops.t -> unit
 (** [type_verify ~calls spec u] checks every node of [u]'s graph against [spec],
     sources first ({!Ops.toposort}[ ~calls u]). When {!Setting.debug} is 3 or
-    more, a failure first prints the graph's nodes on standard error
+    more, a failure first prints the graph's nodes on standard output
     ({!Uir.render_nodes}).
 
     Raises [Invalid_argument] on the first node that fails, naming its position

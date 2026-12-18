@@ -24,54 +24,36 @@ let decide p name f = Pattern_matcher.rule p (fun m -> f (m name))
 
 (* Helpers *)
 
-(* A shrink's run lies within its source when it has the source's axes and, on
-   each axis, its start is at least 0 and its start and size are at most the
-   axis's size. *)
-let validate_shrink ~gate s =
-  let bounds = function
-    | Int n -> (Dtype.Value.of_int n, Dtype.Value.of_int n)
-    | Sym u -> (vmin u, vmax u)
-  in
-  let within (start, size) n =
-    let lo, hi = bounds start and _, most = bounds size in
-    let last = Dtype.Value.(hi + most) in
-    Dtype.Value.(of_int 0 <= lo && last <= of_int n)
-    || begin
-      Format.eprintf
-        "# SHRINK NOT PROVEN IN BOUNDS: [%a, %a) is not within 0 - %d, and the \
-         bound cannot be proven without a solver@.mask=%s@."
-        Dtype.pp_const lo Dtype.pp_const last n
-        (Render.render ~simplify:false gate);
-      false
-    end
-  in
-  match marg s with
-  | Shrink axes ->
-      let shape = max_shape (nth s 0) in
-      List.compare_lengths axes shape = 0 && List.for_all2 within axes shape
-  | _ -> true
-
+(* Without an SMT solver, the bounds of the index are the proof: an access they
+   do not prove fails, as the solver's unknown verdict does. An index reads one
+   element and a shrink a run of its size, so the index or the shrink's start
+   must lie below the number of starts that fit in the storage. *)
 let validate_index ?(gate = bool true) uidx =
-  match src uidx with
-  | _ when op uidx = Op.Shrink && Setting.value Setting.check_oob ->
-      validate_shrink ~gate uidx
-  | [ buf; idx ]
-    when (not (is_invalid idx)) && Setting.value Setting.check_oob
-    ->
-      (* Without an SMT solver, the bounds of the index are the proof: an index
-         they do not prove fails, as the solver's unknown verdict does. *)
-      let sz = max_numel buf in
-      Dtype.Value.(of_int 0 <= vmin idx && vmax idx < of_int sz)
+  let shrink = op uidx = Op.Shrink in
+  let final =
+    List.compare_length_with (src uidx) (if shrink then 3 else 2) = 0
+  in
+  if (not (Setting.value Setting.check_oob)) || not final then true
+  else
+    let buf = nth uidx 0 and idx = nth uidx 1 in
+    if is_invalid idx then true
+    else
+      let run =
+        if shrink then Dtype.Value.(vmax (nth uidx 2) - of_int 1)
+        else Dtype.Value.of_int 0
+      in
+      let sz = Dtype.Value.(of_int (max_numel buf) - run) in
+      Dtype.Value.(of_int 0 <= vmin idx && vmax idx < sz)
       || begin
-        Format.eprintf
-          "# INDEX NOT PROVEN IN BOUNDS: [%a, %a] is not within 0 - %d, and \
-           the bound cannot be proven without a solver@.idx=%s@.mask=%s@."
-          Dtype.pp_const (vmin idx) Dtype.pp_const (vmax idx) sz
+        Format.printf
+          "# %s NOT PROVEN IN BOUNDS: [%a, %a] is not within 0 - %a, and the \
+           bound cannot be proven without a solver@.idx=%s@.mask=%s@."
+          (Op.name (op uidx))
+          Dtype.pp_const (vmin idx) Dtype.pp_const (vmax idx) Dtype.pp_const sz
           (Render.render ~simplify:false idx)
           (Render.render ~simplify:false gate);
         false
       end
-  | _ -> true
 
 (* The failure message writes the node's own argument as text, with names and
    float values bare, and its sources' arguments as literals. *)
@@ -86,7 +68,7 @@ let type_verify ~calls spec ast =
     (fun i u ->
       if Pattern_matcher.rewrite spec () u <> Some true then begin
         if Setting.value Setting.debug >= 3 then
-          prerr_endline (Uir.render_nodes lst);
+          print_endline (Uir.render_nodes lst);
         let pp_src ppf x =
           Format.fprintf ppf "(%a, %a, %a)" Op.pp (op x) Dtype.pp (dtype x)
             pp_arg (arg x)
@@ -151,9 +133,7 @@ let shared : t =
       accept (pat [ Op.Sink ] ~dtype:[ Dtype.Void ]);
       accept (pat [ Op.Noop ]);
       accept (pat [ Op.Const ] ~src:[]);
-      accept (pat [ Op.Stack ] ~dtype:[ Dtype.Void ] ~src:[]);
-      check (pat [ Op.Stack ] ~src:[ Upat.wild ] ~allow_any_len:true ~name:"s")
-        "s" (fun s ->
+      check (pat [ Op.Stack ] ~name:"s") "s" (fun s ->
           all_same shape_equal (List.map shape (src s))
           && List.for_all
                (fun x -> matches_dtype x (dtype s) || is_weak_of (dtype s) x)
@@ -295,21 +275,19 @@ let shared : t =
                Upat.v
                  ~op:
                    (Op.Set.union Op.Set.movement
-                      (ops
-                         Op.
-                           [
-                             Param;
-                             Buffer;
-                             Alloc;
-                             Stage;
-                             Index;
-                             After;
-                             Bitcast;
-                             Const;
-                             Cast;
-                             Noop;
-                             Stack;
-                           ]))
+                      (Op.Set.union Op.Set.defines
+                         (ops
+                            Op.
+                              [
+                                Stage;
+                                Index;
+                                After;
+                                Bitcast;
+                                Const;
+                                Cast;
+                                Noop;
+                                Stack;
+                              ])))
                  ();
              ]);
       (* An after of a scalar or a computed value orders it after effects: a
@@ -416,7 +394,7 @@ let tensor : t =
            "x"
            (fun x ->
              let p = param_arg_of x in
-             Option.is_none p.bound
+             Option.is_none p.bound && size_only x
              &&
              match addrspace x with
              | Some Dtype.Global -> is_device p.device
@@ -464,10 +442,12 @@ let tensor : t =
            (pat [ Op.Reduce ] ~src:[ Upat.wild ] ~allow_any_len:true ~name:"x")
            "x" (fun x ->
              match arg x with
-             | Reduce { op; _ } ->
-                 Op.Set.mem op Op.Set.reduce
+             | Reduce { op = reduce; _ } ->
+                 Op.Set.mem reduce Op.Set.reduce
                  && List.for_all
-                      (fun y -> Dtype.mem (dtype y) Dtype.[ Weak_int; Int32 ])
+                      (fun y ->
+                        Dtype.mem (dtype y) Dtype.[ Weak_int; Int32 ]
+                        && op y <> Op.Param)
                       (List.tl (src x))
              | _ -> false);
          check
@@ -673,16 +653,7 @@ let kernel_graph : t =
                Upat.v
                  ~op:
                    (Op.Set.union Op.Set.movement
-                      (ops
-                         Op.
-                           [
-                             Param;
-                             After;
-                             Buffer;
-                             Alloc;
-                             Bitcast;
-                             Reshape;
-                           ]))
+                      (Op.Set.union Op.Set.defines (ops Op.[ After; Bitcast ])))
                  ();
              ]);
     ])

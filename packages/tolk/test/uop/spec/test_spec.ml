@@ -82,6 +82,7 @@ let verdicts_differ =
   [
     ( "D60",
       [
+        "case=a range";
         "case=a sum of weak integers";
         "case=an end of a store over a range";
         "case=an end of a store over two ranges";
@@ -133,15 +134,6 @@ let specifications =
 (* shared *)
 
 let accesses = recorded "bounds.golden"
-
-let bounds_differ =
-  [
-    ( "D506",
-      [
-        "case=a load of a shrink";
-        "case=a store to a shrink past the last element";
-      ] );
-  ]
 
 let accepted_as_its_golden ~checked column cell =
   let u = node_of accesses cell in
@@ -301,17 +293,24 @@ let prints_unproved_index () =
       "solver";
     ]
 
-(* Two elements from [1, 3] of 4: the run may end at 5. *)
+(* Two elements from [1, 3] of 4: three starts fit, 0 to 2. *)
 let prints_unproved_shrink () =
   let gate = flag "g" in
-  let u = Ops.load (shrink_of (1, 3, 2, 4)) [ alt; gate ] in
+  let view = shrink_of (1, 3, 2, 4) in
+  let u = Ops.load view [ alt; gate ] in
   ignore (output ());
   let judged = checking_bounds (fun () -> judge Spec.shared u) in
   let printed = output () in
   equal verdict (Some false) judged;
   List.iter
     (fun sub -> contains ~sub printed)
-    [ "[1, 5)"; Render.render ~simplify:false gate; "solver" ]
+    [
+      "SHRINK";
+      "[1, 3]";
+      Render.render ~simplify:false (Ops.nth view 1);
+      Render.render ~simplify:false gate;
+      "solver";
+    ]
 
 let shared =
   group "shared"
@@ -319,12 +318,12 @@ let shared =
       group
         "without check_oob, accepts each recorded access as its golden states"
         [
-          Golden.cases ~differs:bounds_differ "bounds.golden"
+          Golden.cases "bounds.golden"
             (accepted_as_its_golden ~checked:false "unchecked");
         ];
       group "with check_oob, accepts each recorded access as its golden states"
         [
-          Golden.cases ~differs:bounds_differ "bounds.golden"
+          Golden.cases "bounds.golden"
             (accepted_as_its_golden ~checked:true "checked");
         ];
       prop "without check_oob, every access through an index passes"
@@ -345,17 +344,9 @@ let shared =
         "with check_oob, an index it cannot prove prints its bounds, the index \
          and the gate"
         prints_unproved_index;
-      test "with check_oob, refuses a shrink of more axes than its source"
-        (fun () ->
-          let view =
-            raw_shrink (buffer 4)
-              [ (Ops.int 0, Ops.int 2); (Ops.int 0, Ops.int 2) ]
-          in
-          equal verdict (Some false)
-            (checking_bounds (fun () -> judge Spec.shared (Ops.load view []))));
       test
-        "with check_oob, a shrink it cannot prove prints its bounds and the \
-         gate"
+        "with check_oob, a shrink it cannot prove prints its start's bounds, \
+         the start and the gate"
         prints_unproved_shrink;
       starts Spec.shared;
     ]

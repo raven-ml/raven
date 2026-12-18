@@ -1415,14 +1415,16 @@ of the value's type (`Dtype.is_pos_zero`), as `uop/symbolic.py`
   elements where `l` divides its element offset, taking every buffer to start
   on a 16-byte boundary); `schedule/__init__.py` `contiguous_mops_to_view`
   (stages a contiguous slice without a copy, which later kernels read with
-  vector loads that take it to start aligned).
+  vector loads that take it to start aligned); `uop/spec.py` `spec_shared` and
+  `spec_kernel_graph` (a call passes whatever its arguments' starts).
 - **tolk:** the fields `phase` and `align` of the type `Ops.param_arg`, and
   the functions `Ops.param_arg`, which checks them, and `Ops.new_buffer`, which
   takes them; `Shape.view_start` and `Shape.storage_phase`, which
   `Shape.param_like` gives a parameter and `Shape.custom_kernel` a placeholder,
   through `Shape.placeholder`;
   `Rangeify.debuf`, which gives them a kernel's parameter;
-  `Coalesce.memory_coalescing` (the merge).
+  `Coalesce.memory_coalescing` (the merge); `Spec.args_fit`, which
+  `Spec.shared` and `Spec.kernel_graph` check a call by.
 - **Differs:** a parameter or buffer carries a congruence for its start: its
   first element lies `phase` bytes past a multiple of `align`, a power of two
   up to 16, and `phase` is a multiple of its element's size or of `align`,
@@ -1443,6 +1445,10 @@ of the value's type (`Dtype.is_pos_zero`), as `uop/symbolic.py`
     storage is known only to its element's size. Any other view of a view that
     reorders the storage keeps its storage's, and storage on a disk keeps the
     default.
+  - A call's storage argument starts where its parameter in the body assumes:
+    the shared and kernel graph specifications refuse a call whose argument's
+    known start does not imply its parameter's, unless the call also writes
+    that storage, which scheduling copies to the parameter's start (D428).
   - A stage of a view of a buffer through movements and bitcasts is that view
     when the schedule finds it contiguous (`Schedule.contiguous_mops_to_view`),
     and storage the schedule allocates otherwise: it is known at phase 0 modulo
@@ -1500,7 +1506,10 @@ of the value's type (`Dtype.is_pos_zero`), as `uop/symbolic.py`
   starting one double past a boundary, is storage of its own on one` and `› a
   stage's alignment and phase hold of the storage it gets, a view or its own`;
   jera's `Split`, `Ode` and `Sde` suites' compiled marches, whose rows are
-  padded apart. On rune: missing for a scan and on Metal.
+  padded apart; the `Spec` suite's `shared ›` and `kernel_graph › accepts a
+  call whose arguments start where its parameters assume` and `program ›
+  refuses a call of rows a float apart for a parameter that starts on 16
+  bytes`. On rune: missing for a scan and on Metal.
 
 ## D55. Metal names a vector after its element's one-word name
 
@@ -10959,33 +10968,12 @@ D466.
   row) and rune's test above, under every Clang that
   compiles.
 
-## D506. Under CHECK_OOB, an access through a shrink is proved in bounds
+## D506. Withdrawn
 
-- **tinygrad:** `uop/spec.py` `validate_index` (skips every access whose
-  `INDEX` or `SHRINK` has other than two sources, a shrink's three among
-  them: "skip for non final index").
-- **tolk:** `Spec.validate_shrink`, which `Spec.shared`'s loads and stores
-  call through `validate_index`.
-- **Differs:** with `CHECK_OOB`, a load or store through a shrink passes only
-  where, on each axis, the start's least value is at least 0 and the start's
-  and size's greatest values add up to at most the source's size; otherwise
-  it fails, whatever its gate, and prints the axis's bounds and the gate.
-  Without `CHECK_OOB` nothing changes. A run whose size depends on its
-  start, as `x[i:n]` of `n - i` elements, is refused though in bounds: the
-  start's and the size's greatest values are taken apart, as an index's
-  bounds are without a solver. Accesses through an index of more than one
-  integer, and at the invalid index, are still not checked, as tinygrad's
-  are not.
-- **Reason:** (e): coalescing merges a run of accesses into one through a
-  shrink, programs keep it and the renderers read it, so a shrink past its
-  source is a program reading or writing outside its buffer, which the check
-  exists to catch and tinygrad's lets through: `bounds.golden`'s `a load of a
-  shrink` and `a store to a shrink past the last element`, elements 20 to 23
-  of 16, pass tinygrad's check.
-- **Pinned by:** the Spec suite: `shared › with check_oob, accepts each
-  recorded access as its golden states`, through `bounds.tolk`'s two rows, and
-  `› with check_oob, an access through a shrink passes iff its run lies within
-  the storage`.
+Under `CHECK_OOB`, an access through a shrink was proved within its source,
+where tinygrad skipped it. `uop/spec.py` `validate_index` now checks a
+three-source shrink's run against its storage, and `Spec.validate_index`
+follows it, a shrink of several axes included, which neither proves per axis.
 
 ## D507. A weak integer node computes in machine integers
 

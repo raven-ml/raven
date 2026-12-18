@@ -28,6 +28,10 @@ a gated load within the buffer	True	True
 a load of a cast index past the last element	True	False
 a load through two indexes	True	True
 a load of a shrink	True	False
+a load of runs a range moves within the buffer	True	True
+a load of runs a range moves past the last element	True	False
+a load of a two-axis shrink past its columns	True	True
+a load at a difference of two parameters	True	False
 a load from a reshape over its elements	True	True
 a load from a reshape past its elements	True	False
 a load from a local buffer past its end	True	False
