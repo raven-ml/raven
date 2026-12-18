@@ -1331,22 +1331,22 @@ let test_stack_memory () =
         Nx.place Memory.On.on (Nx.full f32 [| n |] (Float.of_int i)))
   in
   let sines xs = Nx.stack (List.map Nx.sin xs) in
-  let kept = ref [] in
   let within budget f =
-    let call () = kept := f xs :: !kept in
-    call ();
-    kept := [];
-    let before = Memory.settled () in
+    ignore (f xs);
+    let before = Memory.settled Memory.device in
     Rig.set_budget Memory.device (before + budget);
-    Fun.protect
-      ~finally:(fun () -> Rig.set_budget Memory.device max_int)
-      (fun () ->
-        let calls = Rune.evaluations () in
-        call ();
-        Compiled.here ();
-        equal ~msg:"compiled" int 0 (Rune.evaluations () - calls));
-    let held = Memory.settled () - before in
-    kept := [];
+    let result =
+      Fun.protect
+        ~finally:(fun () -> Rig.set_budget Memory.device max_int)
+        (fun () ->
+          let calls = Rune.evaluations () in
+          let result = f xs in
+          Compiled.here ();
+          equal ~msg:"compiled" int 0 (Rune.evaluations () - calls);
+          result)
+    in
+    let held = Memory.settled Memory.device - before in
+    ignore (Sys.opaque_identity (f, result));
     held
   in
   let stack = Rune.jit T.(list tensor @-> returns tensor) sines in
@@ -1371,7 +1371,8 @@ let test_selection_memory () =
   let m = Nx.place Memory.On.on (Nx.full f32 [| 32; 32 |] 0.25) in
   let v = Nx.place Memory.On.on (Nx.full f32 [| 32 |] 2.) in
   let first budget f =
-    let before = Memory.settled () in
+    ignore (Nx.to_array (f ()));
+    let before = Memory.settled Memory.device in
     Rig.set_budget Memory.device (before + budget);
     Fun.protect
       ~finally:(fun () -> Rig.set_budget Memory.device max_int)
@@ -2744,19 +2745,12 @@ let test_evaluated_memory () =
   let n = 65536 in
   let value = n / 2 * 4 in
   let x = Nx.place (S.split ~axis:0) (Nx.zeros f32 [| n |]) in
-  let settled () =
-    for _ = 1 to 4 do
-      Gc.full_major ();
-      List.iter Rig.free_cache rigs
-    done;
-    List.map Rig.allocated rigs
-  in
   (* [f x] within three values a device more than the devices hold. *)
   let fits f =
     let before = Rune.evaluations () in
     ignore (Sys.opaque_identity (f x));
     greater ~msg:"evaluated" int ~than:before (Rune.evaluations ());
-    let held = settled () in
+    let held = Memory.settled_all rigs in
     List.iter2 (fun r h -> Rig.set_budget r (h + (3 * value))) rigs held;
     Fun.protect
       ~finally:(fun () -> List.iter (fun r -> Rig.set_budget r max_int) rigs)
@@ -2820,20 +2814,13 @@ let test_in_place ~checked () =
         let s = Nx.add_s (Nx.sqrt (Nx.abs g)) 1e-3 in
         (Nx.sub w (Nx.mul_s (Nx.div m s) 1e-3), m))
   in
-  let settled () =
-    for _ = 1 to 4 do
-      Gc.full_major ();
-      List.iter Rig.free_cache rigs
-    done;
-    List.map Rig.allocated rigs
-  in
   let g = cut 2 in
   let w0, m0 = update (cut 0, cut 1) g in
   let w0', m0' = if checked then (w0, m0) else update (w0, m0) g in
   let before = Rune.evaluations () in
   let w, m = (cut 0, cut 1) in
   (* Two steps, the second given the first's results donated. *)
-  let held = settled () in
+  let held = Memory.settled_all rigs in
   List.iter2 (fun r h -> Rig.set_budget r (h + share)) rigs held;
   let w1, m1 =
     Fun.protect
@@ -2844,15 +2831,15 @@ let test_in_place ~checked () =
   equal ~msg:"the moment" bits_t (bits m0) (bits m1);
   (* An evaluated call's result shares its argument's memory for good. *)
   if not checked then begin
-  let held = settled () in
-  List.iter2 (fun r h -> Rig.set_budget r (h + share)) rigs held;
-  let w2, m2 =
-    Fun.protect
-      ~finally:(fun () -> List.iter (fun r -> Rig.set_budget r max_int) rigs)
-      (fun () -> update (Nx.donate w1, Nx.donate m1) g)
-  in
-  equal ~msg:"the weights after two steps" bits_t (bits w0') (bits w2);
-  equal ~msg:"the moment after two steps" bits_t (bits m0') (bits m2)
+    let held = Memory.settled_all rigs in
+    List.iter2 (fun r h -> Rig.set_budget r (h + share)) rigs held;
+    let w2, m2 =
+      Fun.protect
+        ~finally:(fun () -> List.iter (fun r -> Rig.set_budget r max_int) rigs)
+        (fun () -> update (Nx.donate w1, Nx.donate m1) g)
+    in
+    equal ~msg:"the weights after two steps" bits_t (bits w0') (bits w2);
+    equal ~msg:"the moment after two steps" bits_t (bits m0') (bits m2)
   end;
   if checked then
     greater ~msg:"evaluated" int ~than:before (Rune.evaluations ())
@@ -7592,14 +7579,6 @@ let test_inlined_in_step () =
 let test_forwarded () =
   Compiled.here ();
   let host = Rig.host in
-  let settled () =
-    for _ = 1 to 4 do
-      Gc.full_major ();
-      ignore (Rig.Buffer.create host 0);
-      Rig.free_cache host
-    done;
-    Rig.allocated host
-  in
   let n = 65536 in
   let w = Nx.full f32 [| n |] 0.5 in
   let f x = Nx.mul (Nx.mul x x) w in
@@ -7608,9 +7587,9 @@ let test_forwarded () =
      program keeps its last call's buffers; after one uncounted run. *)
   let held keep =
     ignore (Sys.opaque_identity (keep ()));
-    let before = settled () in
+    let before = Memory.settled host in
     let kept = keep () in
-    let held = settled () - before in
+    let held = Memory.settled host - before in
     ignore (Sys.opaque_identity kept);
     held
   in
@@ -7619,19 +7598,19 @@ let test_forwarded () =
     let plain =
       held (fun () ->
           let g = Rune.jit' f in
-          Obj.repr (g, g x))
+          (g, g x))
     in
     let pullback =
       held (fun () ->
           let g = Rune.jit' f in
-          Obj.repr (g, Rune.vjp' g x))
+          (g, Rune.vjp' g x))
     in
     (plain, pullback)
   in
-  (* What a buffer of the result's size holds: its bytes and, on Windows,
-     whose C library gives no page-aligned memory that [free] releases, the
-     padding that aligns it. *)
-  let result = held (fun () -> Obj.repr (Rig.Buffer.create host (4 * n))) in
+  (* What a buffer of the result's size holds: its bytes and, on Windows, whose
+     C library gives no page-aligned memory that [free] releases, the padding
+     that aligns it. *)
+  let result = held (fun () -> Rig.Buffer.create host (4 * n)) in
   let plain, pullback = both f in
   equal ~msg:"the result" int result plain;
   equal ~msg:"the result and the pullback" int plain pullback;
@@ -7653,23 +7632,16 @@ let test_moved_kept () =
   let x = Nx.place Memory.On.on (Nx.ones f32 [| m; m |]) in
   let y = Nx.place Memory.On.on (Nx.full f32 [| m; m |] 0.5) in
   let w = Nx.place Memory.On.on (Nx.full f32 [| m; m |] 0.25) in
-  let kept = ref [] in
-  let held keep =
-    let h = Memory.held (fun () -> kept := keep () :: !kept) in
-    ignore (Sys.opaque_identity !kept);
-    kept := [];
-    h
-  in
   let extra body =
     let call =
-      held (fun () ->
+      Memory.held (fun () ->
           let g = Rune.jit (pair_fn ()) body in
-          Obj.repr (g, g x y))
+          (g, g x y))
     in
     let pullback =
-      held (fun () ->
+      Memory.held (fun () ->
           let g = Rune.jit (pair_fn ()) body in
-          Obj.repr (g, Rune.vjp' (fun c -> g c y) x))
+          (g, Rune.vjp' (fun c -> g c y) x))
     in
     pullback - call
   in
@@ -7698,20 +7670,19 @@ let test_moved_kept () =
   let rows = 8 in
   let xs = Nx.place Memory.On.on (Nx.full f32 [| rows; m; m |] 0.25) in
   let in_scan body =
-    held (fun () ->
+    Memory.held (fun () ->
         let g = Rune.jit (pair_fn ()) body in
         let step c r = (g c (Nx.exp (Nx.mul r w)), ()) in
-        Obj.repr
-          ( g,
+        ( g,
             Rune.vjp'
               (fun c ->
                 fst (Rune.scan T.tensor T.tensor T.unit step ~init:c xs))
               x ))
   in
   let call_alone =
-    held (fun () ->
+    Memory.held (fun () ->
         let g = Rune.jit (pair_fn ()) (fun c s -> Nx.mul c s) in
-        Obj.repr (g, g x y))
+        (g, g x y))
   in
   let bytes e = (4 * rows * e) + call_alone in
   equal ~msg:"in a scan, a computed value's row, broadcast" int (bytes m)
@@ -9305,15 +9276,6 @@ let law_experts cs =
 
 (* Fully sharded training *)
 
-(* What each of [ds] holds once four rounds of collection returned what
-   nothing reaches: a chain of finalisers frees its memory a round late. *)
-let settled_all ds =
-  for _ = 1 to 4 do
-    Gc.full_major ();
-    List.iter Rig.free_cache ds
-  done;
-  List.map Rig.allocated ds
-
 (* Each training opens devices of names of its own. *)
 let trainings = ref 0
 
@@ -9397,7 +9359,7 @@ let sharded ~n ~d ~layers ~batch =
    fits exactly where what it reaches at once does. *)
 let fits ~n ~d ~layers ~batch over =
   let ds, step, keep = sharded ~n ~d ~layers ~batch in
-  let held = settled_all ds in
+  let held = Memory.settled_all ds in
   List.iter2 (fun r h -> Rig.set_budget r (h + over)) ds held;
   Fun.protect
     ~finally:(fun () ->
@@ -9425,7 +9387,7 @@ let test_sharded_bound ~n ~d ~layers () =
   let share = 4 * layers * layer / n in
   List.iteri
     (fun k h -> equal ~msg:(Printf.sprintf "device %d's share" k) int share h)
-    (settled_all ds);
+    (Memory.settled_all ds);
   keep ();
   let activations = (layers + 1) * batch * d * 4 / n in
   let bound = activations + ((n + 1) * (layer + Int.min layer c) / n) in

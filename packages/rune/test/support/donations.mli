@@ -28,5 +28,5 @@ val programs :
     once both programs have compiled copies nothing, allocates no more than its
     fresh result, and, where the host computes on the device
     ({!Rig.runs_on_host}), leaves every leaf of the cache in its memory. The set
-    [s ()], of one device, is asked for at the test's first call. [count] is
-    {!Windtrap.stateful}'s. *)
+    [s ()], of one device other than {!Rig.host}, is asked for at the test's
+    first call. [count] is {!Windtrap.stateful}'s. *)

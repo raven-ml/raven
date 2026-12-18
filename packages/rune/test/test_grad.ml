@@ -3597,15 +3597,14 @@ let fused x =
 let test_residuals () =
   let n = 4096 in
   let x = Nx.place Memory.On.on (Nx.ones Nx.float32 [| n |]) in
-  let kept = ref [] in
-  let keep f () = kept := Rune.vjp' f x :: !kept in
+  let keep f () = Rune.vjp' f x in
   (* The result's bytes alone: the map keeps its operand, [x]. *)
   equal ~msg:"one map" int (4 * n) (Memory.held (keep fused));
   (* Three maps keep their operands, the two intermediates among them. *)
   equal ~msg:"three maps" int
     (3 * 4 * n)
     (Memory.held (keep (fun x -> Nx.mul (Nx.sin x) (Nx.exp x))));
-  ignore (Sys.opaque_identity !kept)
+  ignore (Sys.opaque_identity x)
 
 (* Casts
 
@@ -3684,7 +3683,7 @@ let counted k shape =
 
 let fits ~msg ~budget run =
   run ();
-  let before = Memory.settled () in
+  let before = Memory.settled Memory.device in
   Rig.set_budget Memory.device (before + budget);
   Fun.protect
     ~finally:(fun () -> Rig.set_budget Memory.device max_int)

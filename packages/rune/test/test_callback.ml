@@ -918,13 +918,7 @@ let test_remat_memory () =
     let y = Rune.custom_vjp T.tensor T.tensor (double ~host) x in
     Nx.mul (Nx.sin y) (Nx.exp y)
   in
-  let kept = ref [] in
-  let held f =
-    let r = Memory.held (fun () -> kept := Rune.vjp' f x :: !kept) in
-    ignore (Sys.opaque_identity !kept);
-    kept := [];
-    r
-  in
+  let held f = Memory.held (fun () -> Rune.vjp' f x) in
   let remat ~host = Rune.remat tt (body ~host) in
   equal ~msg:"no callback" Testable.int (4 * n) (held (remat ~host:false));
   equal ~msg:"a callback" Testable.int (2 * 4 * n) (held (remat ~host:true));

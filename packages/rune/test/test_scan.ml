@@ -2686,14 +2686,6 @@ let law_carries (i, c) =
 
 (* Memory *)
 
-(* The bytes [keep] holds after a run, beyond those an uncounted run left; what
-   it kept is dropped before the next measurement. *)
-let held_after kept keep =
-  let held = Memory.held keep in
-  ignore (Sys.opaque_identity !kept);
-  kept := [];
-  held
-
 (* Reverse mode keeps per step the loads of the tangent's maps, stacked, but
    reads a row or a capture where it lies. *)
 let test_residuals () =
@@ -2702,14 +2694,11 @@ let test_residuals () =
   let x = Nx.place Memory.On.on (Nx.ones f32 [| n |]) in
   let w = Nx.place Memory.On.on (Nx.full f32 [| n |] 0.5) in
   let xs = Nx.place Memory.On.on (Nx.full f32 [| rows; n |] 0.25) in
-  let kept = ref [] in
   let held step =
-    held_after kept (fun () ->
-        kept :=
-          Rune.vjp'
-            (fun c -> fst (Rune.scan T.tensor T.tensor T.unit step ~init:c xs))
-            x
-          :: !kept)
+    Memory.held (fun () ->
+        Rune.vjp'
+          (fun c -> fst (Rune.scan T.tensor T.tensor T.unit step ~init:c xs))
+          x)
   in
   let bytes k = 4 * n * k in
   (* The result, and each step's carry, which the sine's tangent reads. *)
@@ -2731,14 +2720,11 @@ let test_moved_residuals () =
   let x = Nx.place Memory.On.on (Nx.ones f32 [| m; m |]) in
   let w = Nx.place Memory.On.on (Nx.full f32 [| m; m |] 0.5) in
   let xs = Nx.place Memory.On.on (Nx.full f32 [| rows; m; m |] 0.25) in
-  let kept = ref [] in
   let held step =
-    held_after kept (fun () ->
-        kept :=
-          Rune.vjp'
-            (fun c -> fst (Rune.scan T.tensor T.tensor T.unit step ~init:c xs))
-            x
-          :: !kept)
+    Memory.held (fun () ->
+        Rune.vjp'
+          (fun c -> fst (Rune.scan T.tensor T.tensor T.unit step ~init:c xs))
+          x)
   in
   (* The bytes of [k] carries and [e] more elements. *)
   let bytes ?(e = 0) k = 4 * ((m * m * k) + e) in
@@ -3139,19 +3125,11 @@ let test_strided_rows () =
     fst (Rune.scan T.tensor T.(pair tensor tensor) T.unit step ~init:(Nx.sin a)
            (w1s, w2s))
   in
-  let settled () =
-    for _ = 1 to 4 do
-      Gc.full_major ();
-      ignore (Rig.Buffer.create Rig.host 0);
-      Rig.free_cache Rig.host
-    done;
-    Rig.allocated Rig.host
-  in
   let measure () =
     let g = Rune.jit T.(pair tensor tensor @-> tensor @-> returns tensor) f in
-    let before = settled () and calls = Rune.evaluations () in
+    let before = Memory.settled Rig.host and calls = Rune.evaluations () in
     let r = g ws a in
-    let held = settled () - before in
+    let held = Memory.settled Rig.host - before in
     Compiled.here ();
     equal ~msg:"evaluated calls" int 0 (Rune.evaluations () - calls);
     equal ~msg:"the result"
@@ -3191,23 +3169,15 @@ let test_summed_gradients () =
          ~init:(Nx.scalar f32 0., Nx.zeros_like w)
          xs)
   in
-  let settled () =
-    for _ = 1 to 4 do
-      Gc.full_major ();
-      ignore (Rig.Buffer.create Rig.host 0);
-      Rig.free_cache Rig.host
-    done;
-    Rig.allocated Rig.host
-  in
   let gradient = Rig.allocation Rig.host (4 * dim * dim) in
   List.iter
     (fun k ->
       let xs = Nx.Rng.normal ~key:(Nx.Rng.key 2) f32 [| k; rows; dim |] in
       ignore (Rune.jit s f (w, xs));
       let g = Rune.jit s f in
-      let before = settled () in
+      let before = Memory.settled Rig.host in
       let r = g (w, xs) in
-      let held = settled () - before in
+      let held = Memory.settled Rig.host - before in
       let l, sum = f (w, xs) in
       equal
         ~msg:(Printf.sprintf "%d rows: the loss" k)

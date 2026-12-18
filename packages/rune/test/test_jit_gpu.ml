@@ -330,16 +330,16 @@ let sum_of_broadcast () =
   let draw i s = Nx.place S.on (Nx.Rng.normal ~key:(Nx.Rng.key i) Nx.float32 s) in
   let a = draw 1 [| 256; 64 |] and b = draw 2 [| 64; 256 |] in
   let p = Nx.Pattern.v "i j, j k -> i k | j" in
-  let f =
-    Rune.jit
-      Nx.Ptree.(tensor @-> tensor @-> returns tensor)
-      (fun a b ->
-        Nx.sum (Nx.broadcast_to [| 256; 256; 256 |] (Nx.contract Nx.float32 p a b)))
+  let f a b =
+    Nx.sum (Nx.broadcast_to [| 256; 256; 256 |] (Nx.contract Nx.float32 p a b))
   in
-  let before = Rig.allocated gpu in
-  Nx.sync (f a b);
+  let run () =
+    Nx.sync (Rune.jit Nx.Ptree.(tensor @-> tensor @-> returns tensor) f a b)
+  in
+  run ();
+  let (), peak, _ = Memory.peak gpu run in
   at_most ~msg:"the bytes the call holds" Testable.int ~than:(16 * 1024 * 1024)
-    (Rig.allocated gpu - before)
+    peak
 
 (* A long float32 sum and a weight gradient over 16384 rows hold the blocked
    bound, [γ(β(n)) Σ|x|], [β(n) = ⌈5 min(n, 256) / 4⌉ + ⌈n / 128⌉], against
@@ -1160,16 +1160,9 @@ let test_split_memory () =
       Nx.Ptree.(pair tensor (pair tensor tensor) @-> returns (pair tensor tensor))
       f
   in
-  let settled () =
-    for _ = 1 to 4 do
-      Gc.full_major ();
-      Rig.free_cache gpu
-    done;
-    Rig.allocated gpu
-  in
   (* The first call compiles. *)
   Nx.sync (fst (g (x, (w, z))));
-  let before = settled () in
+  let before = Memory.settled gpu in
   let evaluated = Rune.evaluations () in
   let y, _ = g (x, (w, z)) in
   let held = Rig.allocated gpu - before in
@@ -3362,15 +3355,7 @@ let routed_stack_memory () =
   and x = Nx.place S.on x in
   let first t = Nx.slice [ Nx.R (0, 8) ] t in
   Nx.sync (f blocks (first ids) (first x));
-  let settled () =
-    for _ = 1 to 4 do
-      Gc.full_major ();
-      ignore (Rig.Buffer.create gpu 0);
-      Rig.free_cache gpu
-    done;
-    Rig.allocated gpu
-  in
-  let before = settled () in
+  let before = Memory.settled gpu in
   let y = f blocks ids x in
   Nx.sync y;
   let held = Rig.allocated gpu - before in

@@ -1886,28 +1886,17 @@ let test_one_lane () =
 let test_memory () =
   let n = 1024 in
   let x = Nx.place Memory.On.on (Nx.full f32 [| n |] 0.25) in
-  let kept = ref [] in
   let held trips =
-    let held =
-      Memory.held (fun () ->
-          kept :=
-            Rune.vjp'
-              (fun x ->
-                fst
-                  (Rune.iterate (p2 ()) ~max:50
-                     ~until:(fun (_, k) ->
-                       Nx.greater_equal_s k (Int32.of_int trips))
-                     (fun (x, k) -> (Nx.sin x, Nx.add_s k 1l))
-                     ( x,
-                       Nx.scalar_at
-                         (Nx.Placement.uncut Memory.On.on)
-                         Nx.int32 0l )))
-              x
-            :: !kept)
-    in
-    ignore (Sys.opaque_identity !kept);
-    kept := [];
-    held
+    Memory.held (fun () ->
+        Rune.vjp'
+          (fun x ->
+            fst
+              (Rune.iterate (p2 ()) ~max:50
+                 ~until:(fun (_, k) ->
+                   Nx.greater_equal_s k (Int32.of_int trips))
+                 (fun (x, k) -> (Nx.sin x, Nx.add_s k 1l))
+                 (x, Nx.scalar_at (Nx.Placement.uncut Memory.On.on) Nx.int32 0l)))
+          x)
   in
   (* Each step taken keeps its carry, which the sine's tangent reads; with no
      step, the result is the argument. *)
@@ -2061,8 +2050,10 @@ let test_unread_memory () =
   List.iter
     (fun (name, f) ->
       let peak read =
-        Memory.peak (fun () ->
-            ignore (Sys.opaque_identity (Rune.jit' (f read) x)))
+        let run () = Rune.jit' (f read) x in
+        ignore (run ());
+        let _, bytes, _ = Memory.peak Memory.device run in
+        bytes
       in
       at_least ~msg:(name ^ ", read") int ~than:record (peak true);
       less ~msg:(name ^ ", unread") int ~than:(record / 4) (peak false))

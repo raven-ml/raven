@@ -2103,13 +2103,6 @@ let held_rigs =
 
 module Held = (val Nx.devices held_rigs)
 
-let settled_on rigs =
-  for _ = 1 to 4 do
-    Gc.full_major ();
-    List.iter Rig.free_cache rigs
-  done;
-  List.map Rig.allocated rigs
-
 let held set =
   let n = 65536 in
   let there = Held.on in
@@ -2121,24 +2114,26 @@ let held set =
   in
   let argument x _ = Nx.place back (Nx.place there x) in
   let stays name f =
-    let g = Rune.jit T.(tensor @-> tensor @-> returns tensor) f in
-    let run () = ignore (Nx.to_array (g x x)) in
-    let none = settled_on held_rigs in
+    let compile () = Rune.jit T.(tensor @-> tensor @-> returns tensor) f in
+    let run g = ignore (Nx.to_array (g x x)) in
+    run (compile ());
+    let g = compile () in
+    let none = Memory.settled_all held_rigs in
     let calls = Rune.evaluations () in
     let holds what =
       equal
         ~msg:(name ^ ": bytes on the other set " ^ what)
-        (list int) none (settled_on held_rigs)
+        (list int) none
+        (Memory.settled_all held_rigs)
     in
-    run ();
+    run g;
     holds "after the first call";
-    run ();
+    run g;
     holds "after the second";
     Compiled.here ();
     equal ~msg:(name ^ ": no call evaluated") int 0
       (Rune.evaluations () - calls);
-    (* A last call keeps the program reachable through every count. *)
-    run ()
+    ignore (Sys.opaque_identity (g, x))
   in
   stays "computed" computed;
   stays "an argument" argument

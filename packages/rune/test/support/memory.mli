@@ -3,7 +3,7 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(** The bytes a call leaves allocated on a device of its own. *)
+(** Device memory held during and after a call. *)
 
 val device : Rig.t
 (** [device] is the software device the counts read. Its bytes are counted as
@@ -13,16 +13,24 @@ val device : Rig.t
 module On : Nx.Devices
 (** [On] is the set of {!device} alone. *)
 
-val settled : unit -> int
-(** [settled ()] is the bytes {!device} holds after four rounds of collection,
-    each returning to it what it collected: a chain of finalisers frees its
-    memory one round late. *)
+val settled : Rig.t -> int
+(** [settled d] is the bytes [d] holds after four rounds of collection, each
+    waiting for submitted work and returning cached memory. A chain of
+    finalisers can release a buffer one round late. *)
 
-val held : (unit -> unit) -> int
-(** [held f] runs [f] once uncounted, to warm the device, then is the bytes
-    {!device} holds once [f ()] returns again beyond those it held before. *)
+val settled_all : Rig.t list -> int list
+(** [settled_all ds] measures {!settled} on each device in [ds], in order,
+    sharing the four collections. *)
 
-val peak : (unit -> unit) -> int
-(** [peak f] is the most bytes {!device} holds at once while [f ()] runs beyond
-    those it held before. A compiled program allocates its loops' storage at its
-    first call and keeps it. *)
+val held : (unit -> 'a) -> int
+(** [held f] calls [f ()] twice. It is the increase in {!settled} bytes on
+    {!device} from the first return to the second. It keeps [f] and both results
+    live through the last count. *)
+
+val peak : Rig.t -> (unit -> 'a) -> 'a * int * Rig.Profile.event list
+(** [peak d f] is the result of [f ()], the largest increase in [d]'s recorded
+    allocations over its {!settled} count beforehand, and the events
+    {!Rig.Profile.take} recorded.
+
+    Raises [Invalid_argument] for {!Rig.host}, whose heap allocations have no
+    such events. *)

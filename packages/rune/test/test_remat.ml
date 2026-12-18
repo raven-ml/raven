@@ -193,28 +193,7 @@ let law_compiled (i, xs, ys) =
 
 (* Memory *)
 
-let device = Nx_support.memory 1
-
-module Mem = (val Nx.devices [ device ])
-
-let settled () =
-  for _ = 1 to 4 do
-    Gc.full_major ();
-    ignore (Rig.Buffer.create device 0);
-    Rig.free_cache device
-  done;
-  Rig.allocated device
-
-(* The bytes [keep] holds after a run beyond those held before it, after one
-   uncounted run; what it kept is dropped before the next measurement. *)
-let held_after kept keep =
-  keep ();
-  let before = settled () in
-  keep ();
-  let held = settled () - before in
-  ignore (Sys.opaque_identity !kept);
-  kept := [];
-  held
+module Memory = Rune_support.Memory
 
 let f32 = Nx.float32
 let three x = Nx.mul (Nx.sin x) (Nx.exp x)
@@ -224,68 +203,66 @@ let three x = Nx.mul (Nx.sin x) (Nx.exp x)
    bytes. *)
 let test_residuals () =
   let n = 4096 in
-  let x = Nx.place Mem.on (Nx.ones f32 [| n |]) in
-  let kept = ref [] in
-  let keep f () = kept := Rune.vjp' f x :: !kept in
-  equal ~msg:"three maps" int (3 * 4 * n) (held_after kept (keep three));
+  let x = Nx.place Memory.On.on (Nx.ones f32 [| n |]) in
+  let keep f () = Rune.vjp' f x in
+  equal ~msg:"three maps" int (3 * 4 * n) (Memory.held (keep three));
   equal ~msg:"under a remat" int (4 * n)
-    (held_after kept (keep (Rune.remat T.(tensor @-> returns tensor) three)));
+    (Memory.held (keep (Rune.remat T.(tensor @-> returns tensor) three)));
   (* The pullback computes the same gradient. *)
-  let g f = snd (Rune.vjp' f x) (Nx.place Mem.on (Nx.ones f32 [| n |])) in
+  let g f = snd (Rune.vjp' f x) (Nx.place Memory.On.on (Nx.ones f32 [| n |])) in
   equal bits_t
     (bits (g three))
     (bits (g (Rune.remat T.(tensor @-> returns tensor) three)));
   (* What the function computes from a value it captures alone is computed again
      too: the record keeps [x] and [w], which the caller holds, where without a
      remat it keeps the sine, which the exponential's tangent reads. *)
-  let w = Nx.place Mem.on (Nx.full f32 [| n |] 0.5) in
-  let kept' = ref [] in
+  let w = Nx.place Memory.On.on (Nx.full f32 [| n |] 0.5) in
   let captured remat () =
     let g w' =
       let f x = Nx.mul x (Nx.exp (Nx.sin w')) in
       let f = if remat then Rune.remat T.(tensor @-> returns tensor) f else f in
       f x
     in
-    kept' := Rune.vjp' g w :: !kept'
+    Rune.vjp' g w
   in
   equal ~msg:"a capture's intermediates" int
     (2 * 4 * n)
-    (held_after kept' (captured false));
-  equal ~msg:"under a remat" int (4 * n) (held_after kept' (captured true));
+    (Memory.held (captured false));
+  equal ~msg:"under a remat" int (4 * n) (Memory.held (captured true));
   ignore (Sys.opaque_identity w);
   (* And what it computes from constants alone, under every rule that derives
      the remat again. *)
   let constants remat () =
     let f x =
-      Nx.mul x (Nx.exp (Nx.sin (Nx.place Mem.on (Nx.full f32 [| n |] 0.5))))
+      Nx.mul x
+        (Nx.exp (Nx.sin (Nx.place Memory.On.on (Nx.full f32 [| n |] 0.5))))
     in
     let f = if remat then Rune.remat T.(tensor @-> returns tensor) f else f in
-    kept' := Rune.vjp' f x :: !kept'
+    Rune.vjp' f x
   in
   equal ~msg:"a constant's intermediates" int
     (2 * 4 * n)
-    (held_after kept' (constants false));
+    (Memory.held (constants false));
   equal ~msg:"under a remat, from constants" int (4 * n)
-    (held_after kept' (constants true));
+    (Memory.held (constants true));
   ignore (Sys.opaque_identity x)
 
 (* A step that checkpoints its body: reverse mode stacks each step's carry, the
    remat's argument, where three maps per step would stack two more arrays. *)
 let test_scan_residuals () =
   let n = 1024 and rows = 8 in
-  let x = Nx.place Mem.on (Nx.ones f32 [| n |]) in
-  let xs = Nx.place Mem.on (Nx.zeros f32 [| rows; n |]) in
-  let kept = ref [] in
+  let x = Nx.place Memory.On.on (Nx.ones f32 [| n |]) in
+  let xs = Nx.place Memory.On.on (Nx.zeros f32 [| rows; n |]) in
   let scan step x =
     fst
       (Rune.scan T.tensor T.tensor T.unit
          (fun c r -> (Nx.add (step c) r, ()))
          ~init:x xs)
   in
-  let keep step () = kept := Rune.vjp' (scan step) x :: !kept in
-  let plain = held_after kept (keep three) in
+  let keep step () = Rune.vjp' (scan step) x in
+  let plain = Memory.held (keep three) in
   let checkpointed =
-    held_after kept (keep (Rune.remat T.(tensor @-> returns tensor) three))
+    Memory.held (keep (Rune.remat T.(tensor @-> returns tensor) three))
   in
   (* The result, then per row the carry, and without the remat its sine and
      exponential. *)
@@ -335,14 +312,6 @@ let chain ?prep ~from remat ws a =
          if remat then rm b a else b a)
        (from a) (List.init layers Fun.id))
 
-let host_settled () =
-  for _ = 1 to 4 do
-    Gc.full_major ();
-    ignore (Rig.Buffer.create Rig.host 0);
-    Rig.free_cache Rig.host
-  done;
-  Rig.allocated Rig.host
-
 let a = Nx.ones f32 [| batch; dim |]
 
 (* The bytes the compiled gradient of [loss remat ws] at [a] holds after a
@@ -355,16 +324,16 @@ let held ?(ws = ws) loss remat =
         T.(pair tensor tensor @-> tensor @-> returns tensor)
         (fun ws a -> Rune.grad' (loss remat ws) a)
     in
-    let before = host_settled () and calls = Rune.evaluations () in
+    let before = Memory.settled Rig.host and calls = Rune.evaluations () in
     let r = g ws a in
-    let held = host_settled () - before in
+    let held = Memory.settled Rig.host - before in
     Rune_support.Compiled.here ();
     equal ~msg:"evaluated calls" int 0 (Rune.evaluations () - calls);
     equal ~msg:"the gradient"
       (array (float_rel ~rel:1e-5 ~abs:1e-6))
       expected
       (Nx.to_array (Nx.flatten r));
-    ignore (Sys.opaque_identity (g, r));
+    ignore (Sys.opaque_identity (g, r, ws));
     held
   in
   ignore (measure ());
@@ -499,9 +468,9 @@ let test_step_gradient () =
               in
               Nx.reshape [| batch; dim |] gs)
         in
-        let before = host_settled () and calls = Rune.evaluations () in
+        let before = Memory.settled Rig.host and calls = Rune.evaluations () in
         let r = g ws a in
-        let held = host_settled () - before in
+        let held = Memory.settled Rig.host - before in
         Rune_support.Compiled.here ();
         equal ~msg:"evaluated calls" int 0 (Rune.evaluations () - calls);
         equal ~msg:"the gradient"
@@ -567,9 +536,9 @@ let test_summed_step () =
   let measure remat k =
     ignore (Rune.jit s (f remat k) (apart, a));
     let g = Rune.jit s (f remat k) in
-    let before = host_settled () and calls = Rune.evaluations () in
+    let before = Memory.settled Rig.host and calls = Rune.evaluations () in
     let r = g (apart, a) in
-    let held = host_settled () - before in
+    let held = Memory.settled Rig.host - before in
     Rune_support.Compiled.here ();
     equal ~msg:"evaluated calls" int 0 (Rune.evaluations () - calls);
     equal ~msg:"the loss and the sums"

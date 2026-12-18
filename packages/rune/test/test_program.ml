@@ -284,15 +284,6 @@ let block (w1, w2) a =
 let rm f = Rune.remat T.(tensor @-> returns tensor) f
 let layer (w1, w2) i = (Nx.get [ i ] w1, Nx.get [ i ] w2)
 
-(* The bytes [d] holds once finalisers have run and its cache is empty. *)
-let settled d =
-  for _ = 1 to 4 do
-    Gc.full_major ();
-    ignore (Rig.Buffer.create d 0);
-    Rig.free_cache d
-  done;
-  Rig.allocated d
-
 (* Small residual blocks from the argument or its sine, each under a remat or
    not, applied or differentiated, over contiguous weights; a scan of their
    gradient over chunks of the argument; and arguments laid out as views,
@@ -379,9 +370,9 @@ let first_call s f x =
   let x = x () in
   let donated = Nx.Prim.donated x in
   let memory = Nx.Repr.read ~by:"test" x Nx_array.buffer in
-  let before = settled Rig.host in
+  let before = Rune_support.Memory.settled Rig.host in
   let r = g x in
-  let held = settled Rig.host - before in
+  let held = Rune_support.Memory.settled Rig.host - before in
   let taken =
     Rig.Buffer.overlaps memory (Nx.Repr.read ~by:"test" r Nx_array.buffer)
   in
@@ -527,9 +518,9 @@ let donated_call s f with_ =
   with_ (fun x ->
       let g = Rune.jit s f in
       let counted = on_host (Rune.footprint s f x) in
-      let before = settled Rig.host in
+      let before = Rune_support.Memory.settled Rig.host in
       let r = g x in
-      let held = settled Rig.host - before in
+      let held = Rune_support.Memory.settled Rig.host - before in
       ignore (Sys.opaque_identity (g, r, x));
       (counted, held))
 
@@ -638,7 +629,7 @@ let test_footprint_devices () =
      holds plus [extra d], or is refused for memory. *)
   let fits remat extra =
     let g = Rune.jit s (f remat) in
-    let held = List.map settled ds in
+    let held = Rune_support.Memory.settled_all ds in
     List.iter2 (fun d h -> Rig.set_budget d (h + extra d)) ds held;
     Fun.protect
       ~finally:(fun () -> List.iter (fun d -> Rig.set_budget d max_int) ds)

@@ -1240,12 +1240,6 @@ let law_compiled (c : compiled) =
    bytes they pass through, measured on a device of its own: the bytes a
    pullback holds, beyond the arguments made before it. *)
 
-let held_after kept keep =
-  let held = Rune_support.Memory.held keep in
-  ignore (Sys.opaque_identity !kept);
-  kept := [];
-  held
-
 (* A scan whose step switches on its index row, each step taking a branch that
    multiplies the carry [c] by values the step reads, stacks what the branch
    keeps, beyond the rows and the capture [w] it reads where they lie. Of [s =
@@ -1260,22 +1254,19 @@ let test_moved_kept () =
   let w = Nx.place Memory.On.on (Nx.full f32 [| m; m |] 0.5) in
   let is = Nx.place Memory.On.on (Nx.full Nx.int32 [| rows |] 1l) in
   let rs = Nx.place Memory.On.on (Nx.full f32 [| rows; m; m |] 0.25) in
-  let kept = ref [] in
   let held body =
     let step c (i, r) =
       ( Rune.switch T.tensor i [ (fun () -> Nx.neg c); (fun () -> body c w r) ],
         () )
     in
-    held_after kept (fun () ->
-        kept :=
-          Rune.vjp'
-            (fun c ->
-              fst
-                (Rune.scan T.tensor
-                   T.(pair tensor tensor)
-                   T.unit step ~init:c (is, rs)))
-            x
-          :: !kept)
+    Memory.held (fun () ->
+        Rune.vjp'
+          (fun c ->
+            fst
+              (Rune.scan T.tensor
+                 T.(pair tensor tensor)
+                 T.unit step ~init:c (is, rs)))
+          x)
   in
   (* The bytes of the result and [k] values of [m; m] and [e] more elements a
      step. *)
@@ -1309,16 +1300,14 @@ let test_moved_kept () =
       let s = Nx.exp (Nx.mul r w) in
       (Rune.switch T.tensor i [ (fun () -> Nx.neg c); (fun () -> body c s) ], ())
     in
-    held_after kept (fun () ->
-        kept :=
-          Rune.vjp'
-            (fun c ->
-              fst
-                (Rune.scan T.tensor
-                   T.(pair tensor tensor)
-                   T.unit step ~init:c (is, rs)))
-            x
-          :: !kept)
+    Memory.held (fun () ->
+        Rune.vjp'
+          (fun c ->
+            fst
+              (Rune.scan T.tensor
+                 T.(pair tensor tensor)
+                 T.unit step ~init:c (is, rs)))
+          x)
   in
   equal ~msg:"a computed value's row, broadcast" int (bytes ~e:m 0)
     (held_computed (fun c s ->

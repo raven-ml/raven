@@ -210,10 +210,8 @@ let model_call m c =
     evaluated = 0;
   }
 
-(* The system: [machine s] compiles the step on [s] and is a function from a
-   seed to a cache there, which each call donates. Each such cache first runs
-   both programs once, uncounted, on a cache of its own, so that every counted
-   call finds its programs compiled and their storage held. *)
+(* The step keeps both programs and their storage across seeds. Warm each once,
+   then give every seed a fresh cache to donate. *)
 let machine (module S : Nx.Devices) =
   let device =
     match Nx.Devices.to_list S.v with
@@ -241,31 +239,13 @@ let machine (module S : Nx.Devices) =
   let addresses (k, v, n) =
     if readable then [ address k; address v; address n ] else []
   in
-  (* The most bytes [device] held while [f] ran beyond those it held before.
-     Four rounds of collection first return what is unreachable to the device
-     and empty its cache, a chain of finalisers freeing its memory one round
-     late, so that a fresh allocation finds nothing to reuse and shows. *)
   let peak f =
-    for _ = 1 to 4 do
-      Gc.full_major ();
-      ignore (Rig.Buffer.create device 0);
-      Rig.free_cache device
-    done;
-    let before = Rig.allocated device in
-    let y, events = Rig.Profile.take f in
-    let top m = function
-      | Rig.Profile.Allocation { device = d; allocated; _ }
-        when Rig.equal d device ->
-          Int.max m allocated
-      | _ -> m
-    in
+    let y, grew, events = Memory.peak device f in
     let copies n = function
       | Rig.Profile.Copy { bytes; _ } -> n + bytes
       | _ -> n
     in
-    ( y,
-      List.fold_left top before events - before,
-      List.fold_left copies 0 events )
+    (y, grew, List.fold_left copies 0 events)
   in
   let warm =
     { lane = None; tokens = Array.make lanes 0; at = Array.make lanes 0 }
@@ -273,9 +253,9 @@ let machine (module S : Nx.Devices) =
   let warm' =
     { lane = Some 0; tokens = Array.make chunk 0; at = Array.make chunk 0 }
   in
+  ignore (g (T.donate cache (place (start 0)), args warm));
+  ignore (g (T.donate cache (place (start 0)), args warm'));
   fun seed ->
-    ignore (g (T.donate cache (place (start 0)), args warm));
-    ignore (g (T.donate cache (place (start 0)), args warm'));
     let state = ref (place (start seed)) in
     fun c ->
       let x = args c in
