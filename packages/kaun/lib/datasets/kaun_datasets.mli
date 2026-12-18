@@ -41,7 +41,8 @@ val mnist :
     Images are [[N; 28; 28; 1]], channels last as [Kaun.Conv] takes them,
     and labels [[N]].
 
-    Raises [Failure] on download or parsing errors. *)
+    Raises [Failure] on download or parsing errors, including a split with
+    different numbers of images and labels. *)
 
 val cifar10 :
   ?normalize:bool ->

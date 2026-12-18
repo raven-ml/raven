@@ -11,9 +11,9 @@
 
 val load :
   fashion_mnist:bool ->
-  ((int, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array3.t
+  ((int, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Genarray.t
   * (int, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t)
-  * ((int, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array3.t
+  * ((int, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Genarray.t
     * (int, Bigarray.int8_unsigned_elt, Bigarray.c_layout) Bigarray.Array1.t)
 (** [load ~fashion_mnist] is [((train_images, train_labels), (test_images,
     test_labels))] of Fashion-MNIST if [fashion_mnist] is [true] and of
@@ -21,5 +21,6 @@ val load :
     levels \[[0];[255]\], and labels are class indices. It blocks while it
     downloads and reads the files.
 
-    Raises [Failure] if a file cannot be obtained, or has the wrong magic
-    number or a length its header does not give. *)
+    Raises [Failure] if a download fails, a file has a truncated header, the
+    wrong magic number, a nonpositive dimension or a payload of the wrong
+    length, or a split has a different number of images and labels. *)

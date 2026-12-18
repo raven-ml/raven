@@ -94,9 +94,6 @@ let rec write_string fd s off n =
     let k = Unix.write_substring fd s off n in
     write_string fd s (off + k) (n - k)
 
-(* [gunzip ~src ~dst] writes the data of the gzip file [src] to [dst] as it
-   decodes it, in bounded memory, through Kaun_download.write: [dst] holds the
-   whole data or is as it was. *)
 let gunzip ~src ~dst =
   Kaun_download.write dst @@ fun fd ->
   let fd_in = Unix.openfile src [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 in
@@ -112,19 +109,6 @@ let gunzip ~src ~dst =
             copy ()
       in
       copy ())
-
-let ensure_decompressed_gz ~gz_path ~target_path =
-  if Sys.file_exists target_path then (
-    Log.debug (fun m -> m "Found %s" target_path);
-    true)
-  else if Sys.file_exists gz_path then (
-    Log.info (fun m -> m "Decompressing %s..." gz_path);
-    gunzip ~src:gz_path ~dst:target_path;
-    Log.info (fun m -> m "Decompressed to %s" target_path);
-    true)
-  else (
-    Log.warn (fun m -> m "Compressed file %s not found" gz_path);
-    false)
 
 (* ustar *)
 

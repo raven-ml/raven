@@ -945,6 +945,9 @@ times each format and level against its vendor.
 
 ### Kaun
 
+- `Kaun_datasets.mnist` raises `Failure` on truncated IDX headers and
+  rejects splits with different numbers of images and labels.
+
 Layers, losses and minibatches for neural networks over records of arrays.
 
 We rewrote `kaun` for beta1 around nx's structures of arrays (`Nx.Ptree`). A

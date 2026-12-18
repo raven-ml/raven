@@ -48,8 +48,7 @@ let write dir name header body =
 (* Writes the four files of an MNIST-format dataset into [dir]: the images of
    each split by [pixel] and [test_pixel], the training labels counting from
    [first_label] and the test labels from [first_label + images]. *)
-let seed_mnist ?(image_magic = image_magic) ?(label_magic = label_magic)
-    ~first_label dir =
+let seed_mnist ~first_label dir =
   let bytes f = String.init (images * rows * cols) (fun p -> Char.chr (f p)) in
   let labels first = String.init images (fun i -> Char.chr (first + i)) in
   List.iter
@@ -224,9 +223,26 @@ let selects_fashion () =
   equal ~msg:"~fashion:true" (array int64) [| 5L; 6L |] (labels true);
   equal ~msg:"~fashion:false" (array int64) [| 0L; 1L |] (labels false)
 
-let wrong_magic (_, seed) =
-  seed (dataset_dir (fresh_root ()) "mnist");
+let rejects_idx file header body () =
+  let dir = dataset_dir (fresh_root ()) "mnist" in
+  seed_mnist ~first_label:0 dir;
+  write dir file header body;
   raises_match (fun e -> Exn.failure e) (fun () -> Kaun_datasets.mnist ())
+
+let malformed_idx =
+  let image = rejects_idx "train-images-idx3-ubyte" in
+  let label = rejects_idx "train-labels-idx1-ubyte" in
+  let pixels = String.make (images * rows * cols) 'x' in
+  cases "raises Failure on malformed IDX files" ~id:fst
+    [
+      ("image magic", image [ label_magic; images; rows; cols ] pixels);
+      ("label magic", label [ image_magic; images ] "\000\001");
+      ("short header", image [ image_magic; images ] "");
+      ("short payload", label [ label_magic; images ] "\000");
+      ("trailing byte", label [ label_magic; images ] "\000\001\002");
+      ("empty axis", image [ image_magic; images; 0; cols ] "");
+    ]
+    (fun (_, reject) -> reject ())
 
 (* ustar archives, by POSIX's pax, "ustar Interchange Format" *)
 
@@ -467,16 +483,9 @@ let () =
                "leaves nothing at the cache path of a download killed \
                 midway, and downloads it again"
                killed_download;
-             cases "raises Failure on a file of the wrong magic number" ~id:fst
-               [
-                 ( "images",
-                   fun dir ->
-                     seed_mnist ~image_magic:label_magic ~first_label:0 dir );
-                 ( "labels",
-                   fun dir ->
-                     seed_mnist ~label_magic:image_magic ~first_label:0 dir );
-               ]
-               wrong_magic;
+             malformed_idx;
+             test "raises Failure on a split with fewer labels than images"
+               (rejects_idx "t10k-labels-idx1-ubyte" [ label_magic; 1 ] "\000");
            ];
          group "read_tar_gz"
            [

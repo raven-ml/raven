@@ -27,15 +27,13 @@ val ensure_file : string -> string -> unit
     Raises [Failure] naming [url] as {!Kaun_download.file} does, leaving [dest]
     as it was. *)
 
-val ensure_decompressed_gz : gz_path:string -> target_path:string -> bool
-(** [ensure_decompressed_gz ~gz_path ~target_path] is [true] if [target_path]
-    exists, or once [gz_path] has been decompressed to it. It is [false] if
-    neither file exists. [target_path] is written whole or not at all.
+val gunzip : src:string -> dst:string -> unit
+(** [gunzip ~src ~dst] decompresses [src] in bounded memory to a [dst] the
+    caller found absent. {!Kaun_download.write} publishes the whole file.
 
-    Raises [Failure] naming [gz_path] if it is not gzip data, fails a checksum
-    or a read of it fails, [Unix.Unix_error] if [gz_path] cannot be opened or
-    [target_path] cannot be written, and [Sys_error] if [target_path]'s file
-    cannot be created. *)
+    Raises [Failure] naming [src] if it is not gzip data, fails a checksum or a
+    read of it fails, [Unix.Unix_error] if [src] cannot be opened or the data
+    cannot be written, and the errors of {!Kaun_download.write}. *)
 
 val read_tar_gz : string -> (string -> int -> (int -> string) -> unit) -> unit
 (** [read_tar_gz path f] reads the gzip file [path], which holds a ustar
