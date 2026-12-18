@@ -2026,6 +2026,7 @@ let test_unread_constructs () =
 (* A compiled loop holds no storage for a record nothing reads, nor for outputs
    nothing reads. *)
 let test_unread_memory () =
+  Compiled.here ~on:Memory.device ();
   let n = 4096 and max = 64 in
   let x = Nx.place Memory.On.on (Nx.full f32 [| n |] 0.5) in
   let iterated read x =
@@ -2589,10 +2590,10 @@ let test_rows_traded () =
   let expected = all (looped ~max:5 ~until step init) in
   let loop init = Rune.iterate c ~max:5 ~until step init in
   equal ~msg:"eagerly" all_t expected (all (loop init));
+  Compiled.here ();
   let calls = Rune.evaluations () in
   equal ~msg:"compiled" all_t expected
     (all (Rune.jit T.(c @-> returns c) loop init));
-  Compiled.here ();
   equal ~msg:"no call evaluated" int 0 (Rune.evaluations () - calls)
 
 let () =
