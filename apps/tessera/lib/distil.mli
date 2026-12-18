@@ -43,17 +43,18 @@ val heads :
 
     Raises [Invalid_argument] if a prefix or a width is not positive. *)
 
-val load_heads :
-  string -> int list -> (Nx.host Nx.float32_t, Nx.host) head list
-(** [load_heads file prefixes] is a head of one linear layer for each of
-    [prefixes] from the npz [file], in PyTorch's layout: prefix [k]'s weight
-    [k.weight], [[d; k]], read as stored, and its bias [k.bias], [[d]], at
-    float32, every head of one [d].
+val heads_of_archive :
+  prefixes:int list ->
+  int ->
+  'd Nx_io.Archive.t ->
+  ('d Nx.float32_t, 'd) head list
+(** [heads_of_archive ~prefixes d a] reads one linear head per prefix from [a],
+    in the order of [prefixes]. For prefix [k], [k.weight] has shape [[d; k]]
+    and [k.bias] has shape [[d]], where [d] is the teacher's embedding width.
+    Both are read at float32 in PyTorch's layout.
 
-    Raises [Failure] naming [file] and the entry if an entry is of another
-    shape, [d] the first prefix's. Raises [Failure] as {!Nx_io.Archive.float}
-    does for a missing entry, and with the error of {!Nx_io_unix.load} of
-    {!Nx_io.Npz.decode}. *)
+    Raises [Failure] as {!Nx_io.Archive.float} does for a missing entry or one
+    of the wrong shape or dtype. *)
 
 (** {1:loss Loss} *)
 

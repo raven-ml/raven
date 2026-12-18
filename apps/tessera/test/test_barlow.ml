@@ -382,21 +382,19 @@ let torch_layout (p : _ Barlow.projector) =
   List.concat (List.mapi hidden p.hidden)
   @ linear (3 * List.length p.hidden) p.out
 
-let with_npz entries f =
-  let file = Filename.temp_file "tessera" ".npz" in
-  Fun.protect ~finally:(fun () -> Sys.remove file) @@ fun () ->
-  Nx_io_unix.save file (Nx_io.Npz.encode (Nx_io.Archive.of_list entries))
-  |> Result.error_to_failure;
-  f file
-
-let projector_files =
+let projector_import =
+  let entries () =
+    torch_layout (Barlow.projector ~key:(Nx.Rng.key 5) [ 4; 5; 3 ])
+  in
+  let read l =
+    Barlow.projector_of_archive ~inputs:4 (Nx_io.Archive.of_list l)
+  in
   [
     test "a projector loads from PyTorch's layout, net.10 after net.9"
       (fun () ->
         (* Five linear layers: modules 0 to 12, read in numeric order. *)
         let p = Barlow.projector ~key:(Nx.Rng.key 5) [ 4; 5; 6; 7; 8; 3 ] in
         let entries = torch_layout p in
-        with_npz entries @@ fun file ->
         let arrays l =
           List.map
             (fun (n, Nx.P x) ->
@@ -406,31 +404,32 @@ let projector_files =
         equal
           (list (triple string (array int) (array float_exact)))
           (arrays entries)
-          (arrays (torch_layout (Barlow.load_projector file))));
-    test "a projector refuses another sequence of modules, naming its file"
-      (fun () ->
+          (arrays (torch_layout (read entries))));
+    test "a projector refuses two consecutive linear layers" (fun () ->
         (* A linear layer, then another: its batch norm, net.1, left out. *)
-        let p = Barlow.projector ~key:(Nx.Rng.key 5) [ 4; 5; 3 ] in
         let entries =
           List.filter
             (fun (name, _) -> not (String.starts_with ~prefix:"net.1." name))
-            (torch_layout p)
+            (entries ())
         in
-        with_npz entries @@ fun file ->
-        raises
-          (Failure
-             ("Tessera.Barlow.load_projector: " ^ file
-            ^ ": not a projector of linear and batch-norm layers"))
-          (fun () -> Barlow.load_projector file));
-    test "a projector missing a bias is refused, naming the entry" (fun () ->
-        let p = Barlow.projector ~key:(Nx.Rng.key 5) [ 4; 5; 3 ] in
+        raises_match (Exn.failure ~sub:"net.3.") (fun () -> read entries));
+    cases "a projector refuses a parameter of the wrong width" ~id:fst
+      [
+        ("net.0.weight", [| 5; 1 |]);
+        ("net.0.bias", [| 1 |]);
+        ("net.1.weight", [| 1 |]);
+        ("net.1.bias", [| 1 |]);
+        ("net.3.weight", [| 3; 1 |]);
+      ]
+      (fun (name, shape) ->
         let entries =
-          List.filter (fun (name, _) -> name <> "net.0.bias") (torch_layout p)
+          (name, Nx.P (Nx.zeros Nx.float32 shape))
+          :: List.remove_assoc name (entries ())
         in
-        with_npz entries @@ fun file ->
-        raises
-          (Failure "Nx_io.Archive.float: net.0.bias: no entry in the archive")
-          (fun () -> Barlow.load_projector file));
+        raises_match (Exn.failure ~sub:name) (fun () -> read entries));
+    test "a projector missing a bias is refused, naming the entry" (fun () ->
+        raises_match (Exn.failure ~sub:"net.0.bias") (fun () ->
+            read (List.remove_assoc "net.0.bias" (entries ()))));
   ]
 
 (* Schedules *)
@@ -505,7 +504,7 @@ let () =
     (run "tessera.barlow"
        [
          group "objective" [ forms ];
-         group "projector" ([ batch_norm; permuted ] @ projector_files);
+         group "projector" ([ batch_norm; permuted ] @ projector_import);
          group "step" [ keyed; mixup; grouping ];
          group "schedule" (schedules :: schedule_cases);
        ])

@@ -593,13 +593,6 @@ let v2_recipe =
 
 (* Heads in PyTorch's layout *)
 
-let with_npz entries f =
-  let file = Filename.temp_file "tessera" ".npz" in
-  Fun.protect ~finally:(fun () -> Sys.remove file) @@ fun () ->
-  Nx_io_unix.save file (Nx_io.Npz.encode (Nx_io.Archive.of_list entries))
-  |> Result.error_to_failure;
-  f file
-
 let heads_round_trip =
   test "heads load from PyTorch's layout" (fun () ->
       let hs = Distil.heads ~key:(Nx.Rng.key 3) ~prefixes:[ 2; 4 ] 3 in
@@ -615,8 +608,10 @@ let heads_round_trip =
               layers)
           hs
       in
-      with_npz (List.map (fun (n, x) -> (n, Nx.P x)) (flat hs)) @@ fun file ->
-      let back = Distil.load_heads file [ 2; 4 ] in
+      let a =
+        Nx_io.Archive.of_list (List.map (fun (n, x) -> (n, Nx.P x)) (flat hs))
+      in
+      let back = Distil.heads_of_archive ~prefixes:[ 2; 4 ] 3 a in
       let arrays hs =
         List.map (fun (n, x) -> (n, Nx.shape x, Nx.to_array x)) (flat hs)
       in
@@ -625,11 +620,21 @@ let heads_round_trip =
         (arrays hs) (arrays back))
 
 let heads_missing =
-  test "heads refuse an npz without a prefix's entry, naming it" (fun () ->
+  test "heads refuse an archive without a prefix's entry, naming it" (fun () ->
       let w = Nx.zeros Nx.float32 [| 3; 2 |] in
-      with_npz [ ("2.weight", Nx.P w) ] @@ fun file ->
+      let a = Nx_io.Archive.of_list [ ("2.weight", Nx.P w) ] in
       raises (Failure "Nx_io.Archive.float: 2.bias: no entry in the archive")
-        (fun () -> Distil.load_heads file [ 2 ]))
+        (fun () -> Distil.heads_of_archive ~prefixes:[ 2 ] 3 a))
+
+let heads_width =
+  test "the first head must match the teacher's width" (fun () ->
+      let w = Nx.zeros Nx.float32 [| 1; 2 |]
+      and b = Nx.zeros Nx.float32 [| 3 |] in
+      let a =
+        Nx_io.Archive.of_list [ ("2.weight", Nx.P w); ("2.bias", Nx.P b) ]
+      in
+      raises_match (Exn.failure ~sub:"2.weight") (fun () ->
+          Distil.heads_of_archive ~prefixes:[ 2 ] 3 a))
 
 let positions =
   prop "a pixel's masks differ at each stream position" ~count:30
@@ -742,6 +747,6 @@ let () =
          group "distil"
            [ cosines; grouping; resume; windows; positions; compiled; stepped ];
          group "groups" ((step_groups_law :: step_groups_cases) @ shapes);
-         group "heads" [ heads_round_trip; heads_missing ];
+         group "heads" [ heads_round_trip; heads_missing; heads_width ];
          group "recipe" [ v2_recipe ];
        ])

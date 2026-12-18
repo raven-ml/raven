@@ -74,10 +74,7 @@ let project p e =
   in
   Model.linear p.out (List.fold_left layer e p.hidden)
 
-let load_projector file =
-  let a = Nx_io_unix.load file Nx_io.Npz.decode |> Result.error_to_failure in
-  let fail m = failwith ("Tessera.Barlow.load_projector: " ^ file ^ ": " ^ m) in
-  let entry name = Nx_io.Archive.float f32 name a in
+let projector_of_archive ~inputs a =
   (* The modules with parameters, in order; ReLUs have none. *)
   let modules =
     List.filter_map
@@ -88,23 +85,36 @@ let load_projector file =
       (Nx_io.Archive.names a)
     |> List.sort compare
   in
-  let layer i =
-    let name f = Printf.sprintf "net.%d.%s" i f in
-    let w = entry (name "weight") and b = entry (name "bias") in
-    if Nx.ndim w = 2 then
-      `Linear { Kaun.Linear.w = w; b = Some b }
-    else `Norm { Kaun.Batch_norm.gamma = w; beta = Some b }
+  let name i field = Printf.sprintf "net.%d.%s" i field in
+  let vector d i field =
+    Nx_io.Archive.float ~shape:[| d |] f32 (name i field) a
   in
-  let rec build = function
-    | [ `Linear out ] -> ([], out)
-    | `Linear l :: `Norm n :: rest ->
-        let hidden, out = build rest in
-        ((l, n) :: hidden, out)
-    | _ -> fail "not a projector of linear and batch-norm layers"
+  let rec layers inputs = function
+    | [] ->
+        failwith "Tessera.Barlow.projector_of_archive: expected a linear layer"
+    | i :: rest -> (
+        let weight = name i "weight" in
+        let w = Nx_io.Archive.float f32 weight a in
+        let d =
+          match Nx.shape w with
+          | [| d; k |] when inputs = k -> d
+          | _ ->
+              failwith
+                (Printf.sprintf
+                   "Tessera.Barlow.projector_of_archive: %s: expected [out; %d]"
+                   weight inputs)
+        in
+        let l = { Kaun.Linear.w; b = Some (vector d i "bias") } in
+        match rest with
+        | [] -> ([], l)
+        | j :: rest ->
+            let gamma = vector d j "weight" and beta = vector d j "bias" in
+            let bn = { Kaun.Batch_norm.gamma; beta = Some beta } in
+            let hidden, out = layers d rest in
+            ((l, bn) :: hidden, out))
   in
-  let hidden, out = build (List.map layer modules) in
+  let hidden, out = layers inputs modules in
   { hidden; out }
-
 
 (* Objective *)
 

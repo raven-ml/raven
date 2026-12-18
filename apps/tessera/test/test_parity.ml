@@ -19,6 +19,7 @@ let npy dt f =
   Nx.unpack dt
     (Nx_io_unix.load (file f) Nx_io.Npy.decode |> Result.error_to_failure)
 
+let npz f = Nx_io_unix.load (file f) Nx_io.Npz.decode |> Result.error_to_failure
 let f64 x = Nx.to_array (Nx.cast Nx.float64 x)
 
 (* [e], [[n; d]], against the recorded [[h; w; d]]: NaN at the same pixels,
@@ -101,9 +102,13 @@ let close_gradients ~tol p ~loss ~ref_loss g r =
 let distillation =
   test "a distillation step's loss and gradients are TESSERA's" (fun () ->
       let m = Lazy.force student in
-      let heads = Distil.load_heads (file "heads.npz") (Model.prefixes m) in
       let pixels, b, keys = Tiny.step dir in
       let targets = Nx.take ~axis:0 pixels (npy Nx.float32 "targets.npy") in
+      let read f =
+        Distil.heads_of_archive ~prefixes:(Model.prefixes m) (Nx.dim 1 targets)
+          (npz f)
+      in
+      let heads = read "heads.npz" in
       let p = Nx.Ptree.instantiate (module Distil.Params) in
       let loss, g =
         Rune.value_and_grad p
@@ -111,9 +116,7 @@ let distillation =
           { Distil.net = m.net; heads }
       in
       let r = Model.load (file "grads.pt") in
-      let r_heads =
-        Distil.load_heads (file "heads_grads.npz") (Model.prefixes m)
-      in
+      let r_heads = read "heads_grads.npz" in
       close_gradients ~tol:1e-6 p ~loss
         ~ref_loss:(Nx.item [] (npy Nx.float64 "loss.npy"))
         g
@@ -122,7 +125,8 @@ let distillation =
 let pretraining =
   test "a pretraining group's loss and gradients are TESSERA's" (fun () ->
       let m = Model.load (file "teacher.pt") in
-      let projector = Barlow.load_projector (file "projector.npz") in
+      let read f = Barlow.projector_of_archive ~inputs:(Model.dims m) (npz f) in
+      let projector = read "projector.npz" in
       let v = Tiny.views dir in
       let p = Nx.Ptree.instantiate (module Barlow.Params) in
       let loss, g =
@@ -132,9 +136,7 @@ let pretraining =
           { Barlow.net = m.net; projector }
       in
       let r = Model.load (file "barlow_grads.pt") in
-      let r_projector =
-        Barlow.load_projector (file "barlow_projector_grads.npz")
-      in
+      let r_projector = read "barlow_projector_grads.npz" in
       close_gradients ~tol:1e-5 p ~loss
         ~ref_loss:(Nx.item [] (npy Nx.float64 "barlow_loss.npy"))
         g

@@ -77,17 +77,20 @@ val projector : key:'d Nx.Rng.key -> int list -> ('d Nx.float32_t, 'd) projector
     Raises [Invalid_argument] if [widths] has fewer than two widths or one is
     not positive. *)
 
-val load_projector : string -> (Nx.host Nx.float32_t, Nx.host) projector
-(** [load_projector file] is the projector in the npz [file], in PyTorch's
-    layout of a sequence [net] of linear, batch normalisation and ReLU modules:
-    the modules [i] with parameters, [net.i.weight] and [net.i.bias], in the
-    numeric order of [i] ([net.10] after [net.9]), are linear layers, a weight
-    [[out; in]] read as stored, each but the last followed by a batch
-    normalisation, its weight the scale and its bias the shift, all at float32.
+val projector_of_archive :
+  inputs:int -> 'd Nx_io.Archive.t -> ('d Nx.float32_t, 'd) projector
+(** [projector_of_archive ~inputs a] reads a projector for embeddings of width
+    [inputs] from [a], in PyTorch's layout of a sequence [net] of linear, batch
+    normalisation and ReLU modules. Modules with [net.i.weight] are read in
+    numeric order of [i]. Each linear layer has a weight [[out; in]] and a bias
+    [net.i.bias] of shape [[out]]. Each except the last is followed by batch
+    normalisation with scale and shift of shape [[out]], stored as weight and
+    bias. The next linear layer takes [out] inputs. All parameters are read at
+    float32.
 
-    Raises [Failure] naming [file] for another sequence of modules. Raises
-    [Failure] as {!Nx_io.Archive.float} does for a missing bias, and with the
-    error of {!Nx_io_unix.load} of {!Nx_io.Npz.decode}. *)
+    Raises [Failure] for another sequence of modules or incompatible widths, and
+    as {!Nx_io.Archive.float} does for a missing bias, a wrong shape or a wrong
+    dtype. *)
 
 val project :
   ((float, 's, 'd) Nx.t, 'd) projector -> 'd Nx.float32_t -> 'd Nx.float32_t

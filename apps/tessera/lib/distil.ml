@@ -41,41 +41,20 @@ let heads ~key ?(hidden = []) ~prefixes d =
       (k, layers 0 widths))
     prefixes
 
-let dims s = String.concat "; " (Array.to_list (Array.map string_of_int s))
+let f32 = Nx.float32
 
-let load_heads file prefixes =
-  let a = Nx_io_unix.load file Nx_io.Npz.decode |> Result.error_to_failure in
-  let entry name = Nx_io.Archive.float Nx.float32 name a in
-  let fail name x need =
-    failwith
-      (Printf.sprintf "Tessera.Distil.load_heads: %s: %s [%s], [%s] expected"
-         file name (dims (Nx.shape x)) need)
-  in
-  let read name need =
-    let x = entry name in
-    if Nx.shape x <> need then fail name x (dims need);
-    x
-  in
-  (* Every head's d is the first weight's. *)
-  let d =
-    match prefixes with
-    | [] -> 0
-    | k :: _ ->
-        let name = Printf.sprintf "%d.weight" k in
-        let w = entry name in
-        if Nx.ndim w <> 2 then fail name w (Printf.sprintf "d; %d" k);
-        Nx.dim 0 w
-  in
+let heads_of_archive ~prefixes d a =
   List.map
     (fun k ->
-      let w = read (Printf.sprintf "%d.weight" k) [| d; k |] in
-      let b = read (Printf.sprintf "%d.bias" k) [| d |] in
+      let entry field shape =
+        Nx_io.Archive.float ~shape f32 (Printf.sprintf "%d.%s" k field) a
+      in
+      let w = entry "weight" [| d; k |] in
+      let b = entry "bias" [| d |] in
       (k, [ { Kaun.Linear.w = w; b = Some b } ]))
     prefixes
 
 (* Loss *)
-
-let f32 = Nx.float32
 
 (* [F.cosine_similarity]'s eps, which bounds each norm from below. *)
 let cosine_eps = 1e-8
