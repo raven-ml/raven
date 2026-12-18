@@ -2119,8 +2119,11 @@ let pm_data_invalid =
             let a = m "a" and b = m "b" in
             if is_invalid b then None
             else Some (where O.(a lor m "cond") (where a b (m "x")) (m "i")));
-        (* A store to an invalid index does nothing, and a load from one is its
-           alternative, or 0. *)
+        (* A store of an invalid value, or to an invalid index, does nothing,
+           and a load from one is its alternative, or 0. *)
+        rule
+          (Upat.op Op.Store ~name:"x" ~src:[ Upat.wild; invalid_pat ])
+          (fun m -> Some (after (v Op.Noop) (src (m "x"))));
         rule
           (Upat.op Op.Store ~name:"x"
              ~src:

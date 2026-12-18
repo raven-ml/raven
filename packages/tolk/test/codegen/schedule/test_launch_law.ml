@@ -1077,6 +1077,22 @@ let effects_misordered =
                       Sum ([ At (1, 1, Bit (7, 8)); At (1, 2, Rev (8, 9)) ],
                       [ Mul 6.; Mul 3. ]));
                     Store (2, Run (0, 1), Sum ([ At (2, 2, Run (0, 1)) ], [])) ] ] };
+    (* A state stored back into itself, beside a read of it and an overwrite.
+       Seeds 2890 and 11197, shrunk. *)
+    { sizes = [| 4; 8; 6; 1 |];
+      steps =
+        [ Assign (Store (2, Cols (3, 2, 0, 2), Sum ([ At (2, 0, Run (0, 6)) ],
+                    [])));
+          Assign (Store (3, Run (0, 1), Sum ([ At (2, 1, Run (5, 6)) ], [])));
+          Assign (Store (2, Run (0, 6), Sum ([ At (2, 2, Run (0, 6)) ], []))) ] };
+    { sizes = [| 8; 16; 6; 6 |];
+      steps =
+        [ Overlap [ Store (2, Cols (3, 2, 0, 2), Sum ([ At (2, 0, Run (0, 6)) ],
+                      []));
+                    Store (2, Rows (3, 2, 0, 2), Sum ([ At (2, 0, Run (0, 4)) ],
+                      [ Mul 7. ]));
+                    Store (2, Rows (2, 3, 1, 2), Sum ([ At (2, 0, Run (1, 4)) ],
+                      [])) ] ] };
   ]
 [@@ocamlformat "disable"]
 

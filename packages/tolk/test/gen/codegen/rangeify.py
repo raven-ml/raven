@@ -9,12 +9,14 @@ schedules several graphs, such as a function compiled on its own, records the la
 
 from golden import attempt, forked, graph
 from tinygrad import Tensor, Variable, dtypes, function
-from tinygrad.helpers import DEV, MAX_KERNEL_BUFFERS, SPLIT_REDUCEOP
+from tinygrad.helpers import DEV, MAX_KERNEL_BUFFERS, SCACHE, SPLIT_REDUCEOP
 from tinygrad.dtype import Invalid
 from tinygrad.uop.ops import KernelInfo, Ops, UOp
 import tinygrad.codegen
 
 DEV.value = "CPU"
+# a schedule found in the cache would run no get_kernel_graph
+SCACHE.value = 0
 DISK = "DISK:/tmp/tolk-rangeify"
 
 
@@ -31,7 +33,10 @@ def scheduled(program):
     tinygrad.codegen.get_kernel_graph = capture
     try:
         first, *rest = tensors if isinstance(tensors := program(), tuple) else (tensors,)
-        first.linear_with_vars(*rest)
+        first.linear_with_externs(*rest)
+    except RuntimeError as e:
+        # ordering the kernels of a graph already made is create_schedule's
+        if not seen or "cycle detected" not in str(e): raise
     finally:
         tinygrad.codegen.get_kernel_graph = kernel_graph
     if not seen: raise RuntimeError("scheduling the tensors runs no get_kernel_graph")
@@ -68,6 +73,15 @@ def assign_double_diamond():
     b0, b1 = empty(16).contiguous(), empty(16).contiguous()
     r0, r1 = (empty(16, 16) - b1.contiguous()).sum(1), (empty(16, 16) - b0.contiguous()).sum(1)
     return b0.assign(r0 * b0), b1.assign(r1 * b1)
+
+
+def assign_reads_behind_other_after():
+    # an assign whose value reads a buffer after that buffer's own assign,
+    # which read the destination (runtime/test_assign.py,
+    # test_assign_reads_behind_other_after)
+    a, b = empty(2), empty(2)
+    b.assign(a + 1)
+    return a.assign(b.sum().expand(2)), b
 
 
 def stage_of_assigned():
@@ -448,8 +462,52 @@ PROGRAMS = {
     "many_matrices_limited": limited(lambda: many_inputs(8, 4, 4), 4),
     "many_cubes_limited": limited(lambda: many_inputs(8, 2, 3, 4), 4),
     "many_sums_limited": limited(lambda: sum((empty(8, 4).sum(1) for _ in range(6)), start=empty(8)), 4),
+    # reductions below a broadcast, and values whose consumers index them alike or apart
+    "rmsnorm": lambda: (lambda x: x * (x * x).mean(-1, keepdim=True).add(1e-5).rsqrt() * empty(8))(empty(2, 8)),
+    "broadcast_reduce": lambda: empty(4, 8) - empty(4, 8).max(1, keepdim=True),
+    "standardize": lambda: (lambda x: (x - x.mean(1, keepdim=True)) / x.std(1, keepdim=True))(empty(4, 8)),
+    "diamond": lambda: (lambda a: (a.sum(0, keepdim=True) * a).sum(1) + a.max())(empty(8, 8).exp()),
+    "two_consumers": lambda: (lambda x: x.sum(0) + x.sum(1))(empty(4, 4).exp()),
+    "two_consumers_permuted": lambda: (lambda x: x + x.permute(1, 0))(empty(4, 4).exp()),
+    "shared_view": lambda: (lambda a: a.reshape(16) + a.permute(1, 0).reshape(16))(empty(4, 4) * 2),
+    "matmul_relu_cat": lambda: Tensor.cat(empty(100, 512), (empty(1, 512) @ empty(512, 512)).relu(), dim=0),
+    # movements in sequence
+    "flip": lambda: empty(4, 8).flip(0) * 2,
+    "pad_reshape": lambda: empty(3, 5).pad(((0, 1), (0, 3))).reshape(32) + 1,
+    "flip_reshape": lambda: empty(4, 6).flip(1).reshape(2, 12).sum(0),
+    "pad_reduce": lambda: empty(4, 4).pad(((1, 1), (1, 1))).sum(0),
+    "repeat": lambda: empty(2, 3).repeat(3, 2) + 1,
+    "roll": lambda: empty(8).roll(3) + 1,
+    "reshape_split": lambda: empty(24).reshape(2, 3, 4).sum(1),
+    "interpolate": lambda: empty(1, 1, 4, 4).interpolate((8, 8)),
+    # convolutions and pools, stacks and a tensor of a list
+    "conv_bn_relu": lambda: empty(1, 2, 8, 8).conv2d(empty(4, 2, 3, 3)).batchnorm(None, None, empty(4),
+                                                                                  empty(4).rsqrt()).relu(),
+    "avgpool": lambda: empty(1, 2, 8, 8).avg_pool2d(),
+    "stack_eight": lambda: Tensor.stack(*[empty(3) for _ in range(8)]),
+    "stack_twelve": lambda: Tensor.stack(*[empty(3) for _ in range(12)]),
+    "tensor_of_list": lambda: Tensor(list(range(40)), dtype="int") + 1,
+    "cumsum_rows": lambda: empty(4, 16).cumsum(1),
+    "triu": lambda: empty(6, 6).triu(1),
+    "einsum": lambda: Tensor.einsum("ij,jk->ik", empty(3, 4), empty(4, 5)),
+    # gathers and selections
+    "gather": lambda: Tensor(list(range(8)), dtype="int").gather(0, Tensor([0, 0], dtype="int")),
+    "two_gathers": lambda: (lambda f, i: f.gather(0, i) + f.gather(0, i * 2 + 1))(
+        Tensor(list(range(8)), dtype="int"), Tensor([0, 0], dtype="int")),
+    "topk": lambda: empty(16).topk(3)[0],
+    # a selection that no lane takes, as runtime/test_arange.py's test_index_collapse_no_valid_lane
+    "select_no_lane": lambda: (lambda x: ((x * x) == 2.).where(empty(4), 0.).sum())(Tensor.arange(4).cast(dtypes.float32)),
+    "select_no_lane_rows": lambda: (lambda x: ((x * x) == 2.).reshape(2, 2).where(empty(4).reshape(2, 2), 0.).sum(axis=1))(
+        Tensor.arange(4).cast(dtypes.float32)),
+    # variables as data
+    "variable_data_and_shape": lambda: (lambda v: Tensor.ones(10)[:v] * Tensor(v.cast(dtypes.float)))(
+        Variable("shared_v", 1, 10).bind(3)),
+    "variable_stack": lambda: (lambda v: Tensor(UOp.stack(v, v + 1).cast(dtypes.int)) + Tensor.arange(2))(
+        Variable("v", 0, 10).bind(3)),
+    "assign_reads_behind_other_after": assign_reads_behind_other_after,
     # several devices
     "copy": lambda: empty(4, 4).to("CPU:1") * 2,
+    "bitcast_copy": lambda: empty(4, 4).bitcast(dtypes.int32).to("CPU:1") + 1,
 }
 
 
@@ -471,3 +529,34 @@ def declare(name, program):
 
 for name, program in PROGRAMS.items():
     attempt(name, lambda: declare(name, program), [])
+
+
+# Hand-built graphs: `<graph>.golden` and `<graph>_kernels.golden`, as for
+# programs.
+
+def scalar_and_wide_uses():
+    # a scalar used by a full reduction and broadcast to a wide product: the
+    # two stores reach nodes that differ only in their movements
+    x = UOp.param(1, dtypes.float, 32, "CPU").reshape((4, 8))
+    recip = UOp.param(2, dtypes.float, 1, "CPU").reshape(()).reciprocal()
+    scalar = x._rop(Ops.ADD, (0, 1)) * recip
+    wide = x * recip.reshape((1, 1)).expand((4, 8))
+    out0, out1 = UOp.param(0, dtypes.float, 1, "CPU"), UOp.param(3, dtypes.float, 32, "CPU")
+    return UOp.sink(out0.after(out0.reshape(()).store(scalar)), out1.after(out1.reshape((4, 8)).store(wide)))
+
+
+GRAPHS = {
+    "scalar_and_wide_uses": scalar_and_wide_uses,
+}
+
+
+def declare_graph(name, sink):
+    def given(): return sink()
+    def made(): return tinygrad.codegen.get_kernel_graph(sink())
+    given.__name__, made.__name__ = name, f"{name}_kernels"
+    graph(given)
+    graph(made)
+
+
+for name, sink in GRAPHS.items():
+    declare_graph(name, sink)

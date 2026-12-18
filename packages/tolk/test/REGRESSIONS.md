@@ -1373,38 +1373,30 @@ tinygrad's index of each movement on hand-built cases
 (`movement_<case>.golden`), and the other tests of `IX › apply_movement_op`
 state, per kind of movement over generated shapes (empty axes included), that
 the index reads the element the movement places there (`Tensors`, the
-`Interpreter`) and that the indices of two movements compose. `IX ›
-run_rangeify › rangeifies each recorded graph as its golden states` holds,
-for each `Tensor` program, the graph tinygrad hands `run_rangeify` when it
-schedules the program on the CPU and what `run_rangeify` returns
-(`<program>_rangeified.golden`), and a few hand-built graphs; `IX ›
-run_rangeify › keeps what a recorded program of one kernel writes` states
-that ranges keep what a program writes, where the result is one kernel; the
-other tests state the interface's rules one at a time. One mutant survives,
-equivalent: `i < data_src_count` as `<=` in `indexing.ml`'s indexing of
-sources, since only a movement has storage past its data sources, and
-movements are removed afterwards.
+`Interpreter`) and that the indices of two movements compose. The programs
+whose ranges and stages tinygrad decides in `codegen/rangeify.py` are in the
+Rangeify suite, written `RA` below.
 
 ### tinygrad
 
 | Source | Behaviour | Outcome |
 |---|---|---|
-| tinygrad: runtime/test_rangeify.py::TestDoubleMatmul::test_double_matmul | two matmuls in a row | `IX › run_rangeify › rangeifies each recorded graph as its golden states › double_matmul_rangeified.golden`; the numbers are the executor's (`tolk.engine`) |
-| tinygrad: runtime/test_rangeify.py::TestRangeifyAssign::test_assign_permuted | an assign through a permute | `IX › run_rangeify › rangeifies each recorded graph as its golden states › assign_permuted_rangeified.golden`; `IX › run_rangeify › keeps what a recorded program of one kernel writes` (row `assign_permuted`) |
-| tinygrad: runtime/test_rangeify.py::TestRangeifyEdgeCase::test_value_index_variable | an index of a value by a scalar, padded or not, reads the element it selects | `IX › run_rangeify › an index of a value by scalars reads the element they select` (4 rows, by constants: a variable bound to a value indexes as the constant) |
-| tinygrad: runtime/test_rangeify.py::TestRangeifyEdgeCase::test_variable_stack_data | a stack of variables used as data gets ranges | `IX › run_rangeify › rangeifies each recorded graph as its golden states › variable_stack_rangeified.golden` |
-| tinygrad: runtime/test_rangeify.py::TestRangeifyEdgeCase::test_variable_data_and_shape | a variable read as data and as a size | `IX › run_rangeify › rangeifies each recorded graph as its golden states › variable_data_and_shape_rangeified.golden` |
-| tinygrad: runtime/test_rangeify.py::TestRangeifyEdgeCase::test_matmul_relu_cat | a matmul concatenated to a buffer | `IX › run_rangeify › rangeifies each recorded graph as its golden states › matmul_relu_cat_rangeified.golden` |
-| tinygrad: runtime/test_rangeify.py::TestRangeifyEdgeCase::test_multi_gather | two gathers of one table, a stage placed on a device | `IX › run_rangeify › rangeifies each recorded graph as its golden states › two_gathers_rangeified.golden`; `IX › run_rangeify › a stage of a value placed nowhere lives on the sink's device` |
+| tinygrad: runtime/test_rangeify.py::TestDoubleMatmul::test_double_matmul | two matmuls in a row | `RA › get_kernel_graph › makes each recorded program's kernel graph as its golden states › double_matmul_kernels.golden`; the numbers are the executor's (`tolk.engine`) |
+| tinygrad: runtime/test_rangeify.py::TestRangeifyAssign::test_assign_permuted | an assign through a permute | `RA › get_kernel_graph › makes each recorded program's kernel graph as its golden states › assign_permuted_kernels.golden`; `RA › get_kernel_graph › writes what its tensor graph writes › for each recorded program` (row `assign_permuted`) |
+| tinygrad: runtime/test_rangeify.py::TestRangeifyEdgeCase::test_value_index_variable | an index of a value by a scalar, padded or not, reads the element it selects | `RA › get_kernel_graph › elements › an index of a value by scalars reads the element they select` (4 rows, by constants: a variable bound to a value indexes as the constant) |
+| tinygrad: runtime/test_rangeify.py::TestRangeifyEdgeCase::test_variable_stack_data | a stack of variables used as data gets ranges | `RA › get_kernel_graph › makes each recorded program's kernel graph as its golden states › variable_stack_kernels.golden` |
+| tinygrad: runtime/test_rangeify.py::TestRangeifyEdgeCase::test_variable_data_and_shape | a variable read as data and as a size | `RA › get_kernel_graph › makes each recorded program's kernel graph as its golden states › variable_data_and_shape_kernels.golden` |
+| tinygrad: runtime/test_rangeify.py::TestRangeifyEdgeCase::test_matmul_relu_cat | a matmul concatenated to a buffer | `RA › get_kernel_graph › makes each recorded program's kernel graph as its golden states › matmul_relu_cat_kernels.golden` |
+| tinygrad: runtime/test_rangeify.py::TestRangeifyEdgeCase::test_multi_gather | two gathers of one table, a stage placed on a device | `RA › get_kernel_graph › makes each recorded program's kernel graph as its golden states › two_gathers_kernels.golden` |
 | tinygrad: runtime/test_rangeify.py::TestRangeifyPM (7 tests) | `pm_rangeify` | dropped: skipped upstream, the matcher no longer exists |
-| tinygrad: runtime/test_assign.py::TestAssign::test_assign_double_diamond_reduce | each store reads through a sum what the other overwrites | D198, D160: no stage; a cycle that one copy breaks, `SC › create_linear_with_vars › schedules each recorded program as its golden states › assign_double_diamond_linear.golden` and its values; `IX › run_rangeify › a value stored into a destination it reads is not stored whole` |
-| tinygrad: runtime/test_custom_kernel.py (the kernels' sources) | a source of a kernel given as code is stored, and stays | `IX › run_rangeify › rangeifies each recorded graph as its golden states › custom_kernel_rangeified.golden` (its stage is not removable) |
-| tinygrad: null/test_schedule.py::TestSchedule::test_basic_binop_fusion, test_basic_binop_fusion_deep, test_mulacc_fusion, test_binop_reshape_fusion, test_binop_permute_fusion, test_reduce_reshape_binop_fusion, test_reduce_permute_binop_fusion, test_diamond_folded, test_fold_double_unary, test_push_permute_through_reshape, test_children_dont_push, test_shrink_fuse, test_reduce_permute_nofuse, test_multistage_reduce, test_two_sum, test_contiguous_add, test_reduce_shrink | what these programs store whole | `IX › run_rangeify › rangeifies each recorded graph as its golden states ›` `elementwise_three`, `mulacc`, `binop_reshape`, `binop_permute`, `reduce_reshape_binop`, `reduce_permute_binop`, `shared_sum`, `reduce_unary`, `permute_through_reshape`, `children_dont_push`, `shrink_fuse`, `reduce_permute_nofuse`, `multistage_reduce`, `two_consumers`, `contiguous_add`, `reduce_shrink` (`_rangeified.golden`) and `IX › run_rangeify › keeps what a recorded program of one kernel writes` on each that is one kernel; the kernel counts are Rangeify's section (L6), which splits kernels |
-| tinygrad: null/test_schedule.py::TestSchedule::test_pad_reduce_safe, test_layernorm_onelayer, test_argmax, test_argmax_one_kernel, test_conv2d, test_resnet_block | pads under reductions, norms, argmax, convolutions | `IX › run_rangeify › rangeifies each recorded graph as its golden states › pad_reduce`, `layernorm`, `standardize`, `rmsnorm`, `argmax`, `conv`, `conv_bn_relu` (`_rangeified.golden`); the kernel counts are Rangeify's section |
-| tinygrad: null/test_schedule.py (the other kernel-count tests of TestSchedule, TestContiguous, TestSimpleSchedule, TestFusionOp, TestBufferView, TestLimitBufs, TestCopyFolding) | kernel counts of the whole scheduler | dropped here: Rangeify's section (L6); every behaviour of `run_rangeify` they reach is one of the rules and recorded graphs above |
-| tinygrad: null/test_arange.py, runtime/test_arange.py | aranges, gathers and embeddings compile to few operations | `IX › run_rangeify › rangeifies each recorded graph as its golden states › arange`, `embedding`, `gather`, `two_gathers`, `cumsum`, `triu` (`_rangeified.golden`); the operation counts are Simplify's and Codegen's sections |
+| tinygrad: runtime/test_assign.py::TestAssign::test_assign_double_diamond_reduce | each store reads through a sum what the other overwrites | D160: no stage; a cycle that one copy breaks, `SC › create_linear_with_vars › schedules each recorded program as its golden states › assign_double_diamond_linear.golden` and its values; `RA › get_kernel_graph › stores that read their destination › a value whose destination another store reads runs after it` |
+| tinygrad: runtime/test_custom_kernel.py (the kernels' sources) | a source of a kernel given as code is stored, and stays | `RA › get_kernel_graph › makes each recorded program's kernel graph as its golden states › custom_kernel_kernels.golden` |
+| tinygrad: null/test_schedule.py::TestSchedule::test_basic_binop_fusion, test_basic_binop_fusion_deep, test_mulacc_fusion, test_binop_reshape_fusion, test_binop_permute_fusion, test_reduce_reshape_binop_fusion, test_reduce_permute_binop_fusion, test_diamond_folded, test_fold_double_unary, test_push_permute_through_reshape, test_children_dont_push, test_shrink_fuse, test_reduce_permute_nofuse, test_multistage_reduce, test_two_sum, test_contiguous_add, test_reduce_shrink | what these programs store whole | `RA › get_kernel_graph › makes each recorded program's kernel graph as its golden states ›` `elementwise_three`, `mulacc`, `binop_reshape`, `binop_permute`, `reduce_reshape_binop`, `reduce_permute_binop`, `shared_sum`, `reduce_unary`, `permute_through_reshape`, `children_dont_push`, `shrink_fuse`, `reduce_permute_nofuse`, `multistage_reduce`, `two_consumers`, `contiguous_add`, `reduce_shrink` (`_kernels.golden`) and `RA › get_kernel_graph › writes what its tensor graph writes › for each recorded program` on each |
+| tinygrad: null/test_schedule.py::TestSchedule::test_pad_reduce_safe, test_layernorm_onelayer, test_argmax, test_argmax_one_kernel, test_conv2d, test_resnet_block | pads under reductions, norms, argmax, convolutions | `RA › get_kernel_graph › makes each recorded program's kernel graph as its golden states › pad_reduce`, `layernorm`, `standardize`, `rmsnorm`, `argmax`, `conv`, `conv_bn_relu` (`_kernels.golden`); the kernel counts are Rangeify's section |
+| tinygrad: null/test_schedule.py (the other kernel-count tests of TestSchedule, TestContiguous, TestSimpleSchedule, TestFusionOp, TestBufferView, TestLimitBufs, TestCopyFolding) | kernel counts of the whole scheduler | dropped here: Rangeify's section (L6) |
+| tinygrad: null/test_arange.py, runtime/test_arange.py | aranges, gathers and embeddings compile to few operations | `RA › get_kernel_graph › makes each recorded program's kernel graph as its golden states › arange`, `embedding`, `gather`, `two_gathers`, `cumsum`, `triu` (`_kernels.golden`); the operation counts are Simplify's and Codegen's sections |
 | tinygrad: runtime/test_arange.py::TestIndexing::test_index_collapse_float_idx, test_index_collapse_cast_wraps | a selection by a float equality or comparison, and by an equality under a cast that wraps, is not solved for the range | D24: `Tolk.Simplify › pm_reduce_collapse › a float x + y < c is left, where moving y rounds`, `Tolk.Simplify › pm_load_collapse › x + y <> c under a narrowing cast keeps its value` |
-| tinygrad: runtime/test_arange.py::TestIndexing::test_index_collapse_no_valid_lane | a selection that no lane takes, summed or read, is 0 | `IX › run_rangeify › rangeifies each recorded graph as its golden states › select_no_lane_rangeified.golden`, `select_no_lane_rows_rangeified.golden`; `SC › create_schedule › orders each recorded kernel graph as its golden states › select_no_lane_schedule.golden`, `select_one_lane_schedule.golden`, `select_no_lane_rows_schedule.golden`; the values: `EN › link and run › each recorded program writes what its tensors compute › select_no_lane`, and `select_one_lane`, `select_no_lane_rows` (D172) |
+| tinygrad: runtime/test_arange.py::TestIndexing::test_index_collapse_no_valid_lane | a selection that no lane takes, summed or read, is 0 | `RA › get_kernel_graph › makes each recorded program's kernel graph as its golden states › select_no_lane_kernels.golden`, `select_no_lane_rows_kernels.golden`; `SC › create_schedule › orders each recorded kernel graph as its golden states › select_no_lane_schedule.golden`, `select_one_lane_schedule.golden`, `select_no_lane_rows_schedule.golden`; the values: `EN › link and run › each recorded program writes what its tensors compute › select_no_lane`, and `select_one_lane`, `select_no_lane_rows` (D172) |
 | tinygrad: external/external_test_schedule_scaling.py | scheduling time grows linearly | dropped: a timing benchmark |
 | tinygrad: external/external_uop_gc.py (`apply_movement_op.cache_clear`) | the cache of indices releases its graphs | dropped: tinygrad's `functools.cache`; `Indexing.memo` keeps its graphs until the memo itself is dropped, which no test observes; `IX › apply_movement_op › with a memo, each index is the one without it, at a first call and a repeat` states what a memo gives |
 
@@ -1639,36 +1631,6 @@ kernel information and holds no movements, that each kernel's storage and
 ranges are numbered from 0, that calls pass storage, that new storage has a
 committed type, and that storage a kernel writes is read after.
 
-Coverage of `rangeify.ml` is 85%. The code no test reaches is reached by no
-tinygrad program either: the stage of storage that effects write
-(`bufferize_to_store`'s `After` branch; Indexing always materialises an after,
-so none is ever staged), call arguments that are indices or shrinks, the
-index of a deviceless gather, and the index through a weak cast. A spy on
-tinygrad's `bufferize_to_store` over `test/null`'s `test_schedule`,
-`test_assign`, `test_custom_kernel`, `test_setitem_schedule` and
-`test_multitensor`, and `test/runtime`'s `test_assign` and
-`test_custom_kernel`, never saw a staged after. The code stays as the port of
-the file.
-
-Of the mutants the suite reaches, 46 are killed and 15 survive, none of them
-observable in a kernel graph of any program or hand-built graph tried:
-
-- `1 + max` as `1 - max`, and a device range renumbered by the
-  buffer limit: the fresh ranges must not collide with live ones, since equal
-  ranges are one node, but where they collide (`many_matrices_limited`, whose
-  greatest range is 1) the stage they make is indexed by its own ranges and
-  the kernel graph is the same. The other mutants of the buffer limit are
-  killed by `many_matrices_limited` and `many_cubes_limited`;
-- tinygrad's guards on symbolic ranges and
-  its shrinks to symbolic sizes, reached by `variable_*` and `symbolic_*`, whose
-  shrinks simplify away;
-- the dead-axis cleanup of a stage: run_rangeify already
-  stages a value over the ranges it varies along, as `expand_kept`'s buffer of
-  4 elements shows with or without it;
-- the exclusion of constant and invalid indices when a stage is
-  inlined; the size check of an all-invalid read; the spec
-  check, which only fails on a graph the pass would build wrongly.
-
 ### tinygrad
 
 | Source | Behaviour | Outcome |
@@ -1685,8 +1647,8 @@ observable in a kernel graph of any program or hand-built graph tried:
 | tinygrad: runtime/test_rangeify.py, the `*_match` tests (7) | kernel structure after codegen | dropped here: the codegen pipeline's (L4) |
 | tinygrad: runtime/test_custom_kernel.py, runtime/test_function.py | custom kernels and functions | `custom_kernel`, `custom_kernel_permuted`, `custom_kernel_in_place`, `custom_kernel_of_views`, `inline_function`, `precompiled_function`, `precompiled_function_1`: their kernel graphs |
 | tinygrad: codegen/rangeify.py `SPEC` | | `RA › get_kernel_graph › with Setting.spec at 1 › each recorded program's kernel graph passes Spec.kernel_graph` |
-| tinygrad: schedule/rangeify.py@c22edff `check_buf_states` | a kernel reading one storage in two states | D160: a parameter for each state, the kernel cut and given a copy, `RA › get_kernel_graph › buffer states` and `SC › create_linear_with_vars › writes what a program reading a state across its overwrite computes, with the copies it makes` |
-| tinygrad: schedule/rangeify.py@c22edff `bufferize_to_store`'s size assertion | a symbolic stage | `RA › get_kernel_graph › storage it makes › of a symbolic size holds its greatest size`: as in tinygrad, the stage's size is its greatest, and nothing raises |
+| tinygrad: schedule/rangeify.py `check_buf_states` (gone since f47eabed6) | a kernel reading one storage in two states | D160: a parameter for each state, the kernel cut and given a copy, `RA › get_kernel_graph › buffer states` and `SC › create_linear_with_vars › writes what a program reading a state across its overwrite computes, with the copies it makes` |
+| tinygrad: codegen/rangeify.py `stage_to_store` of a symbolic stage | a symbolic stage | `RA › get_kernel_graph › storage it makes › of a symbolic size holds its greatest size`: as in tinygrad, the stage's size is its greatest, and nothing raises |
 | tinygrad: codegen/rangeify.py `buffer_limit`'s WebGPU default | WebGPU's limit | dropped: excluded (README) |
 | tinygrad: runtime/test_softmax_fusion.py::TestFuse::test_fuse_softmax, test_fuse_argmax, test_fuse_softmax_dtype (skipped upstream, "needs RANGEIFY>1") | a row's reductions and their reader in one kernel, values as unfused | D511: rune's `Lower_reduce › rows › a row's reductions are computed in the kernel that reads them` (norms, softmax, argmax at lengths a layout fits) and `Rune.jit on a GPU › rows › a row's reductions and what reads them compile to eager's values` (float32, float16 and bfloat16 rows); tinygrad's 50 elements are past the fit, as the refused lengths 24, 100, 4128 and 8192 are, which keep their kernels (`› a row that does not fit or does not run along memory keeps its kernels`) |
 | tinygrad: runtime/test_softmax_fusion.py::TestFuse::test_fuse_norm (skipped upstream, "needs RANGEIFY>1") | `a / a.mean(axis=1)` in one kernel | D511: `a[i, j]` divided by row `j`'s mean reads the row's sum across the rows, so its stage stays: `Tolk.Rangeify › get_kernel_graph › rows › a row's sum read across the rows stays stored` |

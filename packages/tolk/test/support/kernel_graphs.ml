@@ -7,7 +7,7 @@ let fail fmt = Format.kasprintf invalid_arg fmt
 let rec storage_of u =
   match (Ops.op u, Ops.arg u) with
   | Op.After, _ -> storage_of (Ops.nth u 0)
-  | (Param | Buffer | Alloc), Param p when p.addrspace <> Alu ->
+  | (Param | Extern | Buffer | Alloc), Param p when p.addrspace <> Alu ->
       Some (Ops.op u = Alloc, p, Shape.max_numel u)
   | _ -> None
 
@@ -62,7 +62,7 @@ let kernel_writes ~vars ~params:enclosing values_of call =
     | None, Param { bound = Some v; _ } -> (buffers, (k, v) :: params)
     | None, Param { name = Some n; _ } when List.mem_assoc n vars ->
         (buffers, (k, List.assoc n vars) :: params)
-    | None, _ when Ops.op a <> Param -> (
+    | None, _ when Ops.op a <> Param && Ops.op a <> Extern -> (
         match Shape.ssimplify a with
         | Int n -> (buffers, (k, Dtype.Value.of_int n) :: params)
         | Sym _ -> fail "a call's argument is a %a of no value" Op.pp (Ops.op a))

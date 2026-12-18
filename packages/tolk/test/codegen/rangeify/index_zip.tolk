@@ -1,12 +1,12 @@
 # tolk D73
 0 Ops.CONST dtypes.weakint [] 6
-1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
+1 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
 2 Ops.CONST dtypes.weakint [] 2
 3 Ops.CONST dtypes.weakint [] 3
 4 Ops.STACK dtypes.weakint [2, 3]
 5 Ops.RESHAPE dtypes.f32 [1, 4]
 6 Ops.CONST dtypes.weakint [] 16
-7 Ops.PARAM dtypes.f32 [6] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
+7 Ops.EXTERN dtypes.f32 [6] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
 8 Ops.CONST dtypes.weakint [] 1
 9 Ops.CAST dtypes.i32 [8] dtypes.i32
 10 Ops.EXPAND dtypes.i32 [9, 2]
@@ -31,7 +31,7 @@
 29 Ops.STACK dtypes.weakint [8, 15]
 30 Ops.PERMUTE dtypes.weakint [28, 29]
 31 Ops.MUL dtypes.weakint [30, 16]
-32 Ops.PARAM dtypes.i32 [0] ParamArg(slot=2, dtype=dtypes.i32, device="CPU")
+32 Ops.EXTERN dtypes.i32 [0] ParamArg(slot=2, dtype=dtypes.i32, device="CPU")
 33 Ops.RESHAPE dtypes.i32 [32, 4]
 34 Ops.MAX dtypes.i32 [33, 15]
 35 Ops.XOR dtypes.i32 [34, 25]

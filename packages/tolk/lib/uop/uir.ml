@@ -219,7 +219,6 @@ let stage_fields (s : stage_opts) =
       addrspace space;
       flag "removable" (keep = Removable || keep = Broadcast);
       flag "broadcast" (keep = Broadcast);
-      flag "argument" (keep = Argument);
     ]
 
 let program_fields (p : program_info) =

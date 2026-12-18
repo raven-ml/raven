@@ -1,9 +1,9 @@
 (** Nodes of every kind of argument, for the laws of their text and their key.
 
     Each field of an argument is drawn from few values, among them values that a
-    repr prints alike: NaNs of different bits, a stage that keeps [Argument]
-    beside one that keeps [Whole], targets whose fields split one text two ways,
-    and arguments that hold nodes differing only in such a NaN. *)
+    repr prints alike: NaNs of different bits, targets whose fields split one
+    text two ways, and arguments that hold nodes differing only in such a NaN.
+*)
 
 open Tolk
 

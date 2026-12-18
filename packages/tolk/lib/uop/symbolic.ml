@@ -326,9 +326,6 @@ let sym =
                 Some (gated_store (m "index") gate (m "alt")));
             (* gated stores *)
             rule
-              (Upat.op Op.Store ~name:"x" ~src:[ Upat.wild; invalid_pat ])
-              (fun m -> Some (after (v Op.Noop) (src (m "x"))));
-            rule
               (Upat.op Op.Store
                  ~src:
                    Upat.[ indexed; where (var "cond") (var "val") invalid_pat ])

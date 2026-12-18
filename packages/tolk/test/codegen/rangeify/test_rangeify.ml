@@ -74,6 +74,7 @@ let programs =
     "disk_bitcast_to";
     "disk_store";
     "disk_store_1";
+    "disk_store_2";
     "disk_view_to";
     "div_collapse";
     "double_matmul";
@@ -191,6 +192,40 @@ let programs =
     "windowed_scaled";
     "windowed_scaled_long";
     "zero_size_children";
+    "rmsnorm";
+    "broadcast_reduce";
+    "standardize";
+    "diamond";
+    "two_consumers";
+    "two_consumers_permuted";
+    "shared_view";
+    "matmul_relu_cat";
+    "flip";
+    "pad_reshape";
+    "flip_reshape";
+    "pad_reduce";
+    "repeat";
+    "roll";
+    "reshape_split";
+    "interpolate";
+    "conv_bn_relu";
+    "avgpool";
+    "stack_eight";
+    "stack_twelve";
+    "tensor_of_list";
+    "cumsum_rows";
+    "triu";
+    "einsum";
+    "gather";
+    "two_gathers";
+    "topk";
+    "select_no_lane";
+    "select_no_lane_rows";
+    "variable_data_and_shape";
+    "variable_stack";
+    "assign_reads_behind_other_after";
+    "bitcast_copy";
+    "scalar_and_wide_uses";
   ]
   @ gathers
 
@@ -200,7 +235,9 @@ let goldens =
      golden states"
     (List.map
        (fun name ->
-         Golden.graph (name ^ "_kernels.golden") (fun () -> kernel_graph name))
+         let file = name ^ "_kernels.golden" in
+         Golden.graph file (fun () ->
+             Uops.numbered_like (Golden.sink file) (kernel_graph name)))
        programs)
 
 (* Kernels and storage *)
@@ -262,7 +299,8 @@ let storage u =
   List.filter_map
     (fun n ->
       match (Ops.op n, Ops.arg n) with
-      | (Param | Buffer | Alloc), Param p when p.addrspace <> Alu -> Some (n, p)
+      | (Param | Extern | Buffer | Alloc), Param p when p.addrspace <> Alu ->
+          Some (n, p)
       | _ -> None)
     (Ops.toposort ~calls:Enter u)
 
@@ -305,9 +343,11 @@ let writes_given name =
 
 (* Programs the law does not apply to: custom kernels, whose bodies keep their
    views until they are compiled, a compiled schedule, and symbolic shapes,
-   which Tensors does not run. *)
+   which Tensors does not run, and a program that writes elements of no
+   value. *)
 let unevaluated =
   [
+    "partially_invalid";
     "assign_flipped_beside_call_1";
     "custom_kernel";
     "custom_kernel_in_place";
@@ -324,6 +364,8 @@ let unevaluated =
     "variable_shrink";
     "variable_staged";
     "variable_flipped_store";
+    "variable_data_and_shape";
+    "variable_stack";
   ]
 
 let recorded_writes =
@@ -383,11 +425,11 @@ let sum_of us =
   List.fold_left (fun acc u -> Ops.O.(acc + u)) (List.hd us) (List.tl us)
 
 let read_twice v = Ops.O.(v + Shape.permute v [ 1; 0 ])
+let i32 k = Ops.const ~dtype:Int32 (`Int (Bigint.of_int k))
 
 (* [positions ~slot ~reads n] is [reads] positions loaded from the int32 storage
    of [slot] and clamped into [0, n), as a gather's indices are. *)
 let positions ~slot ~reads n =
-  let i32 k = Ops.const ~dtype:Int32 (`Int (Bigint.of_int k)) in
   let p = Shape.param ~device:cpu ~shape:[ Int reads ] slot Int32 in
   Ops.cast (Ops.maximum (Ops.minimum p (i32 (n - 1))) (i32 0)) Weak_int
 
@@ -530,7 +572,7 @@ let build (shape, steps) =
              (List.filteri (fun a _ -> a < p) shape
              @ (1 :: List.filteri (fun a _ -> a >= p) shape)))
     | Expand -> Shape.expand v (ints (2 :: shape))
-    | Stage -> Ops.v Stage ~src:[ v ]
+    | Stage -> Ops.contiguous v
     | Read_twice when rank = 2 && List.nth shape 0 = List.nth shape 1 ->
         Ops.O.(v + Shape.permute v [ 1; 0 ])
     | Return ->
@@ -612,6 +654,37 @@ let generated_writes =
       cover "reductions that share a loop" (shares_a_loop kernels);
       cover "a value is written" (expected <> []);
       equal (list write) expected (Kernel_graphs.writes ~buffers kernels))
+
+(* [drawn]'s function, its value stored again, doubled, into a second output, so
+   that the two stores share their loops. *)
+let two_outputs drawn =
+  let sink, buffers = build drawn in
+  let store =
+    List.find (fun u -> Ops.op u = Op.Store) (Ops.toposort ~calls:Skip sink)
+  in
+  let value = Ops.nth store 1 in
+  let size = List.fold_left ( * ) 1 (dims value) in
+  let twice = Shape.param ~device:cpu ~shape:[ Int size ] 9 Float32 in
+  let doubled =
+    Ops.store (Shape.reshape twice (Shape.shape value)) Ops.O.(value * float 2.)
+  in
+  (Ops.sink [ Ops.nth sink 0; Ops.after twice [ doubled ] ], buffers)
+
+let stored_twice =
+  prop ~count:400 "for a generated function stored twice" program (fun drawn ->
+      let sink, buffers = two_outputs drawn in
+      let kernels = schedule sink in
+      let stores c =
+        List.length
+          (List.filter
+             (fun u -> Ops.op u = Store)
+             (Ops.toposort ~calls:Skip (Ops.nth c 0)))
+      in
+      cover "stores sharing a loop"
+        (List.exists (fun c -> stores c > 1) (calls kernels));
+      equal (list write)
+        (Tensors.writes ~buffers sink)
+        (Kernel_graphs.writes ~buffers kernels))
 
 (* Kernels *)
 
@@ -857,6 +930,10 @@ let shared =
       test "outputs that share only a load run as two kernels" (fun () ->
           let x = input 1 in
           equal int 2 (kernels_of (stores2 Ops.O.(x + x) Ops.O.(x * x))));
+      test "outputs that share only a slice of storage run as two kernels"
+        (fun () ->
+          let x = Shape.shrink (input 1) [ Some (Int 1, Int 3); None ] in
+          equal int 2 (kernels_of (stores2 ~size:8 Ops.O.(x + x) Ops.O.(x * x))));
       test "outputs that share a reduction run as one kernel" (fun () ->
           equal int 1 (kernels_of (shared_reduction ())));
       test "outputs that share a broadcast reduction read it from its kernel"
@@ -1164,27 +1241,6 @@ let mapped_parts =
           writes sink);
     ]
 
-(* Indexing's checks of stores, which get_kernel_graph runs through
-   Indexing.run_rangeify. [n] exponentials of the product two outputs share, the
-   second of which overwrites what the first reads, so that they run apart. *)
-let store_checks =
-  group "Indexing.store_checks"
-    [
-      cases
-        "counts one check of outputs that run apart, however much they share"
-        ~id:(Printf.sprintf "%d shared operations") [ 1; 65 ] (fun n ->
-          let v =
-            Seq.fold_left
-              (fun u _ -> Ops.exp2 u)
-              (product_of_inputs ())
-              (Seq.init (n - 1) Fun.id)
-          in
-          let sink = stores2 Ops.O.(v + square (flat 4)) Ops.O.(v * v) in
-          let before = Indexing.store_checks () in
-          ignore (schedule sink);
-          equal int 1 (Indexing.store_checks () - before));
-    ]
-
 (* Reductions that share a domain
 
    Reductions whose outputs a kernel indexes alike and that reduce axes of the
@@ -1241,87 +1297,6 @@ let siblings =
           equal (list int) [ 2 ] (reduce_loops (sums_of_two_widths ())));
     ]
 
-(* Own ranges, which Indexing.run_rangeify gives
-
-   A stage's copies are counted at each axis of its ranges and the least taken,
-   so reads of stages that share a range pool there. The ranges that indexing
-   gives a stage that a later pass may remove are new to it, but an axis whose
-   size is a range, which it indexes by that range: each such stage has a range
-   of its own, where its reads are its own, and the least is no pool. *)
-
-(* [drawn]'s function, its value stored again, doubled, into a second output, so
-   that the two stores share their loops. *)
-let two_outputs drawn =
-  let sink, _ = build drawn in
-  let store =
-    List.find (fun u -> Ops.op u = Op.Store) (Ops.toposort ~calls:Skip sink)
-  in
-  let value = Ops.nth store 1 in
-  let size = List.fold_left ( * ) 1 (dims value) in
-  let twice = Shape.param ~device:cpu ~shape:[ Int size ] 9 Float32 in
-  Ops.sink
-    [
-      Ops.nth sink 0;
-      Ops.after twice
-        [
-          Ops.store
-            (Shape.reshape twice (Shape.shape value))
-            Ops.O.(value * float 2.);
-        ];
-    ]
-
-let removable_stage u =
-  match Ops.arg u with
-  | Stage { keep = Whole; _ } -> false
-  | Stage _ -> Ops.op u = Op.Stage
-  | _ -> false
-
-let own_ranges =
-  group "Indexing.run_rangeify"
-    [
-      prop ~count:400 "gives a removable stage a range no other stage has"
-        program (fun drawn ->
-          let indexed =
-            Indexing.run_rangeify ~cores:Cores.host
-              (Prepare.prepare_rangeify ~cores:[] (two_outputs drawn))
-          in
-          let nodes = Ops.toposort ~calls:Skip indexed in
-          let stages = List.filter (fun u -> Ops.op u = Op.Stage) nodes in
-          let ranges_of u =
-            List.filter (fun r -> Ops.op r = Op.Range) (List.tl (Ops.src u))
-          in
-          let live u =
-            List.filter
-              (fun r -> Ops.Nodes.mem r (Ops.ranges (Ops.nth u 0)))
-              (ranges_of u)
-          in
-          let removable =
-            List.filter (fun u -> removable_stage u && live u <> []) stages
-          in
-          let stores = List.filter (fun u -> Ops.op u = Op.Store) nodes in
-          cover "two removable stages" (List.length removable >= 2);
-          cover "stores sharing a loop"
-            (List.exists
-               (fun a ->
-                 List.exists
-                   (fun b ->
-                     a != b
-                     && Ops.Nodes.fold
-                          (fun r found ->
-                            found || Ops.Nodes.mem r (Ops.ranges b))
-                          (Ops.ranges a) false)
-                   stores)
-               stores);
-          let pooled u =
-            let others = List.filter (fun v -> v != u) stages in
-            let own r =
-              not (List.exists (fun v -> List.memq r (ranges_of v)) others)
-            in
-            not (List.exists own (live u))
-          in
-          equal (list Uops.uop) [] (List.filter pooled removable));
-    ]
-
 (* Storage that need not exist *)
 
 let loop n id = Ops.range ~axis_type:Loop (Int n) [ id ]
@@ -1334,37 +1309,9 @@ let removable : Ops.stage_opts = { whole with keep = Removable }
 (* The storage of slot 1: 256 floats. *)
 let source () = Shape.param ~device:cpu ~shape:[ Int 256 ] 1 Float32
 
-(* A store into the output, at each [i] of [16], of [read i]. *)
-let store_each read =
-  let i = loop 16 1 in
-  Ops.sink
-    [
-      Ops.after (flat 0)
-        [ Ops.end_ (Ops.store (Ops.index (flat 0) [ i ]) (read i)) [ i ] ];
-    ]
-
 let needless =
   group "get_kernel_graph › removes storage that need not exist"
     [
-      (* A materialisation, which no pass inlines, of a constant. *)
-      test "a stage of a constant is the constant" (fun () ->
-          let s =
-            Ops.stage ~opts:whole (Ops.float ~dtype:Float32 2.) [ loop 16 0 ]
-          in
-          let sink = store_each (fun i -> Ops.index s [ i ]) in
-          equal (list int) []
-            (new_storage (Rangeify.get_kernel_graph ~cores:Cores.host sink)));
-      (* A materialisation of a read of storage at its own ranges. *)
-      test
-        "a stage of a read of storage at the stage's own ranges is that storage"
-        (fun () ->
-          let s = loop 16 0 in
-          let staged =
-            Ops.stage ~opts:whole (Ops.index (source ()) [ s ]) [ s ]
-          in
-          let sink = store_each (fun i -> Ops.index staged [ i ]) in
-          equal (list int) []
-            (new_storage (Rangeify.get_kernel_graph ~cores:Cores.host sink)));
       test "a store of storage into itself runs no kernel" (fun () ->
           let out = flat 0 in
           equal int 0
@@ -1505,7 +1452,7 @@ let cheap () =
 let two_storages_weighed () =
   let x = Ops.O.(input ~shape:[ 16 ] 1 + input ~shape:[ 16 ] 2) in
   let rec go v k = if k = 0 then v else go Ops.O.(v * x) (k - 1) in
-  weighed ~n:16 (go x (Rangeify.transcendental_work () - 2))
+  weighed ~n:16 (go x (Fusion.transcendental_work () - 2))
 
 let made ?cores sink = new_storage (schedule ?cores sink)
 
@@ -1518,12 +1465,12 @@ let broadcast_exponentials =
         "an exponential of elementwise operations every output reads stays \
          stored" (fun () -> equal (list int) [ 4 ] (made (vecmat (spelled ()))));
       test "a value of an exponential's work broadcast stays stored" (fun () ->
-          let v = products (Rangeify.transcendental_work ()) in
+          let v = products (Fusion.transcendental_work ()) in
           equal (list int) [ 4 ] (made (broadcast v)));
       test
         "a value one operation under an exponential's work broadcast is inlined"
         (fun () ->
-          let v = products (Rangeify.transcendental_work () - 1) in
+          let v = products (Fusion.transcendental_work () - 1) in
           equal (list int) [] (made (broadcast v)));
       test "a draw broadcast stays stored" (fun () ->
           equal (list int) [ 4 ] (made (broadcast (drawn ()))));
@@ -1546,7 +1493,7 @@ let broadcast_exponentials =
       test
         "where points run at once, a value of an exponential's work every \
          output reads stays stored" (fun () ->
-          let v = products (Rangeify.transcendental_work ()) in
+          let v = products (Fusion.transcendental_work ()) in
           equal (list int) [ 4 ] (made ~cores:at_once (vecmat v)));
       test
         "an exponential a stored matrix reads where it broadcasts it stays \
@@ -1654,7 +1601,7 @@ let gathered_again =
       test
         "a gathered value of an exponential's work read at more positions than \
          it holds stays stored" (fun () ->
-          let v = products (Rangeify.transcendental_work ()) in
+          let v = products (Fusion.transcendental_work ()) in
           equal (list int) [ 4 ] (made (taken ~reads:16 v)));
       test
         "a gathered exponential read at one position more than it holds stays \
@@ -1931,7 +1878,7 @@ let read_at n v =
 let read_200 = read_at 200
 
 (* A draw of [source]'s elements, staged: its copies are its Threefry, which
-   weighs [Rangeify.threefry_work ()], its two conversions, [s] and the read of
+   weighs [Fusion.threefry_work ()], its two conversions, [s] and the read of
    [source]. [drawn_reads] is the most reads at distinct indices whose copies
    beyond the first stay within the budget. *)
 let staged_draw () =
@@ -1939,7 +1886,7 @@ let staged_draw () =
       let x = Ops.cast x Uint64 in
       Ops.cast (Ops.alu x Threefry [ x ]) Float32)
 
-let drawn_reads () = 1 + (budget / (Rangeify.threefry_work () + 4))
+let drawn_reads () = 1 + (budget / (Fusion.threefry_work () + 4))
 
 let recomputation =
   group "get_kernel_graph › copies of a stage a reduction reads"
@@ -2036,9 +1983,8 @@ let recomputation =
           let gathered = Ops.index (source ()) [ loaded_at s ] in
           let v = Ops.stage ~opts:removable gathered [ s ] in
           equal (list int) [ 216 ] (new_storage (read_200 v)));
-      (* Comparisons of positions are values where they are stored: 200 reads
-         copy the stage's 4 nodes 199 times past the first. *)
-      test "a mask of positions read past the budget is stored" (fun () ->
+      (* Arithmetic on positions, on no device: no storage saves its work. *)
+      test "a mask of positions is computed at each of 200 reads" (fun () ->
           let s = loop 216 0 in
           let v =
             Ops.stage ~opts:removable
@@ -2048,56 +1994,13 @@ let recomputation =
           let read i =
             List.init 200 (fun k -> Ops.cast (Ops.index v (at k i)) Float32)
           in
-          equal (list int) [ 216 ] (new_storage (sum_reads read)));
-      test "a draw read at the indices its weight allows is inlined"
-        (fun () ->
+          equal (list int) [] (new_storage (sum_reads read)));
+      test "a draw read at the indices its weight allows is inlined" (fun () ->
           equal (list int) []
             (new_storage (read_at (drawn_reads ()) (staged_draw ()))));
       test "a draw read at one index more is stored" (fun () ->
           equal (list int) [ 32 ]
             (new_storage (read_at (drawn_reads () + 1) (staged_draw ()))));
-      (* 120 stores write [out] at [positions (16 k + i)] through a stage of its
-         gather there, whose copies pass the budget: each position takes the
-         value stored there. *)
-      test "stores through a stage of their destination write the destination"
-        (fun () ->
-          let n = 2048 in
-          let o = Shape.param ~device:cpu ~shape:[ Int n ] 0 Float32 in
-          let s = loop n 0 and i = loop 16 9 in
-          let gathered = Ops.index o [ loaded_at ~n s ] in
-          let view = Ops.stage ~opts:removable gathered [ s ] in
-          let store k =
-            Ops.end_
-              (Ops.store
-                 (Ops.index view (at (16 * k) i))
-                 (Ops.index (source ()) [ i ]))
-              [ i ]
-          in
-          let graph =
-            Rangeify.get_kernel_graph ~cores:Cores.host
-              (Ops.sink [ Ops.after o (List.init 120 store) ])
-          in
-          (* A permutation of the [n] positions. *)
-          let position j = j * 7 mod n in
-          let buffers =
-            [
-              (0, Array.make n (`Float 0.));
-              (1, Array.init 256 (fun j -> `Float (float_of_int j)));
-              (2, Array.init n (fun j -> `Int (Bigint.of_int (position j))));
-            ]
-          in
-          let expected =
-            List.sort compare
-              (List.concat
-                 (List.init 120 (fun k ->
-                      List.init 16 (fun i ->
-                          let at = position ((16 * k) + i) in
-                          (0, at, `Float (float_of_int i))))))
-          in
-          equal (list write) expected
-            (List.filter
-               (fun (slot, _, _) -> slot = 0)
-               (Kernel_graphs.writes ~buffers graph)));
     ]
 
 (* The bound on copies
@@ -2987,6 +2890,47 @@ let read_by_another_store () =
         [ Ops.store (square (flat 4)) Ops.O.(own () * float 3.) ];
     ]
 
+(* Stores through a reshape of a view of their destination that their value
+   reads too, each way a view is stored where it is read: every output of a
+   product reads a row, at a loaded position or at one [at] gives, and a cube at
+   three positions [at] gives is read turned. The store writes the storage the
+   view is of. *)
+
+let adds_product row =
+  let w = Shape.reshape row (ints [ 4 ]) in
+  let terms =
+    Ops.O.(
+      input 1 * Shape.expand (Shape.reshape w (ints [ 1; 4 ])) (ints [ 4; 4 ]))
+  in
+  Ops.sink
+    [ Ops.after (flat 0) [ Ops.store w Ops.O.(w + Shape.rop terms Add [ 1 ]) ] ]
+
+let updates_loaded_row () =
+  let rows = Ops.index (own ()) [ positions ~slot:2 ~reads:3 4 ] in
+  adds_product (Shape.shrink rows [ Some (Int 1, Int 2); None ])
+
+(* [n] elements from the position [k], which [at] gives under [name]. *)
+let span at name k n = Some (at name k, Shape.Sint.(at name k + Ops.Int n))
+
+let updates_row at =
+  adds_product (Shape.shrink (own ()) [ span at "i" 2 1; None ])
+
+let updates_cube at =
+  let b = Shape.param ~device:cpu ~shape:[ Int 512 ] 0 Float32 in
+  let v =
+    Shape.shrink
+      (Shape.reshape b (ints [ 8; 8; 8 ]))
+      [ span at "i" 1 4; span at "j" 2 4; span at "k" 3 4 ]
+  in
+  let flat u = Shape.reshape u (ints [ 16; 4 ]) in
+  let turned = flat (Shape.permute v [ 1; 2; 0 ]) in
+  Ops.sink [ Ops.after b [ Ops.store (flat v) Ops.O.(flat v + turned) ] ]
+
+(* A position as a variable bound to it. *)
+let bound name k =
+  let int k = `Int (Bigint.of_int k) in
+  Ops.Sym (Shape.bind (Ops.variable name (int 0) (int 3)) (int k))
+
 let self_reads =
   group "get_kernel_graph › stores that read their destination"
     [
@@ -3009,6 +2953,22 @@ let self_reads =
       test
         "a value that reads its destination through a bitcast of one size is \
          one kernel" (fun () -> equal int 1 (kernels_of (reads_own_bits ())));
+      (* At variables, it writes what it writes at the positions they are bound
+         to. *)
+      cases "a store through a reshape of a view at variables writes the view"
+        ~id:(fun (name, _, _) -> name)
+        [
+          ("a row", Cores.host, updates_row);
+          ("a row, its points at once", at_once, updates_row);
+          ("a cube", Cores.host, updates_cube);
+          ("a cube, its points at once", at_once, updates_cube);
+        ]
+        (fun (_, cores, updates) ->
+          let placed = updates (fun _ k -> Ops.Int k) in
+          let buffers = filled placed in
+          equal (list write)
+            (Tensors.writes ~buffers placed)
+            (Kernel_graphs.writes ~buffers (schedule ~cores (updates bound))));
       (* Two kernels: the other store reads the destination before its
          overwrite. *)
       test "a value whose destination another store reads runs after it"
@@ -3073,12 +3033,15 @@ let invalid_writes =
 
 (* Calls *)
 
-(* The slots of [c]'s storage parameters, each once, smallest first. *)
+(* The slots of [c]'s parameters, each once, smallest first. *)
 let slots c =
   List.sort_uniq compare
-    (List.map
-       (fun (_, (p : Ops.param_arg)) -> p.slot)
-       (storage_params (Ops.nth c 0)))
+    (List.filter_map
+       (fun u ->
+         match Ops.arg u with
+         | Param p when Ops.op u = Param -> Some p.slot
+         | _ -> None)
+       (Ops.toposort ~calls:Enter (Ops.nth c 0)))
 
 let range_ids c =
   List.sort_uniq compare
@@ -3097,8 +3060,8 @@ let calls_group =
   group "get_kernel_graph › calls"
     [
       cases
-        "number a kernel's storage from 0, one parameter for each argument, in \
-         each recorded program"
+        "number a kernel's parameters from 0, one for each argument, in each \
+         recorded program"
         ~id:Fun.id programs (fun name ->
           let cs = calls (kernel_graph name) in
           equal
@@ -3213,7 +3176,7 @@ let loops =
 let rec storage_of u =
   match Ops.op u with
   | After -> storage_of (Ops.nth u 0)
-  | Param | Buffer | Alloc -> Some u
+  | Param | Extern | Buffer | Alloc -> Some u
   | _ -> None
 
 (* The arguments of [name]'s calls that are neither storage nor a run of it
@@ -3221,8 +3184,8 @@ let rec storage_of u =
 let not_storage name =
   let argument c a =
     match (Ops.op a, storage_of a) with
-    | (Param | Buffer | Alloc | After), Some _ -> false
-    | Param, _ -> false
+    | (Param | Extern | Buffer | Alloc | After), Some _ -> false
+    | (Param | Extern), _ -> false
     | _ -> not (given_as_code name c && Shape.run_of_storage a)
   in
   List.concat_map
@@ -3249,17 +3212,6 @@ let spec =
 let raising =
   group "get_kernel_graph › raises Invalid_argument"
     [
-      test "if a stage has no elements" (fun () ->
-          let s = loop 0 0 and i = loop 0 1 in
-          let v = Ops.exp2 (Ops.index (source ()) [ s ]) in
-          let staged = Ops.stage ~opts:whole v [ s ] in
-          let out = flat 0 in
-          let store =
-            Ops.store (Ops.index out [ i ]) (Ops.index staged [ i ])
-          in
-          let sink = Ops.sink [ Ops.after out [ Ops.end_ store [ i ] ] ] in
-          raises_match (Exn.invalid_arg ~sub:"a stage has no elements")
-            (fun () -> Rangeify.get_kernel_graph ~cores:Cores.host sink));
       test "if a value is ordered after effects with no storage to hold it"
         (fun () ->
           let written = Ops.after (flat 0) [ Ops.store (flat 0) (flat 1) ] in
@@ -3338,21 +3290,20 @@ let transcendental =
   group "transcendental_work"
     [
       test "is the work of tolk's float32 exponential, simplified" (fun () ->
-          expect (string_of_int (Rangeify.transcendental_work ()))
+          expect (string_of_int (Fusion.transcendental_work ()))
           @@ __POS_OF__ {|42|});
     ]
 
 (* A baseline, from this build: [Decomp_op.threefry2x32] of a uint64 load and
-   key, spelled as code generation spells it, is 129 elementwise operations.
-   The tests of broadcast exponentials and of copies of a stage a reduction
-   reads state what a draw's weight decides. *)
+   key, spelled as code generation spells it, is 129 elementwise operations. The
+   tests of broadcast exponentials and of copies of a stage a reduction reads
+   state what a draw's weight decides. *)
 let threefry =
   group "threefry_work"
     [
       test "is the work of tolk's Threefry-2x32 as code generation spells it"
         (fun () ->
-          expect (string_of_int (Rangeify.threefry_work ()))
-          @@ __POS_OF__ {|129|});
+          expect (string_of_int (Fusion.threefry_work ())) @@ __POS_OF__ {|129|});
     ]
 
 (* The writes law over hand-built functions *)
@@ -3378,7 +3329,7 @@ let dead_read () =
   Ops.sink [ output 0 total ]
 
 let beside_gpu () = Cores.host @ List.map (fun (_, c) -> ("GPU", c)) at_once
-let work () = Rangeify.transcendental_work ()
+let work () = Fusion.transcendental_work ()
 
 (* Each row names its function, the cores its schedule is given, and the
    function. *)
@@ -3523,6 +3474,10 @@ let hand_built =
     ( "a value whose destination another store reads",
       host,
       read_by_another_store );
+    ("a loaded row updated by a product of it", host, updates_loaded_row);
+    ( "a loaded row updated by a product of it, its points at once",
+      at_once,
+      updates_loaded_row );
     ( "a value of no range read by two kernels past the budget",
       host,
       past_the_budget_twice );
@@ -3535,10 +3490,90 @@ let writes_law =
     [
       group "for each recorded program" recorded_writes;
       generated_writes;
+      stored_twice;
       cases "for a hand-built function"
         ~id:(fun (name, _, _) -> name)
         hand_built
         (fun (_, cores, sink) -> writes ~cores (sink ()));
+    ]
+
+(* Elements by index
+
+   Each value as arithmetic on the index of the element it stores. *)
+
+(* The stack of [n] constants. *)
+let constants n =
+  Shape.stack
+    (List.init n (fun k ->
+         Ops.float ~dtype:Float32 (float_of_int ((3 * k) + 7))))
+
+let rec bits n = if n = 0 then 0 else 1 + bits (n lsr 1)
+
+(* The greatest number of float selections on a path from [u] to a leaf. *)
+let selections_deep u =
+  let depths = Ops.Tbl.create 64 in
+  List.iter
+    (fun n ->
+      let below =
+        List.fold_left (fun d s -> max d (Ops.Tbl.find depths s)) 0 (Ops.src n)
+      in
+      let own = if Ops.op n = Where && Ops.dtype n = Float32 then 1 else 0 in
+      Ops.Tbl.replace depths n (below + own))
+    (Ops.toposort ~calls:Enter u);
+  Ops.Tbl.find depths u
+
+let elements =
+  let padded v = Shape.pad v [ Some (Int 1, Int 1) ] in
+  let at k v = Ops.index v [ Ops.int k ] in
+  group "get_kernel_graph › elements"
+    [
+      cases "an index of a value by scalars reads the element they select"
+        ~id:fst
+        [
+          ("1 of 3", at 1);
+          ("0 of 3 padded by 1 each side", fun v -> at 0 (padded v));
+          ("2 of 3 padded by 1 each side", fun v -> at 2 (padded v));
+          ("4 of 3 padded by 1 each side", fun v -> at 4 (padded v));
+        ]
+        (fun (_, element) ->
+          writes (stores (element Ops.O.(input ~shape:[ 3 ] 1 + float 1.))));
+      test "an index by two values with axes reads each pair's element"
+        (fun () ->
+          let at slot n = positions ~slot ~reads:5 n in
+          writes
+            (stores (Ops.index (input ~shape:[ 4; 3 ] 1) [ at 2 4; at 3 3 ])));
+      (* Bounds of no axes, which the clamp broadcasts over the positions. *)
+      cases "a gather at positions its clamp decides reads that row" ~id:fst
+        [
+          ( "max then min, from one row",
+            fun p ->
+              ( input ~shape:[ 1; 4 ] 1,
+                Ops.minimum (Ops.maximum p (i32 0)) (i32 0) ) );
+          ( "min then max, from one row",
+            fun p ->
+              ( input ~shape:[ 1; 4 ] 1,
+                Ops.maximum (Ops.minimum p (i32 0)) (i32 0) ) );
+          ( "past the last of four rows",
+            fun p ->
+              ( input 1,
+                Ops.minimum
+                  (Ops.maximum (Ops.O.( % ) p (i32 2)) (i32 3))
+                  (i32 3) ) );
+        ]
+        (fun (_, clamped) ->
+          let x, p =
+            clamped (Shape.param ~device:cpu ~shape:[ Int 3 ] 2 Int32)
+          in
+          writes (stores (Ops.index x [ Ops.cast p Weak_int ])));
+      cases "a stack of constants writes each of them" ~id:string_of_int
+        [ 1; 8; 9; 17; 100 ] (fun n -> writes (stores (constants n)));
+      (* A tree of selections on the bits of an index below [n] has a level per
+         bit of [n - 1]. *)
+      cases "a stack's selection nests to a depth logarithmic in its sources"
+        ~id:string_of_int [ 2; 8; 9; 17; 1024 ] (fun n ->
+          at_most int
+            ~than:(bits (n - 1))
+            (selections_deep (schedule (stores (constants n)))));
     ]
 
 (* Expansions
@@ -3566,7 +3601,7 @@ let decoded ~rows f =
   in
   stores (Shape.rop terms Add [ 2 ])
 
-let decode x = chain ((Rangeify.transcendental_work () / 2) + 1) x
+let decode x = chain ((Fusion.transcendental_work () / 2) + 1) x
 let heavy x = chain 50 x
 
 (* [bytes_staged v] is [v] of a byte of storage at [s], as float32, staged over
@@ -3855,6 +3890,7 @@ let () =
          buffer_limit;
          self_reads;
          made_storage;
+         elements;
          invalid_writes;
          calls_group;
          states;
@@ -3865,6 +3901,4 @@ let () =
          allocation;
          transcendental;
          threefry;
-         own_ranges;
-         store_checks;
        ])

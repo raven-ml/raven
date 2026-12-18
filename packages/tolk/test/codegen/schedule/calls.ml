@@ -518,6 +518,30 @@ let store_through_reshape_of_read_lands () =
     [ floats [| 0.; 1.; 4.; 5.; 6.; 7.; 6.; 7. |]; floats [| 3.; 4.; 5.; 6. |] ]
     got
 
+(* The same through a reshape of a column, which is no run: the call reads the
+   column stored whole before it. *)
+let store_through_reshape_of_staged_read_lands () =
+  let b = Ops.new_buffer "CPU" 8 Float32
+  and x = Ops.new_buffer "CPU" 4 Float32 in
+  let v =
+    Shape.shrink
+      (Shape.reshape b [ Int 4; Int 2 ])
+      [ None; Some (Int 1, Int 2) ]
+  in
+  let w = Shape.reshape v [ Int 2; Int 2 ] in
+  let s1 = Ops.after b [ Ops.store w Ops.O.(w + float 2.) ] in
+  let c =
+    Ops.call ~precompile:true add1_body [ x; Shape.reshape v [ Int 4 ] ]
+  in
+  let got =
+    leaves
+      [ (b, Array.init 8 Float.of_int); (x, Array.make 4 0.) ]
+      (Ops.sink [ s1; Ops.after x [ c ] ])
+  in
+  equal (list values)
+    [ floats [| 0.; 3.; 2.; 5.; 4.; 7.; 6.; 9. |]; floats [| 2.; 4.; 6.; 8. |] ]
+    got
+
 (* A loop reading the run a state stores through, of the state under the
    store: the run stays as it was, and the store still lands. *)
 let loop_reads_store_target_older () =
@@ -2068,6 +2092,8 @@ let states =
       test "a store through a run a call reads lands" store_through_read_run_lands;
       test "a store through a reshape of a run a call reads lands"
         store_through_reshape_of_read_lands;
+      test "a store through a reshape of a column a call reads lands"
+        store_through_reshape_of_staged_read_lands;
       test "a loop reading a run of the state under a store through it keeps \
             the store"
         loop_reads_store_target_older;

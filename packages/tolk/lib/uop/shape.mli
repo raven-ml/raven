@@ -516,7 +516,7 @@ val run_of_storage : Ops.t -> bool
     reshape of storage counts as storage, its axes the reshape's; a reshape of a
     run is no run. Where loops move it along, it is such a run on each trip. A
     call compiled on its own takes such an argument as it is, written or read
-    ({!Indexing.run_rangeify}), and the kernel graph keeps it as the call's
+    ({!Rangeify.get_kernel_graph}), and the kernel graph keeps it as the call's
     argument. *)
 
 val storage_phase : Ops.t -> int * int
@@ -672,7 +672,7 @@ val custom_kernel : Ops.t list -> (Ops.t list -> Ops.t) -> Ops.t list
     take its start. An argument the kernel writes is storage or a run of its
     elements, a row a loop moves along among them, and so is one a loop moves
     along that it reads: scheduling refuses any other, which the kernel would
-    write a copy of or access off its start ({!Indexing.run_rangeify}). *)
+    write a copy of or access off its start ({!Rangeify.get_kernel_graph}). *)
 
 (** {1:launches Launches} *)
 
@@ -769,8 +769,8 @@ val pm_data_invalid : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_data_invalid] keeps each gate outermost: an operation on a gated value
     moves inside its gate, an operation other than a comparison on
     {!Ops.invalid} is invalid, a load through an invalid index reads its
-    alternative, or 0, and a store through one writes nothing.
-    {!symbolic_simple} runs it before its other rules. *)
+    alternative, or 0, and a store through one, or of {!Ops.invalid}, writes
+    nothing. {!symbolic_simple} runs it before its other rules. *)
 
 val fits : Ops.t -> Dtype.value -> bool
 (** [fits x v] is [true] unless [x] is of a signed integer type that does not

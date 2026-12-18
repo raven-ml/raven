@@ -1432,7 +1432,11 @@ let contiguous_group =
           let p = param ~device:cpu [ 4 ] 0 Float32 in
           let v = Ops.O.(p + float 1.) in
           let unplaced = Ops.O.(param [ 4 ] 1 Float32 + float 1.) in
-          let staged = Ops.v ~src:[ v ] Op.Stage in
+          let staged =
+            Ops.stage
+              ~opts:{ device = Some cpu; addrspace = Global; keep = Whole }
+              v []
+          in
           equal
             (list (pair string uop))
             [

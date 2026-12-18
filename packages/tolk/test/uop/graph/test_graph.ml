@@ -222,10 +222,7 @@ let kinds =
                    [ ((Upcast, [ 2 ]), 2) ] );
            })
       Wmma;
-    (* The two rare covers below. *)
-    Ops.v ~src:[ buffer ]
-      ~arg:(Stage { device = Some "CPU"; addrspace = Global; keep = Argument })
-      Stage;
+    (* The rare cover below. *)
     Ops.v
       ~src:[ Ops.size_src None ]
       ~arg:
@@ -241,8 +238,6 @@ let holds_nan = function `Float x -> Float.is_nan x | _ -> false
 (* A schedule kept on disk is its graph's text: the text reads back as the
    graph, so two graphs of one text are one graph. *)
 let reads_back u =
-  cover "a stage of a custom kernel's argument"
-    (match Ops.arg u with Stage { keep = Argument; _ } -> true | _ -> false);
   cover "a parameter holding a NaN"
     (match Ops.arg u with
     | Param { vmin_vmax; bound; _ } ->

@@ -1,6 +1,6 @@
 # tolk D73
 0 Ops.CONST dtypes.weakint [] 12
-1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
+1 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
 2 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 3 Ops.CONST dtypes.weakint [] 3
 4 Ops.RANGE dtypes.weakint [3] (AxisType.WEAK, 0)
@@ -47,10 +47,10 @@
 45 Ops.STORE dtypes.void [29, 44]
 46 Ops.END dtypes.void [45, 28]
 47 Ops.SINK dtypes.void [46] KernelInfo()
-48 Ops.PARAM dtypes.i32 [30] ParamArg(slot=2, dtype=dtypes.i32, device="CPU")
+48 Ops.EXTERN dtypes.i32 [30] ParamArg(slot=2, dtype=dtypes.i32, device="CPU")
 49 Ops.CALL dtypes.void [47, 26, 48] CallInfo()
 50 Ops.AFTER dtypes.i32 [26, 49]
-51 Ops.PARAM dtypes.f32 [15] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
+51 Ops.EXTERN dtypes.f32 [15] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
 52 Ops.CALL dtypes.void [25, 1, 50, 51] CallInfo()
 53 Ops.AFTER dtypes.f32 [1, 52]
 54 Ops.SINK dtypes.void [53]

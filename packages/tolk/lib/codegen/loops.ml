@@ -1,0 +1,380 @@
+(*---------------------------------------------------------------------------
+  Copyright (c) 2026 The Raven authors. ISC License.
+
+  SPDX-License-Identifier: ISC
+  ---------------------------------------------------------------------------*)
+
+open Ops
+open Indexing
+
+let closed u = List.tl (src u)
+let sizes rs = List.map (fun r -> nth r 0) rs
+
+(* The nodes the value [v] computes before it reads storage or a stage. *)
+let region v =
+  toposort ~calls:Skip
+    ~gate:(fun u -> not (kernel_boundary u || op u = Op.Stage))
+    v
+
+(* The values [tsink] stores or may store. *)
+let stored_values tsink =
+  List.filter_map
+    (fun u ->
+      match op u with
+      | Op.Store -> Some (nth u 1)
+      | Op.Stage -> Some (nth u 0)
+      | _ -> None)
+    (toposort ~calls:Skip tsink)
+
+let extent rs =
+  List.fold_left (fun n r -> n * Dtype.Value.to_int (vmax (nth r 0))) 1 rs
+
+(* Reductions stored apart *)
+
+(* Whether the reduction [r] is a matrix product that one of [cores] computes:
+   an addition of products, through at most one cast, whose factors each read a
+   range of [r]'s output that the other does not, and a core that multiplies
+   them into [r]'s type ({!Tc.takes}) fits its shape as the heuristic asks
+   before it takes one ({!Heuristic.core_fits_shape}): its rows the ranges only
+   one factor reads, its outputs those only the other reads, and its block the
+   ranges [r] closes, a symbolic extent counting at its largest, each factor
+   asked as it is or decoded ({!Stage.decoded}). *)
+let core_product cores r =
+  match (arg r, nth r 0) with
+  | Reduce { op = Op.Add; _ }, x -> (
+      let x = if op x = Op.Cast then nth x 0 else x in
+      match src x with
+      | [ a; b ] when op x = Op.Mul ->
+          let own u other =
+            let alone o =
+              not (List.memq o (closed r) || Nodes.mem o (ranges other))
+            in
+            extent (List.filter alone (Nodes.to_list (ranges u)))
+          in
+          let rows = own a b
+          and outputs = own b a
+          and block = extent (closed r) in
+          let decoded = (Stage.decoded a, Stage.decoded b) in
+          rows > 1 && outputs > 1
+          && List.exists
+               (fun tc ->
+                 Tc.takes tc ~acc:(dtype r) a b
+                 && Heuristic.core_fits_shape tc ~decoded ~rows ~outputs ~block)
+               cores
+      | _ -> false)
+  | _ -> false
+
+(* The node a product [p] is stored as: the first narrowing cast its one
+   consumer reads it through, past casts and the addition of a value that
+   computes no reduction, its initial value, or [p] itself where there is
+   none. *)
+let stored_as consumers p =
+  let rec up u =
+    match consumers u with
+    | [ c ] when op c = Op.Cast ->
+        if Dtype.itemsize (dtype c) < Dtype.itemsize (dtype u) then Some c
+        else up c
+    | [ c ] when op c = Op.Add ->
+        let init = if nth c 0 == u then nth c 1 else nth c 0 in
+        if op_in_backward_slice_with_self ~calls:Skip init [ Op.Reduce ] then
+          None
+        else up c
+    | _ -> None
+  in
+  Option.value (up p) ~default:p
+
+(* The matrix products of [tsink] stored apart from the others their kernels
+   compute, of which neither reads the other: a core computes one product a
+   kernel. The first of a kernel stays. Each is kept whole: its one reader would
+   take it back into its kernel. *)
+let products ~cores tsink =
+  let cores_of u =
+    match Option.bind (device u) (fun d -> List.assoc_opt d cores) with
+    | Some (c : Heuristic.cores) -> c.tensor
+    | None -> []
+  in
+  let consumers = Tbl.create 256 and apart = Tbl.create 4 in
+  let consumers_of u = Option.value (Tbl.find_opt consumers u) ~default:[] in
+  List.iter
+    (fun u ->
+      List.iter
+        (fun s -> Tbl.replace consumers s (u :: consumers_of s))
+        (dedup_nodes (src u)))
+    (toposort ~calls:Skip tsink);
+  let rec split value =
+    let product u =
+      op u = Op.Reduce
+      && match cores_of u with [] -> false | cs -> core_product cs u
+    in
+    let keep kept p =
+      let reads = region p in
+      let p' = stored_as consumers_of p in
+      if List.for_all (fun k -> List.memq k reads) kept then p :: kept
+      else begin
+        if not (Tbl.mem apart p') then begin
+          Tbl.replace apart p' Whole;
+          split p'
+        end;
+        kept
+      end
+    in
+    ignore (List.fold_left keep [] (List.filter product (region value)))
+  in
+  if List.exists (fun (_, (c : Heuristic.cores)) -> c.tensor <> []) cores then
+    List.iter split (stored_values tsink);
+  apart
+
+(* A reduction of [nested_terms] terms or more that another reduction reads
+   inside the ranges it closes is stored. Inlined, its terms run inside the
+   enclosing reduction's loop, which no thread split, tile or tensor core takes:
+   on an RTX 5000 Ada the sum of a weighted 4096 x 512 x 4096 float32
+   contraction took 46.8 ms inlined and 1.0 stored, the sum of the squared row
+   sums of 4096 x 4096 5.4 and 0.12. Storing costs a kernel and a buffer of the
+   result's shape; [2{^21}] terms at the inlined rate take about a launch's 10
+   us. A reduction of at most [inline_terms] terms an element costs little
+   inside the other's loop and stays: Q8_0's sum of each block of 32 codes,
+   stored, took gpt-oss's 512-token prefill from 86 ms to 250. On a host, whose
+   few threads lose less inside the loop, storing gained 4x on the row sums of
+   2048 x 2048 and lost 1.4x on a sum over 64 of 4096 x 64 x 64. *)
+let nested_terms = 1 lsl 21
+let inline_terms = 32
+
+let nested tsink =
+  let reductions =
+    List.filter (fun u -> op u = Op.Reduce) (toposort ~calls:Skip tsink)
+  in
+  let reduced = dedup_nodes (List.concat_map closed reductions) in
+  List.filter
+    (fun u ->
+      let inside = Nodes.to_list (ranges u) in
+      List.exists (fun r -> List.memq r reduced) inside
+      && extent (closed u) > inline_terms
+      && extent (closed u @ inside) >= nested_terms)
+    reductions
+
+let store_reductions ~cores last tsink =
+  let apart = products ~cores tsink in
+  List.iter (fun u -> Tbl.replace apart u Removable) (nested tsink);
+  if Tbl.length apart = 0 then tsink
+  else
+    rebuild
+      (fun u x ->
+        match Tbl.find_opt apart u with
+        | Some keep -> stage_apart ~keep ?device:(device tsink) last x
+        | None -> x)
+      tsink
+
+(* Stores that share their loops *)
+
+(* A store over a loop of its own: the end [e] of a store, with what its kernel
+   computes. *)
+type store = {
+  e : t;
+  at : int; (* Its place in the graph. *)
+  state : t; (* The state of storage it writes over. *)
+  listed : t option; (* The state the {!Op.After} that lists it is over. *)
+  stages : t list;
+      (* The removable stages it reads, through one another, that compute. *)
+  reductions : t list; (* Those it and the stages it reads compute. *)
+  reads : t list; (* Its own reads of stages. *)
+  slice : Nodes.t Lazy.t; (* All it waits for. *)
+}
+
+let store_of ~listed at e =
+  let st = nth e 0 in
+  let value = nth st 1 in
+  let reached =
+    toposort ~calls:Skip ~gate:(fun u -> not (kernel_boundary u)) value
+  in
+  let listed = Tbl.find_opt listed e in
+  (* A stage of a load computes nothing to share. *)
+  let is_shared u = is_removable u && op (nth u 0) <> Op.Index in
+  {
+    e;
+    at;
+    state = nth (nth st 0) 0;
+    listed;
+    stages = List.filter is_shared reached;
+    reductions = List.filter (fun u -> op u = Op.Reduce) reached;
+    reads =
+      List.filter
+        (fun u -> op u = Op.Index && is_removable (nth u 0))
+        (region value);
+    slice =
+      lazy (backward_slice ~calls:Skip (Ops.sink (e :: Option.to_list listed)));
+  }
+
+(* [u], a node of [b]'s, over [a]'s ranges. *)
+let in_loops_of a b u = with_ranges u (List.combine (closed b.e) (closed a.e))
+
+(* Whether [a] and [b] read each stage they both read at the same indices, so
+   that one loop computes it once. Read apart, as two slices of one product are,
+   its elements would all be live at once. *)
+let read_alike a b =
+  let theirs = List.map (in_loops_of a b) b.reads in
+  let both us vs =
+    List.filter (fun u -> List.exists (fun v -> nth v 0 == nth u 0) vs) us
+  in
+  let within us vs = List.for_all (fun u -> List.memq u vs) us in
+  within (both a.reads theirs) theirs && within (both theirs a.reads) a.reads
+
+(* Whether [a] must run before or after [b]: it reads what [b] writes, or the
+   state [b] writes over, or it waits for a write over storage that [b] reads as
+   it was. *)
+let ordered a b =
+  let sa = Lazy.force a.slice and sb = Lazy.force b.slice in
+  let overwrites =
+    Nodes.fold
+      (fun w found ->
+        found
+        || (op w = Op.After && (not (Nodes.mem w sb)) && Nodes.mem (nth w 0) sb))
+      sa false
+  in
+  let reads_listed =
+    match b.listed with
+    | Some p ->
+        (not (Option.equal ( == ) a.listed b.listed))
+        && Nodes.mem p (backward_slice ~calls:Skip a.e)
+    | None -> false
+  in
+  Nodes.mem b.e sa || Nodes.mem b.state sa || overwrites || reads_listed
+
+let joinable a b =
+  let dst s = nth (nth s.e 0) 0 in
+  let same us vs =
+    List.for_all (fun u -> List.memq u vs) us
+    && List.for_all (fun v -> List.memq v us) vs
+  in
+  List.equal ( == ) (sizes (closed a.e)) (sizes (closed b.e))
+  && Option.equal String.equal (device (dst a)) (device (dst b))
+  && buf_uop (dst a) != buf_uop (dst b)
+  && same a.reductions b.reductions
+  && read_alike a b
+  && not (ordered a b || ordered b a)
+
+let join_stores tsink =
+  let nodes = toposort ~calls:Skip tsink in
+  let listed = Tbl.create 16 in
+  List.iter
+    (fun u ->
+      if op u = Op.After && not (is_join u) then
+        List.iter (fun d -> Tbl.replace listed d (nth u 0)) (List.tl (src u)))
+    nodes;
+  let is_store u =
+    op u = Op.End && op (nth u 0) = Op.Store && op (nth (nth u 0) 0) = Op.Index
+  in
+  let stores = List.mapi (store_of ~listed) (List.filter is_store nodes) in
+  (* Each store's group, by its members in order. *)
+  let groups = Tbl.create 16 in
+  List.iter (fun s -> Tbl.replace groups s.e [ s ]) stores;
+  let group s = Tbl.find groups s.e in
+  (* Whether the group [g] reads a store of [g'], through the stores of
+     others. *)
+  let reaches g g' =
+    let seen = Tbl.create 8 in
+    let rec go g =
+      let first = (List.hd g).e in
+      first == (List.hd g').e
+      || (not (Tbl.mem seen first))
+         && begin
+           Tbl.replace seen first ();
+           let read s =
+             List.filter (fun t -> Nodes.mem t.e (Lazy.force s.slice)) stores
+           in
+           List.exists (fun s -> List.exists (fun t -> go (group t)) (read s)) g
+         end
+    in
+    go g
+  in
+  (* Pairs of groups that cannot join, by their first stores. A group only grows
+     and keeps its first store, or stops being a group, so a pair that failed
+     fails again: two stores are checked once, not at each stage they share. *)
+  let apart = Hashtbl.create 16 in
+  let join a b =
+    let ga = group a and gb = group b in
+    let i = (List.hd ga).at and j = (List.hd gb).at in
+    let pair = (min i j, max i j) in
+    if i <> j && not (Hashtbl.mem apart pair) then
+      if
+        List.for_all (fun s -> List.for_all (joinable s) gb) ga
+        && not (reaches ga gb || reaches gb ga)
+      then
+        let g = List.merge (fun s t -> Int.compare s.at t.at) ga gb in
+        List.iter (fun s -> Tbl.replace groups s.e g) g
+      else Hashtbl.replace apart pair ()
+  in
+  let first_reader = Tbl.create 64 in
+  List.iter
+    (fun s ->
+      List.iter
+        (fun st ->
+          match Tbl.find_opt first_reader st with
+          | None -> Tbl.replace first_reader st [ s ]
+          | Some readers ->
+              List.iter (fun t -> join t s) readers;
+              Tbl.replace first_reader st (s :: readers))
+        s.stages)
+    stores;
+  if List.for_all (fun s -> List.compare_length_with (group s) 1 = 0) stores
+  then tsink
+  else
+    let image = Tbl.create 256 in
+    let rec at u =
+      match Tbl.find_opt image u with
+      | Some x -> x
+      | None ->
+          let x =
+            match Tbl.find_opt groups u with
+            | Some (a :: _ :: _ as g) when a.e == u ->
+                let store s = in_loops_of a s (at (nth s.e 0)) in
+                end_ (Ops.group (List.map store g)) (closed a.e)
+            | Some (a :: _ :: _) -> at a.e
+            | _ -> replace u ~src:(List.map at (src u))
+          in
+          Tbl.replace image u x;
+          x
+    in
+    at tsink
+
+(* Reductions that share their loops *)
+
+(* The reductions of one stored value whose outputs run over the same ranges and
+   that close ranges of the same sizes close the same ranges where neither reads
+   the other: their sources are then indexed alike, so the nodes they share are
+   computed once, and their accumulators add in one loop. Reverse mode makes
+   such reductions: the cotangent of a value that operations broadcast sums one
+   reduction per operation, each over the same cotangent computation. *)
+let share_reductions tsink =
+  let taken = Tbl.create 8 in
+  let share value =
+    let join groups x =
+      let same a b =
+        Nodes.cardinal a = Nodes.cardinal b
+        && List.for_all (fun r -> Nodes.mem r b) (Nodes.to_list a)
+      in
+      let reached = lazy (backward_slice ~calls:Skip x) in
+      let fits (first, members) =
+        List.equal ( == ) (sizes (closed first)) (sizes (closed x))
+        && same (ranges first) (ranges x)
+        && not (List.exists (fun m -> Nodes.mem m (Lazy.force reached)) members)
+      in
+      match List.find_opt fits groups with
+      | None -> (x, [ x ]) :: groups
+      | Some ((first, members) as g) ->
+          Tbl.replace taken x (closed first);
+          (first, x :: members) :: List.filter (fun g' -> g' != g) groups
+    in
+    let reduction u = op u = Op.Reduce && closed u <> [] in
+    ignore (List.fold_left join [] (List.filter reduction (region value)))
+  in
+  List.iter share (stored_values tsink);
+  if Tbl.length taken = 0 then tsink
+  else
+    rebuild
+      (fun u x ->
+        match Tbl.find_opt taken u with
+        | Some rs ->
+            let value = with_ranges (nth x 0) (List.combine (closed x) rs) in
+            replace x ~src:(value :: rs)
+        | None -> x)
+      tsink

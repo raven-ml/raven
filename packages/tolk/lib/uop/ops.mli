@@ -265,12 +265,10 @@ type keep =
       (** As {!Removable}, for a value its readers would compute again for
           some of its elements: one read where it is broadcast, or a
           gather's source its gathers read at more positions than it holds.
-          {!Rangeify.get_kernel_graph} states where it is inlined back. *)
+          {!Fusion.fuse} states where it is inlined back. *)
   | Whole
-      (** Nothing: a value the user materialises is stored as it is. *)
-  | Argument
-      (** As {!Whole}, for a value a custom kernel reads: a store through the
-          same view of storage writes that storage, not this buffer. *)
+      (** Nothing: a value the user materialises, or a call reads, is stored as
+          it is. *)
 
 type stage_opts = {
   device : device option;  (** Where the new buffer lives. *)
@@ -375,8 +373,8 @@ val pp_arg : Format.formatter -> arg -> unit
       params=(), ...)];
     - {!Stage}:
       [StageOpts(device='CPU', addrspace=AddrSpace.GLOBAL, removable=True,
-       broadcast=False)], [removable] [False] for {!Whole} and {!Argument} only
-      and [broadcast] [True] for {!Broadcast} only;
+       broadcast=False)], [removable] [False] for {!Whole} only and [broadcast]
+      [True] for {!Broadcast} only;
     - {!Native}: [NativeInfo(code='f', fmt=False)], [fmt] [True] for {!Format};
     - {!Call}: [CallInfo(None, True, False, False, None)], [precompile] and
       [inline] second and fourth.
@@ -1216,8 +1214,8 @@ val call : ?precompile:bool -> ?inline:bool -> t -> t list -> t
     ({!Shape.fits_start}), a row a loop moves along among them, and reads a copy
     of most other arguments, made once before a loop around the call; scheduling
     refuses one it would copy where the call writes it, and a constant
-    ({!Indexing.run_rangeify}). In a loop, an argument the call only reads that
-    reads a state the loop writes, or a later one, is computed as each trip
+    ({!Rangeify.get_kernel_graph}). In a loop, an argument the call only reads
+    that reads a state the loop writes, or a later one, is computed as each trip
     starts, each read in it taking its own state: a state older than the one the
     loop is listed over as it was. A value that moves with the loop and is no
     row of storage, or that reads, at a state the loop writes or a later one, a
@@ -1388,8 +1386,9 @@ val element_size : t -> int
     Raises [Invalid_argument] if [x]'s type is weak. *)
 
 val contiguous : t -> t
-(** [contiguous x] is [x] materialised into its own buffer: [x] itself if it is
-    weak, already staged, placed nowhere, or storage. *)
+(** [contiguous x] is [x] materialised into a buffer of its own on its device,
+    one no pass removes ({!Whole}): [x] itself if it is weak, already staged,
+    placed nowhere, or storage. *)
 
 val usum : t -> t list -> t
 (** [usum x ys] is the sum of [x :: ys]. *)

@@ -267,7 +267,7 @@ The records, with their fields in order:
 | `Target` | `device`, `renderer`, `arch`, `interface`, `indices`, `props`: strings |
 | `CallInfo` | `grad_fxn` (never written), `precompile`, `precompile_backward` and `inline` booleans, and tolk's own `loop` boolean and `write` pairs of integers; a `CallInfo` carrying `hcq` does not read, and one whose `precompile_backward` is `True` does not read, since tolk does not differentiate |
 | `NativeInfo` | `code` string, `fmt` boolean |
-| `StageOpts` | `device` a device or none, `addrspace` `AddrSpace`, `removable` boolean, and tolk's own `broadcast` (D77) and `argument` (D465) booleans |
+| `StageOpts` | `device` a device or none, `addrspace` `AddrSpace`, `removable` boolean, and tolk's own `broadcast` boolean (D77) |
 
 A device is a string. The enumerations are `Ops`, `AxisType`, `AddrSpace` and `OptOps`.
 `PYLITERAL`, `REWRITE_ERROR` and the operations of

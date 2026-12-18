@@ -383,8 +383,8 @@ let tensor : t =
          [
            (* Scheduling decides what a call's argument becomes: it passes one
               that starts where its parameter assumes, stores another whole, or
-              refuses it (Indexing.run_rangeify). The kernel graph's calls fit
-              their parameters. *)
+              refuses it (Rangeify.get_kernel_graph). The kernel graph's calls
+              fit their parameters. *)
            check p_call "x" (fun x ->
                match arg x with Call _ -> true | _ -> false);
            check

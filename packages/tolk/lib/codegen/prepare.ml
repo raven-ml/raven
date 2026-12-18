@@ -107,45 +107,21 @@ let dropped_conditions idxs moved =
        (fun c -> not (List.memq c kept))
        (List.concat_map conditions idxs))
 
-(* A load from a storage state in an index, as a gather's index is once ranged,
-   is opaque to index arithmetic, which needs only its bounds: each is held as a
-   parameter of its bounds while the index moves. Rewritten in place, the load
-   would have the stores its state is ordered after rebuilt, a second definition
-   of the storage. *)
+(* [idxs] moved through the movement [m] of a source of [in_shape], the reads in
+   it held, and its conditions that the movement drops. *)
 let move_index ?memo in_shape m idxs =
   let moved idxs = Indexing.apply_movement_op ?memo in_shape m idxs in
-  let load u =
-    op u = Op.Index && shape_opt u = Some [] && op (base (nth u 0)) = Op.After
-  in
-  (* Literals hold no load and no condition to look for. *)
+  (* Literals hold no read and no condition to look for. *)
   if List.for_all (fun i -> is_literal i && not (is_invalid i)) idxs then
     (moved idxs, [])
   else
-    let nodes =
-      toposort ~calls:Skip ~gate:(fun u -> op u <> Op.After) (sink idxs)
+    let held, restored = Indexing.hold_reads idxs in
+    let moved = moved held in
+    let conditional =
+      List.exists is_invalid (toposort ~calls:Skip (sink held))
     in
-    let move idxs =
-      let moved = moved idxs in
-      ( moved,
-        if List.exists is_invalid nodes then dropped_conditions idxs moved
-        else [] )
-    in
-    match List.filter load nodes with
-    | [] -> move idxs
-    | loads ->
-        let hold i u =
-          ( u,
-            param
-              ~vmin_vmax:(vmin u, vmax u)
-              ~addrspace:Dtype.Alu (-2 - i) (dtype u) )
-        in
-        let held = List.mapi hold loads in
-        let replaced subs us =
-          src (substitute ~calls:Skip ~pass:Fixed_point (sink us) subs)
-        in
-        let moved, dropped = move (replaced held idxs) in
-        let restored = replaced (List.map (fun (u, p) -> (p, u)) held) in
-        (restored moved, restored dropped)
+    let dropped = if conditional then dropped_conditions held moved else [] in
+    (restored moved, restored dropped)
 
 (* [x] where [conditions] hold, else a literal 0, which the rules of a store
    through a selection match. *)
@@ -731,7 +707,7 @@ let reads_off_start c ~written ~starts i a =
    where the storage's start does not suit the parameter; the storage, where the
    run is its leading elements, which the call finds there by its parameter's
    shape; else one shrink of the storage. Any other argument stays, for
-   {!Indexing.run_rangeify} to store whole. *)
+   {!Rangeify.get_kernel_graph} to store whole. *)
 let call_argument c ~written ~starts i a =
   let a = as_run a in
   let of_storage = has_buffer_identity ~after_ok:true a in
@@ -763,19 +739,6 @@ let copy_to_anon_store x copy =
   let buf = reshape buf (ints (max_shape x)) in
   shrink_to (after buf [ store buf x ]) (List.map Option.some (shape copy))
 
-(* A stage in global memory stores each slice of its value at the coordinates of
-   its ranges, into a buffer inside the call and not kept, as those of
-   copies. *)
-let stage_to_anon_store x stg =
-  match arg stg with
-  | Stage { addrspace; _ } when addrspace <> Dtype.Global -> None
-  | _ ->
-      let buf = alloc ?device:(device x) (ints (max_shape stg)) (dtype stg) in
-      let view = shrink_to buf (List.map Option.some (shape stg)) in
-      let rngs = List.tl (src stg) in
-      let dst = if rngs = [] then view else index view rngs in
-      Some (after view [ end_ (store dst x) rngs ])
-
 (* A copy across devices reads a whole buffer. *)
 let materialize_cross_device_src dest src =
   if
@@ -784,10 +747,6 @@ let materialize_cross_device_src dest src =
     || has_buffer_identity ~after_ok:true src
   then None
   else Some (store dest (contiguous src))
-
-(* Whether the stage [stg] is one no pass removes. *)
-let kept_stage stg =
-  match arg stg with Stage { keep = Whole; _ } -> true | _ -> false
 
 (* Rules *)
 
@@ -897,19 +856,12 @@ let earliest_rewrites =
            (* A stage of a materialised value, or of a copy, which materialises
             itself, is a no-op. *)
            rule
-             (Upat.op Op.Stage ~name:"stg" ~src:[ var "x" ])
+             (Upat.op Op.Stage ~src:[ var "x" ])
              (fun m ->
                let x = m "x" in
-               if
-                 (not (kept_stage (m "stg")))
-                 && (has_buffer_identity ~after_ok:true x || op x = Op.Copy)
-               then Some x
+               if has_buffer_identity ~after_ok:true x || op x = Op.Copy then
+                 Some x
                else None);
-           (* Any other stage in global memory stores into new call-local
-              storage on the same device. *)
-           rule
-             (Upat.op Op.Stage ~name:"stg" ~allow_any_len:true ~src:[ var "x" ])
-             (fun m -> stage_to_anon_store (m "x") (m "stg"));
            rule
              (Upat.op Op.Store
                 ~src:

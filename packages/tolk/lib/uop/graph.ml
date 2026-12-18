@@ -653,16 +653,13 @@ let program_info : Ops.program_info codec =
   |> finish
 
 let stage_opts : Ops.stage_opts codec =
-  let make device addrspace removable broadcast argument : Ops.stage_opts =
+  let make device addrspace removable broadcast : Ops.stage_opts =
     let keep : Ops.keep =
-      match (argument, removable, broadcast) with
-      | true, false, false -> Argument
-      | true, _, _ ->
-          fail "an argument's stage is neither removable nor broadcast"
-      | false, false, false -> Whole
-      | false, false, true -> fail "a broadcast stage is removable"
-      | false, true, true -> Broadcast
-      | false, true, false -> Removable
+      match (removable, broadcast) with
+      | false, false -> Whole
+      | false, true -> fail "a broadcast stage is removable"
+      | true, true -> Broadcast
+      | true, false -> Removable
     in
     { device; addrspace; keep }
   in
@@ -674,7 +671,6 @@ let stage_opts : Ops.stage_opts codec =
   |> field "removable" ~default:false bool
        (get (fun s -> s.keep = Removable || s.keep = Broadcast))
   |> field "broadcast" ~default:false bool (get (fun s -> s.keep = Broadcast))
-  |> field "argument" ~default:false bool (get (fun s -> s.keep = Argument))
   |> finish
 
 (* A call that precompiles its backward pass differentiates, which tolk does

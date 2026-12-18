@@ -1,5 +1,5 @@
 0 Ops.CONST dtypes.weakint [] 4
-1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
+1 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
 2 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=-1, dtype=dtypes.f32, device="CPU")
 3 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 4 Ops.RANGE dtypes.weakint [0] (AxisType.WEAK, 1)
@@ -22,10 +22,10 @@
 21 Ops.PARAM dtypes.f32 [6] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
 22 Ops.CALL dtypes.void [19, 20, 21] CallInfo()
 23 Ops.LINEAR dtypes.void [22]
-24 Ops.PARAM dtypes.f32 [6] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
+24 Ops.EXTERN dtypes.f32 [6] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
 25 Ops.STACK dtypes.weakint [0, 0]
 26 Ops.RESHAPE dtypes.f32 [24, 25]
-27 Ops.CALL dtypes.void [23, 26, 2] CallInfo(name="precompiled_function.<locals>.f", precompile=True)
+27 Ops.CALL dtypes.void [23, 26, 2] CallInfo(precompile=True)
 28 Ops.AFTER dtypes.f32 [2, 27]
 29 Ops.ADD dtypes.f32 [28, 14]
 30 Ops.STORE dtypes.void [1, 29]

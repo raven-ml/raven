@@ -21,21 +21,17 @@
 19 Ops.PARAM dtypes.f32 [5] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
 20 Ops.CALL dtypes.void [17, 18, 19] CallInfo()
 21 Ops.LINEAR dtypes.void [20]
-22 Ops.ALLOC dtypes.f32 [5] ParamArg(slot=5, dtype=dtypes.f32, device="CPU")
+22 Ops.EXTERN dtypes.f32 [5] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
 23 Ops.STACK dtypes.weakint [7, 0]
 24 Ops.RESHAPE dtypes.f32 [22, 23]
-25 Ops.EXTERN dtypes.f32 [5] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
-26 Ops.RESHAPE dtypes.f32 [25, 23]
-27 Ops.CONST dtypes.weakfloat [] 1.0
-28 Ops.ADD dtypes.f32 [26, 27]
-29 Ops.STORE dtypes.void [24, 28]
-30 Ops.AFTER dtypes.f32 [22, 29]
-31 Ops.RESHAPE dtypes.f32 [30, 23]
-32 Ops.CALL dtypes.void [21, 31, 1] CallInfo(precompile=True)
-33 Ops.AFTER dtypes.f32 [1, 32]
-34 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
-35 Ops.ADD dtypes.f32 [33, 27]
-36 Ops.STORE dtypes.void [34, 35]
-37 Ops.AFTER dtypes.f32 [34, 36]
-38 Ops.SINK dtypes.void [33, 37]
+25 Ops.CONST dtypes.weakfloat [] 1.0
+26 Ops.ADD dtypes.f32 [24, 25]
+27 Ops.STAGE dtypes.f32 [26] StageOpts(device="CPU")
+28 Ops.CALL dtypes.void [21, 27, 1] CallInfo(precompile=True)
+29 Ops.AFTER dtypes.f32 [1, 28]
+30 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
+31 Ops.ADD dtypes.f32 [29, 25]
+32 Ops.STORE dtypes.void [30, 31]
+33 Ops.AFTER dtypes.f32 [30, 32]
+34 Ops.SINK dtypes.void [29, 33]
 

@@ -745,8 +745,13 @@ let copy_body =
       Ops.store (input 0) (Shape.param ~device:cpu ~shape:[ Int 16 ] 1 Float32);
     ]
 
-(* The sizes of the storage [u] makes, call-local storage (Op.Alloc). *)
-let made_sizes u = List.map Shape.max_numel (nodes Alloc u)
+(* [v] stored whole. *)
+let materialised v =
+  Ops.stage ~opts:{ device = Some cpu; addrspace = Global; keep = Whole } v []
+
+(* The sizes of the storage [u] makes, call-local storage (Op.Alloc) or a
+   stage. *)
+let made_sizes u = List.map Shape.max_numel (nodes Alloc u @ nodes Stage u)
 
 (* The values [u] stores into [dest]. *)
 let stored_into dest u =
@@ -766,7 +771,7 @@ let outputs =
           equal uop (stores value) (prepare (stores computed)));
       test "a materialised value is computed into the output" (fun () ->
           equal uop (stores value)
-            (prepare (Ops.sink [ Ops.store out (Ops.v Stage ~src:[ value ]) ])));
+            (prepare (Ops.sink [ Ops.store out (materialised value) ])));
       cases ~id:fst "a value that is neither is stored as it is"
         [
           ("a value of other storage", fun () -> stores value);
@@ -788,14 +793,13 @@ let outputs =
         (fun () ->
           let reads_out = Ops.O.(out + float 1.) in
           let u =
-            prepare
-              (Ops.sink [ Ops.store out (Ops.v Stage ~src:[ reads_out ]) ])
+            prepare (Ops.sink [ Ops.store out (materialised reads_out) ])
           in
           equal (list int) [ 16 ] (made_sizes u));
       test "a value materialised into two outputs is placed in the first"
         (fun () ->
           let other = Shape.param ~device:cpu ~shape:[ Int 16 ] 2 Float32 in
-          let staged = Ops.v Stage ~src:[ value ] in
+          let staged = materialised value in
           let u =
             prepare (Ops.sink [ Ops.store out staged; Ops.store other staged ])
           in
@@ -804,7 +808,7 @@ let outputs =
         "a value materialised into two outputs is stored into the second from \
          the first" (fun () ->
           let other = Shape.param ~device:cpu ~shape:[ Int 16 ] 2 Float32 in
-          let staged = Ops.v Stage ~src:[ value ] in
+          let staged = materialised value in
           let u =
             prepare (Ops.sink [ Ops.store out staged; Ops.store other staged ])
           in
@@ -828,7 +832,7 @@ let outputs =
           let value = Ops.exp2 (flat 8) in
           equal uop
             (Ops.sink [ Ops.after out [ Ops.store half value ] ])
-            (prepare (Ops.sink [ Ops.store half (Ops.v Stage ~src:[ value ]) ])));
+            (prepare (Ops.sink [ Ops.store half (materialised value) ])));
       test "a value computed into new storage of other axes is placed there"
         (fun () ->
           let square u = Shape.reshape u (ints [ 4; 4 ]) in
@@ -1337,7 +1341,7 @@ let from_the_leaves =
       test "a materialisation of storage is the storage" (fun () ->
           equal uop
             (stores (input 1))
-            (prepare (stores (Ops.v Stage ~src:[ input 1 ]))));
+            (prepare (stores (materialised (input 1)))));
       test "two equal stores into one storage are two states" (fun () ->
           let v = input 1 in
           let first = Ops.after out [ Ops.store out v ] in

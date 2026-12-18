@@ -9,8 +9,8 @@
 
     A function's tensor graph states what to compute: values, movements of
     values, copies between devices and stores into storage. Before ranges index
-    it ({!Indexing.run_rangeify}), it is brought to a normal form: each output
-    is stored into its storage, inline calls are inlined, copies and
+    it ({!Rangeify.get_kernel_graph}), it is brought to a normal form: each
+    output is stored into its storage, inline calls are inlined, copies and
     materialisations store into new storage, and the operations that the later
     passes cannot express are rewritten into ones they can. *)
 
@@ -28,10 +28,9 @@ val mop_index : ?memo:Indexing.memo -> Ops.t -> Ops.t option
 
     A load from a storage state in the indices is kept as it is. *)
 
-val pm_mops : (unit, Ops.t) Ops.Pattern_matcher.t
-(** [pm_mops] moves movements towards the storage they view:
+val pm_views : (unit, Ops.t) Ops.Pattern_matcher.t
+(** [pm_views] moves the views over stores and effects towards storage:
 
-    - an {!Op.Index} of a movement indexes the movement's source ({!mop_index});
     - a store through a selection of an index and of [0], as a padded view
       makes, stores through the index made valid ({!Shape.valid}) only where the
       selection's conditions hold: a selection of such a selection and of
@@ -40,6 +39,10 @@ val pm_mops : (unit, Ops.t) Ops.Pattern_matcher.t
       the movement or index of its source ordered after them, and an index of a
       value ordered after effects is the index of the value ordered after them.
 *)
+
+val pm_mops : (unit, Ops.t) Ops.Pattern_matcher.t
+(** [pm_mops] is {!pm_views}, and an {!Op.Index} of a movement indexes the
+    movement's source ({!mop_index}). *)
 
 val pm_mops_in : ('ctx -> Indexing.memo) -> ('ctx, Ops.t) Ops.Pattern_matcher.t
 (** [pm_mops_in memo_of] is {!pm_mops}, each index moved through a movement with
@@ -56,10 +59,10 @@ val expand_bitcast : Ops.t -> Ops.t option
 val prepare_rangeify :
   cores:(Ops.device * Heuristic.cores) list -> Ops.t -> Ops.t
 (** [prepare_rangeify ~cores sink] is the tensor graph of the function [sink] in the
-    form {!Indexing.run_rangeify} indexes. Running it leaves in the function's
-    parameters and buffers what running [sink] leaves there, up to the rounding
-    of the reductions it splits. Call-local storage ({!Op.Alloc}) holds scratch
-    values, which it may add or remove. In that form:
+    form {!Rangeify.get_kernel_graph} indexes. Running it leaves in the
+    function's parameters and buffers what running [sink] leaves there, up to
+    the rounding of the reductions it splits. Call-local storage ({!Op.Alloc})
+    holds scratch values, which it may add or remove. In that form:
 
     - a value made in storage of its own for an output is computed into the
       output, unless it reads the output's storage;
@@ -78,7 +81,7 @@ val prepare_rangeify :
       writes it ({!Shape.reads_storage_written});
     - a copy across devices is a store, of the whole value, into storage on its
       device: the one it is stored into, where that is a run of it, or new
-      storage. A materialisation ({!Op.Stage}) is a store into new storage;
+      storage;
     - a store through bitcasts stores the value's bits into the storage, and no
       other bitcast changes the size of elements, except on a disk;
     - no value has an empty axis;

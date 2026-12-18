@@ -973,10 +973,9 @@ let custom_kernel_rebound ?(devices = devices) () =
     [ ([ ("k", 1) ], 1); ([ ("k", 7) ], 7); ([], 3) ]
 
 (* A kernel of the schedule's own on CPU:1 that adds [k], bound to 3, to [a],
-   of four elements: its call binds no variable, so it reads [k] from the run
-   alone, and a run that does not bind [k] is refused. A run binding [k] to 7
-   adds 7. *)
-let reads_its_variable_from_the_run ?(devices = devices) () =
+   of four elements: its call binds [k], so a run that binds [k] adds the run's
+   value, and a run that does not adds 3. *)
+let reads_its_variable ?(devices = devices) () =
   let k = Ops.variable "k" (Dtype.Value.of_int 0) (Dtype.Value.of_int 8) in
   let bound = Shape.bind k (`Int (Bigint.of_int 3)) in
   let a = Ops.new_buffer "CPU:1" 4 Int32
@@ -986,13 +985,14 @@ let reads_its_variable_from_the_run ?(devices = devices) () =
   let s, vars, storage = linked ~devices big in
   equal (list (pair string int)) ~msg:"the run's variables" [ ("k", 3) ] vars;
   let of_node u = List.find (fun s -> s.node == u) storage in
-  raises_match (Exn.invalid_arg ~sub:"variable k is unbound") (fun () ->
-      Engine.run ~vars:[] s [||]);
-  Engine.run ~vars:[ ("k", 7) ] s [||];
   let xs = Array.map Dtype.Value.to_int (of_node a).before in
-  equal values ~msg:"k = 7"
-    (Array.map (fun x -> `Int (Bigint.of_int (x + 7))) xs)
-    (contents (of_node o))
+  List.iter
+    (fun (run, v) ->
+      Engine.run ~vars:run s [||];
+      equal values ~msg:(Printf.sprintf "k = %d" v)
+        (Array.map (fun x -> `Int (Bigint.of_int (x + v))) xs)
+        (contents (of_node o)))
+    [ ([ ("k", 7) ], 7); ([], 3) ]
 
 (* A custom kernel on CPU:1 that adds one to the first [k] of eight elements
    of [a], [k] bound to 3, its range [k] long: a run that binds [k] adds to
@@ -1337,8 +1337,9 @@ let divides_by_a_table ?(devices = devices) d () =
 
 (* [parameterized name] is the recorded program [name] linked with its buffers
    made parameters of their slots, which each run binds, and the program with
-   those parameters. *)
-let parameterized ?(devices = devices) name =
+   those parameters. [unbind] drops the values its calls pass their
+   variables. *)
+let parameterized ?(devices = devices) ?(unbind = false) name =
   let big = program name in
   let parameters =
     List.filter_map
@@ -1347,9 +1348,18 @@ let parameterized ?(devices = devices) name =
       (Ops.toposort ~calls:Skip big)
   in
   let linear, vars = Schedule.create_linear_with_vars ~cores:Cores.host big in
+  let unbound =
+    if not unbind then []
+    else
+      List.filter_map
+        (fun n ->
+          if Shape.is_bound_var n then Some (n, Shape.unbound n) else None)
+        (Ops.toposort ~calls:Skip linear)
+  in
   let compiled =
     compile ~devices
-      (Ops.substitute ~calls:Skip ~pass:Fixed_point linear parameters)
+      (Ops.substitute ~calls:Skip ~pass:Fixed_point linear
+         (parameters @ unbound))
   in
   ( Engine.link ~devices compiled,
     vars,
@@ -3326,8 +3336,8 @@ let schedules =
       test "assign_bitcast stores through a bitcast" stores_through_a_bitcast;
       test "a schedule runs with each binding of its variables"
         runs_each_binding;
-      test "a kernel whose call binds no variable reads it from the run alone"
-        (reads_its_variable_from_the_run ~devices);
+      test "a kernel reads its variable from the run, or else from its call"
+        (reads_its_variable ~devices);
       test
         "one program launched on several devices computes each device's \
          window at its start"
@@ -3558,7 +3568,7 @@ let refusals =
           let k = (List.hd storage).arg.slot in
           rebound k (fun _ -> floats_on "CPU" 15) storage);
       test "run refuses a variable it binds no value" (fun () ->
-          let s, _, big = parameterized "variable_shrink" in
+          let s, _, big = parameterized ~unbind:true "variable_shrink" in
           let storage = storage_of big in
           raises_match Exn.invalid_arg (fun () -> Engine.run s (slots storage)));
     ]

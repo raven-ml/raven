@@ -145,7 +145,7 @@ type param_arg = {
   align : int;
 }
 
-type keep = Removable | Broadcast | Whole | Argument
+type keep = Removable | Broadcast | Whole
 
 type stage_opts = {
   device : device option;
@@ -1844,11 +1844,7 @@ let add_arg node_key b = function
       add_option add_str b device;
       add_addrspace b addrspace;
       Buffer.add_char b
-        (match keep with
-        | Removable -> 'r'
-        | Broadcast -> 'b'
-        | Whole -> 'w'
-        | Argument -> 'a')
+        (match keep with Removable -> 'r' | Broadcast -> 'b' | Whole -> 'w')
   | Kernel
       {
         name;
@@ -3105,9 +3101,13 @@ let needs_storage u =
 
 let contiguous x =
   if Dtype.mem x.dtype Dtype.weaks then x
-  else if x.op = Op.Stage || Option.is_none (device x) || has_buffer_identity x
-  then x
-  else v Op.Stage ~src:[ x ]
+  else
+    match device x with
+    | None -> x
+    | _ when x.op = Op.Stage || has_buffer_identity x -> x
+    | device ->
+        let opts = { device; addrspace = Dtype.Global; keep = Whole } in
+        v Op.Stage ~src:[ x ] ~arg:(Stage opts)
 
 let unique = Atomic.make 0
 let unique_num () = Atomic.fetch_and_add unique 1

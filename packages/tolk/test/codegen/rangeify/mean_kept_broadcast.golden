@@ -1,11 +1,11 @@
 0 Ops.CONST dtypes.weakint [] 24
-1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
+1 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
 2 Ops.CONST dtypes.weakint [] 2
 3 Ops.CONST dtypes.weakint [] 3
 4 Ops.CONST dtypes.weakint [] 4
 5 Ops.STACK dtypes.weakint [2, 3, 4]
 6 Ops.RESHAPE dtypes.f32 [1, 5]
-7 Ops.PARAM dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
+7 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
 8 Ops.RESHAPE dtypes.f32 [7, 5]
 9 Ops.CONST dtypes.weakint [] 0
 10 Ops.CONST dtypes.weakint [] 1

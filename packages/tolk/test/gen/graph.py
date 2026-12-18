@@ -169,26 +169,11 @@ def write(sink):
 
 
 def boundary(*tensors):
-    """The sink that realizing `tensors` hands to the compiler: the argument of
-    `create_linear_with_vars`, after the `Tensor` layer has placed each result in
-    storage."""
-    import tinygrad.tensor
+    """The sink that realizing `tensors` hands to the compiler: their stores,
+    after the `Tensor` layer has placed each result in storage."""
     from tinygrad import Tensor
 
-    class Captured(Exception):
-        pass
-
-    def capture(sink):
-        raise Captured(sink)
-
-    schedule, tinygrad.tensor.create_linear_with_vars = tinygrad.tensor.create_linear_with_vars, capture
-    try:
-        Tensor.schedule_linear(*tensors)
-    except Captured as e:
-        return e.args[0]
-    finally:
-        tinygrad.tensor.create_linear_with_vars = schedule
-    raise RuntimeError("realizing the tensors scheduled nothing")
+    return Tensor.export(*tensors)[0]
 
 
 def kernels(*tensors):

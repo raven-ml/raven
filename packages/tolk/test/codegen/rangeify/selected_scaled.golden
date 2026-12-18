@@ -1,10 +1,10 @@
 0 Ops.CONST dtypes.weakint [] 32
-1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
+1 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
 2 Ops.CONST dtypes.weakint [] 4
 3 Ops.CONST dtypes.weakint [] 2
 4 Ops.STACK dtypes.weakint [2, 3, 2]
 5 Ops.RESHAPE dtypes.f32 [1, 4]
-6 Ops.PARAM dtypes.i32 [2] ParamArg(slot=1, dtype=dtypes.i32, device="CPU")
+6 Ops.EXTERN dtypes.i32 [2] ParamArg(slot=1, dtype=dtypes.i32, device="CPU")
 7 Ops.CONST dtypes.weakint [] 1
 8 Ops.STACK dtypes.weakint [2, 7, 7, 7, 7]
 9 Ops.RESHAPE dtypes.i32 [6, 8]
@@ -31,13 +31,13 @@
 30 Ops.STACK dtypes.weakint [7, 2, 7, 7, 7]
 31 Ops.RESHAPE dtypes.i32 [29, 30]
 32 Ops.CMPEQ dtypes.bool [9, 31]
-33 Ops.PARAM dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
+33 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
 34 Ops.STACK dtypes.weakint [2, 3, 2, 7]
 35 Ops.RESHAPE dtypes.f32 [33, 34]
-36 Ops.PARAM dtypes.f32 [0] ParamArg(slot=3, dtype=dtypes.f32, device="CPU")
+36 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=3, dtype=dtypes.f32, device="CPU")
 37 Ops.RESHAPE dtypes.f32 [36, 34]
 38 Ops.MUL dtypes.f32 [35, 37]
-39 Ops.PARAM dtypes.f32 [0] ParamArg(slot=4, dtype=dtypes.f32, device="CPU")
+39 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=4, dtype=dtypes.f32, device="CPU")
 40 Ops.RESHAPE dtypes.f32 [39, 34]
 41 Ops.ADD dtypes.f32 [38, 40]
 42 Ops.MUL dtypes.f32 [41, 37]
@@ -168,7 +168,7 @@
 167 Ops.ADD dtypes.f32 [166, 40]
 168 Ops.STACK dtypes.weakint [7, 2, 3, 2, 7]
 169 Ops.RESHAPE dtypes.f32 [167, 168]
-170 Ops.PARAM dtypes.f32 [2] ParamArg(slot=5, dtype=dtypes.f32, device="CPU")
+170 Ops.EXTERN dtypes.f32 [2] ParamArg(slot=5, dtype=dtypes.f32, device="CPU")
 171 Ops.STACK dtypes.weakint [7, 7, 7, 7, 2]
 172 Ops.RESHAPE dtypes.f32 [170, 171]
 173 Ops.MUL dtypes.f32 [169, 172]
@@ -178,7 +178,7 @@
 177 Ops.PERMUTE dtypes.f32 [175, 176]
 178 Ops.REDUCE dtypes.f32 [177] (Ops.ADD, 1)
 179 Ops.CONST dtypes.weakint [] 16
-180 Ops.PARAM dtypes.f32 [179] ParamArg(slot=6, dtype=dtypes.f32, device="CPU")
+180 Ops.EXTERN dtypes.f32 [179] ParamArg(slot=6, dtype=dtypes.f32, device="CPU")
 181 Ops.STACK dtypes.weakint [2, 7, 2, 7]
 182 Ops.RESHAPE dtypes.f32 [180, 181]
 183 Ops.MUL dtypes.f32 [178, 182]

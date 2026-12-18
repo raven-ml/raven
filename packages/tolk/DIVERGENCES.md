@@ -28,7 +28,7 @@ NaN's bits. A NaN's bits are a reason for an entry only where a move or a
 negation fixes them.
 
 Each entry gives the tinygrad file and symbol at the pinned commit, the tolk
-module and symbol (`Rangeify.remove_bufferize`), what differs, its reason, and
+module and symbol (`Fusion.stays_stored`), what differs, its reason, and
 the test that pins it. tolk, and any other raven code, is cited by module and
 symbol, tinygrad by file and symbol, never by line, since lines move with every
 change. An entry whose test does not exist yet names the layer that brings it;
@@ -485,15 +485,13 @@ now follows.
 - **tolk:** `Ops.key`.
 - **Differs:** the digest is BLAKE2b-256, of a writing of the operation, type
   and argument that tells every two arguments apart, field by field, where
-  tinygrad's `str` writes every NaN `nan` and tolk's repr prints an `Argument`
-  stage as a `Whole` one (D27, D465): a float enters by its bits, a node an
-  argument holds by its key, a call's write marks not at all.
+  tinygrad's `str` writes every NaN `nan` (D27): a float enters by its bits, a
+  node an argument holds by its key, a call's write marks not at all.
 - **Reason:** (a) for the digest: keys name compiled programs in caches that
   tolk alone writes, and OCaml's standard library has MD5 and BLAKE2 but not
   SHA-256. (e) for the writing: a key that two different nodes share serves
   one's schedule or program to the other, and tinygrad's `str` writes alike
-  NaNs of different bits, as tolk's repr writes an `Argument` stage and a
-  `Whole` one alike, and a program's target whose fields split one text two
+  NaNs of different bits, and a program's target whose fields split one text two
   ways.
 - **Pinned by:** `Tolk.Ops › key › two nodes of one key are one node, but
   for a call's marks`, `› two nodes drawn apart share a key only as one node`,
@@ -1393,7 +1391,7 @@ of the value's type (`Dtype.is_pos_zero`), as `uop/symbolic.py`
   takes them; `Shape.view_start` and `Shape.storage_phase`, which
   `Shape.param_like` gives a parameter and `Shape.custom_kernel` a placeholder,
   through `Shape.placeholder`;
-  `Rangeify.debuf`, which gives them a kernel's parameter;
+  `Rangeify.storage_param`, which gives them a kernel's parameter;
   `Coalesce.memory_coalescing` (the merge); `Spec.args_fit`, which
   `Spec.shared` and `Spec.kernel_graph` check a call by; `Memory.bytes` and
   `Memory.memory_plan_rewrite`, which plan storage at its phase, and
@@ -1545,22 +1543,22 @@ renderer.
 
 ## D60. A loop of a call stays in the schedule
 
-- **tinygrad:** `schedule/rangeify.py@c22edff` `pm_no_views` (strips every view
-  of storage), `split_store` (makes a kernel of an end of a call) and
-  `pm_renumber_range` (renumbers that kernel's ranges); `codegen/__init__.py`
-  `create_schedule` (schedules the call of an end and drops the end);
-  `uop/spec.py` `spec_kernel_graph` (device ranges only, no end).
+- **tinygrad:** `codegen/rangeify.py` `pm_split_kernels` (strips every movement,
+  and makes a kernel of any end) and `add_range` (renumbers that kernel's
+  ranges); `codegen/__init__.py` `create_schedule` (schedules the call of an end
+  and drops the end); `uop/spec.py` `spec_kernel_graph` (device ranges only, no
+  end).
 - **tolk:** `Prepare.pm_loop_calls`, `Prepare.check_loop`,
-  `Rangeify.loop_range`, `Rangeify.pm_no_views` (which keeps a view that moves
-  with a loop's range, and a run of storage, D350) and
-  `Rangeify.split_store`; `Schedule.create_schedule` (`loops`, `argument` and
-  the kept end); `Spec.loop`, `Spec.loop_bound` and `Spec.kernel_graph`.
+  `Rangeify.loop_range`, `Rangeify.is_kernel` and `Rangeify.pm_split_kernels`
+  (which keeps a loop of a call, and a view that moves with its range, or a run
+  of storage, D350); `Schedule.create_schedule` (`loops`, `argument` and the
+  kept end); `Spec.loop`, `Spec.loop_bound` and `Spec.kernel_graph`.
 - **Differs:** an end of a precompiled call over loop ranges
   (`Axis_type.Loop`), `AFTER(buf, END(CALL(fn, args), r))`, is an effect of
   the kernel graph and no kernel.
   - `Prepare.pm_loop_calls` makes every loop of a call one: an inline call an
     end or a back edge runs is compiled on its own, where tinygrad's
-    `resolve_function` inlines it into stores its `split_store` makes one
+    `resolve_function` inlines it into stores its `split_kernel` makes one
     kernel of, each run once over all trips; and an end of an end of a call is
     one end over the outer ranges, then the inner, where tinygrad's
     `create_schedule` asserts an end's source is a call.
@@ -1574,7 +1572,7 @@ renderer.
     schedule.
   - The calls a loop runs, or an inner loop, are the body of a call it runs. The
     arguments that move with `r` stay views, `r` keeps its number, since
-    `split_store` renumbers only the ranges of the kernel it makes, and
+    `split_kernel` renumbers only the ranges of the kernel it makes, and
     `create_schedule` keeps the end around the call, ordered by the call's reads
     and writes. Once the body is scheduled and resolved, the schedule is `LINEAR
     [END(LINEAR [CALL k1; CALL k2; ...], r)]`, which the memory plan of a loop
@@ -1778,27 +1776,25 @@ view of any value, as `uop/ops.py` `UOp.contiguous_view` does.
 
 - **tinygrad:** `uop/ops.py` `UOp._shape` (INDEX's shape: its index sources'
   shapes, then the rest of the source's), which no tinygrad pass puts in a
-  tensor graph; `schedule/indexing.py@c22edff` `pm_generate_realize_map` and its
-  rules, `data_srcs`, `pm_apply_rangeify` and `run_rangeify`'s consumer
-  ranges; `codegen/prepare.py` `_mop_index`.
-- **tolk:** `Indexing.storage`, `Indexing.is_gather`,
-  `Indexing.realize_gathered`, `Indexing.data_srcs`, `Indexing.convert_gather`
-  and its rule in `Indexing.pm_apply_rangeify`, and
-  `Indexing.assign_ranges`'s consumer ranges of a gather;
-  `Prepare.mop_index`; `Codegen.index_lane`.
+  tensor graph; `codegen/rangeify.py` `count_uses`, `pm_add_ranges` and
+  `pm_push_ranges`; `codegen/prepare.py` `_mop_index`.
+- **tolk:** `Indexing.is_gather`; `Rangeify.count_uses` (its `gathered`),
+  `Rangeify.add_ranges`, `Rangeify.index_of_index` and `Rangeify.moved`;
+  `Prepare.mop_index`; `Indexing.hold_reads`, through which both move an index;
+  `Codegen.index_lane`.
 - **Differs:** an `INDEX` whose one index source has axes, `INDEX(x, L)`,
   reads `x` at the row each element of `L` holds, and its shape is `L`'s
   followed by the rest of `x`'s. The scheduler takes it as a load:
   - `x` is stored whole unless it is storage, so a view of storage is read
     through its movements;
-  - `L` takes the gather's leading ranges, one per axis of `L`, by its
-    position among the gather's sources, and the gather reads `x` at `L`'s
-    element followed by its trailing ranges;
-  - an index that loads from a storage state moves through a movement with
-    each load held as a parameter of its bounds, so the index's
-    simplification does not rebuild the stores the state is ordered after;
-  - refused: a gather by several indices.
-  The index is in range: rune clamps it and selects `0` where it was not.
+  - the gather takes one range per axis of its shape: the leading ones read an
+    element of `L`, the row of `x` the trailing ones read; several indices with
+    axes split the leading ranges between them in turn;
+  - an index that reads a value moves through a movement with each read, of a
+    weak type too, held as a parameter of its bounds, so the index's
+    simplification neither rebuilds the stores a state it reads is ordered after
+    nor rewrites a value that still has axes. The index is in range: rune clamps
+    it and selects `0` where it was not.
 - **Reason:** (b): rune's gather (`Lower_bits.take`, which `Lower_index.gather`
   calls) emits this INDEX for `Nx.take` and `Nx.take_along_axis`; D68 is
   withdrawn. The sharded clauses are withdrawn: multi-device is out of scope,
@@ -1806,14 +1802,14 @@ view of any value, as `uop/ops.py` `UOp.contiguous_view` does.
 - **Pinned by:** the Rangeify suite's `gathers` programs (`index_rows`,
   `index_rows_computed`, `index_read_twice`, `index_under_reduce`,
   `index_broadcast`, `index_view_source`, `index_zip`, `index_of_index`,
-  `index_zero_fill`, `index_assign_self`) and their kernel graphs; the
-  Prepare suite's `gather_of_self`,
-  `gather_by_self` and `gather_of_reshape`, and `pm_mops › an index
-  that loads from a storage state moves with the state as it is`;
-  `Tolk.Codegen › index_lane › a window's lane is the movement rules' index,
-  with its state` (both cases); rune's
-  `Lower_index` suite: `gathers and scatters › gathers give eager's bits`,
-  compiled on the host.
+  `index_zero_fill`, `index_assign_self`) and their kernel graphs, and its
+  `elements › an index by two values with axes reads each pair's element` and
+  `› a gather at positions its clamp decides reads that row`; the Prepare
+  suite's `gather_of_self`, `gather_by_self` and `gather_of_reshape`, and
+  `pm_mops › an index that loads from a storage state moves with the state as it
+  is`; `Tolk.Codegen › index_lane › a window's lane is the movement rules'
+  index, with its state` (both cases); rune's `Lower_index` suite: `gathers and
+  scatters › gathers give eager's bits`, compiled on the host.
 
 ## D74. Float arithmetic has bounds, and a bounded sine takes the short reduction
 
@@ -1903,73 +1899,61 @@ the width, and devectorizes no expanded scalar into a stack; with it
 
 ## D77. A broadcast value that runs a transcendental stays stored where a thread would compute it again
 
-- **tinygrad:** `schedule/indexing.py@c22edff` `run_rangeify` (stores an
-  elementwise value or reduction whose ranges a broadcast ends),
-  `BufferizeOpts.removable` and `create_bufferize_and_index_srcs` (its value);
-  `schedule/rangeify.py@c22edff` `cleanup_dead_axes` and `remove_bufferize`
-  (inlines that store again when its value reads at most three buffers and no
-  reduction reads a buffer).
-- **tolk:** `Indexing.assign_ranges` (which records the values a broadcast
-  stores, and a gather's stored source that its gathers would compute more
-  of inlined) and `Indexing.bufferize_and_index` (which marks
-  their stages `Broadcast`); `Ops.keep`, in place of `removable`;
-  `Rangeify.remove_bufferize`, which keeps such a stage, with `Rangeify.work`,
-  `Rangeify.transcendental_work`, `Rangeify.read_selected` and
-  `Rangeify.least_copies` (the reads' cover, D163), and its `expansion`, with
-  `Rangeify.expansion_copies`, `Rangeify.expansion_work` and
-  `Rangeify.across`; `Heuristic.cores`'s
-  `at_once`, whether a device's renderer launches workgroups of threads
-  (`Renderer.t`'s `has_local`), which each device's cores carry into the
-  schedule and its key.
-- **Differs:** where a broadcast ends ranges below a value, its store is marked,
-  and the cost check keeps it if computing it runs `EXP2`, `LOG2`, `SIN` or
-  `POW`, or at least the work of tolk's float32 exponential
-  (`Transcendental.xexp2`, simplified, a multiply-add counting as two) in
-  elementwise operations inside the value's ranges, as rune's restatement of
-  nx's exponential, sine and logarithm spells them, a `THREEFRY` counting as its
-  spelled operations (D163), except at a read in a sum that selects one trip,
-  where D163 counts its copies. On a device whose kernels run their points at
-  once, as a GPU's threads, it is kept only where a thread would compute an
-  element again in turn: its reads compute an element more than once, as a read
-  in a reduction does, each output of a product computing every element it
-  reads, or as gathers at more positions than it holds do (D163's cover), or a
-  reduction reads again at outputs a stage that may inline it (D106's mark).
-  There a value read once at each point where it is broadcast is inlined, as
-  tinygrad inlines it: a kernel computes it once a thread, or once for the loops
-  that only broadcast it. The stage it is inlined into is weighed with its work,
-  or, read at several indices, bounded by D163's budget. On the host, whose
-  loops run the points in turn, the value stays stored wherever it is broadcast.
-  On a device whose points run at once, an expansion, a value that reads
-  storage, runs no reduction and no transcendental operation and holds more
-  bytes than it reads, as a decode of packed weights, is inlined without the
-  work test or the cover while its reads compute each element at most 64
-  times (`Rangeify.expansion_copies`), and at most 64 times 46 operations
-  (`Rangeify.expansion_work`, a Q4_K decode's), counted as its copies (D163)
-  times the most outputs at which a reduction reads it again (D106's mark), 1
-  where none does, times the cover of a gather outside any reduction; past
-  that the rules above decide. The work bound keeps an
+- **tinygrad:** `codegen/rangeify.py` `count_uses` (stages a value that a
+  broadcast reads, removable), `count_buffers` (keeps a stage whose value reads
+  more than three buffers or reduces one) and `pm_stage_to_store` (computes any
+  other where it is read).
+- **tolk:** `Rangeify.count_uses`, which stages a value a broadcast reads, and a
+  gather's source its gathers read at more positions than it holds, `Broadcast`
+  (`Ops.keep`, in place of `removable`); `Fusion.stays_stored`, its `recomputed`
+  and `expansion`, with `Fusion.work`, `Fusion.transcendental_work`,
+  `Fusion.selects`, `Fusion.cover` (D163), `Fusion.expansion_copies`,
+  `Fusion.expansion_work` and the outputs `Fusion.mark_across` records;
+  `Heuristic.cores`'s `at_once`, whether a device's renderer launches workgroups
+  of threads (`Renderer.t`'s `has_local`), which each device's cores carry into
+  the schedule and its key.
+- **Differs:** where a broadcast reads a value, its stage is marked, and the
+  cost check keeps it if computing it runs `EXP2`, `LOG2`, `SIN` or `POW`, or at
+  least the work of tolk's float32 exponential (`Transcendental.xexp2`,
+  simplified, a multiply-add counting as two) in elementwise operations inside
+  the value's ranges, as rune's restatement of nx's exponential, sine and
+  logarithm spells them, a `THREEFRY` counting as its spelled operations (D163),
+  except at a read in a sum that selects one trip, where D163 counts its copies.
+  On a device whose kernels run their points at once, as a GPU's threads, it is
+  kept only where a thread would compute an element again in turn: its reads
+  compute an element more than once, as a read in a reduction does, each output
+  of a product computing every element it reads, or as gathers at more positions
+  than it holds do (D163's cover), or a reduction reads again at outputs a stage
+  that may inline it (D106's mark). There a value read once at each point where
+  it is broadcast is inlined, as tinygrad inlines it: a kernel computes it once
+  a thread, or once for the loops that only broadcast it. The stage it is
+  inlined into is weighed with its work, or, read at several indices, bounded by
+  D163's budget. On the host, whose loops run the points in turn, the value
+  stays stored wherever it is broadcast. On a device whose points run at once,
+  an expansion, a value that reads storage, runs no reduction and no
+  transcendental operation and holds more bytes than it reads, as a decode of
+  packed weights, is inlined without the work test or the cover while its reads
+  compute each element at most 64 times (`Fusion.expansion_copies`), and at most
+  64 times 46 operations (`Fusion.expansion_work`, a Q4_K decode's), counted as
+  its copies (D163) times the most outputs at which a reduction reads it again
+  (D106's mark), 1 where none does, times the cover of a gather outside any
+  reduction; past that the rules above decide. The work bound keeps an
   exponential that rune spells in elementwise operations, which no
-  transcendental operation marks, from being computed 64 times at a heavier
-  cost than the decode's the bound was measured at. A read inside a stage
-  itself inlined counts once there, as D163's do, so a chain of expansions
-  may compute its first more times than the bound. This narrows the departure: tinygrad
-  inlines such a value at any count, and tolk now does too within the bound,
-  on a GPU, and keeps it stored past it.
-  The cost check sees
-  the value with its producers already stored or inlined, so a value that
-  reads a stored exponential computes none, and is inlined. A marked store still
-  loses the axes its value does not vary along. A value read once per
-  element, as a rotated query reads its rows of a stored sine table, is not
-  marked. A gather's source (D73), stored before
-  ranges are assigned, is marked when its consumers broadcast it, or when its
-  gathers, inlined, would compute more elements than it holds: each element a
-  gather reads, once for each trip of the ranges that end above it, that work
-  at its least and the elements held at their most. `Indexing.assign_ranges`
-  carries the ranges that end above each node, as tinygrad's `ending_ranges`
-  does. tinygrad's cost check counts
-  buffers and reductions only, so its consumer computes the value again for
-  every element of the ranges it does not vary along, at every trip of a
-  reduction too.
+  transcendental operation marks, from being computed 64 times at a heavier cost
+  than the decode's the bound was measured at. A read inside a stage itself
+  inlined counts once there, as D163's do, so a chain of expansions may compute
+  its first more times than the bound. This narrows the departure: tinygrad
+  inlines such a value at any count, and tolk now does too within the bound, on
+  a GPU, and keeps it stored past it. The cost check sees the value with its
+  producers already stored or inlined, so a value that reads a stored
+  exponential computes none, and is inlined. A marked stage still loses the axes
+  its value does not vary along. A value read once per element, as a rotated
+  query reads its rows of a stored sine table, is not marked. A gather's source
+  (D73) is marked when a broadcast reads it, or when its gathers read more
+  elements than it holds, each as often as the broadcasts above it repeat it.
+  tinygrad's cost check counts buffers and reductions only, so its consumer
+  computes the value again for every element of the ranges it does not vary
+  along, at every trip of a reduction too.
 - **Reason:** (d): gpt-oss-20b (`apps/gpt-oss`), where inlining
   computes a SwiGLU's sigmoid once per output column of the down projection.
   Since rune lowers `Nx.attention` to
@@ -2374,20 +2358,20 @@ Withdrawn: multi-device is out of scope, see README.
   check of a group inside a reduce.
 - **Differs:**
   - the contraction: of the kernel's reductions that sum a product of two
-    computations of accesses, neither reading a reduction that runs in a
-    range the sum closes, the one whose operands read the most bytes of
-    their buffers, each once and at its largest size, one reading a buffer
-    that is not a parameter first and of equal ones the first, on a renderer
-    with local indices and shared memory; `MV=0` turns it off. A tensor
-    core, which `TC` puts on the first reduction, is tried only where that
-    is the contraction or the kernel has none. A kernel whose contraction
-    comes second takes no core: a norm's sum fused before a bfloat16
-    product of a prefill falls to the general rules past a reuse of 32,
-    where a `TC` on the contraction would give it a core. An operand may read its loads through conversions
-    (`CAST`, `BITCAST`), decode codes and scale a vector (D81's part), and
-    read a reduction of the outputs alone, which comes before the sum: a
-    row's expert that an argmax over the experts finds is computed once a
-    row. A reduction that reads a buffer is stored (`remove_bufferize`);
+    computations of accesses, neither reading a reduction that runs in a range
+    the sum closes, the one whose operands read the most bytes of their buffers,
+    each once and at its largest size, one reading a buffer that is not a
+    parameter first and of equal ones the first, on a renderer with local
+    indices and shared memory; `MV=0` turns it off. A tensor core, which `TC`
+    puts on the first reduction, is tried only where that is the contraction or
+    the kernel has none. A kernel whose contraction comes second takes no core:
+    a norm's sum fused before a bfloat16 product of a prefill falls to the
+    general rules past a reuse of 32, where a `TC` on the contraction would give
+    it a core. An operand may read its loads through conversions (`CAST`,
+    `BITCAST`), decode codes and scale a vector (D81's part), and read a
+    reduction of the outputs alone, which comes before the sum: a row's expert
+    that an argmax over the experts finds is computed once a row. A reduction
+    that reads a buffer is stored (`Fusion.stays_stored`);
   - the streamed operand: an operand's reuse `R` is the product of the sizes
     of the global axes it does not read, times `d` for each it reads only as
     its quotient by `d`. The operand of least `R` is streamed, `W`; of two of
@@ -2825,15 +2809,13 @@ A matrix-vector workgroup's rows were the matrix's own; merged into D89.
 
 ## D100. A reduction of no axes that a broadcast ends is stored
 
-- **tinygrad:** `schedule/indexing.py@c22edff` (`run_rangeify`, which stores
-  an elementwise value or reduction whose ranges a broadcast ends by
-  realizing each of its axes, so a value of no axes is not stored).
-- **tolk:** `Indexing.assign_ranges`.
-- **Differs:** a value of no axes whose consumers broadcast it, and whose
-  computation holds a reduction, is stored as one element, as a value with
-  axes is. The cost check (`remove_bufferize`) then inlines it again where
-  no reduction of it reads a buffer and it reads at most three. A value of
-  no axes without a reduction, such as an offset, stays inlined.
+- **tinygrad:** `codegen/rangeify.py` `count_uses`, which drops the removable
+  stage of a value of no axes, so each element of a broadcast computes it.
+- **tolk:** `Rangeify.count_uses`, which stages it, and `Fusion.store_scalars`.
+- **Differs:** a value of no axes that a broadcast reads, and whose value
+  reduces storage, is stored as one element, as a value with axes is. One
+  without such a reduction, such as an offset, is weighed as any value of one
+  element (D163).
 - **Reason:** (d): `Vega.Loss_scale.step`, whose `finite`, the conjunction
   of `Nx.all (Nx.isfinite g)` over every gradient, selects each update. On
   fudge's RTX 5000 Ada, rune's `Cuda/finite-selects-148-float16` takes
@@ -2896,8 +2878,7 @@ A matrix-vector workgroup's rows were the matrix's own; merged into D89.
 
 An empty argument of a precompiled call reached the kernel graph as its
 scalar, for rune's staged scan, which now replaces it by zeros in the step
-(`Loop`). `Rangeify.no_indexing_calls` follows `schedule/rangeify.py@c22edff`
-`no_indexing_calls`, and such a call fails verification on the expand, as there.
+(`Loop`). Such a call fails verification on the expand, as tinygrad's does.
 
 ## D103. An integer constant is written as the value its type holds
 
@@ -2920,18 +2901,18 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
 
 ## D104. A value read widened from a narrower type is stored narrow
 
-- **tinygrad:** `schedule/rangeify.py@c22edff` (`bufferize_to_store`, which
-  stores a stage's value at its committed dtype).
-- **tolk:** `Ops.widens`, `Rangeify.bufferize_to_store` and
-  `Rangeify.pm_add_buffers`' rule for the index of a narrow store through its
-  widening. rune's `Loop.cut` keeps the same widening in a loop's body
-  (`Ops.widens`), so the loop stores its source narrow, and rune's
-  `Narrow.program` passes a loop the narrow value of a widening it reads.
+- **tinygrad:** `codegen/rangeify.py` `stage_to_store`, which stores a stage's
+  value at its committed dtype.
+- **tolk:** `Ops.widens`, `Indexing.stored_value` and `Rangeify.stage_to_store`,
+  whose state is read through the widening cast. rune's `Loop.cut` keeps the
+  same widening in a loop's body (`Ops.widens`), so the loop stores its source
+  narrow, and rune's `Narrow.program` passes a loop the narrow value of a
+  widening it reads.
 - **Differs:** a stage that is not stored whole, whose value is a cast to a
   wider type that holds every value of its source (`Dtype.can_lossless_cast`,
   `bool` and the weak types excepted), stores the source at its own type, and
-  each index of the buffer widens the value it reads. Where the stage is
-  placed and how it is laid out do not change.
+  each read of the buffer widens the value. Where the stage is placed and how it
+  is laid out do not change.
 - **Reason:** (d): rune widens a product's `bfloat16` operands to `float32`
   before multiplying them (D29), so gpt-oss-20b stored `float32` values of
   `bfloat16`, twice the bytes, which no CUDA tensor core loads. On fudge,
@@ -2999,16 +2980,13 @@ scalar, for rune's staged scan, which now replaces it by zeros in the step
 
 ## D106. A value a reduction reads again at its outputs stays stored
 
-- **tinygrad:** `schedule/rangeify.py@c22edff` (`remove_bufferize`, which
-  inlines a stored value that reads at most three buffers and no reduction
-  reading a buffer, whoever reads it) and `schedule/indexing.py@c22edff`
-  (`run_rangeify`, which stores a value its consumers read at different
-  indices without marking it broadcast).
-- **tolk:** `Rangeify.remove_bufferize`'s `read_by_every_output` and
-  `reread`, with `Rangeify.reduced`, `Rangeify.mark_across` (through
-  `reread_across` and `data_reads`), `Rangeify.read_bytes` and
-  `Rangeify.held_bytes`, and `Indexing.assign_ranges`, which marks such a
-  value `Broadcast` when its consumers broadcast it.
+- **tinygrad:** `codegen/rangeify.py` `count_buffers`, which inlines a stage
+  that reads at most three buffers and reduces none, whoever reads it.
+- **tolk:** `Fusion.stays_stored`'s `read_by_outputs` and `reread`, with
+  `Fusion.reduced`, `Fusion.read_by_every_output`, `Fusion.mark_across`
+  (through `Fusion.reread_across` and `Fusion.data_reads`) and
+  `Fusion.read_bytes`; `Rangeify.count_uses`, which marks such a value
+  `Broadcast` where a broadcast reads it.
 - **Differs:** a stored value that is broadcast and reads more than one
   buffer stays stored when a reduction reads it on its data path (not as
   a load's position or a selection's condition) along a range it sums,
@@ -3537,11 +3515,10 @@ driver signals its own (D146).
 
 ## D137. Consumers of one domain share their loops
 
-- **tinygrad:** `schedule/indexing.py@c22edff` `run_rangeify` (new ranges for
-  every stored value; a node its consumers index apart is stored, and each
-  reduction takes new ranges for the axes it reduces);
-  `schedule/rangeify.py@c22edff` `remove_bufferize` (inlines such a store into
-  each consumer) and `split_store` (one kernel per store); `codegen/__init__.py`
+- **tinygrad:** `codegen/rangeify.py` `count_uses` (stages a value several
+  uses read), `pm_add_ranges` (gives each store and each reduction ranges of its
+  own), `count_buffers` (inlines such a stage into each consumer) and
+  `split_kernel` (one kernel per store); `codegen/__init__.py`
   `merge_reduce_ends`. Upstream calls several outputs per kernel pending:
   `test/runtime/test_assign.py` `TestAssign.test_simple_assignment_multioutput`,
   `TestAssign.test_permuted_reduceop_multioutput_dual_use` and
@@ -3549,74 +3526,64 @@ driver signals its own (D146).
   `test/runtime/test_jit.py` `TestMultioutputJit`, skip; codegen already
   compiles a kernel of one end over a group of stores
   (`test/runtime/test_custom_kernel.py` `flip_contract_kernel`).
-- **tolk:** for stores, `Indexing.region`, `Indexing.views`,
-  `Indexing.waits_over`, `Indexing.share_loops` (its `crossed`),
-  `Indexing.loops_of` and `Indexing.end_shared` (which
-  `Indexing.bufferize_and_index` returns for each store of a group), with
-  `Indexing.data_srcs`, `Indexing.create_bufferize_and_index_based_on_ranges`
-  and `Rangeify.handle_after`, which take a group (`Ops.is_group`) as its
-  stores and no state of a buffer, and `Rangeify.is_noop_after_dep`, which
-  takes a group emptied of its stores as no effect; for reductions,
-  `Indexing.reaches`, `Indexing.reduce_loops` and its use in
-  `Indexing.assign_ranges`; `Codegen.merge_reduce_ends`.
+- **tolk:** for stores, `Loops.join_stores`, through `Loops.joinable`,
+  `Loops.read_alike` and `Loops.ordered`; for reductions,
+  `Loops.share_reductions`; for products a core takes, `Loops.store_reductions`,
+  through `Loops.products` and `Loops.core_product`;
+  `Codegen.merge_reduce_ends`.
 - **Differs:** consumers of one domain take one set of ranges, so a node they
   share is indexed alike and computed once.
 
-  Stores: before ranges are assigned, the stores of the tensor graph that
-  have a loop are grouped. Two join when:
-  - their values have one shape and one device, and they write different
+  Stores: once the graph is simplified and before its stages are decided, the
+  stores that have a loop are grouped. Two join when:
+  - they run over ranges of the same sizes, on one device, and write different
     storage;
+  - they read, through one another, a removable stage both read;
+  - they read each stage they both read at the same elements, so two stored
+    slices of one reduction stay two kernels;
   - neither reads the other or the storage the other writes, through
     anything;
   - neither waits for a write over storage that the other reads in a state
     before it;
-  - the computed nodes each reaches before storage or another stored value
-    share one;
-  - no computed node both read through views (movements) is read through
-    different views, so two stored slices of one reduction stay two kernels;
   - neither reaches a reduction the other does not, since a kernel of two
     reductions can lose the optimisations each would take.
 
   Two groups join only when neither reads the other through the stores of a
   third. A group's stores take one set of loops and end as one end over a
-  group of the stores, which the kernel split makes one kernel. A group whose
-  every store is dropped, as a store of a value into itself is, leaves the
-  empty stack, which waits on nothing and makes no kernel. Outputs that share
-  only loads stay apart; finished calls may still share a launch (D404).
+  group of the stores, which the kernel split makes one kernel. Outputs that
+  share only loads stay apart; finished calls may still share a launch (D404).
 
-  Reductions: a reduction whose output is indexed by the same ranges as an
-  earlier one's in the walk, and that reduces axes of the same sizes, takes
-  that reduction's reduce ranges when no reduction of the group reaches it,
-  through anything. A group of a loop that several reductions close takes a
-  buffer of shared memory for each (D101). Two ranges that reductions close
-  merge in every reduction that closes them or not at all, as tinygrad merges
-  ranges since df93a6cb8. A sum over a range its source does not read drops it
-  (`pm_reduce_unparented`), so it can stop closing its group's ranges.
+  Reductions: of the reductions one stored value computes, one that runs over
+  the same ranges as another and closes ranges of the same sizes closes the same
+  ranges when it reads no reduction of the group, through anything. A group of a
+  loop that several reductions close takes a buffer of shared memory for each
+  (D101). Two ranges that reductions close merge in every reduction that closes
+  them or not at all, as tinygrad merges ranges since df93a6cb8. A sum over a
+  range its source does not read drops it (`pm_reduce_unparented`), so it can
+  stop closing its group's ranges.
 
   Matrix products that a tensor core takes never share a kernel, a group of
-  reductions or not (`Indexing.split_products`, before the stores are
-  grouped). A matrix product is an addition of products, through movements
-  and at most one cast, whose factors each read an axis of the sum's output
-  that the other does not read; a core takes it where one of its device's
-  cores (`Heuristic.cores`, which the engine passes to
-  `Schedule.create_linear_with_vars ~cores`) multiplies both factors into
-  the sum's type (`Tc.takes`, which `Postrange`'s `try_core` asks too) and
-  fits its rows, outputs and block as the heuristic asks before it takes a
-  core (`Heuristic.core_fits_shape`, which `Heuristic.core_fits` reads): a
-  sum of 32 rows or fewer, which the heuristic streams, stays grouped. Each
-  factor is asked as decoded where it converts integer codes into floats,
-  as a Q8_0 matrix's, so a product whose streamed factor is decoded takes a
-  kernel of its own where a core holds its rows (D230). Of
-  two such products a stored value's kernel computes, neither reading the
-  other, the later in the walk is stored: as the first narrowing cast its
-  one consumer reads it through, past casts and the addition of an initial
-  value that computes no reduction, or as itself where there is none. Sums
-  of different lengths are covered, a product another reads is not, and
-  there is no threshold beyond the core's own shape. The stored value is
-  the value the kernel computed: bits equal the fused kernel's at the same
-  optimisations; against main, within the contraction's bound, since a core
-  sums each product in its own order. A device with no core for the
-  products' types, as the host, keeps the grouping above.
+  reductions or not (`Loops.store_reductions`, before the stores are grouped). A
+  matrix product is an addition of products, through at most one cast, whose
+  factors each read a range of the sum's output that the other does not read; a
+  core takes it where one of its device's cores (`Heuristic.cores`, which the
+  engine passes to `Schedule.create_linear_with_vars ~cores`) multiplies both
+  factors into the sum's type (`Tc.takes`, which `Postrange`'s `try_core` asks
+  too) and fits its rows, outputs and block as the heuristic asks before it
+  takes a core (`Heuristic.core_fits_shape`, which `Heuristic.core_fits` reads):
+  a sum of 32 rows or fewer, which the heuristic streams, stays grouped. Each
+  factor is asked as decoded where it converts integer codes into floats, as a
+  Q8_0 matrix's, so a product whose streamed factor is decoded takes a kernel of
+  its own where a core holds its rows (D230). Of two such products a stored
+  value's kernel computes, neither reading the other, the later in the walk is
+  stored: as the first narrowing cast its one consumer reads it through, past
+  casts and the addition of an initial value that computes no reduction, or as
+  itself where there is none. Sums of different lengths are covered, a product
+  another reads is not, and there is no threshold beyond the core's own shape.
+  The stored value is the value the kernel computed: bits equal the fused
+  kernel's at the same optimisations; against main, within the contraction's
+  bound, since a core sums each product in its own order. A device with no core
+  for the products' types, as the host, keeps the grouping above.
 
   Both merge every end, a store's as a reduction's, and give fresh ranges to
   every end that closes a range an earlier end closes, so each range has one
@@ -3628,9 +3595,7 @@ driver signals its own (D146).
   of one, with a first call of 29.7 s against 6.1 s on fudge. Through views,
   (b): rune's fully sharded training (RFC 0005's memory bound), where grouped
   slices were all live at once. The check costs kernel graphs up to 2% more
-  words (tolk's `*/kernel_graph` rows). A group emptied of its stores, (b):
-  `Rune.jit` of `Rune.jvp` of a scan whose step gives back its carry made a
-  kernel of no storage, and on a set of GPUs raised. For reductions, (d):
+  words (tolk's `*/kernel_graph` rows). For reductions, (d):
   rune's reverse mode sums one reduction per broadcasting operation; on
   fudge, rune's `Jit/grad-broadcast-radius-float64-104x104` takes 215 us as
   one loop against 383 us as 28. For products a core takes, (d): `Postrange`'s
@@ -3648,14 +3613,12 @@ driver signals its own (D146).
   `crossed_pairs_kernels`, and the Postrange suite's `where_max_multioutput`,
   `padto_where_multioutput` and `axes` cases. On rune: the
   `compile/special/betainccinv-grad-f32` bench row, and `rune jit › fully
-  sharded` for the views and `rune scan › transformations › derivatives and maps
-  over views are the fold's` for an emptied group (the old rune's `Rune nx.wide
-  › kernels` went with its rewrite). For reductions, the Rangeify suite:
-  `get_kernel_graph › reductions that share a domain` (every test), and its law
-  over generated programs, whose `sum k + max k` and `x - sum k` steps cover
-  reductions that share a loop; its recorded `multireduce_*` and
-  `ugly_reduceop_pairing` kernel graphs; the Indexing suite's recorded
-  `two_consumers` graph; the Postrange suite's `sum_and_max_grouped`,
+  sharded` for the views (the old rune's `Rune nx.wide › kernels` went with its
+  rewrite). For reductions, the Rangeify suite: `get_kernel_graph › reductions
+  that share a domain` (every test), and its law over generated programs, whose
+  `sum k + max k` and `x - sum k` steps cover reductions that share a loop; its
+  recorded `multireduce_*` and `ugly_reduceop_pairing` kernel graphs; its
+  recorded `two_consumers`; the Postrange suite's `sum_and_max_grouped`,
   `ten_shared_sums_group` and `ten_shared_sums_group_unfit` cases, and the
   Codegen suite's `two_grouped_stores_local`. The Codegen suite's `reductions
   that share a range › a range two reductions close at two depths runs as two
@@ -3700,10 +3663,8 @@ driver signals its own (D146).
 ## D139. Construction checks no specification
 
 - **tinygrad:** `uop/ops.py` `UOpMetaClass.__call__` (checks each node against
-  `spec_full` when `SPEC` is above 1, computes its shape above 2), and
-  `schedule/indexing.py@c22edff`'s `Context(SPEC=min(SPEC.value, 2))` around
-  `pm_apply_rangeify`.
-- **tolk:** `Ops.v`, `Setting.spec` and `Indexing.run_rangeify`.
+  `spec_full` when `SPEC` is above 1, computes its shape above 2).
+- **tolk:** `Ops.v` and `Setting.spec`.
 - **Differs:** `Ops.v` checks nothing and computes no shape, whatever `SPEC`.
   `SPEC=0` checks nothing, and any other value checks the graphs passed
   between stages, as `SPEC=1` does in tinygrad. A malformed node is reported
@@ -3718,20 +3679,20 @@ driver signals its own (D146).
 
 ## D140. A call of a loop takes its trip as a scalar argument
 
-- **tinygrad:** `schedule/__init__.py@c22edff` `resolve_linear_call` (binds a
-  nameless scalar parameter only to a variable), `engine/realize.py@c22edff`
-  `get_call_arg_uops` (leaves out every variable) and `get_call_kernel_args`
-  (reads each scalar parameter by name); `codegen/opt/search.py`
-  `beam_search` (each scalar at the middle of its bounds).
-- **tolk:** `Schedule.scalar_argument`, `Schedule.pass_values` and
-  `Schedule.resolve_linear_call`; `Hcq2.get_call_arg_uops` and
-  `Hcq2.get_call_kernel_args`; `Tolk_engine.affine`.
+- **tinygrad:** `codegen/__init__.py` `resolve_linear_call` (passes a call's
+  variables alone in scalar slots), `engine/realize.py` `exec_kernel` (reads
+  each scalar argument by its variable's name, or as a constant);
+  `codegen/opt/search.py` `beam_search` (each scalar at the middle of its
+  bounds).
+- **tolk:** `Schedule.scalar_argument` and `Schedule.pm_resolve_linear_call`;
+  `Hcq2.get_call_arg_uops` and `Hcq2.get_call_kernel_args`;
+  `Tolk_engine.affine`.
 - **Differs:** a precompiled call inside a loop may pass a scalar parameter of
   its body a weak integer expression of the loop's ranges, such as `r`,
   `2r + 1` or `n - 1 - r`, which the schedule keeps as the call's argument,
-  no state. Each kernel of the body that reads the parameter keeps it,
-  unnamed, in a slot past its call's arguments, bounded by its type, and its
-  call passes the expression there: `get_call_kernel_args` reads a nameless
+  no state. Each kernel of the body that reads the parameter takes
+  it, unnamed, in a slot of its own, bounded by its type, and its call passes
+  the expression there: `get_call_kernel_args` reads a nameless
   scalar parameter from its call's slot, and `get_call_arg_uops` leaves out
   every scalar argument, an expression as well as a variable. The value
   reaches the program as any variable's does, converted to the parameter's
@@ -4294,25 +4255,11 @@ rule, its reason and its pins.
   length` and `render › the host adds a sum too long for one expression in
   order`.
 
-## D158. A dead read of a staged value is 0
+## D158. Withdrawn
 
-- **tinygrad:** `schedule/rangeify.py@c22edff` `remove_bufferize` (inlines a
-  stage's value at a read and leaves each range whose index is `Invalid` in
-  place).
-- **tolk:** `Rangeify.remove_bufferize`.
-- **Differs:** a read of a stage that would be inlined, at indices of which
-  one is `Invalid`, is 0, as a load at an `Invalid` index is. tinygrad inlines
-  the stage's value with its own ranges, which no kernel ends, and its
-  specification refuses the free range unless a gate folds it away.
-- **Reason:** (b). rune's compiled Fold (rune's `Lower_index.fold`) of a
-  complex128 `[2; 3; 1]` by `lo [0; 1; 2]`, `interior [0; 1; 0]` and a window
-  of size 2 and step 2 on its last axis, whose every term the crop drops,
-  raised: rune's `a fold wraps integers and holds its float bound` failed.
-- **Pinned by:** the `Rangeify` suite (`test/codegen/rangeify`):
-  `get_kernel_graph › writes what its tensor graph writes › for a hand-built
-  function` (row `a staged value read only in padding, which reads 0 there`);
-  rune's `Lower_index › folds and assemblies › a fold wraps
-  integers and holds its float bound`.
+A read of a stage at an `Invalid` index was 0 where the stage was inlined.
+`Indexing.gated` selects 0 at any invalid index, as tinygrad's `gate_index`
+does.
 
 ## D159. A captured schedule tells the settings it compiles under
 
@@ -4343,16 +4290,13 @@ rule, its reason and its pins.
   edge to every other kernel writing over a state it reads; raises "cycle
   detected in assign graph", and "sibling AFTERs detected in assign graph"
   for two AFTERs over the state each names first);
-  `schedule/rangeify.py@c22edff` `check_buf_states` (raises "cycle detected
-  while indexing" where a kernel reads a storage in two states);
   `test/runtime/test_assign.py::
   TestAssignOrdering::test_war_reader_already_depends_on_write` states the
   raise. A call given one buffer at two arguments, writing one, is ordered
   against no other kernel and races with itself.
 - **tolk:** `Schedule.schedule`, `Schedule.cuts`, `Schedule.copy_call`,
   `Schedule.copy_before_overwrites` and `Schedule.aliases`;
-  `Prepare.sequence`; `Rangeify.stand_in`; `Shape.written_params` and
-  `Shape.custom_kernel`.
+  `Prepare.sequence`; `Shape.written_params` and `Shape.custom_kernel`.
 - **Differs:** one relation orders every kernel of the graph: a call of a
   kernel, of a copy, of a precompiled body or a custom kernel, and a loop of a
   call.
@@ -4436,30 +4380,20 @@ A divisor past its operand's width was read in its operand's type
 
 ## D163. An inlined value computes at most 360 nodes again
 
-- **tinygrad:** `schedule/rangeify.py@c22edff` `remove_bufferize` (inlines a
-  stored value that reads at most three buffers and no reduction reading a
-  buffer, at every position and trip it is read at) and `get_kernel_graph`;
-  `schedule/indexing.py@c22edff` `run_rangeify` (stores a value its consumers
-  index differently, or one a reduction or an elementwise operation reads past a
-  broadcast: the stores `remove_bufferize` weighs).
-- **tolk:** `Rangeify.extent`, `Rangeify.read_ranges` and `Rangeify.read_copies`
-  (the copies a read makes of a stage's value), with `Rangeify.digit_of` (a
-  range read through floor divisions and remainders); `Rangeify.collapses`,
-  `Rangeify.selected` and `Rangeify.collapsed` (a sum that selects one trip,
-  asked only where the answer changes a stage's decision), and
-  `Rangeify.storage` (a stage of no storage read in such a sum), through
-  `Simplify.load_collapse`, which `Simplify.pm_load_collapse` applies;
-  `Rangeify.reads`, `Rangeify.stage_reads`, `Rangeify.reduced`,
-  `Rangeify.stage_copies` and `Rangeify.stage_bounds` (the copies of each
-  stage); `Rangeify.inline_budget`, `Rangeify.copied`, `Rangeify.weight`,
-  `Rangeify.spelled`, `Rangeify.threefry_work` and
-  `Rangeify.transcendental_work`; `Rangeify.inlined`;
-  `copies` in `Rangeify.remove_bufferize` and `Rangeify.does_work`;
-  `Rangeify.destination`, which `Rangeify.pm_remove_bufferize` applies to a
-  store's destination; `Rangeify.pm_cleanups` and `Rangeify.get_kernel_graph`,
-  which counts the reads before the cleanups; across kernels,
-  `Rangeify.store_shared`, `Rangeify.candidates`, `Rangeify.kept`,
-  `Rangeify.computed_nodes`, `Rangeify.union` and `Rangeify.is_kernel`.
+- **tinygrad:** `codegen/rangeify.py` `count_uses` (stages a value several
+  uses or a broadcast read, removable, and drops the stage of a value of no
+  axes), `count_buffers` (keeps a stage whose value reads more than three
+  buffers or reduces one) and `pm_stage_to_store` (computes any other at every
+  position and trip it is read at).
+- **tolk:** `Fusion`: `stays_stored`, through `extent`, `read_ranges`,
+  `read_copies` (the copies a read makes of a stage's value) and `digit_of` (a
+  range read through floor divisions and remainders); `collapses`, `selected`
+  and `collapsed` (a sum that selects one trip, asked only where the answer
+  changes a stage's decision), through `Simplify.load_collapse`, which
+  `Simplify.pm_load_collapse` applies; `on_copies`, `inline_budget`, `weight`,
+  `spelled`, `threefry_work`, `transcendental_work` and `does_work`; for values
+  of one element, `store_scalars`, through `computed_again`. `Rangeify.is_free`
+  and `Rangeify.simplify_read`.
 - **Differs:**
   - **The budget.** A stage whose reads make `c` copies of its value stays
     stored when `n * (c - 1) > 360`, where `n` counts the nodes of its value,
@@ -4482,27 +4416,28 @@ A divisor past its operand's width was read in its operand's type
     most the work, 360 nodes. On a device whose points run at once, an
     expansion (D77) whose reads compute each element at most 64 times counts
     each read once, whatever its trips: that bound weighs its work, and the
-    budget the code its copies at distinct indices add.
+    budget the code its copies at distinct indices add. A stage read at one
+    index, each element at most once, is inlined whatever its value is, as it
+    adds no work and no copy.
   - **What is weighed.** A view of storage, a read whose index computes only
     positions, is inlined at any count, as tinygrad inlines it: stored, it would
     copy storage its readers load in place. Positions are weak integers and
     their comparisons, on no device. An elementwise operation, a reduction or a
     call on a device, a position loaded from storage, or a value of another type
-    computes; so does any value that is not a read, a mask of positions
-    included, and each is weighed. A `THREEFRY`, which code generation spells
-    out after scheduling, is weighed as its spelled form in the nodes and in the
-    work, here and across kernels, a transcendental operation (`EXP2`, `LOG2`,
-    `SIN`, `POW`) as D77's float32 exponential, and a multiply-add as two: the
-    scheduler keeps them whole, and as one node they would hide the most work an
-    inlining copies. The other operations code generation spells out later count
-    once: a floor division's or remainder's correction, a division by a constant
-    spelled as a multiply and a shift, a maximum and a type the target lacks.
-    Each is a small constant factor, they differ by target, and the schedule is
-    made without the renderer's operations (`get_kernel_graph`'s cores carry its
-    tensor cores and whether its points run at once). A stage a store writes
-    through is inlined whatever it costs, past the budget and past tinygrad's
-    own checks too (more than three buffers, a reduction reading one). A user's
-    materialisation is kept, and written as asked.
+    computes; each is weighed. A value of no device that runs no reduction and
+    weighs less than an exponential is computed wherever it is read, as
+    tinygrad, which keeps it weak, computes it: a mask of positions, or a
+    range's. A `THREEFRY`, which code generation spells out after scheduling, is
+    weighed as its spelled form in the nodes and in the work, here and across
+    kernels, a transcendental operation (`EXP2`, `LOG2`, `SIN`, `POW`) as D77's
+    float32 exponential, and a multiply-add as two: the scheduler keeps them
+    whole, and as one node they would hide the most work an inlining copies. The
+    other operations code generation spells out later count once: a floor
+    division's or remainder's correction, a division by a constant spelled as a
+    multiply and a shift, a maximum and a type the target lacks. Each is a small
+    constant factor, they differ by target, and the schedule is made without the
+    renderer's operations (`get_kernel_graph`'s cores carry its tensor cores and
+    whether its points run at once).
   - **Dropped digits.** An output range of constant size that each component of
     the index reading it reads through one chain of floor divisions and
     remainders by positive constants, each dividing the size of what it is
@@ -4537,96 +4472,73 @@ A divisor past its operand's width was read in its operand's type
     values read no storage are seen as those values, simplified as the cleanups
     simplify them. Counting the work after the substitution follows Mullapudi et
     al. 2016, §4.3.
-  - **Positions in a selecting sum.** A read of a stage whose value reads no
-    storage, in a sum the test finds selecting one trip, counts that sum's own
-    trips, as a read in a sum that selects none: stored, it would leave the sum
-    comparing a load with its range, which no kernel computes at one trip. Its
-    reads elsewhere count as before, so such a value past the budget in other
-    reads stays stored, and the sum then runs every trip.
-  - **Across kernels.** A value of no range, which tinygrad's `run_rangeify`
-    never stages, is computed by each kernel that reads it. Once the cleanups
-    have run (no later pass removes a stage), a computed value of no range that
-    `k` kernels compute is staged in one element and read by each when it holds
-    a reduction, whatever its size, on each device where two of them compute it
-    (D512), and otherwise when `(k - 1) n > 360`, `n` its computed nodes. One
-    walk, kernels first, gives each node the kernels its consumers are computed
-    in, a staged value being a kernel of its own; a value is weighed where some
-    consumer is computed in fewer kernels than it, so the values below it move
-    with it. A weak value is never staged, since it takes its readers' widths
-    and has no storage of its own; below it, as below a load several kernels
-    share or a value with ranges, the consumers' fewest kernels pass down, and
-    the value under it is weighed. Its `n` is counted again down to the values
-    kept below it, consumers first, and a value within the budget that holds no
-    reduction down to them is computed in its kernels after all, the values
-    below it counting those kernels too: one decision for all its consumers, as
-    Mullapudi et al. 2016, §4.3. A second walk over the values kept gives each
-    the devices it is staged on. The walks are linear in the nodes for a fixed
-    number of devices: a node's kernels are counted exactly to 362, and two of
-    each device's, and each weighing stops at the `360 / (k - 1) + 1` computed
-    nodes that decide it. A value with ranges is computed in several kernels
-    only through a range they share; it is left as it is, since storing it
-    would hold its extent alive between its kernels (RFC 0005's bound).
+  - **Across kernels.** A value of no range, whose stage tinygrad drops, is
+    computed by each kernel that reads it. Here it is staged in one element and
+    read by each where it holds a reduction, whatever its size, and several
+    kernels read it (D512), and otherwise where the nodes computed again pass
+    360: `(k - 1) n` for the `n` nodes of its value and the `k` kernels that
+    read it, and what those kernels compute again for the values between. One
+    walk, kernels first, decides each value after those that read it: a stored
+    one is a kernel of its own, and one that is not is computed in its readers'
+    kernels, which count for the values it reads. The nodes add up along a chain
+    of readers, so a long chain of scalars, each read by a kernel of its own, is
+    stored once in a while and its kernels stop growing. A weak value is never
+    staged, since it takes its readers' widths and has no storage of its own.
+    The walk is linear in the nodes: a node's kernels are counted exactly to
+    361. A value with ranges is computed in several kernels only through a range
+    they share; it is left as it is, since storing it would hold its extent
+    alive between its kernels (RFC 0005's bound).
   - **The bound.** A program of `N` nodes makes kernels of at most `N` nodes
-    plus 360 for each stage inlined and for each value of no range left in
-    several kernels, the reads the cleanups make aside, and nodes with ranges
-    that several kernels share, which no rule bounds, aside too. D77 and D106
-    weigh the other recomputation inlining makes, across ranges a read's index
-    does not run in, so they stay separate rules.
-  - **Counting.** The reads are counted once, in a walk of the graph the
-    cleanups start from, at each axis of a stage's ranges; a stage's count is
-    the least over its axes, since stages over one range share that axis.
-    Indexing gives each stage a later pass may remove ranges new to it, except
-    on an axis whose size is a range, which that range indexes: a stage with any
-    other range has one of its own, where its reads are counted alone. A stage
-    over such axes alone, as one value of each of a device's lanes, shares them
-    and pools its reads. A read the cleanups make is not counted, and a read
-    through a stack is not one: every stage has a device by then, so no cleanup
-    turns it into a read of the stage.
-- **Reason:** (e), `Rangeify.destination`: kept, a stage a store writes through
-  takes the stores, and the storage holds what it held; 47 stores of one state
-  into the rows of a `[2; 47; 9]` buffer read its view at 47 indices, 368 nodes
-  in all, and wrote a copy of it. (d) the rest. rune's compiled
-  `Nx.associative_scan`, whose prefix circuit reads each level at two or three
-  positions: jera's `scan/tridiagonal-100` compiles cold in 1.25 CPU-s and 34.4
-  M words against 2.08 s and 100.3 M with no budget. norn's nested sampling, a
-  running sum over 100 × 1213 negated logs of uniform draws, took 0.87 s a call
-  inlined against 0.18 s stored; running sums of `2x` in windows of 400, before
-  D194, took 0.59 ms stored against 1.24 ms inlined, and in windows of 16 `2x`
-  is inlined. 360 is placed by the former `GptOss/decode-step-Q8_0-cache-1024`
-  (random weights), whose MXFP4 block scale, 341 nodes past the first copy, runs
-  1.011 times as long stored as inlined, apart (so the bound is at least 341),
-  while jera's `root-newton-kepler-1k/compiled`, 371 nodes, overlaps in one
-  round of high load, so it does not decide, and its median asks for a bound
-  under 371. A `THREEFRY` weighed as one node let rune's log-sum-exp
-  of every second column of a 256 by 256 normal draw compute the draw in each of
-  the sum's kernels in place of storing it once. Dropped digits: counted as
-  copies, they stored every decoded weight a quantised product of many rows
-  reads, and the former `GptOss/prefill-512` (random weights) took 1.18-1.19 s
-  against 0.44-0.45 s. The count is the same on CUDA and AMD; inlined bfloat16
-  rows run slower on nonnormal's R9700 under the heuristic's kernels (64 rows
-  8.2-8.8 ms against 5.0-5.1 stored), where a search over tolk's optimisations
-  finds the inlined kernels faster on both, so the count stands and the codegen
-  owes its sharing (D230); float32 rows, which no core takes on CUDA, streamed
-  (D230) take 4.98-6.68 ms at 64 rows, under the stored decode's 9.6; D89's
-  order by multiply-adds per byte takes the bfloat16 products of an MoE layer at
-  512 tokens to the tensor cores (4.66-4.68 ms a layer). Positions in a
-  selecting sum: a one-hot gather's
-  `arange`, counted at the sum's outer ranges, was stored past `k = 182`, and
-  `Nx_quant.apply_experts` of gpt-oss-20b's gate and up projection at 512 tokens
-  on fudge took 1.49 s, against 26.4-27.6 ms now. Across kernels, (d) too:
-  ymir's `aperture-104/compiled-grad` computes a value of no range of about
-  3,000 nodes in 18 kernels; stored where its copies pass the budget, its cold
-  first call takes 22.7-25.9 CPU-s against 31.8-36.9 s, with the same bits; a
-  chain of scalars each read by a kernel of its own, as rune's chain of outputs
-  reads it, was quadratic in its length and is linear. The row's wall-clock
-  baseline is pending the scheduled re-record. An expansion's reads counted
-  once: D77's reason.
+    plus 360 for each stage inlined, and for each chain of values of no range
+    left in several kernels; nodes with ranges that several kernels share, which
+    no rule bounds, aside. D77 and D106 weigh the other recomputation inlining
+    makes, across ranges a read's index does not run in, so they stay separate
+    rules.
+  - **Counting.** The reads of each stage are counted once, on the graph the
+    decisions start from: a read that inlining another stage makes is not
+    counted.
+- **Reason:** (d). rune's compiled `Nx.associative_scan`, whose prefix circuit
+  reads each level at two or three positions: jera's `scan/tridiagonal-100`
+  compiles cold in 1.25 CPU-s and 34.4 M words against 2.08 s and 100.3 M with
+  no budget. norn's nested sampling, a running sum over 100 × 1213 negated logs
+  of uniform draws, took 0.87 s a call inlined against 0.18 s stored; running
+  sums of `2x` in windows of 400, before D194, took 0.59 ms stored against 1.24
+  ms inlined, and in windows of 16 `2x` is inlined. 360 is placed by the former
+  `GptOss/decode-step-Q8_0-cache-1024` (random weights), whose MXFP4 block
+  scale, 341 nodes past the first copy, runs 1.011 times as long stored as
+  inlined, apart (so the bound is at least 341), while jera's
+  `root-newton-kepler-1k/compiled`, 371 nodes, overlaps in one round of high
+  load, so it does not decide, and its median asks for a bound under 371. A
+  `THREEFRY` weighed as one node let rune's log-sum-exp of every second column
+  of a 256 by 256 normal draw compute the draw in each of the sum's kernels in
+  place of storing it once. Dropped digits: counted as copies, they stored every
+  decoded weight a quantised product of many rows reads, and the former
+  `GptOss/prefill-512` (random weights) took 1.18-1.19 s against 0.44-0.45 s.
+  The count is the same on CUDA and AMD; inlined bfloat16 rows run slower on
+  nonnormal's R9700 under the heuristic's kernels (64 rows 8.2-8.8 ms against
+  5.0-5.1 stored), where a search over tolk's optimisations finds the inlined
+  kernels faster on both, so the count stands and the codegen owes its sharing
+  (D230); float32 rows, which no core takes on CUDA, streamed (D230) take
+  4.98-6.68 ms at 64 rows, under the stored decode's 9.6; D89's order by
+  multiply-adds per byte takes the bfloat16 products of an MoE layer at 512
+  tokens to the tensor cores (4.66-4.68 ms a layer). Values of no device: a
+  one-hot gather's `arange`, stored, leaves the sum comparing a load with its
+  range, which no kernel computes at one trip, and `Nx_quant.apply_experts` of
+  gpt-oss-20b's gate and up projection at 512 tokens on fudge took 1.49 s,
+  against 26.4-27.6 ms. Across kernels, (d) too: ymir's
+  `aperture-104/compiled-grad` computes a value of no range of about 3,000 nodes
+  in 18 kernels; stored where its copies pass the budget, its cold first call
+  takes 22.7-25.9 CPU-s against 31.8-36.9 s, with the same bits; a chain of
+  scalars each read by a kernel of its own, as rune's chain of outputs reads it,
+  was quadratic in its length and is linear. The row's wall-clock baseline is
+  pending the scheduled re-record. An expansion's reads counted once: D77's
+  reason.
 - **Pinned by:** the Rangeify suite's `threefry_work`, and `copies of a stage a
   reduction reads › a draw read at the indices its weight allows is inlined` and
   `› a draw read at one index more is stored`; rune's `rows › a row gathered
   along the first axis keeps its kernels`; the Rangeify suite's kernel goldens
   and their `.tolk`s: across kernels, `scalar_read_by_two` (computed in each),
-  `long_scalar_read_by_two` (stored) and `scalar_chain` (one stored);
+  `long_scalar_read_by_two` (stored) and `scalar_chain` (two stored);
   `read_at_offsets` (stored), `windowed_chain` (stored), `windowed_pair`
   (stored), `windowed_scaled` (inlined), `windowed_scaled_long` (inlined into
   its windows of 16), `read_by_two` (inlined), `long_read_by_two` (stored),
@@ -4649,9 +4561,8 @@ A divisor past its operand's width was read in its operand's type
   into a windowed stage counts in its copies`, `› a value broadcast through a
   reshape is inlined`, `› a value read through padding is inlined`, `› a view of
   storage read past the budget is inlined`, `› a gather at loaded positions read
-  past the budget is stored`, `› a mask of positions read past the budget is
-  stored` and `› stores through a stage of their destination write the
-  destination`; the Launch suite's `create_linear_with_vars › launches › on the
+  past the budget is stored` and `› a mask of positions is computed at each of
+  200 reads`; the Launch suite's `create_linear_with_vars › launches › on the
   host, the stores of one state write each piece's values` and `GPUs › CUDA ›
   the stores of one state write each piece's values`, up to 101 stores on the
   host and 512 on each GPU; `an inlinable stage › is stored when its copies
@@ -4661,8 +4572,7 @@ A divisor past its operand's width was read in its operand's type
   (every case), `› outputs of a symbolic size stay counted at their largest`, `›
   a read of merged outputs decides as one of them split` and `› a digit a
   selection runs in stays counted`; `selections › a read a sum selects decides
-  as one at the selected index`; `Indexing.run_rangeify › gives a removable
-  stage a range no other stage has`; `expansions where points run at once › an
+  as one at the selected index`;  `expansions where points run at once › an
   expansion read at indices past the budget stays stored`, `› … within the
   budget is inlined`, `› an expansion reduced in windows past the budget is
   inlined` and `› on the host, … stays stored`; rune's `Lower_reduce › work › a
@@ -4949,8 +4859,8 @@ and 0.4% of compile instructions, which did not pay for the scan.
 
 ## D170. A kernel's parameters name no device
 
-- **tinygrad:** `schedule/rangeify.py@c22edff` `debuf` gives each kernel
-  parameter its buffer's device, and `codegen/__init__.py` `to_program_key` keys
+- **tinygrad:** `codegen/rangeify.py` `add_arg` gives each kernel parameter
+  its buffer's device, and `codegen/__init__.py` `to_program_key` keys
   a program by `ast.key`, so each device makes its own program of one kernel.
   Copy detection and the check that a kernel spans one device read the kernel's
   parameters (`codegen/__init__.py` `assert_all_same_devices`,
@@ -4958,7 +4868,7 @@ and 0.4% of compile instructions, which did not pay for the scan.
   the call's device, which a call takes from its body (`codegen/compile.py`
   `_get_call_to_compile`), and the search names its parameters' device itself
   (`codegen/opt/search.py` `_try_compile`).
-- **tolk:** `Rangeify.debuf`; `Schedule.is_copy`, `copy_runs`,
+- **tolk:** `Rangeify.storage_param`; `Schedule.is_copy`, `copy_runs`,
   `assert_all_same_devices` and `copy_call`; `Codegen.program_key`
   (`Codegen.params`); `Compile.get_call_to_compile`; `Search.timed_call`;
   `Spec.program`.
@@ -4991,9 +4901,9 @@ and 0.4% of compile instructions, which did not pay for the scan.
 
 A store's check for reading its destination walked only the nodes after the
 destination in the graph's order. The check is gone: a store that reads its
-destination is ordered across kernels by D160's relation and staged within
-its kernel by D198's rules. rune's `devices/dp-step-16` row keeps guarding
-the walk of `Rangeify.fix_store_hazard`.
+destination is ordered across kernels by D160's relation and staged within its
+kernel by `Rangeify.fix_store_hazard`, as tinygrad's is. rune's
+`devices/dp-step-16` row keeps guarding the walk of `Rangeify.fix_store_hazard`.
 
 ## D172. An index of an Invalid value folds after construction
 
@@ -5008,20 +4918,20 @@ the walk of `Rangeify.fix_store_hazard`.
 - **Differs:** an index of a value whose base is `Invalid` is an `Index` node
   until the movement and devectorize rules fold it, where tinygrad folds it to
   an `Invalid` of the index's shape when it builds it. The kernels are the
-  same: the rangeified graphs, schedules and values of a selection no lane
+  same: the kernel graphs, schedules and values of a selection no lane
   takes match tinygrad's.
 - **Reason:** (a): `Ops` builds nodes without shapes, which `Shape` computes
   over `Ops`, so `Ops.index` cannot know the shape of the `Invalid` it would
   return.
-- **Pinned by:** `Tolk.Indexing › run_rangeify › rangeifies each recorded
-  graph as its golden states › select_no_lane_rangeified.golden` and
-  `select_no_lane_rows_rangeified.golden`;
-  `Tolk.Schedule › create_schedule › orders each recorded kernel graph as its
-  golden states › select_no_lane_schedule.golden`,
-  `select_one_lane_schedule.golden`, `select_no_lane_rows_schedule.golden`; and
-  `Tolk_engine › link and run › each recorded program writes what its
-  tensors compute › select_no_lane` and its `select_one_lane` and
-  `select_no_lane_rows` rows, which run the kernels on the host.
+- **Pinned by:** `Tolk.Rangeify › get_kernel_graph › makes each recorded
+  program's kernel graph as its golden states › select_no_lane_kernels.golden`
+  and `select_no_lane_rows_kernels.golden`; `Tolk.Schedule › create_schedule ›
+  orders each recorded kernel graph as its golden states ›
+  select_no_lane_schedule.golden`, `select_one_lane_schedule.golden`,
+  `select_no_lane_rows_schedule.golden`; and `Tolk_engine › link and run › each
+  recorded program writes what its tensors compute › select_no_lane` and its
+  `select_one_lane` and `select_no_lane_rows` rows, which run the kernels on the
+  host.
 
 ## D173. A schedule linked per run makes its arenas at each run
 
@@ -5171,42 +5081,35 @@ its rule, its reason and its pins.
 
 - **tinygrad:** `schedule/__init__.py@c22edff` `create_linear_with_vars` (raises
   "bind mismatch" when a schedule's kernels read one name bound to two values)
-  and `resolve_linear_call` (substitutes a bound variable into its kernels
-  unbound, read by name from the run's `var_vals`); `function.py`
-  `is_implicit_storage`, `pm_ctx` (a traced function captures each variable its
-  body reads as an argument); `schedule/__init__.py@c22edff` `pm_replace_buf`,
-  which passes the schedule's own the same way.
+  and `engine/realize.py` `exec_kernel` (reads each variable a call passes by
+  name, from the run's `var_vals`); `function.py` `is_implicit_storage`,
+  `pm_ctx` (a traced function captures each variable its body reads as an
+  argument); `schedule/__init__.py@c22edff` `pm_replace_buf`, which passes the
+  schedule's own the same way.
 - **tolk:** `Schedule.create_linear_with_vars` (`bound_several`, and its
   `used_vars`, which reads the kernels of loops),
   `Schedule.canonicalize_call_body` and `Schedule.pm_pass_bound`,
-  `Schedule.resolve_linear_call` and `Schedule.pass_values`;
-  `Tolk_engine.var_word`, and `Hcq2.call_value`, through which the grid
-  and split size of `Tolk_engine.launch` read a nameless scalar from its
-  call's slot.
+  `Schedule.pm_resolve_linear_call`; `Tolk_engine.var_word`, and
+  `Hcq2.call_value`, through which the grid and split size of
+  `Tolk_engine.launch` read a nameless scalar from its call's slot.
 - **Differs:**
-  - Where the graph binds variables of one name to several values, a kernel
-    that reads one takes it as a nameless parameter of its range, in a slot
-    past its arguments, and its call passes the bound variable there, as a
-    loop's call passes its trip (D140). The name is not among the schedule's
-    variables, and the engine reads each bound variable apart, so each launch
-    computes with its call's value, unless a run binds the name. A kernel
-    takes such parameters in the order its body reaches them, so kernels that
-    differ in their values alone, or in the order the schedule met those
-    values, are one program. A name bound to one value is read by name, as
-    tinygrad reads it.
+  - A kernel takes each variable it reads as a nameless parameter of its range,
+    as tinygrad's does, and its call passes the bound variable there. The engine
+    reads each bound variable apart: a launch computes with its call's value,
+    unless the run binds the name, where tinygrad reads the run's value alone. A
+    name the graph binds to several values is not among the schedule's
+    variables, so each launch keeps its call's.
   - A call passes the variables its body binds by the same rule
-    (`pm_pass_bound`), where the schedule gives each call's call-local
-    storage its slots: each becomes a nameless parameter of the call in a slot
-    past its arguments, one per value, and the call passes the bound variable
-    there. tinygrad's function does this as it
-    traces a body into a call; tolk takes a call's body as built (`Ops.call`),
-    so the schedule does it, once, for every builder. No body the schedule
-    splits into kernels then binds a name: stores of one kernel (D137) and
-    calls run as one launch (D404) read each value from a slot of their own. A
-    kernel the body calls, such as a custom kernel whose code binds a
-    variable, reads it from the body's slots as the kernels split from the
-    body do (`Schedule.pm_pass_kernel_bound`), which resolving the scope fills
-    (`Schedule.resolve_linear_call`).
+    (`pm_pass_bound`), where the schedule gives each call's call-local storage
+    its slots: each becomes a nameless parameter of the call in a slot past its
+    arguments, one per value, and the call passes the bound variable there.
+    tinygrad's function does this as it traces a body into a call; tolk takes a
+    call's body as built (`Ops.call`), so the schedule does it, once, for every
+    builder. No body the schedule splits into kernels then binds a name: stores
+    of one kernel (D137) and calls run as one launch (D404) read each value from
+    a slot of their own. A kernel the body calls, such as a custom kernel whose
+    code binds a variable, takes it the same way, in a slot past its call's
+    arguments.
   - A name of one value that a loop's kernels read is among the schedule's
     variables, where tinygrad, without loops in a schedule, reads from its
     top-level kernels alone.
@@ -5307,16 +5210,16 @@ nothing. It moves no index now, as tinygrad's `pm_views` moves none.
 
 ## D180. A stored value of no device lives on each device that reads it
 
-- **tinygrad:** `schedule/indexing.py@c22edff` `pm_fix_deviceless` and
-  `run_rangeify`, which place every stage of no device on the sink's device,
-  the first device among its sources.
-- **tolk:** `Indexing.fix_deviceless`.
+- **tinygrad:** `codegen/rangeify.py` `count_uses`, which places every stage
+  of no device on the sink's device, the first device among its sources.
+- **tolk:** `Rangeify.insert_stages`.
 - **Differs:** a stage of no device, an arange or a table computed from
-  constants that rangeify stores, takes the device of the nearest node above
-  it that has one, the device of the kernel that reads it. Read by kernels on
-  several devices, it is one stage per device, each computed there. A stage
-  that no node with a device reads, or that only a store to a disk reads,
-  lives on the sink's device. On a sink of one device the two rules agree.
+  constants that rangeify stores, takes the device of the nearest node above it
+  that has one, the device of the kernel that reads it: so does one a user
+  stages. Read by kernels on several devices, it is one stage per device, each
+  computed there. A stage that no node with a device reads, or that only a store
+  to a disk reads, lives on the sink's device. On a sink of one device the two
+  rules agree.
 - **Reason:** (b): rune's compiled programs over several devices
   (`Compile.lower` of `Pieces.split`) schedule one sink whose kernels each
   compute on one device. A constant table they share (the shifts that unpack
@@ -5906,7 +5809,7 @@ into D183, which holds its rule, its reason and its pins.
   substitutes the index for the range in the value whatever the index
   depends on.
 - **tolk:** `Simplify.pm_reduce_load_collapse`, through
-  `Simplify.load_collapse` and `Rangeify.collapses`.
+  `Simplify.load_collapse` and `Fusion.collapses`.
 - **Differs:** the rule declines an index that depends on the range. Such an
   index, as `b[r]` in `sum over r of (b[r] == r ? x[r] : 0)`, selects any
   number of trips, so the sum is no value at one index, and substituting an
@@ -5914,7 +5817,7 @@ into D183, which holds its rule, its reason and its pins.
   "graph_rewrite stalled" on that program (`(b == Tensor.arange(n)).where(x,
   0).sum()`); tolk raised `Invalid_argument`.
 - **Reason:** (b): rune's lowering of a contraction cut into blocks
-  (`Lower_reduce`), whose sum `Rangeify.collapses` asks about selects by a
+  (`Lower_reduce`), whose sum `Fusion.collapses` asks about selects by a
   stage read at the summed range.
 - **Pinned by:** the Simplify suite: `pm_load_collapse › a sum whose index is
   read at its range adds each trip it selects`; on rune, `Lower_reduce ›
@@ -6174,12 +6077,11 @@ field (D12), and `of_program` and `Tiny_elf.t` went with it.
 
 ## D197. A program key orders commutative index operands by the kernel's ranges
 
-- **tinygrad:** `uop/symbolic.py` `commutative` (orders the two operands of
-  a commutative index operation by `tuplize`, a range's number among it);
-  `schedule/rangeify.py@c22edff` `pm_renumber_range` in `split_store` (renumbers
-  a kernel's ranges from 0 after the symbolic rules ran over the whole graph);
-  `codegen/__init__.py` `to_program_key` (keys a program by its kernel's
-  `ast.key`).
+- **tinygrad:** `uop/symbolic.py` `commutative` (orders the two operands of a
+  commutative index operation by `tuplize`, a range's number among it);
+  `codegen/rangeify.py` `split_kernel` (numbers a kernel's ranges from 0 after
+  the symbolic rules ran over the whole graph); `codegen/__init__.py`
+  `to_program_key` (keys a program by its kernel's `ast.key`).
 - **tolk:** `Codegen.params`, which `Codegen.program_key`,
   `Codegen.to_program` and `Codegen.read` read.
 - **Differs:** codegen orders the operands of each commutative index
@@ -6201,47 +6103,11 @@ field (D12), and `of_program` and `Tiny_elf.t` went with it.
   does`; rune's `Rune.jit over several devices › maps over a cut axis ›
   partials give eager's bits, their programs do not grow`.
 
-## D198. A store that reads its destination is staged only where it reads it elsewhere
+## D198. Withdrawn
 
-- **tinygrad:** `schedule/indexing.py@c22edff` `realize_store_after_src` (stores
-  the value of every store whose value reaches its destination's buffer, for
-  hazards like `TestAssign.test_assign_double_diamond_reduce`).
-- **tolk:** no `realize_store_after_src`; `Rangeify.fix_store_hazard`
-  decides within a kernel, and `Schedule.create_schedule` across kernels
-  (D160).
-- **Differs:** a store whose value reads its destination's storage is not
-  staged for that alone. Within its kernel, whose iterations run in
-  parallel, the value is staged where it reads the destination at another
-  index than it writes (`fix_store_hazard`, as tinygrad); a store into a
-  broadcast, which writes an element on several trips, is refused (D345).
-  A value that reads its destination only at the element it writes, as an
-  optimizer step `p := p - lr * g` or a loop's carry does, loads each
-  element before it stores it, a data dependency of the store: one kernel.
-  Across kernels, another kernel reading the destination's old state runs
-  before the store, or reads a copy where no order does (D160): the double
-  diamond, each store reading through a sum what the other overwrites, is a
-  cycle that one copy breaks.
-- **Reason:** (d). Kernels per step drop with bit-equal values: the norn
-  bench's `nuts/schools/4`, NUTS on eight schools, whose doubling cascade's
-  trip ran 17 kernels and runs 10 (fudge, counted); in tinygrad an Adam
-  step's 13 kernels drop to 7. The optimizer steps are measured on fudge in
-  tinygrad only until vega's Adam row, rune's MLP step row and tolk's
-  `adam_mlp` rows are re-recorded; the wall-clock baselines are pending the
-  scheduled re-record.
-- **Pinned by:** the Rangeify suite (`test/codegen/rangeify`):
-  `get_kernel_graph › stores that read their destination` (`a value that reads
-  its destination at the element written is one kernel`, `› a value of five
-  storages that reads its destination at the element written is one kernel`, `›
-  a value that reads a slice of its destination at the element written is one
-  kernel`, `› a value that reads its destination through a bitcast of one size
-  is one kernel`, `› a value that reads its destination at another element is
-  staged`, `› a value that reduces its destination reads the sums first` and `›
-  a value whose destination another store reads runs after it`), each against
-  the values its tensors write; the Indexing suite's `run_rangeify › stores › a
-  value stored into storage it reads is not stored whole here`; the recorded
-  graphs of the program `assign_double_diamond`; the norn bench's
-  `nuts/schools/4`, tolk's `adam_mlp` rows, vega's Adam row and rune's MLP step
-  row.
+A store that reads its destination was staged only where it reads it elsewhere.
+tinygrad's `fix_store_hazard` decides so too since f47eabed6, which drops
+`realize_store_after_src`. The copy that breaks a cycle across kernels is D160.
 
 ## D199. Withdrawn
 
@@ -6375,7 +6241,7 @@ union, as fast on CUDA, on the host and in compile time.
 - **tolk:** `Heuristic.stream`'s upcast of the reuse ranges,
   `Heuristic.hand_coded_with`'s `core_first` and late stream,
   `Heuristic.padded_within`, `Heuristic.core_fits` and `core_rows` under
-  `~decoded`, and `Indexing.core_product`.
+  `~decoded`, and `Loops.core_product`.
 - **Differs:** on a GPU, a decoded operand (D163) that a stream would read,
   the operand of least reuse, whose `R` outputs along one axis read it at
   one index:
@@ -6540,7 +6406,7 @@ union, as fast on CUDA, on the host and in compile time.
   state of `x` that `y`'s kernel writes.
 - **tolk:** `Shape.symbolic`'s ordering rule; `Ops.is_join`;
   `Prepare.sequence`; `Schedule.value_state`, `Schedule.swap` and the waits
-  of `Schedule.schedule`; `Rangeify.unjoin` and `Rangeify.handle_after`.
+  of `Schedule.schedule`; `Rangeify.unjoin` and `Rangeify.add_argument`.
 - **Differs:** an `AFTER` of global storage stays among an `AFTER`'s
   dependencies. An `AFTER` whose dependencies are all `AFTER`s is a join:
   it names no state of its own and holds the value of the state under it.
@@ -7613,8 +7479,8 @@ rule, its reason and its pins.
   edges, which order a kernel reading a state before the other kernels of
   every `AFTER` over that state but the `AFTER` the read was listed under
   (`if a is u: continue`), and raise "cycle detected in assign graph" where
-  those edges form a cycle. One kernel per store (`schedule/rangeify.py@c22edff`
-  `split_store`) lists each kernel under one `AFTER`, so its stores never
+  those edges form a cycle. One kernel per store (`codegen/rangeify.py`
+  `split_kernel`) lists each kernel under one `AFTER`, so its stores never
   meet the case.
 - **tolk:** `Schedule.schedule`.
 - **Differs:** a kernel reading a state runs before every other kernel of
@@ -7665,32 +7531,11 @@ rule, its reason and its pins.
   interpreter, with and without the heuristic, their indices in the weak
   integer or `Int32`.
 
-## D332. A call's arguments lose their indices once ranges are applied
+## D332. Withdrawn
 
-- **tinygrad:** `schedule/rangeify.py@c22edff` `no_indexing_calls`, applied at
-  `get_kernel_graph`, after `pm_limit_bufs` has staged values: `stage` and
-  `fix_store_hazard` index a stage by `s.ranges`.
-- **tolk:** `Rangeify.get_kernel_graph`, which applies
-  `pm_no_indexing_calls` right after `Indexing.run_rangeify` too.
-- **Differs:** a movement of storage that a call takes and another kernel
-  reads is one node, which applying ranges indexes by that kernel's ranges,
-  for the call too. Until the call drops the index, those ranges are among
-  the ranges of every value that reads the call's results, so a store that
-  reads its destination at another index stages its value over ranges no
-  kernel ends, and tinygrad's kernel-graph check refuses the graph. tolk
-  drops the index before any pass reads the ranges. The rule drops indices
-  alone: a shrink that is the storage's leading elements is the storage from
-  `Prepare.call_storage` on.
-- **Reason:** (b): norn's `evidence › a conjugate normal`, a jit of a vmap
-  of SMC, which stores a value gathered from its destination beside a
-  loop's call whose argument another kernel reads, failed the check and
-  raised.
-- **Pinned by:** `Tolk.Rangeify › get_kernel_graph › makes each recorded
-  program's kernel graph as its golden states ›
-  assign_flipped_beside_call_1_kernels.golden` and the rows for
-  `assign_flipped_beside_call_1` of `› kernels`, `› storage it makes`, `›
-  calls` and `› arguments`; norn's `Norn.Smc › evidence › a
-  conjugate normal`.
+A call's arguments lost their indices right after ranges were applied.
+tinygrad's `pm_add_ranges` gives a call's arguments no ranges since f47eabed6,
+nor does `Rangeify.add_ranges`.
 
 ## D333. A weak range is its builder's promise, refused where a store breaks it
 
@@ -8125,8 +7970,7 @@ C's undefined behaviour.
   expand included); `codegen/opt/postrange.py` `convert_weak_to_global`
   (makes the store's rows threads).
 - **tolk:** `Prepare.prepare_rangeify` (`refuse_broadcast_store`, among its
-  earliest rewrites, after inline calls are inlined); no
-  `fix_repeated_store` in `Rangeify`.
+  earliest rewrites, after inline calls are inlined).
 - **Differs:** preparing a tensor graph raises `Invalid_argument` where a
   store's destination is an `Op.Expand` that stretches an axis of one
   element to more, or a movement, index, bitcast or `Op.After` of one,
@@ -8138,8 +7982,7 @@ C's undefined behaviour.
   too; an expand that only adds axes of one, or empties one, is no
   broadcast. tinygrad stores through it: the kernel of
   `row.reshape(1, 4).expand(4, 4).assign(y)` loops over `y`'s rows into
-  `row`. So `fix_repeated_store`, which staged such a store's value where
-  it read its destination, has no store left to stage, and goes.
+  `row`.
 - **Reason:** (e): at the pinned commit that kernel keeps `y`'s last row
   on the host, where its rows run in turn; on a GPU its rows become
   threads, which race for each cell. No raven library stores through a
@@ -8191,26 +8034,23 @@ into D342, which holds its rule, its reason and its pins.
 
 ## D350. A call compiled on its own writes through storage or is refused
 
-- **tinygrad:** `schedule/indexing.py@c22edff` (`ALWAYS_CONTIGUOUS`: the
-  defines, `AFTER`, `CONST`, `MSELECT`, `MSTACK`, `LOAD` and `CALL`) and
-  `realize_custom_kernel_srcs` (which stores whole each other argument of a
-  kernel's call after its reshapes, a written one included, and matches no
-  lowered precompiled body); `uop/ops.py` (`UOp.custom_kernel`, whose results
-  are each argument ordered after the call); `uop/ops.py` (`call_with_outputs`,
-  which makes a precompiled call's arguments contiguous);
-  `schedule/rangeify.py@c22edff` `pm_no_views` (strips every view of storage);
+- **tinygrad:** `codegen/rangeify.py` `count_uses` (stores whole each argument
+  of a kernel's call that is neither storage, a state of it, a variable nor a
+  constant, a written one included, and matches no lowered precompiled body)
+  and `pm_split_kernels` (strips every movement of storage); `uop/ops.py`
+  (`UOp.custom_kernel`, whose results are each argument ordered after the call;
+  `call_with_outputs`, which makes a precompiled call's arguments contiguous);
   `uop/spec.py` `spec_kernel_graph` (no shrink).
 - **tolk:** `Prepare.prepare_rangeify` (`call_storage`, among its earliest
   rewrites, which makes a run through any movements one shrink, or the storage
-  where the run is its leading elements);
-  `Indexing.realize_custom_kernel_srcs`, for a precompiled call's lowered
-  body too; `Shape.run_of_storage`; `Rangeify.pm_no_views` and
-  `Schedule.scheduled`, which keep a run as the call's argument;
-  `Spec.tensor`, which leaves a call's arguments to it, and
-  `Spec.kernel_graph`, which accepts the run, its bounds constants or
-  variables outside loops.
+  where the run is its leading elements); `Rangeify.stored_arguments`, through
+  `Rangeify.passed`, for a precompiled call's lowered body too;
+  `Shape.run_of_storage`; `Rangeify.pm_split_kernels` and `Schedule.scheduled`,
+  which keep a run as the call's argument; `Spec.tensor`, which leaves a call's
+  arguments to it, and `Spec.kernel_graph`, which accepts the run, its bounds
+  constants or variables outside loops.
 - **Differs:** for a call compiled on its own, a kernel given as code or a
-  precompiled call, indexing passes storage, a state of it, a call's
+  precompiled call, scheduling passes storage, a state of it, a call's
   result, a load, a scalar of a precompiled call and a run of storage (a
   shrink of storage, or of a state of it, whose elements are a run, on each
   trip where loops move it along), wherever the run starts, as they are,
@@ -8531,7 +8371,7 @@ reason and its pins.
 
 ## D404. Calls that interfere with no other run as one launch of bodies
 
-- **tinygrad:** `schedule/rangeify.py@c22edff` (`split_store`, one kernel per
+- **tinygrad:** `codegen/rangeify.py` (`split_kernel`, one kernel per
   store or end), `codegen/__init__.py` (`create_schedule`, one call per kernel
   of the kernel graph); `sched_batches` (`codegen/hcq2.py`) only batches
   consecutive calls of a device into a queue program, D146's form. Kernels of several outputs were deleted upstream in
@@ -8806,7 +8646,7 @@ reason and its pins.
   write land in listed order (D427), and two stores of one state that may
   overlap are never given a launch on the mark's say-so; stores that break a
   mark's promise give undefined values, as `Ops.after_disjoint` states. The
-  mark keeps through `Rangeify.bufferize_to_store`, every other rewrite
+  mark keeps through `Rangeify.get_kernel_graph`, every other rewrite
   keeps it as a node's argument, and the disk cache's codec holds both the
   mark and the tag.
 - **Reason:** (d) of D404 and rune's own proof. A concatenation along a later
@@ -8898,7 +8738,7 @@ reason and its pins.
   one reads what the other left (D474). A cut reads a copy of the view's own
   run; the per-trip copy of a loop is for a state the loop itself writes.
   Regions stay in the launch scan; ordering is over whole states.
-  `Indexing.joinable` keeps its base check: a kernel's slice now reaches the
+  `Loops.joinable` compares storages: a kernel's slice now reaches the
   storage through the link, so a window store and a reader of a later state
   that share a value split into one more kernel, values equal.
 - **Reason:** (e): `x[1:6] = 7` beside `y[:5] = x[1:6]` read 7 in `y`: the
@@ -8919,7 +8759,7 @@ reason and its pins.
   `AFTER` are kernels in no order, and stores that overlap land in whichever
   order the kernels run.
 - **tolk:** `Prepare.sequence`, `Schedule.schedule` and `Schedule.cuts`,
-  `Indexing.share_loops`.
+  `Loops.join_stores`.
 - **Differs:** an unmarked `AFTER` lists its effects in the order they land,
   the first over the state the `AFTER` names, an effect listed twice at its
   first place, each reading the states the graph names, older states as they
@@ -8928,7 +8768,7 @@ reason and its pins.
   each kernel runs after the one listed before it; a store past the first
   that reads a state an earlier one overwrites reads it through a copy, made
   where those orders form a cycle (D160). Stores that share their loops
-  (`Indexing.share_loops`) keep the listing. A call or loop loading through
+  (`Loops.join_stores`) keep the listing. A call or loop loading through
   an argument it stores through loads what the kernels listed before it left
   there: load and store are one parameter, which no copy can part.
 - **Reason:** (e): overlapping stores of one `AFTER` landed in an unspecified
@@ -8948,7 +8788,7 @@ reason and its pins.
   `schedule/__init__.py@c22edff` (`pm_replace_buf`) lifts a view for a copy or a
   store only.
 - **tolk:** `Prepare.trip_reads`, `Schedule.copy_start`,
-  `Prepare.reads_off_start`, `Indexing.realize_custom_kernel_srcs`,
+  `Prepare.reads_off_start`, `Rangeify.stored_arguments`,
   `Shape.reads_storage_written`, `Spec.args_fit`.
 - **Differs:** a contiguous run at a constant offset that a loop's call only
   reads, of the state the call writes through another argument, is a value
@@ -9152,55 +8992,32 @@ a view names its storage again (D426).
   entry is made anew, and replaced ›` truncated, holding no graph, of another
   value and whose lengths wrap.
 
-## D465. A stage a call reads is no destination of a store
+## D465. A store's destination is read through no stage
 
-- **tinygrad:** `schedule/rangeify.py@c22edff` (`pm_remove_bufferize`): a store
-  through a view of a stage of `removable=False` writes the stage, a stage a
-  user materialises and one a custom kernel's argument makes alike.
-- **tolk:** `Ops.keep` (`Argument`), `Indexing.bufferize_and_index`,
-  `Rangeify.destination`.
-- **Differs:** a stage made because a custom kernel reads a view is
-  `Argument`: kept whole, as `Whole`, but a store through the same node of the
-  view writes the storage, the stage's own index inlined. A stage the user
-  materialises stays `Whole` and is written as asked. `Ops.repr` prints both
-  as `removable=False`, as tinygrad does; `Ops.key` (D12) and the serialized
-  graph, which writes `argument=True` after tinygrad's fields, tell them apart,
-  so a graph a user builds with an `Argument` stage keys apart from one with a
-  `Whole` stage and reads back as itself.
-- **Reason:** (e): `b1 = after b [store v (v + 2)]` beside a call reading the
-  same node `v` as its argument lost the store: the store's target was the
-  stage that holds the read, and `b` kept its old elements, a silent wrong
-  value. The call still reads `v` as it was, through the stage.
-- **Pinned by:** `Tolk.Launch › create_schedule › states › a store through a
-  run a call reads lands`, `› a store through a reshape of a run a call reads
-  lands`, `› a loop reading a run of the state under a store through it keeps
-  the store`; `Tolk.Graph › of_string › a graph of any argument reads back as
-  itself`; `Tolk.Ops › key › tells apart arguments a repr prints alike`;
-  `Tolk.Indexing › run_rangeify › rangeifies each recorded graph as its golden
-  states › custom_kernel_rangeified.golden`, whose `.tolk` writes the stage
-  `argument=True`.
+- **tinygrad:** `codegen/rangeify.py` `count_uses` and `pm_insert_stages`, which
+  stage the sources of a store's destination as any other value's.
+- **tolk:** `Rangeify.insert_stages`, through its `destination`.
+- **Differs:** a store's destination is rebuilt down to its storage, through
+  movements, indices, bitcasts and states, with no stage on the way, whatever
+  else reads the views it goes through. What its indices and states read may be
+  staged. tinygrad stages such a view where a kernel given as code takes it as
+  an argument, or where several values read it, and inlines the second kind
+  unless it reads more than three buffers or reduces one.
+- **Reason:** (e): a store through a reshape of a view that a call reads, or of
+  a view at three variables that its value reads too, wrote the stage's storage,
+  and its destination kept its old elements.
+- **Pinned by:** the Launch suite's `create_schedule › states › a store through a
+  reshape of a column a call reads lands`; the Rangeify suite's
+  `get_kernel_graph › stores that read their destination › a store through a
+  reshape of a view at variables writes the view`, and the hand-built `a loaded
+  row updated by a product of it` of `writes what its tensor graph writes`.
 
-## D434. A scalar value has no axis of its consumers, and stores join over what they write
+## D434. Withdrawn
 
-- **tinygrad:** `schedule/indexing.py@c22edff` (`run_rangeify`): the ranges of a
-  value's consumers are its ranges, also for a store or a cast of a scalar,
-  which broadcasts it: consumers at other ranges realize the scalar, and the
-  stage of a shape `()` value is indexed by them, an index of a constant no pass
-  folds. Stores are not joined over shared values there (D-numbers of tolk's
-  `Indexing.share_loops`).
-- **tolk:** `Indexing.assign_ranges` (a scalar's consumer ranges),
-  `Indexing.joinable`.
-- **Differs:** a scalar value takes no ranges from a consumer that is no
-  broadcast of it. Two stores of one value join only over storage of one
-  shape, the shape stored into; a scalar value stored into two sizes stays two
-  kernels.
-- **Reason:** (e): one constant stored through bitcasts at two states of a
-  buffer reached the renderer as an index of the constant, `(1092616192)[i]`,
-  a Clang error on a valid graph. Keeping the value unstaged then joined its
-  stores across the two sizes, one store writing a fraction of its storage.
-- **Pinned by:** `Tolk.Launch › create_schedule › states › one constant stored
-  at two states through bitcasts`, `› one value stored whole into storages of
-  other sizes`.
+A scalar value took no ranges from a consumer that broadcasts it.
+`Rangeify.broadcast_index` gives a scalar source no index, as tinygrad's
+`broadcast_ranges` does. That two stores join only over ranges of the same sizes
+is D137's.
 
 ## D435. Withdrawn
 
@@ -9241,7 +9058,7 @@ one reads what the other left, and then they form a chain (D474).
 
 - **tinygrad:** tinygrad renders no loop of a call; a precompiled function
   copies its arguments once (`uop/ops.py`, `call_with_outputs`).
-- **tolk:** `Prepare.trip_reads`, `Indexing.realize_custom_kernel_srcs`.
+- **tolk:** `Prepare.trip_reads`, `Rangeify.stored_arguments`.
 - **Differs:** an argument of a loop's call the call only reads, reading the
   state its write is over, that the call cannot take as it is (a run, a flip, a
   strided or reshaped view, a value computed from one or more reads) is
@@ -9563,20 +9380,16 @@ D466.
 
 ## D472. A large reduction another reduces over is stored
 
-- **tinygrad:** `schedule/indexing.py@c22edff` (`run_rangeify`: a reduction is
-  stored where a broadcast ends its ranges, "fusion decision: REDUCE before
-  the broadcast", or where its readers index it differently; otherwise it
-  takes its single reader's ranges, those of a reduction that reads it
-  included).
-- **tolk:** `Indexing.assign_ranges`, `Indexing.nested` and
-  `Indexing.long`.
+- **tinygrad:** `codegen/rangeify.py` `count_uses`, which stages a reduction
+  that several uses or a broadcast read; one another reduction alone reads runs
+  inside its loop.
+- **tolk:** `Loops.store_reductions`, through `Loops.nested`.
 - **Differs:** a reduction of at least `2^21` terms (`nested_terms`, its
-  operand's elements, a symbolic size at its largest) and of more than 32
-  terms an element (`inline_terms`), whose readers index it by a range
-  that a reduction reduces, is stored with ranges of its own, where tinygrad
-  runs its terms inside the reading reduction's loop. The host is not told
-  apart, since that would take the target into rangeify, which names devices
-  without kinds.
+  operand's elements, a symbolic size at its largest) and of more than 32 terms
+  an element (`inline_terms`), which runs inside a range that another reduction
+  closes, is stored with ranges of its own, where tinygrad runs its terms inside
+  the reading reduction's loop. The host is not told apart, since that would
+  take the target into rangeify, which names devices without kinds.
 - **Reason:** (d): the inlined reduction runs a loop inside one that no
   thread split, tile or tensor core takes. On fudge's RTX 5000 Ada, rune's
   `Cuda/sum-of-contraction-4096x512x4096` takes 46.8 ms inlined and 1.0
@@ -9721,11 +9534,11 @@ D466.
 
 ## D475. A value ordered after effects is the value
 
-- **tinygrad:** `schedule/rangeify.py@c22edff` (`handle_after`), which raises
-  "kernel boundary requires storage" at an `AFTER` of a value held by no
-  storage; `test/runtime/test_schedule.py::TestSchedule::test_value_order_dependency_requires_storage`.
+- **tinygrad:** `uop/spec.py` `spec_kernel_graph`, which refuses an `AFTER` of a
+  value held by no storage;
+  `test/runtime/test_schedule.py::TestSchedule::test_value_order_dependency_requires_storage`.
 - **tolk:** `Prepare.sequence`, which replaces such an `After` by its value
-  before `Rangeify.handle_after`, whose refusal a sequenced graph does not
+  before `Rangeify.add_argument`, whose refusal a sequenced graph does not
   reach; `Ops.after`.
 - **Differs:** an `After` whose first source is no storage nor a state of
   it names no state: it holds that value, and the effects it lists run where
@@ -9817,35 +9630,30 @@ D466.
 
 ## D478. An output that stores a stage whole holds it
 
-- **tinygrad:** `schedule/rangeify.py@c22edff` (`bufferize_to_store`, which
-  gives every stage storage of its own, `UOp.alloc`); `codegen/prepare.py`
+- **tinygrad:** `codegen/rangeify.py` `stage_to_store`, which gives every stage
+  storage of its own (`UOp.alloc`); `codegen/prepare.py`
   (`forward_call_outputs`, which makes an output the storage of a `STAGE` stored
   into it, and of no other value). tinygrad's own outputs never meet this, since
   `Tensor.linear_with_vars` makes every reader of a realized tensor read its
   storage; an assign of a value another reader stores apart copies it:
   `out.assign(c)` of a contraction `c` realized with `c.sum()` is 4 kernels, `c`
   realized with its sum 3.
-- **tolk:** `Rangeify.buffers`, `Rangeify.bufferize_to_store`, the
-  store rule of `Rangeify.pm_add_buffers` and `Rangeify.name_held`.
-- **Differs:** a stage rangeify makes that an item of the graph,
-  `AFTER(b, STORE(b, s))`, stores whole into `b`, in the stage's order, at its type and device, is
-  stored into `b` where `b` is storage that nothing else in the graph reads
-  or writes, its state after the store included, that the stage's value
-  does not read, and where another item reads the stage; the store, then a
-  copy of `b` into itself, is dropped, and the item names the state the
-  stage's store leaves in `b`. A stage the store alone reads, as a
-  maximum of a broadcast sum is once the maximum folds to the sum, keeps its
-  own storage: dropped with its only reader, its store would be lost. A
-  stage stored narrower than its readers read it (`Ops.widens`) keeps
-  its storage. Where tinygrad stores the stage apart and copies it into
-  `b`, tolk writes `b` once. tinygrad's own fix, every reader of a returned
-  value reading its output, belongs to rune's lowering, where it would make
-  a reader of a cheap value read the whole output and wait for the output's
-  kernel; the rule acts only where rangeify stores the value anyway. A stage
-  the graph holds before rangeify, `Ops.contiguous`'s, has call-local storage
-  of its own from the earliest rewrites (`Prepare.stage_to_anon_store`), and
-  the rule never sees it: rune's lowering computes such a
-  stage into the output that returns it, as tinygrad's frontend does.
+- **tolk:** `Rangeify.hold_stages`, through `Rangeify.held_stage`.
+- **Differs:** a stage that an item of the graph, `AFTER(b, STORE(b, s))`,
+  stores whole into `b`, in the stage's order, at its type and device, is stored
+  into `b` where `b` is storage that nothing else in the graph reads or writes,
+  its state after the store included, that the stage's value does not read, and
+  where another item reads the stage; the store, then a copy of `b` into itself,
+  is dropped, and the item names the state the stage's store leaves in `b`. A
+  stage the store alone reads, as a maximum of a broadcast sum is once the
+  maximum folds to the sum, keeps its own storage: dropped with its only reader,
+  its store would be lost. A stage stored narrower than its readers read it
+  (`Ops.widens`) keeps its storage. Where tinygrad stores the stage apart and
+  copies it into `b`, tolk writes `b` once. tinygrad's own fix, every reader of
+  a returned value reading its output, belongs to rune's lowering, where it
+  would make a reader of a cheap value read the whole output and wait for the
+  output's kernel; the rule acts only where rangeify stores the value anyway.  A
+  stage the graph holds before rangeify, `Ops.contiguous`'s, is one such stage.
 - **Reason:** (d): rune hands tolk each output as such a store into fresh
   storage, and its readers read the value, so a returned value that another
   reader needs stored was copied whole into its output. On fudge's RTX 5000
@@ -9974,32 +9782,29 @@ D466.
 
 ## D481. A stage the buffer limit kept is inlined into readers stored as they are
 
-- **tinygrad:** `schedule/rangeify.py@c22edff` (`remove_bufferize`, which keeps
-  a stored value whose value reads more than three buffers, whoever reads
-  it), and `get_kernel_graph`, which decides each read of a stage once its
-  producers are decided and before its consumers are.
-- **tolk:** `Rangeify.remove_bufferize`'s `limited`, with
-  `Rangeify.stored_readers` (whether every read of a stage is computed in a
-  value stored as it is), and the `cover` of
-  `Rangeify.read_copies`' `share`, summed per axis in `Rangeify.stage_reads`.
-- **Differs:** a `Removable` stage whose value reads more than three
-  buffers is inlined, the other tests of `remove_bufferize` applying, when
-  every read of it is computed in a value stored as it is (a store, the
-  sink, a stage kept `Whole` or `Argument`) and its reads compute each of
-  its elements at most once in all. A read's cover is the unfloored count
-  `read_copies` computes, the elements its index runs over by the stage's,
-  `0.5` for a read of half of them, and infinite where a reduction runs the
-  read. Inlined there, the value loads no buffer more often than storing it
-  does, and no decision is left that its buffers could change: a reader
-  that is a stage still to decide could be pushed past the limit by them
-  and stored in its place, once for each reader, as `Nx_wide.sum`'s chunks
-  would be. A `Broadcast` stage stays kept, since it is computed again along
-  the ranges its index does not count, and the limit is the only bound on
-  that (a 4-buffer value broadcast along 4096 rows took 11.3 ms on the host
-  inlined, 0.64 stored); so does a value read in a reduction, which would
-  move its work into the reduction (a sum of two halves of a 4-buffer value
-  over 4096 rows of 64 took 20.4 us on CUDA inlined, 13.4 stored).
-  The decision stays in tinygrad's one pass and its order.
+- **tinygrad:** `codegen/rangeify.py` `count_buffers`, which keeps a stage whose
+  value reads more than three buffers, whoever reads it, once its producers are
+  decided.
+- **tolk:** `Fusion.stays_stored`'s `limited`, with `Fusion.stored_readers`
+  (whether every read of a stage is computed in a value stored as it is), and
+  the `cover` of `Fusion.read_copies`' `share`, summed by `Fusion.cover`.
+- **Differs:** a `Removable` stage whose value reads more than three buffers is
+  inlined, the other tests of `stays_stored` applying, when every read of it is
+  computed in a value stored as it is (a store, the sink, a stage kept `Whole`)
+  and its reads compute each of its elements at most once in all. A read's cover
+  is the unfloored count `read_copies` computes, the elements its index runs
+  over by the stage's, `0.5` for a read of half of them, and infinite where a
+  reduction runs the read. Inlined there, the value loads no buffer more often
+  than storing it does, and no decision is left that its buffers could change: a
+  reader that is a stage still to decide could be pushed past the limit by them
+  and stored in its place, once for each reader, as `Nx_wide.sum`'s chunks would
+  be. A `Broadcast` stage stays kept, since it is computed again along the
+  ranges its index does not count, and the limit is the only bound on that (a
+  4-buffer value broadcast along 4096 rows took 11.3 ms on the host inlined,
+  0.64 stored); so does a value read in a reduction, which would move its work
+  into the reduction (a sum of two halves of a 4-buffer value over 4096 rows of
+  64 took 20.4 us on CUDA inlined, 13.4 stored). The decision stays in
+  tinygrad's order.
 - **Reason:** (d), to re-measure on fudge. gpt-oss-20b's prefill MoE block
   on CUDA stored gate_up's bias add, `Y[slot[r]] + bias[ids[r]]`, as a
   scatter of its own; inlined into its store, the block takes one kernel
@@ -10527,11 +10332,10 @@ D466.
 ## D496. A where rebuilt on an Invalid branch keeps its committed type
 
 - **tinygrad:** `uop/ops.py` `RewriteContext.unified_rewrite` (a node whose
-  sources were rewritten is rebuilt as `UOp(op, new_src, arg)`, its type
-  derived again), with `uop/symbolic.py` `pm_data_invalid` (a where of an
-  Invalid condition is Invalid) and `schedule/indexing.py@c22edff`
-  `convert_pad_to_where_to_keep_behavior_local` (a pad's zero is a weak
-  constant).
+  sources were rewritten is rebuilt as `UOp(op, new_src, arg)`, its type derived
+  again), with `uop/symbolic.py` `pm_data_invalid` (a where of an Invalid
+  condition is Invalid) and `codegen/rangeify.py` `gate_index` (a pad's zero is
+  a weak constant).
 - **tolk:** `Ops.graph_rewrite`, through `kept_where_type`.
 - **Differs:** a where whose type is committed and whose rebuild on its
   rewritten sources derives a weak type commits its weak constant branches
@@ -11068,13 +10872,10 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 ## D510. A value read in parts through maps is stored mapped
 
-- **tinygrad:** `schedule/indexing.py@c22edff` (`run_rangeify`, which stores a
-  value its consumers read at different indices as it is) and
-  `schedule/rangeify.py@c22edff` (`remove_bufferize`, which inlines each part's
-  map into the part's reader).
-- **tolk:** `Rangeify.store_mapped`, the first step of
-  `Rangeify.get_kernel_graph`, through `mapped_parts`, `part`, `widened`
-  and `mapped_value`.
+- **tinygrad:** `codegen/rangeify.py` `count_uses` (stages a value several uses
+  read as it is) and `pm_stage_to_store` (computes each part's map in the part's
+  reader).
+- **tolk:** `Mapped.store`, the first step of `Rangeify.get_kernel_graph`.
 - **Differs:** a value `d` that runs a reduction, every reader of which is
   a box of it of integer bounds, the boxes pairwise disjoint, at least one
   read through a map of it alone, is stored as `where in_1 (f_1 d) (where
@@ -11112,24 +10913,21 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 ## D511. A row's reductions are computed in the kernel that reads them
 
-- **tinygrad:** `schedule/rangeify.py@c22edff` (`remove_bufferize`, which keeps
-  every buffer whose value holds a reduce reaching a `PARAM`, `BUFFERIZE`
-  or `AFTER`, so a reduction of storage is always stored),
-  `codegen/opt/heuristic.py` (`hand_coded_optimizations`, no row rule),
-  `codegen/opt/postrange.py` (`apply_opts`, no kernel the search skips)
-  and `codegen/simplify.py` (`pm_split_ranges`, which splits a range only
-  on a remainder). `test/runtime/test_softmax_fusion.py` skips
-  `test_fuse_norm`, `test_fuse_argmax`, `test_fuse_softmax`,
-  `test_fuse_softmax_dtype` and `test_auto_softmax`, "needs RANGEIFY>1",
-  at the pin and at `79af1ca`; its single-kernel softmax target computes
-  the row again at each output, under NOOPT.
-- **tolk:** `Heuristic.row`, the one layout function, `Rangeify`'s
-  `inline_rows` and `readers`, called in `Rangeify.get_kernel_graph`
-  after the stages' cleanups, which then run again, the mark
-  `Ops.kernel_info.row`,
-  `Heuristic.lay_row`, first among `Heuristic.hand_coded_optimizations`'
-  rules, `Postrange.apply_opts`, `Simplify.pm_split_row_ranges` and the
-  setting `ROWS` (`Setting.rows`).
+- **tinygrad:** `codegen/rangeify.py` (`count_buffers`, which keeps every stage
+  whose value reduces a buffer), `codegen/opt/heuristic.py`
+  (`hand_coded_optimizations`, no row rule), `codegen/opt/postrange.py`
+  (`apply_opts`, no kernel the search skips) and `codegen/simplify.py`
+  (`pm_split_ranges`, which splits a range only on a remainder).
+  `test/runtime/test_softmax_fusion.py` skips `test_fuse_norm`,
+  `test_fuse_argmax`, `test_fuse_softmax`, `test_fuse_softmax_dtype` and
+  `test_auto_softmax`, "needs RANGEIFY>1", at the pin and at `79af1ca`; its
+  single-kernel softmax target computes the row again at each output, under
+  NOOPT.
+- **tolk:** `Heuristic.row`, the one layout function; `Rows.inline`, called in
+  `Rangeify.get_kernel_graph` once the stages are decided, which then are again;
+  the mark `Ops.kernel_info.row`, `Heuristic.lay_row`, first among
+  `Heuristic.hand_coded_optimizations`' rules, `Postrange.apply_opts`,
+  `Simplify.pm_split_row_ranges` and the setting `ROWS` (`Setting.rows`).
 - **Differs:** a stage on a device whose kernels run their points at once,
   that holds a reduction and is used only by reads, is computed where it
   is read when each kernel reading it, with it computed in place, is a row
@@ -11195,14 +10993,10 @@ follows it, a shrink of several axes included, which neither proves per axis.
 
 ## D512. A reduction several kernels read is computed once
 
-- **tinygrad:** `schedule/indexing.py@c22edff` `run_rangeify` (stores a value
-  its consumers index differently: a value of no range has no index, so each
-  kernel that reads it computes it) and `codegen/rangeify.py`
-  `get_kernel_graph`.
-- **tolk:** `Rangeify.stored`, `Rangeify.candidates`, `Rangeify.kept` and
-  `Rangeify.holds_reduce` in `Rangeify.store_shared`, which applies
-  `Indexing.fix_deviceless` to the values of no device it stages, with the
-  devices each is staged on.
+- **tinygrad:** `codegen/rangeify.py` `count_uses`, which drops the removable
+  stage of a value of no axes, so each kernel that reads it computes it.
+- **tolk:** `Fusion.store_scalars`, through `Fusion.computed_again`, of the
+  stages `Rangeify.insert_stages` places on each device.
 - **Differs:** a value of no range that holds a reduction, of any type and
   size, is staged in one element on each device where two kernels or more
   compute it, and read by those kernels, so one kernel on that device computes
@@ -11488,10 +11282,40 @@ follows it, a shrink of several axes included, which neither proves per axis.
 - **tolk:** `Symbolic.pm_drop_and_clauses`, which `Indexing.apply_movement_op`
   applies to a reshape.
 - **Differs:** a clause that runs in no range, such as one on a loaded index,
-  stays.
+  stays. `Rangeify.moved` holds each loaded index as a parameter, which runs in
+  none (D73).
 - **Reason:** (e): a store of rows at loaded indices, invalid where one lies
   outside the storage, lost its gate when the storage's rows were laid flat, and
   wrote rows that were to be dropped over others.
 - **Pinned by:** `Tolk_engine › a store through a gather › writes each row at
   its loaded index and drops an invalid one`; the Symbolic suite's
   `pm_drop_and_clauses › keeps a clause that runs in no range`.
+
+## D523. A state that stores nothing is the state it is over
+
+- **tinygrad:** `codegen/rangeify.py` `pm_stage_to_store`, which makes a store
+  of a value into itself a `NOOP` that waits for what the value waits for, and
+  leaves the `AFTER` that lists it.
+- **tolk:** `Rangeify.pm_simplify_graph`.
+- **Differs:** an `After` of a state lists no effect that state already waits
+  for, and one left with none is that state.
+- **Reason:** (e): the schedule orders a read before the writes over the state
+  it names. With `s1` the state of `s0` stored into itself, a read of `s0` was
+  ordered before no write over `s1`, and ran after it: a wrong value, with no
+  error.
+- **Pinned by:** the Launch_law suite's `create_linear_with_vars › launches › a
+  schedule's launches write what its graph states, in either order of their
+  members`, whose examples store a state into itself.
+
+## D524. A table of constants stays in the kernel that reads it
+
+- **tinygrad:** `codegen/rangeify.py` `add_arg`, which passes a kernel each
+  `BINARY` it reads as an argument, as it passes storage.
+- **tolk:** `Rangeify.add_argument`.
+- **Differs:** an `Op.Binary` stays in the kernel's body, and its renderer
+  writes the bytes into the source.
+- **Reason:** (c): the engine binds each argument of a call to storage of rig's,
+  and a table has none. Its bytes also bound what the kernel computes from them
+  (D342).
+- **Pinned by:** `Tolk_engine › link and run › a pad of a quotient by a constant
+  table writes what it computes`.

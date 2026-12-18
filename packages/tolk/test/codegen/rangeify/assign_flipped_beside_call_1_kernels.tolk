@@ -1,6 +1,6 @@
 # tolk D60
 0 Ops.CONST dtypes.weakint [] 8
-1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
+1 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
 2 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 3 Ops.CONST dtypes.weakint [] 2
 4 Ops.RANGE dtypes.weakint [3] (AxisType.WEAK, 0)
@@ -35,16 +35,16 @@
 33 Ops.STORE dtypes.void [9, 32]
 34 Ops.END dtypes.void [33, 4, 7]
 35 Ops.SINK dtypes.void [34] KernelInfo()
-36 Ops.PARAM dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
+36 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=1, dtype=dtypes.f32, device="CPU")
 37 Ops.CALL dtypes.void [35, 36, 1] CallInfo()
 38 Ops.LINEAR dtypes.void [37]
-39 Ops.CALL dtypes.void [38, 36, 28] CallInfo(name="assign_flipped_beside_call.<locals>.f", precompile=True)
+39 Ops.CALL dtypes.void [38, 36, 28] CallInfo(precompile=True)
 40 Ops.AFTER dtypes.f32 [28, 39]
 41 Ops.CALL dtypes.void [27, 15, 1, 40] CallInfo()
 42 Ops.AFTER dtypes.f32 [15, 41]
 43 Ops.CALL dtypes.void [14, 1, 42] CallInfo()
 44 Ops.AFTER dtypes.f32 [1, 43]
-45 Ops.PARAM dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
+45 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
 46 Ops.CONST dtypes.weakfloat [] 3.0
 47 Ops.MUL dtypes.f32 [11, 46]
 48 Ops.STORE dtypes.void [9, 47]

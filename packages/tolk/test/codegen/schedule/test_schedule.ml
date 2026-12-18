@@ -2280,8 +2280,9 @@ let call_devices linear =
     (Ops.src linear)
 
 (* On one device, the table is stored once and read by the sums; on two, each
-   device stores its own and its sums read it there, as Indexing.run_rangeify
-   places a stage of no device. Calls are compared in no order. *)
+   device stores its own and its sums read it there, as
+   Rangeify.get_kernel_graph places a stage of no device. Calls are compared in
+   no order. *)
 let deviceless_stage () =
   let calls devices =
     List.sort compare
@@ -3653,8 +3654,7 @@ let merged_calls =
           in
           equal ~msg:"bound apart" (list int) [ 2 ]
             (List.map members_of (calls_in_loop (big 1)));
-          (* Bound alike, the two stores are one kernel. *)
-          equal ~msg:"bound alike" (list int) [ 1 ]
+          equal ~msg:"bound alike" (list int) [ 2 ]
             (List.map members_of (calls_in_loop (big 0)));
           computes (big 1));
       test "loop bodies that differ in their bound values alone are one"

@@ -365,7 +365,7 @@ let stage =
   in
   let device = Gen.option (Gen.constant "CPU") in
   let addrspace = Gen.of_list Dtype.[ Global; Local ] in
-  let keep = Gen.of_list Ops.[ Removable; Broadcast; Whole; Argument ] in
+  let keep = Gen.of_list Ops.[ Removable; Broadcast; Whole ] in
   Kind
     {
       draw =

@@ -203,13 +203,12 @@ val create_linear_with_vars :
       each call gets it back in its own ranges and storage, binding its own
       variables;
     + the schedule's parameters are bound to the call's arguments, and each call
-      allocates its call-local storage anew, on its device. A kernel reads a
-      variable by its name, a run binding it, except where [big_sink] binds
-      variables of that name to several values: each kernel that reads one
-      then takes it as a nameless parameter, its own call passing the bound
-      variable, so that kernels which differ in that value alone are one
-      program. A call's other scalar arguments, such as an expression of a
-      loop's trip, reach its kernels the same way;
+      allocates its call-local storage anew, on its device. A kernel takes
+      each variable it reads as a nameless parameter, its own call passing the
+      bound variable, whose value a run that binds its name replaces, so that
+      kernels which differ in that value alone are one program. A call's other
+      scalar arguments, such as an expression of a loop's trip, reach its
+      kernels the same way;
     + a kernel that only copies a buffer between devices, or to or from a disk,
       becomes a call of a store, between views of its arguments where it
       copies a run of one into a run of the other;
@@ -274,7 +273,7 @@ val create_linear_with_vars :
     own that the call cannot take as it is and that it writes
     ({!Shape.written_params}), that loops move along or that is a constant,
     or whose copy cannot start where its parameter assumes
-    ({!Indexing.run_rangeify}), or as {!create_schedule} does. *)
+    ({!Rangeify.get_kernel_graph}), or as {!create_schedule} does. *)
 
 (**/**)
 

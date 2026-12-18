@@ -1,44 +1,40 @@
 0 Ops.CONST dtypes.weakint [] 10
-1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
+1 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
 2 Ops.CONST dtypes.weakint [] 0
 3 Ops.STACK dtypes.void []
-4 Ops.PARAM dtypes.weakint [3] ParamArg(slot=1, dtype=dtypes.weakint, vmin_vmax=(1, 10), addrspace=AddrSpace.ALU)
+4 Ops.EXTERN dtypes.weakint [3] ParamArg(slot=1, dtype=dtypes.weakint, vmin_vmax=(1, 10), addrspace=AddrSpace.ALU)
 5 Ops.SHRINK dtypes.f32 [1, 2, 4]
-6 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=3, dtype=dtypes.f32, device="CPU")
+6 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
 7 Ops.SHRINK dtypes.f32 [6, 2, 4]
-8 Ops.PARAM dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
-9 Ops.SHRINK dtypes.f32 [8, 2, 4]
-10 Ops.CONST dtypes.weakfloat [] 1.0
-11 Ops.ADD dtypes.f32 [9, 10]
-12 Ops.STORE dtypes.void [7, 11]
-13 Ops.AFTER dtypes.f32 [6, 12]
-14 Ops.SHRINK dtypes.f32 [13, 2, 4]
-15 Ops.CONST dtypes.weakint [] 2
-16 Ops.ADD dtypes.weakint [4, 15]
-17 Ops.PAD dtypes.f32 [14, 2, 16]
-18 Ops.CONST dtypes.weakint [] 1
-19 Ops.STACK dtypes.weakint [16, 18]
-20 Ops.RESHAPE dtypes.f32 [17, 19]
-21 Ops.STACK dtypes.weakint [2, 2]
-22 Ops.ADD dtypes.weakint [4, 18]
-23 Ops.STACK dtypes.weakint [16, 22]
-24 Ops.PAD dtypes.f32 [20, 21, 23]
-25 Ops.MUL dtypes.weakint [22, 16]
+8 Ops.CONST dtypes.weakfloat [] 1.0
+9 Ops.ADD dtypes.f32 [7, 8]
+10 Ops.STAGE dtypes.f32 [9] StageOpts(device="CPU")
+11 Ops.CONST dtypes.weakint [] 2
+12 Ops.ADD dtypes.weakint [4, 11]
+13 Ops.PAD dtypes.f32 [10, 2, 12]
+14 Ops.CONST dtypes.weakint [] 1
+15 Ops.STACK dtypes.weakint [12, 14]
+16 Ops.RESHAPE dtypes.f32 [13, 15]
+17 Ops.STACK dtypes.weakint [2, 2]
+18 Ops.ADD dtypes.weakint [4, 14]
+19 Ops.STACK dtypes.weakint [12, 18]
+20 Ops.PAD dtypes.f32 [16, 17, 19]
+21 Ops.MUL dtypes.weakint [18, 12]
+22 Ops.RESHAPE dtypes.f32 [20, 21]
+23 Ops.MUL dtypes.weakint [12, 12]
+24 Ops.PAD dtypes.f32 [22, 18, 23]
+25 Ops.STACK dtypes.weakint [12, 12]
 26 Ops.RESHAPE dtypes.f32 [24, 25]
-27 Ops.MUL dtypes.weakint [16, 16]
-28 Ops.PAD dtypes.f32 [26, 22, 27]
-29 Ops.STACK dtypes.weakint [16, 16]
-30 Ops.RESHAPE dtypes.f32 [28, 29]
-31 Ops.STACK dtypes.weakint [18, 2]
-32 Ops.PERMUTE dtypes.f32 [30, 31]
-33 Ops.RESHAPE dtypes.f32 [32, 27]
-34 Ops.SHRINK dtypes.f32 [33, 22, 25]
-35 Ops.RESHAPE dtypes.f32 [34, 23]
-36 Ops.SHRINK dtypes.f32 [35, 21, 19]
-37 Ops.RESHAPE dtypes.f32 [36, 16]
-38 Ops.SHRINK dtypes.f32 [37, 15, 4]
-39 Ops.ADD dtypes.f32 [14, 38]
-40 Ops.STORE dtypes.void [5, 39]
-41 Ops.AFTER dtypes.f32 [1, 40]
-42 Ops.SINK dtypes.void [41]
+27 Ops.STACK dtypes.weakint [14, 2]
+28 Ops.PERMUTE dtypes.f32 [26, 27]
+29 Ops.RESHAPE dtypes.f32 [28, 23]
+30 Ops.SHRINK dtypes.f32 [29, 18, 21]
+31 Ops.RESHAPE dtypes.f32 [30, 19]
+32 Ops.SHRINK dtypes.f32 [31, 17, 15]
+33 Ops.RESHAPE dtypes.f32 [32, 12]
+34 Ops.SHRINK dtypes.f32 [33, 11, 4]
+35 Ops.ADD dtypes.f32 [10, 34]
+36 Ops.STORE dtypes.void [5, 35]
+37 Ops.AFTER dtypes.f32 [1, 36]
+38 Ops.SINK dtypes.void [37]
 

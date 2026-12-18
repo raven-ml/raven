@@ -1,6 +1,6 @@
-# tolk D106 golden=44818e2208ee64d36270ee6a511b94b1
+# tolk D106 golden=e157e836d6171dda542ca00f45239be1
 0 Ops.CONST dtypes.weakint [] 32
-1 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
+1 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
 2 Ops.PARAM dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32)
 3 Ops.CONST dtypes.weakint [] 2
 4 Ops.RANGE dtypes.weakint [3] (AxisType.WEAK, 3)
@@ -40,8 +40,8 @@
 38 Ops.STORE dtypes.void [13, 37]
 39 Ops.END dtypes.void [38, 9, 4, 7]
 40 Ops.SINK dtypes.void [39] KernelInfo()
-41 Ops.PARAM dtypes.i32 [5] ParamArg(slot=1, dtype=dtypes.i32, device="CPU")
-42 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=0, dtype=dtypes.f32, device="CPU")
+41 Ops.EXTERN dtypes.i32 [5] ParamArg(slot=1, dtype=dtypes.i32, device="CPU")
+42 Ops.ALLOC dtypes.f32 [0] ParamArg(slot=14, dtype=dtypes.f32, device="CPU")
 43 Ops.RANGE dtypes.weakint [3] (AxisType.WEAK, 1)
 44 Ops.MUL dtypes.weakint [43, 5]
 45 Ops.ADD dtypes.weakint [44, 9]
@@ -183,13 +183,13 @@
 181 Ops.STORE dtypes.void [47, 180]
 182 Ops.END dtypes.void [181, 16, 43, 9]
 183 Ops.SINK dtypes.void [182] KernelInfo()
-184 Ops.PARAM dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
-185 Ops.PARAM dtypes.f32 [0] ParamArg(slot=3, dtype=dtypes.f32, device="CPU")
-186 Ops.PARAM dtypes.f32 [0] ParamArg(slot=4, dtype=dtypes.f32, device="CPU")
+184 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=2, dtype=dtypes.f32, device="CPU")
+185 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=3, dtype=dtypes.f32, device="CPU")
+186 Ops.EXTERN dtypes.f32 [0] ParamArg(slot=4, dtype=dtypes.f32, device="CPU")
 187 Ops.CALL dtypes.void [183, 42, 184, 185, 186] CallInfo()
 188 Ops.AFTER dtypes.f32 [42, 187]
-189 Ops.PARAM dtypes.f32 [5] ParamArg(slot=5, dtype=dtypes.f32, device="CPU")
-190 Ops.PARAM dtypes.f32 [31] ParamArg(slot=6, dtype=dtypes.f32, device="CPU")
+189 Ops.EXTERN dtypes.f32 [5] ParamArg(slot=5, dtype=dtypes.f32, device="CPU")
+190 Ops.EXTERN dtypes.f32 [31] ParamArg(slot=6, dtype=dtypes.f32, device="CPU")
 191 Ops.CALL dtypes.void [40, 1, 41, 188, 189, 190] CallInfo()
 192 Ops.AFTER dtypes.f32 [1, 191]
 193 Ops.SINK dtypes.void [192]

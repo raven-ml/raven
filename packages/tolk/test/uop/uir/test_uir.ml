@@ -133,9 +133,6 @@ let fields =
       ( "a whole stage",
         Ops.v Op.Stage ~src:[ Ops.float 1.5 ] ~arg:(stage Whole),
         "%0 = stage 1.5 device=CPU" );
-      ( "an argument's stage",
-        Ops.v Op.Stage ~src:[ Ops.float 1.5 ] ~arg:(stage Argument),
-        "%0 = stage 1.5 device=CPU argument=true" );
     ]
     (fun (_, u, line) -> equal string line (last_line u))
 

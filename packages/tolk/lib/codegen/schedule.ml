@@ -914,103 +914,20 @@ let pm_post_sched_cache =
           Some (fresh_storage args (m "b")));
     ])
 
-(* A kernel's scalar parameters that its scope binds to values, such as a loop's
-   trip, stay parameters: each takes a slot of the kernel past its arguments,
-   in the order the kernel's body reaches them, and the call passes the value
-   there. The kernel's program then depends on neither the value, nor the loop
-   it comes from, nor the order the scope met it, and a launch computes the
-   value from the loop's ranges. *)
-let pass_values values call =
-  let args = src_without_body call in
-  let held =
-    List.filter
-      (fun v ->
-        op v = Op.Param
-        && addrspace v = Some Dtype.Alu
-        &&
-        let p = param_arg_of v in
-        p.name = None && List.mem_assoc p.slot values)
-      (toposort ~calls:Skip (body call))
-  in
-  let n = List.length args in
-  let slot j v = replace v ~arg:(Param { (param_arg_of v) with slot = n + j }) in
-  let slotted = List.mapi (fun j v -> (v, slot j v)) held in
-  replace call
-    ~src:
-      (substitute ~calls:Skip ~pass:Once (body call) slotted
-      :: args
-      @ List.map (fun v -> List.assoc (param_arg_of v).slot values) held)
-
-(* Nested linear calls are lexical scopes: their positional parameters shadow
-   the enclosing scope, while calls without scalar arguments inherit it. A
-   scalar argument that is a variable is bound into each kernel that reads it in
-   its slot, by its name, unbound: a run binds it. A variable bound to a value
-   of a name in [several], which the schedule binds to several values, and any
-   other scalar argument, is a value its kernels are passed ({!pass_values}):
-   each call passes its own. A named variable keeps its slot: a custom kernel's
-   takes its own. *)
-let rec resolve_linear_call ~several ?(outer_binds = []) linear_call =
-  let args = List.tl (src linear_call) in
-  let linear =
-    graph_rewrite ~calls:Skip ~pass:Once ~ctx:args (body linear_call)
-      (After_sources pm_post_sched_cache)
-  in
-  let binds =
-    let local =
-      List.concat
-        (List.mapi
-           (fun i x ->
-             if addrspace x <> Some Dtype.Alu then []
-             else if is_bound_var x && List.mem (expr x) several then
-               [ (i, x) ]
-             else if is_variable x then [ (i, unbound x) ]
-             else [ (i, x) ])
-           args)
-    in
-    local @ List.filter (fun (i, _) -> not (List.mem_assoc i local)) outer_binds
-  in
-  let params, values =
-    List.partition (fun (_, x) -> op x = Op.Param && not (is_bound_var x)) binds
-  in
-  let apply_binds si =
-    match (op si, src si) with
-    | Op.Call, b :: _ when op b = Op.Linear ->
-        resolve_linear_call ~several ~outer_binds:binds si
-    (* Compiled parameters already have their slots in the program. *)
-    | Op.Call, b :: _ when op b = Op.Program -> si
-    | _ ->
-        let subs =
-          List.concat_map
-            (fun s ->
-              List.filter_map
-                (fun v ->
-                  let p = param_arg_of v in
-                  if p.name <> None then None
-                  else
-                    Option.map (fun x -> (v, x)) (List.assoc_opt p.slot params))
-                (variables s))
-            (src si)
-        in
-        let si =
-          replace si
-            ~src:
-              (List.map
-                 (fun s -> substitute ~calls:Skip ~pass:Fixed_point s subs)
-                 (src si))
-        in
-        if op si = Op.Call && op (body si) = Op.Sink then pass_values values si
-        else si
-  in
-  replace linear ~src:(List.map apply_binds (src linear))
-
-(* Its context is the names the schedule binds to several values. *)
+(* A linear call is the linear of its body with the call's arguments in the
+   slots its kernels' calls read: a variable bound, whose value a run that binds
+   its name replaces. *)
 let pm_resolve_linear_call =
   Pattern_matcher.v (fun () -> [
-      rule_ctx
-        (Upat.op Op.Call ~name:"linear_call" ~allow_any_len:true
+      rule
+        (Upat.op Op.Call ~name:"c" ~allow_any_len:true
            ~src:[ Upat.op Op.Linear ])
-        (fun several m ->
-          Some (resolve_linear_call ~several (m "linear_call")));
+        (fun m ->
+          let c = m "c" in
+          Some
+            (graph_rewrite ~calls:Skip ~pass:Once ~ctx:(List.tl (src c))
+               (body c)
+               (After_sources pm_post_sched_cache)));
       flatten_linear ();
     ])
 
@@ -1615,8 +1532,8 @@ let pm_pass_bound =
 (* A call passes the variables its body binds, as the schedule passes its own
    ({!pm_replace_buf}): each takes a nameless parameter in a slot past the
    call's arguments, and the call passes the bound variable there. A kernel
-   the body makes then reads each value from a slot of its own, and bodies
-   that differ in their values alone are one. *)
+   the body makes, or calls, then reads each value from a slot of its own, and
+   bodies that differ in their values alone are one. *)
 let rec canonicalize_call_body c =
   let ctx = callify_ctx () in
   ctx.replacements <- List.rev (List.tl (src c));
@@ -1640,32 +1557,10 @@ and pm_canonicalize_alloc =
              canonicalize_alloc ctx (m "b"));
        ]))
 
-(* A kernel the body calls, such as a custom kernel, reads the variables its
-   code binds as the kernels the schedule splits from the body do: from the
-   body's slots, which its scope resolves ({!resolve_linear_call}). *)
-and pm_pass_kernel_bound =
-  lazy
-    (Pattern_matcher.v (fun () -> [
-         rule_ctx (Upat.op Op.Call ~name:"c") (fun ctx m ->
-             let c = m "c" in
-             let b = body c in
-             match (op b, arg b) with
-             | Op.Sink, Kernel _ ->
-                 let b =
-                   graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx b
-                     (Before_sources pm_pass_bound)
-                 in
-                 Some
-                   (canonicalize_call_body
-                      (replace c ~src:(b :: List.tl (src c))))
-             | _ -> None);
-       ]))
-
 and pm_canonicalize_body =
   lazy
     (Pattern_matcher.concat
        [
-         Lazy.force pm_pass_kernel_bound;
          Lazy.force pm_canonicalize_alloc;
          pm_pass_bound;
        ])
@@ -2487,7 +2382,7 @@ let create_linear_with_vars ?(capturing = false) ?held ~cores big_sink =
   let linear_call = schedule_own ~cores ~held big_sink in
   (* The linear call is resolved recursively, and its storage allocated. *)
   let linear =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:several linear_call
+    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() linear_call
       (After_sources pm_resolve_linear_call)
   in
   let linear =

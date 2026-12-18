@@ -1071,11 +1071,6 @@ let keys =
             not_equal string (Ops.key u) (Ops.key v)));
       test "tells apart arguments a repr prints alike" (fun () ->
           let open Args in
-          let stage keep =
-            Ops.v ~src:[ buffer ]
-              ~arg:(Stage { device = None; addrspace = Global; keep })
-              Stage
-          in
           let program ?(params = []) ?(interface = "") ?(indices = "") () =
             let one = [ Ops.Int 1; Int 1; Int 1 ] in
             let target : Helpers.Target.t =
@@ -1108,7 +1103,6 @@ let keys =
               not_equal ~msg:what string (Ops.key u) (Ops.key v))
             [
               ("a parameter's NaNs", bounded quiet, bounded signalling);
-              ("what a stage keeps", stage Whole, stage Argument);
               ( "a program's parameter",
                 program ~params:[ bounded quiet ] (),
                 program ~params:[ bounded signalling ] () );
