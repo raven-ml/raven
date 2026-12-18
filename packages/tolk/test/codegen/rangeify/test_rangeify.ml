@@ -840,6 +840,27 @@ let two_sum_outputs () =
   let hi, lo = two_sum (input 1) (input 2) in
   stores2 hi lo
 
+(* A kernel over four rows [i] that keeps the four elements [f i j] in registers
+   and stores the third. *)
+let kept_in_registers f =
+  let i = Ops.range ~axis_type:Loop (Int 4) [ 0 ]
+  and j = Ops.range ~axis_type:Loop (Int 4) [ 1 ] in
+  let opts : Ops.stage_opts =
+    { device = None; addrspace = Dtype.Reg; keep = Ops.Removable }
+  in
+  let third = Ops.index (Ops.stage ~opts (f i j) [ j ]) [ Ops.int 2 ] in
+  let out = Shape.param ~device:cpu ~shape:[ Int 4 ] 0 Float32 in
+  Ops.sink
+    [ Ops.after out [ Ops.end_ (Ops.store (Ops.index out [ i ]) third) [ i ] ] ]
+
+let registers_of_input () =
+  let b = Shape.param ~device:cpu ~shape:[ Int 16 ] 1 Float32 in
+  kept_in_registers (fun i j -> Ops.index b [ Ops.O.((i * int 4) + j) ])
+
+let registers_of_output () =
+  let out = Shape.param ~device:cpu ~shape:[ Int 4 ] 0 Float32 in
+  kept_in_registers (fun i j -> Ops.index out [ Ops.O.((i + j) % int 4) ])
+
 let product_of_inputs () = Ops.O.(input 1 * input 2)
 
 let shared_reduction () =
@@ -2969,6 +2990,10 @@ let self_reads =
           equal (list write)
             (Tensors.writes ~buffers placed)
             (Kernel_graphs.writes ~buffers (schedule ~cores (updates bound))));
+      test
+        "a value that reads its destination at another element into registers \
+         is staged" (fun () ->
+          equal (list int) [ 4 ] (made (registers_of_output ())));
       (* Two kernels: the other store reads the destination before its
          overwrite. *)
       test "a value whose destination another store reads runs after it"
@@ -3080,6 +3105,12 @@ let calls_group =
               (calls (kernel_graph name))
           in
           equal (list Uops.uop) [] placed);
+      test "number the ranges of what a kernel keeps in registers with its own"
+        (fun () ->
+          equal
+            (list (list int))
+            [ [ 0; 1 ] ]
+            (List.map range_ids (calls (schedule (registers_of_input ())))));
       cases "number a kernel's ranges from 0, in each recorded program"
         ~id:Fun.id programs (fun name ->
           let ids = List.map range_ids (calls (kernel_graph name)) in

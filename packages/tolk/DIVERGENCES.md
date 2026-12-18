@@ -1549,7 +1549,7 @@ renderer.
   and drops the end); `uop/spec.py` `spec_kernel_graph` (device ranges only, no
   end).
 - **tolk:** `Prepare.pm_loop_calls`, `Prepare.check_loop`,
-  `Rangeify.loop_range`, `Rangeify.is_kernel` and `Rangeify.pm_split_kernels`
+  `Indexing.moves_with_loop`, `Rangeify.is_kernel` and `Rangeify.pm_split_kernels`
   (which keeps a loop of a call, and a view that moves with its range, or a run
   of storage, D350); `Schedule.create_schedule` (`loops`, `argument` and the
   kept end); `Spec.loop`, `Spec.loop_bound` and `Spec.kernel_graph`.
@@ -8044,7 +8044,7 @@ into D342, which holds its rule, its reason and its pins.
 - **tolk:** `Prepare.prepare_rangeify` (`call_storage`, among its earliest
   rewrites, which makes a run through any movements one shrink, or the storage
   where the run is its leading elements); `Rangeify.stored_arguments`, through
-  `Rangeify.passed`, for a precompiled call's lowered body too;
+  `Rangeify.taken`, for a precompiled call's lowered body too;
   `Shape.run_of_storage`; `Rangeify.pm_split_kernels` and `Schedule.scheduled`,
   which keep a run as the call's argument; `Spec.tensor`, which leaves a call's
   arguments to it, and `Spec.kernel_graph`, which accepts the run, its bounds
@@ -11052,7 +11052,7 @@ follows it, a shrink of several axes included, which neither proves per axis.
   `apply_opts` hand-optimises no kernel holding a `STAGE`.
 - **tolk:** `Prepare.loop_of_lanes`, `lane_steps`, `check_lanes`,
   `last_state`, `lane_kernel`, `inline_lanes` and `prepare_rangeify`
-  (`~cores`, `Heuristic.private_bytes`), `Prepare.inlined_params` (a weak
+  (`~cores`, `Heuristic.cores.private_bytes`), `Prepare.argument` (a weak
   scalar argument cast to its parameter's type); `Schedule.schedule_key`
   (a thread's private bytes), `pm_schedule` (a lane step, and every tensor
   call it reaches, is no call of its own) and `trip_reads` (no host loop

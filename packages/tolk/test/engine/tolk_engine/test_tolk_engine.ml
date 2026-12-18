@@ -5464,7 +5464,8 @@ let inlines_a_nested_call ?devices d () =
        step)
 
 (* The bytes of a host kernel's frame. *)
-let host_frame = Option.get (Heuristic.private_bytes Cores.host "CPU")
+let host_frame =
+  Option.get (List.assoc "CPU" Cores.host).Heuristic.private_bytes
 
 (* A step that halves its row [x], whose carry and the trip's copy of it
    together pass the bytes of a host kernel's frame lie in rows of storage,

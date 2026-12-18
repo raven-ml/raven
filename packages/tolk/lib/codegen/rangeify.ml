@@ -46,24 +46,27 @@ let moved m idx =
   let idx, restored = hold_reads idx in
   restored (apply_movement_op (shape (nth m 0)) (marg m) idx)
 
+(* The read at [idx] of the pad [m]: its source's, 0 where [idx] is padding. *)
+let read_padded m idx =
+  let idx = moved m idx in
+  gated idx (read (nth m 0) idx)
+
 (* Each store and reduction loops over ranges of its own. *)
-let add_ranges last x =
+let add_ranges fresh x =
   match (op x, src x, arg x) with
   | Op.Store, [ dst; _ ], _ ->
       let value = nth (Shape.store dst (nth x 1)) 1 in
-      let r = new_ranges last (shape dst) in
+      let r = new_ranges fresh (shape dst) in
       Some (end_ (store (index dst r) (read value r)) r)
   | Op.Reduce, v :: closed, Reduce { num_axes; _ } ->
-      let r = new_ranges last (List.take num_axes (shape v)) in
+      let r = new_ranges fresh (List.take num_axes (shape v)) in
       Some (replace x ~src:((v :: r) @ closed))
   | Op.Stage, v :: over, _ ->
-      let r = new_ranges last (shape v) in
+      let r = new_ranges fresh (shape v) in
       Some (view_as (replace x ~src:((read v r :: over) @ r)) (shape x))
   | Op.Index, _, _ when not (is_gather x) -> (
       let m = nth x 0 and idx = List.tl (src x) in
-      if op m = Op.Pad then
-        let idx = moved m idx in
-        Some (gated idx (read (nth m 0) idx))
+      if op m = Op.Pad then Some (read_padded m idx)
       else match gated idx x with y when y == x -> None | y -> Some y)
   | _ -> None
 
@@ -107,9 +110,7 @@ let push_index i =
   | Op.Stack, _ ->
       let lanes = List.map (fun s -> read s (List.tl idx)) (src x) in
       Some (stack_select (List.hd idx) lanes)
-  | Op.Pad, _ ->
-      let idx = moved x idx in
-      Some (gated idx (read (nth x 0) idx))
+  | Op.Pad, _ -> Some (read_padded x idx)
   | Op.Reduce, Reduce { op; num_axes } ->
       let closed = List.tl (src x) in
       let value = read (nth x 0) (List.take num_axes closed @ idx) in
@@ -133,11 +134,6 @@ let is_scalar_param x =
 
 (* Arguments of calls compiled on their own *)
 
-let loops s =
-  List.exists
-    (fun r -> Axis_type.equal (axis_type r) Axis_type.Loop)
-    (Nodes.to_list (ranges s))
-
 let rec strip_reshape s =
   if op s = Op.Reshape then strip_reshape (nth s 0) else s
 
@@ -159,88 +155,99 @@ let passed c a =
   || (precompiled && addrspace a = Some Dtype.Alu && shape a = [])
   || Shape.run_of_storage a
 
-(* A call compiled on its own, a kernel given as code or a precompiled call,
-   takes flat storage at each argument: storage or a state of it, a variable, a
-   run of storage, a call's result or a load, and a scalar of a precompiled call
-   are passed as they are, where they start as their parameter assumes
-   ({!Ops.type-param_arg}). Any other argument is stored whole first, so the
-   call reads a copy of it; one the call writes, or may write where its body
-   does not show its writes, is refused, since the write would land in the copy:
-   given [a[::2]], the call would write every other element of [a] into storage
-   of its own. A constant, which needs no storage, and another value loops move
-   along, which a store before the call cannot hold, are refused. An argument
-   that starts elsewhere than its parameter assumes is stored whole, as
-   {!Prepare.prepare_rangeify} stores storage the call only reads, where the
-   call only reads it outside loops and new storage starts where the parameter
-   assumes; it is refused otherwise: given rows 20 bytes apart, a kernel that
-   loads four floats at once would load them off their boundary. *)
-let stored_arguments c =
-  let written, verb =
-    match Shape.written_params (nth c 0) with
-    | Some w ->
-        let mem i = List.mem i w in
-        (mem, fun i -> if mem i then "writes" else "reads")
-    | None -> ((fun _ -> true), fun _ -> "may write")
+(* How the call [c] can take the argument [s]: as it is; as it is, but from the
+   start its parameter assumes, the one named, where [s] starts elsewhere; or as
+   a copy. [param] is the start its parameter assumes, where it assumes one. *)
+type taken = As_is | Off_start of (int * int) | Copied
+
+let taken c ~param s =
+  if not (passed c s) then Copied
+  else
+    match param with
+    | Some param when not (Shape.fits_start ~param (Shape.storage_phase s)) ->
+        Off_start param
+    | _ -> As_is
+
+(* Why a call that can take the argument [s] as [taken] cannot read a copy of
+   it, if it cannot. [written] is whether it writes or may write [s]. *)
+let refusal ~written ~param taken s =
+  let off_start param why =
+    Some
+      (Format.asprintf
+         "which starts %a, where its parameter assumes a start %a: the call \
+          cannot take it as it is, and %s"
+         pp_start (Shape.storage_phase s) pp_start param why)
   in
-  let refuse i a why =
-    invalid_arg
-      (Format.asprintf "a call %s its argument %d, of shape %a, %s" (verb i) i
-         pp_shape (shape a) why)
-  in
-  let reads_storage u =
+  let reads_storage () =
     List.exists
       (fun n -> Op.Set.mem (op n) Op.Set.defines)
-      (toposort ~calls:Skip u)
+      (toposort ~calls:Skip s)
   in
-  let starts = Shape.param_starts (nth c 0) in
-  let stored i a =
-    let s = strip_reshape a in
-    let param = List.assoc_opt i starts in
-    let fits start =
-      Option.fold ~none:true
-        ~some:(fun param -> Shape.fits_start ~param start)
-        param
-    in
-    let start = Shape.storage_phase s in
-    let off_start why =
-      refuse i a
-        (Format.asprintf
-           "which starts %a, where its parameter assumes a start %a: %s"
-           pp_start start pp_start (Option.get param) why)
-    in
-    let passed = passed c s in
-    if passed && fits start then None
-    else if written i && passed then
-      off_start "the call cannot take it as it is, and would write a copy"
-    else if written i then
-      refuse i a
+  match taken with
+  | As_is -> None
+  | Off_start param when written -> off_start param "would write a copy"
+  | Copied when written ->
+      Some
         "which is neither storage nor a run of its elements: the write would \
          land in a copy"
-    else if not (reads_storage s) then
-      refuse i a "a constant: store it into storage first"
-    else if loops s && passed then
-      off_start
-        "the call cannot take it as it is, and no store before the call can \
-         hold a value a loop moves along"
-    else if loops s then
-      refuse i a
+  | _ when not (reads_storage ()) ->
+      Some "a constant: store it into storage first"
+  | Off_start param when moves_with_loop s ->
+      off_start param
+        "no store before the call can hold a value a loop moves along"
+  | Copied when moves_with_loop s ->
+      Some
         "which moves with a loop and is no row of storage it can take: store \
          it into storage first"
-    else if not (fits Shape.allocated_start) then
-      refuse i a
-        (Format.asprintf
-           "which would be stored whole %a, where its parameter assumes a \
-            start %a"
-           pp_start Shape.allocated_start pp_start (Option.get param))
-    else if
-      passed
-      && has_buffer_identity ~after_ok:true s
-      && Shape.reads_storage_written c i
-    then
-      (* Scheduling reads a copy, one made each trip in a loop: stored here, it
-         would be made once. *)
-      None
-    else Some s
+  | Off_start _ | Copied -> (
+      match param with
+      | Some param when not (Shape.fits_start ~param Shape.allocated_start) ->
+          Some
+            (Format.asprintf
+               "which would be stored whole %a, where its parameter assumes a \
+                start %a"
+               pp_start Shape.allocated_start pp_start param)
+      | _ -> None)
+
+(* The arguments of the call [c] that are stored whole before it.
+
+   A call compiled on its own, a kernel given as code or a precompiled call,
+   takes an argument as it is ({!passed}) where it starts as its parameter
+   assumes ({!Ops.type-param_arg}), and reads a copy of any other. An argument
+   it writes, or may write where its body does not show its writes, is refused
+   there, since the write would land in the copy: given [a[::2]], the call would
+   write every other element of [a] into storage of its own. So are a constant,
+   which needs no storage, a value loops move along, which no store before the
+   call can hold, and one whose parameter assumes a start new storage does not
+   have: given rows 20 bytes apart, a kernel that loads four floats at once
+   would load them off their boundary. *)
+let stored_arguments c =
+  let body = nth c 0 in
+  let written = Shape.written_params body
+  and starts = Shape.param_starts body in
+  let stored i a =
+    let s = strip_reshape a and param = List.assoc_opt i starts in
+    match taken c ~param s with
+    | As_is -> None
+    | taken -> (
+        let writes, verb =
+          match written with
+          | None -> (true, "may write")
+          | Some w when List.mem i w -> (true, "writes")
+          | Some _ -> (false, "reads")
+        in
+        match refusal ~written:writes ~param taken s with
+        | Some why ->
+            invalid_arg
+              (Format.asprintf "a call %s its argument %d, of shape %a, %s" verb
+                 i pp_shape (shape a) why)
+        (* Scheduling copies storage written elsewhere, once each trip in a
+           loop: stored here, the copy would be made once. *)
+        | None
+          when has_buffer_identity ~after_ok:true s
+               && Shape.reads_storage_written c i ->
+            None
+        | None -> Some s)
   in
   List.filter_map Fun.id (List.mapi stored (List.tl (src c)))
 
@@ -260,9 +267,6 @@ let join u u' =
   | Repeated n, Repeated n' -> Repeated (Float.max n n')
   | (Repeated _ as u), _ | _, (Repeated _ as u) -> u
   | _ -> Several
-
-let is_compiled_call c =
-  op c = Op.Call && List.mem (op (nth c 0)) Op.[ Sink; Program; Linear ]
 
 (* How each value of [tsink] that is staged is kept. *)
 let count_uses tsink =
@@ -319,7 +323,7 @@ let count_uses tsink =
         Tbl.replace gathered source
           (read +. (repeated *. float_of_int (max_numel x)))
     end;
-    if is_compiled_call x then
+    if compiled_on_its_own x then
       List.iter (fun a -> Tbl.replace stages a Whole) (stored_arguments x)
   in
   List.iter visit (List.rev (toposort ~calls:Skip tsink));
@@ -356,7 +360,6 @@ let insert_stages tsink =
               replace u ~src:(List.map (image home) s) ~arg
           | _, _, srcs -> replace u ~src:(sources srcs)
         in
-        let seen = Option.value (Tbl.find_opt images u) ~default:[] in
         Tbl.replace images u ((home, x) :: seen);
         x
   and source home s =
@@ -468,7 +471,7 @@ let pm_simplify_graph =
 
 (* The stage, if any, whose value the item [u] of a graph's sink stores whole
    and can hold, and that another item reads: dropped, the copy would take with
-   it the store of a stage no other item reads. [readers] are the readers of
+   it the store of a stage no other item reads. [readers] gives the readers of
    each node of the graph. A stage stored narrow ({!stored_value}) keeps its own
    storage, which its readers read at half the bytes. *)
 let held_stage readers u =
@@ -507,12 +510,7 @@ let held_stage readers u =
   | _ -> None
 
 let hold_stages tsink =
-  let parents = Tbl.create 256 in
-  let readers u = Option.value (Tbl.find_opt parents u) ~default:[] in
-  List.iter
-    (fun u ->
-      List.iter (fun s -> Tbl.replace parents s (u :: readers s)) (src u))
-    (toposort ~calls:Skip tsink);
+  let readers = readers (toposort ~calls:Skip tsink) in
   let held = Tbl.create 4 and holders = Tbl.create 4 in
   List.iter
     (fun u ->
@@ -557,7 +555,7 @@ let stage_to_store st =
 (* A store whose value reads its destination at another index than the one it
    writes would overwrite elements the value has yet to read: the value is
    staged. Storage made here, from the slot [first] on, is written once. *)
-let fix_store_hazard ~first last st =
+let fix_store_hazard ~first fresh st =
   match src st with
   | [ dst; value ] when op dst = Op.Index ->
       let buf = buf_uop dst in
@@ -566,25 +564,22 @@ let fix_store_hazard ~first last st =
         | Op.Alloc, Param p -> p.slot >= first
         | _ -> false
       in
-      let gate u =
-        not (kernel_boundary u || (op u = Op.Stage && is_removable u))
-      in
       let reads u = op u = Op.Index && buf_uop u == buf in
       let at u = get_idx (nth u 1) in
       if
         made
         || List.for_all
              (fun u -> at u == at dst)
-             (List.filter reads (toposort ~calls:Skip ~gate value))
+             (List.filter reads (region value))
       then None
-      else Some (store dst (stage_apart ?device:(device dst) last value))
+      else Some (store dst (stage_apart ?device:(device dst) fresh value))
   | _ -> None
 
-let pm_stage_to_store ~first last =
+let pm_stage_to_store ~first fresh =
   Pattern_matcher.concat
     [
       on [ Op.Stage ] (fun () st -> stage_to_store st);
-      on [ Op.Store ] (fun () st -> fix_store_hazard ~first last st);
+      on [ Op.Store ] (fun () st -> fix_store_hazard ~first fresh st);
       pm_push_ranges;
     ]
 
@@ -666,31 +661,19 @@ and renumbered args r =
     ~src:[ in_kernel args (nth r 0) ]
     ~arg:(Range { axis_type; axis_id = [ number ] })
 
-(* The numbers the loops of the kernel storing [x] take. Codegen orders a
+(* The numbers the loops of a kernel of the nodes [nodes] take. Codegen orders a
    kernel's loops by number: those the graph came with first, then those made
    here in the order they were made. *)
-let numbers x =
-  let gate u = not (kernel_boundary u) in
+let numbers nodes =
   let key r =
     let id = axis_id r in
     (axis_type r, List.hd id < 0, List.map abs id)
   in
-  let order r r' =
-    let t, made, id = key r and t', made', id' = key r' in
-    match Axis_type.compare t t' with
-    | 0 -> (
-        match Bool.compare made made' with
-        | 0 -> List.compare Int.compare id id'
-        | c -> c)
-    | c -> c
-  in
-  let ranges =
-    List.filter (fun u -> op u = Op.Range) (toposort ~calls:Skip ~gate x)
-  in
+  let order r r' = Stdlib.compare (key r) (key r') in
   let numbers = Hashtbl.create 8 in
   List.iteri
     (fun n r -> Hashtbl.replace numbers (axis_type r, axis_id r) n)
-    (List.sort_uniq order ranges);
+    (List.sort_uniq order (List.filter (fun u -> op u = Op.Range) nodes));
   numbers
 
 (* [x], a store or the end of one, as a call of a kernel of its own: a row
@@ -699,9 +682,10 @@ let numbers x =
    [cores] ({!Heuristic.kernel_row}). *)
 let split_kernel ~cores ~rows x =
   let body = if op x = Op.End then nth x 0 else x in
+  let nodes = region body in
   let args =
     {
-      numbers = numbers body;
+      numbers = numbers nodes;
       params = Tbl.create 8;
       waits = Tbl.create 8;
       passed = [];
@@ -714,14 +698,11 @@ let split_kernel ~cores ~rows x =
   let reduces_row u =
     op u = Op.Reduce && List.exists (fun r -> List.memq r rows) (src u)
   in
-  let own () =
-    toposort ~calls:Skip ~gate:(fun u -> not (kernel_boundary u)) body
-  in
   let row =
     rows <> []
-    && List.exists reduces_row (own ())
+    && List.exists reduces_row nodes
     &&
-    match Option.bind (device x) (fun d -> List.assoc_opt d cores) with
+    match Heuristic.find_cores cores x with
     | Some c ->
         let simplified =
           graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:() kernel
@@ -731,8 +712,6 @@ let split_kernel ~cores ~rows x =
     | None -> false
   in
   call (Ops.sink ~kernel:(kernel_info ~row ()) [ kernel ]) (call_arguments args)
-
-let loop_range r = Axis_type.equal (axis_type r) Axis_type.Loop
 
 (* Whether the store or end [x] is a kernel of its own: its ranges are all
    closed, and it is no loop around a call, which runs that call. *)
@@ -744,9 +723,7 @@ let is_kernel x =
    each trip, and stays, as does a run of storage ({!Shape.run_of_storage}),
    which a call takes where it starts. *)
 let pm_split_kernels ~cores ~rows =
-  let keeps_view v =
-    List.exists loop_range (Nodes.to_list (ranges v)) || run_of_storage v
-  in
+  let keeps_view v = moves_with_loop v || run_of_storage v in
   Pattern_matcher.concat
     [
       on [ Op.Store; Op.End ] (fun () x ->
@@ -756,7 +733,7 @@ let pm_split_kernels ~cores ~rows =
     ]
 
 let get_kernel_graph ~cores tsink =
-  let last = fresh () in
+  let fresh = fresh () in
   let after_sources ?(pass = Fixed_point) ctx pm u =
     graph_rewrite ~calls:Skip ~pass ~ctx u (After_sources pm)
   in
@@ -765,10 +742,10 @@ let get_kernel_graph ~cores tsink =
       (fun (d, (c : Heuristic.cores)) -> if c.at_once then Some d else None)
       cores
   in
-  let fuse u = Fusion.store_scalars (Fusion.fuse ~threads last u) in
+  let fuse u = Fusion.store_scalars (Fusion.fuse ~threads fresh u) in
   let tsink =
     insert_stages (Mapped.store tsink)
-    |> after_sources ~pass:Once last
+    |> after_sources ~pass:Once fresh
          (on Op.[ Store; Reduce; Stage; Index ] add_ranges)
     |> top_down () pm_push_ranges
     |> after_sources ()
@@ -779,7 +756,7 @@ let get_kernel_graph ~cores tsink =
               Shape.symbolic;
               Simplify.pm_reduce_simplify;
             ])
-    |> Loops.store_reductions ~cores last
+    |> Loops.store_reductions ~cores fresh
     |> Loops.join_stores |> Loops.share_reductions |> fuse
   in
   (* Without optimisations a row kernel would reduce its row again at each
@@ -794,7 +771,7 @@ let get_kernel_graph ~cores tsink =
   in
   let tsink = hold_stages tsink in
   let first = unique_num () in
-  let tsink = top_down () (pm_stage_to_store ~first last) tsink in
+  let tsink = top_down () (pm_stage_to_store ~first fresh) tsink in
   let tsink = top_down () (pm_split_kernels ~cores ~rows) tsink in
   if Setting.value Setting.spec <> 0 then
     Spec.type_verify ~calls:Skip Spec.kernel_graph tsink;

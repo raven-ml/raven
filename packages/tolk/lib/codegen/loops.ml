@@ -10,12 +10,6 @@ open Indexing
 let closed u = List.tl (src u)
 let sizes rs = List.map (fun r -> nth r 0) rs
 
-(* The nodes the value [v] computes before it reads storage or a stage. *)
-let region v =
-  toposort ~calls:Skip
-    ~gate:(fun u -> not (kernel_boundary u || op u = Op.Stage))
-    v
-
 (* The values [tsink] stores or may store. *)
 let stored_values tsink =
   List.filter_map
@@ -25,9 +19,6 @@ let stored_values tsink =
       | Op.Stage -> Some (nth u 0)
       | _ -> None)
     (toposort ~calls:Skip tsink)
-
-let extent rs =
-  List.fold_left (fun n r -> n * Dtype.Value.to_int (vmax (nth r 0))) 1 rs
 
 (* Reductions stored apart *)
 
@@ -49,11 +40,11 @@ let core_product cores r =
             let alone o =
               not (List.memq o (closed r) || Nodes.mem o (ranges other))
             in
-            extent (List.filter alone (Nodes.to_list (ranges u)))
+            Float.to_int (extent (List.filter alone (Nodes.to_list (ranges u))))
           in
           let rows = own a b
           and outputs = own b a
-          and block = extent (closed r) in
+          and block = Float.to_int (extent (closed r)) in
           let decoded = (Stage.decoded a, Stage.decoded b) in
           rows > 1 && outputs > 1
           && List.exists
@@ -64,13 +55,12 @@ let core_product cores r =
       | _ -> false)
   | _ -> false
 
-(* The node a product [p] is stored as: the first narrowing cast its one
-   consumer reads it through, past casts and the addition of a value that
-   computes no reduction, its initial value, or [p] itself where there is
-   none. *)
-let stored_as consumers p =
+(* The node a product [p] is stored as: the first narrowing cast its one reader
+   reads it through, past casts and the addition of a value that computes no
+   reduction, its initial value, or [p] itself where there is none. *)
+let stored_as readers p =
   let rec up u =
-    match consumers u with
+    match readers u with
     | [ c ] when op c = Op.Cast ->
         if Dtype.itemsize (dtype c) < Dtype.itemsize (dtype u) then Some c
         else up c
@@ -89,18 +79,10 @@ let stored_as consumers p =
    take it back into its kernel. *)
 let products ~cores tsink =
   let cores_of u =
-    match Option.bind (device u) (fun d -> List.assoc_opt d cores) with
-    | Some (c : Heuristic.cores) -> c.tensor
-    | None -> []
+    match Heuristic.find_cores cores u with Some c -> c.tensor | None -> []
   in
-  let consumers = Tbl.create 256 and apart = Tbl.create 4 in
-  let consumers_of u = Option.value (Tbl.find_opt consumers u) ~default:[] in
-  List.iter
-    (fun u ->
-      List.iter
-        (fun s -> Tbl.replace consumers s (u :: consumers_of s))
-        (dedup_nodes (src u)))
-    (toposort ~calls:Skip tsink);
+  let readers = readers (toposort ~calls:Skip tsink) in
+  let apart = Tbl.create 4 in
   let rec split value =
     let product u =
       op u = Op.Reduce
@@ -108,7 +90,7 @@ let products ~cores tsink =
     in
     let keep kept p =
       let reads = region p in
-      let p' = stored_as consumers_of p in
+      let p' = stored_as readers p in
       if List.for_all (fun k -> List.memq k reads) kept then p :: kept
       else begin
         if not (Tbl.mem apart p') then begin
@@ -136,8 +118,8 @@ let products ~cores tsink =
    stored, took gpt-oss's 512-token prefill from 86 ms to 250. On a host, whose
    few threads lose less inside the loop, storing gained 4x on the row sums of
    2048 x 2048 and lost 1.4x on a sum over 64 of 4096 x 64 x 64. *)
-let nested_terms = 1 lsl 21
-let inline_terms = 32
+let nested_terms = 2097152. (* 2^21 *)
+let inline_terms = 32.
 
 let nested tsink =
   let reductions =
@@ -152,7 +134,7 @@ let nested tsink =
       && extent (closed u @ inside) >= nested_terms)
     reductions
 
-let store_reductions ~cores last tsink =
+let store_reductions ~cores fresh tsink =
   let apart = products ~cores tsink in
   List.iter (fun u -> Tbl.replace apart u Removable) (nested tsink);
   if Tbl.length apart = 0 then tsink
@@ -160,7 +142,7 @@ let store_reductions ~cores last tsink =
     rebuild
       (fun u x ->
         match Tbl.find_opt apart u with
-        | Some keep -> stage_apart ~keep ?device:(device tsink) last x
+        | Some keep -> stage_apart ~keep ?device:(device tsink) fresh x
         | None -> x)
       tsink
 
@@ -338,12 +320,11 @@ let join_stores tsink =
 
 (* Reductions that share their loops *)
 
-(* The reductions of one stored value whose outputs run over the same ranges and
-   that close ranges of the same sizes close the same ranges where neither reads
-   the other: their sources are then indexed alike, so the nodes they share are
-   computed once, and their accumulators add in one loop. Reverse mode makes
-   such reductions: the cotangent of a value that operations broadcast sums one
-   reduction per operation, each over the same cotangent computation. *)
+(* Reductions that close the same ranges index their sources alike, so the nodes
+   they share are computed once and their accumulators add in one loop. Reverse
+   mode makes such reductions: the cotangent of a value that operations
+   broadcast sums one reduction per operation, each over the same cotangent
+   computation. *)
 let share_reductions tsink =
   let taken = Tbl.create 8 in
   let share value =

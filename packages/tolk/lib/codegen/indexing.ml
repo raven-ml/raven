@@ -181,12 +181,23 @@ type fresh = int ref
 
 let fresh () = ref 0
 
-let new_ranges (last : fresh) sizes =
+let new_ranges (fresh : fresh) sizes =
   List.map
     (fun size ->
-      decr last;
-      range ~axis_type:Weak size [ !last ])
+      decr fresh;
+      range ~axis_type:Weak size [ !fresh ])
     sizes
+
+let extent rs =
+  let size n r =
+    if op r <> Op.Range then n else n *. Dtype.Value.to_float (vmax (nth r 0))
+  in
+  List.fold_left size 1. rs
+
+let moves_with_loop u =
+  List.exists
+    (fun r -> Axis_type.equal (axis_type r) Axis_type.Loop)
+    (Nodes.to_list (ranges u))
 
 let gated idx x =
   match List.filter (fun g -> g != bool true) (List.map get_valid idx) with
@@ -206,8 +217,15 @@ let is_removable u =
   | Stage { keep = Removable | Broadcast; addrspace = Global; _ } -> true
   | _ -> false
 
-let kernel_boundary u =
-  if op u = Op.Stage then is_kept u else has_buffer_identity ~after_ok:true u
+let rec kernel_boundary u =
+  is_kept u
+  || has_buffer_identity ~after_ok:true u
+  || (List.mem (op u) Op.[ Reshape; After ] && kernel_boundary (nth u 0))
+
+let region v =
+  toposort ~calls:Skip
+    ~gate:(fun u -> not (kernel_boundary u || is_removable u))
+    v
 
 (* [u] with [subs] in the nodes whose ranges they replace: the others are shared
    as they are. *)
@@ -234,10 +252,10 @@ let inline stage idx =
   in
   gated idx (with_ranges value subs)
 
-let stage_apart ?(keep = Whole) ?device:home last u =
+let stage_apart ?(keep = Whole) ?device:home fresh u =
   let device = match device u with Some _ as d -> d | None -> home in
   let over = Nodes.to_list (ranges u) in
-  let rs = new_ranges last (List.map (fun r -> Sym (nth r 0)) over) in
+  let rs = new_ranges fresh (List.map (fun r -> Sym (nth r 0)) over) in
   let opts = { device; addrspace = Dtype.Global; keep } in
   let value = with_ranges u (List.combine over rs) in
   match over with
@@ -247,6 +265,18 @@ let stage_apart ?(keep = Whole) ?device:home last u =
 let stored_value st =
   let value = nth st 0 in
   if is_removable st && widens value then nth value 0 else value
+
+let compiled_on_its_own c =
+  op c = Op.Call && List.mem (op (nth c 0)) Op.[ Sink; Program; Linear ]
+
+let readers nodes =
+  let readers = Tbl.create 256 in
+  let of_node s = Option.value (Tbl.find_opt readers s) ~default:[] in
+  let reads u s = Tbl.replace readers s (u :: of_node s) in
+  List.iter
+    (fun u -> List.iter (reads u) (dedup_nodes (src_without_body u)))
+    nodes;
+  of_node
 
 let rebuild ?gate f root =
   let image = Tbl.create 256 in

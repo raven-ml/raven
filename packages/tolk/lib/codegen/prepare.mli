@@ -71,7 +71,7 @@ val prepare_rangeify :
     - effects are in one chain per storage ({!sequence});
     - a loop of lanes ({!loop_of_lanes}) is one kernel over its lanes, its call's
       body inlined ({!Ops.end_}), its carries in registers while they fit the
-      private memory [cores] states of a thread ({!Heuristic.private_bytes});
+      private memory [cores] states of a thread ({!Heuristic.cores});
     - a call compiled on its own takes a run of storage's elements
       ({!contiguous_view}) as one shrink of the storage
       ({!Shape.run_of_storage}), or as the storage where the run is its leading

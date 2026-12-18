@@ -651,7 +651,6 @@ let takes_copy u =
 
 (* Arguments of calls compiled on their own *)
 
-let compiled_on_its_own = ops Op.[ Sink; Program; Linear ]
 let viewing = Op.Set.union Op.Set.movement (ops Op.[ Bitcast; After ])
 
 (* Whether [a] is movements, bitcasts and states of storage. *)
@@ -676,12 +675,6 @@ let as_run a =
         shrink (flatten b) [ Some (first, Sint.(first + numel a)) ]
     | _ -> a
 
-(* Whether [u] moves with a serial loop: a range it varies with is one. *)
-let moves_with_loop u =
-  List.exists
-    (fun r -> Axis_type.equal (axis_type r) Axis_type.Loop)
-    (Nodes.to_list (ranges u))
-
 (* Whether the call [c] only reads its argument [i], the run [a] of storage,
    outside loops, and [a] starts elsewhere than its parameter assumes, where new
    storage, on a 16-byte boundary, starts as it does: rune's jit makes storage
@@ -697,7 +690,7 @@ let reads_off_start c ~written ~starts i a =
   match List.assoc_opt i (Lazy.force starts) with
   | None -> false
   | Some param ->
-      (not (moves_with_loop a))
+      (not (Indexing.moves_with_loop a))
       && (not (fits_start ~param (storage_phase a)))
       && fits_start ~param allocated_start
       && not (reads_storage_written c i)
@@ -719,8 +712,7 @@ let call_argument c ~written ~starts i a =
   else a
 
 let call_storage c =
-  if is_inline_call c || not (Op.Set.mem (op (body c)) compiled_on_its_own) then
-    None
+  if is_inline_call c || not (Indexing.compiled_on_its_own c) then None
   else
     let args = List.tl (src c) in
     let written = Shape.written_params (body c) in
@@ -1742,7 +1734,9 @@ let lane_kernel ~cores e =
     @ List.map (fun a -> (a, size a)) scratch
   in
   let in_regs =
-    match Option.bind (device flag) (Heuristic.private_bytes cores) with
+    match
+      Option.bind (Heuristic.find_cores cores flag) (fun c -> c.private_bytes)
+    with
     | None -> List.map fst held
     | Some room ->
         let by_size =

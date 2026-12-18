@@ -9,25 +9,13 @@ open Shape
 
 (* Parts stored mapped
 
-   A value [d] that runs a reduction and that several kernels read is stored,
-   and each reader reads it there. Where every reader reads a box of [d], the
-   boxes pairwise disjoint, and a box is read through a map of it alone, [d] is
-   stored with each such box holding its map's value,
+   A value [d] with maps [f_i] of its boxes [in_i] is stored as
 
    m = where in_1 (f_1 d) (where in_2 (f_2 d) d)
 
-   and each map's readers read its box of [m], as does a box read raw. [d] then
-   has one reader, at its own elements, and computes in [m]'s kernel, and each
-   map runs there once an element of [d], where its readers would compute it
-   again at each of their elements or store it apart.
-
-   A map is the elementwise nodes of its box's shape computed from the box and
-   constants alone, each a scalar or of the box's shape, read elsewhere through
-   one node, of [d]'s type. [m] computes every map at every element of [d] and
-   keeps its value only inside its box: an elementwise operation gives a value
-   at every operand, a committed integer's quotient by [0] included. A box read
-   otherwise, raw and through a map at once, or through a map that fails these,
-   is read raw. *)
+   [d] then has one reader, at its own elements, and computes in [m]'s kernel,
+   and each map runs there once an element of [d], where its readers would
+   compute it again at each of their elements or store it apart. *)
 
 let elementwise u = Op.Set.mem (op u) Op.Set.elementwise
 
@@ -71,12 +59,14 @@ let box s =
 
 let disjoint a b = List.exists2 (fun (l, h) (l', h') -> h <= l' || h' <= l) a b
 
-(* A box of a value, the shrink that reads it, and its map's nodes in order, the
-   shrink first: the last is the node its readers read. *)
-type part = { shrink : Ops.t; box : (int * int) list; nodes : Ops.t list }
+(* A box of a value, the shrink that reads it, and the nodes of the map it is
+   read through, in order, none where it is read raw. *)
+type part = { shrink : Ops.t; box : (int * int) list; map : Ops.t list }
 
-let read_raw p = List.compare_length_with p.nodes 1 = 0
-let read_node p = List.nth p.nodes (List.length p.nodes - 1)
+let read_raw p = List.is_empty p.map
+
+(* The node the part's readers read. *)
+let read_node p = List.fold_left (fun _ x -> x) p.shrink p.map
 
 (* The part of [d] the shrink [s] reads, raw unless it is read through a map
    alone. *)
@@ -114,7 +104,7 @@ let part g readers d s box =
     | [ f ] -> f != s && Dtype.equal (dtype f) (dtype d)
     | _ -> false
   in
-  { shrink = s; box; nodes = (if mapped then nodes else [ s ]) }
+  { shrink = s; box; map = (if mapped then List.tl nodes else []) }
 
 (* The parts of [d], where it is stored mapped. *)
 let mapped_parts g readers d =
@@ -166,7 +156,7 @@ let mapped_value d parts =
       in
       List.iter
         (fun x -> Tbl.replace image x (replace x ~src:(List.map at (src x))))
-        (List.tl p.nodes);
+        p.map;
       let inside =
         pad ~value:(`Bool false)
           (const_like ~dtype:Dtype.Bool p.shrink (`Bool true))
@@ -178,54 +168,29 @@ let mapped_value d parts =
 
 let store sink =
   let nodes = toposort ~calls:Skip sink in
-  let consumers = Tbl.create 256 in
-  List.iter
-    (fun u ->
-      List.iter
-        (fun x ->
-          (* [u]'s sources come together, so a second read of [x] finds [u]
-             first. *)
-          match Tbl.find_opt consumers x with
-          | Some (v :: _) when v == u -> ()
-          | l -> Tbl.replace consumers x (u :: Option.value ~default:[] l))
-        (src u))
-    nodes;
-  let readers x = Option.value ~default:[] (Tbl.find_opt consumers x) in
-  let g = graph_facts nodes in
-  (* Each part's read node, with its value, the part and the value's parts. *)
-  let reads = Tbl.create 16 in
+  let g = graph_facts nodes and readers = Indexing.readers nodes in
+  (* The parts of each value stored mapped, and each part's read node, with its
+     value and its box. *)
+  let mapped = Tbl.create 4 and reads = Tbl.create 16 in
   List.iter
     (fun d ->
-      Option.iter
-        (fun parts ->
-          List.iter
-            (fun p -> Tbl.replace reads (read_node p) (d, p, parts))
-            parts)
-        (mapped_parts g readers d))
+      match mapped_parts g readers d with
+      | None -> ()
+      | Some parts ->
+          Tbl.replace mapped d parts;
+          List.iter (fun p -> Tbl.replace reads (read_node p) (d, p.box)) parts)
     nodes;
   if Tbl.length reads = 0 then sink
   else
-    let image = Tbl.create 256 in
-    let at x = Option.value ~default:x (Tbl.find_opt image x) in
-    let values = Tbl.create 16 in
-    let value d parts =
-      match Tbl.find_opt values d with
-      | Some v -> v
-      | None ->
-          let v = mapped_value (at d) parts in
-          Tbl.replace values d v;
-          v
-    in
-    let rebuilt u =
+    let values = Tbl.create 4 in
+    let store u x =
+      Option.iter
+        (fun parts -> Tbl.replace values u (mapped_value x parts))
+        (Tbl.find_opt mapped u);
       match Tbl.find_opt reads u with
-      | Some (d, p, parts) ->
-          let bounds = List.map (fun (lo, hi) -> Some (Int lo, Int hi)) p.box in
-          Tbl.replace image u (shrink (value d parts) bounds)
-      | None ->
-          let s = src u in
-          let s' = List.map at s in
-          if not (List.for_all2 ( == ) s s') then
-            Tbl.replace image u (replace u ~src:s')
+      | None -> x
+      | Some (d, box) ->
+          shrink (Tbl.find values d)
+            (List.map (fun (lo, hi) -> Some (Int lo, Int hi)) box)
     in
-    List.iter rebuilt nodes;
-    at sink
+    Indexing.rebuild store sink

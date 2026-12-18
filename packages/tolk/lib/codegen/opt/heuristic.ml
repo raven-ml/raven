@@ -13,11 +13,11 @@ open Heuristic_host
 let setting = Setting.value
 
 (* The product of [k]'s sizes at [axes], its known part at most [max_int]: a
-   kernel that runs loops in turn, as a loop of lanes' copies of its
-   carries, holds axes whose sizes multiply past an int. A product capped so
-   is a lower bound of the true one. Its callers compare it with bounds far
-   below [max_int], or compute with it over Global, Local or Warp axes,
-   whose product [global_max] keeps far below it. *)
+   kernel that runs loops in turn, as a loop of lanes' copies of its carries,
+   holds axes whose sizes multiply past an int. A product capped so is a lower
+   bound of the true one. Its callers compare it with bounds far below
+   [max_int], or compute with it over Global, Local or Warp axes, whose product
+   [global_max] keeps far below it. *)
 let prod_at k axes =
   let known, sym =
     List.partition_map
@@ -2012,8 +2012,8 @@ let cores (ren : Renderer.t) =
     private_bytes = ren.private_max;
   }
 
-let private_bytes cores d =
-  Option.bind (List.assoc_opt d cores) (fun c -> c.private_bytes)
+let find_cores cores u =
+  Option.bind (device u) (fun d -> List.assoc_opt d cores)
 
 (* Rows
 
@@ -2103,8 +2103,8 @@ let row (c : cores) at v =
   | None -> None
   | Some _ when not c.at_once -> None
   (* Storage, a barrier or code made for the threads a builder chose would not
-     hold for the row's. Registers would, but their cells and readers can keep
-     a range of the row from the lanes or threads it is split into, which
+     hold for the row's. Registers would, but their cells and readers can keep a
+     range of the row from the lanes or threads it is split into, which
      {!Postrange.Scheduler.apply_opt} checks only as the layout is laid: a
      marked row kernel has no other layout to fall back on. *)
   | Some _

@@ -5,10 +5,15 @@
   SPDX-License-Identifier: MIT AND ISC
   ---------------------------------------------------------------------------*)
 
-(** Movements as arithmetic on indices.
+(** Reads of values by index.
 
     A movement places each element of its source somewhere in its result, so an
-    index of the result is an index of the source. *)
+    index of the result is an index of the source: {!apply_movement_op}.
+
+    A {e stage} is a value that may be stored before the kernels that read it. A
+    stage in global memory is {e kept}, stored before them, or {e removable}: a
+    pass may compute it where it is read. The passes of {!Rangeify} share here
+    what they ask of stages and how they compute one in place. *)
 
 val is_gather : Ops.t -> bool
 (** [is_gather u] is whether [u] is a gather: an {!Op.Index} of a tensor by a
@@ -83,14 +88,19 @@ val with_ranges : Ops.t -> (Ops.t * Ops.t) list -> Ops.t
 (** [with_ranges u subs] is [u] with each range that [subs] lists replaced. The
     nodes of [u] that no such range reaches are shared with the result. *)
 
+val extent : Ops.t list -> float
+(** [extent rs] is the product of the largest sizes of the ranges among [rs], a
+    float since it can pass [max_int]. *)
+
+val moves_with_loop : Ops.t -> bool
+(** [moves_with_loop u] is whether [u] moves along a loop around a call: a range
+    it varies with is an {!Ops.Axis_type.Loop}. *)
+
 val gated : Ops.t list -> Ops.t -> Ops.t
 (** [gated idx x] is [x] where every index of [idx] is valid, and [0] elsewhere.
 *)
 
-(** {1:stages Stages}
-
-    A stage in global memory is {e kept}, stored before the kernels that read
-    it, or {e removable}: a pass may compute it where it is read. *)
+(** {1:stages Stages} *)
 
 val is_kept : Ops.t -> bool
 (** [is_kept u] is whether [u] is a kept stage. *)
@@ -100,7 +110,12 @@ val is_removable : Ops.t -> bool
 
 val kernel_boundary : Ops.t -> bool
 (** [kernel_boundary u] is whether a kernel reads [u] as storage computed before
-    it: storage, a state of it, a reshape of either, or a kept stage. *)
+    it: storage, a kept stage, or a state or a reshape of either. *)
+
+val region : Ops.t -> Ops.t list
+(** [region v] is the nodes the value [v] computes before it reads storage or a
+    stage in global memory, sources first. A stage in a kernel's own memory is
+    computed with [v]. *)
 
 val inline : Ops.t -> Ops.t list -> Ops.t
 (** [inline stage idx] is the element of [stage] at [idx], computed there. *)
@@ -117,7 +132,16 @@ val stored_value : Ops.t -> Ops.t
     or, for a removable stage of a widening cast ({!Ops.widens}), the narrow
     value under it, which each read widens. *)
 
-(** {1:rebuilding Rebuilding} *)
+(** {1:graphs Graphs} *)
+
+val compiled_on_its_own : Ops.t -> bool
+(** [compiled_on_its_own c] is whether [c] is a call compiled on its own: of a
+    kernel given as code, or of a precompiled body. *)
+
+val readers : Ops.t list -> Ops.t -> Ops.t list
+(** [readers nodes u] is the nodes of [nodes] that have [u] among their sources,
+    each once, the last of [nodes] first. The body of a call is none of its
+    sources. Partially applied to [nodes], it reads them once. *)
 
 val rebuild :
   ?gate:(Ops.t -> bool) -> (Ops.t -> Ops.t -> Ops.t) -> Ops.t -> Ops.t

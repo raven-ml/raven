@@ -186,7 +186,7 @@ type share = {
 }
 
 (* What reads the stages of a graph, and the reductions their reads run in.
-   [parents] holds each node's readers, [closing] the reduction that closes each
+   [readers] gives each node's readers, [closing] the reduction that closes each
    range a reduction closes, [selections] the ranges each such reduction's sum
    is computed at when it selects one trip, and [collapses] whether it does,
    each once asked. [shares] holds the copies each stage's reads make of its
@@ -195,7 +195,7 @@ type share = {
    ({!mark_across}). [threads] holds the devices whose kernels run their points
    at once. *)
 type reads = {
-  parents : t list Tbl.t;
+  readers : t -> t list;
   closing : t Tbl.t;
   selections : t list Tbl.t;
   collapses : bool Tbl.t;
@@ -378,11 +378,9 @@ let read_by_every_output reads idx =
 let is_broadcast st =
   match arg st with Stage { keep = Broadcast; _ } -> true | _ -> false
 
-let parents reads u = Option.value (Tbl.find_opt reads.parents u) ~default:[]
-
 (* The reads of the stage [st]. *)
 let reads_of reads st =
-  List.filter (fun p -> op p = Op.Index && nth p 0 == st) (parents reads st)
+  List.filter (fun p -> op p = Op.Index && nth p 0 == st) (reads.readers st)
 
 (* Whether every read of the stage [st] is computed in a value stored as it is,
    which no decision inlines: one that a store or a stage kept whole holds. *)
@@ -395,9 +393,9 @@ let stored_readers reads st =
      match op u with
      | Op.Store | Op.Sink -> true
      | Op.Stage -> is_kept u
-     | _ -> List.for_all up (parents reads u))
+     | _ -> List.for_all up (reads.readers u))
   in
-  List.for_all up (parents reads st)
+  List.for_all up (reads.readers st)
 
 (* Values read again
 
@@ -514,7 +512,7 @@ let reads ~threads tsink =
   let nodes = toposort ~calls:Skip tsink in
   let reads =
     {
-      parents = Tbl.create 256;
+      readers = readers nodes;
       closing = Tbl.create 16;
       selections = Tbl.create 16;
       collapses = Tbl.create 16;
@@ -528,10 +526,7 @@ let reads ~threads tsink =
       if op u = Op.Reduce then
         List.iter
           (fun r -> if op r = Op.Range then Tbl.replace reads.closing r u)
-          (List.tl (src u));
-      List.iter
-        (fun s -> Tbl.replace reads.parents s (u :: parents reads s))
-        (dedup_nodes (src_without_body u)))
+          (List.tl (src u)))
     nodes;
   mark_across reads nodes;
   List.iter
@@ -609,111 +604,134 @@ let read_bytes computed =
   List.iter (fun x -> if op x = Op.Index then load x) computed;
   Tbl.fold (fun _ b n -> n +. b) per 0.
 
-(* Whether the stage [x], whose reads are those of the stage [st] of the graph
-   [reads] was taken from, is stored. *)
-let stays_stored reads st x =
-  let value = nth x 0 in
+(* A stage to decide, its value as the kernels that read it would compute it. *)
+type candidate = {
+  st : t; (* The stage in the graph its reads were taken from. *)
+  uses : t list; (* Its reads. *)
+  shares : share list; (* The copies they make. *)
+  cover : float; (* The times they compute each element, in all. *)
+  across : float;
+      (* The outputs at which a reduction reads it again, 0 if none does. *)
+  value : t;
+  computed : t list; (* The nodes its value computes. *)
+  buffers : int; (* The storages they read. *)
+}
+
+let candidate (reads : reads) st x =
   let shares = Option.value (Tbl.find_opt reads.shares st) ~default:[] in
-  let computed, buffers = computed_and_buffers value in
-  let cover = cover shares in
-  (* A value of more than three storages is inlined only where every reader is
-     stored as it is and its reads compute each of its elements at most once in
-     all, none in a reduction: inlined, it then loads no storage more often than
-     storing it does, and the storages it brings change no decision taken for a
-     reader, which could be pushed past the limit and stored in its place, once
-     for each reader. *)
-  let limited () =
-    buffers > 3
-    && not ((not (is_broadcast st)) && cover <= 1. && stored_readers reads st)
-  in
-  let across = Option.value (Tbl.find_opt reads.across st) ~default:0. in
-  (* Consumers that all read the value at one index share the loops that compute
-     it: where each element is computed once, storing saves nothing. *)
-  let one_index =
-    match (reads_of reads st, shares) with
-    | [ i ], [ { once; _ } ] ->
-        once && across = 0.
-        && (not (is_broadcast st))
-        && Nodes.cardinal (ranges i) > 0
-    | _ -> false
-  in
-  if one_index then false
-  else if limited () || reduces_storage computed then true
+  let computed, buffers = computed_and_buffers (nth x 0) in
+  {
+    st;
+    uses = reads_of reads st;
+    shares;
+    cover = cover shares;
+    across = Option.value (Tbl.find_opt reads.across st) ~default:0.;
+    value = nth x 0;
+    computed;
+    buffers;
+  }
+
+(* Consumers that all read the value at one index share the loops that compute
+   it: where each element is computed once, storing saves nothing. *)
+let read_at_one_index c =
+  match (c.uses, c.shares) with
+  | [ i ], [ { once; _ } ] ->
+      once && c.across = 0.
+      && (not (is_broadcast c.st))
+      && Nodes.cardinal (ranges i) > 0
+  | _ -> false
+
+(* A value of more than three storages is inlined only where every reader is
+   stored as it is and its reads compute each of its elements at most once in
+   all, none in a reduction: inlined, it then loads no storage more often than
+   storing it does, and the storages it brings change no decision taken for a
+   reader, which could be pushed past the limit and stored in its place, once
+   for each reader. *)
+let reads_many reads c =
+  c.buffers > 3
+  && not
+       ((not (is_broadcast c.st)) && c.cover <= 1. && stored_readers reads c.st)
+
+let runs_transcendental c =
+  List.exists (fun u -> Op.Set.mem (op u) transcendental) c.computed
+
+(* An expansion, a value that reads storage, runs no reduction and holds more
+   bytes than it reads, as a decode of packed weights does, costs its work once
+   and its held bytes twice stored, written and read again, and inlined its work
+   at each time its reads compute an element, reading fewer bytes. On a device
+   whose points run at once it is inlined where its reads compute each element
+   at most [expansion_copies] times in all, and at most [expansion_copies] times
+   [expansion_work] operations: the copies its reads make, each at the outputs a
+   reduction reads it again at and, gathered, at its reads' cover, times the
+   [work] of an element. *)
+let expands reads c ~work ~held ~read =
+  (not (List.exists (fun u -> op u = Op.Reduce) c.computed))
+  && (not (runs_transcendental c))
+  && read > 0. && held > read
+  &&
+  let gathered = if Float.is_finite c.cover then Float.max c.cover 1. else 1. in
+  on_copies reads c.shares (fun copies ->
+      let n = copies *. Float.max 1. c.across *. gathered in
+      n <= expansion_copies && n *. work <= expansion_copies *. expansion_work)
+
+(* Inlined where it is broadcast, the value is computed again for each element
+   of the ranges it does not vary along: one that runs a transcendental
+   operation, or does at least the work of tolk's exponential inside its ranges,
+   as rune's restatement of nx's exponential does, stays stored, unless its
+   device runs a kernel's points at once, as a GPU's threads, and each point
+   computes it once. There a kernel computes it once a thread, or once for the
+   loops that only broadcast it, which costs far less than the launch storing it
+   does. The work test is left to the budget for a read that runs in a sum that
+   selects one trip, whose copies count at the selected index. *)
+let recomputed reads c ~at_once ~work =
+  is_broadcast c.st
+  && (runs_transcendental c
+     || work >= float_of_int (transcendental_work ())
+        && not (List.for_all (selects reads) c.uses))
+  && not (at_once && c.cover <= 1. && c.across <= 0.)
+
+(* Whether the stage [x], the stage [st] of the graph [reads] was taken from
+   over the sources decided before it, is stored. *)
+let stays_stored (reads : reads) st x =
+  let c = candidate reads st x in
+  if read_at_one_index c then false
+  else if reads_many reads c || reduces_storage c.computed then true
   else
+    let over = stage_ranges st in
     let inside =
       List.filter
-        (fun u ->
-          List.exists (fun r -> Nodes.mem r (ranges u)) (stage_ranges st))
-        computed
+        (fun u -> List.exists (fun r -> Nodes.mem r (ranges u)) over)
+        c.computed
     in
     let work = float_of_int (work inside) in
-    let at_once =
-      match arg x with
-      | Stage { device = Some d; _ } -> List.mem d reads.threads
-      | _ -> false
-    in
-    let runs_transcendental =
-      List.exists (fun u -> Op.Set.mem (op u) transcendental) computed
-    in
-    let elements = extent (stage_ranges st) in
+    let elements = extent over in
     let held =
       elements *. float_of_int (Dtype.itemsize (dtype (stored_value x)))
     in
-    let read = read_bytes computed in
+    let read = read_bytes c.computed in
+    let at_once =
+      match device x with Some d -> List.mem d reads.threads | None -> false
+    in
     (* A view of storage, whose index computes only positions, is loaded where
        it is read however many copies its reads make: stored, it would be a copy
        of storage its readers can load in place. *)
-    let view = op value = Op.Index && not (List.exists does_work computed) in
+    let view =
+      op c.value = Op.Index && not (List.exists does_work c.computed)
+    in
     let exceeds copies =
       (copies -. 1.) *. float_of_int (weight inside) > inline_budget
     in
-    (* An expansion, a value that reads storage, runs no reduction and holds
-       more bytes than it reads, as a decode of packed weights does, costs its
-       work once and its held bytes twice stored, written and read again, and
-       inlined its work at each time its reads compute an element, reading fewer
-       bytes. On a device whose points run at once it is inlined where its reads
-       compute each element at most [expansion_copies] times in all, and at most
-       [expansion_copies] times [expansion_work] operations: the copies its
-       reads make, each at the outputs a reduction reads it again at and,
-       gathered, at its reads' cover, times the work of an element. The budget
-       then bounds its copies at distinct indices, the code its inlining adds: a
-       read counts once there, whatever its trips. *)
-    let expansion =
-      at_once && (not view)
-      && (not (List.exists (fun u -> op u = Op.Reduce) computed))
-      && (not runs_transcendental) && read > 0. && held > read
-      &&
-      let gathered = if Float.is_finite cover then Float.max cover 1. else 1. in
-      on_copies reads shares (fun copies ->
-          let n = copies *. Float.max 1. across *. gathered in
-          n <= expansion_copies
-          && n *. work <= expansion_copies *. expansion_work)
-    in
-    if expansion then exceeds (float_of_int (List.length shares))
+    (* The budget bounds an expansion's copies at distinct indices, the code its
+       inlining adds: a read counts once there, whatever its trips. *)
+    if at_once && (not view) && expands reads c ~work ~held ~read then
+      exceeds (float_of_int (List.length c.shares))
     else
-      (* Inlined where it is broadcast, the value is computed again for each
-         element of the ranges it does not vary along: one that runs a
-         transcendental operation, or does at least the work of tolk's
-         exponential inside its ranges, as rune's restatement of nx's
-         exponential does, stays stored, unless its device runs a kernel's
-         points at once, as a GPU's threads, and each point computes it once.
-         There a kernel computes it once a thread, or once for the loops that
-         only broadcast it, which costs far less than the launch storing it
-         does. The work test is left to the budget for a read that runs in a sum
-         that selects one trip, whose copies count at the selected index. *)
-      let recomputed =
-        is_broadcast st
-        && (runs_transcendental
-           || work >= float_of_int (transcendental_work ())
-              && not (List.for_all (selects reads) (reads_of reads st)))
-        && ((not at_once) || (not (cover <= 1.)) || across > 0.)
-      in
+      let reloads = is_broadcast st && c.buffers > 1 in
       (* Read by every output of a reduction, as a matrix-vector product reads
          its vector, the value would be computed again for each output and each
          of its storages loaded again. *)
       let read_by_outputs =
-        is_broadcast st && buffers > 1
-        && List.exists (read_by_every_output reads) (reads_of reads st)
+        reloads && List.exists (read_by_every_output reads) c.uses
       in
       (* Read in a reduction again at outputs its index does not count, as a
          product's tiles along its output columns read its rows, the value would
@@ -723,12 +741,12 @@ let stays_stored reads st x =
          is inlined, since computing it again adds to each output of its reader
          no more than an inlining may add, as a decode step's rotated query. *)
       let reread =
-        is_broadcast st && buffers > 1 && (not view) && across > 0.
-        && held <= read
+        reloads && (not view) && c.across > 0. && held <= read
         && elements *. work > inline_budget
       in
-      recomputed || read_by_outputs || reread
-      || ((not view) && on_copies reads shares exceeds)
+      recomputed reads c ~at_once ~work
+      || read_by_outputs || reread
+      || ((not view) && on_copies reads c.shares exceeds)
 
 (* The sources that compute of a node that reads as many storages as a kernel
    takes ({!Setting.max_kernel_buffers}), stored before it. [storages] holds
@@ -811,8 +829,7 @@ let join_computed a b =
 (* Where the scalar stage [st], read in [at], is computed, or [None] if it is
    stored. *)
 let computed_again at st =
-  let inside u = not (kernel_boundary u || op u = Op.Stage) in
-  let computed = toposort ~calls:Skip ~gate:inside (nth st 0) in
+  let computed = region (nth st 0) in
   let computes u =
     (Op.Set.mem (op u) Op.Set.elementwise || op u = Op.Reduce)
     && Option.is_some (device u)

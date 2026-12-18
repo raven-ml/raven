@@ -410,9 +410,9 @@ type cores = {
 val cores : Renderer.t -> cores
 (** [cores ren] is what [ren] tells a schedule of its kernels. *)
 
-val private_bytes : (Ops.device * cores) list -> Ops.device -> int option
-(** [private_bytes cores d] is the bytes of a thread's private memory on the
-    device [d], where [cores] states them ({!cores.private_bytes}). *)
+val find_cores : (Ops.device * cores) list -> Ops.t -> cores option
+(** [find_cores cores u] is what [cores] lists for [u]'s device, if [u] has one
+    that [cores] lists. *)
 
 type row = private {
   n : int;  (** The row's extent. *)

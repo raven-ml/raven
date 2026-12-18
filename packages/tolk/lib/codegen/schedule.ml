@@ -77,9 +77,8 @@ let in_graph u =
 (* A loop around a call: a range's end, or a back edge. *)
 let is_loop k = op k = Op.End || op k = Op.Backedge
 
-(* Whether [r] is a serial loop's range, and whether [u] moves with one. *)
+(* Whether [r] is a serial loop's range. *)
 let loop_range r = Axis_type.equal (axis_type r) Axis_type.Loop
-let moves_with_loop u = List.exists loop_range (Nodes.to_list (ranges u))
 
 let split_after after =
   let effects = List.tl (src after) in
@@ -318,7 +317,7 @@ let scheduled rk =
   let rec argument s =
     if
       Op.Set.mem (op s) Op.Set.movement
-      && (moves_with_loop s || Shape.run_of_storage s)
+      && (Indexing.moves_with_loop s || Shape.run_of_storage s)
     then replace s ~src:(argument (nth s 0) :: List.tl (src s))
     else buf_uop (unwrap_src s)
   in
@@ -1624,7 +1623,7 @@ let pm_replace_buf =
 let loop_row u =
   op u = Op.Shrink
   && has_buffer_identity ~after_ok:true (nth u 0)
-  && moves_with_loop u
+  && Indexing.moves_with_loop u
 
 let taken u = has_buffer_identity ~after_ok:true u || loop_row u
 let storage_ops = Op.Set.union Op.Set.defines (ops [ Op.After ])
@@ -1674,7 +1673,7 @@ let wrap_trip_values c ~written ~trip =
       match Tbl.find_opt params n with
       | Some p -> p
       | None ->
-          if moves_with_loop n && not (loop_row n) then
+          if Indexing.moves_with_loop n && not (loop_row n) then
             invalid_arg
               "a call in a loop reads a value that moves with a loop and is no \
                row of storage it can take: store it into storage first";
@@ -1746,7 +1745,7 @@ let refuse_moving_stage c =
   let moving_stage a =
     (not (has_buffer_identity ~after_ok:true a))
     && List.exists
-         (fun n -> op n = Op.Stage && moves_with_loop (nth n 0))
+         (fun n -> op n = Op.Stage && Indexing.moves_with_loop (nth n 0))
          (toposort ~calls:Skip a)
   in
   if List.exists moving_stage (src_without_body c) then

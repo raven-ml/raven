@@ -15,9 +15,9 @@ val inline :
     where they are read, and the ranges these stages' reductions close.
     [graph]'s removable stages are those {!Fusion.fuse} leaves stored.
 
-    On a device whose kernels run their points at once, a removable stage whose
-    value runs a reduction and which only kernels read, each as its value, is
-    computed in each kernel that reads it where each such kernel, with the
+    On a device whose kernels run their points in parallel, a removable stage
+    whose value runs a reduction and which only kernels read, each as its value,
+    is computed in each kernel that reads it where each such kernel, with the
     stage's value in place, is a row kernel whose layout fits
     ({!Heuristic.row}). One of no range is computed in one kernel at most. The
     step repeats while a stage is inlined, a stage reading one inlined in the
