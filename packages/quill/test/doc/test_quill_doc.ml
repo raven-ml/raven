@@ -1416,21 +1416,27 @@ let normal s =
   let lines = String.split_on_char '\n' s in
   String.concat "\n" (List.rev (drop (List.rev (drop lines))))
 
+(* A third of the texts are empty and a sixth hold a cell: about a third of the
+   blocks drawn hold text, so emptying one needs empty texts that often for
+   every run to reach it. *)
 let texts =
-  Gen.of_list
+  Gen.frequency
     [
-      "";
-      "\n";
-      "Some *prose*.";
-      "\n\nTwo\n\nparagraphs.\n\n";
-      "- An item.\n  more";
-      "    indented";
-      "Trailing  ";
-      "## Heading";
-      "> A quote.";
-      "```ocaml\nlet listing = 1\n```";
-      "<!-- A comment. -->";
-      "```ocaml {.run}\nlet cell_z = 3\n```";
+      (2, Gen.of_list [ ""; "\n" ]);
+      (1, Gen.constant "```ocaml {.run}\nlet cell_z = 3\n```");
+      ( 3,
+        Gen.of_list
+          [
+            "Some *prose*.";
+            "\n\nTwo\n\nparagraphs.\n\n";
+            "- An item.\n  more";
+            "    indented";
+            "Trailing  ";
+            "## Heading";
+            "> A quote.";
+            "```ocaml\nlet listing = 1\n```";
+            "<!-- A comment. -->";
+          ] );
     ]
 
 let written_prose t k s =
