@@ -521,86 +521,64 @@ let read_arrow bytes =
 
 let write_arrow t = encode_arrow t (Bytesrw.Bytes.Writer.ignore ())
 
-(* CSV *)
+(* CSV and newline-delimited JSON *)
 
-(* The text of 2^16 records, about 1.7 MB, so that a read crosses one of the
-   reader's one-MiB batches: an int64 [id] in [[-10^6, 10^6)], a float64
-   [price] of two decimals with 5% nulls, and a string [label], 10% of it
-   quoted around a separator and doubled quotes. The bench reads it from
-   memory. *)
-let csv_text =
-  let n = 1 lsl 16 in
-  let keys = Nx.Rng.split ~n:4 (Nx.Rng.key 24) in
-  let uniform k =
-    Nx.to_array (Nx.Rng.uniform ~key:keys.(k) Nx.float64 [| n |])
-  in
+(* Both readers get the same ids and prices, with 5% missing prices and labels
+   that exercise each format's quoting. *)
+let mixed_fields =
+  [ ("id", Type.Any Type.int64); ("price", float64); ("label", string) ]
+
+let mixed_rows = 1 lsl 16
+let mixed_keys = Nx.Rng.split ~n:4 (Nx.Rng.key 24)
+
+let mixed_uniform k =
+  Nx.to_array (Nx.Rng.uniform ~key:mixed_keys.(k) Nx.float64 [| mixed_rows |])
+
+let records ~missing add =
+  let shape = [| mixed_rows |] in
   let id =
     Nx.to_array
-      (Nx.Rng.randint ~key:keys.(0)
-         ~low:(Nx.full Nx.int32 [| n |] (-1_000_000l))
-         (Nx.full Nx.int32 [| n |] 1_000_000l))
+      (Nx.Rng.randint ~key:mixed_keys.(0)
+         ~low:(Nx.full Nx.int32 shape (-1_000_000l))
+         (Nx.full Nx.int32 shape 1_000_000l))
   in
-  let price = uniform 1 and null = uniform 2 and quoted = uniform 3 in
+  let price = mixed_uniform 1 and null = mixed_uniform 2 in
+  for r = 0 to mixed_rows - 1 do
+    let value =
+      if null.(r) < 0.05 then missing
+      else Printf.sprintf "%.2f" (1000. *. price.(r))
+    in
+    add r id.(r) value
+  done
+
+let csv_text () =
+  let quoted = mixed_uniform 3 in
   let b = Buffer.create (1 lsl 21) in
   Buffer.add_string b "id,price,label\n";
-  for r = 0 to n - 1 do
-    Buffer.add_string b (Int32.to_string id.(r));
-    Buffer.add_char b ',';
-    if null.(r) >= 0.05 then
-      Buffer.add_string b (Printf.sprintf "%.2f" (1000. *. price.(r)));
-    Buffer.add_char b ',';
-    if quoted.(r) < 0.1 then
-      Buffer.add_string b (Printf.sprintf "\"item %d, \"\"boxed\"\"\"" r)
-    else Buffer.add_string b (Printf.sprintf "item-%d" r);
-    Buffer.add_char b '\n'
-  done;
+  records ~missing:"" (fun r id price ->
+      Printf.bprintf b "%ld,%s," id price;
+      if quoted.(r) < 0.1 then Printf.bprintf b "\"item %d, \"\"boxed\"\"\"\n" r
+      else Printf.bprintf b "item-%d\n" r);
   Buffer.contents b
 
-let csv_format =
-  Talon_csv.format
-    [ ("id", Type.Any Type.int64); ("price", float64); ("label", string) ]
-
-let read_csv () =
-  Error.get_ok
-    (Talon_csv.decode csv_format (Bytesrw.Bytes.Reader.of_string csv_text))
-
-(* JSON *)
-
-(* The rows of the CSV above as NDJSON, about 3 MB: an int64 [id], a float64
-   [price] with nulls, and a string [label], some with escapes. Words count
-   what a read allocates: the scanner, the builders and the columns. *)
-let json_text =
-  let n = 1 lsl 16 in
-  let keys = Nx.Rng.split ~n:3 (Nx.Rng.key 24) in
-  let uniform k =
-    Nx.to_array (Nx.Rng.uniform ~key:keys.(k) Nx.float64 [| n |])
-  in
-  let id =
-    Nx.to_array
-      (Nx.Rng.randint ~key:keys.(0)
-         ~low:(Nx.full Nx.int32 [| n |] (-1_000_000l))
-         (Nx.full Nx.int32 [| n |] 1_000_000l))
-  in
-  let price = uniform 1 and null = uniform 2 in
-  let b = Buffer.create (1 lsl 21) in
-  for r = 0 to n - 1 do
-    Buffer.add_string b (Printf.sprintf "{\"id\":%ld,\"price\":" id.(r));
-    if null.(r) >= 0.05 then
-      Buffer.add_string b (Printf.sprintf "%.2f" (1000. *. price.(r)))
-    else Buffer.add_string b "null";
-    Buffer.add_string b
-      (if r mod 10 = 0 then Printf.sprintf ",\"label\":\"item \\\"%d\\\"\"}\n" r
-       else Printf.sprintf ",\"label\":\"item-%d\"}\n" r)
-  done;
+let json_text () =
+  let b = Buffer.create (1 lsl 22) in
+  records ~missing:"null" (fun r id price ->
+      Printf.bprintf b "{\"id\":%ld,\"price\":%s,\"label\":" id price;
+      if r mod 10 = 0 then Printf.bprintf b "\"item \\\"%d\\\"\"}\n" r
+      else Printf.bprintf b "\"item-%d\"}\n" r);
   Buffer.contents b
 
-let json_format =
-  Talon_json.format
-    [ ("id", Type.Any Type.int64); ("price", float64); ("label", string) ]
+let csv_format = Talon_csv.format mixed_fields
+let json_format = Talon_json.format mixed_fields
 
-let read_json () =
+let read_csv text =
   Error.get_ok
-    (Talon_json.decode json_format (Bytesrw.Bytes.Reader.of_string json_text))
+    (Talon_csv.decode csv_format (Bytesrw.Bytes.Reader.of_string text))
+
+let read_json text =
+  Error.get_ok
+    (Talon_json.decode json_format (Bytesrw.Bytes.Reader.of_string text))
 
 (* As-of: 2^20 left rows [x] and 2^16 right rows [y] in 100 groups, in no order,
    each left row with the right row of its group at or before it. *)
@@ -846,8 +824,10 @@ let suite dir =
           Thumper.bench_with_setup "regex-extract" ~setup:read_text
             regex_extract;
         ];
-      Thumper.group "Talon_csv" [ Thumper.bench "read-mixed" read_csv ];
-      Thumper.group "Talon_json" [ Thumper.bench "read-ndjson" read_json ];
+      Thumper.group "Talon_csv"
+        [ Thumper.bench_with_setup "read-mixed" ~setup:csv_text read_csv ];
+      Thumper.group "Talon_json"
+        [ Thumper.bench_with_setup "read-ndjson" ~setup:json_text read_json ];
       Thumper.group "Talon_arrow"
         [
           Thumper.bench_with_setup "read-nullable" ~setup:arrow_bytes read_arrow;
