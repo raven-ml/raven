@@ -778,9 +778,10 @@ it check that each result is the machine's value instead, and name D13.
 
 The suite is `Tolk.Gpudims` (`codegen/gpudims/`), written `GD` below.
 `grouped_dims.golden` holds every case of tinygrad's test, 392 sizes drawn
-from a fixed seed against the bounds of real targets, and three edge cases: two
+from a fixed seed against the bounds of real targets, and five edge cases: two
 sizes merged to fill one bound exactly, sizes of 2^61 split across bounds of
-2^60 and 2^61, and two sizes of 2^32 that one bound of 2^31 - 1 cannot hold.
+2^60 and 2^61, two sizes of 2^32 that one bound of 2^31 - 1 cannot hold, and
+two launches of four loops split under four bounds.
 Each row gives the hardware indices and their sizes, and each loop's index as
 an expression, or the exception tinygrad raises. tinygrad proves each case
 one-to-one with z3; here `GD › grouped_dims › numbers each iteration once within its bounds, or refuses`,
@@ -793,7 +794,7 @@ last one's divisors move onto it.
 |---|---|---|
 | tinygrad: `null/test_gpudims.py::TestGroupedDims::test_grouped_dims` | sizes of 20 cases, reversal, splits, merges, and three `RuntimeError`s | `GD › grouped_dims › lays out each launch as its golden states › grouped_dims.golden` (the first rows); the z3 proof is `GD › grouped_dims › numbers each iteration once within its bounds, or refuses` (the golden's cases are its examples) |
 | tinygrad: `null/test_gpudims.py::TestGroupedDims::test_grouped_direct_dims_are_ranges` | loops 2 and 3 of (2,3,4,5) are hardware ranges | `GD › grouped_dims › a loop that keeps its own axis is that hardware index` |
-| tinygrad: `null/test_gpudims.py::TestGroupedDims::test_grouped_dims_high_rank` | 4 to 6 loops onto 2 or 3 axes; no bounds leaves every loop its own range | `GD › grouped_dims › lays out each launch as its golden states › grouped_dims.golden` (the four rows); `GD › grouped_dims › without bounds, every loop is its own hardware index` |
+| tinygrad: `codegen/gpudims.py` `get_grouped_dims` on more loops than axes (no test at the pin) | 4 to 6 loops onto 2 or 3 axes, and 4 split onto 4; no bounds leaves every loop its own range | `GD › grouped_dims › lays out each launch as its golden states › grouped_dims.golden` (the four rows of 2 or 3 axes, the two of four bounds); `GD › grouped_dims › without bounds, every loop is its own hardware index`; `GD › grouped_dims › a split onto four axes drops the third and those after only if all are 1` (D520) |
 | tinygrad: `null/test_gpudims.py::TestGroupedDims::test_symbolic_dims_cross_launch_limit` | `(1, n)` with `n` in [1, 4] under (4, 3) | `GD › grouped_dims › lays out each launch as its golden states › grouped_symbolic_crosses_a_limit_by_merging.golden` |
 | tinygrad: `null/test_gpudims.py::TestGroupedDims::test_global_prod_max` | `global_prod_max` bounds workgroups by threads | `GD › group_gpudims › groups each kernel's loops as its golden states › group_gpudims_bounds_globals_by_threads.golden`, `group_gpudims_bounds_globals_by_merged_threads.golden`, `group_gpudims_bounds_globals_by_threads_alone.golden` |
 | tinygrad: `null/test_gpudims.py::TestGroupedDims::test_grouped_mask_ranges` | the mask of a store that misses a thread index reads the hardware ranges, which share the loops' identities | `GD › group_gpudims › groups each kernel's loops as its golden states › group_gpudims_masks_by_hardware_ranges.golden` |
