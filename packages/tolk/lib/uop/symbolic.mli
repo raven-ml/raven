@@ -70,12 +70,12 @@ val sym : (unit, Ops.t) Ops.Pattern_matcher.t
       ({!Transcendental.xpow_int});
     - {b stores}: storing to an index what a load from that index reads does
       nothing; storing [where g alt (load index)] stores [alt] where [g] holds,
-      and [where g (load index) alt] where it does not;
-      storing {!Ops.invalid} does nothing, and storing a gated value stores it
-      where its gate holds;
+      and [where g (load index) alt] where it does not; storing {!Ops.invalid}
+      does nothing, and storing a gated value stores it where its gate holds;
     - {b reductions}: the factors of an integer reduced product that do not
-      depend on the reduction's ranges move out of a sum, and out of a maximum
-      when they are non-negative;
+      depend on the reduction's ranges move out of a sum, and out of a signed
+      maximum when they are non-negative and no product wraps; a maximum over a
+      range that may be empty is its identity where the range is empty;
     - {b terms}: a weak integer [(x + y) * c] is [x * c + y * c]: weak integers
       do not wrap;
 
