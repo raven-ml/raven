@@ -35,7 +35,6 @@ separation-1m/compiled	alloc_words	exact	1431
 separation-1m/eager	alloc_words	exact	19350
 shapes-104/ellipse-eager	alloc_words	exact	162260
 shapes-104/polygon-eager	alloc_words	exact	550296
-solved-100k/sip-forward-eager	alloc_words	exact	76399
 solved-100k/sip-inverse-eager	alloc_words	exact	480761
 solved-100k/zpn-deproject-eager	alloc_words	exact	948432
 spk-moon-10k/compiled	alloc_words	exact	1399

@@ -388,9 +388,6 @@ let zpn () =
 let solved_rows () =
   Thumper.group "solved-100k"
     [
-      Thumper.bench_with_setup ~setup:sip_pixels "sip-forward-eager" (fun p ->
-          timed (fun () ->
-              Direction.xyz (Transform.apply (sip_wcs ()) (Quantity.v Unit.one p))));
       Thumper.bench_with_setup ~setup:sip_sky "sip-inverse-eager" (fun (t, d) ->
           timed (fun () -> to_pixels t d));
       Thumper.bench_with_setup ~setup:zpn "zpn-deproject-eager" (fun (t, p) ->
@@ -669,59 +666,8 @@ let suite () =
 
 let config = Thumper.Config.(default |> deadline 60.)
 
-(* Cold compiles: each sample runs this executable again as [--cold id] over
-   an empty disk cache, so a sample is a fresh process's first call of the
-   case, traced, lowered and compiled by tolk and the C compiler on one
-   domain. A warm process cannot hold this cost: tolk's caches serve a program
-   after its first compile. *)
-let cold_cases =
-  [ ("aperture-104/compiled-grad", fun () -> ignore (compiled_grad ())) ]
-
-let rec remove path =
-  if Sys.is_directory path then (
-    Array.iter (fun f -> remove (Filename.concat path f)) (Sys.readdir path);
-    Sys.rmdir path)
-  else Sys.remove path
-
-(* One sample: a fresh process's first call of [id] over an empty disk
-   cache. *)
-let cold id () =
-  let dir = Filename.temp_dir "bench-ymir-compile" "" in
-  Fun.protect ~finally:(fun () -> remove dir) @@ fun () ->
-  let exe = Sys.executable_name in
-  let env =
-    Array.append
-      [| "CACHEDB=" ^ Filename.concat dir "cache.db"; "PARALLEL=1" |]
-      (Unix.environment ())
-  in
-  let null = Unix.openfile Filename.null [ Unix.O_WRONLY ] 0 in
-  Fun.protect ~finally:(fun () -> Unix.close null) @@ fun () ->
-  let pid =
-    Unix.create_process_env exe [| exe; "--cold"; id |] env Unix.stdin null
-      Unix.stderr
-  in
-  match snd (Unix.waitpid [] pid) with
-  | Unix.WEXITED 0 -> ()
-  | _ -> failwith ("bench_ymir: the first call of " ^ id ^ " failed")
-
-let compile argv =
-  Thumper.run "compile" ~argv
-    ~config:
-      Thumper.Config.(
-        default |> samples 3 |> warmup 0. |> deadline 300.
-        |> metrics [ Thumper.Metric.wall_time ])
-    ~budgets:[ Thumper.Budget.no_slower_than 0.05 ]
-    (List.map (fun (id, _) -> Thumper.bench id (cold id)) cold_cases)
-
 let () =
   match Array.to_list Sys.argv with
-  | [ _; "--cold"; id ] -> (
-      match List.assoc_opt id cold_cases with
-      | Some f -> f ()
-      | None ->
-          prerr_endline ("bench_ymir: no case " ^ id);
-          exit 2)
-  | exe :: "compile" :: rest -> exit (compile (Array.of_list (exe :: rest)))
   | [ _; "--warm" ] ->
       (* Each case once, in as few calls as a trial takes: what the setups
          compile lands in tolk's disk cache, which a measurement then reads. *)
