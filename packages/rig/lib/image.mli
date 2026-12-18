@@ -5,26 +5,13 @@
 
 (** Images: the implementation of {!Rig.Image}.
 
-    A driver loads a binary in one of two ways ({!Rig_edge.type-code}). It
-    loads it itself and returns its image, or it asks for code memory of a
-    size and lays the binary out into it. In the second case {!load} allocates
-    that memory as [Device] memory of the device ({!Memory.code_entry}), so
-    it counts in the budget, and places the code after the device's queued
-    work: by a copy from [Pinned] memory on the copy engine
-    ({!Submission.run_copy}), which it does not wait for, or by the host,
-    once that work is done, where the device has no copy engine. The image's
-    record
-    and token are made before each driver's call that may make the image,
-    and hold the code memory: a failure puts the token's record on the
-    device's release list at once, which unloads the image if the driver
-    made one and gives the code memory back.
-
-    An image's token puts the driver's image and its code memory on the
-    device's release list once the image is collected. A drain then unloads
-    the image after the work submitted on the device until then is done, and
-    the code memory goes to the cache or back to the driver
-    ({!Memory.drain}). A submission keeps the images of its launches
-    reachable, since its prepared form names their code. *)
+    An image's record and token are made before each driver call that may make
+    the image, and hold its code memory ({!Memory.code_entry}). A failure puts
+    the token's record on the device's release list at once, and so does the
+    image's collection; a drain then unloads the image once the work submitted
+    on the device until then is done, and gives back its code memory
+    ({!Memory.drain}). A submission keeps the images of its launches reachable,
+    since its prepared form names their code. *)
 
 type t = Def.image
 (** {!Rig.Image.t}. *)
