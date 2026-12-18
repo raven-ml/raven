@@ -1246,7 +1246,13 @@ val grid : ?widths:float list -> ?heights:float list -> t list list -> t
 
     [widths] and [heights] weigh the columns and rows, which share the room that
     the rows of panels with an aspect ({!Coord.cartesian}) leave, in proportion
-    to their weights; every weight defaults to [1.]. [grid []] draws nothing.
+    to their weights; every weight defaults to [1.]. A row's height is that of
+    its tallest panel with an aspect at its column's width, and a panel of
+    another aspect in the row lies centred in its cell, shorter than the row.
+    Weights in the ratio of the panels' widths at one height give them one
+    height where no column needs more than its share: an image of 4 × 4 and one
+    of 4 × 16 side by side both fill their row under [grid ~widths:[ 1.; 4. ]].
+    [grid []] draws nothing.
 
     Raises [Invalid_argument] if a weight is not finite and positive. {!resolve}
     raises [Invalid_argument] if the rows cover different numbers of columns, if
@@ -2304,13 +2310,13 @@ val layout :
     legend entries above or below their panels wrap into, are decided at the
     shortest lengths the figure can take.
 
-    Headers and legends need their side to be as long as they are. A title asks
-    no length of its side: one longer than it runs past its ends, where the
-    figure keeps room for it. Where it would meet a guide of the adjacent side,
-    the one above or below the panel stands further out, and so do the figure
-    titles of its row with it. Inside legends take no step: the panel at their
-    place needs their width and height, each with a pad on both sides, as its
-    least width and height.
+    Axes, headers and legends need their panel's side to be as long as they are,
+    and titles their cell's: a title longer than its panel lengthens its row or
+    column, and a panel of a fixed aspect keeps its ratio, centred in a cell
+    long enough for it. Every guide stands out from the data areas of its row or
+    column. Break a long title with a newline to keep the panel small. Inside
+    legends take no step: the panel at their place needs their width and height,
+    each with a pad on both sides, as its least width and height.
 
     Each grid makes each gap the largest protrusions that meet it from either
     side plus the theme's gap ({!Theme.section-lengths}), and shares the length

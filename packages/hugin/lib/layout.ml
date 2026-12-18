@@ -33,22 +33,16 @@
    weight, so the data areas of a column share their edges and those of a row
    their tops and bottoms.
 
-   Once its ticks and rows are frozen, a guide's depth and least length do not
-   depend on its side's length, and a title reaches past the ends of its side
-   the less the longer the side. Which legends share a band is decided once. So
-   the layout is five solves:
+   Axes, headers and legends need their panel's length, titles their cell's: a
+   panel of a fixed aspect lies centred in its cell. Once its ticks and rows are
+   frozen, a guide's depth and least length do not depend on its side's length,
+   and which legends share a band is decided once. So the layout is four solves:
    - without guides;
    - with the guides of the first choice of ticks;
    - with those of the frozen choice, each legend in a band of its own, a
-     horizontal one with an entry a row, and titles on sides of no length, which
-     gives the shortest sides the figure can take;
-   - with titles on the sides of that solve, and again, since titles that reach
-     less far leave longer sides. At the lengths of the first of the two, rows
-     wrap and legends share bands.
-
-   Guides laid out beside the data areas of the last solve fit what it reserved
-   if no side got shorter, which a panel of a fixed aspect may cause: the last
-   solve is then repeated for shorter sides. *)
+     horizontal one with an entry a row, which gives the shortest sides the
+     figure can take; rows wrap and legends share bands there;
+   - with every guide's length as its side's least. *)
 
 open Hugin_float_text
 module P2 = Hugin_gg.P2
@@ -358,8 +352,9 @@ let rec attach ?corner pids spec node =
           Grid { g with cells = List.map cell g.cells })
 
 (* [fold f acc node geo] folds [f] over the nodes of [node] with their data
-   hulls in [geo], the cells of a grid before it. *)
-type geo = { hull : Box2.t; kids : geo list }
+   hulls in [geo], the cells of a grid before it. A panel of a fixed aspect may
+   be shorter than its [cell]. *)
+type geo = { hull : Box2.t; cell : Box2.t; kids : geo list }
 
 let rec fold f acc node geo =
   let acc =
@@ -372,10 +367,6 @@ let rec fold f acc node geo =
   in
   f acc node geo
 
-(* [areas geo] is the data areas of [geo]. *)
-let rec areas geo =
-  match geo.kids with [] -> [ geo.hull ] | ks -> List.concat_map areas ks
-
 (* [beside node geo] is each guide of [node] with the cells it stands beside, as
    laid out in [geo]. *)
 let beside node geo =
@@ -386,10 +377,30 @@ let beside node geo =
         match List.filteri (fun i _ -> List.mem i block) geo.kids with
         | [] -> geo
         | k :: ks as kids ->
-            let join hull k = Box2.union hull k.hull in
-            { hull = List.fold_left join k.hull ks; kids }
+            (* A grid's guides lie along and beyond its cells. *)
+            let cell =
+              List.fold_left (fun b k -> Box2.union b k.cell) k.cell ks
+            in
+            { hull = cell; cell; kids }
       in
       List.map (fun (block, x) -> (of_block block, x)) g.guides
+
+(* [on_panel g] is whether [g] lies along its panel: an axis maps the panel's
+   positions, and an inside legend lies in it. Every other guide lies along
+   its cell. *)
+let on_panel (g : Guide.spec) =
+  match g.kind with
+  | Axis { part = Ticks _ | Header _; _ } | Frame | Legend _ -> true
+  | Axis { part = Scale_title _; _ } | Title _ -> false
+
+(* [frame geo g] is the box [g] stands beside: the data hull across its side,
+   and along it the hull or the cell. *)
+let frame geo (g : Guide.spec) =
+  let h = geo.hull and c = geo.cell in
+  if on_panel g then h
+  else if horizontal g.side then
+    Box2.v (Box2.minx c) (Box2.miny h) (Box2.w c) (Box2.h h)
+  else Box2.v (Box2.minx h) (Box2.miny c) (Box2.w h) (Box2.h c)
 
 (* Building nodes *)
 
@@ -664,34 +675,6 @@ let rec labelled = function
    the run, along the panels it titles and no other. A header on the left or
    right reads its title itself. *)
 
-(* [labelling node] is each scale and side that the cell [node] labels, axes
-   and headers apart, with their specifications and the panels of a facet that
-   label them. *)
-let labelling node =
-  let add k acc (g : Guide.spec) =
-    match g.kind with
-    | Axis { part = Ticks { labelled = false } | Scale_title _; _ } -> acc
-    | _ -> (
-        match (shows g, g.kind) with
-        | Some (scale, side, cat), Axis { guide; _ } ->
-            let key = (scale, side, Option.is_some cat) in
-            let gs, ks =
-              Option.value (List.assoc_opt key acc) ~default:([], [])
-            in
-            List.remove_assoc key acc @ [ (key, (gs @ [ guide ], ks @ [ k ])) ]
-        | _ -> acc)
-  in
-  match node with
-  | Panel p -> List.fold_left (add 0) [] p.guides
-  | Grid { facets = false; _ } -> []
-  | Grid g ->
-      let of_cell (k, acc) c =
-        match c.node with
-        | Panel p -> (k + 1, List.fold_left (add k) acc p.guides)
-        | Grid _ -> (k + 1, acc)
-      in
-      snd (List.fold_left of_cell (0, []) g.cells)
-
 (* [edge side c] is the edge of its grid that [side] of the cell [c] lies on, and
    [reach side c] where it starts and ends along it. *)
 let edge (side : side) c =
@@ -705,35 +688,45 @@ let reach (side : side) c =
   if horizontal side then (c.c0, c.c0 + c.nc) else (c.r0, c.r0 + c.nr)
 
 (* [runs g] is the runs of the written grid [g]: the scale, side and kind they
-   label, and their cells with what they label there. *)
+   label, and each axis or header labelling them, with its cell, the cell's
+   index and the panel of a facet it is on. *)
 let runs g =
-  let labels =
-    List.concat
-      (List.mapi
-         (fun i c ->
-           List.map (fun (key, l) -> (key, (i, c, l))) (labelling c.node))
-         g.cells)
-  in
-  let keys = List.sort_uniq compare (List.map fst labels) in
-  let of_key ((_, side, _) as key) =
-    let mine =
-      List.filter_map (fun (k, x) -> if k = key then Some x else None) labels
+  let labels i c =
+    let add k acc (s : Guide.spec) =
+      match (s.kind, shows s) with
+      | Axis { part = Ticks { labelled = false }; _ }, _ -> acc
+      | Axis { guide; _ }, Some (scale, side, cat) ->
+          ((scale, side, Option.is_some cat), (i, c, guide, k)) :: acc
+      | _ -> acc
     in
-    let place (_, c, _) = (edge side c, reach side c) in
-    let follows a b =
-      let ea, (_, e) = place a and eb, (s, _) = place b in
-      ea = eb && e = s
+    let panel (k, acc) = function
+      | Panel p -> (k + 1, List.fold_left (add k) acc p.guides)
+      | Grid _ -> (k + 1, acc)
+    in
+    match c.node with
+    | Panel _ -> snd (panel (0, []) c.node)
+    | Grid { facets = true; cells; _ } ->
+        snd (List.fold_left (fun a c -> panel a c.node) (0, []) cells)
+    | Grid _ -> []
+  in
+  let labels = List.rev (List.concat (List.mapi labels g.cells)) in
+  let of_key ((_, side, _) as key) =
+    let place (_, c, _, _) = (edge side c, reach side c) in
+    let follows (i, c, _, _) (j, c', _, _) =
+      i = j
+      || (edge side c = edge side c' && snd (reach side c) = fst (reach side c'))
     in
     let add runs x =
       match runs with
       | (last :: _ as run) :: rest when follows last x -> (x :: run) :: rest
       | _ -> [ x ] :: runs
     in
-    List.sort (fun a b -> compare (place a) (place b)) mine
+    List.filter_map (fun (k, x) -> if k = key then Some x else None) labels
+    |> List.stable_sort (fun a b -> compare (place a) (place b))
     |> List.fold_left add []
     |> List.rev_map (fun run -> (key, List.rev run))
   in
-  List.concat_map of_key keys
+  List.concat_map of_key (List.sort_uniq compare (List.map fst labels))
 
 (* [written node scale side] is the titles that the axes of [scale] written on
    [side] of the panels of [node] set, labelled or not. *)
@@ -786,7 +779,12 @@ let rec titled scales node =
               Axis { a with part = Header { h with title = Some titles } }
           | k -> k
         in
-        let on_cell (i, _, (guides, panels)) =
+        let cells =
+          List.sort_uniq compare (List.map (fun (i, _, _, _) -> i) run)
+        in
+        let guides = List.map (fun (_, _, g, _) -> g) run in
+        let on_cell i =
+          let panels = List.map (fun (_, _, _, k) -> k) run in
           let node = function
             | Panel p ->
                 Panel { p with guides = p.guides @ [ spec p.id guides ] }
@@ -797,19 +795,15 @@ let rec titled scales node =
           let cell j c = if i = j then { c with node = node c.node } else c in
           { g with cells = List.mapi cell g.cells }
         in
-        match run with
-        | run when headers && not (horizontal side) ->
+        match cells with
+        | _ when headers && not (horizontal side) ->
             let cell i c =
-              if List.exists (fun (j, _, _) -> i = j) run then
-                { c with node = retitle read c.node }
+              if List.mem i cells then { c with node = retitle read c.node }
               else c
             in
             { g with cells = List.mapi cell g.cells }
-        | [ x ] -> on_cell x
-        | run ->
-            let guides = List.concat_map (fun (_, _, (gs, _)) -> gs) run in
-            let block = List.map (fun (i, _, _) -> i) run in
-            { g with guides = g.guides @ [ (block, spec g.id guides) ] }
+        | [ i ] -> on_cell i
+        | block -> { g with guides = g.guides @ [ (block, spec g.id guides) ] }
       in
       Grid (List.fold_left title g (runs g))
 
@@ -1006,33 +1000,24 @@ let slide a (g : Guide.t) =
 let stacked (l : laid) =
   Option.is_some l.guide.bounds && Option.is_none (Guide.inside l.guide.spec)
 
-(* What reaches past a corner, and the first step that clears it. *)
-type corner = { past : float; from : int }
+(* The guides on an edge: the depth of each step, how far the guides on the
+   adjacent sides reach past its ends, and the first step that clears that. *)
+type edge = { steps : float array; past : float; from : int }
 
-(* The guides on an edge: the depth of each step, and how far the axes on the
-   adjacent sides and the other guides there reach past their ends. *)
-type edge = { steps : float array; axes : corner; others : corner }
-
-let clear = { past = 0.; from = max_int }
-let bare = { steps = [||]; axes = clear; others = clear }
+let bare = { steps = [||]; past = 0.; from = max_int }
 
 let join a b =
   let n = Array.length a.steps and m = Array.length b.steps in
   let at e n i = if i < n then e.steps.(i) else 0. in
-  let corner c c' =
-    { past = Float.max c.past c'.past; from = Int.min c.from c'.from }
-  in
   {
     steps = Array.init (Int.max n m) (fun i -> Float.max (at a n i) (at b m i));
-    axes = corner a.axes b.axes;
-    others = corner a.others b.others;
+    past = Float.max a.past b.past;
+    from = Int.min a.from b.from;
   }
 
 (* [cleared e k d] is [d], or where the step [k] of [e] clears its corners if
    that is further. *)
-let cleared e k d =
-  let past c = if c.from <= k then c.past else 0. in
-  Float.max d (Float.max (past e.axes) (past e.others))
+let cleared e k d = if e.from <= k then Float.max d e.past else d
 
 (* [offset k e] is where the step [k] of [e] starts, each step after the one
    before. *)
@@ -1044,9 +1029,7 @@ let offset k e =
   done;
   !d
 
-let protrudes e =
-  let past = Float.max e.axes.past e.others.past in
-  Float.max (offset (Array.length e.steps) e) past
+let protrudes e = Float.max (offset (Array.length e.steps) e) e.past
 
 (* The edges of a node, per column and row, and of its cells. *)
 type edges = {
@@ -1128,26 +1111,23 @@ let within guides (at, (l : laid)) =
     depths (0., 0.)
 
 (* [takes node level guides x] is what [x], among [guides] of [node], takes of
-   the edge it stands on. A guide beside several cells lies over their corners.
-   So does one of a panel whose title runs past its side, but at the corner of
-   two such guides only the one above or below the panel clears the other. The
-   labels at the ends of a bar lie over the corners too, further out than any
-   axis reaches. *)
+   the edge it stands on. A guide beside several cells lies over their corners,
+   and so does a title along the cell of a panel of a fixed aspect, and the
+   labels at the ends of a bar: each clears what reaches past them. *)
 let takes node level guides ((_, (l : laid)) as x) =
   let k = step level l.guide.spec in
   let steps = Array.make (k + 1) 0. in
   steps.(k) <- snd (within guides x);
   let spans = match node with Grid _ -> true | Panel _ -> false in
-  let titled = spans || Guide.title_runs_past l.guide in
-  let from over = if k > 0 && over then { clear with from = k } else clear in
-  {
-    steps;
-    axes = from titled;
-    others =
-      from
-        (spans
-        || (horizontal l.guide.spec.side && (titled || Guide.is_bar l.guide)));
-  }
+  let narrower =
+    match node with
+    | Panel { ratio = Some _; _ } -> not (on_panel l.guide.spec)
+    | _ -> false
+  in
+  let over =
+    spans || narrower || (horizontal l.guide.spec.side && Guide.is_bar l.guide)
+  in
+  { bare with steps; from = (if k > 0 && over then k else max_int) }
 
 (* [edges node] is the edges of [node]. *)
 let rec edges node =
@@ -1193,12 +1173,7 @@ let rec edges node =
         add at side (takes node level guides x);
         List.iter
           (fun s ->
-            if not (equal_side s side) then
-              let past = { clear with past = on p s } in
-              add at s
-                (if Guide.tier l.guide.spec.kind = 0 then
-                   { bare with axes = past }
-                 else { bare with others = past }))
+            if not (equal_side s side) then add at s { bare with past = on p s })
           sides
       end)
     guides;
@@ -1242,7 +1217,13 @@ let rec part em node =
     let band, start =
       if Option.is_some l.guide.bounds then first 0 else (0, 0.)
     in
-    placed @ [ (at, { guide = slide start l.guide; band; start }) ]
+    let guide = slide start l.guide in
+    let guide =
+      if start > 0. then
+        { guide with least = Float.max guide.least (snd (along guide)) }
+      else guide
+    in
+    placed @ [ (at, { guide; band; start }) ]
   in
   let guides = List.map snd (List.fold_left put [] (standing node)) in
   match node with
@@ -1413,16 +1394,23 @@ let needs em guides =
    [b], [unit] being the data area a track of weight [1.] has at least. *)
 let rec natural em unit node b =
   match node with
-  | Panel p -> (
-      let w, h = needs em p.guides in
+  | Panel p ->
+      let mine, cell =
+        List.partition (fun l -> on_panel l.guide.spec) p.guides
+      in
+      let w, h = needs em mine in
       (* A panel with an aspect fits its box in its cell, so the box holds what
          the cell must hold only if both lengths ask for it. *)
       let lx, ly = p.least in
       let w = Float.max w lx and h = Float.max h ly in
-      match p.ratio with
-      | None -> (w, h)
-      | Some r ->
-          (Float.max w (width p.rooms r h), Float.max h (height p.rooms r w)))
+      let w, h =
+        match p.ratio with
+        | None -> (w, h)
+        | Some r ->
+            (Float.max w (width p.rooms r h), Float.max h (height p.rooms r w))
+      in
+      let cw, ch = needs em cell in
+      (Float.max w cw, Float.max h ch)
   | Grid g ->
       let m = measure em unit g b in
       let rows = aspect_rows m m.cols_least in
@@ -1590,9 +1578,9 @@ let fit_aspect rooms r box =
    placed in [box]. *)
 let rec geometry em unit node b box =
   match node with
-  | Panel { ratio = None; _ } -> { hull = box; kids = [] }
+  | Panel { ratio = None; _ } -> { hull = box; cell = box; kids = [] }
   | Panel { ratio = Some r; rooms; _ } ->
-      { hull = fit_aspect rooms r box; kids = [] }
+      { hull = fit_aspect rooms r box; cell = box; kids = [] }
   | Grid g ->
       let t = solve_grid em unit g b (Box2.w box) (Box2.h box) in
       let starts len gap o =
@@ -1621,12 +1609,12 @@ let rec geometry em unit node b box =
       in
       let kid c b = geometry em unit c.node b (cell c) in
       let kids = List.map2 kid g.cells b.inner in
-      let hull =
+      let join f =
         match kids with
         | [] -> box
-        | k :: ks -> List.fold_left (fun h k -> Box2.union h k.hull) k.hull ks
+        | k :: ks -> List.fold_left (fun b k -> Box2.union b (f k)) (f k) ks
       in
-      { hull; kids }
+      { hull = join (fun k -> k.hull); cell = join (fun k -> k.cell); kids }
 
 (* [origin hull side o] is the origin of the frame of [side] of [hull], [o]
    beyond it. *)
@@ -1660,13 +1648,13 @@ let edge_of hull : side -> float = function
   | `Bottom -> Box2.maxy hull
 
 (* [far_edge node geo side k] is the outermost data edge on the edge [side] of
-   the track [k] of [node]: a panel of a fixed aspect may fall short of its
-   track. *)
+   the track [k] of [node], and the edge of its cells there: a panel of a fixed
+   aspect may fall short of its track. *)
 let far_edge node geo side k =
-  let outer a b =
+  let outer (a, c) (b, d) =
     match side with
-    | `Left | `Top -> Float.min a b
-    | `Right | `Bottom -> Float.max a b
+    | `Left | `Top -> (Float.min a b, Float.min c d)
+    | `Right | `Bottom -> (Float.max a b, Float.max c d)
   in
   let on =
     match node with
@@ -1674,39 +1662,49 @@ let far_edge node geo side k =
     | Grid g ->
         List.combine g.cells geo.kids
         |> List.filter (fun (c, _) -> track (covers c) side = k)
-        |> List.map (fun (_, kid) -> edge_of kid.hull side)
+        |> List.map (fun (c, kid) ->
+            let cell = edge_of kid.cell side in
+            match c.node with
+            | Panel _ -> (edge_of kid.hull side, cell)
+            | Grid _ -> (cell, cell))
   in
   match on with
-  | [] -> edge_of geo.hull side
+  | [] -> (edge_of geo.hull side, edge_of geo.cell side)
   | e :: es -> List.fold_left outer e es
 
 (* The edge of the figure that a side of a node lies on. *)
 type border = {
   whole : edge; (* All along it. *)
   far : float; (* Its outermost data edge. *)
+  cell : float; (* The edge of its cells. *)
   shared : edge;
       (* What the axes and titles of the grids holding the node take of it
          beside the node. *)
 }
 
-(* [start own b short k] is where the step [k] starts on a side of a node that
-   its own guides take [own] of, on the border [b], from the node's data edge,
-   which lies [short] inside [b.far]. Axes stand on the node. Headers and the
-   titles of axes and headers line up from [b.far]. Legends and figure titles
-   stand past the guides of the node alone, but clear what reaches past a corner
-   anywhere on the border, so that the titles of one row line up. *)
-let start own b short k =
-  let lined i = if i = 0 then 0. else offset i b.whole +. short in
-  if k < Guide.legend_tier then lined k
+(* [start own b far cell k] is where the step [k] starts on a side of a node
+   that its own guides take [own] of, on the border [b], from the edge of the
+   guide's frame, which lies [far] inside [b.far] and [cell] inside [b.cell].
+   Axes stand on the node. Headers and the titles of axes and headers line up
+   from [b.far], those of grids from their cells. Legends and figure titles stand
+   past the guides of the node and of the grids holding it beside it, but clear
+   what reaches past a corner anywhere on the border, so that the titles of one
+   row line up. *)
+let start own b far cell k =
+  let lined short i = if i = 0 then 0. else offset i b.whole +. short in
+  if k < Guide.legend_tier then lined far k
   else begin
     let d = ref 0. in
-    for i = 0 to Int.min k (Array.length own.steps) - 1 do
-      if own.steps.(i) > 0. then begin
+    let past i e short =
+      if i < Array.length e.steps && e.steps.(i) > 0. then
         let s =
-          if i < Guide.legend_tier then lined i else cleared b.whole i !d
+          if i < Guide.legend_tier then lined short i else cleared b.whole i !d
         in
-        d := Float.max !d (s +. own.steps.(i))
-      end
+        d := Float.max !d (s +. e.steps.(i))
+    in
+    for i = 0 to k - 1 do
+      past i own far;
+      past i b.shared cell
     done;
     cleared b.whole k !d
   end
@@ -1724,11 +1722,8 @@ let placed em node geo =
       in
       if outermost then borders side
       else
-        {
-          whole = (of_side e side).(k);
-          far = far_edge node geo side k;
-          shared = bare;
-        }
+        let far, cell = far_edge node geo side k in
+        { whole = (of_side e side).(k); far; cell; shared = bare }
     in
     let cell_border tracks side =
       let k = track tracks side in
@@ -1757,8 +1752,9 @@ let placed em node geo =
             (List.combine geo.kids e.inner)
     in
     let boxes = inside (List.map snd guides) in
-    let place acc ({ hull; _ }, _) ((tracks, (l : laid)) as x) =
+    let place acc (geo, _) ((tracks, (l : laid)) as x) =
       let g = l.guide in
+      let hull = frame geo g.spec in
       match (Guide.inside g.spec, g.bounds) with
       | _, None -> acc
       | Some c, Some _ -> (g, corner em hull c (List.assoc c boxes)) :: acc
@@ -1766,16 +1762,28 @@ let placed em node geo =
           let side = g.spec.side in
           let k = track tracks side in
           let b = border side k in
-          let own = join (of_side e side).(k) b.shared in
-          let short = Float.abs (b.far -. edge_of hull side) in
-          let start = start own b short (step e.level g.spec) in
+          let own = (of_side e side).(k) in
+          let out e =
+            let d = e -. edge_of hull side in
+            Float.max 0.
+              (match side with `Left | `Top -> -.d | `Right | `Bottom -> d)
+          in
+          let start =
+            start own b (out b.far) (out b.cell) (step e.level g.spec)
+          in
           (g, origin hull side (start +. fst (within guides x))) :: acc
     in
     List.fold_left2 place acc (beside node geo) guides
   in
   let e = edges node in
   let border side =
-    { whole = outer e side; far = edge_of geo.hull side; shared = bare }
+    let k =
+      match side with
+      | `Left | `Top -> 0
+      | `Right | `Bottom -> Array.length (of_side e side) - 1
+    in
+    let far, cell = far_edge node geo side k in
+    { whole = outer e side; far; cell; shared = bare }
   in
   List.rev (go [] node geo e border)
 
@@ -1838,54 +1846,6 @@ let rec strip = function
   | Grid g ->
       let cell c = { c with node = strip c.node } in
       Grid { g with cells = List.map cell g.cells; guides = [] }
-
-(* [runs_past cx spec] is whether the guide [spec] holds a title that may run
-   past the ends of its side, the further the shorter the side. A bar inside a
-   panel has a length of its own. *)
-let runs_past cx (spec : Guide.spec) =
-  match spec.kind with
-  | Title _ | Axis { part = Scale_title _; _ } -> true
-  | Legend { scale; _ } ->
-      Option.is_none (Guide.inside spec) && Guide.has_bar cx scale
-  | Axis _ | Frame -> false
-
-(* [covered side areas] is how much of [side] the data areas [areas] cover, the
-   gaps between them left out. *)
-let covered side areas =
-  let ends b =
-    if horizontal side then (Box2.minx b, Box2.maxx b)
-    else (Box2.miny b, Box2.maxy b)
-  in
-  let add (total, reached) (a, b) =
-    (total +. Float.max 0. (b -. Float.max a reached), Float.max b reached)
-  in
-  List.map ends areas |> List.sort compare
-  |> List.fold_left add (0., Float.neg_infinity)
-  |> fst
-
-(* [safe_length em cx geo g] is the length [g] is laid along beside the cells
-   [geo] to reserve what it takes. The gaps between their data areas may narrow
-   as guides take less, so a title runs past the areas alone. *)
-let safe_length em cx geo (g : Guide.spec) =
-  if runs_past cx g then covered g.side (areas geo)
-  else guide_length em geo.hull g
-
-(* [still_fits em cx node geo] is whether no guide of [node] takes more beside the
-   data areas of [geo] than it was laid out to: the sides of its titles and
-   legends are as long, to the rounding of their place on the page. *)
-let still_fits em cx node geo =
-  let as_long (geo, (l : laid)) =
-    let g = l.guide.spec in
-    let far =
-      if horizontal g.side then Box2.maxx geo.hull else Box2.maxy geo.hull
-    in
-    let slack = 16. *. Float.epsilon *. Float.abs far in
-    match g.kind with
-    | Title _ | Legend _ | Axis { part = Scale_title _; _ } ->
-        l.guide.length <= safe_length em cx geo g +. slack
-    | Axis _ | Frame -> true
-  in
-  fold (fun ok n geo -> ok && List.for_all as_long (beside n geo)) true node geo
 
 (* [lay cx asks slot node geo] is [node] with its guides laid out beside the
    data areas of [geo], axes keeping the rooms of [asks]. [slot geo x] is the
@@ -2006,63 +1966,37 @@ let attempt ?prev theme size (r : Resolved.t) =
   (* Ticks are chosen along the image of the domain, the side less its
      rooms. *)
   let lengths spec node geo =
-    let add acc ({ hull; _ }, x) =
+    let add acc (geo, x) =
       let (g : Guide.spec) = spec x in
+      let hull = frame geo g in
       let length = guide_length em hull g in
       (g, axis_image asks hull g length) :: acc
     in
     fold (fun acc n geo -> List.fold_left add acc (beside n geo)) [] node geo
   in
   let spec (l : laid) = l.guide.spec in
+  let side geo g = guide_length em (frame geo g) g in
   let geo, _ = solve ~final:false (strip root) in
   let cx = Guide.with_ticks (Guide.choose cx (lengths Fun.id root geo)) cx in
-  let at_hull geo g =
-    let length = guide_length em geo.hull g in
-    (g, length, length, None)
-  in
-  let laid = lay cx asks at_hull root geo in
+  let at_side geo g = (g, side geo g, side geo g, None) in
+  let laid = lay cx asks at_side root geo in
   let geo, _ = solve ~final:false laid in
   let frozen = Guide.choose cx (lengths spec laid geo) in
   let cx = Guide.with_ticks frozen cx in
-  (* With the frozen ticks, rows of one entry, a band for each legend and title,
-     and titles on sides of no length, a solve gives the shortest sides the
-     figure can take. Beside those, guides take less, which leaves longer sides,
-     so titles are laid out again before rows and bands are settled. *)
-  let shortest geo l =
-    let g = spec l in
-    (g, (if runs_past cx g then 0. else guide_length em geo.hull g), 0., None)
-  in
-  let reserve geo l =
-    let length = safe_length em cx geo (spec l) in
-    (spec l, length, length, None)
-  in
+  (* With the frozen ticks, every horizontal legend one entry a row and every
+     legend and title in a band of its own, a solve gives the shortest sides the
+     figure can take. Rows wrap and legends share bands at those lengths, and the
+     lengths they then need are what the final solve gives their sides at
+     least. *)
+  let shortest geo l = (spec l, side geo (spec l), 0., None) in
   let laid = lay cx asks shortest laid geo in
   let geo, _ = solve ~final:false laid in
-  let laid = lay cx asks reserve laid geo in
-  let geo, _ = solve ~final:false laid in
-  (* A wider column makes a panel of a fixed aspect taller and leaves less to the
-     other rows, so a side may end up shorter than its guides reserved for. They
-     are then laid out shorter than it by as much again, or along no length if
-     that keeps failing. *)
-  let rec settle tries laid =
-    let geo, page = solve ~final:true laid in
-    if still_fits em cx laid geo then (laid, geo, page)
-    else
-      let shorter geo l =
-        let had = l.guide.length and has = safe_length em cx geo (spec l) in
-        let length =
-          if has >= had then had
-          else if tries > 0 then Float.max 0. (has -. (had -. has))
-          else 0.
-        in
-        (spec l, length, length, None)
-      in
-      settle (tries - 1) (part em (lay cx asks shorter laid geo))
+  let laid =
+    part em (lay cx asks (fun geo l -> at_side geo (spec l)) laid geo)
   in
-  let laid, geo, page = settle 3 (part em (lay cx asks reserve laid geo)) in
+  let geo, page = solve ~final:true laid in
   let place geo l =
-    let length = guide_length em geo.hull (spec l) in
-    (spec l, length, l.guide.wrap, Some (l.band, l.start))
+    (spec l, side geo (spec l), l.guide.wrap, Some (l.band, l.start))
   in
   let laid = lay cx asks place laid geo in
   let by_tier (g : Guide.t) (g' : Guide.t) =
@@ -2141,8 +2075,8 @@ let layout ?prev ?(theme = Theme.default) size r =
         | exception Needs (w, h) -> fits w h
       in
       let w, h = fits w h in
-      err "layout" "the figure needs %s × %s pt, more than %a" (Float_print.f 2 w)
-        (Float_print.f 2 h) Size.pp size
+      err "layout" "the figure needs %s × %s pt, more than %a"
+        (Float_print.f 2 w) (Float_print.f 2 h) Size.pp size
 
 (* Observing and comparing *)
 

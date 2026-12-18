@@ -179,11 +179,6 @@ val protrusion : t -> sides
 val is_bar : t -> bool
 (** [is_bar g] is whether [g] draws a colour bar. *)
 
-val title_runs_past : t -> bool
-(** [title_runs_past g] is whether the title [g] is, or that of the colour bar
-    it is, reaches past an end of its side. Every other text of a guide is held
-    by a side of [g.least]. *)
-
 val move : P2.t -> t -> t
 (** [move p g] is [g] with its frame's origin at [p]. *)
 

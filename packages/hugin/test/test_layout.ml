@@ -558,6 +558,22 @@ let gen_mixed =
         (Gen.list ~size:(Gen.constant ((c.rows * c.cols) - 1)) form))
   |> Gen.with_pp pp_case
 
+(* [gen_long] draws the cases of [gen_mixed] whose panels have an aspect, near
+   their least size, with a y title and the title of one cell longer than a
+   panel can be there. *)
+let gen_long =
+  let long = "a very very long title for a scale here" in
+  Gen.bind gen_mixed (fun c ->
+      Gen.map
+        (fun ((i, size), (f, t)) ->
+          let form j x = if j = i then Titled long else x in
+          let forms = List.mapi form c.forms in
+          { c with aspect = true; forms; titles = Some (long, f, t); size })
+        (Gen.pair
+           (Gen.pair (Gen.int_range 0 ((c.rows * c.cols) - 1)) gen_near)
+           (Gen.pair (Gen.of_list title_pool) (Gen.of_list title_pool))))
+  |> Gen.with_pp pp_case
+
 let figure_of c =
   let marks (a, b) =
     let x = f64 [| -.(10. ** Float.of_int a); 10. ** Float.of_int b |] in
@@ -658,31 +674,45 @@ let titles_part ts =
       Float.is_finite (top fx) && top fx <> top t.id)
     ts
 
-(* [wider l ts] is [true] iff of the texts [ts], a title of an axis or of
-   headers of [l] is wider than the data areas together. *)
-let wider l ts =
-  let hull = List.fold_left Box2.union (List.hd (boxes l)) (boxes l) in
+(* [taller l ts] is [true] iff of the texts [ts], the title of a y axis of [l]
+   is taller than a panel. *)
+let taller l ts =
+  let least = List.fold_left (fun m b -> Float.min m (Box2.h b)) infinity in
   List.exists
     (fun t ->
       (not (is_label t || is_header t))
-      && List.mem "axis" (segments t.id)
-      && Box2.w (set_box t) > Box2.w hull)
+      && String.ends_with ~suffix:"axis.y" t.id
+      && Box2.h (set_box t) > least (boxes l))
     ts
 
-(* [longer c l] is [true] iff a cell of [c] has a title wider than its one panel
-   in [l]. *)
-let longer c l =
-  let wide i form =
-    let is_cell (p : Layout.panel) =
-      String.equal (Nx.Ptree.Path.to_string p.id) (string_of_int i)
-    in
-    match (form, List.find_opt is_cell (Layout.panels l)) with
-    | Titled t, Some p ->
-        let set = setting ~bold:true ~size:(1.2 *. em) t in
-        Box2.w (Text.Layout.box set) > Box2.w p.box
-    | _ -> false
+(* [mixed c l] is [true] iff a row and a column of [c] each hold two panels of
+   fixed aspects whose ratios differ in [l]. *)
+let mixed c l =
+  let fixed i =
+    match Option.value (List.nth_opt c.forms i) ~default:Marks with
+    | Image _ -> true
+    | Marks | Titled _ -> c.aspect && not c.facets
+    | Legend_alone -> false
   in
-  List.exists Fun.id (List.mapi wide c.forms)
+  let ratio i =
+    let id = string_of_int i in
+    let is_cell (p : Layout.panel) = Nx.Ptree.Path.to_string p.id = id in
+    match List.find_opt is_cell (Layout.panels l) with
+    | Some p when fixed i && Box2.h p.box > 0. ->
+        Some (Box2.w p.box /. Box2.h p.box)
+    | _ -> None
+  in
+  let differ cells =
+    let rs = List.filter_map ratio cells in
+    List.exists
+      (fun a ->
+        List.exists (fun b -> Float.abs (a -. b) > 0.01 *. Float.max a b) rs)
+      rs
+  in
+  let row i = List.init c.cols (fun j -> (i * c.cols) + j) in
+  let col j = List.init c.rows (fun i -> (i * c.cols) + j) in
+  List.exists differ (List.init c.rows row)
+  && List.exists differ (List.init c.cols col)
 
 (* [two_aspects c] is [true] iff two neighbours in a row of [c] are images of
    two aspects. *)
@@ -696,6 +726,94 @@ let two_aspects c =
       | Image (h, w), Image (h', w') -> h * w' <> h' * w
       | _ -> false)
     (List.init (c.rows * c.cols) Fun.id)
+
+(* The kinds of guide that stand beside a panel. *)
+type guide =
+  | Axis
+  | Axis_title
+  | Legend
+  | Bar_across (* A colour bar above or below. *)
+  | Bar_along (* A colour bar on the left or right. *)
+  | Of_grid
+  | Cell_title
+
+let kinds =
+  [ Axis; Axis_title; Legend; Bar_across; Bar_along; Of_grid; Cell_title ]
+
+let guide_name = function
+  | Axis -> "an axis"
+  | Axis_title -> "an axis title"
+  | Legend -> "a legend"
+  | Bar_across -> "a horizontal colour bar"
+  | Bar_along -> "a vertical colour bar"
+  | Of_grid -> "a guide of a grid"
+  | Cell_title -> "a cell title"
+
+(* [beside c g] is whether [c] draws a guide of kind [g] beside a panel of a
+   fixed aspect, and whether beside a free panel. Facets put the titles, legends
+   and cell titles of their cell on its grid. A guide of a grid stands beside
+   each panel the grid holds. *)
+let beside c g =
+  let form i = Option.value (List.nth_opt c.forms i) ~default:Marks in
+  let forms = List.init (c.rows * c.cols) form in
+  let titled = List.exists (function Titled _ -> true | _ -> false) forms in
+  let titles = Option.is_some c.titles in
+  let bar sides = c.colour = Quantities && List.mem c.side sides in
+  let own drawn = (drawn && c.aspect, drawn && not c.aspect) in
+  match g with
+  | Axis -> own true
+  | Axis_title -> own (titles && not c.facets)
+  | Legend -> own (c.colour = Categories && not c.facets)
+  | Bar_across -> own (bar [ `Top; `Bottom ] && not c.facets)
+  | Bar_along -> own (bar [ `Left; `Right ] && not c.facets)
+  | Cell_title -> own (titled && not c.facets)
+  | Of_grid ->
+      let panel = function
+        | Image _ -> [ true ]
+        | Marks | Titled _ -> [ c.aspect ]
+        | Legend_alone -> []
+      in
+      let figure = if titles then List.concat_map panel forms else [] in
+      let facets =
+        if c.facets && (titles || c.colour <> No_colour || titled) then
+          [ c.aspect ]
+        else []
+      in
+      let kinds = figure @ facets in
+      (List.mem true kinds, List.mem false kinds)
+
+(* [gen_paired] draws the cases of [gen_mixed] made to draw a guide of each kind
+   beside a panel of a fixed aspect or a free one. *)
+let gen_paired =
+  let pick = Gen.pair (Gen.of_list kinds) Gen.bool in
+  Gen.bind gen_mixed (fun c ->
+      Gen.map
+        (fun ((g, fixed), (i, (t, first))) ->
+          let c = { c with aspect = fixed } in
+          let titles = if c.titles = None then Some (t, t, t) else c.titles in
+          let bar a b =
+            {
+              c with
+              facets = false;
+              colour = Quantities;
+              side = (if first then a else b);
+            }
+          in
+          match g with
+          | Axis -> c
+          | Axis_title -> { c with facets = false; titles }
+          | Legend -> { c with facets = false; colour = Categories }
+          | Bar_across -> bar `Top `Bottom
+          | Bar_along -> bar `Left `Right
+          | Of_grid -> { c with titles }
+          | Cell_title ->
+              let form j x = if j = i then Titled t else x in
+              { c with facets = false; forms = List.mapi form c.forms })
+        (Gen.pair pick
+           (Gen.pair
+              (Gen.int_range 0 ((c.rows * c.cols) - 1))
+              (Gen.pair (Gen.of_list title_pool) Gen.bool))))
+  |> Gen.with_pp pp_case
 
 (* Conventions *)
 
@@ -2106,10 +2224,8 @@ let placement_group =
                 (Box2.miny wide -. tick -. pad)
                 (Box2.maxy (set_box t)))
             (labels l "1.axis.x"));
-      test "the titles of a row line up though one of them clears a corner"
+      test "a title longer than its panel lengthens it, and titles line up"
         (fun () ->
-          (* The y title of the first panel is longer than it, and so is the
-             figure title over it, which clears it. *)
           let tall = "a y title longer than its panel" in
           let first =
             dot ~x:(num ramp) ~y:(num ~title:tall ramp) ()
@@ -2119,11 +2235,7 @@ let placement_group =
             lay (Size.panels 60. 60.) (grid [ [ first; title "b" bare ] ])
           in
           let panel = List.hd (boxes l) in
-          let reach = top l tall -. Box2.maxy panel in
-          greater float_exact ~than:(2. *. title_gap) reach;
-          equal close
-            (Box2.maxy panel +. reach +. title_gap)
-            (bottom l "a title longer than its panel");
+          at_least float_exact ~than:(top l tall) (Box2.maxy panel);
           equal close
             (P2.y (text l "a title longer than its panel").at)
             (P2.y (text l "b").at));
@@ -2488,7 +2600,15 @@ let no_overlap =
     ]
   in
   prop "no text overlaps another, a data area or the page's edge" ~count:300
-    ~examples gen_mixed (fun c ->
+    ~examples
+    (Gen.frequency [ (3, gen_mixed); (1, gen_long); (3, gen_paired) ])
+    (fun c ->
+      List.iter
+        (fun g ->
+          let fixed, free = beside c g in
+          cover (guide_name g ^ " beside a panel of a fixed aspect") fixed;
+          cover (guide_name g ^ " beside a free panel") free)
+        kinds;
       cover "titled facets" (c.facets && Option.is_some c.titles);
       cover "legend" (c.colour <> No_colour);
       cover "near its least size"
@@ -2501,9 +2621,10 @@ let no_overlap =
         |> List.filter (fun (_, form) -> form = Legend_alone)
         |> List.map fst
       in
-      cover "a title wider than the data areas" (wider l ts);
-      cover "a title longer than its panel" (longer c l);
+      cover "a y title taller than a panel of an aspect"
+        (c.aspect && taller l ts);
       cover "images of two aspects side by side" (two_aspects c);
+      cover "panels of two aspects in a row and in a column" (mixed c l);
       cover "a legend alone in its cell" (c.colour <> No_colour && hosts <> []);
       apart ~hosts l)
 

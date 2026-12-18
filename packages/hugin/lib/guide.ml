@@ -497,9 +497,8 @@ let header cx g ~length ~wrap s cat title =
     ~least:(if horizontal g.side then Box2.w b else Box2.h b)
 
 (* [titled cx side ~length ~off align k text] is [text] set at [k] em [off]
-   beyond [side], reading along it, from bottom to top on the left and right.
-   One longer than the side runs past its ends: a side long enough to hold it
-   would make a panel of a fixed aspect as much wider. *)
+   beyond [side], reading along it, from bottom to top on the left and right. It
+   needs its length of the side. *)
 let titled cx side ~length ~off align k text =
   let a =
     match align with `Left -> 0. | `Center -> length /. 2. | `Right -> length
@@ -510,9 +509,14 @@ let titled cx side ~length ~off align k text =
   in
   place cx ~halign:align ~valign ~turned ~data:false k text (pt side a off)
 
+(* [reach side p] is the length of [p] along [side]. *)
+let reach side p =
+  let b = text_box p in
+  if horizontal side then Box2.w b else Box2.h b
+
 let title cx g ~length ~wrap align k text =
   let p = titled cx g.side ~length ~off:(em cx title_gap_em) align k text in
-  laid g length ~wrap ~least:0. ~counted:[] [ Text p ]
+  laid g length ~wrap ~least:(reach g.side p) ~counted:[] [ Text p ]
 
 (* A colour bar is an axis beyond a strip of its scale's colours. *)
 let colour_bar cx g ~length ~wrap ~title scale (t : Ticks.t) =
@@ -532,9 +536,12 @@ let colour_bar cx g ~length ~wrap ~title scale (t : Ticks.t) =
     +. em cx (tick_em +. pad_em)
     +. longest deep labels +. em cx title_gap_em
   in
-  let text t = Text (titled cx side ~length ~off:beyond `Center 1. t) in
-  let title = Option.to_list (Option.map text title) in
-  laid g length ~wrap ~least:0.
+  let title =
+    Option.map (titled cx side ~length ~off:beyond `Center 1.) title
+  in
+  let least = Option.fold ~none:0. ~some:(reach side) title in
+  let title = Option.to_list (Option.map (fun p -> Text p) title) in
+  laid g length ~wrap ~least
     ~counted:(List.map label (labels @ ends side length labels))
     ((bar :: rules :: title) @ List.map label (thin cx side labels))
 
@@ -588,8 +595,7 @@ let entries cx g ~ncol ~wrap ~top s scale (t : Ticks.t) =
   let rows = (n + per - 1) / per in
   let least =
     if not (horizontal g.side) then top +. (float rows *. row)
-    else if Option.is_some ncol then (float per *. col) -. em cx clear_em
-    else entry
+    else (float per *. col) -. em cx clear_em
   in
   (List.map fst entries, List.map snd entries, least)
 
@@ -658,8 +664,7 @@ let lay cx g ~length ~rooms ~side ~across ~wrap =
       | Some text -> title cx g ~length ~wrap `Center 1. text)
   | Legend { guide; scale } ->
       let titles = Option.to_list guide.title in
-      legend cx g ~length ~wrap ~ncol:guide.ncol ~titles scale
-        cx.ticks.(scale)
+      legend cx g ~length ~wrap ~ncol:guide.ncol ~titles scale cx.ticks.(scale)
   | Frame ->
       (* The line an axis draws on the side, and nothing else. *)
       laid g length ~wrap ~least:0. ~counted:[]
@@ -684,23 +689,6 @@ let protrusion g =
       | `Bottom -> { along with bottom = pos (Box2.maxy b) })
 
 let is_bar g = List.exists (function Bar _ -> true | _ -> false) g.elements
-
-let title_runs_past g =
-  let runs_past = function
-    | Text p ->
-        let b = down_box p in
-        let lo, hi =
-          if horizontal g.spec.side then (Box2.minx b, Box2.maxx b)
-          else (Box2.miny b, Box2.maxy b)
-        in
-        lo < 0. || hi > g.length
-    | Label _ | Line _ | Rules _ | Grid_lines _ | Bar _ | Swatch _ -> false
-  in
-  match g.spec.kind with
-  | Title _ | Axis { part = Scale_title _; _ } ->
-      List.exists runs_past g.elements
-  | Legend _ -> is_bar g && List.exists runs_past g.elements
-  | Axis _ | Frame -> false
 
 let move p g =
   let dx = P2.x p and dy = P2.y p in
@@ -737,8 +725,7 @@ let all_ticks locale (F f) =
   match f.kind with
   | Channel.Categories ->
       Ticks.of_values ~locale f.scale (Array.of_list (category_names f.scale))
-  | Channel.Quantities | Channel.Instants ->
-      Ticks.of_values ~locale f.scale [||]
+  | Channel.Quantities | Channel.Instants -> Ticks.of_values ~locale f.scale [||]
 
 let notation (F f) =
   match f.kind with
@@ -866,7 +853,8 @@ let pp_element ppf = function
   | Rules l -> Format.fprintf ppf "rules %d" (List.length l)
   | Grid_lines l -> Format.fprintf ppf "grid %d" (List.length l)
   | Bar { box; _ } -> Format.fprintf ppf "bar %a" pp_box box
-  | Swatch { box; u; _ } -> Format.fprintf ppf "swatch %a %a" Float_print.pp u pp_box box
+  | Swatch { box; u; _ } ->
+      Format.fprintf ppf "swatch %a %a" Float_print.pp u pp_box box
 
 let pp ppf g =
   let kind =
