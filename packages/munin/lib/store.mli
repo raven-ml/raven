@@ -164,7 +164,10 @@ val gc : t -> int
     [runs/], so a run whose directory is a link keeps its [.]-named work. It
     waits for the writes in progress, and those that start wait for it
     ({!Store_format.section-blobs}). On a missing root it does nothing and
-    creates nothing. *)
+    creates nothing.
+
+    Raises [Sys_error] before removing anything if listing the artifacts fails
+    or a numbered version file cannot be read or decoded. *)
 
 val check : t -> (string * string) list
 (** [check s] is each path of [s] that breaks the format, with what is wrong,

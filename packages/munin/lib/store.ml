@@ -210,11 +210,7 @@ let artifacts ?name s =
     names
 
 let alias_target s name alias =
-  match
-    File.read_opt (Filename.concat (Version.alias_dir s.root name) alias)
-  with
-  | Some text -> int_of_string_opt (String.trim text)
-  | None | (exception Sys_error _) -> None
+  Version.alias_target (Filename.concat (Version.alias_dir s.root name) alias)
 
 (* [resolve s name alias] is the version [alias] names, if alive. An alias of a
    deleted version names nothing; but one read just before a set_alias moved it
@@ -263,16 +259,6 @@ let artifact s name sel =
         in
         latest ()
 
-(* [alias_files s name] is each alias file of [name] and the number it holds,
-   whether that version is alive or not. *)
-let alias_files s name =
-  File.entries (Version.alias_dir s.root name)
-  |> List.filter_map (fun a ->
-      Option.map (fun n -> (a, n)) (alias_target s name a))
-
-let is_deleted s name n =
-  match Version.load ~root:s.root name n with `Deleted -> true | _ -> false
-
 (* An alias that names a deleted version names nothing: numbers are never
    reused, so it can name nothing else. *)
 let aliases s name =
@@ -307,23 +293,7 @@ let with_refusal = File.with_refusal
 
 let gc s =
   with_store_lock s `Exclusive @@ fun () ->
-  let named = Hashtbl.create 64 in
-  List.iter (fun a -> Hashtbl.replace named a.Version.hex ()) (artifacts s);
-  let blobs = Version.blob_dir s.root in
-  let unnamed =
-    File.entries blobs
-    |> List.filter (fun h -> not (Hashtbl.mem named h))
-    |> List.map (Filename.concat blobs)
-  in
-  let leftovers =
-    dot_entries blobs
-    @ dot_entries (Filename.concat s.root "artifacts")
-    @ List.concat_map
-        (fun n ->
-          let d = Filename.concat (Filename.concat s.root "artifacts") n in
-          dot_entries d @ dot_entries (Filename.concat d "aliases"))
-        (Version.names ~root:s.root)
-  in
+  let unused = Version.unused ~root:s.root in
   let runs = runs_dir s in
   (* In or below [runs/], a link is never followed: its target may be anything
      outside the store. *)
@@ -336,17 +306,6 @@ let gc s =
     File.entries runs
     |> List.map (Filename.concat runs)
     |> List.filter (fun d -> is_real_dir d && Listing.deleted d)
-  in
-  let dangling =
-    List.concat_map
-      (fun n ->
-        List.filter_map
-          (fun (alias, v) ->
-            if is_deleted s n v then
-              Some (Filename.concat (Version.alias_dir s.root n) alias)
-            else None)
-          (alias_files s n))
-      (Version.names ~root:s.root)
   in
   (* Writers hold the shared lock while their temporaries in a run's directory
      exist, so none is in progress: every [.]-named entry there, its [tags/] and
@@ -373,8 +332,7 @@ let gc s =
         @ dot_tree (Filename.concat d "files"))
   in
   let removed =
-    unnamed @ leftovers @ dangling @ in_runs @ dot_entries runs
-    |> List.filter File.collect
+    unused @ in_runs @ dot_entries runs |> List.filter File.collect
   in
   let removed_in_place = List.filter remove_in_place deleted in
   List.length removed + List.length removed_in_place

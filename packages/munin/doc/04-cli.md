@@ -166,7 +166,8 @@ only when you know that writer has exited. See the resume section of
 [`store_format.mli`](../lib/store_format.mli).
 
 `munin gc` removes the blobs no version names and the work crashed
-writers left, and prints `removed N`. `munin check` prints a
+writers left, and prints `removed N`. If it cannot list the artifacts or
+read a version file, it stops before removing anything. `munin check` prints a
 `path problem` line for each path that breaks the store's format, and
 exits with status 1 if it found one (`Store.check` in
 [`store.mli`](../lib/store.mli)). It reads every log and every blob.

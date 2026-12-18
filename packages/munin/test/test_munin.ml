@@ -2344,6 +2344,41 @@ let artifact_tests =
           let alias = dangling_alias store in
           equal (list string) [ "best" ]
             (Array.to_list (Sys.readdir (Filename.dirname alias))));
+      cases "gc preserves blobs when it cannot read every version" ~id:fst
+        [
+          ( "name directory",
+            fun file ->
+              let dir = Filename.dirname file in
+              rm_rf dir;
+              write_file dir "x" );
+          ( "version file",
+            fun file ->
+              Sys.remove file;
+              Unix.mkdir file 0o755 );
+          ( "version number too large",
+            fun file ->
+              Sys.rename file
+                (Filename.concat (Filename.dirname file)
+                   "99999999999999999999.json") );
+          ("damaged", fun file -> write_file file "{");
+          ( "unknown format",
+            fun file -> write_file file {|{"format":2,"time":1,"deleted":true}|}
+          );
+          ( "missing time",
+            fun file -> write_file file {|{"format":1,"deleted":true}|} );
+          ( "conflicting digest",
+            fun file ->
+              write_file file
+                {|{"format":1,"time":1,"deleted":true,"digest":"x"}|} );
+        ]
+        (fun (_, block) ->
+          let store = new_store () in
+          let s = start store in
+          let a = Session.log_artifact s ~name:"x" (source "original") in
+          Session.finish s;
+          block (Filename.concat (Store.root store) "artifacts/x/1.json");
+          raises_match Exn.sys_error (fun () -> Store.gc store);
+          equal string "original" (read_file (Artifact.path a)));
       test "gc removes a blob no version names and keeps a named one" (fun () ->
           let store = new_store () in
           let s = start store in

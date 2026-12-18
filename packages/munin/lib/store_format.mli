@@ -410,10 +410,13 @@ v}
     and [artifacts/], and those of each run's directory, its [tags/] and its
     [files/], but [.deleted]. While it holds the lock no such write is in
     progress, so it removes nothing a version will name and no file a writer is
-    about to rename. It also removes what a deletion cut short left
-    ({!section-resume}): the [.]-named entries of [runs/], and the run
-    directories that hold [.deleted] and no log. Neither is a run, and no writer
-    adds to either.
+    about to rename. Collection stops before removing anything if listing the
+    artifacts reports an error or the collector cannot determine which blob, if
+    any, a numbered file names.
+
+    It also removes what a deletion cut short left ({!section-resume}): the
+    [.]-named entries of [runs/], and the run directories that hold [.deleted]
+    and no log. Neither is a run, and no writer adds to either.
 
     {1:durability Durability}
 

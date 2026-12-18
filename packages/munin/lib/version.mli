@@ -51,3 +51,12 @@ val with_lock : string -> [ `Exclusive | `Shared ] -> (unit -> 'a) -> 'a
 val tree : ?dst:string -> string -> string * int
 (** [tree ?dst p] is the hexadecimal digest of the file or directory [p] and its
     size; with [dst], it also copies [p] there and syncs the copy. *)
+
+val alias_target : string -> int option
+(** [alias_target path] is the version number in the alias file at [path], if
+    readable. *)
+
+val unused : root:string -> string list
+(** [unused ~root] is the paths a collector may remove under [artifacts/] and
+    [blobs/]. It raises [Sys_error] on an unreadable version. The caller holds
+    the exclusive lock through removal. *)

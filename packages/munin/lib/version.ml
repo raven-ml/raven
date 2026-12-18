@@ -32,18 +32,18 @@ let names ~root =
   File.entries (Filename.concat root "artifacts") |> List.filter File.is_segment
 
 (* "<n>.json", n a decimal from 1 without leading zeros. *)
-let number_of_file f =
+let digits_of_file f =
   match Filename.chop_suffix_opt ~suffix:".json" f with
   | Some n
     when n <> ""
          && n.[0] <> '0'
          && String.for_all (function '0' .. '9' -> true | _ -> false) n ->
-      int_of_string_opt n
+      Some n
   | _ -> None
 
 let numbers ~root name =
   File.entries (name_dir root name)
-  |> List.filter_map number_of_file
+  |> List.filter_map (fun f -> Option.bind (digits_of_file f) int_of_string_opt)
   |> List.sort compare
 
 (* Version files *)
@@ -66,38 +66,39 @@ let hex_of_digest d =
 let ( let* ) = Option.bind
 
 let decode ~root ~name ~version s =
+  let read j =
+    let* format = Json.field "format" Json.int j in
+    if format <> Store_format.version then None
+    else
+      let* created_at = Json.field "time" Json.float j in
+      match Json.mem "deleted" j with
+      | Some (Json.Bool true) ->
+          if Json.mem "digest" j = None then Some `Deleted else None
+      | _ ->
+          let str k = Json.field k Json.string j in
+          let* run = str "run" in
+          let* digest = str "digest" in
+          let* hex = hex_of_digest digest in
+          let* size_bytes = Json.field "size" Json.int j in
+          let* metadata = Json.field "metadata" Json.values j in
+          let step = Json.field "step" Json.int j in
+          Some
+            (`Version
+               {
+                 name;
+                 version;
+                 root;
+                 hex;
+                 size_bytes;
+                 metadata;
+                 run;
+                 step;
+                 created_at;
+               })
+  in
   match Json.of_string s with
   | Error _ -> `Missing
-  | Ok j -> (
-      match Json.mem "deleted" j with
-      | Some (Json.Bool true) -> `Deleted
-      | _ -> (
-          let str k = Json.field k Json.string j in
-          let v =
-            let* format = Json.field "format" Json.int j in
-            if format <> Store_format.version then None
-            else
-              let* created_at = Json.field "time" Json.float j in
-              let* run = str "run" in
-              let* digest = str "digest" in
-              let* hex = hex_of_digest digest in
-              let* size_bytes = Json.field "size" Json.int j in
-              let* metadata = Json.field "metadata" Json.values j in
-              let step = Json.field "step" Json.int j in
-              Some
-                {
-                  name;
-                  version;
-                  root;
-                  hex;
-                  size_bytes;
-                  metadata;
-                  run;
-                  step;
-                  created_at;
-                }
-          in
-          match v with Some v -> `Version v | None -> `Missing))
+  | Ok j -> Option.value (read j) ~default:`Missing
 
 let load ~root name n =
   match File.read_opt (version_file root name n) with
@@ -271,3 +272,57 @@ let publish ~root ~run ~step ~metadata ~name path =
   in
   File.sync_dir dir;
   { a with version = n }
+
+(* Collection *)
+
+let alias_target path =
+  match File.read_opt path with
+  | Some text -> int_of_string_opt (String.trim text)
+  | None | (exception Sys_error _) -> None
+
+(* The exclusive lock holds the inventory still. Only the top directories and
+   aliases may be absent. A name already listed must be readable, as must every
+   numbered file under it, before any blob can be discarded. *)
+let unused ~root =
+  let named = Hashtbl.create 64 and unused = ref [] in
+  let discard path = unused := path :: !unused in
+  let scan ?(optional = false) dir visit =
+    match Unix.lstat dir with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) when optional -> ()
+    | exception Unix.Unix_error (e, _, _) -> sys_error dir e
+    | { Unix.st_kind = Unix.S_DIR; _ } ->
+        Array.iter
+          (fun file ->
+            let path = Filename.concat dir file in
+            if file.[0] = '.' then discard path else visit path file)
+          (Sys.readdir dir)
+    | _ -> raise (Sys_error (dir ^ ": not a directory"))
+  in
+  let visit_name dir name =
+    if File.is_segment name then begin
+      let deleted = Hashtbl.create 8 in
+      scan dir (fun path file ->
+          match digits_of_file file with
+          | None -> ()
+          | Some digits -> (
+              let version =
+                match int_of_string_opt digits with
+                | Some n -> n
+                | None ->
+                    raise (Sys_error (path ^ ": version number too large"))
+              in
+              match decode ~root ~name ~version (File.read_all path) with
+              | `Version a -> Hashtbl.replace named a.hex ()
+              | `Deleted -> Hashtbl.add deleted version ()
+              | `Missing ->
+                  raise (Sys_error (path ^ ": unreadable version file"))));
+      scan ~optional:true (alias_dir root name) (fun path _ ->
+          match alias_target path with
+          | Some n when Hashtbl.mem deleted n -> discard path
+          | _ -> ())
+    end
+  in
+  scan ~optional:true (Filename.concat root "artifacts") visit_name;
+  scan ~optional:true (blob_dir root) (fun path hex ->
+      if not (Hashtbl.mem named hex) then discard path);
+  !unused
