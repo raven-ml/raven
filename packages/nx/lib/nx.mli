@@ -242,11 +242,12 @@ module Placement : sig
   val mesh : 'd Mesh.t -> (int * string list) list -> 'd t
   (** [mesh m cuts] cuts each axis [a] of [(a, names)] over the mesh axes
       [names], major first; a mesh axis no cut names holds copies. An axis cut
-      over several mesh axes is cut as {!split} cuts it over as many devices
-      as their extents multiply to, numbered major first: over extents [e1]
-      and [e2], the device at [i1] along the first and [i2] along the second
-      holds window [i1 × e2 + i2].
-      [split ~axis s] is [mesh (Mesh.v s [ ("x", n) ]) [ (axis, [ "x" ]) ]].
+      over several mesh axes is cut as {!split} cuts it over as many devices as
+      their extents multiply to, numbered major first: over extents [e1] and
+      [e2], the device at [i1] along the first and [i2] along the second holds
+      window [i1 × e2 + i2]. [split ~axis s] is
+      [mesh (Mesh.v s [ ("x", n) ]) [ (axis, [ "x" ]) ]], [n] the number of
+      [s]'s devices.
 
       Raises [Invalid_argument] for a name [m] lacks, an axis or a name in two
       cuts, or an axis that is negative or not below
@@ -409,18 +410,12 @@ val devices : ?kernels:(module Nx_kernel.S) -> Rig.t list -> (module Devices)
     [~kernels:(module Nx_cuda)], from the library [nx.cuda], computes a set of
     NVIDIA GPUs of [sm_89], [~kernels:(module Nx_amd)], from [nx.amd], a set of
     AMD GPUs of RDNA4, and [~kernels:(module Nx_metal)], from [nx.metal], a set
-    of Apple GPUs of the Apple7 family or later. On a set without kernels, a
-    creation ({!section-creation}), a value whose elements come from numbers, is
-    made on the devices of the placement the call names, its bits the host
-    form's: the host computes it into a device's memory where it addresses it,
-    else in slabs of at most 32 MiB each copied there, and a creation whose
-    bytes are one byte repeated, as a zero, sets them on the device. Every
-    operation other than a creation raises on such a set where it makes
-    elements, naming the {!place} onto a set with kernels or the compiler that
-    would compute it, even where it needs no element of its operands, as
-    [matrix_power a 0] does. {!place}, a view and a call that gives its operand
-    itself make none. Under a compiler such as [Rune.jit], the compiler receives
-    a creation's operations.
+    of Apple GPUs of the Apple7 family or later. On a set without kernels, only
+    a creation ({!section-creation}) makes elements: every other operation
+    raises where it makes elements, naming the {!place} onto a set with kernels
+    or the compiler that would compute it, even where it needs no element of its
+    operands, as [matrix_power a 0] does. {!place}, a view and a call that gives
+    its operand itself make none.
 
     A set's kernels may decline a case they do not compute ({!Nx_kernel}).
     The function then raises [Invalid_argument] naming itself, the kernel
@@ -628,8 +623,12 @@ val composite : by:string -> 'd arg list -> (unit -> 'a) -> 'a
     devices where the shape has no axis the placement cuts. A
     creation holds its elements from the call on.
 
-    On a set without kernels, a creation is made on the devices of the
-    placement the call names, with its host form's bits ({!val-devices}).
+    On a set without kernels ({!val-devices}), a creation is made on the devices
+    of the placement the call names, its bits the host form's: the host computes
+    it into a device's memory where it addresses it, else in slabs of at most 32
+    MiB each copied there, and a creation whose bytes are one byte repeated, as
+    a zero, sets them on the device. Under a compiler such as [Rune.jit], the
+    compiler receives a creation's operations.
 
     An [_at] form raises as its host form does, and raises
     [Invalid_argument] naming itself where its placement cuts an axis the
