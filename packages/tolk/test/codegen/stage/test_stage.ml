@@ -182,7 +182,6 @@ let source prg =
   | _ -> failwith "a program's third source is its source"
 
 let count sub text = String.find_all ~sub (fun _ n -> n + 1) text 0
-
 let instrs prg = Ops.src (Ops.nth prg 1)
 
 (* The tensor cores a program runs. *)

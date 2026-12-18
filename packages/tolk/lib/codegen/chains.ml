@@ -9,11 +9,11 @@ open Ops
 let chain = 256
 
 (* A GPU thread's registers hold its accumulators, a nested sum two of each:
-   past [held] bytes of them a thread's registers spill. On CUDA (255 a
-   thread), a staged core's 128 float32 accumulators take 228 registers
-   alone and spilled 560 bytes nested; a core's 80 took 240 nested, a
-   blocked float32 tile's 64 took 207. Such a sum keeps its one running sum,
-   and its bound is a single chain's. *)
+   past [held] bytes of them a thread's registers spill. On CUDA (255 a thread),
+   a staged core's 128 float32 accumulators take 228 registers alone and spilled
+   560 bytes nested; a core's 80 took 240 nested, a blocked float32 tile's 64
+   took 207. Such a sum keeps its one running sum, and its bound is a single
+   chain's. *)
 let held = 320
 
 let serial u =
