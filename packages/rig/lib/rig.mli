@@ -1675,14 +1675,15 @@ module Buffer : sig
       A copy is ordered as work that reads its source and writes its
       destination. Where the host addresses both sides, or one side is an io
       device's memory and the host addresses the other, the host or the io
-      device copies. The host also copies from memory it addresses into
-      [Mapped] memory of this machine, through its window, which it flushes
-      before the copy returns; a copy out of [Mapped] memory is a device's,
-      as out of [Device] memory. Otherwise a device copies on its
-      {e copy engine}, the queue that its driver names in [copy_engine]
-      ({!Rig_edge.type-facts}), and the copy takes the next value of that
-      device's timeline ({!Rig.submitted}). On another machine, a device of
-      that machine copies.
+      device copies. The host also copies from memory it addresses into [Mapped]
+      memory of this machine, through its window, which it flushes before the
+      copy returns; a copy out of [Mapped] memory is a device's, as out of
+      [Device] memory. Otherwise a device copies on its {e copy engine}, the
+      queue that its driver names in [copy_engine] ({!Rig_edge.type-facts}), and
+      the copy takes the next value of that device's timeline
+      ({!Rig.submitted}). Where that device runs no copy and its side of the
+      copy is a borrow on it, the device whose memory it borrows copies instead.
+      On another machine, a device of that machine copies.
 
       A borrow of an io device's memory is its pages, whose reads by the
       host or by work are as its io library states once the object behind

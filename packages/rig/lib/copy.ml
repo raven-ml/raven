@@ -3,10 +3,11 @@
   SPDX-License-Identifier: ISC
   ---------------------------------------------------------------------------*)
 
-(* The routes are copy.mli's. Where two devices could copy, [direct] picks
-   [dst]'s device when only [src] is memory the host addresses, and [src]'s
-   otherwise. A route returns the point of its last transfer, [0] where the
-   host made it, which the public calls turn into a point of the host. *)
+(* The routes are rig.mli's (Rig.Buffer, Copying). Where two devices could copy,
+   [direct] picks [dst]'s device when only [src] is memory the host addresses,
+   and [src]'s otherwise. A route returns the point of its last transfer, [0]
+   where the host made it, which the public calls turn into a point of the
+   host. *)
 
 open Def
 
@@ -422,10 +423,13 @@ let leg_run fn ~into_half src s dst t n =
 
 (* Staging memory
 
-   As copy.mli states it. A half's [cursor] is the byte from which no
-   unfinished work uses its buffer, so the host writes a piece there without
-   waiting, and the leg that drains it follows the host's write by the
-   stamps, as work after a host write does. A device's write of a half
+   Staging memory is halves, each an allocation of its own, since stamps order
+   the uses of a whole allocation. A copy gives its halves back once the
+   transfers the host makes are done, with legs through them still queued: a
+   half's stamps order every later use after them. A half's [cursor] is the byte
+   from which no unfinished work uses its buffer, so the host writes a piece
+   there without waiting, and the leg that drains it follows the host's write by
+   the stamps, as work after a host write does. A device's write of a half
    follows every use of the whole allocation (rule 3), so a piece a device
    writes takes a half whose uses are done, or a new one: packed, a device's
    leg into a half would follow another device's drain of it, and the two
