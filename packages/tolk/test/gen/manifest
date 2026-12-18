@@ -3,6 +3,7 @@
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/decomp/decomp_op
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/decomp/transcendental
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/gpudims
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/simplify
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 dtype
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 helpers
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 renderer/renderer
@@ -2242,6 +2243,8 @@ codegen/simplify/repeat.golden
 codegen/simplify/repeat_split.golden
 codegen/simplify/shrink_guard_ge_max.golden
 codegen/simplify/shrink_guard_ge_max_simplified.golden
+codegen/simplify/shrink_ignores_ungated_read.golden
+codegen/simplify/shrink_ignores_ungated_read_simplified.golden
 codegen/simplify/shrink_picks_max_guard.golden
 codegen/simplify/shrink_picks_max_guard_simplified.golden
 codegen/simplify/shrink_single_guard.golden
@@ -2262,8 +2265,6 @@ codegen/simplify/simplify_ranges_output.golden
 codegen/simplify/split_ranges.golden
 codegen/simplify/split_ranges_input.golden
 codegen/simplify/split_ranges_output.golden
-codegen/simplify/sum_zero.golden
-codegen/simplify/sum_zero_collapsed.golden
 codegen/simplify/transpose.golden
 codegen/simplify/transpose_split.golden
 codegen/simplify/triu.golden

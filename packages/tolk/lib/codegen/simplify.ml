@@ -9,7 +9,6 @@ open Ops
 open Shape
 module V = Dtype.Value
 
-
 let flatten_range r =
   let off = Option.get (range_start (op r)) in
   let flat =
@@ -20,12 +19,12 @@ let flatten_range r =
   Some (replace r ~src:(List.take off (src r) @ dedup_nodes flat))
 
 let pm_flatten_range =
-  Pattern_matcher.v
-    (fun () -> [
-      rule
-        (Upat.v ~op:(Op.Set.of_list [ Op.Reduce; Op.End ]) ~name:"r" ())
-        (fun m -> flatten_range (m "r"));
-    ])
+  Pattern_matcher.v (fun () ->
+      [
+        rule
+          (Upat.v ~op:(Op.Set.of_list [ Op.Reduce; Op.End ]) ~name:"r" ())
+          (fun m -> flatten_range (m "r"));
+      ])
 
 let merge_rewrite =
   Pattern_matcher.concat
@@ -132,25 +131,25 @@ let merge_ranges u =
     (List.rev candidates)
 
 (* [mark_gated ctx u] records in [ctx] the size each range may shrink to, for an
-   index or an effect [u]. *)
+   effect [u]. Only an effect makes a step observable: a read is gated by what
+   consumes it. *)
 let mark_gated ctx u =
   (* A store is the only effect with an index of its own. *)
-  let idx = if op u = Op.Store then nth u 0 else u in
   let guards = Tbl.create 4 in
-  let x =
-    match src idx with
-    | _ :: v :: _ when op idx = Op.Index && op v = Op.Where ->
-        List.iter
-          (fun g ->
-            match src g with
-            | [ r; c ]
-              when op g = Op.Cmplt && op r = Op.Range && is_literal c ->
-                Tbl.replace guards r c
-            | _ -> ())
-          (split_uop (get_valid v) Op.And);
-        get_idx v
-    | _ -> idx
-  in
+  (match src u with
+  | idx :: _ when op u = Op.Store && op idx = Op.Index -> (
+      match src idx with
+      | _ :: v :: _ when op v = Op.Where ->
+          List.iter
+            (fun g ->
+              match src g with
+              | [ r; c ] when op g = Op.Cmplt && op r = Op.Range && is_literal c
+                ->
+                  Tbl.replace guards r c
+              | _ -> ())
+            (split_uop (get_valid v) Op.And)
+      | _ -> ())
+  | _ -> ());
   (* The greatest bound [c] over the guards [r < c], within the range's size,
      which may be a variable... *)
   Tbl.iter
@@ -159,12 +158,10 @@ let mark_gated ctx u =
       | Some b when not V.(vmax b < vmax c) -> ()
       | _ -> Tbl.replace ctx r (minimum c (nth r 0)))
     guards;
-  (* ...but a range that is ever unguarded cannot shrink, and an effect runs at
-     every step of a range its index does not guard. *)
-  let unguarded = if op u = Op.Index then x else u in
+  (* ...but an effect runs at every step of a range its index does not guard. *)
   List.iter
     (fun r -> if not (Tbl.mem guards r) then Tbl.replace ctx r (nth r 0))
-    (Nodes.to_list (ranges unguarded))
+    (Nodes.to_list (ranges u))
 
 let do_substitute ctx x sub =
   match arg x with
@@ -185,18 +182,23 @@ let do_substitute ctx x sub =
       if ret == x then None else Some (simplify ret)
 
 let pm_simplify_ranges =
-  let marked = Op.Set.union (Op.Set.of_list [ Op.Index ]) Op.Set.effectful in
   Pattern_matcher.v (fun () ->
       [
         rule (Upat.op Op.Sink ~name:"u") (fun m -> merge_ranges (m "u"));
-        rule_ctx (Upat.v ~op:marked ~name:"u" ()) (fun ctx m ->
+        rule_ctx (Upat.v ~op:Op.Set.effectful ~name:"u" ()) (fun ctx m ->
             mark_gated ctx (m "u");
             None);
-        (* Reduction ranges cannot shrink. *)
-        rule_ctx (Upat.op Op.Reduce ~name:"red") (fun ctx m ->
+        (* The ranges a reduction or a stage closes cannot shrink, nor those
+           their sizes read. *)
+        rule_ctx
+          (Upat.v ~op:(Op.Set.of_list [ Op.Reduce; Op.Stage ]) ~name:"x" ())
+          (fun ctx m ->
             List.iter
-              (fun r -> Tbl.replace ctx r (nth r 0))
-              (List.tl (src (m "red")));
+              (fun e ->
+                List.iter
+                  (fun r -> Tbl.replace ctx r (nth r 0))
+                  (Nodes.to_list (ranges e)))
+              (ended_ranges (m "x"));
             None);
         rule_ctx (Upat.op Op.Sink ~name:"x") (fun ctx m ->
             do_substitute ctx (m "x") (fun r c -> replace r ~src:[ c ]));
@@ -271,16 +273,15 @@ let pm_split_row_ranges =
 
 (* Effects *)
 
-(* An effect runs once per step of the ranges it depends on, and a rewrite
-   that keeps every value can still drop a range from an index: [r // 8] over
-   [r < 8] is [0], and a guard [r < 8] holds everywhere once [r] shrinks to 8
-   steps. So until vector axes become lanes, an effect reads its storage through an
+(* An effect runs once per step of the ranges it depends on, and a rewrite that
+   keeps every value can still drop a range from an index: [r // 8] over [r < 8]
+   is [0], and a guard [r < 8] holds everywhere once [r] shrinks to 8 steps. So
+   until vector axes become lanes, an effect reads its storage through an
    [After] of the ranges its index and its other sources read, whatever these
-   fold to. A load of that storage keeps its ranges too: the effect it reads
-   may run at each step. *)
+   fold to. A load of that storage keeps its ranges too: the effect it reads may
+   run at each step. *)
 
-(* An effect's index: a store's destination, or the first index a call
-   takes. *)
+(* An effect's index: a store's destination, or the first index a call takes. *)
 let effect_index u =
   match op u with
   | Op.Store -> if op (nth u 0) = Op.Index then Some (nth u 0) else None
@@ -289,51 +290,49 @@ let effect_index u =
 
 (* [pin idx deps] is the index [idx] reading its storage after the ranges
    [deps]. *)
-let pin idx deps =
-  replace idx ~src:(after (nth idx 0) deps :: List.tl (src idx))
+let pin idx deps = replace idx ~src:(after (nth idx 0) deps :: List.tl (src idx))
 
 let offset_ranges idx =
   dedup_nodes
     (List.concat_map (fun s -> Nodes.to_list (ranges s)) (List.tl (src idx)))
 
 let pm_pin_effects =
-  Pattern_matcher.v
-    (fun () -> [
-      rule_ctx (Upat.op Op.Index ~name:"x") (fun stored m ->
-          let x = m "x" in
-          let deps = offset_ranges x in
-          if deps = [] || not (List.memq (buf_uop (nth x 0)) stored) then
-            None
-          else Some (pin x deps));
-      (* an effect whose other sources read ranges its index does not *)
-      rule_ctx
-        (Upat.v ~op:(Op.Set.of_list [ Op.Store; Op.Call ]) ~name:"x" ())
-        (fun _ m ->
-          let x = m "x" in
-          match effect_index x with
-          | None -> None
-          | Some idx ->
-              let held = ranges idx in
-              let extra =
-                List.filter
-                  (fun r -> not (Nodes.mem r held))
-                  (Nodes.to_list (ranges x))
-              in
-              if extra = [] then None
-              else
-                let pinned = pin idx extra in
-                Some
-                  (replace x
-                     ~src:(List.map (fun s -> if s == idx then pinned else s) (src x))));
-    ])
+  Pattern_matcher.v (fun () ->
+      [
+        rule_ctx (Upat.op Op.Index ~name:"x") (fun stored m ->
+            let x = m "x" in
+            let deps = offset_ranges x in
+            if deps = [] || not (List.memq (buf_uop (nth x 0)) stored) then None
+            else Some (pin x deps));
+        (* an effect whose other sources read ranges its index does not *)
+        rule_ctx
+          (Upat.v ~op:(Op.Set.of_list [ Op.Store; Op.Call ]) ~name:"x" ())
+          (fun _ m ->
+            let x = m "x" in
+            match effect_index x with
+            | None -> None
+            | Some idx ->
+                let held = ranges idx in
+                let extra =
+                  List.filter
+                    (fun r -> not (Nodes.mem r held))
+                    (Nodes.to_list (ranges x))
+                in
+                if extra = [] then None
+                else
+                  let pinned = pin idx extra in
+                  Some
+                    (replace x
+                       ~src:
+                         (List.map
+                            (fun s -> if s == idx then pinned else s)
+                            (src x))));
+      ])
 
 (* The storage an effect may write: that of each index it takes. *)
 let effect_storage u =
   let indices =
-    match op u with
-    | Op.Store -> [ nth u 0 ]
-    | Op.Call -> src u
-    | _ -> []
+    match op u with Op.Store -> [ nth u 0 ] | Op.Call -> src u | _ -> []
   in
   List.filter_map
     (fun s -> if op s = Op.Index then Some (buf_uop (nth s 0)) else None)
@@ -357,27 +356,29 @@ let pin_effects sink =
 let unpin x idx =
   let b = nth idx 0 in
   let deps = List.drop 1 (src b) in
-  if op b <> Op.After || not (List.for_all (fun d -> op d = Op.Range) deps)
-  then None
+  if op b <> Op.After || not (List.for_all (fun d -> op d = Op.Range) deps) then
+    None
   else
     let bare = replace idx ~src:(nth b 0 :: List.tl (src idx)) in
     let x =
       if x == idx then bare
-      else replace x ~src:(List.map (fun s -> if s == idx then bare else s) (src x))
+      else
+        replace x
+          ~src:(List.map (fun s -> if s == idx then bare else s) (src x))
     in
     let rs = ranges x in
     if List.for_all (fun d -> Nodes.mem d rs) deps then Some x else None
 
 let pm_unpin_effects =
-  Pattern_matcher.v
-    (fun () -> [
-      rule (Upat.op Op.Index ~name:"x") (fun m -> unpin (m "x") (m "x"));
-      rule
-        (Upat.v ~op:(Op.Set.of_list [ Op.Store; Op.Call ]) ~name:"x" ())
-        (fun m ->
-          let x = m "x" in
-          Option.bind (effect_index x) (unpin x));
-    ])
+  Pattern_matcher.v (fun () ->
+      [
+        rule (Upat.op Op.Index ~name:"x") (fun m -> unpin (m "x") (m "x"));
+        rule
+          (Upat.v ~op:(Op.Set.of_list [ Op.Store; Op.Call ]) ~name:"x" ())
+          (fun m ->
+            let x = m "x" in
+            Option.bind (effect_index x) (unpin x));
+      ])
 
 (* Reductions *)
 
@@ -388,29 +389,24 @@ let no_range u = not (op_in_backward_slice_with_self ~calls:Skip u [ Op.Range ])
    a product raises it to [n], and a maximum, or a bool sum or product (an or,
    an and), which are idempotent, is the value. Ranges that run no time, as a
    variable's of size 0, make the reduction its identity, where the sum of an
-   infinity would be NaN and the maximum the value. A range of one trip folds
-   to its one value, a constant, which binds nothing: the reduction drops it,
-   so that [x] summed over [r] of size 1 is [x] at [r = 0]. *)
+   infinity would be NaN and the maximum the value. *)
 let reduce_unparented red =
+  let value = nth red 0 and rngs = List.tl (src red) in
+  if not (List.for_all (fun x -> op x = Op.Range) rngs) then
+    invalid_arg "some reduce srcs aren't ranges";
   match arg red with
   | Reduce { op = (Op.Add | Op.Max | Op.Mul) as rop; _ } -> (
-      let value = nth red 0 in
-      let rngs, folded =
-        List.partition (fun x -> op x = Op.Range) (List.tl (src red))
-      in
-      if not (List.for_all is_literal folded) then
-        invalid_arg "some reduce srcs aren't ranges";
       let within = ranges value in
       let parented, unparented =
         List.partition (fun x -> Nodes.mem x within) rngs
       in
-      let ret =
-        if List.is_empty parented then value
-        else replace red ~src:(value :: parented)
-      in
       match unparented with
-      | [] -> if List.is_empty folded then None else Some ret
+      | [] -> None
       | r :: rs ->
+          let ret =
+            if List.is_empty parented then value
+            else replace red ~src:(value :: parented)
+          in
           let n = uprod (nth r 0) (List.map (fun r -> nth r 0) rs) in
           let ret =
             match rop with
@@ -424,11 +420,11 @@ let reduce_unparented red =
   | _ -> None
 
 let pm_reduce_unparented =
-  Pattern_matcher.v
-    (fun () -> [
-      rule (Upat.op Op.Reduce ~name:"red") (fun m ->
-          reduce_unparented (m "red"));
-    ])
+  Pattern_matcher.v (fun () ->
+      [
+        rule (Upat.op Op.Reduce ~name:"red") (fun m ->
+            reduce_unparented (m "red"));
+      ])
 
 (* The sum of [value] over the part of [r] within [lower, upper). A float sum of
    no terms is 0 whatever the value, where 0 times an infinity is NaN. *)
@@ -467,85 +463,87 @@ let pm_reduce_collapse =
   Pattern_matcher.concat
     [
       pm_reduce_unparented;
-      Pattern_matcher.v
-        (fun () -> [
-          (* Lift x + y out of a reduction on a comparison, where x + y does not
-             wrap: an unsigned sum wraps, so the rule is for signed ones. *)
-          rule
-            Upat.O.(
-              Upat.op Op.Add
-                ~dtype:(Dtype.Weak_int :: Dtype.sints)
-                ~perm:[ var "x"; var "y" ]
-              < var "c")
-            (fun m ->
-              let x = m "x" and y = m "y" and c = m "c" in
-              if no_range y && no_range c && solves_sum x y c then
-                Some O.(x < c - y)
-              else None);
-          (* Lift x * y out of a reduction, where nothing wraps, as for x + y. *)
-          rule
-            Upat.O.(
-              Upat.op Op.Mul
-                ~dtype:(Dtype.Weak_int :: Dtype.sints)
-                ~perm:[ var "x"; var "y" ]
-              < var "c")
-            (fun m ->
-              let x = m "x" and y = m "y" and c = m "c" in
-              let products =
-                List.concat_map
-                  (fun a -> V.[ a * vmin y; a * vmax y ])
-                  [ vmin x; vmax x ]
-              and ceilings =
-                V.[ vmin c + vmin y - of_int 1; vmax c + vmax y - of_int 1 ]
-              in
-              if
-                no_range y && no_range c
-                && V.(vmin y > of_int 0)
-                && exact (dtype y) (products @ ceilings)
-              then Some O.(x < (c + y - int 1) // y)
-              else None);
-          (* The sum over r in [0, n) of [lower <= r < upper] * value is max
-             (min upper n - max lower 0) 0 * value. *)
-          rule
-            (sum (Upat.where Upat.O.(range < var "upper") (var "val") zero))
-            (fun m -> sum_between ~upper:(m "upper") (m "r") (m "val"));
-          rule
-            (sum (Upat.where Upat.O.(range < var "lower") zero (var "val")))
-            (fun m -> sum_between ~lower:(m "lower") (m "r") (m "val"));
-          rule
-            (sum
-               (Upat.where
-                  Upat.O.(
-                    Upat.logical_not (var "r" < var "lower")
-                    land (range < var "upper"))
-                  (var "val") zero))
-            (fun m ->
-              sum_between ~lower:(m "lower") ~upper:(m "upper") (m "r")
-                (m "val"));
-          rule
-            (sum_any Upat.O.(var "x" + var "y"))
-            (fun m ->
-              let r = m "r" in
-              Some O.(over r (m "x") + over r (m "y")));
-          (* A conjunct without the range moves out of a sum on a selection
-             as a selection: the product by its cast is -0. at a negative sum
-             and NaN at an infinite one. *)
-          rule
-            (sum_any
-               (Upat.where
-                  Upat.O.(Upat.op Op.Param ~name:"x" land var "y")
-                  (var "c") zero))
-            (fun m ->
-              let inner = over (m "r") (where (m "y") (m "c") (int 0)) in
-              Some (where (m "x") inner (int 0)));
-          (* A multiplication by a boolean cast, for integers: a float product
-             by 0 is NaN at an infinity and -0. at a negative x. *)
-          rule
-            Upat.O.(
-              var ~dtype:(Dtype.Bool :: Dtype.Weak_int :: Dtype.ints) "x"
-              * Upat.f (var ~dtype:[ Dtype.Bool ] "gate") Op.Cast)
-            (fun m -> Some (where (m "gate") (m "x") (int 0)));
-        ]);
+      Pattern_matcher.v (fun () ->
+          [
+            (* Lift x + y out of a reduction on a comparison, where x + y does
+               not wrap: an unsigned sum wraps, so the rule is for signed
+               ones. *)
+            rule
+              Upat.O.(
+                Upat.op Op.Add
+                  ~dtype:(Dtype.Weak_int :: Dtype.sints)
+                  ~perm:[ var "x"; var "y" ]
+                < var "c")
+              (fun m ->
+                let x = m "x" and y = m "y" and c = m "c" in
+                if no_range y && no_range c && solves_sum x y c then
+                  Some O.(x < c - y)
+                else None);
+            (* Lift x * y out of a reduction, where nothing wraps, as for x +
+               y. *)
+            rule
+              Upat.O.(
+                Upat.op Op.Mul
+                  ~dtype:(Dtype.Weak_int :: Dtype.sints)
+                  ~perm:[ var "x"; var "y" ]
+                < var "c")
+              (fun m ->
+                let x = m "x" and y = m "y" and c = m "c" in
+                let products =
+                  List.concat_map
+                    (fun a -> V.[ a * vmin y; a * vmax y ])
+                    [ vmin x; vmax x ]
+                and ceilings =
+                  V.[ vmin c + vmin y - of_int 1; vmax c + vmax y - of_int 1 ]
+                in
+                if
+                  no_range y && no_range c
+                  && V.(vmin y > of_int 0)
+                  && exact (dtype y) (products @ ceilings)
+                then Some O.(x < (c + y - int 1) // y)
+                else None);
+            (* The sum over r in [0, n) of [lower <= r < upper] * value is max
+               (min upper n - max lower 0) 0 * value. *)
+            rule
+              (sum (Upat.where Upat.O.(range < var "upper") (var "val") zero))
+              (fun m -> sum_between ~upper:(m "upper") (m "r") (m "val"));
+            rule
+              (sum (Upat.where Upat.O.(range < var "lower") zero (var "val")))
+              (fun m -> sum_between ~lower:(m "lower") (m "r") (m "val"));
+            rule
+              (sum
+                 (Upat.where
+                    Upat.O.(
+                      Upat.logical_not (var "r" < var "lower")
+                      land (range < var "upper"))
+                    (var "val") zero))
+              (fun m ->
+                sum_between ~lower:(m "lower") ~upper:(m "upper") (m "r")
+                  (m "val"));
+            rule
+              (sum_any Upat.O.(var "x" + var "y"))
+              (fun m ->
+                let r = m "r" in
+                Some O.(over r (m "x") + over r (m "y")));
+            (* A conjunct without the range moves out of a sum on a selection as
+               a selection: the product by its cast is -0. at a negative sum and
+               NaN at an infinite one. *)
+            rule
+              (sum_any
+                 (Upat.where
+                    Upat.O.(Upat.op Op.Param ~name:"x" land var "y")
+                    (var "c") zero))
+              (fun m ->
+                let inner = over (m "r") (where (m "y") (m "c") (int 0)) in
+                Some (where (m "x") inner (int 0)));
+            (* A multiplication by a boolean cast, for integers: a float product
+               by 0 is NaN at an infinity and -0. at a negative x. *)
+            rule
+              Upat.O.(
+                var ~dtype:(Dtype.Bool :: Dtype.Weak_int :: Dtype.ints) "x"
+                * Upat.f (var ~dtype:[ Dtype.Bool ] "gate") Op.Cast)
+              (fun m -> Some (where (m "gate") (m "x") (int 0)));
+          ]);
       Shape.symbolic;
     ]
 
@@ -554,56 +552,56 @@ let pm_reduce_load_collapse =
   Pattern_matcher.concat
     [
       pm_reduce_collapse;
-      Pattern_matcher.v
-        (fun () -> [
-          (* Lift x + y out of a reduction on an equality, where no cast
-             narrows. *)
-          rule
-            (Upat.eq
-               Upat.O.(Upat.or_casted ~name:"s" (var "x" + var "y"))
-               (var "c"))
-            (fun m ->
-              let x = m "x" and y = m "y" and c = m "c" in
-              let dt = dtype y in
-              if
-                no_range y && no_range c
-                && (not (no_range x))
-                && solves_sum x y c
-                && Dtype.can_lossless_cast dt (dtype (m "s"))
-                && exact dt [ vmin c; vmax c ]
-              then Some (eq x O.(cast c dt - y))
-              else None);
-          (* A sum of a load gated on its integer index equal to the range is
-             the load at that index, where the index does not depend on the
-             range and a cast of the range keeps its values. An index read at
-             the range, as [b.(r) = r], selects any number of trips. *)
-          rule
-            (Upat.reduce ~op:Op.Add
-               (Upat.where
-                  (Upat.eq
-                     (var ~dtype:(Dtype.Weak_int :: Dtype.ints) "idx")
-                     (Upat.or_casted ~name:"rc" (Upat.op Op.Range ~name:"r")))
-                  (var "expr") (Upat.O.int 0))
-               [ var "r" ])
-            (fun m ->
-              let r = m "r" and expr = m "expr" in
-              if
-                overflows r (dtype (m "rc"))
-                || reaches ~calls:Skip (m "idx") r
-              then None
-              else
-                let idx = cast (m "idx") (dtype r) in
-                let v = O.((idx >= int 0) land (idx < nth r 0)) in
-                Some
-                  (where v
-                     (substitute ~calls:Skip ~pass:Fixed_point expr
-                        [ (r, valid idx v) ])
-                     (int 0)));
-        ]);
+      Pattern_matcher.v (fun () ->
+          [
+            (* Lift x + y out of a reduction on an equality, where no cast
+               narrows. *)
+            rule
+              (Upat.eq
+                 Upat.O.(Upat.or_casted ~name:"s" (var "x" + var "y"))
+                 (var "c"))
+              (fun m ->
+                let x = m "x" and y = m "y" and c = m "c" in
+                let dt = dtype y in
+                if
+                  no_range y && no_range c
+                  && (not (no_range x))
+                  && solves_sum x y c
+                  && Dtype.can_lossless_cast dt (dtype (m "s"))
+                  && exact dt [ vmin c; vmax c ]
+                then Some (eq x O.(cast c dt - y))
+                else None);
+            (* A sum of a load gated on its integer index equal to the range is
+               the load at that index, where the index does not depend on the
+               range and a cast of the range keeps its values. An index read at
+               the range, as [b.(r) = r], selects any number of trips. *)
+            rule
+              (Upat.reduce ~op:Op.Add
+                 (Upat.where
+                    (Upat.eq
+                       (var ~dtype:(Dtype.Weak_int :: Dtype.ints) "idx")
+                       (Upat.or_casted ~name:"rc" (Upat.op Op.Range ~name:"r")))
+                    (var "expr") (Upat.O.int 0))
+                 [ var "r" ])
+              (fun m ->
+                let r = m "r" and expr = m "expr" in
+                if
+                  overflows r (dtype (m "rc"))
+                  || reaches ~calls:Skip (m "idx") r
+                then None
+                else
+                  let idx = cast (m "idx") (dtype r) in
+                  let v = O.((idx >= int 0) land (idx < nth r 0)) in
+                  Some
+                    (where v
+                       (substitute ~calls:Skip ~pass:Fixed_point expr
+                          [ (r, valid idx v) ])
+                       (int 0)));
+          ]);
     ]
 
-(* A sum's ranges are flattened as it is computed: a range that a source of
-   the sum holds would leave it unresolved. *)
+(* A sum's ranges are flattened as it is computed: a range that a source of the
+   sum holds would leave it unresolved. *)
 let collapse_rewrite =
   Pattern_matcher.append pm_flatten_range pm_reduce_collapse
 
@@ -634,8 +632,8 @@ let reduce_collapse ?(pm = collapse_rewrite) red u =
                     not
                       (Tbl.mem inside s
                       || (Tbl.mem replaces s
-                         || (op s = Op.Const || Op.Set.mem (op s) Op.Set.defines)
-                         )
+                         || op s = Op.Const
+                         || Op.Set.mem (op s) Op.Set.defines)
                          [@mutate
                            off
                              "a constant, parameter or replaced node folds \
@@ -669,14 +667,14 @@ let pm_reduce_simplify =
   Pattern_matcher.concat
     [
       pm_reduce_unparented;
-      Pattern_matcher.v
-        (fun () -> [
-          rule
-            (Upat.op Op.Reduce ~name:"red" ~allow_any_len:true
-               ~arg:(Reduce { op = Op.Add; num_axes = 0 })
-               ~src:[ Upat.var "u" ])
-            (fun m -> reduce_collapse (m "red") (m "u"));
-        ]);
+      Pattern_matcher.v (fun () ->
+          [
+            rule
+              (Upat.op Op.Reduce ~name:"red" ~allow_any_len:true
+                 ~arg:(Reduce { op = Op.Add; num_axes = 0 })
+                 ~src:[ Upat.var "u" ])
+              (fun m -> reduce_collapse (m "red") (m "u"));
+          ]);
     ]
 
 let no_load u = not (op_in_backward_slice_with_self ~calls:Skip u [ Op.Index ])
@@ -689,16 +687,16 @@ let load_collapse red =
   | _ -> None
 
 let pm_load_collapse =
-  Pattern_matcher.v
-    (fun () -> [
-      rule (Upat.op Op.Reduce ~name:"red") (fun m -> load_collapse (m "red"));
-      (* No arithmetic on a loaded index, since it can overflow: this undoes the
-         lifting of pm_reduce_load_collapse. *)
-      rule
-        Upat.O.(
-          Upat.var ~dtype:[ Dtype.Weak_int ] "x" + Upat.var "y" < Upat.var "c")
-        (fun m ->
-          let x = m "x" and y = m "y" and c = m "c" in
-          if no_load y && no_load c && not (no_load x) then Some O.(x < c - y)
-          else None);
-    ])
+  Pattern_matcher.v (fun () ->
+      [
+        rule (Upat.op Op.Reduce ~name:"red") (fun m -> load_collapse (m "red"));
+        (* No arithmetic on a loaded index, since it can overflow: this undoes
+           the lifting of pm_reduce_load_collapse. *)
+        rule
+          Upat.O.(
+            Upat.var ~dtype:[ Dtype.Weak_int ] "x" + Upat.var "y" < Upat.var "c")
+          (fun m ->
+            let x = m "x" and y = m "y" and c = m "c" in
+            if no_load y && no_load c && not (no_load x) then Some O.(x < c - y)
+            else None);
+      ])

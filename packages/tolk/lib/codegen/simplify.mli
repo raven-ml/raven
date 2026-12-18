@@ -10,8 +10,8 @@
     Rewrites of a kernel's loops ({!Op.Range}) and of the reductions and ends
     that close them: listing the ranges a reduction or end closes, merging and
     splitting ranges when that simplifies their indices, shrinking ranges to the
-    bound every access guards them with, and computing reductions whose value
-    has a closed form. *)
+    bound the stores inside them guard them with, and computing reductions whose
+    value has a closed form. *)
 
 (** {1:ranges Ranges} *)
 
@@ -26,20 +26,21 @@ val pm_simplify_ranges : (Ops.t Ops.Tbl.t, Ops.t) Ops.Pattern_matcher.t
     - at a {!Op.Sink}, two ranges [r0] and [r1] of one axis type, neither of
       whose sizes reads the other, merge into one range [n] of the product of
       their sizes, [r0] becoming [n / size r1] and [r1] [n mod size r1], when
-      that quotient and remainder fold away, when every node that closes
-      either may merge them, and when every node that is not pure runs inside
-      both or neither. The pure nodes are {!Op.Set.elementwise},
-      {!Op.Set.irreducible}, {!Op.Index}, {!Op.Load} and {!Op.Stack}. A
-      reduction ({!Op.Reduce}) whose value reads only pure nodes and
-      reductions merges any two of its ranges; an {!Op.End}, and any other
-      reduction, run their ranges as loops nested by axis type, then
-      identity, so they merge only ranges next to each other in that order;
-      no other node merges the ranges it closes. One pair merges per
+      that quotient and remainder fold away, when every node that closes either
+      may merge them, and when every node that is not pure runs inside both or
+      neither. The pure nodes are {!Op.Set.elementwise}, {!Op.Set.irreducible},
+      {!Op.Index}, {!Op.Load} and {!Op.Stack}. A reduction ({!Op.Reduce}) whose
+      value reads only pure nodes and reductions merges any two of its ranges;
+      an {!Op.End}, and any other reduction, run their ranges as loops nested by
+      axis type, then identity, so they merge only ranges next to each other in
+      that order; no other node merges the ranges it closes. One pair merges per
       rewrite;
-    - a range that every index guards with [r < c] for constants [c], that
-      no effect runs inside unguarded by its own index, and that no reduction
+    - a range [r] that a store's index guards with [r < c] for a constant [c],
+      inside which every effect is a {!Op.Store} whose index so guards it, and
+      that no reduction or {!Op.Stage} closes, as a range or within an
+      expression among the ranges it closes, nor reads in the size of a range it
       closes, is shrunk to the least of its size and the greatest such [c] when
-      the kernel's {!Op.Sink} is reached.
+      the kernel's {!Op.Sink} is reached. Reads take no part.
 
     Only a sink carrying kernel information is shrunk. The context keeps the
     guards recorded until the rewrite ends. *)
@@ -64,26 +65,25 @@ val pm_split_row_ranges : (Ops.t Ops.Tbl.t, Ops.t) Ops.Pattern_matcher.t
 (** {1:effects Effects} *)
 
 val pin_effects : Ops.t -> Ops.t
-(** [pin_effects sink] is the kernel [sink] with each effect bound to the
-    ranges it runs inside. An effect runs once per step of the ranges
-    ({!Ops.val-ranges}) it depends on, and a rewrite that keeps every value
-    may drop a range from what it reads: [r / 8] over a range [r] of size [8]
-    is [0] at every step. An effect's index is a {!Op.Store}'s destination, or
-    the first {!Op.Index} a {!Op.Call} takes. Each
-    {!Op.Index} of storage that any {!Op.Index} an effect takes reads
-    ({!Ops.buf_uop}) reads it through an
-    {!Op.After} of the ranges its offsets depend on, and an effect that
-    depends on ranges its index does not reads its index's storage through
-    an {!Op.After} of those too. An effect without an index is left as it
-    is, as are calls' bodies. *)
+(** [pin_effects sink] is the kernel [sink] with each effect bound to the ranges
+    it runs inside. An effect runs once per step of the ranges
+    ({!Ops.val-ranges}) it depends on, and a rewrite that keeps every value may
+    drop a range from what it reads: [r / 8] over a range [r] of size [8] is [0]
+    at every step. An effect's index is a {!Op.Store}'s destination, or the
+    first {!Op.Index} a {!Op.Call} takes. Each {!Op.Index} of storage that any
+    {!Op.Index} an effect takes reads ({!Ops.buf_uop}) reads it through an
+    {!Op.After} of the ranges its offsets depend on, and an effect that depends
+    on ranges its index does not reads its index's storage through an
+    {!Op.After} of those too. An effect without an index is left as it is, as
+    are calls' bodies. *)
 
 val pm_unpin_effects : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_unpin_effects] undoes {!pin_effects} where it is redundant: an
     {!Op.Index}, or an effect of the index, whose storage is read through an
     {!Op.After} of ranges alone reads it directly where it depends on those
-    ranges without it. Run before vector axes become lanes, once opts and
-    range shrinking are done, it leaves the {!Op.After} only where a
-    rewrite removed a range. *)
+    ranges without it. Run before vector axes become lanes, once opts and range
+    shrinking are done, it leaves the {!Op.After} only where a rewrite removed a
+    range. *)
 
 (** {1:reductions Reductions} *)
 
@@ -92,11 +92,10 @@ val pm_reduce_unparented : (unit, Ops.t) Ops.Pattern_matcher.t
     the ranges its value does not run inside: a sum over such ranges is
     multiplied by the product of their sizes, and a product raised to it, where
     that product is positive; where it is not, the reduction is its operation's
-    identity. A constant source after its value, a range of one trip folded to
-    its one value, is dropped.
+    identity.
 
     Raises [Invalid_argument] if a source of the reduction after its value is
-    neither a range nor a constant. *)
+    not a range. *)
 
 val pm_reduce_collapse : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_reduce_collapse] is the rewrites that compute a sum over a range in
@@ -109,10 +108,11 @@ val pm_reduce_collapse : (unit, Ops.t) Ops.Pattern_matcher.t
     selection whose condition has a conjunct free of the range, as that conjunct
     selecting the sum over the rest, [0] where it is false; and
     {!Shape.val-symbolic}. A float sum so computed is its terms added in another
-    order, which rounds differently. A sum over a range of size [1] is its value
-    where the range is [0].
+    order, which rounds differently.
 
-    Raises [Invalid_argument] as {!pm_reduce_unparented} does. *)
+    Raises [Invalid_argument] as {!pm_reduce_unparented} does. A sum over a
+    range of size [1] raises it, since {!Shape.val-symbolic} folds the range to
+    [0]. *)
 
 val pm_reduce_simplify : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_reduce_simplify] is {!pm_reduce_unparented}, and replaces a sum over

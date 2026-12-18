@@ -7697,22 +7697,17 @@ rule, its reason and its pins.
 
 ## D331. A reduce of no trip, and a range of no trip, compile
 
-- **tinygrad:** `codegen/simplify.py` `reduce_unparented` (asserts that every
-  source of a reduce past its value is a range) and `merge_ranges` (merges a
-  range of size 0 into a range of the size it has, the same node, and
-  substitutes its quotient for it); `codegen/opt/heuristic.py`
-  `hand_coded_optimizations` (optimises a kernel that runs no trip of a range
-  as any other).
-- **tolk:** `Simplify.reduce_unparented`, `Simplify.pm_simplify_ranges` and
+- **tinygrad:** `codegen/simplify.py` `merge_ranges` (merges a range of size
+  0 into a range of the size it has, the same node, and substitutes its
+  quotient for it); `codegen/opt/heuristic.py` `hand_coded_optimizations`
+  (optimises a kernel that runs no trip of a range as any other).
+- **tolk:** `Simplify.pm_simplify_ranges` and
   `Heuristic.hand_coded_optimizations`.
 - **Differs:** two ranges merge only into a range other than the first, so a
   first range of no trip stays whole. A kernel holding a range of no trip
   takes no hand-coded optimisation, since it does no work along that range to
   share among lanes or threads: an unoptimised one writes the same values, a
-  sum over no trip its identity. `Simplify.reduce_unparented` drops a constant
-  source of a reduce, a range of one trip folded, where tinygrad's asserts;
-  `Shape.symbolic_simple` drops such a source first in both, so they differ
-  only on a reduce rewritten without it.
+  sum over no trip its identity.
 - **Reason:** (e): tinygrad raises on kernels built by hand that compute a
   value. `out[i, j] = Σ_k a[i, k] b[k, j]` over no row `i`, `graph_rewrite`
   stalls, its substitution reaching itself; over no `k`, the heuristic's
@@ -7720,7 +7715,7 @@ rule, its reason and its pins.
   vector past its end ("invalid shrink"). tolk raised the same, and on CUDA
   its streamed product found no contracted range, and on the host over no
   column an upcast of rows put two lanes' stores at one address ("attempting
-  multiple stores"). The drop of a constant source has none.
+  multiple stores").
 - **Pinned by:** the Codegen suite's `kernels of few trips › on the host,
   write what they compute node by node` and `› on CUDA, ...`, against the
   interpreter, with and without the heuristic, their indices in the weak

@@ -7,6 +7,8 @@
 6 Ops.CONST dtypes.bool [] Invalid
 7 Ops.WHERE dtypes.weakint [5, 3, 6]
 8 Ops.INDEX dtypes.f32 [1, 7]
-9 Ops.LOAD dtypes.f32 [8]
-10 Ops.SINK dtypes.void [9] KernelInfo()
+9 Ops.CONST dtypes.weakfloat [] 1.0
+10 Ops.CAST dtypes.f32 [9] dtypes.f32
+11 Ops.STORE dtypes.void [8, 10]
+12 Ops.SINK dtypes.void [11] KernelInfo()
 

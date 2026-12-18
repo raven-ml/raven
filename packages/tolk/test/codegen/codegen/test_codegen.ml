@@ -3026,37 +3026,47 @@ let ends_at n uops =
   | rs -> failf "one range, not %d" (List.length rs)
 
 let r = Ops.range ~axis_type:Weak (Int 204) [ 0 ]
-let table = Shape.param ~shape:[ Int 1024 ] 0 Float32
+let param ?(size = 1024) slot = Shape.param ~shape:[ Int size ] slot Float32
+let one = Ops.float ~dtype:Float32 1.
 
-let gated_load bound =
-  Ops.load (Ops.index table [ Shape.valid r (Ops.lt r (Ops.int bound)) ]) []
-
-let out = Shape.param ~shape:[ Int 204 ] 0 Float32
+(* [gated_store ~slot bound] stores [1.] at [r] of [slot] where [r < bound]. *)
+let gated_store ?(slot = 0) bound =
+  Ops.store
+    (Ops.index (param slot) [ Shape.valid r (Ops.lt r (Ops.int bound)) ])
+    one
 
 let range_shrinking =
   let x = Ops.where (Ops.lt r (Ops.int 4)) (Ops.float 1.) Ops.invalid in
+  let out = param ~size:204 0 in
   group "range shrinking"
     [
-      test "a range guarded by r < 4 everywhere ends at 4" (fun () ->
-          ends_at 4 [ gated_load 4 ]);
+      test "a range a store guards by r < 4 ends at 4" (fun () ->
+          ends_at 4 [ gated_store 4 ]);
       test "guards of 4 and 8 end it at 8" (fun () ->
-          ends_at 8 [ gated_load 4; gated_load 8 ]);
+          ends_at 8 [ gated_store 4; gated_store ~slot:1 8 ]);
       test "a guard past its end leaves it" (fun () ->
-          ends_at 204 [ gated_load 300 ]);
-      test "a read without a guard leaves it" (fun () ->
-          let unguarded =
-            Ops.load
-              (Ops.index (Shape.param ~shape:[ Int 204 ] 1 Float32) [ r ])
-              []
-          in
-          ends_at 204 [ gated_load 4; unguarded ]);
-      test "a reduction over it leaves it" (fun () ->
-          ends_at 204
+          ends_at 204 [ gated_store 300 ]);
+      test "a store without a guard leaves it" (fun () ->
+          let unguarded = Ops.store (Ops.index (param ~size:204 1) [ r ]) one in
+          ends_at 204 [ gated_store 4; unguarded ]);
+      test "a read without a guard leaves its store's guard" (fun () ->
+          let read = Ops.load (Ops.index (param ~size:204 1) [ r ]) [] in
+          ends_at 4
             [
-              Ops.reduce (Ops.add (Ops.cast r Float32) (gated_load 4)) Add [ r ];
+              Ops.store
+                (Ops.index (param 0) [ Shape.valid r (Ops.lt r (Ops.int 4)) ])
+                read;
             ]);
+      test "a reduction over it leaves it" (fun () ->
+          let summed =
+            Ops.reduce
+              (Ops.after (Ops.cast r Float32) [ gated_store 4 ])
+              Add [ r ]
+          in
+          ends_at 204
+            [ Ops.store (Ops.index (param ~size:1 1) [ Ops.int 0 ]) summed ]);
       test "a guard of 1 removes it" (fun () ->
-          equal (list Uops.uop) [] (ranges_left [ gated_load 1 ]));
+          equal (list Uops.uop) [] (ranges_left [ gated_store 1 ]));
       test "a store of a value valid where r < 4 ends it at 4" (fun () ->
           ends_at 4
             [

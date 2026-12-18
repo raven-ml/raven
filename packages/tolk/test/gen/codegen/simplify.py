@@ -21,8 +21,8 @@ from tinygrad.codegen.simplify import (pm_flatten_range, pm_load_collapse, pm_re
 from tinygrad.dtype import Invalid
 from tinygrad.helpers import DEV, Target
 from tinygrad.renderer.cstyle import ClangRenderer
-from tinygrad.uop.ops import AxisType, KernelInfo, Ops, UOp, graph_rewrite
-import tinygrad.schedule.rangeify
+from tinygrad.uop.ops import AddrSpace, AxisType, KernelInfo, Ops, StageOpts, UOp, graph_rewrite
+import tinygrad.codegen.rangeify
 
 DEV.value = "CPU"
 CPU = ClangRenderer(Target("CPU", "CLANG", "x86_64,x86-64"))
@@ -50,19 +50,19 @@ def at_reduce_collapse(program):
     class Captured(Exception):
         pass
 
-    rewrite = tinygrad.schedule.rangeify.graph_rewrite
+    rewrite = tinygrad.codegen.rangeify.graph_rewrite
 
     def capture(sink, *args, name=None, **kwargs):
-        if name == "symbolic+reduce_collapse+debuf": raise Captured(sink)
+        if name == "simplify graph": raise Captured(sink)
         return rewrite(sink, *args, name=name, **kwargs)
 
-    tinygrad.schedule.rangeify.graph_rewrite = capture
+    tinygrad.codegen.rangeify.graph_rewrite = capture
     try:
         program().schedule_linear()
     except Captured as e:
         return e.args[0]
     finally:
-        tinygrad.schedule.rangeify.graph_rewrite = rewrite
+        tinygrad.codegen.rangeify.graph_rewrite = rewrite
     raise RuntimeError("scheduling the tensors runs no reduce collapse")
 
 
@@ -90,7 +90,7 @@ KERNELS = {
     "conv": (codegen("simplify ranges"), lambda: empty(1, 2, 6, 6).conv2d(empty(3, 2, 3, 3), padding=1),
              "simplified", simplify),
     # sums of values that are functions of the range: aranges, masks, one-hot
-    # encodings, a sum of zeros
+    # encodings
     "arange": (at_reduce_collapse, lambda: Tensor.arange(10).cast(dtypes.float).clone(), "collapsed",
                reduce_simplify),
     "arange_sum": (at_reduce_collapse, lambda: Tensor.arange(6).reshape(3, 2).sum(axis=1).clone(), "collapsed",
@@ -100,7 +100,6 @@ KERNELS = {
     "triu": (at_reduce_collapse, lambda: Tensor.ones(8, 8).contiguous().triu(), "collapsed", reduce_simplify),
     "one_hot": (at_reduce_collapse, lambda: empty(4, dtype=dtypes.int32).one_hot(10).cast(dtypes.float),
                 "collapsed", reduce_simplify),
-    "sum_zero": (at_reduce_collapse, lambda: (empty(4, 8) * 0).sum(1), "collapsed", reduce_simplify),
     "arange_transposed": (at_reduce_collapse, lambda: (Tensor.arange(4) * empty(4)).reshape(4, 1).T.sum(),
                           "collapsed", reduce_simplify),
     "cumsum": (at_reduce_collapse, lambda: empty(8).cumsum(), "collapsed", reduce_simplify),
@@ -128,6 +127,7 @@ def kernel(*srcs): return UOp.sink(*srcs, arg=KernelInfo())
 def f32(x): return UOp.const(x, dtypes.float)
 def i32(x): return UOp.const(x, dtypes.int32)
 def gated_load(valid, idx, slot=0): return buf(slot).index(idx.valid(valid)).load()
+def gated_store(valid, idx, slot=0, value=1.0): return buf(slot).index(idx.valid(valid)).store(value)
 def store_at(idx, value, slot=0): return buf(slot).index(idx).store(value)
 
 
@@ -199,6 +199,7 @@ def simplify_cases():
     r = rng(204, 0)
     q = rng(8, 1)
     ra, rb = rng(3, 6), rng(4, 7, AxisType.LOOP)
+    sa, sb = red(4, 8), red(2, 9)
     mask = (r < 4).where(one, UOp.invalid())
     return [
         # merging
@@ -217,25 +218,32 @@ def simplify_cases():
                                          (s0.cast(dtypes.float).reduce(s0, arg=Ops.ADD) + s1.cast(dtypes.float))
                                          .reduce(s1, arg=Ops.ADD)))),
         ("loop_and_reduce", kernel(store_at(r0, (r0 * 4 + s1).cast(dtypes.float).reduce(s1, arg=Ops.ADD)).end(r0))),
-        # shrinking
-        ("single_guard", kernel(gated_load(r < 4, r).end(r))),
-        ("two_guards", kernel(gated_load(r < 4, r).sink().end(r), gated_load(r < 8, r, slot=1).sink().end(r))),
-        ("guard_beyond_size", kernel(gated_load(r < 300, r).sink().end(r))),
-        ("guard_of_one", kernel(gated_load(r < 1, r).sink().end(r))),
-        ("guarded_and_unguarded", kernel((gated_load(r < 4, r) + buf(1).index(r).load()).sink().end(r))),
-        ("guard_by_a_variable", kernel(gated_load(r < UOp.variable("c", 1, 8), r).sink().end(r))),
-        ("guard_by_a_conjunction", kernel(gated_load((r < 4) & (q < 2), r * 8 + q).sink().end(r, q))),
-        ("guard_of_a_reduce_range", kernel(store_at(UOp.const(0), (s2.cast(dtypes.float) + gated_load(s2 < 2, s2))
+        # shrinking: only an effect makes a step observable
+        ("single_guard", kernel(gated_store(r < 4, r).end(r))),
+        ("two_guards", kernel(gated_store(r < 4, r).end(r), gated_store(r < 8, r, slot=1).end(r))),
+        ("guard_beyond_size", kernel(gated_store(r < 300, r).end(r))),
+        ("guard_of_one", kernel(gated_store(r < 1, r).end(r))),
+        ("guarded_and_unguarded", kernel(gated_store(r < 4, r).end(r), buf(1).index(r).store(one).end(r))),
+        ("guarded_with_an_unguarded_read", kernel(gated_store(r < 4, r, value=buf(1).index(r).load()).end(r))),
+        ("gated_read_alone", kernel(gated_load(r < 4, r).sink().end(r))),
+        ("guard_by_a_variable", kernel(gated_store(r < UOp.variable("c", 1, 8), r).end(r))),
+        ("guard_by_a_conjunction", kernel(gated_store((r < 4) & (q < 2), r * 8 + q).end(r, q))),
+        ("guard_of_a_reduce_range", kernel(store_at(UOp.const(0), s2.cast(dtypes.float).after(gated_store(s2 < 2, s2))
                                                     .reduce(s2, arg=Ops.ADD)))),
-        ("guard_on_a_later_index", kernel(buf().index(UOp.const(0), r.valid(r < 4)).load().sink().end(r))),
-        ("guards_in_a_stack", kernel(buf().index(UOp(Ops.STACK, src=(r.valid(r < 4), r.valid(r < 8))))
-                                     .load().sink().end(r))),
+        # test_custom_kernel.py::TestCustomKernel::test_reg_stage_of_padded_value: a stage of a range, and of the
+        # expression pm_split_ranges makes of it (split=True)
+        ("guard_of_a_stage_range", kernel(store_at(UOp.const(0), s2.cast(dtypes.float).after(gated_store(s2 < 2, s2))
+                                                   .stage(s2, arg=StageOpts(None, AddrSpace.REG)).index(UOp.const(0))))),
+        ("guard_of_a_split_stage_range", kernel(store_at(UOp.const(0), (sa * 2 + sb).cast(dtypes.float)
+                                                         .after(gated_store(sa < 2, sa * 2 + sb))
+                                                         .stage(sa * 2 + sb, arg=StageOpts(None, AddrSpace.REG))
+                                                         .index(UOp.const(0))))),
         ("store_gate", kernel(buf().index(r).store(one, r < 200).end(r))),
         ("store_where_invalid", kernel(buf().index(r).store((r < 4).where(mask, Invalid)).end(r))),
         ("store_where_invalid_flipped", kernel(buf().index(r).store((r >= 4).where(Invalid, mask)).end(r))),
         ("store_through_a_gated_index", kernel(buf().index(r.valid(r < 4)).store(one).end(r))),
-        ("nested_sink", kernel(gated_load(r < 4, r).sink().end(r))),
-        ("sink_without_kernel", UOp.sink(gated_load(r < 4, r).sink().end(r))),
+        ("nested_sink", kernel(gated_store(r < 4, r).sink().end(r))),
+        ("sink_without_kernel", UOp.sink(gated_store(r < 4, r).end(r))),
     ]
 
 
@@ -359,12 +367,14 @@ def shrink_cases():
     r = rng(204, 0)
     x = (r < 4).where(UOp.const(1.0), Invalid)
     return {
-        "shrink_single_guard": lambda: gated_load(r < 4, r).sink(),
-        "shrink_picks_max_guard": lambda: UOp.sink(gated_load(r < 4, r), gated_load(r < 8, r)),
-        "shrink_guard_ge_max": lambda: gated_load(r < 300, r).sink(),
-        "shrink_unguarded_elsewhere": lambda: UOp.sink(gated_load(r < 4, r), buf(1, 204).index(r).load()),
-        "shrink_used_in_reduce": lambda: (r.cast(dtypes.float) + gated_load(r < 4, r)).reduce(r, arg=Ops.ADD).sink(),
-        "shrink_to_single_iteration": lambda: gated_load(r < 1, r).sink(),
+        "shrink_single_guard": lambda: gated_store(r < 4, r).sink(),
+        "shrink_picks_max_guard": lambda: UOp.sink(gated_store(r < 4, r), buf(1).index(r.valid(r < 8)).store(1.0)),
+        "shrink_guard_ge_max": lambda: gated_store(r < 300, r).sink(),
+        "shrink_unguarded_elsewhere": lambda: UOp.sink(gated_store(r < 4, r), buf(1, 204).index(r).store(1.0)),
+        "shrink_ignores_ungated_read": lambda: buf().index(r.valid(r < 4)).store(buf(1, 204).index(r).load()).sink(),
+        "shrink_used_in_reduce": lambda: buf(1, 1)[0].store(r.cast(dtypes.float).after(gated_store(r < 4, r))
+                                                            .reduce(r, arg=Ops.ADD)).sink(),
+        "shrink_to_single_iteration": lambda: gated_store(r < 1, r).sink(),
         "shrink_store_where_invalid": lambda: buf(0, 204).index(r).store((r < 4).where(x, Invalid)).sink(),
         "shrink_store_where_invalid_flipped": lambda: buf(0, 204).index(r).store((r >= 4).where(Invalid, x)).sink(),
     }

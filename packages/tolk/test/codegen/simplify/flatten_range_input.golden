@@ -27,7 +27,7 @@
 26 Ops.CONST dtypes.weakint [] 1
 27 Ops.ADD dtypes.weakint [3, 26]
 28 Ops.END dtypes.void [25, 3, 27]
-29 Ops.RANGE dtypes.weakint [27] (AxisType.WEAK, 5)
+29 Ops.RANGE dtypes.weakint [27] (AxisType.LOOP, 5)
 30 Ops.ADD dtypes.weakint [5, 29]
 31 Ops.INDEX dtypes.f32 [1, 30]
 32 Ops.STORE dtypes.void [31, 10]

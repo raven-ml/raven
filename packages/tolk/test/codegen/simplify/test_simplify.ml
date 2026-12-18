@@ -18,6 +18,12 @@ let rewrite m u =
 let flatten u = rewrite Simplify.pm_flatten_range u
 let unparent u = rewrite Simplify.pm_reduce_unparented u
 let collapse u = rewrite Simplify.pm_reduce_collapse u
+
+(* As a sum is collapsed in pm_reduce_simplify: flattening first drops a range
+   of one trip, which folds to its value 0. *)
+let collapse_flattened u =
+  rewrite (Pm.append Simplify.pm_flatten_range Simplify.pm_reduce_collapse) u
+
 let reduce_simplify u = rewrite Simplify.pm_reduce_simplify u
 let load_collapse u = rewrite Simplify.pm_load_collapse u
 let unpin u = rewrite Simplify.pm_unpin_effects u
@@ -68,8 +74,8 @@ let one = f32 1.
 let two = f32 2.
 let zero = Ops.float 0.
 
-let gated_load valid idx =
-  Ops.load (Ops.index (buf Float32) [ Shape.valid idx valid ]) []
+let gated_store valid idx =
+  Ops.store (Ops.index (buf Float32) [ Shape.valid idx valid ]) one
 
 let ranges u =
   List.filter (fun n -> Ops.op n = Range) (Ops.toposort ~calls:Enter u)
@@ -302,25 +308,34 @@ let keeps_values matcher pass =
     (table (recorded_cases matcher))
     pass keeps_value
 
+(* The interpreter evaluates no stage ({!Ops.Op.Stage}), so a case holding one
+   is left to its golden. *)
 let keeps_case_writes ?(prepared = Fun.id) matcher pass =
+  let evaluable u =
+    not (Ops.op_in_backward_slice_with_self ~calls:Skip u [ Stage ])
+  in
   over ~count:4 "keeps what each recorded case writes"
-    (table (List.map (fun (n, u) -> (n, prepared u)) (recorded_cases matcher)))
+    (table
+       (List.filter_map
+          (fun (n, u) -> if evaluable u then Some (n, prepared u) else None)
+          (recorded_cases matcher)))
     pass keeps_writes
 
 (* Generated kernels: a store inside one to three ranges, at an index that takes
    each range, or its remainder or quotient by a divisor of its size, with
    strides in some order, possibly guarded below a constant; the value stored
-   tells the iterations apart, and reads nothing. *)
+   tells the iterations apart, and may add an ungated load of storage 1 at the
+   range the guard bounds, or at the first range where none does. *)
 type term = Plain | Remainder of int | Quotient of int
 
-let pp_kernel ppf (dims, order, guard) =
+let pp_kernel ppf (dims, order, guard, read) =
   let pp_dim ppf (n, t) =
     match t with
     | Plain -> Format.fprintf ppf "%d" n
     | Remainder c -> Format.fprintf ppf "%d%%%d" n c
     | Quotient c -> Format.fprintf ppf "%d//%d" n c
   in
-  Format.fprintf ppf "ranges [%a], strides in order [%a]%a"
+  Format.fprintf ppf "ranges [%a], strides in order [%a]%a%a"
     (Format.pp_print_list
        ~pp_sep:(fun ppf () -> Format.pp_print_string ppf "; ")
        pp_dim)
@@ -332,6 +347,8 @@ let pp_kernel ppf (dims, order, guard) =
     (fun ppf -> function
       | None -> () | Some (j, c) -> Format.fprintf ppf ", guarded r%d < %d" j c)
     guard
+    (fun ppf read -> if read then Format.pp_print_string ppf ", reading")
+    read
 
 let generated_kernels =
   let open Gen in
@@ -351,18 +368,19 @@ let generated_kernels =
   in
   let* dims = list ~size:(int_range 1 3) dim in
   let* order = Gen.permutation (List.init (List.length dims) Fun.id) in
-  let+ guard =
+  let* guard =
     option
       (let* j = int_range 0 (List.length dims - 1) in
        let n, _ = List.nth dims j in
        let+ c = int_range 1 (n - 1) in
        (j, c))
   in
-  (dims, order, guard)
+  let+ read = bool in
+  (dims, order, guard, read)
 
 let generated_kernels = Gen.with_pp pp_kernel generated_kernels
 
-let kernel_of (dims, order, guard) =
+let kernel_of (dims, order, guard, read) =
   let rs = List.mapi (fun axis (n, _) -> range n axis) dims in
   let term r (_, t) =
     match t with
@@ -385,21 +403,25 @@ let kernel_of (dims, order, guard) =
       (Ops.int 0, 1)
       rs
   in
-  let index =
+  let index, guarded =
     match guard with
-    | None -> index
-    | Some (j, c) -> Shape.valid index Ops.O.(List.nth rs j < Ops.int c)
+    | None -> (index, List.hd rs)
+    | Some (j, c) ->
+        let r = List.nth rs j in
+        (Shape.valid index Ops.O.(r < Ops.int c), r)
+  in
+  let value = Ops.cast value Int32 in
+  let value =
+    if not read then value
+    else Ops.O.(value + Ops.load (Ops.index (buf ~slot:1 Int32) [ guarded ]) [])
   in
   initial_symbolic
-    (kernel
-       [
-         Ops.end_
-           (Ops.store (Ops.index (buf Int32) [ index ]) (Ops.cast value Int32))
-           rs;
-       ])
+    (kernel [ Ops.end_ (Ops.store (Ops.index (buf Int32) [ index ]) value) rs ])
 
-(* What a generated kernel writes, which reads nothing. *)
-let writes u = Interpreter.writes ~buffers:[ (0, [||]) ] u
+(* What a generated kernel writes, storage 1 holding [100 * i] at [i]. *)
+let writes u =
+  let read = Array.init 12 (fun i -> `Int (Bigint.of_int (100 * i))) in
+  Interpreter.writes ~buffers:[ (0, [||]); (1, read) ] u
 
 (* Ranges *)
 
@@ -453,7 +475,7 @@ let simplifying =
           let r = Ops.range ~axis_type:Weak ~dtype:dt (Int 204) [ 0 ] in
           let guard = Ops.O.(r < Ops.int ~dtype:dt 4) in
           equal (list int) [ 4 ]
-            (merged_size (Ops.end_ (gated_load guard r) [ r ])));
+            (merged_size (Ops.end_ (gated_store guard r) [ r ])));
       group "simplifies each case and kernel as its golden states"
         [
           rewrites_as_recorded "simplify_ranges" simplify;
@@ -465,6 +487,7 @@ let simplifying =
           recorded "shrink_picks_max_guard" "simplified" simplify;
           recorded "shrink_guard_ge_max" "simplified" simplify;
           recorded "shrink_unguarded_elsewhere" "simplified" simplify;
+          recorded "shrink_ignores_ungated_read" "simplified" simplify;
           recorded "shrink_used_in_reduce" "simplified" simplify;
           recorded "shrink_to_single_iteration" "simplified" simplify;
           recorded "shrink_store_where_invalid" "simplified" simplify;
@@ -480,10 +503,15 @@ let simplifying =
           let simplified = simplify u in
           cover "ranges merge"
             (List.length (ranges simplified) < List.length (ranges u));
-          cover "a range shrinks"
-            (List.length (ranges simplified) = List.length (ranges u)
+          let shrinks =
+            List.length (ranges simplified) = List.length (ranges u)
             && List.fold_left ( + ) 0 (sizes simplified)
-               < List.fold_left ( + ) 0 (sizes u));
+               < List.fold_left ( + ) 0 (sizes u)
+          in
+          let _, _, guard, read = g in
+          cover "a range shrinks" shrinks;
+          cover "a range whose store reads it ungated shrinks"
+            (shrinks && read && Option.is_some guard);
           equal (list write) (writes u) (writes simplified));
     ]
 
@@ -770,13 +798,14 @@ let unparented =
               Reduce
           in
           equal uop u (unparent u));
-      test "a constant source, a range of one trip folded, is dropped"
-        (fun () ->
-          equal uop (sum x [ r0 ]) (unparent (reduce [ x; r0; Ops.int 0 ])));
-      test "a source that is neither a range nor a constant is refused"
-        (fun () ->
+      cases "a source that is not a range is refused, as" ~id:fst
+        [
+          ("a constant, a range of one trip folded", Ops.int 0);
+          ("an expression of a range", Ops.O.(r0 + Ops.int 1));
+        ]
+        (fun (_, s) ->
           raises_match (Exn.invalid_arg ?sub:None) (fun () ->
-              unparent (reduce [ x; Ops.O.(r0 + Ops.int 1) ])));
+              unparent (reduce [ x; r0; s ])));
       cases "a reduction keeps its value over a range that may run no time"
         ~id:pp_reduction reductions_by_size reduces_by_size;
       group "removes each case's ranges as its golden states"
@@ -871,17 +900,17 @@ let collapsing =
             (fun xv ->
               same_value collapse u [] [ (0, `Float xv); (1, `Bool false) ])
             [ -1.; Float.infinity ]);
-      test "a sum over a range of size 1 is its value where the range is 0"
-        (fun () ->
+      test "a sum over a range of size 1 is refused" (fun () ->
           let once = range 1 2 in
-          sums_to (`Float 2.)
-            (collapse
-               (sum (Ops.where Ops.O.(once < Ops.int 1) two zero) [ once ])));
+          raises_match (Exn.invalid_arg ?sub:None) (fun () ->
+              collapse
+                (sum (Ops.where Ops.O.(once < Ops.int 1) two zero) [ once ])));
       group "collapses each case as its golden states"
         [ rewrites_as_recorded "reduce_collapse" collapse ];
       keeps_values "reduce_collapse" collapse;
-      prop ~count:300 "keeps the value of a sum" bound_sums
-        (sum_keeps_value collapse);
+      prop ~count:300 "keeps the value of a sum, ranges flattened first"
+        bound_sums
+        (sum_keeps_value collapse_flattened);
     ]
 
 let reduce_simplifying =
@@ -950,7 +979,6 @@ let reduce_simplifying =
           recorded "arange_index" "collapsed" reduce_simplify;
           recorded "triu" "collapsed" reduce_simplify;
           recorded "one_hot" "collapsed" reduce_simplify;
-          recorded "sum_zero" "collapsed" reduce_simplify;
           recorded "arange_transposed" "collapsed" reduce_simplify;
           recorded "cumsum" "collapsed" reduce_simplify;
         ];

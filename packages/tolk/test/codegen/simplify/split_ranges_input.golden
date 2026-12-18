@@ -55,7 +55,7 @@
 54 Ops.SINK dtypes.void [53] KernelInfo()
 55 Ops.STACK dtypes.void []
 56 Ops.PARAM dtypes.weakint [55] ParamArg(slot=-1, dtype=dtypes.weakint, vmin_vmax=(1, 16), name="n", addrspace=AddrSpace.ALU)
-57 Ops.RANGE dtypes.weakint [56] (AxisType.WEAK, 0)
+57 Ops.RANGE dtypes.weakint [56] (AxisType.LOOP, 0)
 58 Ops.INDEX dtypes.f32 [1, 57]
 59 Ops.MOD dtypes.weakint [57, 6]
 60 Ops.STORE dtypes.void [58, 59]
