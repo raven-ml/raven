@@ -28,5 +28,6 @@
   rig
   rune
   ; tests
+  (tolk :with-test)
   (windtrap :with-test)
   (thumper :with-test)))

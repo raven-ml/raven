@@ -39,7 +39,16 @@
  (package whisper)
  (name test_model)
  (modules test_model)
- (libraries whisper whisper_support nx nx.io nx.io.unix kaun rune windtrap)
+ (libraries
+  whisper
+  whisper_support
+  whisper_compiled
+  nx
+  nx.io
+  nx.io.unix
+  kaun
+  rune
+  windtrap)
  (deps upstream/small.pt upstream/small.npz upstream/heads.json))
 
 ; test_decoding.exe compares decoding with upstream's DecodingTask
@@ -60,6 +69,7 @@
  (libraries
   whisper
   whisper_support
+  whisper_compiled
   nx
   nx.io
   nx.io.unix
@@ -134,7 +144,7 @@
  (package whisper)
  (name test_transcript)
  (modules test_transcript)
- (libraries whisper whisper_support nx rune windtrap)
+ (libraries whisper whisper_support whisper_compiled nx rune windtrap)
  (deps
   upstream/transcript.json
   upstream/transcript.pt

@@ -203,6 +203,7 @@ let params : ((Nx.host Nx.float32_t, Nx.host) M.t, Nx.host) Nx.Ptree.t =
 
 let encoder_jit =
   test "Rune.jit of encode is as accurate as upstream" (fun () ->
+      Compiled.here ();
       let encode =
         Rune.jit Nx.Ptree.(params @-> tensor @-> returns tensor) M.encode
       in
@@ -288,6 +289,7 @@ let decoder =
 
 let decoder_jit =
   test "Rune.jit of decode over the cache is as accurate as upstream" (fun () ->
+      Compiled.here ();
       let open Nx.Ptree in
       let audio = list (instantiate (module M.Audio)) in
       let caches = instantiate (module M.State) in
@@ -324,6 +326,7 @@ let shared =
     ~id:(fun (g, seq) -> Printf.sprintf "%d lanes, %d tokens" g seq)
     [ (1, 3); (2, 1); (3, 4); (5, 1) ]
     (fun (g, seq) ->
+      Compiled.here ();
       let n = lanes * g in
       let ids =
         Nx.init Nx.int64 [| n; seq |] (fun i ->

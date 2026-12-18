@@ -376,6 +376,7 @@ let draws_law =
    again. *)
 let compiled =
   test "compiled steps compile once per step and kind of rung" (fun () ->
+      Compiled.here ();
       let traces = ref 0 in
       let compile =
         {

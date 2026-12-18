@@ -3,4 +3,13 @@
 
 (library
  (name whisper_support)
+ (modules :standard \ compiled)
  (libraries whisper jsont jsont.bytesrw))
+
+; Compiled.here skips a test where the host's programs cannot compile.
+
+(library
+ (name whisper_compiled)
+ (wrapped false)
+ (modules compiled)
+ (libraries rig tolk tolk.engine windtrap))

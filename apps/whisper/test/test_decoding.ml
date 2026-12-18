@@ -1146,6 +1146,7 @@ let jit_decode =
   in
   let jitted = Hashtbl.create 4 in
   fun m t o search starts f ->
+    Compiled.here ();
     (* One compiled function per options, which it captures. *)
     let fn =
       match Hashtbl.find_opt jitted o with
