@@ -649,38 +649,43 @@ module Minimize : sig
       direction before the line search scales it, and measure them as {!System}
       does, with its answer [x + δ], its bound and the cases where its error is
       an estimate; a zero step's component is paired with the gradient's,
-      projected in a box, as Anderson's is with its residual's. A quasi-Newton
-      method's rate varies from step to step, so {!bfgs} and {!lbfgs} also need
-      the gradient's bound to meet [tol]: [|σ ∇f| / (μ √n)] times each
-      component's scale [σ] at the answer, with [μ] the least curvature
-      [yᵀs / |s / σ|²] their accepted steps [s] measured, each with the scale at
-      its step brought to the largest component of [σ], and infinite before one
-      did, unless the gradient is 0 or, before one did, a search that moved
-      nowhere closed a bracket, whose curvature counts; a lane converges only
-      once its search measured the curvature along the step [δ] it is judged on,
-      which costs a converging lane one more search, or at the floats' limit,
-      where its step is an exact zero or its search finds no decrease or accepts
-      no step and moves within [ε |x|∞] in every component, measuring no
-      curvature. It is the distance in [tol]'s scaled norm where [f]'s curvature
-      near the minimum is at least [μ]. Each measured curvature is at least the
-      least, so the bound is an estimate that understates the error by up to the
-      ratio of [f]'s largest curvature to its least in [tol]'s coordinates
-      [x / σ]: it holds where the error lies along a direction a step measured,
-      as along [δ], and not where it lies along a softer direction than any
-      measured while [δ] points elsewhere, as at a stiff component still near
-      [tol], or at its rounding, beside a soft one far from its minimum. Their
-      error is also at most [|δ|] plus this bound, whatever the readings: the
-      bound estimates [x]'s distance to the minimum and [δ] moves the answer
-      from [x], so a lane whose readings do not contract, as where the curvature
-      estimate overshoots a component, still converges once both are small. A
-      gradient method's error, and {!levenberg_marquardt}'s, is also at least
-      [ε κ |x|∞] in each component, [κ] the ratio of the larger to the smaller
-      of the curvatures [yᵀs / sᵀs] its two newest moves measured, 1 before two,
-      and for {!levenberg_marquardt}, whose curvatures are [JᵀJ]'s, its square
-      root: the gradient's rounding is [ε] times its largest terms, about the
-      largest curvature times [|x|∞], and a coupled problem's gradient rounds to
-      0 within that over the least curvature of its zero, so a gradient that is
-      0 there fixes a component no closer. Where this resolution alone fails
+      projected in a box, as Anderson's is with its residual's. Where a search
+      of {!bfgs} or {!lbfgs} moved nowhere but closed a bracket of positive
+      curvature [κ], [δ] is the bracket's Newton step [−(∇fᵀu / κ) u] along the
+      direction [u] it searched, projected on the box: the method's own step has
+      the length of a model no reading confirmed, as the first, [−∇f], whose
+      length is in [f]'s units. A quasi-Newton method's rate varies from step to
+      step, so {!bfgs} and {!lbfgs} also need the gradient's bound to meet
+      [tol]: [|σ ∇f| / (μ √n)] times each component's scale [σ] at the answer,
+      with [μ] the least curvature [yᵀs / |s / σ|²] their accepted steps [s]
+      measured, each with the scale at its step brought to the largest component
+      of [σ], and infinite before one did, unless the gradient is 0 or, before
+      one did, a search that moved nowhere closed a bracket, whose curvature
+      counts; a lane converges only once its search measured the curvature along
+      the step [δ] it is judged on, which costs a converging lane one more
+      search, or at the floats' limit, where its step is an exact zero or its
+      search finds no decrease or accepts no step and moves within [ε |x|∞] in
+      every component, measuring no curvature. It is the distance in [tol]'s
+      scaled norm where [f]'s curvature near the minimum is at least [μ]. Each
+      measured curvature is at least the least, so the bound is an estimate that
+      understates the error by up to the ratio of [f]'s largest curvature to its
+      least in [tol]'s coordinates [x / σ]: it holds where the error lies along
+      a direction a step measured, as along [δ], and not where it lies along a
+      softer direction than any measured while [δ] points elsewhere, as at a
+      stiff component still near [tol], or at its rounding, beside a soft one
+      far from its minimum. Their error is also at most [|δ|] plus this bound,
+      whatever the readings: the bound estimates [x]'s distance to the minimum
+      and [δ] moves the answer from [x], so a lane whose readings do not
+      contract, as where the curvature estimate overshoots a component, still
+      converges once both are small. A gradient method's error, and
+      {!levenberg_marquardt}'s, is also at least [ε κ |x|∞] in each component,
+      [κ] the ratio of the larger to the smaller of the curvatures [yᵀs / sᵀs]
+      its two newest moves measured, 1 before two, and for
+      {!levenberg_marquardt}, whose curvatures are [JᵀJ]'s, its square root: the
+      gradient's rounding is [ε] times its largest terms, about the largest
+      curvature times [|x|∞], and a coupled problem's gradient rounds to 0
+      within that over the least curvature of its zero, so a gradient that is 0
+      there fixes a component no closer. Where this resolution alone fails
       [tol], a step within [ε |x|∞] in every component is at the floats' limit.
       A coordinate held at a bound its gradient pushes against is fixed by the
       bound and keeps its error. The resolution reaches every component, coupled

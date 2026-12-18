@@ -1161,6 +1161,72 @@ let error_tests =
                 [ false; true ])
             quasi_newton
         done);
+    test "from a quadratic's minimum a quasi-Newton lane converges at any scale"
+      (fun () ->
+        (* [c (xᵀ a x / 2 − bᵀ x)] of 1 to 6 unknowns, [a]'s condition at most
+           3, solved from its minimum rounded to the dtype at scales [c] from
+           1e-3 to 1e8, without a box and in one that holds nothing. [tol] is
+           far above the floats' resolution [ε κ |x|∞], so a lane at the minimum
+           converges, in [f]'s units or any other. In the problems [k], at the
+           scale 1e8, the first search from the minimum moves nowhere. *)
+        let check (type b) (dtype : (float, b) Nx.dtype) tol k =
+          let r i = Float.sin (Float.of_int ((k * 31) + (i * 7) + 1) *. 1.7) in
+          let n = 1 + (k mod 6) in
+          let entries =
+            Array.init (n * n) (fun j ->
+                let i = j / n and l = j mod n in
+                if i = l then 3. +. Float.of_int n +. (2. *. r i)
+                else 0.5 *. r (i + l + 10))
+          and b = Array.init n (fun i -> 5. *. r (i + 20)) in
+          let minimum =
+            Nx.cast dtype
+              (Nx.solve
+                 (Nx.create f64 [| n; n |] entries)
+                 (Nx.create f64 [| n; 1 |] b))
+            |> Nx.reshape [| n |]
+          in
+          let a = Nx.create dtype [| n; n |] entries
+          and b = Nx.create dtype [| n |] b in
+          List.iter
+            (fun c ->
+              let f x =
+                Nx.mul_s
+                  (Nx.sub
+                     (Nx.mul_s (Nx.sum (Nx.mul x (Nx.matmul a x))) 0.5)
+                     (Nx.sum (Nx.mul b x)))
+                  c
+              in
+              List.iter
+                (fun (name, m) ->
+                  List.iter
+                    (fun box ->
+                      let lo =
+                        if box then Some (Nx.full dtype [| n |] (-100.))
+                        else None
+                      and hi =
+                        if box then Some (Nx.full dtype [| n |] 100.) else None
+                      in
+                      let solve x =
+                        Minimize.solve one m ?lo ?hi ~tol ~budget:300 f x
+                      in
+                      let msg =
+                        Printf.sprintf "%s %s k=%d c=%g box=%b" name
+                          (Nx.Dtype.name dtype) k c box
+                      in
+                      equal ~msg Oracle.status_t Converged
+                        (Oracle.status (solve minimum)))
+                    [ false; true ])
+                [
+                  ("bfgs", Minimize.bfgs ~linear:Linear.dense);
+                  ("lbfgs", Minimize.lbfgs ~memory:3 ~linear:Linear.dense);
+                ])
+            [ 1e-3; 1.; 1e8 ]
+        in
+        List.iter
+          (fun k ->
+            check f64 (Tol.rel 1e-8) k;
+            check Nx.float32 (Tol.rel 1e-4) k)
+          [ 4; 23; 24; 25; 51 ]);
     test
       "where f underflows to 0 a quasi-Newton answer is within κ + 1 + 1/k \
        tolerances" (fun () ->

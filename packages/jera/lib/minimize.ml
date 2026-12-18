@@ -878,13 +878,13 @@ let descend ?box ~trials evaluate ~tol ~budget (Method m) (s : _ Search.state)
     let g =
       match box with None -> s.fx | Some b -> projected_gradient b s.x s.fx
     in
-    let resolution =
-      Some
-        (resolution box
-           ~kappa:(Search.condition curvatures)
-           ~x:s.x ~g:s.fx delta)
-    in
-    let judge mu =
+    let judge mu delta =
+      let resolution =
+        Some
+          (resolution box
+             ~kappa:(Search.condition curvatures)
+             ~x:s.x ~g:s.fx delta)
+      in
       Search.judge tol s ~map:delta ~mu ~resolution ~f:(Search.Paired g) delta
     in
     let downhill = Search.descends s.fx delta in
@@ -909,6 +909,7 @@ let descend ?box ~trials evaluate ~tol ~budget (Method m) (s : _ Search.state)
         let c = Search.quotient tol ~x:s.x ~x':q.x (Nx.sub q.g s.fx) in
         let c = Nx.where moved c (Nx.full_like c Float.nan) in
         let mu = Search.least mu c in
+        let unit = Nx.div delta (power delta) in
         (* A first search that moved nowhere says where the minimum is only if
            it closed a bracket: within the bracket's curvature of [x]. A lane
            whose trials all round to [x] has no bound and stalls. *)
@@ -916,7 +917,7 @@ let descend ?box ~trials evaluate ~tol ~budget (Method m) (s : _ Search.state)
           Nx.where
             (Nx.logical_or moved (Nx.logical_not (Nx.isnan mu)))
             mu
-            (Search.bent tol ~x:s.x ~unit:(Nx.div delta (power delta)) bend)
+            (Search.bent tol ~x:s.x ~unit bend)
         in
         (* A search that ended without an accepted step, measured no curvature
            and moved within the gradient's rounding cannot give the reading the
@@ -928,15 +929,33 @@ let descend ?box ~trials evaluate ~tol ~budget (Method m) (s : _ Search.state)
           Nx.logical_and (Nx.isnan c)
             (Nx.logical_and spent (Search.within_ulp s.x (Nx.sub q.x s.x)))
         in
-        let s, at_limit =
-          judge (Some (mu, Nx.logical_not (Nx.isnan c)))
+        let moved = Nx.logical_and moved (Nx.logical_not hidden) in
+        (* A lane whose search moved nowhere is judged on the Newton step of the
+           bracket that search closed, [−(∇fᵀu / κ) u] along [δ]'s direction [u]
+           at the bracket's curvature [κ]: [δ]'s length is the model's, which no
+           reading confirmed, as BFGS's first [δ = −∇f], which is in [f]'s units
+           and would end a lane at a minimum by [f]'s scale. The Newton step
+           passes the bracket's end where the bracket closed on a value while
+           its slope still fell, so in a box it is projected on it, as [δ]
+           is. *)
+        let delta =
+          let closed =
+            Nx.logical_and (Nx.logical_not moved) (Nx.greater_s bend 0.)
+          in
+          let newton =
+            Search.along (Nx.div (Search.dot s.fx unit) (Nx.neg bend)) unit
+          in
+          let newton =
+            match box with None -> newton | Some b -> clip b s.x newton
+          in
+          Search.hold closed newton delta
         in
-        ( s,
-          at_limit,
-          (q, Nx.logical_and moved (Nx.logical_not hidden), tries),
-          mu )
+        let s, at_limit =
+          judge (Some (mu, Nx.logical_not (Nx.isnan c))) delta
+        in
+        (s, at_limit, (q, moved, tries), mu)
       else
-        let s, at_limit = judge None in
+        let s, at_limit = judge None delta in
         let q, moved, _, tries, _ =
           searched (Nx.logical_and (searching s.st) downhill)
         in
