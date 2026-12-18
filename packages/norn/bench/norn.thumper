@@ -4,14 +4,12 @@
 # machine: 83e4f30ba5340e6b
 # host: fudge · Intel(R) Core(TM) Ultra 5 235 · x86_64 · linux
 # ocaml: 5.5.2 · 64-bit · release
-# forced: blessed pathfinder/schools/4 vi/schools/4 under load 29.7 on 14 cores
 # forced: blessed dist/beta/100000 dist/beta/100000/grad dist/binomial/100000 dist/binomial/100000/grad dist/dirichlet/100000 dist/dirichlet/100000/grad dist/gamma/100000 dist/gamma/100000/grad dist/inverse_gamma/100000 dist/inverse_gamma/100000/grad dist/neg_binomial/100000 dist/neg_binomial/100000/grad dist/poisson/100000 dist/poisson/100000/grad dist/student_t/100000 dist/student_t/100000/grad under load 44.1 on 14 cores
 # forced: blessed dist/hmm/100 dist/hmm/100/grad dist/lkj_cholesky/10000 dist/lkj_cholesky/10000/grad dist/truncated_normal/100000 dist/truncated_normal/100000/grad dist/von_mises/100000 dist/von_mises/100000/grad under load 44.1 on 14 cores
 # forced: blessed nested/gaussian5/400 nested/run/gaussian5/100 under load 29.5 on 14 cores
 # forced: blessed nuts/schools/4 nuts/schools/64 under load 34.8 on 14 cores
 # forced: blessed nuts/schools/4 nuts/schools/64 under load 28.5 on 14 cores
 # pending: wall_time of diag/rhat/4x1000x10, to record on a quiet machine
-# pending: wall_time of ensemble/schools/64, to record on a quiet machine
 # pending: wall_time of hmc/schools/1024, to record on a quiet machine
 # pending: wall_time of hmc/schools/4, to record on a quiet machine
 # pending: wall_time of hmc/schools/64, to record on a quiet machine
@@ -61,7 +59,10 @@ dist/truncated_normal/100000	alloc_words	exact	3601
 dist/truncated_normal/100000/grad	alloc_words	exact	1508
 dist/von_mises/100000	alloc_words	exact	2207
 dist/von_mises/100000/grad	alloc_words	exact	1228
-ensemble/schools/64	alloc_words	exact	5769
+ensemble/eager/banana/64	alloc_words	exact	28067
+ensemble/eager/banana/64	wall_time	batch=64	n=20	8.956e-05	8.746e-05 8.782e-05 8.791e-05 8.813e-05 8.837e-05 8.878e-05 8.885e-05 8.894e-05 8.927e-05 8.951e-05 8.961e-05 8.968e-05 8.973e-05 8.986e-05 8.988e-05 8.992e-05 9.033e-05 9.042e-05 9.099e-05 9.150e-05
+ensemble/schools/64	alloc_words	exact	4209
+ensemble/schools/64	wall_time	batch=256	n=20	1.765e-05	1.723e-05 1.736e-05 1.742e-05 1.743e-05 1.750e-05 1.755e-05 1.755e-05 1.755e-05 1.762e-05 1.765e-05 1.765e-05 1.766e-05 1.766e-05 1.766e-05 1.766e-05 1.768e-05 1.772e-05 1.773e-05 1.776e-05 1.799e-05
 hmc/eager/gp_pois_regr/4	alloc_words	exact	501785
 hmc/eager/gp_pois_regr/4	wall_time	batch=2	n=20	2.484e-03	2.202e-03 2.389e-03 2.404e-03 2.407e-03 2.425e-03 2.442e-03 2.466e-03 2.467e-03 2.477e-03 2.481e-03 2.486e-03 2.489e-03 2.493e-03 2.507e-03 2.508e-03 2.516e-03 2.529e-03 2.599e-03 2.612e-03 2.634e-03
 hmc/eager/schools/4	alloc_words	exact	203050
@@ -81,8 +82,8 @@ nuts/eager/schools/4	alloc_words	exact	910794
 nuts/eager/schools/4	wall_time	batch=2	n=20	4.506e-03	4.270e-03 4.324e-03 4.353e-03 4.359e-03 4.369e-03 4.385e-03 4.394e-03 4.400e-03 4.501e-03 4.504e-03 4.508e-03 4.529e-03 4.546e-03 4.570e-03 4.575e-03 4.579e-03 4.585e-03 4.587e-03 4.590e-03 4.626e-03
 nuts/schools/4	alloc_words	exact	8481
 nuts/schools/64	alloc_words	exact	8481
-pathfinder/schools/4	alloc_words	exact	8296187
-pathfinder/schools/4	wall_time	batch=1	n=20	4.008e-02	3.967e-02 3.978e-02 3.979e-02 3.979e-02 3.982e-02 3.993e-02 3.996e-02 4.001e-02 4.003e-02 4.006e-02 4.011e-02 4.013e-02 4.014e-02 4.021e-02 4.022e-02 4.023e-02 4.023e-02 4.028e-02 4.035e-02 4.044e-02
+pathfinder/schools/4	alloc_words	exact	7442739
+pathfinder/schools/4	wall_time	batch=1	n=20	3.479e-02	3.432e-02 3.439e-02 3.441e-02 3.448e-02 3.449e-02 3.454e-02 3.457e-02 3.459e-02 3.465e-02 3.478e-02 3.480e-02 3.486e-02 3.486e-02 3.489e-02 3.491e-02 3.493e-02 3.496e-02 3.498e-02 3.501e-02 3.534e-02
 posteriordb/arK-arK	alloc_words	exact	2953
 posteriordb/dogs-dogs	alloc_words	exact	1709
 posteriordb/eight_schools-eight_schools_noncentered	alloc_words	exact	2953
@@ -92,8 +93,8 @@ posteriordb/sblrc-blr	alloc_words	exact	2331
 smc/hmc/gaussian5/400	alloc_words	exact	3807
 smc/slice/gaussian5/400	alloc_words	exact	3807
 smc/slice/gaussian5/400	wall_time	batch=8	n=20	8.520e-04	8.494e-04 8.500e-04 8.501e-04 8.501e-04 8.505e-04 8.506e-04 8.508e-04 8.508e-04 8.515e-04 8.517e-04 8.523e-04 8.526e-04 8.550e-04 8.590e-04 8.657e-04 8.832e-04 8.982e-04 8.984e-04 9.000e-04 9.063e-04
-vi/schools/4	alloc_words	exact	10205977
-vi/schools/4	wall_time	batch=1	n=20	5.385e-02	5.356e-02 5.357e-02 5.364e-02 5.370e-02 5.371e-02 5.375e-02 5.376e-02 5.377e-02 5.378e-02 5.382e-02 5.387e-02 5.388e-02 5.392e-02 5.394e-02 5.406e-02 5.409e-02 5.411e-02 5.411e-02 5.426e-02 5.440e-02
+vi/schools/4	alloc_words	exact	9286541
+vi/schools/4	wall_time	batch=1	n=20	4.598e-02	4.568e-02 4.573e-02 4.573e-02 4.575e-02 4.580e-02 4.585e-02 4.586e-02 4.587e-02 4.587e-02 4.594e-02 4.603e-02 4.603e-02 4.604e-02 4.617e-02 4.617e-02 4.620e-02 4.623e-02 4.626e-02 4.629e-02 4.643e-02
 
 # machine: 943935ae6b4f79ac
 # host: Thibauts-MacBook-2.local · Apple M1 Max · arm64 · macos
