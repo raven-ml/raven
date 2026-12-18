@@ -15,7 +15,8 @@ type model = {
   name : string;
   prior : Nx.host Nx.float64_t -> Nx.host Nx.float64_t;
   likelihood : Nx.host Nx.float64_t -> Nx.host Nx.float64_t;
-  draw : Nx.host Nx.Rng.key -> int -> Nx.host Nx.float64_t; (* [n] prior draws *)
+  draw : Nx.host Nx.Rng.key -> int -> Nx.host Nx.float64_t;
+      (* [n] prior draws *)
   log_z : float;
 }
 
@@ -70,8 +71,8 @@ let mixture =
     log_z = -.log_volume;
   }
 
-(* A banana: x1 ~ N(0, 1) and x2 ~ N(x1², 0.1²), under the uniform prior on
-   [-4, 4] × [-2, 18]. The box holds x2's mass at every x1 inside it, so [Z] is
+(* A banana: x1 ~ N(0, 1) and x2 ~ N(x1², 0.1²), under the uniform prior on [-4,
+   4] × [-2, 18]. The box holds x2's mass at every x1 inside it, so [Z] is
    [P(|x1| <= 4)] over the box's volume, 160, and x1's posterior is the standard
    normal cut to [-4, 4]. A slice move follows its curved ridge slowly, so a
    replacement stays correlated with the point it starts from. *)
@@ -178,8 +179,47 @@ let indicator =
       (fun x ->
         Nx.where
           (Nx.all (Nx.less_equal (Nx.abs x) (f64 1.)))
-          (f64 0.)
-          (f64 Float.neg_infinity));
+          (f64 0.) (f64 Float.neg_infinity));
     draw;
     log_z = Float.log 2. -. log_volume;
   }
+
+(* Evidence laws *)
+
+open Windtrap
+
+let stop =
+  Testable.structural ~pp:(fun ppf -> function
+    | Norn.Evidence.Converged -> Format.pp_print_string ppf "Converged"
+    | Remaining r -> Format.fprintf ppf "Remaining %.17g" r
+    | Temperature b -> Format.fprintf ppf "Temperature %.17g" b)
+
+let ln_z z = Nx.item [] (Norn.Evidence.log_evidence z)
+let error z = Nx.item [] (Norn.Evidence.error z)
+
+(* For 200, 20 and 16 independent normal estimates with a common standard error,
+   the mean misses the truth by more than three estimated standard errors with
+   probability 0.30%, 0.74% and 0.90% (Student's t). The spread falls outside
+   half to twice the common error with probability 1.7e-29, 3.9e-4 and 1.6e-3
+   respectively (χ²). *)
+let check_log_z m values errors =
+  let n = float_of_int (Array.length values) in
+  let mean xs =
+    Array.fold_left ( +. ) 0. xs /. float_of_int (Array.length xs)
+  in
+  let estimate = mean values in
+  let spread =
+    Float.sqrt
+      (Array.fold_left (fun s v -> s +. ((v -. estimate) ** 2.)) 0. values
+      /. (n -. 1.))
+  in
+  subtest "mean ln Z is within three standard errors of the truth" (fun () ->
+      at_most float_exact
+        ~than:(3. *. spread /. Float.sqrt n)
+        ~msg:(Printf.sprintf "mean ln Z %g, the truth %g" estimate m.log_z)
+        (Float.abs (estimate -. m.log_z)));
+  subtest "the spread of ln Z agrees with its error" (fun () ->
+      let ratio = spread /. mean errors in
+      let msg = "the spread of ln Z over the mean error" in
+      greater float_exact ~than:0.5 ~msg ratio;
+      less float_exact ~than:2. ~msg ratio)

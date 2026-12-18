@@ -25,7 +25,6 @@
   (glob_files golden/*.golden)
   model/support/posteriordb.golden)
  (libraries
-  evidence_models
   jera
   norn
   norn_compiled

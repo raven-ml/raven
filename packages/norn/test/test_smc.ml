@@ -10,14 +10,6 @@ let t = Nx.Ptree.tensor
 let particles = 1000
 let budget = 100
 
-let stop =
-  Testable.structural ~pp:(fun ppf -> function
-    | Norn.Evidence.Converged -> Format.pp_print_string ppf "Converged"
-    | Remaining r -> Format.fprintf ppf "Remaining %.17g" r
-    | Temperature b -> Format.fprintf ppf "Temperature %.17g" b)
-
-let ln_z z = Nx.item [] (Norn.Evidence.log_evidence z)
-let error z = Nx.item [] (Norn.Evidence.error z)
 let information z = Nx.item [] (Norn.Evidence.information z)
 
 (* [start m n] is the state at β = 0 of [n] prior draws of [m]. *)
@@ -407,8 +399,9 @@ let keyed_run m k x =
    long. *)
 let runs = 20
 
-let runs_of m =
-  fixture (fun () ->
+let calibration m =
+  test m.name (fun () ->
+      Compiled.here ();
       let ez = Norn.Evidence.ptree t in
       let one k =
         Norn.Smc.run t ~budget ~prior:m.prior ~likelihood:m.likelihood
@@ -421,44 +414,9 @@ let runs_of m =
           (Rune.vmap Nx.Ptree.(Nx.Rng.ptree @-> returns ez) one)
           (Nx.Rng.split_batch ~n:runs (Nx.Rng.key 80))
       in
-      List.init runs (fun i ->
-          Nx.Ptree.map ez (fun _ x -> Nx.slice [ Nx.I i ] x) all))
-
-let mean xs = List.fold_left ( +. ) 0. xs /. float_of_int (List.length xs)
-
-let spread xs =
-  let m = mean xs in
-  Float.sqrt
-    (List.fold_left (fun s v -> s +. ((v -. m) ** 2.)) 0. xs
-    /. float_of_int (List.length xs - 1))
-
-(* The mean of 20 runs' ln Z lies within three of its standard errors, their
-   spread over sqrt 20, of the truth: beyond lies Student's t with 19 degrees of
-   freedom, with probability 0.74%. *)
-let mean_near (m, runs) =
-  test m.name (fun () ->
-      Compiled.here ();
-      let values = List.map ln_z (runs ()) in
-      at_most float_exact
-        ~than:
-          (3. *. spread values /. Float.sqrt (float_of_int (List.length values)))
-        ~msg:(Printf.sprintf "mean ln Z %g, the truth %g" (mean values) m.log_z)
-        (Float.abs (mean values -. m.log_z)))
-
-(* The spread of 20 runs' ln Z lies within a factor of two of their mean error:
-   a calibrated error falls outside with probability 3.9e-4, from χ² with 19
-   degrees of freedom. *)
-let spread_is_error (m, runs) =
-  test m.name (fun () ->
-      Compiled.here ();
-      let zs = runs () in
-      let ratio = spread (List.map ln_z zs) /. mean (List.map error zs) in
-      let msg = "the spread of ln Z over the mean error" in
-      greater float_exact ~than:0.5 ~msg ratio;
-      less float_exact ~than:2. ~msg ratio)
-
-let law_runs =
-  List.map (fun m -> (m, runs_of m)) [ conjugate; gaussian; mixture; truncated ]
+      check_log_z m
+        (Nx.to_array (Norn.Evidence.log_evidence all))
+        (Nx.to_array (Norn.Evidence.error all)))
 
 (* Two runs of the ten-dimensional Gaussian with a budget of two temperatures,
    a map over their likelihood's scale: at scale 0 the likelihood is constant and the run
@@ -625,10 +583,8 @@ let run_tests =
                 ~msg:name
                 (Float.abs (Nx.item [ i ] e -. truth)))
             [ ("E x", 0.95); ("E x²", (1. /. 6.) +. (0.95 *. 0.95)) ]);
-      group "ln Z's mean over 20 runs is within three standard errors of"
-        (List.map mean_near law_runs);
-      group "ln Z's spread over 20 runs is its error, on"
-        (List.map spread_is_error law_runs);
+      group "ln Z over 20 runs"
+        (List.map calibration [ conjugate; gaussian; mixture; truncated ]);
       test "replicates recover the dogs posterior" (fun () ->
           Compiled.here ();
           Recovery.smc ~replicates:16 ~draws:100

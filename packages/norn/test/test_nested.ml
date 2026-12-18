@@ -298,7 +298,7 @@ let evidence_tests =
             p;
           equal
             (float_rel ~rel:1e-12 ~abs:1e-12)
-            (!mean -. lnz z)
+            (!mean -. ln_z z)
             (Nx.item [] (Norn.Evidence.information z)));
       test "an expectation is the weighted mean of its sample" (fun () ->
           let z = nest conjugate 50 (Nx.Rng.key 4) in
@@ -367,7 +367,7 @@ let run_tests =
                 (Printf.sprintf
                    "ln Z = %.2f ± %.2f, H = %.2f nats, budget spent with %.2f \
                     nats left"
-                   (lnz z) (err z)
+                   (ln_z z) (error z)
                    (Nx.item [] (Norn.Evidence.information z))
                    r)
                 (Format.asprintf "%a" Norn.Evidence.pp z)
@@ -393,8 +393,8 @@ let run_tests =
         ~id:(Printf.sprintf "%g") [ 0.; -1000.; 7.5 ] (fun c ->
           let z = nest (constant c) 20 (Nx.Rng.key 4) in
           equal stop ~msg:"stop" Converged (Norn.Evidence.stop z);
-          equal (float_rel ~rel:1e-12 ~abs:1e-12) ~msg:"ln Z" c (lnz z);
-          equal (float 1e-12) ~msg:"its error" 0. (err z);
+          equal (float_rel ~rel:1e-12 ~abs:1e-12) ~msg:"ln Z" c (ln_z z);
+          equal (float 1e-12) ~msg:"its error" 0. (error z);
           equal (float 1e-9) ~msg:"H" 0.
             (Nx.item [] (Norn.Evidence.information z)));
       (* The points of likelihood 1 tie, and their ranks keep the live set
@@ -405,10 +405,10 @@ let run_tests =
           let z = nest indicator 50 (Nx.Rng.key 4) in
           equal stop ~msg:"stop" Converged (Norn.Evidence.stop z);
           at_most float_exact
-            ~than:(3. *. err z)
+            ~than:(3. *. error z)
             ~msg:
-              (Printf.sprintf "ln Z = %g, the truth %g" (lnz z) indicator.log_z)
-            (Float.abs (lnz z -. indicator.log_z)));
+              (Printf.sprintf "ln Z = %g, the truth %g" (ln_z z) indicator.log_z)
+            (Float.abs (ln_z z -. indicator.log_z)));
       (* Nested sampling runs 13 live points: its run of likelihoods is the
          slowest cell of the recovery law, and its time is about linear in the
          points. Its largest error has a median of 2.3 standard errors over keys

@@ -10,15 +10,6 @@ open Evidence_models
 let t = Nx.Ptree.tensor
 let ez = Norn.Evidence.ptree t
 
-let stop =
-  Windtrap.Testable.structural ~pp:(fun ppf -> function
-    | Norn.Evidence.Converged -> Format.pp_print_string ppf "Converged"
-    | Remaining r -> Format.fprintf ppf "Remaining %.17g" r
-    | Temperature b -> Format.fprintf ppf "Temperature %.17g" b)
-
-let lnz z = Nx.item [] (Norn.Evidence.log_evidence z)
-let err z = Nx.item [] (Norn.Evidence.error z)
-
 (* Every run here converges within 44 steps, and every run of a model other than
    the ten-dimensional Gaussian within 36; the dead buffer's size, a multiple of
    the budget, sets the cost of the errors. *)
@@ -38,9 +29,7 @@ let first_moments x =
 
 (* [compiled m live] is one compiled run on [m] from [live] prior draws, with
    the expectation of [first_moments] under it. Eager, a run of these models
-   takes five to twenty times as long. Every test that runs the conjugate model
-   at 50 live points makes this same program, so once one has, the others read
-   it from tolk's cache. *)
+   takes five to twenty times as long. *)
 let compiled m live =
   Rune.jit
     Nx.Ptree.(Nx.Rng.ptree @-> returns (pair ez (pair tensor tensor)))
@@ -48,12 +37,23 @@ let compiled m live =
       let z = nest m live k in
       (z, Norn.Evidence.expectation t first_moments z))
 
-(* [runs ?live m n] is [n] runs of [compiled m live], the [i]-th from row [i] of
+(* [runs ~live m n] is [n] runs of [compiled m live], the [i]-th from row [i] of
    [Nx.Rng.split_batch ~n (Nx.Rng.key 70)]. A call per run: mapped over all the
    keys at once, every lane waits for the slowest walker of every slice move,
    and 200 runs of the banana take twice the processor time. *)
 let runs ~live m n =
+  Compiled.here ();
   let one = compiled m live in
   let keys = Nx.Rng.split_batch ~n (Nx.Rng.key 70) in
   let row i = Nx.Ptree.map Nx.Rng.ptree (fun _ k -> Nx.slice [ I i ] k) in
-  List.init n (fun i -> one (row i keys))
+  let samples = Array.init n (fun i -> one (row i keys)) in
+  Windtrap.subtest "every run converges" (fun () ->
+      Array.iter
+        (fun (z, _) -> Windtrap.equal stop Converged (Norn.Evidence.stop z))
+        samples);
+  samples
+
+let check_evidence m samples =
+  check_log_z m
+    (Array.map (fun (z, _) -> ln_z z) samples)
+    (Array.map (fun (z, _) -> error z) samples)

@@ -16,8 +16,6 @@ open Nested_runs
    draws of different starts as independent covered 59% to 68%. *)
 
 let calibration = 200
-let conjugate_runs = fixture (fun () -> runs ~live:50 conjugate calibration)
-let banana_runs = fixture (fun () -> runs ~live:50 banana calibration)
 
 let cut =
   let inside = 1. -. Float.erfc (4. /. Float.sqrt 2.) in
@@ -47,12 +45,13 @@ let t_quantile p df =
 let counts runs truth ~within =
   Array.mapi
     (fun j truth ->
-      List.fold_left ( + ) 0
-        (List.mapi
-           (fun i (_, (e, err)) ->
-             let m = (Nx.item [ j ] e -. truth) /. Nx.item [ j ] err in
-             if Float.abs m <= within i then 1 else 0)
-           runs))
+      let count = ref 0 in
+      Array.iteri
+        (fun i (_, (e, err)) ->
+          let m = (Nx.item [ j ] e -. truth) /. Nx.item [ j ] err in
+          if Float.abs m <= within i then incr count)
+        runs;
+      !count)
     truth
 
 (* The number of runs whose interval of [± 1.96] errors holds the truth is [Bin
@@ -61,11 +60,9 @@ let counts runs truth ~within =
    9e-6, at the lowest coverage seen, 0.935, with 6e-4, and an error that covers
    68% passes with probability 1e-10. Over six key sets the conjugate model's
    runs covered 0.945 to 0.975 of each moment, the banana's 0.97 to 0.99. *)
-let interval_holds m runs truth =
-  test m.name (fun () ->
-      Compiled.here ();
-      let runs = runs () in
-      List.iter (fun (z, _) -> equal stop Converged (Norn.Evidence.stop z)) runs;
+let interval_holds runs truth =
+  subtest "the 95% interval holds the truth in at least 175 of 200 runs"
+    (fun () ->
       Array.iteri
         (fun j count ->
           at_least int ~than:175
@@ -84,15 +81,13 @@ let interval_holds m runs truth =
    banana's errors are wider than the pivot's at its centre, where few lineages
    make the multiples a mixture: its count lay in 123 to 141, so it is held to
    the interval alone. *)
-let centre_holds m runs truth =
-  test m.name (fun () ->
-      Compiled.here ();
-      let runs = runs () in
+let centre_holds runs truth =
+  subtest "the pivot's central half holds the truth in 81 to 119 of 200 runs"
+    (fun () ->
       let df =
-        Array.of_list
-          (List.map
-             (fun (z, _) -> Nx.item [] (Norn.Evidence.effective_groups z) -. 1.)
-             runs)
+        Array.map
+          (fun (z, _) -> Nx.item [] (Norn.Evidence.effective_groups z) -. 1.)
+          runs
       in
       let t975 = t_quantile 0.975 df and t75 = t_quantile 0.75 df in
       Array.iteri
@@ -104,17 +99,15 @@ let centre_holds m runs truth =
           at_most int ~than:119 ~msg count)
         (counts runs truth ~within:(fun i -> t75.(i) *. z975 /. t975.(i))))
 
-let expectation_tests =
-  group "expectation"
-    [
-      group "the 95% interval holds the truth in at least 175 of 200 runs, on"
-        [
-          interval_holds conjugate conjugate_runs conjugate_moments;
-          interval_holds banana banana_runs banana_moments;
-        ];
-      group
-        "the pivot's central half holds the truth in 81 to 119 of 200 runs, on"
-        [ centre_holds conjugate conjugate_runs conjugate_moments ];
-    ]
-
-let () = exit (run "Norn.Nested expectations" [ expectation_tests ])
+let () =
+  exit
+    (run "Norn.Nested expectations"
+       [
+         test conjugate.name (fun () ->
+             let samples = runs ~live:50 conjugate calibration in
+             check_evidence conjugate samples;
+             interval_holds samples conjugate_moments;
+             centre_holds samples conjugate_moments);
+         test banana.name (fun () ->
+             interval_holds (runs ~live:50 banana calibration) banana_moments);
+       ])
