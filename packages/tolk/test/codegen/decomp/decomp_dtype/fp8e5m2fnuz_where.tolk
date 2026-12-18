@@ -1,4 +1,4 @@
-# tolk D27 golden=03356b4ce8749004a465b20071b87d75
+# tolk D27 golden=bc66f3d5cd5b191cd50ebf6249e28ffa
 0 Ops.STACK dtypes.void []
 1 Ops.CONST dtypes.weakint [] 8
 2 Ops.PARAM dtypes.fp8e5m2fnuz [1] ParamArg(slot=0, dtype=dtypes.fp8e5m2fnuz)
@@ -9,71 +9,75 @@
 7 Ops.CONST dtypes.weakint [] 4
 8 Ops.CAST dtypes.i32 [7] dtypes.i32
 9 Ops.SHRINK dtypes.fp8e5m2fnuz [2, 6, 8]
-10 Ops.PARAM dtypes.bool [1] ParamArg(slot=1, dtype=dtypes.bool)
-11 Ops.INDEX dtypes.bool [10, 6]
-12 Ops.LOAD dtypes.bool [11]
-13 Ops.PARAM dtypes.fp8e5m2fnuz [1] ParamArg(slot=2, dtype=dtypes.fp8e5m2fnuz)
-14 Ops.SHRINK dtypes.fp8e5m2fnuz [13, 6, 8]
-15 Ops.LOAD dtypes.fp8e5m2fnuz [14]
-16 Ops.CONST dtypes.weakint [] 0
-17 Ops.CAST dtypes.i32 [16] dtypes.i32
-18 Ops.INDEX dtypes.fp8e5m2fnuz [15, 17]
-19 Ops.PARAM dtypes.fp8e5m2fnuz [1] ParamArg(slot=3, dtype=dtypes.fp8e5m2fnuz)
-20 Ops.SHRINK dtypes.fp8e5m2fnuz [19, 6, 8]
-21 Ops.LOAD dtypes.fp8e5m2fnuz [20]
-22 Ops.INDEX dtypes.fp8e5m2fnuz [21, 17]
-23 Ops.WHERE dtypes.fp8e5m2fnuz [12, 18, 22]
-24 Ops.CONST dtypes.weakint [] 1
-25 Ops.ADD dtypes.i32 [6, 24]
-26 Ops.INDEX dtypes.bool [10, 25]
-27 Ops.LOAD dtypes.bool [26]
-28 Ops.CAST dtypes.i32 [24] dtypes.i32
-29 Ops.INDEX dtypes.fp8e5m2fnuz [15, 28]
-30 Ops.INDEX dtypes.fp8e5m2fnuz [21, 28]
-31 Ops.WHERE dtypes.fp8e5m2fnuz [27, 29, 30]
-32 Ops.ADD dtypes.i32 [6, 3]
-33 Ops.INDEX dtypes.bool [10, 32]
-34 Ops.LOAD dtypes.bool [33]
-35 Ops.INDEX dtypes.fp8e5m2fnuz [15, 4]
-36 Ops.INDEX dtypes.fp8e5m2fnuz [21, 4]
-37 Ops.WHERE dtypes.fp8e5m2fnuz [34, 35, 36]
-38 Ops.CONST dtypes.weakint [] 3
-39 Ops.ADD dtypes.i32 [6, 38]
-40 Ops.INDEX dtypes.bool [10, 39]
-41 Ops.LOAD dtypes.bool [40]
-42 Ops.CAST dtypes.i32 [38] dtypes.i32
-43 Ops.INDEX dtypes.fp8e5m2fnuz [15, 42]
-44 Ops.INDEX dtypes.fp8e5m2fnuz [21, 42]
-45 Ops.WHERE dtypes.fp8e5m2fnuz [41, 43, 44]
-46 Ops.STACK dtypes.fp8e5m2fnuz [23, 31, 37, 45]
-47 Ops.STORE dtypes.void [9, 46]
-48 Ops.AFTER dtypes.void [0, 47]
-49 Ops.END dtypes.void [48, 5]
-50 Ops.SINK dtypes.void [49] KernelInfo(name="E_2_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), optimized=True)
-51 Ops.PARAM dtypes.u8 [1] ParamArg(slot=0, dtype=dtypes.u8)
-52 Ops.SHRINK dtypes.u8 [51, 6, 8]
-53 Ops.PARAM dtypes.u8 [1] ParamArg(slot=2, dtype=dtypes.u8)
-54 Ops.SHRINK dtypes.u8 [53, 6, 8]
-55 Ops.LOAD dtypes.u8 [54]
-56 Ops.INDEX dtypes.u8 [55, 17]
+10 Ops.PARAM dtypes.u8 [1] ParamArg(slot=1, dtype=dtypes.u8)
+11 Ops.INDEX dtypes.u8 [10, 6]
+12 Ops.LOAD dtypes.u8 [11]
+13 Ops.CONST dtypes.weakint [] 0
+14 Ops.CMPEQ dtypes.bool [12, 13]
+15 Ops.PARAM dtypes.fp8e5m2fnuz [1] ParamArg(slot=3, dtype=dtypes.fp8e5m2fnuz)
+16 Ops.SHRINK dtypes.fp8e5m2fnuz [15, 6, 8]
+17 Ops.LOAD dtypes.fp8e5m2fnuz [16]
+18 Ops.CAST dtypes.i32 [13] dtypes.i32
+19 Ops.INDEX dtypes.fp8e5m2fnuz [17, 18]
+20 Ops.PARAM dtypes.fp8e5m2fnuz [1] ParamArg(slot=2, dtype=dtypes.fp8e5m2fnuz)
+21 Ops.SHRINK dtypes.fp8e5m2fnuz [20, 6, 8]
+22 Ops.LOAD dtypes.fp8e5m2fnuz [21]
+23 Ops.INDEX dtypes.fp8e5m2fnuz [22, 18]
+24 Ops.WHERE dtypes.fp8e5m2fnuz [14, 19, 23]
+25 Ops.CONST dtypes.weakint [] 1
+26 Ops.ADD dtypes.i32 [6, 25]
+27 Ops.INDEX dtypes.u8 [10, 26]
+28 Ops.LOAD dtypes.u8 [27]
+29 Ops.CMPEQ dtypes.bool [28, 13]
+30 Ops.CAST dtypes.i32 [25] dtypes.i32
+31 Ops.INDEX dtypes.fp8e5m2fnuz [17, 30]
+32 Ops.INDEX dtypes.fp8e5m2fnuz [22, 30]
+33 Ops.WHERE dtypes.fp8e5m2fnuz [29, 31, 32]
+34 Ops.ADD dtypes.i32 [6, 3]
+35 Ops.INDEX dtypes.u8 [10, 34]
+36 Ops.LOAD dtypes.u8 [35]
+37 Ops.CMPEQ dtypes.bool [36, 13]
+38 Ops.INDEX dtypes.fp8e5m2fnuz [17, 4]
+39 Ops.INDEX dtypes.fp8e5m2fnuz [22, 4]
+40 Ops.WHERE dtypes.fp8e5m2fnuz [37, 38, 39]
+41 Ops.CONST dtypes.weakint [] 3
+42 Ops.ADD dtypes.i32 [6, 41]
+43 Ops.INDEX dtypes.u8 [10, 42]
+44 Ops.LOAD dtypes.u8 [43]
+45 Ops.CMPEQ dtypes.bool [44, 13]
+46 Ops.CAST dtypes.i32 [41] dtypes.i32
+47 Ops.INDEX dtypes.fp8e5m2fnuz [17, 46]
+48 Ops.INDEX dtypes.fp8e5m2fnuz [22, 46]
+49 Ops.WHERE dtypes.fp8e5m2fnuz [45, 47, 48]
+50 Ops.STACK dtypes.fp8e5m2fnuz [24, 33, 40, 49]
+51 Ops.STORE dtypes.void [9, 50]
+52 Ops.AFTER dtypes.void [0, 51]
+53 Ops.END dtypes.void [52, 5]
+54 Ops.SINK dtypes.void [53] KernelInfo(name="E_2_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), optimized=True)
+55 Ops.PARAM dtypes.u8 [1] ParamArg(slot=0, dtype=dtypes.u8)
+56 Ops.SHRINK dtypes.u8 [55, 6, 8]
 57 Ops.PARAM dtypes.u8 [1] ParamArg(slot=3, dtype=dtypes.u8)
 58 Ops.SHRINK dtypes.u8 [57, 6, 8]
 59 Ops.LOAD dtypes.u8 [58]
-60 Ops.INDEX dtypes.u8 [59, 17]
-61 Ops.WHERE dtypes.u8 [12, 56, 60]
-62 Ops.INDEX dtypes.u8 [55, 28]
-63 Ops.INDEX dtypes.u8 [59, 28]
-64 Ops.WHERE dtypes.u8 [27, 62, 63]
-65 Ops.INDEX dtypes.u8 [55, 4]
-66 Ops.INDEX dtypes.u8 [59, 4]
-67 Ops.WHERE dtypes.u8 [34, 65, 66]
-68 Ops.INDEX dtypes.u8 [55, 42]
-69 Ops.INDEX dtypes.u8 [59, 42]
-70 Ops.WHERE dtypes.u8 [41, 68, 69]
-71 Ops.STACK dtypes.u8 [61, 64, 67, 70]
-72 Ops.STORE dtypes.void [52, 71]
-73 Ops.AFTER dtypes.void [0, 72]
-74 Ops.END dtypes.void [73, 5]
-75 Ops.SINK dtypes.void [74] KernelInfo(name="E_2_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), optimized=True)
-76 Ops.SINK dtypes.void [50, 75]
+60 Ops.INDEX dtypes.u8 [59, 18]
+61 Ops.PARAM dtypes.u8 [1] ParamArg(slot=2, dtype=dtypes.u8)
+62 Ops.SHRINK dtypes.u8 [61, 6, 8]
+63 Ops.LOAD dtypes.u8 [62]
+64 Ops.INDEX dtypes.u8 [63, 18]
+65 Ops.WHERE dtypes.u8 [14, 60, 64]
+66 Ops.INDEX dtypes.u8 [59, 30]
+67 Ops.INDEX dtypes.u8 [63, 30]
+68 Ops.WHERE dtypes.u8 [29, 66, 67]
+69 Ops.INDEX dtypes.u8 [59, 4]
+70 Ops.INDEX dtypes.u8 [63, 4]
+71 Ops.WHERE dtypes.u8 [37, 69, 70]
+72 Ops.INDEX dtypes.u8 [59, 46]
+73 Ops.INDEX dtypes.u8 [63, 46]
+74 Ops.WHERE dtypes.u8 [45, 72, 73]
+75 Ops.STACK dtypes.u8 [65, 68, 71, 74]
+76 Ops.STORE dtypes.void [56, 75]
+77 Ops.AFTER dtypes.void [0, 76]
+78 Ops.END dtypes.void [77, 5]
+79 Ops.SINK dtypes.void [78] KernelInfo(name="E_2_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), optimized=True)
+80 Ops.SINK dtypes.void [54, 79]
 

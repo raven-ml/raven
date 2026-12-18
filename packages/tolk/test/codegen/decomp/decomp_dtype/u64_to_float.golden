@@ -1,0 +1,224 @@
+0 Ops.STACK dtypes.void []
+1 Ops.CONST dtypes.weakint [] 8
+2 Ops.PARAM dtypes.f32 [1] ParamArg(slot=0, dtype=dtypes.f32)
+3 Ops.CONST dtypes.weakint [] 2
+4 Ops.CAST dtypes.i32 [3] dtypes.i32
+5 Ops.RANGE dtypes.i32 [4] (AxisType.WEAK, 0)
+6 Ops.SHL dtypes.i32 [5, 3]
+7 Ops.CONST dtypes.weakint [] 4
+8 Ops.CAST dtypes.i32 [7] dtypes.i32
+9 Ops.SHRINK dtypes.f32 [2, 6, 8]
+10 Ops.PARAM dtypes.u64 [1] ParamArg(slot=1, dtype=dtypes.u64)
+11 Ops.INDEX dtypes.u64 [10, 6]
+12 Ops.LOAD dtypes.u64 [11]
+13 Ops.CAST dtypes.f32 [12] dtypes.f32
+14 Ops.CONST dtypes.weakint [] 1
+15 Ops.ADD dtypes.i32 [6, 14]
+16 Ops.INDEX dtypes.u64 [10, 15]
+17 Ops.LOAD dtypes.u64 [16]
+18 Ops.CAST dtypes.f32 [17] dtypes.f32
+19 Ops.ADD dtypes.i32 [6, 3]
+20 Ops.INDEX dtypes.u64 [10, 19]
+21 Ops.LOAD dtypes.u64 [20]
+22 Ops.CAST dtypes.f32 [21] dtypes.f32
+23 Ops.CONST dtypes.weakint [] 3
+24 Ops.ADD dtypes.i32 [6, 23]
+25 Ops.INDEX dtypes.u64 [10, 24]
+26 Ops.LOAD dtypes.u64 [25]
+27 Ops.CAST dtypes.f32 [26] dtypes.f32
+28 Ops.STACK dtypes.f32 [13, 18, 22, 27]
+29 Ops.STORE dtypes.void [9, 28]
+30 Ops.AFTER dtypes.void [0, 29]
+31 Ops.END dtypes.void [30, 5]
+32 Ops.SINK dtypes.void [31] KernelInfo(name="E_2_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), optimized=True)
+33 Ops.CONST dtypes.weakint [] 16
+34 Ops.PARAM dtypes.u32 [33] ParamArg(slot=1, dtype=dtypes.u32)
+35 Ops.MUL dtypes.i32 [6, 3]
+36 Ops.CONST dtypes.weakint [] 0
+37 Ops.ADD dtypes.i32 [35, 36]
+38 Ops.INDEX dtypes.u32 [34, 37]
+39 Ops.LOAD dtypes.u32 [38]
+40 Ops.ADD dtypes.i32 [35, 14]
+41 Ops.INDEX dtypes.u32 [34, 40]
+42 Ops.LOAD dtypes.u32 [41]
+43 Ops.STACK dtypes.u32 [39, 42]
+44 Ops.INDEX dtypes.u32 [43, 14]
+45 Ops.CONST dtypes.weakint [] 15
+46 Ops.SHR dtypes.u32 [44, 45]
+47 Ops.CONST dtypes.weakint [] 31
+48 Ops.SHR dtypes.u32 [44, 47]
+49 Ops.CMPEQ dtypes.bool [46, 48]
+50 Ops.CONST dtypes.weakint [] 24
+51 Ops.CAST dtypes.u32 [50] dtypes.u32
+52 Ops.CONST dtypes.weakint [] 32
+53 Ops.CMPLT dtypes.bool [51, 52]
+54 Ops.CONST dtypes.bool [] False
+55 Ops.CMPEQ dtypes.bool [53, 54]
+56 Ops.AND dtypes.u32 [51, 47]
+57 Ops.SHR dtypes.u32 [44, 56]
+58 Ops.INDEX dtypes.u32 [43, 36]
+59 Ops.SHR dtypes.u32 [58, 56]
+60 Ops.SHL dtypes.u32 [44, 14]
+61 Ops.CONST dtypes.weakint [] 4294967295
+62 Ops.MUL dtypes.u32 [56, 61]
+63 Ops.ADD dtypes.u32 [47, 62]
+64 Ops.SHL dtypes.u32 [60, 63]
+65 Ops.OR dtypes.u32 [59, 64]
+66 Ops.WHERE dtypes.u32 [55, 57, 65]
+67 Ops.SHR dtypes.u32 [44, 1]
+68 Ops.WHERE dtypes.u32 [49, 66, 67]
+69 Ops.CAST dtypes.f32 [68] dtypes.f32
+70 Ops.CONST dtypes.weakfloat [] 16777216.0
+71 Ops.MUL dtypes.f32 [69, 70]
+72 Ops.CAST dtypes.u32 [33] dtypes.u32
+73 Ops.CMPLT dtypes.bool [72, 52]
+74 Ops.CMPEQ dtypes.bool [73, 54]
+75 Ops.AND dtypes.u32 [72, 47]
+76 Ops.SHR dtypes.u32 [44, 75]
+77 Ops.SHR dtypes.u32 [58, 75]
+78 Ops.MUL dtypes.u32 [75, 61]
+79 Ops.ADD dtypes.u32 [47, 78]
+80 Ops.SHL dtypes.u32 [60, 79]
+81 Ops.OR dtypes.u32 [77, 80]
+82 Ops.WHERE dtypes.u32 [74, 76, 81]
+83 Ops.CONST dtypes.weakint [] 65535
+84 Ops.AND dtypes.u32 [58, 83]
+85 Ops.CMPEQ dtypes.bool [84, 36]
+86 Ops.CMPEQ dtypes.bool [85, 54]
+87 Ops.CAST dtypes.u32 [86] dtypes.u32
+88 Ops.OR dtypes.u32 [82, 87]
+89 Ops.WHERE dtypes.u32 [49, 58, 88]
+90 Ops.CONST dtypes.weakint [] 16777215
+91 Ops.AND dtypes.u32 [89, 90]
+92 Ops.CAST dtypes.f32 [91] dtypes.f32
+93 Ops.ADD dtypes.f32 [71, 92]
+94 Ops.CONST dtypes.weakfloat [] 1.0
+95 Ops.CAST dtypes.f32 [94] dtypes.f32
+96 Ops.CONST dtypes.weakfloat [] 65536.0
+97 Ops.CAST dtypes.f32 [96] dtypes.f32
+98 Ops.WHERE dtypes.f32 [49, 95, 97]
+99 Ops.MUL dtypes.f32 [93, 98]
+100 Ops.MUL dtypes.i32 [15, 3]
+101 Ops.ADD dtypes.i32 [100, 36]
+102 Ops.INDEX dtypes.u32 [34, 101]
+103 Ops.LOAD dtypes.u32 [102]
+104 Ops.ADD dtypes.i32 [100, 14]
+105 Ops.INDEX dtypes.u32 [34, 104]
+106 Ops.LOAD dtypes.u32 [105]
+107 Ops.STACK dtypes.u32 [103, 106]
+108 Ops.INDEX dtypes.u32 [107, 14]
+109 Ops.SHR dtypes.u32 [108, 45]
+110 Ops.SHR dtypes.u32 [108, 47]
+111 Ops.CMPEQ dtypes.bool [109, 110]
+112 Ops.SHR dtypes.u32 [108, 56]
+113 Ops.INDEX dtypes.u32 [107, 36]
+114 Ops.SHR dtypes.u32 [113, 56]
+115 Ops.SHL dtypes.u32 [108, 14]
+116 Ops.SHL dtypes.u32 [115, 63]
+117 Ops.OR dtypes.u32 [114, 116]
+118 Ops.WHERE dtypes.u32 [55, 112, 117]
+119 Ops.SHR dtypes.u32 [108, 1]
+120 Ops.WHERE dtypes.u32 [111, 118, 119]
+121 Ops.CAST dtypes.f32 [120] dtypes.f32
+122 Ops.MUL dtypes.f32 [121, 70]
+123 Ops.SHR dtypes.u32 [108, 75]
+124 Ops.SHR dtypes.u32 [113, 75]
+125 Ops.SHL dtypes.u32 [115, 79]
+126 Ops.OR dtypes.u32 [124, 125]
+127 Ops.WHERE dtypes.u32 [74, 123, 126]
+128 Ops.AND dtypes.u32 [113, 83]
+129 Ops.CMPEQ dtypes.bool [128, 36]
+130 Ops.CMPEQ dtypes.bool [129, 54]
+131 Ops.CAST dtypes.u32 [130] dtypes.u32
+132 Ops.OR dtypes.u32 [127, 131]
+133 Ops.WHERE dtypes.u32 [111, 113, 132]
+134 Ops.AND dtypes.u32 [133, 90]
+135 Ops.CAST dtypes.f32 [134] dtypes.f32
+136 Ops.ADD dtypes.f32 [122, 135]
+137 Ops.WHERE dtypes.f32 [111, 95, 97]
+138 Ops.MUL dtypes.f32 [136, 137]
+139 Ops.MUL dtypes.i32 [19, 3]
+140 Ops.ADD dtypes.i32 [139, 36]
+141 Ops.INDEX dtypes.u32 [34, 140]
+142 Ops.LOAD dtypes.u32 [141]
+143 Ops.ADD dtypes.i32 [139, 14]
+144 Ops.INDEX dtypes.u32 [34, 143]
+145 Ops.LOAD dtypes.u32 [144]
+146 Ops.STACK dtypes.u32 [142, 145]
+147 Ops.INDEX dtypes.u32 [146, 14]
+148 Ops.SHR dtypes.u32 [147, 45]
+149 Ops.SHR dtypes.u32 [147, 47]
+150 Ops.CMPEQ dtypes.bool [148, 149]
+151 Ops.SHR dtypes.u32 [147, 56]
+152 Ops.INDEX dtypes.u32 [146, 36]
+153 Ops.SHR dtypes.u32 [152, 56]
+154 Ops.SHL dtypes.u32 [147, 14]
+155 Ops.SHL dtypes.u32 [154, 63]
+156 Ops.OR dtypes.u32 [153, 155]
+157 Ops.WHERE dtypes.u32 [55, 151, 156]
+158 Ops.SHR dtypes.u32 [147, 1]
+159 Ops.WHERE dtypes.u32 [150, 157, 158]
+160 Ops.CAST dtypes.f32 [159] dtypes.f32
+161 Ops.MUL dtypes.f32 [160, 70]
+162 Ops.SHR dtypes.u32 [147, 75]
+163 Ops.SHR dtypes.u32 [152, 75]
+164 Ops.SHL dtypes.u32 [154, 79]
+165 Ops.OR dtypes.u32 [163, 164]
+166 Ops.WHERE dtypes.u32 [74, 162, 165]
+167 Ops.AND dtypes.u32 [152, 83]
+168 Ops.CMPEQ dtypes.bool [167, 36]
+169 Ops.CMPEQ dtypes.bool [168, 54]
+170 Ops.CAST dtypes.u32 [169] dtypes.u32
+171 Ops.OR dtypes.u32 [166, 170]
+172 Ops.WHERE dtypes.u32 [150, 152, 171]
+173 Ops.AND dtypes.u32 [172, 90]
+174 Ops.CAST dtypes.f32 [173] dtypes.f32
+175 Ops.ADD dtypes.f32 [161, 174]
+176 Ops.WHERE dtypes.f32 [150, 95, 97]
+177 Ops.MUL dtypes.f32 [175, 176]
+178 Ops.MUL dtypes.i32 [24, 3]
+179 Ops.ADD dtypes.i32 [178, 36]
+180 Ops.INDEX dtypes.u32 [34, 179]
+181 Ops.LOAD dtypes.u32 [180]
+182 Ops.ADD dtypes.i32 [178, 14]
+183 Ops.INDEX dtypes.u32 [34, 182]
+184 Ops.LOAD dtypes.u32 [183]
+185 Ops.STACK dtypes.u32 [181, 184]
+186 Ops.INDEX dtypes.u32 [185, 14]
+187 Ops.SHR dtypes.u32 [186, 45]
+188 Ops.SHR dtypes.u32 [186, 47]
+189 Ops.CMPEQ dtypes.bool [187, 188]
+190 Ops.SHR dtypes.u32 [186, 56]
+191 Ops.INDEX dtypes.u32 [185, 36]
+192 Ops.SHR dtypes.u32 [191, 56]
+193 Ops.SHL dtypes.u32 [186, 14]
+194 Ops.SHL dtypes.u32 [193, 63]
+195 Ops.OR dtypes.u32 [192, 194]
+196 Ops.WHERE dtypes.u32 [55, 190, 195]
+197 Ops.SHR dtypes.u32 [186, 1]
+198 Ops.WHERE dtypes.u32 [189, 196, 197]
+199 Ops.CAST dtypes.f32 [198] dtypes.f32
+200 Ops.MUL dtypes.f32 [199, 70]
+201 Ops.SHR dtypes.u32 [186, 75]
+202 Ops.SHR dtypes.u32 [191, 75]
+203 Ops.SHL dtypes.u32 [193, 79]
+204 Ops.OR dtypes.u32 [202, 203]
+205 Ops.WHERE dtypes.u32 [74, 201, 204]
+206 Ops.AND dtypes.u32 [191, 83]
+207 Ops.CMPEQ dtypes.bool [206, 36]
+208 Ops.CMPEQ dtypes.bool [207, 54]
+209 Ops.CAST dtypes.u32 [208] dtypes.u32
+210 Ops.OR dtypes.u32 [205, 209]
+211 Ops.WHERE dtypes.u32 [189, 191, 210]
+212 Ops.AND dtypes.u32 [211, 90]
+213 Ops.CAST dtypes.f32 [212] dtypes.f32
+214 Ops.ADD dtypes.f32 [200, 213]
+215 Ops.WHERE dtypes.f32 [189, 95, 97]
+216 Ops.MUL dtypes.f32 [214, 215]
+217 Ops.STACK dtypes.f32 [99, 138, 177, 216]
+218 Ops.STORE dtypes.void [9, 217]
+219 Ops.AFTER dtypes.void [0, 218]
+220 Ops.END dtypes.void [219, 5]
+221 Ops.SINK dtypes.void [220] KernelInfo(name="E_2_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), optimized=True)
+222 Ops.SINK dtypes.void [32, 221]
+

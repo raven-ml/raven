@@ -1,4 +1,4 @@
-# tolk D27 golden=1ac63aa2c64ae00260b5dd2aa17c8cbd
+# tolk D27 golden=875b006fab75cc25c137cd160a22efde
 0 Ops.STACK dtypes.void []
 1 Ops.CONST dtypes.weakint [] 12
 2 Ops.PARAM dtypes.fp8e5m2 [1] ParamArg(slot=0, dtype=dtypes.fp8e5m2)

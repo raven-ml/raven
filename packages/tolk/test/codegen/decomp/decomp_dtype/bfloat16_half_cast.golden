@@ -34,60 +34,62 @@
 33 Ops.CONST dtypes.weakint [] 0
 34 Ops.ADD dtypes.i32 [7, 33]
 35 Ops.INDEX dtypes.u16 [32, 34]
-36 Ops.CUSTOM_FUNCTION dtypes.u16 [0] CustomFunction(name="f2f f32 f16 True", dtype=dtypes.u16, fmt=True)
-37 Ops.CUSTOM_FUNCTION dtypes.f32 [0] CustomFunction(name="f2f f16 f32 True", dtype=dtypes.f32, fmt=True)
-38 Ops.CUSTOM_FUNCTION dtypes.f32 [0] CustomFunction(name="f2f bf16 f32 True", dtype=dtypes.f32, fmt=True)
-39 Ops.PARAM dtypes.u16 [1] ParamArg(slot=1, dtype=dtypes.u16)
-40 Ops.INDEX dtypes.u16 [39, 7]
-41 Ops.LOAD dtypes.u16 [40]
-42 Ops.CALL dtypes.f32 [38, 41] CallInfo()
-43 Ops.CAST dtypes.f32 [42] dtypes.f32
-44 Ops.BITCAST dtypes.u32 [43] dtypes.u32
-45 Ops.CALL dtypes.u16 [36, 44] CallInfo()
-46 Ops.CALL dtypes.f32 [37, 45] CallInfo()
-47 Ops.CAST dtypes.f32 [46] dtypes.f32
-48 Ops.BITCAST dtypes.u32 [47] dtypes.u32
-49 Ops.CALL dtypes.u16 [36, 48] CallInfo()
-50 Ops.STORE dtypes.void [35, 49]
-51 Ops.INDEX dtypes.u16 [32, 14]
-52 Ops.INDEX dtypes.u16 [39, 14]
-53 Ops.LOAD dtypes.u16 [52]
-54 Ops.CALL dtypes.f32 [38, 53] CallInfo()
-55 Ops.CAST dtypes.f32 [54] dtypes.f32
-56 Ops.BITCAST dtypes.u32 [55] dtypes.u32
-57 Ops.CALL dtypes.u16 [36, 56] CallInfo()
-58 Ops.CALL dtypes.f32 [37, 57] CallInfo()
-59 Ops.CAST dtypes.f32 [58] dtypes.f32
-60 Ops.BITCAST dtypes.u32 [59] dtypes.u32
-61 Ops.CALL dtypes.u16 [36, 60] CallInfo()
-62 Ops.STORE dtypes.void [51, 61]
-63 Ops.INDEX dtypes.u16 [32, 18]
-64 Ops.INDEX dtypes.u16 [39, 18]
-65 Ops.LOAD dtypes.u16 [64]
-66 Ops.CALL dtypes.f32 [38, 65] CallInfo()
-67 Ops.CAST dtypes.f32 [66] dtypes.f32
-68 Ops.BITCAST dtypes.u32 [67] dtypes.u32
-69 Ops.CALL dtypes.u16 [36, 68] CallInfo()
-70 Ops.CALL dtypes.f32 [37, 69] CallInfo()
-71 Ops.CAST dtypes.f32 [70] dtypes.f32
-72 Ops.BITCAST dtypes.u32 [71] dtypes.u32
-73 Ops.CALL dtypes.u16 [36, 72] CallInfo()
-74 Ops.STORE dtypes.void [63, 73]
-75 Ops.INDEX dtypes.u16 [32, 23]
-76 Ops.INDEX dtypes.u16 [39, 23]
-77 Ops.LOAD dtypes.u16 [76]
-78 Ops.CALL dtypes.f32 [38, 77] CallInfo()
-79 Ops.CAST dtypes.f32 [78] dtypes.f32
-80 Ops.BITCAST dtypes.u32 [79] dtypes.u32
-81 Ops.CALL dtypes.u16 [36, 80] CallInfo()
-82 Ops.CALL dtypes.f32 [37, 81] CallInfo()
-83 Ops.CAST dtypes.f32 [82] dtypes.f32
-84 Ops.BITCAST dtypes.u32 [83] dtypes.u32
-85 Ops.CALL dtypes.u16 [36, 84] CallInfo()
-86 Ops.STORE dtypes.void [75, 85]
-87 Ops.AFTER dtypes.void [0, 50, 62, 74, 86]
-88 Ops.AFTER dtypes.void [0, 87]
-89 Ops.END dtypes.void [88, 5]
-90 Ops.SINK dtypes.void [89] KernelInfo(name="E_4_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), optimized=True)
-91 Ops.SINK dtypes.void [31, 90]
+36 Ops.PARAM dtypes.u16 [0] ParamArg(slot=-1, dtype=dtypes.u16)
+37 Ops.NATIVE dtypes.u16 [36] NativeInfo(code="f2f f32 f16 True", fmt=True)
+38 Ops.PARAM dtypes.f32 [0] ParamArg(slot=-1, dtype=dtypes.f32)
+39 Ops.NATIVE dtypes.f32 [38] NativeInfo(code="f2f f16 f32 True", fmt=True)
+40 Ops.NATIVE dtypes.f32 [38] NativeInfo(code="f2f bf16 f32 True", fmt=True)
+41 Ops.PARAM dtypes.u16 [1] ParamArg(slot=1, dtype=dtypes.u16)
+42 Ops.INDEX dtypes.u16 [41, 7]
+43 Ops.LOAD dtypes.u16 [42]
+44 Ops.CALL dtypes.f32 [40, 43] CallInfo()
+45 Ops.CAST dtypes.f32 [44] dtypes.f32
+46 Ops.BITCAST dtypes.u32 [45] dtypes.u32
+47 Ops.CALL dtypes.u16 [37, 46] CallInfo()
+48 Ops.CALL dtypes.f32 [39, 47] CallInfo()
+49 Ops.CAST dtypes.f32 [48] dtypes.f32
+50 Ops.BITCAST dtypes.u32 [49] dtypes.u32
+51 Ops.CALL dtypes.u16 [37, 50] CallInfo()
+52 Ops.STORE dtypes.void [35, 51]
+53 Ops.INDEX dtypes.u16 [32, 14]
+54 Ops.INDEX dtypes.u16 [41, 14]
+55 Ops.LOAD dtypes.u16 [54]
+56 Ops.CALL dtypes.f32 [40, 55] CallInfo()
+57 Ops.CAST dtypes.f32 [56] dtypes.f32
+58 Ops.BITCAST dtypes.u32 [57] dtypes.u32
+59 Ops.CALL dtypes.u16 [37, 58] CallInfo()
+60 Ops.CALL dtypes.f32 [39, 59] CallInfo()
+61 Ops.CAST dtypes.f32 [60] dtypes.f32
+62 Ops.BITCAST dtypes.u32 [61] dtypes.u32
+63 Ops.CALL dtypes.u16 [37, 62] CallInfo()
+64 Ops.STORE dtypes.void [53, 63]
+65 Ops.INDEX dtypes.u16 [32, 18]
+66 Ops.INDEX dtypes.u16 [41, 18]
+67 Ops.LOAD dtypes.u16 [66]
+68 Ops.CALL dtypes.f32 [40, 67] CallInfo()
+69 Ops.CAST dtypes.f32 [68] dtypes.f32
+70 Ops.BITCAST dtypes.u32 [69] dtypes.u32
+71 Ops.CALL dtypes.u16 [37, 70] CallInfo()
+72 Ops.CALL dtypes.f32 [39, 71] CallInfo()
+73 Ops.CAST dtypes.f32 [72] dtypes.f32
+74 Ops.BITCAST dtypes.u32 [73] dtypes.u32
+75 Ops.CALL dtypes.u16 [37, 74] CallInfo()
+76 Ops.STORE dtypes.void [65, 75]
+77 Ops.INDEX dtypes.u16 [32, 23]
+78 Ops.INDEX dtypes.u16 [41, 23]
+79 Ops.LOAD dtypes.u16 [78]
+80 Ops.CALL dtypes.f32 [40, 79] CallInfo()
+81 Ops.CAST dtypes.f32 [80] dtypes.f32
+82 Ops.BITCAST dtypes.u32 [81] dtypes.u32
+83 Ops.CALL dtypes.u16 [37, 82] CallInfo()
+84 Ops.CALL dtypes.f32 [39, 83] CallInfo()
+85 Ops.CAST dtypes.f32 [84] dtypes.f32
+86 Ops.BITCAST dtypes.u32 [85] dtypes.u32
+87 Ops.CALL dtypes.u16 [37, 86] CallInfo()
+88 Ops.STORE dtypes.void [77, 87]
+89 Ops.AFTER dtypes.void [0, 52, 64, 76, 88]
+90 Ops.AFTER dtypes.void [0, 89]
+91 Ops.END dtypes.void [90, 5]
+92 Ops.SINK dtypes.void [91] KernelInfo(name="E_4_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), optimized=True)
+93 Ops.SINK dtypes.void [31, 92]
 

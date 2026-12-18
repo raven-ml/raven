@@ -1,4 +1,5 @@
 # tinygrad c22edff14c79310a9b2df62a78819cf77c8289fa
+# tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/decomp/decomp_dtype
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/decomp/decomp_op
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/decomp/transcendental
 # tinygrad 57f9e9e89cd0c5cdc0301bee5eb4465b2f022c61 codegen/gpudims
@@ -751,6 +752,8 @@ codegen/decomp/decomp_dtype/i64_bitcast.golden
 codegen/decomp/decomp_dtype/i64_div.golden
 codegen/decomp/decomp_dtype/i64_eq.golden
 codegen/decomp/decomp_dtype/i64_from_bool.golden
+codegen/decomp/decomp_dtype/i64_from_float.golden
+codegen/decomp/decomp_dtype/i64_from_half.golden
 codegen/decomp/decomp_dtype/i64_from_int.golden
 codegen/decomp/decomp_dtype/i64_from_uint.golden
 codegen/decomp/decomp_dtype/i64_lt.golden
@@ -764,6 +767,8 @@ codegen/decomp/decomp_dtype/i64_shr.golden
 codegen/decomp/decomp_dtype/i64_sub.golden
 codegen/decomp/decomp_dtype/i64_sum.golden
 codegen/decomp/decomp_dtype/i64_to_char.golden
+codegen/decomp/decomp_dtype/i64_to_double.golden
+codegen/decomp/decomp_dtype/i64_to_float.golden
 codegen/decomp/decomp_dtype/i64_where.golden
 codegen/decomp/decomp_dtype/i64_xor.golden
 codegen/decomp/decomp_dtype/u64_add.golden
@@ -772,6 +777,8 @@ codegen/decomp/decomp_dtype/u64_and_or.golden
 codegen/decomp/decomp_dtype/u64_bitcast.golden
 codegen/decomp/decomp_dtype/u64_eq.golden
 codegen/decomp/decomp_dtype/u64_from_bool.golden
+codegen/decomp/decomp_dtype/u64_from_float.golden
+codegen/decomp/decomp_dtype/u64_from_half.golden
 codegen/decomp/decomp_dtype/u64_from_int.golden
 codegen/decomp/decomp_dtype/u64_from_uint.golden
 codegen/decomp/decomp_dtype/u64_lt.golden
@@ -786,6 +793,8 @@ codegen/decomp/decomp_dtype/u64_shr.golden
 codegen/decomp/decomp_dtype/u64_sub.golden
 codegen/decomp/decomp_dtype/u64_sum.golden
 codegen/decomp/decomp_dtype/u64_to_char.golden
+codegen/decomp/decomp_dtype/u64_to_double.golden
+codegen/decomp/decomp_dtype/u64_to_float.golden
 codegen/decomp/decomp_dtype/u64_where.golden
 codegen/decomp/decomp_dtype/u64_xor.golden
 codegen/decomp/decomp_dtype/ulong_named_alone.golden

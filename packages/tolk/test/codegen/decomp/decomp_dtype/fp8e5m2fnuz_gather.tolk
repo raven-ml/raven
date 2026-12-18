@@ -1,4 +1,4 @@
-# tolk D27 golden=93dfdeb4bf1b359c5258ea0c56fa44c1
+# tolk D27 golden=85ddc2629647ab56011818147eca2c92
 0 Ops.CONST dtypes.weakint [] 4
 1 Ops.PARAM dtypes.fp8e5m2fnuz [0] ParamArg(slot=0, dtype=dtypes.fp8e5m2fnuz)
 2 Ops.CONST dtypes.weakint [] 0

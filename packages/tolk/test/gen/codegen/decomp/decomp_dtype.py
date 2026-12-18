@@ -14,10 +14,9 @@ The conversions of a narrow float are IEEE conversions in tolk, so for the
 narrow floats the pass runs with `f2f` held opaque: each is a call of code
 in the target's language, of the type `f2f` returns, on its operand, whose
 code names it and its arguments, `f2f <from> <to> <sat>`. Everything else in the graph
-is tinygrad's. A cast to a narrow float from a type more precise than a float32
-narrows its operand otherwise in tolk, so does a cast of an emulated 64-bit
-integer to a float32 or narrower, and a cast of a float to an emulated 64-bit
-integer splits it otherwise, so no golden holds one. """
+is tinygrad's. A cast to a narrow float from a type more precise than a float32,
+an emulated 64-bit integer among them, narrows its operand otherwise in tolk, so
+no golden holds one. """
 
 from dataclasses import replace
 
@@ -56,7 +55,7 @@ def emulate(kernel, renderer, floats):
     f2f = decomp.f2f
     if floats: decomp.f2f = opaque_f2f
     try:
-        return graph_rewrite(kernel, decomp.pm_dtype_decomps + pm_commit_weak, ctx=decomp.DTypeDecompCtx(renderer))
+        return graph_rewrite(kernel, decomp.pm_dtype_decomps + pm_commit_weak, ctx=renderer)
     finally:
         decomp.f2f = f2f
 
@@ -166,6 +165,12 @@ def long_kernels(dt):
         "from_uint": lambda: empty(8, dtypes.uint32).cast(dt),
         "from_bool": lambda: empty(8, dtypes.bool).cast(dt),
         "to_char": lambda: empty(8, dt).cast(dtypes.int8),
+        # casts from and to floats: a float32 and a half, which widens first,
+        # split into words; a long rounds to a float32 or a double once
+        "from_float": lambda: empty(8, dtypes.float).cast(dt),
+        "from_half": lambda: empty(8, dtypes.half).cast(dt),
+        "to_float": lambda: empty(8, dt).cast(dtypes.float),
+        "to_double": lambda: empty(8, dt).cast(dtypes.double),
         "bitcast": lambda: empty(8, dt).bitcast(dtypes.ulong if dt is dtypes.long else dtypes.long),
     }
 

@@ -480,6 +480,13 @@ val takes_core : t -> Tc.t -> bool
     always, but for a float32 core on CUDA or NV, which rounds its inputs to
     TF32 and is taken only under {!Setting.allow_tf32}. *)
 
+val emulated : unit -> Dtype.t list
+(** [emulated ()] is the data types the setting {!Setting.emulated_dtypes}
+    names, read at the call.
+
+    Raises [Invalid_argument] if the setting names no data type
+    ({!Dtype.of_string}). *)
+
 val supported_dtypes : t -> Dtype.t list
 (** [supported_dtypes r] is the data types of {!Dtype.all}, in order, that [r]
     has natively, without {!Dtype.Float64} if {!Dtype.Int64} is emulated

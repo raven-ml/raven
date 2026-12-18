@@ -6,76 +6,92 @@
 5 Ops.RANGE dtypes.i32 [4] (AxisType.WEAK, 0)
 6 Ops.SHL dtypes.i32 [5, 3]
 7 Ops.INDEX dtypes.u64 [2, 6]
-8 Ops.PARAM dtypes.bool [1] ParamArg(slot=1, dtype=dtypes.bool)
-9 Ops.INDEX dtypes.bool [8, 6]
-10 Ops.LOAD dtypes.bool [9]
-11 Ops.CAST dtypes.u64 [10] dtypes.u64
-12 Ops.STORE dtypes.void [7, 11]
-13 Ops.CONST dtypes.weakint [] 1
-14 Ops.ADD dtypes.i32 [6, 13]
-15 Ops.INDEX dtypes.u64 [2, 14]
-16 Ops.INDEX dtypes.bool [8, 14]
-17 Ops.LOAD dtypes.bool [16]
-18 Ops.CAST dtypes.u64 [17] dtypes.u64
-19 Ops.STORE dtypes.void [15, 18]
-20 Ops.ADD dtypes.i32 [6, 3]
-21 Ops.INDEX dtypes.u64 [2, 20]
-22 Ops.INDEX dtypes.bool [8, 20]
-23 Ops.LOAD dtypes.bool [22]
-24 Ops.CAST dtypes.u64 [23] dtypes.u64
-25 Ops.STORE dtypes.void [21, 24]
-26 Ops.CONST dtypes.weakint [] 3
-27 Ops.ADD dtypes.i32 [6, 26]
-28 Ops.INDEX dtypes.u64 [2, 27]
-29 Ops.INDEX dtypes.bool [8, 27]
-30 Ops.LOAD dtypes.bool [29]
-31 Ops.CAST dtypes.u64 [30] dtypes.u64
-32 Ops.STORE dtypes.void [28, 31]
-33 Ops.AFTER dtypes.void [0, 12, 19, 25, 32]
-34 Ops.END dtypes.void [33, 5]
-35 Ops.SINK dtypes.void [34] KernelInfo(name="E_2_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), optimized=True)
-36 Ops.CONST dtypes.weakint [] 16
-37 Ops.PARAM dtypes.u32 [36] ParamArg(slot=0, dtype=dtypes.u32)
-38 Ops.MUL dtypes.i32 [6, 3]
-39 Ops.CONST dtypes.weakint [] 0
-40 Ops.ADD dtypes.i32 [38, 39]
-41 Ops.INDEX dtypes.u32 [37, 40]
-42 Ops.CAST dtypes.u32 [10] dtypes.u32
-43 Ops.STORE dtypes.void [41, 42]
-44 Ops.ADD dtypes.i32 [38, 13]
-45 Ops.INDEX dtypes.u32 [37, 44]
-46 Ops.CAST dtypes.u32 [39] dtypes.u32
-47 Ops.STORE dtypes.void [45, 46]
-48 Ops.AFTER dtypes.void [0, 43, 47]
-49 Ops.MUL dtypes.i32 [14, 3]
-50 Ops.ADD dtypes.i32 [49, 39]
-51 Ops.INDEX dtypes.u32 [37, 50]
-52 Ops.CAST dtypes.u32 [17] dtypes.u32
-53 Ops.STORE dtypes.void [51, 52]
-54 Ops.ADD dtypes.i32 [49, 13]
-55 Ops.INDEX dtypes.u32 [37, 54]
-56 Ops.STORE dtypes.void [55, 46]
-57 Ops.AFTER dtypes.void [0, 53, 56]
-58 Ops.MUL dtypes.i32 [20, 3]
-59 Ops.ADD dtypes.i32 [58, 39]
-60 Ops.INDEX dtypes.u32 [37, 59]
-61 Ops.CAST dtypes.u32 [23] dtypes.u32
-62 Ops.STORE dtypes.void [60, 61]
-63 Ops.ADD dtypes.i32 [58, 13]
-64 Ops.INDEX dtypes.u32 [37, 63]
-65 Ops.STORE dtypes.void [64, 46]
-66 Ops.AFTER dtypes.void [0, 62, 65]
-67 Ops.MUL dtypes.i32 [27, 3]
-68 Ops.ADD dtypes.i32 [67, 39]
-69 Ops.INDEX dtypes.u32 [37, 68]
-70 Ops.CAST dtypes.u32 [30] dtypes.u32
-71 Ops.STORE dtypes.void [69, 70]
-72 Ops.ADD dtypes.i32 [67, 13]
-73 Ops.INDEX dtypes.u32 [37, 72]
-74 Ops.STORE dtypes.void [73, 46]
-75 Ops.AFTER dtypes.void [0, 71, 74]
-76 Ops.AFTER dtypes.void [0, 48, 57, 66, 75]
-77 Ops.END dtypes.void [76, 5]
-78 Ops.SINK dtypes.void [77] KernelInfo(name="E_2_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), optimized=True)
-79 Ops.SINK dtypes.void [35, 78]
+8 Ops.PARAM dtypes.u8 [1] ParamArg(slot=1, dtype=dtypes.u8)
+9 Ops.INDEX dtypes.u8 [8, 6]
+10 Ops.LOAD dtypes.u8 [9]
+11 Ops.CONST dtypes.weakint [] 0
+12 Ops.CMPNE dtypes.bool [10, 11]
+13 Ops.CAST dtypes.u64 [12] dtypes.u64
+14 Ops.STORE dtypes.void [7, 13]
+15 Ops.CONST dtypes.weakint [] 1
+16 Ops.ADD dtypes.i32 [6, 15]
+17 Ops.INDEX dtypes.u64 [2, 16]
+18 Ops.INDEX dtypes.u8 [8, 16]
+19 Ops.LOAD dtypes.u8 [18]
+20 Ops.CMPNE dtypes.bool [19, 11]
+21 Ops.CAST dtypes.u64 [20] dtypes.u64
+22 Ops.STORE dtypes.void [17, 21]
+23 Ops.ADD dtypes.i32 [6, 3]
+24 Ops.INDEX dtypes.u64 [2, 23]
+25 Ops.INDEX dtypes.u8 [8, 23]
+26 Ops.LOAD dtypes.u8 [25]
+27 Ops.CMPNE dtypes.bool [26, 11]
+28 Ops.CAST dtypes.u64 [27] dtypes.u64
+29 Ops.STORE dtypes.void [24, 28]
+30 Ops.CONST dtypes.weakint [] 3
+31 Ops.ADD dtypes.i32 [6, 30]
+32 Ops.INDEX dtypes.u64 [2, 31]
+33 Ops.INDEX dtypes.u8 [8, 31]
+34 Ops.LOAD dtypes.u8 [33]
+35 Ops.CMPNE dtypes.bool [34, 11]
+36 Ops.CAST dtypes.u64 [35] dtypes.u64
+37 Ops.STORE dtypes.void [32, 36]
+38 Ops.AFTER dtypes.void [0, 14, 22, 29, 37]
+39 Ops.END dtypes.void [38, 5]
+40 Ops.SINK dtypes.void [39] KernelInfo(name="E_2_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), optimized=True)
+41 Ops.CONST dtypes.weakint [] 16
+42 Ops.PARAM dtypes.u32 [41] ParamArg(slot=0, dtype=dtypes.u32)
+43 Ops.MUL dtypes.i32 [6, 3]
+44 Ops.ADD dtypes.i32 [43, 11]
+45 Ops.INDEX dtypes.u32 [42, 44]
+46 Ops.CAST dtypes.u32 [12] dtypes.u32
+47 Ops.CAST dtypes.u32 [11] dtypes.u32
+48 Ops.STACK dtypes.u32 [46, 47]
+49 Ops.INDEX dtypes.u32 [48, 11]
+50 Ops.STORE dtypes.void [45, 49]
+51 Ops.ADD dtypes.i32 [43, 15]
+52 Ops.INDEX dtypes.u32 [42, 51]
+53 Ops.INDEX dtypes.u32 [48, 15]
+54 Ops.STORE dtypes.void [52, 53]
+55 Ops.AFTER dtypes.void [0, 50, 54]
+56 Ops.MUL dtypes.i32 [16, 3]
+57 Ops.ADD dtypes.i32 [56, 11]
+58 Ops.INDEX dtypes.u32 [42, 57]
+59 Ops.CAST dtypes.u32 [20] dtypes.u32
+60 Ops.STACK dtypes.u32 [59, 47]
+61 Ops.INDEX dtypes.u32 [60, 11]
+62 Ops.STORE dtypes.void [58, 61]
+63 Ops.ADD dtypes.i32 [56, 15]
+64 Ops.INDEX dtypes.u32 [42, 63]
+65 Ops.INDEX dtypes.u32 [60, 15]
+66 Ops.STORE dtypes.void [64, 65]
+67 Ops.AFTER dtypes.void [0, 62, 66]
+68 Ops.MUL dtypes.i32 [23, 3]
+69 Ops.ADD dtypes.i32 [68, 11]
+70 Ops.INDEX dtypes.u32 [42, 69]
+71 Ops.CAST dtypes.u32 [27] dtypes.u32
+72 Ops.STACK dtypes.u32 [71, 47]
+73 Ops.INDEX dtypes.u32 [72, 11]
+74 Ops.STORE dtypes.void [70, 73]
+75 Ops.ADD dtypes.i32 [68, 15]
+76 Ops.INDEX dtypes.u32 [42, 75]
+77 Ops.INDEX dtypes.u32 [72, 15]
+78 Ops.STORE dtypes.void [76, 77]
+79 Ops.AFTER dtypes.void [0, 74, 78]
+80 Ops.MUL dtypes.i32 [31, 3]
+81 Ops.ADD dtypes.i32 [80, 11]
+82 Ops.INDEX dtypes.u32 [42, 81]
+83 Ops.CAST dtypes.u32 [35] dtypes.u32
+84 Ops.STACK dtypes.u32 [83, 47]
+85 Ops.INDEX dtypes.u32 [84, 11]
+86 Ops.STORE dtypes.void [82, 85]
+87 Ops.ADD dtypes.i32 [80, 15]
+88 Ops.INDEX dtypes.u32 [42, 87]
+89 Ops.INDEX dtypes.u32 [84, 15]
+90 Ops.STORE dtypes.void [88, 89]
+91 Ops.AFTER dtypes.void [0, 86, 90]
+92 Ops.AFTER dtypes.void [0, 55, 67, 79, 91]
+93 Ops.END dtypes.void [92, 5]
+94 Ops.SINK dtypes.void [93] KernelInfo(name="E_2_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), optimized=True)
+95 Ops.SINK dtypes.void [40, 94]
 

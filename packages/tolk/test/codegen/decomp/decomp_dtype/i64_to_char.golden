@@ -41,32 +41,52 @@
 40 Ops.ADD dtypes.i32 [38, 39]
 41 Ops.INDEX dtypes.i32 [37, 40]
 42 Ops.LOAD dtypes.i32 [41]
-43 Ops.BITCAST dtypes.u32 [42] dtypes.u32
-44 Ops.CAST dtypes.i8 [43] dtypes.i8
-45 Ops.STORE dtypes.void [7, 44]
-46 Ops.MUL dtypes.i32 [14, 3]
-47 Ops.ADD dtypes.i32 [46, 39]
-48 Ops.INDEX dtypes.i32 [37, 47]
-49 Ops.LOAD dtypes.i32 [48]
-50 Ops.BITCAST dtypes.u32 [49] dtypes.u32
-51 Ops.CAST dtypes.i8 [50] dtypes.i8
-52 Ops.STORE dtypes.void [15, 51]
-53 Ops.MUL dtypes.i32 [20, 3]
-54 Ops.ADD dtypes.i32 [53, 39]
-55 Ops.INDEX dtypes.i32 [37, 54]
-56 Ops.LOAD dtypes.i32 [55]
-57 Ops.BITCAST dtypes.u32 [56] dtypes.u32
-58 Ops.CAST dtypes.i8 [57] dtypes.i8
-59 Ops.STORE dtypes.void [21, 58]
-60 Ops.MUL dtypes.i32 [27, 3]
-61 Ops.ADD dtypes.i32 [60, 39]
-62 Ops.INDEX dtypes.i32 [37, 61]
-63 Ops.LOAD dtypes.i32 [62]
-64 Ops.BITCAST dtypes.u32 [63] dtypes.u32
-65 Ops.CAST dtypes.i8 [64] dtypes.i8
-66 Ops.STORE dtypes.void [28, 65]
-67 Ops.AFTER dtypes.void [0, 45, 52, 59, 66]
-68 Ops.END dtypes.void [67, 5]
-69 Ops.SINK dtypes.void [68] KernelInfo(name="E_2_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), optimized=True)
-70 Ops.SINK dtypes.void [35, 69]
+43 Ops.ADD dtypes.i32 [38, 13]
+44 Ops.INDEX dtypes.i32 [37, 43]
+45 Ops.LOAD dtypes.i32 [44]
+46 Ops.STACK dtypes.i32 [42, 45]
+47 Ops.INDEX dtypes.i32 [46, 39]
+48 Ops.BITCAST dtypes.u32 [47] dtypes.u32
+49 Ops.CAST dtypes.i8 [48] dtypes.i8
+50 Ops.STORE dtypes.void [7, 49]
+51 Ops.MUL dtypes.i32 [14, 3]
+52 Ops.ADD dtypes.i32 [51, 39]
+53 Ops.INDEX dtypes.i32 [37, 52]
+54 Ops.LOAD dtypes.i32 [53]
+55 Ops.ADD dtypes.i32 [51, 13]
+56 Ops.INDEX dtypes.i32 [37, 55]
+57 Ops.LOAD dtypes.i32 [56]
+58 Ops.STACK dtypes.i32 [54, 57]
+59 Ops.INDEX dtypes.i32 [58, 39]
+60 Ops.BITCAST dtypes.u32 [59] dtypes.u32
+61 Ops.CAST dtypes.i8 [60] dtypes.i8
+62 Ops.STORE dtypes.void [15, 61]
+63 Ops.MUL dtypes.i32 [20, 3]
+64 Ops.ADD dtypes.i32 [63, 39]
+65 Ops.INDEX dtypes.i32 [37, 64]
+66 Ops.LOAD dtypes.i32 [65]
+67 Ops.ADD dtypes.i32 [63, 13]
+68 Ops.INDEX dtypes.i32 [37, 67]
+69 Ops.LOAD dtypes.i32 [68]
+70 Ops.STACK dtypes.i32 [66, 69]
+71 Ops.INDEX dtypes.i32 [70, 39]
+72 Ops.BITCAST dtypes.u32 [71] dtypes.u32
+73 Ops.CAST dtypes.i8 [72] dtypes.i8
+74 Ops.STORE dtypes.void [21, 73]
+75 Ops.MUL dtypes.i32 [27, 3]
+76 Ops.ADD dtypes.i32 [75, 39]
+77 Ops.INDEX dtypes.i32 [37, 76]
+78 Ops.LOAD dtypes.i32 [77]
+79 Ops.ADD dtypes.i32 [75, 13]
+80 Ops.INDEX dtypes.i32 [37, 79]
+81 Ops.LOAD dtypes.i32 [80]
+82 Ops.STACK dtypes.i32 [78, 81]
+83 Ops.INDEX dtypes.i32 [82, 39]
+84 Ops.BITCAST dtypes.u32 [83] dtypes.u32
+85 Ops.CAST dtypes.i8 [84] dtypes.i8
+86 Ops.STORE dtypes.void [28, 85]
+87 Ops.AFTER dtypes.void [0, 50, 62, 74, 86]
+88 Ops.END dtypes.void [87, 5]
+89 Ops.SINK dtypes.void [88] KernelInfo(name="E_2_4", applied_opts=(Opt(op=OptOps.SPLIT, axis=0, arg=(4, AxisType.UPCAST)),), optimized=True)
+90 Ops.SINK dtypes.void [35, 89]
 

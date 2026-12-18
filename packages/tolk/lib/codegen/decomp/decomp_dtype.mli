@@ -25,8 +25,8 @@
       integer writes them.
 
     The conversions are IEEE's: one rounding, to nearest with ties to even,
-    gradual underflow, and infinities and NaNs kept where the format has them;
-    a value past the greatest finite one converts as {!f2f} states.
+    gradual underflow, and infinities and NaNs kept where the format has them; a
+    value past the greatest finite one converts as {!f2f} states.
 
     A type is emulated when the target does not support it
     ({!Renderer.supported_dtypes}) or the setting {!Setting.emulated_dtypes}
@@ -42,12 +42,12 @@ val f2f : ?sat:bool -> Ops.t -> Dtype.t -> Dtype.t -> Ops.t
       included;
     - narrowing from {!Dtype.Float32}, it is the bits, as the unsigned integer
       of [to_]'s width, of the value [v] encodes rounded to [to_]'s precision,
-      to nearest with ties to even, into a subnormal below [to_]'s least
-      normal. A value that rounds past [to_]'s greatest finite value, and an
-      infinity, is the infinity of a format that has one. A format without
-      one holds it as its NaN, unless [sat]: then it is the greatest finite
-      value of the same sign, in {!Dtype.Fp8e4m3} for an infinity too, and in
-      an [fnuz] format for a finite value only, an infinity staying its NaN.
+      to nearest with ties to even, into a subnormal below [to_]'s least normal.
+      A value that rounds past [to_]'s greatest finite value, and an infinity,
+      is the infinity of a format that has one. A format without one holds it as
+      its NaN, unless [sat]: then it is the greatest finite value of the same
+      sign, in {!Dtype.Fp8e4m3} for an infinity too, and in an [fnuz] format for
+      a finite value only, an infinity staying its NaN.
 
     A NaN stays a NaN, and a quiet one stays quiet; a NaN narrows to the NaN of
     its sign where the format has two; an [fnuz] format has one NaN, and no
@@ -65,18 +65,17 @@ val exact : Ops.t -> Dtype.t -> bool
     Raises [Invalid_argument] unless [dt] is a float. *)
 
 val narrow : Ops.t -> Dtype.t -> Ops.t
-(** [narrow x dt] is [x] cast to [dt], but where [x] is more precise than
-    [dt]: a {!Dtype.Float32} from a {!Dtype.Float64} or an integer of 32 or
-    64 bits whose bounds ({!Ops.vmin}, {!Ops.vmax}) do not lie within
-    [2{^24}], or a {!Dtype.Float64} from an integer of 64 bits whose bounds do
-    not lie within [2{^53}]. Then it is [x] rounded to odd, towards zero with
-    the last bit set if bits were dropped, so that a float of at least two bits
-    less precision rounded to nearest from it is [x] rounded to nearest once:
-    a narrow float from a float32, a float32 from a double.
+(** [narrow x dt] is [x] cast to [dt], but where [x] is more precise than [dt]:
+    a {!Dtype.Float32} from a {!Dtype.Float64} or an integer of 32 or 64 bits
+    whose bounds ({!Ops.vmin}, {!Ops.vmax}) do not lie within [2{^24}], or a
+    {!Dtype.Float64} from an integer of 64 bits whose bounds do not lie within
+    [2{^53}]. Then it is [x] rounded to odd, towards zero with the last bit set
+    if bits were dropped, so that a float of at least two bits less precision
+    rounded to nearest from it is [x] rounded to nearest once: a narrow float
+    from a float32, a float32 from a double.
 
     It needs only that the target's conversion to [dt] lands on one of the two
-    values of [dt] around [x], as C11 6.3.1.4p2 and 6.3.1.5p1 promise; not
-    that it rounds to nearest. *)
+    values of [dt] around [x], as C11 6.3.1.4p2 and 6.3.1.5p1 promise. *)
 
 (** {1:passes Passes} *)
 
@@ -84,30 +83,24 @@ val computes : Renderer.t -> Dtype.t list
 (** [computes r] is the data types of {!Dtype.all}, in order, that [r]'s target
     computes: those it supports ({!Renderer.supported_dtypes}), and those
     {!pm_dtype_decomps} emulates where it lacks them, the 8-bit floats,
-    {!Dtype.Bfloat16}, {!Dtype.Float16}, {!Dtype.Int64} and
-    {!Dtype.Uint64}. *)
+    {!Dtype.Bfloat16}, {!Dtype.Float16}, {!Dtype.Int64} and {!Dtype.Uint64}. *)
 
 val emulates : Renderer.t -> Dtype.t -> bool
 (** [emulates r dt] is [true] iff code generation for [r]'s target emulates
-    [dt]: [r] does not support it ({!Renderer.supported_dtypes}) or the setting
-    {!Setting.emulated_dtypes} names it, an unsigned 64-bit integer as the
-    signed one that emulates it. The setting is read at [emulates r]. *)
+    [dt]: [dt] is a narrow float or a 64-bit integer, and [r] does not support
+    it ({!Renderer.supported_dtypes}) or the setting {!Setting.emulated_dtypes}
+    names it, an unsigned 64-bit integer as the signed one that emulates it. The
+    setting is read at [emulates r].
 
-type ctx
-(** The type for the context of {!pm_dtype_decomps}: the types a kernel uses
-    that may need emulation, and the target's renderer. *)
+    Raises [Invalid_argument] if the setting names no data type. *)
 
-val ctx : Renderer.t -> ctx
-(** [ctx r] is the context for emulating on [r]'s target, with no type found
-    yet. *)
-
-val pm_dtype_decomps : (ctx, Ops.t) Ops.Pattern_matcher.t
-(** [pm_dtype_decomps] notes the narrow floats and 64-bit integers a kernel
-    uses, and at the kernel's {!Op.Sink} rewrites it to emulate those that the
-    target lacks, in the promotion order of their types ({!Dtype.compare}).
-    Unsigned 64-bit integers are emulated with signed ones. The emulation
-    converts no float to an integer type that cannot hold it, which C leaves
-    undefined.
+val pm_dtype_decomps : (Renderer.t, Ops.t) Ops.Pattern_matcher.t
+(** [pm_dtype_decomps] rewrites a kernel's {!Op.Sink}, given the target's
+    renderer, to emulate the narrow floats and 64-bit integers the kernel uses
+    and the target lacks ({!emulates}), in the promotion order of their types
+    ({!Dtype.compare}). Unsigned 64-bit integers are emulated with signed ones.
+    Where a float's cast to a 64-bit integer is defined, its emulation converts
+    no float to an integer type that cannot hold it, which C leaves undefined.
 
     Raises [Invalid_argument] if a 64-bit integer variable must be emulated, or
     if {!Setting.emulated_dtypes} names no data type. *)

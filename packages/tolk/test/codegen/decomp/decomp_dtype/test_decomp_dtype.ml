@@ -22,8 +22,7 @@ let told names f = Setting.context [ B (Setting.emulated_dtypes, names) ] f
 (* [emulate on kernel] is [kernel] rewritten for the target [on] by the pass as
    code generation runs it, with the weak constants of its rules committed. *)
 let emulate on kernel =
-  Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:(Decomp_dtype.ctx on)
-    kernel
+  Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:on kernel
     (After_sources
        (PM.append Decomp_dtype.pm_dtype_decomps
           (PM.with_ctx Uop_weak.pm_commit_weak)))
@@ -265,9 +264,9 @@ let overflow ~sat dt s =
   | _ -> encode dt (`Float (infinity_of s))
 
 (* [overflows_at_the_edge ~sat dt] checks that narrowing keeps [dt]'s greatest
-   value and the float32 below the edge, and gives the code of [overflow]
-   above the edge. The edge is a tie, which rounds to the even code: the
-   greatest one if it is even, as e4m3's is. *)
+   value and the float32 below the edge, and gives the code of [overflow] above
+   the edge. The edge is a tie, which rounds to the even code: the greatest one
+   if it is even, as e4m3's is. *)
 let overflows_at_the_edge ~sat dt =
   List.iter
     (fun s ->
@@ -350,7 +349,8 @@ let f2f =
       cases
         "without saturation, an 8-bit float overflows to its infinity or NaN"
         ~id:alias Dtype.fp8s (fun dt ->
-          equal hex (overflow ~sat:false dt 1.)
+          equal hex
+            (overflow ~sat:false dt 1.)
             (as_int (at_code (narrowing ~sat:false dt) (bits 1e10))));
       cases
         "a float with infinities is an infinity from its greatest value plus \
@@ -648,8 +648,9 @@ let emulates_group =
   group "emulates"
     [
       cases
-        "a type is emulated where the target lacks it or the setting names it, \
-         an unsigned 64-bit integer as the signed one"
+        "a narrow float or a 64-bit integer is emulated where the target lacks \
+         it or the setting names it, an unsigned 64-bit integer as the signed \
+         one"
         ~id:(fun (lacks, named, dt, _) ->
           Printf.sprintf "lacking %s, named [%s]: %s" (names lacks)
             (String.concat "," named) (alias dt))
@@ -664,6 +665,8 @@ let emulates_group =
             ([], [ "long" ], Uint64, true);
             ([], [ "ulong" ], Uint64, false);
             ([ Uint64 ], [], Uint64, false);
+            ([ Float64 ], [], Float64, false);
+            ([], [ "float" ], Float32, false);
           ]
         (fun (lacks, named, dt, want) ->
           equal bool want
@@ -785,12 +788,12 @@ let near_a_tie dt x =
   let lo, hi = if r < x then (r, above r) else (below r, r) in
   encode dt (`Float lo) <> encode dt (`Float hi)
 
-(* A narrow float, a 32 or 64-bit, or narrower, integer type, and a value of it
-   by its bounds, or about an integer tie of the narrow float. *)
-let integer_case =
+(* A narrow float, an integer type of [froms], and a value of it by its bounds,
+   or about an integer tie of the narrow float. *)
+let integer_case_of froms =
   let open Gen in
   let* dt = of_list narrows in
-  let* from = of_list ~pp:Dtype.pp committed in
+  let* from = of_list ~pp:Dtype.pp froms in
   let lo, hi = int_bounds from in
   let* c = int_range 0 (greatest dt - 1) in
   let m = (decode dt c +. decode dt (c + 1)) /. 2. in
@@ -803,6 +806,11 @@ let integer_case =
   let near = if negative then Bigint.neg near else near in
   let+ z = frequency [ (1, integer_of from); (2, constant near) ] in
   (dt, from, Bigint.(max lo (min hi z)))
+
+let integer_case = integer_case_of committed
+
+let pp_integer_case ppf (dt, from, z) =
+  Format.fprintf ppf "%s from %a %a" (alias dt) Dtype.pp from Bigint.pp_print z
 
 let integer_examples dt from =
   let lo, hi = int_bounds from in
@@ -915,11 +923,7 @@ let conversions =
         (List.concat_map
            (fun dt -> List.concat_map (integer_examples dt) committed)
            narrows)
-      (Gen.with_pp
-         (fun ppf (dt, from, z) ->
-           Format.fprintf ppf "%s from %a %a" (alias dt) Dtype.pp from
-             Bigint.pp_print z)
-         integer_case)
+      (Gen.with_pp pp_integer_case integer_case)
       (fun (dt, from, z) ->
         cover (alias dt) true;
         cover (alias from) true;
@@ -1326,7 +1330,8 @@ let ieee_facets =
        0xfe; an fnuz format has the one NaN 0x80. *)
     cases
       "an infinity and an overflow are e5m2's infinity and e4m3's greatest \
-       value; an fnuz format saturates an overflow and makes an infinity its NaN"
+       value; an fnuz format saturates an overflow and makes an infinity its \
+       NaN"
       ~id:(fun (dt, _) -> alias dt)
       Dtype.
         [
@@ -1568,12 +1573,14 @@ let division_covers dt = function
   | _ -> []
 
 (* The floats beyond a 32-bit word's range, which the low word of an emulated
-   cast to a 64-bit integer must not convert to 32 bits directly. *)
+   cast to a 64-bit integer must not convert to 32 bits directly, and the type's
+   greatest power of two. *)
 let wide_floats dt =
-  let xs = [ 0x1p31; 0x1p32 +. 512.; 0x1p40; 0x1p62 ] in
+  let xs = [ 0x1p31; 0x1p32 +. 512.; 0x1p33 +. 0x1p12; 0x1p40; 0x1p62 ] in
   List.map
     (fun x -> `Float x)
-    (if dt = Dtype.Int64 then xs @ List.map Float.neg xs else xs)
+    (if dt = Dtype.Int64 then xs @ List.map Float.neg (0x1p63 :: xs)
+     else xs @ [ 0x1p63; 0x1p63 +. 0x1p40 ])
 
 (* [float32_in dt] draws float32s whose truncation [dt] holds. *)
 let float32_in dt =
@@ -1581,6 +1588,24 @@ let float32_in dt =
   Gen.such_that
     (fun x -> Bigint.to_float lo <= x && x < Bigint.to_float hi)
     (Gen.map (fun x -> round32 x) finite_float)
+
+(* [float16_in dt] draws finite float16s whose truncation [dt] holds. *)
+let float16_in dt =
+  Gen.such_that
+    (fun v ->
+      let x = as_float v in
+      Float.is_finite x && (Dtype.is_unsigned dt = false || x > -1.))
+    (value_of Float16)
+
+(* The greatest float16, a fraction and an odd integer, of both signs where [dt]
+   holds them: a float16 holds no 2^32. *)
+let float16_examples =
+  List.concat_map
+    (fun dt ->
+      let xs = [ 65504.; 1.5; 2047. ] in
+      let xs = if dt = Dtype.Int64 then xs @ List.map Float.neg xs else xs in
+      List.map (fun x -> (dt, [ `Float x ])) xs)
+    longs
 
 (* Shifts by 0, 5, 31, 32 and 62 or 63, across and within the words. *)
 let shift_examples =
@@ -1609,18 +1634,61 @@ let shift_examples =
 let shift_count _ =
   Gen.map (fun n -> `Int (Bigint.of_int n)) (Gen.int_range 0 63)
 
-(* 64-bit integers whose leading word rounds up to a power of two as a float32:
-   a high word of [2^25 - 1], and a low word of [2^31 - 1] under a zero high
-   word. *)
-let leading_word_examples =
+(* [pow2 n] is 2^n. *)
+let pow2 n = Bigint.(shift_left one n)
+
+(* [long_examples zs] is each of [zs] and its negation, for each 64-bit integer
+   type that holds it. *)
+let long_examples zs =
   List.concat_map
     (fun dt ->
-      let zs =
-        Bigint.[ (of_int 0x1ffffff lsl 32) + of_int 12345; of_int 0x7fffffff ]
-      in
-      let zs = if dt = Dtype.Int64 then zs @ List.map Bigint.neg zs else zs in
-      List.map (fun z -> (dt, [ `Int z ])) zs)
+      let lo, hi = int_bounds dt in
+      List.concat_map (fun z -> [ z; Bigint.neg z ]) zs
+      |> List.filter (fun z -> Bigint.(leq lo z && leq z hi))
+      |> List.map (fun z -> (dt, [ `Int z ])))
     longs
+
+(* 64-bit integers about the float32 roundings of an emulated cast: each side of
+   2^47, past which the cast rounds the value shifted right by 16 with a sticky
+   last bit; ties broken by that bit alone, or left to even; values that round
+   up to a power of two; and each type's extremes. *)
+let float32_examples =
+  long_examples
+    Bigint.
+      [
+        pow2 47 - one;
+        pow2 47;
+        pow2 47 + one;
+        pow2 24 + one;
+        pow2 24 + of_int 3;
+        pow2 25 + of_int 3;
+        pow2 60 + pow2 36;
+        pow2 60 + pow2 36 + one;
+        pow2 63 - one;
+        pow2 63;
+        pow2 64 - one;
+        of_string "4505803214028801";
+        of_string "9007199791611905";
+        (of_int 3 lsl 31) + of_int 257;
+        pow2 56 + pow2 32 + one;
+        (of_int 0x1ffffff lsl 32) + of_int 12345;
+      ]
+
+(* 64-bit integers about the double roundings of an emulated cast: past 2^53,
+   ties left to even and ties broken by a bit below them, at the top of each
+   type. *)
+let double_examples =
+  long_examples
+    Bigint.
+      [
+        pow2 53 + one;
+        pow2 53 + of_int 3;
+        pow2 62 + pow2 9;
+        pow2 62 + pow2 9 + one;
+        pow2 63 + pow2 10;
+        pow2 63 + pow2 10 + one;
+        pow2 63 - one;
+      ]
 
 let unary_of dt = Gen.map (fun v -> [ v ]) (value_of dt)
 
@@ -1642,17 +1710,26 @@ let long_ dt = dt
 
    A target without 64-bit integers computes them on two 32-bit words, low first
    (the setting names the type to emulate, as a target lacking it does). A count
-   is a number of bits whatever its words: the count's high word and any count at
-   or past the width count as much as a low word below 32. [shifted] states the
-   value, and a count is read in full, in the operand's type or in Uint32. *)
+   is a number of bits whatever its words: the count's high word and any count
+   at or past the width count as much as a low word below 32. [shifted] states
+   the value, and a count is read in full, in the operand's type or in
+   Uint32. *)
 
 let of_int dt n = Dtype.truncate dt (`Int (Bigint.of_int n))
 
 (* The least and greatest values, their neighbours, and -1 to 2. *)
 let edges dt =
   let near v d = Dtype.truncate dt Dtype.Value.(v + of_int d) in
-  [ Dtype.min dt; near (Dtype.min dt) 1; of_int dt (-1); of_int dt 0;
-    of_int dt 1; of_int dt 2; near (Dtype.max dt) (-1); Dtype.max dt ]
+  [
+    Dtype.min dt;
+    near (Dtype.min dt) 1;
+    of_int dt (-1);
+    of_int dt 0;
+    of_int dt 1;
+    of_int dt 2;
+    near (Dtype.max dt) (-1);
+    Dtype.max dt;
+  ]
 
 (* [shifted dt op x k] is [x] of [dt] shifted by [k] bits, as a count means:
    past the width of [dt] a left shift is 0 and a right shift the sign fill;
@@ -1668,9 +1745,7 @@ let shifted dt op x k : Dtype.value =
 
 (* A power of two and its neighbours. *)
 let around p = Bigint.[ pred p; p; succ p ]
-
 let power n = Bigint.shift_left Bigint.one n
-
 let v_name = "shift_v"
 
 let emulate_long f =
@@ -1685,7 +1760,8 @@ let in_words dt (xs : Dtype.value array) =
             let z = Dtype.Value.to_z x in
             Array.map
               (fun k ->
-                Dtype.truncate (word_of dt) (`Int (Bigint.extract z (32 * k) 32)))
+                Dtype.truncate (word_of dt)
+                  (`Int (Bigint.extract z (32 * k) 32)))
               [| 0; 1 |])
           xs))
 
@@ -1699,8 +1775,8 @@ let of_long_words dt (ws : Dtype.value array) =
 
 let long_lanes = 6
 
-(* Counts at the word boundary and either side of the width, 2^31, 2^32 and 2^63,
-   and the greatest of each count type: every one its type holds. *)
+(* Counts at the word boundary and either side of the width, 2^31, 2^32 and
+   2^63, and the greatest of each count type: every one its type holds. *)
 let long_counts cdt =
   let cap = snd (Dtypes.int_bounds cdt) in
   List.sort_uniq Bigint.compare
@@ -1734,7 +1810,11 @@ let long_shift_kernel dt cdt =
         (Ops.group
            (List.mapi
               (fun j value ->
-                Ops.store (Ops.index (Shape.placeholder ~slot:(j + 2) [ long_lanes ] dt) [ i ]) value)
+                Ops.store
+                  (Ops.index
+                     (Shape.placeholder ~slot:(j + 2) [ long_lanes ] dt)
+                     [ i ])
+                  value)
               values))
         [ i ];
     ]
@@ -1744,7 +1824,8 @@ let long_shift_references dt =
   let each c = List.map (fun o -> (o, c)) Op.[ Shl; Shr ] in
   let two = Bigint.of_int 2 in
   List.concat_map each (long_counts dt)
-  @ List.concat_map each (List.filter (fun c -> Bigint.geq c two) (long_counts dt))
+  @ List.concat_map each
+      (List.filter (fun c -> Bigint.geq c two) (long_counts dt))
 
 let long_shift_program =
   let compiled = Hashtbl.create 8 in
@@ -1766,26 +1847,26 @@ let long_shifts_compute (dt, cdt, xs, ks) =
     (Array.exists (fun k -> Bigint.geq (Dtype.Value.to_z k) w) ks);
   cover "a loaded count below the width"
     (Array.exists (fun k -> Bigint.lt (Dtype.Value.to_z k) w) ks);
-  let counts_buffer =
-    if Dtype.equal cdt Uint32 then ks else in_words cdt ks
-  in
+  let counts_buffer = if Dtype.equal cdt Uint32 then ks else in_words cdt ks in
   let references = long_shift_references dt in
   let out =
-    Run.on ~vars:[ (v_name, 2) ] Rig.host (long_shift_program dt cdt)
+    Run.on
+      ~vars:[ (v_name, 2) ]
+      Rig.host
+      (long_shift_program dt cdt)
       ([ (0, in_words dt xs); (1, counts_buffer) ]
       @ List.init
-          ((List.length references + 2))
+          (List.length references + 2)
           (fun j ->
             ( j + 2,
               Array.make (2 * long_lanes)
                 (Dtype.truncate (word_of dt) (`Int Bigint.zero)) )))
   in
   let check j msg expected =
-    equal ~msg (array value) expected (of_long_words dt (List.assoc (j + 2) out))
+    equal ~msg (array value) expected
+      (of_long_words dt (List.assoc (j + 2) out))
   in
-  let msg o what =
-    Format.asprintf "%a %a by %s" Dtype.pp dt Op.pp o what
-  in
+  let msg o what = Format.asprintf "%a %a by %s" Dtype.pp dt Op.pp o what in
   let by o c x = shifted dt o (Dtype.Value.to_z x) c in
   List.iteri
     (fun j o ->
@@ -1812,10 +1893,56 @@ let long_shifts_prop =
     (Gen.with_pp
        (fun ppf (dt, cdt, xs, ks) ->
          Format.fprintf ppf "%a by %a: %a by %a" Dtype.pp dt Dtype.pp cdt
-           (Testable.pp (array Dtypes.value)) xs
-           (Testable.pp (array Dtypes.value)) ks)
+           (Testable.pp (array Dtypes.value))
+           xs
+           (Testable.pp (array Dtypes.value))
+           ks)
        long_shifts_gen)
     long_shifts_compute
+
+(* [long_to_narrow (name, on) from dt z] is the code of the [dt] that the cast
+   of the [from] value [z] writes, emulated on the target [on] called [name];
+   its kernel is emulated once. *)
+let long_to_narrow =
+  let emulated = Hashtbl.create 16 in
+  fun (name, on) from dt z ->
+    let k =
+      match Hashtbl.find_opt emulated (name, from, dt) with
+      | Some k -> k
+      | None ->
+          let k = emulate on (kernel [ from ] dt 1 (cast_to dt)) in
+          Hashtbl.add emulated (name, from, dt) k;
+          k
+    in
+    match outputs k [ stored from [ `Int z ] ] with
+    | [ (`Int _ as c) ] -> as_int c
+    | [ v ] -> encode dt v
+    | vs -> failf "%d values written" (List.length vs)
+
+(* A 64-bit integer rounds to a narrow float once, whether the target emulates
+   the narrow float too or computes it: a cast that rounds to a float32 first
+   rounds a value just past a float32 from a tie onto it. *)
+let long_to_narrow_prop =
+  let targets =
+    [ ("native", on_32_bits); ("emulated", lacking (longs @ narrows)) ]
+  in
+  prop "an emulated 64-bit integer cast to a narrow float rounds once"
+    ~examples:
+      (List.concat_map
+         (fun dt -> List.concat_map (integer_examples dt) longs)
+         narrows)
+    (Gen.with_pp pp_integer_case (integer_case_of longs))
+    (fun (dt, from, z) ->
+      cover (alias dt) true;
+      cover (alias from) true;
+      cover "next to a tie"
+        (encode dt (`Int (Bigint.pred z)) <> encode dt (`Int (Bigint.succ z)));
+      List.iter
+        (fun target ->
+          equal ~msg:(fst target) (code_of dt)
+            (encode dt (`Int z))
+            (long_to_narrow target from dt z))
+        targets)
 
 let sixty_four_bits =
   group "64-bit integers"
@@ -1823,6 +1950,18 @@ let sixty_four_bits =
       binary "an emulated add is exact, wrapped" Add Bigint.add;
       binary "an emulated sub is exact, wrapped" Sub Bigint.sub;
       binary "an emulated mul is exact, wrapped" Mul Bigint.mul;
+      law "an emulated multiply-add is exact, wrapped"
+        (fun dt ->
+          ( [ dt; dt; dt ],
+            dt,
+            fun xs -> Ops.alu (List.nth xs 0) Mulacc (List.tl xs) ))
+        (fun dt ->
+          Gen.map
+            (fun (a, (b, c)) -> [ a; b; c ])
+            Gen.(pair (value_of dt) (pair (value_of dt) (value_of dt))))
+        (fun dt -> function
+          | [ a; b; c ] -> wrap dt Bigint.((as_z a * as_z b) + as_z c)
+          | _ -> assert false);
       binary "an emulated and is exact" And Bigint.logand;
       binary "an emulated or is exact" Or Bigint.logor;
       binary "an emulated xor is exact" Xor Bigint.logxor;
@@ -1920,7 +2059,13 @@ let sixty_four_bits =
       law
         ~examples:
           (List.concat_map
-             (fun dt -> List.map (fun v -> (dt, [ v ])) (wide_floats dt))
+             (fun dt ->
+               let fractions =
+                 if dt = Dtype.Int64 then [ 5.5; -5.5 ] else [ 5.5 ]
+               in
+               List.map
+                 (fun v -> (dt, [ v ]))
+                 (wide_floats dt @ List.map (fun x -> `Float x) fractions))
              longs)
         "an emulated cast from a float32 rounds towards zero"
         (fun dt -> ([ Float32 ], dt, cast_to dt))
@@ -1928,13 +2073,21 @@ let sixty_four_bits =
         (fun dt -> function
           | [ `Float x ] -> wrap dt (Bigint.of_float (Float.trunc x))
           | _ -> assert false);
-      law ~examples:leading_word_examples
+      law ~examples:float16_examples
+        "an emulated cast from a float16 rounds towards zero"
+        (fun dt -> ([ Float16 ], dt, cast_to dt))
+        (fun dt -> Gen.map (fun x -> [ x ]) (float16_in dt))
+        (fun dt -> function
+          | [ `Float x ] -> wrap dt (Bigint.of_float (Float.trunc x))
+          | _ -> assert false);
+      law ~examples:float32_examples
         "an emulated cast to a float32 is the nearest"
         (fun dt -> ([ dt ], Float32, cast_to Float32))
         unary_of
         (fun _ -> function
           | [ v ] -> Dtype.truncate Float32 v | _ -> assert false);
-      law "an emulated cast to a double is the nearest"
+      law ~examples:double_examples
+        "an emulated cast to a double is the nearest"
         (fun dt -> ([ dt ], Float64, cast_to Float64))
         unary_of
         (fun _ -> function
@@ -1948,21 +2101,7 @@ let sixty_four_bits =
           equal (list value) []
             (List.map (List.nth values)
                (undefined_casts ~on:on_32_bits k [ values ])));
-      test "an emulated 64-bit integer converts to a float32 once" (fun () ->
-          let converts from to_ z =
-            let k = kernel [ from ] to_ 1 (cast_to to_) in
-            outputs
-              (emulate (lacking (longs @ narrows)) k)
-              [ stored from [ integer z ] ]
-          in
-          equal (list value)
-            [ `Float 4505803482464256. ]
-            (converts Uint64 Float32 "4505803214028801");
-          equal (list value)
-            [ `Float (-9007200328482816.) ]
-            (converts Int64 Float32 "-9007199791611905");
-          equal (list hex) [ 0xdebb ]
-            (List.map as_int (converts Int64 Bfloat16 "-6719370644036780033")));
+      long_to_narrow_prop;
       long_shifts_prop;
     ]
 
@@ -2052,6 +2191,10 @@ let long_kernels dt =
     "from_uint";
     "from_bool";
     "to_char";
+    "from_float";
+    "from_half";
+    "to_float";
+    "to_double";
     "bitcast";
   ]
 
@@ -2178,15 +2321,23 @@ let params k =
    native kernel reads, and the values its emulated kernel reads in its place.
    Each is within what its kernel reads: an index within the gathered storage, a
    shift count below 64, a nonzero divisor, a float that a 64-bit integer holds,
-   and a finite narrow float. *)
+   and a finite narrow float. A 64-bit integer's kernel reads its narrow floats
+   natively. *)
 let element name ~last dt =
   let open Gen in
   let same g = map (fun v -> (v, [ v ])) g in
+  let of_long l = String.starts_with ~prefix:(alias l ^ "_") name in
+  let long_kernel = List.exists of_long longs in
+  let lo = if of_long Uint64 then 0. else -0x1p61 in
   match dt with
   | _ when List.mem dt narrows ->
-      map
-        (fun c -> (`Float (decode dt c), [ code c ]))
-        (such_that (is_finite_code dt) (int_range 0 (size dt - 1)))
+      let finite = such_that (is_finite_code dt) (int_range 0 (size dt - 1)) in
+      if long_kernel then
+        same
+          (map
+             (fun c -> `Float (decode dt c))
+             (such_that (fun c -> decode dt c > lo -. 1.) finite))
+      else map (fun c -> (`Float (decode dt c), [ code c ])) finite
   | Dtype.Int64 | Uint64 ->
       let z =
         if String.includes ~affix:"shl_by" name && last then
@@ -2199,8 +2350,7 @@ let element name ~last dt =
         else value_of dt
       in
       map (fun v -> (v, stored dt [ v ])) z
-  | Float32 when String.includes ~affix:"long" name ->
-      let lo = if String.includes ~affix:"ulong" name then 0. else -0x1p61 in
+  | Float32 when long_kernel ->
       same (map (fun x -> `Float (round32 x)) (float_range lo (lo +. 0x1p62)))
   | Float32 ->
       same
@@ -2318,7 +2468,7 @@ let goldens_group =
 (* The pass *)
 
 let decomps on k =
-  Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:(Decomp_dtype.ctx on) k
+  Ops.graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:on k
     (After_sources Decomp_dtype.pm_dtype_decomps)
 
 let add dt =

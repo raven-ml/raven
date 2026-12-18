@@ -2353,7 +2353,7 @@ let full_rewrite_to_sink ?(optimize = true) ?beam ?samples ast ren =
   (* the transcendental decompositions can make types the target lacks, as the
      uint64 of Payne-Hanek's reduction *)
   let sink =
-    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:(Decomp_dtype.ctx ren) sink
+    graph_rewrite ~calls:Skip ~pass:Fixed_point ~ctx:ren sink
       (After_sources
          (Decomp_dtype.pm_dtype_decomps ++ lift Uop_weak.pm_commit_weak))
   in

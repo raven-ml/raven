@@ -377,77 +377,83 @@ stamps nothing (D146).
   - `dtype.py` (`float_to_bf16` rounds to float32 with
     `truncate[dtypes.float]`, then to bfloat16; `const` converts an integer
     to a float through a double, `float(val)`);
-  - `codegen/decomp/dtype.py` `l2i`, `f2f`, `pm_float_decomp`: `l2i` converts
-    a long to a float32 word by word; an emulated cast narrows its source to
-    float32 first; `f2f` flushes subnormals to zero both ways, but for those
-    within half a subnormal ulp of the least normal, which round up to it,
-    and narrows every NaN to its format's one quiet NaN of its sign;
+  - `codegen/decomp/dtype.py` `l2i`, `f2f`, `pm_float_decomp`: `l2i` converts a
+    long to a narrower float through a float32 rounded to nearest; an emulated
+    cast narrows its source to float32 first; `f2f` flushes subnormals to zero
+    both ways, but for those within half a subnormal ulp of the least normal,
+    which round up to it, and narrows every NaN to its format's one quiet NaN
+    of its sign;
   - `renderer/cstyle.py` `ClangRenderer.extra_matcher`: Clang casts a
     double to half through a float32, rounded to nearest.
 - **tolk:** `Dtype.encode_format` (one rounding for every narrow float) and
-  `Dtype.float_of_integer`; `Decomp_dtype.long_to_float`,
-  `Decomp_dtype.narrow` and `Decomp_dtype.f2f`; Clang's double to half cast in
-  `Cstyle.clang`'s matcher, through `Decomp_dtype.narrow`.
+  `Dtype.float_of_integer`; `Decomp_dtype.narrow`, in the emulated casts of
+  narrow floats and of 64-bit integers, and `Decomp_dtype.f2f`; Clang's double
+  to half cast in `Cstyle.clang`'s matcher, through `Decomp_dtype.narrow`.
 - **Differs:** converting to a narrow float rounds once, to nearest with ties
   to even, from any source, and treats every value as IEEE does, folded or
   emulated:
   - a double rounds to bfloat16 once, and an integer converts once, from its
     exact value. An emulated cast narrows a double, or an integer more
     precise than a float32, to float32 by rounding to odd, so that the cast's
-    rounding to the narrow float is the one rounding; an emulated 64-bit
-    integer converts to a float32 once. Clang's double to half cast narrows
-    to float32 the same way;
+    rounding to the narrow float is the one rounding, and so does an emulated
+    64-bit integer's cast to a narrow float. Clang's double to half cast
+    narrows to float32 the same way;
   - emulation keeps subnormals, both ways.
 
   A NaN converts as the NaN rule allows, which no golden distinguishes:
-  `Dtype.truncate`, the folder, quiets it and, in a float that has
-  infinities, keeps its sign and the top of its payload (an `Fp8e4m3` NaN its
-  sign, and an fnuz format's is its one NaN, D27); the bfloat16 cast of Clang and HIP (`Cstyle.pm_manual_bf16_cast`)
-  shifts a float32's bits, so a signalling NaN may stay signalling; `f2f`
-  narrows every NaN to its format's quiet NaN of its sign, as tinygrad's does.
-  Each gives a NaN, signalling only from a signalling one, so a folded NaN and
-  the same NaN computed in a kernel may differ in bits. A copy or a selection,
-  which converts nothing, keeps a signalling one (D62).
+  `Dtype.truncate`, the folder, quiets it and, in a float that has infinities,
+  keeps its sign and the top of its payload (an `Fp8e4m3` NaN its sign, and an
+  fnuz format's is its one NaN, D27); the bfloat16 cast of Clang and HIP
+  (`Cstyle.pm_manual_bf16_cast`) shifts a float32's bits, so a signalling NaN
+  may stay signalling; `f2f` narrows every NaN to its format's quiet NaN of its
+  sign, as tinygrad's does. Each gives a NaN, signalling only from a signalling
+  one, so a folded NaN and the same NaN computed in a kernel may differ in
+  bits. A copy or a selection, which converts nothing, keeps a signalling one
+  (D62).
 - **Reason:** (b). rune folds constants with `Dtype`, and nx converts eagerly
   with one rounding; an emulated kernel exists only because its target lacks
-  the type, so it must give the values a native one gives. The rounding to
-  odd of `Decomp_dtype.narrow`: (b). rune's `Lower_arith.store_real` narrows
-  a double or an integer to float32 with it before it encodes a narrow float,
-  so that the narrow float rounds once. The emulated cast's own rounding to
-  odd: (e). rune hands an emulated cast only a float32, but without it the
-  cast rounds twice: on the CPU with `EMULATED_DTYPES=bfloat16`, the float64
-  `1 + 2**-8 + 2**-40` cast to bfloat16 gives `0x3f80` (1.0) where
-  `Dtype.truncate`'s one rounding gives
-  `0x3f81`. The 8-bit facets: (e). rune hands tolk no 8-bit float, storing
-  each as `Uint8` (rune's `Lower_arith.dtype`), but without them, under
-  `EMULATED_DTYPES=fp8e4m3,fp8e5m2`, an e4m3 cast of `2**-9` gives `0x00`
-  where tinygrad's folder (`dtype.py` `float_to_fp8`) gives `0x01`, and the
-  float64 `1 + 2**-4 + 2**-40` becomes e4m3 `0x38` where the folder gives
-  `0x39`. Clang's double to half cast: (e), as the rounding to odd; rune
-  hands tolk no double to cast to half, but without it `65520 - 2^-20` is
-  infinity where one rounding gives `65504`.
-- **Pinned by:** `Tolk.Dtype › Casts › truncate › rounds or wraps each value
-  as its golden states › truncation.golden` (the near-tie rows), `Tolk.Dtype ›
+  the type, so it must give the values a native one gives. The rounding to odd
+  of `Decomp_dtype.narrow`: (b). rune's `Lower_arith.store_real` narrows a
+  double or an integer to float32 with it before it encodes a narrow float, so
+  that the narrow float rounds once. The emulated cast's own rounding to odd:
+  (e). rune hands an emulated cast only a float32, but without it the cast
+  rounds twice: on the CPU with `EMULATED_DTYPES=bfloat16`, the float64 `1 +
+  2**-8 + 2**-40` cast to bfloat16 gives `0x3f80` (1.0) where
+  `Dtype.truncate`'s one rounding gives `0x3f81`. The emulated 64-bit
+  integer's: (e), as the cast's: with 64-bit integers emulated, the int64
+  `-9205357638345293823` becomes bfloat16 `0xdf00` where one rounding gives
+  `0xdeff`. The 8-bit facets: (e). rune hands tolk no 8-bit float, storing each
+  as `Uint8` (rune's `Lower_arith.dtype`), but without them, under
+  `EMULATED_DTYPES=fp8e4m3,fp8e5m2`, an e4m3 cast of `2**-9` gives `0x00` where
+  tinygrad's folder (`dtype.py` `float_to_fp8`) gives `0x01`, and the float64
+  `1 + 2**-4 + 2**-40` becomes e4m3 `0x38` where the folder gives `0x39`.
+  Clang's double to half cast: (e), as the rounding to odd; rune hands tolk no
+  double to cast to half, but without it `65520 - 2^-20` is infinity where one
+  rounding gives `65504`.
+- **Pinned by:** `Tolk.Dtype › Casts › truncate › rounds or wraps each value as
+  its golden states › truncation.golden` (the near-tie rows), `Tolk.Dtype ›
   Casts › truncate › rounds once to Bfloat16, to the nearest, ties to even` and
-  `› rounds an integer to a narrower float once, from its value`; for emulation, in `Tolk.Decomp_dtype ›
-  pm_dtype_decomps › narrow floats`: `an emulated narrow float keeps its
-  subnormals, both ways`, `a double, or an integer more precise than a
-  float32, rounds once`, `an emulated 64-bit integer converts to a float32
-  once`, `an fnuz format stores an underflow to negative zero as positive
-  zero`; `Tolk.Decomp_dtype › f2f › narrowing keeps a quiet NaN quiet` and
-  `› pm_dtype_decomps › narrow floats › an emulated cast of a quiet float32 or
-  double NaN is a quiet NaN`; `Tolk.Decomp_dtype › pm_dtype_decomps ›
-  rewrites each kernel as its golden states, f2f's conversions in place`; in
-  rune, `rune jit › jit › an integer cast
-  to a float gives eager's bits` and `Rune.jit on a GPU › integers › an
-  integer cast to a float gives eager's bits`, whose ties with a bit below
-  float32's precision a cast that rounds twice gets wrong. The 8-bit facets:
-  the e4m3, e5m2 and fnuz cases of `Tolk.Decomp_dtype › pm_dtype_decomps ›
-  narrow floats › an emulated narrow float keeps its subnormals, both ways`,
-  and `Tolk.Decomp_dtype › pm_dtype_decomps › narrow floats › an emulated
-  cast of a double rounds it once`, at every 8-bit format's ties.
-  Clang's double to half cast: `Tolk.Codegen › a double rounds once to half
-  on the host` and `Tolk.Cstyle › extra_matcher`'s `rewritten.tolk`.
+  `› rounds an integer to a narrower float once, from its value`; for
+  emulation, in `Tolk.Decomp_dtype › pm_dtype_decomps › narrow floats`: `an
+  emulated narrow float keeps its subnormals, both ways`, `a double, or an
+  integer more precise than a float32, rounds once`, `an fnuz format stores an
+  underflow to negative zero as positive zero`; `Tolk.Decomp_dtype ›
+  pm_dtype_decomps › 64-bit integers › an emulated 64-bit integer cast to a
+  narrow float rounds once`, with the narrow float emulated and computed;
+  `Tolk.Decomp_dtype › f2f › narrowing keeps a quiet NaN quiet` and `›
+  pm_dtype_decomps › narrow floats › an emulated cast of a quiet float32 or
+  double NaN is a quiet NaN`; `Tolk.Decomp_dtype › pm_dtype_decomps › rewrites
+  each kernel as its golden states, f2f's conversions in place`; in rune, `rune
+  jit › jit › an integer cast to a float gives eager's bits` and `Rune.jit on a
+  GPU › integers › an integer cast to a float gives eager's bits`, whose ties
+  with a bit below float32's precision a cast that rounds twice gets wrong. The
+  8-bit facets: the e4m3, e5m2 and fnuz cases of `Tolk.Decomp_dtype ›
+  pm_dtype_decomps › narrow floats › an emulated narrow float keeps its
+  subnormals, both ways`, and `Tolk.Decomp_dtype › pm_dtype_decomps › narrow
+  floats › an emulated cast of a double rounds it once`, at every 8-bit
+  format's ties. Clang's double to half cast: `Tolk.Codegen › a double rounds
+  once to half on the host` and `Tolk.Cstyle › extra_matcher`'s
+  `rewritten.tolk`.
 
 ## D10. Withdrawn
 
@@ -613,21 +619,12 @@ as `dtype.py` `float_to_fp8` and `fp8_to_float` do.
 A reshape of a value sharded on two axes divided each by its own shard count.
 Withdrawn: multi-device is out of scope, see README.
 
-## D22. An emulated long converts no float past its words' range
+## D22. Withdrawn
 
-- **tinygrad:** `codegen/decomp/dtype.py` (`l2i` makes a long's low
-  word by casting the float to an int32, and its high word by casting the
-  float over 2^32).
-- **tolk:** `Decomp_dtype.l2i` (the cast of a float to a long).
-- **Differs:** the words are the quotient and remainder of the truncated
-  float's magnitude by 2^32, each converted from a float the word holds, and
-  negated as a long for a negative float. tinygrad converts a float past
-  2^31 to an int32 word, which C leaves undefined.
-- **Reason:** (b): rune's kernels on a target without 64-bit integers cast
-  floats to longs through this emulation, and must give the long nx gives.
-- **Pinned by:** `Tolk.Decomp_dtype › pm_dtype_decomps › 64-bit integers ›
-  an emulated cast of a float32 converts no float to a word that cannot hold
-  it`.
+An emulated long converted no float past its words' range. tinygrad's
+`codegen/decomp/dtype.py` `l2i` splits the float into the words of its
+truncated magnitude, a float narrower than a float32 widened first, as
+`Decomp_dtype` does.
 
 ## D23. Withdrawn
 
@@ -8019,7 +8016,8 @@ C's undefined behaviour.
     the count's low word: a count of 2^32 shifts by 0, a count of 64 or more
     by its low 6 bits, and a `Uint32` count fails. tolk's reads both words
     of the count, applies this rule past the width (0, or the sign fill for
-    a signed right shift), and takes the low word of a `Uint32` count.
+    a signed right shift), and takes the low word of a `Uint32` count. A
+    count whose bounds lie in 0 to 63 is read as tinygrad reads it.
 - **Reason:** (e): at the pinned commit, the host's kernel of an int32
   division of the least value by -1 dies with SIGFPE, on the host's vector
   lanes a uint8 shifted right by 8 is itself, where it is 0, a masked
