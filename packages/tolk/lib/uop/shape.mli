@@ -737,12 +737,12 @@ val launch_dims : Ops.program_info -> (string * int) list -> int list * int list
     never wraps.
 
     {b Division by zero.} A weak integer's quotient or remainder by [0] is
-    unspecified ({!Op.Div}): a rewrite may assume every weak divisor is not
-    [0], and a weak expression divided by [0] has no value it must keep, as
+    unspecified ({!Op.Div}): a rewrite may assume every weak divisor is not [0],
+    and a weak expression divided by [0] has no value it must keep, as
     {!symbolic_simple} and {!div_and_mod_symbolic} make [x // x] [1] whatever
     [x]'s bounds. A committed integer's quotient by [0] is [0] and its remainder
-    the dividend, and {!symbolic_simple} makes its [x // x] [1] only where
-    [x]'s bounds hold no [0].
+    the dividend, and {!symbolic_simple} makes its [x // x] [1] only where [x]'s
+    bounds hold no [0].
 
     {b Invalid values.} An index that is {!Ops.invalid} where a condition fails,
     [where cond x invalid], is a {e gated} value ({!invalid_gate}). The rewrites
@@ -778,15 +778,14 @@ val symbolic_simple : (unit, Ops.t) Ops.Pattern_matcher.t
     - {b identities}: [x + 0], [x lxor 0], [x lor 0], [x lsl 0], [x lsr 0],
       [x * 1] and [x // 1] are [x], a float [x + 0] only for [-0.]; [x // -1] is
       [-x] for a signed or weak [x]; [x // x] is [1] for a weak [x], and for a
-      committed [x] where its bounds hold no [0]; [(x lxor y) lxor y] is
-      [x] for a weak [y]; [(x % y) % y] is [x % y];
-      a boolean [x land c] and [x lor c] with [c] constant are [x] or [c];
-      [x = true], [x <> false], a double negation, [where x true false] and an
-      idempotent operation of [x] with itself are [x]; [where x false true] is
-      the negation of [x]; a boolean cast to an integer and equal to [0] or [1]
-      is the boolean's negation or the boolean, and to any other integer
-      [false], and unequal the negation of that; the truncation of an integer or
-      a boolean is itself;
+      committed [x] where its bounds hold no [0]; [(x lxor y) lxor y] is [x] for
+      a weak [y]; [(x % y) % y] is [x % y]; a boolean [x land c] and [x lor c]
+      with [c] constant are [x] or [c]; [x = true], [x <> false], a double
+      negation, [where x true false] and an idempotent operation of [x] with
+      itself are [x]; [where x false true] is the negation of [x]; a boolean
+      cast to an integer and equal to [0] or [1] is the boolean's negation or
+      the boolean, and to any other integer [false], and unequal the negation of
+      that; the truncation of an integer or a boolean is itself;
     - {b recombination}: in a weak integer sum, [(b % d) * m] and a term
       [q * (d * m)], where [q] is [b' // d] for some [b'] congruent to [b]
       modulo [d] up to constants, recombine into [b' * m]; where [q] is
@@ -803,7 +802,11 @@ val symbolic_simple : (unit, Ops.t) Ops.Pattern_matcher.t
       the result written, at its width, but a shift's count and a power's
       exponent, numbers, are read as they are), and an operation mixing weak and
       committed constants commits the weak ones to the promoted type; a cast of
-      a constant is the constant of the cast's type; [0 / 0] is NaN;
+      a constant is the constant of the cast's type; [0 / 0] is NaN; two
+      applications of an associative operation to constants fold the constants
+      together, sums, products and maxima for integers only, a signed result
+      only where it {!fits}, and a weak result on an unsigned integer wrapped to
+      its width, as [(x * 65536) * 65536] on uint32 is [x * 0];
     - {b booleans}: a boolean [*] is [land], and a boolean [+] or maximum is
       [lor];
     - {b casts}: a cast or bitcast to its operand's type is its operand; a
@@ -822,6 +825,14 @@ val symbolic_simple : (unit, Ops.t) Ops.Pattern_matcher.t
     - {b selections}: a selection between equal values is that value, and a
       selection by a constant is the branch it picks, keeping the selection's
       type;
+    - {b bounds}: a less-than or equality comparison, division, remainder,
+      variable or {!Op.Special} whose bounds are equal is that constant, and so
+      is a range with a constant end and one value; an {!Op.End} or {!Op.Reduce}
+      drops the ranges that became constants;
+    - {b ordering}: an arithmetic operation or cast of scalar values ordered
+      after effects ({!Op.After}), whose last source is not {!Ops.invalid}, is
+      computed from the values and ordered after the effects, so that folding it
+      keeps them;
 
     then cleans up movements ({!mop_cleanup}). *)
 
@@ -834,67 +845,62 @@ val symbolic : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [symbolic] is {!symbolic_simple} and {!commutative}, followed by rewrites
     that match deeper:
 
-    - {b terms}: [x lor not x] is [true]; [x + x] is [x * 2]; for integers, like
-      terms combine where the factor they make {!fits}, [x * c0 + x * c1] into
-      [x * (c0 + c1)] and [y + x + x] into [y + x * 2], also as the last two
-      terms of a longer sum; [c * (x + c')] is [c * x + c * c'] for a weak
-      integer [x];
-    - {b selections}: a selection by a negation swaps its branches; within
-      [where c t f], [c] is [true] in [t] and [false] in [f], unless [c] is a
-      constant through movements, which is one node for every use of that
-      constant, [c], [t] or [f] reaches an {!Op.Index} or an {!Op.Load}, or [c]
-      reaches the operand of a conversion of a float to an integer in a branch,
-      where it may be the guard of a value that conversion is undefined for; a
-      range's bound keeps [c] whatever the branch, since a loop is one loop
-      wherever it is read; [where g x 0 <> 0] is [g land (x <> 0)]; nested
-      selections sharing a branch merge their conditions with [land] or [lor],
-      or with [land] of the inner one's negation where the outer's other branch
-      is the inner's first; an operation on two selections by the same
-      condition, one of whose branch pairs is constant, selects between the
-      operations on the branches, also as the last two terms of an integer sum;
-      for integers, [where c t 0 + where c 0 f] is [where c t f];
-    - {b bounds}: a less-than or equality comparison, division, remainder,
-      variable, {!Op.After}, {!Op.Special} or range with a constant end whose
-      bounds are equal is that constant; an integer maximum of two operands
-      whose bounds, as it reads them ({!Ops.operand_bounds}), do not overlap is
-      the greater, committed to its type; an integer selection that computes a
-      maximum is {!Ops.maximum}: [where (a < b) b a] with [a] or [b] a constant,
-      and [where (a < b) c (a + (c - b))] for a signed [a] and constants [b] and
+    - {b terms}: [x lor not x] is [true], and [(not x lor y) land x] is
+      [y land x]; [x + x] is [x * 2]; for integers, like terms combine where the
+      factor they make {!fits}, [x * c0 + x * c1] into [x * (c0 + c1)] and
+      [y + x + x] into [y + x * 2], also as the last two terms of a longer sum;
+      [c * (x + c')] is [c * x + c * c'] for a weak integer [x];
+    - {b selections}: a selection by a negation swaps its branches, unless its
+      false branch is {!Ops.invalid}; within [where c t f], [c] is [true] in [t]
+      and [false] in [f], unless [c] is a constant through movements, which is
+      one node for every use of that constant, [c], [t] or [f] reaches an
+      {!Op.Index} or an {!Op.Load}, or [c] reaches the operand of a conversion
+      of a float to an integer in a branch, where it may be the guard of a value
+      that conversion is undefined for; a range's bound keeps [c] whatever the
+      branch, since a loop is one loop wherever it is read; [where g x 0 <> 0]
+      is [g land (x <> 0)]; nested selections sharing a branch merge their
+      conditions with [land] or [lor], or with [land] of the inner one's
+      negation where the outer's other branch is the inner's first; an operation
+      on two selections by the same condition, one of whose branch pairs is
+      constant, selects between the operations on the branches, also as the last
+      two terms of an integer sum; for integers, [where c t 0 + where c 0 f] is
+      [where c t f];
+    - {b bounds}: an integer maximum of two operands whose bounds, as it reads
+      them ({!Ops.operand_bounds}), do not overlap is the greater, committed to
+      its type; an integer selection that computes a maximum is {!Ops.maximum}:
+      [where (a < b) b a] with [a] or [b] a constant, and
+      [where (a < b) c (a + (c - b))] for a signed [a] and constants [b] and
       [c], where [a + (c - b)] does not wrap;
-    - {b constants}: two applications of an associative operation to constants
-      fold the constants together, sums, products and maxima for integers only,
-      a signed result only where it {!fits}, and a weak result on an unsigned
-      integer wrapped to its width, as [(x * 65536) * 65536] on uint32 is
-      [x * 0]; [(x // c1) // c2] is [x // (c1 * c2)] for positive [c2] where
-      [c1 * c2] does not wrap ({!Ops.exact}); constants move to the end of
+    - {b constants}: [(x // c1) // c2] is [x // (c1 * c2)] for positive [c2]
+      where [c1 * c2] does not wrap ({!Ops.exact}); constants move to the end of
       integer sums and products, and a factor [-1] to the end of float products;
-    - {b comparisons}, on integers: [c0 + x < c1] is [x < c1 - c0] where neither
-      side wraps; [c0 * x < c1] divides both sides by [c0], rounding up, and
-      flips [x]'s sign if [c0] is negative; [x // d < c] is [x < c * d] for
-      positive [d]; for a weak integer [x] = [d * y + p], with [d > 1] the
-      greatest common divisor of its coefficients other than [1] and [p] the sum
-      of its terms of coefficient [1], [x < c] is [y < ⌈(c - p) / d⌉] where that
-      bound is the same at the sum of [p]'s terms' least values and at the sum
-      of their greatest values; [-x < -y] is [y < x]; [not (x < 1)] with [x] a
-      sum of non-negative terms with positive coefficients drops the
-      coefficients;
+    - {b comparisons}: for a signed or weak integer [x], [c0 + x < c1] is
+      [x < c1 - c0] where neither side wraps; for a weak integer [x],
+      [x // d < c] is [x < c * d] for positive [d], and for [x] = [d * y + p],
+      with [d > 1] the greatest common divisor of its coefficients other than
+      [1] and [p] the sum of its terms of coefficient [1], [x < c] is
+      [y < ⌈(c - p) / d⌉] where that bound is the same at the sum of [p]'s
+      terms' least values and at the sum of their greatest values; for a signed
+      or weak integer [x], [-x < -y] is [y < x] and [-x < c] is [-c < x] where
+      no negation wraps; [not (x < 1)] with [x] a weak sum of non-negative terms
+      with positive coefficients drops the coefficients;
     - {b ranges}: a range modulo its end is the range, and divided by its end is
       [0];
     - {b casts}: a cast through a type that holds every value of the operand is
       one cast; a cast of an integer that fits the intermediate integer type is
-      one cast; a cast of an unsigned [x land y], or [x lsr k] with [k] below
-      [x]'s width, to a wider unsigned type is the operation on the widened
-      operands; a binary operation on 64-bit or weak integers whose values fit
-      32 bits computes in {!Dtype.Int32} and casts back, but for a right shift
-      whose count can reach 32 and a remainder of a dividend that can be the
-      least {!Dtype.Int32} by a divisor that can be [-1], which have no value
-      there; a cast of [x + c] to a signed integer is the cast of [x] plus [c];
+      one cast; a binary operation on two {!Dtype.Int64} operands, or one
+      {!Dtype.Int64} and one weak, whose values fit 32 bits computes in
+      {!Dtype.Int32} and casts back, but for a right shift whose count can reach
+      32 and a remainder of a dividend that can be the least {!Dtype.Int32} by a
+      divisor that can be [-1], which have no value there; a cast of [x + c] to
+      a signed integer, for a weak integer [x], is the cast of [x] plus [c];
     - {b ordering}: an {!Op.After} waits only on effects ({!Op.Set.effectful}),
-      ranges, ends, backedges, linear programs, stages and {!Op.After}s of
-      global storage, on a reduction's source with the reduction's ranges ended,
-      and on the sources of any other node it names; an {!Op.After} or {!Op.End}
-      of nothing is its value, and an {!Op.End} drops the ranges that became
-      constants;
+      ranges, ends, backedges, linear programs, stages, loads and {!Op.After}s
+      of global storage, on a reduction's source with the reduction's ranges
+      ended, and on the sources of any other node it names; an {!Op.End} of an
+      {!Op.After} of a no-op, when nothing that after waits on uses a range the
+      end closes, is that after without its ranges; an {!Op.After} or {!Op.End}
+      of nothing is its value, and an {!Op.End} of a no-op is the no-op;
 
     then simplifies division and remainder ({!div_and_mod_symbolic}), and
     restores bare constant operands ({!pm_uncast_const}). *)
@@ -905,8 +911,8 @@ val div_and_mod_symbolic : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [div_and_mod_symbolic] rewrites divisions and remainders. With [x] and [y]
     nodes and [a], [c] and [d] constants:
 
-    - [(x // c + a) // d] is [(x + a * c) // (c * d)] when [d] is positive and,
-      for a committed integer [x], no value wraps ({!Ops.exact});
+    - for a weak integer [x] and a positive [d], [(x // c + a) // d] is
+      [(x + a * c) // (c * d)];
     - for a weak integer [x] and [c % d] other than [c], [(x + c) // d] is
       [(x + c % d) // d + c // d], and [(x + c) % d] is [(x + c % d) % d].
 
@@ -938,11 +944,11 @@ val div_and_mod_symbolic : (unit, Ops.t) Ops.Pattern_matcher.t
     with a term that is the constant [0] or a product by it. The symbolic rules
     fold such a term away before these rules see it. *)
 
-(** {2:values Values of constants}
+(** {2:vocabulary Rule vocabulary}
 
-    A rule that computes with the value of {!Ops.invalid}, which is no number,
-    does not apply: it reads each constant with {!number}, and declines through
-    {!rule}. The rules of {!Symbolic} share them. *)
+    The rules here and those of {!Symbolic} are built from these values. A rule
+    reads each constant with {!number}, which raises {!Not_a_number} on
+    {!Ops.invalid}, and declines there through {!rule}. *)
 
 exception Not_a_number
 (** The exception {!number} raises on [`Invalid]. *)
@@ -972,9 +978,6 @@ val conj : Ops.t list -> Ops.t
 
     Raises [Invalid_argument] on the empty list. *)
 
-val invalid_pat : Ops.Upat.t
-(** [invalid_pat] matches the constant [`Invalid], named ["i"]. *)
-
 val rule_ctx :
   Ops.Upat.t ->
   ('ctx -> (string -> Ops.t) -> 'r option) ->
@@ -985,6 +988,9 @@ val rule_ctx :
 val with_ctx :
   (unit, 'r) Ops.Pattern_matcher.t -> ('ctx, 'r) Ops.Pattern_matcher.t
 (** [with_ctx m] is [Ops.Pattern_matcher.with_ctx m]. *)
+
+val invalid_pat : Ops.Upat.t
+(** [invalid_pat] matches the constant [`Invalid], named ["i"]. *)
 
 (** {2:movements Movements} *)
 

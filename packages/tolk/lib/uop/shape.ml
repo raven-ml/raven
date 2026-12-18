@@ -1320,7 +1320,71 @@ let contract u rs =
 
 (* Symbolic rules *)
 
-module V = Dtype.Value
+(* Rule vocabulary *)
+
+(* A rule that reads the value of [`Invalid] declines: [number] raises
+   [Not_a_number] on it. *)
+exception Not_a_number
+
+let number : Dtype.const -> Value.t = function
+  | #Dtype.value as v -> v
+  | `Invalid -> raise_notrace Not_a_number
+
+let rule p f =
+  Pattern_matcher.rule p (fun m -> try f m with Not_a_number -> None)
+
+let rule_ctx = Pattern_matcher.rule_ctx
+let with_ctx = Pattern_matcher.with_ctx
+let pm = Pattern_matcher.v
+let ops = Op.Set.of_list
+let zero = Value.of_int 0
+let one = Value.of_int 1
+let num u = number (value u)
+
+let equals u v =
+  match value u with #Dtype.value as x -> Value.(x = v) | _ -> false
+
+let pop_num ?op u =
+  let x, c = pop_const ?op u in
+  (x, number c)
+
+let const_v u (v : Value.t) = const_like u (v :> Dtype.const)
+let zero_like u = const_v u zero
+
+(* Python's integers in node arithmetic: [lit n] is the weak literal an integer
+   becomes, and [sum] starts from the integer 0, as Python's does. *)
+let lit (n : Value.t) = const (n :> Dtype.const)
+let sum us = List.fold_left add (lit zero) us
+let sum_of = function u :: us -> usum u us | [] -> invalid_arg "empty sum"
+
+let conj = function
+  | u :: us -> uand u us
+  | [] -> invalid_arg "empty conjunction"
+
+(* A NaN or an infinity has no value in an integer type: a rule that would
+   convert one does not apply. *)
+let convertible dt : Value.t -> bool = function
+  | `Float f -> Float.is_finite f || Dtype.is_float dt || Dtype.is_bool dt
+  | _ -> true
+
+(* [v] as a machine holds it in [dt]: converted, then wrapped to [dt]'s
+   width. *)
+let at dt v =
+  if not (convertible dt v) then raise_notrace Not_a_number;
+  Dtype.truncate dt (number (Dtype.const dt v))
+
+(* [all_ones x n] is whether [n] is -1 as a constant of [x]'s type, every bit
+   set: an unsigned type wraps it. *)
+let all_ones x n =
+  Dtype.equal_const
+    (Dtype.const (dtype x) (`Int n))
+    (Dtype.const (dtype x) (`Int Bigint.minus_one))
+
+(* The types rules match on. *)
+let boolean = [ Dtype.Bool ]
+let signed = Dtype.Weak_int :: Dtype.sints
+let int_like = Dtype.Weak_int :: Dtype.ints
+let int_or_bool = Dtype.Bool :: int_like
 
 (* Weak constants *)
 
@@ -1353,18 +1417,18 @@ let uncast_const u =
      holds it. A NaN or an infinity has no integer value: its literal is left as
      it is written, and the consumer's derived type keeps the cast. *)
   let uncast s =
-    if op s = Op.Cast && (not (weak s)) && is_const (nth s 0) && weak (nth s 0)
-    then
+    let committed =
+      op s = Op.Cast && (not (weak s)) && is_const (nth s 0) && weak (nth s 0)
+    in
+    if not committed then s
+    else
       let dt = dtype s in
       match value s with
-      | `Float f
-        when not (Float.is_finite f || Dtype.is_float dt || Dtype.is_bool dt) ->
-          nth s 0
+      | #Dtype.value as v when not (convertible dt v) -> nth s 0
       | c -> (
           match Dtype.const dt c with
           | #Dtype.value as v -> const (Dtype.truncate dt v :> Dtype.const)
           | `Invalid -> s)
-    else s
   in
   let src = List.map uncast (Ops.src u) in
   if unchanged src u then None
@@ -1375,43 +1439,16 @@ let uncast_const u =
     | _ -> None
 
 let pm_uncast_const =
-  Pattern_matcher.(
-    v
-      (fun () -> [
+  pm (fun () ->
+      [
         rule (Upat.v ~op:Op.Set.broadcastable ~name:"u" ()) (fun m ->
             uncast_const (m "u"));
-      ]))
+      ])
 
 (* Division and remainder *)
 
-exception Not_a_number
-
-let number : Dtype.const -> V.t = function
-  | #Dtype.value as v -> v
-  | `Invalid -> raise_notrace Not_a_number
-
-let rule p f =
-  Pattern_matcher.rule p (fun m -> try f m with Not_a_number -> None)
-
-let rule_ctx = Pattern_matcher.rule_ctx
-let with_ctx = Pattern_matcher.with_ctx
-
-let zero = V.of_int 0
-let num u = number (value u)
-
-(* Python's integers in node arithmetic: [lit n] is the weak literal an integer
-   becomes, and [sum] starts from the integer 0, as Python's does. *)
-let lit (n : V.t) = const (n :> Dtype.const)
-let sum us = List.fold_left add (lit zero) us
+(* The number of nodes [u] is made of. *)
 let size u = Nodes.cardinal (backward_slice ~calls:Skip u)
-let zero_like u = const_like u (zero :> Dtype.const)
-
-(* [all_ones x n] is whether [n] is -1 as a constant of [x]'s type, every bit
-   set: an unsigned type wraps it. *)
-let all_ones x n =
-  Dtype.equal_const
-    (Dtype.const (dtype x) (`Int n))
-    (Dtype.const (dtype x) (`Int Bigint.minus_one))
 
 (* [first_rule rules] is the result of the first rule that applies. *)
 let first_rule = List.find_map (fun rule -> rule ())
@@ -1438,13 +1475,13 @@ let rec fold_divmod_general d =
 
 and fold d =
   let x = nth d 0 and y = nth d 1 and is_mod = op d = Op.Mod in
-  if V.(vmin y = zero && vmax y = zero) then raise Division_by_zero;
+  if Value.(vmin y = zero && vmax y = zero) then raise Division_by_zero;
   (* x % y is x - q * y where x // y is a constant q *)
   let constant_quotient () =
     if not is_mod then None
     else
       let q = O.(x // y) in
-      if V.(vmin q = vmax q) then Some O.(x - (lit (vmin q) * y)) else None
+      if Value.(vmin q = vmax q) then Some O.(x - (lit (vmin q) * y)) else None
   in
   let x_peeled, const = pop_const x in
   let const = number const and uops_no_const = split_uop x_peeled Op.Add in
@@ -1455,125 +1492,123 @@ and fold d =
   let nested_div () =
     if is_mod || op x <> Op.Mod then None
     else
-      match divides (nth x 1) (V.to_z c) with
-      | Some k when V.(vmin k > zero) -> Some O.(nth x 0 // y % k)
+      match divides (nth x 1) (Value.to_z c) with
+      | Some k when Value.(vmin k > zero) -> Some O.(nth x 0 // y % k)
       | _ -> None
   in
   (* remove_nested_mod in a sum: (a % 4 + b) % 2 is (a + b) % 2 *)
   let remove_nested_mod () =
     let unnest u =
-      if op u = Op.Mod && Option.is_some (divides (nth u 1) (V.to_z c))
-      then nth u 0
+      if op u = Op.Mod && Option.is_some (divides (nth u 1) (Value.to_z c)) then
+        nth u 0
       else u
     in
     let xs = List.map unnest uops_no_const in
     if (not is_mod) || List.equal ( == ) xs uops_no_const then None
-    else Some O.((usum (List.hd xs) (List.tl xs) + lit const) % y)
+    else Some O.((sum_of xs + lit const) % y)
   in
   (* exact division keeps the structure of x: (q * c + k) // c is q + k // c *)
   let exact_division () =
     if is_mod then None
     else
       Option.map
-        (fun q -> O.(q + lit V.(const // c)))
-        (divides x_peeled (V.to_z c))
+        (fun q -> O.(q + lit Value.(const // c)))
+        (divides x_peeled (Value.to_z c))
   in
   let folds () =
     (* The shared decomposition: const_factor u divides u *)
     let factors = List.map (fun u -> `Int (const_factor u)) uops_no_const in
     let terms =
       List.map2
-        (fun u f -> Option.get (divides u (V.to_z f)))
+        (fun u f -> Option.get (divides u (Value.to_z f)))
         uops_no_const factors
     in
     (* fold_divmod_congruence: fold if x is congruent to an expression whose
-       range is within one period of c. Each term takes the remainder r or
-       r - c of the smaller magnitude, keeping the range narrow; both are tried
-       for a lone term, and for the only varying term with r = c / 2 (two such
-       terms span c and never fold). *)
+       range is within one period of c. Each term takes the remainder r or r - c
+       of the smaller magnitude, keeping the range narrow; both are tried for a
+       lone term, and for the only varying term with r = c / 2 (two such terms
+       span c and never fold). *)
     let congruence () =
       let lone = List.length terms = 1 in
-      let tie f v = V.(f % c * of_int 2 = c) && V.(vmin v <> vmax v) in
+      let tie f v = Value.(f % c * of_int 2 = c) && Value.(vmin v <> vmax v) in
       let one_tie =
         List.length (List.filter Fun.id (List.map2 tie factors terms)) = 1
       in
       let choices f v =
         (* r is in [0, c), so r is the smaller in magnitude iff r <= c - r *)
-        let r = V.(f % c) in
-        if lone || (one_tie && tie f v) then [ r; V.(r - c) ]
-        else [ (if V.(r <= c - r) then r else V.(r - c)) ]
+        let r = Value.(f % c) in
+        if lone || (one_tie && tie f v) then [ r; Value.(r - c) ]
+        else [ (if Value.(r <= c - r) then r else Value.(r - c)) ]
       in
       (* The range of sum (r * v) + const % c, computed before building it. *)
       let fold rems =
         let lo, hi =
           List.fold_left2
             (fun (lo, hi) r v ->
-              let a = V.(r * vmin v) and b = V.(r * vmax v) in
-              V.(lo + min a b, hi + max a b))
-            V.(const % c, const % c)
+              let a = Value.(r * vmin v) and b = Value.(r * vmax v) in
+              Value.(lo + min a b, hi + max a b))
+            Value.(const % c, const % c)
             rems terms
         in
-        let q = V.(lo // c) in
-        if V.(q <> hi // c) then None
+        let q = Value.(lo // c) in
+        if Value.(q <> hi // c) then None
         else if is_mod then
           Some
             O.(
               sum (List.map2 (fun r v -> lit r * v) rems terms)
-              + lit V.(const % c)
-              - lit V.(q * c))
+              + lit Value.(const % c)
+              - lit Value.(q * c))
         else
-          let quotient (f, r) v = O.(lit V.((f - r) // c) * v) in
+          let quotient (f, r) v = O.(lit Value.((f - r) // c) * v) in
           let quotients =
             List.map2 quotient (List.combine factors rems) terms
           in
-          Some O.(sum quotients + lit V.(const // c) + lit q)
+          Some O.(sum quotients + lit Value.(const // c) + lit q)
       in
       Seq.find_map fold (cartesian (List.map2 choices factors terms))
     in
-    (* nest_by_factor: x // c is (x // f) // (c // f), and x % c is (x // f %
-       (c // f)) * f + x % f, for f a term's factor dividing c or the gcd of
-       every factor and c. The division holds for x of any sign; the
-       remainder's reconstruction needs x >= 0 *)
+    (* nest_by_factor: x // c is (x // f) // (c // f), and x % c is (x // f % (c
+       // f)) * f + x % f, for f a term's factor dividing c or the gcd of every
+       factor and c. The division holds for x of any sign; the remainder's
+       reconstruction needs x >= 0 *)
     let nest_by_factor () =
       let divisor f =
-        let f = V.(max f (-f)) in
-        if V.(of_int 1 < f && f < c && c % f = zero) then Some f else None
+        let f = Value.(max f (-f)) in
+        if Value.(of_int 1 < f && f < c && c % f = zero) then Some f else None
       in
       let g =
         `Int
           (List.fold_left
-             (fun g f -> Bigint.gcd g (V.to_z f))
-             (V.to_z c) factors)
+             (fun g f -> Bigint.gcd g (Value.to_z f))
+             (Value.to_z c) factors)
       in
       let divs =
-        List.sort_uniq V.compare (List.filter_map divisor (g :: factors))
+        List.sort_uniq Value.compare (List.filter_map divisor (g :: factors))
       in
       let remainder newxs div =
         let part f t =
-          if V.(f % div = zero) then [] else [ O.(lit V.(f % div) * t) ]
+          if Value.(f % div = zero) then [] else [ O.(lit Value.(f % div) * t) ]
         in
         let parts = List.concat (List.map2 part factors terms) in
         let parts =
-          if V.(const % div = zero) then parts
-          else parts @ [ const_like x (V.(const % div) :> Dtype.const) ]
+          if Value.(const % div = zero) then parts
+          else parts @ [ const_like x (Value.(const % div) :> Dtype.const) ]
         in
         let b = match parts with [] -> zero_like x | b :: bs -> usum b bs in
-        if V.(zero <= vmin b && vmax b < div) then
-          let r = O.((newxs % lit V.(c // div) * lit div) + b) in
+        if Value.(zero <= vmin b && vmax b < div) then
+          let r = O.((newxs % lit Value.(c // div) * lit div) + b) in
           Some (size r, r)
         else None
       in
       let result div =
         match fold_divmod_general O.(x // lit div) with
         | Some newxs when not is_mod ->
-            Some (size newxs, O.(newxs // lit V.(c // div)))
-        | Some newxs when V.(vmin x >= zero && vmin newxs >= zero) ->
+            Some (size newxs, O.(newxs // lit Value.(c // div)))
+        | Some newxs when Value.(vmin x >= zero && vmin newxs >= zero) ->
             remainder newxs div
         | _ -> None
       in
-      let smaller (n0, r0) (n1, r1) =
-        if n1 < n0 then (n1, r1) else (n0, r0)
-      in
+      let smaller (n0, r0) (n1, r1) = if n1 < n0 then (n1, r1) else (n0, r0) in
       match List.filter_map result divs with
       | [] -> None
       | r :: rs -> Some (snd (List.fold_left smaller r rs))
@@ -1585,7 +1620,7 @@ and fold d =
   (* divide_by_gcd: x // y is (x // gcd) // (y // gcd) *)
   let divide_by_gcd () =
     let g = simplify (gcd (all_uops @ [ y ])) in
-    if op g = Op.Const && V.(num g = of_int 1) then None
+    if is_const g && Value.(num g = one) then None
     else
       let ret =
         alu
@@ -1601,25 +1636,24 @@ and fold d =
       let f = `Int (const_factor u) in
       match divide_exact u y with
       | Some q -> (q :: quo, rem)
-      | None when op y = Op.Const && V.(f % c <> f) ->
-          let t = Option.get (divides u (V.to_z f)) in
-          let q = if is_mod then zero_like u else O.(t * lit V.(f // c)) in
-          (q :: quo, O.(t * lit V.(f % c)) :: rem)
+      | None when op y = Op.Const && Value.(f % c <> f) ->
+          let t = Option.get (divides u (Value.to_z f)) in
+          let q = if is_mod then zero_like u else O.(t * lit Value.(f // c)) in
+          (q :: quo, O.(t * lit Value.(f % c)) :: rem)
       | None -> (quo, u :: rem)
     in
     match List.fold_right split all_uops ([], []) with
     | [], _ -> None
     | quo, rem ->
         let new_x = O.(sum rem + zero_like x) in
-        if V.(vmin new_x < zero) then None
-        else
-          Some (if is_mod then O.(new_x % y) else O.((new_x // y) + sum quo))
+        if Value.(vmin new_x < zero) then None
+        else Some (if is_mod then O.(new_x % y) else O.((new_x // y) + sum quo))
   in
   let fallback () =
-    if V.(vmin y < zero || vmin x < zero) then None else factor_remainder ()
+    if Value.(vmin y < zero || vmin x < zero) then None else factor_remainder ()
   in
   let constant_rules =
-    if V.(c > zero) then
+    if Value.(c > zero) then
       [ nested_div; remove_nested_mod; exact_division; folds ]
     else []
   in
@@ -1629,44 +1663,42 @@ and fold d =
 let floor_ops = Op.Set.of_list [ Op.Div; Op.Mod ]
 
 let div_and_mod_symbolic =
-  Pattern_matcher.v
-    (fun () -> [
-      (* Fast inline rules *)
-      (* (x // c + a) // d is (x + a * c) // (c * d) for d > 0, on index
+  Pattern_matcher.v (fun () ->
+      [
+        (* Fast inline rules *)
+        (* (x // c + a) // d is (x + a * c) // (c * d) for d > 0, on index
          arithmetic, which never wraps *)
-      rule
-        Upat.(((var ~dtype:[ Dtype.Weak_int ] "x" // cvar "c") + cvar "a") // cvar "d")
-        (fun m ->
-          let x = m "x" and c = m "c" and a = m "a" and d = m "d" in
-          if V.(vmin d > zero) then Some O.((x + (a * c)) // (c * d)) else None);
-      (* (x + c) // d is (x + c % d) // d + c // d, and (x + c) % d is (x + c %
-         d) % d: the multiple of d leaves the constant, for any d <> 0 *)
-      rule
-        (Upat.v ~op:floor_ops
-           ~src:
-             [
-               Upat.(var "x" ~dtype:[ Dtype.Weak_int ] + cvar "c");
-               Upat.cvar "d";
-             ]
-           ~name:"n" ())
-        (fun m ->
-          let x = m "x" and c = num (m "c") and d = m "d" in
-          let dv = num d in
-          if V.(dv = zero || c % dv = c) then None
-          else if op (m "n") = Op.Div then
-            Some O.(((x + lit V.(c % dv)) // d) + lit V.(c // dv))
-          else Some O.((x + lit V.(c % dv)) % d));
-      (* Slow rules *)
-      rule (Upat.v ~op:floor_ops ~dtype:[ Dtype.Weak_int ] ~name:"d" ())
-        (fun m -> fold_divmod_general (m "d"));
-    ])
+        rule
+          Upat.(
+            ((var ~dtype:[ Dtype.Weak_int ] "x" // cvar "c") + cvar "a")
+            // cvar "d")
+          (fun m ->
+            let x = m "x" and c = m "c" and a = m "a" and d = m "d" in
+            if Value.(vmin d > zero) then Some O.((x + (a * c)) // (c * d))
+            else None);
+        (* (x + c) // d is (x + c % d) // d + c // d, and (x + c) % d is (x + c
+           % d) % d: the multiple of d leaves the constant, for any d <> 0 *)
+        rule
+          (Upat.v ~op:floor_ops
+             ~src:
+               [
+                 Upat.(var "x" ~dtype:[ Dtype.Weak_int ] + cvar "c");
+                 Upat.cvar "d";
+               ]
+             ~name:"n" ())
+          (fun m ->
+            let x = m "x" and c = num (m "c") and d = m "d" in
+            let dv = num d in
+            if Value.(dv = zero || c % dv = c) then None
+            else if op (m "n") = Op.Div then
+              Some O.(((x + lit Value.(c % dv)) // d) + lit Value.(c // dv))
+            else Some O.((x + lit Value.(c % dv)) % d));
+        (* Slow rules *)
+        rule (Upat.v ~op:floor_ops ~dtype:[ Dtype.Weak_int ] ~name:"d" ())
+          (fun m -> fold_divmod_general (m "d"));
+      ])
 
 (* Cleaning up movements *)
-
-let is_int_const i c =
-  match value c with
-  | #Dtype.value as v -> Dtype.Value.(v = of_int i)
-  | `Invalid -> false
 
 let shrink_arg u =
   match marg u with Shrink arg -> arg | _ -> invalid_arg "not a shrink"
@@ -1675,9 +1707,8 @@ let permute_arg u =
   match marg u with Permute arg -> arg | _ -> invalid_arg "not a permute"
 
 let mop_cleanup =
-  Pattern_matcher.(
-    v
-      (fun () -> [
+  pm (fun () ->
+      [
         (* Merge adjacent shrinks. *)
         rule
           (Upat.f
@@ -1714,13 +1745,14 @@ let mop_cleanup =
               List.map (List.nth (permute_arg x2)) (permute_arg (m "x"))
             in
             Some (permute (nth x2 0) order));
-        (* A stack of indexes by constants. *)
+        (* A stack of the elements 0, 1, ... of [src], of its shape, is
+           [src]. *)
         rule
           (Upat.op Op.Stack ~name:"stk"
              ~each:(Upat.op Op.Index ~src:[ Upat.var "src"; Upat.op Op.Const ]))
           (fun m ->
             let stk = m "stk" and src = m "src" in
-            let in_order i x = is_int_const i (nth x 1) in
+            let in_order i x = equals (nth x 1) (Value.of_int i) in
             if
               List.equal Sint.equal (shape stk) (shape src)
               && List.for_all Fun.id (List.mapi in_order (Ops.src stk))
@@ -1757,7 +1789,8 @@ let mop_cleanup =
             if List.for_all (fun x -> List.is_empty (shape x)) idxs then
               Some (index (nth idx1 0) idxs)
             else None);
-        (* An index of a shaped index. *)
+        (* Indexing [index b [i]] with as many indices as [i] has axes is
+           indexing [b] by the element of [i] they select. *)
         rule
           (Upat.op Op.Index ~name:"idx2" ~allow_any_len:true
              ~src:
@@ -1768,38 +1801,7 @@ let mop_cleanup =
             if List.compare_length_with idxs (ndim idx1_arg) = 0 then
               Some (index (m "buf") [ index idx1_arg idxs ])
             else None);
-      ]))
-
-(* Simplification rules *)
-
-let pop_num ?op u =
-  let x, c = pop_const ?op u in
-  (x, number c)
-
-let equals u v =
-  match value u with #Dtype.value as x -> V.(x = v) | _ -> false
-
-let pm = Pattern_matcher.v
-let ops = Op.Set.of_list
-let one = V.of_int 1
-let const_v u (v : V.t) = const_like u (v :> Dtype.const)
-let sum_of = function u :: us -> usum u us | [] -> invalid_arg "empty sum"
-
-let conj = function
-  | u :: us -> uand u us
-  | [] -> invalid_arg "empty conjunction"
-
-(* A NaN or an infinity has no value in an integer type: a rule that would
-   convert one does not apply. *)
-let convertible dt : V.t -> bool = function
-  | `Float f -> Float.is_finite f || Dtype.is_float dt || Dtype.is_bool dt
-  | _ -> true
-
-(* [v] as a machine holds it in [dt]: converted, then wrapped to [dt]'s
-   width. *)
-let at dt v =
-  if not (convertible dt v) then raise_notrace Not_a_number;
-  Dtype.truncate dt (number (Dtype.const dt v))
+      ])
 
 (* Phase 1: the most generic folding rules *)
 
@@ -1808,12 +1810,11 @@ let at dt v =
    and +inf. *)
 let simplify_pow x c =
   let c = num c and pow x v = pow x (lit v) in
-  let h = V.(c - `Float 0.5) in
+  let h = Value.(c - `Float 0.5) in
   (* A power of weak constants past what can be computed exactly stays one, for
      a commitment to give it a width: its squares would compute it anyway. *)
   let too_large =
-    op x = Op.Const
-    && Dtype.mem (dtype x) Dtype.weaks
+    is_const x && weak x
     &&
     match (value x, c) with
     | ((`Int _ | `Bool _) as b), ((`Int _ | `Bool _) as e) ->
@@ -1823,11 +1824,11 @@ let simplify_pow x c =
   match c with
   | _ when too_large -> None
   | `Float f when not (Float.is_finite f) -> None
-  | _ when V.(c < zero) && Dtype.is_int (dtype x) -> None
-  | _ when V.(c <= `Float (-1.)) -> Some (pow (reciprocal x) V.(-c))
-  | _ when V.(c < zero) -> None
-  | _ when V.(c = zero) -> Some (const_v x one)
-  | _ when V.(h < c && `Float (Float.trunc (to_float h) +. 0.5) = c) ->
+  | _ when Value.(c < zero) && Dtype.is_int (dtype x) -> None
+  | _ when Value.(c <= `Float (-1.)) -> Some (pow (reciprocal x) Value.(-c))
+  | _ when Value.(c < zero) -> None
+  | _ when Value.(c = zero) -> Some (const_v x one)
+  | _ when Value.(h < c && `Float (Float.trunc (to_float h) +. 0.5) = c) ->
       let p = mul (pow x h) (sqrt x) in
       if not (Dtype.is_float (dtype x)) then Some p
       else
@@ -1835,16 +1836,16 @@ let simplify_pow x c =
           where O.(x <> float v) r (const_like x (`Float (Float.abs v)))
         in
         Some (special Float.neg_infinity (special 0. p))
-  | _ when V.(`Int (to_z c) = c) ->
-      let y = pow x V.(c // of_int 2) in
-      Some O.(y * y * if V.(c % of_int 2 = one) then x else int 1)
+  | _ when Value.(`Int (to_z c) = c) ->
+      let y = pow x Value.(c // of_int 2) in
+      Some O.(y * y * if Value.(c % of_int 2 = one) then x else int 1)
   | _ -> None
 
 let fold_bitcast root c =
   let dt = dtype c in
-  (* the value is read as [dt] stores it: an integer is mathematical and may not
+  (* The value is read as [dt] stores it: an integer is mathematical and may not
      fit, so it wraps to the stated width, and a NaN keeps its bits, which a
-     conversion would quiet *)
+     conversion would quiet. *)
   let v =
     if Dtype.is_float dt then number (Dtype.const dt (num c))
     else Dtype.truncate dt (num c)
@@ -1862,8 +1863,8 @@ let fold_const_alu a =
   let alu args = exec_alu (op a) (dtype a) args in
   let read s =
     match (op s, value s) with
-    (* a float constant is its bits: a NaN operand keeps them for a selection
-       or a negation to move *)
+    (* A float constant is its bits: a NaN operand keeps them for a selection or
+       a negation to move. *)
     | Op.Cast, (#Dtype.value as v) when Dtype.is_float (dtype s) ->
         Dtype.const (dtype s) v
     | Op.Cast, (#Dtype.value as v) -> (at (dtype s) v :> Dtype.const)
@@ -1874,10 +1875,10 @@ let fold_const_alu a =
     | Op.Pow, [ ((`Int _ | `Bool _) as b); ((`Int _ | `Bool _) as e) ]
       when not (Dtype.mem (dtype a) Dtype.ints) ->
         exact_power b e
-    | Op.Shl, [ _; (#Dtype.value as n) ] when not (Dtype.mem (dtype a) Dtype.ints)
-      ->
-        V.(n >= zero && n <= of_int max_exact_shift)
-    | (Op.Shl | Op.Shr), [ _; (#Dtype.value as n) ] -> V.(n >= zero)
+    | Op.Shl, [ _; (#Dtype.value as n) ]
+      when not (Dtype.mem (dtype a) Dtype.ints) ->
+        Value.(n >= zero && n <= of_int max_exact_shift)
+    | (Op.Shl | Op.Shr), [ _; (#Dtype.value as n) ] -> Value.(n >= zero)
     | _ -> true
   in
   let stack s = op s = Op.Stack in
@@ -1895,53 +1896,65 @@ let fold_const_alu a =
         Some (consts ~dtype:(dtype a) (List.map alu lanes))
       else None
 
-(* A fold makes a signed constant only where it fits [x]'s type: wrapping it
-   at the width would keep the value, but tinygrad, which takes signed
-   overflow to be undefined, refuses the fold. Unsigned operations wrap. *)
+(* A fold makes a signed constant only where it fits [x]'s type: wrapping it at
+   the width would keep the value, but tinygrad, which takes signed overflow to
+   be undefined, refuses the fold. Unsigned operations wrap. *)
 let fits x (v : Dtype.value) =
   let dt = dtype x in
   (not (Dtype.mem dt Dtype.sints))
   ||
   match v with
-  | `Int _ -> V.(Dtype.min dt <= v && v <= Dtype.max dt)
+  | `Int _ -> Value.(Dtype.min dt <= v && v <= Dtype.max dt)
   | _ -> true
 
-(* The factors like terms combine into: [c0 + c1], or [c + 1]. *)
-let like_sum m = V.(vmin (m "c0") + vmin (m "c1"))
-let like_succ m = V.(vmin (m "c") + of_int 1)
+(* Like terms combine into one product where its factor fits the type of [x]:
+   [factor_sum x c0 c1] is [x * (c0 + c1)], from [x * c0 + x * c1], and
+   [factor_succ x c] is [x * (c + 1)], from [x + x * c]. *)
+let factor_sum x c0 c1 =
+  if fits x Value.(vmin c0 + vmin c1) then Some O.(x * (c0 + c1)) else None
 
-(* the B with q == B//div and B%div == base%div, or None. only such congruence
-   is needed to recombine, and canonicalization moves consts freely: the
-   quotient may be merged ((x//c + a)//div -> (x + a*c)//(c*div) for div>0) and
-   shifted ((y + k*D)//D == y//D + k) *)
+let factor_succ x c =
+  if fits x Value.(vmin c + one) then Some O.(x * (c + int 1)) else None
+
+(* [plus y t] is [Some (y + t')] where [t] is [Some t']. *)
+let plus y = Option.map (fun t -> O.(y + t))
+
+(* The [b] with [q = b // div] and [b % div = base % div], if any: recombining
+   needs only that congruence. Canonical forms move constants freely, so [q] may
+   be merged or shifted. For a positive [div], [(x // c + a) // div] is the
+   merged [(x + a * c) // (c * div)], and [(y + k * div) // div] is the shifted
+   [y // div + k]. *)
 let quotient_base q base div =
   let (q, s), (n, a) = (pop_num q, pop_num base) in
   if op q <> Op.Div || not (is_const (nth q 1)) then None
   else
     let qd = num (nth q 1) in
     let merged =
-      if V.(div > zero) && op n = Op.Div && is_const (nth n 1) then
+      if Value.(div > zero) && op n = Op.Div && is_const (nth n 1) then
         let c = num (nth n 1) in
-        if V.(qd = c * div) then Some (nth n 0, V.(a * c), V.(c * div))
+        if Value.(qd = c * div) then
+          Some (nth n 0, Value.(a * c), Value.(c * div))
         else None
       else None
     in
     let found =
       match merged with
-      | Some _ -> merged
-      | None -> if V.(qd = div) then Some (n, a, div) else None
+      | None when Value.(qd = div) -> Some (n, a, div)
+      | found -> found
     in
     Option.bind found (fun (n, a, d) ->
         let (x, xa), (p, pa) = (pop_num n, pop_num (nth q 0)) in
-        let t = V.(xa + a - pa) in
-        if p != x || V.(t % d <> zero) then None
+        let t = Value.(xa + a - pa) in
+        if p != x || Value.(t % d <> zero) then None
         else
-          let k = V.((t // d) - s) in
-          Some (if V.(k = zero) then base else sub base (lit V.(k * div))))
+          let k = Value.((t // d) - s) in
+          Some
+            (if Value.(k = zero) then base else sub base (lit Value.(k * div))))
 
-(* a scaled mod (base%div)*mul recombines with a partner q*(div*mul) carrying
-   the quotient of a b == base (mod div): fully into b*mul when q == b//div, and
-   partially into the wider mod (b%(div*d))*mul when q == (b//div)%d, for d>0 *)
+(* A scaled remainder [(base % div) * mul] recombines with a partner, the term
+   [q * (div * mul)] for [q] a quotient of some [b] congruent to [base] modulo
+   [div]. If [q = b // div], the two make [b * mul], and if [q = (b // div) % d]
+   for a positive [d], they make [(b % (div * d)) * mul]. *)
 let fold_add_divmod_recombine x =
   let terms = List.mapi (fun i t -> (i, t)) (split_uop x Op.Add) in
   let rest i j =
@@ -1958,28 +1971,29 @@ let fold_add_divmod_recombine x =
         terms
         |> List.find_map (fun (j, v) ->
             let q, scale = pop_num ~op:Op.Mul v in
-            if i = j || V.(scale <> div * mul) then None
+            if i = j || Value.(scale <> div * mul) then None
             else
               let recombine b = Some (usum O.(b * lit mul) (rest i j)) in
               match quotient_base q base div with
               | Some b -> recombine b
               | None when op q = Op.Mod && is_const (nth q 1) ->
                   let d = num (nth q 1) in
-                  if V.(d <= zero) then None
+                  if Value.(d <= zero) then None
                   else
                     Option.bind
                       (quotient_base (nth q 0) base div)
-                      (fun b -> recombine O.(b % lit V.(div * d)))
+                      (fun b -> recombine O.(b % lit Value.(div * d)))
               | None -> None))
 
-(* Invalid poisons the value: ops move inside the gate so the Invalid reaches
-   the LOAD/STORE and folds there. this needs to be before symbolic so that
-   0*something_that_might_be_invalid doesnt become 0 *)
+(* An invalid value poisons what is computed from it: operations move inside its
+   gate, so that it reaches the load or store and folds there. [symbolic_simple]
+   runs these rules first, so that [0 * x], with [x] maybe invalid, does not
+   become [0]. *)
 let invalid_pat = Upat.op Op.Const ~arg:(Const `Invalid) ~name:"i"
 let invalid_gate = Upat.(where (var "cond") (var "x") invalid_pat)
 
-(* the two const spellings: Invalid carries no width, so it rides bare inside
-   either *)
+(* A constant is spelled bare, with no width, or cast to one, alone or in a
+   stack. The invalid value has no width and is bare in either. *)
 let bare_const = Upat.(any [ op Op.Const; op Op.Stack ~each:(op Op.Const) ])
 
 let casted_const =
@@ -1987,9 +2001,10 @@ let casted_const =
   Upat.(
     any [ p; op Op.Stack ~each:(any [ p; op Op.Const ~arg:(Const `Invalid) ]) ])
 
-(* a REDUCE moves inside the gate clauses without its ranges: they invalidate
-   every lane at once, so that gate lifts out. The clauses with its ranges
-   invalidate single lanes, and an Invalid lane is the reduce's identity *)
+(* The clauses of the gate on a reduction's operand that read none of its ranges
+   invalidate every lane at once, and gate the reduction instead. Those that
+   read its ranges invalidate single lanes, which hold the reduction's
+   identity. *)
 let lift_reduce_gate red cond x i =
   match arg red with
   | Reduce { num_axes = 0; op = rop } -> (
@@ -2019,128 +2034,140 @@ let lift_reduce_gate red cond x i =
 let unary_or_cast = Op.Set.union Op.Set.unary (ops [ Op.Cast; Op.Bitcast ])
 
 let pm_data_invalid =
-  pm
-    (fun () -> [
-      (* a stack of Invalid lanes is one Invalid, expanded to its width *)
-      rule (Upat.broadcast ~name:"s" invalid_pat) (fun m ->
-          match src (m "s") with
-          | [] -> None
-          | i :: _ -> Some (expand i (shape (m "s"))));
-      rule (Upat.v ~op:unary_or_cast ~src:[ invalid_pat ] ()) (fun m ->
-          Some (m "i"));
-      rule (Upat.v ~op:unary_or_cast ~src:[ invalid_gate ] ~name:"op" ())
-        (fun m ->
-          Some (where (m "cond") (replace (m "op") ~src:[ m "x" ]) (m "i")));
-      (* binary ops move inside the gate, with Invalid in the false branch *)
-      rule
-        (Upat.v ~op:Op.Set.binary
-           ~src:[ invalid_gate; Upat.var "y" ]
-           ~name:"alu" ())
-        (fun m ->
-          Some (where (m "cond") (alu (m "x") (op (m "alu")) [ m "y" ]) (m "i")));
-      rule
-        (Upat.v ~op:Op.Set.binary
-           ~src:[ Upat.var "y"; invalid_gate ]
-           ~name:"alu" ())
-        (fun m ->
-          Some (where (m "cond") (alu (m "y") (op (m "alu")) [ m "x" ]) (m "i")));
-      rule
-        (Upat.v
-           ~op:(Op.Set.diff Op.Set.binary Op.Set.comparison)
-           ~perm:[ invalid_pat; Upat.wild ] ())
-        (fun m -> Some (m "i"));
-      (* a multiply-add moves inside the gate of each operand in turn, and an
-         Invalid operand makes it Invalid, as binary ops do *)
-      rule (Upat.v ~op:(ops [ Op.Mulacc ]) ~name:"alu" ()) (fun m ->
-          let a = m "alu" in
-          let gated s = op s = Op.Where && is_invalid (nth s 2) in
-          match List.find_opt (fun s -> is_invalid s || gated s) (src a) with
-          | None -> None
-          | Some s when is_invalid s -> Some s
-          | Some g ->
-              let inner s = if s == g then nth g 1 else s in
-              Some
-                (where (nth g 0)
-                   (replace a ~src:(List.map inner (src a)))
-                   (nth g 2)));
-      rule (Upat.reduce ~name:"red" ~allow_any_len:true invalid_gate [])
-        (fun m -> lift_reduce_gate (m "red") (m "cond") (m "x") (m "i"));
-      (* an Invalid condition poisons the whole where; a gated Invalid condition
-         lifts the gate out *)
-      rule Upat.(where invalid_pat wild wild) (fun m -> Some (m "i"));
-      rule
-        Upat.(where invalid_gate (var "a") (var "b"))
-        (fun m ->
-          Some (where (m "cond") (where (m "x") (m "a") (m "b")) (m "i")));
-      (* normalize where(cond, Invalid, val) -> where(~cond, val, Invalid) *)
-      rule
-        Upat.(where (var "cond") invalid_pat (var "val"))
-        (fun m ->
-          let v = m "val" and i = m "i" in
-          Some (if is_invalid v then i else where (logical_not (m "cond")) v i));
-      (* lift Invalid out: a.where(cond.where(x, Invalid), c) ->
-         (~a|cond).where(a.where(x, c), Invalid) *)
-      rule
-        Upat.(where (var "a") invalid_gate (var "c"))
-        (fun m ->
-          let a = m "a" and c = m "c" in
-          if is_invalid c then None
-          else
+  pm (fun () ->
+      [
+        (* A stack of invalid lanes is one invalid value, expanded to its
+           width. *)
+        rule (Upat.broadcast ~name:"s" invalid_pat) (fun m ->
+            match src (m "s") with
+            | [] -> None
+            | i :: _ -> Some (expand i (shape (m "s"))));
+        rule (Upat.v ~op:unary_or_cast ~src:[ invalid_pat ] ()) (fun m ->
+            Some (m "i"));
+        rule (Upat.v ~op:unary_or_cast ~src:[ invalid_gate ] ~name:"op" ())
+          (fun m ->
+            Some (where (m "cond") (replace (m "op") ~src:[ m "x" ]) (m "i")));
+        (* A binary operation moves inside its operand's gate. *)
+        rule
+          (Upat.v ~op:Op.Set.binary
+             ~src:[ invalid_gate; Upat.var "y" ]
+             ~name:"alu" ())
+          (fun m ->
             Some
-              (where O.(logical_not a lor m "cond") (where a (m "x") c) (m "i")));
-      rule
-        Upat.(where (var "a") (var "b") invalid_gate)
-        (fun m ->
-          let a = m "a" and b = m "b" in
-          if is_invalid b then None
-          else Some (where O.(a lor m "cond") (where a b (m "x")) (m "i")));
-      (* fold gated LOAD/STORE *)
-      rule
-        (Upat.op Op.Store ~name:"x"
-           ~src:
-             [
-               Upat.or_casted
-                 (Upat.index ~allow_any_len:true Upat.wild [ invalid_pat ]);
-               Upat.wild;
-             ])
-        (fun m -> Some (after (v Op.Noop) (src (m "x"))));
-      rule
-        (Upat.op Op.Load ~allow_any_len:true ~name:"x"
-           ~src:
-             [
-               Upat.or_casted
-                 (Upat.index ~allow_any_len:true Upat.wild [ invalid_pat ]);
-             ])
-        (fun m ->
-          let x = m "x" in
-          Some (match src x with _ :: alt :: _ -> alt | _ -> const_v x zero));
-    ])
+              (where (m "cond") (alu (m "x") (op (m "alu")) [ m "y" ]) (m "i")));
+        rule
+          (Upat.v ~op:Op.Set.binary
+             ~src:[ Upat.var "y"; invalid_gate ]
+             ~name:"alu" ())
+          (fun m ->
+            Some
+              (where (m "cond") (alu (m "y") (op (m "alu")) [ m "x" ]) (m "i")));
+        rule
+          (Upat.v
+             ~op:(Op.Set.diff Op.Set.binary Op.Set.comparison)
+             ~perm:[ invalid_pat; Upat.wild ] ())
+          (fun m -> Some (m "i"));
+        (* A multiply-add moves inside the gate of each operand in turn, and an
+           invalid operand makes it invalid, as a binary operation. *)
+        rule
+          (Upat.v ~op:(ops [ Op.Mulacc ]) ~name:"alu" ())
+          (fun m ->
+            let a = m "alu" in
+            let gated s = op s = Op.Where && is_invalid (nth s 2) in
+            match List.find_opt (fun s -> is_invalid s || gated s) (src a) with
+            | None -> None
+            | Some s when is_invalid s -> Some s
+            | Some g ->
+                let inner s = if s == g then nth g 1 else s in
+                Some
+                  (where (nth g 0)
+                     (replace a ~src:(List.map inner (src a)))
+                     (nth g 2)));
+        rule (Upat.reduce ~name:"red" ~allow_any_len:true invalid_gate [])
+          (fun m -> lift_reduce_gate (m "red") (m "cond") (m "x") (m "i"));
+        (* An invalid condition makes the selection invalid, and a gated
+           condition lifts its gate out. *)
+        rule Upat.(where invalid_pat wild wild) (fun m -> Some (m "i"));
+        rule
+          Upat.(where invalid_gate (var "a") (var "b"))
+          (fun m ->
+            Some (where (m "cond") (where (m "x") (m "a") (m "b")) (m "i")));
+        (* [where c invalid v] is [where (not c) v invalid]. *)
+        rule
+          Upat.(where (var "cond") invalid_pat (var "val"))
+          (fun m ->
+            let v = m "val" and i = m "i" in
+            Some
+              (if is_invalid v then i else where (logical_not (m "cond")) v i));
+        (* A gated branch lifts its gate out: [where a (where g x invalid) c] is
+           [where (not a lor g) (where a x c) invalid], and the false branch
+           alike. *)
+        rule
+          Upat.(where (var "a") invalid_gate (var "c"))
+          (fun m ->
+            let a = m "a" and c = m "c" in
+            if is_invalid c then None
+            else
+              Some
+                (where
+                   O.(logical_not a lor m "cond")
+                   (where a (m "x") c)
+                   (m "i")));
+        rule
+          Upat.(where (var "a") (var "b") invalid_gate)
+          (fun m ->
+            let a = m "a" and b = m "b" in
+            if is_invalid b then None
+            else Some (where O.(a lor m "cond") (where a b (m "x")) (m "i")));
+        (* A store to an invalid index does nothing, and a load from one is its
+           alternative, or 0. *)
+        rule
+          (Upat.op Op.Store ~name:"x"
+             ~src:
+               [
+                 Upat.or_casted
+                   (Upat.index ~allow_any_len:true Upat.wild [ invalid_pat ]);
+                 Upat.wild;
+               ])
+          (fun m -> Some (after (v Op.Noop) (src (m "x"))));
+        rule
+          (Upat.op Op.Load ~allow_any_len:true ~name:"x"
+             ~src:
+               [
+                 Upat.or_casted
+                   (Upat.index ~allow_any_len:true Upat.wild [ invalid_pat ]);
+               ])
+          (fun m ->
+            let x = m "x" in
+            Some (match src x with _ :: alt :: _ -> alt | _ -> const_v x zero));
+      ])
 
 let pm_remove_invalid =
-  pm
-    (fun () -> [
-      rule (Upat.named "w" invalid_gate) (fun m ->
-          let w = m "w" in
-          Some (replace w ~src:[ m "cond"; m "x"; const_v w zero ]));
-      rule (Upat.op Op.Stack ~name:"s") (fun m ->
-          let s = m "s" in
-          if not (List.exists is_invalid (src s)) then None
-          else
-            let zero_invalid x =
-              if is_invalid x then const ~dtype:(dtype s) (`Int Bigint.zero) else x
-            in
-            Some (replace s ~src:(List.map zero_invalid (src s))));
-    ])
+  pm (fun () ->
+      [
+        rule (Upat.named "w" invalid_gate) (fun m ->
+            let w = m "w" in
+            Some (replace w ~src:[ m "cond"; m "x"; const_v w zero ]));
+        rule (Upat.op Op.Stack ~name:"s") (fun m ->
+            let s = m "s" in
+            if not (List.exists is_invalid (src s)) then None
+            else
+              let zero_invalid x =
+                if is_invalid x then const ~dtype:(dtype s) (`Int Bigint.zero)
+                else x
+              in
+              Some (replace s ~src:(List.map zero_invalid (src s))));
+      ])
 
-(* folding a strong dtype WHERE to a weak const branch keeps the strong dtype *)
+(* A selection by a constant is the branch it picks; a weak constant picked by a
+   committed selection is committed to the selection's type. *)
 let fold_const_where gate c0 c1 w =
-  let ret = if V.to_bool (num gate) then c0 else c1 in
-  let weak u = Dtype.mem (dtype u) Dtype.weaks in
+  let ret = if Value.to_bool (num gate) then c0 else c1 in
   if is_const ret && weak ret && not (weak w) then ccast ret (dtype w) else ret
 
 (* A scalar computed from values ordered after effects is computed from the
-   values, after the effects: a fold of the computation, such as [x * 0] to
-   [0], would drop them. A selection of an invalid value stays. *)
+   values, after the effects: a fold of the computation, such as [x * 0] to [0],
+   would drop them. A selection of an invalid value stays. *)
 let lift_value_after x =
   let afters = List.filter (fun s -> op s = Op.After) (src x) in
   let value a =
@@ -2151,365 +2178,385 @@ let lift_value_after x =
   else if not (List.for_all value afters) then None
   else
     let unwrap s = if op s = Op.After then nth s 0 else s in
-    let deps = dedup_nodes (List.concat_map (fun a -> List.tl (src a)) afters) in
+    let deps =
+      dedup_nodes (List.concat_map (fun a -> List.tl (src a)) afters)
+    in
     Some (after (replace x ~src:(List.map unwrap (src x))) deps)
-
-let boolean = [ Dtype.Bool ]
-let int_like = Dtype.Weak_int :: Dtype.ints
-let int_or_bool = Dtype.Bool :: int_like
 
 let symbolic_simple =
   Pattern_matcher.concat
     [
       pm_data_invalid;
-      pm
-        (fun () -> [
-          rule
-            (Upat.v
-               ~op:(Op.Set.union Op.Set.alu (ops [ Op.Cast ]))
-               ~early_reject:[ Op.After ] ~name:"x" ())
-            (fun m -> lift_value_after (m "x"));
-          (* Self folding *)
-          (* a float x + 0 is x only for -0., since -0. + +0. is +0. *)
-          rule
-            (Upat.v
-               ~op:(ops [ Op.Add; Op.Xor; Op.Or ])
-               ~perm:Upat.[ var "x"; named "c" (int 0) ]
-               ~name:"a" ())
-            (fun m ->
-              let a = m "a" in
-              let negative_zero =
-                match value (m "c") with
-                | `Float z -> Float.sign_bit z
-                | _ -> false
-              in
-              if op a = Op.Add && Dtype.is_float (dtype a) && not negative_zero
-              then None
-              else Some (m "x"));
-          rule
-            (Upat.v
-               ~op:(ops [ Op.Shl; Op.Shr ])
-               ~src:Upat.[ var "x"; int 0 ]
-               ())
-            (fun m -> Some (m "x"));
-          rule Upat.(var "x" * int 1) (fun m -> Some (m "x"));
-          (* x // x is 1, but for a committed x at 0, where it is 0; a weak x
-             is assumed not 0 *)
-          rule
-            Upat.(var "x" // var "x")
-            (fun m ->
-              let x = m "x" in
-              let weak = Dtype.equal (dtype x) Dtype.Weak_int in
-              if (not weak) && V.(vmin x <= zero && zero <= vmax x) then None
-              else Some (const_v x one));
-          rule Upat.(var "x" // int 1) (fun m -> Some (m "x"));
-          rule
-            Upat.(var ~dtype:(Dtype.Weak_int :: Dtype.sints) "x" // int (-1))
-            (fun m -> Some (neg (m "x")));
-          (* (x^y)^y -> x, for a weak y: a typed y would commit a weak x *)
-          rule
-            Upat.(var "x" lxor var ~dtype:[ Dtype.Weak_int ] "y" lxor var "y")
-            (fun m -> Some (m "x"));
-          (* (x%y)%y = -> x%y (rewritten with base for speed) *)
-          rule
-            Upat.(named "base" (wild % var "y") % var "y")
-            (fun m -> Some (m "base"));
-          (* variations of (x%c)+(x//c)*c = x *)
-          rule (Upat.op Op.Add ~dtype:[ Dtype.Weak_int ] ~name:"x") (fun m ->
-              fold_add_divmod_recombine (m "x"));
-          rule
-            Upat.(var ~dtype:boolean "x" land cvar "c")
-            (fun m -> Some (if V.to_bool (num (m "c")) then m "x" else m "c"));
-          rule
-            Upat.(var ~dtype:boolean "x" lor cvar "c")
-            (fun m -> Some (if V.to_bool (num (m "c")) then m "c" else m "x"));
-          rule
-            Upat.(
-              eq (var ~dtype:boolean "x") (const ~dtype:boolean (`Bool true)))
-            (fun m -> Some (m "x"));
-          rule
-            (Upat.v ~op:Op.Set.idempotent ~src:Upat.[ var "x"; var "x" ] ())
-            (fun m -> Some (m "x"));
-          rule
-            Upat.(logical_not (logical_not (var ~dtype:boolean "x")))
-            (fun m -> Some (m "x"));
-          rule
-            Upat.(
-              where (var ~dtype:boolean "x")
-                (const ~dtype:boolean (`Bool true))
-                (const ~dtype:boolean (`Bool false)))
-            (fun m -> Some (m "x"));
-          rule
-            Upat.(
-              where (var ~dtype:boolean "x")
-                (const ~dtype:boolean (`Bool false))
-                (const ~dtype:boolean (`Bool true)))
-            (fun m -> Some (logical_not (m "x")));
-          (* CAST(bool -> int) == const — CAST(True)=1, CAST(False)=0, so fold
-             based on const value *)
-          rule
-            Upat.(
-              eq
-                (f ~dtype:int_like (var ~dtype:boolean "x") Op.Cast)
-                (cvar "c"))
-            (fun m ->
-              let x = m "x" and c = m "c" in
-              Some
-                (if equals c zero then logical_not x
-                 else if equals c one then x
-                 else const_like x (`Bool false)));
-          rule Upat.(trunc (var ~dtype:int_or_bool "x")) (fun m -> Some (m "x"));
-          (* Zero folding *)
-          rule
-            Upat.(var "x" < var "x")
-            (fun m -> Some (const_like ~dtype:Dtype.Bool (m "x") (`Bool false)));
-          rule Upat.(var "x" % var "x") (fun m -> Some (const_v (m "x") zero));
-          rule
-            Upat.(var "x" lxor var "x")
-            (fun m -> Some (const_v (m "x") zero));
-          rule Upat.(var "x" land int 0) (fun m -> Some (const_v (m "x") zero));
-          (* (x&mask)>>k -> x>>k when mask only clears bits below k: all ones
-             at x's type *)
-          rule
-            Upat.((var "x" land cvar "mask") lsr cvar "k")
-            (fun m ->
-              let mask = V.to_z (num (m "mask")) in
-              let k = V.to_z (num (m "k")) in
-              let width = Dtype.bitsize (dtype (m "x")) in
-              (* past the width the fill reads the sign the mask may clear *)
-              if Bigint.sign k < 0 || Bigint.geq k (Bigint.of_int width) then None
-              else
-                let k = Bigint.to_int k in
-                if all_ones (m "x") Bigint.(logor mask (pred (shift_left one k)))
-                then Some (shr (m "x") (lit (`Int (Bigint.of_int k))))
-                else None);
-          (* x == x -> True (only ints) *)
-          rule
-            Upat.(eq (var ~dtype:int_or_bool "x") (var "x"))
-            (fun m -> Some (const_like ~dtype:Dtype.Bool (m "x") (`Bool true)));
-          (* Constant folding *)
-          (* canonicalize casted CONST *)
-          rule
-            (Upat.op Op.Cast ~dtype:Dtype.all ~name:"root"
-               ~src:[ Upat.cvar "c" ])
-            (fun m ->
-              let root = m "root" in
-              match value (m "c") with
-              | #Dtype.value as v when not (convertible (dtype root) v) -> None
-              | c -> Some (const_like root c));
-          (* collapse committed const conversions, the inner one read at its
-             width *)
-          rule
-            (Upat.op Op.Cast ~dtype:Dtype.all ~name:"root"
-               ~src:
-                 [
-                   Upat.op Op.Cast ~dtype:Dtype.all ~name:"inner"
-                     ~src:[ Upat.op Op.Const ];
-                 ])
-            (fun m ->
-              let root = m "root" in
-              let v = at (dtype (m "inner")) (num (m "inner")) in
-              if convertible (dtype root) v then Some (const_v root v) else None);
-          (* one rule per spelling: bare has no width, a pair evaluates at its
-             stated width, mixed commits to the promotion. THREEFRY(const,const)
-             folds via its decomposition *)
-          rule
-            (Upat.v
-               ~op:(Op.Set.diff Op.Set.alu (ops [ Op.Threefry ]))
-               ~each:bare_const ~name:"a" ())
-            (fun m -> fold_const_alu (m "a"));
-          rule
-            (Upat.v
-               ~op:(Op.Set.diff Op.Set.alu (ops [ Op.Threefry ]))
-               ~each:casted_const ~name:"a" ())
-            (fun m -> fold_const_alu (m "a"));
-          rule
-            (Upat.v
-               ~op:(Op.Set.diff Op.Set.binary (ops [ Op.Threefry ]))
-               ~perm:[ casted_const; bare_const ]
-               ~name:"a" ())
-            (fun m ->
-              let a = m "a" in
-              let dt = promo_dtype (src a) in
-              let commit s =
-                if Dtype.mem (dtype s) Dtype.weaks then ccast s dt else s
-              in
-              let bare_number =
-                is_number a 1 && Dtype.mem (dtype (nth a 1)) Dtype.weaks
-              in
-              if bare_number then fold_const_alu a
-              else if Dtype.mem dt Dtype.weaks then None
-              else Some (replace a ~src:(List.map commit (src a))));
-        ]
-        (* Two stage ALU folding; sums, products and maxima for integers: in
-           floats each step rounds, and a maximum keeps a NaN only as its first
-           operand *)
-        @ List.map
-            (fun o ->
-              let dtype =
-                if o = Op.Add || o = Op.Mul || o = Op.Max then Some int_or_bool
-                else None
-              in
-              let x = Upat.var ?dtype "x" in
-              rule
-                Upat.(named "f" (alu (alu x o [ cvar "c1" ]) o [ cvar "c2" ]))
-                (fun m ->
-                  let f = m "f" in
-                  let o = op f in
-                  let const c = (vmin (m c) :> Dtype.const) in
-                  let folded = [ const "c1"; const "c2" ] in
-                  let fit =
-                    match exec_alu o Dtype.Weak_int folded with
-                    | #Dtype.value as v -> fits (m "x") v
-                    | _ -> true
-                  in
-                  if fit then Some (alu (m "x") o [ alu (m "c1") o [ m "c2" ] ])
-                  else None))
-            (Op.Set.to_list Op.Set.associative)
-        @ [
-          (* bool MUL is AND, ADD/MAX is OR. prevents other rules to rewrite
-             bool ADD/MUL incorrectly *)
-          rule
-            Upat.(var ~dtype:boolean "x" * var ~dtype:boolean "y")
-            (fun m -> Some O.(m "x" land m "y"));
-          rule
-            Upat.(var ~dtype:boolean "x" + var ~dtype:boolean "y")
-            (fun m -> Some O.(m "x" lor m "y"));
-          rule
-            Upat.(maximum (var ~dtype:boolean "x") (var ~dtype:boolean "y"))
-            (fun m -> Some O.(m "x" lor m "y"));
-          (* Div rules *)
-          rule
-            Upat.(cvar ~arg:(`Int Bigint.zero) "x" / int 0)
-            (fun m -> Some (const_like (m "x") (`Float Dtype.nan)));
-          (* x*0 -> 0 or 0*x -> 0, for integers: a float product by zero is NaN
-             at an infinity or a NaN, and -0. at a negative x *)
-          rule
-            Upat.(var ~dtype:int_or_bool "x" * int 0)
-            (fun m -> Some (const_v (m "x") zero));
-          (* Cast/bitcast *)
-          rule
-            (Upat.v ~op:(ops [ Op.Cast; Op.Bitcast ]) ~name:"root" ())
-            (fun m ->
-              let root = m "root" in
-              if Dtype.equal (dtype root) (dtype (nth root 0)) then
-                Some (nth root 0)
-              else None);
-          (* a BITCAST reads its operand at the width it states, so a weak const
-             is nonsense here: the bare arm is bool only *)
-          rule
-            (Upat.op Op.Bitcast ~name:"root"
-               ~src:
-                 [
-                   Upat.(
-                     any
-                       [
-                         op Op.Const ~dtype:boolean ~name:"c";
-                         op Op.Cast ~src:[ op Op.Const ] ~name:"c";
-                       ]);
-                 ])
-            (fun m -> fold_bitcast (m "root") (m "c"));
-          (* b.cast(a).cast(b) -> b if a preserves all values in b *)
-          rule
-            Upat.(f ~name:"b" (f ~name:"a" (var "x") Op.Cast) Op.Cast)
-            (fun m ->
-              let x = m "x" and b = dtype (m "b") in
-              if
-                Dtype.equal (dtype x) b
-                && Dtype.can_lossless_cast b (dtype (m "a"))
-              then Some x
-              else None);
-          (* bitcast twice *)
-          rule
-            (Upat.op Op.Bitcast ~name:"b" ~src:[ Upat.bitcast (Upat.var "x") ])
-            (fun m -> Some (bitcast (m "x") (dtype (m "b"))));
-          rule
-            Upat.(cast (var "x") Dtype.Bool)
-            (fun m -> Some O.(m "x" <> int 0));
-          (* Pow *)
-          rule
-            Upat.(alu (var "x") Op.Pow [ cvar "c" ])
-            (fun m -> simplify_pow (m "x") (m "c"));
-          (* positive const ** x, and 1 ** x, which is 1 of the power's type at
-             every x, NaN included *)
-          rule
-            Upat.(named "p" (alu (cvar "c") Op.Pow [ var "x" ]))
-            (fun m ->
-              let cv = num (m "c") in
-              if V.(cv = one) then Some (const_v (m "p") one)
-              else if
-                V.(cv > zero && cv < `Float Float.infinity)
-                && Dtype.is_float (dtype (m "x"))
-              then
-                let log2c =
-                  exec_alu ~truncate_output:false Op.Log2 Float64
-                    [ (cv :> Dtype.const) ]
+      pm (fun () ->
+          [
+            rule
+              (Upat.v
+                 ~op:(Op.Set.union Op.Set.alu (ops [ Op.Cast ]))
+                 ~early_reject:[ Op.After ] ~name:"x" ())
+              (fun m -> lift_value_after (m "x"));
+            (* Self folding *)
+            (* A float [x + 0] is [x] only for -0., since [-0. + +0.] is +0. *)
+            rule
+              (Upat.v
+                 ~op:(ops [ Op.Add; Op.Xor; Op.Or ])
+                 ~perm:Upat.[ var "x"; named "c" (int 0) ]
+                 ~name:"a" ())
+              (fun m ->
+                let a = m "a" in
+                let negative_zero =
+                  match value (m "c") with
+                  | `Float z -> Float.sign_bit z
+                  | _ -> false
                 in
-                Some (exp2 O.(m "x" * float (V.to_float (as_value log2c))))
-              else None);
-          (* unpack a uint64 packed from two uint32 (threefry) *)
-          rule
-            Upat.(
-              cast
-                ((v ~dtype:[ Dtype.Uint64 ] () lsl int 32)
-                lor cast (var ~dtype:[ Dtype.Uint32 ] "y") Dtype.Uint64)
-                Dtype.Uint32)
-            (fun m -> Some (m "y"));
-          rule
-            Upat.(
-              ((var ~dtype:[ Dtype.Uint64 ] "x" lsl int 32)
-              lor cast (v ~dtype:[ Dtype.Uint32 ] ()) Dtype.Uint64)
-              lsr int 32)
-            (fun m -> Some (cast (cast (m "x") Dtype.Uint32) Dtype.Uint64));
-          (* Simple where folding *)
-          (* a conditional with the same results either way is a noop, also fold
-             const conditionals *)
-          rule
-            Upat.(where wild (var "val") (var "val"))
-            (fun m -> Some (m "val"));
-          rule
-            Upat.(named "w" (where (cvar "gate") (var "c0") (var "c1")))
-            (fun m ->
-              Some (fold_const_where (m "gate") (m "c0") (m "c1") (m "w")));
-          (* ALU/variable min==max -> CONST *)
-          rule
-            (Upat.v
-               ~op:
-                 (ops
-                    [
-                      Op.Cmplt;
-                      Op.Cmpeq;
-                      Op.Div;
-                      Op.Mod;
-                      Op.Param;
-                      Op.Extern;
-                      Op.Special;
-                    ])
-               ~name:"x" ())
-            (fun m ->
-              let x = m "x" in
-              if
-                (not (Dtype.equal (dtype x) Dtype.Void))
-                && V.(vmin x = vmax x)
-              then Some (const_v x (vmin x))
-              else None);
-          (* a size-1 RANGE folds to a const, and an END/REDUCE closes only
-             the ranges that are left: a loop of one trip around a call is
-             that call *)
-          rule
-            (Upat.op Op.Range
-               ~src:[ Upat.or_casted (Upat.op Op.Const) ]
-               ~name:"x")
-            (fun m ->
-              let x = m "x" in
-              if V.(vmin x = vmax x) then Some (const_v x (vmin x)) else None);
-          rule (Upat.v ~op:(ops [ Op.End; Op.Reduce ]) ~name:"x" ()) (fun m ->
-              let x = m "x" in
-              let ranged =
-                List.filter (Fun.negate is_literal) (List.tl (src x))
-              in
-              Some (replace x ~src:(nth x 0 :: ranged)));
-        ]);
+                if
+                  op a = Op.Add && Dtype.is_float (dtype a) && not negative_zero
+                then None
+                else Some (m "x"));
+            rule
+              (Upat.v
+                 ~op:(ops [ Op.Shl; Op.Shr ])
+                 ~src:Upat.[ var "x"; int 0 ]
+                 ())
+              (fun m -> Some (m "x"));
+            rule Upat.(var "x" * int 1) (fun m -> Some (m "x"));
+            (* [x // x] is 1, but for a committed [x] at 0, where it is 0; a
+               weak [x] is assumed not 0. *)
+            rule
+              Upat.(var "x" // var "x")
+              (fun m ->
+                let x = m "x" in
+                if (not (weak x)) && Value.(vmin x <= zero && zero <= vmax x)
+                then None
+                else Some (const_v x one));
+            rule Upat.(var "x" // int 1) (fun m -> Some (m "x"));
+            rule
+              Upat.(var ~dtype:signed "x" // int (-1))
+              (fun m -> Some (neg (m "x")));
+            (* [(x lxor y) lxor y] is [x] for a weak [y]: a committed [y] would
+               commit a weak [x]. *)
+            rule
+              Upat.(var "x" lxor var ~dtype:[ Dtype.Weak_int ] "y" lxor var "y")
+              (fun m -> Some (m "x"));
+            (* [(x % y) % y] is the inner [x % y]. *)
+            rule
+              Upat.(named "base" (wild % var "y") % var "y")
+              (fun m -> Some (m "base"));
+            (* Variations of [x % c + (x // c) * c = x]. *)
+            rule (Upat.op Op.Add ~dtype:[ Dtype.Weak_int ] ~name:"x") (fun m ->
+                fold_add_divmod_recombine (m "x"));
+            rule
+              Upat.(var ~dtype:boolean "x" land cvar "c")
+              (fun m ->
+                Some (if Value.to_bool (num (m "c")) then m "x" else m "c"));
+            rule
+              Upat.(var ~dtype:boolean "x" lor cvar "c")
+              (fun m ->
+                Some (if Value.to_bool (num (m "c")) then m "c" else m "x"));
+            rule
+              Upat.(
+                eq (var ~dtype:boolean "x") (const ~dtype:boolean (`Bool true)))
+              (fun m -> Some (m "x"));
+            rule
+              (Upat.v ~op:Op.Set.idempotent ~src:Upat.[ var "x"; var "x" ] ())
+              (fun m -> Some (m "x"));
+            rule
+              Upat.(logical_not (logical_not (var ~dtype:boolean "x")))
+              (fun m -> Some (m "x"));
+            rule
+              Upat.(
+                where (var ~dtype:boolean "x")
+                  (const ~dtype:boolean (`Bool true))
+                  (const ~dtype:boolean (`Bool false)))
+              (fun m -> Some (m "x"));
+            rule
+              Upat.(
+                where (var ~dtype:boolean "x")
+                  (const ~dtype:boolean (`Bool false))
+                  (const ~dtype:boolean (`Bool true)))
+              (fun m -> Some (logical_not (m "x")));
+            (* A boolean cast to an integer is 1 or 0, so its equality to a
+               constant is the boolean, its negation, or false. *)
+            rule
+              Upat.(
+                eq
+                  (f ~dtype:int_like (var ~dtype:boolean "x") Op.Cast)
+                  (cvar "c"))
+              (fun m ->
+                let x = m "x" and c = m "c" in
+                Some
+                  (if equals c zero then logical_not x
+                   else if equals c one then x
+                   else const_like x (`Bool false)));
+            rule
+              Upat.(trunc (var ~dtype:int_or_bool "x"))
+              (fun m -> Some (m "x"));
+            (* Zero folding *)
+            rule
+              Upat.(var "x" < var "x")
+              (fun m ->
+                Some (const_like ~dtype:Dtype.Bool (m "x") (`Bool false)));
+            rule Upat.(var "x" % var "x") (fun m -> Some (const_v (m "x") zero));
+            rule
+              Upat.(var "x" lxor var "x")
+              (fun m -> Some (const_v (m "x") zero));
+            rule
+              Upat.(var "x" land int 0)
+              (fun m -> Some (const_v (m "x") zero));
+            (* [(x land mask) lsr k] is [x lsr k] when [mask] clears only bits
+               below [k], [mask lor (2^k - 1)] being all ones at [x]'s type. *)
+            rule
+              Upat.((var "x" land cvar "mask") lsr cvar "k")
+              (fun m ->
+                let mask = Value.to_z (num (m "mask")) in
+                let k = Value.to_z (num (m "k")) in
+                let width = Dtype.bitsize (dtype (m "x")) in
+                (* Past the width the fill reads the sign the mask may clear. *)
+                if Bigint.sign k < 0 || Bigint.geq k (Bigint.of_int width) then
+                  None
+                else
+                  let k = Bigint.to_int k in
+                  if
+                    all_ones (m "x")
+                      Bigint.(logor mask (pred (shift_left one k)))
+                  then Some (shr (m "x") (lit (`Int (Bigint.of_int k))))
+                  else None);
+            (* [x = x] is true for integers and booleans. *)
+            rule
+              Upat.(eq (var ~dtype:int_or_bool "x") (var "x"))
+              (fun m ->
+                Some (const_like ~dtype:Dtype.Bool (m "x") (`Bool true)));
+            (* Constant folding *)
+            (* A cast of a constant is the constant of the cast's type. *)
+            rule
+              (Upat.op Op.Cast ~dtype:Dtype.all ~name:"root"
+                 ~src:[ Upat.cvar "c" ])
+              (fun m ->
+                let root = m "root" in
+                match value (m "c") with
+                | #Dtype.value as v when not (convertible (dtype root) v) ->
+                    None
+                | c -> Some (const_like root c));
+            (* Two casts of a constant are one, the inner one read at its
+               width. *)
+            rule
+              (Upat.op Op.Cast ~dtype:Dtype.all ~name:"root"
+                 ~src:
+                   [
+                     Upat.op Op.Cast ~dtype:Dtype.all ~name:"inner"
+                       ~src:[ Upat.op Op.Const ];
+                   ])
+              (fun m ->
+                let root = m "root" in
+                let v = at (dtype (m "inner")) (num (m "inner")) in
+                if convertible (dtype root) v then Some (const_v root v)
+                else None);
+            (* One rule per spelling: bare constants have no width, cast ones
+               compute at the width they state, and a mix commits the bare ones
+               to the promoted type. Threefry of constants folds through its
+               decomposition. *)
+            rule
+              (Upat.v
+                 ~op:(Op.Set.diff Op.Set.alu (ops [ Op.Threefry ]))
+                 ~each:bare_const ~name:"a" ())
+              (fun m -> fold_const_alu (m "a"));
+            rule
+              (Upat.v
+                 ~op:(Op.Set.diff Op.Set.alu (ops [ Op.Threefry ]))
+                 ~each:casted_const ~name:"a" ())
+              (fun m -> fold_const_alu (m "a"));
+            rule
+              (Upat.v
+                 ~op:(Op.Set.diff Op.Set.binary (ops [ Op.Threefry ]))
+                 ~perm:[ casted_const; bare_const ]
+                 ~name:"a" ())
+              (fun m ->
+                let a = m "a" in
+                let dt = promo_dtype (src a) in
+                let commit s = if weak s then ccast s dt else s in
+                if is_number a 1 && weak (nth a 1) then fold_const_alu a
+                else if is_weak dt then None
+                else Some (replace a ~src:(List.map commit (src a))));
+          ]
+          (* [(x o c1) o c2] is [x o (c1 o c2)] for an associative [o], where
+             the constant it makes fits; sums, products and maxima for integers
+             only: in floats each step rounds, and a maximum keeps a NaN only as
+             its first operand. *)
+          @ List.map
+              (fun o ->
+                let dtype =
+                  if o = Op.Add || o = Op.Mul || o = Op.Max then
+                    Some int_or_bool
+                  else None
+                in
+                let x = Upat.var ?dtype "x" in
+                rule
+                  Upat.(alu (alu x o [ cvar "c1" ]) o [ cvar "c2" ])
+                  (fun m ->
+                    let bound c = (vmin (m c) :> Dtype.const) in
+                    let fit =
+                      match
+                        exec_alu o Dtype.Weak_int [ bound "c1"; bound "c2" ]
+                      with
+                      | #Dtype.value as v -> fits (m "x") v
+                      | _ -> true
+                    in
+                    if fit then
+                      Some (alu (m "x") o [ alu (m "c1") o [ m "c2" ] ])
+                    else None))
+              (Op.Set.to_list Op.Set.associative)
+          @ [
+              (* A boolean product is [land], and a boolean sum or maximum
+                 [lor], before the rules for numbers rewrite them. *)
+              rule
+                Upat.(var ~dtype:boolean "x" * var ~dtype:boolean "y")
+                (fun m -> Some O.(m "x" land m "y"));
+              rule
+                Upat.(var ~dtype:boolean "x" + var ~dtype:boolean "y")
+                (fun m -> Some O.(m "x" lor m "y"));
+              rule
+                Upat.(maximum (var ~dtype:boolean "x") (var ~dtype:boolean "y"))
+                (fun m -> Some O.(m "x" lor m "y"));
+              (* Div rules *)
+              rule
+                Upat.(cvar ~arg:(`Int Bigint.zero) "x" / int 0)
+                (fun m -> Some (const_like (m "x") (`Float Dtype.nan)));
+              (* [x * 0] is 0 for integers and booleans: a float product by zero
+                 is NaN at an infinity or a NaN, and -0. at a negative [x]. *)
+              rule
+                Upat.(var ~dtype:int_or_bool "x" * int 0)
+                (fun m -> Some (const_v (m "x") zero));
+              (* Cast/bitcast *)
+              rule
+                (Upat.v ~op:(ops [ Op.Cast; Op.Bitcast ]) ~name:"root" ())
+                (fun m ->
+                  let root = m "root" in
+                  if Dtype.equal (dtype root) (dtype (nth root 0)) then
+                    Some (nth root 0)
+                  else None);
+              (* A bitcast reads its operand at the width it states, which a
+                 weak constant lacks: the only bare constant it folds is a
+                 boolean. *)
+              rule
+                (Upat.op Op.Bitcast ~name:"root"
+                   ~src:
+                     [
+                       Upat.(
+                         any
+                           [
+                             op Op.Const ~dtype:boolean ~name:"c";
+                             op Op.Cast ~src:[ op Op.Const ] ~name:"c";
+                           ]);
+                     ])
+                (fun m -> fold_bitcast (m "root") (m "c"));
+              (* [cast (cast x a) b] is [x] when [x] is of type [b] and [a]
+                 holds every value of [b]. *)
+              rule
+                Upat.(f ~name:"b" (f ~name:"a" (var "x") Op.Cast) Op.Cast)
+                (fun m ->
+                  let x = m "x" and b = dtype (m "b") in
+                  if
+                    Dtype.equal (dtype x) b
+                    && Dtype.can_lossless_cast b (dtype (m "a"))
+                  then Some x
+                  else None);
+              (* Two bitcasts are one. *)
+              rule
+                (Upat.op Op.Bitcast ~name:"b"
+                   ~src:[ Upat.bitcast (Upat.var "x") ])
+                (fun m -> Some (bitcast (m "x") (dtype (m "b"))));
+              rule
+                Upat.(cast (var "x") Dtype.Bool)
+                (fun m -> Some O.(m "x" <> int 0));
+              (* Pow *)
+              rule
+                Upat.(alu (var "x") Op.Pow [ cvar "c" ])
+                (fun m -> simplify_pow (m "x") (m "c"));
+              (* [c ** x] for a positive constant [c], and [1 ** x], which is 1
+                 of the power's type at every [x], NaN included. *)
+              rule
+                Upat.(named "p" (alu (cvar "c") Op.Pow [ var "x" ]))
+                (fun m ->
+                  let cv = num (m "c") in
+                  if Value.(cv = one) then Some (const_v (m "p") one)
+                  else if
+                    Value.(cv > zero && cv < `Float Float.infinity)
+                    && Dtype.is_float (dtype (m "x"))
+                  then
+                    let log2c =
+                      exec_alu ~truncate_output:false Op.Log2 Float64
+                        [ (cv :> Dtype.const) ]
+                    in
+                    Some
+                      (exp2 O.(m "x" * float (Value.to_float (as_value log2c))))
+                  else None);
+              (* A uint64 packed from two uint32 halves, as threefry does, and
+                 unpacked. *)
+              rule
+                Upat.(
+                  cast
+                    ((v ~dtype:[ Dtype.Uint64 ] () lsl int 32)
+                    lor cast (var ~dtype:[ Dtype.Uint32 ] "y") Dtype.Uint64)
+                    Dtype.Uint32)
+                (fun m -> Some (m "y"));
+              rule
+                Upat.(
+                  ((var ~dtype:[ Dtype.Uint64 ] "x" lsl int 32)
+                  lor cast (v ~dtype:[ Dtype.Uint32 ] ()) Dtype.Uint64)
+                  lsr int 32)
+                (fun m -> Some (cast (cast (m "x") Dtype.Uint32) Dtype.Uint64));
+              (* Selections *)
+              (* A selection between equal values is that value, and one by a
+                 constant the branch it picks. *)
+              rule
+                Upat.(where wild (var "val") (var "val"))
+                (fun m -> Some (m "val"));
+              rule
+                Upat.(named "w" (where (cvar "gate") (var "c0") (var "c1")))
+                (fun m ->
+                  Some (fold_const_where (m "gate") (m "c0") (m "c1") (m "w")));
+              (* A comparison, division, remainder or variable whose bounds meet
+                 is that constant. *)
+              rule
+                (Upat.v
+                   ~op:
+                     (ops
+                        [
+                          Op.Cmplt;
+                          Op.Cmpeq;
+                          Op.Div;
+                          Op.Mod;
+                          Op.Param;
+                          Op.Extern;
+                          Op.Special;
+                        ])
+                   ~name:"x" ())
+                (fun m ->
+                  let x = m "x" in
+                  if
+                    (not (Dtype.equal (dtype x) Dtype.Void))
+                    && Value.(vmin x = vmax x)
+                  then Some (const_v x (vmin x))
+                  else None);
+              (* A range of one value is that constant, and an end or a
+                 reduction closes only the ranges that are left: a loop of one
+                 trip around a call is that call. *)
+              rule
+                (Upat.op Op.Range
+                   ~src:[ Upat.or_casted (Upat.op Op.Const) ]
+                   ~name:"x")
+                (fun m ->
+                  let x = m "x" in
+                  if Value.(vmin x = vmax x) then Some (const_v x (vmin x))
+                  else None);
+              rule
+                (Upat.v ~op:(ops [ Op.End; Op.Reduce ]) ~name:"x" ())
+                (fun m ->
+                  let x = m "x" in
+                  let ranged =
+                    List.filter (Fun.negate is_literal) (List.tl (src x))
+                  in
+                  Some (replace x ~src:(nth x 0 :: ranged)));
+            ]);
       mop_cleanup;
     ]
 
@@ -2528,62 +2575,64 @@ let dead_end e a n =
   if List.exists uses deps then None
   else Some (after n (List.filter (fun s -> op s <> Op.Range) deps))
 
+(* Write [x] as [d * y + p], with [d] the greatest common divisor of the
+   coefficients other than 1 and [p] the terms of coefficient 1. Then [x < c] is
+   [y < ceildiv (c - p) d], which folds when that bound is the same at [p]'s
+   least and greatest values. *)
 let lt_folding x c =
+  let coefficient u =
+    let u, f = pop_const ~op:Op.Mul u in
+    (u, Value.to_z (as_value f))
+  in
   let p, np =
     List.partition
       (fun (_, f) -> Bigint.equal f Bigint.one)
-      (List.map
-         (fun u ->
-           let u, f = pop_const ~op:Op.Mul u in
-           (u, V.to_z (as_value f)))
-         (split_uop x Op.Add))
+      (List.map coefficient (split_uop x Op.Add))
   in
   let d = List.fold_left (fun d (_, f) -> Bigint.gcd d f) Bigint.zero np in
-  (* d*y+p < c <=> y < ceildiv(c-p, d), so it folds when that bound is the same
-     for p's least and greatest *)
   let bound f =
-    let s = List.fold_left (fun s (u, _) -> V.(s + f u)) zero p in
-    Bigint.ceildiv (Bigint.sub c (V.to_z s)) d
+    let s = List.fold_left (fun s (u, _) -> Value.(s + f u)) zero p in
+    Bigint.ceildiv (Bigint.sub c (Value.to_z s)) d
   in
   match np with
   | (n, f) :: ns when Bigint.gt d Bigint.one ->
       let t = bound vmin in
-      if Bigint.equal t (bound vmax) then
+      if not (Bigint.equal t (bound vmax)) then None
+      else
         let term (u, f) = O.(u * lit (`Int (Bigint.floordiv f d))) in
         Some O.(usum (term (n, f)) (List.map term ns) < lit (`Int t))
-      else None
   | _ -> None
 
-(* (X := a0*x0 + a1*x1 + ...) > 0 is equivalent to x0 + x1 + ... > 0 if xi >= 0
-   and ai > 0 for ints. returns x0 + x1 + ... in such case, or None if not *)
+(* For integers, [a0 * x0 + a1 * x1 + ... > 0] is [x0 + x1 + ... > 0] when each
+   [xi >= 0] and each [ai > 0]: [canonicalize_simplex x] is that sum, when [x]
+   has a coefficient to drop. A coefficient is a product's last source. *)
 let canonicalize_simplex x =
-  (* assumed the const is the last src of MUL *)
   let strip u =
-    if op u = Op.Mul && is_const (nth u 1) && V.(num (nth u 1) > zero) then
+    if op u = Op.Mul && is_const (nth u 1) && Value.(num (nth u 1) > zero) then
       (true, nth u 0)
     else (false, u)
   in
   let terms = List.map strip (split_uop x Op.Add) in
   let atom (_, u) =
-    Op.Set.mem (op u) Op.Set.irreducible && V.(vmin u >= zero)
+    Op.Set.mem (op u) Op.Set.irreducible && Value.(vmin u >= zero)
   in
   if List.for_all atom terms && List.exists fst terms then
     Some (sum_of (List.map snd terms))
   else None
 
 let commutative =
-  pm
-    (fun () -> [
-      (* COMMUTATIVE flipping (only for index) *)
-      (* NOTE: this can break merging vector math by only flipping some of them *)
-      rule
-        (Upat.v ~op:Op.Set.commutative ~dtype:[ Dtype.Weak_int ] ~name:"x" ())
-        (fun m ->
-          let x = m "x" in
-          if compare_structure (nth x 1) (nth x 0) < 0 then
-            Some (replace x ~src:(List.rev (src x)))
-          else None);
-    ])
+  pm (fun () ->
+      [
+        (* A commutative weak integer operation orders its operands. It can keep
+           vector arithmetic from merging when it flips only some lanes. *)
+        rule
+          (Upat.v ~op:Op.Set.commutative ~dtype:[ Dtype.Weak_int ] ~name:"x" ())
+          (fun m ->
+            let x = m "x" in
+            if compare_structure (nth x 1) (nth x 0) < 0 then
+              Some (replace x ~src:(List.rev (src x)))
+            else None);
+      ])
 
 (* The operand C leaves [u] undefined for some values of: a float converted to
    an integer, outside the integer's range. *)
@@ -2606,31 +2655,31 @@ let guards_partial cond u =
          | None -> false)
        (toposort ~calls:Skip u)
 
-(* in cond.where(t, f), cond is True within t and False within f *)
+(* In [where cond t f], [cond] is true within [t] and false within [f]. *)
 let fold_where_closure cond t f =
   if not (Dtype.equal (dtype cond) Dtype.Bool) then None
   else if
-    (* a constant condition, broadcast or not, assumes nothing: the same node
-       is every other use of that constant *)
+    (* A constant condition, broadcast or not, assumes nothing: the same node is
+       every other use of that constant. *)
     is_const (base cond)
   then None
   else if
-    (* INDEX gates are owned by the valid/store-coalescing machinery, leave them
-       alone, and so are loads: a load of several elements is addressed by a
+    (* The gates of indices belong to the rules of valids and of coalesced
+       stores, and so do loads: a load of several elements is addressed by a
        shrink of its buffer, valid included, where one element's address is an
-       INDEX, and a register's read by the register alone. Asked before the
+       index, and a register's read by the register alone. Asked before the
        search below, which walks the branches. *)
     List.exists
       (fun u ->
         op_in_backward_slice_with_self ~calls:Skip u [ Op.Index; Op.Load ])
       [ cond; t; f ]
   then None
-  else if not (reaches ~calls:Enter t cond || reaches ~calls:Enter f cond)
-  then None
+  else if not (reaches ~calls:Enter t cond || reaches ~calls:Enter f cond) then
+    None
   else if
-    (* a conversion that the selection keeps from an operand it is undefined
-       for stays guarded: C computes it in every lane of a vector, and a
-       selection of vectors keeps an undefined lane it discards *)
+    (* A conversion that the selection keeps from an operand it is undefined for
+       stays guarded: C computes it in every lane of a vector, and a selection
+       of vectors keeps an undefined lane it discards. *)
     guards_partial cond t || guards_partial cond f
   then None
   else
@@ -2640,391 +2689,376 @@ let fold_where_closure cond t f =
 
 let both_const u0 u1 = is_const u0 && is_const u1
 
+(* The nodes an after waits on directly; it waits on any other through its
+   sources. *)
+let waited_on =
+  Op.Set.union Op.Set.effectful
+    (ops [ Op.Range; Op.End; Op.Backedge; Op.Linear; Op.Stage; Op.Load ])
+
 let symbolic =
   Pattern_matcher.concat
     [
       symbolic_simple;
       commutative;
-      pm
-        (fun () -> [
-           (* Boolean algebra *)
-           (* (!x|y)&x -> y&x *)
-           rule
-             Upat.(
-               (logical_not (var ~dtype:boolean "x") lor var "y") land var "x")
-             (fun m -> Some O.(m "y" land m "x"));
-           rule
-             Upat.(
-               var ~dtype:boolean "x" lor logical_not (var ~dtype:boolean "x"))
-             (fun m -> Some (const_like (m "x") (`Bool true)));
-           (* Combine terms *)
-           (* like terms combine for integers: in floats each product and
-              sum rounds *)
-           rule
-             Upat.(
-               (var ~dtype:int_like "x" * cvar "c0") + (var "x" * cvar "c1"))
-             (fun m ->
-               if fits (m "x") (like_sum m) then
-                 Some O.(m "x" * (m "c0" + m "c1"))
-               else None);
-           rule
-             Upat.(
-               var "y"
-               + (var ~dtype:int_like "x" * cvar "c0")
-               + (var "x" * cvar "c1"))
-             (fun m ->
-               if fits (m "x") (like_sum m) then
-                 Some O.(m "y" + (m "x" * (m "c0" + m "c1")))
-               else None);
-           rule
-             Upat.(var ~dtype:int_like "x" + (var "x" * cvar "c"))
-             (fun m ->
-               if fits (m "x") (like_succ m) then
-                 Some O.(m "x" * (m "c" + int 1))
-               else None);
-           rule
-             Upat.(var "y" + var ~dtype:int_like "x" + (var "x" * cvar "c"))
-             (fun m ->
-               if fits (m "x") (like_succ m) then
-                 Some O.(m "y" + (m "x" * (m "c" + int 1)))
-               else None);
-           rule
-             Upat.(var "y" + (var ~dtype:int_like "x" * cvar "c") + var "x")
-             (fun m ->
-               if fits (m "x") (like_succ m) then
-                 Some O.(m "y" + (m "x" * (m "c" + int 1)))
-               else None);
-           rule Upat.(var "x" + var "x") (fun m -> Some O.(m "x" * int 2));
-           rule
-             Upat.(named "a" (var "y" + var ~dtype:int_like "x" + var "x"))
-             (fun m ->
-               let a = m "a" and x = m "x" in
-               let two v = V.(of_int 2 * v) in
-               if fits a (two (vmin x)) && fits a (two (vmax x)) then
-                 Some O.(m "y" + (x * int 2))
-               else None);
-           rule
-             Upat.(cvar "y" * (var ~dtype:[ Dtype.Weak_int ] "x" + cvar "c"))
-             (fun m ->
-               let y = m "y" in
-               Some O.((y * m "x") + (y * m "c")));
-           (* Where folding *)
-           rule
-             Upat.(
-               where
-                 (logical_not (var ~dtype:boolean "cond"))
-                 (var "t") (var "f"))
-             (fun m ->
-               let f = m "f" in
-               if is_invalid f then None else Some (where (m "cond") f (m "t")));
-           (* in cond.where(t, f), uses of cond fold to True within t and False
-              within f *)
-           rule
-             Upat.(where (var ~dtype:boolean "cond") (var "t") (var "f"))
-             (fun m -> fold_where_closure (m "cond") (m "t") (m "f"));
-           rule
-             Upat.(where (var "gate") (var "x") (int 0) <> int 0)
-             (fun m -> Some O.(m "gate" land (m "x" <> int 0)));
-           (* a.where(b.where(c, d), d) -> (a & b).where(c, d) *)
-           rule
-             Upat.(
-               where (var "a") (where (var "b") (var "c") (var "d")) (var "d"))
-             (fun m -> Some (where O.(m "a" land m "b") (m "c") (m "d")));
-           (* a.where(b.where(c, d), c) -> (a & !b).where(d, c) *)
-           rule
-             Upat.(
-               where (var "a") (where (var "b") (var "c") (var "d")) (var "c"))
-             (fun m ->
-               Some
-                 (where O.(m "a" land logical_not (m "b")) (m "d") (m "c")));
-           (* a.where(c, b.where(c, d)) -> (a | b).where(c, d) *)
-           rule
-             Upat.(
-               where (var "a") (var "c") (where (var "b") (var "c") (var "d")))
-             (fun m -> Some (where O.(m "a" lor m "b") (m "c") (m "d")));
-           (* alu of two where with same conds can combine, only do if true
-              branch or false branch is const *)
-           rule
-             (Upat.v ~op:Op.Set.binary ~name:"alu"
-                ~src:
-                  Upat.
-                    [
-                      where (var "c") (var "t") (var "f");
-                      where (var "c") (var "tt") (var "ff");
-                    ]
-                ())
-             (fun m ->
-               let o = op (m "alu")
-               and t = m "t"
-               and tt = m "tt"
-               and f = m "f"
-               and ff = m "ff" in
-               if both_const t tt || both_const f ff then
-                 Some (where (m "c") (alu t o [ tt ]) (alu f o [ ff ]))
-               else None);
-           (* if its a plus we add the associative variation too, for integers:
-              it reassociates the sum *)
-           rule
-             Upat.(
-               var ~dtype:int_like "y"
-               + where (var "c") (var "t") (var "f")
-               + where (var "c") (var "tt") (var "ff"))
-             (fun m ->
-               let t = m "t" and tt = m "tt" and f = m "f" and ff = m "ff" in
-               if both_const t tt || both_const f ff then
-                 Some O.(m "y" + where (m "c") (t + tt) (f + ff))
-               else None);
-           (* complementary zero branches under the same condition select
-              directly, for integers: a float t + 0 is +0. at t = -0. *)
-           rule
-             Upat.(
-               where (var "c") (var ~dtype:int_or_bool "t") (int 0)
-               + where (var "c") (int 0) (var "f"))
-             (fun m -> Some (where (m "c") (m "t") (m "f")));
-           (* max folding, for integers: a float selection keeps IEEE's NaN and
-              signed zeros where a maximum does not *)
-           rule
-             Upat.(
-               where
-                 (cvar "a" < var ~dtype:int_or_bool "b")
-                 (var "b") (cvar "c"))
-             (fun m ->
-               if V.(num (m "a") = num (m "c")) then
-                 Some (maximum (m "a") (m "b"))
-               else None);
-           (* where (a < b) c (a + (c - b)) is the maximum of a + (c - b) and
-              c, for a signed a whose shifted arm does not wrap *)
-           rule
-             Upat.(
-               where
-                 (var ~dtype:int_or_bool "a" < cvar "b")
-                 (cvar "c") (var "y"))
-             (fun m ->
-               let a = m "a" and y = m "y" and c = m "c" in
-               let d = V.(num c - num (m "b")) in
-               if
-                 (y == a && V.(d = zero))
-                 || Dtype.is_int (dtype a)
-                    && (not (Dtype.is_unsigned (dtype a)))
-                    && exact (dtype a) V.[ d; vmin a + d; vmax a + d ]
-                    && y == O.(a + lit d)
-               then Some (maximum y c)
-               else None);
-           (* a float maximum's bounds leave out NaN and the order of zeros *)
-           rule
-             Upat.(named "m" (maximum (var ~dtype:int_or_bool "x") (var "y")))
-             (fun m ->
-               let mx = m "m" and x = m "x" in
-               let lo = fst (operand_bounds mx x) in
-               if V.(lo < snd (operand_bounds mx (m "y"))) then None
-               (* the operand kept is committed to the maximum's type *)
-               else if Dtype.mem (dtype x) Dtype.weaks then
-                 Some (ccast x (dtype mx))
-               else Some x);
-           (* (x//c1)//c2 -> x//(c1*c2) for c2>0, where c1*c2 does not wrap *)
-           rule
-             Upat.(var "x" // cvar "c1" // cvar "c2")
-             (fun m ->
-               let c1 = vmin (m "c1") and c2 = vmin (m "c2") in
-               if V.(c2 > zero) && exact (dtype (m "x")) V.[ c1; c2; c1 * c2 ]
-               then Some O.(m "x" // (m "c1" * m "c2"))
-               else None);
-           (* Lt *)
-           (* c0+x<c1 -> x < c1-c0 for signed x, where neither side wraps:
-              an unsigned sum that wraps moves past c1 *)
-           rule
-             Upat.(cvar "c0" + var ~dtype:(Dtype.Weak_int :: Dtype.sints) "x" < cvar "c1")
-             (fun m ->
-               let x = m "x" and c0 = vmin (m "c0") and c1 = vmin (m "c1") in
-               if
-                 exact (dtype x)
-                   V.[ c0; c1; vmin x + c0; vmax x + c0; c1 - c0 ]
-               then Some O.(x < m "c1" - m "c0")
-               else None);
-           (* x//d<c -> x<c*d for d>0 *)
-           rule
-             Upat.(var ~dtype:[ Dtype.Weak_int ] "x" // cvar "d" < cvar "c")
-             (fun m ->
-               let d = num (m "d") in
-               if V.(d > zero) then Some O.(m "x" < lit V.(num (m "c") * d))
-               else None);
-           (* Move add/mul consts to end (NOTE: this is still happening before
-              constant folding), for integers: it reassociates *)
-           rule
-             Upat.(var ~dtype:int_like "x" + cvar "c1" + var "y")
-             (fun m ->
-               let y = m "y" in
-               if is_const y then None else Some O.(m "x" + y + m "c1"));
-           (* a float product by -1 is the negation, which commutes with the
-              other product's rounding *)
-           rule
-             Upat.(var "x" * cvar "c1" * var "y")
-             (fun m ->
-               let x = m "x" and y = m "y" and c1 = m "c1" in
-               if is_const y then None
-               else if Dtype.mem (dtype x) int_like || V.(num c1 = of_int (-1))
-               then Some O.(x * y * c1)
-               else None);
-           (* Rules from symbolic *)
-           (* generic lt folding *)
-           rule
-             Upat.(var ~dtype:[ Dtype.Weak_int ] "x" < cvar "c")
-             (fun m ->
-               match num (m "c") with
-               | `Int c -> lt_folding (m "x") c
-               | _ -> None);
-           (* -x < -y -> y < x, and -x < c -> -c < x, where no negation
-              wraps at the width the comparison computes at: at int8,
-              -(-128) is -128. A weak constant is read at that width. *)
-           rule
-             Upat.(
-               named "cmp"
-                 (var ~dtype:(Dtype.Weak_int :: Dtype.sints) "x" * int (-1)
-                 < var "y" * int (-1)))
-             (fun m ->
-               let x = m "x" and y = m "y" in
-               let dt = promo_dtype (src (m "cmp")) in
-               if exact dt V.[ -vmin x; -vmin y ] then Some O.(y < x) else None);
-           rule
-             Upat.(
-               named "cmp"
-                 (var ~dtype:(Dtype.Weak_int :: Dtype.sints) "x" * int (-1)
-                 < cvar "c"))
-             (fun m ->
-               let x = m "x" and c = m "c" in
-               let dt = promo_dtype (src (m "cmp")) in
-               if V.(num c <> Dtype.min dt) && exact dt V.[ -vmin x ] then
-                 Some O.(neg c < x)
-               else None);
-           (* canonicalize a simplex with positive coefficients > 0. NOTE: not
-              x < 1 means x > 0 *)
-           rule
-             Upat.(logical_not (var ~dtype:[ Dtype.Weak_int ] "x" < int 1))
-             (fun m ->
-               Option.map
-                 (fun x -> logical_not O.(x < int 1))
-                 (canonicalize_simplex (m "x")));
-           (* a range mod its own upper bound is just the range *)
-           rule
-             Upat.(op Op.Range ~each:(var "end") ~name:"r" % var "end")
-             (fun m -> Some (m "r"));
-           rule
-             Upat.(op Op.Range ~each:(var "end") ~name:"r" // var "end")
-             (fun m -> Some (const_v (m "r") zero));
-           (* cast/long folding *)
-           (* if the intermediate cast doesnt narrow we can do it in one cast *)
-           rule
-             Upat.(f ~name:"b" (f ~name:"a" (var "x") Op.Cast) Op.Cast)
-             (fun m ->
-               let x = m "x" in
-               if Dtype.can_lossless_cast (dtype x) (dtype (m "a")) then
-                 Some (cast x (dtype (m "b")))
-               else None);
-           rule
-             Upat.(
-               f ~name:"b"
-                 (f ~dtype:int_like ~name:"a" (var ~dtype:int_like "x") Op.Cast)
-                 Op.Cast)
-             (fun m ->
-               let x = m "x" in
-               if overflows x (dtype (m "a")) then None
-               else Some (ccast x (dtype (m "b"))));
-           (* try to do math in int instead of long, keep weak const weak *)
-           rule
-             (Upat.v ~op:Op.Set.binary ~name:"u"
-                ~src:
-                  Upat.
-                    [
-                      var ~dtype:[ Dtype.Int64; Dtype.Weak_int ] "x";
-                      var ~dtype:[ Dtype.Int64; Dtype.Weak_int ] "y";
-                    ]
-                ())
-             (fun m ->
-               let u = m "u" and x = m "x" and y = m "y" in
-               let narrow w =
-                 if is_const w then lit (num w) else cast w Dtype.Int32
-               in
-               (* An int32 shift by 32 or more, and the least int32's remainder
-                  by -1, have no value, where the int64 ones do. *)
-               let undefined =
-                 match op u with
-                 | Op.Shr -> Value.(vmax y >= of_int 32)
-                 | Op.Mod | Op.Truncmod ->
-                     Value.(vmin x <= Dtype.min Dtype.Int32)
-                     && Value.(vmin y <= of_int (-1) && of_int (-1) <= vmax y)
-                 | _ -> false
-               in
-               if
-                 List.exists
-                   (fun w -> Dtype.equal (dtype w) Dtype.Int64)
-                   [ x; y ]
-                 && (not
-                       (List.exists
-                          (fun w -> overflows w Dtype.Int32)
-                          [ u; x; y ]))
-                 && not undefined
-               then Some (cast (alu (narrow x) (op u) [ narrow y ]) (dtype u))
-               else None);
-           rule
-             Upat.(
-               f ~dtype:Dtype.sints ~name:"cast"
-                 (var ~dtype:[ Dtype.Weak_int ] "x" + cvar "c")
-                 Op.Cast)
-             (fun m ->
-               let c = m "cast" in
-               Some O.(cast (m "x") (dtype c) + const_like c (value (m "c"))));
-           (* an AFTER waits only on effects and the ops listed here, any
-              other dep is replaced by its srcs. An AFTER of global storage
-              it waits on stays: read through a join, it holds a state whose
-              writers its reader waits for. *)
-           rule (Upat.op Op.After ~name:"x") (fun m ->
-               let x = m "x" in
-               let effects =
-                 Op.Set.union Op.Set.effectful
-                   (ops
-                      [
-                        Op.Range;
-                        Op.End;
-                        Op.Backedge;
-                        Op.Linear;
-                        Op.Stage;
-                        Op.Load;
-                      ])
-               in
-               let state y =
-                 op y = Op.After && addrspace y = Some Dtype.Global
-               in
-               (* a reduction waited on is its source, with its ranges ended *)
-               let deps y =
-                 if Op.Set.mem (op y) effects || state y then [ y ]
-                 else if op y = Op.Reduce then
-                   [ end_ (after (v Op.Noop) [ nth y 0 ]) (List.tl (src y)) ]
-                 else src y
-               in
-               (* An effect listed twice lands at its first place. *)
-               let kept = dedup_nodes (List.concat_map deps (List.tl (src x))) in
-               Some (replace x ~src:(nth x 0 :: kept)));
-           rule
-             Upat.(
-               op Op.End ~name:"e" ~allow_any_len:true
+      pm (fun () ->
+          [
+            (* Boolean algebra *)
+            (* [(not x lor y) land x] is [y land x]. *)
+            rule
+              Upat.(
+                logical_not (var ~dtype:boolean "x") lor var "y" land var "x")
+              (fun m -> Some O.(m "y" land m "x"));
+            rule
+              Upat.(
+                var ~dtype:boolean "x" lor logical_not (var ~dtype:boolean "x"))
+              (fun m -> Some (const_like (m "x") (`Bool true)));
+            (* Combine terms *)
+            (* Like terms combine for integers: in floats each product and sum
+               rounds. *)
+            rule
+              Upat.(
+                (var ~dtype:int_like "x" * cvar "c0") + (var "x" * cvar "c1"))
+              (fun m -> factor_sum (m "x") (m "c0") (m "c1"));
+            rule
+              Upat.(
+                var "y"
+                + (var ~dtype:int_like "x" * cvar "c0")
+                + (var "x" * cvar "c1"))
+              (fun m -> plus (m "y") (factor_sum (m "x") (m "c0") (m "c1")));
+            rule
+              Upat.(var ~dtype:int_like "x" + (var "x" * cvar "c"))
+              (fun m -> factor_succ (m "x") (m "c"));
+            rule
+              Upat.(var "y" + var ~dtype:int_like "x" + (var "x" * cvar "c"))
+              (fun m -> plus (m "y") (factor_succ (m "x") (m "c")));
+            rule
+              Upat.(var "y" + (var ~dtype:int_like "x" * cvar "c") + var "x")
+              (fun m -> plus (m "y") (factor_succ (m "x") (m "c")));
+            rule Upat.(var "x" + var "x") (fun m -> Some O.(m "x" * int 2));
+            rule
+              Upat.(named "a" (var "y" + var ~dtype:int_like "x" + var "x"))
+              (fun m ->
+                let a = m "a" and x = m "x" in
+                let two v = Value.(of_int 2 * v) in
+                if fits a (two (vmin x)) && fits a (two (vmax x)) then
+                  Some O.(m "y" + (x * int 2))
+                else None);
+            rule
+              Upat.(cvar "y" * (var ~dtype:[ Dtype.Weak_int ] "x" + cvar "c"))
+              (fun m ->
+                let y = m "y" in
+                Some O.((y * m "x") + (y * m "c")));
+            (* Selections *)
+            rule
+              Upat.(
+                where
+                  (logical_not (var ~dtype:boolean "cond"))
+                  (var "t") (var "f"))
+              (fun m ->
+                let f = m "f" in
+                if is_invalid f then None else Some (where (m "cond") f (m "t")));
+            (* Within [where cond t f], [cond] folds to true in [t] and false in
+               [f]. *)
+            rule
+              Upat.(where (var ~dtype:boolean "cond") (var "t") (var "f"))
+              (fun m -> fold_where_closure (m "cond") (m "t") (m "f"));
+            rule
+              Upat.(where (var "gate") (var "x") (int 0) <> int 0)
+              (fun m -> Some O.(m "gate" land (m "x" <> int 0)));
+            (* [where a (where b c d) d] is [where (a land b) c d]. *)
+            rule
+              Upat.(
+                where (var "a") (where (var "b") (var "c") (var "d")) (var "d"))
+              (fun m -> Some (where O.(m "a" land m "b") (m "c") (m "d")));
+            (* [where a (where b c d) c] is [where (a land not b) d c]. *)
+            rule
+              Upat.(
+                where (var "a") (where (var "b") (var "c") (var "d")) (var "c"))
+              (fun m ->
+                Some (where O.(m "a" land logical_not (m "b")) (m "d") (m "c")));
+            (* [where a c (where b c d)] is [where (a lor b) c d]. *)
+            rule
+              Upat.(
+                where (var "a") (var "c") (where (var "b") (var "c") (var "d")))
+              (fun m -> Some (where O.(m "a" lor m "b") (m "c") (m "d")));
+            (* An operation on two selections by one condition is the selection
+               of the operations on their branches, where one pair of branches
+               is constant. *)
+            rule
+              (Upat.v ~op:Op.Set.binary ~name:"alu"
                  ~src:
-                   [
-                     op Op.After ~name:"a" ~allow_any_len:true
-                       ~src:[ op Op.Noop ~name:"n" ];
-                   ])
-             (fun m -> dead_end (m "e") (m "a") (m "n"));
-           (* after/end with 1 src is just src[0] *)
-           rule
-             (Upat.v ~op:(ops [ Op.After; Op.End ]) ~src:[ Upat.var "s" ] ())
-             (fun m -> Some (m "s"));
-           rule
-             (Upat.op Op.End ~allow_any_len:true
-                ~src:[ Upat.op Op.Noop ~name:"n" ])
-             (fun m -> Some (m "n"));
-         ]);
+                   Upat.
+                     [
+                       where (var "c") (var "t") (var "f");
+                       where (var "c") (var "tt") (var "ff");
+                     ]
+                 ())
+              (fun m ->
+                let o = op (m "alu")
+                and t = m "t"
+                and tt = m "tt"
+                and f = m "f"
+                and ff = m "ff" in
+                if both_const t tt || both_const f ff then
+                  Some (where (m "c") (alu t o [ tt ]) (alu f o [ ff ]))
+                else None);
+            (* The same as the last two terms of an integer sum, which it
+               reassociates. *)
+            rule
+              Upat.(
+                var ~dtype:int_like "y"
+                + where (var "c") (var "t") (var "f")
+                + where (var "c") (var "tt") (var "ff"))
+              (fun m ->
+                let t = m "t" and tt = m "tt" and f = m "f" and ff = m "ff" in
+                if both_const t tt || both_const f ff then
+                  Some O.(m "y" + where (m "c") (t + tt) (f + ff))
+                else None);
+            (* Complementary zero branches under one condition select directly,
+               for integers: a float [t + 0] is +0. at [t = -0.]. *)
+            rule
+              Upat.(
+                where (var "c") (var ~dtype:int_or_bool "t") (int 0)
+                + where (var "c") (int 0) (var "f"))
+              (fun m -> Some (where (m "c") (m "t") (m "f")));
+            (* Maxima, for integers: a float selection keeps IEEE's NaN and
+               signed zeros where a maximum does not. *)
+            rule
+              Upat.(
+                where
+                  (cvar "a" < var ~dtype:int_or_bool "b")
+                  (var "b") (cvar "c"))
+              (fun m ->
+                if Value.(num (m "a") = num (m "c")) then
+                  Some (maximum (m "a") (m "b"))
+                else None);
+            (* [where (a < b) c (a + (c - b))] is the maximum of [a + (c - b)]
+               and [c], for a signed [a] whose shifted arm does not wrap. *)
+            rule
+              Upat.(
+                where
+                  (var ~dtype:int_or_bool "a" < cvar "b")
+                  (cvar "c") (var "y"))
+              (fun m ->
+                let a = m "a" and y = m "y" and c = m "c" in
+                let d = Value.(num c - num (m "b")) in
+                if
+                  (y == a && Value.(d = zero))
+                  || Dtype.is_int (dtype a)
+                     && (not (Dtype.is_unsigned (dtype a)))
+                     && exact (dtype a) Value.[ d; vmin a + d; vmax a + d ]
+                     && y == O.(a + lit d)
+                then Some (maximum y c)
+                else None);
+            (* A maximum of operands whose bounds do not overlap is the greater,
+               for integers: a float's bounds leave out NaN and the order of
+               zeros. *)
+            rule
+              Upat.(named "m" (maximum (var ~dtype:int_or_bool "x") (var "y")))
+              (fun m ->
+                let mx = m "m" and x = m "x" in
+                let lo = fst (operand_bounds mx x) in
+                if Value.(lo < snd (operand_bounds mx (m "y"))) then None
+                else
+                  (* The operand kept is committed to the maximum's type. *)
+                  Some (if weak x then ccast x (dtype mx) else x));
+            (* [(x // c1) // c2] is [x // (c1 * c2)] for [c2 > 0], where the
+               product of the constants does not wrap. *)
+            rule
+              Upat.(var "x" // cvar "c1" // cvar "c2")
+              (fun m ->
+                let c1 = vmin (m "c1") and c2 = vmin (m "c2") in
+                if
+                  Value.(c2 > zero)
+                  && exact (dtype (m "x")) Value.[ c1; c2; c1 * c2 ]
+                then Some O.(m "x" // (m "c1" * m "c2"))
+                else None);
+            (* Comparisons *)
+            (* [c0 + x < c1] is [x < c1 - c0] for a signed [x], where neither
+               side wraps: an unsigned sum that wraps moves past [c1]. *)
+            rule
+              Upat.(cvar "c0" + var ~dtype:signed "x" < cvar "c1")
+              (fun m ->
+                let x = m "x" and c0 = vmin (m "c0") and c1 = vmin (m "c1") in
+                if
+                  exact (dtype x)
+                    Value.[ c0; c1; vmin x + c0; vmax x + c0; c1 - c0 ]
+                then Some O.(x < m "c1" - m "c0")
+                else None);
+            (* [x // d < c] is [x < c * d] for [d > 0]. *)
+            rule
+              Upat.(var ~dtype:[ Dtype.Weak_int ] "x" // cvar "d" < cvar "c")
+              (fun m ->
+                let d = num (m "d") in
+                if Value.(d > zero) then
+                  Some O.(m "x" < lit Value.(num (m "c") * d))
+                else None);
+            (* Constants move to the end of integer sums, which this
+               reassociates. *)
+            rule
+              Upat.(var ~dtype:int_like "x" + cvar "c1" + var "y")
+              (fun m ->
+                let y = m "y" in
+                if is_const y then None else Some O.(m "x" + y + m "c1"));
+            (* Constants move to the end of integer products, and -1 of float
+               ones: a float product by -1 is the negation, which commutes with
+               the other product's rounding. *)
+            rule
+              Upat.(var "x" * cvar "c1" * var "y")
+              (fun m ->
+                let x = m "x" and y = m "y" and c1 = m "c1" in
+                if is_const y then None
+                else if
+                  Dtype.mem (dtype x) int_like || Value.(num c1 = of_int (-1))
+                then Some O.(x * y * c1)
+                else None);
+            (* Generic less-than folding. *)
+            rule
+              Upat.(var ~dtype:[ Dtype.Weak_int ] "x" < cvar "c")
+              (fun m ->
+                match num (m "c") with
+                | `Int c -> lt_folding (m "x") c
+                | _ -> None);
+            (* [-x < -y] is [y < x], and [-x < c] is [-c < x], where no negation
+               wraps at the width the comparison computes at: at int8, [-(-128)]
+               is -128. A weak constant is read at that width. *)
+            rule
+              Upat.(
+                named "cmp"
+                  (var ~dtype:signed "x" * int (-1) < var "y" * int (-1)))
+              (fun m ->
+                let x = m "x" and y = m "y" in
+                let dt = promo_dtype (src (m "cmp")) in
+                if exact dt Value.[ -vmin x; -vmin y ] then Some O.(y < x)
+                else None);
+            rule
+              Upat.(named "cmp" (var ~dtype:signed "x" * int (-1) < cvar "c"))
+              (fun m ->
+                let x = m "x" and c = m "c" in
+                let dt = promo_dtype (src (m "cmp")) in
+                if Value.(num c <> Dtype.min dt) && exact dt Value.[ -vmin x ]
+                then Some O.(neg c < x)
+                else None);
+            (* [not (x < 1)], which is [x > 0], drops the positive coefficients
+               of a simplex. *)
+            rule
+              Upat.(logical_not (var ~dtype:[ Dtype.Weak_int ] "x" < int 1))
+              (fun m ->
+                Option.map
+                  (fun x -> logical_not O.(x < int 1))
+                  (canonicalize_simplex (m "x")));
+            (* A range modulo its end is the range, and divided by it 0. *)
+            rule
+              Upat.(op Op.Range ~each:(var "end") ~name:"r" % var "end")
+              (fun m -> Some (m "r"));
+            rule
+              Upat.(op Op.Range ~each:(var "end") ~name:"r" // var "end")
+              (fun m -> Some (const_v (m "r") zero));
+            (* Casts *)
+            (* Two casts are one where the intermediate type holds every value
+               of the operand. *)
+            rule
+              Upat.(f ~name:"b" (f ~name:"a" (var "x") Op.Cast) Op.Cast)
+              (fun m ->
+                let x = m "x" in
+                if Dtype.can_lossless_cast (dtype x) (dtype (m "a")) then
+                  Some (cast x (dtype (m "b")))
+                else None);
+            rule
+              Upat.(
+                f ~name:"b"
+                  (f ~dtype:int_like ~name:"a" (var ~dtype:int_like "x") Op.Cast)
+                  Op.Cast)
+              (fun m ->
+                let x = m "x" in
+                if overflows x (dtype (m "a")) then None
+                else Some (ccast x (dtype (m "b"))));
+            (* A binary operation on int64 operands, one of which may be weak,
+               whose values fit 32 bits computes in int32; a weak constant
+               operand stays weak. *)
+            rule
+              (Upat.v ~op:Op.Set.binary ~name:"u"
+                 ~src:
+                   Upat.
+                     [
+                       var ~dtype:[ Dtype.Int64; Dtype.Weak_int ] "x";
+                       var ~dtype:[ Dtype.Int64; Dtype.Weak_int ] "y";
+                     ]
+                 ())
+              (fun m ->
+                let u = m "u" and x = m "x" and y = m "y" in
+                let narrow w =
+                  if is_const w then lit (num w) else cast w Dtype.Int32
+                in
+                (* An int32 shift by 32 or more, and the least int32's remainder
+                   by -1, have no value, where the int64 ones do. *)
+                let undefined =
+                  match op u with
+                  | Op.Shr -> Value.(vmax y >= of_int 32)
+                  | Op.Mod | Op.Truncmod ->
+                      Value.(vmin x <= Dtype.min Dtype.Int32)
+                      && Value.(vmin y <= of_int (-1) && of_int (-1) <= vmax y)
+                  | _ -> false
+                in
+                let int64 w = Dtype.equal (dtype w) Dtype.Int64 in
+                let past_int32 w = overflows w Dtype.Int32 in
+                if
+                  List.exists int64 [ x; y ]
+                  && (not (List.exists past_int32 [ u; x; y ]))
+                  && not undefined
+                then Some (cast (alu (narrow x) (op u) [ narrow y ]) (dtype u))
+                else None);
+            rule
+              Upat.(
+                f ~dtype:Dtype.sints ~name:"cast"
+                  (var ~dtype:[ Dtype.Weak_int ] "x" + cvar "c")
+                  Op.Cast)
+              (fun m ->
+                let c = m "cast" in
+                Some O.(cast (m "x") (dtype c) + const_like c (value (m "c"))));
+            (* An after waits only on the nodes [waited_on] holds, any other is
+               replaced by its sources. An after of global storage it waits on
+               stays: read through a join, it holds a state whose writers its
+               reader waits for. *)
+            rule (Upat.op Op.After ~name:"x") (fun m ->
+                let x = m "x" in
+                let state y =
+                  op y = Op.After && addrspace y = Some Dtype.Global
+                in
+                (* A reduction waited on is its source, with its ranges
+                   ended. *)
+                let deps y =
+                  if Op.Set.mem (op y) waited_on || state y then [ y ]
+                  else if op y = Op.Reduce then
+                    [ end_ (after (v Op.Noop) [ nth y 0 ]) (List.tl (src y)) ]
+                  else src y
+                in
+                (* An effect listed twice lands at its first place. *)
+                let kept =
+                  dedup_nodes (List.concat_map deps (List.tl (src x)))
+                in
+                Some (replace x ~src:(nth x 0 :: kept)));
+            rule
+              Upat.(
+                op Op.End ~name:"e" ~allow_any_len:true
+                  ~src:
+                    [
+                      op Op.After ~name:"a" ~allow_any_len:true
+                        ~src:[ op Op.Noop ~name:"n" ];
+                    ])
+              (fun m -> dead_end (m "e") (m "a") (m "n"));
+            (* An after or an end of one source is that source. *)
+            rule
+              (Upat.v ~op:(ops [ Op.After; Op.End ]) ~src:[ Upat.var "s" ] ())
+              (fun m -> Some (m "s"));
+            rule
+              (Upat.op Op.End ~allow_any_len:true
+                 ~src:[ Upat.op Op.Noop ~name:"n" ])
+              (fun m -> Some (m "n"));
+          ]);
       div_and_mod_symbolic;
-      (* the rules above key on bare CONSTs, so a redundantly committed const
-         has to be uncast in the same fixpoint *)
+      (* The rules above key on bare constants, so a committed constant that
+         need not be is uncast in the same fixed point. *)
       pm_uncast_const;
     ]
 
