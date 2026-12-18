@@ -44,7 +44,8 @@ val pm_simplify_valid : (unit, Ops.t) Ops.Pattern_matcher.t
 
 val pm_drop_and_clauses : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_drop_and_clauses] drops from each gate's condition the clauses that run
-    in none of the gated value's ranges. *)
+    in ranges, none of them the gated value's. A clause that runs in no range,
+    as one on a loaded index, stays. *)
 
 val pm_move_where_on_load : (unit, Ops.t) Ops.Pattern_matcher.t
 (** [pm_move_where_on_load] moves the condition of a selection between a value

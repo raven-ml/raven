@@ -188,10 +188,11 @@ let reduce_mul_chain r =
 
 let drop_and_clauses cond x i =
   let xs = Ops.ranges x in
-  let in_x c =
-    List.exists (fun r -> Nodes.mem r xs) (Nodes.to_list (Ops.ranges c))
+  let keeps c =
+    let cs = Nodes.to_list (Ops.ranges c) in
+    cs = [] || List.exists (fun r -> Nodes.mem r xs) cs
   in
-  match List.partition in_x (split_uop cond Op.And) with
+  match List.partition keeps (split_uop cond Op.And) with
   | _, [] -> None
   | keep, _ -> Some (where (uprod (bool true) keep) x i)
 

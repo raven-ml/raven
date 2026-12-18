@@ -11479,3 +11479,19 @@ follows it, a shrink of several axes included, which neither proves per axis.
   `group_gpudims_bounds_globals_by_threads.tolk`,
   `group_gpudims_bounds_globals_by_merged_threads.tolk` and
   `group_gpudims_bounds_globals_by_threads_alone.tolk`.
+
+## D522. A gate that runs in no range stays when an index is reshaped
+
+- **tinygrad:** `uop/symbolic.py` `drop_and_clauses`, which drops from a gate
+  each clause that shares no range with the gated index, one that runs in no
+  range among them.
+- **tolk:** `Symbolic.pm_drop_and_clauses`, which `Indexing.apply_movement_op`
+  applies to a reshape.
+- **Differs:** a clause that runs in no range, such as one on a loaded index,
+  stays.
+- **Reason:** (e): a store of rows at loaded indices, invalid where one lies
+  outside the storage, lost its gate when the storage's rows were laid flat, and
+  wrote rows that were to be dropped over others.
+- **Pinned by:** `Tolk_engine › a store through a gather › writes each row at
+  its loaded index and drops an invalid one`; the Symbolic suite's
+  `pm_drop_and_clauses › keeps a clause that runs in no range`.

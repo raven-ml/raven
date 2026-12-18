@@ -400,15 +400,21 @@ let drop_and_clauses =
   group "pm_drop_and_clauses"
     [
       test "drops the clauses that run in none of the value's ranges" (fun () ->
-          let gate = Ops.O.((r0 < int 3) land (r1 < int 2) land cond) in
+          let gate = Ops.O.((r0 < int 3) land (r1 < int 2)) in
           equal uop
             (Shape.valid r0 (Ops.uprod (Ops.bool true) [ Ops.O.(r0 < int 3) ]))
             (rewrite (Shape.valid r0 gate)));
-      test "drops every clause when none runs in the value's ranges" (fun () ->
-          let gate = Ops.O.((r1 < int 2) land cond) in
+      test "drops every clause when each runs in no range of the value's"
+        (fun () ->
           equal uop
             (Shape.valid r0 (Ops.uprod (Ops.bool true) []))
-            (rewrite (Shape.valid r0 gate)));
+            (rewrite (Shape.valid r0 Ops.O.(r1 < int 2))));
+      test "keeps a clause that runs in no range" (fun () ->
+          let gated = Shape.valid r0 cond in
+          equal uop gated (rewrite gated);
+          equal uop
+            (Shape.valid r0 (Ops.uprod (Ops.bool true) [ cond ]))
+            (rewrite (Shape.valid r0 Ops.O.((r1 < int 2) land cond))));
       test "leaves a gate whose clauses all run in the value's ranges"
         (fun () ->
           let gated =
