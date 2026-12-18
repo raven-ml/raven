@@ -6,7 +6,6 @@
 # ocaml: 5.5.2 · 64-bit · release
 # forced: blessed dist/beta/100000 dist/beta/100000/grad dist/binomial/100000 dist/binomial/100000/grad dist/dirichlet/100000 dist/dirichlet/100000/grad dist/gamma/100000 dist/gamma/100000/grad dist/inverse_gamma/100000 dist/inverse_gamma/100000/grad dist/neg_binomial/100000 dist/neg_binomial/100000/grad dist/poisson/100000 dist/poisson/100000/grad dist/student_t/100000 dist/student_t/100000/grad under load 44.1 on 14 cores
 # forced: blessed dist/hmm/100 dist/hmm/100/grad dist/lkj_cholesky/10000 dist/lkj_cholesky/10000/grad dist/truncated_normal/100000 dist/truncated_normal/100000/grad dist/von_mises/100000 dist/von_mises/100000/grad under load 44.1 on 14 cores
-# forced: blessed nested/gaussian5/400 nested/run/gaussian5/100 under load 29.5 on 14 cores
 # forced: blessed nuts/schools/4 nuts/schools/64 under load 34.8 on 14 cores
 # forced: blessed nuts/schools/4 nuts/schools/64 under load 28.5 on 14 cores
 # pending: wall_time of diag/rhat/4x1000x10, to record on a quiet machine
@@ -72,10 +71,10 @@ hmc/schools/4	alloc_words	exact	8410
 hmc/schools/64	alloc_words	exact	8410
 model/schools/16	alloc_words	exact	65270
 model/schools/16	wall_time	batch=32	n=20	1.626e-04	1.610e-04 1.615e-04 1.616e-04 1.620e-04 1.622e-04 1.623e-04 1.624e-04 1.624e-04 1.624e-04 1.625e-04 1.628e-04 1.629e-04 1.629e-04 1.633e-04 1.635e-04 1.647e-04 1.653e-04 1.656e-04 1.667e-04 1.678e-04
-nested/gaussian5/400	alloc_words	exact	4655
-nested/gaussian5/400	wall_time	batch=1	n=20	7.258e-03	5.803e-03 6.644e-03 6.931e-03 7.143e-03 7.224e-03 7.235e-03 7.244e-03 7.245e-03 7.255e-03 7.257e-03 7.258e-03 7.271e-03 7.281e-03 7.283e-03 7.288e-03 7.292e-03 7.295e-03 7.369e-03 7.465e-03 7.645e-03
-nested/run/gaussian5/100	alloc_words	exact	3430
-nested/run/gaussian5/100	wall_time	batch=1	n=20	5.414e-02	5.280e-02 5.326e-02 5.333e-02 5.356e-02 5.369e-02 5.380e-02 5.384e-02 5.396e-02 5.408e-02 5.413e-02 5.415e-02 5.418e-02 5.425e-02 5.427e-02 5.438e-02 5.438e-02 5.455e-02 5.491e-02 5.601e-02 5.611e-02
+nested/gaussian5/400	alloc_words	exact	3797
+nested/gaussian5/400	wall_time	batch=1	n=20	4.578e-03	4.538e-03 4.545e-03 4.548e-03 4.549e-03 4.553e-03 4.566e-03 4.572e-03 4.572e-03 4.576e-03 4.578e-03 4.579e-03 4.581e-03 4.586e-03 4.587e-03 4.589e-03 4.596e-03 4.602e-03 4.611e-03 4.614e-03 4.655e-03
+nested/run/gaussian5/100	alloc_words	exact	2317
+nested/run/gaussian5/100	wall_time	batch=1	n=20	5.684e-02	5.605e-02 5.620e-02 5.631e-02 5.648e-02 5.654e-02 5.662e-02 5.665e-02 5.672e-02 5.677e-02 5.682e-02 5.687e-02 5.694e-02 5.700e-02 5.710e-02 5.710e-02 5.711e-02 5.716e-02 5.737e-02 5.756e-02 5.883e-02
 nuts/eager/gp_pois_regr/4	alloc_words	exact	8749173
 nuts/eager/gp_pois_regr/4	wall_time	batch=1	n=20	4.627e-02	4.576e-02 4.596e-02 4.602e-02 4.604e-02 4.605e-02 4.605e-02 4.609e-02 4.622e-02 4.624e-02 4.626e-02 4.628e-02 4.629e-02 4.630e-02 4.630e-02 4.652e-02 4.658e-02 4.665e-02 4.670e-02 4.683e-02 4.687e-02
 nuts/eager/schools/4	alloc_words	exact	910794
@@ -91,8 +90,8 @@ posteriordb/gp_pois_regr-gp_pois_regr	alloc_words	exact	2953
 posteriordb/low_dim_gauss_mix-low_dim_gauss_mix	alloc_words	exact	3094
 posteriordb/sblrc-blr	alloc_words	exact	2331
 smc/hmc/gaussian5/400	alloc_words	exact	3807
-smc/slice/gaussian5/400	alloc_words	exact	3807
-smc/slice/gaussian5/400	wall_time	batch=8	n=20	8.520e-04	8.494e-04 8.500e-04 8.501e-04 8.501e-04 8.505e-04 8.506e-04 8.508e-04 8.508e-04 8.515e-04 8.517e-04 8.523e-04 8.526e-04 8.550e-04 8.590e-04 8.657e-04 8.832e-04 8.982e-04 8.984e-04 9.000e-04 9.063e-04
+smc/slice/gaussian5/400	alloc_words	exact	3440
+smc/slice/gaussian5/400	wall_time	batch=8	n=20	7.829e-04	7.803e-04 7.808e-04 7.810e-04 7.812e-04 7.813e-04 7.816e-04 7.818e-04 7.821e-04 7.823e-04 7.829e-04 7.829e-04 7.835e-04 7.848e-04 7.849e-04 7.894e-04 7.894e-04 7.905e-04 7.915e-04 7.920e-04 7.969e-04
 vi/schools/4	alloc_words	exact	9286541
 vi/schools/4	wall_time	batch=1	n=20	4.598e-02	4.568e-02 4.573e-02 4.573e-02 4.575e-02 4.580e-02 4.585e-02 4.586e-02 4.587e-02 4.587e-02 4.594e-02 4.603e-02 4.603e-02 4.604e-02 4.617e-02 4.617e-02 4.620e-02 4.623e-02 4.626e-02 4.629e-02 4.643e-02
 
